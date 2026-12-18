@@ -80,6 +80,10 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
     await app.schema.createTable('collections_flags', (t) => {
       t.increments('id'); t.uuid('customer_id'); t.text('flag'); t.text('reason'); t.timestamp('released_at'); t.text('created_by');
     });
+    // the saved-card attempt table the autopay-hold guard reads (no rows = no terminal decline)
+    await app.schema.createTable('stripe_invoice_charge_attempts', (t) => {
+      t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()')); t.uuid('invoice_id'); t.uuid('payment_method_id'); t.text('status'); t.text('decline_code'); t.timestamp('created_at').defaultTo(app.fn.now());
+    });
     await app.schema.createTable('invoices', (t) => {
       t.uuid('id').primary();
       t.uuid('customer_id');

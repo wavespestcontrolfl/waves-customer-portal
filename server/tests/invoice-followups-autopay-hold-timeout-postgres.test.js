@@ -45,21 +45,26 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
     await admin.schema.createSchema(schema);
     mockPg = knex({ client: 'pg', connection, searchPath: [schema], pool: { min: 0, max: 2 } });
     await mockPg.raw(`CREATE TABLE invoices (
-      id uuid PRIMARY KEY, status text, payer_id uuid, scheduled_send_error text, scheduled_service_id uuid,
+      id uuid PRIMARY KEY, status text, payer_id uuid, scheduled_send_error text, scheduled_service_id uuid, service_record_id uuid,
       invoice_number text, total numeric, subtotal numeric, discount_amount numeric, notes text, line_items jsonb, customer_id uuid,
-      credit_applied numeric DEFAULT 0, amount_paid numeric NOT NULL DEFAULT 0, sent_at timestamptz, sms_sent_at timestamptz, due_date date, created_at timestamptz DEFAULT now())`);
+      credit_applied numeric DEFAULT 0, amount_paid numeric NOT NULL DEFAULT 0, paid_at timestamptz, archived_at timestamptz,
+      sent_at timestamptz, sms_sent_at timestamptz, due_date date, created_at timestamptz DEFAULT now())`);
     // The dedicated annual-prepay rails charge through annual_prepay_terms.prepay_invoice_id (unique per invoice).
     await mockPg.raw('CREATE TABLE annual_prepay_terms (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), prepay_invoice_id uuid UNIQUE)');
     await mockPg.raw(`CREATE TABLE invoice_followup_sequences (
-      id uuid PRIMARY KEY, invoice_id uuid NOT NULL, customer_id uuid NOT NULL, status text,
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid NOT NULL UNIQUE, customer_id uuid NOT NULL, status text,
       step_index integer DEFAULT 0, next_touch_at timestamptz, anchor_at timestamptz,
       is_autopay_held boolean DEFAULT false, autopay_failures_observed integer DEFAULT 0,
       updated_at timestamptz DEFAULT now())`);
     await mockPg.raw(`CREATE TABLE stripe_invoice_charge_attempts (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid NOT NULL, status text, decline_code text, error_message text, created_at timestamptz DEFAULT now())`);
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid NOT NULL, payment_method_id uuid, status text, decline_code text, error_message text, created_at timestamptz DEFAULT now())`);
     await mockPg.raw(`CREATE TABLE payments (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid NOT NULL, status text, next_retry_at timestamptz,
-      description text, metadata jsonb, processor text, stripe_charge_id text, stripe_payment_intent_id text, created_at timestamptz DEFAULT now())`);
+      description text, metadata jsonb, processor text, stripe_charge_id text, stripe_payment_intent_id text, superseded_by_payment_id uuid, created_at timestamptz DEFAULT now())`);
+    await mockPg.raw(`CREATE TABLE payment_methods (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid NOT NULL, processor text DEFAULT 'stripe',
+      method_type text, stripe_payment_method_id text, is_default boolean DEFAULT true, autopay_enabled boolean DEFAULT true,
+      exp_month text DEFAULT '12', exp_year text DEFAULT '2030', ach_status text, updated_at timestamptz DEFAULT now())`);
     // The columns the visit-bill verdict (completion-charge-verdict.js) and the facts fingerprint read.
     await mockPg.raw(`CREATE TABLE customers (id uuid PRIMARY KEY, first_name text, last_name text, billing_mode text, monthly_rate numeric,
       per_application_fee numeric, payer_id uuid, autopay_enabled boolean, autopay_paused_until date, autopay_payment_method_id uuid, ach_status text)`);
@@ -97,7 +102,7 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
   });
 
   beforeEach(async () => {
-    await mockPg.raw('TRUNCATE customers, invoices, annual_prepay_terms, setup_fee_claims, service_records, estimate_card_holds, appointment_card_requests, invoice_followup_sequences, stripe_invoice_charge_attempts, payments, payment_plans, scheduled_services, customer_dunning_schedules, audit_log, fail_release, collections_flags');
+    await mockPg.raw('TRUNCATE customers, invoices, annual_prepay_terms, setup_fee_claims, service_records, estimate_card_holds, appointment_card_requests, invoice_followup_sequences, stripe_invoice_charge_attempts, payments, payment_methods, payment_plans, scheduled_services, customer_dunning_schedules, audit_log, fail_release, collections_flags');
     delete process.env.GATE_AUTOPAY_HOLD_TIMEOUT;
     mockNotify.mockClear();
   });
@@ -1743,6 +1748,233 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       expect(await sweep()).toMatchObject({ mode: 'off', candidates: 0 });
       await untouched(h);
       expect(await shadowRows()).toHaveLength(0);
+    });
+  });
+
+  describe('confirmed terminal saved-card declines (real PostgreSQL)', () => {
+    const Followups = require('../services/invoice-followups');
+    const { invoiceHasTerminalSavedCardDecline, autopayHoldsInvoiceSet } = require('../services/autopay-invoice-hold');
+    const savedSmartGate = process.env.GATE_FAILED_CARD_SMART_RETRY;
+    const savedSmartAfter = process.env.FAILED_CARD_SMART_RETRY_CREATED_AFTER;
+
+    beforeEach(() => {
+      process.env.GATE_AUTOPAY_HOLD_TIMEOUT = 'true';
+      delete process.env.GATE_FAILED_CARD_SMART_RETRY;
+      delete process.env.FAILED_CARD_SMART_RETRY_CREATED_AFTER;
+    });
+
+    afterAll(() => {
+      if (savedSmartGate === undefined) delete process.env.GATE_FAILED_CARD_SMART_RETRY;
+      else process.env.GATE_FAILED_CARD_SMART_RETRY = savedSmartGate;
+      if (savedSmartAfter === undefined) delete process.env.FAILED_CARD_SMART_RETRY_CREATED_AFTER;
+      else process.env.FAILED_CARD_SMART_RETRY_CREATED_AFTER = savedSmartAfter;
+    });
+
+    async function enrollCard(customerId, { methodType = 'card', autopayEnabled = true } = {}) {
+      const pmId = randomUUID();
+      await mockPg('payment_methods').insert({
+        id: pmId, customer_id: customerId, processor: 'stripe', method_type: methodType,
+        stripe_payment_method_id: `pm_${pmId.slice(0, 8)}`, is_default: true, autopay_enabled: true,
+        exp_month: '12', exp_year: '2030',
+      });
+      await mockPg('customers').where({ id: customerId }).update({
+        autopay_enabled: autopayEnabled, autopay_payment_method_id: pmId, billing_mode: 'per_application',
+      });
+      return pmId;
+    }
+
+    async function recordDecline(h, {
+      declineCode = 'lost_card', status = 'failed', pmId = null, createdAt = new Date(Date.now() - 5 * DAY),
+      withPaymentRow = true, paymentOver = {},
+    } = {}) {
+      await mockPg('stripe_invoice_charge_attempts').insert({
+        invoice_id: h.invoiceId, payment_method_id: pmId, status, decline_code: declineCode, created_at: createdAt,
+      });
+      if (withPaymentRow) {
+        await mockPg('payments').insert({
+          customer_id: h.customerId,
+          status: 'failed',
+          processor: 'stripe',
+          next_retry_at: null,
+          description: `Invoice ${h.invoiceNumber} — card on file (FAILED)`,
+          metadata: {
+            invoice_id: h.invoiceId,
+            source: 'card_on_file_failed_attempt',
+            ambiguous_outcome: false,
+            decline_code: declineCode,
+            payment_method_type: 'card',
+          },
+          created_at: createdAt,
+          ...paymentOver,
+        });
+      }
+    }
+
+    test('releases a hard-declined per-application hold even when a sibling invoice had a later payment row', async () => {
+      const h = await held({ visitStatus: 'completed' });
+      const pmId = await enrollCard(h.customerId);
+      await recordDecline(h, { declineCode: 'lost_card', pmId });
+      // Sibling invoice failed/paid payment AFTER h.heldAt must not freeze h's hold forever.
+      const siblingId = randomUUID();
+      await mockPg('payments').insert({
+        customer_id: h.customerId,
+        status: 'paid',
+        processor: 'stripe',
+        description: 'Invoice WPC-SIBLING — card on file',
+        metadata: { invoice_id: siblingId },
+        created_at: new Date(Date.now() - 1 * DAY),
+      });
+      expect(await sweep()).toMatchObject({ mode: 'true', candidates: 1, released: 1 });
+      const seq = await seqOf(h.invoiceId);
+      expect(seq).toMatchObject({ status: 'active', is_autopay_held: false });
+      expect(seq.next_touch_at).not.toBeNull();
+    });
+
+    test('smart retry live: post-cutoff soft decline stays held while retries remain, then releases once exhausted or hard-declined', async () => {
+      process.env.GATE_FAILED_CARD_SMART_RETRY = 'true';
+      process.env.FAILED_CARD_SMART_RETRY_CREATED_AFTER = '2026-12-01T00:00:00Z';
+      const postCutoff = new Date('2026-12-05T15:00:00Z');
+      const now = new Date('2026-12-18T15:16:00Z');
+
+      const h = await held({ at: now, heldDaysAgo: 10, anchorDaysAgo: 13, visitStatus: 'completed' });
+      const pmId = await enrollCard(h.customerId);
+      await recordDecline(h, { declineCode: 'do_not_honor', pmId, createdAt: postCutoff });
+
+      // Rung 0 of 3: smart retry will still retry on Day +2 / +5 / +9 -> keep hold.
+      expect(await sweep({ now })).toMatchObject({ candidates: 0, released: 0 });
+      await untouched(h);
+
+      // After 3 smart-retry rungs exhaust (4 total failed rows), no auto-charge remains -> releases cleanly.
+      for (const offsetDays of [2, 5, 9]) {
+        await recordDecline(h, {
+          declineCode: 'do_not_honor', pmId, createdAt: new Date(postCutoff.getTime() + offsetDays * DAY),
+        });
+      }
+      expect(await sweep({ now })).toMatchObject({ candidates: 1, released: 1 });
+      expect((await seqOf(h.invoiceId)).status).toBe('active');
+    });
+
+    test('pre-cutoff soft decline (smart retry predates_cutoff) releases cleanly', async () => {
+      process.env.GATE_FAILED_CARD_SMART_RETRY = 'true';
+      process.env.FAILED_CARD_SMART_RETRY_CREATED_AFTER = '2026-12-01T00:00:00Z';
+      const preCutoff = new Date('2026-11-04T16:19:43Z');
+      const now = new Date('2026-12-18T15:16:00Z');
+      const h = await held({ at: now, heldDaysAgo: 40, anchorDaysAgo: 44, visitStatus: 'completed' });
+      const pmId = await enrollCard(h.customerId);
+      await recordDecline(h, { declineCode: 'do_not_honor', pmId, createdAt: preCutoff });
+
+      expect(await sweep({ now })).toMatchObject({ candidates: 1, released: 1 });
+      expect((await seqOf(h.invoiceId)).status).toBe('active');
+    });
+
+    test('strict allowlist: 3DS (authentication_required), unknown code, null-code guard refusal, open/ambiguous retry, bank/ACH, delayed success, and in-flight processing all KEEP the hold', async () => {
+      const sca = await held({ visitStatus: 'completed' });
+      await recordDecline(sca, { declineCode: 'authentication_required' });
+
+      const unknown = await held({ visitStatus: 'completed' });
+      await recordDecline(unknown, { declineCode: 'brand_new_unknown_code' });
+
+      const guardRefusal = await held({ visitStatus: 'completed' });
+      await recordDecline(guardRefusal, { declineCode: null, withPaymentRow: false });
+
+      const concurrentClaim = await held({ visitStatus: 'completed' });
+      await recordDecline(concurrentClaim, { declineCode: 'lost_card' });
+      await mockPg('stripe_invoice_charge_attempts').insert({ invoice_id: concurrentClaim.invoiceId, status: 'claimed' });
+
+      const bankAttempt = await held({ visitStatus: 'completed' });
+      const bankPmId = await enrollCard(bankAttempt.customerId, { methodType: 'us_bank_account' });
+      await recordDecline(bankAttempt, { declineCode: 'insufficient_funds', pmId: bankPmId });
+
+      const delayedSuccess = await held({ visitStatus: 'completed' });
+      await recordDecline(delayedSuccess, { declineCode: 'lost_card' });
+      await mockPg('payments').insert({
+        customer_id: delayedSuccess.customerId, status: 'paid', processor: 'stripe',
+        metadata: { invoice_id: delayedSuccess.invoiceId }, created_at: new Date(),
+      });
+
+      const cancelWhileProcessing = await held({ visitStatus: 'completed' });
+      await enrollCard(cancelWhileProcessing.customerId, { autopayEnabled: false });
+      await recordDecline(cancelWhileProcessing, { declineCode: 'lost_card' });
+      await mockPg('payments').insert({
+        customer_id: cancelWhileProcessing.customerId, status: 'processing', processor: 'stripe',
+        metadata: { invoice_id: cancelWhileProcessing.invoiceId }, created_at: new Date(),
+      });
+
+      const ambiguousPayment = await held({ visitStatus: 'completed' });
+      await recordDecline(ambiguousPayment, {
+        declineCode: 'lost_card',
+        paymentOver: { metadata: { invoice_id: ambiguousPayment.invoiceId, source: 'card_on_file_failed_attempt', ambiguous_outcome: true } },
+      });
+
+      expect(await sweep()).toMatchObject({ candidates: 0, released: 0 });
+      for (const h of [sca, unknown, guardRefusal, concurrentClaim, bankAttempt, delayedSuccess, cancelWhileProcessing, ambiguousPayment]) {
+        await untouched(h);
+      }
+    });
+
+    test('scheduleForInvoice and planFollowupSequence arm active immediately on hard card decline, but hold on zero attempts, 3DS, or pending smart retry', async () => {
+      process.env.GATE_FAILED_CARD_SMART_RETRY = 'true';
+      process.env.FAILED_CARD_SMART_RETRY_CREATED_AFTER = '2026-12-01T00:00:00Z';
+
+      const makeInvoice = async ({ declineCode = null, createdAt = new Date('2026-12-10T15:00:00Z') } = {}) => {
+        const customerId = randomUUID();
+        const invoiceId = randomUUID();
+        await mockPg('customers').insert({ id: customerId, first_name: 'Gavin', last_name: 'Testwell' });
+        const pmId = await enrollCard(customerId);
+        await mockPg('invoices').insert({
+          id: invoiceId, customer_id: customerId, status: 'sent', invoice_number: `WPC-${invoiceId.slice(0, 4)}`,
+          total: 105.3, sent_at: createdAt, created_at: createdAt,
+        });
+        if (declineCode) {
+          await mockPg('stripe_invoice_charge_attempts').insert({
+            invoice_id: invoiceId, payment_method_id: pmId, status: 'failed', decline_code: declineCode, created_at: createdAt,
+          });
+          await mockPg('payments').insert({
+            customer_id: customerId, status: 'failed', processor: 'stripe',
+            metadata: { invoice_id: invoiceId, source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: declineCode },
+            created_at: createdAt,
+          });
+        }
+        return { customerId, invoiceId };
+      };
+
+      const hard = await makeInvoice({ declineCode: 'lost_card' });
+      const softPending = await makeInvoice({ declineCode: 'do_not_honor' });
+      const sca = await makeInvoice({ declineCode: 'authentication_required' });
+      const untouchedMonthly = await makeInvoice({ declineCode: null });
+
+      const hardInv = await mockPg('invoices').where({ id: hard.invoiceId }).first();
+      expect(await Followups.planFollowupSequence(hardInv, mockPg)).toMatchObject({ arms: true, state: 'active' });
+      const hardSeq = await Followups.scheduleForInvoice(hard.invoiceId);
+      expect(hardSeq).toMatchObject({ status: 'active', is_autopay_held: false });
+      expect(hardSeq.next_touch_at).not.toBeNull();
+
+      for (const item of [softPending, sca, untouchedMonthly]) {
+        const inv = await mockPg('invoices').where({ id: item.invoiceId }).first();
+        expect(await Followups.planFollowupSequence(inv, mockPg)).toMatchObject({ arms: true, state: 'autopay_hold' });
+        const seq = await Followups.scheduleForInvoice(item.invoiceId);
+        expect(seq).toMatchObject({ status: 'autopay_hold', is_autopay_held: true, next_touch_at: null });
+      }
+    });
+
+    test('autopayHoldsInvoiceSet allows multi-invoice customer dunning when EVERY member terminally declined, and keeps hold on mixed balances or concurrent retries', async () => {
+      const a = await held({ visitStatus: 'completed' });
+      const b = await held({ customerId: a.customerId, visitStatus: 'completed' });
+      const pmId = await enrollCard(a.customerId);
+      await recordDecline(a, { declineCode: 'lost_card', pmId });
+      await recordDecline(b, { declineCode: 'lost_card', pmId });
+
+      const customer = await mockPg('customers').where({ id: a.customerId }).first();
+      expect(await invoiceHasTerminalSavedCardDecline(mockPg, a.invoiceId, { customer })).toBe(true);
+      expect(await autopayHoldsInvoiceSet(customer, [a.invoiceId, b.invoiceId], { database: mockPg })).toBe(false);
+
+      // Mixed balance: adding one uncharged invoice makes Auto Pay hold the whole set.
+      const uncharged = await held({ customerId: a.customerId });
+      expect(await autopayHoldsInvoiceSet(customer, [a.invoiceId, b.invoiceId, uncharged.invoiceId], { database: mockPg })).toBe(true);
+
+      // Concurrent retry landing on a declined invoice also flips the guard back to held.
+      await mockPg('stripe_invoice_charge_attempts').insert({ invoice_id: a.invoiceId, status: 'claimed' });
+      expect(await autopayHoldsInvoiceSet(customer, [a.invoiceId, b.invoiceId], { database: mockPg })).toBe(true);
     });
   });
 });

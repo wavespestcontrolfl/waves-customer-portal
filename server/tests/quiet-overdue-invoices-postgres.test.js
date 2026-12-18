@@ -74,6 +74,7 @@ postgres('quiet overdue invoices query (PostgreSQL)', () => {
     });
     await app.schema.createTable('payment_plans', (t) => { t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()')); t.uuid('invoice_id'); t.string('status'); });
     await app.schema.createTable('customer_dunning_schedules', (t) => { t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()')); t.uuid('customer_id'); t.string('status'); });
+    await app.schema.createTable('stripe_invoice_charge_attempts', (t) => { t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()')); t.uuid('invoice_id'); t.string('status'); t.string('decline_code'); });
   });
 
   afterAll(async () => {
@@ -83,7 +84,7 @@ postgres('quiet overdue invoices query (PostgreSQL)', () => {
   });
 
   beforeEach(async () => {
-    for (const table of ['customer_dunning_schedules', 'payment_plans', 'invoice_followup_sequences', 'invoices', 'customers']) await app(table).del();
+    for (const table of ['stripe_invoice_charge_attempts', 'customer_dunning_schedules', 'payment_plans', 'invoice_followup_sequences', 'invoices', 'customers']) await app(table).del();
   });
 
   async function customer(over = {}) {
@@ -170,6 +171,47 @@ postgres('quiet overdue invoices query (PostgreSQL)', () => {
     const released = await invoice('ENGINE-DONE', { dueDate: due });
     await app('customer_dunning_schedules').insert({ customer_id: released.customerId, status: 'completed' });
     expect((await listed()).map((i) => i.invoiceNumber).sort()).toEqual(['ENGINE-DONE', 'KEEP', 'PLAN-ENDED']);
+  });
+
+  test('counts failed stripe_invoice_charge_attempts even when autopay_failures_observed is 0, and surfaces customer schedules stuck in autopay_hold', async () => {
+    const declinedHold = await invoice('DECLINED-HOLD', {
+      dueDate: '2026-10-01',
+      seq: { status: 'autopay_hold', autopay_failures_observed: 0, created_at: new Date('2026-10-01T15:00:00Z'), updated_at: new Date('2026-10-01T15:00:00Z') },
+    });
+    await app('stripe_invoice_charge_attempts').insert([
+      { invoice_id: declinedHold.id, status: 'failed', decline_code: 'lost_card' },
+      { invoice_id: declinedHold.id, status: 'failed', decline_code: 'generic_decline' },
+    ]);
+
+    // Active per-invoice row whose customer-level schedule is parked in autopay_hold:
+    // must surface on the bell instead of being hidden by noOpenCustomerSchedule.
+    const custHeld = await invoice('CUST-AP-HOLD', {
+      dueDate: '2026-10-10',
+      seq: { status: 'active', next_touch_at: new Date('2026-10-28T14:00:00Z') },
+    });
+    await app('customer_dunning_schedules').insert({ customer_id: custHeld.customerId, status: 'autopay_hold' });
+    await app('stripe_invoice_charge_attempts').insert({ invoice_id: custHeld.id, status: 'failed', decline_code: 'do_not_honor' });
+
+    // A staff-stopped invoice on the same customer keeps its own stopped reason (not customer_autopay_hold).
+    await invoice('CUST-AP-STOPPED', {
+      customerId: custHeld.customerId,
+      dueDate: '2026-10-01',
+      seq: { status: 'stopped', stopped_reason: 'Check', stopped_by_admin_id: randomUUID() },
+    });
+
+    // An active customer schedule still hides its invoices (it is actively reminding).
+    const activeSched = await invoice('CUST-ACTIVE', {
+      dueDate: '2026-10-01',
+      seq: { status: 'active', next_touch_at: new Date('2026-10-28T14:00:00Z') },
+    });
+    await app('customer_dunning_schedules').insert({ customer_id: activeSched.customerId, status: 'active' });
+
+    const items = await listed();
+    const byNum = new Map(items.map((i) => [i.invoiceNumber, i]));
+    expect([...byNum.keys()].sort()).toEqual(['CUST-AP-HOLD', 'CUST-AP-STOPPED', 'DECLINED-HOLD']);
+    expect(byNum.get('DECLINED-HOLD')).toMatchObject({ reason: 'autopay_hold', autopayFailures: 2 });
+    expect(byNum.get('CUST-AP-HOLD')).toMatchObject({ reason: 'customer_autopay_hold', autopayFailures: 1 });
+    expect(byNum.get('CUST-AP-STOPPED')).toMatchObject({ reason: 'stopped' });
   });
 
   test('an unsent invoice falls back to when it went out for its age', async () => {

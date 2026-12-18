@@ -54,9 +54,18 @@ const DETAIL_MAX_LINES = 25;
 // ops-digest's own itemKeys cap; far above any real list.
 const ITEM_KEYS_MAX = 200;
 
+// Customer-level schedule statuses that own reminders or already alert the office.
+// Deliberately excludes `autopay_hold`: a customer schedule parked on Auto Pay
+// hold revisits silently every day, so overdue invoices stuck under it must still
+// surface on this standing Billing bell after AUTOPAY_HOLD_DAYS.
+const EXCLUDED_CUSTOMER_SCHEDULE_STATUSES = Object.freeze(
+  OPEN_CUSTOMER_SCHEDULE_STATUSES.filter((s) => s !== 'autopay_hold'),
+);
+
 // What the office reads for each quiet state (the detail list only).
 const REASON_TEXT = Object.freeze({
   autopay_hold: 'on Auto Pay hold, not charged',
+  customer_autopay_hold: 'customer schedule on Auto Pay hold',
   paused: 'reminders paused, no end date',
   pause_ended: 'pause ended, reminders never restarted',
   stopped: 'reminders stopped',
@@ -66,8 +75,14 @@ const REASON_TEXT = Object.freeze({
   unknown: 'reminders in an unknown state',
 });
 
+function isCustomerScheduleAutopayHeld(row, now) {
+  if (!row.customer_schedule_autopay_hold || row.seq_status === 'stopped') return false;
+  return !(row.seq_status === 'paused' && row.paused_until && new Date(row.paused_until).getTime() > now.getTime());
+}
+
 // Which quiet state a row is in, or null when a reminder is still coming (pure).
 function quietReason(row, now = new Date()) {
+  if (isCustomerScheduleAutopayHeld(row, now)) return 'customer_autopay_hold';
   switch (row.seq_status) {
     case null:
     case undefined:
@@ -92,6 +107,7 @@ function listedReason(row, now = new Date()) {
   const reason = quietReason(row, now);
   if (!reason) return null;
   if (reason === 'autopay_hold') return Number(row.hold_days) >= AUTOPAY_HOLD_DAYS ? reason : null;
+  if (reason === 'customer_autopay_hold') return Number(row.days_late) >= AUTOPAY_HOLD_DAYS ? reason : null;
   return Number(row.days_late) >= QUIET_AFTER_DAYS ? reason : null;
 }
 
@@ -121,13 +137,21 @@ function candidatesQuery(now = new Date(), database = db) {
     .whereNotExists(function noOpenCustomerSchedule() {
       this.select(1).from('customer_dunning_schedules as d')
         .whereRaw('d.customer_id = i.customer_id')
-        .whereIn('d.status', OPEN_CUSTOMER_SCHEDULE_STATUSES);
+        .whereIn('d.status', EXCLUDED_CUSTOMER_SCHEDULE_STATUSES);
     })
     .select(
       'i.id', 'i.invoice_number', 'i.customer_id', 'i.total', 'i.credit_applied', 'i.amount_paid',
       'c.first_name', 'c.last_name',
       's.status as seq_status', 's.next_touch_at', 's.paused_until', 's.stopped_by_admin_id', 's.stopped_reason',
       's.autopay_failures_observed',
+      database.raw(`(
+        SELECT COUNT(*)::int FROM stripe_invoice_charge_attempts a
+        WHERE a.invoice_id = i.id AND a.status = 'failed'
+      ) AS failed_charge_attempts`),
+      database.raw(`EXISTS (
+        SELECT 1 FROM customer_dunning_schedules d
+        WHERE d.customer_id = i.customer_id AND d.status = 'autopay_hold'
+      ) AS customer_schedule_autopay_hold`),
       database.raw(`? - ${dueDay} AS days_late`, [today]),
       database.raw(`? - GREATEST((s.updated_at AT TIME ZONE '${ET}')::date, ${dueDay}) AS hold_days`, [today]),
     );
@@ -152,9 +176,10 @@ function reasonWords(item) {
     const note = item.stoppedByStaff ? String(item.stoppedReason || '').replace(/\s+/g, ' ').trim().slice(0, 40) : '';
     return item.stoppedByStaff ? `${base} by staff${note ? ` ("${note}")` : ''}` : `${base} by the system`;
   }
-  if (item.reason === 'autopay_hold') {
+  if (item.reason === 'autopay_hold' || item.reason === 'customer_autopay_hold') {
     const failures = Number(item.autopayFailures) || 0;
-    return failures ? `on Auto Pay hold, ${failures} failed charge${failures === 1 ? '' : 's'}` : base;
+    const prefix = item.reason === 'customer_autopay_hold' ? 'customer schedule on Auto Pay hold' : 'on Auto Pay hold';
+    return failures ? `${prefix}, ${failures} failed charge${failures === 1 ? '' : 's'}` : base;
   }
   return base;
 }
@@ -177,7 +202,10 @@ function listItems(rows, now = new Date()) {
       reason,
       stoppedByStaff: Boolean(row.stopped_by_admin_id),
       stoppedReason: row.stopped_reason || null,
-      autopayFailures: Number(row.autopay_failures_observed) || 0,
+      autopayFailures: Math.max(
+        Number(row.autopay_failures_observed) || 0,
+        Number(row.failed_charge_attempts) || 0,
+      ),
     });
   }
   return items.sort((a, b) => b.daysLate - a.daysLate || String(a.invoiceNumber).localeCompare(String(b.invoiceNumber)));

@@ -24,7 +24,7 @@ const logger = require('../logger');
 const { redactContact } = require('../../utils/redact-contact');
 const Followups = require('../invoice-followups');
 const { explicitBillingChannels } = require('../billing-delivery-channels');
-const { customerOnAutopay } = require('../autopay-eligibility');
+const AutopayInvoiceHold = require('../autopay-invoice-hold');
 const { reminderProgress, sendReminderChannels } = require('../billing-reminder-delivery');
 const { dunningCustomerScheduleAllowlist } = require('../../config/feature-gates');
 const collectionHold = require('../collections/collection-hold');
@@ -173,9 +173,10 @@ async function finishDelivered(run, facts) {
   // the run's own claim; a new send from that row still needs resumeFromAutopay first.
   if (!facts.deliveredNow?.length && run.schedule.status === 'autopay_hold') {
     base.fromStatuses = ['active', 'held', 'autopay_hold'];
-    // Where it lands: still on autopay (or the state unreadable, fail closed) stays held and is revisited
-    // tomorrow; off autopay lands active at the cadence date.
-    base.landStatus = (await decideAutopay(run)) ? 'autopay_hold' : 'active';
+    // Where it lands: still governed by autopay (or the state unreadable, fail closed) stays held
+    // and is revisited tomorrow; off autopay (or every member terminally declined) lands active.
+    const activeIds = (await memberRows(run)).map((r) => String(r.invoice_id));
+    base.landStatus = (await decideAutopay(run, activeIds)) ? 'autopay_hold' : 'active';
   }
   let ok;
   if (Schedule.isFinalIndex(run.schedule.step_index)) {
@@ -271,15 +272,19 @@ async function decideRecovery(run) {
 
 // ── stage 4: autopay ─────────────────────────────────────────────────────
 
-async function decideAutopay(run) {
-  let onAutopay;
+async function decideAutopay(run, invoiceIds = []) {
+  let heldByAutopay;
   try {
-    onAutopay = await customerOnAutopay(run.customer, { failClosed: true, now: run.now });
+    heldByAutopay = await AutopayInvoiceHold.autopayHoldsInvoiceSet(run.customer, invoiceIds, {
+      database: db,
+      now: run.now,
+      failClosed: true,
+    });
   } catch (err) {
     logger.warn(`[customer-dunning] schedule ${run.schedule.id} held — autopay state unreadable: ${redactContact(err.message)}`);
     return decision('hold', 'autopay_unreadable');
   }
-  return onAutopay ? decision('autopay_hold', 'autopay_hold') : null;
+  return heldByAutopay ? decision('autopay_hold', 'autopay_hold') : null;
 }
 
 // ── stages 6-8: set, stage, templates ────────────────────────────────────
@@ -520,7 +525,8 @@ const decideEmptySet = (set) => (set.kind !== 'hold' && !sendable(set) ? decideE
 // A set HOLD (unused account credit, a paused member, ...) comes before the autopay guard: it is a hold the
 // office must hear about (markHeld alerts it), while an autopay hold only parks the schedule silently.
 async function decideAfterSet(run, set) {
-  return decideEmptySet(set) || (set.kind === 'hold' ? decideEndOfSet(set) : null) || await decideAutopay(run)
+  const memberIds = (set?.members || []).map((m) => String(m.invoice_id));
+  return decideEmptySet(set) || (set.kind === 'hold' ? decideEndOfSet(set) : null) || await decideAutopay(run, memberIds)
     || await decideCollectionHold(run);
 }
 
