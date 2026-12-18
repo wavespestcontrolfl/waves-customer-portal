@@ -694,12 +694,14 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
         expect(req.body.photoCaptions).toEqual(['Ghost ants trailing along the screened lanai threshold.']);
         res.status(200).json({ report: 'WHAT WE FOUND\n\nGhost ants trailing along the screened lanai threshold.\n\nWHAT WE DID\n\nTreated the perimeter and lanai.' });
       });
+      const loadStagedCaptionsFn = jest.fn(async () => ['Ghost ants trailing along the screened lanai threshold.']);
       const withGateOn = await prepareStagedAutoReport({
         knex,
         scheduledServiceId: 'svc-photo-ai',
         body: makeBody(),
         actor: { technicianId: 'tech-1' },
         readVoiceFactsFn,
+        loadStagedCaptionsFn,
         generateReportFn,
         buildDeterministicFn: () => 'Deterministic fallback',
         screenFallbackFn: async () => true,
@@ -754,6 +756,22 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
       });
       expect(unconfirmedRes.ok).toBe(true);
       expect(unconfirmedSkippedAi).not.toHaveBeenCalled();
+
+      // Edited/deleted staged caption during Undo hold fails freshness check before calling paid writer
+      const staleSkippedAi = jest.fn();
+      const staleRes = await prepareStagedAutoReport({
+        knex,
+        scheduledServiceId: 'svc-photo-ai',
+        body: makeBody(),
+        actor: { technicianId: 'tech-1' },
+        readVoiceFactsFn,
+        loadStagedCaptionsFn: async () => ['Different edited caption'],
+        generateReportFn: staleSkippedAi,
+        buildDeterministicFn: () => 'Deterministic fallback for stale captions.',
+        screenFallbackFn: async () => true,
+      });
+      expect(staleRes.ok).toBe(true);
+      expect(staleSkippedAi).not.toHaveBeenCalled();
     } finally {
       if (prevPhotoGate === undefined) delete process.env.GATE_REPORT_PHOTO_CONTENT;
       else process.env.GATE_REPORT_PHOTO_CONTENT = prevPhotoGate;

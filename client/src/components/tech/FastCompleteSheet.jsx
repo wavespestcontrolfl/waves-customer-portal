@@ -2217,14 +2217,15 @@ function ReportFlowForm({
   const asks = useReserviceAsks({ service, request, rows });
   const [form, setForm] = useState(() => initialReportFormFromUndo(service, diagnosticInspectionUi(service).initialCustomerHome));
   const [blogPairedPostId, setBlogPairedPostId] = useState(null);
-  const blogManualTouchedRef = useRef(Boolean(service?.restoredFromUndo));
+  const restoredBlogId = service?.restoredFromUndo?.blogPostId || null;
+  const blogManualTouchedRef = useRef(Boolean(service?.restoredFromUndo && !restoredBlogId));
   const [adjustedMinutes, setAdjustedMinutes] = useState(() => initialAdjustedMinutes(service));
   const tips = useTipLibrary({ base, request });
   const diagUi = diagnosticInspectionUi(service, form, tips);
   const tipsAvailable = !!diagUi.tips;
   const visitPromises = useVisitPromises({ base, request });
   const blog = useBlogPostOffer({ base, request });
-  useReconcileTipBlog({ blogAvailable: blog.available, tipId: form.tipId, blogPost: form.blogPost, blogPosts: diagUi.tips?.blogPosts, manualBlogTouchedRef: blogManualTouchedRef, setForm, onBlogPairedPostId: setBlogPairedPostId });
+  useReconcileTipBlog({ blogAvailable: blog.available, tipId: form.tipId, blogPost: form.blogPost, blogPosts: diagUi.tips?.blogPosts, restoredBlogId, manualBlogTouchedRef: blogManualTouchedRef, setForm, onBlogPairedPostId: setBlogPairedPostId });
   // A description saved or a photo removed in the note's box reads the
   // photos again, as closing the photo manager does.
   const [photoReloads, setPhotoReloads] = useState(0);
@@ -2696,14 +2697,14 @@ function VisitStepProducts({
   );
 }
 
-function useReconcileTipBlog({ blogAvailable, tipId, blogPost, blogPosts, manualBlogTouchedRef, setForm, onBlogPairedPostId }) {
+function useReconcileTipBlog({ blogAvailable, tipId, blogPost, blogPosts, restoredBlogId, manualBlogTouchedRef, setForm, onBlogPairedPostId }) {
   useEffect(() => {
     if (!blogAvailable || !tipId || blogPost || manualBlogTouchedRef.current) return;
     const linked = blogPosts?.[tipId] || null;
-    if (!linked) return;
+    if (!linked || (restoredBlogId && linked.id !== restoredBlogId)) return;
     setForm((prev) => (prev.tipId === tipId && !prev.blogPost ? { ...prev, blogPost: linked } : prev));
     onBlogPairedPostId(linked.id || linked.url || tipId);
-  }, [blogAvailable, tipId, blogPost, blogPosts, manualBlogTouchedRef, setForm, onBlogPairedPostId]);
+  }, [blogAvailable, tipId, blogPost, blogPosts, restoredBlogId, manualBlogTouchedRef, setForm, onBlogPairedPostId]);
 }
 
 function VisitTipAndBlogSection({ tips, blog, form, setForm, setField, setCustomTip, blogPairedPostId, onBlogPairedPostId, manualBlogTouchedRef, locked, mic }) {
