@@ -21,7 +21,7 @@ jest.mock('../services/account-membership-email', () => ({
 const db = require('../models/db');
 const notificationsRoute = require('../routes/notifications');
 
-const { notificationPrefsDbUpdates, preferencePayload, preferenceChangeItems, CHANNEL_DB_COLUMNS } = notificationsRoute._private;
+const { notificationPrefsDbUpdates, stripPromoted24hEcho, preferencePayload, preferenceChangeItems, CHANNEL_DB_COLUMNS } = notificationsRoute._private;
 const { resolvePrimaryProfileId } = require('../services/account-properties');
 
 describe('notification preference updates', () => {
@@ -279,6 +279,14 @@ describe('account-level channel routing', () => {
     expect(id).toBe('solo-1');
   });
 
+  test('resolvePrimaryProfileId throws on DB error when onError=throw (channel writes never save to wrong profile)', async () => {
+    db.mockImplementation(() => ({ where: jest.fn().mockReturnThis(), first: jest.fn(async () => { throw new Error('db timeout'); }) }));
+    await expect(resolvePrimaryProfileId({ customerId: 'secondary-1', customer: { account_id: 'acct-1' } }, db, { onError: 'throw' }))
+      .rejects.toThrow('db timeout');
+    const src = require('fs').readFileSync(require.resolve('../routes/notifications'), 'utf8');
+    expect(src).toContain("resolvePrimaryProfileId(req, db, { onError: 'throw' })");
+  });
+
   test('CHANNEL_DB_COLUMNS lists the account-level channel columns', () => {
     expect(CHANNEL_DB_COLUMNS).toEqual([
       'appointment_confirmation_channel',
@@ -320,8 +328,10 @@ describe('account-level email capability for the channel select (#1995 E)', () =
     expect(await accountEmailAvailable('prop-2', 'prop-1')).toBe(true);
   });
 
-  test('false when neither row carries a deliverable-looking address', async () => {
+  test('false when neither row carries a deliverable-looking address or secondary has a malformed nonblank address', async () => {
     mockCustomers([{ id: 'prop-2', email: '' }, { id: 'prop-1', email: 'not-an-email' }]);
+    expect(await accountEmailAvailable('prop-2', 'prop-1')).toBe(false);
+    mockCustomers([{ id: 'prop-2', email: 'not-an-email' }, { id: 'prop-1', email: 'lana@example.com' }]);
     expect(await accountEmailAvailable('prop-2', 'prop-1')).toBe(false);
   });
 
@@ -330,5 +340,114 @@ describe('account-level email capability for the channel select (#1995 E)', () =
     expect(await accountEmailAvailable('prop-1', 'prop-1')).toBe(true);
     mockCustomers([{ id: 'prop-1', email: 'lana@example.com' }], { fail: true });
     expect(await accountEmailAvailable('prop-1', 'prop-1')).toBe(false);
+  });
+});
+
+describe('GATE_REMINDER_24H_ALWAYS_EMAIL portal sync and opt-out', () => {
+  const prevGate = process.env.GATE_REMINDER_24H_ALWAYS_EMAIL;
+
+  afterEach(() => {
+    if (prevGate === undefined) delete process.env.GATE_REMINDER_24H_ALWAYS_EMAIL;
+    else process.env.GATE_REMINDER_24H_ALWAYS_EMAIL = prevGate;
+  });
+
+  test('strict true only: unset/false/1/TRUE keep default 24h channel on sms', () => {
+    for (const val of [undefined, '', 'false', '1', 'TRUE']) {
+      if (val === undefined) delete process.env.GATE_REMINDER_24H_ALWAYS_EMAIL;
+      else process.env.GATE_REMINDER_24H_ALWAYS_EMAIL = val;
+      expect(preferencePayload({ service_reminder_24h_channel: 'sms' }, { channelEmailAvailable: true }))
+        .toMatchObject({ serviceReminder24hChannel: 'sms' });
+    }
+  });
+
+  test('gate on: promotes default 24h channel to both without changing other channels, and honors opt-outs and push', () => {
+    process.env.GATE_REMINDER_24H_ALWAYS_EMAIL = 'true';
+    expect(preferencePayload({
+      appointment_confirmation_channel: 'sms',
+      service_reminder_72h_channel: 'sms',
+      service_reminder_24h_channel: 'sms',
+      en_route_channel: 'sms',
+      tech_arrived_channel: 'sms',
+    }, { channelEmailAvailable: true })).toMatchObject({
+      appointmentConfirmationChannel: 'sms',
+      serviceReminder72hChannel: 'sms',
+      serviceReminder24hChannel: 'both',
+      enRouteChannel: 'sms',
+      techArrivedChannel: 'sms',
+    });
+
+    // Respects no-email, sms_enabled=false, email_enabled=false, explicit Text choice, and App push
+    expect(preferencePayload({ service_reminder_24h_channel: 'sms' }, { channelEmailAvailable: false }))
+      .toMatchObject({ serviceReminder24hChannel: 'sms' });
+    expect(preferencePayload({ service_reminder_24h_channel: 'sms', sms_enabled: false }, { channelEmailAvailable: true }))
+      .toMatchObject({ serviceReminder24hChannel: 'sms' });
+    expect(preferencePayload({ service_reminder_24h_channel: 'sms', email_enabled: false }, { channelEmailAvailable: true }))
+      .toMatchObject({ serviceReminder24hChannel: 'sms' });
+    expect(preferencePayload({ service_reminder_24h_channel: 'sms', email_enabled: true }, { channelEmailAvailable: true, ownerEmailEnabled: false }))
+      .toMatchObject({ serviceReminder24hChannel: 'sms' });
+    expect(preferencePayload({ service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: true }, { channelEmailAvailable: true }))
+      .toMatchObject({ serviceReminder24hChannel: 'sms' });
+    expect(preferencePayload({ service_reminder_24h_channel: 'push' }, { appPreferences: true, channelEmailAvailable: true }))
+      .toMatchObject({ serviceReminder24hChannel: 'push' });
+    expect(preferencePayload({ service_reminder_24h_channel: 'push' }, { appPreferences: false, channelEmailAvailable: true }))
+      .toMatchObject({ serviceReminder24hChannel: 'sms' });
+  });
+
+  test('gate on: tapping Text stamps explicit opt-out, renders sms on reload, and logs Text & Email -> Text', () => {
+    process.env.GATE_REMINDER_24H_ALWAYS_EMAIL = 'true';
+    const beforeRow = { service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: false, email_enabled: true };
+    const dbUpdates = notificationPrefsDbUpdates({ serviceReminder24hChannel: 'sms' }, beforeRow);
+    expect(dbUpdates).toEqual({
+      service_reminder_24h_channel: 'sms',
+      service_reminder_24h_channel_explicit: true,
+    });
+
+    const afterPayload = preferencePayload({ ...beforeRow, ...dbUpdates }, { channelEmailAvailable: true });
+    expect(afterPayload.serviceReminder24hChannel).toBe('sms');
+
+    expect(preferenceChangeItems(
+      { serviceReminder24hChannel: 'sms' },
+      beforeRow,
+      afterPayload,
+      { scope: 'Account', channelEmailAvailable: true },
+    )).toEqual([{
+      key: 'serviceReminder24hChannel',
+      label: '24-Hour Service Reminder — Delivery',
+      oldValue: 'Text & Email',
+      newValue: 'Text',
+      scope: 'Account',
+    }]);
+
+    // Echoing 'both' on an already-promoted default produces no spurious change-log entry
+    expect(preferenceChangeItems(
+      { serviceReminder24hChannel: 'both' },
+      beforeRow,
+      { serviceReminder24hChannel: 'both' },
+      { scope: 'Account', channelEmailAvailable: true },
+    )).toEqual([]);
+  });
+
+  test('gate on: legacy echoed promoted both is stripped on unrelated saves so gate rollback and email_enabled=false still apply', () => {
+    process.env.GATE_REMINDER_24H_ALWAYS_EMAIL = 'true';
+    const untouchedRow = { service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: false, sms_enabled: true, email_enabled: true };
+    const updates = { weatherAlerts: false, serviceReminder24hChannel: 'both' };
+    const channelDbUpdates = { service_reminder_24h_channel: 'both', service_reminder_24h_channel_explicit: true };
+
+    expect(stripPromoted24hEcho(updates, channelDbUpdates, untouchedRow)).toBe(true);
+    expect(channelDbUpdates).toEqual({});
+    expect(updates).toEqual({ weatherAlerts: false });
+
+    // Deliberately choosing 'both' AFTER an explicit Text opt-out is NOT stripped
+    const optedOutRow = { ...untouchedRow, service_reminder_24h_channel_explicit: true };
+    const reoptUpdates = { serviceReminder24hChannel: 'both' };
+    const reoptChannelDb = { service_reminder_24h_channel: 'both', service_reminder_24h_channel_explicit: true };
+    expect(stripPromoted24hEcho(reoptUpdates, reoptChannelDb, optedOutRow)).toBe(false);
+    expect(reoptChannelDb).toEqual({ service_reminder_24h_channel: 'both', service_reminder_24h_channel_explicit: true });
+
+    // Deliberately tapping 'sms' (opt-out) is NEVER stripped
+    const optOutUpdates = { serviceReminder24hChannel: 'sms' };
+    const optOutChannelDb = { service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: true };
+    expect(stripPromoted24hEcho(optOutUpdates, optOutChannelDb, untouchedRow)).toBe(false);
+    expect(optOutChannelDb).toEqual({ service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: true });
   });
 });

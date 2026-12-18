@@ -376,4 +376,44 @@ describe('appointment email recipient resolution (fan-out to appointment contact
     expect(dupRes.ok).toBe(true);
     expect(EmailTemplates.sendTemplate.mock.calls.map(([c]) => c.to)).toEqual(['buyer@example.com']);
   });
+
+  test('promoted 24h email skips opted-out holder fallback for phone-only service contacts while preserving SMS-failure fallback', async () => {
+    const customer = {
+      id: 'c10', first_name: 'Owner', email: 'owner@example.com', phone: '+19415551111',
+      service_contact_name: 'Tenant', service_contact_phone: '+19415552222', service_contact_email: null, service_contact_role: 'tenant',
+      service_contacts_consent_at: '2026-12-01T00:00:00Z',
+    };
+
+    // Promoted 24h email after SMS delivery: holder opted out (appointment_notify_primary=false) must NOT receive fallback email
+    mockDb({ customer, prefs: { appointment_notify_primary: false } });
+    const promoted = await AppointmentEmail.sendAppointmentReminderEmail({
+      customerId: 'c10', scheduledServiceId: 'ss10', appointmentTime: '2026-06-22T14:00:00.000Z',
+      serviceLabel: 'Quarterly Pest', kind: '24h', skipOptedOutHolderFallback: true,
+    });
+    expect(promoted.ok).toBe(false);
+    expect(promoted.reason).toBe('missing_email');
+    expect(EmailTemplates.sendTemplate).not.toHaveBeenCalled();
+
+    // Existing SMS-failure fallback (skipOptedOutHolderFallback omitted/false) still reaches the holder
+    mockDb({ customer, prefs: { appointment_notify_primary: false } });
+    const fallback = await AppointmentEmail.sendAppointmentReminderEmail({
+      customerId: 'c10', scheduledServiceId: 'ss10', appointmentTime: '2026-06-22T14:00:00.000Z',
+      serviceLabel: 'Quarterly Pest', kind: '24h',
+    });
+    expect(fallback.ok).toBe(true);
+    expect(EmailTemplates.sendTemplate.mock.calls.map(([c]) => c.to)).toEqual(['owner@example.com']);
+
+    // When a service contact DOES have an email, promoted 24h email still delivers to that service contact without emailing the opted-out holder
+    EmailTemplates.sendTemplate.mockClear();
+    mockDb({
+      customer: { ...customer, service_contact_email: 'tenant@example.com' },
+      prefs: { appointment_notify_primary: false },
+    });
+    const tenantEmail = await AppointmentEmail.sendAppointmentReminderEmail({
+      customerId: 'c10', scheduledServiceId: 'ss10', appointmentTime: '2026-06-22T14:00:00.000Z',
+      serviceLabel: 'Quarterly Pest', kind: '24h', skipOptedOutHolderFallback: true,
+    });
+    expect(tenantEmail.ok).toBe(true);
+    expect(EmailTemplates.sendTemplate.mock.calls.map(([c]) => c.to)).toEqual(['tenant@example.com']);
+  });
 });

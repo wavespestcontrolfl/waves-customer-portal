@@ -1,11 +1,12 @@
 /**
- * Appointment email fallback.
+ * Appointment notice emails (direct channel delivery and SMS-failure fallback).
  *
- * Appointment notifications are SMS-first (see services/appointment-reminders.js
- * and services/twilio.js sendTechEnRoute). When the SMS cannot be delivered —
- * landline / carrier-undeliverable / no mobile on file / blocked — these helpers
- * send the same information by email instead so the customer is not left with no
- * notice at all.
+ * Most appointment notifications are SMS-first (see services/appointment-reminders.js
+ * and services/twilio.js sendTechEnRoute), where email sends when the customer picked
+ * Email / Both, on promoted channels (e.g. new-client booking confirmations, one-time
+ * 72h reminders under GATE_REMINDER_72H_EMAIL_FIRST, and 24h reminders under
+ * GATE_REMINDER_24H_ALWAYS_EMAIL), or as an automatic fallback when SMS cannot be
+ * delivered (landline / carrier-undeliverable / no mobile on file / blocked).
  *
  * Templates (seeded by 20260616000002_seed_appointment_email_templates.js):
  *   appointment.confirmation
@@ -187,7 +188,7 @@ async function resolveEmailPrefs(customer, scheduledServiceId) {
   return prefs;
 }
 
-async function resolveRecipients(customer, { scheduledServiceId = null, eventType = null } = {}) {
+async function resolveRecipients(customer, { scheduledServiceId, eventType, skipOptedOutHolderFallback } = {}) {
   const prefs = await resolveEmailPrefs(customer, scheduledServiceId);
   const recipients = [];
   // Each recipient carries WHOSE mailbox it is: `holder` for the account
@@ -229,11 +230,12 @@ async function resolveRecipients(customer, { scheduledServiceId = null, eventTyp
   // routing follows notification prefs alone (see the recipient spec in
   // tests/appointment-email-recipients.test.js).
   let declinedByContact = false;
+  const allowHolderFallback = !skipOptedOutHolderFallback || safePrefs.appointment_notify_primary !== false;
   for (const c of getAppointmentContacts(customer, safePrefs, { skipConsentGate: true })) {
     if (declinedSlotRoles.has(c.role)) { declinedByContact = true; continue; }
     const ownEmail = slotEmailByRole.has(c.role) ? slotEmailByRole.get(c.role) : c.email;
     if (ownEmail) add(ownEmail, c.name, { holder: c.role === 'primary' });
-    else add(primary.email, primary.name, { holder: true });
+    else if (allowHolderFallback) add(primary.email, primary.name, { holder: true });
   }
   // A service-contact slot can carry an email WITHOUT a phone, so it never appears
   // in the SMS contact list above — include those addresses too so an email-only
@@ -347,7 +349,7 @@ function sanitizeRecipientPayload(customer, recipient, eventType, payload) {
   return emailWithheldFromReports(customer, recipient?.email) ? { ...payload, track_url: '' } : payload;
 }
 
-async function sendTemplate({ customerId, templateKey, eventType, payload = {}, idempotencyKey, categories = [], triggerEventId, metadata = {}, recipientFilter = null, moveHoldServiceId = null, renderedSlotMs = null, scheduledServiceId = null, stillCurrent }) {
+async function sendTemplate({ customerId, templateKey, eventType, payload = {}, idempotencyKey, categories = [], triggerEventId, metadata = {}, recipientFilter = null, moveHoldServiceId = null, renderedSlotMs = null, scheduledServiceId = null, stillCurrent, skipOptedOutHolderFallback }) {
   // Street-level address hold (owner ruling 2026-10-01): no email about a visit that is a live
   // unconfirmed hold until the office confirms. Same predicate as the SMS send step; fails closed.
   const holdVisitId = scheduledServiceId || moveHoldServiceId;
@@ -366,7 +368,7 @@ async function sendTemplate({ customerId, templateKey, eventType, payload = {}, 
 
   let recipients;
   try {
-    recipients = await resolveRecipients(customer, { scheduledServiceId, eventType });
+    recipients = await resolveRecipients(customer, { scheduledServiceId, eventType, skipOptedOutHolderFallback });
   } catch (err) {
     if (err?.code !== PROPERTY_PREFS_UNAVAILABLE) throw err;
     // Held, not skipped: the next scan re-resolves — and like the reminders'
@@ -654,7 +656,7 @@ async function lawnPrepLineForEmail({ customerId, scheduledServiceId, apptTime }
 }
 
 // kind: '72h' | '24h'. dayOnly (GATE_DAY_ONLY_PROMISE, 72h only): the day-only email, no hour anywhere.
-async function sendReminderVariant({ customerId, scheduledServiceId, appointmentTime, serviceLabel, kind, rescheduleUrl, idempotencyKey, cardHoldPolicyNote: cardHoldNoteOverride = null, dayOnly } = {}) {
+async function sendReminderVariant({ customerId, scheduledServiceId, appointmentTime, serviceLabel, kind, rescheduleUrl, idempotencyKey, cardHoldPolicyNote: cardHoldNoteOverride = null, dayOnly, skipOptedOutHolderFallback } = {}) {
   const apptTime = toDate(appointmentTime);
   const techName = await technicianFirstName(scheduledServiceId);
   const stampedLabel = await stampedPropertyLabel(scheduledServiceId);
@@ -725,6 +727,7 @@ async function sendReminderVariant({ customerId, scheduledServiceId, appointment
     metadata: { scheduled_service_id: scheduledServiceId || null, ...dayOnlyMetadata(templateKey !== eventKey) },
     moveHoldServiceId: scheduledServiceId || null,
     renderedSlotMs: apptTime ? apptTime.getTime() : null,
+    skipOptedOutHolderFallback,
   });
 }
 
