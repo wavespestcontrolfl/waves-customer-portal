@@ -138,15 +138,21 @@ function isSameDeadPaymentMethod(meta, currentPm, customerFallbackPmId = null) {
     .some(([stored, current]) => storedIdChanged(stored, current));
 }
 
-function deriveLegacyBlockedEntry(payment, meta, resolvedOriginMethodType = null) {
-  const sd = meta?.stripe_decline;
-  if (!sd || typeof sd !== 'object') return null;
-  const pmId = payment?.payment_method_id || null;
-  const pmType = [sd.payment_method_type, payment?.payment_method_type, resolvedOriginMethodType].find(Boolean) || null;
-  if (isBankMethodType(pmType)) {
-    const ach = classifyAchRetryPolicy({ failureCode: sd.code, declineCode: sd.decline_code, priorAttempts: 0 });
-    return ach.allowRetry ? null : buildBlockedEntry({ kind: 'ach', code: ach.code, pmId });
+function deriveLegacyBankBlock(sd, meta, pmId) {
+  if (!sd) {
+    if (meta?.ach_retry_count != null || meta?.deferred_reason === 'collection_hold') return null;
+    return buildBlockedEntry({ kind: 'ach', code: 'unknown', pmId });
   }
+  const ach = classifyAchRetryPolicy({ failureCode: sd.code, declineCode: sd.decline_code, priorAttempts: 0 });
+  return ach.allowRetry ? null : buildBlockedEntry({ kind: 'ach', code: ach.code, pmId });
+}
+
+function deriveLegacyBlockedEntry(payment, meta, resolvedOriginMethodType = null) {
+  const sd = meta?.stripe_decline && typeof meta.stripe_decline === 'object' ? meta.stripe_decline : null;
+  const pmId = payment?.payment_method_id || null;
+  const pmType = [sd?.payment_method_type, payment?.payment_method_type, resolvedOriginMethodType].find(Boolean) || null;
+  if (isBankMethodType(pmType)) return deriveLegacyBankBlock(sd, meta, pmId);
+  if (!sd) return null;
   const card = classifyMonthlyAutopayCardDecline({}, { metadata: meta });
   return card.hardDecline ? buildBlockedEntry({ kind: 'card', code: card.code, pmId }) : null;
 }

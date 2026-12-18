@@ -82,6 +82,7 @@ function needsPolicyEnforcement(payment, originalMeta) {
   if (originalMeta.ladder_exhausted || originalMeta.hard_decline_no_retry || originalMeta.ach_no_retry) return true;
   if (Array.isArray(originalMeta.blocked_methods) && originalMeta.blocked_methods.length > 0) return true;
   if (originalMeta.stripe_decline) return true;
+  if (payment?.payment_method_id && !isNeverAttemptedHoldDeferral(payment)) return true;
   return Number(payment.retry_count || 0) >= MAX_ACH_RETRY_RUNGS
     || countPriorAchRetries(payment, originalMeta) >= MAX_ACH_RETRY_RUNGS;
 }
@@ -112,29 +113,26 @@ async function resolveOriginMethodTypeStrict(payment, customer, originalMeta, db
 }
 
 async function guardPreChargeRetryPolicy({ payment, customer, originalMeta, db = defaultDb }) {
-  if (!needsPolicyEnforcement(payment, originalMeta)) return { attemptedMethodType: null, assertSelectedMethod: null };
+  if (!needsPolicyEnforcement(payment, originalMeta)) {
+    return { attemptedMethodType: null, originMethodType: null, assertSelectedMethod: null, initialPaymentMetadata: null };
+  }
   await assertNoCollectionHold(payment.customer_id, db);
   const originMethodType = await resolveOriginMethodTypeStrict(payment, customer, originalMeta, db);
   const currentPm = await loadChargeableMethodStrict(customer, db);
   await maybeRescheduleLegacyHardDecline({ payment, customer, originalMeta, currentPm, originMethodType, db });
   const fallbackPmId = customer?.autopay_payment_method_id || null;
   assertMethodAllowedForRetry({ payment, originalMeta, selectedPm: currentPm, customerFallbackPmId: fallbackPmId, originMethodType });
+  const carriedBlocks = collectBlockedEntries(payment, originalMeta, originMethodType)
+    .map(({ from_legacy: _unused, ...clean }) => clean);
   return {
     attemptedMethodType: currentPm?.method_type || null,
+    originMethodType,
+    initialPaymentMetadata: carriedBlocks.length ? { blocked_methods: carriedBlocks } : null,
     // Re-enforced inside StripeService.charge() against the EXACT selected method (closes TOCTOU race).
     assertSelectedMethod: (selectedPm) => assertMethodAllowedForRetry({
       payment, originalMeta, selectedPm, customerFallbackPmId: fallbackPmId, originMethodType,
     }),
   };
-}
-
-async function carryBlockedMethodsToProcessingPayment({ payment, newPayment, originalMeta, db = defaultDb }) {
-  if (!newPayment?.id || newPayment.status !== 'processing') return;
-  const entries = collectBlockedEntries(payment, originalMeta).map(({ from_legacy: _unused, ...clean }) => clean);
-  if (!entries.length) return;
-  await db('payments').where({ id: newPayment.id }).update({
-    metadata: mergePaymentMetadata(db, { blocked_methods: entries }),
-  }).catch(() => {});
 }
 
 function extractErrorMethodType(err) {
@@ -144,9 +142,16 @@ function extractErrorMethodType(err) {
 }
 
 async function resolveAttemptedMethodType(customer, err, payment, preChargeType, db = defaultDb) {
-  const direct = preChargeType || extractErrorMethodType(err);
-  if (direct) return direct;
-  const pmId = [err?.paymentRecord?.payment_method_id, payment?.payment_method_id, customer?.autopay_payment_method_id].find(Boolean);
+  // Prefer the actual failed attempt's method over the preliminary pre-charge read
+  // so a mid-flight method switch never misclassifies the failure.
+  const errDirect = extractErrorMethodType(err);
+  if (errDirect) return errDirect;
+  if (err?.paymentRecord?.payment_method_id) {
+    const attemptSnap = await loadFailingMethodSnapshot(customer.id, err.paymentRecord.payment_method_id, db);
+    if (attemptSnap?.method_type) return attemptSnap.method_type;
+  }
+  if (preChargeType) return preChargeType;
+  const pmId = [payment?.payment_method_id, customer?.autopay_payment_method_id].find(Boolean);
   const snap = await loadFailingMethodSnapshot(customer.id, pmId, db);
   return snap?.method_type || null;
 }
@@ -251,14 +256,19 @@ function formatFinalFailureReason({ stoppedEarly, finalRetryCount, message }) {
   return stopped ? `Final retry failed (retry ladder stopped): ${message}` : `Final retry failed: ${message}`;
 }
 
-async function evaluateRetryFailure({ payment, originalMeta = {}, customer, err, newRetryCount, attemptedMethodType, db }) {
+function resolveGraceExpiry({ stoppedPreCharge, achCapHit, actualAttemptRecorded, newRetryCount, payment, err, methodType }) {
+  if (stoppedPreCharge || achCapHit || !actualAttemptRecorded || newRetryCount >= MAX_CARD_RETRY_RUNGS) return false;
+  return isRetryHardDeclineExpired(payment, err, methodType);
+}
+
+async function evaluateRetryFailure({ payment, originalMeta = {}, customer, err, newRetryCount, attemptedMethodType, originMethodType = null, db }) {
   const methodType = await resolveAttemptedMethodType(customer, err, payment, attemptedMethodType, db || defaultDb);
   const isBank = isBankMethodType(methodType);
-  const priorAchRetries = countPriorAchRetries(payment, originalMeta);
-  const achCapHit = isBank && (priorAchRetries + 1) >= MAX_ACH_RETRY_RUNGS;
+  const priorAchRetries = countPriorAchRetries(payment, originalMeta, originMethodType);
+  const actualAttemptRecorded = Boolean(err?.paymentRecord?.id);
+  const achCapHit = isBank && actualAttemptRecorded && (priorAchRetries + 1) >= MAX_ACH_RETRY_RUNGS;
   const stoppedPreCharge = isStoppedPreCharge(err);
-  const hardDeclineGraceExpired = !stoppedPreCharge && !achCapHit && newRetryCount < MAX_CARD_RETRY_RUNGS
-    && isRetryHardDeclineExpired(payment, err, methodType);
+  const hardDeclineGraceExpired = resolveGraceExpiry({ stoppedPreCharge, achCapHit, actualAttemptRecorded, newRetryCount, payment, err, methodType });
   const stoppedEarly = stoppedPreCharge || achCapHit || hardDeclineGraceExpired;
   const isFinalFailure = stoppedEarly || newRetryCount >= MAX_CARD_RETRY_RUNGS;
   const finalRetryCount = stoppedPreCharge ? payment.retry_count : newRetryCount;
@@ -303,6 +313,5 @@ function buildFinalFailureCopy({ err, hardDeclineGraceExpired, isBank, achCapHit
 
 module.exports = {
   RETRY_POLICY_LOOKUP_FAILED, RETRY_POLICY_RESCHEDULED, guardPreChargeRetryPolicy,
-  carryBlockedMethodsToProcessingPayment, graceAnchorForPayment,
-  planRetrySchedule, evaluateRetryFailure, buildFinalFailureCopy,
+  graceAnchorForPayment, planRetrySchedule, evaluateRetryFailure, buildFinalFailureCopy,
 };

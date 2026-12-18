@@ -479,7 +479,7 @@ describe('billing-cron dead-card stop with 6-day grace (#13)', () => {
     expect(step3Final.patch.failure_reason).toContain('retry ladder stopped');
   });
 
-  test('replacing a hard-declined card with an async processing ACH carries blocked_methods onto the new processing row', async () => {
+  test('replacing a hard-declined card with an async processing ACH passes blocked_methods atomically into StripeService.charge initialPaymentMetadata', async () => {
     mockCustomer = { ...CUSTOMER, autopay_payment_method_id: 'pm-bank-1' };
     mockChargeableMethod = { ...BANK_PM };
     mockFailedPayments = [failedMonthlyRow({
@@ -493,16 +493,15 @@ describe('billing-cron dead-card stop with 6-day grace (#13)', () => {
         blocked_methods: [{ kind: 'card', code: 'expired_card', pm_id: 'pm-card-1', stripe_pm_id: 'pm_stripe_dead_1', pm_exp: '01/2026' }],
       }),
     })];
-    StripeService.charge.mockResolvedValue({ id: 'pay-ach-proc-2', status: 'processing', amount: '55.30' });
+    StripeService.charge.mockImplementation(async (_cid, _amt, _desc, _meta, _key, opts) => {
+      expect(opts?.initialPaymentMetadata?.blocked_methods).toEqual([
+        expect.objectContaining({ kind: 'card', pm_id: 'pm-card-1' }),
+      ]);
+      return { id: 'pay-ach-proc-2', status: 'processing', amount: '55.30' };
+    });
 
     await BillingCron.processPaymentRetries();
-
-    const carryUpdate = mockPaymentUpdates.find((u) => u.id === 'pay-ach-proc-2');
-    expect(carryUpdate).toBeTruthy();
-    const carried = JSON.parse(carryUpdate.patch.metadata.bindings[0]);
-    expect(carried.blocked_methods).toEqual([
-      expect.objectContaining({ kind: 'card', pm_id: 'pm-card-1' }),
-    ]);
+    expect(StripeService.charge).toHaveBeenCalledTimes(1);
   });
 
   test('2 prior card failures followed by switching to ACH still allows an ACH debit (card failures do not consume ACH retry allowance)', async () => {

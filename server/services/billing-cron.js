@@ -28,7 +28,6 @@ const {
   RETRY_POLICY_LOOKUP_FAILED,
   RETRY_POLICY_RESCHEDULED,
   guardPreChargeRetryPolicy,
-  carryBlockedMethodsToProcessingPayment,
   graceAnchorForPayment,
   planRetrySchedule,
   evaluateRetryFailure,
@@ -1357,6 +1356,7 @@ const BillingCron = {
       let originalMeta = {};
       let baseAmount = parseFloat(payment.amount);
       let attemptedMethodType = null;
+      let originMethodType = null;
       // ADMIN-BUG-R11: set inside the monthly charge's collection lock below
       // when a concurrent collector (Charge now, or this same sweep for a
       // different rung) already took this obligation between the
@@ -1449,6 +1449,7 @@ const BillingCron = {
             }
             const preCharge = await guardPreChargeRetryPolicy({ payment, customer: lockedCustomer, originalMeta });
             attemptedMethodType = preCharge.attemptedMethodType;
+            originMethodType = preCharge.originMethodType;
             // Month-of-obligation stamp: this retry collects the ORIGINAL
             // failed attempt's month (obligationMonth, resolved above), not
             // the month the rung happens to land in — a July decline
@@ -1459,7 +1460,12 @@ const BillingCron = {
               tier: monthlyCustomer?.waveguard_tier || '',
               billed_month: obligationMonth || undefined,
             }, retryIdempotencyKey];
-            if (preCharge.assertSelectedMethod) chargeArgs.push({ assertSelectedMethod: preCharge.assertSelectedMethod });
+            if (preCharge.assertSelectedMethod || preCharge.initialPaymentMetadata) {
+              chargeArgs.push({
+                ...(preCharge.assertSelectedMethod ? { assertSelectedMethod: preCharge.assertSelectedMethod } : {}),
+                ...(preCharge.initialPaymentMetadata ? { initialPaymentMetadata: preCharge.initialPaymentMetadata } : {}),
+              });
+            }
             const charged = await service.charge(...chargeArgs);
             return { charged };
           }, {
@@ -1486,6 +1492,7 @@ const BillingCron = {
         } else {
           const preCharge = await guardPreChargeRetryPolicy({ payment, customer, originalMeta });
           attemptedMethodType = preCharge.attemptedMethodType;
+          originMethodType = preCharge.originMethodType;
           const oneTimeArgs = [
             payment.customer_id,
             baseAmount,
@@ -1496,7 +1503,12 @@ const BillingCron = {
             // lifecycle notices must stay behind the 8AM-8PM send window.
             { initiated_by: 'machine' },
           ];
-          if (preCharge.assertSelectedMethod) oneTimeArgs.push({ assertSelectedMethod: preCharge.assertSelectedMethod });
+          if (preCharge.assertSelectedMethod || preCharge.initialPaymentMetadata) {
+            oneTimeArgs.push({
+              ...(preCharge.assertSelectedMethod ? { assertSelectedMethod: preCharge.assertSelectedMethod } : {}),
+              ...(preCharge.initialPaymentMetadata ? { initialPaymentMetadata: preCharge.initialPaymentMetadata } : {}),
+            });
+          }
           newPayment = await service.chargeOneTime(...oneTimeArgs);
         }
 
@@ -1701,7 +1713,7 @@ const BillingCron = {
             .catch((updateErr) => logger.error(`[billing-cron] Could not supersede retry-attempt row ${err.paymentRecord.id}: ${updateErr.message}`));
         }
 
-        const retryEval = await evaluateRetryFailure({ payment, originalMeta, customer, err, newRetryCount, attemptedMethodType });
+        const retryEval = await evaluateRetryFailure({ payment, originalMeta, customer, err, newRetryCount, attemptedMethodType, originMethodType });
         if (retryEval.isFinalFailure) {
           // Final failure — escalate
           const { finalRetryCount, failureReason, hardDeclineGraceExpired, isBank, achCapHit, finalLogExtra } = retryEval;
@@ -2046,7 +2058,6 @@ const BillingCron = {
               superseded_by_retry: true,
             }),
           });
-        await carryBlockedMethodsToProcessingPayment({ payment, newPayment, originalMeta });
       } catch (supersedeErr) {
         logger.error(`[billing-cron] CRITICAL: retry charged (payment ${newPayment?.id}) but supersede update on original ${payment.id} failed: ${supersedeErr.message}`);
         // Minimal fallback: disarm the sweep AND mark the row

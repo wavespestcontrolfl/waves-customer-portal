@@ -1985,7 +1985,7 @@ const StripeService = {
    *   same request but provides no cross-process dedupe.
    * @returns {object} payments table row
    */
-  async charge(customerId, amountDollars, description, metadata = {}, idempotencyKey = null, { operatorOverride = false, overrideTrail = null, assertSelectedMethod = null } = {}) {
+  async charge(customerId, amountDollars, description, metadata = {}, idempotencyKey = null, { operatorOverride = false, overrideTrail = null, assertSelectedMethod = null, initialPaymentMetadata = null } = {}) {
     const stripe = getStripe();
     if (!stripe) throw new Error('Stripe not configured');
     // Default-on: an active collections DISPUTE hold refuses monthly dues and
@@ -2349,6 +2349,7 @@ const StripeService = {
             // the retry sweep's already-collected guard match on this
             // (metadata-first, payment_date window only as legacy fallback).
             ...(metadata.billed_month ? { billed_month: metadata.billed_month } : {}),
+            ...(initialPaymentMetadata && status === 'processing' ? initialPaymentMetadata : {}),
             // Stripe's settlement moment, so readers never wait on the
             // succeeded webhook for it (Codex #4996 r14): an off-session
             // intent is created, confirmed and charged in one request, so a
@@ -2472,9 +2473,12 @@ const StripeService = {
   // ladder) stamp `initiated_by: 'machine'` — the webhook's send-window
   // provenance classifier otherwise reads a bare 'one_time' PI as the
   // customer's own payment and texts its ACH lifecycle notices at night.
-  async chargeOneTime(customerId, amount, description, idempotencyKey = null, metadata = {}, { operatorOverride = false, overrideTrail = null, assertSelectedMethod = null } = {}) {
+  async chargeOneTime(customerId, amount, description, idempotencyKey = null, metadata = {}, { operatorOverride = false, overrideTrail = null, assertSelectedMethod = null, initialPaymentMetadata = null } = {}) {
     return this.charge(customerId, amount, description, { type: 'one_time', ...metadata }, idempotencyKey, {
-      operatorOverride, ...(overrideTrail ? { overrideTrail } : {}), ...(assertSelectedMethod ? { assertSelectedMethod } : {}),
+      operatorOverride,
+      ...(overrideTrail ? { overrideTrail } : {}),
+      ...(assertSelectedMethod ? { assertSelectedMethod } : {}),
+      ...(initialPaymentMetadata ? { initialPaymentMetadata } : {}),
     });
   },
 
