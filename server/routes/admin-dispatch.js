@@ -928,6 +928,52 @@ router.get('/:serviceId/promises', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/dispatch/:serviceId/agreement-status — pre-visit check for unsigned
+// or missing written agreements (e.g. Bora-Care / WDO wood treatment contracts per
+// FL Rule 5E-14.105). Techs read only their own assigned visit in scope; admins read
+// any visit. Never blocks job completion or billing.
+router.get('/:serviceId/agreement-status', async (req, res, next) => {
+  try {
+    const svc = await db('scheduled_services')
+      .where({ id: req.params.serviceId })
+      .first('id', 'customer_id', 'technician_id', 'service_type', 'service_key_snapshot', 'source_estimate_id', 'status', 'scheduled_date');
+    if (!svc) return res.status(404).json({ error: 'Service not found' });
+    const ownershipError = completionOwnershipError({
+      role: req.techRole,
+      actorTechnicianId: req.technicianId,
+      assignedTechnicianId: svc.technician_id,
+    });
+    if (ownershipError) return res.status(ownershipError.status).json(ownershipError.payload);
+    if (!technicianVisitRowInScope(req, svc)) {
+      return res.status(403).json({ error: 'Not assigned to this service', code: 'service_not_assigned' });
+    }
+    const completionProfile = await resolveCompletionProfileForScheduledService(svc).catch(() => null);
+    const result = await require('../services/pending-visit-agreement').loadVisitAgreementStatus(svc, {
+      db,
+      completionProfile,
+    });
+    res.json(result);
+  } catch (err) { next(err); }
+});
+
+// POST /api/admin/dispatch/:serviceId/agreement-resend — admin-only 1-tap resend of an
+// open unsigned agreement signing link for a scheduled visit (matches card-request auth).
+router.post('/:serviceId/agreement-resend', requireAdmin, async (req, res, next) => {
+  try {
+    const result = await require('../services/pending-visit-agreement').resendVisitAgreementEmail({
+      serviceId: req.params.serviceId,
+      contractId: req.body?.contractId,
+      req,
+      db,
+    });
+    if (!result.ok) return res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+    res.json({ ok: true, sentTo: result.sentTo });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message, code: err.code });
+    next(err);
+  }
+});
+
 // POST /api/admin/dispatch/:serviceId/voice-facts — voice fill for the Fast
 // Complete report flow (GATE_FAST_COMPLETE_REPORT): where the technician
 // put product down (Inside / Outside / Garage) and the pests they named, read

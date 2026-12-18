@@ -44168,7 +44168,55 @@
     {"id":"f668eff39b4ff84cd22f23c3","module":"WorkQueue.jsx","ui":{"file":"client/src/pages/admin/WorkQueue.jsx","line":52,"handler":"inline action"},"operation":{"method":"GET","endpoint":"/admin/calls","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"mxUOuLUdL569q078LAxTSOX0gbwDTNNA_SvOMW0ttKQ","exception":{"review":"2026-12-15 focused Vitest and fixture browser checks","reason":"Read-only staff queue preview. No write or Intelligence Bar action."}},
     {"id":"f889587e36dbc45ce5316449","module":"Customer360OutlinesSection.jsx","ui":{"file":"client/src/components/admin/Customer360OutlinesSection.jsx","line":72,"handler":"Customer360OutlinesSection"},"operation":{"method":"GET","endpoint":"/admin/dispatch/customers/:param/property-outlines","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"PMemXkk5CewvUe7yYJ6eGs0VS3zbDvuAaYAnRKlIqF8","exception":{"review":"Owner 2026-12-15 (PACK, MAKE THEM ALL OPTIONAL FOR NOW): optional desktop Property Outlines viewer & tracer in Customer 360 (Customer360OutlinesSection.jsx). Reads saved Pest/Lawn/Mosquito outlines and target visit via GET /admin/dispatch/customers/:customerId/property-outlines (requireAdmin). Tests: customer-property-outlines.test.js, Customer360OutlinesSection.test.jsx.","reason":"Interactive visual satellite map viewer/tracer in Customer 360; not an Intelligence Bar text command."}},
     {"id":"14b770db5b69e4781118f2ba","module":"StaffCallRingCard.jsx","ui":{"file":"client/src/components/admin/StaffCallRingCard.jsx","line":89,"handler":"toggleStaffPhone"},"operation":{"method":"PUT","endpoint":"/admin/settings/call-routing/staff-ring","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"L6jA0Iy5j8ghQmtTGBCbpgZfFFUG-8cpwrpJCdaAr-o","exception":{"review":"Owner 2026-12-15 (staff call ring toggle): admin-only instant switch in Communications -> Routing (StaffCallRingCard.jsx) backed by GET/PUT /admin/settings/call-routing/staff-ring and isolated staff_call_ring system_settings row.","reason":"Admin-only phone forwarding availability toggle in Call Routing settings; live telephony routing stays under explicit admin switch rather than an Intelligence Bar command."}},
-    {"id":"eb24f9c6085d4313c059bc24","module":"StaffCallRingCard.jsx","ui":{"file":"client/src/components/admin/StaffCallRingCard.jsx","line":78,"handler":"StaffCallRingCard"},"operation":{"method":"GET","endpoint":"/admin/settings/call-routing/staff-ring","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"pCZe_cVRTF1M-oLppdylhUF6R0EOoTRqgrz_OlqHZsE","exception":{"review":"Owner 2026-12-15 (staff call ring toggle): admin-only instant switch in Communications -> Routing (StaffCallRingCard.jsx) backed by GET/PUT /admin/settings/call-routing/staff-ring and isolated staff_call_ring system_settings row.","reason":"Admin-only phone forwarding availability toggle in Call Routing settings; live telephony routing stays under explicit admin switch rather than an Intelligence Bar command."}}
+    {"id":"eb24f9c6085d4313c059bc24","module":"StaffCallRingCard.jsx","ui":{"file":"client/src/components/admin/StaffCallRingCard.jsx","line":78,"handler":"StaffCallRingCard"},"operation":{"method":"GET","endpoint":"/admin/settings/call-routing/staff-ring","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"pCZe_cVRTF1M-oLppdylhUF6R0EOoTRqgrz_OlqHZsE","exception":{"review":"Owner 2026-12-15 (staff call ring toggle): admin-only instant switch in Communications -> Routing (StaffCallRingCard.jsx) backed by GET/PUT /admin/settings/call-routing/staff-ring and isolated staff_call_ring system_settings row.","reason":"Admin-only phone forwarding availability toggle in Call Routing settings; live telephony routing stays under explicit admin switch rather than an Intelligence Bar command."}},
+    {
+      "id": "7fa41561416cede296564b7b",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/VisitAgreementBanner.jsx",
+        "line": 92,
+        "handler": "useVisitAgreementState"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/dispatch/:param/agreement-status",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "j8Ni1S5iGGtfMgRIAEkoHuA14aU1PwWCVHpLj7C-5bk",
+      "evidence": [
+        "server/tests/pending-visit-agreement.test.js",
+        "client/src/components/schedule/VisitAgreementBanner.test.jsx"
+      ],
+      "exception": {
+        "review": "Unsigned agreement pre-visit warning & closeout signing link (owner 2026-12-18 \"both\"): source review, fail-first server guard tests, and client RTL + visual checks.",
+        "reason": "Read-only pre-visit agreement status check on VisitAgreementBanner over GET /admin/dispatch/:param/agreement-status; zero mutations and no Intelligence Bar parity claim."
+      }
+    },
+    {
+      "id": "8b0d92960b90335e6bdf91ca",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/VisitAgreementBanner.jsx",
+        "line": 105,
+        "handler": "sendResend"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/dispatch/:param/agreement-resend",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "U3k5OKRYAFU0SNAoetoJAuLMgS7IUp4Eq74fVgbAdWw",
+      "evidence": [
+        "server/tests/pending-visit-agreement.test.js",
+        "client/src/components/schedule/VisitAgreementBanner.test.jsx"
+      ],
+      "exception": {
+        "review": "Unsigned agreement pre-visit warning & closeout signing link (owner 2026-12-18 \"both\"): source review, fail-first server guard tests, and client RTL + visual checks.",
+        "reason": "Admin-only 1-tap resend button on VisitAgreementBanner over POST /admin/dispatch/:param/agreement-resend (requireAdmin + window.confirm); no Intelligence Bar parity claim."
+      }
+    }
   ],
   "backend": {
     "server/routes/admin-ads.js": {
