@@ -111,25 +111,33 @@ function PraiseCardItem({ card, onDone }) {
 
 export default function ReviewPraiseCardInline({ customerId, onSent }) {
   const [cards, setCards] = useState([]);
+  const [loadedCustomerId, setLoadedCustomerId] = useState(null);
 
   useEffect(() => {
-    if (!customerId) {
-      setCards([]);
-      return undefined;
-    }
+    setCards([]);
+    setLoadedCustomerId(null);
+    if (!customerId) return undefined;
     let cancelled = false;
     loadApi()
       .then((api) => api.request(`/admin/reviews/praise-cards?customerId=${encodeURIComponent(customerId)}`))
       .then((res) => {
-        if (!cancelled) setCards(Array.isArray(res?.cards) ? res.cards : []);
+        if (cancelled) return;
+        const rows = Array.isArray(res?.cards) ? res.cards : [];
+        setCards(rows.filter((c) => !c.customerId || String(c.customerId) === String(customerId)));
+        setLoadedCustomerId(String(customerId));
       })
       .catch(() => {
-        if (!cancelled) setCards([]);
+        if (cancelled) return;
+        setCards([]);
+        setLoadedCustomerId(String(customerId));
       });
     return () => { cancelled = true; };
   }, [customerId]);
 
-  if (!cards.length) return null;
+  const visibleCards = customerId && loadedCustomerId === String(customerId)
+    ? cards.filter((c) => !c.customerId || String(c.customerId) === String(customerId))
+    : [];
+  if (!visibleCards.length) return null;
 
   const handleDone = (alertId, outcome) => {
     setCards((prev) => prev.filter((c) => c.alertId !== alertId));
@@ -138,7 +146,7 @@ export default function ReviewPraiseCardInline({ customerId, onSent }) {
 
   return (
     <div>
-      {cards.map((card) => (
+      {visibleCards.map((card) => (
         <PraiseCardItem key={card.alertId} card={card} onDone={handleDone} />
       ))}
     </div>

@@ -82,4 +82,116 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
     });
     expect(res).toEqual({ created: false, reason: 'gate_off' });
   });
+
+  test('handleInboundSmsForPraise builds a valid composeAdminAlert spec with action and /admin/communications?thread= link', async () => {
+    const alertCompose = require('../services/admin-alert-compose');
+    const captured = [];
+    const raiseSpy = jest.spyOn(alertCompose, 'raiseAdminAlert').mockImplementation(async (cat, spec, opts) => {
+      const composed = alertCompose.composeAdminAlert(spec);
+      captured.push({ cat, spec, opts, composed });
+      return { id: 'alert-new' };
+    });
+    const fakeDb = (table) => {
+      const chain = {
+        where: () => chain,
+        whereRaw: () => chain,
+        whereIn: () => chain,
+        whereNull: () => chain,
+        whereNotNull: () => chain,
+        andWhere: () => chain,
+        first: async () => null,
+      };
+      return chain;
+    };
+    try {
+      const res = await Praise.handleInboundSmsForPraise({
+        db: fakeDb,
+        customer: { id: 'cust-42', first_name: 'Pat', last_name: 'Rivera', phone: '+19415550199' },
+        smsLogId: 'sms-42',
+        body: "Great job Adam..haven't seen a one.",
+        invokeModel: async () => ({ parsed: { is_praise: true, has_open_question: false, reason: 'praise' } }),
+        env: { GATE_REVIEW_PRAISE_CARD: 'true' },
+      });
+      expect(res.created).toBe(true);
+      expect(captured).toHaveLength(1);
+      expect(captured[0].spec.action).toBe('send review link to Pat');
+      expect(captured[0].spec.link).toBe('/admin/communications?thread=cust-42');
+      expect(captured[0].composed.headline).toBe('Comms — send review link to Pat');
+    } finally {
+      raiseSpy.mockRestore();
+    }
+  });
+
+  test('approvePraiseCard passes body + skipLegacyFollowup, handles deferred queued sends, and rejects expired cards', async () => {
+    const ReviewService = require('../services/review-request');
+    const episodes = require('../services/admin-alert-episodes');
+    const sendSpy = jest.spyOn(ReviewService, 'sendOutreachTouch');
+    const closeSpy = jest.spyOn(episodes, 'closeAdminAlertIds').mockResolvedValue(1);
+    const seqUpdates = [];
+    const makeDb = (alertRow) => (table) => {
+      let checkingDone = false;
+      const chain = {
+        where: () => chain,
+        whereIn: (col) => { if (col === 'resolution') checkingDone = true; return chain; },
+        whereRaw: () => chain,
+        whereNull: () => chain,
+        whereNotNull: () => chain,
+        andWhere: () => chain,
+        first: async () => {
+          if (table === 'notifications') return checkingDone ? null : alertRow;
+          if (table === 'customers') return { id: 'cust-7', first_name: 'Pat', phone: '+19415550199', has_left_google_review: false };
+          return null;
+        },
+        update: async (patch) => {
+          if (table === 'review_sequences') seqUpdates.push(patch);
+          return 1;
+        },
+      };
+      return chain;
+    };
+
+    try {
+      // 1. Expired card is rejected with 410 before sending
+      const expired = await Praise.approvePraiseCard({
+        db: makeDb({ id: 'a-exp', metadata: { customerId: 'cust-7', expiresAt: '2026-12-17T00:00:00Z' } }),
+        alertId: 'a-exp',
+        now: new Date('2026-12-18T12:00:00Z'),
+      });
+      expect(expired).toEqual({ statusCode: 410, error: 'Praise card has expired.' });
+      expect(sendSpy).not.toHaveBeenCalled();
+
+      // 2. Live send passes body (not customBody) and skipLegacyFollowup: true
+      sendSpy.mockResolvedValueOnce({ ok: true, sent: true, requestId: 'req-1' });
+      const sentRes = await Praise.approvePraiseCard({
+        db: makeDb({ id: 'a-1', metadata: { customerId: 'cust-7', firstName: 'Pat', expiresAt: '2026-12-20T00:00:00Z' } }),
+        alertId: 'a-1',
+        body: 'So glad it helped, Pat! Mind sharing how your Waves visit went?',
+        now: new Date('2026-12-18T12:00:00Z'),
+      });
+      expect(sentRes.statusCode).toBe(200);
+      expect(sentRes.payload).toMatchObject({ ok: true, sent: true, queued: false, requestId: 'req-1' });
+      expect(sendSpy.mock.calls[0][0]).toMatchObject({
+        body: 'So glad it helped, Pat! Mind sharing how your Waves visit went?\n\n{review_url}',
+        skipLegacyFollowup: true,
+        strictChannel: true,
+      });
+      expect(sendSpy.mock.calls[0][0].customBody).toBeUndefined();
+      expect(closeSpy).toHaveBeenCalledWith(expect.any(Function), ['a-1'], 'praise_sent', { resolution: 'praise_sent' });
+
+      // 3. Durably queued send (deferred + requestId) closes sequence & alert as praise_queued
+      sendSpy.mockResolvedValueOnce({ ok: false, deferred: true, requestId: 'req-q', nextAllowedAt: '2026-12-19T14:00:00Z' });
+      const queuedRes = await Praise.approvePraiseCard({
+        db: makeDb({ id: 'a-2', metadata: { customerId: 'cust-7', firstName: 'Pat', expiresAt: '2026-12-20T00:00:00Z' } }),
+        alertId: 'a-2',
+        now: new Date('2026-12-18T12:00:00Z'),
+      });
+      expect(queuedRes.statusCode).toBe(200);
+      expect(queuedRes.payload).toMatchObject({ ok: true, sent: false, queued: true, deferred: true, requestId: 'req-q' });
+      expect(closeSpy).toHaveBeenCalledWith(expect.any(Function), ['a-2'], 'praise_queued', { resolution: 'praise_queued' });
+      expect(seqUpdates).toHaveLength(2);
+    } finally {
+      sendSpy.mockRestore();
+      closeSpy.mockRestore();
+    }
+  });
 });

@@ -223,7 +223,8 @@ async function loadCustomerWarnings(db, customerId, now = new Date()) {
 async function hasPraiseCardWithinCooldown(db, customerId, now = new Date()) {
   const since = new Date(now.getTime() - PRAISE_COOLDOWN_DAYS * 86400000);
   const sentAlert = await db('notifications')
-    .where({ recipient_type: 'admin', category: PRAISE_CARD_CATEGORY, resolution: 'praise_sent' })
+    .where({ recipient_type: 'admin', category: PRAISE_CARD_CATEGORY })
+    .whereIn('resolution', ['praise_sent', 'praise_queued'])
     .whereRaw("metadata->>'customerId' = ?", [String(customerId)])
     .where('done_at', '>=', since)
     .first('id')
@@ -281,9 +282,9 @@ async function buildAndRaisePraiseAlert({ db, customer, smsLogId, dedupeKey, bod
       area: 'Comms',
       severity: 'needs-you',
       who: 'person',
-      headline: sanitizeAlertText(`Comms — send review link to ${firstName}`, 60),
+      action: sanitizeAlertText(`send review link to ${firstName}`, 50),
       why: sanitizeAlertText(`${firstName} texted positive feedback and has not reviewed Waves yet.`, 110),
-      link: `/admin/messages?customerId=${customer.id}`,
+      link: `/admin/communications?thread=${encodeURIComponent(customer.id)}`,
       doneWhen: 'praise_sent',
       subject: { type: 'customer', id: customer.id, label: customerName },
     },
@@ -350,17 +351,20 @@ function parseAlertMeta(raw) {
   try { return JSON.parse(raw); } catch { return {}; }
 }
 
-async function loadOpenPraiseCardContext(db, alertId) {
+async function loadOpenPraiseCardContext(db, alertId, now = new Date()) {
   const alert = await db('notifications')
     .where({ id: alertId, recipient_type: 'admin', category: PRAISE_CARD_CATEGORY })
     .whereNull('done_at')
     .first();
   if (!alert) return { statusCode: 404, error: 'Praise card is no longer open.' };
+  if (!isUnexpiredPraiseAlert(alert, now.getTime())) {
+    return { statusCode: 410, error: 'Praise card has expired.' };
+  }
   const meta = parseAlertMeta(alert.metadata);
   const customerId = meta.customerId || meta.subject?.id || null;
   const customer = customerId ? await db('customers').where({ id: customerId }).first() : null;
   if (!customer) return { statusCode: 404, error: 'Customer not found.' };
-  const elig = await evaluateCustomerPraiseEligibility(db, customer);
+  const elig = await evaluateCustomerPraiseEligibility(db, customer, now);
   if (!elig.eligible) return { statusCode: 409, error: `Cannot send praise review ask (${elig.reason}).` };
   return { alert, meta, customer };
 }
@@ -373,8 +377,17 @@ function resolveApprovalText(templateId, body, meta, customer) {
   return { chosenTemplate, check: validatePraiseApprovalCopy(rawBody) };
 }
 
-async function approvePraiseCard({ db = require('../models/db'), alertId, templateId, body } = {}) {
-  const ctx = await loadOpenPraiseCardContext(db, alertId);
+async function finalizeApprovedPraiseCard(db, alertId, customerId, resolution) {
+  await db('review_sequences')
+    .where({ customer_id: customerId, status: 'active' })
+    .update({ status: 'stopped', stop_reason: 'praise_card_approved', next_run_at: null, completed_at: new Date(), updated_at: new Date() })
+    .catch(() => {});
+  const { closeAdminAlertIds } = require('./admin-alert-episodes');
+  await closeAdminAlertIds(db, [alertId], resolution, { resolution });
+}
+
+async function approvePraiseCard({ db = require('../models/db'), alertId, templateId, body, now = new Date() } = {}) {
+  const ctx = await loadOpenPraiseCardContext(db, alertId, now);
   if (ctx.error) return ctx;
   const { alert, meta, customer } = ctx;
   const { chosenTemplate, check } = resolveApprovalText(templateId, body, meta, customer);
@@ -385,20 +398,29 @@ async function approvePraiseCard({ db = require('../models/db'), alertId, templa
     customer,
     channel: 'sms',
     templateId: chosenTemplate,
-    customBody: `${check.clean}\n\n{review_url}`,
+    body: `${check.clean}\n\n{review_url}`,
     triggeredBy: 'praise_card',
     strictChannel: true,
+    skipLegacyFollowup: true,
   });
-  if (!sendResult?.ok || !sendResult?.sent) {
+  const sent = Boolean(sendResult?.ok && sendResult?.sent);
+  const queued = Boolean(!sent && sendResult?.deferred && sendResult?.requestId);
+  if (!sent && !queued) {
     return { statusCode: 409, error: sendResult?.reason || 'Could not send review text.' };
   }
-  await db('review_sequences')
-    .where({ customer_id: customer.id, status: 'active' })
-    .update({ status: 'stopped', stop_reason: 'praise_card_approved', next_run_at: null, completed_at: new Date(), updated_at: new Date() })
-    .catch(() => {});
-  const { closeAdminAlertIds } = require('./admin-alert-episodes');
-  await closeAdminAlertIds(db, [alert.id], 'praise_sent', { resolution: 'praise_sent' });
-  return { statusCode: 200, payload: { ok: true, sent: true, alertId: alert.id, requestId: sendResult.requestId || null } };
+  await finalizeApprovedPraiseCard(db, alert.id, customer.id, queued ? 'praise_queued' : 'praise_sent');
+  return {
+    statusCode: 200,
+    payload: {
+      ok: true,
+      sent,
+      queued,
+      deferred: queued,
+      nextAllowedAt: queued ? (sendResult.nextAllowedAt || null) : null,
+      alertId: alert.id,
+      requestId: sendResult.requestId || null,
+    },
+  };
 }
 
 function isUnexpiredPraiseAlert(row, nowMs) {
