@@ -75,9 +75,11 @@ const { raiseAdminAlert, cutAtWord, MAX_HEADLINE_CHARS } = require('./admin-aler
 const { CUSTOMER_STAGES } = require('./customer-stages');
 const { QUIET_AGED_RULE, cardIsNewer } = require('./triage-auto-resolve');
 const { etParts, parseETDateTime, etDateString, formatETTime } = require('../utils/datetime-et');
-const { callStartedAt, callEndedAt } = require('../utils/call-timeline');
+const { callEndedAt } = require('../utils/call-timeline');
 const {
   AUDIT_BELL_DEDUPE_PREFIX,
+  SUPERSEDED_INPUT,
+  auditBellHashStale,
   auditRowClearsCall: checkAuditRowClearsCall,
   auditClearingRow: findAuditClearingRow,
   classifyOpenAuditBookingMiss: classifyAuditBell,
@@ -396,13 +398,12 @@ function namesakeRowClearsSlot(row, call, slot) {
   return rowCreatedAfterCall(row, call);
 }
 
-// Strictly after the call started (backing out duration on post-call rows so a visit
-// booked while staff was still on the phone shares the same boundary across audit clearing,
-// date checks, and done-on-another-day closes).
+// Strictly after the call: the created-at fence a namesake visit needs, and
+// the "later visits" evidence the date check and the done-on-another-day
+// close read.
 function rowCreatedAfterCall(row, call) {
   const rowAt = row.created_at ? new Date(row.created_at).getTime() : NaN;
-  const started = callStartedAt(call);
-  const callAt = started ? started.getTime() : NaN;
+  const callAt = call.created_at ? new Date(call.created_at).getTime() : NaN;
   return Number.isFinite(rowAt) && Number.isFinite(callAt) && rowAt > callAt;
 }
 
@@ -712,6 +713,17 @@ async function alreadyAlertedPrefix(prefix) {
   return !!existing;
 }
 
+async function alreadyAlertedActiveOrDismissedAudit(callId) {
+  const exact = `${AUDIT_BELL_DEDUPE_PREFIX}${callId}`;
+  const existing = await db('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereRaw("(metadata->>'dedupeKey' = ? OR metadata->>'dedupeKey' LIKE ?)", [exact, `${exact}:%`])
+    .whereRaw("COALESCE(resolution, '') <> ?", [SUPERSEDED_INPUT])
+    .first('id')
+    .catch(() => null);
+  return !!existing;
+}
+
 // The evidence rows for a set of calls ({ call, slot } entries): one bulk
 // lookup, three OR'd fetch branches matching what computeBookingMisses reads
 // — date-agnostic, customer-agnostic provenance (source_call_log_id / Call SID
@@ -731,10 +743,7 @@ async function loadBookingRows(entries, namesakes) {
     .map((m) => m.call.twilio_call_sid)
     .filter(Boolean)
     .map((sid) => `%Call SID: ${sid}%`);
-  const callTimes = entries
-    .map((m) => (callStartedAt(m.call) || new Date(m.call.created_at)).getTime())
-    .filter(Number.isFinite);
-  const earliestCallAt = callTimes.length ? new Date(Math.min(...callTimes)) : new Date(NaN);
+  const earliestCallAt = new Date(Math.min(...entries.map((m) => new Date(m.call.created_at).getTime())));
   return db('scheduled_services')
     .where(function bookedEvidence() {
       this.whereIn('source_call_log_id', callIds);
@@ -848,10 +857,12 @@ function openEntriesForCall(call, rows) {
   if (slotEntry) out.push(slotEntry);
   if (auditRows.length) {
     // While a call is actively reprocessing, leave its open audit bell untouched until the pass
-    // finishes (no premature date-check upgrade or audit close mid-flight).
+    // finishes (no premature date-check upgrade or audit close mid-flight). If the recording or
+    // transcript changed (stale hash), keep it on the audit close path to retire it as superseded
+    // rather than upgrading stale text onto the slot contract.
     const terminal = Boolean(call.processing_status && call.processing_status !== 'processing');
     if (!terminal) return out;
-    const upgraded = !slotRows.length && call.v2_extraction_status === 'valid'
+    const upgraded = !slotRows.length && !auditBellHashStale(auditRows, call) && call.v2_extraction_status === 'valid'
       ? buildOpenSlotEntry(call, auditRows) : null;
     out.push(upgraded || { call, slot: null, rows: auditRows, audit: true, hasPrimaryBell: slotRows.length > 0 });
   }
@@ -1058,7 +1069,7 @@ async function runInner({ now }) {
       // but allow one date-check bell if reprocessing uncovers a wrong-day mismatch after an
       // earlier audit bell already closed without knowing the agreed date.
       if (await alreadyAlerted(dedupeKey)) continue;
-      if (!m.mismatch && await alreadyAlerted(`${AUDIT_BELL_DEDUPE_PREFIX}${m.call.id}`)) continue;
+      if (!m.mismatch && await alreadyAlertedActiveOrDismissedAudit(m.call.id)) continue;
       if (m.mismatch && await alreadyAlertedPrefix(`${BELL_DEDUPE_PREFIX}-date:${m.call.id}:`)) continue;
       const outcome = await ringMiss(m, { dedupeKey });
       if (outcome === 'rung') alerted += 1;

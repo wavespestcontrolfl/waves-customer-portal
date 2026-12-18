@@ -8,7 +8,6 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { raiseAdminAlert, cutAtWord, MAX_HEADLINE_CHARS } = require('./admin-alert-compose');
 const { etDateString } = require('../utils/datetime-et');
-const { callStartedAt } = require('../utils/call-timeline');
 
 const BELL_DEDUPE_PREFIX = 'call-booking-miss';
 const AUDIT_BELL_DEDUPE_PREFIX = `${BELL_DEDUPE_PREFIX}:audit:`;
@@ -51,10 +50,9 @@ function auditCallerName(call) {
   return String(raw).replace(/\s+/g, ' ').trim() || 'Unknown caller';
 }
 
-function auditRowCreatedAfterCallStart(row, call) {
+function auditRowCreatedAfterCall(row, call) {
   const rowAt = row.created_at ? new Date(row.created_at).getTime() : NaN;
-  const started = callStartedAt(call);
-  const callAt = started ? started.getTime() : NaN;
+  const callAt = call.created_at ? new Date(call.created_at).getTime() : NaN;
   return Number.isFinite(rowAt) && Number.isFinite(callAt) && rowAt > callAt;
 }
 
@@ -62,17 +60,16 @@ const isDerivedChildVisit = (row) => Boolean(row.recurring_parent_id || row.pare
 
 // Direct call provenance clears unconditionally. Without provenance, require a top-level live
 // visit (not a recurring, package, or completion follow-up child) with no conflicting call
-// provenance, created strictly after call start, scheduled within [callDay, callDay+30d], and
-// matching a valid V2 extraction's exact specific_service_name.
+// provenance, created strictly after call.created_at (matching rowCreatedAfterCall), scheduled
+// within [callDay, callDay+30d], and matching a valid V2 extraction's exact specific_service_name.
 function auditRowClearsCall(row, call, { sameService }) {
   if (rowCarriesCall(row, call)) return true;
   if (rowCarriesOtherCall(row, call) || !NAMESAKE_LIVE_STATUSES.has(row.status) || isDerivedChildVisit(row)) return false;
-  if (call.v2_extraction_status !== 'valid' || !auditRowCreatedAfterCallStart(row, call)) return false;
-  const started = callStartedAt(call);
-  const expectedService = readJson(call.ai_extraction_enriched)?.service_request?.specific_service_name || null;
-  if (!started || !expectedService || !sameService(row.service_type, expectedService)) return false;
+  if (call.v2_extraction_status !== 'valid' || !auditRowCreatedAfterCall(row, call)) return false;
+  const expectedService = readJson(call.ai_extraction_enriched)?.service_request?.specific_service_name;
+  if (!sameService(row.service_type, expectedService)) return false;
   if (!row.sched_date) return true;
-  const deltaDays = dayNumber(row.sched_date) - dayNumber(etDateString(started));
+  const deltaDays = dayNumber(row.sched_date) - dayNumber(etDateString(new Date(call.created_at)));
   return deltaDays >= 0 && deltaDays <= AUDIT_VISIT_MAX_DAYS_OUT;
 }
 
@@ -86,8 +83,13 @@ function auditClearingRow(call, bookedRows, { sameService }) {
 }
 
 function isAgedOutAuditCall(call, now) {
-  const started = callStartedAt(call) || (call.created_at ? new Date(call.created_at) : null);
-  return Boolean(started && !Number.isNaN(started.getTime()) && dayNumber(etDateString(now)) - dayNumber(etDateString(started)) >= PAST_AFTER_DAYS);
+  const created = call.created_at ? new Date(call.created_at) : null;
+  return Boolean(created && !Number.isNaN(created.getTime()) && dayNumber(etDateString(now)) - dayNumber(etDateString(created)) >= PAST_AFTER_DAYS);
+}
+
+function auditBellHashStale(openRows, call) {
+  const newest = [...openRows].sort(newestFirst)[0];
+  return Boolean(newest?.audit_input_hash && newest.audit_input_hash !== require('./call-self-audit').auditInputHash(call));
 }
 
 function classifyOpenAuditBookingMiss(call, bookedRows, openRows, opts) {
@@ -107,9 +109,7 @@ function classifyOpenAuditBookingMiss(call, bookedRows, openRows, opts) {
   if (call.held_visit_dismissed_at) return result('dismissed', null, { closes: closeAll(DISMISSED_ON_DISPATCH) });
   if (officeTask) return result('office_task', null, { closes: closeAll(REPLACED_BY_OFFICE_TASK) });
   if (hasPrimaryBell) return result('replaced', null, { closes: closeAll(REPLACED) });
-  if (newest?.audit_input_hash && newest.audit_input_hash !== require('./call-self-audit').auditInputHash(call)) {
-    return result('superseded', null, { closes: closeAll(SUPERSEDED_INPUT) });
-  }
+  if (auditBellHashStale(ordered, call)) return result('superseded', null, { closes: closeAll(SUPERSEDED_INPUT) });
   if (isAgedOutAuditCall(call, now)) return result('past', null, { closes: closeAll('Call aged out with no visit booked') });
   return result('still_missed', null, { keep: newest ? newest.id : null, closes: closesOf(ordered.slice(1), REPLACED) });
 }
@@ -217,7 +217,9 @@ async function runAuditBookingMissPass({ now, windowStart, remainingBudget }, de
   let alerted = 0;
   for (const entry of unbooked) {
     if (officeTaskCalls.has(String(entry.call.id))) continue;
-    const auditKey = `${AUDIT_BELL_DEDUPE_PREFIX}${entry.call.id}`;
+    // Version the audit key by auditInputHash so a replaced recording can alert again after
+    // its stale bell is superseded, while keeping identical-input dismissals silent forever.
+    const auditKey = `${AUDIT_BELL_DEDUPE_PREFIX}${entry.call.id}:${entry.auditInputHash}`;
     if (await deps.alreadyAlerted(`${BELL_DEDUPE_PREFIX}:${entry.call.id}`) || await deps.alreadyAlerted(auditKey)) continue;
     if (alerted >= remainingBudget) {
       logger.warn(`[call-booking-miss] per-run alert cap hit (${deps.maxAlertsPerRun}); audit booking miss(es) wait for the next tick`);
@@ -231,6 +233,8 @@ async function runAuditBookingMissPass({ now, windowStart, remainingBudget }, de
 module.exports = {
   AUDIT_BELL_DEDUPE_PREFIX,
   AUDIT_VISIT_MAX_DAYS_OUT,
+  SUPERSEDED_INPUT,
+  auditBellHashStale,
   auditRowClearsCall,
   auditClearingRow,
   classifyOpenAuditBookingMiss,

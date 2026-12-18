@@ -481,11 +481,10 @@ describe('audit-caught booking miss clearing and copy', () => {
     expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-07-28' }), c)).toBe(false);
   });
 
-  test('a visit booked during a post-call status_callback call clears via callStartedAt', () => {
-    // Call ran 15:50-16:00 ET (20:00Z created_at with 600s duration); staff booked at 15:55 ET.
-    const c = unconfirmedCall({ created_at: '2026-07-29T20:00:00Z', duration_seconds: 600, metadata: { source: 'status_callback' } });
-    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: '2026-07-29T19:55:00Z', sched_date: '2026-08-02' }), c)).toBe(true);
-    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: '2026-07-29T19:45:00Z', sched_date: '2026-08-02' }), c)).toBe(false);
+  test('non-provenance audit clearing uses the exact same call.created_at fence as rowCreatedAfterCall', () => {
+    const c = unconfirmedCall({ created_at: '2026-07-29T20:00:00Z' });
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: '2026-07-29T20:00:01Z', sched_date: '2026-08-02' }), c)).toBe(true);
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: '2026-07-29T20:00:00Z', sched_date: '2026-08-02' }), c)).toBe(false);
   });
 
   test('auditMissAlert passes composeAdminAlert for named, unknown, and every held reason with review-only instructions', () => {

@@ -736,16 +736,23 @@ describe('audit-caught booking-miss bell close pass', () => {
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 0, raised: 0 });
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
 
-    // Replaced recording / changed transcript after processing finishes: retire stale audit alert.
-    mockState.updates = [];
-    mockState.booked = [];
-    mockState.calls = [auditCall({ transcription: 'Agent: Wrong number. Caller: Sorry.' })];
-    mockState.open = [openAudit('a1', '10', { audit_input_hash: 'old-hash-before-recording-swap' })];
-    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 1, raised: 0 });
-    expect(mockState.updates).toEqual([{
-      table: 'notifications',
-      ids: ['a1'],
-      payload: { done_by: 'call-booking-miss', resolution: 'Call recording or transcript changed; superseded' },
-    }]);
+    // Replaced recording / changed transcript after processing finishes: retire stale audit alert
+    // even when the replacement recording produces a valid confirmed slot (do not upgrade stale text).
+    for (const nextCall of [
+      auditCall({ transcription: 'Agent: Wrong number. Caller: Sorry.' }),
+      call({ id: AUDIT_CALL_ID, customer_id: 'cust-audit', v2_extraction_status: 'valid', transcription: 'Agent: New recording confirmed.' }),
+    ]) {
+      mockState.updates = [];
+      mockState.booked = [];
+      NotificationService.notifyAdmin.mockClear();
+      mockState.calls = [nextCall];
+      mockState.open = [openAudit('a1', '10', { audit_input_hash: 'old-hash-before-recording-swap' })];
+      expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 1, raised: 0 });
+      expect(mockState.updates).toEqual([{
+        table: 'notifications',
+        ids: ['a1'],
+        payload: { done_by: 'call-booking-miss', resolution: 'Call recording or transcript changed; superseded' },
+      }]);
+    }
   });
 });
