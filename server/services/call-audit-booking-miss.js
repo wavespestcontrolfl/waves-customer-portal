@@ -12,7 +12,6 @@ const { etDateString } = require('../utils/datetime-et');
 
 const BELL_DEDUPE_PREFIX = 'call-booking-miss';
 const AUDIT_BELL_DEDUPE_PREFIX = `${BELL_DEDUPE_PREFIX}:audit:`;
-const NAMESAKE_LIVE_STATUSES = new Set(['pending', 'confirmed', 'en_route', 'on_site', 'completed']);
 const AUDIT_VISIT_MAX_DAYS_OUT = 30;
 const PAST_AFTER_DAYS = 14;
 const REPLACED = 'Replaced by a newer alert for this call';
@@ -20,21 +19,6 @@ const DISMISSED_ON_DISPATCH = 'Dismissed on Dispatch: not booking';
 const REPLACED_BY_OFFICE_TASK = 'Replaced by the one-time job notification for this call';
 const SUPERSEDED_INPUT = 'Call recording or transcript changed; superseded';
 const HELD_AUDIT_STEP = 'Review the call before booking it or contacting the caller.';
-
-const dayNumber = (dateET) => Date.parse(`${dateET}T00:00:00Z`) / 86400000;
-const newestFirst = (a, b) => (new Date(b.created_at) - new Date(a.created_at)) || String(b.id).localeCompare(String(a.id));
-
-function readJson(raw) {
-  if (typeof raw !== 'string') return raw && typeof raw === 'object' ? raw : null;
-  try { return JSON.parse(raw); } catch { return null; }
-}
-
-function rowCarriesCall(row, call) {
-  if (row.source_call_log_id && row.source_call_log_id === call.id) return true;
-  const text = `${row.notes || ''}\n${row.internal_notes || ''}`;
-  if (call.id && text.includes(`Call ID: ${call.id}`)) return true;
-  return !!call.twilio_call_sid && text.includes(`Call SID: ${call.twilio_call_sid}`);
-}
 
 function rowCarriesOtherCall(row, call) {
   if (row.source_call_log_id && row.source_call_log_id !== call.id) return true;
@@ -45,28 +29,22 @@ function rowCarriesOtherCall(row, call) {
   return !!(sidMatch && (!call.twilio_call_sid || sidMatch[1] !== String(call.twilio_call_sid)));
 }
 
-function auditCallerName(call) {
+function auditCallerName(call, readJson) {
   const ex = readJson(call.ai_extraction_enriched);
   const raw = ex?.caller?.name_full || ex?.caller?.first_name || '';
   return String(raw).replace(/\s+/g, ' ').trim() || 'Unknown caller';
-}
-
-function auditRowCreatedAfterCall(row, call) {
-  const rowAt = row.created_at ? new Date(row.created_at).getTime() : NaN;
-  const callAt = call.created_at ? new Date(call.created_at).getTime() : NaN;
-  return Number.isFinite(rowAt) && Number.isFinite(callAt) && rowAt > callAt;
 }
 
 const isDerivedChildVisit = (row) => Boolean(row.recurring_parent_id || row.parent_service_id || row.followup_source_service_id);
 
 // Direct call provenance clears unconditionally. Without provenance, require a top-level live
 // visit (not a recurring, package, or completion follow-up child) with no conflicting call
-// provenance, created strictly after call.created_at (matching rowCreatedAfterCall), scheduled
-// within [callDay, callDay+30d], and matching a valid V2 extraction's exact specific_service_name.
-function auditRowClearsCall(row, call, { sameService }) {
+// provenance, created strictly after call.created_at (via shared rowCreatedAfterCall),
+// scheduled within [callDay, callDay+30d], and matching a valid V2 specific_service_name.
+function auditRowClearsCall(row, call, { rowCarriesCall, rowCreatedAfterCall, liveStatuses, readJson, dayNumber, sameService }) {
   if (rowCarriesCall(row, call)) return true;
-  if (rowCarriesOtherCall(row, call) || !NAMESAKE_LIVE_STATUSES.has(row.status) || isDerivedChildVisit(row)) return false;
-  if (call.v2_extraction_status !== 'valid' || !auditRowCreatedAfterCall(row, call)) return false;
+  if (rowCarriesOtherCall(row, call) || !liveStatuses.has(row.status) || isDerivedChildVisit(row)) return false;
+  if (call.v2_extraction_status !== 'valid' || !rowCreatedAfterCall(row, call)) return false;
   const expectedService = readJson(call.ai_extraction_enriched)?.service_request?.specific_service_name;
   if (!sameService(row.service_type, expectedService)) return false;
   if (!row.sched_date) return true;
@@ -76,14 +54,14 @@ function auditRowClearsCall(row, call, { sameService }) {
 
 // Clears on direct call provenance (any customer) or a qualifying visit on the call's own
 // linked customer_id. Unlinked calls and other accounts require direct call provenance.
-function auditClearingRow(call, bookedRows, { sameService }) {
+function auditClearingRow(call, bookedRows, shared) {
   return bookedRows.find((row) => (
-    rowCarriesCall(row, call)
-    || (!!call.customer_id && row.customer_id === call.customer_id && auditRowClearsCall(row, call, { sameService }))
+    shared.rowCarriesCall(row, call)
+    || (!!call.customer_id && row.customer_id === call.customer_id && auditRowClearsCall(row, call, shared))
   ));
 }
 
-function isAgedOutAuditCall(call, now) {
+function isAgedOutAuditCall(call, now, dayNumber) {
   const created = call.created_at ? new Date(call.created_at) : null;
   return Boolean(created && !Number.isNaN(created.getTime()) && dayNumber(etDateString(now)) - dayNumber(etDateString(created)) >= PAST_AFTER_DAYS);
 }
@@ -93,20 +71,20 @@ function auditMediaKey(call) {
   return crypto.createHash('sha256').update(input).digest('hex').slice(0, 16);
 }
 
-function auditBellMediaStale(openRows, call) {
+function auditBellMediaStale(openRows, call, newestFirst) {
   const newest = [...openRows].sort(newestFirst)[0];
   return Boolean(newest?.audit_media_key && newest.audit_media_key !== auditMediaKey(call));
 }
 
 function classifyOpenAuditBookingMiss(call, bookedRows, openRows, opts) {
-  const { now, officeTask, hasPrimaryBell, holdReason = null, spokenSlot, windowStartMinutes, sameService } = opts;
+  const { now, officeTask, hasPrimaryBell, holdReason = null, spokenSlot, windowStartMinutes, newestFirst, dayNumber } = opts;
   const ordered = [...openRows].sort(newestFirst);
   const [newest] = ordered;
   const closesOf = (rows, resolution) => (rows.length ? [{ ids: rows.map((r) => r.id), resolution }] : []);
   const closeAll = (resolution) => closesOf(ordered, resolution);
   const result = (verdict, row, extra) => ({ verdict, row, mismatch: null, closes: [], keep: null, ring: null, ...extra });
 
-  const cleared = auditClearingRow(call, bookedRows, { sameService });
+  const cleared = auditClearingRow(call, bookedRows, opts);
   if (cleared) {
     const on = cleared.sched_date ? ` for ${spokenSlot(cleared.sched_date, windowStartMinutes(cleared.window_start))}` : '';
     const cancelled = cleared.status === 'cancelled' ? ', later cancelled' : '';
@@ -115,8 +93,8 @@ function classifyOpenAuditBookingMiss(call, bookedRows, openRows, opts) {
   if (call.held_visit_dismissed_at) return result('dismissed', null, { closes: closeAll(DISMISSED_ON_DISPATCH) });
   if (officeTask) return result('office_task', null, { closes: closeAll(REPLACED_BY_OFFICE_TASK) });
   if (hasPrimaryBell) return result('replaced', null, { closes: closeAll(REPLACED) });
-  if (auditBellMediaStale(ordered, call)) return result('superseded', null, { closes: closeAll(SUPERSEDED_INPUT) });
-  if (isAgedOutAuditCall(call, now)) return result('past', null, { closes: closeAll('Call aged out with no visit booked') });
+  if (auditBellMediaStale(ordered, call, newestFirst)) return result('superseded', null, { closes: closeAll(SUPERSEDED_INPUT) });
+  if (isAgedOutAuditCall(call, now, dayNumber)) return result('past', null, { closes: closeAll('Call aged out with no visit booked') });
   // If reprocessing added or changed a hold on an unconfirmed open audit bell, replace it once
   // so staff sees the current hold restriction (e.g. do_not_contact_requested).
   if (holdReason && newest && newest.audit_hold_reason !== holdReason) {
@@ -128,9 +106,9 @@ function classifyOpenAuditBookingMiss(call, bookedRows, openRows, opts) {
   return result('still_missed', null, { keep: newest ? newest.id : null, closes: closesOf(ordered.slice(1), REPLACED) });
 }
 
-function auditMissAlert({ call, finding, likelyAccount = null, holdReason = null }, { callFacts, likelyAccountSentence }) {
+function auditMissAlert({ call, finding, likelyAccount = null, holdReason = null }, { callFacts, likelyAccountSentence, readJson }) {
   const { callAtET, contactPhone, direction } = callFacts(call);
-  const name = auditCallerName(call);
+  const name = auditCallerName(call, readJson);
   const action = name !== 'Unknown caller'
     ? `review ${cutAtWord(`${name}'s call`, MAX_HEADLINE_CHARS - 'Schedule — review '.length)}`
     : 'review a call for a missed booking';
@@ -152,7 +130,7 @@ function auditMissAlert({ call, finding, likelyAccount = null, holdReason = null
 
 // Require the auditor's stored boolean verdict (detail.verdict.appointment_agreed === true),
 // matching call-incidents.js:174 so stringified "false" coerced via Boolean() never alerts.
-async function loadRecentAuditBookingFindings(windowStart) {
+async function loadRecentAuditBookingFindings(windowStart, readJson) {
   const rows = await db('call_audit_findings')
     .where({ audit_source: 'self_audit', field: 'appointment_agreed', old_value: 'false', new_value: 'true' })
     .where('call_created_at', '>=', windowStart)
@@ -187,7 +165,7 @@ function selectAuditMissCandidates(calls, findingsByCall, now, deps) {
     // Match call-incidents.js:175-177: skip truncated transcripts (where a later retraction
     // could sit past the auditor's window) and stale findings whose input hash changed.
     if (String(call.transcription || '').length > AUDIT_TRANSCRIPT_CHARS) continue;
-    const storedHash = readJson(finding.detail)?.audit_input_hash;
+    const storedHash = deps.readJson(finding.detail)?.audit_input_hash;
     if (!storedHash || storedHash !== auditInputHash(call)) continue;
     const holdReason = deps.callHoldReason(call);
     if (!isPastAuditGrace(call, holdReason, now, deps)) continue;
@@ -196,8 +174,8 @@ function selectAuditMissCandidates(calls, findingsByCall, now, deps) {
   return candidates;
 }
 
-async function ringAuditMiss(entry, { dedupeKey }, { callFacts, likelyAccountSentence, maskPhone }) {
-  const text = auditMissAlert(entry, { callFacts, likelyAccountSentence });
+async function ringAuditMiss(entry, { dedupeKey }, { callFacts, likelyAccountSentence, maskPhone, readJson }) {
+  const text = auditMissAlert(entry, { callFacts, likelyAccountSentence, readJson });
   const excerpt = String(entry.finding?.transcript_excerpt || '').replace(/\s+/g, ' ').trim();
   const created = await raiseAdminAlert(
     'alert',
@@ -233,36 +211,40 @@ async function alreadyAlertedForMedia(dedupeKey, mediaKey) {
   return !!existing;
 }
 
-// Scoped to the exact mismatch so historical date checks on a previous recording never block
-// a newly discovered wrong-day mismatch after recording replacement.
-async function alreadyAlertedDateCheck(callId, confirmedDateET, mismatch) {
+// Scoped to the exact recording, agreed slot, and mismatch so historical date checks on a
+// previous recording or different agreed hour never suppress a newly discovered mismatch.
+async function alreadyAlertedDateCheck(callId, confirmedDateET, confirmedTimeET, mediaKey, mismatch) {
   const suffix = `${mismatch.visit_id}:${mismatch.date}:${mismatch.time ?? 'none'}`;
   const existing = await db('notifications')
     .where({ recipient_type: 'admin' })
     .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${BELL_DEDUPE_PREFIX}-date:${callId}:%:${suffix}`])
     .whereRaw("metadata->>'confirmed_date_et' = ?", [confirmedDateET])
+    .whereRaw("metadata->>'confirmed_time_et' = ?", [confirmedTimeET])
+    .whereRaw("(metadata->>'audit_media_key' IS NULL OR metadata->>'audit_media_key' = ?)", [mediaKey])
     .first('id')
     .catch(() => null);
   return !!existing;
 }
 
-function splitOpenCallEntries(call, rows, { buildOpenSlotEntry, callHoldReason }) {
+function splitOpenCallEntries(call, rows, { buildOpenSlotEntry, callHoldReason, newestFirst }) {
   const auditRows = rows.filter((r) => String(r.dedupe_key || '').startsWith(AUDIT_BELL_DEDUPE_PREFIX));
   const slotRows = rows.filter((r) => !String(r.dedupe_key || '').startsWith(AUDIT_BELL_DEDUPE_PREFIX));
+  const mediaKey = auditMediaKey(call);
   const out = [];
   const slotEntry = slotRows.length ? buildOpenSlotEntry(call, slotRows) : null;
   if (slotEntry) out.push(slotEntry);
   if (!auditRows.length) return out;
   const terminal = Boolean(call.processing_status && call.processing_status !== 'processing');
   if (!terminal) return out;
-  const upgraded = !slotRows.length && !auditBellMediaStale(auditRows, call) && call.v2_extraction_status === 'valid'
+  const hasCurrentPrimary = slotRows.some((r) => !r.audit_media_key || r.audit_media_key === mediaKey);
+  const upgraded = !hasCurrentPrimary && !auditBellMediaStale(auditRows, call, newestFirst) && call.v2_extraction_status === 'valid'
     ? buildOpenSlotEntry(call, auditRows) : null;
   if (upgraded) upgraded.upgradedFromAudit = true;
-  out.push(upgraded || { call, slot: null, rows: auditRows, audit: true, hasPrimaryBell: slotRows.length > 0, holdReason: callHoldReason(call) });
+  out.push(upgraded || { call, slot: null, rows: auditRows, audit: true, hasPrimaryBell: hasCurrentPrimary, holdReason: callHoldReason(call) });
   return out;
 }
 
-function applyUpgradedAuditHoldRefresh(entry, plan) {
+function applyUpgradedAuditHoldRefresh(entry, plan, newestFirst) {
   const newest = [...entry.rows].sort(newestFirst)[0];
   if (entry.upgradedFromAudit && plan.verdict === 'still_missed' && !plan.ring && entry.holdReason && newest && newest.audit_hold_reason !== entry.holdReason) {
     plan.ring = { mismatch: null, dedupeKey: `${AUDIT_BELL_DEDUPE_PREFIX}hold:${entry.call.id}:${newest.id}` };
@@ -273,7 +255,7 @@ function applyUpgradedAuditHoldRefresh(entry, plan) {
 }
 
 async function runAuditBookingMissPass({ now, windowStart, remainingBudget }, deps) {
-  const findingsByCall = await loadRecentAuditBookingFindings(windowStart);
+  const findingsByCall = await loadRecentAuditBookingFindings(windowStart, deps.readJson);
   if (!findingsByCall.size) return { misses: 0, alerted: 0 };
   const calls = await db('call_log')
     .whereIn('id', [...findingsByCall.keys()])

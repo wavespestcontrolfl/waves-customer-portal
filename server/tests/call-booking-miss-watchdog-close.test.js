@@ -776,6 +776,17 @@ describe('audit-caught booking-miss bell close pass', () => {
     mockState.open = [openAudit('a1', '10', { audit_media_key: auditMediaKey(sameMedia) })];
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 0, raised: 0 });
 
+    // A stale primary bell from an older recording must NOT close a fresh audit alert for the current recording.
+    mockState.updates = [];
+    NotificationService.notifyAdmin.mockClear();
+    const freshCall = auditCall({ recording_sid: 'REnew999', transcription: 'Agent: New recording.' });
+    mockState.calls = [freshCall];
+    mockState.open = [
+      openAudit('a1', '10', { audit_media_key: auditMediaKey(freshCall) }),
+      { ...bell('p1', '05'), call_log_id: AUDIT_CALL_ID, dedupe_key: `call-booking-miss:${AUDIT_CALL_ID}`, audit_media_key: 'old-recording-media', confirmed_date_et: '2026-11-04', confirmed_time_et: '16:00' },
+    ];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 0, raised: 0 });
+
     // Replaced recording / changed transcript after processing finishes: retire stale audit alert
     // even when the replacement recording produces a valid confirmed slot (do not upgrade stale text).
     for (const nextCall of [
