@@ -767,5 +767,33 @@ describe("4. Proofreader unsure hold deduplication", () => {
       },
     ];
     expect(buildUnsureHoldIssues(sameSvcReversed)).toHaveLength(2);
+
+    // Equal-saving retries with identical 4 unread reasons in different input order format identically regardless of row order
+    const fourUnorderedA = [
+      { channel: 'text', reason: 'time_masked', at: '2026-12-02' },
+      { channel: 'email', reason: 'sender_not_verified', at: '2026-12-01' },
+      { channel: 'call', reason: 'no_transcript', at: '2026-12-03' },
+      { channel: 'email', reason: 'attachment_unread', at: '2026-12-04' },
+    ];
+    const fourUnorderedB = [...fourUnorderedA].reverse();
+    const evOrderRows = [
+      {
+        scheduled_service_id: 'eo-1', customer_id: 'c-eo', property_id: 'p-eo', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1', reason_code: 'PROOFREADER_UNSURE',
+        first_name: 'Avery', last_name: 'Vance', city: 'Bradenton',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 15 } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha-eo', unread: fourUnorderedA } },
+      },
+      {
+        scheduled_service_id: 'eo-1', customer_id: 'c-eo', property_id: 'p-eo', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1', reason_code: 'PROOFREADER_UNSURE',
+        first_name: 'Avery', last_name: 'Vance', city: 'Bradenton',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 15 } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha-eo', unread: fourUnorderedB } },
+      },
+    ];
+    expect(buildUnsureHoldIssues(evOrderRows)).toEqual(buildUnsureHoldIssues([...evOrderRows].reverse()));
   });
 });

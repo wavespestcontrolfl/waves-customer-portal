@@ -144,16 +144,19 @@ function pairingKindOf(row) {
   return Array.isArray(codes) && codes.includes(PAIRING_SAME_HOUSE_CODE) ? 'same_house' : null;
 }
 
+function unreadItemKey(u) {
+  if (!u || typeof u !== 'object') return String(u ?? '').trim().toLowerCase();
+  return `${String(u.channel || '').trim().toLowerCase()}:${String(u.reason || '').trim().toLowerCase()}:${dateOnlyString(u.at) || ''}`;
+}
+
+function sortedUnreadItems(unread) {
+  if (!Array.isArray(unread) || !unread.length) return [];
+  return [...unread].sort((a, b) => unreadItemKey(a).localeCompare(unreadItemKey(b)));
+}
+
 function fullUnreadEvidenceKey(unread) {
-  if (!Array.isArray(unread) || !unread.length) return '';
-  const parts = unread.map((u) => {
-    if (!u || typeof u !== 'object') return String(u ?? '').trim().toLowerCase();
-    const ch = String(u.channel || '').trim().toLowerCase();
-    const r = String(u.reason || '').trim().toLowerCase();
-    const at = dateOnlyString(u.at) || '';
-    return `${ch}:${r}:${at}`;
-  }).filter(Boolean);
-  return [...new Set(parts)].sort().join(';');
+  const parts = sortedUnreadItems(unread).map(unreadItemKey).filter(Boolean);
+  return [...new Set(parts)].join(';');
 }
 
 function unsureCauseKey(why, fullEvidence, entryId) {
@@ -174,8 +177,9 @@ const strId = (v) => (v != null ? String(v) : null);
 
 function toUnsureEntry(row, saved, idx) {
   const pr = parseJsonObj(row?.constraints_checked)?.proofreader || {};
-  const evidence = formatUnreadEvidence(pr.unread);
-  const fullEvidence = fullUnreadEvidenceKey(pr.unread);
+  const sortedUnread = sortedUnreadItems(pr.unread);
+  const evidence = formatUnreadEvidence(sortedUnread);
+  const fullEvidence = fullUnreadEvidenceKey(sortedUnread);
   const why = pr.why || row.reason_description || 'record incomplete';
   const entryId = pr.entry_id || null;
   const question = pr.question ? String(pr.question).trim() : null;
