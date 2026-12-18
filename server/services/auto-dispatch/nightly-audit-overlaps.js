@@ -2,6 +2,7 @@
 
 // Overlap window (shared-arrival-windows.js) & co-visit dedupe helpers for nightly-audit-email.js ($0/mo, read-only).
 const { toDateStr } = require('./dates');
+const { validDateOnly, diffDateOnlyDays } = require('../../utils/date-only');
 const { samePlace } = require('./current-conflict');
 const RouteOptimizer = require('../route-optimizer');
 const { currentOrder, effectiveWindowRange, simulateArrivalRoute, effectivePremise } = require('../route-reorder-window-fit');
@@ -309,15 +310,14 @@ function groupStopsByDate(stops) {
   }
   return byDate;
 }
-const dayDiff = (a, b) => Math.round((new Date(`${b}T12:00:00Z`) - new Date(`${a}T12:00:00Z`)) / 86400000);
 function addSpilloverItems(spillCtx, dateStr, techKey, timed) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !spillCtx.maxDate) return;
-  const futureDates = spillCtx.sortedDates.filter((d) => d > dateStr && d <= spillCtx.maxDate && /^\d{4}-\d{2}-\d{2}$/.test(d));
+  if (!validDateOnly(dateStr) || !spillCtx.maxDate) return;
+  const futureDates = spillCtx.sortedDates.filter((d) => d > dateStr && d <= spillCtx.maxDate && validDateOnly(d));
   if (!futureDates.length) return;
   for (const t of timed) {
     if (t.end <= US_PER_DAY) continue;
     for (const target of futureDates) {
-      const days = dayDiff(dateStr, target);
+      const days = diffDateOnlyDays(dateStr, target);
       if (!Number.isFinite(days) || days <= 0) continue;
       const rem = t.end - days * US_PER_DAY;
       if (rem <= 0) break;
@@ -372,7 +372,7 @@ function collectDateOverlaps(dateStr, { byTech, unassigned }, out, opts, spillCt
 function findScheduledOverlaps(stops = [], opts = {}) {
   const [byDate, spillByDate, out] = [groupStopsByDate(stops), new Map(), []];
   const sortedDates = [...byDate.keys()].sort();
-  const lastValid = [...sortedDates].reverse().find((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) || null;
+  const lastValid = [...sortedDates].reverse().find((d) => validDateOnly(d)) || null;
   const maxDate = opts.maxDate && lastValid ? (opts.maxDate < lastValid ? opts.maxDate : lastValid) : (opts.maxDate || lastValid);
   for (const dateStr of sortedDates) collectDateOverlaps(dateStr, byDate.get(dateStr), out, opts, { sortedDates, spillByDate, maxDate });
   return out.sort((x, y) => fmtDate(x.scheduled_date).localeCompare(fmtDate(y.scheduled_date)) || String(x.start_a || '').localeCompare(String(y.start_a || '')) || String(x.start_b || '').localeCompare(String(y.start_b || '')) || String(x.id_a || '').localeCompare(String(y.id_a || '')) || String(x.id_b || '').localeCompare(String(y.id_b || '')));
