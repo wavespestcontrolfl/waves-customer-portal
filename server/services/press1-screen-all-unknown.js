@@ -90,20 +90,24 @@ const CARRIER_GREETING_SQL = String.raw`forwarded to (an automated voice messagi
 // phone revokes the remembered-caller bypass (even if an earlier voicemail or
 // call was not yet classified as spam). Never keys on routing stamps like
 // metadata.spam_route so a real caller routed to voicemail can still earn trust.
-function confirmedSpamVetoSql() {
+function confirmedSpamVeto(key) {
   const dispPlaceholders = CONFIRMED_SPAM_DISPOSITIONS.map(() => '?').join(', ');
-  return `NOT EXISTS (SELECT 1 FROM call_log sp WHERE sp.direction = 'inbound'`
-    + ` AND COALESCE(sp.source, '') <> ? AND COALESCE(sp.source, '') <> ?`
-    + ` AND right(regexp_replace(sp.from_phone, '\\D', '', 'g'), 10) = ?`
-    + ` AND ${phoneKeySql('sp.from_phone')} = ?`
-    + ` AND (COALESCE(sp.processing_status, '') = 'spam'`
-    + ` OR COALESCE(sp.disposition, '') IN (${dispPlaceholders})`
-    + ` OR COALESCE(sp.metadata->>'is_spam', '') = 'true'))`;
+  return {
+    sql: `NOT EXISTS (SELECT 1 FROM call_log sp WHERE sp.direction = 'inbound'`
+      + ` AND COALESCE(sp.source, '') <> ? AND COALESCE(sp.source, '') <> ?`
+      + ` AND right(regexp_replace(sp.from_phone, '\\D', '', 'g'), 10) = ?`
+      + ` AND ${phoneKeySql('sp.from_phone')} = ?`
+      + ` AND (COALESCE(sp.processing_status, '') = 'spam'`
+      + ` OR COALESCE(sp.disposition, '') IN (${dispPlaceholders})`
+      + ` OR COALESCE(sp.metadata->>'is_spam', '') = 'true'))`,
+    bindings: [VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE, key.slice(-10), key, ...CONFIRMED_SPAM_DISPOSITIONS],
+  };
 }
 
 // Inbound history only: a person the office called back is almost always on
 // a lead, and the lead check already lets them through.
 function rememberedRows(key) {
+  const spamVeto = confirmedSpamVeto(key);
   // Sandy sandbox and tech-voice rows are never caller history.
   return whereNotSandboxCall(db('call_log').select(db.raw('1')))
     .where('direction', 'inbound')
@@ -113,9 +117,7 @@ function rememberedRows(key) {
     .whereRaw(`${phoneKeySql('from_phone')} = ?`, [key])
     // Number-level spam/vendor veto: confirmed spam or vendor callers never
     // earn a free screening bypass on callback.
-    .whereRaw(confirmedSpamVetoSql(), [
-      VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE, key.slice(-10), key, ...CONFIRMED_SPAM_DISPOSITIONS,
-    ])
+    .whereRaw(spamVeto.sql, spamVeto.bindings)
     // Sandy's time counts toward duration_seconds on a transfer, so any call
     // Sandy touched proves nothing here.
     .whereRaw(`COALESCE(call_outcome, '') NOT IN (${AI_OUTCOMES.map(() => '?').join(', ')})`, AI_OUTCOMES)
@@ -246,7 +248,7 @@ module.exports = {
   technicianRows,
   liveLeadRows,
   rememberedRows,
-  confirmedSpamVetoSql,
+  confirmedSpamVeto,
   onBoundedConnection,
   ACCEPTED_AT_SQL,
   NO_SPEECH_SQL,
