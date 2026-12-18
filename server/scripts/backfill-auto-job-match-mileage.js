@@ -29,18 +29,20 @@ function parseArgs(argv) {
   return opts;
 }
 
-async function resolveMatch(conn, row, tripDay) {
+async function resolveMatch(conn, row, tripDay, endTimes) {
   const linked = await mileageService.loadWorkedNonTestJob(conn, row.job_id);
   if (linked) return linked;
   if (row.end_lat == null || row.end_lng == null) return null;
+  const eventTime = row.bouncie_trip_id ? (endTimes.get(String(row.bouncie_trip_id)) || null) : null;
   return mileageService.matchTripToJob(parseFloat(row.end_lat), parseFloat(row.end_lng), tripDay, {
-    technicianId: row.technician_id, conn,
+    technicianId: row.technician_id, eventTime, conn,
   });
 }
 
-async function processRow(conn, row, apply, summary, touched) {
+async function processRow(conn, row, apply, summary, touched, { personalFences, endTimes }) {
+  if (mileageService.tripHitsPersonalFence(row, personalFences)) { summary.skippedPersonal += 1; return; }
   const tripDay = dateOnlyString(row.trip_date) || String(row.trip_date || '').slice(0, 10);
-  const jobMatch = await resolveMatch(conn, row, tripDay);
+  const jobMatch = await resolveMatch(conn, row, tripDay, endTimes);
   if (!jobMatch) { summary[row.job_id ? 'skippedUnworked' : 'skippedNoMatch'] += 1; return; }
   const patch = mileageService.buildJobMatchClassification({ distanceMiles: row.distance_miles, tripDate: tripDay, jobMatch, currentPurpose: row.purpose });
   if (!patch || patch.method !== mileageService.AUTO_JOB_MATCH_METHOD) { summary.skippedNoRate += 1; return; }
@@ -64,11 +66,13 @@ async function runBackfill(conn, { apply = false, includeUnmatched = false, sinc
     .whereRaw("purpose IS DISTINCT FROM 'personal'");
   if (since) q = q.where('trip_date', '>=', since);
   if (until) q = q.where('trip_date', '<=', until);
-  const rows = await q.select('id', 'trip_date', 'distance_miles', 'job_id', 'technician_id', 'equipment_id', 'end_lat', 'end_lng', 'purpose', 'classification_method');
+  const rows = await q.select('id', 'trip_date', 'distance_miles', 'job_id', 'bouncie_trip_id', 'vehicle_id', 'technician_id', 'equipment_id', 'start_lat', 'start_lng', 'end_lat', 'end_lng', 'purpose', 'classification_method');
+  const personalFences = rows.length ? await mileageService.loadActivePersonalFences(conn) : [];
+  const endTimes = rows.length ? await mileageService.loadTripEndTimes(conn, rows) : new Map();
 
-  const summary = { apply, scanned: rows.length, eligible: 0, updated: 0, skippedUnworked: 0, skippedNoMatch: 0, skippedNoRate: 0, miles: 0, deduction: 0 };
+  const summary = { apply, scanned: rows.length, eligible: 0, updated: 0, skippedUnworked: 0, skippedNoMatch: 0, skippedNoRate: 0, skippedPersonal: 0, miles: 0, deduction: 0 };
   const touched = [];
-  for (const row of rows) await processRow(conn, row, apply, summary, touched);
+  for (const row of rows) await processRow(conn, row, apply, summary, touched, { personalFences, endTimes });
   summary.miles = parseFloat(summary.miles.toFixed(2));
   summary.deduction = parseFloat(summary.deduction.toFixed(2));
   if (apply && touched.length) summary.summaries = await mileageService.recomputeSummariesForTrips(touched);

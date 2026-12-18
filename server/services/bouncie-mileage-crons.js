@@ -22,7 +22,7 @@ async function runLockedAutoMatch(sinceDays, label) {
     logger.info(`[bouncie-crons] ${label} skipped (${lockRes.reason || 'locked'})`);
     return;
   }
-  const r = lockRes?.result || { scanned: 0, autoTagged: 0, ratePending: 0, promoted: 0 };
+  const r = lockRes || { scanned: 0, autoTagged: 0, ratePending: 0, promoted: 0 };
   logger.info(`[bouncie-crons] ${label}: ${r.autoTagged} tagged, ${r.ratePending} rate-pending, ${r.promoted} promoted (${r.scanned} scanned)`);
 }
 

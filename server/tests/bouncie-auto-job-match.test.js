@@ -167,30 +167,38 @@ describe('autoMatchUnclassifiedTrips guards, sticky revert protection & rate_pen
     const selectChain = makeChain([
       {
         id: 'ml-1', trip_date: '2026-12-14', distance_miles: 10,
-        end_lat: 27.43, end_lng: -82.41, technician_id: 'tech-1', equipment_id: 'eq-1', purpose: 'unclassified',
+        start_lat: 27.49, start_lng: -82.57, end_lat: 27.43, end_lng: -82.41,
+        bouncie_trip_id: 'b-1', vehicle_id: 'imei-1', technician_id: 'tech-1', equipment_id: 'eq-1', purpose: 'unclassified',
       },
     ]);
+    const fencesChain = makeChain([]);
+    const webhookLogChain = makeChain([{ payload: { transactionId: 'b-1', end: { timestamp: '2026-12-14T15:00:00Z' } } }]);
     const updateChain = makeChain([], { updateCount: 1 });
     const pendingChain = makeChain([]);
-    const calls = [selectChain, updateChain, pendingChain];
+    const calls = [selectChain, fencesChain, webhookLogChain, updateChain, pendingChain];
     const conn = jest.fn(() => calls.shift());
     conn.fn = { now: () => 'now()' };
 
+    const matcherSpy = jest.fn(async () => ({
+      job_id: 'job-1', customer_id: 'cust-1', customer_name: 'Pat Sample', distance_m: 18,
+    }));
     const dailySpy = jest.fn(async () => {});
     const monthlySpy = jest.fn(async () => {});
     const result = await mileageService.autoMatchUnclassifiedTrips({
       sinceDate: '2026-12-12',
       conn,
       deps: {
-        matchTripToJob: jest.fn(async () => ({
-          job_id: 'job-1', customer_id: 'cust-1', customer_name: 'Pat Sample', distance_m: 18,
-        })),
+        matchTripToJob: matcherSpy,
         computeDailySummary: dailySpy,
         computeMonthlySummary: monthlySpy,
       },
     });
 
     expect(result).toMatchObject({ scanned: 1, matched: 1, autoTagged: 1, ratePending: 0, promoted: 0 });
+    expect(matcherSpy).toHaveBeenCalledWith(27.43, -82.41, '2026-12-14', expect.objectContaining({
+      technicianId: 'tech-1',
+      eventTime: new Date('2026-12-14T15:00:00Z'),
+    }));
     for (const c of [selectChain, updateChain]) {
       expect(c._state.where).toContainEqual(['source', 'bouncie']);
       expect(c._state.whereRaw).toEqual(expect.arrayContaining([
@@ -211,8 +219,35 @@ describe('autoMatchUnclassifiedTrips guards, sticky revert protection & rate_pen
     expect(monthlySpy).toHaveBeenCalledWith('eq-1', '2026-12-01');
   });
 
+  test('rechecks active personal geo-fences on coordinate-filled start/end coords and skips auto-business', async () => {
+    const selectChain = makeChain([
+      {
+        id: 'ml-personal-start', trip_date: '2026-12-14', distance_miles: 8,
+        start_lat: 27.5000, start_lng: -82.5000, end_lat: 27.4300, end_lng: -82.4100,
+        bouncie_trip_id: 'b-p1', vehicle_id: 'imei-1', technician_id: 'tech-1', equipment_id: 'eq-1', purpose: 'unclassified',
+      },
+    ]);
+    const fencesChain = makeChain([{ lat: 27.5000, lng: -82.5000, radius_meters: 200 }]);
+    const webhookLogChain = makeChain([]);
+    const pendingChain = makeChain([]);
+    const calls = [selectChain, fencesChain, webhookLogChain, pendingChain];
+    const conn = jest.fn(() => calls.shift());
+    conn.fn = { now: () => 'now()' };
+
+    const matcherSpy = jest.fn();
+    const res = await mileageService.autoMatchUnclassifiedTrips({
+      sinceDate: '2026-12-12',
+      conn,
+      deps: { matchTripToJob: matcherSpy },
+    });
+
+    expect(res).toMatchObject({ scanned: 1, matched: 0, autoTagged: 0 });
+    expect(matcherSpy).not.toHaveBeenCalled();
+  });
+
   test('promotes un-windowed rate_pending_job rows once IRS rate > 0, re-verifying worked job status', async () => {
     const unmatchedChain = makeChain([]);
+    const fencesChain = makeChain([]);
     const pendingChain = makeChain([
       {
         id: 'ml-rp-1', trip_date: '2026-12-10', distance_miles: 5,
@@ -231,7 +266,7 @@ describe('autoMatchUnclassifiedTrips guards, sticky revert protection & rate_pen
       status: 'cancelled', customer_id: 'cust-2', first_name: 'Sam', last_name: 'Other', email: 's@example.com', phone: '9415550198',
     }]);
 
-    const calls = [unmatchedChain, pendingChain, jobOkChain, promoteUpdateChain, jobCancelledChain];
+    const calls = [unmatchedChain, fencesChain, pendingChain, jobOkChain, promoteUpdateChain, jobCancelledChain];
     const conn = jest.fn(() => calls.shift());
     conn.fn = { now: () => 'now()' };
 
@@ -332,11 +367,12 @@ describe('backfill-auto-job-match-mileage CLI', () => {
         end_lat: 27.43, end_lng: -82.41, purpose: 'unclassified', classification_method: 'job_match_suggested',
       },
     ]);
+    const fencesChain = makeChain([]);
     const jobChain = makeChain([{
       job_id: 'job-1', customer_id: 'cust-1', status: 'completed',
       first_name: 'Pat', last_name: 'Sample', email: 'pat@example.com', phone: '9415550199',
     }]);
-    const calls = [rowsChain, jobChain];
+    const calls = [rowsChain, fencesChain, jobChain];
     const conn = jest.fn(() => calls.shift());
     const result = await runBackfill(conn, { apply: false });
     expect(result).toMatchObject({ apply: false, scanned: 1, eligible: 1, updated: 0, miles: 10, deduction: 7.6 });

@@ -9,9 +9,10 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { etDateString, etParts, addETDays, dateOnlyString } = require('../utils/datetime-et');
+const { etDateString, etParts, addETDays, dateOnlyString, parseETDateTime } = require('../utils/datetime-et');
 const { firstPresent, num } = require('./bouncie-payload');
 const { isInternalTestContact } = require('./internal-test-customers');
+const { boundaryFromPayload } = require('./mileage-trip-coords');
 
 // Classification method tokens (must stay <= 20 chars for mileage_log.classification_method varchar(20)).
 const AUTO_JOB_MATCH_METHOD = 'auto_job_match';
@@ -1041,23 +1042,49 @@ async function loadWorkedNonTestJob(conn, jobId) {
     .where('ss.id', jobId)
     .first('ss.id as job_id', 'ss.customer_id', 'ss.status', 'c.first_name', 'c.last_name', 'c.email', 'c.phone');
   if (!row || !WORKED_JOB_STATUSES.includes(row.status) || isTestServiceContact(row)) return null;
-  return {
-    job_id: row.job_id,
-    customer_id: row.customer_id,
-    customer_name: `${row.first_name || ''} ${row.last_name || ''}`.trim(),
-    distance_m: null,
-  };
+  return { job_id: row.job_id, customer_id: row.customer_id, customer_name: `${row.first_name || ''} ${row.last_name || ''}`.trim(), distance_m: null };
 }
 
-async function promoteRatePendingTrips(conn, touchedRows) {
+async function loadActivePersonalFences(conn) {
+  return conn('geo_fences').where({ is_active: true, fence_type: 'personal' }).select('lat', 'lng', 'radius_meters');
+}
+
+function pointHitsFence(lat, lng, fence) {
+  if (lat == null || lng == null) return false;
+  return haversineMeters(parseFloat(lat), parseFloat(lng), parseFloat(fence.lat), parseFloat(fence.lng)) <= (fence.radius_meters || 200);
+}
+
+function tripHitsPersonalFence(trip, personalFences) {
+  if (!personalFences?.length) return false;
+  return personalFences.some((f) => pointHitsFence(trip.start_lat, trip.start_lng, f) || pointHitsFence(trip.end_lat, trip.end_lng, f));
+}
+
+async function loadTripEndTimes(conn, trips) {
+  const result = new Map();
+  const withIds = trips.filter((t) => t.bouncie_trip_id && t.vehicle_id);
+  if (!withIds.length) return result;
+  const imeis = [...new Set(withIds.map((t) => String(t.vehicle_id)))];
+  const days = withIds.map((t) => tripCalendarDate(t.trip_date)).sort();
+  const fromMs = parseETDateTime(`${days[0]}T00:00`).getTime() - 24 * 3600000;
+  const toMs = parseETDateTime(`${days[days.length - 1]}T00:00`).getTime() + 48 * 3600000;
+  const rows = await conn('bouncie_webhook_log')
+    .whereIn('vehicle_imei', imeis).where('event_type', 'trip-end')
+    .where('received_at', '>=', new Date(fromMs)).where('received_at', '<=', new Date(toMs)).select('payload');
+  for (const row of rows) {
+    const b = boundaryFromPayload(row.payload);
+    if (b?.tripId && b.endMs != null) result.set(b.tripId, new Date(b.endMs));
+  }
+  return result;
+}
+
+async function promoteRatePendingTrips(conn, touchedRows, personalFences) {
   const pending = await conn('mileage_log')
     .where({ source: 'bouncie', classification_method: RATE_PENDING_JOB_METHOD })
-    .whereNotNull('job_id')
-    .whereRaw("purpose IS DISTINCT FROM 'personal'")
-    .select('id', 'trip_date', 'distance_miles', 'equipment_id', 'job_id', 'classification_notes');
-
+    .whereNotNull('job_id').whereRaw("purpose IS DISTINCT FROM 'personal'")
+    .select('id', 'trip_date', 'distance_miles', 'equipment_id', 'job_id', 'start_lat', 'start_lng', 'end_lat', 'end_lng', 'classification_notes');
   let promoted = 0;
   for (const trip of pending) {
+    if (tripHitsPersonalFence(trip, personalFences)) continue;
     const tripDay = tripCalendarDate(trip.trip_date);
     const irsRate = getIrsRate(tripDay);
     if (!(irsRate > 0) || !(await loadWorkedNonTestJob(conn, trip.job_id))) continue;
@@ -1066,89 +1093,62 @@ async function promoteRatePendingTrips(conn, touchedRows) {
       .where({ id: trip.id, source: 'bouncie', classification_method: RATE_PENDING_JOB_METHOD })
       .whereRaw("purpose IS DISTINCT FROM 'personal'")
       .update({
-        is_business: true,
-        purpose: 'business',
-        classification_method: AUTO_JOB_MATCH_METHOD,
-        irs_rate: irsRate,
+        is_business: true, purpose: 'business', classification_method: AUTO_JOB_MATCH_METHOD, irs_rate: irsRate,
         deduction_amount: parseFloat((miles * irsRate).toFixed(2)),
         classification_notes: `${trip.classification_notes || 'Job matched'} Auto business once IRS rate verified. Reversible.`,
         updated_at: conn.fn.now(),
       });
-    if (changed) {
-      promoted += 1;
-      touchedRows.push({ equipment_id: trip.equipment_id, trip_date: tripDay });
-    }
+    if (changed) { promoted += 1; touchedRows.push({ equipment_id: trip.equipment_id, trip_date: tripDay }); }
   }
   return promoted;
 }
 
-async function applyAutoMatchForTrip(conn, trip, matcher) {
+async function applyAutoMatchForTrip(conn, trip, { matcher, personalFences, endTimes }) {
+  if (tripHitsPersonalFence(trip, personalFences)) return null;
   const tripDay = tripCalendarDate(trip.trip_date);
+  const eventTime = trip.bouncie_trip_id ? (endTimes.get(String(trip.bouncie_trip_id)) || null) : null;
   const jobMatch = await matcher(parseFloat(trip.end_lat), parseFloat(trip.end_lng), tripDay, {
-    technicianId: trip.technician_id,
-    conn,
+    technicianId: trip.technician_id, eventTime, conn,
   });
-  const patch = buildJobMatchClassification({
-    distanceMiles: trip.distance_miles,
-    tripDate: tripDay,
-    jobMatch,
-    currentPurpose: trip.purpose,
-  });
+  const patch = buildJobMatchClassification({ distanceMiles: trip.distance_miles, tripDate: tripDay, jobMatch, currentPurpose: trip.purpose });
   if (!patch) return null;
   const changed = await whereAutoTagEligible(conn('mileage_log').where('id', trip.id).whereNull('customer_id'))
     .update({
-      customer_id: jobMatch.customer_id,
-      job_id: jobMatch.job_id,
-      is_business: patch.is_business,
-      purpose: patch.purpose,
-      classification_method: patch.method,
-      irs_rate: patch.irs_rate,
-      deduction_amount: patch.deduction_amount,
-      classification_notes: patch.notes,
-      updated_at: conn.fn.now(),
+      customer_id: jobMatch.customer_id, job_id: jobMatch.job_id, is_business: patch.is_business,
+      purpose: patch.purpose, classification_method: patch.method, irs_rate: patch.irs_rate,
+      deduction_amount: patch.deduction_amount, classification_notes: patch.notes, updated_at: conn.fn.now(),
     });
   return changed ? { method: patch.method, equipment_id: trip.equipment_id, trip_date: tripDay } : null;
 }
 
-/**
- * Match recent unclassified Bouncie trips (after coords fill) to worked non-test jobs
- * and auto-tag them under classification_method='auto_job_match'. Also promotes any
- * un-windowed 'rate_pending_job' rows once their date's IRS rate is verified.
- * Never touches manual, manual_review, auto_reverted, personal, or legacy job_match_suggested rows.
- */
 async function autoMatchUnclassifiedTrips({ sinceDate = null, untilDate = null, conn = db, deps = {} } = {}) {
   const floorDate = sinceDate || etDateString(addETDays(new Date(), -3));
   let query = whereAutoTagEligible(conn('mileage_log'))
-    .whereNull('customer_id')
-    .whereNotNull('end_lat')
-    .whereNotNull('end_lng')
-    .where('trip_date', '>=', floorDate);
+    .whereNull('customer_id').whereNotNull('end_lat').whereNotNull('end_lng').where('trip_date', '>=', floorDate);
   if (untilDate) query = query.where('trip_date', '<=', untilDate);
 
   const trips = await query.select(
-    'id', 'trip_date', 'distance_miles', 'end_lat', 'end_lng', 'technician_id', 'equipment_id', 'purpose'
+    'id', 'trip_date', 'distance_miles', 'start_lat', 'start_lng', 'end_lat', 'end_lng',
+    'bouncie_trip_id', 'vehicle_id', 'technician_id', 'equipment_id', 'purpose'
   );
+  const personalFences = await (deps.loadActivePersonalFences || loadActivePersonalFences)(conn);
+  const endTimes = trips.length ? await (deps.loadTripEndTimes || loadTripEndTimes)(conn, trips) : new Map();
   const matcher = deps.matchTripToJob || matchTripToJob;
   const touchedRows = [];
   const counts = { matched: 0, [AUTO_JOB_MATCH_METHOD]: 0, [RATE_PENDING_JOB_METHOD]: 0 };
 
   for (const trip of trips) {
-    const applied = await applyAutoMatchForTrip(conn, trip, matcher);
+    const applied = await applyAutoMatchForTrip(conn, trip, { matcher, personalFences, endTimes });
     if (!applied) continue;
     counts.matched += 1;
     counts[applied.method] = (counts[applied.method] || 0) + 1;
     touchedRows.push({ equipment_id: applied.equipment_id, trip_date: applied.trip_date });
   }
-
-  const promoted = await promoteRatePendingTrips(conn, touchedRows);
+  const promoted = await promoteRatePendingTrips(conn, touchedRows, personalFences);
   const summaries = await recomputeSummariesIfNeeded(touchedRows, deps);
   return {
-    scanned: trips.length,
-    matched: counts.matched,
-    autoTagged: counts[AUTO_JOB_MATCH_METHOD],
-    ratePending: counts[RATE_PENDING_JOB_METHOD],
-    promoted,
-    summaries,
+    scanned: trips.length, matched: counts.matched, autoTagged: counts[AUTO_JOB_MATCH_METHOD],
+    ratePending: counts[RATE_PENDING_JOB_METHOD], promoted, summaries,
   };
 }
 
@@ -1160,36 +1160,18 @@ async function recomputeSummariesIfNeeded(touchedRows, deps) {
   });
 }
 
-/**
- * One-step sticky revert of auto_job_match rows back to unclassified ($0).
- * Stamps classification_method='auto_reverted' so future crons never re-tag them.
- * Never modifies manual or manual_review rows.
- */
 async function revertAutoJobMatchedTrips({ startDate = null, endDate = null, conn = db, deps = {} } = {}) {
   const revertedRows = await conn.transaction(async (trx) => {
     let query = trx('mileage_log').where('classification_method', AUTO_JOB_MATCH_METHOD);
     if (startDate) query = query.where('trip_date', '>=', startDate);
     if (endDate) query = query.where('trip_date', '<=', endDate);
-    return query
-      .update({
-        is_business: false,
-        purpose: 'unclassified',
-        classification_method: AUTO_REVERTED_METHOD,
-        irs_rate: 0,
-        deduction_amount: 0,
-        classification_notes: 'Reverted auto job-match classification — confirm in Tax Center.',
-        updated_at: trx.fn.now(),
-      })
-      .returning(['id', 'equipment_id', 'trip_date', 'distance_miles']);
+    return query.update({
+      is_business: false, purpose: 'unclassified', classification_method: AUTO_REVERTED_METHOD, irs_rate: 0, deduction_amount: 0,
+      classification_notes: 'Reverted auto job-match classification — confirm in Tax Center.', updated_at: trx.fn.now(),
+    }).returning(['id', 'equipment_id', 'trip_date', 'distance_miles']);
   });
-
-  const miles = parseFloat(
-    revertedRows.reduce((sum, r) => sum + parseFloat(r.distance_miles || 0), 0).toFixed(2)
-  );
-  const summaries = revertedRows.length
-    ? await recomputeSummariesForTrips(revertedRows, { dailyFn: deps.computeDailySummary || computeDailySummary, monthlyFn: deps.computeMonthlySummary || computeMonthlySummary })
-    : { dailyRecomputed: 0, monthlyRecomputed: 0, failures: 0 };
-
+  const miles = parseFloat(revertedRows.reduce((sum, r) => sum + parseFloat(r.distance_miles || 0), 0).toFixed(2));
+  const summaries = await recomputeSummariesIfNeeded(revertedRows, deps);
   return { reverted: revertedRows.length, miles, summaries };
 }
 
@@ -1210,6 +1192,9 @@ module.exports = {
   processTripWebhook,
   autoMatchUnclassifiedTrips,
   loadWorkedNonTestJob,
+  loadActivePersonalFences,
+  tripHitsPersonalFence,
+  loadTripEndTimes,
   revertAutoJobMatchedTrips,
   recomputeSummariesForTrips,
   computeDailySummary,
