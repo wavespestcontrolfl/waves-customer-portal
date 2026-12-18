@@ -16,6 +16,7 @@ const { hasCustomerLawnCare } = require('../services/lawn-health-shared');
 const { movingPortalLive } = require('../config/feature-gates');
 const { contactRecordScope } = require('../services/contact-session-projection');
 const { isContactIdentity } = require('../services/contact-capabilities');
+const { requireContactPrimaryPropertyScope } = require('../services/contact-access-grants');
 
 function extractRawPropertyId(req) {
   const val = req.body?.propertyId ?? req.query?.propertyId;
@@ -510,7 +511,7 @@ function portalStationMapEnabled() {
   return ['1', 'true', 'yes', 'on'].includes(String(process.env.GATE_PORTAL_STATION_MAP || '').trim().toLowerCase());
 }
 
-router.get('/station-map', async (req, res, next) => {
+router.get('/station-map', requireContactPrimaryPropertyScope, async (req, res, next) => {
   try {
     if (!portalStationMapEnabled()) {
       return res.json({ available: false, reason: 'disabled', programs: {} });

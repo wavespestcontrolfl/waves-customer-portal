@@ -102,7 +102,6 @@ const CONTACT_ROUTE_POLICY = Object.freeze([
     ['GET', '/api/lawn-health/:customerId'],
     ['GET', '/api/lawn-health/:customerId/history'],
     ['GET', '/api/lawn-health/:customerId/photos/:assessmentId'],
-    ['GET', '/api/property-score'],
     ['GET', '/api/property-recommendations'],
     ['POST', '/api/property-recommendations/request'],
     ['GET', '/api/property-alerts'],
@@ -115,9 +114,6 @@ const CONTACT_ROUTE_POLICY = Object.freeze([
     ['POST', '/api/promotions/:id/dismiss'],
     ['GET', '/api/referrals'],
     ['GET', '/api/referrals/stats'],
-    ['POST', '/api/referrals'],
-    ['POST', '/api/referrals/invite'],
-    ['POST', '/api/referrals/invite-email'],
     ['GET', '/api/feed/blog'],
     ['GET', '/api/feed/newsletter'],
     ['GET', '/api/feed/experts'],
@@ -165,6 +161,10 @@ const CONTACT_ROUTE_POLICY = Object.freeze([
     ['POST', '/api/reports/:reportToken/capa'],
     ['POST', '/api/ai/chat'],
     ['POST', '/api/ai/chat/report'],
+    ['GET', '/api/property-score'],
+    ['POST', '/api/referrals'],
+    ['POST', '/api/referrals/invite'],
+    ['POST', '/api/referrals/invite-email'],
   ]),
 ]);
 

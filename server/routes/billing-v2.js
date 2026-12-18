@@ -30,6 +30,26 @@ const {
 
 router.use(authenticate);
 
+function stripContactPaymentBearers(body, req) {
+  if (!isContactIdentity(req) || !body) return body;
+  const strip = (rows) => (Array.isArray(rows) ? rows.map((row) => (row && 'payUrl' in row ? { ...row, payUrl: null } : row)) : rows);
+  return {
+    ...body,
+    ...(Array.isArray(body.payments) ? { payments: strip(body.payments) } : {}),
+    ...(Array.isArray(body.openInvoices) ? { openInvoices: strip(body.openInvoices) } : {}),
+  };
+}
+
+function formatBalanceOpenInvoices(rows, req) {
+  const hidePayUrl = isContactIdentity(req);
+  return rows.map(({ payUrl, amountDue, invoiceNumber, dueDate }) => ({
+    payUrl: hidePayUrl ? null : payUrl,
+    amountDue,
+    invoiceNumber,
+    dueDate,
+  }));
+}
+
 // =========================================================================
 // GET /api/billing — Payment history
 // =========================================================================
@@ -47,7 +67,7 @@ router.get('/', async (req, res, next) => {
     if (payerLookupFailed && isContactIdentity(req)) {
       return res.status(503).json({ error: 'Unable to verify billing settings right now. Please try again.', code: 'PAYER_CHECK_UNAVAILABLE' });
     }
-    res.json(body);
+    res.json(stripContactPaymentBearers(body, req));
   } catch (err) {
     next(err);
   }
@@ -844,12 +864,7 @@ router.get('/balance', async (req, res, next) => {
         failedFacts,
         limit: 5,
       });
-      openInvoices = rows.map(({ payUrl, amountDue, invoiceNumber, dueDate }) => ({
-        payUrl,
-        amountDue,
-        invoiceNumber,
-        dueDate,
-      }));
+      openInvoices = formatBalanceOpenInvoices(rows, req);
     }
 
     res.json({

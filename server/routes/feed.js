@@ -592,6 +592,11 @@ router.get('/weather', async (req, res, next) => {
 // The place is resolved exactly as /weather resolves it, so the card's city,
 // its weather box and its household-pest list always name the same location.
 // Not cached here: it is per-customer (plan, grass, last visit).
+function sanitizeYardCardForRequest(card, req) {
+  if (!isContactIdentity(req) || !card?.lastLawnVisit) return card;
+  return { ...card, lastLawnVisit: { ...card.lastLawnVisit, reportUrl: null } };
+}
+
 router.get('/yard', async (req, res, next) => {
   try {
     const place = resolveWeatherLocation(req.property, req.customer);
@@ -599,7 +604,7 @@ router.get('/yard', async (req, res, next) => {
     // falls back to the Local Conditions card rather than show another
     // property's visit or grass under this property's heading.
     const scope = await sessionRecordScope(req);
-    const card = await buildYardCard({ customerId: req.customerId, place, scope });
+    const card = sanitizeYardCardForRequest(await buildYardCard({ customerId: req.customerId, place, scope }), req);
     // Echo the house this read resolved to (fallbacks included), like every
     // other property-scoped portal read, so the client can withhold the card
     // when it differs from the house the tab shows (scopeEchoMismatch).

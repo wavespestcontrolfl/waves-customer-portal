@@ -200,13 +200,22 @@ function collapseContactsByLeastPrivilege(contacts = []) {
   return [...byKey.values()];
 }
 
+function hasDisqualifyingSlot(row, key) {
+  if (!row || key.length !== 10) return false;
+  return getServiceContactSlots(row).some((slot) => slot.phone && phoneKeyOf(slot.phone) === key && slotWithheldFromReports(row, slot));
+}
+
+function slotEligibleAcrossSave(lockedRow, postSaveRow, key) {
+  return slotEligibleForFullAccess(postSaveRow, key) && !hasDisqualifyingSlot(lockedRow, key);
+}
+
 function resolveHolderSlotGrant(contact, ctx) {
   const key = phoneKeyOf(contact.phone);
   if (key.length !== 10) return { key: null };
   const prior = ctx.existingGrants[key] || null;
   const priorWasFull = Boolean(prior && prior.level === 'full_access');
   const priorActive = priorWasFull && !isGrantExpired(prior, ctx.nowMs);
-  const eligible = slotEligibleForFullAccess(ctx.postSaveRow, key);
+  const eligible = slotEligibleAcrossSave(ctx.lockedRow, ctx.postSaveRow, key);
   if (contact.accessLevel === 'full_access') {
     return grantFullAccessForHolder(key, prior, priorActive, eligible, ctx);
   }
@@ -227,6 +236,7 @@ function buildHolderContactAccessPrefs(lockedRow, options) {
   const now = opts.now || new Date();
   const ctx = {
     existingGrants,
+    lockedRow,
     postSaveRow: { ...lockedRow, ...(opts.slotUpdates || {}) },
     fullAccessGateOn: isFullAccessLive(),
     consentStamped: Boolean(opts.consentStamped),
@@ -591,6 +601,35 @@ async function assertContactPrimaryPropertyAuthorized(customerId, { database = d
   return scope;
 }
 
+async function assertContactAutopayAuthorizedInTx(trx, req) {
+  if (!isContactIdentity(req)) return;
+  const locked = await trx('customers').where({ id: req.customerId, active: true }).whereNull('deleted_at').forUpdate().first();
+  if (!locked) {
+    throw makeGrantError(403, 'CONTACT_ACCESS_REVOKED', 'Authorized contact access changed.');
+  }
+  const hydrated = await hydrateCustomerForContactAccess(locked, { database: trx });
+  if (!activeFullAccessGrant(hydrated, req.contactSession?.phoneKey)) {
+    throw makeGrantError(403, 'CONTACT_ACCESS_REVOKED', 'Authorized contact access changed.');
+  }
+  let payerLocked = true;
+  try {
+    payerLocked = await isPayerWalletLocked(req.customerId, { database: trx });
+  } catch (err) {
+    logger.warn(`[contact-access-grants] locked-tx payer check failed for ${req.customerId}: ${err.message}`);
+    throw makeGrantError(503, 'PAYER_CHECK_UNAVAILABLE', 'Unable to verify billing settings right now. Please try again.');
+  }
+  if (payerLocked) {
+    throw makeGrantError(403, 'PAYER_WALLET_LOCKED', 'Billing and payment methods are managed by the property payer for this account.');
+  }
+}
+
+function sendContactAccessError(err, res, next) {
+  if (err && err.contactAccessError && err.status) {
+    return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+  }
+  return next(err);
+}
+
 async function requireContactPrimaryPropertyScope(req, res, next) {
   if (!isContactIdentity(req)) return next();
   try {
@@ -797,6 +836,8 @@ module.exports = {
   respondIfContactAutopayLocked,
   guardContactAutopayRead,
   requireContactWalletUnlocked,
+  assertContactAutopayAuthorizedInTx,
+  sendContactAccessError,
   assertContactPrimaryPropertyAuthorized,
   requireContactPrimaryPropertyScope,
   rejectContactCancellation,

@@ -188,7 +188,7 @@ async function loadScopedLawnDashboardData(req, customerId) {
       ? (await historyReader.latestForCustomer(customerId, { propertyId: sessionPropertyId }, db)).map((row) => ({ ...row, service_date: row.visit_date }))
       : await db('lawn_assessments').where({ customer_id: customerId, confirmed_by_tech: true }).orderBy('service_date', 'asc');
   }
-  return { propertyHistoryEnabled, sessionPropertyId, scopeEcho, closed, eligibleVisitIds, assessments };
+  return { usePropertyHistory, sessionPropertyId, scopeEcho, closed, eligibleVisitIds, assessments };
 }
 
 async function contactAssessmentPermitted(req, customerId, assessmentId) {
@@ -214,7 +214,7 @@ router.get('/:customerId', async (req, res, next) => {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
-    const { propertyHistoryEnabled, sessionPropertyId, scopeEcho, closed, eligibleVisitIds, assessments } = await loadScopedLawnDashboardData(req, customerId);
+    const { usePropertyHistory, sessionPropertyId, scopeEcho, closed, eligibleVisitIds, assessments } = await loadScopedLawnDashboardData(req, customerId);
 
     // Mowing height-of-cut (independent of a vision assessment) — latest reading
     // + trend for the card. Fail-soft helpers → null when none / feature off.
@@ -400,7 +400,7 @@ router.get('/:customerId', async (req, res, next) => {
       // customer assessment): under a per-property read it would sit house
       // A's score next to house B's benchmark — omitted when a session
       // property was applied (GitHub codex #4322 r0 P1).
-      neighborBenchmark: propertyHistoryEnabled && sessionPropertyId ? null : normalizeNeighborBenchmark(neighborBenchmark),
+      neighborBenchmark: usePropertyHistory && sessionPropertyId ? null : normalizeNeighborBenchmark(neighborBenchmark),
       mowingHeight,
       assessmentCount: assessments.length,
       nextMilestone: assessments.length < 3

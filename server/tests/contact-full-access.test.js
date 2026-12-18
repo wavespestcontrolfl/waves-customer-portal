@@ -674,6 +674,48 @@ describe('Admin Customer 360 contact access update helper', () => {
     const policy = require('../config/contact-route-policy');
     expect(policy.classifyContactRoute('GET', '/api/customer-notifications')).toBe(policy.CONTACT_ROUTE_TIERS.HOLDER_ONLY);
     expect(policy.classifyContactRoute('PUT', '/api/customer-notifications/read-all')).toBe(policy.CONTACT_ROUTE_TIERS.HOLDER_ONLY);
+    expect(policy.classifyContactRoute('GET', '/api/property-score')).toBe(policy.CONTACT_ROUTE_TIERS.HOLDER_ONLY);
+    expect(policy.classifyContactRoute('POST', '/api/referrals')).toBe(policy.CONTACT_ROUTE_TIERS.HOLDER_ONLY);
+    expect(policy.classifyContactRoute('POST', '/api/referrals/invite')).toBe(policy.CONTACT_ROUTE_TIERS.HOLDER_ONLY);
+    expect(policy.classifyContactRoute('POST', '/api/referrals/invite-email')).toBe(policy.CONTACT_ROUTE_TIERS.HOLDER_ONLY);
+
+    // Duplicate phone slots sharing spouse + realtor preserve deny precedence across lockedRow and postSaveRow.
+    resetDb({
+      service_contact_phone: '+19415550199',
+      service_contact_role: 'spouse',
+      service_contact2_phone: '+19415550199',
+      service_contact2_role: 'realtor',
+      service_preferences: { login_attested_phone_keys: ['9415550199'] },
+    });
+    expect(() => ContactGrants.buildHolderContactAccessPrefs(tables.customers[0], {
+      slotUpdates: {
+        service_contact_phone: '+19415550199',
+        service_contact_role: 'spouse',
+        service_contact2_phone: '+19415550199',
+        service_contact2_role: 'spouse',
+      },
+      contacts: [{ phone: '+19415550199', accessLevel: 'full_access' }],
+      consentStamped: true,
+      fullAccessConsent: true,
+      disclosureVersion: ContactGrants.CONTACT_FULL_ACCESS_DISCLOSURE_VERSION,
+    })).toThrow(/Tenants and managed-property occupants/);
+
+    // Auto Pay locked-tx revalidation rejects concurrent grant revocation or payer lock.
+    resetDb({ service_preferences: { login_attested_phone_keys: ['9415550199'] } });
+    await expect(
+      ContactGrants.assertContactAutopayAuthorizedInTx(db, {
+        customerId: CUSTOMER_ID,
+        contactSession: { slot: 1, phoneKey: '9415550199' },
+      }),
+    ).rejects.toMatchObject({ status: 403, code: 'CONTACT_ACCESS_REVOKED' });
+    resetDb();
+    PayerService.resolveForInvoice.mockResolvedValueOnce({ payerId: 'payer-99' });
+    await expect(
+      ContactGrants.assertContactAutopayAuthorizedInTx(db, {
+        customerId: CUSTOMER_ID,
+        contactSession: { slot: 1, phoneKey: '9415550199' },
+      }),
+    ).rejects.toMatchObject({ status: 403, code: 'PAYER_WALLET_LOCKED' });
 
     // Retired primary leaving a surviving non-primary fallback home -> 403 PROPERTY_SCOPE_LOCKED.
     resetDb();
@@ -685,13 +727,15 @@ describe('Admin Customer 360 contact access update helper', () => {
       ContactGrants.assertContactPrimaryPropertyAuthorized(CUSTOMER_ID, { customer: tables.customers[0] }),
     ).rejects.toMatchObject({ status: 403, code: 'PROPERTY_SCOPE_LOCKED' });
 
-    // Property preferences route rejects fallback non-primary home for contacts (403).
+    // Property preferences & station-map reject fallback non-primary home for contacts (403).
     const propertyRouter = require('../routes/property');
     const propApp = express();
     propApp.use('/api/property', propertyRouter);
     const fullContactToken = auth.generateToken(CUSTOMER_ID, CUSTOMER_ID, FAMILY_ID, { contactKey: '9415550199' });
     const fallbackPrefRes = await callRoute(propApp, 'GET', '/api/property/preferences', { token: fullContactToken });
     expect(fallbackPrefRes.status).toBe(403);
+    const stationMapRes = await callRoute(propApp, 'GET', '/api/property/station-map', { token: fullContactToken });
+    expect(stationMapRes.status).toBe(403);
 
     // POST /api/requests rejects closed contact property scope (403) instead of failing open.
     tables.customer_properties = [
