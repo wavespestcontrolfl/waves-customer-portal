@@ -728,8 +728,18 @@ async function applyPreSendStepHolds(service, { seq, plan, step, stepIsAsk, skip
   return null;
 }
 
-async function persistReresolvedPlan(seq, re) {
-  const firstStep = Array.isArray(re.plan) ? re.plan[0] : null;
+function sequenceStepSig(s = {}) {
+  return [s.day, s.channel, s.templateKey, Boolean(s.weekdaysOnly), s.sendHourET ?? ''].join('|');
+}
+
+function sameSequencePlan(a, b) {
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length
+    && a.every((s, i) => sequenceStepSig(s) === sequenceStepSig(b[i]));
+}
+
+async function persistReresolvedPlan(seq, currentPlan, re) {
+  if (!re?.plan || sameSequencePlan(re.plan, currentPlan)) return { plan: currentPlan, deferred: null };
+  const firstStep = re.plan[0] || null;
   const deferTo = firstStep && Number(firstStep.day) > 0 && firstStep.sendHourET
     ? baseNextTouchAt(seq.started_at || new Date(), firstStep, firstStep.day, new Date())
     : null;
@@ -740,7 +750,8 @@ async function persistReresolvedPlan(seq, re) {
     ...(deferFuture ? { next_run_at: deferTo, decision: sequenceDecision({ reason: "results_checkin", plannedAt: deferTo, nextEvalAt: deferTo }) } : {}),
     updated_at: new Date(),
   });
-  return deferFuture ? { ran: false, deferred: true, reason: "results_checkin", retryAt: deferTo } : null;
+  seq.series_final = re.seriesFinal === true;
+  return { plan: re.plan, deferred: deferFuture ? { ran: false, deferred: true, reason: "results_checkin", retryAt: deferTo } : null };
 }
 /**
  * When the next sequence touch should fire. Base schedule is
@@ -1272,6 +1283,17 @@ function parseFutureClampedDate(raw) {
   return new Date(Math.max(parsed.getTime(), Date.now()));
 }
 
+function checkinFirstTouch(plan, completedAt, customReviewDelayDays) {
+  const firstStep = Array.isArray(plan) ? plan[0] : null;
+  if (!firstStep || !(Number(firstStep.day) > 0) || !firstStep.sendHourET || customReviewDelayDays != null) return null;
+  const firstTouchAt = require("./review-results-checkin").computeCheckinStepSendAtET({
+    baseDate: completedAt ? new Date(completedAt) : new Date(),
+    dayOffset: firstStep.day,
+    sendHourET: firstStep.sendHourET,
+  });
+  return { firstTouchAt, timingReason: "results_checkin" };
+}
+
 function resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType, plan = null, isBackfill = false }) {
   const overrideAt = parseFutureClampedDate(firstTouchAtOverride);
   if (overrideAt) return { firstTouchAt: overrideAt, timingReason: "operator_timing" };
@@ -1279,15 +1301,8 @@ function resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, cust
   if (delayMinutes !== undefined && delayMinutes !== null && Number.isFinite(explicitDelay)) {
     return { firstTouchAt: new Date(Date.now() + Math.max(0, explicitDelay) * 60000), timingReason: "operator_timing" };
   }
-  const firstStep = Array.isArray(plan) ? plan[0] : null;
-  if (firstStep && Number(firstStep.day) > 0 && firstStep.sendHourET && customReviewDelayDays == null) {
-    const firstTouchAt = require("./review-results-checkin").computeCheckinStepSendAtET({
-      baseDate: completedAt ? new Date(completedAt) : new Date(),
-      dayOffset: firstStep.day,
-      sendHourET: firstStep.sendHourET,
-    });
-    return { firstTouchAt, timingReason: "results_checkin" };
-  }
+  const checkin = checkinFirstTouch(plan, completedAt, customReviewDelayDays);
+  if (checkin) return checkin;
   // Backdated late office closeouts must follow the 9 AM–5 PM smart send window
   // (never fire at 6 PM via after_report; owner 2026-12-18 "same-day ok").
   if (!isBackfill) {
@@ -7389,13 +7404,9 @@ const ReviewService = {
           });
           return { ran: false, stopped: true, reason: re.skip };
         }
-        let reresolvedDeferred = null;
-        if (re.plan && JSON.stringify(re.plan) !== JSON.stringify(plan)) {
-          reresolvedDeferred = await persistReresolvedPlan(seq, re);
-          plan = re.plan;
-          seq.series_final = re.seriesFinal === true;
-        }
-        if (reresolvedDeferred) return reresolvedDeferred;
+        const swap = await persistReresolvedPlan(seq, plan, re);
+        plan = swap.plan;
+        if (swap.deferred) return swap.deferred;
       } catch {
         // Same posture as re.error (codex r19): a blip mid-swap must defer,
         // not send against a possibly half-updated plan/flag pair.
