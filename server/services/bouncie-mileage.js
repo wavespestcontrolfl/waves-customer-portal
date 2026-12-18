@@ -1090,11 +1090,12 @@ async function loadTripEndTimes(conn, trips) {
 async function promoteRatePendingTrips(conn, touchedRows, personalFences) {
   const pending = await conn('mileage_log')
     .where({ source: 'bouncie', classification_method: RATE_PENDING_JOB_METHOD })
-    .whereNotNull('job_id').whereRaw("purpose IS DISTINCT FROM 'personal'")
+    .whereNotNull('job_id').whereNotNull('start_lat').whereNotNull('start_lng').whereNotNull('end_lat').whereNotNull('end_lng')
+    .whereRaw("purpose IS DISTINCT FROM 'personal'")
     .select('id', 'trip_date', 'distance_miles', 'equipment_id', 'job_id', 'start_lat', 'start_lng', 'end_lat', 'end_lng', 'classification_notes');
   let promoted = 0;
   for (const trip of pending) {
-    if (tripHitsPersonalFence(trip, personalFences)) continue;
+    if (!trip.start_lat || !trip.start_lng || !trip.end_lat || !trip.end_lng || tripHitsPersonalFence(trip, personalFences)) continue;
     const tripDay = tripCalendarDate(trip.trip_date);
     const irsRate = getIrsRate(tripDay);
     if (!(irsRate > 0) || !(await loadWorkedNonTestJob(conn, trip.job_id))) continue;
@@ -1114,7 +1115,7 @@ async function promoteRatePendingTrips(conn, touchedRows, personalFences) {
 }
 
 async function applyAutoMatchForTrip(conn, trip, { matcher, personalFences, endTimes }) {
-  if (tripHitsPersonalFence(trip, personalFences)) return null;
+  if (!trip.start_lat || !trip.start_lng || !trip.end_lat || !trip.end_lng || tripHitsPersonalFence(trip, personalFences)) return null;
   const tripDay = tripCalendarDate(trip.trip_date);
   const eventTime = trip.bouncie_trip_id ? (endTimes.get(String(trip.bouncie_trip_id)) || null) : null;
   const jobMatch = await matcher(parseFloat(trip.end_lat), parseFloat(trip.end_lng), tripDay, {
@@ -1134,7 +1135,8 @@ async function applyAutoMatchForTrip(conn, trip, { matcher, personalFences, endT
 async function autoMatchUnclassifiedTrips({ sinceDate = null, untilDate = null, conn = db, deps = {} } = {}) {
   const floorDate = sinceDate || etDateString(addETDays(new Date(), -3));
   let query = whereAutoTagEligible(conn('mileage_log'))
-    .whereNull('customer_id').whereNotNull('end_lat').whereNotNull('end_lng').where('trip_date', '>=', floorDate);
+    .whereNull('customer_id').whereNotNull('start_lat').whereNotNull('start_lng').whereNotNull('end_lat').whereNotNull('end_lng')
+    .where('trip_date', '>=', floorDate);
   if (untilDate) query = query.where('trip_date', '<=', untilDate);
 
   const trips = await query.select(

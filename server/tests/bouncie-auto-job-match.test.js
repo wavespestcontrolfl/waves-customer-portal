@@ -195,6 +195,7 @@ describe('autoMatchUnclassifiedTrips guards, sticky revert protection & rate_pen
     });
 
     expect(result).toMatchObject({ scanned: 1, matched: 1, autoTagged: 1, ratePending: 0, promoted: 0 });
+    expect(selectChain._state.whereNotNull).toEqual(expect.arrayContaining(['start_lat', 'start_lng', 'end_lat', 'end_lng']));
     expect(matcherSpy).toHaveBeenCalledWith(27.43, -82.41, '2026-12-14', expect.objectContaining({
       technicianId: 'tech-1',
       eventTime: new Date('2026-12-14T15:00:00Z'),
@@ -251,10 +252,12 @@ describe('autoMatchUnclassifiedTrips guards, sticky revert protection & rate_pen
     const pendingChain = makeChain([
       {
         id: 'ml-rp-1', trip_date: '2026-12-10', distance_miles: 5,
+        start_lat: 27.49, start_lng: -82.57, end_lat: 27.43, end_lng: -82.41,
         equipment_id: 'eq-1', job_id: 'job-ok', classification_notes: 'Job matched',
       },
       {
         id: 'ml-rp-2', trip_date: '2026-12-10', distance_miles: 8,
+        start_lat: 27.49, start_lng: -82.57, end_lat: 27.43, end_lng: -82.41,
         equipment_id: 'eq-1', job_id: 'job-cancelled', classification_notes: 'Job matched',
       },
     ]);
@@ -365,12 +368,12 @@ describe('backfill-auto-job-match-mileage CLI', () => {
       {
         id: 'ml-hist-1', trip_date: '2026-11-10', distance_miles: 10, job_id: 'job-1',
         bouncie_trip_id: 'bt-1', vehicle_id: 'imei-1', customer_id: 'cust-1', technician_id: 'tech-1', equipment_id: 'eq-1',
-        end_lat: 27.43, end_lng: -82.41, purpose: 'unclassified', classification_method: 'job_match_suggested',
+        start_lat: 27.49, start_lng: -82.57, end_lat: 27.43, end_lng: -82.41, purpose: 'unclassified', classification_method: 'job_match_suggested',
       },
       {
         id: 'ml-hist-stale', trip_date: '2026-11-10', distance_miles: 6, job_id: 'job-1',
         bouncie_trip_id: 'bt-late', vehicle_id: 'imei-1', customer_id: 'cust-1', technician_id: 'tech-1', equipment_id: 'eq-1',
-        end_lat: 27.43, end_lng: -82.41, purpose: 'unclassified', classification_method: 'job_match_suggested',
+        start_lat: 27.49, start_lng: -82.57, end_lat: 27.43, end_lng: -82.41, purpose: 'unclassified', classification_method: 'job_match_suggested',
       },
     ]);
     const fencesChain = makeChain([]);

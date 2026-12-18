@@ -36,7 +36,7 @@ function parseArgs(argv) {
 }
 
 async function resolveMatch(conn, row, tripDay, endTimes) {
-  if (row.end_lat == null || row.end_lng == null) return null;
+  if (!row.start_lat || !row.start_lng || !row.end_lat || !row.end_lng) return null;
   const eventTime = row.bouncie_trip_id ? (endTimes.get(String(row.bouncie_trip_id)) || null) : null;
   return mileageService.matchTripToJob(parseFloat(row.end_lat), parseFloat(row.end_lng), tripDay, {
     technicianId: row.technician_id, eventTime, conn,
@@ -67,6 +67,7 @@ async function processRow(conn, row, apply, summary, touched, { personalFences, 
 async function runBackfill(conn, { apply = false, includeUnmatched = false, since = null, until = null } = {}) {
   const methods = includeUnmatched ? ['job_match_suggested', 'needs_review'] : ['job_match_suggested'];
   let q = conn('mileage_log').where('source', 'bouncie').whereIn('classification_method', methods)
+    .whereNotNull('start_lat').whereNotNull('start_lng').whereNotNull('end_lat').whereNotNull('end_lng')
     .whereRaw("purpose IS DISTINCT FROM 'personal'");
   if (since) q = q.where('trip_date', '>=', since);
   if (until) q = q.where('trip_date', '<=', until);
