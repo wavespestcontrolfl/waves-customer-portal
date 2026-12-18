@@ -188,7 +188,10 @@ async function labelFactsBlock({ decision, outgoingBody }) {
 // HOLIDAYS ACTUAL DATES ONLY (owner 2026-12-15, "actual only"): prompts 41_n to 100n carried COMPANY FACTS line 6 saying
 // weekend holidays also close the observed Friday/Monday. Waves now closes on the actual holiday date only, so an unedited
 // draft from any prompt below 101n is refused; a person rewrites it. 101n on (sms-shadow-drafter.js) carry today's lines.
-const COMPANY_FACTS_CURRENT_PROMPT_NUMBER = 101;
+// SOUTH HILLSBOROUGH OUT OF TERRITORY (owner 2026-12-17): prompts below 109n carried COMPANY FACTS line 22 listing
+// Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton and Riverview as served. Furthest north is now Palmetto,
+// Parrish and Duette, so an unedited draft from any prompt below 109n is refused; a person rewrites it. 109n on carry today's lines.
+const COMPANY_FACTS_CURRENT_PROMPT_NUMBER = 109;
 function draftedBeforeAnswerBook(decision) {
   const m = /^house_voice_v12_real_answers(\d*)/.exec(String(decision?.prompt_version || ''));
   if (!m) return false;

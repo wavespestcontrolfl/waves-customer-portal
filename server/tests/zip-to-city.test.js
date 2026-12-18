@@ -96,6 +96,29 @@ describe('cityAcceptedForZip community aliases', () => {
     expect(cityAcceptedForZip('34275', 'North Venice')).toBe(true);
     expect(cityAcceptedForZip('34293', 'North Venice')).toBe(true);
     expect(cityAcceptedForZip('34219', 'Venice')).toBe(false);
+    expect(cityAcceptedForZip('33598', 'Duette')).toBe(true);
+    expect(cityAcceptedForZip('33598', 'Venice')).toBe(false);
+  });
+
+  test('both voice booking coverage rules accept Duette on shared ZIP 33598 and reject Wimauma or cityless 33598', () => {
+    const { namesExcludedPlace, namesSharedZipWithoutCity } = require('../services/service-area');
+    const coveredRealtime = (explicitCity, city, zip) => (
+      !namesSharedZipWithoutCity({ city: explicitCity || null, zip })
+      && cityAcceptedForZip(zip, city)
+      && !namesExcludedPlace({ city, zip })
+    );
+    const allowlistRelay = (city, zip) => (
+      Boolean(zipToCity(zip))
+      && cityAcceptedForZip(zip, city)
+      && !namesExcludedPlace({ city, zip })
+      && !namesSharedZipWithoutCity({ city, zip })
+    );
+    expect(coveredRealtime('Duette', 'Duette', '33598')).toBe(true);
+    expect(coveredRealtime('Wimauma', 'Wimauma', '33598')).toBe(false);
+    expect(coveredRealtime('', 'Wimauma', '33598')).toBe(false);
+    expect(allowlistRelay('Duette', '33598')).toBe(true);
+    expect(allowlistRelay('Wimauma', '33598')).toBe(false);
+    expect(allowlistRelay('', '33598')).toBe(false);
   });
 });
 

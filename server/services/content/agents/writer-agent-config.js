@@ -73,7 +73,9 @@ const OUT_OF_AREA_CITIES_LIST = outOfAreaCities().join(', ');
 const SERVICE_FOOTPRINT_CITIES_LIST = (() => {
   try {
     const { CITY_TO_LOCATION } = require('../../../config/locations');
+    const { isNotYetServedLocality } = require('../../excluded-localities');
     return Object.keys(CITY_TO_LOCATION)
+      .filter((c) => !isNotYetServedLocality(c))
       .map((c) => c.replace(/(^|\s)[a-z]/g, (ch) => ch.toUpperCase()))
       .join(', ');
   } catch {

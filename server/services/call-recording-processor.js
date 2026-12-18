@@ -73,7 +73,7 @@ const {
 const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
 const { callStartedAt, callEndedAt, callDurationSeconds } = require('../utils/call-timeline');
 const { resolveLocation } = require('../config/locations');
-const { isInDesotoExclusion, isServedSouthHillsboroughTown } = require('./service-area');
+const { isInDesotoExclusion } = require('./service-area');
 const { isDesotoLocality, isDesotoZip, isPuntaGordaLocality, isPuntaGordaZip, isNotYetServedLocality, isNotYetServedZip, sharedZipNeedsCity } = require('./excluded-localities');
 const { zipToCity } = require('../utils/zip-to-city');
 const { safeErrorToken } = require('../utils/sentry-scrub');
@@ -2448,15 +2448,10 @@ function legacyGeographicVeto({ addressValidation = null, v2Extraction = null, e
   if (countyKey === 'desoto') {
     return { reason: 'desoto_locality', county: 'DeSoto' };
   }
-  // A served south-Hillsborough town named by city OR by a served ZIP (AV
-  // can return a ZIP with no locality), as the inspection route checks it.
-  const servedHillsboroughTown = isServedSouthHillsboroughTown({ cities, zips });
   if (av && (av.status === 'out_of_service_area' || av.inServiceArea === false)) {
-    if (countyKey === 'hillsborough' && servedHillsboroughTown) return null;
     return { reason: 'address_validation_out_of_service_area', county: av.county || null };
   }
   if (statedCounty && !isInServiceAreaCounty(statedCounty)) {
-    if (countyKey === 'hillsborough' && servedHillsboroughTown) return null;
     return { reason: 'county_out_of_service_area', county: String(statedCounty) };
   }
   return null;

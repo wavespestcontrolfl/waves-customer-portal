@@ -11,16 +11,18 @@
  *  - Punta Gorda, FL: owner ruling 2026-10-22 ("block punta gorda"). City
  *    only at the time. There is deliberately NO lat/lng box for it: the city
  *    sits beside Port Charlotte, so only city / ZIP text evidence decides.
- *  - NOT YET SERVED: a list for places held until a capacity change (a second
- *    technician). It is EMPTY on purpose. Owner ruling 2026-11-23 held Rotonda
- *    (Rotonda West), Placida, Boca Grande, Babcock Ranch, Gulf Cove, El Jobean,
- *    Charlotte Harbor and Deep Creek for a few hours; the owner reversed it when
- *    the second technician was hired, and those places are served again. To hold
- *    a place again, add its name to NOT_YET_SERVED_LOCALITIES and its ZIPs to
- *    NOT_YET_SERVED_ZIPS: every reader below (inspection route, address
- *    validation, call veto, triage flag, public property lookup verdict) already
- *    reads them. New leads and new bookings only: an existing customer's visits,
- *    reschedules and re-service never read this list.
+ *  - NOT YET SERVED: places held for new customers until a capacity/territory
+ *    change. Owner ruling 2026-12-17 ("the furthest we go north right now is
+ *    Palmetto/Parrish, and Duette"): all 6 South Hillsborough towns (Ruskin,
+ *    Apollo Beach, Sun City Center, Wimauma, Gibsonton, Riverview) and their
+ *    8 ZIPs (33534, 33569, 33570, 33572, 33573, 33578, 33579, 33598), plus
+ *    "hillsborough county" (never bare "hillsborough"), are excluded here so
+ *    every reader below (inspection route, address validation, call veto,
+ *    triage flag, public property lookup verdict, lead webhook) refuses them.
+ *    New leads and new bookings only: existing served customers keep their
+ *    visits, reschedules and re-service. Manatee streets named "Riverview Blvd"
+ *    or "Riverview Dr" never match because normalizeLocality/townNamed match
+ *    exact locality names, not substrings.
  *
  * Keys are normalized by normalizeLocality (lower-case, punctuation to
  * spaces, "ft"/"ft." -> "fort", single spaces).
@@ -45,12 +47,20 @@ const PUNTA_GORDA_ZIPS = Object.freeze(new Set(['33950', '33951', '33955']));
 // ZIPs shared between Punta Gorda and a served town: only the city decides.
 const PUNTA_GORDA_SHARED_ZIPS = Object.freeze(new Set(['33980', '33982', '33983']));
 
-// Places held for new customers until a capacity change. EMPTY: the 2026-11-23 hold (Rotonda West 33947, Placida
-// 33946 / 33927, Boca Grande 33921, Babcock Ranch 33982, Gulf Cove / El Jobean 33981, Charlotte Harbor 33980, Deep
-// Creek 33983) ended when the second technician was hired. To hold a place, add its normalized name here and its
-// ZIPs below. A ZIP that Punta Gorda shares with a served town holds by ZIP only if every town on it is held.
-const NOT_YET_SERVED_LOCALITIES = Object.freeze(new Set([]));
-const NOT_YET_SERVED_ZIPS = Object.freeze(new Set([]));
+// Places held for new customers until territory expands north of Manatee County.
+// Owner ruling 2026-12-17: furthest north right now is Palmetto, Parrish, and Duette.
+// All 6 South Hillsborough towns + "hillsborough county" (never bare "hillsborough")
+// and their 7 Hillsborough-only ZIPs are excluded here. 33598 is shared between
+// Wimauma (Hillsborough, excluded) and Duette (Manatee, served), so it lives in
+// NOT_YET_SERVED_SHARED_ZIPS / SHARED_ZIP_TOWNS below so the city/county decides.
+const NOT_YET_SERVED_LOCALITIES = Object.freeze(new Set([
+  'ruskin', 'apollo beach', 'sun city center', 'wimauma', 'gibsonton', 'riverview',
+  'hillsborough county',
+]));
+const NOT_YET_SERVED_ZIPS = Object.freeze(new Set([
+  '33534', '33569', '33570', '33572', '33573', '33578', '33579',
+]));
+const NOT_YET_SERVED_SHARED_ZIPS = Object.freeze(new Set(['33598']));
 
 function normalizeLocality(value) {
   return String(value || '')
@@ -77,6 +87,12 @@ function isPuntaGordaZip(zip) {
 }
 function isPuntaGordaSharedZip(zip) {
   return PUNTA_GORDA_SHARED_ZIPS.has(zip5(zip));
+}
+function isNotYetServedSharedZip(zip) {
+  return NOT_YET_SERVED_SHARED_ZIPS.has(zip5(zip));
+}
+function isSharedExcludedZip(zip) {
+  return isPuntaGordaSharedZip(zip) || isNotYetServedSharedZip(zip);
 }
 // The town an address parse's "city" really names, with a state, a ZIP or ZIP+4 tail and a leading unit ("Apt 4") removed:
 // "Punta Gorda Fl 33982" -> "punta gorda", "Fl 33982-1234" -> "".
@@ -114,6 +130,8 @@ const SHARED_ZIP_TOWNS = Object.freeze({
   33980: Object.freeze(new Set(['port charlotte', 'charlotte harbor', ...PG_NAMES])),
   33982: Object.freeze(new Set(['babcock ranch', 'port charlotte', 'cleveland', ...PG_NAMES])),
   33983: Object.freeze(new Set(['port charlotte', 'deep creek', 'harbour heights', ...PG_NAMES])),
+  // 33598 spans Wimauma (Hillsborough, excluded) and northern Duette (Manatee, served).
+  33598: Object.freeze(new Set(['duette', 'wimauma'])),
 });
 // True when a city / address part names a town known on this shared ZIP.
 function namesSharedZipTown(city, zip) {
@@ -121,7 +139,7 @@ function namesSharedZipTown(city, zip) {
   return !!towns && namesTown(city) && towns.has(townNamed(city));
 }
 function sharedZipNeedsCity(city, zip, { trustInferred = true } = {}) {
-  if (!isPuntaGordaSharedZip(zip)) return false;
+  if (!isSharedExcludedZip(zip)) return false;
   return !namesSharedZipTown(city, zip) || (!trustInferred && townNamed(city) === normalizeLocality(zipToCity(zip)));
 }
 function isNotYetServedLocality(city) {
@@ -141,9 +159,10 @@ function isExcludedZip(zip) {
 
 module.exports = {
   DESOTO_LOCALITIES, DESOTO_ZIPS, PUNTA_GORDA_LOCALITIES, PUNTA_GORDA_ZIPS, PUNTA_GORDA_SHARED_ZIPS,
-  NOT_YET_SERVED_LOCALITIES, NOT_YET_SERVED_ZIPS, SHARED_ZIP_TOWNS,
+  NOT_YET_SERVED_LOCALITIES, NOT_YET_SERVED_ZIPS, NOT_YET_SERVED_SHARED_ZIPS, SHARED_ZIP_TOWNS,
   normalizeLocality,
-  isDesotoLocality, isDesotoZip, isPuntaGordaLocality, isPuntaGordaZip, isPuntaGordaSharedZip, sharedZipNeedsCity, namesSharedZipTown, townNamed, namesTown,
+  isDesotoLocality, isDesotoZip, isPuntaGordaLocality, isPuntaGordaZip, isPuntaGordaSharedZip,
+  isNotYetServedSharedZip, isSharedExcludedZip, sharedZipNeedsCity, namesSharedZipTown, townNamed, namesTown,
   isNotYetServedLocality, isNotYetServedZip,
   isExcludedLocality, isExcludedZip,
 };

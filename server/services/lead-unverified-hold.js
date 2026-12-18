@@ -30,7 +30,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { zipToCity } = require('../utils/zip-to-city');
+const { inferredLeadZipCity } = require('./lead-service-area-guard');
 const { urgencyForTimeline } = require('./lead-timeline');
 const { quizNoteLine } = require('./lead-quiz');
 const { formatAddress } = require('../utils/address-normalizer');
@@ -171,8 +171,9 @@ async function holdUnverifiedLead({ intake, leadSourceId = null, walkupTech = nu
       phone: null,
       email: null,
       address: intake.fullAddress || '',
-      // Free-text addresses arrive with no city; recover it from the ZIP.
-      city: address.city || zipToCity(address.zip) || '',
+      // Free-text addresses arrive with no city; recover it from the ZIP
+      // (skipping shared ZIP 33598 so cityless Duette leads never acquire Wimauma).
+      city: address.city || inferredLeadZipCity(address.zip),
       lead_source_id: leadSourceId,
       lead_type: 'form_submission',
       service_interest: intake.serviceInterest || null,

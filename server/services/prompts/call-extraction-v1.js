@@ -315,7 +315,7 @@ function buildExtractionPrompt(transcription, callerPhone, callDateET, opts = {}
   // The rules name the call date twice. In the system layout the rules are static, so they
   // point at the date line of the user message instead of carrying the date itself.
   const todayRef = opts.systemLayout === true ? 'the "Call date in Eastern Time" given in the user message' : callDateET;
-  const who = 'You are an extraction engine for Waves Pest Control, a family-owned company serving Southwest Florida (Manatee, Sarasota, and Charlotte counties, plus the south-Hillsborough towns Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton, and Riverview).';
+  const who = 'You are an extraction engine for Waves Pest Control, a family-owned company serving Southwest Florida (Manatee County — furthest north is Palmetto, Parrish, and Duette — plus Sarasota and Charlotte counties, excluding Punta Gorda).';
   const callFacts = `Caller phone (from Twilio ANI): ${callerPhone || 'unknown'}
 Call date in Eastern Time: ${callDateET}${callTimeBlock}
 ${knownCallerBlock}${callerIdBlock}${callDirectionBlock}`;
@@ -533,7 +533,7 @@ exact mistakes lost real leads; apply them literally):
 
 SENTIMENT & LEAD:
 - sentiment: Match caller's emotional state.
-- lead_quality: "hot" = ready to buy now, "warm" = interested but not urgent, "cold" = shopping/researching, "tire_kicker" = unlikely to convert, "spam_or_solicitation" = not a customer, "wrong_number" = misdial, "out_of_service_area" = outside Manatee/Sarasota/Charlotte counties and not one of the served south-Hillsborough towns (DeSoto/Arcadia is out).
+- lead_quality: "hot" = ready to buy now, "warm" = interested but not urgent, "cold" = shopping/researching, "tire_kicker" = unlikely to convert, "spam_or_solicitation" = not a customer, "wrong_number" = misdial, "out_of_service_area" = outside Manatee/Sarasota/Charlotte counties, or Punta Gorda, DeSoto County (Arcadia), or Hillsborough County (including Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton, and Riverview).
 
 EVIDENCE PINNING — You MUST pin evidence quotes for these routing-critical fields:
 - property.service_address (any component)
@@ -573,7 +573,7 @@ CONFIDENCE SCORES — Per-section scores in [0, 1]. Score FIDELITY, not complete
 - overall = the MINIMUM of the routing-critical section scores (service_address, scheduling_window, caller_identity), each scored on the rule above — the gate must reflect the weakest link, not an average that hides it.
 
 TRIAGE FLAGS — Set flags for situations requiring human review:
-- out_of_service_area: Address/city is outside Manatee/Sarasota/Charlotte counties and not a served south-Hillsborough town (Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton, Riverview). DeSoto County (Arcadia) is out.
+- out_of_service_area: Address/city is outside Manatee/Sarasota/Charlotte counties, or is Punta Gorda, DeSoto County (Arcadia), or Hillsborough County (including Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton, and Riverview).
 - hoa_common_area_requires_approval: hoa_common_area_service is true.
 - commercial_requires_quote: Commercial property needing custom quote.
 - caller_not_authorized: Caller is EXPLICITLY a third party (tenant, property_manager, real_estate_agent, lender, home_buyer, employee, hoa_board_member, other) AND on_site_authorization is false. Never for owner, spouse_partner, or unknown.

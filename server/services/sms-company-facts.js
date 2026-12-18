@@ -91,7 +91,7 @@ const COMPANY_FACTS = Object.freeze([
   'Rodent trapping includes the setup visit and at least one trap check. For more trap checks, the office confirms what the job includes.',
   'Residential pest and lawn plans have no long-term contract, and those customers can cancel any time. Termite plans and commercial accounts follow their signed agreement.',
   'A customer who prepays a year of pest or lawn service and cancels within 90 days gets a refund for the visits not yet done.',
-  'We serve Manatee and Sarasota counties and Charlotte County except Punta Gorda, plus Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton and Riverview. Existing customers in North Port and Rotonda West keep their visits, reschedules and re-service on our Friday southern route. For new addresses in Rotonda West (33947), Placida (33946), Cape Haze, Gulf Cove and far North Port, Friday route availability requires office confirmation. We do not serve Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.',
+  'We serve Manatee and Sarasota counties (as far north as Palmetto, Parrish and Duette; Riverview Boulevard in Bradenton is served) and Charlotte County except Punta Gorda. Existing customers in North Port and Rotonda West keep their visits, reschedules and re-service on our Friday southern route. For new addresses in Rotonda West (33947), Placida (33946), Cape Haze, Gulf Cove and far North Port, Friday route availability requires office confirmation. We do not serve Hillsborough County (including Riverview, Ruskin, Apollo Beach, Sun City Center, Wimauma and Gibsonton), Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.',
   'A WDO (termite) inspection report is emailed after the licensed inspector signs it, normally the same business day as the inspection. The office can check on a late report.',
   'We do not tent for termites. For drywood termites in wood we can reach, we treat the infested wood directly with spot treatment, a borate wood treatment or injected foam. When the activity is widespread or in wood we cannot reach, we refer the customer to a fumigation company.',
   'Product labels: the office can tell a customer which products were applied at a visit and can email a product label or Safety Data Sheet on request.',
@@ -143,6 +143,7 @@ const moneyPolicyFacts = () => COMPANY_FACTS.filter((f) => MONEY_POLICY_FACT_PRE
 // observed-weekday wording is here and the original pre-2026-11-24 wording is in OLDER_RETIRED_COMPANY_FACT_LINES.
 // A stored facts_block keeps the render it was drafted with, so the text each retired line had
 // is kept here, verbatim, to rebuild those earlier renders (PRIOR_COMPANY_FACTS_RENDERS below).
+const DEC_15_FRIDAY_ROUTE_LINE_22 = 'We serve Manatee and Sarasota counties and Charlotte County except Punta Gorda, plus Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton and Riverview. Existing customers in North Port and Rotonda West keep their visits, reschedules and re-service on our Friday southern route. For new addresses in Rotonda West (33947), Placida (33946), Cape Haze, Gulf Cove and far North Port, Friday route availability requires office confirmation. We do not serve Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.';
 const SEVEN_PLACE_HOLD_LINE_22 = 'We serve Manatee and Sarasota counties, plus Englewood, Port Charlotte, Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton and Riverview. We are not taking new customers in Rotonda, Placida, Boca Grande, Babcock Ranch, Gulf Cove, Charlotte Harbor or Deep Creek yet; we plan to start there once we add a second technician. Existing customers there keep their visits, reschedules and re-service. We do not serve Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.';
 const RETIRED_COMPANY_FACT_LINES = Object.freeze({
   0: 'Recurring, one-time and re-service pest visits include an interior spray as well as the exterior. The only exception is a customer who does not want the inside done.',
@@ -194,13 +195,16 @@ function renderCompanyFactsLines(count, { retired = false, olderRetired = [], ov
 // (hasExactCompanyFacts): an old item must never grade the new identity. Any change to the
 // render also moves both prompt version numbers in sms-shadow-drafter.
 const PRIOR_COMPANY_FACTS_RENDERS = Object.freeze([
+  // 2026-12-17 owner ruling (furthest north is Palmetto, Parrish and Duette): line 22 removed the 6 South Hillsborough towns.
+  // The 38-line render live 2026-12-15 to 2026-12-17 (prompts 105n to 108n, PR #9465) carried DEC_15_FRIDAY_ROUTE_LINE_22.
+  { lines: 38, overrides: { 22: DEC_15_FRIDAY_ROUTE_LINE_22 }, sha256: '9c3016c6c819de906cf6b3e53a8bcac0fab87d82ea2e8aa73dcf386d9e7c42c3' },
   // 2026-12-15 owner ruling (ACH manual bank entry): line 37 appended (manual ACH entry + micro-deposit verification).
-  // The 37-line render live 2026-12-15 (prompts 101n to 104n, PR #9455) carried today's first 37 lines verbatim.
-  { lines: 37, sha256: 'ddad33f66b72b5a2eeff608a74bfb6817724ff46bde549d32a6065fcd9ff86eb' },
+  // The 37-line render live 2026-12-15 (prompts 101n to 104n, PR #9455) carried DEC_15_FRIDAY_ROUTE_LINE_22.
+  { lines: 37, overrides: { 22: DEC_15_FRIDAY_ROUTE_LINE_22 }, sha256: 'ddad33f66b72b5a2eeff608a74bfb6817724ff46bde549d32a6065fcd9ff86eb' },
   // 2026-12-15 actual-holiday-dates-only ruling (owner "actual only"): line 6 dropped observed-weekday closures.
-  // The 37-line render live briefly on 2026-12-15 (prompts 97n to 100n, PR #9451) carried today's service-area & estimate lines
+  // The 37-line render live briefly on 2026-12-15 (prompts 97n to 100n, PR #9451) carried DEC_15_FRIDAY_ROUTE_LINE_22
   // with RETIRED_COMPANY_FACT_LINES[6] (observed-weekday wording).
-  { lines: 37, retired: [6], sha256: '53854117fc2282df92b80e1bf4e1a18fa750209ef39ffbab590da9951dcc5af7' },
+  { lines: 37, retired: [6], overrides: { 22: DEC_15_FRIDAY_ROUTE_LINE_22 }, sha256: '53854117fc2282df92b80e1bf4e1a18fa750209ef39ffbab590da9951dcc5af7' },
   // 2026-12-15 owner ruling ("fix both"): service-area line 22 reworded (Friday southern-route check for new far-south leads)
   // and line 36 appended (free remote estimates, paid WDO inspections). The 36-line render live 2026-11-25 to 2026-12-15
   // (prompts 53 to 96) carried RETIRED_COMPANY_FACT_LINES[22] and RETIRED_COMPANY_FACT_LINES[6] (observed-weekday wording).
@@ -449,8 +453,8 @@ function rebaseCompanyFactsToCurrent(factsBlock) {
 // alias ("Deep Creek") touches the topic as much as the town name does. None of these places is held today but they stay on this
 // list: an exchange drafted under a hold line told a customer there "we are not taking new customers", so it is stale and must
 // not be sealed as a reference answer.
-const HELD_PLACE_TOPIC_WORDS = 'serve|serves|serving|service area|punta gorda|charlotte|charlotte harbor|englewood|rotonda|rotunda|placida|cape haze|boca grande|babcock|gulf cove|el jobean|deep creek';
-const HELD_PLACE_TOPIC_ZIPS = '33947|34223|34224|34295|33946|33927|33921|33938|33948|33949|33952|33953|33954|33981|33980|33983|33982';
+const HELD_PLACE_TOPIC_WORDS = 'serve|serves|serving|service area|punta gorda|charlotte|charlotte harbor|englewood|rotonda|rotunda|placida|cape haze|boca grande|babcock|gulf cove|el jobean|deep creek|hillsborough|ruskin|apollo beach|sun city center|wimauma|gibsonton|riverview';
+const HELD_PLACE_TOPIC_ZIPS = '33947|34223|34224|34295|33946|33927|33921|33938|33948|33949|33952|33953|33954|33981|33980|33983|33982|33534|33569|33570|33572|33573|33578|33579|33598';
 const PAYMENT_AND_INSIDE_TOPIC_WORDS = 'inside|interior|indoors?|cash|checks?|cards?|zelle|paid|pay(?:s|ing|ment|ments)?';
 const SERVICE_AREA_TOPIC_RE = new RegExp(`\\b(?:${HELD_PLACE_TOPIC_WORDS}|(?:${HELD_PLACE_TOPIC_ZIPS})(?:-\\d{4})?)\\b`, 'i');
 const PAYMENT_AND_INSIDE_TOPIC_RE = new RegExp(`\\b(?:${PAYMENT_AND_INSIDE_TOPIC_WORDS})\\b`, 'i');
@@ -507,7 +511,7 @@ function retiredTopicReForBlock(factsBlock) {
 // removed first (every known render, today's included): it names the held places in every block. The payment, cash and card
 // words of RETIRED_COMPANY_FACT_TOPIC_RE are NOT used here: the facts block carries them in every draft.
 const HELD_PLACE_CONTEXT_RE = new RegExp(
-  `\\b(?:punta gorda|charlotte|englewood|rotonda|rotunda|placida|cape haze|boca grande|babcock|gulf cove|el jobean|deep creek|(?:${HELD_PLACE_TOPIC_ZIPS})(?:-\\d{4})?)\\b`, 'i');
+  `\\b(?:punta gorda|charlotte|englewood|rotonda|rotunda|placida|cape haze|boca grande|babcock|gulf cove|el jobean|deep creek|hillsborough|ruskin|apollo beach|sun city center|wimauma|gibsonton|riverview|(?:${HELD_PLACE_TOPIC_ZIPS})(?:-\\d{4})?)\\b`, 'i');
 function heldPlaceInConversationContext(factsBlock) {
   let rest = String(factsBlock || '');
   // the owner-approved bank section is company policy like the static lines (only the exact section drafted into this block)

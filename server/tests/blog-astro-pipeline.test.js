@@ -4259,7 +4259,7 @@ describe('PR bodies disclose backfilled schema-required fields (Codex r1)', () =
   });
 
   test('serviceAreasForCity is the one service-area mapping: served localities resolve to their office area, regions to their areas (PR #3549 codex r12)', () => {
-    expect(AstroPublisher.serviceAreasForCity('Ruskin')).toEqual(['Parrish']);
+    expect(AstroPublisher.serviceAreasForCity('Duette')).toEqual(['Parrish']);
     expect(AstroPublisher.serviceAreasForCity('Anna Maria')).toEqual(['Bradenton']);
     expect(AstroPublisher.serviceAreasForCity('Venice, FL')).toEqual(['Venice']);
     expect(AstroPublisher.serviceAreasForCity('Lakewood Ranch')).toEqual(['Lakewood Ranch']);
@@ -4270,10 +4270,11 @@ describe('PR bodies disclose backfilled schema-required fields (Codex r1)', () =
     expect(AstroPublisher.serviceAreasForCity('Charlotte County, FL')).toEqual(['Port Charlotte']);
     for (const c of ['Southwest FL', 'SW FL', 'SW Fla.', 'Southwest Fla']) expect(AstroPublisher.serviceAreasForCity(c)).toHaveLength(8); // codex r30
     expect(AstroPublisher.serviceAreasForCity('Southwest Florida')).toHaveLength(8);
-    for (const c of ['Tampa', 'Boise', 'Venice Beach', '']) expect(AstroPublisher.serviceAreasForCity(c)).toEqual([]);
+    for (const c of ['Tampa', 'Ruskin', 'Apollo Beach', 'Riverview', 'Boise', 'Venice Beach', '']) expect(AstroPublisher.serviceAreasForCity(c)).toEqual([]);
     const { inferServiceAreas } = AstroPublisher._internals;
-    expect(inferServiceAreas({ title: 'Ant trails', city: 'Ruskin' }, {})).toEqual(['Parrish']);
-    expect(inferServiceAreas({ title: 'Ant trails', city: 'Apollo Beach' }, {})).toEqual(['Parrish']);
+    expect(inferServiceAreas({ title: 'Ant trails', city: 'Duette' }, {})).toEqual(['Parrish']);
+    expect(inferServiceAreas({ title: 'Ant trails', city: 'Ruskin' }, {})).toEqual([]);
+    expect(inferServiceAreas({ title: 'Ant trails', city: 'Apollo Beach' }, {})).toEqual([]);
   });
 
   test('inferServiceAreas rejects an explicit out-of-area city — all-area fallback is for posts with NO city signal (Codex r11)', () => {

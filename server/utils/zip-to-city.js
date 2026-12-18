@@ -146,6 +146,7 @@ const ZIP_CITY_ALIASES = {
   '33981': ['gulf cove', 'el jobean'],
   '33982': ['punta gorda'], // shared ZIP: a real postal city; service is decided by services/excluded-localities.js
   '33983': ['deep creek', 'punta gorda'],
+  '33598': ['duette'], // shared ZIP: Wimauma (Hillsborough, excluded) + northern Duette (Manatee, served)
   // Typed-city communities that share a ZIP with the USPS primary (mapped in
   // config/locations.js CITY_TO_LOCATION as of 2026-09-30).
   '33947': ['rotonda west'],

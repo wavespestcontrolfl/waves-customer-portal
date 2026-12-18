@@ -6,26 +6,19 @@
 const { safePublicCity, PUBLIC_CITY_ALLOWLIST } = require('../utils/public-report-egress');
 const { SOUTH_HILLSBOROUGH_CITIES } = require('../config/locations');
 
-describe('PUBLIC_CITY_ALLOWLIST south Hillsborough', () => {
-  test('contains every served south-Hillsborough town', () => {
-    expect(SOUTH_HILLSBOROUGH_CITIES).toHaveLength(6);
-    for (const city of SOUTH_HILLSBOROUGH_CITIES) {
-      expect(PUBLIC_CITY_ALLOWLIST.has(city)).toBe(true);
+describe('PUBLIC_CITY_ALLOWLIST south Hillsborough exclusion (owner 2026-12-17)', () => {
+  test('SOUTH_HILLSBOROUGH_CITIES is empty and unserved towns are omitted from PUBLIC_CITY_ALLOWLIST', () => {
+    expect(SOUTH_HILLSBOROUGH_CITIES).toHaveLength(0);
+    for (const city of ['ruskin', 'apollo beach', 'sun city center', 'wimauma', 'gibsonton', 'riverview']) {
+      expect(PUBLIC_CITY_ALLOWLIST.has(city)).toBe(false);
+      expect(safePublicCity(city)).toBeNull();
     }
   });
 
-  test.each([
-    ['ruskin', 'Ruskin'],
-    ['Apollo Beach', 'Apollo Beach'],
-    ['  sun city center ', 'Sun City Center'],
-    ['WIMAUMA', 'Wimauma'],
-    ['gibsonton', 'Gibsonton'],
-    ['Riverview', 'Riverview'],
-  ])('safePublicCity(%j) renders %j', (input, expected) => {
-    expect(safePublicCity(input)).toBe(expected);
-  });
-
-  test('existing Manatee/Sarasota/Charlotte towns still render', () => {
+  test('Manatee northern edge (Palmetto, Parrish, Duette) and Sarasota/Charlotte towns still render', () => {
+    expect(safePublicCity('palmetto')).toBe('Palmetto');
+    expect(safePublicCity('parrish')).toBe('Parrish');
+    expect(safePublicCity('duette')).toBe('Duette');
     expect(safePublicCity('venice')).toBe('Venice');
     expect(safePublicCity('Punta Gorda')).toBe('Punta Gorda');
   });
