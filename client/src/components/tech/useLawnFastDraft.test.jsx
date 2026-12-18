@@ -95,7 +95,7 @@ describe("useLawnFastDraft", () => {
       { productId: "p-iron", name: "Iron", method: "broadcast_spray", totalAmount: "18", amountUnit: "fl_oz", added: false },
     ];
     const current = [
-      { productId: "p-fert", name: "Fertilizer", method: "granular_broadcast", totalAmount: "24", amountUnit: "lbs", fromPlan: false, rateChanged: true, amountEntered: true, added: false },
+      { productId: "p-fert", name: "Fertilizer", method: "granular_broadcast", totalAmount: "24", amountUnit: "lbs", fromPlan: false, rateChanged: true, amountEntered: true, amountPicked: true, added: false },
       { productId: "p-spot", name: "Celsius", method: "spot_treatment", totalAmount: "0.25", amountUnit: "oz", spotSqft: "500", added: true, weedGroup: true },
     ];
     const touched = new Set(["p-fert", "p-iron", "p-spot"]);
@@ -104,6 +104,7 @@ describe("useLawnFastDraft", () => {
     expect(edits.added).toHaveLength(1);
     expect(edits.added[0].spotSqft).toBe("500");
     expect(edits.patches["p-fert"].totalAmount).toBe("24");
+    expect(edits.patches["p-fert"].amountPicked).toBe(true);
 
     const nextTouched = new Set();
     const rehydrated = applyLawnProductDraft(base, edits, {
@@ -111,9 +112,9 @@ describe("useLawnFastDraft", () => {
       buildAddedRow: (product, saved) => ({ productId: product.id, name: product.name, added: true, weedGroup: saved.weedGroup }),
       touchedSet: nextTouched,
     });
-    expect(rehydrated.map((r) => [r.productId, r.totalAmount, r.spotSqft ?? null])).toEqual([
-      ["p-fert", "24", null],
-      ["p-spot", "0.25", "500"],
+    expect(rehydrated.map((r) => [r.productId, r.totalAmount, r.amountPicked ?? false, r.spotSqft ?? null])).toEqual([
+      ["p-fert", "24", true, null],
+      ["p-spot", "0.25", false, "500"],
     ]);
     expect([...nextTouched].sort()).toEqual(["p-fert", "p-iron", "p-spot"]);
   });
