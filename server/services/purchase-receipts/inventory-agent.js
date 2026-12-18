@@ -56,6 +56,7 @@ const VENDOR_BEST = {
   domyown: 'DoMyOwn',
   gemplers: 'Gemplers',
   homedepot: 'Home Depot',
+  sprayerdepot: 'Sprayer Depot',
   stickermule: 'Sticker Mule',
   tipco: 'TIPCO',
 };
