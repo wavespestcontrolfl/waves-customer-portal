@@ -875,6 +875,7 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
       'id', 'title', 'created_at',
       db.raw("metadata->>'dedupeKey' AS dedupe_key"),
       db.raw("metadata->>'call_log_id' AS call_log_id"),
+      db.raw("metadata->>'audit_input_hash' AS audit_input_hash"),
       db.raw("metadata->>'confirmed_date_et' AS confirmed_date_et"),
       db.raw("metadata->>'confirmed_time_et' AS confirmed_time_et"),
       db.raw("metadata->>'confirmed_service' AS confirmed_service"),
@@ -888,8 +889,8 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
 
   const calls = await db('call_log')
     .whereIn('id', [...byCall.keys()])
-    .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'ai_extraction_enriched',
-      // callHoldReason's inputs and callStartedAt / valid-slot inputs (for audit-miss close checks).
+    .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'transcription', 'ai_extraction', 'ai_extraction_enriched',
+      // callHoldReason's inputs and callStartedAt / valid-slot / auditInputHash inputs.
       'v2_extraction_status', 'processing_status', 'processing_started_at', 'metadata', 'duration_seconds', 'recording_duration_seconds', db.raw(LIVE_DECISION_SELECT),
       db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
   const entries = calls.flatMap((call) => openEntriesForCall(call, byCall.get(call.id)));
@@ -1067,6 +1068,7 @@ async function runInner({ now }) {
     { now, windowStart, remainingBudget: Math.max(0, MAX_ALERTS_PER_RUN - raised - alerted) },
     {
       extractConfirmedSlot, heldWaitStart, heldGraceMinutes: HELD_GRACE_MINUTES, maxAlertsPerRun: MAX_ALERTS_PER_RUN,
+      liveDecisionSelect: LIVE_DECISION_SELECT, callHoldReason,
       loadNamesakeAccounts, loadBookingRows, nameLikelyAccounts, loadAgreedJobTaskCallIds, alreadyAlerted, callFacts, likelyAccountSentence, maskPhone, sameService,
     },
   );

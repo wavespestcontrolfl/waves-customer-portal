@@ -383,9 +383,9 @@ describe('case: closing commitment with confirmation notice (v38)', () => {
       'staff offered alternatives and none was chosen',
       'the call checks or moves an existing visit',
     ]) expect(PROMPT).toContain(guard);
-    // caller_accepted_slot keeps the unrelated-question bar even inside mixed turns.
+    // caller_accepted_slot keeps the unrelated-question bar even inside mixed turns and scopes the rule cleanly.
     expect(PROMPT).toContain('A "yes" to a different question (reminders, the gate code, a phone number, or an email — whether asked alone or inside a mixed turn) is not acceptance');
-    expect(PROMPT).toContain('see CLOSING COMMITMENT WITH CONFIRMATION NOTICE above');
+    expect(PROMPT).toContain('for a mixed closing turn where staff commits to a slot and adds declarative confirmation/reminder notices with no unrelated question, see CLOSING COMMITMENT WITH CONFIRMATION NOTICE above');
   });
 
   test('leaves frozen call_judge.v5 audit contract untouched', () => {

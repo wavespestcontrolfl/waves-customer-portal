@@ -735,5 +735,17 @@ describe('audit-caught booking-miss bell close pass', () => {
     mockState.booked = [visit({ id: 'visit-9', customer_id: 'cust-audit', sched_date: '2026-10-28', created_at: AFTER_CALL })];
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 0, raised: 0 });
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+
+    // Replaced recording / changed transcript after processing finishes: retire stale audit alert.
+    mockState.updates = [];
+    mockState.booked = [];
+    mockState.calls = [auditCall({ transcription: 'Agent: Wrong number. Caller: Sorry.' })];
+    mockState.open = [openAudit('a1', '10', { audit_input_hash: 'old-hash-before-recording-swap' })];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 1, raised: 0 });
+    expect(mockState.updates).toEqual([{
+      table: 'notifications',
+      ids: ['a1'],
+      payload: { done_by: 'call-booking-miss', resolution: 'Call recording or transcript changed; superseded' },
+    }]);
   });
 });

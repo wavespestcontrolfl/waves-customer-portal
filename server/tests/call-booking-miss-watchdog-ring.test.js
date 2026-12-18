@@ -593,8 +593,21 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     expect(opts.bell).toBe(true);
     expect(opts.dedupeKey).toBe(`call-booking-miss:audit:${AUDIT_CALL_ID}`);
     expect(opts.link).toBe(`/admin/communications#tab=calls&call=${AUDIT_CALL_ID}`);
-    expect(opts.metadata).toMatchObject({ call_log_id: AUDIT_CALL_ID, audit_miss: true, audit_finding_id: 'finding-1', doneWhen: 'visit_booked', who: 'person' });
+    expect(opts.metadata).toMatchObject({ call_log_id: AUDIT_CALL_ID, audit_miss: true, audit_finding_id: 'finding-1', audit_input_hash: auditInputHash(offeredCall()), doneWhen: 'visit_booked', who: 'person' });
     expect(opts.detail).toContain('Auditor noted: "Agent: I will see you 10 a.m. on Sunday. Caller: That would be fine."');
+  });
+
+  test('held audit-flagged call (e.g. do_not_contact) names the hold and gives review-only instructions', async () => {
+    const heldCall = offeredCall({
+      live_decision: { final_action_taken: 'triage_review', blocked_reasons: ['do_not_contact_requested'], created_at: '2026-10-02T20:10:00Z' },
+    });
+    mockState.calls = [heldCall];
+    mockState.auditFindings = [finding({}, heldCall)];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 1 });
+    const [, , why, opts] = NotificationService.notifyAdmin.mock.calls[0];
+    expect(why).toBe('Nightly audit flagged a visit; held because the caller asked not to be contacted.');
+    expect(opts.detail).toContain('Review the call before booking it or contacting the caller.');
+    expect(opts.detail).not.toContain('book the visit if a time was agreed');
   });
 
   test('does not ring when a visit carries call provenance (even if later cancelled) or a post-call matching live visit exists', async () => {

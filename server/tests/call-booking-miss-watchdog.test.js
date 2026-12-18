@@ -488,7 +488,7 @@ describe('audit-caught booking miss clearing and copy', () => {
     expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: '2026-07-29T19:45:00Z', sched_date: '2026-08-02' }), c)).toBe(false);
   });
 
-  test('auditMissAlert passes composeAdminAlert for both named and unknown callers', () => {
+  test('auditMissAlert passes composeAdminAlert for named, unknown, and every held reason with review-only instructions', () => {
     for (const c of [unconfirmedCall(), unconfirmedCall({ ai_extraction_enriched: { scheduling: { status: 'offered' } } })]) {
       const text = auditMissAlert({ call: c, finding: { id: 'f-1', transcript_excerpt: 'Agent: I will see you Sunday at 10. Caller: That works.' } });
       expect(() => composeAdminAlert({
@@ -497,6 +497,16 @@ describe('audit-caught booking miss clearing and copy', () => {
       })).not.toThrow();
       expect(text.link).toBe(`/admin/communications#tab=calls&call=${c.id}`);
       expect(text.detail).toContain('Auditor noted: "Agent: I will see you Sunday at 10. Caller: That works."');
+    }
+    for (const holdReason of [...HOLD_REASONS.map(([, phrase]) => phrase), ...HOLD_REASONS_BY_ROUTING.values(), HOLD_REASON_FALLBACK]) {
+      const text = auditMissAlert({ call: unconfirmedCall(), finding: { id: 'f-1' }, holdReason });
+      expect(() => composeAdminAlert({
+        area: 'Schedule', action: text.action, why: text.why, severity: 'needs-you', link: text.link,
+        subject: { type: 'call', id: 'call-audit-1' }, doneWhen: 'visit_booked', who: 'person',
+      })).not.toThrow();
+      expect(text.detail).toContain(`The call agent held this call, because ${holdReason}.`);
+      expect(text.detail).toContain('Review the call before booking it or contacting the caller.');
+      expect(text.detail).not.toContain('book the visit if a time was agreed');
     }
   });
 
