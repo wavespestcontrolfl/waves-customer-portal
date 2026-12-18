@@ -37,6 +37,7 @@ async function defaultRaiseAlert(lane, count, reason, etDay) {
     area: 'Dictation',
     action: isLive ? 'check live voice dictation preview errors' : 'check voice dictation cleanup errors',
     why: `${count} dictation ${isLive ? 'live preview' : 'cleanup'} calls failed in the last 24h (latest: ${reason}).`,
+    doneWhen: 'Dictation errors stop and a test clip succeeds.',
     severity: 'needs-you',
   }, {
     dedupeKey: `dictation-health:${lane}:${etDay}`,
