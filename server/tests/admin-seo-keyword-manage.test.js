@@ -4,8 +4,28 @@ const http = require('http');
 let mockBeforeRow = null;
 let mockLastKeywordUpdates = null;
 const mockStampedHistory = [];
+const mockHistoryQueries = [];
 
-const mockDb = jest.fn();
+const mockDb = jest.fn((table) => {
+  if (table === 'seo_target_keywords') {
+    const q = {
+      where: jest.fn(() => q),
+      orderBy: jest.fn(() => q),
+      then: (resolve) => Promise.resolve(mockBeforeRow ? [mockBeforeRow] : []).then(resolve),
+    };
+    return q;
+  }
+  if (table === 'seo_rank_history') {
+    const q = {
+      where: jest.fn(() => q),
+      whereRaw: jest.fn((sql, bindings) => { mockHistoryQueries.push({ sql, bindings }); return q; }),
+      orderBy: jest.fn(() => q),
+      first: jest.fn(async () => null),
+    };
+    return q;
+  }
+  throw new Error(`Unexpected db table ${table}`);
+});
 mockDb.fn = { now: jest.fn(() => 'NOW()') };
 mockDb.transaction = jest.fn(async (cb) => {
   const trx = jest.fn((table) => {
@@ -57,7 +77,7 @@ jest.mock('../services/csv-generators', () => ({ geoGridToCSV: jest.fn() }));
 
 const router = require('../routes/admin-seo-v2');
 
-function requestPut(path, body) {
+function requestApi(method, path, body) {
   return new Promise((resolve, reject) => {
     const app = express();
     app.use(express.json());
@@ -65,26 +85,29 @@ function requestPut(path, body) {
     const server = http.createServer(app);
     server.listen(0, '127.0.0.1', () => {
       const { port } = server.address();
-      const payload = JSON.stringify(body);
+      const payload = body ? JSON.stringify(body) : '';
+      const headers = body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {};
       const req = http.request({
-        hostname: '127.0.0.1', port, path: `/api/admin/seo${path}`, method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+        hostname: '127.0.0.1', port, path: `/api/admin/seo${path}`, method, headers,
       }, (res) => {
         let data = '';
         res.on('data', (c) => { data += c; });
         res.on('end', () => server.close(() => resolve({ status: res.statusCode, body: JSON.parse(data) })));
       });
       req.on('error', (err) => server.close(() => reject(err)));
-      req.write(payload);
+      if (payload) req.write(payload);
       req.end();
     });
   });
 }
 
+const requestPut = (path, body) => requestApi('PUT', path, body);
+
 beforeEach(() => {
   mockBeforeRow = null;
   mockLastKeywordUpdates = null;
   mockStampedHistory.length = 0;
+  mockHistoryQueries.length = 0;
   jest.clearAllMocks();
 });
 
@@ -129,5 +152,17 @@ describe('PUT /api/admin/seo/keywords/manage/:id', () => {
     expect(mockLastKeywordUpdates.current_position).toBeUndefined();
     expect(mockLastKeywordUpdates.best_position).toBeUndefined();
     expect(mockStampedHistory).toHaveLength(0);
+  });
+
+  test('GET /keywords/manage filters latest rank history by the keyword query_key', async () => {
+    mockBeforeRow = { id: 'kw-1', keyword: 'mosquito control', primary_city: 'Sarasota', priority: 1, current_position: null };
+    const res = await requestApi('GET', '/keywords/manage');
+    expect(res.status).toBe(200);
+    expect(mockHistoryQueries).toEqual([
+      expect.objectContaining({
+        sql: expect.stringContaining("serp_features->>'query_key' = ?"),
+        bindings: ['mosquito control|sarasota'],
+      }),
+    ]);
   });
 });

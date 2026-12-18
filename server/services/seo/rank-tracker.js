@@ -219,10 +219,14 @@ function extractSerpResultItems(serpData) {
   return Array.isArray(items) && items.length > 0 ? items : null;
 }
 
-const CURRENT_QUERY_KEY_SQL = "lower(trim(COALESCE(k.keyword, ''))) || '|' || COALESCE(NULLIF(lower(trim(COALESCE(k.primary_city, ''))), ''), 'bradenton')";
+function currentQueryKeySql(kwAlias = 'k') {
+  return `lower(trim(COALESCE(${kwAlias}.keyword, ''))) || '|' || COALESCE(NULLIF(lower(trim(COALESCE(${kwAlias}.primary_city, ''))), ''), 'bradenton')`;
+}
 
-function snapshotMatchesKeywordSql(alias) {
-  return `(COALESCE(${alias}.serp_features->>'query_key', '') = '' OR ${alias}.serp_features->>'query_key' = ${CURRENT_QUERY_KEY_SQL})`;
+const CURRENT_QUERY_KEY_SQL = currentQueryKeySql('k');
+
+function snapshotMatchesKeywordSql(alias, kwAlias = 'k') {
+  return `(COALESCE(${alias}.serp_features->>'query_key', '') = '' OR ${alias}.serp_features->>'query_key' = ${currentQueryKeySql(kwAlias)})`;
 }
 
 function serpQueryKey(kw) {
@@ -298,8 +302,8 @@ function rankTrend(delta) { return delta > 0 ? 'improving' : (delta < 0 ? 'decli
 const inFlightKeywordClaims = new Map();
 const dailyAlertSerial = new Map();
 
-async function withKeywordSerpClaim(keywordId, date, work) {
-  const key = `${keywordId}:${date}`;
+async function withKeywordSerpClaim(keywordId, date, work, queryKey = '') {
+  const key = queryKey ? `${keywordId}:${date}:${queryKey}` : `${keywordId}:${date}`;
   while (inFlightKeywordClaims.has(key)) {
     const pending = inFlightKeywordClaims.get(key);
     let waited;
@@ -554,7 +558,7 @@ class RankTracker {
         mapPackPosition: persisted.mapPackPosition,
         serpFeatures: fetched.snapshot.serpFeatures,
       };
-    });
+    }, serpQueryKey(kw));
 
     if (claim.claimed) return claim.value;
     if (claim.reason && claim.reason !== 'lease_held' && claim.reason !== 'in_flight') {
@@ -615,6 +619,7 @@ module.exports._private = {
   refreshDailyRankDropAlert,
   serpQueryKey,
   snapshotMatchesKeyword,
+  snapshotMatchesKeywordSql,
   upsertDailySerpSnapshot,
   withKeywordSerpClaim,
   resultHost,

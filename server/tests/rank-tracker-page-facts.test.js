@@ -760,4 +760,26 @@ describe('checkKeyword', () => {
     expect(dropQuery).toContain("h.serp_features->>'query_key'");
     expect(dropQuery).not.toContain('k.updated_at <=');
   });
+
+  test('an in-flight scan for an old query does not suppress a concurrent scan for the edited keyword/city', async () => {
+    const oldKw = { id: 'kw-edit-race', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 };
+    const editedKw = { id: 'kw-edit-race', keyword: 'mosquito control sarasota', primary_city: 'Sarasota', priority: 1 };
+    let releaseOld;
+    dataforseo.serpOrganic
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        releaseOld = () => resolve(page([{ type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 2 }]));
+      }))
+      .mockResolvedValueOnce(page([{ type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 6 }]));
+
+    const oldPromise = tracker.checkKeyword(oldKw, '2026-12-20');
+    await new Promise((r) => setImmediate(r));
+    const editedRes = await tracker.checkKeyword(editedKw, '2026-12-20');
+    releaseOld();
+    await oldPromise;
+
+    expect(editedRes.skipped).toBeUndefined();
+    expect(editedRes.wrote).toBe(true);
+    expect(editedRes.organicPosition).toBe(6);
+    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(2);
+  });
 });

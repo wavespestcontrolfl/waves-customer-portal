@@ -69,8 +69,8 @@ class AIOverviewTracker {
       return { reused: false, wrote: false, cited: false, skipped: 'unconfigured' };
     }
 
-    const { withKeywordSerpClaim } = RankTracker._private;
-    const claim = await withKeywordSerpClaim(kw.id, today, () => runClaimedAiOverviewCheck(kw, today));
+    const { withKeywordSerpClaim, serpQueryKey } = RankTracker._private;
+    const claim = await withKeywordSerpClaim(kw.id, today, () => runClaimedAiOverviewCheck(kw, today), serpQueryKey(kw));
     if (claim.claimed) return claim.value;
     if (claim.reason && claim.reason !== 'lease_held' && claim.reason !== 'in_flight') {
       throw new Error(`SERP claim unavailable (${claim.reason})`);

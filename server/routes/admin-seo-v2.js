@@ -1236,6 +1236,7 @@ router.get('/opportunities/detail', async (req, res, next) => {
     try {
       const rankData = await db('seo_rank_history as rh')
         .join('seo_target_keywords as kw', 'rh.keyword_id', 'kw.id')
+        .whereRaw(RankTracker._private.snapshotMatchesKeywordSql('rh', 'kw'))
         .whereBetween('rh.organic_position', [4, 20])
         .whereNotNull('rh.organic_position')
         .select(
@@ -1324,6 +1325,7 @@ router.get('/keywords/manage', async (req, res, next) => {
       try {
         latestRank = await db('seo_rank_history')
           .where('keyword_id', kw.id)
+          .whereRaw("(COALESCE(serp_features->>'query_key', '') = '' OR serp_features->>'query_key' = ?)", [RankTracker._private.serpQueryKey(kw)])
           .orderBy('check_date', 'desc')
           .first();
       } catch (_) { /* rank table may not have data */ }
