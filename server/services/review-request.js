@@ -2194,9 +2194,7 @@ const ReviewService = {
         logger.info(`[review] Post-service cadence skipped (customerId=${customerId} reason=${resolved.skip})`);
         return { started: false, reason: resolved.skip };
       }
-      const { firstTouchAt, timingReason } = resolvePostServiceFirstTouch({
-        delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType, plan: resolved.plan,
-      });
+      const { firstTouchAt, timingReason } = resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType, plan: resolved.plan });
       const result = await this.startReviewSequence({
         customerId,
         serviceRecordId,
@@ -7341,12 +7339,13 @@ const ReviewService = {
           });
           return { ran: false, stopped: true, reason: re.skip };
         }
+        let reresolvedDeferred = null;
         if (re.plan && JSON.stringify(re.plan) !== JSON.stringify(plan)) {
-          const deferred = await persistReresolvedPlan(seq, re);
+          reresolvedDeferred = await persistReresolvedPlan(seq, re);
           plan = re.plan;
           seq.series_final = re.seriesFinal === true;
-          if (deferred) return deferred;
         }
+        if (reresolvedDeferred) return reresolvedDeferred;
       } catch {
         // Same posture as re.error (codex r19): a blip mid-swap must defer,
         // not send against a possibly half-updated plan/flag pair.
