@@ -19,7 +19,7 @@ const { parseMoaGroups, moaGroupsOverlap, evaluateMoaRotation } = applicationLim
 function chain({ rows = [], first: firstVal } = {}) {
   const calls = [];
   const q = { calls };
-  for (const m of ['where', 'whereIn', 'whereRaw', 'whereNull', 'whereNotNull', 'whereNot', 'orWhereNull', 'orWhereNotIn',
+  for (const m of ['where', 'whereIn', 'whereRaw', 'whereNull', 'whereNotNull', 'orWhereNotNull', 'whereNot', 'orWhereNull', 'orWhereNotIn',
     'andWhere', 'orWhere', 'select', 'orderBy', 'limit', 'leftJoin', 'join', 'from', 'count', 'whereNotExists']) {
     q[m] = jest.fn((...args) => {
       calls.push([m, ...args]);
@@ -85,6 +85,41 @@ describe('Pack 4 — evaluateMoaRotation', () => {
     });
     expect(res.message).not.toMatch(/Rotate to:/i);
   });
+
+  test('mixed-group limit tracks each group token independently (alternating 11 then 3 is NOT 2 consecutive)', () => {
+    const mixedLimit = { match_type: 'moa_group', match_value: 'Group 11 + 3', limit_type: 'moa_rotation_max' };
+    const headway = { name: 'Headway G', frac_group: '11 + 3', category: 'fungicide' };
+    const alternating = [
+      { frac_group: '3', application_date: '2026-10-01', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { frac_group: '11', application_date: '2026-08-01', property_id: 'prop-A', visit_service_line: 'lawn' },
+    ];
+    const res = evaluateMoaRotation(mixedLimit, 2, alternating, headway, { propertyId: 'prop-A' });
+    expect(res.violated).toBeFalsy();
+    expect(res.approaching).toBe(true);
+    expect(res.current).toBe(1);
+    expect(res.message).toContain('Group 3');
+
+    const repeated11 = [
+      { frac_group: '11', application_date: '2026-10-01', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { frac_group: '11 + 3', application_date: '2026-08-01', property_id: 'prop-A', visit_service_line: 'lawn' },
+    ];
+    const vio = evaluateMoaRotation(mixedLimit, 2, repeated11, headway, { propertyId: 'prop-A' });
+    expect(vio.violated).toBe(true);
+    expect(vio.current).toBe(2);
+    expect(vio.message).toContain('Group 11');
+  });
+
+  test('when propertyId is set, unplaced or non-lawn intervening rows do NOT reset a lawn property streak', () => {
+    const history = [
+      { moa_group: 'Group 4A', application_date: '2026-10-15', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { moa_group: 'Group 3A', application_date: '2026-10-01', property_id: null, visit_service_line: 'lawn' },
+      { moa_group: 'Group 3A', application_date: '2026-09-15', property_id: 'prop-A', visit_service_line: 'tree_shrub' },
+      { moa_group: 'Group 4A', application_date: '2026-08-01', property_id: 'prop-A', visit_service_line: 'lawn' },
+    ];
+    const res = evaluateMoaRotation(limit, 2, history, product, { propertyId: 'prop-A' });
+    expect(res.violated).toBe(true);
+    expect(res.current).toBe(2);
+  });
 });
 
 describe('Pack 4 — checkLimits MOA query scoping', () => {
@@ -95,9 +130,9 @@ describe('Pack 4 — checkLimits MOA query scoping', () => {
     const moaLimit = { id: 'lim-4a', match_type: 'moa_group', match_value: 'Group 4A', limit_type: 'moa_rotation_max', limit_value: '2', severity: 'warn' };
     const moaQuery = chain({
       rows: [
-        { id: 'h3', moa_group: 'Group 4A', application_date: '2026-10-01', product_category: 'insecticide' },
-        { id: 'h2', moa_group: 'Group 3A', application_date: '2026-08-01', product_category: 'insecticide' },
-        { id: 'h1', moa_group: 'Group 4A', application_date: '2026-06-01', product_category: 'insecticide' },
+        { id: 'h3', moa_group: 'Group 4A', application_date: '2026-10-01', product_category: 'insecticide', property_id: 'prop-A', visit_service_line: 'lawn' },
+        { id: 'h2', moa_group: 'Group 3A', application_date: '2026-08-01', product_category: 'insecticide', property_id: 'prop-A', visit_service_line: 'lawn' },
+        { id: 'h1', moa_group: 'Group 4A', application_date: '2026-06-01', product_category: 'insecticide', property_id: 'prop-A', visit_service_line: 'lawn' },
       ],
     });
     const prodHistoryQuery = chain({ rows: [] });
@@ -123,6 +158,8 @@ describe('Pack 4 — checkLimits MOA query scoping', () => {
     expect(moaQuery.calls).toContainEqual(['whereRaw', 'LOWER(COALESCE(pah.category, pc.category)) = ?', ['insecticide']]);
     expect(moaQuery.calls).toContainEqual(['where', 'pah.application_date', '<=', '2026-11-01']);
     expect(moaQuery.calls).toContainEqual(['whereNotNull', 'pah.moa_group']);
+    expect(moaQuery.calls).toContainEqual(['orWhereNotNull', 'pc.irac_group']);
+    expect(moaQuery.calls).toContainEqual(['orWhereNotNull', 'pc.frac_group']);
     expect(moaQuery.calls.some((c) => c[0] === 'where' && c[1] && typeof c[1] === 'object' && 'moa_group' in c[1])).toBe(false);
     expect(moaQuery.calls.some((c) => c[0] === 'whereNotExists')).toBe(true);
     // Lawn-wide MOA rotation must NOT filter by opts.place (front/back).
@@ -132,6 +169,35 @@ describe('Pack 4 — checkLimits MOA query scoping', () => {
     expect(result.blocks).toEqual([]);
     expect(result.warnings).toEqual([
       expect.objectContaining({ type: 'moa_rotation_max', severity: 'info', current: 1, max: 2 }),
+    ]);
+  });
+
+  test('resolves typed-only irac_group catalog rows when moa_group is null on both product and history', async () => {
+    const product = { id: 'prod-irac', name: 'Typed IRAC Product', moa_group: null, irac_group: '28 + 4A', category: 'insecticide' };
+    const moaLimit = { id: 'lim-4a', match_type: 'moa_group', match_value: 'Group 4A', limit_type: 'moa_rotation_max', limit_value: '2', severity: 'warn' };
+    const moaQuery = chain({
+      rows: [
+        { id: 'h2', moa_group: null, irac_group: '4A', application_date: '2026-10-01', product_category: 'insecticide', property_id: 'prop-A' },
+        { id: 'h1', moa_group: null, irac_group: '28 + 4A', application_date: '2026-08-01', product_category: 'insecticide', property_id: 'prop-A' },
+      ],
+    });
+    const limitsCalls = [];
+    db.mockImplementation((table) => {
+      if (table === 'products_catalog') return chain({ first: product });
+      if (table === 'customers') return chain({ first: { id: 'cust-1', city: 'Sarasota' } });
+      if (table === 'property_application_history as pah') return moaQuery;
+      if (table === 'property_application_history') return chain({ rows: [] });
+      if (table === 'product_limits') {
+        const q = chain({ rows: limitsCalls.length === 1 ? [moaLimit] : [] });
+        limitsCalls.push(q);
+        return q;
+      }
+      if (table === 'service_records') return chain({ rows: [] });
+      throw new Error(`unexpected table ${table}`);
+    });
+    const result = await applicationLimits.checkLimits('cust-1', 'prod-irac', '2026-11-01', db, { propertyId: 'prop-A' });
+    expect(result.warnings).toEqual([
+      expect.objectContaining({ type: 'moa_rotation_max', severity: 'warn', current: 2, max: 2 }),
     ]);
   });
 

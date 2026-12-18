@@ -303,12 +303,48 @@ function moaGroupsOverlap(a, b) {
   return setA.some((token) => setB.has(token));
 }
 
+function extractMoaTokens(record) {
+  if (!record || typeof record !== 'object') return [];
+  const rawFields = [
+    record.moa_group,
+    record.catalog_moa_group,
+    record.irac_group,
+    record.frac_group,
+    record.hrac_group,
+    record.hrac_group_secondary,
+  ];
+  const out = [];
+  for (const field of rawFields) {
+    for (const token of parseMoaGroups(field)) {
+      if (!out.includes(token)) out.push(token);
+    }
+  }
+  return out;
+}
+
+function normalizeMoaServiceLine(line, serviceType) {
+  const raw = String(line || '').trim().toLowerCase();
+  if (raw) return raw === 'lawn_care' ? 'lawn' : raw;
+  if (!serviceType) return null;
+  const detected = require('./service-report/service-line-configs').detectServiceLine(serviceType);
+  return detected === 'lawn_care' ? 'lawn' : (detected || null);
+}
+
 async function loadMoaHistory(database, customerId, product, proposedDate, opts) {
-  if (!product?.moa_group) return [];
+  if (!extractMoaTokens(product).length) return [];
   const query = database('property_application_history as pah')
     .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
+    .leftJoin('service_records as sr_moa', 'pah.service_record_id', 'sr_moa.id')
+    .leftJoin('scheduled_services as ss_moa', 'sr_moa.scheduled_service_id', 'ss_moa.id')
     .where('pah.customer_id', customerId)
-    .whereNotNull('pah.moa_group')
+    .where(function hasAnyMoa() {
+      this.whereNotNull('pah.moa_group')
+        .orWhereNotNull('pc.moa_group')
+        .orWhereNotNull('pc.irac_group')
+        .orWhereNotNull('pc.frac_group')
+        .orWhereNotNull('pc.hrac_group')
+        .orWhereNotNull('pc.hrac_group_secondary');
+    })
     .where('pah.application_date', '<=', etCalendarDayOf(proposedDate))
     .whereNull('pah.retracted_at');
   if (product.category) {
@@ -330,14 +366,22 @@ async function loadMoaHistory(database, customerId, product, proposedDate, opts)
     .orderBy('pah.application_date', 'desc')
     .orderBy('pah.created_at', 'desc')
     .orderBy('pah.id', 'desc')
-    .select('pah.id', 'pah.moa_group', 'pah.application_date', 'pah.created_at', 'pah.service_record_id', 'pah.product_id', 'pah.category', 'pc.category as product_category')
+    .select(
+      'pah.id', 'pah.moa_group', 'pah.application_date', 'pah.created_at',
+      'pah.service_record_id', 'pah.product_id', 'pah.category', 'pah.property_id',
+      'pc.category as product_category', 'pc.moa_group as catalog_moa_group',
+      'pc.irac_group', 'pc.frac_group', 'pc.hrac_group', 'pc.hrac_group_secondary',
+      'ss_moa.property_id as visit_property_id', 'ss_moa.service_line as visit_service_line',
+      'sr_moa.service_type as visit_service_type',
+    )
     .limit(40);
 }
 
 async function loadMoaLimits(database, product) {
-  if (!product?.moa_group) return [];
+  const productTokens = new Set(extractMoaTokens(product));
+  if (!productTokens.size) return [];
   const rows = await database('product_limits').where({ match_type: 'moa_group' });
-  return rows.filter((row) => moaGroupsOverlap(row.match_value, product.moa_group));
+  return rows.filter((row) => parseMoaGroups(row.match_value).some((tok) => productTokens.has(tok)));
 }
 
 function groupMoaHistoryByVisit(moaHistory) {
@@ -346,42 +390,98 @@ function groupMoaHistoryByVisit(moaHistory) {
   for (const app of moaHistory || []) {
     const day = etCalendarDayOf(app.application_date) || String(app.application_date || '');
     const key = app.service_record_id ? `sr:${app.service_record_id}` : `day:${day}`;
+    const tokens = extractMoaTokens(app);
     const existingIdx = indexByKey.get(key);
     if (existingIdx != null) {
-      visits[existingIdx].groups.push(app.moa_group);
+      for (const tok of tokens) visits[existingIdx].tokens.add(tok);
+      visits[existingIdx].rows.push(app);
     } else {
       indexByKey.set(key, visits.length);
-      visits.push({ key, groups: [app.moa_group] });
+      visits.push({ key, tokens: new Set(tokens), rows: [app] });
     }
   }
   return visits;
 }
 
-function evaluateMoaRotation(limit, limitValue, moaHistory, product) {
-  const targetMoa = limit.match_type === 'moa_group' && limit.match_value ? limit.match_value : product.moa_group;
-  let consecutive = 0;
-  for (const visit of groupMoaHistoryByVisit(moaHistory)) {
-    if (visit.groups.some((group) => moaGroupsOverlap(group, targetMoa))) consecutive += 1;
-    else break;
+function visitProvesPropertyRotation(visit, propertyId, targetLine) {
+  if (!visit.tokens.size) return false;
+  if (!propertyId) return true;
+  return visit.rows.some((row) => {
+    const treatedProp = row.treated_property_id ?? row.property_id ?? row.visit_property_id ?? null;
+    if (String(treatedProp ?? '') !== String(propertyId)) return false;
+    const line = normalizeMoaServiceLine(row.visit_service_line, row.visit_service_type);
+    return !line || line === targetLine;
+  });
+}
+
+function resolveMoaTargetTokens(limit, product) {
+  const limitTokens = limit.match_type === 'moa_group' && limit.match_value ? parseMoaGroups(limit.match_value) : [];
+  const prodTokens = extractMoaTokens(product);
+  if (limitTokens.length && prodTokens.length) {
+    const shared = limitTokens.filter((tok) => prodTokens.includes(tok));
+    if (shared.length) return shared;
   }
+  return limitTokens.length ? limitTokens : prodTokens;
+}
+
+function countTokenStreak(visits, token, propertyId, explicitLine) {
+  const matchedRow = visits.find((v) => v.tokens.has(token))?.rows[0];
+  const targetLine = explicitLine
+    || (matchedRow ? normalizeMoaServiceLine(matchedRow.visit_service_line, matchedRow.visit_service_type) : null)
+    || 'lawn';
+  let consecutive = 0;
+  for (const visit of visits) {
+    if (visit.tokens.has(token)) {
+      consecutive += 1;
+    } else if (visitProvesPropertyRotation(visit, propertyId, targetLine)) {
+      break;
+    }
+  }
+  return consecutive;
+}
+
+function formatMoaTargetLabel(limit, tokens, allTargetTokens) {
+  if (tokens.length === 1 && allTargetTokens.length === 1 && limit.match_type === 'moa_group' && limit.match_value) {
+    return limit.match_value;
+  }
+  return tokens.map((tok) => `Group ${tok}`).join(', ');
+}
+
+function evaluateMoaRotation(limit, limitValue, moaHistory, product, opts = {}) {
+  const targetTokens = resolveMoaTargetTokens(limit, product);
   const max = limitValue;
-  if (consecutive >= max) {
+  if (!targetTokens.length) return { violated: false, current: 0, max };
+  const visits = groupMoaHistoryByVisit(moaHistory);
+  const propertyId = opts?.propertyId || null;
+  const explicitLine = normalizeMoaServiceLine(opts?.serviceLine, opts?.serviceType);
+  const streaks = targetTokens.map((token) => ({
+    token,
+    count: countTokenStreak(visits, token, propertyId, explicitLine),
+  }));
+  const violated = streaks.filter((s) => s.count >= max);
+  if (violated.length) {
+    const worst = Math.max(...violated.map((s) => s.count));
+    const label = formatMoaTargetLabel(limit, violated.map((s) => s.token), targetTokens);
     return {
       violated: true,
-      message: `MOA rotation due: ${consecutive} consecutive ${targetMoa}.`,
-      current: consecutive,
+      message: `MOA rotation due: ${worst} consecutive ${label}.`,
+      current: worst,
       max,
     };
   }
-  if (consecutive >= max - 1) {
+  const approaching = streaks.filter((s) => s.count >= max - 1);
+  if (approaching.length) {
+    const worst = Math.max(...approaching.map((s) => s.count));
+    const label = formatMoaTargetLabel(limit, approaching.map((s) => s.token), targetTokens);
     return {
       approaching: true,
-      message: `${targetMoa}: ${consecutive}/${max} consecutive. Rotate after next use.`,
-      current: consecutive,
+      message: `${label}: ${worst}/${max} consecutive. Rotate after next use.`,
+      current: worst,
       max,
     };
   }
-  return { violated: false, current: consecutive, max };
+  const highest = Math.max(...streaks.map((s) => s.count));
+  return { violated: false, current: highest, max };
 }
 
 class ApplicationLimitChecker {
@@ -619,7 +719,7 @@ class ApplicationLimitChecker {
 
       case 'consecutive_use_max':
       case 'moa_rotation_max':
-        return evaluateMoaRotation(limit, limitValue, moaHistory, product);
+        return evaluateMoaRotation(limit, limitValue, moaHistory, product, ctx);
 
       default: return { violated: false };
     }
