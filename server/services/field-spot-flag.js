@@ -10,6 +10,7 @@
 const featureGates = require('../config/feature-gates');
 const logger = require('./logger');
 const { savepointScope } = require('../utils/savepoint-read');
+const { dateOnlyString } = require('../utils/date-only');
 const { isCommercialProperty } = require('./pricing-engine/commercial-helpers');
 const { breaksAlertRules, cutAtWord } = require('./admin-alert-compose');
 const { prepareSpotFlagDraftQuote } = require('./field-spot-flag-quote');
@@ -73,7 +74,7 @@ async function findDuplicateSpotFlagLead(k, { customerId, clean, serviceId }) {
 
 function buildSpotFlagExtras({ clean, completed, actor }) {
   const photoKey = clean.photoId ? buildFieldFindingPhotoKey(completed.id, clean.photoId) : null;
-  const serviceDate = completed.date ? String(completed.date).slice(0, 10) : null;
+  const serviceDate = dateOnlyString(completed.date);
   const technicianId = actor?.technicianId || null;
   return {
     ...(serviceDate ? { serviceDate } : {}),

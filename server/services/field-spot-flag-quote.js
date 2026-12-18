@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const featureGates = require('../config/feature-gates');
 const { addETDays } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const logger = require('./logger');
 const pricingEngine = require('./pricing-engine');
 const { isCommercialProperty } = require('./pricing-engine/commercial-helpers');
@@ -135,7 +136,7 @@ async function checkDraftEligibility(trx, { spotFlag, spec, completed, deps }) {
   return dup ? { blocked: { draftQuoteStatus: 'skipped_existing', draftCreated: false, existingEstimateId: dup.id } } : { lead, customer, ...visit, priorQualifying: svcState.priorQualifying, groupedEstimate: svcState.groupedEstimate, perPropertyStreetScope: svcState.perPropertyStreetScope };
 }
 function buildSpotFlagStamp(lead, spec, spotFlag, actorName, completed) {
-  const serviceDate = spotFlag.serviceDate || (completed?.date ? String(completed.date).slice(0, 10) : null);
+  const serviceDate = spotFlag.serviceDate || dateOnlyString(completed?.date);
   return {
     leadId: lead.id, serviceId: completed?.id || null, serviceDate, serviceKey: spotFlag.serviceKey, serviceLabel: spec.label,
     ...(spotFlag.observationKey ? { observationKey: spotFlag.observationKey, observationLabel: spotFlag.observationLabel || null } : {}),
