@@ -1994,7 +1994,7 @@ const StripeService = {
    * @returns {object} payments table row
    */
   async charge(customerId, amountDollars, description, metadata = {}, idempotencyKey = null, opts = {}) {
-    const { operatorOverride = false, overrideTrail = null, assertSelectedMethod, initialPaymentMetadata } = opts;
+    const { operatorOverride = false, overrideTrail, assertSelectedMethod, initialPaymentMetadata } = opts;
     const stripe = getStripe();
     if (!stripe) throw new Error('Stripe not configured');
     // Default-on: an active collections DISPUTE hold refuses monthly dues and
@@ -2062,13 +2062,13 @@ const StripeService = {
     if (!card || !card.stripe_payment_method_id) {
       throw new Error('No Stripe autopay payment method on file');
     }
-    if (assertSelectedMethod) assertSelectedMethod(card);
+    if (typeof assertSelectedMethod === 'function') assertSelectedMethod(card);
 
     const stripeCustomerId = await this.ensureStripeCustomer(customerId);
 
     // Apply credit card surcharge when funding is confirmed as 'credit'.
     // Debit/prepaid/unknown-funding/ACH pay the quoted amount with no surcharge.
-    if (card.method_type === 'card' && !card.card_funding && card.stripe_payment_method_id) {
+    if (card.method_type === 'card' && !card.card_funding) {
       try {
         const pmObj = await stripe.paymentMethods.retrieve(card.stripe_payment_method_id);
         const fetchedFunding = pmObj.card?.funding || null;

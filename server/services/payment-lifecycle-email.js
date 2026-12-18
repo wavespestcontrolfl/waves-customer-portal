@@ -718,9 +718,7 @@ async function sendPaymentRetryNotice({
   const method = await loadPaymentMethod(payment.payment_method_id);
   const effectiveRetryDate = retryDate || payment.next_retry_at;
   if (!effectiveRetryDate) return { ok: false, skipped: true, reason: 'missing_retry_date' };
-  const payUrl = invoice?.token
-    ? `${publicPortalUrl()}/pay/${invoice.token}`
-    : portalBillingUrl();
+  const payUrl = invoice?.token ? `${publicPortalUrl()}/pay/${invoice.token}` : portalBillingUrl();
   const payload = {
     invoice_title: invoice?.title || invoice?.service_type || clean(payment.description).replace(/\s+—\s+FAILED$/i, '') || 'your Waves invoice',
     invoice_number: invoice?.invoice_number || '',
@@ -902,9 +900,7 @@ async function sendPaymentFailed({
   // invoices rather than notify the homeowner of the payer's failed payment.
   // (Phase 1 has no payer-facing lifecycle emails.)
   if (invoice?.payer_id) return { ok: false, skipped: true, reason: 'payer_billed' };
-  const payUrl = invoice?.token
-    ? `${publicPortalUrl()}/pay/${invoice.token}`
-    : portalBillingUrl();
+  const payUrl = invoice?.token ? `${publicPortalUrl()}/pay/${invoice.token}` : portalBillingUrl();
   const method = payment ? methodParts(paymentTenderSnapshot(payment)) : null;
   const payload = {
     payment_url: payUrl,

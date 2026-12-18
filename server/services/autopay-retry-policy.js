@@ -5,9 +5,21 @@
  * Pure helpers: zero DB writes, zero Stripe calls.
  */
 
-const { HARD_DECLINE_CODES } = require('./invoice-card-smart-retry');
 const { extractStripeDeclineDetails, parsePaymentMetadata } = require('./stripe-decline-metadata');
-const { isBankMethodType } = require('./autopay-eligibility');
+
+// Mirrors invoice-card-smart-retry.js HARD_DECLINE_CODES (deliberately excludes
+// `authentication_required`) without pulling in heavy invoice/SMS/route modules.
+const HARD_DECLINE_CODES = Object.freeze(new Set([
+  'card_not_supported', 'card_velocity_exceeded', 'currency_not_supported',
+  'do_not_try_again', 'expired_card', 'fraudulent', 'incorrect_cvc', 'incorrect_number',
+  'incorrect_zip', 'invalid_account', 'invalid_cvc', 'invalid_number', 'lost_card',
+  'new_account_information_available', 'pickup_card', 'restricted_card',
+  'revocation_of_all_authorizations', 'revocation_of_authorization', 'security_violation',
+  'service_not_allowed', 'stolen_card', 'stop_payment_order', 'transaction_not_allowed',
+  'withdrawal_count_limit_exceeded',
+]));
+const BANK_METHOD_TYPES = Object.freeze(new Set(['ach', 'us_bank_account', 'bank', 'bank_account']));
+const isBankMethodType = (methodType) => BANK_METHOD_TYPES.has(String(methodType || '').trim().toLowerCase());
 
 const MAX_CARD_RETRY_RUNGS = 3;
 const MAX_ACH_RETRY_RUNGS = 2;
@@ -188,7 +200,7 @@ function countPriorAchRetries(payment, meta, resolvedOriginMethodType = null) {
 const maxRetryRungsForMethod = (methodType) => (isBankMethodType(methodType) ? MAX_ACH_RETRY_RUNGS : MAX_CARD_RETRY_RUNGS);
 
 module.exports = {
-  MAX_CARD_RETRY_RUNGS, MAX_ACH_RETRY_RUNGS, HARD_DECLINE_GRACE_DAYS, ACH_RETRYABLE_CODES,
+  HARD_DECLINE_CODES, MAX_CARD_RETRY_RUNGS, MAX_ACH_RETRY_RUNGS, HARD_DECLINE_GRACE_DAYS, ACH_RETRYABLE_CODES,
   isParkedNoRetryMetadata, normalizeExpiryKey, classifyMonthlyAutopayCardDecline, extractAchFailureCodes,
   extractAchFailureCodesFromError, classifyAchRetryPolicy, computeHardDeclineGraceDate, buildNoRetryMetadataPatch,
   isSameDeadPaymentMethod, collectBlockedEntries, findMatchingBlockedMethod, countPriorAchRetries, maxRetryRungsForMethod,
