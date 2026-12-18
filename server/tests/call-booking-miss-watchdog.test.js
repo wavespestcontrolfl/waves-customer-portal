@@ -422,6 +422,7 @@ describe('audit-caught booking miss clearing and copy', () => {
     id: 'call-audit-1',
     twilio_call_sid: 'CAsynthetic888',
     created_at: '2026-07-29T20:00:00Z',
+    v2_extraction_status: 'valid',
     ai_extraction_enriched: {
       caller: { name_full: 'Alex Sample' },
       service_request: { specific_service_name: 'Waves Assessment', primary_service_category: 'termite' },
@@ -443,7 +444,7 @@ describe('audit-caught booking miss clearing and copy', () => {
       ai_extraction_enriched: { caller: { name_full: 'Alex Sample' }, service_request: { specific_service_name: null, primary_service_category: cat }, scheduling: { status: 'offered' } },
     });
     const cases = [
-      ['pest_general', 'Quarterly Pest Control Service', 'Every 6 Weeks Lawn Care Service'],
+      ['pest_general', 'Quarterly Pest Control Service', 'Rodent Pest Control'],
       ['termite', 'Termite Bait Station System', 'WDO Inspection'],
       ['rodent', 'Rodent Control', 'Termite Bait Station System'],
       ['mosquito', 'Mosquito Control', 'Quarterly Pest Control Service'],
@@ -460,7 +461,7 @@ describe('audit-caught booking miss clearing and copy', () => {
       expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: matchSvc, created_at: after, sched_date: '2026-08-02' }), byCat(cat))).toBe(true);
       expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: otherSvc, created_at: after, sched_date: '2026-08-02' }), byCat(cat))).toBe(false);
     }
-    for (const c of [byCat('other'), unconfirmedCall({ ai_extraction_enriched: { caller: { name_full: 'Alex Sample' }, scheduling: { status: 'offered' } } })]) {
+    for (const c of [byCat('other'), byCat('constructor'), unconfirmedCall({ v2_extraction_status: 'schema_failed' }), unconfirmedCall({ ai_extraction_enriched: { caller: { name_full: 'Alex Sample' }, scheduling: { status: 'offered' } } })]) {
       expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: after, sched_date: '2026-08-02' }), c)).toBe(false);
       expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: after, sched_date: '2026-08-02', source_call_log_id: 'call-audit-1' }), c)).toBe(true);
     }

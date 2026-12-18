@@ -618,6 +618,7 @@ describe('audit-caught booking-miss bell close pass', () => {
     from_phone: '+19415550142',
     to_phone: '+19415550100',
     direction: 'inbound',
+    v2_extraction_status: 'valid',
     ai_extraction_enriched: {
       caller: { name_full: 'Alex Sample' },
       service_request: { specific_service_name: 'Waves Assessment' },
@@ -725,5 +726,13 @@ describe('audit-caught booking-miss bell close pass', () => {
       ids: ['a1'],
       payload: { done_by: 'call-booking-miss', resolution: 'Replaced by a date check' },
     }]);
+
+    // Mid-reprocessing (processing_status = 'processing'): neither upgrade nor auto-close mid-flight.
+    mockState.updates = [];
+    NotificationService.notifyAdmin.mockClear();
+    mockState.calls = [call({ id: AUDIT_CALL_ID, customer_id: 'cust-audit', v2_extraction_status: 'valid', processing_status: 'processing' })];
+    mockState.booked = [visit({ id: 'visit-9', customer_id: 'cust-audit', sched_date: '2026-10-28', created_at: AFTER_CALL })];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 0, raised: 0 });
+    expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   });
 });

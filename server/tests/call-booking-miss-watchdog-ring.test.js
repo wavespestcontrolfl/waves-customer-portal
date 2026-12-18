@@ -69,6 +69,7 @@ function missCall(over = {}) {
     direction: 'inbound', created_at: '2026-09-28T21:30:00Z',
     from_phone: '+19415550199', to_phone: '+19415550100',
     processing_status: 'processed',
+    v2_extraction_status: 'valid',
     ai_extraction_enriched: {
       caller: { name_full: 'Robin Example' },
       service_request: { specific_service_name: 'Wasp Nest Removal' },
@@ -554,6 +555,7 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     from_phone: '+19415550142',
     to_phone: '+19415550100',
     processing_status: 'processed',
+    v2_extraction_status: 'valid',
     ai_extraction_enriched: {
       caller: { name_full: 'Alex Sample', first_name: 'Alex', last_name: 'Sample' },
       service_request: { specific_service_name: 'Waves Assessment' },

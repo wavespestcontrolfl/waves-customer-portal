@@ -846,8 +846,10 @@ function openEntriesForCall(call, rows) {
   const slotEntry = slotRows.length ? buildOpenSlotEntry(call, slotRows) : null;
   if (slotEntry) out.push(slotEntry);
   if (auditRows.length) {
-    // Once reprocessing yields a valid confirmed slot with no primary bell standing,
-    // upgrade the open audit bell onto the slot contract so date-check replacements fire.
+    // While a call is actively reprocessing, leave its open audit bell untouched until the pass
+    // finishes (no premature date-check upgrade or audit close mid-flight).
+    const terminal = Boolean(call.processing_status && call.processing_status !== 'processing');
+    if (!terminal) return out;
     const upgraded = !slotRows.length && call.v2_extraction_status === 'valid'
       ? buildOpenSlotEntry(call, auditRows) : null;
     out.push(upgraded || { call, slot: null, rows: auditRows, audit: true, hasPrimaryBell: slotRows.length > 0 });

@@ -19,22 +19,23 @@ const REPLACED = 'Replaced by a newer alert for this call';
 const DISMISSED_ON_DISPATCH = 'Dismissed on Dispatch: not booking';
 const REPLACED_BY_OFFICE_TASK = 'Replaced by the one-time job notification for this call';
 
-// Persisted V2 primary_service_category enum -> non-overlapping service_type keywords
+// Persisted V2 primary_service_category enum -> non-overlapping service_type matchers
 // used only when specific_service_name is null ("other" fails closed to provenance only).
-const CATEGORY_SERVICE_PATTERNS = {
-  pest_general: /\b(?:pest\s+control|general\s+pest|roach|cockroach|ant|spider|flea|tick|silverfish)\b/i,
-  termite: /\b(?:termite|termidor|pre-?slab|subterranean|drywood|trelona|sentricon)\b/i,
-  rodent: /\b(?:rodent|rat|mouse|mice|trap|trapping)\b/i,
-  mosquito: /\bmosquito\b/i,
-  stinging_insect: /\b(?:wasp|hornet|yellow\s*jacket|bee|stinging)\b/i,
-  lawn_care: /\b(?:lawn|turf|sod|tree\s*&?\s*shrub|ornamental|chinch|weed|fertiliz)\b/i,
-  palm_injection: /\bpalm\b/i,
-  bed_bug: /\bbed\s*bug\b/i,
-  wdo: /\b(?:wdo|wood[\s-]destroying)\b/i,
-  exclusion: /\bexclusion\b/i,
-  inspection_only: /\b(?:assessment|inspection)\b/i,
-  bundled_waveguard: /\bwaveguard\b/i,
-};
+const SPECIALIZED_PEST_LINE = /\b(?:rodent|termite|mosquito|bed\s*bug|wdo|wasp|hornet|bee|lawn|palm|exclusion)\b/i;
+const CATEGORY_SERVICE_MATCHERS = new Map([
+  ['pest_general', (s) => /\b(?:pest\s+control|general\s+pest|roach|cockroach|ant|spider|flea|tick|silverfish)\b/i.test(s) && !SPECIALIZED_PEST_LINE.test(s)],
+  ['termite', (s) => /\b(?:termite|termidor|pre-?slab|subterranean|drywood|trelona|sentricon)\b/i.test(s)],
+  ['rodent', (s) => /\b(?:rodent|rat|mouse|mice|trap|trapping)\b/i.test(s)],
+  ['mosquito', (s) => /\bmosquito\b/i.test(s)],
+  ['stinging_insect', (s) => /\b(?:wasp|hornet|yellow\s*jacket|bee|stinging)\b/i.test(s)],
+  ['lawn_care', (s) => /\b(?:lawn|turf|sod|tree\s*&?\s*shrub|ornamental|chinch|weed|fertiliz)\b/i.test(s)],
+  ['palm_injection', (s) => /\bpalm\b/i.test(s)],
+  ['bed_bug', (s) => /\bbed\s*bug\b/i.test(s)],
+  ['wdo', (s) => /\b(?:wdo|wood[\s-]destroying)\b/i.test(s)],
+  ['exclusion', (s) => /\bexclusion\b/i.test(s)],
+  ['inspection_only', (s) => /\b(?:assessment|inspection)\b/i.test(s)],
+  ['bundled_waveguard', (s) => /\bwaveguard\b/i.test(s)],
+]);
 
 const dayNumber = (dateET) => Date.parse(`${dateET}T00:00:00Z`) / 86400000;
 const newestFirst = (a, b) => (new Date(b.created_at) - new Date(a.created_at)) || String(b.id).localeCompare(String(a.id));
@@ -71,15 +72,16 @@ function auditCallerName(call) {
   return String(raw).replace(/\s+/g, ' ').trim() || 'Unknown caller';
 }
 
-// Non-provenance visits must match the call's extracted service (specific_service_name first,
-// else a known primary_service_category keyword). When neither exists, fail closed so only
-// direct call provenance clears the miss.
+// Non-provenance visits must match a VALID V2 extraction's service (specific_service_name
+// first, else a known primary_service_category matcher). Invalid/missing extractions fail
+// closed so only direct call provenance clears the miss.
 function auditServiceMatches(visitServiceType, call, sameService) {
+  if (call.v2_extraction_status !== 'valid') return false;
   const sr = readJson(call.ai_extraction_enriched)?.service_request;
   if (sr?.specific_service_name) return sameService(visitServiceType, sr.specific_service_name);
   const cat = String(sr?.primary_service_category || '').trim().toLowerCase();
-  const pattern = CATEGORY_SERVICE_PATTERNS[cat];
-  return Boolean(pattern && visitServiceType && pattern.test(String(visitServiceType)));
+  const match = CATEGORY_SERVICE_MATCHERS.get(cat);
+  return Boolean(match && visitServiceType && match(String(visitServiceType)));
 }
 
 function auditRowCreatedAtOrAfterCallStart(row, call) {
