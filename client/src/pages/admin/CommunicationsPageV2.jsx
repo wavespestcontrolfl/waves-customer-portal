@@ -168,7 +168,7 @@ import {
 } from "../../components/ui";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
-import useSpeechDictation from "../../hooks/useSpeechDictation";
+import SmsDictationAssist, { useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import useSmsDraft from "../../hooks/useSmsDraft";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
 import { ActionFeedback } from "../../components/ui/ActionFeedback";
@@ -1649,11 +1649,10 @@ export function SmsTab({
   // Delayed send: 'now' | 'tomorrow_8' | 'custom'. Mirrors invoice builder pattern.
   // Scheduled rows land in sms_log with status='scheduled' and are picked up by
   // the /5min cron in server/services/scheduler.js.
-  // GATE_SERVER_DICTATION: the mic records and our server transcribes (the
-  // customer's name is spelled right); words land after the mic stops.
-  const dictation = useSpeechDictation((text) => {
-    setMsgBody((b) => (b ? `${b} ${text}` : text));
-  }, { dictationContext: { customerId: selectedCustomerId } });
+  const smsComposerRef = useRef(null);
+  // GATE_SERVER_DICTATION: customer/phone context, spoken breaks, numbers, and smart cleanup.
+  const smsDict = useSmsComposerDictation({ selectedCustomerId, toNumber, smsComposerRef, setMsgBody });
+  const { dictation } = smsDict;
   const { listening, supported: dictationSupported, toggle: toggleDictation, cancel: cancelDictation, starting: dictationStarting } =
     dictation;
   // The mic is open, opening or its clip is being transcribed: words are on the way, so Send waits.
@@ -3571,7 +3570,6 @@ export function SmsTab({
   // Ordinary tab switches must not reopen a dismissed conversation.
   const threadDeepLinkDone = useRef(null);
   const focusReplyPendingRef = useRef(hasFocusReplyQuery());
-  const smsComposerRef = useRef(null);
   const [deepLinkThreadKey, setDeepLinkThreadKey] = useState(null);
   useEffect(() => {
     if (!active || customer || loading || (threadDeepLinkDone.current &&
@@ -4224,13 +4222,14 @@ export function SmsTab({
             data-own-mic="true"
             placeholder={listening ? "Listening…" : "Type your message…"}
             value={msgBody}
-            onChange={(e) => setMsgBody(e.target.value)}
+            onChange={(e) => { setMsgBody(e.target.value); smsDict.clearTransient(); }}
             readOnly={rewritingSms || sending}
             rows={3}
             className="w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 md:text-ui-body text-zinc-900 resize-y focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900"
           />
           </Field>
           <GreetingNameNote check={nameCheck} disabled={rewritingSms || sending} />
+          <SmsDictationAssist dict={smsDict} msgBody={msgBody} nameMismatch={nameCheck?.mismatch} busy={sending || uploading || rewritingSms || aiDrafting || hearing} onConfirmVoiceSend={handleSend} />
           <div className="mt-2 flex items-center gap-2">
             <Button
               variant="secondary"
@@ -4272,6 +4271,7 @@ export function SmsTab({
                 )}
               </Button>
             )}
+            <Button variant="secondary" onClick={smsDict.insertParagraphBreak} disabled={rewritingSms || sending} aria-label="Insert paragraph break" title="Insert paragraph break" className="sms-writing-tool ui-icon-action font-semibold">¶</Button>
             {/* Insert Link — opens the searchable link library sheet: the
                 per-customer minted links, per-office review links, the whole
                 website, app stores, and socials. */}
