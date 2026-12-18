@@ -178,12 +178,15 @@ function isPastAuditGrace(call, holdReason, now, { heldWaitStart, graceMinutes, 
 }
 
 function selectAuditMissCandidates(calls, findingsByCall, now, deps) {
-  const { auditInputHash } = require('./call-self-audit');
+  const { auditInputHash, AUDIT_TRANSCRIPT_CHARS } = require('./call-self-audit');
   const candidates = [];
   for (const call of calls) {
     const finding = findingsByCall.get(call.id);
     if (!finding || call.held_visit_dismissed_at || !call.processing_status || call.processing_status === 'processing') continue;
     if (call.v2_extraction_status === 'valid' && deps.extractConfirmedSlot(call.ai_extraction_enriched)) continue;
+    // Match call-incidents.js:175-177: skip truncated transcripts (where a later retraction
+    // could sit past the auditor's window) and stale findings whose input hash changed.
+    if (String(call.transcription || '').length > AUDIT_TRANSCRIPT_CHARS) continue;
     const storedHash = readJson(finding.detail)?.audit_input_hash;
     if (!storedHash || storedHash !== auditInputHash(call)) continue;
     const holdReason = deps.callHoldReason(call);
@@ -220,6 +223,55 @@ async function ringAuditMiss(entry, { dedupeKey }, { callFacts, likelyAccountSen
   return 'rung';
 }
 
+async function alreadyAlertedForMedia(dedupeKey, mediaKey) {
+  const existing = await db('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey])
+    .whereRaw("(metadata->>'audit_media_key' IS NULL OR metadata->>'audit_media_key' = ?)", [mediaKey])
+    .first('id')
+    .catch(() => null);
+  return !!existing;
+}
+
+// Scoped to the exact mismatch so historical date checks on a previous recording never block
+// a newly discovered wrong-day mismatch after recording replacement.
+async function alreadyAlertedDateCheck(callId, confirmedDateET, mismatch) {
+  const suffix = `${mismatch.visit_id}:${mismatch.date}:${mismatch.time ?? 'none'}`;
+  const existing = await db('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${BELL_DEDUPE_PREFIX}-date:${callId}:%:${suffix}`])
+    .whereRaw("metadata->>'confirmed_date_et' = ?", [confirmedDateET])
+    .first('id')
+    .catch(() => null);
+  return !!existing;
+}
+
+function splitOpenCallEntries(call, rows, { buildOpenSlotEntry, callHoldReason }) {
+  const auditRows = rows.filter((r) => String(r.dedupe_key || '').startsWith(AUDIT_BELL_DEDUPE_PREFIX));
+  const slotRows = rows.filter((r) => !String(r.dedupe_key || '').startsWith(AUDIT_BELL_DEDUPE_PREFIX));
+  const out = [];
+  const slotEntry = slotRows.length ? buildOpenSlotEntry(call, slotRows) : null;
+  if (slotEntry) out.push(slotEntry);
+  if (!auditRows.length) return out;
+  const terminal = Boolean(call.processing_status && call.processing_status !== 'processing');
+  if (!terminal) return out;
+  const upgraded = !slotRows.length && !auditBellMediaStale(auditRows, call) && call.v2_extraction_status === 'valid'
+    ? buildOpenSlotEntry(call, auditRows) : null;
+  if (upgraded) upgraded.upgradedFromAudit = true;
+  out.push(upgraded || { call, slot: null, rows: auditRows, audit: true, hasPrimaryBell: slotRows.length > 0, holdReason: callHoldReason(call) });
+  return out;
+}
+
+function applyUpgradedAuditHoldRefresh(entry, plan) {
+  const newest = [...entry.rows].sort(newestFirst)[0];
+  if (entry.upgradedFromAudit && plan.verdict === 'still_missed' && !plan.ring && entry.holdReason && newest && newest.audit_hold_reason !== entry.holdReason) {
+    plan.ring = { mismatch: null, dedupeKey: `${AUDIT_BELL_DEDUPE_PREFIX}hold:${entry.call.id}:${newest.id}` };
+    plan.keep = null;
+    plan.closes = [{ ids: entry.rows.map((r) => r.id), resolution: REPLACED }];
+  }
+  return newest?.audit_excerpt || null;
+}
+
 async function runAuditBookingMissPass({ now, windowStart, remainingBudget }, deps) {
   const findingsByCall = await loadRecentAuditBookingFindings(windowStart);
   if (!findingsByCall.size) return { misses: 0, alerted: 0 };
@@ -245,7 +297,7 @@ async function runAuditBookingMissPass({ now, windowStart, remainingBudget }, de
     // Version the audit key by mediaKey (recording_sid + direction + transcript) so a replaced
     // recording can alert again while keeping same-recording dismissals silent forever.
     const auditKey = `${AUDIT_BELL_DEDUPE_PREFIX}${entry.call.id}:${entry.mediaKey}`;
-    if (await deps.alreadyAlerted(`${BELL_DEDUPE_PREFIX}:${entry.call.id}`) || await deps.alreadyAlerted(auditKey)) continue;
+    if (await alreadyAlertedForMedia(`${BELL_DEDUPE_PREFIX}:${entry.call.id}`, entry.mediaKey) || await deps.alreadyAlerted(auditKey)) continue;
     if (alerted >= remainingBudget) {
       logger.warn(`[call-booking-miss] per-run alert cap hit (${deps.maxAlertsPerRun}); audit booking miss(es) wait for the next tick`);
       break;
@@ -261,6 +313,10 @@ module.exports = {
   SUPERSEDED_INPUT,
   auditMediaKey,
   auditBellMediaStale,
+  alreadyAlertedForMedia,
+  alreadyAlertedDateCheck,
+  splitOpenCallEntries,
+  applyUpgradedAuditHoldRefresh,
   auditRowClearsCall,
   auditClearingRow,
   classifyOpenAuditBookingMiss,

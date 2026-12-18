@@ -747,7 +747,8 @@ describe('audit-caught booking-miss bell close pass', () => {
     mockState.open = [openAudit('a1', '10', { audit_hold_reason: null })];
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 1, raised: 1 });
     expect(NotificationService.notifyAdmin.mock.calls[0][2]).toBe('Confirmed Wed Nov 4 at 4:00 PM on a call; held because the caller asked not to be contacted.');
-    expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe(`call-booking-miss-hold:${AUDIT_CALL_ID}:a1`);
+    expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe(`call-booking-miss:audit:hold:${AUDIT_CALL_ID}:a1`);
+    expect(NotificationService.notifyAdmin.mock.calls[0][3].metadata).toMatchObject({ audit_hold_reason: 'the caller asked not to be contacted' });
     expect(mockState.updates).toEqual([{
       table: 'notifications',
       ids: ['a1'],

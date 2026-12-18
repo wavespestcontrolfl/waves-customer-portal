@@ -626,7 +626,8 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     }
   });
 
-  test('ignores findings whose stored auditor verdict is not boolean true or whose audit_input_hash is stale', async () => {
+  test('ignores findings whose stored auditor verdict is not boolean true, whose hash is stale, or whose transcript is truncated', async () => {
+    const { AUDIT_TRANSCRIPT_CHARS } = require('../services/call-self-audit');
     const c = offeredCall();
     mockState.calls = [c];
     for (const detail of [
@@ -641,6 +642,12 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
       expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 0, alerted: 0 });
       expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
     }
+    const longCall = offeredCall({ transcription: 'x'.repeat(AUDIT_TRANSCRIPT_CHARS + 1) });
+    mockState.calls = [longCall];
+    mockState.auditFindings = [finding({}, longCall)];
+    NotificationService.notifyAdmin.mockClear();
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 0, alerted: 0 });
+    expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   });
 
   test('unlinked call stays open without direct provenance (and hints the likely account); provenance clears under any customer', async () => {

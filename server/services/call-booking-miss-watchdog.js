@@ -79,7 +79,9 @@ const { callEndedAt } = require('../utils/call-timeline');
 const {
   AUDIT_BELL_DEDUPE_PREFIX,
   auditMediaKey,
-  auditBellMediaStale,
+  alreadyAlertedDateCheck,
+  splitOpenCallEntries,
+  applyUpgradedAuditHoldRefresh,
   auditRowClearsCall: checkAuditRowClearsCall,
   auditClearingRow: findAuditClearingRow,
   classifyOpenAuditBookingMiss: classifyAuditBell,
@@ -705,20 +707,6 @@ async function alreadyAlerted(dedupeKey) {
   return !!existing;
 }
 
-// Has a date-check bell already fired for THIS exact call + confirmed day + wrong-day mismatch?
-// Scoped to the mismatch itself so historical date checks on a previous recording never block a
-// new wrong-day mismatch after recording replacement.
-async function alreadyAlertedDateCheck(callId, confirmedDateET, mismatch) {
-  const suffix = `${mismatch.visit_id}:${mismatch.date}:${mismatch.time ?? 'none'}`;
-  const existing = await db('notifications')
-    .where({ recipient_type: 'admin' })
-    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${BELL_DEDUPE_PREFIX}-date:${callId}:%:${suffix}`])
-    .whereRaw("metadata->>'confirmed_date_et' = ?", [confirmedDateET])
-    .first('id')
-    .catch(() => null);
-  return !!existing;
-}
-
 // The evidence rows for a set of calls ({ call, slot } entries): one bulk
 // lookup, three OR'd fetch branches matching what computeBookingMisses reads
 // — date-agnostic, customer-agnostic provenance (source_call_log_id / Call SID
@@ -844,27 +832,6 @@ function buildOpenSlotEntry(call, slotRows) {
   return { call, slot, rows: slotRows, holdReason: ownSlot ? held : null, reviewOnly: !ownSlot && Boolean(held) };
 }
 
-function openEntriesForCall(call, rows) {
-  const auditRows = rows.filter((r) => String(r.dedupe_key || '').startsWith(AUDIT_BELL_DEDUPE_PREFIX));
-  const slotRows = rows.filter((r) => !String(r.dedupe_key || '').startsWith(AUDIT_BELL_DEDUPE_PREFIX));
-  const out = [];
-  const slotEntry = slotRows.length ? buildOpenSlotEntry(call, slotRows) : null;
-  if (slotEntry) out.push(slotEntry);
-  if (auditRows.length) {
-    // While a call is actively reprocessing, leave its open audit bell untouched until the pass
-    // finishes (no premature date-check upgrade or audit close mid-flight). If the recording or
-    // transcript changed (stale media key), keep it on the audit close path to retire it as
-    // superseded rather than upgrading stale text onto the slot contract.
-    const terminal = Boolean(call.processing_status && call.processing_status !== 'processing');
-    if (!terminal) return out;
-    const upgraded = !slotRows.length && !auditBellMediaStale(auditRows, call) && call.v2_extraction_status === 'valid'
-      ? buildOpenSlotEntry(call, auditRows) : null;
-    if (upgraded) upgraded.upgradedFromAudit = true;
-    out.push(upgraded || { call, slot: null, rows: auditRows, audit: true, hasPrimaryBell: slotRows.length > 0, holdReason: callHoldReason(call) });
-  }
-  return out;
-}
-
 // The close pass's plan (owner 2026-10-24), read-only: every open booking-miss
 // bell, not only the ones a new ring would reach, grouped by call, with that
 // call's verdict (classifyOpenBookingMiss). Returns [{ call, slot, plan }].
@@ -902,7 +869,7 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
       // callHoldReason's inputs and callStartedAt / valid-slot / auditMediaKey inputs.
       'v2_extraction_status', 'processing_status', 'processing_started_at', 'metadata', 'duration_seconds', 'recording_duration_seconds', db.raw(LIVE_DECISION_SELECT),
       db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
-  const entries = calls.flatMap((call) => openEntriesForCall(call, byCall.get(call.id)));
+  const entries = calls.flatMap((call) => splitOpenCallEntries(call, byCall.get(call.id), { buildOpenSlotEntry, callHoldReason }));
   if (!entries.length) return [];
 
   const { namesakes } = await loadNamesakeAccounts(entries);
@@ -912,14 +879,8 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
     const plan = e.audit
       ? classifyOpenAuditBookingMiss(e.call, bookedRows, e.rows, { now, officeTask: taskCalls.has(String(e.call.id)), hasPrimaryBell: e.hasPrimaryBell, holdReason: e.holdReason })
       : classifyOpenBookingMiss(e.call, e.slot, bookedRows, e.rows, { now, namesakes, officeTask: taskCalls.has(String(e.call.id)) });
-    // If reprocessing added or changed a hold on an upgraded open audit bell, replace it once so staff sees the current hold reason.
-    const newest = [...e.rows].sort(newestFirst)[0];
-    if (e.upgradedFromAudit && plan.verdict === 'still_missed' && !plan.ring && e.holdReason && newest && newest.audit_hold_reason !== e.holdReason) {
-      plan.ring = { mismatch: null, dedupeKey: `${BELL_DEDUPE_PREFIX}-hold:${e.call.id}:${newest.id}` };
-      plan.keep = null;
-      plan.closes = [{ ids: e.rows.map((r) => r.id), resolution: REPLACED }];
-    }
-    return { call: e.call, slot: e.slot, holdReason: e.holdReason || null, reviewOnly: Boolean(e.reviewOnly), auditExcerpt: newest?.audit_excerpt || null, plan };
+    const auditExcerpt = applyUpgradedAuditHoldRefresh(e, plan);
+    return { call: e.call, slot: e.slot, holdReason: e.holdReason || null, reviewOnly: Boolean(e.reviewOnly), auditExcerpt, plan };
   });
 }
 
@@ -1137,6 +1098,8 @@ async function ringMiss(m, { dedupeKey }) {
         confirmed_date_et: m.slot.dateET,
         confirmed_time_et: clockOf(m.slot.minutes),
         confirmed_service: m.slot.service || null,
+        audit_media_key: auditMediaKey(m.call),
+        audit_hold_reason: m.holdReason || null,
         ...(m.mismatch ? { mismatch: m.mismatch } : {}),
       },
     },
