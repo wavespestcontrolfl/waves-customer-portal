@@ -197,7 +197,7 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
           visitFollowupComposerEnabled: true,
           reviewComposerEnabled: true,
           pendingFollowups: [],
-          composerFirstName: 'Ronni',
+          composerFirstName: 'Pat',
           composerTechName: 'Adam',
           composerClosing: 'Share how it went:',
           composerServiceDate: '2026-12-18',
@@ -236,7 +236,7 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
           composerHasEmail: true,
           composerServiceName: 'Quarterly Pest Control Service',
           pendingFollowups: [],
-          composerFirstName: 'Ronni',
+          composerFirstName: 'Pat',
           composerTechName: 'Adam',
           composerClosing: 'Share how it went:',
           composerServiceDate: '2026-12-18',
@@ -272,7 +272,8 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     expect(screen.getByRole('button', { name: 'Try another (2/3)' })).toBeTruthy();
     expect(aiCalls).toBe(1);
     fireEvent.click(screen.getByRole('button', { name: 'Email' }));
-    expect(screen.getByLabelText('Review email preview').textContent).toContain('Quick question about your Waves visit, Ronni');
+    expect(screen.getByLabelText('Review email preview').textContent).toContain('A quick favor, Pat?');
+    expect(visitComposerProblem({ composerMeta: { enabled: true }, willReview: true, aiSkipReason: 'Customer sounded upset' })).toContain('AI flagged an issue');
     fireEvent.click(screen.getByRole('button', { name: '1' }));
     expect(latestWrapUp.fields({})).toMatchObject({ reviewChannel: 'email', reviewFollowupCount: 1 });
   });

@@ -539,7 +539,7 @@ async function resolveCustomReviewBodyForSend(opts = {}, conn = db) {
   const techName = (opts.voiceVisit ? opts.voiceTechName : opts.techName) || '';
   const seq = { ask_context: opts.askContext };
   if (opts.channel === 'email') {
-    return resolveCustomEmailIntroAtSend({ seq, customer: opts.customer, contact: opts.contact, techName }) || fallback;
+    return resolveCustomEmailIntroAtSend({ seq, customer: opts.customer, contact: opts.emailContact || opts.contact, techName }) || fallback;
   }
   if (opts.channel !== 'sms') return fallback;
   const priorBodies = await loadPriorReviewBodies(conn, opts.customer?.id);

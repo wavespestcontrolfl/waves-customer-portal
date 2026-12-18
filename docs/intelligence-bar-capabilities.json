@@ -44221,7 +44221,7 @@
         "reason": "Admin-only 1-tap resend button on VisitAgreementBanner over POST /admin/dispatch/:param/agreement-resend (requireAdmin + window.confirm); no Intelligence Bar parity claim."
       }
     },
-    {"id":"13f92430fa1634f9f194c222","module":"shared admin","ui":{"file":"client/src/components/tech/ReviewAiRewriteBar.jsx","line":93,"handler":"fetchAiReviewOptions"},"operation":{"method":"POST","endpoint":"/admin/reviews/compose-ai-options","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"69XLOMV4jhuhRfSyusiaEklMMZdAKcYk9nu79P7DCIM","exception":{"review":"Owner 2026-12-18 (do all + flipoped and go): admin-only Wrap-up 1-call 5-option Haiku 5.5 middle-line review rewriter behind dark GATE_VISIT_FOLLOWUP_AI_REWRITE.","reason":"Interactive field closeout draft button inside Wrap-up composer (never sends a message directly); not an Intelligence Bar action."}}
+    {"id":"13f92430fa1634f9f194c222","module":"shared admin","ui":{"file":"client/src/components/tech/ReviewAiRewriteBar.jsx","line":117,"handler":"fetchAiReviewOptions"},"operation":{"method":"POST","endpoint":"/admin/reviews/compose-ai-options","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"69XLOMV4jhuhRfSyusiaEklMMZdAKcYk9nu79P7DCIM","exception":{"review":"Owner 2026-12-18 (do all + flipoped and go): admin-only Wrap-up 1-call 5-option Haiku 5.5 middle-line review rewriter behind dark GATE_VISIT_FOLLOWUP_AI_REWRITE.","reason":"Interactive field closeout draft button inside Wrap-up composer (never sends a message directly); not an Intelligence Bar action."}}
   ],
   "backend": {
     "server/routes/admin-ads.js": {

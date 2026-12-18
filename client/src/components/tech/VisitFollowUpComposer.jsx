@@ -31,19 +31,21 @@ export function useVisitFollowUpComposerState() {
   const [reviewDelayDays, setReviewDelayDays] = useState('');
   const [reviewChannel, setReviewChannel] = useState('sms');
   const [reviewFollowupCount, setReviewFollowupCount] = useState('');
+  const [aiSkipReason, setAiSkipReason] = useState('');
   const [followups, setFollowups] = useState([]);
   const addFollowup = () => setFollowups((prev) => [...prev, { id: `fu-${Date.now()}-${prev.length}`, delayDays: '7', text: '' }]);
   const updateFollowup = (id, patch) => setFollowups((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const removeFollowup = (id) => setFollowups((prev) => prev.filter((r) => r.id !== id));
-  const reset = () => { setReviewCustomNote(''); setReviewDelayDays(''); setReviewChannel('sms'); setReviewFollowupCount(''); setFollowups([]); };
+  const reset = () => { setReviewCustomNote(''); setReviewDelayDays(''); setReviewChannel('sms'); setReviewFollowupCount(''); setAiSkipReason(''); setFollowups([]); };
   const restore = (draft = {}) => {
     setReviewCustomNote(typeof draft?.reviewCustomNote === 'string' ? draft.reviewCustomNote : '');
     setReviewDelayDays(draft?.reviewDelayDays !== undefined && draft?.reviewDelayDays !== null ? String(draft.reviewDelayDays) : '');
     setReviewChannel(draft?.reviewChannel === 'email' ? 'email' : 'sms');
     setReviewFollowupCount(draft?.reviewFollowupCount !== undefined && draft?.reviewFollowupCount !== null ? String(draft.reviewFollowupCount) : '');
+    setAiSkipReason('');
     setFollowups(normalizeRestoredFollowups(draft?.visitFollowups));
   };
-  return { reviewCustomNote, setReviewCustomNote, reviewDelayDays, setReviewDelayDays, reviewChannel, setReviewChannel, reviewFollowupCount, setReviewFollowupCount, followups, addFollowup, updateFollowup, removeFollowup, reset, restore };
+  return { reviewCustomNote, setReviewCustomNote, reviewDelayDays, setReviewDelayDays, reviewChannel, setReviewChannel, reviewFollowupCount, setReviewFollowupCount, aiSkipReason, setAiSkipReason, followups, addFollowup, updateFollowup, removeFollowup, reset, restore };
 }
 
 function DayQuickChips({ options, value, onSelect, disabled, ariaLabel }) {

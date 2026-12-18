@@ -5283,7 +5283,7 @@ const ReviewService = {
     // link (owner 2026-12-04). Manual sends (sequenceId == null) stay exempt.
     const frictionChecked = await precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
 
-    persistedBody = await require("./post-visit-followup").resolveCustomReviewBodyForSend({ channel: actualChannel, persistedBody, noLinkSend, sequenceStep, askContext, customer, contact, voiceVisit, voiceTechName, techName });
+    persistedBody = await require("./post-visit-followup").resolveCustomReviewBodyForSend({ channel: actualChannel, persistedBody, noLinkSend, sequenceStep, askContext, customer, contact, emailContact, voiceVisit, voiceTechName, techName });
 
     if (actualChannel === "sms" && !persistedBody && !noLinkSend && sequenceId != null && !day0Controlled) {
       // Identity guard (Codex P1, r1): the SMS goes to the RESOLVED service

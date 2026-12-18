@@ -91,6 +91,28 @@ function FollowupCountRow({ value, disabled, onSelect }) {
   );
 }
 
+function SkipNotice({ skipReason, onDismiss }) {
+  if (!skipReason) return null;
+  return (
+    <div className="tech-followup-err" role="alert" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+      <span>{skipReason}</span>
+      <button type="button" className="ui-choice-chip tech-followup-chip" onClick={onDismiss}>
+        Keep review ask anyway
+      </button>
+    </div>
+  );
+}
+
+function EmailPreviewBox({ preview }) {
+  if (!preview) return null;
+  return (
+    <div className="tech-followup-preview" aria-label="Review email preview">
+      <div><strong>{`Subject: ${preview.subject}`}</strong></div>
+      <div style={{ marginTop: 4 }}>{preview.body}</div>
+    </div>
+  );
+}
+
 async function fetchAiReviewOptions({ request, cue, meta, parsedDays }) {
   const res = await request('/admin/reviews/compose-ai-options', {
     method: 'POST',
@@ -141,6 +163,7 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
 
   const applyAiResult = (result) => {
     setSkipReason(result.skipReason);
+    state.setAiSkipReason?.(result.skipReason || '');
     setError(result.error);
     setOptions(result.options);
     if (result.skipReason) {
@@ -182,14 +205,9 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
         onGenerate={handleGenerate}
       />
       <AiOptionsRow options={options} activeIndex={activeIndex} onPick={pickOption} onCycle={handleCycle} disabled={disabled || busy} />
-      {skipReason && <p className="tech-followup-err" role="alert">{skipReason}</p>}
+      <SkipNotice skipReason={skipReason} onDismiss={() => { setSkipReason(''); state.setAiSkipReason?.(''); }} />
       {error && <p className="tech-followup-err" role="alert">{error}</p>}
-      {emailPreview && (
-        <div className="tech-followup-preview" aria-label="Review email preview">
-          <div><strong>{`Subject: ${emailPreview.subject}`}</strong></div>
-          <div style={{ marginTop: 4 }}>{emailPreview.body}</div>
-        </div>
-      )}
+      <EmailPreviewBox preview={emailPreview} />
       <FollowupCountRow value={state.reviewFollowupCount} disabled={disabled} onSelect={state.setReviewFollowupCount} />
     </div>
   );

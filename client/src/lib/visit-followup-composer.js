@@ -51,13 +51,15 @@ export function composerMetaFrom(data) {
   };
 }
 
+const GENERIC_EMAIL_INTRO = "We're a small, family-owned pest and lawn company here in Southwest Florida, and word of mouth is how neighbors find us. Would you take 15 seconds to share a quick Google review of your recent service?";
+
 export function formatReviewEmailPreview({ firstName = '', techName = '', middle = '' } = {}) {
-  const greeting = buildGreeting({ firstName, techName });
-  const clean = normalizeComposerText(middle);
-  const sentence = clean ? ensurePunctuation(clean) : 'Thanks for having us out.';
   const f = firstToken(firstName);
-  const subject = f ? `Quick question about your Waves visit, ${f}` : 'Quick question about your Waves visit';
-  return { subject, body: `${greeting} ${sentence} If you have 30 seconds, we'd love to hear how your visit went.` };
+  const subject = f ? `A quick favor, ${f}?` : 'A quick favor?';
+  const clean = normalizeComposerText(middle);
+  if (!clean) return { subject, body: GENERIC_EMAIL_INTRO };
+  const greeting = buildGreeting({ firstName, techName });
+  return { subject, body: `${greeting} ${ensurePunctuation(clean)} If you have 30 seconds, we'd love to hear how your visit went.` };
 }
 
 export function normalizeComposerText(raw) {
@@ -320,6 +322,9 @@ function validateFollowupRows({ rows, meta, delayedDay, now }) {
 export function visitComposerProblem(opts = {}) {
   const meta = opts.composerMeta;
   if (!meta?.enabled) return null;
+  if (opts.willReview && !opts.oneTimeRecapOnly && opts.aiSkipReason) {
+    return 'AI flagged an issue in your review note. Turn off "Send review request" or dismiss the warning before finishing.';
+  }
   const now = opts.now || new Date();
   const rev = validateReviewSection({
     willReview: opts.willReview, oneTimeRecapOnly: opts.oneTimeRecapOnly,
