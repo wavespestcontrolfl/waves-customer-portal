@@ -22166,7 +22166,7 @@ async function reconcileRecurringSeriesVisitCount(trx, {
         trx,
         // Caller-owned and silent: the post-commit finalize adopts exactly
         // these claims with sendNotification:false.
-        notifyCustomer: 'caller_suppress',
+        notifyCustomer: 'caller_suppress', suppressCancelAutofill: true,
         cancelNoticeToken: claimToken,
       });
       result.cancelledIds.push(visit.id);

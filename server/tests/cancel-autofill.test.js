@@ -31,6 +31,9 @@ jest.mock('../services/technician-eligibility', () => ({
 jest.mock('../services/scheduling/day-blocks', () => ({
   loadDayBlocks: jest.fn(async () => []),
 }));
+jest.mock('../services/disclaimed-number-holds', () => ({
+  disclaimedNumberBlocksSend: jest.fn(async () => false),
+}));
 
 const featureGates = require('../config/feature-gates');
 const { analyzeGapCandidate } = require('../services/scheduling/gap-candidates');
@@ -38,14 +41,14 @@ const { shiftExcluding } = require('../services/technician-eligibility');
 const cancelAutofill = require('../services/cancel-autofill');
 
 function makeChain(rows = [], { countVal = 0, returningRows = null } = {}) {
-  const state = { inserts: [], updates: [], where: [], firstArgs: [] };
+  const state = { inserts: [], updates: [], where: [], whereIn: [], firstArgs: [] };
   const chain = {
     _state: state,
     join: jest.fn(() => chain),
     leftJoin: jest.fn(() => chain),
     where: jest.fn((...args) => { state.where.push(args); return chain; }),
     orWhere: jest.fn(() => chain),
-    whereIn: jest.fn(() => chain),
+    whereIn: jest.fn((...args) => { state.whereIn.push(args); return chain; }),
     whereNot: jest.fn(() => chain),
     whereNotIn: jest.fn(() => chain),
     whereNull: jest.fn(() => chain),
@@ -146,7 +149,8 @@ describe('pure scheduling & copy rules', () => {
       scheduled_date: '2026-12-19', window_start: '09:00:00', window_end: '10:00:00',
       estimated_duration_minutes: 60, status: 'cancelled', held_at: '2026-12-10T12:00:00Z',
     }]);
-    await cancelAutofill.onVisitCancelledForAutofill('job-off', { conn: jest.fn(() => offVisit), now: new Date('2026-12-18T15:00:00.000Z') });
+    const offCalls = [offVisit, makeChain(['job-off'])];
+    await cancelAutofill.onVisitCancelledForAutofill('job-off', { conn: jest.fn(() => offCalls.shift()), now: new Date('2026-12-18T15:00:00.000Z') });
     expect(offVisit._state.firstArgs[0].every((c) => typeof c === 'string')).toBe(true);
     expect(offVisit._state.firstArgs[0]).not.toContain('held_at');
 
@@ -156,7 +160,8 @@ describe('pure scheduling & copy rules', () => {
       scheduled_date: '2026-12-22', window_start: '10:00:00', window_end: '11:00:00',
       estimated_duration_minutes: 60, status: 'cancelled', held_at: '2026-12-10T12:00:00Z',
     }]);
-    const res = await cancelAutofill.onVisitCancelledForAutofill('job-held', { conn: jest.fn(() => onVisit), now: new Date('2026-12-18T15:00:00.000Z') });
+    const onCalls = [onVisit, makeChain(['job-held'])];
+    const res = await cancelAutofill.onVisitCancelledForAutofill('job-held', { conn: jest.fn(() => onCalls.shift()), now: new Date('2026-12-18T15:00:00.000Z') });
     expect(onVisit._state.firstArgs[0].every((c) => typeof c === 'string')).toBe(true);
     expect(onVisit._state.firstArgs[0]).toContain('held_at');
     expect(res).toEqual({ skipped: 'visit_was_held' });
@@ -191,29 +196,33 @@ describe('onVisitCancelledForAutofill guards', () => {
 
   test('skips cancellations inside the 25h pre-lock cutoff', async () => {
     process.env.GATE_CANCEL_AUTOFILL_SMS = 'shadow';
-    const visitChain = makeChain([{
-      id: 'job-1', customer_id: 'cust-0', technician_id: 'tech-1',
-      scheduled_date: '2026-12-19', window_start: '09:00:00', window_end: '10:00:00',
-      estimated_duration_minutes: 60, status: 'cancelled',
-    }]);
-    const conn = jest.fn(() => visitChain);
+    const calls = [
+      makeChain([{
+        id: 'job-1', customer_id: 'cust-0', technician_id: 'tech-1',
+        scheduled_date: '2026-12-19', window_start: '09:00:00', window_end: '10:00:00',
+        estimated_duration_minutes: 60, status: 'cancelled',
+      }]),
+      makeChain(['job-1']),
+    ];
+    const conn = jest.fn(() => calls.shift());
     // Dec 18 10:00 AM EST -> Dec 19 09:00 AM EST is 23h away (inside 25h cutoff)
     const now = new Date('2026-12-18T15:00:00.000Z');
     const res = await cancelAutofill.onVisitCancelledForAutofill('job-1', { conn, now });
     expect(res).toEqual({ skipped: 'inside_24h_cutoff' });
   });
 
-  test('skips mass/series cancellations (>=2 cancels in 5m) and invalidates any earlier burst campaign & offers', async () => {
+  test('skips mass/series cancellations (route-occupying transitions only) and invalidates earlier burst campaigns even when 2nd cancel is beyond horizon', async () => {
     process.env.GATE_CANCEL_AUTOFILL_SMS = 'shadow';
+    const historyChain = makeChain(['job-1', 'job-2']);
     const campCancel = makeChain([], { returningRows: [{ id: 'camp-earlier' }] });
     const offerCancel = makeChain([]);
     const calls = [
       makeChain([{
-        id: 'job-2', customer_id: 'cust-0', technician_id: 'tech-1',
-        scheduled_date: '2026-12-22', window_start: '10:00:00', window_end: '11:00:00',
+        id: 'job-2', customer_id: 'cust-0', technician_id: null,
+        scheduled_date: '2027-01-15', window_start: '10:00:00', window_end: '11:00:00',
         estimated_duration_minutes: 60, status: 'cancelled',
       }]),
-      makeChain(['job-1', 'job-2']), // 2 cancelled jobs in last 5 min
+      historyChain,
       campCancel,
       offerCancel,
     ];
@@ -221,6 +230,7 @@ describe('onVisitCancelledForAutofill guards', () => {
     const now = new Date('2026-12-18T15:00:00.000Z');
     const res = await cancelAutofill.onVisitCancelledForAutofill('job-2', { conn, now });
     expect(res).toEqual({ skipped: 'mass_or_series_cancel' });
+    expect(historyChain._state.whereIn).toContainEqual(['h.from_status', expect.arrayContaining(['pending', 'confirmed', 'en_route', 'on_site'])]);
     expect(campCancel._state.updates[0]).toMatchObject({ status: 'cancelled', skip_reason: 'mass_or_series_cancel' });
     expect(offerCancel._state.updates[0]).toMatchObject({ status: 'cancelled', closed_reason: 'mass_or_series_cancel' });
   });
@@ -317,6 +327,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
       mkVisit('v-too-long', 'cust-3', '9415550003', '2026-12-24', { estimated_duration_minutes: 90 }), // excluded: 90m > 60m slot
       mkVisit('v-far-drive', 'cust-4', '9415550004', '2026-12-24'), // excluded: 22m > 15m drive
       mkVisit('v-suppressed', 'cust-5', '9415550005', '2026-12-24'), // excluded: suppressed
+      mkVisit('v-disclaimed', 'cust-5b', '9415550055', '2026-12-24'), // excluded: disclaimed number hold
       mkVisit('v-cooldown', 'cust-6', '9415550006', '2026-12-24'), // excluded: recent autofill cooldown
       mkVisit('v-open-offer', 'cust-7', '9415550007', '2026-12-24'), // excluded: open sms_offers
       mkVisit('v-optout', 'cust-8', '9415550008', '2026-12-24'), // excluded: sms_enabled=false
@@ -328,7 +339,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
     ];
 
     const driveById = {
-      'v-far-drive': 22, 'v-suppressed': 5, 'v-good-1': 12, 'v-good-2': 4,
+      'v-far-drive': 22, 'v-suppressed': 5, 'v-disclaimed': 3, 'v-good-1': 12, 'v-good-2': 4,
       'v-shared-dup': 6, 'v-good-3': 8, 'v-good-4': 14,
     };
     analyzeGapCandidate.mockImplementation((cand) => ({
@@ -364,6 +375,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
           suppressionLoaded: true,
           suppression: to === '+19415550005' ? { active: true } : null,
         })),
+        disclaimedNumberBlocksSend: jest.fn(async ({ to }) => to === '+19415550055'),
       },
     });
 

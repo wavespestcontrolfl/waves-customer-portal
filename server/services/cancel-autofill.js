@@ -21,6 +21,7 @@ const { loadTechStartPoints, homeFromMap } = require('./scheduling/tech-start-po
 const { loadTechRampMap, rampFromMap, annotateRowRamps } = require('./scheduling/tech-ramp');
 const { dayDepartureMinutes } = require('./scheduling/departure-time');
 const { loadSuppressionState } = require('./messaging/validators/suppression');
+const { disclaimedNumberBlocksSend } = require('./disclaimed-number-holds');
 const { dayStopsQuery } = require('./scheduling/day-stops');
 const { QUALITY_EXCLUDED_STATUSES, dayStopSelect } = require('./scheduling/day-quality');
 const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
@@ -109,19 +110,21 @@ async function findRecentBurstCancelIds(conn, visit, now) {
   return conn('job_status_history as h')
     .join('scheduled_services as s', 's.id', 'h.job_id')
     .where('h.to_status', 'cancelled')
+    .whereIn('h.from_status', [...ROUTE_OCCUPYING_FROM_STATUSES])
     .where('h.transitioned_at', '>=', since)
     .where((q) => {
-      q.where('s.customer_id', visit.customer_id)
-        .orWhere((sub) => sub.where('s.technician_id', visit.technician_id).where('s.scheduled_date', visit.scheduled_date));
+      q.where('s.customer_id', visit.customer_id);
+      if (visit.technician_id) q.orWhere((sub) => sub.where('s.technician_id', visit.technician_id).where('s.scheduled_date', visit.scheduled_date));
     })
     .distinct('h.job_id')
     .pluck('h.job_id');
 }
 
 async function cancelBurstCampaigns(conn, visit, recentJobIds, now) {
-  const slotDate = dateOnlyString(visit.scheduled_date);
+  const keys = [`cust:${visit.customer_id}`];
+  if (visit.technician_id) keys.push(`tech:${visit.technician_id}:${dateOnlyString(visit.scheduled_date)}`);
   const run = async (trx) => {
-    await lockAutofillKeys(trx, [`tech:${visit.technician_id}:${slotDate}`, `cust:${visit.customer_id}`]);
+    await lockAutofillKeys(trx, keys);
     const invalidated = await trx('cancel_autofill_campaigns')
       .whereIn('cancelled_service_id', recentJobIds)
       .where('status', 'open')
@@ -293,8 +296,10 @@ async function scoreCandidateForSlot(conn, item, { blockedPhones, blockedCustome
     slotDate: slot.slotDate, slotStart: slot.slotStart, techId, block, now, today, fitInsideFn: deps.fillList?.fitInside,
   });
   if (!fit) return null;
-  const suppression = await (deps.loadSuppressionState || loadSuppressionState)({ to: `+1${item.phoneLast10}` }, {}, conn);
+  const to = `+1${item.phoneLast10}`;
+  const suppression = await (deps.loadSuppressionState || loadSuppressionState)({ to }, {}, conn);
   if (suppression.suppressionLoaded !== true || suppression.suppression) return null;
+  if (await (deps.disclaimedNumberBlocksSend || disclaimedNumberBlocksSend)({ to, conn })) return null;
   return {
     customerId: String(item.row.customer_id),
     scheduledServiceId: String(item.row.id),
@@ -391,14 +396,15 @@ async function evaluateCancellationEligibility(conn, jobId, now, deps) {
     ...heldColumn(),
   ];
   const visit = await conn('scheduled_services').where({ id: jobId }).first(...cols);
-  if (!visit || visit.status !== 'cancelled' || !visit.technician_id) return { skip: 'not_eligible_cancelled_visit' };
+  if (!visit || visit.status !== 'cancelled') return { skip: 'not_eligible_cancelled_visit' };
+  if (await isMassOrSeriesCancel(conn, visit, now)) return { skip: 'mass_or_series_cancel' };
+  if (!visit.technician_id) return { skip: 'not_eligible_cancelled_visit' };
   if (rowIsHeld(visit)) return { skip: 'visit_was_held' };
   const slot = resolveSlotBounds(visit);
   if (!slot) return { skip: 'invalid_or_off_hour_slot' };
   const expiresAt = campaignExpiresAt(slot.slotDate, slot.slotStart);
   if (expiresAt.getTime() <= now.getTime() + MIN_OPEN_CAMPAIGN_MINUTES * 60000) return { skip: 'inside_24h_cutoff' };
   if (dayDiff(etDateString(now), slot.slotDate) > LONG_CADENCE_MAX_MOVE_UP_DAYS) return { skip: 'beyond_horizon' };
-  if (await isMassOrSeriesCancel(conn, visit, now)) return { skip: 'mass_or_series_cancel' };
 
   const existingForDay = await conn('cancel_autofill_campaigns')
     .where({ technician_id: visit.technician_id, slot_date: slot.slotDate })
