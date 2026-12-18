@@ -159,7 +159,11 @@ function contactSessionFor(customer, contactKey) {
   // contactSlotMayLogIn): an inferred, still-unconsented slot phone is no
   // session, and a session dies if its number becomes one.
   if (!contactSlotMayLogIn(customer, contactKey)) return null;
-  return findServiceContactSlotByPhoneKey(customer, contactKey);
+  const slot = findServiceContactSlotByPhoneKey(customer, contactKey);
+  if (!slot) return null;
+  const { activeFullAccessGrant } = require('../services/contact-access-grants');
+  const grant = activeFullAccessGrant(customer, contactKey);
+  return grant ? { ...slot, accessLevel: 'full_access' } : slot;
 }
 
 // A contact ACCESS token outlives the holder's removal by up to its 15-minute
@@ -185,7 +189,13 @@ async function contactFamilyRevocation(familyId) {
 
 // The slot admission plus the family check, for the access-token path.
 async function admitContactAccessToken(req, customer, decoded) {
-  const admission = admitContactSession(req, customer, decoded.contactKey);
+  let effectiveCustomer = customer;
+  const { isSecondaryProfile, withAccountPrimaryContact } = require('../services/customer-contact');
+  const { hasStoredFullAccessGrant } = require('../services/contact-access-grants');
+  if (isSecondaryProfile(customer) && hasStoredFullAccessGrant(customer, decoded.contactKey)) {
+    effectiveCustomer = await withAccountPrimaryContact(customer);
+  }
+  const admission = admitContactSession(req, effectiveCustomer, decoded.contactKey);
   if (!admission.contact) return admission;
   return (await contactFamilyRevocation(decoded.sessionId)) || admission;
 }
@@ -281,6 +291,20 @@ async function revokeRemovedContactRefreshSessions(trx, customerId, keepPhones =
   const q = trx(REFRESH_TABLE).where({ customer_id: customerId }).whereNotNull('contact_key').whereNull('revoked_at');
   if (keep.length) q.whereNotIn('contact_key', keep);
   return q.update({ revoked_at: now, revoke_reason: 'contact_removed', updated_at: now });
+}
+
+// Revoke active contact refresh families for specific contact phone keys
+// (e.g. when a full-access contact is downgraded to view-only or revoked).
+async function revokeContactKeysRefreshSessions(trx, customerId, phoneKeys = [], reason = 'contact_access_changed') {
+  const { phoneKeyOf } = require('../services/customer-contact');
+  const keys = [...new Set((phoneKeys || []).map(phoneKeyOf).filter((k) => k.length === 10))];
+  if (!keys.length) return 0;
+  const now = new Date();
+  return trx(REFRESH_TABLE)
+    .where({ customer_id: customerId })
+    .whereIn('contact_key', keys)
+    .whereNull('revoked_at')
+    .update({ revoked_at: now, revoke_reason: reason, updated_at: now });
 }
 
 /**
@@ -940,6 +964,7 @@ module.exports = {
   reissueRefreshSessionForProperty,
   revokeCustomerRefreshSessions,
   revokeRemovedContactRefreshSessions,
+  revokeContactKeysRefreshSessions,
   revokeContactRefreshFamilies,
   revokeRefreshSession,
   rotateRefreshSession,

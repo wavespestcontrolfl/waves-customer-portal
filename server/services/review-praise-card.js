@@ -386,6 +386,12 @@ async function finalizeApprovedPraiseCard(db, alertId, customerId, resolution) {
   await closeAdminAlertIds(db, [alertId], resolution, { resolution });
 }
 
+function classifyApprovalSend(sendResult) {
+  const sent = Boolean(sendResult?.ok && sendResult?.sent);
+  const queued = Boolean(!sent && sendResult?.deferred && sendResult?.requestId);
+  return { sent, queued, nextAllowedAt: queued ? (sendResult.nextAllowedAt || null) : null, requestId: sendResult?.requestId || null };
+}
+
 async function approvePraiseCard({ db = require('../models/db'), alertId, templateId, body, now = new Date() } = {}) {
   const ctx = await loadOpenPraiseCardContext(db, alertId, now);
   if (ctx.error) return ctx;
@@ -403,22 +409,21 @@ async function approvePraiseCard({ db = require('../models/db'), alertId, templa
     strictChannel: true,
     skipLegacyFollowup: true,
   });
-  const sent = Boolean(sendResult?.ok && sendResult?.sent);
-  const queued = Boolean(!sent && sendResult?.deferred && sendResult?.requestId);
-  if (!sent && !queued) {
+  const outcome = classifyApprovalSend(sendResult);
+  if (!outcome.sent && !outcome.queued) {
     return { statusCode: 409, error: sendResult?.reason || 'Could not send review text.' };
   }
-  await finalizeApprovedPraiseCard(db, alert.id, customer.id, queued ? 'praise_queued' : 'praise_sent');
+  await finalizeApprovedPraiseCard(db, alert.id, customer.id, outcome.queued ? 'praise_queued' : 'praise_sent');
   return {
     statusCode: 200,
     payload: {
       ok: true,
-      sent,
-      queued,
-      deferred: queued,
-      nextAllowedAt: queued ? (sendResult.nextAllowedAt || null) : null,
+      sent: outcome.sent,
+      queued: outcome.queued,
+      deferred: outcome.queued,
+      nextAllowedAt: outcome.nextAllowedAt,
       alertId: alert.id,
-      requestId: sendResult.requestId || null,
+      requestId: outcome.requestId,
     },
   };
 }

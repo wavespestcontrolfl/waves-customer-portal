@@ -611,6 +611,7 @@ async function redirectToStoredDocument(doc, res) {
 const {
   contactSessionReportsWithheld: contactReportsWithheld, contactSafeReportCustomer, contactRecordScope, scopeContactRecords, contactAddress,
 } = require('../services/contact-session-projection');
+const { isContactIdentity, isViewOnlyContact } = require('../services/contact-capabilities');
 
 // Pagination — caps total result size to prevent runaway payloads for
 // long-tenured customers with years of service history.
@@ -735,8 +736,29 @@ function completedServiceReportsQuery(customerId, serviceRecordCols, scope = nul
   return query;
 }
 
-function visibleStoredDocumentsQuery(customerId, serviceRecordCols = {}, projectCols = {}) {
+function applyStoredDocContactScope(query, contactScope) {
+  if (!contactScope || !contactScope.scoped) return query;
+  if (contactScope.closed || !contactScope.property?.id) return query.whereRaw('1 = 0');
+  // Apply the exact same primary-only NULL property_id rule as applyPropertyPredicate:
+  // unstamped visits belong to the active primary only, never a non-primary fallback.
+  const visitMatch = contactScope.property.is_primary === true
+    ? '(ss.property_id IS NULL OR ss.property_id = ?)'
+    : 'ss.property_id = ?';
+  return query.whereRaw(
+    `(customer_documents.linked_service_record_id IS NULL
+      OR EXISTS (
+        SELECT 1 FROM service_records sr
+        LEFT JOIN scheduled_services ss ON ss.id = sr.scheduled_service_id
+        WHERE sr.id = customer_documents.linked_service_record_id
+          AND ${visitMatch}
+      ))`,
+    [contactScope.property.id],
+  );
+}
+
+function visibleStoredDocumentsQuery(customerId, serviceRecordCols = {}, projectCols = {}, contactScope = null) {
   let query = db('customer_documents').where({ 'customer_documents.customer_id': customerId });
+  query = applyStoredDocContactScope(query, contactScope);
   if (serviceRecordCols.structured_notes && projectCols.report_hold_status) {
     const holdClauses = ['p.service_record_id = sr.id'];
     if (serviceRecordCols.scheduled_service_id) {
@@ -971,30 +993,40 @@ function formatStoredDocument(d) {
   };
 }
 
+async function resolveDocumentsContactScope(req, res) {
+  if (isViewOnlyContact(req)) {
+    await listContactServiceReports(req, res);
+    return { handled: true };
+  }
+  if (!isContactIdentity(req)) return { handled: false, contactScope: null, contactOnly: false };
+  if (await contactReportsWithheld(req)) {
+    res.json({ documents: {}, total: 0, appliedProducts: [] });
+    return { handled: true };
+  }
+  return { handled: false, contactScope: await contactRecordScope(req), contactOnly: true };
+}
+
 // =========================================================================
 // GET /api/documents — all documents for authenticated customer
 // =========================================================================
 router.get('/', authenticate, async (req, res, next) => {
   try {
-    if (req.contactSession) return await listContactServiceReports(req, res);
+    const { handled, contactScope, contactOnly } = await resolveDocumentsContactScope(req, res);
+    if (handled) return undefined;
     const page = documentPageBounds(req.query);
-
     const [serviceRecordCols, projectCols] = await Promise.all([
-      db('service_records').columnInfo().catch(() => ({})),
-      db('projects').columnInfo().catch(() => ({})),
+      db('service_records').columnInfo().catch(() => ({})), db('projects').columnInfo().catch(() => ({})),
     ]);
-
     // Get uploaded/static documents (excluding held/suppressed linked visit reports)
-    const rawDocs = await visibleStoredDocumentsQuery(req.customerId, serviceRecordCols, projectCols)
+    const rawDocs = await visibleStoredDocumentsQuery(req.customerId, serviceRecordCols, projectCols, contactScope)
       .orderBy('created_at', 'desc')
       .limit(page.limit)
       .offset(page.offset);
     const docs = await unsuppressedStoredDocs(rawDocs);
-
     // Auto-generated service_report entries for completed services
-    const services = await selectServiceReportPage(completedServiceReportsQuery(req.customerId, serviceRecordCols, null, projectCols), page);
+    const services = await selectServiceReportPage(completedServiceReportsQuery(req.customerId, serviceRecordCols, contactScope, projectCols), page);
     const visibleServices = await unsuppressedServiceReports(services);
-    const autoGenDocs = await serviceReportEntries(visibleServices, { docs });
+    const autoGenDocs = await serviceReportEntries(visibleServices, { docs, contactOnly });
 
     // Signed agreements, authorizations and forms (customer_contracts).
     const contractDocs = await signedContractDocuments(req.customerId, page);
@@ -1028,7 +1060,7 @@ router.get('/', authenticate, async (req, res, next) => {
     } else {
       projectsQuery = projectsQuery.orderBy('p.sent_at', 'desc').orderBy('p.created_at', 'desc');
     }
-    const projects = await projectsQuery;
+    const projects = isContactIdentity(req) ? [] : await projectsQuery;
 
     const projectDocs = await Promise.all(projects.map(async (p) => {
       const isWdo = p.project_type === 'wdo_inspection';
@@ -1098,9 +1130,9 @@ router.get('/', authenticate, async (req, res, next) => {
     // docs + completed-service reports + project reports); the handful of
     // page-level skips (internal-only typed reports, linked-doc dedup) make
     // this a slight upper bound, which the label tolerates.
-    const [{ count: storedDocCount }] = await visibleStoredDocumentsQuery(req.customerId, serviceRecordCols, projectCols)
+    const [{ count: storedDocCount }] = await visibleStoredDocumentsQuery(req.customerId, serviceRecordCols, projectCols, contactScope)
       .count('customer_documents.id as count');
-    const [{ count: serviceReportCount }] = await completedServiceReportsQuery(req.customerId, serviceRecordCols, null, projectCols)
+    const [{ count: serviceReportCount }] = await completedServiceReportsQuery(req.customerId, serviceRecordCols, contactScope, projectCols)
       .count('service_records.id as count');
     const contractCount = await signedContractCount(req.customerId);
 
@@ -1116,7 +1148,7 @@ router.get('/', authenticate, async (req, res, next) => {
     const allDocs = [...formattedDocs, ...autoGenDocs, ...projectDocs, ...annualPlanDocs, ...contractDocs];
     const totalOnFile = (parseInt(storedDocCount, 10) || 0) + (parseInt(serviceReportCount, 10) || 0) + projectDocs.length + annualPlanDocs.length + contractCount;
     const appliedProducts = await loadAppliedProductsForQuery(
-      completedServiceReportsQuery(req.customerId, serviceRecordCols, null, projectCols),
+      completedServiceReportsQuery(req.customerId, serviceRecordCols, contactScope, projectCols),
     );
 
     res.json({ documents: groupDocumentsByType(allDocs), total: totalOnFile, appliedProducts });
@@ -1129,8 +1161,11 @@ router.get('/', authenticate, async (req, res, next) => {
 // term. It never creates a notice, changes a renewal decision, or mints a
 // public bearer link. Existing signed-plan reads are independent.
 router.get('/annual-plan/:id', authenticate, async (req, res, next) => {
-  if (req.contactSession
+  if (isViewOnlyContact(req)
     || !/^annual_plan_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.id)) {
+    return res.status(404).json({ error: 'Document not found' });
+  }
+  if (isContactIdentity(req) && await contactReportsWithheld(req)) {
     return res.status(404).json({ error: 'Document not found' });
   }
   try {
@@ -1284,8 +1319,10 @@ router.get('/service-report/:serviceRecordId', authenticate, async (req, res, ne
 // =========================================================================
 router.get('/contract/:id/download', authenticate, noStore, async (req, res, next) => {
   try {
-    // Signed agreements are never a contact's to read (same rule as stored documents).
-    if (req.contactSession) return res.status(404).json({ error: 'Document not found' });
+    // Signed agreements stay off-limits for view-only and report-withheld contacts.
+    if (isViewOnlyContact(req) || (isContactIdentity(req) && await contactReportsWithheld(req))) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
     if (!/^[0-9a-f-]{36}$/i.test(String(req.params.id || ''))) return res.status(404).json({ error: 'Document not found' });
     const contract = await signedContractsQuery(req.customerId)
       .where('cc.id', req.params.id)
@@ -1305,11 +1342,15 @@ router.get('/contract/:id/download', authenticate, noStore, async (req, res, nex
 // =========================================================================
 router.get('/:id/download', authenticate, async (req, res, next) => {
   try {
-    // Stored documents (agreements, invoices) are never a contact's to read.
-    if (req.contactSession) return res.status(404).json({ error: 'Document not found' });
-    const doc = await db('customer_documents')
-      .where({ id: req.params.id, customer_id: req.customerId })
-      .first();
+    // Stored documents stay off-limits for view-only and report-withheld contacts.
+    if (isViewOnlyContact(req) || (isContactIdentity(req) && await contactReportsWithheld(req))) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
+    const contactScope = isContactIdentity(req) ? await contactRecordScope(req) : null;
+    const doc = await applyStoredDocContactScope(
+      db('customer_documents').where({ id: req.params.id, customer_id: req.customerId }),
+      contactScope,
+    ).first();
 
     if (!doc || await storedDocReportSuppressed(doc, db)) {
       return res.status(404).json({ error: 'Document not found' });

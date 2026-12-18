@@ -124,8 +124,8 @@ async function contactRecordScopes(customerIds, dbh = db) {
 // The scope a session's record reads resolve under: a contact's, above; a
 // holder's saved-property selection (GATE_APP_PROPERTY_SCOPE) otherwise —
 // the one decision every scoped route (schedule, tracking) makes.
-function sessionRecordScope(req) {
-  return req.contactSession ? contactRecordScope(req) : require('./account-properties').resolveSessionScope(req);
+function sessionRecordScope(req, dbh = db) {
+  return req.contactSession ? contactRecordScope(req, dbh) : require('./account-properties').resolveSessionScope(req, dbh);
 }
 
 // The address a contact's identity payloads (/auth/me, /auth/properties, the
@@ -246,6 +246,52 @@ function contactNextPayload(payload) {
   return { ...payload, propertyScope: CONTACT_PROPERTY_SCOPE_ECHO, next: contactVisit(payload.next) };
 }
 
+// A visit entry for a full-access contact: keeps plan signals so My Plan and
+// Visits cards work, but strips unrevokable public bearers (reschedule/calendar
+// tokens) so revoking a contact cuts off access immediately.
+function fullAccessContactVisit(visit) {
+  if (!visit) return visit;
+  return { ...visit, rescheduleUrl: null, calendarUrl: null, calendarExpiresAt: null };
+}
+
+function fullAccessSchedulePayload(payload) {
+  return {
+    ...payload,
+    propertyScope: CONTACT_PROPERTY_SCOPE_ECHO,
+    hasCancellableWork: false,
+    // Strip standing /reservice/:token bearer links so revoking a contact cuts
+    // off access immediately; full-access contacts file authenticated requests.
+    reservice: null,
+    overlayHandoff: false,
+    upcoming: (payload.upcoming || []).map(fullAccessContactVisit),
+  };
+}
+
+function fullAccessNextPayload(payload) {
+  return {
+    ...payload,
+    propertyScope: CONTACT_PROPERTY_SCOPE_ECHO,
+    next: fullAccessContactVisit(payload.next),
+  };
+}
+
+function scopeEchoForRequest(req, scope) {
+  if (req?.contactSession) return CONTACT_PROPERTY_SCOPE_ECHO;
+  return require('./account-properties').resolvedScopePayload(scope);
+}
+
+function projectSchedulePayload(req, payload) {
+  const { isViewOnlyContact, isContactIdentity } = require('./contact-capabilities');
+  if (isViewOnlyContact(req)) return contactSchedulePayload(payload);
+  return isContactIdentity(req) ? fullAccessSchedulePayload(payload) : payload;
+}
+
+function projectNextPayload(req, payload) {
+  const { isViewOnlyContact, isContactIdentity } = require('./contact-capabilities');
+  if (isViewOnlyContact(req)) return contactNextPayload(payload);
+  return isContactIdentity(req) ? fullAccessNextPayload(payload) : payload;
+}
+
 module.exports = {
   contactSessionReportsWithheld,
   contactRecordScope,
@@ -260,5 +306,10 @@ module.exports = {
   withoutTrackBearers,
   contactSchedulePayload,
   contactNextPayload,
+  fullAccessSchedulePayload,
+  fullAccessNextPayload,
+  scopeEchoForRequest,
+  projectSchedulePayload,
+  projectNextPayload,
   _test: { WITHHELD_REPORT_ARTIFACTS, WITHHELD_MEASUREMENTS, PLAN_SIGNAL_KEYS },
 };

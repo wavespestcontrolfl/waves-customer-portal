@@ -86,7 +86,13 @@ router.post('/', postLimiter, readPhotos, async (req, res, next) => {
   const { value, error } = postSchema.validate(sent);
   if (error) return res.status(400).json({ error: error.details[0].message });
   try {
-    const message = await PortalMessages.customerPost({ customer: req.customer, body: value.body, clientRequestId: value.requestId || null, files });
+    const message = await PortalMessages.customerPost({
+      customer: req.customer,
+      body: value.body,
+      clientRequestId: value.requestId || null,
+      files,
+      ...(req.contactSession ? { contactActor: req.contactSession } : {}),
+    });
     res.status(201).json({ message });
   } catch (err) { sendError(res, next, err); }
 });

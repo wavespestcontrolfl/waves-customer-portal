@@ -36,6 +36,7 @@ import { Badge } from '../ui';
 import { toldBadgeText } from './dayOnlyPromise';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import BillingLaneCard from './BillingLaneCard';
+import VisitAgreementBanner from './VisitAgreementBanner';
 import ConsultationOutcomeSheet from '../ConsultationOutcomeSheet';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
 import { cancelPermissionsFor, canRescheduleVisit } from './visitActions';
@@ -994,9 +995,8 @@ export default function MobileAppointmentDetailSheet({
           />
         )}
 
-        {/* Billing lane + what completing this visit will do — server-computed
-            from the same predicates the completion path uses, so the office
-            sees the money outcome before the visit instead of after. */}
+        <VisitAgreementBanner serviceId={service.id} adminActions={adminActions} adminFetch={adminFetch} style={{ marginTop: 12 }} />
+        {/* Server-computed billing lane + completion money outcome. */}
         <BillingLaneCard
           billingLane={service.billingLane}
           adminActions={adminActions}

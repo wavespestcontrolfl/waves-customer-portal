@@ -8251,6 +8251,40 @@ token-scoped push release); every other authenticated route answers 403
 Gate off: a contact number is unknown at send-code (uniform body, no OTP),
 refused at verify-code, and an existing contact bearer or refresh family is
 refused (401) — byte-identical to before.
+Full-access contacts (`GATE_CONTACT_FULL_ACCESS`, dark; strict `=== 'true'`,
+owner 2026-12-18): when on alongside `GATE_CONTACT_LOGIN`, an explicitly
+granted contact (`service_preferences.contact_access_grants[phoneKey].level ===
+'full_access'`, non-expired within 365 days, non-withheld slot) carries
+`actor.accessLevel: 'full_access'` on `verify-code`, `select-property`, and
+`/auth/me` (which keeps the contact's own name/phone/email, `profileEdit: false`,
+and `notificationPrefs: null` while exposing permitted property/plan/credit
+fields and `payerWalletLocked`), touches `last_used_at` (24h throttled) on
+`verify-code` and `refresh`, and reaches `FULL_ACCESS` routes in
+`server/config/contact-route-policy.js` (billing/Auto Pay/add-ons/frequency
+guarded by `403 PAYER_WALLET_LOCKED` / `503 PAYER_CHECK_UNAVAILABLE` on
+third-party payer accounts with public `/pay/:token` bearers stripped, visits
+scoped via `sessionRecordScope` without standing report/reschedule/reservice
+tokens, non-cancel requests with `category='cancellation'` hard-blocked `403
+ACCOUNT_HOLDER_ONLY`, and attributed portal messages). Admin-verified login
+exception (`service_preferences.admin_verified_login_phone_keys`): while BOTH
+`GATE_CONTACT_LOGIN` and `GATE_CONTACT_FULL_ACCESS` are `'true'`, an
+owner/admin grant via `PUT /api/admin/customers/:id/contact-access`
+(`requireAdmin`, requiring `call_back` or `primary_email_reply` verification +
+note) admits that slot phone key for OTP login (`send-code`, `verify-code`,
+`refresh`) at `view_only` or `full_access` WITHOUT requiring
+`service_contacts_consent_at` or `login_attested_phone_keys` (keeping office
+portal-access grants decoupled from TCPA SMS consent), unless the phone is
+blocked by `no_login_slot_phone_keys` or `unconfirmed_auto_linked_sms_keys`.
+Admin downgrade/revocation clears `admin_verified_login_phone_keys` (and
+`contact_access_grants` / `login_attested_phone_keys` on `none`) and revokes
+active refresh families; removing or replacing the slot phone prunes
+`admin_verified_login_phone_keys` and `contact_access_grants` via DB trigger
+`20261218100000`; turning `GATE_CONTACT_FULL_ACCESS` off immediately disables
+this exception and restores holder-attested-only admission. Account deletion,
+primary profile edit, contacts management, customer notifications, property
+score, referral invites, moving, cancel-resolution, start/restart plan, termite
+decline, AI chat, and CAPA signing always remain `403 ACCOUNT_HOLDER_ONLY`. Gate
+off: every contact stays `view_only` byte-identical to before.
 Staff authentication (`server/routes/admin-auth.js`, mounted at
 `/api/admin/auth`): `POST /login` sits behind the same `authLimiter` (10 per
 15 min) and answers every failure with a generic 401 `Invalid credentials`;
@@ -11461,3 +11495,6 @@ Gemini Decision 2 inbound email front-door router (`GATE_EMAIL_DECISION_ROUTER`,
 - Referral partners inbound SMS guard + `GATE_PARTNER_REFERRAL_TEXTS` (owner 2026-12-18; `server/routes/twilio-webhook.js`, `server/services/referral-partners.js`, `server/config/feature-gates.js`):
   - On public `POST /api/webhooks/twilio/sms` (always on, independent of `GATE_PARTNER_REFERRAL_TEXTS`): when an inbound sender is not a known customer, standalone on-site visit contact reply, known caller, active staff sender, or recruiting applicant, `findPartnerByPhone(From)` requires a strict 10-digit US NANP number and matches `referral_partners.phone_e164` exactly (international senders never match). Matched partners and DB lookup failures both count as `complianceEligible` so `STOP`/`UNSUBSCRIBE`/`HELP`/`START` always run first. After compliance and recruiting handling, a lookup failure releases the inbound dedupe claim and returns HTTP `503` `<Response></Response>` for Twilio retry (fail closed); a matched partner's non-compliance text updates the inbox message type to `partner_referral_reply`, atomically deduplicates and writes `sms_log` by `MessageSid` under a transaction advisory lock (`message_type='partner_referral_reply'`, `customer_id=null`, `is_read` mirroring `quietReaction || courtesyOnly`, propagating persistence errors as `503` with claim release), and returns `<Response></Response>` before lead creation, cold-text auto-reply, or AI drafting.
   - `GATE_PARTNER_REFERRAL_TEXTS` (`partnerReferralTextsLive()`, strict `'true'`, ships DARK by default) gates only the admin-only manual endpoint `POST /api/admin/communications/referral-partners/:id/notify` (`403 GATE_DARK` while off; requires per-referral `idempotencyKey` claimed atomically in `referral_partner_notifications`; zero public send routes added).
+
+Pre-visit unsigned agreement warning & admin resend (owner 2026-12-18 `"both"`, `server/services/pending-visit-agreement.js`, `server/routes/admin-dispatch.js`, `client/src/components/schedule/VisitAgreementBanner.jsx`, `client/src/components/schedule/MobileAppointmentDetailSheet.jsx`):
+- `GET /api/admin/dispatch/:serviceId/agreement-status` (staff `requireTechOrAdmin`, scoped via `completionOwnershipError` + `technicianVisitRowInScope`) and `POST /api/admin/dispatch/:serviceId/agreement-resend` (admin-only `requireAdmin`): internal stop-card warning for unsigned, expired, or missing written wood/termite agreements (never blocks completion/billing) with admin-only 1-tap resend via `deliverDocumentRequest`. Ships live (`$0/mo`, zero automatic customer comms). No public routes added or modified.

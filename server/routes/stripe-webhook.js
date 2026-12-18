@@ -5352,6 +5352,74 @@ async function handlePaymentMethodDetached(paymentMethod) {
   }
 }
 
+function isStaleSaveOnlyPortalWebhook(setupIntent, wavesCustomerId) {
+  const SaveOnlyStamp = require('../services/portal-save-only-card');
+  if (!SaveOnlyStamp.setupIntentSavesOnly(setupIntent) || SaveOnlyStamp.saveOnlyStampIsCurrent(setupIntent)) return false;
+  logger.warn(`[stripe-webhook] portal-add-method save-only SI ${setupIntent?.id}: stamped text version ${setupIntent?.metadata?.consent_text_version || 'absent'} is not the current save-only one, nothing saved or recorded (customer ${wavesCustomerId})`);
+  return true;
+}
+
+async function completePortalSaveOnlyWebhook(setupIntent, wavesCustomerId, saved, contactIntentAuth) {
+  const SaveOnlyCard = require('../services/portal-save-only-card');
+  const ContactGrants = require('../services/contact-access-grants');
+  if (!SaveOnlyCard.setupIntentSavesOnly(setupIntent)) return false;
+  const settled = await SaveOnlyCard.finishSaveOnlyAdd({
+    customerId: wavesCustomerId,
+    method: saved,
+    ...SaveOnlyCard.saveOnlyEvidence(setupIntent),
+    via: 'portal_add_method_webhook',
+    ...(ContactGrants.isContactSetupIntent(setupIntent) ? { contactSetupIntent: setupIntent } : {}),
+  });
+  if (settled?.contactRevoked) {
+    logger.warn(`[stripe-webhook] portal-add-method save-only SI ${setupIntent?.id} skipped (contact_access_revoked) for ${wavesCustomerId}`);
+    return true;
+  }
+  ContactGrants.notifyWebhookContactCardSave(contactIntentAuth, setupIntent);
+  return true;
+}
+
+async function completeContactPortalAddMethodWebhook({ setupIntent, wavesCustomerId, saved, stripePmId, needsEnrollmentScopedConsent, contactIntentAuth }) {
+  const ContactGrants = require('../services/contact-access-grants');
+  if (!ContactGrants.isContactSetupIntent(setupIntent)) return false;
+  const ConsentService = require('../services/payment-method-consents');
+  const source = isBankMethodType(saved.method_type) ? 'portal_add_bank' : 'portal_add_card';
+  try {
+    const enrollment = await ContactGrants.completeContactConsentAndEnrollInTx({
+      customerId: wavesCustomerId,
+      setupIntent,
+      isBank: isBankMethodType(saved.method_type),
+      needsConsent: needsEnrollmentScopedConsent,
+      consentArgs: {
+        customerId: wavesCustomerId,
+        paymentMethodId: saved.id,
+        stripePaymentMethodId: stripePmId,
+        source,
+        methodType: saved.method_type || 'card',
+      },
+      enrollArgs: {
+        customerId: wavesCustomerId,
+        paymentMethodId: saved.id,
+        source,
+        details: { via: 'portal_add_method_webhook', setup_intent_id: setupIntent.id },
+        authorizedAt: setupIntent.created ? new Date(setupIntent.created * 1000) : null,
+      },
+    });
+    await ConsentService.linkPaymentMethodId(stripePmId, saved.id);
+    if (enrollment.enrolled || enrollment.reason === 'already_enrolled') {
+      ContactGrants.notifyWebhookContactCardSave(contactIntentAuth, setupIntent);
+    } else {
+      logger.warn(`[stripe-webhook] portal-add-method enrollment refused (${enrollment.reason}) for customer ${wavesCustomerId} pm ${stripePmId}`);
+    }
+  } catch (err) {
+    if (err?.contactAccessError) {
+      logger.warn(`[stripe-webhook] portal-add-method SI ${setupIntent?.id} skipped under lock (${err.code}) for ${wavesCustomerId}`);
+      return true;
+    }
+    throw err;
+  }
+  return true;
+}
+
 /**
  * setup_intent.succeeded — Log for auditing
  */
@@ -5769,6 +5837,9 @@ async function handleSetupIntentSucceeded(setupIntent, { eventCreatedAt = null }
           return;
         }
       }
+      const ContactGrants = require('../services/contact-access-grants');
+      const contactIntentAuth = await ContactGrants.authorizePortalAddMethodWebhook(wavesCustomerId, setupIntent);
+      if (!contactIntentAuth) return;
       let saved = await db('payment_methods').where({ stripe_payment_method_id: stripePmId }).first();
       if (saved && saved.customer_id !== wavesCustomerId) {
         logger.warn(`[stripe-webhook] covered-capture pm ${stripePmId} belongs to ${saved.customer_id}, SI customer ${wavesCustomerId} — skipping`);
@@ -5865,6 +5936,7 @@ async function handleSetupIntentSucceeded(setupIntent, { eventCreatedAt = null }
           // enrollment (Codex #4311 r38 P1) — this completion can land days
           // after the pre-check above.
           invoiceId: coveredInvoiceId,
+          ...(ContactGrants.isContactSetupIntent(setupIntent) ? { contactSetupIntent: setupIntent } : {}),
           dbh: trx,
         });
       }
@@ -5933,11 +6005,10 @@ async function handleSetupIntentSucceeded(setupIntent, { eventCreatedAt = null }
       // save-only text persists nothing here (POST /cards refuses it too and asks the customer to add the card again).
       // No consent row is ever written for a save-only add, so there is nothing for the office to re-collect (the
       // authorization bell would never close).
-      const SaveOnlyStamp = require('../services/portal-save-only-card');
-      if (SaveOnlyStamp.setupIntentSavesOnly(setupIntent) && !SaveOnlyStamp.saveOnlyStampIsCurrent(setupIntent)) {
-        logger.warn(`[stripe-webhook] portal-add-method save-only SI ${setupIntent?.id}: stamped text version ${setupIntent?.metadata?.consent_text_version || 'absent'} is not the current save-only one, nothing saved or recorded (customer ${wavesCustomerId})`);
-        return;
-      }
+      if (isStaleSaveOnlyPortalWebhook(setupIntent, wavesCustomerId)) return;
+      const ContactGrants = require('../services/contact-access-grants');
+      const contactIntentAuth = await ContactGrants.authorizePortalAddMethodWebhook(wavesCustomerId, setupIntent);
+      if (!contactIntentAuth) return;
       let saved = await db('payment_methods').where({ stripe_payment_method_id: stripePmId }).first();
       if (saved && saved.customer_id !== wavesCustomerId) {
         logger.warn(`[stripe-webhook] portal-add-method pm ${stripePmId} belongs to ${saved.customer_id}, SI customer ${wavesCustomerId} — skipping`);
@@ -5979,19 +6050,8 @@ async function handleSetupIntentSucceeded(setupIntent, { eventCreatedAt = null }
           throw saveErr;
         }
       }
-      // Save-only form (the "add a card" reminder email link, services/portal-save-only-card.js): the card is saved and
-      // Auto Pay is NOT turned on, here or in POST /billing/cards. No consent row is written and nothing below runs;
-      // the customer turns Auto Pay on from the Auto Pay card, which asks for its own checkbox.
-      const SaveOnlyCard = require('../services/portal-save-only-card');
-      if (SaveOnlyCard.setupIntentSavesOnly(setupIntent)) {
-        await SaveOnlyCard.finishSaveOnlyAdd({
-          customerId: wavesCustomerId,
-          method: saved,
-          ...SaveOnlyCard.saveOnlyEvidence(setupIntent),
-          via: 'portal_add_method_webhook',
-        });
-        return;
-      }
+      // Save-only form (the "add a card" reminder email link, services/portal-save-only-card.js): card saved, Auto Pay off.
+      if (await completePortalSaveOnlyWebhook(setupIntent, wavesCustomerId, saved, contactIntentAuth)) return;
       // The consent-version rule runs BEFORE any state moves (codex #5434 r2
       // P1): a stale or absent stamp — an intent minted under older copy,
       // verified after a copy change — must not clear the customer-level
@@ -6007,6 +6067,11 @@ async function handleSetupIntentSucceeded(setupIntent, { eventCreatedAt = null }
       // Verification cleared — a pending bank row becomes chargeable.
       if (isBankMethodType(saved.method_type) && saved.ach_status !== 'verified') {
         await db('payment_methods').where({ id: saved.id }).update({ ach_status: 'verified' });
+      }
+      if (await completeContactPortalAddMethodWebhook({
+        setupIntent, wavesCustomerId, saved, stripePmId, needsEnrollmentScopedConsent, contactIntentAuth,
+      })) {
+        return;
       }
       // A freshly VERIFIED bank clears a customer-level needs_verification
       // block (Codex r2): that state asks for exactly this proof, and

@@ -95,6 +95,13 @@ import {
   useSmsInboxTriage,
 } from "../../components/admin/SmsInboxTriageControls";
 import PhoneInboxControls, { phoneInboxSections } from "../../components/admin/PhoneInboxControls";
+import PartnerHeadsUpBar, { usePartnerReferralHeadsUp } from "../../components/admin/PartnerHeadsUpBar";
+const LINK_SHEET_GROUP_CAPTIONS = {
+  customer: "Personal links — each one is looked up for this recipient",
+  partners: "Local pros you refer out — inserts name, phone, and optional link",
+  howto: HOW_TO_CAPTION,
+  website: "Every wavespestcontrol.com page, synced nightly from the sitemap",
+};
 import "./staffInbox.css";
 import React, {
   Suspense,
@@ -1817,7 +1824,7 @@ export function SmsTab({
   // reviews + the whole website + app stores + socials).
   const [showLinkSheet, setShowLinkSheet] = useState(false);
   useEffect(() => { if (linkRequest > 0) setShowLinkSheet(true); }, [linkRequest]);
-  const { links: libraryLinks, loading: libraryLoading, error: libraryError, retry: loadLinkLibrary, receiptLinksEnabled, consultationLinksEnabled } = useLinkLibrary(active && showLinkSheet);
+  const { links: libraryLinks, referralPartners, partnerNotifySmsEnabled, loading: libraryLoading, error: libraryError, retry: loadLinkLibrary, receiptLinksEnabled, consultationLinksEnabled } = useLinkLibrary(active && showLinkSheet);
   // Which minted customer link is mid-lookup ('reschedule' | 'reservice' |
   // a /customer-link kind), and the inserted minted links being tracked per
   // kind: { url, recipientKey, customerId, requestId?, contractId? }. Same bearer-link
@@ -1838,6 +1845,7 @@ export function SmsTab({
   const [smsView, setSmsView] = useState("threads");
   const phoneInbox = usePhoneInbox(smsOutletContext, location, smsView, inboxRows);
   const [activeThread, setActiveThread] = useState(null);
+  const partnerHeadsUp = usePartnerReferralHeadsUp(customer, activeThread);
   const returnToThreads = useCallback(() => {
     setSmsView("threads");
     setActiveThread(null);
@@ -2787,7 +2795,7 @@ export function SmsTab({
         if (!isAcceptedSms(sent)) {
           throw new Error(sent?.reason || sent?.error || "Text was not handed to the provider. Your draft is retained.");
         }
-        setSendResult({ ok: true, text: `Provider accepted; delivery is not yet confirmed.${reviewEmailNote(sent?.reviewEmail)}` });
+        setSendResult({ ok: true, text: `Provider accepted; delivery is not yet confirmed.${reviewEmailNote(sent?.reviewEmail)}` }); partnerHeadsUp.recordAcceptedSend(msgBody, sent);
       }
       // the text the translation card answered has now been answered
       setTranslationAssist(null);
@@ -3291,7 +3299,8 @@ export function SmsTab({
       setSendResult({ ok: true, text: `${link.name} is already in the message.` });
       return;
     }
-    setMsgBody((b) => appendStaticLinkClause(b, { url: link.url, clause: libraryLinkClause(link), guide: Array.isArray(link.steps) ? link : null }));
+    setMsgBody((b) => appendStaticLinkClause(b, { url: link.url, clause: libraryLinkClause(link), category: link.category, phone: link.phone, guide: Array.isArray(link.steps) ? link : null }));
+    partnerHeadsUp.trackInsert(link);
     setSendResult({ ok: true, text: `${link.name} added.` });
   };
 
@@ -3550,11 +3559,12 @@ export function SmsTab({
       ...CUSTOMER_COMPOSER_LINKS.filter((l) => (!l.dynamic || (smsIsAdminRole && toNumber.trim()))
         && (l.key !== "receipt" || receiptLinksEnabled)
         && (l.key !== "consultation" || consultationLinksEnabled)),
+      ...referralPartners,
       ...STATIC_BOOKING_LINKS,
       ...HOW_TO_GUIDE_LINKS,
       ...(libraryLinks || []),
     ],
-    [libraryLinks, smsIsAdminRole, toNumber, receiptLinksEnabled, consultationLinksEnabled],
+    [libraryLinks, referralPartners, smsIsAdminRole, toNumber, receiptLinksEnabled, consultationLinksEnabled],
   );
 
   const handleInsertSheetPick = (link, channel = null) => {
@@ -4683,11 +4693,7 @@ export function SmsTab({
                   : insertingCustomerLink
           }
           onPick={handleInsertSheetPick}
-          groupCaptions={{
-            customer: "Personal links — each one is looked up for this recipient",
-            howto: HOW_TO_CAPTION,
-            website: "Every wavespestcontrol.com page, synced nightly from the sitemap",
-          }}
+          groupCaptions={LINK_SHEET_GROUP_CAPTIONS}
         />
         {sendResult && (
           <div
@@ -4699,6 +4705,7 @@ export function SmsTab({
             {sendResult.text}
           </div>
         )}
+        <PartnerHeadsUpBar partner={partnerHeadsUp.pending} canSendSms isAdmin={smsIsAdminRole} gateLive={partnerNotifySmsEnabled} onDismiss={partnerHeadsUp.dismiss} />
         </fieldset>
         </fieldset>
       </Card>
