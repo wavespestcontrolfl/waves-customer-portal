@@ -12,6 +12,8 @@
 const logger = require('../logger');
 const { recurringBirthCorridorMode } = require('../../config/feature-gates');
 const { HQ, driveMin, resolveGeo } = require('../auto-dispatch/geo');
+const { physicalStops } = require('../auto-dispatch/route-model');
+const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
 const { toDateStr, shiftDateStr } = require('../auto-dispatch/dates');
 const { dateOnlyWeekday } = require('../../utils/date-only');
 const { LAWN_ROUNDS_9 } = require('../lawn-rounds');
@@ -69,23 +71,34 @@ function insertionDetourMin(dayStops, point, startPoint = HQ) {
   return Math.max(0, best);
 }
 
+function buildRecurrenceOptions(ctx) {
+  const out = {};
+  if (ctx.intervalDays != null) out.intervalDays = ctx.intervalDays;
+  if (ctx.nth != null) out.nth = ctx.nth;
+  if (ctx.weekday != null) out.weekday = ctx.weekday;
+  return out;
+}
+
 function projectCycleDates(anchorDate, pattern, ctx = {}) {
   const seeder = require('../recurring-appointment-seeder');
   const normPattern = seeder.normalizeRecurringPattern(pattern);
   if (!normPattern || !anchorDate) return [];
-  const target = Math.max(1, seeder.plannedVisitCountForPattern(normPattern, { plannedCount: ctx.plannedCount, visitsPerYear: ctx.visitsPerYear }) - 1);
-  const recurrenceOptions = {};
-  if (ctx.intervalDays != null) recurrenceOptions.intervalDays = ctx.intervalDays;
-  if (ctx.nth != null) recurrenceOptions.nth = ctx.nth;
-  if (ctx.weekday != null) recurrenceOptions.weekday = ctx.weekday;
+  const hasExplicit = Number(ctx.plannedCount) > 0 || Number(ctx.visitsPerYear) > 0;
+  const horizonDays = (ctx.opts && ctx.opts.horizonDays) || DEFAULTS.horizonDays;
+  const horizonEnd = shiftDateStr(anchorDate, horizonDays);
+  const ongoingDayGap = !hasExplicit && ['daily', 'weekly', 'biweekly', 'custom'].includes(normPattern);
+  const target = ongoingDayGap
+    ? horizonDays
+    : Math.max(1, seeder.plannedVisitCountForPattern(normPattern, { plannedCount: ctx.plannedCount, visitsPerYear: ctx.visitsPerYear }) - 1);
   const dates = [];
   for (const d of seeder.recurringDateCandidates(anchorDate, normPattern, {
-    recurrenceOptions,
+    recurrenceOptions: buildRecurrenceOptions(ctx),
     skipWeekends: ctx.skipWeekends === true,
     weekendShift: ctx.weekendShift || 'forward',
     blackoutDates: ctx.blackoutDates || null,
-    maxAttempts: target * 4 + 20,
+    maxAttempts: Math.min(1500, target * 4 + 20),
   })) {
+    if (ongoingDayGap && d > horizonEnd) break;
     dates.push(d);
     if (dates.length >= target) break;
   }
@@ -151,27 +164,22 @@ function buildOffsetAnchors(baseDate, radius = DEFAULTS.candidateOffsetRadius) {
   return out;
 }
 
-function physicalStopKey(row) {
-  return row.visit_id != null ? `v:${row.visit_id}` : `s:${row.id || ''}`;
-}
-
 function groupPhysicalStopsByDate(rows = []) {
-  const sorted = [...rows].sort((a, b) => String(a.window_start || '99:99').localeCompare(String(b.window_start || '99:99')));
-  const byDate = new Map();
-  const seenByDate = new Map();
-  for (const r of sorted) {
+  const rawByDate = new Map();
+  for (const r of rows) {
     const d = toDateStr(r.scheduled_date);
     if (!d) continue;
-    const key = physicalStopKey(r);
-    if (!seenByDate.has(d)) { seenByDate.set(d, new Set()); byDate.set(d, []); }
-    if (seenByDate.get(d).has(key)) continue;
-    seenByDate.get(d).add(key);
     const geo = resolveGeo(r);
-    byDate.get(d).push({
-      lat: geo ? geo.lat : null,
-      lng: geo ? geo.lng : null,
-      corridor: corridorForLocation({ zip: r.service_address_zip || r.customer_zip, lat: geo?.lat, lng: geo?.lng }),
-    });
+    if (!rawByDate.has(d)) rawByDate.set(d, []);
+    rawByDate.get(d).push({ ...r, geo, lat: geo ? geo.lat : r.lat, lng: geo ? geo.lng : r.lng });
+  }
+  const byDate = new Map();
+  for (const [d, dayRows] of rawByDate.entries()) {
+    byDate.set(d, physicalStops(dayRows).map((stop) => ({
+      lat: stop.geo ? stop.geo.lat : null,
+      lng: stop.geo ? stop.geo.lng : null,
+      corridor: corridorForLocation({ zip: stop.service_address_zip || stop.customer_zip, lat: stop.geo?.lat, lng: stop.geo?.lng }),
+    })));
   }
   return byDate;
 }
@@ -195,36 +203,38 @@ async function resolveParentLocation(conn, parent) {
 
 function loadUpcomingHorizonStops(conn, { baseDate, horizonEnd, parentId, technicianId, excludeIds = [] }) {
   const q = excludeHeld(
-    conn('scheduled_services as ss')
-      .leftJoin('customers as c', 'c.id', 'ss.customer_id')
+    conn('scheduled_services')
+      .leftJoin('customers as c', 'c.id', 'scheduled_services.customer_id')
       .whereNull('c.deleted_at')
-      .whereIn('ss.status', ['pending', 'confirmed'])
-      .whereNotNull('ss.window_start')
-      .whereRaw('(ss.reservation_expires_at IS NULL OR ss.reservation_expires_at > NOW())')
-      .whereBetween('ss.scheduled_date', [shiftDateStr(baseDate, 1), horizonEnd]),
-    'ss',
+      .whereIn('scheduled_services.status', ['pending', 'confirmed'])
+      .whereNotNull('scheduled_services.window_start')
+      .where(bookedVisitOrLiveHold)
+      .whereBetween('scheduled_services.scheduled_date', [shiftDateStr(baseDate, 1), horizonEnd]),
+    'scheduled_services',
   );
   if (technicianId != null) {
     q.where(function techOrUnassigned() {
-      this.where('ss.technician_id', technicianId).orWhereNull('ss.technician_id');
+      this.where('scheduled_services.technician_id', technicianId).orWhereNull('scheduled_services.technician_id');
     });
-  } else {
-    q.whereNull('ss.technician_id');
   }
   if (parentId != null) {
-    q.whereNot('ss.id', parentId).where(function excludeSeries() {
-      this.whereNull('ss.recurring_parent_id').orWhereNot('ss.recurring_parent_id', parentId);
+    q.whereNot('scheduled_services.id', parentId).where(function excludeSeries() {
+      this.whereNull('scheduled_services.recurring_parent_id').orWhereNot('scheduled_services.recurring_parent_id', parentId);
     });
   }
-  if (excludeIds.length) q.whereNotIn('ss.id', excludeIds);
+  if (excludeIds.length) q.whereNotIn('scheduled_services.id', excludeIds);
   return q.select(
-    'ss.id', 'ss.scheduled_date', 'ss.window_start', 'ss.visit_id', 'ss.property_id', 'ss.customer_id',
-    'ss.lat', 'ss.lng', 'ss.service_address_line1', 'ss.service_address_line2', 'ss.service_address_city',
-    'ss.service_address_state', 'ss.service_address_zip',
+    'scheduled_services.id', 'scheduled_services.scheduled_date', 'scheduled_services.window_start',
+    'scheduled_services.window_end', 'scheduled_services.route_order', 'scheduled_services.created_at',
+    'scheduled_services.estimated_duration_minutes', 'scheduled_services.service_type',
+    'scheduled_services.visit_id', 'scheduled_services.property_id', 'scheduled_services.customer_id',
+    'scheduled_services.lat', 'scheduled_services.lng', 'scheduled_services.service_address_line1',
+    'scheduled_services.service_address_line2', 'scheduled_services.service_address_city',
+    'scheduled_services.service_address_state', 'scheduled_services.service_address_zip',
     'c.latitude as customer_latitude', 'c.longitude as customer_longitude',
     'c.address_line1 as customer_address_line1', 'c.address_line2 as customer_address_line2',
     'c.city as customer_city', 'c.state as customer_state', 'c.zip as customer_zip',
-  ).limit(5000).catch(() => null);
+  ).limit(10000).catch(() => null);
 }
 
 function logBirthShadowResult(pattern, baseline, best) {

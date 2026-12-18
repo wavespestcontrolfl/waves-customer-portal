@@ -89,22 +89,26 @@ describe('Waves 12-Month Multi-Cycle Birth-Time Recurring Scorer (Phase 2b)', ()
       expect(res).toEqual({ status: 'off' });
       expect(throwingConn).not.toHaveBeenCalled();
 
-      // Gate on: post-insert horizon query excludes parent series & excludeIds and scopes to technician
+      // Gate on: post-insert horizon query excludes parent series & excludeIds, applies bookedVisitOrLiveHold,
+      // and scopes to technician when assigned (tech-blind when unassigned).
       process.env.GATE_RECURRING_BIRTH_CORRIDOR = 'shadow';
       const seenWhereNot = [];
       const seenWhereNotIn = [];
       const seenWhere = [];
-      const mockConn = (table) => {
+      const seenWhereNull = [];
+      const seenOrWhereRaw = [];
+      const makeMockConn = (rows) => (table) => {
         const subBuilder = {
           where(...x) { seenWhere.push(x); return subBuilder; },
-          whereNull() { return subBuilder; },
-          orWhereNull() { return subBuilder; },
+          whereNull(c) { seenWhereNull.push(c); return subBuilder; },
+          orWhereNull(c) { seenWhereNull.push(c); return subBuilder; },
+          orWhereRaw(s) { seenOrWhereRaw.push(s); return subBuilder; },
           orWhereNot(...x) { seenWhereNot.push(x); return subBuilder; },
         };
         const chain = {
           leftJoin() { return chain; },
           where(...a) { if (typeof a[0] === 'function') a[0].call(subBuilder, subBuilder); else seenWhere.push(a); return chain; },
-          whereNull() { return chain; },
+          whereNull(c) { seenWhereNull.push(c); return chain; },
           whereNotNull() { return chain; },
           whereRaw() { return chain; },
           whereIn() { return chain; },
@@ -112,29 +116,69 @@ describe('Waves 12-Month Multi-Cycle Birth-Time Recurring Scorer (Phase 2b)', ()
           whereNot(...a) { seenWhereNot.push(a); return chain; },
           whereNotIn(...a) { seenWhereNotIn.push(a); return chain; },
           select() { return chain; },
-          limit() {
-            return Promise.resolve(table.startsWith('scheduled_services') ? [
-              { id: 'other-1', scheduled_date: '2027-02-12', window_start: '09:00', visit_id: 'v-1', lat: 27.101, lng: -82.452, service_address_zip: '34285' },
-              { id: 'other-1b', scheduled_date: '2027-02-12', window_start: '09:00', visit_id: 'v-1', lat: 27.101, lng: -82.452, service_address_zip: '34285' },
-            ] : []);
-          },
+          limit() { return Promise.resolve(table.startsWith('scheduled_services') ? rows : []); },
           first() { return Promise.resolve(null); },
         };
         return chain;
       };
+      const mockRows = [
+        // Legacy null-visit_id co-visit pair at same customer/window/premise -> collapses to 1 physical stop via physicalStops
+        {
+          id: 'cov-1', scheduled_date: '2027-02-12', window_start: '09:00', window_end: '11:00', visit_id: null,
+          customer_id: 'cust-7', lat: 27.101, lng: -82.452, service_address_line1: '100 Venice Ave', service_address_zip: '34285',
+        },
+        {
+          id: 'cov-2', scheduled_date: '2027-02-12', window_start: '09:00', window_end: '11:00', visit_id: null,
+          customer_id: 'cust-7', lat: 27.101, lng: -82.452, service_address_line1: '100 Venice Ave', service_address_zip: '34285',
+        },
+      ];
       const shadowRes = await evaluateBirthCorridorShadow(
-        mockConn,
+        makeMockConn(mockRows),
         { id: 'parent-99', technician_id: 'tech-1', scheduled_date: '2027-01-05', lat: VENICE_PT.lat, lng: VENICE_PT.lng, service_address_zip: '34285' },
         { pattern: 'monthly', excludeIds: ['child-1', 'child-2'] },
       );
       expect(shadowRes.status).toBe('shadow');
-      expect(seenWhere).toContainEqual(['ss.technician_id', 'tech-1']);
-      expect(seenWhereNot).toContainEqual(['ss.id', 'parent-99']);
-      expect(seenWhereNot).toContainEqual(['ss.recurring_parent_id', 'parent-99']);
-      expect(seenWhereNotIn).toContainEqual(['ss.id', ['child-1', 'child-2']]);
+      expect(seenWhere).toContainEqual(['scheduled_services.technician_id', 'tech-1']);
+      expect(seenWhereNot).toContainEqual(['scheduled_services.id', 'parent-99']);
+      expect(seenWhereNot).toContainEqual(['scheduled_services.recurring_parent_id', 'parent-99']);
+      expect(seenWhereNotIn).toContainEqual(['scheduled_services.id', ['child-1', 'child-2']]);
+      expect(seenWhereNull).toContain('scheduled_services.reservation_expires_at');
+      expect(seenOrWhereRaw.some((s) => s.includes('scheduled_services.customer_id IS NOT NULL'))).toBe(true);
+
+      // Unassigned parent stays tech-blind (does NOT add whereNull('scheduled_services.technician_id'))
+      seenWhere.length = 0;
+      seenWhereNull.length = 0;
+      const unassignedRes = await evaluateBirthCorridorShadow(
+        makeMockConn(mockRows),
+        { id: 'parent-100', technician_id: null, scheduled_date: '2027-01-05', lat: VENICE_PT.lat, lng: VENICE_PT.lng, service_address_zip: '34285' },
+        { pattern: 'monthly' },
+      );
+      expect(unassignedRes.status).toBe('shadow');
+      expect(seenWhereNull).not.toContain('scheduled_services.technician_id');
+      expect(seenWhere.some((w) => w[0] === 'scheduled_services.technician_id')).toBe(false);
     } finally {
       if (prev === undefined) delete process.env.GATE_RECURRING_BIRTH_CORRIDOR;
       else process.env.GATE_RECURRING_BIRTH_CORRIDOR = prev;
     }
+  });
+
+  test('projects ongoing weekly and biweekly series across full 12-month horizon while honoring explicit fixed counts', () => {
+    const weeklyOngoing = scoreAnchorCandidates({
+      point: VENICE_PT, zip: '34285', pattern: 'weekly',
+      candidateAnchorDates: ['2027-01-05'], existingByDate: new Map(),
+    });
+    expect(weeklyOngoing[0].occurrenceCount).toBeGreaterThanOrEqual(50);
+
+    const biweeklyOngoing = scoreAnchorCandidates({
+      point: VENICE_PT, zip: '34285', pattern: 'biweekly',
+      candidateAnchorDates: ['2027-01-05'], existingByDate: new Map(),
+    });
+    expect(biweeklyOngoing[0].occurrenceCount).toBeGreaterThanOrEqual(25);
+
+    const weeklyFixed = scoreAnchorCandidates({
+      point: VENICE_PT, zip: '34285', pattern: 'weekly', plannedCount: 6,
+      candidateAnchorDates: ['2027-01-05'], existingByDate: new Map(),
+    });
+    expect(weeklyFixed[0].occurrenceCount).toBe(5);
   });
 });
