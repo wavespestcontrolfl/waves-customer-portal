@@ -37,7 +37,7 @@ afterEach(() => {
 
 function renderSummary(props) {
   return render(
-    <MemoryRouter><Customer360Summary
+    <Customer360Summary
       isAdmin={false}
       customer={{ id: "customer-a", phone: "+19415550100" }}
       upcoming={[]}
@@ -55,7 +55,7 @@ function renderSummary(props) {
       discounts={[]}
       referral={null}
       {...props}
-    /></MemoryRouter>,
+    />, { wrapper: MemoryRouter },
   );
 }
 
@@ -144,6 +144,15 @@ describe("Customer360Summary at-a-glance visibility and jumps", () => {
       else expect(link).toBeNull();
     },
   );
+  it("opens a prefilled booking with an explicit time choice when an admin has no visit to review", () => {
+    renderSummary({ isAdmin: true, customer: { id: "account/a" }, upcoming: [] });
+    const book = within(screen.getByRole("group", { name: "Quick access" })).getByRole("link", { name: "Book" });
+    expect(book).toHaveAttribute("href", "/admin/dispatch?tab=schedule&customer=account%2Fa&chooseTime=1");
+    cleanup();
+    renderSummary({ isAdmin: false, upcoming: [] });
+    expect(screen.queryByRole("link", { name: "Book" })).toBeNull();
+  });
+
   it("shows next visit, latest service, and verified open balance for office users", () => {
     const onTab = vi.fn();
     renderSummary({

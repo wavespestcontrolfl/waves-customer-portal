@@ -152,9 +152,25 @@ async function withServer(fn) {
   app.use(express.json());
   app.use('/estimates', router);
   app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
-  const server = app.listen(0);
+  const server = app.listen(0, '127.0.0.1');
+  await require('node:events').once(server, 'listening');
   try { return await fn(`http://127.0.0.1:${server.address().port}`); } finally { await new Promise((r) => server.close(r)); }
 }
+
+test('selectedQuote narrows the active estimate list before applying the limit', async () => {
+  const id = '520fa446-a899-4f51-b8ec-34fd11c71970';
+  const queries = tableDb({ estimates: [] });
+  await withServer(async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/estimates?selectedQuote=${id}&limit=1`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ estimates: [] });
+    const list = queries.filter((q) => q.table === 'estimates');
+    expect(list).toContainEqual({ table: 'estimates', m: 'whereNull', args: ['estimates.archived_at'] });
+    const match = list.findIndex((q) => q.m === 'where' && q.args[0] === 'estimates.id' && q.args[1] === id);
+    expect(match).toBeGreaterThanOrEqual(0);
+    expect(match).toBeLessThan(list.findIndex((q) => q.m === 'limit'));
+  });
+});
 
 describe('perApplicationLinesForRow', () => {
   const { perApplicationLinesForRow } = router._internals;

@@ -1791,6 +1791,12 @@ it('keeps phone search focused during first load and ignores late results while 
     expect(screen.queryByRole('button', { name: 'Open Blake Customer customer profile' })).toBeNull();
     expect(screen.getByText('Searching customers…')).toBeInTheDocument();
     expect(field).toHaveFocus();
+    fireEvent.change(field, { target: { value: 'Palm Ave' } });
+    const quick = screen.getByRole('region', { name: 'From this list' });
+    expect(quick).toHaveTextContent('10 Palm Ave');
+    expect(quick.querySelectorAll('button')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: /Blake Customer.*View profile/ }));
+    expect(screen.queryByRole('searchbox', { name: 'Customers search' })).toBeNull();
   } finally {
     cleanup();
     vi.useRealTimers();

@@ -26,7 +26,7 @@ import React, {
   useRef,
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
-import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
+import { Link, useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
@@ -159,7 +159,8 @@ function mergeEstimateRows(...lists) {
   }
   return Array.from(byId.values());
 }
-function estimatePipelineFetchPaths(filter) {
+function estimatePipelineFetchPaths(filter, selectedQuote) {
+  if (selectedQuote) return [`/admin/estimates?selectedQuote=${encodeURIComponent(selectedQuote)}&limit=1&pricingRisk=1`];
   // limit=all → server-side ESTIMATE_LIST_LIMIT cap. PipelineAnalytics
   // computes all-time KPIs from this list, so a numeric page-size here would
   // silently truncate the funnel once the table outgrows it.
@@ -172,12 +173,13 @@ function estimatePipelineFetchPaths(filter) {
     `/admin/estimates?status=draft&${base}`,
   ];
 }
-async function fetchEstimatePipelineRows(filter) {
+async function fetchEstimatePipelineRows(filter, selectedQuote) {
   const responses = await Promise.all(
-    estimatePipelineFetchPaths(filter).map((path) => adminFetch(path)),
+    estimatePipelineFetchPaths(filter, selectedQuote).map((path) => adminFetch(path)),
   );
+  const rows = mergeEstimateRows(...responses.map((d) => d.estimates || []));
   return {
-    rows: mergeEstimateRows(...responses.map((d) => d.estimates || [])),
+    rows: selectedQuote ? rows.filter((e) => String(e.id) === selectedQuote) : rows,
     // Any capped page means the pipeline list (and its KPIs) is incomplete.
     truncated: responses.some((d) => d?.truncated),
   };
@@ -376,10 +378,10 @@ async function deleteDraftEstimate({ estimate, actionLocks, performDelete, onDel
 // The list filter, with ?view=call_today (the 9 AM push links here) or ?filter=<key>
 // (e.g. ?filter=drafts from the 5:30 PM unsent-draft bell) selecting that filter.
 // Any other value does nothing. The list takes the parameter once and drops it from the URL.
-function useCallTodayLinkFilter() {
+function useCallTodayLinkFilter(selectedQuote) {
   const [searchParams, setSearchParams] = useSearchParams();
   const { key: navigationKey } = useLocation();
-  const linkedFilter = readLinkedEstimateFilter(searchParams);
+  const linkedFilter = selectedQuote ? null : readLinkedEstimateFilter(searchParams);
   const [filter, setFilter] = useState(linkedFilter || "all");
   const [linksTaken, setLinksTaken] = useState(0);
   const takenNavigation = useRef(linkedFilter ? navigationKey : null);
@@ -4635,8 +4637,22 @@ export function MobileEstimateRow({
 // 1:1 on data + endpoint (GET /admin/estimates). The Leads, Create Estimate,
 // and Pricing Logic tabs render their own sections under the shared
 // PipelineCommandHeader, which now drives all four tabs on mobile too.
+function QuoteSummary({ selected, quote }) {
+  if (!selected || !quote) return null;
+  const details = [quote.serviceInterest, quote.address, quote.createdAt && fmtDate(quote.createdAt)];
+  return <p className="mb-4 break-words text-14 text-ink-secondary">{details.filter(Boolean).join(" · ")}</p>;
+}
+function EmptyQuoteList({ selectedQuote, hasRows }) {
+  if (selectedQuote) return <p role="status">Quote unavailable</p>;
+  return <>
+    <div className="text-14 text-ink-primary mb-1">{hasRows ? "No estimates found" : "No estimates yet"}</div>
+    <div className="text-ui-body text-ink-tertiary">{hasRows ? "Try adjusting your filters" : "Create or send an estimate before it appears here"}</div>
+  </>;
+}
+
 function EstimatesMobileListView({
   onCreateFromAddress,
+  selectedQuote,
   deepLinkEstimateId = null,
   deepLinkToken = 0,
   tableControlsEnabled = false,
@@ -4651,7 +4667,7 @@ function EstimatesMobileListView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [search, setSearch] = useState("");
-  const [filter, setFilter, callTodayLinksTaken] = useCallTodayLinkFilter();
+  const [filter, setFilter, callTodayLinksTaken] = useCallTodayLinkFilter(selectedQuote);
   const [dateFilter, setDateFilter] = useState("all");
   const [customerPanelId, setCustomerPanelId] = useState(null);
   const [auditTarget, setAuditTarget] = useState(null);
@@ -4669,7 +4685,7 @@ function EstimatesMobileListView({
   const refreshEstimates = useCallback(() => {
     const requestId = ++estimatesRequestRef.current;
     setError(null);
-    fetchEstimatePipelineRows(activeFilterRef.current)
+    fetchEstimatePipelineRows(activeFilterRef.current, selectedQuote)
       .then(({ rows, truncated }) => {
         if (requestId === estimatesRequestRef.current) {
           setEstimates(rows);
@@ -4677,12 +4693,14 @@ function EstimatesMobileListView({
         }
       })
       .catch((err) => {
-        if (requestId === estimatesRequestRef.current) setError(err);
+        if (requestId !== estimatesRequestRef.current) return;
+        if (selectedQuote) setEstimates([]);
+        setError(err);
       })
       .finally(() => {
         if (requestId === estimatesRequestRef.current) setLoading(false);
       });
-  }, []);
+  }, [selectedQuote]);
   const callOutcomes = useCallOutcomes({
     setEstimates,
     refresh: refreshEstimates,
@@ -4979,6 +4997,8 @@ function EstimatesMobileListView({
       {/* Title + tab switcher come from the page-level PipelineCommandHeader
           now that the mobile estimates list renders under the shared tabs;
           the list owns only its search/filter row and rows below. */}
+      <QuoteSummary selected={selectedQuote} quote={estimates[0]} />
+      <div hidden={Boolean(selectedQuote)}>
       {/* Search + Add/filter row — mirrors Customers mobile block. */}
       <EstimateTableControls
         enabled={tableControlsEnabled}
@@ -5078,6 +5098,7 @@ function EstimatesMobileListView({
         enabled={tableControlsEnabled}
         truncated={estimatesTruncated}
       />
+      </div>
       {error && (
         <div className="mb-3 border-hairline border-alert-fg bg-alert-bg text-alert-fg rounded-xs p-3 text-ui-body">
           Failed to load estimates: {error.message || String(error)}
@@ -5094,6 +5115,7 @@ function EstimatesMobileListView({
         </div>
       )}
 
+      <div hidden={Boolean(selectedQuote)}>
       {/* Result count — mirrors Customers */}
       <div className="u-nums text-ui-body text-ink-tertiary text-right mb-3 mt-3">
         {flat.length} result{flat.length !== 1 ? "s" : ""}
@@ -5104,6 +5126,7 @@ function EstimatesMobileListView({
       />
       <AcceptedUnscheduledBanner estimates={estimates} filter={filter} onSelectFilter={setFilter} />
       <DraftsTriageBanner filter={filter} rows={flat} />
+      </div>
       {/* List */}
       {loading ? (
         <div className="p-10 text-center text-ui-body text-ink-secondary">
@@ -5113,17 +5136,7 @@ function EstimatesMobileListView({
         <Card>
           {" "}
           <CardBody className="p-12 text-center">
-            {" "}
-            <div className="text-14 text-ink-primary mb-1">
-              {estimates.length === 0
-                ? "No estimates yet"
-                : "No estimates found"}
-            </div>{" "}
-            <div className="text-ui-body text-ink-tertiary">
-              {estimates.length === 0
-                ? "Create or send an estimate before it appears here"
-                : "Try adjusting your filters"}
-            </div>{" "}
+            <EmptyQuoteList selectedQuote={selectedQuote} hasRows={estimates.length > 0} />
           </CardBody>{" "}
         </Card>
       ) : (
@@ -5592,9 +5605,17 @@ function EstimatesWorkspace() {
   );
 }
 export default function EstimatesPageV2() {
+  const [params] = useSearchParams();
+  const selectedQuote = params.get("tab") === "estimates" && params.get("selectedQuote");
   return (
     <EstimateSendProvider>
-      <EstimatesWorkspace />
+      {selectedQuote ? (
+        <UiSurface density="comfortable" className="mx-auto max-w-[680px] text-ui-body text-ink-primary">
+          <Link className="inline-flex min-h-11 items-center text-sky-700 font-medium" to="/admin/pipeline?tab=estimates">All quotes</Link>
+          <h1 className="my-3 text-20 font-medium">Selected quote</h1>
+          <EstimatesMobileListView key={selectedQuote} selectedQuote={selectedQuote} />
+        </UiSurface>
+      ) : <EstimatesWorkspace />}
     </EstimateSendProvider>
   );
 }

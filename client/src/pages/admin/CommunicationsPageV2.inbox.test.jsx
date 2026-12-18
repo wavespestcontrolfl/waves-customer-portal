@@ -1684,6 +1684,9 @@ it("opens only a complete phone thread and acknowledges it after the detail resp
   fireEvent.click(screen.getByText("Short preview"));
   await tick();
   expect(screen.getByText("Opening conversation…")).toBeVisible();
+  const preview = screen.getByRole("region", { name: "Conversation preview" });
+  expect(preview).toHaveTextContent("Short preview");
+  expect(preview.querySelector("button, a, textarea, input")).toBeNull();
   expect(readPosts("/messages/read")).toHaveLength(0);
   expect(document.querySelector(".staff-conversation-header")).toBeNull();
   resolve(response({ inboxRows: [{ ...inbound("a", "Complete request"), isRead: false }], page: 1 }));

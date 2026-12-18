@@ -1258,20 +1258,45 @@ function customerSortValue(customer, key) {
   return (customer[key] || "").toString().toLowerCase();
 }
 
-function DirectoryPreview({ place, customers, search }) {
-  const term = search.trim().toLowerCase();
-  const digits = term.replace(/\D/g, "");
-  const matches = term && !place ? customers.filter((c) =>
+function localDirectoryMatches(customers, term) {
+  const digits = /^[+()\d. -]+$/.test(term) ? term.replace(/\D/g, "") : "";
+  return customers.filter((c) => c.id && !c.approximate && (
     [c.firstName, c.lastName].join(" ").toLowerCase().includes(term)
-      || (digits.length >= 3 && String(c.phone || "").replace(/\D/g, "").includes(digits))
-  ).slice(0, 5).map((c) => ({ id: c.id, name: [c.firstName, c.lastName].join(" ") })) : [];
+    || directoryAddress(c).toLowerCase().includes(term)
+    || (digits.length >= 3 && String(c.phone || "").replace(/\D/g, "").includes(digits))
+  )).slice(0, 5);
+}
+
+function DirectoryPreview({ place, customers, search, onOpen }) {
+  const term = search.trim().toLowerCase();
   const status = place ? "Updating customers…" : term ? "Searching customers…" : "Loading customers…";
-  const preview = place || (matches.length ? { rows: matches, options: {} } : null);
-  return (
-    <PhoneListPreview place={preview} status={status} fallbackName="Customer">
+  const matches = !place && term.length >= 2 ? localDirectoryMatches(customers, term) : [];
+  if (!matches.length) return (
+    <PhoneListPreview place={place} status={status} fallbackName="Customer">
       <PhoneListLoading>{status}</PhoneListLoading>
     </PhoneListPreview>
   );
+  // Only IDs from the mounted directory can navigate. Never give a saved
+  // tab preview or a pending search access to contact or edit actions.
+  return <section aria-label="From this list" aria-busy="true" className="admin-waves-panel px-3 py-2">
+    <div role="status" className="text-14 text-ink-secondary py-1">{status}</div>
+    {matches.map((c) => (
+      <button key={c.id} type="button" onClick={() => onOpen(c.id)}
+        className="flex w-full min-h-11 cursor-pointer appearance-none items-center gap-3 rounded-lg border-0 bg-transparent px-1 py-3 text-left u-focus-ring">
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          <span className="block text-16 font-medium text-ink-primary">{[c.firstName, c.lastName].join(" ").trim() || c.companyName || "Customer"}</span>
+          <span className="block text-14 text-ink-secondary">{directoryAddress(c) || c.phone}</span>
+        </span>
+        <span className="shrink-0 rounded-full bg-[#ffd700] px-3 py-2 text-14 font-medium text-[#04395e]">View profile</span>
+      </button>
+    ))}
+  </section>;
+}
+
+// Suppress previous results on filter, account, sort or view changes.
+// The first entry of the directory key is the search string.
+function sameDirectory(previous, current) {
+  return previous && JSON.stringify(JSON.parse(previous).slice(1)) === JSON.stringify(JSON.parse(current).slice(1));
 }
 
 function directoryCount(exact, suggested) {
@@ -2152,7 +2177,7 @@ function navigationDiscardsDraft(current, target, { draftActive, isAdmin }) {
 const ELSEWHERE_PATHNAME = "elsewhere";
 
 function useDirectoryState(options, {
-  outlet, savedList, tableState, query, settledQuery, view, loading, editingId, customers,
+  outlet, savedList, tableState, query, settledQuery, view, loading, editingId, customers, onOpen,
   isMobile, loadCustomers, loadPipeline, page, setPage, tableControlsEnabled, loadAbortRef, loadSeqRef,
 }) {
   const previousCustomerViewRef = useRef(view);
@@ -2177,7 +2202,7 @@ function useDirectoryState(options, {
       // Restored Directory state owns its first requested page. Non-directory
       // views keep their existing single-batch page-one contract.
       loadCustomers(view === "directory" ? page : 1);
-    }, view === "directory" && loadSeqRef.current === 0 ? 0 : isMobile && view === "directory" ? 160 : 300);
+    }, view === "directory" && loadSeqRef.current === 0 ? 0 : isMobile && view === "directory" ? 100 : 300);
     return () => {
       clearTimeout(t);
       // Invalidate the old result as soon as the query changes, including
@@ -2197,7 +2222,8 @@ function useDirectoryState(options, {
   usePhoneListPosition(outlet, "customers", place, options.active && ready, { query, tableState });
   return {
     initialLoad: !pending && view !== "pipeline" && loading,
-    preview: pending && !editingId && <DirectoryPreview place={place} customers={customers} search={tableState.search} />,
+    preview: pending && !editingId && <DirectoryPreview place={place} onOpen={onOpen}
+      customers={sameDirectory(settledQuery, query) ? customers : []} search={tableState.search} />,
   };
 }
 
@@ -2759,7 +2785,7 @@ export default function CustomersPageV2() {
     onScroll: (value) => setTableState((current) => ({ ...current, scrollTop: value })),
     resetKey: JSON.stringify([customerQueryKey, page]),
   }, {
-    outlet, savedList, tableState, query: customerQueryKey, view, editingId, customers,
+    outlet, savedList, tableState, query: customerQueryKey, view, editingId, customers, onOpen: guardedOpenCustomerProfile,
     isMobile, settledQuery, loadCustomers, loadPipeline, page, setPage, tableControlsEnabled, loadAbortRef, loadSeqRef,
     loading: loading && !hasLoadedRef.current,
   });

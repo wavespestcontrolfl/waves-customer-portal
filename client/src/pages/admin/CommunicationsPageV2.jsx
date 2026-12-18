@@ -1595,6 +1595,36 @@ function useInboxThreads(inboxRows, blocked, hiddenReads) {
   return { threads, completeThreads };
 }
 
+function OpeningConversation({ thread, active, route, onBack }) {
+  if (!active || route !== thread.route) return null;
+  const snippet = thread.lastMessage || "";
+  const inbound = thread.lastDirection === "inbound";
+  return (
+    <div className="space-y-3">
+      <Button variant="secondary" onClick={onBack}>Back to conversations</Button>
+      <section aria-busy="true" aria-label="Conversation preview" className="admin-waves-panel p-4">
+        <div className="flex items-center gap-3">
+          <span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-50 text-sky-700">{getInitials(thread.name)}</span>
+          <div className="min-w-0">
+            <h2 className="m-0 text-16 font-medium text-ink-primary [overflow-wrap:anywhere]">{thread.name}</h2>
+            <span className="text-14 text-ink-secondary">{inbound ? "Received" : "Outgoing"} · {timeAgo(thread.lastTimestamp)}</span>
+          </div>
+        </div>
+        {snippet && <p className="my-4 rounded-xl bg-zinc-50 p-3 text-16 text-ink-primary whitespace-pre-wrap [overflow-wrap:anywhere]">
+          {snippet.slice(0, 60)}{snippet.length > 60 ? "…" : ""}
+        </p>}
+        <div role="status" className="mt-3 text-14 text-ink-secondary">Opening conversation…</div>
+      </section>
+    </div>
+  );
+}
+
+function openingPreview(thread, route) {
+  const { lastMessage, lastDirection, lastTimestamp, contactPhone, customerName } = thread;
+  return { id: thread.messages[0].id, key: smsThreadKey(contactPhone), route,
+    name: customerName || contactPhone, lastMessage, lastDirection, lastTimestamp };
+}
+
 export function SmsTab({
   active,
   customer = null,
@@ -3839,17 +3869,13 @@ export function SmsTab({
     else setSmsLoadError("This conversation changed. Refresh the inbox and try again.");
   }, [readyToOpen]);
 
-  if (opening || readyToOpen) {
-    return (
-      <div className="space-y-3">
-        <Button variant="secondary" onClick={() => {
-          smsRequestRef.current?.abort();
-          setOpening(null);
-          setReadyToOpen(null);
-        }}>Back to conversations</Button>
-        <PhoneListLoading>Opening conversation…</PhoneListLoading>
-      </div>
-    );
+  const pending = opening || readyToOpen;
+  if (pending) {
+    return <OpeningConversation thread={pending} active={active} route={location.key} onBack={() => {
+      smsRequestRef.current?.abort();
+      setOpening(null);
+      setReadyToOpen(null);
+    }} />;
   }
   if (loading) {
     return (
@@ -4732,7 +4758,7 @@ export function SmsTab({
                         if (sending || uploading || hearing) return;
                         rememberList();
                         if (!completeThreads.includes(t)) {
-                          const open = { id: t.messages[0].id, key: smsThreadKey(t.contactPhone), route: location.key };
+                          const open = openingPreview(t, location.key);
                           void loadData(smsSearchRef.current, { open });
                         } else openConversation(t);
                       }}

@@ -189,7 +189,7 @@ function VisitSheetHeader({ service, adminActions, onEdit, onReschedule, onClose
 export default function MobileAppointmentDetailSheet({
   service,
   onClose,
-  onEdit, onReschedule, onMessage, onMessageOnSite, onTreatmentPlan,
+  onEdit, onReschedule, onMessage, onMessageOnSite, onTreatmentPlan, onOpenVisit,
   onReviewCheckout,
   onCompleteService,
   onBookNext,
@@ -1264,8 +1264,8 @@ export default function MobileAppointmentDetailSheet({
       {showCustomer && service.customerId && (
         <MobileCustomerDetailSheet
           customerId={service.customerId}
-          focusServiceId={service.id}
-          adminActions={adminActions}
+          focusServiceId={service.id} adminActions={adminActions}
+          onOpenVisit={onOpenVisit} withSavedNote={withSavedNote}
           onClose={() => setShowCustomer(false)}
         />
       )}

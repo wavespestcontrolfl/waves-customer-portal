@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
 
 vi.mock('react-router-dom', () => ({ useNavigate: () => () => {} }));
 vi.mock('../admin/CallBridgeLink', () => ({ default: ({ phone }) => <span>{phone}</span> }));
@@ -25,6 +25,20 @@ describe('MobileCustomerDetailSheet', () => {
     render(<MobileCustomerDetailSheet customerId="c1" focusServiceId="v-far" onClose={() => {}} />);
     await waitFor(() => expect(screen.getByText('Far visit')).toBeTruthy());
     expect(adminFetch).toHaveBeenCalledWith('/admin/customers/c1?focusServiceId=v-far');
+  });
+
+  it('opens a scheduled visit by ID and date for the office only', async () => {
+    const onOpenVisit = vi.fn();
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+    const save = vi.fn();
+    const view = render(<MobileCustomerDetailSheet customerId="c1" onOpenVisit={onOpenVisit} withSavedNote={save} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Far visit/ }));
+    expect(onOpenVisit).not.toHaveBeenCalled();
+    save.mock.calls[0][0]();
+    expect(onOpenVisit).toHaveBeenCalledWith({ id: 'v-far', scheduledDate: '2099-01-05' });
+    view.rerender(<MobileCustomerDetailSheet customerId="c1" adminActions={false} onOpenVisit={onOpenVisit} />);
+    expect(screen.queryByRole('button', { name: /Far visit/ })).toBeNull();
+    localStorage.removeItem('waves_admin_user');
   });
 
   it('omits the param when no visit is in scope', async () => {
