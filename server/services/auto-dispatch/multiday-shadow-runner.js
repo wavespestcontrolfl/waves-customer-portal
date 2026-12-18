@@ -21,6 +21,7 @@ const routeTiers = require('./route-tiers');
 const flexTier = require('./flex-tier');
 const moveLimit = require('./move-limit');
 const { loadRunOffIds } = require('./reminder-off');
+const { NIGHT_FREEZE_ANY_PROMISE } = require('./told-visits');
 const { loadProofreaderHoldIds } = require('./proofreader-hold-lock');
 const { loadManualSmsTimePromiseIds } = require('./manual-sms-lock');
 const { isLawnCareService, blockedWeekdays } = require('./mowing-days');
@@ -75,13 +76,22 @@ function lookupSeriesNeighbors(row, neighborMap) {
 }
 
 function effectiveFloorDate(todayEt, config) {
-  const legacyDays = (!config.flexTier && !config.routeTiers) ? config.lockWindowDays + 1 : 0;
+  const legacyDays = config.guardMode === 'legacy' ? config.lockWindowDays + 1 : 0;
   return shiftDateStr(todayEt, Math.max(routeTiers.MIN_DESTINATION_DAYS_OUT, legacyDays));
 }
 
-function blockedByRouteTier(orig, todayEt, config) {
-  if (config.flexTier || !config.routeTiers) return false;
-  return (routeTiers.daysBetween(todayEt, orig) ?? 0) < routeTiers.TIER2_MIN_DAYS_OUT;
+function rawWindowForMode(row, { orig, anchor, todayEt, neighbors, config }) {
+  if (config.guardMode === 'flex') {
+    return flexTier.flexTierMoveWindow({ origDate: orig, anchorDate: anchor, today: todayEt, neighbors, radiusDays: flexTier.flexRadiusDaysFor(row) });
+  }
+  if (config.guardMode === 'tiers') {
+    const daysOut = routeTiers.daysBetween(todayEt, orig);
+    if (daysOut == null || daysOut < routeTiers.TIER2_MIN_DAYS_OUT) return null;
+    const radius = routeTiers.tierRadiusForDaysOut(daysOut);
+    return { dateFrom: shiftDateStr(anchor, -radius), dateTo: shiftDateStr(anchor, radius) };
+  }
+  const tol = config.dateToleranceDays || 7;
+  return { dateFrom: shiftDateStr(orig, -tol), dateTo: shiftDateStr(orig, tol) };
 }
 
 function clampDayMoveSpan(row, win, orig, floor) {
@@ -96,8 +106,8 @@ function buildBounds(row, { anchorMap, neighborMap, todayEt, config }) {
   const anchor = routeTiers.resolveAnchor(row, anchorMap);
   const orig = toDateStr(row.scheduled_date);
   const { ok, neighbors } = lookupSeriesNeighbors(row, neighborMap);
-  if (!anchor || !orig || !ok || blockedByRouteTier(orig, todayEt, config)) return null;
-  const win = flexTier.flexTierMoveWindow({ origDate: orig, anchorDate: anchor, today: todayEt, neighbors, radiusDays: flexTier.flexRadiusDaysFor(row) });
+  if (!anchor || !orig || !ok) return null;
+  const win = rawWindowForMode(row, { orig, anchor, todayEt, neighbors, config });
   return clampDayMoveSpan(row, win, orig, effectiveFloorDate(todayEt, config));
 }
 
@@ -117,8 +127,8 @@ function rowBaseLocked(row, guards) {
     today: guards.todayEt,
     lockWindowDays: guards.config.lockWindowDays,
     lockBoundary: shiftDateStr(guards.todayEt, guards.config.lockWindowDays),
-    flexTier: { enabled: guards.config.flexTier === true },
-    routeTiers: { enabled: guards.config.routeTiers === true, today: guards.todayEt },
+    flexTier: { enabled: guards.config.flexTierEnabled === true },
+    routeTiers: { enabled: guards.config.routeTiersEnabled === true, today: guards.todayEt },
   }).eligible;
 }
 
@@ -150,13 +160,13 @@ function stopPrefConstraints(row, guards) {
 function coVisitKeyOf(row) {
   if (row.visit_id != null) return `v:${row.visit_id}`;
   if (row.customer_id == null) return null;
-  if (row.property_id != null) return `p:${row.customer_id}:${row.property_id}`;
   const eff = effectiveServiceAddress(row, {
     address_line1: row.customer_address_line1, address_line2: row.customer_address_line2,
     city: row.customer_city, state: row.customer_state, zip: row.customer_zip,
   });
   const addr = [eff.line1, eff.line2, eff.zip].map((s) => String(s || '').trim().toLowerCase()).join('|');
-  return eff.line1 ? `a:${row.customer_id}:${addr}` : null;
+  if (eff.line1) return `a:${row.customer_id}:${addr}`;
+  return row.property_id != null ? `p:${row.customer_id}:${row.property_id}` : null;
 }
 
 function toSolverStop(row, guards) {
@@ -223,7 +233,7 @@ async function loadShadowGuards(conn, rows, nowDate, todayEt, calendarFailed) {
   const config = getAutoDispatchConfig();
   const hasRows = ids.length > 0;
   const [freeze, anchorMap, neighborMap, reminderOffIds, prefs, perDateLocks, lapsedPlans, moveCounts] = await Promise.all([
-    hasRows ? routeTiers.loadReminderFreeze(conn, ids, nowDate, flexTier.FLEX_TIER_FREEZE_HOURS_24H, { lock24h: true, toldLock: true, anyPromise: true }) : { frozen: new Set(), failed: false },
+    hasRows ? routeTiers.loadReminderFreeze(conn, ids, nowDate, flexTier.FLEX_TIER_FREEZE_HOURS_24H, { lock24h: true, toldLock: true, anyPromise: NIGHT_FREEZE_ANY_PROMISE }) : { frozen: new Set(), failed: false },
     hasRows ? routeTiers.loadAnchorMap(conn, ids) : new Map(),
     hasRows ? flexTier.loadSeriesNeighbors(conn, rows, { withRadius: true }) : new Map(),
     hasRows ? loadRunOffIds(conn, rows) : new Set(),
