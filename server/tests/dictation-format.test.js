@@ -36,6 +36,9 @@ describe('dictation-format (deterministic $0 layer)', () => {
     const safe = extractVoiceCommands('I can send now if you want.');
     expect(safe.commands.sendNow).toBe(false);
     expect(safe.text).toBe('I can send now if you want.');
+
+    expect(extractVoiceCommands('I cannot send now.').commands.sendNow).toBe(false);
+    expect(extractVoiceCommands('I can\u2019t send now.').commands.sendNow).toBe(false);
   });
 
   test('formats gate codes with leading zeros, decimals, fractions, times, and units without guessing AM/PM', () => {
@@ -46,6 +49,7 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(formatDictationNumbers('See you tomorrow morning at seven thirty AM.')).toBe('See you tomorrow morning at seven thirty AM.');
     expect(formatDictationNumbers('See you tomorrow morning at seven thirty-five.')).toBe('See you tomorrow morning at seven thirty-five.');
     expect(formatDictationNumbers('Used one and a half gallons in fifteen minutes')).toBe('Used 1.5 gallons in 15 minutes');
+    expect(formatDictationNumbers('Used twenty-one and a half gallons.')).toBe('Used 21.5 gallons.');
     expect(formatDictationNumbers('Seven to nine tomorrow morning')).toBe('7-9 AM tomorrow morning');
     expect(formatDictationNumbers('See you at seven thirty')).toBe('See you at 7:30');
     // Never invent AM or PM when unstated

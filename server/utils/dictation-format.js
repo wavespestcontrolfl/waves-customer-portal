@@ -33,7 +33,7 @@ const SMALL_NUM_WORDS = {
 
 const UNIT_NOUNS = 'minutes?|mins?|hours?|hrs?|seconds?|days?|weeks?|months?|years?|visits?|stops?|treatments?|applications?|gallons?|gals?|ounces?|oz|pounds?|lbs?|feet|ft|inches?|rooms?|bedrooms?|traps?|stations?|bags?|coats?';
 
-const SEND_NOW_BLOCKERS = /\b(?:can|could|will|would|should|shall|may|might|must|to|don't|dont|not|won't|wont|can't|cant|i'll|we'll|they'll|he'll|she'll|let's|lets)\s*$/i;
+const SEND_NOW_BLOCKERS = /\b(?:can|could|will|would|should|shall|may|might|must|cannot|never|to|don['’]?t|not|won['’]?t|can['’]?t|i['’]?ll|we['’]?ll|they['’]?ll|he['’]?ll|she['’]?ll|let['’]?s)\s*$/i;
 const TRAILING_SEND_NOW_RE = /(?:^|[\s,.;:!?-]+)send\s+now[.!?]*\s*$/i;
 
 // Explicit multi-word break phrases (safe anywhere as standalone phrases).
@@ -105,10 +105,13 @@ function formatDictationNumbers(rawText) {
   let text = String(rawText || '');
   if (!text) return text;
 
-  // 1. Mixed half quantities: "one and a half gallons" -> "1.5 gallons"
+  // 1. Mixed half quantities: "one and a half gallons" -> "1.5 gallons", "twenty-one and a half" -> "21.5"
   text = text.replace(
-    /\b(one|two|three|four|five|six|seven|eight|nine|ten)\s+and\s+a\s+half\b/gi,
-    (_, n) => `${SMALL_NUM_WORDS[n.toLowerCase()]}.5`,
+    /\b((?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[-\s])?(?:one|two|three|four|five|six|seven|eight|nine)|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+and\s+a\s+half\b/gi,
+    (match, n) => {
+      const val = parseSmallNumber(n);
+      return val != null ? `${val}.5` : match;
+    },
   );
 
   // 2. Common fractions: "Two thirds" -> "2/3"
