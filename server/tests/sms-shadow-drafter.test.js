@@ -1350,6 +1350,8 @@ describe('draft kinds', () => {
         "I'll have a teammate text you the pay link.",
         "I'll have a teammate book the time you pick.",
         "You'll get a link shortly.",
+        "You'll be texted a payment link.",
+        'You will be emailed a booking link.',
         'You should receive a payment link shortly.',
         'Watch for a text with your pay link.',
         'A link is on its way.',
@@ -1394,6 +1396,8 @@ describe('draft kinds', () => {
         'Sending your pay link now.',
         "We'll also send your booking link.",
         'You should receive a payment link shortly.',
+        "You'll be texted a payment link.",
+        'You will be emailed a booking link.',
         "We're going to send you a payment link.",
         "I'm going to text you a link now.",
         'Your booking link is coming.',
@@ -1470,6 +1474,7 @@ describe('draft kinds', () => {
         'This double charge is not acceptable.',
         "I can't believe you charged me twice.",
         "I didn't authorize the duplicate charge.",
+        "I didn't authorize this charge.",
         "I can't pay because my card was declined.",
       ]) {
         expect(validateReplyPromises({
@@ -1501,6 +1506,7 @@ describe('draft kinds', () => {
         'How do I pay my balance?',
         'When will you charge me again?',
         'When will I be billed again?',
+        'When do I get billed again?',
         'How do I make two payments?',
         'I am not disputing the charge, just want to pay.',
       ]) {
