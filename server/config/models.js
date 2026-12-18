@@ -309,6 +309,11 @@ const DEFAULTS = Object.freeze({
   // MODEL_GEMINI_VISION so moving truck checks never widens spend on other photo
   // lanes. Dark behind GATE_TECH_TRUCK_PHOTO_CHECK.
   GEMINI_TRUCK_PHOTO_CHECK: 'gemini-4-carbon',
+  // Estimate walkthrough photo AI caption drafts (estimate-walkthrough-ai.js,
+  // dark behind GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI): allowlisted Gemini vision
+  // only (never escalates to Carbon, Claude, or OpenAI). Override with
+  // MODEL_GEMINI_WALKTHROUGH_PHOTOS.
+  GEMINI_WALKTHROUGH_PHOTOS: 'gemini-4-neon',
   // App lawn + tree/shrub/palm Photo ID (owner 2026-10-02, "same as pest"):
   // the model for photoIdPlantV2's one Gemini read; set from the 27-photo eval.
   GEMINI_PHOTO_ID_PLANT: 'gemini-3.6-flash',
@@ -494,6 +499,12 @@ const GEMINI_CALL_SOUND_CHECK = process.env.MODEL_GEMINI_CALL_SOUND_CHECK || DEF
 // Payday truck photo check (services/tech-truck-photo-check.js): its own selector
 // off MODEL_GEMINI_VISION so the truck photo lane runs Gemini 4 Carbon independently.
 const GEMINI_TRUCK_PHOTO_CHECK = process.env.MODEL_GEMINI_TRUCK_PHOTO_CHECK || DEFAULTS.GEMINI_TRUCK_PHOTO_CHECK;
+// Estimate walkthrough photo AI caption drafts (services/estimate-walkthrough-ai.js):
+// allowlisted low-cost Gemini vision models only (never Carbon/Claude/OpenAI).
+const WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS = Object.freeze(['gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.6-flash']);
+const GEMINI_WALKTHROUGH_PHOTOS = WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS.includes(process.env.MODEL_GEMINI_WALKTHROUGH_PHOTOS)
+  ? process.env.MODEL_GEMINI_WALKTHROUGH_PHOTOS
+  : DEFAULTS.GEMINI_WALKTHROUGH_PHOTOS;
 
 // Gemini TEXT drafting — MEASUREMENT-ONLY today: the sealed-eval exam's
 // experimental third leg drafts with it so Gemini can be ranked against the
@@ -694,6 +705,10 @@ const ROUTES = Object.freeze({
   // Payday truck photo check (owner 2026-11-27, tech-truck-photo-check.js):
   // Gemini 4 Carbon primary; Claude VISION backs it up in TEXT_POLICIES.truckPhotoCheck.
   truckPhotoCheck: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_TRUCK_PHOTO_CHECK }),
+  // Estimate walkthrough photo AI caption drafts (estimate-walkthrough-ai.js):
+  // single-leg allowlisted Gemini vision, no cross-provider fallback. Dark
+  // behind GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI.
+  estimateWalkthroughPhotos: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_WALKTHROUGH_PHOTOS }),
 });
 
 // Generated-text policies always cross providers. The shared LLM dispatcher
@@ -1064,6 +1079,8 @@ module.exports = {
   GEMINI_REPORT_PHOTOS,
   GEMINI_CALL_SOUND_CHECK,
   GEMINI_TRUCK_PHOTO_CHECK,
+  GEMINI_WALKTHROUGH_PHOTOS,
+  WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS,
   GEMINI_PHOTO_ID_PLANT,
   GEMINI_TEXT_BEST,
   GEMINI_VISION_FALLBACK,
