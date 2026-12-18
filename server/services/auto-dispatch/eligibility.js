@@ -187,7 +187,7 @@ function planKey(service) {
   return `${service.customer_id}:${service.recurring_parent_id || service.id}`;
 }
 
-async function lapsedPlanKeys(services, db) {
+async function lapsedPlanKeys(services, db, { strict = false } = {}) {
   const parentIds = [...new Set(services.map((s) => s.recurring_parent_id || s.id).filter(Boolean))];
   if (!parentIds.length) return new Set();
   try {
@@ -197,7 +197,8 @@ async function lapsedPlanKeys(services, db) {
       .whereNull('resolved_at')
       .select('recurring_parent_id', 'customer_id');
     return new Set(alerts.map((a) => `${a.customer_id}:${a.recurring_parent_id}`));
-  } catch (_) {
+  } catch (err) {
+    if (strict) throw err;
     return new Set();
   }
 }

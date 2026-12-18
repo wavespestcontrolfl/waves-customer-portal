@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pin, Sparkles, X } from 'lucide-react';
 import { Button, Dialog, DialogHeader, DialogTitle, Input, UiSurface } from '../ui';
+import { getStaffDeviceDataEpoch } from '../../lib/adminAuth';
 import useAdminNavigation from '../../hooks/useAdminNavigation';
 import { searchAdminWorkspacePages } from '../../config/adminNavigation';
 import { WorkspaceLink } from './AdminWorkspaceNavigation';
@@ -8,7 +9,7 @@ import AdminCustomerFinder from './AdminCustomerFinder';
 
 function SearchScopes({ scopes, active, onChange }) {
   if (scopes.length < 2) return null;
-  return <div role="group" aria-label="Search in" className="mt-3 flex gap-1 rounded-xl bg-zinc-100 p-1">
+  return <div role="group" aria-label="Search in" className="mt-2 flex gap-1 rounded-xl bg-zinc-100 p-1">
     {scopes.map(({ id, label }) => (
       <button key={id} type="button" aria-pressed={id === active} onClick={() => onChange(id)}
         className={`min-h-11 flex-auto cursor-pointer appearance-none border-0 rounded-lg px-1 text-14 font-medium u-focus-ring ${id === active ? 'bg-[#ffd700] text-[#04395e] shadow-sm' : 'bg-transparent text-ink-secondary hover:bg-white'}`}>
@@ -26,7 +27,28 @@ function searchScopes(groups) {
   return { scopes, canSearchCustomers: ids.has('customers') };
 }
 
-export default function AdminPageFinder({ onClose, onAsk, onNavigate }) {
+export default function AdminPageFinder(props) {
+  const { accountId, role } = useAdminNavigation();
+  const owner = JSON.stringify([accountId, role, getStaffDeviceDataEpoch()]);
+  return <Finder key={owner} {...props} />;
+}
+
+function handleSearchKey(event, pages, links) {
+  if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    links()[0]?.focus();
+  }
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  const page = pages?.querySelector('a');
+  if (page) page.click();
+  else event.currentTarget.blur();
+}
+
+function Finder({ onClose, onAsk, onNavigate }) {
+  // Only the latest successful query per category, discarded when Search closes.
+  const [recent] = useState(() => new Map());
   const { groups, pinnedItems, togglePin } = useAdminNavigation();
   const [query, setQuery] = useState('');
   const inputRef = useRef(null);
@@ -47,25 +69,26 @@ export default function AdminPageFinder({ onClose, onAsk, onNavigate }) {
   return <UiSurface density="comfortable">
     <Dialog open onClose={onClose} layer={9999} className="h-full sm:max-h-[680px]"
       style={{ top: 'var(--vv-offset-top, 0px)', bottom: 'auto', height: 'calc(var(--admin-vh, 100%) - var(--vv-offset-top, 0px))' }}>
-      <DialogHeader>
-        <div className="mb-3 flex items-center justify-between gap-3">
+      <DialogHeader className="max-md:!py-2">
+        <div className="mb-2 flex items-center justify-between gap-3">
           <DialogTitle>Search Waves</DialogTitle>
           <Button variant="ghost" onClick={onClose} aria-label="Close page search" className="!px-3"><X size={18} aria-hidden /></Button>
         </div>
-        <Input ref={inputRef} type="search" autoComplete="off" aria-label="Search pages"
+        <Input ref={inputRef} type="search" enterKeyHint="search" autoComplete="off" aria-label="Search pages"
           aria-description={placeholder}
           placeholder={placeholder} value={query}
-          onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
-            if (event.key === 'ArrowDown') { event.preventDefault(); links()[0]?.focus(); }
-            if (event.key === 'Enter') { event.preventDefault(); pagesRef.current?.querySelector('a')?.click(); }
-          }} />
+          onChange={(event) => {
+            setQuery(event.target.value);
+            if (resultsRef.current) resultsRef.current.scrollTop = 0;
+          }} onKeyDown={(event) => handleSearchKey(event, pagesRef.current, links)} />
         <SearchScopes scopes={scopes} active={scope} onChange={(id) => {
           setSelected(id);
-          inputRef.current?.focus();
+          if (resultsRef.current) resultsRef.current.scrollTop = 0;
+          if (query.trim().length < 2) inputRef.current?.focus();
+          else inputRef.current?.blur();
         }} />
       </DialogHeader>
-      <div ref={resultsRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2" onKeyDown={(event) => {
+      <div ref={resultsRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2" onKeyDown={(event) => {
         const index = links().indexOf(event.target);
         if (index < 0 || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
@@ -90,7 +113,7 @@ export default function AdminPageFinder({ onClose, onAsk, onNavigate }) {
           })}
         </ul>
         {(!showPages || canSearchCustomers) && <AdminCustomerFinder key={JSON.stringify([scope, query.trim()])}
-          scope={scope} query={query.trim()} onSelect={finishNavigate} />}
+          recent={recent} scope={scope} query={query.trim()} onSelect={finishNavigate} />}
         {showPages && results.length === 0 && <p role="status" className="px-2 text-14 text-zinc-500 peer-has-[ul]:hidden">No pages match.</p>}
       </div>
       <div className="flex shrink-0 items-center justify-between gap-3 border-t border-zinc-200 px-4 py-3">

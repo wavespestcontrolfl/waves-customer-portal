@@ -26,6 +26,7 @@ const REVIEWED_HASHES = {
   L01: '0443374805e0a37a', L02: 'eb65cc66bf973bb4', L03: '6bf52f0dd9215801', L04: '3e80c9b5c5f30858',
   L05: '71c78c8c46f848e8', L06: '9bb3c05e479849f0', L07: '7ce0ed9167a63ffa', L08: '0b61c3e38ba1a928',
   L09: '7f405efdef39651a', L10: '08cbc987d612a37b', L11: '8d1fb221a6d7b884', L12: '1299593dc7c71142',
+  L13: '17bd50bda82eafd6',
   O01: '85a67a6c201596a5', O02: '3dc0cb6bffa86eb5', O03: '099df9c2695b1fbb', O04: '236371ee1ff3fd38',
   P01: '2c26c35172a9eb27', P02: 'db9248517d1d2581', P03: '36acfc62f0ffca79', P04: 'a2e45cb6e7cc6042',
   P05: 'ae20ff04ac9ead00', P06: 'ab2846db3a830bc7', M01: '098922ea0b050950', M02: 'dcb217483f081387',
@@ -42,8 +43,8 @@ describe('fact bank', () => {
   const main = bank.facts.filter((f) => !f.reserve);
   const reserve = bank.facts.filter((f) => f.reserve);
 
-  test('holds 40 main facts and 11 reserve facts with unique ids', () => {
-    expect(main).toHaveLength(40);
+  test('holds 41 main facts and 11 reserve facts with unique ids', () => {
+    expect(main).toHaveLength(41);
     expect(reserve).toHaveLength(11);
     expect(new Set(bank.facts.map((f) => f.id)).size).toBe(bank.facts.length);
   });

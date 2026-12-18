@@ -1,19 +1,22 @@
 /**
- * purchase-receipts/vendor-parsers.js — deterministic email parsers for 5
- * non-Amazon/non-SiteOne vendors (DoMyOwn, Gemplers, Home Depot, Sticker Mule,
- * TIPCO). Pure module: caller (sweep.js) enforces hasAlignedAuth on trigger
- * and companion emails. EXTRA_VENDOR_CUTOFF prevents replaying pre-launch
- * orders (e.g. Nov 30 DoMyOwn Antapex already logged manually).
+ * purchase-receipts/vendor-parsers.js — deterministic email parsers for 6
+ * non-Amazon/non-SiteOne vendors (DoMyOwn, Gemplers, Home Depot, Sprayer Depot,
+ * Sticker Mule, TIPCO). Pure module: caller (sweep.js) enforces hasAlignedAuth
+ * on trigger and companion emails. EXTRA_VENDOR_CUTOFF prevents replaying
+ * pre-launch orders (e.g. Nov 30 DoMyOwn Antapex already logged manually).
  *
  * Note on trigger events: Home Depot, Sticker Mule, and TIPCO send delivery
- * emails and trigger on delivery. DoMyOwn and Gemplers do not send delivery
- * emails (confirmed against prod Gmail), so per owner approval they trigger
- * on shipment confirmation paired with an authenticated order confirmation.
+ * emails and trigger on delivery. DoMyOwn, Gemplers, and Sprayer Depot do not
+ * send delivery emails (confirmed against prod Gmail), so they trigger on
+ * shipment confirmation (paired with an authenticated order confirmation where
+ * the order IDs match; Sprayer Depot's NetSuite shipment notice omits items and
+ * uses a separate SO#, so it logs a no_items placeholder + office bell).
  */
 const EXTRA_VENDOR_CUTOFF = new Date('2026-12-04T12:00:00Z');
 const DOMYOWN_FROM = 'support@domyown.com';
 const GEMPLERS_FROM = 'customerservice@gemplers.com';
 const HOMEDEPOT_FROMS = ['homedepot@order.homedepot.com', 'homedepotpro@order.homedepot.com'];
+const SPRAYERDEPOT_FROM = 'sales@sprayerdepot.com';
 const STICKERMULE_FROM = 'help@stickermule.com';
 const TIPCO_FROM = 'info@tipco.green';
 
@@ -237,6 +240,26 @@ function parseTipco(email) {
   return { orderNumber, shipmentId, shipmentKey: fallbackShipmentKey(email, shipmentId, orderNumber), items };
 }
 
+// --- Sprayer Depot (NetSuite shipment notice; itemless) ---
+// Sprayer Depot sends no delivery email and its NetSuite shipment email omits
+// line items (with an SO# that does not match the Shopify W# confirmation).
+// Capturing the authenticated shipment notice logs a no_items placeholder +
+// office bell so every web and phone order is accounted for.
+const SPRAYERDEPOT_SUBJECT_RE = /^your order\s*#?\s*([A-Z0-9-]+)\s+has shipped!?$/i;
+
+function parseSprayerDepot(email) {
+  const text = extractText(email);
+  const orderNumber = normSubject(email).match(SPRAYERDEPOT_SUBJECT_RE)?.[1]
+    || text.match(/Your Order Number:[ \t]*([A-Z0-9-]+)/i)?.[1]
+    || null;
+  const shipmentId = text.match(/Shipment Tracking Number:[ \t]*([A-Z0-9]{8,})\b/i)?.[1] || null;
+  // Key by tracking number when present so split shipments on one SO# get
+  // distinct rows; fall back to the email's own id (not orderNumber) when
+  // tracking is blank or "N/A" so a second untracked shipment is never swallowed.
+  const shipmentKey = shipmentId || email?.gmail_id || email?.id || orderNumber || null;
+  return { orderNumber, shipmentId, shipmentKey, items: [] };
+}
+
 const EXTRA_VENDORS = [
   {
     vendor: 'domyown', noun: 'DoMyOwn shipment', label: 'DoMyOwn shipment', triggerFroms: [DOMYOWN_FROM],
@@ -255,6 +278,11 @@ const EXTRA_VENDORS = [
     isTrigger: (e) => HOMEDEPOT_FROMS.includes(normFrom(e)) && /\border\s*#\s*[A-Z0-9-]+\s+delivered\b/i.test(normSubject(e)),
     companion: { froms: HOMEDEPOT_FROMS, subjectLike: '%Shipped%', lookbackDays: 30, extractOrderToken: homeDepotOrderToken },
     parse: parseHomeDepot,
+  },
+  {
+    vendor: 'sprayerdepot', noun: 'Sprayer Depot shipment', label: 'Sprayer Depot shipment', triggerFroms: [SPRAYERDEPOT_FROM],
+    isTrigger: (e) => normFrom(e) === SPRAYERDEPOT_FROM && SPRAYERDEPOT_SUBJECT_RE.test(normSubject(e)),
+    companion: null, parse: parseSprayerDepot,
   },
   {
     vendor: 'stickermule', noun: 'Sticker Mule delivery', label: 'Sticker Mule delivery', triggerFroms: [STICKERMULE_FROM],

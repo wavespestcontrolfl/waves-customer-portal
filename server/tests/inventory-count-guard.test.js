@@ -51,7 +51,7 @@ describe('isCountCorrection — production fixtures', () => {
   });
 
   test('the excluded sources win over countedAt and a "count" reason', () => {
-    for (const source of ['siteone_invoice', 'amazon_delivery', 'inventory_unit_review_fix']) {
+    for (const source of ['siteone_invoice', 'amazon_delivery', 'sprayerdepot_shipment', 'inventory_unit_review_fix']) {
       expect(isCountCorrection(correction(source, 'physical count', { countedAt: '2026-10-28T22:00:00Z' }))).toBe(false);
     }
   });

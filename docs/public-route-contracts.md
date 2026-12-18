@@ -11433,3 +11433,6 @@ Paid Google Ads click IP logger (`GATE_AD_PAID_CLICKS`, owner 2026-12-17 `"build
 
 12-Month Multi-Cycle Birth-Time Recurring Corridor Scorer shadow pass (`GATE_RECURRING_BIRTH_CORRIDOR`, owner 2026-12-17 `"do both phases"` / `"build our own"`, `server/config/feature-gates.js`, `server/services/scheduling/recurring-cycle-scorer.js`, `server/services/recurring-appointment-seeder.js`):
 - `GATE_RECURRING_BIRTH_CORRIDOR` (`recurringBirthCorridorMode()` in `server/config/feature-gates.js`, modes `off | shadow`, ships DARK by default, `$0/mo`): governs only an internal read-only shadow log when newly seeded non-`lawn_rounds_9` recurring series commit (zero seeded-date changes, zero customer comms). No public routes added or modified.
+
+Multi-Day Group Route Solver shadow runner (`GATE_AUTO_DISPATCH_MULTIDAY_SOLVER`, owner 2026-12-17 `"do both phases"` / `"build our own"`, `server/config/feature-gates.js`, `server/services/auto-dispatch/multiday-shadow-runner.js`, `server/services/scheduler.js`):
+- `GATE_AUTO_DISPATCH_MULTIDAY_SOLVER` (`autoDispatchMultidaySolverMode()` in `server/config/feature-gates.js`, modes `off | shadow`, ships DARK by default, `$0/mo`): governs only the internal 4:40 AM scheduler read-only shadow soak after day re-plan (zero DB writes, zero customer comms). No public routes added or modified.

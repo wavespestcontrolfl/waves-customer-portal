@@ -1,7 +1,7 @@
 /**
  * Unit tests for server/services/purchase-receipts/vendor-parsers.js
  * Covers real-format email fixtures for DoMyOwn, Gemplers, Home Depot,
- * Sticker Mule, and TIPCO, plus split-shipment, dimension, and pairing guards.
+ * Sprayer Depot, Sticker Mule, and TIPCO, plus split-shipment, dimension, and pairing guards.
  */
 const {
   EXTRA_VENDOR_CUTOFF,
@@ -206,6 +206,95 @@ describe('purchase-receipts/vendor-parsers', () => {
     });
   });
 
+  describe('Sprayer Depot', () => {
+    const upsShipped = {
+      id: 'sd-ship-1',
+      gmail_id: 'gmail-sd-1',
+      from_address: 'sales@sprayerdepot.com',
+      subject: 'Your Order #SO754890 Has Shipped!',
+      body_text: '',
+      body_html: [
+        '<BODY>Dear Adam&nbsp;Benetti,<br />Good news! Your order has shipped.<br />',
+        '<span><a href="http://wwwapps.ups.com/WebTracking/track?track=yes&trackNums=1Z0JH9100319923705"> Check Your Shipping Status! Your Order Number: SO754890 </span><br />',
+        'Delivery Method: UPS Ground<br />',
+        'Shipment Tracking Number: <a href="http://wwwapps.ups.com/WebTracking/track?track=yes&trackNums=1Z0JH9100319923705">1Z0JH9100319923705</a> &nbsp;',
+        '<p>Thanks for shopping at Sprayer Depot.</p></BODY>',
+      ].join('\n'),
+    };
+
+    test('parses NetSuite UPS and FedEx shipment notices with itemless placeholder', () => {
+      expect(isExtraVendorReceiptEmail(upsShipped)).toBe(true);
+      const res = parseExtraVendorEmail(upsShipped);
+      expect(res.spec.vendor).toBe('sprayerdepot');
+      expect(res.parsed).toEqual({
+        orderNumber: 'SO754890',
+        shipmentId: '1Z0JH9100319923705',
+        shipmentKey: '1Z0JH9100319923705',
+        items: [],
+      });
+
+      const fedexShipped = {
+        ...upsShipped,
+        id: 'sd-ship-2',
+        gmail_id: 'gmail-sd-2',
+        subject: 'Your Order #SO722069 Has Shipped!',
+        body_html: '<BODY>Your Order Number: SO722069<br />Delivery Method: FedEx<br />Shipment Tracking Number: <a href="https://www.fedex.com/fedextrack/?tracknumbers=380536080567">380536080567</a> &nbsp;<p>Thanks for shopping.</p></BODY>',
+      };
+      expect(parseExtraVendorEmail(fedexShipped).parsed).toEqual({
+        orderNumber: 'SO722069',
+        shipmentId: '380536080567',
+        shipmentKey: '380536080567',
+        items: [],
+      });
+    });
+
+    test('handles multi-box <BR>-separated tracking numbers inside href cleanly', () => {
+      const multiBox = {
+        ...upsShipped,
+        id: 'sd-ship-3',
+        gmail_id: 'gmail-sd-3',
+        subject: 'Your Order #SO707438 Has Shipped!',
+        body_html: '<BODY>Your Order Number: SO707438<br />Delivery Method: UPS Ground<br />Shipment Tracking Number: <a href="http://wwwapps.ups.com/WebTracking/track?track=yes&trackNums=1Z182W840392708218<BR>1Z182W840392669225" >1Z182W840392708218<BR>1Z182W840392669225</a> &nbsp;<p>Thanks for shopping.</p></BODY>',
+      };
+      expect(parseExtraVendorEmail(multiBox).parsed).toEqual({
+        orderNumber: 'SO707438',
+        shipmentId: '1Z182W840392708218',
+        shipmentKey: '1Z182W840392708218',
+        items: [],
+      });
+    });
+
+    test('falls back to email id (never N/A, next line, or orderNumber) when tracking is missing', () => {
+      const blankTracking = {
+        ...upsShipped,
+        id: 'sd-ship-4',
+        gmail_id: 'gmail-sd-4',
+        subject: 'Your Order #SO709647 Has Shipped!',
+        body_html: '<BODY>Your Order Number: SO709647<br />Delivery Method: <br />Shipment Tracking Number:  &nbsp;\n<p>Thanks for shopping at Sprayer Depot.</p></BODY>',
+      };
+      expect(parseExtraVendorEmail(blankTracking).parsed).toEqual({
+        orderNumber: 'SO709647',
+        shipmentId: null,
+        shipmentKey: 'gmail-sd-4',
+        items: [],
+      });
+
+      const pickupNa = {
+        ...upsShipped,
+        id: 'sd-ship-5',
+        gmail_id: 'gmail-sd-5',
+        subject: 'Your Order #SO709640 Has Shipped!',
+        body_html: '<BODY>Your Order Number: SO709640<br />Delivery Method: Please Pick Up Your Order<br />Shipment Tracking Number: N/A &nbsp;<p>Thanks for shopping.</p></BODY>',
+      };
+      expect(parseExtraVendorEmail(pickupNa).parsed).toEqual({
+        orderNumber: 'SO709640',
+        shipmentId: null,
+        shipmentKey: 'gmail-sd-5',
+        items: [],
+      });
+    });
+  });
+
   test('ignores unrelated marketing emails from vendor domains', () => {
     expect(isExtraVendorReceiptEmail({
       from_address: 'domyown@e.domyown.com',
@@ -214,6 +303,14 @@ describe('purchase-receipts/vendor-parsers', () => {
     expect(isExtraVendorReceiptEmail({
       from_address: 'help@stickermule.com',
       subject: 'Claim $10 off your first order',
+    })).toBe(false);
+    expect(isExtraVendorReceiptEmail({
+      from_address: 'sales@sprayerdepot.com',
+      subject: 'How We Ship Fast and Save You from Downtime',
+    })).toBe(false);
+    expect(isExtraVendorReceiptEmail({
+      from_address: 'sales@sprayerdepot.com',
+      subject: 'Cyber Monday is Live!',
     })).toBe(false);
   });
 });

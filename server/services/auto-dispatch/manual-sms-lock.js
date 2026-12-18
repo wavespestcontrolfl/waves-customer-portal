@@ -156,10 +156,23 @@ function manualSmsPromisesTimeForDate(messageBody, dateStr, sentAt) {
   return relativeDayMatches(body, dateStr, sentEt, explicit.length === 0 && ordinals.length === 0);
 }
 
-async function loadManualSmsTimePromiseIds(conn, rows, dateStr, now = new Date()) {
+function lockedCustomersFromTexts(texts, dateStr) {
+  const lockedCustomers = new Set();
+  for (const t of texts || []) {
+    const pending = t.status === 'scheduled' || t.status === 'sending';
+    const refAt = pending && t.scheduled_for ? t.scheduled_for : t.created_at;
+    if (manualSmsPromisesTimeForDate(t.message_body, dateStr, refAt)) lockedCustomers.add(String(t.customer_id));
+  }
+  return lockedCustomers;
+}
+
+async function loadManualSmsTimePromiseIds(conn, rows, dateStr, now = new Date(), { throwOnError = false } = {}) {
   const list = rows || [];
   if (!list.length) return new Set();
-  if (!validDateOnly(dateStr)) return new Set(list.map((r) => r.id));
+  if (!validDateOnly(dateStr)) {
+    if (throwOnError) throw new Error('manual-sms-lock requires a valid YYYY-MM-DD dateStr');
+    return new Set(list.map((r) => r.id));
+  }
   const customerIds = [...new Set(list.map((r) => r.customer_id).filter((id) => id != null))];
   if (!customerIds.length) return new Set();
   try {
@@ -173,15 +186,11 @@ async function loadManualSmsTimePromiseIds(conn, rows, dateStr, now = new Date()
       .whereRaw("COALESCE(sms_log.message_type, '') NOT LIKE 'rain_out_pick%'")
       .whereRaw(operatorReplySql('sms_log'))
       .select('customer_id', 'message_body', 'status', 'created_at', 'scheduled_for');
-    const lockedCustomers = new Set();
-    for (const t of texts || []) {
-      const pending = t.status === 'scheduled' || t.status === 'sending';
-      const refAt = pending && t.scheduled_for ? t.scheduled_for : t.created_at;
-      if (manualSmsPromisesTimeForDate(t.message_body, dateStr, refAt)) lockedCustomers.add(String(t.customer_id));
-    }
+    const lockedCustomers = lockedCustomersFromTexts(texts, dateStr);
     return new Set(list.filter((r) => r.customer_id != null && lockedCustomers.has(String(r.customer_id))).map((r) => r.id));
   } catch (err) {
     logger.warn(`[day-replan] manual SMS promise read failed (${err.message}); locking stops fail-closed`);
+    if (throwOnError) throw err;
     return new Set(list.map((r) => r.id));
   }
 }

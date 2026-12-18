@@ -26,8 +26,8 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const featureGates = require('../../config/feature-gates');
-const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
-const { dateOnlyString } = require('../../utils/date-only');
+const { etDateString, addETDays, parseETDateTime, etParts } = require('../../utils/datetime-et');
+const { dateOnlyString, diffDateOnlyDays } = require('../../utils/date-only');
 const { isInternalTestContact } = require('../internal-test-customers');
 const { NON_ENGAGED_LEAD_STATUSES } = require('../lead-statuses');
 const { raiseAdminAlert } = require('../admin-alert-compose');
@@ -48,9 +48,11 @@ const LAST_PUSH_DATE_KEY = 'ads.route_fill.last_push_date';
 const HISTORY_MAX = 120;
 // The lines of the route-areas record a campaign can follow ('pest', 'lawn').
 const ROUTE_LINES = Object.keys(routeAreas.LINES);
-// Route fill weekly stop floor and spend/CPC/monthly-ceiling safety guards.
+// Route fill weekly capacity floor, routine push cadence, and spend/CPC/monthly-ceiling safety guards.
 const PHASE2_MIN_WEEKLY_STOPS = 38;
 const FLOOR_WEEKLY_STOPS = 44;
+const ROUTINE_PUSH_COOLDOWN_DAYS = 7;
+const ROUTINE_PUSH_MIN_HOUR_ET = 6;
 const MAX_CLICK_CPC_CAP_DOLLARS = 15;
 const CPA_GUARD_ZERO_LEAD_SPEND_DOLLARS = 300;
 const CPA_GUARD_MIN_SPEND_DOLLARS = 800;
@@ -89,35 +91,43 @@ function routeLineOf(campaign) {
 
 /**
  * Pure: what one line of a route-areas record means for its campaign.
- * For `pest` when `pest_route_fill_window` is present (Nov 29 two-phase ruling):
- *   - >= 44 weekly stops across next 4 scheduled workdays -> 1% stop floor (reserves 1 callback slot/day).
- *   - < 38 weekly stops -> Phase 1 static 32-ZIP Core Corridor list, base budget.
- *   - 38..43 weekly stops -> Phase 2 dynamic open-day ZIPs across next 4 workdays.
+ * For `pest` when `pest_route_fill_window` is present (multi-tech open-stop capacity):
+ *   - No staffed open pest workday OR 0 open callback-reserved slots -> 1% stop floor.
+ *   - >= 1 open callback-reserved slot -> static 32-ZIP Core Corridor list, base budget.
  * Otherwise preserves the 2-day route-areas decision.
  */
 function decidePestTwoPhase(record, window) {
   const daysCount = (window.workdays || []).length;
   const stops = Number(window.weekly_stops || 0);
+  const hasCapacity = window.staffed_capacity != null && Number.isFinite(Number(window.staffed_capacity));
+  const staffedCapacity = hasCapacity ? Number(window.staffed_capacity) : FLOOR_WEEKLY_STOPS;
+  const openStops = window.open_stops != null && Number.isFinite(Number(window.open_stops))
+    ? Number(window.open_stops)
+    : Math.max(0, staffedCapacity - stops);
+  const capacityMeta = hasCapacity ? { staffed_capacity: staffedCapacity, open_stops: openStops } : {};
+  const atCapacity = stops >= staffedCapacity || openStops <= 0;
   if (window.has_open_staffed_day === false) {
     return {
       line: 'pest',
       budget_mode: 'stop',
-      phase: stops >= FLOOR_WEEKLY_STOPS ? 'floor' : 'unscheduled',
+      phase: atCapacity ? 'floor' : 'unscheduled',
       weekly_stops: stops,
+      ...capacityMeta,
       zips: [],
       areas: [],
-      reason: `Route rule: no staffed open pest workday across next ${daysCount} workdays (${stops} weekly stops)`,
+      reason: `Route rule: no staffed open pest workday across next ${daysCount} workdays (${stops}/${staffedCapacity} weekly stops)`,
     };
   }
-  if (stops >= FLOOR_WEEKLY_STOPS) {
+  if (atCapacity) {
     return {
       line: 'pest',
       budget_mode: 'stop',
       phase: 'floor',
       weekly_stops: stops,
+      ...capacityMeta,
       zips: [],
       areas: [],
-      reason: `Route rule: pest at ${stops} stops across next ${daysCount} workdays (>= ${FLOOR_WEEKLY_STOPS} floor)`,
+      reason: `Route rule: pest at ${stops}/${staffedCapacity} stops across next ${daysCount} workdays (0 open slots)`,
     };
   }
   const coreZips = Array.isArray(record.core_corridor_zips) ? record.core_corridor_zips : [];
@@ -127,6 +137,7 @@ function decidePestTwoPhase(record, window) {
       budget_mode: 'stop',
       phase: 'core_corridor',
       weekly_stops: stops,
+      ...capacityMeta,
       zips: [],
       areas: [],
       reason: `Route rule: Core Corridor has no configured ZIPs (${stops} weekly stops)`,
@@ -137,9 +148,10 @@ function decidePestTwoPhase(record, window) {
     budget_mode: 'base',
     phase: 'core_corridor',
     weekly_stops: stops,
+    ...capacityMeta,
     zips: coreZips,
     areas: [...(routeAreas.CORE_CORRIDOR_AREAS || [])],
-    reason: `Route rule: Core Corridor (${stops} < ${FLOOR_WEEKLY_STOPS} weekly stops, ${coreZips.length} ZIPs)`,
+    reason: `Route rule: Core Corridor (${stops}/${staffedCapacity} weekly stops, ${openStops} open, ${coreZips.length} ZIPs)`,
   };
 }
 
@@ -222,7 +234,7 @@ async function countTargets(campaign, decision, geo) {
   try {
     const geoRead = await getGoogleAds().readCampaignGeoTargets(campaign.platform_campaign_id);
     if (!geoRead) return { targets: { ...base, error: 'Google did not answer the location read' }, diff: emptyDiff };
-    if (!geoRead.search) return { targets: { ...base, error: 'the Google campaign is not a Search campaign' }, diff: emptyDiff };
+    if (!geoRead.search) return { targets: { ...base, nonSearch: true, error: 'the Google campaign is not a Search campaign' }, diff: emptyDiff };
     // Checked on every run, also when the list is already right: with "Presence or interest" the ad shows outside it.
     if (!geoRead.presenceOnly) {
       return { targets: { ...base, error: 'the campaign location option is not "Presence": set it in Google Ads' }, diff: emptyDiff };
@@ -285,6 +297,8 @@ const compactCampaign = (c) => {
   };
   if (c.phase) out.phase = c.phase;
   if (c.weekly_stops != null) out.weekly_stops = c.weekly_stops;
+  if (c.staffed_capacity != null) out.staffed_capacity = c.staffed_capacity;
+  if (c.open_stops != null) out.open_stops = c.open_stops;
   if (c.cpa_guard) out.cpa_guard = c.cpa_guard;
   if (c.monthly_cap_guard) out.monthly_cap_guard = c.monthly_cap_guard;
   if (c.push) out.push = c.push;
@@ -663,6 +677,12 @@ async function saveLastPushDates(conn, dates, now) {
     .merge({ value: JSON.stringify(dates), updated_at: now });
 }
 
+function isInWeeklyCooldown(lastPushDate, todayEt) {
+  if (!lastPushDate) return false;
+  const elapsed = diffDateOnlyDays(lastPushDate, todayEt);
+  return elapsed === null || elapsed < ROUTINE_PUSH_COOLDOWN_DAYS;
+}
+
 /** Validates base budget, 1% stop floor, shared spend cap, and current-budget equality. */
 function computeBudgetPlan(campaign, mode) {
   const baseBudget = parseFloat(campaign.daily_budget_base);
@@ -678,7 +698,9 @@ function computeBudgetPlan(campaign, mode) {
   const expectedCents = Math.round(targetBudget * 100);
   const currentParsed = parseFloat(campaign.daily_budget_current);
   const currentCents = Number.isFinite(currentParsed) ? Math.round(currentParsed * 100) : null;
-  const budgetMatches = campaign.budget_mode === mode && currentCents === expectedCents;
+  const budgetMatches = mode === 'stop'
+    ? campaign.budget_mode === 'stop' && currentCents !== null && currentCents <= expectedCents
+    : campaign.budget_mode === mode && currentCents === expectedCents;
   const isDecrease = currentCents !== null && currentCents > expectedCents;
   return { ok: true, baseBudget, targetBudget, budgetMatches, isDecrease };
 }
@@ -701,12 +723,17 @@ async function syncGeoTargetsLocked(conn, campaign, diff, todayEt) {
     const synced = await getGoogleAds().syncCampaignZipTargets(campaign.platform_campaign_id, {
       addGeoIds: diff.add,
       removeResourceNames: diff.remove,
+      verifyReadback: true,
     });
     if (!synced || !synced.ok) {
       logger.error(`[ads-route-fill] ${campaign.campaign_name}: geo target sync failed; skipping budget raise`);
-      return { ok: false, error: 'Google Ads location update failed' };
+      return {
+        ok: false,
+        mutated: Boolean(synced?.mutated),
+        error: synced?.readbackFailed ? 'Google Ads location read-back failed' : 'Google Ads location update failed',
+      };
     }
-    return { ok: true, added: synced.added, removed: synced.removed };
+    return { ok: true, mutated: true, added: synced.added, removed: synced.removed };
   });
 }
 
@@ -722,6 +749,8 @@ async function pushCampaignBudget(campaign, decision, budgetPlan, todayEt) {
     allowSameModeReconcile: true,
     respectActiveHold: true,
     holdCheckDate: todayEt,
+    verifyReadback: true,
+    ...(decision.budget_mode === 'stop' ? { preventRaise: true } : {}),
   });
   if (result?.skipped === 'budget_hold') {
     return {
@@ -732,63 +761,80 @@ async function pushCampaignBudget(campaign, decision, budgetPlan, todayEt) {
       amount: Number(campaign.daily_budget_current),
     };
   }
+  const appliedAmount = Number.isFinite(Number(result?.newBudget)) ? Number(result.newBudget) : budgetPlan.targetBudget;
   return {
     ok: true,
     changed: !result?.noop,
     mode: decision.budget_mode,
-    amount: budgetPlan.targetBudget,
+    amount: appliedAmount,
   };
 }
 
-/** Pre-flight skip reason for one campaign before any Google Ads write, or null if eligible to push. */
-function livePushSkipReason({ campaign, decision, targets, diff }, { todayEt, lastPushDates, hasProblems, budgetPlan }) {
+function preflightSkipReason({ campaign, decision, targets, problems: campaignProblems = [] }, { todayEt, budgetPlan }) {
   if (campaign.status !== 'active') return 'campaign_not_active';
-  if ((decision.budget_mode !== 'stop' && hasProblems) || !targets.ok || !decision.budget_mode) return 'preflight_failed';
+  if (!campaign.platform_campaign_id || !decision.budget_mode || targets.nonSearch) return 'preflight_failed';
+  if (decision.budget_mode !== 'stop' && (campaignProblems.length > 0 || !targets.ok)) return 'preflight_failed';
   if (hasActiveOwnerHold(campaign.metadata, todayEt)) return 'budget_hold';
-  if (!lastPushDates) return 'daily_lock_unreadable';
-  const safetyStopReduction = decision.budget_mode === 'stop'
-    && (decision.monthly_cap_guard?.tripped || decision.cpa_guard?.tripped)
-    && budgetPlan.isDecrease;
-  if (lastPushDates[campaign.id] === todayEt && !safetyStopReduction) return 'daily_limit_reached';
   if (!budgetPlan.ok) return budgetPlan.skipped;
-  const hasGeoChange = decision.budget_mode === 'base' && (diff.add.length > 0 || diff.remove.length > 0);
-  if (!hasGeoChange && budgetPlan.budgetMatches) return 'no_change';
   return null;
 }
 
-/** Executes the once-daily live push for one campaign. Never throws. */
-async function pushCampaignLive(item, { todayEt, lastPushDates, hasProblems, conn, now }) {
+function routineCadenceSkipReason(campaignId, { todayEt, hourEt, lastPushDates }) {
+  if (hourEt < ROUTINE_PUSH_MIN_HOUR_ET) return 'outside_push_window';
+  if (!lastPushDates) return 'daily_lock_unreadable';
+  if (isInWeeklyCooldown(lastPushDates[campaignId], todayEt)) return 'weekly_cooldown';
+  return null;
+}
+
+function hasGeoDiff(decision, diff) {
+  return decision.budget_mode === 'base' && (diff.add.length > 0 || diff.remove.length > 0);
+}
+
+/** Pre-flight skip reason for one campaign before any Google Ads write, or null if eligible to push. */
+function livePushSkipReason(item, { todayEt, hourEt, lastPushDates, budgetPlan }) {
+  const preflight = preflightSkipReason(item, { todayEt, budgetPlan });
+  if (preflight) return preflight;
+  const { campaign, decision, diff } = item;
+  if (!hasGeoDiff(decision, diff) && budgetPlan.budgetMatches) return 'no_change';
+  const isDownwardStop = decision.budget_mode === 'stop' && budgetPlan.isDecrease;
+  return isDownwardStop ? null : routineCadenceSkipReason(campaign.id, { todayEt, hourEt, lastPushDates });
+}
+
+async function stampPushCooldown(conn, lastPushDates, campaignId, todayEt, now) {
+  if (!lastPushDates) return false;
+  lastPushDates[campaignId] = todayEt;
+  await saveLastPushDates(conn, lastPushDates, now);
+  return true;
+}
+
+/** Executes the live push for one campaign (weekly for routine base/ZIP pushes, immediate for downward stops). Never throws. */
+async function pushCampaignLive(item, { todayEt, hourEt, lastPushDates, conn, now }) {
   const { campaign, decision, diff } = item;
   try {
     const budgetPlan = computeBudgetPlan(campaign, decision.budget_mode);
-    const skipped = livePushSkipReason(item, { todayEt, lastPushDates, hasProblems, budgetPlan });
+    const skipped = livePushSkipReason(item, { todayEt, hourEt, lastPushDates, budgetPlan });
     if (skipped) return { attempted: false, skipped };
 
     let geoResult = { added: 0, removed: 0 };
-    let dailyLockStamped = false;
-    if (decision.budget_mode === 'base' && (diff.add.length > 0 || diff.remove.length > 0)) {
+    let lockStamped = false;
+    if (hasGeoDiff(decision, diff)) {
       const geoRes = await syncGeoTargetsLocked(conn, campaign, diff, todayEt);
       if (geoRes.skipped) return { attempted: false, skipped: geoRes.skipped };
+      // Stamp the per-campaign cooldown date whenever Google accepted a live geo mutation so a
+      // read-back or budget push failure can never authorize a repeat targeting rewrite during cooldown.
+      if (geoRes.mutated) lockStamped = await stampPushCooldown(conn, lastPushDates, campaign.id, todayEt, now);
       if (!geoRes.ok) return { attempted: true, ok: false, step: 'geo_targets', error: geoRes.error };
       geoResult = { added: geoRes.added, removed: geoRes.removed };
-      // Stamp the ET daily lock immediately after Google accepts a live geo mutation so a
-      // subsequent budget push failure can never authorize a second targeting rewrite today.
-      lastPushDates[campaign.id] = todayEt;
-      await saveLastPushDates(conn, lastPushDates, now);
-      dailyLockStamped = true;
     }
 
     const budgetResult = await pushCampaignBudget(campaign, decision, budgetPlan, todayEt);
-    if (!dailyLockStamped && budgetResult.skipped) return { attempted: false, skipped: budgetResult.skipped };
+    if (!lockStamped && budgetResult.skipped) return { attempted: false, skipped: budgetResult.skipped };
     if (!budgetResult.ok) {
       logger.error(`[ads-route-fill] ${campaign.campaign_name}: budget push failed: ${budgetResult.error}`);
       return { attempted: true, ok: false, step: 'budget', geo: geoResult, error: budgetResult.error };
     }
 
-    if (!dailyLockStamped) {
-      lastPushDates[campaign.id] = todayEt;
-      await saveLastPushDates(conn, lastPushDates, now);
-    }
+    if (!lockStamped) await stampPushCooldown(conn, lastPushDates, campaign.id, todayEt, now);
     logger.info(`[ads-route-fill] ${campaign.campaign_name}: live push ok (geo +${geoResult.added} -${geoResult.removed}, `
       + `budget ${budgetResult.changed ? `${budgetResult.mode} $${budgetResult.amount}` : 'unchanged'})`);
     return {
@@ -843,8 +889,33 @@ function applyStopDecision(decision, guardKey, guardResult, reason) {
   decision.reason = reason;
 }
 
+function markGuardFailure(item, problems, message) {
+  if (item.decision.budget_mode !== 'stop') {
+    item.decision.budget_mode = null;
+    item.decision.zips = [];
+  }
+  item.problems.push(message);
+  problems.push(message);
+}
+
+function applyMonthlyCapStop(picked, monthlyCap) {
+  for (const { decision } of picked) {
+    if (decision.cpa_guard?.tripped) {
+      decision.monthly_cap_guard = monthlyCap;
+      continue;
+    }
+    applyStopDecision(
+      decision,
+      'monthly_cap_guard',
+      monthlyCap,
+      `Monthly cap guard: $${monthlyCap.monthSpend} combined Google Search + LSA spend reached $${MONTHLY_COMBINED_CAP_DOLLARS}/mo ceiling`,
+    );
+  }
+}
+
 async function applyCpaGuards(conn, picked, problems, now) {
-  for (const { campaign, decision } of picked) {
+  for (const item of picked) {
+    const { campaign, decision } = item;
     try {
       const cpaGuard = await evaluateCpaGuard(conn, campaign, { now });
       if (!cpaGuard.tripped) continue;
@@ -853,45 +924,22 @@ async function applyCpaGuards(conn, picked, problems, now) {
         : `CPA guard: $${cpaGuard.spend} spent with ${cpaGuard.wonCustomers} won customer(s) (> $${CPA_GUARD_MAX_COST_PER_WON_DOLLAR}/won)`;
       applyStopDecision(decision, 'cpa_guard', cpaGuard, reason);
     } catch (err) {
-      if (decision.budget_mode !== 'stop') {
-        decision.budget_mode = null;
-        decision.zips = [];
-      }
-      problems.push(`${campaign.campaign_name}: CPA guard check failed (${err.message})`);
+      markGuardFailure(item, problems, `${campaign.campaign_name}: CPA guard check failed (${err.message})`);
     }
   }
   try {
     const monthlyCap = await evaluateMonthlyCapGuard(conn, { now });
     if (monthlyCap.tripped) {
-      for (const { decision } of picked) {
-        if (decision.cpa_guard?.tripped) {
-          decision.monthly_cap_guard = monthlyCap;
-          continue;
-        }
-        applyStopDecision(
-          decision,
-          'monthly_cap_guard',
-          monthlyCap,
-          `Monthly cap guard: $${monthlyCap.monthSpend} combined Google Search + LSA spend reached $${MONTHLY_COMBINED_CAP_DOLLARS}/mo ceiling`,
-        );
-      }
+      applyMonthlyCapStop(picked, monthlyCap);
       return;
     }
     if (!monthlyCap.syncIncomplete) return;
-    for (const { campaign, decision } of picked) {
-      if (decision.budget_mode !== 'stop') {
-        decision.budget_mode = null;
-        decision.zips = [];
-      }
-      problems.push(`${campaign.campaign_name}: Monthly spend sync incomplete (${monthlyCap.staleJobs.join(', ')})`);
+    for (const item of picked) {
+      markGuardFailure(item, problems, `${item.campaign.campaign_name}: Monthly spend sync incomplete (${monthlyCap.staleJobs.join(', ')})`);
     }
   } catch (err) {
-    for (const { campaign, decision } of picked) {
-      if (decision.budget_mode !== 'stop') {
-        decision.budget_mode = null;
-        decision.zips = [];
-      }
-      problems.push(`${campaign.campaign_name}: Monthly cap guard check failed (${err.message})`);
+    for (const item of picked) {
+      markGuardFailure(item, problems, `${item.campaign.campaign_name}: Monthly cap guard check failed (${err.message})`);
     }
   }
 }
@@ -913,23 +961,28 @@ async function lookupRunGeoTargets(picked) {
   }
 }
 
+function shouldNotifyCpaStop(item, pushResult) {
+  return pushResult.attempted === true
+    && pushResult.ok === true
+    && Boolean(item.decision.cpa_guard?.tripped)
+    && pushResult.budget?.mode === 'stop'
+    && Boolean(pushResult.budget?.changed);
+}
+
 async function applyLivePushes(conn, evaluated, run, problems, now) {
   if (!isLivePushEnabled()) return;
   const todayEt = etDateString(now);
+  const hourEt = etParts(now).hour;
   const lastPushDates = await loadLastPushDates(conn);
-  const hasProblems = problems.length > 0;
   for (const item of evaluated) {
-    const pushResult = await pushCampaignLive(item, { todayEt, lastPushDates, hasProblems, conn, now });
+    const pushResult = await pushCampaignLive(item, { todayEt, hourEt, lastPushDates, conn, now });
     item.entry.push = pushResult;
     if (pushResult.skipped) item.entry.push_skipped = pushResult.skipped;
     if (pushResult.attempted && pushResult.ok === false) {
       problems.push(`${item.campaign.campaign_name}: live push failed (${pushResult.error || 'unknown error'})`);
       continue;
     }
-    if (pushResult.attempted && pushResult.ok === true
-      && item.decision.cpa_guard?.tripped
-      && pushResult.budget?.mode === 'stop'
-      && pushResult.budget?.changed) {
+    if (shouldNotifyCpaStop(item, pushResult)) {
       await notifyCpaGuardTripped(item.campaign, now);
     }
   }
@@ -948,16 +1001,20 @@ async function recordRun({ now = new Date(), conn = db } = {}) {
 
   const record = routeAreas.buildRouteAreas(await routeAreas.loadRouteAreasInput(conn, now));
   await attachPestRouteFillWindow(conn, now, record, campaigns);
-  const picked = campaigns.map((c) => ({ campaign: c, decision: decideLine(record, routeLineOf(c)) }));
+  const picked = campaigns.map((c) => ({ campaign: c, decision: decideLine(record, routeLineOf(c)), problems: [] }));
   await applyCpaGuards(conn, picked, problems, now);
   const { geo, geoError } = await lookupRunGeoTargets(picked);
 
   const run = { at: now.toISOString(), tick: record.tick, mode: isLivePushEnabled() ? 'live' : 'shadow', dates: record.dates, campaigns: [] };
   const evaluated = [];
-  for (const { campaign, decision } of picked) {
+  for (const item of picked) {
+    const { campaign, decision } = item;
     const { targets, diff } = await campaignTargets(campaign, decision, { geo, geoError });
     const problem = applyTargets(decision, targets, campaign);
-    if (problem) problems.push(problem);
+    if (problem) {
+      item.problems.push(problem);
+      problems.push(problem);
+    }
     const entry = {
       campaign_id: campaign.id,
       platform_campaign_id: campaign.platform_campaign_id || null,
@@ -967,7 +1024,7 @@ async function recordRun({ now = new Date(), conn = db } = {}) {
       targets,
     };
     run.campaigns.push(entry);
-    evaluated.push({ campaign, decision, targets, diff, entry });
+    evaluated.push({ campaign, decision, targets, diff, entry, problems: item.problems });
     logger.info(`[ads-route-fill] ${campaign.campaign_name} (${decision.line}, ${campaign.status}): ${decision.budget_mode || 'no decision'}, `
       + `${decision.zips.length} ZIPs${targetsNote(targets)}`);
   }
@@ -1003,6 +1060,8 @@ module.exports = {
   ROUTE_LINES,
   PHASE2_MIN_WEEKLY_STOPS,
   FLOOR_WEEKLY_STOPS,
+  ROUTINE_PUSH_COOLDOWN_DAYS,
+  ROUTINE_PUSH_MIN_HOUR_ET,
   MAX_CLICK_CPC_CAP_DOLLARS,
   CPA_GUARD_ZERO_LEAD_SPEND_DOLLARS,
   CPA_GUARD_MIN_SPEND_DOLLARS,

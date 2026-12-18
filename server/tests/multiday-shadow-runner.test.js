@@ -1,0 +1,206 @@
+'use strict';
+
+const featureGates = require('../config/feature-gates');
+const { runMultidayShadowIfEnabled, loadShadowSnapshot, findHourlyInfeasibleIds } = require('../services/auto-dispatch/multiday-shadow-runner');
+
+describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
+  test('gate parser defaults to off, rejects non-shadow truthy values, and skips all DB reads when off', async () => {
+    const prev = process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+    try {
+      delete process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+      expect(featureGates.autoDispatchMultidaySolverMode()).toBe('off');
+      process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = 'true';
+      expect(featureGates.autoDispatchMultidaySolverMode()).toBe('off');
+      process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = 'shadow';
+      expect(featureGates.autoDispatchMultidaySolverMode()).toBe('shadow');
+
+      delete process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+      const throwingConn = jest.fn(() => { throw new Error('must not query DB when gate is off'); });
+      const res = await runMultidayShadowIfEnabled({ conn: throwingConn, now: new Date('2026-12-18T09:40:00Z') });
+      expect(res).toEqual({ status: 'off' });
+      expect(throwingConn).not.toHaveBeenCalled();
+    } finally {
+      if (prev === undefined) delete process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+      else process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = prev;
+    }
+  });
+
+  test('shadow mode fails closed (degraded=true, 0 moves) when blackout/calendar guards cannot be read', async () => {
+    const prev = process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+    try {
+      process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = 'shadow';
+      const mockConn = (table) => {
+        if (table === 'schedule_blackout_dates' || table === 'system_settings') {
+          throw new Error('simulated DB read outage');
+        }
+        const rows = table === 'technicians'
+          ? [{ id: 'tech-1', name: 'Adam', shift_start: '08:00', shift_end: '17:00', work_days: [3, 4, 5, 6, 0] }]
+          : table === 'scheduled_services'
+            ? [
+              { id: 's-1', scheduled_date: '2026-12-24', window_start: '09:00', window_end: '11:00', technician_id: 'tech-1', customer_id: 'c-1', lat: 27.588, lng: -82.426, service_type: 'Pest Control', is_recurring: true },
+              { id: 's-2', scheduled_date: '2026-12-24', window_start: '11:00', window_end: '13:00', technician_id: null, customer_id: 'c-2', lat: null, lng: null, service_type: 'Pest Control', is_recurring: true },
+            ]
+            : [];
+        const chain = {
+          leftJoin: () => chain, where: () => chain, whereNull: () => chain, whereNotNull: () => chain,
+          whereIn: () => chain, whereBetween: () => chain, whereRaw: () => chain,
+          select: () => (table === 'technicians' ? Promise.resolve(rows) : chain),
+          limit: () => Promise.resolve(rows),
+          first: () => Promise.resolve(null),
+          then: (res, rej) => Promise.resolve(rows).then(res, rej),
+        };
+        return chain;
+      };
+      const res = await runMultidayShadowIfEnabled({ conn: mockConn, now: new Date('2026-12-18T09:40:00Z'), horizonDays: 10 });
+      expect(res.status).toBe('shadow');
+      expect(res.degraded).toBe(true);
+      expect(res.moves).toEqual([]);
+      expect(res.lockedUnits).toBe(2);
+    } finally {
+      if (prev === undefined) delete process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+      else process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = prev;
+    }
+  });
+
+  test('handles secondary property preference overrides and catalog-linked assessments without crashing', async () => {
+    const prev = process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+    try {
+      process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = 'shadow';
+      const mockConn = (table) => {
+        const data = {
+          technicians: [{ id: 'tech-1', name: 'Adam', shift_start: '08:00', shift_end: '17:00', work_days: [3, 4, 5, 6, 0] }],
+          scheduled_services: [
+            {
+              id: 'assess-1', status: 'confirmed', scheduled_date: '2026-12-24', window_start: '09:00', window_end: '11:00',
+              technician_id: 'tech-1', customer_id: 'c-1', property_id: 'prop-2', lat: 27.588, lng: -82.426,
+              service_type: 'Custom Consult Name', catalog_service_key: 'lawn_inspection', is_recurring: true, customer_active: true,
+            },
+          ],
+          property_preferences: [{ customer_id: 'c-1', preferred_day: 'thursday', mowing_days: 'wednesday' }],
+          property_preference_overrides: [{ property_id: 'prop-2', customer_id: 'c-1', overrides: { mowing_days: 'friday' } }],
+        };
+        const rows = data[table] || [];
+        const chain = {
+          leftJoin: () => chain, where: () => chain, whereNull: () => chain, whereNotNull: () => chain,
+          whereIn: () => chain, whereNotIn: () => chain, whereBetween: () => chain, whereRaw: () => chain,
+          groupBy: () => chain, orderBy: () => chain,
+          select: () => (table === 'scheduled_services' ? chain : Promise.resolve(rows)),
+          limit: () => Promise.resolve(rows),
+          first: () => Promise.resolve(null),
+          then: (res, rej) => Promise.resolve(rows).then(res, rej),
+        };
+        return chain;
+      };
+      const res = await runMultidayShadowIfEnabled({ conn: mockConn, now: new Date('2026-12-18T09:40:00Z'), horizonDays: 10 });
+      expect(res.status).toBe('shadow');
+      expect(res.lockedUnits).toBe(1);
+      expect(res.moves).toEqual([]);
+    } finally {
+      if (prev === undefined) delete process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+      else process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = prev;
+    }
+  });
+
+  test('deducts tech_schedule_blocks and timed calendar_reminders from shadow day capacity and blocks destination days', async () => {
+    const mockConn = (table) => {
+      const data = {
+        technicians: [{ id: 'tech-1', name: 'Adam', shift_start: '08:00', shift_end: '17:00', work_days: [3, 4, 5, 6, 0] }],
+        scheduled_services: [],
+        tech_schedule_blocks: [{ id: 'blk-1', date: '2026-12-23', technician_id: 'tech-1', start_time: '10:00:00', end_time: '13:00:00', title: 'Doctor' }],
+        calendar_reminders: [{ id: 'rem-1', reminder_date: '2026-12-24', assigned_to_id: 'tech-1', reminder_time: '14:00:00', duration_minutes: 60, status: 'active', title: 'Vendor walk' }],
+      };
+      const rows = data[table] || [];
+      const chain = {
+        leftJoin: () => chain, where: () => chain, whereNot: () => chain, whereNull: () => chain, whereNotNull: () => chain,
+        whereIn: () => chain, whereNotIn: () => chain, whereBetween: () => chain, whereRaw: () => chain,
+        groupBy: () => chain, orderBy: () => chain,
+        select: () => (table === 'scheduled_services' ? chain : Promise.resolve(rows)),
+        limit: () => Promise.resolve(rows),
+        first: () => Promise.resolve(null),
+        then: (res, rej) => Promise.resolve(rows).then(res, rej),
+      };
+      return chain;
+    };
+    const snap = await loadShadowSnapshot(mockConn, new Date('2026-12-18T09:40:00Z'), 8);
+    expect(snap.degraded).toBe(false);
+    const dec23 = snap.days.find((d) => d.date === '2026-12-23');
+    const dec24 = snap.days.find((d) => d.date === '2026-12-24');
+    const dec25 = snap.days.find((d) => d.date === '2026-12-25');
+    expect(dec23.isBlackout).toBe(true);
+    expect(dec23.maxWorkMin).toBe(360); // 540 - 180
+    expect(dec24.isBlackout).toBe(true);
+    expect(dec24.maxWorkMin).toBe(480); // 540 - 60
+    expect(dec25.isBlackout).toBe(false);
+    expect(dec25.maxWorkMin).toBe(540);
+  });
+
+  test('rejects hourly-infeasible destination moves via arrival-route simulator', () => {
+    const busyRow = (id, start, end) => ({
+      id, scheduled_date: '2026-12-24', technician_id: 'tech-1', status: 'confirmed',
+      window_start: start, window_end: end, estimated_duration_minutes: 120,
+      lat: 27.588, lng: -82.426, customer_id: `c-${id}`, service_type: 'Pest Control',
+    });
+    // Destination day 2026-12-24 is completely packed 08:00-17:00 with locked 2h appointments
+    const rawRows = [
+      busyRow('b1', '08:00', '10:00'),
+      busyRow('b2', '10:00', '12:00'),
+      busyRow('b3', '12:00', '14:00'),
+      busyRow('b4', '14:00', '16:00'),
+      busyRow('b5', '16:00', '17:00'),
+      { id: 'mover', scheduled_date: '2026-12-23', technician_id: 'tech-1', status: 'confirmed', window_start: '09:00', window_end: '11:00', estimated_duration_minutes: 60, lat: 27.588, lng: -82.426, customer_id: 'c-m', service_type: 'Pest Control' },
+    ];
+    const snapshot = {
+      rawRows, dayBlocks: [],
+      days: [{ date: '2026-12-24', technicianId: 'tech-1', shiftStartMin: 8 * 60, shiftEndMin: 17 * 60, startPoint: { lat: 27.4331, lng: -82.4057 } }],
+    };
+    const rejected = findHourlyInfeasibleIds(
+      [{ serviceId: 'mover', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' }],
+      snapshot,
+      new Date('2026-12-18T09:40:00Z'),
+    );
+    expect(rejected.has('mover')).toBe(true);
+
+    // Co-visit pair preserves aggregate work duration in simRows and honors technician shiftEndMin
+    const shortShiftSnap = {
+      rawRows: [
+        { id: 'co-1', visit_id: 'vg-1', scheduled_date: '2026-12-23', technician_id: 'tech-1', status: 'confirmed', window_start: '09:00', window_end: '10:00', estimated_duration_minutes: 60, lat: 27.588, lng: -82.426, customer_id: 'c-1', service_type: 'Custom A' },
+        { id: 'co-2', visit_id: 'vg-1', scheduled_date: '2026-12-23', technician_id: 'tech-1', status: 'confirmed', window_start: '09:00', window_end: '10:00', estimated_duration_minutes: 60, lat: 27.588, lng: -82.426, customer_id: 'c-1', service_type: 'Custom B' },
+        { id: 'next-m', scheduled_date: '2026-12-23', technician_id: 'tech-1', status: 'confirmed', window_start: '10:00', window_end: '11:00', estimated_duration_minutes: 60, lat: 27.589, lng: -82.425, customer_id: 'c-2', service_type: 'Custom C' },
+      ],
+      dayBlocks: [],
+      // Shift 08:00-11:00 (180 min) can fit the 120-min co-visit pair (plus travel from HQ) but NOT another 60-min stop after it
+      days: [{ date: '2026-12-24', technicianId: 'tech-1', shiftStartMin: 8 * 60, shiftEndMin: 11 * 60, startPoint: { lat: 27.4331, lng: -82.4057 } }],
+    };
+    const coRej = findHourlyInfeasibleIds(
+      [
+        { serviceId: 'co-1', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
+        { serviceId: 'co-2', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
+        { serviceId: 'next-m', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
+      ],
+      shortShiftSnap,
+      new Date('2026-12-18T09:40:00Z'),
+    );
+    expect(coRej.has('next-m')).toBe(true);
+
+    // Sub-60-min recurring co-visit (lawn 20m + mosquito 30m = 50m) preserves aggregate 50m on initial check
+    const sub60Snap = {
+      rawRows: [
+        { id: 'lm-1', visit_id: 'vg-50', scheduled_date: '2026-12-23', technician_id: 'tech-1', status: 'confirmed', window_start: '09:00', window_end: '10:00', is_recurring: true, lat: 27.4331, lng: -82.4057, customer_id: 'c-5', service_type: 'Lawn Care' },
+        { id: 'lm-2', visit_id: 'vg-50', scheduled_date: '2026-12-23', technician_id: 'tech-1', status: 'confirmed', window_start: '09:00', window_end: '10:00', is_recurring: true, lat: 27.4331, lng: -82.4057, customer_id: 'c-5', service_type: 'Mosquito Control' },
+      ],
+      dayBlocks: [],
+      // Shift 08:00-08:40 (40 min) fits 20m alone but CANNOT fit the combined 50m co-visit
+      days: [{ date: '2026-12-24', technicianId: 'tech-1', shiftStartMin: 8 * 60, shiftEndMin: 8 * 60 + 40, startPoint: { lat: 27.4331, lng: -82.4057 } }],
+    };
+    const sub60Rej = findHourlyInfeasibleIds(
+      [
+        { serviceId: 'lm-1', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
+        { serviceId: 'lm-2', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
+      ],
+      sub60Snap,
+      new Date('2026-12-18T09:40:00Z'),
+    );
+    expect(sub60Rej.has('lm-1')).toBe(true);
+    expect(sub60Rej.has('lm-2')).toBe(true);
+  });
+});

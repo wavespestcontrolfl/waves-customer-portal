@@ -104,6 +104,7 @@ const SOURCES = {
   domyown: 'domyown_shipment',
   gemplers: 'gemplers_shipment',
   homedepot: 'homedepot_delivery',
+  sprayerdepot: 'sprayerdepot_shipment',
   stickermule: 'stickermule_delivery',
   tipco: 'tipco_delivery',
 };
