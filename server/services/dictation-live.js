@@ -144,6 +144,7 @@ function handleUpstream(session, event) {
     session.committedItem = String(event.item_id || '');
     maybeFinishStop(session);
   } else if (type === 'conversation.item.input_audio_transcription.failed') {
+    recordDictationFailure('live', 'transcription_failed');
     segmentFor(session, event.item_id).done = true;
     maybeFinishStop(session);
   } else if (type === 'error') {
@@ -319,6 +320,7 @@ async function onStart(socket, payload, ack, WebSocketImpl) {
     const { ws } = session;
     session.openTimer = setTimeout(() => {
       if (!session.ready) {
+        recordDictationFailure('live', 'open_timeout');
         reply({ ok: false, reason: 'open_timeout' });
         endSession(session, 'open_timeout');
       }
@@ -336,7 +338,9 @@ async function onStart(socket, payload, ack, WebSocketImpl) {
     });
     ws.on('error', (err) => {
       // The error text is not logged: a handshake failure can echo request details.
-      logger.warn(`[dictation-live] upstream socket error name=${String(err?.name || 'Error').slice(0, 40)}`);
+      const errName = String(err?.name || 'Error').slice(0, 40);
+      logger.warn(`[dictation-live] upstream socket error name=${errName}`);
+      recordDictationFailure('live', `socket_${errName}`);
       if (!session.ready) reply({ ok: false, reason: 'open_failed' });
       endSession(session, 'upstream_error');
     });
