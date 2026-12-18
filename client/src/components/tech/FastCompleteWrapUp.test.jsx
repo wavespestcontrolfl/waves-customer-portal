@@ -448,40 +448,43 @@ describe('next scheduled visit', () => {
   });
 });
 
-describe('spot & flag for office', () => {
-  test('hidden by default when spotFlagEnabled is off and omits fieldSpotFlag from fields()', async () => {
-    await show();
+describe('fieldSpotFlag Undo restore & Wrap-up boundary', () => {
+  test('omits buried Spot & flag block inside Wrap-up and omits fieldSpotFlag from fields() when untouched', async () => {
+    setRole('admin');
+    await show({ spotFlagEnabled: true });
     expect(screen.queryByRole('button', { name: 'Spot & flag for office' })).toBeNull();
     expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
   });
 
-  test('stays collapsed by default when spotFlagEnabled is true without adding fieldSpotFlag to fields() or showing any prices', async () => {
-    await show({ spotFlagEnabled: true });
-    expect(screen.getByRole('button', { name: 'Spot & flag for office' })).toBeTruthy();
-    expect(screen.queryByLabelText('Spot and flag note')).toBeNull();
-    expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
-    expect(document.body.textContent).not.toMatch(/\$/);
-  });
-
-  test('selecting a service and optional note posts fieldSpotFlag when enabled, and Clear removes it', async () => {
-    await show({ spotFlagEnabled: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Spot & flag for office' }));
-    expect(screen.getByText(/Sends to the office — eligible services also get an office review draft \(no price shown or sent to the customer\)\./)).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Lawn Care' }));
-    const noteInput = screen.getByLabelText('Spot and flag note');
-    expect(noteInput.maxLength).toBe(300);
-    fireEvent.change(noteInput, { target: { value: '  Chinch bugs near curb  ' } });
-
+  test('restores fieldSpotFlag (including photoId, observationKey, grassType, note) after 60s Undo', async () => {
+    setRole('admin');
+    const photoId = '11111111-2222-4333-8444-555555555555';
+    await show({
+      spotFlagEnabled: true,
+      service: {
+        ...SERVICE,
+        restoredFromUndo: {
+          autoGenerateReport: true,
+          fieldSpotFlag: {
+            serviceKey: 'lawn_care',
+            observationKey: 'thin_brown_turf',
+            grassType: 'st_augustine',
+            photoId,
+            note: 'Thin area by mailbox',
+          },
+        },
+      },
+    });
     expect(wrapUp.fields()).toEqual({
       ...FOUR_FLAGS,
-      fieldSpotFlag: { serviceKey: 'lawn_care', note: 'Chinch bugs near curb' },
+      fieldSpotFlag: {
+        serviceKey: 'lawn_care',
+        observationKey: 'thin_brown_turf',
+        grassType: 'st_augustine',
+        photoId,
+        note: 'Thin area by mailbox',
+      },
     });
-    expect(document.body.textContent).not.toMatch(/\$/);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
-    expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
-    expect(screen.getByRole('button', { name: 'Spot & flag for office' })).toBeTruthy();
   });
 });
 

@@ -28,8 +28,6 @@ import {
 } from '../../lib/completion-review-timing';
 import {
   REENTRY_MAX,
-  SPOT_FLAG_CHOICES,
-  SPOT_FLAG_NOTE_MAX,
   customTimeProblem,
   exclusionQuoteHref,
   sameDayExclusionPromptCopy,
@@ -52,9 +50,24 @@ const REENTRY_STEPS = { exterior: 5, interior: 15 };
 const NEXT_VISIT_DATE = { weekday: 'short', month: 'short', day: 'numeric' };
 const INITIAL_CHOICE = { sendSms: true, includePayLink: true, requestReview: true, reviewOptOutReason: null, reviewTiming: REVIEW_TIMING_DEFAULT, reviewCustomAt: '', adjusted: '', nextVisitNote: '', spotFlag: null };
 
+function restoredSpotFlagFrom(draft) {
+  const raw = draft?.fieldSpotFlag;
+  if (!raw || typeof raw !== 'object' || typeof raw.serviceKey !== 'string' || !raw.serviceKey.trim()) return null;
+  return {
+    serviceKey: raw.serviceKey.trim(),
+    observationKey: typeof raw.observationKey === 'string' ? raw.observationKey : '',
+    grassType: typeof raw.grassType === 'string' ? raw.grassType : '',
+    photoId: typeof raw.photoId === 'string' ? raw.photoId : '',
+    photoUrl: '',
+    note: typeof raw.note === 'string' ? raw.note : '',
+  };
+}
+
 function initialWrapUpChoice(service) {
   const draft = service?.restoredFromUndo;
-  if (!draft || draft.autoGenerateReport !== true) return INITIAL_CHOICE;
+  if (!draft || typeof draft !== 'object') return INITIAL_CHOICE;
+  const spotFlag = restoredSpotFlagFrom(draft);
+  if (draft.autoGenerateReport !== true) return spotFlag ? { ...INITIAL_CHOICE, spotFlag } : INITIAL_CHOICE;
   return {
     ...INITIAL_CHOICE,
     ...(typeof draft.sendCompletionSms === 'boolean' ? { sendSms: draft.sendCompletionSms } : {}),
@@ -65,6 +78,7 @@ function initialWrapUpChoice(service) {
     ...(typeof draft.nextVisitAdjustmentNote === 'string'
       ? { nextVisitNote: draft.nextVisitAdjustmentNote }
       : (typeof draft.nextVisitNote === 'string' ? { nextVisitNote: draft.nextVisitNote } : {})),
+    ...(spotFlag ? { spotFlag } : {}),
   };
 }
 
@@ -95,11 +109,34 @@ function useRestoreComposerDraft(composer, service) {
   }, [composer, service?.restoredFromUndo]);
 }
 
-export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, customerConcern, omitAutoTiming, noPayLink, reviewMarker, spotFlagEnabled = false, onChecking }) {
+function makeFieldFindingPhotoUploader(serviceId, requestRef) {
+  return async (file) => {
+    if (!serviceId || !requestRef.current) return null;
+    const fd = new FormData();
+    fd.append('photo', file, file.name || 'yard-finding.jpg');
+    return requestRef.current(`/admin/dispatch/${encodeURIComponent(serviceId)}/field-finding-photo`, { method: 'POST', body: fd });
+  };
+}
+
+function spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, service, requestRef }) {
+  const spotFlagOn = spotFlagEnabled === true && reviewMarker !== true;
+  const serviceId = service?.id || null;
+  return {
+    spotFlagOn,
+    viewFields: {
+      spotFlagEnabled: spotFlagOn,
+      fieldFindingContext: fieldFindingContext || null,
+      serviceId,
+      uploadFieldFindingPhoto: makeFieldFindingPhotoUploader(serviceId, requestRef),
+    },
+  };
+}
+
+export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, customerConcern, omitAutoTiming, noPayLink, reviewMarker, spotFlagEnabled, fieldFindingContext, onChecking }) {
   const enabled = gate === true;
-  const spotFlagOn = spotFlagEnabled === true;
   const requestRef = useRef(request);
   requestRef.current = request;
+  const { spotFlagOn, viewFields: spotFlagView } = spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, service, requestRef });
   const isAdmin = enabled && getAdminUser()?.role === 'admin';
   const [choice, setChoice] = useState(() => initialWrapUpChoice(service));
   const composer = useVisitFollowUpComposerState(); useRestoreComposerDraft(composer, service);
@@ -195,7 +232,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       notice,
       // No pay-link row where the text carries no pay link.
       willInvoice: billing.willInvoice && !noPayLink,
-      spotFlagEnabled: spotFlagOn,
+      ...spotFlagView,
       composerMeta: review.composerMeta, composer, previewStatus: review.previewStatus, onRetryPreview: review.retryPreview, request: (...a) => requestRef.current(...a),
       payerBanner: billing.payerBanner,
       visit1TrappingPrompt: sameDayExclusionPromptCopy(service) ? { href: exclusionQuoteHref(service), isAdmin, copy: sameDayExclusionPromptCopy(service) } : null,
@@ -301,68 +338,6 @@ function NextVisitBlock({ nextVisit, note, onNote }) {
   );
 }
 
-function SpotFlagBlock({ spotFlag, onChange }) {
-  const [open, setOpen] = useState(Boolean(spotFlag?.serviceKey));
-  const selectedKey = spotFlag?.serviceKey || '';
-  const note = spotFlag?.note || '';
-
-  return (
-    <div className="tech-wrapup-block">
-      <span className="tech-product-editor-label">Spot &amp; flag for office</span>
-      {!open ? (
-        <Button type="button" variant="secondary" className="tech-visit-action" onClick={() => setOpen(true)}>
-          Spot &amp; flag for office
-        </Button>
-      ) : (
-        <>
-          <p className="tech-visit-muted">Sends to the office — eligible services also get an office review draft (no price shown or sent to the customer).</p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {SPOT_FLAG_CHOICES.map((option) => {
-              const active = selectedKey === option.key;
-              return (
-                <button
-                  key={option.key}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onChange({ serviceKey: option.key, note })}
-                  className={active ? 'ui-choice-chip ui-choice-chip-selected' : 'ui-choice-chip'}
-                  style={{ fontSize: 14, minHeight: 40, padding: '0 12px' }}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
-          {selectedKey ? (
-            <Input
-              className="tech-visit-control"
-              type="text"
-              aria-label="Spot and flag note"
-              maxLength={SPOT_FLAG_NOTE_MAX}
-              value={note}
-              placeholder="What did you spot? (optional, office only)"
-              onChange={(e) => onChange({ serviceKey: selectedKey, note: e.target.value })}
-            />
-          ) : null}
-          <div>
-            <Button
-              type="button"
-              variant="secondary"
-              className="tech-visit-action"
-              onClick={() => {
-                onChange(null);
-                setOpen(false);
-              }}
-            >
-              Clear
-            </Button>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
 function Visit1TrappingPrompt({ prompt }) {
   if (!prompt) return null;
   return (
@@ -398,7 +373,7 @@ export function Visit1TrappingExclusionPrompt({ service }) {
 
 export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
   if (!wrapUp?.enabled) return null;
-  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner, spotFlagEnabled, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request } = wrapUp.view;
+  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request } = wrapUp.view;
   return (
     <section className="tech-visit-choice-section tech-wrapup" aria-label="Wrap-up">
       <div className="tech-visit-section-head">
@@ -427,7 +402,6 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
         />
       )}
       {nextVisit && <NextVisitBlock nextVisit={nextVisit} note={choice.nextVisitNote} onNote={set('nextVisitNote')} />}
-      {spotFlagEnabled && <SpotFlagBlock spotFlag={choice.spotFlag} onChange={set('spotFlag')} />}
       {notice && <p className="tech-visit-feedback" role="alert">{notice}</p>}
     </section>
   );
