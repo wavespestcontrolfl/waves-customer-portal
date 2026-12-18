@@ -78,6 +78,7 @@ function stripHandTypedEmailSignOff(text) {
 
 const { appendSavedGmailSignatureHtml } = require('../email/send-message');
 const { phoneIdentityKey, phoneMatchDigits } = require('../../utils/phone');
+const { dateOnlyString } = require('../../utils/date-only');
 
 function isUsableReplacementPhone(raw) {
   const text = String(raw || '').trim();
@@ -144,18 +145,12 @@ function blockingVisitReason(visit) {
   return parts.join(', ') || 'priced visit';
 }
 
-function formatVisitDate(raw) {
-  if (!raw) return 'unscheduled';
-  if (raw instanceof Date) return raw.toISOString().slice(0, 10);
-  return String(raw).slice(0, 10);
-}
-
 function formatBlockingPricedVisits(visits, isBlockingVisit) {
   const blocking = (visits || []).filter(isBlockingVisit);
   const items = blocking.slice(0, 10).map((v) => ({
     id: v.id,
     service_type: v.service_type || 'visit',
-    scheduled_date: formatVisitDate(v.scheduled_date),
+    scheduled_date: dateOnlyString(v.scheduled_date) || 'unscheduled',
     status: v.status || null,
     source_estimate_id: v.source_estimate_id || null,
     reason: blockingVisitReason(v),
