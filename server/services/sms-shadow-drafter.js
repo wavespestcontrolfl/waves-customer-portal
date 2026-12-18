@@ -1841,7 +1841,7 @@ const PEST_COMPLAINT_TIEBREAK = Object.freeze([
   { label: 'anger', anger: true, source: "angry|furious|upset|frustrated|disappointed|unacceptable|ridiculous|terrible|awful|outraged|livid|fed\\s+up|sick\\s+of|sick\\s+and\\s+tired|worst" },
   { label: 'property damage', source: 'damag\\w*' },
   { label: 'a refund/credit demand', source: 'refund\\w*' },
-  { label: 'a dispute over what happened or over billing', source: "disput\\w*|chargeback|charged\\s+(?:me\\s+)?(?:wrong|twice|again|incorrect\\w*)|(?:double|over|wrongly|incorrectly)[- ]?charg\\w*" },
+  { label: 'a dispute over what happened or over billing', source: "disput\\w*|chargeback|charged\\s+(?:me\\s+)?(?:wrong|twice|again|incorrect\\w*)|(?:double|over|wrongly|incorrectly)[- ]?charg\\w*|(?:payment|charge|card|auto[- ]?pay)\\s+(?:failed|declined|did\\s+not\\s+go\\s+through|didn['’]t\\s+go\\s+through|error|issue|problem|dropped|stopped)|(?:failed|declined)\\s+(?:payment|charge|card|auto[- ]?pay)" },
   // Codex round-44 P2: a cancel HAND-OFF is request / threat language — "I want to cancel", "going to cancel", "please cancel my plan",
   // "I'm cancelling", "cancel my service" — never a past-tense description ("the tech canceled yesterday's appointment").
   { label: 'a threat to cancel over it', source: "(?:want(?:ed)?|wanna|going|gonna|plan(?:ning)?|need(?:ed)?|ready|decid\\w+|think(?:ing)?|consider(?:ing)?|about|trying|try|please|pls|will|would|should|may|might|could|gotta|have|like|let['’]?s)\\s+(?:to\\s+|of\\s+|about\\s+)?(?:be\\s+)?(?:just\\s+|probably\\s+|go\\s+ahead\\s+and\\s+)?cancel(?:l?ing)?\\b|(?:i|we)['’](?:ll|d)\\s+(?:be\\s+)?(?:just\\s+|probably\\s+|go\\s+ahead\\s+and\\s+)?cancel(?:l?ing)?\\b|cancel(?:l?ing)?\\s+(?:my|our|the|this|that|it|them|everything|all|service|plan|account|membership|subscription|program|contract|agreement|autopay|us|me|now|(?:on|for|after|before|by|until|starting|effective|tomorrow|today|tonight|next|following|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|[a-z]+['’]s)\\b|(?:i['’]?m|we['’]?re|i\\s+am|we\\s+are)\\s+(?:just\\s+)?cancel(?:l?ing)\\b|(?:i|we)\\s+(?:just\\s+)?cancel\\b|(?:want|need|like|request(?:ing)?)\\s+(?:a\\s+)?cancell?ation\\b|cancell?ation\\s+(?:please|pls|request)\\b|(?:(?:want(?:ed)?|wanna|need(?:ed)?|would\\s+like|['’]d\\s+like|like|gotta)\\s+(?:to\\s+(?:have|get)\\s+)?|(?:please|pls|just|(?:can|could|would|will)\\s+(?:you|u|we)(?:\\s+please)?|go\\s+ahead\\s+and)\\s+(?:(?:have|get)\\s+)?|\\bget\\s+)(?:(?:my|our|the|this|that|it|them|everything|all|us|me|service|plan|account|membership|subscription|program|contract|agreement|autopay|visit|appointment|[a-z]+['’]s)\\s+){1,4}cancell?ed\\b|(?:needs?\\s+to|should|must|has\\s+to|have\\s+to)\\s+be\\s+cancell?ed\\b|(?<![\\w'’])cancel(?:l?ing)?(?=\\s*(?:[.!?,;:–—]|$|please\\b|pls\\b|now\\b|asap\\b))" },
@@ -5465,12 +5465,11 @@ function validateOpenLoopAnswer({ reply, factsBlock, intendedActions = null, off
 // with the gate off. The follow-up wording check moved to validateNoFollowupPromise (owner 2026-11-25): no draft quotes it any more.
 const B1_SENT_OBJECT = '(?:link|text|email|e-mail|report|quote|proposal|photos?|pictures?|estimate|invoice|booking page)';
 const B1_CLAIMED_SEND_RES = [
-  new RegExp(`(?<!\\b(?:we|i|you|they)\\s+)\\b${B1_SENT_OBJECT}s?(?:['’](?:s|re))?\\b(?:(?!(?:\\b(?:when|if|while|tech\\w*)\\b|[.?!])).){0,55}\\b(?:being sent|on (?:its|the|their|your) way|coming (?:your way|shortly|soon|right over|now)|headed your way|going out|will be (?:sent|texted|emailed)|(?:is|are) (?:sent|texted|emailed) (?:now|right now|right away))\\b`, 'i'),
-  new RegExp(`\\b(?:i['’]m|i am|we['’]re|we are|i['’]ll|i will|we['’]ll|we will|let me)\\s+(?:be\\s+)?(?:sending|send|texting|text|emailing|email)\\b[^.?!]{0,50}\\b${B1_SENT_OBJECT}s?\\b`, 'i'),
+  new RegExp(`(?<!\\b(?:we|i|you|they)\\s+)\\b${B1_SENT_OBJECT}s?(?:['’](?:s|re))?\\b(?:(?!(?:\\b(?:when|if|while)\\b|[.?!])).){0,55}\\b(?:being sent|on (?:its|the|their|your) way|coming (?:your way|shortly|soon|right over|now)|headed your way|going out|will be (?:sent|texted|emailed)|(?:is|are) (?:sent|texted|emailed) (?:now|right now|right away))\\b`, 'gi'),
+  new RegExp(`\\b(?:i['’]m|i am|we['’]re|we are|i['’]ll|i will|we['’]ll|we will|let me)\\s+(?:be\\s+)?(?:sending|send|texting|text|emailing|email)\\b[^.?!]{0,50}\\b${B1_SENT_OBJECT}s?\\b`, 'gi'),
 ];
 const B1_PASSIVE_FUTURE_SEND_RE = new RegExp(`\\b(?:you(?:['’]ll|\\s+will)\\s+(?:get|receive)|watch\\s+for|expect)\\b[^.?!]{0,35}\\b${B1_SENT_OBJECT}s?\\b`, 'i');
 const B1_CARRIES_LINK_RE = /https?:\/\/\S+\/\S+|\b[a-z0-9-]+\.(?:com|net|org)\/\S+|\/l\/\w+/i;
-const B1_CLAUSE_SPLIT_RE = /(?<=[.!?])\s+|\n+|;\s*|(?:,\s*|\s+\b(?:and|but)\b\s+)(?=(?:your|the|a|our|we(?:['’]ll|\s+will|['’]re|\s+are)|i(?:['’]ll|\s+will|['’]m|\s+am)|you(?:['’]ll|\s+will)|watch|expect)\b)/i;
 const B1_OFFICE_ACTION_RE = /\b(?:the\s+)?(?:office|team|teammate|team member|someone|somebody|a person|dispatch|staff)\b[^.?!]{0,25}?\b(?:will|['’]ll|is going to|are going to|gonna)\s+(?:be\s+)?(?:confirm|cancel|add|move|call|email|send|text)\w*/i;
 const B1_NAME_GREETING_RE = /^\s*(?:[Hh]i|[Hh]ello|[Hh]ey)\b[\s,!.-]*[A-Z][a-z]+/;
 const B1_ONGOING_THREAD_MS = 3 * 24 * 60 * 60 * 1000;
@@ -5480,9 +5479,9 @@ function wavesTextedRecently(context, now = Date.now()) {
 }
 const ONGOING_THREAD_HINT = 'ONGOING THREAD: Waves texted this customer within the last three days. Do not open the reply with Hi, Hello or Hey and a name; just answer.';
 function hasUncarriedClaimedSend(text) {
-  const clauses = String(text || '').split(B1_CLAUSE_SPLIT_RE).map((s) => s.trim()).filter(Boolean);
-  return clauses.some((s) => B1_PASSIVE_FUTURE_SEND_RE.test(s)
-    || (B1_CLAIMED_SEND_RES.some((re) => re.test(s)) && !B1_CARRIES_LINK_RE.test(s)));
+  const sentences = String(text || '').split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+  return sentences.some((s) => B1_PASSIVE_FUTURE_SEND_RE.test(s)
+    || B1_CLAIMED_SEND_RES.some((re) => [...s.matchAll(re)].some((m) => !B1_CARRIES_LINK_RE.test(s.slice(m.index)))));
 }
 function validateB1Promises({ reply, context = null }) {
   if (!smsPromptB1Live() || !reply) return { ok: true, violations: [] };

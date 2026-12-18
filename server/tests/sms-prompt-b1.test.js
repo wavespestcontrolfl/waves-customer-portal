@@ -200,7 +200,9 @@ describe('validateB1Promises', () => {
     'Your link is on its way.',
     "Your link's on its way.",
     'Your link to book your free re-service is on its way.',
+    'Your report from the technician is on its way.',
     'Your report’s coming soon.',
+    "I'll send a receipt and your booking link.",
     "We'll text you the link shortly.",
     'The quote is being sent over.',
     'Your report will be sent today.',
@@ -514,6 +516,20 @@ describe('re-service offer validation with openings', () => {
     expect(d.validateOfferedTimes({ offeredTimes: offered, openTimesDays: days, reply: exampleReply, factsBlock: facts }).ok).toBe(true);
     expect(d.validateReserviceOffer({ ...base, reply: exampleReply, factsBlock: facts, intendedActions: link, offeredTimes: offered }).ok).toBe(true);
     expect(d.validateReplyPromises({ reply: exampleReply, factsBlock: facts, inboundMessage: base.inboundMessage, intendedActions: link }).ok).toBe(true);
+  });
+
+  test('failed charge or autopay error beside a pest report suppresses the owed re-service offer so ABSTAIN + needs_person converges', () => {
+    const facts = factsWithOpenings();
+    const d = freshDrafter();
+    const res = d.validateReserviceOffer({
+      ...base,
+      inboundMessage: 'The ants are back again. My autopay failed.',
+      reply: '',
+      factsBlock: facts,
+      intendedActions: [{ type: 'escalate', note: 'needs_person' }],
+      offeredTimes: [],
+    });
+    expect(res).toEqual({ ok: true, violations: [] });
   });
 
   test('openings on: declared times pass; book_appointment is still refused', () => {
