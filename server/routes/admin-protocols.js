@@ -2226,6 +2226,7 @@ router.get('/job-card/products', async (req, res, next) => {
     if (q.length < 2) return res.json({ enabled: true, products: [] });
     const products = await db('products_catalog')
       .where(function activeProducts() { this.where({ active: true }).orWhereNull('active'); })
+      .where(function selectableOrUnknown() { this.where('tech_selectable', true).orWhereNull('tech_selectable'); })
       .where(function searchProducts() {
         this.whereILike('name', `%${q}%`).orWhereILike('category', `%${q}%`).orWhereILike('active_ingredient', `%${q}%`);
       })

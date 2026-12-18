@@ -171,11 +171,18 @@ function familyConvert(amount, unit, capUnit) {
   return rateInUnit(amount, unit, capUnit) || 0;
 }
 
-// The history rows a v13 yearly amount cap counts: the product's own, or, when the cap says the label's maximum is shared (Advion Insect
-// Granule and the pest-control Advion WDG Granular are one granule, EPA 100-1483), every catalog row with that EPA number.
+// The history rows a v13 yearly amount cap counts: the product's own, or, when the cap says the label's maximum is shared
+// across EPA registration number(s) (Advion 100-1483; liquid azoxystrobin+propiconazole Headway 100-1216 / Strobe Pro SC
+// 53883-418 / AzProp Select 89442-41), every catalog row in that EPA set plus the product itself.
 function amountHistoryProducts(query, database, product, limit) {
-  if (!limit.history_epa_reg_number) return query.where('pah.product_id', product.id);
-  return query.whereIn('pah.product_id', database('products_catalog').where({ epa_reg_number: limit.history_epa_reg_number }).select('id'));
+  const epas = Array.isArray(limit.history_epa_reg_numbers) && limit.history_epa_reg_numbers.length
+    ? limit.history_epa_reg_numbers
+    : (limit.history_epa_reg_number ? [limit.history_epa_reg_number] : null);
+  if (!epas) return query.where('pah.product_id', product.id);
+  return query.where((qb) => qb
+    .where('pah.product_id', product.id)
+    .orWhereIn('pah.product_id', database('products_catalog').whereIn('epa_reg_number', epas).select('id'))
+    .orWhereIn('pah.epa_registration_number', epas));
 }
 
 // One earlier application as a share of a v13 yearly amount cap (the synthetic row of lawn-v13-count-caps):
