@@ -152,6 +152,7 @@ import CustomerMovingCardV2 from "./CustomerMovingCardV2";
 import CustomerGeocodeReviewPanel, { confirmDiscardDraft } from "./CustomerGeocodeReviewPanel";
 import CustomerPropertiesPanelV2 from "./CustomerPropertiesPanelV2";
 import CancelPlanDialog from "./CancelPlanDialog";
+import Customer360ContactAccessCard from "./Customer360ContactAccessCard";
 import {
   EditChurnReasonField,
   applyChurnReasonToPayload,
@@ -10085,7 +10086,6 @@ function CustomerRecipientDetails({
     );
   return (
     <div className="mt-4">
-      {" "}
       <SectionTitle>Contacts &amp; Recipients</SectionTitle>
       <p className="text-14 text-ink-secondary">
         Account contact: {[c.firstName, c.lastName].filter(Boolean).join(" ")}
@@ -10144,6 +10144,7 @@ function CustomerRecipientDetails({
           ))}
         </div>
         <CustomerContactNotificationChoices customerId={c.id} isAdmin={isAdmin} refreshKey={profileVersion} />
+        <Customer360ContactAccessCard customerId={c.id} isAdmin={isAdmin} refreshKey={profileVersion} />
         <CustomerReminderContacts customerId={c.id} isAdmin={isAdmin} refreshKey={profileVersion} />
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-3">
           <label className="block">
