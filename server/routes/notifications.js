@@ -241,7 +241,7 @@ function channelValue(value, appPreferences = false) {
 // them (`includeChannels: false`) — otherwise a secondary property's local
 // default channels would clobber the account channels when the client merges a
 // property response into the top-level prefs.
-function preferencePayload(prefs = {}, { includeChannels = true, appPreferences = false, emailAvailable = true, channelEmailAvailable = true } = {}) {
+function preferencePayload(prefs = {}, { includeChannels = true, appPreferences = false, emailAvailable = true, channelEmailAvailable = true, ownerEmailEnabled = true } = {}) {
   const billingChannelsAvailable = gateEnvValue('GATE_BILLING_NOTIFICATION_CHANNELS');
   return {
     appointmentConfirmation: prefs.appointment_confirmation !== false,
@@ -272,7 +272,7 @@ function preferencePayload(prefs = {}, { includeChannels = true, appPreferences 
       // Per-notification delivery channel (sms | email | both)
       appointmentConfirmationChannel: channelValue(prefs.appointment_confirmation_channel, appPreferences),
       serviceReminder72hChannel: channelValue(prefs.service_reminder_72h_channel, appPreferences),
-      serviceReminder24hChannel: resolve24hChannelForRow(prefs, { hasEmail: channelEmailAvailable, appPreferences }),
+      serviceReminder24hChannel: resolve24hChannelForRow(prefs, { hasEmail: channelEmailAvailable, ownerEmailEnabled, appPreferences }),
       enRouteChannel: channelValue(prefs.en_route_channel, appPreferences),
       techArrivedChannel: channelValue(prefs.tech_arrived_channel, appPreferences),
       // Billing delivery channels reuse the migration-104 columns so the
@@ -511,7 +511,7 @@ function preferenceChangeItems(updates = {}, before = {}, afterPrefs = {}, optio
       oldValue = billingChannelsPayload(before, { emailAvailable: options.emailAvailable !== false })[key];
     }
     else if (key === 'serviceReminder24hChannel') {
-      oldValue = resolve24hChannelForRow(before, { hasEmail: options.channelEmailAvailable !== false, appPreferences: options.appPreferences !== false });
+      oldValue = resolve24hChannelForRow(before, { hasEmail: options.channelEmailAvailable !== false, ownerEmailEnabled: options.ownerEmailEnabled !== false, appPreferences: options.appPreferences !== false });
     }
     else if (CHANNEL_PREF_KEYS.has(key)) oldValue = channelValue(oldRaw, true);
     else oldValue = oldRaw !== false;
@@ -617,7 +617,7 @@ async function loadPreferencePayload(req) {
       tech_arrived_channel: channelPrefs.tech_arrived_channel,
       service_complete_channel: channelPrefs.service_complete_channel,
       push_enabled: channelPrefs.push_enabled,
-    }, { appPreferences: appPreferencesAvailable(req), emailAvailable: billingHasEmail, channelEmailAvailable: accountHasEmail }),
+    }, { appPreferences: appPreferencesAvailable(req), emailAvailable: billingHasEmail, channelEmailAvailable: accountHasEmail, ownerEmailEnabled: channelPrefs.email_enabled !== false }),
     // Channels are account-level and the senders fall back to the account
     // primary's email on a secondary property (#1995 E), so the portal's
     // Email/Both offer keys on the ACCOUNT having an address — not on the
@@ -1225,7 +1225,7 @@ router.put('/preferences', async (req, res, next) => {
       }
       const lockedExisting = lockedPrefs.get(String(req.customerId)) || existing || {};
       const lockedPrimary = lockedPrefs.get(String(primaryId)) || existingPrimary || {};
-      auditBefore = { ...lockedExisting };
+      auditBefore = { ...lockedExisting, __ownerEmailEnabled: lockedPrimary.email_enabled !== false };
       for (const col of CHANNEL_DB_COLUMNS) auditBefore[col] = lockedPrimary[col];
       if (checksBillingEmail) {
         const lockedCustomer = await trx('customers').where({ id: req.customerId }).first('email');

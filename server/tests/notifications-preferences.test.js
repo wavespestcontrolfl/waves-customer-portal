@@ -373,6 +373,8 @@ describe('GATE_REMINDER_24H_ALWAYS_EMAIL portal sync and opt-out', () => {
       .toMatchObject({ serviceReminder24hChannel: 'sms' });
     expect(preferencePayload({ service_reminder_24h_channel: 'sms', email_enabled: false }, { channelEmailAvailable: true }))
       .toMatchObject({ serviceReminder24hChannel: 'sms' });
+    expect(preferencePayload({ service_reminder_24h_channel: 'sms', email_enabled: true }, { channelEmailAvailable: true, ownerEmailEnabled: false }))
+      .toMatchObject({ serviceReminder24hChannel: 'sms' });
     expect(preferencePayload({ service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: true }, { channelEmailAvailable: true }))
       .toMatchObject({ serviceReminder24hChannel: 'sms' });
     expect(preferencePayload({ service_reminder_24h_channel: 'push' }, { appPreferences: true, channelEmailAvailable: true }))

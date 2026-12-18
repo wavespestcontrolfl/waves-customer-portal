@@ -85,7 +85,7 @@ function resolve24hChannelForRow(row, options = {}) {
   return resolve24hChannel(row?.service_reminder_24h_channel, {
     explicitChoice: row?.service_reminder_24h_channel_explicit === true,
     smsEnabled: row?.sms_enabled !== false,
-    emailEnabled: row?.email_enabled !== false,
+    emailEnabled: row?.email_enabled !== false && row?.__ownerEmailEnabled !== false && options.ownerEmailEnabled !== false,
     hasEmail: options.hasEmail !== false,
     appPreferences: options.appPreferences !== false,
   });

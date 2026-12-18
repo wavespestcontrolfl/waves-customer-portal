@@ -31,7 +31,7 @@ const NotificationService = require('../services/notification-service');
 const { getAppointmentContacts } = require('../services/customer-contact');
 const AppointmentReminders = require('../services/appointment-reminders');
 
-const { apptChannel, resolve72hChannel, resolve24hChannel, recheckFenced24hChannel, resolveConfirmationChannel, deliverConfirmation, isOneTimeVisit, deliverAppointmentNotice, deliverConfirmationByChannel, getReminderPrefs } = AppointmentReminders._test;
+const { apptChannel, resolve72hChannel, resolve24hChannel, recheckFenced24hChannel, withReminderSendFence, resolveConfirmationChannel, deliverConfirmation, isOneTimeVisit, deliverAppointmentNotice, deliverConfirmationByChannel, getReminderPrefs } = AppointmentReminders._test;
 const { isEnabled, reminder24hAlwaysEmailLive } = require('../config/feature-gates');
 
 // Minimal knex-style chainable mock. first() resolves null so the
@@ -1139,11 +1139,11 @@ describe('resolve24hChannel & GATE_REMINDER_24H_ALWAYS_EMAIL (24h always-email p
   });
 
   test('getReminderPrefs surfaces reminder24hChannelExplicit from primary and hasAccountEmail from customer/primary', async () => {
-    // Secondary property with no own email inherits primary's email and explicit Text flag
+    // Secondary property with no own email inherits primary's email, explicit Text flag, primaryCustomerId, and primary email_enabled=false
     setQueues({
       notification_prefs: [
-        firstChain({ service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: false }),
-        firstChain({ service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: true }),
+        firstChain({ service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: false, email_enabled: true }),
+        firstChain({ service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: true, email_enabled: false }),
       ],
       customers: [
         firstChain({ account_id: 'acct-1', is_primary_profile: false, email: null }),
@@ -1153,6 +1153,8 @@ describe('resolve24hChannel & GATE_REMINDER_24H_ALWAYS_EMAIL (24h always-email p
     const secondary = await getReminderPrefs('secondary-1');
     expect(secondary.reminder24hChannelExplicit).toBe(true);
     expect(secondary.hasAccountEmail).toBe(true);
+    expect(secondary.emailEnabled).toBe(false);
+    expect(secondary.primaryCustomerId).toBe('primary-1');
 
     // Primary customer with no email marks hasAccountEmail=false
     setQueues({
@@ -1217,54 +1219,84 @@ describe('resolve24hChannel & GATE_REMINDER_24H_ALWAYS_EMAIL (24h always-email p
     expect(answers.get('c-sec-off')).toBe(false);
   });
 
-  test('recheckFenced24hChannel honors concurrent portal opt-outs under lock on both daytime and night-skip paths', async () => {
+  test('recheckFenced24hChannel honors concurrent portal opt-outs under lock and returns fresh rawPrefs on both paths', async () => {
     reminder24hAlwaysEmailLive.mockReturnValue(true);
     const row = { customer_id: 'c1', scheduled_service_id: 'ss1' };
+    const staleRaw = { appointment_notify_primary: true };
+    const prefsOf = (reminder24hChannel) => ({ reminder24hChannel, raw: staleRaw });
 
     // Non-promoted channel performs zero DB reads
     db.mockImplementation(() => { throw new Error('unexpected DB read'); });
-    await expect(recheckFenced24hChannel(row, 'sms', 'sms')).resolves.toEqual({ channel: 'sms' });
-    await expect(recheckFenced24hChannel(row, 'both', 'both', { nightSkip: true })).resolves.toEqual({ channel: 'both' });
+    await expect(recheckFenced24hChannel(row, prefsOf('sms'), 'sms')).resolves.toEqual({ channel: 'sms', rawPrefs: staleRaw });
+    await expect(recheckFenced24hChannel(row, prefsOf('both'), 'both', { nightSkip: true })).resolves.toEqual({ channel: 'both', rawPrefs: staleRaw });
 
-    // Customer tapped Text while scan was in flight -> daytime downgrades to 'sms', night-skip holds (no email!)
+    // Customer tapped Text and muted primary notices while scan was in flight -> daytime downgrades to 'sms' with fresh rawPrefs, night-skip holds
+    const optedTextRow = {
+      service_reminder_24h: true,
+      service_reminder_24h_channel: 'sms',
+      service_reminder_24h_channel_explicit: true,
+      sms_enabled: true,
+      email_enabled: true,
+      appointment_notify_primary: false,
+    };
     setQueues({
-      notification_prefs: [firstChain({ service_reminder_24h: true, service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: true, sms_enabled: true, email_enabled: true })],
+      notification_prefs: [firstChain(optedTextRow)],
       customers: [firstChain({ account_id: 'a1', is_primary_profile: true, email: 'c@example.com' })],
     });
-    await expect(recheckFenced24hChannel(row, 'sms', 'both')).resolves.toEqual({ channel: 'sms' });
+    await expect(recheckFenced24hChannel(row, prefsOf('sms'), 'both')).resolves.toEqual({ channel: 'sms', rawPrefs: optedTextRow });
 
     setQueues({
-      notification_prefs: [firstChain({ service_reminder_24h: true, service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: true, sms_enabled: true, email_enabled: true })],
+      notification_prefs: [firstChain(optedTextRow)],
       customers: [firstChain({ account_id: 'a1', is_primary_profile: true, email: 'c@example.com' })],
     });
-    await expect(recheckFenced24hChannel(row, 'sms', 'both', { nightSkip: true })).resolves.toEqual({ held: true, reason: 'preferences_changed' });
+    await expect(recheckFenced24hChannel(row, prefsOf('sms'), 'both', { nightSkip: true })).resolves.toEqual({ held: true, reason: 'preferences_changed' });
 
     // Customer turned email_enabled=false mid-scan -> daytime downgrades to 'sms', night-skip holds
+    const emailOffRow = { service_reminder_24h: true, service_reminder_24h_channel: 'sms', sms_enabled: true, email_enabled: false };
     setQueues({
-      notification_prefs: [firstChain({ service_reminder_24h: true, service_reminder_24h_channel: 'sms', sms_enabled: true, email_enabled: false })],
+      notification_prefs: [firstChain(emailOffRow)],
       customers: [firstChain({ account_id: 'a1', is_primary_profile: true, email: 'c@example.com' })],
     });
-    await expect(recheckFenced24hChannel(row, 'sms', 'both')).resolves.toEqual({ channel: 'sms' });
+    await expect(recheckFenced24hChannel(row, prefsOf('sms'), 'both')).resolves.toEqual({ channel: 'sms', rawPrefs: emailOffRow });
 
     // Customer turned off 24h reminder mid-scan -> daytime holds (neither text nor email sent)
     setQueues({
       notification_prefs: [firstChain({ service_reminder_24h: false, service_reminder_24h_channel: 'sms', sms_enabled: true, email_enabled: true })],
       customers: [firstChain({ account_id: 'a1', is_primary_profile: true, email: 'c@example.com' })],
     });
-    await expect(recheckFenced24hChannel(row, 'sms', 'both')).resolves.toEqual({ held: true, reason: 'preferences_changed' });
+    await expect(recheckFenced24hChannel(row, prefsOf('sms'), 'both')).resolves.toEqual({ held: true, reason: 'preferences_changed' });
 
-    // Still eligible under lock -> keeps 'both' on both paths
+    // Still eligible under lock -> keeps 'both' with fresh rawPrefs on both paths
+    const freshRow = { service_reminder_24h: true, service_reminder_24h_channel: 'sms', sms_enabled: true, email_enabled: true, appointment_notify_primary: false };
     setQueues({
-      notification_prefs: [firstChain({ service_reminder_24h: true, service_reminder_24h_channel: 'sms', sms_enabled: true, email_enabled: true })],
+      notification_prefs: [firstChain(freshRow)],
       customers: [firstChain({ account_id: 'a1', is_primary_profile: true, email: 'c@example.com' })],
     });
-    await expect(recheckFenced24hChannel(row, 'sms', 'both')).resolves.toEqual({ channel: 'both' });
+    await expect(recheckFenced24hChannel(row, prefsOf('sms'), 'both')).resolves.toEqual({ channel: 'both', rawPrefs: freshRow });
 
     setQueues({
-      notification_prefs: [firstChain({ service_reminder_24h: true, service_reminder_24h_channel: 'sms', sms_enabled: true, email_enabled: true })],
+      notification_prefs: [firstChain(freshRow)],
       customers: [firstChain({ account_id: 'a1', is_primary_profile: true, email: 'c@example.com' })],
     });
-    await expect(recheckFenced24hChannel(row, 'sms', 'both', { nightSkip: true })).resolves.toEqual({ channel: 'both' });
+    await expect(recheckFenced24hChannel(row, prefsOf('sms'), 'both', { nightSkip: true })).resolves.toEqual({ channel: 'both', rawPrefs: freshRow });
+  });
+
+  test('withReminderSendFence locks secondary and primary customer-comms in sorted order matching PUT /preferences', async () => {
+    const locked = [];
+    const trx = jest.fn(() => firstChain({ id: 'rem-1' }));
+    trx.raw = jest.fn(async (_sql, params) => { locked.push(params[0]); });
+    db.transaction = jest.fn(async (fn) => fn(trx));
+    const send = jest.fn(async () => true);
+
+    const out = await withReminderSendFence(
+      { id: 'rem-1', customer_id: 'z-secondary', appointment_time: new Date('2026-06-20T13:00:00.000Z') },
+      '24h',
+      send,
+      { extraLockCustomerId: 'a-primary' },
+    );
+    expect(out).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(locked).toEqual(['customer-comms:a-primary', 'customer-comms:z-secondary']);
   });
 
   test("'both' partial failure: SMS succeeds and email throws -> returns true (never re-texts) and raises no admin alert", async () => {
