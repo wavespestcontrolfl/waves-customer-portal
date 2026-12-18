@@ -12,6 +12,7 @@ const logger = require('./logger');
 const { scrubPansDetailed } = require('../utils/pan-scrub');
 const modelsConfig = require('../config/models');
 const { normalizeSmsPunctuation, validateProtectedFacts } = require('../utils/dictation-format');
+const { recordDictationFailure, recordDictationSuccess } = require('./dictation-health');
 
 const OPENAI_RESPONSES_API = 'https://api.openai.com/v1/responses';
 const DEFAULT_CLEANUP_MODEL = modelsConfig.OPENAI_FAST_INTERACTIVE || modelsConfig.MODELS?.OPENAI_FAST_INTERACTIVE || 'gpt-5.6-luna';
@@ -97,6 +98,7 @@ function buildCleanupPayload(raw, model, { context, channel }) {
 function acceptCleanupCandidate(data, raw, channel) {
   if ((data?.status && data.status !== 'completed') || data?.incomplete_details) {
     logger.warn(`[dictation-cleanup] incomplete output status=${String(data?.status || 'unknown').slice(0, 30)} rawChars=${raw.length}`);
+    recordDictationFailure('cleanup', `incomplete_${String(data?.status || 'unknown').slice(0, 20)}`);
     return { text: raw, cleaned: false };
   }
   const rawCandidate = extractOutputText(data);
@@ -107,6 +109,7 @@ function acceptCleanupCandidate(data, raw, channel) {
   }
   const scrubbed = scrubPansDetailed(candidate).text.trim();
   if (!scrubbed) return { text: raw, cleaned: false };
+  recordDictationSuccess('cleanup');
   return { text: scrubbed, cleaned: scrubbed !== raw };
 }
 
@@ -132,11 +135,14 @@ async function cleanupDictationTranscript(rawText, { fetchImpl = fetch, context 
     });
     if (!resp.ok) {
       logger.warn(`[dictation-cleanup] upstream status=${resp.status} rawChars=${raw.length}`);
+      recordDictationFailure('cleanup', `http_${resp.status}`);
       return { text: raw, cleaned: false };
     }
     return acceptCleanupCandidate(await resp.json(), raw, channel);
   } catch (err) {
-    logger.warn(`[dictation-cleanup] failed name=${String(err?.name || 'Error').slice(0, 40)} rawChars=${raw.length}`);
+    const errName = String(err?.name || 'Error').slice(0, 40);
+    logger.warn(`[dictation-cleanup] failed name=${errName} rawChars=${raw.length}`);
+    recordDictationFailure('cleanup', errName);
     return { text: raw, cleaned: false };
   } finally {
     clearTimeout(timer);
