@@ -2,6 +2,7 @@ const mockUpdates = [];
 const mockInserts = [];
 const mockMerges = [];
 let mockHistoryRow = null;
+let mockPersistedCited = null;
 const mockKeywords = [
   { id: 'kw-1', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 },
   { id: 'kw-2', keyword: 'termite treatment sarasota', primary_city: 'Sarasota', priority: 1 },
@@ -35,9 +36,13 @@ jest.mock('../models/db', () => {
           mockInserts.push(payload);
           return {
             onConflict: jest.fn((cols) => ({
-              merge: jest.fn(async (mergeSpec) => {
+              merge: jest.fn((mergeSpec) => {
                 mockMerges.push({ cols, mergeSpec });
-                return [1];
+                return {
+                  returning: jest.fn(async () => [{
+                    ai_overview_cited: mockPersistedCited !== null ? mockPersistedCited : payload.ai_overview_cited,
+                  }]),
+                };
               }),
             })),
           };
@@ -62,6 +67,7 @@ beforeEach(() => {
   mockInserts.length = 0;
   mockMerges.length = 0;
   mockHistoryRow = null;
+  mockPersistedCited = null;
   jest.clearAllMocks();
 });
 
@@ -222,5 +228,28 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(dash.citationCounts).toEqual({ 'orkin.com': 1, 'legacy-rival.com': 1 });
     expect(dash.results[0].sources).toHaveLength(2);
     expect(dash.results[0].aioPresent).toBe(true);
+  });
+
+  test('reports the persisted ai_overview_cited value when a concurrent populated rank snapshot wins the conflict', async () => {
+    mockHistoryRow = () => null;
+    mockPersistedCited = false;
+    dataforseo.serpOrganic.mockResolvedValue({
+      tasks: [{
+        result: [{
+          items: [{
+            type: 'ai_overview',
+            items: [{
+              type: 'ai_overview_element',
+              text: 'Waves Pest Control handles Bradenton pests.',
+              references: [{ domain: 'www.wavespestcontrol.com', url: 'https://www.wavespestcontrol.com/', title: 'Waves' }],
+            }],
+          }],
+        }],
+      }],
+    });
+
+    const res = await AIOverviewTracker.trackDaily();
+
+    expect(res).toEqual({ checked: 2, cited: 0, reused: 0 });
   });
 });

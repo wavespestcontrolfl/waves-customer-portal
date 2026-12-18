@@ -20,7 +20,7 @@ async function persistTodayAiOverview(keywordId, today, items, wavesCited, sourc
   const sourcesJson = JSON.stringify(sources);
   const competitorsJson = JSON.stringify(snapshot ? snapshot.competitorPositions : []);
 
-  await db('seo_rank_history').insert({
+  const rows = await db('seo_rank_history').insert({
     keyword_id: keywordId,
     check_date: today,
     organic_position: snapshot ? snapshot.organicPosition : null,
@@ -38,7 +38,9 @@ async function persistTodayAiOverview(keywordId, today, items, wavesCited, sourc
     ai_overview_cited: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN EXCLUDED.ai_overview_cited ELSE seo_rank_history.ai_overview_cited END`),
     ai_overview_sources: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN EXCLUDED.ai_overview_sources ELSE seo_rank_history.ai_overview_sources END`),
     competitor_positions: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN COALESCE(NULLIF(seo_rank_history.competitor_positions, '[]'::jsonb), EXCLUDED.competitor_positions) ELSE seo_rank_history.competitor_positions END`),
-  });
+  }).returning('ai_overview_cited');
+  const persisted = Array.isArray(rows) ? rows[0] : rows;
+  return persisted && typeof persisted.ai_overview_cited === 'boolean' ? persisted.ai_overview_cited : wavesCited;
 }
 
 function serpItemsFromResponse(data) {
@@ -70,8 +72,8 @@ class AIOverviewTracker {
     const { sources, wavesCited } = aio
       ? (extractAiOverviewSources ? extractAiOverviewSources(aio) : { sources: [], wavesCited: false })
       : { sources: [], wavesCited: false };
-    await persistTodayAiOverview(kw.id, today, items, wavesCited, sources, Boolean(aio));
-    return { reused: false, cited: wavesCited };
+    const persistedCited = await persistTodayAiOverview(kw.id, today, items, wavesCited, sources, Boolean(aio));
+    return { reused: false, cited: persistedCited };
   }
 
   async trackDaily() {
