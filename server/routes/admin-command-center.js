@@ -428,15 +428,7 @@ async function loadInvoiceStatusByVisitIds(visitRows) {
   const byVisit = new Map();
   const visitIds = visitRows.map((r) => r.id).filter(Boolean);
   if (!visitIds.length) return { ok: true, byVisit };
-  const combinedToVisits = new Map();
-  for (const r of visitRows) {
-    if (!r.first_application_invoice_id) continue;
-    const invKey = String(r.first_application_invoice_id);
-    const list = combinedToVisits.get(invKey) || [];
-    list.push(r.id);
-    combinedToVisits.set(invKey, list);
-  }
-  const combinedIds = [...combinedToVisits.keys()];
+  let ok = true;
   try {
     const rows = await db('invoices as i')
       .leftJoin('service_records as sr', 'sr.id', 'i.service_record_id')
@@ -444,7 +436,6 @@ async function loadInvoiceStatusByVisitIds(visitRows) {
       .where((q) => {
         q.whereIn('i.scheduled_service_id', visitIds)
           .orWhereIn('sr.scheduled_service_id', visitIds);
-        if (combinedIds.length) q.orWhereIn('i.id', combinedIds);
       })
       .orderBy('i.created_at', 'desc')
       .select('i.id', 'i.scheduled_service_id', 'sr.scheduled_service_id as sr_scheduled_service_id', 'i.status');
@@ -452,15 +443,24 @@ async function loadInvoiceStatusByVisitIds(visitRows) {
       const inv = { id: r.id, status: r.status };
       recordVisitInvoiceMatch(byVisit, r.scheduled_service_id, inv);
       recordVisitInvoiceMatch(byVisit, r.sr_scheduled_service_id, inv);
-      for (const vid of combinedToVisits.get(String(r.id)) || []) {
-        recordVisitInvoiceMatch(byVisit, vid, inv);
-      }
     }
-    return { ok: true, byVisit };
   } catch (err) {
     logger.warn(`[command-center] stale-visit invoice badge lookup failed: ${err.message}`);
     return { ok: false, byVisit };
   }
+  const combinedCandidates = visitRows.filter((r) => r.source_estimate_id && !byVisit.has(String(r.id)));
+  if (combinedCandidates.length) {
+    const { siblingInvoiceCoverageVerdict } = require('../services/billing-lane');
+    const verdicts = await Promise.all(combinedCandidates.map((r) => siblingInvoiceCoverageVerdict(r, db)));
+    verdicts.forEach((v, idx) => {
+      if (v?.status === 'covered' && v.invoice) {
+        recordVisitInvoiceMatch(byVisit, combinedCandidates[idx].id, { id: v.invoice.id, status: v.invoice.status });
+      } else if (v?.status === 'error') {
+        ok = false;
+      }
+    });
+  }
+  return { ok, byVisit };
 }
 
 async function loadUnbilledCompletedVisits() {
@@ -561,7 +561,7 @@ async function getStaleVisits(now = new Date(), { limit = STALE_VISIT_LIST_LIMIT
   );
   const listQuery = base()
     .leftJoin('customers as c', 's.customer_id', 'c.id')
-    .select('s.id', 's.customer_id', 's.service_type', 's.scheduled_date', 's.status', 's.first_application_invoice_id', 'c.first_name', 'c.last_name');
+    .select('s.id', 's.customer_id', 's.service_type', 's.scheduled_date', 's.status', 's.source_estimate_id', 'c.first_name', 'c.last_name');
   if (safeSort === 'oldest') {
     listQuery.orderBy('s.scheduled_date', 'asc').orderBy('s.id', 'asc');
   } else {

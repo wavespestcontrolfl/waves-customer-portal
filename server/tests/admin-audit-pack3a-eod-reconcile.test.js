@@ -121,8 +121,8 @@ describe('Pack 3a — admin-command-center pagination, sort, invoice badge & EOD
                   return [{ count: 120, recent_count: 4 }];
                 }
                 return [
-                  { id: 'v-old', customer_id: 'c-1', service_type: 'Lawn Care', scheduled_date: '2026-11-01', status: 'pending', first_application_invoice_id: null, first_name: 'Sam', last_name: 'Backlog' },
-                  { id: 'v-comb', customer_id: 'c-2', service_type: 'Mosquito', scheduled_date: '2026-11-02', status: 'confirmed', first_application_invoice_id: 'inv-comb-1', first_name: 'Pat', last_name: 'Combined' },
+                  { id: 'v-old', customer_id: 'c-1', service_type: 'Lawn Care', scheduled_date: '2026-11-01', status: 'pending', source_estimate_id: null, first_name: 'Sam', last_name: 'Backlog' },
+                  { id: 'v-comb', customer_id: 'c-2', service_type: 'Mosquito', scheduled_date: '2026-11-02', status: 'confirmed', source_estimate_id: 'est-1', first_name: 'Pat', last_name: 'Combined' },
                 ];
               });
             }
@@ -131,7 +131,6 @@ describe('Pack 3a — admin-command-center pagination, sort, invoice badge & EOD
                 if (failInvoiceRead) throw new Error('db timeout');
                 return [
                   { id: 'inv-draft-1', scheduled_service_id: 'v-old', sr_scheduled_service_id: null, status: 'draft' },
-                  { id: 'inv-comb-1', scheduled_service_id: null, sr_scheduled_service_id: null, status: 'paid' },
                 ];
               });
             }
@@ -151,6 +150,11 @@ describe('Pack 3a — admin-command-center pagination, sort, invoice badge & EOD
           }));
           jest.doMock('../models/db', () => mockDb);
           jest.doMock('../routes/admin-billing-recovery', () => ({ listUninvoicedLeaks }));
+          jest.doMock('../services/billing-lane', () => ({
+            siblingInvoiceCoverageVerdict: jest.fn(async (row) => (
+              row.id === 'v-comb' ? { status: 'covered', invoice: { id: 'inv-comb-1', status: 'paid' } } : { status: 'none', invoice: null }
+            )),
+          }));
           jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
           jest.doMock('../middleware/admin-auth', () => ({
             adminAuthenticate: (_r, _s, n) => n(),
