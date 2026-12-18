@@ -1914,6 +1914,21 @@ it("requires server confirmation for Done on an older chat added to phone Needs 
   expect(screen.queryByRole("button", { name: "Mark Office 1 done" })).toBeNull();
 });
 
+it.each(["question", "photo"])("offers Done on a confirmed %s after a past spam verdict in phone Needs reply", async (kind) => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  const recent = replyRow(1);
+  const older = { ...replyRow(1, "2026-10-12T13:00:00Z"), id: "old", body: "Old pitch",
+    responseNeedsResponse: false, spamEnforced: true, isRead: true };
+  messages = [kind === "photo" ? { ...recent, body: "", media: [{ url: "/fixture.jpg", contentType: "image/jpeg" }] } : recent, older];
+  phoneInbox(); await tick();
+  expect(screen.queryByRole("button", { name: "Mark Office 1 done" })).toBeNull();
+  fireEvent.click(phoneButton("Needs reply")); await tick();
+  expect(phoneButton("Mark Office 1 done")).toBeEnabled();
+  fireEvent.click(screen.getByText("Office 1")); await tick();
+  expect(phoneButton("Not spam")).toBeEnabled();
+  expect(phoneButton("Done")).toBeEnabled();
+});
+
 it("offers Done for older chats in phone Needs reply from the list and reader, not All", async () => {
   vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
   messages = [replyRow(1, "2026-10-12T13:00:00Z")];

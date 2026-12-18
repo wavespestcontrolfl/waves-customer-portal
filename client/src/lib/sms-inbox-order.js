@@ -228,7 +228,7 @@ export function orderVisibleSmsThreads(threadList, blocked, smsThreadKey, office
   if (officeReplies) {
     for (const thread of rest) {
       const confirmed = thread.messages.some((m) => m.responseNeedsResponse === true && !isMessageHandled(thread, m));
-      thread.needsReply = confirmed && !thread.spamTagged && matchesReplyFilter(thread, true);
+      thread.needsReply = confirmed && matchesReplyFilter(thread, true);
     }
   }
   return [...needsReply, ...rest];
