@@ -92,20 +92,36 @@ describe('sendPartnerHeadsUp through real sendCustomerMessage', () => {
       notify_sms_enabled: true,
     };
     let lockedForUpdate = false;
-    const fakeDb = () => ({
-      where: () => ({
-        forUpdate: () => {
-          lockedForUpdate = true;
-          return { first: async () => partnerRow };
-        },
-        first: async () => partnerRow,
-      }),
-    });
+    const notifications = [];
+    const fakeDb = (table) => {
+      if (table === 'referral_partner_notifications') {
+        return {
+          where: () => ({
+            forUpdate: () => ({ first: async () => notifications[0] || null }),
+            update: async (patch) => { if (notifications[0]) Object.assign(notifications[0], patch); return 1; },
+          }),
+          insert: (row) => {
+            const stored = { id: 99, ...row };
+            notifications.push(stored);
+            return { returning: async () => [stored] };
+          },
+        };
+      }
+      return {
+        where: () => ({
+          forUpdate: () => {
+            lockedForUpdate = true;
+            return { first: async () => partnerRow };
+          },
+          first: async () => partnerRow,
+        }),
+      };
+    };
     fakeDb.transaction = async (fn) => fn(fakeDb);
     const lockSmsPhone = jest.fn(async () => {});
 
     const res = await sendPartnerHeadsUp(
-      { partnerId: 17, adminUserId: 'admin-1' },
+      { partnerId: 17, idempotencyKey: 'ref-real-handoff-1', adminUserId: 'admin-1' },
       { db: fakeDb, sendCustomerMessage, lockSmsPhone },
     );
 
@@ -116,6 +132,7 @@ describe('sendPartnerHeadsUp through real sendCustomerMessage', () => {
       body: expect.any(String),
       providerMessageId: 'SM-partner-real-1',
     });
+    expect(notifications[0]).toMatchObject({ status: 'sent', provider_message_id: 'SM-partner-real-1' });
     expect(lockedForUpdate).toBe(true);
     expect(lockSmsPhone).toHaveBeenCalledWith(fakeDb, '+19415550142');
     expect(sendViaTwilio).toHaveBeenCalledTimes(1);

@@ -1069,10 +1069,17 @@ router.post('/sms', async (req, res) => {
       return res.status(503).type('text/xml').send('<Response></Response>');
     }
     if (partnerReply) {
-      await require('../services/referral-partners').recordPartnerReferralReply({
-        partnerReply, from: From, to: To, body: Body, messageSid: MessageSid,
-        numberConfig, inboundMedia, requireInboxMessageType,
-      });
+      try {
+        await require('../services/referral-partners').recordPartnerReferralReply({
+          partnerReply, from: From, to: To, body: Body, messageSid: MessageSid,
+          numberConfig, inboundMedia, requireInboxMessageType,
+          isRead: Boolean(quietReaction || courtesyOnly),
+        });
+      } catch (e) {
+        logger.error(`[referral-partners] reply persistence failed (${e.name || 'Error'}) — deferring inbound for retry`);
+        if (claimOwned && !persisted) await releaseInboundWebhook(MessageSid);
+        return res.status(503).type('text/xml').send('<Response></Response>');
+      }
       persisted = true;
       return res.type('text/xml').send('<Response></Response>');
     }

@@ -7,7 +7,7 @@
 // 2. STOP from a referral partner still runs compliance opt-out first.
 // 3. A phone that belongs to a real customer keeps normal customer handling.
 
-const mockState = { sms: [], sequence: 0, partners: [], customers: [], partnerLookupError: null };
+const mockState = { sms: [], sequence: 0, partners: [], customers: [], partnerLookupError: null, smsInsertError: null };
 
 function mockDb(table) {
   const filters = [];
@@ -26,6 +26,9 @@ function mockDb(table) {
     return [];
   };
   q.insert = (row) => {
+    if (table === 'sms_log' && mockState.smsInsertError) {
+      return Promise.reject(mockState.smsInsertError);
+    }
     const stored = { id: `syn-${++mockState.sequence}`, created_at: new Date(), ...row };
     if (table === 'leads' || table === 'customers') throw new Error(`Partner reply must not insert into ${table}`);
     if (table === 'sms_log') mockState.sms.push(stored);
@@ -103,6 +106,7 @@ describe('twilio-webhook referral partner reply guard', () => {
     mockState.sequence = 0;
     mockState.customers = [];
     mockState.partnerLookupError = null;
+    mockState.smsInsertError = null;
     mockState.partners = [{
       id: 9,
       business_name: 'Suncoast Mowing Test',
@@ -154,5 +158,25 @@ describe('twilio-webhook referral partner reply guard', () => {
     expect(applyInboundOptout).toHaveBeenCalledWith(
       expect.objectContaining({ phone: PARTNER_PHONE }),
     );
+  });
+
+  test('propagates sms_log persistence failure as 503 with claim release and mirrors is_read for courtesy replies', async () => {
+    mockState.smsInsertError = new Error('sms_log write timeout');
+    const { sid } = await sendInbound({ body: 'Got their call, appreciate it!', expectedStatus: 503 });
+    expect(releaseInboundWebhook).toHaveBeenCalledWith(sid);
+
+    // Once DB recovers, a quiet reaction writes sms_log already read and retry with same MessageSid is idempotent.
+    mockState.smsInsertError = null;
+    const courtesySid = 'SM-courtesy-idemp-1';
+    const res1 = new EventEmitter();
+    res1.status = (c) => { res1.statusCode = c; return res1; };
+    res1.type = () => res1;
+    res1.send = (v) => { res1.body = v; return res1; };
+    await handler({ body: { From: PARTNER_PHONE, To: MAIN_LINE, Body: 'Liked "Waves just shared your lawn mowing contact info."', MessageSid: courtesySid } }, res1);
+    expect(mockState.sms).toHaveLength(1);
+    expect(mockState.sms[0]).toMatchObject({ twilio_sid: courtesySid, is_read: true });
+
+    await handler({ body: { From: PARTNER_PHONE, To: MAIN_LINE, Body: 'Liked "Waves just shared your lawn mowing contact info."', MessageSid: courtesySid } }, res1);
+    expect(mockState.sms).toHaveLength(1);
   });
 });

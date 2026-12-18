@@ -4232,66 +4232,51 @@ router.get('/link-library', async (req, res) => {
 
 // Referral partners CRUD (Settings ▸ Link Library) & gated zero-PII partner heads-up SMS.
 const parsePartnerId = (raw) => (/^\d+$/.test(String(raw || '')) ? Number(raw) : null);
-
-router.get('/referral-partners', requireAdmin, async (req, res) => {
-  try {
-    const partners = await require('../services/referral-partners').listPartners({ activeOnly: false });
-    res.json({ partners, partnerNotifySmsEnabled: require('../config/feature-gates').partnerReferralTextsLive() });
-  } catch (err) {
-    logger.error(`referral-partners list failed: ${err.message}`);
+const runPartnerRoute = (label, fn) => async (req, res) => {
+  try { await fn(req, res, require('../services/referral-partners')); } catch (err) {
+    logger.error(`referral-partners ${label} failed: ${err.message}`);
     res.status(500).json({ error: err.message });
   }
-});
+};
 
-router.post('/referral-partners', requireAdmin, async (req, res) => {
-  try {
-    const result = await require('../services/referral-partners').createPartner(req.body || {});
-    if (result.error) return res.status(result.status || 400).json({ error: result.error });
-    res.status(201).json({ partner: result.partner });
-  } catch (err) {
-    logger.error(`referral-partners create failed: ${err.message}`);
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get('/referral-partners', requireAdmin, runPartnerRoute('list', async (_req, res, svc) => {
+  const partners = await svc.listPartners({ activeOnly: false });
+  res.json({ partners, partnerNotifySmsEnabled: require('../config/feature-gates').partnerReferralTextsLive() });
+}));
 
-router.patch('/referral-partners/:id', requireAdmin, async (req, res) => {
-  try {
-    const id = parsePartnerId(req.params.id);
-    if (!id) return res.status(400).json({ error: 'invalid id' });
-    const result = await require('../services/referral-partners').updatePartner(id, req.body || {});
-    if (result.error) return res.status(result.status || 400).json({ error: result.error });
-    res.json({ partner: result.partner });
-  } catch (err) {
-    logger.error(`referral-partners update failed: ${err.message}`);
-    res.status(500).json({ error: err.message });
-  }
-});
+router.post('/referral-partners', requireAdmin, runPartnerRoute('create', async (req, res, svc) => {
+  const result = await svc.createPartner(req.body || {});
+  if (result.error) return res.status(result.status || 400).json({ error: result.error });
+  res.status(201).json({ partner: result.partner });
+}));
 
-router.delete('/referral-partners/:id', requireAdmin, async (req, res) => {
-  try {
-    const id = parsePartnerId(req.params.id);
-    if (!id) return res.status(400).json({ error: 'invalid id' });
-    const result = await require('../services/referral-partners').deletePartner(id);
-    if (result.error) return res.status(result.status || 400).json({ error: result.error });
-    res.json({ ok: true });
-  } catch (err) {
-    logger.error(`referral-partners delete failed: ${err.message}`);
-    res.status(500).json({ error: err.message });
-  }
-});
+router.patch('/referral-partners/:id', requireAdmin, runPartnerRoute('update', async (req, res, svc) => {
+  const id = parsePartnerId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'invalid id' });
+  const result = await svc.updatePartner(id, req.body || {});
+  if (result.error) return res.status(result.status || 400).json({ error: result.error, code: result.code });
+  res.json({ partner: result.partner });
+}));
 
-router.post('/referral-partners/:id/notify', requireAdmin, async (req, res) => {
-  try {
-    const id = parsePartnerId(req.params.id);
-    if (!id) return res.status(400).json({ error: 'invalid id' });
-    const result = await require('../services/referral-partners').sendPartnerHeadsUp({ partnerId: id, adminUserId: req.technicianId || null });
-    if (!result.ok) return res.status(result.status || 400).json({ error: result.error, code: result.code });
-    res.json(result);
-  } catch (err) {
-    logger.error(`referral-partners notify failed: ${err.message}`);
-    res.status(500).json({ error: err.message });
-  }
-});
+router.delete('/referral-partners/:id', requireAdmin, runPartnerRoute('delete', async (req, res, svc) => {
+  const id = parsePartnerId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'invalid id' });
+  const result = await svc.deletePartner(id);
+  if (result.error) return res.status(result.status || 400).json({ error: result.error });
+  res.json({ ok: true });
+}));
+
+router.post('/referral-partners/:id/notify', requireAdmin, runPartnerRoute('notify', async (req, res, svc) => {
+  const id = parsePartnerId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'invalid id' });
+  const result = await svc.sendPartnerHeadsUp({
+    partnerId: id,
+    idempotencyKey: req.body?.idempotencyKey ?? req.body?.idempotency_key ?? '',
+    adminUserId: req.technicianId || null,
+  });
+  if (!result.ok) return res.status(result.status || 400).json({ error: result.error, code: result.code });
+  res.json(result);
+}));
 
 // POST /api/admin/communications/link-library  { name, url, category?, clause?, keywords? }
 // Settings ▸ Link Library — add a hand-managed row.

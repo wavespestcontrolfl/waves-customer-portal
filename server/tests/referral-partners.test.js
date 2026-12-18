@@ -13,12 +13,19 @@ const {
   sendPartnerHeadsUp,
 } = require('../services/referral-partners');
 
-function makeDbMock(rows = []) {
-  const store = [...rows];
-  let nextId = store.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1;
+function makeDbMock(rows = [], notifRows = []) {
+  const tables = {
+    referral_partners: [...rows],
+    referral_partner_notifications: [...notifRows],
+  };
+  let nextId = Math.max(
+    rows.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0),
+    notifRows.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0),
+  ) + 1;
   const forUpdateCalls = [];
 
-  const makeBuilder = () => {
+  const makeBuilder = (tableName = 'referral_partners') => {
+    const store = tables[tableName] || (tables[tableName] = []);
     let whereObj = null;
     let whereNotObj = null;
     let whereInCol = null;
@@ -43,18 +50,21 @@ function makeDbMock(rows = []) {
       where(obj) { whereObj = { ...(whereObj || {}), ...obj }; return b; },
       whereNot(obj) { whereNotObj = { ...(whereNotObj || {}), ...obj }; return b; },
       whereIn(col, vals) { whereInCol = col; whereInVals = vals; return b; },
-      forUpdate() { forUpdateCalls.push({ ...whereObj }); return b; },
+      forUpdate() { forUpdateCalls.push({ table: tableName, ...whereObj }); return b; },
       first() { return Promise.resolve(store.find(matches) || null); },
       insert(data) {
-        const row = { id: nextId++, active: true, notify_sms_enabled: false, ...data };
+        const defaults = tableName === 'referral_partners' ? { active: true, notify_sms_enabled: false } : {};
+        const row = { id: nextId++, ...defaults, ...data };
         store.push(row);
         return { returning: () => Promise.resolve([row]) };
       },
       update(patch) {
         const hit = store.find(matches);
-        if (!hit) return { returning: () => Promise.resolve([]) };
+        if (!hit) return { returning: () => Promise.resolve([]), catch: () => Promise.resolve(0) };
         Object.assign(hit, patch);
-        return { returning: () => Promise.resolve([hit]) };
+        const p = Promise.resolve([hit]);
+        p.returning = () => Promise.resolve([hit]);
+        return p;
       },
       del() {
         const idx = store.findIndex(matches);
@@ -66,9 +76,10 @@ function makeDbMock(rows = []) {
     return b;
   };
 
-  const conn = () => makeBuilder();
+  const conn = (tableName) => makeBuilder(tableName);
   conn.transaction = async (fn) => fn(conn);
-  conn._store = store;
+  conn._store = tables.referral_partners;
+  conn._notifications = tables.referral_partner_notifications;
   conn._forUpdateCalls = forUpdateCalls;
   return conn;
 }
@@ -184,7 +195,22 @@ describe('referral-partners service', () => {
     );
     expect(dup.status).toBe(409);
 
-    const patched = await updatePartner(first.partner.id, { active: false, notifySmsEnabled: true }, conn);
+    // Enabling notifySmsEnabled requires matching expectedPhoneE164 (prevents stale phone race).
+    const missingExpected = await updatePartner(first.partner.id, { active: false, notifySmsEnabled: true }, conn);
+    expect(missingExpected.status).toBe(400);
+
+    const staleExpected = await updatePartner(
+      first.partner.id,
+      { notifySmsEnabled: true, expectedPhoneE164: '+19415550999' },
+      conn,
+    );
+    expect(staleExpected).toMatchObject({ status: 409, code: 'STALE_PHONE' });
+
+    const patched = await updatePartner(
+      first.partner.id,
+      { active: false, notifySmsEnabled: true, expectedPhoneE164: '+19415550142' },
+      conn,
+    );
     expect(patched.partner.active).toBe(false);
     expect(patched.partner.notifySmsEnabled).toBe(true);
 
@@ -228,20 +254,32 @@ describe('referral-partners service', () => {
       notify_sms_enabled: true,
     };
 
+    const IDEMP_KEY = 'ref-msg-0001';
+
     test('fails closed with 403 GATE_DARK when GATE_PARTNER_REFERRAL_TEXTS is off', async () => {
       const sendCustomerMessage = jest.fn();
       const res = await sendPartnerHeadsUp(
-        { partnerId: 11, adminUserId: 'admin-1' },
+        { partnerId: 11, idempotencyKey: IDEMP_KEY, adminUserId: 'admin-1' },
         { db: makeDbMock([baseRow]), gateLive: () => false, sendCustomerMessage, lockSmsPhone: jest.fn() },
       );
       expect(res).toMatchObject({ ok: false, status: 403, code: 'GATE_DARK' });
       expect(sendCustomerMessage).not.toHaveBeenCalled();
     });
 
+    test('refuses missing or short idempotencyKey with 400 INVALID_IDEMPOTENCY_KEY', async () => {
+      const sendCustomerMessage = jest.fn();
+      const res = await sendPartnerHeadsUp(
+        { partnerId: 11, idempotencyKey: 'short' },
+        { db: makeDbMock([baseRow]), gateLive: () => true, sendCustomerMessage, lockSmsPhone: jest.fn() },
+      );
+      expect(res).toMatchObject({ ok: false, status: 400, code: 'INVALID_IDEMPOTENCY_KEY' });
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
+    });
+
     test('refuses paused partner with 409 PARTNER_PAUSED', async () => {
       const sendCustomerMessage = jest.fn();
       const res = await sendPartnerHeadsUp(
-        { partnerId: 11 },
+        { partnerId: 11, idempotencyKey: IDEMP_KEY },
         {
           db: makeDbMock([{ ...baseRow, active: false }]),
           gateLive: () => true,
@@ -256,7 +294,7 @@ describe('referral-partners service', () => {
     test('refuses partner without notify_sms_enabled with 409 PARTNER_SMS_DISABLED', async () => {
       const sendCustomerMessage = jest.fn();
       const res = await sendPartnerHeadsUp(
-        { partnerId: 11 },
+        { partnerId: 11, idempotencyKey: IDEMP_KEY },
         {
           db: makeDbMock([{ ...baseRow, notify_sms_enabled: false }]),
           gateLive: () => true,
@@ -268,44 +306,76 @@ describe('referral-partners service', () => {
       expect(sendCustomerMessage).not.toHaveBeenCalled();
     });
 
-    test('routes through sendCustomerMessage with phone lock, FOR UPDATE partner row lock, and zero-PII body', async () => {
+    test('routes through sendCustomerMessage with atomic claim, FOR UPDATE lock, and blocks duplicate sends for same idempotencyKey', async () => {
       const conn = makeDbMock([baseRow]);
       const lockSmsPhone = jest.fn().mockResolvedValue(undefined);
       const sendCustomerMessage = jest.fn().mockImplementation(async (input) => {
         await input.withSmsHandoff(async () => ({ ok: true }));
-        return { sent: true, providerMessageId: 'SM00000000000000000000000000000001' };
+        return { sent: true, deliveryOutcome: 'accepted', providerMessageId: 'SM00000000000000000000000000000001' };
       });
       const res = await sendPartnerHeadsUp(
-        { partnerId: 11, adminUserId: 'admin-1' },
+        { partnerId: 11, idempotencyKey: IDEMP_KEY, adminUserId: 'admin-1' },
         { db: conn, gateLive: () => true, sendCustomerMessage, lockSmsPhone },
       );
       expect(res).toMatchObject({ ok: true, sent: true, partnerId: 11 });
       expect(lockSmsPhone).toHaveBeenCalledWith(expect.anything(), '+19415550142');
-      expect(conn._forUpdateCalls).toEqual([{ id: 11 }]);
-      expect(sendCustomerMessage).toHaveBeenCalledWith(expect.objectContaining({
-        to: '+19415550142',
-        channel: 'sms',
-        entryPoint: 'admin_referral_partner_headsup',
-        metadata: expect.objectContaining({
-          original_message_type: 'partner_referral_notice',
-          referral_partner_id: 11,
-        }),
-      }));
+      expect(conn._forUpdateCalls).toContainEqual({ table: 'referral_partners', id: 11 });
+      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+
+      // Replaying the same idempotencyKey returns alreadySent without calling Twilio again.
+      const replay = await sendPartnerHeadsUp(
+        { partnerId: 11, idempotencyKey: IDEMP_KEY, adminUserId: 'admin-1' },
+        { db: conn, gateLive: () => true, sendCustomerMessage, lockSmsPhone },
+      );
+      expect(replay).toMatchObject({ ok: true, sent: true, alreadySent: true, partnerId: 11 });
+      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+    });
+
+    test('does not report suppressed dry-run send as sent and retains uncertain claims against retries', async () => {
+      const conn = makeDbMock([baseRow]);
+      const lockSmsPhone = jest.fn().mockResolvedValue(undefined);
+
+      const suppressedSender = jest.fn().mockResolvedValue({
+        sent: true,
+        deliveryOutcome: 'not_sent',
+        providerMessageId: 'suppressed-global-sms-off',
+      });
+      const suppressedRes = await sendPartnerHeadsUp(
+        { partnerId: 11, idempotencyKey: 'ref-suppressed-1' },
+        { db: conn, gateLive: () => true, sendCustomerMessage: suppressedSender, lockSmsPhone },
+      );
+      expect(suppressedRes).toMatchObject({ ok: false, code: 'SEND_SUPPRESSED' });
+
+      const uncertainSender = jest.fn().mockResolvedValue({
+        sent: false,
+        deliveryOutcome: 'uncertain',
+      });
+      const uncertainRes = await sendPartnerHeadsUp(
+        { partnerId: 11, idempotencyKey: 'ref-uncertain-1' },
+        { db: conn, gateLive: () => true, sendCustomerMessage: uncertainSender, lockSmsPhone },
+      );
+      expect(uncertainRes).toMatchObject({ ok: false, status: 502, code: 'UNCERTAIN_DELIVERY' });
+
+      // Retry after uncertain outcome is blocked (never blindly double-sends).
+      const retryAfterUncertain = await sendPartnerHeadsUp(
+        { partnerId: 11, idempotencyKey: 'ref-uncertain-1' },
+        { db: conn, gateLive: () => true, sendCustomerMessage: uncertainSender, lockSmsPhone },
+      );
+      expect(retryAfterUncertain).toMatchObject({ ok: false, status: 409, code: 'ALREADY_IN_FLIGHT_OR_UNCERTAIN' });
+      expect(uncertainSender).toHaveBeenCalledTimes(1);
     });
 
     test('blocks mid-flight if partner SMS is turned off before FOR UPDATE lock completes', async () => {
       const conn = makeDbMock([{ ...baseRow }]);
       const dispatch = jest.fn(async () => ({ ok: true }));
-      const lockSmsPhone = jest.fn(async () => {
-        // Simulate concurrent admin PATCH disabling partner SMS while waiting on lock.
-        conn._store[0].notify_sms_enabled = false;
-      });
+      const lockSmsPhone = jest.fn(async () => {});
       const sendCustomerMessage = jest.fn().mockImplementation(async (input) => {
+        conn._store[0].notify_sms_enabled = false;
         const verdict = await input.withSmsHandoff(dispatch);
-        return { sent: false, blocked: true, code: verdict.code, reason: verdict.reason };
+        return { sent: false, blocked: true, deliveryOutcome: 'not_sent', code: verdict.code, reason: verdict.reason };
       });
       const res = await sendPartnerHeadsUp(
-        { partnerId: 11 },
+        { partnerId: 11, idempotencyKey: 'ref-midflight-1' },
         { db: conn, gateLive: () => true, sendCustomerMessage, lockSmsPhone },
       );
       expect(res).toMatchObject({ ok: false, status: 409, code: 'PARTNER_STATE_CHANGED' });

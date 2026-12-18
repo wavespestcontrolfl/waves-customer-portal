@@ -5,12 +5,14 @@
  * Purely cooperative ($0 fee; strictly separate from `referral_promoters`).
  * Customer text is plain ASCII, unsigned ("Waves" only), with an independent
  * no-fee note. Optional partner heads-up SMS is server-owned, zero customer
- * PII, <=160 GSM-7 chars, and gated by GATE_PARTNER_REFERRAL_TEXTS (dark).
+ * PII, <=160 GSM-7 chars, idempotency-claimed, and gated by
+ * GATE_PARTNER_REFERRAL_TEXTS (dark).
  */
 
 const db = require('../models/db');
 const { toE164, nanpNationalDigits, nanpPhoneProblem } = require('../utils/phone');
 const featureGates = require('../config/feature-gates');
+const { isRealProviderSend, isAmbiguousProviderOutcome } = require('./sms-auto-send');
 
 const isPartnerHeadsUpLive = () => featureGates.partnerReferralTextsLive();
 
@@ -201,23 +203,39 @@ async function createPartner(input, conn = db) {
   }
 }
 
+function checkConsentPhoneBinding(patch, value, existing) {
+  const phoneChanged = Boolean(value.phone_e164 && value.phone_e164 !== existing.phone_e164);
+  if (phoneChanged && value.notify_sms_enabled === true) {
+    return { error: 'Save the new phone number first, then explicitly re-enable heads-up texts for the new number', status: 400 };
+  }
+  if (!phoneChanged && value.notify_sms_enabled === true) {
+    const rawExpected = patch.expectedPhoneE164 ?? patch.expected_phone_e164;
+    if (!rawExpected) return { error: 'expectedPhoneE164 is required when enabling heads-up texts', status: 400 };
+    const norm = normalizePartnerPhone(rawExpected);
+    if (norm.error || norm.phoneE164 !== existing.phone_e164) {
+      return { error: 'Partner phone changed; reload and confirm opt-in for the new number', status: 409, code: 'STALE_PHONE' };
+    }
+  }
+  return null;
+}
+
 async function updatePartner(id, patch, conn = db) {
-  const existing = await conn('referral_partners').where({ id }).first('*');
-  if (!existing) return { error: 'Referral partner not found', status: 404 };
   const { value, error } = validatePartnerInput(patch, { partial: true });
   if (error) return { error, status: 400 };
-  if (value.phone_e164 && value.phone_e164 !== existing.phone_e164) {
-    if (value.notify_sms_enabled === true) {
-      return { error: 'Save the new phone number first, then explicitly re-enable heads-up texts for the new number', status: 400 };
-    }
-    const dup = await conn('referral_partners').where({ phone_e164: value.phone_e164 }).whereNot({ id }).first('id');
-    if (dup) return { error: 'Another referral partner already uses that phone number', status: 409 };
-    // Never transfer the old phone number's SMS opt-in to a replacement phone.
-    value.notify_sms_enabled = false;
-  }
   try {
-    const [updated] = await conn('referral_partners').where({ id }).update({ ...value, updated_at: new Date() }).returning('*');
-    return { partner: serializePartner(updated) };
+    return await conn.transaction(async (trx) => {
+      const existing = await trx('referral_partners').where({ id }).forUpdate().first('*');
+      if (!existing) return { error: 'Referral partner not found', status: 404 };
+      const bindErr = checkConsentPhoneBinding(patch, value, existing);
+      if (bindErr) return bindErr;
+      if (value.phone_e164 && value.phone_e164 !== existing.phone_e164) {
+        const dup = await trx('referral_partners').where({ phone_e164: value.phone_e164 }).whereNot({ id }).first('id');
+        if (dup) return { error: 'Another referral partner already uses that phone number', status: 409 };
+        value.notify_sms_enabled = false;
+      }
+      const [updated] = await trx('referral_partners').where({ id }).update({ ...value, updated_at: new Date() }).returning('*');
+      return { partner: serializePartner(updated) };
+    });
   } catch (err) {
     if (err?.code === '23505') return { error: 'Another referral partner already uses that phone number', status: 409 };
     throw err;
@@ -238,17 +256,23 @@ async function findPartnerByPhone(phone, conn = db) {
   return row || null;
 }
 
-async function recordPartnerReferralReply({ partnerReply, from, to, body, messageSid, numberConfig, inboundMedia, requireInboxMessageType }, conn = db) {
+async function recordPartnerReferralReply({
+  partnerReply, from, to, body, messageSid, numberConfig, inboundMedia, requireInboxMessageType, isRead = false,
+}, conn = db) {
   await requireInboxMessageType('partner_referral_reply');
+  const existing = messageSid
+    ? await conn('sms_log').where({ twilio_sid: messageSid, message_type: 'partner_referral_reply' }).first('id')
+    : null;
+  if (existing) return;
   await conn('sms_log').insert({
     customer_id: null, direction: 'inbound', from_phone: from, to_phone: to,
     message_body: body, twilio_sid: messageSid, status: 'received',
-    message_type: 'partner_referral_reply', is_read: false,
+    message_type: 'partner_referral_reply', is_read: Boolean(isRead),
     metadata: JSON.stringify({
       locationId: numberConfig?.locationId, source: numberConfig?.type,
       referralPartnerId: partnerReply.id, referralPartnerName: partnerReply.business_name, media: inboundMedia,
     }),
-  }).catch(() => {});
+  });
 }
 
 function partnerHeadsUpEligibilityError(partner) {
@@ -260,23 +284,75 @@ function partnerHeadsUpEligibilityError(partner) {
   return null;
 }
 
-function mapHeadsUpOutcome(outcome, body, partnerId) {
-  if (outcome?.sent) {
-    return { ok: true, sent: true, body, partnerId, providerMessageId: outcome.providerMessageId || null };
+function normalizeIdempotencyKey(raw) {
+  const key = String(raw || '').trim();
+  if (key.length < 8 || key.length > 128 || /[\s]/.test(key)) {
+    return { error: 'idempotencyKey is required (8-128 non-whitespace chars)' };
   }
+  return { key };
+}
+
+async function claimPartnerHeadsUp({ conn, lockSmsPhone, checkGate, partnerId, idempotencyKey, adminUserId }) {
+  try {
+    return await conn.transaction(async (trx) => {
+      if (!checkGate()) return { error: { ok: false, status: 403, code: 'GATE_DARK', error: 'Partner heads-up texts are turned off right now (GATE_PARTNER_REFERRAL_TEXTS).' } };
+      const partner = serializePartner(await trx('referral_partners').where({ id: partnerId }).forUpdate().first('*'));
+      const eligErr = partnerHeadsUpEligibilityError(partner);
+      if (eligErr) return { error: eligErr };
+      await lockSmsPhone(trx, partner.phoneE164);
+      const existing = await trx('referral_partner_notifications')
+        .where({ partner_id: partner.id, idempotency_key: idempotencyKey }).forUpdate().first('*');
+      if (existing?.status === 'sent') {
+        return { existingSent: { ok: true, sent: true, alreadySent: true, partnerId: partner.id, providerMessageId: existing.provider_message_id || null } };
+      }
+      if (existing && existing.status !== 'failed') {
+        return { error: { ok: false, status: 409, code: 'ALREADY_IN_FLIGHT_OR_UNCERTAIN', error: 'A heads-up text for this referral is already in flight or unconfirmed.' } };
+      }
+      const now = new Date();
+      if (existing) {
+        await trx('referral_partner_notifications').where({ id: existing.id }).update({ status: 'pending', updated_at: now });
+        return { partner, claimId: existing.id };
+      }
+      const [row] = await trx('referral_partner_notifications').insert({
+        partner_id: partner.id, idempotency_key: idempotencyKey, status: 'pending',
+        admin_user_id: adminUserId || null, created_at: now, updated_at: now,
+      }).returning('id');
+      return { partner, claimId: row.id };
+    });
+  } catch (err) {
+    if (err?.code === '23505') return { error: { ok: false, status: 409, code: 'ALREADY_IN_FLIGHT_OR_UNCERTAIN', error: 'Duplicate heads-up text request blocked.' } };
+    throw err;
+  }
+}
+
+function buildRejectedHeadsUp(outcome) {
+  const o = outcome || {};
   return {
-    ok: false, status: outcome?.blocked ? 409 : 502,
-    code: outcome?.code || 'SEND_FAILED',
-    error: outcome?.reason || outcome?.error || 'Partner heads-up text was not accepted by the provider',
+    ok: false, status: o.blocked ? 409 : 502, code: o.code || (o.sent ? 'SEND_SUPPRESSED' : 'SEND_FAILED'),
+    error: o.reason || o.error || 'Partner heads-up text was suppressed or not accepted by the provider',
   };
+}
+
+async function settleHeadsUpClaim(conn, claimId, outcome, body, partnerId) {
+  const mark = (patch) => conn('referral_partner_notifications').where({ id: claimId }).update({ ...patch, updated_at: new Date() }).catch(() => {});
+  if (outcome?.sent && isRealProviderSend(outcome)) {
+    const providerMessageId = outcome.providerMessageId || null;
+    await mark({ status: 'sent', provider_message_id: providerMessageId });
+    return { ok: true, sent: true, body, partnerId, providerMessageId };
+  }
+  if (isAmbiguousProviderOutcome(outcome)) {
+    await mark({ status: 'uncertain' });
+    return { ok: false, status: 502, code: 'UNCERTAIN_DELIVERY', error: 'Delivery could not be confirmed; check Messages before retrying.' };
+  }
+  await mark({ status: 'failed' });
+  return buildRejectedHeadsUp(outcome);
 }
 
 function makeHeadsUpHandoff({ conn, lockSmsPhone, checkGate, partner }) {
   return (dispatch) => conn.transaction(async (trx) => {
     await lockSmsPhone(trx, partner.phoneE164);
     if (!checkGate()) return { ok: false, code: 'GATE_DARK', reason: 'Partner heads-up texts were turned off before send.' };
-    const freshRow = await trx('referral_partners').where({ id: partner.id }).forUpdate().first('*');
-    const fresh = serializePartner(freshRow);
+    const fresh = serializePartner(await trx('referral_partners').where({ id: partner.id }).forUpdate().first('*'));
     if (partnerHeadsUpEligibilityError(fresh) || fresh.phoneE164 !== partner.phoneE164) {
       return { ok: false, code: 'PARTNER_STATE_CHANGED', reason: 'Partner settings changed before the heads-up text was sent.' };
     }
@@ -284,30 +360,40 @@ function makeHeadsUpHandoff({ conn, lockSmsPhone, checkGate, partner }) {
   });
 }
 
-async function sendPartnerHeadsUp({ partnerId, adminUserId = null }, deps = {}) {
+async function sendPartnerHeadsUp({ partnerId, idempotencyKey, adminUserId = null }, deps = {}) {
   const checkGate = deps.gateLive || isPartnerHeadsUpLive;
   if (!checkGate()) {
     return { ok: false, status: 403, code: 'GATE_DARK', error: 'Partner heads-up texts are turned off right now (GATE_PARTNER_REFERRAL_TEXTS).' };
   }
-  const conn = deps.db || db;
-  const partner = await getPartnerById(partnerId, conn);
-  const eligibilityErr = partnerHeadsUpEligibilityError(partner);
-  if (eligibilityErr) return eligibilityErr;
+  const keyRes = normalizeIdempotencyKey(idempotencyKey);
+  if (keyRes.error) return { ok: false, status: 400, code: 'INVALID_IDEMPOTENCY_KEY', error: keyRes.error };
 
+  const conn = deps.db || db;
+  const lockSmsPhone = deps.lockSmsPhone || require('../utils/customer-comms-lock').lockSmsPhone;
+  const claimed = await claimPartnerHeadsUp({ conn, lockSmsPhone, checkGate, partnerId, idempotencyKey: keyRes.key, adminUserId });
+  if (claimed.error) return claimed.error;
+  if (claimed.existingSent) return claimed.existingSent;
+
+  const { partner, claimId } = claimed;
   const body = buildPartnerHeadsUpText(partner);
   const sendCustomerMessage = deps.sendCustomerMessage || require('./messaging/send-customer-message').sendCustomerMessage;
-  const lockSmsPhone = deps.lockSmsPhone || require('../utils/customer-comms-lock').lockSmsPhone;
 
-  const outcome = await sendCustomerMessage({
-    to: partner.phoneE164, body, channel: 'sms', audience: 'lead', purpose: 'conversational',
-    identityTrustLevel: 'phone_provided_unverified',
-    consentBasis: { status: 'opted_in', source: 'referral_partner_settings' },
-    entryPoint: 'admin_referral_partner_headsup',
-    adminUserId: adminUserId || undefined,
-    withSmsHandoff: makeHeadsUpHandoff({ conn, lockSmsPhone, checkGate, partner }),
-    metadata: { original_message_type: 'partner_referral_notice', referral_partner_id: partner.id, referral_partner_name: partner.businessName },
-  });
-  return mapHeadsUpOutcome(outcome, body, partner.id);
+  let outcome;
+  try {
+    outcome = await sendCustomerMessage({
+      to: partner.phoneE164, body, channel: 'sms', audience: 'lead', purpose: 'conversational',
+      identityTrustLevel: 'phone_provided_unverified',
+      consentBasis: { status: 'opted_in', source: 'referral_partner_settings' },
+      entryPoint: 'admin_referral_partner_headsup',
+      adminUserId: adminUserId || undefined,
+      withSmsHandoff: makeHeadsUpHandoff({ conn, lockSmsPhone, checkGate, partner }),
+      metadata: { original_message_type: 'partner_referral_notice', referral_partner_id: partner.id, referral_partner_name: partner.businessName },
+    });
+  } catch (err) {
+    await conn('referral_partner_notifications').where({ id: claimId }).update({ status: 'uncertain', updated_at: new Date() }).catch(() => {});
+    throw err;
+  }
+  return settleHeadsUpClaim(conn, claimId, outcome, body, partner.id);
 }
 
 module.exports = {
