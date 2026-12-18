@@ -287,8 +287,8 @@ const RECENT_COMMS_MAX_ITEMS = 3;
 const RECENT_COMMS_MAX_CHARS = 180;
 const CALL_PROVENANCE_RE = /\s*\((?:the customer called|Waves called the customer|caller unknown);\s*[^)]*\)/i;
 
-async function loadRecentCustomerCommsField(knex, service) {
-  if (!service?.customerId) return {};
+async function loadRecentCustomerCommsField(knex, service, opts) {
+  if (!opts?.includeRecentComms || !service?.customerId) return {};
   try {
     const { buildCustomerWordsContext } = require('./completion-comms-context');
     const includeCalls = featureGates.techReportCallCommsLive?.() === true;
@@ -320,7 +320,7 @@ async function loadRecentCustomerCommsField(knex, service) {
  * routes. Returns `{ lastTechHandoff, hotspotMemory, customerRequest, recentCustomerComms }`
  * when GATE_FAST_COMPLETE_PHASE1 is live, or `{}` when off/absent/ineligible.
  */
-async function handoffContextField(knex, contextOrService, explicitServiceLine = null) {
+async function handoffContextField(knex, contextOrService, explicitServiceLine = null, opts) {
   if (featureGates.fastCompletePhase1Live?.() !== true) return {};
   const isContextWrapper = contextOrService && Object.prototype.hasOwnProperty.call(contextOrService, 'eligible');
   if (isContextWrapper && contextOrService.eligible !== true) return {};
@@ -336,7 +336,7 @@ async function handoffContextField(knex, contextOrService, explicitServiceLine =
         shortDate: formatShortDate,
         loadHandoff: loadLastTechHandoff,
       }),
-      loadRecentCustomerCommsField(knex, service),
+      loadRecentCustomerCommsField(knex, service, opts),
     ]);
     return { ...phase2, ...recentComms };
   } catch (err) {

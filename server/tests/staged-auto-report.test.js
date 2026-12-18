@@ -659,6 +659,8 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
 
   test('runs AI writer on <8-word note when photo captions exist and GATE_REPORT_PHOTO_CONTENT is live, but stays deterministic when gate is off', async () => {
     const prevPhotoGate = process.env.GATE_REPORT_PHOTO_CONTENT;
+    const prevOwnNote = process.env.GATE_REPORT_OWN_NOTE;
+    const readVoiceFactsFn = jest.fn(async () => ({ available: false }));
     const knex = makeStagedKnex({
       service: {
         id: 'svc-photo-ai',
@@ -686,6 +688,7 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
 
     try {
       process.env.GATE_REPORT_PHOTO_CONTENT = 'true';
+      process.env.GATE_REPORT_OWN_NOTE = 'false';
       const generateReportFn = jest.fn(async (req, res) => {
         expect(req.body.photoCaptions).toEqual(['Ghost ants trailing along the screened lanai threshold.']);
         res.status(200).json({ report: 'WHAT WE FOUND\n\nGhost ants trailing along the screened lanai threshold.\n\nWHAT WE DID\n\nTreated the perimeter and lanai.' });
@@ -695,6 +698,7 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
         scheduledServiceId: 'svc-photo-ai',
         body: makeBody(),
         actor: { technicianId: 'tech-1' },
+        readVoiceFactsFn,
         generateReportFn,
         buildDeterministicFn: () => 'Deterministic fallback',
         screenFallbackFn: async () => true,
@@ -710,6 +714,7 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
         scheduledServiceId: 'svc-photo-ai',
         body: makeBody(),
         actor: { technicianId: 'tech-1' },
+        readVoiceFactsFn,
         generateReportFn: skippedAi,
         buildDeterministicFn: () => 'Deterministic fallback summary for exterior perimeter.',
         screenFallbackFn: async () => true,
@@ -720,6 +725,8 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
     } finally {
       if (prevPhotoGate === undefined) delete process.env.GATE_REPORT_PHOTO_CONTENT;
       else process.env.GATE_REPORT_PHOTO_CONTENT = prevPhotoGate;
+      if (prevOwnNote === undefined) delete process.env.GATE_REPORT_OWN_NOTE;
+      else process.env.GATE_REPORT_OWN_NOTE = prevOwnNote;
     }
   });
 });

@@ -2694,13 +2694,29 @@ function VisitStepProducts({
   );
 }
 
+function useReconcileTipBlog({ blogAvailable, tipId, blogPost, blogPosts, manualBlogTouchedRef, setForm, onBlogPairedPostId }) {
+  useEffect(() => {
+    if (!blogAvailable || !tipId || blogPost || manualBlogTouchedRef.current) return;
+    const linked = blogPosts?.[tipId] || null;
+    if (!linked) return;
+    setForm((prev) => (prev.tipId === tipId && !prev.blogPost ? { ...prev, blogPost: linked } : prev));
+    onBlogPairedPostId(linked.id || linked.url || tipId);
+  }, [blogAvailable, tipId, blogPost, blogPosts, manualBlogTouchedRef, setForm, onBlogPairedPostId]);
+}
+
 function VisitTipAndBlogSection({ tips, blog, form, setForm, setField, setCustomTip, blogPairedPostId, onBlogPairedPostId, locked, mic }) {
+  const manualBlogTouchedRef = useRef(false);
+  useReconcileTipBlog({
+    blogAvailable: blog.available, tipId: form.tipId, blogPost: form.blogPost, blogPosts: tips?.blogPosts,
+    manualBlogTouchedRef, setForm, onBlogPairedPostId,
+  });
   const handlePickTip = (id) => {
     const next = applyTipPickWithBlog(form, id, {
       blogPosts: tips?.blogPosts,
       blogAvailable: blog.available,
       pairedPostId: blogPairedPostId,
     });
+    if (next.form.tipId && !next.form.blogPost) manualBlogTouchedRef.current = false;
     setForm(next.form);
     onBlogPairedPostId(next.nextPairedPostId);
   };
@@ -2727,7 +2743,11 @@ function VisitTipAndBlogSection({ tips, blog, form, setForm, setField, setCustom
           value={form.blogPost}
           pairedFromTip={Boolean(blogPairedPostId && form.blogPost?.id === blogPairedPostId)}
           locked={locked}
-          onChange={(post) => { onBlogPairedPostId(null); setField('blogPost', post); }}
+          onChange={(post) => {
+            manualBlogTouchedRef.current = true;
+            onBlogPairedPostId(null);
+            setField('blogPost', post);
+          }}
         />
       )}
     </>

@@ -4119,7 +4119,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
       ...(taurusYearly ? { taurusYearly } : {}),
       ...await require('../services/topchoice-yearly-count').autofillContextFields(ctx),
       ...require('../services/closeout-handoff').phase1ContextField(),
-      ...await require('../services/closeout-handoff').handoffContextField(db, ctx),
+      ...await require('../services/closeout-handoff').handoffContextField(db, ctx, null, { includeRecentComms: true }),
       ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
       ...await require('../services/staged-service-completion').undoSendContextField(db, ctx, req, 'pest'),
       // The pest Fast Complete sheet shows its Wrap-up section (a sheet from before the section was permanent still reads this key).

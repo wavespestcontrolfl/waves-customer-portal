@@ -1053,11 +1053,20 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
         currentVisit: { id: 'svc-comms', property_id: 'prop-1' },
         properties: { 'prop-1': PROPERTY_A },
       });
+      // Non-pest callers (default includeRecentComms=false) skip customer comms queries entirely
+      const skippedOut = await handoffContextField(knex, {
+        ok: true,
+        eligible: true,
+        service: { id: 'svc-comms', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Lawn Treatment', scheduledDate: '2026-12-18' },
+      }, 'lawn');
+      expect(skippedOut.recentCustomerComms).toBeUndefined();
+      expect(spy).not.toHaveBeenCalled();
+
       const out = await handoffContextField(knex, {
         ok: true,
         eligible: true,
         service: { id: 'svc-comms', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-18' },
-      });
+      }, null, { includeRecentComms: true });
       expect(spy).toHaveBeenCalledWith(expect.objectContaining({
         customerId: 'cust-1',
         scheduledServiceId: 'svc-comms',
@@ -1076,7 +1085,7 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
         ok: true,
         eligible: true,
         service: { id: 'svc-comms', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-18' },
-      });
+      }, null, { includeRecentComms: true });
       expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ excludeCalls: true, structuredCallsOnly: true }));
 
       // Fails soft when comms lookup throws
@@ -1085,7 +1094,7 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
         ok: true,
         eligible: true,
         service: { id: 'svc-comms', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-18' },
-      });
+      }, null, { includeRecentComms: true });
       expect(softOut.recentCustomerComms).toBeUndefined();
     } finally {
       spy.mockRestore();

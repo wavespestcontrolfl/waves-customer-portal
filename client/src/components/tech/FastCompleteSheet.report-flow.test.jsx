@@ -615,6 +615,38 @@ describe('generate and read', () => {
     });
   });
 
+  test('reconciles tip-to-blog auto-pairing when /blog-posts resolves after tip selection, and respects manual removal', async () => {
+    const linkedPost = { id: 'post-spiders', title: 'Why Spiders Come Back After Treatment', url: 'https://wavespestcontrol.com/pest-control/why-spiders-come-back-after-treatment/' };
+    let resolveBlog;
+    const blogPromise = new Promise((resolve) => { resolveBlog = resolve; });
+    const request = makeRequest({
+      context: { fastCompletePhase1: true },
+      tips: {
+        available: true,
+        groups: [{ key: 'pest', label: 'Pest', tips: [{ id: 'porch_led', label: 'Warm porch bulbs', copy: 'Switch to warm LED bulbs.' }] }],
+        more: [],
+        lastSent: {},
+        blogPosts: { porch_led: linkedPost },
+      },
+      blog: () => blogPromise,
+    });
+    render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
+    await screen.findByRole('button', { name: 'Warm porch bulbs' });
+
+    // Pick tip BEFORE /blog-posts resolves
+    fireEvent.click(screen.getByRole('button', { name: 'Warm porch bulbs' }));
+    expect(screen.queryByText('Paired from tip')).toBeNull();
+
+    // Now resolve /blog-posts -> paired post appears automatically
+    resolveBlog({ available: true, posts: [linkedPost] });
+    expect(await screen.findByText('Paired from tip')).toBeTruthy();
+    expect(screen.getByText('Why Spiders Come Back After Treatment')).toBeTruthy();
+
+    // Manually removing the blog post keeps it removed (not re-added by reconciliation)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(screen.queryByText('Paired from tip')).toBeNull());
+  });
+
   test('a photo read still landing after the manager closes holds the send', async () => {
     const list = [{ id: 'p1', url: 'https://example.test/p1.jpg', caption: 'Counter edge' }];
     let releaseRefresh;
