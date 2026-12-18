@@ -53,7 +53,7 @@ const jwt = require('jsonwebtoken');
 const config = require('../config');
 const { isStaffAccessToken, staffTokenVersionMatches } = require('../middleware/admin-auth');
 const { sessionMfaBlock } = require('../services/staff-mfa');
-const { isStaffTokenRevoked } = require('../services/staff-token-revocation');
+const { isStaffSessionRevoked } = require('../services/staff-token-revocation');
 
 // internal_only / disabled typed completions (Phase-1b shadow, kill switch)
 // store a report for STAFF review only. These public token routes serve them
@@ -121,7 +121,7 @@ async function staffCanViewSuppressed(req) {
       && ['admin', 'technician'].includes(tech.role)
       && !tech.must_change_password
       && staffTokenVersionMatches(decoded, tech)
-      && !(await isStaffTokenRevoked(decoded.jti))
+      && !(await isStaffSessionRevoked(decoded))
       && !sessionMfaBlock(decoded, tech)
     );
   } catch {

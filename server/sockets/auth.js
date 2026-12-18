@@ -70,7 +70,7 @@ const {
 } = require('../middleware/staff-maintenance');
 const { isStaffAccessToken, staffTokenVersionMatches } = require('../middleware/admin-auth');
 const { sessionMfaBlock } = require('../services/staff-mfa');
-const { isStaffTokenRevoked } = require('../services/staff-token-revocation');
+const { isStaffSessionRevoked } = require('../services/staff-token-revocation');
 
 // Track tokens are 64-char lowercase hex — generated as
 // encode(gen_random_bytes(32), 'hex') in
@@ -191,7 +191,7 @@ async function socketAuth(socket, next) {
       tech = await db('technicians')
         .where({ id: decoded.technicianId })
         .first('id', 'active', 'role', 'auth_token_version', 'must_change_password', 'mfa_enabled_at');
-      tokenRevoked = await isStaffTokenRevoked(decoded.jti);
+      tokenRevoked = await isStaffSessionRevoked(decoded);
     } catch (err) {
       logger.error(`[socket-auth] technicians lookup failed: ${err.message}`);
       // Closed-fail: a DB blip shouldn't grant a stale token access.
@@ -229,6 +229,7 @@ async function socketAuth(socket, next) {
     socket.staffTokenVersion = decoded.tokenVersion;
     socket.staffTokenMfa = decoded.mfa === true;
     socket.staffTokenJti = decoded.jti;
+    socket.staffTokenSid = decoded.sid;
     socket.staffTokenExpiresAt = Number.isInteger(decoded.exp) ? decoded.exp * 1000 : null;
     socket.staffTokenIssuedAt = Number.isInteger(decoded.iat) ? decoded.iat * 1000 : null;
     return next();

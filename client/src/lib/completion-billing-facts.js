@@ -12,6 +12,7 @@ export function completionBillingFacts(row) {
     billingLane: row.billingLane,
     prepaidAmount: row.prepaidAmount ?? row.checkoutPrepaidCredit,
     checkoutPrepaidCredit: row.checkoutPrepaidCredit,
+    prepaidCovered: row.prepaidCovered === true,
     checkoutInvoiceStatus: row.checkoutInvoiceStatus,
     invoiceStatus: row.invoiceStatus,
     createInvoiceOnComplete: row.createInvoiceOnComplete,

@@ -456,7 +456,7 @@ export default function MobileAppointmentDetailSheet({
   const isPrepaid = prepaidAmt != null && prepaidAmt > 0;
   const prepaidCovered = usingUnpricedPrediction
     ? predictionKind === 'prepaid'
-    : (isPrepaid && prepaidAmt >= total);
+    : (service.prepaidCovered === true || (isPrepaid && prepaidAmt >= total));
   // prepaidSeriesContext is computed server-side when this visit is part of a
   // family-level prepayment (e.g. $360 covering 4 quarterly visits). Falsy on
   // a one-off prepaid visit, in which case we fall back to the original

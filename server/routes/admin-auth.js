@@ -31,7 +31,7 @@ const { employmentPatch } = require('../services/technician-eligibility');
 const { seedNewHireCapabilities } = require('../services/technician-capabilities');
 const { assertMayChangeFullAccessEmail, ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const staffMfa = require('../services/staff-mfa');
-const { isStaffTokenRevoked, isValidJti, revokeStaffToken } = require('../services/staff-token-revocation');
+const { isStaffSessionRevoked, isValidJti, revokeStaffToken } = require('../services/staff-token-revocation');
 const { noStore } = require('../middleware/no-store');
 const { loginMfaPreParserGuard } = require('../middleware/staff-mfa-guard');
 const googleSignin = require('../services/staff-google-signin');
@@ -1102,7 +1102,7 @@ async function refreshSession(req, res, next) {
     const tech = await db('technicians').where({ id: claims.technicianId }).first();
     const activeStaff = Boolean(tech && tech.employment_status === 'active' && ['admin', 'technician'].includes(tech.role));
     const versionOk = activeStaff && Number(tech.auth_token_version) === claims.tokenVersion;
-    const revoked = versionOk ? await isStaffTokenRevoked(claims.jti) : true;
+    const revoked = versionOk ? await isStaffSessionRevoked(claims) : true;
     if (!activeStaff || !versionOk || revoked) {
       clearRefreshCookie(res);
       return res.status(401).json({ error: 'Session has been revoked', code: 'TOKEN_REVOKED' });
@@ -1117,7 +1117,7 @@ async function refreshSession(req, res, next) {
       return res.status(mfaBlock.status).json({ error: mfaBlock.error, code: mfaBlock.code });
     }
     const token = mintStaffAccessToken(tech, {
-      sid: claims.sid,
+      sid: isValidJti(claims.sid) ? claims.sid : claims.jti,
       mfa: claims.mfa === true,
       mfaRecoveryUntil: staffMfa.recoverySessionCanReplace(claims) ? claims.mfaRecoveryUntil : null,
       googleAuthAt: staffMfa.hasRecentGoogleAuth(claims) ? claims.googleAuthAt : null,
@@ -1129,39 +1129,20 @@ async function refreshSession(req, res, next) {
   }
 }
 
-// Terminal JWTs live 15m; keep revoked session rows at least 20m even when
-// an expiring access token logs out without a refresh cookie.
-const TERMINAL_SESSION_REVOCATION_FLOOR_MS = 20 * 60 * 1000;
-
 function sessionRevocationExpiry(expSeconds) {
   const claimMs = Number.isInteger(expSeconds) ? expSeconds * 1000 : 0;
-  return Math.max(claimMs, Date.now() + TERMINAL_SESSION_REVOCATION_FLOOR_MS);
+  return Math.max(claimMs, Date.now() + REFRESH_COOKIE_MAX_AGE_MS);
 }
 
 async function revokeRefreshCookieToken(req, techId) {
   const rawRefresh = readCookie(req, REFRESH_COOKIE);
   if (!rawRefresh || !JWT_SHAPE_RE.test(rawRefresh)) return;
   let claims;
-  try {
-    claims = jwt.verify(rawRefresh, config.jwt.secret, { algorithms: ['HS256'] });
-  } catch {
-    return;
-  }
-  if (claims?.type !== 'refresh' || String(claims.technicianId) !== String(techId) || !isValidJti(claims.jti)) {
-    return;
-  }
-  await revokeStaffToken({
-    jti: claims.jti,
-    technicianId: techId,
-    expiresAt: Number.isInteger(claims.exp) ? claims.exp * 1000 : null,
-  });
-  if (isValidJti(claims.sid)) {
-    await revokeStaffToken({
-      jti: claims.sid,
-      technicianId: techId,
-      expiresAt: sessionRevocationExpiry(claims.exp),
-    });
-  }
+  try { claims = jwt.verify(rawRefresh, config.jwt.secret, { algorithms: ['HS256'] }); } catch { return; }
+  if (claims?.type !== 'refresh' || String(claims.technicianId) !== String(techId) || !isValidJti(claims.jti)) return;
+  const refreshExpiry = sessionRevocationExpiry(claims.exp);
+  await revokeStaffToken({ jti: claims.jti, technicianId: techId, expiresAt: refreshExpiry });
+  if (isValidJti(claims.sid)) await revokeStaffToken({ jti: claims.sid, technicianId: techId, expiresAt: refreshExpiry });
 }
 
 async function logout(req, res, next) {
@@ -1172,21 +1153,21 @@ async function logout(req, res, next) {
   const techId = req.technicianId || req.technician?.id;
   try {
     if (techId) {
-      const expiresAt = sessionRevocationExpiry(token.exp);
-      for (const jti of [token.jti, token.sid]) {
-        await revokeStaffToken({ jti, technicianId: techId, expiresAt });
+      const expiresAt = Number.isInteger(token.exp) ? token.exp * 1000 : null;
+      await revokeStaffToken({ jti: token.jti, technicianId: techId, expiresAt });
+      if (isValidJti(token.sid)) {
+        await revokeStaffToken({ jti: token.sid, technicianId: techId, expiresAt: sessionRevocationExpiry(token.exp) });
       }
       await revokeRefreshCookieToken(req, techId);
     }
-  } catch (err) {
-    return next(err);
-  }
+  } catch (err) { return next(err); }
   // Ordinary sign-out ends only this device's live channel; the account's other
   // sessions stay valid, so their sockets stay up (logout-all sweeps them all).
   const session = {
     issuedAt: Number.isInteger(token.iat) ? token.iat * 1000 : null,
     expiresAt: Number.isInteger(token.exp) ? token.exp * 1000 : null,
     ...(typeof token.jti === 'string' && token.jti ? { jti: token.jti } : {}),
+    ...(typeof token.sid === 'string' && token.sid ? { sid: token.sid } : {}),
   };
   disconnectRevokedStaffSessions(techId, 'staff_logout', session);
   return res.json({ ok: true });
