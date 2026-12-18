@@ -68,7 +68,7 @@ const put = async (body) => {
 };
 
 describe('status', () => {
-  test.each(['upcoming', 'prepared', 'filed', 'paid', 'late'])('%s is accepted on a row that needs no confirmation', async (status) => {
+  test.each(['upcoming', 'prepared', 'filed', 'paid', 'late', 'skipped'])('%s is accepted on a row that needs no confirmation', async (status) => {
     mockState.row = salesTaxRow();
     expect((await put({ status })).status).toBe(200);
     expect(updates[0].status).toBe(status);
@@ -111,6 +111,14 @@ describe('confirmation number on a payroll row', () => {
     expect((await put({ status: 'prepared' })).status).toBe(200);
   });
 
+  test('payroll rows cannot be marked skipped', async () => {
+    const res = await put({ status: 'skipped' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/cannot be marked skipped/);
+    expect(updates).toHaveLength(0);
+    expect(closeBellsForFiling).not.toHaveBeenCalled();
+  });
+
   test('an unknown row is a 404', async () => {
     mockState.row = undefined;
     expect((await put({ status: 'filed', confirmationNumber: 'EFT-1' })).status).toBe(404);
@@ -145,5 +153,8 @@ describe('reminder bells', () => {
     closeBellsForFiling.mockClear();
     await put({ status: 'prepared' });
     expect(closeBellsForFiling).not.toHaveBeenCalled();
+    mockState.row = salesTaxRow();
+    await put({ status: 'skipped' });
+    expect(closeBellsForFiling).toHaveBeenCalledWith('f1', { resolution: 'The filing was marked skipped' });
   });
 });

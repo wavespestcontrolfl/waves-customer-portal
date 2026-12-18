@@ -78,7 +78,7 @@ async function applyLateFee(year) {
     const row = await db('tax_filing_calendar')
       .where('filing_type', FILING_TYPE)
       .where('period_label', String(year))
-      .whereNotIn('status', ['filed', 'paid'])
+      .whereNotIn('status', ['filed', 'paid', 'skipped'])
       .first();
     if (!row || parseFloat(row.amount_due) >= REPORT_FEE + LATE_FEE) return false;
     await db('tax_filing_calendar').where({ id: row.id }).update({

@@ -32,7 +32,7 @@ const CATEGORY = 'tax';
 const KEY_PREFIX = 'tax-deadline:';
 const LINK = '/admin/tax?tab=filings';
 const STAGE_ORDER = ['d14', 'd3', 'd1', 'overdue'];
-const DONE_STATUSES = ['filed', 'paid'];
+const DONE_STATUSES = ['filed', 'paid', 'skipped'];
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PAY_TYPES = new Set(['payroll_941_deposit', 'payroll_futa_alert', 'payroll_simple_deposit', 'payroll_simple_employer']);
 const FLORIDA_TYPES = new Set(['payroll_rt6', 'payroll_new_hire']);
@@ -174,6 +174,14 @@ function parseKey(key) {
   return { id, stage, date: date || null };
 }
 
+function sweepResolution(row, { today, isNewest }) {
+  if (!row) return 'The filing was marked paid or filed';
+  if (row.status === 'skipped') return 'The filing was marked skipped';
+  if (DONE_STATUSES.includes(row.status)) return 'The filing was marked paid or filed';
+  if (!isPayroll(row) && dateOnlyString(row.due_date) < today) return 'The due date has passed';
+  return isNewest ? null : 'A newer reminder for this filing replaced it';
+}
+
 // Closes bells whose row is marked, gone, or (a row the owner never marks) past its due date,
 // and keeps one open bell per row: a newer stage replaces the older ones.
 async function sweepBells({ today, closeKeys, openKeys, conn = db }) {
@@ -188,12 +196,9 @@ async function sweepBells({ today, closeKeys, openKeys, conn = db }) {
   const newest = new Map();
   for (const p of parsed) if (!newest.has(p.id) || rank(p) > rank(newest.get(p.id))) newest.set(p.id, p);
   const groups = new Map();
-  const add = (resolution, key) => groups.set(resolution, [...(groups.get(resolution) || []), key]);
   for (const p of parsed) {
-    const row = byId.get(p.id);
-    if (!row || DONE_STATUSES.includes(row.status)) add('The filing was marked paid or filed', p.key);
-    else if (!isPayroll(row) && dateOnlyString(row.due_date) < today) add('The due date has passed', p.key);
-    else if (newest.get(p.id).key !== p.key) add('A newer reminder for this filing replaced it', p.key);
+    const resolution = sweepResolution(byId.get(p.id), { today, isNewest: newest.get(p.id).key === p.key });
+    if (resolution) groups.set(resolution, [...(groups.get(resolution) || []), p.key]);
   }
   let closed = 0;
   for (const [resolution, list] of groups) {
@@ -239,13 +244,13 @@ async function runTaxDeadlineReminders({
   return tally;
 }
 
-// Called by PUT /api/admin/tax/filings/:id when a row becomes filed or paid. Never throws.
-async function closeBellsForFiling(filingId, { conn = db, episodes = require('./admin-alert-episodes') } = {}) {
+// Called by PUT /api/admin/tax/filings/:id when a row becomes filed, paid, or skipped. Never throws.
+async function closeBellsForFiling(filingId, { conn = db, episodes = require('./admin-alert-episodes'), resolution = 'The filing was marked paid or filed' } = {}) {
   try {
     const keys = (await episodes.openAdminAlertKeys(conn, `${KEY_PREFIX}${filingId}:`));
     if (!keys.length) return 0;
     return Number(await episodes.closeAdminAlertKeys(conn, keys, 'tax_filing_marked', {
-      resolution: 'The filing was marked paid or filed',
+      resolution,
     })) || 0;
   } catch (err) {
     logger.warn(`[tax-deadline-bells] could not close bells for a filing: ${err.message}`);

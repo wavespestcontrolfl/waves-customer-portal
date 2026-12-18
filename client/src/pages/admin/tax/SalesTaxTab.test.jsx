@@ -144,6 +144,14 @@ it('a filed row shows the filed facts and no Mark filed button', async () => {
   expect(screen.queryByRole('button', { name: 'Mark filed' })).toBeNull();
 });
 
+it('a skipped row hides Mark filed and filing instructions', async () => {
+  sheet = { ...sheet, late: false, filing: { ...openFiling, status: 'skipped' } };
+  render(<SalesTaxTab />);
+  await screen.findByTestId('filing-skipped');
+  expect(screen.queryByRole('button', { name: 'Mark filed' })).toBeNull();
+  expect(screen.queryByText(/File on the Florida Department of Revenue site/)).toBeNull();
+});
+
 it('a period with no filing row says it cannot be marked filed', async () => {
   sheet = { ...sheet, filing: null };
   render(<SalesTaxTab />);

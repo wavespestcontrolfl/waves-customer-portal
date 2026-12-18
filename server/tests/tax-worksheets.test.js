@@ -118,6 +118,13 @@ describe('DR-15 lines', () => {
     expect(bigger.lines.penalty).toBe(100);
   });
 
+  test('skipped: not late, zero penalty, zero allowance, and zero amount due', () => {
+    const r = ws.dr15Lines({ ...base, today: '2026-12-18', skipped: true });
+    expect(r.late).toBe(false);
+    expect(r.lines).toMatchObject({ tax_due: 13.37, collection_allowance: 0, penalty: 0, amount_due: 0 });
+    expect(r.penalty_note).toMatch(/marked skipped/);
+  });
+
   test('the allowance stops at $30 (2.5% of the first $1,200)', () => {
     const r = ws.dr15Lines({ revenue: 40000, collected: legs(2100, 30000, 300), reversed: NONE, dueDate: '2026-11-20', today: '2026-11-02' });
     expect(r.lines.collection_allowance).toBe(30);

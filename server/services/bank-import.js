@@ -1473,6 +1473,7 @@ async function loadPayrollMatchContext(conn = db) {
   const filings = await conn('tax_filing_calendar as f')
     .leftJoin('bank_transactions as bt', 'bt.matched_tax_filing_id', 'f.id')
     .where(function payrollRows() { this.where('f.source_key', 'like', 'payroll:941_deposit:%').orWhere('f.source_key', 'like', 'payroll:rt6:%'); })
+    .whereRaw("COALESCE(f.status, '') <> 'skipped'")
     .whereNull('bt.id')
     .whereRaw('coalesce(f.amount_paid, f.amount_due) is not null')
     .select('f.id', 'f.source_key', 'f.title', 'f.amount_due', 'f.amount_paid', conn.raw("to_char(f.due_date, 'YYYY-MM-DD') as due_date"));

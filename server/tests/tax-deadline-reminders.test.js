@@ -247,6 +247,14 @@ describe('sweepBells', () => {
     expect(calls).toEqual([{ list: [key('a', 'd14'), key('b', 'd3'), key('c', 'd1')], reason: 'tax_deadline_settled', resolution: 'The filing was marked paid or filed' }]);
   });
 
+  test('a skipped row closes its open bells with a skipped resolution', async () => {
+    const { calls } = await sweep(
+      [key('s', 'd14')],
+      [{ id: 's', status: 'skipped', due_date: '2027-02-20', source_key: null }],
+    );
+    expect(calls).toEqual([{ list: [key('s', 'd14')], reason: 'tax_deadline_settled', resolution: 'The filing was marked skipped' }]);
+  });
+
   test('a non-payroll bell closes once the due date passes; a payroll bell does not', async () => {
     const { calls } = await sweep(
       [key('s', 'd14'), key('p', 'overdue:2027-02-18')],

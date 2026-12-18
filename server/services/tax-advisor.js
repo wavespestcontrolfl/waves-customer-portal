@@ -511,7 +511,7 @@ Please search for current FL and federal tax changes, then provide your analysis
     try {
       const upcoming = await db('tax_filing_calendar')
         .where('due_date', '>=', db.fn.now())
-        .whereNotIn('status', ['filed', 'paid'])
+        .whereNotIn('status', ['filed', 'paid', 'skipped'])
         .orderBy('due_date')
         .limit(10);
 
