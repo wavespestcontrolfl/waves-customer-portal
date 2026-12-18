@@ -986,14 +986,15 @@ function parseAddressLotsResponse(data, { layer, county, withGeometry, strictTru
   }
   const truncated = Boolean(data.exceededTransferLimit);
   if (truncated && strictTruncated) throw new Error(`${county} address GIS truncated`);
-  const lots = truncated ? [] : (data.features || [])
-    .map((f) => ({
-      ...layer.parse(ciAttr(f.attributes)),
-      county,
-      ...(withGeometry ? { rings: f.geometry?.rings || null } : {}),
-    }))
-    .filter((lot) => lot.parcelId);
-  return { lots, truncated };
+  const parsedLots = truncated ? [] : (data.features || []).map((f) => ({
+    ...layer.parse(ciAttr(f?.attributes || {})),
+    county,
+    ...(withGeometry ? { rings: f?.geometry?.rings || null } : {}),
+  }));
+  if (strictTruncated && parsedLots.some((lot) => !lot.parcelId)) {
+    throw new Error(`${county} address GIS malformed feature`);
+  }
+  return { lots: parsedLots.filter((lot) => lot.parcelId), truncated };
 }
 
 const ADDRESS_LOTS_PAGE = 200;

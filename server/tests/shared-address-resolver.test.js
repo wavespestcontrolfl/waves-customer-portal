@@ -100,6 +100,26 @@ describe('resolveAddressViaCountyGis safety contract', () => {
     expect((await resolveAddressViaCountyGis({ street: '100 Sample Ave', city: 'Punta Gorda', zip: '33950', lookupParcels: async () => [] })).status).toBe('excluded_locality');
     expect((await resolveAddressViaCountyGis({ street: '100 Sample Ave', city: 'Port Charlotte', zip: '33952', lookupParcels: async () => [] })).status).toBe('unsupported_county');
 
+    // Positional directional guard: '100 N Sample St' MUST NOT match '100 Sample St N'
+    const swappedDir = await resolveAddressViaCountyGis({
+      street: '100 N Sample St',
+      city: 'Bradenton',
+      zip: '34208',
+      lookupParcels: async () => [{ parcelId: 'P-DIR', county: 'Manatee', situsAddress: '100 SAMPLE ST N', situsCity: 'BRADENTON', situsZip: '34208' }],
+    });
+    expect(swappedDir.status).toBe('not_found');
+
+    // Single multi-unit parcel (residentialUnits > 1) with no unit supplied -> holds as unit_missing
+    const multiUnitBuilding = await resolveAddressViaCountyGis({
+      street: '500 Sample Plaza Dr',
+      city: 'Bradenton',
+      zip: '34208',
+      lookupParcels: async () => [{
+        parcelId: 'P-MU', county: 'Manatee', situsAddress: '500 SAMPLE PLAZA DR', situsCity: 'BRADENTON', situsZip: '34208', residentialUnits: 30,
+      }],
+    });
+    expect(multiUnitBuilding.status).toBe('unit_missing');
+
     // Spoken direction/suffix must be corroborated by parcel (empty parcel direction/suffix must NOT pass)
     const missingDir = await resolveAddressViaCountyGis({
       street: '221 36th St NE',
@@ -322,7 +342,31 @@ describe('Cross-channel wiring (calls recovery, estimate address-status, SMS int
       const validateMock = async () => ({ status: 'confirm_needed', inServiceArea: true, granularity: 'ROUTE', missingComponents: [], addressUse: {} });
       const live = await resolveAddressStatus('11743 Sample Rina Cv, Lakewood Ranch, FL 34211', { validate: validateMock, resolveCountyGis: gisMock, resolverMode: 'live' });
       expect(live.state).toBe(STATES.CONFIRMED);
-      // Switching to off MUST NOT read the cached live confirmation!
+    // Trailing unit after city/state/ZIP is preserved in address-status GIS query (never dropped to unitless)
+    let seenStatusUnit = null;
+    await resolveAddressStatus('11743 Sample Rina Cv, Lakewood Ranch, FL 34211 Apt 5', {
+      validate: async () => ({ status: 'confirm_needed', inServiceArea: true, granularity: 'ROUTE', missingComponents: [], addressUse: {} }),
+      resolveCountyGis: async (q) => { seenStatusUnit = q.unit; return { status: 'not_found', resolved: null }; },
+      resolverMode: 'live',
+    });
+    expect(seenStatusUnit).toBe('Apt 5');
+
+    // Prefix fallback county failure propagates county_error and is NOT cached as not_found
+    let prefixCalls = 0;
+    const prefixErr = await resolveAddressViaCountyGis({
+      street: '9999 Sampleium Loop',
+      city: 'Sarasota',
+      zip: '34240',
+      lookupParcels: async (_c, { streetWord }) => {
+        prefixCalls += 1;
+        if (streetWord.length === 4) throw new Error('GIS 500');
+        return [];
+      },
+    });
+    expect(prefixErr.status).toBe('county_error');
+    expect(prefixCalls).toBeGreaterThan(2);
+
+    // Switching to off MUST NOT read the cached live confirmation!
       const offAfterLive = await resolveAddressStatus('11743 Sample Rina Cv, Lakewood Ranch, FL 34211', { validate: validateMock, resolveCountyGis: gisMock, resolverMode: 'off' });
       expect(offAfterLive.state).toBe(STATES.NEEDS_CONFIRMATION);
     } finally {

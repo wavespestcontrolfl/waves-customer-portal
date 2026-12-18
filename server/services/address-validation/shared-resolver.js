@@ -20,7 +20,7 @@
  */
 
 const logger = require('../logger');
-const { normalizeState, normalizeStreetLine, premiseUnitKey, splitStreetLineUnit, STREET_SUFFIX_ALIASES } = require('../../utils/address-normalizer');
+const { normalizeState, normalizeStreetLine, parseRawAddress, premiseUnitKey, splitStreetLineUnit, unitAnywhereOnLine, STREET_SUFFIX_ALIASES } = require('../../utils/address-normalizer');
 const { isExcludedLocality, isExcludedZip } = require('../excluded-localities');
 const { SERVICE_AREA_COUNTY_ZIPS } = require('../../config/county-zips');
 const { zipToCity } = require('../../utils/zip-to-city');
@@ -166,14 +166,15 @@ function isMultiHouseAddress(text) {
 
 function peelTrailingDirAndSuffix(tokens) {
   const rest = [...tokens];
-  const dirs = [];
-  if (rest.length > 1 && DIR_MAP[rest[0]]) dirs.push(DIR_MAP[rest.shift()]);
-  if (rest.length > 1 && DIR_MAP[rest[rest.length - 1]]) dirs.push(DIR_MAP[rest.pop()]);
+  let preDir = '';
+  let postDir = '';
+  if (rest.length > 1 && DIR_MAP[rest[0]]) preDir = DIR_MAP[rest.shift()];
+  if (rest.length > 1 && DIR_MAP[rest[rest.length - 1]]) postDir = DIR_MAP[rest.pop()];
   let suffix = '';
   if (rest.length > 1 && STREET_SUFFIX_ALIASES[rest[rest.length - 1]]) {
     suffix = String(STREET_SUFFIX_ALIASES[rest.pop()]).toLowerCase();
   }
-  return { core: rest, dirs: new Set(dirs), suffix };
+  return { core: rest, preDir, postDir, suffix };
 }
 
 const BARE_TRAILING_UNIT_RE = /^(?:\d+[a-z]?|[a-z]\d+|\d+-\d+|[a-z])$/i;
@@ -200,11 +201,11 @@ function parseStreetComponents(rawStreet, rawUnit = '') {
   const labeledUnit = premiseUnitKey(rawStreet, rawUnit);
   const bareUnit = labeledUnit ? '' : peelBareTrailingUnit(tokens);
   const unit = labeledUnit || (bareUnit ? premiseUnitKey('', bareUnit) : '');
-  const { core, dirs, suffix } = peelTrailingDirAndSuffix(tokens);
+  const { core, preDir, postDir, suffix } = peelTrailingDirAndSuffix(tokens);
   const pick = core.find((w) => /[a-z0-9]{2,}/.test(w) && !/^\d+$/.test(w)) || core[0] || '';
   const streetWord = pick.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!core.length || streetWord.length < 2) return null;
-  return { houseNumber, streetWord, coreText: core.join(' '), dirs, suffix, unit };
+  return { houseNumber, streetWord, coreText: core.join(' '), preDir, postDir, suffix, unit };
 }
 
 function editDistanceOne(a, b) {
@@ -248,10 +249,9 @@ function parcelInServedArea(parcel) {
   return !isExcludedLocality(city) && !isExcludedZip(zip);
 }
 
-// Every direction and suffix spoken by the caller must be corroborated by the parcel.
-function dirsCorroborated(spokenDirs, parcelDirs) {
-  if (!spokenDirs.size) return !parcelDirs.size;
-  return spokenDirs.size === parcelDirs.size && [...spokenDirs].every((d) => parcelDirs.has(d));
+// Every prefix/suffix direction and suffix spoken by the caller must match positionally.
+function dirsCorroborated(spoken, parcel) {
+  return spoken.preDir === parcel.preDir && spoken.postDir === parcel.postDir;
 }
 
 function coreMatchKind(parsed, p) {
@@ -271,7 +271,7 @@ function localityMatchesParcel(pCity, pZip, { city, zip }) {
 function matchParcelAgainstInput(parcel, parsed, locality) {
   if (!parcel?.situsAddress || !parcelInServedArea(parcel)) return null;
   const p = parseStreetComponents(parcel.situsAddress);
-  if (!p || p.houseNumber !== parsed.houseNumber || !dirsCorroborated(parsed.dirs, p.dirs)) return null;
+  if (!p || p.houseNumber !== parsed.houseNumber || !dirsCorroborated(parsed, p)) return null;
   // A caller-supplied unit must be corroborated by the parcel (never drop a spoken unit onto a unitless parcel).
   if (parsed.unit && parsed.unit !== p.unit) return null;
   const pZip = zip5Of(parcel.situsZip);
@@ -279,7 +279,11 @@ function matchParcelAgainstInput(parcel, parsed, locality) {
   if (!localityMatchesParcel(pCity, pZip, locality)) return null;
   const kind = coreMatchKind(parsed, p);
   if (!kind) return null;
-  return { kind, parcel, city: pCity, zip: pZip, unit: p.unit, unrequestedUnit: Boolean(p.unit && !parsed.unit) };
+  const isMultiUnitParcel = Number(parcel.residentialUnits) > 1;
+  return {
+    kind, parcel, city: pCity, zip: pZip, unit: p.unit,
+    unrequestedUnit: Boolean((p.unit || isMultiUnitParcel) && !parsed.unit),
+  };
 }
 
 function formatResolvedParcel(match) {
@@ -346,16 +350,19 @@ async function queryCountiesStrict(counties, { houseNumber, streetWord }, { look
 }
 
 async function runCountyLookupPipeline(pre, locality, { lookupParcels, timeoutMs }) {
-  const exactParcels = await queryCountiesStrict(pre.counties, pre.parsed, { lookupParcels, timeoutMs });
+  const deadline = Date.now() + Math.max(250, Number(timeoutMs) || DEFAULT_TIMEOUT_MS);
+  const exactParcels = await queryCountiesStrict(pre.counties, pre.parsed, { lookupParcels, timeoutMs: Math.max(250, deadline - Date.now()) });
   const exactOut = summarizeParcelMatches(exactParcels, pre.parsed, locality);
   if (exactOut.status !== 'not_found') return exactOut;
   if (pre.parsed.streetWord.length < 5 || /\d/.test(pre.parsed.coreText)) return exactOut;
+  const remaining = deadline - Date.now();
+  if (remaining < 250) return exactOut;
   const prefixParcels = await queryCountiesStrict(
     pre.counties,
     { houseNumber: pre.parsed.houseNumber, streetWord: pre.parsed.streetWord.slice(0, 4) },
-    { lookupParcels, timeoutMs },
+    { lookupParcels, timeoutMs: remaining },
   );
-  if (prefixParcels === null) return exactOut;
+  if (prefixParcels === null) return { status: 'county_error', resolved: null };
   const prefixOut = summarizeParcelMatches(prefixParcels, pre.parsed, locality);
   return prefixOut.status === 'suggestion_only' ? prefixOut : exactOut;
 }
@@ -398,6 +405,29 @@ async function resolveAddressViaCountyGis({
   }
 }
 
+const RAW_UNIT_DESIGNATOR_RE = /\b(?:apt|apartment|unit|ste|suite|bldg|building|lot|spc|space|trlr|rm|floor)\.?\s*#?\s*([A-Z0-9]+(?:-[A-Z0-9]+)*)\b|#\s*([A-Z0-9]+(?:-[A-Z0-9]+)*)\b/i;
+
+function extractUnitFromRawAddress(raw) {
+  const s = String(raw || '').trim();
+  const inline = unitAnywhereOnLine(s);
+  if (inline) return inline;
+  const m = s.match(RAW_UNIT_DESIGNATOR_RE);
+  return m ? m[0].trim() : '';
+}
+
+function parseGisQueryFromRawAddress(rawAddress, timeoutMs = DEFAULT_TIMEOUT_MS) {
+  const raw = String(rawAddress || '').trim();
+  const parsed = parseRawAddress(raw);
+  return {
+    street: parsed.line1 || raw,
+    unit: extractUnitFromRawAddress(raw),
+    city: parsed.city || '',
+    state: parsed.state || 'FL',
+    zip: parsed.zip || '',
+    timeoutMs,
+  };
+}
+
 module.exports = {
   normalizeSwflTown,
   isRecognizedSwflTown,
@@ -405,7 +435,8 @@ module.exports = {
   swflCitiesCorroborate,
   isMultiHouseAddress,
   parseStreetComponents,
+  parseGisQueryFromRawAddress,
   candidateCountiesFor,
   resolveAddressViaCountyGis,
-  _private: { memo, inFlight, editDistanceOne },
+  _private: { memo, inFlight, editDistanceOne, extractUnitFromRawAddress },
 };

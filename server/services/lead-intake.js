@@ -66,8 +66,7 @@ function looksLikeAddress(body) {
 // body separately, so the tail is simply dropped here.
 const SERVICE_TAIL_RE = /[,\s]+((?:quarterly\s+|monthly\s+|recurring\s+|one[-\s]?time\s+)?(?:pest|lawn|mosquito(?:es)?|termites?|bed\s?bugs?|fleas?|ticks?|rodents?|mice|rats?|ants?|roach(?:es)?|wasps?|spiders?)(?:\s+(?:control|care|service|treatment|program|removal))?)\s*$/i;
 const { sharedAddressResolverMode } = require('../config/feature-gates');
-const { parseRawAddress } = require('../utils/address-normalizer');
-const { resolveAddressViaCountyGis } = require('./address-validation/shared-resolver');
+const { resolveAddressViaCountyGis, parseGisQueryFromRawAddress } = require('./address-validation/shared-resolver');
 
 function formatResolvedSmsPatch(resolved) {
   const patch = { address_line1: resolved.street_line_1, state: 'FL' };
@@ -77,9 +76,7 @@ function formatResolvedSmsPatch(resolved) {
 }
 
 function buildGisQueryFromRaw(rawAddress) {
-  const raw = String(rawAddress).trim();
-  const parsed = parseRawAddress(raw);
-  return { street: parsed.line1 || raw, city: parsed.city || '', state: parsed.state || 'FL', zip: parsed.zip || '', timeoutMs: 2500 };
+  return parseGisQueryFromRawAddress(rawAddress, 2500);
 }
 
 // Fail-open $0 county parcel enrichment for brand-new SMS lead addresses only
@@ -112,19 +109,25 @@ function formatCustomerFullAddress(customer) {
 }
 
 async function persistSmsIntakeAddress(customer, rawAddress) {
-  // Never overwrite an existing saved customer address (even on retry or delayed GIS).
-  if (customer.address_line1 && String(customer.address_line1).trim()) return;
-  const patch = (await resolveSmsIntakeAddress(rawAddress, { hadExistingAddress: false })) || { address_line1: rawAddress };
+  const mode = sharedAddressResolverMode();
+  const hadExisting = Boolean(customer.address_line1 && String(customer.address_line1).trim());
+  // Preserve legacy persistence byte-identically when gate is off or shadow.
+  if (mode !== 'live') {
+    if (mode === 'shadow' && !hadExisting) await resolveSmsIntakeAddress(rawAddress, { hadExistingAddress: false, resolverMode: 'shadow' });
+    await db('customers').where({ id: customer.id }).update({ address_line1: rawAddress });
+    customer.address_line1 = rawAddress;
+    return { saved: true };
+  }
+  // In live mode, never overwrite an existing saved address; route conflicting replies to human inbox.
+  if (hadExisting) return { saved: false, conflict: true };
+  const patch = (await resolveSmsIntakeAddress(rawAddress, { hadExistingAddress: false, resolverMode: 'live' })) || { address_line1: rawAddress };
   await db('customers')
     .where({ id: customer.id })
     .where((qb) => qb.whereNull('address_line1').orWhere('address_line1', ''))
     .update(patch);
   const fresh = await db('customers').where({ id: customer.id }).first('address_line1', 'city', 'state', 'zip');
-  if (fresh && fresh.address_line1) {
-    Object.assign(customer, fresh);
-  } else {
-    Object.assign(customer, patch);
-  }
+  Object.assign(customer, fresh && fresh.address_line1 ? fresh : patch);
+  return { saved: true };
 }
 
 function stripServiceTailFromAddress(address) {
@@ -551,7 +554,8 @@ async function handleIntakeReply(customer, body, { triggerSmsLogId } = {}) {
     // Friday's visit, please treat the backyard") in the comms log.
     if (scopePreCheck.terminal) return { handled: true, terminal: true, next: status };
 
-    await persistSmsIntakeAddress(customer, body.trim());
+    const saved = await persistSmsIntakeAddress(customer, body.trim());
+    if (!saved.saved) return { handled: false };
     // Clarify lifecycle bookkeeping — see the awaiting_service branch.
     try {
       const { recordClarifyAnswer } = require('./estimate-clarify-asks');

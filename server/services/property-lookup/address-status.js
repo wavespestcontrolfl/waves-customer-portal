@@ -28,8 +28,7 @@
 
 const logger = require('../logger');
 const { lookupAddressStatusLive, sharedAddressResolverMode, sharedAddressResolverEnabled } = require('../../config/feature-gates');
-const { parseRawAddress } = require('../../utils/address-normalizer');
-const { resolveAddressViaCountyGis } = require('../address-validation/shared-resolver');
+const { resolveAddressViaCountyGis, parseGisQueryFromRawAddress } = require('../address-validation/shared-resolver');
 
 const STATES = {
   CONFIRMED: 'confirmed',
@@ -118,9 +117,7 @@ async function resolveAddressStatus(address, opts = {}) {
 }
 
 function parseStatusGisQuery(address, timeoutMs) {
-  const raw = String(address || '').trim();
-  const parsed = parseRawAddress(raw);
-  return { street: parsed.line1 || raw, city: parsed.city || '', state: parsed.state || 'FL', zip: parsed.zip || '', timeoutMs: Math.min(timeoutMs, 3500) };
+  return parseGisQueryFromRawAddress(address, Math.min(timeoutMs, 3500));
 }
 
 async function tryCountyGisFallback(address, value, opts, timeoutMs) {
