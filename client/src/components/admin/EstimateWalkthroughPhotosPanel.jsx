@@ -167,7 +167,7 @@ function PhotoEditorRow({ photo, index, total, busy, onSave, onToggleVisible, on
   );
 }
 
-function WalkthroughPanelHeader({ count, maxPhotos, publishedCount, canPublish, previewHref, busy, onPublish }) {
+function WalkthroughPanelHeader({ count, maxPhotos, publishedCount, canPublish, aiEnabled, previewHref, busy, onDraftCaptions, onPublish }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
@@ -175,6 +175,11 @@ function WalkthroughPanelHeader({ count, maxPhotos, publishedCount, canPublish, 
         <div className="text-14 text-zinc-600">{count} / {maxPhotos} uploaded · {publishedCount} live on customer link</div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        {aiEnabled && count > 0 ? (
+          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={onDraftCaptions}>
+            Draft captions
+          </Button>
+        ) : null}
         {canPublish ? (
           <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={onPublish}>
             Publish photos, no text sent
@@ -236,12 +241,19 @@ function useWalkthroughActions(estimateId, photos, { setState, setBusy, setError
     return body;
   }, (b) => `Published ${b.publishedCount || 0} photo${b.publishedCount === 1 ? '' : 's'} to the estimate link (no text or email sent).`);
 
+  const draftCaptions = () => runBusy(async () => {
+    const body = await apiJson(`${baseUrl}/analyze`, { method: 'POST', headers: adminHeaders(true), body: JSON.stringify({}) }, 'Could not draft captions.');
+    await load();
+    return body;
+  }, (b) => `Drafted captions for ${b.updatedCount || 0} photo${b.updatedCount === 1 ? '' : 's'}. Review each caption before sending.`);
+
   return {
     patchPhoto,
     uploadFile,
     movePhoto,
     deletePhoto,
     publishPhotos,
+    draftCaptions,
     toggleVisible: (p) => runBusy(() => patchPhoto(p.id, { visibleToCustomer: !p.visibleToCustomer })),
     markReviewed: (id) => runBusy(() => patchPhoto(id, { markReviewed: true })),
   };
@@ -324,7 +336,7 @@ export default function EstimateWalkthroughPhotosPanel(props) {
 
   return (
     <div data-testid="walkthrough-photos-panel" className="mt-4 rounded-xs border-hairline border-zinc-200 bg-zinc-50/70 p-3 space-y-3">
-      <WalkthroughPanelHeader count={photos.length} maxPhotos={maxPhotos} publishedCount={Number(data.publishedCount || 0)} canPublish={Boolean(data.canPublish)} previewHref={previewHref} busy={busy} onPublish={actions.publishPhotos} />
+      <WalkthroughPanelHeader count={photos.length} maxPhotos={maxPhotos} publishedCount={Number(data.publishedCount || 0)} canPublish={Boolean(data.canPublish)} aiEnabled={Boolean(data.aiEnabled)} previewHref={previewHref} busy={busy} onDraftCaptions={actions.draftCaptions} onPublish={actions.publishPhotos} />
       <UploadControls uploadServiceKey={uploadServiceKey} setUploadServiceKey={setUploadServiceKey} busy={busy} remaining={remaining} onFile={(f) => actions.uploadFile(f, uploadServiceKey)} />
       {error ? <div role="alert" className="text-14 text-alert-fg">{error}</div> : null}
       {notice ? <div className="text-14 text-zinc-700">{notice}</div> : null}

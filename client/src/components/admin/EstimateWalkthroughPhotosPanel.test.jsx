@@ -72,6 +72,7 @@ describe('EstimateWalkthroughPhotosPanel', () => {
     render(<EstimateWalkthroughPhotosPanel estimateId={EST_ID} savedViewUrl="/estimate/sampletoken123456" />);
 
     expect(await screen.findByText('Site Walkthrough Photos')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Draft captions' })).toBeNull();
     expect(screen.getByText('AI draft — check before sending')).toBeTruthy();
     const previewLink = screen.getByRole('link', { name: 'Preview Estimate Glass' });
     expect(previewLink.getAttribute('href')).toBe('/estimate/sampletoken123456?adminPreview=1');
@@ -84,5 +85,49 @@ describe('EstimateWalkthroughPhotosPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Publish photos, no text sent' }));
     expect(await screen.findByText(/Published 1 photo to the estimate link/)).toBeTruthy();
+  });
+
+  test('shows Draft captions button only when aiEnabled is true and posts to /analyze', async () => {
+    const listPayload = {
+      enabled: true,
+      aiEnabled: true,
+      maxPhotos: 6,
+      publishedCount: 0,
+      canPublish: false,
+      photos: [
+        {
+          id: 'photo-1',
+          serviceKey: 'lawn_care',
+          sortOrder: 0,
+          title: '',
+          finding: '',
+          protocolNote: '',
+          aiGenerated: false,
+          reviewedAt: '2026-12-18T14:00:00Z',
+          visibleToCustomer: true,
+          url: 'https://signed.example/photo-1.jpg',
+        },
+      ],
+    };
+    const drafted = {
+      ...listPayload,
+      photos: [{ ...listPayload.photos[0], title: 'Thin turf', finding: 'Sparse area near edge.', aiGenerated: true, reviewedAt: null }],
+    };
+
+    global.fetch
+      .mockResolvedValueOnce(jsonResponse(listPayload))
+      .mockResolvedValueOnce(jsonResponse({ updatedCount: 1 }))
+      .mockResolvedValueOnce(jsonResponse(drafted));
+
+    render(<EstimateWalkthroughPhotosPanel estimateId={EST_ID} />);
+    const draftBtn = await screen.findByRole('button', { name: 'Draft captions' });
+    fireEvent.click(draftBtn);
+
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/walkthrough-photos/analyze'),
+      expect.objectContaining({ method: 'POST' }),
+    ));
+    expect(await screen.findByText(/Drafted captions for 1 photo/)).toBeTruthy();
+    expect(screen.getByText('AI draft — check before sending')).toBeTruthy();
   });
 });
