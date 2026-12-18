@@ -675,10 +675,10 @@ function syntheticOneTimeChoiceRow(primaryCategory, breakdownItems, estData, ep)
   };
 }
 
-function isSkippedOneTimeChoiceRow(showOneTimeOption, primaryCategory, category, service, item) {
-  if (!showOneTimeOption || !primaryCategory || category !== primaryCategory) return false;
+function isSkippedOneTimeChoiceRow(hasSyntheticChoice, primaryCategory, category, service, item) {
+  if (!hasSyntheticChoice || !primaryCategory || category !== primaryCategory) return false;
   if (service !== primaryCategory && !service.startsWith('one_time_')) return false;
-  return !(service === 'one_time_lawn' && isLawnKnockdownOneTimeItem(item));
+  return !(primaryCategory === 'lawn_care' && service === 'one_time_lawn' && isLawnKnockdownOneTimeItem(item));
 }
 
 function oneTimeProfileServices(estimate = {}, estData = {}) {
@@ -757,6 +757,7 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
   const breakdownItems = normalizeOneTimeBreakdown(estData).items || [];
   const showOneTimeOption = !!(estimate.show_one_time_option || estimate.showOneTimeOption);
   let primaryCategory = null;
+  let hasSyntheticChoice = false;
   if (showOneTimeOption && typeof serviceCategoryForOneTimeChoice === 'function') {
     primaryCategory = serviceCategoryForOneTimeChoice(estData) || null;
     // The synthetic primary carries the raw one-time engine key (pest/mosquito)
@@ -764,7 +765,10 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
     // service (no recurring lawn plan or other lawn treatment), skip the
     // synthetic row so the real knockdown item becomes the sole primary.
     const synthetic = syntheticOneTimeChoiceRow(primaryCategory, breakdownItems, estData, ep);
-    if (synthetic) add(synthetic.service, synthetic.label, synthetic.engineKey, synthetic.catalogServiceKey, synthetic.extraFields);
+    if (synthetic) {
+      hasSyntheticChoice = true;
+      add(synthetic.service, synthetic.label, synthetic.engineKey, synthetic.catalogServiceKey, synthetic.extraFields);
+    }
   }
 
   // Setup fees and discounts carry no dispatchable service. A positive
@@ -803,13 +807,12 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
     // as whichever section happened to stay billable (codex #3521 r19 P1).
     const creditedScope = item.kind === 'included' || item.serviceSpecificDiscountApplied === true;
     if (!Number.isFinite(amount) || (amount <= 0 && !creditedScope)) continue;
-    const category = typeof serviceCategoryForOneTimeItem === 'function' ? serviceCategoryForOneTimeItem(item) : null;
+    const rawCategory = typeof serviceCategoryForOneTimeItem === 'function' ? serviceCategoryForOneTimeItem(item) : null;
     // Skip the priced one-time CHOICE row for the chosen category — it's the visit
-    // already represented by the synthetic primary. The choice row is the generic
-    // primary service (`one_time_pest` / `one_time_mosquito`, or the legacy
-    // `pest_control` shape), NOT a specialty: pest specialties (roach cleanout, etc.)
-    // share the pest category but use distinct service keys, so they still surface.
-    if (isSkippedOneTimeChoiceRow(showOneTimeOption, primaryCategory, category, service, item)) continue;
+    // already represented by the synthetic primary. Use rawCategory so a knockdown
+    // excluded from a one-time pest choice stays skipped with the accepted price.
+    if (isSkippedOneTimeChoiceRow(hasSyntheticChoice, primaryCategory, rawCategory, service, item)) continue;
+    const category = service === 'one_time_lawn' ? 'lawn_care' : rawCategory;
     let label = String(item.label || item.name || '').trim();
     if (!label || label.toLowerCase() === service) {
       label = (category && labelForCategory(category)) || label;

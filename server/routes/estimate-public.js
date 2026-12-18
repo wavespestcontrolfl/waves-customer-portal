@@ -22078,9 +22078,13 @@ function legacyOneTimeLawnTreatment(estData, result, list) {
     return singleOneTimeLawnInputTreatment(req.services || estData.services);
   }
   // When `result` is authoritative (admin estimate or SERVER-repriced draft), never borrow from
-  // a potentially stale `engineResult` / `engineInput`; only read the current admin `inputs`.
+  // a potentially stale `engineResult` / wizard `engineInput`; read admin `inputs` first, then
+  // server-replay `engineInputs` when admin `inputs` has no lawn type.
   const inputs = estData.inputs || {};
-  return normLawnTreatment(inputs.otLawnType ?? inputs.onetimeLawnType);
+  const adminType = normLawnTreatment(inputs.otLawnType ?? inputs.onetimeLawnType);
+  if (adminType) return adminType;
+  const replaySvcs = estData.engineInputs && estData.engineInputs.services;
+  return replaySvcs ? singleOneTimeLawnInputTreatment(replaySvcs) : null;
 }
 
 function breakdownIdentityFields(item, service, estData, result, list) {

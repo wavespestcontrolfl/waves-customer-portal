@@ -292,7 +292,7 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
     expect(profile.services.map((s) => s.catalogServiceKey)).toEqual(['lawn_care_one_time', 'lawn_pest_knockdown']);
 
     const link = await catalogLinkForProfile(conn, profile);
-    expect(['lawn_care_one_time', 'lawn_pest_knockdown']).toContain(link?.service_key);
+    expect(link?.service_key).toBe('lawn_care_one_time');
 
     const primaryRecovered = recoveredCatalogKey(estData, mapped.oneTime.items[0]);
     expect(primaryRecovered).toBe('lawn_care_one_time');
@@ -507,6 +507,34 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
     const amtPestOnly = oneTimeChoiceAmountForEstimate({ show_one_time_option: true, estimate_data: pestOnlyData }, pestOnlyData);
     expect(amtWithKd).toBe(amtPestOnly);
     expect(amtWithKd).toBeGreaterThan(0);
+
+    // Slot profile must match the accepted pest-only choice (do NOT schedule the excluded knockdown).
+    const toggleProfile = resolveEstimateSlotProfile(
+      { id: 'est-pest-plus-kd-toggle', show_one_time_option: true, service_interest: 'Pest Control', estimate_data: estData },
+      { serviceMode: 'one_time' },
+    );
+    expect(toggleProfile.services).toHaveLength(1);
+    expect(toggleProfile.services[0].service).toBe('pest_control');
+    expect(toggleProfile.services[0].engineKey).toBe('one_time_pest');
+  });
+
+  test('legacy server-repriced mapped knockdown draft with engineInputs (no admin inputs) recovers lawn_pest_knockdown', async () => {
+    const conn = makeCatalogDb();
+    const mappedReplayDraft = {
+      id: 'est-mapped-replay-kd',
+      service_interest: 'One-Time Lawn',
+      pricing_authority: 'SERVER',
+      estimate_data: {
+        pricingAuthorityAtLock: 'SERVER',
+        engineInputs: { services: { lawnPestControl: { track: 'st_augustine' } } },
+        result: { oneTime: { items: [{ service: 'one_time_lawn', name: 'One-Time Lawn', price: 245 }], total: 245 } },
+      },
+    };
+    const profile = resolveEstimateSlotProfile(mappedReplayDraft, { serviceMode: 'one_time' });
+    expect(profile.services[0].treatmentType).toBe('pest');
+    expect((await catalogLinkForProfile(conn, profile))?.service_key).toBe('lawn_pest_knockdown');
+    expect(recoveredCatalogKey(mappedReplayDraft.estimate_data, mappedReplayDraft.estimate_data.result.oneTime.items[0]))
+      .toBe('lawn_pest_knockdown');
   });
 
   test('legacy discounted knockdown with show_one_time_option preserves net quoted total ($170, not $200)', () => {
