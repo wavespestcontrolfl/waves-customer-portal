@@ -2528,6 +2528,101 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       expect(sharedWithHugeLater[0].physical_hour_ok).toBe(false);
       expect(Date.now() - tSharedHuge).toBeLessThan(500);
 
+      // Two distinct properties sharing coords at 9 AM (2x 60m -> 11 AM) keep an infeasible 10 AM shared pair rejected (in-memory & DB)
+      const splitCoordsInfeasible10 = [
+        {
+          id: 'sci-9a', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+          route_order: 1, visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          lat: 27.400, lng: -82.500, service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'sci-9b', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-B',
+          route_order: 2, visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          lat: 27.400, lng: -82.500, service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'sci-10a', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          route_order: 3, visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 45,
+          lat: 27.410, lng: -82.510, customer_name: 'Riley Chen',
+        },
+        {
+          id: 'sci-10b', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'prop-3',
+          route_order: 4, visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 45,
+          lat: 27.420, lng: -82.520, customer_name: 'Jordan Park',
+        },
+      ];
+      expect(findScheduledOverlaps(splitCoordsInfeasible10).find((r) => r.id_a === 'sci-10a' && r.id_b === 'sci-10b')?.physical_hour_ok).toBe(false);
+      const loadSpySci = jest.spyOn(sharedWindows, 'loadTechDayForSharedCheck').mockResolvedValue({
+        stops: splitCoordsInfeasible10, origin: { lat: 27.400, lng: -82.500 }, departureMin: 540, blockedIntervals: [],
+      });
+      try {
+        const dbSci = await verifyDbSharedOverlapCandidates({}, findScheduledOverlaps(splitCoordsInfeasible10, { deferRouteCheck: true }));
+        expect(dbSci.find((r) => r.id_a === 'sci-10a' && r.id_b === 'sci-10b')?.physical_hour_ok).toBe(false);
+      } finally {
+        loadSpySci.mockRestore();
+      }
+
+      // Stale disconnected visit_id spanning 9 AM and 2 PM does NOT break a valid 11 AM shared pair (in-memory & DB)
+      const staleVisitValid11 = [
+        {
+          id: 'svv-9', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          route_order: 1, visit_id: 'vis-stale', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          lat: 27.400, lng: -82.500, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'svv-11a', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          route_order: 2, visit_id: null, status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 30,
+          lat: 27.405, lng: -82.505, customer_name: 'Riley Chen',
+        },
+        {
+          id: 'svv-11b', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'prop-3',
+          route_order: 3, visit_id: null, status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 30,
+          lat: 27.406, lng: -82.506, customer_name: 'Jordan Park',
+        },
+        {
+          id: 'svv-14', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          route_order: 4, visit_id: 'vis-stale', status: 'confirmed', window_start: '14:00:00', window_end: '15:00:00', estimated_duration_minutes: 60,
+          lat: 27.400, lng: -82.500, customer_name: 'Avery Vance',
+        },
+      ];
+      expect(findScheduledOverlaps(staleVisitValid11).find((r) => r.id_a === 'svv-11a' && r.id_b === 'svv-11b')?.physical_hour_ok).toBe(true);
+      const loadSpySvv = jest.spyOn(sharedWindows, 'loadTechDayForSharedCheck').mockResolvedValue({
+        stops: staleVisitValid11, origin: { lat: 27.400, lng: -82.500 }, departureMin: 540, blockedIntervals: [],
+      });
+      try {
+        const dbSvv = await verifyDbSharedOverlapCandidates({}, findScheduledOverlaps(staleVisitValid11, { deferRouteCheck: true }));
+        expect(dbSvv.find((r) => r.id_a === 'svv-11a' && r.id_b === 'svv-11b')?.physical_hour_ok).toBe(true);
+      } finally {
+        loadSpySvv.mockRestore();
+      }
+
+      // Chained visit_id (A-B) + v2 allocation (B-C) with missing premise data preserves combined occupancy (0 false 9 AM alerts, catches 10 AM)
+      const chainMix = { version: 2, allocatedServiceIds: ['ch-b', 'ch-c'] };
+      const chainedNoPremise = nightlyAuditEmail._private.dedupeOverlaps(findScheduledOverlaps([
+        {
+          id: 'ch-a', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: null,
+          visit_id: 'vis-ch', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          customer_name: 'Avery Vance',
+        },
+        {
+          id: 'ch-b', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: null,
+          visit_id: 'vis-ch', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          reservation_service_mix: chainMix, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'ch-c', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: null,
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          reservation_service_mix: chainMix, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'ch-10am', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+          customer_name: 'Riley Chen',
+        },
+      ]));
+      expect(chainedNoPremise).toHaveLength(1);
+      expect(chainedNoPremise[0].id_a === 'ch-10am' || chainedNoPremise[0].id_b === 'ch-10am').toBe(true);
+
       // Extended 9 AM merged stop touching 10 AM second property repartitions cleanly (no false self-overlap on shared stop_key)
       const lateAmbigRepartition = findScheduledOverlaps([
         {

@@ -7,13 +7,13 @@ const RouteOptimizer = require('../route-optimizer');
 const { currentOrder, effectiveWindowRange, simulateArrivalRoute, effectivePremise } = require('../route-reorder-window-fit');
 const { premiseStampConflicts } = require('../stamped-address');
 const { allocationKey } = require('../scheduling/visit-capacity');
+const { isHoldStop } = require('../scheduling/travel-gap');
 const { plannedWorkMinutes } = require('../scheduling/planning-minutes');
 const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { parseHHMM } = require('../scheduling/window-rules');
 const { techScopedConfirmActive } = require('../scheduling/occupancy');
 const sharedWindows = require('../scheduling/shared-arrival-windows');
-const { ARRIVAL_MARGIN_MIN, SHARED_WINDOW_MAX_WIDTH_MIN, sharedArrivalWindowsLive, hasUsableCoords, collapsePhysicalStops, checkSharedHourOccupancy, arrivalsKeepMargin, isHardConflictRow, routeFitsSharedHour } = sharedWindows;
-const OCCUPANCY_FAIL_REASONS = new Set(['shared_hour_cap_exceeded', 'exclusive_stop_overlap', 'non_aligned_overlap']);
+const { ARRIVAL_MARGIN_MIN, SHARED_WINDOW_MAX_WIDTH_MIN, sharedArrivalWindowsLive, hasUsableCoords, collapsePhysicalStops, checkSharedHourOccupancy, arrivalsKeepMargin, isHardConflictRow } = sharedWindows;
 const fmtDate = (val) => toDateStr(val) || '?';
 const [TIME_RE, END_OF_DAY_RE] = [/^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/, /^24:00(?::00(?:\.0+)?)?$/];
 const [US_PER_MIN, US_PER_HOUR, US_PER_DAY] = [60e6, 3600e6, 86400e6];
@@ -116,6 +116,7 @@ function isSamePremiseStop(a, b) {
 }
 function hasPairwiseConflict(rows, pred) { for (let i = 0; i < rows.length; i += 1) for (let j = i + 1; j < rows.length; j += 1) if (!pred(rows[i], rows[j])) return true; return false; }
 const isAmbiguousByPred = (target, peers, pred = samePlace) => hasPairwiseConflict(peers.filter((o) => o !== target && pred(target, o)), pred);
+const hasPremiseContradiction = (target, peers) => hasPairwiseConflict(peers.filter((o) => o !== target && isSamePremiseStop(target, o)), (a, b) => !hasConflictingProperty(a, b));
 function splitVisitByConnectedWindows(rows) {
   const timed = rows.filter((r) => parseTimeUs(r.window_start) != null).sort((a, b) => parseTimeUs(a.window_start) - parseTimeUs(b.window_start));
   const windowless = rows.filter((r) => parseTimeUs(r.window_start) == null);
@@ -132,7 +133,7 @@ const windowsOverlapAny = (wsA, wsB) => wsA.some((a) => wsB.some((b) => a.start 
 const sameWindowlessVisit = (a, b) => !a.windows.length && !b.windows.length && a.r.visit_id != null && String(a.r.visit_id) === String(b.r.visit_id);
 function findAmbiguousByEntries(entries) {
   const ambig = new Set();
-  for (const item of entries) { const peers = entries.filter((o) => String(o.r.customer_id) === String(item.r.customer_id) && (windowsOverlapAny(item.windows, o.windows) || sameWindowlessVisit(item, o))).map((o) => o.r); if (isAmbiguousByPred(item.r, peers, isSamePremiseStop)) ambig.add(item.r); }
+  for (const item of entries) { const peers = entries.filter((o) => String(o.r.customer_id) === String(item.r.customer_id) && (windowsOverlapAny(item.windows, o.windows) || sameWindowlessVisit(item, o))).map((o) => o.r); if (hasPremiseContradiction(item.r, peers)) ambig.add(item.r); }
   return ambig;
 }
 function buildRowEntries(rows) {
@@ -164,7 +165,7 @@ function partitionVisitGroup(rows, ambig) {
   const [sorted, groups, deferred] = [sortRowsCanonically(rows), [], []];
   for (const r of sorted) {
     if (ambig.has(r)) continue;
-    if (isAmbiguousByPred(r, sorted, isSamePremiseStop)) { deferred.push(r); continue; }
+    if (hasPremiseContradiction(r, sorted)) { deferred.push(r); continue; }
     const grp = groups.find((g) => g.every((p) => isSamePremiseStop(p, r)));
     if (grp) grp.push(r); else groups.push([r]);
   }
@@ -212,30 +213,35 @@ function cleanSharedHoursFromPhysical(physicalStops, techId) {
   }
   return approved;
 }
-function fallbackEligibleSharedHours(ordered) {
-  const rawBase = collapsePhysicalStopsBounded(ordered);
-  const splitBase = splitConflictingPhysicalStops(rawBase);
-  const [rawOcc, splitOcc, mergedBlocked] = [checkSharedHourOccupancy(toPrecisePhysicalStops(rawBase)), checkSharedHourOccupancy(toPrecisePhysicalStops(splitBase)), mergedBlockedHours(mergeSamePremiseOccupancyStops(splitBase))];
-  return new Set(rawOcc.sharedHours.filter((h) => splitOcc.sharedHours.includes(h) && !rawOcc.invalidHours.has(h) && !splitOcc.invalidHours.has(h) && !mergedBlocked.has(h)));
+function normalizeForRouteSim(splitBase, ordered) {
+  const meta = new Map();
+  splitBase.forEach((ps, gIdx) => { for (const r of ps.rows) meta.set(r, { gIdx, solo: ps.rows.length === 1 }); });
+  const simStops = ordered.map((r) => {
+    const m = meta.get(r);
+    return !m ? r : { ...r, customer_id: r.customer_id != null ? `${r.customer_id}::g${m.gIdx}` : r.customer_id, visit_id: m.solo ? null : (r.visit_id != null ? `${r.visit_id}::g${m.gIdx}` : null) };
+  });
+  const visitSplitStops = ordered.map((r) => {
+    const m = meta.get(r);
+    return !m || r.visit_id == null ? r : { ...r, visit_id: m.solo ? null : `${r.visit_id}::g${m.gIdx}` };
+  });
+  return { simStops, visitSplitStops };
 }
-function fallbackVerifiedSharedHours(ordered, { origin, departureMin, blockedIntervals = [] }, candidateHours) {
-  if (!candidateHours?.size || !ordered.length || !ordered.every((s) => parseTimeUs(s.window_start) != null && hasUsableCoords(s))) return new Set();
-  const sim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, ordered, { startMin: departureMin, origin, end: origin, reportLate: !blockedIntervals.some((b) => b && b.lat != null && b.lng != null), blockedIntervals });
-  if (!sim || !arrivalsKeepMargin(sim, ordered, ARRIVAL_MARGIN_MIN) || (sim.locatedBlockArrivals || []).some((b) => b.lateMinutes > 0)) return new Set();
-  const eligible = fallbackEligibleSharedHours(ordered);
-  return new Set([...candidateHours].filter((h) => eligible.has(h)));
+const routePrecheckOk = (ordered) => ordered.length > 0 && ordered.every((s) => s && parseTimeUs(s.window_start) != null && hasUsableCoords(s) && rawRowDurationUs(s) <= US_PER_DAY && !(Number(s.slotWidthMin) > 1440) && s._interview !== true && s.kind !== 'interview' && !isHoldStop(s));
+function verifyCorrectedDaySharedHours(ordered, { origin, departureMin, blockedIntervals = [] }, candidateHours) {
+  if (!candidateHours?.size || !routePrecheckOk(ordered)) return new Set();
+  const splitBase = splitConflictingPhysicalStops(collapsePhysicalStopsBounded(ordered));
+  const { simStops, visitSplitStops } = normalizeForRouteSim(splitBase, ordered);
+  const sim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, simStops, { startMin: departureMin, origin, end: origin, reportLate: !blockedIntervals.some((b) => b && b.lat != null && b.lng != null), blockedIntervals });
+  if (!sim || !arrivalsKeepMargin(sim, simStops, ARRIVAL_MARGIN_MIN) || (sim.locatedBlockArrivals || []).some((b) => b.lateMinutes > 0)) return new Set();
+  const [visitOcc, splitOcc, mergedBlocked] = [checkSharedHourOccupancy(toPrecisePhysicalStops(collapsePhysicalStopsBounded(visitSplitStops))), checkSharedHourOccupancy(toPrecisePhysicalStops(splitBase)), mergedBlockedHours(mergeSamePremiseOccupancyStops(splitBase))];
+  return new Set([...candidateHours].filter((h) => visitOcc.sharedHours.includes(h) && splitOcc.sharedHours.includes(h) && !visitOcc.invalidHours.has(h) && !splitOcc.invalidHours.has(h) && !mergedBlocked.has(h)));
 }
 function buildInMemoryDay(ordered, dayMeta, firstStart) {
   return { origin: dayMeta?.origin || { lat: Number(ordered[0].lat), lng: Number(ordered[0].lng) }, departureMin: Number.isFinite(dayMeta?.departureMin) ? dayMeta.departureMin : firstStart, blockedIntervals: dayMeta?.blockedIntervals || [] };
 }
 function verifiedSharedHoursInMemory(ordered, dayMeta = null, candidateHours = null) {
-  if (!ordered.length || !ordered.every(hasUsableCoords)) return new Set();
   const firstStart = ordered.map((s) => parseHHMM(s.window_start)).find((m) => m != null);
-  if (firstStart == null) return new Set();
-  const day = buildInMemoryDay(ordered, dayMeta, firstStart);
-  const v = routeFitsSharedHour({ stops: ordered, ...day, allowEqualHourPermutations: false });
-  if (v.fits === true && Array.isArray(v.sharedHours)) return new Set(v.sharedHours);
-  return OCCUPANCY_FAIL_REASONS.has(v?.reason) ? fallbackVerifiedSharedHours(ordered, day, candidateHours) : new Set();
+  return firstStart == null ? new Set() : verifyCorrectedDaySharedHours(ordered, buildInMemoryDay(ordered, dayMeta, firstStart), candidateHours);
 }
 function sideFields(r, locked, stopKey, s) { const out = { [`date_${s}`]: fmtDate(r.scheduled_date), [`tech_id_${s}`]: r.technician_id ?? null, [`alloc_${s}`]: allocationKey(r), [`locked_${s}`]: locked, [`stop_key_${s}`]: stopKey || null }; for (const [k, col] of SIDE_FIELDS) out[`${k}_${s}`] = r[col]; return out; }
 function pairTechMeta(a, b) {
@@ -264,8 +270,8 @@ const sortRowsCanonically = (rows) => [...rows].sort((a, b) => rowOrderKey(a).lo
 const sharesExplicitVisit = (a, b) => a.rows.some((ar) => b.rows.some((br) => (ar.visit_id != null && br.visit_id != null && String(ar.visit_id) === String(br.visit_id)) || (allocationKey(ar) && allocationKey(ar) === allocationKey(br))));
 function groupsCanMergeOccupancy(a, b, ambig) {
   if (a.startUs == null || a.occEndUs == null || b.startUs == null || b.occEndUs == null || a.rows.some((r) => ambig.has(r)) || b.rows.some((r) => ambig.has(r))) return false;
-  const touches = sharesExplicitVisit(a, b) ? (a.startUs <= b.occEndUs && b.startUs <= a.occEndUs) : (a.startUs < b.occEndUs && b.startUs < a.occEndUs);
-  return touches && a.rows.every((ar) => b.rows.every((br) => isSamePremiseStop(ar, br)));
+  if (sharesExplicitVisit(a, b)) return a.startUs <= b.occEndUs && b.startUs <= a.occEndUs && a.rows.every((ar) => b.rows.every((br) => String(ar.technician_id ?? '') === String(br.technician_id ?? '') && ar.customer_id != null && String(ar.customer_id) === String(br.customer_id) && !hasConflictingProperty(ar, br)));
+  return a.startUs < b.occEndUs && b.startUs < a.occEndUs && a.rows.every((ar) => b.rows.every((br) => isSamePremiseStop(ar, br)));
 }
 function findFirstMergePair(groups, ambig) { for (let i = 0; i < groups.length; i += 1) for (let j = i + 1; j < groups.length; j += 1) if (groupsCanMergeOccupancy(groups[i], groups[j], ambig)) return [i, j]; return null; }
 const occupancyEntries = (groups) => groups.flatMap((g) => g.rows.map((r) => ({ r, windows: g.startUs != null && g.occEndUs != null ? [{ start: g.startUs, end: g.occEndUs }] : [] })));
@@ -395,11 +401,10 @@ async function verifyDbSharedOverlapCandidates(conn, overlapRows) {
   }
   if (!dayKeys.size) return overlapRows;
   await Promise.all([...dayKeys.entries()].map(async ([key, { dateStr, techId, hours }]) => {
-    const v = await sharedWindows.verifyTechDaySharedHours(conn, { dateStr, techId });
-    if (v?.fits === true && Array.isArray(v.sharedHours)) { verifiedByDay.set(key, new Set(v.sharedHours)); return; }
-    if (!OCCUPANCY_FAIL_REASONS.has(v?.reason)) { verifiedByDay.set(key, null); return; }
     const day = await sharedWindows.loadTechDayForSharedCheck(conn, { dateStr, techId }).catch(() => null);
-    verifiedByDay.set(key, day?.stops?.length ? fallbackVerifiedSharedHours(currentOrder(day.stops), day, hours) : null);
+    if (day) { verifiedByDay.set(key, day.stops?.length ? verifyCorrectedDaySharedHours(currentOrder(day.stops), day, hours) : null); return; }
+    const v = await sharedWindows.verifyTechDaySharedHours(conn, { dateStr, techId });
+    verifiedByDay.set(key, v?.fits === true && Array.isArray(v.sharedHours) ? new Set(v.sharedHours) : null);
   }));
   return overlapRows.map((r) => {
     if (r.physical_hour_ok !== true) return r;
