@@ -10,8 +10,10 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const mockSendMessage = jest.fn();
+const mockGetSendAsSignature = jest.fn();
 jest.mock('../services/email/gmail-client', () => ({
   sendMessage: (...a) => mockSendMessage(...a),
+  getSendAsSignature: (...a) => mockGetSendAsSignature(...a),
   fromHeader: () => 'Waves Pest Control <office@example.invalid>',
 }));
 const mockLinkRefusal = jest.fn();
@@ -76,6 +78,7 @@ beforeEach(() => {
   envGate(true);
   mockLinkRefusal.mockResolvedValue(null);
   mockSendMessage.mockResolvedValue({ id: 'gmail-msg-1' });
+  mockGetSendAsSignature.mockResolvedValue('<div>Waves</div>');
 });
 afterEach(() => envGate(false));
 
@@ -149,7 +152,7 @@ describe('the preview', () => {
     });
     const text = card.effects.map((e) => e.text).join('\n');
     expect(text).toMatch(/One new email goes to Robin Sample <robin\.sample@example\.invalid> from Waves Pest Control <office@example\.invalid>\. It starts a new thread; it is not a reply\./);
-    expect(text).toMatch(/plain text, exactly as shown\. No signature, attachment, tracking link or unsubscribe link/);
+    expect(text).toMatch(/plain text, with the saved Waves Gmail signature appended automatically\. No attachment, tracking link or unsubscribe link/);
     expect(text).toMatch(/No opt-out or suppression check runs/);
     expect(text).toMatch(/Portal links to a customer's account .* are refused in the body/);
     expect(text).toMatch(/No copy is saved or linked to the customer\. The message appears in the Gmail Sent folder/);
@@ -264,13 +267,25 @@ describe('the preview', () => {
 });
 
 describe('the confirmed run', () => {
-  test('sends exactly the carded fields once: the carded address, subject and body, encoded as the page composer encodes it, as a new thread', async () => {
+  test('sends exactly the carded fields once: the carded address, subject and body, encoded as the page composer encodes it with the saved Waves Gmail signature, as a new thread', async () => {
     const card = await preview();
     const done = await confirm(card);
+    const sigHtml = '<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Waves</div></div>';
     expect(done).toMatchObject({ success: true, state: 'provider_accepted', providerMessageId: 'gmail-msg-1', sent_to: 'robin.sample@example.invalid', subject: SUBJECT, sent_to_customer: true });
     expect(mockSendMessage).toHaveBeenCalledTimes(1);
-    expect(mockSendMessage).toHaveBeenCalledWith('robin.sample@example.invalid', SUBJECT, encodeEmailBody(BODY), undefined, undefined);
-    expect(mockSendMessage.mock.calls[0][2]).toBe('Hi Robin,<br>We will be there tomorrow between 9 and 11. R&amp;D note: price &lt;100.<br>Thanks, Waves');
+    expect(mockSendMessage).toHaveBeenCalledWith('robin.sample@example.invalid', SUBJECT, `${encodeEmailBody(BODY)}${sigHtml}`, undefined, undefined);
+    expect(mockSendMessage.mock.calls[0][2]).toBe(`Hi Robin,<br>We will be there tomorrow between 9 and 11. R&amp;D note: price &lt;100.<br>Thanks, Waves${sigHtml}`);
+  });
+
+  test('saved Gmail signature missing or lookup fails: refuses unsigned send and reports nothing was sent', async () => {
+    const card = await preview();
+    mockGetSendAsSignature.mockResolvedValueOnce('');
+    const emptyOut = await confirm(card);
+    expect(emptyOut).toMatchObject({ failed: true, code: 'send_not_accepted', error: expect.stringMatching(/signature.*nothing was sent/i) });
+    mockGetSendAsSignature.mockRejectedValueOnce(new Error('signature unavailable'));
+    const errOut = await confirm(card);
+    expect(errOut).toMatchObject({ failed: true, code: 'send_not_accepted', error: expect.stringMatching(/signature.*nothing was sent/i) });
+    expect(mockSendMessage).not.toHaveBeenCalled();
   });
 
   test('a typed address for a stranger sends to that address and reports no customer contact', async () => {

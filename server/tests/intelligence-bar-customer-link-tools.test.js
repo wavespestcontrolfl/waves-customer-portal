@@ -821,7 +821,10 @@ describe('customerLinkSendRefusal (comms-tools)', () => {
 });
 
 describe('send_email_reply carries the same guard', () => {
-  jest.mock('../services/email/gmail-client', () => ({ sendMessage: jest.fn(async () => ({ id: 'gm-1' })) }));
+  jest.mock('../services/email/gmail-client', () => ({
+    sendMessage: jest.fn(async () => ({ id: 'gm-1' })),
+    getSendAsSignature: jest.fn(async () => '<div>Waves</div>'),
+  }));
   const gmail = require('../services/email/gmail-client');
   const { executeEmailTool } = require('../services/intelligence-bar/email-tools');
 

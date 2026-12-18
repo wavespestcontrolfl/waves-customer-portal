@@ -874,9 +874,10 @@ describe('Codex round 11 on #6118: no per-visit charge is projected; a visit wit
   const MONTHLY = { ...BASE, billing_mode: 'monthly_membership', monthly_rate: '55.00', waveguard_tier: 'Gold', waveguard_tier_source: 'manual' };
   const clean = (id = 'c1', extra = {}) => ({ id, status: 'confirmed', scheduled_date: '2099-09-01', estimated_price: null, primary_line_price: null, prepaid_amount: null, is_callback: false, service_type: 'Pest Control', payer_id: null, is_recurring: true, create_invoice_on_complete: false, source_estimate_id: null, ...extra });
   const gateFlags = () => require('../config/feature-gates').gates;
-  const refusedWith = (count) => ({
+  const refusedWith = (count) => expect.objectContaining({
     code: 'billing_visits_priced',
-    error: `This customer has ${count === 1 ? '1 upcoming visit' : `${count} upcoming visits`} with a price, a prepayment or an invoice. The bar changes the billing type only when no upcoming visit carries one, so it can't do this from here. Nothing was changed.`,
+    blocking_visits: expect.arrayContaining([expect.objectContaining({ scheduled_date: '2099-09-01', service_type: 'Pest Control' })]),
+    error: expect.stringContaining(`This customer has ${count === 1 ? '1 upcoming visit' : `${count} upcoming visits`} with a price, a prepayment or an invoice. The bar changes the billing type only when no upcoming visit carries one, so it can't do this from here. Blocking:`),
   });
   afterEach(() => { gateFlags().completionAutopayCharge = false; require('../config/feature-gates').gates.stampedZeroFree = false; });
 

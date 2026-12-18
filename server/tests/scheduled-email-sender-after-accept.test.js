@@ -16,7 +16,7 @@ test('a database error after Gmail accepted never requeues the email', async () 
       },
     }),
   }), { fn: { now: () => 'now()' } });
-  const gmail = { sendMessage: jest.fn(async () => ({ id: 'gmail-fixture' })) };
+  const gmail = { sendMessage: jest.fn(async () => ({ id: 'gmail-fixture' })), getSendAsSignature: jest.fn(async () => '<div>Waves</div>') };
   const row = { id: 'row-fixture', to_address: 'fixture@example.invalid', subject: 'S', body_html: 'B', thread_id: null, attempts: 1 };
   await expect(sendOne(row, { conn, gmail })).resolves.toBe('sent_unrecorded');
   expect(updates).toEqual(['sent']);

@@ -12,6 +12,7 @@
  */
 const db = require('../../models/db');
 const logger = require('../logger');
+const { requireSavedGmailSignatureHtml } = require('./send-message');
 
 const MAX_ATTEMPTS = 3;
 const RETRY_GAP_SECONDS = 60;
@@ -139,7 +140,8 @@ async function sendOne(row, { conn = db, gmail = require('./gmail-client') } = {
   const fence = { id: row.id, status: 'sending' };
   let result;
   try {
-    result = await gmail.sendMessage(row.to_address, row.subject, row.body_html, row.thread_id || null, await sourceMessageId(row, conn),
+    const signedHtml = await requireSavedGmailSignatureHtml(row.body_html, gmail, logger, `scheduled:${row.id}`);
+    result = await gmail.sendMessage(row.to_address, row.subject, signedHtml, row.thread_id || null, await sourceMessageId(row, conn),
       { timeoutMs: SEND_TIMEOUT_MS, beforeSend: () => holdClaim(row, conn) });
   } catch (err) {
     // Another sweep settled the row first: nothing was sent, nothing to write.
