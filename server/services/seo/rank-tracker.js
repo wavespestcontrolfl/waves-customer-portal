@@ -341,16 +341,13 @@ async function writeDailyRankDropAlert(today) {
   const drops = await loadTodayPriorityDrops(today);
   const dedupeKey = `owner-alert:seo-rank-drops:${today}`;
   if (!drops.length) {
-    const opsDigest = require('../ops-digest');
-    if (typeof opsDigest.resolveOpsDigest === 'function') {
-      await opsDigest.resolveOpsDigest({
-        key: 'owner-alert:seo-rank-drops',
-        dedupeKey,
-        source: null,
-        resolvedBy: 'seo-rank-drops',
-        lockKey: dedupeKey,
-      });
-    }
+    await require('../ops-digest').resolveOpsDigest({
+      key: 'owner-alert:seo-rank-drops',
+      dedupeKey,
+      source: null,
+      resolvedBy: 'seo-rank-drops',
+      lockKey: dedupeKey,
+    });
     return { drops: [], recorded: true };
   }
   const alertText = drops.slice(0, 3)
