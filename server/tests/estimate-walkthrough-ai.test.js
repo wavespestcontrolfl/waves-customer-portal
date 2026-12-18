@@ -121,6 +121,7 @@ describe('estimate-walkthrough-ai unit & privacy/gate guards', () => {
     expect(inferServiceCounty({ address: '555 Ocean Way, Venice, FL 34285' })).toBe('Sarasota County, FL');
     expect(inferServiceCounty({ address: '101 Harbor Dr, Punta Gorda, FL 33950' })).toBe('Charlotte County, FL');
     expect(inferServiceCounty({ address: '123 Beach Rd, Englewood, FL 34224', estimate_data: { county: 'Charlotte' } })).toBe('Charlotte County, FL');
+    expect(inferServiceCounty({ address: '123 Beach Rd, Englewood, FL 34224' })).toBe('Southwest Florida');
     expect(inferServiceCounty({ address: '200 Unknown Rd, FL' })).toBe('Southwest Florida');
 
     const keys = extractEstimateServiceKeys(
@@ -137,7 +138,8 @@ describe('estimate-walkthrough-ai unit & privacy/gate guards', () => {
     expect(keys).toEqual(expect.arrayContaining(['pest_control', 'lawn_care', 'rodent_exclusion']));
     expect(keys).not.toContain('mosquito');
 
-    expect(resolveTurfType({ estimate_data: { inputs: { turfType: 'Zoysia' } } })).toBe('zoysia');
+    expect(resolveTurfType({ estimate_data: { engineInputs: { services: { lawn: { track: 'zoysia' } } } } })).toBe('zoysia');
+    expect(resolveTurfType({ estimate_data: { inputs: { turfType: 'Bermuda' } } })).toBe('bermuda');
     expect(resolveTurfType({ estimate_data: {} })).toBeNull();
 
     const unknownLawnBrief = buildProtocolBrief(['lawn_care', 'tree_shrub'], { turfType: null });

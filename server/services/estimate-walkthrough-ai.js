@@ -12,6 +12,8 @@ const logger = require('./logger');
 const PhotoService = require('./photos');
 const MODELS = require('../config/models');
 const protocols = require('../config/protocols.json');
+const { resolveAddressCounty } = require('../config/address-county');
+const { estimateLawnGrassValues } = require('./estimate-bahia-review');
 const { dispatch, rejectCall } = require('./llm/call');
 const { etDateString } = require('../utils/datetime-et');
 const {
@@ -93,19 +95,27 @@ function resolveAiRoute() {
   return route;
 }
 
-function matchCountyText(raw) {
-  const hint = String(raw || '').toLowerCase();
-  if (!hint.trim()) return null;
-  if (/\b(?:manatee|bradenton|lakewood\s+ranch|parrish|palmetto|ellenton|anna\s+maria|holmes\s+beach|longboat)\b/.test(hint)) return 'Manatee County, FL';
-  if (/\b(?:sarasota|venice|osprey|nokomis|englewood|siesta\s+key|north\s+port)\b/.test(hint)) return 'Sarasota County, FL';
-  if (/\b(?:charlotte|port\s+charlotte|punta\s+gorda|rotonda)\b/.test(hint)) return 'Charlotte County, FL';
-  return null;
+const COUNTY_NAMES = Object.freeze({ manatee: 'Manatee County, FL', sarasota: 'Sarasota County, FL', charlotte: 'Charlotte County, FL' });
+
+function normalizeExplicitCounty(raw) {
+  const key = String(raw || '').trim().toLowerCase().replace(/\s+county(?:,\s*fl)?$/, '');
+  return COUNTY_NAMES[key] || null;
+}
+
+function parseAddressCityZip(address) {
+  const str = cleanText(address);
+  const zipMatch = str.match(/\b(\d{5})(?:-\d{4})?\b/);
+  const parts = str.split(',').map((p) => p.trim()).filter(Boolean);
+  const city = parts.length >= 2 ? parts[parts.length - 2] : null;
+  return { zip: zipMatch ? zipMatch[1] : null, city };
 }
 
 function inferServiceCounty(estimate) {
   const estData = parseJson(estimate?.estimate_data, {}) || {};
-  const explicit = [estData.county, estData.propertyData?.county, estData.inputs?.county].map(matchCountyText).find(Boolean);
-  return explicit || matchCountyText(estimate?.address) || 'Southwest Florida';
+  const explicit = [estData.county, estData.propertyData?.county, estData.inputs?.county].map(normalizeExplicitCounty).find(Boolean);
+  if (explicit) return explicit;
+  const resolved = resolveAddressCounty(parseAddressCityZip(estimate?.address));
+  return (resolved && COUNTY_NAMES[resolved.toLowerCase()]) || 'Southwest Florida';
 }
 
 function mapRawServiceKey(raw) {
@@ -124,16 +134,17 @@ const TURF_ALIASES = Object.freeze({
   bermuda: 'bermuda', zoysia: 'zoysia', bahia: 'bahia',
 });
 
-const turfFrom = (obj) => (obj && (obj.turfType || obj.grassType)) || null;
-
 function resolveTurfType(estimate) {
   const d = parseJson(estimate?.estimate_data, {}) || {};
-  const recurringLawn = d.result && d.result.recurring && d.result.recurring.services && d.result.recurring.services.lawn;
-  const raw = [d, d.inputs, d.propertyData, recurringLawn, d.services && d.services.lawn, d.services && d.services.lawn_care]
-    .map(turfFrom)
-    .find((v) => typeof v === 'string' && v.trim());
-  const norm = String(raw || '').trim().toLowerCase().replace(/[\s.-]+/g, '_');
-  return TURF_ALIASES[norm] || null;
+  const values = [
+    ...estimateLawnGrassValues(d),
+    d.turfType, d.grassType, d.inputs?.turfType, d.propertyData?.turfType, d.propertyData?.grassType,
+  ];
+  for (const val of values) {
+    const norm = String(val || '').trim().toLowerCase().replace(/[\s.-]+/g, '_');
+    if (TURF_ALIASES[norm]) return TURF_ALIASES[norm];
+  }
+  return null;
 }
 
 const serviceItemKey = (item) => (typeof item === 'string' ? item : (item?.service || item?.key || item?.serviceKey || item?.type));
