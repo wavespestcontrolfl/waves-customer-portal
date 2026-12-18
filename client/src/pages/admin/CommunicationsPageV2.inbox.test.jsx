@@ -1537,6 +1537,95 @@ it("opening another row leaves the first row's Undo in place", async () => {
   expect(readPosts("/messages/read-all")).toHaveLength(0);
 });
 
+const recordContext = {
+  nextVisit: { id: "visit-1", scheduledDate: "2099-12-19", serviceType: "Pest" },
+  openQuote: { id: "quote-1", status: "sent" },
+};
+function withRecordReads(read) {
+  const previous = fetch.getMockImplementation();
+  fetch.mockImplementation(async (url, options) => {
+    if (url.includes("/communications/agent-draft?")) return response({ threadContext: recordContext });
+    if (url.includes("/dispatch/jobs/") || url.includes("/estimates?")) return read(url, options);
+    return previous(url, options);
+  });
+}
+
+it("keeps a reply in place across both read-only details and closes on a recipient change", async () => {
+  messages = [
+    { ...inbound("a", "First home"), customerId: "acct-2", customerName: "Test Account" },
+    { ...inbound("b", "Other home", "+19415550101"), customerId: "acct-3", customerName: "Other Account" },
+  ];
+  const read = vi.fn((url) => url.includes("/dispatch/jobs/")
+    ? response({ id: "visit-1", customer_id: "acct-2", status: "confirmed", scheduled_date: "2099-12-19", tech_full_name: "Sample Tech" })
+    : response({ estimates: [{ id: "quote-1", customerId: "acct-2", status: "viewed", serviceInterest: "Sample service", token: "secret" }] }));
+  withRecordReads(read);
+  const { container } = setupWithOwner("records-owner");
+  await tick();
+  fireEvent.click(screen.getByText("First home"));
+  await tick(650);
+  const input = container.querySelector('textarea[name="smsMessage"]');
+  fireEvent.change(input, { target: { value: "Keep this reply" } });
+  await tick(650); // Let the existing greeting check finish before measuring detail reads.
+  expect(read).not.toHaveBeenCalled();
+  const start = fetch.mock.calls.length;
+  const visit = screen.getByRole("button", { name: /Next visit/ });
+  fireEvent.click(visit);
+  await tick();
+  expect(screen.getByText("Sample Tech")).toBeVisible();
+  expect(screen.getByRole("link", { name: /Open in Schedule/ })).toHaveAttribute("href", "/admin/dispatch?tab=schedule&date=2099-12-19&appointment=visit-1");
+  fireEvent.click(screen.getByRole("button", { name: "Back to Messages" }));
+  expect(visit).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: /Quote Sent/i }));
+  await tick();
+  expect(screen.getByText("Sample service")).toBeVisible();
+  const link = screen.getByRole("link", { name: /Open in Quotes/ });
+  expect(link).toHaveAttribute("href", "/admin/pipeline?tab=estimates&selectedQuote=quote-1");
+  expect(link).toHaveAttribute("target", "_blank");
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(container.querySelector('textarea[name="smsMessage"]')).toBe(input);
+  expect(input).toHaveValue("Keep this reply");
+  expect(fetch.mock.calls.slice(start).every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+  expect(mockNavigate).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  await tick();
+  let finish;
+  read.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  fireEvent.click(screen.getByRole("button", { name: /Next visit/ }));
+  const signal = read.mock.calls.at(-1)[1].signal;
+  fireEvent.click(screen.getByText("Other home"));
+  await tick();
+  expect(signal.aborted).toBe(true);
+  finish(response({ id: "visit-1", customer_id: "acct-2", status: "confirmed", scheduled_date: "2099-12-19", tech_full_name: "Late result" }));
+  await tick();
+  expect(screen.queryByText("Late result")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each([
+  ["different customer", /Next visit/, { id: "visit-1", customer_id: "acct-9", scheduled_date: "2099-12-19", status: "confirmed" }],
+  ["moved", /Next visit/, { id: "visit-1", customer_id: "acct-2", scheduled_date: "2099-12-22", status: "confirmed" }],
+  ["cancelled", /Next visit/, { id: "visit-1", customer_id: "acct-2", scheduled_date: "2099-12-19", status: "cancelled" }],
+  ["closed quote", /Quote Sent/i, { estimates: [{ id: "quote-1", customerId: "acct-2", status: "accepted" }] }],
+  ["wrong quote", /Quote Sent/i, { estimates: [{ id: "quote-2", customerId: "acct-2", status: "sent" }] }],
+  ["other account", /Quote Sent/i, { estimates: [{ id: "quote-1", customerId: "acct-3", status: "sent" }] }],
+])("withholds the full link for a changed record (%s)", async (_, name, data) => {
+  messages = [{ ...inbound("a", "First home"), customerId: "acct-2", customerName: "Test Account" }];
+  const read = vi.fn(() => response(data)).mockResolvedValueOnce(response({}, 503));
+  withRecordReads(read);
+  setupWithOwner("records-owner");
+  await tick();
+  fireEvent.click(screen.getByText("First home"));
+  await tick(650);
+  fireEvent.click(screen.getByRole("button", { name }));
+  await tick();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await tick();
+  const modal = within(screen.getByRole("dialog"));
+  expect(modal.getByRole("alert")).toHaveTextContent("no longer available");
+  expect(modal.queryByRole("link")).toBeNull();
+});
+
 it.each([
   ["linked customer", { customerId: "acct-2" }, "admin", true],
   ["unknown message", {}, "admin", false],
@@ -1544,6 +1633,7 @@ it.each([
   ["conflicting link", { customerId: "acct-2", linkedCustomerId: "acct-1" }, "admin", false],
   ["technician", { customerId: "acct-2" }, "technician", false],
 ])("offers a booking handoff only from a consistent office thread (%s)", async (_, identity, role, visible) => {
+  withRecordReads(vi.fn());
   messages = [
     { ...inbound("new", "Can I book?"), customerId: "acct-2", customerName: "Test Account" },
     { ...inbound("old", "Earlier text"), ...identity, createdAt: "2024-06-30T12:00:00Z" },
@@ -1553,6 +1643,9 @@ it.each([
   </Route></Routes></MemoryRouter>);
   await tick();
   fireEvent.click(screen.getByText("Can I book?"));
+  await tick(650);
+  expect(Boolean(screen.queryByRole("button", { name: /Next visit/ }))).toBe(visible);
+  expect(Boolean(screen.queryByRole("button", { name: /Quote Sent/i }))).toBe(visible);
   const link = screen.queryByRole("link", { name: /Book visit/ });
   if (!visible) return expect(link).toBeNull();
   expect(link).toHaveAttribute("href", "/admin/dispatch?tab=schedule&customer=acct-2&chooseTime=1");

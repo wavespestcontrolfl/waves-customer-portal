@@ -247,4 +247,68 @@ describe('AdminPageFinder customer lookup', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
     expect(screen.queryByRole('link')).toBeNull();
   });
+
+  it('reuses only the last matching results per category for 15 seconds while open', async () => {
+    const fetchMock = vi.fn(async (url) => url.includes('estimates')
+      ? ok({ estimates: [{ id: 'q', customerName: 'Quote match' }] })
+      : ok({ customers: [{ id: 'a', firstName: 'Customer match' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const view = renderFinder();
+    const input = screen.getByRole('searchbox');
+    const run = (ms = 200) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const type = (value) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
+    const category = (name) => fireEvent.click(screen.getByRole('button', { name }));
+    type('Person');
+    await run();
+    category('Quotes');
+    await run();
+    expect(screen.getByText('Quote match')).toBeVisible();
+    category('People & pages');
+    expect(screen.getByText('Customer match')).toBeVisible();
+    expect(screen.queryByText('Quote match')).toBeNull();
+    await run();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    input.focus();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input).not.toHaveFocus();
+    expect(view.onClose).not.toHaveBeenCalled();
+    await run(15_001);
+    category('Quotes');
+    expect(screen.queryByText('Quote match')).toBeNull();
+    await run();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    type('Other');
+    expect(screen.queryByText('Quote match')).toBeNull();
+    await run();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    view.unmount();
+    renderFinder();
+    type('Other');
+    category('Quotes');
+    await run();
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it('drops prior results when the staff account changes and retries empty searches', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(ok({ customers: [{ id: 'a', firstName: 'Old result' }] }))
+      .mockResolvedValue(ok({ customers: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const tree = (id) => <MemoryRouter><AdminNavigationProvider enabled user={{ id, role: 'admin' }}>
+      <AdminPageFinder onClose={vi.fn()} />
+    </AdminNavigationProvider></MemoryRouter>;
+    const view = render(tree('a'));
+    const search = async (value) => {
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
+      await act(() => vi.advanceTimersByTimeAsync(200));
+    };
+    await search('Name');
+    expect(screen.getByText('Old result')).toBeVisible();
+    view.rerender(tree('b'));
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+    await search('Name');
+    expect(screen.queryByText('Old result')).toBeNull();
+    await search('');
+    await search('Name');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
 });

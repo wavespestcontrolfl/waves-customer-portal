@@ -205,7 +205,7 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
     };
   }, [enabled, warmsToday]);
 
-  return <AdminNavigationContext.Provider value={enabled ? { groups, expanded, toggleGroup, selection, publishView, pinnedItems, togglePin, fieldView, setFieldView, darkMode, setDarkMode } : null}>
+  return <AdminNavigationContext.Provider value={enabled ? { accountId: user?.id, role: user?.role, groups, expanded, toggleGroup, selection, publishView, pinnedItems, togglePin, fieldView, setFieldView, darkMode, setDarkMode } : null}>
     {children}
   </AdminNavigationContext.Provider>;
 }

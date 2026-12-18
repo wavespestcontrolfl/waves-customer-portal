@@ -7,7 +7,8 @@ import { formatETDate, formatETDateOnly } from '../../lib/timezone';
 import { formatTimeWindow } from '../schedule/timeWindow';
 import { appointmentUrl } from '../schedule/visitActions';
 
-const DEBOUNCE_MS = 160;
+const DEBOUNCE_MS = 110;
+const REUSE_MS = 15_000;
 const IDLE = { status: 'idle', items: [], total: 0 };
 
 function formatPhone(raw) {
@@ -67,10 +68,20 @@ const records = {
   estimates: { title: 'Quotes', icon: FileText, result: quoteResult },
 };
 
-function useCustomerSearch(trimmed, retryNonce, scope) {
-  const [state, setState] = useState(IDLE);
+function recentResult(recent, scope, query) {
+  const hit = recent?.get(scope);
+  return hit?.query === query && Date.now() < hit.until ? hit.result : null;
+}
+
+function useCustomerSearch(trimmed, retryNonce, scope, recent) {
+  const [state, setState] = useState(() => recentResult(recent, scope, trimmed) || IDLE);
   useEffect(() => {
     if (trimmed.length < 2) return undefined;
+    const hit = recentResult(recent, scope, trimmed);
+    if (!retryNonce && hit) {
+      setState(hit);
+      return undefined;
+    }
     setState({ status: 'loading', items: [], total: 0 });
     const controller = new AbortController();
     const timer = setTimeout(async () => {
@@ -82,25 +93,28 @@ function useCustomerSearch(trimmed, retryNonce, scope) {
           ? await adminFetch(`/admin/estimates?search=${encodeURIComponent(trimmed)}&limit=6`, options)
           : await adminFetch(`/admin/customers?search=${encodeURIComponent(trimmed)}&limit=5`, options);
         if (controller.signal.aborted) return;
-        const items = Array.isArray(data?.[scope]) ? data[scope] : [];
-        const total = Number.isFinite(Number(data?.total)) ? Number(data.total) : items.length;
-        setState({ status: 'ready', items: items.slice(0, 5), total });
+        const rows = Array.isArray(data?.[scope]) ? data[scope] : [];
+        const total = Number.isFinite(Number(data?.total)) ? Number(data.total) : rows.length;
+        const items = rows.slice(0, 5).map((row) => ({ id: row.id, ...records[scope].result(row) }));
+        const result = { status: 'ready', items, total };
+        if (items.length) recent?.set(scope, { query: trimmed, until: Date.now() + REUSE_MS, result });
+        setState(result);
       } catch (err) {
         if (controller.signal.aborted || err?.name === 'AbortError') return;
         setState({ status: 'error', items: [], total: 0 });
       }
     }, retryNonce ? 0 : DEBOUNCE_MS);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [trimmed, retryNonce, scope]);
+  }, [trimmed, retryNonce, scope, recent]);
 
   return state;
 }
 
-export default function AdminCustomerFinder({ query, onSelect, scope = 'customers' }) {
+export default function AdminCustomerFinder({ query, onSelect, recent, scope = 'customers' }) {
   const trimmed = String(query || '').trim();
   const [retryNonce, setRetryNonce] = useState(0);
-  const { status, items, total } = useCustomerSearch(trimmed, retryNonce, scope);
-  const { title, icon: Icon, result } = records[scope];
+  const { status, items, total } = useCustomerSearch(trimmed, retryNonce, scope, recent);
+  const { title, icon: Icon } = records[scope];
   const noun = title.toLowerCase();
   if (trimmed.length < 2) return scope === 'customers' ? null :
     <p role="status" className="px-2 py-2 text-14 text-ink-secondary">Enter at least two characters to find {noun}.</p>;
@@ -116,7 +130,7 @@ export default function AdminCustomerFinder({ query, onSelect, scope = 'customer
     {status === 'ready' && items.length > 0 && <>
       <ul aria-label={title} className="m-0 list-none p-0">
         {items.map((item) => {
-          const { title: label, summary, details, to } = result(item);
+          const { title: label, summary, details, to } = item;
           return <li key={item.id}>
             <Link to={to}
               className="admin-nav-item ui-control ui-action flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-14 font-medium text-ink-primary no-underline hover:bg-zinc-50"
