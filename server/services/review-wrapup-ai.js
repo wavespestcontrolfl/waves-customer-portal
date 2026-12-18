@@ -20,7 +20,6 @@ const MAX_DAILY_CALLS = 50;
 const MAX_OPTIONS = 5;
 const MIN_CUE_CHARS = 2;
 const MAX_CUE_CHARS = 160;
-const LANE_ID = 'review_wrapup_ai';
 
 // Sensitive pests excluded from lock-screen SMS wording.
 const SENSITIVE_LOCKSCREEN_PEST_RE = /\b(?:cock)?roach(?:es)?|palmetto\s*bugs?|bed\s*bugs?|rats?|mice|mouse|rodents?|fleas?\b/i;
@@ -131,7 +130,7 @@ async function callRewriteModel({ userPrompt, invokeModel }) {
         jsonMode: true,
         maxTokens: 320,
         timeoutMs: 8000,
-        laneId: LANE_ID,
+        laneId: 'review_wrapup_ai',
         promptVersion: 'v1',
       });
     return parseModelJson(raw?.parsed ?? raw?.text ?? raw);
