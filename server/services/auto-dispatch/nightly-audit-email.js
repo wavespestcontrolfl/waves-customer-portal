@@ -461,13 +461,23 @@ async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
     FROM scheduled_services s
     LEFT JOIN customers c ON c.id = s.customer_id
     LEFT JOIN technicians t ON t.id = s.technician_id
-    WHERE s.scheduled_date BETWEEN ? AND ?
+    WHERE s.scheduled_date <= ?
+      AND (
+        s.scheduled_date >= ?
+        OR (
+          s.scheduled_date < ?
+          AND (
+            s.scheduled_date::timestamp + COALESCE(s.window_start, TIME '23:59')
+            + make_interval(mins => LEAST(GREATEST(COALESCE(s.estimated_duration_minutes, 60), 60)::int + COALESCE(t.ramp_extra_minutes, 0)::int, 525600))
+          ) > ?::timestamp
+        )
+      )
       AND s.customer_id IS NOT NULL
       AND (s.window_start IS NOT NULL OR s.visit_id IS NOT NULL)
       AND s.status IN ('pending', 'confirmed')
       ${heldSqlGuard('s')}
     ORDER BY s.scheduled_date, s.window_start, s.id
-  `, [shiftDateStr(todayEt, -1), horizonEnd]);
+  `, [horizonEnd, shiftDateStr(todayEt, -1), shiftDateStr(todayEt, -1), todayEt]);
   const candidates = findScheduledOverlaps(res?.rows || [], { deferRouteCheck: true, minDate: todayEt, maxDate: horizonEnd });
   return { rows: await verifyDbSharedOverlapCandidates(conn, candidates) };
 }

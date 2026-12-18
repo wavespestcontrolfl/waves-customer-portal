@@ -856,7 +856,8 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       },
     };
     await nightlyAuditEmail._private.queryScheduledOverlaps(fakeConn, '2026-12-18', '2027-01-17');
-    expect(capturedBindings).toEqual(['2026-12-17', '2027-01-17']);
+    expect(capturedBindings).toEqual(['2027-01-17', '2026-12-17', '2026-12-17', '2026-12-18']);
+    expect(capturedSql).toContain('make_interval');
     expect(capturedSql).toContain('s.reservation_service_mix');
     expect(capturedSql).toContain('s.estimated_duration_minutes');
     expect(capturedSql).toContain('s.property_id');
@@ -2622,6 +2623,44 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       ]));
       expect(chainedNoPremise).toHaveLength(1);
       expect(chainedNoPremise[0].id_a === 'ch-10am' || chainedNoPremise[0].id_b === 'ch-10am').toBe(true);
+
+      // Failed DB day load fails CLOSED (never falls back to unsplit verifier that could approve infeasible 10 AM pair)
+      const loadFailSpy = jest.spyOn(sharedWindows, 'loadTechDayForSharedCheck').mockRejectedValue(new Error('db down'));
+      const rawVerSpy = jest.spyOn(sharedWindows, 'verifyTechDaySharedHours').mockResolvedValue({ fits: true, sharedHours: [10] });
+      try {
+        const failClosedDb = await verifyDbSharedOverlapCandidates({}, findScheduledOverlaps(splitCoordsInfeasible10, { deferRouteCheck: true }));
+        expect(failClosedDb.find((r) => r.id_a === 'sci-10a' && r.id_b === 'sci-10b')?.physical_hour_ok).toBe(false);
+        expect(rawVerSpy).not.toHaveBeenCalled();
+      } finally {
+        loadFailSpy.mockRestore();
+        rawVerSpy.mockRestore();
+      }
+
+      // Disconnected stale visit (9 AM + 2 PM) with 1 untimed 60m sibling counts that sibling ONCE (hits 10 AM only, NOT 3 PM)
+      const disconnectedWindowless = findScheduledOverlaps([
+        {
+          id: 'dw-9', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: 'vis-dw', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'dw-14', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: 'vis-dw', status: 'confirmed', window_start: '14:00:00', window_end: '15:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'dw-null', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: 'vis-dw', status: 'confirmed', window_start: null, window_end: null, estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'dw-10', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+        },
+        {
+          id: 'dw-15', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'prop-3',
+          visit_id: null, status: 'confirmed', window_start: '15:00:00', window_end: '16:00:00', estimated_duration_minutes: 60, customer_name: 'Jordan Park',
+        },
+      ]);
+      expect(disconnectedWindowless).toHaveLength(1);
+      expect(disconnectedWindowless[0].id_a === 'dw-10' || disconnectedWindowless[0].id_b === 'dw-10').toBe(true);
 
       // Extended 9 AM merged stop touching 10 AM second property repartitions cleanly (no false self-overlap on shared stop_key)
       const lateAmbigRepartition = findScheduledOverlaps([
