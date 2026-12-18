@@ -216,6 +216,7 @@ const FU_EXPECTED_SEND = {
   // provider preparation — the short-link round-trip and the ledger writes
   // are awaited after this rail's own re-read.
   preDispatchCheck: expect.any(Function),
+  preSendCheck: expect.any(Function),
 };
 
 const FU_LIVE_SEQ = {

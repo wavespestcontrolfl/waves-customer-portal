@@ -2083,10 +2083,20 @@ function hasTransientDenial(policyChannels, policyResults) {
 // result's default reason reads 'collections_policy_denied' even when Email was never selected, so it only counts here while a
 // leg really has one. A terminal outcome on one leg (SMS non-mobile, blocked) never discards another leg's transient denial
 // (Codex #5404 r2 P1).
-const TRANSIENT_LEG_REASONS = Object.freeze(new Set(['ledger_unavailable', 'INVOICE_PAYMENT_BLOCKED', 'INVOICE_PAYMENT_CHECK_FAILED']));
+const PAYMENT_BLOCKER_CODES = Object.freeze(new Set(['INVOICE_PAYMENT_BLOCKED', 'INVOICE_PAYMENT_CHECK_FAILED']));
+const TRANSIENT_LEG_REASONS = Object.freeze(new Set(['ledger_unavailable', ...PAYMENT_BLOCKER_CODES]));
 function hasTransientLeg({ policyChannels, policyResults, smsSkipReason, emailResult }) {
   return policyChannels.some((_channel, index) => !verdictAllows(policyResults[index]) && !verdictDurablyDenied(policyResults[index]))
     || TRANSIENT_LEG_REASONS.has(smsSkipReason) || TRANSIENT_LEG_REASONS.has(emailResult.reason);
+}
+function deferUnsentSmsTouch(row, claimStamp, smsDeferUntil, { operatorInitiated, smsSkipReason, emailResult }) {
+  if (PAYMENT_BLOCKER_CODES.has(smsSkipReason) || PAYMENT_BLOCKER_CODES.has(emailResult?.reason)) {
+    return holdTouchUntilNextDay(row, claimStamp, smsSkipReason || emailResult.reason, { operatorInitiated });
+  }
+  return db('invoice_followup_sequences').where({ id: row.id }).update({
+    updated_at: db.fn.now(),
+    next_touch_at: smsDeferUntil,
+  });
 }
 
 // The text body of the reminder (or of the bank-verification nudge that replaces it).
@@ -2101,18 +2111,19 @@ function reminderSmsBody({ mdPending, ctx, step, row }) {
 // The SMS/App leg's last check before the provider: the invoice is still self-pay (every send), and for the Intelligence Bar's
 // approved send-now (bar) the Eastern 8 AM-8 PM window again. operatorInitiated skips the canonical sender's window validator
 // (the Invoices page's own Send-now keeps that exemption), and a card confirmed at 7:59 PM can wait on locks past 8 PM.
-function followupDispatchCheck({ invoiceId, bar, operatorInitiated = false, mdPending = false }) {
+function followupDispatchCheck(invoiceId, bar) {
   const ownership = invoiceHelpers.selfPayAtDispatch(invoiceId, db);
-  const checkLiveBlocker = !operatorInitiated && !mdPending;
-  if (!bar && !checkLiveBlocker) return ownership;
+  if (!bar) return ownership;
   return async (ctx) => {
-    if (bar && !require('./messaging/send-window').isWithinSendWindowET()) {
+    if (!require('./messaging/send-window').isWithinSendWindowET()) {
       return { ok: false, code: 'OUTSIDE_SEND_WINDOW', reason: 'the bar\'s approved send is not sent between 8 PM and 8 AM Eastern' };
     }
-    const own = await ownership(ctx);
-    if (!own?.ok || !checkLiveBlocker) return own;
-    return activeSendBlockerAtDispatch(invoiceId, db);
+    return ownership(ctx);
   };
+}
+function followupPaymentPreSendCheck({ invoiceId, operatorInitiated = false, mdPending = false }) {
+  if (operatorInitiated || mdPending) return undefined;
+  return ({ database } = {}) => activeSendBlockerAtDispatch(invoiceId, database || db);
 }
 
 function blockedSmsLeg(sendResult, { smsDeferredOwned, smsOutcomeMayHaveDelivered }) {
@@ -2575,7 +2586,8 @@ async function fireTouch(row, { operatorInitiated = false, claimStamp = null, ve
           // by automated touches; the exemption is threaded so the two paths cannot diverge.)
           ...(operatorInitiated ? { operatorInitiated: true } : {}),
           ...(holdExempt ? { holdExempt } : {}),
-          preDispatchCheck: followupDispatchCheck({ invoiceId: row.invoice_id, bar, operatorInitiated, mdPending }),
+          preDispatchCheck: followupDispatchCheck(row.invoice_id, bar),
+          preSendCheck: followupPaymentPreSendCheck({ invoiceId: row.invoice_id, operatorInitiated, mdPending }),
         });
       } catch (err) {
         result = err.providerOutcome || { deliveryOutcome: 'uncertain', deferred: true };
@@ -2671,7 +2683,8 @@ async function fireTouch(row, { operatorInitiated = false, claimStamp = null, ve
         // round-trip and the contact-ledger writes are awaited after the
         // re-read above, and this rail holds no claim a Bill-To writer
         // fences on. Fail-closed, with no lock held across provider I/O.
-        preDispatchCheck: followupDispatchCheck({ invoiceId: row.invoice_id, bar, operatorInitiated, mdPending }),
+        preDispatchCheck: followupDispatchCheck(row.invoice_id, bar),
+          preSendCheck: followupPaymentPreSendCheck({ invoiceId: row.invoice_id, operatorInitiated, mdPending }),
       }) : null;
       if (sendResult && heldByDisputeHold(sendResult)) {
         // Dispute hold landed after the preflight: nothing was sent and nothing failed. Release the
@@ -2783,10 +2796,7 @@ async function fireTouch(row, { operatorInitiated = false, claimStamp = null, ve
       // move ONLY this touch to the window open; the same step re-fires at
       // 8:00 AM with a fresh credit draw (tonight's is reversed below,
       // same as the pause branch — nothing was delivered).
-      await db('invoice_followup_sequences').where({ id: row.id }).update({
-        updated_at: db.fn.now(),
-        next_touch_at: smsDeferUntil,
-      });
+      await deferUnsentSmsTouch(row, claimStamp, smsDeferUntil, { operatorInitiated, smsSkipReason, emailResult });
     } else if (
       ['collections_policy_denied', 'ledger_unavailable', 'INVOICE_PAYMENT_BLOCKED', 'INVOICE_PAYMENT_CHECK_FAILED'].includes(smsSkipReason)
       || ['collections_policy_denied', 'ledger_unavailable', 'INVOICE_PAYMENT_BLOCKED', 'INVOICE_PAYMENT_CHECK_FAILED'].includes(emailResult.reason)

@@ -2216,6 +2216,24 @@ describe('invoice_followup_deferred × collections policy', () => {
     }));
     expect(requiresDurableFinalize('invoice_followup_deferred')).toBe(true);
   });
+
+  test('providerPreSendCheck enforces live invoice payment blocker on non-verification replays using supplied database handle', async () => {
+    const { deferredProviderPreSendCheck } = require('../services/messaging/deferred-replay-registry');
+    const AutopayInvoiceHold = require('../services/autopay-invoice-hold');
+    const spy = jest.spyOn(AutopayInvoiceHold, 'activeSendBlockerAtDispatch').mockResolvedValueOnce({
+      ok: false, code: 'INVOICE_PAYMENT_BLOCKED', reason: 'Invoice payment blocker active (reconciliation_pending)', retryable: true,
+    });
+    try {
+      const check = deferredProviderPreSendCheck('invoice_followup_deferred', KEYED);
+      expect(typeof check).toBe('function');
+      const customTrx = { fakeTrx: true };
+      expect(await check({ database: customTrx })).toMatchObject({ ok: false, code: 'INVOICE_PAYMENT_BLOCKED', retryable: true });
+      expect(spy).toHaveBeenCalledWith('inv-1', customTrx);
+      expect(deferredProviderPreSendCheck('invoice_followup_deferred', { ...KEYED, original_message_type: 'bank_verification_incomplete' })).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe('recruiting_comms_deferred (PR #4623)', () => {

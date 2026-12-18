@@ -645,6 +645,10 @@ const REGISTRY = {
         },
       });
     },
+    providerPreSendCheck(meta) {
+      if (!meta?.invoice_id || followupReplayIsVerification(meta)) return undefined;
+      return ({ database } = {}) => require('../autopay-invoice-hold').activeSendBlockerAtDispatch(meta.invoice_id, database || db);
+    },
     durableFinalize: true,
   },
 

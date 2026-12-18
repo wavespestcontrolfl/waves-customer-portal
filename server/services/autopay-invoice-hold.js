@@ -196,13 +196,19 @@ async function classifyInvoiceDeclineState(database, invoiceOrId, invoiceId, { c
   return (await isSmartRetryStillPending(database, invoice, attempts, failedCardRows, pmById, { customer, now }))
     ? 'smart_retry_pending' : 'terminal';
 }
+function nonCollectibleBlocker(invoice) {
+  if (!invoice) return 'invoice_missing';
+  if (String(invoice.status || '').trim().toLowerCase() === 'processing') return 'invoice_processing';
+  return isCollectibleStatus(invoice) ? null : 'invoice_not_collectible';
+}
 async function invoiceActiveSendBlocker(database, invoiceOrId, { customer = null, now = new Date() } = {}) {
   const invoiceId = typeof invoiceOrId === 'string' ? invoiceOrId : invoiceOrId?.id;
   if (!invoiceId) return null;
   const probe = await database('stripe_invoice_charge_attempts').where({ invoice_id: invoiceId }).first('id');
   if (!probe) return null;
   const invoice = await loadInvoiceIfNeeded(database, invoiceOrId);
-  if (!isCollectibleStatus(invoice)) return null;
+  const statusBlocker = nonCollectibleBlocker(invoice);
+  if (statusBlocker) return statusBlocker;
   if (await hasReconciliationPending(database, invoice.id)) return 'reconciliation_pending';
   const attempts = await database('stripe_invoice_charge_attempts')
     .where({ invoice_id: invoice.id }).select('id', 'status', 'decline_code', 'payment_method_id', 'idempotency_key', 'created_at');
@@ -231,9 +237,11 @@ async function applyTerminalDeclineHoldRule(trx, invoice, customer, onAutopay, a
 async function activeSendBlockerAtDispatch(invoiceId, database = defaultDb, { now = new Date() } = {}) {
   try {
     const blocker = await invoiceActiveSendBlocker(database, invoiceId, { now });
-    return blocker
-      ? { ok: false, code: 'INVOICE_PAYMENT_BLOCKED', reason: `Invoice payment blocker active (${blocker})`, retryable: true }
-      : { ok: true };
+    if (!blocker) return { ok: true };
+    if (blocker === 'invoice_not_collectible' || blocker === 'invoice_missing') {
+      return { ok: false, code: 'INVOICE_NOT_COLLECTIBLE', reason: `Invoice is not collectible (${blocker})`, retryable: false };
+    }
+    return { ok: false, code: 'INVOICE_PAYMENT_BLOCKED', reason: `Invoice payment blocker active (${blocker})`, retryable: true };
   } catch (err) {
     return { ok: false, code: 'INVOICE_PAYMENT_CHECK_FAILED', reason: err.message, retryable: true };
   }
@@ -241,7 +249,7 @@ async function activeSendBlockerAtDispatch(invoiceId, database = defaultDb, { no
 async function guardReleasedDeclineBeforeClaim(trx, liveSeq, invoice, claimStamp, helpers) {
   const blocker = await invoiceActiveSendBlocker(trx, invoice, { now: claimStamp });
   if (!blocker) return true;
-  if (!liveSeq) return false;
+  if (!liveSeq || blocker === 'invoice_not_collectible' || blocker === 'invoice_missing') return false;
   const floor = helpers.heldTouchFloor(claimStamp);
   const anchorAt = liveSeq.anchor_at || invoice.sent_at || invoice.sms_sent_at || invoice.created_at;
   const nextStepAt = helpers.computeNextTouchAt(anchorAt, liveSeq.step_index + 1);

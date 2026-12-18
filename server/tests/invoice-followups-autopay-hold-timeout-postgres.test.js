@@ -2189,10 +2189,26 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       expect(deferredBlocked).toMatchObject({ status: 'active' });
       expect(new Date(deferredBlocked.next_touch_at).getTime()).toBeGreaterThan(now.getTime());
 
-      // 2b) Provider-handoff recheck blocks active reminders when a Stripe claim lands after takeDueClaim commits.
+      // 2b) Provider-handoff recheck blocks active reminders when a Stripe claim lands OR when invoice status
+      // changes to processing/paid/void between claim and delivery.
       const { activeSendBlockerAtDispatch } = require('../services/autopay-invoice-hold');
       expect(await activeSendBlockerAtDispatch(blocked.invoiceId, mockPg, { now })).toMatchObject({
         ok: false, code: 'INVOICE_PAYMENT_BLOCKED', retryable: true,
+      });
+      const statusChanged = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
+      const pmStatus = await enrollCard(statusChanged.customerId);
+      await recordDecline(statusChanged, { declineCode: 'lost_card', pmId: pmStatus, createdAt: postCutoff });
+      await mockPg('invoices').where({ id: statusChanged.invoiceId }).update({ status: 'processing' });
+      expect(await activeSendBlockerAtDispatch(statusChanged.invoiceId, mockPg, { now })).toMatchObject({
+        ok: false, code: 'INVOICE_PAYMENT_BLOCKED', retryable: true,
+      });
+      await mockPg('invoices').where({ id: statusChanged.invoiceId }).update({ status: 'paid' });
+      expect(await activeSendBlockerAtDispatch(statusChanged.invoiceId, mockPg, { now })).toMatchObject({
+        ok: false, code: 'INVOICE_NOT_COLLECTIBLE', retryable: false,
+      });
+      await mockPg('invoices').where({ id: statusChanged.invoiceId }).update({ status: 'void' });
+      expect(await activeSendBlockerAtDispatch(statusChanged.invoiceId, mockPg, { now })).toMatchObject({
+        ok: false, code: 'INVOICE_NOT_COLLECTIBLE', retryable: false,
       });
 
       // 2c) Ambiguous failed payment superseded by ANOTHER payment clears the fence (mirrors stripe.js),
