@@ -25,10 +25,16 @@ jest.mock('../services/scheduling/blackout-dates', () => ({
 jest.mock('../services/technician-eligibility', () => ({
   applyAssignable: jest.fn((q) => q),
   absentTechDays: jest.fn(async () => new Set()),
+  shiftExcluding: jest.fn(async () => null),
+  loadTechShifts: jest.fn(async () => () => null),
+}));
+jest.mock('../services/scheduling/day-blocks', () => ({
+  loadDayBlocks: jest.fn(async () => []),
 }));
 
 const featureGates = require('../config/feature-gates');
 const { analyzeGapCandidate } = require('../services/scheduling/gap-candidates');
+const { shiftExcluding } = require('../services/technician-eligibility');
 const cancelAutofill = require('../services/cancel-autofill');
 
 function makeChain(rows = [], { countVal = 0, returningRows = null } = {}) {
@@ -90,8 +96,10 @@ describe('GATE_CANCEL_AUTOFILL_SMS gate readers', () => {
 });
 
 describe('pure scheduling & copy rules', () => {
-  test('caps pull-up at 3 days for monthly/biweekly/weekly/lawn cadences and 7 days for bi-monthly/quarterly', () => {
+  test('caps pull-up at 3 days for monthly/monthly_nth_weekday/seasonal_feb_oct/biweekly/weekly/lawn cadences and 7 days for bi-monthly/quarterly', () => {
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'monthly' })).toBe(3);
+    expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'monthly_nth_weekday', recurring_interval_days: null })).toBe(3);
+    expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'seasonal_feb_oct', recurring_interval_days: null })).toBe(3);
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'lawn_rounds_9' })).toBe(3);
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_interval_days: 30 })).toBe(3);
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'bimonthly', recurring_interval_days: 60 })).toBe(7);
@@ -257,7 +265,13 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
       'v-shared-dup': 6, 'v-good-3': 8, 'v-good-4': 14,
     };
     analyzeGapCandidate.mockImplementation((cand) => ({
-      routeFits: [{ windowStart: '10:00', addedDriveMinutes: driveById[cand.service.id] ?? 10 }],
+      routeFits: [{
+        windowStart: '10:00',
+        windowEnd: '11:00',
+        estimatedArrival: '10:00',
+        estimatedDeparture: '11:00',
+        addedDriveMinutes: driveById[cand.service.id] ?? 10,
+      }],
     }));
 
     const calls = [
@@ -270,8 +284,11 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
     const picked = await cancelAutofill.findCancellationFillCandidates(conn, cancelledVisit, slot, {
       now: new Date('2026-12-18T15:00:00.000Z'),
       deps: {
-        fillList: { movableVisits: jest.fn(async () => ({ visits })) },
-        loadDayRouteContext: jest.fn(async () => ({ stops: [], scheduleBlocks: [], departure: 480, home: null, rampExtraMinutes: 0 })),
+        fillList: {
+          movableVisits: jest.fn(async () => ({ visits })),
+          fitInside: require('../services/day-replan/fill-list')._internals.fitInside,
+        },
+        loadDayRouteContext: jest.fn(async () => ({ stops: [], scheduleBlocks: [], departure: 480, targetReturnMinutes: 1020, home: null, rampExtraMinutes: 0 })),
         loadSuppressionState: jest.fn(async ({ to }) => ({
           suppressionLoaded: true,
           suppression: to === '+19415550005' ? { active: true } : null,
@@ -281,5 +298,75 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
 
     expect(picked.map((p) => p.scheduledServiceId)).toEqual(['v-good-2', 'v-good-3', 'v-good-1']);
     expect(picked.map((p) => p.addedDriveMin)).toEqual([4, 8, 12]);
+  });
+
+  test('rejects a placement whose modeled arrival/departure overruns the freed opening (fitInside)', async () => {
+    const slot = { slotDate: '2026-12-22', slotStart: '10:00', slotEnd: '11:00', startMin: 600, endMin: 660, durationMin: 60 };
+    const cancelledVisit = { id: 'job-x', customer_id: 'cust-0', technician_id: 'tech-1' };
+    const visits = [{
+      day: '2026-12-24',
+      row: { id: 'v-overrun', customer_id: 'cust-1', phone: '9415550099', window_start: '13:00:00' },
+      candidate: {
+        dayOpen: () => true,
+        service: {
+          id: 'v-overrun', customer_id: 'cust-1', scheduled_date: '2026-12-24',
+          window_start: '13:00:00', window_end: '14:00:00', estimated_duration_minutes: 60,
+          status: 'confirmed', service_type: 'Pest Control', recurring_pattern: 'bimonthly',
+        },
+      },
+    }];
+    analyzeGapCandidate.mockReturnValueOnce({
+      routeFits: [{
+        windowStart: '10:00', windowEnd: '11:00',
+        estimatedArrival: '10:30', estimatedDeparture: '11:30', // overruns 11:00 block end!
+        addedDriveMinutes: 5,
+      }],
+    });
+    const calls = [makeChain([]), makeChain([]), makeChain([])];
+    const conn = jest.fn(() => calls.shift());
+    const picked = await cancelAutofill.findCancellationFillCandidates(conn, cancelledVisit, slot, {
+      now: new Date('2026-12-18T15:00:00.000Z'),
+      deps: {
+        fillList: {
+          movableVisits: jest.fn(async () => ({ visits })),
+          fitInside: require('../services/day-replan/fill-list')._internals.fitInside,
+        },
+        loadDayRouteContext: jest.fn(async () => ({ stops: [], scheduleBlocks: [], departure: 480, targetReturnMinutes: 1020, home: null, rampExtraMinutes: 0 })),
+        loadSuppressionState: jest.fn(async () => ({ suppressionLoaded: true, suppression: null })),
+      },
+    });
+    expect(picked).toEqual([]);
+  });
+
+  test('fails closed when opt-out or open-offer DB lookups error', async () => {
+    const slot = { slotDate: '2026-12-22', slotStart: '10:00', slotEnd: '11:00', startMin: 600, endMin: 660, durationMin: 60 };
+    const cancelledVisit = { id: 'job-x', customer_id: 'cust-0', technician_id: 'tech-1' };
+    const visits = [{
+      day: '2026-12-24',
+      row: { id: 'v-1', customer_id: 'cust-1', phone: '9415550099', window_start: '13:00:00' },
+      candidate: { dayOpen: () => true, service: { id: 'v-1', customer_id: 'cust-1', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' } },
+    }];
+    const failingPluck = { whereIn: () => failingPluck, where: () => failingPluck, pluck: jest.fn(async () => { throw new Error('prefs_down'); }) };
+    const calls = [makeChain([]), makeChain([]), failingPluck];
+    const conn = jest.fn(() => calls.shift());
+    await expect(cancelAutofill.findCancellationFillCandidates(conn, cancelledVisit, slot, {
+      now: new Date('2026-12-18T15:00:00.000Z'),
+      deps: { fillList: { movableVisits: jest.fn(async () => ({ visits })) } },
+    })).rejects.toThrow('prefs_down');
+  });
+
+  test('rejects openings outside technician shift hours and blocks colliding timed reminders', async () => {
+    shiftExcluding.mockResolvedValueOnce({ startMin: 540, endMin: 900 });
+    const conn = jest.fn(() => makeChain([{ id: 'tech-1' }]));
+    const shiftRes = await cancelAutofill.isSlotWorkableAndOpen(conn, {
+      technicianId: 'tech-1', slotDate: '2026-12-22', startMin: 960, endMin: 1020,
+    });
+    expect(shiftRes).toEqual({ ok: false, reason: 'outside_tech_shift' });
+
+    const collision = cancelAutofill.slotCollidesWithRoute({
+      stops: [],
+      scheduleBlocks: [{ source: 'calendar_reminder', startMin: 615, endMin: 645 }],
+    }, { technicianId: 'tech-1', startMin: 600, endMin: 660 });
+    expect(collision).toBe('tech_schedule_blocked');
   });
 });

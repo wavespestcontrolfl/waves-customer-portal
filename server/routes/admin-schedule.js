@@ -23790,7 +23790,7 @@ async function cancelReplacedVisits(trx, root, replaced, { actorId, claimToken, 
       // Caller-owned and silent: settleSeriesFrequencyChange adopts exactly
       // these claims with sendNotification:false. The customer asked for the
       // new schedule on the screen that showed it.
-      notifyCustomer: 'caller_suppress',
+      notifyCustomer: 'caller_suppress', suppressCancelAutofill: true,
       cancelNoticeToken: claimToken,
     });
   }

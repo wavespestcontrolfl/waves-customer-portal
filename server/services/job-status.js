@@ -163,13 +163,18 @@ function nextClaimTs() {
   return new Date(lastClaimMs);
 }
 
-function runTerminalCancelHooks(jobId, toStatus) {
+const ROUTE_OCCUPYING_CANCEL_FROM_STATUSES = new Set(['pending', 'confirmed', 'en_route', 'on_site']);
+
+function runTerminalCancelHooks(jobId, fromStatus, toStatus, { suppressCancelAutofill = false } = {}) {
   if (['cancelled', 'skipped'].includes(String(toStatus))) {
     void require('./street-level-hold').closeHoldCardForEndedVisit(jobId, toStatus).catch((e) => {
       logger.warn(`[job-status] street-level hold close failed for ${jobId}: ${e.code || e.name || 'error'}`);
     });
   }
-  if (String(toStatus) === 'cancelled' && require('../config/feature-gates').cancelAutofillSmsEnabled?.() === true) {
+  if (!suppressCancelAutofill
+    && String(toStatus) === 'cancelled'
+    && ROUTE_OCCUPYING_CANCEL_FROM_STATUSES.has(String(fromStatus || ''))
+    && require('../config/feature-gates').cancelAutofillSmsEnabled?.() === true) {
     void require('./cancel-autofill').onVisitCancelledForAutofill(jobId).catch((e) => {
       logger.warn(`[job-status] cancel-autofill hook failed for ${jobId}: ${e.code || e.name || 'error'}`);
     });
@@ -370,7 +375,7 @@ async function hasDeliveredVisitNotice(jobId) {
 
 async function transitionJobStatus({
   jobId, fromStatus, toStatus, transitionedBy, lat, lng, notes, trx, notifyCustomer,
-  cancelNoticeToken, legacyOutboundActivation, suppressTechNotice = false, holdCompletionOutcome = 'performed',
+  cancelNoticeToken, legacyOutboundActivation, suppressTechNotice = false, suppressCancelAutofill = false, holdCompletionOutcome = 'performed',
   // 'caller': the caller runs the invoice void and inspection-credit reversal itself, on the effects it was shown
   // (the Intelligence Bar cancel card's pinned follow-through), so this writer's unpinned seam stands down.
   moneySeam,
@@ -1091,7 +1096,7 @@ async function transitionJobStatus({
       // A street-level address hold's review card closes with its visit
       // (cancelled / skipped): the office no longer has an address to confirm.
       // Gated on the card signal inside the helper; a no-op for every other visit.
-      runTerminalCancelHooks(jobId, toStatus);
+      runTerminalCancelHooks(jobId, fromStatus, toStatus, { suppressCancelAutofill });
       // Invoice void + inspection-credit reversal seam for every non-live
       // transition (Codex #3178 r25 P1): 'skipped' reached no route branch
       // that ran it, leaving a skipped visit's redeemed credit spendable

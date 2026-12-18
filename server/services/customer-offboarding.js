@@ -318,7 +318,7 @@ async function cancelVisitForOffboarding(visit, { actorId }) {
       // The tech notice waits for the live-state check below: a cancel the
       // tech raced by going en route is reverted, and must never have told
       // them their visit was cancelled.
-      suppressTechNotice: true,
+      suppressTechNotice: true, suppressCancelAutofill: true,
     });
   });
   // The flip's atomic guard covers only `status` — a tech can tap En route
