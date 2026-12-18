@@ -122,6 +122,7 @@ export const fieldFindingContextFromContext = (data) => (data?.fieldFindingConte
   ? {
     ownedServiceKeys: Array.isArray(data.fieldFindingContext.ownedServiceKeys) ? data.fieldFindingContext.ownedServiceKeys : [],
     hasGrassType: data.fieldFindingContext.hasGrassType === true,
+    ...(typeof data.fieldFindingContext.barEnabled === 'boolean' ? { barEnabled: data.fieldFindingContext.barEnabled } : {}),
   }
   : null);
 export function customerRequestFromContext(data) {
