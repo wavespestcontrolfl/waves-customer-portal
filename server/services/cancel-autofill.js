@@ -123,10 +123,11 @@ async function findRecentBurstCancelIds(conn, visit, now) {
     }).distinct('h.job_id').pluck('h.job_id');
 }
 
-async function cancelBurstCampaigns(conn, visit, recentJobIds, now) {
+async function cancelBurstCampaigns(conn, visit, recentJobIds, now, { expectedGeneration = null, deps = {} } = {}) {
   const keys = [visit.customer_id ? `cust:${visit.customer_id}` : null, visit.technician_id ? `tech:${visit.technician_id}:${dateOnlyString(visit.scheduled_date)}` : null].filter(Boolean);
   const run = async (trx) => {
     await lockAutofillKeys(trx, keys);
+    if (expectedGeneration != null && (await (deps.countRestorations || countRestorations)(trx, visit.id)) !== expectedGeneration) return false;
     const invalidated = await trx('cancel_autofill_campaigns').whereIn('cancelled_service_id', recentJobIds).where('status', 'open')
       .update({ status: 'cancelled', skip_reason: 'mass_or_series_cancel', updated_at: now }).returning('id');
     const ids = invalidated.map((r) => r.id).filter(Boolean);
@@ -134,14 +135,15 @@ async function cancelBurstCampaigns(conn, visit, recentJobIds, now) {
       await trx('cancel_autofill_offers').whereIn('campaign_id', ids).whereIn('status', ['shadow', 'pending_send'])
         .update({ status: 'cancelled', closed_at: now, closed_reason: 'mass_or_series_cancel', updated_at: now });
     }
+    return true;
   };
   return typeof conn.transaction === 'function' ? conn.transaction(run) : run(conn);
 }
 
-async function isMassOrSeriesCancel(conn, visit, now) {
+async function isMassOrSeriesCancel(conn, visit, now, opts = {}) {
   const recent = await findRecentBurstCancelIds(conn, visit, now);
   if (recent.length < 2) return false;
-  await cancelBurstCampaigns(conn, visit, recent, now);
+  await cancelBurstCampaigns(conn, visit, recent, now, opts);
   return true;
 }
 
@@ -212,17 +214,20 @@ async function loadActiveOfferBlocks(conn, phones, customerIds, now, { shadowMod
   return { blockedPhones, blockedCustomers };
 }
 
+async function addCancellingCustomerPhones(conn, cancelledCustomerId, blockedPhones) {
+  if (!cancelledCustomerId) return;
+  const cancelCust = await conn('customers').where({ id: cancelledCustomerId }).first(...KNOWN_CALLER_PHONE_COLS);
+  for (const col of KNOWN_CALLER_PHONE_COLS) {
+    const p = phoneLast10(cancelCust?.[col]);
+    if (p) blockedPhones.add(p);
+  }
+}
+
 async function loadBlockedPhonesAndPrefs(conn, phones, customerIds, now, { shadowMode = true, cancelledCustomerId = null } = {}) {
   const { blockedPhones, blockedCustomers } = await loadActiveOfferBlocks(conn, phones, customerIds, now, { shadowMode });
   const prefsByCustomer = new Map();
   if (!phones.length) return { blockedPhones, blockedCustomers, prefsByCustomer };
-  if (cancelledCustomerId) {
-    const cancelCust = await conn('customers').where({ id: cancelledCustomerId }).first(...KNOWN_CALLER_PHONE_COLS);
-    for (const col of KNOWN_CALLER_PHONE_COLS) {
-      const p = phoneLast10(cancelCust?.[col]);
-      if (p) blockedPhones.add(p);
-    }
-  }
+  await addCancellingCustomerPhones(conn, cancelledCustomerId, blockedPhones);
   const prefRows = await conn('notification_prefs').whereIn('customer_id', customerIds).select('customer_id', 'sms_enabled', 'appointment_notify_primary', 'service_reminder_24h');
   for (const row of prefRows) {
     prefsByCustomer.set(String(row.customer_id), row);
@@ -447,6 +452,23 @@ async function invalidateRestoredVisitCampaign(jobId, { conn = db, now = new Dat
   return typeof conn.transaction === 'function' ? conn.transaction(run) : run(conn);
 }
 
+async function isTechDayAtCampaignCap(conn, technicianId, slotDate) {
+  const row = await conn('cancel_autofill_campaigns').where({ technician_id: technicianId, slot_date: slotDate })
+    .whereIn('status', ['open', 'claimed']).count('id as cnt').first();
+  return Number(row?.cnt) >= MAX_CAMPAIGNS_PER_TECH_DAY;
+}
+
+function resolveEligibleSlotWindow(visit, now) {
+  if (!visit.technician_id) return { skip: 'not_eligible_cancelled_visit' };
+  if (rowIsHeld(visit)) return { skip: 'visit_was_held' };
+  const slot = resolveSlotBounds(visit);
+  if (!slot) return { skip: 'invalid_or_off_hour_slot' };
+  const expiresAt = campaignExpiresAt(slot.slotDate, slot.slotStart);
+  if (expiresAt.getTime() <= now.getTime() + MIN_OPEN_CAMPAIGN_MINUTES * 60000) return { skip: 'inside_24h_cutoff' };
+  if (dayDiff(etDateString(now), slot.slotDate) > LONG_CADENCE_MAX_MOVE_UP_DAYS) return { skip: 'beyond_horizon' };
+  return { slot, expiresAt };
+}
+
 async function persistShadowCampaign(conn, { visit, slot, expiresAt, candidates, expectedGeneration = null, now = new Date(), deps = {} }) {
   return conn.transaction(async (trx) => {
     const phones = candidates.map((c) => c.phoneLast10);
@@ -456,10 +478,12 @@ async function persistShadowCampaign(conn, { visit, slot, expiresAt, candidates,
     if ((await findRecentBurstCancelIds(trx, visit, now)).length >= 2) return { created: false, skipped: 'mass_or_series_cancel', campaignId: null, offerCount: 0 };
     const cancelGeneration = await (deps.countRestorations || countRestorations)(trx, visit.id);
     if (expectedGeneration != null && cancelGeneration !== expectedGeneration) return { created: false, skipped: 'stale_cancel_generation', campaignId: null, offerCount: 0 };
+    if (await isTechDayAtCampaignCap(trx, visit.technician_id, slot.slotDate)) return { created: false, skipped: 'tech_day_cap', campaignId: null, offerCount: 0 };
     const { isSlotWorkableAndOpen: checkWorkable } = { isSlotWorkableAndOpen, ...deps };
     const workable = await checkWorkable(trx, { technicianId: visit.technician_id, slotDate: slot.slotDate, startMin: slot.startMin, endMin: slot.endMin, now, deps });
     if (!workable.ok) return { created: false, skipped: workable.reason, campaignId: null, offerCount: 0 };
     const { blockedPhones, blockedCustomers } = await loadActiveOfferBlocks(trx, phones, customerIds, now, { shadowMode: true });
+    await addCancellingCustomerPhones(trx, visit.customer_id, blockedPhones);
     const unblocked = candidates.filter((c) => !blockedPhones.has(c.phoneLast10) && !blockedCustomers.has(c.customerId));
     const eligible = await revalidateCandidatesUnderLock(trx, unblocked, { visit, slot, ctx: workable.ctx, now, deps });
     const [campaign] = await trx('cancel_autofill_campaigns').insert({
@@ -481,33 +505,27 @@ async function persistShadowCampaign(conn, { visit, slot, expiresAt, candidates,
   });
 }
 
-async function evaluateCancellationEligibility(conn, jobId, now, deps, suppressNewCampaign = false) {
+async function evaluateCancellationEligibility(conn, jobId, now, deps, suppressNewCampaign = false, expectedGeneration = null) {
   const cols = ['id', 'customer_id', 'technician_id', 'scheduled_date', 'window_start', 'window_end', 'estimated_duration_minutes', 'status', ...heldColumn()];
   const visit = await conn('scheduled_services').where({ id: jobId }).first(...cols);
   if (!visit || visit.status !== 'cancelled') return { skip: 'not_eligible_cancelled_visit' };
-  if (await isMassOrSeriesCancel(conn, visit, now)) return { skip: 'mass_or_series_cancel' };
+  if (expectedGeneration != null && (await (deps.countRestorations || countRestorations)(conn, visit.id)) !== expectedGeneration) return { skip: 'stale_cancel_generation' };
+  if (await isMassOrSeriesCancel(conn, visit, now, { expectedGeneration, deps })) return { skip: 'mass_or_series_cancel' };
   if (suppressNewCampaign) return { skip: 'suppressed' };
-  if (!visit.technician_id) return { skip: 'not_eligible_cancelled_visit' };
-  if (rowIsHeld(visit)) return { skip: 'visit_was_held' };
-  const slot = resolveSlotBounds(visit);
-  if (!slot) return { skip: 'invalid_or_off_hour_slot' };
-  const expiresAt = campaignExpiresAt(slot.slotDate, slot.slotStart);
-  if (expiresAt.getTime() <= now.getTime() + MIN_OPEN_CAMPAIGN_MINUTES * 60000) return { skip: 'inside_24h_cutoff' };
-  if (dayDiff(etDateString(now), slot.slotDate) > LONG_CADENCE_MAX_MOVE_UP_DAYS) return { skip: 'beyond_horizon' };
-  const existingForDay = await conn('cancel_autofill_campaigns').where({ technician_id: visit.technician_id, slot_date: slot.slotDate })
-    .whereIn('status', ['open', 'claimed']).count('id as cnt').first();
-  if (Number(existingForDay?.cnt) >= MAX_CAMPAIGNS_PER_TECH_DAY) return { skip: 'tech_day_cap' };
+  const timing = resolveEligibleSlotWindow(visit, now);
+  if (timing.skip) return timing;
+  if (await isTechDayAtCampaignCap(conn, visit.technician_id, timing.slot.slotDate)) return { skip: 'tech_day_cap' };
   const { isSlotWorkableAndOpen: checkWorkable } = { isSlotWorkableAndOpen, ...deps };
-  const workable = await checkWorkable(conn, { technicianId: visit.technician_id, slotDate: slot.slotDate, startMin: slot.startMin, endMin: slot.endMin, now, deps });
+  const workable = await checkWorkable(conn, { technicianId: visit.technician_id, slotDate: timing.slot.slotDate, startMin: timing.slot.startMin, endMin: timing.slot.endMin, now, deps });
   if (!workable.ok) return { skip: workable.reason };
-  return { visit, slot, expiresAt, ctx: workable.ctx };
+  return { visit, slot: timing.slot, expiresAt: timing.expiresAt, ctx: workable.ctx };
 }
 
 async function onVisitCancelledForAutofill(jobId, { conn = db, now = new Date(), deps = {}, suppressNewCampaign = false, expectedGeneration = null } = {}) {
   const mode = featureGates.cancelAutofillSmsMode?.() || 'off';
   if (mode === 'off') return { skipped: 'gate_off' };
   try {
-    const check = await evaluateCancellationEligibility(conn, jobId, now, deps, suppressNewCampaign);
+    const check = await evaluateCancellationEligibility(conn, jobId, now, deps, suppressNewCampaign, expectedGeneration);
     if (check.skip) return { skipped: check.skip };
     const candidates = await (deps.findCandidates || findCancellationFillCandidates)(conn, check.visit, check.slot, { now, ctx: check.ctx, deps });
     const persisted = await persistShadowCampaign(conn, { ...check, candidates, expectedGeneration, now, deps });

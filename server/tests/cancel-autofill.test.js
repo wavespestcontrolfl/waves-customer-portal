@@ -299,8 +299,10 @@ describe('onVisitCancelledForAutofill guards', () => {
     const cancelledRecheck = makeChain([{ status: 'cancelled', technician_id: 'tech-1', scheduled_date: '2026-12-22', window_start: '10:00:00' }]);
     const burstRecheck = makeChain(['job-9']);
     const restorationCount = makeChain([], { countVal: 1 }); // restored once earlier -> cancel_generation = 1
+    const lockedDayCap = makeChain([], { countVal: 0 });
     const cooldownRecheck = makeChain([{ phone_last10: '9415550222', customer_id: 'cust-2' }]); // concurrently claimed!
     const smsOfferRecheck = makeChain(['9415550333']); // competing sms_offers opened concurrently!
+    const cancellingCustPhones = makeChain([{ phone: '9415550999' }]);
     const lockedVisits = makeChain([{
       id: 'svc-1', customer_id: 'cust-1', property_id: null, scheduled_date: '2026-12-24',
       window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null,
@@ -312,7 +314,7 @@ describe('onVisitCancelledForAutofill guards', () => {
     const lockedPrefs = makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true, service_reminder_24h: true }]);
     const campInsert = makeChain([], { returningRows: [{ id: 'camp-99' }] });
     const offerInsert = makeChain([]);
-    const trxCalls = [cancelledRecheck, burstRecheck, restorationCount, cooldownRecheck, smsOfferRecheck, lockedVisits, coVisitsRecheck, lockedPrefs, campInsert, offerInsert];
+    const trxCalls = [cancelledRecheck, burstRecheck, restorationCount, lockedDayCap, cooldownRecheck, smsOfferRecheck, cancellingCustPhones, lockedVisits, coVisitsRecheck, lockedPrefs, campInsert, offerInsert];
     const trx = jest.fn(() => trxCalls.shift());
     trx.raw = jest.fn(async () => ({}));
     const calls = [
@@ -377,26 +379,18 @@ describe('onVisitCancelledForAutofill guards', () => {
     expect(restoreCamp._state.where).toContainEqual(['cancel_generation', '<', 1]);
     expect(invalidated).toBe(1);
 
-    // Delayed cancel hook from generation 0 is fenced out once restoration count advances to 1.
-    const staleTrxCalls = [
-      makeChain([{ status: 'cancelled', technician_id: 'tech-1', scheduled_date: '2026-12-22', window_start: '10:00:00' }]),
-      makeChain(['job-9']),
-      makeChain([], { countVal: 1 }),
-    ];
-    const staleTrx = jest.fn(() => staleTrxCalls.shift());
-    staleTrx.raw = jest.fn(async () => ({}));
+    // Delayed cancel hook from generation 0 is fenced out BEFORE burst cleanup once restoration count advances to 1.
     const staleOuter = [
       makeChain([{ id: 'job-9', customer_id: 'cust-0', technician_id: 'tech-1', scheduled_date: '2026-12-22', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60, status: 'cancelled' }]),
-      makeChain(['job-9']),
-      makeChain([], { countVal: 0 }),
+      makeChain([], { countVal: 1 }),
     ];
     const staleConn = jest.fn(() => staleOuter.shift());
-    staleConn.transaction = jest.fn(async (cb) => cb(staleTrx));
     const staleRes = await cancelAutofill.onVisitCancelledForAutofill('job-9', {
       conn: staleConn, now, expectedGeneration: 0,
       deps: { isSlotWorkableAndOpen: jest.fn(async () => ({ ok: true })), findCandidates: jest.fn(async () => []) },
     });
     expect(staleRes).toEqual({ skipped: 'stale_cancel_generation' });
+    expect(staleConn).toHaveBeenCalledTimes(2); // never reached burst cleanup!
     expect(restoreCamp._state.updates[0]).toMatchObject({ status: 'cancelled', skip_reason: 'cancelled_visit_restored' });
     expect(restoreOffers._state.updates[0]).toMatchObject({ status: 'cancelled', closed_reason: 'cancelled_visit_restored' });
   });
@@ -712,8 +706,10 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
     const cancelledRecheck = makeChain([{ status: 'cancelled', technician_id: 'tech-1', scheduled_date: '2026-12-22', window_start: '10:00:00' }]);
     const burstRecheck = makeChain(['job-lock']);
     const lockRestoreCount = makeChain([], { countVal: 0 });
+    const lockDayCap = makeChain([], { countVal: 0 });
     const cooldownRecheck = makeChain([]);
     const smsOfferRecheck = makeChain([]);
+    const lockCancellingCust = makeChain([{ phone: '9415550999' }]);
     const lockedVisits = makeChain([{
       id: 'svc-addon', customer_id: 'cust-1', property_id: null, scheduled_date: '2026-12-24',
       window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null, service_type: 'Pest Control',
@@ -730,7 +726,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
     const lockedPrefs = makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true, service_reminder_24h: true }]);
     const lockedAddOns = makeChain([{ scheduled_service_id: 'svc-addon', service_id: 7, service_name: 'Termite', service_key_snapshot: 'termite' }]);
     const campInsert = makeChain([], { returningRows: [{ id: 'camp-lock' }] });
-    const trxCalls = [cancelledRecheck, burstRecheck, lockRestoreCount, cooldownRecheck, smsOfferRecheck, lockedVisits, coVisitsRecheck, lockedPrefs, lockedAddOns, campInsert];
+    const trxCalls = [cancelledRecheck, burstRecheck, lockRestoreCount, lockDayCap, cooldownRecheck, smsOfferRecheck, lockCancellingCust, lockedVisits, coVisitsRecheck, lockedPrefs, lockedAddOns, campInsert];
     const trx = jest.fn(() => trxCalls.shift());
     trx.raw = jest.fn(async () => ({}));
     const outerCalls = [
