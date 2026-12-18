@@ -118,13 +118,23 @@ function PraiseCardItem({ card, onDone }) {
   );
 }
 
-export default function ReviewPraiseCardInline({ customerId, onSent }) {
+function threadRefreshSignal(activeThread) {
+  const msgs = activeThread?.messages;
+  if (!Array.isArray(msgs) || !msgs.length) return "";
+  return `${msgs.length}:${msgs[0]?.id || msgs[0]?.createdAt || ""}`;
+}
+
+export default function ReviewPraiseCardInline({ customerId, activeThread, onSent }) {
   const [cards, setCards] = useState([]);
   const [loadedCustomerId, setLoadedCustomerId] = useState(null);
+  const threadSignal = threadRefreshSignal(activeThread);
 
   useEffect(() => {
     setCards([]);
     setLoadedCustomerId(null);
+  }, [customerId]);
+
+  useEffect(() => {
     if (!customerId) return undefined;
     let cancelled = false;
     adminRequest(`/admin/reviews/praise-cards?customerId=${encodeURIComponent(customerId)}`)
@@ -140,7 +150,7 @@ export default function ReviewPraiseCardInline({ customerId, onSent }) {
         setLoadedCustomerId(String(customerId));
       });
     return () => { cancelled = true; };
-  }, [customerId]);
+  }, [customerId, threadSignal]);
 
   const visibleCards = customerId && loadedCustomerId === String(customerId)
     ? cards.filter((c) => !c.customerId || String(c.customerId) === String(customerId))

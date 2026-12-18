@@ -122,13 +122,12 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
     }
   });
 
-  test('approvePraiseCard passes body + skipLegacyFollowup, handles deferred queued sends, and rejects expired cards', async () => {
+  test('approvePraiseCard claims atomically, calls stopReviewSequence for active+deferred enrollments, passes body + skipLegacyFollowup, handles deferred queued sends, and rejects expired cards', async () => {
     const ReviewService = require('../services/review-request');
-    const episodes = require('../services/admin-alert-episodes');
     const sendSpy = jest.spyOn(ReviewService, 'sendOutreachTouch');
-    const closeSpy = jest.spyOn(episodes, 'closeAdminAlertIds').mockResolvedValue(1);
-    const seqUpdates = [];
-    const makeDb = (alertRow) => (table) => {
+    const stopSpy = jest.spyOn(ReviewService, 'stopReviewSequence').mockResolvedValue({ stopped: true });
+    const alertUpdates = [];
+    const makeDb = (alertRow, { claimRows = 1 } = {}) => (table) => {
       let checkingDone = false;
       const chain = {
         where: () => chain,
@@ -142,8 +141,12 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
           if (table === 'customers') return { id: 'cust-7', first_name: 'Pat', phone: '+19415550199', has_left_google_review: false };
           return null;
         },
+        select: async () => (table === 'review_sequences' ? [{ id: 'seq-active' }, { id: 'seq-deferred' }] : []),
         update: async (patch) => {
-          if (table === 'review_sequences') seqUpdates.push(patch);
+          if (table === 'notifications') {
+            alertUpdates.push(patch);
+            return patch.resolution === 'praise_claiming' ? claimRows : 1;
+          }
           return 1;
         },
       };
@@ -160,7 +163,16 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
       expect(expired).toEqual({ statusCode: 410, error: 'Praise card has expired.' });
       expect(sendSpy).not.toHaveBeenCalled();
 
-      // 2. Live send passes body (not customBody) and skipLegacyFollowup: true
+      // 2. Already-claimed card (race loser) returns 409 without sending
+      const raceLoser = await Praise.approvePraiseCard({
+        db: makeDb({ id: 'a-race', metadata: { customerId: 'cust-7', firstName: 'Pat', expiresAt: '2026-12-20T00:00:00Z' } }, { claimRows: 0 }),
+        alertId: 'a-race',
+        now: new Date('2026-12-18T12:00:00Z'),
+      });
+      expect(raceLoser).toEqual({ statusCode: 409, error: 'Praise card was already claimed.' });
+      expect(sendSpy).not.toHaveBeenCalled();
+
+      // 3. Live send claims, passes body + skipLegacyFollowup, and stops both active & deferred sequences via canonical writer
       sendSpy.mockResolvedValueOnce({ ok: true, sent: true, requestId: 'req-1' });
       const sentRes = await Praise.approvePraiseCard({
         db: makeDb({ id: 'a-1', metadata: { customerId: 'cust-7', firstName: 'Pat', expiresAt: '2026-12-20T00:00:00Z' } }),
@@ -176,9 +188,11 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
         strictChannel: true,
       });
       expect(sendSpy.mock.calls[0][0].customBody).toBeUndefined();
-      expect(closeSpy).toHaveBeenCalledWith(expect.any(Function), ['a-1'], 'praise_sent', { resolution: 'praise_sent' });
+      expect(stopSpy).toHaveBeenCalledWith('seq-active', 'praise_card_approved');
+      expect(stopSpy).toHaveBeenCalledWith('seq-deferred', 'praise_card_approved');
+      expect(alertUpdates.some((u) => u.resolution === 'praise_sent')).toBe(true);
 
-      // 3. Durably queued send (deferred + requestId) closes sequence & alert as praise_queued
+      // 4. Durably queued send (deferred + requestId + !uncertain) closes alert as praise_queued
       sendSpy.mockResolvedValueOnce({ ok: false, deferred: true, requestId: 'req-q', nextAllowedAt: '2026-12-19T14:00:00Z' });
       const queuedRes = await Praise.approvePraiseCard({
         db: makeDb({ id: 'a-2', metadata: { customerId: 'cust-7', firstName: 'Pat', expiresAt: '2026-12-20T00:00:00Z' } }),
@@ -187,11 +201,10 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
       });
       expect(queuedRes.statusCode).toBe(200);
       expect(queuedRes.payload).toMatchObject({ ok: true, sent: false, queued: true, deferred: true, requestId: 'req-q' });
-      expect(closeSpy).toHaveBeenCalledWith(expect.any(Function), ['a-2'], 'praise_queued', { resolution: 'praise_queued' });
-      expect(seqUpdates).toHaveLength(2);
+      expect(alertUpdates.some((u) => u.resolution === 'praise_queued')).toBe(true);
     } finally {
       sendSpy.mockRestore();
-      closeSpy.mockRestore();
+      stopSpy.mockRestore();
     }
   });
 });

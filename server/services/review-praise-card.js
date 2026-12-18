@@ -29,7 +29,6 @@ const PRAISE_COOLDOWN_DAYS = 90;
 const UNSOLICITED_EXPIRY_HOURS = 48;
 const CHECKIN_FALLBACK_HOURS = 24;
 const LANE_ID = 'review_praise_classifier';
-const MAX_URL_RESERVE_CHARS = 45; // "\n\n" + 43-char short URL
 
 // 5 pre-verified static templates ($0 drafting). Every template + 12-char name
 // + "\n\nhttps://portal.wavespestcontrol.com/l/12345" fits 1 GSM-7 segment (<=160).
@@ -224,7 +223,7 @@ async function hasPraiseCardWithinCooldown(db, customerId, now = new Date()) {
   const since = new Date(now.getTime() - PRAISE_COOLDOWN_DAYS * 86400000);
   const sentAlert = await db('notifications')
     .where({ recipient_type: 'admin', category: PRAISE_CARD_CATEGORY })
-    .whereIn('resolution', ['praise_sent', 'praise_queued'])
+    .whereIn('resolution', ['praise_sent', 'praise_queued', 'praise_claiming'])
     .whereRaw("metadata->>'customerId' = ?", [String(customerId)])
     .where('done_at', '>=', since)
     .first('id')
@@ -266,12 +265,22 @@ function sanitizeAlertText(raw, maxLen) {
     .slice(0, maxLen);
 }
 
+async function resolveSmsRecipientFirstName(customer) {
+  try {
+    const { resolveServiceContactSmsRecipient } = require('./recipient-optin');
+    const contact = await resolveServiceContactSmsRecipient(customer);
+    const contactFirst = firstNameFrom(contact?.name || contact?.firstName);
+    if (contactFirst) return contactFirst;
+  } catch { /* fallback to account holder name */ }
+  return firstNameFrom(customer?.first_name || customer?.name) || 'Customer';
+}
+
 async function buildAndRaisePraiseAlert({ db, customer, smsLogId, dedupeKey, body, receivedAt, now }) {
   const warnings = await loadCustomerWarnings(db, customer.id, now);
-  const activeSeq = await db('review_sequences').where({ customer_id: customer.id, status: 'active' }).first('id').catch(() => null);
+  const activeSeq = await db('review_sequences').where({ customer_id: customer.id }).whereIn('status', ['active', 'deferred']).first('id').catch(() => null);
   const expiryHours = activeSeq ? CHECKIN_FALLBACK_HOURS : UNSOLICITED_EXPIRY_HOURS;
   const expiresAt = new Date(now.getTime() + expiryHours * 3600000).toISOString();
-  const firstName = firstNameFrom(customer.first_name || customer.name) || 'Customer';
+  const firstName = await resolveSmsRecipientFirstName(customer);
   const customerName = String(`${customer.first_name || ''} ${customer.last_name || ''}`.trim() || customer.name || firstName);
   const quote = String(body).replace(/\s+/g, ' ').trim().slice(0, 220);
 
@@ -378,13 +387,41 @@ function resolveApprovalText(templateId, body, meta, customer) {
   return { chosenTemplate, check: validatePraiseApprovalCopy(rawBody) };
 }
 
+const activeCustomerApprovalClaims = new Set();
+
+async function stopCustomerReviewSequences(db, customerId) {
+  const ReviewService = require('./review-request');
+  const rows = await db('review_sequences')
+    .where({ customer_id: customerId })
+    .whereIn('status', ['active', 'deferred'])
+    .select('id')
+    .catch(() => []);
+  for (const row of rows) {
+    if (row?.id) await ReviewService.stopReviewSequence(row.id, 'praise_card_approved').catch(() => {});
+  }
+}
+
 async function finalizeApprovedPraiseCard(db, alertId, customerId, resolution) {
-  await db('review_sequences')
-    .where({ customer_id: customerId, status: 'active' })
-    .update({ status: 'stopped', stop_reason: 'praise_card_approved', next_run_at: null, completed_at: new Date(), updated_at: new Date() })
+  await stopCustomerReviewSequences(db, customerId);
+  await db('notifications')
+    .where({ id: alertId, recipient_type: 'admin', category: PRAISE_CARD_CATEGORY })
+    .update({ resolution })
     .catch(() => {});
-  const { closeAdminAlertIds } = require('./admin-alert-episodes');
-  await closeAdminAlertIds(db, [alertId], resolution, { resolution });
+}
+
+async function claimPraiseCardApproval(db, alertId, now) {
+  const updated = await db('notifications')
+    .where({ id: alertId, recipient_type: 'admin', category: PRAISE_CARD_CATEGORY })
+    .whereNull('done_at')
+    .update({ done_at: now, resolution: 'praise_claiming' });
+  return Number(updated) > 0;
+}
+
+async function releasePraiseCardClaim(db, alertId) {
+  await db('notifications')
+    .where({ id: alertId, recipient_type: 'admin', category: PRAISE_CARD_CATEGORY, resolution: 'praise_claiming' })
+    .update({ done_at: null, resolution: null })
+    .catch(() => {});
 }
 
 function classifyApprovalSend(sendResult) {
@@ -393,40 +430,49 @@ function classifyApprovalSend(sendResult) {
   return { sent, queued, nextAllowedAt: queued ? (sendResult.nextAllowedAt || null) : null, requestId: sendResult?.requestId || null };
 }
 
-async function approvePraiseCard({ db = require('../models/db'), alertId, templateId, body, now = new Date() } = {}) {
-  const ctx = await loadOpenPraiseCardContext(db, alertId, now);
-  if (ctx.error) return ctx;
-  const { alert, meta, customer } = ctx;
-  const { chosenTemplate, check } = resolveApprovalText(templateId, body, meta, customer);
-  if (!check.ok) return { statusCode: 400, error: check.error };
-
+async function sendAndFinalizeApproval({ db, alert, customer, chosenTemplate, cleanBody }) {
   const ReviewService = require('./review-request');
   const sendResult = await ReviewService.sendOutreachTouch({
-    customer,
-    channel: 'sms',
-    templateId: chosenTemplate,
-    body: `${check.clean}\n\n{review_url}`,
-    triggeredBy: 'praise_card',
-    strictChannel: true,
-    skipLegacyFollowup: true,
+    customer, channel: 'sms', templateId: chosenTemplate, body: `${cleanBody}\n\n{review_url}`,
+    triggeredBy: 'praise_card', strictChannel: true, skipLegacyFollowup: true,
   });
   const outcome = classifyApprovalSend(sendResult);
   if (!outcome.sent && !outcome.queued) {
+    await releasePraiseCardClaim(db, alert.id);
     return { statusCode: 409, error: sendResult?.reason || 'Could not send review text.' };
   }
   await finalizeApprovedPraiseCard(db, alert.id, customer.id, outcome.queued ? 'praise_queued' : 'praise_sent');
   return {
     statusCode: 200,
     payload: {
-      ok: true,
-      sent: outcome.sent,
-      queued: outcome.queued,
-      deferred: outcome.queued,
-      nextAllowedAt: outcome.nextAllowedAt,
-      alertId: alert.id,
-      requestId: outcome.requestId,
+      ok: true, sent: outcome.sent, queued: outcome.queued, deferred: outcome.queued,
+      nextAllowedAt: outcome.nextAllowedAt, alertId: alert.id, requestId: outcome.requestId,
     },
   };
+}
+
+async function approvePraiseCard({ db = require('../models/db'), alertId, templateId, body, now = new Date() } = {}) {
+  const ctx = await loadOpenPraiseCardContext(db, alertId, now);
+  if (ctx.error) return ctx;
+  const { alert, meta, customer } = ctx;
+  const lockKey = String(customer.id);
+  if (activeCustomerApprovalClaims.has(lockKey)) {
+    return { statusCode: 409, error: 'Approval already in progress for this customer.' };
+  }
+  activeCustomerApprovalClaims.add(lockKey);
+  let claimed = false;
+  try {
+    const { chosenTemplate, check } = resolveApprovalText(templateId, body, meta, customer);
+    if (!check.ok) return { statusCode: 400, error: check.error };
+    claimed = await claimPraiseCardApproval(db, alert.id, now);
+    if (!claimed) return { statusCode: 409, error: 'Praise card was already claimed.' };
+    return await sendAndFinalizeApproval({ db, alert, customer, chosenTemplate, cleanBody: check.clean });
+  } catch (err) {
+    if (claimed) await releasePraiseCardClaim(db, alert.id);
+    throw err;
+  } finally {
+    activeCustomerApprovalClaims.delete(lockKey);
+  }
 }
 
 function isUnexpiredPraiseAlert(row, nowMs) {

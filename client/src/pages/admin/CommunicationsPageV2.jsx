@@ -4217,7 +4217,7 @@ export function SmsTab({
         </>}
         <fieldset disabled={!toNumber.trim()} className="m-0 min-w-0 border-0 p-0">
         {recordLinks.composer}
-        <ReviewPraiseCardInline customerId={selectedCustomerId} onSent={onSent} /><SmsInlinePendingDrafts
+        <ReviewPraiseCardInline customerId={selectedCustomerId} activeThread={activeThread} onSent={onSent} /><SmsInlinePendingDrafts
           drafts={threadAssist.drafts}
           loadedMessageDraft={loadedMessageDraft}
           fromNumber={fromNumber}
