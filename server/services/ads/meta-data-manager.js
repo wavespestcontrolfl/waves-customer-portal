@@ -161,6 +161,25 @@ function matchKeySummary(candidate) {
 }
 
 // --- send + log -------------------------------------------------------------
+function assertValidMetaResponse(resp, data, parseError, expectedCount) {
+  if (!resp.ok || data?.error) {
+    const err = new Error(data?.error?.message || `HTTP ${resp.status}`);
+    err.response = data;
+    throw err;
+  }
+  const readableObject = !parseError && data && typeof data === 'object' && !Array.isArray(data);
+  if (!readableObject) {
+    const err = new Error('Meta CAPI returned unreadable JSON response');
+    err.response = data;
+    throw err;
+  }
+  if (!Number.isInteger(data.events_received) || data.events_received !== expectedCount) {
+    const err = new Error(`Meta CAPI receipt mismatch: sent ${expectedCount}, received ${data.events_received ?? 'missing'}`);
+    err.response = data;
+    throw err;
+  }
+}
+
 async function sendEvents(events, { testCode, fetchImpl = global.fetch } = {}) {
   if (!fetchImpl) throw new Error('fetch is not available');
   const url = `${GRAPH}/${apiVersion()}/${pixelId()}/events`;
@@ -169,12 +188,14 @@ async function sendEvents(events, { testCode, fetchImpl = global.fetch } = {}) {
   const resp = await fetchImpl(url, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok || data.error) {
-    const err = new Error(data?.error?.message || `HTTP ${resp.status}`);
-    err.response = data;
-    throw err;
+  let data = null;
+  let parseError = null;
+  try {
+    data = await resp.json();
+  } catch (err) {
+    parseError = err;
   }
+  assertValidMetaResponse(resp, data, parseError, events.length);
   return data; // { events_received, messages, fbtrace_id }
 }
 

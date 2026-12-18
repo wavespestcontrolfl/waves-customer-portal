@@ -67,21 +67,43 @@ async function pushLiveModeBudget(campaign, mode, newBudget, { lockAcquiredAt, o
   return { googleAdsUpdated: true, appliedBudget: newBudget, pushedCampaign };
 }
 
-function lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile, respectActiveHold, holdCheckDate, preventRaise = false }) {
+function activeHoldSkipResult(campaign, holdCheckDate) {
+  const todayEt = holdCheckDate || etDateString(new Date());
+  if (!activeBudgetHold(campaign.metadata, todayEt)) return null;
+  return {
+    campaign: campaign.campaign_name,
+    previousMode: campaign.budget_mode,
+    newMode: campaign.budget_mode,
+    newBudget: Number(campaign.daily_budget_current),
+    googleAdsUpdated: false,
+    livePushAttempted: false,
+    skipped: 'budget_hold',
+    updated: false,
+  };
+}
+
+function sameModeNoopResult(campaign, mode, newBudget, preventRaise) {
+  const expectedCents = Math.round(newBudget * 100);
+  const currentCents = Math.round(parseFloat(campaign.daily_budget_current) * 100);
+  const stopFloorMatch = preventRaise && mode === 'stop';
+  const alreadyMatches = Number.isFinite(currentCents)
+    && (stopFloorMatch ? currentCents <= expectedCents : currentCents === expectedCents);
+  if (!alreadyMatches) return null;
+  return {
+    campaign: campaign.campaign_name,
+    previousMode: campaign.budget_mode,
+    newMode: mode,
+    newBudget: stopFloorMatch ? Number(campaign.daily_budget_current) : newBudget,
+    googleAdsUpdated: false,
+    livePushAttempted: false,
+    noop: true,
+  };
+}
+
+function lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile, respectActiveHold, holdCheckDate, preventRaise = false, forceLiveVerify = false }) {
   if (respectActiveHold) {
-    const todayEt = holdCheckDate || etDateString(new Date());
-    if (activeBudgetHold(campaign.metadata, todayEt)) {
-      return {
-        campaign: campaign.campaign_name,
-        previousMode: campaign.budget_mode,
-        newMode: campaign.budget_mode,
-        newBudget: Number(campaign.daily_budget_current),
-        googleAdsUpdated: false,
-        livePushAttempted: false,
-        skipped: 'budget_hold',
-        updated: false,
-      };
-    }
+    const holdSkip = activeHoldSkipResult(campaign, holdCheckDate);
+    if (holdSkip) return holdSkip;
   }
   if (mode !== campaign.budget_mode || holdOrClear) return null;
   if (!allowSameModeReconcile) {
@@ -89,22 +111,32 @@ function lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSa
     err.code = 'mode_noop';
     throw err;
   }
-  const expectedCents = Math.round(newBudget * 100);
+  if (forceLiveVerify && mode === 'stop' && preventRaise) return null;
+  return sameModeNoopResult(campaign, mode, newBudget, preventRaise);
+}
+
+function liveVerifyNoopResult(campaign, mode, appliedBudget, { forceLiveVerify, googleAdsUpdated, holdOrClear, linked }) {
+  if (!forceLiveVerify || googleAdsUpdated || holdOrClear || campaign.budget_mode !== mode) return null;
   const currentCents = Math.round(parseFloat(campaign.daily_budget_current) * 100);
-  const alreadyMatches = Number.isFinite(currentCents)
-    && (preventRaise && mode === 'stop' ? currentCents <= expectedCents : currentCents === expectedCents);
-  if (alreadyMatches) {
-    return {
-      campaign: campaign.campaign_name,
-      previousMode: campaign.budget_mode,
-      newMode: mode,
-      newBudget: preventRaise && mode === 'stop' ? Number(campaign.daily_budget_current) : newBudget,
-      googleAdsUpdated: false,
-      livePushAttempted: false,
-      noop: true,
-    };
+  const appliedCents = Math.round(appliedBudget * 100);
+  if (!Number.isFinite(currentCents) || currentCents !== appliedCents) return null;
+  return {
+    campaign: campaign.campaign_name,
+    previousMode: campaign.budget_mode,
+    newMode: mode,
+    newBudget: appliedBudget,
+    googleAdsUpdated: false,
+    livePushAttempted: linked,
+    noop: true,
+  };
+}
+
+async function runLinkedModePush(campaign, mode, newBudget, opts) {
+  if (!campaign.platform_campaign_id) {
+    return { linked: false, googleAdsUpdated: false, appliedBudget: newBudget, pushedCampaign: null };
   }
-  return null;
+  const livePush = await pushLiveModeBudget(campaign, mode, newBudget, opts);
+  return { linked: true, ...livePush };
 }
 
 // Lazy so requiring budget-manager (e.g. from the scheduler at boot) doesn't
@@ -1215,7 +1247,7 @@ class BudgetManager {
     const {
       requireLivePush, requireActive, requireNoChangeSince = null, trigger = 'manual',
       hold, clearHold, allowSameModeReconcile = false, respectActiveHold = false, holdCheckDate = null,
-      preventRaise, verifyReadback,
+      preventRaise, verifyReadback, forceLiveVerify,
     } = opts;
     reason = boundReason(reason);
     const holdOrClear = Boolean(hold || clearHold);
@@ -1320,18 +1352,14 @@ class BudgetManager {
           // already in the held mode: a recorded mode or amount never proves what
           // Google runs, so a linked campaign is always pushed the held amount.
           const newBudget = this.calculateBudget(campaign, mode);
-          const guardSkip = lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile, respectActiveHold, holdCheckDate, preventRaise });
+          const guardSkip = lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile, respectActiveHold, holdCheckDate, preventRaise, forceLiveVerify });
           if (guardSkip) return guardSkip;
           assertBudgetWithinCap(newBudget, campaign.campaign_name);
-          const linked = Boolean(campaign.platform_campaign_id);
-          let googleAdsUpdated = false;
-          let appliedBudget = newBudget;
-          if (linked) {
-            const livePush = await pushLiveModeBudget(campaign, mode, newBudget, { lockAcquiredAt, opId, preventRaise, verifyReadback });
-            googleAdsUpdated = livePush.googleAdsUpdated;
-            appliedBudget = livePush.appliedBudget;
-            pushedCampaign = livePush.pushedCampaign;
-          }
+          const livePush = await runLinkedModePush(campaign, mode, newBudget, { lockAcquiredAt, opId, preventRaise, verifyReadback });
+          const { linked, googleAdsUpdated, appliedBudget } = livePush;
+          pushedCampaign = livePush.pushedCampaign;
+          const verifyNoop = liveVerifyNoopResult(campaign, mode, appliedBudget, { forceLiveVerify, googleAdsUpdated, holdOrClear, linked });
+          if (verifyNoop) return verifyNoop;
 
           // Wall-clock stamps (not trx.fn.now(), which is transaction-START
           // time): the sync's freshness fence and the rollback's supersession
