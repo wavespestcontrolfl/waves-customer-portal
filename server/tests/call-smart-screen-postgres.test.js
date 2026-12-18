@@ -267,25 +267,25 @@ jest.setTimeout(30000);
     await expect(storedSmartDecision('CA_SMART_ABSENT')).resolves.toEqual({ gated: false, routeVoicemail: false, reason: null });
   });
 
-  test('number-level confirmed-spam veto revokes remembered bypass, while a real silent_voicemail message still earns trust', async () => {
-    // Scenario 1 (Will Dec 15 -> Dec 17 loophole): caller left a >10s voicemail on call 1 (not spam),
-    // then talked 60s on call 2 and was classified vendor_logged / spam -> MUST NOT bypass screening.
-    const spamRepeat = '+12123769570';
-    await database('phone_line_types').insert({ phone: spamRepeat, line_type: 'nonFixedVoip', checked_at: daysAgo(2) });
+  test('number-level confirmed-spam veto revokes remembered bypass without extra paid Lookups, while a real silent_voicemail message still earns trust', async () => {
+    // Scenario 1: caller left a >10s voicemail on call 1 (not spam), then talked 60s on call 2
+    // and was classified vendor_logged / spam -> MUST NOT bypass screening and MUST NOT trigger a paid Lookup.
+    const spamRepeat = '+12125550170';
+    const lookupSpy = jest.spyOn(lineTypeValidator, 'lookupLineType').mockResolvedValue('mobile');
     await insertCall({
-      twilio_call_sid: 'CA_WILL_VM',
+      twilio_call_sid: 'CA_SPAM_REPEAT_VM',
       from_phone: spamRepeat,
       answered_by: 'voicemail',
       disposition: 'voicemail_processed',
       processing_status: 'voicemail',
       recording_duration_seconds: 45,
-      recording_sid: 'RE_WILL_VM',
+      recording_sid: 'RE_SPAM_REPEAT_VM',
       transcription_status: 'completed',
-      transcription: 'Hi my name is Will calling regarding your business.',
+      transcription: 'Hello, calling about an online directory listing offer.',
       metadata: {},
     });
     await insertCall({
-      twilio_call_sid: 'CA_WILL_SPAM',
+      twilio_call_sid: 'CA_SPAM_REPEAT_FLAG',
       from_phone: spamRepeat,
       answered_by: 'human',
       disposition: 'vendor_logged',
@@ -295,10 +295,19 @@ jest.setTimeout(30000);
         ended_at: new Date(daysAgo(1).getTime() + 60_000).toISOString(),
       },
     });
-    await expect(evaluateSmartScreen({ from: spamRepeat, to: LINE_A, voipLookupOn: false }))
-      .resolves.toEqual({ bypassed: false, hit: true, reason: 'cached_voip' });
+    // Without a phone_line_types cache row, prior_spam fires ($0) and skips live Lookup v2.
+    await expect(evaluateSmartScreen({ from: spamRepeat, to: LINE_A, voipLookupOn: true }))
+      .resolves.toEqual({ bypassed: false, hit: true, reason: 'prior_spam' });
+    expect(lookupSpy).not.toHaveBeenCalled();
 
-    // Scenario 2 (Fable Catch #2): a real caller routed via spam_route='silent_voicemail' (voip_stir_c)
+    // With cached nonFixedVoip + STIR-C + out-of-area, routes straight to voicemail ($0).
+    await database('phone_line_types').insert({ phone: spamRepeat, line_type: 'nonFixedVoip', checked_at: daysAgo(2) });
+    await expect(evaluateSmartScreen({
+      from: spamRepeat, to: LINE_A, stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
+    })).resolves.toEqual({ bypassed: false, hit: true, reason: 'voip_stir_c', routeVoicemail: true });
+    expect(lookupSpy).not.toHaveBeenCalled();
+
+    // Scenario 2: a real caller routed via spam_route='silent_voicemail' (voip_stir_c)
     // who leaves a genuine 20s spoken voicemail (NOT classified spam/vendor) STILL earns the remembered bypass.
     const realHomeowner = '+13025550191';
     await database('phone_line_types').insert({ phone: realHomeowner, line_type: 'nonFixedVoip', checked_at: daysAgo(1) });
@@ -311,11 +320,12 @@ jest.setTimeout(30000);
       recording_duration_seconds: 22,
       recording_sid: 'RE_REAL_VOIP_C',
       transcription_status: 'completed',
-      transcription: 'Hi, I need a pest control quote for my home in Sarasota.',
+      transcription: 'Hi, I need a pest control quote for my home.',
       metadata: { spam_route: 'silent_voicemail', preconnect_screen_smart: 'voicemail', preconnect_screen_reason: 'voip_stir_c' },
     });
     await expect(evaluateSmartScreen({
       from: realHomeowner, to: LINE_A, stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
     })).resolves.toEqual({ bypassed: true, hit: false, reason: null });
+    expect(lookupSpy).not.toHaveBeenCalled();
   });
 });

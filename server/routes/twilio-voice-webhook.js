@@ -1589,7 +1589,7 @@ router.post('/voice', async (req, res) => {
       if (existing) {
         await trx('call_log').where({ id: existing.id }).update({
           customer_id: existing.customer_id || customer?.id || null,
-          ...silentVoicemailOutcomeFields(silentVoicemailRoute, existing),
+          ...silentVoicemailOutcomeFields(silentVoicemailRoute, existing, screenDecision),
           metadata: JSON.stringify(foldVoiceMetadata(existing.metadata, freshCallMetadata)),
           updated_at: new Date(),
         });
@@ -1601,7 +1601,7 @@ router.post('/voice', async (req, res) => {
           to_phone: toE164(To),
           twilio_call_sid: CallSid,
           status: CallStatus || 'ringing',
-          ...silentVoicemailOutcomeFields(silentVoicemailRoute),
+          ...silentVoicemailOutcomeFields(silentVoicemailRoute, null, screenDecision),
           ...dialedSourceColumn(To),
           metadata: JSON.stringify(freshCallMetadata),
         });
@@ -1610,7 +1610,7 @@ router.post('/voice', async (req, res) => {
     // call_log now committed — don't release the claim on a later error.
     callLogged = true;
     // GATE_CALL_SCREEN_POP (dark by default): fire-and-forget admin-only screen-pop on ring.
-    fireRingScreenPop(CallSid, silentVoicemailRoute);
+    fireRingScreenPop(CallSid, silentVoicemailRoute, screenDecision);
 
     // Dual-write to unified messages table. Recording + transcription
     // arrive in later webhooks and update this row via twilio_sid.
@@ -5403,16 +5403,16 @@ function buildSilentVoicemailTwiML({ greetingUrl, numberConfig = null } = {}) {
   return silentTwiml.toString();
 }
 
-function silentVoicemailOutcomeFields(silentVoicemailRoute, existing = null) {
-  if (!silentVoicemailRoute) return {};
+function silentVoicemailOutcomeFields(silentVoicemailRoute, existing = null, screenDecision = null) {
+  if (!silentVoicemailRoute && screenDecision !== 'voicemail') return {};
   return {
     ...(!existing?.answered_by ? { answered_by: 'voicemail' } : {}),
     ...(!existing?.call_outcome ? { call_outcome: 'voicemail' } : {}),
   };
 }
 
-function fireRingScreenPop(callSid, silentVoicemailRoute) {
-  if (silentVoicemailRoute) return;
+function fireRingScreenPop(callSid, silentVoicemailRoute, screenDecision = null) {
+  if (silentVoicemailRoute || screenDecision === 'voicemail') return;
   void require('../services/call-screen-pop')
     .notifyInboundCallScreenPop({ callSid, stage: 'ring' })
     .catch((err) => logger.warn(`[call-screen-pop] ring notify skipped: ${err?.code || err?.name || 'error'}`));
@@ -5488,16 +5488,6 @@ async function resolvePreconnectScreenTwiML({
     return buildSilentVoicemailTwiML({ greetingUrl, numberConfig });
   }
   if (screenDecision === 'voicemail') {
-    if (callSid) {
-      await db('call_log')
-        .where({ twilio_call_sid: callSid })
-        .update({
-          answered_by: db.raw("COALESCE(answered_by, 'voicemail')"),
-          call_outcome: db.raw("COALESCE(call_outcome, 'voicemail')"),
-          updated_at: new Date(),
-        })
-        .catch((err) => logger.warn(`[preconnect-screen] voip_stir_c voicemail outcome stamp failed for ${maskSid(callSid)} (${err?.code || err?.name || 'error'})`));
-    }
     logger.info(`[preconnect-screen] voip_stir_c voicemail for ${maskPhone(from)} (${maskSid(callSid)}) — routing directly to Waves voicemail`);
     return buildSilentVoicemailTwiML({ greetingUrl, numberConfig });
   }

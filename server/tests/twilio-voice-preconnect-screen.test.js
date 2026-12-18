@@ -371,7 +371,7 @@ describe('screenCandidate (who the screen may challenge)', () => {
       jest.spyOn(smartScreen, 'evaluateSmartScreen')
         .mockResolvedValue({ bypassed: false, hit: true, reason: 'voip_stir_c', routeVoicemail: true });
 
-      const cand = await screenCandidate('+13024959481', 'TN-Validation-Passed-C', { to: '+19412972606', callSid: 'CA_VOIP_C' });
+      const cand = await screenCandidate('+13025550181', 'TN-Validation-Passed-C', { to: '+19412972606', callSid: 'CA_VOIP_C' });
       expect(cand).toEqual({
         knownCaller: false, allUnknownTrigger: false, smartTrigger: 'voicemail', smartReason: 'voip_stir_c',
       });
@@ -393,24 +393,31 @@ describe('screenCandidate (who the screen may challenge)', () => {
         preconnect_screen_reason: 'voip_stir_c',
       });
 
+      // Atomic persistence in the initial call_log transaction: silentVoicemailOutcomeFields persists
+      // answered_by='voicemail' and call_outcome='voicemail' for screenDecision='voicemail' without
+      // overwriting existing values or needing a second DB update.
+      expect(voiceRouter._test.silentVoicemailOutcomeFields(false, null, decision))
+        .toEqual({ answered_by: 'voicemail', call_outcome: 'voicemail' });
+      expect(voiceRouter._test.silentVoicemailOutcomeFields(false, { answered_by: 'human', call_outcome: 'answered' }, decision))
+        .toEqual({});
+      expect(voiceRouter._test.silentVoicemailOutcomeFields(false, null, 'gate')).toEqual({});
+
       // Voicemail TwiML plays the normal disclosure greeting + Waves voicemail recorder (never dead air or <Hangup/> or <Dial>),
-      // and stamps voicemail outcome without marking processing_status='spam' or is_spam='true'.
-      const updateSpy = jest.fn(async () => 1);
-      db.mockImplementationOnce(() => ({ where: jest.fn(() => ({ update: updateSpy })) }));
-      db.raw = jest.fn((s) => s);
+      // and makes zero extra call_log updates.
+      db.mockClear();
       const twiml = await voiceRouter._test.resolvePreconnectScreenTwiML({
         silentVoicemailRoute: false,
         screenReentry: null,
         screenDecision: decision,
         callSid: 'CA_VOIP_C',
         callStatus: 'ringing',
-        from: '+13024959481',
+        from: '+13025550181',
         greetingUrl: 'https://portal.wavespestcontrol.com/audio/greeting.mp3',
         numberConfig: TWILIO_NUMBERS.findByNumber('+19412972606'),
         body: {},
         query: {},
       });
-      expect(updateSpy).toHaveBeenCalledTimes(1);
+      expect(db).not.toHaveBeenCalled();
       expect(twiml).toContain('<Play>https://portal.wavespestcontrol.com/audio/greeting.mp3</Play>');
       expect(twiml).toContain('<Record');
       expect(twiml).toContain('recordingStatusCallback="/api/webhooks/twilio/recording-status"');
@@ -424,7 +431,7 @@ describe('screenCandidate (who the screen may challenge)', () => {
       const realVoicemailRow = {
         id: 'vm-1', answered_by: 'voicemail', call_outcome: 'voicemail', disposition: 'voicemail_processed',
         recording_duration_seconds: 22, transcription_status: 'completed',
-        transcription: 'Hi I need a pest control quote for my home in Sarasota.', metadata: stamps,
+        transcription: 'Hi I need a pest control quote for my home.', metadata: stamps,
       };
       expect(isConfirmedDeadAirVoicemail(realVoicemailRow)).toBe(false);
       expect(classifyVoicemail(realVoicemailRow)).toBe('lead');

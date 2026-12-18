@@ -35,6 +35,7 @@ const {
   technicianRows,
   liveLeadRows,
   rememberedRows,
+  confirmedSpamRows,
   onBoundedConnection,
   ACCEPTED_AT_SQL,
   NO_SPEECH_SQL,
@@ -247,6 +248,7 @@ function buildSmartEvaluationSelect({ key, e164, toKey, callSid, includeSignals 
     e164
       ? db.raw('(SELECT COALESCE(checked_at >= NOW() - make_interval(days => ?), FALSE) FROM phone_line_types WHERE phone = ? LIMIT 1) AS cached_line_fresh', [LINE_TYPE_CACHE_TTL_DAYS, e164])
       : db.raw('FALSE AS cached_line_fresh'),
+    db.raw('EXISTS (?) AS prior_spam', [confirmedSpamRows(key)]),
   );
   return cols;
 }
@@ -258,6 +260,7 @@ function pickZeroDollarSignal(row, from) {
   if (row.undelivered_sms) return 'undelivered_sms';
   if (isTollFreeCaller(from)) return 'toll_free';
   if (row.cached_line_fresh && row.cached_line_type === 'nonFixedVoip') return 'cached_voip';
+  if (row.prior_spam) return 'prior_spam';
   return null;
 }
 

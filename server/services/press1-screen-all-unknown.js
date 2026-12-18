@@ -104,6 +104,18 @@ function confirmedSpamVeto(key) {
   };
 }
 
+function confirmedSpamRows(key) {
+  const dispPlaceholders = CONFIRMED_SPAM_DISPOSITIONS.map(() => '?').join(', ');
+  return whereNotSandboxCall(db('call_log').select(db.raw('1')))
+    .where('direction', 'inbound')
+    .whereRaw("right(regexp_replace(from_phone, '\\D', '', 'g'), 10) = ?", [key.slice(-10)])
+    .whereRaw(`${phoneKeySql('from_phone')} = ?`, [key])
+    .whereRaw(
+      `(COALESCE(processing_status, '') = 'spam' OR COALESCE(disposition, '') IN (${dispPlaceholders}) OR COALESCE(metadata->>'is_spam', '') = 'true')`,
+      CONFIRMED_SPAM_DISPOSITIONS,
+    );
+}
+
 // Inbound history only: a person the office called back is almost always on
 // a lead, and the lead check already lets them through.
 function rememberedRows(key) {
@@ -249,6 +261,7 @@ module.exports = {
   liveLeadRows,
   rememberedRows,
   confirmedSpamVeto,
+  confirmedSpamRows,
   onBoundedConnection,
   ACCEPTED_AT_SQL,
   NO_SPEECH_SQL,

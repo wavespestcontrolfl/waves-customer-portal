@@ -69,6 +69,7 @@ const CLEAN_ROW = Object.freeze({
   undelivered_sms: false,
   cached_line_type: null,
   cached_line_fresh: false,
+  prior_spam: false,
 });
 
 afterEach(() => {
@@ -273,6 +274,12 @@ describe('evaluateSmartScreen safety and cost guards', () => {
     await expect(evaluateSmartScreen({ from: '+19415550101', voipLookupOn: true }))
       .resolves.toEqual({ bypassed: false, hit: true, reason: 'cached_voip' });
     expect(lookupSpy).not.toHaveBeenCalled();
+
+    // Prior confirmed spam/vendor history fires as a $0 signal and never triggers paid Lookup v2.
+    fakeDbRow({ ...CLEAN_ROW, prior_spam: true });
+    await expect(evaluateSmartScreen({ from: '+12125550170', voipLookupOn: true }))
+      .resolves.toEqual({ bypassed: false, hit: true, reason: 'prior_spam' });
+    expect(lookupSpy).not.toHaveBeenCalled();
   });
 
   test('any bypass flag (tech/lead/remembered/staff_replied_sms) overrides every risk signal and skips paid Lookup', async () => {
@@ -292,14 +299,14 @@ describe('evaluateSmartScreen safety and cost guards', () => {
     // Cached nonFixedVoip + STIR-C + out-of-area -> voicemail, 0 Lookup calls.
     fakeDbRow({ ...CLEAN_ROW, cached_line_type: 'nonFixedVoip', cached_line_fresh: true });
     await expect(evaluateSmartScreen({
-      from: '+13024959481', stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
+      from: '+13025550181', stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
     })).resolves.toEqual({ bypassed: false, hit: true, reason: 'voip_stir_c', routeVoicemail: true });
     expect(lookupSpy).not.toHaveBeenCalled();
 
     // Live Lookup nonFixedVoip + STIR-C + out-of-area -> voicemail, exactly 1 Lookup call (same as gate-off).
     fakeDbRow({ ...CLEAN_ROW });
     await expect(evaluateSmartScreen({
-      from: '+18104766210', stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
+      from: '+18105550110', stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
     })).resolves.toEqual({ bypassed: false, hit: true, reason: 'voip_stir_c', routeVoicemail: true });
     expect(lookupSpy).toHaveBeenCalledTimes(1);
 
@@ -307,7 +314,7 @@ describe('evaluateSmartScreen safety and cost guards', () => {
     lookupSpy.mockClear();
     fakeDbRow({ ...CLEAN_ROW, cached_line_type: 'nonFixedVoip', cached_line_fresh: true });
     await expect(evaluateSmartScreen({
-      from: '+13024959481', stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: false,
+      from: '+13025550181', stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: false,
     })).resolves.toEqual({ bypassed: false, hit: true, reason: 'cached_voip' });
     expect(lookupSpy).not.toHaveBeenCalled();
   });
@@ -330,28 +337,28 @@ describe('evaluateSmartScreen safety and cost guards', () => {
       expect(isStirAttestationC(stir)).toBe(false);
       fakeDbRow({ ...CLEAN_ROW, cached_line_type: 'nonFixedVoip', cached_line_fresh: true });
       await expect(evaluateSmartScreen({
-        from: '+13024959481', stirVerstat: stir, voipLookupOn: true, voipCVoicemailOn: true,
+        from: '+13025550181', stirVerstat: stir, voipLookupOn: true, voipCVoicemailOn: true,
       })).resolves.toEqual({ bypassed: false, hit: true, reason: 'cached_voip' });
     }
 
-    // Non-NANP international (+44) -> stays press-1, never direct voicemail.
-    expect(isOutOfAreaNanpKey('442079460958')).toBe(false);
+    // Non-NANP international (+44 drama-reserved range) -> stays press-1, never direct voicemail.
+    expect(isOutOfAreaNanpKey('442079460123')).toBe(false);
     fakeDbRow({ ...CLEAN_ROW, cached_line_type: 'nonFixedVoip', cached_line_fresh: true });
     await expect(evaluateSmartScreen({
-      from: '+442079460958', stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
+      from: '+442079460123', stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
     })).resolves.toEqual({ bypassed: false, hit: true, reason: 'cached_voip' });
 
     // Mobile / landline / fixedVoip / NULL on STIR-C out-of-area -> never triggers voicemail or press-1.
     for (const safeType of ['mobile', 'landline', 'fixedVoip']) {
       fakeDbRow({ ...CLEAN_ROW, cached_line_type: safeType, cached_line_fresh: true });
       await expect(evaluateSmartScreen({
-        from: '+13024959481', stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
+        from: '+13025550181', stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
       })).resolves.toEqual({ bypassed: false, hit: false, reason: null });
     }
     fakeDbRow({ ...CLEAN_ROW });
     lookupSpy.mockResolvedValueOnce(null);
     await expect(evaluateSmartScreen({
-      from: '+16474678462', stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
+      from: '+16475550162', stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
     })).resolves.toEqual({ bypassed: false, hit: false, reason: null });
   });
 });
