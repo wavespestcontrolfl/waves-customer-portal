@@ -180,7 +180,7 @@ function formatDictationNumbers(rawText) {
 
   // Explicit hour+minute without period: "at seven thirty" -> "at 7:30" (no AM/PM invented)
   text = text.replace(
-    new RegExp(`\\b(at|around|by|before|after)\\s+(${hourPat})\\s+(${minPat})\\b`, 'gi'),
+    new RegExp(`\\b(at|around|by|before|after)\\s+(${hourPat})\\s+(${minPat})\\b${compoundMinTrail}`, 'gi'),
     (_, prep, hr, min) => {
       const h = HOUR_WORDS[hr.toLowerCase()];
       const m = MINUTE_WORDS[min.toLowerCase().replace(/\s+/g, ' ')] || MINUTE_WORDS[min.toLowerCase()];
