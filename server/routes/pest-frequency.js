@@ -82,6 +82,7 @@ router.post('/confirm', confirmLimiter, requireContactWalletUnlocked, async (req
       ip: req.ip,
       userAgent: req.get('user-agent') || null,
       ...(propertyScope ? { propertyScope } : {}),
+      ...(isContactIdentity(req) ? { contactPhoneKey: req.contactSession?.phoneKey || null } : {}),
     });
     if (!result?._idempotentReplay) notifyHolderIfContact(req, `changed pest service frequency to ${frequency}`);
     return res.json(result);

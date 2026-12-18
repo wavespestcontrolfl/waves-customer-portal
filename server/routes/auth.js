@@ -753,19 +753,32 @@ router.get('/me', authenticate, async (req, res, next) => {
 // property's customer row; every automatic apply seam reads this flag
 // (customer-credit.applyAccountCreditToInvoice).
 // =========================================================================
+async function saveCreditPreference(req, autoApplyAccountCredit) {
+  if (!require('../services/contact-capabilities').isContactIdentity(req)) {
+    await db('customers')
+      .where({ id: req.customer.id })
+      .update({ auto_apply_account_credit: autoApplyAccountCredit, updated_at: db.fn.now() });
+    return;
+  }
+  await db.transaction(async (trx) => {
+    await require('../services/contact-access-grants').assertContactAutopayAuthorizedInTx(trx, req);
+    await trx('customers')
+      .where({ id: req.customer.id })
+      .update({ auto_apply_account_credit: autoApplyAccountCredit, updated_at: trx.fn.now() });
+  });
+}
+
 router.put('/credit-preference', authenticate, (req, res, next) => require('../services/contact-access-grants').requireContactWalletUnlocked(req, res, next), async (req, res, next) => {
   try {
     const schema = Joi.object({ autoApplyAccountCredit: Joi.boolean().required() });
     const { autoApplyAccountCredit } = await schema.validateAsync(req.body || {});
-    await db('customers')
-      .where({ id: req.customer.id })
-      .update({ auto_apply_account_credit: autoApplyAccountCredit, updated_at: db.fn.now() });
+    await saveCreditPreference(req, autoApplyAccountCredit);
     require('../services/contact-access-grants').notifyHolderIfContact(
       req,
       autoApplyAccountCredit ? 'turned on automatic account credit application' : 'turned off automatic account credit application',
     );
     res.json({ autoApplyAccountCredit });
-  } catch (err) { next(err); }
+  } catch (err) { require('../services/contact-access-grants').sendContactAccessError(err, res, next); }
 });
 
 // =========================================================================

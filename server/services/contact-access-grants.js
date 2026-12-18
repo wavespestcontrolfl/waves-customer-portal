@@ -609,26 +609,30 @@ async function assertContactPurchaseAuthorizedUnderLock(customer, contactPhoneKe
   await assertContactPrimaryPropertyAuthorized(customer.id, { database, customer });
 }
 
-async function assertContactAutopayAuthorizedInTx(trx, req) {
-  if (!isContactIdentity(req)) return;
-  const locked = await trx('customers').where({ id: req.customerId, active: true }).whereNull('deleted_at').forUpdate().first();
+async function assertContactBillingAuthorizedInTx(trx, customerId, contactPhoneKey) {
+  const locked = await trx('customers').where({ id: customerId, active: true }).whereNull('deleted_at').forUpdate().first();
   if (!locked) {
     throw makeGrantError(403, 'CONTACT_ACCESS_REVOKED', 'Authorized contact access changed.');
   }
   const hydrated = await hydrateCustomerForContactAccess(locked, { database: trx });
-  if (!activeFullAccessGrant(hydrated, req.contactSession?.phoneKey)) {
+  if (!activeFullAccessGrant(hydrated, contactPhoneKey)) {
     throw makeGrantError(403, 'CONTACT_ACCESS_REVOKED', 'Authorized contact access changed.');
   }
   let payerLocked = true;
   try {
-    payerLocked = await isPayerWalletLocked(req.customerId, { database: trx });
+    payerLocked = await isPayerWalletLocked(customerId, { database: trx });
   } catch (err) {
-    logger.warn(`[contact-access-grants] locked-tx payer check failed for ${req.customerId}: ${err.message}`);
+    logger.warn(`[contact-access-grants] locked-tx payer check failed for ${customerId}: ${err.message}`);
     throw makeGrantError(503, 'PAYER_CHECK_UNAVAILABLE', 'Unable to verify billing settings right now. Please try again.');
   }
   if (payerLocked) {
     throw makeGrantError(403, 'PAYER_WALLET_LOCKED', 'Billing and payment methods are managed by the property payer for this account.');
   }
+}
+
+async function assertContactAutopayAuthorizedInTx(trx, req) {
+  if (!isContactIdentity(req)) return;
+  await assertContactBillingAuthorizedInTx(trx, req.customerId, req.contactSession?.phoneKey);
 }
 
 function sendContactAccessError(err, res, next) {
@@ -844,6 +848,7 @@ module.exports = {
   respondIfContactAutopayLocked,
   guardContactAutopayRead,
   requireContactWalletUnlocked,
+  assertContactBillingAuthorizedInTx,
   assertContactAutopayAuthorizedInTx,
   assertContactPurchaseAuthorizedUnderLock,
   sendContactAccessError,

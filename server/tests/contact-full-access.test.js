@@ -714,6 +714,9 @@ describe('Admin Customer 360 contact access update helper', () => {
     await expect(
       ContactGrants.assertContactPurchaseAuthorizedUnderLock(tables.customers[0], '9415550199', { database: db }),
     ).rejects.toMatchObject({ status: 403, code: 'CONTACT_ACCESS_REVOKED' });
+    await expect(
+      ContactGrants.assertContactBillingAuthorizedInTx(db, CUSTOMER_ID, '9415550199'),
+    ).rejects.toMatchObject({ status: 403, code: 'CONTACT_ACCESS_REVOKED' });
     resetDb();
     PayerService.resolveForInvoice.mockResolvedValueOnce({ payerId: 'payer-99' });
     await expect(

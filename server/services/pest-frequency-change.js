@@ -375,11 +375,17 @@ function chosenOption(read, to) {
   return option;
 }
 
+async function assertOptionalContactBillingGrantInTx(trx, customerId, contactPhoneKey) {
+  if (!contactPhoneKey) return;
+  const { assertContactBillingAuthorizedInTx } = require('./contact-access-grants');
+  await assertContactBillingAuthorizedInTx(trx, customerId, contactPhoneKey);
+}
+
 // The change itself. A look first (which plan), then one transaction: the plan's locks in the top-up's
 // order, its pending visits' rows, the plan read again under them (every read on the transaction's own
 // connection), the re-booking, and (a real change only) the money fields and the record. A dry run stops
 // after the re-booking and rolls everything back.
-async function run(customerId, to, { expectedVersion = null, consent = {}, propertyScope = null } = {}) {
+async function run(customerId, to, { expectedVersion = null, consent = {}, propertyScope = null, contactPhoneKey } = {}) {
   const dryRun = expectedVersion == null;
   const seen = await readPlan(db, customerId, { propertyScope });
   chosenOption(seen, to);
@@ -392,6 +398,7 @@ async function run(customerId, to, { expectedVersion = null, consent = {}, prope
       // so requests for one plan cannot queue on the lock with a pool connection each.
       await Schedule.acquireRecurringSeriesMaintenanceLock(trx, seen.plan.root.id, false);
       await lockCustomerComms(trx, customerId);
+      await assertOptionalContactBillingGrantInTx(trx, customerId, contactPhoneKey);
       // The plan's pending visits are locked before the plan is read: the read below and the schedule's
       // keep-or-replace choice then see rows that no other save can change (a visit the customer confirms
       // at this moment is either read as confirmed or waits for this change).
@@ -448,11 +455,11 @@ async function appliedOutcome(customerId, to, version, { propertyScope = null } 
 }
 
 // POST confirm: the change, when its outcome is the one the customer was shown.
-async function confirm(customerId, to, { version, ip = null, userAgent = null, propertyScope = null } = {}) {
+async function confirm(customerId, to, { version, ip = null, userAgent = null, propertyScope = null, contactPhoneKey } = {}) {
   if (typeof version !== 'string' || !version) throw httpError(400, 'version required');
   let done;
   try {
-    done = await run(customerId, to, { expectedVersion: version, consent: { ip, userAgent }, propertyScope });
+    done = await run(customerId, to, { expectedVersion: version, consent: { ip, userAgent }, propertyScope, contactPhoneKey });
   } catch (err) {
     // A customer the first production test's list leaves out is answered before any read; every other
     // "not available" may be the repeat of a change that was made.

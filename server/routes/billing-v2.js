@@ -16,6 +16,8 @@ const { contactRecordScope } = require('../services/contact-session-projection')
 const {
   isPayerWalletLocked,
   requireContactWalletUnlocked,
+  assertContactAutopayAuthorizedInTx,
+  sendContactAccessError,
   contactStripeMetadata,
   assertContactSetupIntentAuthorized,
   notifyHolderIfContact,
@@ -701,11 +703,12 @@ router.delete('/cards/:id', requireContactWalletUnlocked, async (req, res, next)
       methodId: req.params.id,
       guard: isEnabled('portalMethodRemovalGuard'),
       source: 'portal_delete',
+      ...(isContactIdentity(req) ? { contactPhoneKey: req.contactSession?.phoneKey || null } : {}),
     });
     if (status < 400) notifyHolderIfContact(req, 'removed a saved payment method');
     res.status(status).json(body);
   } catch (err) {
-    next(err);
+    sendContactAccessError(err, res, next);
   }
 });
 
@@ -973,6 +976,7 @@ function resolveActiveAutopayIncumbent(customer, methods, currentDefault) {
 router.put('/cards/:id/default', requireContactWalletUnlocked, async (req, res, next) => {
   try {
     const outcome = await db.transaction(async (trx) => {
+      await assertContactAutopayAuthorizedInTx(trx, req);
       // Lock order = CUSTOMER first, then all of that customer's method rows
       // in deterministic id order — same order as DELETE /cards/:id,
       // PUT /billing/autopay, enrollment, and the detached webhook. Every
@@ -1072,7 +1076,7 @@ router.put('/cards/:id/default', requireContactWalletUnlocked, async (req, res, 
     }
     res.json({ success: true });
   } catch (err) {
-    next(err);
+    sendContactAccessError(err, res, next);
   }
 });
 
