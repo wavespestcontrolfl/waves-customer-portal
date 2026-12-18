@@ -47,7 +47,6 @@ for (const m of [
   jest.mock(`../services/seo/${m}`, () => ({}));
 }
 jest.mock('../services/csv-generators', () => ({ geoGridToCSV: jest.fn() }));
-jest.mock('../config/feature-gates', () => ({ isEnabled: () => true }));
 
 const router = require('../routes/admin-seo-v2');
 
