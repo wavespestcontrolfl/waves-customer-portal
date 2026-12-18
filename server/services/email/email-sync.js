@@ -454,6 +454,21 @@ function resolveReplyToFields(existing, parsed) {
   };
 }
 
+function buildInitialExtractedData(vendorMatch, parsed) {
+  const hasReplyHeader = Boolean(parsed.in_reply_to || parsed.has_references);
+  if (!vendorMatch && !parsed.list_unsubscribe && !hasReplyHeader) return null;
+  return JSON.stringify({
+    ...(vendorMatch ? {
+      vendor_name: vendorMatch.vendor_name,
+      vendor_domain: vendorMatch.domain,
+      expense_category: vendorMatch.expense_category,
+      primary_contact: vendorMatch.primary_contact,
+    } : {}),
+    ...(parsed.list_unsubscribe ? { list_unsubscribe: parsed.list_unsubscribe } : {}),
+    ...(hasReplyHeader ? { has_reply_header: true } : {}),
+  });
+}
+
 async function upsertEmail(parsed, { backfill = false } = {}) {
   const skipLiveAutomation = backfill || isStaleInboundEmail(parsed);
   const existing = await db('emails').where('gmail_id', parsed.gmail_id).first();
@@ -525,15 +540,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     is_starred: parsed.is_starred,
     customer_id: customerId,
     classification: vendorMatch ? 'vendor' : null,
-    extracted_data: (vendorMatch || parsed.list_unsubscribe) ? JSON.stringify({
-      ...(vendorMatch ? {
-        vendor_name: vendorMatch.vendor_name,
-        vendor_domain: vendorMatch.domain,
-        expense_category: vendorMatch.expense_category,
-        primary_contact: vendorMatch.primary_contact,
-      } : {}),
-      ...(parsed.list_unsubscribe ? { list_unsubscribe: parsed.list_unsubscribe } : {}),
-    }) : null,
+    extracted_data: buildInitialExtractedData(vendorMatch, parsed),
     updated_at: new Date(),
   };
 

@@ -1,20 +1,11 @@
 'use strict';
 
-/**
- * Gemini Decision 2 front-door pre-filter for `email_classify`
- * (GATE_EMAIL_DECISION_ROUTER = 'off' | 'shadow' | 'live').
- *
- * Pre-screens clear non-action mail (`spam`, `marketing_newsletter`, `other`)
- * using Google's calibrated Decisions API (0 output tokens, $0.10/1M input)
- * before invoking Opus 5.5. Everything actionable, ambiguous, regulatory,
- * vendor-known, customer-known, threaded, attached, or error-failing goes
- * straight to Opus 5.5 unchanged.
- */
-
+// Gemini Decision 2 front-door pre-filter for email_classify (GATE_EMAIL_DECISION_ROUTER off|shadow|live).
 const db = require('../../models/db');
 const MODELS = require('../../config/models');
 const { dispatch } = require('../llm/call');
 const { CUSTOMER_EMAIL_COLS, extractEmailAddresses } = require('./email-customer-link');
+const { isGovernmentDomain } = require('./spam-blocker');
 const logger = require('../logger');
 
 const ROUTER_TIMEOUT_MS = 2500;
@@ -23,10 +14,7 @@ const ROUTER_DEFAULT_CONF_MIN = 0.85;
 const ROUTER_SPAM_CONF_MIN = 0.90;
 const PROB_SUM_MIN = 0.98;
 const PROB_SUM_MAX = 1.02;
-
-// Only pure non-action categories may ever skip Opus. `internal` (forwarded
-// customer mail / spoofs) and `review_notification` (1-star urgency & rating
-// extraction) always go to Opus.
+const CHOICE_PROB_CONSISTENCY_TOLERANCE = 0.05;
 const SKIP_ELIGIBLE_CATEGORIES = Object.freeze(['spam', 'marketing_newsletter', 'other']);
 const SKIP_ELIGIBLE_SET = new Set(SKIP_ELIGIBLE_CATEGORIES);
 
@@ -48,32 +36,18 @@ const EMAIL_DECISION_CRITERIA = Object.freeze({
 
 const ALL_CATEGORY_KEYS = Object.freeze(Object.keys(EMAIL_DECISION_CRITERIA));
 
-// Anchored domain checks on parsed email domains (never unanchored substring
-// matches like "irs" inside "repairs").
-const REGULATORY_OR_DISPUTE_DOMAIN_RE = /(?:^|\.)(?:gov|mil|edu|fl\.us|floridarevenue\.com|myflorida\.com|myfloridalicense\.com|sunbiz\.org|scgov\.net|mymanatee\.org|govdelivery\.com|stripe\.com|paypal\.com|careersource[a-z0-9-]*\.com|careersource[a-z0-9-]*\.org)$/i;
+const DISPUTE_OR_EXTRA_GOV_DOMAIN_RE = /(?:^|\.)(?:edu|govdelivery\.com|stripe\.com|paypal\.com|careersource[a-z0-9-]*\.com|careersource[a-z0-9-]*\.org)$/i;
 const LEAD_RELAY_OR_INTERNAL_DOMAIN_RE = /(?:^|\.)(?:wavespestcontrol\.com|nextdoor\.com|thumbtack\.com|angi\.com|homeadvisor\.com|yelp\.com)$/i;
 const GOOGLE_DOMAIN_RE = /(?:^|\.)google\.com$/i;
 const GOOGLE_ACTION_SUBJECT_RE = /\b(?:lead|local services|review|business profile|message|quote|estimate|customer|dispute)\b/i;
 const REPLY_OR_FORWARD_SUBJECT_RE = /^\s*(?:re|fwd|fw)\s*:/i;
 
-// Isolated burst circuit breaker for the Gemini Decisions router ONLY:
-// 3 consecutive outage failures (429/5xx/timeout) pause router calls for 60s
-// so bursts fail straight to Opus without stalling email sync or touching
-// Anthropic / Gemini Vision circuit breakers.
+// Isolated 3-failure/60s burst breaker (does not touch Anthropic/Gemini Vision breakers).
 const BREAKER_FAILURE_THRESHOLD = 3;
 const BREAKER_COOLDOWN_MS = 60 * 1000;
 const routerBreaker = { consecutiveFailures: 0, openUntilMs: 0 };
-
-function _resetRouterBreaker() {
-  routerBreaker.consecutiveFailures = 0;
-  routerBreaker.openUntilMs = 0;
-}
-
-function isOutageReason(reason) {
-  return reason === 'gemini_429'
-    || reason === 'gemini_timeout'
-    || /^gemini_5\d\d$/.test(String(reason || ''));
-}
+const _resetRouterBreaker = () => { routerBreaker.consecutiveFailures = 0; routerBreaker.openUntilMs = 0; };
+const isOutageReason = (r) => r === 'gemini_429' || r === 'gemini_timeout' || /^gemini_5\d\d$/.test(String(r || ''));
 
 function parseDomain(address) {
   const addrs = extractEmailAddresses(address);
@@ -105,9 +79,20 @@ function domainMatchesVendor(domain, vendorDomains) {
   return false;
 }
 
+function hasReplyHeader(email) {
+  if (email.in_reply_to || email.has_references === true) return true;
+  const raw = email.extracted_data;
+  if (!raw) return false;
+  if (typeof raw === 'object') return raw.has_reply_header === true;
+  if (typeof raw === 'string' && raw.includes('has_reply_header')) {
+    try { return JSON.parse(raw)?.has_reply_header === true; } catch { return false; }
+  }
+  return false;
+}
+
 function domainEscalationReason(domain, subject, vendorDomains) {
   if (domainMatchesVendor(domain, vendorDomains)) return 'known_vendor';
-  if (REGULATORY_OR_DISPUTE_DOMAIN_RE.test(domain)) return 'regulatory_or_dispute_domain';
+  if (isGovernmentDomain(domain) || DISPUTE_OR_EXTRA_GOV_DOMAIN_RE.test(domain)) return 'regulatory_or_dispute_domain';
   if (LEAD_RELAY_OR_INTERNAL_DOMAIN_RE.test(domain)) return 'lead_relay_or_internal';
   if (GOOGLE_DOMAIN_RE.test(domain) && GOOGLE_ACTION_SUBJECT_RE.test(subject)) return 'google_lead_or_review';
   return null;
@@ -130,12 +115,18 @@ function preEscalationReason(email, vendorDomains) {
   if (email.lead_id) return 'known_lead';
   if (hasAttachments(email)) return 'has_attachments';
   const subject = String(email.subject || '');
-  if (email.in_reply_to || REPLY_OR_FORWARD_SUBJECT_RE.test(subject)) return 'reply_or_forward';
+  if (hasReplyHeader(email) || REPLY_OR_FORWARD_SUBJECT_RE.test(subject)) return 'reply_or_forward';
   for (const domain of collectSenderDomains(email)) {
     const hit = domainEscalationReason(domain, subject, vendorDomains);
     if (hit) return hit;
   }
   return null;
+}
+
+function safeErrorTag(err) {
+  if (err && typeof err.code === 'string' && err.code) return err.code;
+  if (err && typeof err.name === 'string' && err.name) return err.name;
+  return 'error';
 }
 
 async function senderMatchesCustomer(email) {
@@ -155,12 +146,17 @@ async function senderMatchesCustomer(email) {
               qb.orWhereRaw(`LOWER(TRIM(${col})) = ?`, [addr]);
             }
           }
+          qb.orWhereRaw(
+            "jsonb_typeof(irrigation_email_contacts) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(irrigation_email_contacts) AS elem WHERE LOWER(TRIM(elem)) = ?)",
+            [addr],
+          );
         }
       })
       .first('id');
     return Boolean(row?.id);
   } catch (err) {
-    logger.warn(`[email-decision-router] customer lookup failed; escalating to Opus: ${err.message}`);
+    // Never log err.message: Knex errors can embed bound email addresses (PII).
+    logger.warn(`[email-decision-router] customer lookup failed for email ${email?.id || 'unknown'} (${safeErrorTag(err)}); escalating to Opus`);
     return true; // fail closed toward Opus on DB uncertainty
   }
 }
@@ -180,7 +176,7 @@ async function threadHasWavesOrCustomerHistory(email) {
     const row = await q.first('id');
     return Boolean(row?.id);
   } catch (err) {
-    logger.warn(`[email-decision-router] thread lookup failed; escalating to Opus: ${err.message}`);
+    logger.warn(`[email-decision-router] thread lookup failed for email ${email?.id || 'unknown'} (${safeErrorTag(err)}); escalating to Opus`);
     return true; // fail closed toward Opus
   }
 }
@@ -194,33 +190,32 @@ function isTransactionalSafe(email) {
   }
 }
 
-function validateProbabilities(probs) {
-  if (!probs || typeof probs !== 'object' || Array.isArray(probs)) {
-    return { ok: false, reason: 'missing_probabilities', nonActionProb: null };
-  }
+function validateProbabilities(probs, choice, confidence) {
+  if (!probs || typeof probs !== 'object' || Array.isArray(probs)) return { ok: false, reason: 'missing_probabilities' };
   let totalProb = 0;
+  let maxProb = -1;
   for (const key of ALL_CATEGORY_KEYS) {
-    const p = Number(probs[key]);
-    if (!Number.isFinite(p) || p < 0 || p > 1) {
-      return { ok: false, reason: `invalid_prob_${key}`, nonActionProb: null };
-    }
+    const p = probs[key];
+    if (typeof p !== 'number' || !Number.isFinite(p) || p < 0 || p > 1) return { ok: false, reason: `invalid_prob_${key}` };
     totalProb += p;
+    if (p > maxProb) maxProb = p;
   }
-  if (totalProb < PROB_SUM_MIN || totalProb > PROB_SUM_MAX) {
-    return { ok: false, reason: 'invalid_prob_sum', nonActionProb: null };
-  }
-  const nonActionProb = SKIP_ELIGIBLE_CATEGORIES.reduce((sum, key) => sum + Number(probs[key]), 0);
-  return { ok: true, nonActionProb };
+  if (totalProb < PROB_SUM_MIN || totalProb > PROB_SUM_MAX) return { ok: false, reason: 'invalid_prob_sum' };
+  const choiceProb = probs[choice];
+  if (Math.abs(choiceProb - confidence) > CHOICE_PROB_CONSISTENCY_TOLERANCE) return { ok: false, reason: 'inconsistent_choice_probability' };
+  if (choiceProb + 1e-6 < maxProb) return { ok: false, reason: 'choice_not_argmax' };
+  const nonActionProb = SKIP_ELIGIBLE_CATEGORIES.reduce((sum, key) => sum + probs[key], 0);
+  return { ok: true, nonActionProb, effectiveConfidence: Math.min(confidence, choiceProb) };
 }
 
-function skipThresholdReason(choice, confidence, nonActionProb, email, isTransactionalFn) {
+function skipThresholdReason(choice, effectiveConfidence, nonActionProb, email, isTransactionalFn) {
   if (!SKIP_ELIGIBLE_SET.has(choice)) return 'actionable_category';
   if (nonActionProb < ROUTER_NON_ACTION_PROB_MIN) return 'low_non_action_prob';
   if (choice === 'spam') {
-    if (confidence < ROUTER_SPAM_CONF_MIN) return 'low_spam_confidence';
+    if (effectiveConfidence < ROUTER_SPAM_CONF_MIN) return 'low_spam_confidence';
     return isTransactionalFn(email) ? 'transactional_spam_guard' : null;
   }
-  return confidence < ROUTER_DEFAULT_CONF_MIN ? 'low_confidence' : null;
+  return effectiveConfidence < ROUTER_DEFAULT_CONF_MIN ? 'low_confidence' : null;
 }
 
 function evaluateDecisionRouterAnswer(answer, email, isTransactionalFn = isTransactionalSafe) {
@@ -228,18 +223,14 @@ function evaluateDecisionRouterAnswer(answer, email, isTransactionalFn = isTrans
     return { skipOpus: false, choice: null, confidence: null, nonActionProb: null, reason: 'invalid_answer_shape' };
   }
   const choice = typeof answer.choice === 'string' ? answer.choice : null;
-  const confidence = Number(answer.confidence);
-  if (!choice || !ALL_CATEGORY_KEYS.includes(choice) || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+  const confidence = answer.confidence;
+  if (!choice || !ALL_CATEGORY_KEYS.includes(choice) || typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
     return { skipOpus: false, choice, confidence: null, nonActionProb: null, reason: 'invalid_choice_or_confidence' };
   }
-  const probCheck = validateProbabilities(answer.probabilities);
-  if (!probCheck.ok) {
-    return { skipOpus: false, choice, confidence, nonActionProb: null, reason: probCheck.reason };
-  }
-  const blockReason = skipThresholdReason(choice, confidence, probCheck.nonActionProb, email, isTransactionalFn);
-  if (blockReason) {
-    return { skipOpus: false, choice, confidence, nonActionProb: probCheck.nonActionProb, reason: blockReason };
-  }
+  const probCheck = validateProbabilities(answer.probabilities, choice, confidence);
+  if (!probCheck.ok) return { skipOpus: false, choice, confidence, nonActionProb: null, reason: probCheck.reason };
+  const blockReason = skipThresholdReason(choice, probCheck.effectiveConfidence, probCheck.nonActionProb, email, isTransactionalFn);
+  if (blockReason) return { skipOpus: false, choice, confidence, nonActionProb: probCheck.nonActionProb, reason: blockReason };
   return { skipOpus: true, choice, confidence, nonActionProb: probCheck.nonActionProb, reason: 'short_circuit_non_action' };
 }
 
@@ -299,21 +290,13 @@ async function routeEmailWithDecision2(email, sortedVendors = [], { nowMs = Date
     routerBreaker.consecutiveFailures = 0;
     return { ...evaluateDecisionRouterAnswer(res.json?.category, email), preEscalatedReason: null };
   } catch (err) {
-    logger.warn(`[email-decision-router] unexpected error; failing open to Opus: ${err.message}`);
+    logger.warn(`[email-decision-router] unexpected error for email ${email?.id || 'unknown'} (${safeErrorTag(err)}); failing open to Opus`);
     return escalateResult('router_exception');
   }
 }
 
 module.exports = {
-  ROUTER_TIMEOUT_MS,
-  ROUTER_NON_ACTION_PROB_MIN,
-  ROUTER_DEFAULT_CONF_MIN,
-  ROUTER_SPAM_CONF_MIN,
-  SKIP_ELIGIBLE_CATEGORIES,
-  EMAIL_DECISION_CRITERIA,
-  parseDomain,
-  preEscalationReason,
-  evaluateDecisionRouterAnswer,
-  routeEmailWithDecision2,
-  _resetRouterBreaker,
+  ROUTER_TIMEOUT_MS, ROUTER_NON_ACTION_PROB_MIN, ROUTER_DEFAULT_CONF_MIN, ROUTER_SPAM_CONF_MIN,
+  SKIP_ELIGIBLE_CATEGORIES, EMAIL_DECISION_CRITERIA,
+  parseDomain, preEscalationReason, evaluateDecisionRouterAnswer, routeEmailWithDecision2, _resetRouterBreaker,
 };

@@ -13,8 +13,11 @@ jest.mock('../services/llm-dispatch-metrics', () => {
 });
 
 const db = require('../models/db');
+const logger = require('../services/logger');
 const MODELS = require('../config/models');
 const { knownGateCatalog } = require('../config/feature-gates');
+const { policyFor } = require('../services/agent-control/lane-policies');
+const { parseMessage } = require('../services/email/gmail-client');
 const llmCall = require('../services/llm/call');
 const { extractUsage } = require('../services/llm-dispatch-metrics');
 const {
@@ -134,9 +137,15 @@ describe('email-decision-router safety guards', () => {
     expect(preEscalationReason({ subject: 'Fwd: Quote', from_address: 'x@example.com' }, vendors)).toBe('reply_or_forward');
     expect(preEscalationReason({ from_address: 'billing@mail.siteone.com' }, vendors)).toBe('known_vendor');
     expect(preEscalationReason({ from_address: 'alerts@ssa.gov' }, vendors)).toBe('regulatory_or_dispute_domain');
+    expect(preEscalationReason({ from_address: 'licensing@freshfromflorida.com' }, vendors)).toBe('regulatory_or_dispute_domain');
+    expect(preEscalationReason({ from_address: 'notice@myfloridacfo.com' }, vendors)).toBe('regulatory_or_dispute_domain');
+    expect(preEscalationReason({ from_address: 'alerts@floridajobs.org' }, vendors)).toBe('regulatory_or_dispute_domain');
+    expect(preEscalationReason({ from_address: 'billing@taxcollector.com' }, vendors)).toBe('regulatory_or_dispute_domain');
+    expect(preEscalationReason({ from_address: 'bids@myvendorlink.com' }, vendors)).toBe('regulatory_or_dispute_domain');
     expect(preEscalationReason({ from_address: 'notice@floridarevenue.com' }, vendors)).toBe('regulatory_or_dispute_domain');
     expect(preEscalationReason({ from_address: 'filing@sunbiz.org' }, vendors)).toBe('regulatory_or_dispute_domain');
     expect(preEscalationReason({ from_address: 'disputes@stripe.com' }, vendors)).toBe('regulatory_or_dispute_domain');
+    expect(preEscalationReason({ extracted_data: JSON.stringify({ has_reply_header: true }), from_address: 'a@b.com', subject: 'New subject' }, vendors)).toBe('reply_or_forward');
     expect(preEscalationReason({ from_address: 'hello@nextdoor.com' }, vendors)).toBe('lead_relay_or_internal');
     expect(preEscalationReason({ from_address: 'adam@wavespestcontrol.com' }, vendors)).toBe('lead_relay_or_internal');
     expect(preEscalationReason({ from_address: 'noreply@google.com', subject: 'New customer review on Google Business Profile' }, vendors)).toBe('google_lead_or_review');
@@ -432,5 +441,99 @@ describe('classifyEmailContent GATE_EMAIL_DECISION_ROUTER modes (off | shadow | 
     expect(global.fetch).not.toHaveBeenCalled();
     expect(spyOpus).toHaveBeenCalledTimes(1);
     expect(out.category).toBe('customer_request');
+  });
+
+  test('rejects non-numeric confidence/probabilities and choice-vs-probability contradictions', () => {
+    const mail = { subject: 'Cold pitch' };
+    const boolConf = evaluateDecisionRouterAnswer({
+      type: 'choice',
+      choice: 'spam',
+      confidence: true,
+      probabilities: makeProbs({ spam: 0.99, other: 0.01 }),
+    }, mail, () => false);
+    expect(boolConf.skipOpus).toBe(false);
+    expect(boolConf.reason).toBe('invalid_choice_or_confidence');
+
+    const nullProb = evaluateDecisionRouterAnswer({
+      type: 'choice',
+      choice: 'spam',
+      confidence: 0.99,
+      probabilities: { ...makeProbs({ spam: 0.99, other: 0.01 }), lead_inquiry: null },
+    }, mail, () => false);
+    expect(nullProb.skipOpus).toBe(false);
+    expect(nullProb.reason).toBe('invalid_prob_lead_inquiry');
+
+    const mismatch = evaluateDecisionRouterAnswer({
+      type: 'choice',
+      choice: 'spam',
+      confidence: 0.99,
+      probabilities: makeProbs({ spam: 0, other: 1 }),
+    }, mail, () => false);
+    expect(mismatch.skipOpus).toBe(false);
+    expect(mismatch.reason).toBe('inconsistent_choice_probability');
+  });
+
+  test('gmail-client parseMessage preserves In-Reply-To/References and triggers reply_or_forward escalation', () => {
+    const parsed = parseMessage({
+      id: 'g-1',
+      threadId: 't-1',
+      internalDate: String(Date.now()),
+      labelIds: ['INBOX'],
+      payload: {
+        headers: [
+          { name: 'From', value: 'Jane Doe <jane@example.com>' },
+          { name: 'Subject', value: 'Changed subject line' },
+          { name: 'In-Reply-To', value: '<orig-123@wavespestcontrol.com>' },
+        ],
+      },
+    });
+    expect(parsed.in_reply_to).toBe('<orig-123@wavespestcontrol.com>');
+    expect(preEscalationReason(parsed, new Set())).toBe('reply_or_forward');
+  });
+
+  test('customer lookup queries irrigation_email_contacts and never logs sender email PII on DB errors', async () => {
+    const rawClauses = [];
+    db.mockImplementation((table) => {
+      if (table !== 'customers') throw new Error(`unexpected table ${table}`);
+      return {
+        whereNull: () => ({
+          where: (fn) => {
+            fn({
+              whereRaw: (sql) => rawClauses.push(sql),
+              orWhereRaw: (sql) => rawClauses.push(sql),
+            });
+            return {
+              first: async () => {
+                const err = new Error('bind error for secret-customer@example.com');
+                err.code = '08006';
+                throw err;
+              },
+            };
+          },
+        }),
+      };
+    });
+    logger.warn.mockClear();
+
+    const res = await routeEmailWithDecision2({
+      id: 'e-pii-1',
+      from_address: 'secret-customer@example.com',
+      subject: 'Hello',
+    });
+    expect(res.skipOpus).toBe(false);
+    expect(res.preEscalatedReason).toBe('known_customer_email');
+    expect(rawClauses.some((s) => s.includes('irrigation_email_contacts'))).toBe(true);
+    const logged = logger.warn.mock.calls.map((c) => c.join(' ')).join('\n');
+    expect(logged).toContain('e-pii-1');
+    expect(logged).toContain('08006');
+    expect(logged).not.toContain('secret-customer@example.com');
+  });
+
+  test('email_classify_router lane policy matches email_classify irreversible_external M3 risk', () => {
+    expect(policyFor('email_classify_router')).toEqual(expect.objectContaining({
+      side_effect_class: 'irreversible_external',
+      maturity: 'M3',
+      ledger: 'call',
+    }));
   });
 });
