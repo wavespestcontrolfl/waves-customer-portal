@@ -399,6 +399,7 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
     expect(capturedSql).toContain('s.reservation_service_mix');
     expect(capturedSql).toContain('s.estimated_duration_minutes');
     expect(capturedSql).toContain('s.property_id');
+    expect(capturedSql).toContain('s.created_at');
 
     // Long job with short calendar window_end (07:00-08:00, 180m) collides with 09:00 stop
     const longJobOverlaps = findScheduledOverlaps([
@@ -837,6 +838,99 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
         },
       ]);
       expect(nightlyAuditEmail._private.dedupeOverlaps(groupedVisitConflict)).toHaveLength(1);
+
+      // Grouped visit_id that is ALSO a v2 allocation (two 60m members at 09:00) must NOT double-count to 13:00 (no false 11:00 conflict)
+      const groupedV2Mix = { version: 2, allocatedServiceIds: ['gv2-1', 'gv2-2'] };
+      const groupedV2NoFalse = findScheduledOverlaps([
+        {
+          id: 'gv2-1', scheduled_date: '2026-12-22', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: 'vis-v2',
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          reservation_service_mix: groupedV2Mix, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'gv2-2', scheduled_date: '2026-12-22', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: 'vis-v2',
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          reservation_service_mix: groupedV2Mix, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'gv2-11am', scheduled_date: '2026-12-22', technician_id: 't1', customer_id: 'c2', property_id: 'p2', visit_id: null,
+          status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(groupedV2NoFalse).toHaveLength(0);
+
+      // Unnumbered A-B-A ordered by created_at (route_order null) must stay 3 physical stops (not approved shared)
+      const unnumberedAba = findScheduledOverlaps([
+        {
+          id: 'z-1', scheduled_date: '2026-12-23', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null, route_order: null,
+          created_at: '2026-12-01T10:00:00Z', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 20,
+          service_type: 'Quarterly Pest Control Service', lat: 27.4, lng: -82.5,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'a-mid', scheduled_date: '2026-12-23', technician_id: 't1', customer_id: 'c2', property_id: 'p2', visit_id: null, route_order: null,
+          created_at: '2026-12-02T10:00:00Z', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 25,
+          service_type: 'Quarterly Pest Control Service', lat: 27.41, lng: -82.51,
+          service_address_line1: '300 Elm St', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Riley Chen',
+        },
+        {
+          id: 'z-2', scheduled_date: '2026-12-23', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null, route_order: null,
+          created_at: '2026-12-03T10:00:00Z', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 20,
+          service_type: 'Monthly Lawn Care Service', lat: 27.4, lng: -82.5,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+      ]);
+      expect(unnumberedAba.every((r) => !nightlyAuditEmail.isApprovedSharedOverlap(r))).toBe(true);
+
+      // Ungrouped physical co-visit chain (three 60m services at 09:00) catches 10:00 conflict
+      const ungroupedThreeChain = findScheduledOverlaps([
+        {
+          id: 'uc-1', scheduled_date: '2026-12-24', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null, route_order: 1,
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          service_type: 'Rodent Control Service', lat: 27.4, lng: -82.5,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'uc-2', scheduled_date: '2026-12-24', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null, route_order: 2,
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          service_type: 'WDO Inspection Service', lat: 27.4, lng: -82.5,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'uc-3', scheduled_date: '2026-12-24', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null, route_order: 3,
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          service_type: 'Flea Control Service', lat: 27.4, lng: -82.5,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'uc-10am', scheduled_date: '2026-12-24', technician_id: 't1', customer_id: 'c2', property_id: 'p2', visit_id: null, route_order: 4,
+          status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+          service_type: 'Quarterly Pest Control Service', lat: 27.41, lng: -82.51,
+          service_address_line1: '300 Elm St', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(nightlyAuditEmail._private.dedupeOverlaps(ungroupedThreeChain)).toHaveLength(1);
+
+      // Earlier heavy job pushing a later shared hour past arrival margin prevents shared approval
+      const lateFullDay = findScheduledOverlaps([
+        {
+          id: 'fd-0', scheduled_date: '2026-12-26', technician_id: 't1', customer_id: 'c0', property_id: 'p0', visit_id: null, route_order: 1,
+          status: 'confirmed', window_start: '08:00:00', window_end: '11:00:00', estimated_duration_minutes: 180,
+          service_type: 'Wood Treatment Service', lat: 27.1, lng: -82.4, customer_name: 'Sam Reed',
+        },
+        {
+          id: 'fd-1', scheduled_date: '2026-12-26', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null, route_order: 2,
+          status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 45,
+          service_type: 'Quarterly Pest Control Service', lat: 27.55, lng: -82.55, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'fd-2', scheduled_date: '2026-12-26', technician_id: 't1', customer_id: 'c2', property_id: 'p2', visit_id: null, route_order: 3,
+          status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 45,
+          service_type: 'Quarterly Pest Control Service', lat: 27.56, lng: -82.56, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(lateFullDay).toHaveLength(1);
+      expect(nightlyAuditEmail.isApprovedSharedOverlap(lateFullDay[0])).toBe(false);
 
       // Same premise co-visit whose combined work >60m + 1 other stop -> NOT approved shared (exclusive!)
       const longCoVisitHour = findScheduledOverlaps([

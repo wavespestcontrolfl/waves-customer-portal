@@ -25,7 +25,8 @@ const {
   sharedArrivalWindowsLive, isHardConflictRow, canShareHour, MAX_STOPS_PER_SHARED_HOUR,
 } = require('../scheduling/shared-arrival-windows');
 const {
-  findScheduledOverlaps, exceedsSharedDuration, toSharedOverlapStop, dedupeOverlaps,
+  findScheduledOverlaps, verifyDbSharedOverlapCandidates,
+  exceedsSharedDuration, toSharedOverlapStop, dedupeOverlaps,
 } = require('./nightly-audit-overlaps');
 const { dayReplanMode } = require('../../config/feature-gates');
 const {
@@ -447,7 +448,7 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, ru
 async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
   const res = await conn.raw(`
     SELECT s.id, s.scheduled_date, s.technician_id, t.name AS tech,
-           s.customer_id, s.property_id, s.visit_id, s.status, s.route_order,
+           s.customer_id, s.property_id, s.visit_id, s.status, s.route_order, s.created_at,
            s.window_start, s.window_end, s.estimated_duration_minutes, s.service_type,
            s.reservation_policy_version, s.reservation_service_mix, s.held_at, s.auto_dispatch_locked,
            COALESCE(s.lat, CASE WHEN NOT ${stampedDivergesSql('s', 'c')} THEN c.latitude END) AS lat,
@@ -467,7 +468,8 @@ async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
       ${heldSqlGuard('s')}
     ORDER BY s.scheduled_date, s.window_start, s.id
   `, [todayEt, horizonEnd]);
-  return { rows: findScheduledOverlaps(res?.rows || []) };
+  const candidates = findScheduledOverlaps(res?.rows || [], { deferRouteCheck: true });
+  return { rows: await verifyDbSharedOverlapCandidates(conn, candidates) };
 }
 
 function querySplitSameHouseVisits(conn, todayEt, horizonEnd) {
