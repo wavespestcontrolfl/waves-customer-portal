@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_CANCEL_AUTOFILL_SMS=true (owner 2026-12-18 "autofill", est. ~$0.05/day / ~$1-$2/mo Twilio SMS when flipped live, dark by default [modes: off | shadow | live]: when a future single visit cancels on an active tech's day outside the 24h lock, finds up to 3 nearby later-week customers [<=15 min added drive, <=3d pull-up on monthly/lawn cadences or <=7d on bi-monthly/quarterly, 14d cooldown, one open offer per phone_last10, skipping mass/series cancels] and records durable cancel_autofill_campaigns + cancel_autofill_offers rows; shadow records candidates only with $0 spend and zero customer texts, live [wired in follow-up PR 2b with atomic MOVE claim] sends 8 AM-8 PM ET Waves texts capped at 9/day. Read at call time via cancelAutofillSmsMode()/cancelAutofillSmsEnabled()/cancelAutofillSmsLive(). Off = zero DB queries and zero texts. Owner-flip only. Kill = unset.)
  *   GATE_REMINDER_24H_ALWAYS_EMAIL=true (owner 2026-12-18 "ok go", $0/mo within existing SendGrid plan, dark by default: promotes the default 24-hour appointment reminder channel from 'sms' to 'both' [Text + Email] for accounts with SMS enabled and a deliverable account email on file, while honoring service_reminder_24h=false, sms_enabled=false, email_enabled=false, explicit Text choices [service_reminder_24h_channel_explicit=true], App ['push'] choices, unreadable preferences, and global email suppressions; rechecks promoted preferences inside the customer-comms lock before sending and syncs reminder24hWillSend and GET/PUT /api/notifications/preferences so promoted customers see Text + Email in the portal and can tap Text to opt back out. Read at call time via reminder24hAlwaysEmailLive(), strict 'true'. Off = byte-identical SMS-led 24h reminders. Owner-flip only. Kill = unset.)
  *   GATE_AD_PAID_CLICKS=true (owner 2026-12-17 "build both, use fable and astra as advisors", $0/mo, dark by default: enables POST /api/public/visit-check to log GCLID-only paid Google Ads clicks [gclid, ip, truncated UA, webdriver flag] for 60 days on wavespestcontrol.com to surface repeat-IP click-fraud evidence in Ad Health; strict hub Origin, 30/min per-IP limiter, ET-day caps [2,000 global / 25 per IP bucket] under advisory lock, dashboard evidence only, never auto-blocks IPs or drives automatic alerts. Read at call time via adPaidClicksLive(), strict 'true'. Off = generic unknown-route 404 before limiter/parser; 60-day daily retention purge always runs. Kill = unset.)
  *   GATE_ONSITE_CONTACT_AUTO_TEXTS=true (owner 2026-12-15 "add auto text", est. ~$0.10-$0.95/mo Twilio SMS, dark by default: enables automatic single-visit booking confirmation, 72h/24h reminders, and en-route map-only vr_... tracker texts via visit_text_recipients [source='admin_onsite_contact', consent_version='third-party-provided-admin-entered'] to a manually added visit_onsite_contacts person [server API PR 2a; Create/Edit checkbox UI ships in PR #9517] while keeping invoices, pay links, portal logins, and service reports strictly with the buyer; bypasses buyer-only SMS prefs for this source only, enforces fail-closed opt-out/pending/disclaimed blocks, pre-claims already-passed stages on Edit so Edit sends zero immediate texts, and revalidates live visit_onsite_contacts phone match on send and tracker GET. Read at call time via onsiteContactAutoTextsLive(), strict 'true'. Off = checkbox hidden, API refuses autoText with 409, clearing/editing still revokes any row, and cron/en-route/tracker ignore admin_onsite_contact [$0 spend]. Owner-flip only. Kill = unset.)
@@ -9775,3 +9776,24 @@ function sameDayReminderDigestLive(env = process.env) {
 }
 // GATE_SAME_DAY_REMINDER_DIGEST reader, on its own line so gate PRs never conflict.
 module.exports.sameDayReminderDigestLive = sameDayReminderDigestLive;
+
+// GATE_CANCEL_AUTOFILL_SMS read at CALL time (owner 2026-12-18 "autofill", DARK by default).
+// Modes: 'off' | 'shadow' | 'live' (accepts 'true' as 'live'). Off = zero DB queries, zero texts ($0).
+// Shadow = records cancel_autofill_campaigns + cancel_autofill_offers rows only, zero texts ($0).
+// Live = sends up to 3 nearby Waves MOVE texts (8 AM-8 PM ET, 9/day cap, ~$1-$2/mo Twilio SMS; owner-flip only). Kill = unset.
+function cancelAutofillSmsMode(env = process.env) {
+  const raw = String(env.GATE_CANCEL_AUTOFILL_SMS || '').trim().toLowerCase();
+  if (raw === 'shadow') return 'shadow';
+  if (raw === 'live' || raw === 'true') return 'live';
+  return 'off';
+}
+function cancelAutofillSmsEnabled(env = process.env) {
+  return cancelAutofillSmsMode(env) !== 'off';
+}
+function cancelAutofillSmsLive(env = process.env) {
+  return cancelAutofillSmsMode(env) === 'live';
+}
+// GATE_CANCEL_AUTOFILL_SMS readers, on their own lines so gate PRs never conflict.
+module.exports.cancelAutofillSmsMode = cancelAutofillSmsMode;
+module.exports.cancelAutofillSmsEnabled = cancelAutofillSmsEnabled;
+module.exports.cancelAutofillSmsLive = cancelAutofillSmsLive;

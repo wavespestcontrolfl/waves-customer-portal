@@ -163,6 +163,19 @@ function nextClaimTs() {
   return new Date(lastClaimMs);
 }
 
+function runTerminalCancelHooks(jobId, toStatus) {
+  if (['cancelled', 'skipped'].includes(String(toStatus))) {
+    void require('./street-level-hold').closeHoldCardForEndedVisit(jobId, toStatus).catch((e) => {
+      logger.warn(`[job-status] street-level hold close failed for ${jobId}: ${e.code || e.name || 'error'}`);
+    });
+  }
+  if (String(toStatus) === 'cancelled' && require('../config/feature-gates').cancelAutofillSmsEnabled?.() === true) {
+    void require('./cancel-autofill').onVisitCancelledForAutofill(jobId).catch((e) => {
+      logger.warn(`[job-status] cancel-autofill hook failed for ${jobId}: ${e.code || e.name || 'error'}`);
+    });
+  }
+}
+
 function customerRoom(customerId) {
   return `customer:${customerId}`;
 }
@@ -1078,11 +1091,7 @@ async function transitionJobStatus({
       // A street-level address hold's review card closes with its visit
       // (cancelled / skipped): the office no longer has an address to confirm.
       // Gated on the card signal inside the helper; a no-op for every other visit.
-      if (['cancelled', 'skipped'].includes(String(toStatus))) {
-        void require('./street-level-hold').closeHoldCardForEndedVisit(jobId, toStatus).catch((e) => {
-          logger.warn(`[job-status] street-level hold close failed for ${jobId}: ${e.code || e.name || 'error'}`);
-        });
-      }
+      runTerminalCancelHooks(jobId, toStatus);
       // Invoice void + inspection-credit reversal seam for every non-live
       // transition (Codex #3178 r25 P1): 'skipped' reached no route branch
       // that ran it, leaving a skipped visit's redeemed credit spendable

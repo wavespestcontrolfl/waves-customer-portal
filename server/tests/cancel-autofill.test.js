@@ -1,0 +1,285 @@
+/**
+ * Cancellation autofill SMS — Slice 1 (shadow foundation, GATE_CANCEL_AUTOFILL_SMS).
+ * Guards:
+ *  - Gate off -> instant no-op with zero DB queries.
+ *  - Gate mode parser supports off (default), shadow, and live/true.
+ *  - Short cadences (monthly/biweekly/weekly/lawn_rounds_9/<=35d) cap pull-up at 3 days;
+ *    bi-monthly/quarterly cap at 7 days.
+ *  - Campaigns expire 25h before slot start (strictly before 24h lock) and skip
+ *    cancellations inside the 24h cutoff.
+ *  - Mass/series cancellations (>=2 cancels in 5m on same tech-day or customer) and
+ *    tech-day cap (max 2) are skipped.
+ *  - Candidate finder excludes cancelling customer, oversized durations, >15m drive detour,
+ *    suppressed/opted-out/cooldown/open-offer phones, duplicate shared phones, and caps at 3.
+ *  - Offer copy says "Waves" only, unsigned, no owner name, arrival window formatted, MOVE keyword.
+ *  - Slice 1 records shadow rows only (zero sends) and never throws on DB errors.
+ */
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/scheduling/gap-candidates', () => ({
+  analyzeGapCandidate: jest.fn(),
+}));
+jest.mock('../services/scheduling/blackout-dates', () => ({
+  getBlackoutDates: jest.fn(async () => new Set()),
+}));
+jest.mock('../services/technician-eligibility', () => ({
+  applyAssignable: jest.fn((q) => q),
+  absentTechDays: jest.fn(async () => new Set()),
+}));
+
+const featureGates = require('../config/feature-gates');
+const { analyzeGapCandidate } = require('../services/scheduling/gap-candidates');
+const cancelAutofill = require('../services/cancel-autofill');
+
+function makeChain(rows = [], { countVal = 0, returningRows = null } = {}) {
+  const state = { inserts: [], where: [] };
+  const chain = {
+    _state: state,
+    join: jest.fn(() => chain),
+    leftJoin: jest.fn(() => chain),
+    where: jest.fn((...args) => { state.where.push(args); return chain; }),
+    orWhere: jest.fn(() => chain),
+    whereIn: jest.fn(() => chain),
+    whereNot: jest.fn(() => chain),
+    whereNotIn: jest.fn(() => chain),
+    whereNull: jest.fn(() => chain),
+    whereNotNull: jest.fn(() => chain),
+    distinct: jest.fn(() => chain),
+    select: jest.fn(() => chain),
+    pluck: jest.fn(async () => rows),
+    first: jest.fn(async () => (Array.isArray(rows) ? rows[0] || null : rows)),
+    count: jest.fn(() => ({ first: jest.fn(async () => ({ cnt: String(countVal) })) })),
+    insert: jest.fn((payload) => {
+      state.inserts.push(payload);
+      return {
+        onConflict: jest.fn(() => ({
+          ignore: jest.fn(() => ({
+            returning: jest.fn(async () => returningRows ?? [{ id: 'camp-1' }]),
+          })),
+        })),
+        then: (resolve, reject) => Promise.resolve([1]).then(resolve, reject),
+      };
+    }),
+    then: (resolve, reject) => Promise.resolve(rows).then(resolve, reject),
+  };
+  return chain;
+}
+
+const origGate = process.env.GATE_CANCEL_AUTOFILL_SMS;
+afterEach(() => {
+  if (origGate === undefined) delete process.env.GATE_CANCEL_AUTOFILL_SMS;
+  else process.env.GATE_CANCEL_AUTOFILL_SMS = origGate;
+  jest.clearAllMocks();
+});
+
+describe('GATE_CANCEL_AUTOFILL_SMS gate readers', () => {
+  test('defaults to off and maps shadow / live / true cleanly', () => {
+    delete process.env.GATE_CANCEL_AUTOFILL_SMS;
+    expect(featureGates.cancelAutofillSmsMode()).toBe('off');
+    expect(featureGates.cancelAutofillSmsEnabled()).toBe(false);
+    expect(featureGates.cancelAutofillSmsLive()).toBe(false);
+
+    expect(featureGates.cancelAutofillSmsMode({ GATE_CANCEL_AUTOFILL_SMS: 'shadow' })).toBe('shadow');
+    expect(featureGates.cancelAutofillSmsEnabled({ GATE_CANCEL_AUTOFILL_SMS: 'shadow' })).toBe(true);
+    expect(featureGates.cancelAutofillSmsLive({ GATE_CANCEL_AUTOFILL_SMS: 'shadow' })).toBe(false);
+
+    expect(featureGates.cancelAutofillSmsMode({ GATE_CANCEL_AUTOFILL_SMS: 'live' })).toBe('live');
+    expect(featureGates.cancelAutofillSmsLive({ GATE_CANCEL_AUTOFILL_SMS: 'true' })).toBe(true);
+    expect(featureGates.cancelAutofillSmsMode({ GATE_CANCEL_AUTOFILL_SMS: 'yes' })).toBe('off');
+  });
+});
+
+describe('pure scheduling & copy rules', () => {
+  test('caps pull-up at 3 days for monthly/biweekly/weekly/lawn cadences and 7 days for bi-monthly/quarterly', () => {
+    expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'monthly' })).toBe(3);
+    expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'lawn_rounds_9' })).toBe(3);
+    expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_interval_days: 30 })).toBe(3);
+    expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'bimonthly', recurring_interval_days: 60 })).toBe(7);
+    expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'quarterly' })).toBe(7);
+  });
+
+  test('expires campaigns 25 hours before slot start (strictly ahead of 24h route lock)', () => {
+    const exp = cancelAutofill.campaignExpiresAt('2026-12-22', '10:00');
+    // 2026-12-22 10:00 EST (UTC-5) = 2026-12-22T15:00:00Z; minus 25h = 2026-12-21T14:00:00Z (9:00 AM EST)
+    expect(exp.toISOString()).toBe('2026-12-21T14:00:00.000Z');
+  });
+
+  test('formats Waves-only unsigned GSM-7 copy with arrival window and MOVE keyword (no bare YES, no owner name)', () => {
+    const msg = cancelAutofill.buildOfferMessage({
+      firstName: 'Jordan',
+      serviceType: 'Pest Control Service',
+      slotDate: '2026-12-22',
+      slotStart: '09:00',
+      fromDate: '2026-12-24',
+    });
+    expect(msg).toContain('Hi Jordan, this is Waves.');
+    expect(msg).toContain('9:00 AM - 11:00 AM');
+    expect(msg).toContain('Reply MOVE to take it.');
+    expect(msg).not.toMatch(/Waves Pest Control/i);
+    expect(msg).not.toMatch(/\bAdam\b/i);
+    expect(msg).not.toMatch(/Reply YES/i);
+    expect(msg.length).toBeLessThanOrEqual(160);
+  });
+});
+
+describe('onVisitCancelledForAutofill guards', () => {
+  test('returns gate_off with ZERO DB queries when GATE_CANCEL_AUTOFILL_SMS is unset', async () => {
+    delete process.env.GATE_CANCEL_AUTOFILL_SMS;
+    const conn = jest.fn();
+    const res = await cancelAutofill.onVisitCancelledForAutofill('job-1', { conn });
+    expect(res).toEqual({ skipped: 'gate_off' });
+    expect(conn).not.toHaveBeenCalled();
+  });
+
+  test('skips cancellations inside the 25h pre-lock cutoff', async () => {
+    process.env.GATE_CANCEL_AUTOFILL_SMS = 'shadow';
+    const visitChain = makeChain([{
+      id: 'job-1', customer_id: 'cust-0', technician_id: 'tech-1',
+      scheduled_date: '2026-12-19', window_start: '09:00:00', window_end: '10:00:00',
+      estimated_duration_minutes: 60, status: 'cancelled',
+    }]);
+    const conn = jest.fn(() => visitChain);
+    // Dec 18 10:00 AM EST -> Dec 19 09:00 AM EST is 23h away (inside 25h cutoff)
+    const now = new Date('2026-12-18T15:00:00.000Z');
+    const res = await cancelAutofill.onVisitCancelledForAutofill('job-1', { conn, now });
+    expect(res).toEqual({ skipped: 'inside_24h_cutoff' });
+  });
+
+  test('skips mass/series cancellations (>=2 cancels in 5m on same tech-day or customer)', async () => {
+    process.env.GATE_CANCEL_AUTOFILL_SMS = 'shadow';
+    const calls = [
+      makeChain([{
+        id: 'job-1', customer_id: 'cust-0', technician_id: 'tech-1',
+        scheduled_date: '2026-12-22', window_start: '10:00:00', window_end: '11:00:00',
+        estimated_duration_minutes: 60, status: 'cancelled',
+      }]),
+      makeChain(['job-1', 'job-2']), // 2 cancelled jobs in last 5 min
+    ];
+    const conn = jest.fn(() => calls.shift());
+    const now = new Date('2026-12-18T15:00:00.000Z');
+    const res = await cancelAutofill.onVisitCancelledForAutofill('job-1', { conn, now });
+    expect(res).toEqual({ skipped: 'mass_or_series_cancel' });
+  });
+
+  test('enforces MAX_CAMPAIGNS_PER_TECH_DAY cap', async () => {
+    process.env.GATE_CANCEL_AUTOFILL_SMS = 'shadow';
+    const calls = [
+      makeChain([{
+        id: 'job-3', customer_id: 'cust-0', technician_id: 'tech-1',
+        scheduled_date: '2026-12-22', window_start: '10:00:00', window_end: '11:00:00',
+        estimated_duration_minutes: 60, status: 'cancelled',
+      }]),
+      makeChain(['job-3']), // single cancel
+      makeChain([], { countVal: 2 }), // already at cap 2
+    ];
+    const conn = jest.fn(() => calls.shift());
+    const now = new Date('2026-12-18T15:00:00.000Z');
+    const res = await cancelAutofill.onVisitCancelledForAutofill('job-3', { conn, now });
+    expect(res).toEqual({ skipped: 'tech_day_cap' });
+  });
+
+  test('records shadow campaign & offers (max 3) and NEVER throws on DB errors', async () => {
+    process.env.GATE_CANCEL_AUTOFILL_SMS = 'live'; // Slice 1 still writes shadow only, zero sends
+    const campInsert = makeChain([], { returningRows: [{ id: 'camp-99' }] });
+    const offerInsert = makeChain([]);
+    const trxCalls = [campInsert, offerInsert];
+    const trx = jest.fn(() => trxCalls.shift());
+    const calls = [
+      makeChain([{
+        id: 'job-9', customer_id: 'cust-0', technician_id: 'tech-1',
+        scheduled_date: '2026-12-22', window_start: '10:00:00', window_end: '11:00:00',
+        estimated_duration_minutes: 60, status: 'cancelled',
+      }]),
+      makeChain(['job-9']),
+      makeChain([], { countVal: 0 }),
+    ];
+    const conn = jest.fn(() => calls.shift());
+    conn.transaction = jest.fn(async (cb) => cb(trx));
+
+    const now = new Date('2026-12-18T15:00:00.000Z');
+    const res = await cancelAutofill.onVisitCancelledForAutofill('job-9', {
+      conn,
+      now,
+      deps: {
+        isSlotWorkableAndOpen: jest.fn(async () => ({ ok: true })),
+        findCandidates: jest.fn(async () => [{
+          customerId: 'cust-1', scheduledServiceId: 'svc-1', phoneLast10: '9415550111',
+          fromDate: '2026-12-24', fromStart: '13:00', addedDriveMin: 6,
+          visitSnapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed' },
+        }]),
+      },
+    });
+    expect(res).toEqual({ mode: 'shadow', campaignId: 'camp-99', offerCount: 1 });
+    expect(campInsert._state.inserts[0]).toMatchObject({ mode: 'shadow', status: 'open', slot_date: '2026-12-22', slot_start: '10:00' });
+    expect(offerInsert._state.inserts[0]).toMatchObject({ campaign_id: 'camp-99', status: 'shadow', phone_last10: '9415550111' });
+
+    const failingConn = jest.fn(() => { throw new Error('db_down'); });
+    const errRes = await cancelAutofill.onVisitCancelledForAutofill('job-9', { conn: failingConn, now });
+    expect(errRes.skipped).toBe('error');
+  });
+});
+
+describe('findCancellationFillCandidates filtering & ranking', () => {
+  test('filters cancelling customer, short-cadence >3d, oversized duration, >15m drive, suppressed, cooldown, shared phone, and caps at 3', async () => {
+    const slot = { slotDate: '2026-12-22', slotStart: '10:00', slotEnd: '11:00', startMin: 600, endMin: 660, durationMin: 60 };
+    const cancelledVisit = { id: 'job-x', customer_id: 'cust-canceller', technician_id: 'tech-1' };
+    const mkVisit = (id, custId, phone, day, extra = {}) => ({
+      day,
+      row: { id, customer_id: custId, phone, window_start: '13:00:00' },
+      candidate: {
+        dayOpen: () => true,
+        service: {
+          id, customer_id: custId, scheduled_date: day, window_start: '13:00:00', window_end: '14:00:00',
+          estimated_duration_minutes: 60, status: 'confirmed', service_type: 'Pest Control',
+          recurring_pattern: 'bimonthly', ...extra,
+        },
+      },
+    });
+
+    const visits = [
+      mkVisit('v-self', 'cust-canceller', '9415550001', '2026-12-24'), // excluded: same customer
+      mkVisit('v-short-far', 'cust-2', '9415550002', '2026-12-27', { recurring_pattern: 'monthly' }), // excluded: 5d > 3d monthly cap
+      mkVisit('v-too-long', 'cust-3', '9415550003', '2026-12-24', { estimated_duration_minutes: 90 }), // excluded: 90m > 60m slot
+      mkVisit('v-far-drive', 'cust-4', '9415550004', '2026-12-24'), // excluded: 22m > 15m drive
+      mkVisit('v-suppressed', 'cust-5', '9415550005', '2026-12-24'), // excluded: suppressed
+      mkVisit('v-cooldown', 'cust-6', '9415550006', '2026-12-24'), // excluded: recent autofill cooldown
+      mkVisit('v-open-offer', 'cust-7', '9415550007', '2026-12-24'), // excluded: open sms_offers
+      mkVisit('v-optout', 'cust-8', '9415550008', '2026-12-24'), // excluded: sms_enabled=false
+      mkVisit('v-good-1', 'cust-10', '9415550010', '2026-12-25'), // 12m drive
+      mkVisit('v-good-2', 'cust-11', '9415550011', '2026-12-24'), // 4m drive (best!)
+      mkVisit('v-shared-dup', 'cust-12', '9415550011', '2026-12-26'), // same phone as cust-11 -> deduped!
+      mkVisit('v-good-3', 'cust-13', '9415550013', '2026-12-24'), // 8m drive
+      mkVisit('v-good-4', 'cust-14', '9415550014', '2026-12-24'), // 14m drive (4th -> cut by max 3!)
+    ];
+
+    const driveById = {
+      'v-far-drive': 22, 'v-suppressed': 5, 'v-good-1': 12, 'v-good-2': 4,
+      'v-shared-dup': 6, 'v-good-3': 8, 'v-good-4': 14,
+    };
+    analyzeGapCandidate.mockImplementation((cand) => ({
+      routeFits: [{ windowStart: '10:00', addedDriveMinutes: driveById[cand.service.id] ?? 10 }],
+    }));
+
+    const calls = [
+      makeChain([{ phone_last10: '9415550006', customer_id: 'cust-6' }]), // recent autofill cooldown
+      makeChain(['9415550007']), // open sms_offers
+      makeChain(['cust-8']), // notification_prefs sms_enabled=false
+    ];
+    const conn = jest.fn(() => calls.shift());
+
+    const picked = await cancelAutofill.findCancellationFillCandidates(conn, cancelledVisit, slot, {
+      now: new Date('2026-12-18T15:00:00.000Z'),
+      deps: {
+        fillList: { movableVisits: jest.fn(async () => ({ visits })) },
+        loadDayRouteContext: jest.fn(async () => ({ stops: [], scheduleBlocks: [], departure: 480, home: null, rampExtraMinutes: 0 })),
+        loadSuppressionState: jest.fn(async ({ to }) => ({
+          suppressionLoaded: true,
+          suppression: to === '+19415550005' ? { active: true } : null,
+        })),
+      },
+    });
+
+    expect(picked.map((p) => p.scheduledServiceId)).toEqual(['v-good-2', 'v-good-3', 'v-good-1']);
+    expect(picked.map((p) => p.addedDriveMin)).toEqual([4, 8, 12]);
+  });
+});
