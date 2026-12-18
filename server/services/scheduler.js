@@ -999,6 +999,41 @@ async function runPayerAndAutoFollowupTick() {
   }
 }
 
+async function runDailyForgottenMoneyCron() {
+  if (process.env.FORGOTTEN_MONEY_DAILY_BELL === 'off') return;
+  try {
+    await runExclusive('forgotten-money-daily', async () => {
+      const result = await require('./forgotten-money-net').runForgottenMoneyBell();
+      logger.info(`Forgotten money daily bell: ${result.total} item(s) (${result.outcome})`);
+    });
+  } catch (err) {
+    logger.error(`Forgotten money daily bell failed: ${err.message}`);
+  }
+}
+
+async function runMondayLeadAndRiskyClaimTick() {
+  if (process.env.LEAD_WHY_WEEKLY !== 'off') {
+    try {
+      await runExclusive('lead-why-weekly', async () => {
+        const result = await require('./lead-why-weekly').runLeadWhyWeekly();
+        logger.info(`Lead why weekly: ${result.leads} lead(s) (${result.outcome})`);
+      });
+    } catch (err) {
+      logger.error(`Lead why weekly failed: ${err.message}`);
+    }
+  }
+  if (process.env.CALL_RISKY_CLAIM_WEEKLY !== 'off') {
+    try {
+      await runExclusive('call-risky-claim-weekly', async () => {
+        const result = await require('./call-risky-claim-weekly').runWeeklyRiskyClaimBell();
+        logger.info(`Weekly risky claim bell: ${result.claims} claim(s) (${result.outcome})`);
+      });
+    } catch (err) {
+      logger.error(`Weekly risky claim bell failed: ${err.message}`);
+    }
+  }
+}
+
 function initScheduledJobs() {
   const { isEnabled, logGateStatus } = require('../config/feature-gates');
   logGateStatus();
@@ -3013,6 +3048,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Promised-estimate watcher failed: ${err.message}`);
     }
+    await runDailyForgottenMoneyCron();
   }, { timezone: 'America/New_York' });
 
   // Model-judged closing of Waves "other" call promises (PROMISE_CONTACT_CHECK,
@@ -4665,18 +4701,7 @@ function initScheduledJobs() {
   // Monday reported, so a rerun writes nothing; a week with no leads raises nothing. Sends nothing to
   // a customer, no paid API. Kill switch: LEAD_WHY_WEEKLY=off (not a gate).
   // =========================================================================
-  cron.schedule('15 8 * * 1', async () => {
-    if (process.env.LEAD_WHY_WEEKLY === 'off') return;
-    try {
-      const { runExclusive } = require('../utils/cron-lock');
-      await runExclusive('lead-why-weekly', async () => {
-        const result = await require('./lead-why-weekly').runLeadWhyWeekly();
-        logger.info(`Lead why weekly: ${result.leads} lead(s) (${result.outcome})`);
-      });
-    } catch (err) {
-      logger.error(`Lead why weekly failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('15 8 * * 1', runMondayLeadAndRiskyClaimTick, { timezone: 'America/New_York' });
 
   // =========================================================================
   // HOURLY :40 — Call re-transcription backfill (voice-corpus training).
