@@ -238,9 +238,10 @@ describe('planScheduledServicePrepayment — never overwrites invoices.total', (
     // Every conflict exit inside applyPrepaidCreditToInvoice sets prepaidReconciliationHold = true and returns null
     const holdMarks = src.match(/prepaidReconciliationHold = true;\s*return null;/g) || [];
     expect(holdMarks.length).toBeGreaterThanOrEqual(3);
-    // Both callers (mint/adopted + preMintedInvoice) clear invoice, payUrl, and invoiceCreated when held
-    const holdSuppressions = src.match(/if \(prepaidReconciliationHold\) \{\s*(?:\/\/[^\n]*\n\s*)*invoice = null;\s*payUrl = null;\s*invoiceCreated = false;/g) || [];
-    expect(holdSuppressions.length).toBe(2);
+    // Both callers suppress invoice, payUrl, and invoiceCreated when held
+    expect(src).toContain('if (prepaidReconciliationHold || !result) return { invoice: null, payUrl: null, invoiceCreated: false, alreadyPaid: false };');
+    expect(src).toContain('if (prepaidReconciliationHold) {\n          invoice = null; payUrl = null; invoiceCreated = false;');
+    expect(src).toContain('await resolvePrepaidInvoiceOutcome(preMintedInvoice, { checkSettled: true })');
     expect(src).toContain('&& !chemicalAddOnBillingHoldApplies && !prepaidReconciliationHold');
     expect(src).toContain('billingHeld: Boolean(chemicalAddOnBillingHoldApplies || anyUnpaidHeldOnVisit || prepaidReconciliationHold)');
   });

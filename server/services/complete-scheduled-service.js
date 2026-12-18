@@ -13412,6 +13412,15 @@ async function completeScheduledService(completionInput, packetContext = null) {
       }
       return creditedResult;
     };
+    const resolvePrepaidInvoiceOutcome = async (result, { checkSettled = false } = {}) => {
+      if (prepaidReconciliationHold || !result) return { invoice: null, payUrl: null, invoiceCreated: false, alreadyPaid: false };
+      const url = await shortenOrPassthrough(`${portalUrl}/pay/${result.token}`, {
+        kind: 'invoice', entityType: 'invoices', entityId: result.id, customerId: result.customer_id,
+        codePrefix: invoiceShortCodePrefix(result),
+      });
+      const settled = checkSettled && ['paid', 'prepaid'].includes(result.status);
+      return { invoice: result, payUrl: url, invoiceCreated: !settled, alreadyPaid: settled };
+    };
 
     // Secure plan-choice setup fee (owner decision 2026-07-24): a
     // per-application selection on a solo pest/mosquito series stamped
@@ -13969,11 +13978,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
         }
         invoice = await applyPrepaidCreditToInvoice(invoice);
         if (prepaidReconciliationHold) {
-          // Prepayment reconciliation/dispute/PI conflict: suppress automatic
-          // charges, payment links, and mobile collection on the unreduced invoice.
-          invoice = null;
-          payUrl = null;
-          invoiceCreated = false;
+          invoice = null; payUrl = null; invoiceCreated = false;
         } else {
           // An adopted concurrent invoice may already be settled — mirror the
           // pre-minted suppressor's SMS branch instead of promising a fresh
@@ -14361,20 +14366,11 @@ async function completeScheduledService(completionInput, packetContext = null) {
         logger.warn(`[dispatch] visit ${svc.id}: held collection/delivery on pre-minted invoice ${preMintedInvoice.id} pending chemical add-on billing review`);
       } else {
         preMintedInvoice = await applyPrepaidCreditToInvoice(preMintedInvoice);
-        if (prepaidReconciliationHold) {
-          invoice = null;
-          payUrl = null;
-          invoiceCreated = false;
-        } else {
-          invoice = preMintedInvoice;
-          payUrl = await shortenOrPassthrough(`${portalUrl}/pay/${invoice.token}`, {
-            kind: 'invoice', entityType: 'invoices', entityId: invoice.id, customerId: invoice.customer_id,
-            codePrefix: invoiceShortCodePrefix(invoice),
-          });
-          // Treat already-paid / prepaid pre-mint as the same SMS branch.
-          if (invoice.status === 'paid' || invoice.status === 'prepaid') alreadyPaid = true;
-          else invoiceCreated = true;
-        }
+        const prepaidOutcome = await resolvePrepaidInvoiceOutcome(preMintedInvoice, { checkSettled: true });
+        invoice = prepaidOutcome.invoice;
+        payUrl = prepaidOutcome.payUrl;
+        invoiceCreated = prepaidOutcome.invoiceCreated;
+        if (prepaidOutcome.alreadyPaid) alreadyPaid = true;
       }
     }
 
