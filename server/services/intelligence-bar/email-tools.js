@@ -62,7 +62,7 @@ Use for: "what came in today?", "morning inbox briefing", "any urgent emails?", 
   },
   {
     name: 'search_emails',
-    description: `Search emails by sender, subject, body content, category, or date range. Check is_draft and delivery_status on each row: is_draft=true (delivery_status="draft") means an unsent Gmail draft, never a sent reply.
+    description: `Search emails by sender, subject, body content, category, or date range. Check is_draft and delivery_status on each row: delivery_status="sent" means an outbound sent message (SENT without INBOX; SENT+INBOX self-addressed mail is "received"); is_draft=true (delivery_status="draft_snapshot") is a historical Gmail draft snapshot, never a sent reply, and does not prove the draft is still pending in Gmail Drafts (deleted/superseded drafts keep their stored DRAFT label — check the thread for a later "sent" row).
 Use for: "find the SiteOne invoice from last week", "emails from Henderson", "show me all lead inquiries this month", "any emails about termite"`,
     input_schema: {
       type: 'object',
@@ -79,7 +79,7 @@ Use for: "find the SiteOne invoice from last week", "emails from Henderson", "sh
   },
   {
     name: 'get_email_thread',
-    description: `Get a full email conversation thread. Shows all messages in order with bodies and delivery_status ("received", "sent", or "draft" for unsent Gmail drafts; never report is_draft=true rows as sent replies).
+    description: `Get a full email conversation thread. Shows all messages in order with bodies and delivery_status ("received", "sent" for SENT without INBOX, or "draft_snapshot" for a historical Gmail draft snapshot). Never report is_draft=true rows as sent replies, and do not claim a draft_snapshot is still sitting pending in Gmail Drafts because discarded or superseded drafts retain their stored DRAFT label.
 Use for: "show me the conversation with Henderson", "pull up that SiteOne thread", "what did we say to the customer who asked about lawn care?"`,
     input_schema: {
       type: 'object',
@@ -368,9 +368,12 @@ function normalizeEmailLabels(labelIds) {
 function classifyEmailDeliveryStatus(labelIds) {
   const labels = normalizeEmailLabels(labelIds);
   const isDraft = labels.includes('DRAFT') && !labels.includes('SENT');
+  // Match email-sync.js / email-customer-link.js: SENT+INBOX is self-addressed
+  // inbound mail (not an outbound reply to a customer), and synced DRAFT rows
+  // keep their DRAFT label even if later discarded in Gmail (historical snapshot).
   let deliveryStatus = 'unknown';
-  if (isDraft) deliveryStatus = 'draft';
-  else if (labels.includes('SENT')) deliveryStatus = 'sent';
+  if (isDraft) deliveryStatus = 'draft_snapshot';
+  else if (labels.includes('SENT') && !labels.includes('INBOX')) deliveryStatus = 'sent';
   else if (labels.length > 0) deliveryStatus = 'received';
   return { is_draft: isDraft, delivery_status: deliveryStatus };
 }

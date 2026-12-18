@@ -47,17 +47,19 @@ describe('email shared tool subset', () => {
 });
 
 describe('classifyEmailDeliveryStatus & draft labeling', () => {
-  test('classifies Gmail DRAFT, SENT, INBOX, JSON string, Postgres text[], and empty labels', () => {
-    expect(classifyEmailDeliveryStatus(['DRAFT'])).toEqual({ is_draft: true, delivery_status: 'draft' });
+  test('classifies Gmail DRAFT, SENT, SENT+INBOX self-mail, INBOX, JSON string, Postgres text[], and empty labels', () => {
+    expect(classifyEmailDeliveryStatus(['DRAFT'])).toEqual({ is_draft: true, delivery_status: 'draft_snapshot' });
     expect(classifyEmailDeliveryStatus(['SENT'])).toEqual({ is_draft: false, delivery_status: 'sent' });
+    expect(classifyEmailDeliveryStatus(['SENT', 'INBOX'])).toEqual({ is_draft: false, delivery_status: 'received' });
     expect(classifyEmailDeliveryStatus(['DRAFT', 'SENT'])).toEqual({ is_draft: false, delivery_status: 'sent' });
+    expect(classifyEmailDeliveryStatus(['DRAFT', 'SENT', 'INBOX'])).toEqual({ is_draft: false, delivery_status: 'received' });
     expect(classifyEmailDeliveryStatus(['INBOX', 'IMPORTANT'])).toEqual({ is_draft: false, delivery_status: 'received' });
-    expect(classifyEmailDeliveryStatus('["DRAFT"]')).toEqual({ is_draft: true, delivery_status: 'draft' });
-    expect(classifyEmailDeliveryStatus('{DRAFT}')).toEqual({ is_draft: true, delivery_status: 'draft' });
+    expect(classifyEmailDeliveryStatus('["DRAFT"]')).toEqual({ is_draft: true, delivery_status: 'draft_snapshot' });
+    expect(classifyEmailDeliveryStatus('{DRAFT}')).toEqual({ is_draft: true, delivery_status: 'draft_snapshot' });
     expect(classifyEmailDeliveryStatus(null)).toEqual({ is_draft: false, delivery_status: 'unknown' });
   });
 
-  test('get_email_thread flags unsent Gmail drafts instead of presenting them as sent replies', async () => {
+  test('get_email_thread flags historical Gmail draft snapshots instead of presenting them as sent replies', async () => {
     const threadRows = [
       {
         id: 'e1', from_name: 'Sample Customer', from_address: 'sample@example.test',
@@ -72,6 +74,13 @@ describe('classifyEmailDeliveryStatus & draft labeling', () => {
         body_text: '', received_at: '2026-12-04T18:52:10Z',
         classification: null, has_attachments: false, customer_id: null,
         label_ids: ['DRAFT'], auto_action: 'outbound_skipped',
+      },
+      {
+        id: 'e3', from_name: 'Waves Office', from_address: 'contact@wavespestcontrol.com',
+        to_address: 'contact@wavespestcontrol.com', subject: '[EA-1] Self control note',
+        body_text: 'approved', received_at: '2026-12-04T18:55:00Z',
+        classification: null, has_attachments: false, customer_id: null,
+        label_ids: ['SENT', 'INBOX'], auto_action: null,
       },
     ];
     db.mockImplementation((table) => {
@@ -91,8 +100,9 @@ describe('classifyEmailDeliveryStatus & draft labeling', () => {
     });
 
     const out = await executeEmailTool('get_email_thread', { thread_id: 'th-1' }, {});
-    expect(out.message_count).toBe(2);
+    expect(out.message_count).toBe(3);
     expect(out.messages[0]).toMatchObject({ id: 'e1', is_draft: false, delivery_status: 'received' });
-    expect(out.messages[1]).toMatchObject({ id: 'e2', is_draft: true, delivery_status: 'draft', auto_action: 'outbound_skipped' });
+    expect(out.messages[1]).toMatchObject({ id: 'e2', is_draft: true, delivery_status: 'draft_snapshot', auto_action: 'outbound_skipped' });
+    expect(out.messages[2]).toMatchObject({ id: 'e3', is_draft: false, delivery_status: 'received' });
   });
 });
