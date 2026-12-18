@@ -543,13 +543,11 @@ async function reconcileMemberAutopayHolds(run, set, claimed) {
   const heldIds = (set.members || []).filter((m) => m.seqStatus === 'autopay_hold').map((m) => String(m.invoice_id));
   if (!heldIds.length) return false;
   try {
-    const releasedIds = await Schedule.releaseTerminalDeclineMemberHolds(run.schedule, run.customer, heldIds, {
+    const { releasedSeqIds, reconciledCount } = await Schedule.releaseTerminalDeclineMemberHolds(run.schedule, run.customer, heldIds, {
       claimStamp: run.claimStamp, now: run.now,
     });
-    if (Array.isArray(releasedIds) && releasedIds.length && Array.isArray(claimed?.memberSeqIds)) {
-      claimed.memberSeqIds.push(...releasedIds);
-    }
-    return Boolean(releasedIds?.length);
+    if (releasedSeqIds.length && Array.isArray(claimed?.memberSeqIds)) claimed.memberSeqIds.push(...releasedSeqIds);
+    return reconciledCount > 0;
   } catch (err) {
     logger.warn(`[customer-dunning] member autopay-hold reconciliation failed for schedule ${run.schedule.id}: ${redactContact(err.message)}`);
     return false;
@@ -577,8 +575,7 @@ async function runClaimed(claimed, opts) {
   if (reconciled) set = await resolveDunnableSet(run.schedule.customer_id, { now: run.now });
   const stop = await decideAfterSet(run, set);
   if (stop) return applyDecision(run, stop);
-  if (!run.operatorInitiated && await deferIfReconciledNotDue(run, set)) return outcome('deferred', { reason: 'member_hold_reconciled' });
-  if (stop) return applyDecision(run, stop);
+  if (reconciled && !run.operatorInitiated && await deferIfReconciledNotDue(run, set)) return outcome('deferred', { reason: 'member_hold_reconciled' });
   // Revisited from an autopay hold and no longer on autopay: the ordinary send path takes the step.
   if (run.schedule.status === 'autopay_hold') {
     if (!await Schedule.resumeFromAutopay(run.schedule, run)) return outcome('stale');

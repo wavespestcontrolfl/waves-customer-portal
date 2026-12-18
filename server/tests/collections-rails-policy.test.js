@@ -120,6 +120,7 @@ function setDbQueues(queues, { revivalRead = true } = {}) {
       // runPending's read of which PaymentIntent rows' customers are on a combined
       // reminder schedule (customer-dunning): none here.
       if (table === 'customer_dunning_schedules') return chain({ result: [] });
+      if (table === 'stripe_invoice_charge_attempts') return chain({ first: undefined });
       throw new Error(`Unexpected db table ${table}`);
     }
     return queue.shift();

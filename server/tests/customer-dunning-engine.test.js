@@ -237,7 +237,7 @@ jest.mock('../services/customer-dunning/schedule', () => {
   return {
     ...actual,
     claim: jest.fn(), releaseClaim: jest.fn(), activeMemberRows: jest.fn(), advance: jest.fn(), completeFinal: jest.fn(),
-    close: jest.fn(), markHeld: jest.fn(), markPaused: jest.fn(), markTold: jest.fn(), markAutopayHold: jest.fn(), releaseTerminalDeclineMemberHolds: jest.fn(async () => []), deferReconciledSchedule: jest.fn(async () => true), resumeFromAutopay: jest.fn(),
+    close: jest.fn(), markHeld: jest.fn(), markPaused: jest.fn(), markTold: jest.fn(), markAutopayHold: jest.fn(), releaseTerminalDeclineMemberHolds: jest.fn(async () => ({ releasedSeqIds: [], reconciledCount: 0 })), deferReconciledSchedule: jest.fn(async () => true), resumeFromAutopay: jest.fn(),
     writeStage: jest.fn(), alertStaff: jest.fn(), promotionCandidates: jest.fn(),
     inReadOnlyTransaction: jest.fn(async (database, fn) => fn(database)),
   };

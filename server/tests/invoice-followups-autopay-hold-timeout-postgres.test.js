@@ -55,7 +55,7 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid NOT NULL UNIQUE, customer_id uuid NOT NULL, status text,
       step_index integer DEFAULT 0, next_touch_at timestamptz, anchor_at timestamptz,
       is_autopay_held boolean DEFAULT false, autopay_failures_observed integer DEFAULT 0,
-      updated_at timestamptz DEFAULT now())`);
+      touch_claimed_at timestamptz, updated_at timestamptz DEFAULT now())`);
     await mockPg.raw(`CREATE TABLE stripe_invoice_charge_attempts (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid NOT NULL, payment_method_id uuid,
       stripe_payment_intent_id text, idempotency_key text, status text, decline_code text, error_message text,
@@ -73,7 +73,7 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       exp_month text DEFAULT '12', exp_year text DEFAULT '2030', ach_status text, updated_at timestamptz DEFAULT now())`);
     // The columns the visit-bill verdict (completion-charge-verdict.js) and the facts fingerprint read.
     await mockPg.raw(`CREATE TABLE customers (id uuid PRIMARY KEY, first_name text, last_name text, billing_mode text, monthly_rate numeric,
-      per_application_fee numeric, payer_id uuid, autopay_enabled boolean, autopay_paused_until date, autopay_payment_method_id uuid, ach_status text)`);
+      per_application_fee numeric, payer_id uuid, autopay_enabled boolean, autopay_paused_until date, autopay_payment_method_id uuid, ach_status text, deleted_at timestamptz)`);
     await mockPg.raw(`CREATE TABLE scheduled_services (id uuid PRIMARY KEY, status text, customer_id uuid, estimated_price numeric, primary_line_price numeric,
       payer_id uuid, is_callback boolean DEFAULT false, service_type text, is_recurring boolean DEFAULT false, recurring_parent_id uuid, recurring_pattern text,
       source_estimate_id uuid, prepaid_amount numeric, prepaid_method text)`);
@@ -2141,6 +2141,59 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
         created_at: new Date(),
       });
       expect(await invoiceHasTerminalSavedCardDecline(mockPg, payOnlySca.invoiceId)).toBe(false);
+    });
+
+    test('fireStep re-checks pending smart retry (after card re-enrollment) and unresolved charge attempts under the invoice lock before claiming', async () => {
+      const now = new Date();
+      const postCutoff = new Date(now.getTime() - 2 * DAY);
+      process.env.GATE_FAILED_CARD_SMART_RETRY = 'true';
+      process.env.FAILED_CARD_SMART_RETRY_CREATED_AFTER = new Date(now.getTime() - 10 * DAY).toISOString();
+
+      // 1) Soft decline released to active while customer had no chargeable card; customer later re-enrolls a valid card.
+      const soft = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
+      const pmOld = await enrollCard(soft.customerId);
+      await recordDecline(soft, { declineCode: 'insufficient_funds', pmId: pmOld, createdAt: postCutoff });
+      await mockPg('invoices').where({ id: soft.invoiceId }).update({ sent_at: postCutoff, created_at: postCutoff });
+      await mockPg('invoice_followup_sequences').where({ id: soft.sequenceId }).update({
+        status: 'active', is_autopay_held: false, next_touch_at: new Date(now.getTime() - 60 * 1000),
+      });
+      const dueSoftRow = {
+        id: soft.sequenceId, invoice_id: soft.invoiceId, customer_id: soft.customerId,
+        status: 'active', step_index: 0, next_touch_at: new Date(now.getTime() - 60 * 1000),
+      };
+      const softOut = await Followups._test.fireStep(dueSoftRow, { report: {} });
+      expect(softOut).toEqual({ notClaimed: true });
+      expect(await seqOf(soft.invoiceId)).toMatchObject({ status: 'autopay_hold', is_autopay_held: true, next_touch_at: null });
+
+      // 2) Released terminal decline with a new unresolved charge attempt ('started') also refuses to claim/send.
+      const blocked = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
+      const pmBlocked = await enrollCard(blocked.customerId);
+      await recordDecline(blocked, { declineCode: 'lost_card', pmId: pmBlocked, createdAt: postCutoff });
+      await mockPg('stripe_invoice_charge_attempts').insert({ invoice_id: blocked.invoiceId, payment_method_id: pmBlocked, status: 'started', created_at: now });
+      await mockPg('invoice_followup_sequences').where({ id: blocked.sequenceId }).update({
+        status: 'active', is_autopay_held: false, next_touch_at: new Date(now.getTime() - 60 * 1000),
+      });
+      const blockedOut = await Followups._test.fireStep({
+        id: blocked.sequenceId, invoice_id: blocked.invoiceId, customer_id: blocked.customerId,
+        status: 'active', step_index: 0, next_touch_at: new Date(now.getTime() - 60 * 1000),
+      }, { report: {} });
+      expect(blockedOut).toEqual({ notClaimed: true });
+      expect(await seqOf(blocked.invoiceId)).toMatchObject({ status: 'active' });
+
+      // 3) Positive control: a clean terminal card decline (no retry pending, no open attempt) DOES pass takeDueClaim.
+      const terminal = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
+      const pmTerm = await enrollCard(terminal.customerId);
+      await recordDecline(terminal, { declineCode: 'lost_card', pmId: pmTerm, createdAt: postCutoff });
+      await mockPg('customers').where({ id: terminal.customerId }).update({ deleted_at: now });
+      await mockPg('invoice_followup_sequences').where({ id: terminal.sequenceId }).update({
+        status: 'active', is_autopay_held: false, next_touch_at: new Date(now.getTime() - 60 * 1000),
+      });
+      const termOut = await Followups._test.fireStep({
+        id: terminal.sequenceId, invoice_id: terminal.invoiceId, customer_id: terminal.customerId,
+        status: 'active', step_index: 0, next_touch_at: new Date(now.getTime() - 60 * 1000),
+      }, { report: {} });
+      expect(termOut?.notClaimed).not.toBe(true);
+      expect(await seqOf(terminal.invoiceId)).toMatchObject({ status: 'paused', touch_claimed_at: null });
     });
   });
 });

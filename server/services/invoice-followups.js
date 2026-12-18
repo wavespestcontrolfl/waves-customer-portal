@@ -40,7 +40,7 @@ const config = require('../config/invoice-followups');
 const { shortenOrPassthrough, invoiceShortCodePrefix } = require('./short-url');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { customerOnAutopay, isBankMethodType, isPaused } = require('./autopay-eligibility');
-const { autopayHoldsInvoice, invoiceHasTerminalSavedCardDecline, invoiceHeldUnderTemporaryPause, terminalCardDeclineHoldSql } = require('./autopay-invoice-hold');
+const { autopayHoldsInvoice, invoiceDeclineState, invoiceHasTerminalSavedCardDecline, invoiceHeldUnderTemporaryPause, terminalCardDeclineHoldSql } = require('./autopay-invoice-hold');
 const { savepointScope } = require('../utils/savepoint-read');
 const { publicPortalUrl } = require('../utils/portal-url');
 const EmailTemplateLibrary = require('./email-template-library');
@@ -1817,9 +1817,24 @@ const TOUCH_CLAIM_TTL_MS = 10 * 60 * 1000;
 // on the invoice row this claim locks; a difference claims and sends nothing (returns { previewChanged: true }).
 // report (the same caller only): an object fireTouch fills with the per-leg outcomes (touchLegReport); the return value then
 // says what happened: { notClaimed }, { previewChanged } or { legs }. Every other caller passes neither and gets what it got.
+// Re-checks pending smart retries (e.g., card re-enrolled after a soft-decline release) and
+// unresolved charge attempts/fences under the invoice lock before claiming a due reminder touch.
+async function guardReleasedDeclineBeforeClaim(trx, sequenceId, invoice, claimStamp) {
+  const state = await invoiceDeclineState(trx, invoice, { now: claimStamp });
+  if (state === 'smart_retry_pending') {
+    await trx('invoice_followup_sequences').where({ id: sequenceId, status: 'active' })
+      .update({ status: 'autopay_hold', is_autopay_held: true, next_touch_at: null, updated_at: trx.fn.now() });
+    return false;
+  }
+  return state !== 'blocked';
+}
+
 // The cron's claim: a sequence nobody holds (or whose claim expired) takes this stamp.
-function takeDueClaim(trx, sequenceId, claimStamp, preClaimed) {
+async function takeDueClaim(trx, sequenceId, claimStamp, preClaimed, { invoice = null, operatorInitiated = false, ownedMicrodeposit = false } = {}) {
   if (preClaimed) return 1; // already ours (checked under the locks by dueOrPreClaimed)
+  if (!operatorInitiated && !ownedMicrodeposit && invoice && !await guardReleasedDeclineBeforeClaim(trx, sequenceId, invoice, claimStamp)) {
+    return 0;
+  }
   return trx('invoice_followup_sequences')
     .where({ id: sequenceId })
     .where(function () {
@@ -1931,7 +1946,7 @@ async function fireStep(row, { operatorInitiated = false, ownedMicrodeposit = fa
       // verification nudge, only if the invoice is still waiting on it.
       ownedBy = await openCustomerScheduleId(trx, row.customer_id);
       if (ownedBy && !ownedMicrodeposit) return;
-      const claimed = await takeDueClaim(trx, row.id, claimStamp, preClaimed);
+      const claimed = await takeDueClaim(trx, row.id, claimStamp, preClaimed, { invoice: lockedInvoice, operatorInitiated, ownedMicrodeposit });
       if (claimed) {
         claimedSeq = liveSeq;
         claimedInvoice = lockedInvoice;

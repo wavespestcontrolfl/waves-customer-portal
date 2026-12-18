@@ -944,13 +944,42 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
           [declinedMember.invoiceId, untouchedMember.invoiceId],
           { claimStamp: claim.claimStamp, now: NOW, database: app },
         );
-        expect(released).toEqual([declinedMember.seq.id]);
+        expect(released).toEqual({ releasedSeqIds: [declinedMember.seq.id], reconciledCount: 1 });
         const declinedSeq = await seqRow(declinedMember.seq.id);
         expect(declinedSeq).toMatchObject({ status: 'active', is_autopay_held: false });
         expect(declinedSeq.touch_claimed_at).not.toBeNull();
         expect((await seqRow(untouchedMember.seq.id)).status).toBe('autopay_hold');
-        await Schedule.releaseClaim({ ...claim, memberSeqIds: [...claim.memberSeqIds, ...released] }, { database: app });
+        await Schedule.releaseClaim({ ...claim, memberSeqIds: [...claim.memberSeqIds, ...released.releasedSeqIds] }, { database: app });
         expect((await seqRow(declinedMember.seq.id)).touch_claimed_at).toBeNull();
+
+        // Expired ladder (!adoptionLanding): completes quietly without stamping touch_claimed_at instead of stale-activating.
+        const expiredMember = await member(c, { sentDaysAgo: 120, step: 0, status: 'autopay_hold' });
+        await app('invoices').where({ id: expiredMember.invoiceId }).update({ invoice_number: 'WPC-DECL-EXP' });
+        const expAtt = randomUUID();
+        await app('stripe_invoice_charge_attempts').insert({
+          id: expAtt, invoice_id: expiredMember.invoiceId, payment_method_id: pmId,
+          status: 'failed', decline_code: 'lost_card', created_at: ago(115),
+        });
+        await app('payments').insert({
+          customer_id: c, status: 'failed', processor: 'stripe',
+          metadata: { invoice_id: expiredMember.invoiceId, saved_card_attempt_id: expAtt, source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card' },
+          created_at: ago(115),
+        });
+        const expClaim = await Schedule.claim(s.id, NOW, { database: app });
+        const expOut = await Schedule.releaseTerminalDeclineMemberHolds(
+          expClaim.schedule, { id: c }, [expiredMember.invoiceId], { claimStamp: expClaim.claimStamp, now: NOW, database: app },
+        );
+        expect(expOut).toEqual({ releasedSeqIds: [], reconciledCount: 1 });
+        expect(await seqRow(expiredMember.seq.id)).toMatchObject({ status: 'completed', is_autopay_held: false, next_touch_at: null, touch_claimed_at: null });
+        await Schedule.releaseClaim(expClaim, { database: app });
+
+        // Deferring a reconciled schedule preserves 'held' status (so planStage never skips the held step) and activates 'autopay_hold'.
+        await app('customer_dunning_schedules').where({ id: s.id }).update({ status: 'held', held_reason: 'member_autopay_hold', next_touch_at: ago(0.05) });
+        const heldClaim = await Schedule.claim(s.id, NOW, { database: app });
+        const deferTo = new Date(NOW.getTime() + 2 * DAY);
+        expect(await Schedule.deferReconciledSchedule(heldClaim.schedule, deferTo, { claimStamp: heldClaim.claimStamp, database: app })).toBe(true);
+        expect((await fresh(s.id)).status).toBe('held');
+        await Schedule.releaseClaim(heldClaim, { database: app });
 
         // Also verify Runner.processSchedule drives reconciliation end-to-end when the schedule starts in autopay_hold.
         const declined2 = await member(c, { sentDaysAgo: 25, step: 0, status: 'autopay_hold' });
