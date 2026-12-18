@@ -181,7 +181,7 @@ function toUnsureEntry(row, saved, idx) {
   const question = pr.question ? String(pr.question).trim() : null;
   const svcKey = strId(row.scheduled_service_id) || `idx:${idx}`;
   return {
-    row, why, evidence, fullEvidence, entryId, question,
+    row, why, rowWhy: why, evidence, fullEvidence, entryId, question,
     causeKey: unsureCauseKey(why, fullEvidence, entryId),
     bestSave: saved,
     cust: strId(row.customer_id),
@@ -199,15 +199,14 @@ function toUnsureEntry(row, saved, idx) {
 }
 
 const whyRank = (w) => (w === 'kept_unsure' ? 0 : 1);
+const tieKey = (e) => `${e.svcKey}|${e.oldDate}|${e.newDate}|${e.oldTechId || ''}|${e.newTechId || ''}|${e.pairKind || ''}|${e.rowWhy}`;
 
 function incomingBeatsTarget(target, incoming) {
   if (incoming.bestSave != null && target.bestSave == null) return true;
   if (incoming.bestSave == null && target.bestSave != null) return false;
   if (incoming.bestSave != null && incoming.bestSave !== target.bestSave) return incoming.bestSave > target.bestSave;
-  if (whyRank(incoming.why) !== whyRank(target.why)) return whyRank(incoming.why) > whyRank(target.why);
-  const inKey = `${incoming.svcKey}|${incoming.newDate}|${incoming.pairKind || ''}|${incoming.why}`;
-  const curKey = `${target.svcKey}|${target.newDate}|${target.pairKind || ''}|${target.why}`;
-  return inKey < curKey;
+  if (whyRank(incoming.rowWhy) !== whyRank(target.rowWhy)) return whyRank(incoming.rowWhy) > whyRank(target.rowWhy);
+  return tieKey(incoming) < tieKey(target);
 }
 
 function mergeEntryInto(target, incoming) {
@@ -219,7 +218,7 @@ function mergeEntryInto(target, incoming) {
   };
   if (incomingBeatsTarget(target, incoming)) {
     Object.assign(target, {
-      bestSave: incoming.bestSave, row: incoming.row, svcKey: incoming.svcKey,
+      bestSave: incoming.bestSave, row: incoming.row, rowWhy: incoming.rowWhy, svcKey: incoming.svcKey,
       oldDate: incoming.oldDate, newDate: incoming.newDate,
       oldTechId: incoming.oldTechId, newTechId: incoming.newTechId,
       pairKind: incoming.pairKind, propertyId: incoming.propertyId,
@@ -251,7 +250,8 @@ function findUniqueReciprocalPartner(entry, byDir, consumed) {
   const rev = rk ? byDir.get(rk) : null;
   if (fwd?.length !== 1 || rev?.length !== 1) return null;
   const partner = rev[0];
-  if (partner === entry || consumed.has(partner)) return null;
+  const sharesService = [...entry.seenIds].some((id) => partner.seenIds.has(id));
+  if (partner === entry || consumed.has(partner) || sharesService) return null;
   return partner;
 }
 

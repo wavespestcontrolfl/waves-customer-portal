@@ -716,5 +716,56 @@ describe("4. Proofreader unsure hold deduplication", () => {
       expect(out[0].text).toContain('~22 min');
       expect(out[0].text).toContain('model_unsure');
     }
+
+    // Equal-saving cached retries with different pairing flags must be 100% order-independent across all permutations
+    const eqA = {
+      scheduled_service_id: 'eq-1', customer_id: 'c-eq', property_id: 'p-eq', visit_id: null,
+      old_technician_id: 't1', new_technician_id: 't1', reason_code: 'PROOFREADER_UNSURE',
+      first_name: 'Rowan', last_name: 'Gray', city: 'Bradenton',
+      old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+      route_metrics_snapshot: { road: { saving_minutes: 10 } },
+      constraints_checked: { proofreader: { why: 'model_unsure', question: 'sha-eq' } },
+    };
+    const eqB = {
+      ...eqA, route_metrics_snapshot: { road: { saving_minutes: 20 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+      constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha-eq' } },
+    };
+    const eqC = {
+      ...eqA, route_metrics_snapshot: { road: { saving_minutes: 20 }, candidate_score_breakdown: { reason_codes: [] } },
+      constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha-eq' } },
+    };
+    const eqPartner = {
+      scheduled_service_id: 'eq-2', customer_id: 'c-eq', property_id: 'p-eq', visit_id: null,
+      old_technician_id: 't1', new_technician_id: 't1', reason_code: 'PROOFREADER_UNSURE',
+      first_name: 'Rowan', last_name: 'Gray', city: 'Bradenton',
+      old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+      route_metrics_snapshot: { road: { saving_minutes: 18 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+      constraints_checked: { proofreader: { why: 'model_unsure', question: 'sha-eq-2' } },
+    };
+    const eqExpected = buildUnsureHoldIssues([eqA, eqB, eqC, eqPartner]).map((i) => i.text).sort();
+    for (const perm of [[eqA, eqC, eqB, eqPartner], [eqB, eqA, eqC, eqPartner], [eqC, eqB, eqA, eqPartner], [eqPartner, eqC, eqA, eqB]]) {
+      expect(buildUnsureHoldIssues(perm).map((i) => i.text).sort()).toEqual(eqExpected);
+    }
+
+    // Two distinct questions for the SAME service with reversed dates must NOT collapse as reciprocal partners
+    const sameSvcReversed = [
+      {
+        scheduled_service_id: 'sr-1', customer_id: 'c-sr', property_id: 'p-sr', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1', reason_code: 'PROOFREADER_UNSURE',
+        first_name: 'Skyler', last_name: 'Bell', city: 'Venice',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha-sr-A' } },
+      },
+      {
+        scheduled_service_id: 'sr-1', customer_id: 'c-sr', property_id: 'p-sr', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1', reason_code: 'PROOFREADER_UNSURE',
+        first_name: 'Skyler', last_name: 'Bell', city: 'Venice',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 15 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha-sr-B' } },
+      },
+    ];
+    expect(buildUnsureHoldIssues(sameSvcReversed)).toHaveLength(2);
   });
 });
