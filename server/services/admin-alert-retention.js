@@ -323,15 +323,20 @@ const LIVE_CHECKS = {
     const byCommitment = new Map();
     // A customer's alert (one per customer for text promises) lists the promises it speaks for.
     const byListed = new Map();
+    // An email thread alert lists its open promises (including staff-confirmed open promises).
+    const byEmailThreadListed = new Map();
     const note = (map, ref, rowId) => map.set(ref, [...(map.get(ref) || []), rowId]);
     for (const row of rows) {
       const meta = parseMeta(row.metadata);
       const key = String(meta.dedupeKey || '');
       const [prefix, id] = [key.slice(0, key.indexOf(':') + 1), key.slice(key.indexOf(':') + 1)];
       if (!id) continue;
-      if (prefix === 'sms-commitment-customer:' || prefix === 'email-commitment-thread:') {
+      if (prefix === 'sms-commitment-customer:') {
         [...(Array.isArray(meta.commitment_ids) ? meta.commitment_ids : []), meta.commitment_id].filter(Boolean)
           .forEach((listed) => note(byListed, String(listed), row.id));
+      } else if (prefix === 'email-commitment-thread:') {
+        [...(Array.isArray(meta.commitment_ids) ? meta.commitment_ids : []), meta.commitment_id].filter(Boolean)
+          .forEach((listed) => note(byEmailThreadListed, String(listed), row.id));
       } else note(byCommitment, id, row.id);
     }
     const live = new Set();
@@ -341,6 +346,13 @@ const LIVE_CHECKS = {
         .where({ status: 'open', party: 'waves' }).whereNull('human_state')
         .select(conn.raw('id::text AS ref'));
       for (const { ref } of open) (byListed.get(ref) || []).forEach((id) => live.add(id));
+    }
+    if (byEmailThreadListed.size) {
+      const open = await conn('call_commitments')
+        .whereRaw('id::text = ANY(?::text[])', [[...byEmailThreadListed.keys()]])
+        .where({ status: 'open', party: 'waves' })
+        .select(conn.raw('id::text AS ref'));
+      for (const { ref } of open) (byEmailThreadListed.get(ref) || []).forEach((id) => live.add(id));
     }
     if (byCommitment.size) {
       const open = await conn('call_commitments')

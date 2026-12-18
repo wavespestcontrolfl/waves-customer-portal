@@ -174,14 +174,17 @@ function withPartialNote(report, gaps) {
   return report;
 }
 
-function normalizeAlertKey(alertType, title) {
-  return `${String(alertType || '').trim().toLowerCase()}::${String(title || '').trim().replace(/\s+/g, ' ').toLowerCase()}`;
+const OPEN_TAX_ALERT_STATUSES = ['new', 'reviewed', 'acknowledged'];
+
+function normalizeAlertKey(alertType, title, actionByDate = null) {
+  const deadline = taxDate(actionByDate) || '';
+  return `${String(alertType || '').trim().toLowerCase()}::${String(title || '').trim().replace(/\s+/g, ' ').toLowerCase()}::${deadline}`;
 }
 
 function deduplicateIncomingAlerts(allAlerts) {
   const incomingByKey = new Map();
   for (const alert of allAlerts) {
-    const key = normalizeAlertKey(alert.alert_type, alert.title);
+    const key = normalizeAlertKey(alert.alert_type, alert.title, alert.action_by_date);
     if (!incomingByKey.has(key)) incomingByKey.set(key, alert);
   }
   return incomingByKey;
@@ -191,29 +194,29 @@ function partitionOpenAlerts(existingOpen) {
   const keeperByKey = new Map();
   const duplicateIds = [];
   for (const row of existingOpen) {
-    const key = normalizeAlertKey(row.alert_type, row.title);
+    const key = normalizeAlertKey(row.alert_type, row.title, row.action_by_date);
     if (!keeperByKey.has(key)) keeperByKey.set(key, row);
     else duplicateIds.push(row.id);
   }
   return { keeperByKey, duplicateIds };
 }
 
-async function syncReportAlerts(allAlerts, conn = db, now = new Date()) {
-  if (!Array.isArray(allAlerts) || allAlerts.length === 0) {
-    return { inserted: 0, updated: 0, dismissedDuplicates: 0 };
+async function applyReportAlertSync(trx, allAlerts, now) {
+  if (typeof trx.raw === 'function') {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', ['tax_advisor_alerts:sync']);
   }
   const incomingByKey = deduplicateIncomingAlerts(allAlerts);
-  const existingOpen = await conn('tax_advisor_alerts')
-    .whereIn('status', ['new', 'acknowledged'])
+  const existingOpen = await trx('tax_advisor_alerts')
+    .whereIn('status', OPEN_TAX_ALERT_STATUSES)
     .orderBy('created_at', 'asc')
     .orderBy('id', 'asc')
-    .select('id', 'alert_type', 'title', 'status');
+    .select('id', 'alert_type', 'title', 'action_by_date', 'status');
   const { keeperByKey, duplicateIds } = partitionOpenAlerts(existingOpen);
 
   const dismissedDuplicates = duplicateIds.length > 0
-    ? await conn('tax_advisor_alerts')
+    ? await trx('tax_advisor_alerts')
       .whereIn('id', duplicateIds)
-      .whereIn('status', ['new', 'acknowledged'])
+      .whereIn('status', OPEN_TAX_ALERT_STATUSES)
       .update({ status: 'dismissed', updated_at: now })
     : 0;
 
@@ -222,22 +225,36 @@ async function syncReportAlerts(allAlerts, conn = db, now = new Date()) {
   for (const [key, alert] of incomingByKey.entries()) {
     const keeper = keeperByKey.get(key);
     if (keeper) {
-      await conn('tax_advisor_alerts').where({ id: keeper.id }).update({
-        report_id: alert.report_id,
-        priority: alert.priority,
-        description: alert.description ?? null,
-        estimated_savings: alert.estimated_savings ?? null,
-        action_by_date: alert.action_by_date ?? null,
-        updated_at: now,
-      });
-      updated += 1;
+      const touched = await trx('tax_advisor_alerts')
+        .where({ id: keeper.id })
+        .whereIn('status', OPEN_TAX_ALERT_STATUSES)
+        .update({
+          report_id: alert.report_id,
+          priority: alert.priority,
+          description: alert.description ?? null,
+          estimated_savings: alert.estimated_savings ?? null,
+          action_by_date: alert.action_by_date ?? null,
+          updated_at: now,
+        });
+      if (touched) updated += 1;
+      else toInsert.push(alert);
     } else {
       toInsert.push(alert);
     }
   }
 
-  if (toInsert.length > 0) await conn('tax_advisor_alerts').insert(toInsert);
+  if (toInsert.length > 0) await trx('tax_advisor_alerts').insert(toInsert);
   return { inserted: toInsert.length, updated, dismissedDuplicates };
+}
+
+async function syncReportAlerts(allAlerts, conn = db, now = new Date()) {
+  if (!Array.isArray(allAlerts) || allAlerts.length === 0) {
+    return { inserted: 0, updated: 0, dismissedDuplicates: 0 };
+  }
+  if (typeof conn.transaction === 'function') {
+    return conn.transaction((trx) => applyReportAlertSync(trx, allAlerts, now));
+  }
+  return applyReportAlertSync(conn, allAlerts, now);
 }
 
 class TaxAdvisor {

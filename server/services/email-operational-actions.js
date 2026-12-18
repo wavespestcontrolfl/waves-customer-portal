@@ -365,11 +365,13 @@ async function openEmailThreadCommitments(trx, { customerId, email, emailId, lis
   return trx('call_commitments as cc')
     .join('emails as e', 'e.id', 'cc.email_id')
     .where({ 'cc.status': 'open', 'cc.party': 'waves' })
-    .whereNull('cc.human_state')
     .whereRaw('COALESCE(e.customer_id, cc.email_customer_id) = ?', [customerId])
     .where((q) => {
-      if (threadId) q.where('e.gmail_thread_id', threadId);
-      else q.where('cc.email_id', emailId);
+      q.where((inThread) => {
+        inThread.whereNull('cc.human_state');
+        if (threadId) inThread.where('e.gmail_thread_id', threadId);
+        else inThread.where('cc.email_id', emailId);
+      });
       if (listedIds.length) q.orWhereRaw('cc.id::text = ANY(?::text[])', [listedIds]);
     })
     .orderBy('cc.created_at', 'asc')
@@ -413,28 +415,50 @@ function mergeSpokeFor(meta, members) {
   ].filter(Boolean))];
 }
 
-async function supersedeLegacyEmailBells(trx, members) {
+async function supersedeReplacedEmailBells(trx, { members, keepBellId, obsoleteBellIds = [] }) {
   const legacyKeys = members.map((item) => `email-commitment:${item.id}`);
   const { doneColumns, openToCloser } = require('./notification-service')._private;
+  const donePatch = doneColumns({ by: 'supersede', resolution: 'Replaced by one alert for this email thread', keepExisting: true, conn: trx });
   await openToCloser(trx('notifications')
     .where({ recipient_type: 'admin' })
     .whereRaw("metadata->>'dedupeKey' = ANY(?::text[])", [legacyKeys]), 'supersede')
-    .update(doneColumns({ by: 'supersede', resolution: 'Replaced by one alert for this email thread', keepExisting: true, conn: trx }));
+    .update(donePatch);
+  const obsolete = obsoleteBellIds.filter((id) => id !== keepBellId);
+  if (obsolete.length) {
+    await openToCloser(trx('notifications').where({ recipient_type: 'admin' }).whereIn('id', obsolete), 'supersede').update(donePatch);
+  }
+}
+
+async function loadOpenThreadBellsForRing(trx, { dedupeKey, seedIds }) {
+  return trx('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' LIKE 'email-commitment-thread:%'")
+    .whereRaw(
+      "(metadata->>'dedupeKey' = ? OR metadata->>'commitment_id' = ANY(?::text[]) OR jsonb_exists_any(COALESCE(metadata->'commitment_ids', '[]'::jsonb), ?::text[]))",
+      [dedupeKey, seedIds, seedIds],
+    )
+    .orderBy('created_at', 'desc')
+    .select('id', 'metadata');
 }
 
 async function ringEmailThreadBell(trx, { row, email, message, verdict, now }) {
   const customerId = message.customer_id;
   const dedupeKey = emailThreadAlertKey(customerId, email, row.email_id);
   await lockEmailThreadAlert(trx, dedupeKey);
-  const standing = await trx('notifications')
-    .where({ recipient_type: 'admin' })
-    .whereNull('done_at')
-    .whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey])
-    .orderBy('created_at', 'desc')
-    .first('id', 'metadata');
-  const standingMeta = parseAlertMeta(standing?.metadata);
-  const listedIds = listedAlertCommitments(standingMeta);
-  const threadRows = await openEmailThreadCommitments(trx, { customerId, email, emailId: row.email_id, listedIds });
+  const initialThreadRows = await openEmailThreadCommitments(trx, { customerId, email, emailId: row.email_id });
+  const seedIds = [...new Set([String(row.id), ...initialThreadRows.map((item) => String(item.id))])];
+  const openBells = await loadOpenThreadBellsForRing(trx, { dedupeKey, seedIds });
+  const extraLockKeys = [...new Set(openBells.map((b) => parseAlertMeta(b.metadata).dedupeKey).filter((k) => k && k !== dedupeKey))].sort();
+  for (const key of extraLockKeys) await lockEmailThreadAlert(trx, key);
+
+  const standing = openBells.find((b) => parseAlertMeta(b.metadata).dedupeKey === dedupeKey) || null;
+  const allMetas = openBells.map((b) => parseAlertMeta(b.metadata));
+  const listedIds = [...new Set(allMetas.flatMap((m) => listedAlertCommitments(m)))];
+  const priorSpoke = [...new Set(allMetas.flatMap((m) => (Array.isArray(m.spoke_for) ? m.spoke_for.map(String) : [])))];
+  const threadRows = listedIds.length
+    ? await openEmailThreadCommitments(trx, { customerId, email, emailId: row.email_id, listedIds })
+    : initialThreadRows;
   const existingScanned = threadRows.find((item) => String(item.id) === String(row.id));
   const scanned = {
     ...(existingScanned || row),
@@ -443,6 +467,8 @@ async function ringEmailThreadBell(trx, { row, email, message, verdict, now }) {
   };
   const members = orderEmailThreadMembers({ listedIds, threadRows, scanned, now });
   const [lead] = members;
+  // Ring again when a genuinely new email joins an existing open thread bell; multiple promises from the same email never re-ring.
+  const joins = Boolean(standing && !priorSpoke.includes(String(row.email_id)));
   const bell = await ringOverdueBell(trx, {
     row: lead,
     message: buildEmailBellMessage(lead, customerId, message),
@@ -451,10 +477,12 @@ async function ringEmailThreadBell(trx, { row, email, message, verdict, now }) {
     sourceIdField: 'email_id',
     triggerKey: 'email_operational_followup',
     promises: members,
-    spokeFor: mergeSpokeFor(standingMeta, members),
-    joins: false,
+    spokeFor: mergeSpokeFor({ spoke_for: priorSpoke }, members),
+    joins,
   });
-  if (bell?.id) await supersedeLegacyEmailBells(trx, members);
+  if (bell?.id) {
+    await supersedeReplacedEmailBells(trx, { members, keepBellId: bell.id, obsoleteBellIds: openBells.map((b) => b.id) });
+  }
   return bell;
 }
 
@@ -463,9 +491,54 @@ async function loadOpenEmailCommitmentsByIds(trx, ids) {
   return trx('call_commitments as cc')
     .join('emails as e', 'e.id', 'cc.email_id')
     .where({ 'cc.status': 'open', 'cc.party': 'waves' })
-    .whereNull('cc.human_state')
     .whereRaw('cc.id::text = ANY(?::text[])', [ids])
     .select('cc.*', 'e.received_at as source_created_at');
+}
+
+async function restoreEmailCommitmentAlerts(trx, commitmentIds) {
+  const ids = [...new Set((commitmentIds || []).filter(Boolean).map(String))];
+  if (!ids.length) return 0;
+  const rows = await trx('call_commitments as cc')
+    .join('emails as e', 'e.id', 'cc.email_id')
+    .where({ 'cc.status': 'open', 'cc.party': 'waves' })
+    .whereRaw('cc.id::text = ANY(?::text[])', [ids])
+    .select('cc.*', 'e.customer_id as email_row_customer_id', 'e.gmail_thread_id', 'e.received_at as source_created_at');
+  const byKey = new Map();
+  for (const item of rows) {
+    const customerId = item.email_row_customer_id || item.email_customer_id;
+    if (!customerId) continue;
+    const key = emailThreadAlertKey(customerId, item, item.email_id);
+    byKey.set(key, { customerId, items: [...(byKey.get(key)?.items || []), item] });
+  }
+  let restored = 0;
+  for (const key of [...byKey.keys()].sort()) {
+    await lockEmailThreadAlert(trx, key);
+    const { customerId, items } = byKey.get(key);
+    const standing = await trx('notifications').where({ recipient_type: 'admin' }).whereNull('done_at')
+      .whereRaw("metadata->>'dedupeKey' = ?", [key]).orderBy('created_at', 'desc').first('id', 'metadata');
+    if (!standing) continue;
+    const meta = parseAlertMeta(standing.metadata);
+    const listedIds = listedAlertCommitments(meta);
+    const spoke = new Set(Array.isArray(meta.spoke_for) ? meta.spoke_for.map(String) : []);
+    const back = items.filter((item) => !listedIds.includes(String(item.id)) && spoke.has(String(item.email_id)));
+    if (!back.length) continue;
+    const existing = await loadOpenEmailCommitmentsByIds(trx, listedIds);
+    const members = [...existing, ...back];
+    const [lead] = members;
+    await ringOverdueBell(trx, {
+      row: lead,
+      message: buildEmailBellMessage(lead, meta.customerId || customerId, null),
+      verdict: sourceAlertVerdict({ verdict: 'open' }, members),
+      dedupeKey: key,
+      sourceIdField: 'email_id',
+      triggerKey: 'email_operational_followup',
+      promises: members,
+      spokeFor: mergeSpokeFor(meta, members),
+      refreshOnly: true,
+    });
+    restored += back.length;
+  }
+  return restored;
 }
 
 async function settleOneEmailThreadBell(trx, { bell, commitmentId, fallbackCustomerId, applyClose }) {
@@ -666,4 +739,4 @@ async function refreshEmailCommitments({ now = new Date(), conn = db, verify = v
   return counts;
 }
 
-module.exports = { runEmailOperationalActions, refreshEmailCommitments, recordEmailOperations, extractForEmail, eligibleAskEmail, closeEmailCommitmentAlerts, emailThreadAlertKey, VERSION };
+module.exports = { runEmailOperationalActions, refreshEmailCommitments, recordEmailOperations, extractForEmail, eligibleAskEmail, closeEmailCommitmentAlerts, restoreEmailCommitmentAlerts, emailThreadAlertKey, VERSION };

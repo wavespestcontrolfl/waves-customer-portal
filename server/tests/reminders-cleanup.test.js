@@ -42,31 +42,37 @@ describe('TaxAdvisor syncReportAlerts deduplication', () => {
       };
       return builder;
     });
+    conn.raw = jest.fn(async () => ({ rows: [] }));
+    conn.transaction = jest.fn(async (fn) => fn(conn));
     return { conn, rows, inserted, updated };
   }
 
-  test('updates oldest open row, dismisses pre-existing duplicates, inserts only genuinely new alerts, and preserves unmentioned compliance alerts', async () => {
+  test('updates oldest open/reviewed row, separates distinct deadlines, dismisses duplicates, and locks inside a transaction', async () => {
     const { conn, rows } = makeFakeTaxDb([
-      { id: 'old-1', alert_type: 'compliance', title: 'FL Sales Tax Return (DR-15) — Q4 2026', status: 'new', report_id: 'rep-1', created_at: '2026-12-06' },
-      { id: 'dup-1', alert_type: 'compliance', title: '  fl sales tax return (dr-15) — Q4 2026 ', status: 'new', report_id: 'rep-2', created_at: '2026-12-13' },
-      { id: 'unmentioned-1', alert_type: 'compliance', title: 'Annual Report Due', status: 'new', report_id: 'rep-1', created_at: '2026-12-06' },
+      { id: 'old-1', alert_type: 'compliance', title: 'FL Sales Tax Return (DR-15)', action_by_date: '2027-01-20', status: 'reviewed', report_id: 'rep-1', created_at: '2026-12-06' },
+      { id: 'dup-1', alert_type: 'compliance', title: '  fl sales tax return (dr-15) ', action_by_date: '2027-01-20', status: 'new', report_id: 'rep-2', created_at: '2026-12-13' },
+      { id: 'unmentioned-1', alert_type: 'compliance', title: 'Annual Report Due', action_by_date: '2027-05-01', status: 'new', report_id: 'rep-1', created_at: '2026-12-06' },
     ]);
 
     const out = await syncReportAlerts([
-      { report_id: 'rep-3', alert_type: 'compliance', priority: 'high', title: 'FL Sales Tax Return (DR-15) — Q4 2026', description: 'File online' },
-      { report_id: 'rep-3', alert_type: 'compliance', priority: 'low', title: 'FL Sales Tax Return (DR-15) — Q4 2026', description: 'Duplicate in same report' },
+      { report_id: 'rep-3', alert_type: 'compliance', priority: 'high', title: 'FL Sales Tax Return (DR-15)', action_by_date: '2027-01-20', description: 'File Q4 online' },
+      { report_id: 'rep-3', alert_type: 'compliance', priority: 'high', title: 'FL Sales Tax Return (DR-15)', action_by_date: '2027-04-20', description: 'File Q1 online' },
+      { report_id: 'rep-3', alert_type: 'compliance', priority: 'low', title: 'FL Sales Tax Return (DR-15)', action_by_date: '2027-01-20', description: 'Duplicate in same report' },
       { report_id: 'rep-3', alert_type: 'savings', priority: 'medium', title: 'Claim vehicle mileage', description: 'Track miles', estimated_savings: 400 },
     ], conn, new Date('2026-12-20T12:00:00Z'));
 
-    expect(out).toEqual({ inserted: 1, updated: 1, dismissedDuplicates: 1 });
-    expect(rows.find((r) => r.id === 'old-1')).toMatchObject({ status: 'new', report_id: 'rep-3', description: 'File online' });
+    expect(out).toEqual({ inserted: 2, updated: 1, dismissedDuplicates: 1 });
+    expect(conn.transaction).toHaveBeenCalledTimes(1);
+    expect(conn.raw).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtext(?))', ['tax_advisor_alerts:sync']);
+    expect(rows.find((r) => r.id === 'old-1')).toMatchObject({ status: 'reviewed', report_id: 'rep-3', description: 'File Q4 online' });
     expect(rows.find((r) => r.id === 'dup-1').status).toBe('dismissed');
     expect(rows.find((r) => r.id === 'unmentioned-1').status).toBe('new');
-    expect(rows.filter((r) => r.status === 'new')).toHaveLength(3);
+    expect(rows.filter((r) => ['new', 'reviewed'].includes(r.status))).toHaveLength(4);
   });
 
-  test('normalizeAlertKey normalizes case and whitespace', () => {
-    expect(normalizeAlertKey(' Compliance ', '  FL  DR-15  ')).toBe('compliance::fl dr-15');
+  test('normalizeAlertKey normalizes case, whitespace, and action_by_date', () => {
+    expect(normalizeAlertKey(' Compliance ', '  FL  DR-15  ', '2027-01-20')).toBe('compliance::fl dr-15::2027-01-20');
+    expect(normalizeAlertKey('Compliance', 'FL DR-15', '2027-04-20')).not.toBe(normalizeAlertKey('Compliance', 'FL DR-15', '2027-01-20'));
   });
 });
 

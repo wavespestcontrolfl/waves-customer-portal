@@ -848,6 +848,21 @@ function singleMoveStamp(row, newDate, source) {
 const DATE_EXCEPTION_CLEAR = {
   date_exception: false, date_exception_source: null, date_exception_at: null, date_exception_cadence_date: null,
 };
+function seriesMoveFieldWorkIds(siblings, carry) {
+  const ids = new Set();
+  for (const row of Array.isArray(siblings) ? siblings : []) {
+    if (row && (row.arrived_at || row.completed_at || row.check_in_time)) ids.add(String(row.id));
+  }
+  if (carry?.byVisit) {
+    for (const entry of carry.byVisit.values()) {
+      for (const partner of entry?.partners || []) {
+        if (partner && (partner.arrived_at || partner.completed_at || partner.check_in_time)) ids.add(String(partner.id));
+      }
+    }
+  }
+  return ids;
+}
+
 function snapshotRow(row) {
   const out = {};
   for (const col of SERIES_MOVE_SNAPSHOT_COLUMNS) {
@@ -3183,7 +3198,7 @@ class SmartRebooker {
           serviceId, resolution: 'rebooked', resolvedBy: initiatedBy, trx,
         });
         await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedule({
-          jobId: serviceId, newDate: targetSlot.date, newWindowStart: targetSlot.start, newWindowEnd: targetSlot.end, resolvedBy: options.actorId, initiatedBy, arrivedAt: service.arrived_at, completedAt: service.completed_at, trx,
+          jobId: serviceId, newDate: targetSlot.date, newWindowStart: targetSlot.start, newWindowEnd: targetSlot.end, resolvedBy: options.actorId, initiatedBy, arrivedAt: service.arrived_at || service.check_in_time, completedAt: service.completed_at, trx,
         });
       }
     });
@@ -5242,7 +5257,7 @@ class SmartRebooker {
         resolution: 'rebooked', resolvedBy: initiatedBy, trx,
       });
       await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedules({
-        moves: moveRows, resolvedBy: options.actorId, initiatedBy, trx,
+        moves: moveRows, resolvedBy: options.actorId, initiatedBy, skipJobIds: seriesMoveFieldWorkIds(siblings, carry), trx,
       });
       const vacatedDays = new Map();
       for (const r of moveRows) {

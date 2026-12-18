@@ -389,4 +389,45 @@ maybeDescribe('promise age-out (live Postgres)', () => {
     const after = await row(aged.id);
     expect([after.status, after.fulfillment]).toEqual(['open', null]);
   });
+
+  test('email thread alert stays open when one promise ages out, reopenPromiseAgeOut restores it onto the surviving alert, and aging out the last closes it', async () => {
+    const who = await customer();
+    const threadId = `thr-${token().slice(0, 8)}`;
+    const [e1] = await db('emails').insert({
+      gmail_id: `g-${token()}`, gmail_thread_id: threadId, customer_id: who.id,
+      from_address: 'office@example.invalid', label_ids: JSON.stringify(['SENT']), received_at: ago(40),
+    }).returning('id');
+    const [e2] = await db('emails').insert({
+      gmail_id: `g-${token()}`, gmail_thread_id: threadId, customer_id: who.id,
+      from_address: 'office@example.invalid', label_ids: JSON.stringify(['SENT']), received_at: ago(10),
+    }).returning('id');
+    made.emails.push(e1.id, e2.id);
+    const aged = await promise({ email_id: e1.id, email_customer_id: who.id }, { created_at: ago(40), updated_at: ago(40) });
+    const stillDue = await promise({ email_id: e2.id, email_customer_id: who.id }, { description: 'Follow up on quote', due_at: ago(10), created_at: ago(10), updated_at: ago(10) });
+    const dedupeKey = `email-commitment-thread:${who.id}:${threadId}`;
+    const shared = await alert({
+      dedupeKey, customerId: who.id, email_id: e2.id,
+      commitment_id: stillDue.id, commitment_ids: [stillDue.id, aged.id],
+      itemKeys: [stillDue.id, aged.id].sort(), spoke_for: [e1.id, e2.id],
+    });
+    await db('notifications').where({ id: shared.id }).update({ read_at: ago(2) });
+
+    // Partial age-out removes only the aged promise and leaves the thread alert open.
+    const { runId } = await run({ scope: (q) => q.whereIn('cc.id', [aged.id, stillDue.id]) });
+    const kept = await alertRow(shared.id);
+    expect([kept.done_at, meta(kept).commitment_ids]).toEqual([null, [stillDue.id]]);
+
+    // Undo puts the aged promise back onto the surviving thread alert without ringing.
+    const applied = await ageOut.reopenPromiseAgeOut({ run: runId, apply: true });
+    expect([applied.reopened, applied.alertsReopened]).toEqual([1, 0]);
+    const restored = await alertRow(shared.id);
+    expect(meta(restored).commitment_ids).toEqual([stillDue.id, aged.id]);
+    expect([restored.done_at, restored.read_at.getTime()]).toEqual([null, ago(2).getTime()]);
+
+    // Once both promises are past 30 days, aging out both closes the thread alert.
+    await db('call_commitments').where({ id: stillDue.id }).update({ created_at: ago(31), due_at: ago(31) });
+    const second = await run({ scope: (q) => q.whereIn('cc.id', [aged.id, stillDue.id]) });
+    expect(second.expired.total).toBe(2);
+    expect((await alertRow(shared.id)).done_by).toBe('promise-age-out');
+  });
 });

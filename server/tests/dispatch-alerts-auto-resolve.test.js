@@ -227,5 +227,16 @@ describe('autoResolveOverdueAlertsForReschedule (visit moved to a future date or
       jobId: 'visit-1', newDate: '2026-12-17', newWindowEnd: '17:00', resolvedBy: 'admin-1', completedAt: '2026-12-04T18:30:00Z', trx: completed.trx, now: NOW,
     })).toEqual({ resolved: 0 });
     expect(completed.trx).not.toHaveBeenCalled();
+
+    const seriesSkip = fakeTrx({ openAlertIds: ['alert-series-arrived'] });
+    expect(await dispatchAlerts.autoResolveOverdueAlertsForReschedules({
+      moves: [{
+        id: 'visit-arrived',
+        before: { scheduled_date: '2026-12-04', window_start: '09:00', window_end: '11:00' },
+        after: { scheduled_date: '2026-12-17', window_start: '09:00', window_end: '11:00' },
+      }],
+      resolvedBy: 'admin-1', initiatedBy: 'admin', skipJobIds: new Set(['visit-arrived']), trx: seriesSkip.trx, now: NOW,
+    })).toEqual({ resolved: 0 });
+    expect(seriesSkip.trx).not.toHaveBeenCalled();
   });
 });
