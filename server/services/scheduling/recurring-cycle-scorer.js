@@ -18,6 +18,7 @@ const { toDateStr, shiftDateStr } = require('../auto-dispatch/dates');
 const { dateOnlyWeekday } = require('../../utils/date-only');
 const { LAWN_ROUNDS_9 } = require('../lawn-rounds');
 const { isBlackedOut } = require('./blackout-nudge');
+const { getBlackoutDates } = require('./blackout-dates');
 const { excludeHeld } = require('../visit-hold');
 
 const CORRIDOR_ZIPS = Object.freeze({
@@ -94,7 +95,8 @@ function projectCycleDates(anchorDate, pattern, ctx = {}) {
   const normPattern = seeder.normalizeRecurringPattern(pattern);
   if (!normPattern || !anchorDate) return [];
   const horizonDays = (ctx.opts && ctx.opts.horizonDays) || DEFAULTS.horizonDays;
-  const horizonEnd = shiftDateStr(anchorDate, horizonDays);
+  const maxDays = normPattern === 'annual' || normPattern === 'yearly' ? horizonDays + 14 : horizonDays;
+  const horizonEnd = shiftDateStr(anchorDate, maxDays);
   const target = projectionTargetCount(normPattern, ctx, horizonDays, seeder);
   const dates = [];
   for (const d of seeder.recurringDateCandidates(anchorDate, normPattern, {
@@ -114,12 +116,18 @@ function projectCycleDates(anchorDate, pattern, ctx = {}) {
 function routesForDay(stops) {
   if (!stops || !stops.length) return [[]];
   const byTech = new Map();
+  const unassigned = [];
   for (const s of stops) {
-    const k = s && s.technicianId != null ? String(s.technicianId) : '__default__';
-    if (!byTech.has(k)) byTech.set(k, []);
-    byTech.get(k).push(s);
+    if (s && s.technicianId != null) {
+      const k = String(s.technicianId);
+      if (!byTech.has(k)) byTech.set(k, []);
+      byTech.get(k).push(s);
+    } else if (s) {
+      unassigned.push(s);
+    }
   }
-  return [...byTech.values()];
+  if (!byTech.size) return [unassigned];
+  return [...byTech.values()].map((techStops) => (unassigned.length ? [...techStops, ...unassigned] : techStops));
 }
 
 function bestTruckPlacement(dayStops, ctx) {
@@ -135,8 +143,12 @@ function bestTruckPlacement(dayStops, ctx) {
   return best;
 }
 
-function scoreSingleAnchor(anchorDate, ctx) {
-  const dates = projectCycleDates(anchorDate, ctx.pattern, ctx);
+function scoreSingleAnchor(anchorDate, ctx, exactCount = null) {
+  let dates = projectCycleDates(anchorDate, ctx.pattern, ctx);
+  if (exactCount != null) {
+    if (dates.length < exactCount) return null;
+    if (dates.length > exactCount) dates = dates.slice(0, exactCount);
+  }
   let totalDriveMin = 0;
   let corridorMatches = 0;
   let emptyDaySpawns = 0;
@@ -175,10 +187,16 @@ function scoreAnchorCandidates(input = {}) {
   const opts = { ...DEFAULTS, ...options };
   const corridor = corridorForLocation({ zip, lat: point.lat, lng: point.lng });
   const uniqueDates = [...new Set(candidateAnchorDates.map(toDateStr).filter(Boolean))];
+  if (!uniqueDates.length) return [];
   const ctx = { ...input, point, corridor, existingByDate, startPoint, opts };
-  const scored = uniqueDates.map((d) => scoreSingleAnchor(d, ctx));
-  if (!scored.length) return [];
-  const baselineDrive = scored[0].totalDriveMin;
+  const baseline = scoreSingleAnchor(uniqueDates[0], ctx);
+  if (!baseline) return [];
+  const scored = [baseline];
+  for (let i = 1; i < uniqueDates.length; i++) {
+    const s = scoreSingleAnchor(uniqueDates[i], ctx, baseline.occurrenceCount);
+    if (s) scored.push(s);
+  }
+  const baselineDrive = baseline.totalDriveMin;
   return scored
     .map((s) => ({ ...s, corridor, savingVsBaselineMin: round1(baselineDrive - s.totalDriveMin) }))
     .sort((a, b) => a.compositeScore - b.compositeScore || a.totalDriveMin - b.totalDriveMin);
@@ -310,19 +328,31 @@ function buildHorizonQueryOpts(baseDate, parent, opts, candidates) {
   };
 }
 
+function mergeBlackoutSources(loadedDates, callerBlackouts) {
+  if (!callerBlackouts) return loadedDates;
+  if (callerBlackouts instanceof Set || Array.isArray(callerBlackouts)) return new Set([...loadedDates, ...callerBlackouts]);
+  if (callerBlackouts.dates instanceof Set) return { ...callerBlackouts, dates: new Set([...loadedDates, ...callerBlackouts.dates]) };
+  return loadedDates;
+}
+
 async function evaluateBirthCorridorShadow(conn, parent, opts = {}) {
   if (recurringBirthCorridorMode() !== 'shadow') return { status: 'off' };
   const baseDate = parent ? toDateStr(parent.scheduled_date) : null;
   if (!conn || !baseDate || !opts.pattern || opts.pattern === LAWN_ROUNDS_9) return { status: 'skipped' };
   const { point, zip } = await resolveParentLocation(conn, parent);
   if (!point) return { status: 'missing_geo' };
-  const candidates = buildOffsetAnchors(baseDate, opts);
-  const qOpts = buildHorizonQueryOpts(baseDate, parent, opts, candidates);
+  const earliestAnchor = shiftDateStr(baseDate, -DEFAULTS.candidateOffsetRadius);
+  const blackoutEnd = shiftDateStr(baseDate, DEFAULTS.horizonDays + 20);
+  const loadedBlackouts = await getBlackoutDates(earliestAnchor, blackoutEnd, conn, { strict: true }).catch(() => null);
+  if (!loadedBlackouts) return { status: 'read_failed' };
+  const effectiveOpts = { ...opts, blackoutDates: mergeBlackoutSources(loadedBlackouts, opts.blackoutDates) };
+  const candidates = buildOffsetAnchors(baseDate, effectiveOpts);
+  const qOpts = buildHorizonQueryOpts(baseDate, parent, effectiveOpts, candidates);
   const existingRows = await loadUpcomingHorizonStops(conn, qOpts);
   if (!existingRows) return { status: 'read_failed' };
 
   const ranked = scoreAnchorCandidates({
-    point, zip, ...opts,
+    point, zip, ...effectiveOpts,
     candidateAnchorDates: candidates,
     existingByDate: groupPhysicalStopsByDate(existingRows),
   });

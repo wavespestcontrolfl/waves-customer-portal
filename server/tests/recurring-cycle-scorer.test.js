@@ -115,7 +115,7 @@ describe('Waves 12-Month Multi-Cycle Birth-Time Recurring Scorer (Phase 2b)', ()
           whereBetween() { return chain; },
           whereNot(...a) { seenWhereNot.push(a); return chain; },
           whereNotIn(...a) { seenWhereNotIn.push(a); return chain; },
-          select() { return chain; },
+          select() { return table === 'schedule_blackout_dates' ? Promise.resolve([]) : chain; },
           limit() { return Promise.resolve(table.startsWith('scheduled_services') ? rows : []); },
           first() { return Promise.resolve(null); },
         };
@@ -210,15 +210,41 @@ describe('Waves 12-Month Multi-Cycle Birth-Time Recurring Scorer (Phase 2b)', ()
     expect(ranked[0].overCapHits).toBe(0);
     expect(ranked[0].corridorMatches).toBe(3);
 
-    // Seasonal Feb-Oct anchor on 2027-02-01 must NOT pick off-season January anchors or company blackout dates
+    // Adding 1 unassigned stop onto a tech's 9-stop day keeps the route over-cap (never treated as a fake second truck)
+    const capByDate = new Map();
+    for (const d of ['2027-04-06', '2027-07-06', '2027-10-05']) {
+      capByDate.set(d, [
+        ...Array.from({ length: 9 }, () => ({ technicianId: 'tech-1', lat: VENICE_PT.lat, lng: VENICE_PT.lng, corridor: 'south_venice' })),
+        { technicianId: null, lat: VENICE_PT.lat, lng: VENICE_PT.lng, corridor: 'south_venice' },
+      ]);
+    }
+    const capped = scoreAnchorCandidates({
+      point: VENICE_PT, zip: '34285', pattern: 'quarterly',
+      candidateAnchorDates: ['2027-01-05'], existingByDate: capByDate,
+    });
+    expect(capped[0].overCapHits).toBe(3);
+
+    // Annual ordinal-weekday shift never drops its required follow-up to 0 to fake savings
+    const annualRanked = scoreAnchorCandidates({
+      point: VENICE_PT, zip: '34285', pattern: 'annual',
+      candidateAnchorDates: ['2027-01-12', '2027-01-08'], existingByDate: new Map(),
+    });
+    expect(annualRanked.every((r) => r.occurrenceCount === 1)).toBe(true);
+    expect(annualRanked[0].savingVsBaselineMin).toBe(0);
+
+    // Seasonal Feb-Oct anchor on 2027-02-01 must NOT pick off-season January anchors or DB blackout dates before baseDate
     const prev = process.env.GATE_RECURRING_BIRTH_CORRIDOR;
     try {
       process.env.GATE_RECURRING_BIRTH_CORRIDOR = 'shadow';
-      const emptyConn = () => {
+      const seenBlackoutBounds = [];
+      const emptyConn = (table) => {
         const chain = {
           leftJoin: () => chain, where: () => chain, whereNull: () => chain, whereNotNull: () => chain,
-          whereIn: () => chain, whereBetween: () => chain, whereNot: () => chain, whereNotIn: () => chain,
-          select: () => chain, limit: () => Promise.resolve([]), first: () => Promise.resolve(null),
+          whereIn: () => chain,
+          whereBetween: (col, bounds) => { if (table === 'schedule_blackout_dates') seenBlackoutBounds.push(bounds); return chain; },
+          whereNot: () => chain, whereNotIn: () => chain,
+          select: () => (table === 'schedule_blackout_dates' ? Promise.resolve([{ date: '2027-02-04' }]) : chain),
+          limit: () => Promise.resolve([]), first: () => Promise.resolve(null),
         };
         return chain;
       };
@@ -228,8 +254,9 @@ describe('Waves 12-Month Multi-Cycle Birth-Time Recurring Scorer (Phase 2b)', ()
         { pattern: 'seasonal_feb_oct', blackoutDates: new Set(['2027-02-02', '2027-02-03']) },
       );
       expect(res.status).toBe('shadow');
+      expect(seenBlackoutBounds[0][0]).toBe('2027-01-27');
       expect(res.best.anchorDate >= '2027-02-01').toBe(true);
-      expect(['2027-02-02', '2027-02-03']).not.toContain(res.best.anchorDate);
+      expect(['2027-02-02', '2027-02-03', '2027-02-04']).not.toContain(res.best.anchorDate);
     } finally {
       if (prev === undefined) delete process.env.GATE_RECURRING_BIRTH_CORRIDOR;
       else process.env.GATE_RECURRING_BIRTH_CORRIDOR = prev;
