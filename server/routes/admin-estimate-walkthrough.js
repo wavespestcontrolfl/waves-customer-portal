@@ -98,7 +98,7 @@ router.post('/:id/walkthrough-photos/analyze', ...adminOnly, aiGateOn, async (re
   try {
     const result = await draftWalkthroughPhotoCaptions({
       estimateId: req.params.id,
-      photoIds: Array.isArray(req.body?.photoIds) ? req.body.photoIds : null,
+      photoIds: req.body?.photoIds,
       actorId: req.technicianId || null,
     });
     return res.json(result);

@@ -207,4 +207,23 @@ postgres('estimate walkthrough photo AI drafting against migrated PostgreSQL', (
     expect(photo.ai_generated).toBe(false);
     expect(photo.reviewed_at).not.toBeNull();
   });
+
+  test('deleting a draft estimate preserves its paid AI run row for the daily 40-run cap', async () => {
+    const { estimateId, photoId } = await seedEstimateWithPhoto({ status: 'draft' });
+    const fixedNow = new Date('2026-12-18T18:00:00Z');
+    const dispatchFn = jest.fn(async () => ({
+      ok: true,
+      model: 'gemini-4-neon',
+      json: { items: [{ photoId, title: 'Thin turf', finding: 'Sparse grass.', protocolNote: 'Targeted visits.' }] },
+    }));
+
+    const out = await draftWalkthroughPhotoCaptions({ estimateId }, { knex: trx, photoService: PhotoService, dispatchFn, now: fixedNow });
+    await trx('estimates').where({ id: estimateId }).del();
+
+    const preserved = await trx('estimate_walkthrough_ai_runs').where({ id: out.runId }).first();
+    expect(preserved).toBeTruthy();
+    expect(preserved.estimate_id).toBeNull();
+    expect(preserved.run_date_et).toBe('2026-12-18');
+    expect(preserved.status).toBe('completed');
+  });
 });

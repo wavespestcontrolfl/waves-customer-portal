@@ -113,15 +113,44 @@ function mapRawServiceKey(raw) {
   return key.includes('pest') ? 'pest_control' : null;
 }
 
+const TURF_ALIASES = Object.freeze({
+  st_augustine: 'st_augustine', st_aug: 'st_augustine', saint_augustine: 'st_augustine',
+  bermuda: 'bermuda', zoysia: 'zoysia', bahia: 'bahia',
+});
+
+const turfFrom = (obj) => (obj && (obj.turfType || obj.grassType)) || null;
+
+function resolveTurfType(estimate) {
+  const d = parseJson(estimate?.estimate_data, {}) || {};
+  const recurringLawn = d.result && d.result.recurring && d.result.recurring.services && d.result.recurring.services.lawn;
+  const raw = [d, d.inputs, d.propertyData, recurringLawn, d.services && d.services.lawn, d.services && d.services.lawn_care]
+    .map(turfFrom)
+    .find((v) => typeof v === 'string' && v.trim());
+  const norm = String(raw || '').trim().toLowerCase().replace(/[\s.-]+/g, '_');
+  return TURF_ALIASES[norm] || null;
+}
+
+const serviceItemKey = (item) => (typeof item === 'string' ? item : (item?.key || item?.serviceKey || item?.type));
+const isServiceEnabled = (val) => Boolean(val) && val.enabled !== false && val.optedOut !== true;
+
+function collectServiceKeysFromSource(source, keys) {
+  const rawKeys = Array.isArray(source)
+    ? source.map(serviceItemKey)
+    : (source && typeof source === 'object' ? Object.entries(source).filter(([, v]) => isServiceEnabled(v)).map(([k]) => k) : []);
+  for (const raw of rawKeys) {
+    const mapped = mapRawServiceKey(raw);
+    if (mapped) keys.add(mapped);
+  }
+}
+
 function extractEstimateServiceKeys(estimate, photos) {
   const keys = new Set();
   const estData = parseJson(estimate?.estimate_data, {}) || {};
-  const services = estData.services && typeof estData.services === 'object' ? estData.services : {};
-  for (const [k, val] of Object.entries(services)) {
-    if (!val || val.enabled === false || val.optedOut === true) continue;
-    const mapped = mapRawServiceKey(k);
-    if (mapped) keys.add(mapped);
-  }
+  collectServiceKeysFromSource(estData.services, keys);
+  collectServiceKeysFromSource(estData.selectedServices, keys);
+  collectServiceKeysFromSource(estData.inputs?.services, keys);
+  collectServiceKeysFromSource(estData.result?.recurring?.services, keys);
+  collectServiceKeysFromSource(estData.result?.oneTime?.services, keys);
   for (const p of photos) {
     const mapped = normalizeServiceKey(p.service_key);
     if (mapped && mapped !== 'general') keys.add(mapped);
@@ -138,14 +167,14 @@ function sanitizeProtocolSnippet(raw) {
     .slice(0, 220);
 }
 
-function buildProtocolBrief(serviceKeys) {
+function buildProtocolBrief(serviceKeys, { turfType = null } = {}) {
   const lines = [];
   const seen = new Set();
   for (const serviceKey of serviceKeys) {
     const pKey = SERVICE_TO_PROTOCOL_KEY[serviceKey];
     if (!pKey || seen.has(pKey)) continue;
     seen.add(pKey);
-    const entry = pKey === 'lawn' ? protocols.lawn?.st_augustine : protocols[pKey];
+    const entry = pKey === 'lawn' ? (turfType ? protocols.lawn?.[turfType] : null) : protocols[pKey];
     if (!entry) continue;
     const notes = (Array.isArray(entry.notes) ? entry.notes : []).slice(0, 2).map(sanitizeProtocolSnippet).filter(Boolean);
     if (notes.length) lines.push(`- ${serviceKey} (${cleanText(entry.name || pKey)}): ${notes.join(' ')}`);
@@ -193,7 +222,16 @@ function sanitizeAiCaptionItem(rawItem, serviceKey, estimateScope) {
   }
 }
 
+function normalizeRequestedPhotoIds(photoIds) {
+  if (photoIds === undefined) return null;
+  if (!Array.isArray(photoIds) || !photoIds.length || photoIds.some((id) => !isUuid(id))) {
+    throw operationalError('photoIds must be a non-empty list of valid photo IDs.', 400);
+  }
+  return new Set(photoIds.map((id) => String(id).toLowerCase()));
+}
+
 async function claimAiRunSlot({ estimateId, photoIds, actorId, route, now, knex }) {
+  const wantedSet = normalizeRequestedPhotoIds(photoIds);
   const runDateEt = etDateString(now);
   const inFlightCutoff = new Date(now.getTime() - IN_FLIGHT_WINDOW_MS);
 
@@ -206,8 +244,10 @@ async function claimAiRunSlot({ estimateId, photoIds, actorId, route, now, knex 
 
     const ownedRows = (await trx(PHOTOS_TABLE).where({ estimate_id: estimate.id }).orderBy(PHOTO_ORDER).select())
       .filter((r) => rowOwnedForEstimate(r, estimate));
-    const wantedSet = Array.isArray(photoIds) && photoIds.length ? new Set(photoIds.map(String)) : null;
-    const targetPhotos = (wantedSet ? ownedRows.filter((r) => wantedSet.has(String(r.id))) : ownedRows).slice(0, MAX_PHOTOS_PER_RUN);
+    const targetPhotos = (wantedSet ? ownedRows.filter((r) => wantedSet.has(String(r.id).toLowerCase())) : ownedRows).slice(0, MAX_PHOTOS_PER_RUN);
+    if (wantedSet && targetPhotos.length !== wantedSet.size) {
+      throw operationalError('One or more selected photos were not found on this estimate.', 400);
+    }
     if (!targetPhotos.length) throw operationalError('Upload at least one photo before drafting captions.', 400);
 
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [DAILY_LOCK_KEY]);
@@ -268,10 +308,12 @@ async function loadPhotoImages(targetPhotos, photoService) {
 function buildUserPrompt(estimate, loadedPhotos) {
   const county = inferServiceCounty(estimate);
   const serviceKeys = extractEstimateServiceKeys(estimate, loadedPhotos);
-  const protocolBrief = buildProtocolBrief(serviceKeys);
+  const turfType = resolveTurfType(estimate);
+  const protocolBrief = buildProtocolBrief(serviceKeys, { turfType });
   return [
     `Service region: ${county}`,
     `Selected estimate services: ${serviceKeys.join(', ') || 'general'}`,
+    turfType ? `Lawn turf type: ${turfType}` : '',
     protocolBrief ? `Waves protocol reference:\n${protocolBrief}` : '',
     'Draft one plain-English entry per photoId listed in the photo labels.',
   ].filter(Boolean).join('\n\n');
@@ -367,7 +409,7 @@ async function applySanitizedDrafts({ estimateId, origin, photoUpdatedAt, rawIte
 }
 
 async function draftWalkthroughPhotoCaptions(
-  { estimateId, photoIds = null, actorId = null },
+  { estimateId, photoIds = undefined, actorId = null },
   { knex = db, photoService = PhotoService, dispatchFn = dispatch, rejectCallFn = rejectCall, now = new Date() } = {},
 ) {
   if (!walkthroughPhotosEnabled() || !walkthroughAiEnabled()) throw operationalError('Not enabled', 404);
@@ -400,5 +442,5 @@ async function draftWalkthroughPhotoCaptions(
 
 module.exports = {
   MAX_AI_RUNS_PER_ESTIMATE, MAX_AI_RUNS_PER_DAY, MAX_PHOTOS_PER_RUN, WALKTHROUGH_CAPTION_SCHEMA,
-  inferServiceCounty, extractEstimateServiceKeys, buildProtocolBrief, sanitizeAiCaptionItem, draftWalkthroughPhotoCaptions,
+  inferServiceCounty, resolveTurfType, extractEstimateServiceKeys, buildProtocolBrief, sanitizeAiCaptionItem, draftWalkthroughPhotoCaptions,
 };

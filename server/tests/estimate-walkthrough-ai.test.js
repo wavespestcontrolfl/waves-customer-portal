@@ -28,6 +28,7 @@ jest.mock('../services/estimate-walkthrough-photos', () => ({
 const MODELS = require('../config/models');
 const {
   inferServiceCounty,
+  resolveTurfType,
   extractEstimateServiceKeys,
   buildProtocolBrief,
   sanitizeAiCaptionItem,
@@ -122,18 +123,44 @@ describe('estimate-walkthrough-ai unit & privacy/gate guards', () => {
     expect(inferServiceCounty({ address: '200 Unknown Rd, FL' })).toBe('Southwest Florida');
 
     const keys = extractEstimateServiceKeys(
-      { estimate_data: { services: { lawn: { enabled: true }, tree_shrub: { enabled: true }, pest: { enabled: false } } } },
+      {
+        estimate_data: {
+          services: { lawn: { enabled: true }, tree_shrub: { enabled: true }, pest: { enabled: false } },
+          result: { recurring: { services: { mosquito: { enabled: true } } } },
+        },
+      },
       [{ service_key: 'rodent_bait' }],
     );
-    expect(keys).toEqual(expect.arrayContaining(['lawn_care', 'tree_shrub', 'rodent_bait']));
+    expect(keys).toEqual(expect.arrayContaining(['lawn_care', 'tree_shrub', 'mosquito', 'rodent_bait']));
     expect(keys).not.toContain('pest_control');
 
-    const brief = buildProtocolBrief(['lawn_care', 'tree_shrub', 'rodent_bait']);
-    expect(brief).toMatch(/lawn_care/);
-    expect(brief).toMatch(/tree_shrub/);
-    expect(brief).toMatch(/rodent_bait/);
-    expect(brief).not.toMatch(/\$/);
-    expect(brief).not.toMatch(/999 Private Lane/);
+    expect(resolveTurfType({ estimate_data: { inputs: { turfType: 'Zoysia' } } })).toBe('zoysia');
+    expect(resolveTurfType({ estimate_data: {} })).toBeNull();
+
+    const unknownLawnBrief = buildProtocolBrief(['lawn_care', 'tree_shrub'], { turfType: null });
+    expect(unknownLawnBrief).not.toMatch(/St\. Augustine/i);
+    expect(unknownLawnBrief).toMatch(/tree_shrub/);
+
+    const zoysiaBrief = buildProtocolBrief(['lawn_care', 'tree_shrub', 'rodent_bait'], { turfType: 'zoysia' });
+    expect(zoysiaBrief).toMatch(/Zoysia/i);
+    expect(zoysiaBrief).toMatch(/tree_shrub/);
+    expect(zoysiaBrief).toMatch(/rodent_bait/);
+    expect(zoysiaBrief).not.toMatch(/\$/);
+    expect(zoysiaBrief).not.toMatch(/999 Private Lane/);
+  });
+
+  test('rejects empty or malformed photoIds selections before claiming a paid run', async () => {
+    process.env.GATE_ESTIMATE_PHOTO_WALKTHROUGH = 'true';
+    process.env.GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI = 'true';
+    const dispatchFn = jest.fn();
+    const fakeKnex = { transaction: jest.fn() };
+    for (const bad of [[], 'not-an-array', ['not-a-uuid'], null]) {
+      await expect(
+        draftWalkthroughPhotoCaptions({ estimateId: EST_ID, photoIds: bad }, { knex: fakeKnex, dispatchFn }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+    }
+    expect(fakeKnex.transaction).not.toHaveBeenCalled();
+    expect(dispatchFn).not.toHaveBeenCalled();
   });
 
   test('sanitizeAiCaptionItem strips measurements, percentages, dollar figures, guarantees, WDO diagnosis, and split access codes', () => {
