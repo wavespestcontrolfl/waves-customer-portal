@@ -118,6 +118,17 @@ describe('lead-service-area-guard unit rules (owner 2026-12-17)', () => {
         intake: { rawAddress: '100 Main St, Sarasota, FL 34236', fullAddress: '100 Main St, Riverview, FL 33578' },
         body: { address: '100 Main St, Sarasota, FL 34236', city: 'Riverview', zip: '33578' },
       },
+      {
+        normalizedAddress: { city: 'Punta Gorda', state: 'FL', zip: '33983' },
+        rawAddress: '100 Sample Way, Deep Creek, FL 33983',
+      },
+      {
+        normalizedAddress: { city: 'Punta Gorda', state: 'FL', zip: '33980' },
+        rawAddress: '200 Sample Way, Charlotte Harbor, FL 33980',
+      },
+      // 5-digit unit or gate codes must not trigger false ZIP rejections or log access codes
+      { normalizedAddress: { city: '', state: '', zip: '33578' }, rawAddress: '100 Sample St, Apt 33578' },
+      { normalizedAddress: { city: '', state: '', zip: '33578' }, rawAddress: '100 Sample St, gate code 33578' },
       { normalizedAddress: { city: 'Sarasota', state: 'FL', zip: '33578' } },
       { normalizedAddress: { city: 'Riverview', state: 'FL', zip: '34219' } },
       { normalizedAddress: { city: '', state: '', zip: '' }, rawAddress: '' },
@@ -160,12 +171,15 @@ describe('lead-service-area-guard unit rules (owner 2026-12-17)', () => {
     expect(logged).not.toContain('Private Street');
   });
 
-  test('SERVICE_AREA_BOUNDS latMax 27.66 keeps northernmost Palmetto/Parrish/Duette inside and excludes Riverview', () => {
+  test('SERVICE_AREA_BOUNDS latMax 27.66 keeps northernmost Palmetto/Parrish/Duette inside and excludes Riverview and explicit Hillsborough County', () => {
     expect(SERVICE_AREA_BOUNDS.latMax).toBe(27.66);
     expect(isInServiceAreaBox(27.6390248, -82.517)).toBe(true);
     expect(isInServiceAreaBox(27.58, -82.42)).toBe(true);
     expect(isInServiceAreaBox(27.866, -82.326)).toBe(false);
     expect(isInServiceAreaBox(27.72, -82.43)).toBe(false);
+    expect(isInServiceAreaBox(27.65, -82.37, { county: 'Hillsborough County' })).toBe(false);
+    expect(isInServiceAreaBox(27.65, -82.37, { county: 'Hillsborough' })).toBe(false);
+    expect(isInServiceAreaBox(27.6390248, -82.517, { county: 'Manatee County' })).toBe(true);
   });
 });
 

@@ -10,7 +10,7 @@ const { zipToCity } = require('../utils/zip-to-city');
 const { parseRawAddress } = require('../utils/address-normalizer');
 const { isInServiceAreaCounty } = require('./call-triage-flags');
 const {
-  isExcludedLocality, isExcludedZip, isPuntaGordaLocality, isPuntaGordaZip,
+  SHARED_ZIP_TOWNS, isExcludedLocality, isExcludedZip, isPuntaGordaLocality, isPuntaGordaZip,
   isNotYetServedSharedZip, isSharedExcludedZip, normalizeLocality, townNamed,
 } = require('./excluded-localities');
 const { namesExcludedPlace, zipFromAddressText } = require('./service-area');
@@ -20,6 +20,10 @@ const OUT_OF_AREA_ERROR_MESSAGE =
 const EXCLUDED_COUNTY_RE = /\b(?:hillsborough|desoto|de\s+soto)\b/i;
 const CHARLOTTE_COUNTY_RE = /^charlotte(?:\s+county)?$/i;
 const FLORIDA_STATE_RE = /^(?:fl|florida)$/i;
+const UNIT_OR_CODE_ZIP_RE = /\b(?:apt|apartment|unit|ste|suite|bldg|building|lot|spc|rm|room|gate(?:\s+code)?|access\s+code|code|pin|box)\s*\.?\s*#?\s*(\d{5})(?:-\d{4})?\b|#\s*(\d{5})(?:-\d{4})?\b/gi;
+const SERVED_SHARED_ZIP_TOWNS = Object.freeze(new Set(
+  Object.values(SHARED_ZIP_TOWNS).flatMap((set) => [...set]).filter((t) => !isExcludedLocality(t)),
+));
 
 const CANONICAL_EXCLUDED_LABELS = Object.freeze({
   'apollo beach': 'Apollo Beach', arcadia: 'Arcadia', brownville: 'Brownville',
@@ -35,7 +39,17 @@ const CANONICAL_EXCLUDED_LABELS = Object.freeze({
 
 function isKnownServedCity(city) {
   const key = normalizeLocality(city);
-  return Boolean(key && CITY_TO_LOCATION[key] && !isExcludedLocality(key));
+  return Boolean(key && !isExcludedLocality(key) && (CITY_TO_LOCATION[key] || SERVED_SHARED_ZIP_TOWNS.has(key)));
+}
+
+function scrubUnitAndCodeDigits(rawText) {
+  const codeDigits = new Set();
+  const scrubbed = String(rawText || '').replace(UNIT_OR_CODE_ZIP_RE, (_m, g1, g2) => {
+    const digits = g1 || g2;
+    if (digits) codeDigits.add(digits);
+    return ' ';
+  });
+  return { scrubbed, codeDigits };
 }
 
 function firstNonEmpty(values) {
@@ -79,25 +93,32 @@ function canonicalExcludedZip(zip) {
   return /^\d{5}$/.test(zip || '') && (isExcludedZip(zip) || isSharedExcludedZip(zip)) ? zip : '';
 }
 
-function extractLeadGeoSignals(input) {
-  const opts = input || {};
-  const norm = opts.normalizedAddress || {};
-  const intake = opts.intake || {};
-  const body = opts.body || {};
-  const rawText = firstNonEmpty([opts.rawAddress, intake.rawAddress, body.address, intake.address, intake.fullAddress]);
-  const parsedRaw = rawText ? parseRawAddress(rawText) : null;
-  const normZip = String(norm.zip || '').trim().slice(0, 5);
-  const rawZip = zipFromAddressText(rawText) || '';
+function resolveNormalizedZip(normZipRaw, bodyZipRaw, rawZip, codeDigits) {
+  const candidate = String(normZipRaw || '').trim().slice(0, 5);
+  const explicitBody = String(bodyZipRaw || '').trim().slice(0, 5);
+  if (!explicitBody && codeDigits.has(candidate) && candidate !== rawZip) return '';
+  return candidate;
+}
+
+function extractLeadGeoSignals({ normalizedAddress = {}, intake = {}, body = {}, rawAddress = '' } = {}) {
+  const norm = normalizedAddress || {};
+  const srcIntake = intake || {};
+  const srcBody = body || {};
+  const rawText = firstNonEmpty([rawAddress, srcIntake.rawAddress, srcBody.address, srcIntake.address, srcIntake.fullAddress]);
+  const { scrubbed, codeDigits } = scrubUnitAndCodeDigits(rawText);
+  const parsedRaw = scrubbed ? parseRawAddress(scrubbed) : {};
+  const rawZip = zipFromAddressText(scrubbed) || '';
+  const normZip = resolveNormalizedZip(norm.zip, srcBody.zip, rawZip, codeDigits);
   const normCity = String(norm.city || '').trim();
-  const rawCity = String(parsedRaw && parsedRaw.city || '').trim();
-  const rawExcludedTown = commaPartsMatching(rawText, isExcludedLocality);
-  const rawServedTown = commaPartsMatching(rawText, isKnownServedCity);
+  const rawCity = String(parsedRaw.city || '').trim();
+  const rawExcludedTown = commaPartsMatching(scrubbed, isExcludedLocality);
   return {
     city: firstNonEmpty([normCity, rawCity, rawExcludedTown]),
-    normCity, rawCity, rawExcludedTown, rawServedTown,
-    states: [norm.state, body.state, parsedRaw && parsedRaw.state],
-    zip: normZip || rawZip, normZip, rawZip, rawText,
-    county: firstNonEmpty([body.county, body.address_county, body.addressCounty]),
+    normCity, rawCity, rawExcludedTown,
+    rawServedTown: commaPartsMatching(scrubbed, isKnownServedCity),
+    states: [norm.state, srcBody.state, parsedRaw.state],
+    zip: normZip || rawZip, normZip, rawZip, rawText: scrubbed,
+    county: firstNonEmpty([srcBody.county, srcBody.address_county, srcBody.addressCounty]),
   };
 }
 

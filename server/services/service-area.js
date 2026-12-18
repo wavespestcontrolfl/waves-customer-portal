@@ -156,8 +156,9 @@ function isInServiceAreaCoarseBox(lat, lng) {
  */
 function isInServiceAreaBox(lat, lng, evidence = {}) {
   if (!isInServiceAreaCoarseBox(lat, lng)) return false;
-  if (!isInDesotoExclusion(Number(lat), Number(lng))) return true;
   const { county = null, zip = null } = evidence || {};
+  if (county && /^hillsborough(?:\s+county)?$/i.test(String(county).trim())) return false;
+  if (!isInDesotoExclusion(Number(lat), Number(lng))) return true;
   if (county) return isInServiceAreaCounty(county);
   return !!zipToCity(zip) && !isExcludedZip(zip);
 }

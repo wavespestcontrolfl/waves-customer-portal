@@ -212,7 +212,7 @@ const sendgrid = require('../services/sendgrid-mail');
 const { normalizeLeadAddress, splitStreetLineUnit, formatAddress } = require('../utils/address-normalizer');
 const { lookupDimensionIsTrustworthy } = require('../services/lookup-confidence');
 const { normalizeWebAdditionalProperties } = require('../utils/intake-normalize');
-const { zipToCity } = require('../utils/zip-to-city');
+const { inferredLeadZipCity } = require('../services/lead-service-area-guard');
 const { normalizeWebsiteQuoteContact, applyContactNormalization, normalizeContactName } = require('../utils/intake-normalize');
 const { isHoneypotTripped } = require('../utils/lead-abuse');
 const {
@@ -1594,7 +1594,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // Fall back to a ZIP lookup when neither the parsed address nor the client
     // supplied a city (free-text address with no Places pick). Feeds the lead,
     // customer, and existing-customer-update writes below.
-    const quoteCity = normalizedAddress.city || city || zipToCity(normalizedAddress.zip) || '';
+    const quoteCity = normalizedAddress.city || city || inferredLeadZipCity(normalizedAddress.zip) || '';
     const quoteState = normalizedAddress.state || 'FL';
     const quoteZip = normalizedAddress.zip || zip || '';
     const quoteFullAddress = normalizedAddress.fullAddress || [quoteAddress, quoteCity, [quoteState, quoteZip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
