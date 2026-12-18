@@ -194,25 +194,39 @@ async function readSentInvoices(database, { from, to }) {
 }
 
 // Part payments recorded before an invoice is paid in full (invoice-manual-payment.js writes a dated
-// payments row and raises amount_paid, not paid_at): each counts on its own date.
+// payments row and raises amount_paid, not paid_at): each counts on its own date. Scheduled-service
+// prepayments also carry partial_payment=true for dispute/refund restoration, so include `source` and
+// treat them as already-collected offsets rather than post-invoice cash events.
 async function readPartPayments(database, invoiceIds) {
   if (!invoiceIds.length) return [];
   return database.raw(`
     SELECT p.metadata->>'invoice_id' AS invoice_id, ${DAY('p.payment_date')} AS paid_day,
-      GREATEST(0, COALESCE(p.amount, 0) - COALESCE(p.refund_amount, 0)) AS amount
+      GREATEST(0, COALESCE(p.amount, 0) - COALESCE(p.refund_amount, 0)) AS amount,
+      COALESCE(p.metadata->>'source', '') AS source
     FROM payments p
     WHERE p.status = 'paid' AND p.metadata->>'partial_payment' = 'true'
-      AND COALESCE(p.metadata->>'source', '') <> 'scheduled_service_prepaid'
       AND p.metadata->>'invoice_id' = ANY(?::text[])`,
   [invoiceIds.map(String)]).then((r) => r.rows);
 }
 
-// Cash events for one invoice: its part payments on their dates, and the rest on the day it was paid in
-// full. Nothing is counted twice: the final event is what the part payments did not already cover.
+const isScheduledPrepayment = (p) => p?.source === 'scheduled_service_prepaid';
+
+function prepaidOffsetOf(inv, partsByInvoice) {
+  const allParts = partsByInvoice.get(String(inv.id)) || [];
+  return allParts.filter(isScheduledPrepayment).reduce((s, p) => s + usd(p.amount), 0);
+}
+
+// Cash events for one invoice: its non-prepayment part payments on their dates, and the rest on the
+// day it was paid in full. Applied scheduled-service prepayments were collected before invoicing, so
+// they reduce the remaining settlement without counting as new post-invoice cash.
 function payEvents(inv, partsByInvoice) {
-  const parts = partsByInvoice.get(String(inv.id)) || [];
+  const allParts = partsByInvoice.get(String(inv.id)) || [];
+  const parts = allParts.filter((p) => !isScheduledPrepayment(p));
+  const prepaidApplied = prepaidOffsetOf(inv, partsByInvoice);
   const partSum = parts.reduce((s, p) => s + usd(p.amount), 0);
-  const final = inv.paid_day ? [{ day: inv.paid_day, amount: Math.max(0, usd(inv.settled) - partSum) }] : [];
+  const final = inv.paid_day
+    ? [{ day: inv.paid_day, amount: Math.max(0, usd(inv.settled) - prepaidApplied - partSum) }]
+    : [];
   return [...parts.map((p) => ({ day: p.paid_day, amount: usd(p.amount) })), ...final].filter((e) => e.amount > 0);
 }
 
@@ -549,9 +563,13 @@ async function loadForecastInput({
     stripe: { availableUsd: stripeBalance.availableUsd, pendingUsd: stripeBalance.pendingUsd, payouts },
     visitCohort,
     invoiceCohort: sent.map((i) => ({
-      // what the customer had to pay when it went out: the canonical amount due before any payment,
-      // since the curve measures the payments against it
-      value: invoiceAmountDue({ total: i.total, credit_applied: i.credit_applied, amount_paid: 0 }),
+      // what the customer had to pay when it went out: the canonical amount due before any post-send
+      // payment (net of account credit and any applied scheduled-service prepayment), since the curve
+      // measures post-send payments against it
+      value: Math.max(
+        0,
+        invoiceAmountDue({ total: i.total, credit_applied: i.credit_applied, amount_paid: 0 }) - prepaidOffsetOf(i, parts),
+      ),
       ageDays: gap(i.sent_day, d.today),
       paid: payEvents(i, parts).map((e) => ({ lagDays: Math.max(0, gap(i.sent_day, e.day)), amount: e.amount })),
     })),
