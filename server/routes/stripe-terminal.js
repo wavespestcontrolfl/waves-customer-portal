@@ -238,8 +238,8 @@ function handoffSessionClaims(staffToken) {
   };
 }
 
-async function terminalCollectionAndScopeRefusal(actor, invoice, trx = null) {
-  return terminalCollectionRefusal(invoice) || await terminalVisitScopeRefusal(actor, invoice, trx);
+async function terminalCollectionAndScopeRefusal(actor, invoice, trx = null, baseRefusal = terminalCollectionRefusal(invoice)) {
+  return baseRefusal || await terminalVisitScopeRefusal(actor, invoice, trx);
 }
 
 async function terminalVisitScopeRefusal(actor, invoice, trx = null) {
@@ -1507,7 +1507,7 @@ router.post('/payment-intent', terminalAuthenticate, async (req, res) => {
     // office, or adjusted. These checks run against the current invoice
     // state and the mint-time snapshot in handoff.amount_cents.
     const invoice = await db('invoices').where({ id: handoff.invoice_id }).first();
-    const preCreateRefusal = await terminalCollectionAndScopeRefusal(req, invoice);
+    const preCreateRefusal = await terminalCollectionAndScopeRefusal(req, invoice, null, terminalCollectionRefusal(invoice));
     if (preCreateRefusal) return res.status(preCreateRefusal.status).json(preCreateRefusal.body);
     const currentAmountCents = Math.round(invoiceAmountDue(invoice) * 100);
     if (currentAmountCents !== Number(handoff.amount_cents)) {
@@ -1577,7 +1577,7 @@ router.post('/payment-intent', terminalAuthenticate, async (req, res) => {
       // gap before Terminal binds its card-present PI.
       await require('../services/pay-combined').releaseCombinedSessionBeforeCollection(trx, invoice, { context: 'collecting at the terminal' });
       const locked = await trx('invoices').where({ id: invoice.id }).forUpdate().first();
-      const lockedRefusal = await terminalCollectionAndScopeRefusal(req, locked, trx);
+      const lockedRefusal = await terminalCollectionAndScopeRefusal(req, locked, trx, terminalCollectionRefusal(locked));
       if (lockedRefusal) return { ok: false, refusal: lockedRefusal };
       // Amount agreement under the lock. Partial account credit can land between
       // the unlocked pre-create check and here WITHOUT flipping the invoice
@@ -1794,7 +1794,7 @@ router.post('/apply-surcharge', terminalAuthenticate, async (req, res) => {
     // Terminal PI was minted but before the technician confirms it.
     return await db.transaction(async (trx) => {
       const invoice = await trx('invoices').where({ id: handoff.invoice_id }).forUpdate().first();
-      const surchargeRefusal = await terminalCollectionAndScopeRefusal(req, invoice, trx);
+      const surchargeRefusal = await terminalCollectionAndScopeRefusal(req, invoice, trx, terminalCollectionRefusal(invoice));
       if (surchargeRefusal) return res.status(surchargeRefusal.status).json(surchargeRefusal.body);
       const baseCents = Number(handoff.amount_cents);
       if (Math.round(invoiceAmountDue(invoice) * 100) !== baseCents) {
