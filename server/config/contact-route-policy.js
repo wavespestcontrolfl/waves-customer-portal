@@ -205,15 +205,28 @@ for (const entry of CONTACT_ROUTE_POLICY) {
   }
 }
 
+const TIER_RESTRICTIVENESS = Object.freeze({
+  [VIEW_ONLY]: 1,
+  [FULL_ACCESS]: 2,
+  [HOLDER_ONLY]: 3,
+});
+
 function classifyContactRoute(method, pathname) {
   const upper = String(method || '').toUpperCase();
   const normalized = normalizeRoutePath(pathname);
   const exact = EXACT_POLICY.get(`${upper} ${normalized}`);
   if (exact) return exact;
+  // When multiple parameterized routes match the same path (e.g.
+  // GET /api/documents/annual-plan/download matches both /:id/download and
+  // /annual-plan/:id), always select the most restrictive tier (fail closed).
+  let matchedTier = null;
   for (const entry of PARAM_POLICY) {
-    if (entry.method === upper && entry.matcher.test(normalized)) return entry.tier;
+    if (entry.method !== upper || !entry.matcher.test(normalized)) continue;
+    if (!matchedTier || TIER_RESTRICTIVENESS[entry.tier] > TIER_RESTRICTIVENESS[matchedTier]) {
+      matchedTier = entry.tier;
+    }
   }
-  return null;
+  return matchedTier;
 }
 
 function routeMatchesContactTier(req, maxTier) {
