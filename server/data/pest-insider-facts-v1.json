@@ -595,6 +595,61 @@
       ]
     },
     {
+      "id": "L13",
+      "title": "When hot turns hotter and wet turns wetter",
+      "statement": "When summer weather turns hotter and wetter, excessive nitrogen encourages gray leaf spot and brown patch, and fall armyworms tend to be more of a problem on turf heavily fertilized in late summer.",
+      "lead": [
+        "UF/IFAS says excessive nitrogen applications encourage brown patch and gray leaf spot diseases, and excessive watering and nitrogen fertilization may be responsible when gray leaf spot keeps coming back.",
+        "Fall armyworms tend to be more of a problem on newly established turf, especially if the turf was heavily fertilized in late summer.",
+        "That is why pausing nitrogen during heavy wet spells and watching closely for lawn fungus and armyworms protects the lawn better than extra fertilizer."
+      ],
+      "quotes": [
+        "For example, excessive nitrogen applications encourage brown patch and gray leaf spot diseases, while very low nitrogen levels are conducive for the development of dollar spot disease.",
+        "If large patch or gray leaf spot diseases are a continuous problem, excessive watering and nitrogen fertilization may be responsible.",
+        "Fall armyworms tend to be more of a problem on newly established turf, especially if the turf was heavily fertilized in late summer.",
+        "Just one reason why it is necessary to the health of your lawn to fertilize appropriately and at the correct time."
+      ],
+      "sources": [
+        {
+          "publisher": "UF/IFAS EDIS",
+          "title": "Turfgrass Disease Management",
+          "pub_id": "LH040 (SSPLP14)",
+          "url": "https://edis.ifas.ufl.edu/publication/LH040/pdf",
+          "date_text": "Original Feb 2001; revised Aug 2018 and Dec 2025"
+        },
+        {
+          "publisher": "UF/IFAS EDIS",
+          "title": "St. Augustinegrass for Florida Lawns",
+          "pub_id": "LH010 (ENH5)",
+          "url": "https://edis.ifas.ufl.edu/publication/LH010/pdf",
+          "date_text": "Revised July 2024; reviewed 10/2025"
+        },
+        {
+          "publisher": "UF/IFAS Gardening Solutions",
+          "title": "Fall Armyworms",
+          "pub_id": null,
+          "url": "https://gardeningsolutions.ifas.ufl.edu/care/pests-and-diseases/pests/fall-armyworms/",
+          "date_text": "Updated Oct 2026; read 2026-12-17"
+        }
+      ],
+      "months": [
+        6,
+        7,
+        8,
+        9
+      ],
+      "service": "lawn",
+      "kind": "plant",
+      "confidence": "high",
+      "notes": "",
+      "quote_sources": [
+        0,
+        1,
+        2,
+        2
+      ]
+    },
+    {
       "id": "O01",
       "title": "North Port's blackout starts in April",
       "statement": "In North Port, lawn fertilizer with nitrogen or phosphorus is banned from April 1 through Sept. 30; in most of Sarasota County, the ban starts June 1.",
