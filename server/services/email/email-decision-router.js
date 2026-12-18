@@ -3,7 +3,7 @@
 // Gemini Decision 2 front-door pre-filter for email_classify (GATE_EMAIL_DECISION_ROUTER off|shadow|live).
 const db = require('../../models/db');
 const MODELS = require('../../config/models');
-const { dispatch } = require('../llm/call');
+const { dispatch, rejectCall } = require('../llm/call');
 const { CUSTOMER_EMAIL_COLS, extractEmailAddresses } = require('./email-customer-link');
 const { isGovernmentDomain } = require('./spam-blocker');
 const logger = require('../logger');
@@ -133,31 +133,19 @@ async function senderMatchesCustomer(email) {
   const addrs = [...new Set([email?.from_address, email?.reply_to].flatMap(extractEmailAddresses))];
   if (!addrs.length) return false;
   try {
-    const row = await db('customers')
-      .whereNull('deleted_at')
-      .where((qb) => {
-        let first = true;
-        for (const addr of addrs) {
-          for (const col of CUSTOMER_EMAIL_COLS) {
-            if (first) {
-              qb.whereRaw(`LOWER(TRIM(${col})) = ?`, [addr]);
-              first = false;
-            } else {
-              qb.orWhereRaw(`LOWER(TRIM(${col})) = ?`, [addr]);
-            }
-          }
-          qb.orWhereRaw(
-            "jsonb_typeof(irrigation_email_contacts) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(irrigation_email_contacts) AS elem WHERE LOWER(TRIM(elem)) = ?)",
-            [addr],
-          );
+    const row = await db('customers').whereNull('deleted_at').where((qb) => {
+      let first = true;
+      for (const addr of addrs) {
+        for (const col of CUSTOMER_EMAIL_COLS) {
+          if (first) { qb.whereRaw(`LOWER(TRIM(${col})) = ?`, [addr]); first = false; } else qb.orWhereRaw(`LOWER(TRIM(${col})) = ?`, [addr]);
         }
-      })
-      .first('id');
+        qb.orWhereRaw("jsonb_typeof(irrigation_email_contacts) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(irrigation_email_contacts) AS elem WHERE LOWER(TRIM(elem)) = ?)", [addr]);
+      }
+    }).first('id');
     return Boolean(row?.id);
   } catch (err) {
-    // Never log err.message: Knex errors can embed bound email addresses (PII).
     logger.warn(`[email-decision-router] customer lookup failed for email ${email?.id || 'unknown'} (${safeErrorTag(err)}); escalating to Opus`);
-    return true; // fail closed toward Opus on DB uncertainty
+    return true;
   }
 }
 
@@ -165,19 +153,14 @@ async function threadHasWavesOrCustomerHistory(email) {
   const threadId = String(email?.gmail_thread_id || '').trim();
   if (!threadId) return false;
   try {
-    let q = db('emails')
-      .where({ gmail_thread_id: threadId })
-      .where((qb) => {
-        qb.whereNotNull('customer_id')
-          .orWhereNotNull('lead_id')
-          .orWhereRaw("jsonb_exists(label_ids::jsonb, 'SENT')");
-      });
+    let q = db('emails').where({ gmail_thread_id: threadId }).where((qb) => {
+      qb.whereNotNull('customer_id').orWhereNotNull('lead_id').orWhereRaw("jsonb_exists(label_ids::jsonb, 'SENT')");
+    });
     if (email.id) q = q.whereNot('id', email.id);
-    const row = await q.first('id');
-    return Boolean(row?.id);
+    return Boolean((await q.first('id'))?.id);
   } catch (err) {
     logger.warn(`[email-decision-router] thread lookup failed for email ${email?.id || 'unknown'} (${safeErrorTag(err)}); escalating to Opus`);
-    return true; // fail closed toward Opus
+    return true;
   }
 }
 
@@ -200,12 +183,13 @@ function validateProbabilities(probs, choice, confidence) {
     totalProb += p;
     if (p > maxProb) maxProb = p;
   }
+  if (Object.keys(probs).length !== ALL_CATEGORY_KEYS.length) return { ok: false, reason: 'unexpected_prob_keys' };
   if (totalProb < PROB_SUM_MIN || totalProb > PROB_SUM_MAX) return { ok: false, reason: 'invalid_prob_sum' };
-  const choiceProb = probs[choice];
-  if (Math.abs(choiceProb - confidence) > CHOICE_PROB_CONSISTENCY_TOLERANCE) return { ok: false, reason: 'inconsistent_choice_probability' };
-  if (choiceProb + 1e-6 < maxProb) return { ok: false, reason: 'choice_not_argmax' };
-  const nonActionProb = SKIP_ELIGIBLE_CATEGORIES.reduce((sum, key) => sum + probs[key], 0);
-  return { ok: true, nonActionProb, effectiveConfidence: Math.min(confidence, choiceProb) };
+  const normChoiceProb = probs[choice] / totalProb;
+  if (Math.abs(normChoiceProb - confidence) > CHOICE_PROB_CONSISTENCY_TOLERANCE) return { ok: false, reason: 'inconsistent_choice_probability' };
+  if (probs[choice] + 1e-6 < maxProb) return { ok: false, reason: 'choice_not_argmax' };
+  const nonActionProb = SKIP_ELIGIBLE_CATEGORIES.reduce((sum, key) => sum + probs[key], 0) / totalProb;
+  return { ok: true, nonActionProb, effectiveConfidence: Math.min(confidence, normChoiceProb) };
 }
 
 function skipThresholdReason(choice, effectiveConfidence, nonActionProb, email, isTransactionalFn) {
@@ -220,18 +204,18 @@ function skipThresholdReason(choice, effectiveConfidence, nonActionProb, email, 
 
 function evaluateDecisionRouterAnswer(answer, email, isTransactionalFn = isTransactionalSafe) {
   if (!answer || typeof answer !== 'object' || answer.type !== 'choice') {
-    return { skipOpus: false, choice: null, confidence: null, nonActionProb: null, reason: 'invalid_answer_shape' };
+    return { skipOpus: false, malformed: true, choice: null, confidence: null, nonActionProb: null, reason: 'invalid_answer_shape' };
   }
   const choice = typeof answer.choice === 'string' ? answer.choice : null;
   const confidence = answer.confidence;
   if (!choice || !ALL_CATEGORY_KEYS.includes(choice) || typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
-    return { skipOpus: false, choice, confidence: null, nonActionProb: null, reason: 'invalid_choice_or_confidence' };
+    return { skipOpus: false, malformed: true, choice, confidence: null, nonActionProb: null, reason: 'invalid_choice_or_confidence' };
   }
   const probCheck = validateProbabilities(answer.probabilities, choice, confidence);
-  if (!probCheck.ok) return { skipOpus: false, choice, confidence, nonActionProb: null, reason: probCheck.reason };
+  if (!probCheck.ok) return { skipOpus: false, malformed: true, choice, confidence, nonActionProb: null, reason: probCheck.reason };
   const blockReason = skipThresholdReason(choice, probCheck.effectiveConfidence, probCheck.nonActionProb, email, isTransactionalFn);
-  if (blockReason) return { skipOpus: false, choice, confidence, nonActionProb: probCheck.nonActionProb, reason: blockReason };
-  return { skipOpus: true, choice, confidence, nonActionProb: probCheck.nonActionProb, reason: 'short_circuit_non_action' };
+  if (blockReason) return { skipOpus: false, malformed: false, choice, confidence, nonActionProb: probCheck.nonActionProb, reason: blockReason };
+  return { skipOpus: true, malformed: false, choice, confidence, nonActionProb: probCheck.nonActionProb, reason: 'short_circuit_non_action' };
 }
 
 function escalateResult(reason, preEscalatedReason = null) {
@@ -288,7 +272,9 @@ async function routeEmailWithDecision2(email, sortedVendors = [], { nowMs = Date
       return escalateResult(reason);
     }
     routerBreaker.consecutiveFailures = 0;
-    return { ...evaluateDecisionRouterAnswer(res.json?.category, email), preEscalatedReason: null };
+    const verdict = evaluateDecisionRouterAnswer(res.json?.category, email);
+    if (verdict.malformed) rejectCall(res, 'invalid_output');
+    return { ...verdict, preEscalatedReason: null };
   } catch (err) {
     logger.warn(`[email-decision-router] unexpected error for email ${email?.id || 'unknown'} (${safeErrorTag(err)}); failing open to Opus`);
     return escalateResult('router_exception');

@@ -1,12 +1,6 @@
 'use strict';
 
-/**
- * Gemini Decisions API (v1beta/decisions) adapter.
- *
- * Single-leg calibrated decision model (yes/no, choice, rubric score) with 0
- * output tokens. Never throws; records usage to llm_dispatch_log via metrics.
- */
-
+// Gemini Decisions API (v1beta/decisions) adapter: 0 output tokens, never throws.
 const logger = require('../logger');
 const { PROVIDER, MODEL_CATALOG } = require('../../config/models');
 
@@ -34,23 +28,28 @@ function extractGeminiDecisionAnswers(data) {
   return answers;
 }
 
+function prepareGeminiDecisionCall({ model, input, questions }) {
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  if (!apiKey) return { error: 'no_key' };
+  const invalidReason = validateGeminiDecisionRequest({ model, input, questions });
+  if (invalidReason) return { error: invalidReason };
+  try { return { apiKey, bodyText: JSON.stringify({ model, input, questions }) }; } catch { return { error: 'error' }; }
+}
+
 async function runGeminiDecision(
   { model, input, questions, timeoutMs = 2500, laneId, promptVersion, policyLabel } = {},
-  { failedLeg, usageOf, recordLedgerCall, ledgerIdOf, abortAfter, isTimeoutError, nowMs, elapsedMs },
+  { failedLeg, usageOf, recordLedgerCall, ledgerIdOf, abortAfter, isTimeoutError, nowMs, elapsedMs, observeLlmDispatch },
 ) {
   const base = { provider: 'gemini', requestedModel: model, laneId, promptVersion, policyLabel };
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey) return failedLeg(base, { latencyMs: 0 }, 'no_key');
-  const invalidReason = validateGeminiDecisionRequest({ model, input, questions });
-  if (invalidReason) return failedLeg(base, { latencyMs: 0 }, invalidReason);
-  let bodyText;
-  try { bodyText = JSON.stringify({ model, input, questions }); } catch { return failedLeg(base, { latencyMs: 0 }, 'error'); }
+  const prep = prepareGeminiDecisionCall({ model, input, questions });
+  if (prep.error) return failedLeg(base, { latencyMs: 0 }, prep.error);
   const t0 = nowMs();
+  if (observeLlmDispatch) observeLlmDispatch({ provider: 'gemini', model, policy: policyLabel }, { laneId });
   try {
     const resp = await fetch(GEMINI_DECISIONS_API, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: bodyText,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': prep.apiKey },
+      body: prep.bodyText,
       ...abortAfter(timeoutMs),
     });
     if (!resp.ok) {
@@ -66,7 +65,8 @@ async function runGeminiDecision(
     return result;
   } catch (err) {
     const reason = isTimeoutError(err) ? 'gemini_timeout' : 'error';
-    logger.warn(`[llm] callGeminiDecision failed (${reason}): ${err.message}`);
+    // Never log raw err.message: JSON parse errors can embed response excerpts containing email PII.
+    logger.warn(`[llm] callGeminiDecision failed (${reason}, ${err?.code || err?.name || 'error'})`);
     return failedLeg(base, { latencyMs: elapsedMs(t0) }, reason);
   }
 }

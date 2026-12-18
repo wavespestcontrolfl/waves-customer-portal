@@ -8,7 +8,7 @@ jest.mock('../services/llm-dispatch-metrics', () => {
     ...actual,
     recordCall: jest.fn(() => 1),
     recordDispatch: jest.fn(),
-    rejectCall: jest.fn(),
+    failCall: jest.fn(),
   };
 });
 
@@ -18,6 +18,9 @@ const MODELS = require('../config/models');
 const { knownGateCatalog } = require('../config/feature-gates');
 const { policyFor } = require('../services/agent-control/lane-policies');
 const { parseMessage } = require('../services/email/gmail-client');
+const { mergePreservedDigestMeta } = require('../services/email/regulatory-email-rules');
+const metrics = require('../services/llm-dispatch-metrics');
+const spendWriteGuard = require('../services/spend-write-guard');
 const llmCall = require('../services/llm/call');
 const { extractUsage } = require('../services/llm-dispatch-metrics');
 const {
@@ -535,5 +538,88 @@ describe('classifyEmailContent GATE_EMAIL_DECISION_ROUTER modes (off | shadow | 
       maturity: 'M3',
       ledger: 'call',
     }));
+  });
+
+  test('rejects unexpected probability keys and normalizes rounding sum before applying spam 0.90 floor', () => {
+    const mail = { subject: 'Cold pitch' };
+    const extraKey = evaluateDecisionRouterAnswer({
+      type: 'choice',
+      choice: 'spam',
+      confidence: 0.95,
+      probabilities: { ...makeProbs({ spam: 0.95, other: 0.05 }), bogus: 0 },
+    }, mail, () => false);
+    expect(extraKey.skipOpus).toBe(false);
+    expect(extraKey.reason).toBe('unexpected_prob_keys');
+    expect(extraKey.malformed).toBe(true);
+
+    // spam 0.901 + lead_inquiry 0.118 = 1.019 -> normalized spam = 0.884 < 0.90
+    const unnormalized = evaluateDecisionRouterAnswer({
+      type: 'choice',
+      choice: 'spam',
+      confidence: 0.901,
+      probabilities: makeProbs({ spam: 0.901, lead_inquiry: 0.118 }),
+    }, mail, () => false);
+    expect(unnormalized.skipOpus).toBe(false);
+    expect(unnormalized.reason).toBe('low_non_action_prob');
+  });
+
+  test('mergePreservedDigestMeta preserves has_reply_header across classification writes', () => {
+    const merged = mergePreservedDigestMeta(
+      JSON.stringify({ has_reply_header: true }),
+      { category: 'other', confidence: 0.92 },
+    );
+    expect(merged.has_reply_header).toBe(true);
+    expect(merged.category).toBe('other');
+  });
+
+  test('callGeminiDecision observes shared spend monitor, redacts parse errors, and router rejects malformed answers in call ledger', async () => {
+    const observeSpy = jest.spyOn(spendWriteGuard, 'observeLlmDispatch').mockImplementation(() => {});
+    logger.warn.mockClear();
+    global.fetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => { throw new SyntaxError('Unexpected token in "secret-user@example.com"'); },
+    });
+
+    const badJson = await llmCall.callGeminiDecision({
+      model: 'gemini-decision-2',
+      laneId: 'email_classify_router',
+      input: 'FROM: secret-user@example.com',
+      questions: { category: { type: 'choice', criteria: { a: 'a', b: 'b' } } },
+    });
+    expect(badJson).toEqual({ ok: false, reason: 'error' });
+    expect(observeSpy).toHaveBeenCalledWith(
+      { provider: 'gemini', model: 'gemini-decision-2', policy: undefined },
+      { laneId: 'email_classify_router' },
+    );
+    const logged = logger.warn.mock.calls.map((c) => c.join(' ')).join('\n');
+    expect(logged).not.toContain('secret-user@example.com');
+
+    // Malformed answer flips the call ledger via rejectCall -> metrics.failCall; valid low-confidence does not.
+    metrics.failCall.mockClear();
+    global.fetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        answers: { category: { type: 'choice', choice: 'spam', confidence: 0.99, probabilities: makeProbs({ spam: 0, other: 1 }) } },
+        usage: { total_input_tokens: 100, total_output_tokens: 0 },
+      }),
+    });
+    const badRes = await routeEmailWithDecision2({ id: 'e-bad-1', from_address: 'promo@cold.com', subject: 'Hello' });
+    expect(badRes.skipOpus).toBe(false);
+    expect(metrics.failCall).toHaveBeenCalledWith(1, 'invalid_output', { validator: true });
+
+    metrics.failCall.mockClear();
+    global.fetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        answers: { category: { type: 'choice', choice: 'other', confidence: 0.70, probabilities: makeProbs({ other: 0.70, lead_inquiry: 0.30 }) } },
+        usage: { total_input_tokens: 100, total_output_tokens: 0 },
+      }),
+    });
+    const lowRes = await routeEmailWithDecision2({ id: 'e-low-1', from_address: 'promo@cold.com', subject: 'Hello' });
+    expect(lowRes.skipOpus).toBe(false);
+    expect(metrics.failCall).not.toHaveBeenCalled();
   });
 });

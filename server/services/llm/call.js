@@ -624,7 +624,10 @@ async function callWorkersAIDecision({ model, state, questions, images, timeoutM
 }
 
 async function callGeminiDecision(args = {}) {
-  return runGeminiDecision(args, { failedLeg, usageOf, recordLedgerCall, ledgerIdOf, abortAfter, isTimeoutError, nowMs, elapsedMs });
+  return runGeminiDecision(args, {
+    failedLeg, usageOf, recordLedgerCall, ledgerIdOf, abortAfter, isTimeoutError, nowMs, elapsedMs,
+    observeLlmDispatch: spendWriteGuard.observeLlmDispatch,
+  });
 }
 
 // ── Gemini ────────────────────────────────────────────────────────────

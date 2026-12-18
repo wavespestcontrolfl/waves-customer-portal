@@ -469,6 +469,16 @@ function buildInitialExtractedData(vendorMatch, parsed) {
   });
 }
 
+function withReplyHeaderMeta(rawExtracted, parsed) {
+  if (!parsed?.in_reply_to && !parsed?.has_references) return {};
+  let prev = rawExtracted && typeof rawExtracted === 'object' ? rawExtracted : null;
+  if (!prev && typeof rawExtracted === 'string' && rawExtracted.trim()) {
+    try { prev = JSON.parse(rawExtracted); } catch { prev = null; }
+  }
+  if (prev?.has_reply_header === true) return {};
+  return { extracted_data: JSON.stringify({ ...(prev || {}), has_reply_header: true }) };
+}
+
 async function upsertEmail(parsed, { backfill = false } = {}) {
   const skipLiveAutomation = backfill || isStaleInboundEmail(parsed);
   const existing = await db('emails').where('gmail_id', parsed.gmail_id).first();
@@ -570,6 +580,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
       cc_address: existing.cc_address ?? parsed.cc_address ?? null,
       bcc_address: existing.bcc_address ?? parsed.bcc_address ?? null,
       ...resolveReplyToFields(existing, parsed),
+      ...withReplyHeaderMeta(existing.extracted_data, parsed),
       authentication_results: parsed.authentication_results || existing.authentication_results || null,
       updated_at: new Date(),
     };
