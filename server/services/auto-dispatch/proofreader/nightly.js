@@ -50,6 +50,7 @@ const logger = require('../../logger');
 // (notification-service.js safeErrorSummary; Codex #6313 r22).
 const safeError = (err) => require('../../notification-service').safeErrorSummary(err);
 const { toDateStr } = require('../dates');
+const { dateOnlyString } = require('../../../utils/date-only');
 
 const KEY_PREFIX = 'auto-dispatch-proofreader:';
 const RESOLVED_TITLE = 'Move check alert resolved';
@@ -118,7 +119,36 @@ function noteStuckCandidate(state, service, reasonCode, answer) {
   if (CHECK_BROKE.has(answer?.why)) return;
   const id = String(service.id);
   if (state.stuckCandidates.some((item) => String(item.service.id) === id)) return;
-  state.stuckCandidates.push({ service, reasonCode, why: answer?.why || null, entryId: answer?.entry_id || null });
+  const unread = Array.isArray(answer?.unread) ? answer.unread : [];
+  state.stuckCandidates.push({ service, reasonCode, why: answer?.why || null, entryId: answer?.entry_id || null, unread });
+}
+
+const UNREAD_REASON_LABELS = {
+  sender_not_verified: 'unverified email sender',
+  time_masked: 'time masked near access code',
+  recipients_not_captured: 'email recipients not captured',
+  subject_not_settled: 'email subject not settled',
+  revised_later: 'note edited later',
+  no_transcription: 'untranscribed call',
+  pending_transcription: 'call transcription pending',
+};
+
+function formatUnreadEvidence(unread = []) {
+  const list = Array.isArray(unread) ? unread : [];
+  if (!list.length) return '';
+  const parts = [];
+  const seen = new Set();
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const reason = UNREAD_REASON_LABELS[item.reason] || item.reason || 'unreadable record';
+    const chan = item.channel ? `${item.channel}` : '';
+    const whenDate = dateOnlyString(item.at);
+    const when = whenDate ? ` (${whenDate})` : '';
+    const text = chan && !reason.includes(chan) ? `${reason} in ${chan}${when}` : `${reason}${when}`;
+    if (!seen.has(text)) { seen.add(text); parts.push(text); }
+    if (parts.length >= 3) break;
+  }
+  return parts.join('; ');
 }
 
 async function technicianNames(conn, ids) {
@@ -641,7 +671,7 @@ async function retireStuckHoldNotices(audit, { enabled, nowDate, conn = null }) 
 }
 
 async function raiseStuckHoldAlert(conn, candidate, nights, raiseAdminAlert) {
-  const { service, reasonCode, why, entryId } = candidate;
+  const { service, reasonCode, why, entryId, unread } = candidate;
   const date = toDateStr(service.scheduled_date);
   const names = require('../../admin-alert-names');
   const who = (await names.lookupCustomerName(conn, service.customer_id)) || 'a customer';
@@ -649,6 +679,9 @@ async function raiseStuckHoldAlert(conn, candidate, nights, raiseAdminAlert) {
   const { cutAtWord, MAX_WHY_CHARS } = require('../../admin-alert-compose');
   const dedupeKey = `${STUCK_HOLD_KEY_PREFIX}${service.id}:${date}`;
   const kindWord = reasonCode === REASON_CODE.hold ? 'held' : 'could not clear';
+  const evidence = formatUnreadEvidence(unread);
+  const evidenceLabel = why === 'record_incomplete' ? 'Blocked by' : 'Unread context';
+  const evidenceTag = evidence ? ` ${evidenceLabel}: ${evidence}.` : '';
   return raiseAdminAlert('schedule_conflict', {
     area: 'Schedule',
     action: names.fitAction('Schedule', who, [
@@ -668,7 +701,7 @@ async function raiseStuckHoldAlert(conn, candidate, nights, raiseAdminAlert) {
     // Refresh an open repeated-hold card quietly; re-ring only when reopening
     // a previously resolved episode after the visit got stuck again.
     ringOnRefresh: (existing) => existing?.title === STUCK_HOLD_RESOLVED_TITLE,
-    detail: `Auto-dispatch tried to move this ${spokenDate} visit across ${nights} separate nights and stopped each time (${reasonCode}${why ? ` / ${why}` : ''}${entryId ? `, entry ${entryId}` : ''}). Review the customer record to either fix the blocking note/email or mark the visit locked so it stops retrying.`,
+    detail: `Auto-dispatch tried to move this ${spokenDate} visit across ${nights} separate nights and stopped each time (${reasonCode}${why ? ` / ${why}` : ''}${entryId ? `, entry ${entryId}` : ''}).${evidenceTag} Review the customer record to either resolve the blocking note/email or mark the visit locked so it stops retrying.`,
     metadata: {
       scheduledServiceId: String(service.id),
       scheduledDate: date,
@@ -678,6 +711,8 @@ async function raiseStuckHoldAlert(conn, candidate, nights, raiseAdminAlert) {
       nights,
       reasonCode,
       why,
+      ...(evidence ? { blockingEvidence: evidence } : {}),
+      ...(Array.isArray(unread) && unread.length ? { unread } : {}),
     },
   });
 }
@@ -776,5 +811,5 @@ function tallyOf(state) {
 module.exports = {
   KEY_PREFIX, RESOLVED_TITLE, STUCK_HOLD_KEY_PREFIX, STUCK_HOLD_RESOLVED_TITLE, REPEATED_HOLD_NIGHTS,
   REASON_CODE, noticeKey, newRunState, checkMove, writeOptions, assertNotGrouped, assertStillApproved, preferencesPrint, approvedSlotTaken, closeNotices, closeStuckNotices, escalateRepeatedHolds, statusAfterNotices, tallyOf,
-  _internals: { plannedMove, unreadSummary, countRecentHoldNights },
+  _internals: { plannedMove, unreadSummary, countRecentHoldNights, formatUnreadEvidence },
 };

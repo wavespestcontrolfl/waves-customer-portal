@@ -242,7 +242,7 @@ async function promiseLevelFacts(trx, deps, { id, dateStr }) {
 }
 
 /** Preload 24h reminder-sent, manual-SMS, and proofreader-hold lock sets ONCE per transaction (zero N+1 inside the lock). */
-async function preloadRecheckSets(trx, deps, { moveIds, dateStr }) {
+async function preloadRecheckSets(trx, deps, { moveIds, dateStr, lockSameNightAutoDispatch = false }) {
   const ids = [...new Set((moveIds || []).map(String))];
   const out = {};
   if (!ids.length) return out;
@@ -256,6 +256,9 @@ async function preloadRecheckSets(trx, deps, { moveIds, dateStr }) {
     out.manualSmsLocked = await deps.loadManualSmsTimePromiseIds(trx, moveRows, dateStr, deps.now());
   }
   out.proofreaderHeld = await deps.loadProofreaderHoldIds(trx, moveRows, dateStr, { throwOnError: true });
+  if (lockSameNightAutoDispatch && typeof deps.loadSameNightAutoDispatchMoveIds === 'function') {
+    out.movedByAutoDispatchToday = await deps.loadSameNightAutoDispatchMoveIds(trx, moveRows, dateStr, deps.now(), { throwOnError: true });
+  }
   return out;
 }
 
@@ -280,6 +283,14 @@ async function resolveRecheckProofreaderHold(trx, deps, row, dateStr, preloaded)
   return deps.loadProofreaderHoldIds(trx, [row], dateStr, { throwOnError: true });
 }
 
+async function resolveRecheckSameNightMove(trx, deps, row, dateStr, preloaded, enabled) {
+  if (preloaded) return preloaded;
+  if (enabled && typeof deps.loadSameNightAutoDispatchMoveIds === 'function') {
+    return deps.loadSameNightAutoDispatchMoveIds(trx, [row], dateStr, deps.now(), { throwOnError: true });
+  }
+  return null;
+}
+
 async function assertCustomerCommsFree(trx, row) {
   if (!row.customer_id || !trx || !trx.isTransaction || typeof trx.raw !== 'function') return;
   const locked = await require('../../utils/customer-comms-lock').tryLockCustomerComms(trx, row.customer_id);
@@ -291,7 +302,7 @@ async function assertCustomerCommsFree(trx, row) {
  * `toStart` is checked as well as the current start: a visit may not be moved INTO the 24-hour reach either.
  */
 async function recheckVisit(trx, deps, {
-  id, dateStr, toStart, allowSameTechSameCustomer = false, sent24: preloadedSent24, manualSmsLocked: preloadedManualSms, proofreaderHeld: preloadedProofreaderHeld,
+  id, dateStr, toStart, allowSameTechSameCustomer = false, lockSameNightAutoDispatch = false, sent24: preloadedSent24, manualSmsLocked: preloadedManualSms, proofreaderHeld: preloadedProofreaderHeld, movedByAutoDispatchToday: preloadedSameNight,
 }) {
   const visitHold = require('../visit-hold');
   const row = await trx('scheduled_services').where({ id }).first(
@@ -313,6 +324,7 @@ async function recheckVisit(trx, deps, {
   const sent24 = await resolveRecheckSent24(trx, deps, id, preloadedSent24);
   const manualSmsLocked = await resolveRecheckManualSms(trx, deps, row, dateStr, preloadedManualSms);
   const proofreaderHeld = await resolveRecheckProofreaderHold(trx, deps, row, dateStr, preloadedProofreaderHeld);
+  const movedByAutoDispatchToday = await resolveRecheckSameNightMove(trx, deps, row, dateStr, preloadedSameNight, lockSameNightAutoDispatch);
   const ctx = {
     dateStr,
     now: deps.now(),
@@ -323,6 +335,7 @@ async function recheckVisit(trx, deps, {
     sent24,
     manualSmsLocked,
     proofreaderHeld,
+    movedByAutoDispatchToday,
     // Whether the 24-hour reminder will still go out (it carries the new hour), read with the transaction; fails closed.
     ...(typeof deps.loadReminder24hOffIds === 'function' ? { reminder24hOff: await deps.loadReminder24hOffIds(trx, [row]) } : {}),
     ...(await toldLockFacts(trx, deps, { row, id, dateStr })),
@@ -501,9 +514,9 @@ async function writeDay(trx, deps, { dateStr, techId, fresh, moves, route, env =
   await deps.lockTechDays(trx, [{ techId, date: dateStr }, { techId: null, date: dateStr }]);
   await deps.lockDayRows(trx, dateStr);
   await verifyLockedDay(trx, deps, { dateStr, techId, fresh, route });
-  const preloaded = await preloadRecheckSets(trx, deps, { moveIds: moves.map((m) => m.id), dateStr });
+  const preloaded = await preloadRecheckSets(trx, deps, { moveIds: moves.map((m) => m.id), dateStr, lockSameNightAutoDispatch: true });
   for (const move of moves) {
-    await recheckVisit(trx, deps, { id: move.id, dateStr, toStart: move.toStart, allowSameTechSameCustomer: true, ...preloaded });
+    await recheckVisit(trx, deps, { id: move.id, dateStr, toStart: move.toStart, allowSameTechSameCustomer: true, lockSameNightAutoDispatch: true, ...preloaded });
   }
   const written = await writeMoves(trx, deps, { dateStr, moves });
   await assertNoClash(trx, deps, { dateStr, techId, written, route, fresh, env });

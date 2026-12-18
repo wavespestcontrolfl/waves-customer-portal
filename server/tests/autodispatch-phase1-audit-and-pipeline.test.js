@@ -1,0 +1,382 @@
+'use strict';
+
+const sameNightMoveLock = require('../services/auto-dispatch/same-night-move-lock');
+const dayReplan = require('../services/day-replan/index');
+const dayReplanApply = require('../services/day-replan/apply');
+const nightlyAuditEmail = require('../services/auto-dispatch/nightly-audit-email');
+const nightlyAuditPhase1 = require('../services/auto-dispatch/nightly-audit-phase1');
+const proofreaderNightly = require('../services/auto-dispatch/proofreader/nightly');
+
+function makeRescheduleConn({ rows = [], fail = false, isTransaction = false } = {}) {
+  const queries = [];
+  let savepointCalls = 0;
+  const conn = (table) => {
+    const state = { table, wheres: [], nested: [] };
+    const chain = {
+      where(...args) {
+        if (typeof args[0] === 'function') {
+          const sub = { branches: [] };
+          const builder = {
+            where(obj) { sub.branches.push(['where', obj]); return builder; },
+            orWhere(obj) { sub.branches.push(['orWhere', obj]); return builder; },
+          };
+          args[0].call(builder, builder);
+          state.nested.push(sub.branches);
+        } else {
+          state.wheres.push(args);
+        }
+        return chain;
+      },
+      whereIn(...args) { state.wheres.push(['in', ...args]); return chain; },
+      select() {
+        queries.push(state);
+        if (fail) return Promise.reject(new Error('reschedule_log db error'));
+        return Promise.resolve(table === 'reschedule_log' ? rows : []);
+      },
+    };
+    return chain;
+  };
+  conn.isTransaction = isTransaction;
+  conn.transaction = jest.fn(async (fn) => { savepointCalls += 1; return fn(conn); });
+  return { conn, queries, getSavepointCalls: () => savepointCalls };
+}
+
+describe('1. Same-night auto-dispatch move lock ($0 single-pipeline guard)', () => {
+  const now = new Date('2026-12-17T09:40:00Z'); // 4:40 AM ET
+
+  test('locks transactional auto-dispatch moves and repack neighbors using exact reschedule_log writer signatures', async () => {
+    const { conn, queries } = makeRescheduleConn({
+      rows: [
+        { scheduled_service_id: 'v-moved', new_window: '11:00:00-12:00:00' },
+        { scheduled_service_id: 'v-retime-later', new_window: '09:00:00-10:00:00' },
+        { scheduled_service_id: 'v-repack-neighbor', new_window: '13:00:00-14:00:00' },
+      ],
+    });
+    const rows = [
+      { id: 'v-moved', window_start: '11:00:00' },
+      { id: 'v-retime-later', window_start: '14:00:00' }, // human changed hour later -> no stale lock
+      { id: 'v-repack-neighbor', window_start: '13:00:00' },
+      { id: 'v-untouched', window_start: '10:00:00' },
+    ];
+    const locked = await sameNightMoveLock.loadSameNightAutoDispatchMoveIds(conn, rows, '2026-12-31', now);
+    expect([...locked].sort()).toEqual(['v-moved', 'v-repack-neighbor']);
+    expect(queries).toHaveLength(1);
+    expect(queries[0].table).toBe('reschedule_log');
+    expect(queries[0].wheres).toContainEqual(['new_date', '2026-12-31']);
+    expect(queries[0].nested).toEqual([[
+      ['where', { initiated_by: 'auto_dispatch', reason_code: 'auto_dispatch' }],
+      ['orWhere', { initiated_by: 'day_replan', reason_code: 'auto_dispatch_repack' }],
+    ]]);
+  });
+
+  test('fails closed with savepoint in planning mode, and throws in strict apply transaction mode', async () => {
+    const { conn, getSavepointCalls } = makeRescheduleConn({ fail: true, isTransaction: true });
+    const rows = [{ id: 'v1', window_start: '10:00:00' }, { id: 'v2', window_start: '11:00:00' }];
+    const locked = await sameNightMoveLock.loadSameNightAutoDispatchMoveIds(conn, rows, '2026-12-31', now, { throwOnError: false });
+    expect([...locked].sort()).toEqual(['v1', 'v2']);
+    expect(getSavepointCalls()).toBe(1);
+
+    await expect(
+      sameNightMoveLock.loadSameNightAutoDispatchMoveIds(conn, rows, '2026-12-31', now, { throwOnError: true }),
+    ).rejects.toThrow('reschedule_log db error');
+  });
+
+  test('day-replan fixedReason locks moved_by_auto_dispatch_today and limitToldShift does not loosen it', () => {
+    const row = {
+      id: 'v-moved',
+      status: 'confirmed',
+      is_recurring: true,
+      recurring_parent_id: 'parent-1',
+      window_start: '11:00:00',
+      technician_id: 'tech-1',
+      customer_id: 'cust-1',
+    };
+    const ctx = {
+      dateStr: '2026-12-31',
+      now,
+      visitCounts: new Map(),
+      customerCounts: new Map(),
+      sent24: new Set(),
+      reminder24hOff: new Set(),
+      manualSmsLocked: new Set(),
+      proofreaderHeld: new Set(),
+      movedByAutoDispatchToday: new Set(['v-moved']),
+      toldLock: false,
+    };
+    expect(dayReplan._internals.fixedReason(row, ctx)).toBe('moved_by_auto_dispatch_today');
+
+    // limitToldShift only loosens time_told / first_or_one_time, never moved_by_auto_dispatch_today
+    const entries = [{ row, why: 'moved_by_auto_dispatch_today', pref: null, prefSource: null }];
+    dayReplan._internals.limitToldShift(entries, new Map([['v-moved', 11 * 60]]), new Map([['v-moved', 11 * 60]]));
+    expect(entries[0].why).toBe('moved_by_auto_dispatch_today');
+  });
+
+  test('day-replan apply preloadRecheckSets and recheckVisit block visits moved by auto-dispatch tonight', async () => {
+    const mockTrx = (table) => {
+      let excludedSelf = false;
+      const chain = {
+        where() { return chain; },
+        whereIn() { return chain; },
+        whereNot() { excludedSelf = true; return chain; },
+        whereNotIn() { return chain; },
+        whereRaw() { return chain; },
+        whereNull() { return chain; },
+        select() {
+          if (table === 'scheduled_services' && !excludedSelf) {
+            return Promise.resolve([{ id: 'v-moved', customer_id: 'cust-1', window_start: '11:00:00' }]);
+          }
+          return Promise.resolve([]);
+        },
+        first() {
+          if (table === 'scheduled_services') {
+            return Promise.resolve({
+              id: 'v-moved',
+              status: 'confirmed',
+              technician_id: 'tech-1',
+              window_start: '11:00:00',
+              window_end: '12:00:00',
+              customer_id: 'cust-1',
+              property_id: null,
+              visit_id: null,
+              reservation_expires_at: null,
+              auto_dispatch_locked: false,
+              auto_dispatch_excluded: false,
+              estimated_duration_minutes: 60,
+              is_recurring: true,
+              recurring_parent_id: 'parent-1',
+            });
+          }
+          return Promise.resolve(null);
+        },
+      };
+      return chain;
+    };
+    const deps = {
+      now: () => now,
+      fixedReason: dayReplan._internals.fixedReason,
+      toldFactsOf: dayReplan._internals.toldFactsOf,
+      excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'],
+      loadReminder24hSent: jest.fn(async () => new Set()),
+      loadProofreaderHoldIds: jest.fn(async () => new Set()),
+      loadSameNightAutoDispatchMoveIds: jest.fn(async () => new Set(['v-moved'])),
+      loadPromiseFacts: jest.fn(async () => new Map()),
+      loadSetTime: jest.fn(async () => new Map()),
+      isPersonPlacedVisit: jest.fn(async () => ({ placed: false })),
+    };
+
+    // Default (booking-make-room / full-day-repack callers) does NOT enforce same-night lock
+    const sharedPreloaded = await dayReplanApply._internals.preloadRecheckSets(mockTrx, deps, {
+      moveIds: ['v-moved'],
+      dateStr: '2026-12-31',
+    });
+    expect(sharedPreloaded.movedByAutoDispatchToday).toBeUndefined();
+    expect(deps.loadSameNightAutoDispatchMoveIds).not.toHaveBeenCalled();
+
+    // Nightly day-replan opts in explicitly on both preload and recheck
+    const preloaded = await dayReplanApply._internals.preloadRecheckSets(mockTrx, deps, {
+      moveIds: ['v-moved'],
+      dateStr: '2026-12-31',
+      lockSameNightAutoDispatch: true,
+    });
+    expect(preloaded.movedByAutoDispatchToday.has('v-moved')).toBe(true);
+    expect(deps.loadSameNightAutoDispatchMoveIds).toHaveBeenCalledWith(
+      mockTrx,
+      [{ id: 'v-moved', customer_id: 'cust-1', window_start: '11:00:00' }],
+      '2026-12-31',
+      now,
+      { throwOnError: true },
+    );
+
+    await expect(dayReplanApply._internals.recheckVisit(mockTrx, deps, {
+      id: 'v-moved',
+      dateStr: '2026-12-31',
+      toStart: 9 * 60,
+      lockSameNightAutoDispatch: true,
+      ...preloaded,
+    })).rejects.toThrow(/moved_by_auto_dispatch_today/);
+  });
+});
+
+describe('2. Nightly auto-dispatch audit email (Phase 1 visibility & signal cleanup)', () => {
+  const {
+    composeNightlyAuditEmail,
+    buildUnplannableDayIssues,
+    buildDoubleMoveIssues,
+    buildUnsureHoldIssues,
+    formatPackGainTag,
+    formatGpsRealityLine,
+    extractUnplannablePlans,
+    extractHighWasteDays,
+  } = nightlyAuditEmail._private;
+
+  test('surfaces no_feasible_order and search_budget_exceeded with near-term high severity', () => {
+    const plans = [
+      { service_date: '2026-12-19', technician_id: 't1', stop_count: 10, current_drive_min: 228, accepted: false, reason: 'no_feasible_order' },
+      { service_date: '2026-12-30', technician_id: 't1', stop_count: 10, current_drive_min: 200, accepted: false, reason: 'no_feasible_order' },
+      { service_date: '2026-12-28', technician_id: 't1', stop_count: 11, current_drive_min: 190, accepted: false, reason: 'search_budget_exceeded' },
+      { service_date: '2026-12-26', technician_id: 't1', stop_count: 1, current_drive_min: 30, accepted: false, reason: 'no_feasible_order' },
+    ];
+    const unplannable = extractUnplannablePlans(plans);
+    expect(unplannable).toHaveLength(3);
+
+    const issues = buildUnplannableDayIssues({ unplannablePlans: unplannable }, '2026-12-17');
+    expect(issues).toEqual([
+      expect.objectContaining({ severity: 'high', text: expect.stringMatching(/no feasible order on Sat Dec 19.*10 stops.*228 est\. drive min/) }),
+      expect.objectContaining({ severity: 'medium', text: expect.stringMatching(/hit its search cap on Mon Dec 28.*11 stops/) }),
+      expect.objectContaining({ severity: 'medium', text: expect.stringMatching(/no feasible order on Wed Dec 30.*10 stops.*200 est\. drive min/) }),
+    ]);
+  });
+
+  test('explains 0-minute packing gains accurately and uses planned_drive_min for applied plans', () => {
+    // Positive block widening reads stored baseline close_gaps.now.slots
+    const gainTag = formatPackGainTag({
+      reason: 'packed',
+      close_gaps: {
+        now: { biggestMin: 255, slots: 3 },
+        p1: { endSavedMin: 105, gainMin: 90, packed: { biggestMin: 345, slots: 4 } },
+      },
+    });
+    expect(gainTag).toBe(' (finishes 1h 45m earlier, widens open block +90m to 345m, +1 slot)');
+
+    // Accepted for ends_earlier alone (no new block width) labels final availability accurately
+    const finalOnlyTag = formatPackGainTag({
+      reason: 'packed',
+      close_gaps: {
+        now: { biggestMin: 180, slots: 2 },
+        p1: { endSavedMin: 60, gainMin: 0, packed: { biggestMin: 180, slots: 2 } },
+      },
+    });
+    expect(finalOnlyTag).toBe(' (finishes 1h earlier, leaves 180-min open block / 2 slots)');
+
+    const waste = extractHighWasteDays([
+      { service_date: '2026-12-18', technician_id: 't1', stop_count: 7, current_drive_min: 212, apply_status: null },
+      // Applied plan reduced drive to 15 min/stop -> must NOT warn using stale current_drive_min
+      { service_date: '2026-12-21', technician_id: 't1', stop_count: 6, current_drive_min: 180, planned_drive_min: 90, apply_status: 'applied' },
+      { service_date: '2026-12-22', technician_id: 't1', stop_count: 4, current_drive_min: 60 },
+      { service_date: '2026-12-29', technician_id: 't1', stop_count: 5, current_drive_min: 159 },
+    ]);
+    expect(waste).toEqual([
+      { date: '2026-12-29', stops: 5, driveMin: 159, perStop: 32 },
+      { date: '2026-12-18', stops: 7, driveMin: 212, perStop: 30 },
+    ]);
+  });
+
+  test('flags audit + repack double-moves, pairs only explicit co-visits, and deduplicates physical GPS stops', () => {
+    const doubleIssues = buildDoubleMoveIssues(
+      [
+        { scheduled_service_id: 'svc-1', first_name: 'Casey', last_name: 'Rivera', city: 'Sarasota', new_scheduled_date: '2026-12-31' },
+        { scheduled_service_id: 'svc-2', first_name: 'Morgan', last_name: 'Lee', city: 'Venice', new_date: '2026-12-31' },
+      ],
+      { appliedServiceIds: ['svc-1', 'svc-2'] },
+    );
+    expect(doubleIssues).toHaveLength(2);
+    expect(doubleIssues[0].text).toMatch(/Same-night double-move: Casey Rivera \(Sarasota\) \(2026-12-31\)/);
+    expect(doubleIssues[1].text).toMatch(/Same-night double-move: Morgan Lee \(Venice\) \(2026-12-31\)/);
+
+    // Explicit visit_id pair collapses; unrelated holds for same customer name stay separate
+    const holdIssues = buildUnsureHoldIssues([
+      {
+        scheduled_service_id: 'h1',
+        customer_id: 'c-taylor',
+        visit_id: 'vis-100',
+        reason_code: 'PROOFREADER_UNSURE',
+        first_name: 'Taylor',
+        last_name: 'Brooks',
+        city: 'Lakewood Ranch',
+        old_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 24 } },
+        constraints_checked: { proofreader: { why: 'record_incomplete', unread: [{ channel: 'email', reason: 'sender_not_verified', at: '2026-10-12 09:00' }] } },
+      },
+      {
+        scheduled_service_id: 'h2',
+        customer_id: 'c-taylor',
+        visit_id: 'vis-100',
+        reason_code: 'PROOFREADER_UNSURE',
+        first_name: 'Taylor',
+        last_name: 'Brooks',
+        city: 'Lakewood Ranch',
+        old_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 8 } },
+        constraints_checked: { proofreader: { why: 'record_incomplete', unread: [{ channel: 'email', reason: 'sender_not_verified', at: '2026-10-12 09:00' }] } },
+      },
+      {
+        scheduled_service_id: 'h3',
+        customer_id: 'c-taylor',
+        visit_id: null,
+        reason_code: 'PROOFREADER_UNSURE',
+        first_name: 'Taylor',
+        last_name: 'Brooks',
+        city: 'Lakewood Ranch',
+        old_scheduled_date: '2027-01-22',
+        route_metrics_snapshot: { road: { saving_minutes: 12 } },
+        constraints_checked: { proofreader: { why: 'record_incomplete', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      {
+        scheduled_service_id: 'h4',
+        customer_id: 'c-jordan',
+        reason_code: 'PROOFREADER_UNSURE',
+        first_name: 'Jordan',
+        last_name: 'Park',
+        city: 'Sarasota',
+        old_scheduled_date: '2027-01-08',
+        route_metrics_snapshot: { drive_saving_minutes: 55 },
+        constraints_checked: { proofreader: { why: 'kept_unsure', entry_id: 'E1', unread: [{ channel: 'text', reason: 'time_masked' }] } },
+      },
+    ]);
+    expect(holdIssues).toHaveLength(3);
+    expect(holdIssues[0].text).toMatch(/Taylor Brooks.*~24 min.*\(\+1 paired visit\).*unverified email sender \(2026-10-12\)/);
+    expect(holdIssues[1].text).toMatch(/Taylor Brooks \(Lakewood Ranch\) \(2027-01-22, ~12 min\):/);
+    expect(holdIssues[2].text).toMatch(/Jordan Park.*~55 min.*time masked near access code in text/);
+
+    // Physical GPS deduplication: drive counted once per arrival, on-site once per leg_group_key, null miles flagged partial
+    const dedupGps = nightlyAuditPhase1.summarizePhysicalGpsRows([
+      { scheduled_service_id: 's1', technician_id: 't1', service_date: '2026-12-16', gps_arrived_at: '2026-12-16T14:00:00Z', leg_group_key: 'g1', drive_minutes: 20, drive_miles: 10.5, gps_on_site_minutes: 15 },
+      { scheduled_service_id: 's2', technician_id: 't1', service_date: '2026-12-16', gps_arrived_at: '2026-12-16T14:00:00Z', leg_group_key: 'g1', drive_minutes: 20, drive_miles: 10.5, gps_on_site_minutes: 15 },
+      { scheduled_service_id: 's2b', technician_id: 't1', service_date: '2026-12-16', gps_arrived_at: '2026-12-16T14:00:00Z', leg_group_key: 'g1b', drive_minutes: 20, drive_miles: 10.5, gps_on_site_minutes: 15 },
+      { scheduled_service_id: 's3', technician_id: 't1', service_date: '2026-12-16', gps_arrived_at: '2026-12-16T15:10:00Z', leg_group_key: 'g2', drive_minutes: 15, drive_miles: null, gps_on_site_minutes: 25 },
+    ], '2026-12-16');
+    expect(dedupGps).toEqual({ date: '2026-12-16', matched: 2, driveMin: 35, driveMiles: 10.5, milesIncomplete: true, onsiteMin: 55 });
+    expect(formatGpsRealityLine(dedupGps)).toContain('(10.5+ mi partial)');
+
+    const gpsLine = formatGpsRealityLine({ date: '2026-12-16', matched: 7, driveMin: 144, driveMiles: 66.4, onsiteMin: 181 });
+    expect(gpsLine).toBe("Yesterday's truck GPS (Wed Dec 16): 7 matched stops · 144 min driving (66.4 mi) · 181 min on-site · 44% windshield.");
+
+    const composed = composeNightlyAuditEmail({
+      todayEt: '2026-12-17',
+      run: { status: 'completed', total_evaluated: 103, total_skipped: 27, total_failed: 0 },
+      moves: [],
+      failures: [],
+      proofreaderHolds: [],
+      unexpectedSms: [],
+      overlaps: [],
+      splitVisits: [],
+      yesterdayGps: { date: '2026-12-16', matched: 7, driveMin: 144, driveMiles: 66.4, onsiteMin: 181 },
+      dayReplan: {
+        status: 'ran',
+        mode: 'apply',
+        appliedLines: ['Thu Dec 31: Casey Rivera 11 AM → 9 AM. Tighter schedule (finishes 1h 45m earlier). Drive +0 min (est.).'],
+        appliedCustomerCount: 1,
+        appliedServiceIds: ['svc-1'],
+        unappliedOverlapLines: [],
+        unplannablePlans: [{ service_date: '2026-12-30', stop_count: 10, current_drive_min: 200, accepted: false, reason: 'no_feasible_order' }],
+        highWasteDays: [{ date: '2026-12-18', stops: 7, driveMin: 212, perStop: 30 }],
+        impact: { lines: [] },
+      },
+    });
+    expect(composed.text).toContain("Yesterday's truck GPS (Wed Dec 16):");
+    expect(composed.text).toContain('no feasible order on Wed Dec 30');
+    expect(composed.text).toContain('High-Drive Upcoming Days (1):');
+    expect(composed.text).toContain('Fri Dec 18: 7 stops, ~212 est. drive min (~30 min/stop).');
+    expect(composed.text).not.toContain('Needs Adam');
+  });
+});
+
+describe('3. Repeated proofreader hold alert includes exact unread evidence (without weakening locks)', () => {
+  test('formatUnreadEvidence renders plain channel + reason without leaking raw customer words', () => {
+    const text = proofreaderNightly._internals.formatUnreadEvidence([
+      { channel: 'email', reason: 'sender_not_verified', at: '2026-10-12 09:00' },
+      { channel: 'text', reason: 'time_masked' },
+    ]);
+    expect(text).toBe('unverified email sender (2026-10-12); time masked near access code in text');
+  });
+});
