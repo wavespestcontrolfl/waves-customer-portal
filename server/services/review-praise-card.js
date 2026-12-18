@@ -29,7 +29,6 @@ const PRAISE_COOLDOWN_DAYS = 90;
 const UNSOLICITED_EXPIRY_HOURS = 48;
 const CHECKIN_FALLBACK_HOURS = 24;
 const CLAIM_LEASE_MS = 2 * 60 * 1000; // crashed/interrupted approval claims auto-recover after 2 min
-const LANE_ID = 'review_praise_classifier';
 
 // 5 pre-verified static templates ($0 drafting). Every template + 12-char name
 // + "\n\nhttps://portal.wavespestcontrol.com/l/12345" fits 1 GSM-7 segment (<=160).
@@ -68,11 +67,11 @@ const AUTO_RESPONDER_RE = /\b(?:operations?\s+hours\s+are|business\s+hours\s+are
 
 const BARE_COURTESY_RE = /^(?:ok(?:ay)?|k|kk|yes|yep|yeah|yup|no|nope|sure|thanks?(?:\s+you)?(?:\s+so\s+much)?|ty|thx|got\s+it|sounds\s+good|great|awesome|perfect|cool|will\s+do|see\s+you(?:\s+then)?|appreciated?)[.!?\s]*$/i;
 
-const COMPLAINT_OR_ISSUE_RE = /\b(?:still\s+(?:seeing|have|having|getting|a\s+problem)|not\s+working|didn'?t\s+work|never\s+showed|no\s+show|cancel(?:led|ed|ing)?|refund|overcharg|double\s+charg|wrong\s+amount|damage[ds]?|broke|broken|stained|dead\s+(?:tree|plant|shrub|grass|lawn)|brown\s+(?:spot|patch|grass)|terrible|horrible|worst|unhappy|upset|mad|angry|frustrat|disappoint|complaint|missed\s+(?:the|my|our)|forgot\s+to|left\s+(?:the\s+)?gate\s+open|bugs?\s+(?:are\s+)?back|ants?\s+(?:are\s+)?back|roaches?|bed\s*bugs?|rats?|mice|fleas?|made\s+me\s+sick|sold\s+our\s+house|moving\s+out|decided\s+to\s+try|other\s+company|haven'?t\s+seen\s+a\s+report)\b/i;
+const COMPLAINT_OR_ISSUE_RE = /\b(?:still\s+(?:seeing|have|having|getting|a\s+problem)|not\s+working|didn'?t\s+work|never\s+showed|no\s+show|cancel(?:led|ed|ing)?|refund|overcharg|double\s+charg|wrong\s+amount|damage[ds]?|broke|broken|stained|dead\s+(?:tree|plant|shrub|grass|lawn)|brown\s+(?:spot|patch|grass)|terrible|horrible|worst|unhappy|upset|mad|angry|frustrat|disappoint|complaint|missed\s+(?:the|my|our)|forgot\s+to|left\s+(?:the\s+)?gate\s+open|(?:bugs?|ants?|roaches?|bed\s*bugs?|rats?|mice|fleas?)\s+(?:are\s+)?back|made\s+me\s+sick|sold\s+our\s+house|moving\s+out|decided\s+to\s+try|other\s+company|haven'?t\s+seen\s+a\s+report)\b/i;
 
 const OPEN_QUESTION_RE = /\b(?:can\s+you|could\s+you|would\s+you|when\s+(?:are|will|is|can)|what\s+time|how\s+much|reschedule|move\s+(?:my|our|the)\s+(?:visit|appointment|service)|change\s+(?:my|our|the)\s+(?:day|date|time|card|payment)|invoice|bill(?:ing)?|charge\s+my|autopay|auto\s*pay|pay\s+(?:my|the)|quote|estimate|price|cost|come\s+back|re-?service|skip\s+(?:this|next)|pause|stop\s+(?:all\s+)?(?:pest|lawn|service)|call\s+me|give\s+me\s+a\s+call|just\s+(?:wanted\s+to\s+)?confirm(?:ing)?|for\s+confirming|lockbox|clean\/sanitize|remove\s+the\s+traps|stick\s+to\s+email|heads\s+up\s+by\s+text)\b/i;
 
-const SUBSTANTIVE_PRAISE_RE = /\b(?:all\s+(?:clear|quiet|gone)|no\s+more\s+(?:ants?|bugs?|wasps?|bees?|spiders?|mosquit|daubers?|activity|issues?|problems?)|(?:ants?|bugs?|wasps?|bees?|spiders?|mosquit\w*|daubers?)\s+(?:just\s+|are\s+|have\s+)?(?:gone|disappeared|cleared|all\s+gone)|haven'?t\s+seen\s+(?:a\s+one|any|a\s+single)|worked\s+(?:great|well|wonders|like\s+a\s+charm)|very\s+effective|seems\s+(?:very\s+)?effective|looks?\s+(?:great|good|amazing|awesome|wonderful|fantastic|so\s+much\s+better|much\s+better)|everything\s+(?:was|is|looks?)\s+(?:great|excellent|awesome|wonderful|amazing|clear|quiet)|(?:great|awesome|amazing|wonderful|fantastic|excellent|outstanding|phenomenal|superb|stellar)\s+(?:job|work|service|tech|technician|team|crew|experience)|did\s+(?:a\s+|an\s+)?(?:great|awesome|amazing|wonderful|fantastic|excellent|thorough)\s+job|highly\s+recommend|love\s+(?:waves|you\s+guys|your\s+(?:service|team|company))|(?:so|very|super|really)\s+(?:happy|pleased|impressed|satisfied|grateful)|thank\s+you\s+so\s+much\s+for\s+(?:coming|taking\s+care|getting|helping|the\s+great|your\s+great)|appreciate\s+(?:you|you\s+guys|you\s+man|all\s+you)|best\s+(?:pest|lawn|service|company)|so\s+(?:polite|friendly|professional|thorough|courteous|helpful|kind|knowledgeable))\b/i;
+const SUBSTANTIVE_PRAISE_RE = /\b(?:all\s+(?:clear|quiet|gone)|no\s+more\s+(?:ants?|bugs?|roaches?|rats?|mice|fleas?|wasps?|bees?|spiders?|mosquit|daubers?|activity|issues?|problems?)|(?:ants?|bugs?|roaches?|rats?|mice|fleas?|wasps?|bees?|spiders?|mosquit\w*|daubers?)\s+(?:just\s+|are\s+|have\s+)?(?:gone|disappeared|cleared|all\s+gone)|haven'?t\s+seen\s+(?:a\s+one|any|a\s+single)|worked\s+(?:great|well|wonders|like\s+a\s+charm)|very\s+effective|seems\s+(?:very\s+)?effective|looks?\s+(?:great|good|amazing|awesome|wonderful|fantastic|so\s+much\s+better|much\s+better)|everything\s+(?:was|is|looks?)\s+(?:great|excellent|awesome|wonderful|amazing|clear|quiet)|(?:great|awesome|amazing|wonderful|fantastic|excellent|outstanding|phenomenal|superb|stellar)\s+(?:job|work|service|tech|technician|team|crew|experience)|did\s+(?:a\s+|an\s+)?(?:great|awesome|amazing|wonderful|fantastic|excellent|thorough)\s+job|highly\s+recommend|love\s+(?:waves|you\s+guys|your\s+(?:service|team|company))|(?:so|very|super|really)\s+(?:happy|pleased|impressed|satisfied|grateful)|thank\s+you\s+so\s+much\s+for\s+(?:coming|taking\s+care|getting|helping|the\s+great|your\s+great)|appreciate\s+(?:you|you\s+guys|you\s+man|all\s+you)|best\s+(?:pest|lawn|service|company)|so\s+(?:polite|friendly|professional|thorough|courteous|helpful|kind|knowledgeable))\b/i;
 
 const BANNED_CUSTOM_COPY_RE = /\b(?:google\s+review|5[\s-]*star|five[\s-]*star|positive\s+review|if\s+you(?:'re|\s+are)\s+happy|discount|credit|gift\s*card|free\s+visit|waves\s+pest\s+control)\b/i;
 
@@ -141,7 +140,7 @@ async function invokePraiseClassifierModel(body, invokeModel) {
       jsonMode: true,
       maxTokens: 120,
       timeoutMs: 6000,
-      laneId: LANE_ID,
+      laneId: 'review_praise_classifier',
       promptVersion: 'v1',
     });
   return parseClassifierJson(raw?.parsed ?? raw?.text ?? raw);

@@ -27,6 +27,8 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
     expect(Praise.preScreenPraiseCandidate("Great job Adam..haven't seen a one.").candidate).toBe(true);
     expect(Praise.preScreenPraiseCandidate('Hi Adam, sure thing, everything was excellent!').candidate).toBe(true);
     expect(Praise.preScreenPraiseCandidate('Hey Adam looks good here no traps popped in or out').candidate).toBe(true);
+    expect(Praise.preScreenPraiseCandidate('The roaches are gone, great job!').candidate).toBe(true);
+    expect(Praise.preScreenPraiseCandidate('No more fleas, everything looks great!').candidate).toBe(true);
 
     // Must skip at $0 without calling the LLM:
     expect(Praise.preScreenPraiseCandidate('Thanks!').reason).toBe('too_short');
