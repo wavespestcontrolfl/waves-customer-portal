@@ -1,21 +1,86 @@
 'use strict';
 
 /**
- * Overlap window & co-visit deduplication helpers for nightly-audit-email.js ($0/mo, read-only).
+ * Overlap window (reusing visit-capacity.js occupiedRows) & co-visit deduplication
+ * helpers for nightly-audit-email.js ($0/mo, read-only).
  */
 const { toDateStr } = require('./dates');
 const { samePlace } = require('./current-conflict');
+const { allocationKey, occupiedRows } = require('../scheduling/visit-capacity');
 const { SHARED_WINDOW_MAX_WIDTH_MIN } = require('../scheduling/shared-arrival-windows');
 
 const fmtDate = (val) => toDateStr(val) || '?';
 
-const effectiveEndMinutesSql = (a) => `GREATEST(
-  COALESCE(
-    CASE WHEN ${a}.window_end > ${a}.window_start THEN EXTRACT(EPOCH FROM ${a}.window_end) / 60.0 END,
-    EXTRACT(EPOCH FROM ${a}.window_start) / 60.0 + COALESCE(NULLIF(GREATEST(${a}.estimated_duration_minutes, 0), 0), 60)
-  ),
-  EXTRACT(EPOCH FROM ${a}.window_start) / 60.0 + COALESCE(NULLIF(GREATEST(${a}.estimated_duration_minutes, 0), 0), 0)
-)`;
+function effectiveEndMin(occ) {
+  if (occ.startMin == null) return null;
+  if (allocationKey(occ)) return occ.endMin;
+  const posDur = Number(occ.estimated_duration_minutes) > 0 ? Number(occ.estimated_duration_minutes) : 0;
+  const validEnd = occ.endMin != null && occ.endMin > occ.startMin ? occ.endMin : null;
+  const baseEnd = validEnd ?? (occ.startMin + (posDur || 60));
+  return Math.max(baseEnd, occ.startMin + posDur);
+}
+
+function toOverlapPairRow(a, b) {
+  const [first, second] = String(a.id) <= String(b.id) ? [a, b] : [b, a];
+  return {
+    scheduled_date: first.scheduled_date,
+    technician_id: first.technician_id,
+    tech: first.tech || second.tech || null,
+    id_a: first.id, customer_id_a: first.customer_id, property_id_a: first.property_id,
+    visit_id_a: first.visit_id, status_a: first.status,
+    start_a: first.window_start, end_a: first.window_end, dur_a: first.estimated_duration_minutes,
+    svc_a: first.service_type, rpv_a: first.reservation_policy_version, rsm_a: first.reservation_service_mix,
+    held_a: first.held_at, locked_a: first.auto_dispatch_locked, cust_a: first.customer_name,
+    addr1_a: first.service_address_line1, addr2_a: first.service_address_line2,
+    addr_city_a: first.service_address_city, addr_zip_a: first.service_address_zip,
+    cust_addr1_a: first.customer_address_line1, cust_addr2_a: first.customer_address_line2,
+    cust_city_a: first.customer_city, cust_state_a: first.customer_state, cust_zip_a: first.customer_zip,
+    id_b: second.id, customer_id_b: second.customer_id, property_id_b: second.property_id,
+    visit_id_b: second.visit_id, status_b: second.status,
+    start_b: second.window_start, end_b: second.window_end, dur_b: second.estimated_duration_minutes,
+    svc_b: second.service_type, rpv_b: second.reservation_policy_version, rsm_b: second.reservation_service_mix,
+    held_b: second.held_at, locked_b: second.auto_dispatch_locked, cust_b: second.customer_name,
+    addr1_b: second.service_address_line1, addr2_b: second.service_address_line2,
+    addr_city_b: second.service_address_city, addr_zip_b: second.service_address_zip,
+    cust_addr1_b: second.customer_address_line1, cust_addr2_b: second.customer_address_line2,
+    cust_city_b: second.customer_city, cust_state_b: second.customer_state, cust_zip_b: second.customer_zip,
+  };
+}
+
+function collectDayOverlaps(dayStops, out) {
+  const occupied = occupiedRows(dayStops).map((o) => ({ ...o, effectiveEnd: effectiveEndMin(o) }));
+  for (let i = 0; i < occupied.length; i += 1) {
+    const a = occupied[i];
+    if (a.startMin == null || a.effectiveEnd == null) continue;
+    for (let j = i + 1; j < occupied.length; j += 1) {
+      const b = occupied[j];
+      if (b.startMin == null || b.effectiveEnd == null) continue;
+      if (String(a.customer_id) === String(b.customer_id)) continue;
+      if (a.startMin < b.effectiveEnd && b.startMin < a.effectiveEnd) {
+        out.push(toOverlapPairRow(a, b));
+      }
+    }
+  }
+}
+
+function findScheduledOverlaps(stops = []) {
+  const byTechDay = new Map();
+  for (const s of stops) {
+    if (!s || s.technician_id == null || !s.window_start) continue;
+    const key = `${fmtDate(s.scheduled_date)}|${s.technician_id}`;
+    if (!byTechDay.has(key)) byTechDay.set(key, []);
+    byTechDay.get(key).push(s);
+  }
+  const out = [];
+  for (const dayStops of byTechDay.values()) {
+    if (dayStops.length >= 2) collectDayOverlaps(dayStops, out);
+  }
+  return out.sort((x, y) => (
+    fmtDate(x.scheduled_date).localeCompare(fmtDate(y.scheduled_date))
+    || String(x.start_a || '').localeCompare(String(y.start_a || ''))
+    || String(x.id_a || '').localeCompare(String(y.id_a || ''))
+  ));
+}
 
 function exceedsSharedDuration(row) {
   const maxSharedMin = SHARED_WINDOW_MAX_WIDTH_MIN || 60;
@@ -25,10 +90,12 @@ function exceedsSharedDuration(row) {
 function toSharedOverlapStop(row, suffix) {
   return {
     id: row[`id_${suffix}`], technician_id: row.technician_id,
+    customer_id: row[`customer_id_${suffix}`], scheduled_date: row.scheduled_date,
     visit_id: row[`visit_id_${suffix}`], status: row[`status_${suffix}`],
     window_start: row[`start_${suffix}`], window_end: row[`end_${suffix}`],
     estimated_duration_minutes: row[`dur_${suffix}`], service_type: row[`svc_${suffix}`],
-    reservation_policy_version: row[`rpv_${suffix}`], held_at: row[`held_${suffix}`],
+    reservation_policy_version: row[`rpv_${suffix}`], reservation_service_mix: row[`rsm_${suffix}`],
+    held_at: row[`held_${suffix}`],
   };
 }
 
@@ -92,7 +159,7 @@ function dedupeOverlaps(rows = []) {
 }
 
 module.exports = {
-  effectiveEndMinutesSql,
+  findScheduledOverlaps,
   exceedsSharedDuration,
   toSharedOverlapStop,
   dedupeOverlaps,

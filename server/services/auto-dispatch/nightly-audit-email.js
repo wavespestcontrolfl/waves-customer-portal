@@ -24,7 +24,7 @@ const {
   sharedArrivalWindowsLive, isHardConflictRow, canShareHour, MAX_STOPS_PER_SHARED_HOUR,
 } = require('../scheduling/shared-arrival-windows');
 const {
-  effectiveEndMinutesSql, exceedsSharedDuration, toSharedOverlapStop, dedupeOverlaps,
+  findScheduledOverlaps, exceedsSharedDuration, toSharedOverlapStop, dedupeOverlaps,
 } = require('./nightly-audit-overlaps');
 const { dayReplanMode } = require('../../config/feature-gates');
 const {
@@ -407,6 +407,7 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, ru
     .select(
       'l.auto_dispatch_run_id', 'l.scheduled_service_id', 'l.customer_id', 'l.action', 'l.reason_code', 'l.reason_description',
       'l.old_scheduled_date', 'l.old_window_start', 'l.new_scheduled_date', 'l.new_window_start',
+      'l.old_technician_id', 'l.new_technician_id',
       'l.created_at', 'l.route_metrics_snapshot', 'l.constraints_checked', 'l.error_message',
       'c.first_name', 'c.last_name', 'c.city', 'ss.service_type', 'ss.visit_id', 'ss.property_id',
       'ss.is_recurring', 'ss.recurring_parent_id', 'ss.source_estimate_id',
@@ -437,46 +438,27 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, ru
   return { moves, repackMoves, failures, proofreaderHolds, rainBlocks, unexpectedSms, protectedMoves };
 }
 
-function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
-  return conn.raw(`
-    SELECT a.scheduled_date, a.technician_id, t.name AS tech,
-           a.id AS id_a, a.customer_id AS customer_id_a, a.property_id AS property_id_a,
-           a.visit_id AS visit_id_a, a.status AS status_a,
-           a.window_start AS start_a, a.window_end AS end_a, a.estimated_duration_minutes AS dur_a,
-           a.service_type AS svc_a, a.reservation_policy_version AS rpv_a, a.held_at AS held_a, a.auto_dispatch_locked AS locked_a,
-           a.service_address_line1 AS addr1_a, a.service_address_line2 AS addr2_a,
-           a.service_address_city AS addr_city_a, a.service_address_zip AS addr_zip_a,
-           ca.address_line1 AS cust_addr1_a, ca.address_line2 AS cust_addr2_a,
-           ca.city AS cust_city_a, ca.state AS cust_state_a, ca.zip AS cust_zip_a,
-           ca.first_name || ' ' || ca.last_name AS cust_a,
-           b.id AS id_b, b.customer_id AS customer_id_b, b.property_id AS property_id_b,
-           b.visit_id AS visit_id_b, b.status AS status_b,
-           b.window_start AS start_b, b.window_end AS end_b, b.estimated_duration_minutes AS dur_b,
-           b.service_type AS svc_b, b.reservation_policy_version AS rpv_b, b.held_at AS held_b, b.auto_dispatch_locked AS locked_b,
-           b.service_address_line1 AS addr1_b, b.service_address_line2 AS addr2_b,
-           b.service_address_city AS addr_city_b, b.service_address_zip AS addr_zip_b,
-           cb.address_line1 AS cust_addr1_b, cb.address_line2 AS cust_addr2_b,
-           cb.city AS cust_city_b, cb.state AS cust_state_b, cb.zip AS cust_zip_b,
-           cb.first_name || ' ' || cb.last_name AS cust_b
-    FROM scheduled_services a
-    JOIN scheduled_services b
-      ON a.scheduled_date = b.scheduled_date
-     AND a.technician_id = b.technician_id
-     AND a.id < b.id
-     AND a.customer_id <> b.customer_id
-     AND a.window_start IS NOT NULL AND b.window_start IS NOT NULL
-     AND (EXTRACT(EPOCH FROM a.window_start) / 60.0) < ${effectiveEndMinutesSql('b')}
-     AND (EXTRACT(EPOCH FROM b.window_start) / 60.0) < ${effectiveEndMinutesSql('a')}
-    LEFT JOIN customers ca ON ca.id = a.customer_id
-    LEFT JOIN customers cb ON cb.id = b.customer_id
-    LEFT JOIN technicians t ON t.id = a.technician_id
-    WHERE a.scheduled_date BETWEEN ? AND ?
-      AND a.status IN ('pending', 'confirmed')
-      AND b.status IN ('pending', 'confirmed')
-      ${heldSqlGuard('a')}
-      ${heldSqlGuard('b')}
-    ORDER BY a.scheduled_date, a.window_start
+async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
+  const res = await conn.raw(`
+    SELECT s.id, s.scheduled_date, s.technician_id, t.name AS tech,
+           s.customer_id, s.property_id, s.visit_id, s.status,
+           s.window_start, s.window_end, s.estimated_duration_minutes, s.service_type,
+           s.reservation_policy_version, s.reservation_service_mix, s.held_at, s.auto_dispatch_locked,
+           s.service_address_line1, s.service_address_line2, s.service_address_city, s.service_address_zip,
+           c.address_line1 AS customer_address_line1, c.address_line2 AS customer_address_line2,
+           c.city AS customer_city, c.state AS customer_state, c.zip AS customer_zip,
+           c.first_name || ' ' || c.last_name AS customer_name
+    FROM scheduled_services s
+    LEFT JOIN customers c ON c.id = s.customer_id
+    LEFT JOIN technicians t ON t.id = s.technician_id
+    WHERE s.scheduled_date BETWEEN ? AND ?
+      AND s.technician_id IS NOT NULL
+      AND s.window_start IS NOT NULL
+      AND s.status IN ('pending', 'confirmed')
+      ${heldSqlGuard('s')}
+    ORDER BY s.scheduled_date, s.window_start, s.id
   `, [todayEt, horizonEnd]);
+  return { rows: findScheduledOverlaps(res?.rows || []) };
 }
 
 function querySplitSameHouseVisits(conn, todayEt, horizonEnd) {
@@ -1126,6 +1108,7 @@ module.exports = {
     sumNetDriveMinutes,
     isApprovedSharedOverlap,
     dedupeOverlaps,
+    findScheduledOverlaps,
     queryScheduledOverlaps,
     loadDayReplanAuditData,
     loadYesterdayGpsSummary,

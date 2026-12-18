@@ -170,8 +170,10 @@ function baseUnsureGroupKey(entry, svcKey) {
   if (entry.cust && entry.visitId != null) {
     return `visit|${entry.cust}|${entry.oldDate}|${entry.visitId}|${entry.causeKey}`;
   }
-  return `single|${svcKey}|${entry.causeKey}`;
+  return `single|${svcKey}|${entry.newDate}|${entry.oldTechId || ''}|${entry.newTechId || ''}|${entry.pairKind || ''}|${entry.causeKey}`;
 }
+
+const strId = (v) => (v != null ? String(v) : null);
 
 function toUnsureEntry(row, saved, idx) {
   const pr = parseJsonObj(row?.constraints_checked)?.proofreader || {};
@@ -179,16 +181,18 @@ function toUnsureEntry(row, saved, idx) {
   const fullEvidence = fullUnreadEvidenceKey(pr.unread);
   const why = pr.why || row.reason_description || 'record incomplete';
   const entryId = pr.entry_id || null;
-  const svcKey = row.scheduled_service_id != null ? String(row.scheduled_service_id) : `idx:${idx}`;
+  const svcKey = strId(row.scheduled_service_id) || `idx:${idx}`;
   return {
     row, why, evidence, entryId,
     causeKey: unsureCauseKey(why, fullEvidence, entryId),
     bestSave: saved,
-    cust: row.customer_id != null ? String(row.customer_id) : null,
-    visitId: row.visit_id != null ? String(row.visit_id) : null,
-    propertyId: row.property_id != null ? String(row.property_id) : null,
+    cust: strId(row.customer_id),
+    visitId: strId(row.visit_id),
+    propertyId: strId(row.property_id),
     oldDate: fmtDate(row.old_scheduled_date),
     newDate: fmtDate(row.new_scheduled_date),
+    oldTechId: strId(row.old_technician_id),
+    newTechId: strId(row.new_technician_id),
     pairKind: pairingKindOf(row),
     seenIds: new Set([svcKey]),
     svcKey,
@@ -196,20 +200,36 @@ function toUnsureEntry(row, saved, idx) {
   };
 }
 
+function incomingBeatsTarget(target, incoming) {
+  if (incoming.bestSave == null) return false;
+  if (target.bestSave == null || incoming.bestSave > target.bestSave) return true;
+  if (incoming.bestSave < target.bestSave) return false;
+  const inKey = `${incoming.svcKey}|${incoming.newDate}|${incoming.pairKind || ''}`;
+  const curKey = `${target.svcKey}|${target.newDate}|${target.pairKind || ''}`;
+  return inKey < curKey;
+}
+
 function mergeEntryInto(target, incoming) {
   incoming.seenIds.forEach((id) => target.seenIds.add(id));
-  if (incoming.bestSave != null && (target.bestSave == null || incoming.bestSave > target.bestSave)) {
-    target.bestSave = incoming.bestSave;
-    target.row = incoming.row;
-    target.why = incoming.why;
-    target.evidence = incoming.evidence;
-    target.entryId = incoming.entryId;
+  if (incomingBeatsTarget(target, incoming)) {
+    Object.assign(target, {
+      bestSave: incoming.bestSave, row: incoming.row, why: incoming.why,
+      evidence: incoming.evidence, entryId: incoming.entryId, svcKey: incoming.svcKey,
+      oldDate: incoming.oldDate, newDate: incoming.newDate,
+      oldTechId: incoming.oldTechId, newTechId: incoming.newTechId,
+      pairKind: incoming.pairKind, propertyId: incoming.propertyId,
+    });
   }
 }
 
 function hasOppositeDates(a, b) {
   if (a.oldDate === '?' || a.newDate === '?' || a.oldDate === a.newDate) return false;
   return a.oldDate === b.newDate && a.newDate === b.oldDate;
+}
+
+function matchesReciprocalTech(a, b) {
+  if (!a.oldTechId || !a.newTechId || !b.oldTechId || !b.newTechId) return false;
+  return a.oldTechId === b.newTechId && a.newTechId === b.oldTechId;
 }
 
 function matchesReciprocalPremise(a, b) {
@@ -220,7 +240,7 @@ function matchesReciprocalPremise(a, b) {
 function isReciprocalPair(a, b) {
   if (a.paired || b.paired || !a.cust || a.cust !== b.cust) return false;
   if (!a.pairKind || a.pairKind !== b.pairKind || a.causeKey !== b.causeKey) return false;
-  return hasOppositeDates(a, b) && matchesReciprocalPremise(a, b);
+  return hasOppositeDates(a, b) && matchesReciprocalTech(a, b) && matchesReciprocalPremise(a, b);
 }
 
 function formatUnsureGroupIssue({ row, why, evidence, entryId, bestSave, seenIds }, labelOf) {

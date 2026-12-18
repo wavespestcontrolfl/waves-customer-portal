@@ -382,9 +382,9 @@ describe('3. Repeated proofreader hold alert includes exact unread evidence (wit
 });
 
 describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hold dedupe', () => {
-  const { composeNightlyAuditEmail, buildUnsureHoldIssues } = nightlyAuditEmail._private;
+  const { composeNightlyAuditEmail, buildUnsureHoldIssues, findScheduledOverlaps } = nightlyAuditEmail._private;
 
-  test('queryScheduledOverlaps checks estimated_duration_minutes past short window_end and selects customer/property IDs', async () => {
+  test('queryScheduledOverlaps loads active stops with reservation_service_mix and detects duration + v2 allocation overlaps', async () => {
     let capturedSql = '';
     let capturedBindings = null;
     const fakeConn = {
@@ -396,13 +396,58 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
     };
     await nightlyAuditEmail._private.queryScheduledOverlaps(fakeConn, '2026-12-18', '2027-01-17');
     expect(capturedBindings).toEqual(['2026-12-18', '2027-01-17']);
-    expect(capturedSql).toContain('a.customer_id AS customer_id_a');
-    expect(capturedSql).toContain('a.property_id AS property_id_a');
-    expect(capturedSql).toContain('b.customer_id AS customer_id_b');
-    expect(capturedSql).toContain('b.property_id AS property_id_b');
-    expect(capturedSql).toContain('estimated_duration_minutes');
-    expect(capturedSql).toContain('EXTRACT(EPOCH FROM a.window_start) / 60.0');
-    expect(capturedSql).toContain('EXTRACT(EPOCH FROM b.window_start) / 60.0');
+    expect(capturedSql).toContain('s.reservation_service_mix');
+    expect(capturedSql).toContain('s.estimated_duration_minutes');
+    expect(capturedSql).toContain('s.property_id');
+
+    // Long job with short calendar window_end (07:00-08:00, 180m) collides with 09:00 stop
+    const longJobOverlaps = findScheduledOverlaps([
+      {
+        id: 'a1', scheduled_date: '2026-12-18', technician_id: 't1', tech: 'TechA',
+        customer_id: 'c1', property_id: 'p1', status: 'confirmed',
+        window_start: '07:00:00', window_end: '08:00:00', estimated_duration_minutes: 180,
+        service_type: 'Wood Treatment Service', customer_name: 'Avery Vance',
+      },
+      {
+        id: 'b1', scheduled_date: '2026-12-18', technician_id: 't1', tech: 'TechA',
+        customer_id: 'c2', property_id: 'p2', status: 'confirmed',
+        window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+        service_type: 'Quarterly Pest Control Service', customer_name: 'Riley Chen',
+      },
+      {
+        id: 'c3', scheduled_date: '2026-12-18', technician_id: 't1', tech: 'TechA',
+        customer_id: 'c3', property_id: 'p3', status: 'confirmed',
+        window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+        service_type: 'Quarterly Pest Control Service', customer_name: 'Morgan Lee',
+      },
+    ]);
+    expect(longJobOverlaps).toHaveLength(1);
+    expect(longJobOverlaps[0]).toMatchObject({ cust_a: 'Avery Vance', cust_b: 'Riley Chen' });
+
+    // Version-2 combined allocation (two 60m members at 10:00 -> occupies until 12:00) catches 11:00 conflict
+    const v2Mix = { version: 2, allocatedServiceIds: ['v2-a', 'v2-b'] };
+    const v2Overlaps = findScheduledOverlaps([
+      {
+        id: 'v2-a', scheduled_date: '2026-12-19', technician_id: 't1', tech: 'TechA',
+        customer_id: 'c1', property_id: 'p1', status: 'confirmed',
+        window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+        reservation_service_mix: v2Mix, customer_name: 'Avery Vance',
+      },
+      {
+        id: 'v2-b', scheduled_date: '2026-12-19', technician_id: 't1', tech: 'TechA',
+        customer_id: 'c1', property_id: 'p1', status: 'confirmed',
+        window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+        reservation_service_mix: v2Mix, customer_name: 'Avery Vance',
+      },
+      {
+        id: 'other-11', scheduled_date: '2026-12-19', technician_id: 't1', tech: 'TechA',
+        customer_id: 'c2', property_id: 'p2', status: 'confirmed',
+        window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 60,
+        customer_name: 'Riley Chen',
+      },
+    ]);
+    expect(v2Overlaps).toHaveLength(2);
+    expect(nightlyAuditEmail._private.dedupeOverlaps(v2Overlaps)).toHaveLength(1);
   });
 
   test('isApprovedSharedOverlap refuses >60m estimated_duration_minutes even when calendar window_end is 1h', () => {
@@ -472,11 +517,12 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
     expect(composed.text).toContain('[HIGH] Same-tech overlap on 2026-12-20 (TechA): Riley Chen (10 AM) vs Avery Vance (10 AM) (unresolved — needs person).');
   });
 
-  test('buildUnsureHoldIssues collapses reciprocal pairing holds while keeping distinct evidence, properties, and non-pairing holds separate', () => {
+  test('buildUnsureHoldIssues collapses reciprocal pairing holds while keeping distinct evidence, properties, and technicians separate', () => {
     const holdIssues = buildUnsureHoldIssues([
-      // Reciprocal same-house pairing pair (kept_unsure + record_incomplete, same email evidence) -> 1 issue picking 24 min
+      // Reciprocal same-house pairing pair (kept_unsure + record_incomplete, same email evidence + tech) -> 1 issue picking 24 min
       {
         scheduled_service_id: 'p1', customer_id: 'c-pair', property_id: 'prop-1', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Lakewood Ranch',
         old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
         route_metrics_snapshot: { road: { saving_minutes: 8 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
@@ -484,6 +530,7 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
       },
       {
         scheduled_service_id: 'p2', customer_id: 'c-pair', property_id: 'prop-1', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Lakewood Ranch',
         old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
         route_metrics_snapshot: { road: { saving_minutes: 24 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
@@ -492,6 +539,7 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
       // Duplicate audit log row for p2 (e.g., catch-up re-run) -> must NOT inflate (+1 paired visit) to (+2 paired visits)
       {
         scheduled_service_id: 'p2', customer_id: 'c-pair', property_id: 'prop-1', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Lakewood Ranch',
         old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
         route_metrics_snapshot: { road: { saving_minutes: 24 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
@@ -500,14 +548,16 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
       // Different property for same customer under same-house pairing -> stays separate
       {
         scheduled_service_id: 'p3', customer_id: 'c-pair', property_id: 'prop-2', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Lakewood Ranch',
         old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
         route_metrics_snapshot: { road: { saving_minutes: 15 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
         constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
       },
-      // Reciprocal nearby multi-property pairing (different properties, same customer + text evidence) -> 1 issue picking 55 min
+      // Reciprocal nearby multi-property pairing (different properties, same customer + tech + text evidence) -> 1 issue picking 55 min
       {
         scheduled_service_id: 'm1', customer_id: 'c-multi', property_id: 'prop-a', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Jordan', last_name: 'Park', city: 'Sarasota',
         old_scheduled_date: '2027-01-08', new_scheduled_date: '2027-01-07',
         route_metrics_snapshot: { drive_saving_minutes: 55, candidate_score_breakdown: { reason_codes: ['PAIRED_NEARBY_MULTI_PROPERTY'] } },
@@ -515,6 +565,7 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
       },
       {
         scheduled_service_id: 'm2', customer_id: 'c-multi', property_id: 'prop-b', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Jordan', last_name: 'Park', city: 'Sarasota',
         old_scheduled_date: '2027-01-07', new_scheduled_date: '2027-01-08',
         route_metrics_snapshot: { drive_saving_minutes: 18, candidate_score_breakdown: { reason_codes: ['PAIRED_NEARBY_MULTI_PROPERTY'] } },
@@ -523,6 +574,7 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
       // Different blocking channel for same dates -> must NOT merge
       {
         scheduled_service_id: 'm3', customer_id: 'c-multi', property_id: 'prop-c', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Jordan', last_name: 'Park', city: 'Sarasota',
         old_scheduled_date: '2027-01-08', new_scheduled_date: '2027-01-07',
         route_metrics_snapshot: { drive_saving_minutes: 20, candidate_score_breakdown: { reason_codes: ['PAIRED_NEARBY_MULTI_PROPERTY'] } },
@@ -540,22 +592,19 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
   test('dedupeOverlaps uses samePlace when property_id is null so distinct or unverified premises never collapse', () => {
     const { dedupeOverlaps } = nightlyAuditEmail._private;
     const base = { scheduled_date: '2026-12-18', technician_id: 't1', tech: 'TechA', start_a: '14:00:00', start_b: '14:00:00', locked_a: false, locked_b: false };
-    // Null property_id + different stamped streets -> stays 2 rows
     const diffAddrA = { ...base, id_a: 's1', customer_id_a: 'c1', property_id_a: null, addr1_a: '100 Oak Ln', addr_city_a: 'Bradenton', addr_zip_a: '34211', cust_a: 'Avery Vance', id_b: 's9', customer_id_b: 'c2', property_id_b: 'p2', cust_b: 'Riley Chen' };
     const diffAddrB = { ...base, id_a: 's2', customer_id_a: 'c1', property_id_a: null, addr1_a: '200 Pine Rd', addr_city_a: 'Bradenton', addr_zip_a: '34211', cust_a: 'Avery Vance', id_b: 's9', customer_id_b: 'c2', property_id_b: 'p2', cust_b: 'Riley Chen' };
     expect(dedupeOverlaps([diffAddrA, diffAddrB])).toHaveLength(2);
 
-    // Null property_id + same stamped street -> collapses to 1 row
     const sameAddrB = { ...diffAddrB, addr1_a: '100 Oak Ln' };
     expect(dedupeOverlaps([diffAddrA, sameAddrB])).toHaveLength(1);
 
-    // Null property_id + no address data at all -> stays 2 rows (cannot verify same premise)
     const unknownA = { ...base, id_a: 's3', customer_id_a: 'c1', property_id_a: null, cust_a: 'Avery Vance', id_b: 's9', customer_id_b: 'c2', property_id_b: 'p2', cust_b: 'Riley Chen' };
     const unknownB = { ...base, id_a: 's4', customer_id_a: 'c1', property_id_a: null, cust_a: 'Avery Vance', id_b: 's9', customer_id_b: 'c2', property_id_b: 'p2', cust_b: 'Riley Chen' };
     expect(dedupeOverlaps([unknownA, unknownB])).toHaveLength(2);
   });
 
-  test('buildUnsureHoldIssues keeps same-direction proposals, 4th-reason unread diffs, and entry_id diffs separate', () => {
+  test('buildUnsureHoldIssues enforces opposite direction, matching tech, full unread key, entry_id, and order-independent retries', () => {
     const fourReasonsA = [
       { channel: 'email', reason: 'sender_not_verified', at: '2026-10-01' },
       { channel: 'text', reason: 'time_masked', at: '2026-10-02' },
@@ -567,9 +616,10 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
       { channel: 'email', reason: 'body_truncated', at: '2026-10-05' },
     ];
     const issues = buildUnsureHoldIssues([
-      // Two independent same-direction proposals (both Jan 12 -> Jan 16) -> must NOT collapse
+      // Same-direction proposals -> must NOT collapse
       {
         scheduled_service_id: 'sd1', customer_id: 'c-sd', property_id: 'p1', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Sam', last_name: 'Reed', city: 'Sarasota',
         old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
         route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
@@ -577,14 +627,33 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
       },
       {
         scheduled_service_id: 'sd2', customer_id: 'c-sd', property_id: 'p1', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Sam', last_name: 'Reed', city: 'Sarasota',
         old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
         route_metrics_snapshot: { road: { saving_minutes: 12 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
         constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
       },
+      // Opposite dates but unrelated technicians (t1 vs t2) -> must NOT collapse
+      {
+        scheduled_service_id: 'tech-a', customer_id: 'c-tech', property_id: 'p2', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Alex', last_name: 'Stone', city: 'Bradenton',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      {
+        scheduled_service_id: 'tech-b', customer_id: 'c-tech', property_id: 'p2', visit_id: null,
+        old_technician_id: 't2', new_technician_id: 't2',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Alex', last_name: 'Stone', city: 'Bradenton',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 20 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
       // Opposite directions but 4th unread reason differs -> must NOT collapse
       {
         scheduled_service_id: 'u4a', customer_id: 'c-u4', property_id: 'p4', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Casey', last_name: 'West', city: 'Venice',
         old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
         route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
@@ -592,6 +661,7 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
       },
       {
         scheduled_service_id: 'u4b', customer_id: 'c-u4', property_id: 'p4', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Casey', last_name: 'West', city: 'Venice',
         old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
         route_metrics_snapshot: { road: { saving_minutes: 20 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
@@ -600,6 +670,7 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
       // Opposite directions with same unread evidence but different entry_id -> must NOT collapse
       {
         scheduled_service_id: 'e1a', customer_id: 'c-ent', property_id: 'p5', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Drew', last_name: 'Hale', city: 'Parrish',
         old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
         route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
@@ -607,12 +678,43 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
       },
       {
         scheduled_service_id: 'e1b', customer_id: 'c-ent', property_id: 'p5', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Drew', last_name: 'Hale', city: 'Parrish',
         old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
         route_metrics_snapshot: { road: { saving_minutes: 15 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
         constraints_checked: { proofreader: { why: 'kept_unsure', entry_id: 'E9', unread: [{ channel: 'text', reason: 'time_masked' }] } },
       },
     ]);
-    expect(issues).toHaveLength(6);
+    expect(issues).toHaveLength(8);
+
+    // Order-independence: a higher-saving non-pairing retry must not inherit an earlier pairing match
+    const retryRows = [
+      {
+        scheduled_service_id: 'r1', customer_id: 'c-ret', property_id: 'p9', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Quinn', last_name: 'Hart', city: 'Sarasota',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 8 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      {
+        scheduled_service_id: 'r1', customer_id: 'c-ret', property_id: 'p9', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Quinn', last_name: 'Hart', city: 'Sarasota',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-14',
+        route_metrics_snapshot: { road: { saving_minutes: 30 }, candidate_score_breakdown: { reason_codes: [] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      {
+        scheduled_service_id: 'r2', customer_id: 'c-ret', property_id: 'p9', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Quinn', last_name: 'Hart', city: 'Sarasota',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 20 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+    ];
+    expect(buildUnsureHoldIssues(retryRows)).toHaveLength(2);
+    expect(buildUnsureHoldIssues([...retryRows].reverse())).toHaveLength(2);
   });
 });

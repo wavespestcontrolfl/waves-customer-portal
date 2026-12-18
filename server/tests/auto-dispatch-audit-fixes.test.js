@@ -442,9 +442,9 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(splitSql).toMatch(/mid\.property_id\s*<>\s*b\.property_id/);
     expect(splitSql).toMatch(/ABS\(a\.lat::float\s*-\s*mid\.lat::float\)\s*>=\s*1e-5/);
     expect(splitSql).toMatch(/ABS\(b\.lat::float\s*-\s*mid\.lat::float\)\s*>=\s*1e-5/);
-    const overlapSql = rawSqls.find((s) => s.includes('a.customer_id <> b.customer_id'));
-    expect(overlapSql).toMatch(/a\.auto_dispatch_locked\s+AS\s+locked_a/);
-    expect(overlapSql).toMatch(/b\.auto_dispatch_locked\s+AS\s+locked_b/);
+    const overlapSql = rawSqls.find((s) => s.includes('FROM scheduled_services s'));
+    expect(overlapSql).toMatch(/s\.auto_dispatch_locked/);
+    expect(overlapSql).toMatch(/s\.reservation_service_mix/);
   });
 
   test('renders rain moves and missing drive metrics without null-to-zero coercion', () => {
