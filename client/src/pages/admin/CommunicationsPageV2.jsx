@@ -1651,7 +1651,7 @@ export function SmsTab({
   // the /5min cron in server/services/scheduler.js.
   const smsComposerRef = useRef(null);
   // GATE_SERVER_DICTATION: customer/phone context, spoken breaks, numbers, and smart cleanup.
-  const smsDict = useSmsComposerDictation({ selectedCustomerId, toNumber, smsComposerRef, setMsgBody });
+  const smsDict = useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody });
   const { dictation } = smsDict;
   const { listening, supported: dictationSupported, toggle: toggleDictation, cancel: cancelDictation, starting: dictationStarting } =
     dictation;
@@ -4229,7 +4229,7 @@ export function SmsTab({
           />
           </Field>
           <GreetingNameNote check={nameCheck} disabled={rewritingSms || sending} />
-          <SmsDictationAssist dict={smsDict} msgBody={msgBody} nameMismatch={nameCheck?.mismatch} busy={sending || uploading || rewritingSms || aiDrafting || hearing} onConfirmVoiceSend={handleSend} />
+          <SmsDictationAssist dict={smsDict} msgBody={msgBody} nameMismatch={Boolean(nameCheck?.fix)} busy={sending || uploading || rewritingSms || aiDrafting || hearing || insertingResched || insertingReservice || insertingMoving || Boolean(insertingCustomerLink)} onConfirmVoiceSend={handleSend} />
           <div className="mt-2 flex items-center gap-2">
             <Button
               variant="secondary"

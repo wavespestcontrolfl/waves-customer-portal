@@ -102,7 +102,7 @@ function createClipAbort(signal, timeoutMs) {
   };
 }
 
-async function postClip(url, blob, durationSeconds, token, { signal, timeoutMs = CLIP_UPLOAD_TIMEOUT_MS } = {}) {
+async function postClip(url, blob, durationSeconds, token, { signal, timeoutMs = CLIP_UPLOAD_TIMEOUT_MS, headers: extraHeaders } = {}) {
   const abort = createClipAbort(signal, timeoutMs);
   let r;
   let data;
@@ -110,7 +110,7 @@ async function postClip(url, blob, durationSeconds, token, { signal, timeoutMs =
     try {
       r = await fetch(url, {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${token}`, ...(extraHeaders || {}) },
         body: clipForm(blob, durationSeconds),
         signal: abort.signal,
       });
@@ -158,10 +158,11 @@ export function transcribeOnServer(blob, durationSeconds, { customerId, serviceI
   const ids = new URLSearchParams();
   if (customerId) ids.set("customer_id", String(customerId));
   if (serviceId) ids.set("service_id", String(serviceId));
-  if (phone) ids.set("phone", String(phone));
   if (channel) ids.set("channel", String(channel));
   const query = ids.toString();
-  return postClip(`${API_BASE}/tech/dictation${query ? `?${query}` : ""}`, blob, durationSeconds, token, options);
+  // Phone travels in a header (never the URL query) so Morgan request logs never record customer phone numbers.
+  const headers = phone ? { "X-Dictation-Phone": String(phone) } : undefined;
+  return postClip(`${API_BASE}/tech/dictation${query ? `?${query}` : ""}`, blob, durationSeconds, token, { ...options, headers });
 }
 
 /** One clip to words by the path the recording was made for (`clip.server`, else the per-visit route). */

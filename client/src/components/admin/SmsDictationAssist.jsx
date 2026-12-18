@@ -14,30 +14,50 @@ export function spliceComposerText(base, start, end, snippet) {
   return `${before}${lead}${snippet}${trail}${after}`;
 }
 
+function mergeMoneyWarnings(prev, incoming) {
+  const changes = [...(prev?.changes || []), ...(incoming?.changes || [])];
+  const ambiguous = [...(prev?.ambiguous || []), ...(incoming?.ambiguous || [])];
+  return changes.length || ambiguous.length ? { changes, ambiguous } : null;
+}
+
 /** Encapsulates SMS dictation, cursor insertion, paragraph breaks, Undo, money warnings, and "send now". */
-export function useSmsComposerDictation({ selectedCustomerId, toNumber, smsComposerRef, setMsgBody }) {
+export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody }) {
   const [undo, setUndo] = useState(null);
   const [money, setMoney] = useState(null);
   const [voiceSendConfirm, setVoiceSendConfirm] = useState(false);
 
-  const insertAtCursor = useCallback((snippet, { rawSnippet = null, preserveUndo = false } = {}) => {
+  const insertAtCursor = useCallback((snippet, { rawSnippet = null, preserveUndo = false, moveCaret = false } = {}) => {
     if (!snippet) return;
     const el = smsComposerRef.current;
     const start = typeof el?.selectionStart === "number" ? el.selectionStart : null;
     const end = typeof el?.selectionEnd === "number" ? el.selectionEnd : start;
+    let nextCaret = null;
     setMsgBody((prev) => {
+      const base = String(prev || "");
+      const insStart = typeof start === "number" && start <= base.length ? start : base.length;
+      if (moveCaret) nextCaret = insStart + snippet.length;
       if (preserveUndo) {
-        setUndo({ prevBody: prev || "", rawBody: rawSnippet ? spliceComposerText(prev, start, end, rawSnippet) : null });
+        setUndo({ prevBody: base, rawBody: rawSnippet ? spliceComposerText(base, start, end, rawSnippet) : null });
       }
-      return spliceComposerText(prev, start, end, snippet);
+      return spliceComposerText(base, start, end, snippet);
     });
+    if (moveCaret && el) {
+      el.focus();
+      const raf = typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame
+        : (fn) => setTimeout(fn, 0);
+      raf(() => {
+        if (nextCaret != null && typeof el.setSelectionRange === "function") {
+          el.setSelectionRange(nextCaret, nextCaret);
+        }
+      });
+    }
   }, [setMsgBody, smsComposerRef]);
 
   const insertParagraphBreak = useCallback(() => {
     setVoiceSendConfirm(false);
-    insertAtCursor("\n\n");
-    smsComposerRef.current?.focus();
-  }, [insertAtCursor, smsComposerRef]);
+    insertAtCursor("\n\n", { moveCaret: true });
+  }, [insertAtCursor]);
 
   const clearTransient = useCallback(() => {
     setUndo(null);
@@ -50,12 +70,20 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, smsCompo
     setVoiceSendConfirm(false);
   }, [selectedCustomerId, toNumber]);
 
+  // Clear stale Undo/money/confirm state after a successful send empties the composer.
+  useEffect(() => {
+    if (!String(msgBody || "").trim()) {
+      setUndo(null);
+      setMoney(null);
+      setVoiceSendConfirm(false);
+    }
+  }, [msgBody]);
+
   const dictation = useSpeechDictation((text, meta) => {
     if (text) insertAtCursor(text, { rawSnippet: meta?.rawText || null, preserveUndo: true });
-    const m = meta?.money;
-    const hasMoneyWarning = Boolean(m?.changes?.length || m?.ambiguous?.length);
-    setMoney(hasMoneyWarning ? m : null);
-    setVoiceSendConfirm(Boolean(meta?.commands?.sendNow && !hasMoneyWarning));
+    const merged = mergeMoneyWarnings(money, meta?.money);
+    setMoney(merged);
+    setVoiceSendConfirm(Boolean(meta?.commands?.sendNow && !merged));
   }, { dictationContext: { customerId: selectedCustomerId, phone: toNumber, channel: "sms" } });
 
   return {
