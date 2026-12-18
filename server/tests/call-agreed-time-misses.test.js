@@ -7,6 +7,7 @@
 const { buildExtractionPrompt, PROMPT_VERSION, PROMPT_HASH } = require('../services/prompts/call-extraction-v1');
 const {
   bareTimeNoDayRule, MISSING_AMPM_RULE, STAFF_HEDGE_RULE, CALLER_PROPOSED_TIME_RULE, DAY_TIME_CONFLICT_RULE, DAY_TIME_CONFLICT_AUDIT_RULE,
+  CLOSING_CONFIRMATION_ACCEPTANCE_RULE,
 } = require('../services/prompts/appointment-confirmed-rules');
 const { canAutoRoute } = require('../services/call-triage-flags');
 const { callTimeETString } = require('../services/call-recording-processor')._test;
@@ -26,9 +27,9 @@ function extraction(scheduling, extra = {}) {
 const PROMPT = buildExtractionPrompt('Agent: hi', '+19415550100', '2026-10-05', { callTimeET: '1:12 PM' });
 
 describe('version stamp', () => {
-  test('prompt v37 is current', () => {
-    expect(PROMPT_VERSION).toBe('v37');
-    expect(PROMPT_HASH).toMatch(/^v37-[a-f0-9]{12}$/);
+  test('prompt v38 is current', () => {
+    expect(PROMPT_VERSION).toBe('v38');
+    expect(PROMPT_HASH).toMatch(/^v38-[a-f0-9]{12}$/);
   });
 });
 
@@ -346,6 +347,67 @@ describe('case: calls after midnight (v33)', () => {
     }), { addressValidation: AV_CLEAN }).allowed).toBe(true);
     const held = byId('after-midnight-bare-tomorrow-held').expect;
     expect(canAutoRoute(extraction({ status: held.scheduling_status, confirmed_start_at: held.confirmed_start_at }), { addressValidation: AV_CLEAN }).allowed).toBe(false);
+  });
+});
+
+// Prompt v38 (2026-12-18 call audit): staff committed to a concrete day and hour in the closing
+// turn alongside a confirmation-text/reminders notice ("I will see you 10 a.m. on Sunday. You'll
+// get a text from us for confirmation..."), the caller immediately answered "That'd be fine" and
+// arranged gate access, and V2 left status "offered" because of the standalone reminders exclusion.
+describe('case: closing commitment with confirmation notice (v38)', () => {
+  const { buildExtractionPromptParts } = require('../services/prompts/call-extraction-v1');
+  const { afterMidnightDayRule, auditAppointmentContract } = require('../services/prompts/appointment-confirmed-rules');
+  const SYSTEM_REF = 'the "Call date in Eastern Time" given in the user message';
+
+  test('renders in both layouts right after afterMidnightDayRule and before EXISTING APPOINTMENT', () => {
+    const { system, user } = buildExtractionPromptParts('Agent: hi', '+19415550100', '2026-12-16', { callTimeET: '4:09 PM' });
+    for (const [text, ref] of [[PROMPT, '2026-10-05'], [system, SYSTEM_REF]]) {
+      expect(text).toContain(CLOSING_CONFIRMATION_ACCEPTANCE_RULE);
+      const afterMid = afterMidnightDayRule(ref);
+      expect(text.indexOf(CLOSING_CONFIRMATION_ACCEPTANCE_RULE)).toBe(text.indexOf(afterMid) + afterMid.length + 1);
+      expect(text.indexOf(CLOSING_CONFIRMATION_ACCEPTANCE_RULE)).toBeLessThan(text.indexOf('EXISTING APPOINTMENT:'));
+    }
+    expect(user).not.toContain('CLOSING COMMITMENT WITH CONFIRMATION NOTICE');
+  });
+
+  test('draws the confirmation-notice vs open-next-step contrast and keeps bare okay, mixed-turn questions, and exclusions closed', () => {
+    expect(PROMPT).toContain('CLOSING COMMITMENT WITH CONFIRMATION NOTICE');
+    expect(PROMPT).toContain('IMMEDIATELY NEXT turn opens with a clear affirmative');
+    expect(PROMPT).toContain('with NO unrelated question asked in that turn');
+    expect(PROMPT).toContain('A bare "okay" or "uh-huh" counts ONLY when the caller also arranges access for that visit');
+    expect(PROMPT).toContain('"you\'ll get a confirmation text" is a declarative notice about a booked visit; "I\'ll text you a link to book", "I\'ll check and text you", or "I\'ll call you back with a time" is an open next step and stays NOT confirmed');
+    for (const guard of [
+      'staff turn also asks an unrelated question (such as confirming a phone number, gate code, email, or reminder opt-in)',
+      'depends on a later step (callback, schedule check, booking or payment link)',
+      'the caller adds a condition, doubt, or another time',
+      'staff offered alternatives and none was chosen',
+      'the call checks or moves an existing visit',
+    ]) expect(PROMPT).toContain(guard);
+    // caller_accepted_slot keeps the unrelated-question bar even inside mixed turns and scopes the rule cleanly.
+    expect(PROMPT).toContain('A "yes" to a different question (reminders, the gate code, a phone number, or an email — whether asked alone or inside a mixed turn) is not acceptance');
+    expect(PROMPT).toContain('for a mixed closing turn where staff commits to a slot and adds declarative confirmation/reminder notices with no unrelated question, see CLOSING COMMITMENT WITH CONFIRMATION NOTICE above');
+  });
+
+  test('leaves frozen call_judge.v5 audit contract untouched', () => {
+    expect(auditAppointmentContract('2026-12-16')).not.toContain('CLOSING COMMITMENT WITH CONFIRMATION NOTICE');
+  });
+
+  test('routing books the confirmed Sunday 10 AM extraction and still holds the pre-fix offered extraction', () => {
+    const booked = canAutoRoute(extraction({
+      status: 'confirmed',
+      confirmed_start_at: '2026-12-20T10:00:00-05:00',
+      agreed_slot_words: { day: 'Sunday', hour: '10', period: 'a.m.' },
+      agent_committed_booking: true,
+      caller_accepted_slot: true,
+    }), { addressValidation: AV_CLEAN });
+    expect(booked.allowed).toBe(true);
+    const held = canAutoRoute(extraction({
+      status: 'offered',
+      confirmed_start_at: null,
+      agent_committed_booking: false,
+      caller_accepted_slot: false,
+    }), { addressValidation: AV_CLEAN });
+    expect(held).toMatchObject({ allowed: false, reason: 'not_confirmed' });
   });
 });
 

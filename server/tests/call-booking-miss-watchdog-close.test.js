@@ -606,3 +606,204 @@ describe('closeBookingMissBellsForCall', () => {
     expect(NotificationService.markAdminDone).not.toHaveBeenCalled();
   });
 });
+
+describe('audit-caught booking-miss bell close pass', () => {
+  const NotificationService = require('../services/notification-service');
+  const { AUDIT_BELL_DEDUPE_PREFIX } = require('../services/call-booking-miss-watchdog');
+  const AUDIT_CALL_ID = 'call-audit-close-1';
+  const auditCall = (over = {}) => call({
+    id: AUDIT_CALL_ID,
+    customer_id: 'cust-audit',
+    created_at: CALL_AT,
+    from_phone: '+19415550142',
+    to_phone: '+19415550100',
+    direction: 'inbound',
+    v2_extraction_status: 'valid',
+    ai_extraction_enriched: {
+      caller: { name_full: 'Alex Sample' },
+      service_request: { specific_service_name: 'Waves Assessment' },
+      scheduling: { status: 'offered', confirmed_start_at: null },
+    },
+    ...over,
+  });
+  const openAudit = (id, minute, over = {}) => ({
+    id,
+    title: "Schedule — review Alex Sample's call",
+    created_at: `2026-10-21T08:${minute}:00Z`,
+    dedupe_key: `${AUDIT_BELL_DEDUPE_PREFIX}${AUDIT_CALL_ID}`,
+    call_log_id: AUDIT_CALL_ID,
+    confirmed_date_et: null,
+    confirmed_time_et: null,
+    confirmed_service: null,
+    mismatch_visit_id: null,
+    mismatch_date: null,
+    mismatch_time: null,
+    ...over,
+  });
+
+  beforeEach(() => {
+    mockState.calls = [auditCall()];
+    mockState.booked = [];
+    mockState.customers = [];
+    mockState.open = [];
+    mockState.tasks = [];
+    mockState.updates = [];
+    mockState.inserts = [];
+    mockState.failClose = false;
+    NotificationService.notifyAdmin.mockReset();
+    NotificationService.notifyAdmin.mockResolvedValue({ id: 'n-date', deduped: false });
+  });
+
+  test('auto-closes an open audit bell once a clearing visit is booked', async () => {
+    mockState.open = [openAudit('a1', '10')];
+    mockState.booked = [visit({ customer_id: 'cust-audit', sched_date: '2026-10-28', window_start: '10:00:00', created_at: AFTER_CALL, recurring_parent_id: null })];
+    const result = await runCallBookingMissWatchdog({ now: NOW });
+    expect(result).toMatchObject({ closed: 1, raised: 0 });
+    expect(mockState.updates).toEqual([{
+      table: 'notifications',
+      ids: ['a1'],
+      payload: { done_by: 'call-booking-miss', resolution: 'Visit booked for Wed Oct 28 at 10:00 AM' },
+    }]);
+  });
+
+  test('auto-closes an unlinked audit bell via direct call provenance under any customer', async () => {
+    mockState.calls = [auditCall({ customer_id: null })];
+    mockState.open = [openAudit('a1', '10')];
+    mockState.booked = [visit({ customer_id: 'cust-other', sched_date: '2026-10-28', window_start: '10:00:00', source_call_log_id: AUDIT_CALL_ID })];
+    const result = await runCallBookingMissWatchdog({ now: NOW });
+    expect(result).toMatchObject({ closed: 1, raised: 0 });
+  });
+
+  test('leaves an open audit bell alone for child visits, cancelled non-provenance rows, other services, or conflicting calls', async () => {
+    mockState.calls = [auditCall({
+      ai_extraction_enriched: {
+        caller: { name_full: 'Alex Sample' },
+        service_request: { specific_service_name: 'Waves Assessment' },
+        scheduling: { status: 'offered', confirmed_start_at: null },
+      },
+    })];
+    mockState.open = [openAudit('a1', '10')];
+    mockState.booked = [
+      visit({ customer_id: 'cust-audit', sched_date: '2026-10-28', created_at: AFTER_CALL, recurring_parent_id: 'parent-1' }),
+      visit({ id: 'v1b', customer_id: 'cust-audit', sched_date: '2026-10-28', created_at: AFTER_CALL, parent_service_id: 'pkg-1' }),
+      visit({ id: 'v1c', customer_id: 'cust-audit', sched_date: '2026-10-28', created_at: AFTER_CALL, followup_source_service_id: 'done-1' }),
+      visit({ id: 'v2', customer_id: 'cust-audit', status: 'cancelled', sched_date: '2026-10-28', created_at: AFTER_CALL, source_call_log_id: null }),
+      visit({ id: 'v3', customer_id: 'cust-audit', service_type: 'Every 6 Weeks Lawn Care Service', sched_date: '2026-10-28', created_at: AFTER_CALL }),
+      visit({ id: 'v4', customer_id: 'cust-audit', sched_date: '2026-10-28', created_at: AFTER_CALL, source_call_log_id: 'call-other' }),
+    ];
+    const result = await runCallBookingMissWatchdog({ now: NOW });
+    expect(result).toMatchObject({ closed: 0, raised: 0 });
+    expect(mockState.updates).toEqual([]);
+  });
+
+  test('closes an open audit bell when a primary booking-miss bell also stands for the same call', async () => {
+    mockState.calls = [call({ id: AUDIT_CALL_ID, customer_id: 'cust-audit' })];
+    mockState.open = [
+      openAudit('a1', '10'),
+      { ...bell('p1', '20'), call_log_id: AUDIT_CALL_ID, dedupe_key: `call-booking-miss:${AUDIT_CALL_ID}`, confirmed_date_et: '2026-11-04', confirmed_time_et: '16:00' },
+    ];
+    const result = await runCallBookingMissWatchdog({ now: NOW });
+    expect(result).toMatchObject({ closed: 1, raised: 0 });
+    expect(mockState.updates).toEqual([{
+      table: 'notifications',
+      ids: ['a1'],
+      payload: { done_by: 'call-booking-miss', resolution: 'Replaced by a newer alert for this call' },
+    }]);
+  });
+
+  test('reprocessing an open audit bell into a valid confirmed slot preserves wrong-day date-check replacement', async () => {
+    mockState.calls = [call({ id: AUDIT_CALL_ID, customer_id: 'cust-audit', v2_extraction_status: 'valid' })];
+    mockState.open = [openAudit('a1', '10')];
+    mockState.booked = [visit({ id: 'visit-9', customer_id: 'cust-audit', sched_date: '2026-10-28', created_at: AFTER_CALL })];
+    const result = await runCallBookingMissWatchdog({ now: NOW });
+    expect(result).toMatchObject({ closed: 1, raised: 1 });
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+    const [, title, why, opts] = NotificationService.notifyAdmin.mock.calls[0];
+    expect(title).toBe("Schedule — check Sam Sample's visit date");
+    expect(why).toBe('Booked Wed Oct 28 at 4:00 PM; the call agreed Wed Nov 4 at 4:00 PM.');
+    expect(opts.dedupeKey).toBe(`call-booking-miss-date:${AUDIT_CALL_ID}:a1:visit-9:2026-10-28:16:00`);
+    expect(mockState.updates).toEqual([{
+      table: 'notifications',
+      ids: ['a1'],
+      payload: { done_by: 'call-booking-miss', resolution: 'Replaced by a date check' },
+    }]);
+
+    // Mid-reprocessing (processing_status = 'processing'): neither upgrade nor auto-close mid-flight.
+    mockState.updates = [];
+    NotificationService.notifyAdmin.mockClear();
+    mockState.calls = [call({ id: AUDIT_CALL_ID, customer_id: 'cust-audit', v2_extraction_status: 'valid', processing_status: 'processing' })];
+    mockState.booked = [visit({ id: 'visit-9', customer_id: 'cust-audit', sched_date: '2026-10-28', created_at: AFTER_CALL })];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 0, raised: 0 });
+    expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+
+    // Reprocessing adds a do-not-contact hold on an open unheld audit bell: replace once with the hold reason.
+    mockState.updates = [];
+    mockState.booked = [];
+    NotificationService.notifyAdmin.mockClear();
+    mockState.calls = [call({
+      id: AUDIT_CALL_ID, customer_id: 'cust-audit', v2_extraction_status: 'valid',
+      live_decision: { final_action_taken: 'triage_review', blocked_reasons: ['do_not_contact_requested'], created_at: CALL_AT },
+    })];
+    mockState.open = [openAudit('a1', '10', { audit_hold_reason: null })];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 1, raised: 1 });
+    expect(NotificationService.notifyAdmin.mock.calls[0][2]).toBe('Confirmed Wed Nov 4 at 4:00 PM on a call; held because the caller asked not to be contacted.');
+    expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe(`call-booking-miss:audit:hold:${AUDIT_CALL_ID}:a1`);
+    expect(NotificationService.notifyAdmin.mock.calls[0][3].metadata).toMatchObject({ audit_hold_reason: 'the caller asked not to be contacted' });
+    expect(mockState.updates).toEqual([{
+      table: 'notifications',
+      ids: ['a1'],
+      payload: { done_by: 'call-booking-miss', resolution: 'Replaced by a newer alert for this call' },
+    }]);
+
+    // Reprocessing adds do_not_contact_requested while call remains unconfirmed: replace open audit bell once with the hold reason.
+    mockState.updates = [];
+    mockState.booked = [];
+    NotificationService.notifyAdmin.mockClear();
+    mockState.calls = [auditCall({
+      live_decision: { final_action_taken: 'triage_review', blocked_reasons: ['do_not_contact_requested'], created_at: CALL_AT },
+    })];
+    mockState.open = [openAudit('a1', '10', { audit_hold_reason: null, audit_excerpt: 'Agent: see you Sunday.' })];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 1, raised: 1 });
+    expect(NotificationService.notifyAdmin.mock.calls[0][2]).toBe('Nightly audit flagged a visit; held because the caller asked not to be contacted.');
+    expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe(`call-booking-miss:audit:hold:${AUDIT_CALL_ID}:a1`);
+
+    // Reprocessing same recording/transcript with changed known_caller does NOT supersede open audit alert.
+    const { auditMediaKey } = require('../services/call-audit-booking-miss');
+    mockState.updates = [];
+    NotificationService.notifyAdmin.mockClear();
+    const sameMedia = auditCall({ transcription: 'Agent: see you Sunday.', ai_extraction: JSON.stringify({ known_caller: 'current_customer' }) });
+    mockState.calls = [sameMedia];
+    mockState.open = [openAudit('a1', '10', { audit_media_key: auditMediaKey(sameMedia) })];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 0, raised: 0 });
+
+    // A stale primary bell from an older recording must NOT close a fresh audit alert for the current recording.
+    mockState.updates = [];
+    NotificationService.notifyAdmin.mockClear();
+    const freshCall = auditCall({ recording_sid: 'REnew999', transcription: 'Agent: New recording.' });
+    mockState.calls = [freshCall];
+    mockState.open = [
+      openAudit('a1', '10', { audit_media_key: auditMediaKey(freshCall) }),
+      { ...bell('p1', '05'), call_log_id: AUDIT_CALL_ID, dedupe_key: `call-booking-miss:${AUDIT_CALL_ID}`, audit_media_key: 'old-recording-media', confirmed_date_et: '2026-11-04', confirmed_time_et: '16:00' },
+    ];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 0, raised: 0 });
+
+    // Replaced recording / changed transcript after processing finishes: retire stale audit alert
+    // even when the replacement recording produces a valid confirmed slot (do not upgrade stale text).
+    for (const nextCall of [
+      auditCall({ transcription: 'Agent: Wrong number. Caller: Sorry.' }),
+      call({ id: AUDIT_CALL_ID, customer_id: 'cust-audit', v2_extraction_status: 'valid', transcription: 'Agent: New recording confirmed.' }),
+    ]) {
+      mockState.updates = [];
+      mockState.booked = [];
+      NotificationService.notifyAdmin.mockClear();
+      mockState.calls = [nextCall];
+      mockState.open = [openAudit('a1', '10', { audit_media_key: 'old-media-key-before-swap' })];
+      expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 1, raised: 0 });
+      expect(mockState.updates).toEqual([{
+        table: 'notifications',
+        ids: ['a1'],
+        payload: { done_by: 'call-booking-miss', resolution: 'Call recording or transcript changed; superseded' },
+      }]);
+    }
+  });
+});

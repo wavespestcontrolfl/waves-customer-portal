@@ -75,7 +75,7 @@ describe('paid linked Visit 2 closeout stop, V2 lead service_interest, and after
   });
 
   test('afterMidnightDayRule (v37) handles now-anchor + morning slot while keeping bare tomorrow ambiguous', () => {
-    expect(PROMPT_VERSION).toBe('v37');
+    expect(PROMPT_VERSION).toBe('v38');
     const rule = afterMidnightDayRule('2026-12-04');
     expect(rule).toContain('Right now, tonight?');
     expect(rule).toContain('morning time (before 12:00 PM');
