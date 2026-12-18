@@ -132,7 +132,7 @@ function auditMissAlert({ call, finding, likelyAccount = null, holdReason = null
     detail: `${name} (${contactPhone || 'no number'}) had a ${direction} call at ${callAtET} ET that the nightly audit flagged as an agreed visit, `
       + `but the schedule has no matching appointment${call.customer_id ? '' : ' — and the call is not linked to any customer'}.`
       + excerptLine + holdLine + likelyAccountSentence(likelyAccount)
-      + (holdReason ? HELD_AUDIT_STEP : 'Open the call and book the visit if a time was agreed, or tap Done.'),
+      + HELD_AUDIT_STEP,
   };
 }
 
@@ -155,22 +155,26 @@ async function loadRecentAuditBookingFindings(windowStart) {
   return byCall;
 }
 
-function selectAuditMissCandidates(calls, findingsByCall, now, { extractConfirmedSlot, heldWaitStart, heldGraceMinutes }) {
+function isPastAuditGrace(call, holdReason, now, { heldWaitStart, graceMinutes, heldGraceMinutes }) {
+  const createdAt = call.created_at ? new Date(call.created_at) : null;
+  if (!createdAt || Number.isNaN(createdAt.getTime())) return false;
+  const clock = holdReason ? heldWaitStart(call, createdAt) : createdAt;
+  const cutoff = new Date(now.getTime() - (holdReason ? heldGraceMinutes : graceMinutes) * 60 * 1000);
+  return Boolean(clock && clock <= cutoff);
+}
+
+function selectAuditMissCandidates(calls, findingsByCall, now, deps) {
   const { auditInputHash } = require('./call-self-audit');
-  const graceCutoff = new Date(now.getTime() - heldGraceMinutes * 60 * 1000);
   const candidates = [];
   for (const call of calls) {
     const finding = findingsByCall.get(call.id);
     if (!finding || call.held_visit_dismissed_at || !call.processing_status || call.processing_status === 'processing') continue;
-    if (call.v2_extraction_status === 'valid' && extractConfirmedSlot(call.ai_extraction_enriched)) continue;
-    // Verify the stored finding matches the call's current transcript/direction/extraction
-    // input hash (call-incidents.js:175) so replaced recordings or stale findings never ring.
+    if (call.v2_extraction_status === 'valid' && deps.extractConfirmedSlot(call.ai_extraction_enriched)) continue;
     const storedHash = readJson(finding.detail)?.audit_input_hash;
     if (!storedHash || storedHash !== auditInputHash(call)) continue;
-    const createdAt = call.created_at ? new Date(call.created_at) : null;
-    const endedAt = createdAt ? heldWaitStart(call, createdAt) : null;
-    if (!endedAt || endedAt > graceCutoff) continue;
-    candidates.push({ call, finding, slot: null, auditInputHash: storedHash });
+    const holdReason = deps.callHoldReason(call);
+    if (!isPastAuditGrace(call, holdReason, now, deps)) continue;
+    candidates.push({ call, finding, slot: null, auditInputHash: storedHash, holdReason });
   }
   return candidates;
 }
@@ -180,7 +184,7 @@ async function ringAuditMiss(entry, { dedupeKey }, { callFacts, likelyAccountSen
   const created = await raiseAdminAlert(
     'alert',
     { area: 'Schedule', action: text.action, why: text.why, severity: 'needs-you', link: text.link, subject: { type: 'call', id: entry.call.id }, doneWhen: 'visit_booked', who: 'person' },
-    { detail: text.detail, bell: true, dedupeKey, metadata: { call_log_id: entry.call.id, customer_id: entry.call.customer_id || null, audit_miss: true, audit_finding_id: entry.finding?.id || null, audit_input_hash: entry.auditInputHash || null } },
+    { detail: text.detail, bell: true, dedupeKey, metadata: { call_log_id: entry.call.id, customer_id: entry.call.customer_id || null, audit_miss: true, audit_finding_id: entry.finding?.id || null, audit_input_hash: entry.auditInputHash || null, audit_hold_reason: entry.holdReason || null } },
   );
   if (!created || (created.id == null && !created.suppressed)) {
     throw new Error(`[call-booking-miss] notification insert failed for ${dedupeKey} — pager output lost`);
@@ -211,7 +215,6 @@ async function runAuditBookingMissPass({ now, windowStart, remainingBudget }, de
   const bookedRows = await deps.loadBookingRows(candidates, new Map());
   const unbooked = candidates.filter((entry) => !auditClearingRow(entry.call, bookedRows, deps));
   if (!unbooked.length) return { misses: 0, alerted: 0 };
-  for (const entry of unbooked) entry.holdReason = deps.callHoldReason(entry.call);
   deps.nameLikelyAccounts(unbooked, namesakes, accounts);
   const officeTaskCalls = await deps.loadAgreedJobTaskCallIds(unbooked);
   let alerted = 0;

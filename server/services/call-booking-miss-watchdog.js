@@ -78,7 +78,6 @@ const { etParts, parseETDateTime, etDateString, formatETTime } = require('../uti
 const { callEndedAt } = require('../utils/call-timeline');
 const {
   AUDIT_BELL_DEDUPE_PREFIX,
-  SUPERSEDED_INPUT,
   auditBellHashStale,
   auditRowClearsCall: checkAuditRowClearsCall,
   auditClearingRow: findAuditClearingRow,
@@ -713,17 +712,6 @@ async function alreadyAlertedPrefix(prefix) {
   return !!existing;
 }
 
-async function alreadyAlertedActiveOrDismissedAudit(callId) {
-  const exact = `${AUDIT_BELL_DEDUPE_PREFIX}${callId}`;
-  const existing = await db('notifications')
-    .where({ recipient_type: 'admin' })
-    .whereRaw("(metadata->>'dedupeKey' = ? OR metadata->>'dedupeKey' LIKE ?)", [exact, `${exact}:%`])
-    .whereRaw("COALESCE(resolution, '') <> ?", [SUPERSEDED_INPUT])
-    .first('id')
-    .catch(() => null);
-  return !!existing;
-}
-
 // The evidence rows for a set of calls ({ call, slot } entries): one bulk
 // lookup, three OR'd fetch branches matching what computeBookingMisses reads
 // — date-agnostic, customer-agnostic provenance (source_call_log_id / Call SID
@@ -864,6 +852,7 @@ function openEntriesForCall(call, rows) {
     if (!terminal) return out;
     const upgraded = !slotRows.length && !auditBellHashStale(auditRows, call) && call.v2_extraction_status === 'valid'
       ? buildOpenSlotEntry(call, auditRows) : null;
+    if (upgraded) upgraded.upgradedFromAudit = true;
     out.push(upgraded || { call, slot: null, rows: auditRows, audit: true, hasPrimaryBell: slotRows.length > 0 });
   }
   return out;
@@ -887,6 +876,7 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
       db.raw("metadata->>'dedupeKey' AS dedupe_key"),
       db.raw("metadata->>'call_log_id' AS call_log_id"),
       db.raw("metadata->>'audit_input_hash' AS audit_input_hash"),
+      db.raw("metadata->>'audit_hold_reason' AS audit_hold_reason"),
       db.raw("metadata->>'confirmed_date_et' AS confirmed_date_et"),
       db.raw("metadata->>'confirmed_time_et' AS confirmed_time_et"),
       db.raw("metadata->>'confirmed_service' AS confirmed_service"),
@@ -910,12 +900,19 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
   const { namesakes } = await loadNamesakeAccounts(entries);
   const bookedRows = await loadBookingRows(entries, namesakes);
   const taskCalls = await loadAgreedJobTaskCallIds(entries);
-  return entries.map((e) => ({
-    call: e.call, slot: e.slot, holdReason: e.holdReason || null, reviewOnly: Boolean(e.reviewOnly),
-    plan: e.audit
+  return entries.map((e) => {
+    const plan = e.audit
       ? classifyOpenAuditBookingMiss(e.call, bookedRows, e.rows, { now, officeTask: taskCalls.has(String(e.call.id)), hasPrimaryBell: e.hasPrimaryBell })
-      : classifyOpenBookingMiss(e.call, e.slot, bookedRows, e.rows, { now, namesakes, officeTask: taskCalls.has(String(e.call.id)) }),
-  }));
+      : classifyOpenBookingMiss(e.call, e.slot, bookedRows, e.rows, { now, namesakes, officeTask: taskCalls.has(String(e.call.id)) });
+    // If reprocessing added or changed a hold on an open audit bell, replace it once so staff sees the current hold reason.
+    const newest = [...e.rows].sort(newestFirst)[0];
+    if (e.upgradedFromAudit && plan.verdict === 'still_missed' && !plan.ring && e.holdReason && newest && newest.audit_hold_reason !== e.holdReason) {
+      plan.ring = { mismatch: null, dedupeKey: `${BELL_DEDUPE_PREFIX}-hold:${e.call.id}:${newest.id}` };
+      plan.keep = null;
+      plan.closes = [{ ids: e.rows.map((r) => r.id), resolution: REPLACED }];
+    }
+    return { call: e.call, slot: e.slot, holdReason: e.holdReason || null, reviewOnly: Boolean(e.reviewOnly), plan };
+  });
 }
 
 // Dismiss on the Dispatch held-visit strip (owner 2026-11-01): a person decided not to book the
@@ -1034,7 +1031,8 @@ async function runInner({ now }) {
     .where({ v2_extraction_status: 'valid' })
     .whereRaw("processing_status IS NOT NULL AND processing_status <> 'processing'")
     .whereNotNull('ai_extraction_enriched')
-    .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'ai_extraction_enriched',
+    .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone',
+      'transcription', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status',
       // callHoldReason's inputs, then heldWaitStart's (a held call's wait).
       'processing_status', 'processing_started_at', db.raw(LIVE_DECISION_SELECT),
       'metadata', 'duration_seconds', 'recording_duration_seconds', 'bridged_at',
@@ -1065,11 +1063,11 @@ async function runInner({ now }) {
       }
       if (officeTaskCalls.has(String(m.call.id))) continue;
       const dedupeKey = `call-booking-miss:${m.call.id}`;
-      // Already rung once (owner 2026-10-14): suppress plain repeats after an audit bell,
-      // but allow one date-check bell if reprocessing uncovers a wrong-day mismatch after an
-      // earlier audit bell already closed without knowing the agreed date.
+      // Already rung once (owner 2026-10-14): suppress plain repeats when an audit alert already
+      // fired for the SAME call input hash, but allow fresh alerts after a recording replacement
+      // and allow one date-check bell when reprocessing uncovers a wrong-day mismatch.
       if (await alreadyAlerted(dedupeKey)) continue;
-      if (!m.mismatch && await alreadyAlertedActiveOrDismissedAudit(m.call.id)) continue;
+      if (!m.mismatch && await alreadyAlerted(`${AUDIT_BELL_DEDUPE_PREFIX}${m.call.id}:${require('./call-self-audit').auditInputHash(m.call)}`)) continue;
       if (m.mismatch && await alreadyAlertedPrefix(`${BELL_DEDUPE_PREFIX}-date:${m.call.id}:`)) continue;
       const outcome = await ringMiss(m, { dedupeKey });
       if (outcome === 'rung') alerted += 1;
@@ -1078,7 +1076,7 @@ async function runInner({ now }) {
   const audit = await runAuditBookingMissPass(
     { now, windowStart, remainingBudget: Math.max(0, MAX_ALERTS_PER_RUN - raised - alerted) },
     {
-      extractConfirmedSlot, heldWaitStart, heldGraceMinutes: HELD_GRACE_MINUTES, maxAlertsPerRun: MAX_ALERTS_PER_RUN,
+      extractConfirmedSlot, heldWaitStart, graceMinutes: GRACE_MINUTES, heldGraceMinutes: HELD_GRACE_MINUTES, maxAlertsPerRun: MAX_ALERTS_PER_RUN,
       liveDecisionSelect: LIVE_DECISION_SELECT, callHoldReason,
       loadNamesakeAccounts, loadBookingRows, nameLikelyAccounts, loadAgreedJobTaskCallIds, alreadyAlerted, callFacts, likelyAccountSentence, maskPhone, sameService,
     },

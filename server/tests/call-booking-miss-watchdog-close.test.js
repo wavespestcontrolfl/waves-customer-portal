@@ -736,6 +736,24 @@ describe('audit-caught booking-miss bell close pass', () => {
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 0, raised: 0 });
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
 
+    // Reprocessing adds a do-not-contact hold on an open unheld audit bell: replace once with the hold reason.
+    mockState.updates = [];
+    mockState.booked = [];
+    NotificationService.notifyAdmin.mockClear();
+    mockState.calls = [call({
+      id: AUDIT_CALL_ID, customer_id: 'cust-audit', v2_extraction_status: 'valid',
+      live_decision: { final_action_taken: 'triage_review', blocked_reasons: ['do_not_contact_requested'], created_at: CALL_AT },
+    })];
+    mockState.open = [openAudit('a1', '10', { audit_hold_reason: null })];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 1, raised: 1 });
+    expect(NotificationService.notifyAdmin.mock.calls[0][2]).toBe('Confirmed Wed Nov 4 at 4:00 PM on a call; held because the caller asked not to be contacted.');
+    expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe(`call-booking-miss-hold:${AUDIT_CALL_ID}:a1`);
+    expect(mockState.updates).toEqual([{
+      table: 'notifications',
+      ids: ['a1'],
+      payload: { done_by: 'call-booking-miss', resolution: 'Replaced by a newer alert for this call' },
+    }]);
+
     // Replaced recording / changed transcript after processing finishes: retire stale audit alert
     // even when the replacement recording produces a valid confirmed slot (do not upgrade stale text).
     for (const nextCall of [
