@@ -6,6 +6,7 @@ import { etDatetimeLocalToISO } from "../../lib/timezone";
 import { adminLoginUrl } from "../../utils/admin-fetch";
 import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
 import ProductDocsPicker from "./ProductDocsPicker";
+import FieldFindingSendSection, { nextSyncedEdit, resolveExpectedEditVersion } from "./FieldFindingSendSection";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const SendContext = createContext(null);
@@ -296,7 +297,7 @@ export default function EstimateSendDialog({ request, onClose }) {
   const [preview, setPreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(true);
   const [previewReady, setPreviewReady] = useState(false);
-  const [previewRetryKey, setPreviewRetryKey] = useState(0);
+  const [previewRetryKey, setPreviewRetryKey] = useState(0); const [syncedEdit, setSyncedEdit] = useState(null);
   const [method, setMethod] = useState("");
   const [attachPdf, setAttachPdf] = useState(false);
   const [attachServiceGuideKey, setAttachServiceGuideKey] = useState("");
@@ -309,8 +310,7 @@ export default function EstimateSendDialog({ request, onClose }) {
   const [smsEdited, setSmsEdited] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
   const [palmCount, setPalmCount] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false); const [error, setError] = useState("");
   const [outcome, setOutcome] = useState(null);
   const [copied, setCopied] = useState(false);
   const inFlight = useRef(false);
@@ -418,7 +418,7 @@ export default function EstimateSendDialog({ request, onClose }) {
   // (the server refuses too), and point the operator at the contact to fix.
   const smsBlocked = !!preview?.smsBlockReason && method !== "email";
   const ccOffered = ["email", "both"].includes(method);
-  const stale = request.expectedEditVersion && preview?.editVersion && request.expectedEditVersion !== preview.editVersion;
+  const stale = resolveExpectedEditVersion(syncedEdit, request) && preview?.editVersion && resolveExpectedEditVersion(syncedEdit, request) !== preview.editVersion;
   const notice = [request.warning, preview?.requiresEngineReview ? preview.blockReason : "", preview?.uncertainAttempt ? "An earlier send has an uncertain outcome. Check the conversation and email delivery records; another send could duplicate it." : ""].filter(Boolean).join(" ");
   const needsAcknowledgment = !!notice;
   const submitLabel = attempt.current ? "Check / retry attempt" : scheduledAt ? "Confirm scheduled send" : "Confirm send";
@@ -446,6 +446,7 @@ export default function EstimateSendDialog({ request, onClose }) {
           </div>
           {preview.smsBlockReason && <ActionFeedback error>{preview.smsBlockReason}</ActionFeedback>}
           {(blocked || stale) && <ActionFeedback error>{stale ? "This offer changed since the editor loaded. Reopen it and review the current version." : preview.blockReason}</ActionFeedback>}
+          <FieldFindingSendSection estimateId={request.id} preview={preview} expectedEditVersion={resolveExpectedEditVersion(syncedEdit, request)} locked={locked} scheduledAt={scheduledAt} onInitSchedule={(val) => setScheduledAt((prev) => prev || val)} onSendNow={() => setScheduledAt("")} onResetSchedule={(val) => { setScheduledAt(val); setOfferTreatToday(false); }} onUpdated={(res) => { setSyncedEdit((prev) => nextSyncedEdit(prev, request.id, res)); setPreviewRetryKey((k) => k + 1); }} />
           <fieldset disabled={locked} className="border-0 p-0 min-w-0">
             <legend className="font-medium mb-2">Choose delivery channel</legend>
             {Object.entries(CHANNEL_LABELS).map(([key, label]) => <label key={key} className="ui-choice-label flex items-center gap-3">

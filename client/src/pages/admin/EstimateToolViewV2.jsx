@@ -7351,7 +7351,7 @@ export default function EstimateToolViewV2({
                   )}
                 </div>
               )}
-              <FieldFindingPreviewCard state={fieldFinding} editMode={editMode} leadId={form.leadId} />
+              <FieldFindingPreviewCard state={fieldFinding} editMode={editMode} leadId={form.leadId} onEditVersionUpdated={(v) => setEditMode((prev) => (prev ? { ...prev, editVersion: v } : prev))} />
               {existingCustomerMatch && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">

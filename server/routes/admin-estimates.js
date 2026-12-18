@@ -2233,6 +2233,7 @@ router.post('/:id/field-finding-photo', async (req, res, next) => {
       showPhotoToCustomer: req.body?.showPhotoToCustomer,
       observationKey: req.body?.observationKey,
       removePhoto: req.body?.removePhoto === true,
+      expectedEditVersion: req.body?.expectedEditVersion || null,
       actor: req.technicianId || req.user?.id || 'admin',
     });
     if (!outcome.ok) return res.status(outcome.status || 400).json({ error: outcome.error, code: outcome.code });
@@ -2456,7 +2457,7 @@ async function sendEstimateHandler(req, res, next) {
             ...ccField,
           },
         } : null;
-        const nextScheduleEstimateData = await fieldFindingPub.prepareYardFindingScheduleData(trx, lockedRow, { lockedData, priorAttempts, receipt, reviewedMessages, ccEmails: ccList, historyMax: DELIVERY_HISTORY_MAX });
+        const nextScheduleEstimateData = await fieldFindingPub.prepareYardFindingScheduleData(trx, lockedRow, { lockedData, priorAttempts, receipt, reviewedMessages, ccEmails: ccList, historyMax: DELIVERY_HISTORY_MAX, scheduledAtIso: scheduledTime.toISOString() });
         await require('../services/member-free-wasp-usage').assertMemberFreeWaspRowsInTrx(trx, [lockedRow]);
         const claimed = await trx('estimates')
           .where({ id: estimate.id })

@@ -1,6 +1,9 @@
 // client/src/components/admin/FieldFindingPreviewCard.jsx
-// Internal-only admin preview of a yard finding captured during Complete Service (PR 1).
+// Admin yard-finding preview + gated customer photo visibility and post-send takedown controls.
 import React, { useState } from 'react';
+import { ActionFeedback, Button, Checkbox } from '../ui';
+import { FIELD_FINDING_OBSERVATIONS } from '../../lib/field-finding-presets';
+import { postFieldFindingPhotoSetting } from './FieldFindingSendSection';
 
 export function useFieldFindingPreview() {
   const [est, setEst] = useState(null);
@@ -28,8 +31,64 @@ function findingHeading(item) {
   return `Spotted on site${by}${on}`;
 }
 
-export default function FieldFindingPreviewCard({ finding, state, leadId, editEstimateId = null, editMode = null }) {
-  const active = resolveFinding(finding, state, leadId, editEstimateId || editMode?.id);
+function GatedPhotoControls({ active, estimateId, editMode, state, onEditVersionUpdated }) {
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  const choices = FIELD_FINDING_OBSERVATIONS[active.serviceKey] || FIELD_FINDING_OBSERVATIONS.other || [];
+
+  const update = async (payload) => {
+    setSaving(true);
+    setErr('');
+    try {
+      const res = await postFieldFindingPhotoSetting(estimateId, { ...payload, ...(editMode?.editVersion ? { expectedEditVersion: editMode.editVersion } : {}) });
+      if (res?.fieldFinding && state?.setFromEdit) state.setFromEdit({ ...active, ...res.fieldFinding });
+      if (res?.editVersion) onEditVersionUpdated?.(res.editVersion);
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (active.photoRemoved) return <div className="mt-2 text-14 text-zinc-600">Yard photo removed from customer view.</div>;
+  if (!active.hasPhoto) return <div className="mt-1 text-14 text-zinc-500">No yard photo attached.</div>;
+
+  return (
+    <div className="mt-2 space-y-2 border-t border-zinc-200 pt-2">
+      {active.thirdPartyPayerWarning && (
+        <ActionFeedback error>{active.thirdPartyPayerWarning}</ActionFeedback>
+      )}
+      <label className="ui-choice-label flex items-start gap-2.5 text-14">
+        <Checkbox className="mt-1 shrink-0" disabled={saving} checked={active.showPhotoToCustomer === true} onChange={(e) => update({ showPhotoToCustomer: e.target.checked })} />
+        <span>Show photo to customer (inspect before turning on)</span>
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          aria-label="Customer photo caption"
+          disabled={saving}
+          value={active.observationKey || ''}
+          onChange={(e) => update({ observationKey: e.target.value })}
+          className="rounded-xs border border-zinc-300 bg-white px-2 py-1.5 text-14 text-zinc-900"
+        >
+          <option value="">No caption</option>
+          {choices.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+        </select>
+        {(active.showPhotoToCustomer || (editMode?.status && editMode.status !== 'draft')) && (
+          <Button type="button" variant="secondary" disabled={saving} onClick={() => update({ removePhoto: true })}>Remove photo</Button>
+        )}
+      </div>
+      {err && <div role="alert" className="text-14 text-red-700">{err}</div>}
+    </div>
+  );
+}
+
+function isGatedEdit(activeEdit, active) {
+  return Boolean(activeEdit && active.gateMode && active.gateMode !== 'off');
+}
+
+export default function FieldFindingPreviewCard({ finding, state, leadId, editEstimateId = null, editMode = null, onEditVersionUpdated = null }) {
+  const activeEdit = editEstimateId || editMode?.id || null;
+  const active = resolveFinding(finding, state, leadId, activeEdit);
   if (!active) return null;
   const meta = [active.serviceLabel, active.observationLabel, active.grassLabel ? `Grass: ${active.grassLabel}` : null].filter(Boolean).join(' · ');
   return (
@@ -45,7 +104,9 @@ export default function FieldFindingPreviewCard({ finding, state, leadId, editEs
           {meta && <div className="mt-0.5 text-zinc-700">{meta}</div>}
           {active.note && <div className="mt-1 text-zinc-600">Office note: {active.note}</div>}
           {active.hasPhoto && !active.photoUrl && <div className="mt-1 text-zinc-500">Photo attached (preview unavailable)</div>}
-          <div className="mt-1 text-14 text-zinc-500">Office preview only — not shown to customer.</div>
+          {isGatedEdit(activeEdit, active)
+            ? <GatedPhotoControls active={active} estimateId={activeEdit} editMode={editMode} state={state} onEditVersionUpdated={onEditVersionUpdated} />
+            : <div className="mt-1 text-14 text-zinc-500">Office preview only — not shown to customer.</div>}
         </div>
       </div>
     </div>

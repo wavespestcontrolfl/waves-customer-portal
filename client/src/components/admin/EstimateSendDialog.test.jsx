@@ -603,4 +603,74 @@ describe('saved estimate send confirmation',()=>{
   const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
   expect(body.offerTreatToday).toBe(true);
  });
+
+ it('defaults draft yard-finding estimates to next 9:00 AM ET and supports 1-tap Send now instead',async()=>{
+  const previewYard={
+   ...preview,
+   status:'draft',
+   fieldFinding:{
+    isYardFinding:true,
+    gateMode:'pilot',
+    hasPhoto:true,
+    showPhotoToCustomer:false,
+    photoRemoved:false,
+    observationKey:'spreading_weeds',
+    observationChoices:{spreading_weeds:'Weeds spreading in lawn'},
+    defaultScheduledAt:'2027-01-11T14:00:00.000Z',
+    thirdPartyPayerWarning:null,
+   },
+  };
+  const fetcher=vi.fn((url,opts)=>opts?.method==='POST'
+   ? json({sent:true,channels:{email:{ok:true,providerAccepted:true}}})
+   : json(previewYard));
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  const input=await screen.findByLabelText('Send later in Eastern time');
+  expect(input).toHaveValue('2027-01-11T09:00');
+  expect(screen.getByRole('button',{name:'Confirm scheduled send'})).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button',{name:'Send now instead'}));
+  expect(input).toHaveValue('');
+  fireEvent.click(screen.getByRole('radio',{name:'Email',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body.scheduledAt).toBeNull();
+ });
+
+ it('syncs editVersion after toggling Show photo to customer so dialog never falsely flags stale offer',async()=>{
+  let shown=false;
+  const fetcher=vi.fn((url,opts)=>{
+   if(url.includes('/field-finding-photo')&&opts?.method==='POST'){
+    const body=JSON.parse(opts.body);
+    expect(body.expectedEditVersion).toBe('edit-v1');
+    shown=body.showPhotoToCustomer===true;
+    return json({ok:true,editVersion:'edit-v2',fieldFinding:{showPhotoToCustomer:shown}});
+   }
+   if(url.endsWith('/send')&&opts?.method==='POST'){
+    return json({sent:true,channels:{email:{ok:true,providerAccepted:true}}});
+   }
+   return json({
+    ...preview,
+    status:'draft',
+    editVersion:shown?'edit-v2':'edit-v1',
+    fieldFinding:{
+     isYardFinding:true,gateMode:'pilot',hasPhoto:true,showPhotoToCustomer:shown,photoRemoved:false,
+     observationKey:'spreading_weeds',observationChoices:{spreading_weeds:'Weeds spreading in lawn'},
+     defaultScheduledAt:'2027-01-11T14:00:00.000Z',thirdPartyPayerWarning:null,
+    },
+   });
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id,expectedEditVersion:'edit-v1'}} onClose={vi.fn()}/>);
+  const toggle=await screen.findByRole('checkbox',{name:/Show photo to customer/i});
+  fireEvent.click(toggle);
+  await waitFor(()=>expect(screen.getByRole('checkbox',{name:/Show photo to customer/i})).toBeChecked());
+  expect(screen.queryByText(/This offer changed since the editor loaded/i)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('radio',{name:'Email',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Confirm scheduled send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([u,o])=>u.endsWith('/send')&&o?.method==='POST')).toHaveLength(1));
+  const sendBody=JSON.parse(fetcher.mock.calls.find(([u,o])=>u.endsWith('/send')&&o?.method==='POST')[1].body);
+  expect(sendBody.expectedEditVersion).toBe('edit-v2');
+ });
 });
