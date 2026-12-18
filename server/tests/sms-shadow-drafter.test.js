@@ -1308,6 +1308,7 @@ describe('draft kinds', () => {
       'A teammate will text their free re-service booking link.',
       'Sorry about the ants. A teammate will text you the link to book the free re-service.',
       'A teammate will text their pay link.',
+      'A teammate will resend your pay link.',
       'A teammate is texting you the pay link.',
       "A teammate's sending your booking link now.",
       'A teammate will book the time you pick.',
@@ -1339,6 +1340,7 @@ describe('draft kinds', () => {
       for (const bad of [
         'A teammate will text your pay link.',
         'A teammate will text your free re-service booking link.',
+        'A teammate will resend your pay link.',
         'A teammate is texting you the pay link.',
         "A teammate's sending your booking link now.",
         'A teammate will book the time you pick.',
@@ -1349,7 +1351,9 @@ describe('draft kinds', () => {
         'A link is on its way.',
         'Your booking link is coming.',
         'Your booking link is coming shortly by text.',
+        'Your booking link is being texted to you.',
         'Your report is coming soon via email.',
+        'Your report is being emailed now.',
         'The pay link you requested is on its way.',
         'The link you requested when we spoke is on its way.',
         'Your booking link, as requested, is on its way.',
@@ -1369,11 +1373,13 @@ describe('draft kinds', () => {
         expect(validateReplyPromises({ reply: bad, factsBlock, intendedActions: actions }).ok).toBe(false);
         expect(validateGroundedSmsDraft({ reply: bad, factsBlock, allowTeammateLinkHandoff: false, intendedActions: actions }).ok).toBe(false);
       }
-      // Also verify non-B1 real-answers rejects first-person, bare-coming, and delegated send claims without a delivered URL
+      // Also verify non-B1 real-answers rejects first-person, bare-coming, passive texting, resend, and delegated send claims without a delivered URL
       delete process.env.GATE_SMS_PROMPT_B1;
       for (const badNonB1 of [
         "I'm sending your free re-service booking link now.",
         'Your booking link is coming.',
+        'Your booking link is being texted to you.',
+        'A teammate will resend your pay link.',
         "I'll have a teammate text you the pay link.",
       ]) {
         expect(validateReplyPromises({ reply: badNonB1, factsBlock, intendedActions: actions }).ok).toBe(false);
@@ -1385,6 +1391,7 @@ describe('draft kinds', () => {
         'Thanks for your text, we are coming Tuesday.',
         'Text us anytime.',
         'You can expect some activity after treatment, so text us if it persists.',
+        'Please text us if you still see ants in the coming days.',
         'Please send a picture of where the ants are coming in.',
         'We text you when your tech is on the way.',
       ]) {

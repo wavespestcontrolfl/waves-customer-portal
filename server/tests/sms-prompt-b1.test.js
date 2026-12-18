@@ -200,7 +200,10 @@ describe('validateB1Promises', () => {
     'Your link is on its way.',
     'Your booking link is coming.',
     'Your booking link is coming shortly by text.',
+    'Your booking link is being texted to you.',
     'Your report is coming soon via email.',
+    'Your report is being emailed now.',
+    "I'm resending your pay link now.",
     'The pay link you requested is on its way.',
     'The link you requested when we spoke is on its way.',
     'Your booking link, as requested, is on its way.',
@@ -243,6 +246,7 @@ describe('validateB1Promises', () => {
     expect(check('Got your email — your tech is on the way.').ok).toBe(true);
     expect(check('Text us anytime.').ok).toBe(true);
     expect(check('You can expect some activity after treatment, so text us if it persists.').ok).toBe(true);
+    expect(check('Please text us if you still see ants in the coming days.').ok).toBe(true);
     expect(check('Please send a picture of where the ants are coming in.').ok).toBe(true);
     expect(check('Can you text a photo of where the bugs are coming from?').ok).toBe(true);
     expect(check('We text you when your tech is on the way.').ok).toBe(true);
@@ -282,6 +286,7 @@ describe('validateB1Promises', () => {
     'The office will move your visit.',
     'A teammate will email you the details.',
     'The team is going to send you a confirmation.',
+    'A teammate will resend your pay link.',
     'A teammate is texting you the pay link.',
     "A teammate's sending your booking link now.",
     'A teammate will book the time you pick.',
@@ -560,6 +565,8 @@ describe('re-service offer validation with openings', () => {
     'The ants are back again. My card was declined.',
     'The ants are back. My card on file was declined.',
     'The ants are back. You charged my card twice.',
+    'The ants are back. Why did you charge me twice?',
+    "The ants are back. Why didn't my payment go through?",
     'The ants are back. You charged me $117 twice.',
     'The ants are back. Why do I have a duplicate charge?',
     'The ants are back. I see two charges on my card.',
