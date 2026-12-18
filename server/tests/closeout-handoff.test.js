@@ -1045,21 +1045,30 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
     }
   });
 
-  test('handoffContextField screens recentCustomerComms through tech privacy rules (withholding codes, money, links) and fails closed if stored codes cannot be read', async () => {
+  test('handoffContextField gates SMS through GATE_TECH_VISIT_TEXTS + visitTexts, screens calls/emails via tech privacy rules, and fails closed if stored codes cannot be read', async () => {
     const prevPhase1 = process.env.GATE_FAST_COMPLETE_PHASE1;
     const prevCallGate = process.env.GATE_TECH_REPORT_CALL_COMMS;
     const prevWriterRules = process.env.GATE_REPORT_WRITER_RULES;
+    const prevVisitTexts = process.env.GATE_TECH_VISIT_TEXTS;
     const commsCtx = require('../services/completion-comms-context');
+    const techVisitTexts = require('../services/tech-visit-texts');
+    const visitTextsSpy = jest.spyOn(techVisitTexts, 'visitTexts').mockResolvedValue({
+      texts: [
+        { id: 't-1', direction: 'inbound', at: '2026-12-17T15:00:00.000Z', body: 'Seeing ants by the kitchen pantry.' },
+        { id: 't-out', direction: 'outbound', at: '2026-12-17T16:00:00.000Z', body: 'We will check the kitchen pantry.' },
+      ],
+      hidden: 0,
+    });
     const spy = jest.spyOn(commsCtx, 'buildCustomerWordsContext').mockResolvedValue({
       text: [
-        'Customer text 2026-12-17: Seeing ants by the kitchen pantry.',
-        'Customer text 2026-12-17: Gate code 9876 for the side yard.',
-        'Customer text 2026-12-17: Can you check my invoice of $120?',
-        'Customer text 2026-12-17: See https://pay.example.com/123 for details.',
-        'Customer text 2026-12-17: Use bluebird at the side latch.',
+        'Customer text 2026-12-17: Raw SMS from buildCustomerWordsContext must never bypass visitTexts.',
         'Call 2026-12-16 (the customer called; customer-reported service issue only, not verified): Customer reported ghost ants near sink.',
         'Customer email 2026-12-15: Please spray the lanai screen.',
-        'Customer text 2026-12-10: Fourth safe item should be capped.',
+        'Customer email 2026-12-15: Gate code 9876 for the side yard.',
+        'Customer email 2026-12-15: Can you check my invoice of $120?',
+        'Customer email 2026-12-15: See https://pay.example.com/123 for details.',
+        'Customer email 2026-12-15: Use bluebird at the side latch.',
+        'Customer email 2026-12-10: Fourth safe item should be capped.',
       ].join('\n'),
       promptHint: 'internal hint',
     });
@@ -1067,6 +1076,7 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
       process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
       process.env.GATE_TECH_REPORT_CALL_COMMS = 'true';
       process.env.GATE_REPORT_WRITER_RULES = 'true';
+      process.env.GATE_TECH_VISIT_TEXTS = 'true';
       const knex = buildMockKnex({
         currentVisit: { id: 'svc-comms', property_id: 'prop-1' },
         properties: { 'prop-1': PROPERTY_A },
@@ -1086,6 +1096,7 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
         eligible: true,
         service: { id: 'svc-comms', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-18' },
       }, null, { includeRecentComms: true });
+      expect(visitTextsSpy).toHaveBeenCalledTimes(1);
       expect(spy).toHaveBeenCalledWith(expect.objectContaining({
         customerId: 'cust-1',
         scheduledServiceId: 'svc-comms',
@@ -1098,8 +1109,25 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
         'Customer email 2026-12-15: Please spray the lanai screen.',
       ]);
 
-      // Fails closed when stored access codes cannot be read (never calls buildCustomerWordsContext)
+      // When GATE_TECH_VISIT_TEXTS is off, SMS is withheld completely (never falls back to buildCustomerWordsContext SMS)
+      visitTextsSpy.mockClear();
+      process.env.GATE_TECH_VISIT_TEXTS = 'false';
+      const smsOffOut = await handoffContextField(knex, {
+        ok: true,
+        eligible: true,
+        service: { id: 'svc-comms', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-18' },
+      }, null, { includeRecentComms: true });
+      expect(visitTextsSpy).not.toHaveBeenCalled();
+      expect(smsOffOut.recentCustomerComms).toEqual([
+        'Call 2026-12-16: Customer reported ghost ants near sink.',
+        'Customer email 2026-12-15: Please spray the lanai screen.',
+        'Customer email 2026-12-10: Fourth safe item should be capped.',
+      ]);
+      process.env.GATE_TECH_VISIT_TEXTS = 'true';
+
+      // Fails closed when stored access codes cannot be read (never calls buildCustomerWordsContext or visitTexts)
       spy.mockClear();
+      visitTextsSpy.mockClear();
       const codesBrokenKnex = buildMockKnex({
         currentVisit: { id: 'svc-comms', property_id: 'prop-1' },
         properties: { 'prop-1': PROPERTY_A },
@@ -1112,6 +1140,7 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
       }, null, { includeRecentComms: true });
       expect(closedOut.recentCustomerComms).toBeUndefined();
       expect(spy).not.toHaveBeenCalled();
+      expect(visitTextsSpy).not.toHaveBeenCalled();
 
       // When GATE_REPORT_WRITER_RULES is false, excludes calls even when GATE_TECH_REPORT_CALL_COMMS is true
       process.env.GATE_REPORT_WRITER_RULES = 'false';
@@ -1142,12 +1171,15 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
       expect(softOut.recentCustomerComms).toBeUndefined();
     } finally {
       spy.mockRestore();
+      visitTextsSpy.mockRestore();
       if (prevPhase1 === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
       else process.env.GATE_FAST_COMPLETE_PHASE1 = prevPhase1;
       if (prevCallGate === undefined) delete process.env.GATE_TECH_REPORT_CALL_COMMS;
       else process.env.GATE_TECH_REPORT_CALL_COMMS = prevCallGate;
       if (prevWriterRules === undefined) delete process.env.GATE_REPORT_WRITER_RULES;
       else process.env.GATE_REPORT_WRITER_RULES = prevWriterRules;
+      if (prevVisitTexts === undefined) delete process.env.GATE_TECH_VISIT_TEXTS;
+      else process.env.GATE_TECH_VISIT_TEXTS = prevVisitTexts;
     }
   });
 });

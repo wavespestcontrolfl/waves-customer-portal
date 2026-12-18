@@ -683,6 +683,27 @@ describe('generate and read', () => {
     expect(within(screen.getByRole('region', { name: 'Blog post for the customer' })).getByText('1 picked')).toBeTruthy();
     unmount();
 
+    // Undo preserves saved blogPostId immediately even if the blog lookup fails
+    const failLookupRequest = makeRequest({
+      context: { fastCompletePhase1: true },
+      blog: (path) => (path.includes('id=post-ants-old') ? Promise.reject(new Error('offline')) : { available: true, posts: [] }),
+    });
+    const { unmount: unmountFail } = render(
+      <FastCompleteSheet
+        service={{ ...SERVICE, restoredFromUndo: { autoGenerateReport: true, blogPostId: 'post-ants-old', autoReportContext: { rawNote: NOTE } } }}
+        request={failLookupRequest}
+        onClose={() => {}}
+        onCompleted={() => {}}
+      />,
+    );
+    expect(await screen.findByText('Saved blog post')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
+    await screen.findByText('Report the customer will see');
+    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    await screen.findByTestId('fast-complete-sent');
+    expect(failLookupRequest.bodies('/complete')[0].blogPostId).toBe('post-ants-old');
+    unmountFail();
+
     // Undo where the tech had cleared the blog post must stay empty (do not re-pair tip's linked post)
     render(
       <FastCompleteSheet

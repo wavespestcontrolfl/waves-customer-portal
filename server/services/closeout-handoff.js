@@ -286,42 +286,70 @@ function phase1ContextField() {
 const RECENT_COMMS_MAX_ITEMS = 3;
 const RECENT_COMMS_MAX_CHARS = 180;
 const CALL_PROVENANCE_RE = /\s*\((?:the customer called|Waves called the customer|caller unknown);\s*[^)]*\)/i;
-const RECENT_COMM_LINE_RE = /^(Customer text|Call|Customer email)\s+(\d{4}-\d{2}-\d{2}):\s+(.+)$/;
+const RECENT_COMM_NON_SMS_RE = /^(Call|Customer email)\s+(\d{4}-\d{2}-\d{2}):\s+(.+)$/;
 
 const recentCallsAllowed = () => featureGates.reportWriterRulesLive?.() === true && featureGates.techReportCallCommsLive?.() === true;
+const techVisitTextsAllowed = () => featureGates.techVisitTextsLive?.() === true;
 
-function screenRecentCommLine(rawLine, codes, screenBody) {
+function screenNonSmsCommLine(rawLine, codes, screenBody) {
   const cleaned = String(rawLine || '').replace(CALL_PROVENANCE_RE, '').replace(/\s+/g, ' ').trim();
-  const match = cleaned.match(RECENT_COMM_LINE_RE);
+  const match = cleaned.match(RECENT_COMM_NON_SMS_RE);
   if (!match) return null;
   const [, label, day, body] = match;
   if (screenBody(body, { codes }) !== 'ok') return null;
   const safeBody = redactAccessCodes(body).replace(/\s+/g, ' ').trim();
-  return safeBody ? cutAtWord(`${label} ${day}: ${safeBody}`, RECENT_COMMS_MAX_CHARS) : null;
+  return safeBody ? { day, line: cutAtWord(`${label} ${day}: ${safeBody}`, RECENT_COMMS_MAX_CHARS) } : null;
+}
+
+async function loadGatedRecentSmsEntries(knex, service, visitTexts) {
+  if (!techVisitTextsAllowed() || !service?.scheduledDate) return { unavailable: false, entries: [] };
+  const { etDateString } = require('../utils/datetime-et');
+  const res = await visitTexts(knex, {
+    id: service.id || null,
+    customer_id: service.customerId,
+    scheduled_date: service.scheduledDate,
+    service_type: service.serviceType || null,
+  });
+  if (res?.unavailable) return { unavailable: true, entries: [] };
+  const entries = (res?.texts || [])
+    .filter((t) => t?.direction === 'inbound' && String(t?.body || '').trim())
+    .map((t) => {
+      const atDate = t.at instanceof Date ? t.at : new Date(t.at);
+      const day = Number.isNaN(atDate.getTime()) ? '' : (etDateString(atDate) || '');
+      const safeBody = redactAccessCodes(String(t.body || '')).replace(/\s+/g, ' ').trim();
+      return day && safeBody ? { day, line: cutAtWord(`Customer text ${day}: ${safeBody}`, RECENT_COMMS_MAX_CHARS) } : null;
+    })
+    .filter(Boolean);
+  return { unavailable: false, entries };
 }
 
 async function loadRecentCustomerCommsField(knex, service, opts) {
   if (!opts?.includeRecentComms || !service?.customerId) return {};
   try {
-    const { readStoredCodes, screenBodyForTechnician } = require('./tech-visit-texts');
+    const { readStoredCodes, screenBodyForTechnician, visitTexts } = require('./tech-visit-texts');
     const codes = await readStoredCodes(knex, service.customerId);
     if (codes === false) return {};
     const { buildCustomerWordsContext } = require('./completion-comms-context');
-    const out = await buildCustomerWordsContext({
-      customerId: service.customerId,
-      scheduledServiceId: service.id || null,
-      originDate: service.scheduledDate || null,
-      knex,
-      excludeCalls: !recentCallsAllowed(),
-      structuredCallsOnly: true,
-    });
-    const raw = String(out?.text || '').trim();
-    if (!raw) return {};
-    const items = raw
+    const [smsRes, wordsOut] = await Promise.all([
+      loadGatedRecentSmsEntries(knex, service, visitTexts),
+      buildCustomerWordsContext({
+        customerId: service.customerId,
+        scheduledServiceId: service.id || null,
+        originDate: service.scheduledDate || null,
+        knex,
+        excludeCalls: !recentCallsAllowed(),
+        structuredCallsOnly: true,
+      }),
+    ]);
+    if (smsRes.unavailable) return {};
+    const nonSmsEntries = String(wordsOut?.text || '')
       .split('\n')
-      .map((line) => screenRecentCommLine(line, codes, screenBodyForTechnician))
-      .filter(Boolean)
-      .slice(0, RECENT_COMMS_MAX_ITEMS);
+      .map((line) => screenNonSmsCommLine(line, codes, screenBodyForTechnician))
+      .filter(Boolean);
+    const items = [...smsRes.entries, ...nonSmsEntries]
+      .sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0))
+      .slice(0, RECENT_COMMS_MAX_ITEMS)
+      .map((entry) => entry.line);
     return items.length ? { recentCustomerComms: items } : {};
   } catch (err) {
     logger.warn(`[closeout-handoff] recent customer comms unavailable for customer ${service.customerId}: ${err?.code || 'Error'}`);

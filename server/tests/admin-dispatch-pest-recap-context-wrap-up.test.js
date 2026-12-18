@@ -239,4 +239,28 @@ describe('GET pest-recap/context rechecks tech ownership after reading recentCus
     expect(res.statusCode).toBe(200);
     expect(res.body.recentCustomerComms).toEqual(['Customer text 2026-12-17: Ants by kitchen sink.']);
   });
+
+  test('fails soft on DB error during ownership recheck (omits recentCustomerComms without failing the sheet)', async () => {
+    let reads = 0;
+    handoffSpy.mockResolvedValue({
+      lastTechHandoff: { date: 'Sep 18', techName: 'Adam', summary: 'Checked garage.' },
+      recentCustomerComms: ['Customer text 2026-12-17: Ants by kitchen sink.'],
+    });
+    mockDbCurrent = (table) => {
+      const chain = {};
+      for (const m of ['where', 'select', 'leftJoin', 'orderBy']) chain[m] = () => chain;
+      chain.first = async () => {
+        if (table !== 'scheduled_services') return null;
+        reads += 1;
+        if (reads === 2) throw new Error('transient db blip');
+        return { id: 'visit-1', customer_id: 'cust-1', technician_id: 'tech-1', status: 'confirmed', scheduled_date: today, service_type: 'Quarterly Pest Control' };
+      };
+      chain.then = (resolve) => Promise.resolve([]).then(resolve);
+      return chain;
+    };
+    const res = await invoke('get', CONTEXT_PATH, { params, actor: { techRole: 'technician', technicianId: 'tech-1' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.recentCustomerComms).toBeUndefined();
+    expect(res.body.lastTechHandoff).toEqual({ date: 'Sep 18', techName: 'Adam', summary: 'Checked garage.' });
+  });
 });

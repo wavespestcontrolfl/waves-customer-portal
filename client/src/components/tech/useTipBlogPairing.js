@@ -25,16 +25,17 @@ function findLocalBlogPostById(id, recentPosts, tipBlogPosts) {
 
 function useRestoredUndoBlogPost({ blog, blogPosts, form, restoredBlogIdRef, manualTouchedRef, setForm, setPairedPostId }) {
   const { available, posts, lookup } = blog;
+  const needsHydration = !form.blogPost || (form.blogPost.id === restoredBlogIdRef.current && !form.blogPost.url);
   useEffect(() => {
     const restoredId = restoredBlogIdRef.current;
-    if (!available || !restoredId || form.blogPost) return undefined;
+    if (!available || !restoredId || !needsHydration) return undefined;
     let cancelled = false;
     const apply = (post) => {
       if (cancelled || !post || restoredBlogIdRef.current !== restoredId) return;
       restoredBlogIdRef.current = null;
       const paired = Boolean(form.tipId && blogPosts?.[form.tipId]?.id === post.id);
       if (!paired) manualTouchedRef.current = true;
-      setForm((prev) => (!prev.blogPost ? { ...prev, blogPost: post } : prev));
+      setForm((prev) => (!prev.blogPost || prev.blogPost.id === restoredId ? { ...prev, blogPost: post } : prev));
       setPairedPostId(paired ? (post.id || post.url || form.tipId) : null);
     };
     const local = findLocalBlogPostById(restoredId, posts, blogPosts);
@@ -45,7 +46,7 @@ function useRestoredUndoBlogPost({ blog, blogPosts, form, restoredBlogIdRef, man
         .catch(() => {});
     }
     return () => { cancelled = true; };
-  }, [available, posts, lookup, blogPosts, form.tipId, form.blogPost, restoredBlogIdRef, manualTouchedRef, setForm, setPairedPostId]);
+  }, [available, posts, lookup, blogPosts, form.tipId, needsHydration, restoredBlogIdRef, manualTouchedRef, setForm, setPairedPostId]);
 }
 
 export default function useTipBlogPairing({ service, form, tips, blog, setForm }) {

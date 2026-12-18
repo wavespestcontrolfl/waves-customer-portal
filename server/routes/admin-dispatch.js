@@ -4104,15 +4104,18 @@ function recapStatusForReason(reason) {
 async function loadPestRecapHandoff(req, ctx) {
   const handoff = await require('../services/closeout-handoff').handoffContextField(db, ctx, null, { includeRecentComms: true });
   if (!handoff.recentCustomerComms || req.techRole === 'admin') return handoff;
+  const omit = () => { const { recentCustomerComms: _omitted, ...rest } = handoff; return rest; };
   const day = dateOnlyString(ctx.service?.scheduledDate);
-  const still = ctx.service?.id && ctx.service?.customerId && day
-    ? await db('scheduled_services')
+  if (!ctx.service?.id || !ctx.service?.customerId || !day) return omit();
+  try {
+    const still = await db('scheduled_services')
       .where({ id: ctx.service.id, customer_id: ctx.service.customerId, scheduled_date: day })
-      .first('technician_id', 'status', 'scheduled_date')
-    : null;
-  if (still && technicianVisitRowInScope(req, still)) return handoff;
-  const { recentCustomerComms: _omitted, ...rest } = handoff;
-  return rest;
+      .first('technician_id', 'status', 'scheduled_date');
+    return still && technicianVisitRowInScope(req, still) ? handoff : omit();
+  } catch (err) {
+    logger.warn(`[pest-recap/context] ownership recheck failed for ${ctx.service.id}: ${err?.code || 'Error'}`);
+    return omit();
+  }
 }
 
 // GET /:serviceId/pest-recap/context — service info + timeline + product catalog.
