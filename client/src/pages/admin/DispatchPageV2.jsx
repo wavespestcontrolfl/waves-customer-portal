@@ -1231,8 +1231,7 @@ export default function DispatchPageV2({
   // failure throws to the strip, which says so on the row.
   const dismissHeldVisit = useCallback(async (row) => {
     await adminFetch(`/admin/schedule/held-visits/${encodeURIComponent(row.call_log_id)}/dismiss`, { method: "POST" });
-    setHeldVisits((rows) => rows.filter((r) => r.call_log_id !== row.call_log_id));
-    setScheduleRefreshKey((k) => k + 1);
+    setHeldVisits((rows) => rows.filter((r) => r.call_log_id !== row.call_log_id)); setScheduleRefreshKey((k) => k + 1);
   }, []);
 
   // Mobile only exposes Day + Week. Snap back if user loaded with 5day/month.
@@ -2170,10 +2169,7 @@ export default function DispatchPageV2({
         document.body,
       )}
 
-      {/* Daily forgotten-money net is admin-only and visible in both Day and Week schedule views. */}
       <ForgottenMoneyStrip enabled={verifiedRole === "admin"} refreshKey={scheduleRefreshKey} />
-
-      {/* Recurring-series alerts are office-only on the server. */}
       {viewMode === "day" && verifiedRole === "admin" && <RecurringAlertsBannerV2 />}
 
       {/* Non-board tabs — V2 monochrome panels (Revenue/Protocols). */}

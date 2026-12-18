@@ -643,7 +643,7 @@ async function loadNamesakeAccounts(misses, conn = db) {
   const linkedKey = new Map(linked.map((c) => [c.id, nameKey(c.first_name, c.last_name)]));
   const keyByCall = new Map();
   for (const m of misses) {
-    const linkedSplit = m.call.customer_id ? linkedKey.get(m.call.customer_id) : null;
+    const linkedSplit = linkedKey.get(m.call.customer_id);
     const key = m.call.customer_id ? (linkedSplit && { split: linkedSplit }) : callerNameKey(m.call.ai_extraction_enriched);
     if (key) keyByCall.set(m.call.id, key);
   }
