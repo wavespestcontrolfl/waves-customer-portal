@@ -721,6 +721,26 @@ describe('generateGroundedDraft — a free re-service offer needs the facts to s
     expect(r.parsed.reply).toBe('');
     expect(r.parsed.intended_actions).toEqual([{ type: 'escalate', note: 'needs_person' }]);
   });
+
+  test('billing dispute with allowAck: ACK is rejected by ackAllowed and revises to ABSTAIN + needs_person', async () => {
+    const drafter = setup(['pest']);
+    const client = makeClient([
+      { kind: 'ACK', reply: 'Got it, thank you.', intended_actions: [{ type: 'none' }], missing_info: null },
+      { kind: 'ABSTAIN', reply: '', intended_actions: [{ type: 'escalate', note: 'needs_person' }], missing_info: null },
+    ]);
+    const r = await drafter.generateGroundedDraft({
+      ...args(client),
+      inboundMessage: 'My card was declined.',
+      intent: { intent: 'billing_question' },
+      allowAck: true,
+    });
+    expect(r.converged).toBe(true);
+    expect(r.passes).toBe(2);
+    expect(client.calls).toHaveLength(2);
+    expect(r.parsed.kind).toBe('ABSTAIN');
+    expect(r.parsed.reply).toBe('');
+    expect(r.parsed.intended_actions).toEqual([{ type: 'escalate', note: 'needs_person' }]);
+  });
 });
 
 // Codex round-1 P2 (b): needsOpenTimes must cover the FULL pest-report class

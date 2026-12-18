@@ -1303,6 +1303,7 @@ describe('draft kinds', () => {
       "I'm checking with the office on that.",
       'Your quote will be ready by 9 AM tomorrow morning.',
       'A teammate will text you tomorrow.',
+      'A teammate can text you tomorrow.',
       'Someone will call you back.',
       // owner 2026-12-17: the leftover teammate link hand-off exception is gone (3 of 4 live unsafe drafts)
       'A teammate will text their free re-service booking link.',
@@ -1460,13 +1461,18 @@ describe('draft kinds', () => {
       expect(abstainNoEscalate.ok).toBe(false);
       expect(abstainNoEscalate.violations.join(' ')).toMatch(/needs_person/);
 
-      const epistemicDeclined = validateReplyPromises({
-        reply: 'Visit portal.wavespestcontrol.com.',
-        factsBlock,
-        inboundMessage: "I don't know why my card was declined.",
-        intendedActions: [{ type: 'send_payment_link' }],
-      });
-      expect(epistemicDeclined.ok).toBe(false);
+      for (const disputedInbound of [
+        "I don't know why my card was declined.",
+        'This double charge is not acceptable.',
+        "I can't believe you charged me twice.",
+      ]) {
+        expect(validateReplyPromises({
+          reply: 'Visit portal.wavespestcontrol.com.',
+          factsBlock,
+          inboundMessage: disputedInbound,
+          intendedActions: [{ type: 'send_payment_link' }],
+        }).ok).toBe(false);
+      }
 
       const abstain = validateReplyPromises({
         reply: '',

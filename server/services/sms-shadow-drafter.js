@@ -325,6 +325,7 @@ function realAnswersWording(real, v11) {
 function ackAllowed(inboundMessage, factsBlock) {
   const text = String(inboundMessage || '').trim();
   if (!text || text.length > ACK_MAX_INBOUND_CHARS || ACK_BLOCKING_INBOUND_RE.test(text)) return false;
+  if (billingDisputeAffirmed(text)) return false;
   // a customer still waiting on something we owe is never met with a bare acknowledgement
   return !factsListOpenLoop(factsBlock);
 }
@@ -1839,11 +1840,17 @@ function pronounOnlyReportLane(text, context, coveredLanes) {
 // plain anger stays owed. With it OFF the prompt HOLDS complaints for a person, so anger suppresses it too.
 const BILLING_DISPUTE_SOURCE = "disput\\w*|chargeback|(?<!\\bbe\\s+)(?:charged|billed)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|again|incorrect\\w*|too\\s+much)|(?:charged|billed|charge|charging|bill|billing)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|incorrect\\w*|too\\s+much)|(?:duplicate|double|unauthorized|unrecognized|wrong|incorrect)\\s+(?:charges?|billings?|payments?|debits?|transactions?)|(?:two|2)\\s+(?:charges?|billings?|debits?|transactions?)|(?:double|over|wrongly|incorrectly)[- ]?(?:charg|bill)\\w*|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|is\\s+not|isn['’]t|was\\s+not|wasn['’]t|has\\s+not|hasn['’]t)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:go\\s+through|going\\s+through|process(?:ing)?|work(?:ing)?)|(?:was|were|is|are|did|has|have)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:just|get|getting|be|been|being)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing))|(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:(?:was|were|got|is|are|has(?:\\s+been)?|have(?:\\s+been)?|had(?:\\s+been)?|being|keeps?|kept|just|still)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing)|error|issue|problem|dropped|stopped)|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|not)\\s+(?:go\\s+through|process|work)|(?:is\\s+not|isn['’]t|was\\s+not|wasn['’]t|not)\\s+(?:going\\s+through|processing|working))|(?:failed|declined|rejected|bounced)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)";
 const BILLING_DISPUTE_RE = new RegExp(`\\b(?:${BILLING_DISPUTE_SOURCE})\\b`, 'i');
-// Epistemic uncertainty ("I don't know why my card was declined", "Not sure why my payment failed") does NOT negate the embedded event.
-const EPISTEMIC_UNCERTAINTY_LEAD_RE = /\b(?:(?:i|we)\s+)?(?:(?:don['’]?t|do\s+not|didn['’]?t|did\s+not|can['’]?t|cannot)\s+(?:even\s+)?(?:know|understand|see|figure\s+out)|(?:(?:i['’]?m|i\s+am|we['’]?re|we\s+are)\s+)?not\s+sure|no\s+idea)\b/gi;
+// Epistemic uncertainty ("I don't know why my card was declined", "I can't believe you charged me twice") and negated-approval
+// reactions ("This double charge is not acceptable") do NOT negate the underlying billing event.
+const EPISTEMIC_UNCERTAINTY_LEAD_RE = /\b(?:(?:i|we)\s+)?(?:(?:don['’]?t|do\s+not|didn['’]?t|did\s+not|can['’]?t|cannot)\s+(?:even\s+)?(?:know|understand|see|figure\s+out|believe)|(?:(?:i['’]?m|i\s+am|we['’]?re|we\s+are)\s+)?not\s+sure|no\s+idea)\b/gi;
+const NEGATED_REACTION_PRED_RE = /\b(?:isn['’]?t|is\s+not|wasn['’]?t|was\s+not|aren['’]?t|are\s+not)\s+(?:acceptable|ok(?:ay)?|right|fair|correct|authorized|mine|valid|accurate|fine)\b/gi;
+function stripNonEventNegations(text) {
+  return String(text || '')
+    .replace(EPISTEMIC_UNCERTAINTY_LEAD_RE, (m) => ' '.repeat(m.length))
+    .replace(NEGATED_REACTION_PRED_RE, (m) => ' '.repeat(m.length));
+}
 function billingDisputeAffirmed(inboundMessage) {
-  const cleaned = String(inboundMessage || '').replace(EPISTEMIC_UNCERTAINTY_LEAD_RE, (m) => ' '.repeat(m.length));
-  return require('./reservice-scheduler').mentionsAffirmed(cleaned, BILLING_DISPUTE_RE);
+  return require('./reservice-scheduler').mentionsAffirmed(stripNonEventNegations(inboundMessage), BILLING_DISPUTE_RE);
 }
 const PEST_COMPLAINT_TIEBREAK = Object.freeze([
   { label: 'anger', anger: true, source: "angry|furious|upset|frustrated|disappointed|unacceptable|ridiculous|terrible|awful|outraged|livid|fed\\s+up|sick\\s+of|sick\\s+and\\s+tired|worst" },
@@ -1885,9 +1892,7 @@ function reserviceRefusalAffirmed(text) {
 // ADDRESSEE ("can you cancel on Friday", "I told you to cancel") have no past / obligation lead and stay requests.
 const RESERVICE_CANCEL_DESCRIBED_RE = /\b(?:(?:(?:your|the|a|our)\s+)?(?:tech\w*|office|team|crew|company|staff|dispatcher|rep|guy|lady|girl|person|someone|somebody|they|he|she|you|u|waves)|(?:i|we)(?=\s+(?:(?:already|just)\s+)?had\s+to\b))\s+(?:(?:already|just|always|never|also|actually|then)\s+)*(?:had|has|called|said|told|texted|emailed|needed|decided|wanted|tried|did|got|ended|asked|came|went|kept)\s+(?:(?:(?:already|just|always|never|also|actually|then|had|has|called|said|told|texted|emailed|needed|decided|wanted|tried|did|got|ended|asked|came|went|kept)\s+){0,2})(?:to\s+)?cancel(?:l?ing)?\b/gi;
 function reserviceOfferSuppressed(inboundMessage) {
-  const text = String(inboundMessage || '')
-    .replace(RESERVICE_CANCEL_DESCRIBED_RE, (m) => ' '.repeat(m.length))
-    .replace(EPISTEMIC_UNCERTAINTY_LEAD_RE, (m) => ' '.repeat(m.length));
+  const text = stripNonEventNegations(String(inboundMessage || '').replace(RESERVICE_CANCEL_DESCRIBED_RE, (m) => ' '.repeat(m.length)));
   // Codex round-24 P2: only an AFFIRMED hand-off clause suppresses the offer — "I don't need a refund" or
   // "I don't want to cancel" mentions the term to negate it (the scheduler's clause-level negation rule).
   return require('./reservice-scheduler').mentionsAffirmed(text, RESERVICE_HANDOFF_WITH_ANGER_RE) || reserviceRefusalAffirmed(inboundMessage);
@@ -5503,7 +5508,7 @@ function validateB1Promises({ reply, context = null }) {
 // check the traps") has no office subject and passes. Pure; { ok: true } for an empty reply (an ABSTAIN has no text).
 const FOLLOWUP_OFFICE_SUBJECT = "(?:someone|somebody|a\\s+(?:person|teammate|team\\s+member)|(?:the|our)\\s+(?:office|team)|dispatch|staff)";
 const FOLLOWUP_PROMISE_SUBJECT = `(?:i|we|${FOLLOWUP_OFFICE_SUBJECT})`;
-const FOLLOWUP_PROMISE_VERBS = "(?:get(?:ting)?\\s+back|reply|respond|follow(?:ing)?[\\s-]*up|confirm|let\\s+you\\s+know|reach(?:ing)?\\s+out|be\\s+in\\s+touch|circle\\s+back|touch\\s+base|update\\s+you|call\\s+you|(?:look(?:ing)?\\s+into|find\\s+out|verify)\\b|check\\b[^.?!]{0,40}\\b(?:reply|get\\s+back|text|let\\s+you\\s+know|confirm|follow)|check\\s+(?:on\\s+)?(?:that|this|it|the\\s+(?:exact\\s+)?(?:time|schedule|status|details?)))";
+const FOLLOWUP_PROMISE_VERBS = "(?:get(?:ting)?\\s+back|reply|respond|follow(?:ing)?[\\s-]*up|confirm|let\\s+you\\s+know|reach(?:ing)?\\s+out|be\\s+in\\s+touch|circle\\s+back|touch\\s+base|update\\s+you|call\\s+you|(?:text|email|message)\\s+you\\b|(?:look(?:ing)?\\s+into|find\\s+out|verify)\\b|check\\b[^.?!]{0,40}\\b(?:reply|get\\s+back|text|let\\s+you\\s+know|confirm|follow)|check\\s+(?:on\\s+)?(?:that|this|it|the\\s+(?:exact\\s+)?(?:time|schedule|status|details?)))";
 const FOLLOWUP_COMMITMENT_SEND_VERBS = "(?:text|re-?send|email|message)\\s+(?:you|your|their|the|a)\\b";
 const FOLLOWUP_OFFICE_COMMITMENT_VERBS = "(?:book|rebook|reschedule|schedule|(?:text|re-?send|send|email|message)\\s+(?:you|your|their|the|a)\\b)";
 const FOLLOWUP_OFFICE_PROGRESSIVE_VERBS = "(?:getting\\s+back|replying|responding|following[\\s-]*up|confirming|letting\\s+you\\s+know|reaching\\s+out|updating\\s+you|calling\\s+you|(?:texting|re-?sending|sending|emailing|messaging|booking|rebooking|rescheduling|scheduling)\\b|looking\\s+into|finding\\s+out|verifying|checking\\s+(?:on\\s+)?(?:that|this|it|with|the\\s+(?:exact\\s+)?(?:time|schedule|status|details?)))";

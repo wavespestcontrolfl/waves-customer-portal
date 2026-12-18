@@ -578,6 +578,8 @@ describe('re-service offer validation with openings', () => {
     "The ants are back. Why didn't my payment go through?",
     'The ants are back. Why is my card being declined?',
     "The ants are back. I don't know why my card was declined.",
+    'The ants are back. This double charge is not acceptable.',
+    "The ants are back. I can't believe you charged me twice.",
     'The ants are back. Why did my autopay not go through?',
     'The ants are back. You charged me $117 twice.',
     'The ants are back. Why do I have a duplicate charge?',
