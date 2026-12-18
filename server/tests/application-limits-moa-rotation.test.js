@@ -50,9 +50,9 @@ describe('Pack 4 — evaluateMoaRotation', () => {
 
   test('intervening rotation (4A -> 3A -> 4A) breaks consecutive streak to 1', () => {
     const history = [
-      { moa_group: 'Group 4A', application_date: '2026-10-01' },
-      { moa_group: 'Group 3A', application_date: '2026-08-01' },
-      { moa_group: 'Group 4A', application_date: '2026-06-01' },
+      { moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-10-01' },
+      { moa_group: 'Group 3A', category: 'insecticide', application_date: '2026-08-01' },
+      { moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-06-01' },
     ];
     const res = evaluateMoaRotation(limit, 2, history, product);
     expect(res.violated).toBeFalsy();
@@ -125,13 +125,36 @@ describe('Pack 4 — evaluateMoaRotation', () => {
 
   test('same-day legacy rows on different properties do NOT merge tokens across properties', () => {
     const history = [
-      { moa_group: 'Group 4A', application_date: '2026-10-10', property_id: 'prop-B', visit_service_line: 'lawn' },
-      { moa_group: 'Group 3A', application_date: '2026-10-10', property_id: 'prop-A', visit_service_line: 'lawn' },
-      { moa_group: 'Group 4A', application_date: '2026-09-01', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-10-10', property_id: 'prop-B', visit_service_line: 'lawn' },
+      { moa_group: 'Group 3A', category: 'insecticide', application_date: '2026-10-10', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-09-01', property_id: 'prop-A', visit_service_line: 'lawn' },
     ];
     const res = evaluateMoaRotation(limit, 2, history, product);
     expect(res.violated).toBeFalsy();
     expect(res.current).toBe(1);
+  });
+
+  test('without explicit service context, each service line is evaluated independently so tree/shrub rotation does not hide a lawn streak', () => {
+    const history = [
+      { moa_group: 'Group 3A', category: 'insecticide', application_date: '2026-11-10', property_id: 'prop-A', visit_service_line: 'tree_shrub' },
+      { moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-11-01', property_id: 'prop-A', visit_service_line: 'tree_shrub' },
+      { moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-10-15', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-09-15', property_id: 'prop-A', visit_service_line: 'lawn' },
+    ];
+    const res = evaluateMoaRotation(limit, 2, history, product, { propertyId: 'prop-A' });
+    expect(res.violated).toBe(true);
+    expect(res.current).toBe(2);
+  });
+
+  test('an uncategorized intervening row without matching resistance-family column does NOT reset an insecticide streak', () => {
+    const history = [
+      { moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-10-15', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { moa_group: 'Group 3', category: null, product_category: null, irac_group: null, hrac_group: '3', application_date: '2026-10-01', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-09-01', property_id: 'prop-A', visit_service_line: 'lawn' },
+    ];
+    const res = evaluateMoaRotation(limit, 2, history, product, { propertyId: 'prop-A' });
+    expect(res.violated).toBe(true);
+    expect(res.current).toBe(2);
   });
 
   test('without propertyId, another property rotation does NOT hide a consecutive streak on property A', () => {

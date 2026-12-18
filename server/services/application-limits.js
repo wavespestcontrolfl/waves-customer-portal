@@ -413,10 +413,29 @@ function treatedPropertyOfRow(row) {
   return id == null || id === '' ? null : String(id);
 }
 
-function visitProvesPropertyRotation(visit, propertyId, targetLine) {
+function normalizedCategoryOf(row) {
+  const raw = row?.category || row?.product_category || null;
+  return raw ? String(raw).trim().toLowerCase() : null;
+}
+
+function rowHasResistanceFamilyEvidence(row, targetCategory) {
+  const cat = normalizedCategoryOf(row);
+  if (cat && targetCategory) return cat === targetCategory;
+  if (!targetCategory) return Boolean(cat);
+  // Uncategorized legacy rows must carry matching typed group column evidence
+  // (e.g. irac_group for insecticide, frac_group for fungicide, hrac_group for herbicide)
+  // before they may reset a known-category streak.
+  if (targetCategory === 'insecticide') return Boolean(row?.irac_group);
+  if (targetCategory === 'fungicide') return Boolean(row?.frac_group);
+  if (targetCategory === 'herbicide') return Boolean(row?.hrac_group || row?.hrac_group_secondary);
+  return false;
+}
+
+function visitProvesPropertyRotation(visit, propertyId, targetLine, targetCategory) {
   if (!visit.tokens.size) return false;
   return visit.rows.some((row) => {
     if (propertyId && treatedPropertyOfRow(row) !== String(propertyId)) return false;
+    if (targetCategory && !rowHasResistanceFamilyEvidence(row, targetCategory)) return false;
     if (!targetLine) return true;
     return normalizeMoaServiceLine(row.visit_service_line, row.visit_service_type) === targetLine;
   });
@@ -432,23 +451,45 @@ function resolveMoaTargetTokens(limit, product) {
   return limitTokens.length ? limitTokens : prodTokens;
 }
 
-function countTokenStreakForProperty(visits, token, propertyId, explicitLine) {
-  const matchedRow = visits.find((v) => v.tokens.has(token))?.rows[0];
-  const targetLine = explicitLine
-    || (matchedRow ? normalizeMoaServiceLine(matchedRow.visit_service_line, matchedRow.visit_service_type) : null);
+function countTokenStreakForLine(visits, token, propertyId, targetLine, targetCategory) {
   let consecutive = 0;
   for (const visit of visits) {
     if (visit.tokens.has(token)) {
-      consecutive += 1;
-    } else if (visitProvesPropertyRotation(visit, propertyId, targetLine)) {
+      const lineMatch = !targetLine || visit.rows.some((r) => {
+        const line = normalizeMoaServiceLine(r.visit_service_line, r.visit_service_type);
+        return !line || line === targetLine;
+      });
+      if (lineMatch) consecutive += 1;
+    } else if (visitProvesPropertyRotation(visit, propertyId, targetLine, targetCategory)) {
       break;
     }
   }
   return consecutive;
 }
 
-function countTokenStreak(visits, token, propertyId, explicitLine) {
-  if (propertyId) return countTokenStreakForProperty(visits, token, propertyId, explicitLine);
+function countTokenStreakForProperty(visits, token, propertyId, explicitLine, targetCategory) {
+  if (explicitLine) return countTokenStreakForLine(visits, token, propertyId, explicitLine, targetCategory);
+  const lines = new Set();
+  for (const visit of visits) {
+    for (const row of visit.rows) {
+      const line = normalizeMoaServiceLine(row.visit_service_line, row.visit_service_type);
+      if (line) lines.add(line);
+    }
+  }
+  if (!lines.size) return countTokenStreakForLine(visits, token, propertyId, null, targetCategory);
+  let best = 0;
+  for (const line of lines) {
+    const scoped = visits.filter((v) => v.rows.some((r) => {
+      const rl = normalizeMoaServiceLine(r.visit_service_line, r.visit_service_type);
+      return rl === null || rl === line;
+    }));
+    best = Math.max(best, countTokenStreakForLine(scoped, token, propertyId, line, targetCategory));
+  }
+  return best;
+}
+
+function countTokenStreak(visits, token, propertyId, explicitLine, targetCategory) {
+  if (propertyId) return countTokenStreakForProperty(visits, token, propertyId, explicitLine, targetCategory);
   const propertyIds = new Set();
   for (const visit of visits) {
     for (const row of visit.rows) {
@@ -456,14 +497,14 @@ function countTokenStreak(visits, token, propertyId, explicitLine) {
       if (pid) propertyIds.add(pid);
     }
   }
-  if (!propertyIds.size) return countTokenStreakForProperty(visits, token, null, explicitLine);
+  if (!propertyIds.size) return countTokenStreakForProperty(visits, token, null, explicitLine, targetCategory);
   let best = 0;
   for (const pid of propertyIds) {
     const scoped = visits.filter((v) => v.rows.some((r) => {
       const rpid = treatedPropertyOfRow(r);
       return rpid === null || rpid === pid;
     }));
-    best = Math.max(best, countTokenStreakForProperty(scoped, token, pid, explicitLine));
+    best = Math.max(best, countTokenStreakForProperty(scoped, token, pid, explicitLine, targetCategory));
   }
   return best;
 }
@@ -482,9 +523,10 @@ function evaluateMoaRotation(limit, limitValue, moaHistory, product, opts = {}) 
   const visits = groupMoaHistoryByVisit(moaHistory);
   const propertyId = opts?.propertyId || null;
   const explicitLine = resolveOptsMoaServiceLine(opts);
+  const targetCategory = product?.category ? String(product.category).trim().toLowerCase() : null;
   const streaks = targetTokens.map((token) => ({
     token,
-    count: countTokenStreak(visits, token, propertyId, explicitLine),
+    count: countTokenStreak(visits, token, propertyId, explicitLine, targetCategory),
   }));
   const violated = streaks.filter((s) => s.count >= max);
   if (violated.length) {
