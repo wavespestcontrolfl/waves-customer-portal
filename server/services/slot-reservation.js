@@ -507,9 +507,59 @@ function cadenceCatalogKeyForProfile(primary, isOneTime) {
   return null;
 }
 
+const ONE_TIME_LAWN_CATALOG_KEYS = new Set(['lawn_care_one_time', 'lawn_pest_knockdown']);
+
+function oneTimeLawnCatalogKeyForLegacyRow(primary, identityText) {
+  if (String(primary?.treatmentType || '').trim().toLowerCase() === 'pest') return 'lawn_pest_knockdown';
+  if (/\blawn\s+pest\s+knockdown\b/i.test(String(identityText || ''))) return 'lawn_pest_knockdown';
+  return 'lawn_care_one_time';
+}
+
+function isAllowedCatalogKeyForEngine(engineKey, catalogKey) {
+  if (engineKey !== 'one_time_lawn') return true;
+  if (ONE_TIME_LAWN_CATALOG_KEYS.has(catalogKey)) return true;
+  logger.warn(`[slot-reservation] refusing unallowlisted catalogServiceKey "${catalogKey}" on one_time_lawn row`);
+  return false;
+}
+
+async function lookupVerifiedCatalogKey(conn, {
+  engineKey, catalogKey, lockCatalogTable, catalogColumns, strictAllowanceRead, validateAllowance,
+}) {
+  if (!isAllowedCatalogKeyForEngine(engineKey, catalogKey)) return null;
+  let byKey = null;
+  try {
+    await conn.transaction(async (sp) => {
+      await lockCatalogTable(sp);
+      const rows = await sp('services')
+        .where({ service_key: catalogKey })
+        .limit(2)
+        .select(...catalogColumns);
+      if (rows.length === 1) byKey = rows[0];
+      else if (rows.length > 1) {
+        logger.error(`[slot-reservation] catalog key "${catalogKey}" names MULTIPLE active rows — refusing to stamp service_id`);
+        if (strictAllowanceRead || validateAllowance) throw capacityError('catalog_unavailable');
+      }
+    });
+  } catch (err) {
+    logger.warn(`[slot-reservation] catalog lookup failed for catalog key "${catalogKey}": ${err.message}`);
+    if (validateAllowance) throw Object.assign(capacityError('catalog_unavailable'), { cause: err });
+    if (strictAllowanceRead) throw err;
+  }
+  return byKey;
+}
+
+function warnMissingExactCatalogKey(engineKey, catalogKey, rowCount) {
+  if (rowCount === 0 && engineKey === 'one_time_lawn') {
+    logger.warn(`[slot-reservation] active catalog row "${catalogKey}" missing for one_time_lawn — leaving service_id null`);
+  }
+}
+
 function exactCatalogKeyForLookup(primary, isOneTime, engineKey, identityText) {
   const cadenceKey = cadenceCatalogKeyForProfile(primary, isOneTime);
   if (cadenceKey) return cadenceKey;
+  if (isOneTime && engineKey === 'one_time_lawn') {
+    return oneTimeLawnCatalogKeyForLegacyRow(primary, identityText);
+  }
   const isStinging = engineKey === 'stinging_insect' || engineKey === 'stinging_insect_v2';
   if (isStinging && (/honey\s*bee/i.test(identityText) || String(primary?.species || '').toUpperCase() === 'HONEY_BEE')) {
     return 'honey_bee_removal';
@@ -586,25 +636,9 @@ async function catalogLinkForProfile(conn, serviceProfile = {}, { preserveCapaci
   // lose the included second treatment (pre-push codex P0).
   const catalogKey = String(primary?.catalogServiceKey || '').trim();
   if (catalogKey) {
-    let byKey = null;
-    try {
-      await conn.transaction(async (sp) => {
-        await lockCatalogTable(sp);
-        const rows = await sp('services')
-          .where({ service_key: catalogKey })
-          .limit(2)
-          .select(...catalogColumns);
-        if (rows.length === 1) byKey = rows[0];
-        else if (rows.length > 1) {
-          logger.error(`[slot-reservation] catalog key "${catalogKey}" names MULTIPLE active rows — refusing to stamp service_id`);
-          if (strictAllowanceRead || validateAllowance) throw capacityError('catalog_unavailable');
-        }
-      });
-    } catch (err) {
-      logger.warn(`[slot-reservation] catalog lookup failed for catalog key "${catalogKey}": ${err.message}`);
-      if (validateAllowance) throw Object.assign(capacityError('catalog_unavailable'), { cause: err });
-      if (strictAllowanceRead) throw err;
-    }
+    const byKey = await lookupVerifiedCatalogKey(conn, {
+      engineKey, catalogKey, lockCatalogTable, catalogColumns, strictAllowanceRead, validateAllowance,
+    });
     return validatedLink(byKey);
   }
   const isOneTime = serviceProfile?.serviceMode === 'one_time';
@@ -648,6 +682,7 @@ async function catalogLinkForProfile(conn, serviceProfile = {}, { preserveCapaci
           .select(...catalogColumns);
         if (cadenceRows.length === 1) resolved = cadenceRows[0];
         else if (cadenceRows.length > 1 && (strictAllowanceRead || validateAllowance)) throw capacityError('catalog_unavailable');
+        warnMissingExactCatalogKey(engineKey, cadenceKey, cadenceRows.length);
         return;
       }
       const rows = await sp('services')

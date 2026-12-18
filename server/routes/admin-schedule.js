@@ -778,28 +778,13 @@ function parseAndValidateExtraLines(req, rawExtras) {
   return { error: null, extraLines };
 }
 
+const {
+  sanitizeTechScheduleRows,
+  sanitizeTechServiceDropdownGroups,
+} = require('../services/tech-response-filter');
+
 function stripTechScheduleListBilling(req, rows) {
-  if (!isTechnicianRequest(req)) return;
-  const today = etDateString();
-  for (const row of rows) {
-    const isToday = dateOnly(row.scheduledDate) === today;
-    const prepaid = row.prepaidAmount != null ? Math.max(0, Number(row.prepaidAmount) || 0) : 0;
-    if (isToday && prepaid > 0) {
-      row.checkoutPrepaidCredit = Math.round(prepaid * 100) / 100;
-    } else {
-      delete row.checkoutPrepaidCredit;
-    }
-    delete row.monthlyRate;
-    delete row.leadScore;
-    if (!isToday) delete row.estimatedPrice;
-    delete row.primaryLinePrice;
-    delete row.prepaidAmount;
-    delete row.prepaidMethod;
-    delete row.prepaidAt;
-    delete row.payerId;
-    delete row.poNumber;
-    delete row.selfPayOverride;
-  }
+  sanitizeTechScheduleRows(req, rows, { stripNonTodayEstimatedPrice: true });
 }
 
 const EMPTY_CHECKOUT_INVOICE_FIELDS = {
@@ -901,21 +886,7 @@ function technicianTodayLiveVisitFilter(req, q) {
 }
 
 function stripTechOwnerOnlyMoney(req, rows) {
-  if (!isTechnicianRequest(req)) return;
-  const today = etDateString();
-  for (const row of rows) {
-    delete row.monthlyRate;
-    delete row.leadScore;
-    if (row.billingLane) {
-      delete row.billingLane.monthlyRate;
-      if (row.billingLane.prediction && dateOnly(row.scheduledDate) !== today) {
-        row.billingLane = {
-          ...row.billingLane,
-          prediction: { ...row.billingLane.prediction, amount: null, grossAmount: null },
-        };
-      }
-    }
-  }
+  sanitizeTechScheduleRows(req, rows, { stripNonTodayEstimatedPrice: false });
 }
 
 // The visit's premise and contact fields, serialized ONE way for the day feed
@@ -30570,7 +30541,7 @@ router.get('/services-dropdown', async (req, res, next) => {
         if (item.serviceCategory === undefined) item.serviceCategory = group.category || null;
       }
     }
-    res.json({ groups });
+    res.json({ groups: sanitizeTechServiceDropdownGroups(req, groups) });
   } catch (err) { next(err); }
 });
 

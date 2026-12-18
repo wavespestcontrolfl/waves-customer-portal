@@ -9,7 +9,16 @@ const router = require('express').Router();
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { stampedLine2Sql } = require('../services/stamped-address');
 const { requireAdmin } = require('../middleware/admin-auth');
-const { isTechnicianRequest, technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
+const {
+  isTechnicianRequest,
+  technicianCurrentVisitFilter,
+  technicianMayReadVisitAccessCodes,
+  recheckTechFeedAccessRows,
+  collectStoredAccessCodes,
+  redactFreeTextAccessCodes,
+} = require('../services/technician-visit-scope');
+const PropertyPrefsStore = require('../services/property-preferences-store');
+const { sanitizeTechDispatchJob } = require('../services/tech-response-filter');
 
 let db;
 function getDb() {
@@ -200,18 +209,52 @@ async function canonicalJobs({ date, techId, status, scope = null } = {}) {
       dbConn.raw('COALESCE(scheduled_services.service_address_zip, customers.zip) as zip'),
       'customers.waveguard_tier',
       'customers.monthly_rate',
+      'customers.gate_code as customer_gate_code',
       'technicians.name as tech_name'
     )
     .orderByRaw("COALESCE(scheduled_services.route_order, 999), COALESCE(scheduled_services.window_start, '23:59'), scheduled_services.created_at");
 
   if (date) query.where('scheduled_services.scheduled_date', date);
-  if (scope && isTechnicianRequest(scope)) technicianCurrentVisitFilter(scope, query);
+  const techRequest = Boolean(scope && isTechnicianRequest(scope));
+  if (techRequest) technicianCurrentVisitFilter(scope, query);
   else if (techId) query.where('scheduled_services.technician_id', techId);
   // GATE_VISIT_HOLD: a held visit is on no route (gate off: no clause).
   require('../services/visit-hold').excludeHeld(query, 'scheduled_services');
 
-  const rows = await query;
-  return rows.filter((row) => matchesLegacyStatus(row, status)).map(toDispatchJob);
+  const rows = (await query).filter((row) => matchesLegacyStatus(row, status));
+  if (!techRequest) return rows.map(toDispatchJob);
+
+  const customerIds = [...new Set(rows.map((r) => r.customer_id).filter(Boolean))];
+  const codeSourcesByCustomer = new Map();
+  const failedLookupCustomers = new Set();
+  await Promise.all(customerIds.map(async (cid) => {
+    try {
+      const sources = await PropertyPrefsStore.readAllCustomerAccessCodeSources(dbConn, cid);
+      codeSourcesByCustomer.set(String(cid), Array.isArray(sources) ? sources : []);
+    } catch {
+      failedLookupCustomers.add(String(cid));
+    }
+  }));
+  const entries = rows.map((row, index) => {
+    const cidKey = String(row.customer_id || '');
+    const lookupFailed = Boolean(row.customer_id) && failedLookupCustomers.has(cidKey);
+    const sources = codeSourcesByCustomer.get(cidKey) || [];
+    const knownCodes = [
+      ...new Set([
+        ...collectStoredAccessCodes(null, { gate_code: row.customer_gate_code }),
+        ...sources.flatMap((src) => collectStoredAccessCodes(src, null)),
+      ]),
+    ];
+    const hadWindow = technicianMayReadVisitAccessCodes(scope, row);
+    const job = sanitizeTechDispatchJob(scope, toDispatchJob(row, index), row, knownCodes, { failClosedNotes: lookupFailed });
+    return { visit: row, job, knownCodes, lookupFailed, hadWindow, hadPrimary: false };
+  });
+  const droppedIds = await recheckTechFeedAccessRows(dbConn, scope, entries, (entry, { lostWindow }) => {
+    if (lostWindow) {
+      entry.job.notes = entry.lookupFailed ? '' : (redactFreeTextAccessCodes(entry.job.notes, entry.knownCodes) || '');
+    }
+  });
+  return entries.filter((e) => !droppedIds.has(e.visit.id)).map((e) => e.job);
 }
 
 async function activeTechs() {
@@ -441,25 +484,12 @@ router.post('/jobs/:id/cancel', async (req, res) => {
   });
 });
 
-// Revenue and the revenue-ranked score fields (owner ruling D2 A 2026-11-04:
-// the Scores tab is owner-only). estimated_revenue falls back to the
-// customer's monthly rate, which Customer 360 also keeps from a technician.
-const OWNER_ONLY_JOB_KEYS = [
-  'estimated_revenue', 'job_score', 'score', 'score_breakdown', 'breakdown',
-  'priority', 'upsell_flags', 'protect_slot', 'is_high_value',
-];
-function withoutOwnerOnlyJobKeys(job) {
-  const rest = { ...job };
-  for (const key of OWNER_ONLY_JOB_KEYS) delete rest[key];
-  return rest;
-}
-
 // GET /api/dispatch/jobs?date=YYYY-MM-DD&techId=uuid&status=scheduled
 router.get('/jobs', async (req, res) => {
   try {
     const { date, techId, status } = req.query;
     const jobs = await canonicalJobs({ date, techId, status, scope: req });
-    res.json(isTechnicianRequest(req) ? jobs.map(withoutOwnerOnlyJobKeys) : jobs);
+    res.json(jobs);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

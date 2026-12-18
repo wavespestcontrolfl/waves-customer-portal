@@ -36,7 +36,9 @@ async function revokeStaffToken({ jti, technicianId, expiresAt }, conn = db) {
       expires_at: expDate,
     })
     .onConflict('jti')
-    .ignore();
+    .merge({
+      expires_at: conn.raw('GREATEST(staff_revoked_tokens.expires_at, EXCLUDED.expires_at)'),
+    });
   // Best-effort cleanup of already-expired denylist entries so the table stays small.
   try {
     await conn('staff_revoked_tokens')
@@ -55,10 +57,15 @@ async function isStaffTokenRevoked(jti, conn = db) {
   return Boolean(row);
 }
 
-// Terminal-scoped 15m Tap-to-Pay handoff JWTs carry terminal_handoff_tokens.jti,
-// not a staff login session jti (they still follow auth_token_version on logout-all).
+// Terminal-scoped 15m Tap-to-Pay handoff JWTs carry `sessionJti` (the minting
+// device session's stable `sid`, or `jti` for pre-sid tokens) so individual
+// device logout revokes active terminal tokens even across access-token refresh.
 async function isStaffSessionRevoked(decoded, conn = db) {
-  if (!decoded || decoded.scope === 'terminal') return false;
+  if (!decoded) return false;
+  if (decoded.scope === 'terminal') {
+    return decoded.sessionJti !== undefined ? isStaffTokenRevoked(decoded.sessionJti, conn) : false;
+  }
+  if (decoded.sid !== undefined && await isStaffTokenRevoked(decoded.sid, conn)) return true;
   return isStaffTokenRevoked(decoded.jti, conn);
 }
 

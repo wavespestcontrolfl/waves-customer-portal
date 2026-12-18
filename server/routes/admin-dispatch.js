@@ -1,3 +1,4 @@
+const { sanitizeTechCompletionPayload } = require('../services/tech-response-filter');
 const {
   completeScheduledService,
   serviceDateOnly,
@@ -3866,7 +3867,7 @@ router.get('/:serviceId/completion-status', async (req, res) => {
       serviceId: req.params.serviceId,
       idempotencyKey: String(req.query.idempotencyKey || ''),
     });
-    res.json(status);
+    res.json(sanitizeTechCompletionPayload(req, status));
   } catch (e) {
     logger.error(`[dispatch] completion-status read failed for ${req.params.serviceId}: ${e.message}`);
     res.status(500).json({ error: 'Failed to read completion status' });
@@ -3891,7 +3892,7 @@ router.post('/:serviceId/complete', async (req, res, next) => {
       actor: { techRole: req.techRole, technicianId: req.technicianId, technician: req.technician },
       idempotencyKey: req.get('Idempotency-Key'),
     });
-    return res.status(result.status).json(result.body);
+    return res.status(result.status).json(sanitizeTechCompletionPayload(req, result.body));
   } catch (err) {
     return next(err);
   }
@@ -4262,7 +4263,7 @@ router.post('/:stageCompleteServiceId/stage-complete', fastCompleteUndoSendGate,
       body: completionBody,
       idempotencyKey: completionBody.idempotencyKey || req.get('Idempotency-Key') || null,
     });
-    res.status(result.status).json(result.body);
+    res.status(result.status).json(sanitizeTechCompletionPayload(req, result.body));
   } catch (err) { next(err); }
 });
 
@@ -4284,7 +4285,7 @@ router.post('/:stageCompleteServiceId/stage-complete/cancel', async (req, res, n
       scheduledServiceId: id,
       stageId: rawStageId,
     });
-    res.status(result.status).json(result.body);
+    res.status(result.status).json(sanitizeTechCompletionPayload(req, result.body));
   } catch (err) { next(err); }
 });
 
@@ -4304,7 +4305,7 @@ router.post('/:stageCompleteServiceId/stage-complete/flush', async (req, res, ne
       scheduledServiceId: id,
       stageId: rawStageId,
     });
-    res.status(result.status).json(result.body);
+    res.status(result.status).json(sanitizeTechCompletionPayload(req, result.body));
   } catch (err) { next(err); }
 });
 
@@ -4321,7 +4322,7 @@ router.get('/:stageCompleteServiceId/stage-complete/status', async (req, res, ne
       scheduledServiceId: id,
       stageId: rawStageId || null,
     });
-    res.json({ ok: true, staged });
+    res.json(sanitizeTechCompletionPayload(req, { ok: true, staged }));
   } catch (err) { next(err); }
 });
 

@@ -253,6 +253,15 @@ html.admin-app pre *,
   --admin-vh: 100vh;
   --vv-offset-top: 0px;
   --keyboard-inset: 0px;
+  --admin-float-bottom: 16px;
+}
+@media (max-width: 767px) {
+  :root {
+    --admin-float-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  }
+  html[data-keyboard-open] {
+    --admin-float-bottom: 16px;
+  }
 }
 @supports (height: 100dvh) {
   :root {

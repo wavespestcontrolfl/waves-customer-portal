@@ -17498,12 +17498,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // Amount DUE (total − applied account credit) so the mobile payment sheet
       // collects/validates what Stripe/Terminal actually charge, not the pre-credit total.
       invoiceTotal: invoice?.total != null ? require('../services/invoice-helpers').invoiceAmountDue(invoice) : null,
-      // Third-party Bill-To: never hand back the payer invoice's pay token — it
-      // is the AP's bearer pay link (/api/pay/:token); a cached/mobile client or
-      // the tech holding this response could open it and collect the AP's bill
-      // from the service recipient. Keep id/status/total for display only.
-      // (mirrors the track-public.js token suppression)
-      invoiceToken: invoice && !invoice.payer_id ? (invoice.token || null) : null,
+      // Third-party Bill-To and technician callers never receive the permanent public /api/pay/:token.
+      invoiceToken: require('../services/tech-response-filter').completionInvoiceTokenForActor(invoice, completionInput?.actor),
       // The same Bill-To read, for display: a payer-billed invoice is the
       // payer's (AP) to pay, so the tech sheet never shows it as the
       // customer's balance.

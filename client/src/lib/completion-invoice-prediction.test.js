@@ -4,6 +4,7 @@
 // recorded from the function before it was split into stages (completion-invoice-prediction.golden.json).
 import { describe, expect, test } from 'vitest';
 import { completionInvoicePrediction, isCallbackVisit } from './completion-invoice-prediction';
+import { completionBillingFacts } from './completion-billing-facts';
 import golden from './completion-invoice-prediction.golden.json';
 
 const predict = (service, extra = {}) => completionInvoicePrediction({ service, visitPrice: service.estimatedPrice, ...extra });
@@ -51,6 +52,16 @@ describe('completionInvoicePrediction, branch by branch', () => {
     expect(isCallbackVisit({ serviceType: 'Pest Callback' })).toBe(true);
     expect(isCallbackVisit({ serviceType: 'Pest', isCallback: true })).toBe(true);
     expect(isCallbackVisit({ serviceType: 'Pest' })).toBeFalsy();
+  });
+
+  test('technician sanitized row using checkoutPrepaidCredit preserves fully prepaid prediction', () => {
+    const sanitizedTechRow = {
+      estimatedPrice: 120,
+      createInvoiceOnComplete: true,
+      checkoutPrepaidCredit: 120,
+    };
+    expect(predict(sanitizedTechRow)).toEqual({ willInvoice: false, reviewAwaitsPayment: false });
+    expect(predict(completionBillingFacts(sanitizedTechRow))).toEqual({ willInvoice: false, reviewAwaitsPayment: false });
   });
 });
 

@@ -28,6 +28,12 @@ jest.mock('../models/db', () => {
     const chain = {
       where(...args) { calls.push(['where', ...args]); return chain; },
       whereIn(...args) { calls.push(['whereIn', ...args]); return chain; },
+      whereNotIn(...args) { calls.push(['whereNotIn', ...args]); return chain; },
+      whereNull(...args) { calls.push(['whereNull', ...args]); return chain; },
+      whereNotNull(...args) { calls.push(['whereNotNull', ...args]); return chain; },
+      orWhereNull(...args) { calls.push(['orWhereNull', ...args]); return chain; },
+      orWhereNotIn(...args) { calls.push(['orWhereNotIn', ...args]); return chain; },
+      whereNotExists(...args) { calls.push(['whereNotExists', ...args]); return chain; },
       whereRaw(...args) { calls.push(['whereRaw', ...args]); return chain; },
       leftJoin(...args) { calls.push(['leftJoin', ...args]); return chain; },
       groupBy(...args) { calls.push(['groupBy', ...args]); return chain; },
@@ -35,6 +41,7 @@ jest.mock('../models/db', () => {
       orderBy(...args) { calls.push(['orderBy', ...args]); return chain; },
       orderByRaw(...args) { calls.push(['orderByRaw', ...args]); return chain; },
       limit(...args) { calls.push(['limit', ...args]); return chain; },
+      offset(...args) { calls.push(['offset', ...args]); return chain; },
       count(...args) { calls.push(['count', ...args]); return chain; },
       select(...args) { calls.push(['select', ...args]); return chain; },
       async first() {

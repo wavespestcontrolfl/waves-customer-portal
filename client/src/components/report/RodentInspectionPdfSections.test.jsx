@@ -144,6 +144,8 @@ describe('Phase 1B-B — Rodent Inspection Blue Hill PDF parity & exact PDF prev
     const dialog = screen.getByRole('dialog', { name: 'Exact PDF preview' });
     expect(dialog.textContent).toContain('scheduling soon is recommended');
     expect(dialog.textContent).toContain('Fresh rub mark at gable vent');
+    expect(dialog.querySelector('a[href*="/report/undefined"]')).toBeNull();
+    expect(dialog.textContent).toContain('Full interactive report link appears here once this report is sent.');
 
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Exact PDF preview' })).toBeNull();

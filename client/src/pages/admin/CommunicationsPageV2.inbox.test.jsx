@@ -1678,7 +1678,7 @@ it.each([
   </Route></Routes></MemoryRouter>);
   await tick();
   expect(screen.queryByRole("link", { name: /Book visit/ })).toBeNull();
-  fireEvent.change(screen.getByLabelText("Filter conversations"), { target: { value: "unanswered" } });
+  fireEvent.click(phoneButton("Needs reply"));
   expect(screen.queryByRole("link", { name: /Book visit/ })).toBeNull();
   await tick();
   expect(screen.getByText("Can I book?")).toBeInTheDocument();
@@ -1689,7 +1689,7 @@ it.each([
   link.addEventListener("click", (event) => event.preventDefault());
   fireEvent.click(link);
   await tick();
-  expect(screen.getByLabelText("Filter conversations")).toHaveValue("unanswered");
+  expect(phoneButton("Needs reply")).toHaveAttribute("aria-pressed", "true");
   expect(readPosts("/messages/read")).toHaveLength(0);
 });
 
@@ -1706,8 +1706,8 @@ it("restores a filtered mobile search with fresh pages and no previous recipient
   };
   const list = showInbox(null);
   await tick();
-  fireEvent.change(screen.getByLabelText("Filter conversations"), { target: { value: "unanswered" } });
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "gate" } });
+  fireEvent.click(phoneButton("Needs reply"));
+  fireEvent.change(screen.getByRole("textbox", { name: /Search texts/ }), { target: { value: "gate" } });
   await tick();
   fireEvent.click(screen.getByRole("button", { name: /Load older conversations/ }));
   await tick();
@@ -1719,8 +1719,8 @@ it("restores a filtered mobile search with fresh pages and no previous recipient
   showInbox("communications");
   expect(screen.getByText("Updating conversations…")).toBeInTheDocument();
   await tick(0);
-  expect(screen.getByLabelText("Filter conversations")).toHaveValue("unanswered");
-  expect(screen.getByPlaceholderText(/Search all SMS/)).toHaveValue("gate");
+  expect(phoneButton("Needs reply")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("textbox", { name: /Search texts/ })).toHaveValue("gate");
   expect(screen.getByText("Updated gate 2")).toBeInTheDocument();
   expect(logRequests()).toHaveLength(2);
   for (const [url] of logRequests()) {
@@ -1776,6 +1776,87 @@ function phoneInbox(path = "/admin/communications") {
   </Routes></MemoryRouter>);
 }
 
+const phoneButton = (name) => screen.getByRole("button", { name });
+
+it("keeps bulk read out of phone searches and limited results, even during a reload", async () => {
+  messages = [{ ...inbound("a", "Please check the gate"), isRead: false, responseNeedsResponse: true }];
+  phoneInbox(); await tick();
+  const tools = phoneButton("Inbox tools");
+  const search = screen.getByRole("textbox", { name: /Search texts/ });
+  search.focus();
+  fireEvent.change(search, { target: { value: "gate" } });
+  expect(search).toHaveFocus();
+  await tick();
+  fireEvent.click(tools);
+  expect(phoneButton("Refresh messages")).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(tools).toHaveFocus();
+  expect(tools).toHaveAttribute("aria-expanded", "false");
+  fireEvent.change(search, { target: { value: "" } });
+  fireEvent.click(tools);
+  expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
+  await tick();
+  expect(phoneButton("Mark all read")).toBeEnabled();
+  fireEvent.pointerDown(document.body);
+  expect(tools).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(phoneButton("Needs reply"));
+  await tick();
+  expect(logRequests().at(-1)[0]).toContain("needsResponse=true");
+  fireEvent.click(tools);
+  expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
+  expect(readPosts("/messages/read-all")).toHaveLength(0);
+  expect(readPosts("/messages/read")).toHaveLength(0);
+});
+
+it("keeps unread and waiting separate and lets staff undo a phone bulk read", async () => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  const createdAt = "2026-12-18T13:30:00Z";
+  messages = [
+    { ...inbound("a", "Visit today?"), isRead: false, createdAt, responseNeedsResponse: true },
+    { ...inbound("b", "Please call", "+19415550101"), createdAt, responseNeedsResponse: true },
+    { ...inbound("c", "Thank you", "+19415550102"), createdAt, responseNeedsResponse: false },
+  ];
+  phoneInbox(); await tick();
+  expect(screen.getByText("2 shown").parentElement).toHaveTextContent("Needs reply");
+  expect(screen.getByText("Earlier & handled").parentElement).toHaveTextContent("1 shown");
+  expect(logRequests()).toHaveLength(1);
+  fireEvent.click(phoneButton("Inbox tools"));
+  expect(screen.getByText(/Includes older texts/)).toBeInTheDocument();
+  fireEvent.click(phoneButton("Mark all read"));
+  expect(phoneButton("Inbox tools")).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText("2 shown")).toBeVisible();
+  expect(screen.queryByLabelText("Unread")).toBeNull();
+  fireEvent.click(phoneButton("Undo"));
+  await tick(5500);
+  expect(readPosts("/messages/read-all")).toHaveLength(0);
+  expect(screen.getByLabelText("Unread")).toBeInTheDocument();
+  fireEvent.click(phoneButton("Unread")); await tick();
+  expect(screen.getByText("1 shown")).toBeVisible();
+  expect(screen.queryByText("Please call")).toBeNull();
+  expect(screen.getByText("Visit today?")).toBeVisible();
+});
+
+it("identifies an empty phone filter, closes on selection and keeps refresh errors visible", async () => {
+  phoneInbox(); await tick();
+  const more = phoneButton("More filters");
+  fireEvent.click(more);
+  fireEvent.click(phoneButton("Spam")); await tick();
+  expect(more).toHaveFocus();
+  expect(more).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("Spam").parentElement).toHaveTextContent("0 shown");
+  fireEvent.click(more);
+  fireEvent.click(phoneButton("Unknown")); await tick();
+  expect(screen.getByText("Please check the gate")).toBeVisible();
+  fireEvent.click(phoneButton("All")); await tick();
+  expect(more).toHaveAttribute("aria-pressed", "false");
+  failLog = true;
+  fireEvent.click(phoneButton("Inbox tools"));
+  fireEvent.click(phoneButton("Refresh messages")); await tick();
+  expect(screen.getByRole("alert")).toHaveTextContent("Messages could not be refreshed");
+  expect(screen.getByText("Please check the gate")).toBeVisible();
+});
+
 const previewRow = { ...inbound("a", undefined), previewText: "Short preview", inboxPreview: true, isRead: false };
 
 it("opens only a complete phone thread and acknowledges it after the detail response", async () => {
@@ -1827,7 +1908,7 @@ it("ignores a delayed phone detail after Back and searches full history", async 
   await tick();
   expect(screen.getByText("Short preview")).toBeVisible();
   expect(readPosts("/messages/read")).toHaveLength(0);
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "Older" } });
+  fireEvent.change(screen.getByRole("textbox", { name: /Search texts/ }), { target: { value: "Older" } });
   await tick();
   expect(logRequests().at(-1)[0]).not.toContain("view=inbox");
   expect(screen.getByText("Older text")).toBeVisible();

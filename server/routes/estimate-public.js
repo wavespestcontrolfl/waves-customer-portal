@@ -1093,6 +1093,7 @@ const BOOKING_SERVICE_RULES = Object.freeze([
 const BOOKING_SERVICE_BY_CATALOG_KEY = Object.freeze({
   cockroach_control: { id: 'cockroach_control', label: 'Cockroach Treatment Service' }, german_roach: { id: 'german_roach', label: 'German Roach Cleanout Service' },
   vehicle_german_roach: { id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' }, flea_tick: { id: 'flea_tick', label: 'Flea & Tick Treatment Service' },
+  lawn_care_one_time: { id: 'lawn_care', label: 'Lawn Care' },
   ...Object.fromEntries(BOOKING_SERVICE_RULES.map(([, svc]) => [svc.id, svc])),
 });
 const itemCatalogKey = (item) => (typeof item === 'string' ? item : (item?.catalogServiceKey || (item?.service === 'flea_package' ? 'flea_tick' : '') || item?.serviceKey || item?.service_key || ''));
@@ -1108,10 +1109,26 @@ const lineCatalogKeyFor = (lines, svc) => {
   const hit = lines.find((l) => (!svc || l?.service === svc) && knownCatalogKey(itemCatalogKey(l)));
   return hit ? itemCatalogKey(hit) : null;
 };
+function recoveredOneTimeLawnCatalogKey(estData, src) {
+  if (!src || typeof src !== 'object' || src.service !== 'one_time_lawn') return null;
+  const label = String(src.label || src.name || '');
+  if (/\blawn\s+pest\s+knockdown\b/i.test(label)) return 'lawn_pest_knockdown';
+  const directType = String(src.treatmentType || '').trim().toLowerCase();
+  if (directType) return directType === 'pest' ? 'lawn_pest_knockdown' : 'lawn_care_one_time';
+  const authRows = (normalizeOneTimeBreakdown(estData).items || []).filter((r) => r.service === 'one_time_lawn');
+  if (authRows.length === 1) {
+    const authKey = knownCatalogKey(authRows[0].catalogServiceKey);
+    if (authKey) return authKey;
+    return authRows[0].treatmentType === 'pest' ? 'lawn_pest_knockdown' : 'lawn_care_one_time';
+  }
+  return 'lawn_care_one_time';
+}
 const recoveredCatalogKey = (estData, itemOrList) => {
   const src = Array.isArray(itemOrList) ? itemOrList[0] : itemOrList;
   const direct = itemCatalogKey(src);
   if (knownCatalogKey(direct)) return direct;
+  const lawnKey = recoveredOneTimeLawnCatalogKey(estData, src);
+  if (lawnKey) return lawnKey;
   const lines = [estData?.engineResult?.lineItems, estData?.lineItems].filter(Array.isArray).flat();
   return lineCatalogKeyFor(lines, src?.service) || estData?.inputs?.pestInitialRoach?.catalogServiceKey || direct || itemOrList;
 };
@@ -22034,13 +22051,15 @@ function deadAnimalBreakdownFields(item) {
 
 const isIncludedOneTimeRow = (row) => row?.serviceSpecificDiscountApplied === true || row?.memberFreeTier1WaspApplied === true;
 
+const { breakdownIdentityFields, registerBreakdownDedupe } = require('../services/scheduling/onetime-lawn-profile');
+
 function normalizeOneTimeBreakdown(estData) {
   // The authoritative container (estimate-result-container.js), the one the area add-on readers use.
   const result = storedEstimateContainer(estData);
   if (!result) return { items: [], total: 0, quoteRequired: false, quoteRequiredItems: [] };
 
   const rows = [];
-  const seen = new Set();
+  const seen = new Map();
   const oneTime = result.oneTime && typeof result.oneTime === 'object' ? result.oneTime : null;
   const nestedOneTime = result.results?.oneTime && typeof result.results.oneTime === 'object'
     ? result.results.oneTime
@@ -22067,9 +22086,8 @@ function normalizeOneTimeBreakdown(estData) {
       const detail = isTermiteInstallItem({ ...item, label, service })
         ? formatTermiteBaitDetail(result.results?.tmBait, rawDetail)
         : (isMistingSystemIdentity(service) ? customerSafeMistingDetail(rawDetail) : rawDetail);
-      const key = [service || '', label, amount, detail || ''].join('|');
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const baseKey = [service || '', label, amount, detail || ''].join('|');
+      if (registerBreakdownDedupe(seen, baseKey, item.catalogServiceKey || null, rows)) continue;
 
       rows.push({
         service,
@@ -22101,7 +22119,7 @@ function normalizeOneTimeBreakdown(estData) {
         // containment is deliberately blind (codex #3842 r3 P1).
         // Only the dedicated field — the engine's own `serviceKey` is a
         // family token (flea → 'flea'), never a catalog key (codex #3842 r5 P1).
-        catalogServiceKey: item.catalogServiceKey || null,
+        ...breakdownIdentityFields(item, service, estData, result, list),
         ...(Number(item.areaSqFt) > 0 ? { areaSqFt: Number(item.areaSqFt) } : {}),
         ...(Number(item.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(item.onSiteMinutes)) } : {}),
         ...(item.isCommercial === true ? { isCommercial: true } : {}),
@@ -35007,6 +35025,7 @@ module.exports.withSupplementedRecurringServices = withSupplementedRecurringServ
 module.exports.foamFrequenciesFromEngineResult = foamFrequenciesFromEngineResult;
 module.exports.applySelectedTreeShrubTierToEstimateData = applySelectedTreeShrubTierToEstimateData;
 module.exports.bookingServiceFor = bookingServiceFor;
+module.exports.recoveredCatalogKey = recoveredCatalogKey;
 module.exports.attachPublicPricingContract = attachPublicPricingContract;
 module.exports.serviceCategoryForOneTimeChoice = serviceCategoryForOneTimeChoice;
 module.exports.serviceCategoryForOneTimeItem = serviceCategoryForOneTimeItem;

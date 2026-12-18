@@ -7289,6 +7289,12 @@ function oneTimeLawnRule(options) {
   return { ...ONE_TIME_LAWN_NEW_RULE, anchor: { oneLaneAnchor: true } };
 }
 
+function oneTimeLawnCatalogKey(treatmentType) {
+  return String(treatmentType || '').toLowerCase() === 'pest'
+    ? 'lawn_pest_knockdown'
+    : 'lawn_care_one_time';
+}
+
 function priceOneTimeLawn(property, options = {}) {
   const {
     treatmentType = 'weed',
@@ -7359,6 +7365,7 @@ function priceOneTimeLawn(property, options = {}) {
 
   return {
     service: 'one_time_lawn',
+    catalogServiceKey: oneTimeLawnCatalogKey(normalizedTreatment),
     price,
     treatmentType: normalizedTreatment,
     // The track the underlying lawn pricer ACTUALLY priced (its grass

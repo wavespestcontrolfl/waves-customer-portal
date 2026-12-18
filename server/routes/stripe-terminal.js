@@ -16,7 +16,7 @@ const {
 const { isEnabled } = require('../config/feature-gates');
 const { noStore } = require('../middleware/no-store');
 const { sessionMfaBlock } = require('../services/staff-mfa');
-const { isStaffSessionRevoked } = require('../services/staff-token-revocation');
+const { isStaffSessionRevoked, isStaffTokenRevoked } = require('../services/staff-token-revocation');
 const {
   buildSurchargeAmountDetails,
   computeSurchargeCents,
@@ -183,7 +183,7 @@ const SAVE_CARD_KIND = 'save_card';
 // amount due (legacy data), the lines go without prices, so the screen never
 // shows numbers that disagree with the charge. /validate-handoff has already
 // burned the jti, so a failure here returns no lines instead of throwing.
-function terminalInvoiceLines(invoice, customer, amountDueCents) {
+function terminalInvoiceLines(invoice, customer, amountDueCents, { balanceOnly = false } = {}) {
   const invoice_number = invoice.invoice_number || null;
   try {
     const { visibleInvoiceLines, invoiceLineParts, invoiceTotalsFacts } = require('../services/pdf/invoice-pdf');
@@ -192,6 +192,13 @@ function terminalInvoiceLines(invoice, customer, amountDueCents) {
       const { description, qty, amount } = invoiceLineParts(line);
       return { description: qty === 1 ? description : `${description} × ${qty}`, amount_cents: cents(amount) };
     });
+    if (balanceOnly) {
+      return {
+        invoice_number,
+        items: items.map(({ description }) => ({ description, amount_cents: null })),
+        adjustments: [],
+      };
+    }
     const f = invoiceTotalsFacts(invoice, customer);
     const adjustments = [
       ...f.discountRows.map((row) => ({ label: row.label, amount_cents: -cents(row.amount) })),
@@ -220,6 +227,61 @@ function handoffStaffSessionMatches(claims, tech) {
     && Number.isInteger(currentVersion)
     && currentVersion >= 1
     && claimedVersion === currentVersion;
+}
+
+function handoffSessionClaims(staffToken) {
+  const sessionKey = staffToken.sid || staffToken.jti;
+  return {
+    staff_token_version: staffToken.tokenVersion,
+    staff_mfa: staffToken.mfa === true,
+    ...(sessionKey ? { staff_session_jti: sessionKey } : {}),
+  };
+}
+
+async function terminalCollectionAndScopeRefusal(actor, invoice, trx = null, baseRefusal = terminalCollectionRefusal(invoice)) {
+  return baseRefusal || await terminalVisitScopeRefusal(actor, invoice, trx);
+}
+
+async function terminalVisitScopeRefusal(actor, invoice, trx = null) {
+  if (actor?.techRole !== 'technician') return null;
+  try {
+    const ok = trx
+      ? await technicianMayCollectInvoiceLocked(trx, actor, invoice, { noWait: true })
+      : await technicianMayCollectInvoice(actor, invoice);
+    return ok ? null : { status: 409, body: { error: 'Visit assignment changed since handoff', code: 'invoice_status_changed' } };
+  } catch (err) {
+    if (err?.code === 'visit_busy') {
+      return { status: 409, body: { error: err.message, code: 'visit_busy' } };
+    }
+    throw err;
+  }
+}
+
+async function handoffStaffSessionValid(claims, tech, staffMfa) {
+  if (!handoffStaffSessionMatches(claims, tech) || sessionMfaBlock({ mfa: staffMfa === true }, tech)) {
+    return false;
+  }
+  if (claims?.staff_session_jti && await isStaffTokenRevoked(claims.staff_session_jti)) {
+    return false;
+  }
+  return true;
+}
+
+function signCollectTerminalToken(tech, handoffRow, claims) {
+  return jwt.sign(
+    {
+      technicianId: tech.id,
+      role: tech.role,
+      name: tech.name,
+      scope: 'terminal',
+      type: 'access',
+      tokenVersion: Number(tech.auth_token_version),
+      ...(handoffRow.staff_mfa === true ? { mfa: true } : {}),
+      ...(claims?.staff_session_jti ? { sessionJti: claims.staff_session_jti } : {}),
+    },
+    config.jwt.secret,
+    { expiresIn: '15m' },
+  );
 }
 
 // Per-tech mint ceiling. The limiter is a security control (handoff tokens
@@ -265,31 +327,48 @@ function getHandoffSecret() {
 // pass the count check (READ COMMITTED isolation otherwise allows it).
 // adminAuthenticate guarantees req.technicianId is set — if that ever
 // changes the transaction aborts (advisory lock call throws on NULL).
-// Technician scope for in-person collection: the invoice's customer must be
-// on the technician's current/recent assigned route (technicianServicesCustomer
-// — the same predicate the schedule and customer routers use). Admins pass.
+// Technician scope for in-person Tap to Pay collection (owner 2026-12-17):
+// locked strictly to an invoice bound to the technician's own current assigned
+// visit (matching invoice.scheduled_service_id). Other open customer invoices
+// or unlinked balances stay admin-only. Admins pass unscoped.
 async function technicianMayCollectInvoice(req, invoice) {
   if (req.techRole !== 'technician') return true;
-  if (!invoice?.customer_id) return false;
-  const { technicianServicesCustomer } = require('../services/technician-visit-scope');
-  return technicianServicesCustomer(req, invoice.customer_id);
-}
-
-// The same predicate as technicianMayCollectInvoice, re-judged INSIDE the mint
-// transaction with the qualifying visit row locked FOR UPDATE (codex #5568 r14
-// P1): the unlocked check above runs before credit-apply and the separate mint
-// transaction, so a reassignment landing in between could still let the former
-// technician mint a collection token. Holding the row lock to commit means the
-// reassignment either lands first (this finds no row) or waits for the mint.
-async function technicianMayCollectInvoiceLocked(trx, req, invoice) {
-  if (req.techRole !== 'technician') return true;
-  if (!invoice?.customer_id) return false;
+  if (!invoice?.customer_id || !invoice?.scheduled_service_id) return false;
   const { technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
   const assigned = await technicianCurrentVisitFilter(
     req,
-    trx('scheduled_services').where({ customer_id: invoice.customer_id }),
-  ).forUpdate().first('scheduled_services.id');
+    db('scheduled_services').where({
+      'scheduled_services.id': invoice.scheduled_service_id,
+      customer_id: invoice.customer_id,
+    }),
+  ).first('scheduled_services.id');
   return !!assigned;
+}
+
+// Re-judge own-visit scope under row lock; pass { noWait: true } when holding the invoice lock.
+async function technicianMayCollectInvoiceLocked(trx, req, invoice, { noWait = false } = {}) {
+  if (req.techRole !== 'technician') return true;
+  if (!invoice?.customer_id || !invoice?.scheduled_service_id) return false;
+  const { technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
+  let query = technicianCurrentVisitFilter(
+    req,
+    trx('scheduled_services').where({
+      'scheduled_services.id': invoice.scheduled_service_id,
+      customer_id: invoice.customer_id,
+    }),
+  ).forUpdate();
+  if (noWait && typeof query.noWait === 'function') query = query.noWait();
+  try {
+    const assigned = await query.first('scheduled_services.id');
+    return !!assigned;
+  } catch (err) {
+    if (err?.code !== '55P03') throw err;
+    const busy = new Error("This invoice's visit is being edited right now — retry in a moment.");
+    busy.statusCode = 409;
+    busy.isOperational = true;
+    busy.code = 'visit_busy';
+    throw busy;
+  }
 }
 
 async function reverseHandoffCreditForAbort(invoiceId, applied, createdBy, reasonLabel) {
@@ -355,14 +434,13 @@ router.post('/handoff', adminAuthenticate, async (req, res) => {
       // apply and saved-card collection take, so a concurrent collection
       // cannot deadlock against this ownership check (pre-push P1). The
       // credit apply below re-locks the same rows within this transaction.
-      await trx('invoices').where({ id: invoice_id }).forUpdate().first('id');
+      const lockedInv = await trx('invoices').where({ id: invoice_id }).forUpdate().first();
+      if (!lockedInv) return false;
+      invoice = lockedInv;
       if (invoice.customer_id) await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
       if (!(await technicianMayCollectInvoiceLocked(trx, req, invoice))) return false;
-      const lockedInv = await trx('invoices').where({ id: invoice_id }).first();
-      if (lockedInv) {
-        lockedHandoffRefusal = terminalHandoffRefusal(lockedInv);
-        if (lockedHandoffRefusal) return true;
-      }
+      lockedHandoffRefusal = terminalHandoffRefusal(lockedInv);
+      if (lockedHandoffRefusal) return true;
       handoffCreditResult = await autoApplyAccountCreditIfEnabled(invoice_id, { trx, deferFullCoverageSideEffects: true });
       return true;
     });
@@ -400,17 +478,19 @@ router.post('/handoff', adminAuthenticate, async (req, res) => {
       // assignment BEFORE anything else in the mint (no token row, no
       // rate-limit write on a miss), in the billing lock order
       // invoice → customer → visit (pre-push P1).
-      if (req.techRole === 'technician') {
-        await trx('invoices').where({ id: invoice_id }).forUpdate().first('id');
-        if (invoice.customer_id) await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
-      } else {
-        await trx('invoices').where({ id: invoice_id }).forUpdate().first('id');
+      const mintInv = await trx('invoices').where({ id: invoice_id }).forUpdate().first();
+      if (!mintInv) {
+        ownershipLostAtMint = true;
+        return;
+      }
+      invoice = mintInv;
+      if (req.techRole === 'technician' && invoice.customer_id) {
+        await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
       }
       if (!(await technicianMayCollectInvoiceLocked(trx, req, invoice))) {
         ownershipLostAtMint = true;
         return;
       }
-      const mintInv = await trx('invoices').where({ id: invoice_id }).first();
       mintHandoffRefusal = terminalHandoffRefusal(mintInv);
       if (mintHandoffRefusal) return;
 
@@ -528,10 +608,7 @@ router.post('/handoff', adminAuthenticate, async (req, res) => {
         invoice_id: String(invoice.id),
         amount_cents,
         tech_user_id: req.technicianId,
-        staff_token_version: req.staffToken.tokenVersion,
-        // Two-step proof of the minting session (GATE_ADMIN_MFA), carried
-        // into the terminal token so the current policy is applied to it.
-        staff_mfa: req.staffToken.mfa === true,
+        ...handoffSessionClaims(req.staffToken),
         jti: mintedJti,
       },
       secret,
@@ -785,7 +862,7 @@ router.post('/validate-handoff', async (req, res) => {
         code: 'technician_not_active',
       });
     }
-    if (!handoffStaffSessionMatches(claims, tech) || sessionMfaBlock({ mfa: handoffRow.staff_mfa === true }, tech)) {
+    if (!(await handoffStaffSessionValid(claims, tech, handoffRow.staff_mfa))) {
       auditTerminalHandoffValidate({
         tech_user_id: handoffRow.tech_user_id || null,
         invoice_id: invoice.id,
@@ -798,6 +875,18 @@ router.post('/validate-handoff', async (req, res) => {
         error: 'Staff session has been revoked',
         code: 'staff_session_revoked',
       });
+    }
+    const visitScopeRefusal = await terminalVisitScopeRefusal({ techRole: tech.role, technicianId: tech.id }, invoice);
+    if (visitScopeRefusal) {
+      auditTerminalHandoffValidate({
+        tech_user_id: handoffRow.tech_user_id || null,
+        invoice_id: invoice.id,
+        jti: claims.jti,
+        outcome: 'invoice_changed',
+        ip_address: ip,
+        user_agent: ua,
+      });
+      return res.status(visitScopeRefusal.status).json(visitScopeRefusal.body);
     }
 
     const customer = invoice.customer_id
@@ -816,23 +905,7 @@ router.post('/validate-handoff', async (req, res) => {
       user_agent: ua,
     });
 
-    // Mint a short-lived, terminal-scoped JWT so the iOS app's subsequent
-    // /connection-token and /payment-intent calls succeed even if the
-    // Keychain login token expired. scope:'terminal' is rejected by
-    // adminAuthenticate, so this token can't access other admin routes.
-    const authToken = jwt.sign(
-      {
-        technicianId: tech.id,
-        role: tech.role,
-        name: tech.name,
-        scope: 'terminal',
-        type: 'access',
-        tokenVersion: Number(tech.auth_token_version),
-        ...(handoffRow.staff_mfa === true ? { mfa: true } : {}),
-      },
-      config.jwt.secret,
-      { expiresIn: '15m' },
-    );
+    const authToken = signCollectTerminalToken(tech, handoffRow, claims);
 
     const surchargeEnabled = isEnabled('terminalSurcharge');
     // Pre-tap disclosure amounts come from the SAME server surcharge calc the
@@ -858,7 +931,7 @@ router.post('/validate-handoff', async (req, res) => {
       surcharge_cents: surchargeCents,
       credit_total_cents: baseCents + surchargeCents,
       // What the customer pays for, shown on the amount and Paid screens.
-      ...terminalInvoiceLines(invoice, customer, baseCents),
+      ...terminalInvoiceLines(invoice, customer, baseCents, { balanceOnly: tech.role === 'technician' }),
     });
   } catch (err) {
     logger.error(`[stripe-terminal] validate-handoff failed: ${err.message}`);
@@ -1032,8 +1105,7 @@ router.post('/save-card-handoff', tapSaveCardGate, noStore, adminAuthenticate, r
     const token = jwt.sign(
       {
         tech_user_id: req.technicianId,
-        staff_token_version: req.staffToken.tokenVersion,
-        staff_mfa: req.staffToken.mfa === true,
+        ...handoffSessionClaims(req.staffToken),
         jti: minted.jti,
         kind: SAVE_CARD_KIND,
         card_request_id: String(request.id),
@@ -1162,7 +1234,7 @@ async function checkSaveCardStaff(row, claims, audit) {
     audit({ ...base, outcome: 'tech_inactive' });
     return { refusal: { status: 409, body: { error: 'Technician not active', code: 'technician_not_active' } } };
   }
-  if (!handoffStaffSessionMatches(claims, tech) || sessionMfaBlock({ mfa: row.staff_mfa === true }, tech)) {
+  if (!(await handoffStaffSessionValid(claims, tech, row.staff_mfa))) {
     audit({ ...base, outcome: 'session_revoked' });
     return { refusal: { status: 401, body: { error: 'Staff session has been revoked', code: 'staff_session_revoked' } } };
   }
@@ -1190,7 +1262,7 @@ async function checkSaveCardRequest(row, claims, audit) {
 
 // Terminal-scoped JWT, minted exactly like /validate-handoff's, plus the
 // save_card marker (the fence reads it) and the jti /complete-setup reads.
-function signSaveCardTerminalToken(tech, row) {
+function signSaveCardTerminalToken(tech, row, claims = null) {
   return jwt.sign(
     {
       technicianId: tech.id,
@@ -1200,6 +1272,7 @@ function signSaveCardTerminalToken(tech, row) {
       type: 'access',
       tokenVersion: Number(tech.auth_token_version),
       ...(row.staff_mfa === true ? { mfa: true } : {}),
+      ...(claims?.staff_session_jti ? { sessionJti: claims.staff_session_jti } : {}),
       save_card: true,
       jti: row.jti,
     },
@@ -1250,7 +1323,7 @@ router.post('/validate-save-card-handoff', noStore, async (req, res) => {
     audit({ tech_user_id: row.tech_user_id, card_request_id: row.appointment_card_request_id, jti: row.jti, outcome: 'success' });
     return res.json({
       kind: SAVE_CARD_KIND,
-      auth_token: signSaveCardTerminalToken(staff.tech, row),
+      auth_token: signSaveCardTerminalToken(staff.tech, row, verified.claims),
       setup_intent_client_secret: setupIntent.client_secret,
       setup_intent_id: setupIntent.id,
       customer_name: customer
@@ -1434,7 +1507,7 @@ router.post('/payment-intent', terminalAuthenticate, async (req, res) => {
     // office, or adjusted. These checks run against the current invoice
     // state and the mint-time snapshot in handoff.amount_cents.
     const invoice = await db('invoices').where({ id: handoff.invoice_id }).first();
-    const preCreateRefusal = terminalCollectionRefusal(invoice);
+    const preCreateRefusal = await terminalCollectionAndScopeRefusal(req, invoice, null, terminalCollectionRefusal(invoice));
     if (preCreateRefusal) return res.status(preCreateRefusal.status).json(preCreateRefusal.body);
     const currentAmountCents = Math.round(invoiceAmountDue(invoice) * 100);
     if (currentAmountCents !== Number(handoff.amount_cents)) {
@@ -1504,7 +1577,7 @@ router.post('/payment-intent', terminalAuthenticate, async (req, res) => {
       // gap before Terminal binds its card-present PI.
       await require('../services/pay-combined').releaseCombinedSessionBeforeCollection(trx, invoice, { context: 'collecting at the terminal' });
       const locked = await trx('invoices').where({ id: invoice.id }).forUpdate().first();
-      const lockedRefusal = terminalCollectionRefusal(locked);
+      const lockedRefusal = await terminalCollectionAndScopeRefusal(req, locked, trx, terminalCollectionRefusal(locked));
       if (lockedRefusal) return { ok: false, refusal: lockedRefusal };
       // Amount agreement under the lock. Partial account credit can land between
       // the unlocked pre-create check and here WITHOUT flipping the invoice
@@ -1721,7 +1794,7 @@ router.post('/apply-surcharge', terminalAuthenticate, async (req, res) => {
     // Terminal PI was minted but before the technician confirms it.
     return await db.transaction(async (trx) => {
       const invoice = await trx('invoices').where({ id: handoff.invoice_id }).forUpdate().first();
-      const surchargeRefusal = terminalCollectionRefusal(invoice);
+      const surchargeRefusal = await terminalCollectionAndScopeRefusal(req, invoice, trx, terminalCollectionRefusal(invoice));
       if (surchargeRefusal) return res.status(surchargeRefusal.status).json(surchargeRefusal.body);
       const baseCents = Number(handoff.amount_cents);
       if (Math.round(invoiceAmountDue(invoice) * 100) !== baseCents) {
