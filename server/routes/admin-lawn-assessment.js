@@ -28,6 +28,7 @@ const scoreScaleV2Live = () => {
   const gates = require('../config/feature-gates');
   return typeof gates.lawnScoreScaleV2Live === 'function' && gates.lawnScoreScaleV2Live();
 };
+const lightMatchLive = () => Boolean(require('../config/feature-gates').lawnPhotoLightMatchLive());
 const visitResult = require('../services/lawn-visit-result');
 const visitScores = require('../services/lawn-visit-scores');
 const visitRuns = require('../services/lawn-visit-runs');
@@ -1749,18 +1750,36 @@ router.get('/service/:serviceId', async (req, res, next) => {
       lastVisit = undefined;
     }
     const lastVisitPart = lastVisit === undefined ? {} : { lastVisit };
-    const baselinePhotoPart = await require('../services/lawn-photo-progression').loadBaselineFrontPhotoField(
-      visit,
-      assessment?.id,
-      {
+    const propertyHistoryEnabled = require('../config/feature-gates').gateEnvValue('GATE_LAWN_PROPERTY_HISTORY');
+    const photoProgression = require('../services/lawn-photo-progression');
+    const [baselinePhotoPart, lastVisitPhotosPart] = await Promise.all([
+      photoProgression.loadBaselineFrontPhotoField(visit, assessment?.id, {
         knex: db,
         photoService: PhotoService,
-        propertyHistoryEnabled: require('../config/feature-gates').gateEnvValue('GATE_LAWN_PROPERTY_HISTORY'),
+        propertyHistoryEnabled,
         onError: (err) => logger.warn(`[lawn-assessment] baseline front photo lookup failed for ${req.params.serviceId}: ${err.message}`),
-      },
-    );
+      }),
+      photoProgression.loadLastVisitPhotosField(visit, assessment?.id, {
+        knex: db,
+        photoService: PhotoService,
+        propertyHistoryEnabled,
+        lightMatchLive: lightMatchLive(),
+        onError: (err) => logger.warn(`[lawn-assessment] last visit photos lookup failed for ${req.params.serviceId}: ${err.message}`),
+      }),
+    ]);
 
-    if (!assessment) return res.json({ ...(shotListLive() ? { shotListEnabled: true } : {}), ...(labelPickLive() ? { labelPickEnabled: true } : {}), ...lastVisitPart, ...baselinePhotoPart, assessment: null });
+    const basePayload = {
+      // GATE_LAWN_SHOT_LIST: how the admin drawer learns the shot list is live
+      // (key absent when off, so the gate-off payload is unchanged).
+      ...(shotListLive() ? { shotListEnabled: true } : {}),
+      // GATE_LAWN_PHOTO_LABEL_PICK: tells the sheet to show the label chooser (key absent when off).
+      ...(labelPickLive() ? { labelPickEnabled: true } : {}),
+      ...lastVisitPart,
+      ...baselinePhotoPart,
+      ...lastVisitPhotosPart,
+    };
+
+    if (!assessment) return res.json({ ...basePayload, assessment: null });
 
     const visitRun = await visitRuns.loadRun(assessment.id, db);
     const photos = await db('lawn_assessment_photos')
@@ -1769,13 +1788,7 @@ router.get('/service/:serviceId', async (req, res, next) => {
       .catch(() => []);
 
     res.json({
-      // GATE_LAWN_SHOT_LIST: how the admin drawer learns the shot list is live
-      // (key absent when off, so the gate-off payload is unchanged).
-      ...(shotListLive() ? { shotListEnabled: true } : {}),
-      // GATE_LAWN_PHOTO_LABEL_PICK: tells the sheet to show the label chooser (key absent when off).
-      ...(labelPickLive() ? { labelPickEnabled: true } : {}),
-      ...lastVisitPart,
-      ...baselinePhotoPart,
+      ...basePayload,
       assessment: {
         ...normalizeAssessmentRow(assessment),
         photo_records: photos,

@@ -5342,13 +5342,19 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
     const { ok, ...body } = ctx;
     // /complete takes a lawn visit's stock below zero instead of refusing (the same rule), so the sheet lets a
     // 0-in-stock product through. The key exists only on a lawn or tree & shrub visit.
+    const [handoff, treatmentAddons, undoSend] = await Promise.all([
+      require('../services/closeout-handoff').handoffContextField(db, body, 'lawn', { includeRecentComms: true }),
+      require('../services/closeout-handoff').treatmentAddonsContextField(db, serviceId),
+      require('../services/staged-service-completion').undoSendContextField(db, body, req, 'lawn'),
+    ]);
+    const safeHandoff = await stripRecentCommsIfReassigned(req, body, handoff);
     res.json({
       enabled: true,
       ...body,
       ...require('../services/closeout-handoff').phase1ContextField(),
-      ...await require('../services/closeout-handoff').handoffContextField(db, body, 'lawn'),
-      ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, serviceId),
-      ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'lawn'),
+      ...safeHandoff,
+      ...treatmentAddons,
+      ...undoSend,
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
     });
   } catch (err) { next(err); }

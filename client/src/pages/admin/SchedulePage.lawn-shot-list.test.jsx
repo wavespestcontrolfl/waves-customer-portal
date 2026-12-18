@@ -111,6 +111,12 @@ const addFiles = async (names) => {
   fireEvent.change(input, { target: { files: names.map(file) } });
 };
 
+const fillScores = (value = '80') => {
+  for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+};
+
 describe('gate on', () => {
   beforeEach(() => { shotListEnabled = true; });
 
@@ -119,7 +125,7 @@ describe('gate on', () => {
     const list = await screen.findByTestId('lawn-shot-list');
     const rows = Array.from(list.querySelectorAll('li'));
     expect(rows.map((row) => row.querySelector('div > div').textContent)).toEqual([
-      'Front', 'Back or side', 'Problem spot',
+      'Front · Required', 'Close-up · Required', 'Problem spot · Optional',
     ]);
     expect(screen.getByTestId('lawn-shot-front').textContent).toMatch(/mailbox or driveway/);
     expect(screen.getByTestId('lawn-shot-trouble').textContent).toMatch(/something looks wrong/);
@@ -135,18 +141,18 @@ describe('gate on', () => {
     expect(screen.getByRole('button', { name: 'Confirm assessment' }).disabled).toBe(true);
     await addFiles(['a']);
     await screen.findByLabelText('Slot for photo 1');
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fillScores();
     expect(screen.getByRole('button', { name: 'Confirm assessment' }).disabled).toBe(false);
   });
 
-  it('marks Front as (added) when tagged front and Back or side as (added) when tagged side', async () => {
+  it('marks Front as (added) when tagged front and Close-up as (added) when tagged close_up', async () => {
     mount();
     await addFiles(['a', 'b']);
     await screen.findByLabelText('Slot for photo 2');
     fireEvent.change(screen.getByLabelText('Slot for photo 1'), { target: { value: 'front' } });
-    fireEvent.change(screen.getByLabelText('Slot for photo 2'), { target: { value: 'side' } });
+    fireEvent.change(screen.getByLabelText('Slot for photo 2'), { target: { value: 'close_up' } });
     expect(screen.getByTestId('lawn-shot-front').textContent).toMatch(/\(added\)/);
-    expect(screen.getByTestId('lawn-shot-back').textContent).toMatch(/\(added\)/);
+    expect(screen.getByTestId('lawn-shot-close_up').textContent).toMatch(/\(added\)/);
   });
 
   it('offers the eight shots in each photo slot picker', async () => {
@@ -174,15 +180,15 @@ describe('gate on', () => {
 
   it("a shot's Add button brings the photo in already tagged with that shot", async () => {
     mount();
-    const addBack = await screen.findByRole('button', { name: 'Add photo for Back or side' });
+    const addCloseUp = await screen.findByRole('button', { name: 'Add photo for Close-up' });
     const input = screen.getByLabelText('Add turf photos');
     const click = vi.spyOn(input, 'click').mockImplementation(() => {});
-    fireEvent.click(addBack);
+    fireEvent.click(addCloseUp);
     expect(click).toHaveBeenCalled();
     fireEvent.change(input, { target: { files: [file('a')] } });
     const select = await screen.findByLabelText('Slot for photo 1');
-    expect(select.value).toBe('back');
-    expect(screen.getByRole('button', { name: 'Add photo for Back or side' }).disabled).toBe(true);
+    expect(select.value).toBe('close_up');
+    expect(screen.getByRole('button', { name: 'Add photo for Close-up' }).disabled).toBe(true);
   });
 
   it('one photo per shot (the newest pick wins) but two for a problem area', async () => {
@@ -205,7 +211,7 @@ describe('gate on', () => {
     await screen.findByLabelText('Slot for photo 3');
     fireEvent.change(screen.getByLabelText('Slot for photo 1'), { target: { value: 'front' } });
     fireEvent.change(screen.getByLabelText('Slot for photo 2'), { target: { value: 'hot_edge' } });
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fillScores();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([
@@ -287,11 +293,11 @@ describe('gate on', () => {
     mount();
     const input = await screen.findByLabelText('Add turf photos');
     vi.spyOn(input, 'click').mockImplementation(() => {});
-    fireEvent.click(screen.getByRole('button', { name: 'Add photo for Back or side' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add photo for Close-up' }));
     await addFiles(['x1', 'x2', 'x3']);
     await screen.findByLabelText('Slot for photo 1');
     expect(readerCount).toBe(1);
-    expect(screen.getByText(/x2\.jpg was not read: Back overview takes one photo and has room for 1\./)).toBeTruthy();
+    expect(screen.getByText(/x2\.jpg was not read: Canopy close-up takes one photo and has room for 1\./)).toBeTruthy();
     expect(screen.queryByLabelText('Slot for photo 2')).toBeNull();
   });
 
@@ -316,34 +322,34 @@ describe('gate on', () => {
     let release;
     holdRead = new Promise((resolve) => { release = resolve; });
     mount();
-    const addBack = await screen.findByRole('button', { name: 'Add photo for Back or side' });
+    const addCloseUp = await screen.findByRole('button', { name: 'Add photo for Close-up' });
     const input = screen.getByLabelText('Add turf photos');
     vi.spyOn(input, 'click').mockImplementation(() => {});
-    fireEvent.click(addBack);
+    fireEvent.click(addCloseUp);
     fireEvent.change(input, { target: { files: [file('a')] } });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Add photo for Back or side' }).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add photo for Close-up' }).disabled).toBe(true));
     expect(screen.getByRole('button', { name: 'Add photo for Front' }).disabled).toBe(false);
     release();
     const select = await screen.findByLabelText('Slot for photo 1');
-    expect(select.value).toBe('back');
+    expect(select.value).toBe('close_up');
     expect(screen.queryByLabelText('Slot for photo 2')).toBeNull();
   });
 
-  it('a second pick on a reserved shot adds its photo untagged: one back tag, never two', async () => {
+  it('a second pick on a reserved shot adds its photo untagged: one close_up tag, never two', async () => {
     mount();
     const input = await screen.findByLabelText('Add turf photos');
     vi.spyOn(input, 'click').mockImplementation(() => {});
-    const addBack = screen.getByRole('button', { name: 'Add photo for Back or side' });
+    const addCloseUp = screen.getByRole('button', { name: 'Add photo for Close-up' });
     let release;
     holdRead = new Promise((resolve) => { release = resolve; });
-    fireEvent.click(addBack);
+    fireEvent.click(addCloseUp);
     fireEvent.change(input, { target: { files: [file('a')] } });
-    fireEvent.click(addBack);
+    fireEvent.click(addCloseUp);
     fireEvent.change(input, { target: { files: [file('b')] } });
     release();
     await screen.findByLabelText('Slot for photo 2');
     const tags = [1, 2].map((n) => screen.getByLabelText(`Slot for photo ${n}`).value);
-    expect(tags.filter((tag) => tag === 'back')).toHaveLength(1);
+    expect(tags.filter((tag) => tag === 'close_up')).toHaveLength(1);
   });
 
   it('names the photo to retake when one is over the per-photo size limit, and adds nothing', async () => {
@@ -380,7 +386,7 @@ describe('gate off', () => {
     mount();
     await addFiles(['a', 'b']);
     fireEvent.change(await screen.findByLabelText('Slot for photo 1'), { target: { value: 'trouble' } });
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fillScores();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([
@@ -399,7 +405,7 @@ describe('GATE_LAWN_PHOTO_LABEL_PICK (labelPickEnabled from the lookup)', () => 
     fireEvent.change(await screen.findByLabelText('Slot for photo 1'), { target: { value: 'shade' } });
     expect(screen.queryByLabelText(/Shown to the customer as/)).toBeNull();
     expect(screen.queryByText('Customer sees')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fillScores();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([
@@ -429,7 +435,7 @@ describe('GATE_LAWN_PHOTO_LABEL_PICK (labelPickEnabled from the lookup)', () => 
     fireEvent.change(await screen.findByLabelText('Slot for photo 1'), { target: { value: 'shade' } });
     fireEvent.change(screen.getByLabelText('Slot for photo 2'), { target: { value: 'front' } });
     fireEvent.change(await screen.findByLabelText('Shown to the customer as, photo 1'), { target: { value: 'close_up' } });
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fillScores();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([
@@ -450,7 +456,7 @@ describe('GATE_LAWN_PHOTO_LABEL_PICK (labelPickEnabled from the lookup)', () => 
     fireEvent.change(chooser, { target: { value: 'close_up' } });
     fireEvent.change(screen.getByLabelText('Slot for photo 1'), { target: { value: 'hot_edge' } });
     expect((await screen.findByLabelText('Shown to the customer as, photo 1')).value).toBe('hot_edge');
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fillScores();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([{ data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'hot_edge' }]);
@@ -464,7 +470,7 @@ describe('GATE_LAWN_PHOTO_LABEL_PICK (labelPickEnabled from the lookup)', () => 
     const chooser = await screen.findByLabelText('Shown to the customer as, photo 1');
     expect(chooser.disabled).toBe(false);
     fireEvent.change(chooser, { target: { value: 'close_up' } });
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fillScores();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     await screen.findByText('Assessment confirmed');

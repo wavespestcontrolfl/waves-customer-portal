@@ -1186,6 +1186,8 @@ function loadHasPriorTreatmentZone(svc, knex) {
   })();
 }
 
+const onSiteAtOf = (svc) => svc?.actual_start_time || svc?.arrived_at || svc?.check_in_time || null;
+
 async function buildLawnFastContext(serviceId, { knex = db, technicianId = null, productIds, sodAware, tetrinoScout, confirmedChinchNymphs } = {}) {
   const base = await resolveLawnFastEligibility(serviceId, knex);
   if (!base.ok) return { ok: false, reason: base.reason };
@@ -1272,6 +1274,8 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
     // Same-spot pairing needs the previous visit's front photo; no shared
     // lookup for lawn photos exists yet, so the context carries none.
     previousFrontPhoto: null,
+    // Arrival timestamp for Screen-1 Time-on-Site clock fallback when the schedule row omits it.
+    onSiteAt: onSiteAtOf(svc),
     // Optional treatment zone outline already saved for this visit or property (reused once traced).
     ...priorTreatmentZoneField,
     // P31: the prior visit's rainfast re-check line, or null. The key exists only

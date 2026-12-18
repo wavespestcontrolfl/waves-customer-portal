@@ -213,14 +213,15 @@ async function openSheet({ request = makeRequest(), props = {} } = {}) {
 async function addPhoto() {
   const input = await screen.findByLabelText('Add turf photos');
   await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
-  fireEvent.change(input, { target: { files: [new File(['a'], 'a.jpg', { type: 'image/jpeg' })] } });
-  await screen.findByLabelText('Slot for photo 1');
+  fireEvent.change(input, { target: { files: [new File(['a'], 'front.jpg', { type: 'image/jpeg' }), new File(['b'], 'closeup.jpg', { type: 'image/jpeg' })] } });
+  await screen.findByLabelText('Slot for photo 2');
 }
-// Photos in, then pick Healthy band (80 across all 4): the four scores are ready. Nothing is confirmed yet.
+// Photos in, then enter all 4 scores (80 across all 4): ready to confirm. Nothing is confirmed yet.
 async function analyzeOnly() {
   await addPhoto();
-  fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
-  await screen.findByLabelText('Density score');
+  for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value: '80' } });
+  }
 }
 
 // The inline product search: type, then tap the match. No sheet opens.
@@ -559,40 +560,49 @@ describe('the screen', () => {
     expect(screen.queryByRole('button', { name: 'Retake' })).toBeNull();
   });
 
-  test('Confirm enables once 1 photo and all 4 scores are set, with no minimum-photos guide', async () => {
+  test('Confirm holds on 1 photo and enables once Front + Close-up photos and all 4 scores are set (Problem spot optional)', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }) });
-    await addPhoto();
+    const input = await screen.findByLabelText('Add turf photos');
+    await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
+    // 1 photo only (Front) + all 4 scores -> Confirm stays disabled until Close-up is added.
+    fireEvent.change(input, { target: { files: [new File(['a'], 'front.jpg', { type: 'image/jpeg' })] } });
+    await screen.findByLabelText('Slot for photo 1');
+    for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: '80' } });
+    }
     expect(screen.queryByTestId('lawn-shot-list-hint')).toBeNull();
-    expect(screen.queryByText(/Aim for at least|Still needed|guide only/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Confirm assessment' }).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    expect(completeButton().textContent).toBe('Add Close-up photo');
+    expect(completeButton().disabled).toBe(true);
+    // Adding Close-up photo unlocks Confirm without needing Problem spot.
+    fireEvent.change(input, { target: { files: [new File(['b'], 'closeup.jpg', { type: 'image/jpeg' })] } });
+    await screen.findByLabelText('Slot for photo 2');
     expect(screen.getByRole('button', { name: 'Confirm assessment' }).disabled).toBe(false);
   });
 
-  test('the photo list is three named slots with one short guide each, and the count is a plain number', async () => {
+  test('the photo list is Front (Required), Close-up (Required), and Problem spot (Optional)', async () => {
     await openSheet();
     const slots = within(screen.getByTestId('lawn-shot-list')).getAllByRole('listitem');
-    expect(slots.map((li) => li.getAttribute('data-testid'))).toEqual(['lawn-shot-front', 'lawn-shot-back', 'lawn-shot-trouble']);
-    expect(slots.map((li) => li.querySelector('.font-medium').textContent)).toEqual(['Front', 'Back or side', 'Problem spot']);
-    for (const li of slots) expect(li.querySelector('.text-zinc-500').textContent.split(/\s+/).length).toBeLessThanOrEqual(9);
-    for (const hidden of ['side', 'close_up', 'blade_crown', 'hot_edge', 'shade']) expect(screen.queryByTestId(`lawn-shot-${hidden}`)).toBeNull();
+    expect(slots.map((li) => li.getAttribute('data-testid'))).toEqual(['lawn-shot-front', 'lawn-shot-close_up', 'lawn-shot-trouble']);
+    expect(slots.map((li) => li.querySelector('.font-medium').textContent)).toEqual(['Front · Required', 'Close-up · Required', 'Problem spot · Optional']);
     expect(screen.getByText('0 added')).toBeTruthy();
     expect(screen.queryByText(/\/8/)).toBeNull();
-    // A slot's own Add button tags the photo with the existing key it maps to.
-    expect(screen.getByRole('button', { name: 'Add photo for Back or side' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add photo for Close-up' })).toBeTruthy();
   });
 
-  test('a photo with a hidden shot key (an older visit, the generic button) still shows and counts', async () => {
+  test('a photo with a hidden shot key (blade_crown) still shows, counts, and satisfies Close-up', async () => {
     await openSheet();
     await addPhoto();
-    expect(screen.getByText('1 added')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Slot for photo 1'), { target: { value: 'blade_crown' } });
-    expect(screen.getByLabelText('Slot for photo 1').value).toBe('blade_crown');
-    expect(screen.getByText('1 added')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Remove assessment photo' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    expect(screen.getByText('2 added')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Slot for photo 2'), { target: { value: 'blade_crown' } });
+    expect(screen.getByLabelText('Slot for photo 2').value).toBe('blade_crown');
+    expect(screen.getByText('2 added')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Remove assessment photo' })).toHaveLength(2);
+    for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: '80' } });
+    }
     await confirm();
-    expect(requests.find((r) => r.path.endsWith('/lawn-assessment/assess')).body.photos[0].zone).toBe('blade_crown');
+    expect(requests.find((r) => r.path.endsWith('/lawn-assessment/assess')).body.photos[1].zone).toBe('blade_crown');
   });
 
   test('after selecting a band and fine-tuning: Confirm sends all 4 scores (with scoringMode tech on assess); no extra tiles', async () => {
@@ -628,26 +638,28 @@ describe('the screen', () => {
     expect(confirmCalls()[0].body.adjustedScores).toEqual({ color_health: 55 });
   });
 
-  test('Retake clears the photo and scores, and Complete says Add a photo', async () => {
+  test('Retake clears the photo and scores, and Complete says Add Front & Close-up photos (disabled)', async () => {
     await openSheet();
     await analyzeOnly();
     fireEvent.click(screen.getByRole('button', { name: 'Retake' }));
     await screen.findByTestId('lawn-shot-list');
-    expect(completeButton().textContent).toBe('Add a photo');
-    expect(completeButton().disabled).toBe(false);
+    expect(completeButton().textContent).toBe('Add Front & Close-up photos');
+    expect(completeButton().disabled).toBe(true);
     expect(screen.getByLabelText('Density score').value).toBe('');
   });
 });
 
 describe('what Complete says while it is off', () => {
-  test('Add a photo, Score the lawn, Confirm the assessment, then it turns on; one thing at a time, in the button', async () => {
+  test('Add Front & Close-up photos, Score the lawn, Confirm the assessment, then Complete service; one thing at a time, in the button', async () => {
     await openSheet();
-    expect(completeButton().textContent).toBe('Add a photo');
-    await waitFor(() => expect(completeButton().disabled).toBe(false));
+    expect(completeButton().textContent).toBe('Add Front & Close-up photos');
+    expect(completeButton().disabled).toBe(true);
     await addPhoto();
     expect(completeButton().textContent).toBe('Score the lawn');
     expect(completeButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: '80' } });
+    }
     await waitFor(() => expect(completeButton().textContent).toBe('Confirm the assessment'));
     expect(completeButton().disabled).toBe(false);
     await confirm();
@@ -669,7 +681,10 @@ describe('what Complete says while it is off', () => {
       customerId: 'cust-1',
       serviceId: 'svc-lawn',
       scoringMode: 'tech',
-      photos: [{ data: 'cGhvdG8=', mimeType: 'image/jpeg' }],
+      photos: [
+        { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'front' },
+        { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'close_up' },
+      ],
       turfHeightIn: null,
       technicianNotes: '',
     });
@@ -702,15 +717,15 @@ describe('what Complete says while it is off', () => {
     expect(completeCalls()).toHaveLength(0);
   });
 
-  test('Add a photo in the bar opens the same photo chooser as Add turf photos', async () => {
+  test('bottom bar stays disabled while Front & Close-up photos are missing instead of duplicating the photo picker button', async () => {
     await openSheet();
     const input = await screen.findByLabelText('Add turf photos');
     await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
     const open = vi.spyOn(input, 'click');
-    expect(completeButton().textContent).toBe('Add a photo');
-    await waitFor(() => expect(completeButton().disabled).toBe(false));
+    expect(completeButton().textContent).toBe('Add Front & Close-up photos');
+    expect(completeButton().disabled).toBe(true);
     fireEvent.click(completeButton());
-    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
     expect(completeCalls()).toHaveLength(0);
   });
 
@@ -816,10 +831,12 @@ describe('a confirmed assessment when the detail lookup fails', () => {
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     const input = screen.getByLabelText('Add turf photos');
     await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
-    fireEvent.change(input, { target: { files: [new File(['a'], 'a.jpg', { type: 'image/jpeg' })] } });
+    fireEvent.change(input, { target: { files: [new File(['a'], 'front.jpg', { type: 'image/jpeg' }), new File(['b'], 'closeup.jpg', { type: 'image/jpeg' })] } });
     await waitFor(() => expect(completeButton().textContent).toBe('Score the lawn'));
-    await screen.findByLabelText('Slot for photo 1');
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    await screen.findByLabelText('Slot for photo 2');
+    for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: '80' } });
+    }
     await waitFor(() => expect(completeButton().textContent).toBe('Confirm the assessment'));
     await confirm();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
@@ -835,15 +852,14 @@ describe('a confirmed assessment when the detail lookup fails', () => {
   ])('is never used when the context says %s', async (_label, assessment) => {
     lookup = new Error('lookup down');
     await openSheet({ request: makeRequest({ ctx: confirmedContext(assessment) }) });
-    await waitFor(() => expect(completeButton().textContent).toBe('Add a photo'));
-    // Not a completion: the bar opens the photo chooser here.
+    await waitFor(() => expect(completeButton().textContent).toBe('Add Front & Close-up photos'));
     expect(completeCalls()).toHaveLength(0);
   });
 
   test('a lookup that succeeds with no assessment does not fall back to the context\'s id', async () => {
     lookup = { shotListEnabled: true, assessment: null };
     await openSheet({ request: makeRequest({ ctx: confirmedContext() }) });
-    await waitFor(() => expect(completeButton().textContent).toBe('Add a photo'));
+    await waitFor(() => expect(completeButton().textContent).toBe('Add Front & Close-up photos'));
   });
 });
 
@@ -1717,18 +1733,24 @@ describe('tips from your tech', () => {
     expect(completeCalls()[0].body.techTips).toEqual({ ids: ['tip-sedge'], custom: null });
   });
 
-  test('no tip is listed until the tech searches, whatever the note says (owner 2026-10-12)', async () => {
-    tips = lib(['Mow high', 'Dollarweed', 'Chinch bugs']);
+  test('shows 1-tap quick-pick Lawn tips, hides Write your own, uses Lawn placeholders, and auto-pairs linked Waves blog post (owner 2026-12-18)', async () => {
+    const linkedPost = { id: 'post-mow', title: 'How High Should You Mow St. Augustine?', url: 'https://wavespestcontrol.com/lawn-care/mow-height/' };
+    tips = { ...lib(['Mow high', 'Dollarweed', 'Chinch bugs']), blogPosts: { 'tip-mow-high': linkedPost } };
+    blogAnswer = { available: true, posts: [linkedPost] };
     await openSheet();
     await openLawnExtras();
-    const listed = () => screen.queryAllByRole('button', { name: /^(Mow high|Dollarweed|Chinch bugs)/ });
-    await screen.findByLabelText('Search tips');
-    expect(listed()).toHaveLength(0);
-    fireEvent.change(screen.getByLabelText(/tell me about the visit/i), { target: { value: 'Chinch bugs in the trouble spot, treated with Arena.' } });
-    expect(listed()).toHaveLength(0);
-    expect(screen.queryByText('For what you saw today')).toBeNull();
+    const searchBox = await screen.findByLabelText('Search tips');
+    expect(searchBox.getAttribute('placeholder')).toBe('e.g. mowing height, watering');
+    expect(screen.getByLabelText('Search the Waves blog').getAttribute('placeholder')).toBe('e.g. dollarweed');
+    expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
+    // 1-tap quick-pick Lawn tips render immediately and auto-pair linked blog post on tap.
+    fireEvent.click(screen.getByRole('button', { name: 'Mow high' }));
+    expect(await screen.findByText('Paired from tip')).toBeTruthy();
+    expect(screen.getByText('How High Should You Mow St. Augustine?')).toBeTruthy();
+    // Search still filters cleanly when tip is removed.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove tip' }));
     fireEvent.change(screen.getByLabelText('Search tips'), { target: { value: 'chinch' } });
-    expect(listed().map((b) => b.textContent.split('Copy')[0].trim())).toEqual(['Chinch bugs']);
+    expect(screen.getByRole('button', { name: /Chinch bugs/ })).toBeTruthy();
   });
 
   test('no tip library, no section, and techTips is null', async () => {
@@ -2095,9 +2117,7 @@ describe('text size and look', () => {
 
   test('one admin look: Confirm assessment and Retake match admin monochrome pills, and nothing is green', async () => {
     await openSheet();
-    await addPhoto();
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
-    await screen.findByLabelText('Density score');
+    await analyzeOnly();
     expect(screen.getByRole('button', { name: 'Confirm assessment' }).className).toContain('bg-zinc-900');
     expect(screen.getByRole('button', { name: 'Retake' }).className).toContain('bg-white');
     await confirm();
@@ -2194,7 +2214,7 @@ describe('header and customer block, as on the full form\'s Complete service pag
 
   test('the bottom pill reads Complete service when ready, and the page\'s own wording while off', async () => {
     await openSheet();
-    expect(completeButton().textContent).toBe('Add a photo');
+    expect(completeButton().textContent).toBe('Add Front & Close-up photos');
     await analyze();
     await waitFor(() => expect(completeButton().textContent).toBe('Complete service'));
   });
