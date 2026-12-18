@@ -231,32 +231,31 @@ async function storedTrialDecision(callSid, { withReason = false } = {}) {
   }
 }
 
-async function screenAllUnknownHit(from, { withReason = false } = {}) {
-  const empty = withReason ? { hit: false, priorSpam: false } : false;
+async function screenAllUnknownHit(from, opts) {
+  const withReason = Boolean(opts && opts.withReason);
+  const answer = (hit, priorSpam = false) => (withReason ? { hit, priorSpam } : hit);
   const key = callerKey(from);
-  if (key.length < 10) return empty;
-  if (TWILIO_NUMBERS.isInternalNumber(from)) return empty;
+  if (key.length < 10 || TWILIO_NUMBERS.isInternalNumber(from)) return answer(false);
   try {
     // ONE statement answers all questions, on a bounded connection.
     const cols = [
       db.raw('EXISTS (?) AS tech', [technicianRows(key)]),
       db.raw('EXISTS (?) AS lead', [liveLeadRows(key)]),
       db.raw('EXISTS (?) AS remembered', [rememberedRows(key)]),
-      ...(withReason ? [db.raw('EXISTS (?) AS prior_spam', [confirmedSpamRows(key)])] : []),
     ];
+    if (withReason) cols.push(db.raw('EXISTS (?) AS prior_spam', [confirmedSpamRows(key)]));
     const row = await onBoundedConnection((connection, left) => db.select(...cols)
       .connection(connection).timeout(left, { cancel: true }).first());
     if (row === 'timeout') {
       logger.warn('[preconnect-screen] all-unknown check ran past its limit (failing open, no challenge)');
-      return empty;
+      return answer(false);
     }
-    if (!row) return empty;
-    const hit = !(row.tech || row.lead || row.remembered);
-    return withReason ? { hit, priorSpam: Boolean(row.prior_spam) } : hit;
+    if (!row) return answer(false);
+    return answer(![row.tech, row.lead, row.remembered].some(Boolean), Boolean(row.prior_spam));
   } catch (err) {
     // A code only: a Knex error echoes the bound values, here the caller's number.
     logger.warn(`[preconnect-screen] all-unknown check failed (failing open, no challenge): ${err?.code || err?.name || 'error'}`);
-    return empty;
+    return answer(false);
   }
 }
 

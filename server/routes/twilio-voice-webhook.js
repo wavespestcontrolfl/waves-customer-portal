@@ -801,20 +801,17 @@ function preconnectScreenDecision({ knownCaller, stirVerstat, gateOn, allUnknown
 //    Shield challenged the call, or 'voicemail' when GATE_CALL_SCREEN_VOIP_C_VOICEMAIL
 //    routed an unknown out-of-area virtual-VoIP + STIR-C caller directly to voicemail.
 function preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigger = false, smartReason = null, silentVoicemailRoute = false }) {
-  const stamps = {};
   if (screenDecision === 'voicemail') {
-    stamps.spam_route = 'silent_voicemail';
-    stamps.preconnect_screen_smart = 'voicemail';
+    const stamps = { spam_route: 'silent_voicemail', preconnect_screen_smart: 'voicemail' };
     if (smartReason) stamps.preconnect_screen_reason = smartReason;
     return stamps;
   }
+  const stamps = {};
   if (screenDecision !== 'none') stamps.preconnect_screen = screenDecision === 'gate' ? 'gated' : 'would_gate';
-  if (allUnknownTrigger && screenDecision === 'gate') stamps.preconnect_screen_all_unknown = 'gated';
-  if (smartTrigger && screenDecision === 'gate') {
-    stamps.preconnect_screen_smart = 'gated';
-    if (smartReason) stamps.preconnect_screen_reason = smartReason;
-  } else if (smartReason === 'prior_spam' && screenDecision === 'gate') {
-    stamps.preconnect_screen_reason = 'prior_spam';
+  if (screenDecision === 'gate') {
+    if (allUnknownTrigger) stamps.preconnect_screen_all_unknown = 'gated';
+    if (smartTrigger) stamps.preconnect_screen_smart = 'gated';
+    if (smartReason && (smartTrigger || smartReason === 'prior_spam')) stamps.preconnect_screen_reason = smartReason;
   }
   if (silentVoicemailRoute) stamps.spam_route = 'silent_voicemail';
   return stamps;
@@ -844,22 +841,21 @@ function screenGateFlags({ redelivery = false } = {}) {
 // before the customer match and screen reads, so one call never gets two answers
 // or runs a paid lookup twice. Fails open on error.
 async function replayStoredScreenChallenge({ owned, callSid, screenReentry, langReentry, silentVoicemailRoute }) {
-  if (owned || !callSid || screenReentry || langReentry || silentVoicemailRoute) {
-    return { replayedTrial: false, replayedSmart: false, smartReason: null };
-  }
+  const noReplay = { replayedTrial: false, replayedSmart: false, smartReason: null };
+  if ([owned, !callSid, screenReentry, langReentry, silentVoicemailRoute].some(Boolean)) return noReplay;
   const { trialOn, smartOn } = screenGateFlags();
-  const trialReplay = trialOn
-    ? await press1ScreenAllUnknown.storedTrialDecision(callSid, { withReason: true })
-    : false;
-  const replayedTrial = Boolean(trialReplay && typeof trialReplay === 'object' ? trialReplay.gated : trialReplay);
-  const trialReason = (trialReplay && typeof trialReplay === 'object' && trialReplay.reason) || null;
-  const smartReplay = !replayedTrial && smartOn
-    ? await callSmartScreen.storedSmartDecision(callSid)
-    : { gated: false, routeVoicemail: false, reason: null };
+  if (trialOn) {
+    const trial = await press1ScreenAllUnknown.storedTrialDecision(callSid, { withReason: true });
+    if (trial === true || (trial && trial.gated)) {
+      return { replayedTrial: true, replayedSmart: false, smartReason: trial.reason || null };
+    }
+  }
+  if (!smartOn) return noReplay;
+  const smart = await callSmartScreen.storedSmartDecision(callSid);
   return {
-    replayedTrial,
-    replayedSmart: smartReplay.routeVoicemail ? 'voicemail' : Boolean(smartReplay.gated),
-    smartReason: replayedTrial ? trialReason : (smartReplay.reason || null),
+    replayedTrial: false,
+    replayedSmart: smart.routeVoicemail ? 'voicemail' : Boolean(smart.gated),
+    smartReason: smart.reason || null,
   };
 }
 
