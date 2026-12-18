@@ -143,11 +143,13 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
     latestNoteRef.current = String(state?.reviewCustomNote || '').trim();
   }, [state?.reviewCustomNote]);
 
+  useEffect(() => () => { state?.setAiBusy?.(false); }, []);
+
   if (!meta?.aiRewriteEnabled) return null;
 
   const channel = state.reviewChannel || 'sms';
   const emailPreview = channel === 'email'
-    ? formatReviewEmailPreview({ firstName: meta.firstName, techName: meta.techName, middle: state.reviewCustomNote })
+    ? formatReviewEmailPreview({ firstName: meta.emailFirstName || meta.firstName, techName: meta.techName, middle: state.reviewCustomNote })
     : null;
 
   const pickOption = (idx) => {
@@ -181,6 +183,7 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
     const myReq = reqIdRef.current + 1;
     reqIdRef.current = myReq;
     setBusy(true);
+    state.setAiBusy?.(true);
     setError('');
     setSkipReason('');
     try {
@@ -189,7 +192,10 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
     } catch (err) {
       if (reqIdRef.current === myReq) setError(err?.message || 'Could not generate AI options right now.');
     } finally {
-      if (reqIdRef.current === myReq) setBusy(false);
+      if (reqIdRef.current === myReq) {
+        setBusy(false);
+        state.setAiBusy?.(false);
+      }
     }
   };
 

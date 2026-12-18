@@ -45,6 +45,7 @@ export function composerMetaFrom(data) {
       ? data.composerPestChips.filter((c) => c && typeof c.label === 'string' && typeof c.middle === 'string')
       : [],
     firstName: String(data.composerFirstName || ''),
+    emailFirstName: String(data.composerEmailFirstName || data.composerFirstName || ''),
     techName: String(data.composerTechName || ''),
     closing: String(data.composerClosing || DEFAULT_CLOSING),
     serviceDate: String(data.composerServiceDate || ''),
@@ -323,6 +324,9 @@ function validateFollowupRows({ rows, meta, delayedDay, now }) {
 export function visitComposerProblem(opts = {}) {
   const meta = opts.composerMeta;
   if (!meta?.enabled) return null;
+  if (opts.willReview && !opts.oneTimeRecapOnly && opts.aiBusy) {
+    return 'Wait for the AI review options to finish generating before finishing.';
+  }
   if (opts.willReview && !opts.oneTimeRecapOnly && opts.aiSkipReason) {
     return 'AI flagged an issue in your review note. Turn off "Send review request" or dismiss the warning before finishing.';
   }

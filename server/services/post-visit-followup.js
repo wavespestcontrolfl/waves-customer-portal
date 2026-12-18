@@ -558,7 +558,7 @@ function applyComposerPlanOverrides(plan, { reviewChannel = null, reviewFollowup
     first.channel = 'sms';
     first.strictChannel = true;
   }
-  if (reviewFollowupCount === null) return [first, ...plan.slice(1)];
+  if (reviewFollowupCount === null || first.templateKey === 'first_treatment_ask') return [first, ...plan.slice(1)];
   const followups = [
     { day: 4, channel: 'sms', templateKey: 'soft_reminder', weekdaysOnly: true },
     { day: 7, channel: 'email', templateKey: 'final_nudge' },
@@ -567,7 +567,7 @@ function applyComposerPlanOverrides(plan, { reviewChannel = null, reviewFollowup
 }
 
 async function loadCustomerComposerDetails(customerId, serviceId, database) {
-  const fallback = { recipient: { phone: '', name: '', isAccountHolder: true }, pending: [], customerId: null, customerEmail: '' };
+  const fallback = { recipient: { phone: '', name: '', isAccountHolder: true }, pending: [], customerId: null, customerEmail: '', emailRecipientName: '' };
   if (!customerId) return fallback;
   const customer = await database('customers').where({ id: customerId }).first();
   if (!customer) return fallback;
@@ -576,8 +576,10 @@ async function loadCustomerComposerDetails(customerId, serviceId, database) {
     listPendingFollowupsForCustomer(customer.id, database),
   ]);
   const pending = allPending.filter((p) => String(p.scheduledServiceId || '') !== String(serviceId));
-  const contactEmail = require('./customer-contact').getServiceContact(customer)?.email || customer.email || '';
-  return { recipient, pending, customerId: customer.id, customerEmail: String(contactEmail).trim() };
+  const emailContact = require('./customer-contact').getServiceContact(customer);
+  const contactEmail = emailContact?.email || customer.email || '';
+  const emailRecipientName = emailContact?.name || customer.name || recipient.name || '';
+  return { recipient, pending, customerId: customer.id, customerEmail: String(contactEmail).trim(), emailRecipientName };
 }
 
 async function loadCompletionComposerContext(serviceId, database) {
@@ -750,7 +752,12 @@ async function previewComposerContext({ serviceId, isAdmin }, conn = db) {
   const pendingFollowups = await listPendingFollowupsForCustomer(ctx.customerId, conn).catch(() => []);
   const composerPestChips = extractSafePestChips(collectVisitPestSources(ctx));
   const aiFields = isAiRewriteOn()
-    ? { aiRewriteEnabled: true, composerHasEmail: Boolean(ctx.customerEmail), composerServiceName: String(ctx.visit?.service_type || '') }
+    ? {
+      aiRewriteEnabled: true,
+      composerHasEmail: Boolean(ctx.customerEmail),
+      composerEmailFirstName: firstToken(ctx.emailRecipientName || ctx.recipient.name),
+      composerServiceName: String(ctx.visit?.service_type || ''),
+    }
     : {};
   return {
     ...base, ...aiFields, pendingFollowups, composerPestChips,

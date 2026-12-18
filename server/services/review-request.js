@@ -5221,7 +5221,7 @@ const ReviewService = {
     const allowSms = canSms && (noLinkSend || prefChannel !== "email");
     const allowEmail = canEmail && !noLinkSend;
     let intended = noLinkSend ? "sms" : channel === "email" ? "email" : "sms";
-    if (!noLinkSend && prefChannel === "email") intended = "email";
+    if (!noLinkSend && !strictChannel && prefChannel === "email") intended = "email";
 
     // The intended channel when allowed; else the other one unless the
     // operator chose the channel (strictChannel — Quick Links Email-only,

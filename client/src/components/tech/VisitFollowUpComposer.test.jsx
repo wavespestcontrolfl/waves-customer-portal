@@ -198,6 +198,7 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
           reviewComposerEnabled: true,
           pendingFollowups: [],
           composerFirstName: 'Pat',
+          composerEmailFirstName: 'Jordan',
           composerTechName: 'Adam',
           composerClosing: 'Share how it went:',
           composerServiceDate: '2026-12-18',
@@ -237,6 +238,7 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
           composerServiceName: 'Quarterly Pest Control Service',
           pendingFollowups: [],
           composerFirstName: 'Pat',
+          composerEmailFirstName: 'Jordan',
           composerTechName: 'Adam',
           composerClosing: 'Share how it went:',
           composerServiceDate: '2026-12-18',
@@ -272,9 +274,49 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     expect(screen.getByRole('button', { name: 'Try another (2/3)' })).toBeTruthy();
     expect(aiCalls).toBe(1);
     fireEvent.click(screen.getByRole('button', { name: 'Email' }));
-    expect(screen.getByLabelText('Review email preview').textContent).toContain('A quick favor, Pat?');
+    expect(screen.getByLabelText('Review email preview').textContent).toContain('A quick favor, Jordan?');
     expect(visitComposerProblem({ composerMeta: { enabled: true }, willReview: true, aiSkipReason: 'Customer sounded upset' })).toContain('AI flagged an issue');
+    expect(visitComposerProblem({ composerMeta: { enabled: true }, willReview: true, aiBusy: true })).toContain('finish generating');
     fireEvent.click(screen.getByRole('button', { name: '1' }));
     expect(latestWrapUp.fields({})).toMatchObject({ reviewChannel: 'email', reviewFollowupCount: 1 });
+  });
+
+  test('FastCompleteWrapUp.check blocks completion when AI flags a complaint cue', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'admin-1', role: 'admin' }));
+    const request = vi.fn(async (path) => {
+      if (path.includes('/send-time-preview')) {
+        return {
+          schedulerEnabled: true,
+          reviewSequencesEnabled: true,
+          visitFollowupComposerEnabled: true,
+          reviewComposerEnabled: true,
+          aiRewriteEnabled: true,
+          composerHasEmail: true,
+          pendingFollowups: [],
+          composerFirstName: 'Pat',
+          composerTechName: 'Adam',
+          composerClosing: 'Share how it went:',
+          composerServiceDate: '2026-12-18',
+          composerPestChips: [],
+        };
+      }
+      if (path === '/admin/reviews/compose-ai-options') {
+        return { enabled: true, options: [], skipReason: 'Customer sounded upset — skip the review ask.' };
+      }
+      return {};
+    });
+    let latestWrapUp;
+    function SkipHarness() {
+      latestWrapUp = useWrapUp({ gate: true, service: { id: 'svc-skip', customerId: 'cust-skip', serviceType: 'Quarterly Pest Control Service' }, request, base: '/admin/dispatch/svc-skip' });
+      return <FastCompleteWrapUp wrapUp={latestWrapUp} />;
+    }
+    render(<SkipHarness />);
+    const textarea = await screen.findByPlaceholderText(/Swept the spider webs/i);
+    fireEvent.change(textarea, { target: { value: 'Customer was angry about billing' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Write with AI' }));
+    await waitFor(() => expect(screen.getByText(/Customer sounded upset/i)).toBeTruthy());
+    const ok = await latestWrapUp.check();
+    expect(ok).toBe(false);
+    await waitFor(() => expect(screen.getByText(/AI flagged an issue/i)).toBeTruthy());
   });
 });
