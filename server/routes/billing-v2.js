@@ -11,6 +11,16 @@ const PaymentLifecycleEmail = require('../services/payment-lifecycle-email');
 const { logAutopay } = require('../services/autopay-log');
 const { isBankMethodType, isExpiredCardMethod } = require('../services/autopay-eligibility');
 const { saveOnlyMetadata, saveOnlyEvidence, setupIntentSavesOnly, saveOnlyStampIsCurrent, finishSaveOnlyAdd } = require('../services/portal-save-only-card');
+const { isContactIdentity } = require('../services/contact-capabilities');
+const { contactRecordScope } = require('../services/contact-session-projection');
+const {
+  isPayerWalletLocked,
+  requireContactWalletUnlocked,
+  contactStripeMetadata,
+  assertContactSetupIntentAuthorized,
+  notifyHolderIfContact,
+  notifyHolderOfContactCardSave,
+} = require('../services/contact-access-grants');
 const { loadFailedPaymentFacts, standaloneFailedTotal, isNeverAttemptedDeferral } = require('../services/failed-payments');
 const { isEnabled } = require('../config/feature-gates');
 const { removePaymentMethod } = require('../services/payment-method-removal');
@@ -33,7 +43,10 @@ router.get('/', async (req, res, next) => {
     if (queryError) {
       return res.status(400).json({ error: 'limit must be 1-100 and cursor must be a non-negative integer' });
     }
-    const { payerLookupFailed: _internalOnly, ...body } = await listPortalPayments(req.customerId, { limit: page.limit, cursor: page.cursor });
+    const { payerLookupFailed, ...body } = await listPortalPayments(req.customerId, { limit: page.limit, cursor: page.cursor });
+    if (payerLookupFailed && isContactIdentity(req)) {
+      return res.status(503).json({ error: 'Unable to verify billing settings right now. Please try again.', code: 'PAYER_CHECK_UNAVAILABLE' });
+    }
     res.json(body);
   } catch (err) {
     next(err);
@@ -50,7 +63,16 @@ router.get('/', async (req, res, next) => {
 // revocation handling) rather than breaking the wallet. Lazy requires,
 // same as GET /schedule's reschedule-public read: the wallet route must not
 // pull the card-fee rails into every boot path. Returns Map<cardRowId, notice>.
-async function cardHoldNotices(customerId, cards) {
+function holdMatchesContactScope(hold, contactScope) {
+  if (!contactScope || !contactScope.scoped) return true;
+  if (contactScope.closed || !contactScope.property?.id) return false;
+  if (!hold?.visit || !Object.prototype.hasOwnProperty.call(hold.visit, 'property_id')) return false;
+  const visitPropId = hold.visit.property_id;
+  if (visitPropId === null) return contactScope.property.is_primary === true;
+  return Boolean(visitPropId && String(visitPropId) === String(contactScope.property.id));
+}
+
+async function cardHoldNotices(customerId, cards, { contactScope = null, stripBearers = false } = {}) {
   const notices = new Map();
   if (!isEnabled('portalCardRemovalHoldNotice')) return notices;
   const { liveHoldsForPaymentMethods } = require('../services/estimate-card-holds');
@@ -63,14 +85,15 @@ async function cardHoldNotices(customerId, cards) {
     return notices;
   }
   for (const c of cards) {
-    const [soonest] = byMethod.get(c.stripe_payment_method_id) || [];
+    const holds = (byMethod.get(c.stripe_payment_method_id) || []).filter((h) => holdMatchesContactScope(h, contactScope));
+    const [soonest] = holds;
     if (!soonest) continue;
     notices.set(c.id, {
       serviceId: soonest.scheduledServiceId,
       start: soonest.start.toISOString(),
       serviceType: normalizeServiceType(soonest.serviceType),
       feeAmount: soonest.feeAmount,
-      rescheduleUrl: await holdRescheduleUrl(soonest),
+      rescheduleUrl: stripBearers ? null : await holdRescheduleUrl(soonest),
     });
   }
   return notices;
@@ -97,12 +120,23 @@ async function holdRescheduleUrl(hold) {
 // =========================================================================
 router.get('/cards', async (req, res, next) => {
   try {
+    if (isContactIdentity(req)) {
+      let locked = true;
+      try {
+        locked = await isPayerWalletLocked(req.customerId);
+      } catch (err) {
+        logger.warn(`[billing-v2] payer wallet check failed on GET /cards for ${req.customerId} (fail closed): ${err.message}`);
+        return res.status(503).json({ error: 'Unable to verify billing settings right now. Please try again.', code: 'PAYER_CHECK_UNAVAILABLE' });
+      }
+      if (locked) return res.json({ cards: [], payerWalletLocked: true });
+    }
     const cards = await db('payment_methods')
       .where({ customer_id: req.customerId })
       .orderBy('is_default', 'desc')
       .orderBy('created_at', 'desc');
 
-    const holdsByCard = await cardHoldNotices(req.customerId, cards);
+    const contactScope = isContactIdentity(req) ? await contactRecordScope(req) : null;
+    const holdsByCard = await cardHoldNotices(req.customerId, cards, { contactScope, stripBearers: isContactIdentity(req) });
 
     res.json({
       cards: cards.map(c => ({
@@ -134,7 +168,7 @@ router.get('/cards', async (req, res, next) => {
 // stale rows: a succeeded SI marks the row verified, a dead SI marks it
 // failed.
 // =========================================================================
-router.get('/cards/:id/bank-verification-link', async (req, res, next) => {
+router.get('/cards/:id/bank-verification-link', requireContactWalletUnlocked, async (req, res, next) => {
   try {
     const featureGates = require('../config/feature-gates');
     if (!featureGates.isEnabled('portalAchAutopay')) {
@@ -148,6 +182,7 @@ router.get('/cards/:id/bank-verification-link', async (req, res, next) => {
     }
     const si = await StripeService.retrieveSetupIntent(row.stripe_setup_intent_id);
     if (!si) return res.status(404).json({ error: 'No verification in progress for this payment method' });
+    await assertContactSetupIntentAuthorized(req, si);
     if (si.status === 'succeeded') {
       // Stale pending row (missed webhook) — heal the visible state AND
       // finish what the webhook would have done (Codex r4): the deferred
@@ -193,7 +228,7 @@ router.get('/cards/:id/bank-verification-link', async (req, res, next) => {
       await db('payment_methods').where({ id: row.id }).update({ ach_status: 'verification_failed' });
     }
     return res.json({ failed: true });
-  } catch (err) { next(err); }
+  } catch (err) { return handleBillingCardError(err, res, next); }
 });
 
 // =========================================================================
@@ -216,7 +251,7 @@ router.get('/processor', async (req, res, next) => {
 // =========================================================================
 // POST /api/billing/cards/setup-intent — Create Stripe SetupIntent
 // =========================================================================
-router.post('/cards/setup-intent', async (req, res, next) => {
+router.post('/cards/setup-intent', requireContactWalletUnlocked, async (req, res, next) => {
   try {
     const schema = Joi.object({
       paymentMethodType: Joi.string().valid('card', 'us_bank_account', 'card_or_bank').default('card'),
@@ -265,6 +300,7 @@ router.post('/cards/setup-intent', async (req, res, next) => {
         purpose: 'portal_add_method',
         [CONSENT_VERSION_METADATA_KEY]: consentTextVersion,
         ...(enrollAutopay ? {} : saveOnlyMetadata({ ip: req.ip, userAgent: req.get?.('user-agent') })),
+        ...contactStripeMetadata(req),
       },
     });
 
@@ -297,10 +333,17 @@ function savedCardPayload(card) {
   };
 }
 
+function handleBillingCardError(err, res, next) {
+  if (err?.contactAccessError) {
+    return res.status(err.statusCode || 403).json({ error: err.message, code: err.code });
+  }
+  return next(err);
+}
+
 // =========================================================================
 // POST /api/billing/cards — Save a payment method (Stripe)
 // =========================================================================
-router.post('/cards', async (req, res, next) => {
+router.post('/cards', requireContactWalletUnlocked, async (req, res, next) => {
   try {
     const schema = Joi.object({
       // Stripe: paymentMethodId from confirmed SetupIntent
@@ -313,6 +356,7 @@ router.post('/cards', async (req, res, next) => {
 
     const { paymentMethodId, setupIntentId } = await schema.validateAsync(req.body);
     const setupIntent = await StripeService.retrieveSetupIntent(setupIntentId, { expand: ['payment_method'] });
+    await assertContactSetupIntentAuthorized(req, setupIntent);
     const setupPaymentMethodId = typeof setupIntent?.payment_method === 'string'
       ? setupIntent.payment_method
       : setupIntent?.payment_method?.id;
@@ -400,18 +444,13 @@ router.post('/cards', async (req, res, next) => {
           userAgent: req.get('user-agent') || null,
         });
       }
+      notifyHolderOfContactCardSave({ customer: req.customer, contact: req.contactSession, setupIntentId });
       return res.json({
-        success: true,
-        pendingVerification: true,
+        success: true, pendingVerification: true,
         card: {
-          id: pendingRow.id,
-          processor: 'stripe',
-          methodType: pendingRow.method_type || 'ach',
-          brand: null,
-          lastFour: pendingRow.last_four,
-          isDefault: pendingRow.is_default,
-          bankName: pendingRow.bank_name || null,
-          bankLastFour: pendingRow.bank_last_four || null,
+          id: pendingRow.id, processor: 'stripe', methodType: pendingRow.method_type || 'ach',
+          brand: null, lastFour: pendingRow.last_four, isDefault: pendingRow.is_default,
+          bankName: pendingRow.bank_name || null, bankLastFour: pendingRow.bank_last_four || null,
           achStatus: pendingRow.ach_status || 'pending_verification',
         },
       });
@@ -509,6 +548,7 @@ router.post('/cards', async (req, res, next) => {
         via: 'portal_add_card',
       });
       if (!settled) return res.status(409).json({ code: 'payment_method_removed', error: 'That payment method was just removed. Add it again.' });
+      notifyHolderOfContactCardSave({ customer: req.customer, contact: req.contactSession, setupIntentId });
       return res.json({ success: true, enrolled: false, enrollReason: 'save_only', card: savedCardPayload(settled) });
     }
     const ConsentService = require('../services/payment-method-consents');
@@ -617,12 +657,10 @@ router.post('/cards', async (req, res, next) => {
       });
     }
 
-    res.json({
-      success: true,
-      card: savedCardPayload(card),
-    });
+    notifyHolderOfContactCardSave({ customer: req.customer, contact: req.contactSession, setupIntentId });
+    res.json({ success: true, card: savedCardPayload(card) });
   } catch (err) {
-    next(err);
+    return handleBillingCardError(err, res, next);
   }
 });
 
@@ -636,7 +674,7 @@ router.post('/cards', async (req, res, next) => {
 // the in-use row; the server check is the real guard. Locking, guard and
 // notice live in services/payment-method-removal (shared with admin).
 // =========================================================================
-router.delete('/cards/:id', async (req, res, next) => {
+router.delete('/cards/:id', requireContactWalletUnlocked, async (req, res, next) => {
   try {
     const { status, body } = await removePaymentMethod({
       customerId: req.customerId,
@@ -644,6 +682,7 @@ router.delete('/cards/:id', async (req, res, next) => {
       guard: isEnabled('portalMethodRemovalGuard'),
       source: 'portal_delete',
     });
+    if (status < 400) notifyHolderIfContact(req, 'removed a saved payment method');
     res.status(status).json(body);
   } catch (err) {
     next(err);
@@ -916,7 +955,7 @@ function resolveActiveAutopayIncumbent(customer, methods, currentDefault) {
   return isActive(currentDefault) ? currentDefault : null;
 }
 
-router.put('/cards/:id/default', async (req, res, next) => {
+router.put('/cards/:id/default', requireContactWalletUnlocked, async (req, res, next) => {
   try {
     const outcome = await db.transaction(async (trx) => {
       // Lock order = CUSTOMER first, then all of that customer's method rows
@@ -1010,15 +1049,12 @@ router.put('/cards/:id/default', async (req, res, next) => {
 
     if (outcome.oldDefaultId !== outcome.cardId) {
       PaymentLifecycleEmail.sendPaymentMethodUpdated({
-        customerId: req.customerId,
-        oldPaymentMethodId: outcome.oldDefaultId,
-        newPaymentMethodId: outcome.cardId,
-        updatedAt: new Date(),
+        customerId: req.customerId, oldPaymentMethodId: outcome.oldDefaultId, newPaymentMethodId: outcome.cardId, updatedAt: new Date(),
       }).catch((emailErr) => {
         logger.warn(`[billing-v2] default payment method email failed for customer ${req.customerId}: ${emailErr.message}`);
       });
+      notifyHolderIfContact(req, 'updated the default payment method');
     }
-
     res.json({ success: true });
   } catch (err) {
     next(err);

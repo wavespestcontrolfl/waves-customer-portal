@@ -21,6 +21,12 @@ const { dateOnlyString } = require('../utils/date-only');
 const { computeChargeAmount, isCardMethodType } = require('../services/stripe-pricing');
 const PaymentLifecycleEmail = require('../services/payment-lifecycle-email');
 const { AUTOPAY_OFF_UPDATES, disableAutopayInTransaction, sendAutopayDisabledNotice } = require('../services/autopay-disable');
+const {
+  guardContactAutopayRead,
+  requireContactWalletUnlocked,
+  notifyHolderIfContact,
+  notifyAutopayChangeIfContact,
+} = require('../services/contact-access-grants');
 
 router.use(authenticate);
 
@@ -118,7 +124,7 @@ const autopayWriteLimiter = rateLimit({
 /**
  * GET /api/billing/autopay — current autopay state for the authenticated customer.
  */
-router.get('/', async (req, res, next) => {
+router.get('/', guardContactAutopayRead, async (req, res, next) => {
   try {
     const customer = await db('customers')
       .where({ id: req.customerId })
@@ -261,7 +267,7 @@ router.get('/', async (req, res, next) => {
  * PUT /api/billing/autopay — update autopay settings.
  * Body: { autopay_enabled?, autopay_payment_method_id?, billing_day? }
  */
-router.put('/', autopayWriteLimiter, async (req, res, next) => {
+router.put('/', autopayWriteLimiter, requireContactWalletUnlocked, async (req, res, next) => {
   try {
     const { autopay_enabled, billing_day } = req.body || {};
     // '' means "clear" (same as null) — but it must never reach the uuid
@@ -549,7 +555,7 @@ router.put('/', autopayWriteLimiter, async (req, res, next) => {
       } catch { /* best-effort */ }
     }
 
-    res.json({ success: true, updated: true, changes: Object.keys(updates) });
+    notifyAutopayChangeIfContact(req, updates); res.json({ success: true, updated: true, changes: Object.keys(updates) });
   } catch (err) { next(err); }
 });
 
@@ -582,7 +588,7 @@ function buildAutopayPauseAlertCopy(customer, untilStr, reason) {
  * POST /api/billing/autopay/pause — pause autopay until a date.
  * Body: { until: 'YYYY-MM-DD', reason?: string }
  */
-router.post('/pause', autopayWriteLimiter, async (req, res, next) => {
+router.post('/pause', autopayWriteLimiter, requireContactWalletUnlocked, async (req, res, next) => {
   try {
     const { until, reason } = req.body || {};
     if (!until) return res.status(400).json({ error: 'until date required (YYYY-MM-DD)' });
@@ -649,6 +655,7 @@ router.post('/pause', autopayWriteLimiter, async (req, res, next) => {
       logger.warn(`[customer-autopay] pause admin alert failed for customer ${req.customerId}: ${summarizePauseAlertErr(alertErr)}`);
     }
 
+    notifyHolderIfContact(req, `paused Auto Pay through ${untilStr}`);
     res.json({ success: true, paused_until: untilStr });
   } catch (err) { next(err); }
 });
@@ -656,7 +663,7 @@ router.post('/pause', autopayWriteLimiter, async (req, res, next) => {
 /**
  * POST /api/billing/autopay/resume — clear pause immediately.
  */
-router.post('/resume', autopayWriteLimiter, async (req, res, next) => {
+router.post('/resume', autopayWriteLimiter, requireContactWalletUnlocked, async (req, res, next) => {
   try {
     await db('customers').where({ id: req.customerId }).update({
       autopay_paused_until: null,
@@ -665,6 +672,7 @@ router.post('/resume', autopayWriteLimiter, async (req, res, next) => {
 
     await logAutopay(req.customerId, 'autopay_resumed', { details: {} });
 
+    notifyHolderIfContact(req, 'resumed Auto Pay');
     res.json({ success: true });
   } catch (err) { next(err); }
 });

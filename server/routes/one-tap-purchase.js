@@ -83,17 +83,41 @@ function sendServiceError(res, err) {
   return true;
 }
 
+const {
+  requireContactWalletUnlocked,
+  requireContactPrimaryPropertyScope,
+  assertContactPrimaryPropertyAuthorized,
+  notifyHolderIfContact,
+} = require('../services/contact-access-grants');
+const { isContactIdentity } = require('../services/contact-capabilities');
+
+async function checkContactOffersScope(req, res) {
+  if (!isContactIdentity(req)) return true;
+  try {
+    await assertContactPrimaryPropertyAuthorized(req.customerId, { customer: req.customer });
+    return true;
+  } catch (err) {
+    if (err.status === 403) {
+      res.json({ offers: [] });
+      return false;
+    }
+    res.status(503).json({ error: 'Unable to verify property access right now. Please try again.', code: 'PROPERTY_SCOPE_UNAVAILABLE' });
+    return false;
+  }
+}
+
 // Registered before /:purchaseId so "offers" is never read as a purchase id.
 router.get('/offers', async (req, res, next) => {
   try {
     if (!gateEnvValue('GATE_ONE_TAP_PURCHASE')) return res.json({ offers: [] });
+    if (!(await checkContactOffersScope(req, res))) return undefined;
     return res.json(await oneTapPurchase.listOffers({ customerId: req.customerId }));
   } catch (err) {
     return next(err);
   }
 });
 
-router.post('/init', writeLimiter, async (req, res, next) => {
+router.post('/init', writeLimiter, requireContactWalletUnlocked, requireContactPrimaryPropertyScope, async (req, res, next) => {
   try {
     if (!gateEnvValue('GATE_ONE_TAP_PURCHASE')) return gateOff(res);
     const result = await oneTapPurchase.initPurchase({
@@ -114,7 +138,7 @@ router.post('/init', writeLimiter, async (req, res, next) => {
   }
 });
 
-router.post('/:purchaseId/reserve', writeLimiter, async (req, res, next) => {
+router.post('/:purchaseId/reserve', writeLimiter, requireContactWalletUnlocked, requireContactPrimaryPropertyScope, async (req, res, next) => {
   try {
     if (!gateEnvValue('GATE_ONE_TAP_PURCHASE')) return gateOff(res);
     const purchaseId = validPurchaseId(req, res);
@@ -133,7 +157,7 @@ router.post('/:purchaseId/reserve', writeLimiter, async (req, res, next) => {
   }
 });
 
-router.delete('/:purchaseId/reserve', async (req, res, next) => {
+router.delete('/:purchaseId/reserve', requireContactWalletUnlocked, requireContactPrimaryPropertyScope, async (req, res, next) => {
   try {
     if (!gateEnvValue('GATE_ONE_TAP_PURCHASE')) return gateOff(res);
     const purchaseId = validPurchaseId(req, res);
@@ -151,7 +175,7 @@ router.delete('/:purchaseId/reserve', async (req, res, next) => {
 
 // Read-only purchase snapshot for the client resume path (return from a
 // hosted SetupIntent redirect). Ownership enforced in the service (404).
-router.get('/:purchaseId', async (req, res, next) => {
+router.get('/:purchaseId', requireContactPrimaryPropertyScope, async (req, res, next) => {
   try {
     if (!gateEnvValue('GATE_ONE_TAP_PURCHASE')) return gateOff(res);
     const purchaseId = validPurchaseId(req, res);
@@ -167,7 +191,7 @@ router.get('/:purchaseId', async (req, res, next) => {
   }
 });
 
-router.get('/:purchaseId/slots', async (req, res, next) => {
+router.get('/:purchaseId/slots', requireContactPrimaryPropertyScope, async (req, res, next) => {
   try {
     if (!gateEnvValue('GATE_ONE_TAP_PURCHASE')) return gateOff(res);
     const purchaseId = validPurchaseId(req, res);
@@ -183,7 +207,7 @@ router.get('/:purchaseId/slots', async (req, res, next) => {
   }
 });
 
-router.post('/:purchaseId/confirm', confirmLimiter, async (req, res, next) => {
+router.post('/:purchaseId/confirm', confirmLimiter, requireContactWalletUnlocked, requireContactPrimaryPropertyScope, async (req, res, next) => {
   try {
     if (!gateEnvValue('GATE_ONE_TAP_PURCHASE')) return gateOff(res);
     const purchaseId = validPurchaseId(req, res);
@@ -194,7 +218,9 @@ router.post('/:purchaseId/confirm', confirmLimiter, async (req, res, next) => {
       termsAccepted: req.body?.termsAccepted,
       ip: req.ip,
       userAgent: req.get('user-agent') || null,
+      ...(isContactIdentity(req) ? { requirePrimaryPropertyScope: true } : {}),
     });
+    if (!result?._idempotentReplay) notifyHolderIfContact(req, 'confirmed a one-tap service add-on');
     return res.json(result);
   } catch (err) {
     if (sendServiceError(res, err)) return undefined;

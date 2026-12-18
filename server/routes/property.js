@@ -14,6 +14,34 @@ const { yardPets } = require('../services/pet-name-line');
 const { isMembershipCustomerRow } = require('../services/waveguard-existing-services');
 const { hasCustomerLawnCare } = require('../services/lawn-health-shared');
 const { movingPortalLive } = require('../config/feature-gates');
+const { contactRecordScope } = require('../services/contact-session-projection');
+const { isContactIdentity } = require('../services/contact-capabilities');
+
+function extractRawPropertyId(req) {
+  const val = req.body?.propertyId ?? req.query?.propertyId;
+  return val ? String(val).trim() : null;
+}
+
+// Contact sessions are pinned to their active primary home and may never read
+// or edit another saved home's — or a retired primary home's — gate/garage/lockbox codes.
+async function enforceContactPreferencesScope(req, res, next) {
+  if (!isContactIdentity(req)) return next();
+  try {
+    const raw = extractRawPropertyId(req);
+    const scope = await contactRecordScope(req);
+    if (scope && scope.scoped && (scope.closed || !scope.property || scope.property.is_primary !== true)) {
+      return res.status(403).json({ error: 'Property is not available for this account' });
+    }
+    const allowedId = scope && scope.property ? String(scope.property.id) : null;
+    if (raw && raw !== allowedId) {
+      return res.status(403).json({ error: 'Property is not available for this account' });
+    }
+    req.contactScopedPropertyId = allowedId;
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+}
 
 // GATE_AWAY_WATCH: the Property tab shows its Away Watch section only when the server says so: the gate is live and
 // the customer is a WaveGuard member (the perk is members-only). Off or a non-member = no key, byte-identical.
@@ -159,9 +187,14 @@ router.get('/pet-name-ask', async (req, res) => {
   }
 });
 
-router.get('/preferences', async (req, res, next) => {
+function resolvedRequestedPropertyId(req, rawFallback) {
+  if (isContactIdentity(req)) return req.contactScopedPropertyId || null;
+  return rawFallback ? String(rawFallback).trim() : null;
+}
+
+router.get('/preferences', enforceContactPreferencesScope, async (req, res, next) => {
   try {
-    const requestedPropertyId = req.query?.propertyId ? String(req.query.propertyId).trim() : null;
+    const requestedPropertyId = resolvedRequestedPropertyId(req, req.query?.propertyId);
     const [effective, hasLawnCare, hasLawnService] = await Promise.all([
       PropertyPrefsStore.readEffectivePreferences(db, req.customerId, requestedPropertyId),
       customerQualifiesForLawnInches(req.customer).catch((err) => {
@@ -250,7 +283,7 @@ router.get('/preferences', async (req, res, next) => {
 // =========================================================================
 // PUT /api/property/preferences — partial update
 // =========================================================================
-router.put('/preferences', async (req, res, next) => {
+router.put('/preferences', enforceContactPreferencesScope, async (req, res, next) => {
   try {
     // A non-member's Away Watch dates are an unknown field (stripped), like every writer while the gate is off.
     const { value, rejected } = validatePrefsBody(AwayWatch.awayWatchOpenFor(req.customer) ? req.body : AwayWatch.stripAwayWatchDates(req.body));
@@ -320,9 +353,7 @@ router.put('/preferences', async (req, res, next) => {
     const renderStamp = prefsRenderStamp(req.body);
 
     // The read-then-upsert holds the customer-scoped preference advisory
-    const requestedPropertyId = (req.body?.propertyId ?? req.query?.propertyId)
-      ? String(req.body?.propertyId ?? req.query?.propertyId).trim()
-      : null;
+    const requestedPropertyId = resolvedRequestedPropertyId(req, req.body?.propertyId ?? req.query?.propertyId);
     // lock (`property-preferences:<customerId>`): a collective series move
     // takes the same lock before it re-judges the weekday preference under
     // its own locks, so a preference written — INCLUDING a first row a

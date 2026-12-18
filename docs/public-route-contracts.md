@@ -8250,6 +8250,23 @@ token-scoped push release); every other authenticated route answers 403
 Gate off: a contact number is unknown at send-code (uniform body, no OTP),
 refused at verify-code, and an existing contact bearer or refresh family is
 refused (401) — byte-identical to before.
+Full-access contacts (`GATE_CONTACT_FULL_ACCESS`, dark; strict `=== 'true'`,
+owner 2026-12-18): when on alongside `GATE_CONTACT_LOGIN`, an explicitly
+granted contact (`service_preferences.contact_access_grants[phoneKey].level ===
+'full_access'`, non-expired within 365 days, non-withheld slot) carries
+`actor.accessLevel: 'full_access'` on `verify-code`, `select-property`, and
+`/auth/me` (which keeps the contact's own name/phone/email, `profileEdit: false`,
+and `notificationPrefs: null` while exposing permitted property/plan/credit
+fields and `payerWalletLocked`), touches `last_used_at` (24h throttled) on
+`verify-code` and `refresh`, and reaches `FULL_ACCESS` routes in
+`server/config/contact-route-policy.js` (billing/Auto Pay/add-ons/frequency
+guarded by `403 PAYER_WALLET_LOCKED` / `503 PAYER_CHECK_UNAVAILABLE` on
+third-party payer accounts, visits scoped via `sessionRecordScope`, non-cancel
+requests with `category='cancellation'` hard-blocked `403 ACCOUNT_HOLDER_ONLY`,
+and attributed portal messages). Account deletion, primary profile edit,
+contacts management, moving, cancel-resolution, start/restart plan, termite
+decline, and CAPA signing always remain `403 ACCOUNT_HOLDER_ONLY`. Gate off:
+every contact stays `view_only` byte-identical to before.
 Staff authentication (`server/routes/admin-auth.js`, mounted at
 `/api/admin/auth`): `POST /login` sits behind the same `authLimiter` (10 per
 15 min) and answers every failure with a generic 401 `Invalid credentials`;

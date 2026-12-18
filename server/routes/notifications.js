@@ -69,9 +69,10 @@ function serviceContactPayload(slot = {}) {
 
 // Filled slots in order — compacted, so the UI renders a simple list.
 function serviceContactsPayload(customerRow) {
+  const { enrichPortalContactSlot } = require('../services/contact-access-grants');
   return getServiceContactSlots(customerRow)
     .filter((slot) => slot.name || slot.phone || slot.email)
-    .map(serviceContactPayload);
+    .map((slot) => enrichPortalContactSlot(customerRow, slot, serviceContactPayload(slot)));
 }
 
 // Map an ordered contact list (≤3, already trimmed of empty entries) onto the
@@ -139,6 +140,7 @@ function normalizeContactInput(contact = {}) {
     name: [contact.firstName || '', contact.lastName || ''].map(s => String(s).trim()).filter(Boolean).join(' ').slice(0, 100),
     phone: String(contact.phone || '').trim(),
     email: String(contact.email || '').trim(),
+    ...(contact.accessLevel ? { accessLevel: contact.accessLevel } : {}),
   };
 }
 
@@ -820,7 +822,14 @@ async function savedPropertyPreferences(req) {
   const { properties: entries } = await accountSavedProperties(req);
   if (!entries.some((e) => e.propertyId)) return null; // profile-shaped: today's list
   const profileIds = [...new Set(entries.map((e) => String(e.customerId)))];
-  const profiles = await db('customers').whereIn('id', profileIds).select('id', ...SERVICE_CONTACT_COLUMNS);
+  const rawProfiles = await db('customers')
+    .whereIn('id', profileIds)
+    .select(
+      'id', 'phone', 'account_id', 'is_primary_profile', 'contact_role',
+      'service_preferences', 'service_contacts_consent_at',
+      ...SERVICE_CONTACT_COLUMNS,
+    );
+  const profiles = await require('../services/contact-access-grants').hydrateProfilesForContactAccess(rawProfiles);
   const profileById = new Map(profiles.map((p) => [String(p.id), p]));
   const prefsRows = await db('notification_prefs').whereIn('customer_id', profileIds).select('customer_id', ...PREF_SELECT);
   const prefsByProfile = new Map(prefsRows.map((row) => [String(row.customer_id), row]));
@@ -1064,17 +1073,19 @@ router.get('/property-preferences', async (req, res, next) => {
     // they are enforced (GitHub codex #4299 r1 P1).
     if (PropertyTexts.propertyTextsEnforced()) {
       const saved = await savedPropertyPreferences(req);
-      if (saved) return res.json({ properties: saved });
+      if (saved) return res.json({ properties: saved, ...require('../services/contact-access-grants').fullAccessPreferenceMeta() });
     }
     const ids = await accountPropertyIds(req);
-    const properties = await db('customers')
+    const rawProperties = await db('customers')
       .whereIn('id', ids)
       .select(
         'id', 'profile_label', 'address_line1', 'city', 'state', 'zip', 'is_primary_profile',
+        'phone', 'account_id', 'contact_role', 'service_preferences', 'service_contacts_consent_at',
         ...SERVICE_CONTACT_COLUMNS
       )
       .orderBy('is_primary_profile', 'desc')
       .orderBy('profile_label', 'asc');
+    const properties = await require('../services/contact-access-grants').hydrateProfilesForContactAccess(rawProperties);
 
     const prefsRows = await db('notification_prefs').whereIn('customer_id', ids).select('customer_id', ...PREF_SELECT);
     const byCustomerId = new Map(prefsRows.map(row => [String(row.customer_id), row]));
@@ -1105,6 +1116,7 @@ router.get('/property-preferences', async (req, res, next) => {
         serviceContacts: serviceContactsPayload(p),
         maxServiceContacts: MAX_SERVICE_CONTACTS,
       })),
+      ...require('../services/contact-access-grants').fullAccessPreferenceMeta(),
     });
   } catch (err) {
     next(err);
@@ -1385,6 +1397,49 @@ function reminderStopHandler(stopped) {
 router.post('/reminder-contacts/:customerId/:reminderId/stop', reminderStopHandler(true));
 router.post('/reminder-contacts/:customerId/:reminderId/restart', reminderStopHandler(false));
 
+async function savedContactsResponse(lockedBefore, slotUpdates, consentUpdates, loginPrefs, contacts) {
+  if (!require('../config/feature-gates').contactFullAccessLive?.()) return contacts.map(serviceContactPayload);
+  const merged = { ...lockedBefore, ...slotUpdates, ...consentUpdates, ...(loginPrefs ? { service_preferences: loginPrefs } : {}) };
+  const hydrated = await require('../services/contact-access-grants').hydrateCustomerForContactAccess(merged);
+  return serviceContactsPayload(hydrated);
+}
+
+const PROPERTY_PREFS_PUT_SCHEMA = Joi.object({
+  // App property scope (PR 3): the SAVED property these toggles are for.
+  // Omitted, or the profile's primary property = the profile row below.
+  propertyId: Joi.string().guid({ version: 'uuidv4' }).allow(null),
+  appointmentConfirmation: Joi.boolean(),
+  serviceReminder72h: Joi.boolean(),
+  serviceReminder24h: Joi.boolean(),
+  techEnRoute: Joi.boolean(),
+  techArrived: Joi.boolean(),
+  appointmentNotifyPrimary: Joi.boolean(),
+  serviceContact: Joi.object({
+    firstName: Joi.string().trim().max(50).allow('', null),
+    lastName: Joi.string().trim().max(50).allow('', null),
+    phone: Joi.string().trim().max(20).allow('', null),
+    email: Joi.string().trim().email().max(150).allow('', null),
+  }),
+  serviceContacts: Joi.array().max(MAX_SERVICE_CONTACTS).items(Joi.object({
+    firstName: Joi.string().trim().max(50).allow('', null),
+    lastName: Joi.string().trim().max(50).allow('', null),
+    phone: Joi.string().trim().max(20).allow('', null),
+    email: Joi.string().trim().email().max(150).allow('', null),
+    accessLevel: Joi.string().valid('full_access', 'view_only').optional(),
+  })),
+  serviceContactsConsent: Joi.boolean(),
+  serviceContactsFullAccessConsent: Joi.boolean(),
+  fullAccessDisclosureVersion: Joi.string().trim().max(64).allow('', null),
+}).min(1);
+
+function handlePropertyPrefsPutError(err, res, next) {
+  if (err?.ownershipError) return res.status(403).json({ error: err.message });
+  if (err?.consentError || err?.contactAccessError) {
+    return res.status(err.statusCode || 400).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+  }
+  return next(err);
+}
+
 router.put('/property-preferences/:customerId', async (req, res, next) => {
   try {
     const ids = await accountPropertyIds(req);
@@ -1392,35 +1447,7 @@ router.put('/property-preferences/:customerId', async (req, res, next) => {
       return res.status(403).json({ error: 'Property is not available for this account' });
     }
 
-    const schema = Joi.object({
-      // App property scope (PR 3): the SAVED property these toggles are for.
-      // Omitted, or the profile's primary property = the profile row below.
-      propertyId: Joi.string().guid({ version: 'uuidv4' }).allow(null),
-      appointmentConfirmation: Joi.boolean(),
-      serviceReminder72h: Joi.boolean(),
-      serviceReminder24h: Joi.boolean(),
-      techEnRoute: Joi.boolean(),
-      techArrived: Joi.boolean(),
-      appointmentNotifyPrimary: Joi.boolean(),
-      // phone max matches the service_contact*_phone column width (varchar 20)
-      // so an over-long value is a 400, not a database length error.
-      serviceContact: Joi.object({
-        firstName: Joi.string().trim().max(50).allow('', null),
-        lastName: Joi.string().trim().max(50).allow('', null),
-        phone: Joi.string().trim().max(20).allow('', null),
-        email: Joi.string().trim().email().max(150).allow('', null),
-      }),
-      serviceContacts: Joi.array().max(MAX_SERVICE_CONTACTS).items(Joi.object({
-        firstName: Joi.string().trim().max(50).allow('', null),
-        lastName: Joi.string().trim().max(50).allow('', null),
-        phone: Joi.string().trim().max(20).allow('', null),
-        email: Joi.string().trim().email().max(150).allow('', null),
-      })),
-      // Account-holder attestation that every listed person agreed to
-      // receive service texts (see SERVICE_CONTACT_CONSENT_VERSION).
-      serviceContactsConsent: Joi.boolean(),
-    }).min(1);
-    const updates = await schema.validateAsync(req.body);
+    const updates = await PROPERTY_PREFS_PUT_SCHEMA.validateAsync(req.body);
     if (updates.propertyId) {
       const handled = await savePropertyToggles(req, res, updates);
       if (handled) return undefined;
@@ -1497,6 +1524,9 @@ router.put('/property-preferences/:customerId', async (req, res, next) => {
         const survivingPhones = contacts.map((c) => c.phone);
         loginPrefs = CustomerContact.loginAttestedPrefs(lockedBefore, survivingPhones, !!consentUpdates.service_contacts_consent_at);
         loginPrefs = CustomerContact.pruneRemovedUnconsentedSlotKeys(lockedBefore, survivingPhones, loginPrefs);
+        loginPrefs = await require('../services/contact-access-grants').persistHolderContactAccess(trx, {
+          customerId: req.params.customerId, lockedBefore, contacts, slotUpdates, consentUpdates, updates, loginPrefs, lockedAt,
+        });
         await trx('customers').where({ id: req.params.customerId }).update({
           ...slotUpdates,
           ...consentUpdates,
@@ -1511,7 +1541,7 @@ router.put('/property-preferences/:customerId', async (req, res, next) => {
         await require('../middleware/auth')
           .revokeRemovedContactRefreshSessions(trx, req.params.customerId, survivingPhones);
       });
-      savedContacts = contacts.map(serviceContactPayload);
+      savedContacts = await savedContactsResponse(lockedBefore, slotUpdates, consentUpdates, loginPrefs, contacts);
       if (optinClaims.length) pendingOptinDispatch = { claims: optinClaims, customer: lockedBefore };
       // Contact change events for the 360 timeline — post-commit, best-effort
       // (the recorder never throws; a logging failure only warns and never
@@ -1654,9 +1684,7 @@ router.put('/property-preferences/:customerId', async (req, res, next) => {
       ...(savedContacts !== undefined ? { serviceContacts: savedContacts } : {}),
     });
   } catch (err) {
-    if (err?.ownershipError) return res.status(403).json({ error: err.message });
-    if (err?.consentError) return res.status(400).json({ error: err.message });
-    next(err);
+    return handlePropertyPrefsPutError(err, res, next);
   }
 });
 
@@ -1676,7 +1704,10 @@ async function savePropertyToggles(req, res, updates) {
     return true;
   }
   if (property.is_primary === true) return false;
-  const contactFields = ['serviceContact', 'serviceContacts', 'serviceContactsConsent'].filter((k) => updates[k] !== undefined);
+  const contactFields = [
+    'serviceContact', 'serviceContacts', 'serviceContactsConsent',
+    'serviceContactsFullAccessConsent', 'fullAccessDisclosureVersion',
+  ].filter((k) => updates[k] !== undefined);
   if (contactFields.length) {
     // Ruling R2 pending: on-location contacts stay per PROFILE. Refuse rather
     // than silently write house B's tenant onto every house.

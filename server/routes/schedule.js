@@ -95,7 +95,11 @@ const { hasCancellableWork } = require('../services/cancellation-eligibility');
 // Contact session (GATE_CONTACT_LOGIN): a contact is view-only, so its
 // schedule payloads carry no action bearer (reschedule / calendar tokens,
 // the re-service page, the overlay handoff).
-const { contactSchedulePayload, contactNextPayload, sessionRecordScope } = require('../services/contact-session-projection');
+const {
+  projectSchedulePayload,
+  projectNextPayload,
+  sessionRecordScope,
+} = require('../services/contact-session-projection');
 const {
   accountPropertyIds,
   accountSavedProperties,
@@ -477,7 +481,7 @@ router.get('/', async (req, res, next) => {
         ...dayOnlyFields(hidden.has(String(s.id))),
       })),
     };
-    res.json(req.contactSession ? contactSchedulePayload(payload) : payload);
+    res.json(projectSchedulePayload(req, payload));
   } catch (err) {
     next(err);
   }
@@ -490,7 +494,7 @@ router.post('/:id/confirm', async (req, res, next) => {
   try {
     // A visit at ANOTHER of the customer's properties is not this session's
     // to confirm (same 404 shape as a foreign id — no info leak).
-    const scope = await resolveSessionScope(req);
+    const scope = await sessionRecordScope(req);
     const serviceQuery = db('scheduled_services')
       .where({ id: req.params.id, customer_id: req.customerId });
     applyPropertyPredicate(serviceQuery, scope);
@@ -614,6 +618,27 @@ router.post('/:id/confirm', async (req, res, next) => {
 });
 
 // =========================================================================
+function buildRescheduleRequestInsert(customerId, service, scope, preferredDate, notes) {
+  const propertyId = service.property_id
+    ? String(service.property_id)
+    : (scope?.property?.is_primary === true && scope.property.id ? String(scope.property.id) : null);
+  return {
+    customer_id: customerId,
+    category: 'schedule_change',
+    subject: `Reschedule request: ${normalizeServiceType(service.service_type)}`,
+    description: [
+      `Appointment ${service.id}: ${normalizeServiceType(service.service_type)} on ${service.scheduled_date}`,
+      preferredDate ? `Preferred date: ${preferredDate}` : null,
+      notes ? `Customer notes: ${notes}` : null,
+    ].filter(Boolean).join('\n'),
+    urgency: 'routine',
+    photos: JSON.stringify([]),
+    status: 'new',
+    source: 'customer_portal_reschedule',
+    ...(propertyId ? { metadata: JSON.stringify({ propertyId, scheduledServiceId: String(service.id) }) } : {}),
+  };
+}
+
 // POST /api/schedule/:id/reschedule — Customer requests reschedule
 // =========================================================================
 router.post('/:id/reschedule', async (req, res, next) => {
@@ -632,7 +657,7 @@ router.post('/:id/reschedule', async (req, res, next) => {
     const { preferredDate, notes } = await schema.validateAsync(req.body);
     // Saved-property scope (GATE_APP_PROPERTY_SCOPE): a visit at another of
     // the customer's properties is not this session's to reschedule.
-    const scope = await resolveSessionScope(req);
+    const scope = await sessionRecordScope(req);
 
     // Streamline: stop flipping the visit to status='rescheduled'. That
     // status removes the visit from dispatch and nothing ever re-books it —
@@ -730,20 +755,9 @@ router.post('/:id/reschedule', async (req, res, next) => {
       }
       let request;
       if (!deduped) {
-        [request] = await trx('service_requests').insert({
-          customer_id: req.customerId,
-          category: 'schedule_change',
-          subject: `Reschedule request: ${normalizeServiceType(service.service_type)}`,
-          description: [
-            `Appointment ${service.id}: ${normalizeServiceType(service.service_type)} on ${service.scheduled_date}`,
-            preferredDate ? `Preferred date: ${preferredDate}` : null,
-            notes ? `Customer notes: ${notes}` : null,
-          ].filter(Boolean).join('\n'),
-          urgency: 'routine',
-          photos: JSON.stringify([]),
-          status: 'new',
-          source: 'customer_portal_reschedule',
-        }).returning('*');
+        [request] = await trx('service_requests')
+          .insert(buildRescheduleRequestInsert(req.customerId, service, scope, preferredDate, notes))
+          .returning('*');
       }
 
       return { service, deduped, request };
@@ -1016,7 +1030,7 @@ router.get('/next', async (req, res, next) => {
       // r22 P2): the resolved scope would otherwise name the primary
       // property's id (or its closed state) to a client whose scope is off.
       const empty = { propertyScope: allProperties ? undefined : resolvedScopePayload(scope), next: null };
-      return res.json(req.contactSession ? contactNextPayload(empty) : empty);
+      return res.json(projectNextPayload(req, empty));
     }
     // GATE_DAY_ONLY_PROMISE (part C1): ONE read for this payload (both branches below).
     const hidden = await dayOnlyIds(db, [nextService]);
@@ -1067,7 +1081,7 @@ router.get('/next', async (req, res, next) => {
         ...dayOnlyFields(hidden.has(String(nextService.id))),
       },
     };
-    res.json(req.contactSession ? contactNextPayload(payload) : payload);
+    res.json(projectNextPayload(req, payload));
   } catch (err) {
     next(err);
   }
@@ -1157,7 +1171,7 @@ router.post(
       // Saved-property scope (GATE_APP_PROPERTY_SCOPE), same predicate as
       // confirm/reschedule: a visit at another of the customer's properties
       // is not this session's (Codex #5306 r1 P1).
-      const scope = await resolveSessionScope(req);
+      const scope = await sessionRecordScope(req);
       const rowQuery = db('scheduled_services').where({ id: req.params.id });
       applyPropertyPredicate(rowQuery, scope);
       const row = await rowQuery.first(...VISIT_PREP_SVC_COLUMNS);

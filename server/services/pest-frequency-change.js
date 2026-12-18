@@ -102,18 +102,78 @@ async function hasAnnualPrepayTerm(conn, customerId) {
   return (await refreshableTermsForCustomer(customerId, conn)).length > 0;
 }
 
+function rowMatchesPropertyScope(row, propertyScope) {
+  if (!propertyScope || !propertyScope.scoped) return true;
+  if (propertyScope.closed || !propertyScope.property?.id) return false;
+  if (propertyScope.property.is_primary === true && !row?.property_id) return true;
+  return Boolean(row?.property_id && String(row.property_id) === String(propertyScope.property.id));
+}
+
+function applyFrequencyPropertyScope(query, propertyScope) {
+  if (!propertyScope || !propertyScope.scoped) return query;
+  if (propertyScope.closed || !propertyScope.property?.id) return query.whereRaw('1 = 0');
+  return require('./account-properties').applyPropertyPredicate(query, propertyScope, 'scheduled_services');
+}
+
+function isClosedPropertyScope(propertyScope) {
+  return Boolean(propertyScope && propertyScope.scoped && (propertyScope.closed || !propertyScope.property?.id));
+}
+
+function isPlainPlanVisit(visit, frequency, serviceId) {
+  return visit.recurring_pattern === frequency
+    && String(visit.service_id) === String(serviceId)
+    && !visit.payer_id
+    && visit.is_callback !== true
+    && (visit.track_state || 'scheduled') === 'scheduled';
+}
+
+function isPlainPlanShape(root, customerId, service, frequency, visits) {
+  if (!service || !root.is_recurring || root.recurring_parent_id) return false;
+  if (String(root.customer_id) !== String(customerId) || root.recurring_ongoing !== true) return false;
+  if (root.status === 'cancelled') return false;
+  return visits.every((visit) => isPlainPlanVisit(visit, frequency, service.id));
+}
+
+async function seriesUpcomingAllInScope(conn, rootId, today, propertyScope) {
+  if (!propertyScope || !propertyScope.scoped) return true;
+  const allSeriesRows = await conn('scheduled_services')
+    .where(function () { this.where('recurring_parent_id', rootId).orWhere('id', rootId); })
+    .where('is_recurring', true)
+    .whereIn('status', UPCOMING_STATUSES)
+    .where('scheduled_date', '>=', today)
+    .select('id', 'property_id');
+  return allSeriesRows.length > 0 && allSeriesRows.every((row) => rowMatchesPropertyScope(row, propertyScope));
+}
+
+function assertLockedVisitsInPropertyScope(lockedVisits, propertyScope) {
+  if (!propertyScope || !propertyScope.scoped) return;
+  if (!Array.isArray(lockedVisits) || !lockedVisits.length) throw notAvailable('plan_shape');
+  if (lockedVisits.some((visit) => !rowMatchesPropertyScope(visit, propertyScope))) {
+    throw notAvailable('plan_shape');
+  }
+}
+
+async function rootAndSeriesInScope(conn, root, today, propertyScope) {
+  if (!root || !rowMatchesPropertyScope(root, propertyScope)) return false;
+  return seriesUpcomingAllInScope(conn, root.id, today, propertyScope);
+}
+
 // The customer's one general pest plan: its root, its upcoming visits and its catalog service, or the reason
 // there is no plan this button can change.
-async function readPlanRows(conn, customerId, catalog) {
+async function readPlanRows(conn, customerId, catalog, { propertyScope = null } = {}) {
+  if (isClosedPropertyScope(propertyScope)) return { reason: 'no_plan' };
   const today = etDateString();
-  const upcomingPlanRows = () => conn('scheduled_services').where({ customer_id: customerId, is_recurring: true })
-    .whereIn('status', UPCOMING_STATUSES).where('scheduled_date', '>=', today);
+  const upcomingPlanRows = () => applyFrequencyPropertyScope(
+    conn('scheduled_services').where({ customer_id: customerId, is_recurring: true })
+      .whereIn('status', UPCOMING_STATUSES).where('scheduled_date', '>=', today),
+    propertyScope,
+  );
   const pestRows = await upcomingPlanRows().whereIn('service_id', catalog.map((row) => row.id)).select('id', 'recurring_parent_id');
   const rootIds = [...new Set(pestRows.map((row) => String(row.recurring_parent_id || row.id)))];
   if (rootIds.length !== 1) return { reason: rootIds.length ? 'several_plans' : 'no_plan' };
 
   const root = await conn('scheduled_services').where({ id: rootIds[0] }).first();
-  if (!root) return { reason: 'plan_shape' };
+  if (!(await rootAndSeriesInScope(conn, root, today, propertyScope))) return { reason: 'plan_shape' };
   // A visit of this plan under way by its STATUS is not among the upcoming rows read below, whatever its
   // date (a visit never closed keeps the status): the plan waits until that visit is done.
   const underWay = await conn('scheduled_services')
@@ -128,13 +188,7 @@ async function readPlanRows(conn, customerId, catalog) {
   // An ongoing plan of the customer's own, on a cadence with its catalog service, every upcoming visit a
   // plain visit of that service: no payer, not a re-service, no live tracker. Not a plan whose first visit
   // was cancelled: the series price guard holds every extension of one (series-price-guards.js).
-  const plain = [
-    String(root.customer_id) === String(customerId), root.is_recurring, !root.recurring_parent_id, root.recurring_ongoing === true, !!service,
-    root.status !== 'cancelled',
-    ...visits.map((visit) => visit.recurring_pattern === frequency && String(visit.service_id) === String(service?.id)
-      && !visit.payer_id && visit.is_callback !== true && (visit.track_state || 'scheduled') === 'scheduled'),
-  ].every(Boolean);
-  if (!plain) return { reason: 'plan_shape' };
+  if (!isPlainPlanShape(root, customerId, service, frequency, visits)) return { reason: 'plan_shape' };
   // A booster (an extra visit beside the cadence) and an add-on line keep their own dates and prices. A
   // follow-up visit linked to an upcoming visit (a call-booked second visit) leaves with it when that visit
   // is cancelled: the new schedule never replaces a visit that has one.
@@ -161,7 +215,7 @@ async function officePathReason(conn, customerId, visits) {
 // The customer's general pest plan as the button reads it, with its choices, or the reason it has none.
 // `conn` is db for a look, or the change's transaction once its locks are held.
 // PEST_FREQUENCY_CHANGE_CUSTOMER_ALLOWLIST only ever narrows the gate (the first production test).
-async function readPlan(conn, customerId) {
+async function readPlan(conn, customerId, { propertyScope = null } = {}) {
   const allowlist = pestFrequencyChangeAllowlist();
   if (allowlist && !allowlist.has(String(customerId).toLowerCase())) return { plan: null, reason: 'allowlist' };
   const customer = await conn('customers').where({ id: customerId }).whereNull('deleted_at')
@@ -170,7 +224,7 @@ async function readPlan(conn, customerId) {
   const lane = resolveBillingLane(customer);
   if (!PER_VISIT_LANES.has(lane.mode)) return { plan: null, reason: 'billing_lane' };
   const catalog = await conn('services').whereIn('service_key', Object.values(CATALOG_KEY));
-  const rows = await readPlanRows(conn, customerId, catalog);
+  const rows = await readPlanRows(conn, customerId, catalog, { propertyScope });
   const reason = rows.reason || await officePathReason(conn, customerId, rows.visits);
   if (reason) return { plan: null, reason };
 
@@ -187,8 +241,8 @@ async function readPlan(conn, customerId) {
 const publicOption = ({ frequency, visitsPerYear, perVisit, perYear }) => ({ frequency, visitsPerYear, perVisit, perYear });
 
 // GET: what the plan card shows. A plan with no choice left (monthly) still answers available, with no options.
-async function status(customerId) {
-  const { plan } = await readPlan(db, customerId);
+async function status(customerId, { propertyScope = null } = {}) {
+  const { plan } = await readPlan(db, customerId, { propertyScope });
   if (!plan) return { available: false };
   return { available: true, current: publicOption(plan), options: plan.options.map(publicOption) };
 }
@@ -325,9 +379,9 @@ function chosenOption(read, to) {
 // order, its pending visits' rows, the plan read again under them (every read on the transaction's own
 // connection), the re-booking, and (a real change only) the money fields and the record. A dry run stops
 // after the re-booking and rolls everything back.
-async function run(customerId, to, { expectedVersion = null, consent = {} } = {}) {
+async function run(customerId, to, { expectedVersion = null, consent = {}, propertyScope = null } = {}) {
   const dryRun = expectedVersion == null;
-  const seen = await readPlan(db, customerId);
+  const seen = await readPlan(db, customerId, { propertyScope });
   chosenOption(seen, to);
   const Schedule = require('../routes/admin-schedule');
   const claimToken = dryRun ? null : require('./job-status').nextClaimTs();
@@ -341,8 +395,9 @@ async function run(customerId, to, { expectedVersion = null, consent = {} } = {}
       // The plan's pending visits are locked before the plan is read: the read below and the schedule's
       // keep-or-replace choice then see rows that no other save can change (a visit the customer confirms
       // at this moment is either read as confirmed or waits for this change).
-      await Schedule.lockPendingSeriesVisits(trx, seen.plan.root.id);
-      const read = await readPlan(trx, customerId);
+      const lockedVisits = await Schedule.lockPendingSeriesVisits(trx, seen.plan.root.id);
+      assertLockedVisitsInPropertyScope(lockedVisits, propertyScope);
+      const read = await readPlan(trx, customerId, { propertyScope });
       const option = chosenOption(read, to);
       const { plan } = read;
       if (String(plan.root.id) !== String(seen.plan.root.id)) throw notAvailable('plan_changed');
@@ -374,36 +429,37 @@ async function run(customerId, to, { expectedVersion = null, consent = {} } = {}
 }
 
 // POST preview: the outcome of the choice, with nothing written.
-async function preview(customerId, to) {
-  return (await run(customerId, to)).outcome;
+async function preview(customerId, to, { propertyScope = null } = {}) {
+  return (await run(customerId, to, { propertyScope })).outcome;
 }
 
 // A confirm that was made, asked again. When the first answer never reached the phone the customer is still
 // on the review screen, and the next tap names the same outcome: the plan no longer offers that choice, so
 // run() refuses it. That tap gets the first answer again, read from the change's own record (the rule of
 // one-tap-purchase.js confirm), and only while the plan still has the cadence that change gave it.
-async function appliedOutcome(customerId, to, version) {
+async function appliedOutcome(customerId, to, version, { propertyScope = null } = {}) {
   const record = await db('activity_log').where({ customer_id: customerId, action: 'pest_frequency_changed' })
     .whereRaw("metadata->'outcome'->>'version' = ?", [version]).first('metadata');
   const applied = record?.metadata?.outcome;
   if (!applied || applied.frequency !== to) return null;
-  const root = await db('scheduled_services').where({ id: record.metadata.series_root_id, customer_id: customerId }).first('recurring_pattern');
+  const root = await db('scheduled_services').where({ id: record.metadata.series_root_id, customer_id: customerId }).first('recurring_pattern', 'property_id');
+  if (!rowMatchesPropertyScope(root, propertyScope)) return null;
   return root?.recurring_pattern === to ? applied : null;
 }
 
 // POST confirm: the change, when its outcome is the one the customer was shown.
-async function confirm(customerId, to, { version, ip = null, userAgent = null } = {}) {
+async function confirm(customerId, to, { version, ip = null, userAgent = null, propertyScope = null } = {}) {
   if (typeof version !== 'string' || !version) throw httpError(400, 'version required');
   let done;
   try {
-    done = await run(customerId, to, { expectedVersion: version, consent: { ip, userAgent } });
+    done = await run(customerId, to, { expectedVersion: version, consent: { ip, userAgent }, propertyScope });
   } catch (err) {
     // A customer the first production test's list leaves out is answered before any read; every other
     // "not available" may be the repeat of a change that was made.
     const maybeRepeat = err.code === 'FREQUENCY_CHANGE_UNAVAILABLE' && err.reason !== 'allowlist';
-    const applied = maybeRepeat ? await appliedOutcome(customerId, to, version) : null;
+    const applied = maybeRepeat ? await appliedOutcome(customerId, to, version, { propertyScope }) : null;
     if (!applied) throw err;
-    return { success: true, ...applied };
+    return Object.defineProperty({ success: true, ...applied }, '_idempotentReplay', { value: true, enumerable: false });
   }
   const Schedule = require('../routes/admin-schedule');
   await Schedule.settleSeriesFrequencyChange(done.change);

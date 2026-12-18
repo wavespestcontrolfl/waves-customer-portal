@@ -17,7 +17,8 @@ const router = express.Router();
 const { authenticate } = require('../middleware/auth');
 const logger = require('../services/logger');
 const { yardWrappedYearFor, buildYardWrapped } = require('../services/yard-wrapped');
-const { sessionRecordScope } = require('../services/contact-session-projection');
+const { sessionRecordScope, CONTACT_PROPERTY_SCOPE_ECHO } = require('../services/contact-session-projection');
+const { isContactIdentity, isViewOnlyContact } = require('../services/contact-capabilities');
 const { resolvedScopePayload } = require('../services/account-properties');
 
 router.use(authenticate);
@@ -26,11 +27,12 @@ const OFF = { enabled: false };
 
 router.get('/', async (req, res) => {
   try {
-    const year = req.contactSession ? null : yardWrappedYearFor({ customer: req.customer });
+    const year = isViewOnlyContact(req) ? null : yardWrappedYearFor({ customer: req.customer });
     if (!year) return res.json(OFF);
     const scope = await sessionRecordScope(req);
     const card = await buildYardWrapped({ customerId: req.customerId, year, scope });
-    return res.json(card.enabled ? { ...card, propertyScope: resolvedScopePayload(scope) } : card);
+    const propertyScope = isContactIdentity(req) ? CONTACT_PROPERTY_SCOPE_ECHO : resolvedScopePayload(scope);
+    return res.json(card.enabled ? { ...card, propertyScope } : card);
   } catch (err) {
     logger.error(`[yard-wrapped] read failed for ${req.customerId}: ${err.message}`);
     return res.json(OFF);
