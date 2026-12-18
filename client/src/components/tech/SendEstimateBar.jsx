@@ -92,19 +92,29 @@ function ExpandedPanel({ view, onClose }) {
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const spotFlag = view.choice.spotFlag || {};
+  const latestFlagRef = useRef(spotFlag);
+  latestFlagRef.current = spotFlag;
+  const uploadSeqRef = useRef(0);
   const selectedKey = spotFlag.serviceKey || '';
-  const update = (patch) => view.set('spotFlag')({ ...spotFlag, ...patch });
-  const toggle = (field) => (key) => update({ [field]: spotFlag[field] === key ? '' : key });
+  const update = (patch) => view.set('spotFlag')({ ...latestFlagRef.current, ...patch });
+  const toggle = (field) => (key) => update({ [field]: latestFlagRef.current[field] === key ? '' : key });
 
   const onPhotoFile = async (file) => {
     if (!view.serviceId || !view.uploadFieldFindingPhoto) return;
+    const seq = ++uploadSeqRef.current;
     setUploading(true); setUploadError('');
     try {
       const uploaded = await view.uploadFieldFindingPhoto(file);
-      if (uploaded?.photoId) update({ photoId: uploaded.photoId, photoUrl: uploaded.photoUrl || '' });
+      if (uploadSeqRef.current !== seq) return;
+      const current = latestFlagRef.current;
+      if (!current?.serviceKey) return;
+      if (uploaded?.photoId) view.set('spotFlag')({ ...current, photoId: uploaded.photoId, photoUrl: uploaded.photoUrl || '' });
       else setUploadError(UPLOAD_FALLBACK_MSG);
-    } catch { setUploadError(UPLOAD_FALLBACK_MSG); }
-    finally { setUploading(false); }
+    } catch {
+      if (uploadSeqRef.current === seq) setUploadError(UPLOAD_FALLBACK_MSG);
+    } finally {
+      if (uploadSeqRef.current === seq) setUploading(false);
+    }
   };
 
   const grassOptions = selectedKey === 'lawn_care' && view.fieldFindingContext?.hasGrassType !== true ? FIELD_FINDING_GRASS_CHOICES : [];
@@ -117,15 +127,16 @@ function ExpandedPanel({ view, onClose }) {
       </div>
       <p className="tech-visit-muted">Flags this for the office — eligible services prepare a draft estimate for office review (no price shown or sent now).</p>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        {availableServicesFor(view.fieldFindingContext).map((o) => <Chip key={o.key} label={o.label} pressed={selectedKey === o.key} onClick={() => { setUploadError(''); update(nextSelectionPatch(spotFlag, o.key)); }} />)}
+        {availableServicesFor(view.fieldFindingContext).map((o) => <Chip key={o.key} label={o.label} pressed={selectedKey === o.key} onClick={() => { setUploadError(''); update(nextSelectionPatch(latestFlagRef.current, o.key)); }} />)}
       </div>
       <ChipGroup label="Grass type note (optional)" options={grassOptions} selectedKey={spotFlag.grassType || ''} onSelect={toggle('grassType')} />
       <ChipGroup label="What you spotted (optional)" options={observations} selectedKey={spotFlag.observationKey || ''} onSelect={toggle('observationKey')} />
       {selectedKey && (
         <PhotoAndNoteBlock
           spotFlag={spotFlag} uploading={uploading} uploadError={uploadError} onPhotoFile={onPhotoFile}
-          onRemovePhoto={() => update({ photoId: '', photoUrl: '' })} onNote={(note) => update({ note })}
-          onClear={() => { view.set('spotFlag')(null); setUploadError(''); onClose(); }}
+          onRemovePhoto={() => { uploadSeqRef.current += 1; setUploading(false); update({ photoId: '', photoUrl: '' }); }}
+          onNote={(note) => update({ note })}
+          onClear={() => { uploadSeqRef.current += 1; setUploading(false); view.set('spotFlag')(null); setUploadError(''); onClose(); }}
         />
       )}
     </section>

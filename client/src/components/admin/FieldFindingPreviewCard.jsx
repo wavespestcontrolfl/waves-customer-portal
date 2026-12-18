@@ -15,9 +15,9 @@ export function useFieldFindingPreview() {
   };
 }
 
-function resolveFinding(finding, state, leadId) {
+function resolveFinding(finding, state, leadId, editEstimateId) {
   if (finding?.serviceKey) return finding;
-  if (state?.est?.serviceKey) return state.est;
+  if (editEstimateId && state?.est?.serviceKey) return state.est;
   if (leadId && state?.lead?.leadId === leadId && state.lead.serviceKey) return state.lead;
   return null;
 }
@@ -28,8 +28,8 @@ function findingHeading(item) {
   return `Spotted on site${by}${on}`;
 }
 
-export default function FieldFindingPreviewCard({ finding, state, leadId }) {
-  const active = resolveFinding(finding, state, leadId);
+export default function FieldFindingPreviewCard({ finding, state, leadId, editEstimateId = null }) {
+  const active = resolveFinding(finding, state, leadId, editEstimateId);
   if (!active) return null;
   const meta = [active.serviceLabel, active.observationLabel, active.grassLabel ? `Grass: ${active.grassLabel}` : null].filter(Boolean).join(' · ');
   return (

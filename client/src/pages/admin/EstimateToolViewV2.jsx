@@ -3469,6 +3469,7 @@ export default function EstimateToolViewV2({
         }
         if (!d.editable) {
           setEditMode(null);
+          fieldFinding.clearEdit();
           setAddressUnverified(null);
           setConfirmAddress(false);
           setEditLoadError(
@@ -3608,6 +3609,7 @@ export default function EstimateToolViewV2({
     if (dirty && !window.confirm("Start a new estimate with unsaved changes?")) return;
     onStartNew?.();
     setEditMode(null);
+    fieldFinding.clearEdit();
     // The county-roll warning is scoped to the draft it was loaded for (codex r21 P2).
     setAddressUnverified(null);
     setConfirmAddress(false);
@@ -4890,6 +4892,7 @@ export default function EstimateToolViewV2({
     lookupSeqRef.current += 1;
     onStartNew?.();
     setEditMode(null);
+    fieldFinding.clearEdit();
     // The county-roll warning is scoped to the draft it was loaded for (codex r21 P2).
     setAddressUnverified(null);
     setConfirmAddress(false);
@@ -6382,7 +6385,7 @@ export default function EstimateToolViewV2({
     setLoadedSavedPalmV2(null);
     setLoadedLegacyPalmNutrition(false);
     // The last roof read belongs to the last estimate.
-    setRoofReadEpoch((n) => n + 1); setExclusionStudio(null);
+    setRoofReadEpoch((n) => n + 1); setExclusionStudio(null); fieldFinding.clearEdit();
     setForm((f) => ({
       ...f,
       ...clearedPropertyFields(),
@@ -6521,6 +6524,7 @@ export default function EstimateToolViewV2({
     // Save changes would still PUT the new quote over the estimate that was
     // being edited.
     setEditMode(null);
+    fieldFinding.clearEdit();
     // The county-roll warning is scoped to the draft it was loaded for (codex r21 P2).
     setAddressUnverified(null);
     setConfirmAddress(false);
@@ -7351,7 +7355,7 @@ export default function EstimateToolViewV2({
                   )}
                 </div>
               )}
-              <FieldFindingPreviewCard state={fieldFinding} leadId={form.leadId} />
+              <FieldFindingPreviewCard state={fieldFinding} editEstimateId={editMode?.id || null} leadId={form.leadId} />
               {existingCustomerMatch && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">

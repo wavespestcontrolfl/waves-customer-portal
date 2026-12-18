@@ -94,6 +94,42 @@ describe('SendEstimateBar', () => {
     expect(await screen.findByText(/Photo did not upload/i)).toBeTruthy();
     expect(wrapUp.fields().fieldSpotFlag).toEqual({ serviceKey: 'termite' });
   });
+
+  test('merges late photo upload into newer edits and ignores late upload after Clear', async () => {
+    setRole('admin');
+    let resolveUpload;
+    const uploadMock = vi.fn(() => new Promise((r) => { resolveUpload = r; }));
+    render(<Harness request={makeRequest(uploadMock)} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lawn Care' }));
+    fireEvent.change(screen.getByLabelText('Yard finding photo'), {
+      target: { files: [new File(['img'], 'lawn.jpg', { type: 'image/jpeg' })] },
+    });
+    // Edit observation & note while upload is still in flight
+    fireEvent.click(screen.getByRole('button', { name: 'Weeds spreading in lawn' }));
+    fireEvent.change(screen.getByLabelText('Send an estimate office note'), { target: { value: 'Front left corner' } });
+
+    resolveUpload({ photoId: '22222222-2222-4333-8444-555555555555', photoUrl: 'https://signed.example/lawn.jpg' });
+    expect(await screen.findByAltText('Yard finding preview')).toBeTruthy();
+    expect(wrapUp.fields().fieldSpotFlag).toMatchObject({
+      serviceKey: 'lawn_care',
+      observationKey: 'spreading_weeds',
+      note: 'Front left corner',
+      photoId: '22222222-2222-4333-8444-555555555555',
+    });
+
+    // Clear during an in-flight upload cancels late resurrection
+    let resolveUpload2;
+    uploadMock.mockImplementationOnce(() => new Promise((r) => { resolveUpload2 = r; }));
+    fireEvent.change(screen.getByLabelText('Yard finding photo'), {
+      target: { files: [new File(['img2'], 'lawn2.jpg', { type: 'image/jpeg' })] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    resolveUpload2({ photoId: '33333333-2222-4333-8444-555555555555', photoUrl: 'https://signed.example/stale.jpg' });
+    await Promise.resolve();
+    expect(wrapUp.fields().fieldSpotFlag).toBeUndefined();
+  });
 });
 
 describe('SavedView Review estimate link & FieldFindingPreviewCard', () => {
@@ -117,21 +153,26 @@ describe('SavedView Review estimate link & FieldFindingPreviewCard', () => {
     expect(screen.queryByRole('link', { name: /Review/i })).toBeNull();
   });
 
-  test('FieldFindingPreviewCard renders signed office preview with explicit internal-only label', () => {
-    render(
-      <FieldFindingPreviewCard
-        finding={{
-          serviceKey: 'lawn_care',
-          serviceLabel: 'Lawn Care',
-          observationLabel: 'Thin or brown lawn areas',
-          grassLabel: 'St. Augustine',
-          note: 'Back patio edge',
-          spottedBy: 'Adam',
-          serviceDate: '2026-12-18',
-          hasPhoto: true,
-          photoUrl: 'https://signed.example/yard.jpg',
-        }}
-      />,
+  test('FieldFindingPreviewCard renders signed office preview with explicit internal-only label and hides stale edit finding when not editing', () => {
+    const estFinding = {
+      serviceKey: 'lawn_care',
+      serviceLabel: 'Lawn Care',
+      observationLabel: 'Thin or brown lawn areas',
+      grassLabel: 'St. Augustine',
+      note: 'Back patio edge',
+      spottedBy: 'Adam',
+      serviceDate: '2026-12-18',
+      hasPhoto: true,
+      photoUrl: 'https://signed.example/yard.jpg',
+    };
+    const leadFinding = {
+      leadId: 'lead-next',
+      serviceKey: 'mosquito',
+      serviceLabel: 'Mosquito Control',
+      observationLabel: 'Standing water near yard',
+    };
+    const { rerender } = render(
+      <FieldFindingPreviewCard state={{ est: estFinding, lead: leadFinding }} editEstimateId="est-1" leadId="lead-next" />,
     );
     expect(screen.getByRole('region', { name: 'Spotted on site' })).toBeTruthy();
     expect(screen.getByText(/Spotted on site by Adam \(2026-12-18\)/)).toBeTruthy();
@@ -139,5 +180,14 @@ describe('SavedView Review estimate link & FieldFindingPreviewCard', () => {
     expect(screen.getByText(/Office note: Back patio edge/)).toBeTruthy();
     expect(screen.getByText(/Office preview only — not shown to customer\./)).toBeTruthy();
     expect(screen.getByAltText('Yard finding photo').getAttribute('src')).toBe('https://signed.example/yard.jpg');
+
+    // Once editEstimateId clears (exitEditMode / nextEstimate), stale edit finding disappears and new lead finding shows
+    rerender(<FieldFindingPreviewCard state={{ est: estFinding, lead: leadFinding }} editEstimateId={null} leadId="lead-next" />);
+    expect(screen.queryByText(/Back patio edge/)).toBeNull();
+    expect(screen.getByText(/Mosquito Control · Standing water near yard/)).toBeTruthy();
+
+    // And with neither editEstimateId nor matching leadId, nothing renders
+    rerender(<FieldFindingPreviewCard state={{ est: estFinding, lead: leadFinding }} editEstimateId={null} leadId={null} />);
+    expect(screen.queryByRole('region', { name: 'Spotted on site' })).toBeNull();
   });
 });
