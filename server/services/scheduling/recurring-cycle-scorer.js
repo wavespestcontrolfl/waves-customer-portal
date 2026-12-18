@@ -15,6 +15,7 @@ const { HQ, driveMin, resolveGeo } = require('../auto-dispatch/geo');
 const { toDateStr, shiftDateStr } = require('../auto-dispatch/dates');
 const { dateOnlyWeekday } = require('../../utils/date-only');
 const { LAWN_ROUNDS_9 } = require('../lawn-rounds');
+const { excludeHeld } = require('../visit-hold');
 
 const CORRIDOR_ZIPS = Object.freeze({
   north_manatee: new Set(['34219', '34221', '34222']),
@@ -36,6 +37,7 @@ const DEFAULTS = Object.freeze({
 const round1 = (n) => Math.round((Number(n) || 0) * 10) / 10;
 
 function corridorByLatLng(lat, lng) {
+  if (lat == null || lng == null || lat === '' || lng === '') return 'unknown';
   const la = Number(lat);
   const ln = Number(lng);
   if (!Number.isFinite(la) || !Number.isFinite(ln)) return 'unknown';
@@ -84,7 +86,6 @@ function projectCycleDates(anchorDate, pattern, ctx = {}) {
     blackoutDates: ctx.blackoutDates || null,
     maxAttempts: target * 4 + 20,
   })) {
-    if (ctx.horizonEnd && d > ctx.horizonEnd) break;
     dates.push(d);
     if (dates.length >= target) break;
   }
@@ -151,10 +152,7 @@ function buildOffsetAnchors(baseDate, radius = DEFAULTS.candidateOffsetRadius) {
 }
 
 function physicalStopKey(row) {
-  if (row.visit_id != null) return `v:${row.visit_id}`;
-  if (row.property_id != null) return `p:${row.property_id}`;
-  if (row.customer_id != null) return `c:${row.customer_id}`;
-  return `s:${row.id || ''}`;
+  return row.visit_id != null ? `v:${row.visit_id}` : `s:${row.id || ''}`;
 }
 
 function groupPhysicalStopsByDate(rows = []) {
@@ -196,13 +194,23 @@ async function resolveParentLocation(conn, parent) {
 }
 
 function loadUpcomingHorizonStops(conn, { baseDate, horizonEnd, parentId, technicianId, excludeIds = [] }) {
-  const q = conn('scheduled_services as ss')
-    .leftJoin('customers as c', 'c.id', 'ss.customer_id')
-    .whereNull('c.deleted_at')
-    .whereIn('ss.status', ['pending', 'confirmed'])
-    .whereBetween('ss.scheduled_date', [shiftDateStr(baseDate, 1), horizonEnd]);
-  if (technicianId != null) q.where('ss.technician_id', technicianId);
-  else q.whereNull('ss.technician_id');
+  const q = excludeHeld(
+    conn('scheduled_services as ss')
+      .leftJoin('customers as c', 'c.id', 'ss.customer_id')
+      .whereNull('c.deleted_at')
+      .whereIn('ss.status', ['pending', 'confirmed'])
+      .whereNotNull('ss.window_start')
+      .whereRaw('(ss.reservation_expires_at IS NULL OR ss.reservation_expires_at > NOW())')
+      .whereBetween('ss.scheduled_date', [shiftDateStr(baseDate, 1), horizonEnd]),
+    'ss',
+  );
+  if (technicianId != null) {
+    q.where(function techOrUnassigned() {
+      this.where('ss.technician_id', technicianId).orWhereNull('ss.technician_id');
+    });
+  } else {
+    q.whereNull('ss.technician_id');
+  }
   if (parentId != null) {
     q.whereNot('ss.id', parentId).where(function excludeSeries() {
       this.whereNull('ss.recurring_parent_id').orWhereNot('ss.recurring_parent_id', parentId);
@@ -229,10 +237,16 @@ function logBirthShadowResult(pattern, baseline, best) {
   return saved12MoMin;
 }
 
-function buildHorizonQueryOpts(baseDate, parent, opts) {
+function buildHorizonQueryOpts(baseDate, parent, opts, candidates) {
+  let maxDate = shiftDateStr(baseDate, DEFAULTS.horizonDays);
+  for (const anchor of candidates) {
+    const projected = projectCycleDates(anchor, opts.pattern, opts);
+    const last = projected[projected.length - 1];
+    if (last && last > maxDate) maxDate = last;
+  }
   return {
     baseDate,
-    horizonEnd: shiftDateStr(baseDate, DEFAULTS.horizonDays),
+    horizonEnd: maxDate,
     parentId: parent.id || null,
     technicianId: opts.technicianId ?? parent.technician_id ?? null,
     excludeIds: opts.excludeIds || [],
@@ -245,13 +259,14 @@ async function evaluateBirthCorridorShadow(conn, parent, opts = {}) {
   if (!conn || !baseDate || !opts.pattern || opts.pattern === LAWN_ROUNDS_9) return { status: 'skipped' };
   const { point, zip } = await resolveParentLocation(conn, parent);
   if (!point) return { status: 'missing_geo' };
-  const qOpts = buildHorizonQueryOpts(baseDate, parent, opts);
+  const candidates = buildOffsetAnchors(baseDate);
+  const qOpts = buildHorizonQueryOpts(baseDate, parent, opts, candidates);
   const existingRows = await loadUpcomingHorizonStops(conn, qOpts);
   if (!existingRows) return { status: 'read_failed' };
 
   const ranked = scoreAnchorCandidates({
-    point, zip, ...opts, horizonEnd: qOpts.horizonEnd,
-    candidateAnchorDates: buildOffsetAnchors(baseDate),
+    point, zip, ...opts,
+    candidateAnchorDates: candidates,
     existingByDate: groupPhysicalStopsByDate(existingRows),
   });
   if (!ranked.length) return { status: 'empty' };

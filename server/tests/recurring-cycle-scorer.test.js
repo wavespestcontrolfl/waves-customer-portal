@@ -20,6 +20,8 @@ describe('Waves 12-Month Multi-Cycle Birth-Time Recurring Scorer (Phase 2b)', ()
     expect(corridorForLocation({ zip: '34285' })).toBe('south_venice');
     expect(corridorForLocation({ lat: 27.59, lng: -82.42 })).toBe('north_manatee');
     expect(corridorForLocation({ lat: 27.10, lng: -82.45 })).toBe('south_venice');
+    expect(corridorForLocation({})).toBe('unknown');
+    expect(corridorForLocation({ lat: null, lng: null })).toBe('unknown');
   });
 
   test('aligns a new monthly Venice series onto Friday corridor dates across 12 months instead of empty Tuesdays', () => {
@@ -93,10 +95,18 @@ describe('Waves 12-Month Multi-Cycle Birth-Time Recurring Scorer (Phase 2b)', ()
       const seenWhereNotIn = [];
       const seenWhere = [];
       const mockConn = (table) => {
+        const subBuilder = {
+          where(...x) { seenWhere.push(x); return subBuilder; },
+          whereNull() { return subBuilder; },
+          orWhereNull() { return subBuilder; },
+          orWhereNot(...x) { seenWhereNot.push(x); return subBuilder; },
+        };
         const chain = {
           leftJoin() { return chain; },
-          where(...a) { if (typeof a[0] !== 'function') seenWhere.push(a); else a[0].call({ whereNull: () => ({ orWhereNot: (...x) => seenWhereNot.push(x) }) }); return chain; },
+          where(...a) { if (typeof a[0] === 'function') a[0].call(subBuilder, subBuilder); else seenWhere.push(a); return chain; },
           whereNull() { return chain; },
+          whereNotNull() { return chain; },
+          whereRaw() { return chain; },
           whereIn() { return chain; },
           whereBetween() { return chain; },
           whereNot(...a) { seenWhereNot.push(a); return chain; },
