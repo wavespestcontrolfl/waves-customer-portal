@@ -16,7 +16,8 @@ const TEAMMATE_PROMISE_RE = /\b(?:a\s+(?:teammate|team\s+member|person)|someone|
 const DELEGATED_TEAMMATE_RE = /\b(?:(?:i|we)(?:['’](?:ll|m|re|ve)|\s+(?:will|am|are|can|have))?|let\s+(?:me|us))\s+(?:(?:be|also|gladly|going\s+to|gonna)\s+)*(?:have|having|get|getting|ask|asking)\s+(?:a\s+(?:teammate|team\s+member|person)|someone|somebody|(?:the|our)\s+(?:office|team)|dispatch|staff)\b[^.?!]{0,25}?\b(?:to\s+)?(?:text|re-?send|send|email|call|check|confirm|cancel|add|move|book|rebook|reschedule|schedule|set\s+up|follow\s+up|reach\s+out|get\s+back)\w*/i;
 const PASSIVE_SEND_OBJECT = '(?:link|text|email|e-mail|report|quote|proposal|photos?|pictures?|estimate|invoice|booking page)';
 const PASSIVE_FUTURE_SEND_RE = new RegExp(`\\b(?:you(?:['’]ll|\\s+will)\\s+(?:get|receive)|watch\\s+for|expect)\\s+(?:(?:a|an|the|your|our|their|that|this|another)\\s+)?(?:(?!(?:and|or|but|so|if|when|while|then|to|us|me|back|here)\\b)[a-z0-9'-]+\\s+){0,3}${PASSIVE_SEND_OBJECT}s?(?!\\s+(?:us|me|back|here|anytime)\\b)\\b`, 'i');
-const PASSIVE_DELIVERY_PRED = '(?:being\\s+(?:re-?sent|sent|texted|emailed)|on\\s+(?:its|the|their|your)\\s+way|coming(?:\\s+(?:your\\s+way|shortly|soon|right\\s+over|now|today|in\\s+a\\s+(?:moment|minute|few\\s+minutes|sec(?:ond)?)|(?:by|via)\\s+(?:text|sms|email|e-mail))|\\b(?!\\s+(?:in(?:to|side)?|out(?:side)?|from|through|back|up|down|around|near|by|on|at|to\\s+(?:treat|service|spray|inspect|check|do|fix))\\b))|headed\\s+your\\s+way|going\\s+out|(?:re-?sent|sent|texted|emailed)\\s+(?:now|right\\s+now|right\\s+away|over|shortly|soon|today))';
+const EXPLICIT_DELIVERY_PRED = '(?:being\\s+(?:re-?sent|sent|texted|emailed)|on\\s+(?:its|the|their|your)\\s+way|coming\\s+(?:your\\s+way|shortly|soon|right\\s+over|now|today|over|to\\s+you|in\\s+a\\s+(?:moment|minute|few\\s+minutes|sec(?:ond)?)|(?:by|via)\\s+(?:text|sms|email|e-mail))|headed\\s+your\\s+way|going\\s+out)';
+const PASSIVE_DELIVERY_PRED = `(?:${EXPLICIT_DELIVERY_PRED}|coming\\b(?!\\s+(?:in(?:to|side)?|out(?:side)?|from|through|back|up|down|around|near|by|on|at|to\\s+(?:treat|service|spray|inspect|check|do|fix))\\b)|(?:re-?sent|sent|texted|emailed)\\s+(?:now|right\\s+now|right\\s+away|over|shortly|soon|today))`;
 const CLAIMED_SEND_RES = [
   new RegExp(
     `(?<!\\b(?:we|i|you|they|please|to|just)\\s+)\\b(${PASSIVE_SEND_OBJECT}s?)(?!\\s+(?:us|me|back|here|anytime)\\b)`
@@ -24,7 +25,7 @@ const CLAIMED_SEND_RES = [
     + `|\\b(?:(?!(?:\\b(?:where|${PASSIVE_SEND_OBJECT}s?)\\b)).){0,80}?`
     + `(?<!\\b(?:we|i|you|they|he|she)\\s+)`
     + `(?<!(?:[,;—–]|\\b(?:and|so|but|when|if|while|that)\\b)\\s*(?:(?:the|our|your|a)\\s+)?tech(?:nician)?s?\\s+)`
-    + `(?:\\b(?:is|are)\\s+(?:(?:also|already|just|now|currently|still)\\s+)?${PASSIVE_DELIVERY_PRED}|\\bwill\\s+be\\s+(?:re-?sent|sent|texted|emailed)\\b))`,
+    + `(?:\\b(?:is|are)\\s+(?:(?:also|already|just|now|currently|still)\\s+)?${PASSIVE_DELIVERY_PRED}|\\bwill\\s+be\\s+(?:re-?sent|sent|texted|emailed)\\b|(?:(?<!\\b(?:is|are|was|were|be|been|being|will|would|could|should|may|might)\\s+)\\b${EXPLICIT_DELIVERY_PRED})))`,
     'gi',
   ),
   new RegExp(`\\b(?:i['’]m|i\\s+am|we['’]re|we\\s+are|i['’]ll|i\\s+will|we['’]ll|we\\s+will|let\\s+me)\\s+(?:be\\s+)?(?:re-?sending|re-?send|sending|send|texting|text|emailing|email)\\b.{0,80}?\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'gi'),
