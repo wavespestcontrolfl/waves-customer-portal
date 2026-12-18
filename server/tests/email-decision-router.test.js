@@ -348,6 +348,9 @@ describe('classifyEmailContent GATE_EMAIL_DECISION_ROUTER modes (off | shadow | 
     process.env.GATE_EMAIL_DECISION_ROUTER = 'shadow';
     const spyOpus = jest.spyOn(llmCall, 'dispatchWithFallback').mockResolvedValue({
       ok: true,
+      model: 'claude-opus-5-5',
+      provider: 'anthropic',
+      fallbackUsed: false,
       json: { category: 'marketing_newsletter', confidence: 0.95, is_urgent: false, summary: 'Digest', extracted: {} },
     });
     global.fetch.mockResolvedValue({
@@ -382,6 +385,9 @@ describe('classifyEmailContent GATE_EMAIL_DECISION_ROUTER modes (off | shadow | 
       choice: 'marketing_newsletter',
       would_skip: true,
       opus_category: 'marketing_newsletter',
+      baseline_model: 'claude-opus-5-5',
+      baseline_provider: 'anthropic',
+      baseline_fallback_used: false,
     }));
   });
 

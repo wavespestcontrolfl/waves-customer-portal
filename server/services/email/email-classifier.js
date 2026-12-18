@@ -46,7 +46,7 @@ function buildRouterShortCircuit(email, routerDecision) {
   };
 }
 
-function attachRouterShadow(result, routerDecision) {
+function attachRouterShadow(result, routerDecision, response) {
   return {
     ...result,
     router_shadow: {
@@ -58,6 +58,9 @@ function attachRouterShadow(result, routerDecision) {
       would_skip: routerDecision.skipOpus,
       reason: routerDecision.reason,
       opus_category: result.category || null,
+      baseline_model: response?.model || null,
+      baseline_provider: response?.provider || null,
+      baseline_fallback_used: Boolean(response?.fallbackUsed),
     },
   };
 }
@@ -146,7 +149,7 @@ ${bodyPreview}`,
     logger.warn(`[email-classifier] Unparseable response for email ${email.id}`);
     return null;
   }
-  if (routerMode === 'shadow' && routerDecision) return attachRouterShadow(result, routerDecision);
+  if (routerMode === 'shadow' && routerDecision) return attachRouterShadow(result, routerDecision, response);
   return result;
 }
 
@@ -321,7 +324,10 @@ function validateClassificationResult(result, emailId) {
 async function persistClassificationUpdate(email, validated, stageRegulatoryPending, nowDate) {
   const ownedDeferred = isDeferredProcessing(email?.auto_action);
   const nextAction = stageRegulatoryPending ? 'regulatory_alert_pending' : (ownedDeferred ? null : undefined);
-  const storedExtracted = JSON.stringify(mergePreservedDigestMeta(email.extracted_data, validated));
+  const persistedPayload = (email.in_reply_to || email.has_references)
+    ? { ...validated, has_reply_header: true }
+    : validated;
+  const storedExtracted = JSON.stringify(mergePreservedDigestMeta(email.extracted_data, persistedPayload));
   let q = db('emails').where({ id: email.id });
   if (ownedDeferred) q = q.where({ auto_action: email.auto_action, is_archived: false });
   const updated = await q.update({

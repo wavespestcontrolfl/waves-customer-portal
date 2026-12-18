@@ -579,19 +579,23 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
       cc_address: existing.cc_address ?? parsed.cc_address ?? null,
       bcc_address: existing.bcc_address ?? parsed.bcc_address ?? null,
       ...resolveReplyToFields(existing, parsed),
-      ...withReplyHeaderMeta(parsed),
       authentication_results: parsed.authentication_results || existing.authentication_results || null,
       updated_at: new Date(),
     };
-    // Update read/starred/archive label status
-    await db('emails').where('id', existing.id).update(refreshedFields);
+    // Update read/starred/archive label status (merge has_reply_header atomically via JSONB || without leaking db.raw onto refreshedExisting)
+    await db('emails').where('id', existing.id).update({ ...refreshedFields, ...withReplyHeaderMeta(parsed) });
     // Outbound copies and blocked senders never get attachment rows.
     if (!SKIPPED_STORE_ACTIONS.has(existing.auto_action)) await addMissingAttachmentRows(existing.id, parsed.attachments);
     // Decouple classification from first-insert flag (C2-28): if a prior sync
     // crashed after committing the row but before classifyEmail ran, retry
     // classification here using the refreshed row (including updated auth
     // headers) and guarded by scheduleBackgroundClassify.
-    const refreshedExisting = { ...existing, ...refreshedFields };
+    const refreshedExisting = {
+      ...existing,
+      ...refreshedFields,
+      ...(parsed.in_reply_to ? { in_reply_to: parsed.in_reply_to } : {}),
+      ...(parsed.has_references ? { has_references: true } : {}),
+    };
     if (!skipLiveAutomation && !isArchived && !existing.auto_action
       && (!existing.classification || existing.classification === 'vendor')
       && bellRecovery === 'ineligible'
