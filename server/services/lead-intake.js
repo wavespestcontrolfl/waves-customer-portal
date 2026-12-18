@@ -101,9 +101,14 @@ async function resolveSmsIntakeAddress(rawAddress, { hadExistingAddress = false,
 function formatCustomerFullAddress(customer) {
   const line1 = String(customer?.address_line1 || '').trim();
   if (!line1) return '';
-  const tail = [String(customer?.state || '').trim(), String(customer?.zip || '').trim()].filter(Boolean).join(' ');
-  const parts = [line1, String(customer?.city || '').trim(), tail].filter(Boolean);
-  return parts.join(', ');
+  const { sharedAddressResolverLive } = require('../config/feature-gates');
+  const { streetLineHoldsLocality } = require('../utils/address-normalizer');
+  if (!sharedAddressResolverLive() || streetLineHoldsLocality(customer)) return line1;
+  const city = String(customer?.city || '').trim();
+  const zip = String(customer?.zip || '').trim();
+  if (!city && !zip) return line1;
+  const tail = [String(customer?.state || '').trim(), zip].filter(Boolean).join(' ');
+  return [line1, city, tail].filter(Boolean).join(', ');
 }
 
 async function persistSmsIntakeAddress(customer, rawAddress) {

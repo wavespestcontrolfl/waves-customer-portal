@@ -981,6 +981,9 @@ async function lookupCountyParcelAttributesById(county, parcelId, options = {}) 
 function parseAddressLotsResponse(data, { layer, county, withGeometry, strictTruncated }) {
   const gisErr = arcgisErrorMessage(data);
   if (gisErr) throw new Error(`${county} address GIS error: ${gisErr}`);
+  if (strictTruncated && (!data || !Array.isArray(data.features))) {
+    throw new Error(`${county} address GIS malformed response`);
+  }
   const truncated = Boolean(data.exceededTransferLimit);
   if (truncated && strictTruncated) throw new Error(`${county} address GIS truncated`);
   const lots = truncated ? [] : (data.features || [])

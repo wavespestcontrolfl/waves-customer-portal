@@ -3,7 +3,7 @@ const { toE164, isLikelyE164, isImpossibleNanpPhone } = require('../utils/phone'
 const { looksGarbledTranscriptEmail } = require('../utils/intake-normalize');
 const { sameGmailInbox } = require('../utils/email-equivalence');
 const { isExcludedLocality, isExcludedZip, sharedZipNeedsCity } = require('./excluded-localities');
-const { isMultiHouseAddress, swflCitiesCorroborate, isRecognizedSwflTown, isServedServiceAreaZip } = require('./address-validation/shared-resolver');
+const { isMultiHouseAddress, normalizeSwflTown, swflCitiesCorroborate, isRecognizedSwflTown, isServedServiceAreaZip } = require('./address-validation/shared-resolver');
 const { sharedAddressResolverLive } = require('../config/feature-gates');
 const { parseRawAddress, splitStreetLineUnit, splitUnitFirstLine, normalizeStreetLine, normalizeState, normalizeUnitLine, unitLineValueKey, unitAnywhereOnLine, STREET_SUFFIX_ALIASES } = require('../utils/address-normalizer');
 const { isAuthorizedRodentInspectionArrangerBooking } = require('./call-realtor-buyer');
@@ -1032,14 +1032,25 @@ function thirdPartyCustomerOnlyCards(extraction) {
   return [...THIRD_PARTY_CUSTOMER_ONLY_CARDS];
 }
 
+function isServedStreetlessCity(rawCity) {
+  if (!rawCity) return true;
+  return isRecognizedSwflTown(rawCity) && !isExcludedLocality(rawCity) && !isExcludedLocality(normalizeSwflTown(rawCity));
+}
+
+function isServedStreetlessZip(rawZip) {
+  if (!rawZip) return true;
+  return isServedServiceAreaZip(rawZip) && !isExcludedZip(rawZip);
+}
+
 function isInAreaStreetlessLocalityCard(extraction, status, statedStreet) {
   if (!sharedAddressResolverLive() || statedStreet || status === 'confirmed') return false;
   const sa = extraction?.property?.service_address || {};
   const state = normalizeState(sa.state);
   if (state && state !== 'FL') return false;
-  const hasServedLocality = isRecognizedSwflTown(sa.city) || isServedServiceAreaZip(sa.postal_code);
-  if (!hasServedLocality) return false;
-  return !isExcludedLocality(sa.city) && !isExcludedZip(sa.postal_code) && !sharedZipNeedsCity(sa.city, sa.postal_code);
+  const rawCity = String(sa.city || '').trim();
+  const rawZip = String(sa.postal_code || '').trim();
+  if (!rawCity && !rawZip) return false;
+  return isServedStreetlessCity(rawCity) && isServedStreetlessZip(rawZip) && !sharedZipNeedsCity(rawCity, rawZip);
 }
 
 function dropScheduleAndStreetlessCards(has, status, extraction, statedStreet, dropped) {
@@ -3464,7 +3475,7 @@ const UNIT_WORD = /^(?:#|apt|apartment|unit|ste|suite|bldg|building|fl|floor|lot
 // the saved city, "FL"/"Florida", or the saved ZIP (zip5 or ZIP+4) — any one
 // unmatched word (e.g. "Heights" in "Parrish Heights FL") still falls
 // through to street-evidence comparison below.
-function rawIsPureLocalityPhrase(raw, savedCity, savedZip) {
+function rawIsPureLocalityPhrase(raw, savedCity, savedZip, allowAlias = false) {
   if (!raw || !savedCity) return false;
   const stripped = String(raw).trim()
     .replace(/^(?:i\s*'?m\s+|i\s+am\s+|we\s*'?re\s+|we\s+are\s+)?in\s+/i, '')
@@ -3492,7 +3503,7 @@ function rawIsPureLocalityPhrase(raw, savedCity, savedZip) {
   }
   if (!cityWords.length) return consumedLocalityToken;
   const spokenCity = cityKey(cityWords.join(' '));
-  return spokenCity === savedCity || (sharedAddressResolverLive() && swflCitiesCorroborate(spokenCity, savedCity, savedZip));
+  return spokenCity === savedCity || (allowAlias && swflCitiesCorroborate(spokenCity, savedCity, savedZip));
 }
 // Spoken directionals ("North Main Street") and the saved abbreviation
 // ("N Main St") are the same street (codex r9 P2) — canonicalize both sides
@@ -3618,7 +3629,7 @@ function restatesOnFileAddress(sa, knownCustomer) {
   ];
   if (comparisons.some(([value, expected]) => value && value !== expected)) return false;
 
-  const rawIsLocality = raw === savedZip || rawIsPureLocalityPhrase(raw, savedCity, savedZip);
+  const rawIsLocality = raw === savedZip || rawIsPureLocalityPhrase(raw, savedCity, savedZip, allowAlias);
   const acknowledgment = /^(?:yes|(?:the )?same (?:place|address|as before|as always))\.?$/i.test(raw);
   const rawCity = cityKey(parsedCity);
   const cityUnitLine = String(normalizeUnitLine(parsed.city) || '').toLowerCase();

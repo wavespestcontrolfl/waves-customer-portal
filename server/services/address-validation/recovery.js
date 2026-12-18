@@ -265,12 +265,15 @@ function handleCountyGisResult(gis, mode, empty) {
   return empty;
 }
 
-async function tryCountyGisRecovery({ street, callerCity, state, callerZip, deadline, outOfBudget, deps }) {
+async function tryCountyGisRecovery({ street, unit = '', callerCity, state, callerZip, deadline, outOfBudget, deps }) {
   const empty = { attempted: true, recovered: null, candidates: [], method: null, avResult: null };
   const mode = typeof deps.resolverMode === 'string' ? deps.resolverMode : sharedAddressResolverMode();
   if (outOfBudget('county parcel gis') || (mode === 'off' && typeof deps.resolveCountyGis !== 'function')) return empty;
   const resolver = deps.resolveCountyGis || resolveAddressViaCountyGis;
-  const gis = await resolver({ street, city: callerCity, state: state || 'FL', zip: callerZip, timeoutMs: Math.min(3500, remainingMs(deadline)) });
+  const gis = await resolver({
+    street, unit, city: callerCity, state: state || 'FL', zip: callerZip,
+    timeoutMs: Math.min(3500, remainingMs(deadline)),
+  });
   return handleCountyGisResult(gis, mode, empty);
 }
 
@@ -374,7 +377,11 @@ async function recoverStreetAddress({ extracted = {}, avStatus, extraStreetCandi
         predictions.push(...distinct((preds || []).filter(matchesHouse)));
       }
     }
-    if (!predictions.length) return tryCountyGisRecovery({ street, callerCity, state: extracted.state, callerZip, deadline, outOfBudget, deps });
+    if (!predictions.length) {
+      return tryCountyGisRecovery({
+        street, unit: extracted.address_line2 || '', callerCity, state: extracted.state, callerZip, deadline, outOfBudget, deps,
+      });
+    }
 
     // More matches than we can afford to confirm = we cannot PROVE uniqueness,
     // and "exactly one confirmed premise" is the entire adoption contract — a

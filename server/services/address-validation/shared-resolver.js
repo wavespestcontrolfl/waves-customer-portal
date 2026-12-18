@@ -20,7 +20,7 @@
  */
 
 const logger = require('../logger');
-const { normalizeState, normalizeStreetLine, splitStreetLineUnit, STREET_SUFFIX_ALIASES } = require('../../utils/address-normalizer');
+const { normalizeState, normalizeStreetLine, premiseUnitKey, splitStreetLineUnit, STREET_SUFFIX_ALIASES } = require('../../utils/address-normalizer');
 const { isExcludedLocality, isExcludedZip } = require('../excluded-localities');
 const { SERVICE_AREA_COUNTY_ZIPS } = require('../../config/county-zips');
 const { zipToCity } = require('../../utils/zip-to-city');
@@ -97,25 +97,21 @@ const GIS_COUNTY_ZIP_SETS = {
   Sarasota: new Set(SERVICE_AREA_COUNTY_ZIPS.Sarasota),
 };
 
-const SERVED_HILLSBOROUGH_ZIPS = new Set([
-  '33534', '33547', '33569', '33570', '33571', '33572', '33573', '33575', '33578', '33579', '33598',
-]);
 const ALL_SERVED_ZIPS = new Set([
   ...SERVICE_AREA_COUNTY_ZIPS.Manatee,
   ...SERVICE_AREA_COUNTY_ZIPS.Sarasota,
   ...SERVICE_AREA_COUNTY_ZIPS.Charlotte,
-  ...SERVED_HILLSBOROUGH_ZIPS,
 ]);
 
 const GIS_COUNTY_CITIES = {
   Manatee: new Set([
     'anna maria', 'bayshore gardens', 'bradenton', 'bradenton beach', 'cortez',
-    'ellenton', 'holmes beach', 'lakewood ranch', 'longboat key', 'myakka city',
-    'palmetto', 'parrish', 'samoset', 'south bradenton', 'tallevast', 'university park',
+    'duette', 'ellenton', 'holmes beach', 'lakewood ranch', 'longboat key', 'myakka city',
+    'palmetto', 'parrish', 'samoset', 'sarasota', 'south bradenton', 'tallevast', 'university park',
   ]),
   Sarasota: new Set([
-    'bee ridge', 'englewood', 'fruitville', 'gulf gate estates', 'lakewood ranch',
-    'laurel', 'longboat key', 'nokomis', 'north port', 'osprey', 'palmer ranch',
+    'bee ridge', 'bradenton', 'englewood', 'fruitville', 'gulf gate estates', 'lakewood ranch',
+    'laurel', 'longboat key', 'myakka city', 'nokomis', 'north port', 'osprey', 'palmer ranch',
     'sarasota', 'siesta key', 'university park', 'venice',
   ]),
 };
@@ -125,7 +121,6 @@ const ALL_SERVED_CITIES = new Set([
   ...GIS_COUNTY_CITIES.Sarasota,
   'babcock ranch', 'boca grande', 'charlotte harbor', 'el jobean', 'grove city',
   'manasota key', 'placida', 'port charlotte', 'rotonda', 'rotonda west', 'south gulf cove',
-  'apollo beach', 'balm', 'gibsonton', 'lithia', 'riverview', 'ruskin', 'sun city', 'sun city center', 'wimauma',
 ]);
 
 const DIR_MAP = Object.freeze({
@@ -181,17 +176,35 @@ function peelTrailingDirAndSuffix(tokens) {
   return { core: rest, dirs: new Set(dirs), suffix };
 }
 
-function parseStreetComponents(rawStreet) {
-  const { street, unit } = splitStreetLineUnit(String(rawStreet || '').trim());
+const BARE_TRAILING_UNIT_RE = /^(?:\d+[a-z]?|[a-z]\d+|\d+-\d+|[a-z])$/i;
+
+function isBareUnitToken(tok) {
+  return Boolean(tok) && BARE_TRAILING_UNIT_RE.test(tok) && !DIR_MAP[tok] && !STREET_SUFFIX_ALIASES[tok];
+}
+
+function peelBareTrailingUnit(tokens) {
+  if (tokens.length < 3) return '';
+  const last = tokens[tokens.length - 1];
+  if (!isBareUnitToken(last)) return '';
+  const prev = tokens[tokens.length - 2];
+  const prev2 = tokens.length >= 4 ? tokens[tokens.length - 3] : '';
+  const afterSuffix = Boolean(STREET_SUFFIX_ALIASES[prev]) || (Boolean(DIR_MAP[prev]) && Boolean(STREET_SUFFIX_ALIASES[prev2]));
+  return afterSuffix ? tokens.pop() : '';
+}
+
+function parseStreetComponents(rawStreet, rawUnit = '') {
+  const { street } = splitStreetLineUnit(String(rawStreet || '').trim());
   const tokens = normalizeStreetLine(street || '').toLowerCase().split(/\s+/).filter(Boolean);
   const houseNumber = /^\d{1,6}$/.test(tokens[0] || '') ? tokens.shift() : null;
   if (!houseNumber || !tokens.length) return null;
+  const labeledUnit = premiseUnitKey(rawStreet, rawUnit);
+  const bareUnit = labeledUnit ? '' : peelBareTrailingUnit(tokens);
+  const unit = labeledUnit || (bareUnit ? premiseUnitKey('', bareUnit) : '');
   const { core, dirs, suffix } = peelTrailingDirAndSuffix(tokens);
   const pick = core.find((w) => /[a-z0-9]{2,}/.test(w) && !/^\d+$/.test(w)) || core[0] || '';
   const streetWord = pick.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!core.length || streetWord.length < 2) return null;
-  const normUnit = String(unit || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  return { houseNumber, streetWord, coreText: core.join(' '), dirs, suffix, unit: normUnit };
+  return { houseNumber, streetWord, coreText: core.join(' '), dirs, suffix, unit };
 }
 
 function editDistanceOne(a, b) {
@@ -251,7 +264,7 @@ function coreMatchKind(parsed, p) {
 function localityMatchesParcel(pCity, pZip, { city, zip }) {
   const inZip = zip5Of(zip);
   if (inZip && pZip && inZip !== pZip) return false;
-  if (!inZip && city && pCity && !swflCitiesCorroborate(city, pCity, pZip)) return false;
+  if (city && pCity && !swflCitiesCorroborate(city, pCity, pZip || inZip)) return false;
   return true;
 }
 
@@ -302,12 +315,15 @@ function summarizeParcelMatches(parcels, parsed, locality) {
   return { status: 'not_found', resolved: null };
 }
 
-function precheckResolverInput({ street, city, state, zip }) {
+function precheckResolverInput({ street, unit = '', city, state, zip }) {
   if (!street || isMultiHouseAddress(street)) return { error: 'not_eligible' };
   const normState = normalizeState(state);
   if (normState && normState !== 'FL') return { error: 'out_of_state' };
-  if (isExcludedLocality(city) || isExcludedZip(zip)) return { error: 'excluded_locality' };
-  const parsed = parseStreetComponents(street);
+  const normCity = normalizeSwflTown(city);
+  if (isExcludedLocality(city) || (normCity && isExcludedLocality(normCity)) || isExcludedZip(zip)) {
+    return { error: 'excluded_locality' };
+  }
+  const parsed = parseStreetComponents(street, unit);
   if (!parsed) return { error: 'not_eligible' };
   const counties = candidateCountiesFor({ city, zip });
   if (!counties.length) {
@@ -317,16 +333,31 @@ function precheckResolverInput({ street, city, state, zip }) {
   return { parsed, counties };
 }
 
-async function queryCountiesStrict(counties, parsed, { lookupParcels, timeoutMs }) {
+async function queryCountiesStrict(counties, { houseNumber, streetWord }, { lookupParcels, timeoutMs }) {
   const results = await Promise.allSettled(
     counties.map((county) => lookupParcels(
       county,
-      { houseNumber: parsed.houseNumber, streetWord: parsed.streetWord },
+      { houseNumber, streetWord },
       { timeoutMs, strictTruncated: true },
     )),
   );
   if (results.some((r) => r.status === 'rejected')) return null;
   return results.flatMap((r) => (Array.isArray(r.value) ? r.value : []));
+}
+
+async function runCountyLookupPipeline(pre, locality, { lookupParcels, timeoutMs }) {
+  const exactParcels = await queryCountiesStrict(pre.counties, pre.parsed, { lookupParcels, timeoutMs });
+  const exactOut = summarizeParcelMatches(exactParcels, pre.parsed, locality);
+  if (exactOut.status !== 'not_found') return exactOut;
+  if (pre.parsed.streetWord.length < 5 || /\d/.test(pre.parsed.coreText)) return exactOut;
+  const prefixParcels = await queryCountiesStrict(
+    pre.counties,
+    { houseNumber: pre.parsed.houseNumber, streetWord: pre.parsed.streetWord.slice(0, 4) },
+    { lookupParcels, timeoutMs },
+  );
+  if (prefixParcels === null) return exactOut;
+  const prefixOut = summarizeParcelMatches(prefixParcels, pre.parsed, locality);
+  return prefixOut.status === 'suggestion_only' ? prefixOut : exactOut;
 }
 
 function storeMemoResult(key, out) {
@@ -343,20 +374,19 @@ function readCachedOrInFlight(key, skipCache) {
 }
 
 async function resolveAddressViaCountyGis({
-  street, city = '', state = '', zip = '',
+  street, unit = '', city = '', state = '', zip = '',
   lookupParcels = lookupCountyParcelsByAddress,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   skipCache = false,
 } = {}) {
-  const pre = precheckResolverInput({ street, city, state, zip });
+  const pre = precheckResolverInput({ street, unit, city, state, zip });
   if (pre.error) return { status: pre.error, resolved: null };
 
-  const key = `${String(street).trim().toLowerCase()}|${normalizeSwflTown(city)}|${zip5Of(zip)}`;
+  const key = `${String(street).trim().toLowerCase()}|${premiseUnitKey(street, unit)}|${normalizeSwflTown(city)}|${zip5Of(zip)}`;
   const existing = readCachedOrInFlight(key, skipCache);
   if (existing) return existing;
 
-  const run = queryCountiesStrict(pre.counties, pre.parsed, { lookupParcels, timeoutMs })
-    .then((parcels) => summarizeParcelMatches(parcels, pre.parsed, { city, zip }));
+  const run = runCountyLookupPipeline(pre, { city, zip }, { lookupParcels, timeoutMs });
   if (!skipCache) inFlight.set(key, run);
   try {
     const out = await run;

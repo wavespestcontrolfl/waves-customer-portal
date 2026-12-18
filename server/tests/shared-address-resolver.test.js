@@ -132,6 +132,48 @@ describe('resolveAddressViaCountyGis safety contract', () => {
     });
     expect(mixedCondo.status).toBe('unit_missing');
 
+    // Mixed master parcel + bare trailing unit parcel ('Sample Brook Ln 10A') -> holds as unit_missing
+    const mixedBareCondo = await resolveAddressViaCountyGis({
+      street: '310 Sample Brook Ln',
+      city: 'Bradenton',
+      zip: '34212',
+      lookupParcels: async () => [
+        { parcelId: 'M-1', county: 'Manatee', situsAddress: '310 SAMPLE BROOK LN', situsCity: 'BRADENTON', situsZip: '34212' },
+        { parcelId: 'U-2', county: 'Manatee', situsAddress: '310 SAMPLE BROOK LN 10A', situsCity: 'BRADENTON', situsZip: '34212' },
+      ],
+    });
+    expect(mixedBareCondo.status).toBe('unit_missing');
+
+    // Hyphenated apartment Apt 4-5 MUST NOT collapse to Apt 45
+    const hyphenUnit = await resolveAddressViaCountyGis({
+      street: '310 Sample Brook Ln',
+      unit: 'Apt 4-5',
+      city: 'Bradenton',
+      zip: '34212',
+      lookupParcels: async () => [
+        { parcelId: 'U-45', county: 'Manatee', situsAddress: '310 SAMPLE BROOK LN APT 45', situsCity: 'BRADENTON', situsZip: '34212' },
+      ],
+    });
+    expect(hyphenUnit.status).toBe('not_found');
+
+    // Contradictory city + ZIP (Venice + 34211 Bradenton) MUST NOT resolve
+    const badCityZip = await resolveAddressViaCountyGis({
+      street: '11743 Sample Rina Cv',
+      city: 'Venice',
+      zip: '34211',
+      lookupParcels: async () => [sampleParcel],
+    });
+    expect(badCityZip.status).toBe('not_found');
+
+    // City-only Sarasota query must check BOTH Sarasota AND Manatee counties (34243 postal city)
+    const queriedCounties = [];
+    await resolveAddressViaCountyGis({
+      street: '100 Sample Oak Dr',
+      city: 'Sarasota',
+      lookupParcels: async (county) => { queriedCounties.push(county); return []; },
+    });
+    expect([...new Set(queriedCounties)].sort()).toEqual(['Manatee', 'Sarasota']);
+
     // Two distinct parcel IDs with same normalized street -> ambiguous
     const twoIds = await resolveAddressViaCountyGis({
       street: '100 Sample Oak Dr',
@@ -145,14 +187,19 @@ describe('resolveAddressViaCountyGis safety contract', () => {
     expect(twoIds.status).toBe('ambiguous');
   });
 
-  test('returns suggestion_only (never auto-adopts) on single-typo fuzzy street match', async () => {
+  test('returns suggestion_only (never auto-adopts) on single-typo fuzzy street match with real LIKE-filtered query', async () => {
+    const roll = [{
+      parcelId: 'P-3', county: 'Sarasota', situsAddress: '8532 SAMPLEUM LOOP', situsCity: 'SARASOTA', situsZip: '34240',
+    }];
     const out = await resolveAddressViaCountyGis({
       street: '8532 Sampleium Loop',
       city: 'Sarasota',
       zip: '34240',
-      lookupParcels: async () => [{
-        parcelId: 'P-3', county: 'Sarasota', situsAddress: '8532 SAMPLEUM LOOP', situsCity: 'SARASOTA', situsZip: '34240',
-      }],
+      lookupParcels: async (county, { houseNumber, streetWord }) => roll.filter((r) => (
+        r.county === county
+        && r.situsAddress.startsWith(`${houseNumber} `)
+        && r.situsAddress.includes(streetWord)
+      )),
     });
     expect(out.status).toBe('suggestion_only');
     expect(out.resolved).toBeNull();
@@ -182,8 +229,11 @@ describe('Brake 1a & 1b guards in call-triage-flags (strictly gated on GATE_SHAR
     const parrish = { scheduling: { status: 'none' }, property: { service_address: { city: 'Parrish' } } };
     expect(dropUnneededCallCards(['address_unverified', 'quote_promised'], parrish).flags).toEqual(['quote_promised']);
     expect(dropUnneededCallCards(['address_unverified'], { ...parrish, scheduling: { status: 'confirmed' } }).flags).toEqual(['address_unverified']);
-    // Out-of-area Tampa 33602 MUST keep address_unverified
+    // Out-of-area Tampa 33602, Lithia 33547, Ruskin typo 'Rusken', and conflicting Sarasota+33602 MUST keep address_unverified
     expect(dropUnneededCallCards(['address_unverified'], { scheduling: { status: 'none' }, property: { service_address: { postal_code: '33602' } } }).flags).toEqual(['address_unverified']);
+    expect(dropUnneededCallCards(['address_unverified'], { scheduling: { status: 'none' }, property: { service_address: { city: 'Lithia', postal_code: '33547' } } }).flags).toEqual(['address_unverified']);
+    expect(dropUnneededCallCards(['address_unverified'], { scheduling: { status: 'none' }, property: { service_address: { city: 'Rusken' } } }).flags).toEqual(['address_unverified']);
+    expect(dropUnneededCallCards(['address_unverified'], { scheduling: { status: 'none' }, property: { service_address: { city: 'Sarasota', postal_code: '33602' } } }).flags).toEqual(['address_unverified']);
     // Shared Punta Gorda ZIP 33980 without city MUST keep address_unverified
     expect(dropUnneededCallCards(['address_unverified'], { scheduling: { status: 'none' }, property: { service_address: { postal_code: '33980' } } }).flags).toEqual(['address_unverified']);
   });
@@ -192,8 +242,9 @@ describe('Brake 1a & 1b guards in call-triage-flags (strictly gated on GATE_SHAR
     process.env.GATE_SHARED_ADDRESS_RESOLVER = 'live';
     const singleHome = { addressLine1: '100 Sample Oak Dr', addressCity: 'Bradenton', addressZip: '34211', propertyCount: 1 };
     expect(statesNewAddress({ property: { service_address: { city: 'Lakewood Ranch', raw_text: 'Lakewood Ranch' } } }, singleHome)).toBe(false);
-    // Unknown propertyCount or multi-property -> fails closed on postal alias
+    // Unknown propertyCount or multi-property -> fails closed on BOTH structured city and raw_text-only alias
     expect(statesNewAddress({ property: { service_address: { city: 'Lakewood Ranch', raw_text: 'Lakewood Ranch' } } }, { ...singleHome, propertyCount: null })).toBe(true);
+    expect(statesNewAddress({ property: { service_address: { raw_text: 'Lakewood Ranch' } } }, { ...singleHome, propertyCount: null })).toBe(true);
     expect(statesNewAddress({ property: { service_address: { city: 'Bradenton' } } }, { ...singleHome, propertyCount: 3 })).toBe(true);
     expect(statesNewAddress({ property: { service_address: { street_line_1: '5723 and 5725 Sample Ave', city: 'Bradenton' } } }, singleHome)).toBe(true);
     expect(statesNewAddress({ property: { service_address: { city: 'Bradenton', raw_text: 'my new house in Bradenton' } } }, singleHome)).toBe(true);
@@ -223,6 +274,19 @@ describe('Cross-channel wiring (calls recovery, estimate address-status, SMS int
     const live = await recoverStreetAddress({ ...base, deps: { ...base.deps, resolverMode: 'live' } });
     expect(live.method).toBe('county_parcel_gis');
     expect(live.recovered.address_line1).toBe('11743 SAMPLE RINA CV');
+
+    // Call recovery passes extracted.address_line2 so a separate unit is never dropped onto a unitless parcel
+    let seenUnit = null;
+    await recoverStreetAddress({
+      ...base,
+      extracted: { ...base.extracted, address_line2: 'Apt 9' },
+      deps: {
+        ...base.deps,
+        resolverMode: 'live',
+        resolveCountyGis: async (arg) => { seenUnit = arg.unit; return { status: 'not_found', resolved: null }; },
+      },
+    });
+    expect(seenUnit).toBe('Apt 9');
 
     const fuzzyShadow = await recoverStreetAddress({
       ...base,
