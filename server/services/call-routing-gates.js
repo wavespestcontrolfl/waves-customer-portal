@@ -1090,7 +1090,7 @@ function buildTriageItem({
     // AI extraction retry budget exhausted (call-recording-processor) — the
     // call has NO extraction, so nothing downstream (lead/customer/route
     // decision) exists; this card is the only surface it gets.
-    extraction_failed_permanent: 'service_unknown',
+    extraction_failed_permanent: 'service_unknown', card_pause_recording_truncated: 'service_unknown',
     // A second Twilio recording arrived while the row's recording was
     // load-bearing (a pass was reading it, or the call had finished) — the
     // office listens and adopts it deliberately (twilio-voice-webhook

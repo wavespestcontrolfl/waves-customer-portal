@@ -146,7 +146,7 @@ describe('finding 3: handoff mint re-validates assignment under a row lock', () 
   }));
   const { _test } = require('../routes/stripe-terminal');
   const tech = { techRole: 'technician', technicianId: 'tech-A' };
-  const invoice = { id: 'inv1', customer_id: 'c1' };
+  const invoice = { id: 'inv1', customer_id: 'c1', scheduled_service_id: 'v1' };
 
   test('an admin passes without a lookup', async () => {
     const trx = fakeTrx({});
@@ -160,15 +160,16 @@ describe('finding 3: handoff mint re-validates assignment under a row lock', () 
     expect(lockedOn(trx, 'scheduled_services')).toBe(true);
     const ops = trx.calls.find(([k, t]) => k === 'query' && t === 'scheduled_services')[2].ops;
     expect(ops).toEqual(expect.arrayContaining([
-      ['where', { customer_id: 'c1' }],
+      ['where', { 'scheduled_services.id': 'v1', customer_id: 'c1' }],
       ['where', 'scheduled_services.technician_id', 'tech-A'],
       ['whereNotIn', 'scheduled_services.status', expect.arrayContaining(['cancelled', 'rescheduled'])],
     ]));
   });
 
-  test('a technician with no qualifying visit is refused; no customer is refused', async () => {
+  test('a technician with no qualifying visit, no customer, or no scheduled_service_id is refused', async () => {
     await expect(_test.technicianMayCollectInvoiceLocked(fakeTrx({}), tech, invoice)).resolves.toBe(false);
-    await expect(_test.technicianMayCollectInvoiceLocked(fakeTrx({}), tech, { id: 'inv', customer_id: null })).resolves.toBe(false);
+    await expect(_test.technicianMayCollectInvoiceLocked(fakeTrx({}), tech, { id: 'inv', customer_id: null, scheduled_service_id: 'v1' })).resolves.toBe(false);
+    await expect(_test.technicianMayCollectInvoiceLocked(fakeTrx({ scheduled_services: { id: 'v1' } }), tech, { id: 'inv', customer_id: 'c1', scheduled_service_id: null })).resolves.toBe(false);
   });
 
   test('the mint transaction checks first, then the miss reverses the seam credit and answers like the pre-check', () => {
@@ -419,7 +420,7 @@ describe('handoff lock order (pre-push P1)', () => {
   test('invoice then customer are locked before the visit ownership check', () => {
     const s = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes/stripe-terminal.js'), 'utf8');
     const trxAt = s.indexOf('const ownershipHeld = await db.transaction(async (trx) => {');
-    const inv = s.indexOf("await trx('invoices').where({ id: invoice_id }).forUpdate().first('id');", trxAt);
+    const inv = s.indexOf("const lockedInv = await trx('invoices').where({ id: invoice_id }).forUpdate().first();", trxAt);
     const cust = s.indexOf("await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');", trxAt);
     const visit = s.indexOf('technicianMayCollectInvoiceLocked(trx, req, invoice)', trxAt);
     expect(trxAt).toBeGreaterThan(-1);
@@ -433,7 +434,7 @@ describe('mint transaction lock order (pre-push P1)', () => {
   test('a technician mint locks invoice then customer before the visit re-check', () => {
     const s = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes/stripe-terminal.js'), 'utf8');
     const at = s.indexOf('let ownershipLostAtMint = false;');
-    const inv = s.indexOf("await trx('invoices').where({ id: invoice_id }).forUpdate().first('id');", at);
+    const inv = s.indexOf("const mintInv = await trx('invoices').where({ id: invoice_id }).forUpdate().first();", at);
     const cust = s.indexOf("await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');", at);
     const visit = s.indexOf('technicianMayCollectInvoiceLocked(trx, req, invoice)', at);
     expect(at).toBeGreaterThan(-1);

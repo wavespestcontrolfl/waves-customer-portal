@@ -190,8 +190,11 @@ async function labelFactsBlock({ decision, outgoingBody }) {
 // draft from any prompt below 101n is refused; a person rewrites it. 101n on (sms-shadow-drafter.js) carry today's lines.
 // SOUTH HILLSBOROUGH OUT OF TERRITORY (owner 2026-12-17): prompts below 109n carried COMPANY FACTS line 22 listing
 // Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton and Riverview as served. Furthest north is now Palmetto,
-// Parrish and Duette, so an unedited draft from any prompt below 109n is refused; a person rewrites it. 109n on carry today's lines.
-const COMPANY_FACTS_CURRENT_PROMPT_NUMBER = 109;
+// Parrish and Duette, so an unedited draft from any prompt below 109n is refused; a person rewrites it.
+// TAEXX / IN-WALL TUBE CLEANUP (owner 2026-12-18 "ok clean up"): prompts below 113n carried retired COMPANY FACTS line 28
+// promising to "fix the moisture problems" and phrasing "without spraying inside your walls", so an unedited draft from any
+// prompt below 113n is refused; a person rewrites it. 113n on carry today's lines.
+const COMPANY_FACTS_CURRENT_PROMPT_NUMBER = 113;
 function draftedBeforeAnswerBook(decision) {
   const m = /^house_voice_v12_real_answers(\d*)/.exec(String(decision?.prompt_version || ''));
   if (!m) return false;

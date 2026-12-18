@@ -42,6 +42,23 @@ const SUPERSEDED_RESOLUTION = 'Replaced by a newer list of stale visits';
 const CLEARED_RESOLUTION = 'Cleared: no past-dated visit is still open';
 const CLEAR_REASON = 'stale_visits_clear';
 
+function applyStaleVisitEligibility(query, today, tableAlias = null) {
+  const { heldVisitSubquery } = require('./street-level-hold');
+  const { INTERNAL_TEST_CUSTOMER_IDS } = require('./internal-test-customers');
+  const col = (name) => (tableAlias ? `${tableAlias}.${name}` : name);
+  const tableRef = tableAlias || 'scheduled_services';
+  require('./visit-hold').excludeHeld(query.whereIn(col('status'), OPEN_STATUSES), tableRef)
+    .where(col('scheduled_date'), '<', today)
+    .where((q) => q.whereNotNull(col('customer_id')).orWhereNull(col('reservation_expires_at')))
+    .whereNotExists(function unclearedAddressHold() {
+      heldVisitSubquery(this, tableRef);
+    });
+  if (INTERNAL_TEST_CUSTOMER_IDS.length) {
+    query.where((q) => q.whereNull(col('customer_id')).orWhereNotIn(col('customer_id'), INTERNAL_TEST_CUSTOMER_IDS));
+  }
+  return query;
+}
+
 // Query failures propagate — a schema/connection outage must surface as a
 // failed sweep in the scheduler's error log, never as clean:true (this sweep
 // exists to catch silence; it can't be allowed to produce it).
@@ -52,15 +69,8 @@ async function findStaleVisits(now = new Date()) {
   // floor on purpose: same-day misses belong to the 6PM checker; by this
   // sweep's definition every match is at least a day past.
   const today = etDateString(now);
-  const { heldVisitSubquery } = require('./street-level-hold');
   const { isInternalTestCustomerId } = require('./internal-test-customers');
-  const rows = await require('./visit-hold').excludeHeld(db('scheduled_services')
-    .whereIn('status', OPEN_STATUSES), 'scheduled_services')
-    .where('scheduled_date', '<', today)
-    .where((q) => q.whereNotNull('customer_id').orWhereNull('reservation_expires_at'))
-    .whereNotExists(function unclearedAddressHold() {
-      heldVisitSubquery(this, 'scheduled_services');
-    })
+  const rows = await applyStaleVisitEligibility(db('scheduled_services'), today, null)
     .select('id', 'status', 'scheduled_date', 'customer_id');
   return rows.filter((row) => !isInternalTestCustomerId(row.customer_id));
 }
@@ -243,6 +253,8 @@ async function runStaleVisitSweep({ now = new Date() } = {}) {
 }
 
 module.exports = {
+  OPEN_STATUSES,
+  applyStaleVisitEligibility,
   runStaleVisitSweep,
   _private: { findStaleVisits, countsByStatus, oldestDate, recentReviewWindowCount, summarySignature, summarize, priorBellCovers },
 };

@@ -44,18 +44,22 @@ test.each([true, false])('Terminal surcharge gate=%s refuses a late deposit befo
   jest.clearAllMocks();
   isEnabled.mockReturnValue(enabled);
   const invoice = {
-    id: 'inv-1', customer_id: 'cust-1', status: 'sent', total: '100.00',
+    id: 'inv-1', customer_id: 'cust-1', scheduled_service_id: 'svc-1', status: 'sent', total: '100.00',
     credit_applied: '0.00', stripe_payment_intent_id: 'pi-terminal',
   };
   const queryFor = (row) => {
     const query = {};
     query.where = () => query;
+    query.whereNotIn = () => query;
+    query.modify = () => query;
     query.forUpdate = () => query;
+    query.noWait = () => query;
     query.first = async () => row;
     return query;
   };
   db.mockImplementation((table) => {
     if (table === 'technicians') return queryFor({ id: 'tech-1', active: true, role: 'technician' });
+    if (table === 'scheduled_services') return queryFor({ id: 'svc-1' });
     if (table === 'terminal_handoff_tokens') return queryFor({
       jti: 'handoff-1', used_at: new Date(), tech_user_id: 'tech-1',
       invoice_id: 'inv-1', amount_cents: 10000, stripe_payment_intent_id: 'pi-terminal',

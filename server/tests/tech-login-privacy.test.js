@@ -390,7 +390,7 @@ describe('M5b: a technician reads a promise in plain words, with no call words',
 });
 
 describe('A10: the customer-deleted-account push goes to admin devices only', () => {
-  test('sendToAdmins with adminOnly reads the admin role alone; without it, both staff roles as before', async () => {
+  test('sendToAdmins defaults to adminOnly=true; callers must opt in explicitly to reach technicians', async () => {
     jest.resetModules();
     const mockQuery = {};
     for (const method of ['join', 'where', 'whereIn', 'whereRaw']) mockQuery[method] = jest.fn(() => mockQuery);
@@ -403,17 +403,17 @@ describe('A10: the customer-deleted-account push goes to admin devices only', ()
     jest.unmock('../services/push-notifications');
     const realPush = jest.requireActual('../services/push-notifications');
 
-    await realPush.sendToAdmins({ title: 'Customer deleted their account' }, { adminOnly: true });
+    await realPush.sendToAdmins({ title: 'Customer deleted their account' });
     expect(mockQuery.whereIn).toHaveBeenCalledWith('t.role', ['admin']);
     mockQuery.whereIn.mockClear();
-    await realPush.sendToAdmins({ title: 'Update' });
+    await realPush.sendToAdmins({ title: 'Broadcast to all staff' }, { adminOnly: false });
     expect(mockQuery.whereIn).toHaveBeenCalledWith('t.role', ['admin', 'technician']);
   });
 
-  test('the account deletion route asks for admin devices only when the gate is on, and passes no option when off', () => {
+  test('the account deletion route always targets admin devices only', () => {
     const src = fs.readFileSync(path.join(__dirname, '../routes/auth.js'), 'utf8');
     const start = src.indexOf("title: 'Customer deleted their account'");
     const call = src.slice(start, src.indexOf('} catch (notifyErr)', start));
-    expect(call).toContain("techLoginPrivacyLive?.() ? [{ adminOnly: true }] : []");
+    expect(call).toContain('{ adminOnly: true }');
   });
 });

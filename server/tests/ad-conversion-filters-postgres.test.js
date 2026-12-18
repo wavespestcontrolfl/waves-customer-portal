@@ -33,8 +33,8 @@ jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('conversion collectors on PostgreSQL: junk leads, test records, opt-outs', () => {
   let database;
   const schema = `ad_conv_filters_${randomUUID().replaceAll('-', '')}`;
-  const tables = ['leads', 'customers', 'service_records', 'lead_sources', 'estimates', 'estimate_actuals', 'invoices',
-    'customer_merge_journal'];
+  const tables = ['leads', 'customers', 'service_records', 'scheduled_services', 'lead_sources', 'estimates', 'estimate_actuals',
+    'invoices', 'customer_merge_journal'];
 
   const savedOwnerPhone = process.env.ADAM_PHONE;
   beforeAll(async () => {
@@ -209,5 +209,49 @@ jest.setTimeout(30000);
     expect(byId.get(webLead.id).callOriginated).toBe(false);
     expect(_private.skipReason(byId.get(callLead.id))).toBe('call_originated_lead');
     expect(_private.skipReason(byId.get(webLead.id))).toBeNull();
+  });
+
+  test('completed jobs read real sr.ended_at / ss.completed_at timestamps on PostgreSQL instead of synthetic noon UTC', async () => {
+    const owner = await customer({ member_since: '2026-01-01', email: 'morning.job@example.com' });
+    const est1 = randomUUID();
+    const sr1 = randomUUID();
+    const ss1 = randomUUID();
+    const endedAt = new Date('2026-11-17T13:30:00.000Z');
+    await database('estimates').insert({ id: est1, estimate_data: JSON.stringify({}) });
+    await database('scheduled_services').insert({
+      id: ss1, customer_id: owner.id, service_type: 'Quarterly Pest', scheduled_date: '2026-11-17',
+      status: 'completed', completed_at: new Date('2026-11-17T13:35:00.000Z'),
+    });
+    await database('service_records').insert({
+      id: sr1, customer_id: owner.id, service_date: '2026-11-17', status: 'completed', ended_at: endedAt,
+    });
+    await database('invoices').insert({ id: randomUUID(), service_record_id: sr1, status: 'paid', total: 180 });
+    await database('estimate_actuals').insert({
+      id: randomUUID(), estimate_id: est1, customer_id: owner.id, service_record_id: sr1, scheduled_service_id: ss1,
+      service_line: 'pest', service_date: '2026-11-17',
+    });
+
+    const est2 = randomUUID();
+    const sr2 = randomUUID();
+    const ss2 = randomUUID();
+    const schedCompletedAt = new Date('2026-11-18T14:05:00.000Z');
+    await database('estimates').insert({ id: est2, estimate_data: JSON.stringify({}) });
+    await database('scheduled_services').insert({
+      id: ss2, customer_id: owner.id, service_type: 'Quarterly Pest', scheduled_date: '2026-11-18',
+      status: 'completed', completed_at: schedCompletedAt,
+    });
+    await database('service_records').insert({
+      id: sr2, customer_id: owner.id, service_date: '2026-11-18', status: 'completed',
+    });
+    await database('invoices').insert({ id: randomUUID(), service_record_id: sr2, status: 'paid', total: 190 });
+    await database('estimate_actuals').insert({
+      id: randomUUID(), estimate_id: est2, customer_id: owner.id, service_record_id: sr2, scheduled_service_id: ss2,
+      service_line: 'pest', service_date: '2026-11-18',
+    });
+
+    const out = await _private.collectCandidates('completed_job_revenue', RANGE);
+    const byTx = new Map(out.map((item) => [item.transactionId, item]));
+    expect(byTx.get(`waves_completed_job:${sr1}`).eventTimestamp).toBe('2026-11-17T13:30:00.000Z');
+    expect(byTx.get(`waves_completed_job:${sr2}`).eventTimestamp).toBe('2026-11-18T14:05:00.000Z');
   });
 });

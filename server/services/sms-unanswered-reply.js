@@ -395,7 +395,19 @@ function factsReadAt(row, snapshot) {
  * the effective one, the judge backstop is clear for the intent, and none of
  * the customer's visits changed after the facts were read. Fail closed.
  */
-async function readinessRefusal({ row, meta, snapshot, requireFingerprint = true }) {
+function checkBackstopOutcome(backstop, allowBackstopWarmup) {
+  const backstopJudged = backstop.judge?.judged ?? 0;
+  if (backstop.clear) return { refused: false, backstopWarmup: false, backstopJudged };
+  // Live sending NEVER bypasses the 30-draft safety backstop; only shadow log-only
+  // mode may record candidates while a fresh prompt cohort warms up with 0 unsafe drafts.
+  const shadowWarmupAllowed = allowBackstopWarmup === true
+    && sweepMode() === 'shadow'
+    && backstop.warmupOnly === true;
+  if (!shadowWarmupAllowed) return { refused: true, backstopWarmup: false, backstopJudged };
+  return { refused: false, backstopWarmup: true, backstopJudged };
+}
+
+async function readinessRefusal({ row, meta, snapshot, requireFingerprint = true, allowBackstopWarmup }) {
   const autoSend = require('./sms-auto-send');
   const profile = await autoSend.pinDraftVoiceProfile({
     intent: row.detected_intent,
@@ -426,7 +438,8 @@ async function readinessRefusal({ row, meta, snapshot, requireFingerprint = true
     intent: row.detected_intent,
     voiceProfileVersion: profile.version,
   });
-  if (!backstop.clear) return { reason: 'backstop_not_clear' };
+  const backstopState = checkBackstopOutcome(backstop, allowBackstopWarmup);
+  if (backstopState.refused) return { reason: 'backstop_not_clear' };
 
   const changed = await accountChangedSince(db, { customerId: row.customer_id, factsAt: factsReadAt(row, snapshot) });
   if (changed) {
@@ -436,7 +449,7 @@ async function readinessRefusal({ row, meta, snapshot, requireFingerprint = true
     const facts = await factsFingerprintRefusal(db, { customerId: row.customer_id, stamp: jsonObject(meta.unanswered) });
     if (facts) return { reason: facts };
   }
-  return { reason: null };
+  return { reason: null, backstopWarmup: backstopState.backstopWarmup, backstopJudged: backstopState.backstopJudged };
 }
 
 /**
@@ -777,24 +790,38 @@ async function checkShadowThreadActivity(row) {
   return (await callSinceInbound(db, { threadLast10, customerId: row.customer_id, smsLogId: row.sms_log_id })) ? 'call_since_inbound' : null;
 }
 
-function unevaluableShadowChecks(meta, snapshot, row, verifiedFingerprint) {
+function unevaluableShadowChecks(meta, snapshot, row, verifiedFingerprint, { backstopWarmup = false } = {}) {
   const stamp = jsonObject(meta?.unanswered) || {};
   const gaps = [];
   if (!verifiedFingerprint) gaps.push('facts_fingerprint');
   if (stamp.lint_pass !== true && !Array.isArray(snapshot?.comms_lint) && row?.draft_flags == null) gaps.push('comms_lint');
   if (stamp.verifier_enabled !== true) gaps.push('verifier_stamp');
+  if (backstopWarmup) gaps.push('judge_backstop_warmup');
   return gaps;
+}
+
+function buildShadowSnapshot({ row, meta, snapshot, hasFingerprint, readiness }) {
+  const backstopWarmup = readiness.backstopWarmup === true;
+  const unevaluable = unevaluableShadowChecks(meta, snapshot, row, hasFingerprint, { backstopWarmup });
+  return JSON.stringify({
+    draft_id: row.draft_id, suggestion_id: row.decision_id, wait_open_minutes: WAIT_OPEN_MINUTES,
+    facts_generated_at: snapshot.facts_generated_at,
+    policy_version: jsonObject(meta?.unanswered)?.policy_version || STAMP_VERSION,
+    shadow_parity: unevaluable.length === 0 ? 'full' : 'partial', unevaluable_live_checks: unevaluable,
+    ...(backstopWarmup ? { backstop_warmup: true, backstop_judged: readiness.backstopJudged } : {}),
+  });
 }
 
 async function recordShadowCandidate({ row, meta, snapshot = {} }) {
   if (sweepMode() !== 'shadow') return { recorded: false, reason: 'not_shadow' };
   const hasFingerprint = Boolean(jsonObject(meta?.unanswered)?.facts_fingerprint);
-  const readiness = await readinessRefusal({ row, meta, snapshot, requireFingerprint: hasFingerprint });
+  const readiness = await readinessRefusal({
+    row, meta, snapshot, requireFingerprint: hasFingerprint, allowBackstopWarmup: true,
+  });
   if (readiness.reason) return { recorded: false, reason: readiness.reason };
   const threadRefusal = await checkShadowThreadActivity(row);
   if (threadRefusal) return { recorded: false, reason: threadRefusal };
   const confidence = Number.isFinite(Number(row.confidence)) ? Number(row.confidence) : null;
-  const unevaluable = unevaluableShadowChecks(meta, snapshot, row, hasFingerprint);
   const inserted = await db('agent_decisions').insert({
     workflow: SHADOW_WORKFLOW, agent_name: 'Unanswered Reply Shadow', decision_version: STAMP_VERSION,
     mode: 'shadow', status: SHADOW_STATUS, entity_type: 'sms_log', entity_id: row.sms_log_id,
@@ -802,12 +829,7 @@ async function recordShadowCandidate({ row, meta, snapshot = {} }) {
     detected_intent: row.detected_intent, confidence, suggested_message: row.suggested_message,
     model: row.model ?? null, prompt_version: row.prompt_version ?? null,
     idempotency_key: `${SHADOW_WORKFLOW}:inbound:${row.sms_log_id}`,
-    input_snapshot: JSON.stringify({
-      draft_id: row.draft_id, suggestion_id: row.decision_id, wait_open_minutes: WAIT_OPEN_MINUTES,
-      facts_generated_at: snapshot.facts_generated_at,
-      policy_version: jsonObject(meta?.unanswered)?.policy_version || STAMP_VERSION,
-      shadow_parity: unevaluable.length === 0 ? 'full' : 'partial', unevaluable_live_checks: unevaluable,
-    }),
+    input_snapshot: buildShadowSnapshot({ row, meta, snapshot, hasFingerprint, readiness }),
   }).onConflict('idempotency_key').ignore().returning('id');
   return { recorded: inserted?.length > 0, reason: 'already_shadowed' };
 }

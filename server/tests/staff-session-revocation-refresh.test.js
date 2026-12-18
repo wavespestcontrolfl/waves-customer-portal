@@ -32,6 +32,10 @@ function createBuilder(table) {
           if (table === 'staff_revoked_tokens' && row?.jti) revokedStore.add(row.jti);
           return [];
         }),
+        merge: jest.fn(async () => {
+          if (table === 'staff_revoked_tokens' && row?.jti) revokedStore.add(row.jti);
+          return [];
+        }),
       })),
     })),
     del: jest.fn(async () => 0),
@@ -42,6 +46,7 @@ function createBuilder(table) {
 
 const mockDb = jest.fn((table) => createBuilder(table));
 mockDb.fn = { now: () => 'NOW()' };
+mockDb.raw = jest.fn((sql) => sql);
 
 jest.mock('../config', () => ({ jwt: { secret: SECRET } }));
 jest.mock('../models/db', () => mockDb);

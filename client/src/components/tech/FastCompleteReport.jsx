@@ -210,22 +210,63 @@ function noteBoxPhotoHold({ saving, aiDescribing, describing, removing }) {
   return '';
 }
 
+function adjustPhotoSavingCount(prev, photoId, delta) {
+  const key = String(photoId);
+  const nextCount = (prev[key] || 0) + delta;
+  const next = { ...prev };
+  if (nextCount > 0) next[key] = nextCount;
+  else delete next[key];
+  return next;
+}
+
+function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry, onConfirmRemove, onKeep }) {
+  if (!removing && !error && !readFailed) return null;
+  return (
+    <div className="tech-note-photo-after">
+      {readFailed && (
+        <div className="tech-note-photo-confirm">
+          <ActionFeedback error className="tech-visit-feedback">Couldn’t read the visit’s photos. Check the connection.</ActionFeedback>
+          <div className="tech-note-photo-confirm-actions">
+            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onRetry} disabled={disabled}>Read the photos again</Button>
+          </div>
+        </div>
+      )}
+      {removing && (
+        <div className="tech-note-photo-confirm" role="group" aria-label="Remove photo">
+          <p className="tech-visit-muted">Remove this photo? It’s deleted from the visit for good.</p>
+          <div className="tech-note-photo-confirm-actions">
+            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onConfirmRemove}>
+              Remove photo
+            </Button>
+            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onKeep}>Keep</Button>
+          </div>
+        </div>
+      )}
+      {error && <ActionFeedback error className="tech-visit-feedback">{error}</ActionFeedback>}
+    </div>
+  );
+}
+
 export function TechNoteBoxPhotos({
   serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold,
   nudgeText = null, captionPresets = [], inlineCaptions,
 }) {
   const [describing, setDescribing] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [savingCounts, setSavingCounts] = useState({});
+  const [deleting, setDeleting] = useState(false);
   const [removing, setRemoving] = useState(null);
   const [error, setError] = useState('');
   const aiDraft = useStagedPhotoAiDraft({ serviceId, request, photos, enabled: Boolean(inlineCaptions), onUpdate, onChanged });
-  const busy = disabled || saving || aiDraft.describing;
-  const hold = noteBoxPhotoHold({ saving, aiDescribing: aiDraft.describing, describing, removing });
+  const anySaving = deleting || Object.keys(savingCounts).length > 0;
+  const globalBusy = disabled || deleting || aiDraft.describing || (!inlineCaptions && anySaving);
+  const hold = noteBoxPhotoHold({ saving: anySaving, aiDescribing: aiDraft.describing, describing, removing });
   useEffect(() => { onHold(hold); }, [hold, onHold]);
   useEffect(() => () => onHold(''), [onHold]);
   const change = async (photo, options, applied) => {
     if (!photo?.id) return false;
-    setSaving(true);
+    const isDelete = options?.method === 'DELETE';
+    if (isDelete) setDeleting(true);
+    else setSavingCounts((prev) => adjustPhotoSavingCount(prev, photo.id, 1));
     setError('');
     try {
       const answer = await request(`/tech/services/${serviceId}/photos/${photo.id}`, options);
@@ -235,14 +276,16 @@ export function TechNoteBoxPhotos({
       setError(NOTE_PHOTO_ERRORS[err?.code] || 'Couldn’t save the photo change. Try again.');
       return false;
     } finally {
-      setSaving(false);
+      if (isDelete) setDeleting(false);
+      else setSavingCounts((prev) => adjustPhotoSavingCount(prev, photo.id, -1));
       onChanged();
     }
   };
   return (
     <>
       <NoteBoxPhotos
-        photos={photos} max={10} inlineCaptions={Boolean(inlineCaptions)} disabled={busy || !!removing} palette={NOTE_PHOTO_PALETTE}
+        photos={photos} max={10} inlineCaptions={Boolean(inlineCaptions)} disabled={globalBusy || !!removing}
+        savingKeys={inlineCaptions ? savingCounts : null} palette={NOTE_PHOTO_PALETTE}
         dictationServiceId={serviceId} addLockedWhileEditing onAdd={onAdd} onEditingChange={setDescribing}
         onDescribeWithAi={aiDraft.onDescribeWithAi} describing={aiDraft.describing} describeError={aiDraft.describeError}
         nudgeText={nudgeText} captionPresets={captionPresets}
@@ -256,39 +299,19 @@ export function TechNoteBoxPhotos({
         }}
         onRemove={(index) => { setError(''); setRemoving(photos[index] || null); }}
       />
-      {(removing || error || readFailed) && (
-        <div className="tech-note-photo-after">
-          {readFailed && (
-            <div className="tech-note-photo-confirm">
-              <ActionFeedback error className="tech-visit-feedback">Couldn’t read the visit’s photos. Check the connection.</ActionFeedback>
-              <div className="tech-note-photo-confirm-actions">
-                <Button type="button" variant="secondary" className="tech-visit-action" onClick={onRetry} disabled={disabled}>Read the photos again</Button>
-              </div>
-            </div>
-          )}
-          {removing && (
-            <div className="tech-note-photo-confirm" role="group" aria-label="Remove photo">
-              <p className="tech-visit-muted">Remove this photo? It’s deleted from the visit for good.</p>
-              <div className="tech-note-photo-confirm-actions">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="tech-visit-action"
-                  onClick={() => {
-                    const photo = removing;
-                    setRemoving(null);
-                    change(photo, { method: 'DELETE' }, (list) => list.filter((each) => each.id !== photo.id));
-                  }}
-                >
-                  Remove photo
-                </Button>
-                <Button type="button" variant="secondary" className="tech-visit-action" onClick={() => setRemoving(null)}>Keep</Button>
-              </div>
-            </div>
-          )}
-          {error && <ActionFeedback error className="tech-visit-feedback">{error}</ActionFeedback>}
-        </div>
-      )}
+      <TechNoteBoxPhotoFooter
+        readFailed={readFailed}
+        removing={removing}
+        error={error}
+        disabled={disabled}
+        onRetry={onRetry}
+        onKeep={() => setRemoving(null)}
+        onConfirmRemove={() => {
+          const photo = removing;
+          setRemoving(null);
+          change(photo, { method: 'DELETE' }, (list) => list.filter((each) => each.id !== photo.id));
+        }}
+      />
     </>
   );
 }
