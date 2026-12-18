@@ -230,7 +230,9 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       "You'll be texted a payment link.",
       'You will be emailed a booking link.',
       'You should receive a payment link shortly.',
+      'You will receive a payment link here shortly.',
       'Watch for a text.',
+      'Watch for a text here shortly.',
       'Your pay link is on its way.',
       'Your pay link will be on its way shortly.',
       'Your pay link should be coming soon.',
@@ -274,6 +276,7 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       'Your booking link is on its way and you can pay at portal.wavespestcontrol.com/pay.',
       "I'm sending your booking link now and you can pay at portal.wavespestcontrol.com/pay.",
       "I'll send a receipt (portal.wavespestcontrol.com/pay) and your booking link.",
+      "I'll send your pay link: portal.wavespestcontrol.com/pay and your booking link shortly.",
       'Pay at portal.wavespestcontrol.com and watch for a text with your booking link.',
     ]) {
       expect(validateGroundedSmsDraft({
