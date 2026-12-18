@@ -28,8 +28,15 @@ function isCommercialOneTimeItem(item) {
   return item?.isCommercial === true || item?.commercial === true;
 }
 
-function commercialOneTimeProfileFields(item) {
-  return isCommercialOneTimeItem(item) ? { commercial: true } : {};
+const NON_DISPATCHABLE_ONE_TIME_SERVICES = new Set([
+  'waveguard_setup',
+  'manual_discount',
+  'rodent_bundle_discount',
+  'rodent_guarantee',
+]);
+
+function commercialOneTimeProfileFields(item, estimateIsCommercial = false) {
+  return (isCommercialOneTimeItem(item) || estimateIsCommercial === true) ? { commercial: true } : {};
 }
 
 function isLawnKnockdownOneTimeItem(item = {}) {
@@ -38,8 +45,15 @@ function isLawnKnockdownOneTimeItem(item = {}) {
   return /\blawn\s+pest\s+knockdown\b/i.test(String(item.label || item.name || ''));
 }
 
+function isNonDispatchableFeeRow(item) {
+  const svc = String(item?.service || '').toLowerCase();
+  if (NON_DISPATCHABLE_ONE_TIME_SERVICES.has(svc)) return true;
+  const label = String(item?.label || item?.name || '').toLowerCase();
+  return /waveguard.*setup|setup\s+fee/i.test(label);
+}
+
 function isBillableOneTimeRow(item) {
-  if (!item || item.quoteRequired === true || item.kind === 'discount') return false;
+  if (!item || item.quoteRequired === true || item.kind === 'discount' || isNonDispatchableFeeRow(item)) return false;
   const amt = Number(item.amount ?? item.price ?? item.total);
   return (Number.isFinite(amt) && amt > 0) || item.kind === 'included' || item.serviceSpecificDiscountApplied === true;
 }
@@ -99,9 +113,72 @@ function oneTimeRowDisplayLabel(service, item, category, labelForCategory) {
   return label;
 }
 
-function profileDedupeKey(clean, catalogServiceKey) {
-  const suffix = String(catalogServiceKey || '').trim().toLowerCase();
-  return suffix ? `${clean.toLowerCase()}|${suffix}` : clean.toLowerCase();
+function profileDedupeKey(clean, catalogServiceKey, extraFields = {}) {
+  const suffix = String(catalogServiceKey || extraFields.treatmentType || '').trim().toLowerCase();
+  const disambig = suffix || (extraFields._rowDisambiguator ? String(extraFields._rowDisambiguator) : '');
+  return disambig ? `${clean.toLowerCase()}|${disambig}` : clean.toLowerCase();
+}
+
+const normLawnTreatment = (val) => (typeof val === 'string' ? val.trim().toLowerCase() : '') || null;
+
+function singleOneTimeLawnInputTreatment(svcs) {
+  if (!svcs || typeof svcs !== 'object') return null;
+  if (svcs.oneTimeLawn && !svcs.lawnPestControl) return normLawnTreatment(svcs.oneTimeLawn.treatmentType);
+  return svcs.lawnPestControl && !svcs.oneTimeLawn ? 'pest' : null;
+}
+
+function twoLineMixedLawnTreatment(svcs, lawnRows, item) {
+  if (!svcs || !svcs.oneTimeLawn || !svcs.lawnPestControl || lawnRows.length !== 2) return null;
+  const idx = lawnRows.indexOf(item);
+  if (idx === 0) return normLawnTreatment(svcs.oneTimeLawn.treatmentType) || 'weed';
+  return idx === 1 ? 'pest' : null;
+}
+
+function lawnTreatmentFromServices(svcs, lawnRows, item) {
+  return lawnRows.length === 1
+    ? singleOneTimeLawnInputTreatment(svcs)
+    : twoLineMixedLawnTreatment(svcs, lawnRows, item);
+}
+
+function legacyOneTimeLawnTreatment(estData, result, list, item) {
+  if (!estData || !Array.isArray(list)) return null;
+  const lawnRows = list.filter((r) => r && r.service === 'one_time_lawn');
+  if (result && result === estData.engineResult) {
+    const req = estData.engineInput || estData.engineInputs || {};
+    return lawnTreatmentFromServices(req.services || estData.services, lawnRows, item);
+  }
+  const replaySvcs = estData.engineInputs ? estData.engineInputs.services : null;
+  if (lawnRows.length === 2) return twoLineMixedLawnTreatment(replaySvcs, lawnRows, item);
+  if (lawnRows.length !== 1) return null;
+  const inputs = estData.inputs || {};
+  return normLawnTreatment(inputs.otLawnType ?? inputs.onetimeLawnType) || singleOneTimeLawnInputTreatment(replaySvcs);
+}
+
+function breakdownIdentityFields(item, service, estData, result, list) {
+  const catalogServiceKey = item.catalogServiceKey || null;
+  const directTreatment = service === 'one_time_lawn' && typeof item.treatmentType === 'string' && item.treatmentType.trim()
+    ? item.treatmentType.trim().toLowerCase()
+    : null;
+  const treatmentType = directTreatment || (service === 'one_time_lawn' && !catalogServiceKey
+    ? legacyOneTimeLawnTreatment(estData, result, list, item)
+    : null);
+  return { catalogServiceKey, ...(treatmentType ? { treatmentType } : {}) };
+}
+
+function registerBreakdownDedupe(seen, baseKey, catalogKey, rows) {
+  const existing = seen.get(baseKey);
+  if (!existing) {
+    seen.set(baseKey, { index: rows.length, keys: new Set(catalogKey ? [catalogKey] : []) });
+    return false;
+  }
+  if (!catalogKey || existing.keys.has(catalogKey)) return true;
+  if (existing.keys.size === 0) {
+    if (rows[existing.index]) rows[existing.index].catalogServiceKey = catalogKey;
+    existing.keys.add(catalogKey);
+    return true;
+  }
+  existing.keys.add(catalogKey);
+  return false;
 }
 
 module.exports = {
@@ -113,4 +190,6 @@ module.exports = {
   isSkippedOneTimeChoiceRow,
   oneTimeRowDisplayLabel,
   profileDedupeKey,
+  breakdownIdentityFields,
+  registerBreakdownDedupe,
 };

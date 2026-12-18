@@ -22060,43 +22060,7 @@ function deadAnimalBreakdownFields(item) {
 
 const isIncludedOneTimeRow = (row) => row?.serviceSpecificDiscountApplied === true || row?.memberFreeTier1WaspApplied === true;
 
-const normLawnTreatment = (val) => (typeof val === 'string' ? val.trim().toLowerCase() : '') || null;
-
-function singleOneTimeLawnInputTreatment(svcs) {
-  if (!svcs || typeof svcs !== 'object') return null;
-  if (svcs.oneTimeLawn && !svcs.lawnPestControl) return normLawnTreatment(svcs.oneTimeLawn.treatmentType);
-  return svcs.lawnPestControl && !svcs.oneTimeLawn ? 'pest' : null;
-}
-
-function legacyOneTimeLawnTreatment(estData, result, list) {
-  if (!estData || !Array.isArray(list)) return null;
-  if (list.filter((r) => r && r.service === 'one_time_lawn').length !== 1) return null;
-  // When engineResult IS the authoritative container (public-quote / agent draft), recover
-  // treatmentType for pre-PR compact rows from the frozen request inputs (engineInput / services).
-  if (result && result === estData.engineResult) {
-    const req = estData.engineInput || estData.engineInputs || {};
-    return singleOneTimeLawnInputTreatment(req.services || estData.services);
-  }
-  // When `result` is authoritative (admin estimate or SERVER-repriced draft), never borrow from
-  // a potentially stale `engineResult` / wizard `engineInput`; read admin `inputs` first, then
-  // server-replay `engineInputs` when admin `inputs` has no lawn type.
-  const inputs = estData.inputs || {};
-  const adminType = normLawnTreatment(inputs.otLawnType ?? inputs.onetimeLawnType);
-  if (adminType) return adminType;
-  const replaySvcs = estData.engineInputs && estData.engineInputs.services;
-  return replaySvcs ? singleOneTimeLawnInputTreatment(replaySvcs) : null;
-}
-
-function breakdownIdentityFields(item, service, estData, result, list) {
-  const catalogServiceKey = item.catalogServiceKey || null;
-  const directTreatment = service === 'one_time_lawn' && typeof item.treatmentType === 'string' && item.treatmentType.trim()
-    ? item.treatmentType.trim().toLowerCase()
-    : null;
-  const treatmentType = directTreatment || (service === 'one_time_lawn' && !catalogServiceKey
-    ? legacyOneTimeLawnTreatment(estData, result, list)
-    : null);
-  return { catalogServiceKey, ...(treatmentType ? { treatmentType } : {}) };
-}
+const { breakdownIdentityFields, registerBreakdownDedupe } = require('../services/scheduling/onetime-lawn-profile');
 
 function normalizeOneTimeBreakdown(estData) {
   // The authoritative container (estimate-result-container.js), the one the area add-on readers use.
@@ -22104,7 +22068,7 @@ function normalizeOneTimeBreakdown(estData) {
   if (!result) return { items: [], total: 0, quoteRequired: false, quoteRequiredItems: [] };
 
   const rows = [];
-  const seen = new Set();
+  const seen = new Map();
   const oneTime = result.oneTime && typeof result.oneTime === 'object' ? result.oneTime : null;
   const nestedOneTime = result.results?.oneTime && typeof result.results.oneTime === 'object'
     ? result.results.oneTime
@@ -22131,9 +22095,8 @@ function normalizeOneTimeBreakdown(estData) {
       const detail = isTermiteInstallItem({ ...item, label, service })
         ? formatTermiteBaitDetail(result.results?.tmBait, rawDetail)
         : (isMistingSystemIdentity(service) ? customerSafeMistingDetail(rawDetail) : rawDetail);
-      const key = [service || '', item.catalogServiceKey || '', label, amount, detail || ''].join('|');
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const baseKey = [service || '', label, amount, detail || ''].join('|');
+      if (registerBreakdownDedupe(seen, baseKey, item.catalogServiceKey || null, rows)) continue;
 
       rows.push({
         service,

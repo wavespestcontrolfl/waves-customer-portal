@@ -638,4 +638,124 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
     expect(profile.services[0].catalogServiceKey).toBeNull();
     expect(await catalogLinkForProfile(conn, profile)).toBeNull();
   });
+
+  test('keyed one-time row and unkeyed results.oneTime mirror deduplicate without doubling the accepted one-time total', () => {
+    const mirroredRoachData = {
+      result: {
+        oneTime: {
+          items: [{ service: 'pest_initial_roach', name: 'Cockroach Treatment Service', price: 200, catalogServiceKey: 'cockroach_control' }],
+          total: 200,
+        },
+        results: {
+          oneTime: {
+            items: [{ service: 'pest_initial_roach', name: 'Cockroach Treatment Service', price: 200 }],
+            total: 200,
+          },
+        },
+      },
+    };
+    const { normalizeOneTimeBreakdown } = require('../routes/estimate-public');
+    const breakdown = normalizeOneTimeBreakdown(mirroredRoachData);
+    expect(breakdown.items.filter((i) => i.service === 'pest_initial_roach')).toHaveLength(1);
+    expect(breakdown.total).toBe(200);
+  });
+
+  test('legacy pre-change mapped weed + knockdown estimate preserves both paid rows and recovers identities from engineInputs', async () => {
+    const conn = makeCatalogDb();
+    const legacyMixedMapped = {
+      id: 'est-legacy-mixed-mapped',
+      service_interest: 'One-Time Lawn',
+      estimate_data: {
+        engineInputs: {
+          services: {
+            oneTimeLawn: { treatmentType: 'weed', track: 'st_augustine' },
+            lawnPestControl: { track: 'st_augustine' },
+          },
+        },
+        result: {
+          oneTime: {
+            items: [
+              { service: 'one_time_lawn', name: 'One-Time Lawn', price: 215 },
+              { service: 'one_time_lawn', name: 'One-Time Lawn', price: 258 },
+            ],
+            total: 473,
+          },
+        },
+      },
+    };
+    const profile = resolveEstimateSlotProfile(legacyMixedMapped, { serviceMode: 'one_time' });
+    expect(profile.services).toHaveLength(2);
+    expect(profile.services[0].treatmentType).toBe('weed');
+    expect(profile.services[1].treatmentType).toBe('pest');
+    expect(profile.services[1].label).toBe('Lawn Pest Knockdown Service');
+    expect((await catalogLinkForProfile(conn, profile))?.service_key).toBe('lawn_care_one_time');
+
+    // Even without engineInputs, two distinct unkeyed one_time_lawn rows are never collapsed into one.
+    const legacyMixedNoInputs = {
+      id: 'est-legacy-mixed-no-inputs',
+      service_interest: 'One-Time Lawn',
+      estimate_data: {
+        result: {
+          oneTime: {
+            items: [
+              { service: 'one_time_lawn', name: 'One-Time Lawn', price: 215 },
+              { service: 'one_time_lawn', name: 'One-Time Lawn', price: 258 },
+            ],
+            total: 473,
+          },
+        },
+      },
+    };
+    const noInputsProfile = resolveEstimateSlotProfile(legacyMixedNoInputs, { serviceMode: 'one_time' });
+    expect(noInputsProfile.services).toHaveLength(2);
+  });
+
+  test('mapped recurring pest + lawnPestControl with WaveGuard setup fee skips unkeyed bundle primary and links lawn_pest_knockdown', async () => {
+    const conn = makeCatalogDb();
+    const pestPlusKdEng = generateEstimate({
+      ...RESIDENTIAL_HOME,
+      services: {
+        pest: {},
+        lawnPestControl: { track: 'st_augustine' },
+      },
+    });
+    const est = {
+      id: 'est-pest-kd-waveguard-setup',
+      show_one_time_option: true,
+      service_interest: 'Pest + Lawn Pest',
+      estimate_data: {
+        engineResult: pestPlusKdEng,
+        result: mapV1ToLegacyShape(pestPlusKdEng),
+      },
+    };
+    const profile = resolveEstimateSlotProfile(est, { serviceMode: 'one_time' });
+    expect(profile.services).toHaveLength(1);
+    expect(profile.services[0].catalogServiceKey).toBe('lawn_pest_knockdown');
+    expect((await catalogLinkForProfile(conn, profile))?.service_key).toBe('lawn_pest_knockdown');
+  });
+
+  test('authored commercial proposal with generic one_time_lawn row (no row-level isCommercial) never stamps a residential catalog row', async () => {
+    const conn = makeCatalogDb();
+    const commercialProposal = {
+      id: 'est-commercial-proposal-lawn',
+      service_interest: 'One-Time Lawn',
+      estimate_data: {
+        proposal: { enabled: true },
+        result: {
+          oneTime: {
+            items: [{
+              service: 'one_time_lawn',
+              name: 'One-Time Lawn',
+              price: 450,
+              catalogServiceKey: 'lawn_care_one_time',
+            }],
+            total: 450,
+          },
+        },
+      },
+    };
+    const profile = resolveEstimateSlotProfile(commercialProposal, { serviceMode: 'one_time' });
+    expect(profile.services[0].commercial).toBe(true);
+    expect(await catalogLinkForProfile(conn, profile)).toBeNull();
+  });
 });
