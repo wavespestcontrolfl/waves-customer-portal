@@ -15920,7 +15920,7 @@ export function CompletionPanel({
     reviewTiming,
     reviewCustomAt,
     visitComposer.reviewCustomNote,
-    visitComposer.reviewDelayDays,
+    visitComposer.reviewDelayDays, visitComposer.reviewChannel, visitComposer.reviewFollowupCount,
     visitComposer.followups,
     oneTimeRecapOnly,
     offerInspectionCredit,
@@ -22495,7 +22495,7 @@ export function CompletionPanel({
                 reviewTiming={reviewTiming} setReviewTiming={setReviewTiming} reviewCustomAt={reviewCustomAt} setReviewCustomAt={setReviewCustomAt}
                 reviewTimingOptions={REVIEW_TIMING_OPTIONS} reviewTimingHintText={reviewTimingHintText} isMobile={isMobile}
                 inputStyle={mInput} hintStyle={{ gridColumn: "1 / -1", fontFamily: font, fontSize: 14, color: M.ink3 }}
-                margin="0 0 8px 30px" maxCustomAt={`${etDateString(new Date(Date.now() + MAX_REVIEW_DELAY_MS))}T23:59`}
+                margin="0 0 8px 30px" maxCustomAt={`${etDateString(new Date(Date.now() + MAX_REVIEW_DELAY_MS))}T23:59`} request={adminFetch}
               />
             </Field>
             {/* Next visit */}
@@ -24788,7 +24788,7 @@ export function CompletionPanel({
             reviewTiming={reviewTiming} setReviewTiming={setReviewTiming} reviewCustomAt={reviewCustomAt} setReviewCustomAt={setReviewCustomAt}
             reviewTimingOptions={REVIEW_TIMING_OPTIONS} reviewTimingHintText={reviewTimingHintText} isMobile={isMobile}
             inputStyle={inputStyle} hintStyle={{ gridColumn: "1 / -1", fontSize: 14, color: D.muted }}
-            margin="-4px 0 12px 30px"
+            margin="-4px 0 12px 30px" request={adminFetch}
           />
           {/* Next Visit Prompt */}
           {nextVisit && (
