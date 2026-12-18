@@ -298,7 +298,7 @@ function screenNonSmsCommLine(rawLine, codes, screenBody) {
   const [, label, day, body] = match;
   if (screenBody(body, { codes }) !== 'ok') return null;
   const safeBody = redactAccessCodes(body).replace(/\s+/g, ' ').trim();
-  return safeBody ? { day, line: cutAtWord(`${label} ${day}: ${safeBody}`, RECENT_COMMS_MAX_CHARS) } : null;
+  return safeBody ? { day, ts: Date.parse(`${day}T12:00:00Z`) || 0, line: cutAtWord(`${label} ${day}: ${safeBody}`, RECENT_COMMS_MAX_CHARS) } : null;
 }
 
 async function loadGatedRecentSmsEntries(knex, service, visitTexts) {
@@ -315,9 +315,10 @@ async function loadGatedRecentSmsEntries(knex, service, visitTexts) {
     .filter((t) => t?.direction === 'inbound' && String(t?.body || '').trim())
     .map((t) => {
       const atDate = t.at instanceof Date ? t.at : new Date(t.at);
-      const day = Number.isNaN(atDate.getTime()) ? '' : (etDateString(atDate) || '');
+      const ts = atDate.getTime();
+      const day = Number.isNaN(ts) ? '' : (etDateString(atDate) || '');
       const safeBody = redactAccessCodes(String(t.body || '')).replace(/\s+/g, ' ').trim();
-      return day && safeBody ? { day, line: cutAtWord(`Customer text ${day}: ${safeBody}`, RECENT_COMMS_MAX_CHARS) } : null;
+      return day && safeBody ? { day, ts, line: cutAtWord(`Customer text ${day}: ${safeBody}`, RECENT_COMMS_MAX_CHARS) } : null;
     })
     .filter(Boolean);
   return { unavailable: false, entries };
@@ -347,7 +348,7 @@ async function loadRecentCustomerCommsField(knex, service, opts) {
       .map((line) => screenNonSmsCommLine(line, codes, screenBodyForTechnician))
       .filter(Boolean);
     const items = [...smsRes.entries, ...nonSmsEntries]
-      .sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0))
+      .sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : b.ts - a.ts))
       .slice(0, RECENT_COMMS_MAX_ITEMS)
       .map((entry) => entry.line);
     return items.length ? { recentCustomerComms: items } : {};

@@ -4101,17 +4101,16 @@ function recapStatusForReason(reason) {
   return 400;
 }
 
-async function loadPestRecapHandoff(req, ctx) {
-  const handoff = await require('../services/closeout-handoff').handoffContextField(db, ctx, null, { includeRecentComms: true });
-  if (!handoff.recentCustomerComms || req.techRole === 'admin') return handoff;
-  const omit = () => { const { recentCustomerComms: _omitted, ...rest } = handoff; return rest; };
+async function stripRecentCommsIfReassigned(req, ctx, payload) {
+  if (!payload.recentCustomerComms || req.techRole === 'admin') return payload;
+  const omit = () => { const { recentCustomerComms: _omitted, ...rest } = payload; return rest; };
   const day = dateOnlyString(ctx.service?.scheduledDate);
   if (!ctx.service?.id || !ctx.service?.customerId || !day) return omit();
   try {
     const still = await db('scheduled_services')
       .where({ id: ctx.service.id, customer_id: ctx.service.customerId, scheduled_date: day })
       .first('technician_id', 'status', 'scheduled_date');
-    return still && technicianVisitRowInScope(req, still) ? handoff : omit();
+    return still && technicianVisitRowInScope(req, still) ? payload : omit();
   } catch (err) {
     logger.warn(`[pest-recap/context] ownership recheck failed for ${ctx.service.id}: ${err?.code || 'Error'}`);
     return omit();
@@ -4140,14 +4139,21 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
       id: ctx.service?.id, customer_id: ctx.service?.customerId, property_id: ctx.service?.propertyId,
       scheduled_date: ctx.service?.scheduledDate,
     });
+    const [topchoice, handoff, treatmentAddons, undoSend] = await Promise.all([
+      require('../services/topchoice-yearly-count').autofillContextFields(ctx),
+      require('../services/closeout-handoff').handoffContextField(db, ctx, null, { includeRecentComms: true }),
+      require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
+      require('../services/staged-service-completion').undoSendContextField(db, ctx, req, 'pest'),
+    ]);
+    const safeHandoff = await stripRecentCommsIfReassigned(req, ctx, handoff);
     res.json({
       ...ctx,
       ...(taurusYearly ? { taurusYearly } : {}),
-      ...await require('../services/topchoice-yearly-count').autofillContextFields(ctx),
+      ...topchoice,
       ...require('../services/closeout-handoff').phase1ContextField(),
-      ...await loadPestRecapHandoff(req, ctx),
-      ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
-      ...await require('../services/staged-service-completion').undoSendContextField(db, ctx, req, 'pest'),
+      ...safeHandoff,
+      ...treatmentAddons,
+      ...undoSend,
       // The pest Fast Complete sheet shows its Wrap-up section (a sheet from before the section was permanent still reads this key).
       wrapUp: true,
       ...(gates.oneTapReportLive()

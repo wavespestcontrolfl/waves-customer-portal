@@ -2696,7 +2696,7 @@ function VisitTipAndBlogSection({ tips, blog, form, setCustomTip, tipBlog, locke
           mic={mic}
         />
       )}
-      {blog.available && (
+      {(blog.available || form.blogPost) && (
         <BlogPostSection
           quiet
           search={blog.search}
