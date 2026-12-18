@@ -10,25 +10,27 @@ const { etDateString, dateOnlyString, parseETDateTime } = require('../utils/date
 const { toE164 } = require('../utils/phone');
 const { parseHHMM } = require('./scheduling/window-rules');
 const { isWithinSendWindowET } = require('./messaging/send-window');
-const { sendCustomerMessage } = require('./messaging/send-customer-message');
+const { sendCustomerMessage, classifyDeliveryCertainty } = require('./messaging/send-customer-message');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { rowIsHeld, heldColumn } = require('./visit-hold');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
+const { countRestorations } = require('./cancel-generation-fence');
 const { getAppointmentContacts } = require('./customer-contact');
 const { propertyTextsEnforced, loadVisitProperties, overlayPropertyPrefs } = require('./property-notification-prefs');
 const {
-  MAX_AUTOFILL_SMS_PER_DAY, errorCode, hhmm, phoneLast10, rowEligibleForMove,
-  buildOfferMessage, lockAutofillKeys, isSlotWorkableAndOpen,
+  MAX_AUTOFILL_SMS_PER_DAY, MASS_CANCEL_WINDOW_MINUTES, errorCode, hhmm, phoneLast10, rowEligibleForMove,
+  isMassOrSeriesCancel, buildOfferMessage, lockAutofillKeys, isSlotWorkableAndOpen,
 } = require('./cancel-autofill');
 
 const ABANDONED_SENDING_MS = 15 * 60000;
 const parseSnap = (raw) => (!raw ? {} : (typeof raw === 'string' ? JSON.parse(raw) : raw));
 
-function visitMatchesSnapshot(visit, offer) {
+function visitMatchesSnapshot(visit, offer, technicianId) {
   const snap = parseSnap(offer.visit_snapshot);
   return Boolean(
     rowEligibleForMove(visit) && visit.is_recurring === true && !visit.is_callback && !rowIsHeld(visit)
+    && String(visit.technician_id || '') === String(technicianId)
     && dateOnlyString(visit.scheduled_date) === snap.date
     && hhmm(visit.window_start) === snap.start && hhmm(visit.window_end) === snap.end
     && visit.status === snap.status && String(visit.customer_id) === String(offer.customer_id)
@@ -37,14 +39,16 @@ function visitMatchesSnapshot(visit, offer) {
 }
 
 async function resolveWavesLine(conn, sendResult) {
+  if (sendResult?.channel === 'push' || sendResult?.provider === 'push') return null;
   const direct = sendResult?.from ? phoneLast10(sendResult.from) : null;
   if (direct) return direct;
   if (sendResult?.providerMessageId) {
     const row = await excludeUnresolvedSendReservations(conn('sms_log').where({ twilio_sid: sendResult.providerMessageId })).first('from_phone').catch(() => null);
     const logged = phoneLast10(row?.from_phone);
     if (logged) return logged;
+    return phoneLast10(process.env.TWILIO_PHONE_NUMBER);
   }
-  return phoneLast10(process.env.TWILIO_PHONE_NUMBER);
+  return null;
 }
 
 async function markOfferClosed(conn, offerId, status, reason, now) {
@@ -117,19 +121,33 @@ async function hasLiveContactPermission(conn, offer, visit, deps) {
   return getAppointmentContacts(visit, effectivePrefs).some((c) => c.role === 'primary');
 }
 
-async function validateOfferBeforeSend(conn, offer, campaign, { now, deps }) {
-  const cancelled = await conn('scheduled_services').where({ id: campaign.cancelled_service_id }).first('status');
-  if (!cancelled || cancelled.status !== 'cancelled') {
-    await expireCampaignAndPendingOffers(conn, campaign.id, 'cancelled_visit_restored', now);
+async function cancelledVisitStillValidForCampaign(conn, campaign, now, deps) {
+  const cancelled = await conn('scheduled_services').where({ id: campaign.cancelled_service_id })
+    .first('id', 'status', 'customer_id', 'technician_id', 'scheduled_date');
+  if (!cancelled || cancelled.status !== 'cancelled') return { ok: false, reason: 'cancelled_visit_restored' };
+  const expectedGen = Number(campaign.cancel_generation || 0);
+  if ((await (deps.countRestorations || countRestorations)(conn, campaign.cancelled_service_id)) !== expectedGen) {
     return { ok: false, reason: 'cancelled_visit_restored' };
+  }
+  if (await (deps.isMassOrSeriesCancel || isMassOrSeriesCancel)(conn, cancelled, now, { expectedGeneration: expectedGen, deps })) {
+    return { ok: false, reason: 'mass_or_series_cancel' };
+  }
+  return { ok: true };
+}
+
+async function validateOfferBeforeSend(conn, offer, campaign, { now, deps }) {
+  const cancelCheck = await cancelledVisitStillValidForCampaign(conn, campaign, now, deps);
+  if (!cancelCheck.ok) {
+    await expireCampaignAndPendingOffers(conn, campaign.id, cancelCheck.reason, now);
+    return cancelCheck;
   }
   const visit = await conn('scheduled_services as s').join('customers as c', 'c.id', 's.customer_id')
     .where('s.id', offer.scheduled_service_id)
-    .first('s.id', 's.customer_id', 's.property_id', 's.scheduled_date', 's.window_start', 's.window_end',
+    .first('s.id', 's.customer_id', 's.property_id', 's.technician_id', 's.scheduled_date', 's.window_start', 's.window_end',
       's.status', 's.visit_id', 's.service_type', 's.is_recurring', 's.is_callback',
       's.auto_dispatch_locked', 's.auto_dispatch_excluded', 's.source_action', 's.customer_confirmed',
       'c.first_name', 'c.last_name', 'c.phone', 'c.active as customer_active', 'c.deleted_at as customer_deleted_at', ...heldColumn('s.'));
-  if (!visitMatchesSnapshot(visit, offer) || phoneLast10(visit.phone) !== offer.phone_last10) {
+  if (!visitMatchesSnapshot(visit, offer, campaign.technician_id) || phoneLast10(visit.phone) !== offer.phone_last10) {
     await markOfferClosed(conn, offer.id, 'expired', 'visit_changed', now);
     return { ok: false, reason: 'visit_changed' };
   }
@@ -159,8 +177,13 @@ async function validateOfferBeforeSend(conn, offer, campaign, { now, deps }) {
 async function recordSendOutcome(conn, offer, res, now) {
   const outcome = res || {};
   const code = outcome.code || 'send_failed';
-  if (outcome.sent === true && outcome.deliveryOutcome !== 'not_sent') {
+  const certainty = classifyDeliveryCertainty(outcome);
+  if (certainty === 'sent') {
     const wavesLine = await resolveWavesLine(conn, outcome);
+    if (!wavesLine) {
+      await markOfferClosed(conn, offer.id, 'blocked', 'non_sms_channel', now);
+      return { sent: false, status: 'blocked', reason: 'non_sms_channel' };
+    }
     const sentAt = outcome.sentAt ? new Date(outcome.sentAt) : now;
     await conn('cancel_autofill_offers').where({ id: offer.id }).update({
       status: conn.raw("CASE WHEN status = 'sending' THEN 'sent' ELSE status END"),
@@ -168,11 +191,11 @@ async function recordSendOutcome(conn, offer, res, now) {
     });
     return { sent: true, status: 'sent', wavesLine };
   }
-  if (outcome.deliveryOutcome === 'not_sent' && code === 'QUIET_HOURS_HOLD' && outcome.deferred === true) {
+  if (certainty === 'not_sent' && code === 'QUIET_HOURS_HOLD' && outcome.deferred === true) {
     await conn('cancel_autofill_offers').where({ id: offer.id, status: 'sending' }).update({ status: 'pending_send', updated_at: now });
     return { sent: false, status: 'pending_send', reason: code };
   }
-  if (outcome.deliveryOutcome === 'uncertain') {
+  if (certainty === 'unknown') {
     await conn('cancel_autofill_offers').where({ id: offer.id }).update({
       status: conn.raw("CASE WHEN status = 'sending' THEN 'uncertain' ELSE status END"),
       sent_at: conn.raw('COALESCE(sent_at, ?)', [now]), closed_at: conn.raw('COALESCE(closed_at, ?)', [now]),
@@ -202,10 +225,11 @@ async function sendOneAutofillOffer(conn, offer, campaign, { now = new Date(), d
       to: toE164(check.visit.phone) || `+1${offer.phone_last10}`, customerId: offer.customer_id,
       appointmentId: offer.scheduled_service_id, identityTrustLevel: 'service_contact_authorized',
       entryPoint: 'cancel_autofill_offer', body, enforceMoveHold: true,
-      metadata: { cancelAutofillCampaignId: campaign.id, cancelAutofillOfferId: offer.id },
+      metadata: { original_message_type: 'cancel_autofill_offer', cancelAutofillCampaignId: campaign.id, cancelAutofillOfferId: offer.id },
     });
     return recordSendOutcome(conn, offer, res, now);
   } catch (err) {
+    if (err?.providerOutcome) return recordSendOutcome(conn, offer, err.providerOutcome, now);
     logger.warn(`[cancel-autofill] send failed for offer ${offer.id}: ${errorCode(err)}`);
     await markOfferClosed(conn, offer.id, 'failed', errorCode(err), now).catch(() => {});
     return { sent: false, status: 'failed', reason: errorCode(err) };
@@ -230,15 +254,17 @@ async function drainPendingCancelAutofillOffers({ conn = db, now = new Date(), d
     const expired = await expireStaleCampaigns(conn, now);
     if (!featureGates.cancelAutofillSmsLive?.()) return { expired, sent: 0, skipped: 'not_live' };
     if (!(deps.isWithinSendWindowET || isWithinSendWindowET)(now)) return { expired, sent: 0, skipped: 'outside_send_window' };
+    const burstCutoff = new Date(now.getTime() - MASS_CANCEL_WINDOW_MINUTES * 60000);
     const pending = await conn('cancel_autofill_offers as o').join('cancel_autofill_campaigns as c', 'c.id', 'o.campaign_id')
       .where({ 'o.status': 'pending_send', 'c.status': 'open', 'c.mode': 'live' }).where('c.expires_at', '>', now)
+      .where('c.created_at', '<=', burstCutoff)
       .orderBy('o.created_at', 'asc').limit(MAX_AUTOFILL_SMS_PER_DAY * 2)
-      .select('o.*', 'c.cancelled_service_id', 'c.technician_id', 'c.slot_date', 'c.slot_start', 'c.slot_end', 'c.slot_duration_min', 'c.status as campaign_status', 'c.expires_at');
+      .select('o.*', 'c.cancelled_service_id', 'c.cancel_generation', 'c.technician_id', 'c.slot_date', 'c.slot_start', 'c.slot_end', 'c.slot_duration_min', 'c.status as campaign_status', 'c.expires_at');
     let sent = 0;
     for (const row of pending) {
       const campaign = {
-        id: row.campaign_id, cancelled_service_id: row.cancelled_service_id, technician_id: row.technician_id,
-        slot_date: row.slot_date, slot_start: row.slot_start, slot_end: row.slot_end,
+        id: row.campaign_id, cancelled_service_id: row.cancelled_service_id, cancel_generation: row.cancel_generation,
+        technician_id: row.technician_id, slot_date: row.slot_date, slot_start: row.slot_start, slot_end: row.slot_end,
         slot_duration_min: row.slot_duration_min, status: row.campaign_status, expires_at: row.expires_at,
       };
       const out = await sendOneAutofillOffer(conn, row, campaign, { now, deps });
@@ -253,8 +279,8 @@ async function drainPendingCancelAutofillOffers({ conn = db, now = new Date(), d
 }
 
 async function runScheduledAutofillDrain() {
+  if (!featureGates.cancelAutofillSmsEnabled?.()) return { expired: 0, sent: 0, recovered: 0, skipped: 'gate_off' };
   const recovered = await require('./cancel-autofill-reply').finishPendingAutofillMoveEffects();
-  if (!featureGates.cancelAutofillSmsEnabled?.()) return { expired: 0, sent: 0, recovered, skipped: 'gate_off' };
   const out = await drainPendingCancelAutofillOffers();
   if (out.sent > 0) logger.info(`[sms-offer-ledger-backfill] sent ${out.sent} cancel autofill offer(s)`);
   return { ...out, recovered };

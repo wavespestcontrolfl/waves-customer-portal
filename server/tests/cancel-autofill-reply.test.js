@@ -36,6 +36,8 @@ function makeChain(rows = [], { countVal = 0, returningRows = null } = {}) {
     whereRaw: jest.fn(() => chain),
     orderBy: jest.fn(() => chain),
     limit: jest.fn(() => chain),
+    distinct: jest.fn(() => chain),
+    pluck: jest.fn(async () => rows),
     forUpdate: jest.fn(() => chain),
     select: jest.fn(() => chain),
     first: jest.fn(async () => (Array.isArray(rows) ? rows[0] || null : rows)),
@@ -86,7 +88,7 @@ describe('parseCancelAutofillIntent & Waves-only slot-taken copy', () => {
 
 describe('cancel-autofill-delivery (live send, 8 AM ET drain, quiet hours, 9/day cap)', () => {
   const campaign = {
-    id: 'camp-1', cancelled_service_id: 'svc-cancelled', technician_id: 'tech-1',
+    id: 'camp-1', cancelled_service_id: 'svc-cancelled', cancel_generation: 0, technician_id: 'tech-1',
     slot_date: '2026-12-22', slot_start: '10:00', slot_end: '11:00',
     status: 'open', expires_at: '2026-12-21T14:00:00.000Z',
   };
@@ -109,6 +111,10 @@ describe('cancel-autofill-delivery (live send, 8 AM ET drain, quiet hours, 9/day
     expect(await delivery.sendOneAutofillOffer(jest.fn(), offer, campaign, { now: nightET, deps: { sendCustomerMessage: sendSpy } }))
       .toEqual({ sent: false, reason: 'outside_send_window' });
     expect(sendSpy).not.toHaveBeenCalled();
+
+    // Gate OFF: runScheduledAutofillDrain exits with ZERO DB queries.
+    delete process.env.GATE_CANCEL_AUTOFILL_SMS;
+    expect(await delivery.runScheduledAutofillDrain()).toEqual({ expired: 0, sent: 0, recovered: 0, skipped: 'gate_off' });
   });
 
   test('enforces global 9/day ET cap under advisory lock', async () => {
@@ -133,9 +139,11 @@ describe('cancel-autofill-delivery (live send, 8 AM ET drain, quiet hours, 9/day
       const outcomeUpdate = makeChain([]);
       const smsLogRow = makeChain([{ from_phone: '+19412975749' }]);
       const connCalls = [
-        makeChain([{ status: 'cancelled' }]),
+        makeChain([{ id: 'svc-cancelled', status: 'cancelled', customer_id: 'cust-0', technician_id: 'tech-1', scheduled_date: '2026-12-22' }]),
+        makeChain([], { countVal: 0 }), // countRestorations === 0
+        makeChain(['svc-cancelled']), // single cancel (not a burst)
         makeChain([{
-          id: 'svc-cand', customer_id: 'cust-1', property_id: null, scheduled_date: '2026-12-24',
+          id: 'svc-cand', customer_id: 'cust-1', property_id: null, technician_id: 'tech-1', scheduled_date: '2026-12-24',
           window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null,
           service_type: 'Pest Control', is_recurring: true, is_callback: false,
           auto_dispatch_locked: false, auto_dispatch_excluded: false, source_action: null, customer_confirmed: true,
@@ -154,20 +162,30 @@ describe('cancel-autofill-delivery (live send, 8 AM ET drain, quiet hours, 9/day
       return { conn, outcomeUpdate };
     };
 
-    // 1) Happy live send (preserves terminal states via conditional SQL CASE)
+    // 1) Happy live send (preserves terminal states via conditional SQL CASE, sets original_message_type to block push downgrade)
     const okCtx = buildConn();
+    const okSendSpy = jest.fn(async () => ({ sent: true, deliveryOutcome: 'accepted', providerMessageId: 'SM123', sentAt: daytimeET.toISOString() }));
     const okRes = await delivery.sendOneAutofillOffer(okCtx.conn, offer, campaign, {
       now: daytimeET,
-      deps: {
-        isSlotWorkableAndOpen: jest.fn(async () => ({ ok: true })),
-        sendCustomerMessage: jest.fn(async () => ({ sent: true, deliveryOutcome: 'accepted', providerMessageId: 'SM123', sentAt: daytimeET.toISOString() })),
-      },
+      deps: { isSlotWorkableAndOpen: jest.fn(async () => ({ ok: true })), sendCustomerMessage: okSendSpy },
     });
     expect(okRes).toEqual({ sent: true, status: 'sent', wavesLine: '9412975749' });
+    expect(okSendSpy.mock.calls[0][0].metadata).toMatchObject({ original_message_type: 'cancel_autofill_offer' });
     expect(okCtx.outcomeUpdate._state.updates[0]).toMatchObject({
       status: "CASE WHEN status = 'sending' THEN 'sent' ELSE status END",
       provider_message_id: 'SM123', waves_line: '9412975749',
     });
+
+    // 1b) Thrown audit error carrying accepted providerOutcome still records sent (never discarded as failed)
+    const auditErrCtx = buildConn();
+    const auditErr = Object.assign(new Error('audit_write_failed'), {
+      providerOutcome: { sent: true, deliveryOutcome: 'accepted', providerMessageId: 'SM_AUD', sentAt: daytimeET.toISOString() },
+    });
+    const auditRes = await delivery.sendOneAutofillOffer(auditErrCtx.conn, offer, campaign, {
+      now: daytimeET,
+      deps: { isSlotWorkableAndOpen: jest.fn(async () => ({ ok: true })), sendCustomerMessage: jest.fn(async () => { throw auditErr; }) },
+    });
+    expect(auditRes).toEqual({ sent: true, status: 'sent', wavesLine: '9412975749' });
 
     // 2) QUIET_HOURS_HOLD reverts to pending_send (no sms_log lookup)
     const holdTrxCalls = [makeChain([campaign]), makeChain([], { countVal: 2 }), makeChain([], { returningRows: [{ id: 'off-1' }] })];
@@ -175,9 +193,11 @@ describe('cancel-autofill-delivery (live send, 8 AM ET drain, quiet hours, 9/day
     holdTrx.raw = jest.fn(async () => ({}));
     const holdUpdate = makeChain([]);
     const holdCalls = [
-      makeChain([{ status: 'cancelled' }]),
+      makeChain([{ id: 'svc-cancelled', status: 'cancelled', customer_id: 'cust-0', technician_id: 'tech-1', scheduled_date: '2026-12-22' }]),
+      makeChain([], { countVal: 0 }),
+      makeChain(['svc-cancelled']),
       makeChain([{
-        id: 'svc-cand', customer_id: 'cust-1', property_id: null, scheduled_date: '2026-12-24',
+        id: 'svc-cand', customer_id: 'cust-1', property_id: null, technician_id: 'tech-1', scheduled_date: '2026-12-24',
         window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null,
         service_type: 'Pest Control', is_recurring: true, is_callback: false,
         auto_dispatch_locked: false, auto_dispatch_excluded: false, source_action: null, customer_confirmed: true,
@@ -207,9 +227,11 @@ describe('cancel-autofill-delivery (live send, 8 AM ET drain, quiet hours, 9/day
     optTrx.raw = jest.fn(async () => ({}));
     const optClose = makeChain([]);
     const optCalls = [
-      makeChain([{ status: 'cancelled' }]),
+      makeChain([{ id: 'svc-cancelled', status: 'cancelled', customer_id: 'cust-0', technician_id: 'tech-1', scheduled_date: '2026-12-22' }]),
+      makeChain([], { countVal: 0 }),
+      makeChain(['svc-cancelled']),
       makeChain([{
-        id: 'svc-cand', customer_id: 'cust-1', property_id: null, scheduled_date: '2026-12-24',
+        id: 'svc-cand', customer_id: 'cust-1', property_id: null, technician_id: 'tech-1', scheduled_date: '2026-12-24',
         window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null,
         service_type: 'Pest Control', is_recurring: true, is_callback: false,
         auto_dispatch_locked: false, auto_dispatch_excluded: false, source_action: null, customer_confirmed: true,
@@ -242,7 +264,7 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
     visit_snapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed', customer_id: 'cust-1', visit_id: null, service_type: 'Pest Control' },
   };
   const campaign = {
-    id: 'camp-1', cancelled_service_id: 'svc-cancelled', technician_id: 'tech-1',
+    id: 'camp-1', cancelled_service_id: 'svc-cancelled', cancel_generation: 0, technician_id: 'tech-1',
     slot_date: '2026-12-22', slot_start: '10:00', slot_end: '11:00',
     status: 'open', expires_at: '2026-12-21T14:00:00.000Z',
   };
@@ -282,7 +304,7 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
   test('atomically claims winner via rebooker.reschedule (single-visit, customer_sms) and flips siblings to slot_taken', async () => {
     process.env.GATE_CANCEL_AUTOFILL_SMS = 'live';
     const svc = {
-      id: 'svc-cand', customer_id: 'cust-1', scheduled_date: '2026-12-24',
+      id: 'svc-cand', customer_id: 'cust-1', technician_id: 'tech-1', scheduled_date: '2026-12-24',
       window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null,
       is_recurring: true, is_callback: false, auto_dispatch_locked: false, auto_dispatch_excluded: false,
       source_action: null, customer_confirmed: true, customer_active: true, customer_deleted_at: null, customer_phone: '+19415550111',
@@ -332,8 +354,10 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
           loadById: jest.fn(async () => svc),
           pageEligibility: jest.fn(async () => ({ ok: true, missed: false })),
           bookingRange: jest.fn(() => ({ rangeFrom: '2026-12-19', rangeTo: '2027-01-15' })),
+          // Curated top-1 slots array recommends 14:00, while full days[].slots contains our valid 10:00 opening!
           buildAvailabilityForService: jest.fn(async () => ({
-            days: [{ date: '2026-12-22', slots: [{ start_time: '10:00', end_time: '11:00', technician_id: 'tech-1' }] }],
+            slots: [{ date: '2026-12-22', start_time: '14:00', end_time: '15:00', technician_id: 'tech-1' }],
+            days: [{ date: '2026-12-22', slots: [{ start_time: '10:00', end_time: '11:00', technician_id: 'tech-1' }, { start_time: '14:00', end_time: '15:00', technician_id: 'tech-1' }] }],
           })),
         },
         loadBookingConfig: jest.fn(async () => ({})),
@@ -357,9 +381,9 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
     expect(emitSpy).toHaveBeenCalledWith({ jobId: 'svc-cand', actorId: null });
   });
 
-  test('sends runner-up at most ONE polite slot-taken reply using live visit status and finishes pending move effects silently', async () => {
+  test('sends runner-up at most ONE polite slot-taken reply using live visit status, leaves failed sends unread, and finishes pending move effects silently', async () => {
     process.env.GATE_CANCEL_AUTOFILL_SMS = 'live';
-    const sendSpy = jest.fn(async () => ({ sent: true }));
+    const sendSpy = jest.fn(async () => ({ sent: true, deliveryOutcome: 'accepted' }));
     const slotClaimChain = makeChain([], { returningRows: [{ id: 'off-1' }] });
     const firstCalls = [
       makeChain([{ ...offer, status: 'slot_taken' }]),
@@ -375,13 +399,33 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
       fromPhone: '+19415550111', toPhone: '+19412975749', body: 'MOVE', messageSid: 'SM_RU_1', smsLogId: 'log-ru-1', now, dbh: dbh1,
       deps: { sendCustomerMessage: sendSpy },
     });
-    expect(r1).toEqual({ handled: true, outcome: 'slot_taken' });
+    expect(r1).toEqual({ handled: true, outcome: 'slot_taken', markRead: true });
     expect(slotClaimChain._state.whereIn).toContainEqual(['status', ['slot_taken', 'expired', 'cancelled']]);
     expect(sendSpy).toHaveBeenCalledTimes(1);
     expect(sendSpy.mock.calls[0][0]).toMatchObject({
       conversationalContext: true, entryPoint: 'cancel_autofill_slot_taken',
       body: 'Hi Jordan, this is Waves. That opening was just taken.',
     });
+
+    // Failed/blocked runner-up send releases slot_taken_notified_at and returns markRead=false so staff sees it unread!
+    const releaseChain = makeChain([]);
+    const failCalls = [
+      makeChain([{ ...offer, status: 'slot_taken' }]),
+      makeChain([{ id: 'cust-1', first_name: 'Jordan', phone: '+19415550111' }]),
+      makeChain([]),
+      makeChain([{ ...campaign, status: 'claimed' }]),
+      makeChain([], { returningRows: [{ id: 'off-1' }] }),
+      makeChain([{ scheduled_date: '2026-12-24', window_start: '13:00:00', status: 'confirmed', service_type: 'Pest Control' }]),
+      releaseChain,
+    ];
+    const dbhFail = jest.fn(() => failCalls.shift());
+    dbhFail.raw = jest.fn((sql) => sql);
+    const rFail = await reply.handleCancelAutofillReply({
+      fromPhone: '+19415550111', toPhone: '+19412975749', body: 'MOVE', messageSid: 'SM_RU_FAIL', smsLogId: 'log-ru-fail', now, dbh: dbhFail,
+      deps: { sendCustomerMessage: jest.fn(async () => ({ sent: false, blocked: true, deliveryOutcome: 'not_sent', code: 'SUPPRESSED' })) },
+    });
+    expect(rFail).toEqual({ handled: true, outcome: 'slot_taken', markRead: false });
+    expect(releaseChain._state.updates[0]).toMatchObject({ slot_taken_notified_at: null });
 
     // Second MOVE from same runner-up -> slot_taken_notified_at already set -> returning [] -> zero second text!
     const secondCalls = [

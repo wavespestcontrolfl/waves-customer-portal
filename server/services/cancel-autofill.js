@@ -331,6 +331,7 @@ async function findCancellationFillCandidates(conn, cancelledVisit, slot, opts =
   const preliminary = visits
     .map((v) => ({ ...v, phoneLast10: phoneLast10(v.row?.phone), daysUp: dayDiff(slot.slotDate, v.day) }))
     .filter((v) => v.phoneLast10 && String(v.row.customer_id) !== String(cancelledVisit.customer_id)
+      && String(v.candidate.service?.technician_id || '') === techId
       && rowEligibleForMove(v.candidate.service)
       && v.daysUp >= 1 && v.daysUp <= maxMoveUpDaysForVisit(v.candidate.service));
   if (!preliminary.length) return [];
@@ -370,14 +371,18 @@ function rowEligibleForMove(row) {
   return !(DISPATCH_OWNED_PENDING_SOURCE_ACTIONS.includes(row.source_action) && row.status === 'pending');
 }
 
-function rowMatchesSnapshot(row, snap, phoneKey) {
-  return Boolean(
-    rowEligibleForMove(row) && row.is_recurring === true && !row.is_callback
-    && phoneLast10(row.phone) === phoneKey && dateOnlyString(row.scheduled_date) === snap.date
-    && hhmm(row.window_start) === snap.start && hhmm(row.window_end) === snap.end
-    && row.status === snap.status && String(row.customer_id) === String(snap.customer_id)
-    && (row.visit_id ? String(row.visit_id) : null) === (snap.visit_id || null),
-  );
+function visitIdentityTuple(row) {
+  return [
+    dateOnlyString(row.scheduled_date), hhmm(row.window_start), hhmm(row.window_end),
+    row.status || '', String(row.customer_id || ''), row.visit_id ? String(row.visit_id) : '',
+  ].join('|');
+}
+
+function rowMatchesSnapshot(row, snap, phoneKey, technicianId = null) {
+  if (!rowEligibleForMove(row) || row.is_recurring !== true || row.is_callback) return false;
+  if (technicianId && String(row.technician_id || '') !== String(technicianId)) return false;
+  const expected = [snap.date, snap.start, snap.end, snap.status || '', String(snap.customer_id || ''), snap.visit_id ? String(snap.visit_id) : ''].join('|');
+  return phoneLast10(row.phone) === phoneKey && visitIdentityTuple(row) === expected;
 }
 
 function refitReloadedCandidate(reloaded, cand, { ctx, slot, block, now, today, deps }) {
@@ -392,7 +397,7 @@ function refitReloadedCandidate(reloaded, cand, { ctx, slot, block, now, today, 
 }
 
 async function revalidateCandidateRow(trx, cand, { freshRow, coVisitCustomers, prefsByCustomer, visitProps, addOns, ctx, slot, block, now, today, deps }) {
-  if (!rowMatchesSnapshot(freshRow, cand.visitSnapshot, cand.phoneLast10)) return null;
+  if (!rowMatchesSnapshot(freshRow, cand.visitSnapshot, cand.phoneLast10, block.techId)) return null;
   if (coVisitCustomers.has(`${cand.customerId}:${cand.visitSnapshot.date}`)) return null;
   if (!primaryQualifiesForVisit({ row: freshRow }, prefsByCustomer, visitProps)) return null;
   const to = `+1${cand.phoneLast10}`;
@@ -412,7 +417,7 @@ async function revalidateCandidatesUnderLock(trx, candidates, { visit, slot, ctx
   const svcIds = candidates.map((c) => c.scheduledServiceId);
   const custIds = [...new Set(candidates.map((c) => c.customerId))];
   const rows = await trx('scheduled_services as s').join('customers as c', 'c.id', 's.customer_id').whereIn('s.id', svcIds).forUpdate('s')
-    .select('s.id', 's.customer_id', 's.property_id', 's.scheduled_date', 's.window_start', 's.window_end', 's.status', 's.visit_id', 's.service_type',
+    .select('s.id', 's.customer_id', 's.property_id', 's.technician_id', 's.scheduled_date', 's.window_start', 's.window_end', 's.status', 's.visit_id', 's.service_type',
       's.is_recurring', 's.is_callback', 's.estimated_duration_minutes', 's.auto_dispatch_locked', 's.auto_dispatch_excluded', 's.source_action', 's.customer_confirmed',
       'c.phone', 'c.first_name', 'c.last_name', 'c.active as customer_active', 'c.deleted_at as customer_deleted_at', ...heldColumn('s.'));
   const byId = new Map(rows.map((r) => [String(r.id), r]));
@@ -529,12 +534,6 @@ async function evaluateCancellationEligibility(conn, jobId, now, deps, suppressN
   return { visit, slot: timing.slot, expiresAt: timing.expiresAt, ctx: workable.ctx };
 }
 
-async function maybeDispatchLive(conn, mode, persisted, now, deps) {
-  if (mode !== 'live' || !persisted.offers.length) return null;
-  const dispatch = deps.dispatchLiveCampaignOffers || require('./cancel-autofill-delivery').dispatchLiveCampaignOffers;
-  return dispatch(conn, persisted.campaign, persisted.offers, { now, deps });
-}
-
 async function onVisitCancelledForAutofill(jobId, opts = {}) {
   const mode = featureGates.cancelAutofillSmsMode();
   if (mode === 'off') return { skipped: 'gate_off' };
@@ -546,11 +545,8 @@ async function onVisitCancelledForAutofill(jobId, opts = {}) {
     const candidates = await finder(conn, check.visit, check.slot, { now, shadowMode: mode !== 'live', ctx: check.ctx, deps });
     const persisted = await persistCampaign(conn, { ...check, candidates, mode, expectedGeneration, now, deps });
     if (!persisted.created) return { skipped: persisted.skipped || 'duplicate_campaign' };
-    const delivery = await maybeDispatchLive(conn, mode, persisted, now, deps);
     logger.info(`[cancel-autofill] recorded ${mode} campaign ${persisted.campaignId} for slot ${check.slot.slotDate} ${check.slot.slotStart} (${persisted.offerCount} candidate(s))`);
-    return delivery
-      ? { mode, campaignId: persisted.campaignId, offerCount: persisted.offerCount, delivery }
-      : { mode, campaignId: persisted.campaignId, offerCount: persisted.offerCount };
+    return { mode, campaignId: persisted.campaignId, offerCount: persisted.offerCount };
   } catch (err) {
     logger.warn(`[cancel-autofill] hook failed for ${jobId}: ${errorCode(err)}`);
     return { skipped: 'error', code: errorCode(err) };
@@ -560,7 +556,8 @@ async function onVisitCancelledForAutofill(jobId, opts = {}) {
 module.exports = {
   MAX_OFFERS_PER_CAMPAIGN, MAX_CAMPAIGNS_PER_TECH_DAY, MAX_AUTOFILL_SMS_PER_DAY, MAX_ADDED_DRIVE_MIN,
   COOLDOWN_DAYS, SHORT_CADENCE_MAX_MOVE_UP_DAYS, LONG_CADENCE_MAX_MOVE_UP_DAYS, LEAD_TIME_BEFORE_LOCK_HOURS,
-  ROUTE_OCCUPYING_FROM_STATUSES, errorCode, hhmm, phoneLast10, shortDayLabel, lockAutofillKeys, rowEligibleForMove,
+  MASS_CANCEL_WINDOW_MINUTES, ROUTE_OCCUPYING_FROM_STATUSES, errorCode, hhmm, phoneLast10, shortDayLabel,
+  lockAutofillKeys, rowEligibleForMove, isMassOrSeriesCancel,
   maxMoveUpDaysForVisit, campaignExpiresAt, buildVisitSnapshot, buildOfferMessage,
   resolveSlotBounds, slotCollidesWithRoute, isSlotWorkableAndOpen, findCancellationFillCandidates,
   onVisitCancelledForAutofill, invalidateRestoredVisitCampaign,

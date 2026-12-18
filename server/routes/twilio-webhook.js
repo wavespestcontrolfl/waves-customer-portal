@@ -2111,23 +2111,42 @@ router.post('/status', async (req, res) => {
 // what later readers (the scheduling decide sweep, the response policy) use
 // to leave the text alone. Three tries, since for lead intake it is the only
 // record that this text was consumed; never throws.
+async function markAutofillInboundRead(smsLogId, messageSid) {
+  await retypeConsumedInbound(smsLogId, 'reschedule_reply', 'cancel-autofill');
+  await db('sms_log').where({ id: smsLogId }).update({ is_read: true }).catch(() => {});
+  await updateByTwilioSid(messageSid, { is_read: true, read_at: new Date() }).catch(() => {});
+}
+
+async function finishAsyncAutofillReply({ reserved, smsLogEntry, MessageSid, From }) {
+  try {
+    const out = await require('../services/cancel-autofill-reply').processReservedAutofillReply({ ...reserved.context, fromPhone: From });
+    if (out?.handled && out?.markRead !== false) {
+      logger.info(`[cancel-autofill] reply handled (${out.outcome})`);
+      await markAutofillInboundRead(smsLogEntry.id, MessageSid);
+    }
+  } catch (e) { logger.error(`Cancel autofill async reply failed: ${e.message}`); }
+}
+
+async function tryReserveAutofillReply({ isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, res }) {
+  if (isAiNumber || staffSender || inboundMedia.length > 0) return false;
+  try {
+    const reserved = await require('../services/cancel-autofill-reply').reserveCancelAutofillReply({
+      fromPhone: From, toPhone: To, body: Body, messageSid: MessageSid, smsLogId: smsLogEntry.id, repliedAt: smsLogEntry.created_at,
+    });
+    if (!reserved?.matched) return false;
+    if (reserved.duplicate) await markAutofillInboundRead(smsLogEntry.id, MessageSid);
+    res.type('text/xml').send('<Response></Response>');
+    if (!reserved.duplicate) setImmediate(() => { void finishAsyncAutofillReply({ reserved, smsLogEntry, MessageSid, From }); });
+    return true;
+  } catch (e) {
+    logger.error(`Cancel autofill reply check failed: ${e.message}`);
+    return false;
+  }
+}
+
 async function handlePendingScheduleSmsReply({ customer, numberConfig, isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, fireContactCorrection, res }) {
   if (numberConfig.type !== 'location') return false;
-  if (!isAiNumber && !staffSender && inboundMedia.length === 0) {
-    try {
-      const autofill = await require('../services/cancel-autofill-reply').handleCancelAutofillReply({
-        fromPhone: From, toPhone: To, body: Body, messageSid: MessageSid, smsLogId: smsLogEntry.id, repliedAt: smsLogEntry.created_at,
-      });
-      if (autofill?.handled) {
-        logger.info(`[cancel-autofill] reply handled (${autofill.outcome})`);
-        await retypeConsumedInbound(smsLogEntry.id, 'reschedule_reply', 'cancel-autofill');
-        await db('sms_log').where({ id: smsLogEntry.id }).update({ is_read: true }).catch(() => {});
-        await updateByTwilioSid(MessageSid, { is_read: true, read_at: new Date() }).catch(() => {});
-        res.type('text/xml').send('<Response></Response>');
-        return true;
-      }
-    } catch (e) { logger.error(`Cancel autofill reply check failed: ${e.message}`); }
-  }
+  if (await tryReserveAutofillReply({ isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, res })) return true;
   if (!customer) return false;
   try {
     const RescheduleSMS = require('../services/reschedule-sms');
