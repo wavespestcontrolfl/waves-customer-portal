@@ -10,22 +10,27 @@
  */
 const logger = require('./logger');
 const { scrubPansDetailed } = require('../utils/pan-scrub');
+const modelsConfig = require('../config/models');
+const { normalizeSmsPunctuation, validateProtectedFacts } = require('../utils/dictation-format');
 
 const OPENAI_RESPONSES_API = 'https://api.openai.com/v1/responses';
-const DEFAULT_CLEANUP_MODEL = 'gpt-5-mini';
+const DEFAULT_CLEANUP_MODEL = modelsConfig.OPENAI_FAST_INTERACTIVE || modelsConfig.MODELS?.OPENAI_FAST_INTERACTIVE || 'gpt-5.6-luna';
 const MIN_CLEANUP_CHARS = 12;
-const CLEANUP_TIMEOUT_MS = 2500;
+const CLEANUP_TIMEOUT_MS = 4000;
 const CLEANUP_MIN_OUTPUT_TOKENS = 1024;
 const CLEANUP_MAX_OUTPUT_TOKENS = 2048;
 const REASONING_MODEL_RE = /^gpt-[56](?:\.|-|$)/i;
+const NO_REASONING_MODEL_RE = /^gpt-5\.6-(?:luna|terra)$/i;
 const META_PREFIX_RE = /^(here(?:'s| is)|cleaned(?:\s+text)?\s*:|output\s*:|transcript\s*:)/i;
 
 const CLEANUP_INSTRUCTIONS = [
-  'Clean up this raw speech-to-text dictation from Waves Pest Control staff.',
+  'Clean up this speech-to-text dictation from Waves Pest Control staff.',
   '- Remove filler words ("um", "uh", "er", and verbal-tic "like" / "you know").',
   '- Fix punctuation, capitalization, and run-on sentences.',
   '- Apply explicit spoken self-corrections (e.g. "Tuesday, no wait Wednesday" -> "Wednesday").',
-  '- Keep every customer name, staff name, address, phone number, dollar amount, date, product name, and pest name exact (unless explicitly self-corrected).',
+  '- Keep every number, clock time, fraction, gate code, dollar amount, date, negation ("not", "no", "never"), and commitment exact.',
+  '- Preserve existing paragraph breaks (blank lines). For multi-sentence SMS replies, insert a blank line at clear topic shifts (e.g. update -> question).',
+  '- If a spoken name is a clear phonetic mishearing of one of the verified names below, use the verified spelling. Never invent a name that was not spoken.',
   '- Preserve the speaker\'s meaning and wording. Do not summarize, add facts, or add commentary.',
   '- Return ONLY the cleaned text.',
 ].join('\n');
@@ -49,15 +54,63 @@ function extractOutputText(data) {
   return parts.join('').trim();
 }
 
+function buildCleanupInstructions({ context, channel } = {}) {
+  const lines = [CLEANUP_INSTRUCTIONS];
+  if (channel === 'sms') {
+    lines.push('Channel: Customer SMS reply (use plain ASCII punctuation, short scannable paragraphs).');
+  } else if (channel === 'tech_note') {
+    lines.push('Channel: Internal field tech note (keep product names, pests, and measurements exact).');
+  }
+  const customerNames = Array.isArray(context?.customerNames) ? context.customerNames.filter(Boolean).slice(0, 6) : [];
+  const staffNames = Array.isArray(context?.staffNames) ? context.staffNames.filter(Boolean).slice(0, 12) : [];
+  if (customerNames.length) lines.push(`Verified customer/household names: ${customerNames.join(', ')}.`);
+  if (staffNames.length) lines.push(`Verified staff names: ${staffNames.join(', ')}.`);
+  return lines.join('\n');
+}
+
 function isPlausibleCleanup(raw, cleaned) {
   if (!cleaned) return false;
   if (cleaned.length > Math.ceil(raw.length * 1.35) + 24) return false;
-  if (cleaned.length < Math.floor(raw.length * 0.45)) return false;
+  if (cleaned.length < Math.floor(raw.length * 0.55)) return false;
   if (META_PREFIX_RE.test(cleaned) && !META_PREFIX_RE.test(raw)) return false;
+  if (!validateProtectedFacts(raw, cleaned)) return false;
   return true;
 }
 
-async function cleanupDictationTranscript(rawText, { fetchImpl = fetch } = {}) {
+function buildCleanupPayload(raw, model, { context, channel }) {
+  const payload = {
+    model,
+    store: false,
+    instructions: buildCleanupInstructions({ context, channel }),
+    input: raw,
+    max_output_tokens: Math.min(
+      CLEANUP_MAX_OUTPUT_TOKENS,
+      Math.max(CLEANUP_MIN_OUTPUT_TOKENS, Math.ceil(raw.length / 2) + 512),
+    ),
+  };
+  if (REASONING_MODEL_RE.test(model)) {
+    payload.reasoning = { effort: NO_REASONING_MODEL_RE.test(model) ? 'none' : 'low' };
+  }
+  return payload;
+}
+
+function acceptCleanupCandidate(data, raw, channel) {
+  if ((data?.status && data.status !== 'completed') || data?.incomplete_details) {
+    logger.warn(`[dictation-cleanup] incomplete output status=${String(data?.status || 'unknown').slice(0, 30)} rawChars=${raw.length}`);
+    return { text: raw, cleaned: false };
+  }
+  const rawCandidate = extractOutputText(data);
+  const candidate = channel === 'sms' ? normalizeSmsPunctuation(rawCandidate) : rawCandidate;
+  if (!isPlausibleCleanup(raw, candidate)) {
+    logger.warn(`[dictation-cleanup] rejected output rawChars=${raw.length} outChars=${candidate.length}`);
+    return { text: raw, cleaned: false };
+  }
+  const scrubbed = scrubPansDetailed(candidate).text.trim();
+  if (!scrubbed) return { text: raw, cleaned: false };
+  return { text: scrubbed, cleaned: scrubbed !== raw };
+}
+
+async function cleanupDictationTranscript(rawText, { fetchImpl = fetch, context = null, channel = 'general' } = {}) {
   const raw = String(rawText || '').trim();
   if (raw.length < MIN_CLEANUP_CHARS) return { text: raw, cleaned: false };
   const apiKey = process.env.OPENAI_API_KEY;
@@ -66,20 +119,7 @@ async function cleanupDictationTranscript(rawText, { fetchImpl = fetch } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CLEANUP_TIMEOUT_MS);
   timer.unref?.();
-  const model = cleanupModel();
-  const payload = {
-    model,
-    store: false,
-    instructions: CLEANUP_INSTRUCTIONS,
-    input: raw,
-    max_output_tokens: Math.min(
-      CLEANUP_MAX_OUTPUT_TOKENS,
-      Math.max(CLEANUP_MIN_OUTPUT_TOKENS, Math.ceil(raw.length / 2) + 512),
-    ),
-  };
-  if (REASONING_MODEL_RE.test(model)) {
-    payload.reasoning = { effort: 'low' };
-  }
+  const payload = buildCleanupPayload(raw, cleanupModel(), { context, channel });
   try {
     const resp = await fetchImpl(OPENAI_RESPONSES_API, {
       method: 'POST',
@@ -94,19 +134,7 @@ async function cleanupDictationTranscript(rawText, { fetchImpl = fetch } = {}) {
       logger.warn(`[dictation-cleanup] upstream status=${resp.status} rawChars=${raw.length}`);
       return { text: raw, cleaned: false };
     }
-    const data = await resp.json();
-    if ((data?.status && data.status !== 'completed') || data?.incomplete_details) {
-      logger.warn(`[dictation-cleanup] incomplete output status=${String(data?.status || 'unknown').slice(0, 30)} rawChars=${raw.length}`);
-      return { text: raw, cleaned: false };
-    }
-    const candidate = extractOutputText(data);
-    if (!isPlausibleCleanup(raw, candidate)) {
-      logger.warn(`[dictation-cleanup] rejected output rawChars=${raw.length} outChars=${candidate.length}`);
-      return { text: raw, cleaned: false };
-    }
-    const scrubbed = scrubPansDetailed(candidate).text.trim();
-    if (!scrubbed) return { text: raw, cleaned: false };
-    return { text: scrubbed, cleaned: scrubbed !== raw };
+    return acceptCleanupCandidate(await resp.json(), raw, channel);
   } catch (err) {
     logger.warn(`[dictation-cleanup] failed name=${String(err?.name || 'Error').slice(0, 40)} rawChars=${raw.length}`);
     return { text: raw, cleaned: false };

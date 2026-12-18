@@ -230,7 +230,7 @@ describe('3. Owner exception brief — dedupe, money split, and read-only safety
     expect(queries[2].sql).toMatch(/GREATEST\(cc\.created_at/);
   });
 
-  test('composeNightlyAuditEmail omits Needs Adam when empty and includes it when present', () => {
+  test('composeNightlyAuditEmail keeps unrelated Needs Adam call/quote lines out of the dispatch audit email', () => {
     const base = {
       todayEt: '2026-12-04',
       run: { status: 'completed', total_evaluated: 10, total_skipped: 10, total_failed: 0 },
@@ -240,23 +240,16 @@ describe('3. Owner exception brief — dedupe, money split, and read-only safety
       unexpectedSms: [],
       overlaps: [],
       splitVisits: [],
-      ownerBrief: null,
-    };
-
-    const quiet = nightlyAuditEmail._private.composeNightlyAuditEmail(base);
-    expect(quiet.text).not.toContain('Needs Adam');
-    expect(quiet.html).not.toContain('Needs Adam');
-
-    const active = nightlyAuditEmail._private.composeNightlyAuditEmail({
-      ...base,
       ownerBrief: {
         priceSummary: { totalCount: 1, propertyCount: 1, underbilledCount: 1, underbilledTotal: 99, overbilledCount: 0, overbilledTotal: 0, missingPriceCount: 0, missingPriceTotal: 0 },
         urgentCalls: [],
         overduePromises: [],
         pendingPromptFixes: 0,
       },
-    });
-    expect(active.text).toContain('Needs Adam (Read-Only Exceptions):');
-    expect(active.html).toContain('Needs Adam (Read-Only Exceptions)');
+    };
+
+    const out = nightlyAuditEmail._private.composeNightlyAuditEmail(base);
+    expect(out.text).not.toContain('Needs Adam');
+    expect(out.html).not.toContain('Needs Adam');
   });
 });

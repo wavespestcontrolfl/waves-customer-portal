@@ -1,4 +1,4 @@
-import { usePhoneListReturn, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import { useRecentDays, usePhoneListReturn, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 // client/src/pages/admin/DispatchPageV2.jsx
@@ -38,6 +38,7 @@ import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBa
 import {
   useState,
   useEffect,
+  useLayoutEffect,
   useRef,
   useCallback,
   useMemo,
@@ -73,8 +74,8 @@ import RouteListDay, { DayLayoutToggle, useDayLayout } from "../../components/sc
 import TimeGridDays from "../../components/schedule/TimeGridDays";
 import MobileWeekGrid from "../../components/schedule/MobileWeekGrid";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
-import MobileDispatchList from "../../components/schedule/MobileDispatchList";
-import RouteFocus from "../../components/schedule/RouteFocus";
+import MobileDispatchList, { formatWindow, sortByWindow } from "../../components/schedule/MobileDispatchList";
+import RouteFocus, { PendingDayControls } from "../../components/schedule/RouteFocus";
 import QuickActionMenu from "../../components/schedule/QuickActionMenu";
 import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
@@ -517,6 +518,25 @@ function buildDispatchReminderProps({ remindersState, safeData, date, isMobile, 
     },
     modalProps: { isAdmin: isAdminRole, technicians, request: adminFetch, onSaved: refreshAll },
   };
+}
+
+function dayLabels(services = []) {
+  return sortByWindow(services).slice(0, 6).map((visit) => ({
+    id: visit.id, name: visit.customerName, detail: formatWindow(visit),
+  }));
+}
+
+function PendingSchedule({ date, place, recent, outlet, day, onShiftDay, onToday }) {
+  const phoneDay = outlet?.phoneLists && day;
+  const preview = place?.options.date === date ? place : phoneDay ? recent : null;
+  return (
+    <>
+      {phoneDay && <PendingDayControls date={date} onShiftDay={onShiftDay} onToday={onToday} />}
+      <PhoneListPreview place={preview} fallbackName="Visit">
+        <PhoneListLoading>Loading schedule…</PhoneListLoading>
+      </PhoneListPreview>
+    </>
+  );
 }
 
 export default function DispatchPageV2({
@@ -964,7 +984,7 @@ export default function DispatchPageV2({
     }
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     fetchSchedule(date);
   }, [date, fetchSchedule]);
 
@@ -1456,7 +1476,7 @@ export default function DispatchPageV2({
   );
 
   function shiftDate(dir) {
-    if (viewMode === "day") setDate(addDaysISO(date, dir));
+    if (viewMode === "day") setDate((current) => addDaysISO(current, dir));
     else if (viewMode === "week" || viewMode === "5day") setDate(addDaysISO(date, dir * 7));
     else setDate(addMonthsISO(date, dir));
   }
@@ -1469,11 +1489,11 @@ export default function DispatchPageV2({
   const dayServices = useMemo(() => (data?.services || []).map(service => ({
     ...service, readiness: readiness?.[service.id],
   })), [data?.services, readiness]);
+  const recentDay = useRecentDays({ outlet, date, ready: dayReady, getRows: dayLabels, offlineSnapshotAt, services: dayServices });
   if (loading && !isReferencePanel)
     return (
-      <PhoneListPreview place={place}>
-        <PhoneListLoading>Loading schedule…</PhoneListLoading>
-      </PhoneListPreview>
+      <PendingSchedule date={date} place={place} recent={recentDay} outlet={outlet} day={onDayBoard}
+        onShiftDay={shiftDate} onToday={() => setDate(formatDateISO(new Date()))} />
     );
   if (error && !isReferencePanel) {
     if (isRateLimitError(error)) {

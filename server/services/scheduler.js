@@ -933,6 +933,40 @@ async function runMorningEstimateSweeps() {
   }
 }
 
+async function runNightlyRetentionSweeps() {
+  const db = require('../models/db');
+  try {
+    const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+    const purged = await db('stripe_webhook_events').where('received_at', '<', cutoff).del();
+    if (purged > 0) {
+      logger.info(`[stripe-webhook-purge] Removed ${purged} stripe_webhook_events row(s) older than 90 days`);
+    }
+  } catch (err) {
+    logger.error(`Stripe webhook events purge failed: ${err.message}`);
+  }
+  // Same 90-day sweep for property_text_decisions (the ruling-R5 shadow
+  // log for appointment texts by saved property).
+  try {
+    const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+    if (await db.schema.hasTable('property_text_decisions')) {
+      const purged = await db('property_text_decisions').where('created_at', '<', cutoff).del();
+      if (purged > 0) logger.info(`[property-texts-purge] Removed ${purged} property_text_decisions row(s) older than 90 days`);
+    }
+  } catch (err) {
+    logger.error(`property_text_decisions purge failed: ${err.message}`);
+  }
+  // Ungated 60-day retention purge for ad_paid_clicks (runs regardless of
+  // GATE_AD_PAID_CLICKS so previously logged IP rows always age out on schedule).
+  try {
+    if (await db.schema.hasTable('ad_paid_clicks')) {
+      const purged = await require('./ads/paid-clicks').purgeExpiredPaidClicks(60);
+      if (purged > 0) logger.info(`[ad-paid-clicks-purge] Removed ${purged} ad_paid_clicks row(s) older than 60 days`);
+    }
+  } catch (err) {
+    logger.error(`ad_paid_clicks purge failed: ${err.message}`);
+  }
+}
+
 function initScheduledJobs() {
   const { isEnabled, logGateStatus } = require('../config/feature-gates');
   logGateStatus();
@@ -4895,33 +4929,7 @@ function initScheduledJobs() {
   // window is generous on purpose — operators can still grep for an event
   // ID weeks later without hitting a hole.
   // =========================================================================
-  cron.schedule('30 3 * * *', async () => {
-    try {
-      const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
-      const db = require('../models/db');
-      const purged = await db('stripe_webhook_events')
-        .where('received_at', '<', cutoff)
-        .del();
-      if (purged > 0) {
-        logger.info(`[stripe-webhook-purge] Removed ${purged} stripe_webhook_events row(s) older than 90 days`);
-      }
-    } catch (err) {
-      logger.error(`Stripe webhook events purge failed: ${err.message}`);
-    }
-    // Same 90-day sweep for property_text_decisions (the ruling-R5 shadow
-    // log for appointment texts by saved property): the review window is a
-    // week; 90 days keeps the flip's evidence around.
-    try {
-      const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
-      const db = require('../models/db');
-      if (await db.schema.hasTable('property_text_decisions')) {
-        const purged = await db('property_text_decisions').where('created_at', '<', cutoff).del();
-        if (purged > 0) logger.info(`[property-texts-purge] Removed ${purged} property_text_decisions row(s) older than 90 days`);
-      }
-    } catch (err) {
-      logger.error(`property_text_decisions purge failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('30 3 * * *', runNightlyRetentionSweeps, { timezone: 'America/New_York' });
 
   // Retired 2026-12-15 (owner Core Trim Pack): event-normalizer and
   // event-image-backfill crons removed (weekly local-events pipeline retired).

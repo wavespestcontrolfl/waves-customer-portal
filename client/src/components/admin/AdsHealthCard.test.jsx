@@ -155,4 +155,60 @@ describe('AdsHealthCard', () => {
     render(<AdsHealthCard />);
     expect(await screen.findByText('Ad health could not load: HTTP 500')).toBeInTheDocument();
   });
+
+  it('renders Repeat paid-click IPs with badges and Copy IP', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    reply(payload({
+      paidClicks: {
+        windowDays: 7,
+        repeatIps: [
+          {
+            ipBucket: '198.51.100.42',
+            distinctClicks: 3,
+            verifiedClicks: 2,
+            unverifiedClicks: 1,
+            hasWebdriver: true,
+            isMobileHint: true,
+            becameLead: true,
+            lastSeenAt: '2026-12-17T18:00:00.000Z',
+          },
+        ],
+      },
+    }));
+    render(<AdsHealthCard />);
+    expect(await screen.findByText('Repeat paid-click IPs (last 7 days)')).toBeInTheDocument();
+    expect(screen.getByText('198.51.100.42')).toBeInTheDocument();
+    expect(screen.getByText('Became lead')).toBeInTheDocument();
+    expect(screen.getByText('Mobile device (may share carrier IP)')).toBeInTheDocument();
+    expect(screen.getByText('Automated browser')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy IP' }));
+    expect(writeText).toHaveBeenCalledWith('198.51.100.42');
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
+
+  it('shows Copy failed instead of Copied when clipboard write rejects', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
+    reply(payload({
+      paidClicks: {
+        windowDays: 7,
+        repeatIps: [
+          {
+            ipBucket: '198.51.100.42',
+            distinctClicks: 2,
+            verifiedClicks: 1,
+            unverifiedClicks: 1,
+            hasWebdriver: false,
+            isMobileHint: false,
+            becameLead: false,
+            lastSeenAt: '2026-12-17T18:00:00.000Z',
+          },
+        ],
+      },
+    }));
+    render(<AdsHealthCard />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy IP' }));
+    expect(await screen.findByRole('button', { name: 'Copy failed' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument();
+  });
 });

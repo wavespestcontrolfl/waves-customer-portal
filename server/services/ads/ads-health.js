@@ -300,7 +300,7 @@ async function buildAdsHealth(now = new Date()) {
   const notes = [];
   const customer = getCustomer();
   const configured = Boolean(customer);
-  const [serving, disapprovals, uploadCheck, googleRows, budgetRows, holdRows, negativeRows, googleUploads, metaUploads] = await Promise.all([
+  const [serving, disapprovals, uploadCheck, googleRows, budgetRows, holdRows, negativeRows, googleUploads, metaUploads, paidClicks] = await Promise.all([
     configured ? servingSection() : null,
     configured ? disapprovalSection() : null,
     configured ? uploadCheckSection(customer) : null,
@@ -311,6 +311,7 @@ async function buildAdsHealth(now = new Date()) {
     // Live uploads only: Google validation runs (validate_only) and Meta test events are dry runs.
     attempt('Google upload counts', notes, null, () => uploadCounts(db('google_ads_conversion_uploads').where('validate_only', false), since)),
     attempt('Meta upload counts', notes, null, () => uploadCounts(db('meta_conversion_uploads').where('test_mode', false), since)),
+    attempt('Repeat paid-click IPs', notes, null, () => require('./paid-clicks').readRepeatPaidClickIps(now)),
   ]);
   const names = new Map((serving?.campaigns || []).map((c) => [c.id, c.name]));
   const googleNamed = googleRows.map(({ campaignId, ...row }) => ({
@@ -325,6 +326,7 @@ async function buildAdsHealth(now = new Date()) {
     generatedAt: now.toISOString(),
     google: { configured, serving, disapprovals, uploadCheck },
     uploads: { google: googleUploads, meta: metaUploads },
+    paidClicks,
     timeline,
     notes,
   };

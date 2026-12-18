@@ -101,6 +101,18 @@
       ]
     },
     {
+      "router": "server/routes/public-visit-check.js",
+      "mount": "/api/public/visit-check",
+      "reason": "First-party paid Google Ads click logger for repeat-IP click-fraud evidence on wavespestcontrol.com (owner-approved 2026-12-17, \"build both, use fable and astra as advisors\"). Neutral path avoids ad blockers. Dark behind GATE_AD_PAID_CLICKS (generic unknown-route 404 before limiter/parser while off); no-store/noindex + Cross-Origin-Resource-Policy: cross-origin; 30/min per-IP limiter via unauthenticatedAuthLimitKey; 1 KB text parser with inflate disabled; strict serialized https hub Origin check; GCLID-only payload; uniform 204 before bounded async insert under pg_try_advisory_xact_lock enforcing ET-day caps (2,000 global / 25 per IP bucket); UNIQUE(gclid, ip) dedupe; terminal generic 404; ungated 60-day daily purge. Dashboard evidence only (never triggers automatic alerts or IP exclusions). See docs/public-route-contracts.md.",
+      "routes": [
+        "POST /api/public/visit-check",
+        "USE /api/public/visit-check (express-rate-limit({ handler#8c637dbe }))",
+        "USE /api/public/visit-check (inline function#c72894ce)",
+        "USE /api/public/visit-check (inline function#e62cc15c)",
+        "USE /api/public/visit-check (inline function#e7d9b29e)"
+      ]
+    },
+    {
       "router": "server/routes/public-map-image.js",
       "mount": "/api/public/map-image",
       "reason": "Signed satellite image proxy: the lead-form lookup, customer service report and portal station map carry short-lived HMAC-signed paths (services/signed-map-image.js, key derived from REPORT_PIN_SECRET||JWT_SECRET, 2 h expiry; 24 h for the lead-form lookup) instead of Google Static Maps URLs that embedded the server Maps key. The route reads ONLY the signed token in the path — never a query param — rebuilds the keyless Static Maps URL from the signed, range-checked lat/lng/zoom/size/scale/maptype, appends the key inside the fetch and streams the bytes, so it cannot become an open proxy or SSRF. Every refusal (bad shape/signature, expired, no key, upstream failure) answers one generic 404 with no-store/no-referrer/CORP cross-origin; its own 60 req/min per-IP (IPv6 /64) limiter (429 stamped with the same headers) fronts the mount, which is mounted in server/index.js above the global cors(), the global limiter and the body parsers (so an OPTIONS preflight also gets the router's generic 404, not cors()'s 204); no server-side image cache. The router stamps the privacy headers and applies the limiter to EVERY request under the mount (any method/subpath, case-insensitive, trailing slash) and ends in a terminal catch-all that answers the same generic 404 for anything but a valid GET/HEAD /:token (the inline USE entries — header stamp, terminal 404, and a last error handler that turns any error, e.g. a malformed percent-encoding, into that same 404 — and the limiter USE entry). See docs/public-route-contracts.md.",

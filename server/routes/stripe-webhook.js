@@ -49,6 +49,12 @@ const OBSERVABLE_SETUP_INTENT_BRANCHES = new Set([
   'unknown',
 ]);
 const OBSERVABLE_SETUP_INTENT_RETRY_CLASSES = new Set(['expected_retry', 'unexpected_failure']);
+const OBSERVABLE_PAYMENT_INTENT_RETRY_CODES = new Set(['saved_card_attempt_active']);
+// An own-charge saved-card claim finishes in seconds (stale promotion is 5 min).
+// Events older than 10 min still hitting saved_card_attempt_active escalate back
+// to Sentry error severity under a dedicated stuck bucket.
+const EXPECTED_RETRY_SENTRY_ESCALATE_MS = 10 * 60 * 1000;
+const EXPECTED_RETRY_FUTURE_SKEW_MS = 5 * 60 * 1000;
 
 function safeSetupIntentBranchToken(value) {
   const token = safeErrorToken(value);
@@ -58,6 +64,20 @@ function safeSetupIntentBranchToken(value) {
 function safeSetupIntentRetryClass(value) {
   const token = safeErrorToken(value);
   return token && OBSERVABLE_SETUP_INTENT_RETRY_CLASSES.has(token) ? token : null;
+}
+
+function isYoungExpectedRetryEvent(event, nowMs = Date.now()) {
+  const createdSec = Number(event?.created);
+  if (!Number.isFinite(createdSec) || createdSec <= 0) return false;
+  const ageMs = nowMs - createdSec * 1000;
+  return ageMs >= -EXPECTED_RETRY_FUTURE_SKEW_MS && ageMs <= EXPECTED_RETRY_SENTRY_ESCALATE_MS;
+}
+
+function activeSavedCardAttemptRetryError(attemptId) {
+  const err = new Error(`Saved-card charge attempt ${attemptId} is still active; retry succeeded webhook`);
+  err.retryClass = 'expected_retry';
+  err.code = 'saved_card_attempt_active';
+  return err;
 }
 
 function annotateSetupIntentWebhookError(err, { handlerBranch = null, retryClass = null, reasonCode = null } = {}) {
@@ -71,19 +91,24 @@ function annotateSetupIntentWebhookError(err, { handlerBranch = null, retryClass
   return err;
 }
 
-function stripeWebhookSentryContext(event, err, safeName) {
-  const context = {
-    tags: { area: 'stripe-webhook' },
-    extra: {
-      eventType: event.type,
-      eventId: event.id,
-      errorName: safeName,
-      errorCode: safeErrorToken(err.code) ?? undefined,
-    },
-    fingerprint: ['stripe-webhook-handler', event.type, safeName],
-  };
-  if (event.type !== 'setup_intent.succeeded') return context;
+function applyPaymentIntentSentryContext(context, event, err, nowMs) {
+  const retryClass = safeSetupIntentRetryClass(err.retryClass);
+  const reasonCode = safeErrorToken(err.code);
+  if (retryClass !== 'expected_retry' || !OBSERVABLE_PAYMENT_INTENT_RETRY_CODES.has(reasonCode)) {
+    return context;
+  }
+  const young = isYoungExpectedRetryEvent(event, nowMs);
+  const finalRetryClass = young ? 'expected_retry' : 'stuck_retry';
+  const finalReasonCode = young ? reasonCode : 'saved_card_attempt_stuck';
+  context.level = young ? 'info' : 'error';
+  context.tags.retryClass = finalRetryClass;
+  context.extra.retryClass = finalRetryClass;
+  context.extra.reasonCode = finalReasonCode;
+  context.fingerprint.push(finalRetryClass, finalReasonCode);
+  return context;
+}
 
+function applySetupIntentSentryContext(context, event, err) {
   const setupIntentPurpose = safeSetupIntentBranchToken(event.data?.object?.metadata?.purpose) || 'unknown';
   const handlerBranch = safeSetupIntentBranchToken(err.handlerBranch) || setupIntentPurpose;
   const retryClass = safeSetupIntentRetryClass(err.retryClass) || 'unexpected_failure';
@@ -99,6 +124,31 @@ function stripeWebhookSentryContext(event, err, safeName) {
   if (reasonCode) {
     context.extra.reasonCode = reasonCode;
     context.fingerprint.push(reasonCode);
+  }
+  // Only the benign pre-accept setup race downgrades to info; failed lookups,
+  // payer checks, and enrollment failures keep error severity.
+  if (retryClass === 'expected_retry' && reasonCode === 'awaiting_accept') {
+    context.level = 'info';
+  }
+  return context;
+}
+
+function stripeWebhookSentryContext(event, err, safeName, nowMs = Date.now()) {
+  const context = {
+    tags: { area: 'stripe-webhook' },
+    extra: {
+      eventType: event.type,
+      eventId: event.id,
+      errorName: safeName,
+      errorCode: safeErrorToken(err.code) ?? undefined,
+    },
+    fingerprint: ['stripe-webhook-handler', event.type, safeName],
+  };
+  if (event.type === 'payment_intent.succeeded') {
+    return applyPaymentIntentSentryContext(context, event, err, nowMs);
+  }
+  if (event.type === 'setup_intent.succeeded') {
+    return applySetupIntentSentryContext(context, event, err);
   }
   return context;
 }
@@ -1878,7 +1928,7 @@ async function handlePaymentIntentSucceeded(paymentIntent, eventCreated = null) 
       // The saved-card owner has not committed success/failure/ambiguity yet.
       // Ask Stripe to retry instead of settling against transaction state that
       // may still roll back (especially account-credit application).
-      throw new Error(`Saved-card charge attempt ${savedCardAttemptForTenderGuard.id} is still active; retry succeeded webhook`);
+      throw activeSavedCardAttemptRetryError(savedCardAttemptForTenderGuard.id);
     } else {
       const promoted = await promoteStaleSavedCardClaim(savedCardAttemptForTenderGuard, db);
       if (!promoted) {

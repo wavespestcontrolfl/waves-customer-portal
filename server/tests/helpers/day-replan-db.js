@@ -170,6 +170,7 @@ function makeApplyDeps(db, { now, blocks = [], over = {} } = {}) {
     loadSetTime: jest.fn(async () => new Map()),
     isPersonPlacedVisit: jest.fn(async () => ({ placed: false })),
     loadProofreaderHoldIds: jest.fn(async () => new Set()),
+    loadSameNightAutoDispatchMoveIds: jest.fn(async () => new Set()),
   };
   const liveRows = (dateStr) => db.rows.filter((r) => String(r.scheduled_date).slice(0, 10) === dateStr && !excludedStatuses.includes(r.status) && !r.reservation_expires_at);
   const deps = {
