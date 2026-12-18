@@ -20,9 +20,10 @@ const { loadTechStartPoint } = require('./tech-start-point');
 const { dayDepartureMinutes } = require('./departure-time');
 const { isBeyondRouteOrderHorizon } = require('./route-order-horizon');
 const {
-  loadDayBlocks, mergeDayBlocks, toSimBlock, normalizeScheduleBlock,
+  loadDayBlocks, mergeDayBlocks, toSimBlock, normalizeScheduleBlock, hasBlockCoords,
 } = require('./day-blocks');
-const { etDateString } = require('../../utils/datetime-et');
+const { attachPropertySizing } = require('../property-sizing-sync');
+const { etDateString, etParts } = require('../../utils/datetime-et');
 const { dateOnlyString, validDateOnly } = require('../../utils/date-only');
 
 const DONE_OR_UNDER_WAY = new Set(['completed', 'en_route', 'on_site']);
@@ -32,9 +33,12 @@ const ARRIVAL_MARGIN_MIN = 15;
 const CLOCK_EPS_MIN = 0.5;
 const DIST_EPS_MILES = 1e-6;
 const DAY_COLUMNS = [
-  'id', 'customer_id', 'technician_id', 'scheduled_date', 'window_start', 'window_end',
+  'id', 'customer_id', 'property_id', 'technician_id', 'scheduled_date', 'window_start', 'window_end',
   'time_window', 'estimated_duration_minutes', 'status', 'route_order', 'created_at',
-  'visit_id', 'service_type', 'is_recurring', 'is_callback', 'followup_included', 'notes',
+  'visit_id', 'service_type', 'service_id', 'service_key_snapshot', 'source_estimate_id',
+  'recurring_parent_id', 'is_recurring', 'is_callback', 'followup_included', 'notes',
+  'auto_dispatch_locked', 'auto_dispatch_excluded',
+  'actual_end_time', 'check_out_time', 'completed_at',
   'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
 ];
 const CUSTOMER_PREMISE_ALIASES = [
@@ -131,9 +135,51 @@ function toBlockedIntervals(blocks, techId = null) {
   return mergeDayBlocks(matching).map(toSimBlock);
 }
 
-function simulateMetrics(seq, { origin, startMin, blockedIntervals = [] }) {
+const hasDispatchLock = (rows) => (rows || []).some((r) => Boolean(r && (r.auto_dispatch_locked || r.auto_dispatch_excluded)));
+
+function completionMinuteOnDay(row, day) {
+  const raw = row.actual_end_time || row.check_out_time || row.completed_at;
+  if (!raw) return null;
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime()) || etDateString(dt) !== day) return null;
+  const parts = etParts(dt);
+  return { ms: dt.getTime(), minute: parts.hour * 60 + parts.minute };
+}
+
+function latestCompletedStop(ordered, dayStr) {
+  let latest = null;
+  for (const row of ordered || []) {
+    if (row.status !== 'completed') continue;
+    const done = completionMinuteOnDay(row, dayStr);
+    if (!done) return { invalid: true };
+    if (!latest || done.ms >= latest.ms) latest = { row, ...done };
+  }
+  return latest ? { invalid: false, ...latest } : { invalid: false, row: null, minute: -Infinity };
+}
+
+function resolveLiveRouteInput(ordered, { day, now = new Date(), home = RouteOptimizer.HQ, departureMin = 8 * 60 } = {}) {
+  const dayStr = dateOnlyString(day);
+  if (!dayStr || dayStr !== etDateString(now)) {
+    return { rows: ordered, origin: home, end: home, startMin: effectiveDayStartMin(ordered, departureMin) };
+  }
+  const hasActive = (ordered || []).some((r) => r.status === 'en_route' || r.status === 'on_site');
+  if (hasActive || !pointOf(home)) return null;
+  const done = latestCompletedStop(ordered, dayStr);
+  if (done.invalid) return null;
+  const simOrigin = done.row ? pointOf(done.row) : pointOf(home);
+  const remaining = (ordered || []).filter((r) => r.status !== 'completed');
+  if (!simOrigin || remaining.length < 2) return null;
+  const nowParts = etParts(now);
+  const nowMin = nowParts.hour * 60 + nowParts.minute;
+  return {
+    rows: remaining, origin: simOrigin, end: home,
+    startMin: Math.max(effectiveDayStartMin(remaining, departureMin), nowMin, done.minute),
+  };
+}
+
+function simulateMetrics(seq, { origin, end = origin, startMin, blockedIntervals = [] }) {
   const sim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, seq, {
-    startMin, origin, end: origin, reportLate: true, blockedIntervals,
+    startMin, origin, end, reportLate: true, blockedIntervals,
   });
   if (!sim || !Array.isArray(sim.arrivals) || sim.arrivals.length !== seq.length) return null;
   const byId = new Map();
@@ -150,11 +196,13 @@ function simulateMetrics(seq, { origin, startMin, blockedIntervals = [] }) {
   (sim.locatedBlockArrivals || []).forEach((b, idx) => {
     blocksById.set(String(b.reminderId ?? b.id ?? idx), { late: Number(b.lateMinutes) || 0 });
   });
-  return { byId, blocksById, finishMin: sim.serviceFinishMin };
+  return { byId, blocksById, finishMin: sim.serviceFinishMin, travelMin: sim.travelMin };
 }
 
 function passesArrivalNonRegression(before, after) {
-  if (!before || !after || after.finishMin > before.finishMin + CLOCK_EPS_MIN) return false;
+  if (!before || !after) return false;
+  if (after.finishMin > before.finishMin + CLOCK_EPS_MIN) return false;
+  if (after.travelMin > before.travelMin + DIST_EPS_MILES) return false;
   if (before.byId.size !== after.byId.size || before.blocksById.size !== after.blocksById.size) return false;
   for (const [id, prev] of before.byId.entries()) {
     const next = after.byId.get(id);
@@ -188,16 +236,53 @@ function runHasDistinctNumbers(run) {
   return nums.every((n) => n != null) && new Set(nums).size === nums.length;
 }
 
+function locatedBlocksForPath(blockedIntervals, startMin) {
+  return [...(blockedIntervals || [])]
+    .filter((b) => hasBlockCoords(b) && Number.isFinite(b.endMin) && b.endMin > startMin)
+    .sort((a, b) => a.startMin - b.startMin);
+}
+
+function blockStartMinute(block) {
+  return Number.isFinite(block.reminderStartMin) ? block.reminderStartMin : block.startMin;
+}
+
+function locatedAnchorsAroundGroup(located, prevUnit, nextUnit, groupStartMin) {
+  if ((prevUnit && !Number.isFinite(prevUnit.startMin)) || (nextUnit && !Number.isFinite(nextUnit.startMin))) return null;
+  const prevStart = prevUnit ? prevUnit.startMin : -Infinity;
+  const nextStart = nextUnit ? nextUnit.startMin : Infinity;
+  if (prevStart > groupStartMin || nextStart < groupStartMin) return null;
+  const beforeGroup = located.filter((b) => blockStartMinute(b) > prevStart && blockStartMinute(b) <= groupStartMin);
+  const afterGroup = located.filter((b) => blockStartMinute(b) > groupStartMin && blockStartMinute(b) <= nextStart);
+  return {
+    beforePt: beforeGroup.length ? pointOf(beforeGroup[beforeGroup.length - 1]) : null,
+    afterPt: afterGroup.length ? pointOf(afterGroup[0]) : null,
+  };
+}
+
+function resolveGroupAnchors(units, runInfo, { origin, end, startMin, blockedIntervals }) {
+  const prevUnit = runInfo.start === 0 ? null : units[runInfo.start - 1];
+  const nextUnit = runInfo.end + 1 === units.length ? null : units[runInfo.end + 1];
+  let prevCoords = prevUnit ? pointOf(prevUnit.anchor) : pointOf(origin);
+  let nextCoords = nextUnit ? pointOf(nextUnit.anchor) : pointOf(end);
+  const located = locatedBlocksForPath(blockedIntervals, startMin);
+  if (located.length) {
+    const around = locatedAnchorsAroundGroup(located, prevUnit, nextUnit, runInfo.startMin);
+    if (!around) return null;
+    if (around.beforePt) prevCoords = around.beforePt;
+    if (around.afterPt) nextCoords = around.afterPt;
+  }
+  return prevCoords && nextCoords ? { prevCoords, nextCoords } : null;
+}
+
 function pickBestRunPermutation(units, runInfo, {
-  origin, startMin, minSavingMiles, requireNumberedGroup, blockedIntervals,
+  origin, end, startMin, minSavingMiles, requireNumberedGroup, blockedIntervals,
 }) {
-  const { start, end } = runInfo;
-  const run = units.slice(start, end + 1);
+  const { start, end: endIdx } = runInfo;
+  const run = units.slice(start, endIdx + 1);
   if ((requireNumberedGroup && !runHasDistinctNumbers(run)) || run.some((u) => !pointOf(u.anchor))) return null;
-  const originPt = pointOf(origin);
-  const prevCoords = start === 0 ? originPt : pointOf(units[start - 1].anchor);
-  const nextCoords = end + 1 === units.length ? originPt : pointOf(units[end + 1].anchor);
-  if (!prevCoords || !nextCoords) return null;
+  const anchors = resolveGroupAnchors(units, runInfo, { origin, end, startMin, blockedIntervals });
+  if (!anchors) return null;
+  const { prevCoords, nextCoords } = anchors;
 
   const baseMiles = pathMiles(run, prevCoords, nextCoords);
   const threshold = minSavingMiles > 0 ? minSavingMiles : DIST_EPS_MILES;
@@ -208,11 +293,11 @@ function pickBestRunPermutation(units, runInfo, {
     .sort((a, b) => a.miles - b.miles);
   if (!candidates.length) return null;
 
-  const baseMetrics = simulateMetrics(flattenUnits(units), { origin, startMin, blockedIntervals });
+  const baseMetrics = simulateMetrics(flattenUnits(units), { origin, end, startMin, blockedIntervals });
   if (!baseMetrics) return null;
   for (const cand of candidates) {
-    const nextUnits = [...units.slice(0, start), ...cand.perm, ...units.slice(end + 1)];
-    const candMetrics = simulateMetrics(flattenUnits(nextUnits), { origin, startMin, blockedIntervals });
+    const nextUnits = [...units.slice(0, start), ...cand.perm, ...units.slice(endIdx + 1)];
+    const candMetrics = simulateMetrics(flattenUnits(nextUnits), { origin, end, startMin, blockedIntervals });
     if (passesArrivalNonRegression(baseMetrics, candMetrics)) {
       const beforeRows = flattenUnits(run);
       const afterRows = flattenUnits(cand.perm);
@@ -225,24 +310,27 @@ function pickBestRunPermutation(units, runInfo, {
   return null;
 }
 
-function optimizeSameHourTies(rows, {
-  origin = RouteOptimizer.HQ, startMin = null,
-  minSavingMiles = DEFAULT_MIN_SAVING_MILES, focusStartMin = null, requireNumberedGroup = false,
-  blockedIntervals = [],
-} = {}) {
+function optimizeSameHourTies(rows, opts = {}) {
   const input = Array.isArray(rows) ? [...rows] : [];
-  if (input.length < 2) return { changed: false, orderedRows: input, flips: [], totalSavedMiles: 0 };
+  const empty = { changed: false, orderedRows: input, flips: [], totalSavedMiles: 0 };
+  if (input.length < 2 || hasDispatchLock(input)) return empty;
+  const origin = opts.origin || RouteOptimizer.HQ;
+  const end = opts.end || origin;
   const units = physicalUnits(input);
-  const runs = findTieRuns(units, focusStartMin);
-  if (!runs.length) return { changed: false, orderedRows: input, flips: [], totalSavedMiles: 0 };
+  const runs = findTieRuns(units, opts.focusStartMin ?? null);
+  if (!runs.length) return empty;
 
-  const effectiveStart = Number.isFinite(startMin) ? startMin : effectiveDayStartMin(input);
+  const permOpts = {
+    origin, end,
+    startMin: Number.isFinite(opts.startMin) ? opts.startMin : effectiveDayStartMin(input),
+    minSavingMiles: opts.minSavingMiles ?? DEFAULT_MIN_SAVING_MILES,
+    requireNumberedGroup: Boolean(opts.requireNumberedGroup),
+    blockedIntervals: opts.blockedIntervals || [],
+  };
   const flips = [];
   let totalSavedMiles = 0;
   for (const runInfo of runs) {
-    const winner = pickBestRunPermutation(units, runInfo, {
-      origin, startMin: effectiveStart, minSavingMiles, requireNumberedGroup, blockedIntervals,
-    });
+    const winner = pickBestRunPermutation(units, runInfo, permOpts);
     if (!winner) continue;
     units.splice(runInfo.start, runInfo.end - runInfo.start + 1, ...winner.perm);
     flips.push({ startMin: runInfo.startMin, ...winner });
@@ -276,25 +364,29 @@ function buildFlipRouteOrderUpdates(flips) {
   return { updates, beforeMap, afterMap };
 }
 
-async function reconcileInSavepoint(sp, { day, technicianId, reason, minSavingMiles }) {
+async function reconcileInSavepoint(sp, { day, technicianId, reason, minSavingMiles, now }) {
   if (!await lockTechDays(sp, [{ techId: technicianId, date: day }], { wait: false })) return null;
   const rows = await dayStopsQuery(sp, {
     dateStr: day, technicianId, excludeStatuses: NOT_A_ROUTE_STOP_STATUSES, includeTechRamp: true,
     select: [...DAY_COLUMNS.map((c) => `scheduled_services.${c}`), ...guardedCoordSelects(sp), ...CUSTOMER_PREMISE_ALIASES],
   }).where(bookedVisitOrLiveHold);
   const ordered = effectiveDayOrder(rows || []);
-  if (ordered.length < 2) return null;
+  if (ordered.length < 2 || hasDispatchLock(ordered)) return null;
+  await attachPropertySizing(sp, ordered);
 
-  const [origin, departureMin, rawBlocks] = await Promise.all([
+  const [home, departureMin, rawBlocks] = await Promise.all([
     loadTechStartPoint(sp, technicianId).catch(() => RouteOptimizer.HQ),
     dayDepartureMinutes(sp).catch(() => 8 * 60),
     loadDayBlocks(sp, {
       date: day, technicianId, includeScheduleBlocks: true, includeReminders: true, keepInvalid: true,
     }),
   ]);
+  const live = resolveLiveRouteInput(ordered, { day, now, home, departureMin });
+  if (!live) return null;
   const blockedIntervals = toBlockedIntervals(rawBlocks, technicianId);
-  const result = optimizeSameHourTies(ordered, {
-    origin, startMin: effectiveDayStartMin(ordered, departureMin), minSavingMiles, requireNumberedGroup: true, blockedIntervals,
+  const result = optimizeSameHourTies(live.rows, {
+    origin: live.origin, end: live.end, startMin: live.startMin,
+    minSavingMiles, requireNumberedGroup: true, blockedIntervals,
   });
   if (!result.changed) return null;
 
@@ -327,7 +419,7 @@ async function reconcileSameHourTiesAfterLeave(conn, {
   if (!conn?.isTransaction || typeof conn.transaction !== 'function' || !validDateOnly(day) || !technicianId) return null;
   if (day < etDateString(now) || isBeyondRouteOrderHorizon(day, now)) return null;
   try {
-    return await conn.transaction((sp) => reconcileInSavepoint(sp, { day, technicianId, reason, minSavingMiles }));
+    return await conn.transaction((sp) => reconcileInSavepoint(sp, { day, technicianId, reason, minSavingMiles, now }));
   } catch (err) {
     logger.warn(`[same-hour-tie-order] reconcile skipped on ${day}: ${err.message}`);
     return null;
@@ -408,6 +500,7 @@ async function reconcileSameHourTiesAfterStaffEdit(conn, {
 
 module.exports = {
   optimizeSameHourTies,
+  resolveLiveRouteInput,
   reconcileSameHourTiesAfterLeave,
   reconcileSameHourTiesOnStatusTransition,
   reconcileSameHourTiesAfterReassign,

@@ -9,6 +9,9 @@ jest.mock('../services/scheduling/departure-time', () => ({
   dayDepartureMinutes: jest.fn(async () => 8 * 60),
 }));
 jest.mock('../services/audit-log', () => ({ recordAuditEvent: jest.fn(async () => {}) }));
+jest.mock('../services/property-sizing-sync', () => ({
+  attachPropertySizing: jest.fn(async (_conn, rows) => rows),
+}));
 
 let mockDayRows = [];
 let mockDayBlocks = [];
@@ -39,6 +42,7 @@ const {
 const { timeFallbackOrder } = require('../services/scheduling/route-order-time-fallback');
 const { lockTechDays } = require('../services/scheduling/tech-day-lock');
 const { loadDayBlocks } = require('../services/scheduling/day-blocks');
+const { attachPropertySizing } = require('../services/property-sizing-sync');
 const { recordAuditEvent } = require('../services/audit-log');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
@@ -48,6 +52,11 @@ const TODAY = etDateString();
 const TOMORROW = etDateString(addETDays(new Date(), 1));
 const FAR_DATE = etDateString(addETDays(new Date(), 20));
 const YESTERDAY = etDateString(addETDays(new Date(), -1));
+// Deterministic ET timestamps on a synthetic summer date (UTC-4) so tests never flake by wall clock.
+const FIXED_TODAY = '2026-06-15';
+const FIXED_MORNING_NOW = new Date('2026-06-15T10:30:00Z');  // 06:30 EDT
+const FIXED_0830_NOW = new Date('2026-06-15T12:30:00Z');     // 08:30 EDT
+const FIXED_1015_NOW = new Date('2026-06-15T14:15:00Z');     // 10:15 EDT
 
 // Synthetic corridor geometry: NEAR_STOP sits ~1.8 mi east of NORTH_PREV;
 // FAR_STOP sits ~5.2 mi south; SOUTH_NEXT sits ~6.2 mi south of FAR_STOP.
@@ -145,6 +154,7 @@ beforeEach(() => {
   mockDayBlocks = [];
   lockTechDays.mockResolvedValue(true);
   loadDayBlocks.mockImplementation(async () => mockDayBlocks);
+  attachPropertySizing.mockImplementation(async (_conn, rows) => rows);
 });
 
 describe('same-hour-tie-order', () => {
@@ -356,15 +366,16 @@ describe('same-hour-tie-order', () => {
     const { conn, updates } = fakeTrx();
 
     const res = await reconcileSameHourTiesAfterLeave(conn, {
-      date: TODAY,
+      date: TOMORROW,
       technicianId: TECH_ID,
       reason: 'status_cancelled',
     });
 
     expect(res).not.toBeNull();
     expect(res.savedMiles).toBeGreaterThan(7.0);
+    expect(attachPropertySizing).toHaveBeenCalledTimes(1);
     expect(loadDayBlocks).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      date: TODAY, technicianId: TECH_ID, includeScheduleBlocks: true, includeReminders: true, keepInvalid: true,
+      date: TOMORROW, technicianId: TECH_ID, includeScheduleBlocks: true, includeReminders: true, keepInvalid: true,
     }));
     expect(updates).toEqual([
       ['2-far', 3],
@@ -411,18 +422,120 @@ describe('same-hour-tie-order', () => {
     const { conn, updates } = fakeTrx();
 
     const res = await reconcileSameHourTiesAfterStaffEdit(conn, {
-      scheduleMoveForNotice: { date: TOMORROW, start: '10:00', previousDate: TODAY },
+      scheduleMoveForNotice: { date: FAR_DATE, start: '10:00', previousDate: TOMORROW },
       assignmentNeedsChange: true,
       routeNumberTyped: false,
-      commsPeek: { scheduled_date: TODAY, technician_id: TECH_ID },
+      commsPeek: { scheduled_date: TOMORROW, technician_id: TECH_ID },
     });
 
     expect(res).not.toBeNull();
     expect(res.technicianId).toBe(TECH_ID);
-    expect(res.date).toBe(TODAY);
-    expect(lockTechDays).toHaveBeenCalledWith(expect.anything(), [{ techId: TECH_ID, date: TODAY }], { wait: false });
-    expect(lockTechDays).not.toHaveBeenCalledWith(expect.anything(), [{ techId: OTHER_TECH_ID, date: TODAY }], expect.anything());
+    expect(res.date).toBe(TOMORROW);
+    expect(lockTechDays).toHaveBeenCalledWith(expect.anything(), [{ techId: TECH_ID, date: TOMORROW }], { wait: false });
+    expect(lockTechDays).not.toHaveBeenCalledWith(expect.anything(), [{ techId: OTHER_TECH_ID, date: TOMORROW }], expect.anything());
     expect(updates).toEqual([['2-far', 3], ['3-near', 2]]);
+  });
+
+  test('staff dispatch locks: honors auto_dispatch_locked and auto_dispatch_excluded at day level', async () => {
+    const lockedRows = [
+      makeStop('stop-prev', { windowStart: '07:00:00', routeOrder: 1, ...NORTH_PREV }),
+      makeStop('stop-far', { windowStart: '09:00:00', routeOrder: 2, ...FAR_STOP }),
+      { ...makeStop('stop-near', { windowStart: '09:00:00', routeOrder: 3, ...NEAR_STOP }), auto_dispatch_locked: true },
+      makeStop('stop-next', { windowStart: '11:00:00', routeOrder: 4, ...SOUTH_NEXT }),
+    ];
+    expect(optimizeSameHourTies(lockedRows, { startMin: 7 * 60 }).changed).toBe(false);
+
+    const excludedRows = lockedRows.map((r) => (
+      r.id === 'stop-near' ? { ...r, auto_dispatch_locked: false, auto_dispatch_excluded: true } : r
+    ));
+    expect(optimizeSameHourTies(excludedRows, { startMin: 7 * 60 }).changed).toBe(false);
+
+    mockDayRows = lockedRows;
+    const { conn, updates } = fakeTrx();
+    expect(await reconcileSameHourTiesAfterLeave(conn, { date: TOMORROW, technicianId: TECH_ID })).toBeNull();
+    expect(updates).toEqual([]);
+  });
+
+  test('property sizing: attaches property_sizing before arrival guard and rejects oversized near stop when planning minutes are on', async () => {
+    const prevGate = process.env.GATE_SCHEDULING_CAPACITY;
+    process.env.GATE_SCHEDULING_CAPACITY = 'true';
+    try {
+      mockDayRows = [
+        makeStop('1-prev', { windowStart: '07:00:00', windowEnd: '08:00:00', duration: 60, routeOrder: 1, ...NORTH_PREV }),
+        makeStop('2-far', { windowStart: '09:00:00', windowEnd: '09:25:00', duration: 25, routeOrder: 2, ...FAR_STOP, serviceType: 'Quarterly Pest Control Service', isRecurring: true }),
+        makeStop('3-near-huge', { windowStart: '09:00:00', windowEnd: '09:25:00', duration: 25, routeOrder: 3, ...NEAR_STOP, serviceType: 'Quarterly Pest Control Service', isRecurring: true }),
+        makeStop('4-next', { windowStart: '13:00:00', windowEnd: '14:00:00', duration: 60, routeOrder: 4, ...SOUTH_NEXT }),
+      ];
+      attachPropertySizing.mockImplementationOnce(async (_conn, rows) => {
+        const huge = rows.find((r) => r.id === '3-near-huge');
+        if (huge) huge.property_sizing = { homeSqFt: 20000 };
+        return rows;
+      });
+      const { conn, updates } = fakeTrx();
+      const res = await reconcileSameHourTiesAfterLeave(conn, { date: TOMORROW, technicianId: TECH_ID, reason: 'status_cancelled' });
+      expect(attachPropertySizing).toHaveBeenCalledTimes(1);
+      expect(res).toBeNull();
+      expect(updates).toEqual([]);
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+      else process.env.GATE_SCHEDULING_CAPACITY = prevGate;
+    }
+  });
+
+  test('located calendar reminders: scores actual path through intermediate located reminder instead of recording false savings', () => {
+    // 09:00 ties (25m each), 13:00 successor, and a located 11:00-11:30 reminder at NEAR_STOP coords.
+    // Actual route after 09:00 goes to NEAR_STOP (the 11:00 reminder), so [far, near] -> near is shorter
+    // than [near, far] -> near. Swapping would increase total driving and must be rejected.
+    const rows = [
+      makeStop('prev', { windowStart: '07:00:00', windowEnd: '08:00:00', duration: 60, routeOrder: 1, ...NORTH_PREV }),
+      makeStop('stop-far', { windowStart: '09:00:00', windowEnd: '09:25:00', duration: 25, routeOrder: 2, ...FAR_STOP, isRecurring: false }),
+      makeStop('stop-near', { windowStart: '09:00:00', windowEnd: '09:25:00', duration: 25, routeOrder: 3, ...NEAR_STOP, isRecurring: false }),
+      makeStop('next', { windowStart: '13:00:00', windowEnd: '14:00:00', duration: 60, routeOrder: 4, ...SOUTH_NEXT }),
+    ];
+    const locatedReminder = [{
+      id: 'rem-loc', source: 'calendar_reminder', startMin: 11 * 60, endMin: 11 * 60 + 30,
+      reminderStartMin: 11 * 60, lat: NEAR_STOP.lat, lng: NEAR_STOP.lng,
+    }];
+
+    expect(optimizeSameHourTies(rows, { startMin: 7 * 60, blockedIntervals: locatedReminder }).changed).toBe(false);
+  });
+
+  test('today live progress: validates from actual completed stop and clock, rejecting swaps that break reachable arrivals', async () => {
+    // Predecessor actually completed late at 10:15 EST; tied 09:00 stops take 25m each.
+    // From 10:15 at NORTH_PREV: [far, near] arrives 10:34 / 11:16 (far on time);
+    // [near, far] arrives 10:27 / 11:09 (breaks far's 11:00 window!). Must reject.
+    mockDayRows = [
+      { ...makeStop('1-prev', { windowStart: '07:00:00', windowEnd: '08:00:00', duration: 60, routeOrder: 1, status: 'completed', ...NORTH_PREV }), completed_at: '2026-06-15T14:15:00Z' },
+      makeStop('2-far', { windowStart: '09:00:00', windowEnd: '09:25:00', duration: 25, routeOrder: 2, ...FAR_STOP, isRecurring: false }),
+      makeStop('3-near', { windowStart: '09:00:00', windowEnd: '09:25:00', duration: 25, routeOrder: 3, ...NEAR_STOP, isRecurring: false }),
+      makeStop('4-next', { windowStart: '13:00:00', windowEnd: '14:00:00', duration: 60, routeOrder: 4, ...SOUTH_NEXT }),
+    ];
+    const { conn, updates } = fakeTrx();
+    const lateRes = await reconcileSameHourTiesAfterLeave(conn, {
+      date: FIXED_TODAY, technicianId: TECH_ID, reason: 'status_cancelled', now: FIXED_1015_NOW,
+    });
+    expect(lateRes).toBeNull();
+    expect(updates).toEqual([]);
+
+    // Same route when predecessor finished on time at 08:20 EDT (now = 08:30 EDT): both fit on time -> swaps cleanly.
+    mockDayRows[0].completed_at = '2026-06-15T12:20:00Z';
+    const onTimeRes = await reconcileSameHourTiesAfterLeave(conn, {
+      date: FIXED_TODAY, technicianId: TECH_ID, reason: 'status_cancelled', now: FIXED_0830_NOW,
+    });
+    expect(onTimeRes).not.toBeNull();
+    expect(updates).toEqual([['2-far', 3], ['3-near', 2]]);
+
+    // Missing completion timestamp on today: fails closed (skips).
+    mockDayRows[0].completed_at = null;
+    expect(await reconcileSameHourTiesAfterLeave(conn, {
+      date: FIXED_TODAY, technicianId: TECH_ID, reason: 'status_cancelled', now: FIXED_MORNING_NOW,
+    })).toBeNull();
+
+    // Active en_route stop on today: fails closed (skips).
+    mockDayRows[0].status = 'en_route';
+    expect(await reconcileSameHourTiesAfterLeave(conn, {
+      date: FIXED_TODAY, technicianId: TECH_ID, reason: 'status_cancelled', now: FIXED_0830_NOW,
+    })).toBeNull();
   });
 
   test('reconcileSameHourTiesAfterLeave skips past days, >14d horizon, busy locks, invalid/failed blocks, and partially unnumbered groups', async () => {

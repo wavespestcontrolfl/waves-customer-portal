@@ -51,6 +51,7 @@ const COLUMNS = [
   'reservation_service_mix', 'reservation_policy_version',
   // Planning-minute inputs (planning-minutes.js), with service_type above.
   'recurring_parent_id', 'is_recurring', 'is_callback', 'followup_included', 'notes',
+  'auto_dispatch_locked', 'auto_dispatch_excluded',
 ];
 
 function arrivalWindowRoutingEnabled() {
@@ -1582,6 +1583,9 @@ async function placeByTimeAfterRefusal(sp, { context, serviceId, source, date, t
     {
       origin: context.home || RouteOptimizer.HQ,
       blockedIntervals: blockedIntervalsFor(context.blocks, technicianId),
+      date,
+      now: context.now,
+      departureMin: context.vanDepartureMin,
     },
   );
   if (!order) return null;

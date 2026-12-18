@@ -11,7 +11,7 @@
  * computeChronologicalRepair uses (route-reorder-window-fit.js).
  */
 const { currentOrder, effectiveWindowRange, isCoVisitPair } = require('../route-reorder-window-fit');
-const { optimizeSameHourTies } = require('./same-hour-tie-order');
+const { optimizeSameHourTies, resolveLiveRouteInput } = require('./same-hour-tie-order');
 
 // A completed stop or the stop under way is behind the technician: the visit never goes ahead of one
 // (stops-ahead.js counts only the live stops numbered before a visit).
@@ -30,7 +30,34 @@ const DONE_OR_UNDER_WAY = ['completed', 'en_route', 'on_site'];
  *  then (arrival-route.js placeByTimeAfterRefusal), because every reader
  *  already lists that day by arrival time. A target that is itself
  *  completed or under way keeps its number: null. */
-function timeFallbackOrder(rows, target, { origin, startMin, blockedIntervals } = {}) {
+function optimizeFallbackCandidate(candidate, range, { origin, startMin, blockedIntervals, date, now, departureMin }) {
+  if (candidate.some(r => r && (r.auto_dispatch_locked || r.auto_dispatch_excluded))) return candidate;
+  const optBase = {
+    ...(Array.isArray(blockedIntervals) ? { blockedIntervals } : {}),
+    minSavingMiles: 0,
+    focusStartMin: range.startMin,
+  };
+  if (date && now) {
+    const live = resolveLiveRouteInput(candidate, { day: date, now, home: origin, departureMin });
+    if (!live) return candidate;
+    const optimized = optimizeSameHourTies(live.rows, {
+      ...optBase,
+      origin: live.origin,
+      end: live.end,
+      startMin: Number.isFinite(startMin) ? Math.max(startMin, live.startMin) : live.startMin,
+    });
+    if (live.rows.length === candidate.length) return optimized.orderedRows;
+    let idx = 0;
+    return candidate.map(stop => (stop.status === 'completed' ? stop : optimized.orderedRows[idx++]));
+  }
+  return optimizeSameHourTies(candidate, {
+    ...optBase,
+    ...(origin ? { origin } : {}),
+    ...(Number.isFinite(startMin) ? { startMin } : {}),
+  }).orderedRows;
+}
+
+function timeFallbackOrder(rows, target, opts = {}) {
   if (DONE_OR_UNDER_WAY.includes(target.status)) return null;
   const mine = (rows || []).filter(row => row.technician_id === target.technician_id
     && row.reservation_expires_at == null && row.route_order != null && String(row.id) !== String(target.id));
@@ -45,14 +72,7 @@ function timeFallbackOrder(rows, target, { origin, startMin, blockedIntervals } 
   }
   candidate.splice(Math.max(index, floor), 0, target);
   if (siblingIndex === -1 && range) {
-    const optimized = optimizeSameHourTies(candidate, {
-      ...(origin ? { origin } : {}),
-      ...(Number.isFinite(startMin) ? { startMin } : {}),
-      ...(Array.isArray(blockedIntervals) ? { blockedIntervals } : {}),
-      minSavingMiles: 0,
-      focusStartMin: range.startMin,
-    });
-    return optimized.orderedRows.map(stop => stop.id);
+    return optimizeFallbackCandidate(candidate, range, opts).map(stop => stop.id);
   }
   return candidate.map(stop => stop.id);
 }
