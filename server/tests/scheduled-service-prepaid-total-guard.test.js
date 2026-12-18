@@ -148,24 +148,53 @@ describe('planScheduledServicePrepayment — never overwrites invoices.total', (
     expect(scheduleSrc).toContain('planScheduledServicePrepayment(lockedInvoice, svc');
     expect(completeSrc).not.toContain('total: remainingTotal');
     expect(scheduleSrc).not.toContain('total: remainingTotal');
-    expect(scheduleSrc).toContain('guardOpenPaymentIntentBeforePrepaid(invoice, svc');
+    expect(scheduleSrc).toContain('guardOpenPaymentIntentBeforePrepaid(db, invoice, svc');
+    expect(scheduleSrc).toContain('A payment is already in progress on this invoice');
+    expect(scheduleSrc).toContain('A new payment session started on this invoice');
   });
 
-  test('guardOpenPaymentIntentBeforePrepaid blocks applying prepaid credit when a Stripe PaymentIntent is in flight', async () => {
+  test('guardOpenPaymentIntentBeforePrepaid skips before canceling Stripe PI when already applied/part-paid, and refuses in-flight PI', async () => {
     const prepaidPiGuard = require('../services/prepaid-pi-guard');
     const spy = jest.spyOn(prepaidPiGuard, 'guardOpenPaymentIntentForPrepaid')
-      .mockResolvedValueOnce({ ok: false, reason: 'in_flight_terminal_pi' });
+      .mockResolvedValue({ ok: false, reason: 'in_flight_terminal_pi' });
+    const makeDb = (existingRow) => jest.fn(() => ({
+      where: () => ({
+        whereRaw: function wr() { return this; },
+        first: async () => existingRow,
+      }),
+    }));
     try {
+      // Already part-paid: must skip without touching Stripe PI
+      const partPaid = await guardOpenPaymentIntentBeforePrepaid(
+        makeDb(null),
+        makeInvoice({ amount_paid: '50.00', stripe_payment_intent_id: 'pi_remaining_100' }),
+        makeSvc(),
+      );
+      expect(partPaid).toEqual({ skip: true, ok: true, piId: null });
+      expect(spy).not.toHaveBeenCalled();
+
+      // Prepayment already applied: must skip without touching Stripe PI
+      const alreadyApplied = await guardOpenPaymentIntentBeforePrepaid(
+        makeDb({ id: 'pay-existing' }),
+        makeInvoice({ stripe_payment_intent_id: 'pi_remaining_100' }),
+        makeSvc(),
+      );
+      expect(alreadyApplied).toEqual({ skip: true, ok: true, piId: null });
+      expect(spy).not.toHaveBeenCalled();
+
+      // Unapplied prepayment + live Stripe PI: must run guard and refuse
       const verdict = await guardOpenPaymentIntentBeforePrepaid(
+        makeDb(null),
         makeInvoice({ stripe_payment_intent_id: 'pi_live_terminal_123' }),
         makeSvc(),
         '[schedule]',
       );
-      expect(verdict).toEqual({ ok: false, piId: 'pi_live_terminal_123', reason: 'in_flight_terminal_pi' });
+      expect(verdict).toEqual({ skip: false, ok: false, piId: 'pi_live_terminal_123', reason: 'in_flight_terminal_pi' });
+      expect(spy).toHaveBeenCalledTimes(1);
     } finally {
       spy.mockRestore();
     }
-    const clean = await guardOpenPaymentIntentBeforePrepaid(makeInvoice({ stripe_payment_intent_id: null }), makeSvc());
-    expect(clean).toEqual({ ok: true, piId: null });
+    const clean = await guardOpenPaymentIntentBeforePrepaid(makeDb(null), makeInvoice({ stripe_payment_intent_id: null }), makeSvc());
+    expect(clean).toEqual({ skip: false, ok: true, piId: null });
   });
 });

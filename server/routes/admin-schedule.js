@@ -21013,8 +21013,14 @@ router.post('/:id/invoice', async (req, res, next) => {
         planScheduledServicePrepayment,
         guardOpenPaymentIntentBeforePrepaid,
       } = require('../services/scheduled-service-prepaid');
-      const piGuard = await guardOpenPaymentIntentBeforePrepaid(invoice, svc, '[schedule]');
-      if (!piGuard.ok) return { invoice, prepaidCredit: 0 };
+      const piGuard = await guardOpenPaymentIntentBeforePrepaid(db, invoice, svc, '[schedule]');
+      if (piGuard.skip) return { invoice, prepaidCredit: 0 };
+      if (!piGuard.ok) {
+        throw httpError(
+          409,
+          'A payment is already in progress on this invoice — wait for it to finish before collecting again.',
+        );
+      }
 
       return db.transaction(async (trx) => {
         // Combined-session reservation (codex #3427 r38 P0): applying a
@@ -21042,9 +21048,16 @@ router.post('/:id/invoice', async (req, res, next) => {
         }
         if (!lockedInvoice) return { invoice, prepaidCredit: 0 };
         if (['paid', 'prepaid'].includes(lockedInvoice.status)) return { invoice: lockedInvoice, prepaidCredit: 0 };
-        if ((lockedInvoice.stripe_payment_intent_id || null) !== (piGuard.piId || null)) {
+        // A combined session released above clears stripe_payment_intent_id to
+        // null; only a non-null PI different from the guarded PI means a new
+        // payment session arrived concurrently and must refuse checkout.
+        const lockedPiId = lockedInvoice.stripe_payment_intent_id || null;
+        if (lockedPiId && lockedPiId !== (piGuard.piId || null)) {
           logger.error(`[schedule] Prepaid credit NOT applied to invoice ${lockedInvoice.invoice_number}: PaymentIntent changed under lock`);
-          return { invoice: lockedInvoice, prepaidCredit: 0 };
+          throw httpError(
+            409,
+            'A new payment session started on this invoice — reload before collecting again.',
+          );
         }
 
         const invoiceTotalCents = toCents(lockedInvoice.total);

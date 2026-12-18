@@ -80,18 +80,28 @@ function completionInvoiceTotalDue(invoice) {
   return invoiceAmountDue(invoice);
 }
 
-async function guardOpenPaymentIntentBeforePrepaid(invoice, svc, logTag = '[schedule]') {
-  const existingPiId = invoice?.stripe_payment_intent_id || null;
-  if (!existingPiId) return { ok: true, piId: null };
+async function guardOpenPaymentIntentBeforePrepaid(dbConn, invoice, svc, logTag = '[schedule]') {
+  if (!invoice || ['paid', 'prepaid'].includes(invoice.status) || toCents(invoice.amount_paid) > 0) {
+    return { skip: true, ok: true, piId: null };
+  }
+  const existing = await dbConn('payments')
+    .where({ customer_id: svc.customer_id, status: 'paid' })
+    .whereRaw("metadata::jsonb ->> 'source' = ?", ['scheduled_service_prepaid'])
+    .whereRaw("metadata::jsonb ->> 'invoice_id' = ?", [invoice.id])
+    .whereRaw("metadata::jsonb ->> 'scheduled_service_id' = ?", [svc.id])
+    .first('id');
+  if (existing) return { skip: true, ok: true, piId: null };
+  const existingPiId = invoice.stripe_payment_intent_id || null;
+  if (!existingPiId) return { skip: false, ok: true, piId: null };
   const { guardOpenPaymentIntentForPrepaid } = require('./prepaid-pi-guard');
   const guard = await guardOpenPaymentIntentForPrepaid(invoice);
   if (!guard.ok) {
     require('./logger').error(
       `${logTag} Prepaid credit NOT applied to invoice ${invoice.invoice_number} for service ${svc?.id}: open PaymentIntent (${guard.reason})`,
     );
-    return { ok: false, piId: existingPiId, reason: guard.reason };
+    return { skip: false, ok: false, piId: existingPiId, reason: guard.reason };
   }
-  return { ok: true, piId: guard.piId };
+  return { skip: false, ok: true, piId: guard.piId };
 }
 
 module.exports = {
