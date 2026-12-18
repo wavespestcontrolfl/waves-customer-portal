@@ -451,7 +451,7 @@ async function foldOpenEmailThreadBells(trx, { customerId, dedupeKey, commitment
       ...(restoreUnread ? { read_at: null, ...DONE_CLEARED } : {}),
     });
   }
-  return { stands, known: collectKnownThreadPromises([stands, ...replaced], customerId), priorSpoke: combinedSpoke };
+  return { stands, known: collectKnownThreadPromises([stands, ...replaced], customerId), priorSpoke: combinedSpoke, foldedCount: replaced.length };
 }
 
 async function ringEmailThreadBell(trx, { row, email, message, verdict }) {
@@ -500,15 +500,16 @@ async function restoreEmailCommitmentAlerts(trx, commitmentIds, reopenClosed) {
   const reopened = await reopenClosed();
   for (const key of sortedKeys) {
     const { customerId, items } = byKey.get(key);
-    const { stands, known, priorSpoke } = await foldOpenEmailThreadBells(trx, {
+    const { stands, known, priorSpoke, foldedCount } = await foldOpenEmailThreadBells(trx, {
       customerId, dedupeKey: key, commitmentIds: items.map((item) => String(item.id)),
     });
     if (!stands) continue;
     const listedSet = new Set(known.map((item) => String(item.id)));
     const spokeSet = new Set(priorSpoke);
     const back = items.filter((item) => !listedSet.has(String(item.id)) && spokeSet.has(String(item.email_id)));
-    if (!back.length) continue;
     const members = [...known, ...back];
+    const needsRefresh = back.length > 0 || foldedCount > 0;
+    if (!members.length || !needsRefresh) continue;
     const [lead] = members;
     await ringOverdueBell(trx, {
       row: lead,
