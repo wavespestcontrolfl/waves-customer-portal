@@ -8,12 +8,12 @@ const BTN_BASE = { padding: '9px 14px', fontSize: 14, fontWeight: 700, borderRad
 function PendingAgreementItem({ item, sentTo, errorMsg, busy, onRequest }) {
   return (
     <div style={ITEM_STYLE}>
-      <div style={{ fontSize: 15, fontWeight: 700, color: '#0F172A' }}>{item.title}</div>
-      {item.recipientEmailHint && <div style={{ fontSize: 12, color: '#64748B', marginTop: 2, overflowWrap: 'anywhere' }}>Sent to {item.recipientEmailHint}</div>}
+      <div style={{ fontSize: 16, fontWeight: 700, color: '#0F172A' }}>{item.title}</div>
+      {item.recipientEmailHint && <div style={{ fontSize: 14, color: '#64748B', marginTop: 2, overflowWrap: 'anywhere' }}>Sent to {item.recipientEmailHint}</div>}
       <div style={{ marginTop: 10 }}>
-        {sentTo ? <div style={{ fontSize: 13, fontWeight: 600, color: '#166534' }}>Signing link emailed to {sentTo}. Check your inbox to review and sign.</div>
+        {sentTo ? <div style={{ fontSize: 14, fontWeight: 600, color: '#166534' }}>Signing link emailed to {sentTo}. Check your inbox to review and sign.</div>
           : <button type="button" disabled={busy} onClick={() => onRequest(item)} className="review-cta" style={{ ...BTN_BASE, cursor: busy ? 'wait' : 'pointer', opacity: busy ? 0.7 : 1 }}>{busy ? 'Emailing signing link…' : 'Email signing link'}</button>}
-        {errorMsg && <div style={{ fontSize: 13, color: '#B91C1C', marginTop: 6 }}>{errorMsg}</div>}
+        {errorMsg && <div style={{ fontSize: 14, color: '#B91C1C', marginTop: 6 }}>{errorMsg}</div>}
       </div>
     </div>
   );
@@ -41,8 +41,8 @@ export default function PendingAgreementBanner({ data, token, mode }) {
 
   return (
     <section id="pending-agreement" data-testid="pending-agreement-banner" data-section="pending-agreement" className="report-card" style={CARD_STYLE}>
-      <div style={{ fontSize: 13, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#92400E' }}>Action needed — agreement awaiting signature</div>
-      <p style={{ fontSize: 14, color: '#78350F', margin: '6px 0 12px', lineHeight: 1.5 }}>Your service agreement still needs a signature. Tap below to email a fresh signing link to the address on file.</p>
+      <div style={{ fontSize: 14, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#92400E' }}>Action needed — agreement awaiting signature</div>
+      <p style={{ fontSize: 16, color: '#78350F', margin: '6px 0 12px', lineHeight: 1.5 }}>Your service agreement still needs a signature. Tap below to email a fresh signing link to the address on file.</p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {items.map((item) => <PendingAgreementItem key={item.id} item={item} sentTo={sentMap[item.id]} errorMsg={errorMap[item.id]} busy={sendingId === item.id} onRequest={handleRequestEmail} />)}
       </div>
