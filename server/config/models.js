@@ -190,6 +190,7 @@ const DEFAULTS = Object.freeze({
   LIVE_CALL: 'claude-haiku-5-5',
   // SiteOne deals bell end-date read (owner 2026-11-19 "B"): one small extraction per deal email, Haiku 5.5.
   DEAL_END_DATE: 'claude-haiku-5-5',
+  REVIEW_PRAISE_CLASSIFIER: 'claude-haiku-5-5',
   // Alert clear-up agent (owner 2026-11-26: a larger model on the paid API, this lane only): Sonnet 5.5, the ROUTINE id.
   ALERT_CLEAR: 'claude-sonnet-5-5',
   // Inbound email classification (email/email-classifier.js). Owner
@@ -478,6 +479,7 @@ const AUTO_DISPATCH_PROOFREADER = process.env.MODEL_AUTO_DISPATCH_PROOFREADER ||
 // Service report Ask Waves answer writer (owner 2026-10-05) — its own selector.
 const REPORT_ASK           = process.env.MODEL_REPORT_ASK          || DEFAULTS.REPORT_ASK;
 const REVIEW_ASK_COMMS     = process.env.MODEL_REVIEW_ASK_COMMS    || DEFAULTS.REVIEW_ASK_COMMS;
+const REVIEW_PRAISE_CLASSIFIER = process.env.MODEL_REVIEW_PRAISE_CLASSIFIER || DEFAULTS.REVIEW_PRAISE_CLASSIFIER;
 const SMS_OPERATIONAL_ACTIONS = process.env.MODEL_SMS_OPERATIONAL_ACTIONS || DEFAULTS.SMS_OPERATIONAL_ACTIONS;
 const GEMINI_VISION_BEST   = process.env.MODEL_GEMINI_VISION        || DEFAULTS.GEMINI_VISION_BEST;
 const GEMINI_PHOTO_ID_PLANT = process.env.MODEL_GEMINI_PHOTO_ID_PLANT || DEFAULTS.GEMINI_PHOTO_ID_PLANT;
@@ -787,6 +789,11 @@ const TEXT_POLICIES = Object.freeze({
     primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_FAST }),
     fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: FAST }),
   }),
+  reviewPraiseClassifier: Object.freeze({
+    name: 'reviewPraiseClassifier',
+    primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: REVIEW_PRAISE_CLASSIFIER }),
+    fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_FAST }),
+  }),
   // fastStructured for a read a technician waits on (the Fast Complete fact
   // readers), on its own OpenAI model: see DEFAULTS.OPENAI_FAST_INTERACTIVE.
   fastStructuredInteractive: Object.freeze({
@@ -1043,6 +1050,7 @@ module.exports = {
   AUTO_DISPATCH_PROOFREADER,
   REPORT_ASK,
   REVIEW_ASK_COMMS,
+  REVIEW_PRAISE_CLASSIFIER,
   SMS_OPERATIONAL_ACTIONS,
   TYPESAFE_JEV,
   CLOUDFLARE_CLEF,

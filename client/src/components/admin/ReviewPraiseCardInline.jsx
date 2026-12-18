@@ -1,0 +1,146 @@
+import React, { useEffect, useState } from "react";
+import { Button } from "../ui";
+
+const loadApi = () => import("../../utils/api").then((m) => m.api);
+
+const MAX_EDITABLE_CHARS = 115;
+
+function WarningStrip({ hasUnpaidBill, hasOpenStop }) {
+  if (!hasUnpaidBill && !hasOpenStop) return null;
+  const parts = [];
+  if (hasUnpaidBill) parts.push("Unpaid balance on account");
+  if (hasOpenStop) parts.push("Open stop or service request");
+  return (
+    <div
+      role="alert"
+      className="mb-2 rounded-sm border border-red-300 bg-red-50 px-2.5 py-1.5 text-ui-caption text-red-700"
+    >
+      <strong>Check before sending:</strong> {parts.join(" · ")}
+    </div>
+  );
+}
+
+function TemplateChipRow({ templates, templateId, busy, onPick }) {
+  return (
+    <div className="mb-2 flex flex-wrap gap-1.5" role="group" aria-label="Praise reply templates">
+      {templates.map((tpl) => {
+        const selected = tpl.id === templateId;
+        return (
+          <button
+            key={tpl.id}
+            type="button"
+            disabled={busy}
+            aria-pressed={selected}
+            onClick={() => onPick(tpl)}
+            className={selected
+              ? "rounded-sm border border-zinc-900 bg-zinc-900 px-2 py-1 text-ui-caption font-medium text-white"
+              : "rounded-sm border border-zinc-300 bg-white px-2 py-1 text-ui-caption text-zinc-800 hover:bg-zinc-50"}
+          >
+            {tpl.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function PraiseCardItem({ card, onDone }) {
+  const templates = Array.isArray(card.templates) ? card.templates : [];
+  const initialTpl = templates.find((t) => t.id === card.defaultTemplateId) || templates[0] || { id: "praise_quick", body: "" };
+  const [templateId, setTemplateId] = useState(initialTpl.id);
+  const [body, setBody] = useState(initialTpl.body);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const pickTemplate = (tpl) => {
+    setTemplateId(tpl.id);
+    setBody(tpl.body);
+    setError("");
+  };
+
+  const runAction = async (path, payload, outcome, fallbackErr) => {
+    setBusy(true);
+    setError("");
+    try {
+      const api = await loadApi();
+      await api.request(path, { method: "POST", body: JSON.stringify(payload) });
+      onDone(card.alertId, outcome);
+    } catch (err) {
+      setError(err?.message || fallbackErr);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remaining = MAX_EDITABLE_CHARS - String(body || "").length;
+  const encodedId = encodeURIComponent(card.alertId);
+
+  return (
+    <div className="mb-3 rounded-sm border-hairline border-zinc-300 bg-white px-3 py-2.5" data-testid="review-praise-card">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="text-ui-caption font-medium uppercase tracking-label text-zinc-900">Happy reply · 1-tap review ask</span>
+        <span className="text-ui-caption text-ink-tertiary">{card.hasActiveCheckinSequence ? "Cancels scheduled ask on send" : "Expires in 48h"}</span>
+      </div>
+      {card.quote && <div className="mb-2 rounded-sm bg-zinc-50 px-2.5 py-1.5 text-ui-body text-zinc-800">{`"${card.quote}"`}</div>}
+      <WarningStrip hasUnpaidBill={card.hasUnpaidBill} hasOpenStop={card.hasOpenStop} />
+      <TemplateChipRow templates={templates} templateId={templateId} busy={busy} onPick={pickTemplate} />
+      <textarea
+        rows={2}
+        value={body}
+        disabled={busy}
+        aria-label="Review ask message"
+        onChange={(e) => { setBody(e.target.value); setError(""); }}
+        className="box-border w-full rounded-sm border border-zinc-300 bg-white px-2.5 py-1.5 text-14 text-zinc-900 focus:border-zinc-900 focus:outline-none"
+      />
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-ui-caption text-ink-tertiary">
+        <span>Tracked review link is server-locked and added automatically.</span>
+        <span className={remaining < 0 ? "font-medium text-red-700" : ""}>{`${String(body || "").length}/${MAX_EDITABLE_CHARS} chars (1 SMS)`}</span>
+      </div>
+      {error && <p role="alert" className="mt-1.5 text-ui-caption text-red-700">{error}</p>}
+      <div className="mt-2.5 flex items-center gap-2">
+        <Button type="button" size="sm" variant="primary" disabled={busy || remaining < 0} onClick={() => runAction(`/admin/reviews/praise-cards/${encodedId}/approve`, { templateId, body }, "sent", "Could not send review text.")}>
+          {busy ? "Sending..." : "Approve & send"}
+        </Button>
+        <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => runAction(`/admin/reviews/praise-cards/${encodedId}/dismiss`, {}, "dismissed", "Could not dismiss card.")}>
+          Dismiss
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export default function ReviewPraiseCardInline({ customerId, onSent }) {
+  const [cards, setCards] = useState([]);
+
+  useEffect(() => {
+    if (!customerId) {
+      setCards([]);
+      return undefined;
+    }
+    let cancelled = false;
+    loadApi()
+      .then((api) => api.request(`/admin/reviews/praise-cards?customerId=${encodeURIComponent(customerId)}`))
+      .then((res) => {
+        if (!cancelled) setCards(Array.isArray(res?.cards) ? res.cards : []);
+      })
+      .catch(() => {
+        if (!cancelled) setCards([]);
+      });
+    return () => { cancelled = true; };
+  }, [customerId]);
+
+  if (!cards.length) return null;
+
+  const handleDone = (alertId, outcome) => {
+    setCards((prev) => prev.filter((c) => c.alertId !== alertId));
+    if (outcome === "sent" && typeof onSent === "function") onSent();
+  };
+
+  return (
+    <div>
+      {cards.map((card) => (
+        <PraiseCardItem key={card.alertId} card={card} onDone={handleDone} />
+      ))}
+    </div>
+  );
+}
