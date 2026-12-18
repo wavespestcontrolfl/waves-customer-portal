@@ -175,12 +175,24 @@ describe('Pack 4 — evaluateMoaRotation', () => {
     const limitFrac3 = { match_type: 'moa_group', match_value: 'Group 3', limit_type: 'moa_rotation_max' };
     const fungicide = { name: 'Propiconazole', frac_group: '3', category: 'fungicide' };
     const hrac3Only = [
-      { hrac_group: '3', category: null, application_date: '2026-10-15', property_id: 'prop-A', visit_service_line: 'lawn' },
-      { hrac_group: '3', category: null, application_date: '2026-09-15', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { moa_group: 'Group 3', hrac_group: '3', category: null, application_date: '2026-10-15', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { moa_group: 'Group 3', hrac_group: '3', category: null, application_date: '2026-09-15', property_id: 'prop-A', visit_service_line: 'lawn' },
     ];
     const resFrac = evaluateMoaRotation(limitFrac3, 2, hrac3Only, fungicide, { propertyId: 'prop-A' });
     expect(resFrac.violated).toBeFalsy();
     expect(resFrac.current).toBe(0);
+
+    // Narrowed mixed-group limit (Group 3A + 4A) reports only the applied/violated group (Group 4A).
+    const mixedLimit = { match_type: 'moa_group', match_value: 'Group 3A + 4A', limit_type: 'moa_rotation_max' };
+    const only4A = { name: 'Neonic Only', moa_group: 'Group 4A', category: 'insecticide' };
+    const two4A = [
+      { moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-10-15', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-09-15', property_id: 'prop-A', visit_service_line: 'lawn' },
+    ];
+    const narrowed = evaluateMoaRotation(mixedLimit, 2, two4A, only4A, { propertyId: 'prop-A' });
+    expect(narrowed.violated).toBe(true);
+    expect(narrowed.moaGroup).toBe('Group 4A');
+    expect(narrowed.message).toBe('MOA rotation due: 2 consecutive Group 4A.');
   });
 
   test('without propertyId, another property rotation does NOT hide a consecutive streak on property A', () => {
@@ -245,7 +257,7 @@ describe('Pack 4 — checkLimits MOA query scoping', () => {
     expect(moaQuery.calls).toContainEqual(['leftJoin', 'service_records as sr_moa', 'pah.service_record_id', 'sr_moa.id']);
     expect(moaQuery.calls.some((c) => c[0] === 'select' && c.includes('sr_moa.service_line as visit_service_line'))).toBe(true);
     expect(moaQuery.calls.some((c) => c[0] === 'select' && c.includes('ss_moa.service_line as visit_service_line'))).toBe(false);
-    expect(moaQuery.calls.some((c) => c[0] === 'whereRaw' && String(c[1]).includes('LOWER(COALESCE(pah.category, pc.category)) IN') && Array.isArray(c[2]) && c[2].includes('insecticide') && c[2].includes('igr'))).toBe(true);
+    expect(moaQuery.calls.some((c) => c[0] === 'whereRaw' && String(c[1]).includes('LOWER(COALESCE(pah.category, pc.category)) ~* ?') && Array.isArray(c[2]) && String(c[2][0]).includes('igr'))).toBe(true);
     expect(moaQuery.calls).toContainEqual(['where', 'pah.application_date', '<=', '2026-11-01']);
     expect(moaQuery.calls).toContainEqual(['whereNotNull', 'pah.moa_group']);
     expect(moaQuery.calls).toContainEqual(['orWhereNotNull', 'pc.irac_group']);

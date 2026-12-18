@@ -279,12 +279,6 @@ function scopeHistoryToTreatment(query, database, { propertyId, excludeScheduled
   return query;
 }
 
-const FAMILY_COMPATIBLE_CATEGORIES = {
-  irac: ['insecticide', 'igr', 'miticide', 'termiticide', 'rodenticide', 'insecticide/miticide', 'insecticide_miticide'],
-  frac: ['fungicide'],
-  hrac: ['herbicide'],
-};
-
 function categoryResistanceFamily(category) {
   const norm = String(category || '').trim().toLowerCase();
   if (!norm) return null;
@@ -334,33 +328,42 @@ function moaGroupsOverlap(a, b, { family = null } = {}) {
   return setA.some((token) => setB.has(token));
 }
 
+const RESISTANCE_FAMILY_PREFIX_RE = /\b(IRAC|FRAC|HRAC)\b/i;
+
+function inferRecordFallbackMoaFamily(record) {
+  const catFamily = categoryResistanceFamily(record.category || record.product_category);
+  if (catFamily) return catFamily;
+  const present = [
+    record.irac_group && 'irac',
+    record.frac_group && 'frac',
+    (record.hrac_group || record.hrac_group_secondary) && 'hrac',
+  ].filter(Boolean);
+  return present.length === 1 ? present[0] : 'moa';
+}
+
 function extractTypedMoaTokens(record) {
   if (!record || typeof record !== 'object') return [];
-  const catFamily = categoryResistanceFamily(record.category || record.product_category);
-  const typedSources = [
+  const fallback = inferRecordFallbackMoaFamily(record);
+  const sources = [
     ['irac', record.irac_group],
     ['frac', record.frac_group],
     ['hrac', record.hrac_group],
     ['hrac', record.hrac_group_secondary],
-    [catFamily || 'moa', record.moa_group],
-    [catFamily || 'moa', record.catalog_moa_group],
+    [fallback, record.moa_group],
+    [fallback, record.catalog_moa_group],
   ];
-  const out = [];
-  const seen = new Set();
-  for (const [family, field] of typedSources) {
+  const seen = new Map();
+  for (const [baseFamily, field] of sources) {
     if (!field) continue;
     const rawStr = String(field);
-    const inferred = family !== 'moa' ? family
-      : (/\bIRAC\b/i.test(rawStr) ? 'irac' : (/\bFRAC\b/i.test(rawStr) ? 'frac' : (/\bHRAC\b/i.test(rawStr) ? 'hrac' : 'moa')));
+    const prefixMatch = baseFamily === 'moa' && rawStr.match(RESISTANCE_FAMILY_PREFIX_RE);
+    const inferred = prefixMatch ? prefixMatch[1].toLowerCase() : baseFamily;
     for (const code of parseMoaGroups(rawStr, { family: inferred === 'moa' ? null : inferred })) {
       const key = `${inferred}:${code}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        out.push({ family: inferred, code, key });
-      }
+      if (!seen.has(key)) seen.set(key, { family: inferred, code, key });
     }
   }
-  return out;
+  return [...seen.values()];
 }
 
 function extractMoaTokens(record, targetFamily = null) {
@@ -415,15 +418,20 @@ async function loadMoaHistory(database, customerId, product, proposedDate, opts)
     })
     .where('pah.application_date', '<=', etCalendarDayOf(proposedDate))
     .whereNull('pah.retracted_at');
-  const compatibleCategories = targetFamily ? FAMILY_COMPATIBLE_CATEGORIES[targetFamily] : null;
-  if (compatibleCategories) {
+  const familySqlFilter = targetFamily === 'irac'
+    ? { re: '\\y(insecticid|miticid|acaricid|termiticid|rodenticid|igr\\y)', typedCols: ['pc.irac_group'] }
+    : targetFamily === 'frac'
+      ? { re: '\\yfungicid', typedCols: ['pc.frac_group'] }
+      : targetFamily === 'hrac'
+        ? { re: '\\yherbicid', typedCols: ['pc.hrac_group', 'pc.hrac_group_secondary'] }
+        : null;
+  if (familySqlFilter) {
     query.where(function matchFamilyCategory() {
-      this.whereRaw(
-        `LOWER(COALESCE(pah.category, pc.category)) IN (${compatibleCategories.map(() => '?').join(', ')})`,
-        compatibleCategories,
-      ).orWhere(function uncategorizedLegacy() {
-        this.whereNull('pah.category').whereNull('pc.category');
-      });
+      this.whereRaw('LOWER(COALESCE(pah.category, pc.category)) ~* ?', [familySqlFilter.re])
+        .orWhere(function uncategorizedLegacy() {
+          this.whereNull('pah.category').whereNull('pc.category');
+        });
+      for (const col of familySqlFilter.typedCols) this.orWhereNotNull(col);
     });
   } else if (product.category) {
     const normalizedCategory = String(product.category).trim().toLowerCase();
@@ -589,8 +597,9 @@ function countTokenStreak(visits, token, propertyId, explicitLine, targetFamily)
   return best;
 }
 
-function formatMoaTargetLabel(limit, tokens, allTargetTokens) {
-  if (tokens.length === 1 && allTargetTokens.length === 1 && limit.match_type === 'moa_group' && limit.match_value) {
+function formatMoaTargetLabel(limit, tokens) {
+  const limitTokens = limit.match_type === 'moa_group' && limit.match_value ? parseMoaGroups(limit.match_value) : [];
+  if (tokens.length === 1 && limitTokens.length === 1 && limit.match_type === 'moa_group' && limit.match_value) {
     return limit.match_value;
   }
   return tokens.map((tok) => `Group ${tok}`).join(', ');
@@ -611,7 +620,7 @@ function evaluateMoaRotation(limit, limitValue, moaHistory, product, opts = {}) 
   const violated = streaks.filter((s) => s.count >= max);
   if (violated.length) {
     const worst = Math.max(...violated.map((s) => s.count));
-    const label = formatMoaTargetLabel(limit, violated.map((s) => s.token), targetTokens);
+    const label = formatMoaTargetLabel(limit, violated.map((s) => s.token));
     return {
       violated: true,
       message: `MOA rotation due: ${worst} consecutive ${label}.`,
@@ -623,7 +632,7 @@ function evaluateMoaRotation(limit, limitValue, moaHistory, product, opts = {}) 
   const approaching = streaks.filter((s) => s.count >= max - 1);
   if (approaching.length) {
     const worst = Math.max(...approaching.map((s) => s.count));
-    const label = formatMoaTargetLabel(limit, approaching.map((s) => s.token), targetTokens);
+    const label = formatMoaTargetLabel(limit, approaching.map((s) => s.token));
     return {
       approaching: true,
       message: `${label}: ${worst}/${max} consecutive. Rotate after next use.`,

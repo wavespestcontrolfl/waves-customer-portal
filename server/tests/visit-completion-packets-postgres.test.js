@@ -1887,7 +1887,7 @@ postgres('visit completion packet records on PostgreSQL', () => {
   });
 
   test('MOA alerts are persisted once when report-token recovery reruns the member', async () => {
-    await mockPg('products_catalog').where({ id: fixture.productId }).update({ moa_group: 'fixture_moa' });
+    await mockPg('products_catalog').where({ id: fixture.productId }).update({ moa_group: 'Group 4A' });
     await mockPg('product_limits').insert({ product_id: fixture.productId, limit_type: 'moa_rotation_max',
       limit_value: 0, severity: 'warning' });
     const input = submission();
@@ -2028,7 +2028,7 @@ postgres('visit completion packet records on PostgreSQL', () => {
   test('an INCOMPLETE visit that applied prodiamine across the cap still gets the advisory and one alert (MOA alerts stay complete-only)', async () => {
     const { childId, body, cleanup, alerts } = await capVisit();
     try {
-      await mockPg('products_catalog').where({ id: fixture.productId }).update({ moa_group: 'fixture_moa' });
+      await mockPg('products_catalog').where({ id: fixture.productId }).update({ moa_group: 'Group 4A' });
       await mockPg('product_limits').insert({ product_id: fixture.productId, limit_type: 'moa_rotation_max', limit_value: 0, severity: 'warning' });
       const result = await completeScheduledService({ serviceId: childId, idempotencyKey: randomUUID(), actor: submission().actor,
         body: body({ visitOutcome: 'incomplete', incompleteReason: 'Rain stopped the visit' }) });
