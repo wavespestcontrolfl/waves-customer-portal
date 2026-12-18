@@ -9,7 +9,7 @@ import React, {
   useMemo,
 } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, ArrowUpDown, FilePlus2, Trash2, Search, SlidersHorizontal } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronDown, Clock, FilePlus2, Network, Trash2, Search, SlidersHorizontal } from "lucide-react";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
@@ -485,6 +485,91 @@ function StartQuote({ lead, onStart }) {
   );
 }
 
+function LeadStage({ lead, updateLeadStatus, phone }) {
+  return (
+    <Select
+      aria-label={`Stage for ${[lead.first_name, lead.last_name].filter(Boolean).join(" ") || "lead"}`}
+      value={lead.status}
+      onChange={(e) => updateLeadStatus(lead.id, e.target.value, lead.status, lead.updated_at)}
+      className={phone && OPEN_FILTER_STATUSES.includes(lead.status) ? "phone-lead-open" : statusSelectClass(lead.status)}
+    >
+      {/* 'handled' is system-set only: shown for a lead that has it, never offered */}
+      {STATUSES.filter((s) => s !== "handled" || lead.status === "handled").map((s) => (
+        <option key={s} value={s}>{s.replace(/_/g, " ")}</option>
+      ))}
+    </Select>
+  );
+}
+
+function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children }) {
+  const phone = mode === "phone";
+  const name = (
+    <Button
+      onClick={(event) => { event.stopPropagation(); onExpand(lead); }}
+      aria-expanded={expanded}
+      variant={phone ? "ghost" : "secondary"}
+      className="min-h-11 text-left"
+    >
+      {[lead.first_name, lead.last_name].filter(Boolean).join(" ") || "Unknown"}
+    </Button>
+  );
+  const quote = <StartQuote lead={lead} onStart={onStart} />;
+  const source = <LeadSourceCell evidence={lead.source_evidence} legacySource={lead.source_name} compact={phone} />;
+  const contact = lead.phone || lead.email || "--";
+  const service = lead.service_interest && (
+    <div className="text-zinc-900 text-ui-body" title={lead.service_interest}>{leadServiceName(lead)}</div>
+  );
+  const received = lead.first_contact_at && (
+    <time dateTime={lead.first_contact_at}>
+      {formatETDateTime(lead.first_contact_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+    </time>
+  );
+  const followUp = lead.next_follow_up_at && (
+    <div className="text-ui-body text-ink-secondary">Follow up {fmtShortDate(lead.next_follow_up_at)}</div>
+  );
+
+  if (phone) {
+    const number = String(contact).replace(/^(?:\+?1)?(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
+    return (
+      <div className="phone-lead">
+        <div className="phone-lead-line">
+          {name}
+          <div onClick={(e) => e.stopPropagation()}>{stage}</div>
+        </div>
+        <div className="phone-lead-line">
+          <div className="min-w-0 text-ink-secondary">
+            {service}
+            {number}
+          </div>
+          {quote}
+        </div>
+        <div className="phone-lead-info">
+          {source}
+          {received && (
+            <span className="flex items-center gap-1">
+              {daysSinceContact(lead) >= 1 && <AgingBadge lead={lead} />}
+              <Clock size={14} aria-hidden /><span className="sr-only">Received </span>{received}
+            </span>
+          )}
+        </div>
+        {followUp}
+        {children}
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-[8px]">{name}<AgingBadge lead={lead} />{quote}</div>
+      <div className="text-ink-secondary text-ui-body">{contact}</div>
+      {mode === "compact" && service}
+      {children}
+      {received && <div className="text-ui-body text-ink-secondary">Received {received}</div>}
+      {followUp}
+      {mode === "compact" && <div className="mt-2">{source}</div>}
+    </>
+  );
+}
+
 function leadEstimateParams(lead) {
   const params = new URLSearchParams({
     tab: "new",
@@ -738,30 +823,74 @@ function PipelineStatusCard({ label, value }) {
     </Card>
   );
 }
-function LeadsWorkspaceNav({ active, onChange }) {
+const leadTools = [
+  { key: "sources", label: "Sources", icon: Network },
+  { key: "analytics", label: "Analytics", icon: BarChart3 },
+];
+
+function PhoneLeadTools({ active, onChange }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef(null);
+  const trigger = useRef(null);
+  const selected = leadTools.find((item) => item.key === active);
+  function close() {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event) => {
+      if (!root.current?.contains(event.target)) setOpen(false);
+    };
+    const escape = (event) => {
+      if (event.key === "Escape") close();
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+  return (
+    <div className="relative min-w-0" ref={root}>
+      <Button
+        ref={trigger}
+        variant={selected ? "primary" : "secondary"}
+        aria-current={selected ? "page" : undefined}
+        aria-expanded={open}
+        aria-label={selected ? `Tools, ${selected.label}` : "Tools"}
+        onClick={() => setOpen(!open)}
+      >
+        {selected?.label || "Tools"} <ChevronDown size={16} aria-hidden />
+      </Button>
+      {open && (
+        <div className="absolute right-0 top-full z-20 mt-1 grid w-44 rounded-md border-hairline border-zinc-200 bg-white p-1 shadow-lg">
+          {leadTools.map(({ key, label, icon: Icon }) => (
+            <Button key={key} variant="ghost" className="min-h-11 justify-start gap-2"
+              onClick={() => { close(); onChange(key); }}>
+              <Icon size={18} aria-hidden /> {label}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LeadsWorkspaceNav({ active, onChange, phone }) {
+  const sections = [
+    { key: "pipeline", label: "Work queue" },
+    { key: "followup", label: "Follow-Up" },
+  ];
+  if (!phone) sections.push(...leadTools);
   return (
     <nav aria-label="Lead tools" className="flex [justify-content:safe_center] gap-[16px] mb-[12px] overflow-x-auto [&>button]:shrink-0">
-      {[
-        {
-          key: "pipeline",
-          label: "Work queue",
-        },
-        {
-          key: "followup",
-          label: "Follow-Up",
-        },
-        {
-          key: "sources",
-          label: "Sources",
-        },
-        {
-          key: "analytics",
-          label: "Analytics",
-        },
-      ].map(({ key, label }) => (
+      {sections.map(({ key, label }) => (
         <Button
           key={key}
-          type="button"
           onClick={() => onChange(key)}
           aria-current={active === key ? "page" : undefined}
           variant={active === key ? "primary" : "secondary"}
@@ -769,6 +898,7 @@ function LeadsWorkspaceNav({ active, onChange }) {
           {label}
         </Button>
       ))}
+      {phone && <PhoneLeadTools active={active} onChange={onChange} />}
     </nav>
   );
 }
@@ -1114,6 +1244,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   feedbackEnabledRef.current = feedbackEnabled;
   const agentEstimateEnabled = useFeatureFlag("agent_estimate", false);
   const compactQueue = useIsMobile(1280);
+  const phone = useIsMobile();
+  const queueLayout = phone ? "phone" : compactQueue ? "compact" : "full";
   const followupRequested = searchParams.get("leadsTab") === "followup" || searchParams.get("followup") === "1";
   const [tab, setTab] = useState(followupRequested ? "followup" : "pipeline");
   useEffect(() => {
@@ -1830,13 +1962,10 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       filters.end_date,
       filters.builder_warranty,
     ].some(Boolean);
-    const columnMode = tableControlsEnabled
-      ? "preview"
-      : compactQueue
-        ? "compact"
-        : "full";
+    const columnMode = tableControlsEnabled ? "preview" : queueLayout;
     const renderedColumnIds = {
       preview: visibleLeadColumns,
+      phone: ["identity"],
       compact: ["identity", "status"],
       full: ALL_LEAD_TABLE_COLUMNS,
     }[columnMode];
@@ -1926,7 +2055,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         {queueActions}
       </TableToolbar>
     ) : (
-      <div className="flex gap-[8px] items-center flex-wrap">
+      <div className="lead-queue-search flex gap-[8px] items-center flex-wrap">
         <div className="relative flex-[1_1_180px] min-w-[0px]">
           <Search
             size={18}
@@ -1961,7 +2090,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     }[pipelineLoadState];
     return (
       <>
-        <div className="mb-[16px]">
+        <div className="mb-2 md:mb-4">
           {queueToolbar}
           <div
             id="lead-queue-filters"
@@ -2058,7 +2187,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           <div
             role="status"
             aria-live="polite"
-            className="mt-[12px] text-ink-secondary text-ui-body"
+            className="mt-2 text-ink-secondary text-ui-body md:mt-3"
           >
             {pipelineResultText}
             {pipelineView === "board" ? " · column counts show this page" : ""}
@@ -2078,10 +2207,10 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           <>
             {/* Leads Table */}
             <Card className="p-[0px]">
-              {" "}
               <Table
                 className="lead-queue-table table-fixed"
                 data-table-controls={tableControlsEnabled}
+                data-mode={columnMode}
                 layout="records"
               >
                   <colgroup className="hidden xl:table-column-group">
@@ -2117,6 +2246,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                 <TBody>
                   {leads.map((lead) => {
                     const isExpanded = expandedLead === lead.id;
+                    const stage = <LeadStage lead={lead} updateLeadStatus={updateLeadStatus} phone={columnMode === "phone"} />;
                     return (
                       <React.Fragment key={lead.id}>
                         <TR
@@ -2125,53 +2255,11 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                         >
                           {[
                             ["identity", <TD key="identity">
-                            {" "}
-                            <div className="flex flex-wrap items-center gap-[8px]">
-                              {" "}
-                              <Button
-                                type="button"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  expandLead(lead);
-                                }}
-                                aria-expanded={isExpanded}
-                                variant="secondary"
-                                className="min-h-[44px] text-left"
-                              >
-                                {[lead.first_name, lead.last_name]
-                                  .filter(Boolean)
-                                  .join(" ") || "Unknown"}
-                              </Button>{" "}
-                              <AgingBadge lead={lead} />{" "}
-                              <StartQuote lead={lead} onStart={startEstimate} />
-                            </div>{" "}
-                            <div className="text-ink-secondary text-ui-body">
-                              {lead.phone || lead.email || "--"}
-                            </div>{" "}
-                            {compactQueue &&
-                              !tableControlsEnabled &&
-                              lead.service_interest && (
-                              <div className="text-zinc-900 text-ui-body" title={lead.service_interest}>
-                                {leadServiceName(lead)}
-                              </div>
-                            )}{" "}
-                            <LeadDraftActionStrip
-                              lead={lead}
-                              openEstimateSend={openEstimateSend}
-                              navigate={navigate}
-                              onSent={loadLeads}
-                            />
-                            {lead.first_contact_at && (
-                              <div className="text-ui-body text-ink-secondary">
-                                Received <time dateTime={lead.first_contact_at}>{formatETDateTime(lead.first_contact_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>
-                              </div>
-                            )}
-                            {lead.next_follow_up_at && (
-                              <div className="text-ui-body text-ink-secondary">Follow up {fmtShortDate(lead.next_follow_up_at)}</div>
-                            )}
-                            {columnMode === "compact" && (
-                              <div className="mt-2"><LeadSourceCell evidence={lead.source_evidence} legacySource={lead.source_name} /></div>
-                            )}
+                              <LeadIdentity lead={lead} expanded={isExpanded} onExpand={expandLead}
+                                onStart={startEstimate} stage={stage} mode={columnMode}>
+                                <LeadDraftActionStrip lead={lead} openEstimateSend={openEstimateSend}
+                                  navigate={navigate} onSent={loadLeads} />
+                              </LeadIdentity>
                             </TD>],
                             ["source", <TD key="source" data-label="Source">
                                 <LeadSourceCell evidence={lead.source_evidence} legacySource={lead.source_name} />
@@ -2212,21 +2300,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                             data-label={tableControlsEnabled ? "Status" : undefined}
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <Select
-                              aria-label={`Stage for ${[lead.first_name, lead.last_name].filter(Boolean).join(" ") || "lead"}`}
-                              value={lead.status}
-                              onChange={(e) =>
-                                updateLeadStatus(lead.id, e.target.value, lead.status, lead.updated_at)
-                              }
-                              className={statusSelectClass(lead.status)}
-                            >
-                              {/* 'handled' is system-set only: shown for a lead that has it, never offered */}
-                              {STATUSES.filter((s) => s !== "handled" || lead.status === "handled").map((s) => (
-                                <option key={s} value={s}>
-                                  {s.replace(/_/g, " ")}
-                                </option>
-                              ))}
-                            </Select>{" "}
+                            {stage}
                             </TD>],
                             ["response", <TD
                                 key="response"
@@ -5098,7 +5172,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           .lead-queue-record { display: grid; grid-template-columns: minmax(0, 1fr); padding: 12px 16px; }
           .lead-queue-table :is(button, input, select, textarea) { scroll-margin-block: 90px; }
           .lead-queue-record > td { padding: 0 !important; }
-          .lead-queue-record > td:last-child { padding-top: 8px !important; }
+          .lead-queue-record > td:last-child:not(:only-child) { padding-top: 8px !important; }
           .lead-queue-record select { width: 100%; }
           .lead-queue-table > tbody > tr:not(.lead-queue-record) > td > div { padding: 16px !important; }
           .lead-queue-table[data-table-controls="true"] .lead-queue-record > td[data-label] {
@@ -5117,11 +5191,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       <LeadsWorkspaceNav
         active={tab}
         onChange={setTab}
-        counts={{
-          pipeline: leadsTotal || leads.length,
-          sources: sources.length,
-          analytics: bySource.length || byChannel.length,
-        }}
+        phone={phone}
       />
       {(tab === "pipeline" ? pipelineLoadError : loadError) && (
         <ActionFeedback error className="mb-4">

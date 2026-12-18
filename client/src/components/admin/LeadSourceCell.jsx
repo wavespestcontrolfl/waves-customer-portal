@@ -15,12 +15,22 @@ const icons = {
 };
 const unavailable = { kind: "unknown", label: "Source unknown", detail: "No verified source on file" };
 
-export default function LeadSourceCell({ evidence, legacySource }) {
+export default function LeadSourceCell({ evidence, legacySource, compact = false }) {
   const source = evidence || (legacySource
     ? { kind: "unknown", label: legacySource, detail: "Recorded CRM source" }
     : unavailable);
   const mark = marks[source.kind];
   const Icon = icons[source.kind] || HelpCircle;
+  if (compact) {
+    return (
+      <span className="flex min-w-0 items-center gap-1">
+        {mark
+          ? <img src={mark} alt="" width="16" height="16" className="shrink-0" />
+          : <Icon size={16} aria-hidden className="shrink-0" />}
+        <span>{source.label}</span>
+      </span>
+    );
+  }
   return (
     <span className="flex min-w-0 items-center gap-2.5">
       <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-zinc-50 text-zinc-600">
