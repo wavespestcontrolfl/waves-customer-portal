@@ -125,6 +125,10 @@ describe('pure scheduling & copy rules', () => {
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'monthly_nth_weekday', recurring_interval_days: null })).toBe(3);
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'seasonal_feb_oct', recurring_interval_days: null })).toBe(3);
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'lawn_rounds_9' })).toBe(3);
+    expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'every_6_weeks' })).toBe(3);
+    expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'custom', recurring_interval_days: 42 })).toBe(3);
+    expect(cancelAutofill.maxMoveUpDaysForVisit({ service_type: 'Monthly Pest Control' })).toBe(3);
+    expect(cancelAutofill.maxMoveUpDaysForVisit({ service_type: 'Lawn Care Service' })).toBe(3);
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_interval_days: 30 })).toBe(3);
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'bimonthly', recurring_interval_days: 60 })).toBe(7);
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'quarterly' })).toBe(7);

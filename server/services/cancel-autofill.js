@@ -15,7 +15,7 @@ const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 const { arrivalWindowRange, formatSmsTimeRange } = require('../utils/sms-time-format');
 const { parseHHMM, occupancyBlockFor } = require('./scheduling/window-rules');
 const { baseWorkDuration } = require('./route-reorder-window-fit');
-const { analyzeGapCandidate, loadGapCandidate } = require('./scheduling/gap-candidates');
+const { analyzeGapCandidate } = require('./scheduling/gap-candidates');
 const { getBlackoutDates } = require('./scheduling/blackout-dates');
 const { applyAssignable, absentTechDays, shiftExcluding, loadTechShifts } = require('./technician-eligibility');
 const { loadTechStartPoints, homeFromMap } = require('./scheduling/tech-start-point');
@@ -45,8 +45,9 @@ const LONG_CADENCE_MAX_MOVE_UP_DAYS = 7;
 const LEAD_TIME_BEFORE_LOCK_HOURS = 25;
 const MIN_OPEN_CAMPAIGN_MINUTES = 60;
 const MASS_CANCEL_WINDOW_MINUTES = 5;
-const SHORT_CADENCE_PATTERNS = new Set(['weekly', 'biweekly', 'bi_weekly', 'monthly', 'monthly_nth_weekday', 'seasonal_feb_oct', 'lawn_rounds_9']);
-const SHORT_CADENCE_PREFIX_RE = /^(weekly|biweekly|bi_weekly|monthly|seasonal_)/;
+const SHORT_CADENCE_PATTERNS = new Set(['weekly', 'biweekly', 'bi_weekly', 'monthly', 'monthly_nth_weekday', 'seasonal_feb_oct', 'lawn_rounds_9', 'every_6_weeks']);
+const SHORT_CADENCE_PREFIX_RE = /^(weekly|biweekly|bi_weekly|monthly|seasonal_|every_[1-6]_weeks)/;
+const SHORT_CADENCE_NAME_RE = /\b(lawn|turf|ornamental|mosquito|monthly|weekly|bi-?weekly|seasonal)\b/i;
 const ROUTE_OCCUPYING_FROM_STATUSES = new Set(['pending', 'confirmed', 'en_route', 'on_site']);
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -71,8 +72,9 @@ function shortDayLabel(isoDate) {
 function maxMoveUpDaysForVisit(service) {
   const pattern = String(service?.recurring_pattern || '').trim().toLowerCase();
   const interval = Number(service?.recurring_interval_days);
-  if (SHORT_CADENCE_PATTERNS.has(pattern) || SHORT_CADENCE_PREFIX_RE.test(pattern)) return SHORT_CADENCE_MAX_MOVE_UP_DAYS;
-  if (Number.isFinite(interval) && interval > 0 && interval <= 35) return SHORT_CADENCE_MAX_MOVE_UP_DAYS;
+  const name = `${service?.service_type || ''} ${service?.service_key_snapshot || ''}`;
+  if (SHORT_CADENCE_PATTERNS.has(pattern) || SHORT_CADENCE_PREFIX_RE.test(pattern) || SHORT_CADENCE_NAME_RE.test(name)) return SHORT_CADENCE_MAX_MOVE_UP_DAYS;
+  if (Number.isFinite(interval) && interval > 0 && interval <= 45) return SHORT_CADENCE_MAX_MOVE_UP_DAYS;
   return LONG_CADENCE_MAX_MOVE_UP_DAYS;
 }
 function buildVisitSnapshot(service) {
@@ -337,29 +339,21 @@ function rowMatchesSnapshot(row, snap, phoneKey) {
   );
 }
 
-function refitReloadedCandidate(reloaded, cand, { ctx, slot, block, now, today, deps }) {
-  if (reloaded.unavailable || !reloaded.service) return null;
-  const fromDay = dateOnlyString(reloaded.service.scheduled_date);
-  const daysUp = dayDiff(slot.slotDate, fromDay);
-  if (daysUp < 1 || daysUp > maxMoveUpDaysForVisit(reloaded.service)) return null;
-  if (reloaded.service.recurring_pattern === 'lawn_rounds_9'
-    && require('./rebooker').leavesOwnRound('lawn_rounds_9', fromDay, slot.slotDate)) return null;
-  const fit = fitForCancelledSlot({ ...reloaded, prospective: true }, ctx, {
-    slotDate: slot.slotDate, slotStart: slot.slotStart, techId: block.techId, block, now, today, fitInsideFn: deps.fillList?.fitInside,
-  });
-  return fit ? { ...cand, addedDriveMin: fit.addedDriveMin, offeredEnd: fit.windowEnd || cand.offeredEnd || slot.slotEnd } : null;
-}
-
-async function revalidateCandidateRow(trx, cand, fresh, { prefsByCustomer, visitProps, ctx, slot, block, now, today, deps }) {
-  if (!rowMatchesSnapshot(fresh, cand.visitSnapshot, cand.phoneLast10)) return null;
-  if (!primaryQualifiesForVisit({ row: fresh }, prefsByCustomer, visitProps)) return null;
+async function revalidateCandidateRow(trx, cand, { freshRow, movable, prefsByCustomer, visitProps, ctx, slot, block, now, today, deps }) {
+  if (!rowMatchesSnapshot(freshRow, cand.visitSnapshot, cand.phoneLast10)) return null;
+  if (!primaryQualifiesForVisit({ row: freshRow }, prefsByCustomer, visitProps)) return null;
   const to = `+1${cand.phoneLast10}`;
-  const { loadSuppressionState: loadSupp, disclaimedNumberBlocksSend: checkDisc, loadGapCandidate: loader } = {
-    loadSuppressionState, disclaimedNumberBlocksSend, loadGapCandidate, ...deps,
-  };
+  const { loadSuppressionState: loadSupp, disclaimedNumberBlocksSend: checkDisc } = { loadSuppressionState, disclaimedNumberBlocksSend, ...deps };
   const supp = await loadSupp({ to }, {}, trx);
   if (supp.suppressionLoaded !== true || supp.suppression || await checkDisc({ to, conn: trx })) return null;
-  return ctx ? refitReloadedCandidate(await loader(cand.scheduledServiceId, trx), cand, { ctx, slot, block, now, today, deps }) : cand;
+  if (!ctx) return cand;
+  if (!movable || !movable.candidate?.service) return null;
+  const daysUp = dayDiff(slot.slotDate, movable.day);
+  if (daysUp < 1 || daysUp > maxMoveUpDaysForVisit(movable.candidate.service)) return null;
+  const fit = fitForCancelledSlot(movable.candidate, ctx, {
+    slotDate: slot.slotDate, slotStart: slot.slotStart, techId: block.techId, block, now, today, fitInsideFn: deps.fillList?.fitInside,
+  });
+  return fit ? { ...cand, addedDriveMin: fit.addedDriveMin, offeredEnd: fit.windowEnd || slot.slotEnd } : null;
 }
 
 async function revalidateCandidatesUnderLock(trx, candidates, { visit, slot, ctx, now, deps }) {
@@ -375,10 +369,15 @@ async function revalidateCandidatesUnderLock(trx, candidates, { visit, slot, ctx
   const prefsByCustomer = new Map(prefRows.map((r) => [String(r.customer_id), r]));
   const visitProps = propertyTextsEnforced() ? await (deps.loadVisitProperties || loadVisitProperties)(trx, rows.map((r) => ({ id: r.id, customer_id: r.customer_id, property_id: r.property_id }))) : new Map();
   const block = { day: slot.slotDate, techId: String(visit.technician_id), start: slot.startMin, min: slot.durationMin };
+  const fillListMod = deps.fillList || require('./day-replan/fill-list')._internals;
+  const movableById = ctx ? new Map(((await fillListMod.movableVisits(trx, [block])).visits || []).map((v) => [String(v.row?.id), v])) : new Map();
   const today = etDateString(now);
   const out = [];
   for (const cand of candidates) {
-    const valid = await revalidateCandidateRow(trx, cand, byId.get(String(cand.scheduledServiceId)), { prefsByCustomer, visitProps, ctx, slot, block, now, today, deps });
+    const id = String(cand.scheduledServiceId);
+    const valid = await revalidateCandidateRow(trx, cand, {
+      freshRow: byId.get(id), movable: movableById.get(id), prefsByCustomer, visitProps, ctx, slot, block, now, today, deps,
+    });
     if (valid) out.push(valid);
   }
   return out;
