@@ -179,6 +179,7 @@ import {
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import SmsDictationAssist, { useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
+import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
 import { ActionFeedback } from "../../components/ui/ActionFeedback";
@@ -4216,7 +4217,7 @@ export function SmsTab({
         </>}
         <fieldset disabled={!toNumber.trim()} className="m-0 min-w-0 border-0 p-0">
         {recordLinks.composer}
-        <SmsInlinePendingDrafts
+        <ReviewPraiseCardInline customerId={selectedCustomerId} activeThread={activeThread} onSent={onSent} /><SmsInlinePendingDrafts
           drafts={threadAssist.drafts}
           loadedMessageDraft={loadedMessageDraft}
           fromNumber={fromNumber}

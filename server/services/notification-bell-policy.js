@@ -102,6 +102,7 @@ const CATEGORY_BELL_ALLOWLIST = new Set([
   'inbound_email',
   'voicemail_callback',
   'missed_call',
+  'review_praise_card',
 ]);
 
 

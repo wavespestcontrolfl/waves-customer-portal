@@ -1690,6 +1690,38 @@ router.get('/competitors/:id/history', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// =========================================================================
+// 1-TAP PRAISE CARDS (GATE_REVIEW_PRAISE_CARD, admin-only, dark by default)
+// =========================================================================
+
+router.get('/praise-cards', async (req, res, next) => {
+  try {
+    if (!require('../config/feature-gates').reviewPraiseCardLive?.()) return res.json({ enabled: false, cards: [] });
+    const cards = await require('../services/review-praise-card').listOpenPraiseCards({ db, customerId: String(req.query.customerId || '').trim() });
+    res.json({ enabled: true, cards });
+  } catch (err) { next(err); }
+});
+
+router.post('/praise-cards/:alertId/approve', async (req, res, next) => {
+  try {
+    if (!require('../config/feature-gates').reviewPraiseCardLive?.()) return res.status(404).json({ error: 'Praise cards are not enabled.' });
+    const result = await require('../services/review-praise-card').approvePraiseCard({
+      db, alertId: req.params.alertId, templateId: req.body?.templateId, body: req.body?.body,
+    });
+    if (result.error) return res.status(result.statusCode).json({ error: result.error });
+    res.json(result.payload);
+  } catch (err) { next(err); }
+});
+
+router.post('/praise-cards/:alertId/dismiss', async (req, res, next) => {
+  try {
+    if (!require('../config/feature-gates').reviewPraiseCardLive?.()) return res.status(404).json({ error: 'Praise cards are not enabled.' });
+    const updated = await require('../services/admin-alert-episodes').closeAdminAlertIds(db, [req.params.alertId], 'praise_dismissed', { resolution: 'praise_dismissed' });
+    if (!updated) return res.status(404).json({ error: 'Praise card is no longer open.' });
+    res.json({ ok: true, dismissed: true, alertId: req.params.alertId });
+  } catch (err) { next(err); }
+});
+
 // Export createReviewRequest for use by other modules (e.g., admin-schedule auto-send)
 router.createReviewRequest = createReviewRequest;
 

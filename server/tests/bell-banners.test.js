@@ -85,6 +85,8 @@ test('the banner kinds: two reminders and the stuck-booking alert keep the night
     call_phone_yes: { nightQuiet: true },
     // Live office-hours transfer whose context failed to save (relay-transfer.js).
     sandy_transfer_no_context: { nightQuiet: false },
+    // Happy customer SMS ready for 1-tap review ask approval (review-praise-card.js, GATE_REVIEW_PRAISE_CARD).
+    review_praise_card: { nightQuiet: true, gate: 'reviewPraiseCardLive' },
   });
   expect(Object.isFrozen(BELL_BANNER_KINDS)).toBe(true);
 });
