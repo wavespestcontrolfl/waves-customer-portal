@@ -171,11 +171,10 @@ function runTerminalCancelHooks(jobId, fromStatus, toStatus, { suppressCancelAut
       logger.warn(`[job-status] street-level hold close failed for ${jobId}: ${e.code || e.name || 'error'}`);
     });
   }
-  if (!suppressCancelAutofill
-    && String(toStatus) === 'cancelled'
+  if (String(toStatus) === 'cancelled'
     && ROUTE_OCCUPYING_CANCEL_FROM_STATUSES.has(String(fromStatus || ''))
     && require('../config/feature-gates').cancelAutofillSmsEnabled?.() === true) {
-    void require('./cancel-autofill').onVisitCancelledForAutofill(jobId).catch((e) => {
+    void require('./cancel-autofill').onVisitCancelledForAutofill(jobId, { suppressNewCampaign: Boolean(suppressCancelAutofill) }).catch((e) => {
       logger.warn(`[job-status] cancel-autofill hook failed for ${jobId}: ${e.code || e.name || 'error'}`);
     });
   }

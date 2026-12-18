@@ -235,6 +235,40 @@ describe('onVisitCancelledForAutofill guards', () => {
     expect(offerCancel._state.updates[0]).toMatchObject({ status: 'cancelled', closed_reason: 'mass_or_series_cancel' });
   });
 
+  test('suppressed cancellations still run burst invalidation without creating a new campaign', async () => {
+    process.env.GATE_CANCEL_AUTOFILL_SMS = 'shadow';
+    const campCancel = makeChain([], { returningRows: [{ id: 'camp-prev' }] });
+    const offerCancel = makeChain([]);
+    const burstCalls = [
+      makeChain([{
+        id: 'job-bulk', customer_id: 'cust-0', technician_id: 'tech-1',
+        scheduled_date: '2026-12-22', window_start: '10:00:00', window_end: '11:00:00',
+        estimated_duration_minutes: 60, status: 'cancelled',
+      }]),
+      makeChain(['job-single', 'job-bulk']),
+      campCancel,
+      offerCancel,
+    ];
+    const rBurst = await cancelAutofill.onVisitCancelledForAutofill('job-bulk', {
+      conn: jest.fn(() => burstCalls.shift()), now: new Date('2026-12-18T15:00:00.000Z'), suppressNewCampaign: true,
+    });
+    expect(rBurst).toEqual({ skipped: 'mass_or_series_cancel' });
+    expect(campCancel._state.updates[0]).toMatchObject({ status: 'cancelled' });
+
+    const singleCalls = [
+      makeChain([{
+        id: 'job-bulk-only', customer_id: 'cust-0', technician_id: 'tech-1',
+        scheduled_date: '2026-12-22', window_start: '10:00:00', window_end: '11:00:00',
+        estimated_duration_minutes: 60, status: 'cancelled',
+      }]),
+      makeChain(['job-bulk-only']),
+    ];
+    const rSupp = await cancelAutofill.onVisitCancelledForAutofill('job-bulk-only', {
+      conn: jest.fn(() => singleCalls.shift()), now: new Date('2026-12-18T15:00:00.000Z'), suppressNewCampaign: true,
+    });
+    expect(rSupp).toEqual({ skipped: 'suppressed' });
+  });
+
   test('enforces MAX_CAMPAIGNS_PER_TECH_DAY cap', async () => {
     process.env.GATE_CANCEL_AUTOFILL_SMS = 'shadow';
     const calls = [
@@ -323,6 +357,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
 
     const visits = [
       mkVisit('v-self', 'cust-canceller', '9415550001', '2026-12-24'), // excluded: same customer
+      mkVisit('v-self-phone', 'cust-spouse', '9415550001', '2026-12-24'), // excluded: shares cancelling customer's phone
       mkVisit('v-short-far', 'cust-2', '9415550002', '2026-12-27', { recurring_pattern: 'monthly' }), // excluded: 5d > 3d monthly cap
       mkVisit('v-too-long', 'cust-3', '9415550003', '2026-12-24', { estimated_duration_minutes: 90 }), // excluded: 90m > 60m slot
       mkVisit('v-far-drive', 'cust-4', '9415550004', '2026-12-24'), // excluded: 22m > 15m drive
@@ -354,6 +389,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
 
     const calls = [
       makeChain([{ phone_last10: '9415550006', customer_id: 'cust-6' }]), // recent autofill cooldown
+      makeChain([{ phone: '9415550001' }]), // cancelling customer's phones (blocks spouse sharing phone!)
       makeChain(['9415550007']), // open sms_offers
       makeChain([
         { customer_id: 'cust-8', sms_enabled: false, appointment_notify_primary: true },
@@ -402,7 +438,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
       { property: { id: 'prop-2', is_primary: false, active: true, relationship: 'rental_owned' }, row: { appointment_notify_primary: true } },
     ]]));
     const offCalls = [
-      makeChain([]), makeChain([]),
+      makeChain([]), makeChain([]), makeChain([]),
       makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: false }]),
     ];
     const pickedOff = await cancelAutofill.findCancellationFillCandidates(jest.fn(() => offCalls.shift()), cancelledVisit, slot, {
@@ -421,7 +457,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
     process.env.GATE_APP_PROPERTY_SCOPE = 'true';
     process.env.GATE_APP_PROPERTY_TEXTS = 'true';
     const onCalls = [
-      makeChain([]), makeChain([]),
+      makeChain([]), makeChain([]), makeChain([]),
       makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true }]),
     ];
     const pickedOn = await cancelAutofill.findCancellationFillCandidates(jest.fn(() => onCalls.shift()), cancelledVisit, slot, {
@@ -461,7 +497,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
         addedDriveMinutes: 5,
       }],
     });
-    const calls = [makeChain([]), makeChain([]), makeChain([])];
+    const calls = [makeChain([]), makeChain([]), makeChain([]), makeChain([])];
     const conn = jest.fn(() => calls.shift());
     const picked = await cancelAutofill.findCancellationFillCandidates(conn, cancelledVisit, slot, {
       now: new Date('2026-12-18T15:00:00.000Z'),
@@ -487,7 +523,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
       candidate: { dayOpen: () => true, service: { id: 'v-1', customer_id: 'cust-1', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' } },
     }];
     const failingSelect = { whereIn: () => failingSelect, select: jest.fn(async () => { throw new Error('prefs_down'); }) };
-    const calls = [makeChain([]), makeChain([]), failingSelect];
+    const calls = [makeChain([]), makeChain([]), makeChain([]), failingSelect];
     const conn = jest.fn(() => calls.shift());
     await expect(cancelAutofill.findCancellationFillCandidates(conn, cancelledVisit, slot, {
       now: new Date('2026-12-18T15:00:00.000Z'),
