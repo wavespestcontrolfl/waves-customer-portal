@@ -32,7 +32,7 @@ const mockDb = jest.fn((table) => {
 });
 let mockNegativeRows = [];
 // db.raw(sql) inside a select is a marker; db.raw(sql, bindings) distinguishes
-// negative keyword events from repeat paid-click IP queries.
+// negative keyword events from click-quality and repeat paid-click IP queries.
 mockDb.raw = jest.fn((sql, bindings) => {
   if (!bindings) return { raw: sql };
   if (sql.includes('FROM ad_negative_keywords k')) return Promise.resolve({ rows: mockNegativeRows });
@@ -64,7 +64,7 @@ function change({ at, client, type = 5, paths = ['status'], before = 2, after = 
 }
 
 let gaql;
-function customer({ others = [], portal = [], uploads = [], fail = {} } = {}) {
+function customer({ others = [], portal = [], uploads = [], hygiene = [], fail = {} } = {}) {
   gaql = [];
   return {
     query: jest.fn(async (text) => {
@@ -72,6 +72,10 @@ function customer({ others = [], portal = [], uploads = [], fail = {} } = {}) {
       if (text.includes('FROM offline_conversion_upload_conversion_action_summary')) {
         if (fail.uploads) throw fail.uploads;
         return uploads;
+      }
+      if (text.includes('FROM campaign') && text.includes('geo_target_type_setting')) {
+        if (fail.hygiene) throw fail.hygiene;
+        return hygiene;
       }
       if (fail.changes) throw fail.changes;
       return text.includes("client_type != 'GOOGLE_ADS_API'") ? others : portal;
@@ -235,6 +239,7 @@ describe('buildAdsHealth', () => {
           accepted: 10, failed: 1, pending: 2, uploadDays: 3, alerts: [{ error: 'UNPARSEABLE_GCLID', percent: 12.5 }],
         }],
       },
+      hygiene: { checked: 0, allOk: true, campaigns: [] },
     });
     // A row in a batch Google partly refused is its own count, never hidden.
     expect(out.uploads).toEqual({
@@ -283,7 +288,7 @@ describe('buildAdsHealth', () => {
 
     const out = await buildAdsHealth(NOW);
 
-    expect(out.google).toEqual({ configured: false, serving: null, disapprovals: null, uploadCheck: null });
+    expect(out.google).toEqual({ configured: false, serving: null, disapprovals: null, uploadCheck: null, hygiene: null });
     expect(mockTool).not.toHaveBeenCalled();
     expect(out.timeline).toHaveLength(1);
   });
