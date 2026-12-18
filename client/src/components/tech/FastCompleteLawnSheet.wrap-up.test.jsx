@@ -108,10 +108,11 @@ const completeCalls = () => requests.filter((r) => r.path.endsWith('/complete'))
 async function confirmAssessment() {
   const input = await screen.findByLabelText('Add turf photos');
   await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
-  fireEvent.change(input, { target: { files: [new File(['a'], 'a.jpg', { type: 'image/jpeg' })] } });
-  await screen.findByLabelText('Slot for photo 1');
-  fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
-  await screen.findByLabelText('Density score');
+  fireEvent.change(input, { target: { files: [new File(['a'], 'front.jpg', { type: 'image/jpeg' }), new File(['b'], 'closeup.jpg', { type: 'image/jpeg' })] } });
+  await screen.findByLabelText('Slot for photo 2');
+  for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value: '80' } });
+  }
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm assessment' }));
   await screen.findByText('Assessment confirmed');
   await waitFor(() => expect(completeButton().disabled).toBe(false));

@@ -1157,7 +1157,7 @@ function quickPickTipsOf(library, everyTip) {
   return picks;
 }
 
-function TipBrowsePanel({ library, quickPicks, query, q, results, quiet, locked, onQuery, onPick }) {
+function TipBrowsePanel({ library, quickPicks, query, q, results, quiet, locked, onQuery, onPick, placeholder = 'e.g. ants, porch light' }) {
   const input = (
     <Input
       className="tech-visit-control"
@@ -1166,7 +1166,7 @@ function TipBrowsePanel({ library, quickPicks, query, q, results, quiet, locked,
       value={query}
       disabled={locked}
       onChange={(e) => onQuery(e.target.value)}
-      placeholder="e.g. ants, porch light"
+      placeholder={placeholder}
     />
   );
   return (
@@ -1203,7 +1203,7 @@ function TipFooterControls({ picked, showWriteOwn, writingOwn, customTip, locked
   );
 }
 
-export function TipSection({ library, tipId, customTip, locked, onPick, onCustom, quiet = false, mic = null, allowCustom = true, quickPick = false }) {
+export function TipSection({ library, tipId, customTip, locked, onPick, onCustom, quiet = false, mic = null, allowCustom = true, quickPick = false, placeholder }) {
   const [query, setQuery] = useState('');
   const [writing, setWriting] = useState(false);
   const q = query.trim().toLowerCase();
@@ -1228,7 +1228,7 @@ export function TipSection({ library, tipId, customTip, locked, onPick, onCustom
           <TipOption tip={picked} library={library} pressed locked={locked} onPick={onPick} fullCopy />
         </div>
       ) : (
-        <TipBrowsePanel library={library} quickPicks={quickPicks} query={query} q={q} results={results} quiet={quiet} locked={locked} onQuery={setQuery} onPick={onPick} />
+        <TipBrowsePanel library={library} quickPicks={quickPicks} query={query} q={q} results={results} quiet={quiet} locked={locked} onQuery={setQuery} onPick={onPick} placeholder={placeholder} />
       )}
       <TipFooterControls
         picked={picked}

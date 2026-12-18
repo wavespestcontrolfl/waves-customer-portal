@@ -385,7 +385,7 @@ function BlogPostOption({ post, pressed = false, locked, onPick }) {
 // `quiet` (the lawn sheet): no "Search the Waves blog" label and no "Pick 1
 // (optional)" hint; the box keeps its name as an aria-label and the section keeps
 // the hint as its aria-description.
-export function BlogPostSection({ search, value, locked, onChange, quiet = false, pairedFromTip = false }) {
+export function BlogPostSection({ search, value, locked, onChange, quiet = false, pairedFromTip = false, placeholder = 'e.g. ghost ants' }) {
   // The search's coverage and "Suggest a post" belong to the office form only
   // (owner 2026-10-03: the tech screen is going away and new work goes to the
   // admin UI), so this sheet keeps the plain list it had.
@@ -409,11 +409,11 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
         <>
           {quiet ? (
             <div className="ui-field tech-visit-field">
-              <Input className="tech-visit-control" type="search" aria-label="Search the Waves blog" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. ghost ants" />
+              <Input className="tech-visit-control" type="search" aria-label="Search the Waves blog" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} placeholder={placeholder} />
             </div>
           ) : (
             <Field label="Search the Waves blog" className="tech-visit-field">
-              <Input className="tech-visit-control" type="search" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. ghost ants" />
+              <Input className="tech-visit-control" type="search" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} placeholder={placeholder} />
             </Field>
           )}
           <div className="tech-visit-tip-list">

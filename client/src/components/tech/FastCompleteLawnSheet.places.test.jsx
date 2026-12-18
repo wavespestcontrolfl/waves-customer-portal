@@ -200,14 +200,15 @@ async function openSheet({ request = makeRequest(), props = {} } = {}) {
 async function addPhoto() {
   const input = await screen.findByLabelText('Add turf photos');
   await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
-  fireEvent.change(input, { target: { files: [new File(['a'], 'a.jpg', { type: 'image/jpeg' })] } });
-  await screen.findByLabelText('Slot for photo 1');
+  fireEvent.change(input, { target: { files: [new File(['a'], 'front.jpg', { type: 'image/jpeg' }), new File(['b'], 'closeup.jpg', { type: 'image/jpeg' })] } });
+  await screen.findByLabelText('Slot for photo 2');
 }
-// Photos in + Healthy band: the four scores show. Nothing is confirmed yet.
+// Photos in + all 4 scores filled. Nothing is confirmed yet.
 async function analyzeOnly() {
   await addPhoto();
-  fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
-  await screen.findByLabelText('Density score');
+  for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value: '80' } });
+  }
 }
 
 const completeButton = () => document.querySelector('.tech-visit-footer .tech-visit-complete');

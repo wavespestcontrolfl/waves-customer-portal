@@ -82,5 +82,5 @@ export default function useTipBlogPairing({ service, form, tips, blog, setForm }
     setPairedPostId(null);
     setForm((prev) => ({ ...prev, blogPost: post }));
   };
-  return { pairedPostId, pickTip, changeBlog };
+  return { pairedPostId, isPaired: (post) => Boolean(pairedPostId && post?.id === pairedPostId), pickTip, changeBlog };
 }

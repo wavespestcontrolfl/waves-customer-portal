@@ -169,4 +169,36 @@ describe('buildProgressionFrames smart same-light baseline and gating', () => {
     expect(res.frames.map((f) => f.date)).toEqual(['2026-08-10', '2026-09-14', '2026-10-24']);
     expect(res.frames[0].timeEt).toBeNull(); // never falls back to created_at upload timestamp
   });
+
+  test('loadLastVisitPhotosField returns previous visit photos (preferring light_matched_s3_key when enabled) and fails soft', async () => {
+    const prevRow = { id: 'a-prev', service_id: 'svc-prev', service_date: '2026-11-12', appointment_date: '2026-11-12', created_at: '2026-11-12T15:00:00Z' };
+    const photoRows = [
+      { id: 'p-1', zone: 'front', s3_key: 'orig-front.jpg', display_s3_key: 'disp-front.jpg', light_matched_s3_key: 'lm-front.jpg', photo_order: 0 },
+      { id: 'p-2', zone: 'close_up', s3_key: 'orig-close.jpg', display_s3_key: null, light_matched_s3_key: null, photo_order: 1 },
+    ];
+    const knex = (table) => {
+      if (table.startsWith('lawn_assessments')) {
+        const q = { leftJoin: () => q, select: () => q, where: () => q, orderBy: () => q, then: (r) => Promise.resolve([prevRow]).then(r) };
+        return q;
+      }
+      const q = { where: () => q, orderBy: () => q, limit: () => Promise.resolve(photoRows) };
+      return q;
+    };
+    const photoService = { CUSTOMER_DWELL_TTL_SECONDS: 3600, getViewUrl: async (key) => `https://signed.example/${key}` };
+    const visit = { id: 'svc-now', customer_id: 'cust-1', scheduled_date: '2026-12-18' };
+
+    const lmOn = await prog.loadLastVisitPhotosField(visit, null, { knex, photoService, propertyHistoryEnabled: false, lightMatchLive: true });
+    expect(lmOn.lastVisitPhotos).toEqual([
+      { id: 'p-1', url: 'https://signed.example/lm-front.jpg', zone: 'front', label: 'Front', date: '2026-11-12' },
+      { id: 'p-2', url: 'https://signed.example/orig-close.jpg', zone: 'close_up', label: 'Close-up', date: '2026-11-12' },
+    ]);
+
+    const lmOff = await prog.loadLastVisitPhotosField(visit, null, { knex, photoService, propertyHistoryEnabled: false, lightMatchLive: false });
+    expect(lmOff.lastVisitPhotos[0].url).toBe('https://signed.example/disp-front.jpg');
+
+    const onError = jest.fn();
+    const broken = await prog.loadLastVisitPhotosField(visit, null, { knex: () => { throw new Error('db down'); }, photoService, propertyHistoryEnabled: false, onError });
+    expect(broken).toEqual({});
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
 });
