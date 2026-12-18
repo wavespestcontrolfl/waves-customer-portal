@@ -201,20 +201,24 @@ async function evaluateClickQualityAlert({ now = new Date() } = {}) {
 
   return db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${ALERT_KEY}`]);
+    const episodes = alertEpisodesLive() ? require('../admin-alert-episodes') : null;
+    const openMetas = episodes ? await episodes.openAdminAlertMetadata(trx, ALERT_KEY) : [];
+    const openKeys = new Set(openMetas.flatMap((m) => (Array.isArray(m.itemKeys) ? m.itemKeys : [])));
+    const held = stillElevated.filter((c) => openKeys.has(`campaign:${c.id}`));
+
     if (!breached.length) {
-      if (!alertEpisodesLive()) return { outcome: 'clear', count: 0 };
-      const episodes = require('../admin-alert-episodes');
-      const openMetas = await episodes.openAdminAlertMetadata(trx, ALERT_KEY);
-      const openKeys = new Set(openMetas.flatMap((m) => (Array.isArray(m.itemKeys) ? m.itemKeys : [])));
-      const held = stillElevated.filter((c) => openKeys.has(`campaign:${c.id}`));
       if (held.length) return { outcome: 'held_hysteresis', count: held.length };
-      const closed = Number(await episodes.closeAdminAlertKeys(trx, [ALERT_KEY], 'count_zero', {
-        now, resolution: 'Cleared: alerted Search campaigns are back below 20% invalid clicks or $150 7-day spend',
-      })) || 0;
+      const closed = episodes
+        ? Number(await episodes.closeAdminAlertKeys(trx, [ALERT_KEY], 'count_zero', {
+          now, resolution: 'Cleared: alerted Search campaigns are back below 20% invalid clicks or $150 7-day spend',
+        })) || 0
+        : 0;
       return { outcome: closed ? 'closed' : 'clear', count: 0 };
     }
 
-    const composed = buildAlertPayload(breached);
+    const breachedIds = new Set(breached.map((c) => c.id));
+    const active = [...breached, ...held.filter((c) => !breachedIds.has(c.id))];
+    const composed = buildAlertPayload(active);
     const opts = {
       dedupeKey: ALERT_KEY,
       trx,
@@ -225,10 +229,10 @@ async function evaluateClickQualityAlert({ now = new Date() } = {}) {
       detail: composed.detail,
       metadata: { itemKeys: composed.itemKeys, count: composed.count },
     };
-    const result = alertEpisodesLive()
+    const result = episodes
       ? await (async () => {
         const alert = composeAdminAlert(composed.spec);
-        return require('../admin-alert-episodes').raiseAdminAlertWithReopen(CATEGORY, alert.headline, alert.why, {
+        return episodes.raiseAdminAlertWithReopen(CATEGORY, alert.headline, alert.why, {
           ...opts, link: alert.link, metadata: { ...opts.metadata, ...alert.metadata },
         });
       })()

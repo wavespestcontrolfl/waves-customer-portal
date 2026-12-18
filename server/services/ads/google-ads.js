@@ -233,7 +233,7 @@ ON CONFLICT (campaign_id, date) DO UPDATE SET
   ctr = EXCLUDED.ctr,
   avg_cpc = EXCLUDED.avg_cpc,
   roas = EXCLUDED.roas,
-  metadata = COALESCE(ad_performance_daily.metadata, '{}'::jsonb) || EXCLUDED.metadata,
+  metadata = (COALESCE(ad_performance_daily.metadata, '{}'::jsonb) - 'invalid_clicks' - 'invalid_click_rate') || EXCLUDED.metadata,
   updated_at = EXCLUDED.updated_at`;
 
 async function syncDailyPerformance(days = 7, { throwOnError = false } = {}) {
