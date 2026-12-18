@@ -177,7 +177,7 @@ async function insertUploadedPhotoRow(trx, { estimateId, origin, photoId, s3Key,
   const maxOrderRow = await trx(PHOTOS_TABLE).where({ estimate_id: locked.id }).max('sort_order as maxOrder').first();
   const nextOrder = maxOrderRow?.maxOrder == null ? 0 : Number(maxOrderRow.maxOrder) + 1;
   const leadChanges = !locked.customer_id && Number.isInteger(locked.customer_changes) ? locked.customer_changes : null;
-  const [row] = await trx(PHOTOS_TABLE).insert({
+  const [row] = await trx('estimate_walkthrough_photos').insert({
     id: photoId, estimate_id: locked.id, customer_id: locked.customer_id || null, lead_changes: leadChanges,
     address_snapshot: lockedAddress, s3_key: s3Key, service_key: fields.serviceKey, sort_order: nextOrder,
     title: fields.title, finding: fields.finding, protocol_note: fields.protocolNote,
