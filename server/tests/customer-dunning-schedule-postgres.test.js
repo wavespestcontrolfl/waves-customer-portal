@@ -1033,8 +1033,8 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
         autopay().mockResolvedValue(true);
         expect((await Runner.processSchedule(row.id, later)).outcome).toBe('autopay_hold');
         expect(holdAlerts()).toHaveLength(1);
-        expect(holdAlerts()[0][1]).toBe('Billing — review the declined card for Pat S.');
-        expect(holdAlerts()[0][2]).toBe('Pat S. has a declined Auto Pay card; 2 invoices ($200.00) are on hold.');
+        expect(holdAlerts()[0][1]).toBe('Billing — review the failed payment for Pat S.');
+        expect(holdAlerts()[0][2]).toBe('Pat S. has a failed Auto Pay payment; 2 invoices ($200.00) are on hold.');
       });
 
       test('a customer who is not on Auto Pay raises no hold alert', async () => {

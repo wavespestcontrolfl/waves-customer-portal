@@ -40,7 +40,7 @@ const config = require('../config/invoice-followups');
 const { shortenOrPassthrough, invoiceShortCodePrefix } = require('./short-url');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { customerOnAutopay, isBankMethodType } = require('./autopay-eligibility');
-const { autopayHoldsInvoice, invoiceHasTerminalSavedCardDecline, invoiceHasPendingSmartRetry, terminalCardDeclineHoldSql } = require('./autopay-invoice-hold');
+const { autopayHoldsInvoice, invoiceHasTerminalSavedCardDecline, invoiceHeldUnderTemporaryPause, terminalCardDeclineHoldSql } = require('./autopay-invoice-hold');
 const { savepointScope } = require('../utils/savepoint-read');
 const { publicPortalUrl } = require('../utils/portal-url');
 const EmailTemplateLibrary = require('./email-template-library');
@@ -762,7 +762,7 @@ async function applyTerminalDeclineHoldRule(trx, invoice, customer, onAutopay, a
   try {
     if (onAutopay) return !await run((k) => invoiceHasTerminalSavedCardDecline(k, invoice, { customer, failClosed: true }));
     if (customer?.autopay_enabled !== false && customer?.autopay_paused_until) {
-      return await run((k) => invoiceHasPendingSmartRetry(k, invoice, { customer, failClosed: true }));
+      return await run((k) => invoiceHeldUnderTemporaryPause(k, invoice, { customer, failClosed: true }));
     }
     return false;
   } catch (err) {

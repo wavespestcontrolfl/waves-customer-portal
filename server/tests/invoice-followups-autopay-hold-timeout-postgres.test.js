@@ -2096,17 +2096,17 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       expect(await autopayHoldsInvoiceSet(customer, [a.invoiceId, b.invoiceId], { database: mockPg })).toBe(true);
     });
 
-    test('temporary Auto Pay pause keeps pending smart-retry hold during both scheduleForInvoice arming and autopayHoldsInvoiceSet', async () => {
+    test('temporary Auto Pay pause keeps pending smart-retry hold (even beside a processing sibling payment) during both scheduleForInvoice arming and autopayHoldsInvoiceSet', async () => {
+      const now = new Date();
+      const postCutoff = new Date(now.getTime() - 2 * DAY);
       process.env.GATE_FAILED_CARD_SMART_RETRY = 'true';
-      process.env.FAILED_CARD_SMART_RETRY_CREATED_AFTER = '2026-12-01T00:00:00Z';
-      const now = new Date('2026-12-18T15:16:00Z');
-      const postCutoff = new Date('2026-12-10T15:00:00Z');
+      process.env.FAILED_CARD_SMART_RETRY_CREATED_AFTER = new Date(now.getTime() - 10 * DAY).toISOString();
 
       const customerId = randomUUID();
       const invoiceId = randomUUID();
       await mockPg('customers').insert({ id: customerId, first_name: 'Pat', last_name: 'Paused' });
       const pmId = await enrollCard(customerId);
-      await mockPg('customers').where({ id: customerId }).update({ autopay_paused_until: '2026-12-25' });
+      await mockPg('customers').where({ id: customerId }).update({ autopay_paused_until: etDateString(new Date(now.getTime() + 7 * DAY)) });
       await mockPg('invoices').insert({
         id: invoiceId, customer_id: customerId, status: 'sent', invoice_number: 'WPC-PAUSED-1',
         total: 120, sent_at: postCutoff, created_at: postCutoff,
@@ -2123,10 +2123,24 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
 
       const cust = await mockPg('customers').where({ id: customerId }).first();
       expect(await autopayHoldsInvoiceSet(cust, [invoiceId], { database: mockPg, now })).toBe(true);
+      // Even with a sibling processing payment ('blocked'), temporary pause still preserves the hold.
+      await mockPg('payments').insert({ customer_id: customerId, status: 'processing', processor: 'stripe', created_at: now });
+      expect(await autopayHoldsInvoiceSet(cust, [invoiceId], { database: mockPg, now })).toBe(true);
       const inv = await mockPg('invoices').where({ id: invoiceId }).first();
       expect(await Followups.planFollowupSequence(inv, mockPg)).toMatchObject({ arms: true, state: 'autopay_hold' });
       const seq = await Followups.scheduleForInvoice(invoiceId);
       expect(seq).toMatchObject({ status: 'autopay_hold', is_autopay_held: true, next_touch_at: null });
+
+      // Payment-only authentication_required metadata also blocks terminal release even when attempt row says generic_decline.
+      const payOnlySca = await held({ visitStatus: 'completed' });
+      const scaPm = await enrollCard(payOnlySca.customerId);
+      await recordDecline(payOnlySca, { declineCode: 'generic_decline', pmId: scaPm });
+      await mockPg('payments').insert({
+        customer_id: payOnlySca.customerId, status: 'failed', processor: 'stripe',
+        metadata: { invoice_id: payOnlySca.invoiceId, decline_code: 'authentication_required' },
+        created_at: new Date(),
+      });
+      expect(await invoiceHasTerminalSavedCardDecline(mockPg, payOnlySca.invoiceId)).toBe(false);
     });
   });
 });

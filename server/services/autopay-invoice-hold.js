@@ -31,17 +31,14 @@ const isCollectibleStatus = (invoice) => Boolean(invoice)
   && COLLECTIBLE_INVOICE_STATUSES.includes(String(invoice.status || '').trim().toLowerCase());
 
 function allAttemptsAreKnownCardDeclines(attempts) {
-  if (!Array.isArray(attempts) || !attempts.length) return false;
-  return attempts.every((att) => (
-    String(att?.status || '').trim().toLowerCase() === 'failed'
-    && classifyFailedCardDecline(att?.decline_code) !== 'unknown'
+  return Array.isArray(attempts) && attempts.length > 0 && attempts.every((att) => (
+    String(att?.status || '').trim().toLowerCase() === 'failed' && classifyFailedCardDecline(att?.decline_code) !== 'unknown'
   ));
 }
 
 function paymentMetadataMethodTypes(meta) {
   return [meta?.payment_method_type, meta?.payment_method, meta?.stripe_decline?.payment_method_type]
-    .map((v) => String(v || '').trim().toLowerCase())
-    .filter(Boolean);
+    .map((v) => String(v || '').trim().toLowerCase()).filter(Boolean);
 }
 
 function attemptCardTypeFromPayments(attempt, ownPaymentRows) {
@@ -112,6 +109,8 @@ function isBlockingOwnInvoicePayment(payment) {
   const meta = parseJsonObject(payment?.metadata);
   if (meta.ambiguous_outcome === true) return true;
   if (meta.source === FAILED_CARD_SOURCE && meta.ambiguous_outcome !== false) return true;
+  const dc = String(meta.decline_code || meta.stripe_decline?.decline_code || '').trim().toLowerCase();
+  if (dc === 'authentication_required') return true;
   return paymentMetadataMethodTypes(meta).some((t) => isBankType(t));
 }
 
@@ -224,43 +223,32 @@ async function classifyInvoiceDeclineState(database, invoiceOrId, invoiceId, { c
     : 'terminal';
 }
 
-async function invoiceHasTerminalSavedCardDecline(database, invoiceOrId, { customer = null, now = new Date(), failClosed = true } = {}) {
+async function checkDeclineState(database, invoiceOrId, predicate, { customer = null, now = new Date(), failClosed = true } = {}) {
   const invoiceId = typeof invoiceOrId === 'string' ? invoiceOrId : invoiceOrId?.id;
   if (!invoiceId) return false;
-  try { return (await classifyInvoiceDeclineState(database, invoiceOrId, invoiceId, { customer, now })) === 'terminal'; } catch (err) {
+  try { return predicate(await classifyInvoiceDeclineState(database, invoiceOrId, invoiceId, { customer, now })); } catch (err) {
     if (failClosed) throw err;
     return false;
   }
 }
 
-async function invoiceHasPendingSmartRetry(database, invoiceOrId, { customer = null, now = new Date(), failClosed = true } = {}) {
-  const invoiceId = typeof invoiceOrId === 'string' ? invoiceOrId : invoiceOrId?.id;
-  if (!invoiceId) return false;
-  try { return (await classifyInvoiceDeclineState(database, invoiceOrId, invoiceId, { customer, now })) === 'smart_retry_pending'; } catch (err) {
-    if (failClosed) throw err;
-    return false;
-  }
-}
+const invoiceHasTerminalSavedCardDecline = (database, invoiceOrId, opts) => checkDeclineState(database, invoiceOrId, (s) => s === 'terminal', opts);
+const invoiceHeldUnderTemporaryPause = (database, invoiceOrId, opts) => checkDeclineState(database, invoiceOrId, (s) => s === 'smart_retry_pending' || s === 'blocked', opts);
 
 async function autopayHoldsInvoice(database, invoice, customer, { failClosed = true, now = new Date() } = {}) {
-  if (await customerOnAutopay(customer, { db: database, failClosed, now })) {
-    return !await invoiceHasTerminalSavedCardDecline(database, invoice, { customer, now, failClosed });
-  }
-  if (!isTempPaused(customer, now)) return false;
-  return invoiceHasPendingSmartRetry(database, invoice, { customer, now, failClosed });
+  if (await customerOnAutopay(customer, { db: database, failClosed, now })) return !await invoiceHasTerminalSavedCardDecline(database, invoice, { customer, now, failClosed });
+  return isTempPaused(customer, now) ? invoiceHeldUnderTemporaryPause(database, invoice, { customer, now, failClosed }) : false;
 }
 
 async function autopayHoldsInvoiceSet(customer, invoiceIds, { database = defaultDb, now = new Date(), failClosed = true } = {}) {
-  if (await customerOnAutopay(customer, { failClosed, now, db: database })) {
-    if (!Array.isArray(invoiceIds) || !invoiceIds.length) return true;
-    for (const invoiceId of invoiceIds) {
-      if (!await invoiceHasTerminalSavedCardDecline(database, invoiceId, { customer, now, failClosed })) return true;
-    }
-    return false;
-  }
-  if (!isTempPaused(customer, now) || !Array.isArray(invoiceIds) || !invoiceIds.length) return false;
+  const onAutopay = await customerOnAutopay(customer, { failClosed, now, db: database });
+  if (!onAutopay && (!isTempPaused(customer, now) || !Array.isArray(invoiceIds) || !invoiceIds.length)) return false;
+  if (onAutopay && (!Array.isArray(invoiceIds) || !invoiceIds.length)) return true;
   for (const invoiceId of invoiceIds) {
-    if (await invoiceHasPendingSmartRetry(database, invoiceId, { customer, now, failClosed })) return true;
+    const holds = onAutopay
+      ? !await invoiceHasTerminalSavedCardDecline(database, invoiceId, { customer, now, failClosed })
+      : await invoiceHeldUnderTemporaryPause(database, invoiceId, { customer, now, failClosed });
+    if (holds) return true;
   }
   return false;
 }
@@ -286,7 +274,7 @@ function terminalCardDeclineHoldSql(query) {
       this.select(defaultDb.raw('1')).from('payments as p')
         .join('invoices as ci', 'ci.id', 's.invoice_id').whereRaw('p.customer_id = s.customer_id')
         .whereRaw(`(p.metadata->>'invoice_id' = s.invoice_id::text OR p.metadata->>'waves_invoice_id' = s.invoice_id::text OR (p.metadata->>'invoice_id' IS NULL AND p.metadata->>'waves_invoice_id' IS NULL AND NULLIF(BTRIM(ci.invoice_number), '') IS NOT NULL AND POSITION(LOWER(BTRIM(ci.invoice_number)) IN LOWER(COALESCE(p.description, ''))) > 0))`)
-        .whereRaw(`((p.status IS DISTINCT FROM 'failed' AND NOT (${OFF_GATEWAY_PAID_TENDER})) OR (p.status = 'failed' AND (COALESCE((p.metadata->>'ambiguous_outcome')::boolean, false) = true OR (p.metadata->>'source' = '${FAILED_CARD_SOURCE}' AND p.metadata->>'ambiguous_outcome' IS DISTINCT FROM 'false') OR LOWER(COALESCE(p.metadata->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL}) OR LOWER(COALESCE(p.metadata->>'payment_method', '')) IN (${BANK_METHOD_TYPES_SQL}) OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL}))))`);
+        .whereRaw(`((p.status IS DISTINCT FROM 'failed' AND NOT (${OFF_GATEWAY_PAID_TENDER})) OR (p.status = 'failed' AND (COALESCE((p.metadata->>'ambiguous_outcome')::boolean, false) = true OR (p.metadata->>'source' = '${FAILED_CARD_SOURCE}' AND p.metadata->>'ambiguous_outcome' IS DISTINCT FROM 'false') OR LOWER(COALESCE(p.metadata->>'decline_code', '')) = 'authentication_required' OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'decline_code', '')) = 'authentication_required' OR LOWER(COALESCE(p.metadata->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL}) OR LOWER(COALESCE(p.metadata->>'payment_method', '')) IN (${BANK_METHOD_TYPES_SQL}) OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL}))))`);
     })
     .whereNotExists(function noCustomerInFlightPayment() {
       this.select(defaultDb.raw('1')).from('payments as p')
@@ -295,6 +283,6 @@ function terminalCardDeclineHoldSql(query) {
 }
 
 module.exports = {
-  TERMINAL_DECLINE_CODES, autopayHoldsInvoice, invoiceHasTerminalSavedCardDecline, invoiceHasPendingSmartRetry, autopayHoldsInvoiceSet, terminalCardDeclineHoldSql,
+  TERMINAL_DECLINE_CODES, autopayHoldsInvoice, invoiceHasTerminalSavedCardDecline, invoiceHeldUnderTemporaryPause, autopayHoldsInvoiceSet, terminalCardDeclineHoldSql,
   _test: { allAttemptsAreKnownCardDeclines, invoicePaymentMatches, isBlockingOwnInvoicePayment },
 };

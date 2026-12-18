@@ -1081,9 +1081,9 @@ async function raiseAutopayHoldAlert(schedule, now) {
     .whereRaw("NULLIF(BTRIM(decline_code), '') IS NOT NULL").first('id'));
   const copy = hasDeclined
     ? {
-      verb: 'review the declined card',
-      generic: 'review a customer\'s declined card',
-      why: `${who} has a declined Auto Pay card; ${rows.length} invoices ($${total.toFixed(2)}) are on hold.`,
+      verb: 'review the failed payment',
+      generic: 'review a customer\'s failed payment',
+      why: `${who} has a failed Auto Pay payment; ${rows.length} invoices ($${total.toFixed(2)}) are on hold.`,
       doneWhen: 'invoice_collected_or_marked_done',
     }
     : {
@@ -1142,6 +1142,12 @@ async function releaseTerminalDeclineMemberHolds(schedule, customer, invoiceIds,
     }
     return releasedSeqIds;
   });
+}
+
+async function deferReconciledSchedule(schedule, nextTouchAt, { claimStamp, database = db } = {}) {
+  const changed = await guardedOpen(database, schedule, claimStamp, CLAIMABLE_STATUSES)
+    .update({ status: 'active', next_touch_at: nextTouchAt, updated_at: database.fn.now() });
+  return Number(changed) === 1;
 }
 
 /** The revisit found the customer no longer on autopay: back to active so the ordinary send path owns the step. */
@@ -1210,6 +1216,7 @@ module.exports = {
   markPaused,
   markAutopayHold,
   releaseTerminalDeclineMemberHolds,
+  deferReconciledSchedule,
   resumeFromAutopay,
   writeStage,
   alertStaff,

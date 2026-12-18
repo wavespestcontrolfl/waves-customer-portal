@@ -556,15 +556,28 @@ async function reconcileMemberAutopayHolds(run, set, claimed) {
   }
 }
 
+async function deferIfReconciledNotDue(run, set) {
+  run.rows = null;
+  const rows = Schedule.rowsInSet(await memberRows(run), set);
+  const dueTimes = rows.map((r) => (r.next_touch_at ? new Date(r.next_touch_at).getTime() : null)).filter(Number.isFinite);
+  if (!dueTimes.length) return false;
+  const earliest = Math.min(...dueTimes);
+  if (earliest <= run.now.getTime()) return false;
+  const target = new Date(Math.max(earliest, Followups.heldTouchFloor(run.now).getTime()));
+  await Schedule.deferReconciledSchedule(run.schedule, target, { claimStamp: run.claimStamp });
+  return true;
+}
+
 async function runClaimed(claimed, opts) {
   const run = { ...opts, schedule: claimed.schedule, claimStamp: claimed.claimStamp };
   const early = await decideCustomer(run) || await decideRecovery(run) || decideReachable(run);
   if (early) return applyDecision(run, early);
   let set = await resolveDunnableSet(run.schedule.customer_id, { now: run.now });
-  if (await reconcileMemberAutopayHolds(run, set, claimed)) {
-    set = await resolveDunnableSet(run.schedule.customer_id, { now: run.now });
-  }
+  const reconciled = await reconcileMemberAutopayHolds(run, set, claimed);
+  if (reconciled) set = await resolveDunnableSet(run.schedule.customer_id, { now: run.now });
   const stop = await decideAfterSet(run, set);
+  if (stop) return applyDecision(run, stop);
+  if (reconciled && await deferIfReconciledNotDue(run, set)) return outcome('deferred', { reason: 'member_hold_reconciled' });
   if (stop) return applyDecision(run, stop);
   // Revisited from an autopay hold and no longer on autopay: the ordinary send path takes the step.
   if (run.schedule.status === 'autopay_hold') {
