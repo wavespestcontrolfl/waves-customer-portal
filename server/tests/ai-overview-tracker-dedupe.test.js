@@ -19,8 +19,14 @@ jest.mock('../models/db', () => {
     }
     if (table === 'seo_rank_history') {
       const chain = {
-        where: jest.fn((arg, val) => {
-          chain._where = val !== undefined ? { [arg]: val } : arg;
+        where: jest.fn((arg, opOrVal, val) => {
+          if (val !== undefined) {
+            chain._where = { ...(chain._where || {}), [`${arg} ${opOrVal}`]: val };
+          } else if (opOrVal !== undefined) {
+            chain._where = { ...(chain._where || {}), [arg]: opOrVal };
+          } else {
+            chain._where = { ...(chain._where || {}), ...arg };
+          }
           return chain;
         }),
         orderBy: jest.fn(() => chain),
@@ -41,6 +47,7 @@ jest.mock('../models/db', () => {
                 return {
                   returning: jest.fn(async () => [{
                     ai_overview_cited: mockPersistedCited !== null ? mockPersistedCited : payload.ai_overview_cited,
+                    organic_position: payload.organic_position,
                   }]),
                 };
               }),
@@ -58,8 +65,10 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/seo/dataforseo', () => ({ serpOrganic: jest.fn() }));
+jest.mock('../services/owner-alerts', () => ({ recordOwnerAlert: jest.fn(async () => {}) }));
 
 const dataforseo = require('../services/seo/dataforseo');
+const ownerAlerts = require('../services/owner-alerts');
 const AIOverviewTracker = require('../services/seo/ai-overview-tracker');
 
 beforeEach(() => {
@@ -251,5 +260,31 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     const res = await AIOverviewTracker.trackDaily();
 
     expect(res).toEqual({ checked: 2, cited: 0, reused: 0 });
+  });
+
+  test('records a shared seo-rank-drops owner alert when a weekday AI Overview scan detects a 3+ position drop', async () => {
+    mockHistoryRow = (whereArg) => {
+      if (whereArg && whereArg['check_date <']) return { organic_position: 3 };
+      return null;
+    };
+    dataforseo.serpOrganic.mockResolvedValue({
+      tasks: [{
+        result: [{
+          items: [
+            { type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 8 },
+          ],
+        }],
+      }],
+    });
+
+    await AIOverviewTracker.trackDaily();
+
+    expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledTimes(1);
+    expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledWith(
+      'seo-rank-drops',
+      expect.objectContaining({
+        text: expect.stringContaining('3→8 (↓5)'),
+      }),
+    );
   });
 });

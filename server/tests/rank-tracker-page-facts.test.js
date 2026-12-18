@@ -272,7 +272,7 @@ describe('checkKeyword', () => {
       ],
     };
 
-    const runDashboardAt = async (isoNow) => {
+    const runDashboardAt = async (isoNow, days = 7) => {
       jest.useFakeTimers().setSystemTime(new Date(isoNow));
       try {
         db.mockImplementation((table) => {
@@ -303,7 +303,7 @@ describe('checkKeyword', () => {
           }
           throw new Error(`unexpected table ${table}`);
         });
-        return await tracker.getDashboard(7);
+        return await tracker.getDashboard(days);
       } finally {
         jest.useRealTimers();
       }
@@ -311,6 +311,7 @@ describe('checkKeyword', () => {
 
     const onSunday = await runDashboardAt('2026-12-13T15:00:00Z');
     const onMonday = await runDashboardAt('2026-12-14T15:00:00Z');
+    const oneDay = await runDashboardAt('2026-12-13T15:00:00Z', 1);
 
     const summarize = (res) => res.rankings.map((r) => ({
       id: r.id, pos: r.currentPosition, delta: r.delta, trend: r.trend, history: r.history,
@@ -341,5 +342,8 @@ describe('checkKeyword', () => {
     expect(summarize(onSunday)).toEqual(expected);
     expect(summarize(onMonday)).toEqual(expected);
     expect(onMonday.summary).toEqual({ total: 3, improving: 1, declining: 1, stable: 1, inMapPack: 1 });
+    // Shorter explicit window (days=1) honors 1-day span (Dec 12 -> Dec 13 = -2) instead of expanding to 7 days.
+    expect(oneDay.rankings.find((r) => r.id === 'kw-mix')).toMatchObject({ currentPosition: 3, delta: -2, trend: 'declining' });
+    expect(oneDay.rankings.find((r) => r.id === 'kw-dec')).toMatchObject({ currentPosition: 9, delta: 0, trend: 'stable' });
   });
 });

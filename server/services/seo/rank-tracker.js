@@ -254,7 +254,8 @@ async function loadDashboardHistory(keywordId, since, days) {
     .first();
   const latestDate = dateOnlyString(latest?.check_date);
   if (!latestDate) return [];
-  const spanDays = Math.max(Number(days) || 7, 7);
+  const requested = Number(days);
+  const spanDays = Number.isFinite(requested) && requested > 0 ? requested : 7;
   const windowStart = etDateString(addETDays(new Date(`${latestDate}T12:00:00Z`), -spanDays));
   return db('seo_rank_history')
     .where('keyword_id', keywordId)
@@ -280,6 +281,19 @@ function priorityRankDrop(kw, result) {
   return delta >= 3
     ? { keyword: kw.keyword, city: kw.primary_city, from: result.previousPosition, to: result.organicPosition, delta }
     : null;
+}
+
+async function recordRankDropAlerts(alerts, today) {
+  if (!alerts.length) return;
+  const alertText = alerts.slice(0, 3).map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta})`).join('\n');
+  await require('../owner-alerts').recordOwnerAlert('seo-rank-drops', {
+    action: 'check SEO rank drops',
+    why: `${alerts.length} priority keyword${alerts.length === 1 ? '' : 's'} fell 3 or more places today.`,
+    subject: { type: 'check', id: 'seo-rank-drops' },
+    text: `SEO Rank Drops:\n${alertText}${alerts.length > 3 ? `\n+${alerts.length - 3} more` : ''}\n\nCheck: /admin/ads → SEO`,
+    link: '/admin/ads',
+    dedupeKey: `owner-alert:seo-rank-drops:${today}`,
+  });
 }
 
 class RankTracker {
@@ -324,17 +338,7 @@ class RankTracker {
 
     // Rank drops leave an owner alert (was an internal text to the owner's
     // phone, silenced since 2026-09; services/owner-alerts.js). One row per day.
-    if (alerts.length > 0) {
-      const alertText = alerts.slice(0, 3).map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta})`).join('\n');
-      await require('../owner-alerts').recordOwnerAlert('seo-rank-drops', {
-        action: 'check SEO rank drops',
-        why: `${alerts.length} priority keyword${alerts.length === 1 ? '' : 's'} fell 3 or more places today.`,
-        subject: { type: 'check', id: 'seo-rank-drops' },
-        text: `SEO Rank Drops:\n${alertText}${alerts.length > 3 ? `\n+${alerts.length - 3} more` : ''}\n\nCheck: /admin/ads → SEO`,
-        link: '/admin/ads',
-        dedupeKey: `owner-alert:seo-rank-drops:${today}`,
-      });
-    }
+    await recordRankDropAlerts(alerts, today);
 
     logger.info(`Rank tracker: ${tracked} checked, ${alerts.length} alerts`);
     return { tracked, alerts };
@@ -461,6 +465,8 @@ module.exports._private = {
   extractSerpResultItems,
   pageFacts,
   parseSerpSnapshot,
+  priorityRankDrop,
+  recordRankDropAlerts,
   resultHost,
   resolveItemHost,
   findMapPackPosition,

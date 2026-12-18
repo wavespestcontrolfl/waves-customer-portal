@@ -38,9 +38,14 @@ async function persistTodayAiOverview(keywordId, today, items, wavesCited, sourc
     ai_overview_cited: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN EXCLUDED.ai_overview_cited ELSE seo_rank_history.ai_overview_cited END`),
     ai_overview_sources: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN EXCLUDED.ai_overview_sources ELSE seo_rank_history.ai_overview_sources END`),
     competitor_positions: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN COALESCE(NULLIF(seo_rank_history.competitor_positions, '[]'::jsonb), EXCLUDED.competitor_positions) ELSE seo_rank_history.competitor_positions END`),
-  }).returning('ai_overview_cited');
+  }).returning(['ai_overview_cited', 'organic_position']);
   const persisted = Array.isArray(rows) ? rows[0] : rows;
-  return persisted && typeof persisted.ai_overview_cited === 'boolean' ? persisted.ai_overview_cited : wavesCited;
+  return {
+    cited: persisted && typeof persisted.ai_overview_cited === 'boolean' ? persisted.ai_overview_cited : wavesCited,
+    organicPosition: persisted && 'organic_position' in persisted
+      ? persisted.organic_position
+      : (snapshot ? snapshot.organicPosition : null),
+  };
 }
 
 function serpItemsFromResponse(data) {
@@ -50,30 +55,42 @@ function serpItemsFromResponse(data) {
   return Array.isArray(rawItems) && rawItems.length > 0 ? rawItems : null;
 }
 
+async function detectPriorityDrop(kw, today, organicPosition) {
+  const { priorityRankDrop } = RankTracker._private || {};
+  if (!priorityRankDrop || kw.priority !== 1 || !organicPosition) return null;
+  const prev = await db('seo_rank_history')
+    .where('keyword_id', kw.id)
+    .where('check_date', '<', today)
+    .orderBy('check_date', 'desc')
+    .first();
+  return priorityRankDrop(kw, { previousPosition: prev?.organic_position, organicPosition });
+}
+
 class AIOverviewTracker {
   async checkKeyword(kw, today) {
     // RankTracker runs at 5:05 AM ET Sunday and already parses AI Overviews from the same
     // DataForSEO organic SERP response. Reuse today's row instead of paying twice.
     const todayRow = await db('seo_rank_history').where({ keyword_id: kw.id, check_date: today }).first();
     if (hasPopulatedSerpRow(todayRow)) {
-      return { reused: true, cited: Boolean(todayRow.ai_overview_cited) };
+      return { reused: true, cited: Boolean(todayRow.ai_overview_cited), dropAlert: null };
     }
     if (dataforseo.configured === false) {
-      return { reused: false, cited: false };
+      return { reused: false, cited: false, dropAlert: null };
     }
 
     const { findAiOverview, extractAiOverviewSources } = RankTracker._private || {};
     const location = kw.primary_city ? `${kw.primary_city},Florida,United States` : 'Bradenton,Florida,United States';
     const data = await dataforseo.serpOrganic(kw.keyword, location);
     const items = serpItemsFromResponse(data);
-    if (!items) return { reused: false, cited: false };
+    if (!items) return { reused: false, cited: false, dropAlert: null };
 
     const aio = findAiOverview ? findAiOverview(items) : items.find((i) => i.type === 'ai_overview');
     const { sources, wavesCited } = aio
       ? (extractAiOverviewSources ? extractAiOverviewSources(aio) : { sources: [], wavesCited: false })
       : { sources: [], wavesCited: false };
-    const persistedCited = await persistTodayAiOverview(kw.id, today, items, wavesCited, sources, Boolean(aio));
-    return { reused: false, cited: persistedCited };
+    const persisted = await persistTodayAiOverview(kw.id, today, items, wavesCited, sources, Boolean(aio));
+    const dropAlert = await detectPriorityDrop(kw, today, persisted.organicPosition);
+    return { reused: false, cited: persisted.cited, dropAlert };
   }
 
   async trackDaily() {
@@ -82,16 +99,22 @@ class AIOverviewTracker {
     logger.info(`AI Overview tracker: checking ${keywords.length} keywords`);
 
     let checked = 0, cited = 0, reused = 0;
+    const alerts = [];
 
     for (const kw of keywords) {
       try {
         const res = await this.checkKeyword(kw, today);
         if (res.reused) reused++;
         if (res.cited) cited++;
+        if (res.dropAlert) alerts.push(res.dropAlert);
         checked++;
       } catch (err) {
         logger.error(`AIO check failed for "${kw.keyword}": ${err.message}`);
       }
+    }
+
+    if (alerts.length > 0 && RankTracker._private?.recordRankDropAlerts) {
+      await RankTracker._private.recordRankDropAlerts(alerts, today);
     }
 
     logger.info(`AI Overview: ${checked} checked (${reused} reused from rank tracker), ${cited} citing Waves`);
