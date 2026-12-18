@@ -304,6 +304,22 @@ async function handleInboundRecruitingReply({
   }
 }
 
+function runPostPersistCustomerHooks(res, { Body, customer, isAiNumber, smsReaction, courtesyOnly, staffSender, complianceCommand, numberConfig, smsLogEntry }) {
+  if (!Body || !customer || isAiNumber) return;
+  res.once('finish', () => {
+    void require('../services/sms-operational-actions').runSmsOperationalActions()
+      .catch(() => logger.warn('[sms-operations] inbound kick deferred to recovery sweep'));
+    void require('../services/visit-hold-suggestions').suggestVisitHoldFromText({
+      customerId: customer.id, smsLogId: smsLogEntry?.id || null, body: Body,
+    }).catch((err) => logger.warn(`[visit-hold-suggest] sms suggestion failed: ${err.code || err.name || 'error'}`));
+    if (!smsReaction && !courtesyOnly && !staffSender && !complianceCommand && numberConfig.type !== 'tech_line' && smsLogEntry?.id) {
+      void require('../services/review-praise-card').handleInboundSmsForPraise({
+        customer, smsLogId: smsLogEntry.id, body: Body, receivedAt: smsLogEntry.created_at,
+      }).catch((err) => logger.warn(`[review-praise-card] async check failed: ${err.message}`));
+    }
+  });
+}
+
 // POST /api/webhooks/twilio/sms — inbound SMS webhook
 // How the inbound handler must treat a lead-intake result. Extracted and
 // exported so the rule is pinnable — it decides whether an inbound text
@@ -1222,19 +1238,8 @@ router.post('/sms', async (req, res) => {
       });
     }
 
-    // The same post-ack kick covers both consumed replies and the ordinary
-    // path. A failed or interrupted kick is recovered from the persisted row.
-    if (Body && customer && !isAiNumber) {
-      res.once('finish', () => {
-        void require('../services/sms-operational-actions').runSmsOperationalActions()
-          .catch(() => logger.warn('[sms-operations] inbound kick deferred to recovery sweep'));
-        void require('../services/visit-hold-suggestions').suggestVisitHoldFromText({
-          customerId: customer.id,
-          smsLogId: smsLogEntry?.id || null,
-          body: Body,
-        }).catch((err) => logger.warn(`[visit-hold-suggest] sms suggestion failed: ${err.code || err.name || 'error'}`));
-      });
-    }
+    // The same post-ack kick covers both consumed replies and the ordinary path.
+    runPostPersistCustomerHooks(res, { Body, customer, isAiNumber, smsReaction, courtesyOnly, staffSender, complianceCommand, numberConfig, smsLogEntry });
 
     // Typed-decisions shadow (GATE_TYPED_DECISIONS, dark): put the same text
     // to TypeSafe Jev and record its answers beside the rule flags. Registered
