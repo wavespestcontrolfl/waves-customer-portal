@@ -21,7 +21,13 @@
 const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
-const { estimateSecondLookLive } = require('../config/feature-gates');
+const { estimateSecondLookLive, followupEmailsAutoLive } = require('../config/feature-gates');
+const {
+  positiveNumber,
+  lockWeeklySecondLookCap,
+  checkSecondLookCrossQueue,
+  checkAutoSecondLookClaimGuards,
+} = require('./followup-emails-auto');
 const { customerConvertedSince } = require('./estimate-conversion-guard');
 const { leadConvertedSince, phoneConvertedSince } = require('./estimate-conversion-since');
 const {
@@ -752,7 +758,7 @@ async function evaluateAsyncEligibility(est, syncResult, ctx, { conn = db, forUp
   const conv = await checkConversionFailClosed(est);
   if (conv?.converted) return { ok: false, reason: `customer_converted:${conv.reason || 'converted'}` };
 
-  return { ok: true };
+  return checkSecondLookCrossQueue(conn, email, ctx, forUpdate);
 }
 
 function compareCandidates(a, b) {
@@ -834,11 +840,13 @@ async function fetchCandidatePoolRows(lookbackCutoff, retryableIds) {
 }
 
 async function listSecondLookCandidates({
-  limit = DEFAULT_LIMIT,
-  lookbackDays = DEFAULT_LOOKBACK_DAYS,
-  cooldownDays = DEFAULT_COOLDOWN_DAYS,
-  now = new Date(),
+  limit,
+  lookbackDays,
+  cooldownDays,
+  now,
   currentPricingVersion = null,
+  onlyCurrentPrice,
+  crossQueueCooldownDays,
 } = {}) {
   const clampedLimit = clampInt(limit, DEFAULT_LIMIT, 1, MAX_BATCH_SIZE);
   const clampedLookback = clampInt(lookbackDays, DEFAULT_LOOKBACK_DAYS, 30, 365);
@@ -867,8 +875,10 @@ async function listSecondLookCandidates({
   const pool = await fetchCandidatePoolRows(lookbackCutoff, retryableIds);
 
   const ctx = {
+    clock,
     cooldownSets: history,
     cooldownCutoff,
+    crossQueueCooldownDays: positiveNumber(crossQueueCooldownDays),
     suppressionCache: new Map(),
     prefCache: new Map(),
     customerCache: new Map(),
@@ -879,12 +889,14 @@ async function listSecondLookCandidates({
   for (const { est, retryDelivery } of pool) {
     const syncRes = checkSyncEligibility(est, lookbackCutoff, { allowRetryLive: retryDelivery });
     if (!syncRes.ok) continue;
-    const asyncRes = await evaluateAsyncEligibility(est, syncRes, ctx);
-    if (!asyncRes.ok) continue;
-    eligible.push(toCandidateRow(est, syncRes.email, syncRes.lines, clock, {
+    const candidate = toCandidateRow(est, syncRes.email, syncRes.lines, clock, {
       currentPricingVersion,
       retryDelivery,
-    }));
+    });
+    if (onlyCurrentPrice && candidate.priceStatus !== 'current') continue;
+    const asyncRes = await evaluateAsyncEligibility(est, syncRes, ctx);
+    if (!asyncRes.ok) continue;
+    eligible.push(candidate);
   }
 
   eligible.sort(compareCandidates);
@@ -1003,6 +1015,7 @@ async function acquireLockedClaim(estimateId, initialEmail, ctx) {
 
   try {
     return await runTx(async (trx) => {
+      await lockWeeklySecondLookCap(trx, ctx.weeklyCap);
       await lockEmailAdvisory(trx, initialEmail);
 
       let estQuery = trx('estimates').where({ id: estimateId });
@@ -1027,6 +1040,13 @@ async function acquireLockedClaim(estimateId, initialEmail, ctx) {
 
       const syncRes = checkSyncEligibility(est, ctx.lookbackCutoff, { allowRetryLive });
       if (!syncRes.ok) return { claimed: false, reason: syncRes.reason };
+
+      const autoGuard = await checkAutoSecondLookClaimGuards(
+        trx,
+        ctx,
+        () => evaluatePriceReview(est, syncRes.lines, ctx.clock).priceStatus === 'current',
+      );
+      if (!autoGuard.ok) return { claimed: false, reason: autoGuard.reason };
 
       const asyncRes = await evaluateAsyncEligibility(est, syncRes, ctx, { conn: trx, forUpdate: true });
       if (!asyncRes.ok) return { claimed: false, reason: asyncRes.reason };
@@ -1122,7 +1142,15 @@ async function runReadOnlySnapshot(fn) {
   return db.transaction(fn, FINAL_CHECK_SNAPSHOT);
 }
 
-function checkLiveOpenEstimateSync(liveEst, expectedEmail, lookbackCutoff, clockMs) {
+function checkBoundaryPriceStatus(liveEst, lines, clockMs, requireCurrentPrice) {
+  if (!requireCurrentPrice) return { ok: true };
+  const review = evaluatePriceReview(liveEst, lines, new Date(clockMs));
+  return review.priceStatus === 'current'
+    ? { ok: true }
+    : { ok: false, reason: 'price_review_required' };
+}
+
+function checkLiveOpenEstimateSync(liveEst, expectedEmail, lookbackCutoff, clockMs, requireCurrentPrice) {
   if (!liveEst) return { ok: false, reason: 'not_found' };
   if (liveEst.archived_at) return { ok: false, reason: 'archived' };
   if (liveEst.estimate_group_id) return { ok: false, reason: 'grouped_estimate' };
@@ -1139,7 +1167,7 @@ function checkLiveOpenEstimateSync(liveEst, expectedEmail, lookbackCutoff, clock
   const syncRes = checkSyncEligibility(liveEst, lookbackCutoff, { allowRetryLive: true });
   if (!syncRes.ok) return { ok: false, reason: syncRes.reason };
   if (syncRes.email !== expectedEmail) return { ok: false, reason: 'recipient_email_mismatch' };
-  return { ok: true };
+  return checkBoundaryPriceStatus(liveEst, syncRes.lines, clockMs, requireCurrentPrice);
 }
 
 async function checkBoundaryContactsInSnapshot(trx, liveEst, expectedEmail) {
@@ -1176,11 +1204,20 @@ async function checkBoundaryConversion(liveEst) {
 // DNC, suppression, mailbox opt-outs, and conversion state right before SendGrid
 // dispatch inside one read-only REPEATABLE READ snapshot (modeled on
 // estimate-follow-up.js::followupMayStillSend).
-async function secondLookMayStillSend(estimateId, expectedEmail, { lookbackCutoff, pinnedNowMs = null } = {}) {
+async function secondLookMayStillSend(estimateId, expectedEmail, {
+  lookbackCutoff,
+  pinnedNowMs = null,
+  requireCurrentPrice = false,
+  crossQueueCooldownDays = 0,
+  requireAutoGate = false,
+} = {}) {
+  if (requireAutoGate && followupEmailsAutoLive() !== true) {
+    return { ok: false, reason: 'auto_followup_gate_disabled' };
+  }
   const clockMs = () => (pinnedNowMs != null ? pinnedNowMs : Date.now());
   const snap = await runReadOnlySnapshot(async (trx) => {
     const liveEst = await trx('estimates').where({ id: estimateId }).first();
-    const syncVerdict = checkLiveOpenEstimateSync(liveEst, expectedEmail, lookbackCutoff, clockMs());
+    const syncVerdict = checkLiveOpenEstimateSync(liveEst, expectedEmail, lookbackCutoff, clockMs(), requireCurrentPrice);
     if (!syncVerdict.ok) return syncVerdict;
 
     const { estimateMidCheckout } = require('./estimate-follow-up')._private;
@@ -1190,6 +1227,12 @@ async function secondLookMayStillSend(estimateId, expectedEmail, { lookbackCutof
 
     const contactVerdict = await checkBoundaryContactsInSnapshot(trx, liveEst, expectedEmail);
     if (!contactVerdict.ok) return contactVerdict;
+
+    const crossVerdict = await checkSecondLookCrossQueue(trx, expectedEmail, {
+      clock: new Date(clockMs()),
+      crossQueueCooldownDays,
+    }, true);
+    if (!crossVerdict.ok) return crossVerdict;
 
     return { ok: true, liveEst };
   });
@@ -1201,9 +1244,13 @@ async function secondLookMayStillSend(estimateId, expectedEmail, { lookbackCutof
   const conversionVerdict = await checkBoundaryConversion(snap.liveEst);
   if (!conversionVerdict.ok) return conversionVerdict;
 
+  if (requireAutoGate && followupEmailsAutoLive() !== true) {
+    return { ok: false, reason: 'auto_followup_gate_disabled' };
+  }
+
   return runReadOnlySnapshot(async (trx) => {
     const freshEst = await trx('estimates').where({ id: estimateId }).first();
-    return checkLiveOpenEstimateSync(freshEst, expectedEmail, lookbackCutoff, clockMs());
+    return checkLiveOpenEstimateSync(freshEst, expectedEmail, lookbackCutoff, clockMs(), requireCurrentPrice);
   });
 }
 
@@ -1214,6 +1261,9 @@ function createSecondLookBoundaryCheck(est, email, outcome, ctx) {
       verdict = await secondLookMayStillSend(est.id, email, {
         lookbackCutoff: ctx.lookbackCutoff,
         pinnedNowMs: ctx.pinnedNowMs,
+        requireCurrentPrice: Boolean(ctx.requireCurrentPrice),
+        crossQueueCooldownDays: ctx.crossQueueCooldownDays || 0,
+        requireAutoGate: Boolean(ctx.requireAutoGate),
       });
     } catch (err) {
       const unavailable = new Error(`estimate ${est.id} send check unavailable: ${err?.message || 'db_error'}`);
@@ -1463,11 +1513,15 @@ async function processSingleApprove(estimateId, ctx) {
 
 async function approveAndSendSecondLook({
   estimateIds,
-  performedBy = null,
-  batchKey = null,
-  now = null,
-  lookbackDays = DEFAULT_LOOKBACK_DAYS,
-  cooldownDays = DEFAULT_COOLDOWN_DAYS,
+  performedBy,
+  batchKey,
+  now,
+  lookbackDays,
+  cooldownDays,
+  requireCurrentPrice,
+  weeklyCap,
+  crossQueueCooldownDays,
+  requireAutoGate,
 } = {}) {
   if (!estimateSecondLookLive()) {
     return {
@@ -1477,11 +1531,14 @@ async function approveAndSendSecondLook({
       error: 'GATE_ESTIMATE_SECOND_LOOK is off (preview only — zero emails sent).',
     };
   }
+  if (requireAutoGate && followupEmailsAutoLive() !== true) {
+    return { ok: false, gateOff: true, statusCode: 409, error: 'GATE_FOLLOWUP_EMAILS_AUTO is off (zero emails sent).' };
+  }
 
   const parsed = parseApproveEstimateIds(estimateIds);
   if (!parsed.ok) return { ok: false, statusCode: 400, error: parsed.error };
 
-  const hasExplicitNow = now !== null && now !== undefined;
+  const hasExplicitNow = now != null;
   const clock = resolveNow(now);
   const clampedLookback = clampInt(lookbackDays, DEFAULT_LOOKBACK_DAYS, 30, 365);
   const clampedCooldown = clampInt(cooldownDays, DEFAULT_COOLDOWN_DAYS, 1, 365);
@@ -1492,9 +1549,13 @@ async function approveAndSendSecondLook({
     clock,
     pinnedNowMs: hasExplicitNow ? clock.getTime() : null,
     batchKey: resolvedBatchKey,
-    performedBy,
+    performedBy: performedBy || null,
     lookbackCutoff: new Date(clock.getTime() - clampedLookback * 86400000),
     cooldownCutoff: new Date(clock.getTime() - clampedCooldown * 86400000),
+    requireCurrentPrice: Boolean(requireCurrentPrice),
+    weeklyCap: positiveNumber(weeklyCap),
+    crossQueueCooldownDays: positiveNumber(crossQueueCooldownDays),
+    requireAutoGate: Boolean(requireAutoGate),
     sentEmailsThisBatch: new Set(),
     suppressionCache: new Map(),
     prefCache: new Map(),

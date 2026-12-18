@@ -16,7 +16,8 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { leadFollowupWinbackLive } = require('../config/feature-gates');
+const { leadFollowupWinbackLive, followupEmailsAutoLive } = require('../config/feature-gates');
+const { hasRecentCrossQueueMarketingEmail } = require('./followup-emails-auto');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
 const { CUSTOMER_STAGES } = require('./customer-stages');
 const { NON_LIVE_APPOINTMENT_STATUSES } = require('./estimate-conversion-guard');
@@ -505,13 +506,24 @@ async function estimateAndCooldownWinbackBlock(conn, lead, email, now, { exclude
   return recent ? 'cooldown_90d' : null;
 }
 
+async function crossQueueWinbackBlock(conn, email, now, crossQueueCooldownDays) {
+  if (!(Number(crossQueueCooldownDays) > 0)) return null;
+  const hit = await hasRecentCrossQueueMarketingEmail(conn, email, now, {
+    ownTemplates: [WINBACK_TEMPLATE_KEY],
+    otherSendTable: 'estimate_second_look_sends',
+    cooldownDays: crossQueueCooldownDays,
+  });
+  return hit ? 'cross_queue_cooldown' : null;
+}
+
 async function winbackEmailBlockReason(conn, lead, email, now, opts = {}) {
   return basicLeadWinbackBlock(lead, email, now)
     || await dismissedWinbackBlock(conn, lead.id)
     || await emailSuppressionWinbackBlock(conn, lead, email)
     || await mailboxPrefsWinbackBlock(conn, lead.customer_id, email)
     || await customerWinbackBlock(conn, lead.customer_id, email)
-    || await estimateAndCooldownWinbackBlock(conn, lead, email, now, opts);
+    || await estimateAndCooldownWinbackBlock(conn, lead, email, now, opts)
+    || await crossQueueWinbackBlock(conn, email, now, opts.crossQueueCooldownDays);
 }
 
 async function countWeeklyWinbackUsed(conn, now) {
@@ -525,7 +537,7 @@ async function countWeeklyWinbackUsed(conn, now) {
   return Number(row?.cnt || 0);
 }
 
-async function loadWinbackBucket(conn, now, limit = MAX_WINBACK_BATCH) {
+async function loadWinbackBucket(conn, now, limit = MAX_WINBACK_BATCH, opts) {
   const olderThan = new Date(now.getTime() - WINBACK_MIN_AGE_DAYS * 24 * 3600 * 1000);
   const newerThan = new Date(now.getTime() - WINBACK_MAX_AGE_DAYS * 24 * 3600 * 1000);
   const [dismissed, weeklyUsed] = await Promise.all([
@@ -556,7 +568,7 @@ async function loadWinbackBucket(conn, now, limit = MAX_WINBACK_BATCH) {
     if (dismissed.has(String(lead.id))) continue;
     const email = normalizeEmail(lead.email);
     if (!email || seenEmails.has(email)) continue;
-    const blocked = await winbackEmailBlockReason(conn, lead, email, now);
+    const blocked = await winbackEmailBlockReason(conn, lead, email, now, opts);
     if (blocked) continue;
     seenEmails.add(email);
     const track = classifyTrack(lead);
@@ -591,12 +603,12 @@ async function loadWinbackBucket(conn, now, limit = MAX_WINBACK_BATCH) {
   };
 }
 
-async function getFollowUpQueue({ now = new Date(), winbackLimit = MAX_WINBACK_BATCH, conn = db } = {}) {
+async function getFollowUpQueue({ now = new Date(), winbackLimit = MAX_WINBACK_BATCH, conn = db, crossQueueCooldownDays = 0 } = {}) {
   const [hotClicks, staleDrafts, quietCallers, winback] = await Promise.all([
     loadHotClicksBucket(conn, now),
     loadStaleDraftsBucket(conn, now),
     loadQuietCallersBucket(conn, now),
-    loadWinbackBucket(conn, now, winbackLimit),
+    loadWinbackBucket(conn, now, winbackLimit, { crossQueueCooldownDays }),
   ]);
   return {
     winbackGateLive: leadFollowupWinbackLive() === true,
@@ -680,8 +692,11 @@ const WINBACK_LEAD_COLS = Object.freeze([
   'extracted_data', 'created_at',
 ]);
 
-async function claimWinbackLead(conn, { leadId, actor, batchKey, now }) {
+async function claimWinbackLead(conn, { leadId, actor, batchKey, now, crossQueueCooldownDays = 0, requireAutoGate = false }) {
   return conn.transaction(async (trx) => {
+    if (requireAutoGate && followupEmailsAutoLive() !== true) {
+      return { skipped: 'auto_followup_gate_disabled' };
+    }
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', ['lead_followup_winback:weekly_cap']);
     const weeklyUsed = await countWeeklyWinbackUsed(trx, now);
     if (weeklyUsed >= MAX_WINBACK_BATCH) return { skipped: 'weekly_cap_reached' };
@@ -696,7 +711,7 @@ async function claimWinbackLead(conn, { leadId, actor, batchKey, now }) {
     if (!email) return { skipped: 'no_email' };
 
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`lead_followup_winback:${email}`]);
-    const blocked = await winbackEmailBlockReason(trx, lead, email, now);
+    const blocked = await winbackEmailBlockReason(trx, lead, email, now, { crossQueueCooldownDays });
     if (blocked) return { skipped: blocked };
 
     const track = classifyTrack(lead);
@@ -717,19 +732,20 @@ async function claimWinbackLead(conn, { leadId, actor, batchKey, now }) {
   });
 }
 
-async function winbackBoundaryReason(conn, leadId, expectedEmail, claimId) {
+async function winbackBoundaryReason(conn, leadId, expectedEmail, claimId, { crossQueueCooldownDays = 0, requireAutoGate = false } = {}) {
   if (leadFollowupWinbackLive() !== true) return 'winback_gate_disabled';
+  if (requireAutoGate && followupEmailsAutoLive() !== true) return 'auto_followup_gate_disabled';
   const freshLead = await conn('leads').where({ id: leadId }).whereNull('deleted_at').first(...WINBACK_LEAD_COLS);
   if (!freshLead) return 'lead_deleted';
   if (normalizeEmail(freshLead.email) !== expectedEmail) return 'email_changed';
-  return winbackEmailBlockReason(conn, freshLead, expectedEmail, new Date(), { excludeClaimId: claimId });
+  return winbackEmailBlockReason(conn, freshLead, expectedEmail, new Date(), { excludeClaimId: claimId, crossQueueCooldownDays });
 }
 
-function createWinbackBoundaryCheck(conn, leadId, expectedEmail, claimId, outcome) {
+function createWinbackBoundaryCheck(conn, leadId, expectedEmail, claimId, outcome, opts = {}) {
   return async () => {
     let blockedReason;
     try {
-      blockedReason = await winbackBoundaryReason(conn, leadId, expectedEmail, claimId);
+      blockedReason = await winbackBoundaryReason(conn, leadId, expectedEmail, claimId, opts);
     } catch (err) {
       const unavailable = new Error(`winback ${leadId} boundary check unavailable: ${(err && (err.code || err.name)) || 'db_error'}`);
       unavailable.providerBoundaryCheckFailed = true;
@@ -747,8 +763,8 @@ function createWinbackBoundaryCheck(conn, leadId, expectedEmail, claimId, outcom
   };
 }
 
-function winbackProviderHandoff(conn, leadId, expectedEmail, claimId, outcome) {
-  const boundaryCheck = createWinbackBoundaryCheck(conn, leadId, expectedEmail, claimId, outcome);
+function winbackProviderHandoff(conn, leadId, expectedEmail, claimId, outcome, opts = {}) {
+  const boundaryCheck = createWinbackBoundaryCheck(conn, leadId, expectedEmail, claimId, outcome, opts);
   return async (dispatch) => {
     await dispatch(undefined, boundaryCheck);
     return { ok: true };
@@ -800,7 +816,7 @@ async function settleWinbackResult(conn, { lead, claim, res, boundaryOutcome, ac
   return recordWinbackFailure(conn, { claimId: claim.id, leadId: lead.id, status: 'failed_retryable', outcomeStatus: 'failed', reason });
 }
 
-async function sendClaimedWinback(conn, { lead, email, track, claim, actor, batchKey, now }) {
+async function sendClaimedWinback(conn, { lead, email, track, claim, actor, batchKey, now, crossQueueCooldownDays = 0, requireAutoGate = false }) {
   const quoteUrl = await mintWinbackQuoteUrl(lead);
   const firstName = safeGreetingName(lead) || 'there';
   const serviceLabel = serviceLabelFor(lead, track);
@@ -825,7 +841,7 @@ async function sendClaimedWinback(conn, { lead, email, track, claim, actor, batc
       idempotencyKey,
       categories: ['lead_followup_winback'],
       suppressProviderErrorLog: true,
-      withProviderHandoff: winbackProviderHandoff(conn, lead.id, email, claim.id, boundaryOutcome),
+      withProviderHandoff: winbackProviderHandoff(conn, lead.id, email, claim.id, boundaryOutcome, { crossQueueCooldownDays, requireAutoGate }),
     });
   } catch (err) {
     const errCode = String((err && (err.code || err.name)) || 'send_error').slice(0, 160);
@@ -855,13 +871,23 @@ async function sendClaimedWinback(conn, { lead, email, track, claim, actor, batc
   return settleWinbackResult(conn, { lead, claim, res, boundaryOutcome, actor, batchKey, now });
 }
 
-async function approveAndSendWinback({ leadIds = [], actor = 'admin', now = new Date(), conn = db } = {}) {
+function assertWinbackGatesOpen(requireAutoGate) {
   if (leadFollowupWinbackLive() !== true) {
     const err = new Error('Win-Back sending is disabled (GATE_NEW_LEAD_FOLLOWUP_WINBACK is off)');
     err.status = 409;
     err.code = 'WINBACK_GATE_DISABLED';
     throw err;
   }
+  if (requireAutoGate && followupEmailsAutoLive() !== true) {
+    const err = new Error('Autonomous follow-up email sending is disabled (GATE_FOLLOWUP_EMAILS_AUTO is off)');
+    err.status = 409;
+    err.code = 'AUTO_FOLLOWUP_GATE_DISABLED';
+    throw err;
+  }
+}
+
+async function approveAndSendWinback({ leadIds = [], actor = 'admin', now = new Date(), conn = db, crossQueueCooldownDays, requireAutoGate } = {}) {
+  assertWinbackGatesOpen(requireAutoGate);
   const uniqueIds = [...new Set((Array.isArray(leadIds) ? leadIds : []).map((id) => String(id || '').trim()))]
     .filter((id) => UUID_RE.test(id));
   if (!uniqueIds.length) {
@@ -875,13 +901,13 @@ async function approveAndSendWinback({ leadIds = [], actor = 'admin', now = new 
   const summary = { sent: 0, skipped: 0, failed: 0, results: [] };
   for (const leadId of uniqueIds) {
     try {
-      const claimed = await claimWinbackLead(conn, { leadId, actor, batchKey, now });
+      const claimed = await claimWinbackLead(conn, { leadId, actor, batchKey, now, crossQueueCooldownDays, requireAutoGate });
       if (claimed.skipped) {
         summary.skipped += 1;
         summary.results.push({ leadId, status: 'skipped', reason: claimed.skipped });
         continue;
       }
-      const outcome = await sendClaimedWinback(conn, { ...claimed, actor, batchKey, now });
+      const outcome = await sendClaimedWinback(conn, { ...claimed, actor, batchKey, now, crossQueueCooldownDays, requireAutoGate });
       summary[outcome.status] += 1;
       summary.results.push(outcome);
     } catch (err) {
