@@ -1087,6 +1087,49 @@ async function raiseAutopayHoldAlert(schedule, now) {
   });
 }
 
+/**
+ * Reconcile invoice-level `autopay_hold` members of an already-open customer
+ * schedule whose saved card has terminally declined (no smart retry or open
+ * Stripe fence remaining). Runs under the house lock order (customer advisory
+ * lock -> claimed schedule -> invoices in sorted id order -> sequence rows) so
+ * concurrent saved-card claims serialize cleanly. Stamps `touch_claimed_at` on
+ * released rows so the active run's `releaseClaim` clears them atomically.
+ */
+async function releaseTerminalDeclineMemberHolds(schedule, customer, invoiceIds, { claimStamp, now = new Date(), database = db } = {}) {
+  const sortedIds = [...new Set((invoiceIds || []).map(String))].sort();
+  if (!sortedIds.length) return [];
+  const AutopayInvoiceHold = require('../autopay-invoice-hold');
+  return database.transaction(async (trx) => {
+    await takeLock(trx, schedule.customer_id);
+    const owned = await guardedOpen(trx, schedule, claimStamp).forUpdate().first('id');
+    if (!owned) return [];
+    const invoices = await trx('invoices').whereIn('id', sortedIds).orderBy('id').forUpdate().select('*');
+    const releasedSeqIds = [];
+    for (const invoice of invoices) {
+      if (Followups.isTerminalInvoice(invoice) || Followups.followupArmBlock(invoice)) continue;
+      const seq = await trx('invoice_followup_sequences')
+        .where({ invoice_id: invoice.id, status: 'autopay_hold' }).forUpdate().first();
+      if (!seq) continue;
+      if (!await AutopayInvoiceHold.invoiceHasTerminalSavedCardDecline(trx, invoice, { customer, now, failClosed: true })) continue;
+      const anchor = seq.anchor_at || invoice.sent_at || invoice.sms_sent_at || invoice.created_at;
+      const landing = Followups.adoptionLanding(anchor, now, seq.step_index);
+      const nextTouchAt = landing ? landing.nextAt : Followups.computeNextTouchAt(anchor, seq.step_index);
+      const changed = await trx('invoice_followup_sequences')
+        .where({ id: seq.id, status: 'autopay_hold' })
+        .update({
+          status: 'active',
+          is_autopay_held: false,
+          step_index: landing ? landing.stepIndex : seq.step_index,
+          next_touch_at: nextTouchAt,
+          ...(claimStamp ? { touch_claimed_at: claimStamp } : {}),
+          updated_at: trx.fn.now(),
+        });
+      if (Number(changed) === 1) releasedSeqIds.push(seq.id);
+    }
+    return releasedSeqIds;
+  });
+}
+
 /** The revisit found the customer no longer on autopay: back to active so the ordinary send path owns the step. */
 async function resumeFromAutopay(schedule, { claimStamp, database = db }) {
   const changed = await database(TABLE)
@@ -1152,6 +1195,7 @@ module.exports = {
   markHeld,
   markPaused,
   markAutopayHold,
+  releaseTerminalDeclineMemberHolds,
   resumeFromAutopay,
   writeStage,
   alertStaff,

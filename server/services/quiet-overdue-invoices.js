@@ -146,7 +146,9 @@ function candidatesQuery(now = new Date(), database = db) {
       's.autopay_failures_observed',
       database.raw(`(
         SELECT COUNT(*)::int FROM stripe_invoice_charge_attempts a
-        WHERE a.invoice_id = i.id AND a.status = 'failed'
+        WHERE a.invoice_id = i.id
+          AND a.status = 'failed'
+          AND NULLIF(BTRIM(a.decline_code), '') IS NOT NULL
       ) AS failed_charge_attempts`),
       database.raw(`EXISTS (
         SELECT 1 FROM customer_dunning_schedules d

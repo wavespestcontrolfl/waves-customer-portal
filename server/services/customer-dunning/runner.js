@@ -538,11 +538,32 @@ async function decideCollectionHold(run) {
   return held.held ? decision('hold', COLLECTION_HOLD) : null;
 }
 
+async function reconcileMemberAutopayHolds(run, set, claimed) {
+  if (set?.kind !== 'hold' || set.reason !== 'member_autopay_hold') return false;
+  const heldIds = (set.members || []).filter((m) => m.seqStatus === 'autopay_hold').map((m) => String(m.invoice_id));
+  if (!heldIds.length) return false;
+  try {
+    const releasedIds = await Schedule.releaseTerminalDeclineMemberHolds(run.schedule, run.customer, heldIds, {
+      claimStamp: run.claimStamp, now: run.now,
+    });
+    if (Array.isArray(releasedIds) && releasedIds.length && Array.isArray(claimed?.memberSeqIds)) {
+      claimed.memberSeqIds.push(...releasedIds);
+    }
+    return Boolean(releasedIds?.length);
+  } catch (err) {
+    logger.warn(`[customer-dunning] member autopay-hold reconciliation failed for schedule ${run.schedule.id}: ${redactContact(err.message)}`);
+    return false;
+  }
+}
+
 async function runClaimed(claimed, opts) {
   const run = { ...opts, schedule: claimed.schedule, claimStamp: claimed.claimStamp };
   const early = await decideCustomer(run) || await decideRecovery(run) || decideReachable(run);
   if (early) return applyDecision(run, early);
-  const set = await resolveDunnableSet(run.schedule.customer_id, { now: run.now });
+  let set = await resolveDunnableSet(run.schedule.customer_id, { now: run.now });
+  if (await reconcileMemberAutopayHolds(run, set, claimed)) {
+    set = await resolveDunnableSet(run.schedule.customer_id, { now: run.now });
+  }
   const stop = await decideAfterSet(run, set);
   if (stop) return applyDecision(run, stop);
   // Revisited from an autopay hold and no longer on autopay: the ordinary send path takes the step.

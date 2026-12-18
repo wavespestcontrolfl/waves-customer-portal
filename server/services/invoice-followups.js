@@ -3232,16 +3232,28 @@ function chargeModePaymentRules(base, since, bindings) {
 // the card on file first (owner 2026-10-29). The key carries the hold's own stamp: one alert per invoice and
 // hold episode, and a re-run finds the row active and never reaches here. Best effort: alertStaff never throws.
 // `landing` null = every step's day has passed, so the released row completes without a reminder.
-async function alertAutopayHoldReleased(row, invoice, landing) {
+async function alertAutopayHoldReleased(row, invoice, landing, { cardDeclined = false } = {}) {
   const due = `invoice ${invoice.invoice_number} ($${invoiceHelpers.invoiceAmountDue(invoice).toFixed(2)})`;
+  const copy = cardDeclined
+    ? {
+      verb: 'review the declined card',
+      generic: 'review a customer\'s declined card',
+      why: landing
+        ? `Auto Pay declined ${due}; get a new card before reminders start ${formatETDayDate(landing.nextAt)}.`
+        : `Auto Pay declined ${due}; get a new card, no reminder steps are left.`,
+      doneWhen: 'invoice_collected_or_marked_done',
+    }
+    : {
+      verb: 'charge the card on file',
+      generic: 'charge a customer\'s card on file',
+      why: landing
+        ? `Auto Pay did not charge ${due}; reminders start ${formatETDayDate(landing.nextAt)}.`
+        : `Auto Pay did not charge ${due}, and no reminder steps are left to send.`,
+      doneWhen: 'invoice_charged',
+    };
   await require('./customer-dunning/schedule').alertStaff({
-    verb: 'charge the card on file',
-    generic: 'charge a customer\'s card on file',
+    ...copy,
     short: true,
-    why: landing
-      ? `Auto Pay did not charge ${due}; reminders start ${formatETDayDate(landing.nextAt)}.`
-      : `Auto Pay did not charge ${due}, and no reminder steps are left to send.`,
-    doneWhen: 'invoice_charged',
     dedupeKey: `autopay-hold-timeout:${row.invoice_id}:${row.hold_stamp}`,
     customerId: row.customer_id,
     metadata: { invoice_id: row.invoice_id, sequence_id: row.id },
@@ -3269,7 +3281,11 @@ async function releaseStaleAutopayHold(row, cutoff, now = new Date(), { chargeMo
     const invoice = await trx('invoices').where({ id: row.invoice_id }).forUpdate().first();
     const seq = await trx('invoice_followup_sequences').where({ id: row.id }).first('anchor_at', 'step_index');
     if (!seq || !invoice || isTerminalInvoice(invoice) || followupArmBlock(invoice)) return { released: false };
-    if (!chargeMode && !afterOwnCharge && !await staleHoldAttemptEligible(trx, invoice, now)) return { released: false };
+    const cardDeclined = !chargeMode && !afterOwnCharge
+      && Boolean(await trx('stripe_invoice_charge_attempts').where({ invoice_id: invoice.id }).first('id'));
+    if (cardDeclined && !await invoiceHasTerminalSavedCardDecline(trx, invoice, { now, failClosed: true })) {
+      return { released: false };
+    }
     const fields = autopayReleaseFields(seq, invoice);
     const landing = adoptionLanding(seq.anchor_at || invoice.sent_at || invoice.sms_sent_at || invoice.created_at, now, seq.step_index);
     const guarded = staleAutopayHoldClause(trx('invoice_followup_sequences as s'), cutoff, { chargeMode, afterOwnCharge, holdStamp: row.hold_stamp })
@@ -3277,9 +3293,9 @@ async function releaseStaleAutopayHold(row, cutoff, now = new Date(), { chargeMo
     // The hold's own stamp is compared only when no charge was called: a called charge can move updated_at.
     if (!afterOwnCharge) guarded.whereRaw('s.updated_at = ?::timestamptz', [row.hold_stamp]);
     const count = await guarded.update(landing ? { ...fields, step_index: landing.stepIndex, next_touch_at: landing.nextAt } : fields);
-    return { released: count > 0, invoice, landing };
+    return { released: count > 0, invoice, landing, cardDeclined };
   });
-  if (locked.released && alert) await alertAutopayHoldReleased(row, locked.invoice, locked.landing);
+  if (locked.released && alert) await alertAutopayHoldReleased(row, locked.invoice, locked.landing, { cardDeclined: locked.cardDeclined });
   return locked.released;
 }
 

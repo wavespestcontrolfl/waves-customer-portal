@@ -57,7 +57,12 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       is_autopay_held boolean DEFAULT false, autopay_failures_observed integer DEFAULT 0,
       updated_at timestamptz DEFAULT now())`);
     await mockPg.raw(`CREATE TABLE stripe_invoice_charge_attempts (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid NOT NULL, payment_method_id uuid, status text, decline_code text, error_message text, created_at timestamptz DEFAULT now())`);
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid NOT NULL, payment_method_id uuid,
+      stripe_payment_intent_id text, idempotency_key text, status text, decline_code text, error_message text,
+      submitted_at timestamptz, resolved_at timestamptz, created_at timestamptz DEFAULT now())`);
+    await mockPg.raw(`CREATE TABLE stripe_orphan_charges (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid NOT NULL, stripe_payment_intent_id text,
+      resolved boolean NOT NULL DEFAULT false, resolved_at timestamptz, resolution_notes text)`);
     await mockPg.raw(`CREATE TABLE payments (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid NOT NULL, status text, next_retry_at timestamptz,
       description text, metadata jsonb, processor text, stripe_charge_id text, stripe_payment_intent_id text, superseded_by_payment_id uuid, created_at timestamptz DEFAULT now())`);
@@ -102,7 +107,7 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
   });
 
   beforeEach(async () => {
-    await mockPg.raw('TRUNCATE customers, invoices, annual_prepay_terms, setup_fee_claims, service_records, estimate_card_holds, appointment_card_requests, invoice_followup_sequences, stripe_invoice_charge_attempts, payments, payment_methods, payment_plans, scheduled_services, customer_dunning_schedules, audit_log, fail_release, collections_flags');
+    await mockPg.raw('TRUNCATE customers, invoices, annual_prepay_terms, setup_fee_claims, service_records, estimate_card_holds, appointment_card_requests, invoice_followup_sequences, stripe_invoice_charge_attempts, stripe_orphan_charges, payments, payment_methods, payment_plans, scheduled_services, customer_dunning_schedules, audit_log, fail_release, collections_flags');
     delete process.env.GATE_AUTOPAY_HOLD_TIMEOUT;
     mockNotify.mockClear();
   });
@@ -1787,8 +1792,11 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       declineCode = 'lost_card', status = 'failed', pmId = null, createdAt = new Date(Date.now() - 5 * DAY),
       withPaymentRow = true, paymentOver = {},
     } = {}) {
+      const attemptId = randomUUID();
+      const idempotencyKey = `inv_card_on_file_${h.invoiceId}_${attemptId}`;
       await mockPg('stripe_invoice_charge_attempts').insert({
-        invoice_id: h.invoiceId, payment_method_id: pmId, status, decline_code: declineCode, created_at: createdAt,
+        id: attemptId, invoice_id: h.invoiceId, payment_method_id: pmId, idempotency_key: idempotencyKey,
+        status, decline_code: declineCode, created_at: createdAt,
       });
       if (withPaymentRow) {
         await mockPg('payments').insert({
@@ -1799,6 +1807,8 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
           description: `Invoice ${h.invoiceNumber} — card on file (FAILED)`,
           metadata: {
             invoice_id: h.invoiceId,
+            saved_card_attempt_id: attemptId,
+            idempotency_key: idempotencyKey,
             source: 'card_on_file_failed_attempt',
             ambiguous_outcome: false,
             decline_code: declineCode,
@@ -1810,7 +1820,7 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       }
     }
 
-    test('releases a hard-declined per-application hold even when a sibling invoice had a later payment row', async () => {
+    test('releases a hard-declined per-application hold with review-declined-card alert copy (never instructs staff to re-charge the card) even when a sibling invoice had a later payment row', async () => {
       const h = await held({ visitStatus: 'completed' });
       const pmId = await enrollCard(h.customerId);
       await recordDecline(h, { declineCode: 'lost_card', pmId });
@@ -1828,6 +1838,10 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       const seq = await seqOf(h.invoiceId);
       expect(seq).toMatchObject({ status: 'active', is_autopay_held: false });
       expect(seq.next_touch_at).not.toBeNull();
+      expect(mockNotify).toHaveBeenCalledTimes(1);
+      expect(mockNotify.mock.calls[0][1]).toBe('Billing — review the declined card for Casey T.');
+      expect(mockNotify.mock.calls[0][2]).toContain('Auto Pay declined invoice');
+      expect(mockNotify.mock.calls[0][2]).toContain('get a new card');
     });
 
     test('smart retry live: post-cutoff soft decline stays held while retries remain, then releases once exhausted or hard-declined', async () => {
@@ -1906,10 +1920,28 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
         paymentOver: { metadata: { invoice_id: ambiguousPayment.invoiceId, source: 'card_on_file_failed_attempt', ambiguous_outcome: true } },
       });
 
+      const orphanCharge = await held({ visitStatus: 'completed' });
+      const orphanPm = await enrollCard(orphanCharge.customerId);
+      await recordDecline(orphanCharge, { declineCode: 'lost_card', pmId: orphanPm });
+      await mockPg('stripe_orphan_charges').insert({
+        invoice_id: orphanCharge.invoiceId, stripe_payment_intent_id: 'pi_orphan_1', resolved: false,
+      });
+
+      // Deleted payment method (ON DELETE SET NULL -> payment_method_id null) with no card metadata:
+      // could have been a bank method, so affirmative card evidence fails closed and keeps the hold.
+      const deletedUnknownMethod = await held({ visitStatus: 'completed' });
+      await recordDecline(deletedUnknownMethod, { declineCode: 'insufficient_funds', pmId: null, withPaymentRow: false });
+
       expect(await sweep()).toMatchObject({ candidates: 0, released: 0 });
-      for (const h of [sca, unknown, guardRefusal, concurrentClaim, bankAttempt, delayedSuccess, cancelWhileProcessing, ambiguousPayment]) {
+      for (const h of [sca, unknown, guardRefusal, concurrentClaim, bankAttempt, delayedSuccess, cancelWhileProcessing, ambiguousPayment, orphanCharge, deletedUnknownMethod]) {
         await untouched(h);
       }
+
+      // Deleted payment method WITH matching card payment metadata still confirms card decline and releases.
+      const deletedCardWithMeta = await held({ visitStatus: 'completed' });
+      await recordDecline(deletedCardWithMeta, { declineCode: 'lost_card', pmId: null, withPaymentRow: true });
+      expect(await sweep()).toMatchObject({ candidates: 1, released: 1 });
+      expect((await seqOf(deletedCardWithMeta.invoiceId)).status).toBe('active');
     });
 
     test('scheduleForInvoice and planFollowupSequence arm active immediately on hard card decline, but hold on zero attempts, 3DS, or pending smart retry', async () => {

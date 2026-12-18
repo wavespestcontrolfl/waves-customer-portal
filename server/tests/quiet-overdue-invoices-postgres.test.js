@@ -181,7 +181,15 @@ postgres('quiet overdue invoices query (PostgreSQL)', () => {
     await app('stripe_invoice_charge_attempts').insert([
       { invoice_id: declinedHold.id, status: 'failed', decline_code: 'lost_card' },
       { invoice_id: declinedHold.id, status: 'failed', decline_code: 'generic_decline' },
+      // Local guard refusal / expired pre-submit claim (decline_code null): never sent to Stripe, must not count.
+      { invoice_id: declinedHold.id, status: 'failed', decline_code: null },
     ]);
+
+    const guardRefusalOnly = await invoice('GUARD-REFUSAL', {
+      dueDate: '2026-10-01',
+      seq: { status: 'autopay_hold', autopay_failures_observed: 0, created_at: new Date('2026-10-01T15:00:00Z'), updated_at: new Date('2026-10-01T15:00:00Z') },
+    });
+    await app('stripe_invoice_charge_attempts').insert({ invoice_id: guardRefusalOnly.id, status: 'failed', decline_code: null });
 
     // Active per-invoice row whose customer-level schedule is parked in autopay_hold:
     // must surface on the bell instead of being hidden by noOpenCustomerSchedule.
@@ -208,8 +216,9 @@ postgres('quiet overdue invoices query (PostgreSQL)', () => {
 
     const items = await listed();
     const byNum = new Map(items.map((i) => [i.invoiceNumber, i]));
-    expect([...byNum.keys()].sort()).toEqual(['CUST-AP-HOLD', 'CUST-AP-STOPPED', 'DECLINED-HOLD']);
+    expect([...byNum.keys()].sort()).toEqual(['CUST-AP-HOLD', 'CUST-AP-STOPPED', 'DECLINED-HOLD', 'GUARD-REFUSAL']);
     expect(byNum.get('DECLINED-HOLD')).toMatchObject({ reason: 'autopay_hold', autopayFailures: 2 });
+    expect(byNum.get('GUARD-REFUSAL')).toMatchObject({ reason: 'autopay_hold', autopayFailures: 0 });
     expect(byNum.get('CUST-AP-HOLD')).toMatchObject({ reason: 'customer_autopay_hold', autopayFailures: 1 });
     expect(byNum.get('CUST-AP-STOPPED')).toMatchObject({ reason: 'stopped' });
   });
