@@ -4,16 +4,16 @@
  * Pure-Node 12-Month Multi-Cycle Birth-Time Recurring Placement Scorer ($0/mo).
  *
  * Evaluates candidate anchor dates for a new recurring series across the next
- * 12 months of projected occurrences against existing stops on Waves' shared
- * drive-time model (auto-dispatch/geo.js -> drive-clock.js), aligning mixed
- * cadences (monthly, every_6_weeks, bimonthly, quarterly, seasonal_feb_oct)
- * onto shared SWFL corridors while protecting 9-stop same-week reserve and
- * avoiding 1-stop weekend spawns.
+ * 12 months of projected occurrences against existing physical stops on Waves'
+ * shared drive-time model (auto-dispatch/geo.js -> drive-clock.js), aligning
+ * mixed cadences onto shared SWFL corridors while protecting 9-stop same-week
+ * reserve and avoiding 1-stop weekend spawns.
  */
 const logger = require('../logger');
 const { recurringBirthCorridorMode } = require('../../config/feature-gates');
 const { HQ, driveMin, resolveGeo } = require('../auto-dispatch/geo');
 const { toDateStr, shiftDateStr } = require('../auto-dispatch/dates');
+const { dateOnlyWeekday } = require('../../utils/date-only');
 const { LAWN_ROUNDS_9 } = require('../lawn-rounds');
 
 const CORRIDOR_ZIPS = Object.freeze({
@@ -56,8 +56,9 @@ function corridorForLocation({ zip = null, lat = null, lng = null } = {}) {
 }
 
 function insertionDetourMin(dayStops, point, startPoint = HQ) {
-  if (!dayStops || !dayStops.length) return 2 * driveMin(startPoint, point);
-  const chain = [startPoint, ...dayStops, startPoint];
+  const geoStops = (dayStops || []).filter((s) => s && s.lat != null && s.lng != null);
+  if (!geoStops.length) return 2 * driveMin(startPoint, point);
+  const chain = [startPoint, ...geoStops, startPoint];
   let best = Infinity;
   for (let i = 0; i < chain.length - 1; i++) {
     const added = driveMin(chain[i], point) + driveMin(point, chain[i + 1]) - driveMin(chain[i], chain[i + 1]);
@@ -66,19 +67,24 @@ function insertionDetourMin(dayStops, point, startPoint = HQ) {
   return Math.max(0, best);
 }
 
-function projectCycleDates(anchorDate, pattern, { intervalDays = null, skipWeekends = false, blackoutDates = null, plannedCount = null } = {}) {
+function projectCycleDates(anchorDate, pattern, ctx = {}) {
   const seeder = require('../recurring-appointment-seeder');
   const normPattern = seeder.normalizeRecurringPattern(pattern);
   if (!normPattern || !anchorDate) return [];
-  const target = Math.max(1, (plannedCount || seeder.plannedVisitCountForPattern(normPattern)) - 1);
-  const rOpts = intervalDays != null ? { intervalDays } : {};
+  const target = Math.max(1, seeder.plannedVisitCountForPattern(normPattern, { plannedCount: ctx.plannedCount, visitsPerYear: ctx.visitsPerYear }) - 1);
+  const recurrenceOptions = {};
+  if (ctx.intervalDays != null) recurrenceOptions.intervalDays = ctx.intervalDays;
+  if (ctx.nth != null) recurrenceOptions.nth = ctx.nth;
+  if (ctx.weekday != null) recurrenceOptions.weekday = ctx.weekday;
   const dates = [];
   for (const d of seeder.recurringDateCandidates(anchorDate, normPattern, {
-    recurrenceOptions: rOpts,
-    skipWeekends,
-    blackoutDates,
+    recurrenceOptions,
+    skipWeekends: ctx.skipWeekends === true,
+    weekendShift: ctx.weekendShift || 'forward',
+    blackoutDates: ctx.blackoutDates || null,
     maxAttempts: target * 4 + 20,
   })) {
+    if (ctx.horizonEnd && d > ctx.horizonEnd) break;
     dates.push(d);
     if (dates.length >= target) break;
   }
@@ -96,7 +102,7 @@ function scoreSingleAnchor(anchorDate, ctx) {
   for (const d of dates) {
     const stops = ctx.existingByDate.get(d) || [];
     totalDriveMin += insertionDetourMin(stops, ctx.point, ctx.startPoint);
-    const wd = new Date(`${d}T12:00:00Z`).getUTCDay();
+    const wd = dateOnlyWeekday(d);
     if (!stops.length) {
       emptyDaySpawns += 1;
       if (wd === 0 || wd === 6) weekendSpawns += 1;
@@ -110,29 +116,21 @@ function scoreSingleAnchor(anchorDate, ctx) {
     + overCapHits * ctx.opts.overCapPenaltyMin
     - corridorMatches * ctx.opts.corridorMatchCreditMin;
   return {
-    anchorDate,
-    projectedDates: dates,
-    occurrenceCount: dates.length,
+    anchorDate, projectedDates: dates, occurrenceCount: dates.length,
     totalDriveMin: round1(totalDriveMin),
     avgDetourMin: dates.length ? round1(totalDriveMin / dates.length) : 0,
-    corridorMatches,
-    emptyDaySpawns,
-    weekendSpawns,
-    overCapHits,
+    corridorMatches, emptyDaySpawns, weekendSpawns, overCapHits,
     compositeScore: round1(compositeScore),
   };
 }
 
-function scoreAnchorCandidates({
-  point, zip = null, pattern, intervalDays = null, candidateAnchorDates = [],
-  existingByDate = new Map(), startPoint = HQ, blackoutDates = null,
-  skipWeekends = false, plannedCount = null, options = {},
-}) {
+function scoreAnchorCandidates(input = {}) {
+  const { point, zip = null, candidateAnchorDates = [], existingByDate = new Map(), startPoint = HQ, options = {} } = input;
   if (!point || point.lat == null || point.lng == null) return [];
   const opts = { ...DEFAULTS, ...options };
   const corridor = corridorForLocation({ zip, lat: point.lat, lng: point.lng });
   const uniqueDates = [...new Set(candidateAnchorDates.map(toDateStr).filter(Boolean))];
-  const ctx = { point, corridor, pattern, intervalDays, existingByDate, startPoint, blackoutDates, skipWeekends, plannedCount, opts };
+  const ctx = { ...input, point, corridor, existingByDate, startPoint, opts };
   const scored = uniqueDates.map((d) => scoreSingleAnchor(d, ctx));
   if (!scored.length) return [];
   const baselineDrive = scored[0].totalDriveMin;
@@ -146,75 +144,119 @@ function buildOffsetAnchors(baseDate, radius = DEFAULTS.candidateOffsetRadius) {
   for (let delta = -radius; delta <= radius; delta++) {
     if (delta === 0) continue;
     const d = shiftDateStr(baseDate, delta);
-    const wd = new Date(`${d}T12:00:00Z`).getUTCDay();
+    const wd = dateOnlyWeekday(d);
     if (wd !== 0 && wd !== 6) out.push(d);
   }
   return out;
 }
 
-function groupExistingByDate(rows = []) {
+function physicalStopKey(row) {
+  if (row.visit_id != null) return `v:${row.visit_id}`;
+  if (row.property_id != null) return `p:${row.property_id}`;
+  if (row.customer_id != null) return `c:${row.customer_id}`;
+  return `s:${row.id || ''}`;
+}
+
+function groupPhysicalStopsByDate(rows = []) {
+  const sorted = [...rows].sort((a, b) => String(a.window_start || '99:99').localeCompare(String(b.window_start || '99:99')));
   const byDate = new Map();
-  for (const r of rows) {
-    const geo = resolveGeo(r);
+  const seenByDate = new Map();
+  for (const r of sorted) {
     const d = toDateStr(r.scheduled_date);
-    if (!geo || !d) continue;
-    if (!byDate.has(d)) byDate.set(d, []);
+    if (!d) continue;
+    const key = physicalStopKey(r);
+    if (!seenByDate.has(d)) { seenByDate.set(d, new Set()); byDate.set(d, []); }
+    if (seenByDate.get(d).has(key)) continue;
+    seenByDate.get(d).add(key);
+    const geo = resolveGeo(r);
     byDate.get(d).push({
-      lat: geo.lat,
-      lng: geo.lng,
-      corridor: corridorForLocation({ zip: r.service_address_zip || r.customer_zip, lat: geo.lat, lng: geo.lng }),
+      lat: geo ? geo.lat : null,
+      lng: geo ? geo.lng : null,
+      corridor: corridorForLocation({ zip: r.service_address_zip || r.customer_zip, lat: geo?.lat, lng: geo?.lng }),
     });
   }
   return byDate;
 }
 
-function inSavepoint(conn, fn) {
-  return conn && conn.isTransaction ? conn.transaction(fn) : fn(conn);
-}
-
 async function resolveParentLocation(conn, parent) {
-  let point = resolveGeo(parent);
-  let zip = parent.service_address_zip || parent.customer_zip || null;
-  if ((point && zip) || !parent.customer_id) return { point, zip };
-  const cust = await inSavepoint(conn, (dbh) => dbh('customers').where({ id: parent.customer_id }).first('latitude', 'longitude', 'zip')).catch(() => null);
-  if (!point && cust?.latitude != null && cust?.longitude != null) point = { lat: Number(cust.latitude), lng: Number(cust.longitude) };
-  if (!zip && cust?.zip) zip = cust.zip;
-  return { point, zip };
+  let enriched = parent;
+  if (parent.customer_id && parent.customer_latitude == null) {
+    const cust = await conn('customers').where({ id: parent.customer_id })
+      .first('latitude', 'longitude', 'address_line1', 'address_line2', 'city', 'state', 'zip').catch(() => null);
+    if (cust) {
+      enriched = {
+        ...parent,
+        customer_latitude: cust.latitude, customer_longitude: cust.longitude,
+        customer_address_line1: cust.address_line1, customer_address_line2: cust.address_line2,
+        customer_city: cust.city, customer_state: cust.state, customer_zip: cust.zip,
+      };
+    }
+  }
+  return { point: resolveGeo(enriched), zip: enriched.service_address_zip || enriched.customer_zip || null };
 }
 
-function loadUpcomingHorizonStops(conn, baseDate) {
-  const endDate = shiftDateStr(baseDate, DEFAULTS.horizonDays);
-  return inSavepoint(conn, (dbh) => dbh('scheduled_services as ss')
+function loadUpcomingHorizonStops(conn, { baseDate, horizonEnd, parentId, technicianId, excludeIds = [] }) {
+  const q = conn('scheduled_services as ss')
     .leftJoin('customers as c', 'c.id', 'ss.customer_id')
+    .whereNull('c.deleted_at')
     .whereIn('ss.status', ['pending', 'confirmed'])
-    .whereBetween('ss.scheduled_date', [shiftDateStr(baseDate, 1), endDate])
-    .select('ss.scheduled_date', 'ss.lat', 'ss.lng', 'ss.service_address_zip', 'c.latitude as customer_latitude', 'c.longitude as customer_longitude', 'c.zip as customer_zip')
-    .limit(5000)).catch(() => null);
+    .whereBetween('ss.scheduled_date', [shiftDateStr(baseDate, 1), horizonEnd]);
+  if (technicianId != null) q.where('ss.technician_id', technicianId);
+  else q.whereNull('ss.technician_id');
+  if (parentId != null) {
+    q.whereNot('ss.id', parentId).where(function excludeSeries() {
+      this.whereNull('ss.recurring_parent_id').orWhereNot('ss.recurring_parent_id', parentId);
+    });
+  }
+  if (excludeIds.length) q.whereNotIn('ss.id', excludeIds);
+  return q.select(
+    'ss.id', 'ss.scheduled_date', 'ss.window_start', 'ss.visit_id', 'ss.property_id', 'ss.customer_id',
+    'ss.lat', 'ss.lng', 'ss.service_address_line1', 'ss.service_address_line2', 'ss.service_address_city',
+    'ss.service_address_state', 'ss.service_address_zip',
+    'c.latitude as customer_latitude', 'c.longitude as customer_longitude',
+    'c.address_line1 as customer_address_line1', 'c.address_line2 as customer_address_line2',
+    'c.city as customer_city', 'c.state as customer_state', 'c.zip as customer_zip',
+  ).limit(5000).catch(() => null);
 }
 
-async function evaluateBirthCorridorShadow(conn, parent, { pattern, intervalDays = null, skipWeekends = false, blackoutDates = null } = {}) {
-  if (recurringBirthCorridorMode() !== 'shadow') return { status: 'off' };
-  const baseDate = parent ? toDateStr(parent.scheduled_date) : null;
-  if (!conn || !baseDate || !pattern || pattern === LAWN_ROUNDS_9) return { status: 'skipped' };
-  const { point, zip } = await resolveParentLocation(conn, parent);
-  if (!point) return { status: 'missing_geo' };
-  const existingRows = await loadUpcomingHorizonStops(conn, baseDate);
-  if (!existingRows) return { status: 'read_failed' };
-
-  const ranked = scoreAnchorCandidates({
-    point, zip, pattern, intervalDays, candidateAnchorDates: buildOffsetAnchors(baseDate),
-    existingByDate: groupExistingByDate(existingRows), skipWeekends, blackoutDates,
-  });
-  if (!ranked.length) return { status: 'empty' };
-  const baseline = ranked.find((r) => r.anchorDate === baseDate) || ranked[0];
-  const best = ranked[0];
+function logBirthShadowResult(pattern, baseline, best) {
   const saved12MoMin = round1(baseline.totalDriveMin - best.totalDriveMin);
   logger.info(
     `[birth-corridor] shadow pattern=${pattern} corridor=${best.corridor} occurrences=${best.occurrenceCount} `
     + `baselineAnchor=${baseline.anchorDate} baselineDriveMin=${baseline.totalDriveMin} baselineMatches=${baseline.corridorMatches} `
     + `bestAnchor=${best.anchorDate} bestDriveMin=${best.totalDriveMin} bestMatches=${best.corridorMatches} saved12MoMin=${saved12MoMin}`,
   );
-  return { status: 'shadow', baseline, best, saved12MoMin };
+  return saved12MoMin;
+}
+
+function buildHorizonQueryOpts(baseDate, parent, opts) {
+  return {
+    baseDate,
+    horizonEnd: shiftDateStr(baseDate, DEFAULTS.horizonDays),
+    parentId: parent.id || null,
+    technicianId: opts.technicianId ?? parent.technician_id ?? null,
+    excludeIds: opts.excludeIds || [],
+  };
+}
+
+async function evaluateBirthCorridorShadow(conn, parent, opts = {}) {
+  if (recurringBirthCorridorMode() !== 'shadow') return { status: 'off' };
+  const baseDate = parent ? toDateStr(parent.scheduled_date) : null;
+  if (!conn || !baseDate || !opts.pattern || opts.pattern === LAWN_ROUNDS_9) return { status: 'skipped' };
+  const { point, zip } = await resolveParentLocation(conn, parent);
+  if (!point) return { status: 'missing_geo' };
+  const qOpts = buildHorizonQueryOpts(baseDate, parent, opts);
+  const existingRows = await loadUpcomingHorizonStops(conn, qOpts);
+  if (!existingRows) return { status: 'read_failed' };
+
+  const ranked = scoreAnchorCandidates({
+    point, zip, ...opts, horizonEnd: qOpts.horizonEnd,
+    candidateAnchorDates: buildOffsetAnchors(baseDate),
+    existingByDate: groupPhysicalStopsByDate(existingRows),
+  });
+  if (!ranked.length) return { status: 'empty' };
+  const baseline = ranked.find((r) => r.anchorDate === baseDate) || ranked[0];
+  return { status: 'shadow', baseline, best: ranked[0], saved12MoMin: logBirthShadowResult(opts.pattern, baseline, ranked[0]) };
 }
 
 module.exports = {

@@ -86,6 +86,42 @@ describe('Waves 12-Month Multi-Cycle Birth-Time Recurring Scorer (Phase 2b)', ()
       const res = await evaluateBirthCorridorShadow(throwingConn, { scheduled_date: '2027-01-05', lat: LWR_PT.lat, lng: LWR_PT.lng }, { pattern: 'monthly' });
       expect(res).toEqual({ status: 'off' });
       expect(throwingConn).not.toHaveBeenCalled();
+
+      // Gate on: post-insert horizon query excludes parent series & excludeIds and scopes to technician
+      process.env.GATE_RECURRING_BIRTH_CORRIDOR = 'shadow';
+      const seenWhereNot = [];
+      const seenWhereNotIn = [];
+      const seenWhere = [];
+      const mockConn = (table) => {
+        const chain = {
+          leftJoin() { return chain; },
+          where(...a) { if (typeof a[0] !== 'function') seenWhere.push(a); else a[0].call({ whereNull: () => ({ orWhereNot: (...x) => seenWhereNot.push(x) }) }); return chain; },
+          whereNull() { return chain; },
+          whereIn() { return chain; },
+          whereBetween() { return chain; },
+          whereNot(...a) { seenWhereNot.push(a); return chain; },
+          whereNotIn(...a) { seenWhereNotIn.push(a); return chain; },
+          select() { return chain; },
+          limit() {
+            return Promise.resolve(table.startsWith('scheduled_services') ? [
+              { id: 'other-1', scheduled_date: '2027-02-12', window_start: '09:00', visit_id: 'v-1', lat: 27.101, lng: -82.452, service_address_zip: '34285' },
+              { id: 'other-1b', scheduled_date: '2027-02-12', window_start: '09:00', visit_id: 'v-1', lat: 27.101, lng: -82.452, service_address_zip: '34285' },
+            ] : []);
+          },
+          first() { return Promise.resolve(null); },
+        };
+        return chain;
+      };
+      const shadowRes = await evaluateBirthCorridorShadow(
+        mockConn,
+        { id: 'parent-99', technician_id: 'tech-1', scheduled_date: '2027-01-05', lat: VENICE_PT.lat, lng: VENICE_PT.lng, service_address_zip: '34285' },
+        { pattern: 'monthly', excludeIds: ['child-1', 'child-2'] },
+      );
+      expect(shadowRes.status).toBe('shadow');
+      expect(seenWhere).toContainEqual(['ss.technician_id', 'tech-1']);
+      expect(seenWhereNot).toContainEqual(['ss.id', 'parent-99']);
+      expect(seenWhereNot).toContainEqual(['ss.recurring_parent_id', 'parent-99']);
+      expect(seenWhereNotIn).toContainEqual(['ss.id', ['child-1', 'child-2']]);
     } finally {
       if (prev === undefined) delete process.env.GATE_RECURRING_BIRTH_CORRIDOR;
       else process.env.GATE_RECURRING_BIRTH_CORRIDOR = prev;

@@ -1480,20 +1480,28 @@ async function applySeededPrepayCoverage(conn, parent, columns, coverageDates = 
   }
 }
 
-async function maybeLogBirthCorridorShadow(conn, existingDates, anchoredParent, parent, pattern, opts, skipWeekends, blackoutDates) {
+function scheduleBirthCorridorShadowAfterCommit(conn, existingDates, anchoredParent, parent, pattern, opts, skipWeekends, blackoutDates, insertedRows) {
   if (existingDates.size > 1) return;
-  try {
-    if (require('../config/feature-gates').recurringBirthCorridorMode() === 'shadow') {
-      await require('./scheduling/recurring-cycle-scorer').evaluateBirthCorridorShadow(conn, anchoredParent, {
-        pattern,
-        intervalDays: opts.recurringIntervalDays ?? parent.recurring_interval_days ?? null,
-        skipWeekends,
-        blackoutDates,
-      });
-    }
-  } catch (shadowErr) {
-    require('./logger').warn(`[birth-corridor] shadow skipped: ${shadowErr.message}`);
-  }
+  if (require('../config/feature-gates').recurringBirthCorridorMode() !== 'shadow') return;
+  const run = () => require('./scheduling/recurring-cycle-scorer').evaluateBirthCorridorShadow(
+    require('../models/db'),
+    anchoredParent,
+    {
+      pattern,
+      intervalDays: opts.recurringIntervalDays ?? parent.recurring_interval_days ?? null,
+      nth: opts.recurringNth ?? parent.recurring_nth ?? null,
+      weekday: opts.recurringWeekday ?? parent.recurring_weekday ?? null,
+      weekendShift: opts.weekendShift || parent.weekend_shift || 'forward',
+      plannedCount: opts.plannedCount ?? null,
+      visitsPerYear: opts.visitsPerYear ?? null,
+      technicianId: opts.technicianId ?? parent.technician_id ?? null,
+      excludeIds: (insertedRows || []).map((r) => r.id).filter(Boolean),
+      skipWeekends,
+      blackoutDates,
+    },
+  ).catch((err) => require('./logger').warn(`[birth-corridor] shadow skipped: ${err.message}`));
+  if (conn.isTransaction && conn.executionPromise) conn.executionPromise.then(run, () => {});
+  else run();
 }
 
 async function seedFollowUpsForParent(conn, inputParent, inputOpts = {}) {
@@ -1657,7 +1665,7 @@ async function seedFollowUpsForParent(conn, inputParent, inputOpts = {}) {
   // seed is a missing visit the customer feels.
   await applySeededPrepayCoverage(conn, parent, columns, insertedRows.map((r) => dateOnly(r.scheduled_date)).filter(Boolean));
   await syncCustomerTierAfterSeeding(conn, parent.customer_id);
-  await maybeLogBirthCorridorShadow(conn, existingDates, anchoredParent, parent, pattern, opts, skipWeekends, blackoutDates);
+  scheduleBirthCorridorShadowAfterCommit(conn, existingDates, anchoredParent, parent, pattern, opts, skipWeekends, blackoutDates, insertedRows);
   notifyShortfallAfterCommit();
   return {
     pattern,
