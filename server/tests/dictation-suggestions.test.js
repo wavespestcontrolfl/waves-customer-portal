@@ -15,10 +15,10 @@ describe('dictation-suggestions (tap-to-fix chips)', () => {
   });
 
   test('suggests AM/PM options for bare clock times without touching explicit AM/PM or quantities', () => {
-    const s = buildDictationSuggestions('See you at 7:30 and by 2, after 15 minutes at 9 AM.');
+    const s = buildDictationSuggestions('We have 2 dogs. See you at 7:30 and by 2, after 15 minutes at 7:30 PM.');
     expect(s).toEqual([
-      { kind: 'time', found: '7:30', options: ['7:30 AM', '7:30 PM'] },
-      { kind: 'time', found: '2', options: ['2 AM', '2 PM'] },
+      { kind: 'time', found: 'at 7:30', options: ['at 7:30 AM', 'at 7:30 PM'] },
+      { kind: 'time', found: 'by 2', options: ['by 2 AM', 'by 2 PM'] },
     ]);
   });
 

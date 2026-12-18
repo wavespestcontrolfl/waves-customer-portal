@@ -395,19 +395,20 @@ function useAutoClearNotice(notice, setNotice) {
   }, [notice, setNotice]);
 }
 
-function UndoToast({ undoEntry, notice, host, onUndo }) {
-  if (!undoEntry || notice || !host) return null;
+function UndoToast({ undoEntry, notice, onUndo }) {
+  const toastHost = undoEntry?.el ? hostFor(undoEntry.el) : null;
+  if (!undoEntry || notice || !toastHost) return null;
   return createPortal(
     <div
       className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[1200] flex items-center gap-2 rounded-full bg-zinc-900 px-3 py-1.5 text-12 text-white shadow-md"
       data-testid="focused-mic-undo"
     >
       <span>Dictation inserted</span>
-      <button type="button" className="font-semibold underline" onClick={onUndo}>
+      <button type="button" className="font-semibold underline" onMouseDown={(e) => e.preventDefault()} onClick={onUndo}>
         Undo
       </button>
     </div>,
-    host,
+    toastHost,
   );
 }
 
@@ -516,7 +517,7 @@ function FocusedBoxMicInner() {
         />
       ) : null}
       <Notice message={notice} host={host} />
-      <UndoToast undoEntry={undoEntry} notice={notice} host={host} onUndo={handleUndo} />
+      <UndoToast undoEntry={undoEntry} notice={notice} onUndo={handleUndo} />
     </>
   );
 }
