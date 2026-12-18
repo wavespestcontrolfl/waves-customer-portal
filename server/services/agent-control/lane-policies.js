@@ -95,6 +95,8 @@ const LANE_RUNTIME = {
   review_ask_fact_check: { side_effect_class: 'customer_visible', ledger: 'call', fallback_class: 'interactive', eval_family: 'compliance_check', maturity: 'M3' },
   // Its verdict holds or stops a customer send (tech-voice review asks).
   review_ask_repeat_check: { side_effect_class: 'customer_visible', ledger: 'call', fallback_class: 'interactive', eval_family: 'compliance_check', maturity: 'M3' },
+  // Inbound praise classifier (GATE_REVIEW_PRAISE_CARD): surfaces a 1-tap approval card for staff; never sends automatically.
+  review_praise_classifier: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'interactive', eval_family: 'classification', maturity: 'M2' },
   sms_service_identity: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'classification' },
   // offline: one bounded Anthropic call; a miss returns null so the durable
   // queue retries later — no cross-provider chain, no deterministic answer.
