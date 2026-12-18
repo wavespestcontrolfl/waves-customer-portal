@@ -1,28 +1,19 @@
 'use strict';
 
 const { copyAllowedInScope, guaranteeScope } = require('../../shared/estimate-copy-claims.cjs');
-const { customerCopyViolations, containsReportAccessCode } = require('./service-report/technician-report-copy');
+const { customerCopyViolations, containsReportAccessCode, noteRecordCopyViolations } = require('./service-report/technician-report-copy');
 
 const ALLOWED_SERVICE_KEYS = Object.freeze([
-  'pest_control',
-  'lawn_care',
-  'tree_shrub',
-  'rodent_bait',
-  'rodent_exclusion',
-  'mosquito',
-  'termite',
-  'general',
+  'pest_control', 'lawn_care', 'tree_shrub', 'rodent_bait', 'rodent_exclusion', 'mosquito', 'termite', 'general',
 ]);
-
 const ALLOWED_SERVICE_KEY_SET = new Set(ALLOWED_SERVICE_KEYS);
-
 const MAX_TITLE_CHARS = 120;
 const MAX_FINDING_CHARS = 400;
 const MAX_PROTOCOL_NOTE_CHARS = 400;
 
 const DISALLOWED_PATTERNS = Object.freeze([
-  { code: 'dollar_amount', label: 'dollar amounts', re: /\$|\b(?:dollars?|usd)\b/i },
-  { code: 'annual_wording', label: 'yearly or annual wording', re: /\b(?:per\s+year|yearly|annually|a\s+year|annual)\b|\/\s*yr\b/i },
+  { code: 'dollar_amount', label: 'dollar amounts', re: /\$|\b(?:dollars?|usd(?=\b|\d))/i },
+  { code: 'annual_wording', label: 'yearly or annual wording', re: /\b(?:per\s+year|yearly|annually|a\s+year|annual)\b|\/\s*(?:yr|year)\b/i },
   { code: 'reentry_minutes', label: 'fixed re-entry timing', re: /\b(?:re[- ]?enter|stay\s+off|keep\s+(?:people|pets|kids)\s+off)\b[^.!?]{0,40}\b\d+\s*(?:min(?:ute)?s?|hrs?|hours?)\b/i },
   { code: 'banned_claim', label: 'banned safety or service claim', re: /\b(?:pet[- ]?safe|kid[- ]?safe|child[- ]?safe|safe|epa[- ]?approved|priority\s+scheduling|infestation)\b/i },
   { code: 'wrong_brand_name', label: 'wrong company name', re: /\b(?:waves\s+lawn|waves\s+pest\s+control\s*(?:&|and)\s*lawn)\b/i },
@@ -90,6 +81,9 @@ function findDisallowedWalkthroughReason(text, { serviceKey = 'general', estimat
   const copyViolations = customerCopyViolations(value);
   if (copyViolations.length) {
     return { ok: false, code: 'customer_copy_violation', label: 'disallowed customer copy', match: String(copyViolations[0]) };
+  }
+  if (noteRecordCopyViolations(value).includes('note_record_time')) {
+    return { ok: false, code: 'reentry_timing', label: 'fixed re-entry or drying timing', match: 'timing' };
   }
 
   const effectiveScope = effectiveGuaranteeScope(estimateScope, serviceKey);

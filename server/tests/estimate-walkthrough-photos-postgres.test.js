@@ -254,6 +254,22 @@ postgres('estimate_walkthrough_photos against migrated PostgreSQL', () => {
     const secondCust = { ...secondCustRow, estimate_data: JSON.stringify({ deliveryState: { lastDeliveredAt: sentAt } }) };
     expect(await walkthroughPhotosDocBlock(secondCust, { knex: trx })).toEqual({});
 
+    // Unlinking back to null (customer_changes = 3) must NOT resurrect lead photo from lead_changes = 0.
+    await trx('estimates').where({ id: leadEst.id }).update({ customer_id: null });
+    const unlinkedRow = await trx('estimates').where({ id: leadEst.id }).first();
+    expect(unlinkedRow.customer_changes).toBe(3);
+    expect(await walkthroughPhotosDocBlock({ ...unlinkedRow, estimate_data: JSON.stringify({ deliveryState: { lastDeliveredAt: sentAt } }) }, { knex: trx })).toEqual({});
+
+    // Conflicting ZIP change hides photo whose own address_snapshot carried the original ZIP.
+    const noZipEst = await seedEstimate({ address: '100 Test Oak Ln, Bradenton, FL' });
+    await seedPhoto(noZipEst, { address_snapshot: '100 Test Oak Ln, Bradenton, FL 34212', title: 'Original ZIP yard' });
+    await freezeWalkthroughPhotosForEstimate(noZipEst, { deliveredAt: sentAt, knex: trx });
+    expect((await walkthroughPhotosDocBlock({
+      ...noZipEst,
+      address: '100 Test Oak Ln, Bradenton, FL 34205',
+      estimate_data: JSON.stringify({ deliveryState: { lastDeliveredAt: sentAt } }),
+    }, { knex: trx }))).toEqual({});
+
     // Estimate-wide guarantee scope blocks general free-callback caption on a termite estimate via authoritative classifier.
     const termiteEst = await seedEstimate({
       estimate_data: { result: { recurring: { services: [{ service: 'termite_bait' }] } } },

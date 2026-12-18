@@ -16,7 +16,9 @@ const {
   walkthroughFreezeField,
   walkthroughPhotosEnabled,
   walkthroughAiEnabled,
+  holderMatches,
 } = require('../services/estimate-walkthrough-snapshot');
+const { documentInputProjection } = require('../services/estimate-email-pdf');
 
 describe('estimate walkthrough sanitizer', () => {
   test('accepts clean per-visit protocol findings without pricing or banned claims', () => {
@@ -35,6 +37,8 @@ describe('estimate walkthrough sanitizer', () => {
     ['dollar sign', 'Saves $80 on your bundle', 'pest_control', 'all'],
     ['spelled dollars', 'About twelve hundred dollars total', 'pest_control', 'all'],
     ['USD currency wording', 'Service fee is 420 USD', 'pest_control', 'all'],
+    ['compact USD currency wording', 'Total is USD400 for service', 'pest_control', 'all'],
+    ['compact slash year wording', 'Total is 400/year for service', 'pest_control', 'all'],
     ['standalone annual wording', 'Annual fee covers four visits', 'pest_control', 'all'],
     ['per year wording', 'Includes four visits per year', 'pest_control', 'all'],
     ['yearly wording', 'Yearly package covers beds', 'tree_shrub', 'all'],
@@ -42,6 +46,7 @@ describe('estimate walkthrough sanitizer', () => {
     ['slash yr', 'Covers 4 stops / yr', 'pest_control', 'all'],
     ['access code', 'Gate code 1234 unlocks the side yard', 'general', 'all'],
     ['fixed re-entry minutes', 'Re-enter in 30 minutes after treatment.', 'lawn_care', 'all'],
+    ['pet lawn return minutes', 'Pets can use the lawn after 30 minutes.', 'lawn_care', 'all'],
     ['spelled re-entry minutes', 'Return to the treated area after thirty minutes.', 'lawn_care', 'all'],
     ['rodent-proof claim', 'Sealing vents makes the attic rodent-proof.', 'rodent_exclusion', 'all'],
     ['eliminated overpromise', 'First visit eliminated all ant trails.', 'pest_control', 'all'],
@@ -188,5 +193,37 @@ describe('estimate walkthrough gates and freeze field helper', () => {
         skippedReasons: ['unreviewed_ai'],
       },
     });
+  });
+
+  test('holderMatches fails closed when lead_changes or customer_changes evidence is missing', () => {
+    expect(holderMatches({ customer_id: null, lead_changes: null }, { customer_id: null, customer_changes: 0 })).toBe(false);
+    expect(holderMatches({ customer_id: null, lead_changes: 0 }, { customer_id: null })).toBe(false);
+    expect(holderMatches({ customer_id: null, lead_changes: 0 }, { customer_id: null, customer_changes: 2 })).toBe(false);
+    expect(holderMatches({ customer_id: null, lead_changes: 0 }, { customer_id: null, customer_changes: 0 })).toBe(true);
+  });
+
+  test('documentInputProjection fingerprints walkthrough photo identities and captions without expiring URLs', () => {
+    const without = documentInputProjection({ estimate: { id: 'e1' } });
+    expect(without).not.toHaveProperty('walkthroughPhotos');
+    const a = documentInputProjection({
+      estimate: { id: 'e1' },
+      walkthroughPhotos: {
+        items: [{ id: 'p1', serviceKey: 'lawn_care', sortOrder: 0, title: 'Turf', finding: 'Thin', protocolNote: 'Care', imageUrl: 'https://signed/1' }],
+      },
+    });
+    const b = documentInputProjection({
+      estimate: { id: 'e1' },
+      walkthroughPhotos: {
+        items: [{ id: 'p1', serviceKey: 'lawn_care', sortOrder: 0, title: 'Turf', finding: 'Thin', protocolNote: 'Care', imageUrl: 'https://signed/2' }],
+      },
+    });
+    const c = documentInputProjection({
+      estimate: { id: 'e1' },
+      walkthroughPhotos: {
+        items: [{ id: 'p1', serviceKey: 'lawn_care', sortOrder: 0, title: 'Updated', finding: 'Thin', protocolNote: 'Care', imageUrl: 'https://signed/2' }],
+      },
+    });
+    expect(a.walkthroughPhotos).toEqual(b.walkthroughPhotos);
+    expect(a.walkthroughPhotos).not.toEqual(c.walkthroughPhotos);
   });
 });

@@ -56,8 +56,8 @@ function sameHome(a, b) {
 
 function holderMatches(ownerRow, estimate) {
   if (ownerRow.customer_id) return lowerId(ownerRow.customer_id) === lowerId(estimate.customer_id);
-  if (ownerRow.lead_changes == null || !Number.isInteger(estimate.customer_changes)) {
-    return !estimate.customer_id;
+  if (!Number.isInteger(ownerRow.lead_changes) || !Number.isInteger(estimate.customer_changes)) {
+    return false;
   }
   const delta = estimate.customer_changes - ownerRow.lead_changes;
   return estimate.customer_id ? delta === 1 : delta === 0;
@@ -235,7 +235,11 @@ function snapshotEligibleForEstimate(snapshotRow, estimate) {
 
 async function resolveFrozenBlock(snapshotRow, liveVisibleRows, estimate, estimateScope) {
   const frozen = parseJson(snapshotRow.snapshot, []);
-  const ownedVisibleIds = new Set(liveVisibleRows.filter((r) => holderMatches(r, estimate)).map((r) => r.id));
+  const ownedVisibleIds = new Set(
+    liveVisibleRows
+      .filter((r) => holderMatches(r, estimate) && sameHome(r.address_snapshot, estimate.address))
+      .map((r) => r.id),
+  );
   const activeItems = (Array.isArray(frozen) ? frozen : []).filter((item) => ownedVisibleIds.has(item.id));
   const items = await signCustomerItems(activeItems, estimateScope);
   return items.length ? { walkthroughPhotos: { items } } : {};
@@ -277,9 +281,7 @@ async function walkthroughPhotosDocBlock(estimate, opts = {}) {
 
 function walkthroughFreezeField(result) {
   const reasons = Array.isArray(result?.skippedReasons) ? result.skippedReasons : [];
-  if (!result || (Number(result.publishedCount || 0) === 0 && Number(result.skippedCount || 0) === 0 && reasons.length === 0)) {
-    return {};
-  }
+  if (!result || (Number(result.publishedCount || 0) === 0 && Number(result.skippedCount || 0) === 0 && reasons.length === 0)) return {};
   return {
     walkthroughPhotos: {
       status: result.status || 'skipped',
@@ -290,20 +292,20 @@ function walkthroughFreezeField(result) {
   };
 }
 
+function walkthroughPhotosFingerprint(payload) {
+  const items = payload?.walkthroughPhotos?.items;
+  if (!Array.isArray(items)) return {};
+  return {
+    walkthroughPhotos: items.map(({ id, serviceKey, sortOrder, title, finding, protocolNote }) => ({
+      id: id ?? null, serviceKey: serviceKey ?? null, sortOrder: sortOrder ?? null,
+      title: title ?? null, finding: finding ?? null, protocolNote: protocolNote ?? null,
+    })),
+  };
+}
+
 module.exports = {
-  PHOTOS_TABLE,
-  SNAPSHOTS_TABLE,
-  PHOTO_ORDER,
-  isUuid,
-  operationalError,
-  walkthroughPhotosEnabled,
-  walkthroughAiEnabled,
-  parseJson,
-  sameHome,
-  holderMatches,
-  classifyRowsForFreeze,
-  freezeWalkthroughPhotosForEstimate,
-  publishWalkthroughPhotos,
-  walkthroughPhotosDocBlock,
-  walkthroughFreezeField,
+  PHOTOS_TABLE, SNAPSHOTS_TABLE, PHOTO_ORDER, isUuid, operationalError,
+  walkthroughPhotosEnabled, walkthroughAiEnabled, parseJson, sameHome, holderMatches,
+  classifyRowsForFreeze, freezeWalkthroughPhotosForEstimate, publishWalkthroughPhotos,
+  walkthroughPhotosDocBlock, walkthroughFreezeField, walkthroughPhotosFingerprint,
 };

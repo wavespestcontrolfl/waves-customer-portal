@@ -134,6 +134,8 @@ function rowFingerprint(row, { omitExpiry = false } = {}) {
 // billing-dependent proposal lines, the call to action state and the satellite
 // path are covered at once, and a new input the page learns to print is
 // covered as soon as it is added to this list.
+const { walkthroughPhotosFingerprint } = require('./estimate-walkthrough-snapshot');
+
 function documentInputProjection(payload) {
   const estimate = payload?.estimate || {};
   const pick = (source, keys) => Object.fromEntries(keys.map((k) => [k, source?.[k] === undefined ? null : source[k]]));
@@ -157,6 +159,7 @@ function documentInputProjection(payload) {
     mistingLayout: payload?.mistingLayout
       ? pick(payload.mistingLayout, ['revision', 'address', 'counts'])
       : null,
+    ...walkthroughPhotosFingerprint(payload),
   };
 }
 
@@ -164,14 +167,14 @@ function documentInputProjection(payload) {
 // without one the document shows the stored expires_at, which is also what the
 // row fingerprint reads. `omitExpiry`: the manual delivery send persists
 // expires_at later in its own flow, so its fence leaves the printed date out.
-async function documentInputHash(row, { validThrough = null, omitExpiry = false } = {}) {
+async function documentInputHash(row, { validThrough = null, omitExpiry = false, delivery = false } = {}) {
   const estimatePublic = require('../routes/estimate-public');
   const estimate = structuredClone(row);
   await estimatePublic.reconcileFrozenMembershipSnapshot(estimate);
   const pinned = validThrough ? new Date(validThrough).toISOString() : null;
   const payload = await estimatePublic.composeEstimateDataPayload(estimate, {
     isPdfRenderPass: true,
-    docRenderPin: { validThrough: pinned },
+    docRenderPin: { validThrough: pinned, ...(delivery && estimate.status === 'sending' ? { deliveryRender: true } : {}) },
   });
   const projection = documentInputProjection(payload);
   if (omitExpiry) delete projection.estimate.expiresAt;
@@ -236,7 +239,7 @@ async function handoffBlockReason(estimateId, expectedFingerprint, { validThroug
   if (recipient && !sameRecipient(row.customer_email, recipient)) return 'recipient_changed';
   const stateBlock = rowStateBlock(row, { validThrough, now, delivery });
   if (stateBlock) return stateBlock;
-  if (expectedFingerprint && (await fullFingerprint(row, { omitExpiry: delivery, validThrough: validThrough || (delivery ? null : row.expires_at) })) !== expectedFingerprint) return 'estimate_changed_since_render';
+  if (expectedFingerprint && (await fullFingerprint(row, { omitExpiry: delivery, delivery, validThrough: validThrough || (delivery ? null : row.expires_at) })) !== expectedFingerprint) return 'estimate_changed_since_render';
   // A one-property PDF must never go out for a multi-property group, whenever
   // the group formed (r6 exclusion; r9/r10 sibling unarchived mid-render).
   if (expectedFingerprint && await module.exports.estimateInMultiPropertyGroup(row)) return 'estimate_grouped';
@@ -374,7 +377,7 @@ async function openEstimateEmailPdf({ estimateId, templateKey, validThrough = nu
 // be built at all).
 async function deliveryPdfFence(freshEstimate, { recipient, validThrough = null } = {}) {
   if (!freshEstimate?.id || !sameRecipient(freshEstimate.customer_email, recipient)) return null;
-  const fingerprint = await fullFingerprint(freshEstimate, { omitExpiry: true, validThrough });
+  const fingerprint = await fullFingerprint(freshEstimate, { omitExpiry: true, delivery: true, validThrough });
   const opts = { validThrough, recipient, delivery: true };
   return {
     withProviderHandoff: pdfProviderHandoff(freshEstimate.id, fingerprint, opts),
