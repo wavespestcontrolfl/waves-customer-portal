@@ -302,11 +302,12 @@ async function withKeywordSerpClaim(keywordId, date, work) {
 
 async function loadTodayPriorityDrops(today) {
   const result = await db.raw(
-    `SELECT k.keyword, k.primary_city AS city, t.organic_position AS curr, p.organic_position AS prev
+    `SELECT k.keyword, k.primary_city AS city, t.organic_position AS curr,
+            p.organic_position AS prev, p.check_date AS prev_date
      FROM seo_target_keywords k
      JOIN seo_rank_history t ON t.keyword_id = k.id AND t.check_date = ?
      JOIN LATERAL (
-       SELECT organic_position
+       SELECT organic_position, check_date
        FROM seo_rank_history
        WHERE keyword_id = k.id AND check_date < ?
        ORDER BY check_date DESC
@@ -325,6 +326,7 @@ async function loadTodayPriorityDrops(today) {
     from: Number(r.prev),
     to: Number(r.curr),
     delta: Number(r.curr) - Number(r.prev),
+    prevDate: dateOnlyString(r.prev_date),
   }));
 }
 
@@ -338,10 +340,12 @@ function sleep(ms) {
 async function writeDailyRankDropAlert(today) {
   const drops = await loadTodayPriorityDrops(today);
   if (!drops.length) return { drops: [], recorded: true };
-  const alertText = drops.slice(0, 3).map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta})`).join('\n');
+  const alertText = drops.slice(0, 3)
+    .map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta}${a.prevDate ? ` vs ${a.prevDate}` : ''})`)
+    .join('\n');
   const res = await require('../owner-alerts').recordOwnerAlert('seo-rank-drops', {
     action: 'check SEO rank drops',
-    why: `${drops.length} priority keyword${drops.length === 1 ? '' : 's'} fell 3 or more places today.`,
+    why: `${drops.length} priority keyword${drops.length === 1 ? '' : 's'} fell 3 or more places since the prior check.`,
     subject: { type: 'check', id: 'seo-rank-drops' },
     text: `SEO Rank Drops:\n${alertText}${drops.length > 3 ? `\n+${drops.length - 3} more` : ''}\n\nCheck: /admin/ads → SEO`,
     link: '/admin/ads',
@@ -408,12 +412,21 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
        serp_features, ai_overview_cited, ai_overview_sources, competitor_positions
      ) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb)
      ON CONFLICT (keyword_id, check_date) DO UPDATE SET
-       organic_position = COALESCE(EXCLUDED.organic_position, seo_rank_history.organic_position),
-       map_pack_position = COALESCE(EXCLUDED.map_pack_position, seo_rank_history.map_pack_position),
+       organic_position = CASE
+         WHEN EXCLUDED.serp_features <> '{}'::jsonb THEN EXCLUDED.organic_position
+         ELSE COALESCE(EXCLUDED.organic_position, seo_rank_history.organic_position)
+       END,
+       map_pack_position = CASE
+         WHEN EXCLUDED.serp_features <> '{}'::jsonb THEN EXCLUDED.map_pack_position
+         ELSE COALESCE(EXCLUDED.map_pack_position, seo_rank_history.map_pack_position)
+       END,
        serp_features = EXCLUDED.serp_features,
        ai_overview_cited = EXCLUDED.ai_overview_cited,
        ai_overview_sources = EXCLUDED.ai_overview_sources,
-       competitor_positions = COALESCE(NULLIF(EXCLUDED.competitor_positions, '[]'::jsonb), seo_rank_history.competitor_positions),
+       competitor_positions = CASE
+         WHEN EXCLUDED.serp_features <> '{}'::jsonb THEN EXCLUDED.competitor_positions
+         ELSE COALESCE(NULLIF(EXCLUDED.competitor_positions, '[]'::jsonb), seo_rank_history.competitor_positions)
+       END,
        updated_at = NOW()
      WHERE ${UNPOPULATED_SERP_ROW_SQL}
      RETURNING ai_overview_cited, organic_position, map_pack_position`,

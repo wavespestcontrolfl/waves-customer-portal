@@ -144,6 +144,8 @@ describe('checkKeyword', () => {
     await tracker.checkKeyword(keyword, '2026-11-22');
 
     expect(mockInserted[0].organic_position).toBeNull();
+    expect(mockInserted[0].sql).toContain("WHEN EXCLUDED.serp_features <> '{}'::jsonb THEN EXCLUDED.organic_position");
+    expect(mockInserted[0].sql).toContain("WHEN EXCLUDED.serp_features <> '{}'::jsonb THEN EXCLUDED.map_pack_position");
     expect(JSON.parse(mockInserted[0].competitor_positions)).toEqual([]);
     expect(JSON.parse(mockInserted[0].serp_features).page).toEqual({
       items: 2, types: { organic: 2 }, organic: 2, repaired: 0, top_domains: ['unrelated-example.net', 'another-example.org'], top_hosts: ['', ''],
@@ -488,7 +490,7 @@ describe('checkKeyword', () => {
     dataforseo.serpOrganic
       .mockImplementationOnce(async () => {
         todayRows.set('kw-1', { organic_position: 6, serp_features: JSON.stringify({ ai_overview: false }), ai_overview_cited: false });
-        mockPersistedDrops = [{ keyword: kw1.keyword, city: kw1.primary_city, prev: 2, curr: 6 }];
+        mockPersistedDrops = [{ keyword: kw1.keyword, city: kw1.primary_city, prev: 2, curr: 6, prev_date: '2026-12-13' }];
         return page([{ type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 6 }]);
       })
       .mockResolvedValueOnce(null);
@@ -497,15 +499,16 @@ describe('checkKeyword', () => {
     expect(run1.tracked).toBe(1);
     expect(run1.alerts).toHaveLength(1);
     expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledTimes(1);
-    expect(ownerAlerts.recordOwnerAlert.mock.calls[0][1].text).toContain('"pest control bradenton" 2→6 (↓4)');
+    expect(ownerAlerts.recordOwnerAlert.mock.calls[0][1].why).toBe('1 priority keyword fell 3 or more places since the prior check.');
+    expect(ownerAlerts.recordOwnerAlert.mock.calls[0][1].text).toContain('"pest control bradenton" 2→6 (↓4 vs 2026-12-13)');
 
     // Run 2 (retry): kw1 is reused without calling DataForSEO; kw2 succeeds and drops #3 -> #8.
     // Rebuilt daily alert contains BOTH kw2 AND kw1 under the single daily dedupeKey.
     dataforseo.serpOrganic.mockImplementationOnce(async () => {
       todayRows.set('kw-2', { organic_position: 8, serp_features: JSON.stringify({ ai_overview: false }), ai_overview_cited: false });
       mockPersistedDrops = [
-        { keyword: kw2.keyword, city: kw2.primary_city, prev: 3, curr: 8 },
-        { keyword: kw1.keyword, city: kw1.primary_city, prev: 2, curr: 6 },
+        { keyword: kw2.keyword, city: kw2.primary_city, prev: 3, curr: 8, prev_date: '2026-12-06' },
+        { keyword: kw1.keyword, city: kw1.primary_city, prev: 2, curr: 6, prev_date: '2026-12-13' },
       ];
       return page([{ type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 8 }]);
     });
@@ -516,9 +519,9 @@ describe('checkKeyword', () => {
     expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(3); // kw1 was reused on retry
     expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledTimes(2);
     const refreshed = ownerAlerts.recordOwnerAlert.mock.calls[1][1];
-    expect(refreshed.why).toContain('2 priority keywords');
-    expect(refreshed.text).toContain('"lawn care sarasota" 3→8 (↓5)');
-    expect(refreshed.text).toContain('"pest control bradenton" 2→6 (↓4)');
+    expect(refreshed.why).toBe('2 priority keywords fell 3 or more places since the prior check.');
+    expect(refreshed.text).toContain('"lawn care sarasota" 3→8 (↓5 vs 2026-12-06)');
+    expect(refreshed.text).toContain('"pest control bradenton" 2→6 (↓4 vs 2026-12-13)');
 
     // Run 3 (all-reused retry after an earlier alert write failed): still reconciles persisted drops.
     ownerAlerts.recordOwnerAlert.mockClear();
