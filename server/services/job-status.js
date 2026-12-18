@@ -165,20 +165,21 @@ function nextClaimTs() {
 
 const ROUTE_OCCUPYING_CANCEL_FROM_STATUSES = new Set(['pending', 'confirmed', 'en_route', 'on_site']);
 
-function runTerminalCancelHooks(jobId, fromStatus, toStatus, { suppressCancelAutofill = false } = {}) {
+function runTerminalCancelHooks(jobId, toStatus) {
   if (['cancelled', 'skipped'].includes(String(toStatus))) {
     void require('./street-level-hold').closeHoldCardForEndedVisit(jobId, toStatus).catch((e) => {
       logger.warn(`[job-status] street-level hold close failed for ${jobId}: ${e.code || e.name || 'error'}`);
     });
   }
-  if (String(toStatus) === 'cancelled'
-    && ROUTE_OCCUPYING_CANCEL_FROM_STATUSES.has(String(fromStatus || ''))
-    && require('../config/feature-gates').cancelAutofillSmsEnabled?.() === true) {
+}
+
+function runCancelAutofillHook(jobId, fromStatus, toStatus, { suppressCancelAutofill = false } = {}) {
+  if (require('../config/feature-gates').cancelAutofillSmsEnabled?.() !== true) return;
+  if (String(toStatus) === 'cancelled' && ROUTE_OCCUPYING_CANCEL_FROM_STATUSES.has(String(fromStatus || ''))) {
     void require('./cancel-autofill').onVisitCancelledForAutofill(jobId, { suppressNewCampaign: Boolean(suppressCancelAutofill) }).catch((e) => {
       logger.warn(`[job-status] cancel-autofill hook failed for ${jobId}: ${e.code || e.name || 'error'}`);
     });
-  } else if (String(fromStatus) === 'cancelled' && String(toStatus) !== 'cancelled'
-    && require('../config/feature-gates').cancelAutofillSmsEnabled?.() === true) {
+  } else if (String(fromStatus) === 'cancelled' && String(toStatus) !== 'cancelled') {
     void require('./cancel-autofill').invalidateRestoredVisitCampaign(jobId).catch((e) => {
       logger.warn(`[job-status] cancel-autofill restore invalidate failed for ${jobId}: ${e.code || e.name || 'error'}`);
     });
@@ -1093,6 +1094,7 @@ async function transitionJobStatus({
     // cancel_appointment) now routes through this writer too. Lazy
     // require: the module's dependency chain reaches back into job-status.
     const { handleFollowupChildCancellation, handleFollowupChildRevival } = require('./typed-followup-obligation');
+    runCancelAutofillHook(jobId, fromStatus, toStatus, { suppressCancelAutofill });
     if (['cancelled', 'skipped', 'no_show'].includes(String(toStatus || ''))) {
       void handleFollowupChildCancellation({ jobId, toStatus }).catch((e) => {
         logger.warn(`[job-status] follow-up re-park hook failed for ${jobId}: ${e.message}`);
@@ -1100,7 +1102,7 @@ async function transitionJobStatus({
       // A street-level address hold's review card closes with its visit
       // (cancelled / skipped): the office no longer has an address to confirm.
       // Gated on the card signal inside the helper; a no-op for every other visit.
-      runTerminalCancelHooks(jobId, fromStatus, toStatus, { suppressCancelAutofill });
+      runTerminalCancelHooks(jobId, toStatus);
       // Invoice void + inspection-credit reversal seam for every non-live
       // transition (Codex #3178 r25 P1): 'skipped' reached no route branch
       // that ran it, leaving a skipped visit's redeemed credit spendable
@@ -1295,5 +1297,6 @@ module.exports = {
   _test: {
     buildCustomerEta,
     emitToAdmins,
+    runCancelAutofillHook,
   },
 };

@@ -49,9 +49,11 @@ function makeChain(rows = [], { countVal = 0, returningRows = null } = {}) {
     leftJoin: jest.fn(() => chain),
     where: jest.fn((...args) => { state.where.push(args); return chain; }),
     orWhere: jest.fn(() => chain),
+    orWhereRaw: jest.fn(() => chain),
     whereIn: jest.fn((...args) => { state.whereIn.push(args); return chain; }),
     whereNot: jest.fn(() => chain),
-    whereNotIn: jest.fn(() => chain),
+    whereNotIn: jest.fn((...args) => { state.whereNotIn = state.whereNotIn || []; state.whereNotIn.push(args); return chain; }),
+    orWhereNotIn: jest.fn((...args) => { state.orWhereNotIn = state.orWhereNotIn || []; state.orWhereNotIn.push(args); return chain; }),
     whereNull: jest.fn(() => chain),
     whereNotNull: jest.fn(() => chain),
     forUpdate: jest.fn(() => chain),
@@ -600,5 +602,119 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
       deps: { findConflictingVisits: jest.fn(async () => [{ id: 'interview-1' }]) },
     });
     expect(conflictRes).toEqual({ ok: false, reason: 'slot_already_occupied' });
+  });
+
+  test('applies property-scoped scheduling prefs (blackout/mowing) for secondary properties and runs planVisitCandidate + NOT_A_ROUTE_STOP_STATUSES under lock', async () => {
+    const slot = { slotDate: '2026-12-22', slotStart: '10:00', slotEnd: '11:00', startMin: 600, endMin: 660, durationMin: 60 };
+    const cancelledVisit = { id: 'job-prop', customer_id: 'cust-0', technician_id: 'tech-1' };
+    const visits = [
+      {
+        day: '2026-12-24',
+        row: { id: 'v-sec-mow', customer_id: 'cust-1', property_id: 'prop-sec-1', phone: '9415550088', window_start: '13:00:00' },
+        candidate: {
+          dayOpen: () => true,
+          preferences: { blackout: null, mowing: null },
+          service: { id: 'v-sec-mow', customer_id: 'cust-1', service_type: 'Lawn Care Service', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
+        },
+      },
+      {
+        day: '2026-12-24',
+        row: { id: 'v-sec-blk', customer_id: 'cust-2', property_id: 'prop-sec-2', phone: '9415550089', window_start: '13:00:00' },
+        candidate: {
+          dayOpen: () => true,
+          preferences: { blackout: null, mowing: null },
+          service: { id: 'v-sec-blk', customer_id: 'cust-2', service_type: 'Pest Control', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
+        },
+      },
+    ];
+    const propPrefsSpy = jest.fn(async (custId) => (custId === 'cust-1'
+      ? { blackout: null, mowing: { blocked_weekdays: [2] } } // Tue 2026-12-22 blocked by secondary mowing day!
+      : { blackout: { start: '2026-12-20', end: '2026-12-25' }, mowing: null }));
+    analyzeGapCandidate.mockReturnValueOnce({ routeFits: [] });
+    const calls = [
+      makeChain([]), makeChain([]), makeChain([]),
+      makeChain([
+        { customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true, service_reminder_24h: true },
+        { customer_id: 'cust-2', sms_enabled: true, appointment_notify_primary: true, service_reminder_24h: true },
+      ]),
+      makeChain([]), // scheduled_service_addons for v-sec-mow
+      makeChain([]), // scheduled_service_addons for v-sec-blk
+    ];
+    const picked = await cancelAutofill.findCancellationFillCandidates(jest.fn(() => calls.shift()), cancelledVisit, slot, {
+      now: new Date('2026-12-18T15:00:00.000Z'),
+      deps: {
+        fillList: { movableVisits: jest.fn(async () => ({ visits })), fitInside: require('../services/day-replan/fill-list')._internals.fitInside },
+        getCustomerSchedulingPreferences: propPrefsSpy,
+        loadDayRouteContext: jest.fn(async () => ({ stops: [], scheduleBlocks: [], departure: 480, targetReturnMinutes: 1020, home: null, rampExtraMinutes: 0 })),
+        loadSuppressionState: jest.fn(async () => ({ suppressionLoaded: true, suppression: null })),
+      },
+    });
+    expect(propPrefsSpy).toHaveBeenCalledWith('cust-1', 'Lawn Care Service', expect.any(Function), expect.objectContaining({ propertyId: 'prop-sec-1' }));
+    expect(propPrefsSpy).toHaveBeenCalledWith('cust-2', 'Pest Control', expect.any(Function), expect.objectContaining({ propertyId: 'prop-sec-2' }));
+    expect(analyzeGapCandidate).toHaveBeenCalledTimes(1); // v-sec-mow stopped by mowing dayOpen; v-sec-blk checked with secondary blackout!
+    expect(analyzeGapCandidate).toHaveBeenCalledWith(expect.objectContaining({ preferences: expect.objectContaining({ blackout: { start: '2026-12-20', end: '2026-12-25' } }) }), expect.any(Array), expect.any(Object));
+    expect(picked).toEqual([]);
+
+    // Locked revalidation uses planVisitCandidate (catching add-on / seasonal / mowing rejections) and excludes rescheduled co-visits.
+    process.env.GATE_CANCEL_AUTOFILL_SMS = 'shadow';
+    const cancelledRecheck = makeChain([{ status: 'cancelled', technician_id: 'tech-1', scheduled_date: '2026-12-22', window_start: '10:00:00' }]);
+    const burstRecheck = makeChain(['job-lock']);
+    const cooldownRecheck = makeChain([]);
+    const smsOfferRecheck = makeChain([]);
+    const lockedVisits = makeChain([{
+      id: 'svc-addon', customer_id: 'cust-1', property_id: null, scheduled_date: '2026-12-24',
+      window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null, service_type: 'Pest Control',
+      estimated_duration_minutes: 60, auto_dispatch_locked: false, auto_dispatch_excluded: false,
+      source_action: null, customer_confirmed: true,
+      phone: '9415550111', first_name: 'Pat', last_name: 'Sample', customer_active: true, customer_deleted_at: null,
+    }]);
+    const coVisitsRecheck = makeChain([]);
+    const origWhere = coVisitsRecheck.where;
+    coVisitsRecheck.where = jest.fn((arg) => {
+      if (typeof arg === 'function') arg(coVisitsRecheck);
+      return origWhere(arg);
+    });
+    const lockedPrefs = makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true, service_reminder_24h: true }]);
+    const lockedAddOns = makeChain([{ scheduled_service_id: 'svc-addon', service_id: 7, service_name: 'Termite', service_key_snapshot: 'termite' }]);
+    const campInsert = makeChain([], { returningRows: [{ id: 'camp-lock' }] });
+    const trxCalls = [cancelledRecheck, burstRecheck, cooldownRecheck, smsOfferRecheck, lockedVisits, coVisitsRecheck, lockedPrefs, lockedAddOns, campInsert];
+    const trx = jest.fn(() => trxCalls.shift());
+    trx.raw = jest.fn(async () => ({}));
+    const outerCalls = [
+      makeChain([{ id: 'job-lock', customer_id: 'cust-0', technician_id: 'tech-1', scheduled_date: '2026-12-22', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60, status: 'cancelled' }]),
+      makeChain(['job-lock']),
+      makeChain([], { countVal: 0 }),
+    ];
+    const conn = jest.fn(() => outerCalls.shift());
+    conn.transaction = jest.fn(async (cb) => cb(trx));
+    const planVisitSpy = jest.fn(async () => ({
+      service: { id: 'svc-addon', customer_id: 'cust-1', scheduled_date: '2026-12-24', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
+      dayOpen: () => false, // add-on / seasonal / mowing rule disqualifies under lock!
+    }));
+    const res = await cancelAutofill.onVisitCancelledForAutofill('job-lock', {
+      conn,
+      now: new Date('2026-12-18T15:00:00.000Z'),
+      deps: {
+        isSlotWorkableAndOpen: jest.fn(async () => ({ ok: true, ctx: { stops: [], scheduleBlocks: [], departure: 480, targetReturnMinutes: 1020, home: null, rampExtraMinutes: 0 } })),
+        loadSuppressionState: jest.fn(async () => ({ suppressionLoaded: true, suppression: null })),
+        fillList: { planVisitCandidate: planVisitSpy, fitInside: require('../services/day-replan/fill-list')._internals.fitInside },
+        findCandidates: jest.fn(async () => [{
+          customerId: 'cust-1', scheduledServiceId: 'svc-addon', phoneLast10: '9415550111',
+          fromDate: '2026-12-24', fromStart: '13:00', offeredEnd: '11:00', addedDriveMin: 5,
+          visitSnapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed', customer_id: 'cust-1', visit_id: null },
+        }]),
+      },
+    });
+    expect(planVisitSpy).toHaveBeenCalledWith(trx, expect.objectContaining({ id: 'svc-addon', service_type: 'Pest Control' }), '2026-12-24', expect.arrayContaining([expect.objectContaining({ service_name: 'Termite' })]));
+    expect(coVisitsRecheck._state.orWhereNotIn).toContainEqual(['status', expect.arrayContaining(['cancelled', 'skipped', 'no_show', 'rescheduled'])]);
+    expect(res).toEqual({ mode: 'shadow', campaignId: 'camp-lock', offerCount: 0 });
+    expect(campInsert._state.inserts[0]).toMatchObject({ status: 'skipped', skip_reason: 'no_eligible_candidates' });
+  });
+
+  test('job-status invokes runCancelAutofillHook outside the terminal branch so cancelled -> confirmed restores invalidate campaigns', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const src = fs.readFileSync(path.join(__dirname, '../services/job-status.js'), 'utf8');
+    expect(src).toMatch(/runCancelAutofillHook\(jobId, fromStatus, toStatus, \{ suppressCancelAutofill \}\);\s*\n\s*if \(\['cancelled', 'skipped', 'no_show'\]/);
   });
 });

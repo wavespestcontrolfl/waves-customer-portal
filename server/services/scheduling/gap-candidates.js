@@ -22,9 +22,7 @@ async function loadGapCandidate(serviceId, conn) {
     || service.customer_active !== true || service.customer_deleted_at) return { unavailable: 'candidate_not_active' };
   if (require('../visit-hold').rowIsHeld(service)) return { unavailable: 'candidate_on_hold' };
   if (service.auto_dispatch_locked || service.auto_dispatch_excluded) return { unavailable: 'candidate_locked_or_excluded' };
-  const preferences = await getCustomerSchedulingPreferences(service.customer_id, service.service_type, conn, {
-    serviceId: service.service_id, serviceKey: service.service_key_snapshot, propertyId: service.property_id,
-  });
+  const preferences = await getCustomerSchedulingPreferences(service.customer_id, service.service_type, conn, { serviceId: service.service_id, serviceKey: service.service_key_snapshot });
   const deactivated = await conn('technician_capabilities').where({ service_category: preferences.service_category, active: false }).pluck('technician_id');
   const families = await planFamilies(conn, service);
   const holds = await planHoldsFor(conn, service.customer_id, families);

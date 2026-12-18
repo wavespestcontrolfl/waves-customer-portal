@@ -15,7 +15,10 @@ const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 const { arrivalWindowRange, formatSmsTimeRange } = require('../utils/sms-time-format');
 const { parseHHMM, occupancyBlockFor } = require('./scheduling/window-rules');
 const { baseWorkDuration } = require('./route-reorder-window-fit');
-const { analyzeGapCandidate, loadGapCandidate } = require('./scheduling/gap-candidates');
+const { analyzeGapCandidate } = require('./scheduling/gap-candidates');
+const { getCustomerSchedulingPreferences } = require('./auto-dispatch/preferences');
+const mowingDays = require('./auto-dispatch/mowing-days');
+const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const { getBlackoutDates } = require('./scheduling/blackout-dates');
 const { applyAssignable, absentTechDays, shiftExcluding, loadTechShifts } = require('./technician-eligibility');
 const { loadTechStartPoints, homeFromMap } = require('./scheduling/tech-start-point');
@@ -260,11 +263,31 @@ function pickTopDistinctByPhone(matched, maxOffers) {
   return picked;
 }
 
+async function applyPropertySchedulingPrefs(conn, candidate, propertyId, { addOns = null, deps = {} } = {}) {
+  if (!propertyId || !candidate?.service) return candidate;
+  const svc = candidate.service;
+  const loadPrefs = deps.getCustomerSchedulingPreferences || getCustomerSchedulingPreferences;
+  const propPrefs = await loadPrefs(svc.customer_id, svc.service_type, conn, {
+    serviceId: svc.service_id, serviceKey: svc.service_key_snapshot, propertyId,
+  });
+  const extraRows = addOns != null
+    ? addOns.filter((a) => String(a.scheduled_service_id) === String(svc.id))
+    : await conn('scheduled_service_addons').where('scheduled_service_id', svc.id).select('scheduled_service_id', 'service_id', 'service_name', 'service_key_snapshot');
+  const extra = extraRows.map((a) => ({ service_type: a.service_name, service_id: a.service_id, service_key_snapshot: a.service_key_snapshot }));
+  const mowing = mowingDays.unitRule(propPrefs, [svc, ...extra]);
+  return {
+    ...candidate,
+    preferences: propPrefs,
+    dayOpen: (date) => (!candidate.dayOpen || candidate.dayOpen(date)) && !mowingDays.blocksDay(date, mowing),
+  };
+}
+
 async function scoreCandidateForSlot(conn, item, { blockedPhones, blockedCustomers, prefsByCustomer, visitProps, ctx, slot, techId, block, now, today, deps }) {
   if (blockedPhones.has(item.phoneLast10) || blockedCustomers.has(String(item.row.customer_id))) return null;
   if (!primaryQualifiesForVisit(item, prefsByCustomer, visitProps)) return null;
   await yieldToLoop();
-  const fit = fitForCancelledSlot(item.candidate, ctx, {
+  const candidate = await applyPropertySchedulingPrefs(conn, item.candidate, item.row.property_id, { deps });
+  const fit = fitForCancelledSlot(candidate, ctx, {
     slotDate: slot.slotDate, slotStart: slot.slotStart, techId, block, now, today, fitInsideFn: deps.fillList?.fitInside,
   });
   if (!fit) return null;
@@ -276,7 +299,7 @@ async function scoreCandidateForSlot(conn, item, { blockedPhones, blockedCustome
     customerId: String(item.row.customer_id), scheduledServiceId: String(item.row.id), phoneLast10: item.phoneLast10,
     fromDate: item.day, fromStart: hhmm(item.row.window_start), offeredEnd: fit.windowEnd || slot.slotEnd,
     addedDriveMin: fit.addedDriveMin, visitSnapshot: buildVisitSnapshot(item.candidate.service),
-    candidate: item.candidate, row: item.row,
+    candidate, row: item.row,
   };
 }
 
@@ -344,23 +367,26 @@ function refitReloadedCandidate(reloaded, cand, { ctx, slot, block, now, today, 
   const fromDay = dateOnlyString(reloaded.service.scheduled_date);
   const daysUp = dayDiff(slot.slotDate, fromDay);
   if (daysUp < 1 || daysUp > maxMoveUpDaysForVisit(reloaded.service)) return null;
-  if (reloaded.service.recurring_pattern === 'lawn_rounds_9'
-    && require('./rebooker').leavesOwnRound('lawn_rounds_9', fromDay, slot.slotDate)) return null;
   const fit = fitForCancelledSlot({ ...reloaded, prospective: true }, ctx, {
     slotDate: slot.slotDate, slotStart: slot.slotStart, techId: block.techId, block, now, today, fitInsideFn: deps.fillList?.fitInside,
   });
   return fit ? { ...cand, addedDriveMin: fit.addedDriveMin, offeredEnd: fit.windowEnd || slot.slotEnd } : null;
 }
 
-async function revalidateCandidateRow(trx, cand, { freshRow, coVisitCustomers, prefsByCustomer, visitProps, ctx, slot, block, now, today, deps }) {
+async function revalidateCandidateRow(trx, cand, { freshRow, coVisitCustomers, prefsByCustomer, visitProps, addOns, ctx, slot, block, now, today, deps }) {
   if (!rowMatchesSnapshot(freshRow, cand.visitSnapshot, cand.phoneLast10)) return null;
   if (coVisitCustomers.has(`${cand.customerId}:${cand.visitSnapshot.date}`)) return null;
   if (!primaryQualifiesForVisit({ row: freshRow }, prefsByCustomer, visitProps)) return null;
   const to = `+1${cand.phoneLast10}`;
-  const { loadSuppressionState: loadSupp, disclaimedNumberBlocksSend: checkDisc, loadGapCandidate: loader } = { loadSuppressionState, disclaimedNumberBlocksSend, loadGapCandidate, ...deps };
+  const { loadSuppressionState: loadSupp, disclaimedNumberBlocksSend: checkDisc } = { loadSuppressionState, disclaimedNumberBlocksSend, ...deps };
   const supp = await loadSupp({ to }, {}, trx);
   if (supp.suppressionLoaded !== true || supp.suppression || await checkDisc({ to, conn: trx })) return null;
-  return ctx ? refitReloadedCandidate(await loader(cand.scheduledServiceId, trx), cand, { ctx, slot, block, now, today, deps }) : cand;
+  if (!ctx) return cand;
+  const planVisit = deps.fillList?.planVisitCandidate || require('./day-replan/fill-list')._internals.planVisitCandidate;
+  const planned = await planVisit(trx, freshRow, cand.visitSnapshot.date, addOns || []);
+  if (!planned) return null;
+  const scoped = await applyPropertySchedulingPrefs(trx, planned, freshRow.property_id, { addOns: addOns || [], deps });
+  return refitReloadedCandidate(scoped, cand, { ctx, slot, block, now, today, deps });
 }
 
 async function revalidateCandidatesUnderLock(trx, candidates, { visit, slot, ctx, now, deps }) {
@@ -368,22 +394,24 @@ async function revalidateCandidatesUnderLock(trx, candidates, { visit, slot, ctx
   const svcIds = candidates.map((c) => c.scheduledServiceId);
   const custIds = [...new Set(candidates.map((c) => c.customerId))];
   const rows = await trx('scheduled_services as s').join('customers as c', 'c.id', 's.customer_id').whereIn('s.id', svcIds).forUpdate('s')
-    .select('s.id', 's.customer_id', 's.property_id', 's.scheduled_date', 's.window_start', 's.window_end', 's.status', 's.visit_id',
+    .select('s.id', 's.customer_id', 's.property_id', 's.scheduled_date', 's.window_start', 's.window_end', 's.status', 's.visit_id', 's.service_type',
       's.estimated_duration_minutes', 's.auto_dispatch_locked', 's.auto_dispatch_excluded', 's.source_action', 's.customer_confirmed',
       'c.phone', 'c.first_name', 'c.last_name', 'c.active as customer_active', 'c.deleted_at as customer_deleted_at', ...heldColumn('s.'));
   const byId = new Map(rows.map((r) => [String(r.id), r]));
   const coVisits = await trx('scheduled_services').whereIn('customer_id', custIds).whereNotIn('id', svcIds)
     .whereIn('scheduled_date', [...new Set(candidates.map((c) => c.visitSnapshot.date))])
-    .whereNotIn('status', ['cancelled', 'skipped', 'no_show']).select('customer_id', 'scheduled_date');
+    .where((q) => q.whereNull('status').orWhereNotIn('status', NOT_A_ROUTE_STOP_STATUSES))
+    .where(bookedVisitOrLiveHold).select('customer_id', 'scheduled_date');
   const coVisitCustomers = new Set(coVisits.map((r) => `${r.customer_id}:${dateOnlyString(r.scheduled_date)}`));
   const prefRows = await trx('notification_prefs').whereIn('customer_id', custIds).select('customer_id', 'sms_enabled', 'appointment_notify_primary', 'service_reminder_24h');
   const prefsByCustomer = new Map(prefRows.map((r) => [String(r.customer_id), r]));
   const visitProps = propertyTextsEnforced() ? await (deps.loadVisitProperties || loadVisitProperties)(trx, rows.map((r) => ({ id: r.id, customer_id: r.customer_id, property_id: r.property_id }))) : new Map();
+  const addOns = ctx ? await trx('scheduled_service_addons').whereIn('scheduled_service_id', svcIds).select('scheduled_service_id', 'service_id', 'service_name', 'service_key_snapshot') : [];
   const block = { day: slot.slotDate, techId: String(visit.technician_id), start: slot.startMin, min: slot.durationMin };
   const today = etDateString(now);
   const out = [];
   for (const cand of candidates) {
-    const valid = await revalidateCandidateRow(trx, cand, { freshRow: byId.get(String(cand.scheduledServiceId)), coVisitCustomers, prefsByCustomer, visitProps, ctx, slot, block, now, today, deps });
+    const valid = await revalidateCandidateRow(trx, cand, { freshRow: byId.get(String(cand.scheduledServiceId)), coVisitCustomers, prefsByCustomer, visitProps, addOns, ctx, slot, block, now, today, deps });
     if (valid) out.push(valid);
   }
   return out;
