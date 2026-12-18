@@ -732,7 +732,7 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
     expect(buildUnsureHoldIssues([...ambig].reverse())).toHaveLength(4);
   });
 
-  test('findScheduledOverlaps excludes null-customer holds, keeps same-customer different-property overlaps, and respects physical-stop shared hours', () => {
+  test('findScheduledOverlaps excludes null-customer holds, keeps same-customer different-property overlaps, and respects physical-stop shared hours', async () => {
     const prevGate = process.env.GATE_SHARED_ARRIVAL_WINDOWS;
     process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
     try {
@@ -1282,6 +1282,46 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
       for (const perm of perms) {
         expect(nightlyAuditEmail._private.dedupeOverlaps(perm)).toHaveLength(3);
       }
+
+      // Two distinct properties sharing address/coords: verifier returns fits=true, sharedHours=[] -> must NOT suppress conflict
+      const twoDistinctPropsSameCoords = conflictingPropStops.slice(0, 2);
+      const twoPropInMemory = findScheduledOverlaps(twoDistinctPropsSameCoords);
+      expect(twoPropInMemory).toHaveLength(1);
+      expect(twoPropInMemory[0].physical_hour_ok).toBe(false);
+      expect(nightlyAuditEmail.isApprovedSharedOverlap(twoPropInMemory[0])).toBe(false);
+
+      // DB verifier path also requires candidate hour in verdict.sharedHours (fits=true with sharedHours=[] rejects)
+      const sharedWindows = require('../services/scheduling/shared-arrival-windows');
+      const { verifyDbSharedOverlapCandidates } = require('../services/auto-dispatch/nightly-audit-overlaps');
+      const twoPropDeferred = findScheduledOverlaps(twoDistinctPropsSameCoords, { deferRouteCheck: true });
+      const verifySpy = jest.spyOn(sharedWindows, 'verifyTechDaySharedHours').mockResolvedValueOnce({ fits: true, sharedHours: [] });
+      try {
+        const verifiedEmpty = await verifyDbSharedOverlapCandidates({}, twoPropDeferred);
+        expect(verifiedEmpty).toHaveLength(1);
+        expect(verifiedEmpty[0].physical_hour_ok).toBe(false);
+      } finally {
+        verifySpy.mockRestore();
+      }
+
+      // Grouped visit_id with 2x 09:00-10:00 (30m est each) + 30m ramp occupies 150m (until 11:30) -> catches 11:00 conflict
+      const groupedRampOverlap = findScheduledOverlaps([
+        {
+          id: 'gr-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'p1',
+          visit_id: 'vis-ramp', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 30, ramp_extra_minutes: 30, service_type: 'Custom Inspection Service', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'gr-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'p1',
+          visit_id: 'vis-ramp', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 30, ramp_extra_minutes: 30, service_type: 'Custom Inspection Service', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'gr-11am', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'p2',
+          visit_id: null, status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00',
+          estimated_duration_minutes: 60, service_type: 'Custom Inspection Service', customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(nightlyAuditEmail._private.dedupeOverlaps(groupedRampOverlap)).toHaveLength(1);
     } finally {
       if (prevGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
       else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevGate;
