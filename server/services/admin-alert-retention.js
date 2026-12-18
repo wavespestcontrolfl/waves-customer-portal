@@ -180,7 +180,7 @@ const RERING = [
     decision: 'expire, capped: a canary that still fails raises one fresh row (and the owner text it sends)' },
   { emitter: 'booking-funnel-canary', files: ['services/booking-funnel-canary.js'], prefixes: ['booking-funnel-canary:'], kind: 'periodic',
     decision: 'expire, capped: a funnel that is still dead raises one fresh row (and the owner text it sends)' },
-  { emitter: 'promise-overdue', files: ['services/sms-operational-actions.js', 'services/email-operational-actions.js'], prefixes: ['sms-commitment-customer:', 'email-commitment:'], kind: 'periodic', live: 'promiseOpen',
+  { emitter: 'promise-overdue', files: ['services/sms-operational-actions.js', 'services/email-operational-actions.js'], prefixes: ['sms-commitment-customer:', 'email-commitment:', 'email-commitment-thread:'], kind: 'periodic', live: 'promiseOpen',
     decision: 'skip while a promise it covers is still open; expire once none is' },
   // Not a dedupeOpenOnly emitter: its refresh of an identical list never rings, so a row closed here stays done
   // and the list goes unseen (the 94-call row closed by the quiet policy 2026-11-19 and never came back).
@@ -329,7 +329,7 @@ const LIVE_CHECKS = {
       const key = String(meta.dedupeKey || '');
       const [prefix, id] = [key.slice(0, key.indexOf(':') + 1), key.slice(key.indexOf(':') + 1)];
       if (!id) continue;
-      if (prefix === 'sms-commitment-customer:') {
+      if (prefix === 'sms-commitment-customer:' || prefix === 'email-commitment-thread:') {
         [...(Array.isArray(meta.commitment_ids) ? meta.commitment_ids : []), meta.commitment_id].filter(Boolean)
           .forEach((listed) => note(byListed, String(listed), row.id));
       } else note(byCommitment, id, row.id);

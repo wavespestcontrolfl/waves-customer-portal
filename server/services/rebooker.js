@@ -3183,7 +3183,7 @@ class SmartRebooker {
           serviceId, resolution: 'rebooked', resolvedBy: initiatedBy, trx,
         });
         await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedule({
-          jobId: serviceId, newDate: targetSlot.date, newWindowStart: targetSlot.start, newWindowEnd: targetSlot.end, resolvedBy: options.actorId, trx,
+          jobId: serviceId, newDate: targetSlot.date, newWindowStart: targetSlot.start, newWindowEnd: targetSlot.end, resolvedBy: options.actorId, initiatedBy, arrivedAt: service.arrived_at, completedAt: service.completed_at, trx,
         });
       }
     });
@@ -5242,7 +5242,7 @@ class SmartRebooker {
         resolution: 'rebooked', resolvedBy: initiatedBy, trx,
       });
       await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedules({
-        moves: moveRows, resolvedBy: options.actorId, trx,
+        moves: moveRows, resolvedBy: options.actorId, initiatedBy, trx,
       });
       const vacatedDays = new Map();
       for (const r of moveRows) {

@@ -99,11 +99,11 @@ const CLOSERS = {
     return closed;
   }),
   email: (conn, row, rule) => conn.transaction(async (trx) => {
+    await trx('emails').where({ id: row.email_id }).forUpdate().first('id');
     const closed = await dismiss(trx, row, rule);
     if (closed) {
-      const { openToCloser } = require('./notification-service')._private;
-      await openToCloser(trx('notifications').where({ recipient_type: 'admin' })
-        .whereRaw("metadata->>'dedupeKey' = ?", [`email-commitment:${row.id}`]), DONE_BY).update(doneColumns(trx, rule.now));
+      await require('./email-operational-actions').closeEmailCommitmentAlerts(trx,
+        { commitmentId: row.id, emailId: row.email_id, doneBy: DONE_BY, now: rule.now }, doneColumns(trx, rule.now));
     }
     return closed;
   }),

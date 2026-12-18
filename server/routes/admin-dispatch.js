@@ -7330,7 +7330,7 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
       // flushes everything once (codex #4295 r2 P2).
       const qualityDates = new Set();
       const result = await SmartRebooker.rescheduleSeries(req.params.serviceId, newDate, newWindow, reasonCode || 'admin', 'admin', {
-        allowLive: true,
+        allowLive: true, actorId: req.technicianId,
         ...(visitHold.visitHoldLive() && req.techRole === 'admin' ? { releaseHold: true } : {}),
         adminWindowRules: true,
         sourceSurface: 'dispatch_board',
