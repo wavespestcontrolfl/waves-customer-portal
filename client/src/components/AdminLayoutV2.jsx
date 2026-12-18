@@ -1,6 +1,6 @@
 import { forgetPhoneLists, switchPhoneTab } from "../hooks/usePhoneListReturn";
 import { beginTabTiming, useTabTimingSession } from "../hooks/useMobileTabTiming";
-import { clearStaffDeviceData, getAdminAuthToken, notifyServerLogout, releaseWebPushOnSignOut } from "../lib/adminAuth";
+import { clearStaffDeviceData, getAdminAuthToken, getStaffDeviceDataEpoch, notifyServerLogout, releaseWebPushOnSignOut } from "../lib/adminAuth";
 import { IntelligenceBarPageDataProvider } from '../hooks/useIntelligenceBarPageData';
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/ScheduleSaveNotice';
 /*
@@ -17,7 +17,7 @@ import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/Schedul
  * remap the same tokens on a `[data-theme="tech-dark"]` scope without
  * touching this component.
  */
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
 import { Outlet, useNavigate, useLocation, useNavigationType, Link } from "react-router-dom";
 import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
 import { prepareInAppReader } from "../lib/tapToPay";
@@ -26,6 +26,7 @@ import { registerSaveCardRelay } from "../native/wavesAdminSaveCard";
 import { Button } from "./ui";
 import { AdminMobileTitleContext } from "./admin/AdminMobileTitleContext";
 import {
+  Bell,
   Search,
   Sparkles,
 } from "lucide-react";
@@ -100,22 +101,54 @@ const MAIN_PADDING = [
   { top: "calc(52px + env(safe-area-inset-top) + 16px)", bottom: "calc(56px + env(safe-area-inset-bottom) + 16px)", x: 16 },
 ];
 
-// The phone's bottom tabs. Inside the navigation provider, so Field view (the
-// admin's saved switch) reaches the same rule the Settings page reads.
-function MobileTabLinks({ role, location, navigate, unreadConversations }) {
-  const fieldView = useAdminNavigation()?.fieldView === true;
-  const tabs = getAdminMobileTabs(role, { fieldView });
-  return tabs.map((item) => {
-    const { path, icon: Icon, label } = item;
-    const active = isAdminNavItemActive(
-      item,
-      location.pathname,
-      location.search,
-      { fieldView, role },
-    );
+// RoutesErrorBoundary replaces the shell on a pathname change. During that
+// render the outgoing phone bar is still mounted. Carry only its arrangement
+// across the handoff, never a profile, a badge, or permission to open a page.
+let visiblePhoneBar;
+
+function usePhoneTransition(isMobile, status) {
+  const [previous, setPrevious] = useState(() => isMobile ? visiblePhoneBar : null);
+  const switching = isMobile && status === "checking" && previous?.sameLogin();
+  useLayoutEffect(() => {
+    if (previous && !switching) setPrevious(null);
+  }, [previous, switching]);
+  return switching ? previous : null;
+}
+
+function useVisiblePhoneBar(role, fieldView, transition) {
+  useLayoutEffect(() => {
+    const token = getAdminAuthToken();
+    const epoch = getStaffDeviceDataEpoch();
+    const layout = role && token ? {
+      role, fieldView,
+      sameLogin: () => epoch === getStaffDeviceDataEpoch() && token === getAdminAuthToken(),
+    } : transition;
+    visiblePhoneBar = layout;
+    return () => { if (visiblePhoneBar === layout) visiblePhoneBar = null; };
+  }, [role, fieldView, transition]);
+}
+
+function MobileTabLinks({ location, navigate, unreadConversations, transition }) {
+  const { role, fieldView = false } = useAdminNavigation() || {};
+  useVisiblePhoneBar(role, fieldView, transition);
+  const display = transition || { role, fieldView };
+  return getAdminMobileTabs(display.role, display).map((item) => {
+    const active = isAdminNavItemActive(item, location.pathname, location.search, display);
+    const tabProps = {
+      className: "admin-mobile-tab flex-1 flex flex-col items-center justify-center gap-[3px] select-none no-underline",
+      "aria-current": active ? "page" : undefined,
+    };
+    const face = <MobileTabFace item={item} active={active} unreadConversations={unreadConversations} />;
+    // Keep the four ordinary links usable on a slow connection. Only the
+    // extra slot is a placeholder until this check confirms the role.
+    if (transition && (item.adminOnly || item.technicianTab)) {
+      return <span key={item.id} {...tabProps} aria-disabled="true">{face}</span>;
+    }
+    const { path } = item;
     return (
       <Link
         key={path}
+        {...tabProps}
         to={role === "admin" && item.id === "schedule" && !active ? "/admin/dispatch?tab=schedule" : path}
         state={active ? null : { returnTab: item.id }}
         onClick={(e) => {
@@ -132,39 +165,64 @@ function MobileTabLinks({ role, location, navigate, unreadConversations }) {
             navigate(path);
           }
         }}
-        aria-current={active ? "page" : undefined}
-        className="admin-mobile-tab flex-1 flex flex-col items-center justify-center gap-[3px] select-none no-underline"
-        style={{
-          minHeight: 44,
-        }}
       >
-        <span style={{ position: "relative", display: "inline-flex" }}>
-          <Icon
-            size={22}
-            strokeWidth={active ? 2.25 : 1.75}
-            aria-hidden
-          />
-          {item.id === "communications" ? (
-            <UnreadBadge
-              count={unreadConversations}
-              style={{ fontSize: 14, minWidth: 22, height: 22, borderRadius: 11, position: "absolute", top: -6, right: -12 }}
-            />
-          ) : null}
-        </span>
-        <span
-          style={{
-            fontSize: 14,
-            lineHeight: 1.1,
-            letterSpacing: "-0.01em",
-            fontWeight: 500,
-          }}
-        >
-          {label}
-          {item.id === "communications" ? <UnreadSrText count={unreadConversations} /> : null}
-        </span>
+        {face}
       </Link>
     );
   });
+}
+
+function MobileTabFace({ item, active, unreadConversations }) {
+  const { icon: Icon, label } = item;
+  return (
+    <>
+      <span style={{ position: "relative", display: "inline-flex" }}>
+        <Icon
+          size={22}
+          strokeWidth={active ? 2.25 : 1.75}
+          aria-hidden
+        />
+        {item.id === "communications" ? (
+          <UnreadBadge
+            count={unreadConversations}
+            style={{ fontSize: 14, minWidth: 22, height: 22, borderRadius: 11, position: "absolute", top: -6, right: -12 }}
+          />
+        ) : null}
+      </span>
+      <span
+        style={{
+          fontSize: 14,
+          lineHeight: 1.1,
+          letterSpacing: "-0.01em",
+          fontWeight: 500,
+        }}
+      >
+        {label}
+        {item.id === "communications" ? <UnreadSrText count={unreadConversations} /> : null}
+      </span>
+    </>
+  );
+}
+
+function WorkspaceStatus({ status, transition }) {
+  if (status === "error") return <div role="alert">Unable to verify staff access. Refresh to try again.</div>;
+  if (!transition) return <div role="status">Verifying staff access…</div>;
+  return (
+    <div role="status" className="phone-tab-progress">
+      <span className="sr-only">Verifying staff access…</span>
+      <div className="phone-tab-rows" aria-hidden="true">
+        {["50%", "60%", "43%"].map((width) => (
+          <div key={width} className="phone-tab-row">
+            <span />
+            <div className="flex-1">
+              <div style={{ width }} />
+              <div />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function useWorkspaceViewport(location) {
@@ -241,6 +299,7 @@ export default function AdminLayoutV2() {
   // Staff-session state machine (verify, offline pass, cross-tab sign-in,
   // 401 handling): see useStaffSession.
   const { user, userId, authStatus, sessionReady } = useStaffSession();
+  const transition = usePhoneTransition(isMobile, authStatus);
   // Per verified account, like the field-workspace read below: an account
   // switch in another tab refetches flags (Codex #5573 r8).
   const agentEstimateEnabled = useFeatureFlag("agent_estimate", false, userId);
@@ -437,10 +496,10 @@ export default function AdminLayoutV2() {
           >
             <Sparkles size={20} strokeWidth={1.75} />
           </button>
-          {/* Bell renders for every role — the feed itself is role-scoped
-              server-side (fail-closed techVisible allowlist, #3499), so a
-              technician sees only their day-to-day triggers. */}
-          <NotificationBell type="admin" sessionReady={sessionReady} />
+          {/* Only the verified bell starts polling, once per page. */}
+          {sessionReady ? <NotificationBell type="admin" /> : (
+            <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary"><Bell size={22} /></span>
+          )}
         </div>
       )}
 
@@ -494,11 +553,7 @@ export default function AdminLayoutV2() {
         {canRenderRoute ? (
           <WorkspaceOutlet isMobile={isMobile} user={user} unreadConversations={unreadConversations} phoneTitle={phoneTitle} />
         ) : (
-          <div role={authStatus === "error" ? "alert" : "status"}>
-            {authStatus === "error"
-              ? "Unable to verify staff access. Refresh to try again."
-              : "Verifying staff access…"}
-          </div>
+          <WorkspaceStatus status={authStatus} transition={transition} />
         )}
       </main>
 
@@ -520,7 +575,7 @@ export default function AdminLayoutV2() {
           }}
         >
           <div style={{ display: "flex", alignItems: "stretch", height: 56 }}>
-            <MobileTabLinks role={user?.role} location={location} navigate={navigate} unreadConversations={unreadConversations} />
+            <MobileTabLinks transition={transition} location={location} navigate={navigate} unreadConversations={unreadConversations} />
           </div>
         </nav>
       )}
