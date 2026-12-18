@@ -61,7 +61,7 @@ function makeChain(rows = [], { countVal = 0, returningRows = null } = {}) {
     select: jest.fn(() => chain),
     pluck: jest.fn(async () => rows),
     first: jest.fn(async (...args) => { state.firstArgs.push(args); return Array.isArray(rows) ? rows[0] || null : rows; }),
-    count: jest.fn(() => ({ first: jest.fn(async () => ({ cnt: String(countVal) })) })),
+    count: jest.fn(() => ({ first: jest.fn(async () => ({ cnt: String(countVal), n: String(countVal) })) })),
     update: jest.fn((payload) => {
       state.updates.push(payload);
       return {
@@ -298,6 +298,7 @@ describe('onVisitCancelledForAutofill guards', () => {
     process.env.GATE_CANCEL_AUTOFILL_SMS = 'live'; // Slice 1 still writes shadow only, zero sends
     const cancelledRecheck = makeChain([{ status: 'cancelled', technician_id: 'tech-1', scheduled_date: '2026-12-22', window_start: '10:00:00' }]);
     const burstRecheck = makeChain(['job-9']);
+    const restorationCount = makeChain([], { countVal: 1 }); // restored once earlier -> cancel_generation = 1
     const cooldownRecheck = makeChain([{ phone_last10: '9415550222', customer_id: 'cust-2' }]); // concurrently claimed!
     const smsOfferRecheck = makeChain(['9415550333']); // competing sms_offers opened concurrently!
     const lockedVisits = makeChain([{
@@ -311,7 +312,7 @@ describe('onVisitCancelledForAutofill guards', () => {
     const lockedPrefs = makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true, service_reminder_24h: true }]);
     const campInsert = makeChain([], { returningRows: [{ id: 'camp-99' }] });
     const offerInsert = makeChain([]);
-    const trxCalls = [cancelledRecheck, burstRecheck, cooldownRecheck, smsOfferRecheck, lockedVisits, coVisitsRecheck, lockedPrefs, campInsert, offerInsert];
+    const trxCalls = [cancelledRecheck, burstRecheck, restorationCount, cooldownRecheck, smsOfferRecheck, lockedVisits, coVisitsRecheck, lockedPrefs, campInsert, offerInsert];
     const trx = jest.fn(() => trxCalls.shift());
     trx.raw = jest.fn(async () => ({}));
     const calls = [
@@ -357,7 +358,7 @@ describe('onVisitCancelledForAutofill guards', () => {
     expect(workableSpy).toHaveBeenCalledTimes(2); // initial check + locked recheck inside trx!
     expect(trx.raw).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['sms_offers', '9415550111']);
     expect(trx.raw).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), ['p:9415550111']);
-    expect(campInsert._state.inserts[0]).toMatchObject({ mode: 'shadow', status: 'open', slot_date: '2026-12-22', slot_start: '10:00', slot_end: '11:30' });
+    expect(campInsert._state.inserts[0]).toMatchObject({ mode: 'shadow', status: 'open', cancel_generation: 1, slot_date: '2026-12-22', slot_start: '10:00', slot_end: '11:30' });
     expect(offerInsert._state.inserts[0]).toMatchObject({ campaign_id: 'camp-99', status: 'shadow', phone_last10: '9415550111', offered_end: '11:00' });
     expect(lockedPrefs.select).toHaveBeenCalledWith('customer_id', 'sms_enabled', 'appointment_notify_primary', 'service_reminder_24h');
 
@@ -368,7 +369,11 @@ describe('onVisitCancelledForAutofill guards', () => {
     const restoreCamp = makeChain([], { returningRows: [{ id: 'camp-99' }] });
     const restoreOffers = makeChain([]);
     const restoreCalls = [restoreCamp, restoreOffers];
-    const invalidated = await cancelAutofill.invalidateRestoredVisitCampaign('job-9', { conn: jest.fn(() => restoreCalls.shift()), now });
+    const restoreTrx = jest.fn(() => restoreCalls.shift());
+    const restoreConn = jest.fn();
+    restoreConn.transaction = jest.fn(async (cb) => cb(restoreTrx));
+    const invalidated = await cancelAutofill.invalidateRestoredVisitCampaign('job-9', { conn: restoreConn, now });
+    expect(restoreConn.transaction).toHaveBeenCalledTimes(1);
     expect(invalidated).toBe(1);
     expect(restoreCamp._state.updates[0]).toMatchObject({ status: 'cancelled', skip_reason: 'cancelled_visit_restored' });
     expect(restoreOffers._state.updates[0]).toMatchObject({ status: 'cancelled', closed_reason: 'cancelled_visit_restored' });
@@ -614,7 +619,16 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
         candidate: {
           dayOpen: () => true,
           preferences: { blackout: null, mowing: null },
-          service: { id: 'v-sec-mow', customer_id: 'cust-1', service_type: 'Lawn Care Service', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
+          service: { id: 'v-sec-mow', customer_id: 'cust-1', scheduled_date: '2026-12-24', service_type: 'Lawn Care Service', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
+        },
+      },
+      {
+        day: '2026-12-24',
+        row: { id: 'v-sec-override-open', customer_id: 'cust-3', property_id: 'prop-sec-3', phone: '9415550090', window_start: '13:00:00' },
+        candidate: {
+          dayOpen: () => false, // Primary home mowed Tue, but secondary home overrides mowing to Thu!
+          preferences: { blackout: null, mowing: { blocked_weekdays: [2] } },
+          service: { id: 'v-sec-override-open', customer_id: 'cust-3', scheduled_date: '2026-12-24', service_type: 'Lawn Care Service', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
         },
       },
       {
@@ -623,21 +637,36 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
         candidate: {
           dayOpen: () => true,
           preferences: { blackout: null, mowing: null },
-          service: { id: 'v-sec-blk', customer_id: 'cust-2', service_type: 'Pest Control', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
+          service: { id: 'v-sec-blk', customer_id: 'cust-2', scheduled_date: '2026-12-24', service_type: 'Pest Control', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
+        },
+      },
+      {
+        day: '2026-12-24',
+        row: { id: 'v-unreviewed', customer_id: 'cust-4', property_id: null, phone: '9415550091', window_start: '13:00:00' },
+        candidate: {
+          dayOpen: () => true,
+          preferences: { blackout: null, mowing: null },
+          service: { id: 'v-unreviewed', customer_id: 'cust-4', scheduled_date: '2026-12-24', service_type: 'Pest Control', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly', status: 'pending', source_action: require('../services/call-booking-source-actions').OFFICE_REVIEW_PENDING_SOURCE_ACTIONS[0], customer_confirmed: false },
         },
       },
     ];
-    const propPrefsSpy = jest.fn(async (custId) => (custId === 'cust-1'
-      ? { blackout: null, mowing: { blocked_weekdays: [2] } } // Tue 2026-12-22 blocked by secondary mowing day!
-      : { blackout: { start: '2026-12-20', end: '2026-12-25' }, mowing: null }));
-    analyzeGapCandidate.mockReturnValueOnce({ routeFits: [] });
+    const propPrefsSpy = jest.fn(async (custId) => {
+      if (custId === 'cust-1') return { blackout: null, mowing: { blocked_weekdays: [2] } }; // Tue 2026-12-22 blocked!
+      if (custId === 'cust-3') return { blackout: null, mowing: { blocked_weekdays: [4] } }; // Thu only -> Tue OPEN!
+      return { blackout: { start: '2026-12-20', end: '2026-12-25' }, mowing: null };
+    });
+    analyzeGapCandidate
+      .mockReturnValueOnce({ routeFits: [{ windowStart: '10:00', windowEnd: '11:00', estimatedArrival: '10:00', estimatedDeparture: '11:00', addedDriveMinutes: 6 }] })
+      .mockReturnValueOnce({ routeFits: [] });
     const calls = [
       makeChain([]), makeChain([]), makeChain([]),
       makeChain([
         { customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true, service_reminder_24h: true },
         { customer_id: 'cust-2', sms_enabled: true, appointment_notify_primary: true, service_reminder_24h: true },
+        { customer_id: 'cust-3', sms_enabled: true, appointment_notify_primary: true, service_reminder_24h: true },
       ]),
       makeChain([]), // scheduled_service_addons for v-sec-mow
+      makeChain([]), // scheduled_service_addons for v-sec-override-open
       makeChain([]), // scheduled_service_addons for v-sec-blk
     ];
     const picked = await cancelAutofill.findCancellationFillCandidates(jest.fn(() => calls.shift()), cancelledVisit, slot, {
@@ -650,15 +679,17 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
       },
     });
     expect(propPrefsSpy).toHaveBeenCalledWith('cust-1', 'Lawn Care Service', expect.any(Function), expect.objectContaining({ propertyId: 'prop-sec-1' }));
+    expect(propPrefsSpy).toHaveBeenCalledWith('cust-3', 'Lawn Care Service', expect.any(Function), expect.objectContaining({ propertyId: 'prop-sec-3' }));
     expect(propPrefsSpy).toHaveBeenCalledWith('cust-2', 'Pest Control', expect.any(Function), expect.objectContaining({ propertyId: 'prop-sec-2' }));
-    expect(analyzeGapCandidate).toHaveBeenCalledTimes(1); // v-sec-mow stopped by mowing dayOpen; v-sec-blk checked with secondary blackout!
+    expect(analyzeGapCandidate).toHaveBeenCalledTimes(2); // v-sec-mow blocked; v-unreviewed filtered pre-rank; v-sec-override-open + v-sec-blk checked!
     expect(analyzeGapCandidate).toHaveBeenCalledWith(expect.objectContaining({ preferences: expect.objectContaining({ blackout: { start: '2026-12-20', end: '2026-12-25' } }) }), expect.any(Array), expect.any(Object));
-    expect(picked).toEqual([]);
+    expect(picked.map((p) => p.scheduledServiceId)).toEqual(['v-sec-override-open']);
 
     // Locked revalidation uses planVisitCandidate (catching add-on / seasonal / mowing rejections) and excludes rescheduled co-visits.
     process.env.GATE_CANCEL_AUTOFILL_SMS = 'shadow';
     const cancelledRecheck = makeChain([{ status: 'cancelled', technician_id: 'tech-1', scheduled_date: '2026-12-22', window_start: '10:00:00' }]);
     const burstRecheck = makeChain(['job-lock']);
+    const lockRestoreCount = makeChain([], { countVal: 0 });
     const cooldownRecheck = makeChain([]);
     const smsOfferRecheck = makeChain([]);
     const lockedVisits = makeChain([{
@@ -677,7 +708,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
     const lockedPrefs = makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true, service_reminder_24h: true }]);
     const lockedAddOns = makeChain([{ scheduled_service_id: 'svc-addon', service_id: 7, service_name: 'Termite', service_key_snapshot: 'termite' }]);
     const campInsert = makeChain([], { returningRows: [{ id: 'camp-lock' }] });
-    const trxCalls = [cancelledRecheck, burstRecheck, cooldownRecheck, smsOfferRecheck, lockedVisits, coVisitsRecheck, lockedPrefs, lockedAddOns, campInsert];
+    const trxCalls = [cancelledRecheck, burstRecheck, lockRestoreCount, cooldownRecheck, smsOfferRecheck, lockedVisits, coVisitsRecheck, lockedPrefs, lockedAddOns, campInsert];
     const trx = jest.fn(() => trxCalls.shift());
     trx.raw = jest.fn(async () => ({}));
     const outerCalls = [
