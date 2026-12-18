@@ -173,14 +173,16 @@ describe('wrapUp key in the context', () => {
     await waitFor(() => expect(reads(/reentry-defaults/).map((r) => r.path.split('?')[1])).toEqual(['applicationsRecorded=1']));
   });
 
-  test('Phase 1 on (fastCompletePhase1: true): collapses wrap-up to 1 line, removes Saw something button, and preserves Spot & flag inside Wrap-up', async () => {
+  test('Phase 1 on (fastCompletePhase1: true): collapses wrap-up to 1 line, removes Saw something button, and shows Send an estimate bar for admin above Wrap-up', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-1', role: 'admin' }));
     await openSheet({ request: makeRequest({ contextExtra: { fastCompletePhase1: true } }) });
-    const wrap = await screen.findByRole('region', { name: 'Wrap-up summary' });
+    const estimateBar = await screen.findByRole('region', { name: 'Send an estimate' });
+    const wrap = screen.getByRole('region', { name: 'Wrap-up summary' });
     const zoneMap = screen.getByRole('region', { name: 'Treatment zone map' });
-    expect(zoneMap.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(zoneMap.compareDocumentPosition(estimateBar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(estimateBar.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Saw something/i })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit wrap-up' }));
-    expect(screen.getByRole('button', { name: 'Spot & flag for office' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Spot & flag for office' })).toBeNull();
   });
 
   test('inline follow-up & review composer stays aligned above Wrap-up without extra expand click and untouched payload/SMS stay byte-identical', async () => {

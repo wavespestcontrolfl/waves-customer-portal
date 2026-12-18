@@ -6623,9 +6623,9 @@ const ReviewService = {
    *
    * @returns {{allowed: boolean, outcome?: string, nextAllowedAt?: *}}
    */
-  async checkUnscheduledAskGates(customerId, { isAsk = true, staffComposer = false } = {}) {
+  async checkUnscheduledAskGates(customerId, { isAsk = true, staffComposer = false, allowActiveSequence } = {}) {
     if (!isAsk) return { allowed: true };
-    if (!staffComposer && await this._activeCadenceFor(customerId)) return { allowed: false, outcome: "in_cadence" };
+    if (!staffComposer && !allowActiveSequence && await this._activeCadenceFor(customerId)) return { allowed: false, outcome: "in_cadence" };
 
     if (!staffComposer) {
       const thirtyDaysAgo = Date.now() - 30 * 86400000;
@@ -6690,7 +6690,7 @@ const ReviewService = {
     skipLegacyFollowup = false,
     canonicalTemplate = false,
     strictChannel = false,
-    staffComposer,
+    staffComposer, allowActiveSequence,
   }) {
     const customer = customerArg
       || (customerId ? await db("customers").where({ id: customerId }).first() : null);
@@ -6713,7 +6713,7 @@ const ReviewService = {
       // reuse, and the active-cadence block. getDeliveredAskStats ignores them.
       const isAsk = OUTREACH.isAskTemplate(templateId);
 
-      const gate = await this.checkUnscheduledAskGates(cid, { isAsk, staffComposer: Boolean(staffComposer) });
+      const gate = await this.checkUnscheduledAskGates(cid, { isAsk, staffComposer: Boolean(staffComposer), allowActiveSequence });
       if (!gate.allowed) {
         return { outcome: gate.outcome, nextAllowedAt: gate.nextAllowedAt };
       }

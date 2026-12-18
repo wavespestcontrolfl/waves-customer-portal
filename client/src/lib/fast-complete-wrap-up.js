@@ -15,16 +15,17 @@ import {
 import { completionInvoicePrediction } from './completion-invoice-prediction';
 import { nextVisitNoteFields } from './completion-next-visit-note';
 import { composerHasCustomReviewDays, visitComposerBodyFields, visitComposerProblem } from './visit-followup-composer';
+import {
+  GRASS_KEY_SET,
+  SPOT_FLAG_CHOICES,
+  SPOT_FLAG_KEY_SET,
+  SPOT_FLAG_NOTE_MAX,
+  observationKeyValid,
+} from './field-finding-presets';
 
+export { SPOT_FLAG_CHOICES, SPOT_FLAG_NOTE_MAX };
 export const REENTRY_MAX = 1440;
-export const SPOT_FLAG_NOTE_MAX = 300;
-export const SPOT_FLAG_CHOICES = [
-  { key: 'lawn_care', label: 'Lawn Care' },
-  { key: 'pest_control', label: 'Pest Control' },
-  { key: 'tree_shrub', label: 'Tree & Shrub' },
-  { key: 'other', label: 'Other yard issue' },
-];
-const SPOT_FLAG_KEY_SET = new Set(SPOT_FLAG_CHOICES.map((c) => c.key));
+const PHOTO_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const ADJUSTED_RANGE_MESSAGE = 'Adjusted time on site must be 1–720 minutes.';
 export const REVIEW_TIME_MISSING_MESSAGE = 'Choose a review request time.';
 
@@ -86,9 +87,15 @@ export function spotFlagFields(spotFlag) {
   const note = typeof spotFlag.note === 'string'
     ? spotFlag.note.replace(/\s+/g, ' ').trim().slice(0, SPOT_FLAG_NOTE_MAX)
     : '';
+  const obsKey = typeof spotFlag.observationKey === 'string' ? spotFlag.observationKey.trim() : '';
+  const grass = serviceKey === 'lawn_care' && typeof spotFlag.grassType === 'string' ? spotFlag.grassType.trim().toLowerCase() : '';
+  const pid = typeof spotFlag.photoId === 'string' ? spotFlag.photoId.trim().toLowerCase() : '';
   return {
     fieldSpotFlag: {
       serviceKey,
+      ...(observationKeyValid(serviceKey, obsKey) ? { observationKey: obsKey } : {}),
+      ...(GRASS_KEY_SET.has(grass) ? { grassType: grass } : {}),
+      ...(PHOTO_UUID_RE.test(pid) ? { photoId: pid } : {}),
       ...(note ? { note } : {}),
     },
   };

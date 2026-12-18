@@ -10,6 +10,7 @@ import { getAdminUser } from '../../lib/adminAuth';
 import { wrapUpComposerSummary, wrapUpExpandLabel } from '../../lib/visit-followup-composer';
 import { computeSecondsLeft } from '../../hooks/useUndoSendStage';
 import FastCompleteWrapUp from './FastCompleteWrapUp';
+import SendEstimateBar from './SendEstimateBar';
 import { ActionFeedback, Button, cn } from '../ui';
 import { Chip } from './FastCompleteParts';
 import '../../styles/tech-workflow.css';
@@ -117,6 +118,12 @@ export const hotspotMemoryFromContext = (data) => (Array.isArray(data?.hotspotMe
 export const recentCustomerCommsFromContext = (data) => (Array.isArray(data?.recentCustomerComms)
   ? data.recentCustomerComms.map((line) => String(line || '').trim()).filter(Boolean)
   : []);
+export const fieldFindingContextFromContext = (data) => (data?.fieldFindingContext && typeof data.fieldFindingContext === 'object'
+  ? {
+    ownedServiceKeys: Array.isArray(data.fieldFindingContext.ownedServiceKeys) ? data.fieldFindingContext.ownedServiceKeys : [],
+    hasGrassType: data.fieldFindingContext.hasGrassType === true,
+  }
+  : null);
 export function customerRequestFromContext(data) {
   const r = data?.customerRequest;
   if (!r || typeof r !== 'object') return null;
@@ -363,27 +370,33 @@ export function CollapsibleWrapUp({ wrapUp, enabled = true, hideComposer }) {
 
   if (open) {
     return (
-      <div className="tech-speed-wrapup-open">
-        <div className="tech-visit-section-head">
-          <span className="tech-visit-muted">Wrap-up options</span>
-          <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded="true" onClick={() => setOpen(false)}>
-            Hide wrap-up
-          </Button>
+      <>
+        <SendEstimateBar wrapUp={wrapUp} />
+        <div className="tech-speed-wrapup-open">
+          <div className="tech-visit-section-head">
+            <span className="tech-visit-muted">Wrap-up options</span>
+            <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded="true" onClick={() => setOpen(false)}>
+              Hide wrap-up
+            </Button>
+          </div>
+          <FastCompleteWrapUp wrapUp={wrapUp} hideComposer={hideComposer} />
         </div>
-        <FastCompleteWrapUp wrapUp={wrapUp} hideComposer={hideComposer} />
-      </div>
+      </>
     );
   }
   return (
-    <section className="tech-speed-bar" aria-label="Wrap-up summary">
-      <div className="tech-speed-bar-text">
-        <strong className="tech-speed-bar-title">Wrap-up</strong>
-        <span className="tech-visit-muted">{summary}</span>
-      </div>
-      <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded="false" onClick={() => setOpen(true)}>
-        {wrapUpToggleText(composerMeta, hideComposer)}
-      </Button>
-    </section>
+    <>
+      <SendEstimateBar wrapUp={wrapUp} />
+      <section className="tech-speed-bar" aria-label="Wrap-up summary">
+        <div className="tech-speed-bar-text">
+          <strong className="tech-speed-bar-title">Wrap-up</strong>
+          <span className="tech-visit-muted">{summary}</span>
+        </div>
+        <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded="false" onClick={() => setOpen(true)}>
+          {wrapUpToggleText(composerMeta, hideComposer)}
+        </Button>
+      </section>
+    </>
   );
 }
 
