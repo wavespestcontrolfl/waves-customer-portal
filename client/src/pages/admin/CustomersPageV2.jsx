@@ -37,7 +37,7 @@ import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 // - Quick-add (POST /admin/customers) — phone duplicate check returns
 //   409. Confirm the modal surfaces the conflict cleanly with a
 //   "merge with existing?" path or a clear error.
-import { Fragment, Suspense, useState, useEffect, useRef, useId } from "react";
+import { Suspense, useState, useEffect, useRef, useId } from "react";
 import { useLocation, useSearchParams, useNavigate, useOutletContext } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminTableViews } from "../../hooks/useAdminTableViews";
@@ -45,6 +45,7 @@ import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
 import { MissingPanelCode, lazyPanel } from "../../components/LazyPanel";
 import { isChunkError, trackStaffImport } from "../../lib/staleChunkReload";
 import {
+  ChevronDown,
   Filter,
   MapPinned,
   MessageSquare,
@@ -1000,8 +1001,9 @@ const ADMIN_ONLY_VIEWS = new Set(["intelligence", "map"]);
 // bookmarks, but hidden from the visible Customers header (owner 2026-12-01).
 const HIDDEN_CUSTOMER_VIEWS = new Set(["map", "intelligence"]);
 
-function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin }) {
+function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin, compact }) {
   const density = useUiDensity();
+  if (compact) return <h1 className="sr-only">Customers</h1>;
   const views = VIEWS.filter((v) => !HIDDEN_CUSTOMER_VIEWS.has(v.key) && (isAdmin || !ADMIN_ONLY_VIEWS.has(v.key)));
   const activeConfig = VIEWS.find((v) => v.key === view) || views[0];
 
@@ -1036,16 +1038,80 @@ function PhoneListOptions({ children }) {
   );
 }
 
-function CustomerDirectoryToolbar({
-  isMobile, enabled,
-  search, onSearchChange,
-  activeFilterCount, onFilter,
-  sortDir, onSortDirChange,
-  workspaceMode,
-  visibleColumns, onVisibleColumnsChange,
-  savedViewController, onApplySavedView,
-  onReset,
+function PhoneDirectoryControls({
+  search, onSearchChange, filterButton, onAdd, onReset, count, children,
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const optionsId = useId();
+  const results = <span className="u-nums">{count}</span>;
+  return (
+    <section aria-label="Customers controls" className="directory-phone-controls">
+      <div className="flex items-center gap-2">
+        <label className="c360-search-field min-w-0 flex-1">
+          <Search size={18} aria-hidden />
+          <Input type="search" aria-label="Customers search" placeholder="Search"
+            value={search} onChange={(event) => onSearchChange(event.target.value)} />
+        </label>
+        {filterButton}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {!onReset && results}
+        <Button variant="ghost" aria-expanded={expanded} aria-controls={optionsId}
+          onClick={() => setExpanded(!expanded)}>
+          List options <ChevronDown size={16} aria-hidden />
+        </Button>
+        <Button onClick={onAdd}><UserPlus size={16} aria-hidden /> Add Customer</Button>
+      </div>
+      <div id={optionsId} hidden={!expanded}>
+        <div className="directory-phone-options flex flex-wrap items-end gap-2">{children}</div>
+      </div>
+      {onReset && <div className="flex items-center justify-between gap-2">
+        {results}
+        <Button variant="secondary" onClick={onReset}>Reset filters</Button>
+      </div>}
+    </section>
+  );
+}
+
+function DirectoryListOptions({
+  sortDir, onSortDirChange, visibleColumns, onVisibleColumnsChange,
+  savedViewController, onApplySavedView,
+}) {
+  return (
+    <>
+      <Field label="Sort" className="w-40">
+        <Select
+          aria-label="Customers sort"
+          value={sortDir}
+          onChange={(event) => onSortDirChange(event.target.value)}
+        >
+          <option value="asc">Name A–Z</option>
+          <option value="desc">Name Z–A</option>
+        </Select>
+      </Field>
+      <TableColumnPicker
+        label="Customers"
+        columns={CUSTOMER_TABLE_COLUMNS}
+        visibleColumns={visibleColumns}
+        onChange={onVisibleColumnsChange}
+      />
+      {savedViewController && (
+        <TableSavedViews
+          label="Customers"
+          controller={savedViewController}
+          onApply={onApplySavedView}
+        />
+      )}
+    </>
+  );
+}
+
+function CustomerDirectoryToolbar({
+  view, isMobile, enabled, compact, count, onAdd,
+  search, onSearchChange, activeFilterCount, onFilter, onReset,
+  ...listOptions
+}) {
+  if (view !== "directory") return null;
   const filterButton = (
     <Button
       variant="secondary"
@@ -1084,7 +1150,16 @@ function CustomerDirectoryToolbar({
     );
   }
 
-  const Options = isMobile ? PhoneListOptions : Fragment;
+  const canReset = Boolean(search.trim()) || activeFilterCount > 0;
+  const options = <DirectoryListOptions {...listOptions} />;
+  if (compact) {
+    return (
+      <PhoneDirectoryControls search={search} onSearchChange={onSearchChange} filterButton={filterButton}
+        onAdd={onAdd} onReset={canReset ? onReset : null} count={count}>
+        {options}
+      </PhoneDirectoryControls>
+    );
+  }
   return (
     <div className="mb-4">
       <TableToolbar
@@ -1093,36 +1168,10 @@ function CustomerDirectoryToolbar({
         onSearchChange={onSearchChange}
         searchPlaceholder="Search customers..."
         onReset={onReset}
-        canReset={Boolean(search.trim()) || activeFilterCount > 0}
+        canReset={canReset}
       >
         {filterButton}
-        <Options>
-        <Field label="Sort" className="w-40">
-          <Select
-            aria-label="Customers sort"
-            value={sortDir}
-            onChange={(event) => onSortDirChange(event.target.value)}
-          >
-            <option value="asc">Name A–Z</option>
-            <option value="desc">Name Z–A</option>
-          </Select>
-        </Field>
-        {workspaceMode && (
-          <TableColumnPicker
-            label="Customers"
-            columns={CUSTOMER_TABLE_COLUMNS}
-            visibleColumns={visibleColumns}
-            onChange={onVisibleColumnsChange}
-          />
-        )}
-        {savedViewController && (
-          <TableSavedViews
-            label="Customers"
-            controller={savedViewController}
-            onApply={onApplySavedView}
-          />
-        )}
-        </Options>
+        {isMobile ? <PhoneListOptions>{options}</PhoneListOptions> : options}
       </TableToolbar>
     </div>
   );
@@ -1221,13 +1270,15 @@ function customerDirectoryPageSize(tableControlsActive, selectedPageSize) {
   return tableControlsActive ? selectedPageSize : 500;
 }
 
-function customerTableMode(searchParams, { view, workspaceMode }) {
+function customerTableMode(searchParams, { view, workspaceMode, isAdmin, isMobile }) {
   const tableControlsRequested = searchParams.get("tableControls") !== "0";
   const workspaceTableControls = tableControlsRequested && workspaceMode;
   const healthRisk = searchParams.get("healthRisk");
   const homeNotes = searchParams.get("homeNotes");
+  const tableControlsEnabled = workspaceTableControls && view === "directory";
   return {
-    tableControlsEnabled: workspaceTableControls && view === "directory",
+    tableControlsEnabled,
+    compactDirectory: tableControlsEnabled && isMobile && isAdmin,
     savedViewsEnabled: searchParams.get("savedViews") === "1" && workspaceTableControls,
     explicitHealthRisk: CUSTOMER_HEALTH_RISKS.has(healthRisk) ? healthRisk : null,
     explicitHomeNotes: homeNotes === "missing" || homeNotes === "has" ? homeNotes : null,
@@ -1299,14 +1350,16 @@ function sameDirectory(previous, current) {
   return previous && JSON.stringify(JSON.parse(previous).slice(1)) === JSON.stringify(JSON.parse(current).slice(1));
 }
 
-function directoryCount(exact, suggested) {
+function directoryCounts(exact, suggested, compact, preview, error) {
   const count = (n, label) => `${n} ${label}${n === 1 ? "" : "s"}`;
-  return suggested > 0 ? `${exact} exact · ${count(suggested, "suggestion")}` : count(exact, "result");
+  const text = suggested > 0 ? `${exact} exact · ${count(suggested, "suggestion")}` : count(exact, "result");
+  if (compact) return { toolbar: preview || error ? null : text };
+  return { list: <div className="u-nums text-ui-caption text-ink-tertiary text-right mb-3 mt-3">{text}</div> };
 }
 
 function CustomerDirectoryView({
-  preview, view,
-  totalCustomers, approximateCount,
+  preview, view, compact, count,
+  totalCustomers,
   workspaceMode,
   isMobile,
   sortBy,
@@ -1357,9 +1410,7 @@ function CustomerDirectoryView({
           />
         )}
         {preview || <>
-        <div className="u-nums text-ui-caption text-ink-tertiary text-right mb-3 mt-3">
-          {directoryCount(totalCustomers, approximateCount)}
-        </div>
+        {count}
         {/* Desktop table header */}
         {!workspaceMode && !isMobile && (
           <div
@@ -1418,6 +1469,7 @@ function CustomerDirectoryView({
           </Card>
         ) : workspaceMode ? (
           <CustomerDirectoryTable
+            compact={compact}
             customers={filteredSorted.map((customer) => ({
               ...customer,
               address: directoryAddress(customer),
@@ -2279,10 +2331,11 @@ export default function CustomersPageV2() {
   // Profile sheets on other surfaces keep their current presentation.
   const {
     tableControlsEnabled,
+    compactDirectory,
     savedViewsEnabled,
     explicitHealthRisk,
     explicitHomeNotes,
-  } = customerTableMode(searchParams, customerRoute);
+  } = customerTableMode(searchParams, { ...customerRoute, isMobile, isAdmin });
   const directoryActive = view === "directory" && !selected360Id && !isNewCustomerRoute;
   const context = useOutletContext();
   const outlet = location.search ? null : context;
@@ -2766,11 +2819,11 @@ export default function CustomersPageV2() {
     savedViewApplication,
   ]);
 
-  const handleSort = (key) => {
+  const handleSort = (key, direction) => {
     setTableState((current) => ({
       ...current,
       sortBy: key,
-      sortDir: current.sortBy === key && current.sortDir === "asc" ? "desc" : "asc",
+      sortDir: direction ?? (current.sortBy === key && current.sortDir === "asc" ? "desc" : "asc"),
       page: 1,
       scrollTop: 0,
     }));
@@ -2789,6 +2842,8 @@ export default function CustomersPageV2() {
     isMobile, settledQuery, loadCustomers, loadPipeline, page, setPage, tableControlsEnabled, loadAbortRef, loadSeqRef,
     loading: loading && !hasLoadedRef.current,
   });
+
+  const counts = directoryCounts(totalCustomers, approximateCount, compactDirectory, directory.preview, error);
 
   const handleDeleteCustomer = async (customerId, customerName) => {
     if (!window.confirm(archiveConfirmMessage(customerName))) return;
@@ -2975,37 +3030,31 @@ export default function CustomersPageV2() {
     >
       {/* ======================= HEADER ======================= */}
       <CustomersCommandHeader
+        compact={compactDirectory}
         view={view}
         onViewChange={changeView}
         onAddCustomer={() => openAddCustomer()}
         isAdmin={isAdmin}
       />
-      {view === "directory" && (
-        <CustomerDirectoryToolbar
-          isMobile={isMobile}
-          enabled={tableControlsEnabled}
-          search={search}
-          onSearchChange={setSearch}
-          activeFilterCount={activeFilterCount}
-          onFilter={() => setShowFilters(true)}
-          sortDir={sortDir}
-          onSortDirChange={(nextSortDir) => {
-            setTableState((current) => ({
-              ...current,
-              sortBy: "lastName",
-              sortDir: nextSortDir,
-              page: 1,
-              scrollTop: 0,
-            }));
-          }}
-          workspaceMode={workspaceMode}
-          visibleColumns={visibleColumns}
-          onVisibleColumnsChange={setVisibleColumns}
-          savedViewController={savedViewController}
-          onApplySavedView={applySavedView}
-          onReset={resetTableFilters}
-        />
-      )}
+      <CustomerDirectoryToolbar
+        view={view}
+        compact={compactDirectory}
+        onAdd={() => openAddCustomer()}
+        count={counts.toolbar}
+        isMobile={isMobile}
+        enabled={tableControlsEnabled}
+        search={search}
+        onSearchChange={setSearch}
+        activeFilterCount={activeFilterCount}
+        onFilter={() => setShowFilters(true)}
+        sortDir={sortDir}
+        onSortDirChange={(direction) => handleSort("lastName", direction)}
+        visibleColumns={visibleColumns}
+        onVisibleColumnsChange={setVisibleColumns}
+        savedViewController={savedViewController}
+        onApplySavedView={applySavedView}
+        onReset={resetTableFilters}
+      />
 
       {/* Context-specific mobile stage picker */}
       <div className="sm:hidden">
@@ -3051,10 +3100,11 @@ export default function CustomersPageV2() {
       </div>
       {/* ======================= DIRECTORY ======================= */}
       <CustomerDirectoryView
+        compact={compactDirectory}
+        count={counts.list}
         preview={directory.preview}
         view={view}
         totalCustomers={totalCustomers}
-        approximateCount={approximateCount}
         workspaceMode={workspaceMode}
         isMobile={isMobile}
         sortBy={sortBy}
