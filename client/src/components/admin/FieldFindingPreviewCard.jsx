@@ -2,6 +2,8 @@
 // Read-only office yard-finding preview card shown inside EstimateToolViewV2 and Leads.
 // Visual photo inspection, privacy warnings, and customer visibility controls live in EstimateSendDialog.
 import React, { useState } from 'react';
+import { Button } from '../ui';
+import { postFieldFindingPhotoSetting } from './FieldFindingSendSection';
 
 export function useFieldFindingPreview() {
   const [est, setEst] = useState(null);
@@ -36,6 +38,25 @@ function visibilityStatusText(active, activeEdit) {
   return active.showPhotoToCustomer ? 'Yard photo approved for customer view (manage in Send).' : 'Photo hidden from customer — inspect and enable in Send.';
 }
 
+function PhotoTakedownButton({ active, estimateId, status, state }) {
+  const [removing, setRemoving] = useState(false);
+  const [err, setErr] = useState('');
+  if (status !== 'accepted' || !estimateId || !active.hasPhoto || active.photoRemoved || !active.showPhotoToCustomer || !active.gateMode || active.gateMode === 'off') return null;
+  const onRemove = async () => {
+    setRemoving(true); setErr('');
+    try {
+      const res = await postFieldFindingPhotoSetting(estimateId, { removePhoto: true });
+      if (res?.fieldFinding && state?.setFromEdit) state.setFromEdit({ ...active, ...res.fieldFinding });
+    } catch (e) { setErr(e.message); } finally { setRemoving(false); }
+  };
+  return (
+    <div className="mt-2">
+      <Button type="button" variant="secondary" disabled={removing} onClick={onRemove}>Remove photo from customer view</Button>
+      {err && <div role="alert" className="mt-1 text-14 text-red-700">{err}</div>}
+    </div>
+  );
+}
+
 export default function FieldFindingPreviewCard({ finding, state, leadId, editEstimateId = null, editMode = null }) {
   const activeEdit = editEstimateId || editMode?.id || null;
   const active = resolveFinding(finding, state, leadId, activeEdit);
@@ -55,6 +76,7 @@ export default function FieldFindingPreviewCard({ finding, state, leadId, editEs
           {active.note && <div className="mt-1 text-zinc-600">Office note: {active.note}</div>}
           {active.hasPhoto && !active.photoUrl && <div className="mt-1 text-zinc-500">Photo attached (preview unavailable)</div>}
           <div className="mt-1 text-14 text-zinc-500">{visibilityStatusText(active, activeEdit)}</div>
+          <PhotoTakedownButton active={active} estimateId={activeEdit} status={editMode?.status} state={state} />
         </div>
       </div>
     </div>

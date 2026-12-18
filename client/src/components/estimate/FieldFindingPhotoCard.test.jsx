@@ -118,7 +118,12 @@ describe('FieldFindingSendSection & FieldFindingPreviewCard gated admin controls
     expect(onSendNow).toHaveBeenCalledTimes(1);
   });
 
-  it('FieldFindingPreviewCard stays read-only on the editor and directs staff to Send for photo privacy controls', () => {
+  it('FieldFindingPreviewCard stays read-only on drafts/sent and offers takedown-only Remove photo on accepted estimates', async () => {
+    const fetchMock = vi.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true, fieldFinding: { showPhotoToCustomer: false, photoRemoved: true } }),
+    });
+    const setFromEdit = vi.fn();
     const baseFinding = {
       serviceKey: 'lawn_care',
       serviceLabel: 'Lawn Care',
@@ -128,18 +133,25 @@ describe('FieldFindingSendSection & FieldFindingPreviewCard gated admin controls
       gateMode: 'pilot',
     };
     const { rerender } = render(
-      <FieldFindingPreviewCard state={{ est: baseFinding }} editMode={{ id: 'est-9', status: 'draft' }} />,
+      <FieldFindingPreviewCard state={{ est: baseFinding, setFromEdit }} editMode={{ id: 'est-9', status: 'draft' }} />,
     );
     expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove photo from customer view' })).toBeNull();
     expect(screen.getByText(/inspect and enable in Send/i)).toBeInTheDocument();
 
     rerender(
-      <FieldFindingPreviewCard state={{ est: { ...baseFinding, showPhotoToCustomer: true } }} editMode={{ id: 'est-9', status: 'sent' }} />,
+      <FieldFindingPreviewCard state={{ est: { ...baseFinding, showPhotoToCustomer: true }, setFromEdit }} editMode={{ id: 'est-9', status: 'accepted' }} />,
     );
     expect(screen.getByText(/approved for customer view/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove photo from customer view' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      '/api/admin/estimates/est-9/field-finding-photo',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ removePhoto: true }) }),
+    ));
+    expect(setFromEdit).toHaveBeenCalledWith(expect.objectContaining({ photoRemoved: true, showPhotoToCustomer: false }));
 
     rerender(
-      <FieldFindingPreviewCard state={{ est: { ...baseFinding, gateMode: 'off' } }} editMode={{ id: 'est-9', status: 'draft' }} />,
+      <FieldFindingPreviewCard state={{ est: { ...baseFinding, gateMode: 'off' }, setFromEdit }} editMode={{ id: 'est-9', status: 'draft' }} />,
     );
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.getByText(/Office preview only/)).toBeInTheDocument();

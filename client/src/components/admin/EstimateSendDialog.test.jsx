@@ -675,7 +675,8 @@ describe('saved estimate send confirmation',()=>{
   expect(toggle).not.toBeDisabled();
   fireEvent.click(screen.getByRole('radio',{name:'Email',exact:true}));
   fireEvent.click(toggle);
-  expect(screen.getByRole('button',{name:'Confirm scheduled send'})).toBeDisabled();
+  expect(screen.getByRole('button',{name:'Cancel'})).toBeDisabled();
+  expect(screen.getByRole('button',{name:'Close'})).toBeDisabled();
   resolvePhotoPost();
   await waitFor(()=>expect(screen.getByRole('checkbox',{name:/Show photo to customer/i})).toBeChecked());
   await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm scheduled send'})).not.toBeDisabled());

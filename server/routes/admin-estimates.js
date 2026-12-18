@@ -2222,7 +2222,10 @@ async function sendPreviewHandler(req, res, next) {
     const onsiteOffer = await require('../services/onsite-assessment-treat-today').buildSendPreviewOffer(db, estimate);
     if (onsiteOffer) preview.onsiteAssessmentOffer = onsiteOffer;
     const yardFinding = await fieldFindingPub.buildYardFindingSendPreview(db, estimate);
-    if (yardFinding) preview.fieldFinding = yardFinding;
+    if (yardFinding) {
+      preview.fieldFinding = yardFinding;
+      if (yardFinding.marketingSmsBlockReason && !preview.smsBlockReason) preview.smsBlockReason = yardFinding.marketingSmsBlockReason;
+    }
     res.set('Cache-Control', 'private, no-store').json(preview);
   } catch (err) { next(err); }
 }

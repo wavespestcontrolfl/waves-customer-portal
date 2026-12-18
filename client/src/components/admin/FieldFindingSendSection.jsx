@@ -146,7 +146,7 @@ export default function FieldFindingSendSection({ estimateId, preview, expectedE
         <span className="text-14 text-ink-secondary">{statusLabel}</span>
       </div>
       {ff.thirdPartyPayerWarning && <ActionFeedback error>{ff.thirdPartyPayerWarning}</ActionFeedback>}
-      {ff.marketingSmsBlockReason && (
+      {ff.marketingSmsBlockReason && !preview?.smsBlockReason && (
         <div role="status" className="rounded-xs border-hairline border-zinc-300 bg-white px-3 py-2 text-14 text-ink-secondary">
           Marketing text unavailable: {ff.marketingSmsBlockReason}
         </div>
