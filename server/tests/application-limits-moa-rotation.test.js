@@ -33,11 +33,14 @@ function chain({ rows = [], first: firstVal } = {}) {
 }
 
 describe('Pack 4 — parseMoaGroups & moaGroupsOverlap', () => {
-  test('splits multi-group MOA strings and strips label prefixes/parentheticals', () => {
+  test('splits multi-group MOA strings, normalizes IRAC 3 -> 3A, and rejects unrecognized prose like N/A', () => {
     expect(parseMoaGroups('Group 28 + 4A')).toEqual(['28', '4A']);
     expect(parseMoaGroups('Group 28 + Group 4A')).toEqual(['28', '4A']);
     expect(parseMoaGroups('IRAC Group 4A (Neonicotinoids)')).toEqual(['4A']);
     expect(parseMoaGroups('FRAC 11 / 3')).toEqual(['11', '3']);
+    expect(parseMoaGroups('Group 3', { family: 'irac' })).toEqual(['3A']);
+    expect(parseMoaGroups('N/A')).toEqual([]);
+    expect(parseMoaGroups('Unknown')).toEqual([]);
     expect(moaGroupsOverlap('Group 28 + 4A', 'Group 4A')).toBe(true);
     expect(moaGroupsOverlap('Group 28 + 4A', 'Group 28')).toBe(true);
     expect(moaGroupsOverlap('Group 28 + 4A', 'Group 3A')).toBe(false);
@@ -157,6 +160,29 @@ describe('Pack 4 — evaluateMoaRotation', () => {
     expect(res.current).toBe(2);
   });
 
+  test('compatible igr category counts toward IRAC 3A streak, legacy IRAC Group 3 normalizes to 3A, N/A never resets, and HRAC 3 never counts toward FRAC 3', () => {
+    const limit3A = { match_type: 'moa_group', match_value: 'Group 3A', limit_type: 'moa_rotation_max' };
+    const pyrethroid = { name: 'Talstar', moa_group: 'Group 3A', category: 'insecticide' };
+    const igrAndLegacy = [
+      { moa_group: 'Group 3A + 7A', category: 'igr', application_date: '2026-10-15', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { moa_group: 'N/A', category: 'insecticide', application_date: '2026-10-01', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { moa_group: 'Group 3', category: 'insecticide', application_date: '2026-09-01', property_id: 'prop-A', visit_service_line: 'lawn' },
+    ];
+    const resIrac = evaluateMoaRotation(limit3A, 2, igrAndLegacy, pyrethroid, { propertyId: 'prop-A' });
+    expect(resIrac.violated).toBe(true);
+    expect(resIrac.current).toBe(2);
+
+    const limitFrac3 = { match_type: 'moa_group', match_value: 'Group 3', limit_type: 'moa_rotation_max' };
+    const fungicide = { name: 'Propiconazole', frac_group: '3', category: 'fungicide' };
+    const hrac3Only = [
+      { hrac_group: '3', category: null, application_date: '2026-10-15', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { hrac_group: '3', category: null, application_date: '2026-09-15', property_id: 'prop-A', visit_service_line: 'lawn' },
+    ];
+    const resFrac = evaluateMoaRotation(limitFrac3, 2, hrac3Only, fungicide, { propertyId: 'prop-A' });
+    expect(resFrac.violated).toBeFalsy();
+    expect(resFrac.current).toBe(0);
+  });
+
   test('without propertyId, another property rotation does NOT hide a consecutive streak on property A', () => {
     const history = [
       { moa_group: 'Group 3A', application_date: '2026-10-20', property_id: 'prop-B', visit_service_line: 'lawn' },
@@ -219,7 +245,7 @@ describe('Pack 4 — checkLimits MOA query scoping', () => {
     expect(moaQuery.calls).toContainEqual(['leftJoin', 'service_records as sr_moa', 'pah.service_record_id', 'sr_moa.id']);
     expect(moaQuery.calls.some((c) => c[0] === 'select' && c.includes('sr_moa.service_line as visit_service_line'))).toBe(true);
     expect(moaQuery.calls.some((c) => c[0] === 'select' && c.includes('ss_moa.service_line as visit_service_line'))).toBe(false);
-    expect(moaQuery.calls).toContainEqual(['whereRaw', 'LOWER(COALESCE(pah.category, pc.category)) = ?', ['insecticide']]);
+    expect(moaQuery.calls.some((c) => c[0] === 'whereRaw' && String(c[1]).includes('LOWER(COALESCE(pah.category, pc.category)) IN') && Array.isArray(c[2]) && c[2].includes('insecticide') && c[2].includes('igr'))).toBe(true);
     expect(moaQuery.calls).toContainEqual(['where', 'pah.application_date', '<=', '2026-11-01']);
     expect(moaQuery.calls).toContainEqual(['whereNotNull', 'pah.moa_group']);
     expect(moaQuery.calls).toContainEqual(['orWhereNotNull', 'pc.irac_group']);

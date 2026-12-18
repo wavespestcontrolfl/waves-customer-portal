@@ -279,47 +279,109 @@ function scopeHistoryToTreatment(query, database, { propertyId, excludeScheduled
   return query;
 }
 
-function parseMoaGroups(raw) {
+const FAMILY_COMPATIBLE_CATEGORIES = {
+  irac: ['insecticide', 'igr', 'miticide', 'termiticide', 'rodenticide', 'insecticide/miticide', 'insecticide_miticide'],
+  frac: ['fungicide'],
+  hrac: ['herbicide'],
+};
+
+function categoryResistanceFamily(category) {
+  const norm = String(category || '').trim().toLowerCase();
+  if (!norm) return null;
+  if (/\bfungicid/.test(norm)) return 'frac';
+  if (/\bherbicid/.test(norm)) return 'hrac';
+  if (/\b(?:insecticid|miticid|acaricid|termiticid|rodenticid|igr\b)/.test(norm)) return 'irac';
+  return null;
+}
+
+function normalizeMoaCode(rawPart, family = null) {
+  const cleaned = String(rawPart || '')
+    .replace(/\b(?:IRAC|FRAC|HRAC|MOA|GROUP|GROUPS|GRP)\b/gi, '')
+    .replace(/[:#-]/g, ' ')
+    .trim()
+    .toUpperCase();
+  if (!cleaned) return null;
+  // Reject non-codes ("N/A", "Unknown", prose) while accepting standard IRAC/FRAC/HRAC codes
+  // like "3A", "4A", "28", "11", "M5", "BM01", "P01", "U12", "UN", "UNB".
+  const match = cleaned.match(/^(?:(\d{1,2})([A-F])?|([A-Z]{1,2}\d{1,2}[A-Z]?)|(UN[A-Z]?))$/);
+  if (!match) return null;
+  if (match[1]) {
+    const num = match[1];
+    const sub = match[2] || (family === 'irac' && num === '3' ? 'A' : '');
+    return `${num}${sub}`;
+  }
+  return match[3] || match[4] || null;
+}
+
+function parseMoaGroups(raw, { family = null } = {}) {
   if (!raw) return [];
   const cleaned = String(raw).replace(/\([^)]*\)/g, ' ');
   const parts = cleaned.split(/[+,;/&]|(?:\band\b)/i);
   const out = [];
   for (const part of parts) {
-    const token = part
-      .replace(/\b(?:IRAC|FRAC|HRAC|MOA|GROUP|GRP)\b/gi, '')
-      .replace(/[:#-]/g, ' ')
-      .trim()
-      .toUpperCase()
-      .replace(/\s+/g, ' ');
+    const explicitFamily = /\bIRAC\b/i.test(part) ? 'irac'
+      : (/\bFRAC\b/i.test(part) ? 'frac' : (/\bHRAC\b/i.test(part) ? 'hrac' : family));
+    const token = normalizeMoaCode(part, explicitFamily);
     if (token && !out.includes(token)) out.push(token);
   }
   return out;
 }
 
-function moaGroupsOverlap(a, b) {
-  const setA = parseMoaGroups(a);
+function moaGroupsOverlap(a, b, { family = null } = {}) {
+  const setA = parseMoaGroups(a, { family });
   if (!setA.length) return false;
-  const setB = new Set(parseMoaGroups(b));
+  const setB = new Set(parseMoaGroups(b, { family }));
   return setA.some((token) => setB.has(token));
 }
 
-function extractMoaTokens(record) {
+function extractTypedMoaTokens(record) {
   if (!record || typeof record !== 'object') return [];
-  const rawFields = [
-    record.moa_group,
-    record.catalog_moa_group,
-    record.irac_group,
-    record.frac_group,
-    record.hrac_group,
-    record.hrac_group_secondary,
+  const catFamily = categoryResistanceFamily(record.category || record.product_category);
+  const typedSources = [
+    ['irac', record.irac_group],
+    ['frac', record.frac_group],
+    ['hrac', record.hrac_group],
+    ['hrac', record.hrac_group_secondary],
+    [catFamily || 'moa', record.moa_group],
+    [catFamily || 'moa', record.catalog_moa_group],
   ];
   const out = [];
-  for (const field of rawFields) {
-    for (const token of parseMoaGroups(field)) {
-      if (!out.includes(token)) out.push(token);
+  const seen = new Set();
+  for (const [family, field] of typedSources) {
+    if (!field) continue;
+    const rawStr = String(field);
+    const inferred = family !== 'moa' ? family
+      : (/\bIRAC\b/i.test(rawStr) ? 'irac' : (/\bFRAC\b/i.test(rawStr) ? 'frac' : (/\bHRAC\b/i.test(rawStr) ? 'hrac' : 'moa')));
+    for (const code of parseMoaGroups(rawStr, { family: inferred === 'moa' ? null : inferred })) {
+      const key = `${inferred}:${code}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push({ family: inferred, code, key });
+      }
     }
   }
   return out;
+}
+
+function extractMoaTokens(record, targetFamily = null) {
+  const typed = extractTypedMoaTokens(record);
+  const filtered = targetFamily
+    ? typed.filter((t) => t.family === targetFamily || t.family === 'moa')
+    : typed;
+  const out = [];
+  for (const t of filtered) {
+    if (!out.includes(t.code)) out.push(t.code);
+  }
+  return out;
+}
+
+function productResistanceFamily(product) {
+  const fromCat = categoryResistanceFamily(product?.category);
+  if (fromCat) return fromCat;
+  if (product?.irac_group) return 'irac';
+  if (product?.frac_group) return 'frac';
+  if (product?.hrac_group || product?.hrac_group_secondary) return 'hrac';
+  return null;
 }
 
 function normalizeMoaServiceLine(line, serviceType) {
@@ -336,7 +398,8 @@ function resolveOptsMoaServiceLine(opts) {
 }
 
 async function loadMoaHistory(database, customerId, product, proposedDate, opts) {
-  if (!extractMoaTokens(product).length) return [];
+  const targetFamily = productResistanceFamily(product);
+  if (!extractMoaTokens(product, targetFamily).length) return [];
   const query = database('property_application_history as pah')
     .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
     .leftJoin('service_records as sr_moa', 'pah.service_record_id', 'sr_moa.id')
@@ -352,7 +415,17 @@ async function loadMoaHistory(database, customerId, product, proposedDate, opts)
     })
     .where('pah.application_date', '<=', etCalendarDayOf(proposedDate))
     .whereNull('pah.retracted_at');
-  if (product.category) {
+  const compatibleCategories = targetFamily ? FAMILY_COMPATIBLE_CATEGORIES[targetFamily] : null;
+  if (compatibleCategories) {
+    query.where(function matchFamilyCategory() {
+      this.whereRaw(
+        `LOWER(COALESCE(pah.category, pc.category)) IN (${compatibleCategories.map(() => '?').join(', ')})`,
+        compatibleCategories,
+      ).orWhere(function uncategorizedLegacy() {
+        this.whereNull('pah.category').whereNull('pc.category');
+      });
+    });
+  } else if (product.category) {
     const normalizedCategory = String(product.category).trim().toLowerCase();
     query.where(function matchCategory() {
       this.whereRaw('LOWER(COALESCE(pah.category, pc.category)) = ?', [normalizedCategory])
@@ -382,20 +455,42 @@ async function loadMoaHistory(database, customerId, product, proposedDate, opts)
 }
 
 async function loadMoaLimits(database, product) {
-  const productTokens = new Set(extractMoaTokens(product));
+  const family = productResistanceFamily(product);
+  const productTokens = new Set(extractMoaTokens(product, family));
   if (!productTokens.size) return [];
   const rows = await database('product_limits').where({ match_type: 'moa_group' });
-  return rows.filter((row) => parseMoaGroups(row.match_value).some((tok) => productTokens.has(tok)));
+  return rows.filter((row) => parseMoaGroups(row.match_value, { family }).some((tok) => productTokens.has(tok)));
 }
 
-function groupMoaHistoryByVisit(moaHistory) {
+function rowProvesFamilyForReset(row, targetFamily) {
+  const rowCatFamily = categoryResistanceFamily(row?.category || row?.product_category);
+  if (targetFamily) {
+    if (rowCatFamily) return rowCatFamily === targetFamily;
+    if (targetFamily === 'irac') return Boolean(row?.irac_group);
+    if (targetFamily === 'frac') return Boolean(row?.frac_group);
+    if (targetFamily === 'hrac') return Boolean(row?.hrac_group || row?.hrac_group_secondary);
+    return false;
+  }
+  return Boolean(rowCatFamily);
+}
+
+function rowTokensForFamily(row, targetFamily) {
+  const rowCatFamily = categoryResistanceFamily(row?.category || row?.product_category);
+  if (targetFamily && rowCatFamily && rowCatFamily !== targetFamily) return [];
+  // Uncategorized legacy rows with `moa_group` (family 'moa') still count on the
+  // safe side, while contradicting typed columns (e.g. hrac_group on a frac check)
+  // are excluded by extractMoaTokens(row, targetFamily).
+  return extractMoaTokens(row, targetFamily);
+}
+
+function groupMoaHistoryByVisit(moaHistory, targetFamily = null) {
   const visits = [];
   const indexByKey = new Map();
   for (const app of moaHistory || []) {
     const day = etCalendarDayOf(app.application_date) || String(app.application_date || '');
     const propKey = treatedPropertyOfRow(app) || 'unplaced';
     const key = app.service_record_id ? `sr:${app.service_record_id}` : `day:${day}:prop:${propKey}`;
-    const tokens = extractMoaTokens(app);
+    const tokens = rowTokensForFamily(app, targetFamily);
     const existingIdx = indexByKey.get(key);
     if (existingIdx != null) {
       for (const tok of tokens) visits[existingIdx].tokens.add(tok);
@@ -413,37 +508,22 @@ function treatedPropertyOfRow(row) {
   return id == null || id === '' ? null : String(id);
 }
 
-function normalizedCategoryOf(row) {
-  const raw = row?.category || row?.product_category || null;
-  return raw ? String(raw).trim().toLowerCase() : null;
-}
-
-function rowHasResistanceFamilyEvidence(row, targetCategory) {
-  const cat = normalizedCategoryOf(row);
-  if (cat && targetCategory) return cat === targetCategory;
-  if (!targetCategory) return Boolean(cat);
-  // Uncategorized legacy rows must carry matching typed group column evidence
-  // (e.g. irac_group for insecticide, frac_group for fungicide, hrac_group for herbicide)
-  // before they may reset a known-category streak.
-  if (targetCategory === 'insecticide') return Boolean(row?.irac_group);
-  if (targetCategory === 'fungicide') return Boolean(row?.frac_group);
-  if (targetCategory === 'herbicide') return Boolean(row?.hrac_group || row?.hrac_group_secondary);
-  return false;
-}
-
-function visitProvesPropertyRotation(visit, propertyId, targetLine, targetCategory) {
+function visitProvesPropertyRotation(visit, propertyId, targetLine, targetFamily) {
   if (!visit.tokens.size) return false;
   return visit.rows.some((row) => {
     if (propertyId && treatedPropertyOfRow(row) !== String(propertyId)) return false;
-    if (targetCategory && !rowHasResistanceFamilyEvidence(row, targetCategory)) return false;
+    if (!rowProvesFamilyForReset(row, targetFamily)) return false;
+    if (!rowTokensForFamily(row, targetFamily).length) return false;
     if (!targetLine) return true;
     return normalizeMoaServiceLine(row.visit_service_line, row.visit_service_type) === targetLine;
   });
 }
 
-function resolveMoaTargetTokens(limit, product) {
-  const limitTokens = limit.match_type === 'moa_group' && limit.match_value ? parseMoaGroups(limit.match_value) : [];
-  const prodTokens = extractMoaTokens(product);
+function resolveMoaTargetTokens(limit, product, targetFamily = null) {
+  const limitTokens = limit.match_type === 'moa_group' && limit.match_value
+    ? parseMoaGroups(limit.match_value, { family: targetFamily })
+    : [];
+  const prodTokens = extractMoaTokens(product, targetFamily);
   if (limitTokens.length && prodTokens.length) {
     const shared = limitTokens.filter((tok) => prodTokens.includes(tok));
     if (shared.length) return shared;
@@ -451,7 +531,7 @@ function resolveMoaTargetTokens(limit, product) {
   return limitTokens.length ? limitTokens : prodTokens;
 }
 
-function countTokenStreakForLine(visits, token, propertyId, targetLine, targetCategory) {
+function countTokenStreakForLine(visits, token, propertyId, targetLine, targetFamily) {
   let consecutive = 0;
   for (const visit of visits) {
     if (visit.tokens.has(token)) {
@@ -460,15 +540,15 @@ function countTokenStreakForLine(visits, token, propertyId, targetLine, targetCa
         return !line || line === targetLine;
       });
       if (lineMatch) consecutive += 1;
-    } else if (visitProvesPropertyRotation(visit, propertyId, targetLine, targetCategory)) {
+    } else if (visitProvesPropertyRotation(visit, propertyId, targetLine, targetFamily)) {
       break;
     }
   }
   return consecutive;
 }
 
-function countTokenStreakForProperty(visits, token, propertyId, explicitLine, targetCategory) {
-  if (explicitLine) return countTokenStreakForLine(visits, token, propertyId, explicitLine, targetCategory);
+function countTokenStreakForProperty(visits, token, propertyId, explicitLine, targetFamily) {
+  if (explicitLine) return countTokenStreakForLine(visits, token, propertyId, explicitLine, targetFamily);
   const lines = new Set();
   for (const visit of visits) {
     for (const row of visit.rows) {
@@ -476,20 +556,20 @@ function countTokenStreakForProperty(visits, token, propertyId, explicitLine, ta
       if (line) lines.add(line);
     }
   }
-  if (!lines.size) return countTokenStreakForLine(visits, token, propertyId, null, targetCategory);
+  if (!lines.size) return countTokenStreakForLine(visits, token, propertyId, null, targetFamily);
   let best = 0;
   for (const line of lines) {
     const scoped = visits.filter((v) => v.rows.some((r) => {
       const rl = normalizeMoaServiceLine(r.visit_service_line, r.visit_service_type);
       return rl === null || rl === line;
     }));
-    best = Math.max(best, countTokenStreakForLine(scoped, token, propertyId, line, targetCategory));
+    best = Math.max(best, countTokenStreakForLine(scoped, token, propertyId, line, targetFamily));
   }
   return best;
 }
 
-function countTokenStreak(visits, token, propertyId, explicitLine, targetCategory) {
-  if (propertyId) return countTokenStreakForProperty(visits, token, propertyId, explicitLine, targetCategory);
+function countTokenStreak(visits, token, propertyId, explicitLine, targetFamily) {
+  if (propertyId) return countTokenStreakForProperty(visits, token, propertyId, explicitLine, targetFamily);
   const propertyIds = new Set();
   for (const visit of visits) {
     for (const row of visit.rows) {
@@ -497,14 +577,14 @@ function countTokenStreak(visits, token, propertyId, explicitLine, targetCategor
       if (pid) propertyIds.add(pid);
     }
   }
-  if (!propertyIds.size) return countTokenStreakForProperty(visits, token, null, explicitLine, targetCategory);
+  if (!propertyIds.size) return countTokenStreakForProperty(visits, token, null, explicitLine, targetFamily);
   let best = 0;
   for (const pid of propertyIds) {
     const scoped = visits.filter((v) => v.rows.some((r) => {
       const rpid = treatedPropertyOfRow(r);
       return rpid === null || rpid === pid;
     }));
-    best = Math.max(best, countTokenStreakForProperty(scoped, token, pid, explicitLine, targetCategory));
+    best = Math.max(best, countTokenStreakForProperty(scoped, token, pid, explicitLine, targetFamily));
   }
   return best;
 }
@@ -517,16 +597,16 @@ function formatMoaTargetLabel(limit, tokens, allTargetTokens) {
 }
 
 function evaluateMoaRotation(limit, limitValue, moaHistory, product, opts = {}) {
-  const targetTokens = resolveMoaTargetTokens(limit, product);
+  const targetFamily = productResistanceFamily(product);
+  const targetTokens = resolveMoaTargetTokens(limit, product, targetFamily);
   const max = limitValue;
   if (!targetTokens.length) return { violated: false, current: 0, max };
-  const visits = groupMoaHistoryByVisit(moaHistory);
+  const visits = groupMoaHistoryByVisit(moaHistory, targetFamily);
   const propertyId = opts?.propertyId || null;
   const explicitLine = resolveOptsMoaServiceLine(opts);
-  const targetCategory = product?.category ? String(product.category).trim().toLowerCase() : null;
   const streaks = targetTokens.map((token) => ({
     token,
-    count: countTokenStreak(visits, token, propertyId, explicitLine, targetCategory),
+    count: countTokenStreak(visits, token, propertyId, explicitLine, targetFamily),
   }));
   const violated = streaks.filter((s) => s.count >= max);
   if (violated.length) {
