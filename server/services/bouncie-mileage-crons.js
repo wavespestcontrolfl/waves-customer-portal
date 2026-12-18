@@ -9,8 +9,22 @@ const cron = require('../utils/scheduled-cron');
 const db = require('../models/db');
 const logger = require('./logger');
 const mileageService = require('./bouncie-mileage');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, addETDays } = require('../utils/datetime-et');
 const { fillRecentTripCoordinates } = require('./mileage-trip-coords');
+const { runExclusive } = require('../utils/cron-lock');
+
+async function runLockedAutoMatch(sinceDays, label) {
+  const sinceDate = etDateString(addETDays(new Date(), -sinceDays));
+  const lockRes = await runExclusive('bouncie-mileage-auto-match', () => (
+    mileageService.autoMatchUnclassifiedTrips({ sinceDate })
+  ));
+  if (lockRes?.skipped) {
+    logger.info(`[bouncie-crons] ${label} skipped (${lockRes.reason || 'locked'})`);
+    return;
+  }
+  const r = lockRes || { scanned: 0, autoTagged: 0, ratePending: 0, promoted: 0 };
+  logger.info(`[bouncie-crons] ${label}: ${r.autoTagged} tagged, ${r.ratePending} rate-pending, ${r.promoted} promoted (${r.scanned} scanned)`);
+}
 
 /**
  * Initialize all Bouncie mileage cron jobs.
@@ -46,8 +60,11 @@ function initBouncieMileageCrons() {
       }
 
       // Copy GPS start/end points from the trip-data log into trips that lack coordinates (never throws).
-      // Before the summary and the 01:40 trip link, which read those coordinates.
+      // Before auto-matching, the summary, and the 01:40 trip link, which read those coordinates.
       await fillRecentTripCoordinates(db);
+      try { await runLockedAutoMatch(3, 'Daily auto-match'); } catch (err) {
+        logger.error(`[bouncie-crons] Daily auto-match error: ${err.message}`);
+      }
 
       // Compute daily summaries for all vehicles that had trips yesterday
       const vehiclesWithTrips = await db('mileage_log')
@@ -111,90 +128,8 @@ function initBouncieMileageCrons() {
   // ── Weekly Sunday 3:00 AM ET — Re-attempt job matching on unmatched trips ──
   cron.schedule('0 3 * * 0', async () => {
     logger.info('[bouncie-crons] Weekly job re-matching started');
-
     try {
-      // Find trips from the past 7 days with no customer match
-      const sevenDaysAgo = new Date();
-      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-      const startDate = sevenDaysAgo.toISOString().split('T')[0];
-
-      const unmatchedTrips = await db('mileage_log')
-        .whereNull('customer_id')
-        .where('trip_date', '>=', startDate)
-        .whereNotNull('end_lat')
-        .whereNotNull('end_lng')
-        // Never overwrite an operator's explicit classification. BOTH operator
-        // methods are excluded: 'manual_review' (Tax Center) and 'manual' (the
-        // admin-mileage reclassify route) — a hand-confirmed trip with no
-        // customer must not be re-stamped as a job_match_suggested.
-        .whereNotIn('classification_method', ['manual', 'manual_review'])
-        .whereNot('purpose', 'personal');
-
-      let matched = 0;
-
-      for (const trip of unmatchedTrips) {
-        try {
-          const tripDate = !trip.trip_date
-            ? etDateString()
-            : typeof trip.trip_date === 'string'
-              ? trip.trip_date
-              : trip.trip_date.toISOString().split('T')[0];
-
-          const jobMatch = await mileageService.matchTripToJob(
-            parseFloat(trip.end_lat),
-            parseFloat(trip.end_lng),
-            tripDate
-          );
-
-          if (jobMatch) {
-            // Attach the job context so the operator can review with it, but
-            // do NOT auto-classify as business or write a deduction — a
-            // proximity match is a SUGGESTION, not substantiation. The trip
-            // stays unclassified at $0 until confirmed in the Tax Center
-            // mileage review (PR #2931). Auto-deducting on a geographic match
-            // turned false matches into tax deductions without review.
-            // Re-assert the same guards as the load query IN the UPDATE — an
-            // operator could classify this trip while matchTripToJob ran, and
-            // an id-only update would overwrite their manual review with an
-            // automated suggestion. A zero-row update means someone got there
-            // first; don't count it.
-            const changed = await db('mileage_log')
-              .where('id', trip.id)
-              .whereNull('customer_id')
-              .whereNotIn('classification_method', ['manual', 'manual_review'])
-              .whereNot('purpose', 'personal')
-              .update({
-                customer_id: jobMatch.customer_id,
-                job_id: jobMatch.job_id,
-                classification_method: 'job_match_suggested',
-                classification_notes: `Suggested business — re-matched: ${jobMatch.customer_name} (${jobMatch.distance_m}m, weekly cron). Confirm in Tax Center.`,
-                updated_at: db.fn.now(),
-              });
-            if (changed) matched++;
-          }
-        } catch (err) {
-          logger.error(`[bouncie-crons] Re-match failed for trip ${trip.id}: ${err.message}`);
-        }
-      }
-
-      // Recompute daily summaries for affected dates
-      if (matched > 0) {
-        const affectedDates = await db('mileage_log')
-          .where('trip_date', '>=', startDate)
-          .whereNotNull('equipment_id')
-          .distinct('equipment_id', 'trip_date');
-
-        for (const row of affectedDates) {
-          try {
-            const dateStr = typeof row.trip_date === 'string'
-              ? row.trip_date
-              : row.trip_date.toISOString().split('T')[0];
-            await mileageService.computeDailySummary(row.equipment_id, dateStr);
-          } catch (_) {}
-        }
-      }
-
-      logger.info(`[bouncie-crons] Weekly re-matching complete: ${matched}/${unmatchedTrips.length} trips matched`);
+      await runLockedAutoMatch(7, 'Weekly re-matching');
     } catch (err) {
       logger.error(`[bouncie-crons] Weekly re-matching error: ${err.message}`);
     }
