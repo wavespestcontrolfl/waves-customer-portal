@@ -83,3 +83,11 @@ test('the 5 AM event normalizer is retired and no longer registered', () => {
   const matches = cron.schedule.mock.calls.filter(([, callback]) => callback.toString().includes('normalizeBatch'));
   expect(matches).toEqual([]);
 });
+
+test('paid DataForSEO rank, AI Overview, and link-indexer sweeps run weekly on Sunday alongside daily free GSC/GBP syncs', () => {
+  expect(registrationFor('RankTracker.trackRanks')[0]).toBe('0 2 * * 0');
+  expect(registrationFor('AIOverviewTracker.trackDaily')[0]).toBe('30 2 * * 0');
+  expect(registrationFor('link-prospect-indexer')[0]).toBe('0 5 * * 0');
+  expect(registrationFor('SearchConsole.syncAllDomains')[0]).toBe('0 6 * * *');
+  expect(registrationFor('GoogleBusiness.syncPerformanceDaily')[0]).toBe('30 6 * * *');
+});
