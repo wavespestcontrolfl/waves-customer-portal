@@ -58,7 +58,12 @@ jest.mock('../services/stripe-invoice-state', () => ({
 }));
 jest.mock('../services/stripe-pricing', () => ({ computeChargeAmount: jest.fn() }));
 jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => false), gates: {} }));
-jest.mock('../services/invoice-helpers', () => ({ INVOICE_UNCOLLECTIBLE_STATUSES: ['void'], invoiceAmountDue: jest.fn() }));
+jest.mock('../services/invoice-helpers', () => ({
+  INVOICE_UNCOLLECTIBLE_STATUSES: ['void'],
+  invoiceAmountDue: jest.fn(),
+  invoiceWithdrawnFromCustomer: jest.fn(() => false),
+  invoicePrincipalCents: jest.fn(() => 0),
+}));
 jest.mock('../utils/portal-url', () => ({ publicPortalUrl: jest.fn(() => 'https://portal.test') }));
 jest.mock('../services/payment-lifecycle-email', () => ({ sendRefundIssued: jest.fn() }));
 jest.mock('../services/receipt-delivery-queue', () => ({}));
@@ -71,6 +76,11 @@ jest.mock('../services/stripe', () => ({
   retrievePaymentIntent: jest.fn(async (piId) => ({ id: piId, metadata: {} })),
   // The unstamped recurring-card backstop re-reads the intent live.
   retrieveSetupIntent: jest.fn(async (id) => ({ id, metadata: {} })),
+  assertNoInvoiceChargeReconciliationPending: jest.fn(async () => {}),
+  parkInvoiceForSavedCardReconciliation: jest.fn(async () => {}),
+  savedCardClaimIsStale: jest.fn(() => false),
+  promoteStaleSavedCardClaim: jest.fn(async () => true),
+  resolveSettledInvoiceSavedCardChargeAttempt: jest.fn(async () => false),
 }));
 jest.mock('../services/appointment-card-request', () => ({
   completeSecureCardCaptureFromWebhook: jest.fn(),
@@ -83,6 +93,7 @@ jest.mock('../services/recurring-card-on-file', () => ({
 }));
 jest.mock('../routes/estimate-public', () => ({
   findLinkedUpcomingAppointment: jest.fn(async () => ({ id: 'appt_test' })),
+  isEstimateAcceptActive: jest.fn(() => true),
 }));
 jest.mock('../services/payer', () => ({ resolveForInvoice: jest.fn(async () => null) }));
 jest.mock('../services/payment-method-consents', () => ({
@@ -669,5 +680,286 @@ describe('unstamped recurring-card backstop re-reads the intent live', () => {
     expect(context.extra.reasonCode).toBe('setup_intent_lookup_failed');
     expect(JSON.stringify(context)).not.toContain('PrivateStripeWord');
     expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ processed: true }));
+  });
+});
+
+describe('expected-retry Sentry severity and fingerprint separation (NODE-EXPRESS-3N / NODE-EXPRESS-2A)', () => {
+  const StripeService = require('../services/stripe');
+  const { savedCardAttemptMatchesPaymentIntent } = require('../routes/stripe-webhook-helpers');
+
+  function savedCardActiveDb() {
+    const update = jest.fn().mockResolvedValue(1);
+    const ledger = ledgerBuilder({ update });
+    const invoice = {
+      id: 'inv_retry_1',
+      customer_id: 'cust_retry_1',
+      status: 'sent',
+      stripe_payment_intent_id: 'pi_retry_1',
+    };
+    const attempt = {
+      id: 'attempt_active_1',
+      invoice_id: invoice.id,
+      status: 'claimed',
+      stripe_payment_intent_id: 'pi_retry_1',
+    };
+    db.mockImplementation((table) => {
+      if (table === 'stripe_webhook_events') return ledger;
+      if (table === 'invoices') {
+        return { where: jest.fn().mockReturnThis(), first: jest.fn(async () => invoice) };
+      }
+      if (table === 'stripe_invoice_charge_attempts') {
+        const q = {
+          where: jest.fn(() => q),
+          whereIn: jest.fn(() => q),
+          whereNull: jest.fn(() => q),
+          forUpdate: jest.fn(() => q),
+          orderBy: jest.fn(() => q),
+          first: jest.fn(async () => attempt),
+        };
+        return q;
+      }
+      if (table === 'payments') {
+        const q = { where: jest.fn(() => q), whereIn: jest.fn(() => q), first: jest.fn(async () => null) };
+        return q;
+      }
+      if (table === 'stripe_orphan_charges') {
+        const q = {
+          insert: jest.fn(() => q),
+          onConflict: jest.fn(() => q),
+          ignore: jest.fn(async () => []),
+        };
+        return q;
+      }
+      throw new Error(`Unexpected db table: ${table}`);
+    });
+    return { update, invoice, attempt };
+  }
+
+  test('young payment_intent.succeeded active saved-card claim race logs at info in a split bucket while still returning 500 for Stripe retry', async () => {
+    const { update } = savedCardActiveDb();
+    savedCardAttemptMatchesPaymentIntent.mockReturnValueOnce(true);
+    StripeService.savedCardClaimIsStale.mockReturnValueOnce(false);
+    StripeService.resolveSettledInvoiceSavedCardChargeAttempt.mockResolvedValueOnce(false);
+    mockConstructEvent.mockReturnValue({
+      id: 'evt_pi_race_young',
+      type: 'payment_intent.succeeded',
+      created: Math.floor(Date.now() / 1000) - 20,
+      data: {
+        object: {
+          id: 'pi_retry_1',
+          amount: 7717,
+          amount_received: 7717,
+          payment_method_types: ['card'],
+          metadata: {
+            source: 'admin_card_on_file',
+            waves_invoice_id: 'inv_retry_1',
+            saved_card_attempt_id: 'attempt_active_1',
+          },
+        },
+      },
+    });
+
+    expect((await postWebhook()).status).toBe(500);
+    expect(update).toHaveBeenCalledWith({
+      error: 'Saved-card charge attempt attempt_active_1 is still active; retry succeeded webhook',
+    });
+    expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ processed: true }));
+    expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+    const [capturedErr, context] = Sentry.captureException.mock.calls[0];
+    expect(capturedErr.message).toBe('stripe-webhook handler failure (payment_intent.succeeded)');
+    expect(context).toEqual({
+      level: 'info',
+      tags: { area: 'stripe-webhook', retryClass: 'expected_retry' },
+      extra: {
+        eventType: 'payment_intent.succeeded',
+        eventId: 'evt_pi_race_young',
+        errorName: 'Error',
+        errorCode: 'saved_card_attempt_active',
+        retryClass: 'expected_retry',
+        reasonCode: 'saved_card_attempt_active',
+      },
+      fingerprint: [
+        'stripe-webhook-handler',
+        'payment_intent.succeeded',
+        'Error',
+        'expected_retry',
+        'saved_card_attempt_active',
+      ],
+    });
+  });
+
+  test.each([
+    ['stale (>10 min)', () => Math.floor(Date.now() / 1000) - 11 * 60],
+    ['missing created timestamp', () => undefined],
+    ['bogus future skew (>5 min ahead)', () => Math.floor(Date.now() / 1000) + 6 * 60],
+  ])('payment_intent.succeeded active saved-card claim escalates to error when event is %s', async (_label, createdFn) => {
+    const { update } = savedCardActiveDb();
+    savedCardAttemptMatchesPaymentIntent.mockReturnValueOnce(true);
+    StripeService.savedCardClaimIsStale.mockReturnValueOnce(false);
+    StripeService.resolveSettledInvoiceSavedCardChargeAttempt.mockResolvedValueOnce(false);
+    mockConstructEvent.mockReturnValue({
+      id: 'evt_pi_race_stuck',
+      type: 'payment_intent.succeeded',
+      created: createdFn(),
+      data: {
+        object: {
+          id: 'pi_retry_1',
+          amount: 7717,
+          amount_received: 7717,
+          payment_method_types: ['card'],
+          metadata: {
+            source: 'admin_card_on_file',
+            waves_invoice_id: 'inv_retry_1',
+            saved_card_attempt_id: 'attempt_active_1',
+          },
+        },
+      },
+    });
+
+    expect((await postWebhook()).status).toBe(500);
+    expect(update).toHaveBeenCalledWith({
+      error: 'Saved-card charge attempt attempt_active_1 is still active; retry succeeded webhook',
+    });
+    expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ processed: true }));
+    const [, context] = Sentry.captureException.mock.calls[0];
+    expect(context.level).toBe('error');
+    expect(context.tags.retryClass).toBe('stuck_retry');
+    expect(context.extra.reasonCode).toBe('saved_card_attempt_stuck');
+    expect(context.fingerprint).toEqual([
+      'stripe-webhook-handler',
+      'payment_intent.succeeded',
+      'Error',
+      'stuck_retry',
+      'saved_card_attempt_stuck',
+    ]);
+  });
+
+  test('competing public PI racing an active saved-card attempt (double-charge risk) keeps full error severity and original fingerprint', async () => {
+    const { update } = savedCardActiveDb();
+    const inProgressErr = Object.assign(new Error('charge in progress'), {
+      code: 'STRIPE_CHARGE_IN_PROGRESS',
+      chargeAttemptId: 'attempt_other_9',
+    });
+    StripeService.assertNoInvoiceChargeReconciliationPending.mockRejectedValueOnce(inProgressErr);
+    mockConstructEvent.mockReturnValue({
+      id: 'evt_pi_competing',
+      type: 'payment_intent.succeeded',
+      created: Math.floor(Date.now() / 1000) - 10,
+      data: {
+        object: {
+          id: 'pi_public_competing',
+          amount: 7717,
+          amount_received: 7717,
+          payment_method_types: ['card'],
+          metadata: { waves_invoice_id: 'inv_retry_1' },
+        },
+      },
+    });
+
+    expect((await postWebhook()).status).toBe(500);
+    expect(update).toHaveBeenCalledWith({
+      error: 'Saved-card charge attempt attempt_other_9 is still active; retry succeeded webhook',
+    });
+    expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ processed: true }));
+    const [, context] = Sentry.captureException.mock.calls[0];
+    expect(context.level).toBeUndefined();
+    expect(context.tags).toEqual({ area: 'stripe-webhook' });
+    expect(context.fingerprint).toEqual(['stripe-webhook-handler', 'payment_intent.succeeded', 'Error']);
+  });
+
+  test('setup_intent.succeeded awaiting_accept logs at info while still returning 500 for Stripe retry', async () => {
+    const update = jest.fn().mockResolvedValue(1);
+    const ledger = ledgerBuilder({ update });
+    db.mockImplementation((table) => {
+      if (table === 'stripe_webhook_events') return ledger;
+      if (table === 'estimates') {
+        return {
+          where: jest.fn().mockReturnThis(),
+          first: jest.fn(async () => ({ id: 'estimate_pending', customer_id: 'cust_1', status: 'sent' })),
+        };
+      }
+      throw new Error(`Unexpected db table: ${table}`);
+    });
+    mockConstructEvent.mockReturnValue({
+      id: 'evt_setup_awaiting_accept',
+      type: 'setup_intent.succeeded',
+      created: Math.floor(Date.now() / 1000) - 15,
+      data: {
+        object: {
+          id: 'seti_awaiting_1',
+          payment_method: 'pm_test_1',
+          metadata: { purpose: 'estimate_recurring_card', estimate_id: 'estimate_pending' },
+        },
+      },
+    });
+
+    expect((await postWebhook()).status).toBe(500);
+    expect(update).toHaveBeenCalledWith({
+      error: 'recurring card capture for estimate estimate_pending is awaiting accept — retry later',
+    });
+    expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ processed: true }));
+    const [, context] = Sentry.captureException.mock.calls[0];
+    expect(context.level).toBe('info');
+    expect(context.tags).toEqual({
+      area: 'stripe-webhook',
+      setupIntentPurpose: 'estimate_recurring_card',
+      handlerBranch: 'estimate_recurring_card',
+      retryClass: 'expected_retry',
+    });
+    expect(context.fingerprint).toEqual([
+      'stripe-webhook-handler',
+      'setup_intent.succeeded',
+      'Error',
+      'estimate_recurring_card',
+      'expected_retry',
+      'awaiting_accept',
+    ]);
+  });
+
+  test('setup_intent.succeeded non-awaiting_accept expected_retry keeps default error severity', async () => {
+    const update = jest.fn().mockResolvedValue(1);
+    const ledger = ledgerBuilder({ update });
+    db.schema = { hasTable: jest.fn(async () => false) };
+    db.mockImplementation((table) => {
+      if (table === 'stripe_webhook_events') return ledger;
+      if (table === 'estimates') {
+        return {
+          where: jest.fn().mockReturnThis(),
+          first: jest.fn(async () => ({
+            id: 'estimate_accepted',
+            customer_id: 'cust_1',
+            status: 'accepted',
+            estimate_data: {},
+          })),
+        };
+      }
+      if (table === 'customers') {
+        return { where: jest.fn().mockReturnThis(), first: jest.fn(async () => ({ billing_mode: 'per_application' })) };
+      }
+      throw new Error(`Unexpected db table: ${table}`);
+    });
+    StripeService.retrieveSetupIntent.mockRejectedValueOnce(new Error('Stripe transient timeout'));
+    mockConstructEvent.mockReturnValue({
+      id: 'evt_setup_lookup_failed',
+      type: 'setup_intent.succeeded',
+      created: Math.floor(Date.now() / 1000) - 15,
+      data: {
+        object: {
+          id: 'seti_lookup_fail_1',
+          payment_method: 'pm_test_1',
+          metadata: { purpose: 'estimate_recurring_card', estimate_id: 'estimate_accepted' },
+        },
+      },
+    });
+
+    expect((await postWebhook()).status).toBe(500);
+    expect(update).toHaveBeenCalledWith({
+      error: expect.stringContaining('live read failed'),
+    });
+    expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ processed: true }));
+    const [, context] = Sentry.captureException.mock.calls[0];
+    expect(context.level).toBeUndefined();
+    expect(context.tags.retryClass).toBe('expected_retry');
+    expect(context.extra.reasonCode).toBe('setup_intent_lookup_failed');
   });
 });

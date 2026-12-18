@@ -1,0 +1,70 @@
+const {
+  extractVoiceCommands,
+  formatDictationNumbers,
+  normalizeSmsPunctuation,
+  validateProtectedFacts,
+  formatDictationDeterministic,
+} = require('../utils/dictation-format');
+
+describe('dictation-format (deterministic $0 layer)', () => {
+  test('transforms the exact 6:42 PM Toma screenshot message cleanly', () => {
+    const raw = "Two thirds of the way there. I'm going to circle back tomorrow morning at seven to finish up and do a double coat on the infested area, space or break. Do you have a gate code or garage door code so I can let myself in?";
+    const { text, commands } = formatDictationDeterministic(raw, { channel: 'sms' });
+    expect(commands.sendNow).toBe(false);
+    expect(commands.breaks).toBe(1);
+    expect(text).toBe(
+      "2/3 of the way there. I'm going to circle back tomorrow morning at 7 AM to finish up and do a double coat on the infested area.\n\nDo you have a gate code or garage door code so I can let myself in?",
+    );
+  });
+
+  test('handles spoken paragraph and line break commands without touching normal speech', () => {
+    expect(extractVoiceCommands('First part, break. Second part').text).toBe('First part.\n\nSecond part');
+    expect(extractVoiceCommands('First part new paragraph second part').text).toBe('First part.\n\nSecond part');
+    expect(extractVoiceCommands('Line one new line line two').text).toBe('Line one\nline two');
+    // Ordinary speech must NOT insert a paragraph break
+    expect(extractVoiceCommands("There's a break in the fence near the pool.").text)
+      .toBe("There's a break in the fence near the pool.");
+    expect(extractVoiceCommands('Taking a quick lunch break.').text)
+      .toBe('Taking a quick lunch break.');
+  });
+
+  test('strips trailing "send now" command but preserves normal "I can send now"', () => {
+    const cmd = extractVoiceCommands('All set for tomorrow morning at 7 AM, send now.');
+    expect(cmd.commands.sendNow).toBe(true);
+    expect(cmd.text).toBe('All set for tomorrow morning at 7 AM');
+
+    const safe = extractVoiceCommands('I can send now if you want.');
+    expect(safe.commands.sendNow).toBe(false);
+    expect(safe.text).toBe('I can send now if you want.');
+
+    expect(extractVoiceCommands('I cannot send now.').commands.sendNow).toBe(false);
+    expect(extractVoiceCommands('I can\u2019t send now.').commands.sendNow).toBe(false);
+  });
+
+  test('formats gate codes with leading zeros, decimals, fractions, times, and units without guessing AM/PM', () => {
+    expect(formatDictationNumbers('Gate code zero zero four seven')).toBe('Gate code 0047');
+    expect(formatDictationNumbers('Gate code zero four five pound')).toBe('Gate code 045#');
+    expect(formatDictationNumbers('Point zero six percent')).toBe('0.06%');
+    expect(formatDictationNumbers('Use one point zero six percent solution.')).toBe('Use 1.06% solution.');
+    expect(formatDictationNumbers('See you tomorrow morning at seven thirty AM.')).toBe('See you tomorrow morning at seven thirty AM.');
+    expect(formatDictationNumbers('See you tomorrow morning at seven thirty-five.')).toBe('See you tomorrow morning at seven thirty-five.');
+    expect(formatDictationNumbers('Used one and a half gallons in fifteen minutes')).toBe('Used 1.5 gallons in 15 minutes');
+    expect(formatDictationNumbers('Used twenty-one and a half gallons.')).toBe('Used 21.5 gallons.');
+    expect(formatDictationNumbers('Seven to nine tomorrow morning')).toBe('7-9 AM tomorrow morning');
+    expect(formatDictationNumbers('See you at seven thirty')).toBe('See you at 7:30');
+    // Never invent AM or PM when unstated
+    expect(formatDictationNumbers('Seven tomorrow')).toBe('Seven tomorrow');
+  });
+
+  test('normalizes curly quotes and em-dashes to GSM-7 while keeping accented names', () => {
+    expect(normalizeSmsPunctuation('Hi José — we’re “all set”…')).toBe('Hi José - we\'re "all set"...');
+  });
+
+  test('validateProtectedFacts blocks dropped numbers, gate codes, dollar amounts, or negations', () => {
+    expect(validateProtectedFacts('Gate code 0047, $61.33, I did not treat the backyard.', 'Gate code 0047, $61.33. I did not treat the backyard.')).toBe(true);
+    expect(validateProtectedFacts('See you at 2 PM, no wait 3 PM.', 'See you at 3 PM.')).toBe(true);
+    expect(validateProtectedFacts('Gate code 0047', 'Gate code 47')).toBe(false);
+    expect(validateProtectedFacts('Total is $61.33', 'Total is $61.00')).toBe(false);
+    expect(validateProtectedFacts('I did not treat the backyard.', 'I did treat the backyard.')).toBe(false);
+  });
+});

@@ -144,7 +144,7 @@ async function namedCustomerRow(knex, { customerId, serviceId }) {
     id = svc?.customer_id || null;
   }
   if (!id) return null;
-  return (await knex('customers').where({ id }).first('first_name', 'last_name')) || null;
+  return (await knex('customers').where({ id }).first('first_name', 'last_name', 'secondary_contact_name', 'company_name')) || null;
 }
 
 async function technicianNames(knex) {
@@ -294,7 +294,13 @@ async function buildDictationHints(context = {}, knex = db) {
   ]);
   const row = onScreenRow[0] || null;
   const customer = row
-    ? uniqueNames([cleanName(`${row.first_name || ''} ${row.last_name || ''}`), row.first_name, row.last_name])
+    ? uniqueNames([
+        cleanName(`${row.first_name || ''} ${row.last_name || ''}`),
+        row.first_name,
+        row.last_name,
+        row.secondary_contact_name,
+        row.company_name,
+      ])
     : [];
   const onScreen = personFrom(row);
   const ordered = uniquePeople([onScreen, ...people]);
@@ -317,7 +323,11 @@ async function buildDictationHints(context = {}, knex = db) {
   const keywords = uniqueNames([...(onScreenFirst.length > 1 ? [onScreenFirst] : []), ...surnames]).slice(0, KEYWORD_MAX);
   // Feeds respellRecordName (utils/name-spelling.js) once the clip is heard.
   const recordName = row ? { firstName: row.first_name || '', lastName: row.last_name || '' } : null;
-  return { prompt, keywords, recordName };
+  const cleanupContext = {
+    customerNames: customer,
+    staffNames: technicians.slice(0, 12),
+  };
+  return { prompt, keywords, recordName, cleanupContext };
 }
 
 module.exports = {
