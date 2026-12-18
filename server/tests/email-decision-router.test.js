@@ -325,7 +325,7 @@ describe('classifyEmailContent GATE_EMAIL_DECISION_ROUTER modes (off | shadow | 
             confidence: 0.94,
             probabilities: makeProbs({ marketing_newsletter: 0.94, other: 0.04, spam: 0.02 }),
           },
-          is_urgent: { type: 'noul', answer: 'no', confidence: 0.96 },
+          is_urgent: { type: 'noul', noul: 0.04, confidence: 0.96 },
         },
         usage: { total_input_tokens: 400, total_output_tokens: 0 },
       }),
@@ -364,7 +364,7 @@ describe('classifyEmailContent GATE_EMAIL_DECISION_ROUTER modes (off | shadow | 
             confidence: 0.93,
             probabilities: makeProbs({ marketing_newsletter: 0.93, other: 0.05, spam: 0.02 }),
           },
-          is_urgent: { type: 'noul', answer: 'no', confidence: 0.95 },
+          is_urgent: { type: 'noul', noul: 0.05, confidence: 0.95 },
         },
         usage: { total_input_tokens: 410, total_output_tokens: 0 },
       }),
@@ -641,7 +641,7 @@ describe('classifyEmailContent GATE_EMAIL_DECISION_ROUTER modes (off | shadow | 
       json: async () => ({
         answers: {
           category: { type: 'choice', choice: 'other', confidence: 0.70, probabilities: makeProbs({ other: 0.70, lead_inquiry: 0.30 }) },
-          is_urgent: { type: 'noul', answer: 'no', confidence: 0.95 },
+          is_urgent: { type: 'noul', noul: 0.05, confidence: 0.95 },
         },
         usage: { total_input_tokens: 100, total_output_tokens: 0 },
       }),
@@ -687,7 +687,7 @@ describe('classifyEmailContent GATE_EMAIL_DECISION_ROUTER modes (off | shadow | 
       json: async () => ({
         answers: {
           category: { type: 'choice', choice: 'other', confidence: 0.93, probabilities: makeProbs({ other: 0.93, spam: 0.04, marketing_newsletter: 0.03 }) },
-          is_urgent: { type: 'noul', answer: 'yes', confidence: 0.91 },
+          is_urgent: { type: 'noul', noul: 0.91, confidence: 0.91 },
         },
         usage: { total_input_tokens: 200, total_output_tokens: 0 },
       }),

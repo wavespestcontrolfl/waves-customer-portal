@@ -226,12 +226,20 @@ function checkUrgencyAnswer(urgentAnswer) {
   if (!urgentAnswer || typeof urgentAnswer !== 'object' || urgentAnswer.type !== 'noul') {
     return { ok: false, malformed: true, reason: 'invalid_urgency_shape' };
   }
+  const noul = urgentAnswer.noul;
   const conf = urgentAnswer.confidence;
-  if (typeof conf !== 'number' || !Number.isFinite(conf) || conf < 0 || conf > 1) {
+  if (typeof noul !== 'number' || !Number.isFinite(noul) || noul < 0 || noul > 1
+    || typeof conf !== 'number' || !Number.isFinite(conf) || conf < 0 || conf > 1) {
     return { ok: false, malformed: true, reason: 'invalid_urgency_confidence' };
   }
-  if (urgentAnswer.answer !== 'no') return { ok: false, malformed: false, reason: 'potentially_urgent' };
-  if (conf < ROUTER_DEFAULT_CONF_MIN) return { ok: false, malformed: false, reason: 'low_urgency_confidence' };
+  const notUrgentProb = 1 - noul;
+  if (Math.abs(Math.max(noul, notUrgentProb) - conf) > CHOICE_PROB_CONSISTENCY_TOLERANCE) {
+    return { ok: false, malformed: true, reason: 'inconsistent_urgency_confidence' };
+  }
+  if (noul >= 0.5) return { ok: false, malformed: false, reason: 'potentially_urgent' };
+  if (Math.min(notUrgentProb, conf) < ROUTER_DEFAULT_CONF_MIN) {
+    return { ok: false, malformed: false, reason: 'low_urgency_confidence' };
+  }
   return { ok: true, malformed: false, reason: null };
 }
 
