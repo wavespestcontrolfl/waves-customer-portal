@@ -599,7 +599,7 @@ describe('two-phase Route Fill 38/44 ruling and guards', () => {
     });
   });
 
-  test('Floor (>=44 weekly stops) drops to stop mode', () => {
+  test('Floor (>=44 weekly stops) drops to stop mode for legacy 1-tech window; multi-tech window uses open_stops', () => {
     const rec = {
       ...record(),
       core_corridor_zips: ['34201', '34202', '34211'],
@@ -617,6 +617,41 @@ describe('two-phase Route Fill 38/44 ruling and guards', () => {
       weekly_stops: 44,
       zips: [],
     });
+
+    // Two staffed pest techs (88 slots): 44 stops (Tech #1 full, Tech #2 empty) MUST stay on base!
+    const twoTech44 = {
+      ...rec,
+      pest_route_fill_window: {
+        workdays: ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26'],
+        weekly_stops: 44,
+        staffed_capacity: 88,
+        open_stops: 44,
+        has_open_staffed_day: true,
+        open_day_zips: ['34201', '34202', '34211'],
+        open_day_areas: ['ranch'],
+      },
+    };
+    expect(routeFill.decideLine(twoTech44, 'pest')).toMatchObject({
+      line: 'pest',
+      budget_mode: 'base',
+      phase: 'core_corridor',
+      weekly_stops: 44,
+      staffed_capacity: 88,
+      open_stops: 44,
+      zips: ['34201', '34202', '34211'],
+    });
+
+    const twoTech87 = {
+      ...rec,
+      pest_route_fill_window: { ...twoTech44.pest_route_fill_window, weekly_stops: 87, open_stops: 1 },
+    };
+    expect(routeFill.decideLine(twoTech87, 'pest')).toMatchObject({ budget_mode: 'base', open_stops: 1 });
+
+    const twoTech88 = {
+      ...rec,
+      pest_route_fill_window: { ...twoTech44.pest_route_fill_window, weekly_stops: 88, open_stops: 0, has_open_staffed_day: false },
+    };
+    expect(routeFill.decideLine(twoTech88, 'pest')).toMatchObject({ budget_mode: 'stop', phase: 'floor', open_stops: 0 });
   });
 
   test('Maximize Clicks CPC cap missing or above $15 fails pre-flight; <= $15 passes', async () => {
