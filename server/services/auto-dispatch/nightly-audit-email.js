@@ -21,7 +21,8 @@ const { etDateString, addETDays, parseETDateTime } = require('../../utils/dateti
 const { toDateStr } = require('./dates');
 const { heldSqlGuard } = require('../visit-hold');
 const {
-  sharedArrivalWindowsLive, isHardConflictRow, canShareHour, MAX_STOPS_PER_SHARED_HOUR,
+  sharedArrivalWindowsLive, isHardConflictRow, canShareHour,
+  MAX_STOPS_PER_SHARED_HOUR, SHARED_WINDOW_MAX_WIDTH_MIN,
 } = require('../scheduling/shared-arrival-windows');
 const { dayReplanMode } = require('../../config/feature-gates');
 const {
@@ -163,26 +164,62 @@ function customerLabel(row) {
   return row.city ? `${name} (${row.city})` : name;
 }
 
+function exceedsSharedDuration(row) {
+  const maxSharedMin = SHARED_WINDOW_MAX_WIDTH_MIN || 60;
+  return Number(row.dur_a) > maxSharedMin || Number(row.dur_b) > maxSharedMin;
+}
+
+function toSharedOverlapStop(row, suffix) {
+  return {
+    id: row[`id_${suffix}`], technician_id: row.technician_id,
+    visit_id: row[`visit_id_${suffix}`], status: row[`status_${suffix}`],
+    window_start: row[`start_${suffix}`], window_end: row[`end_${suffix}`],
+    estimated_duration_minutes: row[`dur_${suffix}`], service_type: row[`svc_${suffix}`],
+    reservation_policy_version: row[`rpv_${suffix}`], held_at: row[`held_${suffix}`],
+  };
+}
+
 function isApprovedSharedOverlap(row, hourStopCounts = null) {
-  if (!sharedArrivalWindowsLive()) return false;
-  if (!row.start_a || !row.start_b || String(row.start_a) !== String(row.start_b)) return false;
+  if (!sharedArrivalWindowsLive() || !row.start_a || !row.start_b) return false;
+  if (String(row.start_a) !== String(row.start_b) || exceedsSharedDuration(row)) return false;
   const hourKey = `${fmtDate(row.scheduled_date)}|${row.technician_id}|${String(row.start_a).slice(0, 5)}`;
   const hourCount = hourStopCounts ? (hourStopCounts.get(hourKey)?.size || 2) : Number(row.hour_stop_count || 2);
   if (hourCount > MAX_STOPS_PER_SHARED_HOUR) return false;
-  const rowA = {
-    id: row.id_a, technician_id: row.technician_id, visit_id: row.visit_id_a, status: row.status_a,
-    window_start: row.start_a, window_end: row.end_a, estimated_duration_minutes: row.dur_a,
-    service_type: row.svc_a, reservation_policy_version: row.rpv_a, held_at: row.held_a,
-  };
-  const rowB = {
-    id: row.id_b, technician_id: row.technician_id, visit_id: row.visit_id_b, status: row.status_b,
-    window_start: row.start_b, window_end: row.end_b, estimated_duration_minutes: row.dur_b,
-    service_type: row.svc_b, reservation_policy_version: row.rpv_b, held_at: row.held_b,
-  };
+  const rowA = toSharedOverlapStop(row, 'a');
+  const rowB = toSharedOverlapStop(row, 'b');
   return !isHardConflictRow(rowA, row.technician_id)
     && !isHardConflictRow(rowB, row.technician_id)
     && canShareHour(rowA)
     && canShareHour(rowB);
+}
+
+function overlapSideKey(custId, custName, propId, start, rowId) {
+  const trimmedName = String(custName || '').trim().toLowerCase();
+  const cust = custId != null
+    ? `id:${custId}`
+    : (trimmedName ? `name:${trimmedName}` : `row:${rowId ?? ''}`);
+  const prop = propId != null ? String(propId) : '';
+  const hhmm = start ? String(start).slice(0, 5) : '';
+  return `${cust}|${prop}|${hhmm}`;
+}
+
+function overlapPairKey(r, idx) {
+  const sideA = overlapSideKey(r.customer_id_a, r.cust_a, r.property_id_a, r.start_a, r.id_a ?? `a${idx}`);
+  const sideB = overlapSideKey(r.customer_id_b, r.cust_b, r.property_id_b, r.start_b, r.id_b ?? `b${idx}`);
+  const pair = sideA <= sideB ? `${sideA}||${sideB}` : `${sideB}||${sideA}`;
+  return `${fmtDate(r.scheduled_date)}|${r.technician_id ?? ''}|${pair}`;
+}
+
+function dedupeOverlaps(rows = []) {
+  const byKey = new Map();
+  rows.forEach((r, idx) => {
+    const key = overlapPairKey(r, idx);
+    const prev = byKey.get(key);
+    if (!prev || ((prev.locked_a === true && prev.locked_b === true) && !(r.locked_a === true && r.locked_b === true))) {
+      byKey.set(key, { ...r });
+    }
+  });
+  return [...byKey.values()];
 }
 
 function buildHourStopCounts(rows) {
@@ -413,7 +450,7 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, ru
       'l.auto_dispatch_run_id', 'l.scheduled_service_id', 'l.customer_id', 'l.action', 'l.reason_code', 'l.reason_description',
       'l.old_scheduled_date', 'l.old_window_start', 'l.new_scheduled_date', 'l.new_window_start',
       'l.created_at', 'l.route_metrics_snapshot', 'l.constraints_checked', 'l.error_message',
-      'c.first_name', 'c.last_name', 'c.city', 'ss.service_type', 'ss.visit_id',
+      'c.first_name', 'c.last_name', 'c.city', 'ss.service_type', 'ss.visit_id', 'ss.property_id',
       'ss.is_recurring', 'ss.recurring_parent_id', 'ss.source_estimate_id',
     )
     .orderBy('l.created_at', 'asc');
@@ -442,14 +479,24 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, ru
   return { moves, repackMoves, failures, proofreaderHolds, rainBlocks, unexpectedSms, protectedMoves };
 }
 
+const effectiveEndMinutesSql = (a) => `GREATEST(
+  COALESCE(
+    CASE WHEN ${a}.window_end > ${a}.window_start THEN EXTRACT(EPOCH FROM ${a}.window_end) / 60.0 END,
+    EXTRACT(EPOCH FROM ${a}.window_start) / 60.0 + COALESCE(NULLIF(GREATEST(${a}.estimated_duration_minutes, 0), 0), 60)
+  ),
+  EXTRACT(EPOCH FROM ${a}.window_start) / 60.0 + COALESCE(NULLIF(GREATEST(${a}.estimated_duration_minutes, 0), 0), 0)
+)`;
+
 function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
   return conn.raw(`
     SELECT a.scheduled_date, a.technician_id, t.name AS tech,
-           a.id AS id_a, a.visit_id AS visit_id_a, a.status AS status_a,
+           a.id AS id_a, a.customer_id AS customer_id_a, a.property_id AS property_id_a,
+           a.visit_id AS visit_id_a, a.status AS status_a,
            a.window_start AS start_a, a.window_end AS end_a, a.estimated_duration_minutes AS dur_a,
            a.service_type AS svc_a, a.reservation_policy_version AS rpv_a, a.held_at AS held_a, a.auto_dispatch_locked AS locked_a,
            ca.first_name || ' ' || ca.last_name AS cust_a,
-           b.id AS id_b, b.visit_id AS visit_id_b, b.status AS status_b,
+           b.id AS id_b, b.customer_id AS customer_id_b, b.property_id AS property_id_b,
+           b.visit_id AS visit_id_b, b.status AS status_b,
            b.window_start AS start_b, b.window_end AS end_b, b.estimated_duration_minutes AS dur_b,
            b.service_type AS svc_b, b.reservation_policy_version AS rpv_b, b.held_at AS held_b, b.auto_dispatch_locked AS locked_b,
            cb.first_name || ' ' || cb.last_name AS cust_b
@@ -460,7 +507,8 @@ function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
      AND a.id < b.id
      AND a.customer_id <> b.customer_id
      AND a.window_start IS NOT NULL AND b.window_start IS NOT NULL
-     AND a.window_start < b.window_end AND b.window_start < a.window_end
+     AND (EXTRACT(EPOCH FROM a.window_start) / 60.0) < ${effectiveEndMinutesSql('b')}
+     AND (EXTRACT(EPOCH FROM b.window_start) / 60.0) < ${effectiveEndMinutesSql('a')}
     LEFT JOIN customers ca ON ca.id = a.customer_id
     LEFT JOIN customers cb ON cb.id = b.customer_id
     LEFT JOIN technicians t ON t.id = a.technician_id
@@ -566,7 +614,9 @@ async function loadNightAuditData(conn, nowDate) {
 
   const rawOverlaps = overlapsRes.rows || [];
   const hourStopCounts = buildHourStopCounts(rawOverlaps);
-  const overlaps = rawOverlaps.filter((r) => !isApprovedSharedOverlap(r, hourStopCounts)).slice(0, 20);
+  const overlaps = dedupeOverlaps(
+    rawOverlaps.filter((r) => !isApprovedSharedOverlap(r, hourStopCounts)),
+  ).slice(0, 20);
 
   return {
     todayEt,
@@ -804,7 +854,7 @@ function buildIssuesList(data) {
     severity: 'high',
     text: `Unexpected customer SMS sent during auto-dispatch for ${customerLabel(s)}.`,
   }));
-  const overlapIssues = (data.overlaps || [])
+  const overlapIssues = dedupeOverlaps(data.overlaps || [])
     .filter((o) => !isTodayOrLockedOverlap(o, data.todayEt))
     .map((o) => ({ severity: 'high', text: overlapLineText(o, 'unresolved — needs person') }));
   return [
@@ -819,7 +869,7 @@ function buildIssuesList(data) {
 }
 
 function buildInformationalSections(data) {
-  const manualOverlaps = (data.overlaps || [])
+  const manualOverlaps = dedupeOverlaps(data.overlaps || [])
     .filter((o) => isTodayOrLockedOverlap(o, data.todayEt))
     .map((o) => overlapLineText(o, (data.todayEt && fmtDate(o.scheduled_date) === data.todayEt) ? 'today — needs person' : 'staff-locked — needs person'));
   const protectedHolds = (data.proofreaderHolds || [])
@@ -1117,6 +1167,8 @@ module.exports = {
     summarizeDriveSavings,
     sumNetDriveMinutes,
     isApprovedSharedOverlap,
+    dedupeOverlaps,
+    queryScheduledOverlaps,
     loadDayReplanAuditData,
     loadYesterdayGpsSummary,
     formatGpsRealityLine,

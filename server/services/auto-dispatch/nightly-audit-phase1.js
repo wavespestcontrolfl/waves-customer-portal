@@ -135,31 +135,64 @@ function buildDoubleMoveIssues(moves = [], dayReplan = null, customerLabelFn = n
   return out;
 }
 
-function unsureGroupKey(row, why, idx) {
+const PAIRING_SAME_HOUSE_CODE = 'PAIRED_SAME_TECH_CO_VISIT';
+const PAIRING_NEARBY_CODE = 'PAIRED_NEARBY_MULTI_PROPERTY';
+
+function pairingKindOf(row) {
+  const snap = parseJsonObj(row?.route_metrics_snapshot);
+  const codes = snap?.candidate_score_breakdown?.reason_codes;
+  if (!Array.isArray(codes)) return null;
+  if (codes.includes(PAIRING_SAME_HOUSE_CODE)) return 'same_house';
+  if (codes.includes(PAIRING_NEARBY_CODE)) return 'nearby';
+  return null;
+}
+
+function unsureCauseKey(why, evidence, entryId) {
+  if (evidence) {
+    const whyNorm = (why === 'kept_unsure' || why === 'record_incomplete') ? 'unread_evidence' : why;
+    return `${whyNorm}|ev:${evidence}`;
+  }
+  return `${why}|en:${entryId || ''}`;
+}
+
+function unsureGroupKey(row, causeKey, idx) {
   const cust = row.customer_id != null ? String(row.customer_id) : null;
-  const dateStr = fmtDate(row.old_scheduled_date);
-  if (cust && row.visit_id != null) return `visit|${cust}|${dateStr}|${row.visit_id}|${why}`;
+  const oldDate = fmtDate(row.old_scheduled_date);
+  const newDate = fmtDate(row.new_scheduled_date);
+  const pairKind = pairingKindOf(row);
+  if (cust && pairKind && oldDate !== '?' && newDate !== '?' && oldDate !== newDate) {
+    const dates = oldDate <= newDate ? `${oldDate}|${newDate}` : `${newDate}|${oldDate}`;
+    const propScope = pairKind === 'same_house' && row.property_id != null ? `|${row.property_id}` : '';
+    return `pair|${pairKind}|${cust}${propScope}|${dates}|${causeKey}`;
+  }
+  if (cust && row.visit_id != null) return `visit|${cust}|${oldDate}|${row.visit_id}|${causeKey}`;
   return `single|${row.scheduled_service_id != null ? String(row.scheduled_service_id) : idx}`;
 }
 
 function mergeUnsureGroup(groups, row, saved, idx) {
-  const pr = row.constraints_checked?.proofreader || {};
+  const pr = parseJsonObj(row?.constraints_checked)?.proofreader || {};
   const evidence = formatUnreadEvidence(pr.unread);
   const why = pr.why || row.reason_description || 'record incomplete';
-  const key = unsureGroupKey(row, why, idx);
+  const entryId = pr.entry_id || null;
+  const key = unsureGroupKey(row, unsureCauseKey(why, evidence, entryId), idx);
+  const svcKey = row.scheduled_service_id != null ? String(row.scheduled_service_id) : `idx:${idx}`;
   const prev = groups.get(key);
   if (!prev) {
-    groups.set(key, { row, why, evidence, entryId: pr.entry_id || null, bestSave: saved, extraCount: 0 });
+    groups.set(key, { row, why, evidence, entryId, bestSave: saved, seenIds: new Set([svcKey]) });
     return;
   }
-  prev.extraCount += 1;
+  prev.seenIds.add(svcKey);
   if (saved != null && (prev.bestSave == null || saved > prev.bestSave)) {
     prev.bestSave = saved;
     prev.row = row;
+    prev.why = why;
+    prev.evidence = evidence;
+    prev.entryId = entryId;
   }
 }
 
-function formatUnsureGroupIssue({ row, why, evidence, entryId, bestSave, extraCount }, labelOf) {
+function formatUnsureGroupIssue({ row, why, evidence, entryId, bestSave, seenIds }, labelOf) {
+  const extraCount = Math.max(0, (seenIds?.size || 1) - 1);
   const saveTag = bestSave > 0 ? `, ~${Math.round(bestSave)} min` : '';
   const extraTag = extraCount > 0 ? ` (+${extraCount} paired ${extraCount === 1 ? 'visit' : 'visits'})` : '';
   const detail = evidence ? `${why} (${evidence})` : (entryId ? `${why} (entry ${entryId})` : why);

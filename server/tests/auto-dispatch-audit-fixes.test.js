@@ -434,7 +434,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     };
 
     await nightlyAuditEmail._private.loadNightAuditData(fakeConn, new Date('2026-12-06T09:25:00Z'));
-    const splitSql = rawSqls.find((s) => s.includes('EXTRACT(EPOCH FROM'));
+    const splitSql = rawSqls.find((s) => s.includes('a.customer_id = b.customer_id'));
     expect(splitSql).toBeTruthy();
     expect(splitSql).toMatch(/a\.property_id\s*=\s*b\.property_id/);
     // Intervening stop compares against BOTH endpoints a and b (property_id + coordinate fallback)

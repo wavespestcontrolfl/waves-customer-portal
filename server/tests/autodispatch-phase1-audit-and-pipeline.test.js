@@ -380,3 +380,160 @@ describe('3. Repeated proofreader hold alert includes exact unread evidence (wit
     expect(text).toBe('unverified email sender (2026-10-12); time masked near access code in text');
   });
 });
+
+describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hold dedupe', () => {
+  const { composeNightlyAuditEmail, buildUnsureHoldIssues } = nightlyAuditEmail._private;
+
+  test('queryScheduledOverlaps checks estimated_duration_minutes past short window_end and selects customer/property IDs', async () => {
+    let capturedSql = '';
+    let capturedBindings = null;
+    const fakeConn = {
+      raw(sql, bindings) {
+        capturedSql = sql;
+        capturedBindings = bindings;
+        return Promise.resolve({ rows: [] });
+      },
+    };
+    await nightlyAuditEmail._private.queryScheduledOverlaps(fakeConn, '2026-12-18', '2027-01-17');
+    expect(capturedBindings).toEqual(['2026-12-18', '2027-01-17']);
+    expect(capturedSql).toContain('a.customer_id AS customer_id_a');
+    expect(capturedSql).toContain('a.property_id AS property_id_a');
+    expect(capturedSql).toContain('b.customer_id AS customer_id_b');
+    expect(capturedSql).toContain('b.property_id AS property_id_b');
+    expect(capturedSql).toContain('estimated_duration_minutes');
+    expect(capturedSql).toContain('EXTRACT(EPOCH FROM a.window_start) / 60.0');
+    expect(capturedSql).toContain('EXTRACT(EPOCH FROM b.window_start) / 60.0');
+  });
+
+  test('isApprovedSharedOverlap refuses >60m estimated_duration_minutes even when calendar window_end is 1h', () => {
+    const prevGate = process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+    process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+    try {
+      const longDurShortWindow = {
+        scheduled_date: '2026-12-18',
+        technician_id: 'tech-1',
+        id_a: 's1', visit_id_a: null, status_a: 'confirmed',
+        start_a: '07:00:00', end_a: '08:00:00', dur_a: 180,
+        svc_a: 'Quarterly Pest Control Service', rpv_a: null, held_a: null,
+        id_b: 's2', visit_id_b: null, status_b: 'confirmed',
+        start_b: '07:00:00', end_b: '08:00:00', dur_b: 60,
+        svc_b: 'Quarterly Pest Control Service', rpv_b: null, held_b: null,
+      };
+      expect(nightlyAuditEmail.isApprovedSharedOverlap(longDurShortWindow)).toBe(false);
+
+      const standardShared = { ...longDurShortWindow, dur_a: 45, dur_b: 45 };
+      expect(nightlyAuditEmail.isApprovedSharedOverlap(standardShared)).toBe(true);
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+      else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevGate;
+    }
+  });
+
+  test('dedupeOverlaps collapses symmetric co-visit rows, keeps distinct properties, and fails safe on lock mismatch', () => {
+    const todayCoVisitA = {
+      scheduled_date: '2026-12-18', technician_id: 't1', tech: 'TechA',
+      id_a: 'svc-1', customer_id_a: 'c-covisit', property_id_a: 'prop-1', start_a: '14:00:00', locked_a: false, cust_a: 'Avery Vance',
+      id_b: 'svc-2', customer_id_b: 'c-other', property_id_b: 'prop-2', start_b: '14:00:00', locked_b: true, cust_b: 'Riley Chen',
+    };
+    const todayCoVisitB = {
+      scheduled_date: '2026-12-18', technician_id: 't1', tech: 'TechA',
+      id_a: 'svc-2', customer_id_a: 'c-other', property_id_a: 'prop-2', start_a: '14:00:00', locked_a: true, cust_a: 'Riley Chen',
+      id_b: 'svc-3', customer_id_b: 'c-covisit', property_id_b: 'prop-1', start_b: '14:00:00', locked_b: false, cust_b: 'Avery Vance',
+    };
+    // Distinct property for same customer stays separate
+    const todaySecondProp = {
+      scheduled_date: '2026-12-18', technician_id: 't1', tech: 'TechA',
+      id_a: 'svc-4', customer_id_a: 'c-covisit', property_id_a: 'prop-99', start_a: '14:00:00', locked_a: false, cust_a: 'Avery Vance',
+      id_b: 'svc-2', customer_id_b: 'c-other', property_id_b: 'prop-2', start_b: '14:00:00', locked_b: true, cust_b: 'Riley Chen',
+    };
+    // Future pair where first co-visit row is both-locked but sibling is unlocked -> must remain HIGH unresolved
+    const futureLockedRow = {
+      scheduled_date: '2026-12-20', technician_id: 't1', tech: 'TechA',
+      id_a: 'svc-5', customer_id_a: 'c-covisit', property_id_a: 'prop-1', start_a: '10:00:00', locked_a: true, cust_a: 'Avery Vance',
+      id_b: 'svc-6', customer_id_b: 'c-other', property_id_b: 'prop-2', start_b: '10:00:00', locked_b: true, cust_b: 'Riley Chen',
+    };
+    const futureUnlockedSibling = {
+      scheduled_date: '2026-12-20', technician_id: 't1', tech: 'TechA',
+      id_a: 'svc-6', customer_id_a: 'c-other', property_id_a: 'prop-2', start_a: '10:00:00', locked_a: true, cust_a: 'Riley Chen',
+      id_b: 'svc-7', customer_id_b: 'c-covisit', property_id_b: 'prop-1', start_b: '10:00:00', locked_b: false, cust_b: 'Avery Vance',
+    };
+
+    const composed = composeNightlyAuditEmail({
+      todayEt: '2026-12-18',
+      run: { status: 'completed', total_evaluated: 50, total_skipped: 5, total_failed: 0 },
+      moves: [], failures: [], proofreaderHolds: [], unexpectedSms: [], splitVisits: [],
+      overlaps: [todayCoVisitA, todayCoVisitB, todaySecondProp, futureLockedRow, futureUnlockedSibling],
+    });
+
+    expect(composed.manualOverlaps).toHaveLength(2);
+    expect(composed.issueCount).toBe(1);
+    expect(composed.highCount).toBe(1);
+    expect(composed.text).toContain('Today / Staff-Locked Overlaps — Needs Person (2):');
+    expect(composed.text).toContain('[HIGH] Same-tech overlap on 2026-12-20 (TechA): Riley Chen (10 AM) vs Avery Vance (10 AM) (unresolved — needs person).');
+  });
+
+  test('buildUnsureHoldIssues collapses reciprocal pairing holds while keeping distinct evidence, properties, and non-pairing holds separate', () => {
+    const holdIssues = buildUnsureHoldIssues([
+      // Reciprocal same-house pairing pair (kept_unsure + record_incomplete, same email evidence) -> 1 issue picking 24 min
+      {
+        scheduled_service_id: 'p1', customer_id: 'c-pair', property_id: 'prop-1', visit_id: null,
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Lakewood Ranch',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 8 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      {
+        scheduled_service_id: 'p2', customer_id: 'c-pair', property_id: 'prop-1', visit_id: null,
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Lakewood Ranch',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 24 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'record_incomplete', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      // Duplicate audit log row for p2 (e.g., catch-up re-run) -> must NOT inflate (+1 paired visit) to (+2 paired visits)
+      {
+        scheduled_service_id: 'p2', customer_id: 'c-pair', property_id: 'prop-1', visit_id: null,
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Lakewood Ranch',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 24 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      // Different property for same customer under same-house pairing -> stays separate
+      {
+        scheduled_service_id: 'p3', customer_id: 'c-pair', property_id: 'prop-2', visit_id: null,
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Lakewood Ranch',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 15 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      // Reciprocal nearby multi-property pairing (different properties, same customer + text evidence) -> 1 issue picking 55 min
+      {
+        scheduled_service_id: 'm1', customer_id: 'c-multi', property_id: 'prop-a', visit_id: null,
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Jordan', last_name: 'Park', city: 'Sarasota',
+        old_scheduled_date: '2027-01-08', new_scheduled_date: '2027-01-07',
+        route_metrics_snapshot: { drive_saving_minutes: 55, candidate_score_breakdown: { reason_codes: ['PAIRED_NEARBY_MULTI_PROPERTY'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'text', reason: 'time_masked' }] } },
+      },
+      {
+        scheduled_service_id: 'm2', customer_id: 'c-multi', property_id: 'prop-b', visit_id: null,
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Jordan', last_name: 'Park', city: 'Sarasota',
+        old_scheduled_date: '2027-01-07', new_scheduled_date: '2027-01-08',
+        route_metrics_snapshot: { drive_saving_minutes: 18, candidate_score_breakdown: { reason_codes: ['PAIRED_NEARBY_MULTI_PROPERTY'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'text', reason: 'time_masked' }] } },
+      },
+      // Different blocking channel for same dates -> must NOT merge
+      {
+        scheduled_service_id: 'm3', customer_id: 'c-multi', property_id: 'prop-c', visit_id: null,
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Jordan', last_name: 'Park', city: 'Sarasota',
+        old_scheduled_date: '2027-01-08', new_scheduled_date: '2027-01-07',
+        route_metrics_snapshot: { drive_saving_minutes: 20, candidate_score_breakdown: { reason_codes: ['PAIRED_NEARBY_MULTI_PROPERTY'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+    ]);
+
+    expect(holdIssues).toHaveLength(4);
+    expect(holdIssues[0].text).toMatch(/Morgan Lee \(Lakewood Ranch\) \(2027-01-16, ~24 min\) \(\+1 paired visit\): record_incomplete \(unverified email sender\)\./);
+    expect(holdIssues[1].text).toMatch(/Morgan Lee \(Lakewood Ranch\) \(2027-01-12, ~15 min\): kept_unsure \(unverified email sender\)\./);
+    expect(holdIssues[2].text).toMatch(/Jordan Park \(Sarasota\) \(2027-01-08, ~55 min\) \(\+1 paired visit\): kept_unsure \(time masked near access code in text\)\./);
+    expect(holdIssues[3].text).toMatch(/Jordan Park \(Sarasota\) \(2027-01-08, ~20 min\): kept_unsure \(unverified email sender\)\./);
+  });
+});
