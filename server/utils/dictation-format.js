@@ -121,13 +121,14 @@ function formatDictationNumbers(rawText) {
   ];
   for (const [re, out] of FRACTIONS) text = text.replace(re, out);
 
-  // 3. Decimal percentages: "point zero six percent" -> "0.06%"
+  // 3. Decimal percentages: "point zero six percent" -> "0.06%", "one point zero six percent" -> "1.06%"
   const digitToken = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)';
   text = text.replace(
-    new RegExp(`\\b(?:zero\\s+)?point\\s+(${digitToken}(?:\\s+${digitToken}){0,3})\\s+percent\\b`, 'gi'),
-    (_, seq) => {
+    new RegExp(`\\b(?:(zero|one|two|three|four|five|six|seven|eight|nine|ten|\\d+)\\s+)?point\\s+(${digitToken}(?:\\s+${digitToken}){0,3})\\s+percent\\b`, 'gi'),
+    (_, intWord, seq) => {
+      const intPart = !intWord ? '0' : /^\d+$/.test(intWord) ? intWord : String(SMALL_NUM_WORDS[intWord.toLowerCase()] ?? 0);
       const digits = seq.toLowerCase().split(/\s+/).map((w) => DIGIT_WORDS[w] ?? '').join('');
-      return digits ? `0.${digits}%` : _;
+      return digits ? `${intPart}.${digits}%` : _;
     },
   );
 
@@ -146,8 +147,9 @@ function formatDictationNumbers(rawText) {
   const minPat = '(?:fifteen|thirty|forty[-\\s]five|forty|ten|twenty[-\\s]five|twenty|fifty|oh\\s+five|o\\s+five)';
 
   // "morning at seven [thirty]" / "afternoon at two [thirty]" / "evening at six"
+  const compoundMinTrail = '(?![-\\s]+(?:one|two|three|four|five|six|seven|eight|nine|a\\.?m\\.?|p\\.?m\\.?|o\'clock))';
   text = text.replace(
-    new RegExp(`\\b(morning|afternoon|evening)\\s+(at|around|by|before|after)\\s+(${hourPat})(?:\\s+(${minPat}))?\\b(?!\\s*(?:a\\.?m\\.?|p\\.?m\\.?|o'clock))`, 'gi'),
+    new RegExp(`\\b(morning|afternoon|evening)\\s+(at|around|by|before|after)\\s+(${hourPat})(?!\\s+(?:${minPat})\\s*(?:a\\.?m\\.?|p\\.?m\\.?|o'clock))(?:\\s+(${minPat}))?\\b${compoundMinTrail}`, 'gi'),
     (_, period, prep, hr, min) => {
       const h = HOUR_WORDS[hr.toLowerCase()];
       const m = min ? `:${MINUTE_WORDS[min.toLowerCase().replace(/\s+/g, ' ')] || MINUTE_WORDS[min.toLowerCase()]}` : '';

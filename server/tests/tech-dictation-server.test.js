@@ -389,10 +389,14 @@ describe('server dictation endpoint', () => {
         expect(body.cleaned).toBe(true);
         expect(body.rawText).toBe('Um hi Sarah, move it to Tuesday no wait Wednesday.');
 
-        // Spoken money warnings remain intact even when smart cleanup runs.
+        // Spoken money warnings remain intact even when smart cleanup runs, and word-price mutations are rejected.
         mockCleanup.mockResolvedValueOnce({ text: 'The price is 6133 a month.', cleaned: true });
         const moneyBody = await say(baseUrl, 'The price is 6133 a month');
         expect(moneyBody.money.ambiguous).toEqual([{ heard: '6133', candidates: ['$61.33', '$6,133'] }]);
+
+        mockCleanup.mockResolvedValueOnce({ text: 'The price is seventy dollars.', cleaned: true });
+        const mutatedWordPrice = await say(baseUrl, 'The price is sixty dollars.');
+        expect(mutatedWordPrice.text).toBe('The price is sixty dollars.');
 
         // Deterministic spoken commands ("space or break", "send now") work even when cleanup is off.
         delete process.env.GATE_DICTATION_CLEANUP;

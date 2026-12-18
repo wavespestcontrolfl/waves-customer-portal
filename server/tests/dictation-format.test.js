@@ -42,6 +42,9 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(formatDictationNumbers('Gate code zero zero four seven')).toBe('Gate code 0047');
     expect(formatDictationNumbers('Gate code zero four five pound')).toBe('Gate code 045#');
     expect(formatDictationNumbers('Point zero six percent')).toBe('0.06%');
+    expect(formatDictationNumbers('Use one point zero six percent solution.')).toBe('Use 1.06% solution.');
+    expect(formatDictationNumbers('See you tomorrow morning at seven thirty AM.')).toBe('See you tomorrow morning at seven thirty AM.');
+    expect(formatDictationNumbers('See you tomorrow morning at seven thirty-five.')).toBe('See you tomorrow morning at seven thirty-five.');
     expect(formatDictationNumbers('Used one and a half gallons in fifteen minutes')).toBe('Used 1.5 gallons in 15 minutes');
     expect(formatDictationNumbers('Seven to nine tomorrow morning')).toBe('7-9 AM tomorrow morning');
     expect(formatDictationNumbers('See you at seven thirty')).toBe('See you at 7:30');

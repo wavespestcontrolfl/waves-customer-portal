@@ -73,7 +73,7 @@ async function fenceContext(req, res, next) {
     req.dictationContext = await fenceDictationContext(req, {
       customerId: req.query?.customer_id,
       serviceId: req.query?.service_id,
-      phone: req.query?.phone,
+      phone: req.headers?.['x-dictation-phone'] || req.query?.phone,
     });
     req.dictationChannel = normalizeChannel(req.query?.channel);
     return next();
@@ -151,8 +151,14 @@ async function finalizeDictationTranscript(heard, { channel = 'general', recordN
   const rawMoney = normalizeSpokenMoney(heard);
   // Step 1 ($0 deterministic): spoken breaks, "send now" command, numbers/times/codes, GSM-7 punctuation.
   const { text: formatted, commands } = formatDictationDeterministic(heard, { channel });
-  // Step 2 (optional AI cleanup, GATE_DICTATION_CLEANUP): guarded by validateProtectedFacts().
-  const { text: working, cleaned } = await maybeCleanupTranscript(formatted, { context: cleanupContext, channel });
+  // Step 2 (optional AI cleanup, GATE_DICTATION_CLEANUP): guarded by validateProtectedFacts() + spoken-money lock.
+  const cleanupRes = await maybeCleanupTranscript(formatted, { context: cleanupContext, channel });
+  const rawMoneySig = JSON.stringify([rawMoney.changes.map((c) => c.to), rawMoney.ambiguous.map((a) => a.heard)]);
+  const cleanedMoney = normalizeSpokenMoney(cleanupRes.text);
+  const cleanedMoneySig = JSON.stringify([cleanedMoney.changes.map((c) => c.to), cleanedMoney.ambiguous.map((a) => a.heard)]);
+  const moneyChanged = (rawMoney.changes.length || rawMoney.ambiguous.length) && rawMoneySig !== cleanedMoneySig;
+  const working = moneyChanged ? formatted : cleanupRes.text;
+  const cleaned = !moneyChanged && cleanupRes.cleaned;
   // Step 3: record first-name spelling in greetings ("Hi Sarah." -> "Hi Sara.").
   const { text: respelled, fixes } = respellRecordName(working, recordName || {});
   if (fixes.length) logger.info(`[server-dictation] record name respelled count=${fixes.length}`);
