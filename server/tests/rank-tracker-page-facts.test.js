@@ -37,9 +37,13 @@ jest.mock('../services/seo/dataforseo', () => ({ configured: true, serpOrganic: 
 jest.mock('../services/owner-alerts', () => ({
   recordOwnerAlert: jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'notif-1' })),
 }));
+jest.mock('../services/ops-digest', () => ({
+  resolveOpsDigest: jest.fn(async () => 0),
+}));
 
 const dataforseo = require('../services/seo/dataforseo');
 const logger = require('../services/logger');
+const opsDigest = require('../services/ops-digest');
 const ownerAlerts = require('../services/owner-alerts');
 const { runExclusive } = require('../utils/cron-lock');
 const tracker = require('../services/seo/rank-tracker');
@@ -57,6 +61,8 @@ beforeEach(() => {
   const db = require('../models/db');
   db.mockImplementation(() => mockChain);
   runExclusive.mockImplementation(async (_key, task) => task());
+  dataforseo.configured = true;
+  opsDigest.resolveOpsDigest.mockResolvedValue(0);
   ownerAlerts.recordOwnerAlert.mockResolvedValue({ ok: true, channel: 'in_app', id: 'notif-1' });
   mockChain.first.mockReset();
   mockChain.first.mockResolvedValue(null);
@@ -563,6 +569,57 @@ describe('checkKeyword', () => {
     const wrongChannel = await tracker._private.refreshDailyRankDropAlert('2026-12-20', { retryDelayMs: 0 });
     expect(wrongChannel).toEqual([]);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('email'));
+  });
+
+  test('refreshDailyRankDropAlert retires today stale alert when corrected rankings leave zero drops', async () => {
+    mockPersistedDrops = [];
+
+    const alerts = await tracker._private.refreshDailyRankDropAlert('2026-12-20', { retryDelayMs: 0 });
+
+    expect(alerts).toEqual([]);
+    expect(ownerAlerts.recordOwnerAlert).not.toHaveBeenCalled();
+    expect(opsDigest.resolveOpsDigest).toHaveBeenCalledWith({
+      key: 'owner-alert:seo-rank-drops',
+      dedupeKey: 'owner-alert:seo-rank-drops:2026-12-20',
+      source: null,
+      resolvedBy: 'seo-rank-drops',
+      lockKey: 'owner-alert:seo-rank-drops:2026-12-20',
+    });
+  });
+
+  test('when DataForSEO is unconfigured, a same-day GSC-only fallback row refreshes from newer GSC sync data', async () => {
+    dataforseo.configured = false;
+    const db = require('../models/db');
+    db.mockImplementation((table) => {
+      if (table === 'gsc_queries') {
+        return {
+          where: jest.fn(() => ({
+            orderBy: jest.fn(() => ({ first: jest.fn(async () => ({ position: '4.2' })) })),
+          })),
+        };
+      }
+      let isPrevQuery = false;
+      const q = {
+        where(arg, op) {
+          if (arg === 'check_date' && op === '<') isPrevQuery = true;
+          return q;
+        },
+        orderBy() { return q; },
+        first: jest.fn(async () => (isPrevQuery
+          ? { organic_position: 10 }
+          : { organic_position: 12, serp_features: '{}', ai_overview_cited: false })),
+      };
+      return q;
+    });
+
+    const res = await tracker.checkKeyword(keyword, '2026-12-20');
+
+    expect(res.reused).toBeUndefined();
+    expect(res.wrote).toBe(true);
+    expect(res.organicPosition).toBe(4);
+    expect(dataforseo.serpOrganic).not.toHaveBeenCalled();
+    expect(mockInserted).toHaveLength(1);
+    expect(mockInserted[0].organic_position).toBe(4);
   });
 
   test('lock acquisition failure (no_connection) surfaces as a keyword error instead of counting as checked or lease_held', async () => {

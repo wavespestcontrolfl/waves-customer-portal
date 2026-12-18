@@ -339,7 +339,20 @@ function sleep(ms) {
 
 async function writeDailyRankDropAlert(today) {
   const drops = await loadTodayPriorityDrops(today);
-  if (!drops.length) return { drops: [], recorded: true };
+  const dedupeKey = `owner-alert:seo-rank-drops:${today}`;
+  if (!drops.length) {
+    const opsDigest = require('../ops-digest');
+    if (typeof opsDigest.resolveOpsDigest === 'function') {
+      await opsDigest.resolveOpsDigest({
+        key: 'owner-alert:seo-rank-drops',
+        dedupeKey,
+        source: null,
+        resolvedBy: 'seo-rank-drops',
+        lockKey: dedupeKey,
+      });
+    }
+    return { drops: [], recorded: true };
+  }
   const alertText = drops.slice(0, 3)
     .map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta}${a.prevDate ? ` vs ${a.prevDate}` : ''})`)
     .join('\n');
@@ -349,7 +362,7 @@ async function writeDailyRankDropAlert(today) {
     subject: { type: 'check', id: 'seo-rank-drops' },
     text: `SEO Rank Drops:\n${alertText}${drops.length > 3 ? `\n+${drops.length - 3} more` : ''}\n\nCheck: /admin/ads → SEO`,
     link: '/admin/ads',
-    dedupeKey: `owner-alert:seo-rank-drops:${today}`,
+    dedupeKey,
   });
   const recorded = Boolean(res?.ok === true && res?.channel === 'in_app');
   if (!recorded) {
@@ -460,9 +473,7 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
 }
 
 function reusableTodayResult(todayRow) {
-  if (!hasPopulatedSerpRow(todayRow) && (dataforseo.configured || todayRow?.organic_position == null)) {
-    return null;
-  }
+  if (!hasPopulatedSerpRow(todayRow)) return null;
   return {
     reused: true,
     wrote: false,

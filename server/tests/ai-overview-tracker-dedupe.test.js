@@ -74,6 +74,9 @@ jest.mock('../services/seo/dataforseo', () => ({ configured: true, serpOrganic: 
 jest.mock('../services/owner-alerts', () => ({
   recordOwnerAlert: jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'notif-1' })),
 }));
+jest.mock('../services/ops-digest', () => ({
+  resolveOpsDigest: jest.fn(async () => 0),
+}));
 
 const dataforseo = require('../services/seo/dataforseo');
 const ownerAlerts = require('../services/owner-alerts');
