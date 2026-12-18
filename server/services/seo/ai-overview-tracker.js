@@ -11,59 +11,20 @@ function hasPopulatedSerpRow(row) {
   return Boolean(row.serp_features && typeof row.serp_features === 'object' && Object.keys(row.serp_features).length > 0);
 }
 
-const UNPOPULATED_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb) AND COALESCE(seo_rank_history.ai_overview_cited, false) = false";
-
 async function persistTodayAiOverview(keywordId, today, items, wavesCited, sources, hasAio) {
-  const { parseSerpSnapshot } = RankTracker._private || {};
-  const snapshot = parseSerpSnapshot ? parseSerpSnapshot(items) : null;
-  const serpFeaturesJson = JSON.stringify(snapshot ? snapshot.serpFeatures : { ai_overview: hasAio });
-  const sourcesJson = JSON.stringify(sources);
-  const competitorsJson = JSON.stringify(snapshot ? snapshot.competitorPositions : []);
-
-  // Conditional ON CONFLICT DO UPDATE: only inserts a new same-day row or fills an
-  // unpopulated shell row. If a concurrent RankTracker already wrote a populated
-  // snapshot, WHERE is false and RETURNING yields 0 rows so we neither clobber it
-  // nor emit a duplicate rank-drop alert.
-  const result = await db.raw(
-    `INSERT INTO seo_rank_history (
-       keyword_id, check_date, organic_position, map_pack_position,
-       serp_features, ai_overview_cited, ai_overview_sources, competitor_positions
-     ) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb)
-     ON CONFLICT (keyword_id, check_date) DO UPDATE SET
-       organic_position = COALESCE(seo_rank_history.organic_position, EXCLUDED.organic_position),
-       map_pack_position = COALESCE(seo_rank_history.map_pack_position, EXCLUDED.map_pack_position),
-       serp_features = EXCLUDED.serp_features,
-       ai_overview_cited = EXCLUDED.ai_overview_cited,
-       ai_overview_sources = EXCLUDED.ai_overview_sources,
-       competitor_positions = COALESCE(NULLIF(seo_rank_history.competitor_positions, '[]'::jsonb), EXCLUDED.competitor_positions),
-       updated_at = NOW()
-     WHERE ${UNPOPULATED_ROW_SQL}
-     RETURNING ai_overview_cited, organic_position`,
-    [
-      keywordId,
-      today,
-      snapshot ? snapshot.organicPosition : null,
-      snapshot ? snapshot.mapPackPosition : null,
-      serpFeaturesJson,
-      wavesCited,
-      sourcesJson,
-      competitorsJson,
-    ],
-  );
-  const written = result?.rows?.[0];
-  if (written) {
-    return {
-      wrote: true,
-      cited: typeof written.ai_overview_cited === 'boolean' ? written.ai_overview_cited : wavesCited,
-      organicPosition: written.organic_position ?? null,
+  const { parseSerpSnapshot, upsertDailySerpSnapshot } = RankTracker._private || {};
+  const parsed = parseSerpSnapshot ? parseSerpSnapshot(items) : null;
+  const snapshot = parsed
+    ? { ...parsed, aiOverviewCited: wavesCited, aiOverviewSources: sources }
+    : {
+      organicPosition: null,
+      mapPackPosition: null,
+      serpFeatures: { ai_overview: hasAio },
+      aiOverviewCited: wavesCited,
+      aiOverviewSources: sources,
+      competitorPositions: [],
     };
-  }
-  const winner = await db('seo_rank_history').where({ keyword_id: keywordId, check_date: today }).first();
-  return {
-    wrote: false,
-    cited: Boolean(winner?.ai_overview_cited),
-    organicPosition: null,
-  };
+  return upsertDailySerpSnapshot(keywordId, today, snapshot);
 }
 
 function serpItemsFromResponse(data) {

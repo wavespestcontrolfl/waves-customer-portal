@@ -293,6 +293,56 @@ async function recordRankDropAlerts(alerts, today, { source } = {}) {
   });
 }
 
+const UNPOPULATED_SERP_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb) AND COALESCE(seo_rank_history.ai_overview_cited, false) = false AND seo_rank_history.organic_position IS NULL";
+
+async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
+  const serpFeaturesJson = JSON.stringify(snapshot.serpFeatures || {});
+  const sourcesJson = JSON.stringify(snapshot.aiOverviewSources || []);
+  const competitorsJson = JSON.stringify(snapshot.competitorPositions || []);
+  const result = await db.raw(
+    `INSERT INTO seo_rank_history (
+       keyword_id, check_date, organic_position, map_pack_position,
+       serp_features, ai_overview_cited, ai_overview_sources, competitor_positions
+     ) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb)
+     ON CONFLICT (keyword_id, check_date) DO UPDATE SET
+       organic_position = COALESCE(seo_rank_history.organic_position, EXCLUDED.organic_position),
+       map_pack_position = COALESCE(seo_rank_history.map_pack_position, EXCLUDED.map_pack_position),
+       serp_features = EXCLUDED.serp_features,
+       ai_overview_cited = EXCLUDED.ai_overview_cited,
+       ai_overview_sources = EXCLUDED.ai_overview_sources,
+       competitor_positions = COALESCE(NULLIF(seo_rank_history.competitor_positions, '[]'::jsonb), EXCLUDED.competitor_positions),
+       updated_at = NOW()
+     WHERE ${UNPOPULATED_SERP_ROW_SQL}
+     RETURNING ai_overview_cited, organic_position, map_pack_position`,
+    [
+      keywordId,
+      checkDate,
+      snapshot.organicPosition ?? null,
+      snapshot.mapPackPosition ?? null,
+      serpFeaturesJson,
+      Boolean(snapshot.aiOverviewCited),
+      sourcesJson,
+      competitorsJson,
+    ],
+  );
+  const written = result?.rows?.[0];
+  if (written) {
+    return {
+      wrote: true,
+      cited: typeof written.ai_overview_cited === 'boolean' ? written.ai_overview_cited : Boolean(snapshot.aiOverviewCited),
+      organicPosition: written.organic_position ?? null,
+      mapPackPosition: written.map_pack_position ?? null,
+    };
+  }
+  const winner = await db('seo_rank_history').where({ keyword_id: keywordId, check_date: checkDate }).first();
+  return {
+    wrote: false,
+    cited: Boolean(winner?.ai_overview_cited),
+    organicPosition: winner?.organic_position ?? null,
+    mapPackPosition: winner?.map_pack_position ?? null,
+  };
+}
+
 class RankTracker {
   /**
    * Run daily rank check for priority-1 keywords (or all if weekly).
@@ -326,7 +376,7 @@ class RankTracker {
         if (result?.skipped) continue;
         tracked++;
 
-        const drop = priorityRankDrop(kw, result);
+        const drop = result.wrote !== false ? priorityRankDrop(kw, result) : null;
         if (drop) alerts.push(drop);
       } catch (err) {
         logger.error(`Rank check failed for "${kw.keyword}": ${err.message}`);
@@ -342,9 +392,10 @@ class RankTracker {
   }
 
   async checkKeyword(kw, date) {
-    // Get previous position for delta calculation
+    // Get previous position strictly before today for delta calculation
     const prev = await db('seo_rank_history')
       .where('keyword_id', kw.id)
+      .where('check_date', '<', date)
       .orderBy('check_date', 'desc')
       .first();
     const previousPosition = prev ? prev.organic_position : undefined;
@@ -401,21 +452,13 @@ class RankTracker {
       };
     }
 
-    await db('seo_rank_history').insert({
-      keyword_id: kw.id,
-      check_date: date,
-      organic_position: snapshot.organicPosition,
-      map_pack_position: snapshot.mapPackPosition,
-      serp_features: JSON.stringify(snapshot.serpFeatures),
-      ai_overview_cited: snapshot.aiOverviewCited,
-      ai_overview_sources: JSON.stringify(snapshot.aiOverviewSources),
-      competitor_positions: JSON.stringify(snapshot.competitorPositions),
-    }).onConflict(['keyword_id', 'check_date']).merge();
+    const persisted = await upsertDailySerpSnapshot(kw.id, date, snapshot);
 
     return {
-      organicPosition: snapshot.organicPosition,
+      wrote: persisted.wrote,
+      organicPosition: persisted.organicPosition,
       previousPosition,
-      mapPackPosition: snapshot.mapPackPosition,
+      mapPackPosition: persisted.mapPackPosition,
       serpFeatures: snapshot.serpFeatures,
     };
   }
@@ -468,6 +511,7 @@ module.exports._private = {
   parseSerpSnapshot,
   priorityRankDrop,
   recordRankDropAlerts,
+  upsertDailySerpSnapshot,
   resultHost,
   resolveItemHost,
   findMapPackPosition,

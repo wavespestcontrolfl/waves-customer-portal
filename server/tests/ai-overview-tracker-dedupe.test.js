@@ -57,7 +57,7 @@ jest.mock('../models/db', () => {
     };
     mockUpserts.push(row);
     if (mockUpsertWinner) return { rows: [] };
-    return { rows: [{ ai_overview_cited, organic_position }] };
+    return { rows: [{ ai_overview_cited, organic_position, map_pack_position }] };
   });
   fn.schema = { hasTable: jest.fn(async () => true) };
   return fn;

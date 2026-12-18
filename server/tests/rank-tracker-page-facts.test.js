@@ -2,6 +2,7 @@
 // domains. From 2026-11-06 no check found Waves or a tracked rival and the stored row could not say why.
 
 const mockInserted = [];
+let mockUpsertWinner = null;
 const mockChain = {
   where: jest.fn(() => mockChain),
   orderBy: jest.fn(() => mockChain),
@@ -11,11 +12,25 @@ const mockChain = {
   merge: jest.fn(async () => 1),
   ignore: jest.fn(async () => 0),
 };
-jest.mock('../models/db', () => jest.fn(() => mockChain));
+jest.mock('../models/db', () => {
+  const fn = jest.fn(() => mockChain);
+  fn.raw = jest.fn(async (sql, bindings) => {
+    const [keyword_id, check_date, organic_position, map_pack_position, serp_features, ai_overview_cited, ai_overview_sources, competitor_positions] = bindings;
+    mockInserted.push({
+      sql, keyword_id, check_date, organic_position, map_pack_position,
+      serp_features, ai_overview_cited, ai_overview_sources, competitor_positions,
+    });
+    if (mockUpsertWinner) return { rows: [] };
+    return { rows: [{ ai_overview_cited, organic_position, map_pack_position }] };
+  });
+  return fn;
+});
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/seo/dataforseo', () => ({ configured: true, serpOrganic: jest.fn(), isPaymentRequired: jest.fn(() => false) }));
+jest.mock('../services/owner-alerts', () => ({ recordOwnerAlert: jest.fn(async () => {}) }));
 
 const dataforseo = require('../services/seo/dataforseo');
+const ownerAlerts = require('../services/owner-alerts');
 const tracker = require('../services/seo/rank-tracker');
 
 const { pageFacts } = tracker._private;
@@ -24,6 +39,7 @@ const keyword = { id: 'kw-1', keyword: 'pest control example town', primary_city
 
 beforeEach(() => {
   mockInserted.length = 0;
+  mockUpsertWinner = null;
   jest.clearAllMocks();
   mockChain.first.mockResolvedValue(null);
   dataforseo.isPaymentRequired.mockReturnValue(false);
@@ -345,5 +361,26 @@ describe('checkKeyword', () => {
     // Shorter explicit window (days=1) honors 1-day span (Dec 12 -> Dec 13 = -2) instead of expanding to 7 days.
     expect(oneDay.rankings.find((r) => r.id === 'kw-mix')).toMatchObject({ currentPosition: 3, delta: -2, trend: 'declining' });
     expect(oneDay.rankings.find((r) => r.id === 'kw-dec')).toMatchObject({ currentPosition: 9, delta: 0, trend: 'stable' });
+  });
+
+  test('trackRanks suppresses duplicate rank-drop alerts when a concurrent AIOverviewTracker write already won today snapshot', async () => {
+    const db = require('../models/db');
+    const kwP1 = { id: 'kw-p1', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 };
+    mockUpsertWinner = { organic_position: 9, map_pack_position: null, ai_overview_cited: false };
+    // First call: seo_target_keywords list; second call: prev row (#3); third call: winner row (#9).
+    db.mockImplementationOnce(() => ({
+      where: jest.fn(() => Promise.resolve([kwP1])),
+    }));
+    mockChain.first
+      .mockResolvedValueOnce({ organic_position: 3 })
+      .mockResolvedValueOnce(mockUpsertWinner);
+    dataforseo.serpOrganic.mockResolvedValueOnce(page([
+      { type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 9 },
+    ]));
+
+    const res = await tracker.trackRanks(1);
+
+    expect(res).toEqual({ tracked: 1, alerts: [] });
+    expect(ownerAlerts.recordOwnerAlert).not.toHaveBeenCalled();
   });
 });
