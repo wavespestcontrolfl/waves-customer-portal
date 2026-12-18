@@ -1997,10 +1997,93 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
         const dedupedEctu = nightlyAuditEmail._private.dedupeOverlaps(expandedCrossTechUnassigned);
         expect(dedupedEctu).toHaveLength(2);
         expect(dedupedEctu.map((r) => r.technician_id).sort()).toEqual(['t1', 't2']);
+
+        // Expanded locked unassigned co-visit (9-11 prop A) + locked unassigned 10 AM prop B + unlocked assigned 10 AM address-only -> surfaces HIGH conflicts
+        const expandedUnassignedVsAssigned = findScheduledOverlaps([
+          {
+            id: 'eua-u1', scheduled_date: '2026-12-31', technician_id: null, tech: null, customer_id: 'c1', property_id: 'prop-A',
+            visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+            auto_dispatch_locked: true, service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+          },
+          {
+            id: 'eua-u2', scheduled_date: '2026-12-31', technician_id: null, tech: null, customer_id: 'c1', property_id: 'prop-A',
+            visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+            auto_dispatch_locked: true, service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+          },
+          {
+            id: 'eua-u3', scheduled_date: '2026-12-31', technician_id: null, tech: null, customer_id: 'c1', property_id: 'prop-B',
+            visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+            auto_dispatch_locked: true, service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+          },
+          {
+            id: 'eua-a1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: null,
+            visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+            auto_dispatch_locked: false, service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+          },
+        ]);
+        const composedEua = composeNightlyAuditEmail({
+          todayEt: '2026-12-18',
+          run: { status: 'completed', total_evaluated: 10, total_skipped: 10, total_failed: 0 },
+          overlaps: expandedUnassignedVsAssigned,
+        });
+        expect(composedEua.highCount).toBe(2);
       } finally {
         if (prevMultiTech === undefined) delete process.env.GATE_MULTI_TECH_CONFIRM;
         else process.env.GATE_MULTI_TECH_CONFIRM = prevMultiTech;
       }
+
+      // Sub-minute stored seconds: 09:00-10:00:30 overlaps 10:00 AND cannot pass shared-hour approval (same for non-aligned bounds)
+      const subMinOverlap = findScheduledOverlaps([
+        {
+          id: 'sm-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:30', estimated_duration_minutes: 60,
+          lat: 27.4, lng: -82.5, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'sm-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 30,
+          lat: 27.41, lng: -82.51, customer_name: 'Riley Chen',
+        },
+        {
+          id: 'sm-3', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'prop-3',
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 30,
+          lat: 27.42, lng: -82.52, customer_name: 'Jordan Park',
+        },
+      ]);
+      expect(subMinOverlap).toHaveLength(3);
+      expect(subMinOverlap.every((r) => !nightlyAuditEmail.isApprovedSharedOverlap(r))).toBe(true);
+
+      const nonAlignedShared = findScheduledOverlaps([
+        {
+          id: 'na-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:30', estimated_duration_minutes: 30,
+          lat: 27.4, lng: -82.5, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'na-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+          lat: 27.41, lng: -82.51, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(nonAlignedShared).toHaveLength(1);
+      expect(nonAlignedShared[0].physical_hour_ok).toBe(false);
+      expect(nightlyAuditEmail.isApprovedSharedOverlap(nonAlignedShared[0])).toBe(false);
+
+      const nonAlignedStart = findScheduledOverlaps([
+        {
+          id: 'nas-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:30', window_end: '10:00:00', estimated_duration_minutes: 30,
+          lat: 27.4, lng: -82.5, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'nas-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '09:00:30', window_end: '10:00:00', estimated_duration_minutes: 30,
+          lat: 27.41, lng: -82.51, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(nonAlignedStart).toHaveLength(1);
+      expect(nonAlignedStart[0].physical_hour_ok).toBe(false);
+      expect(nightlyAuditEmail.isApprovedSharedOverlap(nonAlignedStart[0])).toBe(false);
 
       // Extended 9 AM merged stop touching 10 AM second property repartitions cleanly (no false self-overlap on shared stop_key)
       const lateAmbigRepartition = findScheduledOverlaps([
