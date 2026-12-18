@@ -219,9 +219,13 @@ function extractSerpResultItems(serpData) {
   return Array.isArray(items) && items.length > 0 ? items : null;
 }
 
+const CURRENT_QUERY_KEY_SQL = "lower(trim(COALESCE(k.keyword, ''))) || '|' || COALESCE(NULLIF(lower(trim(COALESCE(k.primary_city, ''))), ''), 'bradenton')";
+
 function serpQueryKey(kw) {
   if (!kw) return '';
-  return `${String(kw.keyword || '').trim().toLowerCase()}|${String(kw.primary_city || 'Bradenton').trim().toLowerCase()}`;
+  const term = String(kw.keyword || '').trim().toLowerCase();
+  const city = String(kw.primary_city || '').trim().toLowerCase() || 'bradenton';
+  return `${term}|${city}`;
 }
 
 function parseSerpSnapshot(items, kw = null) {
@@ -254,15 +258,20 @@ function parseSerpSnapshot(items, kw = null) {
   };
 }
 
-async function loadDashboardHistory(keywordId, since, fetchSince, spanDays) {
+async function loadDashboardHistory(kw, since, fetchSince, spanDays) {
   const rows = await db('seo_rank_history')
-    .where('keyword_id', keywordId)
+    .where('keyword_id', kw.id)
     .where('check_date', '>=', fetchSince)
     .orderBy('check_date', 'desc');
-  const latestDate = dateOnlyString(rows[0]?.check_date);
+  const expectedKey = serpQueryKey(kw);
+  const matching = rows.filter((r) => {
+    const rowKey = parseSerpFeatures(r.serp_features)?.query_key;
+    return !expectedKey || !rowKey || rowKey === expectedKey;
+  });
+  const latestDate = dateOnlyString(matching[0]?.check_date);
   if (!latestDate || latestDate < since) return [];
   const windowStart = etDateString(addETDays(new Date(`${latestDate}T12:00:00Z`), -spanDays));
-  return rows.filter((r) => {
+  return matching.filter((r) => {
     const d = dateOnlyString(r.check_date);
     return d >= windowStart && d <= latestDate;
   });
@@ -325,11 +334,14 @@ async function loadTodayPriorityDrops(today) {
      JOIN LATERAL (
        SELECT organic_position, check_date
        FROM seo_rank_history
-       WHERE keyword_id = k.id AND check_date < ?
+       WHERE keyword_id = k.id
+         AND check_date < ?
+         AND COALESCE(NULLIF(serp_features->>'query_key', ''), ${CURRENT_QUERY_KEY_SQL}) = ${CURRENT_QUERY_KEY_SQL}
        ORDER BY check_date DESC
        LIMIT 1
      ) p ON true
      WHERE k.priority = 1
+       AND COALESCE(NULLIF(t.serp_features->>'query_key', ''), ${CURRENT_QUERY_KEY_SQL}) = ${CURRENT_QUERY_KEY_SQL}
        AND t.organic_position IS NOT NULL
        AND p.organic_position IS NOT NULL
        AND (t.organic_position - p.organic_position) >= 3
@@ -439,7 +451,11 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
     `INSERT INTO seo_rank_history (
        keyword_id, check_date, organic_position, map_pack_position,
        serp_features, ai_overview_cited, ai_overview_sources, competitor_positions
-     ) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb)
+     )
+     SELECT ?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb
+     FROM seo_target_keywords k
+     WHERE k.id = ?
+       AND (? = '' OR ${CURRENT_QUERY_KEY_SQL} = ?)
      ON CONFLICT (keyword_id, check_date) DO UPDATE SET
        organic_position = CASE
          WHEN EXCLUDED.serp_features <> '{}'::jsonb THEN EXCLUDED.organic_position
@@ -469,6 +485,9 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
       Boolean(snapshot.aiOverviewCited),
       JSON.stringify(snapshot.aiOverviewSources || []),
       JSON.stringify(snapshot.competitorPositions || []),
+      keywordId,
+      incomingQueryKey,
+      incomingQueryKey,
       incomingQueryKey,
       incomingQueryKey,
     ],
@@ -621,7 +640,7 @@ class RankTracker {
 
     const rankings = [];
     for (const kw of keywords) {
-      const history = await loadDashboardHistory(kw.id, since, fetchSince, spanDays);
+      const history = await loadDashboardHistory(kw, since, fetchSince, spanDays);
       const latest = history[0] || null;
       const baseline = history.length > 1 ? history[history.length - 1] : null;
       const delta = rankDelta(latest, baseline);

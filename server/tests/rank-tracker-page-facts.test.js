@@ -706,6 +706,41 @@ describe('checkKeyword', () => {
     expect(res.organicPosition).toBe(7);
     expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(1);
     expect(JSON.parse(mockInserted[0].serp_features).query_key).toBe('mosquito control sarasota|sarasota');
+    expect(mockInserted[0].sql).toContain('FROM seo_target_keywords k');
     expect(mockInserted[0].sql).toContain("seo_rank_history.serp_features->>'query_key' <> ?");
+  });
+
+  test('dashboard history and rank-drop alert SQL exclude snapshots from a prior edited keyword or city', async () => {
+    const db = require('../models/db');
+    const editedKw = { id: 'kw-edited-week', keyword: 'mosquito control sarasota', primary_city: 'Sarasota', priority: 1 };
+    const rows = [
+      { check_date: '2026-12-20', organic_position: 9, map_pack_position: null, serp_features: JSON.stringify({ query_key: 'mosquito control sarasota|sarasota' }), ai_overview_cited: false, competitor_positions: [] },
+      { check_date: '2026-12-13', organic_position: 2, map_pack_position: 1, serp_features: JSON.stringify({ query_key: 'pest control bradenton|bradenton' }), ai_overview_cited: false, competitor_positions: [] },
+    ];
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-20T15:00:00Z'));
+    try {
+      db.mockImplementation((table) => {
+        if (table === 'seo_target_keywords') {
+          const q = { orderBy: jest.fn(() => q), then: (resolve) => resolve([editedKw]) };
+          return q;
+        }
+        const q = { where: () => q, orderBy: () => q, then: (resolve) => Promise.resolve(rows).then(resolve) };
+        return q;
+      });
+      const dash = await tracker.getDashboard(7);
+      expect(dash.rankings[0]).toMatchObject({
+        currentPosition: 9,
+        delta: 0,
+        trend: 'stable',
+        history: [{ date: '2026-12-20', position: 9 }],
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+
+    await tracker._private.refreshDailyRankDropAlert('2026-12-20', { retryDelayMs: 0 });
+    const dropQuery = db.raw.mock.calls.find(([sql]) => String(sql).includes('SELECT k.keyword'))?.[0];
+    expect(dropQuery).toContain("COALESCE(NULLIF(t.serp_features->>'query_key', '')");
+    expect(dropQuery).toContain("COALESCE(NULLIF(serp_features->>'query_key', '')");
   });
 });
