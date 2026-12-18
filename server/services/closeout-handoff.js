@@ -386,7 +386,7 @@ async function resolveVisitScope(knex, customer, visitRow) {
   };
 }
 
-async function loadFieldFindingContext(knex, service) {
+async function loadFieldFindingContext(knex, service, opts = {}) {
   if (!knex || !service?.customerId) return {};
   try {
     const { loadOwnedRecurringServiceKeys } = require('./waveguard-existing-services');
@@ -399,7 +399,8 @@ async function loadFieldFindingContext(knex, service) {
       loadOwnedRecurringServiceKeys(knex, service.customerId, { streetScope }).catch(() => []),
       hasVisitGrassType(knex, { customerId: service.customerId, propertyId: visitRow?.property_id, customer, isPrimary }),
     ]);
-    return { fieldFindingContext: { ownedServiceKeys: Array.isArray(owned) ? [...new Set(owned)] : [], hasGrassType } };
+    const barEnabled = opts?.techRole ? featureGates.fieldFindingBarAllowedForRole(opts.techRole) : true;
+    return { fieldFindingContext: { ownedServiceKeys: Array.isArray(owned) ? [...new Set(owned)] : [], hasGrassType, barEnabled } };
   } catch (err) {
     logger.warn(`[closeout-handoff] field finding context unavailable for customer ${service.customerId}: ${err?.code || 'Error'}`);
     return {};
@@ -428,7 +429,7 @@ async function handoffContextField(knex, contextOrService, explicitServiceLine =
         loadHandoff: loadLastTechHandoff,
       }),
       loadRecentCustomerCommsField(knex, service, opts),
-      loadFieldFindingContext(knex, service),
+      loadFieldFindingContext(knex, service, opts),
     ]);
     return { ...phase2, ...recentComms, ...fieldFinding };
   } catch (err) {

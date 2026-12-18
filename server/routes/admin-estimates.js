@@ -40,6 +40,7 @@ const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { clearEstimatePricingCache } = require('../services/estimate-pricing-cache');
 const { freezeRoofPointsForEstimate } = require('../services/estimate-roof-points');
 const { freezeExclusionStudioForEstimate } = require('../services/exclusion-studio-snapshot');
+const fieldFindingPub = require('../services/field-finding-publication');
 const { soldByLive, setEstimateSoldBy, listSellerCandidates, loadSoldByForList, soldByRowFields } = require('../services/estimate-sold-by');
 const {
   buildEstimatePricingAudit,
@@ -266,9 +267,12 @@ function currentTierDiscounts() {
   );
 }
 
-function canFallbackFromTemplateEmailError(err) {
+function canFallbackFromTemplateEmailError(err, templateKey = null) {
+  if (templateKey === fieldFindingPub.YARD_FINDING_EMAIL_KEY) return false;
   return /relation .*email_templates.* does not exist|active template not found|template version not found|template not found/i.test(err?.message || '');
 }
+const canUseSmtpPreview = (delivery) => !delivery.unavailable && smtpFallbackAllowed();
+const smtpFallbackAllowedForTemplate = (templateKey) => templateKey !== fieldFindingPub.YARD_FINDING_EMAIL_KEY && smtpFallbackAllowed();
 
 function estimateEmailKeyPart(value) {
   if (!value) return '';
@@ -365,6 +369,7 @@ function estimateEmailPayload({ estimate, firstName, viewUrl, proposalMode = fal
     // estimate.delivery also carries a commercial estimate that has no proposal; for it, and for a proposal, the
     // key is absent and the template's paragraph renders nothing.
     ...(noVisitLine ? { estimate_no_visit_line: noVisitLine } : {}),
+    ...(fieldFindingPub.yardFindingEmailVariables(estimate) || {}),
   };
 }
 
@@ -1420,6 +1425,8 @@ function estimateSmsTemplate(estimate) {
   if (planName && require('../config/feature-gates').movingAutoSendLive?.() === true) {
     return { key: 'estimate_sent_move', vars: { plan_name: planName } };
   }
+  const yfSms = fieldFindingPub.yardFindingSmsSpec(estimate);
+  if (yfSms) return { key: yfSms.key, vars: yfSms.vars };
   return { key: 'estimate_sent', vars: {} };
 }
 
@@ -1438,21 +1445,26 @@ async function updatedWordingFor(estimate, proposalMode) {
 }
 
 // The delivery email template key: the proposal's, the updated one for an update, else estimate.delivery.
-function deliveryTemplateKey(proposalMode, updated) {
+function deliveryTemplateKey(proposalMode, updated, yardFinding = false) {
   if (proposalMode) return 'estimate.proposal_delivery';
+  if (yardFinding === true) return fieldFindingPub.YARD_FINDING_EMAIL_KEY;
   return updated === true ? updatedWording.UPDATED_EMAIL_TEMPLATE_KEY : 'estimate.delivery';
 }
 
-// The delivery email template for a SendGrid send: the updated one when the send is an update and that template can
-// send, else the normal one. `updated` is true only when the updated template is the one returned. No SendGrid = no
-// library (the SMTP copy).
-async function deliveryEmailLibrary(proposalMode, updated) {
-  if (!sendgrid.isConfigured()) return { library: null, updated: false };
+async function deliveryEmailLibrary(proposalMode, updated, yardFinding = false) {
+  if (yardFinding && !proposalMode) {
+    if (!sendgrid.isConfigured()) return { library: null, updated: false, yardFinding: true, unavailable: true };
+    const library = await EmailTemplateLibrary.loadTemplateByKey(fieldFindingPub.YARD_FINDING_EMAIL_KEY);
+    return (library?.template?.status === 'active' && library?.activeVersion)
+      ? { library, updated: false, yardFinding: true }
+      : { library: null, updated: false, yardFinding: true, unavailable: true };
+  }
+  if (!sendgrid.isConfigured()) return { library: null, updated: false, yardFinding: false };
   if (updated && !proposalMode) {
     const library = await EmailTemplateLibrary.loadTemplateByKey(updatedWording.UPDATED_EMAIL_TEMPLATE_KEY);
-    if (updatedWording.updatedEmailTemplateUsable(library)) return { library, updated: true };
+    if (updatedWording.updatedEmailTemplateUsable(library)) return { library, updated: true, yardFinding: false };
   }
-  return { library: await EmailTemplateLibrary.loadTemplateByKey(deliveryTemplateKey(proposalMode, false)), updated: false };
+  return { library: await EmailTemplateLibrary.loadTemplateByKey(deliveryTemplateKey(proposalMode, false, false)), updated: false, yardFinding: false };
 }
 
 // The estimate text for a send: estimate_updated for an update while that template is on, else the estimate's own
@@ -1461,11 +1473,13 @@ async function deliveryEmailLibrary(proposalMode, updated) {
 // a normal review is unchanged): the send then checks that template is still on (its off switch), as it does for
 // the estimate's own text.
 async function deliverySms(updated, own, vars, context = {}, opts = {}) {
-  const updatedBody = updated ? await smsTemplatesRouter.getTemplate(updatedWording.UPDATED_SMS_TEMPLATE_KEY, vars, context, opts) : null;
+  const updatedBody = updated && !fieldFindingPub.YARD_FINDING_SMS_KEY_SET.has(own.key)
+    ? await smsTemplatesRouter.getTemplate(updatedWording.UPDATED_SMS_TEMPLATE_KEY, vars, context, opts)
+    : null;
   if (updatedBody) {
     return { key: updatedWording.UPDATED_SMS_TEMPLATE_KEY, body: updatedBody, marker: { smsTemplate: updatedWording.UPDATED_SMS_TEMPLATE_KEY } };
   }
-  return { key: own.key, body: await smsTemplatesRouter.getTemplate(own.key, { ...vars, ...own.vars }, context, opts), marker: {} };
+  return { key: own.key, body: await smsTemplatesRouter.getTemplate(own.key, { ...vars, ...own.vars }, context, opts), marker: fieldFindingPub.YARD_FINDING_SMS_KEY_SET.has(own.key) ? { smsTemplate: own.key } : {} };
 }
 
 // A review that chose the updated wording needs each updated template it used still on (estimate_updated active;
@@ -1516,6 +1530,7 @@ async function reviewedEmailContentStale(reviewedMessages, estimateRow, { sendMe
   return typeof email.text === 'string' && /\$/.test(email.text);
 }
 
+const previewYardFindingFlag = (flag) => (flag ? { yardFinding: true } : {});
 async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
   const firstName = await estimateGreetingFirstName(db, estimate);
   const viewUrl = `https://portal.wavespestcontrol.com/estimate/${estimate.token}`;
@@ -1527,9 +1542,10 @@ async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
   // when the updated one is off or missing, and the email carries `updated` only when it used the updated
   // template, so the send loads that same template.
   const updated = await updatedWordingFor(estimate, proposalMode);
+  const yardFindingWant = fieldFindingPub.shouldUseYardFindingEmail(estimate, { proposalMode, updated });
   const smsChoice = await deliverySms(updated, estimateSmsTemplate(estimate), { first_name: firstName, estimate_url: viewUrl }, {}, { noVariants: true, audit: false });
   let email = null;
-  const delivery = await deliveryEmailLibrary(proposalMode, updated);
+  const delivery = await deliveryEmailLibrary(proposalMode, updated, yardFindingWant);
   const library = delivery.library;
   // Standard first-send delivery defaults to link-only (attachPdf = false) so
   // customers click through to see pricing. Operators can opt in via attachPdf.
@@ -1547,8 +1563,8 @@ async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
     const rendered = renderWith(noVisitLine);
     const emailParts = ({ subject, previewText, text, html }) => JSON.stringify([subject, previewText, text, html]);
     const reviewedNoVisitLine = noVisitLine && emailParts(rendered) !== emailParts(renderWith('')) ? noVisitLine : '';
-    email = { provider: 'sendgrid', subject: rendered.subject, text: rendered.text, versionId: library.activeVersion.id, contentHash: EmailTemplateLibrary.templateContentHash(library.template, library.activeVersion), ...(pdfCopy ? { pdfCopy: true } : {}), ...(reviewedNoVisitLine ? { noVisitLine: reviewedNoVisitLine } : {}), ...(delivery.updated ? { updated: true } : {}) };
-  } else if (smtpFallbackAllowed()) {
+    email = { provider: 'sendgrid', subject: rendered.subject, text: rendered.text, versionId: library.activeVersion.id, contentHash: EmailTemplateLibrary.templateContentHash(library.template, library.activeVersion), ...(pdfCopy ? { pdfCopy: true } : {}), ...(reviewedNoVisitLine ? { noVisitLine: reviewedNoVisitLine } : {}), ...(delivery.updated ? { updated: true } : {}), ...previewYardFindingFlag(delivery.yardFinding) };
+  } else if (canUseSmtpPreview(delivery)) {
     const rendered = estimateSmtpContent({ firstName, viewUrl, proposalMode, updated });
     email = { provider: 'smtp', subject: rendered.subject, text: rendered.text, contentHash: crypto.createHash('sha256').update(JSON.stringify(rendered)).digest('hex'), ...(pdfCopy ? { pdfCopy: true } : {}), ...(updated ? { updated: true } : {}) };
   }
@@ -1639,10 +1655,10 @@ function normalizeSendCcList(cc, toEmail) {
 
 // Updated-estimate email: send template estimate.updated_delivery, or the SMTP copy that says "updated".
 // The caller sets it only when that template can send, or from the review.
-async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey, attachments = [], pdf, serviceGuideSnapshot = null, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, updated = false, noVisitLine, cc }) {
+async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey, attachments = [], pdf, serviceGuideSnapshot = null, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, updated = false, yardFinding, noVisitLine, cc }) {
   const ccField = ccSpread(normalizeSendCcList(cc, estimate.customer_email));
   const provider = sendgrid.isConfigured() ? 'sendgrid' : 'smtp';
-  const templateKey = deliveryTemplateKey(proposalMode, updated);
+  const templateKey = deliveryTemplateKey(proposalMode, updated, yardFinding);
   const isUpdated = templateKey === updatedWording.UPDATED_EMAIL_TEMPLATE_KEY;
   // The delivery PDF copy's note, fence and veto handling (estimate-email-pdf.js).
   const pdfPieces = emailPdfCopy().deliverySendPieces(pdf);
@@ -1690,19 +1706,19 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
       }
       return { ok: !!result.sent, providerAttempted: result.providerAttempted === true, providerAccepted: result.providerAccepted === true, messageId: result.message?.provider_message_id || null, template: templateKey, ...ccField, ...pdfPieces.resultExtras(result) };
     } catch (err) {
-      if (versionId || !canFallbackFromTemplateEmailError(err)) {
+      if (versionId || !canFallbackFromTemplateEmailError(err, templateKey)) {
         throw err;
       }
       logger.warn(`[admin-estimates] ${templateKey} template unavailable; falling back to SMTP for estimate ${estimate.id}: ${err.message}`);
     }
   }
 
-  if (!smtpFallbackAllowed()) {
+  if (!smtpFallbackAllowedForTemplate(templateKey)) {
     logger.error(`[admin-estimates] SMTP fallback disabled in production for estimate ${estimate.id} — SendGrid template send required`);
     return {
       ok: false,
       error: 'Email send unavailable: SendGrid template path failed and SMTP fallback is disabled in production',
-      template: 'estimate.delivery',
+      template: templateKey,
     };
   }
 
@@ -2205,9 +2221,24 @@ async function sendPreviewHandler(req, res, next) {
     if (satellitePalmCount != null) preview.satellitePalmCount = satellitePalmCount;
     const onsiteOffer = await require('../services/onsite-assessment-treat-today').buildSendPreviewOffer(db, estimate);
     if (onsiteOffer) preview.onsiteAssessmentOffer = onsiteOffer;
+    const yardFinding = await fieldFindingPub.buildYardFindingSendPreview(db, estimate);
+    if (yardFinding) preview.fieldFinding = yardFinding;
     res.set('Cache-Control', 'private, no-store').json(preview);
   } catch (err) { next(err); }
 }
+
+router.post('/:id/field-finding-photo', async (req, res, next) => {
+  try {
+    const outcome = await fieldFindingPub.updateFieldFindingPhotoSettings(db, req.params.id, {
+      showPhotoToCustomer: req.body?.showPhotoToCustomer,
+      observationKey: req.body?.observationKey,
+      removePhoto: req.body?.removePhoto === true,
+      actor: req.technicianId || req.user?.id || 'admin',
+    });
+    if (!outcome.ok) return res.status(outcome.status || 400).json({ error: outcome.error, code: outcome.code });
+    res.json(outcome);
+  } catch (err) { next(err); }
+});
 
 router.post('/:id/send', sendEstimateHandler);
 router.post('/:id/onsite-assessment-offer', async (req, res, next) => {
@@ -3386,6 +3417,7 @@ async function sendEstimateNow(estimate, sendMethod, options = {}) {
   // The claim is stamped inside the verdict transaction (see below) and
   // MUST be released on every exit — success, partial failure, or throw —
   // or legitimate linkage corrections stay blocked until the TTL expires.
+  const yardFindingGuard = await fieldFindingPub.assertYardFindingSendGuard(db, estimate, { sendMethod, options });
   const deliveryClaimToken = crypto.randomUUID();
   // Send-time lead service (GATE_ESTIMATE_LEAD_SERVICE_SEND) parks a line
   // BEFORE delivery; the inner send records the parked key HERE (not only in
@@ -3396,7 +3428,7 @@ async function sendEstimateNow(estimate, sendMethod, options = {}) {
   let result;
   let thrown = null;
   try {
-    result = await sendEstimateNowInner(estimate, sendMethod, { ...options, leadShapeRef }, deliveryClaimToken);
+    result = await sendEstimateNowInner(estimate, sendMethod, { ...options, leadShapeRef, yardFindingGuard }, deliveryClaimToken);
   } catch (err) {
     thrown = err;
   } finally {
@@ -3987,9 +4019,8 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
 
   // Send SMS
   if (sendMethod === 'sms' || sendMethod === 'both') {
-    if (!estimate.customer_phone) {
-      channels.sms = { ok: false, error: 'No phone on file' };
-    } else {
+    const smsPreBlock = await fieldFindingPub.smsChannelPreBlock(db, estimate, options);
+    if (smsPreBlock) { channels.sms = smsPreBlock; } else {
       // Shared NANP rule (utils/phone): a ten-digit number whose area code or
       // exchange starts with 0/1 can never be texted, so refuse the leg here,
       // before any provider call, rather than at Twilio (21211).
@@ -4052,6 +4083,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
               entryPoint: 'tech_estimate_send',
               ...(estimate.customer_id ? {} : { consentBasis: { status: 'transactional_allowed', source: 'tech_estimate_on_site_request', capturedAt: options.techEstimateSend.consentCapturedAt } }),
             } : {}),
+            ...fieldFindingPub.yardFindingSmsSendOverrides(db, estimate, options.liveYardFindingGuard),
             metadata: {
               original_message_type: smsTemplateKey,
             },
@@ -4093,9 +4125,8 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // Send email through the template library when SendGrid is configured,
   // with the existing Workspace SMTP path kept only as an environment fallback.
   if (sendMethod === 'email' || sendMethod === 'both') {
-    if (!estimate.customer_email) {
-      channels.email = { ok: false, error: 'No email on file' };
-    } else {
+    const emailPreBlock = fieldFindingPub.emailChannelPreBlock(estimate, options);
+    if (emailPreBlock) { channels.email = emailPreBlock; } else {
       let emailDispatchStarted = false;
       try {
         // Read the row fresh right before sending so the proposal state (and
@@ -4171,19 +4202,16 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
             estimate: proposalMode ? freshEstimate : estimate,
             firstName,
             viewUrl: emailViewUrl,
-            // The reviewed line for a reviewed or scheduled send; else the line of the row read just before this send.
             noVisitLine: noVisit.noVisitLineForSend(options.reviewedMessages, noVisitNow),
             idempotencyKey: options.idempotencyKey || options.emailIdempotencyKey || null,
             attachments: [...baseAttachments, ...preBuiltServiceGuide.attachments, ...preBuiltProductDocs.attachments],
-            pdf: pdfCopy,
-            serviceGuideSnapshot: preBuiltServiceGuide.snapshot,
-            proposalMode,
+            pdf: pdfCopy, serviceGuideSnapshot: preBuiltServiceGuide.snapshot, proposalMode,
             versionId: options.reviewedMessages?.email?.versionId || null,
             expectedContentHash: options.reviewedMessages?.email?.contentHash || null,
             reviewedProvider: options.reviewedMessages?.email?.provider || null,
             onDispatch: () => { emailDispatchStarted = true; },
-            estimateIds: deliveryEstimateIds,
-            updated: emailUpdated,
+            estimateIds: deliveryEstimateIds, updated: emailUpdated,
+            yardFinding: fieldFindingPub.shouldUseYardFindingEmail(freshEstimate, { proposalMode, updated: emailUpdated, reviewedMessages: options.reviewedMessages }),
             ...ccSpread(options.ccEmails),
           });
           channels.email = result.ok
@@ -4311,7 +4339,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // only while the estimate has no later handoff: if this write fails, the older copy is not shown. Each group sibling
   // takes its copy below, once this send has published it. A re-send replaces the copy; no confirmed points now deletes
   // it. Never throws, so it cannot fail the send.
-  if (stampChannels.length > 0) await Promise.all([freezeRoofPointsForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(estimate, { deliveredAt: lastDeliveredAt })]);
+  if (stampChannels.length > 0) await Promise.all([freezeRoofPointsForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(estimate, { deliveredAt: lastDeliveredAt }), fieldFindingPub.freezeFieldFindingPhotoForEstimate(estimate, { deliveredAt: lastDeliveredAt })]);
   // Use one handoff-anchored ordinary expiry for the navigation promise and
   // every ordinary sibling publication/reconciliation below. Recomputing
   // seven days later in the publication loop could leave the sibling's offer

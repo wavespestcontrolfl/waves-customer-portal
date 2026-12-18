@@ -938,3 +938,26 @@ describe('sendEstimateNow — a technician\'s send from the phone (tech_estimate
     expect(smsLeg().consentBasis).toBeUndefined();
   });
 });
+
+describe('sendEstimateEmail — yard-finding promotional email never falls back to SMTP or estimate.delivery', () => {
+  const sendgrid = require('../services/sendgrid-mail');
+  afterEach(() => { sendgrid.isConfigured.mockReturnValue(true); });
+
+  test('refuses promotional email when SendGrid is unconfigured instead of falling back to SMTP', async () => {
+    sendgrid.isConfigured.mockReturnValue(false);
+    const res = await router._internals.sendEstimateEmail({
+      estimate: estimateRow(), firstName: 'Dana', viewUrl: 'https://portal.wavespestcontrol.com/estimate/tok-1',
+      yardFinding: true,
+    });
+    expect(res).toMatchObject({ ok: false, template: 'estimate.yard_finding_delivery' });
+  });
+
+  test('rethrows instead of falling back to SMTP when estimate.yard_finding_delivery template is missing/inactive', async () => {
+    sendgrid.isConfigured.mockReturnValue(true);
+    EmailTemplateLibrary.sendTemplate.mockRejectedValueOnce(new Error('Active template not found: estimate.yard_finding_delivery'));
+    await expect(router._internals.sendEstimateEmail({
+      estimate: estimateRow(), firstName: 'Dana', viewUrl: 'https://portal.wavespestcontrol.com/estimate/tok-1',
+      yardFinding: true,
+    })).rejects.toThrow(/Active template not found/);
+  });
+});

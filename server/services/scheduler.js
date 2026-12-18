@@ -716,6 +716,17 @@ async function claimDueScheduledEstimates(now) {
   return result.rows || [];
 }
 
+async function deferScheduledEstimateSend(est, err, reviewedSchedule) {
+  if (reviewedSchedule || !(err?.deferTo instanceof Date) || Number.isNaN(err.deferTo.getTime())) return false;
+  logger.info(`Scheduled estimate ${est.id} deferred to ${err.deferTo.toISOString()}: ${err.message}`);
+  await db('estimates').where({ id: est.id, status: 'sending' }).update({
+    status: 'scheduled', scheduled_at: err.deferTo,
+    scheduled_send_attempts: Math.max(0, Number(est.scheduled_send_attempts || 1) - 1),
+    last_send_error: null, updated_at: db.fn.now(),
+  });
+  return true;
+}
+
 async function markScheduledEstimateSendFailure(est, errorMessage, { retry = false, now = new Date() } = {}) {
   const attempts = Number(est.scheduled_send_attempts || 0);
   const shouldRetry = retry && attempts < SCHEDULED_ESTIMATE_MAX_ATTEMPTS;
@@ -7827,7 +7838,7 @@ function initScheduledJobs() {
           // the attempts ran out; parked as send_failed with no due time it
           // is inert, as the sibling release leaves a held row (pre-push
           // codex P1 on #3750; codex r18 P2 on #3804).
-          const deterministicRefusal = !!(e && ['CLIENT_FALLBACK_PRICING', 'PRICING_AUTHORITY_NOT_SERVER', 'REPRICE_PENDING', 'ESTIMATE_REVIEW_STALE', 'SEND_OUTCOME_UNCERTAIN', 'BID_VALIDITY_EXPIRED', 'LEGACY_AUTOFILL_PRICE', 'PALM_COUNT_REQUIRED', 'PALM_COUNT_MISMATCH'].includes(e.code));
+          const deterministicRefusal = !!(e && ['CLIENT_FALLBACK_PRICING', 'PRICING_AUTHORITY_NOT_SERVER', 'REPRICE_PENDING', 'ESTIMATE_REVIEW_STALE', 'SEND_OUTCOME_UNCERTAIN', 'BID_VALIDITY_EXPIRED', 'LEGACY_AUTOFILL_PRICE', 'PALM_COUNT_REQUIRED', 'PALM_COUNT_MISMATCH', 'YARD_FINDING_STALE_SCHEDULE', 'YARD_FINDING_VISIT_NOT_COMPLETED', 'YARD_FINDING_CUSTOMER_INACTIVE', 'YARD_FINDING_ALREADY_OWNED', 'YARD_FINDING_OWNERSHIP_UNAVAILABLE', 'YARD_FINDING_PROPERTY_MISMATCH', 'YARD_FINDING_GATE_OFF', 'YARD_FINDING_DEFERRED_WINDOW', 'YARD_FINDING_GROUPED_UNSUPPORTED'].includes(e.code));
           // A reviewed attempt cannot be retimed: its receipt and pinned
           // offer belong to the original schedule. Even a bookkeeping throw
           // can follow provider acceptance, so stop for explicit staff review.
@@ -7835,7 +7846,7 @@ function initScheduledJobs() {
           try { if (typeof sendData === 'string') sendData = JSON.parse(sendData); } catch { sendData = null; }
           const scheduledAt = est.scheduled_at ? new Date(est.scheduled_at).toISOString() : null;
           const reviewedSchedule = scheduledAt && (sendData?.manualSendAttempts || []).some((entry) => entry.scheduleReview?.scheduledAt === scheduledAt);
-          await markScheduledEstimateSendFailure(est, e.message, { retry: !deterministicRefusal && !reviewedSchedule, now });
+          if (!(await deferScheduledEstimateSend(est, e, reviewedSchedule))) await markScheduledEstimateSendFailure(est, e.message, { retry: !deterministicRefusal && !reviewedSchedule, now });
         }
       }
       logger.info(`Scheduled estimates processed: ${scheduled.length}`);

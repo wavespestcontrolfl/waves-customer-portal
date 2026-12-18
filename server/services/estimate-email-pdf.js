@@ -137,6 +137,7 @@ function rowFingerprint(row, { omitExpiry = false } = {}) {
 function documentInputProjection(payload) {
   const estimate = payload?.estimate || {};
   const pick = (source, keys) => Object.fromEntries(keys.map((k) => [k, source?.[k] === undefined ? null : source[k]]));
+  const pickOpt = (source, keys) => (source ? pick(source, keys) : null);
   return {
     estimate: {
       ...pick(estimate, [
@@ -144,19 +145,15 @@ function documentInputProjection(payload) {
         'createdAt', 'expiresAt', 'satelliteUrl', 'licenseNumber', 'noGuaranteeClaims', 'noEstimateWideGuarantee', 'acceptance',
       ]),
       // The page prints only the body and metrics of the pricing intelligence.
-      intelligence: estimate.intelligence ? pick(estimate.intelligence, ['body', 'metrics']) : null,
+      intelligence: pickOpt(estimate.intelligence, ['body', 'metrics']),
     },
     proposal: payload?.proposal ?? null,
     cta: payload?.cta ?? null,
     acceptance: payload?.acceptance ?? null,
     publicOrigin: payload?.publicOrigin ?? null,
     documentRender: payload?.documentRender ?? null,
-    // The saved misting layout sketch (GATE_MISTING_LAYOUT_DESIGNER): saving a new layout does not touch the
-    // estimate row, so its revision must invalidate a rendered attachment. The signed imageUrl expires and
-    // changes on every read, so it stays out. Null when the document has no layout section.
-    mistingLayout: payload?.mistingLayout
-      ? pick(payload.mistingLayout, ['revision', 'address', 'counts'])
-      : null,
+    mistingLayout: pickOpt(payload?.mistingLayout, ['revision', 'address', 'counts']),
+    fieldFindingPhoto: pickOpt(payload?.fieldFindingPhoto, ['photoId', 'serviceKey', 'serviceLabel', 'observationLabel', 'serviceDate', 'hidden', 'photoSignFailures']),
   };
 }
 

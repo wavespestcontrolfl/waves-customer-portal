@@ -393,6 +393,7 @@ function winbackAgeBlock(lead, now) {
 
 function basicLeadWinbackBlock(lead, email, now) {
   if (!isValidEmail(email) || isInternalEmailRecipient(email)) return 'invalid_email';
+  if (String(lead.lead_type || '').toLowerCase() === 'tech_spot_flag') return 'tech_spot_flag_excluded';
   if (lead.is_commercial === true) return 'commercial';
   if (classifyTrack(lead) === 'termite_wdo') return 'termite_wdo';
   if (lead.converted_at) return 'converted';
@@ -552,6 +553,7 @@ async function loadWinbackBucket(conn, now, limit = MAX_WINBACK_BATCH, opts) {
     .whereNull('l.deleted_at')
     .whereNull('l.converted_at')
     .whereRaw('COALESCE(l.is_commercial, false) = false')
+    .whereRaw("COALESCE(l.lead_type, '') <> 'tech_spot_flag'")
     .whereIn('l.status', ['unresponsive', 'new', 'contacted'])
     .whereRaw("COALESCE(trim(l.email), '') <> ''")
     .where('l.created_at', '<=', olderThan)
@@ -560,7 +562,7 @@ async function loadWinbackBucket(conn, now, limit = MAX_WINBACK_BATCH, opts) {
     .limit(120)
     .select(
       'l.id', 'l.customer_id', 'l.estimate_id', 'l.first_name', 'l.last_name',
-      'l.phone', 'l.email', 'l.status', 'l.lost_reason', 'l.converted_at',
+      'l.phone', 'l.email', 'l.status', 'l.lead_type', 'l.lost_reason', 'l.converted_at',
       'l.is_commercial', 'l.service_interest', 'l.service_key', 'l.extracted_data',
       'l.city', 'l.next_follow_up_at', 'l.created_at',
     );
@@ -691,7 +693,7 @@ async function mintWinbackQuoteUrl(lead) {
 
 const WINBACK_LEAD_COLS = Object.freeze([
   'id', 'customer_id', 'estimate_id', 'first_name', 'last_name', 'phone', 'email',
-  'status', 'lost_reason', 'converted_at', 'is_commercial', 'service_interest', 'service_key',
+  'status', 'lead_type', 'lost_reason', 'converted_at', 'is_commercial', 'service_interest', 'service_key',
   'extracted_data', 'next_follow_up_at', 'created_at',
 ]);
 
@@ -943,6 +945,8 @@ module.exports = {
   dismissFollowUpItem,
   approveAndSendWinback,
   classifyTrack,
+  basicLeadWinbackBlock,
+  mailboxPrefsWinbackBlock,
   buildSuggestedInquirySms,
   MAX_WINBACK_BATCH,
   WINBACK_COOLDOWN_DAYS,

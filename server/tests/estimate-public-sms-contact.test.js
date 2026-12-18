@@ -170,7 +170,7 @@ describe('resolveEstimateContactPhone', () => {
   test('filters out non-delivery estimate texts (e.g. extension confirmations) so they never displace the sending line', async () => {
     const sarasota = TWILIO_NUMBERS.locations.sarasota.number;
     const venice = TWILIO_NUMBERS.locations.venice.number;
-    expect(ESTIMATE_SMS_TEMPLATE_TYPES).toEqual(['estimate_sent', 'estimate_updated', 'estimate_sent_move']);
+    expect(ESTIMATE_SMS_TEMPLATE_TYPES).toEqual(['estimate_sent', 'estimate_updated', 'estimate_sent_move', 'estimate_sent_yard_finding', 'estimate_sent_yard_finding_photo']);
 
     const database = makeMockDb({
       auditRows: [
