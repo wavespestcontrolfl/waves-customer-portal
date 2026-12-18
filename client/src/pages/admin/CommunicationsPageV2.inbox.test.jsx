@@ -1779,6 +1779,65 @@ function phoneInbox(path = "/admin/communications") {
 
 const phoneButton = (name) => screen.getByRole("button", { name });
 
+function replyRow(id, createdAt = "2026-12-18T13:50:00Z") {
+  return { ...inbound(id, `Question ${id}`, `+1941555010${id}`), createdAt,
+    conversationId: `conv-${id}`, customerName: `Office ${id}`, responseNeedsResponse: true };
+}
+
+it("offers Done for older chats in phone Needs reply from the list and reader, not All", async () => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  messages = [replyRow(1, "2026-10-12T13:00:00Z")];
+  phoneInbox(); await tick();
+  expect(screen.queryByRole("button", { name: "Mark Office 1 done" })).toBeNull();
+  fireEvent.click(phoneButton("Needs reply")); await tick();
+  expect(phoneButton("Mark Office 1 done")).toBeEnabled();
+  fireEvent.click(screen.getByText("Question 1")); await tick();
+  fireEvent.click(phoneButton("Done")); await tick();
+  expect(phoneButton("Keep on top")).toBeVisible();
+  const action = fetch.mock.calls.find(([url]) => String(url).endsWith("/conversations/triage"));
+  expect(JSON.parse(action[1].body)).toMatchObject({ action: "done", conversationIds: ["conv-1"] });
+});
+
+it("rebuilds phone reply pages after Done so shifted conversations cannot be skipped", async () => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  let shifted = false;
+  loadLog = (url) => {
+    const page = Number(url.searchParams.get("page"));
+    return response({ messages: [replyRow(shifted ? page + 1 : page)], page, hasMore: true });
+  };
+  phoneInbox("/admin/communications?needsResponse=true#tab=sms"); await tick();
+  const more = async () => { fireEvent.click(phoneButton(/Load older conversations/)); await tick(); };
+  await more();
+  expect(logRequests()).toHaveLength(2);
+  fireEvent.click(phoneButton("Mark Office 1 done")); await tick();
+  expect(logRequests()).toHaveLength(2);
+  shifted = true;
+  await more();
+  expect(screen.getByText("Question 3")).toBeVisible();
+  expect(screen.getByText("Question 4")).toBeVisible();
+  expect(screen.queryByText("Question 1")).toBeNull();
+  const count = logRequests().length;
+  await more();
+  expect(logRequests()).toHaveLength(count + 1);
+  expect(screen.getByText("Question 5")).toBeVisible();
+});
+
+it("ignores a phone reply refresh started before Done and accepts the next refresh", async () => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  messages = [replyRow(1)];
+  phoneInbox("/admin/communications?needsResponse=true#tab=sms"); await tick();
+  let resolvePoll;
+  loadLog = () => new Promise((resolve) => { resolvePoll = resolve; });
+  await tick(30000);
+  fireEvent.click(phoneButton("Mark Office 1 done")); await tick();
+  await act(async () => resolvePoll(response({ messages, page: 1 })));
+  expect(screen.queryByText("Question 1")).toBeNull();
+  loadLog = null;
+  messages = [replyRow(2)];
+  await tick(30000);
+  expect(screen.getByText("Question 2")).toBeVisible();
+});
+
 it("removes Done from phone Needs reply immediately and reopens for a later question", async () => {
   vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
   const row = { ...inbound("a", "Visit today?"), createdAt: "2026-12-18T13:50:00Z",

@@ -218,11 +218,18 @@ export function resolveReplyToCreatedAt(replyContext, activeThread) {
   return replyContext?.createdAt || latestInboundCreatedAt(activeThread);
 }
 
-export function orderVisibleSmsThreads(threadList, blocked, smsThreadKey) {
+export function orderVisibleSmsThreads(threadList, blocked, smsThreadKey, officeReplies = false) {
   const visibleThreads = blocked.size
     ? threadList.filter((t) => !blocked.has(smsThreadKey(t.contactPhone)))
     : threadList;
   const { needsReply, rest } = partitionAndSortSmsThreads(visibleThreads);
+  // The filtered inbox spans older questions than the pinned section on
+  // All. Offer Done in the row and reader without pinning or reordering.
+  if (officeReplies) {
+    for (const thread of rest) {
+      thread.needsReply = !thread.spamTagged && matchesReplyFilter(thread, true);
+    }
+  }
   return [...needsReply, ...rest];
 }
 
