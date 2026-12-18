@@ -201,6 +201,15 @@ describe('estimate-walkthrough-ai unit & privacy/gate guards', () => {
       protocolNote: 'Back yard fence entry.',
     }, 'general', 'all');
     expect(splitCode.valid).toBe(false);
+
+    const warrantyInAllScope = sanitizeAiCaptionItem({
+      title: 'Thin turf',
+      finding: 'Sparse grass along side yard.',
+      protocolNote: 'Lifetime warranty on all lawn treatments with free re-service.',
+    }, 'lawn_care', 'all');
+    expect(warrantyInAllScope.valid).toBe(true);
+    expect(warrantyInAllScope.droppedFields).toBe(1);
+    expect(warrantyInAllScope.fields.protocolNote).toBe('');
   });
 
   test('sends ZERO customer name, street address, phone, email, or prices to Gemini', async () => {

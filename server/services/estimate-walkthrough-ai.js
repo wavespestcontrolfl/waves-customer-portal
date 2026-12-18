@@ -40,6 +40,7 @@ const LANE_ID = 'estimate_walkthrough_photos';
 const DAILY_LOCK_KEY = 'estimate_walkthrough_ai_daily';
 const ESTIMATE_COLS = ['id', 'customer_id', 'address', 'status', 'estimate_data', 'customer_changes'];
 const AI_DISALLOWED_MEASUREMENT_RE = /\b\d+(?:\.\d+)?\s*(?:%|percent|sq\.?\s*ft\.?|square\s+feet|acres?|inches?|feet|ft\b)/i;
+const AI_DISALLOWED_CLAIMS_RE = /\b(?:warrant(?:y|ies|ed)|guarante(?:e|ed|es|eing)|eliminat(?:e|es|ed|ing|ion)|free\s+(?:re[- ]?servic(?:e|es|ing)|callbacks?|retreatments?|treatments?))\b/i;
 
 const SERVICE_TO_PROTOCOL_KEY = Object.freeze({
   pest_control: 'pest', lawn_care: 'lawn', tree_shrub: 'tree_shrub',
@@ -206,9 +207,10 @@ function stripMeasurement(raw, maxLen) {
   return AI_DISALLOWED_MEASUREMENT_RE.test(text) ? { text: '', dropped: true } : { text, dropped: false };
 }
 
-function sanitizeField(text, { serviceKey, estimateScope }) {
+function sanitizeField(text, { serviceKey }) {
   if (!text) return { value: '', dropped: false };
-  return findDisallowedWalkthroughReason(text, { serviceKey, estimateScope }).ok
+  if (AI_DISALLOWED_CLAIMS_RE.test(text)) return { value: '', dropped: true };
+  return findDisallowedWalkthroughReason(text, { serviceKey, estimateScope: 'none' }).ok
     ? { value: text, dropped: false }
     : { value: '', dropped: true };
 }
@@ -218,21 +220,22 @@ function sanitizeAiCaptionItem(rawItem, serviceKey, estimateScope) {
   const mFinding = stripMeasurement(rawItem?.finding, MAX_FINDING_CHARS);
   const mProto = stripMeasurement(rawItem?.protocolNote, MAX_PROTOCOL_NOTE_CHARS);
   const preParts = [mTitle.text, mFinding.text, mProto.text].filter(Boolean);
-  const combinedVerdict = findDisallowedWalkthroughReason(preParts.join(' '), { serviceKey, estimateScope });
+  const combinedVerdict = findDisallowedWalkthroughReason(preParts.join(' '), { serviceKey, estimateScope: 'none' });
   let droppedFields = Number(mTitle.dropped) + Number(mFinding.dropped) + Number(mProto.dropped);
   if (!combinedVerdict.ok && combinedVerdict.code === 'access_code') {
     return { valid: false, droppedFields: droppedFields + preParts.length, fields: null };
   }
-  const title = sanitizeField(mTitle.text, { serviceKey, estimateScope });
-  const finding = sanitizeField(mFinding.text, { serviceKey, estimateScope });
-  const protocolNote = sanitizeField(mProto.text, { serviceKey, estimateScope });
+  const title = sanitizeField(mTitle.text, { serviceKey });
+  const finding = sanitizeField(mFinding.text, { serviceKey });
+  const protocolNote = sanitizeField(mProto.text, { serviceKey });
   droppedFields += Number(title.dropped) + Number(finding.dropped) + Number(protocolNote.dropped);
   if (!title.value && !finding.value && !protocolNote.value) return { valid: false, droppedFields, fields: null };
   try {
     const fields = validateWalkthroughFields(
       { serviceKey, title: title.value, finding: finding.value, protocolNote: protocolNote.value },
-      { requireText: true, estimateScope },
+      { requireText: true, estimateScope: 'none' },
     );
+    if (estimateScope !== 'none') validateWalkthroughFields(fields, { requireText: true, estimateScope });
     return { valid: true, droppedFields, fields };
   } catch {
     droppedFields += Number(Boolean(title.value)) + Number(Boolean(finding.value)) + Number(Boolean(protocolNote.value));
