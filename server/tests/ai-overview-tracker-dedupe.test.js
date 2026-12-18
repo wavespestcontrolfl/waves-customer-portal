@@ -244,7 +244,7 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(dash.results[0].aioPresent).toBe(true);
   });
 
-  test('when a concurrent populated RankTracker row wins the conflict, returns the winner citation flag and does not refresh rank-drop alerts', async () => {
+  test('when a concurrent populated RankTracker row wins the conflict, returns the winner citation flag and reconciles the single shared daily alert', async () => {
     let todayReadCount = 0;
     mockUpsertWinner = { ai_overview_cited: false, organic_position: 9 };
     mockPersistedDrops = [{ keyword: 'pest control bradenton', city: 'Bradenton', prev: 2, curr: 9 }];
@@ -277,7 +277,13 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     const res = await AIOverviewTracker.trackDaily();
 
     expect(res).toEqual({ checked: 2, cited: 0, reused: 0 });
-    expect(ownerAlerts.recordOwnerAlert).not.toHaveBeenCalled();
+    expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledTimes(1);
+    expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledWith(
+      'seo-rank-drops',
+      expect.objectContaining({
+        dedupeKey: expect.stringMatching(/^owner-alert:seo-rank-drops:\d{4}-\d{2}-\d{2}$/),
+      }),
+    );
   });
 
   test('rebuilds the shared daily seo-rank-drops owner alert from persisted snapshots when a weekday AI Overview scan writes a drop', async () => {

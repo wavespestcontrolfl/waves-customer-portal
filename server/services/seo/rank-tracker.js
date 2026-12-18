@@ -273,20 +273,23 @@ function rankTrend(delta) {
 }
 
 const inFlightKeywordClaims = new Map();
+const dailyAlertSerial = new Map();
 
 async function withKeywordSerpClaim(keywordId, date, work) {
   const key = `${keywordId}:${date}`;
   const pending = inFlightKeywordClaims.get(key);
   if (pending) {
     await pending.catch(() => {});
-    return { claimed: false, waited: true };
+    return { claimed: false, waited: true, reason: 'in_flight' };
   }
   const exec = (async () => {
     const lockRes = await runExclusive(`seo-serp:${key}`, async () => ({
       claimed: true,
       value: await work(),
     }), { recordHealth: false });
-    if (!lockRes || lockRes.skipped) return { claimed: false, waited: false };
+    if (!lockRes || lockRes.skipped) {
+      return { claimed: false, waited: false, reason: lockRes?.reason || 'lease_held' };
+    }
     return lockRes;
   })();
   inFlightKeywordClaims.set(key, exec);
@@ -325,19 +328,42 @@ async function loadTodayPriorityDrops(today) {
   }));
 }
 
+async function runDailyRankDropRefreshOnce(today) {
+  const lockRes = await runExclusive(`seo-rank-drops:${today}`, async () => {
+    const drops = await loadTodayPriorityDrops(today);
+    if (!drops.length) return { drops: [], recorded: true };
+    const alertText = drops.slice(0, 3).map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta})`).join('\n');
+    const res = await require('../owner-alerts').recordOwnerAlert('seo-rank-drops', {
+      action: 'check SEO rank drops',
+      why: `${drops.length} priority keyword${drops.length === 1 ? '' : 's'} fell 3 or more places today.`,
+      subject: { type: 'check', id: 'seo-rank-drops' },
+      text: `SEO Rank Drops:\n${alertText}${drops.length > 3 ? `\n+${drops.length - 3} more` : ''}\n\nCheck: /admin/ads → SEO`,
+      link: '/admin/ads',
+      dedupeKey: `owner-alert:seo-rank-drops:${today}`,
+    });
+    if (res === false || res === null) {
+      logger.warn(`[rank-tracker] daily rank-drop alert write returned ${res} for ${today}`);
+    }
+    return { drops, recorded: res !== false && res !== null };
+  }, { recordHealth: false });
+  if (lockRes && !lockRes.skipped) return lockRes.drops || [];
+  if (lockRes?.reason && lockRes.reason !== 'lease_held') {
+    logger.warn(`[rank-tracker] skipped daily rank-drop alert refresh (${lockRes.reason}) for ${today}`);
+  }
+  return [];
+}
+
 async function refreshDailyRankDropAlert(today) {
-  const drops = await loadTodayPriorityDrops(today);
-  if (!drops.length) return [];
-  const alertText = drops.slice(0, 3).map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta})`).join('\n');
-  await require('../owner-alerts').recordOwnerAlert('seo-rank-drops', {
-    action: 'check SEO rank drops',
-    why: `${drops.length} priority keyword${drops.length === 1 ? '' : 's'} fell 3 or more places today.`,
-    subject: { type: 'check', id: 'seo-rank-drops' },
-    text: `SEO Rank Drops:\n${alertText}${drops.length > 3 ? `\n+${drops.length - 3} more` : ''}\n\nCheck: /admin/ads → SEO`,
-    link: '/admin/ads',
-    dedupeKey: `owner-alert:seo-rank-drops:${today}`,
-  });
-  return drops;
+  // Serialize same-process refreshes back-to-back so a later scan's rebuild
+  // always runs AFTER an earlier scan finishes instead of racing refreshOnDedupe.
+  const prev = dailyAlertSerial.get(today) || Promise.resolve();
+  const next = prev.catch(() => {}).then(() => runDailyRankDropRefreshOnce(today));
+  dailyAlertSerial.set(today, next);
+  try {
+    return await next;
+  } finally {
+    if (dailyAlertSerial.get(today) === next) dailyAlertSerial.delete(today);
+  }
 }
 
 const UNPOPULATED_SERP_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb) AND COALESCE(seo_rank_history.ai_overview_cited, false) = false";
@@ -479,9 +505,9 @@ class RankTracker {
       }
     }
 
-    // Rebuild the daily rank-drop alert from all persisted snapshots for today
-    // so partial retries and concurrent AIO scans never drop or duplicate alerts.
-    const alerts = tracked > 0 ? await refreshDailyRankDropAlert(today) : [];
+    // Always reconcile today's daily rank-drop alert from persisted snapshots
+    // when keywords were processed (including all-reused retries after an alert failure).
+    const alerts = keywords.length > 0 ? await refreshDailyRankDropAlert(today) : [];
 
     logger.info(`Rank tracker: ${tracked} checked, ${alerts.length} alerts`);
     return { tracked, alerts };
@@ -520,6 +546,9 @@ class RankTracker {
     });
 
     if (claim.claimed) return claim.value;
+    if (claim.reason && claim.reason !== 'lease_held' && claim.reason !== 'in_flight') {
+      throw new Error(`SERP claim unavailable (${claim.reason})`);
+    }
     const afterWait = reusableTodayResult(await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first());
     if (afterWait) return afterWait;
     return { skipped: 'in_progress', wrote: false, organicPosition: null, previousPosition: undefined, mapPackPosition: null, serpFeatures: {} };

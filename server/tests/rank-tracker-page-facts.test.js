@@ -513,5 +513,22 @@ describe('checkKeyword', () => {
     expect(refreshed.why).toContain('2 priority keywords');
     expect(refreshed.text).toContain('"lawn care sarasota" 3→8 (↓5)');
     expect(refreshed.text).toContain('"pest control bradenton" 2→6 (↓4)');
+
+    // Run 3 (all-reused retry after an earlier alert write failed): still reconciles persisted drops.
+    ownerAlerts.recordOwnerAlert.mockClear();
+    const run3 = await tracker.trackRanks(1);
+    expect(run3.tracked).toBe(0);
+    expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledTimes(1);
+    expect(ownerAlerts.recordOwnerAlert.mock.calls[0][1].why).toContain('2 priority keywords');
+  });
+
+  test('lock acquisition failure (no_connection) surfaces as a keyword error instead of counting as checked or lease_held', async () => {
+    const kw1 = { id: 'kw-lock', keyword: 'pest control venice', primary_city: 'Venice', priority: 1 };
+    runExclusive.mockResolvedValueOnce({ skipped: true, reason: 'no_connection' });
+    await expect(tracker.checkKeyword(kw1, '2026-12-20')).rejects.toThrow('SERP claim unavailable (no_connection)');
+
+    runExclusive.mockResolvedValueOnce({ skipped: true, reason: 'no_connection' });
+    await expect(aiOverviewTracker.checkKeyword(kw1, '2026-12-20')).rejects.toThrow('SERP claim unavailable (no_connection)');
+    expect(dataforseo.serpOrganic).not.toHaveBeenCalled();
   });
 });

@@ -63,12 +63,15 @@ class AIOverviewTracker {
     const { withKeywordSerpClaim } = RankTracker._private;
     const claim = await withKeywordSerpClaim(kw.id, today, () => runClaimedAiOverviewCheck(kw, today));
     if (claim.claimed) return claim.value;
+    if (claim.reason && claim.reason !== 'lease_held' && claim.reason !== 'in_flight') {
+      throw new Error(`SERP claim unavailable (${claim.reason})`);
+    }
 
     const afterWait = await db('seo_rank_history').where({ keyword_id: kw.id, check_date: today }).first();
     if (hasPopulatedSerpRow(afterWait)) {
       return { reused: true, wrote: false, cited: Boolean(afterWait.ai_overview_cited) };
     }
-    return { reused: false, wrote: false, cited: false };
+    return { reused: false, wrote: false, cited: false, skipped: 'in_progress' };
   }
 
   async trackDaily() {
@@ -76,21 +79,21 @@ class AIOverviewTracker {
     const keywords = await db('seo_target_keywords').where('priority', 1).limit(20);
     logger.info(`AI Overview tracker: checking ${keywords.length} keywords`);
 
-    let checked = 0, cited = 0, reused = 0, written = 0;
+    let checked = 0, cited = 0, reused = 0;
 
     for (const kw of keywords) {
       try {
         const res = await this.checkKeyword(kw, today);
+        if (res.skipped) continue;
         if (res.reused) reused++;
         if (res.cited) cited++;
-        if (res.wrote) written++;
         checked++;
       } catch (err) {
         logger.error(`AIO check failed for "${kw.keyword}": ${err.message}`);
       }
     }
 
-    if (written > 0 && RankTracker._private?.refreshDailyRankDropAlert) {
+    if (keywords.length > 0 && RankTracker._private?.refreshDailyRankDropAlert) {
       await RankTracker._private.refreshDailyRankDropAlert(today);
     }
 
