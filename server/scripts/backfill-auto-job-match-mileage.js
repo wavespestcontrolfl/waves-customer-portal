@@ -45,7 +45,7 @@ async function resolveMatch(conn, row, tripDay, endTimes) {
 
 async function processRow(conn, row, apply, summary, touched, { personalFences, endTimes }) {
   if (mileageService.tripHitsPersonalFence(row, personalFences)) { summary.skippedPersonal += 1; return; }
-  const tripDay = dateOnlyString(row.trip_date) || String(row.trip_date || '').slice(0, 10);
+  const tripDay = dateOnlyString(row.trip_date);
   const jobMatch = await resolveMatch(conn, row, tripDay, endTimes);
   if (!jobMatch) { summary[row.job_id ? 'skippedUnworked' : 'skippedNoMatch'] += 1; return; }
   const patch = mileageService.buildJobMatchClassification({ distanceMiles: row.distance_miles, tripDate: tripDay, jobMatch, currentPurpose: row.purpose });

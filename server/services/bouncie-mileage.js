@@ -12,7 +12,6 @@ const logger = require('./logger');
 const { etDateString, etParts, addETDays, dateOnlyString, parseETDateTime } = require('../utils/datetime-et');
 const { firstPresent, num } = require('./bouncie-payload');
 const { isInternalTestContact } = require('./internal-test-customers');
-const { boundaryFromPayload } = require('./mileage-trip-coords');
 
 // Classification method tokens (must stay <= 20 chars for mileage_log.classification_method varchar(20)).
 const AUTO_JOB_MATCH_METHOD = 'auto_job_match';
@@ -261,7 +260,7 @@ async function matchTripToJob(endLat, endLng, tripDate, options = {}) {
  */
 function buildJobMatchClassification({ distanceMiles, tripDate, jobMatch, currentPurpose }) {
   if (!jobMatch || currentPurpose === 'personal') return null;
-  const tripDay = dateOnlyString(tripDate) || String(tripDate || '').slice(0, 10);
+  const tripDay = dateOnlyString(tripDate);
   const irsRate = getIrsRate(tripDay);
   const distSuffix = jobMatch.distance_m != null ? ` (${jobMatch.distance_m}m)` : '';
   const label = `${jobMatch.customer_name || 'customer'}${distSuffix}`;
@@ -1080,6 +1079,7 @@ async function loadTripEndTimes(conn, trips) {
   const rows = await conn('bouncie_webhook_log')
     .whereIn('vehicle_imei', imeis).where('event_type', 'trip-end')
     .where('received_at', '>=', new Date(fromMs)).where('received_at', '<=', new Date(toMs)).select('payload');
+  const { boundaryFromPayload } = require('./mileage-trip-coords');
   for (const row of rows) {
     const b = boundaryFromPayload(row.payload);
     if (b?.tripId && b.endMs != null) result.set(b.tripId, new Date(b.endMs));
