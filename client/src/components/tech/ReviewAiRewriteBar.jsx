@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { formatReviewEmailPreview } from '../../lib/visit-followup-composer';
 import { Button } from '../ui';
 
@@ -38,7 +38,7 @@ function AiOptionsRow({ options, activeIndex, onPick, onCycle, disabled }) {
   );
 }
 
-function ChannelAndAiRow({ channel, hasEmail, disabled, busy, onSelectChannel, onGenerate }) {
+function ChannelAndAiRow({ channel, hasEmail, canGenerate, disabled, busy, onSelectChannel, onGenerate }) {
   return (
     <div className="tech-followup-chips" role="group" aria-label="Review ask channel" style={{ alignItems: 'center' }}>
       <span className="tech-visit-muted" style={{ marginRight: 4 }}>Send by:</span>
@@ -59,9 +59,11 @@ function ChannelAndAiRow({ channel, hasEmail, disabled, busy, onSelectChannel, o
           </button>
         );
       })}
-      <Button type="button" variant="secondary" className="tech-visit-action" disabled={disabled || busy} onClick={onGenerate}>
-        {busy ? 'Writing 5 options...' : 'Write with AI'}
-      </Button>
+      {canGenerate && (
+        <Button type="button" variant="secondary" className="tech-visit-action" disabled={disabled || busy} onClick={onGenerate}>
+          {busy ? 'Writing 5 options...' : 'Write with AI'}
+        </Button>
+      )}
     </div>
   );
 }
@@ -112,6 +114,12 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
   const [activeIndex, setActiveIndex] = useState(0);
   const [skipReason, setSkipReason] = useState('');
   const [error, setError] = useState('');
+  const latestNoteRef = useRef('');
+  const reqIdRef = useRef(0);
+
+  useEffect(() => {
+    latestNoteRef.current = String(state?.reviewCustomNote || '').trim();
+  }, [state?.reviewCustomNote]);
 
   if (!meta?.aiRewriteEnabled) return null;
 
@@ -131,26 +139,34 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
     if (options.length) pickOption((activeIndex + 1) % options.length);
   };
 
+  const applyAiResult = (result) => {
+    setSkipReason(result.skipReason);
+    setError(result.error);
+    setOptions(result.options);
+    if (result.skipReason) {
+      state.setReviewCustomNote('');
+    } else if (result.options.length) {
+      setActiveIndex(0);
+      state.setReviewCustomNote(result.options[0]);
+    }
+  };
+
   const handleGenerate = async () => {
     const cue = String(state.reviewCustomNote || '').trim();
     if (cue.length < 2) return setError('Type a 2-word note first (e.g. "mud daubers") or tap a Quick mention chip.');
     if (typeof request !== 'function') return setError('AI rewrite is unavailable on this screen.');
+    const myReq = reqIdRef.current + 1;
+    reqIdRef.current = myReq;
     setBusy(true);
     setError('');
     setSkipReason('');
     try {
       const result = await fetchAiReviewOptions({ request, cue, meta, parsedDays });
-      setSkipReason(result.skipReason);
-      setError(result.error);
-      setOptions(result.options);
-      if (result.options.length) {
-        setActiveIndex(0);
-        state.setReviewCustomNote(result.options[0]);
-      }
+      if (reqIdRef.current === myReq && latestNoteRef.current === cue) applyAiResult(result);
     } catch (err) {
-      setError(err?.message || 'Could not generate AI options right now.');
+      if (reqIdRef.current === myReq) setError(err?.message || 'Could not generate AI options right now.');
     } finally {
-      setBusy(false);
+      if (reqIdRef.current === myReq) setBusy(false);
     }
   };
 
@@ -159,6 +175,7 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
       <ChannelAndAiRow
         channel={channel}
         hasEmail={Boolean(meta.hasEmail)}
+        canGenerate={typeof request === 'function'}
         disabled={disabled}
         busy={busy}
         onSelectChannel={state.setReviewChannel}

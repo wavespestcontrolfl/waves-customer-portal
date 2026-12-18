@@ -2188,7 +2188,7 @@ const ReviewService = {
         return { started: false, reason: resolved.skip };
       }
       const { firstTouchAt, timingReason } = resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType, isBackfill });
-      const effectivePlan = require("./post-visit-followup").applyComposerPlanOverrides(resolved.plan, { reviewChannel, reviewFollowupCount });
+      const composerSvc = require("./post-visit-followup");
       const result = await this.startReviewSequence({
         customerId,
         serviceRecordId,
@@ -2197,10 +2197,10 @@ const ReviewService = {
         techName: tName,
         startedBy: "post_service",
         firstTouchAt,
-        plan: effectivePlan,
+        plan: composerSvc.applyComposerPlanOverrides(resolved.plan, { reviewChannel, reviewFollowupCount }),
         seriesFinal: resolved.seriesFinal === true,
         customerRequested: customerRequested || null,
-        askContext,
+        askContext: composerSvc.mergeComposerAskContext(askContext, { reviewChannel, reviewFollowupCount }),
         decision: sequenceDecision({
           reason: customerRequested ? "customer_requested" : timingReason,
           plannedAt: firstTouchAt,
@@ -7330,13 +7330,10 @@ const ReviewService = {
           });
           return { ran: false, stopped: true, reason: re.skip };
         }
-        if (re.plan && JSON.stringify(re.plan) !== JSON.stringify(plan)) {
-          await db("review_sequences").where({ id: seq.id, status: "active" }).update({
-            plan: JSON.stringify(re.plan),
-            series_final: re.seriesFinal === true,
-            updated_at: new Date(),
-          });
-          plan = re.plan;
+        const rePlan = require("./post-visit-followup").reapplyStoredComposerOverrides(re.plan, seq.ask_context);
+        if (rePlan && JSON.stringify(rePlan) !== JSON.stringify(plan)) {
+          await db("review_sequences").where({ id: seq.id, status: "active" }).update({ plan: JSON.stringify(rePlan), series_final: re.seriesFinal === true, updated_at: new Date() });
+          plan = rePlan;
           seq.series_final = re.seriesFinal === true;
         }
       } catch {

@@ -292,7 +292,7 @@ export default function VisitFollowUpComposer({
 export function CompletionReviewTimingSlot({
   willReview, oneTimeRecapOnly, panelIsAdmin, composerMeta, composerState, backfillQuietCloseout,
   reviewTiming, setReviewTiming, reviewCustomAt, setReviewCustomAt, reviewTimingOptions,
-  reviewTimingHintText, isMobile, inputStyle, hintStyle, margin, maxCustomAt,
+  reviewTimingHintText, isMobile, inputStyle, hintStyle, margin, maxCustomAt, request,
 }) {
   const showLegacy = willReview && !oneTimeRecapOnly && !composerReplacesReviewTiming(panelIsAdmin ? composerMeta : null);
   return (
@@ -316,6 +316,7 @@ export function CompletionReviewTimingSlot({
           oneTimeRecapOnly={oneTimeRecapOnly}
           allowFollowups={!backfillQuietCloseout}
           reviewHint={reviewTimingHintText}
+          request={request}
         />
       )}
     </>

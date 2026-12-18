@@ -642,17 +642,42 @@ function structuredNotesFields(plan) {
   };
 }
 
+function mergeComposerAskContext(askContext, { reviewChannel = null, reviewFollowupCount = null } = {}) {
+  if (!reviewChannel && reviewFollowupCount == null) return askContext;
+  return {
+    ...(askContext && typeof askContext === 'object' ? askContext : {}),
+    ...(reviewChannel ? { reviewChannel } : {}),
+    ...(reviewFollowupCount != null ? { reviewFollowupCount } : {}),
+  };
+}
+
+function reapplyStoredComposerOverrides(plan, rawAskContext) {
+  if (!Array.isArray(plan)) return plan;
+  let ctx = rawAskContext;
+  if (typeof ctx === 'string') {
+    try { ctx = JSON.parse(ctx); } catch { ctx = null; }
+  }
+  if (!ctx || typeof ctx !== 'object') return plan;
+  return applyComposerPlanOverrides(plan, {
+    reviewChannel: ctx.reviewChannel || null,
+    reviewFollowupCount: Number.isInteger(ctx.reviewFollowupCount) ? ctx.reviewFollowupCount : null,
+  });
+}
+
 function reviewEnrollOverrides(src) {
   const s = src || {};
   const customMiddle = s.reviewCustomNote || null;
   const delayDays = Number.isInteger(s.reviewDelayDays) ? s.reviewDelayDays : null;
-  const out = {
-    askContext: customMiddle ? { customMiddle, customReviewDelayDays: delayDays ?? 0 } : null,
-    customReviewDelayDays: delayDays,
-  };
+  const reviewChannel = ['sms', 'email'].includes(s.reviewChannel) ? s.reviewChannel : null;
+  const reviewFollowupCount = Number.isInteger(s.reviewFollowupCount) ? s.reviewFollowupCount : null;
+  const ctx = {};
+  if (customMiddle) { ctx.customMiddle = customMiddle; ctx.customReviewDelayDays = delayDays ?? 0; }
+  if (reviewChannel) ctx.reviewChannel = reviewChannel;
+  if (reviewFollowupCount !== null) ctx.reviewFollowupCount = reviewFollowupCount;
+  const out = { askContext: Object.keys(ctx).length ? ctx : null, customReviewDelayDays: delayDays };
   if (s.reviewSendAt) out.firstTouchAtOverride = s.reviewSendAt;
-  if (['sms', 'email'].includes(s.reviewChannel)) out.reviewChannel = s.reviewChannel;
-  if (Number.isInteger(s.reviewFollowupCount)) out.reviewFollowupCount = s.reviewFollowupCount;
+  if (reviewChannel) out.reviewChannel = reviewChannel;
+  if (reviewFollowupCount !== null) out.reviewFollowupCount = reviewFollowupCount;
   return out;
 }
 
@@ -709,7 +734,7 @@ async function enqueueForCompletedVisitOrRelease(opts, conn = db) {
 
 function packetComposerNotes(members = []) {
   const list = Array.isArray(members) ? members : [];
-  const hit = list.map((m) => m?.structured_notes).find((n) => n && (n.reviewCustomNote || n.reviewSendAt || Number.isInteger(n.reviewDelayDays)));
+  const hit = list.map((m) => m?.structured_notes).find((n) => n && (n.reviewCustomNote || n.reviewSendAt || Number.isInteger(n.reviewDelayDays) || n.reviewChannel || Number.isInteger(n.reviewFollowupCount)));
   return hit || list[0]?.structured_notes || null;
 }
 
@@ -736,7 +761,7 @@ async function previewComposerContext({ serviceId, isAdmin }, conn = db) {
 module.exports = {
   FOLLOWUP_MESSAGE_TYPE, FOLLOWUP_ENTRY_POINT, MAX_FOLLOWUP_DAYS, MAX_PENDING_FOLLOWUPS_PER_CUSTOMER,
   FOLLOWUP_EXPIRY_HOURS, DAY0_SAMPLE_URL, BIG_6_HOLIDAY_KEYS, SAFE_PEST_CHIP_CATALOG, MAX_REVIEW_FOLLOWUP_COUNT,
-  extractSafePestChips, collectVisitPestSources, applyComposerPlanOverrides,
+  extractSafePestChips, collectVisitPestSources, applyComposerPlanOverrides, reapplyStoredComposerOverrides, mergeComposerAskContext,
   normalizeComposerText, buildGreeting, formatCustomReviewTemplate, formatFollowupSms,
   composerCopyViolations, nextValidSendDayET, computeDelayedSendAtET, validateVisitComposerPayload,
   listPendingFollowupsForCustomer, enqueueVisitFollowups, cancelPendingFollowupsForVisit,
