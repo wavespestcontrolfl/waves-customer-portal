@@ -97,7 +97,7 @@ function hasPairwiseConflict(rows, pred) {
   for (let i = 0; i < rows.length; i += 1) for (let j = i + 1; j < rows.length; j += 1) if (!pred(rows[i], rows[j])) return true;
   return false;
 }
-const isAmbiguousByPlace = (target, peers) => hasPairwiseConflict(peers.filter((o) => o !== target && samePlace(target, o)), samePlace);
+const isAmbiguousByPred = (target, peers, pred = samePlace) => hasPairwiseConflict(peers.filter((o) => o !== target && pred(target, o)), pred);
 
 function splitVisitByConnectedWindows(rows) {
   const timed = rows.filter((r) => parseHHMM(r.window_start) != null).sort((a, b) => parseHHMM(a.window_start) - parseHHMM(b.window_start));
@@ -125,7 +125,7 @@ function findAmbiguousByEntries(entries) {
       .filter((o) => String(o.r.customer_id) === String(item.r.customer_id)
         && (windowsOverlapAny(item.windows, o.windows) || sameWindowlessVisit(item, o)))
       .map((o) => o.r);
-    if (isAmbiguousByPlace(item.r, peers)) ambig.add(item.r);
+    if (isAmbiguousByPred(item.r, peers, isSamePremiseStop)) ambig.add(item.r);
   }
   return ambig;
 }
@@ -323,16 +323,24 @@ function collectCrossTechOverlaps(preps, out) {
   for (let i = 0; i < preps.length; i += 1) for (let j = i + 1; j < preps.length; j += 1) collectCrossOverlaps(preps[i].prep.timed, preps[j].prep.timed, out);
 }
 
+function markExpandedCrossAmbiguity(preps, unPrep, techScoped) {
+  const allTimed = [...(unPrep?.timed || []), ...preps.flatMap((p) => p.prep.timed)];
+  if (allTimed.length < 2) return;
+  const crossAmbig = findAmbiguousByEntries(allTimed.map((t) => ({ r: t.s, windows: [{ start: t.start, end: t.end }] })));
+  for (const t of unPrep?.timed || []) if (crossAmbig.has(t.s)) t.ambiguous = true;
+  if (!techScoped) for (const t of allTimed) if (crossAmbig.has(t.s)) t.ambiguous = true;
+}
 function collectDateOverlaps(dateStr, { byTech, unassigned }, out, opts) {
   const techScoped = techScopedConfirmActive();
   const allAssigned = [...byTech.values()].flat();
   const unPrep = unassigned.length ? prepareDayStops(unassigned, allAssigned) : null;
   const unassignedHours = unPrep ? unassignedBlockedHours(unPrep.timed) : new Set();
-  if (unPrep && unPrep.timed.length >= 2) collectPairOverlaps(unPrep.timed, out, new Set());
   const preps = [...byTech.entries()].map(([techKey, dayStops]) => ({
     techKey,
     prep: prepareDayStops(dayStops, techScoped ? unassigned : [...allAssigned.filter((r) => String(r.technician_id) !== techKey), ...unassigned]),
   }));
+  markExpandedCrossAmbiguity(preps, unPrep, techScoped);
+  if (unPrep && unPrep.timed.length >= 2) collectPairOverlaps(unPrep.timed, out, new Set());
   preps.forEach(({ techKey, prep }, idx) => {
     if (prep.timed.length >= 2) {
       const blockedHours = blockedHoursForTech(idx, preps, unassignedHours, techScoped);
@@ -434,7 +442,7 @@ function markAmbiguousBucketStops(items) {
   const ambigKeys = new Set();
   for (const [k, s] of unique.entries()) {
     const peers = uniqList.filter((o) => o !== s && String(s.technician_id ?? '') === String(o.technician_id ?? '') && s.start === o.start && sameOverlapCustomer(s, o));
-    if (isAmbiguousByPlace(s, peers)) ambigKeys.add(k);
+    if (isAmbiguousByPred(s, peers, samePlace)) ambigKeys.add(k);
   }
   if (!ambigKeys.size) return;
   for (const s of legacyStops) { if (ambigKeys.has(legacyStopKey(s))) s.ambiguous = true; }

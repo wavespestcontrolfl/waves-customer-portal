@@ -1970,6 +1970,33 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
           },
         ]);
         expect(crossTechUnassignedAmbig).toHaveLength(2);
+
+        // Expanded 9 AM co-visit on tech 1 extending to 11 AM + 10 AM prop-B on tech 2 + 10 AM unassigned address-only -> alerts BOTH techs
+        const expandedCrossTechUnassigned = findScheduledOverlaps([
+          {
+            id: 'ectu-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+            visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+            service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+          },
+          {
+            id: 'ectu-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+            visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+            service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+          },
+          {
+            id: 'ectu-t2', scheduled_date: '2026-12-31', technician_id: 't2', tech: 'TechB', customer_id: 'c1', property_id: 'prop-B',
+            visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+            service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+          },
+          {
+            id: 'ectu-u', scheduled_date: '2026-12-31', technician_id: null, tech: null, customer_id: 'c1', property_id: null,
+            visit_id: null, status: 'pending', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+            service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+          },
+        ]);
+        const dedupedEctu = nightlyAuditEmail._private.dedupeOverlaps(expandedCrossTechUnassigned);
+        expect(dedupedEctu).toHaveLength(2);
+        expect(dedupedEctu.map((r) => r.technician_id).sort()).toEqual(['t1', 't2']);
       } finally {
         if (prevMultiTech === undefined) delete process.env.GATE_MULTI_TECH_CONFIRM;
         else process.env.GATE_MULTI_TECH_CONFIRM = prevMultiTech;
@@ -2016,6 +2043,26 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       const tNine = Date.now();
       expect(nightlyAuditEmail._private.dedupeOverlaps(ninePairs)).toHaveLength(1);
       expect(Date.now() - tNine).toBeLessThan(500);
+
+      // Stale visit_id with two distinct properties and an address-less null-property sibling is route-order-independent (no false 10 AM)
+      const noAddrVisP1 = {
+        id: 'nav-p1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+        visit_id: 'vis-noaddr', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+      };
+      const noAddrVisP2 = {
+        id: 'nav-p2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-B',
+        visit_id: 'vis-noaddr', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+      };
+      const noAddrVisNull = {
+        id: 'nav-null', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: null,
+        visit_id: 'vis-noaddr', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+      };
+      for (const order of [[noAddrVisP1, noAddrVisP2, noAddrVisNull], [noAddrVisP2, noAddrVisP1, noAddrVisNull]]) {
+        const tagged = order.map((s, idx) => ({ ...s, route_order: idx + 1 }));
+        const found = findScheduledOverlaps([...tagged, amb10]);
+        expect(found.every((r) => r.id_a !== 'amb-10am' && r.id_b !== 'amb-10am')).toBe(true);
+        expect(nightlyAuditEmail._private.dedupeOverlaps(found)).toHaveLength(3);
+      }
     } finally {
       if (prevGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
       else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevGate;
