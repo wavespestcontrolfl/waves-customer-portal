@@ -203,12 +203,14 @@ const STATUS_COLORS = {
   filed: "#18181B",
   paid: "#18181B",
   late: "#C8312F",
+  skipped: "#71717A",
   new: "#18181B",
   reviewed: "#52525B",
   acted_on: "#18181B",
   dismissed: "#71717A",
 };
-const FILING_STATUS_OPTIONS = ["upcoming", "prepared", "filed", "paid", "late"];
+const FILING_STATUS_OPTIONS = ["upcoming", "prepared", "filed", "paid", "late", "skipped"];
+const PAYROLL_FILING_STATUS_OPTIONS = ["upcoming", "prepared", "filed", "paid", "late"];
 const TAX_SECTIONS = [
   {
     key: "overview",
@@ -1810,10 +1812,10 @@ export function FilingCalendarTab() {
       setPendingAction("");
     }
   };
-  // Every filing that is not filed or paid is still open, Late included (the
+  // Every filing that is not filed, paid, or skipped is still open, Late included (the
   // server's dashboard and advisor read it the same way). "All caught up!"
   // means no open filing at all.
-  const isDone = (f) => f.status === "filed" || f.status === "paid";
+  const isDone = (f) => f.status === "filed" || f.status === "paid" || f.status === "skipped";
   const upcoming = filings.filter((f) => !isDone(f));
   const completed = filings.filter(isDone);
   if (read.loading || read.error)
@@ -1948,7 +1950,7 @@ export function FilingCalendarTab() {
                   }}
                   disabled={!!pendingAction}
                 >
-                  {FILING_STATUS_OPTIONS.map((s) => (
+                  {(String(f.sourceKey || "").startsWith("payroll:") ? PAYROLL_FILING_STATUS_OPTIONS : FILING_STATUS_OPTIONS).map((s) => (
                     <option key={s} value={s}>
                       {s.charAt(0).toUpperCase() + s.slice(1)}
                     </option>

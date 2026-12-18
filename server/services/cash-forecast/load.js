@@ -398,7 +398,7 @@ const OVERDUE_TAX_LOOKBACK_DAYS = 400;
 async function readTaxRows(database, { today, to }) {
   return database.raw(`
     SELECT ${DAY('due_date')} AS due_day, filing_type, amount_due, amount_paid FROM tax_filing_calendar
-    WHERE due_date BETWEEN ?::date AND ?::date AND COALESCE(status, '') NOT IN ('paid', 'filed')
+    WHERE due_date BETWEEN ?::date AND ?::date AND COALESCE(status, '') NOT IN ('paid', 'filed', 'skipped')
       AND filing_type <> 'payroll_941'`, [engine.addDays(today, -OVERDUE_TAX_LOOKBACK_DAYS), to]).then((r) => r.rows);
 }
 
