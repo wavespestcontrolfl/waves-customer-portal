@@ -11,14 +11,18 @@ const URL_RE = /(?:https?:\/\/\S+|\b(?:www\.)?wavespestcontrol\.com\S*)/gi;
 const LEGACY_BRAND_RE = /\bwaves\s+(?:pest\s+control\s*(?:&|and)\s*lawn(?:\s+care)?|lawn\s*(?:&|and)\s*pest(?:\s+control)?)\b/i;
 const FULL_NAME_SMS_RE = /\bwaves\s+pest\s+control\b/i;
 const SMS_SIGNER_NAME = String.raw`(?:the\s+waves(?:\s+pest\s+control)?\s+team|waves(?:\s+pest\s+control)?(?:\s+team)?|adam(?:\s+benetti)?)`;
+const SMS_TRAILING_PHONE = String.raw`(?:\s*(?:[\n,|/-]|\s)\s*(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4})?`;
 const SMS_CLOSING_PHRASE = String.raw`(?:best\s+regards|kind\s+regards|warm\s+regards|best|regards|sincerely|thank\s+you|thanks)`;
-const SMS_INLINE_SIGNOFF_RE = new RegExp(String.raw`\s+[-\u2013\u2014]\s*${SMS_SIGNER_NAME}\s*[.!]?\s*$`, 'i');
+const SMS_INLINE_SIGNOFF_RE = new RegExp(
+  String.raw`(?:\s+-\s*|\s*[\u2013\u2014]\s*)${SMS_SIGNER_NAME}${SMS_TRAILING_PHONE}\s*[.!]?\s*$`,
+  'i',
+);
 const SMS_CLOSING_SIGNOFF_RE = new RegExp(
-  String.raw`(^|[.!?,\n])\s*${SMS_CLOSING_PHRASE}[,!]?\s+${SMS_SIGNER_NAME}\s*[.!]?\s*$`,
+  String.raw`(^|[.!?,\n])\s*${SMS_CLOSING_PHRASE}[,!]?\s+${SMS_SIGNER_NAME}${SMS_TRAILING_PHONE}\s*[.!]?\s*$`,
   'i',
 );
 const SMS_LINE_SIGNOFF_RE = new RegExp(
-  String.raw`(?:^|\n)\s*(?:${SMS_CLOSING_PHRASE}[,!]?\s*\n\s*)?(?:[-\u2013\u2014]\s*)?${SMS_SIGNER_NAME}\s*[.!]?\s*$`,
+  String.raw`(?:^|\n)\s*(?:${SMS_CLOSING_PHRASE}[,!]?\s*\n\s*)?(?:[-\u2013\u2014]\s*)?${SMS_SIGNER_NAME}${SMS_TRAILING_PHONE}\s*[.!]?\s*$`,
   'i',
 );
 const EMAIL_HAND_SIGNOFF_RE = /\n{1,2}\s*(?:best|best regards|kind regards|warm regards|regards|sincerely|thank you|thanks)[,!]?\s*\n\s*(?:the\s+waves(?:\s+pest\s+control)?\s+team|waves\s+pest\s+control(?:\s+team)?|adam(?:\s+benetti)?(?:\s*\n[\s\S]{0,120})?)\s*$/i;
@@ -73,7 +77,7 @@ function stripHandTypedEmailSignOff(text) {
 }
 
 const { appendSavedGmailSignatureHtml } = require('../email/send-message');
-const { phoneIdentityKey } = require('../../utils/phone');
+const { phoneIdentityKey, isLikelyE164 } = require('../../utils/phone');
 
 function nameFieldChanges(currentRow, updates, key) {
   if (!Object.prototype.hasOwnProperty.call(updates, key)) return false;
@@ -93,8 +97,8 @@ function solePhoneLossRefusal(currentRow, updates) {
   if (slotKeys.includes(oldKey)) return null;
 
   let reason = null;
-  if (!newKey) {
-    reason = 'clearing the primary phone leaves no copy on the account';
+  if (!newKey || !isLikelyE164(updates.phone)) {
+    reason = 'clearing or replacing the primary phone with an incomplete number leaves no usable copy on the account';
   } else if (nameFieldChanges(currentRow, updates, 'first_name') || nameFieldChanges(currentRow, updates, 'last_name')) {
     reason = 'swapping the account holder without saving their phone to a service contact slot';
   } else if (slotKeys.includes(newKey)) {
@@ -217,7 +221,13 @@ function mapBulkRowLockError(customerId, err) {
   if (err?.rateBlocked) return { customer_id: customerId, error: err.message, rate_blocked: true };
   if (err?.churnBlocked) return { customer_id: customerId, error: err.message, churn_blocked: true };
   if (err?.solePhoneLoss) return { customer_id: customerId, error: err.solePhoneLoss.error, phone_blocked: true };
-  if (err?.code === '23505') return { customer_id: customerId, error: 'That address already exists as another property on this customer.' };
+  if (err?.code === '23505') {
+    return {
+      customer_id: customerId,
+      error: 'That address already exists as another property on this customer.',
+      address_conflict: true,
+    };
+  }
   return null;
 }
 
@@ -225,32 +235,38 @@ function partitionBulkSkips(rows) {
   const phoneBlocked = rows.filter((r) => r.phone_blocked);
   const churnBlocked = rows.filter((r) => r.churn_blocked && !r.phone_blocked);
   const rateBlocked = rows.filter((r) => r.rate_blocked && !r.phone_blocked && !r.churn_blocked);
-  const other = rows.length - phoneBlocked.length - churnBlocked.length - rateBlocked.length;
-  return { phoneBlocked, churnBlocked, rateBlocked, other };
+  const addressConflicts = rows.filter((r) => r.address_conflict && !r.phone_blocked && !r.churn_blocked && !r.rate_blocked);
+  const other = rows.length - phoneBlocked.length - churnBlocked.length - rateBlocked.length - addressConflicts.length;
+  return { phoneBlocked, churnBlocked, rateBlocked, addressConflicts, other };
 }
 
 function formatBulkAllSkippedError(rows, bulkRateError) {
-  const { phoneBlocked, churnBlocked, rateBlocked, other } = partitionBulkSkips(rows);
+  const { phoneBlocked, churnBlocked, rateBlocked, addressConflicts, other } = partitionBulkSkips(rows);
   if (phoneBlocked.length === rows.length) {
     return `None of the approved customers were updated: ${phoneBlocked.map((r) => r.error).join('; ')}`;
   }
   if (rateBlocked.length === rows.length) {
     return `None of the approved customers were updated: every one ${bulkRateError}.`;
   }
+  if (addressConflicts.length === rows.length) {
+    return `None of the approved customers were updated: ${addressConflicts.map((r) => r.error).join('; ')}`;
+  }
   const parts = [];
   if (phoneBlocked.length) parts.push(`${phoneBlocked.length} refused to prevent sole phone loss (${phoneBlocked.map((r) => r.error).join('; ')})`);
   if (churnBlocked.length) parts.push(`${churnBlocked.length} refused (${churnBlocked.map((r) => r.error).join('; ')})`);
   if (rateBlocked.length) parts.push(`${rateBlocked.length} ${bulkRateError}`);
+  if (addressConflicts.length) parts.push(`${addressConflicts.length} address conflict (${addressConflicts.map((r) => r.error).join('; ')})`);
   if (other) parts.push(`${other} deleted/merged since the card was pending`);
   return `None of the approved customers could be updated (${parts.join('; ')}) — nothing was updated.`;
 }
 
 function formatBulkSkipWarning(rows, { bulkRateError, otherLabel, prefix, suffix = '', woundDownMessage = null }) {
-  const { phoneBlocked, churnBlocked, rateBlocked, other } = partitionBulkSkips(rows);
+  const { phoneBlocked, churnBlocked, rateBlocked, addressConflicts, other } = partitionBulkSkips(rows);
   const parts = [];
   if (phoneBlocked.length) parts.push(`${phoneBlocked.length} refused (${phoneBlocked.map((r) => r.error).join('; ')})`);
   if (churnBlocked.length) parts.push(`${churnBlocked.length} refused (${churnBlocked.map((r) => r.error).join('; ')})`);
   if (rateBlocked.length) parts.push(`${rateBlocked.length} ${bulkRateError}`);
+  if (addressConflicts.length) parts.push(`${addressConflicts.length} refused (${addressConflicts.map((r) => r.error).join('; ')})`);
   if (other) parts.push(`${other} ${otherLabel}`);
   return `${prefix} — ${parts.join('; ')}${suffix}.${woundDownMessage ? ` ${woundDownMessage}` : ''}`;
 }

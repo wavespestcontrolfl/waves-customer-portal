@@ -106,25 +106,31 @@ function encodeEmailBody(text) {
 
 const SIGNATURE_MISSING_ERROR = 'Saved Waves Gmail signature could not be loaded — nothing was sent. Try again in a moment.';
 
+function hasVisibleSignatureContent(html) {
+  if (/<img\b[^>]*\bsrc=/i.test(html)) return true;
+  const visibleText = html.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ').trim();
+  return visibleText.length > 0;
+}
+
+function safeWarn(log, message) {
+  if (log && typeof log.warn === 'function') log.warn(message);
+}
+
 async function appendSavedGmailSignatureHtml(encodedBody, gmailClient, log = logger, contextId = 'send') {
-  const html = String(encodedBody || '');
+  const html = String(encodedBody ?? '');
   try {
     const rawSig = typeof gmailClient?.getSendAsSignature === 'function'
       ? await gmailClient.getSendAsSignature()
       : '';
-    const signature = String(rawSig || '').trim();
-    if (!signature) {
-      if (log && log.warn) log.warn(`[email] saved signature unavailable (${contextId}) — refusing unsigned send`);
+    const signature = String(rawSig ?? '').trim();
+    if (!hasVisibleSignatureContent(signature)) {
+      safeWarn(log, `[email] saved signature unavailable (${contextId}) — refusing unsigned send`);
       return { ok: false, error: SIGNATURE_MISSING_ERROR };
     }
     const sigDiv = `<div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature">${signature}</div>`;
-    if (html.trimEnd().endsWith(sigDiv)) return { ok: true, html };
-    return {
-      ok: true,
-      html: `${html}<div><br></div>${sigDiv}`,
-    };
+    return { ok: true, html: html.trimEnd().endsWith(sigDiv) ? html : `${html}<div><br></div>${sigDiv}` };
   } catch (err) {
-    if (log && log.warn) log.warn(`[email] saved signature lookup failed (${contextId}): ${err.message}`);
+    safeWarn(log, `[email] saved signature lookup failed (${contextId}): ${err?.code || 'error'}`);
     return { ok: false, error: SIGNATURE_MISSING_ERROR };
   }
 }

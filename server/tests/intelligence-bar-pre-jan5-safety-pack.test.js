@@ -58,6 +58,9 @@ describe('SMS brand & unsigned enforcement', () => {
       'See you Monday. Thanks, Waves',
       'Thanks, Adam',
       'All set! Best, The Waves Team',
+      'See you Monday—Waves',
+      'We are on the way - Waves (941) 297-5749',
+      'See you Tuesday.\nWaves\n941-297-5749',
     ]) {
       expect(SafetyGuards.smsBrandRefusal(bad)).toMatchObject({
         blocked: true,
@@ -76,6 +79,8 @@ describe('SMS brand & unsigned enforcement', () => {
     expect(SafetyGuards.sanitizeSmsDraft('See you Tuesday at 9 AM.\nWaves')).toBe('See you Tuesday at 9 AM.');
     expect(SafetyGuards.sanitizeSmsDraft('See you Monday. Thanks, Waves')).toBe('See you Monday.');
     expect(SafetyGuards.sanitizeSmsDraft('See you Monday, thanks, Adam')).toBe('See you Monday');
+    expect(SafetyGuards.sanitizeSmsDraft('See you Monday—Waves')).toBe('See you Monday');
+    expect(SafetyGuards.sanitizeSmsDraft('We are on the way - Waves (941) 297-5749')).toBe('We are on the way');
   });
 
   test('send_sms and sendSmsProposalRefusal refuse brand-violating texts before hitting Twilio', async () => {
@@ -203,6 +208,19 @@ describe('Gmail saved signature attachment on IB email replies (fail-closed)', (
     expect(signed.html.endsWith('<div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><table><tr><td>Waves</td></tr></table></div>')).toBe(true);
   });
 
+  test('visually empty HTML signatures fail closed and signature lookup errors never log raw provider messages', async () => {
+    gmailClient.getSendAsSignature.mockResolvedValueOnce('<div><br>&nbsp;</div>');
+    const blankRes = await SafetyGuards.appendSavedGmailSignatureHtml('Hello', gmailClient, null, 'blank-sig');
+    expect(blankRes).toMatchObject({ ok: false, error: expect.stringContaining('signature') });
+
+    const fakeLog = { warn: jest.fn() };
+    gmailClient.getSendAsSignature.mockRejectedValueOnce(Object.assign(new Error('403 for contact@example.invalid'), { code: 'GMAIL_403' }));
+    const errRes = await SafetyGuards.appendSavedGmailSignatureHtml('Hello', gmailClient, fakeLog, 'err-sig');
+    expect(errRes).toMatchObject({ ok: false, error: expect.stringContaining('signature') });
+    expect(fakeLog.warn.mock.calls.flat().join(' ')).not.toContain('contact@example.invalid');
+    expect(fakeLog.warn.mock.calls.flat().join(' ')).toContain('GMAIL_403');
+  });
+
   test('sendEmailMessage checks idempotency fence before fetching signature on retries', async () => {
     __resetIdempotencyCache();
     gmailClient.getSendAsSignature
@@ -280,11 +298,13 @@ describe('Sole-phone-loss guard on update_customer & bulk_update_customers', () 
     expect(res).toMatchObject({ failed: true, modelResult: { code: 'sole_phone_loss_blocked' } });
   });
 
-  test('blocks blanking primary phone, swapping holder name + phone, and promoting a service contact phone over sole holder phone', () => {
-    expect(SafetyGuards.solePhoneLossRefusal(alexRow, { phone: '' })).toMatchObject({
-      code: 'sole_phone_loss_blocked',
-      error: expect.stringContaining('+16145550101'),
-    });
+  test('blocks blanking primary phone, incomplete phone replacements, swapping holder name + phone, and promoting a service contact phone over sole holder phone', () => {
+    for (const badPhone of ['', '0', '123']) {
+      expect(SafetyGuards.solePhoneLossRefusal(alexRow, { phone: badPhone })).toMatchObject({
+        code: 'sole_phone_loss_blocked',
+        error: expect.stringContaining('+16145550101'),
+      });
+    }
     expect(SafetyGuards.solePhoneLossRefusal(alexRow, {
       first_name: 'Adeia',
       last_name: 'SampleTwo',
@@ -429,13 +449,19 @@ describe('Sole-phone-loss guard on update_customer & bulk_update_customers', () 
     expect(res.errors).toEqual([expect.objectContaining({ customer_id: 'cust-1', phone_blocked: true })]);
   });
 
-  test('bulk receipt warning helper never misclassifies phone_blocked as no longer live or no longer resolved', () => {
+  test('bulk receipt formatters preserve phone_blocked and PostgreSQL 23505 address conflicts without calling them deleted', () => {
     const warn = SafetyGuards.formatBulkSkipWarning(
       [{ customer_id: 'cust-1', error: 'Changing this customer\'s phone would erase +16145550101.', phone_blocked: true }],
       { bulkRateError: 'already had a monthly bill', otherLabel: 'no longer resolved at commit', prefix: '1 of 2 customers were NOT updated', suffix: '; 1 updated' },
     );
     expect(warn).toContain('+16145550101');
     expect(warn).not.toContain('no longer resolved');
+
+    const conflictRow = SafetyGuards.mapBulkRowLockError('cust-3', { code: '23505' });
+    expect(conflictRow).toMatchObject({ customer_id: 'cust-3', address_conflict: true });
+    const allConflictErr = SafetyGuards.formatBulkAllSkippedError([conflictRow], 'already had a monthly bill');
+    expect(allConflictErr).toContain('That address already exists as another property on this customer.');
+    expect(allConflictErr).not.toContain('deleted/merged');
   });
 });
 
