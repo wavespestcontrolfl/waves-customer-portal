@@ -2,6 +2,7 @@
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/waveguard-existing-services', () => ({
+  ...jest.requireActual('../services/waveguard-existing-services'),
   loadOwnedRecurringServiceKeys: jest.fn(async () => []),
 }));
 
@@ -598,5 +599,81 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     });
     expect(p1.fieldFindingPhoto.photoUrl).toBeUndefined();
     expect(p1).toEqual(p2);
+  });
+
+  test('pre-push regressions: renewed PDF expiry, edited quoted service ownership, SMS lookup error catch, dark-gate schedule, and unreviewed 24h deferral', async () => {
+    process.env.GATE_FIELD_FINDING_ESTIMATE_PHOTOS = 'pilot';
+    const signPhotoKey = jest.fn(async () => 'https://signed.example/yard.jpg');
+
+    // 1. Renewed expired estimate in delivery PDF render honors docRenderPin.validThrough
+    const renewingExpired = makeEstimate({
+      status: 'sending',
+      expires_at: new Date(Date.now() - 86400000).toISOString(),
+      data: {
+        fieldSpotFlag: {
+          serviceId: 'visit-42', serviceDate: '2026-12-15', serviceKey: 'lawn_care',
+          photoId: VALID_PHOTO_ID, photoKey: VALID_PHOTO_KEY, showPhotoToCustomer: true,
+          boundCustomerId: 'cust-1', boundAddress: '100 Main St, Bradenton, FL 34205',
+        },
+      },
+    });
+    const renewedDoc = await pub.fieldFindingPhotoDocBlock(renewingExpired, {
+      isPdfRenderPass: true,
+      docRenderPin: { validThrough: new Date(Date.now() + 14 * 86400000).toISOString(), deliveryRender: true },
+      signPhotoKey,
+    });
+    expect(renewedDoc.fieldFindingPhoto?.photoUrl).toBe('https://signed.example/yard.jpg');
+
+    // 2. Edited estimate checks current quoted recurring services against ownership (not only flag.serviceKey)
+    loadOwnedRecurringServiceKeys.mockResolvedValueOnce(['mosquito']);
+    const editedEst = makeEstimate({
+      data: {
+        fieldSpotFlag: { serviceId: 'visit-42', serviceDate: '2026-12-15', serviceKey: 'lawn_care', showPhotoToCustomer: false },
+        engineInputs: { services: { mosquito: {} } },
+      },
+    });
+    const baseKnex = makeMockKnex({
+      scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'completed', service_address_line1: '100 Main St', service_address_city: 'Bradenton', service_address_zip: '34205' },
+      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'active_customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
+      'customers as c_list': [{ id: 'cust-1', phone: '(941) 555-0199', sms_enabled: true, marketing_offers: true, marketing_channel: 'both', marketing_sms_consent_phone: '(941) 555-0199' }],
+      sms_log: { cnt: 0 },
+    });
+    expect(await pub.evaluateYardFindingSendGuards(baseKnex, editedEst, { sendMethod: 'both', now: new Date('2026-12-16T14:05:00Z') }))
+      .toMatchObject({ ok: false, code: 'YARD_FINDING_ALREADY_OWNED' });
+
+    // 3. SMS eligibility DB failure is caught and returned as a clean channel pre-block (never throws uncertain send)
+    const brokenSmsKnex = makeMockKnex({ 'customers as c_list': () => { throw new Error('db timeout'); } });
+    const smsBlock = await pub.smsChannelPreBlock(brokenSmsKnex, makeEstimate(), { yardFindingGuard: { isYardFinding: true } });
+    expect(smsBlock).toMatchObject({ ok: false, blocked: true, code: 'MARKETING_SMS_CHECK_FAILED' });
+
+    // 4. Unreviewed deferred schedule respects yardFindingScheduleMeta.originalScheduledAt 24h cutoff
+    const staleDeferred = makeEstimate({
+      scheduled_at: '2026-12-17T14:00:00Z',
+      data: {
+        fieldSpotFlag: { serviceId: 'visit-42', serviceDate: '2026-12-15', serviceKey: 'lawn_care', showPhotoToCustomer: false },
+        yardFindingScheduleMeta: { scheduledWhileGateLive: true, originalScheduledAt: '2026-12-16T13:00:00Z' },
+      },
+    });
+    expect(await pub.evaluateYardFindingSendGuards(baseKnex, staleDeferred, { sendMethod: 'both', now: new Date('2026-12-17T14:05:00Z'), isScheduledRun: true }))
+      .toMatchObject({ ok: false, code: 'YARD_FINDING_STALE_SCHEDULE' });
+
+    // 5. Schedule-time validation rejects grouped/proposal/CC schedules and preserves gate-OFF standard schedules
+    delete process.env.GATE_FIELD_FINDING_ESTIMATE_PHOTOS;
+    const rawEst = makeEstimate();
+    const darkSchedJson = await pub.prepareYardFindingScheduleData(baseKnex, rawEst, { lockedData: JSON.parse(rawEst.estimate_data) });
+    expect(JSON.parse(darkSchedJson).yardFindingScheduleMeta).toEqual({ scheduledWhileGateLive: false });
+    const darkScheduledEst = { ...rawEst, scheduled_at: '2026-12-16T14:00:00Z', estimate_data: darkSchedJson };
+    const darkRun = await pub.evaluateYardFindingSendGuards(baseKnex, darkScheduledEst, { sendMethod: 'both', now: new Date('2026-12-16T14:05:00Z'), isScheduledRun: true });
+    expect(darkRun.ok).toBe(true);
+    await expect(pub.prepareYardFindingScheduleData(baseKnex, makeEstimate({ estimate_group_id: 'grp-1' }), {}))
+      .rejects.toMatchObject({ code: 'YARD_FINDING_GROUPED_UNSUPPORTED', statusCode: 409 });
+    await expect(pub.prepareYardFindingScheduleData(baseKnex, rawEst, { ccEmails: ['x@example.com'] }))
+      .rejects.toMatchObject({ code: 'YARD_FINDING_CC_UNSUPPORTED', statusCode: 409 });
+
+    // 6. Operational delivery stamps never alter estimateOfferVersion
+    const { estimateOfferVersion } = require('../services/estimate-offer-version');
+    const vBefore = estimateOfferVersion(rawEst);
+    const stamped = { ...rawEst, estimate_data: JSON.stringify({ ...JSON.parse(rawEst.estimate_data), fieldFindingPhotoFrozen: { version: 1 }, yardFindingScheduleMeta: { scheduledWhileGateLive: true } }) };
+    expect(estimateOfferVersion(stamped)).toBe(vBefore);
   });
 });

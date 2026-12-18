@@ -14,7 +14,7 @@ function parseEstimateData(estimateData) {
 // before sending. Operational delivery stamps are not.
 function estimateOfferVersion(row) {
   const data = { ...(parseEstimateData(row.estimate_data) || {}) };
-  for (const key of ['sendSnapshot', 'deliveryState', 'manualSendAttempts']) delete data[key];
+  for (const key of ['sendSnapshot', 'deliveryState', 'manualSendAttempts', 'fieldFindingPhotoFrozen', 'yardFindingScheduleMeta']) delete data[key];
   if (data.estimatorEngine) {
     data.estimatorEngine = { ...data.estimatorEngine };
     delete data.estimatorEngine.delivering_at;
@@ -31,7 +31,7 @@ function annualPlanOfferFingerprint(estimate) {
   const data = parseEstimateData(estimate?.estimate_data || estimate?.estimateData);
   if (!data || !selectedTermiteAnnualPlanRows(data).length) return null;
   const offerData = { ...data };
-  for (const key of ['groupLinkViewableThrough', 'groupPublishedByEstimateId', 'proposalDelivery', 'leadServiceHandoffAttempt', 'leadServiceHandoffAt', 'leadServiceHandoffParkId', 'viewedMonthlyTotal', 'followupOwnershipFrom']) {
+  for (const key of ['groupLinkViewableThrough', 'groupPublishedByEstimateId', 'proposalDelivery', 'leadServiceHandoffAttempt', 'leadServiceHandoffAt', 'leadServiceHandoffParkId', 'viewedMonthlyTotal', 'followupOwnershipFrom', 'fieldFindingPhotoFrozen', 'yardFindingScheduleMeta']) {
     delete offerData[key];
   }
   if (offerData.estimatorEngine) {

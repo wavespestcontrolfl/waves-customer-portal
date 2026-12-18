@@ -13,7 +13,7 @@ const { nanpNationalDigits } = require('../utils/phone');
 const { addressKey, addressZip } = require('./misting-layout-validate');
 const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimate-property-linkage');
 const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('./service-report/visit-property-scope');
-const { loadOwnedRecurringServiceKeys } = require('./waveguard-existing-services');
+const { loadOwnedRecurringServiceKeys, ownershipKeysForRow } = require('./waveguard-existing-services');
 const { resolveLeadPromotionalConsent, buildPhoneDripHandoff } = require('./new-lead-phone-sms-drip');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { CUSTOMER_STAGES, whereLiveCustomer } = require('./customer-stages');
@@ -138,9 +138,10 @@ async function updateFieldFindingPhotoSettings(knex, estimateId, { showPhotoToCu
 
 const isDeliveryPdfPass = (est, opts) => opts.deliveryPdfRender === true || (opts.isPdfRenderPass === true && opts.docRenderPin?.deliveryRender === true && est.status === 'sending');
 const isVerifiedStaffPreview = (opts) => opts.staffPreview === true || (opts.isPdfRenderPass === true && opts.docRenderPin?.staffPreview === true);
-function isEstimateHiddenForCustomerPhoto(estimate, now = new Date()) {
+function isEstimateHiddenForCustomerPhoto(estimate, now = new Date(), opts = {}) {
   if (!estimate || estimate.archived_at || TERMINAL_HIDDEN_STATUSES.has(String(estimate.status || '').trim().toLowerCase())) return true;
-  const exp = String(estimate.status || '').toLowerCase() !== 'accepted' ? timeMs(estimate.expires_at) : NaN;
+  const effectiveExpiry = opts?.isPdfRenderPass === true && opts?.docRenderPin?.validThrough ? opts.docRenderPin.validThrough : estimate.expires_at;
+  const exp = String(estimate.status || '').toLowerCase() !== 'accepted' ? timeMs(effectiveExpiry) : NaN;
   return Number.isFinite(exp) && exp < now.getTime();
 }
 function wrapDraftPhoto(flag, preview, estimate) { const d = buildFrozenPayload(flag, new Date().toISOString(), estimate); return d ? { src: d, preview } : null; }
@@ -159,7 +160,7 @@ function formatPublicPhotoBlock(src, photoUrl, preview) {
 async function fieldFindingPhotoDocBlock(estimate, opts = {}) {
   if (!gateLive()) return {};
   const now = opts.now instanceof Date ? opts.now : new Date();
-  if (!isVerifiedStaffPreview(opts) && isEstimateHiddenForCustomerPhoto(estimate, now)) return {};
+  if (!isVerifiedStaffPreview(opts) && isEstimateHiddenForCustomerPhoto(estimate, now, opts)) return {};
   const data = parseJson(estimate?.estimate_data);
   const chosen = data && typeof data === 'object' ? selectPhotoSource(estimate, data, opts) : null;
   if (!chosen) return {};
@@ -222,7 +223,9 @@ async function queryMarketingSmsCheck(conn, estimate, phone, now) {
 async function checkMarketingSmsEligibility(knex, estimate, { now = new Date() } = {}) {
   const phone = estimate?.customer_phone;
   if (!phone) return { ok: false, code: 'NO_PHONE', reason: 'No phone number on file.' };
-  return queryMarketingSmsCheck(knex, estimate, phone, now);
+  try { return await queryMarketingSmsCheck(knex, estimate, phone, now); } catch {
+    return { ok: false, code: 'MARKETING_SMS_CHECK_FAILED', reason: 'Could not verify marketing text opt-in or 24-hour text cap.' };
+  }
 }
 async function checkMarketingEmailEligibility(knex, estimate) {
   const email = String(estimate?.customer_email || '').trim().toLowerCase();
@@ -250,12 +253,37 @@ async function verifyVisitPropertyBinding(knex, visit, estimate, cust, deps = {}
   }
   return sameResolvedProperty(resolved.key, estStreet);
 }
-async function checkOwnedServiceConflict(knex, estimate, cust, serviceKey, deps) {
-  if (!serviceKey) return null;
+const ENGINE_RECURRING_KEYS = Object.freeze({ pest: 'pest_control', lawn: 'lawn_care', mosquito: 'mosquito', treeShrub: 'tree_shrub' });
+const isOneTimeQuotedItem = (item) => Boolean(item && (item.isOneTime === true || /one[\s_-]?time|onetime/i.test(String(item.frequency || item.billingType || item.type || ''))));
+function collectLineOwnershipKeys(lines, keys) {
+  if (!Array.isArray(lines) || typeof ownershipKeysForRow !== 'function') return;
+  for (const item of lines) {
+    if (!item || isOneTimeQuotedItem(item)) continue;
+    ownershipKeysForRow({ service_key: item.service || item.serviceKey || item.key, service_name: item.name || item.label, service_type: item.serviceType || item.category }).forEach((k) => keys.add(k));
+  }
+}
+function collectEngineInputKeys(svcs, keys) {
+  if (!svcs || typeof svcs !== 'object') return;
+  for (const [ek, mapped] of Object.entries(ENGINE_RECURRING_KEYS)) {
+    if (svcs[ek] && !isOneTimeQuotedItem(svcs[ek])) keys.add(mapped);
+  }
+}
+function quotedRecurringServiceKeys(estimate, flag) {
+  const data = parseJson(estimate?.estimate_data);
+  const keys = new Set();
+  if (data) {
+    collectLineOwnershipKeys(data.engineResult?.lineItems || data.result?.lineItems || data.items, keys);
+    collectEngineInputKeys(data.engineInputs?.services || data.inputs?.services, keys);
+  }
+  return keys.size ? [...keys] : (flag?.serviceKey ? [flag.serviceKey] : []);
+}
+async function checkOwnedServiceConflict(knex, estimate, cust, flag, deps) {
+  const quoted = quotedRecurringServiceKeys(estimate, flag);
+  if (!quoted.length) return null;
   try {
     const owned = await (deps.loadOwnedRecurringServiceKeys || loadOwnedRecurringServiceKeys)(knex, estimate.customer_id, { streetScope: buildStreetScope(estimate, cust) });
     if (!Array.isArray(owned)) return { block: true, code: 'YARD_FINDING_OWNERSHIP_UNAVAILABLE', reason: 'Could not verify existing recurring services; yard-finding send stopped.' };
-    return owned.includes(serviceKey) ? { block: true, code: 'YARD_FINDING_ALREADY_OWNED', reason: 'Customer already has this recurring service at this property; yard-finding send stopped.' } : null;
+    return quoted.some((k) => owned.includes(k)) ? { block: true, code: 'YARD_FINDING_ALREADY_OWNED', reason: 'Customer already has this recurring service at this property; yard-finding send stopped.' } : null;
   } catch { return { block: true, code: 'YARD_FINDING_OWNERSHIP_UNAVAILABLE', reason: 'Could not verify existing recurring services; yard-finding send stopped.' }; }
 }
 async function checkSourceVisitBinding(knex, estimate, cust, serviceId, deps = {}) {
@@ -271,14 +299,14 @@ async function checkVisitAndCustomerActive(knex, estimate, flag, deps = {}) {
   if (!cust || cust.deleted_at || cust.active !== true || !CUSTOMER_STAGES.includes(String(cust.pipeline_stage || ''))) {
     return { block: true, code: 'YARD_FINDING_CUSTOMER_INACTIVE', reason: 'Customer account is inactive or cancelled; yard-finding send stopped.' };
   }
-  return await checkSourceVisitBinding(knex, estimate, cust, flag?.serviceId, deps) || checkOwnedServiceConflict(knex, estimate, cust, flag?.serviceKey, deps);
+  return await checkSourceVisitBinding(knex, estimate, cust, flag?.serviceId, deps) || checkOwnedServiceConflict(knex, estimate, cust, flag, deps);
 }
 
 function originalScheduleMsFor(estimate) {
+  const data = parseJson(estimate.estimate_data);
   const curIso = estimate.scheduled_at ? new Date(estimate.scheduled_at).toISOString() : null;
-  const attempts = parseJson(estimate.estimate_data)?.manualSendAttempts;
-  const rev = curIso && Array.isArray(attempts) ? attempts.find((e) => e?.scheduleReview?.scheduledAt === curIso) : null;
-  return timeMs(rev?.scheduleReview?.originalScheduledAt || estimate.scheduled_at);
+  const rev = curIso && Array.isArray(data?.manualSendAttempts) ? data.manualSendAttempts.find((e) => e?.scheduleReview?.scheduledAt === curIso) : null;
+  return timeMs(rev?.scheduleReview?.originalScheduledAt || data?.yardFindingScheduleMeta?.originalScheduledAt || estimate.scheduled_at);
 }
 function scheduledWindowBlock(estimate, now) {
   const baseMs = originalScheduleMsFor(estimate);
@@ -301,11 +329,37 @@ async function collectChannelGuards(knex, estimate, sendMethod, now) {
   ]);
   return { ok: true, isYardFinding: true, ...(sms && !sms.ok ? { smsBlocked: sms } : {}), ...(sms?.ok ? { smsConsentBasis: sms.consentBasis, matchedCustomerIds: sms.matchedCustomerIds } : {}), ...(email && !email.ok ? { emailBlocked: email } : {}) };
 }
-const gateOffYardFindingBlock = (isScheduledRun, reviewedMessages) => (!gateLive() && (isScheduledRun || hasReviewedYardFindingCopy(reviewedMessages)) ? { ok: false, code: 'YARD_FINDING_GATE_OFF', reason: 'Yard-finding photo/follow-up gate is turned off; review this estimate again before sending.' } : null);
+function gateOffYardFindingBlock(estimate, isScheduledRun, reviewedMessages) {
+  if (gateLive()) return null;
+  const data = parseJson(estimate?.estimate_data);
+  const scheduledBlocked = isScheduledRun && (data?.fieldSpotFlag?.showPhotoToCustomer === true || data?.yardFindingScheduleMeta?.scheduledWhileGateLive === true || (!reviewedMessages && data?.yardFindingScheduleMeta?.scheduledWhileGateLive !== false));
+  return hasReviewedYardFindingCopy(reviewedMessages) || scheduledBlocked
+    ? { ok: false, code: 'YARD_FINDING_GATE_OFF', reason: 'Yard-finding photo/follow-up gate is turned off; review this estimate again before sending.' }
+    : null;
+}
 const isProposalEstimate = (est) => parseJson(est?.estimate_data)?.proposal?.enabled === true;
 function staticYardFindingSendBlock(estimate, isScheduledRun, reviewedMessages) {
   if (isProposalEstimate(estimate)) return { ok: false, code: 'YARD_FINDING_PROPOSAL_UNSUPPORTED', reason: 'Yard-finding quotes cannot be sent as commercial proposals.' };
-  return gateOffYardFindingBlock(isScheduledRun, reviewedMessages);
+  return gateOffYardFindingBlock(estimate, isScheduledRun, reviewedMessages);
+}
+async function assertYardFindingScheduleAllowed(trx, lockedRow, reviewedMessages, ccEmails) {
+  if (await checkGroupContainsYardFinding(trx, lockedRow)) {
+    throw Object.assign(new Error('Yard-finding quotes must be sent individually, not inside a multi-property group.'), { code: 'YARD_FINDING_GROUPED_UNSUPPORTED', statusCode: 409 });
+  }
+  if (!isYardFindingEstimate(lockedRow)) return false;
+  const block = staticYardFindingSendBlock(lockedRow, false, reviewedMessages);
+  if (block) throw Object.assign(new Error(block.reason), { code: block.code, statusCode: 409 });
+  if (Array.isArray(ccEmails) && ccEmails.length) {
+    throw Object.assign(new Error('CC recipients are not supported on yard-finding promotional emails.'), { code: 'YARD_FINDING_CC_UNSUPPORTED', statusCode: 409 });
+  }
+  return true;
+}
+async function prepareYardFindingScheduleData(trx, lockedRow, opts = {}) {
+  const isYf = await assertYardFindingScheduleAllowed(trx, lockedRow, opts.reviewedMessages || null, opts.ccEmails || []);
+  const lockedData = opts.lockedData || {};
+  const base = opts.receipt ? { ...lockedData, manualSendAttempts: [...(opts.priorAttempts || []), opts.receipt].slice(-(opts.historyMax || 50)) } : null;
+  if (!isYf) return base ? JSON.stringify(base) : null;
+  return JSON.stringify({ ...(base || lockedData), yardFindingScheduleMeta: { scheduledWhileGateLive: gateLive() } });
 }
 async function evaluateYardFindingSendGuards(knex, estimate, opts = {}) {
   const { sendMethod = 'both', now = new Date(), isScheduledRun = false, reviewedMessages = null, deps = {} } = opts;
@@ -382,4 +436,4 @@ async function recheckYardFindingSmsAtHandoff(knex, estimate, guard) {
   const sms = await checkMarketingSmsEligibility(knex, estimate);
   return sms.ok ? { ...guard, smsConsentBasis: sms.consentBasis, matchedCustomerIds: sms.matchedCustomerIds, smsBlocked: null } : { ...guard, smsBlocked: sms, smsConsentBasis: null };
 }
-module.exports = { BIG_6_HOLIDAY_KEYS, CUSTOMER_PHOTO_RENDERER_READY, YARD_FINDING_SMS_KEYS, YARD_FINDING_SMS_KEY_SET, YARD_FINDING_EMAIL_KEY, YARD_FINDING_PHRASES, FLORIDA_24H_SMS_CAP, isYardFindingEstimate, formatVisitWeekday, formatVisitDayPhrase, isPhotoApprovedForCustomer, yardFindingSmsSpec, yardFindingEmailVariables, yardFindingSmsSendOverrides, shouldUseYardFindingEmail, wrapYardFindingEmailFence, shouldEnrollEstimateSentFollowup, emailChannelPreBlock, smsChannelPreBlock, nextEligibleYardFindingSendAt, freezeFieldFindingPhotoForEstimate, updateFieldFindingPhotoSettings, fieldFindingPhotoDocBlock, detectThirdPartyPayerWarning, checkMarketingSmsEligibility, checkMarketingEmailEligibility, evaluateYardFindingSendGuards, assertYardFindingSendGuard, recheckYardFindingSmsAtHandoff, buildYardFindingSendPreview };
+module.exports = { BIG_6_HOLIDAY_KEYS, CUSTOMER_PHOTO_RENDERER_READY, YARD_FINDING_SMS_KEYS, YARD_FINDING_SMS_KEY_SET, YARD_FINDING_EMAIL_KEY, YARD_FINDING_PHRASES, FLORIDA_24H_SMS_CAP, isYardFindingEstimate, formatVisitWeekday, formatVisitDayPhrase, isPhotoApprovedForCustomer, yardFindingSmsSpec, yardFindingEmailVariables, yardFindingSmsSendOverrides, shouldUseYardFindingEmail, wrapYardFindingEmailFence, shouldEnrollEstimateSentFollowup, emailChannelPreBlock, smsChannelPreBlock, nextEligibleYardFindingSendAt, freezeFieldFindingPhotoForEstimate, updateFieldFindingPhotoSettings, fieldFindingPhotoDocBlock, detectThirdPartyPayerWarning, checkMarketingSmsEligibility, checkMarketingEmailEligibility, evaluateYardFindingSendGuards, assertYardFindingSendGuard, prepareYardFindingScheduleData, recheckYardFindingSmsAtHandoff, buildYardFindingSendPreview };

@@ -728,13 +728,20 @@ function retimeUnstartedScheduleReviews(rawData, oldIso, nextIso) {
   });
   return matched && !nextAttempts.includes(null) ? JSON.stringify({ ...data, manualSendAttempts: nextAttempts }) : null;
 }
+function stampDeferredOriginMeta(rawData, oldIso) {
+  const data = typeof rawData === 'string' ? JSON.parse(rawData) : (rawData && typeof rawData === 'object' ? { ...rawData } : {});
+  const meta = data.yardFindingScheduleMeta && typeof data.yardFindingScheduleMeta === 'object' ? { ...data.yardFindingScheduleMeta } : {};
+  return JSON.stringify({ ...data, yardFindingScheduleMeta: { ...meta, originalScheduledAt: meta.originalScheduledAt || oldIso } });
+}
 async function deferScheduledEstimateSend(est, err, reviewedSchedule) {
   if (!(err?.deferTo instanceof Date) || Number.isNaN(err.deferTo.getTime())) return false;
   const [oldIso, nextIso] = [est?.scheduled_at ? new Date(est.scheduled_at).toISOString() : null, err.deferTo.toISOString()];
   return db.transaction(async (trx) => {
     const locked = await trx('estimates').where({ id: est.id, status: 'sending' }).forUpdate().first('id', 'scheduled_send_attempts', 'estimate_data');
     if (!locked) return false;
-    const nextData = reviewedSchedule ? retimeUnstartedScheduleReviews(locked.estimate_data, oldIso, nextIso) : undefined;
+    const nextData = reviewedSchedule
+      ? retimeUnstartedScheduleReviews(locked.estimate_data, oldIso, nextIso)
+      : (oldIso ? stampDeferredOriginMeta(locked.estimate_data, oldIso) : undefined);
     if (reviewedSchedule && !nextData) return false;
     logger.info(`Scheduled estimate ${est.id} deferred to ${nextIso}: ${err.message}`);
     await trx('estimates').where({ id: est.id, status: 'sending' }).update({

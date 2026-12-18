@@ -2456,6 +2456,7 @@ async function sendEstimateHandler(req, res, next) {
             ...ccField,
           },
         } : null;
+        const nextScheduleEstimateData = await fieldFindingPub.prepareYardFindingScheduleData(trx, lockedRow, { lockedData, priorAttempts, receipt, reviewedMessages, ccEmails: ccList, historyMax: DELIVERY_HISTORY_MAX });
         await require('../services/member-free-wasp-usage').assertMemberFreeWaspRowsInTrx(trx, [lockedRow]);
         const claimed = await trx('estimates')
           .where({ id: estimate.id })
@@ -2493,8 +2494,7 @@ async function sendEstimateHandler(req, res, next) {
             send_method: sendMethod,
             expires_at: estimateExpiresAt(() => scheduledTime, lockedRow),
             scheduled_send_attempts: 0,
-            last_send_error: null,
-            ...(receipt ? { estimate_data: JSON.stringify({ ...lockedData, manualSendAttempts: [...priorAttempts, receipt].slice(-DELIVERY_HISTORY_MAX) }) } : {}),
+            last_send_error: null, ...(nextScheduleEstimateData ? { estimate_data: nextScheduleEstimateData } : {}),
             updated_at: trx.fn.now(),
           });
         return { claimed };
