@@ -20980,6 +20980,25 @@ router.post('/:id/invoice', async (req, res, next) => {
         return { invoice, prepaidCredit: 0 };
       }
 
+      const {
+        planScheduledServicePrepayment,
+        guardOpenPaymentIntentBeforePrepaid,
+        assertPrepaymentSafeUnderLock,
+      } = require('../services/scheduled-service-prepaid');
+      const piGuard = await guardOpenPaymentIntentBeforePrepaid(db, invoice, svc, '[schedule]');
+      if (piGuard.skip) {
+        // Reload the latest invoice row in case a concurrent request just
+        // applied the prepayment or settled the invoice since our initial read.
+        const freshInvoice = await db('invoices').where({ id: invoice.id }).first() || invoice;
+        return { invoice: freshInvoice, prepaidCredit: 0 };
+      }
+      if (!piGuard.ok) {
+        throw httpError(
+          409,
+          'A payment is already in progress on this invoice — wait for it to finish before collecting again.',
+        );
+      }
+
       return db.transaction(async (trx) => {
         // Combined-session reservation (codex #3427 r38 P0): applying a
         // recorded out-of-band prepayment changes the remainder (or
@@ -21006,6 +21025,17 @@ router.post('/:id/invoice', async (req, res, next) => {
         }
         if (!lockedInvoice) return { invoice, prepaidCredit: 0 };
         if (['paid', 'prepaid'].includes(lockedInvoice.status)) return { invoice: lockedInvoice, prepaidCredit: 0 };
+        // A combined session released above clears stripe_payment_intent_id to
+        // null; only a non-null PI different from the guarded PI means a new
+        // payment session arrived concurrently and must refuse checkout.
+        const lockedPiId = lockedInvoice.stripe_payment_intent_id || null;
+        if (lockedPiId && lockedPiId !== (piGuard.piId || null)) {
+          logger.error(`[schedule] Prepaid credit NOT applied to invoice ${lockedInvoice.invoice_number}: PaymentIntent changed under lock`);
+          throw httpError(
+            409,
+            'A new payment session started on this invoice — reload before collecting again.',
+          );
+        }
 
         const invoiceTotalCents = toCents(lockedInvoice.total);
         // The prepayment settles the amount DUE (total − credit_applied), not
@@ -21036,53 +21066,20 @@ router.post('/:id/invoice', async (req, res, next) => {
           return { invoice: lockedInvoice, prepaidCredit: 0 };
         }
 
-        const creditCents = Math.min(prepaidCents, dueCents);
-        const remainingCents = Math.max(0, invoiceTotalCents - creditCents);
-        const prepaidCredit = centsToDollars(creditCents);
-        const remainingTotal = centsToDollars(remainingCents);
-        const stamp = etDateString();
-        const noteLine = `[${stamp}] Prepaid amount applied after tax: $${prepaidCredit}`;
-        const nextNotes = lockedInvoice.notes ? `${lockedInvoice.notes}\n${noteLine}` : noteLine;
-        const paidByPrepayment = dueCents - creditCents <= 0;
+        await assertPrepaymentSafeUnderLock(trx, lockedInvoice);
+        const plan = planScheduledServicePrepayment(lockedInvoice, svc, { prepaidCents, nowSql: trx.fn.now() });
         const [updatedInvoice] = await trx('invoices')
           .where({ id: lockedInvoice.id })
-          .update({
-            total: remainingTotal,
-            status: paidByPrepayment ? 'paid' : lockedInvoice.status,
-            paid_at: paidByPrepayment ? trx.fn.now() : lockedInvoice.paid_at,
-            notes: nextNotes,
-            payment_method: svc.prepaid_method || lockedInvoice.payment_method || null,
-            payment_reference: svc.prepaid_note || lockedInvoice.payment_reference || null,
-            payment_recorded_at: svc.prepaid_at || trx.fn.now(),
-            updated_at: trx.fn.now(),
-          })
+          .update(plan.invoiceUpdate)
           .returning('*');
-        const creditedInvoice = updatedInvoice || {
-          ...lockedInvoice,
-          total: remainingTotal,
-          status: paidByPrepayment ? 'paid' : lockedInvoice.status,
-          notes: nextNotes,
-        };
-        await trx('payments').insert({
-          customer_id: svc.customer_id,
-          amount: prepaidCredit,
-          status: 'paid',
-          description: `Prepaid credit applied to invoice ${creditedInvoice.invoice_number}`,
-          payment_date: etDateString(),
-          metadata: JSON.stringify({
-            invoice_id: lockedInvoice.id,
-            scheduled_service_id: svc.id,
-            source: 'scheduled_service_prepaid',
-            method: svc.prepaid_method || null,
-            note: svc.prepaid_note || null,
-          }),
-        });
-        if (paidByPrepayment) {
+        const creditedInvoice = updatedInvoice || { ...lockedInvoice, ...plan.invoiceUpdate };
+        await trx('payments').insert(plan.paymentInsert);
+        if (plan.paidByPrepayment) {
           // The prepaid credit fully settled the invoice — complete any
           // active payment plan on the SAME trx.
           await require('../services/payment-plans').completeActivePlansForInvoice(lockedInvoice.id, trx);
         }
-        return { invoice: creditedInvoice, prepaidCredit: Number(prepaidCredit) };
+        return { invoice: creditedInvoice, prepaidCredit: Number(plan.prepaidCredit) };
       });
     };
 
