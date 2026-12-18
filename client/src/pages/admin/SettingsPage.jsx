@@ -23,6 +23,7 @@ import {
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import IntegrationHealthSection from "../../components/admin/IntegrationHealthSection";
 import PortalUsageTab from "../../components/admin/PortalUsageTab";
+import ReferralPartnersCard from "../../components/admin/ReferralPartnersCard";
 import CostCardsSection from "./CostCardsSection";
 import TokensTab from "./knowledge-base/TokensTab";
 import { trackAdminPageView } from "../../lib/adminUsage";
@@ -1467,6 +1468,8 @@ const LINK_LIBRARY_CATEGORY_LABELS = Object.fromEntries(LINK_LIBRARY_CATEGORIES)
 
 function LinkLibraryTab() {
   const [links, setLinks] = useState(null);
+  const [partners, setPartners] = useState([]);
+  const [partnerNotifySmsEnabled, setPartnerNotifySmsEnabled] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [loadErr, setLoadErr] = useState(null);
   const [notice, setNotice] = useState(null); // { ok, text }
@@ -1485,6 +1488,8 @@ function LinkLibraryTab() {
       .then((d) => {
         if (seq !== loadSeq.current) return;
         setLinks(Array.isArray(d.links) ? d.links : []);
+        setPartners(Array.isArray(d.allReferralPartners) ? d.allReferralPartners : []);
+        setPartnerNotifySmsEnabled(d.partnerNotifySmsEnabled === true);
         setLastSyncedAt(d.lastSyncedAt || null);
       })
       .catch((e) => {
@@ -1661,6 +1666,12 @@ function LinkLibraryTab() {
         </form>
         </CardBody>
       </Card>
+
+      <ReferralPartnersCard
+        partners={partners}
+        partnerNotifySmsEnabled={partnerNotifySmsEnabled}
+        onChanged={load}
+      />
     </div>
   );
 }
