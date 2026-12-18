@@ -1023,6 +1023,20 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
         expect(new Set(holdAlerts().map((call) => call[3].dedupeKey)).size).toBe(2);
       });
 
+      test('a mixed balance containing a declined card uses review-only alert wording instead of instructing staff to charge the card', async () => {
+        const { c, row, later } = await promoted();
+        const [firstInv] = await app('invoices').where({ customer_id: c }).select('id');
+        await app('stripe_invoice_charge_attempts').insert({
+          invoice_id: firstInv.id, status: 'failed', decline_code: 'lost_card', created_at: ago(5),
+        });
+        mockNotify.mockClear();
+        autopay().mockResolvedValue(true);
+        expect((await Runner.processSchedule(row.id, later)).outcome).toBe('autopay_hold');
+        expect(holdAlerts()).toHaveLength(1);
+        expect(holdAlerts()[0][1]).toBe('Billing — review the declined card for Pat S.');
+        expect(holdAlerts()[0][2]).toBe('Pat S. has a declined Auto Pay card; 2 invoices ($200.00) are on hold.');
+      });
+
       test('a customer who is not on Auto Pay raises no hold alert', async () => {
         const { c, row, later } = await promoted();
         mockNotify.mockClear();

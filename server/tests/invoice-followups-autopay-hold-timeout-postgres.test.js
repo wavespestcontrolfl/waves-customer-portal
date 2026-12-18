@@ -2095,5 +2095,38 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       await mockPg('stripe_invoice_charge_attempts').insert({ invoice_id: a.invoiceId, status: 'claimed' });
       expect(await autopayHoldsInvoiceSet(customer, [a.invoiceId, b.invoiceId], { database: mockPg })).toBe(true);
     });
+
+    test('temporary Auto Pay pause keeps pending smart-retry hold during both scheduleForInvoice arming and autopayHoldsInvoiceSet', async () => {
+      process.env.GATE_FAILED_CARD_SMART_RETRY = 'true';
+      process.env.FAILED_CARD_SMART_RETRY_CREATED_AFTER = '2026-12-01T00:00:00Z';
+      const now = new Date('2026-12-18T15:16:00Z');
+      const postCutoff = new Date('2026-12-10T15:00:00Z');
+
+      const customerId = randomUUID();
+      const invoiceId = randomUUID();
+      await mockPg('customers').insert({ id: customerId, first_name: 'Pat', last_name: 'Paused' });
+      const pmId = await enrollCard(customerId);
+      await mockPg('customers').where({ id: customerId }).update({ autopay_paused_until: '2026-12-25' });
+      await mockPg('invoices').insert({
+        id: invoiceId, customer_id: customerId, status: 'sent', invoice_number: 'WPC-PAUSED-1',
+        total: 120, sent_at: postCutoff, created_at: postCutoff,
+      });
+      await mockPg('stripe_invoice_charge_attempts').insert({
+        invoice_id: invoiceId, payment_method_id: pmId, status: 'failed', decline_code: 'do_not_honor', created_at: postCutoff,
+      });
+      await mockPg('payments').insert({
+        customer_id: customerId, payment_method_id: pmId, amount: 120, base_amount_cents: 12000,
+        status: 'failed', processor: 'stripe',
+        metadata: { invoice_id: invoiceId, source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'do_not_honor', payment_method_type: 'card', base_amount_cents: 12000 },
+        created_at: postCutoff,
+      });
+
+      const cust = await mockPg('customers').where({ id: customerId }).first();
+      expect(await autopayHoldsInvoiceSet(cust, [invoiceId], { database: mockPg, now })).toBe(true);
+      const inv = await mockPg('invoices').where({ id: invoiceId }).first();
+      expect(await Followups.planFollowupSequence(inv, mockPg)).toMatchObject({ arms: true, state: 'autopay_hold' });
+      const seq = await Followups.scheduleForInvoice(invoiceId);
+      expect(seq).toMatchObject({ status: 'autopay_hold', is_autopay_held: true, next_touch_at: null });
+    });
   });
 });

@@ -1071,16 +1071,30 @@ async function alertAutopayHold(schedule, now) {
 async function raiseAutopayHoldAlert(schedule, now) {
   const rows = await db('invoice_followup_sequences as s').join('invoices as i', 'i.id', 's.invoice_id')
     .where('s.customer_id', schedule.customer_id).whereIn('s.status', ['active', 'autopay_hold'])
-    .whereNotIn('i.status', TERMINAL_INVOICE_STATUSES).select('i.total', 'i.credit_applied', 'i.amount_paid');
+    .whereNotIn('i.status', TERMINAL_INVOICE_STATUSES).select('i.id', 'i.total', 'i.credit_applied', 'i.amount_paid');
   const { invoiceAmountDue } = require('../invoice-helpers');
   const total = rows.reduce((sum, r) => sum + Math.round(invoiceAmountDue(r) * 100), 0) / 100;
   const who = (await customerName(schedule.customer_id))?.short || 'The customer';
+  const ids = rows.map((r) => r.id).filter(Boolean);
+  const hasDeclined = ids.length && Boolean(await db('stripe_invoice_charge_attempts')
+    .whereIn('invoice_id', ids).where({ status: 'failed' })
+    .whereRaw("NULLIF(BTRIM(decline_code), '') IS NOT NULL").first('id'));
+  const copy = hasDeclined
+    ? {
+      verb: 'review the declined card',
+      generic: 'review a customer\'s declined card',
+      why: `${who} has a declined Auto Pay card; ${rows.length} invoices ($${total.toFixed(2)}) are on hold.`,
+      doneWhen: 'invoice_collected_or_marked_done',
+    }
+    : {
+      verb: 'charge the card on file',
+      generic: 'charge a customer\'s card on file',
+      why: `${who} is on Auto Pay; ${rows.length} invoices ($${total.toFixed(2)}) are not charged, so reminders are on hold.`,
+      doneWhen: 'invoice_charged',
+    };
   await alertStaff({
-    verb: 'charge the card on file',
-    generic: 'charge a customer\'s card on file',
+    ...copy,
     short: true,
-    why: `${who} is on Auto Pay; ${rows.length} invoices ($${total.toFixed(2)}) are not charged, so reminders are on hold.`,
-    doneWhen: 'invoice_charged',
     dedupeKey: `customer-dunning-autopay-hold:${schedule.id}:${schedule.episode}:${now.getTime()}`,
     customerId: schedule.customer_id,
     metadata: { schedule_id: schedule.id, invoice_count: rows.length },

@@ -40,7 +40,8 @@ const config = require('../config/invoice-followups');
 const { shortenOrPassthrough, invoiceShortCodePrefix } = require('./short-url');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { customerOnAutopay, isBankMethodType } = require('./autopay-eligibility');
-const { autopayHoldsInvoice, invoiceHasTerminalSavedCardDecline, terminalCardDeclineHoldSql } = require('./autopay-invoice-hold');
+const { autopayHoldsInvoice, invoiceHasTerminalSavedCardDecline, invoiceHasPendingSmartRetry, terminalCardDeclineHoldSql } = require('./autopay-invoice-hold');
+const { savepointScope } = require('../utils/savepoint-read');
 const { publicPortalUrl } = require('../utils/portal-url');
 const EmailTemplateLibrary = require('./email-template-library');
 const { currency } = require('./email-template');
@@ -756,6 +757,21 @@ async function adoptionBlockedByAchFailures(trx, invoice) {
   return true;
 }
 
+async function applyTerminalDeclineHoldRule(trx, invoice, customer, onAutopay, adoption) {
+  const run = (fn) => (adoption ? fn(trx) : savepointScope(trx, fn));
+  try {
+    if (onAutopay) return !await run((k) => invoiceHasTerminalSavedCardDecline(k, invoice, { customer, failClosed: true }));
+    if (customer?.autopay_enabled !== false && customer?.autopay_paused_until) {
+      return await run((k) => invoiceHasPendingSmartRetry(k, invoice, { customer, failClosed: true }));
+    }
+    return false;
+  } catch (err) {
+    if (adoption) throw err;
+    logger.warn(`[invoice-followups] terminal card-decline check failed for invoice ${invoice.id} — keeping Auto Pay hold: ${err.message}`);
+    return true;
+  }
+}
+
 // What a NEW sequence row would be, or null when none should be armed: { stepIndex, nextTouchAt, onAutopay }.
 async function newSequencePlanFor(trx, invoice, { adoption, steps }) {
   // Never arm dunning under an active payment plan (codex r7 P1). Plan
@@ -786,19 +802,7 @@ async function newSequencePlanFor(trx, invoice, { adoption, steps }) {
       logger.warn(`[invoice-followups] Bill-by-invoice check failed for invoice ${invoice.id} — reminders armed: ${err.message}`);
     }
   }
-  // A confirmed terminal saved-card decline (e.g. lost_card on a per-application
-  // completion charge, with no smart retry or in-flight payment remaining) has no
-  // future automatic charge coming: arm normal reminders instead of parking the
-  // invoice in autopay_hold forever. On a read error, direct send fails safe to
-  // the quiet hold and adoption throws to retry.
-  if (onAutopay) {
-    try {
-      onAutopay = !await invoiceHasTerminalSavedCardDecline(trx, invoice, { customer, failClosed: true });
-    } catch (err) {
-      if (adoption) throw err;
-      logger.warn(`[invoice-followups] terminal card-decline check failed for invoice ${invoice.id} — keeping Auto Pay hold: ${err.message}`);
-    }
-  }
+  onAutopay = await applyTerminalDeclineHoldRule(trx, invoice, customer, onAutopay, adoption);
 
   // Where the cadence starts (newSequenceAnchor). A failed read arms nothing: a guessed send-day start would text
   // "past due" before a Net-terms due date. Adoption throws and retries; the direct send leaves the invoice to the
