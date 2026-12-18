@@ -2216,16 +2216,13 @@ function ReportFlowForm({
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" on the visit step. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
   const [form, setForm] = useState(() => initialReportFormFromUndo(service, diagnosticInspectionUi(service).initialCustomerHome));
-  const [blogPairedPostId, setBlogPairedPostId] = useState(null);
-  const restoredBlogId = service?.restoredFromUndo?.blogPostId || null;
-  const blogManualTouchedRef = useRef(Boolean(service?.restoredFromUndo && !restoredBlogId));
   const [adjustedMinutes, setAdjustedMinutes] = useState(() => initialAdjustedMinutes(service));
   const tips = useTipLibrary({ base, request });
   const diagUi = diagnosticInspectionUi(service, form, tips);
   const tipsAvailable = !!diagUi.tips;
   const visitPromises = useVisitPromises({ base, request });
   const blog = useBlogPostOffer({ base, request });
-  useReconcileTipBlog({ blogAvailable: blog.available, tipId: form.tipId, blogPost: form.blogPost, blogPosts: diagUi.tips?.blogPosts, restoredBlogId, manualBlogTouchedRef: blogManualTouchedRef, setForm, onBlogPairedPostId: setBlogPairedPostId });
+  const tipBlog = useTipBlogPairing({ service, form, tips: diagUi.tips, blog, setForm });
   // A description saved or a photo removed in the note's box reads the
   // photos again, as closing the photo manager does.
   const [photoReloads, setPhotoReloads] = useState(0);
@@ -2537,7 +2534,7 @@ function ReportFlowForm({
       products={products}
       active={active}
       sprayMethod={reportSprayMethod(draft?.facts)}
-      tips={diagUi.tips} blog={blog} blogPairedPostId={blogPairedPostId} onBlogPairedPostId={setBlogPairedPostId} blogManualTouchedRef={blogManualTouchedRef}
+      tips={diagUi.tips} blog={blog} tipBlog={tipBlog}
       visitPromises={visitPromises}
       photos={visitPhotos.photos}
       onPhotos={photos.open}
@@ -2697,27 +2694,35 @@ function VisitStepProducts({
   );
 }
 
-function useReconcileTipBlog({ blogAvailable, tipId, blogPost, blogPosts, restoredBlogId, manualBlogTouchedRef, setForm, onBlogPairedPostId }) {
+function useTipBlogPairing({ service, form, tips, blog, setForm }) {
+  const [pairedPostId, setPairedPostId] = useState(null);
+  const restoredBlogIdRef = useRef(service?.restoredFromUndo?.blogPostId || null);
+  const manualTouchedRef = useRef(Boolean(service?.restoredFromUndo && !restoredBlogIdRef.current));
+  const blogPosts = tips?.blogPosts;
   useEffect(() => {
-    if (!blogAvailable || !tipId || blogPost || manualBlogTouchedRef.current) return;
-    const linked = blogPosts?.[tipId] || null;
-    if (!linked || (restoredBlogId && linked.id !== restoredBlogId)) return;
-    setForm((prev) => (prev.tipId === tipId && !prev.blogPost ? { ...prev, blogPost: linked } : prev));
-    onBlogPairedPostId(linked.id || linked.url || tipId);
-  }, [blogAvailable, tipId, blogPost, blogPosts, restoredBlogId, manualBlogTouchedRef, setForm, onBlogPairedPostId]);
+    if (!blog.available || !form.tipId || form.blogPost || manualTouchedRef.current) return;
+    const linked = blogPosts?.[form.tipId] || null;
+    if (!linked || (restoredBlogIdRef.current && linked.id !== restoredBlogIdRef.current)) return;
+    setForm((prev) => (prev.tipId === form.tipId && !prev.blogPost ? { ...prev, blogPost: linked } : prev));
+    setPairedPostId(linked.id || linked.url || form.tipId);
+  }, [blog.available, form.tipId, form.blogPost, blogPosts, setForm]);
+  const pickTip = (id) => {
+    restoredBlogIdRef.current = null;
+    const next = applyTipPickWithBlog(form, id, { blogPosts, blogAvailable: blog.available, pairedPostId });
+    if (next.form.tipId && !next.form.blogPost) manualTouchedRef.current = false;
+    setForm(next.form);
+    setPairedPostId(next.nextPairedPostId);
+  };
+  const changeBlog = (post) => {
+    restoredBlogIdRef.current = null;
+    manualTouchedRef.current = true;
+    setPairedPostId(null);
+    setForm((prev) => ({ ...prev, blogPost: post }));
+  };
+  return { pairedPostId, pickTip, changeBlog };
 }
 
-function VisitTipAndBlogSection({ tips, blog, form, setForm, setField, setCustomTip, blogPairedPostId, onBlogPairedPostId, manualBlogTouchedRef, locked, mic }) {
-  const handlePickTip = (id) => {
-    const next = applyTipPickWithBlog(form, id, {
-      blogPosts: tips?.blogPosts,
-      blogAvailable: blog.available,
-      pairedPostId: blogPairedPostId,
-    });
-    if (next.form.tipId && !next.form.blogPost) manualBlogTouchedRef.current = false;
-    setForm(next.form);
-    onBlogPairedPostId(next.nextPairedPostId);
-  };
+function VisitTipAndBlogSection({ tips, blog, form, setCustomTip, tipBlog, locked, mic }) {
   return (
     <>
       {tips && (
@@ -2729,7 +2734,7 @@ function VisitTipAndBlogSection({ tips, blog, form, setForm, setField, setCustom
           quiet
           allowCustom={false}
           quickPick
-          onPick={handlePickTip}
+          onPick={tipBlog.pickTip}
           onCustom={setCustomTip}
           mic={mic}
         />
@@ -2739,13 +2744,9 @@ function VisitTipAndBlogSection({ tips, blog, form, setForm, setField, setCustom
           quiet
           search={blog.search}
           value={form.blogPost}
-          pairedFromTip={Boolean(blogPairedPostId && form.blogPost?.id === blogPairedPostId)}
+          pairedFromTip={Boolean(tipBlog.pairedPostId && form.blogPost?.id === tipBlog.pairedPostId)}
           locked={locked}
-          onChange={(post) => {
-            manualBlogTouchedRef.current = true;
-            onBlogPairedPostId(null);
-            setField('blogPost', post);
-          }}
+          onChange={tipBlog.changeBlog}
         />
       )}
     </>
@@ -2755,7 +2756,7 @@ function VisitTipAndBlogSection({ tips, blog, form, setForm, setField, setCustom
 // The visit step: talk, products, photos, activity, optional extras, promises,
 // and wrap-up (reordered and collapsed when GATE_FAST_COMPLETE_PHASE1 is on).
 function VisitStep({
-  asks, addonCheck, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, blogPairedPostId, onBlogPairedPostId, blogManualTouchedRef, visitPromises, photos, onPhotos, locked, dictationPending,
+  asks, addonCheck, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, tipBlog, visitPromises, photos, onPhotos, locked, dictationPending,
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, noteClipEnabled = false, stockNotices, trace, tracer, onTrace,
@@ -2857,8 +2858,7 @@ function VisitStep({
             onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }}
           />
           <VisitTipAndBlogSection
-            tips={tips} blog={blog} form={form} setForm={setForm} setField={setField} setCustomTip={setCustomTip}
-            blogPairedPostId={blogPairedPostId} onBlogPairedPostId={onBlogPairedPostId} manualBlogTouchedRef={blogManualTouchedRef} locked={locked}
+            tips={tips} blog={blog} form={form} setCustomTip={setCustomTip} tipBlog={tipBlog} locked={locked}
             mic={{ serviceId: service?.id, onPendingChange: dictating.tip, onClip: tipClip.onClip, error: tipClip.error }}
           />
           <VisitPromisesSlot show={!phase1} visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />

@@ -287,17 +287,18 @@ const RECENT_COMMS_MAX_ITEMS = 3;
 const RECENT_COMMS_MAX_CHARS = 180;
 const CALL_PROVENANCE_RE = /\s*\((?:the customer called|Waves called the customer|caller unknown);\s*[^)]*\)/i;
 
+const recentCallsAllowed = () => featureGates.reportWriterRulesLive?.() === true && featureGates.techReportCallCommsLive?.() === true;
+
 async function loadRecentCustomerCommsField(knex, service, opts) {
   if (!opts?.includeRecentComms || !service?.customerId) return {};
   try {
     const { buildCustomerWordsContext } = require('./completion-comms-context');
-    const includeCalls = featureGates.techReportCallCommsLive?.() === true;
     const out = await buildCustomerWordsContext({
       customerId: service.customerId,
       scheduledServiceId: service.id || null,
       originDate: service.scheduledDate || null,
       knex,
-      excludeCalls: !includeCalls,
+      excludeCalls: !recentCallsAllowed(),
       structuredCallsOnly: true,
     });
     const raw = String(out?.text || '').trim();

@@ -1036,6 +1036,7 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
   test('handoffContextField includes sanitized recentCustomerComms (strips call prompt tags & redacts access codes) and fails soft', async () => {
     const prevPhase1 = process.env.GATE_FAST_COMPLETE_PHASE1;
     const prevCallGate = process.env.GATE_TECH_REPORT_CALL_COMMS;
+    const prevWriterRules = process.env.GATE_REPORT_WRITER_RULES;
     const commsCtx = require('../services/completion-comms-context');
     const spy = jest.spyOn(commsCtx, 'buildCustomerWordsContext').mockResolvedValue({
       text: [
@@ -1049,6 +1050,7 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
     try {
       process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
       process.env.GATE_TECH_REPORT_CALL_COMMS = 'true';
+      process.env.GATE_REPORT_WRITER_RULES = 'true';
       const knex = buildMockKnex({
         currentVisit: { id: 'svc-comms', property_id: 'prop-1' },
         properties: { 'prop-1': PROPERTY_A },
@@ -1079,7 +1081,17 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
       expect(out.recentCustomerComms[1]).toBe('Call 2026-12-16: Customer reported ghost ants near sink.');
       expect(out.recentCustomerComms[2]).toBe('Customer email 2026-12-15: Please spray the lanai screen.');
 
+      // When GATE_REPORT_WRITER_RULES is false, excludes calls even when GATE_TECH_REPORT_CALL_COMMS is true
+      process.env.GATE_REPORT_WRITER_RULES = 'false';
+      await handoffContextField(knex, {
+        ok: true,
+        eligible: true,
+        service: { id: 'svc-comms', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-18' },
+      }, null, { includeRecentComms: true });
+      expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ excludeCalls: true, structuredCallsOnly: true }));
+
       // When GATE_TECH_REPORT_CALL_COMMS is false, excludes calls
+      process.env.GATE_REPORT_WRITER_RULES = 'true';
       process.env.GATE_TECH_REPORT_CALL_COMMS = 'false';
       await handoffContextField(knex, {
         ok: true,
@@ -1102,6 +1114,8 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
       else process.env.GATE_FAST_COMPLETE_PHASE1 = prevPhase1;
       if (prevCallGate === undefined) delete process.env.GATE_TECH_REPORT_CALL_COMMS;
       else process.env.GATE_TECH_REPORT_CALL_COMMS = prevCallGate;
+      if (prevWriterRules === undefined) delete process.env.GATE_REPORT_WRITER_RULES;
+      else process.env.GATE_REPORT_WRITER_RULES = prevWriterRules;
     }
   });
 });
