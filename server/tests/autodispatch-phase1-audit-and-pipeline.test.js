@@ -2451,6 +2451,83 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       expect(winHuge).toHaveLength(1);
       expect(Date.now() - tWinHuge).toBeLessThan(500);
 
+      // Stale visit (prop-A 9 AM, prop-B 10 AM, unknown-prop 10 AM) catches 11 AM collision identically in any route order
+      const svPropA = {
+        id: 'svo-a', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+        visit_id: 'vis-svo', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+      };
+      const svPropB = {
+        id: 'svo-b', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-B',
+        visit_id: 'vis-svo', status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+      };
+      const svUnknown = {
+        id: 'svo-u', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: null,
+        visit_id: 'vis-svo', status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+      };
+      const sv11 = {
+        id: 'svo-11', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+        visit_id: null, status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+      };
+      for (const order of [[svPropA, svUnknown, svPropB], [svPropB, svUnknown, svPropA]]) {
+        const tagged = order.map((s, i) => ({ ...s, route_order: i + 1 }));
+        const found = nightlyAuditEmail._private.dedupeOverlaps(findScheduledOverlaps([...tagged, { ...sv11, route_order: 4 }]));
+        expect(found.some((r) => r.id_a === 'svo-11' || r.id_b === 'svo-11')).toBe(true);
+      }
+
+      // Partial v2 allocation (2x 9 AM -> 11 AM, one unlocked) reconnects touching 11 AM visit_id sibling so 11 AM conflict stays HIGH
+      const pvaMix = { version: 2, allocatedServiceIds: ['pva-1', 'pva-2'] };
+      const partialV2VisitLock = findScheduledOverlaps([
+        {
+          id: 'pva-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: 'vis-pva', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          reservation_service_mix: pvaMix, auto_dispatch_locked: true, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'pva-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          reservation_service_mix: pvaMix, auto_dispatch_locked: false, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'pva-3', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: 'vis-pva', status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 60,
+          auto_dispatch_locked: true, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'pva-other', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 60,
+          auto_dispatch_locked: true, customer_name: 'Riley Chen',
+        },
+      ]);
+      const composedPva = composeNightlyAuditEmail({
+        todayEt: '2026-12-18',
+        run: { status: 'completed', total_evaluated: 10, total_skipped: 10, total_failed: 0 },
+        overlaps: partialV2VisitLock,
+      });
+      expect(composedPva.highCount).toBe(1);
+
+      // Malformed >24h later stop with missing window_end does NOT trigger uncapped shared-hour verifier on a valid morning pair
+      const tSharedHuge = Date.now();
+      const sharedWithHugeLater = findScheduledOverlaps([
+        {
+          id: 'swh-9a', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+          lat: 27.400, lng: -82.500, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'swh-9b', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+          lat: 27.405, lng: -82.505, customer_name: 'Riley Chen',
+        },
+        {
+          id: 'swh-huge', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'prop-3',
+          visit_id: null, status: 'confirmed', window_start: '14:00:00', window_end: null, estimated_duration_minutes: 600000,
+          lat: 27.410, lng: -82.510, customer_name: 'Jordan Park',
+        },
+      ]);
+      expect(sharedWithHugeLater).toHaveLength(1);
+      expect(sharedWithHugeLater[0].physical_hour_ok).toBe(false);
+      expect(Date.now() - tSharedHuge).toBeLessThan(500);
+
       // Extended 9 AM merged stop touching 10 AM second property repartitions cleanly (no false self-overlap on shared stop_key)
       const lateAmbigRepartition = findScheduledOverlaps([
         {

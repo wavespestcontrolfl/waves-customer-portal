@@ -56,38 +56,17 @@ function hasAlignedSharedBounds(row) {
   const endUs = parseTimeUs(row.window_end, true);
   return endUs != null && endUs > startUs && endUs % US_PER_MIN === 0;
 }
-function coveredHoursUs(startUs, endUs) {
-  const [first, out] = [Math.max(0, Math.floor(startUs / US_PER_HOUR)), []];
-  const last = Math.min(23, Math.max(first, Math.ceil(Math.max(endUs, startUs + 1) / US_PER_HOUR) - 1));
-  for (let h = first; h <= last; h += 1) out.push(h);
-  return out;
-}
-function preciseBaseWorkUs(r) {
-  const planned = plannedWorkMinutes(r);
-  if (planned != null) return Math.round(planned * US_PER_MIN);
-  return rawRowDurationUs(r);
-}
-function preciseEstimateUs(r) {
-  const planned = plannedWorkMinutes(r);
-  if (planned != null) return Math.round(planned * US_PER_MIN);
-  const raw = 'raw_estimate_minutes' in r ? r.raw_estimate_minutes : r.estimated_duration_minutes;
-  return Math.max(0, Math.round((Number(raw) || 0) * US_PER_MIN));
-}
+function coveredHoursUs(startUs, endUs) { const [first, out] = [Math.max(0, Math.floor(startUs / US_PER_HOUR)), []]; for (let h = first, last = Math.min(23, Math.max(first, Math.ceil(Math.max(endUs, startUs + 1) / US_PER_HOUR) - 1)); h <= last; h += 1) out.push(h); return out; }
+function preciseBaseWorkUs(r) { const planned = plannedWorkMinutes(r); return planned != null ? Math.round(planned * US_PER_MIN) : rawRowDurationUs(r); }
+function preciseEstimateUs(r) { const planned = plannedWorkMinutes(r); if (planned != null) return Math.round(planned * US_PER_MIN); return Math.max(0, Math.round((Number('raw_estimate_minutes' in r ? r.raw_estimate_minutes : r.estimated_duration_minutes) || 0) * US_PER_MIN)); }
 function mergedCoVisitWorkUs(rows) {
   let [floor, estimates, ramp] = [0, 0, 0];
-  for (const r of rows) {
-    floor = Math.max(floor, preciseBaseWorkUs(r));
-    estimates += preciseEstimateUs(r);
-    ramp = Math.max(ramp, Math.round(normalizeRampMinutes(r.ramp_extra_minutes) * US_PER_MIN));
-  }
+  for (const r of rows) { floor = Math.max(floor, preciseBaseWorkUs(r)); estimates += preciseEstimateUs(r); ramp = Math.max(ramp, Math.round(normalizeRampMinutes(r.ramp_extra_minutes) * US_PER_MIN)); }
   return Math.max(floor, estimates) + ramp;
 }
 function suffixMaxEndUs(rows, timedStarts) {
   let maxEnd = 0;
-  for (const s of timedStarts) {
-    const suffix = rows.filter((r) => { const rs = parseTimeUs(r.window_start); return rs != null && rs >= s; });
-    maxEnd = Math.max(maxEnd, s + mergedCoVisitWorkUs(suffix));
-  }
+  for (const s of timedStarts) maxEnd = Math.max(maxEnd, s + mergedCoVisitWorkUs(rows.filter((r) => { const rs = parseTimeUs(r.window_start); return rs != null && rs >= s; })));
   return maxEnd;
 }
 function explicitGroupMaxEndUs(rows) {
@@ -172,13 +151,33 @@ function collapsePhysicalStopsBounded(rows) {
   });
   return collapsePhysicalStops(capped).map((ps) => (origByCapped.size ? { ...ps, lead: origByCapped.get(ps.lead) || ps.lead, rows: ps.rows.map((r) => origByCapped.get(r) || r) } : ps));
 }
+function rowWindowUs(r) { const { startUs, endUs } = rawRowBlockUs(r); return startUs != null ? { start: startUs, end: endUs } : null; }
+function assignDeferredVisitRow(r, split) {
+  const [rw, compat] = [rowWindowUs(r), split.filter((g) => g.every((p) => isSamePremiseStop(p, r)))];
+  if (!rw || !compat.length) { split.push([r]); return; }
+  const overlapping = compat.filter((g) => g.some((p) => { const pw = rowWindowUs(p); return pw && rw.start < pw.end && pw.start < rw.end; }));
+  const touching = overlapping.length ? [] : compat.filter((g) => g.some((p) => { const pw = rowWindowUs(p); return pw && rw.start <= pw.end && pw.start <= rw.end; }));
+  const target = overlapping.length === 1 ? overlapping[0] : (touching.length === 1 ? touching[0] : null);
+  if (target) target.push(r); else split.push([r]);
+}
+function partitionVisitGroup(rows, ambig) {
+  const [sorted, groups, deferred] = [sortRowsCanonically(rows), [], []];
+  for (const r of sorted) {
+    if (ambig.has(r)) continue;
+    if (isAmbiguousByPred(r, sorted, isSamePremiseStop)) { deferred.push(r); continue; }
+    const grp = groups.find((g) => g.every((p) => isSamePremiseStop(p, r)));
+    if (grp) grp.push(r); else groups.push([r]);
+  }
+  const split = groups.flatMap((g) => (g.some((r) => r.visit_id != null) ? splitVisitByConnectedWindows(g) : [g]));
+  for (const r of deferred) assignDeferredVisitRow(r, split);
+  for (const r of sorted) if (ambig.has(r)) split.push([r]);
+  return split.flatMap((g) => (g.some((r) => r.visit_id != null) ? splitVisitByConnectedWindows(g) : [g]));
+}
 function splitConflictingPhysicalStops(physicalStops, dayAmbig = null) {
   const [ambig, out] = [dayAmbig || findAmbiguousDayRows(physicalStops.flatMap((ps) => ps.rows)), []];
   for (const ps of physicalStops) {
     if (!(ps.rows.length > 1 && (ps.rows.some((r) => ambig.has(r) || r.visit_id != null) || hasPairwiseConflict(ps.rows, isSamePremiseStop)))) { out.push(ps); continue; }
-    const groups = [];
-    for (const r of ps.rows) { const grp = ambig.has(r) ? null : groups.find((g) => !ambig.has(g[0]) && g.every((p) => isSamePremiseStop(p, r))); if (grp) grp.push(r); else groups.push([r]); }
-    const finalGroups = groups.flatMap((g) => (g.some((r) => r.visit_id != null) ? splitVisitByConnectedWindows(g) : [g]));
+    const finalGroups = partitionVisitGroup(ps.rows, ambig);
     if (finalGroups.length === 1 && finalGroups[0].length === ps.rows.length) { out.push(ps); continue; }
     for (const g of finalGroups) out.push(...collapsePhysicalStopsBounded(g));
   }
@@ -252,6 +251,7 @@ function toOverlapPairRow(a, b, approvedHours) {
   return { scheduled_date: first.collisionDate || second.collisionDate || first.s.scheduled_date, technician_id: techId, tech, physical_hour_ok: !hasUnassigned && !crossTech && sameAlignedHour && approvedHours.has(Math.floor(first.start / US_PER_HOUR)), ...sideFields(first.s, first.locked, first.stopKey, 'a'), ...sideFields(second.s, second.locked, second.stopKey, 'b') };
 }
 function resolveDayApprovedHours(ordered, physicalStops, occupancyStops, { dayMeta = null, deferRouteCheck = false, blockedHours = null } = {}) {
+  if (ordered.some((r) => rawRowDurationUs(r) > US_PER_DAY || Number(r?.slotWidthMin) > 1440)) return new Set();
   const candidateHours = cleanSharedHoursFromPhysical(physicalStops, ordered[0]?.technician_id);
   mergedBlockedHours(occupancyStops).forEach((h) => candidateHours.delete(h));
   if (blockedHours) blockedHours.forEach((h) => candidateHours.delete(h));
@@ -261,7 +261,12 @@ function resolveDayApprovedHours(ordered, physicalStops, occupancyStops, { dayMe
 }
 const rowOrderKey = (r) => `${String(parseTimeUs(r.window_start) ?? US_PER_DAY * 2).padStart(12, '0')}|${String(r.id ?? '')}`;
 const sortRowsCanonically = (rows) => [...rows].sort((a, b) => rowOrderKey(a).localeCompare(rowOrderKey(b)));
-const groupsCanMergeOccupancy = (a, b, ambig) => a.startUs != null && a.occEndUs != null && b.startUs != null && b.occEndUs != null && !a.rows.some((r) => ambig.has(r)) && !b.rows.some((r) => ambig.has(r)) && a.startUs < b.occEndUs && b.startUs < a.occEndUs && a.rows.every((ar) => b.rows.every((br) => isSamePremiseStop(ar, br)));
+const sharesExplicitVisit = (a, b) => a.rows.some((ar) => b.rows.some((br) => (ar.visit_id != null && br.visit_id != null && String(ar.visit_id) === String(br.visit_id)) || (allocationKey(ar) && allocationKey(ar) === allocationKey(br))));
+function groupsCanMergeOccupancy(a, b, ambig) {
+  if (a.startUs == null || a.occEndUs == null || b.startUs == null || b.occEndUs == null || a.rows.some((r) => ambig.has(r)) || b.rows.some((r) => ambig.has(r))) return false;
+  const touches = sharesExplicitVisit(a, b) ? (a.startUs <= b.occEndUs && b.startUs <= a.occEndUs) : (a.startUs < b.occEndUs && b.startUs < a.occEndUs);
+  return touches && a.rows.every((ar) => b.rows.every((br) => isSamePremiseStop(ar, br)));
+}
 function findFirstMergePair(groups, ambig) { for (let i = 0; i < groups.length; i += 1) for (let j = i + 1; j < groups.length; j += 1) if (groupsCanMergeOccupancy(groups[i], groups[j], ambig)) return [i, j]; return null; }
 const occupancyEntries = (groups) => groups.flatMap((g) => g.rows.map((r) => ({ r, windows: g.startUs != null && g.occEndUs != null ? [{ start: g.startUs, end: g.occEndUs }] : [] })));
 function mergeSamePremiseOccupancyStops(physicalStops, dayAmbig = null) {
