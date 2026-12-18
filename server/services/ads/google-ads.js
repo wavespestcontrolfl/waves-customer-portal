@@ -269,10 +269,13 @@ async function syncDailyPerformance(days = 7, { throwOnError = false } = {}) {
       const avgCpc = metricNum(m.average_cpc) / 1_000_000;
       const ctr = Math.round(metricNum(m.ctr) * 10000) / 100;
       const roas = Math.round((costDollars > 0 ? conversionValue / costDollars : 0) * 100) / 100;
-      const metaPatch = {
-        invalid_clicks: metricNum(m.invalid_clicks),
-        invalid_click_rate: metricNum(m.invalid_click_rate),
-      };
+      const metaPatch = {};
+      if (m.invalid_clicks != null && Number.isFinite(Number(m.invalid_clicks))) {
+        metaPatch.invalid_clicks = Number(m.invalid_clicks);
+      }
+      if (m.invalid_click_rate != null && Number.isFinite(Number(m.invalid_click_rate))) {
+        metaPatch.invalid_click_rate = Number(m.invalid_click_rate);
+      }
       const now = new Date();
       const data = {
         campaign_id: campaign.id, date: row.segments.date, impressions, clicks,

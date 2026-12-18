@@ -13,9 +13,11 @@ jest.mock('../models/db', () => mockDb);
 
 const mockRaiseWithReopen = jest.fn();
 const mockCloseKeys = jest.fn();
+const mockOpenMetadata = jest.fn();
 jest.mock('../services/admin-alert-episodes', () => ({
   raiseAdminAlertWithReopen: (...a) => mockRaiseWithReopen(...a),
   closeAdminAlertKeys: (...a) => mockCloseKeys(...a),
+  openAdminAlertMetadata: (...a) => mockOpenMetadata(...a),
 }));
 
 const ClickQuality = require('../services/ads/click-quality');
@@ -25,6 +27,7 @@ let savedEpisodesGate;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockOpenMetadata.mockResolvedValue([]);
   savedEpisodesGate = process.env.GATE_ADMIN_ALERT_EPISODES;
   process.env.GATE_ADMIN_ALERT_EPISODES = 'true';
 });
@@ -86,6 +89,18 @@ describe('readCampaignHygiene', () => {
     expect(out.campaigns[1].ok).toBe(false);
     expect(out.campaigns[1].issues).toHaveLength(4);
   });
+
+  test('flags missing location or network settings as unverified instead of Protected', async () => {
+    const customer = {
+      query: jest.fn().mockResolvedValue([
+        { campaign: { id: 9, name: 'Partial Search', advertising_channel_type: 'SEARCH' } },
+      ]),
+    };
+    const out = await ClickQuality.readCampaignHygiene(customer);
+    expect(out.allOk).toBe(false);
+    expect(out.campaigns[0].ok).toBe(false);
+    expect(out.campaigns[0].issues).toHaveLength(3);
+  });
 });
 
 describe('evaluateClickQualityAlert', () => {
@@ -130,16 +145,33 @@ describe('evaluateClickQualityAlert', () => {
     expect(opts.dedupeOpenOnly).toBeUndefined();
   });
 
-  test('holds state under hysteresis between 20% and 25% without flapping closed', async () => {
+  test('holds state under hysteresis only for campaigns already in the open alert', async () => {
     mockRaw.mockResolvedValueOnce({
       rows: [{ id: 'c1', name: 'Pest Fill', campaign_type: 'SEARCH', spend_7d: '220.00', clicks_7d: 35, invalid_7d: 10, rows_7d: 7, metadata_rows_7d: 7 }], // 10/45 = 22.2%
     });
     mockRaw.mockResolvedValueOnce({ rows: [] }); // advisory lock
+    mockOpenMetadata.mockResolvedValueOnce([{ itemKeys: ['campaign:c1'] }]);
 
     const out = await ClickQuality.evaluateClickQualityAlert({ now: NOW });
     expect(out).toEqual({ outcome: 'held_hysteresis', count: 1 });
     expect(mockRaiseWithReopen).not.toHaveBeenCalled();
     expect(mockCloseKeys).not.toHaveBeenCalled();
+  });
+
+  test('does not let an unrelated campaign at 22% hold another recovered campaign alert open', async () => {
+    mockRaw.mockResolvedValueOnce({
+      rows: [
+        { id: 'c1', name: 'Recovered Search', campaign_type: 'SEARCH', spend_7d: '220.00', clicks_7d: 95, invalid_7d: 5, rows_7d: 7, metadata_rows_7d: 7 },
+        { id: 'c2', name: 'Unrelated Search', campaign_type: 'SEARCH', spend_7d: '220.00', clicks_7d: 35, invalid_7d: 10, rows_7d: 7, metadata_rows_7d: 7 },
+      ],
+    });
+    mockRaw.mockResolvedValueOnce({ rows: [] }); // advisory lock
+    mockOpenMetadata.mockResolvedValueOnce([{ itemKeys: ['campaign:c1'] }]);
+    mockCloseKeys.mockResolvedValueOnce(1);
+
+    const out = await ClickQuality.evaluateClickQualityAlert({ now: NOW });
+    expect(out).toEqual({ outcome: 'closed', count: 0 });
+    expect(mockCloseKeys).toHaveBeenCalledTimes(1);
   });
 
   test('closes alert once weighted invalid rate falls below 20%', async () => {

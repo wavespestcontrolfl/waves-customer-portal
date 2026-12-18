@@ -46,6 +46,11 @@ function weightedInvalidRate(clicks, invalidClicks) {
   return denom > 0 ? invalidClicks / denom : 0;
 }
 
+const NETWORK_CHECKS = [
+  ['target_search_network', 'Search Partners'],
+  ['target_content_network', 'Display Network'],
+];
+
 function evaluateCampaignHygiene(r) {
   if (!r?.campaign) return null;
   const channel = enumName(enums.AdvertisingChannelType, r.campaign.advertising_channel_type);
@@ -53,9 +58,13 @@ function evaluateCampaignHygiene(r) {
 
   const issues = [];
   const geo = enumName(enums.PositiveGeoTargetType, r.campaign.geo_target_type_setting?.positive_geo_target_type);
-  if (geo && geo !== 'PRESENCE') issues.push('Location targeting allows outside interest (not Presence only)');
-  if (r.campaign.network_settings?.target_search_network === true) issues.push('Search Partners is ON');
-  if (r.campaign.network_settings?.target_content_network === true) issues.push('Display Network is ON');
+  if (!geo) issues.push('Location targeting could not be verified');
+  else if (geo !== 'PRESENCE') issues.push('Location targeting allows outside interest (not Presence only)');
+  const net = r.campaign.network_settings || {};
+  for (const [key, label] of NETWORK_CHECKS) {
+    if (net[key] === true) issues.push(`${label} is ON`);
+    else if (net[key] !== false) issues.push(`${label} setting could not be verified`);
+  }
 
   const autoSettings = Array.isArray(r.campaign.asset_automation_settings) ? r.campaign.asset_automation_settings : [];
   const urlExp = autoSettings.find((s) => enumName(enums.AssetAutomationType, s.asset_automation_type) === 'FINAL_URL_EXPANSION_TEXT_ASSET_AUTOMATION');
@@ -193,12 +202,15 @@ async function evaluateClickQualityAlert({ now = new Date() } = {}) {
   return db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${ALERT_KEY}`]);
     if (!breached.length) {
-      if (stillElevated.length) return { outcome: 'held_hysteresis', count: stillElevated.length };
-      const closed = alertEpisodesLive()
-        ? Number(await require('../admin-alert-episodes').closeAdminAlertKeys(trx, [ALERT_KEY], 'count_zero', {
-          now, resolution: 'Cleared: 7-day Search invalid click rate is back below 20%',
-        })) || 0
-        : 0;
+      if (!alertEpisodesLive()) return { outcome: 'clear', count: 0 };
+      const episodes = require('../admin-alert-episodes');
+      const openMetas = await episodes.openAdminAlertMetadata(trx, ALERT_KEY);
+      const openKeys = new Set(openMetas.flatMap((m) => (Array.isArray(m.itemKeys) ? m.itemKeys : [])));
+      const held = stillElevated.filter((c) => openKeys.has(`campaign:${c.id}`));
+      if (held.length) return { outcome: 'held_hysteresis', count: held.length };
+      const closed = Number(await episodes.closeAdminAlertKeys(trx, [ALERT_KEY], 'count_zero', {
+        now, resolution: 'Cleared: alerted Search campaigns are back below 20% invalid clicks or $150 7-day spend',
+      })) || 0;
       return { outcome: closed ? 'closed' : 'clear', count: 0 };
     }
 
