@@ -21014,7 +21014,12 @@ router.post('/:id/invoice', async (req, res, next) => {
         guardOpenPaymentIntentBeforePrepaid,
       } = require('../services/scheduled-service-prepaid');
       const piGuard = await guardOpenPaymentIntentBeforePrepaid(db, invoice, svc, '[schedule]');
-      if (piGuard.skip) return { invoice, prepaidCredit: 0 };
+      if (piGuard.skip) {
+        // Reload the latest invoice row in case a concurrent request just
+        // applied the prepayment or settled the invoice since our initial read.
+        const freshInvoice = await db('invoices').where({ id: invoice.id }).first() || invoice;
+        return { invoice: freshInvoice, prepaidCredit: 0 };
+      }
       if (!piGuard.ok) {
         throw httpError(
           409,

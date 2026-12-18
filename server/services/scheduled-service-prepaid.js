@@ -38,6 +38,10 @@ function planScheduledServicePrepayment(lockedInvoice, svc, { prepaidCents, nowS
     status: paidByPrepayment ? 'paid' : lockedInvoice.status,
     paid_at: paidByPrepayment ? nowSql : lockedInvoice.paid_at,
     amount_paid: paidByPrepayment ? 0 : Number(prepaidCredit),
+    // Clear any previously canceled/abandoned Stripe PI binding so revenue and
+    // P&L queries never double-count a preserved invoice total as Stripe cash.
+    stripe_payment_intent_id: null,
+    processor: null,
     notes: nextNotes,
     payment_method: svc.prepaid_method || lockedInvoice.payment_method || null,
     payment_reference: svc.prepaid_note || lockedInvoice.payment_reference || null,

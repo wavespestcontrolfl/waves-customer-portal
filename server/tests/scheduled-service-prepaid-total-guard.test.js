@@ -58,6 +58,8 @@ describe('planScheduledServicePrepayment — never overwrites invoices.total', (
       status: 'paid',
       paid_at: NOW_SQL,
       amount_paid: 0,
+      stripe_payment_intent_id: null,
+      processor: null,
       payment_method: 'cash',
       payment_reference: 'Paid at door',
     });
@@ -91,6 +93,8 @@ describe('planScheduledServicePrepayment — never overwrites invoices.total', (
     expect(plan.invoiceUpdate.status).toBe('sent');
     expect(plan.invoiceUpdate.paid_at).toBeNull();
     expect(plan.invoiceUpdate.amount_paid).toBe(50);
+    expect(plan.invoiceUpdate.stripe_payment_intent_id).toBeNull();
+    expect(plan.invoiceUpdate.processor).toBeNull();
 
     const after = { ...inv, ...plan.invoiceUpdate };
     expect(Number(after.total)).toBe(150);
@@ -149,6 +153,7 @@ describe('planScheduledServicePrepayment — never overwrites invoices.total', (
     expect(completeSrc).not.toContain('total: remainingTotal');
     expect(scheduleSrc).not.toContain('total: remainingTotal');
     expect(scheduleSrc).toContain('guardOpenPaymentIntentBeforePrepaid(db, invoice, svc');
+    expect(scheduleSrc).toContain('const freshInvoice = await db(\'invoices\').where({ id: invoice.id }).first() || invoice;');
     expect(scheduleSrc).toContain('A payment is already in progress on this invoice');
     expect(scheduleSrc).toContain('A new payment session started on this invoice');
   });
