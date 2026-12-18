@@ -1,0 +1,350 @@
+'use strict';
+
+/**
+ * Combined 72h and 24h same-day appointment reminder list (GATE_SAME_DAY_REMINDER_DIGEST).
+ * Combines 2+ eligible SMS reminders for one customer_id on one ET day into one GSM-7 text.
+ * Never merges across customer accounts; En Route and On Site are untouched.
+ */
+
+const db = require('../models/db');
+const logger = require('./logger');
+const { formatETDay, formatETDate, etDateString, addETDays, etParts } = require('../utils/datetime-et');
+const { nextSendWindowOpenET } = require('./messaging/send-window');
+const { withCustomerCommsLock } = require('../utils/customer-comms-lock');
+const { getHeldConnection } = require('../utils/cron-lock');
+
+const MAX_DIGEST_BODY_CHARS = 900;
+const GSM7_RE = /^[\n\r\x20-\x5F\x61-\x7E@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ¤¡ÄÖÑÜ§¿äöñüà^{}\\[~\]|€]*$/;
+const TRANSIENT_HOLDS = new Set(['QUIET_HOURS_HOLD', 'MOVE_HOLD', 'PUSH_IN_FLIGHT', 'REMINDER_PREFERENCES_HOLD']);
+const SERVICE_COLS = [
+  'id', 'customer_id', 'status', 'visit_id', 'property_id', 'technician_id',
+  'service_address_line1', 'service_address_line2', 'customer_confirmed',
+  'source_action', 'customer_pick_by', 'last_auto_dispatch_at', 'window_start',
+];
+
+const isDigestGateLive = () => require('../config/feature-gates').sameDayReminderDigestLive?.() === true;
+const normalizeGsmPunctuation = (text) => String(text || '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\u00A0/g, ' ');
+const isPureGsm7 = (text) => typeof text === 'string' && text.length > 0 && GSM7_RE.test(text);
+const sortDigestMembers = (members) => [...members].sort((a, b) => (a.apptTime.getTime() - b.apptTime.getTime() || String(a.r.scheduled_service_id).localeCompare(String(b.r.scheduled_service_id))));
+const markAllHandled = (sorted, handledSet) => { for (const m of sorted) handledSet.add(m.r.id); };
+
+function formatDigestAddress(svc) {
+  const line1 = String(svc?.service_address_line1 || '').trim();
+  const line2 = String(svc?.service_address_line2 || '').trim();
+  return !line1 ? '' : (line2 ? `${line1}, ${line2}` : line1);
+}
+
+function recipientPhonesKey(allowedContacts, lastTenDigits) {
+  return [...new Set((allowedContacts || []).map((c) => lastTenDigits(c?.phone)).filter(Boolean))].sort().join(',');
+}
+
+function digestExtraSections({ tier, sorted, lawnPrepLine }) {
+  const out = [];
+  if (tier === '72h' && sorted.some((m) => m.dayOnly)) out.push("We'll text your arrival window the day before.");
+  if (tier === '24h' && String(lawnPrepLine || '').trim()) out.push(String(lawnPrepLine).trim());
+  out.push(tier === '72h' ? 'Need a change? Reply here or call.' : "We'll text you when your tech is on the way. Need a change? Reply here or call.");
+  return out;
+}
+
+function buildDigestBody({ tier, firstName, members, multiProperty, lawnPrepLine = '' }) {
+  if (!Array.isArray(members) || members.length < 2) return null;
+  const sorted = sortDigestMembers(members);
+  const name = String(firstName || 'there').trim() || 'there';
+  const header = tier === '72h'
+    ? `Hi ${name}, you have ${sorted.length} Waves services on ${formatETDay(sorted[0].apptTime)}, ${formatETDate(sorted[0].apptTime)}:`
+    : `Hi ${name}, your ${sorted.length} Waves services are tomorrow:`;
+  const bullets = sorted.map((m) => `- ${multiProperty && m.address ? `${m.address}: ` : ''}${m.serviceLabel}${m.dayOnly ? '' : `, ${m.windowPhrase}`}`).join('\n');
+  const normalized = normalizeGsmPunctuation([`${header}\n${bullets}`, ...digestExtraSections({ tier, sorted, lawnPrepLine })].join('\n\n'));
+  return normalized.length <= MAX_DIGEST_BODY_CHARS && isPureGsm7(normalized) ? normalized : null;
+}
+
+function buildDigestAuditMeta(tier, members) {
+  const digestMembers = members.map((m) => ({
+    scheduled_service_id: m.r.scheduled_service_id,
+    rendered_slot_ms: m.dayOnly ? null : m.apptTime.getTime(),
+    ...(m.dayOnly ? { promise_level: 'day', promised_date: etDateString(m.apptTime), guard_slot_ms: m.apptTime.getTime() } : {}),
+  }));
+  const first = digestMembers[0];
+  return {
+    scheduled_service_id: first.scheduled_service_id,
+    ...(first.rendered_slot_ms != null ? { rendered_slot_ms: first.rendered_slot_ms } : {}),
+    ...(first.promise_level === 'day' ? { promise_level: 'day', promised_date: first.promised_date, guard_slot_ms: first.guard_slot_ms } : {}),
+    digest_service_ids: digestMembers.map((m) => m.scheduled_service_id),
+    digest_members: digestMembers,
+    templateKey: tier === '72h' ? 'reminder_72h_digest' : 'reminder_24h_digest',
+  };
+}
+
+function isCandidateRowForTier(r, tier, now, tomorrowET, holdFreshCallBookedRow) {
+  if (!r || !r.scheduled_service_id || !r.customer_id || r.suppressed_by_sibling) return false;
+  if (tier === '72h' ? r.reminder_72h_sent : r.reminder_24h_sent) return false;
+  if (r.move_hold_until && new Date(r.move_hold_until) >= now) return false;
+  const apptTime = new Date(r.appointment_time);
+  const hoursUntil = (apptTime.getTime() - now.getTime()) / 3600000;
+  if (!Number.isFinite(hoursUntil)) return false;
+  return tier === '72h' ? hoursUntil > 24.25 : (hoursUntil > 0 && etDateString(apptTime) === tomorrowET && !holdFreshCallBookedRow(r, now));
+}
+
+function groupCandidatesByCustomerDay(reminders, tier, now, tomorrowET, holdFreshCallBookedRow) {
+  const groups = new Map();
+  for (const r of reminders) {
+    if (!isCandidateRowForTier(r, tier, now, tomorrowET, holdFreshCallBookedRow)) continue;
+    const apptTime = new Date(r.appointment_time);
+    const key = `${r.customer_id}|${etDateString(apptTime)}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ r, apptTime });
+  }
+  return groups;
+}
+
+async function loadLiveServiceForDigest(scheduledServiceId, customerId, tier, helpers) {
+  const svc = await db('scheduled_services')
+    .where({ id: scheduledServiceId, customer_id: customerId })
+    .first(...SERVICE_COLS, ...helpers.heldColumn());
+  if (!svc || svc.visit_id != null || helpers.rowIsHeld(svc)) return null;
+  if (helpers.REMINDER_BLOCKING_STATUSES.has(String(svc.status || '').toLowerCase())) return null;
+  if (svc.customer_confirmed === false && svc.source_action === 'voice_agent' && await helpers.isStreetLevelHoldVisit(scheduledServiceId)) return null;
+  return tier === '72h' && helpers.isBookedAfterNoPick(svc) ? null : svc;
+}
+
+async function resolveSmsEligibility(r, tier, helpers) {
+  const prefs = await helpers.getReminderPrefs(r.customer_id, { scheduledServiceId: r.scheduled_service_id });
+  if (prefs.unavailable || !prefs.smsEnabled) return null;
+  const channel = tier === '72h'
+    ? await helpers.resolve72hChannel(prefs.reminder72hChannel, r.scheduled_service_id, { prefsUnavailable: false, explicitChoice: prefs.reminder72hChannelExplicit, emailEnabled: prefs.emailEnabled })
+    : prefs.reminder24hChannel;
+  const enabled = tier === '72h' ? prefs.serviceReminder72h : helpers.reminder24hWillSend(prefs);
+  if (!enabled || channel !== 'sms') return null;
+  if (await helpers.callbackNumberHoldActiveForVisit({ scheduledServiceId: r.scheduled_service_id })) return null;
+  // Card-hold visits carry visit-specific fee disclosures and stay on per-row reminders.
+  return (await helpers.cardHoldReminderNote(r.scheduled_service_id)) ? null : prefs;
+}
+
+async function evaluateMemberEligibility({ entry, customer, tier, now, helpers }) {
+  const { r, apptTime } = entry;
+  const hoursFromBookingToAppt = (apptTime.getTime() - new Date(r.created_at).getTime()) / 3600000;
+  if (tier === '72h' && hoursFromBookingToAppt < 72) return null;
+  const svc = await loadLiveServiceForDigest(r.scheduled_service_id, customer.id, tier, helpers);
+  const prefs = svc ? await resolveSmsEligibility(r, tier, helpers) : null;
+  if (!prefs) return null;
+  const { allowedContacts } = await helpers.resolveNoticeContacts(
+    customer, prefs.raw, tier === '72h' ? 'reminder_72h' : 'appointment_reminder',
+    tier === '72h' ? 'appointment_reminder_72h' : 'appointment_reminder_24h',
+  );
+  const recipientKey = recipientPhonesKey(allowedContacts, helpers.lastTenDigits);
+  if (!recipientKey) return null;
+  const address = formatDigestAddress(svc);
+  return {
+    r, svc, prefs, apptTime, recipientKey, address,
+    hoursUntil: (apptTime.getTime() - now.getTime()) / 3600000,
+    propertyKey: svc.property_id ? `prop:${svc.property_id}` : `addr:${address.toLowerCase()}`,
+  };
+}
+
+function triggerVerdict(tier, sorted, now, apptDateET, reminderSendWindowHold) {
+  if (tier === '72h') {
+    return sorted[0].hoursUntil > 72.25 || reminderSendWindowHold('sms', { smsEnabled: true }) ? 'defer' : 'send';
+  }
+  const latest = sorted[sorted.length - 1];
+  if (latest.hoursUntil > 24.25) {
+    // Wait until latest enters <=24.25h (inside the 24h lock) only if that still lands before 8 PM ET today.
+    const latestDueAt = new Date(latest.apptTime.getTime() - 24.25 * 3600000);
+    const dueParts = etParts(latestDueAt);
+    const fitsTonight = etDateString(latestDueAt) === etDateString(now) && dueParts.hour < 20;
+    return fitsTonight ? 'defer' : 'per_row';
+  }
+  if (reminderSendWindowHold('sms', { smsEnabled: true })) return etDateString(nextSendWindowOpenET(now)) < apptDateET ? 'defer' : 'per_row';
+  return 'send';
+}
+
+async function enrichBucketCopy(tier, sorted, helpers) {
+  let lawnPrepLine = '';
+  for (const m of sorted) {
+    m.serviceLabel = await helpers.liveReminderServiceLabel(m.r);
+    m.windowPhrase = helpers.formatArrivalWindow(m.apptTime);
+    m.dayOnly = tier === '72h' ? await helpers.dayOnlyForSend({ id: m.r.scheduled_service_id, startAt: m.apptTime, reminder24hEnabled: helpers.reminder24hWillSend(m.prefs) }) : false;
+    if (tier === '24h' && !lawnPrepLine) lawnPrepLine = (await helpers.lawnPrevisitLineForVisit({ scheduledServiceId: m.r.scheduled_service_id, customerId: m.r.customer_id, apptTime: m.apptTime })) || '';
+  }
+  return { multiProperty: new Set(sorted.map((m) => m.propertyKey)).size >= 2, lawnPrepLine };
+}
+
+async function verifyOwnedMembersUnderLock(trx, customerId, sorted, tier, now, helpers) {
+  const sentCol = tier === '72h' ? 'reminder_72h_sent' : 'reminder_24h_sent';
+  const rows = await trx('appointment_reminders as ar')
+    .join('scheduled_services as ss', 'ss.id', 'ar.scheduled_service_id')
+    .whereIn('ar.id', sorted.map((m) => m.r.id))
+    .where({
+      'ar.customer_id': customerId,
+      'ss.customer_id': customerId,
+      'ar.cancelled': false,
+      'ar.confirmation_sent': true,
+      'ar.windows_preclosed': false,
+      'ar.suppressed_by_sibling': false,
+      [`ar.${sentCol}`]: false,
+    })
+    .where(function notMoveHeld() { this.whereNull('ar.move_hold_until').orWhere('ar.move_hold_until', '<', now); })
+    .select('ar.id', 'ar.appointment_time', 'ss.status', 'ss.visit_id', ...helpers.heldColumn().map((c) => `ss.${c}`));
+  const byId = new Map(rows.map((row) => [String(row.id), row]));
+  for (const m of sorted) {
+    const fresh = byId.get(String(m.r.id));
+    if (!fresh || fresh.visit_id != null || helpers.rowIsHeld(fresh)) return false;
+    if (helpers.REMINDER_BLOCKING_STATUSES.has(String(fresh.status || '').toLowerCase())) return false;
+    if (new Date(fresh.appointment_time).getTime() !== m.apptTime.getTime()) return false;
+  }
+  return true;
+}
+
+async function markBucketSentUnderLock(trx, customerId, sorted, tier) {
+  const sentCol = tier === '72h' ? 'reminder_72h_sent' : 'reminder_24h_sent';
+  const sentAtCol = tier === '72h' ? 'reminder_72h_sent_at' : 'reminder_24h_sent_at';
+  const sentAt = new Date();
+  for (const m of sorted) {
+    await trx('appointment_reminders')
+      .where({ id: m.r.id, customer_id: customerId, [sentCol]: false })
+      .where('appointment_time', m.r.appointment_time)
+      .update({ [sentCol]: true, [sentAtCol]: sentAt });
+  }
+}
+
+function isDefinitelyUnsentError(err, sendOutcome) {
+  if (sendOutcome.providerAccepted === true) return false;
+  const out = err?.providerOutcome;
+  return Boolean(out && out.sent === false && out.uncertain !== true);
+}
+
+async function finalizeDigestOutcome({ outcome, tier, customer, sorted, sendOutcome, caughtErr, apptDateET, results, handledSet, helpers }) {
+  if (outcome === 'fenced') { markAllHandled(sorted, handledSet); return; }
+  if (outcome === 'sent') {
+    markAllHandled(sorted, handledSet);
+    if (tier === '72h') results.sent72h++; else results.sent24h++;
+    const baseServed = Array.isArray(sendOutcome.servedPhones) ? sendOutcome.servedPhones : [];
+    for (const m of sorted) await helpers.dispatchVisitOnlyLeg({ kind: tier, customerId: customer.id, scheduledServiceId: m.r.scheduled_service_id, dayOnly: m.dayOnly, servedPhones: [...baseServed] });
+    return;
+  }
+  if (outcome === 'uncertain_throw') {
+    results.errors++;
+    markAllHandled(sorted, handledSet);
+    logger.error(`[appt-remind] ${tier} digest send uncertain for customer ${customer.id}: ${caughtErr?.message}`);
+    await helpers.handOffToOffice(`Combined ${tier} reminder send uncertain`, `A combined ${tier} reminder text for ${customer.first_name || 'a customer'} on ${apptDateET} errored after handoff - check Messages before resending.`);
+    return;
+  }
+  if (outcome === 'unsent_throw') { results.errors++; markAllHandled(sorted, handledSet); return; }
+  if (sendOutcome.retryable === true || TRANSIENT_HOLDS.has(sendOutcome.blockedCode)) markAllHandled(sorted, handledSet);
+}
+
+async function sendBucketDigest({ tier, customer, sorted, now, results, handledSet, helpers }) {
+  const apptDateET = etDateString(sorted[0].apptTime);
+  const verdict = triggerVerdict(tier, sorted, now, apptDateET, helpers.reminderSendWindowHold);
+  if (verdict !== 'send') { if (verdict === 'defer') markAllHandled(sorted, handledSet); return; }
+
+  const copy = await enrichBucketCopy(tier, sorted, helpers);
+  const sampleBody = buildDigestBody({ tier, firstName: customer.first_name || 'there', members: sorted, ...copy });
+  if (!sampleBody) return;
+
+  const sendOutcome = {};
+  let outcome = null;
+  let caughtErr = null;
+  await withCustomerCommsLock(db, customer.id, async (trx) => {
+    if (!(await verifyOwnedMembersUnderLock(trx, customer.id, sorted, tier, new Date(), helpers))) { outcome = 'fenced'; return; }
+    try {
+      const sent = await helpers.safeSendAppointment(
+        customer, sorted[0].prefs.raw,
+        async (contact) => buildDigestBody({ tier, firstName: helpers.firstNameFrom(contact?.name) || customer.first_name || 'there', members: sorted, ...copy }) || sampleBody,
+        tier === '72h' ? 'reminder_72h' : 'appointment_reminder',
+        tier === '72h' ? 'appointment_reminder_72h' : 'appointment_reminder_24h',
+        buildDigestAuditMeta(tier, sorted),
+        { sendOutcome, expectedChannel: 'sms', noDeferredQueue: true },
+      );
+      if (sent || sendOutcome.providerAccepted) {
+        await markBucketSentUnderLock(trx, customer.id, sorted, tier);
+        outcome = 'sent';
+        return;
+      }
+      outcome = 'unsent';
+    } catch (err) {
+      caughtErr = err;
+      if (!isDefinitelyUnsentError(err, sendOutcome)) {
+        await markBucketSentUnderLock(trx, customer.id, sorted, tier);
+        outcome = 'uncertain_throw';
+      } else {
+        outcome = 'unsent_throw';
+      }
+    }
+  }, { connection: getHeldConnection() });
+
+  await finalizeDigestOutcome({ outcome, tier, customer, sorted, sendOutcome, caughtErr, apptDateET, results, handledSet, helpers });
+}
+
+async function processCustomerDayGroup({ entries, tier, now, results, handledSet, helpers }) {
+  const { customer } = await helpers.getCustomerAndTech(entries[0].r.customer_id, null);
+  if (!customer || String(customer.line_type || '').toLowerCase() === 'landline') return;
+  const byRecipient = new Map();
+  for (const entry of entries) {
+    const evaluated = await evaluateMemberEligibility({ entry, customer, tier, now, helpers });
+    if (!evaluated) continue;
+    if (!byRecipient.has(evaluated.recipientKey)) byRecipient.set(evaluated.recipientKey, []);
+    byRecipient.get(evaluated.recipientKey).push(evaluated);
+  }
+  for (const members of byRecipient.values()) {
+    if (members.length >= 2) await sendBucketDigest({ tier, customer, sorted: sortDigestMembers(members), now, results, handledSet, helpers });
+  }
+}
+
+async function runSameDayReminderDigests({ reminders, now, results, helpers }) {
+  const handled72 = new Set();
+  const handled24 = new Set();
+  if (!isDigestGateLive() || !Array.isArray(reminders) || reminders.length < 2) return { handled72, handled24 };
+  const tomorrowET = etDateString(addETDays(now, 1));
+  for (const [tier, handledSet] of [['72h', handled72], ['24h', handled24]]) {
+    for (const entries of groupCandidatesByCustomerDay(reminders, tier, now, tomorrowET, helpers.holdFreshCallBookedRow).values()) {
+      if (entries.length < 2) continue;
+      try { await processCustomerDayGroup({ entries, tier, now, results, handledSet, helpers }); } catch (err) {
+        results.errors++;
+        logger.error(`[appt-remind] ${tier} digest group failed for customer ${entries[0].r.customer_id}: ${err.message}`);
+      }
+    }
+  }
+  return { handled72, handled24 };
+}
+
+async function applySameDayDigestPass({ reminders, now, results, helpers }) {
+  const { handled72, handled24 } = await runSameDayReminderDigests({ reminders, now, results, helpers });
+  if (!handled72.size && !handled24.size) return reminders;
+  return reminders.map((r) => (!handled72.has(r.id) && !handled24.has(r.id)
+    ? r
+    : { ...r, ...(handled72.has(r.id) ? { reminder_72h_sent: true } : {}), ...(handled24.has(r.id) ? { reminder_24h_sent: true } : {}) }));
+}
+
+async function recoverOneBouncedDigestMember({ member, baseMeta, audit, kind, customerId, bouncedOccurrenceDate, smsServiceLabelStored, recoverBouncedNotice }) {
+  const sid = member?.scheduled_service_id;
+  if (!sid) return;
+  const row = await db('appointment_reminders').where({ scheduled_service_id: sid, customer_id: customerId }).first().catch(() => null);
+  if (!row || row.cancelled) return;
+  const svc = await db('scheduled_services').where({ id: sid, customer_id: customerId }).first('id').catch(() => null);
+  if (!svc) return;
+  const apptTime = new Date(row.appointment_time);
+  const textedDate = bouncedOccurrenceDate(member);
+  if (textedDate && etDateString(apptTime) !== textedDate) return;
+  await recoverBouncedNotice({
+    audit: { ...audit, metadata: { ...baseMeta, ...member, scheduled_service_id: sid } },
+    kind, customerId, scheduledServiceId: sid, apptTime,
+    serviceLabel: smsServiceLabelStored(row.service_type), cardHoldNote: null, emailIdempotencyKey: null,
+  });
+}
+
+async function recoverBouncedDigestSms({ audit, kind, customerId, bouncedOccurrenceDate, smsServiceLabelStored, recoverBouncedNotice }) {
+  const members = audit?.metadata?.digest_members;
+  if ((kind !== '72h' && kind !== '24h') || !Array.isArray(members) || members.length < 2) return false;
+  const baseMeta = { ...(audit.metadata || {}) };
+  delete baseMeta.promise_level; delete baseMeta.promised_date; delete baseMeta.guard_slot_ms; delete baseMeta.rendered_slot_ms;
+  for (const member of members) {
+    await recoverOneBouncedDigestMember({ member, baseMeta, audit, kind, customerId, bouncedOccurrenceDate, smsServiceLabelStored, recoverBouncedNotice });
+  }
+  return true;
+}
+
+module.exports = {
+  MAX_DIGEST_BODY_CHARS, isDigestGateLive, normalizeGsmPunctuation, isPureGsm7,
+  formatDigestAddress, buildDigestBody, buildDigestAuditMeta, runSameDayReminderDigests,
+  applySameDayDigestPass, recoverBouncedDigestSms,
+};

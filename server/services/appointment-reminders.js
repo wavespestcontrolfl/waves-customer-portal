@@ -4284,6 +4284,84 @@ async function sendCancellationNotice({ record, scheduledServiceId, options, not
 }
 
 
+function applySameDayDigest(reminders, now, results) {
+  return require('./same-day-reminder-digest').applySameDayDigestPass({
+    reminders, now, results, helpers: sameDayDigestHelpers(),
+  });
+}
+
+function sameDayDigestHelpers() {
+  return {
+    REMINDER_BLOCKING_STATUSES, isStreetLevelHoldVisit, isBookedAfterNoPick, holdFreshCallBookedRow,
+    getReminderPrefs, resolve72hChannel, reminder24hWillSend, callbackNumberHoldActiveForVisit,
+    resolveNoticeContacts, lastTenDigits, reminderSendWindowHold, liveReminderServiceLabel,
+    formatArrivalWindow, dayOnlyForSend, getCustomerAndTech, safeSendAppointment,
+    firstNameFrom, dispatchVisitOnlyLeg, handOffToOffice,
+    heldColumn: () => require('./visit-hold').heldColumn(),
+    rowIsHeld: (svc) => require('./visit-hold').rowIsHeld(svc),
+    cardHoldReminderNote: (sid) => require('./estimate-card-holds').cardHoldReminderNote(sid),
+    lawnPrevisitLineForVisit: (args) => require('./lawn-previsit-line').lawnPrevisitLineForVisit(args),
+  };
+}
+
+async function resolveGroupedBouncedCopy({ kind, scheduledServiceId, audit, reminderRow }) {
+  if ((kind !== '72h' && kind !== '24h') || !scheduledServiceId) return {};
+  try {
+    const svc = await db('scheduled_services').where({ id: scheduledServiceId }).first('visit_id');
+    const visit = svc?.visit_id ? await db('service_visits').where({ id: svc.visit_id }).first('id', 'scheduled_date') : null;
+    if (!visit) return {};
+    const textedDate = bouncedOccurrenceDate(audit.metadata);
+    const visitDate = visit.scheduled_date instanceof Date ? visit.scheduled_date.toISOString().slice(0, 10) : String(visit.scheduled_date || '').slice(0, 10);
+    if (textedDate && textedDate !== visitDate) {
+      logger.info(`[appt-remind] skipping ${kind} email fallback for ${scheduledServiceId} — grouped visit ${visit.id} moved from ${textedDate} to ${visitDate} since the text; the re-armed reminders own the new date`);
+      return { skip: true };
+    }
+    if (!textedDate) return {};
+    const copy = await visitReminderCopyInputs(visit.id, reminderRow);
+    return {
+      apptTime: copy.apptTime,
+      cardHoldNote: copy.holdNote,
+      serviceLabel: await liveReminderServiceLabel(reminderRow, { visitId: visit.id }),
+      emailIdempotencyKey: visitReminderEmailKey(kind, require('./visit-groups').dedupeKeyFor(visit, `reminder_${kind}`)),
+    };
+  } catch (visitErr) {
+    logger.warn(`[appt-remind] grouped copy rebuild failed for ${scheduledServiceId} — emailing the per-row copy: ${visitErr.message}`);
+    return {};
+  }
+}
+
+async function recoverBouncedReminderEmail({ audit, kind, customerId, scheduledServiceId }) {
+  if (await require('./same-day-reminder-digest').recoverBouncedDigestSms({
+    audit, kind, customerId, bouncedOccurrenceDate, smsServiceLabelStored, recoverBouncedNotice,
+  })) return;
+
+  const reminderRow = scheduledServiceId
+    ? await db('appointment_reminders').where({ scheduled_service_id: scheduledServiceId }).first().catch(() => null)
+    : await db('appointment_reminders')
+      .where({ customer_id: customerId, cancelled: false })
+      .where('appointment_time', '>=', db.raw("now() - interval '1 hour'"))
+      .orderBy('appointment_time', 'asc')
+      .first()
+      .catch(() => null);
+  if (reminderRow?.cancelled) {
+    logger.info(`[appt-remind] Skipping email fallback for cancelled appointment ${scheduledServiceId || customerId}`);
+    return;
+  }
+  let apptTime = reminderRow ? new Date(reminderRow.appointment_time) : null;
+  let serviceLabel = reminderRow ? smsServiceLabelStored(reminderRow.service_type) : 'service';
+  let cardHoldNote = null;
+  let emailIdempotencyKey = null;
+  if (reminderRow) {
+    const grouped = await resolveGroupedBouncedCopy({ kind, scheduledServiceId, audit, reminderRow });
+    if (grouped.skip) return;
+    if (grouped.apptTime) apptTime = grouped.apptTime;
+    if (grouped.cardHoldNote !== undefined) cardHoldNote = grouped.cardHoldNote;
+    if (grouped.serviceLabel) serviceLabel = grouped.serviceLabel;
+    if (grouped.emailIdempotencyKey) emailIdempotencyKey = grouped.emailIdempotencyKey;
+  }
+  await recoverBouncedNotice({ audit, kind, customerId, scheduledServiceId, apptTime, serviceLabel, cardHoldNote, emailIdempotencyKey });
+}
+
 const AppointmentReminders = {
 
   // Exposed for route-level registration wrappers (spawned-visit path in
@@ -5107,7 +5185,7 @@ const AppointmentReminders = {
             .whereRaw('customers.id = appointment_reminders.customer_id')
             .whereNotNull('customers.deleted_at');
         })
-        .select('*');
+        .select('*').then((rows) => applySameDayDigest(rows, now, results));
 
       for (const r of reminders) {
         // Live-status guard. The reminder row carries its own cancelled flag, but
@@ -5854,82 +5932,7 @@ const AppointmentReminders = {
         return;
       }
 
-      // confirmation / 72h / 24h: reconstruct the appointment details and email it.
-      let apptTime = null;
-      let serviceLabel = 'service';
-      const reminderRow = scheduledServiceId
-        ? await db('appointment_reminders').where({ scheduled_service_id: scheduledServiceId }).first().catch(() => null)
-        : await db('appointment_reminders')
-          .where({ customer_id: customerId, cancelled: false })
-          .where('appointment_time', '>=', db.raw("now() - interval '1 hour'"))
-          .orderBy('appointment_time', 'asc')
-          .first()
-          .catch(() => null);
-      // If the appointment was cancelled (a cancellation callback can arrive after
-      // handleCancellation flips the row), don't email stale appointment details —
-      // the cancellation notice owns the customer message.
-      if (reminderRow?.cancelled) {
-        logger.info(`[appt-remind] Skipping email fallback for cancelled appointment ${scheduledServiceId || customerId}`);
-        return;
-      }
-      let cardHoldNote = null;
-      let emailIdempotencyKey = null;
-      if (reminderRow) {
-        apptTime = new Date(reminderRow.appointment_time);
-        serviceLabel = smsServiceLabelStored(reminderRow.service_type);
-        // Grouped stop (GH codex r5 P1): the bounced text was the visit's
-        // ONE reminder, sent by the claim owner on behalf of every member
-        // — rebuilding from the owner's row alone would email the owner's
-        // time and service. Rebuild the grouped copy from the CURRENT
-        // visit (earliest sendable member, merged member label, every
-        // held member's disclosure). Best-effort: a dissolved visit falls
-        // through to the per-row copy above; a failed read keeps whatever
-        // was rebuilt before it (each piece beats the owner's own).
-        if ((kind === '72h' || kind === '24h') && scheduledServiceId) {
-          try {
-            const svc = await db('scheduled_services').where({ id: scheduledServiceId }).first('visit_id');
-            const visit = svc?.visit_id
-              ? await db('service_visits').where({ id: svc.visit_id }).first('id', 'scheduled_date')
-              : null;
-            if (visit) {
-              // The OCCURRENCE the bounced text represented is its own
-              // rendered slot (audit metadata), never the visit's current
-              // date (pre-push codex r8 P1): a late bounce after a unit
-              // move would otherwise email the NEW date's copy under the
-              // new date's key and dedupe away the correctly timed
-              // reminder for that occurrence. Moved since the text ⇒ the
-              // bounced notice is stale; the re-armed rows own the new
-              // date. Every grouped send stamps rendered_slot_ms, so a
-              // missing stamp means an ungrouped send — per-row copy.
-              // A day-only text records no rendered_slot_ms (it promised no hour), so its occurrence comes from the
-              // non-promise guard fields instead (bouncedOccurrenceDate).
-              const textedDate = bouncedOccurrenceDate(audit.metadata);
-              const visitDate = visit.scheduled_date instanceof Date
-                ? visit.scheduled_date.toISOString().slice(0, 10)
-                : String(visit.scheduled_date || '').slice(0, 10);
-              if (textedDate && textedDate !== visitDate) {
-                logger.info(`[appt-remind] skipping ${kind} email fallback for ${scheduledServiceId} — grouped visit ${visit.id} moved from ${textedDate} to ${visitDate} since the text; the re-armed reminders own the new date`);
-                return;
-              }
-              if (textedDate) {
-                const copy = await visitReminderCopyInputs(visit.id, reminderRow);
-                apptTime = copy.apptTime;
-                cardHoldNote = copy.holdNote;
-                serviceLabel = await liveReminderServiceLabel(reminderRow, { visitId: visit.id });
-                // Same visit-scoped key the direct email leg used, so a
-                // 'both'-channel bounce recovery dedupes against the email
-                // that already went out (GH codex r7 P1).
-                emailIdempotencyKey = visitReminderEmailKey(kind, require('./visit-groups').dedupeKeyFor(visit, `reminder_${kind}`));
-              }
-            }
-          } catch (visitErr) {
-            logger.warn(`[appt-remind] grouped copy rebuild failed for ${scheduledServiceId} — emailing the per-row copy: ${visitErr.message}`);
-          }
-        }
-      }
-
-      // A bounced day-only text is followed by the day-only email (GATE_DAY_ONLY_PROMISE).
-      await recoverBouncedNotice({ audit, kind, customerId, scheduledServiceId, apptTime, serviceLabel, cardHoldNote, emailIdempotencyKey });
+      await recoverBouncedReminderEmail({ audit, kind, customerId, scheduledServiceId });
     } catch (err) {
       logger.error(`[appt-remind] handleUndeliveredSms failed: ${err.message}`);
     }
