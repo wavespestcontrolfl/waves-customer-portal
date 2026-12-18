@@ -149,6 +149,13 @@ const LABEL_RAIN_RULES = Object.freeze({
     waterIn: { page: 17, quote: 'Irrigate with 0.1 to 0.2 inches within 24 hours after application to facilitate movement into the root zone.' },
     wind: { mph: 15, page: 10, quote: 'Do not apply when wind speeds exceed 15 mph at the application site.' },
   },
+  // No general water-in clause on Strobe Pro SC (only dormant-Bermuda Spring Dead Spot), so
+  // job-card retains Waves' 4-hour lawn spray rain check alongside the 15 mph wind cap.
+  '53883-418': {
+    product: 'Quali-Pro Strobe Pro SC',
+    label: '053883-00418-20260817.pdf',
+    wind: { mph: 15, page: 7, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' },
+  },
   '89442-41': {
     product: 'AzProp Select Fungicide',
     label: '089442-00041-20251110.pdf',

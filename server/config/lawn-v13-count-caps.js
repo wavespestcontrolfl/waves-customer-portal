@@ -55,6 +55,7 @@
 const LABEL = 'owner 2026-10-06';
 const FINAL_PASS = 'v13 final pass 2026-10-09';
 const CHINCH_PASS = 'owner 2026-10-22';
+const { AZOXY_PROP_LIQUID_EPAS } = require('./lawn-fungicide-equivalents');
 
 const V13_COUNT_CAPS = Object.freeze([
   { name: 'Celsius WG', cap: 2, yearWindow: 'rolling365', description: `Celsius WG: max 2 applications per lawn per year under the v13 lawn program (${LABEL}).` }, // label: 0.17 oz per 1,000 sq ft "per year (365 days)"
@@ -187,6 +188,21 @@ const V13_MORE_LIMITS = Object.freeze([
       description: 'Dismiss 64 oz: no more than 0.275 fl oz per 1,000 sq ft (12 fl oz per acre) in any rolling 365-day period under the v13 lawn program, all applications on the lawn added up (label EPA 279-3295). An earlier application with no readable rate counts as 0.18 fl oz.',
     },
   },
+  {
+    name: 'Headway Fungicide',
+    aliases: Object.freeze(['Quali-Pro Strobe Pro SC', 'Strobe Pro SC']),
+    // Headway Fungicide (EPA 100-1216) and its approved one-jug backpack generic Quali-Pro Strobe Pro SC (EPA 53883-418)
+    // carry the same azoxystrobin + propiconazole load (0.52 + 0.87 lb/gal) and the same annual turf maximum:
+    // 8.1 gal/acre/year = 23.75 fl oz per 1,000 sq ft per year (AzProp Select EPA 89442-41 shares the same active load
+    // and is included in sharedEpaRegNumbers so any historical application counts toward the shared yearly cap; owner 2026-12-18).
+    annualAmount: {
+      cap: 23.75,
+      unit: 'fl oz/1000sf/year',
+      fallbackRate: 3.0,
+      sharedEpaRegNumbers: AZOXY_PROP_LIQUID_EPAS,
+      description: 'Headway Fungicide / Quali-Pro Strobe Pro SC: no more than 23.75 fl oz per 1,000 sq ft (8.1 gal per acre) a year across all liquid azoxystrobin + propiconazole applications (EPA 100-1216 / 53883-418 / 89442-41). An earlier application with no readable rate counts as 3.0 fl oz.',
+    },
+  },
 ]);
 const V13_LIMITS = Object.freeze([...V13_COUNT_CAPS, ...V13_MORE_LIMITS]);
 
@@ -194,7 +210,9 @@ const V13_LIMITS = Object.freeze([...V13_COUNT_CAPS, ...V13_MORE_LIMITS]);
 const capOf = (entry) => entry.effectiveCap ?? entry.cap;
 
 const normalize = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-const BY_NAME = new Map(V13_LIMITS.map((entry) => [normalize(entry.name), entry]));
+const BY_NAME = new Map(
+  V13_LIMITS.flatMap((entry) => [entry.name, ...(entry.aliases || [])].map((alias) => [normalize(alias), entry]))
+);
 
 const gateLive = () => require('./feature-gates').lawnV13Live?.() === true;
 const v13CountCapFor = (productName) => BY_NAME.get(normalize(productName)) || null;
@@ -232,10 +250,14 @@ async function resolveCapIds(database) {
   for (const row of [...catalog].sort((a, b) => Number(b.active !== false) - Number(a.active !== false))) add(row.id, row.name);
   const aliases = await read(database, (k) => k('product_aliases').whereIn('alias_name', V13_LIMITS.map((entry) => entry.name)).select('product_id', 'alias_name'));
   for (const row of aliases) add(row.product_id, row.alias_name);
-  // (4) a cap whose label maximum is shared by every catalog row of one registered product (Advion Insect Granule and the pest-control
-  // Advion WDG Granular: EPA 100-1483): each row resolves to the entry, so the shared yearly amount is judged whichever row is applied next.
-  for (const entry of V13_LIMITS.filter((item) => item.annualAmount && item.annualAmount.sharedEpaRegNumber)) {
-    const shared = await read(database, (k) => k('products_catalog').where({ epa_reg_number: entry.annualAmount.sharedEpaRegNumber }).select('id'));
+  // (4) a cap whose label maximum is shared by every catalog row matching its EPA registration number(s)
+  // (Advion EPA 100-1483; liquid azoxystrobin+propiconazole Headway 100-1216 / Quali-Pro Strobe Pro SC 53883-418 / AzProp Select 89442-41):
+  // each row resolves to the entry, so the shared yearly amount is judged whichever row is applied next.
+  for (const entry of V13_LIMITS.filter((item) => item.annualAmount && (item.annualAmount.sharedEpaRegNumber || item.annualAmount.sharedEpaRegNumbers?.length))) {
+    const epas = entry.annualAmount.sharedEpaRegNumbers?.length
+      ? entry.annualAmount.sharedEpaRegNumbers
+      : [entry.annualAmount.sharedEpaRegNumber];
+    const shared = await read(database, (k) => k('products_catalog').whereIn('epa_reg_number', epas).select('id'));
     for (const row of shared) if (!ids.has(String(row.id))) ids.set(String(row.id), entry);
   }
   return ids;
@@ -350,6 +372,7 @@ function syntheticAmountLimit(entry, productId = null) {
     fallback_rate: amount.fallbackRate,
     ...(amount.yearWindow ? { year_window: amount.yearWindow } : {}),
     ...(amount.sharedEpaRegNumber ? { history_epa_reg_number: amount.sharedEpaRegNumber } : {}),
+    ...(amount.sharedEpaRegNumbers?.length ? { history_epa_reg_numbers: amount.sharedEpaRegNumbers } : {}),
     synthetic: true,
   };
 }
