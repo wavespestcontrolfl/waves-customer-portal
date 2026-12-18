@@ -18,6 +18,7 @@ const {
   rotateRefreshSession,
 } = require('../middleware/auth');
 const { accountSavedProperties, appPropertyScopeEnabled, resolveSessionScope, resolvedScopePayload } = require('../services/account-properties');
+const { isContactIdentity, isViewOnlyContact } = require('../services/contact-capabilities');
 const logger = require('../services/logger');
 
 // =========================================================================
@@ -602,7 +603,7 @@ router.get('/me', authenticate, async (req, res, next) => {
   // rate, or the holder's own phone/email — nothing the Billing / Refer
   // tabs would render — and no holder notification prefs (the contact's
   // choices live on /notifications/contact-preferences).
-  if (req.contactSession) {
+  if (isViewOnlyContact(req)) {
     const contact = req.contactSession;
     const { contactRecordScope, contactAddress, CONTACT_PROPERTY_SCOPE_ECHO } = require('../services/contact-session-projection');
     return res.json({
@@ -663,7 +664,7 @@ router.get('/me', authenticate, async (req, res, next) => {
     // is the customer's choice; default OFF.
     autoApplyAccountCredit: customer.auto_apply_account_credit === true,
     // Edit-profile control (GATE_CUSTOMER_PROFILE_EDIT): active non-cancelled account holders only.
-    profileEdit: require('../config/feature-gates').customerProfileEditLive() && req.customerInactive !== true && !req.contactSession && customer.active === true,
+    profileEdit: require('../config/feature-gates').customerProfileEditLive() && req.customerInactive !== true && !isContactIdentity(req) && customer.active === true,
     credits,
     annualPrepay,
     // C4: the cancelled state the portal renders read-only. cancelledAt is
@@ -677,15 +678,15 @@ router.get('/me', authenticate, async (req, res, next) => {
     cancelledAt: req.customerInactive === true && customer.churned_at
       ? etCalendarDayOf(customer.churned_at)
       : null,
-    actor: actorPayload(null),
-    notificationPrefs: prefs ? {
+    actor: actorPayload(req.contactSession || null),
+    notificationPrefs: isContactIdentity(req) ? null : (prefs ? {
       serviceReminder24h: prefs.service_reminder_24h,
       techEnRoute: prefs.tech_en_route,
       serviceCompleted: prefs.service_completed,
       seasonalTips: prefs.seasonal_tips,
       smsEnabled: prefs.sms_enabled,
       emailEnabled: prefs.email_enabled,
-    } : null,
+    } : null),
     // Saved-property scope (GATE_APP_PROPERTY_SCOPE): the selection the
     // middleware HONORED for this session — null when the token's claim was
     // ignored (retired / foreign property, gate off, cancelled session).
@@ -731,7 +732,7 @@ router.get('/properties', authenticate, async (req, res, next) => {
   try {
     // A contact session lists the rows its number is a contact on — never
     // the account's sibling profiles or saved-property list.
-    if (req.contactSession) {
+    if (isContactIdentity(req)) {
       return res.json({ properties: await contactPropertiesForSession(req) });
     }
     // A C4 cancelled read-only session is UNSCOPED end to end (its reads are
@@ -820,7 +821,7 @@ router.post('/select-property', authenticate, async (req, res, next) => {
     // number as a contact; the new family is minted for the target's own
     // account with the same contact claim (a saved-property selection is
     // never a contact's).
-    if (req.contactSession) {
+    if (isContactIdentity(req)) {
       const { findServiceContactSlotByPhoneKey, contactSlotMayLogIn } = require('../services/customer-contact');
       if (!findServiceContactSlotByPhoneKey(target, req.contactSession.phoneKey)
         || !contactSlotMayLogIn(target, req.contactSession.phoneKey)) {

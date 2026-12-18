@@ -25,6 +25,7 @@ const {
   projectTypeHasInternalFindingKeys,
 } = require('../services/project-types');
 const { authenticate } = require('../middleware/auth');
+const { isContactIdentity, isViewOnlyContact } = require('../services/contact-capabilities');
 const { customerSafeVisitNotes } = require('../services/context-aggregator');
 const { carriesReportNote, customerCopyViolations, heldAccessCode, noteRecordCopyViolations } = require('../services/service-report/technician-report-copy');
 const logger = require('../services/logger');
@@ -976,7 +977,7 @@ function formatStoredDocument(d) {
 // =========================================================================
 router.get('/', authenticate, async (req, res, next) => {
   try {
-    if (req.contactSession) return await listContactServiceReports(req, res);
+    if (isViewOnlyContact(req)) return await listContactServiceReports(req, res);
     const page = documentPageBounds(req.query);
 
     const [serviceRecordCols, projectCols] = await Promise.all([
@@ -1129,7 +1130,7 @@ router.get('/', authenticate, async (req, res, next) => {
 // term. It never creates a notice, changes a renewal decision, or mints a
 // public bearer link. Existing signed-plan reads are independent.
 router.get('/annual-plan/:id', authenticate, async (req, res, next) => {
-  if (req.contactSession
+  if (isViewOnlyContact(req)
     || !/^annual_plan_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.id)) {
     return res.status(404).json({ error: 'Document not found' });
   }
@@ -1186,7 +1187,7 @@ router.get('/service-report/:serviceRecordId', authenticate, async (req, res, ne
     if (await contactReportsWithheld(req)) return res.status(404).json({ error: 'Service record not found' });
     // A contact opens the primary property's reports only (codex #6363 r16
     // P1): a record of the holder's other home is a 404 here too.
-    const scope = req.contactSession ? await contactRecordScope(req) : null;
+    const scope = isContactIdentity(req) ? await contactRecordScope(req) : null;
     let serviceQuery = db('service_records')
       .where({ 'service_records.id': req.params.serviceRecordId, 'service_records.customer_id': req.customerId })
       .leftJoin('technicians', 'service_records.technician_id', 'technicians.id');
@@ -1246,7 +1247,7 @@ router.get('/service-report/:serviceRecordId', authenticate, async (req, res, ne
     // `total_amount` select threw on every request and the .catch() silently
     // dropped the invoice block from the PDF. Never for a contact session:
     // the invoice is the holder's (codex #6363 r2 P1).
-    const invoice = req.contactSession ? null : await db('invoices')
+    const invoice = isViewOnlyContact(req) ? null : await db('invoices')
       .where({ customer_id: req.customerId })
       .where('service_date', service.service_date)
       .select('total as total_amount', 'status', 'id')
@@ -1265,12 +1266,12 @@ router.get('/service-report/:serviceRecordId', authenticate, async (req, res, ne
     // legacy record with no frozen address is labeled with the house the
     // contact's reads are scoped to (contactAddress), never the customer
     // row's retired primary (codex r33 P2); a snapshot's own address stays.
-    const pdfCustomer = req.contactSession
+    const pdfCustomer = isViewOnlyContact(req)
       ? contactSafeReportCustomer(frozen.customer, req.contactSession, {
         address: readReportIdentitySnapshot(service)?.address ? null : contactAddress(frozen.customer, scope),
       })
       : frozen.customer;
-    generateServiceReportPDF(pdfCustomer, frozen.service, frozen.products, res, { compliance, invoice, credentialText, withholdPlan: !!req.contactSession });
+    generateServiceReportPDF(pdfCustomer, frozen.service, frozen.products, res, { compliance, invoice, credentialText, withholdPlan: isViewOnlyContact(req) });
   } catch (err) {
     next(err);
   }
@@ -1284,8 +1285,8 @@ router.get('/service-report/:serviceRecordId', authenticate, async (req, res, ne
 // =========================================================================
 router.get('/contract/:id/download', authenticate, noStore, async (req, res, next) => {
   try {
-    // Signed agreements are never a contact's to read (same rule as stored documents).
-    if (req.contactSession) return res.status(404).json({ error: 'Document not found' });
+    // Signed agreements are never a view-only contact's to read (same rule as stored documents).
+    if (isViewOnlyContact(req)) return res.status(404).json({ error: 'Document not found' });
     if (!/^[0-9a-f-]{36}$/i.test(String(req.params.id || ''))) return res.status(404).json({ error: 'Document not found' });
     const contract = await signedContractsQuery(req.customerId)
       .where('cc.id', req.params.id)
@@ -1305,8 +1306,8 @@ router.get('/contract/:id/download', authenticate, noStore, async (req, res, nex
 // =========================================================================
 router.get('/:id/download', authenticate, async (req, res, next) => {
   try {
-    // Stored documents (agreements, invoices) are never a contact's to read.
-    if (req.contactSession) return res.status(404).json({ error: 'Document not found' });
+    // Stored documents (agreements, invoices) are never a view-only contact's to read.
+    if (isViewOnlyContact(req)) return res.status(404).json({ error: 'Document not found' });
     const doc = await db('customer_documents')
       .where({ id: req.params.id, customer_id: req.customerId })
       .first();

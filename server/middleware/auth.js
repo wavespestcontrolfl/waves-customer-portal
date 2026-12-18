@@ -118,58 +118,27 @@ function cancelledReadRoute(req) {
   return routeListed(req, CANCELLED_READ_ROUTES);
 }
 
-// Contact login (GATE_CONTACT_LOGIN): an on-location contact signed in with
-// their own number holds a CONTACT session on the account holder's row. The
-// ONLY routes it may reach — every one a read the Visits / Documents tabs
-// render from, plus the contact's own notification choices and the activity
-// beacons. Owner ruling 2026-10-20: view only — no confirm, no reschedule,
-// no requests. Nothing here reads billing, cards, credits, referrals, or the
-// holder's preferences or contacts. Anything not listed answers 403
-// ACCOUNT_HOLDER_ONLY (not 401, so the client never reads it as a dead
-// session). Extend deliberately.
-const CONTACT_SESSION_ROUTES = [
-  ['GET', '/api/auth/me'],
-  ['GET', '/api/auth/properties'],
-  // Switching between the rows the number is a contact on (the handler
-  // re-checks the target lists the contact).
-  ['POST', '/api/auth/select-property'],
-  ['GET', '/api/schedule'],
-  ['GET', '/api/schedule/next'],
-  // NOT /account-next or /properties-next: those list the account's OTHER
-  // profiles and saved houses; a contact session lists one entry, so the
-  // client never asks.
-  ['GET', '/api/services'],
-  ['GET', '/api/services/stats/summary'],
-  ['GET', /^\/api\/services\/[^/]+$/],
-  // The documents handlers narrow a contact session to service reports and
-  // answer nothing at all for a contact the report rule withholds from.
-  ['GET', '/api/documents'],
-  ['GET', /^\/api\/documents\/service-report\/[^/]+$/],
-  ['GET', /^\/api\/documents\/[^/]+\/download$/],
-  ['GET', '/api/tracking/active'],
-  ['GET', '/api/tracking/today'],
-  ['GET', '/api/tracking/maps-key'],
-  // Token-scoped release of THIS device's native push registration: a
-  // device a holder signed out of (release failed) that a contact now signs
-  // into must stop receiving the holder's pushes (codex #6363 r4 P1). The
-  // route deactivates only the token presented; subscribe stays holder-only
-  // here (contact app devices are the follow-up PR).
-  ['POST', '/api/push/native-unsubscribe'],
-  ['GET', '/api/notifications/contact-preferences'],
-  ['PUT', '/api/notifications/contact-preferences'],
-  // The contact's own app device: rows are stamped with the contact's phone
-  // key (routes/push.js) and the sender includes them only for appointment
-  // and report purposes, so the holder's billing never reaches them.
-  ['GET', '/api/push/status'],
-  ['POST', '/api/push/native-subscribe'],
-  ['POST', '/api/push/native-unsubscribe'],
-  ['POST', '/api/customer/activity/page-view'],
-  ['POST', '/api/customer/activity/push-open'],
-  ['POST', '/api/customer/activity/heartbeat'],
-];
+const {
+  VIEW_ONLY_CONTACT_ROUTES,
+  CONTACT_ROUTE_TIERS,
+  routeMatchesContactTier,
+} = require('../config/contact-route-policy');
+const {
+  resolvePortalActor,
+  contactCapabilities,
+  contactMayReachRoute,
+  runWithPortalActor,
+} = require('../services/contact-capabilities');
+
+// Contact login (GATE_CONTACT_LOGIN): canonical allow-list lives in
+// server/config/contact-route-policy.js (deny-by-default, CI-verified against
+// every mounted customer-authenticated route). Anything not permitted for the
+// contact's current access tier answers 403 ACCOUNT_HOLDER_ONLY (not 401, so
+// the client keeps the session and hides that surface).
+const CONTACT_SESSION_ROUTES = VIEW_ONLY_CONTACT_ROUTES;
 
 function contactSessionRoute(req) {
-  return routeListed(req, CONTACT_SESSION_ROUTES);
+  return routeMatchesContactTier(req, CONTACT_ROUTE_TIERS.VIEW_ONLY);
 }
 
 function contactLoginLive() {
@@ -229,7 +198,7 @@ async function admitContactAccessToken(req, customer, decoded) {
 function admitContactSession(req, customer, contactKey) {
   const contact = customer.active === true ? contactSessionFor(customer, contactKey) : null;
   if (!contact) return { status: 401, body: { error: 'Customer not found or inactive' } };
-  if (!contactSessionRoute(req)) {
+  if (!contactMayReachRoute(req, contact)) {
     return { status: 403, body: { error: 'This part of the portal is for the account holder.', code: 'ACCOUNT_HOLDER_ONLY' } };
   }
   return { contact };
@@ -822,7 +791,9 @@ async function authenticateCore(req, res, next, { allowInactive = false, allowCa
         req.property = property;
       }
     }
-    next();
+    req.portalActor = resolvePortalActor(req);
+    req.contactCapabilities = contactCapabilities(req);
+    return runWithPortalActor(req.portalActor, () => next());
   } catch (err) {
     if (err.name === 'TokenExpiredError') {
       return res.status(401).json({ error: 'Token expired', code: 'TOKEN_EXPIRED' });

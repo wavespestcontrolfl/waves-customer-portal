@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const { authenticate } = require('../middleware/auth');
+const { isContactIdentity, isViewOnlyContact } = require('../services/contact-capabilities');
 const { applyPropertyPredicate, resolvedScopePayload } = require('../services/account-properties');
 const logger = require('../services/logger');
 const { etDateString } = require('../utils/datetime-et');
@@ -25,7 +26,7 @@ const {
   contactSessionReportsWithheld,
   contactSafeReportLinks,
 } = require('../services/contact-session-projection');
-const scopeEcho = (req, scope) => (req.contactSession ? CONTACT_PROPERTY_SCOPE_ECHO : resolvedScopePayload(scope));
+const scopeEcho = (req, scope) => (isContactIdentity(req) ? CONTACT_PROPERTY_SCOPE_ECHO : resolvedScopePayload(scope));
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 
 router.use(authenticate);
@@ -248,7 +249,7 @@ async function attachCompletionSummary(req, tracker, service, scope) {
   // a transient account/contact read must never turn into a pending retry
   // that can later disclose the holder's report.
   let reportWithheld = false;
-  if (req.contactSession) {
+  if (isContactIdentity(req)) {
     try {
       reportWithheld = await contactSessionReportsWithheld(req);
     } catch (err) {
@@ -281,7 +282,7 @@ async function attachCompletionSummary(req, tracker, service, scope) {
       return tracker;
     }
     let record = services[0];
-    if (req.contactSession) record = contactSafeReportLinks(record);
+    if (isViewOnlyContact(req)) record = contactSafeReportLinks(record);
     const authenticatedReportUrl = record.reportAvailable === true
       && !record.isProjectCompletion
       ? `/api/documents/service-report/${record.id}`
@@ -555,7 +556,7 @@ router.get('/active', async (req, res, next) => {
       }
       // A contact session (GATE_CONTACT_LOGIN) gets the tracker without the
       // public /track bearer (services/contact-session-projection.js).
-      return res.json({ tracker: req.contactSession ? withoutTrackBearers(formatted) : formatted, propertyScope: scopeEcho(req, scope) });
+      return res.json({ tracker: isViewOnlyContact(req) ? withoutTrackBearers(formatted) : formatted, propertyScope: scopeEcho(req, scope) });
     }
 
     return res.json({ tracker: null, propertyScope: scopeEcho(req, scope) });
@@ -633,7 +634,7 @@ router.get('/today', async (req, res, next) => {
       }
       // A contact session (GATE_CONTACT_LOGIN) gets the tracker without the
       // public /track bearer (services/contact-session-projection.js).
-      return res.json({ tracker: req.contactSession ? withoutTrackBearers(formatted) : formatted, propertyScope: scopeEcho(req, scope) });
+      return res.json({ tracker: isViewOnlyContact(req) ? withoutTrackBearers(formatted) : formatted, propertyScope: scopeEcho(req, scope) });
     }
 
     return res.json({ tracker: null, propertyScope: scopeEcho(req, scope) });
