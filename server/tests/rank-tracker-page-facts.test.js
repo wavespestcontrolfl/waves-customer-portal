@@ -150,8 +150,8 @@ describe('checkKeyword', () => {
     await tracker.checkKeyword(keyword, '2026-11-22');
 
     expect(mockInserted[0].organic_position).toBeNull();
-    expect(mockInserted[0].sql).toContain("WHEN EXCLUDED.serp_features <> '{}'::jsonb THEN EXCLUDED.organic_position");
-    expect(mockInserted[0].sql).toContain("WHEN EXCLUDED.serp_features <> '{}'::jsonb THEN EXCLUDED.map_pack_position");
+    expect(mockInserted[0].sql).toContain("WHEN EXCLUDED.serp_features <> '{}'::jsonb AND COALESCE(EXCLUDED.serp_features->>'fallback', '') <> 'gsc' THEN EXCLUDED.organic_position");
+    expect(mockInserted[0].sql).toContain("WHEN EXCLUDED.serp_features <> '{}'::jsonb AND COALESCE(EXCLUDED.serp_features->>'fallback', '') <> 'gsc' THEN EXCLUDED.map_pack_position");
     expect(JSON.parse(mockInserted[0].competitor_positions)).toEqual([]);
     expect(JSON.parse(mockInserted[0].serp_features).page).toEqual({
       items: 2, types: { organic: 2 }, organic: 2, repaired: 0, top_domains: ['unrelated-example.net', 'another-example.org'], top_hosts: ['', ''],
@@ -620,6 +620,10 @@ describe('checkKeyword', () => {
     expect(dataforseo.serpOrganic).not.toHaveBeenCalled();
     expect(mockInserted).toHaveLength(1);
     expect(mockInserted[0].organic_position).toBe(4);
+    expect(JSON.parse(mockInserted[0].serp_features)).toEqual({
+      fallback: 'gsc',
+      query_key: 'pest control example town|bradenton',
+    });
   });
 
   test('lock acquisition failure (no_connection) surfaces as a keyword error instead of counting as checked or lease_held', async () => {
@@ -707,15 +711,22 @@ describe('checkKeyword', () => {
     expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(1);
     expect(JSON.parse(mockInserted[0].serp_features).query_key).toBe('mosquito control sarasota|sarasota');
     expect(mockInserted[0].sql).toContain('FROM seo_target_keywords k');
-    expect(mockInserted[0].sql).toContain("seo_rank_history.serp_features->>'query_key' <> ?");
+    expect(mockInserted[0].sql).toContain('OR NOT EXISTS (SELECT 1 FROM seo_target_keywords k');
   });
 
-  test('dashboard history and rank-drop alert SQL exclude snapshots from a prior edited keyword or city', async () => {
+  test('dashboard history and rank-drop alert SQL exclude conflicting query_key and pre-edit unkeyed legacy snapshots', async () => {
     const db = require('../models/db');
-    const editedKw = { id: 'kw-edited-week', keyword: 'mosquito control sarasota', primary_city: 'Sarasota', priority: 1 };
+    const editedKw = {
+      id: 'kw-edited-week',
+      keyword: 'mosquito control sarasota',
+      primary_city: 'Sarasota',
+      priority: 1,
+      updated_at: '2026-12-18T12:00:00Z',
+    };
     const rows = [
-      { check_date: '2026-12-20', organic_position: 9, map_pack_position: null, serp_features: JSON.stringify({ query_key: 'mosquito control sarasota|sarasota' }), ai_overview_cited: false, competitor_positions: [] },
-      { check_date: '2026-12-13', organic_position: 2, map_pack_position: 1, serp_features: JSON.stringify({ query_key: 'pest control bradenton|bradenton' }), ai_overview_cited: false, competitor_positions: [] },
+      { check_date: '2026-12-20', organic_position: 9, map_pack_position: null, serp_features: JSON.stringify({ query_key: 'mosquito control sarasota|sarasota' }), ai_overview_cited: false, competitor_positions: [], updated_at: '2026-12-20T10:05:00Z' },
+      { check_date: '2026-12-16', organic_position: 1, map_pack_position: 1, serp_features: JSON.stringify({ ai_overview: false }), ai_overview_cited: false, competitor_positions: [], created_at: '2026-12-16T10:05:00Z', updated_at: '2026-12-16T10:05:00Z' },
+      { check_date: '2026-12-13', organic_position: 2, map_pack_position: 1, serp_features: JSON.stringify({ query_key: 'pest control bradenton|bradenton' }), ai_overview_cited: false, competitor_positions: [], updated_at: '2026-12-13T10:05:00Z' },
     ];
     jest.useFakeTimers().setSystemTime(new Date('2026-12-20T15:00:00Z'));
     try {
@@ -740,7 +751,8 @@ describe('checkKeyword', () => {
 
     await tracker._private.refreshDailyRankDropAlert('2026-12-20', { retryDelayMs: 0 });
     const dropQuery = db.raw.mock.calls.find(([sql]) => String(sql).includes('SELECT k.keyword'))?.[0];
-    expect(dropQuery).toContain("COALESCE(NULLIF(t.serp_features->>'query_key', '')");
-    expect(dropQuery).toContain("COALESCE(NULLIF(serp_features->>'query_key', '')");
+    expect(dropQuery).toContain("t.serp_features->>'query_key'");
+    expect(dropQuery).toContain('k.updated_at <= COALESCE(t.updated_at, t.created_at)');
+    expect(dropQuery).toContain('k.updated_at <= COALESCE(h.updated_at, h.created_at)');
   });
 });

@@ -19,7 +19,7 @@ async function persistTodayAiOverview(kw, today, items, wavesCited, sources, has
       aiOverviewSources: sources,
       competitorPositions: [],
     };
-  return upsertDailySerpSnapshot(kw.id, today, snapshot);
+  return upsertDailySerpSnapshot(kw.id, today, snapshot, kw);
 }
 
 function serpItemsFromResponse(data) {
@@ -51,6 +51,9 @@ async function runClaimedAiOverviewCheck(kw, today) {
     ? (extractAiOverviewSources ? extractAiOverviewSources(aio) : { sources: [], wavesCited: false })
     : { sources: [], wavesCited: false };
   const persisted = await persistTodayAiOverview(kw, today, items, wavesCited, sources, Boolean(aio));
+  if (!persisted.wrote && !persisted.matched) {
+    return { reused: false, wrote: false, cited: false, skipped: 'stale_keyword' };
+  }
   return { reused: false, wrote: persisted.wrote, cited: persisted.cited };
 }
 

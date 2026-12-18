@@ -221,11 +221,33 @@ function extractSerpResultItems(serpData) {
 
 const CURRENT_QUERY_KEY_SQL = "lower(trim(COALESCE(k.keyword, ''))) || '|' || COALESCE(NULLIF(lower(trim(COALESCE(k.primary_city, ''))), ''), 'bradenton')";
 
+function snapshotMatchesKeywordSql(alias) {
+  return `(CASE WHEN COALESCE(${alias}.serp_features->>'query_key', '') <> '' THEN ${alias}.serp_features->>'query_key' = ${CURRENT_QUERY_KEY_SQL} ELSE COALESCE(k.updated_at <= COALESCE(${alias}.updated_at, ${alias}.created_at), true) END)`;
+}
+
 function serpQueryKey(kw) {
   if (!kw) return '';
   const term = String(kw.keyword || '').trim().toLowerCase();
   const city = String(kw.primary_city || '').trim().toLowerCase() || 'bradenton';
   return `${term}|${city}`;
+}
+
+function parseSerpFeatures(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  if (typeof raw !== 'string') return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+function snapshotMatchesKeyword(row, kw) {
+  if (!row || !kw) return Boolean(row);
+  const expectedKey = serpQueryKey(kw);
+  const rowKey = parseSerpFeatures(row.serp_features)?.query_key;
+  if (rowKey) return rowKey === expectedKey;
+  const kwUpdated = kw.updated_at ? new Date(kw.updated_at).getTime() : NaN;
+  const rowTs = row.updated_at || row.created_at;
+  const rowWritten = rowTs ? new Date(rowTs).getTime() : NaN;
+  return !(Number.isFinite(kwUpdated) && Number.isFinite(rowWritten) && kwUpdated > rowWritten);
 }
 
 function parseSerpSnapshot(items, kw = null) {
@@ -263,11 +285,7 @@ async function loadDashboardHistory(kw, since, fetchSince, spanDays) {
     .where('keyword_id', kw.id)
     .where('check_date', '>=', fetchSince)
     .orderBy('check_date', 'desc');
-  const expectedKey = serpQueryKey(kw);
-  const matching = rows.filter((r) => {
-    const rowKey = parseSerpFeatures(r.serp_features)?.query_key;
-    return !expectedKey || !rowKey || rowKey === expectedKey;
-  });
+  const matching = rows.filter((r) => snapshotMatchesKeyword(r, kw));
   const latestDate = dateOnlyString(matching[0]?.check_date);
   if (!latestDate || latestDate < since) return [];
   const windowStart = etDateString(addETDays(new Date(`${latestDate}T12:00:00Z`), -spanDays));
@@ -332,16 +350,16 @@ async function loadTodayPriorityDrops(today) {
      FROM seo_target_keywords k
      JOIN seo_rank_history t ON t.keyword_id = k.id AND t.check_date = ?
      JOIN LATERAL (
-       SELECT organic_position, check_date
-       FROM seo_rank_history
-       WHERE keyword_id = k.id
-         AND check_date < ?
-         AND COALESCE(NULLIF(serp_features->>'query_key', ''), ${CURRENT_QUERY_KEY_SQL}) = ${CURRENT_QUERY_KEY_SQL}
-       ORDER BY check_date DESC
+       SELECT h.organic_position, h.check_date
+       FROM seo_rank_history h
+       WHERE h.keyword_id = k.id
+         AND h.check_date < ?
+         AND ${snapshotMatchesKeywordSql('h')}
+       ORDER BY h.check_date DESC
        LIMIT 1
      ) p ON true
      WHERE k.priority = 1
-       AND COALESCE(NULLIF(t.serp_features->>'query_key', ''), ${CURRENT_QUERY_KEY_SQL}) = ${CURRENT_QUERY_KEY_SQL}
+       AND ${snapshotMatchesKeywordSql('t')}
        AND t.organic_position IS NOT NULL
        AND p.organic_position IS NOT NULL
        AND (t.organic_position - p.organic_position) >= 3
@@ -426,25 +444,18 @@ async function refreshDailyRankDropAlert(today, options = {}) {
   }
 }
 
-const UNPOPULATED_SERP_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb) AND COALESCE(seo_rank_history.ai_overview_cited, false) = false";
-
-function parseSerpFeatures(raw) {
-  if (!raw) return null;
-  if (typeof raw === 'object') return raw;
-  if (typeof raw !== 'string') return null;
-  try { return JSON.parse(raw); } catch { return null; }
-}
+const UNPOPULATED_SERP_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb OR COALESCE(seo_rank_history.serp_features->>'fallback', '') = 'gsc') AND COALESCE(seo_rank_history.ai_overview_cited, false) = false";
+const FULL_SERP_EXCLUDED_SQL = "EXCLUDED.serp_features <> '{}'::jsonb AND COALESCE(EXCLUDED.serp_features->>'fallback', '') <> 'gsc'";
 
 function hasPopulatedSerpRow(row, kw = null) {
-  if (!row) return false;
+  if (!row || (kw && !snapshotMatchesKeyword(row, kw))) return false;
   const features = parseSerpFeatures(row.serp_features);
-  const expectedKey = serpQueryKey(kw);
-  if (expectedKey && features?.query_key && features.query_key !== expectedKey) return false;
+  if (features?.fallback === 'gsc') return false;
   if (row.ai_overview_cited === true) return true;
   return Boolean(features && Object.keys(features).length > 0);
 }
 
-async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
+async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot, kw) {
   const features = snapshot.serpFeatures || {};
   const incomingQueryKey = features.query_key || '';
   const result = await db.raw(
@@ -457,24 +468,15 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
      WHERE k.id = ?
        AND (? = '' OR ${CURRENT_QUERY_KEY_SQL} = ?)
      ON CONFLICT (keyword_id, check_date) DO UPDATE SET
-       organic_position = CASE
-         WHEN EXCLUDED.serp_features <> '{}'::jsonb THEN EXCLUDED.organic_position
-         ELSE COALESCE(EXCLUDED.organic_position, seo_rank_history.organic_position)
-       END,
-       map_pack_position = CASE
-         WHEN EXCLUDED.serp_features <> '{}'::jsonb THEN EXCLUDED.map_pack_position
-         ELSE COALESCE(EXCLUDED.map_pack_position, seo_rank_history.map_pack_position)
-       END,
+       organic_position = CASE WHEN ${FULL_SERP_EXCLUDED_SQL} THEN EXCLUDED.organic_position ELSE COALESCE(EXCLUDED.organic_position, seo_rank_history.organic_position) END,
+       map_pack_position = CASE WHEN ${FULL_SERP_EXCLUDED_SQL} THEN EXCLUDED.map_pack_position ELSE COALESCE(EXCLUDED.map_pack_position, seo_rank_history.map_pack_position) END,
        serp_features = EXCLUDED.serp_features,
        ai_overview_cited = EXCLUDED.ai_overview_cited,
        ai_overview_sources = EXCLUDED.ai_overview_sources,
-       competitor_positions = CASE
-         WHEN EXCLUDED.serp_features <> '{}'::jsonb THEN EXCLUDED.competitor_positions
-         ELSE COALESCE(NULLIF(EXCLUDED.competitor_positions, '[]'::jsonb), seo_rank_history.competitor_positions)
-       END,
+       competitor_positions = CASE WHEN ${FULL_SERP_EXCLUDED_SQL} THEN EXCLUDED.competitor_positions ELSE COALESCE(NULLIF(EXCLUDED.competitor_positions, '[]'::jsonb), seo_rank_history.competitor_positions) END,
        updated_at = NOW()
      WHERE ${UNPOPULATED_SERP_ROW_SQL}
-        OR (? <> '' AND COALESCE(seo_rank_history.serp_features->>'query_key', '') <> '' AND seo_rank_history.serp_features->>'query_key' <> ?)
+        OR NOT EXISTS (SELECT 1 FROM seo_target_keywords k WHERE k.id = seo_rank_history.keyword_id AND ${snapshotMatchesKeywordSql('seo_rank_history')})
      RETURNING ai_overview_cited, organic_position, map_pack_position`,
     [
       keywordId,
@@ -483,19 +485,20 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
       snapshot.mapPackPosition ?? null,
       JSON.stringify(features),
       Boolean(snapshot.aiOverviewCited),
-      JSON.stringify(snapshot.aiOverviewSources || []),
-      JSON.stringify(snapshot.competitorPositions || []),
+      JSON.stringify(snapshot.aiOverviewSources),
+      JSON.stringify(snapshot.competitorPositions),
       keywordId,
-      incomingQueryKey,
-      incomingQueryKey,
       incomingQueryKey,
       incomingQueryKey,
     ],
   );
-  const written = result?.rows?.[0];
-  const row = written || (await db('seo_rank_history').where({ keyword_id: keywordId, check_date: checkDate }).first()) || {};
+  const [written] = result?.rows || [];
+  const winner = written || await db('seo_rank_history').where({ keyword_id: keywordId, check_date: checkDate }).first();
+  const row = written || (hasPopulatedSerpRow(winner, kw) ? winner : null);
+  if (!row) return { wrote: false, matched: false, cited: false, organicPosition: null, mapPackPosition: null };
   return {
     wrote: Boolean(written),
+    matched: true,
     cited: Boolean(row.ai_overview_cited),
     organicPosition: row.organic_position ?? null,
     mapPackPosition: row.map_pack_position ?? null,
@@ -525,11 +528,12 @@ async function fetchKeywordSnapshot(kw) {
   try {
     const gsc = await db('gsc_queries').where('query', kw.keyword).orderBy('date', 'desc').first();
     if (!gsc) return { skipped: 'no_result' };
+    const queryKey = serpQueryKey(kw);
     return {
       snapshot: {
         organicPosition: Math.round(parseFloat(gsc.position)),
         mapPackPosition: null,
-        serpFeatures: {},
+        serpFeatures: queryKey ? { fallback: 'gsc', query_key: queryKey } : { fallback: 'gsc' },
         competitorPositions: [],
         aiOverviewCited: false,
         aiOverviewSources: [],
@@ -607,7 +611,7 @@ class RankTracker {
         return { skipped: fetched.skipped, organicPosition: null, previousPosition, mapPackPosition: null, serpFeatures: {} };
       }
 
-      const persisted = await upsertDailySerpSnapshot(kw.id, date, fetched.snapshot);
+      const persisted = await upsertDailySerpSnapshot(kw.id, date, fetched.snapshot, kw);
       return {
         wrote: persisted.wrote,
         organicPosition: persisted.organicPosition,

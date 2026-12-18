@@ -180,7 +180,7 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(mockUpdates).toHaveLength(0);
     expect(mockUpserts).toHaveLength(2);
     expect(mockUpserts[0].sql).toContain('ON CONFLICT (keyword_id, check_date) DO UPDATE SET');
-    expect(mockUpserts[0].sql).toContain("WHERE (seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb)");
+    expect(mockUpserts[0].sql).toContain("WHERE (seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb OR COALESCE(seo_rank_history.serp_features->>'fallback', '') = 'gsc')");
     expect(mockUpserts[0].sql).toContain('RETURNING ai_overview_cited, organic_position');
   });
 
@@ -273,7 +273,7 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
 
   test('when a concurrent populated RankTracker row wins the conflict, returns the winner citation flag and reconciles the single shared daily alert', async () => {
     let todayReadCount = 0;
-    mockUpsertWinner = { ai_overview_cited: false, organic_position: 9 };
+    mockUpsertWinner = { ai_overview_cited: false, organic_position: 9, serp_features: JSON.stringify({ ai_overview: false }) };
     mockPersistedDrops = [{ keyword: 'pest control bradenton', city: 'Bradenton', prev: 2, curr: 9 }];
     mockHistoryRow = (whereArg) => {
       if (whereArg && whereArg.check_date) {
@@ -338,5 +338,23 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
         text: expect.stringContaining('3→8 (↓5)'),
       }),
     );
+  });
+
+  test('skips incrementing checked when guarded snapshot insert is rejected and no matching populated winner exists', async () => {
+    mockUpsertWinner = { rejected: true };
+    mockHistoryRow = () => null;
+    dataforseo.serpOrganic.mockResolvedValue({
+      tasks: [{
+        result: [{
+          items: [
+            { type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 4 },
+          ],
+        }],
+      }],
+    });
+
+    const res = await AIOverviewTracker.trackDaily();
+
+    expect(res).toEqual({ checked: 0, cited: 0, reused: 0 });
   });
 });
