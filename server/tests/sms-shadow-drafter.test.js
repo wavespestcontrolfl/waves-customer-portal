@@ -1346,6 +1346,7 @@ describe('draft kinds', () => {
         'A link is on its way.',
         'Your booking link is coming.',
         'The pay link you requested is on its way.',
+        'The link you requested when we spoke is on its way.',
         'Your booking link, as requested, is on its way.',
         "Your link's on its way.",
         'Your link to book your free re-service is on its way.',
@@ -1379,6 +1380,7 @@ describe('draft kinds', () => {
         'Thanks for your text, we are coming Tuesday.',
         'Text us anytime.',
         'You can expect some activity after treatment, so text us if it persists.',
+        'Please send a picture of where the ants are coming in.',
         'We text you when your tech is on the way.',
       ]) {
         expect(validateReplyPromises({ reply: good, factsBlock, intendedActions: actions }).ok).toBe(true);

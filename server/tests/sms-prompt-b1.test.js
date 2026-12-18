@@ -200,6 +200,7 @@ describe('validateB1Promises', () => {
     'Your link is on its way.',
     'Your booking link is coming.',
     'The pay link you requested is on its way.',
+    'The link you requested when we spoke is on its way.',
     'Your booking link, as requested, is on its way.',
     "Your link's on its way.",
     'Your link to book your free re-service is on its way.',
@@ -240,6 +241,8 @@ describe('validateB1Promises', () => {
     expect(check('Got your email — your tech is on the way.').ok).toBe(true);
     expect(check('Text us anytime.').ok).toBe(true);
     expect(check('You can expect some activity after treatment, so text us if it persists.').ok).toBe(true);
+    expect(check('Please send a picture of where the ants are coming in.').ok).toBe(true);
+    expect(check('Can you text a photo of where the bugs are coming from?').ok).toBe(true);
     expect(check('We text you when your tech is on the way.').ok).toBe(true);
     expect(check('A teammate will text your free re-service booking link.').ok).toBe(false);
     expect(check('Sorry about the ants. A teammate will text you the link to book the free re-service.').ok).toBe(false);
@@ -546,9 +549,11 @@ describe('re-service offer validation with openings', () => {
 
   test.each([
     'The ants are back again. My autopay failed.',
+    'The ants are back. My autopay has failed.',
     'The ants are back again. My card was declined.',
     'The ants are back. My card on file was declined.',
     'The ants are back. You charged my card twice.',
+    'The ants are back. I was billed twice.',
     'The ants are back again. My payment got declined.',
     "The ants are back again. My debit card didn't go through.",
     "The ants are back again. My autopay isn't working.",
@@ -566,12 +571,15 @@ describe('re-service offer validation with openings', () => {
     expect(res).toEqual({ ok: true, violations: [] });
   });
 
-  test('non-failing card mention beside a pest report still owes the re-service offer', () => {
+  test.each([
+    'The ants are back again. My card is working fine.',
+    'The ants are back again. When am I billed next?',
+  ])('non-failing card or routine billing mention beside a pest report still owes the re-service offer: %s', (inboundMessage) => {
     const facts = factsWithOpenings();
     const d = freshDrafter();
     const res = d.validateReserviceOffer({
       ...base,
-      inboundMessage: 'The ants are back again. My card is working fine.',
+      inboundMessage,
       reply: '',
       factsBlock: facts,
       intendedActions: [{ type: 'escalate', note: 'needs_person' }],

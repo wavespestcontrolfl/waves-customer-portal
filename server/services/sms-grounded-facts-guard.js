@@ -19,10 +19,10 @@ const PASSIVE_FUTURE_SEND_RE = new RegExp(`\\b(?:you(?:['’]ll|\\s+will)\\s+(?:
 const CLAIMED_SEND_RES = [
   new RegExp(
     `(?<!\\b(?:we|i|you|they)\\s+)\\b(${PASSIVE_SEND_OBJECT}s?)(?:['’](?:s|re))?\\b`
-    + `(?:(?!(?:\\b(?:when|if|while|${PASSIVE_SEND_OBJECT}s?)\\b)).){0,80}?`
+    + `(?:(?!(?:\\b(?:where|${PASSIVE_SEND_OBJECT}s?)\\b)).){0,80}?`
     + `(?<!\\b(?:we|i|you|they|he|she)(?:\\s+(?:are|is|am|were|was|will(?:\\s+be)?)|['’](?:re|m|s|ll(?:\\s+be)?))\\s+)`
-    + `(?<!(?:[,;—–]|\\b(?:and|so|but)\\b)\\s*(?:(?:the|our|your|a)\\s+)?tech(?:nician)?s?(?:\\s+(?:is|are|will(?:\\s+be)?)|['’](?:s|re|ll(?:\\s+be)?))\\s+)`
-    + `\\b(?:being\\s+sent|on\\s+(?:its|the|their|your)\\s+way|coming\\b|headed\\s+your\\s+way|going\\s+out|will\\s+be\\s+(?:sent|texted|emailed)|(?:is|are)\\s+(?:sent|texted|emailed)\\s+(?:now|right\\s+now|right\\s+away))`,
+    + `(?<!(?:[,;—–]|\\b(?:and|so|but|when|if|while|that)\\b)\\s*(?:(?:the|our|your|a)\\s+)?tech(?:nician)?s?(?:\\s+(?:is|are|will(?:\\s+be)?)|['’](?:s|re|ll(?:\\s+be)?))\\s+)`
+    + `\\b(?:being\\s+sent|on\\s+(?:its|the|their|your)\\s+way|coming(?:\\s+(?:your\\s+way|shortly|soon|right\\s+over|now|today)){0,2}(?=\\s*(?:$|[.!?,;:—–(]|\\b(?:and|but|so|to\\s+you)\\b))|headed\\s+your\\s+way|going\\s+out|will\\s+be\\s+(?:sent|texted|emailed)|(?:is|are)\\s+(?:sent|texted|emailed)\\s+(?:now|right\\s+now|right\\s+away))`,
     'gi',
   ),
   new RegExp(`\\b(?:i['’]m|i\\s+am|we['’]re|we\\s+are|i['’]ll|i\\s+will|we['’]ll|we\\s+will|let\\s+me)\\s+(?:be\\s+)?(?:sending|send|texting|text|emailing|email)\\b.{0,80}?\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'gi'),
