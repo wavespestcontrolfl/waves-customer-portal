@@ -1129,6 +1129,15 @@ async function refreshSession(req, res, next) {
   }
 }
 
+// Terminal JWTs live 15m; keep revoked session rows at least 20m even when
+// an expiring access token logs out without a refresh cookie.
+const TERMINAL_SESSION_REVOCATION_FLOOR_MS = 20 * 60 * 1000;
+
+function sessionRevocationExpiry(expSeconds) {
+  const claimMs = Number.isInteger(expSeconds) ? expSeconds * 1000 : 0;
+  return Math.max(claimMs, Date.now() + TERMINAL_SESSION_REVOCATION_FLOOR_MS);
+}
+
 async function revokeRefreshCookieToken(req, techId) {
   const rawRefresh = readCookie(req, REFRESH_COOKIE);
   if (!rawRefresh || !JWT_SHAPE_RE.test(rawRefresh)) return;
@@ -1150,7 +1159,7 @@ async function revokeRefreshCookieToken(req, techId) {
     await revokeStaffToken({
       jti: claims.sid,
       technicianId: techId,
-      expiresAt: Number.isInteger(claims.exp) ? claims.exp * 1000 : null,
+      expiresAt: sessionRevocationExpiry(claims.exp),
     });
   }
 }
@@ -1163,7 +1172,7 @@ async function logout(req, res, next) {
   const techId = req.technicianId || req.technician?.id;
   try {
     if (techId) {
-      const expiresAt = Number.isInteger(token.exp) ? token.exp * 1000 : null;
+      const expiresAt = sessionRevocationExpiry(token.exp);
       for (const jti of [token.jti, token.sid]) {
         await revokeStaffToken({ jti, technicianId: techId, expiresAt });
       }

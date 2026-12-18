@@ -14,6 +14,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const express = require('express');
 const db = require('../models/db');
 const { requireTechOrAdmin } = require('../middleware/admin-auth');
+const { etDateString } = require('../utils/datetime-et');
 const router = require('../routes/dispatch');
 
 function chain(rows = []) {
@@ -78,7 +79,7 @@ test('GET /jobs?status=scheduled leaves out rescheduled placeholders and no-show
 // revenue-ranked score fields. An admin's list is unchanged.
 describe('GET /jobs revenue and score fields', () => {
   const OWNER_ONLY = ['estimated_revenue', 'job_score', 'score', 'score_breakdown', 'breakdown', 'priority', 'upsell_flags', 'protect_slot', 'is_high_value'];
-  const jobRow = () => ({ id: 'svc-1', status: 'confirmed', service_type: 'General Pest', scheduled_date: '2026-10-30', monthly_rate: 89, estimated_price: 120 });
+  const jobRow = () => ({ id: 'svc-1', customer_id: 'cust-1', technician_id: 'tech-1', status: 'confirmed', service_type: 'General Pest', scheduled_date: etDateString(), monthly_rate: 89, estimated_price: 120 });
 
   test('a technician gets no revenue or score fields, and still gets the visit', async () => {
     q = chain([jobRow()]);
@@ -104,26 +105,27 @@ describe('GET /jobs revenue and score fields', () => {
   });
 
   test('a technician gets access codes redacted in notes on completed/future visits while admin keeps raw notes', async () => {
+    const today = etDateString();
     const completedWithCode = () => ({
       id: 'svc-done',
       customer_id: 'cust-1',
       technician_id: 'tech-1',
       status: 'completed',
       service_type: 'General Pest',
-      scheduled_date: '2026-10-30',
+      scheduled_date: today,
       notes: 'Gate code #4821 at side entrance',
       customer_gate_code: '4821',
     });
     q = chain([completedWithCode()]);
     db.mockImplementation(() => q);
     await withServer(async (base) => {
-      const techJobs = await (await fetch(`${base}/jobs?date=2026-10-30`)).json();
+      const techJobs = await (await fetch(`${base}/jobs?date=${today}`)).json();
       expect(techJobs).toHaveLength(1);
       expect(techJobs[0].notes).not.toContain('4821');
       expect(techJobs[0].notes).toContain('[redacted]');
 
       mockRole = 'admin';
-      const adminJobs = await (await fetch(`${base}/jobs?date=2026-10-30`)).json();
+      const adminJobs = await (await fetch(`${base}/jobs?date=${today}`)).json();
       expect(adminJobs[0].notes).toBe('Gate code #4821 at side entrance');
     });
   });

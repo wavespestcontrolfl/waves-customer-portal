@@ -208,11 +208,17 @@ describe('Pack 2 centralized technician response filter', () => {
     const paidAfterStripeReset = { id: 'inv-2', status: 'paid', total: 120, credit_applied: 0, amount_paid: 0 };
     expect(sanitizeTechInvoicePayload(paidAfterStripeReset)).toMatchObject({ id: 'inv-2', status: 'paid', balance_due: 0, total: 0 });
     expect(sanitizeTechVisitCloseoutInvoice(TECH_REQ, paidAfterStripeReset)).toEqual({
-      id: 'inv-2', status: 'paid', balance_due: 0, total: 120,
+      id: 'inv-2', status: 'paid', balance_due: 0, total: 0,
+    });
+    expect(sanitizeTechVisitCloseoutInvoice(ADMIN_REQ, paidAfterStripeReset)).toEqual({
+      id: 'inv-2', status: 'paid', total: 120,
     });
 
     const prepaidSettled = { id: 'inv-3', status: 'prepaid', total: 150, credit_applied: 0, amount_paid: 0 };
     expect(sanitizeTechInvoicePayload(prepaidSettled)).toMatchObject({ id: 'inv-3', status: 'prepaid', balance_due: 0, total: 0 });
+    expect(sanitizeTechVisitCloseoutInvoice(TECH_REQ, prepaidSettled)).toEqual({
+      id: 'inv-3', status: 'prepaid', balance_due: 0, total: 0,
+    });
   });
 });
 
@@ -243,6 +249,35 @@ describe('Pack 2 Stripe Terminal balance-only lines & session revocation', () =>
     // Access tokens carrying a revoked device-session `sid` are also revoked after refresh + logout.
     await expect(isStaffSessionRevoked({ type: 'access', jti: activeJti, sid: revokedJti }, fakeConn)).resolves.toBe(true);
     await expect(isStaffSessionRevoked({ type: 'access', jti: activeJti, sid: activeJti }, fakeConn)).resolves.toBe(false);
+  });
+
+  test('revokeStaffToken merges GREATEST(expires_at, EXCLUDED.expires_at) so refresh revocation extends short access expiry', async () => {
+    const { revokeStaffToken } = require('../services/staff-token-revocation');
+    const mergeCalls = [];
+    const fakeConn = (table) => {
+      expect(table).toBe('staff_revoked_tokens');
+      return {
+        insert: () => ({
+          onConflict: (col) => {
+            expect(col).toBe('jti');
+            return {
+              merge: async (spec) => { mergeCalls.push(spec); },
+            };
+          },
+        }),
+        where: () => ({ del: async () => 0 }),
+      };
+    };
+    fakeConn.fn = { now: () => 'NOW()' };
+    fakeConn.raw = (sql) => sql;
+    await revokeStaffToken({
+      jti: 'sess_sid_extend_123456789',
+      technicianId: 'tech-2',
+      expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
+    }, fakeConn);
+    expect(mergeCalls).toEqual([
+      { expires_at: 'GREATEST(staff_revoked_tokens.expires_at, EXCLUDED.expires_at)' },
+    ]);
   });
 
   test('terminalInvoiceLines with balanceOnly omits unit line prices and itemized adjustments while keeping admin unchanged', () => {

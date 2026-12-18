@@ -1,46 +1,32 @@
 'use strict';
 
-/**
- * Centralized technician-role response sanitizer (Pack 2 — Tech #2 Privacy Lock).
- *
- * Every helper in this module is a strict no-op for admin requests so owner
- * views stay untouched while technician-role responses strip owner-only
- * financials, permanent public bearer tokens, catalog pricing, and expired or
- * future access codes.
- */
+// Centralized technician-role response sanitizer (no-op for admin requests).
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnly } = require('./visit-groups');
 const { invoiceAmountDue } = require('./invoice-helpers');
 const {
-  isTechnicianRequest,
-  technicianMayReadVisitAccessCodes,
-  redactFreeTextAccessCodes,
+  isTechnicianRequest, technicianMayReadVisitAccessCodes, redactFreeTextAccessCodes,
 } = require('./technician-visit-scope');
 
-// Revenue and revenue-ranked score fields (owner ruling D2 A 2026-11-04).
 const OWNER_ONLY_DISPATCH_JOB_KEYS = [
   'estimated_revenue', 'job_score', 'score', 'score_breakdown', 'breakdown',
   'priority', 'upsell_flags', 'protect_slot', 'is_high_value',
 ];
-
 const TECH_SAFE_INVOICE_KEYS = [
   'id', 'customer_id', 'scheduled_service_id', 'invoice_number', 'title', 'status',
   'service_date', 'due_date', 'paid_at', 'created_at', 'updated_at', 'payment_method',
 ];
-
-const TECH_SAFE_CUSTOMER_KEYS = [
-  'first_name', 'last_name', 'phone', 'email',
+const TECH_SAFE_CUSTOMER_KEYS = ['first_name', 'last_name', 'phone', 'email'];
+const TECH_SAFE_VISIT_CUSTOMER_KEYS = [...TECH_SAFE_CUSTOMER_KEYS, 'address_line1', 'city', 'state', 'zip'];
+const TECH_STRIP_SCHEDULE_KEYS = [
+  'monthlyRate', 'leadScore', 'primaryLinePrice', 'prepaidAmount',
+  'prepaidMethod', 'prepaidAt', 'payerId', 'poNumber', 'selfPayOverride',
 ];
-
-const TECH_SAFE_VISIT_CUSTOMER_KEYS = [
-  ...TECH_SAFE_CUSTOMER_KEYS, 'address_line1', 'city', 'state', 'zip',
-];
+const SETTLED_INVOICE_STATUSES = new Set(['paid', 'prepaid', 'void', 'refunded', 'canceled', 'cancelled']);
 
 function pickAllowedFields(source, keys) {
   const out = {};
-  for (const key of keys) {
-    if (key in source) out[key] = source[key];
-  }
+  for (const key of keys) if (key in source) out[key] = source[key];
   return out;
 }
 
@@ -58,13 +44,7 @@ function sanitizeTechServiceDropdownGroups(req, groups) {
   if (!isTechnicianRequest(req) || !Array.isArray(groups)) return groups;
   return groups.map((group) => ({
     ...group,
-    items: (group.items || []).map((item) => {
-      const rest = { ...item };
-      delete rest.priceMin;
-      delete rest.priceMax;
-      delete rest.base_price;
-      return rest;
-    }),
+    items: (group.items || []).map(({ priceMin, priceMax, base_price, ...rest }) => rest),
   }));
 }
 
@@ -77,21 +57,16 @@ function stripTokenFields(obj) {
 }
 
 function sanitizeTechCompletionPayload(req, payload) {
-  if (!isTechnicianRequest(req) || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    return payload;
-  }
+  if (!isTechnicianRequest(req) || !payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
   const copy = stripTokenFields(payload);
-  for (const nestedKey of ['result', 'response']) {
-    if (copy[nestedKey] && typeof copy[nestedKey] === 'object') {
-      copy[nestedKey] = stripTokenFields(copy[nestedKey]);
-    }
+  for (const k of ['result', 'response']) {
+    if (copy[k] && typeof copy[k] === 'object') copy[k] = stripTokenFields(copy[k]);
   }
   if (copy.staged && typeof copy.staged === 'object') {
-    const stagedCopy = { ...copy.staged };
-    if (stagedCopy.result && typeof stagedCopy.result === 'object') {
-      stagedCopy.result = stripTokenFields(stagedCopy.result);
+    copy.staged = { ...copy.staged };
+    if (copy.staged.result && typeof copy.staged.result === 'object') {
+      copy.staged.result = stripTokenFields(copy.staged.result);
     }
-    copy.staged = stagedCopy;
   }
   return copy;
 }
@@ -101,12 +76,6 @@ function completionInvoiceTokenForActor(invoice, actor) {
   if (actor?.techRole === 'technician' || actor?.role === 'technician') return null;
   return invoice.token || null;
 }
-
-const TECH_STRIP_SCHEDULE_KEYS = [
-  'monthlyRate', 'leadScore', 'primaryLinePrice',
-  'prepaidAmount', 'prepaidMethod', 'prepaidAt',
-  'payerId', 'poNumber', 'selfPayOverride',
-];
 
 function sanitizeTechScheduleRow(row, today, stripNonTodayEstimatedPrice) {
   const isToday = dateOnly(row.scheduledDate) === today;
@@ -121,10 +90,7 @@ function sanitizeTechScheduleRow(row, today, stripNonTodayEstimatedPrice) {
   if (row.billingLane) {
     delete row.billingLane.monthlyRate;
     if (row.billingLane.prediction && !isToday) {
-      row.billingLane = {
-        ...row.billingLane,
-        prediction: { ...row.billingLane.prediction, amount: null, grossAmount: null },
-      };
+      row.billingLane = { ...row.billingLane, prediction: { ...row.billingLane.prediction, amount: null, grossAmount: null } };
     }
   }
 }
@@ -135,17 +101,11 @@ function sanitizeTechScheduleRows(req, rows, { stripNonTodayEstimatedPrice = fal
   for (const row of rows) sanitizeTechScheduleRow(row, today, stripNonTodayEstimatedPrice);
 }
 
-const SETTLED_INVOICE_STATUSES = new Set(['paid', 'prepaid', 'void', 'refunded', 'canceled', 'cancelled']);
-
 function techBalanceDue(invoice) {
   const status = String(invoice?.status || '').trim().toLowerCase();
-  if (SETTLED_INVOICE_STATUSES.has(status)) return 0;
-  return invoiceAmountDue(invoice);
+  return SETTLED_INVOICE_STATUSES.has(status) ? 0 : invoiceAmountDue(invoice);
 }
 
-// Balance-due-only field checkout allowlist for technician single-invoice reads:
-// drops permanent public bearer tokens, itemized subtotal/tax/total/amount_paid,
-// discounts, credits, third-party AP details, and office notes.
 function sanitizeTechInvoicePayload(invoice) {
   const safe = pickAllowedFields(invoice, TECH_SAFE_INVOICE_KEYS);
   const balanceDue = techBalanceDue(invoice);
@@ -160,29 +120,13 @@ function sanitizeTechInvoicePayload(invoice) {
 
 function sanitizeTechVisitCloseoutInvoice(req, invoice) {
   if (!invoice) return null;
-  if (!isTechnicianRequest(req)) {
-    return { id: invoice.id, status: invoice.status, total: Number(invoice.total) };
-  }
+  if (!isTechnicianRequest(req)) return { id: invoice.id, status: invoice.status, total: Number(invoice.total) };
   const balanceDue = techBalanceDue(invoice);
-  const status = String(invoice.status || '').trim().toLowerCase();
-  return {
-    id: invoice.id,
-    status: invoice.status,
-    balance_due: balanceDue,
-    total: status === 'paid' || status === 'prepaid' ? Number(invoice.total) : balanceDue,
-  };
+  return { id: invoice.id, status: invoice.status, balance_due: balanceDue, total: balanceDue };
 }
 
 module.exports = {
-  OWNER_ONLY_DISPATCH_JOB_KEYS,
-  TECH_SAFE_INVOICE_KEYS,
-  TECH_SAFE_CUSTOMER_KEYS,
-  TECH_SAFE_VISIT_CUSTOMER_KEYS,
-  sanitizeTechDispatchJob,
-  sanitizeTechServiceDropdownGroups,
-  sanitizeTechCompletionPayload,
-  completionInvoiceTokenForActor,
-  sanitizeTechScheduleRows,
-  sanitizeTechInvoicePayload,
-  sanitizeTechVisitCloseoutInvoice,
+  OWNER_ONLY_DISPATCH_JOB_KEYS, TECH_SAFE_INVOICE_KEYS, TECH_SAFE_CUSTOMER_KEYS, TECH_SAFE_VISIT_CUSTOMER_KEYS,
+  sanitizeTechDispatchJob, sanitizeTechServiceDropdownGroups, sanitizeTechCompletionPayload,
+  completionInvoiceTokenForActor, sanitizeTechScheduleRows, sanitizeTechInvoicePayload, sanitizeTechVisitCloseoutInvoice,
 };

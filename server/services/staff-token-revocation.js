@@ -36,7 +36,9 @@ async function revokeStaffToken({ jti, technicianId, expiresAt }, conn = db) {
       expires_at: expDate,
     })
     .onConflict('jti')
-    .ignore();
+    .merge({
+      expires_at: conn.raw('GREATEST(staff_revoked_tokens.expires_at, EXCLUDED.expires_at)'),
+    });
   // Best-effort cleanup of already-expired denylist entries so the table stays small.
   try {
     await conn('staff_revoked_tokens')

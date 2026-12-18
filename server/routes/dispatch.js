@@ -9,7 +9,14 @@ const router = require('express').Router();
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { stampedLine2Sql } = require('../services/stamped-address');
 const { requireAdmin } = require('../middleware/admin-auth');
-const { isTechnicianRequest, technicianCurrentVisitFilter, collectStoredAccessCodes } = require('../services/technician-visit-scope');
+const {
+  isTechnicianRequest,
+  technicianCurrentVisitFilter,
+  technicianMayReadVisitAccessCodes,
+  recheckTechFeedAccessRows,
+  collectStoredAccessCodes,
+  redactFreeTextAccessCodes,
+} = require('../services/technician-visit-scope');
 const PropertyPrefsStore = require('../services/property-preferences-store');
 const { sanitizeTechDispatchJob } = require('../services/tech-response-filter');
 
@@ -228,7 +235,7 @@ async function canonicalJobs({ date, techId, status, scope = null } = {}) {
       failedLookupCustomers.add(String(cid));
     }
   }));
-  return rows.map((row, index) => {
+  const entries = rows.map((row, index) => {
     const cidKey = String(row.customer_id || '');
     const lookupFailed = Boolean(row.customer_id) && failedLookupCustomers.has(cidKey);
     const sources = codeSourcesByCustomer.get(cidKey) || [];
@@ -238,8 +245,16 @@ async function canonicalJobs({ date, techId, status, scope = null } = {}) {
         ...sources.flatMap((src) => collectStoredAccessCodes(src, null)),
       ]),
     ];
-    return sanitizeTechDispatchJob(scope, toDispatchJob(row, index), row, knownCodes, { failClosedNotes: lookupFailed });
+    const hadWindow = technicianMayReadVisitAccessCodes(scope, row);
+    const job = sanitizeTechDispatchJob(scope, toDispatchJob(row, index), row, knownCodes, { failClosedNotes: lookupFailed });
+    return { visit: row, job, knownCodes, lookupFailed, hadWindow, hadPrimary: false };
   });
+  const droppedIds = await recheckTechFeedAccessRows(dbConn, scope, entries, (entry, { lostWindow }) => {
+    if (lostWindow) {
+      entry.job.notes = entry.lookupFailed ? '' : (redactFreeTextAccessCodes(entry.job.notes, entry.knownCodes) || '');
+    }
+  });
+  return entries.filter((e) => !droppedIds.has(e.visit.id)).map((e) => e.job);
 }
 
 async function activeTechs() {

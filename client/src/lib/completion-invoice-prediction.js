@@ -88,8 +88,9 @@ function invoiceAmountOf({ service, hasVisitPrice, visitPrice, isCallback, sibli
 // for its real remaining balance).
 function prepaidCovers({ service, usingUnpricedPrediction, predictionKind, invoiceAmount }) {
   if (usingUnpricedPrediction) return predictionKind === 'prepaid';
-  const prepaid = Number(service.prepaidAmount);
-  return service.prepaidAmount != null && prepaid > 0 && prepaid >= invoiceAmount;
+  const rawPrepaid = service.prepaidAmount ?? service.checkoutPrepaidCredit;
+  const prepaid = Number(rawPrepaid);
+  return rawPrepaid != null && prepaid > 0 && prepaid >= invoiceAmount;
 }
 
 // paid and prepaid are both settled to the server (shouldBundleReview,

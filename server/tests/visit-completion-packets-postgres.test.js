@@ -1360,7 +1360,7 @@ postgres('visit completion packet records on PostgreSQL', () => {
         visitCloseoutPacket: { id: result.body.packetId, status: 'done' } })
     ))));
     const detail = await request(path, { auth });
-    expect(detail.body).toMatchObject({ packet: { status: 'done' }, invoice: { total: 240, status: fullBehavior ? 'paid' : 'scheduled' } });
+    expect(detail.body).toMatchObject({ packet: { status: 'done' }, invoice: { total: fullBehavior ? 0 : 240, balance_due: fullBehavior ? 0 : 240, status: fullBehavior ? 'paid' : 'scheduled' } });
     expect((await request(`${path}/resume`, { method: 'POST', auth, body: { items: [], actor: { techRole: 'admin' } } })).status).toBe(200);
     expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
     expect(require('../services/email-template-library').sendTemplate).toHaveBeenCalledTimes(1);

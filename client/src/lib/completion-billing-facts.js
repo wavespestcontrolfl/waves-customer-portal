@@ -10,7 +10,8 @@ export function completionBillingFacts(row) {
   return {
     estimatedPrice: row.estimatedPrice,
     billingLane: row.billingLane,
-    prepaidAmount: row.prepaidAmount,
+    prepaidAmount: row.prepaidAmount ?? row.checkoutPrepaidCredit,
+    checkoutPrepaidCredit: row.checkoutPrepaidCredit,
     checkoutInvoiceStatus: row.checkoutInvoiceStatus,
     invoiceStatus: row.invoiceStatus,
     createInvoiceOnComplete: row.createInvoiceOnComplete,
