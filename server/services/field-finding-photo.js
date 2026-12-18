@@ -113,7 +113,7 @@ function normalizeFinding(raw) {
     ...obs, grassType, grassLabel: grassType ? FIELD_FINDING_GRASS_CHOICES[grassType] : null,
     note: trimOrNull(raw.note ?? raw.notes), spottedBy: trimOrNull(raw.spottedBy),
     technicianId: raw.technicianId || null, photoKey, photoId: photoKey ? cleanPhotoId(raw.photoId) : null,
-    showPhotoToCustomer: raw.showPhotoToCustomer === true,
+    showPhotoToCustomer: raw.showPhotoToCustomer === true, photoRemoved: raw.photoRemoved === true,
   };
 }
 
@@ -134,7 +134,8 @@ async function toAdminPreview(raw, { signPhotoKey = signFieldFindingPhotoKey } =
   if (!n) return null;
   const { photoKey, technicianId: _t, ...pub } = n;
   const photoUrl = photoKey ? await signPhotoKey(photoKey) : null;
-  return { ...pub, hasPhoto: Boolean(photoKey), photoUrl };
+  const gateMode = require('../config/feature-gates').fieldFindingEstimatePhotosMode();
+  return { ...pub, hasPhoto: Boolean(photoKey), photoUrl, gateMode };
 }
 
 function extractLeadFindingRaw(lead, activities = []) {

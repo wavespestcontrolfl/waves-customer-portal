@@ -273,13 +273,22 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
       },
     });
 
-    const smsNoPhoto = pub.yardFindingSmsSpec(noPhotoEst);
+    // Default PR 2A state keeps photo-claim copy disabled until PR 2B ships customer Web+PDF renderers
+    expect(pub.CUSTOMER_PHOTO_RENDERER_READY).toBe(false);
+    expect(pub.yardFindingSmsSpec(withPhotoEst)).toEqual({
+      key: 'estimate_sent_yard_finding',
+      withPhoto: false,
+      vars: { visit_day_phrase: 'on Tuesday', finding_phrase: 'an exterior area to inspect' },
+    });
+    expect(pub.yardFindingEmailVariables(withPhotoEst).yard_finding_photo_note).toBe('');
+
+    const smsNoPhoto = pub.yardFindingSmsSpec(noPhotoEst, { rendererReady: true });
     expect(smsNoPhoto).toEqual({
       key: 'estimate_sent_yard_finding',
       withPhoto: false,
       vars: { visit_day_phrase: 'on Tuesday', finding_phrase: 'lawn care needs' },
     });
-    const smsWithPhoto = pub.yardFindingSmsSpec(withPhotoEst);
+    const smsWithPhoto = pub.yardFindingSmsSpec(withPhotoEst, { rendererReady: true });
     expect(smsWithPhoto).toEqual({
       key: 'estimate_sent_yard_finding_photo',
       withPhoto: true,
@@ -299,9 +308,9 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     }
 
     // Verify email template blocks carry zero prices and omit photo note when unchecked
-    const emailVarsNoPhoto = pub.yardFindingEmailVariables(noPhotoEst);
+    const emailVarsNoPhoto = pub.yardFindingEmailVariables(noPhotoEst, { rendererReady: true });
     expect(emailVarsNoPhoto.yard_finding_photo_note).toBe('');
-    const emailVarsPhoto = pub.yardFindingEmailVariables(withPhotoEst);
+    const emailVarsPhoto = pub.yardFindingEmailVariables(withPhotoEst, { rendererReady: true });
     expect(emailVarsPhoto.yard_finding_photo_note).toContain('photo');
     const serializedEmailBlocks = JSON.stringify(MIGRATION_COPY.EMAIL_BLOCKS);
     expect(serializedEmailBlocks).not.toContain('price_summary');

@@ -19,6 +19,8 @@ const { mailboxPrefsWinbackBlock } = require('./lead-followup-queue');
 const { FIELD_FINDING_SERVICES, FIELD_FINDING_OBSERVATIONS, cleanObservation, safeFieldFindingPhotoKey, signFieldFindingPhotoKey } = require('./field-finding-photo');
 
 const BIG_6_HOLIDAY_KEYS = new Set(['new_years_day', 'memorial_day', 'independence_day', 'labor_day', 'thanksgiving', 'christmas']);
+// Kept false in PR 2A so SMS/email never claim an embedded photo before PR 2B wires EstimateViewPage + EstimateProposalDocument.
+const CUSTOMER_PHOTO_RENDERER_READY = false;
 const YARD_FINDING_SMS_KEYS = Object.freeze({ noPhoto: 'estimate_sent_yard_finding', withPhoto: 'estimate_sent_yard_finding_photo' });
 const YARD_FINDING_SMS_KEY_SET = new Set(Object.values(YARD_FINDING_SMS_KEYS));
 const YARD_FINDING_EMAIL_KEY = 'estimate.yard_finding_delivery';
@@ -46,15 +48,15 @@ function isPhotoApprovedForCustomer(estimate) {
   if (data.fieldSpotFlag?.photoRemoved === true || data.fieldFindingPhotoFrozen?.removed === true) return false;
   return photoEligibleFromFlag(data.fieldSpotFlag) && matchesBoundScope({ customerId: data.fieldSpotFlag.boundCustomerId, address: data.fieldSpotFlag.boundAddress }, estimate);
 }
-function yardFindingSmsSpec(estimate) {
+function yardFindingSmsSpec(estimate, { rendererReady = CUSTOMER_PHOTO_RENDERER_READY } = {}) {
   if (!isYardFindingEstimate(estimate) || featureGates.fieldFindingEstimatePhotosLive() !== true) return null;
-  const [flag, withPhoto] = [getFieldSpotFlag(estimate) || {}, isPhotoApprovedForCustomer(estimate)];
+  const [flag, withPhoto] = [getFieldSpotFlag(estimate) || {}, rendererReady === true && isPhotoApprovedForCustomer(estimate)];
   return { key: withPhoto ? YARD_FINDING_SMS_KEYS.withPhoto : YARD_FINDING_SMS_KEYS.noPhoto, withPhoto, vars: { visit_day_phrase: formatVisitDayPhrase(flag.serviceDate), finding_phrase: findingPhraseFor(flag) } };
 }
-function yardFindingEmailVariables(estimate) {
+function yardFindingEmailVariables(estimate, { rendererReady = CUSTOMER_PHOTO_RENDERER_READY } = {}) {
   if (!isYardFindingEstimate(estimate) || featureGates.fieldFindingEstimatePhotosLive() !== true) return null;
   const flag = getFieldSpotFlag(estimate) || {};
-  return { visit_day_phrase: formatVisitDayPhrase(flag.serviceDate), yard_finding_summary: findingPhraseFor(flag), yard_finding_photo_note: isPhotoApprovedForCustomer(estimate) ? 'A photo from the visit is included inside your quote.' : '' };
+  return { visit_day_phrase: formatVisitDayPhrase(flag.serviceDate), yard_finding_summary: findingPhraseFor(flag), yard_finding_photo_note: rendererReady === true && isPhotoApprovedForCustomer(estimate) ? 'A photo from the visit is included inside your quote.' : '' };
 }
 function nextEligibleYardFindingSendAt(now = new Date()) {
   const cur = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
@@ -281,15 +283,16 @@ async function buildYardFindingSendPreview(knex, estimate, { now = new Date() } 
   if (!isYardFindingEstimate(estimate)) return null;
   const [gateMode, flag] = [featureGates.fieldFindingEstimatePhotosMode(), getFieldSpotFlag(estimate) || {}];
   const live = gateMode !== 'off';
-  const hasPhoto = flag.photoRemoved !== true && Boolean(safeFieldFindingPhotoKey(flag.photoKey, flag.serviceId || null));
-  const [thirdPartyPayerWarning, sms] = await Promise.all([
+  const photoKey = flag.photoRemoved === true ? null : safeFieldFindingPhotoKey(flag.photoKey, flag.serviceId);
+  const [thirdPartyPayerWarning, sms, photoUrl] = await Promise.all([
     detectThirdPartyPayerWarning(knex, estimate),
     live ? checkMarketingSmsEligibility(knex, estimate, { now }).catch(() => ({ ok: false, reason: 'Could not verify marketing text opt-in.' })) : null,
+    live && photoKey ? signFieldFindingPhotoKey(photoKey, { expiresInSeconds: 15 * 60 }) : null,
   ]);
   return {
-    isYardFinding: true, gateMode, hasPhoto, showPhotoToCustomer: Boolean(live && hasPhoto && flag.showPhotoToCustomer),
-    photoRemoved: flag.photoRemoved === true, observationKey: flag.observationKey || null, observationLabel: flag.observationLabel || null,
-    observationChoices: FIELD_FINDING_OBSERVATIONS[flag.serviceKey] || FIELD_FINDING_OBSERVATIONS.other,
+    isYardFinding: true, gateMode, hasPhoto: Boolean(photoKey), photoUrl, showPhotoToCustomer: Boolean(live && photoKey && flag.showPhotoToCustomer),
+    photoRemoved: flag.photoRemoved === true, observationKey: flag.observationKey ?? null, observationLabel: flag.observationLabel ?? null,
+    observationChoices: FIELD_FINDING_OBSERVATIONS[flag.serviceKey] ?? FIELD_FINDING_OBSERVATIONS.other,
     defaultScheduledAt: live ? nextEligibleYardFindingSendAt(now).toISOString() : null, thirdPartyPayerWarning, ...previewSmsFields(sms),
   };
 }
@@ -324,4 +327,4 @@ async function recheckYardFindingSmsAtHandoff(knex, estimate, guard) {
   const sms = await checkMarketingSmsEligibility(knex, estimate);
   return sms.ok ? { ...guard, smsConsentBasis: sms.consentBasis, matchedCustomerIds: sms.matchedCustomerIds, smsBlocked: null } : { ...guard, smsBlocked: sms, smsConsentBasis: null };
 }
-module.exports = { BIG_6_HOLIDAY_KEYS, YARD_FINDING_SMS_KEYS, YARD_FINDING_SMS_KEY_SET, YARD_FINDING_EMAIL_KEY, YARD_FINDING_PHRASES, FLORIDA_24H_SMS_CAP, isYardFindingEstimate, formatVisitWeekday, formatVisitDayPhrase, isPhotoApprovedForCustomer, yardFindingSmsSpec, yardFindingEmailVariables, yardFindingSmsSendOverrides, shouldUseYardFindingEmail, emailChannelPreBlock, smsChannelPreBlock, nextEligibleYardFindingSendAt, freezeFieldFindingPhotoForEstimate, updateFieldFindingPhotoSettings, fieldFindingPhotoDocBlock, detectThirdPartyPayerWarning, checkMarketingSmsEligibility, checkMarketingEmailEligibility, evaluateYardFindingSendGuards, assertYardFindingSendGuard, recheckYardFindingSmsAtHandoff, buildYardFindingSendPreview };
+module.exports = { BIG_6_HOLIDAY_KEYS, CUSTOMER_PHOTO_RENDERER_READY, YARD_FINDING_SMS_KEYS, YARD_FINDING_SMS_KEY_SET, YARD_FINDING_EMAIL_KEY, YARD_FINDING_PHRASES, FLORIDA_24H_SMS_CAP, isYardFindingEstimate, formatVisitWeekday, formatVisitDayPhrase, isPhotoApprovedForCustomer, yardFindingSmsSpec, yardFindingEmailVariables, yardFindingSmsSendOverrides, shouldUseYardFindingEmail, emailChannelPreBlock, smsChannelPreBlock, nextEligibleYardFindingSendAt, freezeFieldFindingPhotoForEstimate, updateFieldFindingPhotoSettings, fieldFindingPhotoDocBlock, detectThirdPartyPayerWarning, checkMarketingSmsEligibility, checkMarketingEmailEligibility, evaluateYardFindingSendGuards, assertYardFindingSendGuard, recheckYardFindingSmsAtHandoff, buildYardFindingSendPreview };
