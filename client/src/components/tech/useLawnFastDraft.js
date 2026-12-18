@@ -14,7 +14,7 @@ const SAVE_DEBOUNCE_MS = 250;
 
 const ROW_PATCH_FIELDS = [
   'method', 'totalAmount', 'amountUnit', 'fromPlan', 'rateChanged',
-  'amountEntered', 'unitPicked', 'pickedPlaces', 'spotArea', 'target',
+  'amountEntered', 'unitPicked', 'pickedPlaces', 'spotSqft', 'target',
 ];
 
 function draftKey(serviceId) {
@@ -40,8 +40,7 @@ export function readLawnFastDraft(serviceId, { skip = false } = {}) {
   }
 }
 
-export function clearLawnFastDraft(serviceId) {
-  clearLawnScoreDraft(serviceId);
+function clearLawnFormDraftOnly(serviceId) {
   const key = draftKey(serviceId);
   if (!key) return;
   try {
@@ -49,6 +48,11 @@ export function clearLawnFastDraft(serviceId) {
   } catch {
     /* ignore */
   }
+}
+
+export function clearLawnFastDraft(serviceId) {
+  clearLawnScoreDraft(serviceId);
+  clearLawnFormDraftOnly(serviceId);
 }
 
 function writeLawnFastDraft(serviceId, payload) {
@@ -172,8 +176,10 @@ export default function useLawnFastDraft(opts) {
   }, [initialDraft, setVisitArea]);
   const payloadRef = useRef(null);
   const timerRef = useRef(null);
+  const hadDraftRef = useRef(Boolean(initialDraft));
 
   const dirty = !skip && !saved && isLawnDraftDirty({ form, defaults, gaugeHeightIn, weedArea, weedPlaces, visitArea, productEdits });
+  if (dirty) hadDraftRef.current = true;
 
   payloadRef.current = dirty
     ? { form, gaugeHeightIn, weedArea, weedPlaces, visitArea, productEdits }
@@ -186,21 +192,38 @@ export default function useLawnFastDraft(opts) {
     }
     if (savedRef?.current) {
       clearLawnFastDraft(serviceId);
+      hadDraftRef.current = false;
       return;
     }
-    if (payloadRef.current) writeLawnFastDraft(serviceId, payloadRef.current);
+    if (payloadRef.current) {
+      writeLawnFastDraft(serviceId, payloadRef.current);
+      hadDraftRef.current = true;
+    } else if (hadDraftRef.current) {
+      clearLawnFormDraftOnly(serviceId);
+      hadDraftRef.current = false;
+    }
   }, [serviceId, savedRef]);
 
   useEffect(() => {
     if (skip || saved) {
       if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
       clearLawnFastDraft(serviceId);
+      hadDraftRef.current = false;
       return undefined;
     }
-    if (!dirty) return undefined;
+    if (!dirty) {
+      if (hadDraftRef.current) {
+        clearLawnFormDraftOnly(serviceId);
+        hadDraftRef.current = false;
+      }
+      return undefined;
+    }
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      if (payloadRef.current) writeLawnFastDraft(serviceId, payloadRef.current);
+      if (payloadRef.current) {
+        writeLawnFastDraft(serviceId, payloadRef.current);
+        hadDraftRef.current = true;
+      }
     }, SAVE_DEBOUNCE_MS);
     return () => {
       if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }

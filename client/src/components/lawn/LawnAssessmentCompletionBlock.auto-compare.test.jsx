@@ -136,4 +136,48 @@ describe("LawnAssessmentCompletionBlock automatic comparison and score drafts", 
     await waitFor(() => expect(screen.getByLabelText("Density score").value).toBe("88"));
     expect(screen.getByLabelText("Weed control score").value).toBe("75");
   });
+
+  it("transitions to failed with Retry AI when /assess returns success: false and serializes superseded comparisons", async () => {
+    let resolveFirst;
+    const assessCalls = [];
+    const request = vi.fn((path, opts) => {
+      if (path.endsWith("/assess")) {
+        const body = JSON.parse(opts.body);
+        assessCalls.push(body);
+        if (assessCalls.length === 1) return new Promise((resolve) => { resolveFirst = resolve; });
+        return Promise.resolve({ success: false, message: "Photos too blurry" });
+      }
+      return Promise.resolve({ shotListEnabled: true, assessment: null });
+    });
+
+    render(<LawnAssessmentCompletionBlock compact service={SERVICE} request={request} />);
+    await waitFor(() => expect(screen.queryByTestId("lawn-photo-mode-pending")).toBeNull());
+    const input = screen.getByLabelText("Add turf photos");
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(["f"], "front.jpg", { type: "image/jpeg" }),
+          new File(["c"], "close.jpg", { type: "image/jpeg" }),
+        ],
+      },
+    });
+    await screen.findByLabelText("Slot for photo 2");
+    fireEvent.click(await screen.findByRole("button", { name: "Compare now" }));
+    expect(assessCalls).toHaveLength(1);
+
+    // Add a 3rd photo while the 1st comparison is in flight and trigger Compare now:
+    // the 2nd /assess MUST wait until the 1st finishes (serialized, never racing).
+    fireEvent.change(input, { target: { files: [new File(["t"], "trouble.jpg", { type: "image/jpeg" })] } });
+    await screen.findByLabelText("Slot for photo 3");
+    fireEvent.click(await screen.findByRole("button", { name: "Compare now" }));
+    expect(assessCalls).toHaveLength(1);
+
+    resolveFirst({ success: true, assessment: { id: "la-old" } });
+    await waitFor(() => expect(assessCalls).toHaveLength(2));
+    expect(assessCalls[1].photos).toHaveLength(3);
+
+    // 2nd /assess returned success: false -> status transitions to failed with Retry AI button.
+    await screen.findByRole("button", { name: "Retry AI" });
+    expect(screen.getByTestId("lawn-auto-compare-status").textContent).toContain("unavailable");
+  });
 });

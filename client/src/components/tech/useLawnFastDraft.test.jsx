@@ -96,12 +96,13 @@ describe("useLawnFastDraft", () => {
     ];
     const current = [
       { productId: "p-fert", name: "Fertilizer", method: "granular_broadcast", totalAmount: "24", amountUnit: "lbs", fromPlan: false, rateChanged: true, amountEntered: true, added: false },
-      { productId: "p-spot", name: "Celsius", method: "spot_treatment", totalAmount: "0.25", amountUnit: "oz", added: true, weedGroup: true },
+      { productId: "p-spot", name: "Celsius", method: "spot_treatment", totalAmount: "0.25", amountUnit: "oz", spotSqft: "500", added: true, weedGroup: true },
     ];
     const touched = new Set(["p-fert", "p-iron", "p-spot"]);
     const edits = serializeLawnProductEdits(current, ["p-fert", "p-iron"], touched);
     expect(edits.removedIds).toEqual(["p-iron"]);
     expect(edits.added).toHaveLength(1);
+    expect(edits.added[0].spotSqft).toBe("500");
     expect(edits.patches["p-fert"].totalAmount).toBe("24");
 
     const nextTouched = new Set();
@@ -110,10 +111,44 @@ describe("useLawnFastDraft", () => {
       buildAddedRow: (product, saved) => ({ productId: product.id, name: product.name, added: true, weedGroup: saved.weedGroup }),
       touchedSet: nextTouched,
     });
-    expect(rehydrated.map((r) => [r.productId, r.totalAmount])).toEqual([
-      ["p-fert", "24"],
-      ["p-spot", "0.25"],
+    expect(rehydrated.map((r) => [r.productId, r.totalAmount, r.spotSqft ?? null])).toEqual([
+      ["p-fert", "24", null],
+      ["p-spot", "0.25", "500"],
     ]);
     expect([...nextTouched].sort()).toEqual(["p-fert", "p-iron", "p-spot"]);
+  });
+
+  it("clears the stored form draft when edits return to defaults while preserving any score draft", () => {
+    localStorage.setItem("waves_completion_draft_svc-revert_lawn_scores", JSON.stringify({ savedAt: Date.now(), typedKeys: ["turf_density"], scores: { turf_density: 88 } }));
+    const view = render(
+      <DraftHarness
+        serviceId="svc-revert"
+        defaults={DEFAULTS}
+        form={{ ...DEFAULTS, note: "Temporary note" }}
+        gaugeHeightIn={null}
+        weedArea=""
+        weedPlaces=""
+        visitArea={null}
+        productEdits={null}
+        saved={false}
+      />
+    );
+    // Revert note back to empty default: stored form draft must be removed, score draft stays intact.
+    view.rerender(
+      <DraftHarness
+        serviceId="svc-revert"
+        defaults={DEFAULTS}
+        form={DEFAULTS}
+        gaugeHeightIn={null}
+        weedArea=""
+        weedPlaces=""
+        visitArea={null}
+        productEdits={null}
+        saved={false}
+      />
+    );
+    view.unmount();
+    expect(readLawnFastDraft("svc-revert")).toBeNull();
+    expect(localStorage.getItem("waves_completion_draft_svc-revert_lawn_scores")).toBeTruthy();
   });
 });
