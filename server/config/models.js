@@ -333,6 +333,9 @@ const DEFAULTS = Object.freeze({
   // answers. Cloudflare publishes no dated ids, so the pin is the id itself
   // plus the model the provider reports serving, recorded on every ledger row.
   CLOUDFLARE_CLEF: 'clef-flash',
+  // Google Gemini Decision API (v1beta/decisions): calibrated yes/no, choice,
+  // and rubric scoring with zero output tokens ($0.10/1M input).
+  GEMINI_DECISION: 'gemini-decision-2',
 });
 
 const FLAGSHIP  = process.env.MODEL_FLAGSHIP  || DEFAULTS.FLAGSHIP;
@@ -419,6 +422,9 @@ const TYPESAFE_JEV = process.env.MODEL_TYPESAFE_JEV || DEFAULTS.TYPESAFE_JEV;
 // Cloudflare Clef typed-decision model (ROUTES.typedDecisionClef): a second
 // provider for the same decision packages. clef-flash (9B) or clef (27B).
 const CLOUDFLARE_CLEF = process.env.MODEL_CLOUDFLARE_CLEF || DEFAULTS.CLOUDFLARE_CLEF;
+// Google Gemini Decision API model (ROUTES.geminiDecision): calibrated choice/noul/score
+// with zero output tokens (used by GATE_EMAIL_DECISION_ROUTER).
+const GEMINI_DECISION = process.env.MODEL_GEMINI_DECISION || DEFAULTS.GEMINI_DECISION;
 
 const OPENAI_BALANCED      = process.env.MODEL_OPENAI_BALANCED
   || process.env.MODEL_OPENAI_BEST
@@ -620,6 +626,9 @@ const MODEL_CATALOG = {
   // shapes as Jev. Never a text or vision picker option.
   'clef-flash': { label: 'Cloudflare Clef-flash', provider: 'cloudflare', caps: ['decision'], status: 'current' },
   'clef': { label: 'Cloudflare Clef', provider: 'cloudflare', caps: ['decision'], status: 'current' },
+  // Google Gemini Decisions API: calibrated decision-only models (0 output tokens).
+  'gemini-decision-2': { label: 'Gemini Decision 2', provider: 'gemini', caps: ['decision'], status: 'current' },
+  'gemini-decision-1': { label: 'Gemini Decision 1', provider: 'gemini', caps: ['decision'], status: 'current' },
   'muse-spark-1.3': { label: 'Muse Spark 1.3', provider: 'unknown', caps: ['text'], status: 'unavailable' },
 };
 
@@ -673,6 +682,9 @@ const ROUTES = Object.freeze({
   // beside Jev for comparison. Single-leg like typedDecision; dark behind
   // GATE_TYPED_DECISIONS_CLEF (which also needs GATE_TYPED_DECISIONS).
   typedDecisionClef: Object.freeze({ provider: PROVIDER.CLOUDFLARE, model: CLOUDFLARE_CLEF }),
+  // Google Gemini Decisions API (v1beta/decisions): single-leg calibrated
+  // choice/noul/score decisions (0 output tokens). Never a TEXT_POLICIES leg.
+  geminiDecision: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_DECISION }),
   // Call sound check (owner 2026-11-25 "both", call-sound-check.js): the model
   // hears the call recording (the payload's `audio`). Single leg, no automatic
   // fallback: only the Gemini leg of llm/call.js takes audio, and a miss
@@ -1023,6 +1035,7 @@ module.exports = {
   SMS_OPERATIONAL_ACTIONS,
   TYPESAFE_JEV,
   CLOUDFLARE_CLEF,
+  GEMINI_DECISION,
   OPENAI_SMS_DRAFT,
   OPENAI_EVENTS_INGEST,
   OPENAI_EVENTS_EDITORIAL,

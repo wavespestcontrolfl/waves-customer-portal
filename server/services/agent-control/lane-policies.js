@@ -316,6 +316,8 @@ const LANE_RUNTIME = {
   // irreversible_external + M3 (Codex r16): a marketing_newsletter verdict runs executeAutoAction — Gmail archive and a one-click
   // unsubscribe request with no approval, audited on the emails row (email-classifier.js → email-actions.js).
   email_classify: { side_effect_class: 'irreversible_external', ledger: 'call', fallback_class: 'interactive', eval_family: 'classification', maturity: 'M3' },
+  // Gemini Decision 2 front-door pre-filter for email_classify (GATE_EMAIL_DECISION_ROUTER off|shadow|live).
+  email_classify_router: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'classification', maturity: 'M1' },
   // M2 (Codex r20): creates a Gmail draft (id recorded) and never sends; the operator reviews and sends it.
   email_reply: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'interactive', eval_family: 'routine_copy', maturity: 'M2' },
   // M2 (Codex r16): the LLM decode leg only ever yields a `suggested` candidate emailed to the owner; applying it is an operator action.

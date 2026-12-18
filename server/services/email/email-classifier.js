@@ -1,7 +1,9 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const MODELS = require('../../config/models');
-const { dispatchWithFallback } = require('../llm/call');
+const { emailDecisionRouterMode } = require('../../config/feature-gates');
+const llmCall = require('../llm/call');
+const { routeEmailWithDecision2 } = require('./email-decision-router');
 
 // Mirrors the category vocabulary in the classification prompt below. Used
 // to sanitize LOG lines: category/confidence are model output and must never
@@ -32,19 +34,61 @@ function parseClaudeJson(text) {
  * unparseable model output, and THROWS on API errors so callers can tell
  * "model unavailable" apart from "model answered garbage".
  */
-async function classifyEmailContent(email) {
-  // Get known vendor domains for context (sorted deterministically so the cached system prompt never churns)
-  const vendors = await db('vendor_email_domains').select('domain', 'vendor_name');
-  const sortedVendors = [...(vendors || [])].sort((a, b) => (
+function buildRouterShortCircuit(email, routerDecision) {
+  return {
+    category: routerDecision.choice,
+    confidence: routerDecision.confidence,
+    is_urgent: false,
+    summary: String(email.subject || '').trim().slice(0, 200),
+    extracted: { email: email.from_address || '' },
+    router: MODELS.GEMINI_DECISION,
+    router_non_action_prob: routerDecision.nonActionProb,
+  };
+}
+
+function attachRouterShadow(result, routerDecision) {
+  return {
+    ...result,
+    router_shadow: {
+      model: MODELS.GEMINI_DECISION,
+      pre_escalated: routerDecision.preEscalatedReason,
+      choice: routerDecision.choice,
+      confidence: routerDecision.confidence,
+      non_action_prob: routerDecision.nonActionProb,
+      would_skip: routerDecision.skipOpus,
+      reason: routerDecision.reason,
+      opus_category: result.category || null,
+    },
+  };
+}
+
+function sortVendorDomains(vendors) {
+  return [...(vendors || [])].sort((a, b) => (
     String(a.domain || '').localeCompare(String(b.domain || ''))
     || String(a.vendor_name || '').localeCompare(String(b.vendor_name || ''))
   ));
+}
+
+async function maybeRouteEmailFrontDoor(email, sortedVendors) {
+  const mode = emailDecisionRouterMode();
+  if (mode !== 'shadow' && mode !== 'live') return { mode, decision: null, shortCircuit: null };
+  const decision = await routeEmailWithDecision2(email, sortedVendors);
+  const shortCircuit = mode === 'live' && decision?.skipOpus ? buildRouterShortCircuit(email, decision) : null;
+  return { mode, decision, shortCircuit };
+}
+
+async function classifyEmailContent(email) {
+  // Get known vendor domains for context (sorted deterministically so the cached system prompt never churns)
+  const sortedVendors = sortVendorDomains(await db('vendor_email_domains').select('domain', 'vendor_name'));
   const vendorList = sortedVendors.map((v) => `${v.domain} (${v.vendor_name})`).join(', ');
   const senderDomain = email.from_address?.split('@')[1] || '';
 
+  const { mode: routerMode, decision: routerDecision, shortCircuit } = await maybeRouteEmailFrontDoor(email, sortedVendors);
+  if (shortCircuit) return shortCircuit;
+
   const bodyPreview = (email.body_text || email.snippet || '').substring(0, 2000);
 
-  const response = await dispatchWithFallback(MODELS.TEXT_POLICIES.emailClassify, {
+  const response = await llmCall.dispatchWithFallback(MODELS.TEXT_POLICIES.emailClassify, {
     laneId: 'email_classify',
     maxTokens: 512,
     jsonMode: true,
@@ -102,6 +146,7 @@ ${bodyPreview}`,
     logger.warn(`[email-classifier] Unparseable response for email ${email.id}`);
     return null;
   }
+  if (routerMode === 'shadow' && routerDecision) return attachRouterShadow(result, routerDecision);
   return result;
 }
 
