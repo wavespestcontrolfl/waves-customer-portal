@@ -2637,9 +2637,7 @@ router.get('/log', async (req, res, next) => {
       return {
         id: m.id, conversationId: m.conversation_id, twilioSid: m.twilio_sid || null, direction: m.direction, from, to,
         body: m.body, status: m.status, messageType: m.message_type,
-        responseMessageType,
-        responseStatus,
-        responseIsAnswer,
+        responseMessageType, responseStatus, responseIsAnswer,
         ...(needsResponse === 'true'
           ? { responseNeedsResponse: pendingIdSet.has(String(m.id)) }
           : {}),

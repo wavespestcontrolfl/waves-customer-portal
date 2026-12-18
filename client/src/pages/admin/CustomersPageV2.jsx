@@ -1037,19 +1037,13 @@ function PhoneListOptions({ children }) {
 }
 
 function CustomerDirectoryToolbar({
-  isMobile,
-  enabled,
-  search,
-  onSearchChange,
-  activeFilterCount,
-  onFilter,
-  sortDir,
-  onSortDirChange,
+  isMobile, enabled,
+  search, onSearchChange,
+  activeFilterCount, onFilter,
+  sortDir, onSortDirChange,
   workspaceMode,
-  visibleColumns,
-  onVisibleColumnsChange,
-  savedViewController,
-  onApplySavedView,
+  visibleColumns, onVisibleColumnsChange,
+  savedViewController, onApplySavedView,
   onReset,
 }) {
   const filterButton = (
@@ -1280,11 +1274,14 @@ function DirectoryPreview({ place, customers, search }) {
   );
 }
 
+function directoryCount(exact, suggested) {
+  const count = (n, label) => `${n} ${label}${n === 1 ? "" : "s"}`;
+  return suggested > 0 ? `${exact} exact · ${count(suggested, "suggestion")}` : count(exact, "result");
+}
+
 function CustomerDirectoryView({
-  preview,
-  view,
-  totalCustomers,
-  approximateCount,
+  preview, view,
+  totalCustomers, approximateCount,
   workspaceMode,
   isMobile,
   sortBy,
@@ -1334,12 +1331,9 @@ function CustomerDirectoryView({
             onDraftActiveChange={onDraftActiveChange}
           />
         )}
-        {" "}
         {preview || <>
         <div className="u-nums text-ui-caption text-ink-tertiary text-right mb-3 mt-3">
-          {approximateCount > 0
-            ? `${totalCustomers} exact · ${approximateCount} suggestion${approximateCount !== 1 ? "s" : ""}`
-            : `${totalCustomers} result${totalCustomers !== 1 ? "s" : ""}`}
+          {directoryCount(totalCustomers, approximateCount)}
         </div>
         {/* Desktop table header */}
         {!workspaceMode && !isMobile && (
@@ -2157,7 +2151,45 @@ function navigationDiscardsDraft(current, target, { draftActive, isAdmin }) {
 // page has never heard of, …).
 const ELSEWHERE_PATHNAME = "elsewhere";
 
-function useDirectoryScroll(options, { outlet, savedList, tableState, query, pending, view, loading, editingId, customers }) {
+function useDirectoryState(options, {
+  outlet, savedList, tableState, query, settledQuery, view, loading, editingId, customers,
+  isMobile, loadCustomers, loadPipeline, page, setPage, tableControlsEnabled, loadAbortRef, loadSeqRef,
+}) {
+  const previousCustomerViewRef = useRef(view);
+
+  // Start the first Directory read next tick. StrictMode can cancel the
+  // throwaway mount, and search and filter edits still share one debounce.
+  useEffect(() => {
+    const previousView = previousCustomerViewRef.current;
+    previousCustomerViewRef.current = view;
+    if (view === "pipeline") {
+      loadPipeline();
+      return undefined;
+    }
+    // Legacy and overlay Directory reset to page one after a non-directory
+    // view. Do the state transition first so the effect owns the one request.
+    if (view === "directory" && previousView !== "directory"
+      && !tableControlsEnabled && page !== 1) {
+      setPage(1);
+      return undefined;
+    }
+    const t = setTimeout(() => {
+      // Restored Directory state owns its first requested page. Non-directory
+      // views keep their existing single-batch page-one contract.
+      loadCustomers(view === "directory" ? page : 1);
+    }, view === "directory" && loadSeqRef.current === 0 ? 0 : isMobile && view === "directory" ? 160 : 300);
+    return () => {
+      clearTimeout(t);
+      // Invalidate the old result as soon as the query changes, including
+      // the interval before the replacement request starts.
+      if (loadAbortRef.current) {
+        loadSeqRef.current += 1;
+        loadAbortRef.current.abort();
+      }
+    };
+  }, [query]);
+
+  const pending = isMobile && options.active && settledQuery !== query;
   const ready = !pending && options.ready;
   useTabReady("customers", options.active, ready);
   useAdminTableScroll({ ...options, ready });
@@ -2708,40 +2740,6 @@ export default function CustomersPageV2() {
     savedViewApplication,
   ]);
 
-  const previousCustomerViewRef = useRef(view);
-
-  // Start the first Directory read next tick. StrictMode can cancel the
-  // throwaway mount, and search and filter edits still share one debounce.
-  useEffect(() => {
-    const previousView = previousCustomerViewRef.current;
-    previousCustomerViewRef.current = view;
-    if (view === "pipeline") {
-      loadPipeline();
-      return undefined;
-    }
-    // Legacy and overlay Directory reset to page one after a non-directory
-    // view. Do the state transition first so the effect owns the one request.
-    if (view === "directory" && previousView !== "directory"
-      && !tableControlsEnabled && page !== 1) {
-      setPage(1);
-      return undefined;
-    }
-    const t = setTimeout(() => {
-      // Restored Directory state owns its first requested page. Non-directory
-      // views keep their existing single-batch page-one contract.
-      loadCustomers(view === "directory" ? page : 1);
-    }, view === "directory" && loadSeqRef.current === 0 ? 0 : isMobile && view === "directory" ? 160 : 300);
-    return () => {
-      clearTimeout(t);
-      // Invalidate the old result as soon as the query changes, including
-      // the interval before the replacement request starts.
-      if (loadAbortRef.current) {
-        loadSeqRef.current += 1;
-        loadAbortRef.current.abort();
-      }
-    };
-  }, [customerQueryKey]);
-
   const handleSort = (key) => {
     setTableState((current) => ({
       ...current,
@@ -2752,7 +2750,7 @@ export default function CustomersPageV2() {
     }));
   };
 
-  const directory = useDirectoryScroll({
+  const directory = useDirectoryState({
     enabled: savedViewController.available,
     active: directoryActive,
     ready: !loading && !error,
@@ -2762,7 +2760,7 @@ export default function CustomersPageV2() {
     resetKey: JSON.stringify([customerQueryKey, page]),
   }, {
     outlet, savedList, tableState, query: customerQueryKey, view, editingId, customers,
-    pending: isMobile && directoryActive && settledQuery !== customerQueryKey,
+    isMobile, settledQuery, loadCustomers, loadPipeline, page, setPage, tableControlsEnabled, loadAbortRef, loadSeqRef,
     loading: loading && !hasLoadedRef.current,
   });
 

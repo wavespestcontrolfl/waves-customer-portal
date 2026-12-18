@@ -1536,6 +1536,72 @@ function requestInboxPreview(params, allowed, options, firstLoad) {
   return true;
 }
 
+// The list may show previews. Only complete threads can enter the reader.
+function useInboxThreads(inboxRows, blocked, hiddenReads) {
+  const threads = useMemo(() => {
+    const threadMap = {};
+    const sorted = [...inboxRows].sort(
+      (a, b) => new Date(a.createdAt) - new Date(b.createdAt),
+    );
+    const allNums = new Set(KNOWN_WAVES_NUMBERS);
+    sorted.forEach((m) => {
+      let contactPhone, ourNumber;
+      if (m.direction === "inbound") {
+        contactPhone = m.from;
+        ourNumber = m.to;
+      } else {
+        contactPhone = m.to;
+        ourNumber = m.from;
+      }
+      const key = smsThreadKey(contactPhone);
+      if (!threadMap[key]) {
+        threadMap[key] = {
+          contactPhone,
+          ourNumber,
+          customerName: m.customerName || null,
+          customerId: m.customerId || null,
+          linkedCustomerId: m.linkedCustomerId || null,
+          householdContact: m.householdContact || null,
+          messages: [],
+          lastMessage: null,
+          lastTimestamp: null,
+          lastDirection: null,
+          unread: false, inboxHandledAt: null, inboxHandledBy: null, inboxPinnedAt: null,
+        };
+      }
+      const thread = threadMap[key];
+      thread.messages.push(m);
+      mergeThreadIdentity(thread, m);
+      applyMessageTriageFields(thread, m);
+      if (ourNumber && allNums.has(ourNumber)) thread.ourNumber = ourNumber;
+      thread.lastMessage =
+        m.previewText || m.body ||
+        (Array.isArray(m.media) && m.media.length
+          ? `${m.media.length} photo${m.media.length === 1 ? "" : "s"}`
+          : "");
+      thread.lastTimestamp = m.createdAt;
+      thread.lastDirection = m.direction;
+    });
+    const threadList = Object.values(threadMap).map((t) => {
+      t.messages.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      const unansweredReply = unansweredSmsReply(t.messages);
+      t.unanswered = Boolean(unansweredReply);
+      if (unansweredReply) {
+        t.ourNumber = unansweredReply.businessLine;
+      }
+      t.unread = t.messages.some((m) => m.direction === "inbound" && !m.isRead && !hiddenReads.some((read) => pendingReadCovers(read, m)));
+      t.spamTagged = spamTagState(t, { canAct: false }).spamTagged;
+      return t;
+    });
+    threadList.sort(
+      (a, b) => new Date(b.lastTimestamp) - new Date(a.lastTimestamp),
+    );
+    return orderVisibleSmsThreads(threadList, blocked, smsThreadKey);
+  }, [inboxRows, blocked, hiddenReads]);
+  const completeThreads = useMemo(() => threads.filter((t) => !t.messages.some((m) => m.inboxPreview)), [threads]);
+  return { threads, completeThreads };
+}
+
 function usePhoneInbox(outlet, location, view, rows) {
   const list = useRef(null);
   list.current = {
@@ -1571,10 +1637,11 @@ export function SmsTab({
   const place = usePhoneListReturn(smsOutletContext, "communications", !customer);
   const location = useLocation();
   const routeNeedsResponse = new URLSearchParams(location.search).get("needsResponse") === "true";
-  const smsIsAdminRole = smsOutletContext?.user?.role === "admin";
+  const staff = smsOutletContext?.user || {};
+  const smsIsAdminRole = staff.role === "admin";
   // Deferred sends are office-only: the server replays a queued text later with
   // no re-check of the sender's route, so a technician login only sends now.
-  const smsIsTechnicianRole = smsOutletContext?.user?.role === "technician";
+  const smsIsTechnicianRole = staff.role === "technician";
   const navigate = useNavigate();
   const [inboxRows, setMessages] = useState([]);
   const messages = useMemo(() => inboxRows.filter((m) => !m.inboxPreview), [inboxRows]);
@@ -1602,7 +1669,7 @@ export function SmsTab({
   // Carries the recipient (normalized phone) and customerId it was minted
   // for; a divergence between them and the live compose target invalidates
   // it (Codex #4623 P1) rather than riding along onto a different send.
-  const smsDraftOwnerId = smsOutletContext?.user?.id;
+  const smsDraftOwnerId = staff.id;
   const smsDraftRecipientKey = customer ? JSON.stringify([customer.id, smsThreadKey(toNumber)]) : toNumber.trim() ? smsThreadKey(toNumber) : "";
   const {
     selectedCustomerId, setSelectedCustomerId, fromNumber, setFromNumber, threadLock, setThreadLock,
@@ -3516,67 +3583,7 @@ export function SmsTab({
     }
   };
 
-  const threads = useMemo(() => {
-    const threadMap = {};
-    const sorted = [...inboxRows].sort(
-      (a, b) => new Date(a.createdAt) - new Date(b.createdAt),
-    );
-    const allNums = new Set(KNOWN_WAVES_NUMBERS);
-    sorted.forEach((m) => {
-      let contactPhone, ourNumber;
-      if (m.direction === "inbound") {
-        contactPhone = m.from;
-        ourNumber = m.to;
-      } else {
-        contactPhone = m.to;
-        ourNumber = m.from;
-      }
-      const key = smsThreadKey(contactPhone);
-      if (!threadMap[key]) {
-        threadMap[key] = {
-          contactPhone,
-          ourNumber,
-          customerName: m.customerName || null,
-          customerId: m.customerId || null,
-          linkedCustomerId: m.linkedCustomerId || null,
-          householdContact: m.householdContact || null,
-          messages: [],
-          lastMessage: null,
-          lastTimestamp: null,
-          lastDirection: null,
-          unread: false, inboxHandledAt: null, inboxHandledBy: null, inboxPinnedAt: null,
-        };
-      }
-      const thread = threadMap[key];
-      thread.messages.push(m);
-      mergeThreadIdentity(thread, m);
-      applyMessageTriageFields(thread, m);
-      if (ourNumber && allNums.has(ourNumber)) thread.ourNumber = ourNumber;
-      thread.lastMessage =
-        m.previewText || m.body ||
-        (Array.isArray(m.media) && m.media.length
-          ? `${m.media.length} photo${m.media.length === 1 ? "" : "s"}`
-          : "");
-      thread.lastTimestamp = m.createdAt;
-      thread.lastDirection = m.direction;
-    });
-    const threadList = Object.values(threadMap).map((t) => {
-      t.messages.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-      const unansweredReply = unansweredSmsReply(t.messages);
-      t.unanswered = Boolean(unansweredReply);
-      if (unansweredReply) {
-        t.ourNumber = unansweredReply.businessLine;
-      }
-      t.unread = t.messages.some((m) => m.direction === "inbound" && !m.isRead && !hiddenReads.some((read) => pendingReadCovers(read, m)));
-      t.spamTagged = spamTagState(t, { canAct: false }).spamTagged;
-      return t;
-    });
-    threadList.sort(
-      (a, b) => new Date(b.lastTimestamp) - new Date(a.lastTimestamp),
-    );
-    return orderVisibleSmsThreads(threadList, blocked, smsThreadKey);
-  }, [inboxRows, blocked, hiddenReads]);
-  const completeThreads = useMemo(() => threads.filter((t) => !t.messages.some((m) => m.inboxPreview)), [threads]);
+  const { threads, completeThreads } = useInboxThreads(inboxRows, blocked, hiddenReads);
 
   const { triageBusyKey, handleTriageThread } = useSmsInboxTriage({ adminFetch, smsThreadKey, newestCreatedAt, setMessages, setListReadError, notifyUnreadChanged });
 
