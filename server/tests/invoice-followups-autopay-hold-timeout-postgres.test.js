@@ -2210,6 +2210,12 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       expect(await activeSendBlockerAtDispatch(statusChanged.invoiceId, mockPg, { now })).toMatchObject({
         ok: false, code: 'INVOICE_NOT_COLLECTIBLE', retryable: false,
       });
+      // Even with ZERO saved-card attempts (e.g. paid on the public pay page after claim), noncollectible status blocks.
+      const zeroAttemptPaid = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
+      await mockPg('invoices').where({ id: zeroAttemptPaid.invoiceId }).update({ status: 'paid' });
+      expect(await activeSendBlockerAtDispatch(zeroAttemptPaid.invoiceId, mockPg, { now })).toMatchObject({
+        ok: false, code: 'INVOICE_NOT_COLLECTIBLE', retryable: false,
+      });
 
       // 2c) Ambiguous failed payment superseded by ANOTHER payment clears the fence (mirrors stripe.js),
       // while a self-superseded fence (superseded_by_payment_id = id) keeps the fence closed.

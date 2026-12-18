@@ -1075,10 +1075,14 @@ async function raiseAutopayHoldAlert(schedule, now) {
   const { invoiceAmountDue } = require('../invoice-helpers');
   const total = rows.reduce((sum, r) => sum + Math.round(invoiceAmountDue(r) * 100), 0) / 100;
   const who = (await customerName(schedule.customer_id))?.short || 'The customer';
-  const ids = rows.map((r) => r.id).filter(Boolean);
-  const hasDeclined = ids.length && Boolean(await db('stripe_invoice_charge_attempts')
-    .whereIn('invoice_id', ids).where({ status: 'failed' })
-    .whereRaw("NULLIF(BTRIM(decline_code), '') IS NOT NULL").first('id'));
+  // Check declines across ALL non-terminal open invoices for the customer (including completed
+  // and sequence-less open balance invoices) so staff are never told to charge a declined card.
+  const hasDeclined = Boolean(await db('stripe_invoice_charge_attempts as a')
+    .join('invoices as i', 'i.id', 'a.invoice_id')
+    .where('i.customer_id', schedule.customer_id)
+    .whereNotIn('i.status', TERMINAL_INVOICE_STATUSES)
+    .where('a.status', 'failed')
+    .whereRaw("NULLIF(BTRIM(a.decline_code), '') IS NOT NULL").first('a.id'));
   const copy = hasDeclined
     ? {
       verb: 'review the failed payment',

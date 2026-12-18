@@ -41,7 +41,7 @@ const { shortenOrPassthrough, invoiceShortCodePrefix } = require('./short-url');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { customerOnAutopay, isBankMethodType } = require('./autopay-eligibility');
 const {
-  autopayHoldsInvoice, applyTerminalDeclineHoldRule, guardReleasedDeclineBeforeClaim, activeSendBlockerAtDispatch,
+  autopayHoldsInvoice, applyTerminalDeclineHoldRule, guardReleasedDeclineBeforeClaim, activeSendBlockerAtDispatch, followupPaymentPreSendCheck,
   invoiceHasTerminalSavedCardDecline, terminalCardDeclineHoldSql,
 } = require('./autopay-invoice-hold');
 const { publicPortalUrl } = require('../utils/portal-url');
@@ -1804,10 +1804,17 @@ const TOUCH_CLAIM_TTL_MS = 10 * 60 * 1000;
 // on the invoice row this claim locks; a difference claims and sends nothing (returns { previewChanged: true }).
 // report (the same caller only): an object fireTouch fills with the per-leg outcomes (touchLegReport); the return value then
 // says what happened: { notClaimed }, { previewChanged } or { legs }. Every other caller passes neither and gets what it got.
+async function isVerificationReminder(row, ownedMicrodeposit) {
+  if (ownedMicrodeposit) return true;
+  if (!gates.divertMicrodepositDunning || !row?.invoice_stripe_pi) return false;
+  if (!await db('stripe_invoice_charge_attempts').where({ invoice_id: row.invoice_id }).first('id')) return false;
+  return !(await openCustomerScheduleId(db, row.customer_id)) && awaitingMicrodepositVerification(row);
+}
+
 // The cron's claim: a sequence nobody holds (or whose claim expired) takes this stamp.
-async function takeDueClaim(trx, sequenceId, claimStamp, preClaimed, { invoice = null, liveSeq = null, operatorInitiated = false, ownedMicrodeposit = false } = {}) {
+async function takeDueClaim(trx, sequenceId, claimStamp, preClaimed, { invoice = null, liveSeq = null, operatorInitiated = false, verificationNudge = false } = {}) {
   if (preClaimed) return 1; // already ours (checked under the locks by dueOrPreClaimed)
-  if (!operatorInitiated && !ownedMicrodeposit && invoice) {
+  if (!operatorInitiated && !verificationNudge && invoice) {
     const ok = await guardReleasedDeclineBeforeClaim(trx, liveSeq, invoice, claimStamp, {
       heldTouchFloor, computeNextTouchAt, firstEligibleFireAt, etDateString,
       finalStepHoldMaxMs: FINAL_STEP_HOLD_MAX_MS, touchClaimTtlMs: TOUCH_CLAIM_TTL_MS,
@@ -1851,6 +1858,7 @@ function releaseSendNowClaim(row, preClaimed, claimStamp, claimedSeq) {
 // does not go on.
 async function fireStep(row, { operatorInitiated = false, ownedMicrodeposit = false, approved = null, report = null, claim = null } = {}) {
   const { preClaimed, claimStamp } = claimOf(claim);
+  const verificationNudge = await isVerificationReminder(row, ownedMicrodeposit);
   // The cleanup is predicated on OUR stamp: if this send outlives the TTL
   // and another worker replaces the stale claim, an unconditional clear
   // here would release the successor's live claim and let an edit race its
@@ -1925,7 +1933,7 @@ async function fireStep(row, { operatorInitiated = false, ownedMicrodeposit = fa
       // verification nudge, only if the invoice is still waiting on it.
       ownedBy = await openCustomerScheduleId(trx, row.customer_id);
       if (ownedBy && !ownedMicrodeposit) return;
-      const claimed = await takeDueClaim(trx, row.id, claimStamp, preClaimed, { invoice: lockedInvoice, liveSeq, operatorInitiated, ownedMicrodeposit });
+      const claimed = await takeDueClaim(trx, row.id, claimStamp, preClaimed, { invoice: lockedInvoice, liveSeq, operatorInitiated, verificationNudge });
       if (claimed) {
         claimedSeq = liveSeq;
         claimedInvoice = lockedInvoice;
@@ -2120,10 +2128,6 @@ function followupDispatchCheck(invoiceId, bar) {
     }
     return ownership(ctx);
   };
-}
-function followupPaymentPreSendCheck({ invoiceId, operatorInitiated = false, mdPending = false }) {
-  if (operatorInitiated || mdPending) return undefined;
-  return ({ database } = {}) => activeSendBlockerAtDispatch(invoiceId, database || db);
 }
 
 function blockedSmsLeg(sendResult, { smsDeferredOwned, smsOutcomeMayHaveDelivered }) {
@@ -2587,7 +2591,7 @@ async function fireTouch(row, { operatorInitiated = false, claimStamp = null, ve
           ...(operatorInitiated ? { operatorInitiated: true } : {}),
           ...(holdExempt ? { holdExempt } : {}),
           preDispatchCheck: followupDispatchCheck(row.invoice_id, bar),
-          preSendCheck: followupPaymentPreSendCheck({ invoiceId: row.invoice_id, operatorInitiated, mdPending }),
+          preSendCheck: followupPaymentPreSendCheck({ invoiceId: row.invoice_id, operatorInitiated, mdPending, defaultDatabase: db }),
         });
       } catch (err) {
         result = err.providerOutcome || { deliveryOutcome: 'uncertain', deferred: true };
@@ -2684,7 +2688,7 @@ async function fireTouch(row, { operatorInitiated = false, claimStamp = null, ve
         // re-read above, and this rail holds no claim a Bill-To writer
         // fences on. Fail-closed, with no lock held across provider I/O.
         preDispatchCheck: followupDispatchCheck(row.invoice_id, bar),
-          preSendCheck: followupPaymentPreSendCheck({ invoiceId: row.invoice_id, operatorInitiated, mdPending }),
+          preSendCheck: followupPaymentPreSendCheck({ invoiceId: row.invoice_id, operatorInitiated, mdPending, defaultDatabase: db }),
       }) : null;
       if (sendResult && heldByDisputeHold(sendResult)) {
         // Dispute hold landed after the preflight: nothing was sent and nothing failed. Release the
