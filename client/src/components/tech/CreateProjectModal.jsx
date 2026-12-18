@@ -12,6 +12,7 @@ import { HOLD_UNKNOWN_MESSAGE } from '../admin/CollectionHoldNotice';
 import WdoIntelligenceBar from './WdoIntelligenceBar';
 import WdoSignaturePad from './WdoSignaturePad';
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from '../../lib/wdoProfileToFindings';
+import { postSendDeliveryAllowsAutoClose } from '../../lib/projectAutoClose';
 import {
   isWdoFieldVisible,
   wdoSectionTwoContradictionClient,
@@ -293,6 +294,17 @@ function heldSendStopReason(sent) {
     return 'The invoice email outcome is unknown. Check that the customer got it on the Reports page before resending. The report stays held until the invoice is paid. Tap Save for later.';
   }
   return null;
+}
+
+function assertDeliveryReadyForClose(sent, documentLabel, { withInvoice = false, onUncertain } = {}) {
+  if (!sent.sent) {
+    const noun = withInvoice ? `The invoice and ${documentLabel} were` : `The ${documentLabel} was`;
+    throw new Error(`${noun} not delivered. Please retry.`);
+  }
+  if (!postSendDeliveryAllowsAutoClose(sent, { holdReport: false })) {
+    onUncertain?.();
+    throw new Error('The email outcome is unknown. Check that the customer got it on the Reports page before finishing. Tap Save for later.');
+  }
 }
 
 // The sign step offers the hold only when the server does (report_payment_hold_available), the report is
@@ -1830,9 +1842,7 @@ export default function CreateProjectModal({
           },
         );
         const sent = await readProjectAction(sendResponse, `Could not send the ${documentLabel} invoice`);
-        if (!sent.sent) {
-          throw new Error(`The invoice and ${documentLabel} were not delivered. Please retry.`);
-        }
+        assertDeliveryReadyForClose(sent, documentLabel, { withInvoice: true, onUncertain: () => setSignStep(prev => (prev ? { ...prev, heldSendStopped: true } : prev)) });
         invoiceDelivery = sent;
         // Persist this boundary in local UI state before attempting close. If
         // closeout fails, Retry finishes the service without emailing a second
@@ -1921,7 +1931,7 @@ export default function CreateProjectModal({
           body: {},
         });
         const sent = await readProjectAction(sendResponse, `Could not send the ${documentLabel}`);
-        if (!sent.sent) throw new Error(`The ${documentLabel} was not delivered. Please retry.`);
+        assertDeliveryReadyForClose(sent, documentLabel, { onUncertain: () => setSignStep(prev => (prev ? { ...prev, heldSendStopped: true } : prev)) });
         reportOnlyDelivery = sent;
         setSignStep(prev => (prev ? { ...prev, reportOnlyDelivery: sent } : prev));
       }
