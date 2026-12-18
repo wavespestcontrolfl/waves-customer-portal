@@ -132,20 +132,36 @@ function splitVisitByConnectedWindows(rows) {
   return components;
 }
 
-function findAmbiguousDayRows(rows) {
+const windowsOverlapAny = (wsA, wsB) => wsA.some((a) => wsB.some((b) => a.start < b.end && b.start < a.end));
+const sameWindowlessVisit = (a, b) => !a.windows.length && !b.windows.length && a.r.visit_id != null && String(a.r.visit_id) === String(b.r.visit_id);
+
+function findAmbiguousByEntries(entries) {
   const ambig = new Set();
-  const spans = rows.map((r) => {
-    const start = parseHHMM(r.window_start);
-    return { r, start, end: start != null ? start + rawRowDurationMin(r) : null };
-  });
-  for (const item of spans) {
-    const peers = spans
+  for (const item of entries) {
+    const peers = entries
       .filter((o) => String(o.r.customer_id) === String(item.r.customer_id)
-        && (item.start == null || o.start == null || (item.start < o.end && o.start < item.end)))
+        && (windowsOverlapAny(item.windows, o.windows) || sameWindowlessVisit(item, o)))
       .map((o) => o.r);
     if (isAmbiguousByPlace(item.r, peers)) ambig.add(item.r);
   }
   return ambig;
+}
+
+function findAmbiguousDayRows(rows) {
+  const timedByVisit = new Map();
+  const base = rows.map((r) => {
+    const start = parseHHMM(r.window_start);
+    const w = start != null ? { start, end: start + rawRowDurationMin(r) } : null;
+    if (w && r.visit_id != null) {
+      const k = String(r.visit_id);
+      if (!timedByVisit.has(k)) timedByVisit.set(k, []);
+      timedByVisit.get(k).push(w);
+    }
+    return { r, w };
+  });
+  return findAmbiguousByEntries(base.map(({ r, w }) => ({
+    r, windows: w ? [w] : (r.visit_id != null ? (timedByVisit.get(String(r.visit_id)) || []) : []),
+  })));
 }
 
 function splitConflictingPhysicalStops(physicalStops, dayAmbig = null) {
@@ -260,20 +276,9 @@ function findFirstMergePair(groups, ambig) {
   return null;
 }
 
-function findAmbiguousOccupancyRows(groups) {
-  const ambig = new Set();
-  for (const g of groups) {
-    if (g.startMin == null || g.occEnd == null) continue;
-    const overlapRows = groups
-      .filter((o) => o.startMin != null && o.occEnd != null && g.startMin < o.occEnd && o.startMin < g.occEnd)
-      .flatMap((o) => o.rows);
-    for (const r of g.rows) {
-      const peers = overlapRows.filter((o) => String(o.customer_id) === String(r.customer_id));
-      if (isAmbiguousByPlace(r, peers)) ambig.add(r);
-    }
-  }
-  return ambig;
-}
+const findAmbiguousOccupancyRows = (groups) => findAmbiguousByEntries(
+  groups.flatMap((g) => g.rows.map((r) => ({ r, windows: g.startMin != null && g.occEnd != null ? [{ start: g.startMin, end: g.occEnd }] : [] }))),
+);
 
 function mergeSamePremiseOccupancyStops(physicalStops, dayAmbig = null) {
   const groups = physicalStops
@@ -430,18 +435,17 @@ const sameOverlapCustomer = (s1, s2) => (
   s1.customer_id != null && s2.customer_id != null ? String(s1.customer_id) === String(s2.customer_id) : Boolean(s1.cust_name && s1.cust_name === s2.cust_name)
 );
 
-function sameExplicitStopGroup(s1, s2) {
-  if (s1.alloc_key != null && s2.alloc_key != null && s1.alloc_key === s2.alloc_key) return true;
-  if (s1.stop_key != null && s2.stop_key != null) return s1.stop_key === s2.stop_key;
-  return s1.visit_id != null && s2.visit_id != null && String(s1.visit_id) === String(s2.visit_id);
-}
+const sameLegacyExplicitGroup = (s1, s2) => (
+  (s1.visit_id != null && s2.visit_id != null && String(s1.visit_id) === String(s2.visit_id))
+  || (s1.alloc_key != null && s2.alloc_key != null && s1.alloc_key === s2.alloc_key)
+);
 
 function sameOverlapStop(s1, s2) {
   if (String(s1.technician_id ?? '') !== String(s2.technician_id ?? '') || !sameOverlapCustomer(s1, s2) || hasConflictingProperty(s1, s2)) return false;
-  if (sameExplicitStopGroup(s1, s2)) return true;
+  if (s1.stop_key != null && s2.stop_key != null) return s1.stop_key === s2.stop_key;
+  if (sameLegacyExplicitGroup(s1, s2)) return true;
   if (s1.start !== s2.start) return false;
-  if (s1.id != null && s2.id != null && String(s1.id) === String(s2.id)) return true;
-  return !(s1.ambiguous || s2.ambiguous) && samePlace(s1, s2);
+  return (s1.id != null && s2.id != null && String(s1.id) === String(s2.id)) || (!(s1.ambiguous || s2.ambiguous) && samePlace(s1, s2));
 }
 
 function overlapBucketKey(r, pA, pB) {
@@ -454,8 +458,7 @@ const sameOverlapPremisePair = (a1, a2, b1, b2) => (
 function markAmbiguousBucketStops(items) {
   const stops = items.flatMap((it) => [it.pA, it.pB]);
   for (const s of stops) {
-    if (s.visit_id != null || s.alloc_key != null) continue;
-    const peers = stops.filter((o) => o !== s && s.unassigned === o.unassigned && s.start === o.start && sameOverlapCustomer(s, o));
+    const peers = stops.filter((o) => o !== s && String(s.technician_id ?? '') === String(o.technician_id ?? '') && s.start === o.start && sameOverlapCustomer(s, o));
     if (isAmbiguousByPlace(s, peers)) s.ambiguous = true;
   }
 }

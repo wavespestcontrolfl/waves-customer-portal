@@ -1856,7 +1856,37 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
         const tagged = order.map((s, idx) => ({ ...s, route_order: idx + 1 }));
         const found = findScheduledOverlaps([...tagged, amb10]);
         expect(found.every((r) => r.id_a !== 'amb-10am' && r.id_b !== 'amb-10am')).toBe(true);
+        // Final deduplicated output must preserve all 3 distinct conflicts (never collapse known prop-A vs prop-B)
+        const deduped = nightlyAuditEmail._private.dedupeOverlaps(found);
+        expect(deduped).toHaveLength(3);
+        expect(deduped.some((r) => [r.id_a, r.id_b].sort().join('|') === 'av-p1|av-p2')).toBe(true);
       }
+
+      // Unrelated 2 PM visit at another property sharing address must NOT detach a 9 AM windowless visit sibling
+      const windowlessWithUnrelated2pm = findScheduledOverlaps([
+        {
+          id: 'wlu-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+          visit_id: 'vis-wlu', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'wlu-wl', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: null,
+          visit_id: 'vis-wlu', status: 'confirmed', window_start: null, window_end: null, estimated_duration_minutes: 60,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'wlu-10am', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-C',
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+          service_address_line1: '300 Elm St', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Riley Chen',
+        },
+        {
+          id: 'wlu-2pm', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-B',
+          visit_id: null, status: 'confirmed', window_start: '14:00:00', window_end: '15:00:00', estimated_duration_minutes: 60,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+      ]);
+      expect(windowlessWithUnrelated2pm).toHaveLength(1);
+      expect(windowlessWithUnrelated2pm[0]).toMatchObject({ cust_a: 'Avery Vance', cust_b: 'Riley Chen' });
 
       // Midnight-ending visit (16:00-00:00 or 24:00:00 with 60m est) catches overlapping 18:00 visit
       for (const endStr of ['00:00:00', '24:00:00']) {
