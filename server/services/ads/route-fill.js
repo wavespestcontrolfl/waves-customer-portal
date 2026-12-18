@@ -27,7 +27,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const featureGates = require('../../config/feature-gates');
 const { etDateString, addETDays, parseETDateTime, etParts } = require('../../utils/datetime-et');
-const { dateOnlyString } = require('../../utils/date-only');
+const { dateOnlyString, diffDateOnlyDays } = require('../../utils/date-only');
 const { isInternalTestContact } = require('../internal-test-customers');
 const { NON_ENGAGED_LEAD_STATUSES } = require('../lead-statuses');
 const { raiseAdminAlert } = require('../admin-alert-compose');
@@ -677,16 +677,9 @@ async function saveLastPushDates(conn, dates, now) {
     .merge({ value: JSON.stringify(dates), updated_at: now });
 }
 
-function etDaysBetween(fromYmd, toYmd) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fromYmd || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(toYmd || ''))) {
-    return null;
-  }
-  return Math.round((Date.parse(`${toYmd}T12:00:00Z`) - Date.parse(`${fromYmd}T12:00:00Z`)) / 86400000);
-}
-
 function isInWeeklyCooldown(lastPushDate, todayEt) {
   if (!lastPushDate) return false;
-  const elapsed = etDaysBetween(lastPushDate, todayEt);
+  const elapsed = diffDateOnlyDays(lastPushDate, todayEt);
   return elapsed === null || elapsed < ROUTINE_PUSH_COOLDOWN_DAYS;
 }
 
