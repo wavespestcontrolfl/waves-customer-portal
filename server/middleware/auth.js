@@ -783,10 +783,14 @@ async function authenticateCore(req, res, next, { allowInactive = false, allowCa
     req.customerInactive = customer.active !== true;
     req.accountId = decoded.accountId || customerAccountId;
     req.authSessionId = decoded.sessionId || null;
+    req.propertyId = null;
+    req.property = null;
     const scopeLookup = await resolveSessionPropertyScope(customer, decoded);
     if (!scopeLookup.ok) return res.status(scopeLookup.status).json(scopeLookup.body);
-    req.propertyId = scopeLookup.property ? scopeLookup.property.id : null;
-    req.property = scopeLookup.property;
+    if (scopeLookup.property) {
+      req.propertyId = scopeLookup.property.id;
+      req.property = scopeLookup.property;
+    }
     req.portalActor = resolvePortalActor(req);
     req.contactCapabilities = contactCapabilities(req);
     return runWithPortalActor(req.portalActor, () => next());

@@ -61,6 +61,7 @@ describe('contact-capabilities — identity vs view-only restriction & keyed non
       kind: 'contact',
       customerId: 'cust-1',
       phoneKey: '9415550199',
+      phoneFingerprint: phoneFingerprint('9415550199'),
       slot: 1,
       role: 'service_contact',
       contactRole: 'spouse',

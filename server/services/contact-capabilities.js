@@ -13,11 +13,14 @@
  *      contacts behind GATE_CONTACT_FULL_ACCESS.
  */
 
-const { AsyncLocalStorage } = require('async_hooks');
 const { CONTACT_ROUTE_TIERS, routeMatchesContactTier } = require('../config/contact-route-policy');
 const { phoneFingerprint } = require('./service-contact-events');
-
-const portalActorStore = new AsyncLocalStorage();
+const {
+  runWithPortalActor,
+  getCurrentPortalActor,
+  portalActorAuditMetadata,
+  attachPortalActorMetadata,
+} = require('./portal-actor-context');
 
 function resolvePortalActor(req = {}) {
   const customerId = req.customerId || (req.customer && req.customer.id) || null;
@@ -36,6 +39,7 @@ function resolvePortalActor(req = {}) {
     kind: 'contact',
     customerId,
     phoneKey,
+    phoneFingerprint: phoneKey ? phoneFingerprint(phoneKey) : null,
     slot,
     role,
     contactRole,
@@ -92,35 +96,6 @@ function contactMayReachRoute(req, contactOverride = null) {
   const caps = contactCapabilities(contactOverride ? { contactSession: contactOverride } : req);
   if (!caps.isContactIdentity) return true;
   return routeMatchesContactTier(req, caps.routeTier);
-}
-
-function runWithPortalActor(actor, fn) {
-  return portalActorStore.run(actor || null, fn);
-}
-
-function getCurrentPortalActor() {
-  return portalActorStore.getStore() || null;
-}
-
-// Non-PII audit descriptor reusing service-contact-events.js keyed HMAC
-// phoneFingerprint (fails closed to null without server secret; never logs
-// contact names or phone digits into audit_log metadata).
-function portalActorAuditMetadata(actor = getCurrentPortalActor()) {
-  if (!actor || actor.kind !== 'contact') return null;
-  const { slot = null, phoneKey = null, accessLevel = 'view_only' } = actor;
-  return {
-    kind: 'contact',
-    slot,
-    phone_fingerprint: phoneKey ? phoneFingerprint(phoneKey) : null,
-    access_level: accessLevel,
-  };
-}
-
-function attachPortalActorMetadata(metadata) {
-  const portalActor = portalActorAuditMetadata();
-  if (!portalActor || !metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return metadata;
-  if (Object.prototype.hasOwnProperty.call(metadata, 'portal_actor')) return metadata;
-  return { ...metadata, portal_actor: portalActor };
 }
 
 module.exports = {
