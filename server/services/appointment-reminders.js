@@ -4300,7 +4300,7 @@ function sameDayDigestHelpers() {
     firstNameFrom, dispatchVisitOnlyLeg, handOffToOffice,
     heldColumn: () => require('./visit-hold').heldColumn(),
     rowIsHeld: (svc) => require('./visit-hold').rowIsHeld(svc),
-    cardHoldReminderNote: (sid) => require('./estimate-card-holds').cardHoldReminderNote(sid),
+    heldCardForScheduledService: (sid) => require('./estimate-card-holds').heldCardForScheduledService(sid),
     lawnPrevisitLineForVisit: (args) => require('./lawn-previsit-line').lawnPrevisitLineForVisit(args),
   };
 }

@@ -46,14 +46,15 @@ function makeReminder(overrides = {}) {
 }
 
 function makeService(overrides = {}) {
+  const propId = overrides.property_id || 'prop-1';
   return {
     id: overrides.id || 'svc-1',
     customer_id: overrides.customer_id || 'cust-1',
     status: 'confirmed',
     visit_id: null,
-    property_id: overrides.property_id || 'prop-1',
+    property_id: propId,
     technician_id: 'tech-1',
-    service_address_line1: overrides.service_address_line1 || '101 Oak St',
+    service_address_line1: overrides.service_address_line1 !== undefined ? overrides.service_address_line1 : `101 ${propId} Oak St`,
     service_address_line2: overrides.service_address_line2 || null,
     customer_confirmed: true,
     source_action: 'recurring',
@@ -65,7 +66,7 @@ function makeService(overrides = {}) {
   };
 }
 
-function mockDbFor({ servicesById = {}, lockedRows = null } = {}) {
+function mockDbFor({ servicesById = {}, lockedRows = null, deliveredAuditRows = [] } = {}) {
   const updates = [];
   const makeQuery = (table) => {
     const state = { whereObj: {}, whereInIds: null, apptTime: null };
@@ -77,6 +78,10 @@ function mockDbFor({ servicesById = {}, lockedRows = null } = {}) {
         return chain;
       },
       whereIn(_col, ids) { state.whereInIds = ids; return chain; },
+      whereNotNull() { return chain; },
+      whereRaw() { return chain; },
+      orderBy() { return chain; },
+      limit() { return chain; },
       first: jest.fn(async () => {
         if (table === 'scheduled_services') {
           const svc = servicesById[state.whereObj.id];
@@ -87,6 +92,7 @@ function mockDbFor({ servicesById = {}, lockedRows = null } = {}) {
         return null;
       }),
       select: jest.fn(async () => {
+        if (table === 'messaging_audit_log') return deliveredAuditRows;
         if (table === 'appointment_reminders as ar') {
           if (lockedRows) return lockedRows;
           return (state.whereInIds || []).map((id) => {
@@ -151,7 +157,7 @@ function makeHelpers(overrides = {}) {
       return `between ${fmt(hr)} and ${fmt(hr + 2)}`;
     }),
     dayOnlyForSend: jest.fn(async () => false),
-    cardHoldReminderNote: jest.fn(async () => ''),
+    heldCardForScheduledService: jest.fn(async () => null),
     lawnPrevisitLineForVisit: jest.fn(async () => ''),
     getCustomerAndTech: jest.fn(async (id) => ({
       customer: { id, first_name: 'Alex', phone: '+19415550100', line_type: 'mobile' },
@@ -381,10 +387,10 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
     expect(sentMessages).toHaveLength(0);
     expect(resShort.handled72.size).toBe(0);
 
-    // Card-hold visit is excluded so it keeps its visit-bound disclosure
+    // Card-hold visit is excluded so it keeps its visit-bound disclosure; DB read errors fail closed
     const r2 = makeReminder({ id: 'ar-2', scheduled_service_id: 'svc-2', appointment_time: '2026-12-16T18:00:00.000Z' });
     const { helpers: cardH, sentMessages: mCard } = makeHelpers({
-      cardHoldReminderNote: jest.fn(async (sid) => (sid === 'svc-2' ? 'A $50 fee applies within 24 hours.' : '')),
+      heldCardForScheduledService: jest.fn(async (sid) => (sid === 'svc-2' ? { id: 'hold-1' } : null)),
     });
     const resCard = await runSameDayReminderDigests({
       reminders: [r1, r2],
@@ -394,6 +400,20 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
     });
     expect(mCard).toHaveLength(0);
     expect(resCard.handled72.size).toBe(0);
+
+    const { helpers: cardErrH, sentMessages: mCardErr } = makeHelpers({
+      heldCardForScheduledService: jest.fn(async () => { throw new Error('card_hold lookup unavailable'); }),
+    });
+    const cardErrResults = { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 };
+    const resCardErr = await runSameDayReminderDigests({
+      reminders: [r1, r2],
+      now: new Date('2026-12-13T17:00:00.000Z'),
+      results: cardErrResults,
+      helpers: cardErrH,
+    });
+    expect(mCardErr).toHaveLength(0);
+    expect(resCardErr.handled72.size).toBe(0);
+    expect(cardErrResults.errors).toBe(1);
   });
 
   test('uncertain throw during send retains sent mark and notifies office; transient non-send leaves rows unmarked', async () => {
@@ -406,7 +426,10 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
       },
     });
     const { helpers: hUncertain, handOffCalls } = makeHelpers({
-      safeSendAppointment: jest.fn(async () => { throw new Error('network timeout after handoff'); }),
+      safeSendAppointment: jest.fn(async (c, _p, renderBody) => {
+        await renderBody({ name: c.first_name, phone: c.phone });
+        throw new Error('network timeout after handoff');
+      }),
     });
     const resUncertain = await runSameDayReminderDigests({
       reminders: [r1, r2],
@@ -417,6 +440,49 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
     expect([...resUncertain.handled72].sort()).toEqual(['ar-1', 'ar-2']);
     expect(u1.filter((u) => u.patch.reminder_72h_sent === true)).toHaveLength(2);
     expect(handOffCalls).toHaveLength(1);
+
+    // Pre-handoff throw (before renderBody) leaves rows unmarked for retry
+    const { updates: uPre } = mockDbFor({
+      servicesById: {
+        'svc-1': makeService({ id: 'svc-1', property_id: 'p1', _arId: 'ar-1', _apptTime: r1.appointment_time }),
+        'svc-2': makeService({ id: 'svc-2', property_id: 'p2', _arId: 'ar-2', _apptTime: r2.appointment_time }),
+      },
+    });
+    const { helpers: hPre, handOffCalls: hoPre } = makeHelpers({
+      safeSendAppointment: jest.fn(async () => { throw new Error('pre-dispatch db failure'); }),
+    });
+    const resPre = await runSameDayReminderDigests({
+      reminders: [r1, r2],
+      now: new Date('2026-12-13T17:00:00.000Z'),
+      results: { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 },
+      helpers: hPre,
+    });
+    expect(uPre).toHaveLength(0);
+    expect(hoPre).toHaveLength(0);
+    expect([...resPre.handled72].sort()).toEqual(['ar-1', 'ar-2']);
+
+    // Post-accept throw with providerOutcome.deliveryOutcome='accepted' marks sent and dispatches visit-only legs
+    const { updates: uAcc } = mockDbFor({
+      servicesById: {
+        'svc-1': makeService({ id: 'svc-1', property_id: 'p1', _arId: 'ar-1', _apptTime: r1.appointment_time }),
+        'svc-2': makeService({ id: 'svc-2', property_id: 'p2', _arId: 'ar-2', _apptTime: r2.appointment_time }),
+      },
+    });
+    const { helpers: hAcc, visitOnlyCalls: voAcc, handOffCalls: hoAcc } = makeHelpers({
+      safeSendAppointment: jest.fn(async () => {
+        const err = new Error('post-accept audit write failed');
+        err.providerOutcome = { deliveryOutcome: 'accepted' };
+        throw err;
+      }),
+    });
+    const resAccResults = { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 };
+    await runSameDayReminderDigests({
+      reminders: [r1, r2], now: new Date('2026-12-13T17:00:00.000Z'), results: resAccResults, helpers: hAcc,
+    });
+    expect(resAccResults.sent72h).toBe(1);
+    expect(uAcc.filter((u) => u.patch.reminder_72h_sent === true)).toHaveLength(2);
+    expect(voAcc).toHaveLength(2);
+    expect(hoAcc).toHaveLength(0);
 
     // Quiet-hours reject leaves DB rows unmarked (0 updates) and defers this tick
     const { updates: u2 } = mockDbFor({
@@ -668,5 +734,124 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
       return chain;
     };
     expect(await hasDeliveredDigestReminder(fakeConn, { customerId: 'cust-1', serviceIds: ['svc-2'] })).toBe(true);
+  });
+
+  test('second scan reconciles prior delivered digest from messaging_audit_log without resending', async () => {
+    const r1 = makeReminder({ id: 'ar-1', scheduled_service_id: 'svc-1', appointment_time: '2026-12-16T17:00:00.000Z' });
+    const r2 = makeReminder({ id: 'ar-2', scheduled_service_id: 'svc-2', appointment_time: '2026-12-16T18:00:00.000Z' });
+    const { updates } = mockDbFor({
+      servicesById: {
+        'svc-1': makeService({ id: 'svc-1', property_id: 'p1', _arId: 'ar-1', _apptTime: r1.appointment_time }),
+        'svc-2': makeService({ id: 'svc-2', property_id: 'p2', _arId: 'ar-2', _apptTime: r2.appointment_time }),
+      },
+      deliveredAuditRows: [{
+        metadata: {
+          digest_members: [
+            { scheduled_service_id: 'svc-1', rendered_slot_ms: new Date(r1.appointment_time).getTime() },
+            { scheduled_service_id: 'svc-2', rendered_slot_ms: new Date(r2.appointment_time).getTime() },
+          ],
+        },
+      }],
+    });
+    const { helpers, sentMessages } = makeHelpers();
+    const res = await runSameDayReminderDigests({
+      reminders: [r1, r2], now: new Date('2026-12-13T17:00:00.000Z'),
+      results: { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 }, helpers,
+    });
+    expect(sentMessages).toHaveLength(0);
+    expect(updates.filter((u) => u.patch.reminder_72h_sent === true)).toHaveLength(2);
+    expect([...res.handled72].sort()).toEqual(['ar-1', 'ar-2']);
+  });
+
+  test('preDispatchCheck reloads fresh customer and aborts if primary phone changed before handoff', async () => {
+    const r1 = makeReminder({ id: 'ar-1', scheduled_service_id: 'svc-1', appointment_time: '2026-12-16T17:00:00.000Z' });
+    const r2 = makeReminder({ id: 'ar-2', scheduled_service_id: 'svc-2', appointment_time: '2026-12-16T18:00:00.000Z' });
+    mockDbFor({
+      servicesById: {
+        'svc-1': makeService({ id: 'svc-1', property_id: 'p1', _arId: 'ar-1', _apptTime: r1.appointment_time }),
+        'svc-2': makeService({ id: 'svc-2', property_id: 'p2', _arId: 'ar-2', _apptTime: r2.appointment_time }),
+      },
+    });
+    let calls = 0;
+    let preCheckResult = null;
+    const { helpers } = makeHelpers({
+      getCustomerAndTech: jest.fn(async (id) => ({
+        customer: { id, first_name: 'Alex', phone: ++calls === 1 ? '+19415550100' : '+19415559999', line_type: 'mobile' },
+      })),
+      safeSendAppointment: jest.fn(async (_c, _p, _r, _mt, _pu, _m, opts) => {
+        preCheckResult = await opts.preDispatchCheck();
+        return false;
+      }),
+    });
+    await runSameDayReminderDigests({
+      reminders: [r1, r2], now: new Date('2026-12-13T17:00:00.000Z'),
+      results: { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 }, helpers,
+    });
+    expect(preCheckResult).toEqual(expect.objectContaining({ ok: false, code: 'REMINDER_PREFERENCES_HOLD' }));
+  });
+
+  test('multi-property address uses customer home fallback via effectiveServiceAddress and rejects blank/colliding addresses', () => {
+    const base = {
+      r: makeReminder({ id: 'ar-1', scheduled_service_id: 'svc-1' }),
+      apptTime: new Date('2026-12-16T17:00:00.000Z'),
+      serviceLabel: 'Quarterly Pest Control',
+      windowPhrase: 'between 12:00 PM and 2:00 PM',
+      dayOnly: false,
+    };
+    expect(buildDigestBody({
+      tier: '72h', firstName: 'Alex', multiProperty: true,
+      members: [
+        { ...base, propertyKey: 'prop:p1', address: '' },
+        { ...base, r: makeReminder({ id: 'ar-2', scheduled_service_id: 'svc-2' }), propertyKey: 'prop:p2', address: '202 Pine Ave' },
+      ],
+    })).toBeNull();
+    expect(buildDigestBody({
+      tier: '72h', firstName: 'Alex', multiProperty: true,
+      members: [
+        { ...base, propertyKey: 'prop:p1', address: '101 Oak St' },
+        { ...base, r: makeReminder({ id: 'ar-2', scheduled_service_id: 'svc-2' }), propertyKey: 'prop:p2', address: '101 Oak St' },
+      ],
+    })).toBeNull();
+  });
+
+  test('Knex PG SQL compilation for all digest jsonb queries has zero unescaped ? binding errors', async () => {
+    const pgKnex = require('knex')({ client: 'pg' });
+    const compiledQueries = [];
+    const wrapBuilder = (qb) => {
+      const origFirst = qb.first.bind(qb);
+      const origSelect = qb.select.bind(qb);
+      qb.first = (...args) => { compiledQueries.push(origFirst(...args).toSQL()); return Promise.resolve(null); };
+      qb.select = (...args) => { compiledQueries.push(origSelect(...args).toSQL()); return Promise.resolve([]); };
+      return qb;
+    };
+    const compilingConn = (table) => wrapBuilder(pgKnex(table));
+    compilingConn.raw = (...args) => pgKnex.raw(...args);
+
+    await hasDeliveredDigestReminder(compilingConn, { customerId: 'cust-1', serviceIds: ['svc-1', 'svc-2'] });
+    const { loadPromiseEvents, promisedVisitIds } = require('../services/no-show-detector');
+    await promisedVisitIds(compilingConn, { now: new Date('2026-12-16T19:00:00.000Z') });
+    await loadPromiseEvents(compilingConn, ['svc-1', 'svc-2'], { now: new Date('2026-12-16T15:00:00.000Z') });
+
+    expect(compiledQueries.some((q) => q.sql.includes("jsonb_exists_any(metadata->'digest_service_ids', ?::text[])"))).toBe(true);
+    expect(compiledQueries.some((q) => q.sql.includes("jsonb_exists(metadata, 'digest_members')"))).toBe(true);
+    expect(compiledQueries.some((q) => q.sql.includes("jsonb_exists_any(a.metadata->'digest_service_ids', ?::text[])"))).toBe(true);
+
+    const { readArrivalOnTime } = require('../services/tech-scorecard-arrival');
+    const captured = [];
+    const fakeRawDb = {
+      raw: (sql, bindings) => {
+        const compiled = pgKnex.raw(sql, bindings).toSQL();
+        captured.push(compiled);
+        return Promise.resolve({ rows: [] });
+      },
+    };
+    await readArrivalOnTime(
+      '11111111-1111-4111-8111-111111111111',
+      { from: '2026-12-16', to: '2026-12-17' },
+      {},
+      fakeRawDb,
+    );
+    expect(captured.some((c) => c.sql.includes("jsonb_exists(a.metadata, 'digest_members')"))).toBe(true);
+    await pgKnex.destroy();
   });
 });

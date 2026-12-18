@@ -13,13 +13,15 @@ const { nextSendWindowOpenET } = require('./messaging/send-window');
 const { withCustomerCommsLock } = require('../utils/customer-comms-lock');
 const { getHeldConnection } = require('../utils/cron-lock');
 const { classifyDeliveryCertainty } = require('./messaging/send-customer-message');
+const { effectiveServiceAddress } = require('./stamped-address');
 
 const MAX_DIGEST_BODY_CHARS = 900;
 const GSM7_RE = /^[\n\r\x20-\x5F\x61-\x7E@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ¤¡ÄÖÑÜ§¿äöñüà^{}\\[~\]|€]*$/;
 const TRANSIENT_HOLDS = new Set(['QUIET_HOURS_HOLD', 'MOVE_HOLD', 'PUSH_IN_FLIGHT', 'REMINDER_PREFERENCES_HOLD']);
 const SERVICE_COLS = [
   'id', 'customer_id', 'status', 'visit_id', 'property_id', 'technician_id',
-  'service_address_line1', 'service_address_line2', 'customer_confirmed',
+  'service_address_line1', 'service_address_line2', 'service_address_city',
+  'service_address_state', 'service_address_zip', 'customer_confirmed',
   'source_action', 'customer_pick_by', 'last_auto_dispatch_at', 'window_start',
 ];
 
@@ -29,10 +31,26 @@ const isPureGsm7 = (text) => typeof text === 'string' && text.length > 0 && GSM7
 const sortDigestMembers = (members) => [...members].sort((a, b) => (a.apptTime.getTime() - b.apptTime.getTime() || String(a.r.scheduled_service_id).localeCompare(String(b.r.scheduled_service_id))));
 const markAllHandled = (sorted, handledSet) => { for (const m of sorted) handledSet.add(m.r.id); };
 
-function formatDigestAddress(svc) {
-  const line1 = String(svc?.service_address_line1 || '').trim();
-  const line2 = String(svc?.service_address_line2 || '').trim();
+function formatDigestAddress(svc, customer = {}) {
+  const eff = effectiveServiceAddress(svc || {}, customer || {});
+  const line1 = String(eff.line1 || '').trim();
+  const line2 = String(eff.line2 || '').trim();
   return !line1 ? '' : (line2 ? `${line1}, ${line2}` : line1);
+}
+
+function multiPropertyAddressesDistinguishable(members) {
+  const seenAddrByProp = new Map();
+  const propByAddr = new Map();
+  for (const m of members) {
+    const addr = String(m.address || '').trim().toLowerCase();
+    if (!addr) return false;
+    const key = m.propertyKey || addr;
+    const prevProp = propByAddr.get(addr);
+    if (prevProp && prevProp !== key) return false;
+    propByAddr.set(addr, key);
+    seenAddrByProp.set(key, addr);
+  }
+  return seenAddrByProp.size >= 2;
 }
 
 function recipientPhonesKey(allowedContacts, lastTenDigits) {
@@ -49,12 +67,13 @@ function digestExtraSections({ tier, sorted, lawnPrepLine }) {
 
 function buildDigestBody({ tier, firstName, members, multiProperty, lawnPrepLine = '' }) {
   if (!Array.isArray(members) || members.length < 2) return null;
+  if (multiProperty && !multiPropertyAddressesDistinguishable(members)) return null;
   const sorted = sortDigestMembers(members);
   const name = String(firstName || 'there').trim() || 'there';
   const header = tier === '72h'
     ? `Hi ${name}, you have ${sorted.length} Waves services on ${formatETDay(sorted[0].apptTime)}, ${formatETDate(sorted[0].apptTime)}:`
     : `Hi ${name}, your ${sorted.length} Waves services are tomorrow:`;
-  const bullets = sorted.map((m) => `- ${multiProperty && m.address ? `${m.address}: ` : ''}${m.serviceLabel}${m.dayOnly ? '' : `, ${m.windowPhrase}`}`).join('\n');
+  const bullets = sorted.map((m) => `- ${multiProperty ? `${m.address}: ` : ''}${m.serviceLabel}${m.dayOnly ? '' : `, ${m.windowPhrase}`}`).join('\n');
   const normalized = normalizeGsmPunctuation([`${header}\n${bullets}`, ...digestExtraSections({ tier, sorted, lawnPrepLine })].join('\n\n'));
   return normalized.length <= MAX_DIGEST_BODY_CHARS && isPureGsm7(normalized) ? normalized : null;
 }
@@ -123,7 +142,9 @@ async function resolveSmsEligibility(r, tier, helpers) {
   const enabled = tier === '72h' ? prefs.serviceReminder72h : helpers.reminder24hWillSend(prefs);
   if (!enabled || channel !== 'sms') return null;
   if (await helpers.callbackNumberHoldActiveForVisit({ scheduledServiceId: r.scheduled_service_id })) return null;
-  return (await helpers.cardHoldReminderNote(r.scheduled_service_id)) ? null : prefs;
+  // Direct fail-closed hold check (throws on DB error instead of assuming no hold).
+  const hold = await helpers.heldCardForScheduledService(r.scheduled_service_id);
+  return hold ? null : prefs;
 }
 
 async function evaluateMemberEligibility({ entry, customer, tier, now, helpers }) {
@@ -139,7 +160,7 @@ async function evaluateMemberEligibility({ entry, customer, tier, now, helpers }
   );
   const recipientKey = recipientPhonesKey(allowedContacts, helpers.lastTenDigits);
   if (!recipientKey) return null;
-  const address = formatDigestAddress(svc);
+  const address = formatDigestAddress(svc, customer);
   return {
     r, svc, prefs, apptTime, recipientKey, address,
     hoursUntil: (apptTime.getTime() - now.getTime()) / 3600000,
@@ -198,17 +219,44 @@ async function verifyOwnedMembersUnderLock(trx, customerId, sorted, tier, now, h
   return true;
 }
 
+async function findAlreadyDeliveredDigestIds(trx, customerId, sorted, tier) {
+  const purpose = tier === '72h' ? 'appointment_reminder_72h' : 'appointment_reminder_24h';
+  const rows = await trx('messaging_audit_log')
+    .where({ customer_id: customerId, purpose })
+    .whereNotNull('sent_at')
+    .whereRaw("provider_message_id ~ '^(SM|MM)'")
+    .whereRaw("jsonb_exists(metadata, 'digest_members')")
+    .orderBy('sent_at', 'desc')
+    .limit(10)
+    .select('metadata');
+  const delivered = new Set();
+  for (const row of rows || []) {
+    const list = row?.metadata?.digest_members;
+    if (!Array.isArray(list)) continue;
+    for (const m of sorted) {
+      if (list.some((e) => String(e?.scheduled_service_id) === String(m.r.scheduled_service_id) && Number(e?.rendered_slot_ms ?? e?.guard_slot_ms) === m.apptTime.getTime())) {
+        delivered.add(m.r.id);
+      }
+    }
+  }
+  return delivered;
+}
+
 async function recheckDigestAtHandoff({ trx, customer, sorted, tier, helpers }) {
   try {
     if (!(await verifyOwnedMembersUnderLock(trx, customer.id, sorted, tier, new Date(), helpers))) {
       return { ok: false, code: 'MOVE_HOLD', reason: 'Digest member changed before provider handoff' };
+    }
+    const { customer: freshCustomer } = await helpers.getCustomerAndTech(customer.id, null);
+    if (!freshCustomer || String(freshCustomer.line_type || '').toLowerCase() === 'landline') {
+      return { ok: false, code: 'REMINDER_PREFERENCES_HOLD', reason: 'Customer unavailable or landline before handoff' };
     }
     const expectedKey = sorted[0].recipientKey;
     for (const m of sorted) {
       const prefs = await resolveSmsEligibility(m.r, tier, helpers);
       if (!prefs) return { ok: false, code: 'REMINDER_PREFERENCES_HOLD', reason: 'Digest member eligibility changed before handoff' };
       const { allowedContacts } = await helpers.resolveNoticeContacts(
-        customer, prefs.raw, tier === '72h' ? 'reminder_72h' : 'appointment_reminder',
+        freshCustomer, prefs.raw, tier === '72h' ? 'reminder_72h' : 'appointment_reminder',
         tier === '72h' ? 'appointment_reminder_72h' : 'appointment_reminder_24h',
       );
       if (recipientPhonesKey(allowedContacts, helpers.lastTenDigits) !== expectedKey) {
@@ -233,21 +281,26 @@ async function markBucketSentUnderLock(trx, customerId, sorted, tier) {
   }
 }
 
-function classifyDigestThrow(err, sendOutcome) {
-  if (sendOutcome.providerAccepted === true) return 'accepted';
-  if (sendOutcome.dispatchUncertain === true) return 'uncertain';
-  return classifyDeliveryCertainty(err?.providerOutcome || null);
+function classifyDigestThrow(err, sendOutcome, handoffStarted) {
+  if (sendOutcome.providerAccepted === true) return 'sent';
+  if (sendOutcome.dispatchUncertain === true) return 'unknown';
+  if (err?.providerOutcome) return classifyDeliveryCertainty(err.providerOutcome);
+  return handoffStarted ? 'unknown' : 'not_sent';
 }
 
-async function finalizeDigestOutcome({ outcome, tier, customer, sorted, sendOutcome, caughtErr, apptDateET, results, handledSet, helpers }) {
-  if (outcome === 'fenced') { markAllHandled(sorted, handledSet); return; }
-  if (outcome === 'sent') {
-    markAllHandled(sorted, handledSet);
-    if (tier === '72h') results.sent72h++; else results.sent24h++;
-    const baseServed = Array.isArray(sendOutcome.servedPhones) ? sendOutcome.servedPhones : [];
-    for (const m of sorted) await helpers.dispatchVisitOnlyLeg({ kind: tier, customerId: customer.id, scheduledServiceId: m.r.scheduled_service_id, dayOnly: m.dayOnly, servedPhones: [...baseServed] });
-    return;
+async function recordDigestSent({ tier, customer, sorted, sendOutcome, results, handledSet, helpers }) {
+  markAllHandled(sorted, handledSet);
+  if (tier === '72h') results.sent72h++; else results.sent24h++;
+  const baseServed = Array.isArray(sendOutcome.servedPhones) ? sendOutcome.servedPhones : [];
+  for (const m of sorted) {
+    await helpers.dispatchVisitOnlyLeg({ kind: tier, customerId: customer.id, scheduledServiceId: m.r.scheduled_service_id, dayOnly: m.dayOnly, servedPhones: [...baseServed] });
   }
+}
+
+async function finalizeDigestOutcome({ outcome, reconciledIds, tier, customer, sorted, sendOutcome, caughtErr, apptDateET, results, handledSet, helpers }) {
+  if (outcome === 'fenced') { markAllHandled(sorted, handledSet); return; }
+  if (outcome === 'reconciled') { for (const id of reconciledIds || []) handledSet.add(id); return; }
+  if (outcome === 'sent') { await recordDigestSent({ tier, customer, sorted, sendOutcome, results, handledSet, helpers }); return; }
   if (outcome === 'uncertain') {
     results.errors++;
     markAllHandled(sorted, handledSet);
@@ -261,10 +314,20 @@ async function finalizeDigestOutcome({ outcome, tier, customer, sorted, sendOutc
 
 async function runLockedDigestAttempt({ trx, tier, customer, sorted, copy, sampleBody, sendOutcome, state, helpers }) {
   if (!(await verifyOwnedMembersUnderLock(trx, customer.id, sorted, tier, new Date(), helpers))) { state.outcome = 'fenced'; return; }
+  const alreadyDelivered = await findAlreadyDeliveredDigestIds(trx, customer.id, sorted, tier);
+  if (alreadyDelivered.size > 0) {
+    await markBucketSentUnderLock(trx, customer.id, sorted.filter((m) => alreadyDelivered.has(m.r.id)), tier);
+    state.reconciledIds = alreadyDelivered;
+    state.outcome = 'reconciled';
+    return;
+  }
   try {
     const sent = await helpers.safeSendAppointment(
       customer, sorted[0].prefs.raw,
-      async (contact) => buildDigestBody({ tier, firstName: helpers.firstNameFrom(contact?.name) || customer.first_name || 'there', members: sorted, ...copy }) || sampleBody,
+      async (contact) => {
+        state.handoffStarted = true;
+        return buildDigestBody({ tier, firstName: helpers.firstNameFrom(contact?.name) || customer.first_name || 'there', members: sorted, ...copy }) || sampleBody;
+      },
       tier === '72h' ? 'reminder_72h' : 'appointment_reminder',
       tier === '72h' ? 'appointment_reminder_72h' : 'appointment_reminder_24h',
       buildDigestAuditMeta(tier, sorted),
@@ -285,11 +348,11 @@ async function runLockedDigestAttempt({ trx, tier, customer, sorted, copy, sampl
     state.outcome = 'unsent';
   } catch (err) {
     state.caughtErr = err;
-    const certainty = classifyDigestThrow(err, sendOutcome);
+    const certainty = classifyDigestThrow(err, sendOutcome, state.handoffStarted);
     if (certainty === 'not_sent') { state.outcome = 'unsent_throw'; return; }
     state.providerReached = true;
     await markBucketSentUnderLock(trx, customer.id, sorted, tier);
-    state.outcome = certainty === 'accepted' ? 'sent' : 'uncertain';
+    state.outcome = certainty === 'sent' ? 'sent' : 'uncertain';
   }
 }
 
@@ -303,7 +366,7 @@ async function sendBucketDigest({ tier, customer, sorted, now, results, handledS
   if (!sampleBody) return;
 
   const sendOutcome = {};
-  const state = { outcome: null, caughtErr: null, providerReached: false };
+  const state = { outcome: null, reconciledIds: null, caughtErr: null, providerReached: false, handoffStarted: false };
   try {
     await withCustomerCommsLock(db, customer.id, (trx) => runLockedDigestAttempt({
       trx, tier, customer, sorted, copy, sampleBody, sendOutcome, state, helpers,
@@ -314,7 +377,7 @@ async function sendBucketDigest({ tier, customer, sorted, now, results, handledS
     state.outcome = 'uncertain';
   }
   await finalizeDigestOutcome({
-    outcome: state.outcome, tier, customer, sorted, sendOutcome, caughtErr: state.caughtErr, apptDateET, results, handledSet, helpers,
+    outcome: state.outcome, reconciledIds: state.reconciledIds, tier, customer, sorted, sendOutcome, caughtErr: state.caughtErr, apptDateET, results, handledSet, helpers,
   });
 }
 
@@ -394,7 +457,7 @@ async function hasDeliveredDigestReminder(conn, { customerId = null, serviceIds 
     .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h'])
     .whereNotNull('sent_at')
     .whereRaw("provider_message_id ~ '^(SM|MM)'")
-    .whereRaw("metadata->'digest_service_ids' ?| ?::text[]", [ids]);
+    .whereRaw("jsonb_exists_any(metadata->'digest_service_ids', ?::text[])", [ids]);
   if (customerId) q.where({ customer_id: customerId });
   else if (ids.length === 1) q.whereRaw('customer_id = (SELECT customer_id FROM scheduled_services WHERE id = ?::uuid)', [ids[0]]);
   return Boolean(await q.first('id'));

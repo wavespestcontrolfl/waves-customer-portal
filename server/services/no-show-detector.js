@@ -300,7 +300,7 @@ function mergeEmailFallbackDates(noticeEvents, fallbacks, emailIds) {
 function readDigestPromiseMessages(conn, visitIds, now) {
   return conn('messaging_audit_log as a').leftJoin('sms_log as s', 's.twilio_sid', 'a.provider_message_id')
     .whereIn('a.purpose', ['appointment_reminder_72h', 'appointment_reminder_24h'])
-    .where((qb) => qb.whereRaw("a.metadata->'digest_service_ids' ?| ?::text[]", [visitIds]))
+    .where((qb) => qb.whereRaw("jsonb_exists_any(a.metadata->'digest_service_ids', ?::text[])", [visitIds]))
     .where('a.sent_at', '<=', now).whereNull('a.blocked_code').whereNull('a.provider_error')
     .where(textActuallyWentOut)
     .select('a.id', 'a.appointment_id', 'a.metadata', 'a.sent_at', 'a.purpose');
@@ -1375,7 +1375,7 @@ async function promisedVisitIds(conn, { now }) {
     conn('messaging_audit_log')
       .where('created_at', '>=', new Date(windowFrom - 5 * 86400000))
       .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h'])
-      .whereRaw("metadata ? 'digest_members'")
+      .whereRaw("jsonb_exists(metadata, 'digest_members')")
       .select(conn.raw("metadata->'digest_members' as digest_members")),
   ]);
   return [...new Set([
