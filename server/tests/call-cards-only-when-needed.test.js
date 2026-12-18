@@ -264,6 +264,8 @@ describe('redundantNotConfirmedCards: zero silently lost calls (owner 2026-12-18
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', follow_up_mentioned: true } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested' }, service_request: { urgency: 'within_48_hours' } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested' }, service_request: { urgency: 'scheduling_flexible' } }, ['quote_promised'])).toEqual(['not_confirmed']);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested' }, service_request: { price_accepted_by_caller: true } }, ['quote_promised'])).toEqual([]);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested' }, service_request: { service_intent: 'active_infestation_treatment' } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', blackout_dates: ['2026-12-21'] } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', callback_window_start: '2026-12-20T10:00' } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', agent_committed_booking: true } }, ['quote_promised'])).toEqual([]);

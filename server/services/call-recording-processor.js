@@ -1797,15 +1797,16 @@ function isFreshCallEnd(call, now) {
   return Number.isFinite(ms) && ms >= 0 && ms <= INBOUND_REPLY_MAX_CALL_AGE_MS;
 }
 
-function phoneLast10(v) {
-  const d = String(v || '').replace(/\D/g, '');
-  return d.length >= 10 ? d.slice(-10) : '';
+function canonicalE164(v) {
+  const { toE164: normalizePhoneE164 } = require('../utils/phone');
+  const e164 = normalizePhoneE164(v);
+  return e164 && isLikelyE164(e164) ? e164 : '';
 }
 
 function recipientMatchesInboundCaller(call, recipientPhone) {
   if (recipientPhone === undefined) return true;
-  const caller = phoneLast10(call?.from_phone);
-  const recipient = phoneLast10(recipientPhone);
+  const caller = canonicalE164(call?.from_phone);
+  const recipient = canonicalE164(recipientPhone);
   return Boolean(caller && recipient && caller === recipient);
 }
 
@@ -1825,12 +1826,15 @@ function collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlag
   for (const code of redundantNotConfirmedCards(v2Extraction, surviving)) unneededCards.add(code);
 }
 
-function cardAddInitiatedForPass(call, opts, wasAlreadyProcessed, voicemailChannel, v2CanonicalExtraction, recipientPhone) {
-  return cardAddCustomerInitiated(call, Date.now(), {
+async function cardAddInitiatedForPass(call, opts, wasAlreadyProcessed, voicemailChannel, v2CanonicalExtraction, recipientPhone, dbh = db, customerId = null) {
+  const eligible = cardAddCustomerInitiated(call, Date.now(), {
     isReprocess: Boolean(opts?.force || wasAlreadyProcessed),
     isVoicemail: Boolean(voicemailChannel || v2CanonicalExtraction?.meta?.is_voicemail),
     recipientPhone: recipientPhone || '',
   });
+  if (!eligible) return false;
+  const { hasOpenCrossCallConsentHold } = require('./unified-card-add-sweep');
+  return !(await hasOpenCrossCallConsentHold(dbh, { customerId, phone: recipientPhone }));
 }
 
 // Single source of truth for whether implied SMS/email consent may apply to
@@ -24611,7 +24615,7 @@ const CallRecordingProcessor = {
             logger.info(`[call-proc] Skipping card-request SMS for Marin AI call ${maskSid(callSid)} (post-call zero-comms mode)`);
           } else if (scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview && !v2SmsBlocked && !holdImpliedSmsLeg) {
             await stampCallSmsClearanceAndRequestCard({
-              db, scheduledServiceId, smsRecipient, customerInitiated: cardAddInitiatedForPass(call, opts, wasAlreadyProcessed, voicemailChannel, v2CanonicalExtraction, smsRecipient), heldForBillingParty, logger,
+              db, scheduledServiceId, smsRecipient, customerInitiated: await cardAddInitiatedForPass(call, opts, wasAlreadyProcessed, voicemailChannel, v2CanonicalExtraction, smsRecipient, db, customerId), heldForBillingParty, logger,
             });
           } else if (scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview) {
             await runSuppressedDeliveryCardAutoSecure({ scheduledServiceId, heldForBillingParty, logger });

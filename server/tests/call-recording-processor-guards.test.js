@@ -2806,7 +2806,7 @@ describe('inbound-reply quiet-hours marker is fresh-inbound only (#5466)', () =>
     const cardAt = src.indexOf('stampCallSmsClearanceAndRequestCard({');
     expect(cardAt).toBeGreaterThan(-1);
     const cardSlice = src.slice(cardAt, cardAt + 300);
-    expect(cardSlice).toContain('customerInitiated: cardAddInitiatedForPass(call,');
+    expect(cardSlice).toContain('customerInitiated: await cardAddInitiatedForPass(call,');
     expect(src).toContain('isReprocess: Boolean(opts?.force || wasAlreadyProcessed)');
     expect(src).toContain('isVoicemail: Boolean(voicemailChannel || v2CanonicalExtraction?.meta?.is_voicemail)');
     expect(guardSrc).toContain("trigger: 'ai_call_pipeline', recipientPhone: smsRecipient || null, customerInitiated");

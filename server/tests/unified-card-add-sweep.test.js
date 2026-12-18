@@ -189,6 +189,8 @@ describe('engaged-caller quiet-hours bypass (owner 2026-12-18: no 10-min cutoff;
     expect(cardAddCustomerInitiated({ ...freshInbound, from_phone: '+19415550999' }, now, { recipientPhone: '+19415550202' })).toBe(false);
     expect(cardAddCustomerInitiated({ ...freshInbound, from_phone: '+19415550999' }, now, { recipientPhone: '' })).toBe(false);
     expect(cardAddCustomerInitiated({ ...freshInbound, from_phone: '+19415550999' }, now, { recipientPhone: '941-555-0999' })).toBe(true);
+    // Distinct international country code sharing last 10 digits MUST NOT match US caller
+    expect(cardAddCustomerInitiated({ ...freshInbound, from_phone: '+449415550999' }, now, { recipientPhone: '+19415550999' })).toBe(false);
     expect(cardAddCustomerInitiated({ created_at: '2026-12-04T06:15:00.000Z' }, now)).toBe(false);
     expect(cardAddCustomerInitiated({ direction: 'unknown', created_at: '2026-12-04T06:15:00.000Z' }, now)).toBe(false);
     expect(cardAddCustomerInitiated({ direction: 'outbound-api', created_at: '2026-12-04T06:15:00.000Z' }, now)).toBe(false);

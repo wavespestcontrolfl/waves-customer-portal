@@ -1081,13 +1081,26 @@ function shouldDropRedundantAuthCard({ status, relationship, extraction, list, d
     && otherVisible.includes('quote_promised');
 }
 
+const BOOKING_COMMITMENT_INTENTS = new Set([
+  'active_infestation_treatment', 'preventative_one_time', 'follow_up_existing_service',
+]);
+
+function hasIndependentBookingCommitment(extraction) {
+  const sr = extraction?.service_request || {};
+  const prices = [sr.price, ...(Array.isArray(sr.prices) ? sr.prices : [])].filter(Boolean);
+  const priceAccepted = sr.price_accepted_by_caller === true
+    || sr.estimate_response === 'accepted'
+    || prices.some((p) => p.accepted === true || p.caller_response === 'accepted');
+  return priceAccepted || BOOKING_COMMITMENT_INTENTS.has(String(sr.service_intent || '').trim().toLowerCase());
+}
+
 function redundantNotConfirmedCards(extraction, keptFlags = []) {
   if (!extraction) return [];
   const sched = extraction.scheduling || {};
   if (String(sched.status || 'none') !== 'requested' || hasOutstandingSchedulingWindow(sched, extraction)) return [];
   const surviving = Array.isArray(keptFlags) ? keptFlags : [];
   const disp = extraction.recommended_disposition;
-  if (disp === 'estimate_send' && surviving.includes('quote_promised')) return ['not_confirmed'];
+  if (disp === 'estimate_send' && surviving.includes('quote_promised') && !hasIndependentBookingCommitment(extraction)) return ['not_confirmed'];
   if (disp === 'complaint_escalated' && surviving.includes('prior_complaint_unresolved')) return ['not_confirmed'];
   return [];
 }
