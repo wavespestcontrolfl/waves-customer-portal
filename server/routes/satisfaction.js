@@ -3,7 +3,8 @@ const router = express.Router();
 const db = require('../models/db');
 const { authenticate } = require('../middleware/auth');
 const { reviewCardLinkFor } = require('../services/portal-review-card');
-const { applyPropertyPredicate, resolveSessionScope, resolvedScopePayload } = require('../services/account-properties');
+const { applyPropertyPredicate } = require('../services/account-properties');
+const { sessionRecordScope, scopeEchoForRequest } = require('../services/contact-session-projection');
 
 router.use(authenticate);
 
@@ -47,11 +48,11 @@ router.get('/review-card', async (req, res, next) => {
     // which follows the selected house — a visit at another saved property must
     // not be offered from this house's dashboard (GitHub codex r5 P1). Every
     // property retired: nothing to offer.
-    const scope = await resolveSessionScope(req);
+    const scope = await sessionRecordScope(req);
     // The RESOLVED scope is echoed like the schedule and last-visit reads so
     // Home can drop a card served under another house than it shows (GitHub
     // codex r11 P2).
-    const propertyScope = resolvedScopePayload(scope);
+    const propertyScope = scopeEchoForRequest(req, scope);
     if (scope.enabled && scope.scoped && (scope.closed || !scope.property)) return res.json({ card: null, propertyScope });
 
     // The newest completed visit in the last 7 days, from BOTH sources: a

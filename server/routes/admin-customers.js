@@ -3132,6 +3132,76 @@ for (const [action, stopped] of [['stop', true], ['restart', false]]) {
   });
 }
 
+// =========================================================================
+// Contact full access (GATE_CONTACT_FULL_ACCESS, owner 2026-12-18):
+// Owner/admin-only Customer 360 read & update for added contacts' app access
+// (none | view_only | full_access). Technicians are NEVER admitted (requireAdmin).
+// Grants require verified primary-holder confirmation (call_back or
+// primary_email_reply) + note, log to audit_log & activity_log with masked
+// identifiers, revoke refresh sessions on downgrade/revoke, and email the
+// primary holder when granting full access.
+// =========================================================================
+router.get('/:id/contact-access', requireAdmin, async (req, res, next) => {
+  try {
+    if (!REMINDER_ID.test(String(req.params.id))) return res.status(400).json({ error: 'Invalid customer id' });
+    const enabled = Boolean(require('../config/feature-gates').contactFullAccessLive?.());
+    const customer = await db('customers').where({ id: req.params.id }).whereNull('deleted_at').first();
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+    const CustomerContact = require('../services/customer-contact');
+    const hydrated = CustomerContact.isSecondaryProfile(customer)
+      ? await CustomerContact.withAccountPrimaryContact(customer)
+      : customer;
+    const { contactAccessSummary, ADMIN_VERIFICATION_METHODS } = require('../services/contact-access-grants');
+    return res.json({
+      enabled,
+      verificationMethods: ADMIN_VERIFICATION_METHODS,
+      contacts: contactAccessSummary(hydrated),
+    });
+  } catch (err) { next(err); }
+  return undefined;
+});
+
+router.put('/:id/contact-access', requireAdmin, async (req, res, next) => {
+  try {
+    if (!REMINDER_ID.test(String(req.params.id))) return res.status(400).json({ error: 'Invalid customer id' });
+    if (!require('../config/feature-gates').contactFullAccessLive?.()) {
+      return res.status(404).json({ enabled: false, error: 'Contact full access is not enabled.' });
+    }
+    const schema = Joi.object({
+      phone: Joi.string().trim().min(7).max(25).required(),
+      accessLevel: Joi.string().valid('none', 'view_only', 'full_access').required(),
+      verificationMethod: Joi.string().valid('call_back', 'primary_email_reply').allow(null, '').optional(),
+      note: Joi.string().trim().max(300).allow(null, '').optional(),
+    });
+    const body = await schema.validateAsync(req.body || {});
+    const ContactGrants = require('../services/contact-access-grants');
+    const outcome = await db.transaction((trx) => ContactGrants.applyAdminContactAccessChange(trx, {
+      customerId: req.params.id,
+      body,
+      adminUserId: req.technicianId || null,
+      ip: req.ip,
+      userAgent: req.get('user-agent') || null,
+      recordAuditEvent,
+    }));
+    if (outcome.status !== 200) return res.status(outcome.status).json(outcome.body);
+    if (outcome.plan.nextLevel === 'full_access') {
+      void ContactGrants.notifyHolderOfContactAction({
+        customer: outcome.customer,
+        contact: outcome.plan.slot,
+        actionSummary: 'was granted full app access by the Waves office',
+        detail: body.verificationMethod === 'primary_email_reply'
+          ? 'This update was completed after verifying your reply from the primary email on file.'
+          : 'This update was completed after verifying with you by phone.',
+      });
+    }
+    return res.json({ success: true, accessLevel: outcome.plan.nextLevel, contacts: outcome.contacts });
+  } catch (err) {
+    if (err?.contactAccessError) return res.status(err.statusCode || 400).json({ error: err.message, code: err.code });
+    next(err);
+  }
+  return undefined;
+});
+
 router.get('/:id/cards', async (req, res, next) => {
   try {
     const isTech = req.techRole === 'technician';

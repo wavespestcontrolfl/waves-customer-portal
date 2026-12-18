@@ -59,7 +59,35 @@ const BANK_ALIASES = ['ach', 'us_bank_account'];
  *   every other caller.
  * @returns {{ enrolled: boolean, reason?: string, methodId?: string, inChargeMethodId?: string, sendEnrollmentConfirmation?: Function }}
  */
-async function enrollConsentedMethod({ customerId, paymentMethodId, stripePaymentMethodId, source, details = {}, authorizedAt = null, scheduledServiceId = null, invoiceId = null, dbh = db }) {
+async function checkPreEnrollmentGates(trx, { customerId, scheduledServiceId, invoiceId, contactSetupIntent }) {
+  const { contactEnrollmentRefusalInTx } = require('./contact-access-grants');
+  const contactRefusal = await contactEnrollmentRefusalInTx(trx, customerId, contactSetupIntent);
+  if (contactRefusal) return contactRefusal;
+  const resolvedPayer = await require('./payer').resolveForInvoice({
+    database: trx,
+    customerId,
+    scheduledServiceId,
+    throwOnError: true,
+  });
+  if (resolvedPayer?.payerId) {
+    return { enrolled: false, reason: 'payer_billed' };
+  }
+  if (!invoiceId) return null;
+  const invoice = await trx('invoices').where({ id: invoiceId })
+    .first('id', 'payer_id', 'scheduled_send_error', 'visit_completion_packet_id');
+  if (!invoice) return { enrolled: false, reason: 'invoice_not_found' };
+  if (invoice.payer_id || require('./invoice-helpers').invoiceWithdrawnFromCustomer(invoice)) {
+    return { enrolled: false, reason: 'payer_billed' };
+  }
+  if (invoice.visit_completion_packet_id) {
+    const { payerId: packetPayer } = await require('./visit-completion-packets')
+      .resolvePacketOwnershipLocked(invoice.visit_completion_packet_id, trx);
+    if (packetPayer) return { enrolled: false, reason: 'payer_billed' };
+  }
+  return null;
+}
+
+async function enrollConsentedMethod({ customerId, paymentMethodId, stripePaymentMethodId, source, details = {}, authorizedAt = null, scheduledServiceId = null, invoiceId = null, contactSetupIntent, dbh = db }) {
   if (!customerId || (!paymentMethodId && !stripePaymentMethodId)) {
     return { enrolled: false, reason: 'missing_args' };
   }
@@ -79,47 +107,8 @@ async function enrollConsentedMethod({ customerId, paymentMethodId, stripePaymen
       .first('id', 'ach_status', 'autopay_enabled', 'autopay_payment_method_id');
     if (!custRow) return { enrolled: false, reason: 'customer_not_found' };
 
-    // Payer routing UNDER the enrollment lock (Codex #3395 r10 P1): the
-    // callers' payer pre-checks run outside this transaction, so an admin
-    // payer assignment can commit between their read and this lock —
-    // enrolling the homeowner's method on a payer-billed account points
-    // self-pay charging at the wrong party. Re-check against the locked
-    // snapshot; a resolver failure THROWS (fail closed) so the transaction
-    // rolls back and each caller's retry semantics apply. scheduledServiceId
-    // scopes the check to the visit being secured (r11 P1): a per-visit
-    // self_pay_override on a payer-billed account is customer-paid — the
-    // previsit auto-secure path must still enroll for it.
-    const resolvedPayer = await require('./payer').resolveForInvoice({
-      database: trx,
-      customerId,
-      scheduledServiceId,
-      throwOnError: true,
-    });
-    if (resolvedPayer?.payerId) {
-      return { enrolled: false, reason: 'payer_billed' };
-    }
-    // …and the WITHDRAWAL, judged under this transaction for the invoice the
-    // enrollment is being made for (Codex #4311 r38 P1). resolveForInvoice
-    // reads the representative scheduled service only, so a payer assigned to
-    // a SIBLING member of a combined packet is invisible to it — and a
-    // withdrawn invoice keeps payer_id NULL, so the caller's own unlocked
-    // pre-check cannot speak for the moment of enrollment either.
-    if (invoiceId) {
-      const invoice = await trx('invoices').where({ id: invoiceId })
-        .first('id', 'payer_id', 'scheduled_send_error', 'visit_completion_packet_id');
-      if (!invoice) return { enrolled: false, reason: 'invoice_not_found' };
-      if (invoice.payer_id
-        || require('./invoice-helpers').invoiceWithdrawnFromCustomer(invoice)) {
-        return { enrolled: false, reason: 'payer_billed' };
-      }
-      if (invoice.visit_completion_packet_id) {
-        // The packet's LIVE owner, resolved under the same held rows the
-        // withdrawal uses — this is what sees a payer on a sibling member.
-        const { payerId: packetPayer } = await require('./visit-completion-packets')
-          .resolvePacketOwnershipLocked(invoice.visit_completion_packet_id, trx);
-        if (packetPayer) return { enrolled: false, reason: 'payer_billed' };
-      }
-    }
+    const gateRefusal = await checkPreEnrollmentGates(trx, { customerId, scheduledServiceId, invoiceId, contactSetupIntent });
+    if (gateRefusal) return gateRefusal;
 
     if (authorizedAt instanceof Date && !Number.isNaN(authorizedAt.getTime())) {
       const laterOptOut = await trx('autopay_log')

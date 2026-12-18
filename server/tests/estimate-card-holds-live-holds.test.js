@@ -151,7 +151,7 @@ test('grouped by pm, soonest first, frozen fee kept, default fee when blank, vis
   ]);
   const late = map.get('pm_1')[1];
   expect(late).toMatchObject({ rescheduleToken: 'tok-a', serviceType: 'Pest Control' });
-  expect(late.visit).toEqual({ id: 'svc-late', visit_id: 'vg-a', status: 'confirmed', source_action: null, customer_confirmed: true, scheduled_date: '2026-09-20', window_start: '09:00:00', window_end: '10:00:00' });
+  expect(late.visit).toEqual({ id: 'svc-late', visit_id: 'vg-a', property_id: null, status: 'confirmed', source_action: null, customer_confirmed: true, scheduled_date: '2026-09-20', window_start: '09:00:00', window_end: '10:00:00' });
   expect(map.get('pm_1')[0].start.toISOString()).toBe(new Date('2026-09-05T09:00:00-04:00').toISOString());
 });
 

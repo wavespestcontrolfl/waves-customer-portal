@@ -487,6 +487,20 @@ async function heldCardForScheduledService(scheduledServiceId) {
 // Rows whose start cannot be composed are skipped: the notice describes a
 // dated visit, and the charge paths keep their own fail-closed handling of
 // an unresolvable start. Throws on a failed rail read — the caller decides
+function buildHoldVisitPayload(serviceId, row) {
+  return {
+    id: serviceId,
+    visit_id: row.visit_id || null,
+    property_id: row.property_id ?? null,
+    status: row.visit_status,
+    source_action: row.source_action || null,
+    customer_confirmed: row.customer_confirmed,
+    scheduled_date: row.scheduled_date,
+    window_start: row.window_start,
+    window_end: row.window_end,
+  };
+}
+
 // how to fail. `visit` carries the columns reschedule-public's eligibility
 // reads, so the link the portal offers is one its target will honor.
 async function liveHoldsForPaymentMethods({ customerId, stripePaymentMethodIds, now = new Date() }) {
@@ -495,7 +509,7 @@ async function liveHoldsForPaymentMethods({ customerId, stripePaymentMethodIds, 
   if (!customerId || !ids.length) return byMethod;
   const { composeScheduledApptTime } = require('./appointment-reminders');
   const visitCols = [
-    'ss.id as service_id', 'ss.visit_id', 'ss.status as visit_status', 'ss.source_action', 'ss.customer_confirmed',
+    'ss.id as service_id', 'ss.visit_id', 'ss.property_id', 'ss.status as visit_status', 'ss.source_action', 'ss.customer_confirmed',
     'ss.scheduled_date', 'ss.window_start', 'ss.window_end', 'ss.service_type', 'ss.reschedule_token',
   ];
   // Each rail contributes only while ITS kill switch is on (Codex #3828 r3
@@ -579,16 +593,7 @@ async function liveHoldsForPaymentMethods({ customerId, stripePaymentMethodIds, 
         // precedence chargeNoShowFee bills. Appointment rail: frozen only
         // (the query already required it positive).
         feeAmount: Number(row.no_show_fee_amount) > 0 ? Number(row.no_show_fee_amount) : cardHoldNoShowFee(),
-        visit: {
-          id: serviceId,
-          visit_id: row.visit_id || null,
-          status: row.visit_status,
-          source_action: row.source_action || null,
-          customer_confirmed: row.customer_confirmed,
-          scheduled_date: row.scheduled_date,
-          window_start: row.window_start,
-          window_end: row.window_end,
-        },
+        visit: buildHoldVisitPayload(serviceId, row),
       });
     }
   }

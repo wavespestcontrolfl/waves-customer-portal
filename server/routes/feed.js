@@ -10,7 +10,9 @@ const localNewsStore = require('../services/local-news-store');
 const { etParts, etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { getForecast } = require('../services/pest-forecast/forecast');
 const { LOCATIONS, BY_SLUG, resolveZip } = require('../services/pest-forecast/locations');
-const { resolveSessionScope, resolvedScopePayload } = require('../services/account-properties');
+const { resolvedScopePayload } = require('../services/account-properties');
+const { sessionRecordScope, CONTACT_PROPERTY_SCOPE_ECHO } = require('../services/contact-session-projection');
+const { isContactIdentity } = require('../services/contact-capabilities');
 const { buildYardCard } = require('../services/portal-yard-card');
 
 router.use(authenticate);
@@ -590,18 +592,27 @@ router.get('/weather', async (req, res, next) => {
 // The place is resolved exactly as /weather resolves it, so the card's city,
 // its weather box and its household-pest list always name the same location.
 // Not cached here: it is per-customer (plan, grass, last visit).
+function sanitizeYardCardForRequest(card, req) {
+  if (!isContactIdentity(req) || !card?.lastLawnVisit) return card;
+  return { ...card, lastLawnVisit: { ...card.lastLawnVisit, reportUrl: null } };
+}
+
 router.get('/yard', async (req, res, next) => {
   try {
     const place = resolveWeatherLocation(req.property, req.customer);
     // A failed scope lookup is an error, never an unscoped read: the client
     // falls back to the Local Conditions card rather than show another
     // property's visit or grass under this property's heading.
-    const scope = await resolveSessionScope(req);
-    const card = await buildYardCard({ customerId: req.customerId, place, scope });
+    const scope = await sessionRecordScope(req);
+    const card = sanitizeYardCardForRequest(await buildYardCard({ customerId: req.customerId, place, scope }), req);
     // Echo the house this read resolved to (fallbacks included), like every
     // other property-scoped portal read, so the client can withhold the card
     // when it differs from the house the tab shows (scopeEchoMismatch).
-    res.json({ available: true, ...card, propertyScope: resolvedScopePayload(scope) });
+    res.json({
+      available: true,
+      ...card,
+      propertyScope: isContactIdentity(req) ? CONTACT_PROPERTY_SCOPE_ECHO : resolvedScopePayload(scope),
+    });
   } catch (err) { next(err); }
 });
 
