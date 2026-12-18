@@ -594,6 +594,32 @@ describe('Codex Round 1 regressions (capacity=true catalog pass, authoritative c
       };
       const routineProfile = await resolveCatalogSlotProfile(bedBug1Est, { serviceMode: 'one_time' });
       expect(routineProfile.durationMinutes).toBe(60);
+
+      // Multi-service one-time (105m bed bug + 30m wasp = 135m raw -> 120m rounded) must reserve 120m
+      // under GATE_SCHEDULING_CAPACITY=true — matching plan mode and the <=120m self-book cutoff (not 180m).
+      const multiOneTimeEst = {
+        estimate_data: {
+          oneTimeBreakdown: {
+            items: [
+              { service: 'bed_bug', name: 'Bed Bug Treatment', price: 995, estimatedOnSiteMinutes: 105 },
+              { service: 'stinging_insects', name: 'Wasp Nest Removal', price: 185, estimatedOnSiteMinutes: 30 },
+            ],
+          },
+          engineResult: {
+            lineItems: [
+              { service: 'bed_bug', method: 'CHEMICAL', estimatedOnSiteMinutes: 105, price: 995 },
+              { service: 'stinging_insects', estimatedOnSiteMinutes: 30, price: 185 },
+            ],
+          },
+        },
+      };
+      expect(evaluateMultiHourOfficeSchedule(multiOneTimeEst, null, { serviceMode: 'one_time' })).toMatchObject({
+        multiHourOfficeSchedule: false,
+        onSiteMinutes: 135,
+        slotMinutes: 120,
+      });
+      const multiProfile = await resolveCatalogSlotProfile(multiOneTimeEst, { serviceMode: 'one_time' });
+      expect(multiProfile.durationMinutes).toBe(120);
     } finally {
       linkSpy.mockRestore();
       if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
