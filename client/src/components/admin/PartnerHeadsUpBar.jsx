@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { adminFetch } from "../../utils/admin-fetch";
 import { staticLinkPresent } from "../../lib/composerLinks";
 import { Button } from "../ui/Button";
@@ -38,16 +38,23 @@ const allowHeadsUpSms = (canSendSms, isAdmin, gateLive) => Boolean(canSendSms &&
 const statusToneClass = (ok) => (ok ? "text-ui-caption text-zinc-900" : "text-ui-caption text-alert-fg");
 const copyButtonLabel = (copied) => (copied ? "Copied" : "Copy heads-up text");
 
-/** Post-send bar for optional zero-PII partner heads-up SMS (Copy fallback when dark). */
-export default function PartnerHeadsUpBar({ partner, canSendSms = false, isAdmin = true, gateLive = true, onDismiss }) {
+function PartnerHeadsUpBarInner({ partner, canSendSms = false, isAdmin = true, gateLive = true, onDismiss }) {
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
   const [status, setStatus] = useState(null);
   const [fallbackKey] = useState(() => `ref-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  const mountedRef = useRef(true);
+  const copyTimerRef = useRef(null);
 
-  useEffect(() => { setStatus(null); setCopied(false); }, [partner?.partnerId, partner?.referralNonce]);
-  if (!partner) return null;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
+  const setIfMounted = (fn) => { if (mountedRef.current) fn(); };
   const allowSms = allowHeadsUpSms(canSendSms, isAdmin, gateLive);
   const canSendNow = Boolean(allowSms && partner.notifySmsEnabled);
   const preview = previewText(partner);
@@ -62,21 +69,24 @@ export default function PartnerHeadsUpBar({ partner, canSendSms = false, isAdmin
         method: "POST",
         body: JSON.stringify({ idempotencyKey }),
       });
-      setStatus({ ok: true, text: `Heads-up text sent to ${partner.businessName}.` });
+      setIfMounted(() => setStatus({ ok: true, text: `Heads-up text sent to ${partner.businessName}.` }));
     } catch (err) {
-      setStatus({ ok: false, text: err.message || "Could not send heads-up text." });
+      setIfMounted(() => setStatus({ ok: false, text: err.message || "Could not send heads-up text." }));
     } finally {
-      setSending(false);
+      setIfMounted(() => setSending(false));
     }
   };
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard?.writeText(preview);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setIfMounted(() => {
+        setCopied(true);
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setIfMounted(() => setCopied(false)), 2000);
+      });
     } catch {
-      setStatus({ ok: false, text: "Copy failed — select the text above." });
+      setIfMounted(() => setStatus({ ok: false, text: "Copy failed — select the text above." }));
     }
   };
 
@@ -105,4 +115,11 @@ export default function PartnerHeadsUpBar({ partner, canSendSms = false, isAdmin
       {status && <div className={statusToneClass(status.ok)}>{status.text}</div>}
     </div>
   );
+}
+
+/** Post-send bar for optional zero-PII partner heads-up SMS (Copy fallback when dark). */
+export default function PartnerHeadsUpBar(props) {
+  if (!props.partner) return null;
+  const barKey = `${props.partner.partnerId}:${props.partner.referralNonce ?? "default"}`;
+  return <PartnerHeadsUpBarInner key={barKey} {...props} />;
 }

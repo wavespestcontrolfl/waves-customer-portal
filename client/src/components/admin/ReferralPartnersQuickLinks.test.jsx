@@ -109,6 +109,50 @@ describe("Referral Partners in Quick Links", () => {
     expect(screen.getByRole("button", { name: /Send heads-up text/i })).not.toBeDisabled();
   });
 
+  it("ignores stale notify completions from an earlier referral after switching or remounting", async () => {
+    let resolveFirst;
+    let resolveSecond;
+    adminFetch
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+
+    const { rerender } = render(
+      <PartnerHeadsUpBar
+        partner={{ ...SAMPLE_PARTNER_ROW, referralNonce: "SM-ref-1" }}
+        canSendSms
+        onDismiss={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Send heads-up text/i }));
+    expect(screen.getByRole("button", { name: /Sending/i })).toBeDisabled();
+
+    // Dismiss and open a new referral while Referral #1 is still in flight.
+    rerender(<PartnerHeadsUpBar partner={null} canSendSms onDismiss={() => {}} />);
+    rerender(
+      <PartnerHeadsUpBar
+        partner={{ ...SAMPLE_PARTNER_ROW, partnerId: 2, businessName: "Bay Irrigation Test", referralNonce: "SM-ref-2" }}
+        canSendSms
+        onDismiss={() => {}}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /Send heads-up text/i })).not.toBeDisabled();
+
+    // Start Referral #2, then let Referral #1 settle — Referral #2 must stay in-flight and unsent.
+    fireEvent.click(screen.getByRole("button", { name: /Send heads-up text/i }));
+    expect(screen.getByRole("button", { name: /Sending/i })).toBeDisabled();
+
+    resolveFirst({ ok: true, sent: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByText(/Heads-up text sent/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Sending/i })).toBeDisabled();
+
+    resolveSecond({ ok: true, sent: true });
+    await waitFor(() => {
+      expect(screen.getByText(/Heads-up text sent to Bay Irrigation Test/i)).toBeInTheDocument();
+    });
+  });
+
   it("ReferralPartnersCard creates, toggles, and removes partners", async () => {
     const onChanged = vi.fn();
     adminFetch.mockResolvedValue({ ok: true, partner: SAMPLE_PARTNER_ROW });
