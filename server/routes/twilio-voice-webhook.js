@@ -827,13 +827,14 @@ function preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigge
 // a caller because Postgres hiccupped.
 const NO_SCREEN = Object.freeze({ knownCaller: false, allUnknownTrigger: false });
 
-function screenGateFlags() {
+function screenGateFlags({ redelivery = false } = {}) {
   const gates = require('../config/feature-gates');
   const screenOn = Boolean(gates.isEnabled('callPreconnectScreen'));
   const trialOn = screenOn && gates.callScreenAllUnknownLive();
   const smartOn = screenOn && gates.callScreenSmartSignalsLive();
-  const voipLookupOn = smartOn && !trialOn && gates.callScreenVoipLookupLive();
-  const voipCVoicemailOn = smartOn && !trialOn && gates.callScreenVoipCVoicemailLive();
+  const extraOn = smartOn && !trialOn && !redelivery;
+  const voipLookupOn = extraOn && gates.callScreenVoipLookupLive();
+  const voipCVoicemailOn = extraOn && gates.callScreenVoipCVoicemailLive();
   return { screenOn, trialOn, smartOn, voipLookupOn, voipCVoicemailOn };
 }
 
@@ -883,17 +884,14 @@ function smartCandidateResult(smart) {
 
 async function screenCandidate(from, stirVerstat, opts = {}) {
   const redelivery = Boolean(opts.redelivery);
-  const { trialOn, smartOn, voipLookupOn, voipCVoicemailOn } = screenGateFlags();
+  const { trialOn, smartOn, voipLookupOn, voipCVoicemailOn } = screenGateFlags({ redelivery });
   const attestationB = /-B$/.test(String(stirVerstat || ''));
-  const needsExtra = !redelivery && (trialOn || smartOn);
-  if (!attestationB && !needsExtra) return NO_SCREEN;
+  if (!attestationB && (redelivery || !(trialOn || smartOn))) return NO_SCREEN;
   if (await screenKnownCaller(from, trialOn || smartOn)) return { ...NO_SCREEN, knownCaller: true };
   if (smartOn) {
     const smart = await callSmartScreen.evaluateSmartScreen({
       from, to: opts.to, callSid: opts.callSid, attestationB, stirVerstat,
-      voipLookupOn: voipLookupOn && !redelivery,
-      voipCVoicemailOn: voipCVoicemailOn && !redelivery,
-      bypassOnly: redelivery,
+      voipLookupOn, voipCVoicemailOn, bypassOnly: redelivery,
     });
     const outcome = smartCandidateResult(smart);
     if (outcome) return outcome;
@@ -1522,9 +1520,7 @@ router.post('/voice', async (req, res) => {
     const silentVoicemailRoute = isSilentVoicemailRoute(blockResult, screenReentry, langReentry);
 
     // Replays any stored trial/smart challenge on redelivery before customer lookup.
-    const replayedScreen = await replayStoredScreenChallenge({
-      owned: voiceClaim.owned, callSid: CallSid, screenReentry, langReentry, silentVoicemailRoute,
-    });
+    const replayedScreen = await replayStoredScreenChallenge({ owned: voiceClaim.owned, callSid: CallSid, screenReentry, langReentry, silentVoicemailRoute });
     const replayedAnyChallenge = replayedScreen.replayedTrial || replayedScreen.replayedSmart;
 
     // Single customer match links call_log; 2+ matches still bypass screening.
