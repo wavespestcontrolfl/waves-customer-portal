@@ -5,6 +5,7 @@
  */
 const logger = require('../logger');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
+const { diffDateOnlyDays } = require('../../utils/date-only');
 const { toDateStr } = require('./dates');
 const { _internals: { formatUnreadEvidence } } = require('./proofreader/nightly');
 
@@ -99,17 +100,10 @@ function extractHighWasteDays(allPlans = []) {
   return rows.sort((a, b) => b.perStop - a.perStop).slice(0, 5);
 }
 
-function daysBetweenDates(fromStr, toStr) {
-  if (!fromStr || !toStr) return null;
-  const a = Date.parse(`${fmtDate(fromStr)}T12:00:00Z`);
-  const b = Date.parse(`${fmtDate(toStr)}T12:00:00Z`);
-  return Number.isNaN(a) || Number.isNaN(b) ? null : Math.round((b - a) / 86400000);
-}
-
 function buildUnplannableDayIssues(dayReplan, todayEt) {
   return (dayReplan?.unplannablePlans || []).map((p) => {
     const dateStr = fmtDate(p.service_date);
-    const lead = daysBetweenDates(todayEt, dateStr);
+    const lead = diffDateOnlyDays(todayEt, dateStr);
     const severity = lead != null && lead <= 3 ? 'high' : 'medium';
     const stops = Number(p.stop_count || 0);
     const drive = finiteNum(p.current_drive_min);
