@@ -454,6 +454,30 @@ function resolveReplyToFields(existing, parsed) {
   };
 }
 
+function buildInitialExtractedData(vendorMatch, parsed) {
+  const hasReplyHeader = Boolean(parsed.in_reply_to || parsed.has_references);
+  if (!vendorMatch && !parsed.list_unsubscribe && !hasReplyHeader) return null;
+  return JSON.stringify({
+    ...(vendorMatch ? {
+      vendor_name: vendorMatch.vendor_name,
+      vendor_domain: vendorMatch.domain,
+      expense_category: vendorMatch.expense_category,
+      primary_contact: vendorMatch.primary_contact,
+    } : {}),
+    ...(parsed.list_unsubscribe ? { list_unsubscribe: parsed.list_unsubscribe } : {}),
+    ...(hasReplyHeader ? { has_reply_header: true } : {}),
+  });
+}
+
+function withReplyHeaderMeta(parsed) {
+  if (!parsed?.in_reply_to && !parsed?.has_references) return {};
+  return {
+    extracted_data: db.raw(
+      "COALESCE(CASE WHEN extracted_data IS NOT NULL AND jsonb_typeof(extracted_data::jsonb) = 'object' THEN extracted_data::jsonb ELSE '{}'::jsonb END, '{}'::jsonb) || '{\"has_reply_header\":true}'::jsonb",
+    ),
+  };
+}
+
 async function upsertEmail(parsed, { backfill = false } = {}) {
   const skipLiveAutomation = backfill || isStaleInboundEmail(parsed);
   const existing = await db('emails').where('gmail_id', parsed.gmail_id).first();
@@ -525,15 +549,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     is_starred: parsed.is_starred,
     customer_id: customerId,
     classification: vendorMatch ? 'vendor' : null,
-    extracted_data: (vendorMatch || parsed.list_unsubscribe) ? JSON.stringify({
-      ...(vendorMatch ? {
-        vendor_name: vendorMatch.vendor_name,
-        vendor_domain: vendorMatch.domain,
-        expense_category: vendorMatch.expense_category,
-        primary_contact: vendorMatch.primary_contact,
-      } : {}),
-      ...(parsed.list_unsubscribe ? { list_unsubscribe: parsed.list_unsubscribe } : {}),
-    }) : null,
+    extracted_data: buildInitialExtractedData(vendorMatch, parsed),
     updated_at: new Date(),
   };
 
@@ -566,15 +582,20 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
       authentication_results: parsed.authentication_results || existing.authentication_results || null,
       updated_at: new Date(),
     };
-    // Update read/starred/archive label status
-    await db('emails').where('id', existing.id).update(refreshedFields);
+    // Update read/starred/archive label status (merge has_reply_header atomically via JSONB || without leaking db.raw onto refreshedExisting)
+    await db('emails').where('id', existing.id).update({ ...refreshedFields, ...withReplyHeaderMeta(parsed) });
     // Outbound copies and blocked senders never get attachment rows.
     if (!SKIPPED_STORE_ACTIONS.has(existing.auto_action)) await addMissingAttachmentRows(existing.id, parsed.attachments);
     // Decouple classification from first-insert flag (C2-28): if a prior sync
     // crashed after committing the row but before classifyEmail ran, retry
     // classification here using the refreshed row (including updated auth
     // headers) and guarded by scheduleBackgroundClassify.
-    const refreshedExisting = { ...existing, ...refreshedFields };
+    const refreshedExisting = {
+      ...existing,
+      ...refreshedFields,
+      ...(parsed.in_reply_to ? { in_reply_to: parsed.in_reply_to } : {}),
+      ...(parsed.has_references ? { has_references: true } : {}),
+    };
     if (!skipLiveAutomation && !isArchived && !existing.auto_action
       && (!existing.classification || existing.classification === 'vendor')
       && bellRecovery === 'ineligible'
@@ -977,6 +998,6 @@ function customerEmailBellEligible({ customerId, classification, listUnsubscribe
 }
 
 module.exports = {
-  syncEmails, upsertEmail, replyToInvalidOnInsert, resolveReplyToFields, customerEmailBellEligible,
+  syncEmails, upsertEmail, replyToInvalidOnInsert, resolveReplyToFields, withReplyHeaderMeta, customerEmailBellEligible,
   sweepUnclaimedCustomerEmailBells, NEVER_RING_CLASSES, isHistoryExpiredError, buildRecoveryPlan, buildRecoveryListQuery,
 };

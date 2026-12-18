@@ -95,15 +95,19 @@ function classifyRegulatoryDigestOnly(email, { haystack, isUrgent, realRegulator
 
 const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
+function parseJsonObject(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
 function mergePreservedDigestMeta(rawExtracted, nextPayload) {
   const clean = { ...(nextPayload && typeof nextPayload === 'object' ? nextPayload : {}) };
   delete clean.regulatory_digest_routed_at;
   delete clean.regulatory_digest_reason;
-  let prev = rawExtracted && typeof rawExtracted === 'object' ? rawExtracted : null;
-  if (!prev && typeof rawExtracted === 'string' && rawExtracted.trim()) {
-    try { prev = JSON.parse(rawExtracted); } catch { prev = null; }
-  }
-  const ts = prev && typeof prev.regulatory_digest_routed_at === 'string' ? prev.regulatory_digest_routed_at : '';
+  const prev = parseJsonObject(rawExtracted);
+  if (prev?.has_reply_header === true) clean.has_reply_header = true;
+  const ts = typeof prev?.regulatory_digest_routed_at === 'string' ? prev.regulatory_digest_routed_at : '';
   if (!ISO_TS_RE.test(ts) || !Number.isFinite(Date.parse(ts))) return clean;
   return {
     ...clean,

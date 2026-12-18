@@ -99,6 +99,7 @@ const SELECTORS = [
   // is the env change below after a replay on the new pinned version.
   { key: 'TYPESAFE_JEV', env: 'MODEL_TYPESAFE_JEV', description: 'Typed decisions (TypeSafe Jev, pinned; dark behind GATE_TYPED_DECISIONS)', accepts: { providers: ['typesafe'], cap: 'decision' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'decision-only model; pin a new jev-N.N.N via MODEL_TYPESAFE_JEV after a replay, no picker discovery' } },
   { key: 'CLOUDFLARE_CLEF', env: 'MODEL_CLOUDFLARE_CLEF', description: 'Typed decisions, second provider (Cloudflare Clef on Workers AI; dark behind GATE_TYPED_DECISIONS_CLEF)', accepts: { providers: ['cloudflare'], cap: 'decision' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'decision-only model; clef-flash or clef via MODEL_CLOUDFLARE_CLEF, no picker discovery' } },
+  { key: 'GEMINI_DECISION', env: 'MODEL_GEMINI_DECISION', description: 'Google Gemini Decisions API (v1beta/decisions; email front-door router behind GATE_EMAIL_DECISION_ROUTER)', accepts: { providers: ['gemini'], cap: 'decision' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'decision-only model; gemini-decision-2 via MODEL_GEMINI_DECISION, no picker discovery' } },
   { key: 'SMS_SCHEDULING_DECIDE', env: 'MODEL_SMS_SCHEDULING_DECIDE', description: 'SMS scheduling decide step (owner ruling 2026-10-02: one model, Sonnet 5.5; shadow behind GATE_SMS_SCHEDULING_DECIDE)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'AUTO_DISPATCH_PROOFREADER', env: 'MODEL_AUTO_DISPATCH_PROOFREADER', description: 'Auto-dispatch move proofreader (owner 2026-10-09: reads the customer record before an automatic move; the nightly run asks it behind GATE_AUTO_DISPATCH_PROOFREADER, and only an allow moves the visit; also the replay script)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   // deep: true — its only call site (report-ask-ai.js, TEXT_POLICIES.reportAsk)
@@ -176,6 +177,7 @@ const ROUTE_SELECTOR = {
   lawnDiagnosisPerceptionBackup: 'OPENAI_LAWN_ASSESSMENT',
   typedDecision: 'TYPESAFE_JEV',
   typedDecisionClef: 'CLOUDFLARE_CLEF',
+  geminiDecision: 'GEMINI_DECISION',
   callSoundCheck: 'GEMINI_CALL_SOUND_CHECK',
   truckPhotoCheck: 'GEMINI_TRUCK_PHOTO_CHECK',
 };
@@ -395,6 +397,7 @@ const LANES = [
   L('lead_triage', 'Lead triage classification', 'lead-triage.js', 'fastText', R('leadClassify'), T('FAST'), { inbound: true }),
   L('churn_classify', 'Churn-reason classification', 'churn-classifier.js', 'fastText', R('churnClassify'), T('FAST'), { inbound: true }),
   L('email_classify', 'Inbound email classification', 'email/email-classifier.js', 'fastText', P('emailClassify', 'primary'), P('emailClassify', 'fallback'), { inbound: true }),
+  L('email_classify_router', 'Inbound email front-door router (Gemini Decision 2)', 'email/email-decision-router.js', 'fastText', R('geminiDecision'), null, { inbound: true, note: 'GATE_EMAIL_DECISION_ROUTER off|shadow|live' }),
   L('sms-commitment-fulfillment', 'SMS completion verification', 'sms-commitment-fulfillment.js', 'deep', P('highStakes', 'primary'), P('highStakes', 'fallback'), { inbound: true }),
   L('sms-commitment-thread-close', 'SMS follow-up closed by a later text', 'sms-commitment-thread-close.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
   L('call-commitment-contact-check', 'Call promise kept-by-contact check', 'call-commitment-contact-check.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
@@ -787,6 +790,7 @@ const LANE_AREA = {
   invoice_summary: 'reports',
   wdo_appt_brief: 'reports',
   email_classify: 'email',
+  email_classify_router: 'email',
   email_reply: 'email',
   bounce_rescue: 'email',
   invoice_pdf: 'email',
@@ -961,6 +965,7 @@ const LANE_DESCRIBE = {
   invoice_summary: 'Summarises an invoice in plain words',
   wdo_appt_brief: 'Briefs a WDO appointment',
   email_classify: 'Sorts inbound email',
+  email_classify_router: 'Pre-filters clear junk, newsletters, and system mail before Opus email sorting',
   email_reply: 'Drafts email replies',
   bounce_rescue: 'Fixes a bounced address',
   invoice_pdf: 'Reads vendor invoice PDFs',

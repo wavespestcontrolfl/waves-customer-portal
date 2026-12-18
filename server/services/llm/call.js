@@ -34,6 +34,7 @@ const { PROVIDER, MODEL_CATALOG } = require('../../config/models');
 const { anthropicMaxTokens, anthropicEffortFor } = require('./anthropic-wire');
 const agentContext = require('../agent-control/context');
 const { anthropicOnlyLane } = require('./max-plan-lanes');
+const { GEMINI_DECISIONS_API, geminiDecisionModel, runGeminiDecision } = require('./gemini-decision');
 const circuitBreaker = require('./circuit-breaker');
 // Top-level (not lazy) so the ledger shares this module's agent-control
 // context instance; every use below is wrapped so it can never break a call.
@@ -622,6 +623,13 @@ async function callWorkersAIDecision({ model, state, questions, images, timeoutM
   }
 }
 
+async function callGeminiDecision(args = {}) {
+  return runGeminiDecision(args, {
+    failedLeg, usageOf, recordLedgerCall, ledgerIdOf, abortAfter, isTimeoutError, nowMs, elapsedMs,
+    observeLlmDispatch: spendWriteGuard.observeLlmDispatch,
+  });
+}
+
 // ── Gemini ────────────────────────────────────────────────────────────
 // Every text part of the first Gemini candidate, joined. Gemini 3.x Flash is a
 // thinking model: a thought part can precede the answer part, so parts[0].text
@@ -914,6 +922,21 @@ function notifyIncomplete(onIncomplete, result, route) {
  *            existing injected clients and deterministic tests without bypassing
  *            the router; laneId / promptVersion only label the call-ledger row).
  */
+function dispatchGeminiRoute(route, args) {
+  if (geminiDecisionModel(route.model)) {
+    if (!args.questions || typeof args.questions !== 'object' || Array.isArray(args.questions)) {
+      return { ok: false, reason: 'gemini_decision_requires_questions' };
+    }
+    if (args.images?.length || args.documents?.length || args.audio?.length) {
+      return { ok: false, reason: 'gemini_decision_unsupported_media' };
+    }
+    return callGeminiDecision(args);
+  }
+  if (args.questions) return { ok: false, reason: 'gemini_text_no_questions' };
+  if (args.documents?.length) return { ok: false, reason: 'unsupported_pdf_provider' };
+  return callGemini(args);
+}
+
 async function dispatch(route, payload = {}) {
   if (!route || !route.provider || !route.model) return { ok: false, reason: 'no_route' };
   const args = { model: route.model, ...payload };
@@ -922,9 +945,7 @@ async function dispatch(route, payload = {}) {
   if (args.audio && route.provider !== PROVIDER.GEMINI) return { ok: false, reason: 'unsupported_audio_provider' };
   switch (route.provider) {
     case PROVIDER.OPENAI: return callOpenAI(args);
-    case PROVIDER.GEMINI:
-      if (args.documents?.length) return { ok: false, reason: 'unsupported_pdf_provider' };
-      return callGemini(args);
+    case PROVIDER.GEMINI: return dispatchGeminiRoute(route, args);
     // `route.effort` (a models.js TEXT_POLICIES leg / ROUTES entry field,
     // e.g. newsletterWriter's primary) reaches ONLY the Anthropic leg —
     // OpenAI/Gemini have no equivalent concept and callOpenAI/callGemini
@@ -1028,14 +1049,26 @@ function credentialForPayload(provider, payload = {}) {
   return circuitBreaker.providerCredential(provider);
 }
 
+const PINNED_MODEL_GUARDS = Object.freeze({
+  typesafe: (model) => TYPESAFE_PINNED_MODEL_RE.test(model),
+  cloudflare: (model) => workersAiDecisionModel(model),
+});
+
+function capsMatchDecisionPayload(caps, payload) {
+  const isDecisionOnly = caps.includes('decision') && !caps.includes('text');
+  if (isDecisionOnly) return Boolean(payload.questions && typeof payload.questions === 'object' && !Array.isArray(payload.questions));
+  return !payload.questions;
+}
+
 function modelSupportsPayload(route, payload) {
-  if (route.provider === 'typesafe' && !TYPESAFE_PINNED_MODEL_RE.test(route.model)) return false;
-  if (route.provider === 'cloudflare' && !workersAiDecisionModel(route.model)) return false;
+  const guard = PINNED_MODEL_GUARDS[route.provider];
+  if (guard && !guard(route.model)) return false;
   // Require affirmative capability evidence from MODEL_CATALOG before short-circuiting
   // an open primary onto a backup (ordinary fallback after a primary failure still runs).
   const entry = MODEL_CATALOG?.[route.model];
   if (!entry || (entry.provider && entry.provider !== route.provider)) return false;
   const caps = Array.isArray(entry.caps) ? entry.caps : [];
+  if (!capsMatchDecisionPayload(caps, payload)) return false;
   if ((payload.images?.length || payload.documents?.length) && !caps.includes('vision')) return false;
   return true;
 }
@@ -1276,6 +1309,7 @@ module.exports = {
   callAnthropic,
   callTypeSafe,
   callWorkersAIDecision,
+  callGeminiDecision,
   dispatch,
   dispatchWithFallback,
   extractOpenAIText,
@@ -1285,11 +1319,13 @@ module.exports = {
   parseLooseJson,
   providerErrorReason,
   OPENAI_RESPONSES_API,
+  GEMINI_DECISIONS_API,
   TYPESAFE_SYSTEMONE_API,
   TYPESAFE_PINNED_MODEL_RE,
   WORKERS_AI_ACCOUNTS_API,
   CLEF_MAX_IMAGES,
   CLEF_IMAGES_BUDGET_BYTES,
   workersAiDecisionModel,
+  geminiDecisionModel,
   geminiUrl,
 };
