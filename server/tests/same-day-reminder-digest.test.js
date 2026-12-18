@@ -946,15 +946,18 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
     // 6. Bounce recovery DB lookup failure hands off to office and continues recovering remaining members
     const recoverOk = jest.fn(async () => {});
     const bounceHandoff = jest.fn(async () => true);
-    db.mockImplementation((table) => ({
-      where(obj) { this._sid = obj?.scheduled_service_id || obj?.id; return this; },
-      first: jest.fn(async () => {
-        if (this._sid === 'svc-err') throw new Error('db timeout');
-        return table === 'appointment_reminders'
-          ? { scheduled_service_id: 'svc-ok', customer_id: 'cust-1', appointment_time: slotOrig.toISOString(), service_type: 'Quarterly Pest', cancelled: false }
-          : { id: 'svc-ok', status: 'confirmed', is_held: false };
-      }),
-    }));
+    db.mockImplementation((table) => {
+      let sid = null;
+      return {
+        where(obj) { sid = obj?.scheduled_service_id || obj?.id; return this; },
+        first: jest.fn(async () => {
+          if (sid === 'svc-err') throw new Error('db timeout');
+          return table === 'appointment_reminders'
+            ? { scheduled_service_id: 'svc-ok', customer_id: 'cust-1', appointment_time: slotOrig.toISOString(), service_type: 'Quarterly Pest', cancelled: false }
+            : { id: 'svc-ok', status: 'confirmed', is_held: false };
+        }),
+      };
+    });
     await recoverBouncedDigestSms({
       audit: { metadata: { digest_members: [{ scheduled_service_id: 'svc-err', rendered_slot_ms: slotOrig.getTime() }, { scheduled_service_id: 'svc-ok', rendered_slot_ms: slotOrig.getTime() }] } },
       kind: '24h', customerId: 'cust-1',
