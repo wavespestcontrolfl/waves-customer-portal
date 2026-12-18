@@ -861,9 +861,20 @@ async function triggerNightlyAuditEmail(isCatchUpTick) {
   }
 }
 
+async function runMultidayShadowSafely() {
+  try {
+    if (require('../config/feature-gates').autoDispatchMultidaySolverMode() !== 'off') {
+      await require('./auto-dispatch/multiday-shadow-runner').runMultidayShadowIfEnabled({ now: new Date() });
+    }
+  } catch (shadowErr) {
+    logger.warn(`[multiday-solver] shadow run failed (non-blocking): ${shadowErr.message}`);
+  }
+}
+
 async function runDayReplanNightlyWithAudit(runReplan) {
   // Call-time read so a Railway var flip takes effect on the next tick.
   if (require('../config/feature-gates').dayReplanMode() === 'off') {
+    await runMultidayShadowSafely();
     await triggerNightlyAuditEmail(false);
     return;
   }
@@ -879,6 +890,7 @@ async function runDayReplanNightlyWithAudit(runReplan) {
   // once its moves commit (never send an incomplete audit from the losing worker).
   const losingWorker = outerOutcome && outerOutcome.skipped === true && outerOutcome.reason === 'lease_held';
   if (!losingWorker) {
+    await runMultidayShadowSafely();
     try {
       await triggerNightlyAuditEmail(false);
     } catch (emailErr) {

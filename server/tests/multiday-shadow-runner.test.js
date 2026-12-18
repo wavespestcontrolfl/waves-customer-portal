@@ -1,0 +1,64 @@
+'use strict';
+
+const featureGates = require('../config/feature-gates');
+const { runMultidayShadowIfEnabled } = require('../services/auto-dispatch/multiday-shadow-runner');
+
+describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
+  test('gate parser defaults to off, rejects non-shadow truthy values, and skips all DB reads when off', async () => {
+    const prev = process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+    try {
+      delete process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+      expect(featureGates.autoDispatchMultidaySolverMode()).toBe('off');
+      process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = 'true';
+      expect(featureGates.autoDispatchMultidaySolverMode()).toBe('off');
+      process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = 'shadow';
+      expect(featureGates.autoDispatchMultidaySolverMode()).toBe('shadow');
+
+      delete process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+      const throwingConn = jest.fn(() => { throw new Error('must not query DB when gate is off'); });
+      const res = await runMultidayShadowIfEnabled({ conn: throwingConn, now: new Date('2026-12-18T09:40:00Z') });
+      expect(res).toEqual({ status: 'off' });
+      expect(throwingConn).not.toHaveBeenCalled();
+    } finally {
+      if (prev === undefined) delete process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+      else process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = prev;
+    }
+  });
+
+  test('shadow mode fails closed (degraded=true, 0 moves) when blackout/calendar guards cannot be read', async () => {
+    const prev = process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+    try {
+      process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = 'shadow';
+      const mockConn = (table) => {
+        if (table === 'schedule_blackout_dates' || table === 'system_settings') {
+          throw new Error('simulated DB read outage');
+        }
+        const rows = table === 'technicians'
+          ? [{ id: 'tech-1', name: 'Adam', shift_start: '08:00', shift_end: '17:00', work_days: [3, 4, 5, 6, 0] }]
+          : table === 'scheduled_services'
+            ? [
+              { id: 's-1', scheduled_date: '2026-12-24', window_start: '09:00', window_end: '11:00', technician_id: 'tech-1', customer_id: 'c-1', lat: 27.588, lng: -82.426, service_type: 'Pest Control', is_recurring: true },
+              { id: 's-2', scheduled_date: '2026-12-24', window_start: '11:00', window_end: '13:00', technician_id: null, customer_id: 'c-2', lat: null, lng: null, service_type: 'Pest Control', is_recurring: true },
+            ]
+            : [];
+        const chain = {
+          leftJoin: () => chain, where: () => chain, whereNull: () => chain, whereNotNull: () => chain,
+          whereIn: () => chain, whereBetween: () => chain, whereRaw: () => chain,
+          select: () => (table === 'technicians' ? Promise.resolve(rows) : chain),
+          limit: () => Promise.resolve(rows),
+          first: () => Promise.resolve(null),
+          then: (res, rej) => Promise.resolve(rows).then(res, rej),
+        };
+        return chain;
+      };
+      const res = await runMultidayShadowIfEnabled({ conn: mockConn, now: new Date('2026-12-18T09:40:00Z'), horizonDays: 10 });
+      expect(res.status).toBe('shadow');
+      expect(res.degraded).toBe(true);
+      expect(res.moves).toEqual([]);
+      expect(res.lockedUnits).toBe(2);
+    } finally {
+      if (prev === undefined) delete process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+      else process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = prev;
+    }
+  });
+});

@@ -1,0 +1,250 @@
+'use strict';
+
+/**
+ * Read-only shadow runner for Waves' pure-Node Multi-Day Group Solver
+ * (GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = off | shadow; $0/mo, zero DB writes, zero comms).
+ */
+const db = require('../../models/db');
+const logger = require('../logger');
+const { autoDispatchMultidaySolverMode } = require('../../config/feature-gates');
+const { etDateString, parseETDateTime } = require('../../utils/datetime-et');
+const { dateOnlyWeekday } = require('../../utils/date-only');
+const { toDateStr, shiftDateStr } = require('./dates');
+const { HQ, resolveGeo } = require('./geo');
+const { stopPlanningMinutes } = require('./route-model');
+const { isEligibleForAutoDispatch, lapsedPlanKeys, planKey } = require('./eligibility');
+const { getAutoDispatchConfig } = require('./config');
+const routeTiers = require('./route-tiers');
+const flexTier = require('./flex-tier');
+const moveLimit = require('./move-limit');
+const { loadRunOffIds } = require('./reminder-off');
+const { loadProofreaderHoldIds } = require('./proofreader-hold-lock');
+const { loadManualSmsTimePromiseIds } = require('./manual-sms-lock');
+const { isLawnCareService, blockedWeekdays } = require('./mowing-days');
+const { normalizePreferences } = require('./preferences');
+const { mergeEffectiveSecondary } = require('../property-preferences-store');
+const { getBlackoutDates } = require('../scheduling/blackout-dates');
+const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
+const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
+const { applyAssignable, absentTechDays } = require('../technician-eligibility');
+const { excludeHeld } = require('../visit-hold');
+const { solveMultiDaySchedule } = require('./multiday-group-solver');
+
+const HORIZON_DAYS = 30;
+const ASSESSMENT_RE = /\bassessment\b/i;
+const FREEZE_MS_24H = flexTier.FLEX_TIER_FREEZE_HOURS_24H * 3600000;
+
+function hhmmMin(hhmm) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || '').trim());
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+function buildTechDays(techs, { startDate, endDate, blackouts, absentSet, startPoints }) {
+  const days = [];
+  for (let d = startDate; d <= endDate; d = shiftDateStr(d, 1)) {
+    const weekday = dateOnlyWeekday(d);
+    for (const t of techs) {
+      const sMin = hhmmMin(t.shift_start);
+      const eMin = hhmmMin(t.shift_end);
+      days.push({
+        date: d, technicianId: String(t.id), weekday,
+        isBlackout: !blackouts || !absentSet || blackouts.has(d) || absentSet.has(`${t.id}:${d}`),
+        startPoint: (startPoints && homeFromMap(startPoints, t.id)) || HQ,
+        maxWorkMin: sMin != null && eMin != null && eMin > sMin ? eMin - sMin : 540,
+      });
+    }
+  }
+  return days;
+}
+
+function buildBounds(row, { anchorMap, neighborMap, todayEt }) {
+  const anchor = routeTiers.resolveAnchor(row, anchorMap);
+  if (!anchor) return null;
+  const neighbors = neighborMap ? (neighborMap.get(row.id) ?? neighborMap.get(String(row.id))) : null;
+  const win = flexTier.flexTierMoveWindow({ origDate: row.scheduled_date, anchorDate: anchor, today: todayEt, neighbors, radiusDays: flexTier.flexRadiusDaysFor(row) });
+  if (!win || !win.dateFrom || !win.dateTo || win.dateFrom > win.dateTo) return null;
+  const floor = shiftDateStr(todayEt, routeTiers.MIN_DESTINATION_DAYS_OUT);
+  const minDate = win.dateFrom > floor ? win.dateFrom : floor;
+  return minDate <= win.dateTo ? { minDate, maxDate: win.dateTo } : null;
+}
+
+function withinOwnFreeze(row, nowDate) {
+  const dateStr = toDateStr(row.scheduled_date);
+  const start = row.window_start ? String(row.window_start).slice(0, 5) : null;
+  if (!dateStr || !start) return true;
+  const at = parseETDateTime(`${dateStr}T${start}`);
+  return Number.isNaN(at.getTime()) || (at.getTime() - nowDate.getTime()) <= FREEZE_MS_24H;
+}
+
+function rowBaseLocked(row, guards) {
+  if (row.auto_dispatch_locked || row.auto_dispatch_excluded || row.customer_asked_time) return true;
+  if (row.customer_pick_by && new Date(row.customer_pick_by).getTime() > guards.nowDate.getTime()) return true;
+  if (ASSESSMENT_RE.test(String(row.service_type || '')) || withinOwnFreeze(row, guards.nowDate)) return true;
+  return !isEligibleForAutoDispatch(row, { today: guards.todayEt, lockBoundary: guards.todayEt, guardMode: 'flex' }).eligible;
+}
+
+function isRowLocked(row, guards, bounds) {
+  if (guards.degraded || !bounds || rowBaseLocked(row, guards)) return true;
+  const id = String(row.id);
+  const lockedSets = [guards.frozenIds, guards.reminderOffIds, guards.proofreaderIds, guards.manualSmsIds];
+  return guards.lapsedPlans.has(planKey(row))
+    || moveLimit.atLimit(guards.moveCounts, row.id, guards.config)
+    || lockedSets.some((s) => s.has(id));
+}
+
+function stopPrefConstraints(row, guards) {
+  const primary = guards.prefByCust.get(String(row.customer_id)) || null;
+  const override = row.property_id != null ? guards.overrideByProp.get(String(row.property_id)) : null;
+  const prefRow = override ? mergeEffectiveSecondary(primary, override, row.customer_id) : primary;
+  if (!prefRow) return { blockedWeekdays: [], allowedWeekdays: null, blackoutStart: null, blackoutEnd: null };
+  const norm = normalizePreferences(prefRow, row.service_type);
+  const blocked = isLawnCareService(row.service_type) && prefRow.mowing_days
+    ? [...blockedWeekdays(prefRow.mowing_days, norm.preferred_day_indexes)] : [];
+  return {
+    blockedWeekdays: blocked,
+    allowedWeekdays: norm.preferred_day_indexes.length ? norm.preferred_day_indexes : null,
+    blackoutStart: norm.blackout ? norm.blackout.start : null,
+    blackoutEnd: norm.blackout ? norm.blackout.end : null,
+  };
+}
+
+function coVisitKeyOf(row) {
+  if (row.visit_id != null) return `v:${row.visit_id}`;
+  if (row.customer_id == null || !row.window_start) return null;
+  return `c:${row.customer_id}:${row.property_id ?? ''}:${row.window_start}:${row.window_end || ''}`;
+}
+
+function toSolverStop(row, guards) {
+  const serviceDate = toDateStr(row.scheduled_date);
+  if (!serviceDate) return null;
+  const geo = resolveGeo(row);
+  const bounds = buildBounds(row, guards);
+  const unassigned = row.technician_id == null;
+  return {
+    id: String(row.id), serviceDate, technicianId: unassigned ? null : String(row.technician_id),
+    seriesKey: flexTier.seriesKeyOf(row), lat: geo ? geo.lat : null, lng: geo ? geo.lng : null,
+    durationMin: stopPlanningMinutes(row),
+    locked: !geo || unassigned || isRowLocked(row, guards, bounds),
+    minDate: bounds?.minDate || serviceDate, maxDate: bounds?.maxDate || serviceDate,
+    skipWeekends: row.skip_weekends === true, coVisitKey: coVisitKeyOf(row),
+    ...stopPrefConstraints(row, guards),
+  };
+}
+
+async function loadPerDateLocks(conn, rows, nowDate) {
+  const byDate = new Map();
+  for (const r of rows) {
+    const d = toDateStr(r.scheduled_date);
+    if (!byDate.has(d)) byDate.set(d, []);
+    byDate.get(d).push(r);
+  }
+  const proofreaderIds = new Set();
+  const manualSmsIds = new Set();
+  for (const [d, list] of byDate.entries()) {
+    const [held, smsLocked] = await Promise.all([
+      loadProofreaderHoldIds(conn, list, d).catch(() => new Set(list.map((r) => r.id))),
+      loadManualSmsTimePromiseIds(conn, list, d, nowDate).catch(() => new Set(list.map((r) => r.id))),
+    ]);
+    for (const id of held) proofreaderIds.add(String(id));
+    for (const id of smsLocked) manualSmsIds.add(String(id));
+  }
+  return { proofreaderIds, manualSmsIds };
+}
+
+async function loadEffectivePrefMaps(conn, rows) {
+  const custIds = [...new Set(rows.map((r) => r.customer_id).filter(Boolean))];
+  const propIds = [...new Set(rows.map((r) => r.property_id).filter(Boolean))];
+  if (!custIds.length) return { failed: false, prefByCust: new Map(), overrideByProp: new Map() };
+  try {
+    const [primaryRows, overrideRows] = await Promise.all([
+      conn('property_preferences').whereIn('customer_id', custIds)
+        .select('customer_id', 'preferred_day', 'preferred_time', 'mowing_days', 'blackout_start', 'blackout_end', 'contact_preference'),
+      propIds.length
+        ? conn('property_preference_overrides').whereIn('property_id', propIds).select('property_id', 'customer_id', 'overrides', 'updated_at')
+        : [],
+    ]);
+    return {
+      failed: false,
+      prefByCust: new Map((primaryRows || []).map((p) => [String(p.customer_id), p])),
+      overrideByProp: new Map((overrideRows || []).map((o) => [String(o.property_id), o])),
+    };
+  } catch {
+    return { failed: true, prefByCust: new Map(), overrideByProp: new Map() };
+  }
+}
+
+async function loadShadowGuards(conn, rows, nowDate, todayEt, calendarFailed) {
+  const ids = rows.map((r) => r.id);
+  const config = getAutoDispatchConfig();
+  const hasRows = ids.length > 0;
+  const [freeze, anchorMap, neighborMap, reminderOffIds, prefs, perDateLocks, lapsedPlans, moveCounts] = await Promise.all([
+    hasRows ? routeTiers.loadReminderFreeze(conn, ids, nowDate, flexTier.FLEX_TIER_FREEZE_HOURS_24H, { lock24h: true, toldLock: true, anyPromise: true }) : { frozen: new Set(), failed: false },
+    hasRows ? routeTiers.loadAnchorMap(conn, ids) : new Map(),
+    hasRows ? flexTier.loadSeriesNeighbors(conn, rows, { withRadius: true }) : new Map(),
+    hasRows ? loadRunOffIds(conn, rows) : new Set(),
+    loadEffectivePrefMaps(conn, rows),
+    loadPerDateLocks(conn, rows, nowDate),
+    hasRows ? lapsedPlanKeys(rows, conn).catch(() => null) : new Set(),
+    hasRows ? moveLimit.loadMoveCounts(conn, ids, config) : new Map(),
+  ]);
+  const failed = [
+    calendarFailed, freeze?.failed, anchorMap === null, neighborMap === null,
+    reminderOffIds === null, prefs.failed, lapsedPlans === null, moveCounts === null,
+  ];
+  return {
+    todayEt, nowDate, config, degraded: failed.some(Boolean),
+    frozenIds: new Set([...(freeze?.frozen || [])].map(String)),
+    reminderOffIds: new Set([...(reminderOffIds || [])].map(String)),
+    lapsedPlans: lapsedPlans || new Set(), moveCounts, ...perDateLocks, anchorMap, neighborMap,
+    prefByCust: prefs.prefByCust, overrideByProp: prefs.overrideByProp,
+  };
+}
+
+async function loadShadowSnapshot(conn, nowDate, horizonDays = HORIZON_DAYS) {
+  const todayEt = etDateString(nowDate);
+  const startDate = shiftDateStr(todayEt, 1);
+  const endDate = shiftDateStr(todayEt, horizonDays);
+  const [rows, techs, blackouts] = await Promise.all([
+    excludeHeld(
+      conn('scheduled_services').leftJoin('customers as c', 'c.id', 'scheduled_services.customer_id')
+        .whereNull('c.deleted_at').whereIn('scheduled_services.status', ['pending', 'confirmed'])
+        .whereNotNull('scheduled_services.window_start').where(bookedVisitOrLiveHold)
+        .whereBetween('scheduled_services.scheduled_date', [startDate, endDate]),
+      'scheduled_services',
+    ).select(
+      'scheduled_services.*', 'c.active as customer_active', 'c.latitude as customer_latitude', 'c.longitude as customer_longitude',
+      'c.address_line1 as customer_address_line1', 'c.address_line2 as customer_address_line2',
+      'c.city as customer_city', 'c.state as customer_state', 'c.zip as customer_zip',
+    ).limit(5000),
+    applyAssignable(conn('technicians')).select('id', 'name', 'shift_start', 'shift_end', 'work_days'),
+    getBlackoutDates(startDate, endDate, conn, { strict: true }).catch(() => null),
+  ]);
+  const techIds = techs.map((t) => t.id);
+  const [startPoints, absentSet] = await Promise.all([
+    loadTechStartPoints(conn, techIds).catch(() => null),
+    absentTechDays(conn, { dateFrom: startDate, dateTo: endDate, technicianIds: techIds }).catch(() => null),
+  ]);
+  const guards = await loadShadowGuards(conn, rows, nowDate, todayEt, blackouts === null || absentSet === null || startPoints === null);
+  return {
+    todayEt, degraded: guards.degraded,
+    days: buildTechDays(techs, { startDate, endDate, blackouts, absentSet, startPoints }),
+    stops: rows.map((r) => toSolverStop(r, guards)).filter(Boolean),
+  };
+}
+
+async function runMultidayShadowIfEnabled({ conn = db, now = new Date(), horizonDays = HORIZON_DAYS, solverOptions = {} } = {}) {
+  const mode = autoDispatchMultidaySolverMode();
+  if (mode === 'off') return { status: 'off' };
+  const snapshot = await loadShadowSnapshot(conn, now, horizonDays);
+  const result = solveMultiDaySchedule({ stops: snapshot.stops, days: snapshot.days, todayEt: snapshot.todayEt, options: solverOptions });
+  const swaps = result.operations.filter((o) => o.type === 'exchange').length;
+  const sample = result.moves.slice(0, 3).map((m) => `${m.serviceId}:${m.fromDate}->${m.toDate}`).join(',');
+  logger.info(
+    `[multiday-solver] shadow mode=${mode} degraded=${snapshot.degraded} stops=${snapshot.stops.length} movable=${result.movableUnits} locked=${result.lockedUnits} `
+    + `beforeMin=${result.before.totalDriveMin} afterMin=${result.after.totalDriveMin} savedMin=${result.savedDriveMin} `
+    + `moves=${result.moves.length} swaps=${swaps} clearedLightDays=${result.clearedLightDays} ms=${result.elapsedMs}${sample ? ` sample=${sample}` : ''}`,
+  );
+  return { status: 'shadow', mode, degraded: snapshot.degraded, ...result };
+}
+
+module.exports = { runMultidayShadowIfEnabled, loadShadowSnapshot };
