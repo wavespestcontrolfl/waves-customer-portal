@@ -178,9 +178,12 @@ const DUPLICATE_OWNER_LEG = `
 `;
 
 // conn: the caller's connection (the retention sweep's live check passes its own); defaults to the app db.
-async function loadUnkeptPromises(conn, { limit = MAX_ROWS, includeAskedSource = false } = {}) {
+async function loadUnkeptPromises(conn, { limit = MAX_ROWS, includeAskedSource = false, since = null } = {}) {
   const q = conn || db;
   const { PLACEHOLDER_NAME_SQL_RE } = require('./call-commitments');
+  const sinceClause = since ? 'AND c.created_at >= :since' : '';
+  const bindings = { graceHours: GRACE_HOURS, placeholderRe: PLACEHOLDER_NAME_SQL_RE };
+  if (since) bindings.since = since instanceof Date ? since.toISOString() : since;
   const { rows } = await q.raw(
     `
     SELECT c.id, c.created_at, c.customer_id, c.disposition,
@@ -200,6 +203,7 @@ async function loadUnkeptPromises(conn, { limit = MAX_ROWS, includeAskedSource =
     FROM call_log c
     LEFT JOIN customers cu ON cu.id = c.customer_id
     WHERE c.created_at < now() - (:graceHours * interval '1 hour')
+      ${sinceClause}
       -- No lower date bound: an unresolved promise leaves this lane only
       -- when fulfilled, never merely because its call aged past 30 days.
       -- The PROMISE signal is required: decideDisposition maps a mere
@@ -221,9 +225,9 @@ async function loadUnkeptPromises(conn, { limit = MAX_ROWS, includeAskedSource =
       ${commitmentsHandoffClause('send_estimate')}
     -- Newest-first (codex r11): oldest-first pinned the same backlog ten
     -- forever while newer broken promises hid in the overflow count.
-    ORDER BY c.created_at DESC
+    ORDER BY c.created_at DESC, c.id DESC
     `,
-    { graceHours: GRACE_HOURS, placeholderRe: PLACEHOLDER_NAME_SQL_RE },
+    bindings,
   );
   // A promise is kept only when the candidate estimate(s) sent after this call
   // cover EVERY required service line the caller asked about (fail-safe: only

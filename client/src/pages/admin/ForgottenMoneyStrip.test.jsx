@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ForgottenMoneyStrip from './ForgottenMoneyStrip';
 import { adminFetch } from '../../utils/admin-fetch';
@@ -83,5 +83,18 @@ describe('ForgottenMoneyStrip', () => {
     const callLinks = screen.getAllByRole('link', { name: 'Open call' });
     expect(callLinks[0]).toHaveAttribute('href', '/admin/communications#tab=calls&call=call-201');
     expect(callLinks[1]).toHaveAttribute('href', '/admin/communications#tab=calls&call=call-301');
+  });
+
+  it('offers Show all when a bucket has more items than shown and fetches expanded limit', async () => {
+    const truncated = {
+      ...PAYLOAD,
+      totalCount: 41,
+      summary: { ...PAYLOAD.summary, stuckOnSiteCount: 41 },
+    };
+    adminFetch.mockResolvedValueOnce(truncated).mockResolvedValueOnce(truncated);
+    render(<ForgottenMoneyStrip enabled />);
+    const btn = await screen.findByRole('button', { name: 'Show all (41)' });
+    fireEvent.click(btn);
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/forgotten-money?limit=200'));
   });
 });

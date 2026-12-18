@@ -32,7 +32,7 @@ const {
   LIVE_DECISION_SELECT,
 } = require('./call-booking-miss-watchdog');
 const { AGREED_ONE_TIME_JOB_ALERT_PREFIX } = require('./call-one-time-job');
-const { askedServiceLinesRequired, estimateServiceLines, serviceLinesConflict } = require('./call-estimate-service-match');
+const { askedServiceLinesRequired, estimateServiceLines, linesOfServiceName, serviceLinesConflict } = require('./call-estimate-service-match');
 const { listOpenCommitments, pagerRows } = require('./call-commitments');
 const { _private: { loadUnkeptPromises } } = require('./promised-estimate-watcher');
 
@@ -42,7 +42,7 @@ const ALERT_AREA = 'Schedule';
 const CALL_LOOKBACK_DAYS = 14;
 const QUOTE_GRACE_HOURS = 24;
 const DEFAULT_LIMIT = 25;
-const MAX_LIMIT = 50;
+const MAX_LIMIT = 200;
 const DETAIL_LIMIT = 6;
 const COMMITMENT_PAGE_SIZE = 200;
 const COMMITMENT_MAX_PAGES = 10;
@@ -111,6 +111,7 @@ async function loadStuckOnSite(conn, todayEt, limit) {
         .whereIn('i.status', ['paid', 'prepaid']);
     })
     .orderBy('s.scheduled_date', 'desc')
+    .orderBy('s.id', 'desc')
     .select(
       's.id', 's.customer_id', 's.scheduled_date', 's.service_type', 's.estimated_price',
       'c.first_name', 'c.last_name', 'c.email', 'c.phone',
@@ -230,7 +231,7 @@ async function loadDroppedBookings(conn, callSince, now, limit) {
   });
 
   const items = openMisses
-    .sort((a, b) => new Date(b.call.created_at) - new Date(a.call.created_at))
+    .sort((a, b) => (new Date(b.call.created_at) - new Date(a.call.created_at)) || String(b.call.id).localeCompare(String(a.call.id)))
     .slice(0, limit)
     .map(({ call: r, slot }) => {
       const v2 = parseJson(r.ai_extraction_enriched) || {};
@@ -281,19 +282,24 @@ async function listAllOpenEstimateCommitments(conn, callSince, now) {
   return all;
 }
 
-function collectCommitmentQuotes(rows, { minMs, maxMs, now }) {
+function isEligibleCommitmentQuote(r, minMs, now) {
+  if (!r.overdue) return false;
+  const callMs = new Date(r.call_started_at || r.created_at).getTime();
+  if (!Number.isFinite(callMs) || callMs < minMs) return false;
+  if (r.snoozed_until && new Date(r.snoozed_until) > now) return false;
+  const contactPhone = r.phone || (String(r.direction || '').startsWith('outbound') ? r.to_phone : r.from_phone);
+  return !isInternalTestContact({
+    customerId: r.customer_id,
+    firstName: r.customer_first_name,
+    lastName: r.customer_last_name,
+    phone: contactPhone,
+  });
+}
+
+function collectCommitmentQuotes(rows, { minMs, now }) {
   const byCallId = new Map();
   for (const r of pagerRows(rows || [])) {
-    const callAt = r.call_started_at || r.created_at;
-    if (!inQuoteWindow(callAt, minMs, maxMs)) continue;
-    if (r.snoozed_until && new Date(r.snoozed_until) > now) continue;
-    const contactPhone = r.phone || (String(r.direction || '').startsWith('outbound') ? r.to_phone : r.from_phone);
-    if (isInternalTestContact({
-      customerId: r.customer_id,
-      firstName: r.customer_first_name,
-      lastName: r.customer_last_name,
-      phone: contactPhone,
-    })) continue;
+    if (!isEligibleCommitmentQuote(r, minMs, now)) continue;
     const callKey = String(r.call_log_id);
     if (byCallId.has(callKey)) continue;
     byCallId.set(callKey, {
@@ -301,7 +307,7 @@ function collectCommitmentQuotes(rows, { minMs, maxMs, now }) {
       customerId: r.customer_id || null,
       callerName: fullDisplayName(r.customer_first_name, r.customer_last_name, 'Caller'),
       shortName: shortName(r.customer_first_name, r.customer_last_name, 'Caller'),
-      callAt,
+      callAt: r.call_started_at || r.created_at,
       serviceName: String(r.summary || '').trim() || 'Quote',
       askedLines: null,
       link: `/admin/communications#tab=calls&call=${encodeURIComponent(r.call_log_id)}`,
@@ -350,6 +356,21 @@ async function loadCandidateDrafts(conn, pageItems, since) {
     .select('id', 'customer_id', 'created_at', 'service_interest', 'estimate_data', 'pricing_authority');
 }
 
+async function enrichAskedLinesForPage(conn, pageItems) {
+  const missingIds = pageItems.filter((p) => !p.askedLines?.length && p.callLogId).map((p) => p.callLogId);
+  if (!missingIds.length) return;
+  const rows = await conn('call_log')
+    .whereIn('id', missingIds)
+    .select('id', 'ai_extraction_enriched');
+  const byId = new Map(rows.map((r) => [String(r.id), r.ai_extraction_enriched]));
+  for (const item of pageItems) {
+    if (item.askedLines?.length) continue;
+    const v2 = byId.get(String(item.callLogId));
+    const fromV2 = v2 ? askedServiceLinesRequired(v2) : [];
+    item.askedLines = fromV2.length ? fromV2 : linesOfServiceName(item.serviceName);
+  }
+}
+
 function draftMatchesQuoteItem(draft, item) {
   const draftMs = new Date(draft.created_at).getTime();
   const callMs = new Date(item.callAt).getTime();
@@ -359,23 +380,29 @@ function draftMatchesQuoteItem(draft, item) {
     return true;
   }
   if (!item.customerId || String(draft.customer_id) !== String(item.customerId)) return false;
-  if (!item.askedLines?.length) return true;
+  // Require a known asked service line before attributing a customer-level draft.
+  if (!item.askedLines?.length) return false;
   return !serviceLinesConflict(item.askedLines, estimateServiceLines(draft));
 }
 
 async function loadForgottenQuotes(conn, callSince, quoteBefore, now, limit) {
   const [commitmentRows, legacyRows] = await Promise.all([
     listAllOpenEstimateCommitments(conn, callSince, now),
-    loadUnkeptPromises(conn, { limit: null, includeAskedSource: true }),
+    loadUnkeptPromises(conn, { limit: null, includeAskedSource: true, since: callSince }),
   ]);
 
   const windowBounds = { minMs: callSince.getTime(), maxMs: quoteBefore.getTime(), now };
   const byCallId = collectCommitmentQuotes(commitmentRows, windowBounds);
   await mergeLegacyQuotes(conn, legacyRows, byCallId, windowBounds);
 
-  const ordered = [...byCallId.values()].sort((a, b) => new Date(b.callAt) - new Date(a.callAt));
+  const ordered = [...byCallId.values()].sort(
+    (a, b) => (new Date(b.callAt) - new Date(a.callAt)) || String(b.callLogId).localeCompare(String(a.callLogId)),
+  );
   const page = ordered.slice(0, limit);
-  const drafts = await loadCandidateDrafts(conn, page, callSince);
+  const [drafts] = await Promise.all([
+    loadCandidateDrafts(conn, page, callSince),
+    enrichAskedLinesForPage(conn, page),
+  ]);
   return {
     totalCount: ordered.length,
     items: page.map(({ askedLines, ...item }) => ({

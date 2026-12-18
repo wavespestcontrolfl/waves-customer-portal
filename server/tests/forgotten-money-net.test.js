@@ -16,6 +16,9 @@ jest.mock('../services/promised-estimate-watcher', () => ({
   },
 }));
 
+const prevCommitmentsGate = process.env.GATE_CALL_COMMITMENTS;
+process.env.GATE_CALL_COMMITMENTS = 'true';
+
 const episodes = require('../services/admin-alert-episodes');
 const { listOpenCommitments } = require('../services/call-commitments');
 const { _private: { loadUnkeptPromises } } = require('../services/promised-estimate-watcher');
@@ -64,11 +67,8 @@ function makeFakeConn({
 }
 
 describe('forgotten-money-net', () => {
-  const prevCommitmentsGate = process.env.GATE_CALL_COMMITMENTS;
-
   beforeEach(() => {
     jest.clearAllMocks();
-    process.env.GATE_CALL_COMMITMENTS = 'true';
     listOpenCommitments.mockResolvedValue([]);
     loadUnkeptPromises.mockResolvedValue([]);
   });
@@ -161,8 +161,14 @@ describe('forgotten-money-net', () => {
         },
       ],
       draftEstimates: [
-        // Created AFTER call-q-owed (2026-12-14T15:00Z) — matches
-        { id: 'est-after', customer_id: 'cust-q1', created_at: '2026-12-14T16:00:00Z', estimate_data: {} },
+        // Created AFTER call-q-owed (2026-12-14T15:00Z) for matching lawn service — matches
+        {
+          id: 'est-after',
+          customer_id: 'cust-q1',
+          created_at: '2026-12-14T16:00:00Z',
+          service_interest: 'Every 6 Weeks Lawn Care',
+          estimate_data: {},
+        },
         // Created BEFORE call — must NOT falsely mark a later call as having a draft
         { id: 'est-before', customer_id: 'cust-q9', created_at: '2026-12-10T10:00:00Z', estimate_data: {} },
       ],
@@ -179,20 +185,22 @@ describe('forgotten-money-net', () => {
         customer_first_name: 'Casey',
         customer_last_name: 'Hernandez',
         summary: 'Lawn Care Estimate',
+        overdue: true,
         quiet_call: false,
         snoozed_until: null,
       },
       {
-        // Under 24h grace window — must NOT surface yet
+        // Future deadline / not yet overdue — must NOT surface yet
         id: 'cc-recent',
         call_log_id: 'call-q-recent',
         customer_id: 'cust-q2',
-        call_started_at: '2026-12-18T10:00:00Z',
+        call_started_at: '2026-12-15T10:00:00Z',
         direction: 'inbound',
         from_phone: '+19415550134',
         customer_first_name: 'Taylor',
         customer_last_name: 'Fresh',
         summary: 'Pest Quote',
+        overdue: false,
         quiet_call: false,
         snoozed_until: null,
       },

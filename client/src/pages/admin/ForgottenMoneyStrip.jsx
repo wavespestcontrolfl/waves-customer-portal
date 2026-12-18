@@ -6,9 +6,12 @@
 //   2. Dropped confirmed phone bookings (confirmed call with no visit created).
 //   3. Forgotten promised phone quotes (>24h old with no delivered quote/visit).
 // Read-only: texts nobody, bills nobody. Renders nothing for techs or when clean.
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
 import { formatETDate, formatETDateOnly } from '../../lib/timezone';
+
+const INITIAL_LIMIT = 25;
+const EXPANDED_LIMIT = 200;
 
 function formatUsd(amount) {
   const num = Number(amount);
@@ -16,12 +19,26 @@ function formatUsd(amount) {
   return `$${num.toLocaleString('en-US', { minimumFractionDigits: num % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
 
-function Section({ title, count, children }) {
+function Section({ title, count, shownCount, onShowAll, loadingMore, children }) {
   if (!count) return null;
+  const remaining = Math.max(0, count - shownCount);
   return (
     <div className="border-0 border-t border-solid border-zinc-200 pt-3">
-      <div className="mb-2 text-14 font-semibold text-zinc-900">
-        {title} <span className="u-nums text-ink-secondary font-normal">({count})</span>
+      <div className="mb-2 flex items-center justify-between gap-2 text-14 font-semibold text-zinc-900">
+        <span>
+          {title} <span className="u-nums text-ink-secondary font-normal">({count})</span>
+        </span>
+        {remaining > 0 && onShowAll && (
+          <button
+            type="button"
+            onClick={onShowAll}
+            disabled={loadingMore}
+            className="rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium text-14 u-focus-ring cursor-pointer"
+            style={{ padding: '4px 12px' }}
+          >
+            {loadingMore ? 'Loading…' : `Show all (${count})`}
+          </button>
+        )}
       </div>
       <ul className="m-0 flex flex-col gap-2 list-none p-0">{children}</ul>
     </div>
@@ -68,23 +85,87 @@ function SummaryBadges({ summary, stuckUsd }) {
   );
 }
 
+function ForgottenMoneySections({ summary, dropped, stuck, quotes, onShowAll, loadingMore }) {
+  return (
+    <div className="mt-3 flex flex-col gap-3">
+      <Section title="Dropped confirmed phone bookings" count={summary.droppedBookingsCount} shownCount={dropped.length} onShowAll={onShowAll} loadingMore={loadingMore}>
+        {dropped.map((row) => (
+          <ItemRow
+            key={row.callLogId}
+            title={`${row.callerName} · ${row.serviceName}`}
+            subtitle={[
+              `Call ${row.callAt ? formatETDate(row.callAt, { month: 'short', day: 'numeric' }) : 'recent'}`,
+              row.confirmedStartAt ? `agreed ${formatETDate(row.confirmedStartAt, { month: 'short', day: 'numeric' })}` : null,
+            ].filter(Boolean).join(' · ')}
+            link={row.link}
+            cta="Open call"
+          />
+        ))}
+      </Section>
+
+      <Section title="Unclosed on-site past visits" count={summary.stuckOnSiteCount} shownCount={stuck.length} onShowAll={onShowAll} loadingMore={loadingMore}>
+        {stuck.map((row) => (
+          <ItemRow
+            key={row.id}
+            title={`${row.customerName} · ${row.serviceType}`}
+            subtitle={[
+              row.scheduledDate ? formatETDateOnly(row.scheduledDate) : 'Past visit',
+              formatUsd(row.estimatedPrice),
+              row.invoiceStatus === 'draft' ? 'draft invoice unsent' : null,
+            ].filter(Boolean).join(' · ')}
+            link={row.link}
+            cta="Open visit"
+          />
+        ))}
+      </Section>
+
+      <Section title="Promised phone quotes still unsent (>24h)" count={summary.forgottenQuotesCount} shownCount={quotes.length} onShowAll={onShowAll} loadingMore={loadingMore}>
+        {quotes.map((row) => (
+          <ItemRow
+            key={row.callLogId}
+            title={`${row.callerName} · ${row.serviceName}`}
+            subtitle={[
+              `Call ${row.callAt ? formatETDate(row.callAt, { month: 'short', day: 'numeric' }) : 'recent'}`,
+              row.hasDraftEstimate ? 'draft unsent' : 'no estimate sent',
+            ].join(' · ')}
+            link={row.link}
+            cta="Open call"
+          />
+        ))}
+      </Section>
+    </div>
+  );
+}
+
 export default function ForgottenMoneyStrip({ enabled = false, refreshKey = 0 }) {
   const [data, setData] = useState(null);
+  const [limit, setLimit] = useState(INITIAL_LIMIT);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const reqIdRef = useRef(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (reqLimit) => {
+    const seq = ++reqIdRef.current;
     try {
-      const res = await adminFetch('/admin/schedule/forgotten-money');
+      const res = await adminFetch(`/admin/schedule/forgotten-money?limit=${reqLimit}`);
+      if (seq !== reqIdRef.current) return;
       setData(res && typeof res === 'object' ? res : null);
     } catch {
+      if (seq !== reqIdRef.current) return;
       setData(null);
+    } finally {
+      if (seq === reqIdRef.current) setLoadingMore(false);
     }
   }, []);
 
   useEffect(() => {
-    if (!enabled) { setData(null); return undefined; }
-    load();
+    if (!enabled) {
+      reqIdRef.current += 1;
+      setData(null);
+      return undefined;
+    }
+    load(limit);
     return undefined;
-  }, [enabled, refreshKey, load]);
+  }, [enabled, refreshKey, limit, load]);
 
   if (!enabled || !data || !data.totalCount) return null;
 
@@ -93,6 +174,10 @@ export default function ForgottenMoneyStrip({ enabled = false, refreshKey = 0 })
   const dropped = Array.isArray(data.droppedBookings) ? data.droppedBookings : [];
   const quotes = Array.isArray(data.forgottenQuotes) ? data.forgottenQuotes : [];
   const stuckUsd = formatUsd(summary.stuckOnSiteUsd);
+  const handleShowAll = limit < EXPANDED_LIMIT ? () => {
+    setLoadingMore(true);
+    setLimit(EXPANDED_LIMIT);
+  } : null;
 
   return (
     <details
@@ -105,54 +190,14 @@ export default function ForgottenMoneyStrip({ enabled = false, refreshKey = 0 })
         </span>
         <SummaryBadges summary={summary} stuckUsd={stuckUsd} />
       </summary>
-
-      <div className="mt-3 flex flex-col gap-3">
-        <Section title="Dropped confirmed phone bookings" count={summary.droppedBookingsCount}>
-          {dropped.map((row) => (
-            <ItemRow
-              key={row.callLogId}
-              title={`${row.callerName} · ${row.serviceName}`}
-              subtitle={[
-                `Call ${row.callAt ? formatETDate(row.callAt, { month: 'short', day: 'numeric' }) : 'recent'}`,
-                row.confirmedStartAt ? `agreed ${formatETDate(row.confirmedStartAt, { month: 'short', day: 'numeric' })}` : null,
-              ].filter(Boolean).join(' · ')}
-              link={row.link}
-              cta="Open call"
-            />
-          ))}
-        </Section>
-
-        <Section title="Unclosed on-site past visits" count={summary.stuckOnSiteCount}>
-          {stuck.map((row) => (
-            <ItemRow
-              key={row.id}
-              title={`${row.customerName} · ${row.serviceType}`}
-              subtitle={[
-                row.scheduledDate ? formatETDateOnly(row.scheduledDate) : 'Past visit',
-                formatUsd(row.estimatedPrice),
-                row.invoiceStatus === 'draft' ? 'draft invoice unsent' : null,
-              ].filter(Boolean).join(' · ')}
-              link={row.link}
-              cta="Open visit"
-            />
-          ))}
-        </Section>
-
-        <Section title="Promised phone quotes still unsent (>24h)" count={summary.forgottenQuotesCount}>
-          {quotes.map((row) => (
-            <ItemRow
-              key={row.callLogId}
-              title={`${row.callerName} · ${row.serviceName}`}
-              subtitle={[
-                `Call ${row.callAt ? formatETDate(row.callAt, { month: 'short', day: 'numeric' }) : 'recent'}`,
-                row.hasDraftEstimate ? 'draft unsent' : 'no estimate sent',
-              ].join(' · ')}
-              link={row.link}
-              cta="Open call"
-            />
-          ))}
-        </Section>
-      </div>
+      <ForgottenMoneySections
+        summary={summary}
+        dropped={dropped}
+        stuck={stuck}
+        quotes={quotes}
+        onShowAll={handleShowAll}
+        loadingMore={loadingMore}
+      />
     </details>
   );
 }

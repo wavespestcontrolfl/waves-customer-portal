@@ -1232,6 +1232,7 @@ export default function DispatchPageV2({
   const dismissHeldVisit = useCallback(async (row) => {
     await adminFetch(`/admin/schedule/held-visits/${encodeURIComponent(row.call_log_id)}/dismiss`, { method: "POST" });
     setHeldVisits((rows) => rows.filter((r) => r.call_log_id !== row.call_log_id));
+    setScheduleRefreshKey((k) => k + 1);
   }, []);
 
   // Mobile only exposes Day + Week. Snap back if user loaded with 5day/month.
