@@ -11,7 +11,7 @@ const {
   runUnifiedCardAddSweep,
   runCardAddMissMonitor,
 } = require('../services/unified-card-add-sweep');
-const { isWithinCardAddCallWindow, cardAddCustomerInitiated } = require('../services/call-recording-processor');
+const { cardAddCustomerInitiated } = require('../services/call-recording-processor');
 const {
   unifiedCardAddTriggerMode,
   unifiedCardAddTriggerEnabled,
@@ -139,102 +139,45 @@ describe('GATE_UNIFIED_CARD_ADD_TRIGGER readers & cutoff', () => {
   });
 });
 
-describe('10-minute post-call quiet-hours engagement window', () => {
+describe('engaged-caller quiet-hours bypass (owner 2026-12-18: no 10-min cutoff; reprocesses/voicemails/outbound/stale stay fenced)', () => {
   const now = Date.parse('2026-12-04T06:20:00.000Z'); // 1:20 AM ET
 
-  test('inbound calls ending within 10 minutes bypass quiet hours; 10.1m, 19.9m, 14h, recovered rows, missing end, and outbound do not', () => {
-    // Auto-booked call 4.6 min after call end -> bypasses
-    expect(isWithinCardAddCallWindow({
-      direction: 'inbound',
-      metadata: { ended_at: '2026-12-04T06:15:24.000Z' },
-    }, now)).toBe(true);
-
-    // Fallback to created_at + duration_seconds within 10 min (exact 10.0m) -> bypasses
-    expect(isWithinCardAddCallWindow({
-      direction: 'inbound',
-      created_at: '2026-12-04T06:06:00.000Z',
-      duration_seconds: 240, // ends 06:10:00Z = 10.0m before now
-    }, now)).toBe(true);
-
-    // Recovered recording row inserted after hangup without ended_at -> canonical callEndedAt is null -> fenced
-    expect(isWithinCardAddCallWindow({
-      direction: 'inbound',
-      created_at: '2026-12-04T06:14:00.000Z',
-      duration_seconds: 120,
-      metadata: { source: 'twilio_recording_status_recovered' },
-    }, now)).toBe(false);
-
-    // 10.1 minutes after call end -> fenced to 8:00 AM
-    expect(isWithinCardAddCallWindow({
-      direction: 'inbound',
-      metadata: { ended_at: '2026-12-04T06:09:54.000Z' },
-    }, now)).toBe(false);
-
-    // 19.9 minutes post-call -> fenced to 8:00 AM under 10m ruling
-    expect(isWithinCardAddCallWindow({
-      direction: 'inbound',
-      metadata: { ended_at: '2026-12-04T06:00:06.000Z' },
-    }, now)).toBe(false);
-
-    // 14 hours post-call -> fenced
-    expect(isWithinCardAddCallWindow({
-      direction: 'inbound',
-      metadata: { ended_at: '2026-12-03T16:20:00.000Z' },
-    }, now)).toBe(false);
-
-    // Missing end time / missing direction / malformed ended_at with zero duration -> fail closed
-    expect(isWithinCardAddCallWindow({
-      direction: 'inbound',
-      created_at: '2026-12-04T06:18:00.000Z',
-    }, now)).toBe(false);
-    expect(isWithinCardAddCallWindow({
-      created_at: '2026-12-04T06:14:00.000Z',
-      duration_seconds: 120,
-      metadata: { ended_at: '2026-12-04T06:18:00.000Z' },
-    }, now)).toBe(false);
-    expect(isWithinCardAddCallWindow({
-      direction: 'inbound',
-      created_at: '2026-12-04T06:18:00.000Z',
-      duration_seconds: 0,
-      metadata: { ended_at: 'not-an-iso-stamp' },
-    }, now)).toBe(false);
-
-    // Outbound call even 2 min ago -> never bypasses
-    expect(isWithinCardAddCallWindow({
-      direction: 'outbound-api',
-      metadata: { ended_at: '2026-12-04T06:18:00.000Z' },
-    }, now)).toBe(false);
-  });
-
-  test('cardAddCustomerInitiated enforces the 10-minute window only when GATE_UNIFIED_CARD_ADD_TRIGGER=live', () => {
+  test('engaged live inbound calls bypass quiet hours past 10 minutes across off, shadow, and live modes', () => {
     const prev = process.env.GATE_UNIFIED_CARD_ADD_TRIGGER;
     const call19m = {
       direction: 'inbound',
       created_at: '2026-12-04T05:59:00.000Z',
       metadata: { ended_at: '2026-12-04T06:00:06.000Z' },
     };
-    const call9m = {
+    const call2h = {
       direction: 'inbound',
-      created_at: '2026-12-04T06:09:00.000Z',
-      metadata: { ended_at: '2026-12-04T06:10:06.000Z' },
+      created_at: '2026-12-04T04:15:00.000Z',
+      metadata: { ended_at: '2026-12-04T04:20:00.000Z' },
     };
     try {
-      delete process.env.GATE_UNIFIED_CARD_ADD_TRIGGER;
-      expect(cardAddCustomerInitiated(call19m, now)).toBe(true);
-
-      process.env.GATE_UNIFIED_CARD_ADD_TRIGGER = 'off';
-      expect(cardAddCustomerInitiated(call19m, now)).toBe(true);
-
-      process.env.GATE_UNIFIED_CARD_ADD_TRIGGER = 'shadow';
-      expect(cardAddCustomerInitiated(call19m, now)).toBe(true);
-
-      process.env.GATE_UNIFIED_CARD_ADD_TRIGGER = 'live';
-      expect(cardAddCustomerInitiated(call19m, now)).toBe(false);
-      expect(cardAddCustomerInitiated(call9m, now)).toBe(true);
+      for (const mode of [undefined, 'off', 'shadow', 'live']) {
+        if (mode === undefined) delete process.env.GATE_UNIFIED_CARD_ADD_TRIGGER;
+        else process.env.GATE_UNIFIED_CARD_ADD_TRIGGER = mode;
+        expect(cardAddCustomerInitiated(call19m, now)).toBe(true);
+        expect(cardAddCustomerInitiated(call2h, now)).toBe(true);
+      }
     } finally {
       if (prev === undefined) delete process.env.GATE_UNIFIED_CARD_ADD_TRIGGER;
       else process.env.GATE_UNIFIED_CARD_ADD_TRIGGER = prev;
     }
+  });
+
+  test('manual force-reprocesses, voicemails, outbound calls, stale >24h rows, and undated rows stay fenced to 8 AM–8 PM ET', () => {
+    const freshInbound = {
+      direction: 'inbound',
+      created_at: '2026-12-04T06:10:00.000Z',
+      metadata: { ended_at: '2026-12-04T06:15:00.000Z' },
+    };
+    expect(cardAddCustomerInitiated(freshInbound, now, { isReprocess: true })).toBe(false);
+    expect(cardAddCustomerInitiated(freshInbound, now, { isVoicemail: true })).toBe(false);
+    expect(cardAddCustomerInitiated({ direction: 'outbound-api', created_at: '2026-12-04T06:15:00.000Z' }, now)).toBe(false);
+    expect(cardAddCustomerInitiated({ direction: 'inbound', created_at: '2026-12-03T06:19:00.000Z' }, now)).toBe(false);
+    expect(cardAddCustomerInitiated({ direction: 'inbound' }, now)).toBe(false);
   });
 });
 

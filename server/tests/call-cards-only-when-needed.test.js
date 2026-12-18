@@ -7,6 +7,7 @@ const {
   callMakesNoServiceAsk,
   callEndedWithNothingToDo,
   noActionCallCards,
+  redundantNotConfirmedCards,
   spelledEmailSettled,
 } = require('../services/call-triage-flags');
 
@@ -117,6 +118,27 @@ describe('dropUnneededCallCards', () => {
     expect(dropUnneededCallCards(['caller_not_authorized'], ext({ relationship: 'property_manager' })).flags).toEqual(['caller_not_authorized']);
   });
 
+  test('non-booking third-party calls drop caller_not_authorized only when another surviving staff-visible card remains (never tenants, never reschedules/cancels/confirmed)', () => {
+    // Non-booking status='none' with another surviving card (e.g. quote_promised / secondary_contact_captured / do_not_contact_requested)
+    expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'home_buyer', status: 'none' })).flags).toEqual(['quote_promised']);
+    expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'other', status: 'none' })).flags).toEqual(['quote_promised']);
+    expect(dropUnneededCallCards(['caller_not_authorized', 'do_not_contact_requested'], ext({ relationship: 'property_manager', status: 'none' })).flags).toEqual(['do_not_contact_requested']);
+    // If the only sibling card was itself dropped (e.g. missing_last_name on file), caller_not_authorized stays so the call is never silently lost
+    expect(dropUnneededCallCards(['caller_not_authorized', 'missing_last_name'], ext({ relationship: 'property_manager', status: 'none' }), { lastNameOnFile: true }).flags).toEqual(['caller_not_authorized']);
+    // Quote-promised requested/offered calls drop caller_not_authorized for non-tenants while keeping quote_promised
+    expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'family_member', status: 'offered' })).flags).toEqual(['quote_promised']);
+    expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'home_buyer', status: 'requested' })).flags).toEqual(['quote_promised']);
+    // Tenants ALWAYS keep caller_not_authorized even with quote_promised
+    expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'tenant', status: 'none' })).flags).toEqual(['caller_not_authorized', 'quote_promised']);
+    // Confirmed, reschedule_requested, ambiguous, and canceled keep caller_not_authorized for property_manager / home_buyer / other
+    for (const status of ['confirmed', 'reschedule_requested', 'ambiguous', 'canceled']) {
+      expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'property_manager', status })).flags).toEqual(['caller_not_authorized', 'quote_promised']);
+    }
+    // Agent-committed or caller-accepted slot keeps caller_not_authorized
+    const committed = { ...ext({ relationship: 'family_member', status: 'offered' }), scheduling: { status: 'offered', agent_committed_booking: true } };
+    expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], committed).flags).toEqual(['caller_not_authorized', 'quote_promised']);
+  });
+
   test('missing_last_name is never dropped here (the resolver closes it on the resolved customer)', () => {
     expect(dropUnneededCallCards(['missing_last_name'], ext()).flags).toEqual(['missing_last_name']);
   });
@@ -208,6 +230,23 @@ describe('noActionCallCards: a call that ended with nothing to do', () => {
 
   test('a missing scheduling block reads as no time asked', () => {
     expect(callEndedWithNothingToDo({ recommended_disposition: 'no_action_needed' })).toBe(true);
+  });
+});
+
+describe('redundantNotConfirmedCards: zero silently lost calls (owner 2026-12-18)', () => {
+  test('drops duplicate not_confirmed card only when quote_promised or prior_complaint_unresolved survives on an unconfirmed call', () => {
+    expect(redundantNotConfirmedCards({ scheduling: { status: 'requested' } }, ['quote_promised'])).toEqual(['not_confirmed']);
+    expect(redundantNotConfirmedCards({ scheduling: { status: 'offered' } }, ['prior_complaint_unresolved'])).toEqual(['not_confirmed']);
+    expect(redundantNotConfirmedCards({ scheduling: { status: 'requested' } }, [])).toEqual([]);
+    expect(redundantNotConfirmedCards({ scheduling: { status: 'requested' } }, ['customer_email_missing'])).toEqual([]);
+  });
+
+  test('keeps not_confirmed on confirmed, ambiguous, reschedule, canceled, or agent-committed/caller-accepted calls', () => {
+    for (const status of ['confirmed', 'ambiguous', 'reschedule_requested', 'canceled']) {
+      expect(redundantNotConfirmedCards({ scheduling: { status } }, ['quote_promised'])).toEqual([]);
+    }
+    expect(redundantNotConfirmedCards({ scheduling: { status: 'requested', agent_committed_booking: true } }, ['quote_promised'])).toEqual([]);
+    expect(redundantNotConfirmedCards({ scheduling: { status: 'offered', caller_accepted_slot: true } }, ['quote_promised'])).toEqual([]);
   });
 });
 

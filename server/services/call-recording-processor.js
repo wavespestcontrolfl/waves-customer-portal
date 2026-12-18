@@ -71,7 +71,7 @@ const {
   markUnhandledExplicitOptinAsks,
 } = require('./call-explicit-optin-guard');
 const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
-const { callStartedAt, callEndedAt, callDurationSeconds } = require('../utils/call-timeline');
+const { callStartedAt } = require('../utils/call-timeline');
 const { resolveLocation } = require('../config/locations');
 const { isInDesotoExclusion } = require('./service-area');
 const { isDesotoLocality, isDesotoZip, isPuntaGordaLocality, isPuntaGordaZip, isNotYetServedLocality, isNotYetServedZip, sharedZipNeedsCity } = require('./excluded-localities');
@@ -200,7 +200,7 @@ function callExtractionV2PrimaryEnabled() {
   }
 }
 const { normalizeState, normalizeStreetLine } = require('../utils/address-normalizer');
-const { computeDeterministicTriageFlags, mergeTriageFlags, suppressAddressFlagsForAV, suppressUnsupportedModelFlags, isAuthorizedWdoArrangerBooking, isAuthorizedFamilyMemberBooking, canAutoRoute, hasCanonicalWriteBlock, deriveCallReviewBridge, deriveEmailReview, spelledEmailSettled, dropUnneededCallCards, CALLBACK_SPAM_MOOT_CODES, applyEmailDisagreementHold, spelledLettersSettleEmailDisagreement, mergeNeedsConfirmation, detectRentalSignal, normalizeCounty, ADVISORY_TRIAGE_FLAGS, FAIL_OPEN_KNOWN_CUSTOMER_ADDRESS_FLAGS, streetCompareKey, isMissingUnitNumber, applyWholeStructureUnitWaiver, applyBusinessWholeBuildingUnitWaiver, serviceMayForceAssessment, SCHEDULING_CHANGE_REVIEW_FLAGS, statesNewAddress, onFileHouseNumberConflict, sameHouseNumberStreet, callbackNumberNeededBlocksSms, isInServiceAreaCounty, aniCannotText, aniCannotTextOnly, noTextSafeExtraction, isDialablePhone, isExplicitlyNonOwner, UNIT_LEVEL_WORDING_RE, EXISTING_SERVICE_INTENTS, noActionCallCards, callEndedWithNothingToDo, thirdPartyCustomerOnlyCards, thirdPartyCallMakesNoServiceAsk } = require('./call-triage-flags');
+const { computeDeterministicTriageFlags, mergeTriageFlags, suppressAddressFlagsForAV, suppressUnsupportedModelFlags, isAuthorizedWdoArrangerBooking, isAuthorizedFamilyMemberBooking, canAutoRoute, hasCanonicalWriteBlock, deriveCallReviewBridge, deriveEmailReview, spelledEmailSettled, dropUnneededCallCards, CALLBACK_SPAM_MOOT_CODES, applyEmailDisagreementHold, spelledLettersSettleEmailDisagreement, mergeNeedsConfirmation, detectRentalSignal, normalizeCounty, ADVISORY_TRIAGE_FLAGS, FAIL_OPEN_KNOWN_CUSTOMER_ADDRESS_FLAGS, streetCompareKey, isMissingUnitNumber, applyWholeStructureUnitWaiver, applyBusinessWholeBuildingUnitWaiver, serviceMayForceAssessment, SCHEDULING_CHANGE_REVIEW_FLAGS, statesNewAddress, onFileHouseNumberConflict, sameHouseNumberStreet, callbackNumberNeededBlocksSms, isInServiceAreaCounty, aniCannotText, aniCannotTextOnly, noTextSafeExtraction, isDialablePhone, isExplicitlyNonOwner, UNIT_LEVEL_WORDING_RE, EXISTING_SERVICE_INTENTS, noActionCallCards, redundantNotConfirmedCards, callEndedWithNothingToDo, thirdPartyCustomerOnlyCards, thirdPartyCallMakesNoServiceAsk } = require('./call-triage-flags');
 const { recoverStreetAddress, RECOVERABLE_STATUSES } = require('./address-validation/recovery');
 const { validateWithOnFileAssist, withOnFileStreetCandidate, bindAssistCaller } = require('./address-validation/onfile-assist');
 
@@ -1767,7 +1767,6 @@ async function reopenParentOnCallbackCorrected(call, { callSid = null, procGener
 // customer just did, so it keeps the send-window hold (Fable review on
 // #5466). No call start = cannot prove freshness = fenced.
 const INBOUND_REPLY_MAX_CALL_AGE_MS = 24 * 60 * 60 * 1000;
-const CARD_ADD_CALL_END_WINDOW_MS = 10 * 60 * 1000;
 function isFreshInboundCall(call = {}, now = Date.now()) {
   if (isOutboundCall(call)) return false;
   const at = callStartedAt(call) || (call.created_at ? new Date(call.created_at) : null);
@@ -1775,24 +1774,27 @@ function isFreshInboundCall(call = {}, now = Date.now()) {
   return Number.isFinite(ms) && ms >= 0 && ms <= INBOUND_REPLY_MAX_CALL_AGE_MS;
 }
 
-// Quiet-hours bypass for after-hours card-add links (owner ruling 2026-12-04 "build 10 min"):
-// only inbound calls whose call end is within 10 minutes bypass 8 AM–8 PM ET quiet hours.
-function isWithinCardAddCallWindow(call = {}, now = Date.now(), maxAgeMs = CARD_ADD_CALL_END_WINDOW_MS) {
-  if (!String(call.direction || '').toLowerCase().startsWith('inbound')) return false;
-  const rawEnd = callMetadataObject(call)?.ended_at;
-  const hasValidEndStamp = typeof rawEnd === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(rawEnd) && Number.isFinite(Date.parse(rawEnd));
-  if (!hasValidEndStamp && callDurationSeconds(call) <= 0) return false;
-  const endedAt = callEndedAt(call);
-  if (!endedAt) return false;
-  const ageMs = now - endedAt.getTime();
-  return Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= maxAgeMs;
+// Quiet-hours bypass for after-hours card-add links (owner ruling 2026-12-18:
+// engaged inbound callers always receive the card link right away without a
+// 10-minute cutoff; manual force-reprocesses, already-processed replays,
+// voicemails, outbound calls, and stale >24h rows still wait until 8 AM ET).
+function cardAddCustomerInitiated(call = {}, now = Date.now(), { isReprocess = false, isVoicemail = false } = {}) {
+  if (isReprocess || isVoicemail) return false;
+  return isFreshInboundCall(call, now);
 }
 
-function cardAddCustomerInitiated(call = {}, now = Date.now()) {
-  if (require('../config/feature-gates').unifiedCardAddTriggerLive()) {
-    return isWithinCardAddCallWindow(call, now);
-  }
-  return isFreshInboundCall(call, now);
+function collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, canonicalStreet) {
+  for (const code of noActionCallCards(v2Extraction, { canonicalStreet })) unneededCards.add(code);
+  for (const code of thirdPartyCustomerOnlyCards(v2Extraction)) unneededCards.add(code);
+  const surviving = finalFlags.filter((f) => !unneededCards.has(f));
+  for (const code of redundantNotConfirmedCards(v2Extraction, surviving)) unneededCards.add(code);
+}
+
+function cardAddInitiatedForPass(call, opts, wasAlreadyProcessed, v2CanonicalExtraction) {
+  return cardAddCustomerInitiated(call, Date.now(), {
+    isReprocess: Boolean(opts?.force || wasAlreadyProcessed),
+    isVoicemail: Boolean(v2CanonicalExtraction?.meta?.is_voicemail),
+  });
 }
 
 // Single source of truth for whether implied SMS/email consent may apply to
@@ -15148,12 +15150,8 @@ const CallRecordingProcessor = {
               callMeta: parseJsonObjectSafe(call.metadata), before: callStartedAt(call) || call.created_at,
             }),
           }).dropped);
-          // A call that ended with nothing to do files no booking-hold card
-          // (2026-10-10 audit). Codes, not flags: not_confirmed is the
-          // routing reason, so it is never in finalFlags.
-          for (const code of noActionCallCards(v2Extraction, { canonicalStreet: extracted?.address_line1 })) unneededCards.add(code);
-          // An applicant / vendor call files no customer-only card.
-          for (const code of thirdPartyCustomerOnlyCards(v2Extraction)) unneededCards.add(code);
+          // No-action, applicant/vendor, and duplicate not_confirmed card trimming.
+          collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, extracted?.address_line1);
           // A voicemail whose office callback reached a solicitor (the standing
           // callback_verdict, written under the parent lock, so it is current
           // for this pass): the asks a return call would have answered are
@@ -24581,7 +24579,7 @@ const CallRecordingProcessor = {
             logger.info(`[call-proc] Skipping card-request SMS for Marin AI call ${maskSid(callSid)} (post-call zero-comms mode)`);
           } else if (scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview && !v2SmsBlocked && !holdImpliedSmsLeg) {
             await stampCallSmsClearanceAndRequestCard({
-              db, scheduledServiceId, smsRecipient, customerInitiated: cardAddCustomerInitiated(call), heldForBillingParty, logger,
+              db, scheduledServiceId, smsRecipient, customerInitiated: cardAddInitiatedForPass(call, opts, wasAlreadyProcessed, v2CanonicalExtraction), heldForBillingParty, logger,
             });
           } else if (scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview) {
             await runSuppressedDeliveryCardAutoSecure({ scheduledServiceId, heldForBillingParty, logger });
@@ -27842,7 +27840,6 @@ CallRecordingProcessor._test = {
   resolveCallSecondaryContacts,
   withoutAnsweringStaffName,
   isFreshInboundCall,
-  isWithinCardAddCallWindow,
   shouldWarnOwnershipLost,
   resolveCallBillingPayer,
   persistCallSecondaryContact,
@@ -27994,7 +27991,6 @@ CallRecordingProcessor.reconcileCorrectedCallbackVerdicts = reconcileCorrectedCa
 CallRecordingProcessor.recordCommitmentsStep = recordCommitmentsStep;
 
 CallRecordingProcessor.whereUnattendedClaim = whereUnattendedClaim;
-CallRecordingProcessor.isWithinCardAddCallWindow = isWithinCardAddCallWindow;
 CallRecordingProcessor.cardAddCustomerInitiated = cardAddCustomerInitiated;
 CallRecordingProcessor.isUnlistedCustomerCallPhone = isUnlistedCustomerCallPhone;
 CallRecordingProcessor.resolveSavePhoneCustomerForVoicemail = resolveSavePhoneCustomerForVoicemail;

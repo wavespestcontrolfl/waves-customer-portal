@@ -1030,43 +1030,75 @@ function thirdPartyCustomerOnlyCards(extraction) {
   return [...THIRD_PARTY_CUSTOMER_ONLY_CARDS];
 }
 
+const NON_BOOKING_REDUNDANT_AUTH_RELATIONSHIPS = new Set([
+  'home_buyer', 'real_estate_agent', 'lender', 'property_manager', 'other', 'family_member', 'employee',
+]);
+const REDUNDANT_NOT_CONFIRMED_SIBLINGS = new Set(['quote_promised', 'prior_complaint_unresolved']);
+const NOT_CONFIRMED_KEEP_STATUSES = new Set(['confirmed', 'reschedule_requested', 'canceled', 'ambiguous']);
+
+const QUOTE_DROP_AUTH_STATUSES = new Set(['requested', 'offered']);
+
+function isDefaultNoAskAuthDrop(status, relationship, extraction) {
+  if (!SCHEDULING_NO_ASK_STATUSES.has(status)) return false;
+  if (AUTHORIZED_THIRD_PARTY_RELATIONSHIPS.has(relationship)) return true;
+  return WDO_ARRANGER_RELATIONSHIPS.has(relationship) && isWdoInspectionRequest(extraction?.service_request || {});
+}
+
+function shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped }) {
+  if (isDefaultNoAskAuthDrop(status, relationship, extraction)) return true;
+  if (!NON_BOOKING_REDUNDANT_AUTH_RELATIONSHIPS.has(relationship)) return false;
+  const otherSurviving = list.filter((f) => f !== 'caller_not_authorized' && !dropped.has(f));
+  if (!otherSurviving.length) return false;
+  if (status === 'none') return true;
+  const sched = extraction?.scheduling || {};
+  return QUOTE_DROP_AUTH_STATUSES.has(status)
+    && !sched.agent_committed_booking && !sched.caller_accepted_slot
+    && otherSurviving.includes('quote_promised');
+}
+
+function redundantNotConfirmedCards(extraction, keptFlags = []) {
+  if (!extraction) return [];
+  const sched = extraction.scheduling || {};
+  const status = String(sched.status || 'none');
+  if (NOT_CONFIRMED_KEEP_STATUSES.has(status)) return [];
+  if (sched.agent_committed_booking === true || sched.caller_accepted_slot === true) return [];
+  const surviving = Array.isArray(keptFlags) ? keptFlags : [];
+  return surviving.some((f) => REDUNDANT_NOT_CONFIRMED_SIBLINGS.has(f)) ? ['not_confirmed'] : [];
+}
+
+function dropScheduleDuplicateCards(has, status, dropped) {
+  if (has('cancellation_request')) {
+    dropped.add('reschedule_or_cancel');
+    dropped.add('existing_appointment_coordination');
+  } else if (has('reschedule_or_cancel') || status === 'none') {
+    dropped.add('existing_appointment_coordination');
+  }
+}
+
+function dropNoStreetAddressCards(has, extraction, statedStreet, dropped) {
+  if (statedStreet) return;
+  if (callMakesNoServiceAsk(extraction)) {
+    for (const f of NO_ASK_ADDRESS_CARDS) dropped.add(f);
+  }
+  if (has('missing_service_address')) dropped.add('address_unverifiable');
+}
+
 function dropUnneededCallCards(flags, extraction, options) {
   const { canonicalStreet, preConstructionPretreat, lastNameOnFile } = options || {};
   const list = Array.isArray(flags) ? flags : [];
   const dropped = new Set(noTextDroppedCards(extraction));
   const has = (f) => list.includes(f);
-  if (has('cancellation_request')) {
-    dropped.add('reschedule_or_cancel');
-    dropped.add('existing_appointment_coordination');
-  } else if (has('reschedule_or_cancel')) {
-    dropped.add('existing_appointment_coordination');
-  }
   const status = String(extraction?.scheduling?.status || 'none');
-  if (status === 'none') dropped.add('existing_appointment_coordination');
-  // The merged canonical record counts too: adoptV2PrimaryFields keeps a
-  // V1-only street V2 dropped, and Step 3's backfill can copy it.
+  dropScheduleDuplicateCards(has, status, dropped);
   const statedStreet = String(extraction?.property?.service_address?.street_line_1 || canonicalStreet || '').trim();
-  if (callMakesNoServiceAsk(extraction) && !statedStreet) {
-    for (const f of NO_ASK_ADDRESS_CARDS) dropped.add(f);
-  }
-  // One address card, not two (2026-10-09 audit: the pair landed on 6 of 16
-  // calls that day). missing_service_address is deterministic: the call gave
-  // no street, city or postal code. The model's address_unverifiable on the
-  // same call says the same thing a second time, so the office saw two cards
-  // for one ask. With a stated street both cards stay (each may carry a
-  // different reading for review). The routing verdict keeps both flags;
-  // only the card goes.
-  if (has('missing_service_address') && !statedStreet) dropped.add('address_unverifiable');
-  // The 2026-10-19 audit rule (one address card per call).
+  dropNoStreetAddressCards(has, extraction, statedStreet, dropped);
   duplicateAddressCards(list, dropped).forEach((f) => dropped.add(f));
-  const relationship = String(extraction?.caller?.relationship_to_property || '').trim().toLowerCase();
-  if (SCHEDULING_NO_ASK_STATUSES.has(status)
-      && (AUTHORIZED_THIRD_PARTY_RELATIONSHIPS.has(relationship)
-        || (WDO_ARRANGER_RELATIONSHIPS.has(relationship) && isWdoInspectionRequest(extraction?.service_request || {})))) {
-    dropped.add('caller_not_authorized');
-  }
   pretreatDroppedCards(preConstructionPretreat).forEach((f) => dropped.add(f));
   lastNameOnFileDroppedCards(lastNameOnFile).forEach((f) => dropped.add(f));
+  const relationship = String(extraction?.caller?.relationship_to_property || '').trim().toLowerCase();
+  if (shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped })) {
+    dropped.add('caller_not_authorized');
+  }
   const kept = list.filter((f) => !dropped.has(f));
   return { flags: kept, dropped: list.filter((f) => dropped.has(f)) };
 }
@@ -3761,6 +3793,7 @@ module.exports = {
   dropUnneededCallCards,
   callEndedWithNothingToDo,
   noActionCallCards,
+  redundantNotConfirmedCards,
   thirdPartyCustomerOnlyCards,
   thirdPartyCallMakesNoServiceAsk,
   isThirdPartyCallNature,
