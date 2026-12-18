@@ -4,7 +4,6 @@ const Joi = require('joi');
 const db = require('../models/db');
 const PhotoService = require('../services/photos');
 const { authenticate } = require('../middleware/auth');
-const { isContactIdentity, isViewOnlyContact } = require('../services/contact-capabilities');
 // Shared with the service-report PDF renderer (documents.js) and the pay
 // page so every customer-facing render of technician_notes follows one
 // rule: the reviewed report text only, never the tech's raw note, with the
@@ -62,14 +61,14 @@ router.get('/', async (req, res, next) => {
     // A contact's list is always scoped to the primary property, whatever
     // the holder's property gate says (codex #6363 r16 P1 + security P1);
     // the holder's stays customer-wide unless asked.
-    if (historyProperty && (isContactIdentity(req) || req.customerInactive || !appPropertyScopeEnabled())) {
+    if (historyProperty && (req.contactSession || req.customerInactive || !appPropertyScopeEnabled())) {
       return res.status(403).json({ error: 'Property history is unavailable for this session.', code: 'PROPERTY_HISTORY_UNAVAILABLE' });
     }
     if (propertyScoped && historyProperty) {
       return res.status(400).json({ error: 'Choose one property filter for this request.' });
     }
     const selectedHistory = historyProperty && historyProperty !== 'all';
-    const scope = isContactIdentity(req) ? await contactRecordScope(req) : (propertyScoped || selectedHistory ? await resolveSessionScope(req) : null);
+    const scope = req.contactSession ? await contactRecordScope(req) : (propertyScoped || selectedHistory ? await resolveSessionScope(req) : null);
     if (selectedHistory && String(scope?.property?.id) !== historyProperty) {
       return res.status(409).json({ error: 'Your selected property changed. Reopen Visits to see its history.' });
     }
@@ -85,7 +84,7 @@ router.get('/', async (req, res, next) => {
     // contact-safe PDF route carries the report).
     const projectRow = await contactSessionReportsWithheld(req)
       ? withholdReportArtifacts
-      : (isViewOnlyContact(req) ? contactSafeReportLinks : null);
+      : (req.contactSession ? contactSafeReportLinks : null);
     const enriched = projectRow ? listed.map(projectRow) : listed;
 
     res.json({
@@ -219,10 +218,10 @@ router.get('/stats/summary', async (req, res, next) => {
     // Per lawn like the cap below: the selected property's when the session is scoped to one. A contact's reads are scoped
     // to the primary property whatever the holder's gate says (codex #6363 r16 P1 + security P1), so its counts and
     // readings never carry the holder's other homes.
-    const scope = isContactIdentity(req) ? await contactRecordScope(req) : await resolveSessionScope(req);
+    const scope = req.contactSession ? await contactRecordScope(req) : await resolveSessionScope(req);
     const records = () => {
       const q = db('service_records').where({ 'service_records.customer_id': req.customerId });
-      return isContactIdentity(req)
+      return req.contactSession
         ? scopeContactRecords(q.leftJoin('scheduled_services', 'service_records.scheduled_service_id', 'scheduled_services.id'), scope)
         : q;
     };
@@ -254,7 +253,7 @@ router.get('/stats/summary', async (req, res, next) => {
     // A contact whose scope is CLOSED (every saved property retired) counts
     // nothing (codex #6363 r18 P2): the helper's null propertyId means "the
     // busiest lawn", a property this contact cannot see.
-    const celsiusCount = isContactIdentity(req) && scope?.closed
+    const celsiusCount = req.contactSession && scope?.closed
       ? 0
       : await celsiusApplicationsThisYear(req.customerId, celsiusWindow.start, {
         propertyId: scope && scope.scoped && scope.property ? scope.property.id : null,

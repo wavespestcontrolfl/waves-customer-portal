@@ -18,6 +18,7 @@ jest.mock('../models/db', () => {
 const db = require('../models/db');
 const { recordAuditEvent } = require('../services/audit-log');
 const {
+  contactPhoneFingerprint,
   resolvePortalActor,
   contactCapabilities,
   isContactIdentity,
@@ -28,7 +29,7 @@ const {
   portalActorAuditMetadata,
 } = require('../services/contact-capabilities');
 
-describe('contact-capabilities — identity vs view-only restriction & actor audit context', () => {
+describe('contact-capabilities — identity vs view-only restriction & non-PII actor audit context', () => {
   beforeEach(() => {
     db._inserted.length = 0;
   });
@@ -59,7 +60,6 @@ describe('contact-capabilities — identity vs view-only restriction & actor aud
       customerId: 'cust-1',
       phoneKey: '9415550199',
       slot: 1,
-      name: 'Taylor Guest',
       role: 'service_contact',
       contactRole: 'spouse',
       accessLevel: 'view_only',
@@ -86,13 +86,11 @@ describe('contact-capabilities — identity vs view-only restriction & actor aud
     expect(caps.canManageProperty).toBe(true);
     expect(caps.canManageBilling).toBe(true);
     expect(caps.canManageAutopay).toBe(true);
-    // Hard holder-only locks stay false
     expect(caps.canCancelPlan).toBe(false);
     expect(caps.canManageContacts).toBe(false);
     expect(caps.canEditPrimaryProfile).toBe(false);
     expect(caps.canDeleteAccount).toBe(false);
     expect(caps.canViewAccountWideProperties).toBe(false);
-    // Allowed on full_access routes, still denied on holder_only and unknown routes
     expect(contactMayReachRoute({ ...req, method: 'GET', baseUrl: '/api/billing', path: '/balance' })).toBe(true);
     expect(contactMayReachRoute({ ...req, method: 'POST', baseUrl: '/api/requests', path: '/cancel-resolution' })).toBe(false);
     expect(contactMayReachRoute({ ...req, method: 'DELETE', baseUrl: '/api/auth', path: '/account' })).toBe(false);
@@ -109,8 +107,7 @@ describe('contact-capabilities — identity vs view-only restriction & actor aud
     expect(contactMayReachRoute(req, { phoneKey: '9415550199', slot: 1 })).toBe(true);
   });
 
-  it('automatically attaches portal_actor to recordAuditEvent metadata inside runWithPortalActor only', async () => {
-    // Outside contact actor context: metadata stays untouched
+  it('attaches non-PII portal_actor (no full phone or name) to recordAuditEvent inside runWithPortalActor only', async () => {
     expect(getCurrentPortalActor()).toBeNull();
     expect(portalActorAuditMetadata()).toBeNull();
     await recordAuditEvent({
@@ -121,7 +118,6 @@ describe('contact-capabilities — identity vs view-only restriction & actor aud
     });
     expect(db._inserted[0].row.metadata).toEqual({ last4: '4242' });
 
-    // Inside contact actor context: portal_actor is injected automatically
     const actor = resolvePortalActor({
       customerId: 'cust-1',
       contactSession: { phoneKey: '9415550199', slot: 1, name: 'Taylor Guest' },
@@ -134,15 +130,19 @@ describe('contact-capabilities — identity vs view-only restriction & actor aud
         metadata: { last4: '4242' },
       });
     });
+    const fp = contactPhoneFingerprint('9415550199');
     expect(db._inserted[1].row.metadata).toEqual({
       last4: '4242',
       portal_actor: {
         kind: 'contact',
-        phone_key: '9415550199',
         slot: 1,
-        name: 'Taylor Guest',
+        phone_last4: '0199',
+        phone_hash: fp.phone_hash,
         access_level: 'view_only',
       },
     });
+    const serialized = JSON.stringify(db._inserted[1].row.metadata);
+    expect(serialized).not.toContain('9415550199');
+    expect(serialized).not.toContain('Taylor Guest');
   });
 });

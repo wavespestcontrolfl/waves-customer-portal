@@ -4,10 +4,14 @@
  * CI route-classification guard for customer portal contact sessions.
  *
  * Parses server/index.js and every mounted customer-authenticated route file
- * with Acorn AST to guarantee that 100% of customer portal routes are
- * explicitly classified in server/config/contact-route-policy.js
- * (`view_only`, `full_access`, or `holder_only`) with zero unclassified routes,
- * zero stale entries, zero ambiguous tier collisions, and fail-closed defaults.
+ * with Acorn AST to guarantee that:
+ *   1. Every customer-authenticated route (router-wide, path-scoped router.use,
+ *      or per-route authenticate/authenticateAllowInactive) is explicitly
+ *      classified in server/config/contact-route-policy.js.
+ *   2. Non-literal/unresolved authenticated route paths fail CI instead of
+ *      silently slipping through.
+ *   3. Zero stale or duplicate entries exist, static routes override
+ *      parameterized siblings deterministically, and unlisted routes fail closed.
  */
 
 const fs = require('fs');
@@ -41,10 +45,24 @@ function hasIdent(node, names) {
 }
 
 function extractPaths(node) {
-  if (!node) return [];
-  if (node.type === 'Literal' && typeof node.value === 'string') return [node.value];
-  if (node.type === 'ArrayExpression') return node.elements.flatMap(extractPaths);
-  return [];
+  if (!node) return { paths: [], unresolved: true };
+  if (node.type === 'Literal' && typeof node.value === 'string') return { paths: [node.value], unresolved: false };
+  if (node.type === 'ArrayExpression') {
+    const paths = [];
+    for (const el of node.elements) {
+      const sub = extractPaths(el);
+      if (sub.unresolved) return { paths: [], unresolved: true };
+      paths.push(...sub.paths);
+    }
+    return { paths, unresolved: paths.length === 0 };
+  }
+  return { paths: [], unresolved: true };
+}
+
+function pathMatchesPrefix(routePath, prefix) {
+  const normRoute = normalizeRoutePath(routePath);
+  const normPrefix = normalizeRoutePath(prefix);
+  return normPrefix === '/' || normRoute === normPrefix || normRoute.startsWith(`${normPrefix}/`);
 }
 
 function extractMountedCustomerRoutes() {
@@ -68,6 +86,7 @@ function extractMountedCustomerRoutes() {
   const customerAuthNames = new Set(['authenticate', 'authenticateAllowInactive']);
   const adminAuthNames = new Set(['adminAuthenticate', 'requireAdmin', 'requireTechOrAdmin']);
   const discovered = [];
+  const unresolved = [];
 
   for (const filename of fs.readdirSync(ROUTES_DIR).filter((x) => x.endsWith('.js')).sort()) {
     const src = fs.readFileSync(path.join(ROUTES_DIR, filename), 'utf8');
@@ -78,6 +97,8 @@ function extractMountedCustomerRoutes() {
 
     const ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script' });
     let wideAuthFrom = Infinity;
+    const scopedAuthPrefixes = [];
+
     walk.simple(ast, {
       CallExpression(node) {
         if (
@@ -89,6 +110,13 @@ function extractMountedCustomerRoutes() {
           const isPath = first && (first.type === 'Literal' || first.type === 'ArrayExpression');
           if (!isPath && node.arguments.some((arg) => hasIdent(arg, customerAuthNames))) {
             wideAuthFrom = Math.min(wideAuthFrom, node.start);
+          } else if (isPath && node.arguments.slice(1).some((arg) => hasIdent(arg, customerAuthNames))) {
+            const parsed = extractPaths(first);
+            if (parsed.unresolved) {
+              unresolved.push(`router.use(<non-literal>, authenticate) in ${base}.js`);
+            } else {
+              for (const p of parsed.paths) scopedAuthPrefixes.push({ prefix: p, from: node.start });
+            }
           }
         }
       },
@@ -99,13 +127,19 @@ function extractMountedCustomerRoutes() {
         if (node.callee.type !== 'MemberExpression' || node.callee.object.name !== 'router') return;
         const method = node.callee.property.name;
         if (!HTTP_METHODS.has(method)) return;
-        const paths = extractPaths(node.arguments[0]);
-        if (!paths.length) return;
         const mwArgs = node.arguments.slice(1, -1);
         if (mwArgs.some((arg) => hasIdent(arg, adminAuthNames))) return;
-        const isCustomerAuth = node.start >= wideAuthFrom || mwArgs.some((arg) => hasIdent(arg, customerAuthNames));
-        if (!isCustomerAuth) return;
-        for (const p of paths) {
+        const perRouteCustomerAuth = mwArgs.some((arg) => hasIdent(arg, customerAuthNames));
+        const parsed = extractPaths(node.arguments[0]);
+        if (parsed.unresolved) {
+          if (node.start >= wideAuthFrom || perRouteCustomerAuth || scopedAuthPrefixes.some((s) => node.start >= s.from)) {
+            unresolved.push(`${method.toUpperCase()} <non-literal> (${base}.js)`);
+          }
+          return;
+        }
+        for (const p of parsed.paths) {
+          const coveredByScopedUse = scopedAuthPrefixes.some((s) => node.start >= s.from && pathMatchesPrefix(p, s.prefix));
+          if (node.start < wideAuthFrom && !perRouteCustomerAuth && !coveredByScopedUse) continue;
           const full = normalizeRoutePath(`${mount}${p === '/' ? '' : p}`);
           discovered.push({ file: base, method: method.toUpperCase(), path: full });
         }
@@ -113,11 +147,15 @@ function extractMountedCustomerRoutes() {
     });
   }
 
-  return discovered;
+  return { discovered, unresolved };
 }
 
 describe('contact-route-policy — exhaustive deny-by-default portal route classification', () => {
-  const mountedRoutes = extractMountedCustomerRoutes();
+  const { discovered: mountedRoutes, unresolved } = extractMountedCustomerRoutes();
+
+  it('rejects any unresolved non-literal customer-authenticated route declaration', () => {
+    expect(unresolved).toEqual([]);
+  });
 
   it('classifies every mounted customer-authenticated route (zero unclassified routes)', () => {
     const policyKeys = new Set(CONTACT_ROUTE_POLICY.map((e) => `${e.method} ${normalizeRoutePath(e.path)}`));
@@ -176,17 +214,17 @@ describe('contact-route-policy — exhaustive deny-by-default portal route class
     }
   });
 
-  it('fails closed on any unknown or future unclassified route', () => {
+  it('fails closed on any unknown route and resolves overlapping static vs parameterized routes deterministically', () => {
     expect(classifyContactRoute('POST', '/api/future/unclassified-endpoint')).toBeNull();
     expect(routeMatchesContactTier({ method: 'POST', baseUrl: '/api/future', path: '/unclassified-endpoint' }, CONTACT_ROUTE_TIERS.VIEW_ONLY)).toBe(false);
     expect(routeMatchesContactTier({ method: 'POST', baseUrl: '/api/future', path: '/unclassified-endpoint' }, CONTACT_ROUTE_TIERS.FULL_ACCESS)).toBe(false);
-  });
-
-  it('keeps exact static routes winning over parameterized siblings and derives tuple lists cleanly', () => {
+    // Static siblings over parameterized siblings:
     expect(classifyContactRoute('GET', '/api/services/stats/summary')).toBe(CONTACT_ROUTE_TIERS.VIEW_ONLY);
     expect(classifyContactRoute('GET', '/api/services/svc-123')).toBe(CONTACT_ROUTE_TIERS.VIEW_ONLY);
+    expect(classifyContactRoute('POST', '/api/billing/cards/setup-intent')).toBe(CONTACT_ROUTE_TIERS.FULL_ACCESS);
     expect(classifyContactRoute('GET', '/api/documents/service-report/rec-1')).toBe(CONTACT_ROUTE_TIERS.VIEW_ONLY);
     expect(classifyContactRoute('GET', '/api/documents/contract/c-1/download')).toBe(CONTACT_ROUTE_TIERS.FULL_ACCESS);
+    expect(classifyContactRoute('POST', '/api/requests/cancel-resolution')).toBe(CONTACT_ROUTE_TIERS.HOLDER_ONLY);
     expect(VIEW_ONLY_CONTACT_ROUTES.length).toBeGreaterThan(10);
     expect(FULL_ACCESS_CONTACT_ROUTES.length).toBeGreaterThan(VIEW_ONLY_CONTACT_ROUTES.length);
   });
