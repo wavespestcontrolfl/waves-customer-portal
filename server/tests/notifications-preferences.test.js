@@ -332,3 +332,84 @@ describe('account-level email capability for the channel select (#1995 E)', () =
     expect(await accountEmailAvailable('prop-1', 'prop-1')).toBe(false);
   });
 });
+
+describe('GATE_REMINDER_24H_ALWAYS_EMAIL portal sync and opt-out', () => {
+  const prevGate = process.env.GATE_REMINDER_24H_ALWAYS_EMAIL;
+
+  afterEach(() => {
+    if (prevGate === undefined) delete process.env.GATE_REMINDER_24H_ALWAYS_EMAIL;
+    else process.env.GATE_REMINDER_24H_ALWAYS_EMAIL = prevGate;
+  });
+
+  test('strict true only: unset/false/1/TRUE keep default 24h channel on sms', () => {
+    for (const val of [undefined, '', 'false', '1', 'TRUE']) {
+      if (val === undefined) delete process.env.GATE_REMINDER_24H_ALWAYS_EMAIL;
+      else process.env.GATE_REMINDER_24H_ALWAYS_EMAIL = val;
+      expect(preferencePayload({ service_reminder_24h_channel: 'sms' }, { channelEmailAvailable: true }))
+        .toMatchObject({ serviceReminder24hChannel: 'sms' });
+    }
+  });
+
+  test('gate on: promotes default 24h channel to both without changing other channels, and honors opt-outs and push', () => {
+    process.env.GATE_REMINDER_24H_ALWAYS_EMAIL = 'true';
+    expect(preferencePayload({
+      appointment_confirmation_channel: 'sms',
+      service_reminder_72h_channel: 'sms',
+      service_reminder_24h_channel: 'sms',
+      en_route_channel: 'sms',
+      tech_arrived_channel: 'sms',
+    }, { channelEmailAvailable: true })).toMatchObject({
+      appointmentConfirmationChannel: 'sms',
+      serviceReminder72hChannel: 'sms',
+      serviceReminder24hChannel: 'both',
+      enRouteChannel: 'sms',
+      techArrivedChannel: 'sms',
+    });
+
+    // Respects no-email, email_enabled=false, explicit Text choice, and App push
+    expect(preferencePayload({ service_reminder_24h_channel: 'sms' }, { channelEmailAvailable: false }))
+      .toMatchObject({ serviceReminder24hChannel: 'sms' });
+    expect(preferencePayload({ service_reminder_24h_channel: 'sms', email_enabled: false }, { channelEmailAvailable: true }))
+      .toMatchObject({ serviceReminder24hChannel: 'sms' });
+    expect(preferencePayload({ service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: true }, { channelEmailAvailable: true }))
+      .toMatchObject({ serviceReminder24hChannel: 'sms' });
+    expect(preferencePayload({ service_reminder_24h_channel: 'push' }, { appPreferences: true, channelEmailAvailable: true }))
+      .toMatchObject({ serviceReminder24hChannel: 'push' });
+    expect(preferencePayload({ service_reminder_24h_channel: 'push' }, { appPreferences: false, channelEmailAvailable: true }))
+      .toMatchObject({ serviceReminder24hChannel: 'sms' });
+  });
+
+  test('gate on: tapping Text stamps explicit opt-out, renders sms on reload, and logs Text & Email -> Text', () => {
+    process.env.GATE_REMINDER_24H_ALWAYS_EMAIL = 'true';
+    const beforeRow = { service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: false, email_enabled: true };
+    const dbUpdates = notificationPrefsDbUpdates({ serviceReminder24hChannel: 'sms' }, beforeRow);
+    expect(dbUpdates).toEqual({
+      service_reminder_24h_channel: 'sms',
+      service_reminder_24h_channel_explicit: true,
+    });
+
+    const afterPayload = preferencePayload({ ...beforeRow, ...dbUpdates }, { channelEmailAvailable: true });
+    expect(afterPayload.serviceReminder24hChannel).toBe('sms');
+
+    expect(preferenceChangeItems(
+      { serviceReminder24hChannel: 'sms' },
+      beforeRow,
+      afterPayload,
+      { scope: 'Account', channelEmailAvailable: true },
+    )).toEqual([{
+      key: 'serviceReminder24hChannel',
+      label: '24-Hour Service Reminder — Delivery',
+      oldValue: 'Text & Email',
+      newValue: 'Text',
+      scope: 'Account',
+    }]);
+
+    // Echoing 'both' on an already-promoted default produces no spurious change-log entry
+    expect(preferenceChangeItems(
+      { serviceReminder24hChannel: 'both' },
+      beforeRow,
+      { serviceReminder24hChannel: 'both' },
+      { scope: 'Account', channelEmailAvailable: true },
+    )).toEqual([]);
+  });
+});

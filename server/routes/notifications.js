@@ -17,6 +17,7 @@ const {
   BILLING_DELIVERY_FIELDS,
   billingChannelsPayload,
 } = require('../services/billing-delivery-channels');
+const { resolve24hChannelForRow } = require('../services/reminder-24h-channel');
 
 router.use(authenticate);
 
@@ -240,7 +241,7 @@ function channelValue(value, appPreferences = false) {
 // them (`includeChannels: false`) — otherwise a secondary property's local
 // default channels would clobber the account channels when the client merges a
 // property response into the top-level prefs.
-function preferencePayload(prefs = {}, { includeChannels = true, appPreferences = false, emailAvailable = true } = {}) {
+function preferencePayload(prefs = {}, { includeChannels = true, appPreferences = false, emailAvailable = true, channelEmailAvailable = true } = {}) {
   const billingChannelsAvailable = gateEnvValue('GATE_BILLING_NOTIFICATION_CHANNELS');
   return {
     appointmentConfirmation: prefs.appointment_confirmation !== false,
@@ -271,7 +272,7 @@ function preferencePayload(prefs = {}, { includeChannels = true, appPreferences 
       // Per-notification delivery channel (sms | email | both)
       appointmentConfirmationChannel: channelValue(prefs.appointment_confirmation_channel, appPreferences),
       serviceReminder72hChannel: channelValue(prefs.service_reminder_72h_channel, appPreferences),
-      serviceReminder24hChannel: channelValue(prefs.service_reminder_24h_channel, appPreferences),
+      serviceReminder24hChannel: resolve24hChannelForRow(prefs, { hasEmail: channelEmailAvailable, appPreferences }),
       enRouteChannel: channelValue(prefs.en_route_channel, appPreferences),
       techArrivedChannel: channelValue(prefs.tech_arrived_channel, appPreferences),
       // Billing delivery channels reuse the migration-104 columns so the
@@ -503,11 +504,14 @@ function preferenceChangeItems(updates = {}, before = {}, afterPrefs = {}, optio
     const label = ACCOUNT_PREF_LABELS[key];
     if (!label) continue;
     const dbField = DB_FIELD_BY_PREF[key];
-    const oldRaw = dbField ? before?.[dbField] : undefined;
+    const oldRaw = before?.[dbField];
     let oldValue;
     if (key === 'billingEmail' || key === 'billingContactName') oldValue = oldRaw || '';
     else if (BILLING_ARRAY_KEYS.has(key)) {
       oldValue = billingChannelsPayload(before, { emailAvailable: options.emailAvailable !== false })[key];
+    }
+    else if (key === 'serviceReminder24hChannel') {
+      oldValue = resolve24hChannelForRow(before, { hasEmail: options.channelEmailAvailable !== false, appPreferences: options.appPreferences !== false });
     }
     else if (CHANNEL_PREF_KEYS.has(key)) oldValue = channelValue(oldRaw, true);
     else oldValue = oldRaw !== false;
@@ -608,11 +612,12 @@ async function loadPreferencePayload(req) {
       appointment_confirmation_channel: channelPrefs.appointment_confirmation_channel,
       service_reminder_72h_channel: channelPrefs.service_reminder_72h_channel,
       service_reminder_24h_channel: channelPrefs.service_reminder_24h_channel,
+      service_reminder_24h_channel_explicit: channelPrefs.service_reminder_24h_channel_explicit,
       en_route_channel: channelPrefs.en_route_channel,
       tech_arrived_channel: channelPrefs.tech_arrived_channel,
       service_complete_channel: channelPrefs.service_complete_channel,
       push_enabled: channelPrefs.push_enabled,
-    }, { appPreferences: appPreferencesAvailable(req), emailAvailable: billingHasEmail }),
+    }, { appPreferences: appPreferencesAvailable(req), emailAvailable: billingHasEmail, channelEmailAvailable: accountHasEmail }),
     // Channels are account-level and the senders fall back to the account
     // primary's email on a secondary property (#1995 E), so the portal's
     // Email/Both offer keys on the ACCOUNT having an address — not on the
@@ -1260,7 +1265,7 @@ router.put('/preferences', async (req, res, next) => {
     sendAccountUpdatedForPrefs({
       req,
       targetCustomerId: req.customerId,
-      items: preferenceChangeItems(updates, auditBefore, payload, { scope: 'Account', emailAvailable: previousBillingEmailAvailable }),
+      items: preferenceChangeItems(updates, auditBefore, payload, { scope: 'Account', emailAvailable: previousBillingEmailAvailable, channelEmailAvailable: payload.channelEmailAvailable, appPreferences }),
       section: 'Notification preferences',
     });
 

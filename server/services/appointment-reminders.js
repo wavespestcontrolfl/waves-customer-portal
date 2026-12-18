@@ -43,6 +43,7 @@ function appointmentTimeParts(value) {
   return { date: etDateString(dt), windowStart: hhmm };
 }
 const AppointmentEmail = require('./appointment-email');
+const { CUSTOMER_24H_EMAIL_COLUMNS, resolve24hChannel, resolve24hChannelForPrefs, resolveHasAppointmentEmail } = require('./reminder-24h-channel');
 const NotificationService = require('./notification-service');
 const { buildRescheduleLink, rescheduledTextLine } = require('./reschedule-link');
 const { buildAppointmentLink } = require('./appointment-link');
@@ -1391,12 +1392,13 @@ const DAY_72H_NO_PICK_KEY = 'reminder_72h_no_reply_day_v1';
 const DAY_CONFIRMATION_KEYS = Object.freeze({ v2: 'appointment_confirmation_day_v2', v1: 'appointment_confirmation_day_v1' });
 
 /** Will the 24-hour reminder actually go out for this customer? The ONE predicate the 24-hour branch of the reminder scan
- *  skips-and-closes on (the reminder is on, and a text-only choice is not paired with texts being off), shared with the
- *  day-only decision so the two cannot drift: a day-only promise ("we'll text your arrival window the day before") is made
- *  only when that reminder will really be sent. Unreadable or missing preferences: false (window copy). */
+ *  skips-and-closes on (the reminder is on, and a text-only effective channel is not paired with texts being off), shared
+ *  with the day-only decision so the two cannot drift: a day-only promise ("we'll send your arrival window the day before")
+ *  is made only when that reminder will really be sent. Unreadable or missing preferences: false (window copy). */
 function reminder24hWillSend(prefs) {
   if (!prefs || prefs.unavailable) return false;
-  return Boolean(prefs.serviceReminder24h) && !(prefs.reminder24hChannel === 'sms' && !prefs.smsEnabled);
+  if (!prefs.serviceReminder24h) return false;
+  return !(resolve24hChannelForPrefs(prefs) === 'sms' && !prefs.smsEnabled);
 }
 
 /** True when this send may promise only the day. Any error: false. */
@@ -3010,20 +3012,20 @@ async function resolveChannelPrefsRow(customerId, prefs = null, customerRow = nu
   const swallow = () => { resolutionFailed = true; return null; };
   const customer = (customerRow && customerRow.account_id !== undefined)
     ? customerRow
-    : await conn('customers').where({ id: customerId }).first('account_id', 'is_primary_profile').catch(swallow);
+    : await conn('customers').where({ id: customerId }).first('account_id', 'is_primary_profile', ...CUSTOMER_24H_EMAIL_COLUMNS).catch(swallow);
+  let primary = null;
   if (customer && customer.is_primary_profile !== true && customer.account_id) {
-    const primary = await conn('customers')
+    primary = await conn('customers')
       .where({ account_id: customer.account_id, is_primary_profile: true })
-      .first('id')
+      .first('id', 'email')
       .catch(swallow);
     if (primary && String(primary.id) !== String(customerId)) {
       const ownerPrefs = await conn('notification_prefs').where({ customer_id: primary.id }).first().catch(swallow);
       if (ownerPrefs) channelPrefs = ownerPrefs;
     }
   }
-  if (resolutionFailed) {
-    channelPrefs = { ...(channelPrefs || {}), __prefsUnavailable: true };
-  }
+  if (resolutionFailed) return { ...(channelPrefs || {}), __prefsUnavailable: true };
+  if (!resolveHasAppointmentEmail(customer, primary, prefs)) return Object.assign({ __hasAppointmentEmail: false }, channelPrefs);
   return channelPrefs;
 }
 
@@ -3055,47 +3057,63 @@ async function visitPrefsRow(customerId, scheduledServiceId = null, conn = db) {
   }
 }
 
-// The three preference fields reminder24hWillSend reads, from the customer's notification_prefs row and the owner-resolved
+// The preference fields reminder24hWillSend reads, from the customer's notification_prefs row and the owner-resolved
 // channel row. THE one place that maps them: getReminderPrefs (the senders) and loadReminder24hAnswers (the office's bulk
 // read) both call it, so the two cannot drift.
-function reminder24hInputsFromRows(prefs, channelPrefs) {
+function reminder24hInputsFromRows(prefs, channelPrefs, { hasAppointmentEmail = true } = {}) {
   return {
     smsEnabled: prefs?.sms_enabled !== false,
+    emailEnabled: prefs?.email_enabled !== false,
     serviceReminder24h: prefs?.service_reminder_24h !== false,
     reminder24hChannel: apptChannel(channelPrefs?.service_reminder_24h_channel, { preserveAppChoice: true }),
+    reminder24hChannelExplicit: channelPrefs?.service_reminder_24h_channel_explicit === true,
+    hasAppointmentEmail: hasAppointmentEmail !== false,
   };
 }
 
 /**
  * The customer-level facts the 24-hour answer needs, from THREE bulk reads however many customers (the customers, their
- * account owners, the prefs rows): Map<customerId, { own, channel }> where `own` is the customer's notification_prefs row
- * (undefined = the table defaults, reminder on) and `channel` the row the channel is read from (the account owner's row
- * for a secondary profile, as resolveChannelPrefsRow does). Throws on a failed read.
+ * account owners, the prefs rows): Map<customerId, { own, channel, customer, primary }> where `own` is the customer's
+ * notification_prefs row (undefined = the table defaults, reminder on) and `channel` the row the channel is read from
+ * (the account owner's row for a secondary profile, as resolveChannelPrefsRow does). Throws on a failed read.
  */
 async function loadCustomerReminderContext(conn, ids) {
   const out = new Map();
   if (!ids.length) return out;
-  const customers = await conn('customers').whereIn('id', ids).select('id', 'account_id', 'is_primary_profile');
+  const customers = await conn('customers').whereIn('id', ids).select('id', 'account_id', 'is_primary_profile', ...CUSTOMER_24H_EMAIL_COLUMNS);
   const accounts = [...new Set(customers.filter((c) => c.is_primary_profile !== true && c.account_id).map((c) => c.account_id))];
   const owners = accounts.length
-    ? await conn('customers').whereIn('account_id', accounts).where({ is_primary_profile: true }).select('id', 'account_id') : [];
-  const ownerOf = new Map(owners.map((o) => [String(o.account_id), String(o.id)]));
-  const rows = await conn('notification_prefs').whereIn('customer_id', [...ids, ...ownerOf.values()]).select('*');
+    ? await conn('customers').whereIn('account_id', accounts).where({ is_primary_profile: true }).select('id', 'account_id', 'email') : [];
+  const ownerByAccount = new Map(owners.map((o) => [String(o.account_id), o]));
+  const ownerIds = [...ownerByAccount.values()].map((o) => String(o.id));
+  const rows = await conn('notification_prefs').whereIn('customer_id', [...ids, ...ownerIds]).select('*');
   const prefsOf = new Map(rows.map((r) => [String(r.customer_id), r]));
   const accountOf = new Map(customers.map((c) => [String(c.id), c]));
   for (const id of ids) {
     const customer = accountOf.get(id);
-    const ownerId = customer && customer.is_primary_profile !== true && customer.account_id ? ownerOf.get(String(customer.account_id)) : null;
+    const primary = customer && customer.is_primary_profile !== true && customer.account_id
+      ? ownerByAccount.get(String(customer.account_id)) || null : null;
+    const ownerId = primary ? String(primary.id) : null;
     const own = prefsOf.get(id);
-    out.set(id, { own, channel: ownerId && ownerId !== id && prefsOf.get(ownerId) ? prefsOf.get(ownerId) : own });
+    out.set(id, {
+      own,
+      channel: ownerId && ownerId !== id && prefsOf.get(ownerId) ? prefsOf.get(ownerId) : own,
+      customer,
+      primary,
+    });
   }
   return out;
 }
 
 /** reminder24hWillSend over a customer's context, with the property's toggles laid over the row when `overlay` is given. */
-function reminder24hAnswer({ own, channel }, overlay) {
+function reminder24hAnswer({ own, channel, customer, primary }, overlay) {
   const prefs = overlay ? require('./property-notification-prefs').overlayPropertyPrefs(overlay.property, overlay.row, own) : own;
-  return reminder24hWillSend({ unavailable: false, ...reminder24hInputsFromRows(prefs, channel) });
+  return reminder24hWillSend({
+    unavailable: false,
+    ...reminder24hInputsFromRows(prefs, channel, {
+      hasAppointmentEmail: resolveHasAppointmentEmail(customer, primary, prefs),
+    }),
+  });
 }
 
 const distinctIds = (values) => [...new Set((values || []).filter((v) => v != null).map(String))];
@@ -3153,7 +3171,9 @@ async function loadBookingReminder24hAnswers(conn, customerId) {
 async function getReminderPrefs(customerId, { scheduledServiceId = null, conn = db } = {}) {
   const prefs = await visitPrefsRow(customerId, scheduledServiceId, conn);
   const channelPrefs = await resolveChannelPrefsRow(customerId, prefs, null, conn);
-  const reminder24hInputs = reminder24hInputsFromRows(prefs, channelPrefs);
+  const reminder24hInputs = reminder24hInputsFromRows(prefs, channelPrefs, {
+    hasAppointmentEmail: channelPrefs?.__hasAppointmentEmail !== false,
+  });
 
   return {
     raw: prefs || {},
@@ -3175,7 +3195,7 @@ async function getReminderPrefs(customerId, { scheduledServiceId = null, conn = 
     // itself. Same fail-open default shape as smsEnabled; the `unavailable`
     // sentinel above already fails the promotion closed when this could
     // not actually be read.
-    emailEnabled: prefs?.email_enabled !== false,
+    emailEnabled: reminder24hInputs.emailEnabled,
     appointmentConfirmation: prefs?.appointment_confirmation !== false,
     serviceReminder72h: prefs?.service_reminder_72h !== false,
     serviceReminder24h: reminder24hInputs.serviceReminder24h,
@@ -3192,6 +3212,8 @@ async function getReminderPrefs(customerId, { scheduledServiceId = null, conn = 
     // profile honors the account owner's choice.
     reminder72hChannelExplicit: channelPrefs?.service_reminder_72h_channel_explicit === true,
     reminder24hChannel: reminder24hInputs.reminder24hChannel,
+    reminder24hChannelExplicit: reminder24hInputs.reminder24hChannelExplicit,
+    hasAppointmentEmail: reminder24hInputs.hasAppointmentEmail,
   };
 }
 
@@ -5442,7 +5464,7 @@ const AppointmentReminders = {
             logger.warn(`[appt-remind] 24h reminder for ${r.scheduled_service_id} held: notification preferences unreadable`);
             continue;
           }
-          const channel24 = prefs.reminder24hChannel;
+          const channel24 = resolve24hChannelForPrefs(prefs);
           // Skip only if the reminder is off, or it is SMS-only and the
           // customer has opted out of texts. An email/both preference still
           // sends by email even when SMS is suppressed.
@@ -7512,6 +7534,7 @@ AppointmentReminders._test = {
   estimateBackedServiceName,
   apptChannel,
   resolve72hChannel,
+  resolve24hChannel,
   resolveConfirmationChannel,
   isOneTimeVisit,
   deliverAppointmentNotice,
@@ -7580,6 +7603,7 @@ AppointmentReminders.loadBookingReminder24hAnswers = loadBookingReminder24hAnswe
 // (scheduling/booking-make-room.js), which reads the settings through
 // getReminderPrefs above.
 AppointmentReminders.resolve72hChannel = resolve72hChannel;
+AppointmentReminders.resolve24hChannel = resolve24hChannel;
 
 // classifyDeliveryCertainty verdict -> replay result.
 const REPLAY_DELIVERY_RESULT = Object.freeze({

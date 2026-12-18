@@ -1,11 +1,12 @@
 /**
- * Appointment email fallback.
+ * Appointment notice emails (direct channel delivery and SMS-failure fallback).
  *
- * Appointment notifications are SMS-first (see services/appointment-reminders.js
- * and services/twilio.js sendTechEnRoute). When the SMS cannot be delivered —
- * landline / carrier-undeliverable / no mobile on file / blocked — these helpers
- * send the same information by email instead so the customer is not left with no
- * notice at all.
+ * Most appointment notifications are SMS-first (see services/appointment-reminders.js
+ * and services/twilio.js sendTechEnRoute), where email sends when the customer picked
+ * Email / Both, on promoted channels (e.g. new-client booking confirmations, one-time
+ * 72h reminders under GATE_REMINDER_72H_EMAIL_FIRST, and 24h reminders under
+ * GATE_REMINDER_24H_ALWAYS_EMAIL), or as an automatic fallback when SMS cannot be
+ * delivered (landline / carrier-undeliverable / no mobile on file / blocked).
  *
  * Templates (seeded by 20260616000002_seed_appointment_email_templates.js):
  *   appointment.confirmation
