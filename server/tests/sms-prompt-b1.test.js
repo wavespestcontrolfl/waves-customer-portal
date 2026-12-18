@@ -198,6 +198,8 @@ describe('validateB1Promises', () => {
   test.each([
     "I'm sending your free re-service booking link now.",
     'Your link is on its way.',
+    'Your pay link will be on its way shortly.',
+    'Your pay link should be coming soon.',
     'Pay link coming shortly.',
     "There's a pay link coming your way.",
     'Your booking link is coming.',

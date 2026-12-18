@@ -1321,6 +1321,8 @@ describe('draft kinds', () => {
       'Your next visit is Tuesday, June 16, 9:00 AM - 11:00 AM.',
       'We check the traps at each visit.',
       'The tech will check the traps on the next visit.',
+      'We can send a technician out at either of those times.',
+      'The office can email a product label or Safety Data Sheet on request.',
       'You can pay at portal.wavespestcontrol.com.',
       'Thanks for your text.',
       'Text us anytime.',
@@ -1349,6 +1351,8 @@ describe('draft kinds', () => {
         "You'll get a link shortly.",
         'Watch for a text with your pay link.',
         'A link is on its way.',
+        'Your pay link will be on its way shortly.',
+        'Your pay link should be coming soon.',
         'Pay link coming shortly.',
         "There's a pay link coming your way.",
         'Your booking link is coming.',
@@ -1389,6 +1393,8 @@ describe('draft kinds', () => {
       process.env.GATE_SMS_PROMPT_B1 = 'true';
       for (const good of [
         'You can pay anytime at portal.wavespestcontrol.com.',
+        'We can send a technician out at either of those times.',
+        'The office can email a product label or Safety Data Sheet on request.',
         'Thanks for your text.',
         'Thanks for your text, we are coming Tuesday.',
         'Text us anytime.',
@@ -1405,6 +1411,43 @@ describe('draft kinds', () => {
     test('a gate-off draft is never judged by it', () => {
       delete process.env.GATE_SMS_REAL_ANSWERS;
       expect(validateNoFollowupPromise({ reply: 'A person will check and reply within the hour.' }).ok).toBe(true);
+    });
+    test('standalone billing disputes reject portal deflections and require escalate (or ABSTAIN)', () => {
+      const { validateReplyPromises } = require('../services/sms-shadow-drafter');
+      const factsBlock = 'BILLING:\n- Balance due: $117.00';
+      const portalDeflect = validateReplyPromises({
+        reply: 'Visit portal.wavespestcontrol.com.',
+        factsBlock,
+        inboundMessage: 'Why was my card charged twice?',
+        intendedActions: [{ type: 'send_payment_link' }],
+      });
+      expect(portalDeflect.ok).toBe(false);
+      expect(portalDeflect.violations.join(' ')).toMatch(/portal\.wavespestcontrol\.com/);
+      expect(portalDeflect.violations.join(' ')).toMatch(/needs_person/);
+
+      const portalWithEscalate = validateReplyPromises({
+        reply: 'Visit portal.wavespestcontrol.com.',
+        factsBlock,
+        inboundMessage: 'Why was my card charged twice?',
+        intendedActions: [{ type: 'escalate', note: 'needs_person' }],
+      });
+      expect(portalWithEscalate.ok).toBe(false);
+
+      const abstain = validateReplyPromises({
+        reply: '',
+        factsBlock,
+        inboundMessage: 'Why was my card charged twice?',
+        intendedActions: [{ type: 'escalate', note: 'needs_person' }],
+      });
+      expect(abstain.ok).toBe(true);
+
+      const routinePayQ = validateReplyPromises({
+        reply: 'Visit portal.wavespestcontrol.com.',
+        factsBlock,
+        inboundMessage: 'How do I pay my balance?',
+        intendedActions: [{ type: 'send_payment_link' }],
+      });
+      expect(routinePayQ.ok).toBe(true);
     });
   });
 

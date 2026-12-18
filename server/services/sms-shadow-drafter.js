@@ -1837,11 +1837,14 @@ function pronounOnlyReportLane(text, context, coveredLanes) {
 // (offering the re-service when eligible), so only the true hand-offs — cancel / refund / dispute / damage,
 // plus legal and chemical/medical exposure, which the prompt's held categories cover — suppress the offer and
 // plain anger stays owed. With it OFF the prompt HOLDS complaints for a person, so anger suppresses it too.
+const BILLING_DISPUTE_SOURCE = "disput\\w*|chargeback|(?:charg(?:ed|e|ing)|bill(?:ed|ing)?)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|again|incorrect\\w*|too\\s+much)|(?:duplicate|double|two|2|unauthorized|unrecognized|wrong|incorrect)\\s+(?:charges?|billings?|payments?|debits?|transactions?)|(?:double|over|wrongly|incorrectly)[- ]?(?:charg|bill)\\w*|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|is\\s+not|isn['’]t|was\\s+not|wasn['’]t|has\\s+not|hasn['’]t)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:go\\s+through|going\\s+through|process(?:ing)?|work(?:ing)?)|(?:was|were|is|are|did|has|have)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:just|get|getting|be|been|being)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing))|(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:(?:was|were|got|is|are|has(?:\\s+been)?|have(?:\\s+been)?|had(?:\\s+been)?|being|keeps?|kept|just|still)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing)|error|issue|problem|dropped|stopped)|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|not)\\s+(?:go\\s+through|process|work)|(?:is\\s+not|isn['’]t|was\\s+not|wasn['’]t|not)\\s+(?:going\\s+through|processing|working))|(?:failed|declined|rejected|bounced)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)";
+const BILLING_DISPUTE_RE = new RegExp(`\\b(?:${BILLING_DISPUTE_SOURCE})\\b`, 'i');
+const PORTAL_URL_RE = /\bportal\.wavespestcontrol\.com\b/i;
 const PEST_COMPLAINT_TIEBREAK = Object.freeze([
   { label: 'anger', anger: true, source: "angry|furious|upset|frustrated|disappointed|unacceptable|ridiculous|terrible|awful|outraged|livid|fed\\s+up|sick\\s+of|sick\\s+and\\s+tired|worst" },
   { label: 'property damage', source: 'damag\\w*' },
   { label: 'a refund/credit demand', source: 'refund\\w*' },
-  { label: 'a dispute over what happened or over billing', source: "disput\\w*|chargeback|(?:charg(?:ed|e|ing)|bill(?:ed|ing)?)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|again|incorrect\\w*|too\\s+much)|(?:duplicate|double|two|2|unauthorized|unrecognized|wrong|incorrect)\\s+(?:charges?|billings?|payments?|debits?|transactions?)|(?:double|over|wrongly|incorrectly)[- ]?(?:charg|bill)\\w*|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|is\\s+not|isn['’]t|was\\s+not|wasn['’]t|has\\s+not|hasn['’]t)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:go\\s+through|going\\s+through|process(?:ing)?|work(?:ing)?)|(?:was|were|is|are|did|has|have)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:just|get|getting|be|been|being)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing))|(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:(?:was|were|got|is|are|has(?:\\s+been)?|have(?:\\s+been)?|had(?:\\s+been)?|being|keeps?|kept|just|still)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing)|error|issue|problem|dropped|stopped)|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|not)\\s+(?:go\\s+through|process|work)|(?:is\\s+not|isn['’]t|was\\s+not|wasn['’]t|not)\\s+(?:going\\s+through|processing|working))|(?:failed|declined|rejected|bounced)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)" },
+  { label: 'a dispute over what happened or over billing', source: BILLING_DISPUTE_SOURCE },
   // Codex round-44 P2: a cancel HAND-OFF is request / threat language — "I want to cancel", "going to cancel", "please cancel my plan",
   // "I'm cancelling", "cancel my service" — never a past-tense description ("the tech canceled yesterday's appointment").
   { label: 'a threat to cancel over it', source: "(?:want(?:ed)?|wanna|going|gonna|plan(?:ning)?|need(?:ed)?|ready|decid\\w+|think(?:ing)?|consider(?:ing)?|about|trying|try|please|pls|will|would|should|may|might|could|gotta|have|like|let['’]?s)\\s+(?:to\\s+|of\\s+|about\\s+)?(?:be\\s+)?(?:just\\s+|probably\\s+|go\\s+ahead\\s+and\\s+)?cancel(?:l?ing)?\\b|(?:i|we)['’](?:ll|d)\\s+(?:be\\s+)?(?:just\\s+|probably\\s+|go\\s+ahead\\s+and\\s+)?cancel(?:l?ing)?\\b|cancel(?:l?ing)?\\s+(?:my|our|the|this|that|it|them|everything|all|service|plan|account|membership|subscription|program|contract|agreement|autopay|us|me|now|(?:on|for|after|before|by|until|starting|effective|tomorrow|today|tonight|next|following|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|[a-z]+['’]s)\\b|(?:i['’]?m|we['’]?re|i\\s+am|we\\s+are)\\s+(?:just\\s+)?cancel(?:l?ing)\\b|(?:i|we)\\s+(?:just\\s+)?cancel\\b|(?:want|need|like|request(?:ing)?)\\s+(?:a\\s+)?cancell?ation\\b|cancell?ation\\s+(?:please|pls|request)\\b|(?:(?:want(?:ed)?|wanna|need(?:ed)?|would\\s+like|['’]d\\s+like|like|gotta)\\s+(?:to\\s+(?:have|get)\\s+)?|(?:please|pls|just|(?:can|could|would|will)\\s+(?:you|u|we)(?:\\s+please)?|go\\s+ahead\\s+and)\\s+(?:(?:have|get)\\s+)?|\\bget\\s+)(?:(?:my|our|the|this|that|it|them|everything|all|us|me|service|plan|account|membership|subscription|program|contract|agreement|autopay|visit|appointment|[a-z]+['’]s)\\s+){1,4}cancell?ed\\b|(?:needs?\\s+to|should|must|has\\s+to|have\\s+to)\\s+be\\s+cancell?ed\\b|(?<![\\w'’])cancel(?:l?ing)?(?=\\s*(?:[.!?,;:–—]|$|please\\b|pls\\b|now\\b|asap\\b))" },
@@ -5493,11 +5496,14 @@ function validateB1Promises({ reply, context = null }) {
 // check the traps") has no office subject and passes. Pure; { ok: true } for an empty reply (an ABSTAIN has no text).
 const FOLLOWUP_OFFICE_SUBJECT = "(?:someone|somebody|a\\s+(?:person|teammate|team\\s+member)|(?:the|our)\\s+(?:office|team)|dispatch|staff)";
 const FOLLOWUP_PROMISE_SUBJECT = `(?:i|we|${FOLLOWUP_OFFICE_SUBJECT})`;
-const FOLLOWUP_PROMISE_VERBS = "(?:get(?:ting)?\\s+back|reply|respond|follow(?:ing)?[\\s-]*up|confirm|let\\s+you\\s+know|reach(?:ing)?\\s+out|be\\s+in\\s+touch|circle\\s+back|touch\\s+base|update\\s+you|call\\s+you|(?:text|re-?send|send|email|message)\\s+(?:you|your|their|the|a)\\b|(?:look(?:ing)?\\s+into|find\\s+out|verify)\\b|check\\b[^.?!]{0,40}\\b(?:reply|get\\s+back|text|let\\s+you\\s+know|confirm|follow)|check\\s+(?:on\\s+)?(?:that|this|it|the\\s+(?:exact\\s+)?(?:time|schedule|status|details?)))";
+const FOLLOWUP_PROMISE_VERBS = "(?:get(?:ting)?\\s+back|reply|respond|follow(?:ing)?[\\s-]*up|confirm|let\\s+you\\s+know|reach(?:ing)?\\s+out|be\\s+in\\s+touch|circle\\s+back|touch\\s+base|update\\s+you|call\\s+you|(?:look(?:ing)?\\s+into|find\\s+out|verify)\\b|check\\b[^.?!]{0,40}\\b(?:reply|get\\s+back|text|let\\s+you\\s+know|confirm|follow)|check\\s+(?:on\\s+)?(?:that|this|it|the\\s+(?:exact\\s+)?(?:time|schedule|status|details?)))";
+const FOLLOWUP_COMMITMENT_SEND_VERBS = "(?:text|re-?send|email|message)\\s+(?:you|your|their|the|a)\\b";
+const FOLLOWUP_OFFICE_COMMITMENT_VERBS = "(?:book|rebook|reschedule|schedule|(?:text|re-?send|send|email|message)\\s+(?:you|your|their|the|a)\\b)";
 const FOLLOWUP_OFFICE_PROGRESSIVE_VERBS = "(?:getting\\s+back|replying|responding|following[\\s-]*up|confirming|letting\\s+you\\s+know|reaching\\s+out|updating\\s+you|calling\\s+you|(?:texting|re-?sending|sending|emailing|messaging|booking|rebooking|rescheduling|scheduling)\\b|looking\\s+into|finding\\s+out|verifying|checking\\s+(?:on\\s+)?(?:that|this|it|with|the\\s+(?:exact\\s+)?(?:time|schedule|status|details?)))";
 const FOLLOWUP_PROMISE_RES = [
   new RegExp(`\\b${FOLLOWUP_PROMISE_SUBJECT}\\b[^.?!]{0,30}?\\b(?:will|['’]ll|is\\s+going\\s+to|are\\s+going\\s+to|gonna|can|shall)\\s+(?:be\\s+)?${FOLLOWUP_PROMISE_VERBS}`, 'i'),
-  new RegExp(`\\b${FOLLOWUP_OFFICE_SUBJECT}\\b[^.?!]{0,30}?(?:\\b(?:will|is\\s+going\\s+to|are\\s+going\\s+to|gonna|can|shall)|['’]ll)\\s+(?:(?:also|soon|gladly|be)\\s+)*(?:book|rebook|reschedule|schedule)\\w*`, 'i'),
+  new RegExp(`\\b${FOLLOWUP_PROMISE_SUBJECT}\\b[^.?!]{0,30}?(?:\\b(?:will|is\\s+going\\s+to|are\\s+going\\s+to|gonna|shall)|['’]ll)\\s+(?:(?:also|soon|gladly|be)\\s+)*${FOLLOWUP_COMMITMENT_SEND_VERBS}`, 'i'),
+  new RegExp(`\\b${FOLLOWUP_OFFICE_SUBJECT}\\b[^.?!]{0,30}?(?:\\b(?:will|is\\s+going\\s+to|are\\s+going\\s+to|gonna|shall)|['’]ll)\\s+(?:(?:also|soon|gladly|be)\\s+)*${FOLLOWUP_OFFICE_COMMITMENT_VERBS}`, 'i'),
   new RegExp(`\\b${FOLLOWUP_OFFICE_SUBJECT}\\b[^.?!]{0,30}?(?:\\b(?:is|are)|['’](?:s|re))\\s+(?:(?:also|currently|now|just|already|gladly)\\s+)*${FOLLOWUP_OFFICE_PROGRESSIVE_VERBS}`, 'i'),
   /\bget(?:ting)?\s+back\s+to\s+you\b|\bhear\s+back\b/i,
   /\b(?:checking|looking)\s+(?:with|into)\s+(?:the|our)\s+(?:office|team|tech(?:nician)?)\b/i,
@@ -5509,14 +5515,29 @@ function validateNoFollowupPromise({ reply }) {
   if (!followupSla.replyPromisesFollowup(text) && !FOLLOWUP_PROMISE_RES.some((re) => re.test(text)) && !hasDelegatedTeammatePromise(text)) return { ok: true, violations: [] };
   return { ok: false, violations: ['the reply promises a check, a confirmation, a reply or a follow-up (or quotes the follow-up timing) - remove it: answer only what the facts cover, or return kind ABSTAIN with an empty reply'] };
 }
+function validateBillingDisputeHandling({ reply, inboundMessage = '', intendedActions = null }) {
+  if (!gateEnvValue('GATE_SMS_REAL_ANSWERS') || !String(reply || '').trim()) return { ok: true, violations: [] };
+  if (!BILLING_DISPUTE_RE.test(String(inboundMessage || ''))) return { ok: true, violations: [] };
+  const violations = [];
+  if (PORTAL_URL_RE.test(String(reply))) {
+    violations.push('the customer reported a failed charge, double charge, autopay error, or billing dispute — do not deflect them to portal.wavespestcontrol.com; return kind ABSTAIN with an empty reply and {"type":"escalate","note":"needs_person"}');
+  }
+  const actions = Array.isArray(intendedActions) ? intendedActions : [];
+  if (!actions.some((a) => a && a.type === 'escalate')) {
+    violations.push('the customer reported a failed charge, double charge, autopay error, or billing dispute — add {"type":"escalate","note":"needs_person"} to intended_actions (or return kind ABSTAIN with an empty reply and needs_person)');
+  }
+  return { ok: violations.length === 0, violations };
+}
 // Every deterministic check on what a draft's TEXT promises: the B1 ones (claimed sends, office actions, name greeting) and the
 // no-follow-up rule. One call, so the draft loop and the single-pass path judge the same set.
 function validateReplyPromises({ reply, context = null, factsBlock = '', inboundMessage = '', intendedActions = null, parsed = null }) {
+  const actions = intendedActions ?? parsed?.intended_actions ?? null;
   const checks = [
     validateB1Promises({ reply, context }),
     validateNoFollowupPromise({ reply }),
+    validateBillingDisputeHandling({ reply, inboundMessage, intendedActions: actions }),
     require('./sms-grounded-facts-guard').validateGroundedSmsDraft({
-      reply, factsBlock, inboundMessage, allowTeammateLinkHandoff: !gateEnvValue('GATE_SMS_REAL_ANSWERS'), intendedActions: intendedActions ?? parsed?.intended_actions ?? null, checkFacts: true,
+      reply, factsBlock, inboundMessage, allowTeammateLinkHandoff: !gateEnvValue('GATE_SMS_REAL_ANSWERS'), intendedActions: actions, checkFacts: true,
     }),
   ];
   return { ok: checks.every((c) => c.ok), violations: checks.flatMap((c) => c.violations) };

@@ -25,7 +25,7 @@ const CLAIMED_SEND_RES = [
     + `|\\b(?:(?!(?:\\b(?:where|${PASSIVE_SEND_OBJECT}s?)\\b)).){0,80}?`
     + `(?<!\\b(?:we|i|you|they|he|she)\\s+)`
     + `(?<!(?:[,;—–]|\\b(?:and|so|but|when|if|while|that)\\b)\\s*(?:(?:the|our|your|a)\\s+)?tech(?:nician)?s?\\s+)`
-    + `(?:\\b(?:is|are)\\s+(?:(?:also|already|just|now|currently|still)\\s+)?${PASSIVE_DELIVERY_PRED}|\\bwill\\s+be\\s+(?:re-?sent|sent|texted|emailed)\\b|(?:(?<!\\b(?:is|are|was|were|be|been|being|will|would|could|should|may|might)\\s+)\\b${EXPLICIT_DELIVERY_PRED})))`,
+    + `(?:\\b(?:is|are|(?:will|should|shall)\\s+be)\\s+(?:(?:also|already|just|now|currently|still)\\s+)?${PASSIVE_DELIVERY_PRED}|\\b(?:will|should|shall)\\s+be\\s+(?:re-?sent|sent|texted|emailed)\\b|(?:(?<!\\b(?:is|are|was|were|be|been|being|will|would|could|should|may|might)\\s+)\\b${EXPLICIT_DELIVERY_PRED})))`,
     'gi',
   ),
   new RegExp(`\\b(?:i['’]m|i\\s+am|we['’]re|we\\s+are|i['’]ll|i\\s+will|we['’]ll|we\\s+will|let\\s+me)\\s+(?:be\\s+)?(?:re-?sending|re-?send|sending|send|texting|text|emailing|email)\\b.{0,80}?\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'gi'),
