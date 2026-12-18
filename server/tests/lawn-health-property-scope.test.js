@@ -114,7 +114,7 @@ describe('GET /lawn-health/:customerId under the saved-property scope', () => {
   });
   test('the neighborhood benchmark (customer-wide) is omitted from a property-scoped dashboard read', () => {
     const src = require('fs').readFileSync(require.resolve('../routes/lawn-health'), 'utf8');
-    expect(src).toMatch(/neighborBenchmark: propertyHistoryEnabled && sessionPropertyId \? null : normalizeNeighborBenchmark\(neighborBenchmark\)/);
+    expect(src).toMatch(/neighborBenchmark: usePropertyHistory && sessionPropertyId \? null : normalizeNeighborBenchmark\(neighborBenchmark\)/);
   });
   test('another customer id is forbidden', async () => {
     global.__SCOPE__ = SECONDARY;

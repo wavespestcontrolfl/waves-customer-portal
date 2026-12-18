@@ -1404,33 +1404,35 @@ async function savedContactsResponse(lockedBefore, slotUpdates, consentUpdates, 
   return serviceContactsPayload(hydrated);
 }
 
-const PROPERTY_PREFS_PUT_SCHEMA = Joi.object({
-  // App property scope (PR 3): the SAVED property these toggles are for.
-  // Omitted, or the profile's primary property = the profile row below.
-  propertyId: Joi.string().guid({ version: 'uuidv4' }).allow(null),
-  appointmentConfirmation: Joi.boolean(),
-  serviceReminder72h: Joi.boolean(),
-  serviceReminder24h: Joi.boolean(),
-  techEnRoute: Joi.boolean(),
-  techArrived: Joi.boolean(),
-  appointmentNotifyPrimary: Joi.boolean(),
-  serviceContact: Joi.object({
-    firstName: Joi.string().trim().max(50).allow('', null),
-    lastName: Joi.string().trim().max(50).allow('', null),
-    phone: Joi.string().trim().max(20).allow('', null),
-    email: Joi.string().trim().email().max(150).allow('', null),
-  }),
-  serviceContacts: Joi.array().max(MAX_SERVICE_CONTACTS).items(Joi.object({
-    firstName: Joi.string().trim().max(50).allow('', null),
-    lastName: Joi.string().trim().max(50).allow('', null),
-    phone: Joi.string().trim().max(20).allow('', null),
-    email: Joi.string().trim().email().max(150).allow('', null),
-    accessLevel: Joi.string().valid('full_access', 'view_only').optional(),
-  })),
-  serviceContactsConsent: Joi.boolean(),
-  serviceContactsFullAccessConsent: Joi.boolean(),
-  fullAccessDisclosureVersion: Joi.string().trim().max(64).allow('', null),
-}).min(1);
+function propertyPrefsPutSchema() {
+  return Joi.object({
+    // App property scope (PR 3): the SAVED property these toggles are for.
+    // Omitted, or the profile's primary property = the profile row below.
+    propertyId: Joi.string().guid({ version: 'uuidv4' }).allow(null),
+    appointmentConfirmation: Joi.boolean(),
+    serviceReminder72h: Joi.boolean(),
+    serviceReminder24h: Joi.boolean(),
+    techEnRoute: Joi.boolean(),
+    techArrived: Joi.boolean(),
+    appointmentNotifyPrimary: Joi.boolean(),
+    serviceContact: Joi.object({
+      firstName: Joi.string().trim().max(50).allow('', null),
+      lastName: Joi.string().trim().max(50).allow('', null),
+      phone: Joi.string().trim().max(20).allow('', null),
+      email: Joi.string().trim().email().max(150).allow('', null),
+    }),
+    serviceContacts: Joi.array().max(MAX_SERVICE_CONTACTS).items(Joi.object({
+      firstName: Joi.string().trim().max(50).allow('', null),
+      lastName: Joi.string().trim().max(50).allow('', null),
+      phone: Joi.string().trim().max(20).allow('', null),
+      email: Joi.string().trim().email().max(150).allow('', null),
+      accessLevel: Joi.string().valid('full_access', 'view_only').optional(),
+    })),
+    serviceContactsConsent: Joi.boolean(),
+    serviceContactsFullAccessConsent: Joi.boolean(),
+    fullAccessDisclosureVersion: Joi.string().trim().max(64).allow('', null),
+  }).min(1);
+}
 
 function handlePropertyPrefsPutError(err, res, next) {
   if (err?.ownershipError) return res.status(403).json({ error: err.message });
@@ -1447,7 +1449,7 @@ router.put('/property-preferences/:customerId', async (req, res, next) => {
       return res.status(403).json({ error: 'Property is not available for this account' });
     }
 
-    const updates = await PROPERTY_PREFS_PUT_SCHEMA.validateAsync(req.body);
+    const updates = await propertyPrefsPutSchema().validateAsync(req.body);
     if (updates.propertyId) {
       const handled = await savePropertyToggles(req, res, updates);
       if (handled) return undefined;

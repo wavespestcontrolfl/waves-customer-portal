@@ -21,6 +21,7 @@ const { dateOnlyString } = require('../utils/date-only');
 const { computeChargeAmount, isCardMethodType } = require('../services/stripe-pricing');
 const PaymentLifecycleEmail = require('../services/payment-lifecycle-email');
 const { AUTOPAY_OFF_UPDATES, disableAutopayInTransaction, sendAutopayDisabledNotice } = require('../services/autopay-disable');
+const { isContactIdentity } = require('../services/contact-capabilities');
 const {
   guardContactAutopayRead,
   requireContactWalletUnlocked,
@@ -70,6 +71,10 @@ async function recordAutopayConsentInTx(trx, req, selectedPaymentMethod, needsRe
 }
 
 async function updateAutopayPauseUnderLock(req, patch) {
+  if (!isContactIdentity(req)) {
+    await db('customers').where({ id: req.customerId }).update(patch);
+    return;
+  }
   await db.transaction(async (trx) => {
     await assertContactAutopayAuthorizedInTx(trx, req);
     await trx('customers').where({ id: req.customerId }).update(patch);
