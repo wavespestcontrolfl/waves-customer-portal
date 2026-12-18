@@ -13,16 +13,20 @@ const { savepointScope } = require('../utils/savepoint-read');
 const { isCommercialProperty } = require('./pricing-engine/commercial-helpers');
 const { breaksAlertRules, cutAtWord } = require('./admin-alert-compose');
 const { prepareSpotFlagDraftQuote } = require('./field-spot-flag-quote');
+const {
+  FIELD_FINDING_SERVICES,
+  cleanObservation,
+  cleanGrassNote,
+  cleanPhotoId,
+  buildFieldFindingPhotoKey,
+  safeFieldFindingPhotoKey,
+  verifyFieldFindingPhotoExists,
+} = require('./field-finding-photo');
 
 const SPOT_FLAG_NOTE_MAX = 300;
 const DEDUPE_LOOKBACK_DAYS = 14;
 
-const SPOT_FLAG_OPTIONS = Object.freeze({
-  lawn_care: 'Lawn Care',
-  pest_control: 'Pest Control',
-  tree_shrub: 'Tree & Shrub Care',
-  other: 'Field Yard Observation',
-});
+const SPOT_FLAG_OPTIONS = FIELD_FINDING_SERVICES;
 
 function cleanSpotFlag(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -32,10 +36,16 @@ function cleanSpotFlag(raw) {
   const rawNote = typeof raw.note === 'string'
     ? raw.note.replace(/\s+/g, ' ').trim().slice(0, SPOT_FLAG_NOTE_MAX)
     : '';
+  const obs = cleanObservation(serviceKey, raw.observationKey);
+  const grassType = cleanGrassNote(serviceKey, raw.grassType);
+  const photoId = cleanPhotoId(raw.photoId);
   return {
     serviceKey,
     label,
     note: rawNote || null,
+    ...(obs ? obs : {}),
+    ...(grassType ? { grassType } : {}),
+    ...(photoId ? { photoId } : {}),
   };
 }
 
@@ -46,81 +56,79 @@ function resolveActorName(actor = {}) {
   return 'Field technician';
 }
 
+async function findDuplicateSpotFlagLead(k, { customerId, clean, serviceId }) {
+  const since = new Date(Date.now() - DEDUPE_LOOKBACK_DAYS * 86400000);
+  const existing = await k('leads')
+    .where({ customer_id: customerId, lead_type: 'tech_spot_flag', service_interest: clean.label })
+    .whereNull('deleted_at').whereIn('status', ['new', 'contacted']).where('created_at', '>=', since).first('id');
+  if (existing) return existing.id;
+  if (!serviceId) return null;
+  const visitDup = await k('lead_activities as la').join('leads as l', 'l.id', 'la.lead_id')
+    .where('la.activity_type', 'created').where('l.lead_type', 'tech_spot_flag').whereNull('l.deleted_at')
+    .whereRaw("la.metadata->>'source' = 'field_spot_flag'")
+    .whereRaw("la.metadata->>'serviceId' = ?", [String(serviceId)])
+    .whereRaw("la.metadata->>'serviceKey' = ?", [clean.serviceKey]).first('l.id');
+  return visitDup?.id || null;
+}
+
+function buildSpotFlagExtras({ clean, completed, actor }) {
+  const photoKey = clean.photoId ? buildFieldFindingPhotoKey(completed.id, clean.photoId) : null;
+  const serviceDate = completed.date ? String(completed.date).slice(0, 10) : null;
+  const technicianId = actor?.technicianId || null;
+  return {
+    ...(serviceDate ? { serviceDate } : {}),
+    ...(technicianId ? { technicianId } : {}),
+    ...(clean.observationKey ? { observationKey: clean.observationKey, observationLabel: clean.observationLabel } : {}),
+    ...(clean.grassType ? { grassType: clean.grassType } : {}),
+    ...(photoKey ? { photoId: clean.photoId, photoKey } : {}),
+  };
+}
+
+function buildSpotFlagActivityRow({ leadId, actorName, clean, completed, extras }) {
+  const descParts = [clean.observationLabel, clean.note].filter(Boolean).join(' — ');
+  return {
+    lead_id: leadId,
+    activity_type: 'created',
+    performed_by: actorName,
+    description: descParts ? `Field spot & flag by ${actorName}: ${clean.label} - ${descParts}` : `Field spot & flag by ${actorName}: ${clean.label}`,
+    metadata: JSON.stringify({
+      source: 'field_spot_flag', serviceId: completed.id || null, serviceKey: clean.serviceKey, ...extras,
+      ...(extras.photoKey ? { showPhotoToCustomer: false } : {}),
+      ...(clean.note ? { notes: clean.note } : {}),
+    }),
+  };
+}
+
 async function writeSpotFlagLead(k, { completed, clean, actor }) {
-  const customer = await k('customers')
-    .where({ id: completed.customerId })
-    .whereNull('deleted_at')
+  const customer = await k('customers').where({ id: completed.customerId }).whereNull('deleted_at')
     .first('id', 'first_name', 'last_name', 'phone', 'email', 'address_line1', 'city', 'zip', 'property_type');
   if (!customer) return { status: 'no_customer' };
 
-  const since = new Date(Date.now() - DEDUPE_LOOKBACK_DAYS * 86400000);
-  const existing = await k('leads')
-    .where({
-      customer_id: customer.id,
-      lead_type: 'tech_spot_flag',
-      service_interest: clean.label,
-    })
-    .whereNull('deleted_at')
-    .whereIn('status', ['new', 'contacted'])
-    .where('created_at', '>=', since)
-    .first('id');
-  if (existing) return { status: 'duplicate', leadId: existing.id };
+  const duplicateLeadId = await findDuplicateSpotFlagLead(k, { customerId: customer.id, clean, serviceId: completed.id });
+  if (duplicateLeadId) return { status: 'duplicate', leadId: duplicateLeadId };
 
   const actorName = resolveActorName(actor);
   const firstName = String(customer.first_name || '').trim() || 'Customer';
   const lastName = String(customer.last_name || '').trim();
   const isCommercial = isCommercialProperty({ propertyType: customer.property_type });
-  const [inserted] = await k('leads')
-    .insert({
-      customer_id: customer.id,
-      first_name: firstName,
-      last_name: lastName,
-      phone: customer.phone || null,
-      email: customer.email || null,
-      address: customer.address_line1 || null,
-      city: customer.city || null,
-      zip: customer.zip || null,
-      lead_type: 'tech_spot_flag',
-      service_interest: clean.label,
-      urgency: 'normal',
-      is_residential: !isCommercial,
-      is_commercial: isCommercial,
-      first_contact_at: new Date(),
-      first_contact_channel: 'field_spot_flag',
-      status: 'new',
-    })
-    .returning('id');
+  const [inserted] = await k('leads').insert({
+    customer_id: customer.id, first_name: firstName, last_name: lastName,
+    phone: customer.phone || null, email: customer.email || null, address: customer.address_line1 || null,
+    city: customer.city || null, zip: customer.zip || null, lead_type: 'tech_spot_flag', service_interest: clean.label,
+    urgency: 'normal', is_residential: !isCommercial, is_commercial: isCommercial,
+    first_contact_at: new Date(), first_contact_channel: 'field_spot_flag', status: 'new',
+  }).returning('id');
 
   const leadId = typeof inserted === 'object' ? inserted?.id : inserted;
   if (!leadId) return { status: 'error' };
 
-  await k('lead_activities').insert({
-    lead_id: leadId,
-    activity_type: 'created',
-    description: clean.note
-      ? `Field spot & flag by ${actorName}: ${clean.label} - ${clean.note}`
-      : `Field spot & flag by ${actorName}: ${clean.label}`,
-    performed_by: actorName,
-    metadata: JSON.stringify({
-      source: 'field_spot_flag',
-      serviceId: completed.id || null,
-      serviceKey: clean.serviceKey,
-      ...(clean.note ? { notes: clean.note } : {}),
-    }),
-  });
+  const extras = buildSpotFlagExtras({ clean, completed, actor });
+  await k('lead_activities').insert(buildSpotFlagActivityRow({ leadId, actorName, clean, completed, extras }));
 
-  const customerName = [firstName, lastName].filter(Boolean).join(' ');
   return {
-    status: 'created',
-    leadId,
-    customerId: customer.id,
-    customerName,
-    phone: customer.phone || null,
-    area: customer.city || null,
-    zip: customer.zip || null,
-    serviceKey: clean.serviceKey,
-    service: clean.label,
-    note: clean.note,
+    status: 'created', leadId, customerId: customer.id, customerName: [firstName, lastName].filter(Boolean).join(' '),
+    phone: customer.phone || null, area: customer.city || null, zip: customer.zip || null,
+    serviceKey: clean.serviceKey, service: clean.label, note: clean.note, ...extras,
   };
 }
 
@@ -134,6 +142,19 @@ function parseActivityMetadata(raw) {
   }
 }
 
+function recoveredMetaExtras(meta, serviceId) {
+  const obs = meta.serviceKey ? cleanObservation(meta.serviceKey, meta.observationKey) : null;
+  const grassType = meta.serviceKey ? cleanGrassNote(meta.serviceKey, meta.grassType) : null;
+  const photoKey = safeFieldFindingPhotoKey(meta.photoKey, serviceId);
+  return {
+    ...(obs || {}),
+    ...(grassType ? { grassType } : {}),
+    ...(photoKey ? { photoId: cleanPhotoId(meta.photoId), photoKey } : {}),
+    ...(meta.serviceDate ? { serviceDate: meta.serviceDate } : {}),
+    ...(meta.technicianId ? { technicianId: meta.technicianId } : {}),
+  };
+}
+
 /**
  * Recover a spot-flag lead created during an earlier completion phase (e.g.
  * grouped packet `records` -> `effects`) so post-commit notifications still fire.
@@ -142,45 +163,20 @@ function parseActivityMetadata(raw) {
 async function findSpotFlagForService(conn, serviceId) {
   if (!conn || !serviceId) return null;
   try {
-    const row = await conn('lead_activities as la')
-      .join('leads as l', 'l.id', 'la.lead_id')
-      .where('la.activity_type', 'created')
-      .where('l.lead_type', 'tech_spot_flag')
-      .whereNull('l.deleted_at')
-      .whereRaw("la.metadata->>'source' = 'field_spot_flag'")
-      .whereRaw("la.metadata->>'serviceId' = ?", [String(serviceId)])
+    const row = await conn('lead_activities as la').join('leads as l', 'l.id', 'la.lead_id')
+      .where('la.activity_type', 'created').where('l.lead_type', 'tech_spot_flag').whereNull('l.deleted_at')
+      .whereRaw("la.metadata->>'source' = 'field_spot_flag'").whereRaw("la.metadata->>'serviceId' = ?", [String(serviceId)])
       .orderBy('la.created_at', 'desc')
-      .first(
-        'l.id as leadId',
-        'l.customer_id as customerId',
-        'l.first_name',
-        'l.last_name',
-        'l.phone',
-        'l.city',
-        'l.zip',
-        'l.service_interest as service',
-        'la.metadata',
-      );
-    if (!row || !row.leadId) return null;
+      .first('l.id as leadId', 'l.customer_id as customerId', 'l.first_name', 'l.last_name', 'l.phone', 'l.city', 'l.zip', 'l.service_interest as service', 'la.metadata');
+    if (!row?.leadId) return null;
     const meta = parseActivityMetadata(row.metadata);
-    const note = typeof meta.notes === 'string' && meta.notes.trim()
-      ? meta.notes.trim()
-      : (typeof meta.note === 'string' && meta.note.trim() ? meta.note.trim() : null);
-    const customerName = [row.first_name, row.last_name]
-      .map((s) => String(s || '').trim())
-      .filter(Boolean)
-      .join(' ') || 'Customer';
+    const rawNote = typeof meta.notes === 'string' ? meta.notes : (typeof meta.note === 'string' ? meta.note : '');
+    const customerName = [row.first_name, row.last_name].map((s) => String(s || '').trim()).filter(Boolean).join(' ') || 'Customer';
     return {
-      status: 'created',
-      leadId: row.leadId,
-      customerId: row.customerId,
-      customerName,
-      phone: row.phone || null,
-      area: row.city || null,
-      zip: row.zip || null,
-      serviceKey: meta.serviceKey || null,
-      service: row.service || 'Field Yard Observation',
-      note,
+      status: 'created', leadId: row.leadId, customerId: row.customerId, customerName,
+      phone: row.phone || null, area: row.city || null, zip: row.zip || null,
+      serviceKey: meta.serviceKey || null, service: row.service || 'Field Yard Observation',
+      note: rawNote.trim() || null, ...recoveredMetaExtras(meta, serviceId),
     };
   } catch (err) {
     logger.warn(`[completion] field spot & flag lookup failed for service ${serviceId}: ${(err && (err.code || err.name)) || 'error'}`);
@@ -209,7 +205,17 @@ function sanitizeAlertNote(raw) {
   return s && !breaksAlertRules(s) ? cutAtWord(s, 90) : '';
 }
 const hasSpotFlagDraft = (d) => Boolean(d?.draftCreated === true || d?.linkedBySpotFlag === true);
-const buildTechSpotFlagResponse = (spotFlag, draftOutcome = null) => (spotFlag?.status === 'created' && spotFlag.leadId ? { status: spotFlag.status, leadId: spotFlag.leadId, draftCreated: hasSpotFlagDraft(draftOutcome) } : null);
+const buildTechSpotFlagResponse = (spotFlag, draftOutcome = null, actor = {}) => {
+  if (spotFlag?.status !== 'created' || !spotFlag.leadId) return null;
+  const draftCreated = hasSpotFlagDraft(draftOutcome);
+  const isAdmin = actor?.techRole === 'admin';
+  return {
+    status: spotFlag.status,
+    leadId: spotFlag.leadId,
+    draftCreated,
+    ...(isAdmin && draftCreated && draftOutcome?.estimateId ? { estimateId: draftOutcome.estimateId } : {}),
+  };
+};
 function buildSpotFlagAlertPayload(spotFlag, draftOutcome = null) {
   const draftReady = hasSpotFlagDraft(draftOutcome) && Boolean(draftOutcome?.estimateId);
   const cleanNote = sanitizeAlertNote(spotFlag.note);
@@ -220,11 +226,21 @@ function buildSpotFlagAlertPayload(spotFlag, draftOutcome = null) {
     ...(draftReady ? { estimateId: draftOutcome.estimateId, link: `/admin/estimates?estimateId=${encodeURIComponent(draftOutcome.estimateId)}` } : {}),
   };
 }
+async function verifySpotFlagPhoto(spotFlag, deps = {}) {
+  if (!spotFlag?.photoKey) return spotFlag;
+  const check = deps.verifyFieldFindingPhotoExists || verifyFieldFindingPhotoExists;
+  if (await check(spotFlag.photoKey).catch(() => false)) return spotFlag;
+  logger.warn(`[dispatch] dropping unverified field finding photo for lead ${spotFlag.leadId}`);
+  const { photoId: _p, photoKey: _k, ...rest } = spotFlag;
+  return rest;
+}
+
 async function notifyAndPrepareSpotFlag(knex, spotFlag, { svc = {}, actor = {}, deps = {} } = {}) {
-  const completed = { id: svc.id, customerId: svc.customer_id, propertyId: svc.property_id || null, sourceEstimateId: svc.source_estimate_id || null, serviceAddress: { line1: svc.service_address_line1, line2: svc.service_address_line2, city: svc.service_address_city, zip: svc.service_address_zip } };
+  const completed = { id: svc.id, customerId: svc.customer_id, propertyId: svc.property_id || null, sourceEstimateId: svc.source_estimate_id || null, date: svc.scheduled_date || spotFlag.serviceDate || null, serviceAddress: { line1: svc.service_address_line1, line2: svc.service_address_line2, city: svc.service_address_city, zip: svc.service_address_zip } };
+  const verifiedFlag = await verifySpotFlagPhoto(spotFlag, deps);
   let draftOutcome = { draftQuoteStatus: 'error', draftCreated: false };
-  try { draftOutcome = await (deps.prepareSpotFlagDraftQuote || prepareSpotFlagDraftQuote)(knex, spotFlag, { completed, actor, deps }); } catch (err) { logger.warn(`[dispatch] spot-flag draft failed for lead ${spotFlag.leadId}: ${err?.code || 'Error'}`); }
-  try { await (deps.triggerNotification || require('./notification-triggers').triggerNotification)('new_lead', buildSpotFlagAlertPayload(spotFlag, draftOutcome), { dedupeKey: `field_spot_flag:${spotFlag.leadId}` }); } catch (e) { logger.warn(`[dispatch] triggerNotification new_lead failed for spot-flag ${spotFlag.leadId}: ${e.message}`); }
-  return buildTechSpotFlagResponse(spotFlag, draftOutcome);
+  try { draftOutcome = await (deps.prepareSpotFlagDraftQuote || prepareSpotFlagDraftQuote)(knex, verifiedFlag, { completed, actor, deps }); } catch (err) { logger.warn(`[dispatch] spot-flag draft failed for lead ${spotFlag.leadId}: ${err?.code || 'Error'}`); }
+  try { await (deps.triggerNotification || require('./notification-triggers').triggerNotification)('new_lead', buildSpotFlagAlertPayload(verifiedFlag, draftOutcome), { dedupeKey: `field_spot_flag:${spotFlag.leadId}` }); } catch (e) { logger.warn(`[dispatch] triggerNotification new_lead failed for spot-flag ${spotFlag.leadId}: ${e.message}`); }
+  return buildTechSpotFlagResponse(verifiedFlag, draftOutcome, actor);
 }
 module.exports = { SPOT_FLAG_OPTIONS, SPOT_FLAG_NOTE_MAX, DEDUPE_LOOKBACK_DAYS, cleanSpotFlag, recordFieldSpotFlag, findSpotFlagForService, prepareSpotFlagDraftQuote, buildTechSpotFlagResponse, buildSpotFlagAlertPayload, notifyAndPrepareSpotFlag };
