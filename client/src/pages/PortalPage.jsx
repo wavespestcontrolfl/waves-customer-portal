@@ -9452,17 +9452,65 @@ function PasswordField({ value, onChange, placeholder, label }) {
   );
 }
 
-// Pets form kinds. Dog, Cat and Other stay as they were; the other four (owner 2026-11-15) store these exact values, and the
-// technician's lawn visit brief picks its label warnings from them (server/services/lawn-label-animal-lines.js: keep in step).
+// Pets form kinds (owner 2026-12-18): main row shows Dog, Cat and Other only.
+// Selecting Other reveals optional sub-choices whose four specialty values (owner 2026-11-15)
+// stay exact so the technician's lawn visit brief keeps picking its label warnings from them
+// (server/services/lawn-label-animal-lines.js: keep in step).
 const PET_TYPE_OPTIONS = [
   { value: 'Dog', label: 'Dog' },
   { value: 'Cat', label: 'Cat' },
   { value: 'Other', label: 'Other' },
+];
+const OTHER_PET_TYPE_OPTIONS = [
+  { value: 'Other', label: 'Other pet' },
   { value: 'Birds', label: 'Chickens or other birds' },
   { value: 'Grass eater', label: 'Rabbit, tortoise or other grass eater' },
   { value: 'Fish pond', label: 'Fish pond' },
   { value: 'Beehives', label: 'Beehives' },
 ];
+const OTHER_PET_TYPE_BY_LOWER = new Map(
+  OTHER_PET_TYPE_OPTIONS.map(o => [o.value.toLowerCase(), o.value]),
+);
+const canonicalOtherPetType = (value) => (
+  OTHER_PET_TYPE_BY_LOWER.get(String(value || '').trim().toLowerCase()) || null
+);
+
+function PetTypePicker({ value, onChange, labelStyle, muted }) {
+  const otherType = canonicalOtherPetType(value);
+  return (
+    <>
+      <PillSelector
+        value={otherType ? 'Other' : value}
+        onChange={v => {
+          if (v === 'Other' && otherType) return;
+          onChange(v);
+        }}
+        options={PET_TYPE_OPTIONS}
+      />
+      {otherType && (
+        <div
+          role="group"
+          aria-label="Other pet type"
+          style={{
+            marginTop: 12,
+            paddingLeft: 12,
+            borderLeft: '2px solid #D8D0C0',
+          }}
+        >
+          <div style={{ ...labelStyle, marginBottom: 4 }}>Other type (optional)</div>
+          <div style={{ fontSize: 14, color: muted, marginBottom: 8 }}>
+            Helps technicians plan treatments around ponds, hives, and backyard animals.
+          </div>
+          <PillSelector
+            value={otherType}
+            onChange={onChange}
+            options={OTHER_PET_TYPE_OPTIONS}
+          />
+        </div>
+      )}
+    </>
+  );
+}
 
 function PillSelector({ options, value, onChange, multiple = false }) {
   const selected = multiple ? (Array.isArray(value) ? value : (value ? [value] : [])) : value;
@@ -10767,7 +10815,7 @@ function PropertyTab({
                   <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : 'repeat(2, minmax(0, 1fr))', gap: 16, marginTop: 16 }}>
                     <div style={{ gridColumn: '1 / -1' }}>
                       <label style={labelStyle}>Type</label>
-                      <PillSelector value={pet.type} onChange={v => updatePet('type', v)} options={PET_TYPE_OPTIONS} />
+                      <PetTypePicker value={pet.type} onChange={v => updatePet('type', v)} labelStyle={labelStyle} muted={muted} />
                     </div>
                     <div>
                       <label style={labelStyle}><Icon name="map" size={14} strokeWidth={2} style={{ marginRight: 6 }} />Location</label>

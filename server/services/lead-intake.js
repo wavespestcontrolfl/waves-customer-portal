@@ -65,6 +65,126 @@ function looksLikeAddress(body) {
 // belongs to the service, not the address — the classifier reads the full
 // body separately, so the tail is simply dropped here.
 const SERVICE_TAIL_RE = /[,\s]+((?:quarterly\s+|monthly\s+|recurring\s+|one[-\s]?time\s+)?(?:pest|lawn|mosquito(?:es)?|termites?|bed\s?bugs?|fleas?|ticks?|rodents?|mice|rats?|ants?|roach(?:es)?|wasps?|spiders?)(?:\s+(?:control|care|service|treatment|program|removal))?)\s*$/i;
+const { sharedAddressResolverMode } = require('../config/feature-gates');
+const { resolveAddressViaCountyGis, parseGisQueryFromRawAddress, swflCitiesCorroborate } = require('./address-validation/shared-resolver');
+
+function formatResolvedSmsPatch(resolved) {
+  const patch = { address_line1: resolved.street_line_1, state: 'FL' };
+  if (resolved.city) patch.city = resolved.city;
+  if (resolved.postal_code) patch.zip = resolved.postal_code;
+  return patch;
+}
+
+function buildGisQueryFromRaw(rawAddress) {
+  return parseGisQueryFromRawAddress(rawAddress, 2500);
+}
+
+// Fail-open $0 county parcel enrichment for brand-new SMS lead addresses only
+// (never overwrites an existing customer's saved address; raw text stays logged).
+async function resolveSmsIntakeAddress(rawAddress, { hadExistingAddress = false, resolveCountyGis = resolveAddressViaCountyGis, resolverMode } = {}) {
+  const mode = typeof resolverMode === 'string' ? resolverMode : sharedAddressResolverMode();
+  if (hadExistingAddress || !rawAddress || mode === 'off') return null;
+  try {
+    const gis = await resolveCountyGis(buildGisQueryFromRaw(rawAddress));
+    if (gis?.status !== 'resolved' || !gis.resolved) return null;
+    logger.info('[lead-intake] county GIS exact parcel hit', { mode, county: gis.resolved.county });
+    return mode === 'live' ? formatResolvedSmsPatch(gis.resolved) : null;
+  } catch (err) {
+    logger.warn(`[lead-intake] county GIS address resolution failed open: ${err.message}`);
+    return null;
+  }
+}
+
+function formatCustomerFullAddress(customer) {
+  const line1 = String(customer?.address_line1 || '').trim();
+  if (!line1) return '';
+  const { sharedAddressResolverLive } = require('../config/feature-gates');
+  const { streetLineHoldsLocality } = require('../utils/address-normalizer');
+  if (!sharedAddressResolverLive() || streetLineHoldsLocality(customer)) return line1;
+  const city = String(customer?.city || '').trim();
+  const zip = String(customer?.zip || '').trim();
+  if (!city && !zip) return line1;
+  const tail = [String(customer?.state || '').trim(), zip].filter(Boolean).join(' ');
+  return [line1, city, tail].filter(Boolean).join(', ');
+}
+
+const normAddrCmp = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+const firstNonEmpty = (...vals) => vals.map((v) => String(v || '').trim()).find(Boolean) || '';
+
+function savedLocalityConsistent(saved, rawAddress, patch) {
+  const { normalizeState } = require('../utils/address-normalizer');
+  const s = saved || {};
+  const p = patch || {};
+  const parsed = parseGisQueryFromRawAddress(rawAddress);
+  const targetZip = firstNonEmpty(p.zip, parsed.zip).slice(0, 5);
+  const savedZip = firstNonEmpty(s.zip).slice(0, 5);
+  const targetCity = firstNonEmpty(p.city, parsed.city);
+  const savedCity = firstNonEmpty(s.city);
+  const targetState = normalizeState(firstNonEmpty(p.state, parsed.state));
+  const savedState = normalizeState(firstNonEmpty(s.state));
+  return [
+    !savedZip || !targetZip || savedZip === targetZip,
+    !savedCity || !targetCity || swflCitiesCorroborate(savedCity, targetCity, targetZip || savedZip),
+    !savedState || !targetState || savedState === targetState,
+  ].every(Boolean);
+}
+
+function savedCustomerAddressMatches(saved, rawAddress, patch) {
+  const savedLine1 = normAddrCmp(saved?.address_line1);
+  if (!savedLine1 || !savedLocalityConsistent(saved, rawAddress, patch)) return false;
+  if (savedLine1 === normAddrCmp(rawAddress)) return true;
+  return Boolean(patch?.address_line1 && savedLine1 === normAddrCmp(patch.address_line1));
+}
+
+async function persistSmsIntakeAddressLive(customer, rawAddress, hadExisting) {
+  if (hadExisting) {
+    if (savedCustomerAddressMatches(customer, rawAddress, null)) return { saved: true };
+    const resolved = await resolveSmsIntakeAddress(rawAddress, { hadExistingAddress: false, resolverMode: 'live' });
+    return savedCustomerAddressMatches(customer, rawAddress, resolved) ? { saved: true } : { saved: false, conflict: true };
+  }
+  const patch = (await resolveSmsIntakeAddress(rawAddress, { hadExistingAddress: false, resolverMode: 'live' })) || { address_line1: rawAddress };
+  const updatedCount = await db('customers')
+    .where({ id: customer.id })
+    .where((qb) => qb.whereNull('address_line1').orWhere('address_line1', ''))
+    .update(patch);
+  const fresh = await db('customers').where({ id: customer.id }).first('address_line1', 'city', 'state', 'zip');
+  if (!updatedCount) {
+    if (!savedCustomerAddressMatches(fresh, rawAddress, patch)) return { saved: false, conflict: true };
+    Object.assign(customer, fresh);
+    return { saved: true };
+  }
+  Object.assign(customer, fresh && fresh.address_line1 ? fresh : patch);
+  return { saved: true };
+}
+
+async function persistSmsIntakeAddress(customer, rawAddress) {
+  const mode = sharedAddressResolverMode();
+  const hadExisting = Boolean(customer.address_line1 && String(customer.address_line1).trim());
+  // Preserve legacy persistence byte-identically when gate is off or shadow.
+  if (mode !== 'live') {
+    await db('customers').where({ id: customer.id }).update({ address_line1: rawAddress });
+    customer.address_line1 = rawAddress;
+    if (mode === 'shadow' && !hadExisting) {
+      resolveSmsIntakeAddress(rawAddress, { hadExistingAddress: false, resolverMode: 'shadow' }).catch(() => {});
+    }
+    return { saved: true };
+  }
+  return persistSmsIntakeAddressLive(customer, rawAddress, hadExisting);
+}
+
+async function persistAddressAndMarkClarified(customer, rawAddress) {
+  const saved = await persistSmsIntakeAddress(customer, rawAddress);
+  if (!saved.saved) return false;
+  try {
+    const { recordClarifyAnswer } = require('./estimate-clarify-asks');
+    await recordClarifyAnswer({ phone: customer.phone, items: ['street_address'] });
+  } catch (e) {
+    logger.warn(`[lead-intake] clarify bookkeeping failed: ${e.message}`);
+  }
+  return true;
+}
+
 function stripServiceTailFromAddress(address) {
   let out = String(address || '').trim();
   while (SERVICE_TAIL_RE.test(out)) {
@@ -128,7 +248,8 @@ async function createOrUpdateDraftEstimate(customer, interest) {
       service_interest: serviceLabel,
       updated_at: new Date(),
     };
-    if (!existingDraft.address && customer.address_line1) updates.address = customer.address_line1;
+    const fullAddr = formatCustomerFullAddress(customer);
+    if (!existingDraft.address && fullAddr) updates.address = fullAddr;
     if (!existingDraft.customer_phone && customer.phone) updates.customer_phone = customer.phone;
     if (!existingDraft.customer_email && customer.email) updates.customer_email = customer.email;
     // Conditional on still being live: if an archive won the race, fall
@@ -164,7 +285,7 @@ async function createOrUpdateDraftEstimate(customer, interest) {
       customer_name: customerName,
       customer_phone: customer.phone,
       customer_email: customer.email || null,
-      address: customer.address_line1 || '',
+      address: formatCustomerFullAddress(customer),
       status: 'draft',
       source: 'sms_intake',
       service_interest: serviceLabel,
@@ -189,7 +310,7 @@ async function createOrUpdateDraftEstimate(customer, interest) {
 async function notifyAdam(customer, interest, estimate) {
   const serviceLabel = String(SERVICE_LABEL[interest] || interest || 'a service').replace(/_/g, ' ');
   const name = `${customer.first_name || ''} ${customer.last_name || ''}`.trim() || 'Lead';
-  const address = customer.address_line1 || '(no address)';
+  const address = formatCustomerFullAddress(customer) || '(no address)';
   const blocked = !!estimate?.automationBlockedDuplicate;
   const estimateId = blocked ? estimate.existingEstimateId : estimate?.id;
   try {
@@ -381,15 +502,10 @@ async function handleIntakeReply(customer, body, { triggerSmsLogId } = {}) {
       // clarify cooldown suppresses the re-ask — the quote strands.
       const combinedAddress = extractAddressCandidate(body);
       if (combinedAddress) {
-        await db('customers').where({ id: customer.id }).update({ address_line1: combinedAddress });
-        customer.address_line1 = combinedAddress;
-        hasAddress = true;
-        try {
-          const { recordClarifyAnswer } = require('./estimate-clarify-asks');
-          await recordClarifyAnswer({ phone: customer.phone, items: ['street_address'] });
-        } catch (e) {
-          logger.warn(`[lead-intake] clarify bookkeeping failed: ${e.message}`);
+        if (!(await persistAddressAndMarkClarified(customer, combinedAddress))) {
+          return { handled: true, terminal: true, next: status };
         }
+        hasAddress = true;
       }
     }
     if (hasAddress) {
@@ -489,17 +605,8 @@ async function handleIntakeReply(customer, body, { triggerSmsLogId } = {}) {
     // Friday's visit, please treat the backyard") in the comms log.
     if (scopePreCheck.terminal) return { handled: true, terminal: true, next: status };
 
-    const address = body.trim();
-    await db('customers').where({ id: customer.id }).update({
-      address_line1: address,
-    });
-    customer.address_line1 = address;
-    // Clarify lifecycle bookkeeping — see the awaiting_service branch.
-    try {
-      const { recordClarifyAnswer } = require('./estimate-clarify-asks');
-      await recordClarifyAnswer({ phone: customer.phone, items: ['street_address'] });
-    } catch (e) {
-      logger.warn(`[lead-intake] clarify bookkeeping failed: ${e.message}`);
+    if (!(await persistAddressAndMarkClarified(customer, body.trim()))) {
+      return { handled: true, terminal: true, next: status };
     }
 
     const interest = customer.lead_service_interest;
@@ -557,4 +664,4 @@ async function handleIntakeReply(customer, body, { triggerSmsLogId } = {}) {
   return { handled: false };
 }
 
-module.exports = { handleIntakeReply, recordCallTextReply };
+module.exports = { handleIntakeReply, recordCallTextReply, resolveSmsIntakeAddress, _test: { savedCustomerAddressMatches } };
