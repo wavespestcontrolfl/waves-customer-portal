@@ -642,9 +642,16 @@ describe('generate and read', () => {
     expect(await screen.findByText('Paired from tip')).toBeTruthy();
     expect(screen.getByText('Why Spiders Come Back After Treatment')).toBeTruthy();
 
-    // Manually removing the blog post keeps it removed (not re-added by reconciliation)
+    // Manually removing the blog post keeps it removed (even after previewing the report and returning)
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(screen.queryByText('Paired from tip')).toBeNull());
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
+    await screen.findByText('WHAT WE FOUND');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await screen.findByRole('button', { name: 'Remove tip' });
+    expect(screen.queryByText('Paired from tip')).toBeNull();
+    expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
   });
 
   test('a photo read still landing after the manager closes holds the send', async () => {

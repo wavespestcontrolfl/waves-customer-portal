@@ -312,7 +312,7 @@ async function generateAutoReportBody({
   const { nextBody, areas, actions, observations } = extracted;
   const hasFullNote = countNoteWords(rawNote) >= MIN_AI_REPORT_WORDS;
   const photoContentLive = require('../config/feature-gates').reportPhotoContentLive?.() === true;
-  const hasPhotoCaptions = photoContentLive && asList(autoCtx?.photoCaptions).some((c) => String(c || '').trim().length > 0);
+  const hasPhotoCaptions = photoContentLive && asList(autoCtx?.photoCaptions).some((c) => typeof c === 'string' && c.trim().length > 0);
   const ownNoteLive = !autoCtx.mode && require('../config/feature-gates').reportOwnNoteLive();
 
   if (ownNoteLive) {

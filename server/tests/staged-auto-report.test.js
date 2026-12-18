@@ -722,6 +722,22 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
       expect(withGateOff.ok).toBe(true);
       expect(skippedAi).not.toHaveBeenCalled();
       expect(withGateOff.body.technicianNotes).toContain('Deterministic fallback summary');
+
+      // Non-string / malformed caption entries must never trigger paid AI generation
+      process.env.GATE_REPORT_PHOTO_CONTENT = 'true';
+      const malformedSkippedAi = jest.fn();
+      const malformedRes = await prepareStagedAutoReport({
+        knex,
+        scheduledServiceId: 'svc-photo-ai',
+        body: { ...makeBody(), autoReportContext: { ...makeBody().autoReportContext, photoCaptions: [{ bad: 1 }, 42, '   '] } },
+        actor: { technicianId: 'tech-1' },
+        readVoiceFactsFn,
+        generateReportFn: malformedSkippedAi,
+        buildDeterministicFn: () => 'Deterministic fallback for malformed captions.',
+        screenFallbackFn: async () => true,
+      });
+      expect(malformedRes.ok).toBe(true);
+      expect(malformedSkippedAi).not.toHaveBeenCalled();
     } finally {
       if (prevPhotoGate === undefined) delete process.env.GATE_REPORT_PHOTO_CONTENT;
       else process.env.GATE_REPORT_PHOTO_CONTENT = prevPhotoGate;

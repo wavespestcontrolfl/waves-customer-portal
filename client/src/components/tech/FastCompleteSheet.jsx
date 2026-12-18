@@ -2217,6 +2217,7 @@ function ReportFlowForm({
   const asks = useReserviceAsks({ service, request, rows });
   const [form, setForm] = useState(() => initialReportFormFromUndo(service, diagnosticInspectionUi(service).initialCustomerHome));
   const [blogPairedPostId, setBlogPairedPostId] = useState(null);
+  const blogManualTouchedRef = useRef(false);
   const [adjustedMinutes, setAdjustedMinutes] = useState(() => initialAdjustedMinutes(service));
   const tips = useTipLibrary({ base, request });
   const diagUi = diagnosticInspectionUi(service, form, tips);
@@ -2534,7 +2535,7 @@ function ReportFlowForm({
       products={products}
       active={active}
       sprayMethod={reportSprayMethod(draft?.facts)}
-      tips={diagUi.tips} blog={blog} blogPairedPostId={blogPairedPostId} onBlogPairedPostId={setBlogPairedPostId}
+      tips={diagUi.tips} blog={blog} blogPairedPostId={blogPairedPostId} onBlogPairedPostId={setBlogPairedPostId} blogManualTouchedRef={blogManualTouchedRef}
       visitPromises={visitPromises}
       photos={visitPhotos.photos}
       onPhotos={photos.open}
@@ -2704,8 +2705,7 @@ function useReconcileTipBlog({ blogAvailable, tipId, blogPost, blogPosts, manual
   }, [blogAvailable, tipId, blogPost, blogPosts, manualBlogTouchedRef, setForm, onBlogPairedPostId]);
 }
 
-function VisitTipAndBlogSection({ tips, blog, form, setForm, setField, setCustomTip, blogPairedPostId, onBlogPairedPostId, locked, mic }) {
-  const manualBlogTouchedRef = useRef(false);
+function VisitTipAndBlogSection({ tips, blog, form, setForm, setField, setCustomTip, blogPairedPostId, onBlogPairedPostId, manualBlogTouchedRef, locked, mic }) {
   useReconcileTipBlog({
     blogAvailable: blog.available, tipId: form.tipId, blogPost: form.blogPost, blogPosts: tips?.blogPosts,
     manualBlogTouchedRef, setForm, onBlogPairedPostId,
@@ -2757,7 +2757,7 @@ function VisitTipAndBlogSection({ tips, blog, form, setForm, setField, setCustom
 // The visit step: talk, products, photos, activity, optional extras, promises,
 // and wrap-up (reordered and collapsed when GATE_FAST_COMPLETE_PHASE1 is on).
 function VisitStep({
-  asks, addonCheck, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, blogPairedPostId, onBlogPairedPostId, visitPromises, photos, onPhotos, locked, dictationPending,
+  asks, addonCheck, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, blogPairedPostId, onBlogPairedPostId, blogManualTouchedRef, visitPromises, photos, onPhotos, locked, dictationPending,
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, noteClipEnabled = false, stockNotices, trace, tracer, onTrace,
@@ -2860,7 +2860,7 @@ function VisitStep({
           />
           <VisitTipAndBlogSection
             tips={tips} blog={blog} form={form} setForm={setForm} setField={setField} setCustomTip={setCustomTip}
-            blogPairedPostId={blogPairedPostId} onBlogPairedPostId={onBlogPairedPostId} locked={locked}
+            blogPairedPostId={blogPairedPostId} onBlogPairedPostId={onBlogPairedPostId} manualBlogTouchedRef={blogManualTouchedRef} locked={locked}
             mic={{ serviceId: service?.id, onPendingChange: dictating.tip, onClip: tipClip.onClip, error: tipClip.error }}
           />
           <VisitPromisesSlot show={!phase1} visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
