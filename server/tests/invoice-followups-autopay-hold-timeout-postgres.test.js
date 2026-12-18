@@ -2155,7 +2155,7 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       await recordDecline(soft, { declineCode: 'insufficient_funds', pmId: pmOld, createdAt: postCutoff });
       await mockPg('invoices').where({ id: soft.invoiceId }).update({ sent_at: postCutoff, created_at: postCutoff });
       await mockPg('invoice_followup_sequences').where({ id: soft.sequenceId }).update({
-        status: 'active', is_autopay_held: false, next_touch_at: new Date(now.getTime() - 60 * 1000),
+        status: 'active', is_autopay_held: false, anchor_at: postCutoff, next_touch_at: new Date(now.getTime() - 60 * 1000),
       });
       const dueSoftRow = {
         id: soft.sequenceId, invoice_id: soft.invoiceId, customer_id: soft.customerId,
@@ -2172,11 +2172,11 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       await mockPg('payment_methods').where({ id: pmOld }).update({ method_type: null });
       expect(await invoiceHasTerminalSavedCardDecline(mockPg, soft.invoiceId)).toBe(true);
 
-      // 2) Released terminal decline with a new unresolved charge attempt ('started') also refuses to claim/send.
+      // 2) Released terminal decline with a new unresolved charge attempt ('claimed') also refuses to claim/send.
       const blocked = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
       const pmBlocked = await enrollCard(blocked.customerId);
       await recordDecline(blocked, { declineCode: 'lost_card', pmId: pmBlocked, createdAt: postCutoff });
-      await mockPg('stripe_invoice_charge_attempts').insert({ invoice_id: blocked.invoiceId, payment_method_id: pmBlocked, status: 'started', created_at: now });
+      await mockPg('stripe_invoice_charge_attempts').insert({ invoice_id: blocked.invoiceId, payment_method_id: pmBlocked, status: 'claimed', created_at: now });
       await mockPg('invoice_followup_sequences').where({ id: blocked.sequenceId }).update({
         status: 'active', is_autopay_held: false, next_touch_at: new Date(now.getTime() - 60 * 1000),
       });
@@ -2215,6 +2215,67 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       }, { report: {} });
       expect(histOut?.notClaimed).not.toBe(true);
       expect(await seqOf(histRefusal.invoiceId)).toMatchObject({ status: 'paused', touch_claimed_at: null });
+
+      // 4) Reopened invoice with historical succeeded attempt + refunded/paid payment is NOT suppressed.
+      const reopened = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
+      await mockPg('stripe_invoice_charge_attempts').insert({ invoice_id: reopened.invoiceId, status: 'succeeded', created_at: postCutoff });
+      await mockPg('payments').insert({
+        customer_id: reopened.customerId, status: 'refunded', processor: 'stripe',
+        metadata: { invoice_id: reopened.invoiceId }, created_at: postCutoff,
+      });
+      await mockPg('customers').where({ id: reopened.customerId }).update({ autopay_enabled: false, deleted_at: now });
+      await mockPg('invoice_followup_sequences').where({ id: reopened.sequenceId }).update({
+        status: 'active', is_autopay_held: false, next_touch_at: new Date(now.getTime() - 60 * 1000),
+      });
+      const reopenedOut = await Followups._test.fireStep({
+        id: reopened.sequenceId, invoice_id: reopened.invoiceId, customer_id: reopened.customerId,
+        status: 'active', step_index: 0, next_touch_at: new Date(now.getTime() - 60 * 1000),
+      }, { report: {} });
+      expect(reopenedOut?.notClaimed).not.toBe(true);
+      expect(await seqOf(reopened.invoiceId)).toMatchObject({ status: 'paused', touch_claimed_at: null });
+
+      // 5) Attempt-only authentication_required (even with zero payments rows) blocks active send.
+      const scaOnly = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
+      await mockPg('stripe_invoice_charge_attempts').insert({ invoice_id: scaOnly.invoiceId, status: 'failed', decline_code: 'authentication_required', created_at: postCutoff });
+      await mockPg('invoice_followup_sequences').where({ id: scaOnly.sequenceId }).update({
+        status: 'active', is_autopay_held: false, next_touch_at: new Date(now.getTime() - 60 * 1000),
+      });
+      const scaOut = await Followups._test.fireStep({
+        id: scaOnly.sequenceId, invoice_id: scaOnly.invoiceId, customer_id: scaOnly.customerId,
+        status: 'active', step_index: 0, next_touch_at: new Date(now.getTime() - 60 * 1000),
+      }, { report: {} });
+      expect(scaOut).toEqual({ notClaimed: true });
+
+      // 6) Smart-retry deferral respects active touch_claimed_at (never overwrites an in-flight send)
+      // and respects cadence bounds (never defers an obsolete step past its next step's day).
+      const claimedSoft = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
+      const pmClaimed = await enrollCard(claimedSoft.customerId);
+      await recordDecline(claimedSoft, { declineCode: 'insufficient_funds', pmId: pmClaimed, createdAt: postCutoff });
+      await mockPg('invoices').where({ id: claimedSoft.invoiceId }).update({ sent_at: postCutoff, created_at: postCutoff });
+      const origDue = new Date(now.getTime() - 60 * 1000);
+      await mockPg('invoice_followup_sequences').where({ id: claimedSoft.sequenceId }).update({
+        status: 'active', is_autopay_held: false, next_touch_at: origDue, touch_claimed_at: now,
+      });
+      expect(await Followups._test.fireStep({
+        id: claimedSoft.sequenceId, invoice_id: claimedSoft.invoiceId, customer_id: claimedSoft.customerId,
+        status: 'active', step_index: 0, next_touch_at: origDue,
+      }, { report: {} })).toEqual({ notClaimed: true });
+      expect(new Date((await seqOf(claimedSoft.invoiceId)).next_touch_at).getTime()).toBe(origDue.getTime());
+
+      // 7) GATE_AUTOPAY_HOLD_TIMEOUT=charge releases existing confirmed terminal card declines without re-charging.
+      process.env.GATE_AUTOPAY_HOLD_TIMEOUT = 'charge';
+      const chargeModeDeclined = await held({ visitStatus: 'completed', ageDays: 5 });
+      const pmCharge = await enrollCard(chargeModeDeclined.customerId);
+      await recordDecline(chargeModeDeclined, { declineCode: 'lost_card', pmId: pmCharge });
+      const chargeSpy = jest.spyOn(require('../services/stripe'), 'chargeInvoiceWithSavedCard');
+      try {
+        const chargeSweep = await sweep();
+        expect(chargeSweep).toMatchObject({ mode: 'charge', true_released: 1, charged: 0 });
+        expect(chargeSpy).not.toHaveBeenCalled();
+        expect((await seqOf(chargeModeDeclined.invoiceId)).status).toBe('active');
+      } finally {
+        chargeSpy.mockRestore();
+      }
     });
   });
 });

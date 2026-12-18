@@ -39,9 +39,11 @@ const { sendMicrodepositVerificationEmail } = require('./microdeposit-verificati
 const config = require('../config/invoice-followups');
 const { shortenOrPassthrough, invoiceShortCodePrefix } = require('./short-url');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
-const { customerOnAutopay, isBankMethodType, isPaused } = require('./autopay-eligibility');
-const { autopayHoldsInvoice, invoiceActiveSendBlocker, invoiceHasTerminalSavedCardDecline, invoiceHeldUnderTemporaryPause, terminalCardDeclineHoldSql } = require('./autopay-invoice-hold');
-const { savepointScope } = require('../utils/savepoint-read');
+const { customerOnAutopay, isBankMethodType } = require('./autopay-eligibility');
+const {
+  autopayHoldsInvoice, applyTerminalDeclineHoldRule, guardReleasedDeclineBeforeClaim,
+  invoiceHasTerminalSavedCardDecline, terminalCardDeclineHoldSql,
+} = require('./autopay-invoice-hold');
 const { publicPortalUrl } = require('../utils/portal-url');
 const EmailTemplateLibrary = require('./email-template-library');
 const { currency } = require('./email-template');
@@ -755,22 +757,6 @@ async function adoptionBlockedByAchFailures(trx, invoice) {
   if (!(await unresolvedAchFailureCount(invoice.customer_id, trx))) return false;
   logger.info(`[invoice-followups] adoption left invoice ${invoice.id} for a person: customer has unresolved ACH failures`);
   return true;
-}
-
-async function applyTerminalDeclineHoldRule(trx, invoice, customer, onAutopay, adoption) {
-  const run = (fn) => (adoption ? fn(trx) : savepointScope(trx, fn));
-  try {
-    if (onAutopay) return !await run((k) => invoiceHasTerminalSavedCardDecline(k, invoice, { customer, failClosed: true }));
-    if (customer?.autopay_enabled !== false && typeof isPaused === 'function' && isPaused(customer)) {
-      if (await run((k) => require('./bill-by-invoice').billByInvoiceInvoice(k, invoice))) return false;
-      return await run((k) => invoiceHeldUnderTemporaryPause(k, invoice, { customer, failClosed: true }));
-    }
-    return false;
-  } catch (err) {
-    if (adoption) throw err;
-    logger.warn(`[invoice-followups] terminal card-decline check failed for invoice ${invoice.id} — keeping Auto Pay hold: ${err.message}`);
-    return true;
-  }
 }
 
 // What a NEW sequence row would be, or null when none should be armed: { stepIndex, nextTouchAt, onAutopay }.
@@ -1817,24 +1803,15 @@ const TOUCH_CLAIM_TTL_MS = 10 * 60 * 1000;
 // on the invoice row this claim locks; a difference claims and sends nothing (returns { previewChanged: true }).
 // report (the same caller only): an object fireTouch fills with the per-leg outcomes (touchLegReport); the return value then
 // says what happened: { notClaimed }, { previewChanged } or { legs }. Every other caller passes neither and gets what it got.
-// Re-checks active payment risks and pending smart retries under the invoice lock before claiming.
-// Defers smart_retry_pending to the next send-window day while keeping status 'active' so reminders
-// resume automatically once retries finish across all GATE_AUTOPAY_HOLD_TIMEOUT modes.
-async function guardReleasedDeclineBeforeClaim(trx, sequenceId, invoice, claimStamp) {
-  const blocker = await invoiceActiveSendBlocker(trx, invoice, { now: claimStamp });
-  if (!blocker) return true;
-  if (blocker === 'smart_retry_pending') {
-    await trx('invoice_followup_sequences').where({ id: sequenceId, status: 'active' })
-      .update({ next_touch_at: heldTouchFloor(claimStamp), updated_at: trx.fn.now() });
-  }
-  return false;
-}
-
 // The cron's claim: a sequence nobody holds (or whose claim expired) takes this stamp.
-async function takeDueClaim(trx, sequenceId, claimStamp, preClaimed, { invoice = null, operatorInitiated = false, ownedMicrodeposit = false } = {}) {
+async function takeDueClaim(trx, sequenceId, claimStamp, preClaimed, { invoice = null, liveSeq = null, operatorInitiated = false, ownedMicrodeposit = false } = {}) {
   if (preClaimed) return 1; // already ours (checked under the locks by dueOrPreClaimed)
-  if (!operatorInitiated && !ownedMicrodeposit && invoice && !await guardReleasedDeclineBeforeClaim(trx, sequenceId, invoice, claimStamp)) {
-    return 0;
+  if (!operatorInitiated && !ownedMicrodeposit && invoice) {
+    const ok = await guardReleasedDeclineBeforeClaim(trx, liveSeq, invoice, claimStamp, {
+      heldTouchFloor, computeNextTouchAt, firstEligibleFireAt, etDateString,
+      finalStepHoldMaxMs: FINAL_STEP_HOLD_MAX_MS, touchClaimTtlMs: TOUCH_CLAIM_TTL_MS,
+    });
+    if (!ok) return 0;
   }
   return trx('invoice_followup_sequences')
     .where({ id: sequenceId })
@@ -1947,7 +1924,7 @@ async function fireStep(row, { operatorInitiated = false, ownedMicrodeposit = fa
       // verification nudge, only if the invoice is still waiting on it.
       ownedBy = await openCustomerScheduleId(trx, row.customer_id);
       if (ownedBy && !ownedMicrodeposit) return;
-      const claimed = await takeDueClaim(trx, row.id, claimStamp, preClaimed, { invoice: lockedInvoice, operatorInitiated, ownedMicrodeposit });
+      const claimed = await takeDueClaim(trx, row.id, claimStamp, preClaimed, { invoice: lockedInvoice, liveSeq, operatorInitiated, ownedMicrodeposit });
       if (claimed) {
         claimedSeq = liveSeq;
         claimedInvoice = lockedInvoice;
@@ -3098,7 +3075,7 @@ function annualPrepayTermRail() {
  * - no open customer-level schedule for the customer (that engine owns its reminders: it promotes only
  *   `active` rows, so a hold it never touched would otherwise sit, but a row it owns is judged by it).
  */
-function staleAutopayHoldClause(query, cutoff, { chargeMode = false, afterOwnCharge = false, holdStamp = null, termRail = null } = {}) {
+function staleAutopayHoldClause(query, cutoff, { chargeMode = false, afterOwnCharge = false, terminalDeclineOnly = false, holdStamp = null, termRail = null } = {}) {
   // Three rule sets for the money rules (attempts, payments); every other rule is shared:
   // - default ('true' and 'shadow'): no attempt row at all, no payment for the customer since the hold began
   //   other than an off-gateway paid tender;
@@ -3122,6 +3099,9 @@ function staleAutopayHoldClause(query, cutoff, { chargeMode = false, afterOwnCha
           .whereRaw("(a.status IS DISTINCT FROM 'failed' OR a.decline_code = 'authentication_required')");
       });
     chargeModePaymentRules(base, '?::timestamptz', [holdStamp]);
+  } else if (terminalDeclineOnly) {
+    base.where('s.updated_at', '<', cutoff);
+    terminalCardDeclineHoldSql(base);
   } else if (chargeMode) {
     base.where('s.updated_at', '<', cutoff)
       .whereNotExists(function noActiveDisputeHold() {
@@ -3804,8 +3784,8 @@ const AUTOPAY_HOLD_EARLY_OUTCOMES = { skipped: 'skipped', held_off: 'deferred', 
  * Returns { outcome: 'charged' | 'declined_released' | 'release_failed' | 'review' | 'ambiguous' | 'deferred' | 'not_due' | 'true_released' | 'skipped' | 'alert_failed' }.
  */
 async function chargeStaleAutopayHold(row, cutoff, now = new Date()) {
-  // An annual-prepay term rail invoice (row.termRail, see annualPrepayTermRail) is never charged here.
-  if (row.termRail) return releaseAsTrue(row, cutoff, now);
+  // An annual-prepay term rail invoice (row.termRail) or an already-confirmed terminal card decline (row.releaseOnly) is never charged here.
+  if (row.termRail || row.releaseOnly) return releaseAsTrue(row, cutoff, now);
   // Still the same stale hold? Minutes can pass between the read and this row; money must not move on a
   // hold that a payment, plan, visit or failure bump has since changed. A read, not a lock.
   const stillStale = await staleAutopayHoldClause(db('invoice_followup_sequences as s'), cutoff, { chargeMode: true })
@@ -4047,11 +4027,14 @@ async function releaseStaleAutopayHolds({ now = new Date(), pageSize = AUTOPAY_H
   const railDue = mode === 'charge'
     ? (await selectStaleAutopayHolds(cutoff, pageSize, { termRail: 'only' }, now)).map((row) => ({ ...row, termRail: true }))
     : [];
+  const declinedDue = mode === 'charge'
+    ? (await selectStaleAutopayHolds(cutoff, pageSize, { terminalDeclineOnly: true, termRail: 'none' }, now)).map((row) => ({ ...row, releaseOnly: true }))
+    : [];
   const due = await selectStaleAutopayHolds(cutoff, pageSize, mode === 'charge' ? { chargeMode: true, termRail: 'none' } : {}, now);
 
   let released = 0;
   let recorded = 0;
-  if (mode === 'charge') return chargeStaleAutopayHolds([...railDue, ...due], cutoff, now);
+  if (mode === 'charge') return chargeStaleAutopayHolds([...railDue, ...declinedDue, ...due], cutoff, now);
   if (mode === 'true') {
     for (const row of due) {
       if (await releaseStaleAutopayHold(row, cutoff, now)) released += 1;
