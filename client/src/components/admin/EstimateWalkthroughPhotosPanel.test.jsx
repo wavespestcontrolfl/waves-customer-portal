@@ -173,4 +173,17 @@ describe('EstimateWalkthroughPhotosPanel', () => {
     expect(await screen.findByTestId('walkthrough-photo-row-fresh-b')).toBeTruthy();
     expect(queryByTestId('walkthrough-photo-row-stale-a')).toBeNull();
   });
+
+  test('renders recoverable error alert with Retry on non-404 initial load failure', async () => {
+    global.fetch
+      .mockResolvedValueOnce(jsonResponse({ error: 'Temporary server error' }, 500))
+      .mockResolvedValueOnce(jsonResponse({ enabled: true, aiEnabled: false, maxPhotos: 6, publishedCount: 0, canPublish: false, photos: [] }));
+
+    render(<EstimateWalkthroughPhotosPanel estimateId={EST_ID} />);
+    expect(await screen.findByTestId('walkthrough-photos-error')).toBeTruthy();
+    expect(screen.getByText('Temporary server error')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByTestId('walkthrough-photos-panel')).toBeTruthy();
+  });
 });

@@ -325,6 +325,9 @@ export default function EstimateWalkthroughPhotosPanel(props) {
   if (!estimateId) {
     return <div data-testid="walkthrough-photos-unsaved" className="mt-4 rounded-xs border-hairline border-zinc-200 bg-zinc-50 px-3 py-2.5 text-14 text-zinc-600">Save the estimate to attach site walkthrough photos.</div>;
   }
+  if (state.status === 'error' && state.estimateId === estimateId) {
+    return <div data-testid="walkthrough-photos-error" role="alert" className="mt-4 flex items-center justify-between gap-2 rounded-xs border-hairline border-zinc-200 bg-zinc-50 px-3 py-2.5 text-14 text-alert-fg"><span>{error || 'Could not load walkthrough photos.'}</span><Button type="button" size="sm" variant="secondary" onClick={load}>Retry</Button></div>;
+  }
   if (state.status !== 'ready' || state.estimateId !== estimateId) return null;
 
   const maxPhotos = Number(data.maxPhotos || 6);

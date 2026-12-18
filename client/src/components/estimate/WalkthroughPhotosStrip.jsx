@@ -98,15 +98,18 @@ export function documentWalkthroughItems(data) {
   return Array.isArray(raw) ? raw.filter((item) => item && item.imageUrl) : [];
 }
 
+function oneTimeActiveSections(data, services) {
+  const items = Array.isArray(data?.pricing?.oneTimeBreakdown?.items) ? data.pricing.oneTimeBreakdown.items : [];
+  if (items.length) return items.filter((it) => it && it.optedOut !== true).map((it) => ({ key: it.service || it.key || '' }));
+  return Array.isArray(services) && services.length ? services : (data?.estimate?.serviceCategory ? [{ key: data.estimate.serviceCategory }] : []);
+}
+
 export function walkthroughPageState(data, services, serviceMode, intelligenceDisplay) {
-  const grouped = groupWalkthroughPhotos(data?.walkthroughPhotos, serviceMode === 'recurring' ? services : []);
-  const suppress = shouldSuppressGenericIntelligenceCard({
-    renderedWalkthroughCount: grouped.renderedCount,
-    mistingLayout: data?.mistingLayout,
-    exclusionStudio: data?.exclusionStudio,
-    roofPoints: data?.roofPoints,
-  });
-  return { ...grouped, effectiveIntelligence: suppress ? null : intelligenceDisplay };
+  const isOneTime = serviceMode !== 'recurring';
+  const grouped = groupWalkthroughPhotos(data?.walkthroughPhotos, isOneTime ? oneTimeActiveSections(data, services) : services);
+  const generalItems = isOneTime ? [...Object.values(grouped.bySectionKey).flat(), ...grouped.generalItems].sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0)) : grouped.generalItems;
+  const suppress = shouldSuppressGenericIntelligenceCard({ renderedWalkthroughCount: grouped.renderedCount, mistingLayout: data?.mistingLayout, exclusionStudio: data?.exclusionStudio, roofPoints: data?.roofPoints });
+  return { ...grouped, generalItems, effectiveIntelligence: suppress ? null : intelligenceDisplay };
 }
 
 export function shouldShowDocIntelligence(intelligence, walkthroughItems, mistingLayout, exclusionStudio) {

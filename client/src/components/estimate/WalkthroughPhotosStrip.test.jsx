@@ -7,6 +7,7 @@ import WalkthroughPhotosStrip, {
   groupWalkthroughPhotos,
   shouldSuppressGenericIntelligenceCard,
   documentWalkthroughItems,
+  walkthroughPageState,
 } from './WalkthroughPhotosStrip';
 
 describe('groupWalkthroughPhotos and suppression rules', () => {
@@ -81,5 +82,29 @@ describe('WalkthroughPhotosStrip rendering', () => {
   test('renders nothing when items are empty', () => {
     const { container } = render(<WalkthroughPhotosStrip items={[]} variant="card" />);
     expect(container.firstChild).toBeNull();
+  });
+
+  test('walkthroughPageState renders matched one-time service photos in generalItems while hiding opted-out services', () => {
+    const data = {
+      pricing: {
+        oneTimeBreakdown: {
+          items: [
+            { service: 'rodent_exclusion', optedOut: false },
+            { service: 'mosquito', optedOut: true },
+          ],
+        },
+      },
+      walkthroughPhotos: {
+        items: [
+          { id: '1', serviceKey: 'rodent_exclusion', sortOrder: 0, title: 'Gable gap', imageUrl: 'https://signed.example/1.jpg' },
+          { id: '2', serviceKey: 'mosquito', sortOrder: 1, title: 'Opted-out photo', imageUrl: 'https://signed.example/2.jpg' },
+          { id: '3', serviceKey: 'general', sortOrder: 2, title: 'Yard overview', imageUrl: 'https://signed.example/3.jpg' },
+        ],
+      },
+    };
+    const state = walkthroughPageState(data, [], 'one_time', { summary: 'Property review' });
+    expect(state.generalItems.map((i) => i.id)).toEqual(['1', '3']);
+    expect(state.renderedCount).toBe(2);
+    expect(state.effectiveIntelligence).toBeNull();
   });
 });
