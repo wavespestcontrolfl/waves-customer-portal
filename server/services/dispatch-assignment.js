@@ -374,6 +374,7 @@ async function assignDispatchJob({ jobId, technicianId, actorId, emit = true, tr
     if (place === true && newTechId) {
       await require('./scheduling/staff-save-route-check').placeAssignedVisit(assignmentTrx, { serviceId: jobId });
     }
+    await require('./scheduling/same-hour-tie-order').reconcileSameHourTiesAfterReassign(assignmentTrx, { dayRow, fromTechId, newTechId });
   };
 
   try {

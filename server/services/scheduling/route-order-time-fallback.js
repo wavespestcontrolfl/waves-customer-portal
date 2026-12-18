@@ -11,6 +11,7 @@
  * computeChronologicalRepair uses (route-reorder-window-fit.js).
  */
 const { currentOrder, effectiveWindowRange, isCoVisitPair } = require('../route-reorder-window-fit');
+const { optimizeSameHourTies } = require('./same-hour-tie-order');
 
 // A completed stop or the stop under way is behind the technician: the visit never goes ahead of one
 // (stops-ahead.js counts only the live stops numbered before a visit).
@@ -20,13 +21,16 @@ const DONE_OR_UNDER_WAY = ['completed', 'en_route', 'on_site'];
  *  numbered stops of `rows` in their current order (the target's own stale
  *  number dropped), then the target placed by arrival window start, after
  *  every completed stop and the stop under way. A same-customer, same-window,
- *  same-pin sibling takes the target right after it. Stops with no number
+ *  same-pin sibling takes the target right after it. When the target joins an
+ *  existing same-start-minute tie group, place it by shortest total path
+ *  (prev -> tie group -> next) with arrival non-regression instead of blindly
+ *  appending at the end of the hour (owner 2026-12-18). Stops with no number
  *  other than the target stay out of the list, so on a day with no other
  *  numbered stop the list is the target alone: the writer numbers nothing
  *  then (arrival-route.js placeByTimeAfterRefusal), because every reader
  *  already lists that day by arrival time. A target that is itself
  *  completed or under way keeps its number: null. */
-function timeFallbackOrder(rows, target) {
+function timeFallbackOrder(rows, target, { origin, startMin, blockedIntervals } = {}) {
   if (DONE_OR_UNDER_WAY.includes(target.status)) return null;
   const mine = (rows || []).filter(row => row.technician_id === target.technician_id
     && row.reservation_expires_at == null && row.route_order != null && String(row.id) !== String(target.id));
@@ -40,6 +44,16 @@ function timeFallbackOrder(rows, target) {
     if (later !== -1) index = later;
   }
   candidate.splice(Math.max(index, floor), 0, target);
+  if (siblingIndex === -1 && range) {
+    const optimized = optimizeSameHourTies(candidate, {
+      ...(origin ? { origin } : {}),
+      ...(Number.isFinite(startMin) ? { startMin } : {}),
+      ...(Array.isArray(blockedIntervals) ? { blockedIntervals } : {}),
+      minSavingMiles: 0,
+      focusStartMin: range.startMin,
+    });
+    return optimized.orderedRows.map(stop => stop.id);
+  }
   return candidate.map(stop => stop.id);
 }
 

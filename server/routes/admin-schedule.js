@@ -16448,7 +16448,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       // (assignment updates below take visit row locks).
       const commsPeek = await trx('scheduled_services')
         .where({ id: req.params.id })
-        .first('customer_id', 'recurring_parent_id', 'recurring_ongoing', 'scheduled_date', 'route_order');
+        .first('customer_id', 'recurring_parent_id', 'recurring_ongoing', 'scheduled_date', 'technician_id', 'route_order');
       // Rung 1 (scheduling/occupancy.js ORDERING CONTRACT) — the date-wide
       // occupancy lock, BEFORE the maintenance/comms advisory locks and
       // every row lock this trx takes. Keyed off the TARGET date: the
@@ -18996,6 +18996,9 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       if (useArrivalWindows && (scheduleMoveForNotice || assignmentNeedsChange) && !routeNumberTyped) {
         await require('../services/scheduling/arrival-route').placeMovedVisit(trx, { serviceId: req.params.id, staffSave: true, lateDays: true });
       }
+      await require('../services/scheduling/same-hour-tie-order').reconcileSameHourTiesAfterStaffEdit(trx, {
+        scheduleMoveForNotice, assignmentNeedsChange, routeNumberTyped, commsPeek,
+      });
       onSiteContactChanged = (await require('../services/onsite-contact').saveOnSiteContactInTx(trx, { scheduledServiceId: req.params.id, parsed: parsedEditOnSiteContact, updatedBy: req.technicianId })).changed;
       // Every refusal in this handler has passed: only now do the Stripe cancels of the planned session
       // release run (they are external and cannot roll back with a rejected edit).

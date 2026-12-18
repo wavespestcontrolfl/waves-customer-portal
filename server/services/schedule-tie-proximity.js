@@ -34,6 +34,8 @@ const { haversine, milesToDriveMinutes, HQ } = require('./route-optimizer');
 
 // Owner ruling 2026-09-26: a tie is a start within 30 minutes of the anchor.
 const TIE_WINDOW_MINUTES = 30;
+// Non-route statuses never anchor the next stop's "previous stop" coordinates.
+const NON_ROUTE_STATUSES = new Set(['cancelled', 'skipped', 'no_show', 'rescheduled']);
 
 /**
  * Parse a stop's window start into minutes-of-day. Accepts the same shapes
@@ -142,7 +144,7 @@ function orderStopsByTieProximity(stops, { origin = HQ } = {}) {
 
     remaining.splice(remaining.indexOf(next), 1);
     picked.push(next);
-    previous = next.coords;
+    if (!NON_ROUTE_STATUSES.has(next.stop?.status)) previous = next.coords;
   }
 
   return [...picked, ...untimed].map((e, i) => ({ ...e.stop, displayOrder: i }));
