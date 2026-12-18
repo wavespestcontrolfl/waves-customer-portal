@@ -202,7 +202,7 @@ function useStaleVisitsPaging(data) {
 
   async function loadPage({ nextSort, nextOffset, append, nextLimit = PAGE_SIZE, silent = false }) {
     const reqId = ++reqIdRef.current;
-    if (!silent) setPaging(true);
+    setPaging(!silent);
     setPageError(null);
     try {
       const qs = new URLSearchParams({ sort: nextSort, limit: String(nextLimit), offset: String(nextOffset) });
@@ -212,7 +212,7 @@ function useStaleVisitsPaging(data) {
     } catch {
       if (reqId === reqIdRef.current) setPageError("Could not load more overdue visits.");
     } finally {
-      if (!silent && reqId === reqIdRef.current) setPaging(false);
+      if (reqId === reqIdRef.current) setPaging(false);
     }
   }
 
