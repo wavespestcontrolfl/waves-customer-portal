@@ -117,15 +117,22 @@ const ACTIVITY_INDICATORS = {
     pestNoun: 'Rodent',
     derive: null,
   },
-  // Inspections set the program's baseline score (tech-set, like the rest
-  // of the rodent family). Sanitation deliberately has NO indicator —
-  // contamination is a cleanup measure, and pushing it onto rodent_activity
-  // would corrupt the program trend.
+  // Inspections set the program's baseline score derived directly from
+  // activity_found (owner 2026-12-16: removes the redundant manual 6-tier
+  // Rodent Activity dropdown on diagnostic inspections while keeping program
+  // trend baselines intact). Sanitation deliberately has NO indicator.
   rodent_inspection: {
     indicatorKey: 'rodent_activity',
     label: 'Rodent Activity',
     pestNoun: 'Rodent',
-    derive: null,
+    derive: {
+      field: 'activity_found',
+      scores: {
+        No: 0,
+        'Inconclusive / Historical': 1,
+        Yes: 3,
+      },
+    },
   },
   wildlife_trapping: {
     indicatorKey: 'wildlife_activity',
@@ -1374,10 +1381,10 @@ function validateTypedFindings({ type, values, expectedType, enforceRequired = f
       errors.push('"Removed dead rodent" and "Rodent not found after search" contradict each other — keep the one that happened');
     }
   }
-  if (type === 'rodent_inspection' && enforceRequired && String(values.activity_found) === 'Yes') {
+  if (type === 'rodent_inspection' && enforceRequired && ['Yes', 'Inconclusive / Historical'].includes(String(values.activity_found))) {
     // Evidence with activity_found "No" stays legal — old droppings with no
-    // current activity is a real outcome; only the positive case requires
-    // the supporting detail.
+    // current activity is a real outcome; positive and historical/inconclusive
+    // findings require the supporting detail (matching requiredUnless: 'No').
     for (const key of ['evidence_observed', 'species']) {
       const value = values[key];
       if (value == null || String(value).trim() === '') missing.push(key);
@@ -3268,7 +3275,7 @@ function rodentStoryBodyContradiction(projectType, values = {}, text = '') {
   }
   if (projectType === 'rodent_inspection') {
     const recorded = String(values.activity_found || '');
-    if (!recorded) return false;
+    if (!['Yes', 'No'].includes(recorded)) return false;
     return recorded === 'Yes'
       ? NO_ACTIVITY_CLAIM_RE.test(body)
       : ACTIVITY_FOUND_CLAIM_RE.test(body.replace(new RegExp(NO_ACTIVITY_CLAIM_RE.source, 'gi'), ''));
@@ -3280,6 +3287,11 @@ function rodentStoryBodyContradiction(projectType, values = {}, text = '') {
   }
   return false;
 }
+
+const RODENT_INSPECTION_HEADLINES = Object.freeze({
+  Yes: 'Rodent activity was found during today’s inspection.',
+  'Inconclusive / Historical': 'Historical or inconclusive rodent evidence was observed during today’s inspection.',
+});
 
 /**
  * Deterministic Today's Result copy (contract §6). AI may later polish the
@@ -3658,7 +3670,6 @@ function buildTodaysResult({
     const areas = String(values.areas_inspected || '')
       .split(',').map((s) => s.trim()).filter(Boolean)
       .map((a) => (a === 'Other' ? null : a.toLowerCase())).filter(Boolean);
-    const found = String(values.activity_found) === 'Yes';
     const service = String(values.recommended_service || '');
     const urgency = String(values.urgency || '');
     // Reviewed Generate-AI copy replaces the inspection narrative (owner
@@ -3693,10 +3704,10 @@ function buildTodaysResult({
           ? `Possible entry points were noted: ${String(values.entry_points_found).trim().replace(/\.$/, '')}.`
           : null,
       ].filter(Boolean);
+    const headline = RODENT_INSPECTION_HEADLINES[values.activity_found]
+      || 'No current rodent activity was observed during today’s inspection.';
     return {
-      headline: found
-        ? 'Rodent activity was found during today’s inspection.'
-        : 'No current rodent activity was observed during today’s inspection.',
+      headline,
       body: [...inspectionDescriptive, ...inspectionMandated].join(' ').replace(/\s+/g, ' ').trim(),
       nextStep,
       ...(inspectionReportBody ? { bodySource: 'technician_report' } : {}),

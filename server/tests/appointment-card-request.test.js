@@ -26,6 +26,11 @@ jest.mock('../models/db', () => {
     chain.whereIn = record('whereIn');
     chain.whereNotIn = record('whereNotIn');
     chain.whereNot = record('whereNot');
+    if (touch.table !== 'triage_items') {
+      chain.whereRaw = record('whereRaw');
+      chain.join = record('join');
+      chain.leftJoin = record('leftJoin');
+    }
     chain.forUpdate = record('forUpdate');
     chain.whereNotNull = record('whereNotNull');
     chain.orderBy = record('orderBy');
@@ -324,6 +329,16 @@ describe('check 1 — policy exemption (before any capture machinery)', () => {
     mockCustomerOnAutopay.mockResolvedValueOnce(true);
     const res = await requestCardForAppointment({ scheduledServiceId: 'svc-1' });
     expect(res.reason).toBe('autopay_already_active');
+  });
+
+  test('open unresolved_billing_party triage hold blocks messaging AND saved-card auto-secure across all triggers', async () => {
+    mockTableHandlers.triage_items = {
+      select: () => [{ id: 'tri-1', call_log_id: 'call-1', payload: JSON.stringify({ scheduled_service_id: 'svc-1' }) }],
+    };
+    const res = await requestCardForAppointment({ scheduledServiceId: 'svc-1', trigger: 'outbound_review_confirm' });
+    expect(res.reason).toBe('unresolved_billing_party_hold');
+    expect(mockFindConsentedChargeableCard).not.toHaveBeenCalled();
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -1097,6 +1112,51 @@ describe('inPerson option (Book at the Table, owner 2026-11-02)', () => {
     delete process.env.APPOINTMENT_CARD_REQUEST;
     const res = await requestCardForAppointment({ scheduledServiceId: 'svc-1', delivery: 'inline', inPerson: true });
     expect(res.reason).toBe('gate_off');
+  });
+});
+
+describe('GATE_CARD_ASK_RETURNING_ONETIME end-to-end inside requestCardForAppointment', () => {
+  afterEach(() => {
+    delete process.env.GATE_CARD_ASK_RETURNING_ONETIME;
+    delete process.env.GATE_CARD_ASK_RETURNING_ONETIME_SINCE;
+  });
+
+  test('live gate with valid SINCE sends 1 SMS to returning cardless one-time customer, fails closed on saved-card error, and skips pre-cutoff backlog', async () => {
+    process.env.GATE_CARD_ASK_RETURNING_ONETIME = 'live';
+    process.env.GATE_CARD_ASK_RETURNING_ONETIME_SINCE = '2026-12-15T13:00:00Z';
+    const postCutoffVisit = {
+      ...VISIT,
+      is_recurring: false,
+      recurring_parent_id: null,
+      recurring_pattern: null,
+      is_callback: false,
+      created_at: '2026-12-16T14:00:00Z',
+    };
+    mockTableHandlers.scheduled_services = {
+      first: (chain) => {
+        if (chain.calls.some((c) => c[0] === 'whereRaw')) return null;
+        return { ...postCutoffVisit };
+      },
+      priorCompletedFirst: () => ({ id: 'svc-older' }),
+    };
+
+    const sent = await requestCardForAppointment({ scheduledServiceId: 'svc-1', trigger: 'ai_call_pipeline' });
+    expect(sent.requested).toBe(true);
+    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
+
+    mockSendCustomerMessage.mockClear();
+    mockFindConsentedChargeableCard.mockRejectedValueOnce(new Error('stripe lookup timeout'));
+    const failedClosed = await requestCardForAppointment({ scheduledServiceId: 'svc-1', trigger: 'ai_call_pipeline' });
+    expect(failedClosed).toMatchObject({ requested: false, action: 'skipped', reason: 'saved_method_lookup_failed' });
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+
+    const backlogVisit = { ...postCutoffVisit, created_at: '2026-12-14T18:00:00Z' };
+    mockTableHandlers.scheduled_services.first = (chain) => (
+      chain.calls.some((c) => c[0] === 'whereRaw') ? null : { ...backlogVisit }
+    );
+    const backlogSkip = await requestCardForAppointment({ scheduledServiceId: 'svc-1', trigger: 'ai_call_pipeline' });
+    expect(backlogSkip).toMatchObject({ requested: false, action: 'skipped', reason: 'existing_customer' });
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
   });
 });
 

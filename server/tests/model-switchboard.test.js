@@ -180,23 +180,27 @@ describe('model-switchboard', () => {
     }
   });
 
-  it('completion captions follow the shared GEMINI_VISION_MODEL pin like the other photo lanes', () => {
+  it('completion captions run on their own MODEL_GEMINI_REPORT_PHOTOS selector (Gemini 4 Neon -> Sol), unaffected by GEMINI_VISION_MODEL', () => {
     jest.resetModules();
-    const prev = process.env.GEMINI_VISION_MODEL;
+    const prevPin = process.env.GEMINI_VISION_MODEL;
+    const prevReport = process.env.MODEL_GEMINI_REPORT_PHOTOS;
     process.env.GEMINI_VISION_MODEL = 'gemini-pinned-rollback';
+    delete process.env.MODEL_GEMINI_REPORT_PHOTOS;
     try {
       const fresh = require('../services/model-switchboard');
       const { lanes } = fresh.getSwitchboard();
       const captions = lanes.find((l) => l.id === 'photo_scoring');
       const lawn = lanes.find((l) => l.id === 'lawn_assess');
-      expect(captions.primary.model).toBe('gemini-pinned-rollback');
-      expect(captions.primary.pinned).toBe(true);
-      expect(captions.primary.pinEnv).toBe('GEMINI_VISION_MODEL');
-      expect(captions.primary.selector).toBe(lawn.primary.selector);
+      expect(captions.primary.model).toBe('gemini-4-neon');
+      expect(captions.primary.selector).toBe('GEMINI_REPORT_PHOTOS');
+      expect(captions.primary.pinned).toBe(false);
+      expect(captions.fallback.selector).toBe('OPENAI_LAWN_ASSESSMENT');
+      expect(captions.primary.selector).not.toBe(lawn.primary.selector);
       // The running policy agrees with what the tab reports.
-      expect(require('../config/models').TEXT_POLICIES.photoCaptions.primary.model).toBe('gemini-pinned-rollback');
+      expect(require('../config/models').TEXT_POLICIES.photoCaptions.primary.model).toBe('gemini-4-neon');
     } finally {
-      if (prev === undefined) delete process.env.GEMINI_VISION_MODEL; else process.env.GEMINI_VISION_MODEL = prev;
+      if (prevPin === undefined) delete process.env.GEMINI_VISION_MODEL; else process.env.GEMINI_VISION_MODEL = prevPin;
+      if (prevReport === undefined) delete process.env.MODEL_GEMINI_REPORT_PHOTOS; else process.env.MODEL_GEMINI_REPORT_PHOTOS = prevReport;
     }
   });
 

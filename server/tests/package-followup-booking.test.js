@@ -202,7 +202,7 @@ describe('ensurePackageFollowUpVisit', () => {
       technician_id: 'tech-1',
       scheduled_date: '2026-10-19',
       window_start: '09:00',
-      window_end: '10:00',
+      window_end: '09:30',
       window_display: '9:00 AM',
       service_type: 'Cockroach Treatment Service',
       service_id: 'svc-roach',
@@ -223,36 +223,50 @@ describe('ensurePackageFollowUpVisit', () => {
       service_address_line1: '1 Main St',
       zone: 'bradenton',
       time_window: 'morning',
-      estimated_duration_minutes: 75,
+      estimated_duration_minutes: 30,
       booking_source: 'admin',
     });
     expect(insertData.confirmed_at).toBeInstanceOf(Date);
     expect(insertData.notes).toMatch(/Treatment 2 of 2/);
     expect(insertData.source_estimate_id).toBeUndefined(); // never correlates as an accept retry
-    // workDays and `hours` (GATE_TECH_SHIFT_HOURS): visit 2 keeps visit 1's window, 09:00 to 10:00,
-    // and its 75-minute length, which ends later.
-    expect(assertAssignableTechnician).toHaveBeenCalledWith('tech-1', { conn: trx, date: '2026-10-19', workDays: true, hours: { startMin: 540, endMin: 615 } });
+    // workDays and `hours` (GATE_TECH_SHIFT_HOURS): visit 2 uses the calibrated 30m follow-up block (09:00 to 09:30).
+    expect(assertAssignableTechnician).toHaveBeenCalledWith('tech-1', { conn: trx, date: '2026-10-19', workDays: true, hours: { startMin: 540, endMin: 570 } });
     expect(raiseAdminAlert).not.toHaveBeenCalled();
   });
 
-  // The block is the one visit 2 will carry (buildChildInsert): visit 1's window, and the
-  // length written on the child, visit 1's or else the catalog's.
+  // The block is the calibrated follow-up duration on visit 2 (30m for cockroach/flea/bed bug, 20m for vehicle roach).
   test.each([
-    ['its stored end when that is later than its length', { window_end: '10:30:00' }, { startMin: 540, endMin: 630 }],
-    ['visit 1\'s length when it has no stored end', { window_end: null }, { startMin: 540, endMin: 615 }],
-    ['the catalog\'s length when visit 1 has neither', { window_end: null, estimated_duration_minutes: null, service_id: null, service_key_snapshot: 'flea_tick', service_type: 'Flea Elimination Package' }, { startMin: 540, endMin: 630 }],
+    ['cockroach follow-up (30m) recomputes window_end to 09:30', { window_end: '10:30:00' }, { startMin: 540, endMin: 570 }],
+    ['cockroach follow-up (30m) when primary has no stored end', { window_end: null }, { startMin: 540, endMin: 570 }],
+    ['flea follow-up (30m) when primary has no stored end or duration', { window_end: null, estimated_duration_minutes: null, service_id: null, service_key_snapshot: 'flea_tick', service_type: 'Flea Elimination Package' }, { startMin: 540, endMin: 570 }],
   ])('GATE_TECH_SHIFT_HOURS: the technician check gets the block visit 2 will carry, from %s', async (_case, patch, hours) => {
     const { trx } = fakeTrx();
     await ensurePackageFollowUpVisit({ trx, primary: { ...PRIMARY, ...patch }, cols: COLS });
     expect(assertAssignableTechnician).toHaveBeenCalledWith('tech-1', expect.objectContaining({ hours }));
   });
 
-  test('flea by key snapshot (no service_id) uses the 14-day default and the catalog duration when the primary has none', async () => {
+  test('flea and vehicle roach follow-ups apply Dec 8 follow-up durations (30m flea, 20m vehicle roach) and matching window_end', async () => {
     const { trx } = fakeTrx();
-    const primary = { ...PRIMARY, service_id: null, service_key_snapshot: 'flea_tick', service_type: 'Flea Elimination Package', estimated_duration_minutes: null };
-    await ensurePackageFollowUpVisit({ trx, primary, cols: COLS });
-    const [{ insertData }] = createScheduledService.mock.calls[0];
-    expect(insertData).toMatchObject({ scheduled_date: '2026-10-19', service_id: 'svc-flea', service_key_snapshot: 'flea_tick', estimated_duration_minutes: 90 });
+    const fleaPrimary = { ...PRIMARY, service_id: null, service_key_snapshot: 'flea_tick', service_type: 'Flea Elimination Package', estimated_duration_minutes: null };
+    await ensurePackageFollowUpVisit({ trx, primary: fleaPrimary, cols: COLS });
+    expect(createScheduledService.mock.calls[0][0].insertData).toMatchObject({
+      scheduled_date: '2026-10-19', service_id: 'svc-flea', service_key_snapshot: 'flea_tick', estimated_duration_minutes: 30, window_end: '09:30',
+    });
+
+    createScheduledService.mockClear();
+    const vehicleTrx = fakeTrx({
+      catalog: [
+        { id: 'svc-veh', service_key: 'vehicle_german_roach', name: 'Vehicle German Roach Treatment', category: 'pest_control', follow_up_interval_days: 14, default_duration_minutes: 30, is_active: true, is_archived: false },
+      ],
+    }).trx;
+    await ensurePackageFollowUpVisit({
+      trx: vehicleTrx,
+      primary: { ...PRIMARY, service_id: 'svc-veh', service_key_snapshot: 'vehicle_german_roach', service_type: 'Vehicle German Roach Treatment', window_start: '09:00:00', window_end: '09:30:00', estimated_duration_minutes: 30 },
+      cols: COLS,
+    });
+    expect(createScheduledService.mock.calls[0][0].insertData).toMatchObject({
+      service_id: 'svc-veh', service_key_snapshot: 'vehicle_german_roach', estimated_duration_minutes: 20, window_end: '09:20',
+    });
   });
 
   test('a non-package catalog row is a no-op — and the label is never consulted', async () => {
@@ -314,7 +328,7 @@ describe('ensurePackageFollowUpVisit', () => {
     const child = await ensurePackageFollowUpVisit({ trx, primary: PRIMARY, cols: COLS });
     expect(child.id).toBe('child-1');
     expect(findConflictingVisits).toHaveBeenCalledWith(expect.objectContaining({
-      date: '2026-10-19', windowStart: '09:00', windowEnd: '10:00', technicianId: 'tech-1', excludeServiceIds: ['child-1'],
+      date: '2026-10-19', windowStart: '09:00', windowEnd: '09:30', technicianId: 'tech-1', excludeServiceIds: ['child-1'],
     }));
     expect(raiseAdminAlert).toHaveBeenCalledWith('schedule_conflict', expect.objectContaining({
       area: 'Schedule', severity: 'needs-you', who: 'person', subject: { type: 'visit', id: 'child-1' }, doneWhen: 'followup_respaced',

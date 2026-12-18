@@ -7,7 +7,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/day-replan/planner', () => {
   const actual = jest.requireActual('../services/day-replan/planner');
-  return { planDay: jest.fn(actual.planDay), DEFAULT_OPTIONS: actual.DEFAULT_OPTIONS };
+  return { ...actual, planDay: jest.fn(actual.planDay) };
 });
 // The close-gaps measurement runs for real; one test makes it throw, one forces the pack verdict.
 jest.mock('../services/day-replan/close-gaps', () => {
@@ -25,6 +25,8 @@ jest.mock('../services/auto-dispatch/preferences', () => ({ getCustomerSchedulin
 jest.mock('../services/auto-dispatch/told-visits', () => ({
   loadToldVisitIds: jest.fn(async () => new Set()),
   loadPromiseFacts: jest.fn(async (_conn, ids) => new Map(ids.map((id) => [id, { level: 'none', start: null }]))),
+  loadSignupEmailToldVisitIds: jest.fn(async () => new Set()),
+  readSnapshot: (conn, fn) => fn(conn),
 }));
 jest.mock('../services/time-promise', () => ({
   ...jest.requireActual('../services/time-promise'),
@@ -928,5 +930,74 @@ describe('technician shift hours', () => {
     const { options, out } = await run();
     expect(out).toMatchObject({ status: 'completed', days: 1 });
     expect(options).toMatchObject({ firstHour: 8, closeMin: 17 * 60 });
+  });
+});
+
+describe('mixed-morning dryMorningClass plumbing (owner 2026-12-14)', () => {
+  beforeEach(() => { jest.clearAllMocks(); });
+
+  test('loadPrefWithSource returns dryClass for live dry_time stops and omits it for proof or customer times', async () => {
+    const baseRow = { id: 's1', customer_id: 'c1', service_type: 'Lawn Care', service_key_snapshot: 'lawn_care', property_id: 'p1' };
+    getCustomerSchedulingPreferences.mockResolvedValueOnce({
+      preferred_time_window: null,
+      dry_time: { mode: 'true', class: 'long', customer_time: false, window_key: 'dry_long' },
+    });
+    await expect(_internals.loadPrefWithSource({}, baseRow)).resolves.toEqual({
+      pref: { startMin: 480, endMin: 600 }, source: 'dry_time', dryClass: 'long',
+    });
+
+    getCustomerSchedulingPreferences.mockResolvedValueOnce({
+      preferred_time_window: null,
+      dry_time: { mode: 'true', class: 'short', customer_time: false, window_key: 'dry_short' },
+    });
+    await expect(_internals.loadPrefWithSource({}, { ...baseRow, service_type: 'Pest Control' })).resolves.toEqual({
+      pref: { startMin: 480, endMin: 720 }, source: 'dry_time', dryClass: 'short',
+    });
+
+    getCustomerSchedulingPreferences.mockResolvedValueOnce({
+      preferred_time_window: null,
+      dry_time: { mode: 'proof', class: 'long', customer_time: false, window_key: 'dry_long' },
+    });
+    await expect(_internals.loadPrefWithSource({}, baseRow)).resolves.toEqual({
+      pref: null, source: null, dryClass: null,
+    });
+
+    getCustomerSchedulingPreferences.mockResolvedValueOnce({
+      preferred_time_window: { startMin: 600, endMin: 720 },
+      dry_time: { mode: 'true', class: 'long', customer_time: true, window_key: 'dry_long' },
+    });
+    await expect(_internals.loadPrefWithSource({}, baseRow)).resolves.toEqual({
+      pref: { startMin: 600, endMin: 720 }, source: 'customer', dryClass: null,
+    });
+  });
+
+  test('plannerStop stamps dryMorningClass only on movable non-customer-timed stops and preserves it across dry relaxation', () => {
+    const mkRow = (id, hour = 9) => ({
+      id, customer_id: `c-${id}`, property_id: `p-${id}`, lat: 27.4, lng: -82.4,
+      window_start: `${String(hour).padStart(2, '0')}:00`, window_end: `${String(hour + 1).padStart(2, '0')}:00`,
+      estimated_duration_minutes: 30, service_type: 'Lawn Care',
+    });
+
+    const movableLong = _internals.plannerStop([{ row: mkRow('a'), why: null, pref: { startMin: 480, endMin: 600 }, prefSource: 'dry_time', dryClass: 'long' }]);
+    expect(movableLong.dryMorningClass).toBe('long');
+
+    const fixedLong = _internals.plannerStop([{ row: mkRow('b'), why: 'locked', pref: { startMin: 480, endMin: 600 }, prefSource: 'dry_time', dryClass: 'long' }]);
+    expect(fixedLong).not.toHaveProperty('dryMorningClass');
+
+    const customerTimed = _internals.plannerStop([{ row: mkRow('c'), why: null, pref: { startMin: 600, endMin: 720 }, prefSource: 'customer', dryClass: 'long' }]);
+    expect(customerTimed).not.toHaveProperty('dryMorningClass');
+
+    const coVisit = _internals.plannerStop([
+      { row: mkRow('d1'), why: null, pref: { startMin: 480, endMin: 720 }, prefSource: 'dry_time', dryClass: 'short' },
+      { row: mkRow('d2'), why: null, pref: { startMin: 480, endMin: 600 }, prefSource: 'dry_time', dryClass: 'long' },
+    ]);
+    expect(coVisit.dryMorningClass).toBe('long');
+
+    const relaxed = _internals.relaxDryTimeEntries([
+      { row: mkRow('e'), why: null, pref: { startMin: 480, endMin: 600 }, prefSource: 'dry_time', dryClass: 'long' },
+    ], { toldStart: new Map() });
+    expect(relaxed[0].pref).toBeNull();
+    expect(relaxed[0].dryClass).toBe('long');
+    expect(_internals.plannerStop(relaxed).dryMorningClass).toBe('long');
   });
 });

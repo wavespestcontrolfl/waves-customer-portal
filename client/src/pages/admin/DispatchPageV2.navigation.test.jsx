@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { MemoryRouter, useNavigate } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import DispatchPageV2 from './DispatchPageV2';
@@ -13,7 +13,7 @@ const enabledVisit = { id: 'service-one', visitId: 'visit-one', visitCloseoutEna
 const enabledStandalone = { id: 'service-standalone', visitId: null, visitCloseoutEnabled: true, visitCloseoutPacket: null, customerAskedTime: null };
 vi.mock('./SchedulePage', () => ({
   CompletionPanel: () => null,
-  RescheduleModal: () => null,
+  RescheduleModal: ({ service }) => <div>Move visit {service.id}</div>,
   EditServiceModal: ({ service }) => <div>Editing service {service.id}</div>,
   ProtocolPanel: ({ service, initialSection }) => <div>Protocol panel {service.id} on {String(initialSection)}</div>,
   completionResumeOwed: () => false,
@@ -50,6 +50,25 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ alerts: [] }) })));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); localStorage.removeItem('waves_admin_user'); });
+
+it.each([
+  ['admin', 'confirmed', 'service-one', true],
+  ['admin', 'completed', 'service-one', false],
+  ['admin', 'confirmed', 'different', false],
+  ['technician', 'confirmed', 'service-one', false],
+])('opens only eligible move links for %s and %s (%s)', async (role, status, moveId, eligible) => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role }));
+  const visit = { ...enabledVisit, customerAskedTime: null, status, customerName: 'Fixture' };
+  vi.mocked(adminFetch).mockImplementation(async (url) => url.includes('/schedule?')
+    ? { ...schedulePayload('2026-09-30'), services: [visit] } : {});
+  render(<MemoryRouter initialEntries={[`/admin/dispatch?date=2026-09-30&appointment=service-one&moveVisit=${moveId}`]}>
+    <DispatchPageV2 activeTab="board" />
+  </MemoryRouter>);
+  if (eligible) expect(await screen.findByText('Move visit service-one')).toBeInTheDocument();
+  else expect(await screen.findByText('Complete details unlinked')).toBeInTheDocument();
+  expect(adminFetch.mock.calls.some(([url]) => url.includes('products/catalog'))).toBe(false);
+  expect(adminFetch.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
+});
 
 function deferred() {
   let resolve;
@@ -131,7 +150,7 @@ it.each([
   fireEvent.click(screen.getByRole('button', {name:'Next', exact:true}));
   await screen.findByText('Grid date: '+nextDate);
   expect(screen.getByText(nextHeading)).toBeInTheDocument();
-  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate);
+  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { signal: expect.any(AbortSignal) });
   fireEvent.click(screen.getByRole('button', {name:'Prev', exact:true}));
   await screen.findByText('Grid date: '+date);
   expect(screen.getByText(heading)).toBeInTheDocument();
@@ -145,7 +164,7 @@ it.each([
   fireEvent.click((await screen.findAllByRole('button', {name:mode, exact:true}))[0]);
   fireEvent.click(screen.getByRole('button', {name:'Next', exact:true}));
   (await screen.findAllByRole('button', {name:mode, exact:true}))[0];
-  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate);
+  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { signal: expect.any(AbortSignal) });
 });
 
 it.each([
@@ -375,6 +394,22 @@ it.each(['success', 'failure', 'new-failure'])('keeps the latest same-day outcom
   expect(screen.queryByText(/Stale schedule|Stale error/)).not.toBeInTheDocument();
 });
 
+it('opens the selected visit from the target day instead of editing the partial search row', async () => {
+  const visit = { id: 'target', customerName: 'Test House', scheduledDate: '2026-10-01', serviceType: 'Quarterly service', address: '22 Sample Way' };
+  vi.mocked(adminFetch).mockImplementation(async (url) => {
+    if (url.startsWith('/admin/schedule/list?')) return { services: [visit] };
+    if (url === '/admin/schedule?date=2026-10-01') return {
+      ...schedulePayload('2026-10-01'), services: [{ ...visit, customerAskedTime: null, linkedProject: { id: 'fresh' } }],
+    };
+    return schedulePayload('2026-09-30', 'Earlier day');
+  });
+  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  await screen.findByText(/Earlier day/);
+  fireEvent.change(screen.getByLabelText('Search clients for upcoming appointments'), { target: { value: 'House' } });
+  fireEvent.click(await screen.findByRole('button', { name: /Quarterly service.*22 Sample Way/ }));
+  expect(await screen.findByText('Complete details fresh')).toBeInTheDocument();
+});
+
 function MissingAppointmentLink() {
   const navigate = useNavigate();
   return <button onClick={() => navigate('/admin/dispatch?date=2026-09-30&appointment=missing')}>Missing appointment link</button>;
@@ -548,11 +583,47 @@ it('switches the desktop Day board between Grid and Route, remembers it, and ope
   }
 });
 
+it.each([
+  ['&chooseTime=1', true, undefined],
+  ['&chooseTime=1&windowStart=13%3A00', false, '13:00'],
+  ['', false, undefined],
+])('only requires a time for an unslotted message booking (%s)', async (params, required, slot) => {
+  const path = '/admin/customers/acct-2?view=booking';
+  vi.mocked(adminFetch).mockImplementation(async (url) => url === path
+    ? { customer: { id: 'acct-2', firstName: 'Test', lastName: 'Account' } }
+    : { services: [], technicians: [], products: [], types: [] });
+  render(
+    <MemoryRouter initialEntries={[`/admin/dispatch?tab=schedule&customer=acct-2${params}`]}>
+      <DispatchPageV2 activeTab="schedule" />
+    </MemoryRouter>,
+  );
+  await screen.findByRole('dialog');
+  expect(appointmentModalState.props.defaultCustomer).toMatchObject({ id: 'acct-2', firstName: 'Test' });
+  expect(appointmentModalState.props.defaultWindowStart).toBe(slot);
+  expect(appointmentModalState.props.requireTimeChoice).toBe(required);
+});
+
+it('leaves the schedule usable and clears the message link when the account does not match', async () => {
+  function CurrentQuery() { return <output>{useLocation().search}</output>; }
+  vi.mocked(adminFetch).mockImplementation(async (url) => url === '/admin/customers/acct-2?view=booking'
+    ? { customer: { id: 'other' } }
+    : { services: [], technicians: [], products: [], types: [] });
+  render(
+    <MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&customer=acct-2&chooseTime=1']}>
+      <CurrentQuery />
+      <DispatchPageV2 activeTab="schedule" />
+    </MemoryRouter>,
+  );
+  await screen.findByText('?tab=schedule');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(await screen.findByRole('alert')).toHaveTextContent(/could not load this customer/i);
+});
+
 it('opens the New appointment modal prefilled from live-call ?book=1&date=&windowStart=&customer= URL params', async () => {
   appointmentModalState.props = null;
   vi.mocked(adminFetch).mockImplementation(async (url) => {
-    if (url === '/admin/customers/cust-live-1') {
-      return { customer: { id: 'cust-live-1', first_name: 'Casey', last_name: 'Sample', phone: '+19415550101' } };
+    if (url === '/admin/customers/cust-live-1?view=booking') {
+      return { customer: { id: 'cust-live-1', firstName: 'Casey', lastName: 'Sample', phone: '+19415550101' } };
     }
     return { services: [], technicians: [], products: [], types: [] };
   });
@@ -570,7 +641,7 @@ it('opens the New appointment modal prefilled from live-call ?book=1&date=&windo
 it('still opens the New appointment modal on ?book=1 when no customer is passed or customer preload fails', async () => {
   appointmentModalState.props = null;
   vi.mocked(adminFetch).mockImplementation(async (url) => {
-    if (url === '/admin/customers/cust-missing') throw new Error('404 not found');
+    if (url === '/admin/customers/cust-missing?view=booking') throw new Error('404 not found');
     return { services: [], technicians: [], products: [], types: [] };
   });
   render(

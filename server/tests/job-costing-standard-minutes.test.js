@@ -167,19 +167,19 @@ describe('standard job costing', () => {
         ['Commercial Tree & Shrub', 25],
         ['Palm Injection', 25],
         ['Palm Injection Treatment', 25],
-        ['WDO Inspection', 35],
-        ['WDO Inspection (Real Estate)', 35],
-        ['Wood-Destroying Organism Inspection', 35],
+        ['WDO Inspection', 55],
+        ['WDO Inspection (Real Estate)', 55],
+        ['Wood-Destroying Organism Inspection', 55],
         ['Wasp Nest Removal', 30],
         ['Lawn Care Wasp Removal', 30],
         ['Bee Removal', 30],
         ['Hornet Nest Removal', 30],
-        ['Cockroach Treatment Service', 30],
-        ['Pest Control — Cockroach Treatment', 30],
-        [{ service_type: 'Cockroach Treatment Service', notes: 'Treatment 2 of 2 included' }, 15],
+        ['Cockroach Treatment Service', 45],
+        ['Pest Control — Cockroach Treatment', 45],
+        [{ service_type: 'Cockroach Treatment Service', notes: 'Treatment 2 of 2 included' }, 30],
         ['German Roach Cleanout', 45],
         ['German Cockroach Treatment', 45],
-        [{ service_type: 'German Roach Cleanout', followup_included: true }, 20],
+        [{ service_type: 'German Roach Cleanout', followup_included: true }, 30],
         ['Rodent Trapping', 45],
         ['Rodent Trapping Service', 45],
         ['Rodent Trapping Follow-Up Visit', 20],
@@ -190,10 +190,10 @@ describe('standard job costing', () => {
         ['Termite Bait Monitoring', 30],
         ['Quarterly Termite Monitoring', 30],
         ['Commercial Termite Bait Monitoring', 30],
-        ['Flea & Tick Treatment', 30],
-        ['Flea Elimination Package', 30],
-        ['Flea Pest Control', 30],
-        [{ service_type: 'Flea Elimination Package', notes: 'Visit 2 follow-up' }, 15],
+        ['Flea & Tick Treatment', 45],
+        ['Flea Elimination Package', 45],
+        ['Flea Pest Control', 45],
+        [{ service_type: 'Flea Elimination Package', notes: 'Visit 2 follow-up' }, 30],
         ['Dead Animal Removal', 45],
         ['Dead Rodent Removal & Odor Treatment', 45],
         ['Waves Assessment', 20],
@@ -208,10 +208,10 @@ describe('standard job costing', () => {
       for (const [name, expectedMinutes] of specialtyCases) {
         expect(standardLaborMinutesFor(name)).toBe(expectedMinutes);
       }
-      // Verify end-to-end costing picks up the specialty standard minutes (35m WDO -> 35/60 * 35 = 20.42).
+      // Verify end-to-end costing picks up the specialty standard minutes (55m WDO -> 55/60 * 35 = 32.08).
       const wdo = await cost(fakeDb(withSvc({ service_type: 'WDO Inspection' })));
-      expect(wdo.laborHours).toBe(0.58);
-      expect(wdo.labor_cost).toBe(20.42);
+      expect(wdo.laborHours).toBe(0.92);
+      expect(wdo.labor_cost).toBe(32.08);
     });
 
     test('unstandardized variable-duration jobs keep their measured time', async () => {

@@ -100,7 +100,9 @@ const ymdOf = (value) => dateOnlyString(value);
 // ------------------------------------------------------------- validation
 
 const CONTROL_CHARS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
-const FORBIDDEN_COPY = /background check|drug test|drug screen/i;
+// Owner ruling 2026-12-15: pre-hire Florida background screening is permitted
+// (reversing Nov 9 driving-and-license-only); drug testing stays OFF.
+const FORBIDDEN_COPY = /drug test|drug screen/i;
 const cleanText = (value) => String(value).replace(CONTROL_CHARS, '').replace(/\s+/g, ' ').trim();
 
 function parseRate(value) {
@@ -1727,6 +1729,7 @@ async function makeDueStaffRecords() {
 // item is due, rewritten with no ring while that holds, rung again when an item joins the due items, on the due day
 // of Form I-9 and when an item passes its due day, and closed when nothing is due. A row the owner marked done stays
 // done between those rings. No day is stored.
+const I9_BUSINESS_DAYS = 3;
 const FIRST_DAYS_ITEMS = [
   { key: 'driving_record', label: 'Driving record copy', inBell: 'the driving record copy' },
   { key: 'license', label: "Driver's license check", inBell: "the driver's license check" },
@@ -1739,7 +1742,16 @@ const FIRST_DAYS_ITEMS = [
   { key: 'w4', label: 'Form W-4', inBell: 'Form W-4' },
   { key: 'pay_method', label: 'Pay method form (direct deposit or check)', inBell: 'the pay method form' },
   { key: 'simple_ira', label: 'SIMPLE IRA election form (2% plan)', inBell: 'the SIMPLE IRA election', note: 'Give Form 5 + Form 6; enter in Payroll (even at 0% deferral) so Waves pays 2%.' },
-  { key: 'i9', label: 'Form I-9', inBell: 'Form I-9', afterStart: true },
+  // Owner 2026-12-14: paid Day-1 live truck walk + HazCom/PPE/5-day FDACS sign-off (rings starting Day 1, never unpaid before hire).
+  {
+    key: 'osha_safety_training',
+    label: 'OSHA HazCom & truck safety walk',
+    inBell: 'the Day-1 truck safety walk',
+    note: 'Paid Day-1 live truck walk, HazCom/PPE rules, and 5-day FDACS field training sign-off.',
+    afterStart: true,
+    dueDaysAfterStart: 0,
+  },
+  { key: 'i9', label: 'Form I-9', inBell: 'Form I-9', afterStart: true, dueDaysAfterStart: I9_BUSINESS_DAYS },
 ];
 // The hire's login (owner 2026-11-22 "press"): a person turns it on with the Team tab's Hired button, on a row with a
 // linked Waves Google address, and no job does it. This item is the reminder: first in the list, due before the first
@@ -1756,7 +1768,6 @@ const LOGIN_ITEM = {
 const ALL_FIRST_DAYS_ITEMS = [LOGIN_ITEM, ...FIRST_DAYS_ITEMS];
 // The items of the checklist today.
 const firstDaysList = () => (require('./staff-google-signin').googleSigninReady() ? ALL_FIRST_DAYS_ITEMS : FIRST_DAYS_ITEMS);
-const I9_BUSINESS_DAYS = 3;
 const FIRST_DAYS_BELL_FROM_ET = 7 * 60;
 // One bell for a hire, whichever signed offer is the contract.
 const checklistBellKey = (applicationId) => bellKey('checklist', applicationId);
@@ -1783,18 +1794,23 @@ async function firstDayOf(conn, signed) {
 // from `ringFrom`: the day after the hire's FIRST signature for the items due before the first day (a
 // replacement offer does not start them again), the first day for Form I-9.
 function firstDaysItems(signed, marks, firstDay) {
-  const i9Due = addBusinessDays(firstDay, I9_BUSINESS_DAYS);
   const dayAfterSignature = addStaffWorkDays(instantToEtDay(signed[signed.length - 1].signed_at), 1);
   return firstDaysList().map((item) => {
     const mark = marks[item.key];
+    const daysAfterStart = item.afterStart ? (item.dueDaysAfterStart ?? I9_BUSINESS_DAYS) : null;
+    const dueOn = item.afterStart && daysAfterStart > 0 ? addBusinessDays(firstDay, daysAfterStart) : firstDay;
+    let due = `Due before the first day, ${fmtDay(firstDay, { year: true })}`;
+    if (item.afterStart) {
+      due = daysAfterStart > 0
+        ? `Due ${fmtDay(dueOn, { year: true })}, ${daysAfterStart} business days after the first day`
+        : `Due on the first day, ${fmtDay(firstDay, { year: true })}`;
+    }
     return {
       key: item.key,
       label: item.label,
       ...(item.note ? { note: item.note } : {}),
-      due: item.afterStart
-        ? `Due ${fmtDay(i9Due, { year: true })}, ${I9_BUSINESS_DAYS} business days after the first day`
-        : `Due before the first day, ${fmtDay(firstDay, { year: true })}`,
-      dueOn: item.afterStart ? i9Due : firstDay,
+      due,
+      dueOn,
       doneAt: mark ? mark.at : null,
       doneByName: (mark && mark.by_name) || null,
       ringFrom: item.afterStart ? firstDay : dayAfterSignature,

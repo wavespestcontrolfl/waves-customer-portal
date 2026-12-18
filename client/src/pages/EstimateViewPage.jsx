@@ -54,12 +54,15 @@ import { approveSlotLabel, firstVisitDayAndWindow } from '../lib/estimate-glass-
 import AddOnsBlock from '../components/estimate/AddOnsBlock';
 import OfferTierPicker from '../components/estimate/OfferTierPicker';
 import SlotPicker from '../components/estimate/SlotPicker';
+import OnsiteTreatTodayCard from '../components/estimate/OnsiteTreatTodayCard';
+import { useOnsiteTreatToday } from '../components/estimate/useOnsiteTreatToday';
 import FirstVisitRequest from '../components/estimate/FirstVisitRequest';
 import WebsiteCallbackButton from '../components/estimate/WebsiteCallbackButton';
 import WebsiteEstimateFlow, { WebsiteEstimateFrame } from '../components/estimate/WebsiteEstimateFlow';
 import WhatYouPayBox, { whatYouPayForSelection } from '../components/estimate/WhatYouPayBox';
 import PaymentPreferenceButtons, { CARD_SURCHARGE_DISCLOSURE, confirmStepFirstVisitAmount, firstVisitTotalPreview, setupFeeBilledWithFirstVisit, standardInvoiceShape } from '../components/estimate/PaymentPreferenceButtons';
 import InlineAutoPayCapture from '../components/estimate/InlineAutoPayCapture';
+import { EXPRESS_WALLET_OPTIONS, runDepositExpressConfirm } from '../lib/expressCheckout';
 import { FUNNEL_EVENTS, track } from '../lib/analytics/events';
 import {
   ACH_CONSENT_TEXT, AFTER_VISIT_CARD_CONSENT_TEXT, AFTER_VISIT_CONSENT_VERSION, AFTER_VISIT_PREPAY_ACH_CONSENT_TEXT, AFTER_VISIT_PREPAY_CARD_CONSENT_TEXT, CARD_CONSENT_TEXT, CONSENT_VERSION, CONSENT_VERSION_STALE_CODE, CONSENT_VERSION_STALE_MESSAGE, PREPAY_ACH_CONSENT_TEXT, PREPAY_CARD_CONSENT_TEXT, clearLatchedConsentVersion, consentAttestation, latchConsentVersion, latchedConsentVersionIsCurrent,
@@ -82,6 +85,7 @@ const glassAppearanceActive = () => document.documentElement.hasAttribute('data-
 import { estimateCard, estimateInnerBox } from '../components/estimate/cardStyles';
 import MistingLayoutCard from '../components/estimate/MistingLayoutCard';
 import RoofPointsCard, { hasRoofPoints } from '../components/estimate/RoofPointsCard';
+import ExclusionWorkDiagram, { hasExclusionStudio } from '../components/estimate/ExclusionWorkDiagram';
 import TerminalStateCard from '../components/estimate/TerminalStateCard';
 import ProposalDetailCard from '../components/estimate/ProposalDetailCard';
 import CommercialAgreementSign from '../components/estimate/CommercialAgreementSign';
@@ -1065,7 +1069,17 @@ function Header({ customerFirstName, customerName, customerEmail, customerPhone,
   );
 }
 
-function WaveGuardIntelligenceCard({ intelligence, address, copy, showYourWork = null, lockInCta = null, mistingLayout = null, roofPoints, noVisitLine }) {
+function IntelligenceVisual({ mistingLayout, mistingFailed, onMistingError, exclusionStudio, roofPoints, roofPointsFailed, onRoofPointsError, satelliteUrl, onSatelliteError, address }) {
+  if (Boolean(mistingLayout?.imageUrl) && !mistingFailed) return <MistingLayoutCard layout={mistingLayout} address={address} onImageError={onMistingError} />;
+  if (hasExclusionStudio(exclusionStudio)) return <ExclusionWorkDiagram studio={exclusionStudio} address={address} variant="card" />;
+  if (!roofPointsFailed && hasRoofPoints(roofPoints)) return <RoofPointsCard points={roofPoints} address={address} onImageError={onRoofPointsError} />;
+  if (!satelliteUrl) return null;
+  return (
+    <img src={resolveApiAssetUrl(satelliteUrl)} alt={`Satellite view of ${address || 'your property'}`} loading="lazy" onError={onSatelliteError} style={{ display: 'block', width: '100%', maxHeight: 320, objectFit: 'cover', borderRadius: 10, border: `1px solid ${ESTIMATE_BORDER}`, background: '#F7F5EE' }} />
+  );
+}
+
+function WaveGuardIntelligenceCard({ intelligence, address, copy, showYourWork = null, lockInCta = null, mistingLayout = null, roofPoints, exclusionStudio = null, noVisitLine }) {
   const phone = useIsMobile(560);
   // GATE_MISTING_LAYOUT_DESIGNER: the staff-drawn misting layout (/data `mistingLayout`) takes the satellite photo's
   // place. A picture that fails to load puts the satellite photo back, so there is never a hole.
@@ -1077,10 +1091,7 @@ function WaveGuardIntelligenceCard({ intelligence, address, copy, showYourWork =
   // The satellite photo that failed to load, by its URL, so a card that later gets another photo starts clean.
   const [failedSatelliteUrl, setFailedSatelliteUrl] = useState(null);
   if (!intelligence) return null;
-  const showMisting = Boolean(mistingLayout?.imageUrl) && !mistingFailed;
-  const showRoofPoints = !showMisting && !roofPointsFailed && hasRoofPoints(roofPoints);
-  // A staff-made picture (misting layout or roof points) is showing in the satellite photo's place.
-  const photoReplaced = showMisting || showRoofPoints;
+  const photoReplaced = (Boolean(mistingLayout?.imageUrl) && !mistingFailed) || hasExclusionStudio(exclusionStudio) || (!roofPointsFailed && hasRoofPoints(roofPoints));
   const metrics = Array.isArray(intelligence.metrics) ? intelligence.metrics : [];
   const signals = Array.isArray(intelligence.signals) ? intelligence.signals : [];
   // "Show your work" (estimateShowYourWork gate): the parcel-outline
@@ -1122,27 +1133,7 @@ function WaveGuardIntelligenceCard({ intelligence, address, copy, showYourWork =
         {intelligence.body || copy?.aiBody || 'We reviewed the available property details and pricing rules before preparing this estimate.'}
       </p>
 
-      {showMisting ? (
-        <MistingLayoutCard layout={mistingLayout} address={address} onImageError={() => setMistingFailed(true)} />
-      ) : showRoofPoints ? (
-        <RoofPointsCard points={roofPoints} address={address} onImageError={() => setRoofPointsFailed(true)} />
-      ) : satelliteUrl ? (
-        <img
-          src={resolveApiAssetUrl(satelliteUrl)}
-          alt={`Satellite view of ${address || 'your property'}`}
-          loading="lazy"
-          onError={() => setFailedSatelliteUrl(satelliteUrl)}
-          style={{
-            display: 'block',
-            width: '100%',
-            maxHeight: 320,
-            objectFit: 'cover',
-            borderRadius: 10,
-            border: `1px solid ${ESTIMATE_BORDER}`,
-            background: '#F7F5EE',
-          }}
-        />
-      ) : null}
+      <IntelligenceVisual mistingLayout={mistingLayout} mistingFailed={mistingFailed} onMistingError={() => setMistingFailed(true)} exclusionStudio={exclusionStudio} roofPoints={roofPoints} roofPointsFailed={roofPointsFailed} onRoofPointsError={() => setRoofPointsFailed(true)} satelliteUrl={satelliteUrl} onSatelliteError={() => setFailedSatelliteUrl(satelliteUrl)} address={address} />
 
       {showNoVisitLine ? (
         <div data-testid="no-visit-line" style={{ marginTop: 8, fontSize: 14, color: ESTIMATE_MUTED, lineHeight: 1.5 }}>
@@ -3034,58 +3025,33 @@ function DepositModal({ intent, token, onSuccess, onCancel, creditTarget = 'your
         buttonTheme: { applePay: 'black', googlePay: 'black' },
         buttonType: { applePay: 'buy', googlePay: 'buy' },
         buttonHeight: 48,
-        paymentMethodOrder: ['applePay', 'googlePay', 'link'],
-        paymentMethods: { googlePay: 'auto' },
+        ...EXPRESS_WALLET_OPTIONS,
       });
       express.on('ready', (ev) => {
         if (!cancelled && ev?.availablePaymentMethods) setExpressAvailable(true);
       });
-      express.on('confirm', async () => {
+      let expressConfirming = false;
+      express.on('confirm', async (event) => {
+        if (cancelled || expressConfirming) {
+          event?.paymentFailed?.({ reason: 'fail' });
+          return;
+        }
+        expressConfirming = true;
         setError(null);
         setSubmitting(true);
-        try {
-          // Wallet PREFLIGHT (Codex #2705 r4) — obey the verdict: it
-          // re-checks the live deposit gates AND verifies the PI is at
-          // face value (a failed manual-card finalize can leave it at the
-          // surcharged total; wallets pay face). ok !== true means DO NOT
-          // confirm.
-          const pre = await fetch(`${API_BASE}/public/estimates/${token}/deposit-reset`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ paymentIntentId: intent.paymentIntentId }),
-          });
-          const preData = await pre.json().catch(() => ({}));
-          if (pre.status === 409 && preData.exemptReason) {
-            // Gate flipped off / already accepted mid-modal — nothing owed.
-            onSuccessRef.current(null);
-            return;
-          }
-          if (!pre.ok || preData.ok !== true) {
-            setError(preData.error || 'A card verification is still pending on this deposit — finish it, or wait a moment and try again.');
-            setSubmitting(false);
-            return;
-          }
-          const result = await stripe.confirmPayment({
-            elements,
-            confirmParams: { return_url: window.location.href },
-            redirect: 'if_required',
-          });
-          if (result.error) {
-            setError(result.error.message || 'Payment did not go through. Try another card.');
-            setSubmitting(false);
-            return;
-          }
-          const pi = result.paymentIntent;
-          if (pi && pi.status === 'succeeded') {
-            onSuccessRef.current(pi.id);
-            return;
-          }
-          setError(pi && pi.status === 'processing' ? PROCESSING_MSG : 'Payment is still pending. Try again in a moment.');
-          setSubmitting(false);
-        } catch {
-          setError('Payment did not go through. Try again.');
-          setSubmitting(false);
-        }
+        await runDepositExpressConfirm({
+          event,
+          apiBase: API_BASE,
+          token,
+          paymentIntentId: intent.paymentIntentId,
+          stripe,
+          elements,
+          onSuccessRef,
+          setError,
+          setSubmitting,
+          resetLock: () => { expressConfirming = false; },
+          processingMsg: PROCESSING_MSG,
+        });
       });
       if (expressMountRef.current) express.mount(expressMountRef.current);
 
@@ -3655,23 +3621,107 @@ const MEASUREMENT_REVIEW_CHIPS = [
   { key: 'bigger', label: "It's bigger than that" },
 ];
 
-function MeasurementReviewSheet({ token, measuredBasis, onClose }) {
+export const TREE_SHRUB_REVIEW_CHIPS = [
+  { key: 'different_palm_count', label: 'Palm count looks off' },
+  { key: 'leave_palms_out', label: 'Leave palms out' },
+  { key: 'smaller_beds', label: 'Plant beds look smaller' },
+  { key: 'larger_beds', label: 'Plant beds look larger' },
+];
+
+export function treeShrubBasisSummary(measuredBasis) {
+  const palms = Number(measuredBasis?.palmCount);
+  const hasPalms = Number.isInteger(palms) && palms > 0;
+  const bedVal = measuredBasis?.label === 'Plant beds' && measuredBasis?.value ? measuredBasis.value : null;
+  const palmText = hasPalms ? `${palms} ${palms === 1 ? 'palm' : 'palms'}` : null;
+  if (bedVal && palmText) return `We priced ${palmText} and ${bedVal} of plant beds.`;
+  if (bedVal) return `We priced ${bedVal} of plant beds.`;
+  if (palmText) return `We priced ${palmText}.`;
+  return null;
+}
+
+export function parseOptionalPalmCountInput(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return { value: null, invalid: false };
+  if (!/^\d{1,3}$/.test(trimmed)) return { value: null, invalid: true };
+  const n = Number(trimmed);
+  if (!Number.isInteger(n) || n < 0 || n > 200) return { value: null, invalid: true };
+  return { value: n, invalid: false };
+}
+
+const DEDUPED_REVIEW_COPY = {
+  doneHeading: 'We already have your re-check request',
+  doneBody: 'Your earlier request is already with our office and was not overwritten. Call or text us if you want to add another detail while we re-check (your current estimate stays as-is through its normal expiration date).',
+};
+
+const MEASUREMENT_REVIEW_COPY = {
+  lawn: {
+    heading: 'Does the lawn size look off?',
+    intro: 'Tell us what we got wrong. We’ll re-measure and send an updated estimate — usually same day.',
+    submitLabel: 'Request re-measure',
+    doneHeading: 'Got it — we’ll re-check the lawn size',
+    doneBody: 'We’ll re-measure and send an updated estimate — usually same day. Your current estimate stays as-is in the meantime (through its normal expiration date).',
+    chips: MEASUREMENT_REVIEW_CHIPS,
+  },
+  tree_shrub: {
+    heading: 'Do the palms or plant beds look off?',
+    intro: 'Tell us what looks off. We’ll re-check and send an updated estimate — usually same day.',
+    submitLabel: 'Request re-check',
+    doneHeading: 'Got it — we’ll re-check your palms and plant beds',
+    doneBody: 'We’ll re-check and send an updated estimate — usually same day. Your current estimate stays as-is in the meantime (through its normal expiration date).',
+    chips: TREE_SHRUB_REVIEW_CHIPS,
+  },
+};
+
+function ReviewPalmCountField({ inputRef, value, invalid, onChange }) {
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <label htmlFor="measurement-review-palm-count" style={{ display: 'block', fontSize: 14, fontWeight: 600, color: COLORS.glassNavy, marginBottom: 6 }}>
+        How many palms do you have? (optional)
+      </label>
+      <input id="measurement-review-palm-count" ref={inputRef} type="text" inputMode="numeric" pattern="[0-9]*" maxLength={3} value={value} onChange={(e) => onChange(e.target.value)} placeholder="e.g. 6 (enter 0 for none)" style={{ width: '100%', boxSizing: 'border-box', borderRadius: 10, border: `1.5px solid ${invalid ? W.red : ESTIMATE_BORDER}`, padding: '10px 12px', fontSize: 14, fontFamily: 'inherit', color: COLORS.glassNavy }} />
+      {invalid ? <div role="alert" style={{ color: W.red, fontSize: 14, marginTop: 4 }}>Enter a whole number from 0 to 200.</div> : null}
+    </div>
+  );
+}
+
+function ReviewChipGroup({ chips, selected, onToggle }) {
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+      {chips.map(({ key, label }) => {
+        const on = selected.has(key);
+        return <button key={key} type="button" data-glass-pill="" onClick={() => onToggle(key)} aria-pressed={on} style={{ padding: '8px 14px', borderRadius: 999, border: `1.5px solid ${on ? COLORS.glassNavy : ESTIMATE_BORDER}`, background: on ? COLORS.glassNavy : COLORS.white, color: on ? COLORS.white : COLORS.glassNavy, fontSize: 14, cursor: 'pointer' }}>{label}</button>;
+      })}
+    </div>
+  );
+}
+
+export function MeasurementReviewSheet({ token, measuredBasis, onClose }) {
+  const isTreeShrub = measuredBasis?.scope === 'tree_shrub';
+  const scope = isTreeShrub ? 'tree_shrub' : 'lawn';
+  const copy = MEASUREMENT_REVIEW_COPY[scope];
   const [selected, setSelected] = useState(() => new Set());
+  const [palmCountInput, setPalmCountInput] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [done, setDone] = useState(false);
+  const [doneCopy, setDoneCopy] = useState(null);
   const [error, setError] = useState('');
+  const palmInputRef = useRef(null);
   const dialogRef = useModalFocus(true, () => { if (!submitting) onClose(); });
   useLockBodyScroll(true);
 
+  const parsedPalm = isTreeShrub ? parseOptionalPalmCountInput(palmCountInput) : { value: null, invalid: false };
+  const tsSummary = isTreeShrub ? treeShrubBasisSummary(measuredBasis) : null;
+
   const toggle = (key) => setSelected((prev) => {
     const next = new Set(prev);
-    if (next.has(key)) next.delete(key); else next.add(key);
+    const turningOn = !next.has(key);
+    if (turningOn) next.add(key); else next.delete(key);
+    if (turningOn && key === 'different_palm_count') setTimeout(() => palmInputRef.current?.focus(), 0);
     return next;
   });
 
   const submit = async () => {
-    if (submitting) return;
+    if (submitting || parsedPalm.invalid) return;
     setSubmitting(true);
     setError('');
     try {
@@ -3682,36 +3732,39 @@ function MeasurementReviewSheet({ token, measuredBasis, onClose }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          scope,
           reasons: Array.from(selected),
+          ...(parsedPalm.value !== null ? { reportedPalmCount: parsedPalm.value } : {}),
           note: note.trim() || undefined,
         }),
       });
       const body = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(body?.error || 'Request could not be sent. Try again.');
-      setDone(true);
+      if (!r.ok) throw new Error(body.error || 'Request could not be sent. Try again.');
+      setDoneCopy(body.deduped === true ? DEDUPED_REVIEW_COPY : copy);
     } catch (err) {
-      setError(err?.message || 'Request could not be sent. Try again.');
+      setError(err.message || 'Request could not be sent. Try again.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const canSubmit = !submitting && (selected.size > 0 || note.trim().length > 0);
+  const canSubmit = !submitting && !parsedPalm.invalid
+    && (selected.size > 0 || note.trim().length > 0 || parsedPalm.value !== null);
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Does the lawn size look off?"
+      aria-label={copy.heading}
       data-glass-scrim=""
       style={{ position: 'fixed', inset: 0, background: 'rgba(4,57,94,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 }}
     >
       <div ref={dialogRef} data-glass="modal" style={{ background: COLORS.white, borderRadius: 16, maxWidth: 440, width: '100%', padding: 24, boxShadow: '0 18px 50px rgba(0,0,0,0.25)', maxHeight: '90vh', overflow: 'auto' }}>
-        {done ? (
+        {doneCopy ? (
           <>
-            <div style={{ fontSize: 18, fontWeight: 600, color: COLORS.glassNavy }}>Got it — we&rsquo;ll re-check the lawn size</div>
+            <div style={{ fontSize: 18, fontWeight: 600, color: COLORS.glassNavy }}>{doneCopy.doneHeading}</div>
             <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5, margin: '8px 0 16px' }}>
-              We&rsquo;ll re-measure and send an updated estimate — usually same day. Your current estimate stays as-is in the meantime (through its normal expiration date).
+              {doneCopy.doneBody}
             </div>
             {/* data-glass-accent: the gold glass CTA (owner 2026-08-12 —
                 primary sheet actions match the estimate's gold CTAs); the
@@ -3722,35 +3775,13 @@ function MeasurementReviewSheet({ token, measuredBasis, onClose }) {
           </>
         ) : (
           <>
-            <div style={{ fontSize: 18, fontWeight: 600, color: COLORS.glassNavy }}>Does the lawn size look off?</div>
+            <div style={{ fontSize: 18, fontWeight: 600, color: COLORS.glassNavy }}>{copy.heading}</div>
             <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5, margin: '8px 0 14px' }}>
-              Tell us what we got wrong. We&rsquo;ll re-measure and send an updated estimate — usually same day.
+              {tsSummary ? <><strong style={{ color: COLORS.glassNavy }}>{tsSummary}</strong>{' '}</> : null}
+              {copy.intro}
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
-              {MEASUREMENT_REVIEW_CHIPS.map(({ key, label }) => {
-                const on = selected.has(key);
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    data-glass-pill=""
-                    onClick={() => toggle(key)}
-                    aria-pressed={on}
-                    style={{
-                      padding: '8px 14px',
-                      borderRadius: 999,
-                      border: `1.5px solid ${on ? COLORS.glassNavy : ESTIMATE_BORDER}`,
-                      background: on ? COLORS.glassNavy : COLORS.white,
-                      color: on ? COLORS.white : COLORS.glassNavy,
-                      fontSize: 14,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
+            <ReviewChipGroup chips={copy.chips} selected={selected} onToggle={toggle} />
+            {isTreeShrub ? <ReviewPalmCountField inputRef={palmInputRef} value={palmCountInput} invalid={parsedPalm.invalid} onChange={setPalmCountInput} /> : null}
             <textarea
               value={note}
               onChange={(e) => setNote(e.target.value)}
@@ -3772,9 +3803,9 @@ function MeasurementReviewSheet({ token, measuredBasis, onClose }) {
                 data-glass-accent=""
                 onClick={submit}
                 disabled={!canSubmit}
-                style={{ padding: '12px 16px', borderRadius: 12, border: 'none', background: COLORS.yellow, color: COLORS.glassNavy, fontSize: 16, fontWeight: 700, cursor: canSubmit ? 'pointer' : 'default', opacity: canSubmit ? 1 : 0.55 }}
+                style={{ padding: '12px 16px', borderRadius: 12, border: 'none', background: COLORS.yellow, color: COLORS.glassNavy, fontSize: 16, fontWeight: 700, ...(canSubmit ? { cursor: 'pointer', opacity: 1 } : { cursor: 'default', opacity: 0.55 }) }}
               >
-                {submitting ? 'Sending…' : 'Request re-measure'}
+                {submitting ? 'Sending…' : copy.submitLabel}
               </button>
               <button type="button" onClick={onClose} disabled={submitting} style={{ padding: '10px 16px', borderRadius: 10, border: 'none', background: 'none', color: ESTIMATE_BODY, fontSize: 14, cursor: 'pointer' }}>
                 Cancel
@@ -5117,14 +5148,18 @@ function AcceptanceModeCard({ acceptance }) {
     );
   }
   if (acceptance.mode === 'multi_hour_office_schedule') {
+    const isBaitInstall = acceptance.reason === 'termite_bait_install_office_schedule';
     return (
       <div style={estimateCard()}>
         <div style={{ fontSize: 20, fontWeight: 700, color: ESTIMATE_TEXT, marginBottom: 8 }}>
-          Approve online — our office will schedule your visit.
+          {isBaitInstall
+            ? 'Approve online — our office will schedule your installation.'
+            : 'Approve online — our office will schedule your visit.'}
         </div>
         <div style={{ fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
-          This service takes over 2 hours, so we reserve a dedicated time block rather than a standard
-          arrival window. Approve below and a Waves team member will call to schedule your visit.
+          {isBaitInstall
+            ? 'We confirm station inventory and your yard layout before locking in your installation time. Approve below and a Waves team member will call to schedule your visit.'
+            : 'This service takes over 2 hours, so we reserve a dedicated time block rather than a standard arrival window. Approve below and a Waves team member will call to schedule your visit.'}
         </div>
       </div>
     );
@@ -5153,6 +5188,32 @@ function AcceptanceModeCard({ acceptance }) {
         {acceptance.ctaLabel || 'Call Waves'}
       </a>
     </div>
+  );
+}
+
+function SlotPickerFooter({ acceptance, token, serviceMode, selectedSlotId, firstVisitRequestOffered, existingAppointment, pendingFirstVisitRequest, readOnlyPreview, ctaPhase, onSent }) {
+  if (acceptance.mode === 'multi_hour_office_schedule') {
+    return <AcceptanceFallbackSection acceptance={acceptance} token={token} firstVisitRequestOffered={firstVisitRequestOffered} existingAppointment={existingAppointment} pendingFirstVisitRequest={pendingFirstVisitRequest} readOnlyPreview={readOnlyPreview} ctaPhase={ctaPhase} onSent={onSent} />;
+  }
+  if (!firstVisitRequestOffered || serviceMode === 'one_time' || selectedSlotId || existingAppointment) return null;
+  return <FirstVisitRequest token={token} pending={pendingFirstVisitRequest} disabled={readOnlyPreview || ctaPhase === 'submitting'} onSent={onSent} />;
+}
+
+function AcceptanceFallbackSection({ acceptance, token, firstVisitRequestOffered, existingAppointment, pendingFirstVisitRequest, readOnlyPreview, ctaPhase, onSent }) {
+  const showMultiHourRequest = acceptance.mode === 'multi_hour_office_schedule' && firstVisitRequestOffered && !existingAppointment;
+  return (
+    <>
+      <AcceptanceModeCard acceptance={acceptance} />
+      {showMultiHourRequest ? (
+        <FirstVisitRequest
+          token={token}
+          multiHour
+          pending={pendingFirstVisitRequest}
+          disabled={readOnlyPreview || ctaPhase === 'submitting'}
+          onSent={onSent}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -6496,11 +6557,81 @@ function AnnualOfferClosedCard() {
   );
 }
 
+function useRefusedSlotKeys(serviceMode, selectedFrequency, serviceCadences, firstVisitService) {
+  const [excludedSlotKeys, setExcludedSlotKeys] = useState([]);
+  useEffect(() => { setExcludedSlotKeys([]); }, [serviceMode, selectedFrequency, serviceCadences, firstVisitService]);
+  const recordRefusedSlot = useCallback((body, fallbackSlotId) => {
+    const refusedKey = body?.offerExpired ? '' : String(body?.slotId || fallbackSlotId || '').split('.')[0];
+    if (refusedKey) setExcludedSlotKeys((prev) => (prev.includes(refusedKey) ? prev : [...prev, refusedKey]));
+  }, []);
+  return [excludedSlotKeys, recordRefusedSlot];
+}
+
 export default function EstimateViewPage() {
   const { token } = useParams();
   const { setFooterNoGuarantee } = useWavesShell();
   const websiteMode = new URLSearchParams(window.location.search).get('website') === '1';
   return <EstimateViewPageInner key={token || 'no-token'} websiteMode={websiteMode} setFooterNoGuarantee={setFooterNoGuarantee} />;
+}
+
+function AuthoredProposalExclusionCard({ studio, address }) {
+  if (!hasExclusionStudio(studio)) return null;
+  return <section style={estimateCard()}><ExclusionWorkDiagram studio={studio} address={address} variant="card" /></section>;
+}
+const sameDayCreditAcceptField = (data) => (data?.estimate?.sameDayCreditActive !== undefined ? { acceptedSameDayCreditActive: data.estimate.sameDayCreditActive } : {});
+const isRefreshableTermsOrCredit409 = (code) => code === 'TERMS_VERSION_STALE' || code === 'SAME_DAY_CREDIT_EXPIRED';
+
+function recurringCardIntentBody(serviceMode, paymentMethodPreference, firstVisitService, extra = {}) {
+  return JSON.stringify({
+    serviceMode,
+    paymentMethodPreference,
+    ...(serviceMode !== 'one_time' && firstVisitService ? { firstVisitService } : {}),
+    ...extra,
+  });
+}
+
+function resolveEffectiveRecurringCardPolicy(basePolicy, multiHourManualScheduleAccept) {
+  if (!basePolicy || !multiHourManualScheduleAccept || !basePolicy.required) return basePolicy;
+  return {
+    ...basePolicy,
+    required: false,
+    exemptReason: 'multi_hour_office_schedule',
+    afterVisitConsent: false,
+    afterVisitPaused: false,
+    afterVisitAutopayOff: false,
+    setupFeeAfterFirstVisit: false,
+    prepayAfterFirstVisit: false,
+  };
+}
+
+function toMultiHourAcceptance(base, src) {
+  return {
+    ...base,
+    mode: 'multi_hour_office_schedule',
+    ctaLabel: 'Approve estimate',
+    reason: src.reason || null,
+    ...(src.estimatedMinutes ? { estimatedMinutes: src.estimatedMinutes } : {}),
+    ...(src.multiDay === true ? { multiDay: true } : {}),
+  };
+}
+
+function resolveEffectiveAcceptance(rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride) {
+  let resolved = rawAcceptance;
+  if (modeMultiHourOverride) {
+    if (modeMultiHourOverride.multiHourOfficeSchedule === true && rawAcceptance.mode === 'standard_slot_pick') {
+      resolved = toMultiHourAcceptance(rawAcceptance, modeMultiHourOverride);
+    } else if (modeMultiHourOverride.multiHourOfficeSchedule === false && rawAcceptance.mode === 'multi_hour_office_schedule') {
+      resolved = { ...rawAcceptance, mode: 'standard_slot_pick', ctaLabel: 'Pick appointment', reason: null };
+    }
+  }
+  if (serviceMode !== 'one_time' && slotMultiHourOverride === false && resolved.mode === 'multi_hour_office_schedule') {
+    return { ...resolved, mode: 'standard_slot_pick', ctaLabel: 'Pick appointment', reason: null };
+  }
+  if (serviceMode !== 'one_time' && slotMultiHourOverride?.multiHourManualScheduling
+    && (resolved.mode === 'standard_slot_pick' || resolved.mode === 'multi_hour_office_schedule')) {
+    return toMultiHourAcceptance(resolved, slotMultiHourOverride);
+  }
+  return resolved;
 }
 
 function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = null }) {
@@ -6601,16 +6732,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // Slot metadata for the glass slot-aware CTAs/tech chip ("Approve — Tue
   // 9:00 AM") — SlotPicker reports it alongside the id; cleared with it.
   const [selectedSlotMeta, setSelectedSlotMeta] = useState(null);
-  // An approve tap with no visit time picked can't open the payment step: it
-  // scrolls to the times and the booking section shows the pick_time banner.
-  // A counter, so each tap remounts the banner and it is announced again.
-  // Picking a time answers it; a later slot reset never re-raises it.
   const [pickTimePrompt, setPickTimePrompt] = useState(0);
   useEffect(() => { if (selectedSlotId) setPickTimePrompt(0); }, [selectedSlotId]);
-  const promptPickTime = useCallback(() => {
-    if (!selectedSlotId) setPickTimePrompt((n) => n + 1);
-    scrollToBookingSection();
-  }, [selectedSlotId]);
+  const promptPickTime = useCallback(() => { if (!selectedSlotId) setPickTimePrompt((n) => n + 1); scrollToBookingSection(); }, [selectedSlotId]);
   // Curated Google-review pool for the glass hero proof strip (PR C) —
   // fetched only when the glass copy is active.
   const featuredReviews = useFeaturedReviews(glassCopyActive(), 12);
@@ -7000,39 +7124,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const services = useMemo(() => pricingServices(data?.pricing), [data]);
   const rawAcceptance = data?.estimate?.acceptance || { mode: 'standard_slot_pick' };
   const modeMultiHourOverride = rawAcceptance.multiHourByMode?.[serviceMode] || null;
-  const acceptance = useMemo(() => {
-    let resolved = rawAcceptance;
-    if (modeMultiHourOverride) {
-      if (modeMultiHourOverride.multiHourOfficeSchedule === true && rawAcceptance.mode === 'standard_slot_pick') {
-        resolved = {
-          ...rawAcceptance,
-          mode: 'multi_hour_office_schedule',
-          ctaLabel: 'Approve estimate',
-          ...(modeMultiHourOverride.estimatedMinutes ? { estimatedMinutes: modeMultiHourOverride.estimatedMinutes } : {}),
-          ...(modeMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
-        };
-      } else if (modeMultiHourOverride.multiHourOfficeSchedule === false && rawAcceptance.mode === 'multi_hour_office_schedule') {
-        resolved = {
-          ...rawAcceptance,
-          mode: 'standard_slot_pick',
-          ctaLabel: 'Pick appointment',
-        };
-      }
-    }
-    if (serviceMode !== 'one_time' && slotMultiHourOverride === false && resolved.mode === 'multi_hour_office_schedule') {
-      return { ...resolved, mode: 'standard_slot_pick', ctaLabel: 'Pick appointment' };
-    }
-    if (serviceMode !== 'one_time' && slotMultiHourOverride?.multiHourManualScheduling && resolved.mode === 'standard_slot_pick') {
-      return {
-        ...resolved,
-        mode: 'multi_hour_office_schedule',
-        ctaLabel: 'Approve estimate',
-        ...(slotMultiHourOverride.estimatedMinutes ? { estimatedMinutes: slotMultiHourOverride.estimatedMinutes } : {}),
-        ...(slotMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
-      };
-    }
-    return resolved;
-  }, [rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride]);
+  const acceptance = useMemo(
+    () => resolveEffectiveAcceptance(rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride),
+    [rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride],
+  );
   // C4 plan-restart quote: server-frozen offer (see /data planRestart) —
   // the repricing controls and the one-time mode toggle are omitted.
   // A plan offer's quote (/data planOffer: the quarterly plan with the setup fee waived) is frozen the same way.
@@ -7048,6 +7143,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const multiHourManualScheduleAccept = (
     acceptance.mode === 'multi_hour_office_schedule' && slotMultiHourOverride !== false
   ) || (serviceMode !== 'one_time' && Boolean(slotMultiHourOverride?.multiHourManualScheduling));
+  const effectiveRecurringCardPolicy = useMemo(
+    () => resolveEffectiveRecurringCardPolicy(data?.recurringCardPolicy, multiHourManualScheduleAccept),
+    [data?.recurringCardPolicy, multiHourManualScheduleAccept],
+  );
   const manualScheduleAccept = commercialManualScheduleAccept || multiHourManualScheduleAccept;
   const firstVisitRequestOffered = acceptance.preferredTime?.offered === true && !restartQuote;
   const pendingFirstVisitRequest = sentFirstVisitRequest;
@@ -7092,6 +7191,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     }
     return Object.keys(out).length ? out : null;
   }, [serviceCadenceCombos, services, selected]);
+  const [excludedSlotKeys, recordRefusedSlot] = useRefusedSlotKeys(serviceMode, selectedFrequency, serviceCadences, firstVisitService);
   const currentFrequency = useMemo(() => {
     const pestSection = services.find((section) => section.key === 'pest_control');
     const primarySection = pestSection || services.find((section) => section.isRecurring) || services[0];
@@ -7581,6 +7681,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       method: 'DELETE',
     }).then((r) => r.ok || r.status === 404).catch(() => false);
   }, [token, readOnlyPreview]);
+  const treatToday = useOnsiteTreatToday({ data, existingAppointment, readOnlyPreview, ctaPhaseRef, lockedPhases: SLOT_SELECTION_LOCKED_PHASES, reservationRef, releaseHeldReservation, setReservation, setSelectedSlotId, setSelectedSlotMeta, setPaymentPreference, setCtaPhase, setError, loadEstimate });
 
   // B18: the server parked this estimate for the office (ACCEPT_NEEDS_OFFICE_REVIEW: its phone belongs to another
   // customer) - answered by the accept PUT AND by both card-intent routes. ONE transition for all three call sites:
@@ -7600,6 +7701,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     setReservation(null);
     setSelectedSlotId(null);
     setSelectedSlotMeta(null);
+    treatToday.clear();
     setPaymentPreference(null);
     // The review state is committed HERE, from the 409 body, before any network call: `data.cta` otherwise still
     // carries the old bookable payload until the /data refetch lands, and a refetch that fails would send the customer
@@ -7674,6 +7776,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     setReservation(null);
     setSelectedSlotId(null);
     setSelectedSlotMeta(null);
+    treatToday.clear();
     setPaymentPreference(null);
     setSlotsRefreshSignal((v) => v + 1);
     // Release, THEN read server truth — the refresh must not race the delete.
@@ -8226,6 +8329,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // Reset selection state that doesn't apply in the other mode
     setSelectedSlotId(null);
     setSelectedSlotMeta(null);
+    treatToday.clear();
     setPaymentPreference(null);
     setReservation(null);
     setAcceptResult(null);
@@ -8390,6 +8494,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       setError(null);
       return;
     }
+    if (treatToday.enterReviewIfSelected(pref)) return;
     if (!selectedSlotId) return;
     const attemptId = reserveAttemptRef.current + 1;
     reserveAttemptRef.current = attemptId;
@@ -8402,16 +8507,12 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
 
     try {
       const reservePayload = { slotId: slotIdForAttempt, serviceMode: serviceModeForAttempt };
-      if (serviceModeForAttempt !== 'one_time' && selectedFrequencyForAttempt) {
-        reservePayload.selectedFrequency = selectedFrequencyForAttempt;
-      }
-      // Bundle combo axes: the mosquito tier travels here (not in the pest
-      // selectedFrequency) — the server's seasonal redemption check needs it.
-      if (serviceModeForAttempt !== 'one_time' && serviceCadences) {
-        reservePayload.serviceCadences = serviceCadences;
-      }
-      if (serviceModeForAttempt !== 'one_time' && firstVisitService) {
-        reservePayload.firstVisitService = firstVisitService;
+      if (serviceModeForAttempt !== 'one_time') {
+        if (selectedFrequencyForAttempt) reservePayload.selectedFrequency = selectedFrequencyForAttempt;
+        // Bundle combo axes: the mosquito tier travels here (not in the pest
+        // selectedFrequency) — the server's seasonal redemption check needs it.
+        if (serviceCadences) reservePayload.serviceCadences = serviceCadences;
+        if (firstVisitService) reservePayload.firstVisitService = firstVisitService;
       }
       const r = await fetch(`${API_BASE}/public/estimates/${token}/reserve`, {
         method: 'POST',
@@ -8441,9 +8542,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         setSelectedSlotMeta(null);
         if (/slot no longer available/i.test(message)) {
           // A taken slot: the default copy, never a reason an earlier accept
-          // refusal left behind.
+          // refusal left behind. Server already invalidated the estimate's cache;
+          // record the refused slot key so it can never reappear on refresh.
           setDeadHoldNote(null);
           setCtaPhase('slot_conflict');
+          recordRefusedSlot(body, selectedSlotId);
           setSlotsRefreshSignal((v) => v + 1);
         } else if (/estimate is no longer active/i.test(message)) {
           setCtaPhase('configure');
@@ -8467,7 +8570,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       setError(err.message);
       setCtaPhase('configure');
     }
-  }, [readOnlyPreview, consumerNoticeBlocked, staleQuoteNote, existingAppointment, invoiceOnlyAccept, commercialManualScheduleAccept, multiHourManualScheduleAccept, loadEstimate, releaseHeldReservation, selectedSlotId, serviceMode, selectedFrequency, serviceCadences, token]);
+  }, [readOnlyPreview, consumerNoticeBlocked, staleQuoteNote, existingAppointment, invoiceOnlyAccept, commercialManualScheduleAccept, multiHourManualScheduleAccept, loadEstimate, releaseHeldReservation, selectedSlotId, treatToday.enterReviewIfSelected, serviceMode, selectedFrequency, serviceCadences, token]);
 
   const handleFrequencyChange = useCallback((sectionKey, nextFrequency) => {
     // With per-service combos: combo-axis sections (pest + lawn/tree) are
@@ -8503,6 +8606,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     }));
     setSelectedSlotId(null);
     setSelectedSlotMeta(null);
+    treatToday.clear();
     setPaymentPreference(null);
     setReservation(null);
     setAcceptResult(null);
@@ -8662,8 +8766,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          slotId: existingAppointment ? undefined : selectedSlotId,
-          existingAppointmentId: existingAppointment?.id,
+          ...treatToday.acceptScheduleFields(existingAppointment, selectedSlotId),
           ...(serviceMode !== 'one_time' && firstVisitService ? { firstVisitService } : {}),
           paymentMethodPreference: paymentPreference,
           // Attests which card-hold fee-policy copy THIS TAB RENDERED —
@@ -8709,7 +8812,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             // Every after-visit cohort attests what its capture rendered — the
             // held ones (Auto Pay paused / off) their base card / ACH text too
             // (GitHub Codex #5481 r7). Gate-off policies carry none of these.
-            const pol = data?.recurringCardPolicy;
+            const pol = effectiveRecurringCardPolicy;
             // ...and so does a capture that rendered the setup-fee promise
             // (GATE_PAF_SETUP_FEE), the PR-B cohort or not.
             if (paymentPreference === 'prepay_annual'
@@ -8744,7 +8847,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           prepayChargeAcknowledgedMethodKey: prepayChargeAckRef.current?.methodKey ?? undefined,
           // Attests the quote step's authorization checkbox was checked
           // (auto-satisfy accepts — Codex #3492 r11); server-enforced.
-          prepayChargeConsentAccepted: prepayChargeAckRef.current?.consentAccepted === true ? true : undefined,
+          ...sameDayCreditAcceptField(data), prepayChargeConsentAccepted: prepayChargeAckRef.current?.consentAccepted === true ? true : undefined,
           // GATE_PAF_PREPAY: attests the after-first-visit authorization the
           // quote step displayed; sent only when the quote named it.
           prepayChargeConsentVariant: prepayChargeAckRef.current?.consentVariant ?? undefined,
@@ -8879,7 +8982,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             await loadEstimate({ preserveSelection: true });
             throw new Error(body.error || CONSUMER_NOTICE_HINT);
           }
-          if (body.code === 'TERMS_VERSION_STALE') {
+          if (isRefreshableTermsOrCredit409(body.code)) {
             // The acceptance copy changed since this tab loaded — refetch so
             // the line above Accept is the one the server will record, keep
             // the reservation, preference and plan selections, and ask for
@@ -8960,6 +9063,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             await loadEstimate();
             return;
           }
+          if (await treatToday.handleUnavailable409(body)) return;
           if (/existing appointment is no longer available/i.test(body.error || '')) {
             // Not a slot conflict: the customer's already-scheduled visit
             // changed underneath them — there's no slot picker to "pick
@@ -9031,7 +9135,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     } finally {
       acceptInFlightRef.current = false;
     }
-  }, [readOnlyPreview, consumerNoticeBlocked, staleQuoteNote, data, existingAppointment, loadEstimate, token, selectedSlotId, paymentPreference, serviceMode, selectedFrequency, serviceCadences, extendHoldAndSettle, recoverFromDeadHold, contactPhoneGap, contactFirstNameGap, contactFirstNameMissing, contactFirstName, contactLastNameGap, contactEmailGap, contactLastName, contactEmail, contactEmailInvalid]);
+  }, [readOnlyPreview, consumerNoticeBlocked, staleQuoteNote, data, existingAppointment, loadEstimate, token, selectedSlotId, treatToday.acceptScheduleFields, treatToday.handleUnavailable409, paymentPreference, serviceMode, selectedFrequency, serviceCadences, extendHoldAndSettle, recoverFromDeadHold, contactPhoneGap, contactFirstNameGap, contactFirstNameMissing, contactFirstName, contactLastNameGap, contactEmailGap, contactLastName, contactEmail, contactEmailInvalid]);
 
   // Deposit-gated confirm (flat $49/$99, PR #1660). When the resolved policy
   // requires a deposit and none is collected yet, mint the intent and open
@@ -9183,7 +9287,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // with the actual preference either way, and /recurring-card-intent
     // 409-exempts when nothing is owed, so a stale snapshot degrades
     // gracefully in both directions.
-    const recurringCardPolicy = data?.recurringCardPolicy;
+    const recurringCardPolicy = effectiveRecurringCardPolicy;
     if (serviceMode !== 'one_time' && !recurringCardSetupIntentIdRef.current
         && (recurringCardForceRef.current
           || (recurringCardPolicy?.required && !prepayOutsideCardLane))) {
@@ -9193,7 +9297,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         const r = await fetch(`${API_BASE}/public/estimates/${token}/recurring-card-intent`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ serviceMode, paymentMethodPreference: paymentPreference }),
+          body: recurringCardIntentBody(serviceMode, paymentPreference, firstVisitService),
         });
         const body = await r.json().catch(() => ({}));
         if (r.status === 409 && body.code === 'ACCEPT_NEEDS_OFFICE_REVIEW') {
@@ -9240,7 +9344,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // and the supersede applies to it like per-application.
     const recurringCardLaneActive = serviceMode !== 'one_time'
       && !prepayOutsideCardLane
-      && (data?.recurringCardPolicy?.required || !!recurringCardSetupIntentIdRef.current);
+      && (effectiveRecurringCardPolicy?.required || !!recurringCardSetupIntentIdRef.current);
     // One-time: a REQUIRED card hold supersedes the deposit server-side
     // whether it is satisfied by a captured SetupIntent OR a saved consented
     // card (the /card-hold-intent 409 'saved_method' path sets no ref) —
@@ -9430,7 +9534,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       const r = await fetch(`${API_BASE}/public/estimates/${token}/recurring-card-intent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ serviceMode, paymentMethodPreference: paymentPreference, replaceSetupIntentId: setupIntentId }),
+        body: recurringCardIntentBody(serviceMode, paymentPreference, firstVisitService, { replaceSetupIntentId: setupIntentId }),
       });
       const body = await r.json().catch(() => ({}));
       if (r.status === 409 && body.code === 'ACCEPT_NEEDS_OFFICE_REVIEW') {
@@ -9534,7 +9638,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const inlineAutoPayActive = seamlessAutoPay
     && serviceMode !== 'one_time'
     && !prepayOutsideCardLaneView
-    && data?.recurringCardPolicy?.required === true;
+    && effectiveRecurringCardPolicy?.required === true;
 
   // Pre-mint the Auto Pay SetupIntent as the review renders so the Payment
   // Element is interactive by the time the customer reads the card. A mint
@@ -9554,7 +9658,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         const r = await fetch(`${API_BASE}/public/estimates/${token}/recurring-card-intent`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ serviceMode, paymentMethodPreference: paymentPreference }),
+          body: recurringCardIntentBody(serviceMode, paymentPreference, firstVisitService),
         });
         const body = await r.json().catch(() => ({}));
         // Parked for the office (B18): the page leaves checkout for the review state whatever the staleness below says.
@@ -10050,10 +10154,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const setupFeeServerAnswer = setupFeePromiseOverride?.key === afterVisitSelectionKey ? setupFeePromiseOverride.value : null;
   // Every surface that renders the setup-fee promise reads THIS, so the copy,
   // the payment options and the attestation always agree.
-  const setupFeePromiseEnabled = setupFeeServerAnswer ?? !!data?.recurringCardPolicy?.setupFeeAfterFirstVisit;
+  const setupFeePromiseEnabled = setupFeeServerAnswer ?? !!effectiveRecurringCardPolicy?.setupFeeAfterFirstVisit;
   // GATE_PAF_PREPAY: the in-lane annual prepay is charged after the first
   // visit (server implies prepayInLane). Absent = today's charge-at-confirm copy.
-  const prepayAfterVisit = !!data?.recurringCardPolicy?.prepayAfterFirstVisit;
+  const prepayAfterVisit = !!effectiveRecurringCardPolicy?.prepayAfterFirstVisit;
   prepayAfterVisitRenderedRef.current = prepayAfterVisit;
   const setupFeeAfterVisitCopy = paymentPreference !== 'prepay_annual' && setupFeeBilledWithFirstVisit({
     enabled: setupFeePromiseEnabled,
@@ -10067,7 +10171,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   setupFeeAfterVisitShownRef.current = !!setupFeeAfterVisitCopy;
   // The ONE payment-timing answer every surface below renders from.
   const paymentTiming = resolvePaymentTiming({
-    policy: data?.recurringCardPolicy,
+    policy: effectiveRecurringCardPolicy,
     paymentPreference,
     serviceMode,
     // A setup fee stamped on the first visit (GATE_PAF_SETUP_FEE) leaves
@@ -10775,8 +10879,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {/* Residential Waves AI property card (HOME sq ft / POOL-LANAI / COMPLEXITY):
             not for an authored commercial proposal — the PDF document drops
             `intelligence` for it the same way. */}
-        {authoredProposalOnPage ? null : (
-          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} noVisitLine={noVisitLine} />
+        {authoredProposalOnPage ? <AuthoredProposalExclusionCard studio={data.exclusionStudio} address={estimate.address} /> : (
+          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} noVisitLine={noVisitLine} />
         )}
         {showAskBar && !isRegulatedCertificateSurface ? (
           <EstimateAskBar
@@ -10866,7 +10970,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     <>
       {!isRegulatedCertificateSurface ? (
         <>
-          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} noVisitLine={noVisitLine} />
+          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} noVisitLine={noVisitLine} />
           <EstimateAskBar
             preview={readOnlyPreview}
             token={token}
@@ -10968,9 +11072,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 siteConfirmationHold={!!estimate.siteConfirmationHold}
                 selectedFrequency={combinedFrequency}
                 cardHold={data?.cardHoldPolicy || null}
-                prepayInLane={!!data?.recurringCardPolicy?.prepayInLane}
+                prepayInLane={!!effectiveRecurringCardPolicy?.prepayInLane}
                 prepayAfterFirstVisit={prepayAfterVisit}
-                prepayCardCapture={!!data?.recurringCardPolicy?.required}
+                prepayCardCapture={!!effectiveRecurringCardPolicy?.required}
                 paymentTiming={paymentTiming}
                 setupFeeAfterFirstVisit={setupFeePromiseEnabled}
                 firstVisitDiscount={pricing?.firstVisitDiscount || null}
@@ -11124,9 +11228,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             siteConfirmationHold={!!estimate.siteConfirmationHold}
             manualScheduling={!!reservation?.manualScheduling}
             serviceMode={serviceMode}
-            prepayInLane={!!data?.recurringCardPolicy?.prepayInLane}
+            prepayInLane={!!effectiveRecurringCardPolicy?.prepayInLane}
             prepayAfterVisit={prepayAfterVisit}
-            prepayCardCapture={!!data?.recurringCardPolicy?.required}
+            prepayCardCapture={!!effectiveRecurringCardPolicy?.required}
             captureMethodType={inlineAutoPayActive && inlineCardIntent ? inlineCardState.methodType : 'card'}
             depositNote={serviceMode === 'one_time' && data?.cardHoldPolicy?.requiredForOneTime
               ? `A card on file holds your visit — not charged today. We charge the final total after completion; a ${fmtMoney(data.cardHoldPolicy.noShowFeeAmount)} fee applies only if you cancel within ${data.cardHoldPolicy.cancelWindowHours} hours or aren't home. Rescheduling is free but doesn't reset the cancellation window. ${CARD_SURCHARGE_DISCLOSURE}`
@@ -11135,13 +11239,13 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   ? `A ${fmtMoney(data.depositPolicy.oneTimeAmount)} deposit is due today — it is applied to your invoice.`
                   : paymentPreference === 'prepay_annual'
                     ? `A ${fmtMoney(data.depositPolicy.recurringAmount)} deposit is due today to hold your spot — it is applied to your annual prepay invoice.`
-                    : `A ${fmtMoney(serviceMode === 'one_time' ? data.depositPolicy.oneTimeAmount : data.depositPolicy.recurringAmount)} deposit is due today to hold your spot — it is applied to your first invoice.${serviceMode !== 'one_time' && data?.recurringCardPolicy?.required ? ' You’ll also save a card for Auto Pay — after each completed service, it’s charged automatically.' : ''}`)
+                    : `A ${fmtMoney(serviceMode === 'one_time' ? data.depositPolicy.oneTimeAmount : data.depositPolicy.recurringAmount)} deposit is due today to hold your spot — it is applied to your first invoice.${serviceMode !== 'one_time' && effectiveRecurringCardPolicy?.required ? ' You’ll also save a card for Auto Pay — after each completed service, it’s charged automatically.' : ''}`)
                 // Deposit retired (card-on-file booking spec): the Auto Pay
                 // disclosure must stand on its own once no deposit is owed —
                 // the recurring accept is "$0 today, charged per application".
                 // When the capture renders INLINE, its own copy carries the
                 // Auto Pay disclosure — keep only the surcharge line here.
-                : (serviceMode !== 'one_time' && data?.recurringCardPolicy?.required && !prepayOutsideCardLaneView
+                : (serviceMode !== 'one_time' && effectiveRecurringCardPolicy?.required && !prepayOutsideCardLaneView
                   ? (paymentPreference === 'prepay_annual'
                     // In-lane prepay (GATE_PREPAY_CARD_AND_CHARGE): the card
                     // IS charged at confirm — never show the "$0 today" story.
@@ -11186,7 +11290,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 bodyColor={websiteMode ? '#1b2c5b' : undefined}
                 borderColor={websiteMode ? '#e2e8f0' : undefined}
                 busy={ctaPhase === 'submitting' || inlineConfirmBusy || replacingPaymentMethod}
-                onStateChange={handleInlineCardState}
+                onStateChange={handleInlineCardState} onWalletBusyChange={(active) => { inlineConfirmBusyRef.current = active; setInlineConfirmBusy(active); }}
                 onReplace={handleReplacePaymentMethod}
                 prepay={paymentPreference === 'prepay_annual'}
                 prepayAfterVisit={prepayAfterVisit}
@@ -11302,30 +11406,14 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           {websiteMode ? null : aiPanelBlock}
         </>
   );
+  const treatTodayView = treatToday.viewFlags(canShowFirstVisitSlotPicker, selectedSlotId);
   const bookingContent = (
     <div id={BOOKING_SECTION_ID} style={{ scrollMarginTop: 76 }}>
-            {/* Florida consumer notice: right above the accept controls; absent when the server does not ask for it. */}
             <ConsumerNoticeSign token={token} consumerNotice={cta?.consumerNotice} onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)} />
-            {canShowFirstVisitSlotPicker && pickTimePrompt > 0 && !selectedSlotId
-              ? <SlotIssueBanner key={pickTimePrompt} kind="pick_time" /> : null}
-            {canShowFirstVisitSlotPicker ? (
-              // SlotPicker takes no disabled prop, so freeze it from out here
-              // while a reserve/accept is in flight (ctaPhase 'submitting'
-              // renders this configure layout): pointer-events blocks taps,
-              // the guarded handlers block keyboard selection, and the wrapper
-              // stays mounted either way so the slot fetch doesn't restart.
-              // The handler guards read ctaPhaseRef, NOT ctaPhase — a slot
-              // search started before the submit retains a callback with the
-              // old phase in its closure, and only the ref stays live there.
-              // They reject on every locked phase, not just 'submitting': a
-              // pre-reserve search can also resolve after the page enters
-              // review (or after a failed accept returns to review), where
-              // its selectSlot(null) would clear the slot behind the
-              // still-live reservation.
-              <div
-                aria-disabled={ctaPhase === 'submitting' || undefined}
-                style={ctaPhase === 'submitting' ? { pointerEvents: 'none', opacity: 0.65 } : undefined}
-              >
+            {canShowSlotPicker && pickTimePrompt > 0 && !treatTodayView.hasPick ? <SlotIssueBanner key={pickTimePrompt} kind="pick_time" /> : null}
+            <OnsiteTreatTodayCard offer={treatTodayView.cardOffer} selected={Boolean(treatToday.selectedId)} disabled={ctaPhase === 'submitting'} onSelectToday={treatToday.selectToday} onPickOtherDay={treatToday.pickOtherDay} />
+            {treatTodayView.showPicker ? (
+              <div aria-disabled={ctaPhase === 'submitting' || undefined} style={ctaPhase === 'submitting' ? { pointerEvents: 'none', opacity: 0.65 } : undefined}>
                 <SlotPicker
                   website={websiteMode}
                   preview={readOnlyPreview}
@@ -11342,6 +11430,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   selectedSlotFallbackMeta={selectedSlotMeta}
                   licenseNumber={estimate.licenseNumber}
                   refreshSignal={slotsRefreshSignal}
+                  excludedSlotKeys={excludedSlotKeys}
                   serviceMode={serviceMode}
                   selectedFrequency={selectedFrequency}
                   serviceCadences={serviceCadences}
@@ -11360,17 +11449,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   // A refused plan quote from a slot read (codex pre-push P1): the same banner.
                   onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)}
                 />
-                {firstVisitRequestOffered && serviceMode !== 'one_time' && !selectedSlotId && !existingAppointment ? (
-                  <FirstVisitRequest
-                    token={token}
-                    pending={pendingFirstVisitRequest}
-                    disabled={readOnlyPreview || ctaPhase === 'submitting'}
-                    onSent={setSentFirstVisitRequest}
-                  />
-                ) : null}
+                <SlotPickerFooter acceptance={acceptance} token={token} serviceMode={serviceMode} selectedSlotId={selectedSlotId} firstVisitRequestOffered={firstVisitRequestOffered} existingAppointment={existingAppointment} pendingFirstVisitRequest={pendingFirstVisitRequest} readOnlyPreview={readOnlyPreview} ctaPhase={ctaPhase} onSent={setSentFirstVisitRequest} />
               </div>
             ) : (
-              <AcceptanceModeCard acceptance={acceptance} />
+              <AcceptanceFallbackSection acceptance={acceptance} token={token} firstVisitRequestOffered={firstVisitRequestOffered} existingAppointment={existingAppointment} pendingFirstVisitRequest={pendingFirstVisitRequest} readOnlyPreview={readOnlyPreview} ctaPhase={ctaPhase} onSent={setSentFirstVisitRequest} />
             )}
           </div>
   );
@@ -11378,7 +11460,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     ? <SoftExitLink onOpen={() => setSoftExitOpen(true)} /> : null;
 
   const paymentContent = (
-    (existingAppointment || invoiceOnlyAccept || (canShowSlotPicker && selectedSlotId) || multiHourManualScheduleAccept || (commercialManualScheduleAccept && serviceMode !== 'one_time')) ? (
+    (existingAppointment || invoiceOnlyAccept || (canShowSlotPicker && treatTodayView.hasPick) || multiHourManualScheduleAccept || (commercialManualScheduleAccept && serviceMode !== 'one_time')) ? (
             <div id={PAYMENT_SECTION_ID} style={{ scrollMarginTop: 76 }}>
               <ConsumerNoticeHint blocked={consumerNoticeBlocked} />
               <PaymentPreferenceButtons
@@ -11399,9 +11481,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 siteConfirmationHold={!!estimate.siteConfirmationHold}
                 selectedFrequency={combinedFrequency}
                 cardHold={data?.cardHoldPolicy || null}
-                prepayInLane={!!data?.recurringCardPolicy?.prepayInLane}
+                prepayInLane={!!effectiveRecurringCardPolicy?.prepayInLane}
                 prepayAfterFirstVisit={prepayAfterVisit}
-                prepayCardCapture={!!data?.recurringCardPolicy?.required}
+                prepayCardCapture={!!effectiveRecurringCardPolicy?.required}
                 paymentTiming={paymentTiming}
                 setupFeeAfterFirstVisit={setupFeePromiseEnabled}
                 firstVisitDiscount={pricing?.firstVisitDiscount || null}
@@ -11670,7 +11752,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 copy={copy}
                 showYourWork={data.showYourWork || null}
                 mistingLayout={data.mistingLayout || null}
-                roofPoints={data.roofPoints || null}
+                roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio}
                 noVisitLine={noVisitLine}
                 lockInCta={canShowSlotPicker
                   ? <GlassSectionCta label="This price fits my home — lock it in →" onClick={promptPickTime} style={{ justifyContent: 'center' }} />

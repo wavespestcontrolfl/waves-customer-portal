@@ -200,7 +200,8 @@ describe('ceo-brief service and route', () => {
     expect(headline).toContain('System');
     expect(why).toContain('Tech #2');
     expect(opts.dedupeKey).toBe('ceo-brief:2026-12-01');
-    expect(opts.bellDefault).toBe(true);
+    expect(opts.bell).toBe(true);
+    expect(opts.metadata.feed).toBe('activity');
     expect(posted.alert.id).toBe(901);
   });
 
@@ -466,7 +467,7 @@ describe('ceo-brief service and route', () => {
     expect(brief.funnelMetrics.netRecurringAdds30d).toEqual({ added: 4, churned: 1, net: 3 });
   });
 
-  test('postMorningCeoBrief opts into bellDefault so bell policy admits it unless category:system is silenced', async () => {
+  test('postMorningCeoBrief stamps feed=activity with bell:true so Activity retains the brief even when category:system is silenced', async () => {
     let prefRows = [];
     const prefChain = () => {
       const base = makeChain(prefRows);
@@ -489,12 +490,13 @@ describe('ceo-brief service and route', () => {
     const fakeDb = Object.assign(jest.fn(() => makeChain([])), { raw: jest.fn((sql) => sql) });
     await postMorningCeoBrief({ database: fakeDb, now: new Date('2026-12-02T12:10:00Z') });
     const [cat, , , opts] = notifyAdmin.mock.calls[0];
-    expect(opts.bellDefault).toBe(true);
-    expect(await bellPolicy.bellAllowed({ category: cat, triggerKey: null, options: { bellDefault: opts.bellDefault } })).toBe(true);
+    expect(opts.bell).toBe(true);
+    expect(opts.metadata.feed).toBe('activity');
+    expect(await bellPolicy.bellAllowed({ category: cat, triggerKey: null, options: { bell: opts.bell } })).toBe(true);
 
     bellPolicy.clearOverrideCache();
     prefRows = [{ trigger_key: 'category:system', bell_enabled: false }];
-    expect(await bellPolicy.bellAllowed({ category: cat, triggerKey: null, options: { bellDefault: opts.bellDefault } })).toBe(false);
+    expect(await bellPolicy.bellAllowed({ category: cat, triggerKey: null, options: { bell: opts.bell } })).toBe(true);
   });
 
   test('includes yesterday phone-bell total and open count in brief and detailText', async () => {
@@ -516,5 +518,49 @@ describe('ceo-brief service and route', () => {
     const brief = await buildCeoBrief({ database, now });
     expect(brief.bellCount).toEqual({ date: '2026-12-01', total: 3, open: 2 });
     expect(brief.detailText).toContain('Yesterday phone bells: 3 (2 still open).');
+  });
+
+  test('postMorningCeoBrief supersedes older open ceo-brief bells once today persists, and skips close when suppressed', async () => {
+    jest.resetModules();
+    const fakeDb = Object.assign(jest.fn(() => makeChain([])), { raw: jest.fn((sql) => sql) });
+    const raiseAdminAlert = jest.fn()
+      .mockResolvedValueOnce({ id: 'brief-today', deduped: false })
+      .mockResolvedValueOnce({ id: 'brief-replay', deduped: true })
+      .mockResolvedValueOnce({ id: null, suppressed: true });
+    const openAdminAlertKeys = jest.fn(async () => [
+      'ceo-brief:2026-12-07',
+      'ceo-brief:2026-12-08',
+      'ceo-brief:2026-12-09',
+      'ceo-brief:2026-12-10',
+    ]);
+    const closeAdminAlertKeys = jest.fn(async () => 2);
+
+    jest.doMock('../services/admin-alert-compose', () => ({ raiseAdminAlert }));
+    jest.doMock('../services/admin-alert-episodes', () => ({ openAdminAlertKeys, closeAdminAlertKeys }));
+
+    const { postMorningCeoBrief } = require('../services/ceo-brief');
+    const now = new Date('2026-12-09T12:10:00Z');
+    await postMorningCeoBrief({ database: fakeDb, now });
+
+    expect(openAdminAlertKeys).toHaveBeenCalledWith(fakeDb, 'ceo-brief:');
+    expect(closeAdminAlertKeys).toHaveBeenCalledWith(
+      fakeDb,
+      ['ceo-brief:2026-12-07', 'ceo-brief:2026-12-08'],
+      'next_morning_replaces',
+      { now, resolution: "A newer morning's CEO brief replaced it." },
+    );
+
+    // Replaying an earlier date must leave newer briefs open.
+    openAdminAlertKeys.mockClear();
+    closeAdminAlertKeys.mockClear();
+    openAdminAlertKeys.mockResolvedValueOnce(['ceo-brief:2026-12-08', 'ceo-brief:2026-12-09']);
+    await postMorningCeoBrief({ database: fakeDb, now: new Date('2026-12-08T12:10:00Z') });
+    expect(closeAdminAlertKeys).not.toHaveBeenCalled();
+
+    openAdminAlertKeys.mockClear();
+    closeAdminAlertKeys.mockClear();
+    await postMorningCeoBrief({ database: fakeDb, now });
+    expect(openAdminAlertKeys).not.toHaveBeenCalled();
+    expect(closeAdminAlertKeys).not.toHaveBeenCalled();
   });
 });

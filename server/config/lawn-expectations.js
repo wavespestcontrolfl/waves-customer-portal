@@ -156,6 +156,7 @@ const PRODUCT_CLASS_ENTRIES = [
   ['Medallion SC', FAMILY.FUNGICIDE],
   ['Headway G', FAMILY.FUNGICIDE],
   ['Headway Fungicide', FAMILY.FUNGICIDE],
+  ['Quali-Pro Strobe Pro SC', FAMILY.FUNGICIDE],
   // v13 spot fungicides (large patch after Artavia, gray leaf spot, dollar spot, fairy ring, rust): the
   // same rule as Artavia, curative on a tagged target or named issue, else preventive.
   ['Velista', FAMILY.FUNGICIDE],

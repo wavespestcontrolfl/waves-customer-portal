@@ -1,9 +1,10 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const dataforseo = require('./dataforseo');
+const { runExclusive } = require('../../utils/cron-lock');
 const { isOwnedUrl } = require('./aeo-measurement');
 const { WAVES_LOCATIONS } = require('../../config/locations');
-const { etParts, etDateString, addETDays } = require('../../utils/datetime-et');
+const { etParts, etDateString, addETDays, dateOnlyString } = require('../../utils/datetime-et');
 
 const TRACKED_COMPETITORS = ['turnerpest.com', 'hoskinspest.com', 'hometeampestdefense.com', 'orkin.com', 'terminix.com', 'trulynolen.com', 'nozzlenolen.com'];
 const WAVES_PLACE_IDS = new Set(WAVES_LOCATIONS.map((l) => l.googlePlaceId).filter(Boolean));
@@ -213,6 +214,275 @@ function pageFacts(items) {
   };
 }
 
+function extractSerpResultItems(serpData) {
+  const items = serpData?.tasks?.[0]?.result?.[0]?.items;
+  return Array.isArray(items) && items.length > 0 ? items : null;
+}
+
+function currentQueryKeySql(kwAlias = 'k') {
+  return `lower(trim(COALESCE(${kwAlias}.keyword, ''))) || '|' || COALESCE(NULLIF(lower(trim(COALESCE(${kwAlias}.primary_city, ''))), ''), 'bradenton')`;
+}
+
+const CURRENT_QUERY_KEY_SQL = currentQueryKeySql('k');
+
+function snapshotMatchesKeywordSql(alias, kwAlias = 'k') {
+  return `(COALESCE(${alias}.serp_features->>'query_key', '') = '' OR ${alias}.serp_features->>'query_key' = ${currentQueryKeySql(kwAlias)})`;
+}
+
+function serpQueryKey(kw) {
+  if (!kw) return '';
+  const term = String(kw.keyword || '').trim().toLowerCase();
+  const city = String(kw.primary_city || '').trim().toLowerCase() || 'bradenton';
+  return `${term}|${city}`;
+}
+
+function parseSerpFeatures(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  if (typeof raw !== 'string') return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+function snapshotMatchesKeyword(row, kw) {
+  if (!row || !kw) return Boolean(row);
+  const rowKey = parseSerpFeatures(row.serp_features)?.query_key;
+  return !rowKey || rowKey === serpQueryKey(kw);
+}
+
+function parseSerpSnapshot(items, kw = null) {
+  const wavesResult = items.find((i) => i.type === 'organic' && domainMatches(resolveItemHost(i), 'wavespestcontrol.com'));
+  const competitorPositions = TRACKED_COMPETITORS.map((domain) => {
+    const comp = items.find((i) => i.type === 'organic' && domainMatches(resolveItemHost(i), domain));
+    return { domain, position: comp?.rank_absolute || null };
+  }).filter((c) => c.position);
+
+  const aio = findAiOverview(items);
+  const queryKey = serpQueryKey(kw);
+  const serpFeatures = {
+    faq: items.some(i => i.type === 'faq'),
+    paa: items.some(i => i.type === 'people_also_ask'),
+    ai_overview: Boolean(aio),
+    local_pack: items.some(i => i.type === 'maps' || i.type === 'local_pack'),
+    video: items.some(i => i.type === 'video'),
+    featured_snippet: items.some(i => i.type === 'featured_snippet'),
+    page: pageFacts(items),
+    ...(queryKey ? { query_key: queryKey } : {}),
+  };
+  const extracted = aio ? extractAiOverviewSources(aio) : { sources: [], wavesCited: false };
+  return {
+    organicPosition: wavesResult ? wavesResult.rank_absolute : null,
+    mapPackPosition: findMapPackPosition(items),
+    serpFeatures,
+    competitorPositions,
+    aiOverviewCited: extracted.wavesCited,
+    aiOverviewSources: extracted.sources,
+  };
+}
+
+async function loadDashboardHistory(kw, since, fetchSince, spanDays) {
+  const rows = await db('seo_rank_history')
+    .where('keyword_id', kw.id)
+    .where('check_date', '>=', fetchSince)
+    .orderBy('check_date', 'desc');
+  const matching = rows.filter((r) => snapshotMatchesKeyword(r, kw));
+  const latestDate = dateOnlyString(matching[0]?.check_date);
+  if (!latestDate || latestDate < since) return [];
+  const windowStart = etDateString(addETDays(new Date(`${latestDate}T12:00:00Z`), -spanDays));
+  return matching.filter((r) => { const d = dateOnlyString(r.check_date); return d >= windowStart && d <= latestDate; });
+}
+
+function rankDelta(latest, baseline) {
+  const curr = latest?.organic_position;
+  const prev = baseline?.organic_position;
+  return curr && prev ? prev - curr : 0; // positive = improved
+}
+
+function rankTrend(delta) { return delta > 0 ? 'improving' : (delta < 0 ? 'declining' : 'stable'); }
+
+const inFlightKeywordClaims = new Map();
+const dailyAlertSerial = new Map();
+
+async function withKeywordSerpClaim(keywordId, date, work, queryKey = '') {
+  const key = queryKey ? `${keywordId}:${date}:${queryKey}` : `${keywordId}:${date}`;
+  while (inFlightKeywordClaims.has(key)) {
+    const pending = inFlightKeywordClaims.get(key);
+    let waited;
+    try { waited = await pending; } catch (err) {
+      if (inFlightKeywordClaims.get(key) === pending) inFlightKeywordClaims.delete(key);
+      throw err;
+    }
+    if (waited?.claimed) return { claimed: false, waited: true, reason: 'in_flight' };
+    if (inFlightKeywordClaims.get(key) === pending) inFlightKeywordClaims.delete(key);
+  }
+  const exec = (async () => {
+    const lockRes = await runExclusive(`seo-serp:${key}`, async () => ({ claimed: true, value: await work() }), { recordHealth: false });
+    return (!lockRes || lockRes.skipped) ? { claimed: false, waited: false, reason: lockRes?.reason || 'lease_held' } : lockRes;
+  })();
+  inFlightKeywordClaims.set(key, exec);
+  try { return await exec; } finally {
+    if (inFlightKeywordClaims.get(key) === exec) inFlightKeywordClaims.delete(key);
+  }
+}
+
+async function loadTodayPriorityDrops(today) {
+  const result = await db.raw(
+    `SELECT k.keyword, k.primary_city AS city, t.organic_position AS curr, p.organic_position AS prev, p.check_date AS prev_date
+     FROM seo_target_keywords k
+     JOIN seo_rank_history t ON t.keyword_id = k.id AND t.check_date = ?
+     JOIN LATERAL (
+       SELECT h.organic_position, h.check_date FROM seo_rank_history h
+       WHERE h.keyword_id = k.id AND h.check_date < ? AND ${snapshotMatchesKeywordSql('h')}
+       ORDER BY h.check_date DESC LIMIT 1
+     ) p ON true
+     WHERE k.priority = 1 AND ${snapshotMatchesKeywordSql('t')}
+       AND t.organic_position IS NOT NULL AND p.organic_position IS NOT NULL AND (t.organic_position - p.organic_position) >= 3
+     ORDER BY (t.organic_position - p.organic_position) DESC, k.keyword ASC`,
+    [today, today],
+  );
+  return (result?.rows || []).map((r) => ({
+    keyword: r.keyword, city: r.city, from: Number(r.prev), to: Number(r.curr),
+    delta: Number(r.curr) - Number(r.prev), prevDate: dateOnlyString(r.prev_date),
+  }));
+}
+
+const ALERT_LOCK_MAX_ATTEMPTS = 6;
+const ALERT_LOCK_RETRY_DELAY_MS = 250;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function writeDailyRankDropAlert(today) {
+  const drops = await loadTodayPriorityDrops(today);
+  const dedupeKey = `owner-alert:seo-rank-drops:${today}`;
+  if (!drops.length) {
+    await require('../ops-digest').resolveOpsDigest({ key: 'owner-alert:seo-rank-drops', dedupeKey, source: null, resolvedBy: 'seo-rank-drops', lockKey: dedupeKey });
+    return { drops: [], recorded: true };
+  }
+  const alertText = drops.slice(0, 3).map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta}${a.prevDate ? ` vs ${a.prevDate}` : ''})`).join('\n');
+  const res = await require('../owner-alerts').recordOwnerAlert('seo-rank-drops', {
+    action: 'check SEO rank drops',
+    why: `${drops.length} priority keyword${drops.length === 1 ? '' : 's'} fell 3 or more places since the prior check.`,
+    subject: { type: 'check', id: 'seo-rank-drops' },
+    text: `SEO Rank Drops:\n${alertText}${drops.length > 3 ? `\n+${drops.length - 3} more` : ''}\n\nCheck: /admin/ads → SEO`,
+    link: '/admin/ads',
+    dedupeKey,
+  });
+  const recorded = Boolean(res?.ok === true && res?.channel === 'in_app');
+  if (!recorded) logger.warn(`[rank-tracker] daily rank-drop alert write failed (${res?.error || res?.channel || 'no_row'}) for ${today}`);
+  return { drops, recorded };
+}
+
+async function runDailyRankDropRefreshOnce(today, options) {
+  const maxAttempts = options?.maxAttempts ?? ALERT_LOCK_MAX_ATTEMPTS;
+  const retryDelayMs = options?.retryDelayMs ?? ALERT_LOCK_RETRY_DELAY_MS;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const lockRes = await runExclusive(`seo-rank-drops:${today}`, () => writeDailyRankDropAlert(today), { recordHealth: false });
+    if (lockRes && !lockRes.skipped) return lockRes.recorded ? lockRes.drops : [];
+    const reason = lockRes?.reason || 'unknown';
+    if (reason === 'lease_held' && attempt < maxAttempts) {
+      await sleep(retryDelayMs * attempt);
+      continue;
+    }
+    logger.warn(`[rank-tracker] skipped daily rank-drop alert refresh (${reason}) for ${today}`);
+    return [];
+  }
+  return [];
+}
+
+async function refreshDailyRankDropAlert(today, options = {}) {
+  // Serialize same-process refreshes back-to-back so a later scan's rebuild
+  // always runs AFTER an earlier scan finishes instead of racing refreshOnDedupe.
+  const prev = dailyAlertSerial.get(today) || Promise.resolve();
+  const next = prev.catch(() => {}).then(() => runDailyRankDropRefreshOnce(today, options));
+  dailyAlertSerial.set(today, next);
+  try {
+    return await next;
+  } finally {
+    if (dailyAlertSerial.get(today) === next) dailyAlertSerial.delete(today);
+  }
+}
+
+const UNPOPULATED_SERP_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR (seo_rank_history.serp_features - 'query_key' - 'fallback') = '{}'::jsonb OR COALESCE(seo_rank_history.serp_features->>'fallback', '') = 'gsc') AND COALESCE(seo_rank_history.ai_overview_cited, false) = false";
+const FULL_SERP_EXCLUDED_SQL = "(EXCLUDED.serp_features - 'query_key' - 'fallback') <> '{}'::jsonb AND COALESCE(EXCLUDED.serp_features->>'fallback', '') <> 'gsc'";
+const QUERY_MISMATCH_SQL = "(COALESCE(seo_rank_history.serp_features->>'query_key', '') <> '' AND COALESCE(EXCLUDED.serp_features->>'query_key', '') <> '' AND seo_rank_history.serp_features->>'query_key' <> EXCLUDED.serp_features->>'query_key')";
+const REPLACE_FIELDS_SQL = `(${FULL_SERP_EXCLUDED_SQL} OR ${QUERY_MISMATCH_SQL})`;
+
+function hasPopulatedSerpRow(row, kw = null) {
+  if (!row || (kw && !snapshotMatchesKeyword(row, kw))) return false;
+  const features = parseSerpFeatures(row.serp_features);
+  if (features?.fallback === 'gsc') return false;
+  if (row.ai_overview_cited === true) return true;
+  return Boolean(features && Object.keys(features).some((k) => k !== 'query_key' && k !== 'fallback'));
+}
+
+async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot, kw) {
+  const features = snapshot.serpFeatures || {};
+  const incomingQueryKey = features.query_key || '';
+  const result = await db.raw(
+    `INSERT INTO seo_rank_history (
+       keyword_id, check_date, organic_position, map_pack_position,
+       serp_features, ai_overview_cited, ai_overview_sources, competitor_positions
+     )
+     SELECT ?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb
+     FROM seo_target_keywords k
+     WHERE k.id = ? AND (? = '' OR ${CURRENT_QUERY_KEY_SQL} = ?)
+     FOR SHARE
+     ON CONFLICT (keyword_id, check_date) DO UPDATE SET
+       organic_position = CASE WHEN ${REPLACE_FIELDS_SQL} THEN EXCLUDED.organic_position ELSE COALESCE(EXCLUDED.organic_position, seo_rank_history.organic_position) END,
+       map_pack_position = CASE WHEN ${REPLACE_FIELDS_SQL} THEN EXCLUDED.map_pack_position ELSE COALESCE(EXCLUDED.map_pack_position, seo_rank_history.map_pack_position) END,
+       serp_features = EXCLUDED.serp_features,
+       ai_overview_cited = EXCLUDED.ai_overview_cited,
+       ai_overview_sources = EXCLUDED.ai_overview_sources,
+       competitor_positions = CASE WHEN ${REPLACE_FIELDS_SQL} THEN EXCLUDED.competitor_positions ELSE COALESCE(NULLIF(EXCLUDED.competitor_positions, '[]'::jsonb), seo_rank_history.competitor_positions) END,
+       updated_at = NOW()
+     WHERE ${UNPOPULATED_SERP_ROW_SQL}
+        OR NOT EXISTS (SELECT 1 FROM seo_target_keywords k WHERE k.id = seo_rank_history.keyword_id AND ${snapshotMatchesKeywordSql('seo_rank_history')})
+     RETURNING ai_overview_cited, organic_position, map_pack_position`,
+    [
+      keywordId, checkDate, snapshot.organicPosition ?? null, snapshot.mapPackPosition ?? null,
+      JSON.stringify(features), Boolean(snapshot.aiOverviewCited),
+      JSON.stringify(snapshot.aiOverviewSources), JSON.stringify(snapshot.competitorPositions),
+      keywordId, incomingQueryKey, incomingQueryKey,
+    ],
+  );
+  const [written] = result?.rows || [];
+  const winner = written || await db('seo_rank_history').where({ keyword_id: keywordId, check_date: checkDate }).first();
+  const row = written || (hasPopulatedSerpRow(winner, kw) ? winner : null);
+  if (!row) return { wrote: false, matched: false, cited: false, organicPosition: null, mapPackPosition: null };
+  return {
+    wrote: Boolean(written), matched: true, cited: Boolean(row.ai_overview_cited),
+    organicPosition: row.organic_position ?? null, mapPackPosition: row.map_pack_position ?? null,
+  };
+}
+
+function reusableTodayResult(todayRow, kw = null) {
+  if (!hasPopulatedSerpRow(todayRow, kw)) return null;
+  return {
+    reused: true, wrote: false, organicPosition: todayRow.organic_position ?? null,
+    previousPosition: undefined, mapPackPosition: todayRow.map_pack_position ?? null, serpFeatures: todayRow.serp_features || {},
+  };
+}
+
+async function fetchKeywordSnapshot(kw) {
+  if (dataforseo.configured) {
+    const location = `${kw.primary_city || 'Bradenton'},Florida,United States`;
+    const serpData = dataforseo.isPaymentRequired() ? null : await dataforseo.serpOrganic(kw.keyword, location);
+    if (!serpData && dataforseo.isPaymentRequired()) return { skipped: 'payment_required' };
+    const items = extractSerpResultItems(serpData);
+    return items ? { snapshot: parseSerpSnapshot(items, kw) } : { skipped: 'no_result' };
+  }
+  try {
+    const gsc = await db('gsc_queries').where('query', kw.keyword).orderBy('date', 'desc').first();
+    if (!gsc) return { skipped: 'no_result' };
+    const queryKey = serpQueryKey(kw);
+    return {
+      snapshot: {
+        organicPosition: Math.round(parseFloat(gsc.position)), mapPackPosition: null,
+        serpFeatures: queryKey ? { fallback: 'gsc', query_key: queryKey } : { fallback: 'gsc' },
+        competitorPositions: [], aiOverviewCited: false, aiOverviewSources: [],
+      },
+    };
+  } catch { return { skipped: 'no_result' }; }
+}
+
 class RankTracker {
   /**
    * Run daily rank check for priority-1 keywords (or all if weekly).
@@ -234,144 +504,89 @@ class RankTracker {
     const keywords = await query;
     logger.info(`Rank tracker: checking ${keywords.length} keywords`);
 
-    let tracked = 0, alerts = [];
+    let tracked = 0;
 
     for (const kw of keywords) {
       try {
         const result = await this.checkKeyword(kw, today);
-        tracked++;
-
-        // Check for rank drop alert (3+ position drop on priority 1)
-        if (kw.priority === 1 && result.previousPosition && result.organicPosition) {
-          const delta = result.organicPosition - result.previousPosition;
-          if (delta >= 3) {
-            alerts.push({ keyword: kw.keyword, city: kw.primary_city, from: result.previousPosition, to: result.organicPosition, delta });
-          }
+        if (result?.skipped === 'payment_required') {
+          logger.warn('Rank tracker: stopping run — DataForSEO returned 402 Payment Required');
+          break;
         }
+        if (result?.skipped || result?.wrote === false) continue;
+        tracked++;
       } catch (err) {
         logger.error(`Rank check failed for "${kw.keyword}": ${err.message}`);
       }
     }
 
-    // Rank drops leave an owner alert (was an internal text to the owner's
-    // phone, silenced since 2026-09; services/owner-alerts.js). One row per day.
-    if (alerts.length > 0) {
-      const alertText = alerts.slice(0, 3).map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta})`).join('\n');
-      await require('../owner-alerts').recordOwnerAlert('seo-rank-drops', {
-        action: 'check SEO rank drops',
-        why: `${alerts.length} priority keyword${alerts.length === 1 ? '' : 's'} fell 3 or more places today.`,
-        subject: { type: 'check', id: 'seo-rank-drops' },
-        text: `SEO Rank Drops:\n${alertText}${alerts.length > 3 ? `\n+${alerts.length - 3} more` : ''}\n\nCheck: /admin/ads → SEO`,
-        link: '/admin/ads',
-        dedupeKey: `owner-alert:seo-rank-drops:${today}`,
-      });
-    }
+    // Always reconcile today's daily rank-drop alert from persisted snapshots
+    // when keywords were processed (including all-reused retries after an alert failure).
+    const alerts = keywords.length > 0 ? await refreshDailyRankDropAlert(today) : [];
 
     logger.info(`Rank tracker: ${tracked} checked, ${alerts.length} alerts`);
     return { tracked, alerts };
   }
 
   async checkKeyword(kw, date) {
-    // Get previous position for delta calculation
-    const prev = await db('seo_rank_history')
-      .where('keyword_id', kw.id)
-      .orderBy('check_date', 'desc')
-      .first();
+    // Fast path: reuse an already-populated same-day SERP snapshot without taking a claim.
+    const existing = reusableTodayResult(await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first(), kw);
+    if (existing) return existing;
 
-    let organicPosition = null;
-    let mapPackPosition = null;
-    let serpFeatures = {};
-    let competitorPositions = [];
-    let aiOverviewCited = false;
-    let aiOverviewSources = [];
+    const claim = await withKeywordSerpClaim(kw.id, date, async () => {
+      // Recheck inside the claim in case another scan just populated today's row.
+      const rechecked = reusableTodayResult(await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first(), kw);
+      if (rechecked) return rechecked;
 
-    // Try DataForSEO
-    if (dataforseo.configured) {
-      const location = kw.primary_city ? `${kw.primary_city},Florida,United States` : 'Bradenton,Florida,United States';
-      const serpData = await dataforseo.serpOrganic(kw.keyword, location);
+      const prev = await db('seo_rank_history')
+        .where('keyword_id', kw.id)
+        .where('check_date', '<', date)
+        .orderBy('check_date', 'desc')
+        .first();
+      const previousPosition = prev ? prev.organic_position : undefined;
 
-      if (serpData?.tasks?.[0]?.result?.[0]) {
-        const result = serpData.tasks[0].result[0];
-        const items = result.items || [];
-
-        // Find Waves organic position (handles direct domains, repaired google.com/url?q= redirects, and /goto site_url)
-        const wavesResult = items.find((i) => i.type === 'organic' && domainMatches(resolveItemHost(i), 'wavespestcontrol.com'));
-        if (wavesResult) organicPosition = wavesResult.rank_absolute;
-
-        // Find Waves map-pack position (local_pack / maps container or flat local_pack items)
-        mapPackPosition = findMapPackPosition(items);
-
-        // Find competitor positions using resolved host (handles repaired Google redirect wrappers)
-        competitorPositions = TRACKED_COMPETITORS.map((domain) => {
-          const comp = items.find((i) => i.type === 'organic' && domainMatches(resolveItemHost(i), domain));
-          return { domain, position: comp?.rank_absolute || null };
-        }).filter((c) => c.position);
-
-        // Detect SERP features
-        const aio = findAiOverview(items);
-        serpFeatures = {
-          faq: items.some(i => i.type === 'faq'),
-          paa: items.some(i => i.type === 'people_also_ask'),
-          ai_overview: Boolean(aio),
-          local_pack: items.some(i => i.type === 'maps' || i.type === 'local_pack'),
-          video: items.some(i => i.type === 'video'),
-          featured_snippet: items.some(i => i.type === 'featured_snippet'),
-        };
-        serpFeatures.page = pageFacts(items);
-
-        // Check AI Overview (handles top-level aio.references, nested element references, and legacy aio.items)
-        if (aio) {
-          const extracted = extractAiOverviewSources(aio);
-          aiOverviewSources = extracted.sources;
-          aiOverviewCited = extracted.wavesCited;
-        }
+      const fetched = await fetchKeywordSnapshot(kw);
+      if (fetched.skipped) {
+        return { skipped: fetched.skipped, organicPosition: null, previousPosition, mapPackPosition: null, serpFeatures: {} };
       }
-    } else {
-      // Fallback: use GSC data if available
-      try {
-        const gsc = await db('gsc_queries')
-          .where('query', kw.keyword)
-          .orderBy('date', 'desc')
-          .first();
-        if (gsc) organicPosition = Math.round(parseFloat(gsc.position));
-      } catch { /* GSC might not have this keyword */ }
+
+      const persisted = await upsertDailySerpSnapshot(kw.id, date, fetched.snapshot, kw);
+      return {
+        wrote: persisted.wrote,
+        organicPosition: persisted.organicPosition,
+        previousPosition,
+        mapPackPosition: persisted.mapPackPosition,
+        serpFeatures: fetched.snapshot.serpFeatures,
+      };
+    }, serpQueryKey(kw));
+
+    if (claim.claimed) return claim.value;
+    if (claim.reason && claim.reason !== 'lease_held' && claim.reason !== 'in_flight') {
+      throw new Error(`SERP claim unavailable (${claim.reason})`);
     }
-
-    // Store
-    await db('seo_rank_history').insert({
-      keyword_id: kw.id,
-      check_date: date,
-      organic_position: organicPosition,
-      map_pack_position: mapPackPosition,
-      serp_features: JSON.stringify(serpFeatures),
-      ai_overview_cited: aiOverviewCited,
-      ai_overview_sources: JSON.stringify(aiOverviewSources),
-      competitor_positions: JSON.stringify(competitorPositions),
-    }).onConflict(['keyword_id', 'check_date']).merge();
-
-    return { organicPosition, previousPosition: prev?.organic_position, mapPackPosition, serpFeatures };
+    const afterWait = reusableTodayResult(await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first(), kw);
+    if (afterWait) return afterWait;
+    return { skipped: 'in_progress', wrote: false, organicPosition: null, previousPosition: undefined, mapPackPosition: null, serpFeatures: {} };
   }
 
   /**
    * Get rankings dashboard data.
    */
   async getDashboard(days = 7) {
-    const since = etDateString(addETDays(new Date(), -days));
+    const requested = Number(days);
+    const spanDays = Number.isFinite(requested) && requested > 0 ? requested : 7;
+    const now = new Date();
+    const since = etDateString(addETDays(now, -spanDays));
+    const fetchSince = etDateString(addETDays(now, -(spanDays * 2)));
 
     const keywords = await db('seo_target_keywords').orderBy('priority').orderBy('keyword');
 
     const rankings = [];
     for (const kw of keywords) {
-      const history = await db('seo_rank_history')
-        .where('keyword_id', kw.id)
-        .where('check_date', '>=', since)
-        .orderBy('check_date', 'desc');
-
-      const latest = history[0];
-      const oldest = history[history.length - 1];
-      const delta = latest && oldest && latest.organic_position && oldest.organic_position
-        ? oldest.organic_position - latest.organic_position // positive = improved
-        : 0;
+      const history = await loadDashboardHistory(kw, since, fetchSince, spanDays);
+      const latest = history[0] || null;
+      const baseline = history.length > 1 ? history[history.length - 1] : null;
+      const delta = rankDelta(latest, baseline);
 
       rankings.push({
         ...kw,
@@ -379,7 +594,7 @@ class RankTracker {
         currentPosition: latest?.organic_position,
         mapPackPosition: latest?.map_pack_position,
         delta,
-        trend: delta > 0 ? 'improving' : delta < 0 ? 'declining' : 'stable',
+        trend: rankTrend(delta),
         serpFeatures: latest?.serp_features,
         aiOverviewCited: latest?.ai_overview_cited,
         competitorPositions: latest?.competitor_positions,
@@ -397,7 +612,16 @@ class RankTracker {
 
 module.exports = new RankTracker();
 module.exports._private = {
+  extractSerpResultItems,
+  hasPopulatedSerpRow,
   pageFacts,
+  parseSerpSnapshot,
+  refreshDailyRankDropAlert,
+  serpQueryKey,
+  snapshotMatchesKeyword,
+  snapshotMatchesKeywordSql,
+  upsertDailySerpSnapshot,
+  withKeywordSerpClaim,
   resultHost,
   resolveItemHost,
   findMapPackPosition,

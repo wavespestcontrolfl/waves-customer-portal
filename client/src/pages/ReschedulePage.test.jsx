@@ -472,19 +472,20 @@ describe('ReschedulePage weather-move banner', () => {
     toChance: 15,
   };
 
-  it('renders the was/now story, app badges, and why-the-move when the payload carries weatherMove', async () => {
+  it('renders the was/now story and why-the-move with zero rain percentage chips when payload carries weatherMove', async () => {
     stubFetch({ get: jsonResponse(reschedulablePayload({ weatherMove })) });
 
     renderPage();
 
-    expect(await screen.findByText(/Hi Pat — rain moved your pest control to a dry window/)).toBeInTheDocument();
+    expect(await screen.findByText(/Hi Pat — rain moved your Pest Control to a new window/)).toBeInTheDocument();
     // The classification stays as the eyebrow (no chip).
     expect(screen.getByText('Moved for weather')).toBeInTheDocument();
-    // Matched Was/Now rows with the day-level rain chances.
+    // Matched Was/Now rows with ZERO rain percentage chips (owner 2026-12-15).
     expect(screen.getByText('Was')).toBeInTheDocument();
     expect(screen.getByText('Now')).toBeInTheDocument();
-    expect(screen.getByText(/80% rain/)).toBeInTheDocument();
-    expect(screen.getByText(/15% rain/)).toBeInTheDocument();
+    expect(screen.queryByText(/% rain/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/80%/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/15%/)).not.toBeInTheDocument();
     // Arrival windows quote the 2-hour promise from each start.
     expect(screen.getByText('Arrival 12:00 PM–2:00 PM')).toBeInTheDocument();
     expect(screen.getByText('Arrival 9:00 AM–11:00 AM')).toBeInTheDocument();
@@ -506,34 +507,53 @@ describe('ReschedulePage weather-move banner', () => {
     expect(screen.queryByText('Why the move?')).not.toBeInTheDocument();
   });
 
-  it('wind moves skip the rain-bonding explainer and say better window', async () => {
-    stubFetch({
-      get: jsonResponse(reschedulablePayload({
-        weatherMove: { ...weatherMove, reasonCode: 'weather_wind', fromChance: null, toChance: null },
-      })),
-    });
+  it('wind and SWFL weather moves skip the rain-bonding explainer and show zero rain percentages', async () => {
+    for (const [reasonCode, lead] of [
+      ['weather_wind', /high winds moved your Pest Control to a new window/],
+      ['weather_lightning', /thunderstorms and lightning moved your Pest Control to a new window/],
+      ['weather_flood', /flood risk moved your Pest Control to a new window/],
+      ['weather_tropical', /the tropical storm moved your Pest Control to a new window/],
+      ['weather_hurricane', /the hurricane moved your Pest Control to a new window/],
+      ['weather_heat', /extreme heat moved your Pest Control to a new window/],
+    ]) {
+      stubFetch({
+        get: jsonResponse(reschedulablePayload({
+          weatherMove: { ...weatherMove, reasonCode, fromChance: null, toChance: null },
+        })),
+      });
 
-    renderPage();
+      renderPage();
 
-    expect(await screen.findByText(/wind moved your pest control to a better window/)).toBeInTheDocument();
-    expect(screen.queryByText('Why the move?')).not.toBeInTheDocument();
-    // No forecast coverage → no chips.
-    expect(screen.queryByText(/% rain/)).not.toBeInTheDocument();
+      expect(await screen.findByText(lead)).toBeInTheDocument();
+      expect(screen.queryByText('Why the move?')).not.toBeInTheDocument();
+      expect(screen.queryByText(/% rain/)).not.toBeInTheDocument();
+      cleanup();
+    }
   });
 
-  it('never claims a dry window without forecast support (codex P2)', async () => {
+  it('never claims a dry window, preserves catalog service casing, and keeps customer-facing parentheticals', async () => {
     stubFetch({
       get: jsonResponse(reschedulablePayload({
-        weatherMove: { ...weatherMove, toChance: null },
+        service: { type: 'Quarterly Pest Control Service (Monthly)' },
+        weatherMove: { ...weatherMove, toChance: 10 },
       })),
     });
 
     renderPage();
 
-    expect(await screen.findByText(/rain moved your pest control to a better window/)).toBeInTheDocument();
-    // The heading never says "dry" (the explainer body may still discuss dry
-    // windows generically — that's education, not a forecast claim).
-    expect(screen.queryByText(/moved your pest control to a dry window/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/rain moved your Quarterly Pest Control Service to a new window/)).toBeInTheDocument();
+    expect(screen.queryByText(/dry window/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/% rain/)).not.toBeInTheDocument();
+    cleanup();
+
+    stubFetch({
+      get: jsonResponse(reschedulablePayload({
+        service: { type: 'WDO Inspection (Termite Letter)' },
+        weatherMove: { ...weatherMove, fromChance: null, toChance: null },
+      })),
+    });
+    renderPage();
+    expect(await screen.findByText(/rain moved your WDO Inspection \(Termite Letter\) to a new window/)).toBeInTheDocument();
   });
 
   it('exempt services skip the liquid-bonding explainer even on rain moves (codex P2)', async () => {
@@ -576,7 +596,7 @@ describe('ReschedulePage weather-move banner', () => {
     renderPage();
 
     // Date-neutral: the banner can be read days after the move, so no "today".
-    expect(await screen.findByText(/Hi Pat — our schedule ran behind, so we moved your pest control to a new window/)).toBeInTheDocument();
+    expect(await screen.findByText(/Hi Pat — our schedule ran behind, so we moved your Pest Control to a new window/)).toBeInTheDocument();
     expect(screen.getByText('Schedule update')).toBeInTheDocument();
     expect(screen.queryByText('Moved for weather')).not.toBeInTheDocument();
     expect(screen.queryByText(/dry window|better window/)).not.toBeInTheDocument();
@@ -593,10 +613,10 @@ describe('ReschedulePage weather-move banner', () => {
 
   it('each non-weather reason gets its own operational heading under the schedule pill', async () => {
     const cases = [
-      ['equipment_issue', /equipment trouble slowed us down, so we moved your pest control to a new window/],
-      ['tech_emergency', /an emergency came up on our end, so we moved your pest control to a new window/],
-      ['customer_noshow', /we missed you, so we moved your pest control to a new window/],
-      ['gate_locked', /we couldn't get through the gate, so we moved your pest control to a new window/],
+      ['equipment_issue', /an equipment issue came up, so we moved your Pest Control to a new window/],
+      ['tech_emergency', /your technician is unavailable, so we moved your Pest Control to a new window/],
+      ['customer_noshow', /we missed you, so we moved your Pest Control to a new window/],
+      ['gate_locked', /we couldn't access your gate, so we moved your Pest Control to a new window/],
     ];
     for (const [reasonCode, heading] of cases) {
       stubFetch({

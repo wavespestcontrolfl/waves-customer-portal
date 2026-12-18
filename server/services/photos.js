@@ -82,16 +82,25 @@ const PhotoService = {
    * own S3Client, so there is one place that knows how to read this bucket.
    * Returns { buffer, contentType } or throws.
    */
-  async getPhotoBuffer(s3Key) {
-    const res = await s3Client.send(new GetObjectCommand({
-      Bucket: config.s3.bucket,
-      Key: s3Key,
-    }));
-    const bytes = await res.Body.transformToByteArray();
-    return {
-      buffer: Buffer.from(bytes),
-      contentType: res.ContentType || 'image/jpeg',
-    };
+  async getPhotoBuffer(s3Key, { maxBytes = 0 } = {}) {
+    const tooLarge = () => Object.assign(new Error('Stored file exceeds size limit'), { code: 'OBJECT_TOO_LARGE' });
+    const res = await s3Client.send(new GetObjectCommand({ Bucket: config.s3.bucket, Key: s3Key }));
+    const contentType = res.ContentType || 'image/jpeg';
+    if (!maxBytes) return { buffer: Buffer.from(await res.Body.transformToByteArray()), contentType };
+    if (Number(res.ContentLength) > maxBytes) { if (res.Body.destroy) res.Body.destroy(); throw tooLarge(); }
+    if (!res.Body[Symbol.asyncIterator]) {
+      const bytes = await res.Body.transformToByteArray();
+      if (bytes.length > maxBytes) throw tooLarge();
+      return { buffer: Buffer.from(bytes), contentType };
+    }
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of res.Body) {
+      total += chunk.length;
+      if (total > maxBytes) { if (res.Body.destroy) res.Body.destroy(); throw tooLarge(); }
+      chunks.push(chunk);
+    }
+    return { buffer: Buffer.concat(chunks, total), contentType };
   },
 
   /**

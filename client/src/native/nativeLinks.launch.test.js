@@ -108,23 +108,19 @@ describe('launch URL replay (redirecting short links)', () => {
     expect(assignSpy).toHaveBeenCalledWith(openUrl);
   });
 
-  it('boots without navigating when there is no launch URL', async () => {
+  it('boots without navigating or flooding Sentry when there is no launch URL', async () => {
     await initNativeLinks();
     expect(assignSpy).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(LAUNCH_URL_CONSUMED_KEY)).toBe(null);
-    expect(reported('empty')).toEqual([{
-      platform: 'ios', source: 'launch', outcome: 'empty', route: 'home', target: 'none',
-    }]);
+    expect(capMocks.reportNativeLink).not.toHaveBeenCalled();
   });
 
-  it('reports a retained marker suppressing the same URL while still on home', async () => {
+  it('suppresses a retained marker for the same URL while still on home without emitting a routine beacon', async () => {
     sessionStorage.setItem(LAUNCH_URL_CONSUMED_KEY, SHORT_LINK);
     capMocks.state.launchUrl = SHORT_LINK;
     await initNativeLinks();
     expect(assignSpy).not.toHaveBeenCalled();
-    expect(reported('replay-skipped')).toEqual([{
-      platform: 'ios', source: 'launch', outcome: 'replay-skipped', route: 'home', target: 'shortlink',
-    }]);
+    expect(capMocks.reportNativeLink).not.toHaveBeenCalled();
   });
 
   it('honors a different URL despite a retained marker', async () => {
@@ -132,7 +128,7 @@ describe('launch URL replay (redirecting short links)', () => {
     capMocks.state.launchUrl = SHORT_LINK;
     await initNativeLinks();
     expect(assignSpy).toHaveBeenCalledWith(SHORT_LINK);
-    expect(reported('replay-skipped')).toHaveLength(0);
+    expect(capMocks.reportNativeLink).not.toHaveBeenCalled();
   });
 
   it('honors a fresh event despite its marker and prevents replay after its redirect', async () => {
@@ -147,7 +143,7 @@ describe('launch URL replay (redirecting short links)', () => {
     window.location.pathname = '/estimate/test-estimate-token';
     await initNativeLinks();
     expect(assignSpy).not.toHaveBeenCalled();
-    expect(reported('replay-skipped').at(-1).route).toBe('estimate');
+    expect(capMocks.reportNativeLink).not.toHaveBeenCalled();
   });
 
   it('marks an event-delivered short link before its first redirect', async () => {
@@ -176,7 +172,7 @@ describe('launch URL replay (redirecting short links)', () => {
     // Android's Bridge.getIntentUri still returns SHORT_LINK after the event.
     await initNativeLinks();
     expect(assignSpy).not.toHaveBeenCalled();
-    expect(reported('replay-skipped').at(-1)).toMatchObject({ platform: 'android', route: 'estimate' });
+    expect(capMocks.reportNativeLink).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -190,17 +186,23 @@ describe('launch URL replay (redirecting short links)', () => {
     await initNativeLinks();
     expect(assignSpy).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(LAUNCH_URL_CONSUMED_KEY)).toBe(null);
-    expect(reported('rejected')).toHaveLength(1);
-    expect(JSON.stringify(capMocks.reportNativeLink.mock.calls)).not.toContain(url);
+    expect(capMocks.reportNativeLink).not.toHaveBeenCalled();
   });
 
-  it('distinguishes an already displayed destination and still prevents later replay', async () => {
+  it('distinguishes an already displayed destination, dispatches refresh, and still prevents later replay', async () => {
     window.location.pathname = '/estimate/test-token';
     capMocks.state.launchUrl = `${ORIGIN}/estimate/test-token`;
-    await initNativeLinks();
-    expect(assignSpy).not.toHaveBeenCalled();
-    expect(reported('already-current')).toHaveLength(1);
-    expect(sessionStorage.getItem(LAUNCH_URL_CONSUMED_KEY)).toBe(capMocks.state.launchUrl);
+    const onRefresh = vi.fn();
+    window.addEventListener('waves:native-link-refresh', onRefresh);
+    try {
+      await initNativeLinks();
+      expect(assignSpy).not.toHaveBeenCalled();
+      expect(capMocks.reportNativeLink).not.toHaveBeenCalled();
+      expect(onRefresh).toHaveBeenCalledTimes(1);
+      expect(sessionStorage.getItem(LAUNCH_URL_CONSUMED_KEY)).toBe(capMocks.state.launchUrl);
+    } finally {
+      window.removeEventListener('waves:native-link-refresh', onRefresh);
+    }
   });
 
   it.each([null, `${ORIGIN}/l/previous-test-link`])(
@@ -242,11 +244,11 @@ describe('launch URL replay (redirecting short links)', () => {
     expect(assignSpy).toHaveBeenCalledWith(SHORT_LINK);
   });
 
-  it('reports an event without a URL instead of throwing from the native callback', async () => {
+  it('ignores an event without a URL instead of throwing from the native callback', async () => {
     await initNativeLinks();
     expect(() => capMocks.state.listeners.appUrlOpen(null)).not.toThrow();
     expect(assignSpy).not.toHaveBeenCalled();
-    expect(reported('rejected')).toHaveLength(1);
+    expect(capMocks.reportNativeLink).not.toHaveBeenCalled();
   });
 
   it.each([SHORT_LINK, `${ORIGIN}/l/earlier-test-link`])(
@@ -260,7 +262,7 @@ describe('launch URL replay (redirecting short links)', () => {
       await boot;
       expect(assignSpy).toHaveBeenCalledTimes(1);
       expect(assignSpy).toHaveBeenCalledWith(SHORT_LINK);
-      expect(reported('superseded')).toHaveLength(1);
+      expect(capMocks.reportNativeLink).not.toHaveBeenCalled();
     },
   );
 
@@ -288,7 +290,7 @@ describe('launch URL replay (redirecting short links)', () => {
     window.location.pathname = '/estimate/newer-test-token';
     await initNativeLinks();
     expect(assignSpy).not.toHaveBeenCalled();
-    expect(reported('replay-skipped').at(-1)).toMatchObject({ platform: 'android', route: 'estimate' });
+    expect(capMocks.reportNativeLink).not.toHaveBeenCalled();
   });
 
   it('queues only the latest valid Android startup event', async () => {
@@ -302,7 +304,7 @@ describe('launch URL replay (redirecting short links)', () => {
     capMocks.state.listeners.appUrlOpen({ url: newerLink });
     capMocks.state.listeners.appUrlOpen({ url: `${ORIGIN}/admin/customers` });
     expect(assignSpy).not.toHaveBeenCalled();
-    expect(reported('rejected')).toHaveLength(1);
+    expect(capMocks.reportNativeLink).not.toHaveBeenCalled();
     resolveLaunch(null);
     await boot;
     expect(assignSpy).toHaveBeenCalledTimes(1);
@@ -357,14 +359,15 @@ describe('launch URL replay (redirecting short links)', () => {
     expect(sessionStorage.getItem(LAUNCH_URL_CONSUMED_KEY)).toBe(SHORT_LINK);
   });
 
-  it('never includes launch tokens, query strings or unknown path segments in diagnostics', async () => {
+  it('never includes launch tokens, query strings or unknown path segments in error diagnostics', async () => {
     window.location.pathname = '/private-test-segment/current-test-token';
     capMocks.state.launchUrl = `${ORIGIN}/estimate/private-test-token?secret=test-query#test-fragment`;
+    assignSpy.mockImplementationOnce(() => { throw new Error('navigation denied'); });
     await initNativeLinks();
     const serialized = JSON.stringify(capMocks.reportNativeLink.mock.calls);
     expect(serialized).not.toMatch(/private-test|current-test|test-query|test-fragment|https?:/);
-    expect(reported('navigation-requested')).toEqual([{
-      platform: 'ios', source: 'launch', outcome: 'navigation-requested', route: 'other', target: 'estimate',
+    expect(reported('navigation-failed')).toEqual([{
+      platform: 'ios', source: 'launch', outcome: 'navigation-failed', route: 'other', target: 'estimate',
     }]);
   });
 });

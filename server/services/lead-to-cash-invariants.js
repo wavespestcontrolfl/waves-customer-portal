@@ -392,6 +392,17 @@ const DETECTORS = Object.freeze([
       };
     },
   },
+  {
+    key: 'spend_write_guard_breaches',
+    moving: true,
+    label: 'Shadow spend, write, or source-age budget breaches in the last two ET days',
+    href: '/admin/agents',
+    provenance: 'owner 2026-12-15 Phase 1 Step 2 — spend-write-guard.js shadow burn-in',
+    async run({ now }) {
+      const { findRecentSpendWriteBreaches } = require('./spend-write-guard');
+      return findRecentSpendWriteBreaches(db, { now });
+    },
+  },
   // History-wide completion ↔ report record invariants (integrity audit
   // 2026-09-02). closeout_failed_facts above reads yesterday only and skips
   // `pending` facts, so a missing record / token / tracker stamp / customer
@@ -685,6 +696,33 @@ async function deliver(options) {
   return out?.channel === 'in_app' ? { channel: 'in_app', id: out.id || null } : { channel: 'email', id: null };
 }
 
+// Plain-English owner bell headline + 1-sentence summary for the standing list
+// (owner 2026-12-14: one daily owner-visible summary for unclosed stops & money
+// checks; RECORD_KEY stays engineering/Activity). Obeys docs/admin-notifications.md:
+// <=60-char headline, single <=110-char summary, no FIX:/ISO dates/snake_case.
+function standingBellCopy(standing, report) {
+  const violated = standing.filter((r) => !r.ok && !r.unavailable).length;
+  const { total, unavailable } = report;
+  const issueWord = total === 1 ? 'issue' : 'issues';
+  const checkWord = (n) => (n === 1 ? 'check' : 'checks');
+  if (total > 0 && unavailable > 0) {
+    return {
+      headline: `Billing — ${total} money ${total === 1 ? 'item' : 'items'} & ${unavailable} check ${unavailable === 1 ? 'error' : 'errors'}`,
+      summary: `${total} open ${issueWord} across ${violated} ${checkWord(violated)}; ${unavailable} could not run.`,
+    };
+  }
+  if (unavailable > 0) {
+    return {
+      headline: `Billing — ${unavailable} money ${checkWord(unavailable)} could not run`,
+      summary: `${unavailable} standing ${checkWord(unavailable)} could not run; review the list.`,
+    };
+  }
+  return {
+    headline: `Billing — ${total} close-out & money ${total === 1 ? 'item' : 'items'}`,
+    summary: `${total} open ${issueWord} across ${violated} standing ${checkWord(violated)}.`,
+  };
+}
+
 // The standing list. Returns { posted, error, items, alertedAt, alertId }: the
 // last three are what the run state keeps. It never throws, so a failure
 // here cannot stop the records of the same run.
@@ -717,10 +755,27 @@ async function postStandingList(standing, state, { now, mailer, to, marked }) {
     title: 'lead-to-cash standing list',
     note: 'Standing list: one open alert. A new one replaces it when a check newly fails, or after a week. A clean run closes it.',
   });
+  const { headline, summary } = standingBellCopy(standing, report);
+  // nothingNew() already throttled unchanged runs; pass newCount >= 1 so
+  // ops-digest's 7-day ringGate rings on both newly failing checks and the
+  // 6.5-day weekly reminder instead of forcing the replacement row quiet.
+  const newCount = Math.max(1, items.filter((item) => !known.has(item)).length);
   try {
     const sent = await deliver({
       key: STANDING_KEY,
       subject: report.subject,
+      headline,
+      summary,
+      audience: 'owner',
+      count: report.total + report.unavailable,
+      newCount,
+      itemKeys: items,
+      metadata: {
+        who: 'person',
+        area: 'Billing',
+        severity: 'needs-you',
+        doneWhen: 'standing_checks_clean',
+      },
       html: report.html,
       text: report.text,
       link: '/admin/invoices',

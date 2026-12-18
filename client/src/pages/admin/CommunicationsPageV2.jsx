@@ -1,3 +1,6 @@
+import { usePhoneInbox, requestInboxPreview, unpackInboxPage } from "../../hooks/usePhoneInbox";
+import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import { useTabReady } from "../../hooks/useMobileTabTiming";
 // client/src/pages/admin/CommunicationsPageV2.jsx
 // Monochrome V2 of CommunicationsPage. Strict 1:1 on endpoints, payloads,
 // state shape, threading logic, unread tracking, and AI-draft flow.
@@ -66,6 +69,7 @@ import {
   recipientSearchQuery,
   resolveRecipientSelection,
 } from "../../lib/comms-recipient-search";
+import ConversationRecords from "../../components/admin/ConversationRecords";
 import GreetingNameNote, { useGreetingNameCheck } from "../../components/admin/GreetingNameCheck";
 import {
   EMPTY_THREAD_ASSIST,
@@ -90,6 +94,8 @@ import {
   SmsWaitBadge,
   useSmsInboxTriage,
 } from "../../components/admin/SmsInboxTriageControls";
+import PhoneInboxControls, { phoneInboxSections } from "../../components/admin/PhoneInboxControls";
+import "./staffInbox.css";
 import React, {
   Suspense,
   useState,
@@ -126,10 +132,12 @@ import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import InsertLinkSheet from "../../components/admin/InsertLinkSheet";
+import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 
 // Secondary channel tabs and the Customer 360 sheet stay out of the initial
 // SMS bundle so texting opens without loading Email, Calls, or Customer 360.
 const EmailPage = lazyPanel(() => import("./EmailPage"));
+const WorkQueue = lazyPanel(() => import("./WorkQueue"));
 const CallLogTabV2 = lazyPanel(() => import("./CallLogTabV2"));
 const TriageInboxTabV2 = lazyPanel(() => import("./TriageInboxTabV2"));
 const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
@@ -147,6 +155,7 @@ import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
   Badge,
   Button,
+  buttonStyles,
   Card,
   Checkbox,
   Dialog,
@@ -162,7 +171,7 @@ import {
 } from "../../components/ui";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
-import useSpeechDictation from "../../hooks/useSpeechDictation";
+import SmsDictationAssist, { useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import useSmsDraft from "../../hooks/useSmsDraft";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
 import { ActionFeedback } from "../../components/ui/ActionFeedback";
@@ -368,9 +377,11 @@ function findKnownWavesNumber(value) {
   return KNOWN_WAVES_NUMBERS.find((number) => phoneKey(number) === phoneKey(value)) || "";
 }
 
+const SIMPLE_TABS = { queue: WorkQueue, calls: CallLogTabV2, owed: OwedTabV2 };
 const TABS = [
-  // Primary tabs first so the top bar stays on Texts (SMS), Calls, Email + More.
+  // Only show primary tabs allowed by the verified role.
   { key: "sms", label: "SMS", Icon: MessageSquare },
+  { key: "queue", label: "Queue", Icon: Inbox, adminOnly: true },
   // Calls are owner-only (2026-10-02): a technician login gets no customer
   // calls — no call list, audio or transcript. The server refuses the reads.
   { key: "calls", label: "Calls", Icon: PhoneCall, adminOnly: true },
@@ -400,7 +411,7 @@ const TABS = [
     adminOnly: true,
   },
 ];
-const PRIMARY_TAB_KEYS = new Set(["sms", "calls", "email"]);
+const PRIMARY_TAB_KEYS = new Set(["sms", "queue", "calls", "email"]);
 // The Portal and Messenger tabs. Each summary endpoint's count rides in the tab label. Listed in
 // nav-insertion order: `after` names the anchor tabs, the first one present wins.
 //  - Portal: what customers asked for inside the customer portal and nobody answered.
@@ -486,10 +497,39 @@ export function mergeRefreshedLogPages(pages, loadedPageCount) {
   };
 }
 
-function mergeSmsMessages(existing, incoming) {
+function latestIncomingByThreadKey(incoming) {
+  const byKey = new Map();
+  for (const m of incoming) {
+    if (!m || m.customerId || m.linkedCustomerId) continue;
+    const key = smsMessageThreadKey(m);
+    const prev = byKey.get(key);
+    if (!prev || (Date.parse(m.createdAt) || 0) >= (Date.parse(prev.createdAt) || 0)) byKey.set(key, m);
+  }
+  return byKey;
+}
+
+function reconcileHouseholdFromIncoming(merged, incoming) {
+  const byKey = latestIncomingByThreadKey(incoming);
+  if (!byKey.size) return merged;
+  return merged.map((m) => {
+    if (!m || m.customerId || m.linkedCustomerId) return m;
+    const fresh = byKey.get(smsMessageThreadKey(m));
+    if (!fresh) return m;
+    const nextHc = fresh.householdContact || null;
+    if (!m.householdContact && !nextHc) return m;
+    return {
+      ...m,
+      householdContact: nextHc,
+      customerName: nextHc ? (fresh.customerName || m.customerName) : (fresh.customerName || null),
+    };
+  });
+}
+
+function mergeSmsMessages(existing, incoming, { reconcileHousehold = false } = {}) {
   const merged = [...new Map([...existing, ...incoming].map((message) => [message.id, message])).values()]
     .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
-  return reconcileIncomingTriageFields(merged, incoming);
+  const triaged = reconcileIncomingTriageFields(merged, incoming);
+  return reconcileHousehold ? reconcileHouseholdFromIncoming(triaged, incoming) : triaged;
 }
 
 function smsMessageThreadKey(message) {
@@ -721,45 +761,186 @@ function SpamLabel({ message }) {
   );
 }
 
+function mergeThreadIdentity(thread, m) {
+  const directId = m.linkedCustomerId || m.customerId;
+  const matchedHousehold = m.householdContact && (!directId || String(m.householdContact.customerId) === String(directId))
+    ? m.householdContact
+    : null;
+  if (directId || matchedHousehold) {
+    thread.customerId = m.customerId || null;
+    thread.linkedCustomerId = m.linkedCustomerId || null;
+    thread.householdContact = matchedHousehold;
+    thread.profileCustomerId = directId || matchedHousehold.customerId;
+    if (m.customerName) thread.customerName = m.customerName;
+    return;
+  }
+  if (thread.householdContact) {
+    thread.householdContact = null;
+    thread.profileCustomerId = null;
+    thread.customerName = m.customerName || null;
+  } else if (m.customerName) {
+    thread.customerName = m.customerName;
+  }
+}
+const profileCustomerIdOf = (t) => t.profileCustomerId || t.linkedCustomerId || t.customerId || t.householdContact?.customerId || null;
+function applyRefreshedHouseholdMessages(refreshedMessages, setMessages, loadData, searchRef) {
+  if (Array.isArray(refreshedMessages) && refreshedMessages.length) {
+    setMessages((prev) => mergeSmsMessages(prev, refreshedMessages, { reconcileHousehold: true }));
+  }
+  void loadData(searchRef.current, { refresh: true });
+}
+
+function ThreadLockNotice({ threadLock, onOverride }) {
+  if (!threadLock) return null;
+  return (
+    <div className="grid grid-cols-[1fr_auto] md:flex items-center gap-x-2 px-3 py-2 bg-zinc-50 border-hairline border-zinc-900 rounded-sm mb-3">
+      <Badge tone="strong" className="justify-self-start">Locked</Badge>
+      <span className="col-span-2 row-start-2 text-ui-label text-zinc-900 flex-1 min-w-0 break-words">
+        Replying from <strong>{threadLock.label}</strong>{" "}to continue
+        thread with {threadLock.contactPhone}
+      </span>
+      <Button
+        variant="ghost"
+        onClick={onOverride}
+        className="text-ui-body md:text-ui-caption min-h-[44px] md:min-h-0 inline-flex items-center px-2 text-ink-secondary underline hover:text-zinc-900 u-focus-ring"
+      >
+        Override
+      </Button>
+    </div>
+  );
+}
+
+// A phone thread can cover several accounts. Never seed a booking from
+// the displayed name, a household guess or only the newest message.
+function threadCustomerMatches({ thread, isAdmin, toNumber, selectedCustomerId }) {
+  const id = thread?.customerId;
+  if (!isAdmin || !id || !thread.customerName || !Array.isArray(thread.messages) || !thread.messages.length) return false;
+  if (!/^[A-Za-z0-9_-]+$/.test(id) || spamTagState(thread, { canAct: false }).spamTagged) return false;
+  if (selectedCustomerId && selectedCustomerId !== id) return false;
+  if (toNumber && smsThreadKey(toNumber) !== smsThreadKey(thread.contactPhone)) return false;
+  if (!thread.messages.every((message) => message.customerId === id
+    && (!message.linkedCustomerId || message.linkedCustomerId === id)
+    && (!message.householdContact || message.householdContact.customerId === id))) return false;
+  return true;
+}
+
+function threadBookingHref({ thread, ...identity }) {
+  if (!threadCustomerMatches({ thread, ...identity })) return null;
+  if (!thread.messages.some((message) => message.direction === "inbound")) return null;
+  const id = thread.customerId;
+  return `/admin/dispatch?tab=schedule&customer=${encodeURIComponent(id)}&chooseTime=1`;
+}
+
+// The composer can outlive the open conversation. Recheck the phone thread
+// after Text back as well, including other accounts on a shared number.
+function conversationLinks({ active, customer, isAdmin, thread, threads, toNumber, selectedCustomerId, recipient, context, busy }) {
+  const fallback = { composer: <SmsCustomerContextStrip threadContext={context} /> };
+  if (!active || customer || !isAdmin || !selectedCustomerId || !context || busy) return fallback;
+  const phone = phoneKey(toNumber);
+  if (phone.length !== 10 || recipient !== [selectedCustomerId, phone].join("|")) return {};
+  const match = thread || threads.find((item) => smsThreadKey(item.contactPhone) === smsThreadKey(toNumber));
+  if (!threadCustomerMatches({ thread: match, isAdmin, toNumber, selectedCustomerId })) return fallback;
+  if (match.messages.some((message) => message.inboxPreview)) return fallback;
+  const links = <ConversationRecords key={recipient} customerId={selectedCustomerId} context={context} />;
+  return thread ? { ...fallback, header: links } : { composer: <div className="mb-3">{links}</div> };
+}
+
+function BookVisitAction({ href, name }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()}
+      className={buttonStyles({ variant: "primary", density: "comfortable", className: "min-h-11 shrink-0 no-underline" })}>
+      Book visit<span className="sr-only"> for {name} in a new tab</span>
+    </a>
+  );
+}
+
+function ThreadBookingLink({ view, ...identity }) {
+  if (view !== "conversation") return null;
+  const href = threadBookingHref(identity);
+  if (!href) return null;
+  const { customerName } = identity.thread;
+  return (
+    <div className="mb-3 flex min-w-0 items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 bg-white p-2 pl-3">
+      <div className="min-w-0 break-words text-14 font-medium text-ink-primary">{customerName}</div>
+      <BookVisitAction href={href} name={customerName} />
+    </div>
+  );
+}
+
+function InboxRowActions({ thread, booking, displayName, children }) {
+  const href = booking && threadBookingHref({ ...booking, thread });
+  const preview = thread.lastMessage.length > 60 ? thread.lastMessage.slice(0, 60) + "…" : thread.lastMessage;
+  return (
+    <div className={cn("flex items-center gap-2", href && "flex-wrap")}>
+      <div className={cn("min-w-0 text-16 md:text-12 truncate leading-snug", href ? "basis-full" : "flex-1",
+        thread.unread ? "text-zinc-900" : "text-ink-secondary")}>
+        {preview || <span className="text-ink-tertiary italic">No messages</span>}
+      </div>
+      {href && <BookVisitAction href={href} name={displayName} />}
+      {children}
+    </div>
+  );
+}
+
+const PHONE_MESSAGE_BATCH = 24;
+
+function phoneReadingTarget(thread, compact) {
+  if (!compact) return null;
+  const visible = smsLikeThread(thread.messages.slice().reverse()).visible;
+  return (visible.find((m) => m.direction === "inbound" && !m.isRead) || visible.at(-1))?.id;
+}
+
+// Keep the whole thread for read status, replies and reactions. Anchor on an
+// ID so a background refresh cannot push a message off the top mid-read.
+function useConversationView(messages, compact, highlight, unread, olderHistory) {
+  const likeView = smsLikeThread(messages);
+  const { visible } = likeView;
+  const [firstId, setFirstId] = useState(() => {
+    // Opening marks rows read in the same render. The thread still has the original flag.
+    if (!compact || highlight || unread) return null;
+    return visible.length > PHONE_MESSAGE_BATCH ? visible.at(-PHONE_MESSAGE_BATCH).id : null;
+  });
+  useEffect(() => {
+    if (highlight || !compact) setFirstId(null);
+  }, [highlight, compact]);
+  const start = compact && !highlight && firstId != null ? visible.findIndex((m) => m.id === firstId) : 0;
+  if (start <= 0) return { ...likeView, olderHistory };
+  const count = Math.min(start, PHONE_MESSAGE_BATCH);
+  return {
+    ...likeView, visible: visible.slice(start),
+    earlier: (
+      <Button type="button" variant="secondary" className="staff-earlier min-h-11"
+        onClick={() => setFirstId(start === count ? null : visible[start - count].id)}>
+        Show {count} earlier {count === 1 ? "message" : "messages"}
+      </Button>
+    ),
+  };
+}
+
 function ConversationViewV2({
-  thread,
-  messages,
-  highlightMessageId,
-  onReply,
-  onBack,
-  onOpenProfile,
-  onMarkSpam,
-  onNotSpam,
-  onLiked, onTriageThread, triageDisabled, triageBusy,
+  thread, messages, highlightMessageId, onReply, onBack, onOpenProfile, compact, olderHistory, shortcuts,
+  onMarkSpam, onNotSpam, onLiked, onTriageThread, triageDisabled, triageBusy, isAdmin, onHouseholdChanged,
 }) {
   // "Call back" rides the owner-only call bridge: a technician gets no button.
   const canCall = useCanAccessCalls();
   const contactPhone = thread.contactPhone;
   const contactName = thread.customerName || contactPhone;
-  const canOpenProfile = !!(thread.customerName && thread.customerId);
-  // Only a thread with no customer behind it can be spam. customerId is
-  // the authoritative link (a linked customer can lack a display name);
-  // a customer's or open lead's number is refused server-side anyway. The
-  // action is about a SENDER, so a thread the office started by texting an
-  // unlinked number (outbound only, nothing ever received) does not offer it.
+  const profileCustomerId = profileCustomerIdOf(thread);
+  const canOpenProfile = !!(thread.customerName && profileCustomerId);
   const hasInbound = Array.isArray(thread.messages) && thread.messages.some((m) => m.direction === "inbound");
-  const canMarkSpam = !thread.customerId && !thread.customerName && !!contactPhone && hasInbound && typeof onMarkSpam === "function";
+  const canMarkSpam = !profileCustomerId && !thread.customerName && !!contactPhone && hasInbound && typeof onMarkSpam === "function";
   const { spamTagged, canNotSpam } = spamTagState(thread, { canAct: !!contactPhone && typeof onNotSpam === "function" });
   // Customer likes become badges on our quoted text, and the
   // customer's newest text gets the like button.
-  const likeView = smsLikeThread(messages);
+  const likeView = useConversationView(messages, compact, highlightMessageId, thread.unread, olderHistory);
   return (
     <div className="flex flex-col h-full">
-      <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-3 mb-4 pb-3 border-b border-hairline border-zinc-200">
+      <div className="staff-conversation-header flex flex-col md:flex-row md:flex-wrap md:items-center gap-2 md:gap-3 mb-4 pb-3 border-b border-hairline border-zinc-200">
         <div className="flex items-center gap-2 min-w-0 md:flex-1">
-          <Button size="sm" variant="secondary" onClick={onBack}>
-            Back
-          </Button>{" "}
+          <Button size="sm" variant="secondary" onClick={onBack}>Back</Button>
           <div className="min-w-0 flex-1">
             {canOpenProfile ? (
-              <button
-                type="button"
-                onClick={() => onOpenProfile(thread.customerId)}
+              <button type="button" onClick={() => onOpenProfile(profileCustomerId)}
                 className="text-14 font-medium text-zinc-900 truncate hover:underline text-left block max-w-full"
                 title="Open customer profile"
               >
@@ -823,8 +1004,11 @@ function ConversationViewV2({
             Text back
           </Button>{" "}
         </div>{" "}
+        {shortcuts}
       </div>{" "}
+      <HouseholdLinkStrip thread={thread} isAdmin={isAdmin} hasInbound={hasInbound} adminFetch={adminFetch} onChanged={onHouseholdChanged} />
       <div className="flex-1 md:max-h-[500px] md:overflow-y-auto flex flex-col gap-2">
+        {likeView.earlier}
         {likeView.visible.map((m) => {
           const isOut = m.direction === "outbound";
           const receipt = isOut
@@ -908,6 +1092,7 @@ function ConversationViewV2({
           );
         })}
       </div>{" "}
+      {likeView.olderHistory}
     </div>
   );
 }
@@ -1253,11 +1438,246 @@ function stripFocusReplyQuery() {
   } catch { /* ignore malformed URL */ }
 }
 
+const COMPOSER_QUERY_KEYS = ["phone", "draftId", "draft", "thread", "message", "fromNumber"];
+function hasComposerDeepLink(search) {
+  const query = new URLSearchParams(search);
+  return COMPOSER_QUERY_KEYS.some((key) => query.get(key)) || query.get("focus") === "reply";
+}
+
+export function isStaffComposerActive(s) {
+  return [
+    s.customer, s.activeThread, s.smsView === "conversation", s.deepLinkThreadKey, s.toNumber?.trim(),
+    s.toSearch?.trim(), s.toResults?.length, s.msgBody?.trim(), s.attachments?.length, s.loadedMessageDraft,
+    s.selectedAgentDraft, s.agentDraft, s.agentDraftLoading, s.translationAssist,
+    s.threadAssistDrafts?.length, s.recoveryWarning, s.sendResult, s.sending, s.uploading, s.compressing,
+    s.rewritingSms, s.aiDrafting, s.hearing, s.insertingResched, s.insertingReservice, s.insertingMoving,
+    s.insertingCustomerLink, s.showLinkSheet, s.showAttachSheet, s.threadLock, s.replyContext, s.sendTiming
+    && s.sendTiming !== "now", s.sendCustomAt, s.fromNumber?.trim(), s.selectedCustomerId,
+    s.insertedResched, s.insertedReservice, s.insertedMoving, Object.keys(s.insertedCustomerLinks ||
+    {}).length, hasComposerDeepLink(s.search), hasComposerDeepLink(typeof window !== "undefined" ?
+    window.location.search : ""),
+  ].some(Boolean);
+}
+// Activity counts should never hold up the inbox. Keep blocked numbers in the main request.
+async function startOptionalSmsStats({ abortRef, skip, isCurrent, loadStats, onResult }) {
+  if (skip) return;
+  abortRef.current?.abort();
+  const controller = new AbortController();
+  abortRef.current = controller;
+  const data = await loadStats(controller).catch(() => null);
+  if (abortRef.current === controller) abortRef.current = null;
+  if (!controller.signal.aborted && isCurrent()) onResult(data && !data.error ? data : null);
+}
+
+// Mark all read covers older texts too. Both layouts require a whole-list
+// snapshot, even when the current filter already changed during a refresh.
+function canMarkInboxRead({ smsIsTechnicianRole, hasMessages, smsSearch, smsFilter, statusFilter, smsLoadedScope }) {
+  return !smsIsTechnicianRole && hasMessages && !smsSearch.trim() && smsFilter === "all"
+    && (statusFilter === "all" || statusFilter === "unread")
+    && smsLoadedScope?.search === "" && smsLoadedScope.statusFilter !== "unanswered";
+}
+
+function SmsInboxToolbar({ phone, filters, search, composerForcedOpen, composerOpen, onToggleCompose, refreshing, onRefresh, loadError, statsError }) {
+  const compose = <Button variant="primary" className="md:hidden staff-inbox-new-text" aria-expanded={composerOpen} aria-controls="sms-compose-v2" onClick={onToggleCompose}>
+    {composerForcedOpen ? "View composer" : composerOpen ? "Hide composer" : "New text"}
+  </Button>;
+  const feedback = <>
+    {loadError && <ActionFeedback error onRetry={onRefresh}>{loadError}</ActionFeedback>}
+    {statsError && <ActionFeedback error>Activity counts are unavailable. Previously loaded counts may be out of date.</ActionFeedback>}
+  </>;
+  if (phone) return <>
+    <PhoneInboxControls compose={compose} search={search} filters={filters} refreshing={refreshing} onRefresh={onRefresh} />
+    {feedback}
+    {filters.listReadError && <ActionFeedback error className="mb-3">{filters.listReadError}</ActionFeedback>}
+  </>;
+  return <div className="mb-3 flex flex-wrap items-center gap-3 staff-inbox-toolbar">
+    {compose}
+    <Button variant="secondary" disabled={refreshing} onClick={onRefresh}>{refreshing ? "Refreshing…" : "Refresh messages"}</Button>
+    <span className="hidden md:inline text-14 text-ink-secondary">Updates automatically while this inbox is open.</span>
+    {feedback}
+  </div>;
+}
+
+function ConversationFilters({ count, canMarkAllRead, statusFilter, chipCounts, markAllReadFromList, bulkReadBusy, listReadError, onFilter }) {
+  return (
+    <>
+      <div className="flex items-center justify-between mb-3">
+        <div className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-secondary">
+          Conversations
+          <span className="ml-2 u-nums">
+            ({count})
+          </span>{" "}
+        </div>{" "}
+        {canMarkAllRead && (
+          <button
+            type="button"
+            onClick={markAllReadFromList}
+            disabled={bulkReadBusy}
+            className="u-focus-ring rounded-sm border-hairline border-zinc-300 bg-white px-3 min-h-[44px] md:min-h-[32px] text-14 text-zinc-900 hover:bg-zinc-50 disabled:opacity-50 disabled:hover:bg-white"
+          >
+            Mark all read
+          </button>
+        )}
+      </div>
+      {listReadError && <ActionFeedback error className="mb-3">{listReadError}</ActionFeedback>}
+      <div className="mb-3">
+        <label htmlFor="sms-thread-filter" className="sr-only">
+          Filter conversations
+        </label>
+        <Select
+          id="sms-thread-filter"
+          value={statusFilter}
+          onChange={(e) => onFilter(e.target.value)}
+        >
+          {[
+            { key: "all", label: "All", count: chipCounts.all },
+            { key: "unread", label: "Unread", count: chipCounts.unread },
+            {
+              key: "unanswered",
+              label: "Unanswered",
+              count: chipCounts.unanswered,
+            },
+            { key: "unknown", label: "Unknown", count: chipCounts.unknown },
+            { key: "spam", label: "Spam", count: chipCounts.spam },
+          ].map((opt) => (
+            <option key={opt.key} value={opt.key}>
+              {opt.label} ({opt.count})
+            </option>
+          ))}
+        </Select>
+      </div>
+    </>
+  );
+}
+
+function inboxLayout({ outlet, customer, smsView, threads, search, ...options }) {
+  const phone = outlet?.phoneLists && outlet.user?.role === "admin" && !customer && smsView === "threads";
+  const filters = { ...options, count: threads.length, canMarkAllRead: canMarkInboxRead(options) };
+  const sections = phone ? phoneInboxSections(threads, options.statusFilter) : null;
+  return {
+    toolbar: { phone, filters, search },
+    search: !phone && <div className="mb-3">
+      <input {...search} type="text" placeholder="Search all SMS by name, phone, or message text…"
+        className="w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 md:text-13 text-zinc-900 min-h-[44px] md:min-h-0 focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900" />
+    </div>,
+    listClass: phone ? "phone-inbox-list" : "p-5",
+    filters: phone ? !threads.length && sections[0] : <ConversationFilters {...filters} />,
+    section: (index) => phone ? sections[index] : <SmsThreadSectionHeader statusFilter={options.statusFilter} threads={threads} index={index} />,
+  };
+}
+
+function useInboxPosition({ outlet, place, inboxReady, smsView, smsLoadedScope, smsSearch, statusFilter, smsPage }) {
+  const ready = inboxReady && smsView === "threads" && smsLoadedScope?.search === smsSearch.trim()
+    && smsLoadedScope.statusFilter === statusFilter;
+  const rememberList = usePhoneListPosition(outlet, "communications", place, ready,
+    { statusFilter, search: smsSearch, pages: Math.min(3, smsPage) });
+  const compact = outlet?.phoneLists && !smsSearch.trim();
+  const showInboxBooking = ready && compact && statusFilter === "unanswered";
+  return { rememberList, showInboxBooking, compact };
+}
+
+// The list may show previews. Only complete threads can enter the reader.
+function useInboxThreads(inboxRows, blocked, hiddenReads) {
+  const threads = useMemo(() => {
+    const threadMap = {};
+    const sorted = [...inboxRows].sort(
+      (a, b) => new Date(a.createdAt) - new Date(b.createdAt),
+    );
+    const allNums = new Set(KNOWN_WAVES_NUMBERS);
+    sorted.forEach((m) => {
+      let contactPhone, ourNumber;
+      if (m.direction === "inbound") {
+        contactPhone = m.from;
+        ourNumber = m.to;
+      } else {
+        contactPhone = m.to;
+        ourNumber = m.from;
+      }
+      const key = smsThreadKey(contactPhone);
+      if (!threadMap[key]) {
+        threadMap[key] = {
+          contactPhone,
+          ourNumber,
+          customerName: m.customerName || null,
+          customerId: m.customerId || null,
+          linkedCustomerId: m.linkedCustomerId || null,
+          householdContact: m.householdContact || null,
+          messages: [],
+          lastMessage: null,
+          lastTimestamp: null,
+          lastDirection: null,
+          unread: false, inboxHandledAt: null, inboxHandledBy: null, inboxPinnedAt: null,
+        };
+      }
+      const thread = threadMap[key];
+      thread.messages.push(m);
+      mergeThreadIdentity(thread, m);
+      applyMessageTriageFields(thread, m);
+      if (ourNumber && allNums.has(ourNumber)) thread.ourNumber = ourNumber;
+      thread.lastMessage =
+        m.previewText || m.body ||
+        (Array.isArray(m.media) && m.media.length
+          ? `${m.media.length} photo${m.media.length === 1 ? "" : "s"}`
+          : "");
+      thread.lastTimestamp = m.createdAt;
+      thread.lastDirection = m.direction;
+    });
+    const threadList = Object.values(threadMap).map((t) => {
+      t.messages.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      const unansweredReply = unansweredSmsReply(t.messages);
+      t.unanswered = Boolean(unansweredReply);
+      if (unansweredReply) {
+        t.ourNumber = unansweredReply.businessLine;
+      }
+      t.unread = t.messages.some((m) => m.direction === "inbound" && !m.isRead && !hiddenReads.some((read) => pendingReadCovers(read, m)));
+      t.spamTagged = spamTagState(t, { canAct: false }).spamTagged;
+      return t;
+    });
+    threadList.sort(
+      (a, b) => new Date(b.lastTimestamp) - new Date(a.lastTimestamp),
+    );
+    return orderVisibleSmsThreads(threadList, blocked, smsThreadKey);
+  }, [inboxRows, blocked, hiddenReads]);
+  const completeThreads = useMemo(() => threads.filter((t) => !t.messages.some((m) => m.inboxPreview)), [threads]);
+  return { threads, completeThreads };
+}
+
+function OpeningConversation({ thread, active, route, onBack }) {
+  if (!active || route !== thread.route) return null;
+  const snippet = thread.lastMessage || "";
+  const inbound = thread.lastDirection === "inbound";
+  return (
+    <div className="space-y-3">
+      <Button variant="secondary" onClick={onBack}>Back to conversations</Button>
+      <section aria-busy="true" aria-label="Conversation preview" className="admin-waves-panel p-4">
+        <div className="flex items-center gap-3">
+          <span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-50 text-sky-700">{getInitials(thread.name)}</span>
+          <div className="min-w-0">
+            <h2 className="m-0 text-16 font-medium text-ink-primary [overflow-wrap:anywhere]">{thread.name}</h2>
+            <span className="text-14 text-ink-secondary">{inbound ? "Received" : "Outgoing"} · {timeAgo(thread.lastTimestamp)}</span>
+          </div>
+        </div>
+        {snippet && <p className="my-4 rounded-xl bg-zinc-50 p-3 text-16 text-ink-primary whitespace-pre-wrap [overflow-wrap:anywhere]">
+          {snippet.slice(0, 60)}{snippet.length > 60 ? "…" : ""}
+        </p>}
+        <div role="status" className="mt-3 text-14 text-ink-secondary">Opening conversation…</div>
+      </section>
+    </div>
+  );
+}
+
+function openingPreview(thread, route) {
+  const { lastMessage, lastDirection, lastTimestamp, contactPhone, customerName } = thread;
+  return { id: thread.messages[0].id, key: smsThreadKey(contactPhone), route,
+    name: customerName || contactPhone, lastMessage, lastDirection, lastTimestamp };
+}
+
 export function SmsTab({
   active,
   customer = null,
   customerMessages = [],
   customerReadScope = null,
+  customerHistoryPreview,
   customerHistoryError = "",
   feedbackEnabled = false,
   onRetryCustomerHistory,
@@ -1269,14 +1689,19 @@ export function SmsTab({
   // still gets the prefilled text/recipient, but sends as a plain manual
   // SMS — the AI draft stays pending for the owner (codex P2).
   const smsOutletContext = useOutletContext();
+  const place = usePhoneListReturn(smsOutletContext, "communications", !customer);
   const location = useLocation();
   const routeNeedsResponse = new URLSearchParams(location.search).get("needsResponse") === "true";
-  const smsIsAdminRole = smsOutletContext?.user?.role === "admin";
+  const staff = smsOutletContext?.user || {};
+  const smsIsAdminRole = staff.role === "admin";
   // Deferred sends are office-only: the server replays a queued text later with
   // no re-check of the sender's route, so a technician login only sends now.
   const smsIsTechnicianRole = smsOutletContext?.user?.role === "technician";
   const navigate = useNavigate();
-  const [messages, setMessages] = useState([]);
+  const [inboxRows, setMessages] = useState([]);
+  const messages = useMemo(() => inboxRows.filter((m) => !m.inboxPreview), [inboxRows]);
+  const [opening, setOpening] = useState(null);
+  const [readyToOpen, setReadyToOpen] = useState(null);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(!customer);
   const [smsLoadError, setSmsLoadError] = useState("");
@@ -1299,7 +1724,7 @@ export function SmsTab({
   // Carries the recipient (normalized phone) and customerId it was minted
   // for; a divergence between them and the live compose target invalidates
   // it (Codex #4623 P1) rather than riding along onto a different send.
-  const smsDraftOwnerId = smsOutletContext?.user?.id;
+  const smsDraftOwnerId = staff.id;
   const smsDraftRecipientKey = customer ? JSON.stringify([customer.id, smsThreadKey(toNumber)]) : toNumber.trim() ? smsThreadKey(toNumber) : "";
   const {
     selectedCustomerId, setSelectedCustomerId, fromNumber, setFromNumber, threadLock, setThreadLock,
@@ -1372,15 +1797,11 @@ export function SmsTab({
   // Delayed send: 'now' | 'tomorrow_8' | 'custom'. Mirrors invoice builder pattern.
   // Scheduled rows land in sms_log with status='scheduled' and are picked up by
   // the /5min cron in server/services/scheduler.js.
-  // GATE_SERVER_DICTATION: the mic records and our server transcribes (the
-  // customer's name is spelled right); words land after the mic stops.
-  const dictation = useSpeechDictation((text) => {
-    setMsgBody((b) => (b ? `${b} ${text}` : text));
-  }, { dictationContext: { customerId: selectedCustomerId } });
-  const { listening, supported: dictationSupported, toggle: toggleDictation, cancel: cancelDictation, starting: dictationStarting } =
-    dictation;
+  const smsComposerRef = useRef(null);
+  const smsDict = useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody, disabled: sending });
+  const { listening, supported: dictationSupported, toggle: toggleDictation, cancel: cancelDictation, starting: dictationStarting } = smsDict.dictation;
   // The mic is open, opening or its clip is being transcribed: words are on the way, so Send waits.
-  const hearing = listening || dictationStarting || dictation.uploading;
+  const hearing = listening || dictationStarting || smsDict.dictation.uploading;
   // Leaving the tab ends the mic: a recording stops (its words still land), and
   // a mic still waiting for the permission prompt never starts in the hidden tab.
   useEffect(() => {
@@ -1414,8 +1835,13 @@ export function SmsTab({
 
   // Threading
   const [smsView, setSmsView] = useState("threads");
+  const phoneInbox = usePhoneInbox(smsOutletContext, location, smsView, inboxRows);
   const [activeThread, setActiveThread] = useState(null);
-  const [smsSearch, setSmsSearch] = useState("");
+  const returnToThreads = useCallback(() => {
+    setSmsView("threads");
+    setActiveThread(null);
+  }, []);
+  const [smsSearch, setSmsSearch] = useState(place?.options.search ?? "");
   // Blocked senders (blocked_numbers). /log does not exclude them, so a
   // just-blocked thread would otherwise be rebuilt on reload and keep
   // counting in All / Unknown / Unanswered (codex #4213). A NANP block is
@@ -1427,7 +1853,7 @@ export function SmsTab({
     return new Set(numbers.map(smsThreadKey).filter((key) => key !== "unknown"));
   };
   // PR 4 — status filter chips, reply-from lock.
-  const initialStatusFilter = routeNeedsResponse ? "unanswered" : "all";
+  const initialStatusFilter = routeNeedsResponse ? "unanswered" : place?.options.statusFilter ?? "all";
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
   const statusFilterRef = useRef(initialStatusFilter);
   const routeLocationKeyRef = useRef(location.key);
@@ -1441,13 +1867,16 @@ export function SmsTab({
   const confirmedReadsRef = useRef([]);
   const [smsHasMore, setSmsHasMore] = useState(false);
   const [smsLoadingMore, setSmsLoadingMore] = useState(false);
-  const smsSearchRef = useRef("");
+  const smsSearchRef = useRef(smsSearch.trim());
   const smsLoadSeqRef = useRef(0);
   // Latest "To" box action: a search reply applies only if no keystroke or pick came after it.
   const toSearchSeqRef = useRef(0);
   const toSearchAbortRef = useRef(null);
   useEffect(() => () => toSearchAbortRef.current?.abort(), []);
   const smsRequestRef = useRef(null);
+  const smsStatsAbortRef = useRef(null);
+  const composerRef = useRef(null);
+  const [composeOpen, setComposeOpen] = useState(false);
   const activeThreadRef = useRef(activeThread);
   activeThreadRef.current = activeThread;
   // The activity counts are office-wide and admin-only on the server, so a
@@ -1456,6 +1885,7 @@ export function SmsTab({
   smsSkipsStatsRef.current = smsIsTechnicianRole;
   const approvalDraftRequestRef = useRef(0);
   const smsPageRef = useRef(1);
+  const returnPages = useRef(place?.options.pages);
   const smsLoadedSearchRef = useRef(null);
   const smsLoadedStatusFilterRef = useRef(null);
   const rewriteContextRef = useRef({
@@ -1568,6 +1998,8 @@ export function SmsTab({
     smsRequestRef.current?.abort();
     const controller = new AbortController();
     smsRequestRef.current = controller;
+    setOpening(options.open || null);
+    setReadyToOpen(null);
     setSmsRefreshing(true);
     const requestSeq = ++smsLoadSeqRef.current;
     const readSeqAtStart = readCommitSeqRef.current;
@@ -1577,6 +2009,8 @@ export function SmsTab({
     });
     if (normalizedSearch) params.set("search", normalizedSearch);
     if (requestedStatusFilter === "unanswered") params.set("needsResponse", "true");
+    const preview = requestInboxPreview(params, phoneInbox.current.enabled && requestedStatusFilter === "all",
+      options, smsLoadedSearchRef.current == null || (options.background && phoneInbox.current.previewsOnly));
     const logUrl = `/admin/communications/log?${params.toString()}`;
     const refreshesLoadedDataset = options.refresh
       && smsLoadedSearchRef.current === normalizedSearch
@@ -1585,7 +2019,7 @@ export function SmsTab({
       && requestedStatusFilter === "unanswered"
       && refreshesLoadedDataset
       ? Math.max(page, smsPageRef.current)
-      : page;
+      : options.returnPages || page;
     const loadedPagesRequest = loadedPageCount > page
       ? Promise.all(Array.from({ length: loadedPageCount }, (_, index) => {
         const pageParams = new URLSearchParams(params);
@@ -1638,20 +2072,19 @@ export function SmsTab({
         confirmedAbsentPeerKey: peerData.messages.length ? null : openKey,
       };
     });
+    const isCurrent = () => requestSeq === smsLoadSeqRef.current && normalizedSearch === smsSearchRef.current && requestedStatusFilter === statusFilterRef.current;
+    void startOptionalSmsStats({
+      abortRef: smsStatsAbortRef, skip: options.background || smsSkipsStatsRef.current, isCurrent,
+      loadStats: (controller) => adminFetch("/admin/communications/stats", { signal: controller.signal }),
+      onResult: (d) => { setSmsStatsError(!d); if (d) setStats(d); },
+    });
     return Promise.allSettled([
       logRequest,
-      options.background || smsSkipsStatsRef.current ? null : adminFetch("/admin/communications/stats", { signal: controller.signal }),
       options.background ? null : adminFetch("/admin/communications/blocked-numbers", { signal: controller.signal }),
-    ]).then(([logResult, statsResult, blockedResult]) => {
-      if (
-        controller.signal.aborted ||
-        requestSeq !== smsLoadSeqRef.current ||
-        normalizedSearch !== smsSearchRef.current ||
-        requestedStatusFilter !== statusFilterRef.current
-      ) {
-        return;
-      }
-      const logData = logResult.status === "fulfilled" ? logResult.value : null;
+    ]).then(([logResult, blockedResult]) => {
+      if (controller.signal.aborted || !isCurrent()) return;
+      const result = logResult.status === "fulfilled" ? logResult.value : null;
+      const logData = unpackInboxPage(result, preview);
       if (Array.isArray(logData?.messages) && !logData.error) {
         const retainHistory = refreshesLoadedDataset && requestedStatusFilter !== "unanswered";
         // Reads confirmed after this load started still hold on its rows.
@@ -1660,7 +2093,10 @@ export function SmsTab({
         const loaded = laterReads.length
           ? logData.messages.map((m) => (!m.isRead && laterReads.some((read) => pendingReadCovers(read.pending, m)) ? { ...m, isRead: true } : m))
           : logData.messages;
-        setMessages((prev) => append || retainHistory ? mergeSmsMessages(prev, loaded) : loaded);
+        setMessages((prev) => append || retainHistory
+          ? mergeSmsMessages(prev.filter((m) => !m.inboxPreview), loaded, { reconcileHousehold: !append })
+          : loaded);
+        if (options.open) setReadyToOpen(options.open);
         if (refreshesLoadedDataset && requestedStatusFilter === "unanswered" && !append) {
           const openPhone = activeThreadRef.current?.contactPhone;
           const openKey = openPhone ? smsThreadKey(openPhone) : "";
@@ -1683,20 +2119,16 @@ export function SmsTab({
         setSmsLoadError("Messages could not be refreshed. Any messages shown are from the last successful load.");
       }
       if (!options.background) {
-        if (!smsSkipsStatsRef.current) {
-          const statsData = statsResult.status === "fulfilled" ? statsResult.value : null;
-          setSmsStatsError(!statsData || !!statsData.error);
-          if (statsData && !statsData.error) setStats(statsData);
-        }
         const blockedData = blockedResult.status === "fulfilled" ? blockedResult.value : null;
         if (blockedData && Array.isArray(blockedData.numbers)) {
-          setBlocked(blockedFromNumbers(blockedData.numbers.map((b) => b.number)));
+          setBlocked(blockedFromNumbers(blockedData.numbers.filter((b) => b.blockType !== "silent_voicemail").map((b) => b.number)));
         }
       }
       setLoading(false);
     }).finally(() => {
       if (smsRequestRef.current !== controller) return;
       smsRequestRef.current = null;
+      setOpening(null);
       setSmsRefreshing(false);
     });
   }, [customer?.id]);
@@ -1707,17 +2139,17 @@ export function SmsTab({
     const nextFilter = routeNeedsResponse ? "unanswered" : "all";
     statusFilterRef.current = nextFilter;
     setStatusFilter(nextFilter);
-    setSmsView("threads");
-    setActiveThread(null);
+    returnToThreads();
     void loadData(smsSearchRef.current, { statusFilter: nextFilter });
-  }, [active, customer, loadData, location.key, routeNeedsResponse]);
+  }, [active, customer, loadData, location.key, routeNeedsResponse, returnToThreads]);
 
   useEffect(() => {
     smsSearchRef.current = smsSearch.trim();
     if (!active || customer) return;
     const t = setTimeout(() => {
-      loadData(smsSearch.trim(), { refresh: true });
-    }, 300);
+      loadData(smsSearch.trim(), { refresh: true, returnPages: returnPages.current });
+      returnPages.current = null;
+    }, smsSearch.trim() && !returnPages.current ? 300 : 0);
     return () => clearTimeout(t);
   }, [active, smsSearch, loadData]);
 
@@ -1733,6 +2165,7 @@ export function SmsTab({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
       smsRequestRef.current?.abort();
+      smsStatsAbortRef.current?.abort();
     };
   }, [active, customer?.id, loadData]);
 
@@ -1889,14 +2322,14 @@ export function SmsTab({
     if (bulkReadBusy) return;
     // The cutoff comes from the whole list only, never from search or Unanswered results still on screen.
     if (smsLoadedSearchRef.current !== "" || smsLoadedStatusFilterRef.current === "unanswered") return;
-    const readBefore = newestCreatedAt(messages);
+    const readBefore = newestCreatedAt(inboxRows);
     if (!readBefore) return;
     startListRead({ all: true, readBefore, blockedKeys: blocked, label: "Marked all texts read" });
   };
 
   const lastCustomerReadKeyRef = useRef(null);
   useEffect(() => {
-    if (!active || !customer) return;
+    if (!active || !customer || customerHistoryPreview) return;
     const messages = customerMessages.filter((message) => message.channel === "sms");
     const hasUnreadSms = messages.some((m) => m.direction === "inbound" && !m.isRead);
     const readKey = `${customer.id}|${customerReadScope?.readBefore || ""}|${(customerReadScope?.conversationIds || []).join(",")}`;
@@ -1912,7 +2345,7 @@ export function SmsTab({
         lastCustomerReadKeyRef.current = readKey;
       });
     }
-  }, [active, customer?.id, customerMessages, customerReadScope, markMessagesRead]);
+  }, [active, customer?.id, customerMessages, customerReadScope, customerHistoryPreview, markMessagesRead]);
 
   useEffect(() => {
     if (!active) return undefined;
@@ -3201,73 +3634,13 @@ export function SmsTab({
     }
   };
 
-  const threads = useMemo(() => {
-    const threadMap = {};
-    const sorted = [...messages].sort(
-      (a, b) => new Date(a.createdAt) - new Date(b.createdAt),
-    );
-    const allNums = new Set(KNOWN_WAVES_NUMBERS);
-    sorted.forEach((m) => {
-      let contactPhone, ourNumber;
-      if (m.direction === "inbound") {
-        contactPhone = m.from;
-        ourNumber = m.to;
-      } else {
-        contactPhone = m.to;
-        ourNumber = m.from;
-      }
-      const key = smsThreadKey(contactPhone);
-      if (!threadMap[key]) {
-        threadMap[key] = {
-          contactPhone,
-          ourNumber,
-          customerName: m.customerName || null,
-          customerId: m.customerId || null,
-          linkedCustomerId: m.linkedCustomerId || null,
-          messages: [],
-          lastMessage: null,
-          lastTimestamp: null,
-          lastDirection: null,
-          unread: false, inboxHandledAt: null, inboxHandledBy: null, inboxPinnedAt: null,
-        };
-      }
-      const thread = threadMap[key];
-      thread.messages.push(m);
-      if (m.customerName) thread.customerName = m.customerName;
-      if (m.customerId) thread.customerId = m.customerId;
-      if (m.linkedCustomerId) thread.linkedCustomerId = m.linkedCustomerId;
-      applyMessageTriageFields(thread, m);
-      if (ourNumber && allNums.has(ourNumber)) thread.ourNumber = ourNumber;
-      thread.lastMessage =
-        m.body ||
-        (Array.isArray(m.media) && m.media.length
-          ? `${m.media.length} photo${m.media.length === 1 ? "" : "s"}`
-          : "");
-      thread.lastTimestamp = m.createdAt;
-      thread.lastDirection = m.direction;
-    });
-    const threadList = Object.values(threadMap).map((t) => {
-      t.messages.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-      const unansweredReply = unansweredSmsReply(t.messages);
-      t.unanswered = Boolean(unansweredReply);
-      if (unansweredReply) {
-        t.ourNumber = unansweredReply.businessLine;
-      }
-      t.unread = t.messages.some((m) => m.direction === "inbound" && !m.isRead && !hiddenReads.some((read) => pendingReadCovers(read, m)));
-      t.spamTagged = spamTagState(t, { canAct: false }).spamTagged;
-      return t;
-    });
-    threadList.sort(
-      (a, b) => new Date(b.lastTimestamp) - new Date(a.lastTimestamp),
-    );
-    return orderVisibleSmsThreads(threadList, blocked, smsThreadKey);
-  }, [messages, blocked, hiddenReads]);
+  const { threads, completeThreads } = useInboxThreads(inboxRows, blocked, hiddenReads);
 
   const { triageBusyKey, handleTriageThread } = useSmsInboxTriage({ adminFetch, smsThreadKey, newestCreatedAt, setMessages, setListReadError, notifyUnreadChanged });
 
   useEffect(() => {
     if (!activeThread) return;
-    const nextThread = threads.find(
+    const nextThread = completeThreads.find(
       (t) => smsThreadKey(t.contactPhone) === smsThreadKey(activeThread.contactPhone),
     );
     if (nextThread && nextThread !== activeThread) {
@@ -3278,7 +3651,7 @@ export function SmsTab({
       setActiveThread(null);
       setSmsView("threads");
     }
-  }, [threads, activeThread?.contactPhone, statusFilter, smsHasMore]);
+  }, [completeThreads, activeThread?.contactPhone, statusFilter, smsHasMore]);
 
   // Deep-link from a notification: /admin/communications?thread=<customerId>
   // (a known sender; the sms_reply bell carries the customer id as its thread
@@ -3289,23 +3662,24 @@ export function SmsTab({
   // message when it is older than that page: the log is asked for the customer
   // and/or the sid (the server always includes the anchor row) and the result
   // is merged into, never over, what is loaded. Runs once, after the first load.
-  const threadDeepLinkDone = useRef(false);
+  // A second explicit selection can point to the same message after Back.
+  // Ordinary tab switches must not reopen a dismissed conversation.
+  const threadDeepLinkDone = useRef(null);
   const focusReplyPendingRef = useRef(hasFocusReplyQuery());
-  const smsComposerRef = useRef(null);
   const [deepLinkThreadKey, setDeepLinkThreadKey] = useState(null);
   useEffect(() => {
-    if (!active || customer || loading || threadDeepLinkDone.current) return;
-    threadDeepLinkDone.current = true;
+    if (!active || customer || loading || (threadDeepLinkDone.current &&
+      (!location.state?.fromWorkQueue || location.key === threadDeepLinkDone.current))) return;
+    threadDeepLinkDone.current = location.key;
     const params = new URLSearchParams(window.location.search);
-    const threadCustomerId = params.get("thread");
-    const messageSid = params.get("message");
+    const [threadCustomerId, messageSid] = [params.get("thread"), params.get("message")];
     if (!threadCustomerId && !messageSid) return;
     const ofCustomer = (t) => !threadCustomerId || (t.customerId && String(t.customerId) === String(threadCustomerId));
     const hasAnchor = (t) => t.messages.some((m) => m.twilioSid === messageSid);
     // The thread that holds the alerted message wins over the customer's
     // newest thread (a customer can text from more than one number).
-    const loaded = (messageSid && threads.find((t) => ofCustomer(t) && hasAnchor(t)))
-      || (threadCustomerId && threads.find(ofCustomer));
+    const loaded = (messageSid && completeThreads.find((t) => ofCustomer(t) && hasAnchor(t)))
+      || (threadCustomerId && completeThreads.find(ofCustomer));
     if (loaded && (!messageSid || hasAnchor(loaded))) {
       setDeepLinkThreadKey(smsThreadKey(loaded.contactPhone));
       return;
@@ -3326,7 +3700,7 @@ export function SmsTab({
           : loaded ? smsThreadKey(loaded.contactPhone) : smsMessageThreadKey(data.messages[0]));
       })
       .catch(() => { if (loaded) setDeepLinkThreadKey(smsThreadKey(loaded.contactPhone)); }); // the list is still there
-  }, [active, customer, loading, threads]);
+  }, [active, customer, loading, completeThreads, location.key, location.state]);
   // Open the thread once it is among the loaded ones, and bring the message
   // the alert was about (?message=<sid>) into view and briefly mark it; with
   // no sid, or one not in the thread, the newest message.
@@ -3334,7 +3708,7 @@ export function SmsTab({
   const [highlightMessageId, setHighlightMessageId] = useState(null);
   useEffect(() => {
     if (!deepLinkThreadKey) return;
-    const match = threads.find((t) => smsThreadKey(t.contactPhone) === deepLinkThreadKey);
+    const match = completeThreads.find((t) => smsThreadKey(t.contactPhone) === deepLinkThreadKey);
     if (!match) return;
     setDeepLinkThreadKey(null);
     const openedThread = { ...match };
@@ -3350,10 +3724,10 @@ export function SmsTab({
     // Opening reads the thread now, so a waiting list read of it can no longer be undone: send it.
     if (openedThread.messages.some((m) => pendingReadCovers(pendingReadRef.current, m))) void commitPendingReadRef.current();
     markMessagesRead(openedThread);
-  }, [deepLinkThreadKey, threads, markMessagesRead]);
+  }, [deepLinkThreadKey, completeThreads, markMessagesRead]);
   useEffect(() => {
     if (!scrollTargetRef.current || smsView !== "conversation" || !activeThread) return;
-    document.getElementById(`sms-message-${scrollTargetRef.current}`)?.scrollIntoView?.({ block: "center" });
+    document.getElementById(`sms-message-${scrollTargetRef.current}`)?.scrollIntoView?.({ block: "center", behavior: "instant" });
     scrollTargetRef.current = null;
   }, [smsView, activeThread]);
   useEffect(() => {
@@ -3433,8 +3807,7 @@ export function SmsTab({
       alert(`Could not mark spam: ${e.message}`);
       return;
     }
-    setSmsView("threads");
-    setActiveThread(null);
+    returnToThreads();
     notifyUnreadChanged();
     loadData(smsSearch);
   };
@@ -3450,8 +3823,7 @@ export function SmsTab({
       alert(`Could not undo spam: ${e.message}`);
       return;
     }
-    setSmsView("threads");
-    setActiveThread(null);
+    returnToThreads();
     notifyUnreadChanged();
     loadData(smsSearch);
   };
@@ -3466,13 +3838,10 @@ export function SmsTab({
 
   const handleThreadReply = (contactPhone, ourNumber, customerId = null, replyTo = null) => {
     if (sending || uploading || hearing) return;
+    setComposeOpen(true);
     selectSmsRecipient(contactPhone, ourNumber, customerId, replyTo);
-    setSmsView("threads");
-    setActiveThread(null);
-    setTimeout(() => {
-      const el = document.getElementById("sms-compose-v2");
-      if (el) el.scrollIntoView({ behavior: "smooth" });
-    }, 100);
+    returnToThreads();
+    setTimeout(() => composerRef.current?.scrollIntoView?.({ behavior: "smooth" }), 100);
   };
 
   const totalSent =
@@ -3499,7 +3868,9 @@ export function SmsTab({
     if (smsLoadingMore || !smsHasMore) return;
     setSmsLoadingMore(true);
     try {
-      await loadData(smsSearch.trim(), { page: smsPage + 1, append: true });
+      await loadData(smsSearch.trim(), inboxRows.some((m) => m.inboxPreview)
+        ? { returnPages: smsPage + 1 }
+        : { page: smsPage + 1, append: true });
     } finally {
       setSmsLoadingMore(false);
     }
@@ -3519,14 +3890,51 @@ export function SmsTab({
       </div>
     ) : null;
 
+  const inboxReady = active && !customer && !loading && !smsLoadError;
+  const { rememberList, showInboxBooking, compact } = useInboxPosition({
+    outlet: smsOutletContext, place, inboxReady, smsView, smsLoadedScope, smsSearch, statusFilter, smsPage,
+  });
+  useTabReady("communications", inboxReady);
+
+  function openConversation(thread) {
+    const openedThread = { ...thread };
+    scrollTargetRef.current = phoneReadingTarget(openedThread, compact);
+    setActiveThread(openedThread);
+    setSmsView("conversation");
+    selectSmsRecipient(thread.contactPhone, thread.ourNumber, thread.customerId);
+    if (openedThread.messages.some((m) => pendingReadCovers(pendingReadRef.current, m))) void commitPendingReadRef.current();
+    markMessagesRead(openedThread);
+  }
+
+  useEffect(() => {
+    if (!readyToOpen) return;
+    setReadyToOpen(null);
+    if (!active || sending || uploading || hearing || location.key !== readyToOpen.route || smsView !== "threads") return;
+    const match = completeThreads.find((t) => smsThreadKey(t.contactPhone) === readyToOpen.key
+      && t.messages.some((m) => m.id === readyToOpen.id));
+    if (match) openConversation(match);
+    else setSmsLoadError("This conversation changed. Refresh the inbox and try again.");
+  }, [readyToOpen]);
+
+  const pending = opening || readyToOpen;
+  if (pending) {
+    return <OpeningConversation thread={pending} active={active} route={location.key} onBack={() => {
+      smsRequestRef.current?.abort();
+      setOpening(null);
+      setReadyToOpen(null);
+    }} />;
+  }
   if (loading) {
     return (
-      <div className="p-10 text-center text-13 text-ink-secondary">
-        Loading communications…
-      </div>
+      <PhoneListPreview place={place}>
+        <PhoneListLoading>Loading communications…</PhoneListLoading>
+      </PhoneListPreview>
     );
   }
 
+  const recipientIdentity = { isAdmin: smsIsAdminRole, toNumber, selectedCustomerId };
+  const booking = showInboxBooking && recipientIdentity;
+  const nameStyle = booking ? "min-w-0 max-w-full whitespace-normal break-words" : "truncate";
   const linkBusy = sending || insertingResched || insertingReservice || !!insertingCustomerLink;
   const runSuggestedAction = (action) => dispatchSuggestedAction(action, {
     insertCustomerLink: handleInsertCustomerLink,
@@ -3534,23 +3942,53 @@ export function SmsTab({
     insertReserviceLink: handleInsertReserviceLink,
   });
 
+  const composerForcedOpen = isStaffComposerActive({
+    customer, activeThread, smsView, deepLinkThreadKey, toNumber, toSearch, toResults, msgBody, attachments,
+    loadedMessageDraft, selectedAgentDraft, agentDraft, agentDraftLoading, translationAssist,
+    threadAssistDrafts: threadAssist.drafts, recoveryWarning, sendResult, sending, uploading, compressing,
+    rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving,
+    insertingCustomerLink, showLinkSheet, showAttachSheet, threadLock, replyContext, sendTiming, sendCustomAt,
+    fromNumber, selectedCustomerId, insertedResched, insertedReservice, insertedMoving, insertedCustomerLinks,
+    search: location.search,
+  });
+  const composerOpen = composerForcedOpen || composeOpen;
+  const recordLinks = conversationLinks({
+    ...recipientIdentity, active, customer, thread: activeThread, threads, context: threadAssist.context,
+    recipient: translationRecipientRef.current, busy: [sending, uploading, hearing].some(Boolean),
+  });
+  const toggleCompose = () => (composerForcedOpen ? composerRef.current?.scrollIntoView?.({ block: "nearest" }) : setComposeOpen((open) => !open));
+
+  const layout = inboxLayout({
+    outlet: smsOutletContext, customer, smsView, threads: filteredThreads, hasMessages: inboxRows.length > 0,
+    smsIsTechnicianRole, smsSearch, smsFilter, statusFilter, smsLoadedScope, chipCounts, markAllReadFromList, bulkReadBusy, listReadError,
+    search: { value: smsSearch, onChange: (e) => {
+      smsSearchRef.current = e.target.value.trim();
+      setSmsSearch(e.target.value);
+    } },
+    onFilter: (nextFilter) => {
+      statusFilterRef.current = nextFilter;
+      setStatusFilter(nextFilter);
+      void loadData(smsSearchRef.current, { statusFilter: nextFilter });
+    },
+  });
+
   return (
-    <div>
+    <div className={customer ? undefined : "staff-inbox-sms"}>
       {customer && feedbackEnabled && customerHistoryError && (
         <ActionFeedback error onRetry={onRetryCustomerHistory} className="mb-3">
           {customerHistoryError}
         </ActionFeedback>
       )}
-      {!customer && <div className="mb-3 flex flex-wrap items-center gap-3">
-        <Button variant="secondary" disabled={smsRefreshing} onClick={() => loadData(smsSearchRef.current, { refresh: true })}>
-          {smsRefreshing ? "Refreshing…" : "Refresh messages"}
-        </Button>
-        <span className="text-14 text-ink-secondary">Updates automatically while this inbox is open.</span>
-        {smsLoadError && <ActionFeedback error onRetry={() => loadData(smsSearchRef.current, { refresh: true })}>{smsLoadError}</ActionFeedback>}
-        {smsStatsError && <ActionFeedback error>Activity counts are unavailable. Previously loaded counts may be out of date.</ActionFeedback>}
-      </div>}
+      {!customer && (
+        <>
+          <SmsInboxToolbar {...layout.toolbar} composerForcedOpen={composerForcedOpen} composerOpen={composerOpen} onToggleCompose={toggleCompose}
+            refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
+            loadError={smsLoadError} statsError={smsStatsError} />
+          <ThreadBookingLink view={smsView} thread={activeThread} {...recipientIdentity} />
+        </>
+      )}
       {/* Stats + auto-reply */}
-      {!customer && !smsIsTechnicianRole && (!smsStatsError || stats) && <div className="hidden md:flex items-center gap-2 mb-4 flex-wrap">
+      {!customer && !smsIsTechnicianRole && stats && <div className="hidden md:flex items-center gap-2 mb-4 flex-wrap">
         {" "}
         <StatCardV2
           label="Sent This Month"
@@ -3611,29 +4049,12 @@ export function SmsTab({
         />{" "}
       </div>}
       {/* Compose */}
-      <Card id="sms-compose-v2" className="p-5 mb-5">
+      <Card id="sms-compose-v2" className={cn("p-5 mb-5 staff-inbox-composer", !composerOpen && "staff-inbox-composer-collapsed")}>
         {recoveryWarning && <ActionFeedback error>{recoveryWarning}</ActionFeedback>}
-        <fieldset disabled={sending} className="m-0 min-w-0 border-0 p-0">
+        <fieldset ref={composerRef} disabled={sending} className="m-0 min-w-0 border-0 p-0">
         {" "}
         {customer && <h3 className="mb-4 text-18 font-medium">Text message</h3>}
-        {/* PR 4 — thread-reply lock banner */}
-        {threadLock && (
-          <div className="flex items-center gap-2 px-3 py-2 bg-zinc-50 border-hairline border-zinc-900 rounded-sm mb-3">
-            {" "}
-            <Badge tone="strong">Locked</Badge>{" "}
-            <span className="text-ui-label text-zinc-900 flex-1">
-              Replying from <strong>{threadLock.label}</strong>{" "}to continue
-              thread with {threadLock.contactPhone}
-            </span>{" "}
-            <Button
-              variant="ghost"
-              onClick={() => setThreadLock(null)}
-              className="text-ui-body md:text-ui-caption min-h-[44px] md:min-h-0 inline-flex items-center px-2 text-ink-secondary underline hover:text-zinc-900 u-focus-ring"
-            >
-              Override
-            </Button>{" "}
-          </div>
-        )}
+        <ThreadLockNotice threadLock={threadLock} onOverride={() => setThreadLock(null)} />
         <Field label={<>From{threadLock && " (locked to thread)"}</>} className="mb-3">
         <Select
           aria-label="Send from"
@@ -3784,7 +4205,7 @@ export function SmsTab({
           })()}
         </>}
         <fieldset disabled={!toNumber.trim()} className="m-0 min-w-0 border-0 p-0">
-        <SmsCustomerContextStrip threadContext={threadAssist.context} />
+        {recordLinks.composer}
         <SmsInlinePendingDrafts
           drafts={threadAssist.drafts}
           loadedMessageDraft={loadedMessageDraft}
@@ -3946,13 +4367,14 @@ export function SmsTab({
             data-own-mic="true"
             placeholder={listening ? "Listening…" : "Type your message…"}
             value={msgBody}
-            onChange={(e) => setMsgBody(e.target.value)}
+            onChange={(e) => { setMsgBody(e.target.value); smsDict.clearTransient(); }}
             readOnly={rewritingSms || sending}
             rows={3}
             className="w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 md:text-ui-body text-zinc-900 resize-y focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900"
           />
           </Field>
           <GreetingNameNote check={nameCheck} disabled={rewritingSms || sending} />
+          <SmsDictationAssist dict={smsDict} msgBody={msgBody} nameCheck={nameCheck} sendTiming={sendTiming} busyFlags={[sending, uploading, rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving, insertingCustomerLink]} onConfirmVoiceSend={handleSend} />
           <div className="mt-2 flex items-center gap-2">
             <Button
               variant="secondary"
@@ -3978,10 +4400,10 @@ export function SmsTab({
               <Button
                 variant={listening ? "danger" : "secondary"}
                 onClick={toggleDictation}
-                disabled={rewritingSms || dictation.uploading}
-                aria-busy={dictation.uploading || undefined}
-                aria-label={dictation.uploading ? "Transcribing" : listening ? "Stop dictation" : "Start voice dictation"}
-                title={dictation.uploading ? "Transcribing" : listening ? "Stop dictation" : "Start voice dictation"}
+                disabled={rewritingSms || smsDict.dictation.uploading}
+                aria-busy={smsDict.dictation.uploading || undefined}
+                aria-label={smsDict.dictation.uploading ? "Transcribing" : listening ? "Stop dictation" : "Start voice dictation"}
+                title={smsDict.dictation.uploading ? "Transcribing" : listening ? "Stop dictation" : "Start voice dictation"}
                 className={cn(
                   "sms-writing-tool ui-icon-action",
                   listening && "animate-pulse",
@@ -3994,6 +4416,7 @@ export function SmsTab({
                 )}
               </Button>
             )}
+            <Button variant="secondary" onClick={smsDict.insertParagraphBreak} disabled={smsDict.breakDisabled} aria-label="Insert paragraph break" title="Insert paragraph break" className="sms-writing-tool ui-icon-action font-semibold">¶</Button>
             {/* Insert Link — opens the searchable link library sheet: the
                 per-customer minted links, per-office review links, the whole
                 website, app stores, and socials. */}
@@ -4286,10 +4709,7 @@ export function SmsTab({
           {" "}
           <button
             type="button"
-            onClick={() => {
-              setSmsView("threads");
-              setActiveThread(null);
-            }}
+            onClick={returnToThreads}
             className={cn(
               "px-3.5 py-2.5 md:py-1 min-h-[44px] md:min-h-0 text-14 md:text-12 normal-case md:uppercase tracking-normal md:tracking-label rounded-xs u-focus-ring transition-colors",
               smsView === "threads" || smsView === "conversation"
@@ -4304,7 +4724,7 @@ export function SmsTab({
             onClick={() => {
               setSmsView("log");
               setActiveThread(null);
-              if (statusFilterRef.current === "unanswered") {
+              if (statusFilterRef.current === "unanswered" || inboxRows.some((m) => m.inboxPreview)) {
                 statusFilterRef.current = "all";
                 setStatusFilter("all");
                 void loadData(smsSearchRef.current, { statusFilter: "all" });
@@ -4321,20 +4741,7 @@ export function SmsTab({
           </button>{" "}
         </div>{" "}
       </div>
-      {/* Search */}
-      <div className="mb-3">
-        {" "}
-        <input
-          type="text"
-          placeholder="Search all SMS by name, phone, or message text…"
-          value={smsSearch}
-          onChange={(e) => {
-            smsSearchRef.current = e.target.value.trim();
-            setSmsSearch(e.target.value);
-          }}
-          className="w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 md:text-13 text-zinc-900 min-h-[44px] md:min-h-0 focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900"
-        />{" "}
-      </div>
+      {layout.search}
       {pendingRead && (
         <div
           role="status"
@@ -4349,88 +4756,26 @@ export function SmsTab({
       {/* Thread list / conversation / log */}
       {smsView === "conversation" && activeThread ? (
         <Card className="p-5">
-          {" "}
-          <ConversationViewV2
+          <ConversationViewV2 key={smsThreadKey(activeThread.contactPhone)}
+            shortcuts={recordLinks.header} compact={compact}
+            olderHistory={renderLoadMore("Load older SMS history")}
             thread={activeThread}
             messages={activeThread.messages.slice().reverse()}
             highlightMessageId={highlightMessageId}
-            onReply={handleThreadReply}
-            onBack={() => {
-              setSmsView("threads");
-              setActiveThread(null);
-            }}
+            onReply={handleThreadReply} onBack={returnToThreads}
             onOpenProfile={(id) => setSelected360Id(id)}
-            // Blocking a number is owner-only (2026-10-02); the server
-            // refuses a technician, so the button is not offered.
+            // The server only allows admins to block numbers.
             onMarkSpam={smsIsAdminRole ? handleTagSpam : undefined}
             onNotSpam={smsIsAdminRole ? handleNotSpam : undefined}
-            onLiked={handleLiked}
-            onTriageThread={handleTriageThread}
+            onLiked={handleLiked} onTriageThread={handleTriageThread}
             triageDisabled={smsIsTechnicianRole}
             triageBusy={triageBusyKey === smsThreadKey(activeThread.contactPhone)}
+            isAdmin={smsIsAdminRole} onHouseholdChanged={(refreshed) => applyRefreshedHouseholdMessages(refreshed, setMessages, loadData, smsSearchRef)}
           />{" "}
-          {renderLoadMore("Load older SMS history")}
         </Card>
       ) : smsView === "threads" ? (
-        <Card className="p-5">
-          {" "}
-          <div className="flex items-center justify-between mb-3">
-            {" "}
-            <div className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-secondary">
-              Conversations
-              <span className="ml-2 u-nums">
-                ({filteredThreads.length})
-              </span>{" "}
-            </div>{" "}
-            {/* Mark all read covers every text, including older ones not loaded yet, so it
-                shows on the whole list only, whatever the loaded rows hold. */}
-            {/* Office only: a technician reads one thread at a time. */}
-            {!smsIsTechnicianRole && messages.length > 0 && !smsSearch.trim() && smsFilter === "all" && (statusFilter === "all" || statusFilter === "unread")
-              && smsLoadedScope?.search === "" && smsLoadedScope.statusFilter !== "unanswered" && (
-              <button
-                type="button"
-                onClick={markAllReadFromList}
-                disabled={bulkReadBusy}
-                className="u-focus-ring rounded-sm border-hairline border-zinc-300 bg-white px-3 min-h-[44px] md:min-h-[32px] text-14 text-zinc-900 hover:bg-zinc-50 disabled:opacity-50 disabled:hover:bg-white"
-              >
-                Mark all read
-              </button>
-            )}
-          </div>
-          {listReadError && <ActionFeedback error className="mb-3">{listReadError}</ActionFeedback>}
-          {/* Status filter — one dropdown instead of a pill row so it
-              costs a single line on phones; counts ride in the labels. */}
-          <div className="mb-3">
-            <label htmlFor="sms-thread-filter" className="sr-only">
-              Filter conversations
-            </label>
-            <Select
-              id="sms-thread-filter"
-              value={statusFilter}
-              onChange={(e) => {
-                const nextFilter = e.target.value;
-                statusFilterRef.current = nextFilter;
-                setStatusFilter(nextFilter);
-                void loadData(smsSearchRef.current, { statusFilter: nextFilter });
-              }}
-            >
-              {[
-                { key: "all", label: "All", count: chipCounts.all },
-                { key: "unread", label: "Unread", count: chipCounts.unread },
-                {
-                  key: "unanswered",
-                  label: "Unanswered",
-                  count: chipCounts.unanswered,
-                },
-                { key: "unknown", label: "Unknown", count: chipCounts.unknown },
-                { key: "spam", label: "Spam", count: chipCounts.spam },
-              ].map((opt) => (
-                <option key={opt.key} value={opt.key}>
-                  {opt.label} ({opt.count})
-                </option>
-              ))}
-            </Select>
-          </div>
+        <Card className={layout.listClass}>
+          {layout.filters}
           <div className="md:max-h-[600px] md:overflow-y-auto">
             {filteredThreads.length === 0 ? (
               <div className="p-5 text-center text-13 text-ink-secondary">
@@ -4438,29 +4783,25 @@ export function SmsTab({
               </div>
             ) : (
               filteredThreads.map((t, i) => {
-                const preview = t.lastMessage
-                  ? t.lastMessage.length > 60
-                    ? t.lastMessage.slice(0, 60) + "…"
-                    : t.lastMessage
-                  : "";
                 const hasUnseen = t.unread;
                 const displayName = t.customerName || t.contactPhone;
-                const initials = getInitials(t.customerName || t.contactPhone);
+                const initials = getInitials(displayName);
                 return (
                   <React.Fragment key={smsThreadKey(t.contactPhone) || i}>
-                    <SmsThreadSectionHeader statusFilter={statusFilter} threads={filteredThreads} index={i} />
+                    {layout.section(i)}
                     <div
+                      data-place-id={t.messages.at(-1).id} data-place-name={t.customerName}
+                      data-place-detail={timeAgo(t.lastTimestamp)}
                       onClick={() => {
                         if (sending || uploading || hearing) return;
-                        const openedThread = { ...t };
-                        setActiveThread(openedThread);
-                        setSmsView("conversation");
-                        selectSmsRecipient(t.contactPhone, t.ourNumber, t.customerId);
-                        if (openedThread.messages.some((m) => pendingReadCovers(pendingReadRef.current, m))) void commitPendingReadRef.current();
-                        markMessagesRead(openedThread);
+                        rememberList();
+                        if (!completeThreads.includes(t)) {
+                          const open = openingPreview(t, location.key);
+                          void loadData(smsSearchRef.current, { open });
+                        } else openConversation(t);
                       }}
                       className={cn(
-                        "w-full text-left px-3.5 py-3.5 md:py-3 border-b border-hairline border-zinc-200 flex items-center gap-3 cursor-pointer",
+                        "staff-inbox-row w-full text-left px-3.5 py-3.5 md:py-3 border-b border-hairline border-zinc-200 flex items-center gap-3 cursor-pointer",
                         "hover:bg-zinc-50 transition-colors",
                         hasUnseen && "bg-zinc-50",
                       )}
@@ -4468,12 +4809,12 @@ export function SmsTab({
                       <div className="flex-shrink-0 flex items-center justify-center h-10 w-10 rounded-sm bg-zinc-100 text-zinc-900 text-14 font-bold u-nums" aria-hidden>{initials}</div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2 mb-0.5">
-                          <div className="flex items-center gap-1.5 min-w-0">
+                          <div className={cn("flex items-center gap-x-1.5 min-w-0", booking && "flex-wrap")}>
                             {t.customerName && t.customerId ? (
                               <button
                                 type="button"
                                 onClick={(e) => { e.stopPropagation(); setSelected360Id(t.customerId); }}
-                                className={cn("text-16 md:text-14 truncate hover:underline text-left text-zinc-900", hasUnseen ? "font-semibold" : "font-normal")}
+                                className={cn("text-16 md:text-14 hover:underline text-left text-zinc-900", nameStyle, hasUnseen ? "font-semibold" : "font-normal")}
                                 title="Open customer profile"
                               >
                                 {t.customerName}
@@ -4483,14 +4824,11 @@ export function SmsTab({
                             )}
                             <SmsWaitBadge waitLabel={t.waitLabel} />
                           </div>
-                          <span className="font-mono text-12 md:text-11 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>
+                          {!t.waitLabel && <span className="font-mono text-12 md:text-11 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>}
                         </div>
-                        <div className="flex items-center gap-2">
-                          <div className={cn("flex-1 min-w-0 text-16 md:text-12 truncate leading-snug", hasUnseen ? "text-zinc-900" : "text-ink-secondary")}>
-                            {preview || <span className="text-ink-tertiary italic">No messages</span>}
-                          </div>
+                        <InboxRowActions thread={t} displayName={displayName} booking={booking}>
                           <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={smsIsTechnicianRole} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} />
-                        </div>
+                        </InboxRowActions>
                       </div>
                       <div className="w-2 flex-shrink-0 flex justify-center">
                         {hasUnseen && <span className="block w-2 h-2 rounded-full bg-zinc-900" aria-label="Unread" />}
@@ -4550,6 +4888,7 @@ export function SmsTab({
                   msg={m}
                   onReply={(phone, from, customerId, replyTo) => {
                     if (sending || uploading || hearing) return;
+                    setComposeOpen(true);
                     selectSmsRecipient(phone, from, customerId, replyTo);
                     // The admin shell scrolls .admin-main, not the window —
                     // window.scrollTo() is a no-op here.
@@ -4655,6 +4994,7 @@ export default function CommunicationsPageV2() {
     [tabs, counts],
   );
   const activeTab = tabs.some((item) => item.key === tab) ? tab : "sms";
+  const SimpleTab = SIMPLE_TABS[activeTab];
   const inboxTab = INBOX_TABS.find(({ tab: { key } }) => key === activeTab);
   const smsParams = new URLSearchParams(location.search);
   const feedbackEnabled = smsParams.get("feedback") === "1";
@@ -4733,7 +5073,7 @@ export default function CommunicationsPageV2() {
     activeKey: activeTab,
     onSectionChange: selectTab,
     ariaLabel: "Communications section",
-    navGridClassName: "grid-cols-2 md:grid-cols-4",
+    navGridClassName: isAdminRole ? "grid-cols-2 md:grid-cols-5" : "grid-cols-2 md:grid-cols-4",
   };
 
   return (
@@ -4756,10 +5096,9 @@ export default function CommunicationsPageV2() {
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
         {smsVisited && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} feedbackEnabled={feedbackEnabled} /></div>}
-        {activeTab === "calls" && <CallLogTabV2 />}
+        {SimpleTab && <SimpleTab />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {inboxTab && <inboxTab.Component onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
-        {activeTab === "owed" && <OwedTabV2 />}
         {activeTab === "templates" && (
           <>
             {templateKind === "sms" ? (

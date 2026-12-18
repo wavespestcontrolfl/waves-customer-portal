@@ -7,7 +7,20 @@ const AUTO_ACTION_LABELS = {
   complaint: "Flagged urgent",
 };
 
+const UNLOGGED_INVOICE_REVIEW_LABELS = {
+  "invoice_detected:unauthenticated": "Invoice — check sender, not logged",
+  "invoice_detected:amount_mismatch": "Invoice — amount mismatch, not logged",
+  "invoice_detected:possible_duplicate": "Invoice — possible duplicate, not logged",
+  "invoice_detected:closed_period": "Invoice — closed period, not logged",
+};
+
 function newsletterActionNote(action) {
+  if (action === "owner_approved_unsub_confirmed_trashed") {
+    return { text: "Unsubscribed & trashed (approved)", needsReview: false };
+  }
+  if (action === "owner_approved_unsub_trashed") {
+    return { text: "Trashed (approved sender)", needsReview: false };
+  }
   if (action === "newsletter_kept") return { text: "Kept in inbox", needsReview: false };
   if (action === "operational_sender_skipped" || action.startsWith("newsletter_skipped_known_")) {
     return { text: "Known sender — kept", needsReview: false };
@@ -35,23 +48,33 @@ function spamActionNote(action) {
   return { text: "Blocked & trashed", needsReview: false };
 }
 
+const REGULATORY_ACTION_NOTES = {
+  regulatory_alerted: { text: "Owner alerted", needsReview: false },
+  regulatory_alert_pending: { text: "Alert retrying", needsReview: true },
+  regulatory_alert_stale_skipped: { text: "Older than 14d — no alert", needsReview: false },
+  regulatory_digest_only: { text: "Weekly gov summary", needsReview: false },
+};
+
+const APPROVED_CLEANUP_NOTES = {
+  owner_approved_unsub_confirmed_trashed: { text: "Unsubscribed & trashed (approved)", needsReview: false },
+  owner_approved_unsub_trashed: { text: "Trashed (approved sender)", needsReview: false },
+};
+
 // Returns { text, needsReview } or null.
 export function autoActionNote(email) {
   const classification = email?.classification;
   const action = String(email?.auto_action || "");
+  if (APPROVED_CLEANUP_NOTES[action]) return APPROVED_CLEANUP_NOTES[action];
   if (classification === "marketing_newsletter") return newsletterActionNote(action);
   if (classification === "spam") return spamActionNote(action);
-  if (classification === "regulatory") {
-    if (action === "regulatory_alerted") return { text: "Owner alerted", needsReview: false };
-    if (action === "regulatory_alert_pending") return { text: "Alert retrying", needsReview: true };
-    return null;
-  }
+  if (classification === "regulatory") return REGULATORY_ACTION_NOTES[action] || null;
   const label = AUTO_ACTION_LABELS[classification];
   if (!label) return null;
   if (classification === "vendor_invoice" && !email.expense_id) {
     // "Expense logged" needs positive evidence: a linked expense row.
-    return action === "invoice_detected:unauthenticated"
-      ? { text: "Invoice — check sender, not logged", needsReview: true }
+    const reviewText = UNLOGGED_INVOICE_REVIEW_LABELS[action];
+    return reviewText
+      ? { text: reviewText, needsReview: true }
       : { text: "Invoice — not logged", needsReview: false };
   }
   return { text: label, needsReview: false };

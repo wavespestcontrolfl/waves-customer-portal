@@ -7,7 +7,7 @@ import useAdminNavigation from '../../hooks/useAdminNavigation';
 import { markUsageSource } from '../../lib/adminUsage';
 import NotificationBell from '../NotificationBell';
 
-const rowClass = 'ui-control ui-action ui-control-compact flex w-full min-w-0 items-center gap-2 rounded text-left text-14 font-medium text-zinc-600 hover:bg-zinc-100 no-underline';
+const rowClass = 'admin-nav-item ui-control ui-action ui-control-compact flex w-full min-w-0 items-center gap-2.5 rounded-[10px] text-left text-14 font-medium no-underline';
 
 function UnreadPill({ count }) {
   if (!(count > 0)) return null;
@@ -20,7 +20,7 @@ function UnreadPill({ count }) {
 export function WorkspaceLink({ item, children, active, onNavigate, source = 'sidebar', className }) {
   const location = useLocation();
   return <Link to={item.path} aria-current={active ? 'page' : undefined}
-    className={cn(rowClass, active && 'bg-zinc-100 text-zinc-900', className)}
+    className={cn(rowClass, className)}
     onClick={(event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
       if (`${location.pathname}${location.search}${location.hash}` !== item.path) markUsageSource(source);
@@ -54,7 +54,7 @@ export function WorkspaceGroup({ group, onNavigate, unreadCount, source = 'sideb
     {group.id === 'communications' && <UnreadPill count={unreadCount} />}</>;
   const expansion = <ChevronDown size={16} aria-hidden className={cn('shrink-0 transition-transform', isExpanded && 'rotate-180')} />;
   return <div>
-    <div className={cn('flex items-stretch rounded', isActive && 'bg-zinc-100')}>
+    <div className={cn('flex items-stretch rounded-[10px]', isActive && 'admin-nav-group-active')}>
       {group.target ? <WorkspaceLink item={group.target} active={isActive && selection.itemId === group.target.id} onNavigate={onNavigate} source={source}>
         {label}
       </WorkspaceLink> : <Button variant="ghost" className={rowClass} aria-expanded={isExpanded} aria-controls={panelId} onClick={() => toggleGroup(group.id)}>
@@ -63,7 +63,7 @@ export function WorkspaceGroup({ group, onNavigate, unreadCount, source = 'sideb
       {group.target && hasChildren && <Button variant="ghost" aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${group.label}`} aria-expanded={isExpanded} aria-controls={panelId}
         onClick={() => toggleGroup(group.id)} className="shrink-0 !px-2 min-w-[36px] max-lg:min-w-11 [@media(any-pointer:coarse)]:min-w-11">{expansion}</Button>}
     </div>
-    {hasChildren && <div id={panelId} hidden={!isExpanded} className="ml-6 border-l border-zinc-200 pl-2">
+    {hasChildren && <div id={panelId} hidden={!isExpanded} className="admin-nav-children ml-6 border-l border-zinc-200 pl-2">
       {children.map((item) => <WorkspaceLink key={item.id} item={item} active={selection.itemId === item.id} onNavigate={onNavigate} source={source} className="!px-2" />)}
     </div>}
   </div>;
@@ -73,7 +73,7 @@ export function PinnedWorkspaceLinks({ onNavigate, source = 'sidebar' }) {
   const { pinnedItems, selection } = useAdminNavigation();
   if (!pinnedItems.length) return null;
   return <div role="group" aria-label="Pinned pages" className="mb-2">
-    <h2 className="m-0 px-3 pb-1 pt-2 text-14 font-normal text-zinc-500">Pinned</h2>
+    <h2 className="admin-nav-section-label m-0 px-3 pb-1 pt-2 text-14 font-medium">Pinned</h2>
     {pinnedItems.map((item) => <WorkspaceLink key={item.id} item={item} source={source} active={selection.itemId === item.id} onNavigate={onNavigate}>
       <Pin size={16} className="shrink-0" aria-hidden /><span>{item.label}</span>
     </WorkspaceLink>)}
@@ -86,9 +86,9 @@ export default function AdminWorkspaceNavigation({ user, sessionReady, onClose, 
   if (!navigation) return null;
   const { groups, darkMode, setDarkMode } = navigation;
   return <UiSurface density="compact" className="flex min-h-0 flex-1 flex-col text-zinc-900">
-    <div className="flex shrink-0 items-center gap-2 border-b border-zinc-200 px-3 py-3">
-      <img src="/waves-logo-ui.png" alt="Waves" className="h-7" />
-      <span className="text-16 font-medium" aria-hidden>Waves</span>
+    <div className="admin-brand-header flex shrink-0 items-center gap-2.5 border-b border-zinc-200 px-3.5 py-3">
+      <img src="/waves-logo-ui.png" alt="Waves" className="h-9 w-auto shrink-0" />
+      <span className="admin-brand-wordmark text-16 font-semibold" aria-hidden>Waves</span>
       <span className="flex-1" />
       <NotificationBell type="admin" sessionReady={sessionReady} />
     </div>
@@ -101,7 +101,7 @@ export default function AdminWorkspaceNavigation({ user, sessionReady, onClose, 
       {['Daily', 'Manage'].map((section) => {
         const entries = groups.filter((group) => group.section === section);
         return entries.length > 0 && <div key={section} role="group" aria-label={section} className="mb-2">
-          <h2 className="m-0 px-3 pb-1 pt-2 text-14 font-normal text-zinc-500">{section}</h2>
+          <h2 className="admin-nav-section-label m-0 px-3 pb-1 pt-2 text-14 font-medium">{section}</h2>
           {entries.map((group) => <WorkspaceGroup key={group.id} group={group} onNavigate={onClose} unreadCount={unreadCount} />)}
         </div>;
       })}

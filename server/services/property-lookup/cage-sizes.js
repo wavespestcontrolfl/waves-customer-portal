@@ -29,6 +29,9 @@ function areaOf(sqft) {
 const upper = (value) => String(value == null ? '' : value).trim().toUpperCase();
 const validFour = (value) => (FOUR_SIZES.includes(upper(value)) ? upper(value) : null);
 const hasLegacyKey = (profile) => !!profile && Object.prototype.hasOwnProperty.call(profile, 'poolCageLegacySize');
+// Property lookup defaults an unmeasured vision cage to MEDIUM and marks poolCageSizeInferred: true.
+// Whenever there is no positive county area, an inferred marker means the size is NOT confirmed.
+const isInferredCage = (profile) => Boolean(profile?.poolCageSizeInferred === true && areaOf(profile?.poolCageSqft) === null);
 
 // Today's bands: under 300 Small, 300 to 600 Medium, 601 to 900 Large, above Oversized.
 function fourBandCageSize(sqft) {
@@ -61,6 +64,7 @@ function fourSizeOf(profile) {
   if (!profile) return null;
   const fromArea = fourBandCageSize(profile.poolCageSqft);
   if (fromArea) return fromArea;
+  if (profile.poolCageSizeInferred === true) return null;
   const legacy = validFour(profile.poolCageLegacySize);
   if (legacy) return legacy;
   return hasLegacyKey(profile) ? null : validFour(profile.poolCageSize);
@@ -71,6 +75,7 @@ function twoSizeOf(profile) {
   if (!profile) return null;
   const fromArea = twoSizeFromArea(profile.poolCageSqft);
   if (fromArea) return fromArea;
+  if (profile.poolCageSizeInferred === true) return null;
   const fromFour = fourToTwo(fourSizeOf(profile));
   if (fromFour) return fromFour;
   const own = upper(profile.poolCageSize);
@@ -81,5 +86,5 @@ function twoSizeOf(profile) {
 const isHeldFourSize = (size) => size === 'LARGE' || size === 'OVERSIZED';
 
 module.exports = {
-  fourBandCageSize, twoSizeFromArea, fourToTwo, fourSizeOf, twoSizeOf, isHeldFourSize, validFour, hasLegacyKey,
+  fourBandCageSize, twoSizeFromArea, fourToTwo, fourSizeOf, twoSizeOf, isHeldFourSize, isInferredCage, validFour, hasLegacyKey,
 };

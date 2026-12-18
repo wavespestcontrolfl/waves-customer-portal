@@ -339,6 +339,13 @@ app.use('/api/public/blog-read-depth', require('./routes/public-blog-read-depth'
 // charge, reprice, delete data or spend money.
 app.use('/api/public/form-steps', require('./routes/public-form-steps'));
 
+// First-party paid Google Ads click logger (owner-approved 2026-12-17,
+// "build both, use fable and astra as advisors") — routes/public-visit-check.js.
+// Neutral path avoids ad-blocker filters. Mounted ABOVE global cors(), global
+// `/api/` limiter, and global body parsers; dark behind GATE_AD_PAID_CLICKS
+// (generic 404 before limiter/parser while off); ends in a terminal 404.
+app.use('/api/public/visit-check', require('./routes/public-visit-check'));
+
 // /book "Can't find a time?" preferred-time request (GATE_BOOK_PREFERRED_TIME,
 // dark). The guard (no-store/noindex/no-referrer headers + the generic
 // unknown-route 404 while the gate is off) is mounted ABOVE the global cors()
@@ -961,6 +968,7 @@ app.use('/api/admin/customers', require('./routes/admin-customer-turf-profile'))
 // Moving link routes: per-route requireAdmin, so technician paths on the shared prefix fall through.
 app.use('/api/admin/customers', require('./routes/admin-customer-moves'));
 app.use('/api/admin/customers/:customerId/consumer-notices', require('./routes/admin-consumer-notices'));
+app.use('/api/admin/customers/:customerId/documents', require('./routes/admin-customer-documents'));
 app.use('/api/admin/customers', adminCustomerRoutes);
 app.use('/api/admin/customer-duplicates', require('./routes/admin-customer-duplicates'));
 app.use('/api/admin/neighborhood-access', require('./routes/admin-neighborhood-access'));
@@ -982,6 +990,7 @@ app.use('/api/admin/service-outlines', adminServiceOutlineRoutes);
 app.use('/api/admin/estimates', require('./routes/admin-estimate-slots'));
 app.use('/api/admin/estimates', require('./routes/admin-estimate-misting-layout'));
 app.use('/api/admin/roof-entry-read', require('./routes/admin-roof-entry-read'));
+app.use('/api/admin/exclusion-imagery', require('./routes/admin-exclusion-imagery'));
 app.use('/api/admin/misting-records', require('./routes/admin-misting-records'));
 app.use('/api/admin/pipeline', require('./routes/admin-pipeline'));
 app.use('/api/admin/lookup', adminPropertyLookupRoutes);
@@ -1164,6 +1173,9 @@ app.use('/api/admin/triage', require('./routes/admin-triage'));
 app.use('/api/admin/contracts', require('./routes/admin-contracts'));
 app.use('/api/admin/document-templates', require('./routes/admin-document-templates'));
 app.use('/api/tech/staff-documents', require('./routes/tech-staff-documents'));
+// Mount BEFORE /api/admin/invoices so check-deposits routes aren't shadowed by /:id and
+// admin-invoices.js's Intelligence Bar read-catalog fingerprint stays untouched.
+app.use('/api/admin/invoices/check-deposits', require('./routes/admin-check-deposits'));
 app.use('/api/admin/invoices', require('./routes/admin-invoices'));
 app.use('/api/admin/billing-recovery', require('./routes/admin-billing-recovery'));
 app.use('/api/admin/payers', require('./routes/admin-payers'));

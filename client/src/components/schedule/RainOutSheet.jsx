@@ -38,14 +38,19 @@ const API_BASE = import.meta.env.VITE_API_URL || '/api';
 // on the detail sheet keeps the fee/notice machinery.
 const RAIN_REASONS = [
   { code: 'weather_rain', label: 'Rain' },
-  { code: 'weather_lightning', label: 'Lightning' },
-  { code: 'weather_wind', label: 'Wind' },
-  { code: 'weather_heat', label: 'Heat' },
+  { code: 'weather_lightning', label: 'Thunderstorms & lightning' },
+  { code: 'weather_flood', label: 'Flooding / flood watch' },
+  { code: 'weather_tropical', label: 'Tropical storm' },
+  { code: 'weather_hurricane', label: 'Hurricane' },
+  { code: 'weather_wind', label: 'High winds' },
+  { code: 'weather_heat', label: 'Extreme heat' },
 ];
 const EXTRA_REASONS = [
   { code: 'running_late', label: 'Running late' },
   { code: 'equipment_issue', label: 'Equipment trouble' },
   { code: 'tech_emergency', label: 'Emergency' },
+  { code: 'tech_sick', label: 'Tech sick' },
+  { code: 'tech_injury', label: 'Tech injury' },
   { code: 'customer_noshow', label: 'No-show' },
   // Single stop only, like No-show (server enforces gate_route_scope);
   // the SMS adds a portal nudge so the customer can put gate access on
@@ -338,6 +343,103 @@ function PickRow({ first, pick, active, onClick }) {
 
 // The text the customer gets, shown while the pick row is selected. The text
 // is fixed per reason, so there is no note box in this mode.
+function MoveSmsPreview({ first, previewBody, labelStyle }) {
+  if (!previewBody) return null;
+  return (
+    <div data-testid="quick-move-sms-preview" style={{ marginBottom: 14 }}>
+      <div style={labelStyle}>{`${first.toUpperCase()} GETS THIS TEXT`}</div>
+      <div style={{
+        background: '#FAFAFA', border: '0.5px solid #D4D4D8', borderRadius: 10, padding: '10px 12px',
+        fontSize: 14, color: '#18181B', whiteSpace: 'pre-line', overflowWrap: 'anywhere',
+      }}
+      >
+        {previewBody}
+      </div>
+    </div>
+  );
+}
+
+function noteFooterBudget(smsSeg, note, isCustomReason, overBudget) {
+  if (smsSeg && (isCustomReason || note.trim().length > 0 || overBudget)) {
+    const label = smsSeg.remaining >= 0 ? `${smsSeg.remaining} left` : `${-smsSeg.remaining} over`;
+    return { text: `${label} · 2-segment limit`, alert: overBudget };
+  }
+  return note.length > 0 ? { text: `${note.length}/${NOTE_MAX_CHARS}`, alert: false } : null;
+}
+
+function MoveNoteFooter({ smsSeg, note, isCustomReason, noteBlocked, noteBlockedCopy, overBudget, scope, routeCount }) {
+  let messageNode = null;
+  if (noteBlocked) {
+    messageNode = <span style={{ color: '#B91C1C' }}>{noteBlockedCopy}</span>;
+  } else if (overBudget) {
+    messageNode = <span style={{ color: '#B91C1C' }}>{ERROR_COPY.note_too_many_segments}</span>;
+  } else if (isCustomReason) {
+    messageNode = 'Sent as: "Hi {name}, " + your message, then the new time + link. Leave blank for the standard move text.';
+  } else if (scope === 'route' && routeCount > 0 && note.trim()) {
+    messageNode = "Note goes to this stop's customer only — the rest of the route gets the standard text.";
+  }
+  const budget = noteFooterBudget(smsSeg, note, isCustomReason, overBudget);
+  return (
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginTop: 4, fontSize: 14, color: '#71717A' }}>
+      <span>{messageNode}</span>
+      {budget && (
+        <span style={{ flexShrink: 0, color: budget.alert ? '#B91C1C' : '#71717A' }}>
+          {budget.text}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function MoveNotificationSection({
+  first, notify, onToggleNotify, smsSeg, note, onChangeNote,
+  isCustomReason, noteBlocked, noteBlockedCopy, overBudget, scope, routeCount, labelStyle,
+}) {
+  const fieldLabel = isCustomReason ? 'Your message (optional)' : 'Add a note to the text (optional)';
+  const placeholder = isCustomReason
+    ? 'Your message (optional) — the text already says hi, so skip the greeting; leave blank for the standard move text'
+    : 'Add a note to the text (optional) — added to the end of the message';
+  const borderColor = (noteBlocked || overBudget) ? '#DC2626' : '#D4D4D8';
+  return (
+    <>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: notify ? 10 : 18, cursor: 'pointer', fontSize: 14, color: '#18181B' }}>
+        <input type="checkbox" checked={notify} onChange={(e) => onToggleNotify(e.target.checked)} style={{ width: 18, height: 18 }} />
+        Text the customer about this move
+      </label>
+      {notify && (
+        <>
+          <MoveSmsPreview first={first} previewBody={smsSeg?.previewBody} labelStyle={labelStyle} />
+          <div style={{ marginBottom: 18 }}>
+            <textarea
+              value={note}
+              onChange={(e) => onChangeNote(e.target.value)}
+              maxLength={NOTE_MAX_CHARS}
+              rows={isCustomReason ? 3 : 2}
+              aria-label={fieldLabel}
+              placeholder={placeholder}
+              style={{
+                width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10,
+                fontSize: 14, border: `1px solid ${borderColor}`,
+                background: '#FFFFFF', color: '#18181B', fontFamily: 'inherit', resize: 'vertical',
+              }}
+            />
+            <MoveNoteFooter
+              smsSeg={smsSeg}
+              note={note}
+              isCustomReason={isCustomReason}
+              noteBlocked={noteBlocked}
+              noteBlockedCopy={noteBlockedCopy}
+              overBudget={overBudget}
+              scope={scope}
+              routeCount={routeCount}
+            />
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
 function PickPreview({ first, pick, reason, labelStyle }) {
   return (
     <>
@@ -626,13 +728,13 @@ export default function RainOutSheet({ service, onClose, onDone, allowRouteScope
   const selectedDate = selected?.date || null;
   const selectedStart = selected?.window?.start || null;
   const selectedEnd = selected?.window?.end || null;
-  // A preset note on a customer with no phone never sends (commit() skips
-  // the cap and moves the visit un-texted) — no counter, no Move lock.
+  // Fetch server-rendered SMS preview + 2-segment budget for every notified
+  // move (preset or custom) so staff always see the exact text before sending.
   const hasPhone = !!options?.service?.hasPhone;
-  const wantsCounter = isCustomReason ? customAvailable : (hasPhone && note.trim().length > 0);
+  const wantsCounter = isCustomReason ? customAvailable : hasPhone;
   useEffect(() => {
-    if (!(wantsCounter && notify && selectedDate && selectedStart)) {
-      setSmsSeg(null);
+    setSmsSeg(null);
+    if (!(wantsCounter && notify && !pickSelected && selectedDate && selectedStart)) {
       return undefined;
     }
     const controller = new AbortController();
@@ -658,8 +760,10 @@ export default function RainOutSheet({ service, onClose, onDone, allowRouteScope
       }
     }, 300);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [wantsCounter, reason, notify, note, selectedDate, selectedStart, selectedEnd, service.id]);
-  const overBudget = !!(smsSeg && !smsSeg.withinCap);
+  }, [wantsCounter, reason, notify, pickSelected, note, selectedDate, selectedStart, selectedEnd, service.id]);
+  // Preset moves with no typed note skip commit()'s pre-move note cap, so only
+  // lock Move when Custom is active or the operator actually typed a note.
+  const overBudget = !!(smsSeg && !smsSeg.withinCap && (isCustomReason || note.trim().length > 0));
 
   // Overlap advisory (owner ask 2026-08-12): every selection change —
   // preset OR custom time — re-checks the target against the schedule
@@ -1154,50 +1258,21 @@ export default function RainOutSheet({ service, onClose, onDone, allowRouteScope
             {pickSelected && <PickPreview first={first} pick={pick} reason={reason} labelStyle={sectionLabel} />}
 
             {!pickSelected && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: notify ? 10 : 18, cursor: 'pointer', fontSize: 14, color: '#18181B' }}>
-                <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} style={{ width: 18, height: 18 }} />
-                Text the customer a reply-to-adjust message
-              </label>
-            )}
-
-            {!pickSelected && notify && (
-              <div style={{ marginBottom: 18 }}>
-                <textarea
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  maxLength={NOTE_MAX_CHARS}
-                  rows={isCustomReason ? 3 : 2}
-                  aria-label={isCustomReason ? 'Your message (optional)' : 'Add a note to the text (optional)'}
-                  placeholder={isCustomReason
-                    ? 'Your message (optional) — the text already says hi, so skip the greeting; left blank, a standard update line is used'
-                    : 'Add a note to the text (optional) — added to the end of the message'}
-                  style={{
-                    width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10,
-                    fontSize: 14, border: `1px solid ${(noteBlocked || overBudget) ? '#DC2626' : '#D4D4D8'}`,
-                    background: '#FFFFFF', color: '#18181B', fontFamily: 'inherit', resize: 'vertical',
-                  }}
-                />
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginTop: 4, fontSize: 14, color: '#71717A' }}>
-                  <span>
-                    {noteBlocked
-                      ? <span style={{ color: '#B91C1C' }}>{noteBlockedCopy}</span>
-                      : overBudget
-                        ? <span style={{ color: '#B91C1C' }}>{ERROR_COPY.note_too_many_segments}</span>
-                        : isCustomReason
-                          ? 'Sent as: "Hi {name} - " + your message, then the new time + reschedule link. No need to greet them.'
-                          : (scope === 'route' && routeCount > 0 && note.trim()
-                            ? "Note goes to this stop's customer only — the rest of the route gets the standard text."
-                            : '')}
-                  </span>
-                  {smsSeg
-                    ? (
-                      <span style={{ flexShrink: 0, color: overBudget ? '#B91C1C' : '#71717A' }}>
-                        {smsSeg.remaining >= 0 ? `${smsSeg.remaining} left` : `${-smsSeg.remaining} over`} · 2-segment limit
-                      </span>
-                    )
-                    : note.length > 0 && <span style={{ flexShrink: 0 }}>{note.length}/{NOTE_MAX_CHARS}</span>}
-                </div>
-              </div>
+              <MoveNotificationSection
+                first={first}
+                notify={notify}
+                onToggleNotify={setNotify}
+                smsSeg={smsSeg}
+                note={note}
+                onChangeNote={setNote}
+                isCustomReason={isCustomReason}
+                noteBlocked={noteBlocked}
+                noteBlockedCopy={noteBlockedCopy}
+                overBudget={overBudget}
+                scope={scope}
+                routeCount={routeCount}
+                labelStyle={sectionLabel}
+              />
             )}
 
             <RainOutFooterActions

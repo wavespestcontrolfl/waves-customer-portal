@@ -337,3 +337,58 @@ describe('minutes rule', () => {
     expect(r.byMinutes).toBe(true);
   });
 });
+
+describe('same-service-family bounded tie-break (owner 2026-12-14)', () => {
+  const CUR_TIE = { ...CURRENT, detour_minutes: 20 };
+
+  test('matching-family day wins within <= 3 min drive swing; > 3 min raw drive saving still wins', () => {
+    // Same-family day saves 8 min (+1.5 => 9.5 eff) vs opposite-family day saves 10 min (-1.5 => 8.5 eff).
+    const close = rank([
+      { cand: dayMove({ date: '2026-12-02', detour_minutes: 10, service_family_tie: -1.5 }), sc: score(80) },
+      { cand: dayMove({ date: '2026-12-04', detour_minutes: 12, service_family_tie: 1.5 }), sc: score(80) },
+    ], { current: CUR_TIE });
+    expect(close.ranked.map((c) => c.date)).toEqual(['2026-12-04', '2026-12-02']);
+
+    // Opposite-family day saves 12 min (-1.5 => 10.5 eff) vs same-family day saves 8 min (+1.5 => 9.5 eff): raw drive wins.
+    const wider = rank([
+      { cand: dayMove({ date: '2026-12-02', detour_minutes: 8, service_family_tie: -1.5 }), sc: score(80) },
+      { cand: dayMove({ date: '2026-12-04', detour_minutes: 12, service_family_tie: 1.5 }), sc: score(80) },
+    ], { current: CUR_TIE });
+    expect(wider.ranked.map((c) => c.date)).toEqual(['2026-12-02', '2026-12-04']);
+  });
+
+  test('never qualifies a move that fails the raw drive floor', () => {
+    // Raw saving = 20 - 15 = 5 min (< 6 min floor), even with +1.5 family tie.
+    const r = rank([
+      { cand: dayMove({ date: '2026-12-04', detour_minutes: 15, service_family_tie: 1.5 }), sc: score(90) },
+    ], { current: CUR_TIE });
+    expect(r.qualifies).toBe(false);
+  });
+
+  test('neutral co-visits keep raw saving order, win on equal savings, and ranking stays transitive across all permutations', () => {
+    // Neutral co-visit saving 9 min must NOT beat a neutral ordinary candidate saving 10 min.
+    const neutral = rank([
+      { cand: dayMove({ date: '2026-12-01', detour_minutes: 11, same_tech_co_visit: true }), sc: score(80) }, // 9 min saved
+      { cand: dayMove({ date: '2026-12-02', detour_minutes: 10 }), sc: score(80) }, // 10 min saved
+    ], { current: CUR_TIE });
+    expect(neutral.ranked.map((c) => c.date)).toEqual(['2026-12-02', '2026-12-01']);
+
+    // On equal raw saving with matching/neutral ties, co-visit wins; across all 6 permutations ranking is strictly transitive.
+    const coVisit = { cand: dayMove({ date: '2026-12-01', detour_minutes: 10, same_tech_co_visit: true, service_family_tie: 1.5 }), sc: score(80) };
+    const sameFam = { cand: dayMove({ date: '2026-12-02', detour_minutes: 10, service_family_tie: 1.5 }), sc: score(80) };
+    const oppFam = { cand: dayMove({ date: '2026-12-04', detour_minutes: 10, service_family_tie: -1.5 }), sc: score(80) };
+
+    const perms = [
+      [coVisit, sameFam, oppFam],
+      [coVisit, oppFam, sameFam],
+      [sameFam, coVisit, oppFam],
+      [sameFam, oppFam, coVisit],
+      [oppFam, coVisit, sameFam],
+      [oppFam, sameFam, coVisit],
+    ];
+    for (const perm of perms) {
+      const r = rank(perm, { current: CUR_TIE });
+      expect(r.ranked.map((c) => c.date)).toEqual(['2026-12-01', '2026-12-02', '2026-12-04']);
+    }
+  });
+});

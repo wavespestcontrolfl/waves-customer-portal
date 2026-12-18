@@ -13,8 +13,12 @@
 jest.mock('../models/db', () => {
   const mockDb = jest.fn();
   mockDb.raw = jest.fn((sql, bindings) => ({ __raw: sql, bindings }));
+  mockDb.transaction = jest.fn(async (fn) => fn(mockDb));
   return mockDb;
 });
+jest.mock('../utils/customer-comms-lock', () => ({
+  lockSmsPhone: jest.fn(async () => {}),
+}));
 jest.mock('../config/feature-gates', () => ({
   isEnabled: jest.fn(() => true),
   voicemailTextCallerOnlyLive: jest.fn(() => false),
@@ -78,7 +82,7 @@ function makeBuilder(table) {
   }
   b.first = jest.fn(() => {
     const q = state.firstResults[table] || [];
-    const entry = q.length ? q.shift() : null;
+    const entry = q.length ? q.shift() : (table === 'leads' ? { phone: PHONE } : null);
     if (entry instanceof Error) return Promise.reject(entry);
     return Promise.resolve(entry);
   });
@@ -109,6 +113,7 @@ beforeEach(() => {
   state = { firstResults: {}, updateResults: {}, insertResults: {}, updates: [], inserts: [], deletes: [], insertError: {} };
   db.mockImplementation((table) => makeBuilder(table));
   db.raw.mockImplementation((sql, bindings) => ({ __raw: sql, bindings }));
+  db.transaction.mockImplementation(async (fn) => fn(db));
   isEnabled.mockReturnValue(true);
   voicemailTextCallerOnlyLive.mockReturnValue(false);
   // clearAllMocks does NOT reset mockResolvedValue implementations — restore
@@ -128,7 +133,7 @@ function args(overrides = {}) {
   return {
     leadId: LEAD_ID,
     extracted: { first_name: 'dana', matched_service: 'termite' },
-    call: { twilio_call_sid: 'CA-test-1' },
+    call: { twilio_call_sid: 'CA-test-1', direction: 'inbound', from_phone: PHONE },
     phone: PHONE,
     ...overrides,
   };

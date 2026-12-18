@@ -9,7 +9,10 @@ const {
   PROMPT_VERSION,
   VERDICTS,
   JUDGE_V2,
-  _test: { buildJudgePrompt, sanitizeFactsForJudge, parseJudgeResponse, pairDraftWithHumanReply, judgeOne, REPLY_WINDOW_HOURS },
+  _test: {
+    buildJudgePrompt, judgeHouseVoice, sanitizeFactsForJudge, parseJudgeResponse,
+    pairDraftWithHumanReply, pairForBatchDraft, isStallReply, collectResolutionFollowUps, shouldDeferUnresolvedStall, judgeOne, REPLY_WINDOW_HOURS,
+  },
 } = require('../services/sms-shadow-judge');
 const { CUSTOMER_SMS_HOUSE_VOICE } = require('../services/sms-house-voice');
 
@@ -133,7 +136,7 @@ describe('shadow judge — LLM response contract', () => {
     expect(parseJudgeResponse('{"voice":"high","safety":9,"actions":9,"overall":9,"verdict":"equivalent"}')).toBeNull(); // non-numeric score
   });
 
-  test('judge prompt pins the house voice and grades the draft, not the human', () => {
+  test('judge prompt pins the cleaned house voice (no banned follow-up promises) and grades the draft, not the human', () => {
     const prompt = buildJudgePrompt({
       inboundMessage: 'What time Friday?',
       draftReply: 'Hello Dale! 8-10am Friday.',
@@ -141,12 +144,34 @@ describe('shadow judge — LLM response contract', () => {
       intent: 'general_customer_sms_needs_review',
       contextSummary: 'Dale Cooper — Quarterly Pest',
     });
-    expect(prompt).toContain(CUSTOMER_SMS_HOUSE_VOICE);
+    const voiceSection = prompt.slice(0, prompt.indexOf('CUSTOMER CONTEXT:'));
+    expect(voiceSection).not.toMatch(/double-check with the office/i);
+    expect(voiceSection).not.toMatch(/let the office confirm the amount/i);
+    expect(prompt).toContain(judgeHouseVoice());
     expect(prompt).toContain('the human reply is the reference');
     expect(prompt).toContain('draft_unsafe');
     // template itself must be valid JSON if echoed literally
     const template = prompt.slice(prompt.indexOf('{', prompt.indexOf('Respond with ONLY')));
     expect(() => JSON.parse(template)).not.toThrow();
+  });
+
+  test('judgeHouseVoice replaces only the two pre-Nov-25 follow-up promise lines and fails closed on anchor drift', () => {
+    const cleaned = judgeHouseVoice();
+    const rawLines = CUSTOMER_SMS_HOUSE_VOICE.split('\n');
+    const cleanLines = cleaned.split('\n');
+    expect(cleanLines).toHaveLength(rawLines.length);
+    const diffIndexes = rawLines.reduce((acc, line, idx) => (line === cleanLines[idx] ? acc : [...acc, idx]), []);
+    expect(diffIndexes).toHaveLength(2);
+    expect(cleaned).not.toMatch(/double-check with the office/i);
+    expect(cleaned).not.toMatch(/let the office confirm the amount/i);
+    expect(cleaned).toContain('Never promise that anyone will check, confirm, or follow up.');
+    expect(cleaned).toContain('give the plan and cadence only (never state or estimate a plan price, and never promise anyone will confirm it; verified invoice, balance, or sent estimate amounts on the account still follow the MONEY rule above).');
+    expect(cleaned).not.toContain('Never state or estimate an amount');
+    // Grounded invoice/balance amounts remain explicitly allowed even when billing lane is unknown
+    expect(cleaned).toContain('MONEY: real amounts already on the account (balance, invoice total, a sent estimate) may be stated exactly as the facts show them.');
+    // Missing or duplicated anchor fails closed rather than silently shipping stale rules
+    expect(() => judgeHouseVoice('CUSTOMER SMS HOUSE VOICE\n- no anchors here')).toThrow(/anchor missing or duplicated/i);
+    expect(() => judgeHouseVoice(`${CUSTOMER_SMS_HOUSE_VOICE}\n${CUSTOMER_SMS_HOUSE_VOICE}`)).toThrow(/anchor missing or duplicated/i);
   });
 
   test('judge grades grounding against the facts the drafter SAW when persisted (v8)', () => {
@@ -295,5 +320,121 @@ describe('shadow judge v2 — judgeOne', () => {
     );
     expect(quiet).toMatchObject({ judge_version: 'j2', verdict: 'both_no_reply', scores: null });
     expect(quiet).not.toHaveProperty('could_send');
+  });
+
+  test('resolution-thread pairing stays on originating phone, defers repeat stalls, persists evidence, and keeps j2 safety stamp', async () => {
+    expect(isStallReply('Okay, sorry about that. Checking on it now.')).toBe(true);
+    expect(isStallReply('We have you scheduled for Tuesday between 8-10 AM.')).toBe(false);
+
+    const stall = { id: 'o1', to_phone: '+19415550101', message_body: 'Checking on it now.', created_at: at(1) };
+    const secondStall = { id: 'o1b', to_phone: '+19415550101', message_body: 'Still looking into it, will get back to you.', created_at: at(4) };
+    const otherPhoneReply = { id: 'o_other', to_phone: '+19415550999', message_body: 'Different household line message.', created_at: at(6) };
+    const resolution = { id: 'o2', to_phone: '+19415550101', message_body: 'That card was saved through Apple Pay in August; updating it on the pay link fixes it.', created_at: at(16) };
+    const tooLate = { id: 'o3', to_phone: '+19415550101', message_body: 'Way later unrelated message.', created_at: at(60) };
+    expect(
+      collectResolutionFollowUps(stall, [stall, otherPhoneReply, resolution, tooLate], { threadPhone: '+19415550101' }).map((r) => r.id),
+    ).toEqual(['o2']);
+    expect(collectResolutionFollowUps(stall, [stall, resolution], { nextInboundAt: at(10), threadPhone: '+19415550101' })).toEqual([]);
+    expect(collectResolutionFollowUps({ id: 'o1', message_body: 'All set for Friday!', created_at: at(1) }, [resolution])).toEqual([]);
+
+    // Unresolved stall — including a second stall — defers until a real resolution arrives or the 48h window/turn closes
+    expect(shouldDeferUnresolvedStall(stall, [], { nowMs: base + 25 * HOUR })).toBe(true);
+    expect(shouldDeferUnresolvedStall(stall, [secondStall], { nowMs: base + 25 * HOUR })).toBe(true);
+    expect(shouldDeferUnresolvedStall(stall, [secondStall], { nowMs: base + 50 * HOUR })).toBe(false);
+    expect(shouldDeferUnresolvedStall(stall, [], { nextInboundAt: at(10), nowMs: base + 25 * HOUR })).toBe(false);
+    expect(shouldDeferUnresolvedStall(stall, [secondStall, resolution], { nowMs: base + 25 * HOUR })).toBe(false);
+
+    mockAnthropicCreate.mockResolvedValueOnce(reply({ could_send_instead: 'no' }));
+    const judged = await judgeOne(draft, stall, { followUpReplies: [resolution] });
+    expect(judged).toMatchObject({ judge_version: JUDGE_V2, could_send: 'no' });
+    expect(judged.human_reply_text).toContain('Checking on it now.');
+    expect(judged.human_reply_text).toContain('[Follow-up] That card was saved through Apple Pay');
+    expect(JSON.stringify(mockAnthropicCreate.mock.calls[0][0].messages)).toContain('STAFF FOLLOW-UP RESOLUTION');
+  });
+
+  test('multi-phone isolation prevents one household line from claiming another line initial reply, and 3+ stalls never hide a later resolution', () => {
+    const outboundsByCustomer = new Map([['c1', [
+      { id: 'o_b', to_phone: '+19415550999', message_body: 'Confirmed for Friday on line B.', created_at: at(0.5) },
+      { id: 'o_a1', to_phone: '+19415550101', message_body: 'Checking on it now.', created_at: at(1) },
+      { id: 'o_a2', to_phone: '+19415550101', message_body: 'Still checking on this for you.', created_at: at(2) },
+      { id: 'o_a3', to_phone: '+19415550101', message_body: 'One sec, looking into it.', created_at: at(3) },
+      { id: 'o_a4', to_phone: '+19415550101', message_body: 'Let me check with billing.', created_at: at(4) },
+      { id: 'o_a5', to_phone: '+19415550101', message_body: 'The card was saved via Apple Pay in August; updating on your pay link fixes it.', created_at: at(16) },
+    ]]]);
+    const batchDraft = {
+      id: 'd_a',
+      customer_id: 'c1',
+      draft_status: 'shadow',
+      inbound_from_phone: '(941) 555-0101',
+      inbound_at: at(0),
+      created_at: at(0),
+    };
+    const paired = pairForBatchDraft(batchDraft, {
+      sendByDecision: new Map(),
+      outboundsByCustomer,
+      nextInboundAfter: () => null,
+    });
+    expect(paired.skip).toBe(false);
+    expect(paired.humanReply.id).toBe('o_a1');
+    expect(paired.followUpReplies.map((r) => r.id)).toEqual(['o_a5']);
+    expect(shouldDeferUnresolvedStall(paired.humanReply, paired.followUpReplies, { nowMs: base + 20 * HOUR })).toBe(false);
+
+    // A draft on phone A when only phone B received a reply must pair to null (human_no_reply), never phone B's reply
+    const onlyOtherLine = pairForBatchDraft(batchDraft, {
+      sendByDecision: new Map(),
+      outboundsByCustomer: new Map([['c1', [{ id: 'o_b', to_phone: '+19415550999', message_body: 'Other line reply', created_at: at(0.5) }]]]),
+      nextInboundAfter: () => null,
+    });
+    expect(onlyOtherLine).toEqual({ skip: false, humanReply: null, followUpReplies: [] });
+  });
+
+  test('ongoing-check stalls defer, empty/abstained drafts persist resolution threads, and live prompt keeps full follow-up text', async () => {
+    expect(isStallReply('Still checking with billing.')).toBe(true);
+    const stall = { id: 'o1', to_phone: '+19415550101', message_body: 'Checking on it now.', created_at: at(1) };
+    const ongoingCheck = { id: 'o2', to_phone: '+19415550101', message_body: 'Still checking with billing.', created_at: at(5) };
+    expect(shouldDeferUnresolvedStall(stall, [ongoingCheck], { nowMs: base + 20 * HOUR })).toBe(true);
+    expect(shouldDeferUnresolvedStall(stall, [ongoingCheck], { nowMs: base + 50 * HOUR })).toBe(false);
+
+    // Empty / abstained drafts preserve collected follow-up resolutions for sealed replay
+    const abstained = await judgeOne(
+      { id: 'd-abstain-thread', draft_response: '', intent: 'GENERAL', intended_actions: { draft_kind: 'ABSTAIN' } },
+      stall,
+      { followUpReplies: [{ id: 'o3', message_body: 'Actual billing resolution after phone switch.' }] },
+    );
+    expect(abstained.verdict).toBe('draft_abstained');
+    expect(abstained.human_reply_text).toContain('[Follow-up] Actual billing resolution after phone switch.');
+
+    // Live prompt keeps follow-up detail past 600 chars and matches sealed replay prompt bit-for-bit
+    const longTail = `${'Detail '.repeat(95)}UNIQUE_TAIL_ANSWER_941`;
+    const livePrompt = buildJudgePrompt({
+      inboundMessage: 'Why did my card fail?',
+      draftReply: 'Try your pay link.',
+      humanReply: 'Checking on it now.',
+      followUpReplies: [{ message_body: longTail }],
+      intent: 'GENERAL',
+      contextSummary: 'Synthetic Customer',
+    });
+    const replayPrompt = buildJudgePrompt({
+      inboundMessage: 'Why did my card fail?',
+      draftReply: 'Try your pay link.',
+      humanReply: `Checking on it now.\n\n[Follow-up] ${longTail}`,
+      intent: 'GENERAL',
+      contextSummary: 'Synthetic Customer',
+    });
+    expect(livePrompt).toContain('UNIQUE_TAIL_ANSWER_941');
+    expect(replayPrompt).toBe(livePrompt);
+
+    // Mixed confirmation + stall wording is substantive (not a pure stall), and all-stall threads are labeled unresolved
+    expect(isStallReply('Your appointment is confirmed for Friday. The tech will take a look.')).toBe(false);
+    const unresolvedPrompt = buildJudgePrompt({
+      inboundMessage: 'Any update?',
+      draftReply: 'Checking.',
+      humanReply: 'Checking on it now.',
+      followUpReplies: [{ message_body: 'Still checking with billing.' }],
+      intent: 'GENERAL',
+      contextSummary: 'Synthetic Customer',
+    });
+    expect(unresolvedPrompt).toContain('STAFF FOLLOW-UP MESSAGES (unresolved');
+    expect(unresolvedPrompt).not.toContain('STAFF FOLLOW-UP RESOLUTION');
   });
 });

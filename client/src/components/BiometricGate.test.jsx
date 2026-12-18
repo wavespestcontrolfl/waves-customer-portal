@@ -4,11 +4,11 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const platformState = vi.hoisted(() => ({ platform: 'ios', listeners: [] }));
+const platformState = vi.hoisted(() => ({ platform: 'ios', listeners: [], hasSession: true }));
 
 vi.mock('../native/platform', () => ({
   isNativeApp: () => true,
-  hasSessionToken: () => true,
+  hasSessionToken: () => platformState.hasSession,
   nativePlatform: () => platformState.platform,
 }));
 vi.mock('../native/biometric', () => ({
@@ -26,12 +26,14 @@ vi.mock('@capacitor/app', () => ({
   },
 }));
 
-import BiometricGate, { UNLOCK_GRACE_MS } from './BiometricGate';
+import BiometricGate, { UNLOCK_GRACE_MS, UNLOCK_GRACE_STORAGE_KEY } from './BiometricGate';
 import CustomerDialogHost, { showCustomerAlert } from './brand/CustomerDialogHost';
 import { handleAndroidBackButton, _resetNativeBackButtonForTests } from '../native/nativeBackButton';
 
 beforeEach(async () => {
+  sessionStorage.clear();
   platformState.platform = 'ios';
+  platformState.hasSession = true;
   platformState.listeners.length = 0;
   const { authenticateBiometric } = await import('../native/biometric');
   authenticateBiometric.mockReset();
@@ -197,4 +199,68 @@ it('minimizes the app on Android Back while locked instead of dismissing the loc
   expect(result).toBe('handled');
   await vi.waitFor(() => expect(App.minimizeApp).toHaveBeenCalledTimes(1));
   expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
+
+it('renders the transparent cutout UI logo instead of the opaque square PWA icon tile', () => {
+  render(
+    <BiometricGate>
+      <div data-testid="account-content">Private account details</div>
+    </BiometricGate>,
+  );
+
+  const lock = screen.getByRole('dialog', { name: /Waves is locked/i });
+  const logo = lock.querySelector('img');
+  expect(logo).toBeInTheDocument();
+  expect(logo).toHaveAttribute('src', '/waves-logo-ui.png');
+  expect(logo).not.toHaveAttribute('src', '/waves-logo-512.png');
+});
+
+it('preserves unlocked state across an in-session reload within 5 minutes, but fails closed when expired, rolled back, or signed out', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-15T12:00:00Z'));
+  const { authenticateBiometric } = await import('../native/biometric');
+  authenticateBiometric.mockResolvedValue(true);
+
+  // Fresh in-session grace timestamp (2 min old) skips re-prompting on reload.
+  sessionStorage.setItem(UNLOCK_GRACE_STORAGE_KEY, JSON.stringify({ wall: Date.now() - 2 * 60 * 1000 }));
+  const first = render(<BiometricGate><div>Account</div></BiometricGate>);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(authenticateBiometric).not.toHaveBeenCalled();
+  first.unmount();
+
+  // Expired timestamp (>5 min) initializes locked and clears storage.
+  sessionStorage.setItem(UNLOCK_GRACE_STORAGE_KEY, JSON.stringify({ wall: Date.now() - UNLOCK_GRACE_MS - 1000 }));
+  authenticateBiometric.mockImplementationOnce(() => new Promise(() => {}));
+  const second = render(<BiometricGate><div>Account</div></BiometricGate>);
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  expect(sessionStorage.getItem(UNLOCK_GRACE_STORAGE_KEY)).toBeNull();
+  second.unmount();
+
+  // Clock rollback (saved timestamp in the future) initializes locked and clears storage.
+  sessionStorage.setItem(UNLOCK_GRACE_STORAGE_KEY, JSON.stringify({ wall: Date.now() + 60_000 }));
+  authenticateBiometric.mockImplementationOnce(() => new Promise(() => {}));
+  const third = render(<BiometricGate><div>Account</div></BiometricGate>);
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  expect(sessionStorage.getItem(UNLOCK_GRACE_STORAGE_KEY)).toBeNull();
+  third.unmount();
+
+  // Missing session token clears any persisted grace timestamp immediately.
+  sessionStorage.setItem(UNLOCK_GRACE_STORAGE_KEY, JSON.stringify({ wall: Date.now() - 1000 }));
+  platformState.hasSession = false;
+  const fourth = render(<BiometricGate><div>Public page</div></BiometricGate>);
+  expect(sessionStorage.getItem(UNLOCK_GRACE_STORAGE_KEY)).toBeNull();
+  fourth.unmount();
+});
+
+it('removes an async @capacitor/app listener when unmounted before addListener resolves', async () => {
+  const { App } = await import('@capacitor/app');
+  let resolveListener;
+  const remove = vi.fn();
+  App.addListener.mockImplementationOnce(() => new Promise((resolve) => { resolveListener = resolve; }));
+
+  const { unmount } = render(<BiometricGate><div>Account</div></BiometricGate>);
+  await vi.waitFor(() => expect(resolveListener).toBeTypeOf('function'));
+  unmount();
+  resolveListener({ remove });
+  await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
 });

@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import api from '../../utils/api';
+import useOptionalNavigate, { handleSpaAnchorClick } from '../../hooks/useOptionalNavigate';
 import { fmtMoney } from '../../lib/money';
+
+function SpaAnchor({ href, children, ...rest }) {
+  const routerNavigate = useOptionalNavigate();
+  return <a href={href} onClick={handleSpaAnchorClick(routerNavigate, href)} {...rest}>{children}</a>;
+}
 import { formatETDateOnly } from '../../lib/timezone';
 import { COLORS as B, FONTS } from '../../theme-brand';
 import { WAVES_PHONE_DISPLAY } from '../../theme-customer';
@@ -122,6 +128,7 @@ export default function CancelFlow({ tierName, styles, compact, onOpenRequest, r
   // H0 fallback state (gate off).
   const [legacyReason, setLegacyReason] = useState('');
   const headingRef = useRef(null);
+  const impactSeqRef = useRef(0);
 
   useEffect(() => {
     if (['review', 'reason', 'card', 'confirm', 'receipt', 'done'].includes(stage)) headingRef.current?.focus?.();
@@ -146,25 +153,24 @@ export default function CancelFlow({ tierName, styles, compact, onOpenRequest, r
   });
 
   const loadImpact = async (nextExcluded = excluded) => {
+    const seq = ++impactSeqRef.current;
     const keys = families.filter((f) => !nextExcluded.includes(f.key)).map((f) => f.key);
-    const isPartial = nextExcluded.length > 0 && nextExcluded.length < families.length;
-    const res = await api.cancelResolutionPreview(isPartial ? { families: keys } : {});
-    if (res?.impact) setImpact(res.impact);
+    const res = await api.cancelResolutionPreview(nextExcluded.length > 0 && nextExcluded.length < families.length ? { families: keys } : {});
+    if (seq === impactSeqRef.current && res?.impact) setImpact(res.impact);
   };
 
   const start = async () => {
-    setBusy(true);
+    const seq = ++impactSeqRef.current; setBusy(true);
     try {
       const res = await api.cancelResolutionPreview({});
+      if (seq !== impactSeqRef.current) return;
       setImpact(res?.impact || null);
       setFamilies(Array.isArray(res?.impact?.families) ? res.impact.families : []);
       setStage('review');
     } catch (err) {
       if (err?.status === 404) { setStage('legacy'); return; }
       showCustomerAlert(`Couldn't load your plan details: ${err.message || `please try again or call us at ${WAVES_PHONE_DISPLAY}.`}`);
-    } finally {
-      setBusy(false);
-    }
+    } finally { setBusy(false); }
   };
 
   const toggleFamily = async (key) => {
@@ -176,13 +182,12 @@ export default function CancelFlow({ tierName, styles, compact, onOpenRequest, r
   };
 
   const continueFromReason = async () => {
-    setDeclinedViaCard(false);
-    setCardExpanded(false);
+    const seq = ++impactSeqRef.current; setDeclinedViaCard(false); setCardExpanded(false);
     if (!reason) { setPreview(null); setStage('confirm'); return; }
     setBusy(true);
     try {
       const res = await api.cancelResolutionPreview(previewBody(true));
-      if (res?.impact) setImpact(res.impact);
+      if (seq === impactSeqRef.current && res?.impact) setImpact(res.impact);
       setPreview(res || null);
       setStage(res?.kind === 'card' && res.card ? 'card' : 'confirm');
     } catch (err) {
@@ -306,7 +311,7 @@ export default function CancelFlow({ tierName, styles, compact, onOpenRequest, r
   });
 
   const reset = () => {
-    setStage('entry');
+    impactSeqRef.current += 1; setStage('entry');
     setExcluded([]); setReason(''); setMoreReasons(false); setDetails(''); setNewAddress('');
     setAdverseEvent(false); setSafetyComplaint(false); setPreview(null); setCardExpanded(false);
     setDeclinedViaCard(false); setResumeDate(''); setPreferredDay(''); setPreferredTime(''); setReceipt(null);
@@ -383,7 +388,7 @@ export default function CancelFlow({ tierName, styles, compact, onOpenRequest, r
             <dt style={{ margin: 0, color: muted, fontWeight: 700 }}>{label}</dt>
             <dd style={{ margin: 0, color: B.grayDark }}>
               {value}
-              {link && <> · <a href={link.href} className="waves-focus-ring" style={{ color: B.glassNavy, fontWeight: 700 }}>{link.label}</a></>}
+              {link && <> · <SpaAnchor href={link.href} className="waves-focus-ring" style={{ color: B.glassNavy, fontWeight: 700 }}>{link.label}</SpaAnchor></>}
             </dd>
           </div>
         ))}
@@ -619,7 +624,7 @@ export default function CancelFlow({ tierName, styles, compact, onOpenRequest, r
         )}
         {receipt?.reserviceUrl && (
           <div style={{ marginTop: 10 }}>
-            <a href={receipt.reserviceUrl} className="waves-focus-ring" style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>Pick your re-service time</a>
+            <SpaAnchor href={receipt.reserviceUrl} className="waves-focus-ring" style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>Pick your re-service time</SpaAnchor>
           </div>
         )}
         <div style={{ ...body, marginTop: 10 }}>

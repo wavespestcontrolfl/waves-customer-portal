@@ -182,9 +182,9 @@ it.each([
   ['not yet loaded', { enabled: false, ready: false, known: false }],
   // A failed flag load answers off, fail closed: not the server saying off (Codex P1 on #6140).
   ['unread (the flag load failed)', { enabled: false, ready: true, known: false }],
-])('with the tech\'s station map %s, a station visit keeps the typed form, which records every station (Codex P1 on #5638)', async (_label, stationMap) => {
+])('with the tech\'s station map %s, a bait station visit keeps the typed form, which records every station (Codex P1 on #5638)', async (_label, stationMap) => {
   mocks.stationMap = stationMap;
-  for (const [, overrides] of STATION_VISITS) {
+  for (const [, overrides] of STATION_VISITS.slice(0, 2)) {
     rows = [row('svc-station', overrides)];
     assign.mockClear();
     const view = mount();
@@ -247,13 +247,19 @@ it('with the station map on, a bait station visit back from the payment flow ope
   expect(assign).not.toHaveBeenCalled();
 });
 
-it('with the station map on, a trap check keeps the typed form under GATE_STATION_FAST_COMPLETE', async () => {
-  mocks.stationMap = { enabled: true, ready: true, known: true };
-  rows = [row('svc-trap', { ...STATION_VISITS[2][1], stationFastCompleteEnabled: true })];
+it.each([
+  ['on', { enabled: true, ready: true, known: true }],
+  ['not yet loaded', { enabled: false, ready: false, known: false }],
+  ['unread (the flag load failed)', { enabled: false, ready: true, known: false }],
+])('with the station map %s, a rodent trapping visit still opens the Fast Complete sheet with stationsFlow off (owner 2026-12-04)', async (_label, stationMap) => {
+  mocks.stationMap = stationMap;
+  rows = [row('svc-trap', { ...STATION_VISITS[2][1], stationFastCompleteEnabled: false })];
   mount();
   await openFromTools();
-  await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(TYPED_FORM('svc-trap')));
-  expect(screen.queryByTestId('sheet')).not.toBeInTheDocument();
+  expect(await sheetService()).toMatchObject({
+    id: 'svc-trap', reportFlow: true, typedFlow: true, stationsFlow: false, typedType: 'rodent_trapping',
+  });
+  expect(assign).not.toHaveBeenCalled();
 });
 
 it('with the station map off, a station visit opens the sheet without the station checks', async () => {

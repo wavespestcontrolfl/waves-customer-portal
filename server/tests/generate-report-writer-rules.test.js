@@ -142,7 +142,7 @@ test('gate on: pest gets the one-voice prompt, the technician note block and no 
   await handler(mkReq({ serviceNotes: 'Ghost ants on the slider track. Treated the thresholds and the lanai side of the foundation.' }), res);
   expect(res.statusCode).toBe(200);
   const call = mockProvider.mock.calls[0][0];
-  expect(call.system).toContain('# pest_report_voice_v2');
+  expect(call.system).toContain('# pest_report_voice_v3');
   expect(call.system).not.toContain(OWNER_RULES);
   expect(call.text).toContain(TECHNICIAN_NOTE_HEADER);
   expect(call.text).toContain('Products applied: 1 recorded. Names, amounts and rates are withheld on purpose');
@@ -467,7 +467,8 @@ test('gate off: customer messages keep the legacy block and options', async () =
 
 // Owner ruling D1 A (2026-11-04), audit A14: a technician's report draft is grounded on no call
 // summaries or transcripts. The route asks the context builders to leave the call channel out.
-test('a technician draft asks for no call channel (gate off and gate on); an admin draft does not', async () => {
+test('a technician draft asks for no call channel when GATE_TECH_REPORT_CALL_COMMS is off; an admin draft does not', async () => {
+  delete process.env.GATE_TECH_REPORT_CALL_COMMS;
   for (const [gate, mock] of [[undefined, mockComms], ['true', mockCustomerWords]]) {
     if (gate) process.env.GATE_REPORT_WRITER_RULES = gate; else delete process.env.GATE_REPORT_WRITER_RULES;
     mock.mockClear();
@@ -477,6 +478,26 @@ test('a technician draft asks for no call channel (gate off and gate on); an adm
     mock.mockClear();
     await handler(mkReq({ serviceNotes: 'Ants on the slider track (admin comms case).', includeCustomerComms: true }), mkRes());
     expect(mock).toHaveBeenCalledWith(expect.objectContaining({ excludeCalls: false }));
+  }
+});
+
+test('GATE_TECH_REPORT_CALL_COMMS=true allows technician drafts to read allowlisted calls only when writer rules are on', async () => {
+  process.env.GATE_TECH_REPORT_CALL_COMMS = 'true';
+  try {
+    // Writer rules ON: technician draft gets allowlisted structured call channel only (excludeCalls: false, structuredCallsOnly: true).
+    process.env.GATE_REPORT_WRITER_RULES = 'true';
+    mockCustomerWords.mockClear();
+    mockBooked = { technician_id: 'tech-1' };
+    await handler({ ...mkReq({ serviceNotes: 'Ants on the slider track (tech call comms on).', includeCustomerComms: true }), techRole: 'technician', technicianId: 'tech-1' }, mkRes());
+    expect(mockCustomerWords).toHaveBeenCalledWith(expect.objectContaining({ excludeCalls: false, structuredCallsOnly: true }));
+
+    // Writer rules OFF: legacy mixed log still keeps excludeCalls: true even if call-comms gate is on.
+    delete process.env.GATE_REPORT_WRITER_RULES;
+    mockComms.mockClear();
+    await handler({ ...mkReq({ serviceNotes: 'Ants on the slider track (tech call comms legacy off).', includeCustomerComms: true }), techRole: 'technician', technicianId: 'tech-1' }, mkRes());
+    expect(mockComms).toHaveBeenCalledWith(expect.objectContaining({ excludeCalls: true }));
+  } finally {
+    delete process.env.GATE_TECH_REPORT_CALL_COMMS;
   }
 });
 
@@ -847,7 +868,7 @@ describe('the quiet pest report', () => {
     await handler(mkReq(quietBody('Quarterly. Sprayed around the outside of the house.')), res);
     expect(res.statusCode).toBe(200);
     const { system, text } = mockProvider.mock.calls[0][0];
-    expect(system).toContain('# pest_report_voice_v2');
+    expect(system).toContain('# pest_report_voice_v3');
     expect(text).not.toMatch(/None noted|Customer interaction:|Customer concern|\[REPORTED BY CUSTOMER\]/);
     expect(text).toContain('[OBSERVED BY TECHNICIAN]\nPest activity rating: 1/5');
   });
@@ -890,7 +911,7 @@ describe('the specialty voice', () => {
     await handler(mkReq(body('Checked the traps in the garage.')), res);
     expect(res.statusCode).toBe(200);
     const { system, text } = mockProvider.mock.calls[0][0];
-    expect(system).toContain('# specialty_report_voice_v1');
+    expect(system).toContain('# specialty_report_voice_v2');
     expect(system).not.toContain(OWNER_RULES);
     expect(text).not.toMatch(/None noted|Customer interaction:|Customer concern|\[REPORTED BY CUSTOMER\]/);
     expect(text).toContain('Checked the traps in the garage.');
@@ -911,8 +932,8 @@ describe('the specialty voice', () => {
     mockServiceType = 'Quarterly Pest Control Service';
     await handler(mkReq(body('Quarterly. Treated the thresholds.')), mkRes());
     const { system, text } = mockProvider.mock.calls[0][0];
-    expect(system).not.toContain('# specialty_report_voice_v1');
-    expect(system).toContain('# pest_report_voice_v2');
+    expect(system).not.toContain('# specialty_report_voice_v2');
+    expect(system).toContain('# pest_report_voice_v3');
     expect(text).not.toContain('Customer interaction:');
   });
 

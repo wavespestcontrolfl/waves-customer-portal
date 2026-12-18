@@ -182,6 +182,8 @@ const { isBlogSearchSuggestion } = require('../service-report/report-blog-sugges
 // must park for manual routing instead.
 function gbpLocationIdForCity(city) {
   const key = String(city || '').trim().toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ');
+  const { isNotYetServedLocality } = require('../excluded-localities');
+  if (isNotYetServedLocality(key)) return null;
   return CITY_TO_LOCATION[key] || null;
 }
 

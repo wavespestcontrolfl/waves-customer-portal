@@ -123,6 +123,15 @@ async function sendViaTwilio(input, hooks = {}) {
   return withBillingTextLegLock(input, () => sendViaTwilioOnce(input, hooks));
 }
 
+function standaloneSendOptions(input) {
+  const visitId = input?.metadata?.scheduled_service_id || null;
+  return {
+    standaloneContact: input?.standaloneContact === true,
+    onsiteContact: Boolean(input?.metadata && input.metadata.onsite_contact === true),
+    ...(visitId ? { onSiteVisitId: visitId } : {}),
+  };
+}
+
 async function sendViaTwilioOnce(input, {
   preSendCheck, providerPreSendCheck, onDispatchStart, onDispatchAbort, onDispatchRejected, withSmsHandoff, providerHandoffReservation,
   // codex #5018 structural fix (post-r7): threaded straight through, same
@@ -201,7 +210,7 @@ async function sendViaTwilioOnce(input, {
       // by the manual-compose route, never inferred from messageType (which is
       // overloaded across automated senders that reuse 'manual'). See
       // services/sms-guard.js.
-      humanAuthored: !!(input.metadata && input.metadata.humanAuthored === true),
+      humanAuthored: !!(input.metadata && input.metadata.humanAuthored === true), ...standaloneSendOptions(input),
       agentDecisionId: input.metadata && input.metadata.agentDecisionId,
       parkedDecisionIds: input.metadata && input.metadata.parkedDecisionIds,
       scheduledSmsLogId: input.metadata && input.metadata.scheduled_sms_log_id,

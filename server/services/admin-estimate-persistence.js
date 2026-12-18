@@ -1373,7 +1373,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
     // next replay then read the overwritten stamps as the saved evidence.
     // Same reader, same tri-state: a signal absent here means replay live.
     Object.assign(v1Input, require('./estimate-floor-signal-replay')
-      .savedFloorReplaySignals(estimateData));
+      .savedFloorReplaySignals(estimateData, require('./pricing-engine/exclusion-pricing-v2').replayDateOpts(deps)));
     const tsKnobs = require('./estimate-tree-shrub-knob-replay')
       .treeShrubKnobSignalForReplay(estimateData);
     if (tsKnobs) v1Input.treeShrubPricingKnobs = tsKnobs;
@@ -2950,7 +2950,7 @@ async function resolveEstimateWritePayload({
   // Before anything downstream derives from the payload (quoteRequired reads
   // proposal.enabled through buildPricingBundle): the browser's proposal is
   // discarded, the row's own is restored.
-  stripClientProposal(trustedEstimateData, storedProposal);
+  stripClientProposal(trustedEstimateData, storedProposal); require('./exclusion-studio-snapshot').preserveServerOwnedExclusionStudio(trustedEstimateData, storedEstimateData, { storedEstimateRow, body });
   // Server-authoritative pest program floor: normalize client-stamped floor
   // metadata AND the client-baked lift in the totals BEFORE resolving the
   // billable preview, so CLIENT_FALLBACK persists collect per the live
@@ -3528,7 +3528,7 @@ async function createOrReuseAdminEstimate({
             reuseClearedHold = lockedReuseData.addressUnverified === true
               && reuseData.addressUnverified !== true
               && !!reuseData.addressUnverifiedClearedBy;
-            writeFields.estimate_data = JSON.stringify(reuseData);
+            require('./exclusion-studio-snapshot').preserveExclusionStudioOnLockedWrite(reuseData, lockedReuseData, body, existingEstimate.id); writeFields.estimate_data = JSON.stringify(reuseData);
           }
           const nextEstimate = { ...existingEstimate, ...writeFields, expires_at: expiresAt };
           assertLeadCanAttachEstimate({
@@ -4648,7 +4648,7 @@ async function reviseAdminEstimate({
             else delete pendingData[key];
           }
           if (lockedData.deliveryState === undefined) delete pendingData.deliveryState;
-          preserveClickMintMarkersAcrossRevise(pendingData, lockedData);
+          preserveClickMintMarkersAcrossRevise(pendingData, lockedData); require('./exclusion-studio-snapshot').preserveExclusionStudioOnLockedWrite(pendingData, lockedData, body, lockedPrior.id);
           // The server-owned proposal is carried from the LOCKED row, never
           // from the pre-read copy stripClientProposal restored earlier
           // (pre-push codex P0 r14): a proposal authored (or disabled) in

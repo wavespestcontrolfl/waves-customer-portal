@@ -45,11 +45,14 @@ const { inBlackout, violatesPreferredDay, violatesPreferredTime, DAY_OPEN, DAY_C
 const dayReplan = require('../day-replan/index');
 const { planDay, DEFAULT_OPTIONS } = require('../day-replan/planner');
 const { coVisitGroups, withHour, appSimCheck } = require('../day-replan/app-sim');
-const { workDuration, staleOrderReasons, promisedWindowOrder } = require('../route-reorder-window-fit');
+const RouteOptimizer = require('../route-optimizer');
+const { workDuration, staleOrderReasons, promisedWindowOrder, simulateArrivalRoute } = require('../route-reorder-window-fit');
+const { hasBlockCoords } = require('../scheduling/day-blocks');
 const techStartPoint = require('../scheduling/tech-start-point');
 const departureTime = require('../scheduling/departure-time');
 const { techScopedConfirmActive } = require('../scheduling/occupancy');
 const blackoutDates = require('../scheduling/blackout-dates');
+const rainTerm = require('./rain-term');
 const { canShareHour, packingPolicyForTech } = require('../scheduling/shared-arrival-windows');
 const { normalizeRampMinutes, rampFromMap } = require('../scheduling/tech-ramp');
 const techEligibility = require('../technician-eligibility');
@@ -314,9 +317,65 @@ function pickSingleStopSlot(stop, { firstHour, closeMin, closeByWork = false, bl
   return null;
 }
 
+function zeroStopDriveMin(blocks, home, departureMin) {
+  if (!(blocks || []).some(hasBlockCoords)) return 0;
+  const sim = simulateArrivalRoute(RouteOptimizer, () => null, [], {
+    startMin: departureMin, origin: home, end: home, blockedIntervals: blocks, reportLate: true,
+  });
+  return sim ? round2(sim.travelMin) : 0;
+}
+
+function candidateSingleSlots(stop, { firstHour, closeMin, closeByWork, blocks, blockedHours }) {
+  if (!stop.movable) return [stop.slotStartMin];
+  const width = stop.slotWidthMin || DEFAULT_DURATION_MINUTES;
+  const block = closeByWork ? Math.max(width, Number(stop.workMin) || 0, Number(stop.storedMin) || 0) : width;
+  const lastHour = Math.floor((closeMin - block) / 60);
+  const out = [];
+  for (let h = firstHour; h <= lastHour; h += 1) {
+    const start = h * 60;
+    if (stop.pref && (start < stop.pref.startMin || start >= stop.pref.endMin)) continue;
+    if (hourBlocked(start, width, blocks, blockedHours)) continue;
+    out.push(start);
+  }
+  return out;
+}
+
+function solveLocatedSingleStopDay(stop, {
+  home, departureMin, firstHour, closeMin, closeByWork = false, blocks, blockedHours, returnByMin,
+}) {
+  const slots = candidateSingleSlots(stop, { firstHour, closeMin, closeByWork, blocks, blockedHours });
+  let best = null;
+  for (const slot of slots) {
+    const row = {
+      id: stop.id, lat: stop.lat, lng: stop.lng,
+      arrivalRange: { startMin: slot, endMin: slot + DEFAULT_OPTIONS.promiseMin - DEFAULT_OPTIONS.marginMin },
+      estimated_duration_minutes: stop.workMin, planning_exempt: true,
+    };
+    const sim = simulateArrivalRoute(RouteOptimizer, (r) => r.arrivalRange, [row], {
+      startMin: departureMin, origin: home, end: home, blockedIntervals: blocks, reportLate: false,
+    });
+    if (!sim) continue;
+    if (closeByWork && stop.movable && sim.arrivals[0].departureMin > closeMin) continue;
+    if (returnByMin != null && sim.returnAtMin > returnByMin) continue;
+    if (!best || sim.travelMin < best.travelMin) {
+      best = { travelMin: sim.travelMin, endMin: sim.returnAtMin, slot };
+    }
+  }
+  if (!best) return { feasible: false, reason: 'no_single_stop_slot' };
+  return {
+    feasible: true, driveMin: round2(best.travelMin), endMin: best.endMin,
+    order: [stop.id], slots: { [stop.id]: best.slot },
+  };
+}
+
 function solveSingleStopDay(stop, {
   home, departureMin, firstHour, closeMin, closeByWork = false, blocks, blockedHours, returnByMin,
 }) {
+  if ((blocks || []).some(hasBlockCoords)) {
+    return solveLocatedSingleStopDay(stop, {
+      home, departureMin, firstHour, closeMin, closeByWork, blocks, blockedHours, returnByMin,
+    });
+  }
   const slot = pickSingleStopSlot(stop, { firstHour, closeMin, closeByWork, blocks, blockedHours });
   if (slot == null) return { feasible: false, reason: 'no_single_stop_slot' };
   const leg = dr().legMin;
@@ -388,12 +447,13 @@ function expandFinalRoute(order, slots, groups, candidateRow = null) {
   return { flatRows, finalStarts, simGroups };
 }
 
-function verifyPlannedDestRoute({ order, slots, groups, candidateRow, origin, departureMin, returnByMin }) {
+function verifyPlannedDestRoute({ order, slots, groups, candidateRow, origin, departureMin, returnByMin, blocks = [] }) {
   const { flatRows, finalStarts, simGroups } = expandFinalRoute(order, slots, groups, candidateRow);
   const numbered = flatRows.map((r, idx) => ({ ...r, route_order: idx + 1 }));
   if (staleOrderReasons(numbered, numbered, { futureDay: true }).length > 0) {
     return { ok: false, reason: 'stale_order' };
   }
+  const hasLocated = (blocks || []).some(hasBlockCoords);
   const sim = appSimCheck({
     groups: simGroups,
     baselineOrder: order,
@@ -401,6 +461,7 @@ function verifyPlannedDestRoute({ order, slots, groups, candidateRow, origin, de
     origin,
     departureMin,
     marginMin: DEFAULT_OPTIONS.marginMin,
+    ...(hasLocated ? { locatedBlocks: blocks, strictBaseline: true } : {}),
   });
   if (!sim || !sim.current) return { ok: false, reason: 'app_sim_failed' };
   if (returnByMin != null && sim.current.endMin > returnByMin) {
@@ -460,7 +521,7 @@ async function solveTechDay(conn, env, {
 
   if (totalStops === 0) {
     return {
-      feasible: true, driveMin: 0, order: [], slots: {}, groups: [], stops: [],
+      feasible: true, driveMin: zeroStopDriveMin(blocks, home, env.departureMin), order: [], slots: {}, groups: [], stops: [],
       allRows, techRows, blocks, home, hash: dr().versionHash(allRows), policy,
     };
   }
@@ -582,8 +643,20 @@ async function roadDetourMinutes(legs, travel) {
   return Math.max(0, round2(mins[0] + mins[1] - mins[2]));
 }
 
+function buildRepackRoadLegs(origWith, destWith, service, origDate, destDate, placedMin) {
+  if ((origWith?.blocks || []).some(hasBlockCoords) || (destWith?.blocks || []).some(hasBlockCoords)) {
+    return null;
+  }
+  const origStopMap = new Map(origWith.stops.map((s) => [String(s.id), s]));
+  const destStopMap = new Map(destWith.stops.map((s) => [String(s.id), s]));
+  return {
+    orig: extractThreeLegs(origWith.order, origStopMap, service.id, origWith.home, origDate, hhmmToMin(service.window_start) || 9 * 60),
+    dest: extractThreeLegs(destWith.order, destStopMap, service.id, destWith.home, destDate, placedMin),
+  };
+}
+
 async function confirmRepackOnRoads(candidate, { travel, config }) {
-  if (!config || config.roadCheckEnabled !== true || !travel) {
+  if (!config || config.roadCheckEnabled !== true || !travel || !candidate.roadLegs) {
     return { ok: true, savingMinutes: candidate.netSaving, source: 'estimate' };
   }
   try {
@@ -612,19 +685,31 @@ async function checkBlackoutCached(dateStr, cache) {
   return cache.get(dateStr);
 }
 
+function passesPrefsDestDate(service, prefs, destDate) {
+  if (!prefs) return true;
+  if (inBlackout(destDate, prefs.blackout)) return false;
+  if (violatesPreferredDay(destDate, prefs)) return false;
+  if (mowingDays.isLawnCareService(service.service_type) && mowingDays.blocksDay(destDate, prefs.mowing)) return false;
+  return true;
+}
+
+async function isRainBlockedDest(run, service, destDate) {
+  if (!run || !run.rainTerm) return false;
+  return rainTerm.isForecastWetDestination(run.rainTerm, service, destDate, run.today || run.nowDate);
+}
+
 async function passesDestDateFilters({ entry, destDate, origDate, southRule, env, run, blackoutCache }) {
   const { service, prefs, ctx } = entry;
   if (destDate === origDate) return false;
   if (!flexTier.flexWindowAdmits(ctx.tierWindow, origDate, destDate)) return false;
   if (!checkHardDateBounds(service, destDate).ok) return false;
-  if (env.unavailableTechDays && env.unavailableTechDays.has(`${service.technician_id}:${destDate}`)) return false;
+  if (env.unavailableTechDays?.has(`${service.technician_id}:${destDate}`)) return false;
   if (!sundayAllowed(service, destDate, run)) return false;
   if (isBounceBackDate(ctx.recentLeftDates, destDate)) return false;
-  if (service.skip_weekends === true && cs().isWeekendDay && cs().isWeekendDay(destDate)) return false;
+  if (service.skip_weekends === true && cs().isWeekendDay?.(destDate)) return false;
   if (southDayKept.blocks(destDate, southRule, service.technician_id)) return false;
-  if (prefs && inBlackout(destDate, prefs.blackout)) return false;
-  if (prefs && violatesPreferredDay(destDate, prefs)) return false;
-  if (prefs && mowingDays.isLawnCareService(service.service_type) && mowingDays.blocksDay(destDate, prefs.mowing)) return false;
+  if (!passesPrefsDestDate(service, prefs, destDate)) return false;
+  if (await isRainBlockedDest(run, service, destDate)) return false;
   return !(await checkBlackoutCached(destDate, blackoutCache));
 }
 
@@ -671,7 +756,7 @@ async function evaluateDestOption({
     candidateRow: candRow,
     origin: destWith.home,
     departureMin: env.departureMin,
-    returnByMin: destWith.policy.returnByMin,
+    returnByMin: destWith.policy.returnByMin, blocks: destWith.blocks,
   });
   if (!cert.ok) return null;
 
@@ -693,8 +778,6 @@ async function evaluateDestOption({
     capability_level: 'qualified',
   };
 
-  const origStopMap = new Map(origWith.stops.map((s) => [String(s.id), s]));
-  const destStopMap = new Map(destWith.stops.map((s) => [String(s.id), s]));
   return {
     entry,
     techId,
@@ -709,10 +792,7 @@ async function evaluateDestOption({
     minBar,
     targetSlot,
     neighborMoves,
-    roadLegs: {
-      orig: extractThreeLegs(origWith.order, origStopMap, service.id, origWith.home, origDate, hhmmToMin(service.window_start) || 9 * 60),
-      dest: extractThreeLegs(destWith.order, destStopMap, service.id, destWith.home, destDate, placedMin),
-    },
+    roadLegs: buildRepackRoadLegs(origWith, destWith, service, origDate, destDate, placedMin),
     plan: {
       origHash: origWith.hash,
       destHash: destBase.hash,
@@ -794,6 +874,9 @@ async function collectRepackCandidates(eligibleEntries, env, run) {
   const caches = { dayCtx: new Map(), blocks: new Map(), base: new Map(), blackout: new Map() };
   const allCandidates = [];
   for (const entry of eligibleEntries) {
+    const origDate = toDateStr(entry.service.scheduled_date);
+    const origDayCtx = await loadCachedDayContext(db, origDate, env.runNow, caches.dayCtx);
+    if (origDayCtx && origDayCtx.manualSmsLocked && origDayCtx.manualSmsLocked.has(entry.service.id)) continue;
     const found = await evaluateEntryCandidates(entry, env, run, caches);
     allCandidates.push(...found);
   }
@@ -822,16 +905,22 @@ function buildRepackEval(candidate, road, run, helpers) {
     current, currentScore, candidate: targetSlot, candidateScore: candScore,
     service, prefs, lockBoundary: run.lockBoundary, ctx, threshold,
   });
+  const hasGoogleRoad = Boolean(road && road.source === 'google' && Number.isFinite(road.savingMinutes));
   const repackMeta = {
     from_date: origDate,
     to_date: destDate,
     origin_saving_minutes: candidate.originSaving,
     dest_added_minutes: candidate.destAdded,
     net_saving_minutes: candidate.netSaving,
-    road_saving_minutes: road ? road.savingMinutes : null,
+    road_saving_minutes: hasGoogleRoad ? road.savingMinutes : null,
     road_source: road ? road.source : 'shadow',
     shifted_neighbors_count: candidate.neighborMoves.length,
     shifted_neighbor_ids: candidate.neighborMoves.map((m) => m.id),
+  };
+  const routeMetrics = {
+    ...(built.routeMetrics || {}),
+    drive_saving_minutes: candidate.netSaving,
+    ...(hasGoogleRoad ? { road: { source: 'google', saving_minutes: road.savingMinutes } } : {}),
   };
   return {
     kind: 'move',
@@ -845,7 +934,7 @@ function buildRepackEval(candidate, road, run, helpers) {
       newPlacement: built.newPlacement,
       scores: built.scores,
       prefsSnapshot: prefs && prefs.raw_snapshot,
-      routeMetrics: built.routeMetrics,
+      routeMetrics,
       constraints: { ...built.constraints, full_day_repack: repackMeta },
     },
   };
@@ -1016,6 +1105,7 @@ module.exports = {
     confirmRepackOnRoads,
     rankRepackCandidates,
     hasSameTechCoVisitOnOrig,
+    passesDestDateFilters,
     buildRepackEval,
     executeLiveRepackCandidate,
   },

@@ -39,7 +39,8 @@ const { capacityEnabled, selfServeArrivalGraceMinutes } = require('./scheduling/
 const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
 const { guardedCoordSelects } = require('./scheduling/day-stops');
 const {
-  violatesTravelGap, travelGapEnabled, travelBufferMinutes, customerFacingBufferMinutes, travelGapArrivalGraceMinutes,
+  travelGapAdmission, markNeedsArrivalGrace, slotNeedsArrivalGrace,
+  travelGapEnabled, travelBufferMinutes, customerFacingBufferMinutes, travelGapArrivalGraceMinutes,
 } = require('./scheduling/travel-gap');
 const { ensureCatalogLoaded, expectedServiceMinutes, stopExpectedMinutesSync, expectedMinutesForServices } = require('./scheduling/expected-service-minutes');
 const { addETDays, etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
@@ -57,7 +58,7 @@ const {
 const { selfServeNoticeMinutes } = require('./scheduling/self-serve-notice');
 const featureGates = require('../config/feature-gates');
 const { isEnabled } = featureGates;
-const { slotRainTierOf, demoteByRainTier } = require('./scheduling/customer-rain-rank');
+const { slotRainPlan, demoteByRainTier, withDisplayTier } = require('./scheduling/customer-rain-rank');
 const { getDailyRainOutlookBounded } = require('./weather-forecast');
 const {
   pricingBundleMatchesEstimateTotals,
@@ -580,21 +581,6 @@ function deadAnimalProfileFields(service, item) {
   return minutes > 0 ? { durationMinutes: minutes } : {};
 }
 
-// Calibrated >60m duration on ordinary one-time specialty rows (e.g. 2-room bed
-// bug chemical = 105m, pre-slab = 78m) so resolveCatalogSlotProfile preserves
-// the calibrated duration under GATE_SCHEDULING_CAPACITY=true instead of
-// dropping back to the 60m catalog default.
-function calibratedOneTimeProfileFields(service, item, estData, rowAuthority) {
-  if (ON_SITE_MINUTE_ENGINE_KEYS.has(service)) return {};
-  const { resolveDurationForMappedLine, roundUpToQuarterHour, ROUTINE_SLOT_THRESHOLD_MINUTES } = require('./pricing-engine/service-duration');
-  const calibrated = resolveDurationForMappedLine(item, estData, {
-    isInstall: true,
-    pricingAuthority: rowAuthority?.pricingAuthority ?? null,
-  });
-  if (!calibrated || calibrated <= ROUTINE_SLOT_THRESHOLD_MINUTES) return {};
-  return { durationMinutes: capacityEnabled() ? Math.ceil(calibrated) : roundUpToQuarterHour(calibrated) };
-}
-
 // Billable one-time services for a one-time accept, so the reserved appointment's
 // service label + notes show the actual mix (e.g. a pest visit plus a separately
 // billed Bora-Care wood treatment) instead of a generic "One-time service" that
@@ -604,6 +590,15 @@ function calibratedOneTimeProfileFields(service, item, estData, rowAuthority) {
 // is actually billed/accepted: normalizeOneTimeBreakdown already drops on-program
 // (included) rows, reads top-level specItems, and infers the service for name-only
 // rows. Lazy require avoids a route<->service load cycle.
+const {
+  oneTimeLawnProfileFields,
+  commercialOneTimeProfileFields,
+  syntheticOneTimeChoiceRow,
+  isSkippedOneTimeChoiceRow,
+  oneTimeRowDisplayLabel,
+  profileDedupeKey,
+} = require('./scheduling/onetime-lawn-profile');
+
 function oneTimeProfileServices(estimate = {}, estData = {}) {
   let ep;
   try { ep = require('../routes/estimate-public'); } catch (_) { ep = {}; }
@@ -616,7 +611,7 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
   // `service` is the category (used for the row's service field + label dedup).
   const add = (service, label, engineKey = null, catalogServiceKey = null, extraFields = {}) => {
     const clean = String(label || '').trim();
-    const key = clean.toLowerCase();
+    const key = profileDedupeKey(clean, catalogServiceKey, extraFields);
     if (!clean || !service || seen.has(key)) return;
     // One ENGINE identity = one profile service, however many display rows
     // it was itemized into: a V2 rodent exclusion quote carries a row per
@@ -665,7 +660,8 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
     // its price, which becomes the visit's add-on row at accept
     // (area-addon-visit-rows.js). The price is internal: the public profile
     // drops it.
-    Object.assign(row, extraFields);
+    const { _rowDisambiguator, ...cleanExtras } = extraFields;
+    Object.assign(row, cleanExtras);
     rows.push(row);
     if (engineKey && !seenEngineKeys.has(engineKey)) seenEngineKeys.set(engineKey, row);
   };
@@ -677,23 +673,21 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
   // derive its category (pest, mosquito, …) so the appointment names the right
   // primary instead of a hardcoded pest visit, and so the matching priced row in
   // the breakdown isn't duplicated as an add-on.
+  const breakdownItems = normalizeOneTimeBreakdown(estData).items || [];
+  const estimateIsCommercial = typeof ep.estimateHasCommercialScope === 'function' && ep.estimateHasCommercialScope(estData);
   const showOneTimeOption = !!(estimate.show_one_time_option || estimate.showOneTimeOption);
   let primaryCategory = null;
+  let hasSyntheticChoice = false;
   if (showOneTimeOption && typeof serviceCategoryForOneTimeChoice === 'function') {
     primaryCategory = serviceCategoryForOneTimeChoice(estData) || null;
-    // The synthetic primary must carry the RAW one-time engine key: the
-    // priced choice row is deliberately skipped below, and a category-only
-    // primary queries the unkeyed family ('pest_control'/'mosquito') so the
-    // toggled accept keeps null identity and misses the one-time completion
-    // invoice / card-hold charge (codex #3485 r3 P1). Lawn stays keyless —
-    // one_time_lawn is a shared identity (see the engine-key migration).
-    const ONE_TIME_CHOICE_ENGINE_KEYS = { pest_control: 'one_time_pest', mosquito: 'one_time_mosquito' };
-    if (primaryCategory) {
-      add(
-        primaryCategory,
-        labelForCategory(primaryCategory) || 'One-time service',
-        ONE_TIME_CHOICE_ENGINE_KEYS[primaryCategory] || null,
-      );
+    // The synthetic primary carries the raw one-time engine key (pest/mosquito)
+    // or exact catalogServiceKey (lawn). When knockdown is the ONLY sold lawn
+    // service (no recurring lawn plan or other lawn treatment), skip the
+    // synthetic row so the real knockdown item becomes the sole primary.
+    const synthetic = syntheticOneTimeChoiceRow(primaryCategory, breakdownItems, estData, ep);
+    if (synthetic) {
+      hasSyntheticChoice = true;
+      add(synthetic.service, synthetic.label, synthetic.engineKey, synthetic.catalogServiceKey, synthetic.extraFields);
     }
   }
 
@@ -720,7 +714,8 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
   const currentAddOnKeys = new Set(require('./pricing-engine/v1-legacy-mapper').estimateDataCarriesAreaAddOns(estData, rowAuthority)
     ? require('./estimate-result-container').storedAreaAddOnRows(estData, rowAuthority).map((row) => row.addOnKey)
     : []);
-  for (const item of (normalizeOneTimeBreakdown(estData).items || [])) {
+  let lawnRowIndex = 0;
+  for (const item of breakdownItems) {
     if (!item || typeof item !== 'object') continue;
     if (item.service === AREA_ADDON_ENGINE_KEY && !currentAddOnKeys.has(item.addOnKey)) continue;
     if (item.quoteRequired === true || item.kind === 'discount') continue;
@@ -733,26 +728,16 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
     // as whichever section happened to stay billable (codex #3521 r19 P1).
     const creditedScope = item.kind === 'included' || item.serviceSpecificDiscountApplied === true;
     if (!Number.isFinite(amount) || (amount <= 0 && !creditedScope)) continue;
-    const category = typeof serviceCategoryForOneTimeItem === 'function' ? serviceCategoryForOneTimeItem(item) : null;
-    // Skip the priced one-time CHOICE row for the chosen category — it's the visit
-    // already represented by the synthetic primary. The choice row is the generic
-    // primary service (`one_time_pest` / `one_time_mosquito`, or the legacy
-    // `pest_control` shape), NOT a specialty: pest specialties (roach cleanout, etc.)
-    // share the pest category but use distinct service keys, so they still surface.
-    if (showOneTimeOption && primaryCategory && category === primaryCategory
-      && (service === primaryCategory || service.startsWith('one_time_'))) continue;
-    let label = String(item.label || item.name || '').trim();
-    if (!label || label.toLowerCase() === service) {
-      label = (category && labelForCategory(category)) || label;
-    }
-    // Third arg is the RAW engine key off the breakdown item — the catalog's
-    // identity, distinct from the display category passed first.
-    add(category || service || 'one_time_service', label, service || null, item.catalogServiceKey || null,
-      {
-        ...areaAddOnProfileFields(service, item, amount),
-        ...deadAnimalProfileFields(service, item),
-        ...calibratedOneTimeProfileFields(service, item, estData, rowAuthority),
-      });
+    const rawCategory = typeof serviceCategoryForOneTimeItem === 'function' ? serviceCategoryForOneTimeItem(item) : null;
+    if (isSkippedOneTimeChoiceRow(hasSyntheticChoice, primaryCategory, rawCategory, service, item)) continue;
+    const category = service === 'one_time_lawn' ? 'lawn_care' : rawCategory;
+    const label = oneTimeRowDisplayLabel(service, item, category, labelForCategory);
+    add(category || service || 'one_time_service', label, service || null, item.catalogServiceKey || null, {
+      ...areaAddOnProfileFields(service, item, amount),
+      ...deadAnimalProfileFields(service, item),
+      ...oneTimeLawnProfileFields(service, item), ...commercialOneTimeProfileFields(item, estimateIsCommercial),
+      ...(service === 'one_time_lawn' && !item.catalogServiceKey && !item.treatmentType ? { _rowDisambiguator: `lawn#${++lawnRowIndex}` } : {}),
+    });
   }
   return rows;
 }
@@ -777,9 +762,21 @@ function inMosquitoSeason(dateStr) {
   return month >= 2 && month <= 10;
 }
 
-function filterSeasonalSlots(slots = [], serviceProfile) {
-  if (!seasonalSelectionProfile(serviceProfile)) return slots;
-  return slots.filter((slot) => inMosquitoSeason(slot.date));
+function profilePolicyContext(serviceProfile = {}) {
+  const list = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
+  const serviceKeys = list.map((s) => s?.catalogServiceKey || s?.engineKey || s?.service).filter(Boolean);
+  const serviceLabels = [serviceProfile?.serviceLabel, ...list.map((s) => s?.label || s?.name)].filter(Boolean);
+  return { serviceKeys, serviceLabels };
+}
+
+function filterSeasonalSlots(slots = [], serviceProfile, now = new Date()) {
+  const afterMosquito = seasonalSelectionProfile(serviceProfile)
+    ? slots.filter((slot) => inMosquitoSeason(slot.date))
+    : slots;
+  const ctx = profilePolicyContext(serviceProfile);
+  if (!ctx.serviceKeys.length && !ctx.serviceLabels.length) return afterMosquito;
+  const { filterSlotsByServicePolicy } = require('./scheduling/service-booking-policy');
+  return filterSlotsByServicePolicy(afterMosquito, { ...ctx, now });
 }
 
 // First day of the mosquito season on/after the given ET date string: an
@@ -897,12 +894,10 @@ function oneTimeVisitDurationMinutes(base, services, serviceMode, estData = null
     duration = Math.max(duration, capacityEnabled() ? Math.ceil(floor) : Math.ceil(floor / 15) * 15);
   }
   if (estData) {
-    const { estimateVisitDurationSummary } = require('./pricing-engine/service-duration');
+    const { estimateVisitDurationSummary, roundToNearestHour } = require('./pricing-engine/service-duration');
     const summary = estimateVisitDurationSummary(estData, { serviceMode: 'one_time', pricingAuthority, showOneTimeOption });
     if (summary.onSiteMinutes && summary.onSiteMinutes > 60) {
-      const calibrated = capacityEnabled()
-        ? Math.ceil(summary.onSiteMinutes)
-        : (summary.slotMinutes || Math.ceil(summary.onSiteMinutes / 15) * 15);
+      const calibrated = summary.slotMinutes || roundToNearestHour(summary.onSiteMinutes);
       duration = Math.max(duration, calibrated);
     }
   }
@@ -1106,6 +1101,23 @@ function resolvedKeyOf(catalog) {
   return catalog && catalog.service_key ? { resolvedServiceKey: catalog.service_key } : {};
 }
 
+function reconcileOneTimeCatalogDuration(profile, services, estimate, userOpts, catalogTotal) {
+  const explicitMin = Number(userOpts.durationMinutes) > 0 ? clampDuration(userOpts.durationMinutes) : 0;
+  const fallback = Math.max(catalogTotal, Number(profile.durationMinutes) > 60 ? Number(profile.durationMinutes) : 0, explicitMin);
+  if (profile.serviceMode !== 'one_time' || explicitMin || services.some((s) => ON_SITE_MINUTE_ENGINE_KEYS.has(s.engineKey))) return fallback;
+  const summary = require('./pricing-engine/service-duration').estimateVisitDurationSummary(parseEstimateData(estimate.estimate_data), {
+    serviceMode: 'one_time',
+    pricingAuthority: estimate.pricing_authority || estimate.pricingAuthority || null,
+    showOneTimeOption: Boolean(estimate.show_one_time_option || estimate.showOneTimeOption),
+  });
+  const catalogFloor = Math.max(...services.map((s) => Number(s.durationMinutes) || 0), 0);
+  const durationMinutes = summary.onSiteMinutes > 60 && summary.lines.length >= services.length
+    ? Math.max(summary.slotMinutes, catalogFloor)
+    : fallback;
+  if (services.length === 1) services[0] = { ...services[0], durationMinutes };
+  return durationMinutes;
+}
+
 /** Keep classification synchronous; resolve catalog allowances once at every
  * booking boundary. This is also used inside reserve/commit transactions. */
 async function resolveCatalogSlotProfile(estimate, userOpts = {}, conn = db) {
@@ -1135,15 +1147,13 @@ async function resolveCatalogSlotProfile(estimate, userOpts = {}, conn = db) {
   }
   const capacity = profile.reservationServiceMix
     ? require('./combined-visit-capacity').capacityForServices(services, services.map(service => service.durationMinutes)) : null;
-  const calibratedProfileFloor = !capacity && Number(profile.durationMinutes) > 60
-    ? Number(profile.durationMinutes)
-    : 0;
+  const catalogTotal = services.reduce((total, service) => total + service.durationMinutes, 0) || DEFAULT_OPTS.durationMinutes;
+  const durationMinutes = capacity
+    ? capacity.durationMinutes
+    : reconcileOneTimeCatalogDuration(profile, services, estimate, userOpts, catalogTotal);
   return { ...profile, services, serviceLabel: formatServiceProfileLabel(services) || profile.serviceLabel,
-    durationMinutes: capacity?.durationMinutes
-    || Math.max(services.reduce((total, service) => total + service.durationMinutes, 0) || DEFAULT_OPTS.durationMinutes,
-      calibratedProfileFloor,
-      Number(userOpts.durationMinutes) > 0 ? clampDuration(userOpts.durationMinutes) : 0),
-  ...(capacity ? { reservationServiceMix: capacity } : {}) };
+    durationMinutes,
+    ...(capacity ? { reservationServiceMix: capacity } : {}) };
 }
 
 // ---------- geocoding ----------
@@ -1430,6 +1440,8 @@ function collapseSameStartSlots(slots = []) {
     if (at === undefined) {
       byStart.set(key, out.length);
       out.push(slot);
+    } else if (slotNeedsArrivalGrace(out[at]) !== slotNeedsArrivalGrace(slot)) {
+      if (!slotNeedsArrivalGrace(slot)) out[at] = slot;
     } else if (compareCustomerFacingSlots(slot, out[at]) < 0) {
       out[at] = slot;
     }
@@ -1561,6 +1573,10 @@ function shiftHoursKey() {
 // Gate off returns the very same array, so the output is byte-identical.
 function applyOnePerHour(slots) {
   return onePerHourOn() ? collapseSameStartSlots(slots) : slots;
+}
+
+function shouldDeferCollapse(lineRanking, pool) {
+  return Boolean(lineRanking) || pool.some(slotNeedsArrivalGrace);
 }
 
 function compareCustomerFacingSlots(a, b) {
@@ -1765,6 +1781,25 @@ function firstDayAvailability(bookable) {
 // Matches the scarcity badge's threshold (client glassScarcityInfo shows
 // "Only N openings" for openCount 1–2). Keep the two in sync.
 const SCARCE_FIRST_DAY_MAX = 2;
+// Rain tier for a confirmed forecast-wet outdoor slot (rain-fit.js: avoid + >=60% PoP).
+// Unknown-inside-horizon (1) and rain-OK dry (1) keep normal lead pinning.
+const WET_OUTDOOR_TIER = 2;
+
+function isWetOutdoorSlot(slot, rainTierOf) {
+  return typeof rainTierOf === 'function' && Number(rainTierOf(slot)) >= WET_OUTDOOR_TIER;
+}
+
+// First-day availability aligned to the lead card when an outdoor booking's
+// entire earliest day is forecast-wet and drier slots exist (owner 2026-12-14).
+function firstDayAvailabilityForLead(bookable, rainTierOf = null) {
+  const raw = firstDayAvailability(bookable);
+  if (!raw || typeof rainTierOf !== 'function') return raw;
+  const list = Array.isArray(bookable) ? bookable : [];
+  if (list.some((s) => s?.date === raw.date && !isWetOutdoorSlot(s, rainTierOf))) return raw;
+  const nonWet = list.filter((s) => !isWetOutdoorSlot(s, rainTierOf));
+  const lead = nonWet.length ? firstDayAvailability(nonWet) : null;
+  return lead ? { date: lead.date, openCount: list.filter((s) => s?.date === lead.date).length } : raw;
+}
 
 // Route-first ordering (GATE_GEO_SLOT_RANKING): the first card keeps the
 // guaranteed soonest bookable option, then every route-optimal slot (detour
@@ -1799,12 +1834,26 @@ function routeFirstOrder(sorted) {
   return [soonest, ...routeFit, ...rest];
 }
 
+function selectWithinPool(sorted, { routeFirst = false, rainTierOf = null } = {}) {
+  const diversified = routeFirst ? routeFirstOrder(sorted) : diversifyByDay(sorted);
+  // Scarce first day (≤2 bookable windows): pin ALL of that day's slots
+  // ahead of the cross-day spread so the scarcity badge ("Only N openings")
+  // matches every advertised card (owner bug report 2026-07-07).
+  const firstDay = sorted[0].date;
+  const firstDaySlots = sorted.filter((s) => s?.date === firstDay);
+  if (firstDaySlots.length > 1 && firstDaySlots.length <= SCARCE_FIRST_DAY_MAX) {
+    const rest = diversified.filter((s) => s?.date !== firstDay);
+    return demoteByRainTier([...firstDaySlots, ...rest], rainTierOf, firstDaySlots.length);
+  }
+  return demoteByRainTier(diversified, rainTierOf, 1);
+}
+
 // `rainTierOf` (scheduling/customer-rain-rank.js):
-// a stable reorder by rain fit of everything BEHIND the lead cards. The
-// soonest opening stays the first card, and a scarce first day's pinned
-// cards stay pinned (the "N openings today" badge counts them), so every
-// promise above holds at any gate setting; only the spread after them
-// changes, before the display slice.
+// Confirmed forecast-wet outdoor slots (tier >= 2) are never pinned at card #1
+// when drier slots exist (owner 2026-12-14): dry/non-wet slots run the normal
+// lead + scarce-day pin first, and confirmed-wet slots trail behind them with
+// `display_tier` so the picker stays dry-first without ever emptying the list
+// when every available slot is wet.
 function selectCustomerFacingSlots(slots, limit, { routeFirst = false, rainTierOf = null } = {}) {
   const safeLimit = Math.max(0, Number(limit) || 0);
   if (!safeLimit) return [];
@@ -1814,30 +1863,22 @@ function selectCustomerFacingSlots(slots, limit, { routeFirst = false, rainTierO
     .sort(compareCustomerFacingSlots);
   if (!sorted.length) return [];
 
-  const diversified = routeFirst ? routeFirstOrder(sorted) : diversifyByDay(sorted);
-
-  // Scarce first day (≤2 bookable windows): pin ALL of that day's slots
-  // ahead of the cross-day spread. The scarcity badge counts the full
-  // first-day pool (firstDayAvailability), so every opening it advertises
-  // must survive into the customer-facing list — under the spread alone,
-  // the day's second window ranks behind every other day's first and the
-  // display slice cuts it, leaving the badge claiming "2 openings today"
-  // over a single bookable card (owner bug report 2026-07-07).
-  //
-  // This pin deliberately outranks route-first mode for the (at most two)
-  // pinned cards: the badge↔display invariant is customer-visible copy and
-  // must hold at every gate setting. Route-fit days still lead the list
-  // immediately after the pinned pair — `diversified` is already
-  // route-first-ordered here, so filtering out the first day leaves
-  // [route-fit days..., capacity days...] intact.
-  const firstDay = sorted[0].date;
-  const firstDaySlots = sorted.filter((s) => s?.date === firstDay);
-  if (firstDaySlots.length > 1 && firstDaySlots.length <= SCARCE_FIRST_DAY_MAX) {
-    const rest = diversified.filter((s) => s?.date !== firstDay);
-    return demoteByRainTier([...firstDaySlots, ...rest], rainTierOf, firstDaySlots.length).slice(0, safeLimit);
+  if (typeof rainTierOf === 'function') {
+    const nonWet = [];
+    const wet = [];
+    for (const s of sorted) {
+      if (isWetOutdoorSlot(s, rainTierOf)) wet.push(s);
+      else nonWet.push(s);
+    }
+    if (wet.length && nonWet.length) {
+      const lead = selectWithinPool(nonWet, { routeFirst, rainTierOf });
+      const wetOrdered = (routeFirst ? routeFirstOrder(wet) : diversifyByDay(wet))
+        .map((s) => withDisplayTier(s, Number(rainTierOf(s))));
+      return [...lead, ...wetOrdered].slice(0, safeLimit);
+    }
   }
 
-  return demoteByRainTier(diversified, rainTierOf, 1).slice(0, safeLimit);
+  return selectWithinPool(sorted, { routeFirst, rainTierOf }).slice(0, safeLimit);
 }
 
 // Drop any candidate the reserve gate would reject, so every offered slot is
@@ -2093,21 +2134,15 @@ async function filterCollidingSlots(slots, {
     // packed-before-next-stop candidate; a slot with no known duration
     // falls back to legacy (no windowMinutes -> paddingMinutesOf is 0).
     const candidateWindow = Number.isFinite(s.durationMinutes) ? s.durationMinutes : (slotEnd - slotStart);
-    return !violatesTravelGap(
-      {
-        startMin: slotStart, endMin: slotEnd, ...candidatePin,
-        windowMinutes: candidateWindow,
-        expectedMinutes: Number.isFinite(candidateExpectedMinutes)
-          ? Math.min(candidateExpectedMinutes, candidateWindow)
-          : candidateWindow,
-      },
+    const expectedMinutes = Number.isFinite(candidateExpectedMinutes) ? Math.min(candidateExpectedMinutes, candidateWindow) : candidateWindow;
+    const admission = travelGapAdmission(
+      { startMin: slotStart, endMin: slotEnd, ...candidatePin, windowMinutes: candidateWindow, expectedMinutes },
       dayRows,
-      {
-        arrivalGraceMinutes: travelGapArrivalGraceMinutes(),
-        technicianId: s.techId || null,
-        requireAssignedTech: true,
-      },
+      { arrivalGraceMinutes: travelGapArrivalGraceMinutes(), technicianId: s.techId || null, requireAssignedTech: true },
     );
+    if (!admission.allowed) return false;
+    if (admission.usedGrace) markNeedsArrivalGrace(s);
+    return true;
   });
 }
 
@@ -2424,25 +2459,61 @@ function prospectiveServiceFields(serviceProfile) {
 // removal can never leave an empty picker (the floor returns the pool whole). The helper
 // returns the input's own objects in input order. Returns the pool unchanged with the
 // gate off or on any error.
-async function routeCheckedPool(pool, { coords, estimateId, durationMinutes, mode, serviceProfile = null }) {
+function dropUncertifiedGraced(pool) {
+  return Array.isArray(pool) && pool.some(slotNeedsArrivalGrace) ? pool.filter((s) => !slotNeedsArrivalGrace(s)) : pool;
+}
+function estimateRouteCheckTarget(coords, durationMinutes, estimateId, serviceProfile) {
+  return {
+    prospective: { lat: coords?.lat, lng: coords?.lng, estimated_duration_minutes: durationMinutes, ...prospectiveServiceFields(serviceProfile) },
+    excludeEstimateId: estimateId,
+  };
+}
+async function certifyGracedOnlyInPool(pool, { coords, estimateId, durationMinutes, serviceProfile, budgetMs }) {
+  if (!Array.isArray(pool) || !pool.some(slotNeedsArrivalGrace)) return pool;
+  const routeCheck = require('./scheduling/customer-route-check');
+  const checked = await routeCheck.filterOfferedSlots({
+    surface: 'estimate_grace', mode: 'shadow', slots: pool.filter(slotNeedsArrivalGrace), durationMinutes, today: new Date(), floor: false,
+    ...(budgetMs != null ? { budgetMs } : {}),
+    target: estimateRouteCheckTarget(coords, durationMinutes, estimateId, serviceProfile),
+  });
+  const certified = new Set(Array.isArray(checked.slots) ? checked.slots : []);
+  return pool.filter((s) => !slotNeedsArrivalGrace(s) || certified.has(s));
+}
+async function routeCheckedPool(pool, { coords, estimateId, durationMinutes, mode, serviceProfile = null, budgetMs }) {
   try {
-    if (mode === 'off' || !pool.length) return pool;
+    if (!pool.length) return pool;
+    if (mode === 'off') return await certifyGracedOnlyInPool(pool, { coords, estimateId, durationMinutes, serviceProfile, budgetMs });
     const routeCheck = require('./scheduling/customer-route-check');
     const checked = await routeCheck.filterOfferedSlots({
       surface: 'estimate', mode, slots: pool, durationMinutes, today: new Date(),
-      target: {
-        prospective: {
-          lat: coords.lat, lng: coords.lng, estimated_duration_minutes: durationMinutes,
-          ...prospectiveServiceFields(serviceProfile),
-        },
-        excludeEstimateId: estimateId,
-      },
+      ...(budgetMs != null ? { budgetMs } : {}),
+      target: estimateRouteCheckTarget(coords, durationMinutes, estimateId, serviceProfile),
     });
-    return Array.isArray(checked.slots) ? checked.slots : pool;
+    return Array.isArray(checked.slots) ? checked.slots : dropUncertifiedGraced(pool);
   } catch (err) {
     logger.warn(`[customer-route-check] estimate check failed, serving the unfiltered list: ${err.message}`);
-    return pool;
+    return dropUncertifiedGraced(pool);
   }
+}
+async function routeCheckWithFunnelFallback({ allBookable, funnelDays, preferredSeedDates, funneledEligible, funnel, checkOpts }) {
+  const deadline = Date.now() + (checkOpts?.budgetMs || 1500);
+  let currentFunneled = funneledEligible;
+  let currentFunnel = funnel;
+  let routeChecked = await routeCheckedPool(currentFunneled, checkOpts);
+  const excluded = new Set();
+  while (currentFunnel && routeChecked.length === 0 && currentFunneled.length > 0 && excluded.size < allBookable.length) {
+    const remainingBudgetMs = deadline - Date.now();
+    if (remainingBudgetMs <= 0) break;
+    currentFunneled.forEach((s) => excluded.add(s));
+    const remaining = allBookable.filter((s) => !excluded.has(s));
+    if (!remaining.length) break;
+    const next = applyZoneDayFunnel(remaining, funnelDays, { preferredSeedDates });
+    if (!next.slots.length) break;
+    currentFunneled = next.slots;
+    currentFunnel = next.funnel;
+    routeChecked = await routeCheckedPool(currentFunneled, { ...checkOpts, budgetMs: remainingBudgetMs });
+  }
+  return { routeChecked, funneledEligible: currentFunneled, funnel: currentFunnel };
 }
 
 // Make room at booking (GATE_BOOKING_MAKE_ROOM, scheduling/booking-make-room.js). OFFER LISTS ONLY, like the route
@@ -2558,9 +2629,29 @@ const BEST_TIMES_CARDS = 3;
 // day before the pool's first free day is the soonest card and goes first. An hour on a later day
 // (GATE_MAKE_ROOM_LATER_DAYS: a day with no free time after the first free day) is one more choice on its own day, not a
 // best time: it goes after the first BEST_TIMES_CARDS cards, and always inside the list.
-function withMakeRoomSlot(selected, makeRoomSlot, { pool, total }) {
+function insertWetMakeRoomSlot(selected, makeRoomSlot, total, rainTierOf) {
+  const stamped = withDisplayTier(makeRoomSlot, Number(rainTierOf(makeRoomSlot)));
+  const firstWetIdx = selected.findIndex((s) => isWetOutdoorSlot(s, rainTierOf));
+  if (firstWetIdx === -1) return [...selected, stamped].slice(0, total);
+  return [...selected.slice(0, firstWetIdx), stamped, ...selected.slice(firstWetIdx)].slice(0, total);
+}
+
+function firstFreeDayForMakeRoom(pool, hasNonWet, rainTierOf) {
+  const list = Array.isArray(pool) ? pool : [];
+  const effective = hasNonWet ? list.filter((slot) => !isWetOutdoorSlot(slot, rainTierOf)) : list;
+  return effective.map((slot) => slot?.date).filter(Boolean).sort()[0] ?? null;
+}
+
+function withMakeRoomSlot(selected, makeRoomSlot, { pool, total, rainTierOf = null }) {
   if (selected.some((s) => s.date === makeRoomSlot.date && s.windowStart === makeRoomSlot.windowStart)) return selected;
-  const firstFreeDay = (pool || []).map((slot) => slot?.date).filter(Boolean).sort()[0] ?? null;
+  const hasTier = typeof rainTierOf === 'function';
+  const makeRoomWet = isWetOutdoorSlot(makeRoomSlot, rainTierOf);
+  const hasNonWet = hasTier && selected.some((s) => !isWetOutdoorSlot(s, rainTierOf));
+  if (makeRoomWet && hasNonWet) return insertWetMakeRoomSlot(selected, makeRoomSlot, total, rainTierOf);
+  if (hasTier && !makeRoomWet && !hasNonWet && selected.length) {
+    return [makeRoomSlot, ...selected.map((s) => withDisplayTier(s, Number(rainTierOf(s))))].slice(0, total);
+  }
+  const firstFreeDay = firstFreeDayForMakeRoom(pool, hasNonWet, rainTierOf);
   if (firstFreeDay == null || makeRoomSlot.date < firstFreeDay) return [makeRoomSlot, ...selected].slice(0, total);
   const at = Math.max(0, Math.min(BEST_TIMES_CARDS, selected.length, total - 1));
   return [...selected.slice(0, at), makeRoomSlot, ...selected.slice(at)].slice(0, total);
@@ -3044,7 +3135,8 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // order (collapse first; applyLineOfferRule with no ranking returns its input).
   const collapseStarts = (slots) => applyOnePerHour(applyLineOfferRule(slots, lineRanking, { sameStart: true }));
   const mergedPool = dedupeSlots([...asap, ...classified]);
-  const sortedPool = (lineRanking ? mergedPool : collapseStarts(mergedPool)).sort(compareCustomerFacingSlots);
+  const deferCollapse = shouldDeferCollapse(lineRanking, mergedPool);
+  const sortedPool = (deferCollapse ? mergedPool : collapseStarts(mergedPool)).sort(compareCustomerFacingSlots);
   // Preserve the collision-checked windows while choosing the displayed options.
   const bookable = filterSeasonalSlots(
     filterPastSlotsForToday(sortedPool, { minimumLeadMinutes: opts.minimumLeadMinutes }),
@@ -3082,13 +3174,11 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     });
   }
   const allBookable = filterTimeOfDay(bookable, opts.timeOfDay).sort(compareCustomerFacingSlots);
-  const { slots: funneledEligible, funnel } = applyZoneDayFunnel(allBookable, funnelDays, { preferredSeedDates });
+  const { slots: initialFunneled, funnel: initialFunnel } = applyZoneDayFunnel(allBookable, funnelDays, { preferredSeedDates });
   // GATE_CUSTOMER_ROUTE_CHECK: drop only a start that would make another customer late,
   // over the final eligible pool (every filter above has run). Inside this uncached
   // builder, so a wrapper cache hit neither recomputes nor logs.
-  const routeChecked = await routeCheckedPool(funneledEligible, {
-    coords, estimateId, durationMinutes: serviceProfile.durationMinutes, mode: routeCheckMode, serviceProfile,
-  });
+  const { routeChecked, funneledEligible, funnel } = await routeCheckWithFunnelFallback({ allBookable, funnelDays, preferredSeedDates, funneledEligible: initialFunneled, funnel: initialFunnel, checkOpts: { coords, estimateId, durationMinutes: serviceProfile.durationMinutes, mode: routeCheckMode, serviceProfile } });
   // GATE_BOOKING_MAKE_ROOM: the taken hours this customer could have, measured against this same final pool.
   const makeRoomArgs = {
     estimateId, pool: routeChecked, coords, durationMinutes: serviceProfile.durationMinutes, candidateExpectedMinutes,
@@ -3113,25 +3203,22 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     const removed = new Set(funneledEligible.filter((slot) => !kept.has(slot)));
     countedBookable = bookable.filter((slot) => !removed.has(slot));
   }
-  // LIVE line map, ranked lists only: now the home-first choice at one start and the
-  // one-per-hour collapse (deferred above), on the list and on the count alike.
-  const funneledBookable = lineRanking ? collapseStarts(routeChecked) : routeChecked;
-  if (lineRanking) countedBookable = collapseStarts(countedBookable);
+  // LIVE line map or graced candidates: run the one-per-hour collapse AFTER
+  // routeCheckedPool so an uncertified graced tech never hides a valid alternate tech.
+  const funneledBookable = deferCollapse ? collapseStarts(routeChecked) : routeChecked;
+  if (deferCollapse) countedBookable = collapseStarts(countedBookable);
   // Route-first ordering only on the coords path — the no-coords fallback
   // above has no detour data, so its ordering is unchanged either way.
-  // Rain fit: null — today's order — when no slot sits inside the next 3
-  // dates or on any failure.
-  const rainTierOf = await slotRainTierOf(funneledBookable, {
-    profile: serviceProfile, services: appointmentServicesFor(serviceProfile), point: coords, db,
-  });
+  // Post-visit forecast rain demotion only (24 h after lawn; 2-3 h other outdoor; never hides for prior rain).
+  const { rainTierOf } = await slotRainPlan([...funneledBookable, makeRoomSlot], { profile: serviceProfile, services: appointmentServicesFor(serviceProfile), point: coords, db });
   const selected = selectCustomerFacingSlots(funneledBookable, TARGET_TOTAL, {
     routeFirst: isEnabled('geoSlotRanking'),
     rainTierOf,
   });
   // The make-room hour on a day before every free slot is the soonest card: first, ahead of the free list's own pinned
-  // and spread order. The free list is selected, counted and badged exactly as without it; the last card makes room.
-  // A make-room hour on a later day (GATE_MAKE_ROOM_LATER_DAYS) is placed by withMakeRoomSlot.
-  const shown = makeRoomSlot ? withMakeRoomSlot(selected, makeRoomSlot, { pool: routeChecked, total: TARGET_TOTAL }) : selected;
+  // and spread order (unless confirmed forecast-wet while dry slots exist). The free list is selected, counted and badged
+  // as without it; the last card makes room. A make-room hour on a later day (GATE_MAKE_ROOM_LATER_DAYS) is placed by withMakeRoomSlot.
+  const shown = makeRoomSlot ? withMakeRoomSlot(selected, makeRoomSlot, { pool: routeChecked, total: TARGET_TOTAL, rainTierOf }) : selected;
   const { primary, expander } = splitSlotResults(shown, opts.maxResults, opts.expanderMaxResults);
   const calendarPool = buildCalendarSlots(funneledBookable, makeRoomSlot);
 
@@ -3155,7 +3242,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
       // Admin diagnostics use getSlotDebug, which carries coords itself.
       // Funnel active → count the (time-filtered) days the customer can
       // see; inactive → the full bookable pool, exactly as before.
-      firstDayAvailability: firstDayAvailability(funnel ? funneledBookable : countedBookable),
+      firstDayAvailability: firstDayAvailabilityForLead(funnel ? funneledBookable : countedBookable, rainTierOf),
       dateFrom,
       dateTo,
       windowDays: opts.windowDays,
@@ -3445,11 +3532,13 @@ module.exports = {
     filterPastSlotsForToday,
     splitSlotResults,
     selectCustomerFacingSlots,
+    firstDayAvailabilityForLead,
     appointmentServicesFor,
     diversifyByDay,
     compareCustomerFacingSlots,
     resolveEstimateSlotProfile,
     addMinutesToHHMM,
+    routeCheckWithFunnelFallback,
     slotWindowFitsDay,
     signCustomerFacingSlots,
     filterCollidingSlots,

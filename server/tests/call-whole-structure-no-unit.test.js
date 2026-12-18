@@ -14,6 +14,7 @@ const {
   canAutoRoute,
   computeDeterministicTriageFlags,
   suppressAddressFlagsForAV,
+  waiverCarriesToCandidate,
 } = require('../services/call-triage-flags');
 const { V2_DECISION_VERSION, V2_DECISION_VERSIONS, buildRouteDecision } = require('../services/call-routing-gates');
 const { wholeStructureUnitWaiverForCall } = require('../services/call-recording-processor')._test;
@@ -317,9 +318,9 @@ describe('waiver wiring', () => {
   });
 
   test('no gate-specific decision version: the base version stays, the write chokepoint refreshes (main #5371)', () => {
-    expect(V2_DECISION_VERSION).toBe('v2-1.51.0');
+    expect(V2_DECISION_VERSION).toBe('v2-1.53.0');
     const args = { callLogId: 'c1', extraction: {}, finalTriageFlags: [], routingResult: { allowed: true }, action: 'x' };
-    expect(buildRouteDecision(args).decision_version).toBe('v2-1.51.0');
+    expect(buildRouteDecision(args).decision_version).toBe('v2-1.53.0');
     expect(V2_DECISION_VERSIONS[V2_DECISION_VERSIONS.length - 1]).toBe(V2_DECISION_VERSION);
     expect(V2_DECISION_VERSIONS.some((v) => v.includes('+'))).toBe(false);
   });
@@ -802,5 +803,219 @@ describe('enforce path wiring (source pin; codex #6289 r1)', () => {
     const section = src.slice(gate, gate + 12000);
     expect(section).toContain('extracted, preAdoptionExtracted, v2Extraction, transcription, v2Valid,');
     expect(src).not.toContain('v2Valid: false,');
+  });
+});
+
+describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14)', () => {
+  const baseV2 = (patch = {}) => ({
+    meta: { schema_version: '1.30.0', call_summary: 'Duplex WDO inspection for closing.' },
+    property: {
+      property_type: 'multi_family',
+      hoa_common_area_service: false,
+      service_address: { raw_text: '100 Example Loop, Parrish FL 34219', street_line_1: '100 Example Loop' },
+    },
+    service_request: {
+      primary_service_category: 'wdo',
+      specific_service_name: 'WDO Inspection (Termite Letter)',
+    },
+    triage_flags: [],
+    ...patch,
+  });
+  const baseExtracted = {
+    matched_service: 'WDO Inspection (Termite Letter)',
+    specific_service_name: 'WDO Inspection (Termite Letter)',
+    requested_service: 'wdo',
+    v1_retired: true,
+  };
+
+  test('clean single-service V1-retired WDO and slab pre-treat waive missing unit on residential properties', () => {
+    const wdo = wholeStructureUnitWaiverForCall({
+      addressValidation: AV_UNIT_MISSING,
+      extracted: baseExtracted,
+      preAdoptionExtracted: { ...baseExtracted },
+      services: CATALOG,
+      v2Extraction: baseV2(),
+    });
+    expect(wdo.status).toBe('validated_accept');
+    expect(wdo.wholeStructureUnitWaived.service).toBe('wdo_inspection');
+
+    const slabExtracted = {
+      matched_service: 'Slab Pre-Treat Termite Service',
+      specific_service_name: 'Slab Pre-Treat Termite Service',
+      requested_service: 'termite',
+      v1_retired: true,
+    };
+    const slab = wholeStructureUnitWaiverForCall({
+      addressValidation: AV_UNIT_MISSING,
+      extracted: slabExtracted,
+      preAdoptionExtracted: { ...slabExtracted },
+      services: CATALOG,
+      transcription: 'Agent: How big is the lot?\nCaller: It is one acre. We are building a new home and need a slab pre-treat; the lot is one acre, actually the lot is a half acre, crawl space a little tight.',
+      v2Extraction: baseV2({
+        property: { property_type: 'single_family', service_address: { raw_text: '210 Pine Rd' } },
+        service_request: { primary_service_category: 'termite', specific_service_name: 'Slab Pre-Treat Termite Service' },
+      }),
+    });
+    expect(slab.status).toBe('validated_accept');
+    expect(slab.wholeStructureUnitWaived.service).toBe('termite_slab_pretreat');
+
+    // Residential street names containing "Bay", words beginning with "ste", and ordinary directional/timing phrases MUST still waive cleanly.
+    const bayStreet = wholeStructureUnitWaiverForCall({
+      addressValidation: AV_UNIT_MISSING,
+      extracted: baseExtracted,
+      preAdoptionExtracted: { ...baseExtracted },
+      services: CATALOG,
+      transcription: 'Agent: Do you own the whole building?\nCaller: Yes, I own the whole building. I need a WDO for the whole building. I want to schedule it today.\nAgent: Do you have a unit or suite number?\nCaller: No, it is the whole building. What are the next steps for our WDO inspection at 100 Bay Rd in Sterling? The gate code is #1234. The keys are on the second floor. We have two HVAC units; please check both sides. The lockbox is by the AC unit on the left side of the door, takes one half hour.',
+      v2Extraction: baseV2({
+        property: {
+          property_type: 'multi_family',
+          service_address: { raw_text: '100 Bay Rd, Parrish FL 34219', street_line_1: '100 Bay Rd' },
+        },
+      }),
+    });
+    expect(bayStreet.status).toBe('validated_accept');
+  });
+
+  test('V1-retired waiver fails closed on commercial, condo/apartment raw_text, unknown property, assessment, coarse, multi-service, or ambiguous V2', () => {
+    const run = (v2Extraction, extra = {}) => wholeStructureUnitWaiverForCall({
+      addressValidation: AV_UNIT_MISSING,
+      extracted: baseExtracted,
+      preAdoptionExtracted: { ...baseExtracted },
+      services: CATALOG,
+      v2Extraction,
+      ...extra,
+    });
+    expect(run(baseV2({ property: { property_type: 'commercial' } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: 'multi_family', hoa_common_area_service: true } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: 'condo' } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: 'unknown' } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: null } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({
+      property: { property_type: 'multi_family', service_address: { raw_text: '100 Bayview Condo Way' } },
+    }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({
+      meta: { schema_version: '1.30.0', call_summary: 'Caller wants WDO for apartment building.' },
+    }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ service_request: { primary_service_category: 'wdo', specific_service_name: null } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ service_request: { primary_service_category: 'inspection_only', specific_service_name: 'Waves Assessment' } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ service_request: { primary_service_category: 'wdo', specific_service_name: 'WDO Inspection (Termite Letter)', secondary_categories: ['pest_general'] } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: 'multi_family', additional_properties: [{ street_line_1: '202 Oak St' }] } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: 'multi_family', whole_building_occupancy: false } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: 'multi_family', whole_building_occupancy_final: false } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We need WDO for just our unit in the duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We need WDO for just the left side of the duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: This is a duplex. Please inspect the left side only.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: Please inspect only side B of the duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We need WDO for the left-hand side of the duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: It is a duplex, the WDO is for the left side.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: It is a duplex. I need a WDO on the left side.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We need a WDO for side two of the duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: I am buying the left side of a duplex and need a WDO.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We need a WDO for the second floor only.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: WDO for the second floor of the duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: Please inspect just the upstairs.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: I only own the left side. I need a WDO for closing.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: This is a duplex. I need the left side inspected for closing.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: Only inspect half the duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: I only own half the duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: I only own the bottom half.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: I need a WDO for the lower half only.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: The unit number is 2B.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: The unit is B.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: The unit is number 2.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: The unit would be 2B.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: WDO at 100 Example Loop, Building A.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We need a WDO for unit PH1.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We need a WDO for the left unit of the duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: I need a WDO for the left unit only.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: Only the first unit needs to be inspected.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: WDO for the second unit in a duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: Please inspect the unit on the right.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We need a WDO for the unit on the second floor.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Agent: Do you have a unit number?\nCaller: 2B' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Agent: What is the unit number?\nCaller: Yes, it would be 2B.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Agent: What is the unit number?\nCaller: Uh, 203' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Agent: What is the unit number?\nCaller: It’s 2B.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Agent: Is there a unit or suite number?\nCaller: Yes, B.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: Just one of the two units needs the WDO.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We only need the upstairs inspected.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: I need a WDO at 100 Example Loop #B.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: WDO for the B side of the duplex.' })).toBe(AV_UNIT_MISSING);
+    const businessAv = { ...AV_UNIT_MISSING, addressUse: { business: true, residential: false } };
+    expect(run(baseV2(), { addressValidation: businessAv })).toBe(businessAv);
+    expect(run(baseV2(), { transcription: 'Caller: We are in Lot 12 and need a WDO inspection.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: 'multi_family', service_address_occupancy: 'commercial' } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({
+      property: { property_type: 'mobile_home', service_address: { raw_text: '100 Example Loop lot 12 Parrish FL 34219', street_line_1: '100 Example Loop' } },
+    }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({
+      property: { property_type: 'multi_family', service_address: { raw_text: '100 Example Loop', street_line_1: '100 Example Loop', street_line_2: 'B' } },
+    }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({
+      property: { property_type: 'multi_family', service_address: { raw_text: '100 Example Loop #B', street_line_1: '100 Example Loop #B' } },
+    }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({
+      property: { property_type: 'mobile_home', service_address: { raw_text: 'Lot 12, 100 Example Loop', street_line_1: 'Lot 12, 100 Example Loop' } },
+    }))).toBe(AV_UNIT_MISSING);
+    for (const embeddedLine of [
+      '100 Example Loop Apt2B',
+      '100 Example Loop Unit: 2B',
+      '100 Example Loop Lot: 12',
+      '100 Example Loop UnitB',
+      '100 Example Loop Ste12',
+      '100 Example Loop Lot B Parrish FL 34219',
+      '100 Example Loop Lot-12 Parrish FL 34219',
+      '100 Example Loop Lot A12 Parrish FL 34219',
+      '100 Example Loop, lot twelve',
+      '100 Example Loop Lot Number 12 Parrish FL 34219',
+      '100 Example Loop Space A Parrish FL 34219',
+      '100 Example Loop Space12 Parrish FL 34219',
+      '100 Example Loop Space B12 Parrish FL 34219',
+      '100 Example Loop Space Number 23 Parrish FL 34219',
+      '100 Example Loop Bldg 3 Parrish FL 34219',
+      '100 Example Loop Bldg-3 Parrish FL 34219',
+      '100 Example Loop Building2 Parrish FL 34219',
+      '100 Example Loop Building A Parrish FL 34219',
+      '100 Example Loop Building A12 Parrish FL 34219',
+    ]) {
+      expect(run(baseV2({
+        property: { property_type: 'multi_family', service_address: { raw_text: embeddedLine, street_line_1: embeddedLine } },
+      }))).toBe(AV_UNIT_MISSING);
+    }
+    expect(run(baseV2(), { transcription: 'Caller: We are in lot number 12 and need a WDO.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We are at 100 Example Loop, lot twelve, and need a WDO.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We are in space number 23 and need a WDO.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ triage_flags: ['ambiguous_pest_or_service'] }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ triage_flags: ['multi_property_call'] }))).toBe(AV_UNIT_MISSING);
+    expect(run(null)).toBe(AV_UNIT_MISSING);
+  });
+
+  test('waiverCarriesToCandidate re-evaluates residential occupancy, unit, and V1-retired single-service safeguards for offline audits', () => {
+    const storedRetiredWaived = {
+      ...AV_UNIT_MISSING,
+      wholeStructureUnitWaived: { missingComponents: ['subpremise'], originalStatus: 'ambiguous', service: 'wdo_inspection', v1Retired: true },
+    };
+    const storedLegacyV1Waived = {
+      ...AV_UNIT_MISSING,
+      wholeStructureUnitWaived: { missingComponents: ['subpremise'], originalStatus: 'ambiguous', service: 'wdo_inspection' },
+    };
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2(), { transcript: 'Duplex WDO inspection.', scalarInputsMatch: true })).toBe(true);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', whole_building_occupancy: false } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address_occupancy: 'commercial' } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address: { street_line_1: '100 Example Loop', street_line_2: 'B' } } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address: { raw_text: '100 Example Loop Lot B Parrish FL 34219', street_line_1: '100 Example Loop' } } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address: { raw_text: '100 Example Loop Space A Parrish FL 34219', street_line_1: '100 Example Loop' } } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address: { raw_text: '100 Example Loop Bldg 3 Parrish FL 34219', street_line_1: '100 Example Loop' } } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'mobile_home', service_address: { raw_text: '100 Example Loop, lot twelve', street_line_1: '100 Example Loop' } } }), { transcript: 'Caller: WDO at 100 Example Loop, lot twelve.', scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ service_request: { primary_service_category: 'wdo', specific_service_name: 'WDO Inspection (Termite Letter)', secondary_categories: ['pest_general'] } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ triage_flags: ['multi_property_call'] }), { scalarInputsMatch: true })).toBe(false);
+    // Legacy V1-present waivers match live V1 routing (do not apply V1-retired-only secondary_categories rejection).
+    expect(waiverCarriesToCandidate(storedLegacyV1Waived, baseV2({ service_request: { primary_service_category: 'wdo', specific_service_name: 'WDO Inspection (Termite Letter)', secondary_categories: ['pest_general'] } }), { scalarInputsMatch: true })).toBe(true);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2(), { transcript: 'Caller: WDO for the B side of the duplex.', scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2(), { transcript: 'Caller: The unit number is 2B.', scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2(), { transcript: 'Caller: Just one of the two units needs the WDO.', scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(null, baseV2(), { scalarInputsMatch: true })).toBe(true);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2(), { transcript: 'Caller: We do not need a WDO report, just a general check.', scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ sentiment_and_lead: { objections_raised: ['Caller explicitly declined a WDO report'] } }), { transcript: 'Caller: Just a quick check.', scalarInputsMatch: true })).toBe(false);
   });
 });

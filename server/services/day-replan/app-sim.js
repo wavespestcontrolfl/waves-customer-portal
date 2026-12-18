@@ -14,6 +14,7 @@
  * overlaps one, and the simulation would only slide service past it a second time.
  */
 const RouteOptimizer = require('../route-optimizer');
+const { evaluateVerdict } = require('./planner');
 const {
   effectiveWindowRange, isCoVisitPair, startCoVisitChain, advanceCoVisit, simulateArrivalRoute,
 } = require('../route-reorder-window-fit');
@@ -58,21 +59,23 @@ function withHour(row, slotMin) {
 
 // blockedIntervals: the technician's schedule blocks, which no drive or service may cross. Only the close-gaps
 // measurement passes them; the live verdict (appSimCheck) does not, as before.
-function simulate(seq, { origin, departureMin, blockedIntervals = [] }) {
+function simulate(seq, { origin, departureMin, blockedIntervals = [], reportLate = true }) {
   return simulateArrivalRoute(RouteOptimizer, rangeFor, seq, {
-    startMin: departureMin, origin, end: origin, reportLate: true, blockedIntervals,
+    startMin: departureMin, origin, end: origin, reportLate, blockedIntervals,
   });
 }
 
-/** True when every stop arrives by its window start + promise - margin (the planner's own bound). */
+/** True when every stop arrives by its window start + promise - margin (and every located reminder meets grace). */
 function promisesKept(sim, seq, marginMin) {
-  return sim.arrivals.every((a, i) => {
+  const stopsOk = sim.arrivals.every((a, i) => {
     const range = rangeFor(seq[i]);
     return !range || a.arrivalMin <= range.endMin - marginMin;
   });
+  const blocksOk = (sim.locatedBlockArrivals || []).every((b) => !(b.lateMinutes > 0));
+  return stopsOk && blocksOk;
 }
 
-const figures = (sim) => ({ driveMin: sim.travelMin, endMin: sim.finishMin });
+const figures = (sim) => ({ driveMin: sim.travelMin, endMin: sim.finishMin, returnAtMin: sim.returnAtMin });
 
 /**
  * The rows of a plan in its order (ids are each co-visit group's first row id), each at the plan's hour for its
@@ -93,30 +96,54 @@ function planSequence(groups, order, slots = {}) {
  *   groups: the co-visit groups (arrays of rows); orders and slots are keyed by each group's first row id.
  * @returns {{ current: {driveMin, endMin}|null, planned: {driveMin, endMin, kept: boolean}|null }}
  */
-function appSimCheck({ groups, baselineOrder, best, origin, departureMin, marginMin, returnByMin = null }) {
-  const currentSim = simulate(planSequence(groups, baselineOrder), { origin, departureMin });
+function appSimCheck({
+  groups, baselineOrder, best, origin, departureMin, marginMin, returnByMin = null,
+  locatedBlocks = [], strictBaseline = false,
+}) {
+  const blockedIntervals = Array.isArray(locatedBlocks) && locatedBlocks.length ? locatedBlocks : [];
+  const currentSim = simulate(planSequence(groups, baselineOrder), {
+    origin, departureMin, blockedIntervals, reportLate: !strictBaseline,
+  });
   let planned = null;
   if (best) {
     const seq = planSequence(groups, best.order, best.slots);
-    const sim = simulate(seq, { origin, departureMin });
+    const sim = simulate(seq, {
+      origin, departureMin, blockedIntervals, reportLate: !blockedIntervals.length,
+    });
+    const promisesOk = sim ? promisesKept(sim, seq, marginMin) : false;
     const returnOk = returnByMin == null || (sim && sim.returnAtMin <= returnByMin);
-    planned = sim ? { ...figures(sim), kept: promisesKept(sim, seq, marginMin) && returnOk } : null;
+    planned = sim ? { ...figures(sim), promisesOk, kept: promisesOk && returnOk } : null;
   }
   return { current: currentSim ? figures(currentSim) : null, planned };
 }
 
+function buildSimVerdictInput(result, current, planned, minSavingMin, opts) {
+  return {
+    ...opts, current, planned, minSavingMin,
+    currentOverlaps: result.currentOverlaps || 0,
+    plannedOverlaps: result.plannedOverlaps || 0,
+    movedHouseholds: result.movedHouseholds ?? (result.changes ? result.changes.length : 0),
+  };
+}
+
 /**
- * The final answer once the app's simulation has weighed in. The planner's verdict stands only if the app's
- * simulation also keeps every promise, finishes no later, and saves at least the floor; otherwise
+ * The final answer once the app's simulation has weighed in. Shares `evaluateVerdict`
+ * with the pure planner: the planner's verdict stands only if the app's simulation also
+ * keeps every promise and passes the same drive/overlap/churn/end-time rules; otherwise
  * 'app_sim_rejects' (never accepted).
  */
-function finalVerdict(result, check, minSavingMin) {
+function finalVerdict(result, check, minSavingMin, opts = {}) {
   const { current, planned } = check;
-  if (!current) return { accepted: false, reason: result.reason === 'accepted' ? 'app_sim_rejects' : result.reason, savedMin: 0 };
+  if (!current) return { accepted: false, reason: result.accepted ? 'app_sim_rejects' : result.reason, savedMin: 0 };
   const savedMin = planned ? current.driveMin - planned.driveMin : 0;
   if (!result.accepted) return { accepted: false, reason: result.reason, savedMin };
-  const ok = !!planned && planned.kept && planned.endMin <= current.endMin && savedMin >= minSavingMin;
-  return { accepted: ok, reason: ok ? 'accepted' : 'app_sim_rejects', savedMin };
+  const promisesOk = planned && (planned.promisesOk !== undefined ? planned.promisesOk : Boolean(planned.kept));
+  if (!promisesOk) return { accepted: false, reason: 'app_sim_rejects', savedMin };
+  const simVerdict = evaluateVerdict(buildSimVerdictInput(result, current, planned, minSavingMin, opts));
+  if (!simVerdict.accepted || (simVerdict.reason === 'accepted' && planned.kept === false)) {
+    return { accepted: false, reason: 'app_sim_rejects', savedMin };
+  }
+  return { accepted: true, reason: simVerdict.reason, savedMin };
 }
 
 module.exports = { coVisitGroups, coVisitMinutes, appSimCheck, finalVerdict, withHour, planSequence, simulate, promisesKept };

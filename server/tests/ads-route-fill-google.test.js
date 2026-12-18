@@ -278,4 +278,44 @@ describe('syncCampaignZipTargets', () => {
     expect(out).toBeNull();
     expect(logger.error).toHaveBeenCalledWith('[google-ads] syncCampaignZipTargets failed: mutate refused');
   });
+
+  test('verifyReadback confirms live targets match after mutation and returns null on mismatch', async () => {
+    const campaignRow = [{
+      campaign: {
+        id: 9000000001,
+        advertising_channel_type: enums.AdvertisingChannelType.SEARCH,
+        geo_target_type_setting: { positive_geo_target_type: enums.PositiveGeoTargetType.PRESENCE },
+      },
+    }];
+    const criterionRow = (geo) => ({
+      campaign_criterion: {
+        resource_name: `customers/1234567890/campaignCriteria/9000000001~${geo}`,
+        type: enums.CriterionType.LOCATION,
+        location: { geo_target_constant: `geoTargetConstants/${geo}` },
+      },
+    });
+
+    // Matching read-back: added 9012002 present, removed 9012777 gone.
+    mockCustomer.query
+      .mockResolvedValueOnce(campaignRow)
+      .mockResolvedValueOnce([criterionRow(9012001), criterionRow(9012002)]);
+    const ok = await GoogleAds.syncCampaignZipTargets('9000000001', {
+      addGeoIds: ['9012002'],
+      removeResourceNames: ['customers/1234567890/campaignCriteria/9000000001~9012777'],
+      verifyReadback: true,
+    });
+    expect(ok).toEqual({ ok: true, added: 1, removed: 1, verified: true });
+
+    // Mismatched read-back: removed criterion still present -> preserves mutated flag for caller cooldown.
+    mockCustomer.query
+      .mockResolvedValueOnce(campaignRow)
+      .mockResolvedValueOnce([criterionRow(9012001), criterionRow(9012002), criterionRow(9012777)]);
+    const bad = await GoogleAds.syncCampaignZipTargets('9000000001', {
+      addGeoIds: ['9012002'],
+      removeResourceNames: ['customers/1234567890/campaignCriteria/9000000001~9012777'],
+      verifyReadback: true,
+    });
+    expect(bad).toEqual({ ok: false, mutated: true, readbackFailed: true, added: 1, removed: 1 });
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('read-back mismatch'));
+  });
 });

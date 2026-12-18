@@ -499,6 +499,23 @@ describe('normalizeAdvisoryForTreatmentScope honors the admin correction', () =>
     expect(context.targets[0].durationMin).toBe(30);
     expect(context.targets[1].durationMin).toBe(30);
   });
+
+  test('exterior-only Mosquito and Fire Ant visits keep exterior dry-down wait even when areas_serviced is empty', () => {
+    const advisory = { exterior_reentry_min: 30, interior_reentry_min: 120 };
+    const mosquitoNorm = normalizeAdvisoryForTreatmentScope(advisory, {
+      service: { service_type: 'Monthly Mosquito Control Service', service_key: 'mosquito_control', areas_serviced: [] },
+      applications: [{ product_name: 'Suspend Polyzone', application_method: 'mist_blower' }],
+      treatmentEvidence: true,
+    });
+    expect(mosquitoNorm).toMatchObject({ exterior_reentry_min: 30, interior_reentry_min: 0 });
+
+    const fireAntNorm = normalizeAdvisoryForTreatmentScope(advisory, {
+      service: { service_type: 'Fire Ant Service', service_key: 'fire_ant_control', areas_serviced: [] },
+      applications: [{ product_name: 'TopChoice', application_method: 'granular_broadcast' }],
+      treatmentEvidence: true,
+    });
+    expect(fireAntNorm).toMatchObject({ exterior_reentry_min: 30, interior_reentry_min: 0 });
+  });
 });
 
 // ---------------------------------------------------------------------------

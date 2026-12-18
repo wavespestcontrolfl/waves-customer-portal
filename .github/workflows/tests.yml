@@ -95,10 +95,10 @@ jobs:
     timeout-minutes: 40
     services:
       postgres:
-        # pgvector/pgvector = official postgres:16 + the vector extension,
+        # pgvector/pgvector = official postgres:18 + the vector extension,
         # required by the knowledge_embeddings migration (Railway prod
         # Postgres already ships pgvector).
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -114,7 +114,7 @@ jobs:
       # "Lanes" below). Separate servers, not extra databases on one
       # server: 167 suites refuse any database not named waves_test.
       postgres-b:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -127,7 +127,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
       postgres-c:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -149,19 +149,10 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
-      - parallel:
-          - name: Migrate from an empty database
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
-          - name: Migrate the second server
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
-          - name: Migrate the third server
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5434/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
+      - uses: ./.github/actions/pg-migrate-cached
+        with:
+          ports: '5432 5433 5434'
+          from-empty: 'true'
       - name: Snapshot clean migrated database on the first server
         run: |
           node -e "const { Client } = require('pg'); const c = new Client({ connectionString: 'postgresql://waves:waves@localhost:5432/postgres' }); c.connect().then(() => c.query('CREATE DATABASE waves_test_clean TEMPLATE waves_test')).then(() => c.end(), (e) => { console.error(e); process.exit(1); });"
@@ -419,10 +410,10 @@ jobs:
     timeout-minutes: 40
     services:
       postgres:
-        # pgvector/pgvector = official postgres:16 + the vector extension,
+        # pgvector/pgvector = official postgres:18 + the vector extension,
         # required by the knowledge_embeddings migration (Railway prod
         # Postgres already ships pgvector).
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -439,7 +430,7 @@ jobs:
       # databases on one server: 167 suites refuse any database not named
       # waves_test.
       postgres-b:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -452,7 +443,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
       postgres-c:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -474,19 +465,9 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
-      - parallel:
-          - name: Migrate the first server
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
-          - name: Migrate the second server
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
-          - name: Migrate the third server
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5434/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
+      - uses: ./.github/actions/pg-migrate-cached
+        with:
+          ports: '5432 5433 5434'
       # Lanes (see the comment above the lanes in the `server` job, which
       # holds the measured minutes). This job runs the other half of that
       # job's work, with the same three-lane layout: foreground steps on the
@@ -521,6 +502,7 @@ jobs:
             tests/lawn-bermuda-removal-pricing.test.js \
             tests/lawn-bermuda-removal.db.test.js \
             tests/lawn-completion-defaults.db.test.js \
+            tests/lawn-headway-strobe-pro-generic.db.test.js \
             tests/lawn-reclaimed-half-n.db.test.js \
             tests/lawn-trouble-areas.db.test.js \
             tests/lawn-v13-april-polymer-n.db.test.js \
@@ -576,7 +558,9 @@ jobs:
             tests/sms-lead-extraction-postgres.test.js \
             tests/sms-reply-outcomes-postgres.test.js \
             tests/supplies-consumption.test.js \
-            tests/termite-renewal-bill-to-fence-postgres.test.js
+            tests/termite-renewal-bill-to-fence-postgres.test.js \
+            tests/ads-click-quality-postgres.test.js \
+            tests/ads-paid-clicks-postgres.test.js
       # The sweep's commands (sweep #7246 B1, 2026-10-31) run suites whose
       # own variable no step set. Every suite that reads REPAIR_TEST_DATABASE_URL
       # builds its own throwaway schema, so its grep lane picks up a new one by
@@ -831,7 +815,7 @@ jobs:
             second: 6
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -844,7 +828,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
       postgres-b:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -866,15 +850,9 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
-      - parallel:
-          - name: Migrate the first server
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
-          - name: Migrate the second server
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
+      - uses: ./.github/actions/pg-migrate-cached
+        with:
+          ports: '5432 5433'
       # Each lane has its own Postgres server, as before.
       - name: DB-gated suites, lane ${{ matrix.first }} of 6 (serial, against the migrated database)
         id: db-gated
@@ -1058,6 +1036,9 @@ jobs:
       - run: npm run test:qa-workflow
       - name: Portal, payment, report and completion previews
         run: npm run qa:previews
+      - name: iPhone WebKit smoke (/book and /estimate)
+        if: ${{ !cancelled() }}
+        run: npm run qa:iphone-webkit
       - name: Email workspace synthetic scenarios
         if: ${{ !cancelled() }}
         run: node scripts/qa/admin-email-workspace.cjs
@@ -1090,7 +1071,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves

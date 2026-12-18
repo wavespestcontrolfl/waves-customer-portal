@@ -93,9 +93,9 @@ test.each([
 });
 
 test('model confidence is recorded without taking an enforcement action', async () => {
-  mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.93 } });
+  mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.93, kind: 'b2b_pitch' } });
   expect(await screenInboundSms({ body: SOFT_PITCH })).toEqual({
-    solicitation: true, confidence: 0.93, method: 'model', mode: 'shadow', enforced: false, version: 'sms-solicitation-v4',
+    solicitation: true, confidence: 0.93, kind: 'b2b_pitch', method: 'model', mode: 'shadow', enforced: false, version: 'sms-solicitation-v5',
   });
 });
 
@@ -132,7 +132,7 @@ test('failed or malformed model output remains non-actionable evidence', async (
   expect(await screenInboundSms({ body: SOFT_PITCH })).toMatchObject({ solicitation: false, method: 'model_failed' });
   mockDispatch.mockRejectedValueOnce(new Error('timeout'));
   expect(await screenInboundSms({ body: SOFT_PITCH })).toMatchObject({ solicitation: false, method: 'model_failed' });
-  mockDispatch.mockResolvedValueOnce({ ok: true, json: { solicitation: true, confidence: 'high' } });
+  mockDispatch.mockResolvedValueOnce({ ok: true, json: { solicitation: true, confidence: 'high', kind: 'b2b_pitch' } });
   expect(await screenInboundSms({ body: SOFT_PITCH })).toMatchObject({ solicitation: true, confidence: 0, method: 'model' });
 });
 
@@ -140,7 +140,7 @@ test.each([
   [0.84, false], [0.85, true], [0.99, true], ['high', false],
 ])('enforcement requires a confident solicitation: %s', async (confidence, enforced) => {
   process.env.GATE_SMS_SPAM_CLASSIFIER = 'true';
-  mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: true, confidence } });
+  mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: true, confidence, kind: 'b2b_pitch' } });
   expect(await screenInboundSms({ body: SOFT_PITCH })).toMatchObject({ mode: 'enforce', enforced });
 });
 
@@ -150,7 +150,7 @@ test.each([
 // the model, and only the model's OWN verdict may set `enforced`.
 test('a regex-strength pitch in enforce mode reaches the model instead of enforcing on the regex alone', async () => {
   process.env.GATE_SMS_SPAM_CLASSIFIER = 'true';
-  mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: false, confidence: 0.9 } });
+  mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: false, confidence: 0.9, kind: 'legitimate' } });
   const verdict = await screenInboundSms({ body: PITCH });
   expect(mockDispatch).toHaveBeenCalledTimes(1);
   expect(verdict).toMatchObject({ solicitation: false, method: 'model', enforced: false });
@@ -158,7 +158,7 @@ test('a regex-strength pitch in enforce mode reaches the model instead of enforc
 
 test('a regex-strength pitch in enforce mode still enforces once the model itself confirms it', async () => {
   process.env.GATE_SMS_SPAM_CLASSIFIER = 'true';
-  mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.9 } });
+  mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.9, kind: 'b2b_pitch' } });
   const verdict = await screenInboundSms({ body: PITCH });
   expect(mockDispatch).toHaveBeenCalledTimes(1);
   expect(verdict).toMatchObject({ solicitation: true, method: 'model', enforced: true });
@@ -198,7 +198,7 @@ test.each([
   'Reply STOP to stop messages about exclusive leads did not work when I tried it.',
 ])('natural-language opt-out phrasing reaches the model in enforcement mode — the model decides: %s', async (body) => {
   process.env.GATE_SMS_SPAM_CLASSIFIER = 'true';
-  mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.95 } });
+  mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.95, kind: 'b2b_pitch' } });
   const verdict = await screenInboundSms({ body });
   expect(mockDispatch).toHaveBeenCalledTimes(1);
   expect(verdict).toMatchObject({ method: 'model', enforced: true });
@@ -223,7 +223,57 @@ test.each([
   'I manage five apartment buildings; we have qualified pest-control jobs available. Can you schedule them?',
 ])('a neighbor referral reaches the model before any enforcement: %s', async (body) => {
   process.env.GATE_SMS_SPAM_CLASSIFIER = 'true';
-  mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: false, confidence: 0.97 } });
+  mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: false, confidence: 0.97, kind: 'legitimate' } });
   expect(await screenInboundSms({ body })).toMatchObject({ solicitation: false, method: 'model', enforced: false });
   expect(mockDispatch).toHaveBeenCalledTimes(1);
+});
+
+describe('consumer_blast enforcement guard (v5)', () => {
+  test.each([
+    ['bare-domain link only', 'Health Tip: Avoid this daily drink after 60. Watch now health-promo.example.com/clip1'],
+    ['full https link only', 'Secret recipe video taken down twice. Watch tonight: https://promo.example.org/watch'],
+    ['terminal opt-out footer only', 'Limited-time political match! Claim 5x impact today. Reply STOP to end.'],
+    ['terminal stop-messages footer', 'Flash sweepstakes bonus expires tonight. Reply STOP to stop messages.'],
+    ['link plus terminal footer', 'Nutritionists warn about 1 morning drink. Full list: diet.example.com/list Reply STOP to end.'],
+  ])('enforces confident consumer_blast (%s)', async (_label, body) => {
+    process.env.GATE_SMS_SPAM_CLASSIFIER = 'true';
+    mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.96, kind: 'consumer_blast' } });
+    const verdict = await screenInboundSms({ body });
+    expect(verdict).toMatchObject({ solicitation: true, kind: 'consumer_blast', method: 'model', enforced: true, version: 'sms-solicitation-v5' });
+  });
+
+  test.each([
+    ['Google G-code', 'G-482910 is your Google verification code. Reply STOP to end.'],
+    ['one-time password', 'Your one-time password is 123456. Reply STOP to end.'],
+    ['short sign-in code', 'Your code is 123456. Reply STOP to end.'],
+    ['number-first sign-in code', '123456 is your code. Reply STOP to end.'],
+    ['Google Business code', 'Your Google Business verification code is 849201. Do not share this code. https://g.co/verify'],
+    ['USPS delivery', 'USPS delivery update: your package arrives today https://tools.usps.com/track/123 Reply STOP to end.'],
+    ['generic delivery notice', 'Your package is out for delivery. Track it at https://example.com/track'],
+    ['order shipped notice', 'Order has shipped! Track your shipment at https://shop.example.com/t/99 Reply STOP to end.'],
+    ['bank card declined', 'Your card was declined. Review at https://bank.example.com/alerts'],
+    ['bank fraud alert', 'Bank fraud alert: unusual activity on card ending 1234. https://bank.example.com/a Reply STOP to end.'],
+    ['quoted STOP mid-message', "Reply STOP to end didn't work. Can you cancel my service?"],
+    ['plain customer safety question', 'Is the poison you spray safe around dogs and baking soda on the counter?'],
+    ['plain customer quote request', 'Hi, my neighbor gave me your number — can you quote quarterly pest control?'],
+  ])('refuses to enforce consumer_blast on transactional/quoted/plain texts (%s)', async (_label, body) => {
+    process.env.GATE_SMS_SPAM_CLASSIFIER = 'true';
+    mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.99, kind: 'consumer_blast' } });
+    const verdict = await screenInboundSms({ body });
+    expect(verdict).toMatchObject({ kind: 'consumer_blast', enforced: false });
+  });
+
+  test.each([undefined, null, '', 'other_spam'])('missing or unknown kind (%s) fails open and never enforces', async (badKind) => {
+    process.env.GATE_SMS_SPAM_CLASSIFIER = 'true';
+    mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.99, ...(badKind !== undefined ? { kind: badKind } : {}) } });
+    const verdict = await screenInboundSms({ body: SOFT_PITCH });
+    expect(verdict).toMatchObject({ solicitation: false, kind: 'unknown', enforced: false });
+  });
+
+  test('contradictory kind="legitimate" with solicitation=true fails open', async () => {
+    process.env.GATE_SMS_SPAM_CLASSIFIER = 'true';
+    mockDispatch.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.99, kind: 'legitimate' } });
+    const verdict = await screenInboundSms({ body: 'Check out this listing https://zillow.com/home/123 for a pest quote' });
+    expect(verdict).toMatchObject({ solicitation: false, kind: 'legitimate', enforced: false });
+  });
 });

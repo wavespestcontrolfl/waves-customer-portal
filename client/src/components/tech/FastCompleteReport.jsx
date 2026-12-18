@@ -15,6 +15,7 @@ import { Chip, ChoiceSection } from './FastCompleteParts';
 import { blogPostPath, useBlogPostSearch } from '../schedule/BlogPostPicker';
 import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
+import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
 import NoteBoxPhotos from '../schedule/NoteBoxPhotos';
 import { reconcileDependentFindingSelections, specialtyCompletedWorkWithoutAction } from '../../lib/service-completion-presets';
 import { rodentTrapCountOutWarning, typedFieldLabel, typedFieldRequiredNow } from '../../lib/typed-findings-rules';
@@ -30,60 +31,25 @@ export const CUSTOMER_HOME_CHOICES = [
   { value: 'not_home_full_access', label: 'Not home — full access', writerLabel: 'Customer not home — full access' },
   { value: 'not_home_partial_access', label: 'Not home — partial access', writerLabel: 'Customer not home — partial access' },
 ];
+const AGENT_CUSTOMER_HOME_CHOICE = {
+  value: 'met_agent_property_manager',
+  label: 'Met agent / property manager',
+  writerLabel: 'Met agent or property manager',
+};
+const ALL_CUSTOMER_HOME_CHOICES = [...CUSTOMER_HOME_CHOICES, AGENT_CUSTOMER_HOME_CHOICE];
 export const DEFAULT_CUSTOMER_HOME = 'tech_home_spoke_with_them';
-export const customerHomeWriterLabel = (value) => CUSTOMER_HOME_CHOICES.find((choice) => choice.value === value)?.writerLabel || '';
+export const customerHomeWriterLabel = (value) => ALL_CUSTOMER_HOME_CHOICES.find((choice) => choice.value === value)?.writerLabel || '';
 
-// The pest activity tracker on the full form's 0–5 scale, 1–5 here (owner
-// 2026-10-01). Labels follow the server's active scale (tech-rating-allowed
-// scaleLabels); these are only the fallback.
-export const ACTIVITY_SCALE = [1, 2, 3, 4, 5];
-const ACTIVITY_FALLBACK_LABELS = { 1: 'Very low', 2: 'Low', 3: 'Moderate', 4: 'Elevated', 5: 'High' };
-export function activityLabel(rating, scaleLabels) {
-  const label = scaleLabels?.[rating];
-  return typeof label === 'string' && label.trim() ? label.trim() : ACTIVITY_FALLBACK_LABELS[rating];
-}
-
-// The first visit on a line opens at 5, as the full form's picker does
-// (owner ruling 2026-09-24); the server re-checks it.
-export const FIRST_VISIT_RATING = 5;
-
-export function CustomerHomeSection({ value, locked, onChange }) {
+export function CustomerHomeSection({ value, locked, onChange, title = 'Customer', includeAgentChoice = false }) {
+  const choices = includeAgentChoice || value === AGENT_CUSTOMER_HOME_CHOICE.value
+    ? ALL_CUSTOMER_HOME_CHOICES
+    : CUSTOMER_HOME_CHOICES;
   return (
-    <ChoiceSection title="Customer" columns={1}>
-      {CUSTOMER_HOME_CHOICES.map((choice) => (
+    <ChoiceSection title={title} columns={1}>
+      {choices.map((choice) => (
         <Chip disabled={locked} key={choice.value} label={choice.label} pressed={value === choice.value} onClick={() => onChange(choice.value)} />
       ))}
     </ChoiceSection>
-  );
-}
-
-export function ActivitySection({ value, scaleLabels, locked, onChange }) {
-  const legendId = useId();
-  const legend = ACTIVITY_SCALE.map((rating) => `${rating} = ${activityLabel(rating, scaleLabels).toLowerCase()}`).join(' · ');
-  return (
-    <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Pest activity</h3>
-        <span className="tech-visit-muted">1–5</span>
-      </div>
-      <div role="group" aria-label="Pest activity" aria-describedby={legendId} className="tech-visit-tile-grid tech-visit-tile-grid--5">
-        {ACTIVITY_SCALE.map((rating) => (
-          <Button
-            key={rating}
-            type="button"
-            variant="secondary"
-            className="tech-visit-action tech-visit-product"
-            aria-pressed={value === rating}
-            aria-label={`${rating}, ${activityLabel(rating, scaleLabels).toLowerCase()}`}
-            disabled={locked}
-            onClick={() => onChange(rating)}
-          >
-            {rating}
-          </Button>
-        ))}
-      </div>
-      <p id={legendId} className="tech-visit-muted">{legend}</p>
-    </section>
   );
 }
 
@@ -135,13 +101,13 @@ export function useVisitPhotos({ serviceId, request, version, keepOnFailure = fa
   return { ...state, update };
 }
 
-// What the writer is told about the photos, as the full form sends it: the
-// first five captions, 200 characters each.
+// What the writer is told about the photos, as the full form sends it: up to
+// ten captions, 200 characters each.
 export function photoCaptionsOf(photos) {
   return (Array.isArray(photos) ? photos : [])
     .map((photo) => String(photo?.caption || '').trim())
     .filter(Boolean)
-    .slice(0, 5)
+    .slice(0, 10)
     .map((caption) => caption.slice(0, 200));
 }
 
@@ -190,23 +156,117 @@ const NOTE_PHOTO_ERRORS = {
   photo_not_found: 'That photo is no longer on this visit.',
 };
 
-export function TechNoteBoxPhotos({ serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold, nudgeText = null, captionPresets = [] }) {
+async function applyBlankAiCaptions({ serviceId, request, staged, captions, onUpdate }) {
+  let changed = false;
+  for (let i = 0; i < staged.length; i += 1) {
+    const photo = staged[i];
+    const aiCaption = String(captions[i] || '').trim();
+    if (!aiCaption || String(photo.caption || '').trim()) continue;
+    try {
+      const saved = await request(`/tech/services/${serviceId}/photos/${photo.id}`, {
+        method: 'PATCH', body: JSON.stringify({ caption: aiCaption, ifEmpty: true }),
+      });
+      const nextCaption = saved?.photo && 'caption' in saved.photo ? saved.photo.caption : aiCaption;
+      onUpdate((list) => list.map((each) => (each.id === photo.id && !String(each.caption || '').trim() ? { ...each, caption: nextCaption } : each)));
+      if (!saved?.skipped) changed = true;
+    } catch { /* manual edit remains available */ }
+  }
+  return changed;
+}
+
+function useStagedPhotoAiDraft({ serviceId, request, photos, enabled, onUpdate, onChanged }) {
   const [describing, setDescribing] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [describeError, setDescribeError] = useState('');
+  const inFlightRef = useRef(false);
+
+  const runDescribe = useCallback(async (targetPhotos) => {
+    const staged = (Array.isArray(targetPhotos) ? targetPhotos : []).filter((p) => p?.id && !String(p.caption || '').trim()).slice(0, 10);
+    if (!staged.length || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setDescribing(true);
+    setDescribeError('');
+    try {
+      const answer = await request(`/admin/dispatch/${serviceId}/photo-analysis/draft`, {
+        method: 'POST', body: JSON.stringify({ photoIds: staged.map((p) => p.id) }),
+      });
+      const captions = Array.isArray(answer?.captions) ? answer.captions : [];
+      if (await applyBlankAiCaptions({ serviceId, request, staged, captions, onUpdate })) onChanged?.();
+    } catch {
+      setDescribeError('Photo AI unavailable — type captions manually below each photo.');
+    } finally {
+      inFlightRef.current = false;
+      setDescribing(false);
+    }
+  }, [serviceId, request, onUpdate, onChanged]);
+
+  return { describing, describeError, onDescribeWithAi: enabled ? () => runDescribe(photos) : undefined };
+}
+
+function noteBoxPhotoHold({ saving, aiDescribing, describing, removing }) {
+  if (saving) return 'Saving the photo change…';
+  if (aiDescribing) return 'Describing photos with AI…';
+  if (describing) return 'Save or cancel the photo description first.';
+  if (removing) return 'Remove the photo or keep it first.';
+  return '';
+}
+
+function adjustPhotoSavingCount(prev, photoId, delta) {
+  const key = String(photoId);
+  const nextCount = (prev[key] || 0) + delta;
+  const next = { ...prev };
+  if (nextCount > 0) next[key] = nextCount;
+  else delete next[key];
+  return next;
+}
+
+function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry, onConfirmRemove, onKeep }) {
+  if (!removing && !error && !readFailed) return null;
+  return (
+    <div className="tech-note-photo-after">
+      {readFailed && (
+        <div className="tech-note-photo-confirm">
+          <ActionFeedback error className="tech-visit-feedback">Couldn’t read the visit’s photos. Check the connection.</ActionFeedback>
+          <div className="tech-note-photo-confirm-actions">
+            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onRetry} disabled={disabled}>Read the photos again</Button>
+          </div>
+        </div>
+      )}
+      {removing && (
+        <div className="tech-note-photo-confirm" role="group" aria-label="Remove photo">
+          <p className="tech-visit-muted">Remove this photo? It’s deleted from the visit for good.</p>
+          <div className="tech-note-photo-confirm-actions">
+            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onConfirmRemove}>
+              Remove photo
+            </Button>
+            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onKeep}>Keep</Button>
+          </div>
+        </div>
+      )}
+      {error && <ActionFeedback error className="tech-visit-feedback">{error}</ActionFeedback>}
+    </div>
+  );
+}
+
+export function TechNoteBoxPhotos({
+  serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold,
+  nudgeText = null, captionPresets = [], inlineCaptions,
+}) {
+  const [describing, setDescribing] = useState(false);
+  const [savingCounts, setSavingCounts] = useState({});
+  const [deleting, setDeleting] = useState(false);
   const [removing, setRemoving] = useState(null);
   const [error, setError] = useState('');
-  const hold = (saving && 'Saving the photo change…')
-    || (describing && 'Save or cancel the photo description first.')
-    || (removing && 'Remove the photo or keep it first.')
-    || '';
+  const aiDraft = useStagedPhotoAiDraft({ serviceId, request, photos, enabled: Boolean(inlineCaptions), onUpdate, onChanged });
+  const anySaving = deleting || Object.keys(savingCounts).length > 0;
+  const globalBusy = disabled || deleting || aiDraft.describing || (!inlineCaptions && anySaving);
+  const hold = noteBoxPhotoHold({ saving: anySaving, aiDescribing: aiDraft.describing, describing, removing });
   useEffect(() => { onHold(hold); }, [hold, onHold]);
   useEffect(() => () => onHold(''), [onHold]);
-  // One change at a time; true once the server took it, and then applied
-  // to the photos at once (`applied`, from the server's answer). Either way
-  // the box reads the visit's photos again, so it shows what the visit holds.
   const change = async (photo, options, applied) => {
     if (!photo?.id) return false;
-    setSaving(true);
+    const isDelete = options?.method === 'DELETE';
+    if (isDelete) setDeleting(true);
+    else setSavingCounts((prev) => adjustPhotoSavingCount(prev, photo.id, 1));
     setError('');
     try {
       const answer = await request(`/tech/services/${serviceId}/photos/${photo.id}`, options);
@@ -216,24 +276,19 @@ export function TechNoteBoxPhotos({ serviceId, request, photos, disabled, readFa
       setError(NOTE_PHOTO_ERRORS[err?.code] || 'Couldn’t save the photo change. Try again.');
       return false;
     } finally {
-      setSaving(false);
+      if (isDelete) setDeleting(false);
+      else setSavingCounts((prev) => adjustPhotoSavingCount(prev, photo.id, -1));
       onChanged();
     }
   };
   return (
     <>
       <NoteBoxPhotos
-        photos={photos}
-        disabled={disabled || saving || !!removing}
-        palette={NOTE_PHOTO_PALETTE}
-        dictationServiceId={serviceId}
-        // The photo manager covers the sheet: it never opens over a
-        // description, whose mic may be recording (codex local r2).
-        addLockedWhileEditing
-        onAdd={onAdd}
-        onEditingChange={setDescribing}
-        nudgeText={nudgeText}
-        captionPresets={captionPresets}
+        photos={photos} max={10} inlineCaptions={Boolean(inlineCaptions)} disabled={globalBusy || !!removing}
+        savingKeys={inlineCaptions ? savingCounts : null} palette={NOTE_PHOTO_PALETTE}
+        dictationServiceId={serviceId} addLockedWhileEditing onAdd={onAdd} onEditingChange={setDescribing}
+        onDescribeWithAi={aiDraft.onDescribeWithAi} describing={aiDraft.describing} describeError={aiDraft.describeError}
+        nudgeText={nudgeText} captionPresets={captionPresets}
         onCaption={(index, caption) => {
           const photo = photos[index];
           return change(photo, { method: 'PATCH', body: JSON.stringify({ caption }) }, (list, answer) => list.map((each) => (
@@ -244,39 +299,19 @@ export function TechNoteBoxPhotos({ serviceId, request, photos, disabled, readFa
         }}
         onRemove={(index) => { setError(''); setRemoving(photos[index] || null); }}
       />
-      {(removing || error || readFailed) && (
-        <div className="tech-note-photo-after">
-          {readFailed && (
-            <div className="tech-note-photo-confirm">
-              <ActionFeedback error className="tech-visit-feedback">Couldn’t read the visit’s photos. Check the connection.</ActionFeedback>
-              <div className="tech-note-photo-confirm-actions">
-                <Button type="button" variant="secondary" className="tech-visit-action" onClick={onRetry} disabled={disabled}>Read the photos again</Button>
-              </div>
-            </div>
-          )}
-          {removing && (
-            <div className="tech-note-photo-confirm" role="group" aria-label="Remove photo">
-              <p className="tech-visit-muted">Remove this photo? It’s deleted from the visit for good.</p>
-              <div className="tech-note-photo-confirm-actions">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="tech-visit-action"
-                  onClick={() => {
-                    const photo = removing;
-                    setRemoving(null);
-                    change(photo, { method: 'DELETE' }, (list) => list.filter((each) => each.id !== photo.id));
-                  }}
-                >
-                  Remove photo
-                </Button>
-                <Button type="button" variant="secondary" className="tech-visit-action" onClick={() => setRemoving(null)}>Keep</Button>
-              </div>
-            </div>
-          )}
-          {error && <ActionFeedback error className="tech-visit-feedback">{error}</ActionFeedback>}
-        </div>
-      )}
+      <TechNoteBoxPhotoFooter
+        readFailed={readFailed}
+        removing={removing}
+        error={error}
+        disabled={disabled}
+        onRetry={onRetry}
+        onKeep={() => setRemoving(null)}
+        onConfirmRemove={() => {
+          const photo = removing;
+          setRemoving(null);
+          change(photo, { method: 'DELETE' }, (list) => list.filter((each) => each.id !== photo.id));
+        }}
+      />
     </>
   );
 }
@@ -439,19 +474,19 @@ export function PromisesSection({ promises, total, marks, locked, onChange }) {
 // the send (a saved perimeter would still show on the customer's report)
 // until reload reads it again.
 export function useVisitTrace({ serviceId, request }) {
-  const [state, setState] = useState({ loaded: false, failed: false, enabled: false, zone: null });
+  const [state, setState] = useState({ loaded: false, failed: false, enabled: false, zone: null, reusableOutline: null });
   const [reads, setReads] = useState(0);
   useEffect(() => {
     let cancelled = false;
     setState((prev) => ({ ...prev, loaded: false, failed: false }));
     request(`/tech/services/${serviceId}/treatment-zone`)
       .then((data) => {
-        if (!cancelled) setState({ loaded: true, failed: false, enabled: data?.enabled === true, zone: data?.treatmentZone || null });
+        if (!cancelled) setState({ loaded: true, failed: false, enabled: data?.enabled === true, zone: data?.treatmentZone || null, reusableOutline: data?.reusableOutline || null });
       })
-      .catch(() => { if (!cancelled) setState({ loaded: true, failed: true, enabled: false, zone: null }); });
+      .catch(() => { if (!cancelled) setState({ loaded: true, failed: true, enabled: false, zone: null, reusableOutline: null }); });
     return () => { cancelled = true; };
   }, [request, serviceId, reads]);
-  const saved = useCallback((zone) => setState((prev) => ({ ...prev, zone: zone || prev.zone })), []);
+  const saved = useCallback((zone) => setState((prev) => ({ ...prev, zone: zone || prev.zone, reusableOutline: null })), []);
   const reload = useCallback(() => setReads((n) => n + 1), []);
   return { ...state, saved, reload };
 }
@@ -473,17 +508,26 @@ export function perimeterFeetOf(zone) {
 // tracer never opens just before the sheet moves to the report step. No trace offered: nothing renders, except an
 // open tracer, which stays mounted in the same place when the offer goes (a product changed while tracing), so its
 // points and a save in flight stay and its Done or × still closes it.
-export function TraceSection({ trace, locked, busy = false, onTrace, optional = false, tracer = null }) {
-  if (!trace && !tracer) return null;
+export function TraceSection({ trace, locked, busy = false, onTrace, optional = false, tracer = null, outlineReuse }) {
+  const standaloneReuse = !trace ? outlineReuse?.reusableOutline : null;
+  if (!trace && !tracer && !standaloneReuse) return null;
   return (
     <section className="tech-visit-choice-section">
-      {trace && <TraceOffer trace={trace} locked={locked || busy} onTrace={onTrace} optional={optional} />}
+      {trace && <TraceOffer trace={trace} locked={locked || busy} onTrace={onTrace} optional={optional} outlineReuse={outlineReuse} />}
+      {standaloneReuse && (
+        <OptionalOutlineReuseBanner
+          reusableOutline={standaloneReuse}
+          outlineReuse={outlineReuse}
+          disabled={locked || busy}
+          onEdit={onTrace}
+        />
+      )}
       {tracer}
     </section>
   );
 }
 
-function TraceOffer({ trace, locked, onTrace, optional }) {
+function TraceOffer({ trace, locked, onTrace, optional, outlineReuse }) {
   const feet = perimeterFeetOf(trace.zone);
   return (
     <>
@@ -493,6 +537,12 @@ function TraceOffer({ trace, locked, onTrace, optional }) {
           ? <span className="tech-visit-muted">{feet ? `Perimeter traced · ${feet} ft` : 'Traced'}</span>
           : optional && <span className="tech-visit-muted">Optional</span>}
       </div>
+      <OptionalOutlineReuseBanner
+        reusableOutline={!trace.zone ? trace.reusableOutline : null}
+        outlineReuse={outlineReuse}
+        disabled={locked}
+        onEdit={onTrace}
+      />
       <p className="tech-visit-muted">Drag along where you sprayed on the satellite photo of the home. The line shows on the customer’s report.</p>
       <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={onTrace}>
         {trace.zone ? 'Trace again' : 'Trace where we sprayed'}
@@ -547,31 +597,6 @@ export function WritingView({ sources }) {
         {sources.map((source) => <li key={source}>{source}</li>)}
       </ul>
     </div>
-  );
-}
-
-// "Heard from you": the record facts read from the note (where product
-// went down, the pests named), fixed by talking again and writing again.
-// Shown once the note was read; it never holds the send.
-const joinAnd = (items) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items[0] || '');
-const FACTS_READ = new Set(['read', 'empty_note']);
-
-const SPRAY_HEARD = { perimeter: 'perimeter spray', spot: 'spot spraying' };
-
-function HeardLine({ facts }) {
-  if (!FACTS_READ.has(facts?.status)) return null;
-  const unclear = facts.unclearAreas || [];
-  const heard = [
-    facts.areas.length ? `treated ${joinAnd(facts.areas.map((area) => area.toLowerCase()))}` : (unclear.length ? '' : 'where you treated: not heard'),
-    unclear.length ? `not clear: ${joinAnd(unclear.map((area) => area.toLowerCase()))}` : '',
-    SPRAY_HEARD[facts.spray] || (facts.unclearSpray ? 'not clear: how you sprayed' : '') || (facts.noSpray ? 'no spraying' : ''),
-    facts.pests.length ? `for ${facts.pests.join(', ')}` : '',
-    (facts.unclearPests || []).length ? `not clear: whether for ${joinAnd(facts.unclearPests)}` : '',
-  ].filter(Boolean);
-  return (
-    <p className="tech-visit-muted" data-testid="fast-complete-heard">
-      Heard from you: {heard.join(' · ')}
-    </p>
   );
 }
 
@@ -681,7 +706,7 @@ export function LaneRecordCard({ lane, preset, record, unclear = [], readFailed 
   ];
   return (
     <section className="tech-visit-card tech-lane-record" aria-labelledby={titleId}>
-      <h3 id={titleId} className="tech-visit-section-title">{`${LANE_TITLES[lane] || 'Visit'} record heard from you`}</h3>
+      <h3 id={titleId} className="tech-visit-section-title">{`${LANE_TITLES[lane] || 'Visit'} details`}</h3>
       {readFailed && <p className="tech-visit-muted tech-visit-status--warn" role="status">Couldn’t read your note for this just now. Pick each one, or write the report again.</p>}
       {rows.map((row) => (
         <div key={row.key} className="tech-lane-row">
@@ -789,7 +814,7 @@ function toggleChip(field, current, option) {
   return field.options.filter((item) => chosen.has(item)).join(', ');
 }
 
-function TypedRecordRow({ schemaType, field, record, unclear, readFailed, locked, open, onOpen, onChange }) {
+function TypedRecordRow({ schemaType, field, record, unclear, emptyLabel = 'Not said', locked, open, onOpen, onChange }) {
   const value = record.values[field.key] ?? '';
   const required = typedFieldRequiredNow(field, record.values);
   const heard = record.heard[field.key];
@@ -815,7 +840,7 @@ function TypedRecordRow({ schemaType, field, record, unclear, readFailed, locked
     );
   }
   const ask = field.type === 'chips' ? 'Not clear from your note. Pick what applies.' : 'Not clear from your note. Pick one.';
-  let shown = <p className="tech-lane-value tech-lane-value--empty">{readFailed ? 'Not picked' : 'Not said'}</p>;
+  let shown = <p className="tech-lane-value tech-lane-value--empty">{emptyLabel}</p>;
   if (value) shown = <p className="tech-lane-value">{value}</p>;
   else if (unclear.includes(field.key)) shown = <p className="tech-lane-value tech-lane-value--empty tech-visit-status--warn">{ask}</p>;
   return (
@@ -856,11 +881,13 @@ function TrapCountOutBanner({ schema, record, priorTrapsSet = null }) {
   return <p className="tech-visit-muted tech-visit-status--warn" role="status">{warning}</p>;
 }
 
+const typedEmptyLabel = (readFailed, preDraft) => (readFailed || preDraft ? 'Not picked' : 'Not said');
+
 // "<Form> record heard from you": the typed form's fields with what was
 // heard, a Change (or a box for a count or free text), the optional ones
 // behind "More detail" unless they hold a value, are required now or the
 // note left them unclear, and the activity score when it is the tech's.
-export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = false, readFailed = false, locked, onChange, onScore, priorTrapsSet = null }) {
+export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = false, readFailed = false, preDraft, locked, onChange, onScore, priorTrapsSet = null }) {
   const [open, setOpen] = useState(null);
   const [showDetail, setShowDetail] = useState(false);
   const titleId = useId();
@@ -869,9 +896,10 @@ export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = f
     || String(record.values[field.key] ?? '').trim() !== '' || unclear.includes(field.key);
   const hidden = fields.filter((field) => !primary(field)).length;
   const scoreLabels = schema?.activity?.techScoreLabels || {};
+  const emptyLabel = typedEmptyLabel(readFailed, preDraft);
   return (
     <section className="tech-visit-card tech-lane-record" aria-labelledby={titleId}>
-      <h3 id={titleId} className="tech-visit-section-title">{`${schema?.label || 'Visit'} record heard from you`}</h3>
+      <h3 id={titleId} className="tech-visit-section-title">{`${schema?.label || 'Visit'} details`}</h3>
       {readFailed && <p className="tech-visit-muted tech-visit-status--warn" role="status">Couldn’t read your note for this just now. Pick each one, or write the report again.</p>}
       <TrapCountOutBanner schema={schema} record={record} priorTrapsSet={priorTrapsSet} />
       {fields.filter((field) => showDetail || primary(field)).map((field) => (
@@ -881,7 +909,7 @@ export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = f
           field={field}
           record={record}
           unclear={unclear}
-          readFailed={readFailed}
+          emptyLabel={emptyLabel}
           locked={locked}
           open={open === field.key}
           onOpen={() => setOpen(open === field.key ? null : field.key)}
@@ -933,13 +961,13 @@ export function SweepChip({ on, locked, onToggle }) {
 }
 
 export function ReportCard({
-  draft, editing, stale, locked, photoCount, traced, blogPost, pestHeard = true, onEdit, onDoneEditing, onChangeText, onWriteAgain,
+  draft, editing, stale, locked, photoCount, traced, blogPost, onEdit, onDoneEditing, onChangeText, onWriteAgain,
 }) {
   const textId = useId();
   const extra = withLine(photoCount, traced);
   if (draft.reportNote) {
     return (
-      <ReportNoteCard draft={draft} textId={textId} stale={stale} locked={locked} extra={extra} blogPost={blogPost} pestHeard={pestHeard} onWriteAgain={onWriteAgain} />
+      <ReportNoteCard draft={draft} textId={textId} stale={stale} locked={locked} extra={extra} blogPost={blogPost} onWriteAgain={onWriteAgain} />
     );
   }
   const edited = draft.text.trim() !== draft.base.trim();
@@ -972,7 +1000,6 @@ export function ReportCard({
       )}
       {extra && <p className="tech-visit-muted">{extra}</p>}
       {blogPost && <p className="tech-visit-muted">At the bottom, from the Waves blog: {blogPost.title}</p>}
-      {pestHeard && <HeardLine facts={draft.facts} />}
       <div className="tech-visit-tile-grid">
         <Chip disabled={locked} label={editing ? 'Done editing' : 'Edit'} onClick={editing ? onDoneEditing : onEdit} />
         <Chip disabled={locked} label="Write again" onClick={onWriteAgain} />
@@ -994,7 +1021,7 @@ export function fixedNoteLine(reason) {
 
 // The report card on a note visit (GATE_REPORT_OWN_NOTE): the tech's own note as the customer will read it, tidied or
 // the standard sentence. It is not edited here: the tech changes the note on the visit and writes again.
-function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, pestHeard, onWriteAgain }) {
+function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, onWriteAgain }) {
   const fixed = draft.reportNote.source === 'fixed';
   return (
     <section className="tech-visit-card tech-report-card" aria-labelledby={`${textId}-title`}>
@@ -1009,7 +1036,6 @@ function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, pestHea
       <p className="tech-report-part-text">{draft.text}</p>
       {extra && <p className="tech-visit-muted">{extra}</p>}
       {blogPost && <p className="tech-visit-muted">At the bottom, from the Waves blog: {blogPost.title}</p>}
-      {pestHeard && <HeardLine facts={draft.facts} />}
       <div className="tech-visit-tile-grid">
         <Chip disabled={locked} label="Write again" onClick={onWriteAgain} />
       </div>
@@ -1019,9 +1045,10 @@ function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, pestHea
 
 // A footer for a step that is not the completion itself: the reason it is
 // held, then one full-width action (`children` go first, e.g. "Check stock").
-export function StepFooter({ reason, warn, label, onAction, busy, disabled, coverProps, children }) {
+export function StepFooter({ reason, error = '', warn, label, onAction, busy, disabled, secondaryAction = null, coverProps, children }) {
   return (
-    <footer className="tech-visit-footer tech-visit-footer--stacked" {...coverProps}>
+    <footer className={cn('tech-visit-footer tech-visit-footer--stacked', secondaryAction && 'tech-visit-footer--one-tap')} {...coverProps}>
+      {error && <ActionFeedback error className="tech-visit-feedback">{error}</ActionFeedback>}
       {reason && <p className={cn('tech-visit-muted', warn && 'tech-visit-status--warn')} role="status">{reason}</p>}
       <div className="tech-visit-actions">
         {children}
@@ -1029,6 +1056,20 @@ export function StepFooter({ reason, warn, label, onAction, busy, disabled, cove
           {label}
         </Button>
       </div>
+      {secondaryAction && (
+        <div className="tech-visit-secondary-row">
+          <Button
+            type="button"
+            variant="ghost"
+            className="tech-visit-action tech-visit-secondary-link"
+            loading={secondaryAction.loading}
+            disabled={secondaryAction.disabled}
+            onClick={secondaryAction.onAction}
+          >
+            {secondaryAction.label}
+          </Button>
+        </div>
+      )}
     </footer>
   );
 }

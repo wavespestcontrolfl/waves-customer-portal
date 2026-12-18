@@ -23,7 +23,7 @@ const { findAvailableSlots } = require('../services/scheduling/find-time');
 const { listOccupiedWindows } = require('../services/scheduling/occupancy');
 const { getHourlyRainOutlook } = require('../services/weather-forecast');
 const { buildBookingAvailability } = require('../routes/booking')._internals;
-const { customerRainTierOf, startCustomerRainRank, stampRainTiers, rainTierDiff, _test: rankTest } = require('../services/scheduling/customer-rain-rank');
+const { customerRainPolicy, startCustomerRainRank, stampRainTiers, rainTierDiff, _test: rankTest } = require('../services/scheduling/customer-rain-rank');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 
 const dayOffset = (n) => etDateString(addETDays(parseETDateTime(`${etDateString()}T12:00`), n));
@@ -122,18 +122,134 @@ describe('buildBookingAvailability rain rank', () => {
     const out = await build();
     expect(bestFit(out)).toBe('14:00');
   });
+
+  test('lawn booking checks 24h before/after while pest keeps 2h tail (and pest output stays pinned)', async () => {
+    const D2 = dayOffset(2);
+    const D3 = dayOffset(3);
+    const D4 = dayOffset(4);
+    getHourlyRainOutlook.mockResolvedValue([
+      ...HOURLY,
+      ...HOURLY.map((h) => ({ startTime: h.startTime.replace(D1, D2), rainChance: 5 })),
+      ...HOURLY.map((h) => ({ startTime: h.startTime.replace(D1, D3), rainChance: 5 })),
+    ]);
+    // Rain on D1 14:00-16:00. D1 10:00 is dry for pest (2h tail ends 13:00), wet for lawn (24h).
+    // D2 10:00 is 18h after D1 16:00 storm (wet for lawn 24h before); D3 10:00 is >40h clear.
+    findAvailableSlots.mockResolvedValue({
+      slots: [
+        gapSlot('10:00', { date: D1, rank: 1, score: 5, insertion: { after_stop_id: 'a' } }),
+        gapSlot('08:00', { date: D1, rank: 2, score: 40, insertion: { after_stop_id: 'b' } }),
+        gapSlot('10:00', { date: D2, rank: 3, score: 15, insertion: { after_stop_id: 'c' } }),
+        gapSlot('10:00', { date: D3, rank: 4, score: 25, insertion: { after_stop_id: 'd' } }),
+        gapSlot('10:00', { date: D4, rank: 5, score: 30, insertion: { after_stop_id: 'e' } }),
+      ],
+      total_feasible: 5,
+    });
+    const pest = await build({ rangeTo: D4, serviceKey: 'pest_control' });
+    expect(bestFit(pest)).toBe('10:00');
+    // Pin pest top-recommendation order (D1 10:00 dry beats all).
+    expect(pest.slots.map((s) => `${s.date === D1 ? 'D1' : s.date === D2 ? 'D2' : s.date === D3 ? 'D3' : 'D4'} ${s.start_time}`))
+      .toEqual(['D1 10:00', 'D2 10:00', 'D3 10:00', 'D4 10:00']);
+
+    const lawn = await build({ rangeTo: D4, serviceKey: 'lawn_care' });
+    // Forecast rain demotes D1 & D2 behind clear D3 & D4 without hiding D1/D2 from days[].
+    expect(lawn.days.map((d) => d.date)).toEqual([D1, D2, D3, D4]);
+    const nonWetPicks = lawn.slots.filter((s) => !s.display_tier);
+    expect(nonWetPicks.map((s) => s.date)).toEqual([D3, D4]);
+  });
+
+  test('curateSlots never lets AM/PM swap or soonPick rescue replace a dry card with a wet card', async () => {
+    const D2 = dayOffset(2);
+    const D3 = dayOffset(3);
+    const D4 = dayOffset(4);
+    const D5 = dayOffset(5);
+    const D6 = dayOffset(6);
+    const D7 = dayOffset(7);
+    // D1, D2, D3 all have afternoon storms -> wet for lawn 24h; D4-D7 are dry morning-only slots.
+    getHourlyRainOutlook.mockResolvedValue([
+      ...HOURLY,
+      ...HOURLY.map((h) => ({ startTime: h.startTime.replace(D1, D2), rainChance: h.rainChance })),
+      ...HOURLY.map((h) => ({ startTime: h.startTime.replace(D1, D3), rainChance: h.rainChance })),
+    ]);
+    findAvailableSlots.mockResolvedValue({
+      slots: [
+        gapSlot('15:00', { date: D1, rank: 1, score: 1, insertion: { after_stop_id: 'a' } }),
+        gapSlot('09:00', { date: D4, rank: 2, score: 20, insertion: { after_stop_id: 'b' } }),
+        gapSlot('09:00', { date: D5, rank: 3, score: 25, insertion: { after_stop_id: 'c' } }),
+        gapSlot('09:00', { date: D6, rank: 4, score: 30, insertion: { after_stop_id: 'd' } }),
+        gapSlot('09:00', { date: D7, rank: 5, score: 35, insertion: { after_stop_id: 'e' } }),
+      ],
+      total_feasible: 5,
+    });
+    const lawn = await build({ rangeTo: D7, serviceKey: 'lawn_care' });
+    // Even though D1 15:00 is both PM and inside 3 days, it is wet and must NOT displace any dry D4-D7 card.
+    expect(lawn.slots.map((s) => s.date)).toEqual([D4, D5, D6, D7]);
+    expect(lawn.slots.every((s) => !s.display_tier)).toBe(true);
+  });
+
+  test('online lawn re-service link (rankProfile reservice) ranks dry 24h slots ahead of wet ones without hiding forecast-wet slots', async () => {
+    const D2 = dayOffset(2);
+    const D3 = dayOffset(3);
+    const D4 = dayOffset(4);
+    const D5 = dayOffset(5);
+    getHourlyRainOutlook.mockResolvedValue([
+      ...HOURLY,
+      ...HOURLY.map((h) => ({ startTime: h.startTime.replace(D1, D2), rainChance: 5 })),
+      ...HOURLY.map((h) => ({ startTime: h.startTime.replace(D1, D3), rainChance: 5 })),
+    ]);
+    // D1 storm 14:00-16:00 makes D1 and D2 10:00 wet under 24h lawn rule; D3/D4/D5 are clear.
+    findAvailableSlots.mockResolvedValue({
+      slots: [
+        gapSlot('10:00', { date: D1, rank: 1, score: 1, insertion: { after_stop_id: 'a' } }),
+        gapSlot('08:00', { date: D1, rank: 2, score: 10, insertion: { after_stop_id: 'b' } }),
+        gapSlot('10:00', { date: D2, rank: 3, score: 20, insertion: { after_stop_id: 'c' } }),
+        gapSlot('10:00', { date: D3, rank: 4, score: 25, insertion: { after_stop_id: 'd' } }),
+        gapSlot('10:00', { date: D4, rank: 5, score: 30, insertion: { after_stop_id: 'e' } }),
+        gapSlot('10:00', { date: D5, rank: 6, score: 35, insertion: { after_stop_id: 'f' } }),
+      ],
+      total_feasible: 6,
+    });
+    const out = await build({
+      rangeTo: D5,
+      rankProfile: 'reservice',
+      serviceKey: 'lawn_care',
+      serviceIdentity: { catalogServiceKey: 'lawn_re_service', serviceType: 'Lawn Care Re-Service' },
+    });
+    // Forecast rain never hides D1/D2 from days[], while the 3-card strip promotes clear D3/D4/D5.
+    const d1 = out.days.find((d) => d.date === D1);
+    expect(d1.slots.map((s) => s.start_time)).toEqual(expect.arrayContaining(['08:00', '10:00']));
+    expect(out.slots).toHaveLength(3);
+    expect(out.slots.map((s) => s.date)).toEqual([D3, D4, D5]);
+    expect(JSON.stringify(out)).not.toContain('rain_tier');
+
+    // When forecast fails, re-service fails open cleanly.
+    getHourlyRainOutlook.mockResolvedValue(null);
+    findAvailableSlots.mockResolvedValue({
+      slots: [
+        gapSlot('10:00', { date: D1, rank: 1, score: 1, insertion: { after_stop_id: 'a' } }),
+        gapSlot('08:00', { date: D1, rank: 2, score: 10, insertion: { after_stop_id: 'b' } }),
+      ],
+      total_feasible: 2,
+    });
+    const failOpen = await build({
+      rangeTo: D1,
+      rankProfile: 'reservice',
+      serviceKey: 'lawn_care',
+      serviceIdentity: { catalogServiceKey: 'lawn_re_service', serviceType: 'Lawn Care Re-Service' },
+    });
+    expect(bestFit(failOpen)).toBe('10:00');
+  });
 });
 
 describe('customer-rain-rank helpers', () => {
   test('skip (another ranking profile owns the order) reads nothing', async () => {
     const hourlyRain = jest.fn(async () => HOURLY);
-    expect(await customerRainTierOf({ serviceLabels: ['Pest Control'], lat: 1, lng: 2, skip: true, deps: { hourlyRain } })).toBeNull();
+    expect(await customerRainPolicy({ serviceLabels: ['Pest Control'], lat: 1, lng: 2, skip: true, deps: { hourlyRain } })).toBeNull();
     expect(hourlyRain).not.toHaveBeenCalled();
   });
 
   test('a booking with no service is neutral: no forecast read', async () => {
     const hourlyRain = jest.fn(async () => HOURLY);
-    expect(await customerRainTierOf({ serviceLabels: [], lat: 1, lng: 2, deps: { hourlyRain } })).toBeNull();
+    expect(await customerRainPolicy({ serviceLabels: [], lat: 1, lng: 2, deps: { hourlyRain } })).toBeNull();
     expect(hourlyRain).not.toHaveBeenCalled();
   });
 
@@ -184,6 +300,105 @@ describe('customer-rain-rank helpers', () => {
     // The next eligible build still has the whole budget.
     expect((await startCustomerRainRank(args).stamp(near()))[0].rain_tier).toBe(2);
     expect(rankTest._forecastStarts).toHaveLength(1);
+  });
+
+  test('lawn 24h rule checks post-visit rain only (prior rain never hides/demotes), preserves sibling span, and keeps Make Room NWS-only', async () => {
+    const now = new Date('2026-12-14T22:00:00Z'); // 17:00 EST Dec 14
+    const hourly = [];
+    for (const d of ['2026-12-14', '2026-12-15', '2026-12-16']) {
+      for (let h = 0; h < 24; h += 1) {
+        // Storm Dec 14 21:00 (ended BEFORE Dec 15 09:00) + storm Dec 15 22:00 (12h AFTER Dec 15 09:00, BEFORE Dec 16 09:00).
+        const rainChance = ((d === '2026-12-14' && h === 21) || (d === '2026-12-15' && h === 22)) ? 90 : 5;
+        hourly.push({ startTime: `${d}T${String(h).padStart(2, '0')}:00:00-05:00`, rainChance });
+      }
+    }
+    const candidates = () => [
+      { date: '2026-12-15', start_time: '09:00', end_time: '10:00' }, // storm 12h AFTER -> tier 2 (demoted, NOT hidden)
+      { date: '2026-12-16', start_time: '09:00', end_time: '10:00' }, // storm ended 11h BEFORE, dry after -> tier 0 (clear)
+    ];
+
+    // Multi-day lawn browse: never hides either slot; demotes Dec 15 (storm 12h AFTER) and keeps Dec 16 dry (tier 0).
+    const multiLawn = startCustomerRainRank({
+      serviceIdentity: { catalogServiceKey: 'lawn_care_one_time', serviceType: 'One-Time Lawn Care Service' },
+      lat: 27.3364, lng: -82.5307, today: now, deps: { hourlyRain: async () => hourly },
+    });
+    const multiStamped = await multiLawn.stamp(candidates());
+    expect(multiStamped.map((c) => [c.date, c.rain_tier])).toEqual([['2026-12-15', 2], ['2026-12-16', 0]]);
+
+    // Make Room injecting a post-visit-wet lawn slot inside the 3-day horizon gets stamped tier 2 using NWS-only (never Open-Meteo).
+    const nwsOnlyGuard = jest.fn(async (_lat, _lng, _ranking, opts) => {
+      if (!opts?.nwsOnly) throw new Error('Open-Meteo fallback must NOT be called on Make Room-only lookup');
+      return hourly;
+    });
+    const mrOnlyLawn = startCustomerRainRank({
+      serviceIdentity: { catalogServiceKey: 'lawn_care_one_time', serviceType: 'One-Time Lawn Care Service' },
+      lat: 27.3364, lng: -82.5307, today: now, deps: { hourlyRain: nwsOnlyGuard },
+    });
+    const farFree = await mrOnlyLawn.stamp([{ date: '2026-12-20', start_time: '09:00', end_time: '10:00' }]);
+    expect(nwsOnlyGuard).not.toHaveBeenCalled();
+    const afterMr = await mrOnlyLawn.applyMakeRoom([
+      ...farFree,
+      { date: '2026-12-15', start_time: '09:00', end_time: '10:00', isMakeRoom: true },
+      { date: '2026-12-16', start_time: '09:00', end_time: '10:00', isMakeRoom: true },
+    ]);
+    expect(nwsOnlyGuard).toHaveBeenCalledTimes(1);
+    expect(nwsOnlyGuard).toHaveBeenCalledWith(27.3364, -82.5307, true, { nwsOnly: true });
+    expect(afterMr.map((c) => [c.date, c.rain_tier])).toEqual([['2026-12-20', 0], ['2026-12-15', 2], ['2026-12-16', 0]]);
+
+    // Day-4-only lawn search makes NO forecast call (past trusted 3-day horizon).
+    const day4Hourly = jest.fn(async () => hourly);
+    const day4Lawn = startCustomerRainRank({
+      serviceIdentity: { catalogServiceKey: 'lawn_care_one_time', serviceType: 'One-Time Lawn Care Service' },
+      lat: 27.3364, lng: -82.5307, today: now, deps: { hourlyRain: day4Hourly },
+    });
+    const day4Out = await day4Lawn.stamp([{ date: '2026-12-17', start_time: '09:00', end_time: '10:00' }]);
+    expect(day4Hourly).not.toHaveBeenCalled();
+    expect(day4Out[0].rain_tier).toBe(0);
+
+    // Non-lawn free slots starting on Day 4 do not suppress rain ranking when Make Room adds a wet Day 2 slot (NWS-only).
+    const wetPestHourly = Array.from({ length: 24 }, (_, h) => ({
+      startTime: `2026-12-15T${String(h).padStart(2, '0')}:00:00-05:00`,
+      rainChance: h >= 14 && h <= 16 ? 85 : 5,
+    }));
+    const pestHourlyFn = jest.fn(async () => wetPestHourly);
+    const pestDay4ThenMr = startCustomerRainRank({
+      serviceLabels: ['Pest Control'],
+      lat: 27.3364, lng: -82.5307, today: now, deps: { hourlyRain: pestHourlyFn },
+    });
+    const pestFar = await pestDay4ThenMr.stamp([{ date: '2026-12-17', start_time: '09:00', end_time: '10:00' }]);
+    expect(pestHourlyFn).not.toHaveBeenCalled();
+    const pestAfterMr = await pestDay4ThenMr.applyMakeRoom([
+      ...pestFar,
+      { date: '2026-12-15', start_time: '14:00', end_time: '15:00', isMakeRoom: true },
+    ]);
+    expect(pestHourlyFn).toHaveBeenCalledTimes(1);
+    expect(pestHourlyFn).toHaveBeenCalledWith(27.3364, -82.5307, true, { nwsOnly: true });
+    expect(pestAfterMr.find((c) => c.date === '2026-12-15').rain_tier).toBe(2);
+
+    // Reschedule pest visit carrying a stored lawn add-on or lawn sibling gets post-visit 24h lawn rule + preserved span.
+    const groupedSpan = startCustomerRainRank({
+      serviceIdentity: { catalogServiceKey: 'pest_control', serviceType: 'General Pest Control' },
+      excludeServiceIds: ['svc-grouped-1'],
+      lat: 27.3364, lng: -82.5307, today: now,
+      deps: {
+        hourlyRain: async () => hourly,
+        storedVisitServices: async () => ({
+          own: [{ name: 'General Pest Control', key: 'pest_control' }],
+          siblings: [{ name: 'Lawn Care', key: 'lawn_care_6week' }],
+          span: { startOffset: 0, endOffset: 120 },
+        }),
+      },
+    });
+    const groupedOut = await groupedSpan.stamp(candidates());
+    expect(groupedOut.map((c) => [c.date, c.rain_tier])).toEqual([['2026-12-15', 2], ['2026-12-16', 0]]);
+
+    // Plain pest booking (2h post-visit tail) is untouched by storm 12h later on Dec 15 22:00.
+    const multiPest = startCustomerRainRank({
+      serviceLabels: ['Pest Control'],
+      lat: 27.3364, lng: -82.5307, today: now, deps: { hourlyRain: async () => hourly },
+    });
+    const pestKept = await multiPest.stamp(candidates());
+    expect(pestKept.map((c) => [c.date, c.rain_tier])).toEqual([['2026-12-15', 0], ['2026-12-16', 0]]);
   });
 
   test('stampRainTiers: 0 without a tier function; rainTierDiff orders by tier', () => {

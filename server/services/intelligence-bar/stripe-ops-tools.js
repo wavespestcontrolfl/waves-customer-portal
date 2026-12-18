@@ -94,6 +94,7 @@ Use for: "any incomplete payments?", "find the $33.33 drafts in Stripe", "did th
           description: `Filter to one status. "incomplete" matches the dashboard's Incomplete bucket (requires_payment_method / requires_confirmation / requires_action) but excludes active ACH micro-deposit verifications (next_action_type verify_with_microdeposits — an in-progress bank payment, not abandoned). Note: requires_capture is a legitimate card hold awaiting capture, NOT an abandoned draft.`,
         },
         amount: { type: 'number', description: 'Match an exact amount in dollars (e.g. 33.33)' },
+        stripe_customer_id: { type: 'string', description: 'Optional Stripe customer id (cus_...) to scope PaymentIntents to one Stripe customer' },
         limit: { type: 'number', description: `Max intents to return (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT})` },
       },
     },
@@ -217,18 +218,37 @@ function paymentIntentMatchesStatus(pi, filter) {
   return pi.status === filter;
 }
 
-// Whitelisted view of a payment error — codes, message, and the method TYPE
-// the attempt used (payment_method_types on the intent is only the
-// allowlist). Never the card/payment-method object. Shared by the live
-// mapper and the event-snapshot capture in the retry sweep.
+// Whitelisted view of a payment error — codes, network/wallet diagnostics,
+// message, and the method TYPE the attempt used (payment_method_types on the
+// intent is only the allowlist). Never card last4, wallet dynamic_last4, or
+// the raw payment-method object. Shared by the live mapper and the
+// event-snapshot capture in the retry sweep.
+function mapPaymentErrorCardExtras(pm) {
+  const extras = {};
+  if (!pm || typeof pm !== 'object') return extras;
+  const card = pm.card && typeof pm.card === 'object' ? pm.card : {};
+  const walletType = card.wallet && typeof card.wallet.type === 'string' ? card.wallet.type.trim().toLowerCase() : '';
+  if (walletType) extras.wallet_type = walletType;
+  if (card.brand) extras.card_brand = String(card.brand);
+  if (card.funding) extras.card_funding = String(card.funding);
+  const created = Number(pm.created);
+  if (Number.isFinite(created) && created > 0) extras.pm_created_at = new Date(created * 1000).toISOString();
+  return extras;
+}
+
 function mapPaymentError(err) {
   if (!err) return null;
-  return {
+  const pm = err.payment_method && typeof err.payment_method === 'object' ? err.payment_method : null;
+  const out = {
     code: err.code || null,
     decline_code: err.decline_code || null,
     message: err.message || null,
-    payment_method_type: (err.payment_method && err.payment_method.type) || null,
+    payment_method_type: (pm && pm.type) || null,
   };
+  if (err.network_decline_code) out.network_decline_code = String(err.network_decline_code);
+  if (err.advice_code) out.advice_code = String(err.advice_code);
+  if (err.network_advice_code) out.network_advice_code = String(err.network_advice_code);
+  return { ...out, ...mapPaymentErrorCardExtras(pm) };
 }
 
 // Only identifiers, money state, and failure codes leave this mapper — never
@@ -259,37 +279,25 @@ function mapPaymentIntent(pi) {
   return out;
 }
 
-async function getStripePaymentIntents(input) {
-  const hours = Math.min(Math.max(Number(input.hours) || PI_DEFAULT_HOURS, 1), PI_MAX_HOURS);
-  const limit = Math.min(Math.max(Number(input.limit) || DEFAULT_LIMIT, 1), MAX_LIMIT);
-  const statusFilter = typeof input.status === 'string' ? input.status.trim().toLowerCase() : null;
-  const amountNumber = Number(input.amount);
-  const amountCents = Number.isFinite(amountNumber) && amountNumber > 0 ? Math.round(amountNumber * 100) : null;
-  const createdGte = Math.floor((Date.now() - hours * 60 * 60 * 1000) / 1000);
+function parseStripeCustomerFilter(input) {
+  if (!Object.prototype.hasOwnProperty.call(input || {}, 'stripe_customer_id') || input.stripe_customer_id === undefined) {
+    return { valid: true, value: null };
+  }
+  const raw = input.stripe_customer_id;
+  if (typeof raw !== 'string') return { valid: false, value: String(raw) };
+  const trimmed = raw.trim();
+  return /^cus_[A-Za-z0-9]+$/.test(trimmed)
+    ? { valid: true, value: trimmed }
+    : { valid: false, value: trimmed };
+}
 
-  // The list API has no status/amount filters — page newest-first and filter
-  // here, same shape as the webhook-failures scan. Matches collect unbounded
-  // (the window is small: ≤5 pages + ≤10 lookups) and the display cap is
-  // applied only after a global recency sort, so a retry that happened today
-  // can never be starved out by older in-window creations.
-  const matches = [];
-  const matchesById = new Map();
-  const scannedIds = new Set();
-  let scanned = 0;
-  const considerIntent = (pi, extra, rankTime) => {
-    scannedIds.add(pi.id);
-    scanned += 1;
-    if (!paymentIntentMatchesStatus(pi, statusFilter)) return;
-    if (amountCents !== null && pi.amount !== amountCents) return;
-    const match = { entry: { ...mapPaymentIntent(pi), ...extra }, rankTime };
-    matches.push(match);
-    matchesById.set(pi.id, match);
-  };
+async function scanCreationIntents({ createdGte, stripeCustomerFilter, considerIntent }) {
   let startingAfter = null;
   let pagesFetched = 0;
   let morePages = true;
   while (morePages && pagesFetched < MAX_EVENT_PAGES) {
     const params = { 'created[gte]': createdGte, limit: EVENTS_PAGE_SIZE };
+    if (stripeCustomerFilter) params.customer = stripeCustomerFilter;
     if (startingAfter) params.starting_after = startingAfter;
     const json = await stripeGet('/v1/payment_intents', params);
     pagesFetched += 1;
@@ -298,117 +306,130 @@ async function getStripePaymentIntents(input) {
     morePages = Boolean(json.has_more) && data.length > 0;
     startingAfter = data.length ? data[data.length - 1].id : null;
   }
+  return { morePages };
+}
 
-  // The list API bounds by ORIGINAL creation time, but the portal reuses
-  // requires_payment_method intents across retries (stripe.js payment
-  // flows), so an attempt today on an intent created before the window
-  // would be invisible to the scan above. Sweep attempt events
-  // (payment_failed + requires_action — a card stopped at 3DS emits the
-  // latter) in the same window and re-fetch the LIVE intent for any id the
-  // scan didn't cover (event snapshots go stale); the same filters apply to
-  // the live state. Runs for every status filter — an older intent can fail
-  // inside the window and be succeeded (or canceled) by now, and its live
-  // state is what the filter sees.
-  let retrySweepExhaustive = true;
-  let retryLookupsDropped = 0;
-  let retryLookupFailures = 0;
-  {
-    // id → newest in-window qualifying event (events arrive newest-first)
-    const retryCandidates = new Map();
-    let eventsAfter = null;
-    let eventPages = 0;
-    let moreEvents = true;
-    while (moreEvents && eventPages < MAX_EVENT_PAGES) {
-      const params = { 'types[]': RETRY_EVENT_TYPES, 'created[gte]': createdGte, limit: EVENTS_PAGE_SIZE };
-      if (eventsAfter) params.starting_after = eventsAfter;
-      const json = await stripeGet('/v1/events', params);
-      eventPages += 1;
-      const data = json.data || [];
-      for (const event of data) {
-        const snapshot = event.data && event.data.object;
-        if (!snapshot || !snapshot.id) continue;
-        if (scannedIds.has(snapshot.id)) {
-          // The creation scan already covered this intent, but its fresh
-          // in-window event still drives ranking and metadata — an intent
-          // retried minutes ago must rank by that retry, not by its older
-          // creation time. Events arrive newest-first, so only the first
-          // (newest) event per id is applied.
-          const match = matchesById.get(snapshot.id);
-          if (match && !match.entry.qualifying_event_at) {
-            match.rankTime = Math.max(match.rankTime, event.created);
-            match.entry.qualifying_event_at = new Date(event.created * 1000).toISOString();
-            match.entry.qualifying_event_type = event.type;
-            const eventError = mapPaymentError(snapshot.last_payment_error);
-            if (eventError) match.entry.qualifying_event_error = eventError;
-          }
-          continue;
-        }
-        if (retryCandidates.has(snapshot.id)) continue;
-        retryCandidates.set(snapshot.id, {
-          eventAt: event.created,
-          eventType: event.type,
-          // The live re-fetch can't answer "why did the attempt fail?" once
-          // the intent has been retried successfully — keep the qualifying
-          // event's whitelisted error alongside the live state.
-          eventError: mapPaymentError(snapshot.last_payment_error),
-        });
-      }
-      moreEvents = Boolean(json.has_more) && data.length > 0;
-      eventsAfter = data.length ? data[data.length - 1].id : null;
-    }
-    retrySweepExhaustive = !moreEvents;
-    retryLookupsDropped = Math.max(0, retryCandidates.size - RETRY_LOOKUP_CAP);
-    // Concurrent lookups bound the whole phase to ~one request timeout
-    // instead of cap × timeout when Stripe degrades. Results are folded in
-    // candidate order so output stays deterministic.
-    const candidateEntries = [...retryCandidates.entries()].slice(0, RETRY_LOOKUP_CAP);
-    const lookups = await Promise.allSettled(
-      candidateEntries.map(([id]) => stripeGet(`/v1/payment_intents/${id}`)),
-    );
-    for (let i = 0; i < lookups.length; i++) {
-      const lookup = lookups[i];
-      if (lookup.status !== 'fulfilled') {
-        // An unevaluated candidate means the window may hold more than
-        // shown — reported via retry_lookup_failures and scan_exhaustive.
-        retryLookupFailures += 1;
-        logger.warn(`[intelligence-bar:stripe-ops] Retry-sweep lookup failed: ${lookup.reason && lookup.reason.message}`);
-        continue;
-      }
-      const pi = lookup.value;
-      const { eventAt, eventType, eventError } = candidateEntries[i][1];
-      // Only present because a failed/stalled attempt happened inside the
-      // window. The timestamp is honestly labeled as that QUALIFYING event —
-      // the live intent may have been retried successfully since, and
-      // successful attempts are not part of the sweep, so this is not
-      // claimed to be the last attempt. Flag intents that predate the
-      // window.
-      considerIntent(pi, {
-        qualifying_event_at: new Date(eventAt * 1000).toISOString(),
-        qualifying_event_type: eventType,
-        ...(eventError ? { qualifying_event_error: eventError } : {}),
-        ...(pi.created < createdGte ? { created_before_window: true } : {}),
-      }, eventAt);
-    }
+function applyScannedRetryEvent(match, event, snapshot) {
+  if (!match || match.entry.qualifying_event_at) return;
+  match.rankTime = Math.max(match.rankTime, event.created);
+  match.entry.qualifying_event_at = new Date(event.created * 1000).toISOString();
+  match.entry.qualifying_event_type = event.type;
+  const eventError = mapPaymentError(snapshot.last_payment_error);
+  if (eventError) match.entry.qualifying_event_error = eventError;
+}
+
+function recordRetryCandidate(event, { stripeCustomerFilter, scannedIds, matchesById, retryCandidates }) {
+  const snapshot = event.data && event.data.object;
+  if (!snapshot || !snapshot.id) return;
+  if (stripeCustomerFilter && snapshot.customer !== stripeCustomerFilter) return;
+  if (scannedIds.has(snapshot.id)) {
+    applyScannedRetryEvent(matchesById.get(snapshot.id), event, snapshot);
+    return;
   }
+  if (retryCandidates.has(snapshot.id)) return;
+  retryCandidates.set(snapshot.id, {
+    eventAt: event.created,
+    eventType: event.type,
+    eventError: mapPaymentError(snapshot.last_payment_error),
+  });
+}
 
-  // Global recency ranking BEFORE the display cap — scan entries rank by
-  // creation time, sweep entries by their in-window qualifying event — so
-  // the newest activity is always shown regardless of which phase found it.
+async function collectRetrySweep({ createdGte, stripeCustomerFilter, scannedIds, matchesById, considerIntent }) {
+  const retryCandidates = new Map();
+  let eventsAfter = null;
+  let eventPages = 0;
+  let moreEvents = true;
+  while (moreEvents && eventPages < MAX_EVENT_PAGES) {
+    const params = { 'types[]': RETRY_EVENT_TYPES, 'created[gte]': createdGte, limit: EVENTS_PAGE_SIZE };
+    if (eventsAfter) params.starting_after = eventsAfter;
+    const json = await stripeGet('/v1/events', params);
+    eventPages += 1;
+    const data = json.data || [];
+    for (const event of data) {
+      recordRetryCandidate(event, { stripeCustomerFilter, scannedIds, matchesById, retryCandidates });
+    }
+    moreEvents = Boolean(json.has_more) && data.length > 0;
+    eventsAfter = data.length ? data[data.length - 1].id : null;
+  }
+  const retryLookupsDropped = Math.max(0, retryCandidates.size - RETRY_LOOKUP_CAP);
+  const candidateEntries = [...retryCandidates.entries()].slice(0, RETRY_LOOKUP_CAP);
+  const lookups = await Promise.allSettled(candidateEntries.map(([id]) => stripeGet(`/v1/payment_intents/${id}`)));
+  let retryLookupFailures = 0;
+  for (let i = 0; i < lookups.length; i += 1) {
+    const lookup = lookups[i];
+    if (lookup.status !== 'fulfilled') {
+      retryLookupFailures += 1;
+      logger.warn(`[intelligence-bar:stripe-ops] Retry-sweep lookup failed: ${lookup.reason && lookup.reason.message}`);
+      continue;
+    }
+    const pi = lookup.value;
+    const { eventAt, eventType, eventError } = candidateEntries[i][1];
+    considerIntent(pi, {
+      qualifying_event_at: new Date(eventAt * 1000).toISOString(),
+      qualifying_event_type: eventType,
+      ...(eventError ? { qualifying_event_error: eventError } : {}),
+      ...(pi.created < createdGte ? { created_before_window: true } : {}),
+    }, eventAt);
+  }
+  return { retrySweepExhaustive: !moreEvents, retryLookupsDropped, retryLookupFailures };
+}
+
+async function getStripePaymentIntents(input) {
+  const hours = Math.min(Math.max(Number(input.hours) || PI_DEFAULT_HOURS, 1), PI_MAX_HOURS);
+  const limit = Math.min(Math.max(Number(input.limit) || DEFAULT_LIMIT, 1), MAX_LIMIT);
+  const statusFilter = typeof input.status === 'string' ? input.status.trim().toLowerCase() : null;
+  const customerFilter = parseStripeCustomerFilter(input);
+  if (!customerFilter.valid) {
+    return {
+      window_hours: hours,
+      status_filter: statusFilter,
+      amount_filter: null,
+      stripe_customer_filter: customerFilter.value,
+      payment_intents: [],
+      total_matched: 0,
+      total_scanned: 0,
+      retry_lookup_failures: 0,
+      scan_exhaustive: true,
+      note: 'stripe_customer_id must look like cus_... (a Stripe customer ID).',
+    };
+  }
+  const stripeCustomerFilter = customerFilter.value;
+  const amountNumber = Number(input.amount);
+  const amountCents = Number.isFinite(amountNumber) && amountNumber > 0 ? Math.round(amountNumber * 100) : null;
+  const createdGte = Math.floor((Date.now() - hours * 60 * 60 * 1000) / 1000);
+
+  const matches = [];
+  const matchesById = new Map();
+  const scannedIds = new Set();
+  let scanned = 0;
+  const considerIntent = (pi, extra, rankTime) => {
+    scannedIds.add(pi.id);
+    scanned += 1;
+    if (stripeCustomerFilter && pi.customer !== stripeCustomerFilter) return;
+    if (!paymentIntentMatchesStatus(pi, statusFilter)) return;
+    if (amountCents !== null && pi.amount !== amountCents) return;
+    const match = { entry: { ...mapPaymentIntent(pi), ...extra }, rankTime };
+    matches.push(match);
+    matchesById.set(pi.id, match);
+  };
+
+  const { morePages } = await scanCreationIntents({ createdGte, stripeCustomerFilter, considerIntent });
+  const sweep = await collectRetrySweep({
+    createdGte, stripeCustomerFilter, scannedIds, matchesById, considerIntent,
+  });
+
   matches.sort((a, b) => b.rankTime - a.rankTime);
   return {
     window_hours: hours,
     status_filter: statusFilter,
     amount_filter: amountCents !== null ? Number((amountCents / 100).toFixed(2)) : null,
+    ...(stripeCustomerFilter ? { stripe_customer_filter: stripeCustomerFilter } : {}),
     payment_intents: matches.slice(0, limit).map(m => m.entry),
     total_matched: matches.length,
     total_scanned: scanned,
-    retry_lookup_failures: retryLookupFailures,
-    // Pending pages, a truncated retry sweep, or a failed lookup all mean
-    // the window may hold more than reported. A display cap alone does NOT
-    // clear this — total_matched stays honest and the returned entries are
-    // the most recent.
-    scan_exhaustive: !morePages && retrySweepExhaustive
-      && retryLookupsDropped === 0 && retryLookupFailures === 0,
+    retry_lookup_failures: sweep.retryLookupFailures,
+    scan_exhaustive: !morePages && sweep.retrySweepExhaustive
+      && sweep.retryLookupsDropped === 0 && sweep.retryLookupFailures === 0,
     note: 'Live Stripe data; amounts are dollars. payment_intents holds the most recent matches up to the limit; total_matched counts every match in the window. Incomplete intents never reach the local database, so the revenue tools cannot see them. requires_capture intents are card holds awaiting capture, and next_action_type verify_with_microdeposits marks an active ACH verification — neither is an abandoned draft. created_before_window marks an older intent surfaced by an in-window failed/stalled attempt; qualifying_event_at/_type describe that event and qualifying_event_error preserves its failure codes even if the intent has since been retried (so this is not necessarily the last attempt).',
   };
 }

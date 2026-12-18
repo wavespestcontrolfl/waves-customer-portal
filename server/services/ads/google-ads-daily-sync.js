@@ -52,8 +52,25 @@ async function runGoogleAdsDailySync() {
       failed.push({ key: step.key, label: step.label, message: require('./google-ads-config').errorText(err) });
     }
   }
+  // Post-sync click-quality pass: run whenever campaigns and performance synced
+  // cleanly, even if unrelated steps (search terms/links/negatives) failed.
+  const coreFailed = failed.some((f) => f.key === 'campaigns' || f.key === 'performanceRows');
+  if (!coreFailed) {
+    try {
+      await require('./click-quality').evaluateClickQualityAlert();
+    } catch (err) {
+      require('../logger').warn(`[google-ads-sync] click quality alert eval failed: ${err.message}`);
+    }
+  }
   if (failed.length) {
     throw Object.assign(new Error(failed[0].message), { syncResult: { synced, failed } });
+  }
+  if (require('../../config/feature-gates').adPaidClicksLive()) {
+    try {
+      await require('./paid-clicks').verifyPaidClicksWithGoogle(googleAds.getCustomer());
+    } catch (err) {
+      require('../logger').warn(`[google-ads-sync] paid click verify failed: ${require('./google-ads-config').errorText(err)}`);
+    }
   }
   return { synced, failed };
 }

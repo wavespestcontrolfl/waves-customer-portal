@@ -2,33 +2,33 @@
  * Service-area geography — the ONE bounding box for "is this coordinate
  * plausibly a Waves service address".
  *
- * Waves serves Manatee, Sarasota and Charlotte counties plus the south-
- * Hillsborough towns; DeSoto County is not served (owner ruling 2026-09-30)
- * and neither is the city of Punta Gorda inside Charlotte County (owner ruling
- * 2026-10-22; city / ZIP evidence only, see excluded-localities.js). The
- * authoritative membership test is the county name
- * (SERVICE_AREA_COUNTIES in services/call-triage-flags.js), which needs a
- * reverse-geocode; this box is the cheap arithmetic backstop for paths that
- * already hold a coordinate and must not accept one from the wrong state.
+ * Waves serves Manatee (furthest north: Palmetto, Parrish, Duette — owner
+ * ruling 2026-12-17), Sarasota and Charlotte counties. Hillsborough County
+ * (including Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton and
+ * Riverview), DeSoto County (owner ruling 2026-09-30) and the city of Punta
+ * Gorda inside Charlotte County (owner ruling 2026-10-22; city / ZIP evidence
+ * only, see excluded-localities.js) are NOT served. The authoritative
+ * membership test is the county name (SERVICE_AREA_COUNTIES in
+ * services/call-triage-flags.js), which needs a reverse-geocode; this box is
+ * the cheap arithmetic backstop for paths that already hold a coordinate and
+ * must not accept one from the wrong state.
  *
  * Deliberately generous at the edges: it has to contain Anna Maria and
  * Holmes Beach on the west, Duette and the DeSoto county line on the east, Boca
- * Grande on the south, and on the north the served south-Hillsborough
- * cities (SOUTH_HILLSBOROUGH_CITIES in config/locations.js — Riverview and
- * Gibsonton reach past 27.9°N), which is why the top edge sits above the
- * Manatee/Hillsborough county line.
+ * Grande on the south, and on the north Palmetto, Parrish, Terra Ceia and
+ * Duette up to the Manatee/Hillsborough county line (~27.646°N).
  * It is a sanity check, not a service-area definition — a coordinate inside
  * the box is not thereby servable, it is merely not absurd.
  */
 
 const { isInServiceAreaCounty } = require('./call-triage-flags');
 const { zipToCity } = require('../utils/zip-to-city');
-const { isExcludedLocality, isExcludedZip, normalizeLocality, isPuntaGordaSharedZip, namesSharedZipTown } = require('./excluded-localities');
+const { isExcludedLocality, isExcludedZip, normalizeLocality, isSharedExcludedZip, namesSharedZipTown } = require('./excluded-localities');
 const { parseRawAddress } = require('../utils/address-normalizer');
 
 const SERVICE_AREA_BOUNDS = Object.freeze({
   latMin: 26.3,
-  latMax: 27.95,
+  latMax: 27.66,
   lngMin: -82.9,
   lngMax: -81.5,
 });
@@ -100,7 +100,7 @@ function namesExcludedPlace({ city = null, zip = null, text = null, places = nul
 function namesSharedZipWithoutCity({ city = null, zip = null, text = null, places = null } = {}) {
   const texts = (Array.isArray(text) ? text : [text]).map((t) => String(t || '')).filter(Boolean);
   const zips = [zip, ...(places || []).map((p) => p?.zip), ...texts.map(zipFromAddressText)];
-  const shared = zips.filter(isPuntaGordaSharedZip);
+  const shared = zips.filter(isSharedExcludedZip);
   if (!shared.length) return false;
   // City evidence is a structured city (the geocode's, a place's) or a comma-separated PART of an address text after its first
   // (street) part, never an address parse's guess: a parse can take "NE" or "FL 33982" for a city. A part counts only when it
@@ -156,32 +156,14 @@ function isInServiceAreaCoarseBox(lat, lng) {
  */
 function isInServiceAreaBox(lat, lng, evidence = {}) {
   if (!isInServiceAreaCoarseBox(lat, lng)) return false;
-  if (!isInDesotoExclusion(Number(lat), Number(lng))) return true;
   const { county = null, zip = null } = evidence || {};
+  if (county && /^hillsborough(?:\s+county)?$/i.test(String(county).trim())) return false;
+  if (!isInDesotoExclusion(Number(lat), Number(lng))) return true;
   if (county) return isInServiceAreaCounty(county);
-  return !!zipToCity(zip);
-}
-
-// South Hillsborough is served by the Parrish office (config/locations.js
-// SOUTH_HILLSBOROUGH_CITIES). The ONE predicate for it: a served town named
-// by city, or by a ZIP whose city is a served town. Callers: the inspection
-// route, the call pipeline's out-of-area triage, the Intelligence Bar
-// address check.
-function isServedSouthHillsboroughTown({ cities = [], zips = [] } = {}) {
-  const { SOUTH_HILLSBOROUGH_CITIES } = require('../config/locations');
-  const towns = [...cities, ...zips.map(zip => zipToCity(String(zip || '').trim().slice(0, 5)))]
-    .map(town => String(town || '').toLowerCase().trim());
-  return towns.some(town => town && SOUTH_HILLSBOROUGH_CITIES.includes(town));
-}
-
-// A Hillsborough County address in a served town is inside the service area.
-function servedSouthHillsborough(county, address) {
-  if (!/hillsborough/i.test(String(county || ''))) return false;
-  return isServedSouthHillsboroughTown({ cities: [address?.city], zips: address?.zip ? [address.zip] : [] });
+  return !!zipToCity(zip) && !isExcludedZip(zip);
 }
 
 module.exports = {
-  isServedSouthHillsboroughTown, servedSouthHillsborough,
   SERVICE_AREA_BOUNDS, DESOTO_EXCLUSION,
   namesExcludedPlace, namesSharedZipWithoutCity,
   isInServiceAreaBox, isInServiceAreaCoarseBox, isInDesotoExclusion,

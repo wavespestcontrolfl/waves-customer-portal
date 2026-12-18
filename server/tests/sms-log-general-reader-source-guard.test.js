@@ -249,6 +249,11 @@ const ALLOWLIST = [
     reason: 'status filtered to \'scheduled\', which excludes \'sending\' — an unresolved reservation cannot match (once promoted to \'sent\' it is real delivery evidence by design, not a reservation).',
   },
   {
+    file: 'services/sms-household-link.js',
+    snippet: "let q = excludeRecruitingSmsLog(conn('sms_log'), 'message_type').where({ direction: 'inbound' }).where('created_at', '>=', since)",
+    reason: "inbound-only (direction: 'inbound') 7-day same-line thread context read for household auto-linking — a send reservation is always an outbound placeholder and can never match.",
+  },
+  {
     file: 'services/scheduled-sms-cancel.js',
     snippet: 'const sentSibling = await trx(\'sms_log\')',
     reason: 'status filtered to queued/sent/delivered, which excludes \'sending\' — an unresolved reservation cannot match (once promoted to \'sent\' it is real delivery evidence by design, not a reservation).',
@@ -567,6 +572,11 @@ const ALLOWLIST = [
     reason: 'deliberately reads in-flight reservations (status scheduled/sending, human reply types) — a staff reply reservation IS a send in progress that must stop the delayed lead fallback; single existence check, not a list read.',
   },
   {
+    file: 'services/lead-call-reply-ring.js',
+    snippet: 'const humanReplyInFlight = await conn(\'sms_log\')',
+    reason: 'deliberately reads in-flight reservations (status scheduled/sending, human reply types) — a staff reply reservation IS a send in progress that must stop the missed-CALL fallback SMS; single existence check, not a list read.',
+  },
+  {
     file: 'services/sms-suggest-mode.js',
     snippet: 'const answered = await trx(\'sms_log\')',
     reason: 'status filtered to SENT_STATUSES (queued/sent/delivered), which excludes \'sending\' — an unresolved reservation cannot match (once promoted to \'sent\' it is real delivery evidence by design, not a reservation).',
@@ -670,6 +680,16 @@ const ALLOWLIST = [
     file: 'services/twilio-failure-alerts.js',
     snippet: "const windowFailures = await db('sms_log')",
     reason: 'closeCarrierFilterAlertOnServiceReportEmailDelivery filters status IN (undelivered, failed) and error_code 30007, so a sending reservation cannot match.',
+  },
+  {
+    file: 'services/call-smart-screen.js',
+    snippet: "return db('sms_log as inb')",
+    reason: 'staffRepliedSmsRows filters inb.direction = inbound and outb.status IN (sent, delivered), so an unresolved sending reservation cannot match.',
+  },
+  {
+    file: 'services/call-smart-screen.js',
+    snippet: "return db('sms_log as s')",
+    reason: 'undeliveredNonLandlineSmsRows filters s.status IN (undelivered, failed), so an unresolved sending reservation cannot match.',
   },
 ];
 

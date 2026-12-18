@@ -502,6 +502,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       loadDayRows: jest.fn(async (_trx, d) => (d === origDate ? [movingSvc] : [neighborRow])),
       versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
       loadBlocks: jest.fn(async () => []),
+      loadProofreaderHoldIds: jest.fn(async () => new Set()),
       getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: null })),
       locationFields: [],
       excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'],
@@ -531,7 +532,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
     expect(out.ok).toBe(true);
     expect(out.shiftedNeighborsCount).toBe(1);
     expect(recheckSpy).toHaveBeenCalledWith(expect.anything(), deps, {
-      id: 'n1', dateStr: destDate, toStart: 660, allowSameTechSameCustomer: true,
+      id: 'n1', dateStr: destDate, toStart: 660, allowSameTechSameCustomer: true, proofreaderHeld: new Set(),
     });
     // Neighbor shift uses day_replan / auto_dispatch_repack (never bumps auto_dispatch_change_count!)
     expect(writeMovesSpy).toHaveBeenCalledWith(expect.anything(), deps, expect.objectContaining({
@@ -581,6 +582,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       loadDayRows: jest.fn(async (_trx, d) => (d === '2026-12-08' ? [movingSvc] : [neighborRow])),
       versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
       loadBlocks: jest.fn(async () => []),
+      loadProofreaderHoldIds: jest.fn(async () => new Set()),
       getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: null })),
       locationFields: [],
       excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'],
@@ -604,9 +606,72 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       runNow: new Date('2026-12-01T09:10:00Z'),
       env: { departureMin: 8 * 60 },
       deps,
-      conn: { transaction: async (fn) => fn({}) },
+      conn: { transaction: async (fn) => fn(() => ({ whereIn: () => ({ select: async () => [neighborRow] }) })) },
     })).rejects.toMatchObject({ code: 'NOT_MOVABLE' });
 
+    expect(writeMovesSpy).not.toHaveBeenCalled();
+    expect(rescheduleSpy).not.toHaveBeenCalled();
+  });
+
+  test('applyAutoDispatchFullDayRepack aborts before writes when manual SMS guard locks moving entry on origDate (even with 0 neighborMoves)', async () => {
+    const autoDispatchApply = require('../services/auto-dispatch/apply');
+    const SmartRebooker = require('../services/rebooker');
+    const dayReplanApply = require('../services/day-replan/apply');
+
+    const movingSvc = {
+      id: 'v_move', customer_id: 'c_move', technician_id: 't1', scheduled_date: '2026-12-08',
+      window_start: '09:00:00', window_end: '10:00:00', status: 'confirmed', estimated_duration_minutes: 60,
+    };
+    const neighborRow = {
+      id: 'n1', customer_id: 'c_n1', technician_id: 't1', scheduled_date: '2026-12-09',
+      window_start: '10:00:00', window_end: '11:00:00', status: 'confirmed', estimated_duration_minutes: 60,
+      auto_dispatch_locked: false, auto_dispatch_excluded: false, updated_at: '2026-11-30T00:00:00Z',
+    };
+
+    jest.spyOn(autoDispatchApply, 'revalidatePlacement').mockResolvedValue({ ok: true, fresh: movingSvc });
+    jest.spyOn(autoDispatchApply, 'buildSingleMoveSpec').mockReturnValue({
+      newWindow: { start: '10:00', end: '11:00' }, options: { expect: {} }, techChanged: false,
+    });
+    const writeMovesSpy = jest.spyOn(dayReplanApply._internals, 'writeMoves').mockResolvedValue([]);
+    const rescheduleSpy = jest.spyOn(SmartRebooker, 'reschedule').mockResolvedValue({});
+    const loadManualSmsTimePromiseIds = jest.fn(async () => new Set(['v_move']));
+
+    const deps = {
+      acquireOccupancyLock: jest.fn(async () => {}),
+      lockTechDays: jest.fn(async () => {}),
+      lockDayRows: jest.fn(async () => {}),
+      loadDayRows: jest.fn(async (_trx, d) => (d === '2026-12-08' ? [movingSvc] : [neighborRow])),
+      versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
+      loadBlocks: jest.fn(async () => []),
+      loadManualSmsTimePromiseIds,
+      now: () => new Date('2026-12-01T09:10:00Z'),
+      getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: null })),
+      locationFields: [],
+      excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'],
+    };
+
+    await expect(applyAutoDispatchFullDayRepack({
+      entry: { service: movingSvc, prefs: {}, ctx: {} },
+      best: { date: '2026-12-09', start_time: '10:00', end_time: '11:00', technician_id: 't1' },
+      plan: {
+        origHash: 'hash:v_move',
+        destHash: 'hash:n1',
+        destBeforeRows: [neighborRow],
+        destBeforeGroups: [[neighborRow]],
+        destBlocks: [],
+        neighborMoves: [],
+        destRoute: { order: ['v_move', 'n1'], finalStarts: new Map([['v_move', 600], ['n1', 660]]) },
+        destFreshMeta: { origin: { lat: 27.35, lng: -82.5 }, blocks: [], returnByMin: null },
+      },
+      config: {},
+      runId: 'run-sms-lock',
+      runNow: new Date('2026-12-01T09:10:00Z'),
+      env: { departureMin: 8 * 60 },
+      deps,
+      conn: { transaction: async (fn) => fn({}) },
+    })).rejects.toMatchObject({ code: 'NOT_MOVABLE', why: 'manual_sms_time_promise' });
+
+    expect(loadManualSmsTimePromiseIds).toHaveBeenCalledWith(expect.anything(), [movingSvc], '2026-12-08', expect.any(Date));
     expect(writeMovesSpy).not.toHaveBeenCalled();
     expect(rescheduleSpy).not.toHaveBeenCalled();
   });
@@ -642,6 +707,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       loadDayRows: jest.fn(async (_trx, d) => (d === '2026-12-08' ? [movingSvc] : [neighborRow])),
       versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
       loadBlocks: jest.fn(async () => []),
+      loadProofreaderHoldIds: jest.fn(async () => new Set()),
       getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: { startMin: 8 * 60, endMin: 11 * 60 } })),
       locationFields: [],
       excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'],
@@ -665,7 +731,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       runNow: new Date('2026-12-01T09:10:00Z'),
       env: { departureMin: 8 * 60 },
       deps,
-      conn: { transaction: async (fn) => fn({}) },
+      conn: { transaction: async (fn) => fn(() => ({ whereIn: () => ({ select: async () => [neighborRow] }) })) },
     })).rejects.toMatchObject({ code: 'CHANGED_SINCE_PLAN' });
 
     expect(writeMovesSpy).not.toHaveBeenCalled();
@@ -809,6 +875,17 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       expect(helpers.checkProofreader).not.toHaveBeenCalled();
       expect(helpers.commitFullDayRepack).not.toHaveBeenCalled();
       expect(run.claimedPairIds.size).toBe(0);
+
+      // Source visit locked by manualSmsLocked on origDate is screened out before ranking/savings
+      dayReplan._internals.loadDayContext.mockImplementation(async (_conn, dateStr) => {
+        if (dateStr === '2026-12-08') return { ...mkCtx(dateStr, [origSouth, vMove]), manualSmsLocked: new Set(['v_move']) };
+        if (dateStr === '2026-12-09') return mkCtx(dateStr, [destN1, destN2]);
+        return null;
+      });
+      const lockedRes = await runFullDayRepackPass(run, helpers);
+      expect(lockedRes.candidates).toBe(0);
+      expect(lockedRes.savedMinutes).toBe(0);
+      expect(lockedRes.shadowMoves).toEqual([]);
     } finally {
       if (saved === undefined) delete process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
       else process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = saved;
@@ -962,5 +1039,195 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
       if (saved === undefined) delete process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
       else process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = saved;
     }
+  });
+
+  test('passesDestDateFilters blocks forecast-wet destination for outdoor visits and allows dry/indoor', async () => {
+    const rainFit = require('../services/scheduling/rain-fit');
+    const blackoutDates = require('../services/scheduling/blackout-dates');
+    jest.spyOn(blackoutDates, 'isBlackoutDate').mockResolvedValue(false);
+    const planSpy = jest.spyOn(rainFit, 'bookingRainPlan');
+
+    const baseService = {
+      id: 'svc-rain-1',
+      customer_id: 'cust-rain-1',
+      technician_id: 't1',
+      scheduled_date: '2026-12-11',
+      window_start: '08:00:00',
+      service_type: 'Monthly Lawn Care Service',
+      customer_city: 'Bradenton',
+      customer_zip: '34202',
+    };
+    const entry = {
+      service: baseService,
+      prefs: {},
+      ctx: {
+        tierWindow: { dateFrom: '2026-12-10', dateTo: '2026-12-18' },
+        recentLeftDates: new Set(),
+      },
+    };
+    const wetForecast = new Map([['lakewood_ranch', new Map([['2026-12-11', 0.85], ['2026-12-12', 0.1]])]]);
+    const run = {
+      today: '2026-12-08',
+      nowDate: new Date('2026-12-08T09:10:00Z'),
+      config: {},
+      rainTerm: { mode: 'true', forecast: wetForecast },
+    };
+    const env = { unavailableTechDays: new Set() };
+
+    // Wet destination (lead 3 days, wetness 0.85 * 1.0 >= 0.35) + outdoor visit in live mode -> rejected
+    planSpy.mockResolvedValue({ services: [{ name: 'Monthly Lawn Care Service' }] });
+    const wetOutdoor = await R.passesDestDateFilters({
+      entry, destDate: '2026-12-11', origDate: '2026-12-14', southRule: null, env, run, blackoutCache: new Map(),
+    });
+    expect(wetOutdoor).toBe(false);
+
+    // Same wet destination when rainTerm is in shadow mode -> allowed (shadow never alters live repack)
+    const wetShadow = await R.passesDestDateFilters({
+      entry, destDate: '2026-12-11', origDate: '2026-12-14', southRule: null, env,
+      run: { ...run, rainTerm: { mode: 'shadow', forecast: wetForecast } }, blackoutCache: new Map(),
+    });
+    expect(wetShadow).toBe(true);
+
+    // Same wet destination for indoor-only visit -> allowed
+    planSpy.mockResolvedValue({ services: [{ name: 'Bed Bug Treatment' }] });
+    const wetIndoor = await R.passesDestDateFilters({
+      entry: { ...entry, service: { ...baseService, service_type: 'Bed Bug Treatment' } },
+      destDate: '2026-12-11', origDate: '2026-12-14', southRule: null, env, run, blackoutCache: new Map(),
+    });
+    expect(wetIndoor).toBe(true);
+
+    // Dry destination (wetness 0.1 * 0.7 < 0.35) -> allowed without calling bookingRainPlan
+    planSpy.mockClear();
+    const dryDest = await R.passesDestDateFilters({
+      entry, destDate: '2026-12-12', origDate: '2026-12-14', southRule: null, env, run, blackoutCache: new Map(),
+    });
+    expect(dryDest).toBe(true);
+    expect(planSpy).not.toHaveBeenCalled();
+  });
+
+  test('buildRepackEval records routeMetrics.road from live road check and omits it in shadow mode', () => {
+    const candidate = {
+      entry: {
+        service: { id: 'svc-r1', technician_id: 't1', scheduled_date: '2026-12-11', window_start: '08:00:00', auto_dispatch_change_count: 0 },
+        prefs: { raw_snapshot: null },
+        ctx: {},
+      },
+      origDate: '2026-12-11',
+      destDate: '2026-12-14',
+      targetSlot: { date: '2026-12-14', start_time: '12:00', technician_id: 't1', detour_minutes: 5, stops_that_day: 2, capability_level: 'qualified' },
+      originSaving: 30,
+      destAdded: 5,
+      netSaving: 25,
+      neighborMoves: [{ id: 'n1' }],
+      destWith: { stops: [{ id: 'svc-r1' }, { id: 'n1' }] },
+    };
+    const run = { config: { minScoreImprovement: 15, removeStabilityFloor: 20 }, lockBoundary: '2026-12-04' };
+    const helpers = {
+      buildPlacementAudit: () => ({
+        improvement: 10,
+        newPlacement: { date: '2026-12-14', window_start: '12:00' },
+        scores: {},
+        routeMetrics: { model: 'shared_v1', drive_saving_minutes: 25 },
+        constraints: {},
+      }),
+    };
+
+    const liveEval = R.buildRepackEval(candidate, { ok: true, savingMinutes: 29, source: 'google' }, run, helpers);
+    expect(liveEval.audit.routeMetrics.road).toEqual({ source: 'google', saving_minutes: 29 });
+    expect(liveEval.audit.constraints.full_day_repack.road_saving_minutes).toBe(29);
+    expect(liveEval.audit.routeMetrics.drive_saving_minutes).toBe(25);
+
+    const estEval = R.buildRepackEval(candidate, { ok: true, savingMinutes: 25, source: 'estimate' }, run, helpers);
+    expect(estEval.audit.routeMetrics.road).toBeUndefined();
+    expect(estEval.audit.constraints.full_day_repack.road_saving_minutes).toBeNull();
+
+    const shadowEval = R.buildRepackEval(candidate, { ok: true, savingMinutes: 29, source: 'shadow' }, run, helpers);
+    expect(shadowEval.audit.routeMetrics.road).toBeUndefined();
+    expect(shadowEval.audit.constraints.full_day_repack.road_saving_minutes).toBeNull();
+  });
+
+  test('logCommittedSwapLeg and logCommittedRepackMove preserve measured road metrics in audit.logDecision', async () => {
+    const autoDispatchIndex = require('../services/auto-dispatch/index');
+    const auditMod = require('../services/auto-dispatch/audit');
+    const logSpy = jest.spyOn(auditMod, 'logDecision').mockResolvedValue();
+
+    const baseService = {
+      id: 'svc-log-1', customer_id: 'cust-log-1', technician_id: 't1',
+      scheduled_date: '2026-12-30', window_start: '11:00:00', window_end: '12:00:00',
+      estimated_duration_minutes: 60, status: 'pending', auto_dispatch_change_count: 0,
+    };
+    const best = { date: '2027-01-04', start_time: '13:00', technician_id: 't1', detour_minutes: 5, stops_that_day: 4, capability_level: 'qualified' };
+    const current = { is_current: true, date: '2026-12-30', start_time: '11:00', technician_id: 't1', detour_minutes: 21, stops_that_day: 4, capability_level: 'qualified' };
+    const entry = { service: baseService, prefs: { raw_snapshot: null }, ctx: {} };
+    const result = { pre_status: 'pending', post_status: 'pending', applied: best };
+    const run = { runId: 'run-audit-1', lockBoundary: '2026-12-10' };
+
+    await autoDispatchIndex._internals.logCommittedSwapLeg(
+      entry,
+      {
+        best,
+        current,
+        currentScore: { total_score: 60 },
+        threshold: 15,
+        rankedCandidates: [best],
+        audit: {
+          prefsSnapshot: null,
+          routeMetrics: { pair_saving_minutes: 16, road: { source: 'google', saving_minutes: 16, pair_combined: true } },
+          constraints: { two_way_swap: { partner_id: 'svc-log-2', from_date: '2026-12-30', to_date: '2027-01-04', net_saving_minutes: 16, road_saving_minutes: 16 } },
+        },
+      },
+      null,
+      result,
+      run,
+    );
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    const swapPayload = logSpy.mock.calls[0][1];
+    expect(swapPayload.routeMetrics.pair_saving_minutes).toBe(16);
+    expect(swapPayload.routeMetrics.road).toEqual({ source: 'google', saving_minutes: 16, pair_combined: true });
+
+    logSpy.mockClear();
+    await autoDispatchIndex._internals.logCommittedRepackMove(
+      entry,
+      {
+        best,
+        current,
+        currentScore: { total_score: 60 },
+        threshold: 15,
+        rankedCandidates: [best],
+        audit: {
+          prefsSnapshot: null,
+          routeMetrics: { drive_saving_minutes: 25, road: { source: 'google', saving_minutes: 29 } },
+          constraints: { full_day_repack: { from_date: '2026-12-30', to_date: '2027-01-04', net_saving_minutes: 25, road_saving_minutes: 29, shifted_neighbors_count: 2 } },
+        },
+      },
+      null,
+      result,
+      run,
+    );
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    const repackPayload = logSpy.mock.calls[0][1];
+    expect(repackPayload.routeMetrics.road).toEqual({ source: 'google', saving_minutes: 29 });
+    logSpy.mockRestore();
+  });
+
+  test('isForecastWetDestination rechecks live service_type in trx and fails closed when unreadable on a wet day', async () => {
+    const rainTerm = require('../services/auto-dispatch/rain-term');
+    const rainFit = require('../services/scheduling/rain-fit');
+    const planSpy = jest.spyOn(rainFit, 'bookingRainPlan');
+    const wetForecast = new Map([['lakewood_ranch', new Map([['2026-12-11', 0.9]])]]);
+    const state = { mode: 'true', forecast: wetForecast };
+    const indoorSvc = { id: 'svc-trx-1', service_type: 'Bed Bug Treatment', customer_city: 'Bradenton', customer_zip: '34202' };
+
+    // Live DB row upgraded to an outdoor treatment inside trx -> blocked
+    const trx = jest.fn(() => ({
+      where: () => ({ first: async () => ({ service_type: 'Monthly Lawn Care Service' }) }),
+    }));
+    planSpy.mockResolvedValue({ services: [{ name: 'Monthly Lawn Care Service' }] });
+    expect(await rainTerm.isForecastWetDestination(state, indoorSvc, '2026-12-11', '2026-12-08', trx)).toBe(true);
+
+    // Unreadable service list on a wet day -> fail-closed (true)
+    planSpy.mockRejectedValue(new Error('db read error'));
+    expect(await rainTerm.isForecastWetDestination(state, indoorSvc, '2026-12-11', '2026-12-08', trx)).toBe(true);
+    planSpy.mockRestore();
   });
 });

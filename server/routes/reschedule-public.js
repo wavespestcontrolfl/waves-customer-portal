@@ -61,7 +61,6 @@ const { recordPageView } = require('../services/customer-page-views');
 router.use(noStore);
 const { etDateString, addETDays, etParts, formatETDayDate } = require('../utils/datetime-et');
 const { stampedDivergesSql } = require('../services/stamped-address');
-const { getDailyRainOutlookBounded } = require('../services/weather-forecast');
 
 // The customer-facing appointment verdict (status, dispatch-owned guard,
 // missed-appointment rule) lives in a service so the promised-link worker
@@ -72,6 +71,7 @@ const moveLimits = require('../services/scheduling/customer-move-limits');
 const { roundsOneOffWindow, roundsRegularDate } = require('../services/lawn-rounds');
 const { isAssignable } = require('../services/technician-eligibility');
 const { isAssessmentBooking } = require('../services/assessment-booking');
+const { publicMoveReasonCode } = require('../services/rain-out');
 
 // Token format: 64-char lowercase hex (matches encode(gen_random_bytes(32), 'hex')).
 const TOKEN_RE = /^[a-f0-9]{64}$/;
@@ -602,17 +602,9 @@ function accountInactive(svc) {
 // the banner disappears rather than describing a stale transition.
 // The non-weather Quick Move reasons (GATE_QUICKMOVE_EXTRA_REASONS) ride the
 // same flow: the banner narrates the was/now move with a schedule heading
-// and no rain chips (the chip fetch below is already rain/lightning-only).
-const WEATHER_REASON_CODES = new Set([
-  'weather_rain', 'weather_wind', 'weather_lightning', 'weather_heat',
-  'running_late', 'equipment_issue', 'tech_emergency', 'customer_noshow', 'gate_locked',
-  // Custom Quick Move (GATE_QUICKMOVE_CUSTOM_REASON): the SMS's link
-  // promises "New time & other options", so the page must banner the
-  // was/now context like every other Quick Move; the client heading map
-  // carries a generic non-weather lead ('custom_series' is normalized
-  // below like the rest).
-  'custom',
-]);
+// and no rain chips. Reason-code allow-listing and privacy projection
+// (mapping internal `tech_sick` / `tech_injury` and `_series` variants to
+// `tech_emergency`) live in services/rain-out.js `publicMoveReasonCode`.
 // Waves-initiated actors only: a customer answering an earlier reply-based
 // rain-out SMS logs initiated_by='customer_sms' with the original weather_*
 // reason kept (reschedule-sms.js) — that move is the customer's own pick,
@@ -620,11 +612,6 @@ const WEATHER_REASON_CODES = new Set([
 // than be narrated by it (codex r3 P2).
 const WEATHER_MOVE_INITIATORS = new Set(['tech', 'admin', 'weather_auto']);
 const WEATHER_MOVE_MAX_AGE_DAYS = 14;
-// Fail-open decoration budget. The BOUNDED lookup (not a raw race) is the
-// right tool for a public page: it shares one in-flight NWS lookup per
-// coordinate and enters a failure cooldown, so concurrent page loads
-// during an NWS outage never herd outbound requests (codex r2 P2).
-const WEATHER_FORECAST_DEADLINE_MS = 1500;
 
 async function loadWeatherMove(svc, now = new Date()) {
   if (process.env.GATE_RAINOUT_MOVE_BANNER !== 'true') return null;
@@ -636,11 +623,12 @@ async function loadWeatherMove(svc, now = new Date()) {
   // move but chose no slot: the page tells that story itself (customerPick /
   // autoPlacedFromPick), never as a weather move.
   if (log && log.notes === 'customer_pick') return null;
-  // Series rain-outs log '<reason>_series' (rescheduleSeries) — normalize so
-  // a collective-anchor rain-out still banners (codex P2). The payload keeps
-  // the unsuffixed code the client's copy map speaks.
-  const reasonCode = String(log?.reason_code || '').replace(/_series$/, '');
-  if (!log || !WEATHER_REASON_CODES.has(reasonCode)) return null;
+  // Series rain-outs log '<reason>_series' (rescheduleSeries) and internal
+  // employee-health moves log `tech_sick` / `tech_injury`. `publicMoveReasonCode`
+  // strips `_series`, projects private internal codes to `tech_emergency`, and
+  // fails closed to null for any unknown code.
+  const reasonCode = publicMoveReasonCode(log?.reason_code);
+  if (!log || !reasonCode) return null;
   if (!WEATHER_MOVE_INITIATORS.has(log.initiated_by)) return null;
   const ageMs = now - new Date(log.created_at);
   if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > WEATHER_MOVE_MAX_AGE_DAYS * 86400000) return null;
@@ -650,7 +638,10 @@ async function loadWeatherMove(svc, now = new Date()) {
   const loggedStart = hhmm(String(log.new_window || '').split('-')[0] || null);
   if (loggedStart && hhmm(svc.window_start) && loggedStart !== hhmm(svc.window_start)) return null;
 
-  const move = {
+  // Rain percentage chips were removed from the customer reschedule banner
+  // (owner 2026-12-15: "remove page %"); keep null keys for payload shape
+  // compatibility and skip the NWS forecast lookup.
+  return {
     reasonCode,
     from: {
       date: apptDateStr(log.original_date),
@@ -660,30 +651,9 @@ async function loadWeatherMove(svc, now = new Date()) {
       date: apptDateStr(svc.scheduled_date),
       windowStart: hhmm(svc.window_start),
     },
-    // Day-level NWS rain chance for each side; null (chip hidden) when the
-    // forecast has no coverage — original dates in the past age out of the
-    // outlook naturally.
     fromChance: null,
     toChance: null,
   };
-  // Rain chips only make sense on rain-driven moves: wind and heat
-  // decisions run on wind speed and temperature (reschedule-rules.js), and
-  // "0% rain" beside a wind-out obscures the move instead of explaining it
-  // (codex r4 P2). Non-rain reasons render the banner without chips.
-  if (reasonCode === 'weather_rain' || reasonCode === 'weather_lightning') {
-    try {
-      // Bounded lookup handles null/invalid coordinates itself and returns
-      // null on deadline/failure — banner renders without chips either way.
-      const outlook = await getDailyRainOutlookBounded(svc.latitude, svc.longitude, {
-        deadlineMs: WEATHER_FORECAST_DEADLINE_MS,
-      });
-      if (outlook) {
-        move.fromChance = outlook[move.from.date]?.rainChance ?? null;
-        move.toChance = outlook[move.to.date]?.rainChance ?? null;
-      }
-    } catch { /* fail-open — banner renders without chips */ }
-  }
-  return move;
 }
 
 // ── Quick Move "let the customer pick a day" (owner 2026-11-01) ──────────
@@ -729,11 +699,11 @@ async function loadPickHandoff(svc) {
       .orderBy('created_at', 'desc')
       .first('original_date', 'original_window', 'reason_code', 'notes');
     if (!row) return null;
-    const reason = String((row.reason_code === 'customer_pick' ? row.notes : row.reason_code) || '').trim();
+    const reason = row.reason_code === 'customer_pick' ? row.notes : row.reason_code;
     return {
       date: apptDateStr(row.original_date),
       windowStart: hhmm(String(row.original_window || '').split('-')[0] || null),
-      reasonCode: WEATHER_REASON_CODES.has(reason) ? reason : null,
+      reasonCode: publicMoveReasonCode(reason),
     };
   } catch (err) {
     logger.warn(`[reschedule-public] customer-pick log read failed for ${svc.id}: ${err.message}`);
@@ -840,7 +810,9 @@ async function resolveVisitPin(svc, address, resolveBookingCoords) {
     return resolveBookingCoords({ address: address || null, city: svc.city || null });
   }
   if (address) {
-    const { location, permanent } = await require('../services/geocoder').geocodeAddressWithStatus(address);
+    // Existing-visit rescheduling preserves street-level pins outside the
+    // new-customer admission boundary (owner 2026-12-17: exclusion is new leads only).
+    const { location, permanent } = await require('../services/geocoder').geocodeAddressWithStatus(address, { requireInServiceArea: false });
     if (location) {
       await saveVisitPin(svc, location, address);
       return location;
@@ -896,6 +868,17 @@ function rescheduleMakeRoomAllowed(svc, rangeFrom, rangeTo, singleMove, allowMak
   return !svc.visit_id && !pickerMayReanchor(svc, rangeFrom, rangeTo, singleMove);
 }
 
+function rescheduleEligibleDateFor(svc) {
+  if (svc.recurring_pattern === 'seasonal_feb_oct') {
+    return (d) => { const m = Number(String(d || '').slice(5, 7)); return m >= 2 && m <= 10; };
+  }
+  if (svc.recurring_pattern === 'lawn_rounds_9') {
+    const scheduled = apptDateStr(svc.scheduled_date);
+    return (d) => !SmartRebooker.leavesOwnRound('lawn_rounds_9', scheduled, apptDateStr(d));
+  }
+  return null;
+}
+
 async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, singleMove, allowMakeRoom, makeRoomTargetStart }) {
   const booking = require('./booking');
   const { resolveBookingCoords, buildBookingAvailability, normalizeBookingServiceKey, bookInsertionOffersLive } = booking._internals;
@@ -926,6 +909,7 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
   const serviceKey = normalizeBookingServiceKey(svc.service_type);
   const serviceIdentity = { catalogServiceKey: svc.service_key_snapshot || null, serviceType: svc.service_type || null };
   const allowMakeRoomOffer = rescheduleMakeRoomAllowed(svc, rangeFrom, rangeTo, singleMove, allowMakeRoom);
+  const eligibleDate = rescheduleEligibleDateFor(svc);
   const availability = await buildBookingAvailability({
     lat,
     lng,
@@ -935,6 +919,7 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
     config,
     today: new Date(),
     excludeServiceIds: [svc.id],
+    routeCheckServiceId: svc.id,
     // Offer lists only (GATE_CUSTOMER_ROUTE_CHECK): the GET list and find-slots pass
     // `offer: true`. Every confirmation rebuild omits it, so it serves the unfiltered list.
     // The two list routes also omit it while a late-move limit holds the page back: the limit
@@ -977,21 +962,10 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
     ...(await offerTechnicianScope(svc)),
     mintSignedOffers: false,
   });
-  // A seasonal (Feb–Oct) series visit must not be OFFERED a Nov–Jan target —
-  // the commit path (SmartRebooker.reschedule / rescheduleSeries) refuses
-  // them for self-serve callers, so listing them would only 409 at commit
-  // (codex r10 P1). Filters every caller: the GET list, find-slots search.
-  if (availability && svc.recurring_pattern === 'seasonal_feb_oct') {
-    const inSeason = (d) => { const m = Number(String(d || '').slice(5, 7)); return m >= 2 && m <= 10; };
-    availability.days = (availability.days || []).filter((day) => inSeason(day.date));
-    availability.slots = (availability.slots || []).filter((slot) => inSeason(slot.date || slot.day));
-  }
-  // A lawn_rounds_9 visit stays inside its round (SmartRebooker refuses a
-  // non-admin move out of it), so the picker only lists the round's days.
-  if (availability && svc.recurring_pattern === 'lawn_rounds_9') {
-    const inRound = (d) => !SmartRebooker.leavesOwnRound('lawn_rounds_9', apptDateStr(svc.scheduled_date), String(d || '').slice(0, 10));
-    availability.days = (availability.days || []).filter((day) => inRound(day.date));
-    availability.slots = (availability.slots || []).filter((slot) => inRound(slot.date || slot.day));
+  // Seasonal (Feb–Oct) and lawn_rounds_9 visits only offer dates the commit path accepts (codex r10 P1).
+  if (availability && eligibleDate) {
+    availability.days = (availability.days || []).filter((day) => eligibleDate(day.date));
+    availability.slots = (availability.slots || []).filter((slot) => eligibleDate(slot.date || slot.day));
   }
   return availability;
 }

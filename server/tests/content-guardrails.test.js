@@ -2368,13 +2368,24 @@ describe('off-footprint service claims (OFF_FOOTPRINT_CITY_CLAIM)', () => {
     expect(r.findings.some((f) => f.code === 'OFF_FOOTPRINT_CITY_CLAIM')).toBe(true);
   });
 
-  test('outOfAreaCities derives against CITY_TO_LOCATION (footprint cities never blocklisted)', () => {
+  test('outOfAreaCities derives against served CITY_TO_LOCATION (served footprint cities never blocklisted; South Hillsborough excluded)', () => {
     const { CITY_TO_LOCATION } = require('../config/locations');
+    const { isNotYetServedLocality } = require('../services/excluded-localities');
     const list = guardrails.outOfAreaCities();
     expect(list).toContain('Fort Myers');
+    expect(list).toContain('Ruskin');
+    expect(list).toContain('Riverview');
+    expect(list).toContain('Hillsborough County');
     for (const city of list) {
-      expect(CITY_TO_LOCATION[city.toLowerCase()]).toBeUndefined();
+      expect(!CITY_TO_LOCATION[city.toLowerCase()] || isNotYetServedLocality(city)).toBe(true);
     }
+  });
+
+  test('South Hillsborough claims flag OFF_FOOTPRINT_CITY_CLAIM while Bradenton Riverview Boulevard stays exempt', () => {
+    const blocked = guardrails.evaluate({ body: 'Our technicians serve Riverview and Ruskin homeowners year-round.' }, {});
+    expect(blocked.findings.some((f) => f.code === 'OFF_FOOTPRINT_CITY_CLAIM')).toBe(true);
+    const fine = guardrails.evaluate({ body: 'Our technicians serve Bradenton homes along Riverview Boulevard and Ellenton near Riverview Drive.' }, {});
+    expect(fine.findings.some((f) => f.code === 'OFF_FOOTPRINT_CITY_CLAIM')).toBe(false);
   });
 });
 

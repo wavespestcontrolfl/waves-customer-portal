@@ -74,7 +74,7 @@ const { dayDepartureMinutes } = require('../scheduling/departure-time');
 const { shiftDateStr } = require('../auto-dispatch/dates');
 const { isUnplacedDueDate } = require('../auto-dispatch/move-rules');
 const mowingDays = require('../auto-dispatch/mowing-days');
-const { RAIN_OK_KEYS, rainFitFor, isWetWindow, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, RAIN_PCT } = require('../scheduling/rain-fit');
+const { RAIN_OK_KEYS, RAIN_AFTER_HOURS, rainFitFor, rainAfterHoursFor, isWetWindow, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, RAIN_PCT } = require('../scheduling/rain-fit');
 const { ZONE_COORDS } = require('../scheduling/forecast-zones');
 const { loadReminderOffIds } = require('../auto-dispatch/reminder-off');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
@@ -389,22 +389,24 @@ const hhmm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String
  * A job's rain verdict for one fit, by its rain rule (`rule`: its area's hours and its rainFitFor class, null when the
  * class could not be read): when the fit would run in rain, 'in' for rain-safe work ('prefer') and 'out' for any other
  * job; null otherwise (dry, unknown, or no rule). The hours are the booked row's, as the booking ranking reads a slot
- * (customer-rain-rank.js slotRainTierOf: its window), to the modeled departure when the work runs past the row's end.
+ * (customer-rain-rank.js slotRainPlan: its window), to the modeled departure when the work runs past the row's end.
  */
 function rainVerdict(rule, day, fit, today) {
-  if (!rule) return null;
+  if (!rule || !Array.isArray(rule.hours)) return null;
   const end = Math.max(toMin(fit.windowStart) + fit.length, fit.endMin);
-  const wet = isWetWindow(rule.hours, { date: day, start_time: fit.windowStart, end_time: hhmm(end) }, today);
+  const afterHours = rule.fit === 'prefer' ? RAIN_AFTER_HOURS : (rule.afterHours ?? RAIN_AFTER_HOURS);
+  const wet = isWetWindow(rule.hours, { date: day, start_time: fit.windowStart, end_time: hhmm(end) }, today, afterHours);
   if (wet !== true) return null;
   return rule.fit === 'prefer' ? 'in' : 'out';
 }
 
 /**
- * Each job's rain rule (`{ hours, fit }`), for a job whose area's NWS hours hold rain (RAIN_PCT or more in some hour):
+ * Each job's rain rule (`{ hours, fit, afterHours }`), for a job whose area's NWS hours hold rain (RAIN_PCT or more in some hour):
  * those hours and its services' rain class, read once as the screens that book or move it read one (rain-fit.js
  * withCatalogKeys; the rule has no gate of its own, so it always reads). A job in a dry area, or with no forecast, has
  * none. A class that cannot be read (its services, or one catalog identity: never its name alone) is null: that job
- * stays out of rain hours, and the others go on.
+ * stays out of rain hours, and the others go on. Post-visit forecast rain only (rain stopping before a visit does not
+ * block a fill-in — owner 2026-12-15).
  */
 async function rainRules(conn, candidates, outlooks) {
   const rules = new Map();
@@ -413,12 +415,15 @@ async function rainRules(conn, candidates, outlooks) {
     const hours = outlooks[rainArea(candidate.service)];
     if (!Array.isArray(hours) || !hours.some((h) => Number(h?.rainChance) >= RAIN_PCT)) continue;
     let fit = null;
+    let afterHours = RAIN_AFTER_HOURS;
     try {
-      fit = rainFitFor(await withCatalogKeys(await candidate.rainServices(), conn, { gate: null, strict: true }));
+      const services = await withCatalogKeys(await candidate.rainServices(), conn, { gate: null, strict: true });
+      fit = rainFitFor(services);
+      afterHours = rainAfterHoursFor(services);
     } catch (err) {
       logger.warn(`[fill-list] ${kind} ${id}: rain class unread (${err.message}); kept out of rain hours`);
     }
-    rules.set(candidate, { hours, fit });
+    rules.set(candidate, { hours, fit, afterHours });
   }
   return rules;
 }
@@ -466,8 +471,11 @@ async function readDays(conn, blocks, today = null) {
       .where(bookedVisitOrLiveHold);
     await annotateRowRamps(conn, rows);
     const stops = rows.map((row) => (row.customer_id != null && row.reservation_expires_at != null ? { ...row, reservation_expires_at: null } : row));
-    const scheduleBlocks = await conn('tech_schedule_blocks').where({ date: day }).whereNot('block_type', 'available')
-      .select('id', 'technician_id', 'start_time', 'end_time', 'updated_at');
+    const scheduleBlocks = await require('../scheduling/day-blocks').loadDayBlocks(conn, {
+      date: day,
+      includeScheduleBlocks: true,
+      includeReminders: true,
+    });
     out.set(day, { stops, scheduleBlocks });
   }
   return out;
@@ -594,5 +602,5 @@ async function fillList(conn, blocks, now, { outlooks = null } = {}) {
 
 module.exports = {
   fillList, MAX_PER_BLOCK, MOVE_UP_DAYS,
-  _internals: { openEstimates, openLeads, leadVisit, movableVisits, fitInside, pickLines, rainArea, rainVerdict, MAX_ESTIMATES, MAX_LEADS, MAX_VISITS, LEAD_DAYS },
+  _internals: { openEstimates, openLeads, leadVisit, movableVisits, fitInside, pickLines, rainArea, rainVerdict, rainRules, MAX_ESTIMATES, MAX_LEADS, MAX_VISITS, LEAD_DAYS },
 };

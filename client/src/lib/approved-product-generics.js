@@ -21,8 +21,10 @@ const GENERIC_BY_PRODUCT = new Map([
   ["barricade 4fl", "Quali-Pro Prodiamine 4L"],
   ["artavia 2 sc (azoxy)", "Azoxy 2SC Select"],
   ["gravex 20 ew", "Myclobutanil 20EW T&O"],
-  // Headway Fungicide intentionally has no generic tag here: AzProp Select (EPA 89442-41, 2025-11-10 label)
-  // caps handheld landscape-turf foliar sprays at 0.6 fl oz/acre, so backpack substitution is blocked under FIFRA.
+  // Headway Fungicide -> Quali-Pro Strobe Pro SC (EPA 53883-418, accepted 2026-08-17: 0.62 fl oz/gal
+  // handheld landscape-turf cap, 15 mph wind; owner ruling 2026-12-18). AzProp Select (EPA 89442-41,
+  // 2025-11-10 label) caps handheld landscape-turf foliar sprays at 0.6 fl oz/acre and stays blocked.
+  ["headway fungicide", "Quali-Pro Strobe Pro SC"],
   ["certainty turf herbicide", "Atticus Sertay"],
   ["fusilade ii post emergent liquid herbicide", "Atticus Vendra II"],
   ["dismiss 64 oz", "Albaugh Sulfentrazone 4SC Select"],

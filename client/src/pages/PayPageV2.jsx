@@ -103,6 +103,7 @@ import PayPromoCode from '../components/billing/PayPromoCode';
 import PayPlanChoice from '../components/billing/PayPlanChoice';
 import { groupInvoiceLinesByProperty, invoiceDiscountRows } from '@waves/invoice-property-groups';
 import { computeCardTotal, DEFAULT_CARD_SURCHARGE_RATE, CARD_SURCHARGE_NOTICE } from '../lib/cardSurcharge';
+import { EXPRESS_WALLET_OPTIONS, runInvoiceExpressConfirm } from '../lib/expressCheckout';
 import { formatInvoiceDate, isInvoiceDueDateOverdue } from '../lib/invoiceDates';
 import { microdepositDetailFromNextAction, microdepositGuidance, microdepositSavedPhrases } from '../lib/microdeposit';
 import { getStripe } from '../lib/stripeLoader';
@@ -785,7 +786,7 @@ function PayFaq({ cardSurchargeRate, zelle, saveRequired, thirdPartyBilled, bank
       <div data-glass="soft" role="region" aria-label="Payment questions" style={{ position: 'relative', padding: `0 ${SP.sm}px`, ...PAY_BOX }}>
         <PayFaqItem question="Why is there a card fee, and how do I avoid it?">
           Credit cards entered directly carry a surcharge of up to {pct}% — the exact surcharge and
-          total are shown before you confirm. Apple Pay, Google Pay, and Link are currently charged at
+          total are shown before you confirm. Apple Pay and Google Pay are currently charged at
           the quoted amount with no surcharge, and debit cards, prepaid cards, and bank transfers have
           no added card surcharge{zelle ? ', and Zelle has no fees' : ''}. {CARD_SURCHARGE_NOTICE}
         </PayFaqItem>
@@ -1052,6 +1053,29 @@ function PaymentForm({ publishableKey, clientSecret, amount, paymentIntentId, to
     syncAmountForMethod(selectedMethod, !!saveCard);
   }, [saveCard]);
 
+  const syncAmountForMethodRef = useRef(null);
+  syncAmountForMethodRef.current = syncAmountForMethod;
+
+  const confirmExpressCheckoutRef = useRef(null);
+  confirmExpressCheckoutRef.current = (event) => runInvoiceExpressConfirm(event, {
+    token,
+    paymentIntentId,
+    processingRef,
+    stripeRef,
+    elementsRef,
+    syncingAmountRef,
+    syncAmountForMethodRef,
+    saveCardRef,
+    onSuccessRef,
+    setProcessingSync,
+    setElementError,
+    setAwaitingConfirm,
+    setQuoteData,
+    redirectReturnUrl,
+    reportPaymentError,
+    paymentErrorPayload,
+  });
+
   useEffect(() => {
     if (!publishableKey || !clientSecret) return;
     let cancelled = false;
@@ -1116,63 +1140,30 @@ function PaymentForm({ publishableKey, clientSecret, amount, paymentIntentId, to
 
         // ── Express Checkout Element — prominent wallet button
         //
-        // Renders Apple Pay / Google Pay / Link as a branded one-tap
-        // pill at the top of the form (image reference: google-pay.png).
-        // The card preview + last-four in the button are Google's own
-        // surface, shown when the customer has a saved card in Google
-        // Pay and our domain is registered with Stripe.
+        // Renders Apple Pay / Google Pay as a branded one-tap pill above the
+        // card fields when the customer has a wallet set up on their device.
+        // Stripe Link stays off (link: 'never') because our card-only intents
+        // do not enable Link and Link hides card brand/funding details.
         //
         // Phase 1: no surcharge on Express Checkout (wallets).
-        // PI stays at base amount — wallet sheet shows the quoted price.
+        // Confirm runs a preflight /update-amount reset so a failed manual
+        // card attempt can never leave a surcharge on the wallet charge.
         const express = elements.create('expressCheckout', {
           buttonTheme: { applePay: 'black', googlePay: 'black' },
           buttonType:  { applePay: 'buy',   googlePay: 'buy' },
           buttonHeight: 52,
-          paymentMethodOrder: ['applePay', 'googlePay', 'link'],
-          // 'auto' (Stripe default) — let Stripe gate each wallet on real
-          // device/browser eligibility. Forcing googlePay 'always' rendered the
-          // Google Pay button on iOS, where its popup flow is blocked and the
-          // tap dead-ends on Google's OR_BIBED_15 "pop-ups may be turned off"
-          // error. Apple Pay (native, eligible) is unaffected.
-          paymentMethods: { googlePay: 'auto' },
+          ...EXPRESS_WALLET_OPTIONS,
         });
 
-        express.on('ready', async () => {
+        express.on('ready', () => {
           if (cancelled) return;
           // Phase 1: No surcharge on Express Checkout (wallets).
           // PI stays at base amount — wallet sheet shows the quoted amount.
         });
 
-        express.on('confirm', async () => {
+        express.on('confirm', async (event) => {
           if (cancelled) return;
-          try {
-            const { error, paymentIntent } = await stripeRef.current.confirmPayment({
-              elements: elementsRef.current,
-              confirmParams: { return_url: redirectReturnUrl() },
-              redirect: 'if_required',
-            });
-            if (error) {
-              setElementError(error.message);
-              reportPaymentError(token, paymentErrorPayload(error, {
-                phase: 'express_confirm',
-                methodCategory: 'express_checkout',
-                paymentIntentId,
-              }));
-              return;
-            }
-            if (paymentIntent && (paymentIntent.status === 'succeeded' || paymentIntent.status === 'processing')) {
-              onSuccessRef.current?.(paymentIntent, 'express_checkout');
-            } else if (paymentIntent && paymentIntent.status === 'requires_action') {
-              setElementError('Additional verification required. Please follow the prompts.');
-            }
-          } catch (err) {
-            setElementError(err.message || 'Payment failed');
-            reportPaymentError(token, paymentErrorPayload(err, {
-              phase: 'express_confirm',
-              methodCategory: 'express_checkout',
-              paymentIntentId,
-            }));
-          }
+          await confirmExpressCheckoutRef.current?.(event);
         });
 
         if (expressMountRef.current) express.mount(expressMountRef.current);
@@ -1685,11 +1676,11 @@ function PaymentForm({ publishableKey, clientSecret, amount, paymentIntentId, to
           data-testid="card-surcharge-pre-disclosure"
           style={{ margin: 0, fontSize: FS.body, lineHeight: LH.body, color: DOC.muted }}
         >
-          Up to {pct}% credit card surcharge when entered directly — no fee for debit, prepaid, Apple Pay, Google Pay, Link, or bank account.
+          Up to {pct}% credit card surcharge when entered directly — no fee for debit, prepaid, Apple Pay, Google Pay, or bank account.
         </p>
       )}
 
-      {/* Express wallet button (Google Pay / Apple Pay / Link) —
+      {/* Express wallet button (Apple Pay / Google Pay) —
           Stripe only renders one on browser + device combos where the
           customer actually has a wallet set up, so this div will be
           empty for most desktop Chrome users without a Google Pay card

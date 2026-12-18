@@ -668,4 +668,32 @@ describe('processReceiptEmail (extra vendors)', () => {
       item: { title: 'Antapex WSG Insecticide - CASE (4 x 200g Jars)', quantity: 0 },
     }));
   });
+
+  test('records authenticated Sprayer Depot shipment as no_items placeholder and refuses spoofed sender', async () => {
+    const sdAuth = 'mx.google.com; dkim=pass header.i=@sprayerdepot.com header.s=maqlh40fkp; dmarc=pass header.from=sprayerdepot.com';
+    const sdShipped = {
+      id: 'sd-s1',
+      gmail_id: 'gmail-sd-s1',
+      from_address: 'sales@sprayerdepot.com',
+      subject: 'Your Order #SO754890 Has Shipped!',
+      received_at: '2026-12-18T15:00:00Z',
+      authentication_results: sdAuth,
+      body_text: '',
+      body_html: '<BODY>Your Order Number: SO754890<br />Delivery Method: UPS Ground<br />Shipment Tracking Number: <a href="http://wwwapps.ups.com/WebTracking/track?track=yes&trackNums=1Z0JH9100319923705">1Z0JH9100319923705</a></BODY>',
+    };
+    const spoofed = { ...sdShipped, authentication_results: 'mx.google.com; dkim=pass header.i=@evil.example' };
+    expect(await processReceiptEmail(spoofed, { notify: jest.fn() })).toEqual({ skipped: 'unauthenticated' });
+    expect(processReceiptLine).not.toHaveBeenCalled();
+
+    mockState.outcomes = [{ status: 'no_items' }];
+    const result = await processReceiptEmail(sdShipped, { notify: jest.fn() });
+    expect(result.noItems).toHaveLength(1);
+    expect(processReceiptLine).toHaveBeenCalledWith(expect.objectContaining({
+      vendor: 'sprayerdepot',
+      orderNumber: 'SO754890',
+      shipmentKey: '1Z0JH9100319923705',
+      forcedStatus: 'no_items',
+      item: { title: 'Your Order #SO754890 Has Shipped!', quantity: 1 },
+    }));
+  });
 });

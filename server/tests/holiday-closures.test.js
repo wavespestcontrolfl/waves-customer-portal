@@ -68,9 +68,15 @@ describe('a closed holiday is a closed day', () => {
     expect(await blackout.isBlackoutDate(new Date('2026-11-26T12:00:00Z'), conn())).toBe(true); // a Date value
   });
 
-  test('the observed weekday of a weekend holiday closes too', async () => {
-    expect(await blackout.isBlackoutDate('2027-07-05', conn())).toBe(true); // July 4 2027 is a Sunday
-    expect(await blackout.isBlackoutDate('2026-07-03', conn())).toBe(true); // July 4 2026 is a Saturday
+  test('observed weekdays of a weekend holiday stay open (owner 2026-12-15 actual-dates-only rule)', async () => {
+    const big6Conn = () => mockTables({ weekly: '[]', holidays: '["new_years_day","memorial_day","independence_day","labor_day","thanksgiving","christmas"]' });
+    expect(await blackout.isBlackoutDate('2027-07-04', big6Conn())).toBe(true);  // July 4 2027 (Sunday) closes
+    expect(await blackout.isBlackoutDate('2027-07-05', big6Conn())).toBe(false); // Observed Monday stays open
+    expect(await blackout.isBlackoutDate('2026-07-03', big6Conn())).toBe(false); // Observed Friday stays open
+    expect(await blackout.isBlackoutDate('2027-12-24', big6Conn())).toBe(false); // Christmas Eve / observed Fri stays open
+    expect(await blackout.isBlackoutDate('2027-12-25', big6Conn())).toBe(true);  // Christmas Day (Saturday) closes
+    expect(await blackout.isBlackoutDate('2027-12-31', big6Conn())).toBe(false); // NYE / observed Fri stays open
+    expect(await blackout.isBlackoutDate('2028-01-01', big6Conn())).toBe(true);  // New Year's Day (Saturday) closes
   });
 
   test('getBlackoutDates adds the closed days to the weekly and one-off layers', async () => {

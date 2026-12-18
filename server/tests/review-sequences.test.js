@@ -14,7 +14,6 @@ jest.mock('../services/visit-completion-packets', () => ({
 const mockGates = { reviewSequences: false, reviewDirectLink: false };
 jest.mock('../config/feature-gates', () => ({
   isEnabled: (g) => !!mockGates[g],
-  reviewYearlyAskLive: () => mockGates.reviewYearlyAsk === true,
   // GATE_REVIEW_ASK_RESULTS_VISIT: the call-time reader, driven by the same flags object.
   reviewAskResultsVisitLive: () => mockGates.reviewAskResultsVisit === true,
   reviewAskDay0CommsLive: () => mockGates.reviewAskDay0Comms === true,
@@ -197,7 +196,6 @@ beforeEach(() => {
   mockRenderSmsTemplate.mockReset().mockImplementation((...args) => jest.requireActual('../services/sms-template-renderer').renderSmsTemplate(...args));
   mockGates.reviewSequences = false;
   mockGates.reviewDirectLink = false;
-  mockGates.reviewYearlyAsk = false;
   mockGates.reviewAskResultsVisit = false;
   mockDraftAskBody.mockReset().mockResolvedValue(null);
   mockDraftEmailIntro.mockReset().mockResolvedValue(null);
@@ -5228,35 +5226,6 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       expect(mockSendCustomerMessage.mock.calls[0][0].body).toContain('First visit done');
     });
 
-    test('yearly_ask keeps its anniversary template and never invokes the AI drafter (owner ruling 2026-12-01)', async () => {
-      mockGates.reviewAskPersonalized = true;
-      mockGates.reviewAskTechVoice = false;
-      mockDraftAskBody.mockResolvedValue('SHOULD NOT BE USED {review_url}');
-      const mock = makeMock({
-        customers: [{ id: 'yr-1', first_name: 'Sam', last_name: 'R', phone: '+19410000099', nearest_location_id: 'venice' }],
-        review_sequences: [{
-          id: 'seq-yr1', customer_id: 'yr-1', status: 'active', current_step: 0, touches_sent: 0, started_by: 'yearly',
-          plan: JSON.stringify([{ day: 0, channel: 'sms', templateKey: 'yearly_ask', notAfter: new Date(Date.now() + 86400000).toISOString() }]),
-          started_at: new Date(Date.now() - 3600000), next_run_at: new Date(Date.now() - 60000),
-        }],
-      });
-      db.mockImplementation(mock);
-      const prevYearly = mockGates.reviewYearlyAsk;
-      mockGates.reviewYearlyAsk = true;
-      try {
-        const out = await ReviewService.processReviewSequences();
-        expect(out.sent).toBe(1);
-        expect(mockDraftAskBody).not.toHaveBeenCalled();
-        expect(mockDraftTechVoice).not.toHaveBeenCalled();
-        expect(mock.__state.rows.review_requests[0].template_key).toBe('yearly_ask');
-        const body = mockSendCustomerMessage.mock.calls[0][0].body;
-        expect(body).toContain("Hi Sam! Another year with Waves - thanks for sticking with us! Mind sharing how we've done?");
-        expect(body).not.toMatch(/google review/i);
-      } finally {
-        mockGates.reviewYearlyAsk = prevYearly;
-      }
-    });
-
     test('a quiet-hours retry through sendSMS signs the Day-0 ask the same way: first name with Waves, else the company (codex #4139 r1)', async () => {
       const mock = makeMock({
         customers: [
@@ -8406,160 +8375,57 @@ describe('the drafter\'s date is the day the visit was worked (review-visit-day.
   });
 });
 
-// Yearly review ask (started_by 'yearly', services/review-yearly-ask.js): dispatch-time rules.
-describe('Yearly review ask at dispatch', () => {
-  const DAY = 86400000;
-  const yearly = (customerId, startedBy = 'yearly', notAfter = new Date(Date.now() + 5 * DAY).toISOString()) => ({ id: `seq-y-${customerId}`, customer_id: customerId, status: 'active', current_step: 0, touches_sent: 0,
-    started_by: startedBy, plan: JSON.stringify([{ day: 0, channel: 'sms', templateKey: 'friendly_ask', notAfter }]),
-    started_at: new Date(Date.now() - 3600000), next_run_at: new Date(Date.now() - 60000) });
+// Historical yearly rows + linked-review stop guard.
+describe('Removed yearly review ask & linked-review stop', () => {
+  const seqRow = (customerId, startedBy) => ({
+    id: `seq-y-${customerId}`, customer_id: customerId, status: 'active', current_step: 0, touches_sent: 0,
+    started_by: startedBy, plan: JSON.stringify([{ day: 0, channel: 'sms', templateKey: 'friendly_ask' }]),
+    started_at: new Date(Date.now() - 3600000), next_run_at: new Date(Date.now() - 60000),
+  });
   const cust = (id, extra = {}) => ({ id, first_name: 'Yo', last_name: 'T', phone: '+19410000199', email: 'yo@x.com', nearest_location_id: 'bradenton', ...extra });
-  const tap = (customerId) => ({ id: `rr-y-${customerId}`, customer_id: customerId, channel: 'sms', status: 'opened',
-    sms_sent_at: new Date(Date.now() - 41 * DAY), redirected_at: new Date(Date.now() - 40 * DAY), redirected_to_google: true });
 
-  test('gate on: a queued yearly row sends by text', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const mock = makeMock({ customers: [cust('y-1')], review_sequences: [yearly('y-1')] });
-    db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
-    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
-  });
-
-  test('gate off: the queued yearly row is retired with no send', async () => {
-    const mock = makeMock({ customers: [cust('y-2')], review_sequences: [yearly('y-2')] });
+  test('an orphaned historical started_by=yearly row is retired as yearly_removed without texting or emailing', async () => {
+    const mock = makeMock({ customers: [cust('y-1')], review_sequences: [seqRow('y-1', 'yearly')] });
     db.mockImplementation(mock);
     await ReviewService.processReviewSequences();
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_sequences[0]).toMatchObject({ status: 'stopped', stop_reason: 'yearly_gate_off' });
+    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
+    expect(mock.__state.rows.review_sequences[0]).toMatchObject({ status: 'stopped', stop_reason: 'yearly_removed' });
   });
 
-  test('a post_service row does not read the yearly gate', async () => {
-    const mock = makeMock({ customers: [cust('y-3')], review_sequences: [yearly('y-3', 'post_service')] });
+  test('a queued pending review_requests row with retired template_key=yearly_ask is suppressed and never falls back to post-service copy', async () => {
+    const mock = makeMock({
+      customers: [cust('y-2')],
+      review_requests: [{
+        id: 'rr-y-2', customer_id: 'y-2', channel: 'sms', status: 'pending',
+        template_key: 'yearly_ask', token: 'tok-y-2', location_id: 'bradenton',
+      }],
+    });
     db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
-    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
-  });
-
-  test('a row past its anniversary deadline is retired with no send', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const mock = makeMock({ customers: [cust('y-7')], review_sequences: [yearly('y-7', 'yearly', new Date(Date.now() - DAY).toISOString())] });
-    db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
+    const out = await ReviewService.sendSMS('rr-y-2');
+    expect(out).toEqual({ refused: 'yearly_removed' });
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_sequences[0].stop_reason).toBe('anniversary_window_over');
+    expect(mock.__state.rows.review_requests[0].status).toBe('suppressed');
   });
 
-  test('a linked review with missing_since set stops the row (the one predicate)', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const mock = makeMock({ customers: [cust('y-8')], review_sequences: [yearly('y-8')], google_reviews: [{ id: 'g1', customer_id: 'y-8', missing_since: new Date() }] });
+  test('sendOutreachTouch refuses retired templateId=yearly_ask terminally without texting or emailing', async () => {
+    const mock = makeMock({ customers: [cust('y-3')] });
+    db.mockImplementation(mock);
+    const out = await ReviewService.sendOutreachTouch({
+      customer: cust('y-3'), channel: 'sms', templateId: 'yearly_ask', locationId: 'bradenton',
+    });
+    expect(out).toEqual({ ok: false, reason: 'yearly_removed', terminal: true });
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
+  });
+
+  test('a linked review with missing_since set stops a post_service row', async () => {
+    const mock = makeMock({ customers: [cust('y-8')], review_sequences: [seqRow('y-8', 'post_service')], google_reviews: [{ id: 'g1', customer_id: 'y-8', missing_since: new Date() }] });
     db.mockImplementation(mock);
     await ReviewService.processReviewSequences();
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
     expect(mock.__state.rows.review_sequences[0].stop_reason).toBe('reviewed');
     expect(await ReviewService.customerHasLinkedGoogleReview('y-8')).toBe(true);
-  });
-
-  test('smsRecipientReachable: no phone and a suppressed phone are unreachable', async () => {
-    db.mockImplementation(makeMock({ customers: [], messaging_suppression: [{ phone: '+19410000199', active: true }] }));
-    expect(await ReviewService.smsRecipientReachable(cust('y-9', { phone: null }))).toEqual({ reachable: false, reason: 'no_phone' });
-    // A seven-digit local number, an impossible area code or a non-NANP number gets no yearly ask
-    // (dispatch would read any ten digits as +1, a different destination).
-    expect(await ReviewService.smsRecipientReachable(cust('y-9', { phone: '555-0199' }))).toEqual({ reachable: false, reason: 'invalid_phone' });
-    expect(await ReviewService.smsRecipientReachable(cust('y-9', { phone: '(120) 555-0199' }))).toEqual({ reachable: false, reason: 'invalid_phone' });
-    expect(await ReviewService.smsRecipientReachable(cust('y-9', { phone: '+6581234567' }))).toEqual({ reachable: false, reason: 'invalid_phone' });
-    expect(await ReviewService.smsRecipientReachable(cust('y-9'))).toEqual({ reachable: false, reason: 'phone_suppressed' });
-    db.mockImplementation(makeMock({ customers: [], messaging_suppression: [] }));
-    expect(await ReviewService.smsRecipientReachable(cust('y-9'))).toEqual({ reachable: true, reason: null });
-  });
-
-  test('smsRecipientReachable: a cached non-SMS line type is unreachable while the proactive check is on; a failed suppression read never carries the phone', async () => {
-    const voip = { customers: [], messaging_suppression: [], phone_line_types: [{ phone: '+19410000199', line_type: 'fixedVoip' }] };
-    try {
-      db.mockImplementation(makeMock(voip));
-      expect(await ReviewService.smsRecipientReachable(cust('y-9'))).toEqual({ reachable: true, reason: null });
-      mockGates.proactiveLineTypeLookup = true;
-      db.mockImplementation(makeMock(voip));
-      expect(await ReviewService.smsRecipientReachable(cust('y-9'))).toEqual({ reachable: false, reason: 'non_sms_line_type' });
-      // A mobile number, or no cache row (no paid lookup here), stays reachable.
-      db.mockImplementation(makeMock({ ...voip, phone_line_types: [{ phone: '+19410000199', line_type: 'mobile' }] }));
-      expect(await ReviewService.smsRecipientReachable(cust('y-9'))).toEqual({ reachable: true, reason: null });
-      db.mockImplementation(makeMock({ ...voip, phone_line_types: [] }));
-      expect(await ReviewService.smsRecipientReachable(cust('y-9'))).toEqual({ reachable: true, reason: null });
-      // A failed cache read is not a miss: it throws (no phone in the message) so the picker skips.
-      const okDb = makeMock(voip);
-      db.mockImplementation((t, ...rest) => (t === 'phone_line_types'
-        ? { where: () => ({ first: async () => { throw new Error('pg blip on phone_line_types'); } }) }
-        : okDb(t, ...rest)));
-      const cacheErr = await ReviewService.smsRecipientReachable(cust('y-9')).then(() => null, (e) => e);
-      expect(cacheErr && cacheErr.message).toBe('line-type cache read failed');
-    } finally {
-      mockGates.proactiveLineTypeLookup = false;
-    }
-    // Knex puts bound values in its error text: the rethrown error drops them.
-    const base = makeMock({ customers: [] });
-    db.mockImplementation((t, ...rest) => (t === 'messaging_suppression'
-      ? { where: () => ({ first: async () => { throw Object.assign(new Error('select * from "messaging_suppression" where "phone" = $1 - +19410000199'), { code: '57P01' }); } }) }
-      : base(t, ...rest)));
-    const err = await ReviewService.smsRecipientReachable(cust('y-9')).then(() => null, (e) => e);
-    expect(err).toBeInstanceOf(Error);
-    expect(err.message).not.toMatch(/0000199/);
-    expect(err.code).toBe('57P01');
-  });
-
-  test('a tap 40 days ago retires the yearly row with no send', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const mock = makeMock({ customers: [cust('y-4')], review_sequences: [yearly('y-4')], review_requests: [tap('y-4')] });
-    db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_sequences[0].stop_reason).toBe('tap_pause');
-  });
-
-  test('a non-NANP number at dispatch is not texted (no +1 rewrite), and no email fallback', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const mock = makeMock({ customers: [cust('y-7n', { phone: '+6581234567' })], review_sequences: [yearly('y-7n')] });
-    db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_sequences[0].status).toBe('stopped');
-  });
-
-  test('a failed recipient read at yearly dispatch retries the step: no text to the holder, no email', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const optin = require('../services/recipient-optin');
-    const spy = jest.spyOn(optin, 'resolveServiceContactSmsRecipient').mockRejectedValue(new Error('optin read failed'));
-    try {
-      const mock = makeMock({ customers: [cust('y-7r')], review_sequences: [yearly('y-7r')] });
-      db.mockImplementation(mock);
-      await ReviewService.processReviewSequences();
-      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ id: 'y-7r' }), { failClosed: true });
-      expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-      expect(mockEmailSendTemplate).not.toHaveBeenCalled();
-      expect(mock.__state.rows.review_sequences[0].status).toBe('active');
-    } finally {
-      spy.mockRestore();
-    }
-  });
-
-  test('texts off: no email fallback, the row is retired', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const mock = makeMock({ customers: [cust('y-5')], review_sequences: [yearly('y-5')],
-      notification_prefs: [{ customer_id: 'y-5', sms_enabled: false, email_enabled: true, review_request: true }] });
-    db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
-    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_sequences[0].status).toBe('stopped');
-  });
-
-  test('no phone: no email fallback, the row is retired', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const mock = makeMock({ customers: [cust('y-6', { phone: null })], review_sequences: [yearly('y-6')],
-      notification_prefs: [{ customer_id: 'y-6', sms_enabled: true, email_enabled: true, review_request: true }] });
-    db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
-    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_sequences[0].stop_reason).toBe('no_contact');
   });
 });
 

@@ -1,11 +1,12 @@
 /**
- * Appointment email fallback.
+ * Appointment notice emails (direct channel delivery and SMS-failure fallback).
  *
- * Appointment notifications are SMS-first (see services/appointment-reminders.js
- * and services/twilio.js sendTechEnRoute). When the SMS cannot be delivered —
- * landline / carrier-undeliverable / no mobile on file / blocked — these helpers
- * send the same information by email instead so the customer is not left with no
- * notice at all.
+ * Most appointment notifications are SMS-first (see services/appointment-reminders.js
+ * and services/twilio.js sendTechEnRoute), where email sends when the customer picked
+ * Email / Both, on promoted channels (e.g. new-client booking confirmations, one-time
+ * 72h reminders under GATE_REMINDER_72H_EMAIL_FIRST, and 24h reminders under
+ * GATE_REMINDER_24H_ALWAYS_EMAIL), or as an automatic fallback when SMS cannot be
+ * delivered (landline / carrier-undeliverable / no mobile on file / blocked).
  *
  * Templates (seeded by 20260616000002_seed_appointment_email_templates.js):
  *   appointment.confirmation
@@ -24,7 +25,17 @@ const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const EmailTemplateLibrary = require('./email-template-library');
-const { getPrimaryContact, getAppointmentContacts, getServiceContactSlots, SERVICE_CONTACT_COLUMNS, PREFS_UNAVAILABLE, withAccountPrimaryContact } = require('./customer-contact');
+const {
+  getPrimaryContact,
+  getAppointmentContacts,
+  getServiceContactSlots,
+  slotExcludedFromAppointments,
+  excludedAppointmentIdentities,
+  emailWithheldFromReports,
+  SERVICE_CONTACT_COLUMNS,
+  PREFS_UNAVAILABLE,
+  withAccountPrimaryContact,
+} = require('./customer-contact');
 const { portalUrl: buildPortalUrl } = require('../utils/portal-url');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 const { propertyDisplayLabel } = require('../utils/property-display');
@@ -100,6 +111,7 @@ async function loadCustomer(customerId) {
       'state',
       'zip',
       'profile_label',
+      'contact_role',
       // Service-contact slots so the email fallback can reach the same recipients
       // the appointment SMS targets (getAppointmentContacts reads these).
       ...SERVICE_CONTACT_COLUMNS,
@@ -176,7 +188,7 @@ async function resolveEmailPrefs(customer, scheduledServiceId) {
   return prefs;
 }
 
-async function resolveRecipients(customer, { scheduledServiceId = null, eventType = null } = {}) {
+async function resolveRecipients(customer, { scheduledServiceId, eventType, skipOptedOutHolderFallback } = {}) {
   const prefs = await resolveEmailPrefs(customer, scheduledServiceId);
   const recipients = [];
   // Each recipient carries WHOSE mailbox it is: `holder` for the account
@@ -186,9 +198,11 @@ async function resolveRecipients(customer, { scheduledServiceId = null, eventTyp
   // a contact whose address happens to equal the holder's must not silence
   // the holder's notice (codex #6363 r23 security P2); an address both
   // added is the holder's.
+  const { emails: excludedEmails } = excludedAppointmentIdentities(customer);
   const add = (email, name, { holder = false } = {}) => {
     const value = clean(email);
     if (!isEmailLike(value)) return;
+    if (!holder && excludedEmails.has(value.toLowerCase())) return;
     const existing = recipients.find((r) => r.email.toLowerCase() === value.toLowerCase());
     if (existing) {
       if (holder) existing.holder = true;
@@ -202,8 +216,10 @@ async function resolveRecipients(customer, { scheduledServiceId = null, eventTyp
   // primary mailbox still gets the notice) but under the PRIMARY's name: a
   // greeting with the service contact's name on the primary's address
   // mislabels the email (phone-only buyer/tenant slots made this common).
+  const safePrefs = prefs || {};
   const primary = getPrimaryContact(customer);
-  const slotEmailByRole = new Map(getServiceContactSlots(customer).map((s) => [s.role, s.email]));
+  const slots = getServiceContactSlots(customer);
+  const slotEmailByRole = new Map(slots.map((s) => [s.role, s.email]));
   // The contact's OWN choices (contact login, GATE_CONTACT_LOGIN): a slot
   // whose phone declined this purpose by email is left out of BOTH loops
   // below. Same fail-closed posture as an unreadable prefs row: hold.
@@ -214,24 +230,25 @@ async function resolveRecipients(customer, { scheduledServiceId = null, eventTyp
   // routing follows notification prefs alone (see the recipient spec in
   // tests/appointment-email-recipients.test.js).
   let declinedByContact = false;
-  for (const c of getAppointmentContacts(customer, prefs || {}, { skipConsentGate: true })) {
+  const allowHolderFallback = !skipOptedOutHolderFallback || safePrefs.appointment_notify_primary !== false;
+  for (const c of getAppointmentContacts(customer, safePrefs, { skipConsentGate: true })) {
     if (declinedSlotRoles.has(c.role)) { declinedByContact = true; continue; }
     const ownEmail = slotEmailByRole.has(c.role) ? slotEmailByRole.get(c.role) : c.email;
     if (ownEmail) add(ownEmail, c.name, { holder: c.role === 'primary' });
-    else add(primary.email, primary.name, { holder: true });
+    else if (allowHolderFallback) add(primary.email, primary.name, { holder: true });
   }
   // A service-contact slot can carry an email WITHOUT a phone, so it never appears
   // in the SMS contact list above — include those addresses too so an email-only
   // service contact can still receive the notice.
-  for (const slot of getServiceContactSlots(customer)) {
+  for (const slot of slots.filter((s) => !isSlotExcludedFromEmail(s, customer))) {
     if (declinedSlotRoles.has(slot.role)) { declinedByContact = true; continue; }
     add(slot.email, slot.name);
   }
   // Last resort: the primary customer email (e.g. email-only customer with no
   // appointment phone contacts at all). Never when a contact's OWN decline
-  // emptied the list: that would reroute the notice to a holder who turned
-  // their appointment notices off (codex #6363 r2 P2).
-  if (!recipients.length && !declinedByContact) {
+  // emptied the list (codex #6363 r2 P2), nor when the holder explicitly opted
+  // out (appointment_notify_primary === false).
+  if (!recipients.length && !declinedByContact && safePrefs.appointment_notify_primary !== false) {
     add(primary.email, primary.name, { holder: true });
   }
   return recipients;
@@ -323,7 +340,16 @@ async function moveHoldLive(scheduledServiceId, renderedSlotMs = null) {
   return require('./visit-groups').appointmentSendHeld(scheduledServiceId, renderedSlotMs);
 }
 
-async function sendTemplate({ customerId, templateKey, eventType, payload = {}, idempotencyKey, categories = [], triggerEventId, metadata = {}, recipientFilter = null, moveHoldServiceId = null, renderedSlotMs = null, scheduledServiceId = null, stillCurrent }) {
+function isSlotExcludedFromEmail(slot, customer) {
+  return slotExcludedFromAppointments(slot, customer);
+}
+
+function sanitizeRecipientPayload(customer, recipient, eventType, payload) {
+  if (eventType !== 'appointment.en_route' || recipient?.holder) return payload;
+  return emailWithheldFromReports(customer, recipient?.email) ? { ...payload, track_url: '' } : payload;
+}
+
+async function sendTemplate({ customerId, templateKey, eventType, payload = {}, idempotencyKey, categories = [], triggerEventId, metadata = {}, recipientFilter = null, moveHoldServiceId = null, renderedSlotMs = null, scheduledServiceId = null, stillCurrent, skipOptedOutHolderFallback }) {
   // Street-level address hold (owner ruling 2026-10-01): no email about a visit that is a live
   // unconfirmed hold until the office confirms. Same predicate as the SMS send step; fails closed.
   const holdVisitId = scheduledServiceId || moveHoldServiceId;
@@ -342,7 +368,7 @@ async function sendTemplate({ customerId, templateKey, eventType, payload = {}, 
 
   let recipients;
   try {
-    recipients = await resolveRecipients(customer, { scheduledServiceId, eventType });
+    recipients = await resolveRecipients(customer, { scheduledServiceId, eventType, skipOptedOutHolderFallback });
   } catch (err) {
     if (err?.code !== PROPERTY_PREFS_UNAVAILABLE) throw err;
     // Held, not skipped: the next scan re-resolves — and like the reminders'
@@ -381,7 +407,7 @@ async function sendTemplate({ customerId, templateKey, eventType, payload = {}, 
       company_phone: WAVES_SUPPORT_PHONE_DISPLAY,
       company_email: CONTACT_EMAIL,
       property_label: propertyLabel(customer),
-      ...payload,
+      ...sanitizeRecipientPayload(customer, recipient, eventType, payload),
     };
     // Per-recipient idempotency so a second recipient is not deduped against the
     // first. Hash the address to a bounded token — appending a full email could
@@ -630,7 +656,7 @@ async function lawnPrepLineForEmail({ customerId, scheduledServiceId, apptTime }
 }
 
 // kind: '72h' | '24h'. dayOnly (GATE_DAY_ONLY_PROMISE, 72h only): the day-only email, no hour anywhere.
-async function sendReminderVariant({ customerId, scheduledServiceId, appointmentTime, serviceLabel, kind, rescheduleUrl, idempotencyKey, cardHoldPolicyNote: cardHoldNoteOverride = null, dayOnly } = {}) {
+async function sendReminderVariant({ customerId, scheduledServiceId, appointmentTime, serviceLabel, kind, rescheduleUrl, idempotencyKey, cardHoldPolicyNote: cardHoldNoteOverride = null, dayOnly, skipOptedOutHolderFallback } = {}) {
   const apptTime = toDate(appointmentTime);
   const techName = await technicianFirstName(scheduledServiceId);
   const stampedLabel = await stampedPropertyLabel(scheduledServiceId);
@@ -701,6 +727,7 @@ async function sendReminderVariant({ customerId, scheduledServiceId, appointment
     metadata: { scheduled_service_id: scheduledServiceId || null, ...dayOnlyMetadata(templateKey !== eventKey) },
     moveHoldServiceId: scheduledServiceId || null,
     renderedSlotMs: apptTime ? apptTime.getTime() : null,
+    skipOptedOutHolderFallback,
   });
 }
 

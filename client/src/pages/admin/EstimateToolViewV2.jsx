@@ -81,6 +81,7 @@ import { formatCalendarDate, moveEstimateForm } from "../../lib/moveEstimateForm
 import { MISTING_FORM_DEFAULTS, NO_MISTING, defaultMistingLabel, mistingOption, readMistingAvailability } from "../../lib/mosquitoMisting";
 import MistingLayoutDesigner from "../../components/admin/MistingLayoutDesigner";
 import RoofReadPanel, { roofSpotFrom, roofAddressDoubtful } from "../../components/admin/RoofReadPanel";
+import ExclusionStudioLauncher, { applyStudioPricingToForm, isStudioSaveCurrent, markStudioDraftsSynced, normalizeStudioState, studioSaveField } from "../../components/admin/exclusion-studio/ExclusionStudioLauncher";
 
 // The estimate a roof read belongs to: a draft saved this session, or a reopened estimate only while the form
 // still shows that estimate's saved address (an edited address is a different roof). The panel is keyed on the
@@ -1626,11 +1627,13 @@ export function roofStyleReset() {
 
 // The Roof/High points label. A home of two or more stories adds 30% to these points (rodent exclusion, owner 2026-11-26);
 // the label names the base rate and the rise so it never shows a rate the engine will not charge.
-export function exclusionRoofHighLabel(form) {
+export function exclusionRoofHighLabel(form, exclusionPricingV2 = false) {
   const tile = ["flat_tile", "barrel_tile"].includes(form?.exclRoofStyle);
   const twoStory = Number(form?.stories) >= 2;
-  if (tile) return twoStory ? "Roof/High — tile rate applies, +30% two-story" : "Roof/High — tile rate applies";
-  return twoStory ? "Roof/High — $150/pt, +30% two-story" : "Roof/High — $150/pt";
+  const storyText = exclusionPricingV2 ? "+50% two-story" : "+30% two-story";
+  const tileText = exclusionPricingV2 ? "1.5x tile rate applies" : "tile rate applies";
+  if (tile) return twoStory ? `Roof/High — ${tileText}, ${storyText}` : `Roof/High — ${tileText}`;
+  return twoStory ? `Roof/High — $150/pt, ${storyText}` : "Roof/High — $150/pt";
 }
 
 // A saved roof style pick cannot be regenerated while the server has not confirmed the gate is on: the request would
@@ -1674,7 +1677,25 @@ function wholeHomeGuaranteeRenewal(estimate) {
 }
 
 // The Seal scope choice and, for Whole home, the point checklist and the included guarantee note.
-function ExclusionSealScope({ estimate, blockedReason = "", commercial = false }) {
+function useExclusionPricingV2(wholeHomeOn, editMode, form, setForm) {
+  const [available, setAvailable] = useState(false);
+  const touchedRef = useRef(false);
+  const contextKey = `${form.address || ""}|${form.customerId || ""}|${form.leadId || ""}|${form.propertyId || ""}`;
+  const prevContextRef = useRef(contextKey);
+  useEffect(() => {
+    if (prevContextRef.current !== contextKey) {
+      prevContextRef.current = contextKey;
+      touchedRef.current = false;
+    }
+    if (!form.svcExclusion) { touchedRef.current = false; return; }
+    if (available && wholeHomeOn && !editMode && !isCommercialEstimateInput(form) && form.exclSealScope === "spot" && !touchedRef.current) {
+      setForm((f) => (f.svcExclusion && f.exclSealScope === "spot" ? { ...f, exclSealScope: "whole_home" } : f));
+    }
+  }, [available, wholeHomeOn, editMode, contextKey, form, setForm]);
+  return { available, setAvailable, markTouched: () => { touchedRef.current = true; } };
+}
+
+function ExclusionSealScope({ estimate, blockedReason = "", commercial = false, exclusionPricingV2 = false }) {
   const { form, set } = useContext(FormCtx);
   const picked = Array.isArray(form.exclusionChecklist) ? form.exclusionChecklist : [];
   const guarantee = form.exclSealScope === "whole_home" ? wholeHomeGuaranteeRenewal(estimate) : null;
@@ -1709,6 +1730,7 @@ function ExclusionSealScope({ estimate, blockedReason = "", commercial = false }
             <div className="text-14 text-zinc-600" data-testid="exclusion-guarantee-note">
               1-year re-entry guarantee included
               {guarantee?.renewal ? ` — renews at $${guarantee.renewal} a year.` : " — the renewal price shows once the estimate is generated."}
+              {exclusionPricingV2 ? " $75 rodent inspection credited same day." : ""}
             </div>
           )}
         </div>
@@ -2456,6 +2478,26 @@ function NewYardServicesFields({ form, estimatorNewServicesV1Available, turfPric
   );
 }
 
+function EstimateSections() {
+  const jump = (key) => {
+    const section = document.getElementById(`estimate-${key}`);
+    section?.focus({ preventScroll: true });
+    section?.scrollIntoView({ block: "start", behavior: "instant" });
+  };
+  return (
+    <nav aria-label="Estimate sections" className="ui-workspace-nav estimate-sections">
+      {[
+        ["customer", "Customer", " & property"], ["services", "Services", ""],
+        ["pricing", "Pricing", " & terms"], ["review", "Review", " & send"],
+      ].map(([key, short, extra]) => (
+        <Button key={key} variant="ghost" className="ui-workspace-nav-action" onClick={() => jump(key)}>
+          <span>{short}<span className="hidden sm:inline">{extra}</span></span>
+        </Button>
+      ))}
+    </nav>
+  );
+}
+
 export default function EstimateToolViewV2({
   initialLeadId = "",
   initialCustomerId = "",
@@ -3089,7 +3131,7 @@ export default function EstimateToolViewV2({
   // response is compared against the address the form holds NOW before
   // anything (property autofill, customer match) applies.
   const formAddressRef = useRef("");
-  const [savedId, setSavedId] = useState(null);
+  const [savedId, setSavedId] = useState(null); const [exclusionStudio, setExclusionStudio] = useState(null); const exclusionStudioRevRef = useRef(0); const handleExclusionStudioChange = useCallback((s) => { exclusionStudioRevRef.current += 1; setExclusionStudio(s); setSavedId(null); setSavedViewUrl(null); }, []); const applyExclusionStudio = useCallback((p) => { setForm((prev) => applyStudioPricingToForm(prev, p)); setEstimate(null); setSavedId(null); setSavedViewUrl(null); }, []);
   const [savedViewUrl, setSavedViewUrl] = useState(null);
   useEffect(() => {
     formAddressRef.current = String(form.address || "");
@@ -3448,7 +3490,7 @@ export default function EstimateToolViewV2({
         setEnrichedProfile(scopeUnitParcelProfile(d.engineProfile) || null);
         forgetScopeAnswer();
         setLookupMeta(null);
-        setSatelliteData(null);
+        setSatelliteData(null); setExclusionStudio(null);
         // The stored result does not carry the server's tier-availability flag
         // (it is stamped on fresh calculate responses): restore it from the
         // edit source so the Good / Better / Best checkbox shows on a reopen.
@@ -3466,7 +3508,7 @@ export default function EstimateToolViewV2({
             ...(d.operatorSetupFeeWaiver?.waived === true ? { operatorSetupFeeWaived: true } : {}),
           }
           : null);
-        setSavedId(stale ? null : d.id);
+        setSavedId(stale ? null : d.id); setExclusionStudio(normalizeStudioState(d.exclusionStudio));
         setReopenNotice(notice);
         setSavedViewUrl(estimatePreviewUrlFromSave(d));
         setPriceRecomputeNotice(null);
@@ -3543,7 +3585,7 @@ export default function EstimateToolViewV2({
         setSavedViewUrl(null);
         setEnrichedProfile(null);
         forgetScopeAnswer();
-        setSatelliteData(null);
+        setSatelliteData(null); setExclusionStudio(null);
         setGroupAnchorId(null);
         setMoveSeed({ moveId, status: "ready", data: d, droppedDiscountLabel, error: "", estimateId: null });
       } catch (e) {
@@ -3577,7 +3619,7 @@ export default function EstimateToolViewV2({
     setLoadedLegacyPalmNutrition(false);
     setEnrichedProfile(null);
     forgetScopeAnswer();
-    setSatelliteData(null);
+    setSatelliteData(null); setExclusionStudio(null);
     setEstimate(null);
     setSavedId(null);
     setSavedViewUrl(null);
@@ -3602,12 +3644,13 @@ export default function EstimateToolViewV2({
     lookupAbortRef.current?.abort();
     setEnrichedProfile(null);
     forgetScopeAnswer();
-    setSatelliteData(null);
+    setSatelliteData(null); setExclusionStudio(null);
     setLookupStatus({ type: "", msg: "" });
     setSatelliteStatus({ type: "", msg: "" });
   }, [form.address]);
 
   const set = useCallback((key, val) => {
+    if (key === "exclSealScope") exclusionPricingV2.markTouched();
     setForm((f) => {
       const next = {
         ...f,
@@ -4513,7 +4556,7 @@ export default function EstimateToolViewV2({
     preLinkContactRef.current = null;
     resetSearchPick();
     setSatelliteStatus({ type: "", msg: "" });
-    setSatelliteData(null);
+    setSatelliteData(null); setExclusionStudio(null);
     // A fresh lead/customer prefill is a new job — never chain it into a
     // previous customer's multi-property group.
     setGroupAnchorId(null);
@@ -4564,14 +4607,9 @@ export default function EstimateToolViewV2({
   // Explicit true only: a 404, a transport failure or an older server keeps the choice
   // hidden rather than offering a service the engine would refuse with a 400.
   const [deadAnimalAvailable, setDeadAnimalAvailable] = useState(false);
-  // Whole-home rodent seal (GATE_EXCLUSION_WHOLE_HOME): explicit true from the rodent_waveguard row read below,
-  // so a 404, a failed read or an older server hides the Seal scope choice and sends nothing new.
   const [exclusionWholeHomeAvailable, setExclusionWholeHomeAvailable] = useState(false);
-  // Staff roof read (GATE_ROOF_ENTRY_READ): explicit true from the same rodent_waveguard row, so a 404, a failed
-  // read or an older server hides the panel. The epoch restarts the panel on Next estimate.
-  const [roofReadAvailable, setRoofReadAvailable] = useState(false);
-  const [roofReadEpoch, setRoofReadEpoch] = useState(0);
-  const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false);
+  const [roofReadAvailable, setRoofReadAvailable] = useState(false); const [roofReadEpoch, setRoofReadEpoch] = useState(0);
+  const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false); const exclusionPricingV2 = useExclusionPricingV2(exclusionWholeHomeAvailable, editMode, form, setForm);
   // Bahia as a NEW lawn plan (GATE_LAWN_V13 has no bahia program, so the server parks it for review).
   // Only an explicit false hides the option; an older server or a failed read keeps it, and a
   // reopened estimate that already carries bahia still shows it.
@@ -4698,7 +4736,7 @@ export default function EstimateToolViewV2({
         if (r.status === 404) return { ok: true, data: null };
         if (!r.ok) return { ok: false, data: null };
         const body = await r.json();
-        return { ok: true, data: body?.data ?? null, effective: body?.effective ?? null, boraCareAtticV2: body?.boraCareAtticV2 === true, wholeHome: body?.exclusionWholeHome === true, roofRead: body?.roofEntryRead === true, roofStyle: body?.exclusionRoofStyle === true };
+        return { ok: true, data: body?.data ?? null, effective: body?.effective ?? null, boraCareAtticV2: body?.boraCareAtticV2 === true, wholeHome: body?.exclusionWholeHome === true, roofRead: body?.roofEntryRead === true, roofStyle: body?.exclusionRoofStyle === true, exclusionPricingV2: body?.exclusionPricingV2 === true };
       } catch {
         return { ok: false, data: null };
       }
@@ -4716,7 +4754,7 @@ export default function EstimateToolViewV2({
       fetchRow("termite_annual_plan").then((annualRow) => applyConfigRowIfActive(active, annualRow, applyServerTermiteAnnualPlanPricingConfig));
       setExclusionWholeHomeAvailable(waveguardRow.wholeHome === true);
       setRoofReadAvailable(waveguardRow.roofRead === true);
-      setExclusionRoofStyleAvailable(waveguardRow.roofStyle === true);
+      setExclusionRoofStyleAvailable(waveguardRow.roofStyle === true); exclusionPricingV2.setAvailable(waveguardRow.exclusionPricingV2 === true);
       // ALL THREE rows or nothing (codex #3591 r55 local P1): applying a
       // partial set leaves module defaults beside live values — the sidebar
       // could advertise a Silver/discounted posture the server's disabled
@@ -4887,7 +4925,7 @@ export default function EstimateToolViewV2({
     }));
     setEnrichedProfile(null);
     forgetScopeAnswer();
-    setSatelliteData(null);
+    setSatelliteData(null); setExclusionStudio(null);
     setSatelliteStatus({ type: "", msg: "" });
     setLookupStatus({ type: "", msg: "" });
     setEstimate(null);
@@ -6116,7 +6154,7 @@ export default function EstimateToolViewV2({
       && !form._homeSqFtEdited && pricedSuiteSqFt > 0 && pricedSuiteSqFt !== Number(form.homeSqFt)
       ? { ...form, homeSqFt: String(pricedSuiteSqFt) }
       : form;
-    const savingForm = JSON.stringify(savingInputs);
+    const savingForm = JSON.stringify(savingInputs); const savingStudioRev = exclusionStudioRevRef.current;
     try {
       const E = estimateToSave;
       const quoteRequired = estimateRequiresQuote(E);
@@ -6160,7 +6198,7 @@ export default function EstimateToolViewV2({
         leadId: isEditRevision ? null : form.leadId || null,
         customerId: form.customerId || existingCustomerMatch?.id || null,
         estimateData: {
-          ...estimateDataPayload,
+          ...estimateDataPayload, ...studioSaveField(exclusionStudio),
           ...(savedFirstVisitDiscount.active
             ? {
               firstVisitDiscount: {
@@ -6289,10 +6327,10 @@ export default function EstimateToolViewV2({
       }
       savedFormRef.current = savingForm;
       // A slow save must not bless fields edited while it was in flight.
-      const stillCurrent = JSON.stringify(formRef.current) === savingForm;
+      const stillCurrent = isStudioSaveCurrent(formRef.current, savingForm, exclusionStudioRevRef.current, savingStudioRev);
       setSavedId(stillCurrent ? id : null);
       setSavedViewUrl(stillCurrent ? viewUrl : null);
-      clearSavedDraft();
+      clearSavedDraft(); void markStudioDraftsSynced(stillCurrent, id, form.address, exclusionStudio);
       onDraftSaved?.(id);
       // recomputeNotice + memberLinkageWarning ride along so saveAndSend can
       // gate the send on them — the banner state set above renders too late
@@ -6344,7 +6382,7 @@ export default function EstimateToolViewV2({
     setLoadedSavedPalmV2(null);
     setLoadedLegacyPalmNutrition(false);
     // The last roof read belongs to the last estimate.
-    setRoofReadEpoch((n) => n + 1);
+    setRoofReadEpoch((n) => n + 1); setExclusionStudio(null);
     setForm((f) => ({
       ...f,
       ...clearedPropertyFields(),
@@ -6499,7 +6537,7 @@ export default function EstimateToolViewV2({
     preLinkContactRef.current = null;
     resetSearchPick();
     setSatelliteStatus({ type: "", msg: "" });
-    setSatelliteData(null);
+    setSatelliteData(null); setExclusionStudio(null);
     setCustomerSearch("");
     setCustomers([]);
     clearSavedDraft();
@@ -6537,7 +6575,7 @@ export default function EstimateToolViewV2({
       forgetScopeAnswer();
       setExistingCustomerMatch(source.customer || null);
       if (stale) setSavedId(null);
-      setReopenNotice(notice);
+      setReopenNotice(notice); setExclusionStudio(normalizeStudioState(source.exclusionStudio));
       setEditMode((current) => ({ ...current, status: source.status, editVersion: source.editVersion }));
       if (!source.editable) setEditLoadError(source.blockReason);
       // Same as the edit loader: the stored result carries no tier-availability
@@ -6745,7 +6783,7 @@ export default function EstimateToolViewV2({
   return (
     <FormCtx.Provider value={formCtx}>
       <UiSurface density="comfortable" className="estimate-builder">
-      <header className="py-4 border-b border-zinc-200 mb-5">
+      <header className="pt-4 pb-3">
         <Button variant="ghost" className="min-h-11 mb-2" onClick={() => {
           if (!dirty || window.confirm("Leave this estimate with unsaved changes?")) onBack?.();
         }}>← Back to Pipeline</Button>
@@ -6754,15 +6792,8 @@ export default function EstimateToolViewV2({
           <span role="status" className="text-14 text-zinc-600">{saving ? "Saving…" : generating ? "Recalculating pricing…" : dirty ? "Unsaved changes" : editMode ? "Saved estimate loaded" : "New estimate"}</span>
         </div>
         {form.customerPhone && <Button variant="secondary" className="mt-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}
-        <nav aria-label="Estimate sections" className="ui-workspace-nav mt-3">
-          {[["customer", "Customer & property"], ["services", "Services"], ["pricing", "Pricing & terms"], ["review", "Review & send"]].map(([key, label]) =>
-            <Button key={key} variant="ghost" className="ui-workspace-nav-action" onClick={() => {
-              const section = document.getElementById(`estimate-${key}`);
-              section?.focus({ preventScroll: true });
-              section?.scrollIntoView({ block: "start" });
-            }}>{label}</Button>)}
-        </nav>
       </header>
+      <EstimateSections />
       {" "}
       <div
         className="max-w-[1440px] mx-auto pb-7"
@@ -7083,14 +7114,14 @@ export default function EstimateToolViewV2({
                 is in no list yet, or a correction). Kept mounted while closed so a
                 pick, a prefill and a saved draft all still write to them. */}
             <div>
-              <div className="mb-3 text-14 text-zinc-900 flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+              <div className="mb-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-[12px] bg-[var(--waves-ice)] p-3 text-14 text-[var(--waves-navy)]">
                 <span className="min-w-0 max-w-full [overflow-wrap:anywhere]" data-testid="estimate-contact-summary">
                   {contactSummary
                     ? <>Estimate goes to: <strong>{contactSummary}</strong></>
                     : "No one is selected yet."}
                 </span>
                 <button data-ui-text-action type="button" aria-expanded={contactOpen} aria-controls="estimate-contact-fields"
-                  onClick={() => setContactOpen((open) => !open)} className="text-14 underline cursor-pointer max-w-full text-left whitespace-normal">
+                  onClick={() => setContactOpen((open) => !open)} className="u-focus-ring min-h-11 max-w-full cursor-pointer whitespace-normal rounded-[10px] border-0 bg-white px-3 text-left text-14 font-medium text-[var(--waves-ocean)]">
                   {contactOpen ? "Hide contact details" : contactSummary ? "Edit contact details" : "Add a person by hand"}
                 </button>
               </div>
@@ -7257,7 +7288,7 @@ export default function EstimateToolViewV2({
                     // it — a later Unlink still restores what was typed
                     // (codex #3768 r4).
                     setSatelliteStatus({ type: "", msg: "" });
-                    setSatelliteData(null);
+                    setSatelliteData(null); setExclusionStudio(null);
                     setEstimate(null);
                     // A saved row priced on the cleared property is stale too.
                     setSavedId(null);
@@ -9632,7 +9663,7 @@ export default function EstimateToolViewV2({
               {form.svcExclusion && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200 space-y-3">
                   {(exclusionWholeHomeAvailable || form.exclSealScope === "whole_home") && (
-                    <ExclusionSealScope estimate={estimate} commercial={commercialDetected} blockedReason={wholeHomeRegenerateBlock(form, exclusionWholeHomeAvailable)} />
+                    <ExclusionSealScope estimate={estimate} commercial={commercialDetected} exclusionPricingV2={exclusionPricingV2.available} blockedReason={wholeHomeRegenerateBlock(form, exclusionWholeHomeAvailable)} />
                   )}
                   {roofReadAvailable && (
                     <RoofReadPanel
@@ -9645,7 +9676,7 @@ export default function EstimateToolViewV2({
                       estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)}
                       customerId={form.customerId || null}
                     />
-                  )}
+                  )}{<ExclusionStudioLauncher form={form} estimate={estimate} estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)} editMode={editMode} savedViewUrl={savedViewUrl} lookupMeta={lookupMeta} studio={exclusionStudio} onStudioChange={handleExclusionStudioChange} onApplyForm={applyExclusionStudio} />}
                   {(exclusionRoofStyleAvailable || form.exclRoofStyle) && (
                     <ExclusionRoofStyle
                       evidence={roofEvidenceLine(enrichedProfile) || roofEvidenceLine(estimate?.engineRequest?.profile)}
@@ -9657,7 +9688,7 @@ export default function EstimateToolViewV2({
                     <Field label="Standard — $75/pt" id="estimate-exclStandardWireMesh" className="mb-4">
                       <InputV2 k="exclStandardWireMesh" type="number" min="0" />
                     </Field>
-                    <Field label={exclusionRoofHighLabel(form)} id="estimate-exclAdvancedWireMesh" className="mb-4">
+                    <Field label={exclusionRoofHighLabel(form, exclusionPricingV2.available)} id="estimate-exclAdvancedWireMesh" className="mb-4">
                       <InputV2 k="exclAdvancedWireMesh" type="number" min="0" />
                     </Field>
                   </div>

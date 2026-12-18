@@ -325,15 +325,24 @@ describe('sms-rich-lead-drafter', () => {
       blocked: false, ambiguousSharedPhone: false, identity: { status: 'lead' }, primaryLeadId: null,
       activeLine: { number: '+19414910407', label: 'Sarasota' }, inboundText: 'How much is it?', ownerContext: [],
     };
+    const draftSpy = jest.fn(async () => ({
+      ok: true, draft: 'Your one-time estimate is $250.00.', model: 'mock-sms-model', sourcesUsed: ['calendar', 'sms'],
+    }));
     const priced = await runRichLeadDraftForInbound({
       from: '+19415550142', to: '+19414910407', smsLogId: 's-price', body: 'How much?', db: mockDb,
       deps: {
         buildRichSmsContext: jest.fn(async () => leadCtx),
-        draftRichSmsReply: jest.fn(async () => ({ ok: true, draft: 'Your one-time estimate is $250.00.', model: 'mock-sms-model' })),
+        draftRichSmsReply: draftSpy,
       },
     });
     expect(priced).toEqual({ published: false, reason: 'draft_held' });
-    expect(updates.some((u) => u.status === 'withheld')).toBe(true);
+    expect(draftSpy).toHaveBeenCalledWith(leadCtx, expect.objectContaining({ laneId: 'sms_rich_lead_draft', leadAutoDraft: true }));
+    const withheldPatch = updates.find((u) => u.status === 'withheld');
+    expect(withheldPatch).toBeTruthy();
+    expect(JSON.parse(withheldPatch.safety_flags)).toEqual(['lead_dollar_amount']);
+    expect(withheldPatch.model).toBe('mock-sms-model');
+    expect(withheldPatch.correction_note).toContain('lead_dollar_amount');
+    expect(JSON.parse(withheldPatch.input_snapshot).sources_used).toEqual(['calendar', 'sms']);
 
     updates.length = 0;
     const mismatchRes = await runRichLeadDraftForInbound({

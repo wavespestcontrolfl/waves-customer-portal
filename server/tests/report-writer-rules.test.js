@@ -71,7 +71,7 @@ describe('writer rules scope', () => {
     const context = { serviceKey, findingsType };
     expect(writerRulesInScope('Old label', context)).toBe(true);
     const prompt = selectReportCopyPrompt(V4_SHARED, 'Old label', { ...context, writerRules: true });
-    expect(prompt).toContain('# pest_report_voice_v2');
+    expect(prompt).toContain('# pest_report_voice_v3');
     expect(prompt).not.toContain(OWNER_RULES);
   });
 
@@ -80,7 +80,7 @@ describe('writer rules scope', () => {
     expect(writerRulesInScope('Old label', context)).toBe(true);
     const prompt = selectReportCopyPrompt(V4_SHARED, 'Old label', { ...context, writerRules: true });
     if (specialtyVoiceServes({ ...context, writerRules: true })) {
-      expect(prompt).toContain('# specialty_report_voice_v1');
+      expect(prompt).toContain('# specialty_report_voice_v2');
       return;
     }
     expect(prompt).toContain(OWNER_RULES);
@@ -108,7 +108,7 @@ describe('writer rules scope', () => {
 
   test('the legacy pest label gets the one-voice prompt under the rules', () => {
     const on = selectReportCopyPrompt(V4_SHARED, 'Quarterly Pest Control Service', { writerRules: true });
-    expect(on).toContain('# pest_report_voice_v2');
+    expect(on).toContain('# pest_report_voice_v3');
     expect(selectReportCopyPrompt(V4_SHARED, 'Quarterly Pest Control Service')).not.toBe(on);
   });
 

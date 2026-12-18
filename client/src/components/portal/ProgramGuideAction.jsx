@@ -2,6 +2,8 @@ import React, { useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarDays, X } from 'lucide-react';
 import { api } from '../../utils/api';
+import useLockBodyScroll from '../../hooks/useLockBodyScroll';
+import { useBiometricLock } from '../BiometricGate';
 import { COLORS as B, FONTS } from '../../theme-brand';
 import Icon from '../Icon';
 import {
@@ -171,6 +173,8 @@ function ProgramGuideDialog({ serviceId, state, onRetry, onOpenDocuments, onClos
   );
 }
 
+const isGuideDialogVisible = (open, locked, supported, commercial) => open && !locked && supported && !commercial;
+
 export default function ProgramGuideAction({
   serviceId,
   selectedProperty = null,
@@ -183,9 +187,12 @@ export default function ProgramGuideAction({
   const [open, setOpen] = useState(false);
   const [state, setState] = useState({ status: 'idle', key: null, guide: null });
   const [reloadNonce, setReloadNonce] = useState(0);
+  const biometricLocked = useBiometricLock();
 
   const supported = SUPPORTED_PROGRAM_GUIDE_LINES.has(serviceId);
   const commercial = isCommercialContext({ serviceId, customer, nextService, upcomingServices });
+  const showDialog = isGuideDialogVisible(open, biometricLocked, supported, commercial);
+  useLockBodyScroll(showDialog);
   const propertyId = selectedProperty?.propertyId || null;
   const cacheKey = `${serviceId}:${propertyId || 'default'}`;
 
@@ -210,11 +217,11 @@ export default function ProgramGuideAction({
   }, [open, supported, commercial, serviceId, propertyId, cacheKey, reloadNonce]);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!showDialog) return undefined;
     const onKeyDown = (event) => { if (event.key === 'Escape') setOpen(false); };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open]);
+  }, [showDialog]);
 
   if (!supported || commercial) return null;
 
@@ -222,7 +229,7 @@ export default function ProgramGuideAction({
     ? () => { setOpen(false); onSwitchTab('documents'); }
     : null;
 
-  const dialog = open ? (
+  const dialog = showDialog ? (
     <ProgramGuideDialog
       serviceId={serviceId}
       state={state}

@@ -28,8 +28,12 @@ postgres('alert clear-up agent: readers on a real schema', () => {
   let agent;
   const made = { notifications: [], customers: [], smsLog: [], calls: [], emails: [], visits: [], estimates: [], conversations: [], reschedules: [] };
 
+  let nextCustomerPhone = 500;
   const customer = async (extra = {}) => {
-    const [row] = await db('customers').insert({ first_name: `Test${tag}`, phone: phone(Math.floor(Math.random() * 900)), ...extra }).returning('id');
+    // Disjoint from hardcoded test phones (< 100 and 951..954) so random rolls
+    // never collide with phone(71) etc. and turn an unshared-number test into a shared one.
+    nextCustomerPhone += 1;
+    const [row] = await db('customers').insert({ first_name: `Test${tag}`, phone: phone(nextCustomerPhone), ...extra }).returning('id');
     made.customers.push(row.id);
     return row.id;
   };

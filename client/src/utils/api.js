@@ -129,6 +129,7 @@ export class ApiClient {
     this.inflightGets.clear();
     localStorage.removeItem('waves_token');
     localStorage.removeItem('waves_refresh_token');
+    try { sessionStorage.removeItem('waves_biometric_unlocked_at'); } catch { /* storage blocked */ }
     // The saved home screen belongs to the login that just ended.
     clearSavedHome();
   }
@@ -218,6 +219,7 @@ export class ApiClient {
   async request(path, options = {}) {
     const url = `${API_BASE}${path}`;
     const method = (options.method || 'GET').toUpperCase();
+    const isReadMethod = method === 'GET' || method === 'HEAD';
     const canCacheGet = method === 'GET' && path.startsWith('/feed/');
     const cacheKey = canCacheGet ? `${this.token || 'anon'}:${path}` : null;
 
@@ -274,7 +276,7 @@ export class ApiClient {
       if (canCacheGet) this.inflightGets.delete(cacheKey);
     });
     if (canCacheGet) this.inflightGets.set(cacheKey, requestPromise);
-    if (!canCacheGet) this.getCache.clear();
+    if (!isReadMethod) this.getCache.clear();
     return requestPromise;
   }
 
@@ -313,11 +315,12 @@ export class ApiClient {
     return this.refreshPromise;
   }
 
-  _adoptPublishedRotation(previousRefreshToken) {
+  _adoptPublishedRotation(previousRefreshToken, expectedSession = null) {
     try {
       const storedRefresh = localStorage.getItem('waves_refresh_token');
       const storedAccess = localStorage.getItem('waves_token');
       if (!storedRefresh || !storedAccess || storedRefresh === previousRefreshToken) return false;
+      if (expectedSession && !sameRequestSession(expectedSession, tokenSessionIdentity(storedAccess))) return 'superseded';
       this.adoptTokens(storedAccess, storedRefresh);
       return true;
     } catch {
@@ -325,13 +328,17 @@ export class ApiClient {
     }
   }
 
-  async _waitForPublishedRotation(previousRefreshToken, timeoutMs = 2000) {
+  async _waitForPublishedRotation(previousRefreshToken, timeoutMs = 2000, expectedSession = null) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      if (this._adoptPublishedRotation(previousRefreshToken)) return 'refreshed';
+      const adopted = this._adoptPublishedRotation(previousRefreshToken, expectedSession);
+      if (adopted === true) return 'refreshed';
+      if (adopted === 'superseded') return 'superseded';
       await new Promise((resolve) => { setTimeout(resolve, 25); });
     }
-    return this._adoptPublishedRotation(previousRefreshToken) ? 'refreshed' : 'transient';
+    const finalAdopted = this._adoptPublishedRotation(previousRefreshToken, expectedSession);
+    if (finalAdopted === true) return 'refreshed';
+    return finalAdopted === 'superseded' ? 'superseded' : 'transient';
   }
 
   async _coordinateRefresh(previousRefreshToken) {
@@ -490,14 +497,30 @@ export class ApiClient {
 
   // propertyId (a saved property on the target profile) rides only when given,
   // so profile-only switches keep today's exact body.
-  selectAuthProperty(customerId, propertyId = null) {
-    return this.request('/auth/select-property', {
+  async selectAuthProperty(customerId, propertyId = null) {
+    const startSession = tokenSessionIdentity(this.token);
+    let lastSentRefresh = this.refreshToken;
+    const postSelect = () => this.request('/auth/select-property', {
       method: 'POST',
-      // Rebuild on a 401 retry: attemptRefresh rotates the credential before
-      // retrying, so replaying a pre-serialized old token would revoke the
-      // whole family under the server's reuse detection.
-      bodyFactory: () => JSON.stringify({ customerId, ...(propertyId ? { propertyId } : {}), refreshToken: this.refreshToken }),
+      // Rebuild on a 401/409 retry: attemptRefresh or another tab rotates the
+      // credential before retrying, so track the exact refresh token submitted
+      // on each attempt and never replay a consumed token.
+      bodyFactory: () => {
+        lastSentRefresh = this.refreshToken;
+        return JSON.stringify({ customerId, ...(propertyId ? { propertyId } : {}), refreshToken: lastSentRefresh });
+      },
     });
+    try {
+      return await postSelect();
+    } catch (err) {
+      if (err?.status !== 409 || err?.code !== 'REFRESH_TOKEN_ALREADY_ROTATED' || !lastSentRefresh) throw err;
+      const inMemoryRotated = Boolean(this.refreshToken && this.refreshToken !== lastSentRefresh
+        && sameRequestSession(startSession, tokenSessionIdentity(this.token)));
+      const rotated = inMemoryRotated
+        || (await this._waitForPublishedRotation(lastSentRefresh, 2000, startSession)) === 'refreshed';
+      if (!rotated || !sameRequestSession(startSession, tokenSessionIdentity(this.token))) throw err;
+      return postSelect();
+    }
   }
 
   deleteAccount() {

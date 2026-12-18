@@ -88,11 +88,12 @@ describe('cockroach_control as a public instant quote', () => {
     expect(keyedLeadLabel({ service_key: 'palm_injection', name: 'Palm Injection' }, {})).toBe('Palm Injection');
     expect(keyedLeadLabel(null, services)).toBeNull();
   });
-  test('prices instantly but never mints a self-book slot — the funnel cannot carry the identity visit 2 needs (codex r1 P1)', () => {
+  test('prices instantly and allows self-book now that /book carries cockroach_control catalog identity (owner 2026-12-08)', () => {
     const estimate = generateEstimate({ ...BASE_PROPERTY, services: quoteServicesForKey('cockroach_control') });
-    expect(estimateBlocksSelfBookLink(estimate)).toBe(true);
-    // The block is the roach line itself, not a quote-required / handoff flag.
-    expect(estimateBlocksSelfBookLink({ lineItems: [{ service: 'pest_initial_roach', price: 250 }] })).toBe(true);
+    expect(estimateBlocksSelfBookLink(estimate)).toBe(false);
+    expect(estimateBlocksSelfBookLink({ lineItems: [{ service: 'pest_initial_roach', price: 250 }] })).toBe(false);
+    expect(estimateBlocksSelfBookLink({ lineItems: [{ service: 'bed_bug', price: 795 }] })).toBe(true);
+    expect(estimateBlocksSelfBookLink({ lineItems: [{ service: 'dethatching', price: 250 }] })).toBe(true);
     expect(estimateBlocksSelfBookLink({ lineItems: [{ service: 'mosquito', price: 250 }] })).toBe(false);
   });
   test('the keyed input freezes the promised count and the catalog identity — a later display edit cannot change what the draft regenerates (codex r3 P1 ×2)', () => {

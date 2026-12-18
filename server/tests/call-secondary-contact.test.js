@@ -603,6 +603,22 @@ describe('persistCallSecondaryContact', () => {
     expect(writes.prefsMerges).toHaveLength(0);
   });
 
+  test('non-caller transaction agents and home sellers are refused by call persistence unless explicitly attached, while existing unlabeled slots still get protective role backfill (owner 2026-12-15)', async () => {
+    const writes = makeDb({ customer: bareCustomer });
+    expect(await persistCallSecondaryContact('cust-1', { ...buyer, role: 'home_seller', is_billing_party: false, wants_notifications: true })).toBe('skipped_seller_side_contact');
+    expect(await persistCallSecondaryContact('cust-1', { ...buyer, role: 'real_estate_agent', notes: 'access contact', is_billing_party: false, wants_notifications: true })).toBe('skipped_seller_side_contact');
+    expect(writes.updates).toHaveLength(0);
+    // Matching existing unlabeled slot gets a role-only backfill (never creates a new contact or touches prefs).
+    const backfillWrites = makeDb({ customer: { ...bareCustomer, service_contact2_phone: buyer.phone, service_contact2_role: null } });
+    expect(await persistCallSecondaryContact('cust-1', { ...buyer, role: 'real_estate_agent', notes: 'access contact', is_billing_party: false, wants_notifications: true })).toBe('skipped_seller_side_contact_role_backfilled');
+    expect(backfillWrites.updates).toEqual([{ service_contact2_role: 'real_estate_agent' }]);
+    expect(backfillWrites.prefsMerges).toHaveLength(0);
+    // Explicit staff attach still works if office consciously chooses it.
+    const attachWrites = makeDb({ customer: bareCustomer });
+    expect(await persistCallSecondaryContact('cust-1', { ...buyer, role: 'real_estate_agent', notes: 'Listing agent', wants_notifications: false }, { operatorAttach: true })).toBe('written');
+    expect(attachWrites.updates).toHaveLength(1);
+  });
+
   test('a phone already on the record (primary or slot, any format) is a no-op', async () => {
     const writes = makeDb({ customer: { ...bareCustomer, phone: '9542901693' } });
     expect(await persistCallSecondaryContact('cust-1', buyer)).toBe('skipped_phone_on_record');
@@ -682,6 +698,12 @@ describe('persistCallSecondaryContact', () => {
     // Same number, same first name — still blocked: the lender's next call is
     // usually a DIFFERENT buyer's inspection.
     expect(slotOnlyLinkAllowed(customer, '+18777175476', { first_name: 'Robert' })).toBe(false);
+    // Backfilled transaction-only roles (home_seller, listing_agent, realtor, real_estate_agent) must NEVER
+    // grant automatic household matching, even without or with a matching first name (owner 2026-12-15).
+    for (const role of ['home_seller', 'listing_agent', 'realtor', 'real_estate_agent']) {
+      expect(slotOnlyLinkAllowed({ ...customer, service_contact_role: role }, '+18777175476', {})).toBe(false);
+      expect(slotOnlyLinkAllowed({ ...customer, service_contact_role: role }, '+18777175476', { first_name: 'Robert' })).toBe(false);
+    }
     // Household-type role on the same shape still links (control).
     const householdCustomer = { ...customer, service_contact_role: 'tenant' };
     expect(slotOnlyLinkAllowed(householdCustomer, '+18777175476', { first_name: 'Robert' })).toBe(true);
@@ -870,16 +892,16 @@ describe('on-site contact opt-in ask', () => {
     expect(src).toMatch(/const optinRailLive = \(process\.env\.GATE_CALL_SECONDARY_CONTACT === 'true' && customerId\s*&& callSecondaryContacts\.some\(onSiteOptinAskTrigger\)\)/);
     expect(src).toContain('const onSitePhoneFromV2 = onSiteV2PhoneKeys.has(lastTen(secondaryEntry.phone));');
     expect(src).toContain('pendingOnSiteAsks.push({ entry: secondaryEntry });');
-    expect(src).toContain("const optinAskState = onSiteDecision.ask ? 'awaiting_booking' : `not_sent:${onSiteDecision.reason}`;");
+    expect(src).toContain("let optinAskState = onSiteDecision.ask ? 'awaiting_booking' : `not_sent:${onSiteDecision.reason}`;");
     expect(src).toContain('JSON.stringify({ optin_ask: value })');
     // The save only admits an on-site-only contact when the ask can go out.
     expect(src).toContain('onSiteAskEligible: onSitePreAsk,');
     // Either extractor's do-not-contact request blocks the ask.
     expect(src).toMatch(/const v2DoNotContact = v2CanonicalExtraction\?\.consent\?\.do_not_contact_request === true\s*\|\| extracted\.do_not_contact_request === true;/);
-    // Explicit V2 consent keeps the original claim path (fresh slot only).
-    // ...but never for an entry queued for the booking site; that phone is also
-    // kept out of the same-call fan-out until it has an opt-in row.
-    expect(src).toMatch(/if \(result === 'written' && secondaryEntry\?\.phone && v2SmsConsentExplicit && !onSiteDecision\.ask && !v2DoNotContact\s*&& onSiteDecision\.reason !== 'phone_not_from_v2'\) \{/);
+    // Explicit V2 consent now defers to the booking site too (owner 2026-12-14)
+    // and retries ask_failed on follow-up calls — never for an on-site entry
+    // or a phone not captured by V2; kept out of same-call fan-out until opt-in.
+    expect(src).toMatch(/if \(explicitOptinResultEligible && secondaryEntry\?\.phone && v2SmsConsentExplicit && !onSiteDecision\.ask && !v2DoNotContact\s*&& onSiteDecision\.reason !== 'phone_not_from_v2'\) \{/);
     expect(src).toContain('if (!onSiteAlreadyConfirmed) optinClaimFailedPhones.add(lastTen(secondaryEntry.phone));');
     // A re-added phone that already confirmed here gets the account stamp back.
     expect(src).toContain("await require('./recipient-optin').restoreConfirmedPhone(customerId, lastTen(secondaryEntry.phone));");
@@ -900,9 +922,9 @@ describe('on-site contact opt-in ask', () => {
     const pre = src.slice(src.indexOf('if (newKey && !knownKeys.includes(newKey)) {'));
     expect(pre.indexOf("onSiteAlreadyConfirmed = existing?.status === 'confirmed';")).toBeGreaterThan(pre.indexOf('onSiteBlockedBeforeWrite = true;\n          }'));
     const block = src.indexOf('if (newKey && !knownKeys.includes(newKey)) {');
-    expect(block).toBeLessThan(src.indexOf('const result = await persistCallSecondaryContact(customerId, secondaryEntry, {', block));
-    // The same-call fan-out gate is the original one.
-    expect(src).toContain('const extraContacts = !v2SmsConsentExplicit ? [] : (await filterRecipientsByOptin(');
+    expect(block).toBeLessThan(src.indexOf('const result = await persistSecondaryWithExplicitOptinHold({', block));
+    // The same-call fan-out gate keeps explicit consent (plus the verified, consented promoted caller only).
+    expect(src).toContain('const extraContacts = (!v2SmsConsentExplicit && !promotedCallerConfirmedKey) ? [] : selectSameCallConfirmationExtraContacts({');
     // No booking landed: the card says so.
     expect(src).toContain("for (const { entry } of pendingOnSiteAsks) await markOptinAsk(entry, 'not_sent:no_booking');");
   });
@@ -923,7 +945,7 @@ describe('on-site contact opt-in ask', () => {
     // unreadable visit is NOT read as gone: 'unknown'.
     expect(gate).toContain("await require('./recipient-optin').visitAskState(svc.id, customerId)");
     expect(gate).toContain(".then((r) => r.state).catch(() => 'unknown')");
-    const block = src.slice(site, site + 6400);
+    const block = src.slice(site, site + 6700);
     // The ask quotes the booked visit's address.
     expect(block).toContain("const visitAddress = [svc.service_address_line1, svc.service_address_city].filter(Boolean).join(', ');");
     expect(block).toContain('propertyAddress: visitAddress ||');
@@ -1074,5 +1096,168 @@ describe('withoutAnsweringStaffName', () => {
   test('reads metadata stored as a JSON string', () => {
     const call = { direction: 'inbound', metadata: JSON.stringify({ forward_acceptance: { accepted: true, csr_name: 'Robin' } }) };
     expect(withoutAnsweringStaffName([spouse()], call)[0].first_name).toBeNull();
+  });
+});
+
+describe('call-recording-processor secondary-email and street-clarify guards', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { resolveDictationSecondaryGuard, resolveStreetClarifyOwed } = _test;
+  const procSrc = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
+
+  test('resolveDictationSecondaryGuard blocks secondary spelling-variant email when V2 heard no caller email', () => {
+    const out = resolveDictationSecondaryGuard({
+      extracted: {
+        email: null,
+        secondary_contact: { first_name: 'Elena', last_name: 'Reed', email: 'ellena.reed@acme.biz', role: 'family_member' },
+      },
+      v2Result: {
+        status: 'valid',
+        extraction: {
+          caller: { email: null },
+          secondary_contact: { first_name: 'Elena', last_name: 'Reed', email: 'ellena.reed@acme.biz', role: 'family_member' },
+        },
+      },
+      call: { direction: 'inbound', metadata: {} },
+      contactDictation: {
+        emails: [{ raw_spoken: 'E-L-E-N-A dot reed at acme dot biz', candidates: [{ value: 'elena.reed@acme.biz', confidence: 0.92, basis: [], risks: [] }] }],
+      },
+      callSid: 'CA-synthetic-guard-1',
+    });
+    expect(out.callerEntry).toBeNull();
+    expect(out.emailDecision).toEqual({ adopt: null, hold: false, payload: null });
+  });
+
+  test('resolveStreetClarifyOwed defers to estimator engine on promised quotes and skips when CRM lead/estimate has house number', async () => {
+    const makeChain = (row) => {
+      const c = {
+        where: () => c,
+        whereNull: () => c,
+        whereNotNull: () => c,
+        whereNotIn: () => c,
+        whereRaw: () => c,
+        orWhereRaw: () => c,
+        orWhere: () => c,
+        orderBy: () => c,
+        limit: () => c,
+        select: async () => (row ? [row] : []),
+        first: async () => row,
+      };
+      return c;
+    };
+    const prevGate = process.env.GATE_ESTIMATOR_ENGINE;
+    process.env.GATE_ESTIMATOR_ENGINE = 'true';
+    try {
+      db.mockImplementation(() => makeChain(null));
+      const deferred = await resolveStreetClarifyOwed({
+        clarifyUnitOwed: false,
+        hasStreet: false,
+        customerId: null,
+        createdCustomerFromCall: false,
+        leadId: 'lead-1',
+        callSid: 'CA-synthetic-guard-2',
+        callQuotePromised: true,
+        callQuoteRequested: true,
+        callAgreedPrice: null,
+        extracted: { service_interest: 'pest', quote_promised: true },
+        v2CanonicalExtraction: null,
+        voicemailLeadPath: false,
+        v2DoNotContact: false,
+      });
+      expect(deferred).toEqual({ owed: false, deferredToEstimator: true });
+
+      // ZIP-only lead + directly linked leads.estimate_id with real street skips street clarify even on promised quote
+      const estWhereCalls = [];
+      db.mockImplementation((table) => {
+        const c = {
+          where: (arg) => {
+            if (table === 'estimates' && typeof arg === 'function') arg.call(c);
+            else if (table === 'estimates') estWhereCalls.push(arg);
+            return c;
+          },
+          whereNull: () => c,
+          whereNotIn: () => c,
+          whereRaw: () => c,
+          orWhereRaw: () => c,
+          orWhere: (arg) => {
+            if (table === 'estimates') estWhereCalls.push(arg);
+            return c;
+          },
+          orderBy: () => c,
+          first: async () => (table === 'leads'
+            ? { address: '34219 Parrish FL', estimate_id: 'est-linked-1' }
+            : { address: '12345 Florida Ave, Bradenton FL' }),
+        };
+        return c;
+      });
+      const skippedViaLeadEstimateFk = await resolveStreetClarifyOwed({
+        clarifyUnitOwed: false,
+        hasStreet: false,
+        customerId: null,
+        createdCustomerFromCall: false,
+        leadId: 'lead-fk',
+        callSid: 'CA-synthetic-guard-3b',
+        callQuotePromised: true,
+        callQuoteRequested: true,
+        callAgreedPrice: null,
+        extracted: { service_interest: 'pest', quote_promised: true },
+        v2CanonicalExtraction: null,
+        voicemailLeadPath: false,
+        v2DoNotContact: false,
+      });
+      expect(skippedViaLeadEstimateFk).toEqual({ owed: false, deferredToEstimator: false });
+      expect(estWhereCalls).toContainEqual({ id: 'est-linked-1' });
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_ESTIMATOR_ENGINE;
+      else process.env.GATE_ESTIMATOR_ENGINE = prevGate;
+    }
+
+    // When estimator does not own the ask, existing CRM lead house number suppresses street clarify
+    db.mockImplementation((table) => makeChain(table === 'leads' ? { address: '1420 118th Terrace E Parrish FL 34219' } : null));
+    const skippedLead = await resolveStreetClarifyOwed({
+      clarifyUnitOwed: false,
+      hasStreet: false,
+      customerId: null,
+      createdCustomerFromCall: false,
+      leadId: 'lead-2',
+      callSid: 'CA-synthetic-guard-3',
+      callQuotePromised: false,
+      callQuoteRequested: false,
+      callAgreedPrice: null,
+      extracted: {},
+      v2CanonicalExtraction: null,
+      voicemailLeadPath: false,
+      v2DoNotContact: false,
+    });
+    expect(skippedLead).toEqual({ owed: false, deferredToEstimator: false });
+
+    // Locality-only lead + no estimate address still owes street clarify
+    db.mockImplementation((table) => makeChain(table === 'leads' ? { address: '34219 Parrish FL', estimate_id: null } : null));
+    const owedZipOnly = await resolveStreetClarifyOwed({
+      clarifyUnitOwed: false,
+      hasStreet: false,
+      customerId: null,
+      createdCustomerFromCall: false,
+      leadId: 'lead-3',
+      callSid: 'CA-synthetic-guard-4',
+      callQuotePromised: false,
+      callQuoteRequested: false,
+      callAgreedPrice: null,
+      extracted: {},
+      v2CanonicalExtraction: null,
+      voicemailLeadPath: false,
+      v2DoNotContact: false,
+    });
+    expect(owedZipOnly).toEqual({ owed: true, deferredToEstimator: false });
+  });
+
+  test('processRecording wires dictation guard, arbiter guard, pre-save scrub, and street clarify helper', () => {
+    expect(procSrc).toContain('resolveDictationSecondaryGuard({ extracted, v2Result, call, contactDictation, callSid })');
+    expect(procSrc).toContain('if (callerDictationEntry && dictationEmailPayload?.email_candidates?.length && !extracted.email)');
+    expect(procSrc).toContain('applyQuarantineArbiterVerdict({ arbiter, dictationEmailPayload, extracted,');
+    expect(procSrc).toContain('scrubSecondaryEmailFromCaller({ extracted, callSecondaryContacts, v2CanonicalExtraction, callSid, maskSid })');
+    expect(procSrc).toContain('const callerEmailPreDictation = extracted.email || null;');
+    expect(procSrc).toContain('const callerEmailPreScrub = extracted.email || callerEmailPreDictation || null;');
+    expect(procSrc).toContain('const streetCheck = await resolveStreetClarifyOwed({');
   });
 });

@@ -13,6 +13,7 @@ const CompletionGauge = lazyPanel(() =>
 );
 import DashboardSection from "../DashboardSection";
 import DashboardFeed from "../DashboardFeed";
+import WorkdayOverview from "../WorkdayOverview";
 import ActionInbox from "../ActionInbox";
 import StaleVisitsCard from "../StaleVisitsCard";
 import FillOpenHoursPanel from "../../../../components/admin/FillOpenHoursPanel";
@@ -58,9 +59,7 @@ export default function TodaySection({
   buyerView,
   opsScoreboard,
   weeklyBi,
-  kpis,
-  kpisLoading,
-  kpisError,
+  kpis, kpisLoading, kpisError,
   kpiTargets,
   kpiHistory,
 }) {
@@ -76,6 +75,7 @@ export default function TodaySection({
       {errors.alerts && <ActionFeedback error onRetry={pending.alerts ? undefined : onRetry} className="mb-4">
         {pending.alerts ? "Retrying action inbox…" : "Action inbox is out of date."}
       </ActionFeedback>}
+      <WorkdayOverview today={today} kpis={kpis} errors={errors} />
       <StaleVisitsCard data={staleVisits} error={errors.staleVisits} pending={pending.staleVisits} onRetry={onRetry} />
       <FillOpenHoursPanel />
       {/* Buyer view: the six numbers a buyer asks about, under the alerts. AR days is the core-KPI feed's own figure. */}

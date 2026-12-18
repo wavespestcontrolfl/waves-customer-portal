@@ -92,12 +92,22 @@ describe('summarySignature / summarize', () => {
   });
 
   test('summarize names non-zero statuses with counts and the oldest date', () => {
-    const text = _private.summarize(BACKLOG);
+    const text = _private.summarize(BACKLOG, new Date('2026-08-01T15:00:00Z'));
     expect(text).toContain('3 past-dated visits still open');
     expect(text).toContain('2 pending');
     expect(text).toContain('1 on site');
     expect(text).not.toContain('confirmed');
+    expect(text).not.toContain('review-ask window');
     expect(text).toContain('oldest 2026-05-02');
+  });
+
+  test('recentReviewWindowCount and summarize call out visits inside the 7-day late-close review-ask window', () => {
+    const now = new Date('2026-07-17T15:00:00Z'); // July 17 ET: July 10 is 7d back (in), July 12 is 5d back (in), May 2 is out
+    expect(_private.recentReviewWindowCount(BACKLOG, now)).toBe(2);
+    const dayEight = new Date('2026-07-18T15:00:00Z'); // July 18 ET: July 10 is 8d back (out), July 12 is 6d back (in)
+    expect(_private.recentReviewWindowCount(BACKLOG, dayEight)).toBe(1);
+    const text = _private.summarize(BACKLOG, now);
+    expect(text).toContain('2 from the last 7 days (inside review-ask window)');
   });
 });
 
@@ -144,7 +154,7 @@ describe('runStaleVisitSweep', () => {
       if (table === 'scheduled_services') return chain({ select: jest.fn().mockResolvedValue(BACKLOG) });
       return chain();
     });
-    const r = await runStaleVisitSweep();
+    const r = await runStaleVisitSweep({ now: new Date('2026-07-15T15:00:00Z') });
     expect(r.rang).toBe(true);
     expect(r.items).toBe(3);
     expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
@@ -152,9 +162,12 @@ describe('runStaleVisitSweep', () => {
     expect(category).toBe('stale_visit_sweep');
     expect(title).toContain('Stale visits');
     expect(body).toContain('3 past-dated visits still open');
+    expect(body).toContain('2 from the last 7 days (inside review-ask window)');
     expect(opts.link).toBe('/admin/dashboard');
     expect(opts.metadata.summary_signature).toBe(_private.summarySignature(BACKLOG));
     expect(opts.metadata.counts).toEqual({ pending: 2, confirmed: 0, en_route: 0, on_site: 1 });
+    expect(opts.metadata.recent_count).toBe(2);
+    expect(opts.metadata.review_window_days).toBe(7);
     expect(opts.metadata.oldest_date).toBe('2026-05-02');
   });
 
@@ -332,7 +345,8 @@ describe('dashboard stale-card deep links (admin-command-center source contract)
     // open Day view on it — for tab=schedule. Without the tab param the
     // operator lands on the map board and the deep-linked day is ignored.
     expect(source).toMatch(/function dispatchDayHref\(date\) \{[\s\S]{0,500}return `\/admin\/dispatch\?tab=schedule&date=\$\{encodeURIComponent\(date\)\}`;\s*\n\}/);
-    // And the stale rows use the day-link builder for their href.
+    // And the stale rows use the day-link builder for their href and sort newest first.
     expect(source).toMatch(/href: dispatchDayHref\(scheduledDate\),/);
+    expect(source).toMatch(/\.orderBy\('s\.scheduled_date', 'desc'\)/);
   });
 });

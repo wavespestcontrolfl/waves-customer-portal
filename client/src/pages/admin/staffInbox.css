@@ -1,0 +1,133 @@
+/* Staff inbox only. Waves Admin palette per docs/design/DECISIONS.md (2026-12-15). */
+.staff-inbox-sms > .bg-white {
+  background: var(--surface-primary, #ffffff); border: 1px solid var(--border-default, #d7e4ef);
+  border-radius: 14px; box-shadow: var(--waves-shadow-panel, 0 1px 2px rgba(27, 44, 91, 0.04));
+}
+.admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-text[aria-expanded] {
+  background: var(--waves-gold, #ffd700); border: 1px solid var(--waves-gold-border, #e0bd00); color: var(--waves-gold-ink, #04395e);
+  border-radius: 10px; min-height: 44px; font-size: 14px; font-weight: 600; text-transform: none; letter-spacing: 0;
+}
+.admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-text[aria-expanded]:hover:not(:disabled) { background: var(--waves-gold-hover, #f2cb00); }
+.admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-text[aria-expanded]:active:not(:disabled) { background: var(--waves-gold-active, #e5bf00); }
+.staff-inbox-sms > .mb-3 > input { border-radius: 10px; border-color: var(--border-default, #d7e4ef); background: var(--surface-primary, #ffffff); text-overflow: ellipsis; }
+.staff-inbox-sms :is(.staff-inbox-row, .staff-conversation-header) button[title="Open customer profile"] {
+  appearance: none; background: transparent; border: 0; padding: 0; min-width: 0;
+}
+.staff-inbox-sms .staff-inbox-row > [aria-hidden] {
+  border-radius: 9999px; background: var(--waves-ice, #e3f5fd); border: 1px solid var(--waves-ice-border, #b8e3fa); color: var(--waves-navy, #1b2c5b); font-weight: 600;
+}
+.staff-inbox-sms .staff-inbox-row > .flex-1 > div:first-child :is(button, span.truncate) { color: var(--waves-navy, #1b2c5b); }
+.staff-inbox-sms .staff-inbox-row:hover, .staff-inbox-sms .staff-inbox-row.bg-zinc-50 { background: var(--surface-hover, #edf5fb); }
+.staff-inbox-sms .staff-inbox-row [aria-label="Unread"] { width: 9px; height: 9px; background: var(--waves-ocean, #065a8c); }
+@media (max-width: 359px) {
+  .staff-inbox-sms .staff-conversation-header .ui-control svg[aria-hidden="true"] { display: none; }
+}
+@media (max-width: 767px) {
+  .staff-inbox-sms .staff-inbox-composer-collapsed { display: none; }
+  .staff-inbox-sms > .mb-3, .staff-inbox-sms > .bg-white > .mb-3 { margin-bottom: 8px; }
+  .staff-inbox-sms .staff-inbox-toolbar { gap: 8px; }
+  .staff-inbox-sms .staff-conversation-header {
+    /* Cancel the 16px content inset beneath the phone app bar. */
+    position: sticky; top: -16px; z-index: 2; padding-block: 8px; margin-bottom: 8px;
+    background: var(--surface-primary, #fff);
+  }
+  .staff-inbox-sms .staff-conversation-header ~ div [id^="sms-message-"] > div {
+    border-radius: 16px 16px 16px 4px; background: var(--waves-ice); color: var(--waves-navy); border-color: var(--waves-ice-border);
+  }
+  .staff-inbox-sms .staff-conversation-header ~ div [id^="sms-message-"].justify-end > div {
+    border-radius: 16px 16px 4px 16px; background: var(--staff-sent-fill, #064e78); color: white; border-color: var(--staff-sent-fill, #064e78);
+  }
+  .staff-inbox-sms .staff-conversation-header .ui-control { padding-inline: 6px; gap: 4px; }
+  .staff-inbox-sms .staff-conversation-header .ui-control svg { margin-right: 0; }
+  .staff-inbox-sms .staff-conversation-header button[title="Open customer profile"] { color: var(--waves-ocean); font-size: 16px; }
+  .staff-inbox-sms :is(.staff-inbox-toolbar, .staff-conversation-header) button, .staff-inbox-sms .staff-earlier { min-height: 44px; border-radius: 10px; font-size: 14px; text-transform: none; letter-spacing: 0; }
+  .staff-inbox-sms > .mb-3 > input { height: 44px; }
+  .staff-inbox-sms > .bg-white { padding: 12px; }
+  .staff-inbox-sms .staff-inbox-row { padding: 8px 10px; gap: 10px; }
+  .staff-inbox-sms .staff-inbox-row > [aria-hidden] { width: 36px; height: 36px; font-size: 14px; }
+  .staff-inbox-sms .staff-inbox-row > .flex-1 > div:last-child > .flex-1 { font-size: 14px; line-height: 1.35; }
+  .staff-inbox-sms :is(.text-11, .text-12, .text-13) { font-size: 14px; line-height: 1.4; }
+  .staff-inbox-sms .bg-zinc-100.flex { flex-wrap: wrap; gap: 4px 8px; }
+}
+@media (max-width: 359px) {
+  .staff-inbox-sms > .bg-white { padding: 10px; }
+  .staff-inbox-sms .staff-inbox-row { padding: 8px 6px; gap: 8px; }
+  .staff-inbox-sms .staff-inbox-toolbar button { padding-left: 10px; padding-right: 10px; }
+  .staff-inbox-sms .staff-inbox-row button[aria-label^="Mark "] { padding-left: 8px; padding-right: 8px; }
+}
+@media not print {
+  html.admin-app[data-admin-theme="dark"] .staff-inbox-sms {
+    /* The admin dark theme uses dark ink for sent text and delivery states. */
+    --staff-sent-fill: #b8e3fa;
+    --surface-primary: #181b1f; --surface-hover: #22262c; --border-default: #2c313a; --waves-navy: #e2ecf8;
+    --waves-ocean: #7dd3fc; --waves-ice: rgba(56, 189, 248, 0.18); --waves-ice-border: rgba(125, 211, 252, 0.35); --waves-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-text[aria-expanded] { background: var(--waves-gold, #ffd700); border-color: var(--waves-gold-border, #e0bd00); color: var(--waves-gold-ink, #04395e); }
+  html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row > [aria-hidden] { background: var(--waves-ice); border-color: var(--waves-ice-border); color: var(--waves-navy); }
+  html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row > .flex-1 > div:first-child :is(button, span.truncate) { color: var(--waves-navy); }
+  html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row [aria-label="Unread"] { background: var(--waves-ocean); }
+  html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row:hover, html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row.bg-zinc-50 { background: var(--surface-hover); }
+}
+
+/* The admin phone list shares the desktop inbox state and composer. */
+.staff-inbox-sms {
+  --inbox-ink: #073256; --inbox-muted: #455f76; --inbox-accent: #005986;
+  --inbox-wash: #e5f1f9; --inbox-line: #ccdfec; --inbox-selected: #005786;
+}
+html.admin-app[data-admin-theme="dark"] .staff-inbox-sms {
+  --inbox-ink: #eff7ff; --inbox-muted: #b6c8da; --inbox-accent: #94dfff;
+  --inbox-wash: #182f40; --inbox-line: #394c5e; --inbox-selected: #005d8e;
+}
+.staff-inbox-sms .phone-sms-bar { position: relative; display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
+.staff-inbox-sms :is(.phone-sms-search, .phone-sms-trigger) {
+  display: flex; align-items: center; gap: 8px; border: 1px solid var(--inbox-line); border-radius: 10px;
+  background: var(--surface-primary, white); color: var(--inbox-ink); height: 44px;
+}
+.staff-inbox-sms .phone-sms-trigger { width: 44px; justify-content: center; cursor: pointer; }
+.staff-inbox-sms .phone-sms-search { flex: 1; min-width: 0; padding: 0 10px; color: var(--inbox-muted); }
+.phone-sms-search:focus-within { box-shadow: 0 0 0 2px var(--inbox-accent); }
+.phone-sms-search svg { flex-shrink: 0; }
+.admin-shell-v2 .staff-inbox-sms .phone-sms-search input {
+  min-width: 0; width: 100%; height: 36px; min-height: 0; padding: 0; font-size: 16px;
+  color: var(--inbox-ink); background: transparent; border: none; outline: none; box-shadow: none;
+}
+.admin-shell-v2 .staff-inbox-sms .phone-sms-search input::placeholder { color: var(--inbox-muted); opacity: 1; }
+.phone-sms-options {
+  flex: 1; display: grid; grid-template-columns: .68fr 1.48fr 1fr; border-radius: 11px;
+  background: var(--inbox-wash); box-shadow: inset 0 0 0 1px var(--inbox-line);
+}
+.admin-shell-v2 .staff-inbox-sms .phone-sms-options button {
+  appearance: none; border: none; border-radius: 10px; cursor: pointer; background: transparent; color: var(--inbox-ink);
+  font-weight: 600; font-size: 14px; min-height: 44px; min-width: 44px; padding: 0 4px; white-space: nowrap;
+}
+.admin-shell-v2 .staff-inbox-sms .phone-sms-bar button[aria-pressed="true"] { background: var(--inbox-selected); color: white; border-radius: 10px; }
+.phone-sms-popover {
+  position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; padding: 12px; width: min(266px, 94%);
+  background: var(--surface-primary, white); border: 1px solid var(--inbox-line); border-radius: 14px;
+  color: var(--inbox-ink); box-shadow: 0 14px 50px #0b25484a;
+}
+.phone-sms-popover strong { color: var(--inbox-accent); font-size: 13px; }
+.phone-sms-popover p { font-size: 13px; color: var(--inbox-muted); line-height: 1.4; margin: 0 0 1px; }
+.staff-inbox-sms .phone-sms-bar .phone-sms-popover button {
+  width: 100%; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0;
+  appearance: none; border: none; background: transparent; border-radius: 0; cursor: pointer;
+  font-size: 16px; font-weight: 500; color: var(--inbox-ink);
+}
+.staff-inbox-sms .phone-sms-popover button:disabled { opacity: .6; }
+.staff-inbox-sms .phone-sms-bar .phone-sms-popover button + button { border-top: 1px solid var(--inbox-line); }
+.phone-sms-options + div .phone-sms-popover { width: 190px; }
+.staff-inbox-sms .phone-sms-bar .phone-sms-popover button[aria-pressed] { padding-inline: 10px; }
+.admin-shell-v2 .staff-inbox-sms .phone-inbox-list { padding: 0; border-radius: 13px; overflow: hidden; }
+.phone-sms-heading {
+  display: flex; justify-content: space-between; align-items: center; background: var(--inbox-wash);
+  border-bottom: 1px solid var(--inbox-line); min-height: 30px; padding: 0 12px; font-size: 13px; color: var(--inbox-muted);
+}
+.phone-sms-heading span:first-child { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .055em; color: var(--inbox-accent); }
+.admin-shell-v2 .phone-inbox-list .staff-inbox-row { padding: 6px 10px; gap: 8px; }
+.phone-inbox-list .staff-inbox-row button[aria-label^="Mark "] { border-radius: 9px; color: var(--inbox-ink); border-color: var(--inbox-line); }
+@media (max-width: 359px) {
+  .admin-shell-v2 .staff-inbox-sms .phone-sms-options button { font-size: 13px; }
+  .staff-inbox-sms .phone-sms-search { gap: 5px; padding: 0 7px; }
+  .phone-sms-search svg { width: 16px; }
+  .admin-shell-v2 .phone-inbox-list .staff-inbox-row { padding: 7px 6px; gap: 6px; }
+}

@@ -28,6 +28,7 @@ jest.mock('../middleware/admin-auth', () => {
 
 const mockGoogle = {
   isConfigured: jest.fn(),
+  getCustomer: jest.fn(() => null),
   syncCampaigns: jest.fn(),
   syncDailyPerformance: jest.fn(),
   syncSearchTerms: jest.fn(),
@@ -51,6 +52,10 @@ const mockSyncOwnerWords = jest.fn();
 jest.mock('../services/ads/negative-keyword-actions', () => ({
   ...jest.requireActual('../services/ads/negative-keyword-actions'),
   syncOwnerWords: (...a) => mockSyncOwnerWords(...a),
+}));
+const mockEvaluateClickQuality = jest.fn();
+jest.mock('../services/ads/click-quality', () => ({
+  evaluateClickQualityAlert: (...a) => mockEvaluateClickQuality(...a),
 }));
 // Pass-through lock that (like the real runExclusive) records the body's
 // outcome under the job name and rethrows a failure.
@@ -114,6 +119,7 @@ beforeEach(() => {
   mockRunExclusive.mockImplementation(passThroughLock);
   mockNegativesLive.mockReturnValue(false);
   mockSyncOwnerWords.mockResolvedValue({ pushed: 0, failed: 0, removed: 0, googleFailed: 0 });
+  mockEvaluateClickQuality.mockResolvedValue({ outcome: 'clear', count: 0 });
   mockGoogle.isConfigured.mockReturnValue(true);
   mockGoogle.syncCampaigns.mockResolvedValue([{}]);
   mockGoogle.syncDailyPerformance.mockResolvedValue([{}, {}]);
@@ -136,6 +142,7 @@ describe('POST /sync (Google)', () => {
     expect(mockGoogle.syncSearchTerms).toHaveBeenCalledWith(30, { throwOnError: true });
     expect(mockLinkCampaigns).toHaveBeenCalledWith({ googleAds: mockGoogle });
     expect(mockSyncOwnerWords).not.toHaveBeenCalled(); // GATE_ADS_NEGATIVES off
+    expect(mockEvaluateClickQuality).toHaveBeenCalledTimes(1);
   });
 
   test('failed campaign and performance steps answer 502 and name them; the run records the first failure', async () => {
@@ -149,6 +156,7 @@ describe('POST /sync (Google)', () => {
     expect(res.body.error).toMatch(/Performance not synced: quota exceeded/);
     expect(res.body.synced).toEqual({ campaigns: 0, performanceRows: 0, searchTerms: 3, campaignLinks: 2 });
     expect(mockGoogle.syncSearchTerms).toHaveBeenCalled();
+    expect(mockEvaluateClickQuality).not.toHaveBeenCalled();
     expect(mockOutcomes['google-ads-sync']).toBe('failed: PERMISSION_DENIED');
   });
 

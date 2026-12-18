@@ -41,6 +41,19 @@ Use for: "what did the truck drive today?", "how many miles yesterday?", "when d
       },
     },
   },
+  {
+    name: 'get_customer_visit_gps_proof',
+    description: `Compare truck GPS stops from Bouncie against recent visit arrival and completion timestamps for one customer (last 14 days by default, max 30). Shows whether truck GPS and the visit record agree, plus reschedule counts, without exposing raw coordinates or other stops.
+Use for: "did the truck actually arrive at this visit?", "verify GPS arrival and departure times for this visit", "does Bouncie GPS match the completed visit time?"`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        customer_id: { type: 'string', format: 'uuid', description: 'Customer UUID to verify recent visits for' },
+        days: { type: 'integer', minimum: 1, maximum: 30, description: 'Look-back window in days (default 14, max 30)' },
+      },
+      required: ['customer_id'],
+    },
+  },
 ];
 
 const NOT_CONFIGURED_MESSAGE = 'Bouncie access is not configured. BOUNCIE_CLIENT_ID/BOUNCIE_CLIENT_SECRET must be set in the Railway dashboard and the tracker connected.';
@@ -132,6 +145,16 @@ async function getTripsPerVehicle(date, vehicles, wanted) {
 }
 
 async function executeBouncieOpsTool(toolName, input = {}) {
+  // Local Bouncie webhook stop verification does not require live Bouncie OAuth env vars.
+  if (toolName === 'get_customer_visit_gps_proof') {
+    try {
+      const { getCustomerVisitGpsProof } = require('../bouncie-visit-proof');
+      return await getCustomerVisitGpsProof({ customerId: input.customer_id, days: input.days });
+    } catch (err) {
+      logger.error(`[intelligence-bar:bouncie-ops] Tool ${toolName} failed:`, err);
+      return { error: err.message };
+    }
+  }
   // "Not configured" is the expected DARK state, not a failure — an
   // { error } result would count against the shared admin circuit breaker
   // (see ops-tools.js for the full rationale).

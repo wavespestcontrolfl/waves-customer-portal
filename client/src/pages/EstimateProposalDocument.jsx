@@ -14,6 +14,7 @@ import { formatLineBasis, showsLineBasis } from '@proposal-bid';
 import { formatETDateTime } from '../lib/timezone';
 import { MISTING_LEGEND_KEYS, mistingLayoutCountsLine } from '../lib/mistingLayoutCounts';
 import { pumpLoad, pumpNotice } from '../lib/mistingLayoutLimits';
+import ExclusionWorkDiagram, { hasExclusionStudio, pdfVisualFailureCount } from '../components/estimate/ExclusionWorkDiagram';
 import { mistingRefillLine } from '../lib/mistingPlanText';
 import { MISTING_SWATCH } from '../components/estimate/MistingLegend';
 import { estimateCard, estimateInnerBox } from '../components/estimate/cardStyles';
@@ -292,6 +293,25 @@ export function proposalGuaranteeScope(data = {}) {
   });
 }
 
+function DocumentVisualSlot({ mistingLayout, misting, exclusionStudio, onExclusionError, estimate, satelliteFailed, onSatelliteError }) {
+  if (mistingLayout) return misting;
+  if (exclusionStudio) return <div style={{ marginTop: 10 }}><ExclusionWorkDiagram studio={exclusionStudio} address={estimate.address} variant="document" onImageError={onExclusionError} /></div>;
+  if (!estimate.satelliteUrl || satelliteFailed) return null;
+  return <img src={resolveApiAssetUrl(estimate.satelliteUrl)} alt={`Satellite view of ${estimate.address || 'the property'}`} style={{ marginTop: 8, width: '100%', maxHeight: 260, objectFit: 'cover', borderRadius: 10, border: `1px solid ${LINE}` }} onError={onSatelliteError} />;
+}
+
+function DocumentStandaloneVisual({ intelligence, misting, exclusionStudio, address, onExclusionError }) {
+  if (intelligence) return null;
+  if (misting) return misting;
+  if (!exclusionStudio) return null;
+  return (
+    <div style={estimateCard({ padding: 16, marginBottom: 0, marginTop: 14 })}>
+      <SectionHeader>Confirmed exclusion work plan</SectionHeader>
+      <div style={{ marginTop: 8 }}><ExclusionWorkDiagram studio={exclusionStudio} address={address} variant="document" onImageError={onExclusionError} /></div>
+    </div>
+  );
+}
+
 export default function EstimateProposalDocument({ data, token }) {
   const estimate = data?.estimate || {};
   const proposal = data?.proposal || null;
@@ -334,11 +354,10 @@ export default function EstimateProposalDocument({ data, token }) {
   const [satelliteFailed, setSatelliteFailed] = useState(false);
   // Saved misting layout sketch (GATE_MISTING_LAYOUT_DESIGNER, /data `mistingLayout`): a remote image counted the
   // same way, in the satellite photo's place. Absent key = the satellite photo and its count, exactly as before.
-  const [mistingFailed, setMistingFailed] = useState(false);
-  const mistingLayout = data?.mistingLayout?.imageUrl ? data.mistingLayout : null;
+  const [mistingFailed, setMistingFailed] = useState(false); const [exclusionFailed, setExclusionFailed] = useState(false);
+  const mistingLayout = data?.mistingLayout?.imageUrl ? data.mistingLayout : null; const exclusionStudio = hasExclusionStudio(data?.exclusionStudio) ? data.exclusionStudio : null;
   if (typeof window !== 'undefined') {
-    // A saved misting layout takes the satellite photo's place, so the photo is neither shown nor counted then.
-    window.__WAVES_PDF_IMAGE_FAILURES = mistingLayout ? (mistingFailed ? 1 : 0) : (satelliteFailed ? 1 : 0);
+    window.__WAVES_PDF_IMAGE_FAILURES = pdfVisualFailureCount({ mistingLayout, mistingFailed, exclusionStudio, exclusionFailed, satelliteFailed });
   }
 
   // Distinct service stacks across the proposal lines. Commercial estimates
@@ -902,19 +921,12 @@ export default function EstimateProposalDocument({ data, token }) {
                 ))}
               </div>
             ) : null}
-            {mistingLayout ? misting : estimate.satelliteUrl && !satelliteFailed ? (
-              <img
-                src={resolveApiAssetUrl(estimate.satelliteUrl)}
-                alt={`Satellite view of ${estimate.address || 'the property'}`}
-                style={{ marginTop: 8, width: '100%', maxHeight: 260, objectFit: 'cover', borderRadius: 10, border: `1px solid ${LINE}` }}
-                onError={() => setSatelliteFailed(true)}
-              />
-            ) : null}
+            <DocumentVisualSlot mistingLayout={mistingLayout} misting={misting} exclusionStudio={exclusionStudio} onExclusionError={() => setExclusionFailed(true)} estimate={estimate} satelliteFailed={satelliteFailed} onSatelliteError={() => setSatelliteFailed(true)} />
           </div>
         ) : null}
 
         {/* No "How your price was built" block to hold it: the layout still prints, here. */}
-        {!intelligence ? misting : null}
+        <DocumentStandaloneVisual intelligence={intelligence} misting={misting} exclusionStudio={exclusionStudio} address={estimate.address} onExclusionError={() => setExclusionFailed(true)} />
 
         {/* Terms + next steps — avoid outer doc-keep on long commercial terms
             so multi-paragraph terms paginate cleanly instead of clipping. */}

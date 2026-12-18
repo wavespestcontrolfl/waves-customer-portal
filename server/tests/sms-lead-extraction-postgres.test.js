@@ -53,7 +53,7 @@ postgres('text-thread lead reader', () => {
     for (const a of answers) dispatchWithFallback.mockResolvedValueOnce(a === null ? { ok: false } : { ok: true, json: a });
   };
   const sweep = (minutesLater = 0) => reader.sweepSmsLeadCandidates({ now: new Date(NOW.getTime() + minutesLater * 60_000) });
-  const runs = () => trx('sms_lead_extractions').where({ phone_last10: TEXTER10 }).orderBy('created_at');
+  const runs = () => trx('sms_lead_extractions').where({ phone_last10: TEXTER10 }).orderBy('created_at').orderBy('through_at').orderBy('id');
   const leads = () => trx('leads').whereRaw("RIGHT(regexp_replace(phone, '[^0-9]', '', 'g'), 10) = ?", [TEXTER10]);
 
   beforeAll(async () => {

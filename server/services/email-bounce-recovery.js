@@ -1521,6 +1521,7 @@ async function alertBouncedCcCopy(message, bouncedEmail) {
     doneWhen: 'cc_copy_resent',
     who: 'person',
   }, {
+    bell: true,
     dedupeKey: `email-cc-bounce:${message.id}:${email}`,
     detail: `CC address that bounced: ${email}\nEmail: ${message.subject_snapshot || message.template_key || 'email'}`,
     metadata: { email_message_id: message.id, customer_id: customerId, invoice_id: invoiceId },

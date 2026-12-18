@@ -39,6 +39,7 @@ const { nanpNationalDigits, isValidNanpNumber, nanpPhoneProblem } = require('../
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { clearEstimatePricingCache } = require('../services/estimate-pricing-cache');
 const { freezeRoofPointsForEstimate } = require('../services/estimate-roof-points');
+const { freezeExclusionStudioForEstimate } = require('../services/exclusion-studio-snapshot');
 const { soldByLive, setEstimateSoldBy, listSellerCandidates, loadSoldByForList, soldByRowFields } = require('../services/estimate-sold-by');
 const {
   buildEstimatePricingAudit,
@@ -2109,7 +2110,7 @@ router.get('/:id/edit-source', async (req, res, next) => {
       inputs,
       draftRequestedServices: require('../services/estimate-draft-requested-services').draftRequestedServicesFromEstimate(estimate, estData, inputs),
       result: inputs ? estData.result || null : null,
-      engineRequest: inputs ? estData.engineRequest || null : null,
+      engineRequest: inputs ? estData.engineRequest || null : null, exclusionStudio: await require('../services/exclusion-studio-snapshot').exclusionStudioForEditSource(estData, estimate.id),
       token: estimate.token,
       engineProfile,
       // The quote intake's county-roll verdict on this draft, so the builder
@@ -2202,11 +2203,45 @@ async function sendPreviewHandler(req, res, next) {
     // The priced count lets it refuse a different number before an attempt.
     const satellitePalmCount = satellitePalmCountAwaitingSend(estimate);
     if (satellitePalmCount != null) preview.satellitePalmCount = satellitePalmCount;
+    const onsiteOffer = await require('../services/onsite-assessment-treat-today').buildSendPreviewOffer(db, estimate);
+    if (onsiteOffer) preview.onsiteAssessmentOffer = onsiteOffer;
     res.set('Cache-Control', 'private, no-store').json(preview);
   } catch (err) { next(err); }
 }
 
 router.post('/:id/send', sendEstimateHandler);
+router.post('/:id/onsite-assessment-offer', async (req, res, next) => {
+  try {
+    const onsiteSvc = require('../services/onsite-assessment-treat-today');
+    if (!onsiteSvc.isGateLive()) return res.status(404).json({ enabled: false });
+    const estimate = await db('estimates').where({ id: req.params.id }).first();
+    if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
+    const outcome = await onsiteSvc.setOnsiteAssessmentOffer(db, {
+      estimate,
+      enabled: req.body?.enabled === true,
+      armedBy: req.technicianId || req.user?.id || 'admin',
+    });
+    if (!outcome.ok) return res.status(outcome.status || 409).json({ error: outcome.error, code: outcome.code });
+    res.json(outcome);
+  } catch (err) { next(err); }
+});
+function validateSendRequestBasics(sendMethod, attachPdf, attachServiceGuideKey, idempotencyKey) {
+  if (!['sms', 'email', 'both'].includes(sendMethod)) return { status: 400, body: { error: 'Invalid sendMethod' } };
+  if (attachPdf && attachServiceGuideKey) {
+    return {
+      status: 400,
+      body: {
+        error: 'Choose either the Estimate PDF or one Service Guide PDF on the first email (max 1 attachment).',
+        code: 'MULTIPLE_FIRST_SEND_PDFS',
+      },
+    };
+  }
+  if (idempotencyKey && !/^[A-Za-z0-9_.:-]{1,120}$/.test(idempotencyKey)) {
+    return { status: 400, body: { error: 'Invalid send attempt identifier' } };
+  }
+  return null;
+}
+
 async function sendEstimateHandler(req, res, next) {
   try {
     const estimate = await db('estimates').where({ id: req.params.id }).first();
@@ -2222,19 +2257,11 @@ async function sendEstimateHandler(req, res, next) {
     const attachPdf = req.body?.attachPdf === true && sendMethod !== 'sms';
     const rawGuideKey = req.body?.attachServiceGuideKey;
     const attachServiceGuideKey = typeof rawGuideKey === 'string' ? rawGuideKey.trim() : '';
+    const onsiteOfferBinding = require('../services/onsite-assessment-treat-today').offerSendBinding(req.body);
+    const offerTreatToday = onsiteOfferBinding.length > 0;
 
-    if (!['sms', 'email', 'both'].includes(sendMethod)) {
-      return res.status(400).json({ error: 'Invalid sendMethod' });
-    }
-    if (attachPdf && attachServiceGuideKey) {
-      return res.status(400).json({
-        error: 'Choose either the Estimate PDF or one Service Guide PDF on the first email (max 1 attachment).',
-        code: 'MULTIPLE_FIRST_SEND_PDFS',
-      });
-    }
-    if (idempotencyKey && !/^[A-Za-z0-9_.:-]{1,120}$/.test(idempotencyKey)) {
-      return res.status(400).json({ error: 'Invalid send attempt identifier' });
-    }
+    const basicErr = validateSendRequestBasics(sendMethod, attachPdf, attachServiceGuideKey, idempotencyKey);
+    if (basicErr) return res.status(basicErr.status).json(basicErr.body);
     const { ccList, ccField, ccBinding } = assertValidEstimateSendCc({
       ccEmail: req.body?.ccEmail,
       ccEmails: req.body?.ccEmails,
@@ -2247,7 +2274,7 @@ async function sendEstimateHandler(req, res, next) {
     }
     const bindingDocs = parsedDocsBinding.items;
     const { customSmsText, customSmsField, binding: customSmsBinding } = assertValidCustomEstimateSms(req.body, sendMethod, estimate);
-    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(attachServiceGuideKey ? [{ attachServiceGuideKey }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...customSmsBinding, ...ccBinding]);
+    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(attachServiceGuideKey ? [{ attachServiceGuideKey }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...onsiteOfferBinding, ...customSmsBinding, ...ccBinding]);
     const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
     const previousAttempt = (Array.isArray(attempts) ? attempts : []).find((entry) => entry.key === idempotencyKey);
     if (previousAttempt) {
@@ -2284,6 +2311,10 @@ async function sendEstimateHandler(req, res, next) {
       if (preview.messageVersion !== req.body.messageVersion) return res.status(409).json({ error: 'The delivery message changed. Close this dialog and review it again.', code: 'ESTIMATE_REVIEW_STALE' });
       reviewedMessages = preview.messages;
     }
+    const onsiteOfferErr = await require('../services/onsite-assessment-treat-today').assertSendOfferEligible(db, {
+      offerTreatToday, scheduledAt, estimate, estData: parseEstimateData(estimate.estimate_data),
+    });
+    if (onsiteOfferErr) return res.status(onsiteOfferErr.status).json(onsiteOfferErr.body);
     assertEstimateSendable(estimate, { engineReviewAcknowledged, confirmedPalmCount });
     await assertMoveEstimateSendable(db, estimate);
     // A typed satellite palm count passed on this pre-read row (it equals
@@ -2582,7 +2613,10 @@ async function sendEstimateHandler(req, res, next) {
         channels: result.channels,
       });
     }
-    res.json({ success: true, ...result });
+    const onsitePost = await require('../services/onsite-assessment-treat-today').applyPostSendOffer(db, {
+      offerTreatToday, estimate, armedBy: req.technicianId || req.user?.id || 'admin',
+    });
+    res.json({ success: true, ...result, ...onsitePost });
   } catch (err) {
     // err.code rides along so the client can distinguish the engine-review
     // gate (ENGINE_REVIEW_REQUIRED → confirm-and-retry) from other 4xx.
@@ -4277,7 +4311,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // only while the estimate has no later handoff: if this write fails, the older copy is not shown. Each group sibling
   // takes its copy below, once this send has published it. A re-send replaces the copy; no confirmed points now deletes
   // it. Never throws, so it cannot fail the send.
-  if (stampChannels.length > 0) await freezeRoofPointsForEstimate(estimate, { deliveredAt: lastDeliveredAt });
+  if (stampChannels.length > 0) await Promise.all([freezeRoofPointsForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(estimate, { deliveredAt: lastDeliveredAt })]);
   // Use one handoff-anchored ordinary expiry for the navigation promise and
   // every ordinary sibling publication/reconciliation below. Recomputing
   // seven days later in the publication loop could leave the sibling's offer
@@ -4580,7 +4614,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           published = true;
           // The sibling's link went out with this real handoff: take its roof points copy now, under the same handoff
           // time its delivery state gets below (never throws).
-          if (stampChannels.length > 0) await freezeRoofPointsForEstimate(sibling, { deliveredAt: lastDeliveredAt });
+          if (stampChannels.length > 0) await Promise.all([freezeRoofPointsForEstimate(sibling, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(sibling, { deliveredAt: lastDeliveredAt, claimedEstimateData: sibling.estimate_data })]);
           // A sibling is a delivered row of its own after the confirmed
           // handoff — same telemetry as the anchor (a fallback sibling
           // behind a SERVER anchor was invisible before; GH codex P2 on
@@ -4835,7 +4869,14 @@ router.get('/source-performance', async (req, res, next) => {
 // ambiguous" error, and every admin estimate search — by name, phone, or
 // address alike — 500'd instead of returning rows. Qualify anything added
 // here, even when the column is unique on `estimates` today.
-function applyEstimateSearchFilter(query, search) {
+function applyEstimateSearchFilter(query, search, selectedQuote) {
+  if (selectedQuote !== undefined) {
+    if (typeof selectedQuote !== 'string' || !ESTIMATE_UUID_RE.test(selectedQuote)) {
+      throw Object.assign(new Error('Invalid quote ID'), { status: 400 });
+    }
+    query = query.where('estimates.id', selectedQuote);
+  }
+  if (!search) return query;
   return applyListSearch(query, search, {
     nameExprs: ['estimates.customer_name'],
     textExprs: [
@@ -5026,7 +5067,7 @@ router.get('/', async (req, res, next) => {
       sources: source ? source.split(',') : null,
       archived,
     });
-    if (search) query = applyEstimateSearchFilter(query, search);
+    query = applyEstimateSearchFilter(query, search, req.query.selectedQuote);
 
     let estimates;
     if (limit === 'all') {

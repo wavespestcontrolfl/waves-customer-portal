@@ -414,10 +414,14 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
       expect.objectContaining({
         dedupeKey: `${UNSENT_DRAFTS_KEY_PREFIX}:2026-12-01`,
         refreshOnDedupe: true,
-        ringOnRefresh: false,
+        ringOnRefresh: expect.any(Function),
         metadata: { unsent_draft_ids: ['est-1'], total_dollars: 480 },
       }),
     );
+    expect(raiseAdminAlert.mock.calls[0][2].ringOnRefresh()).toBe(false);
+    expect(raiseAdminAlert.mock.calls[0][2].standingRefresh({}, { unsent_draft_ids: ['est-prev'] })).toEqual({
+      metadata: { tracked_unsent_draft_ids: ['est-prev', 'est-1'] },
+    });
   });
 
   test('settleUnsentDraftQuotesAlarm keeps bell open if listed draft is >48h unsent or another property was sent, and closes once same-property sent', async () => {
@@ -901,5 +905,160 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
     expect(settled).toEqual({ checked: 1, closed: 1 });
     expect(settleEstimateState.created_at).toBeUndefined();
     expect(closedUpdates[0].resolution.binds[0]).toBe('All listed unquoted calls were quoted or closed');
+  });
+
+  test('settleUnsentDraftQuotesAlarm quietly refreshes surviving drafts and dollar totals without re-ringing or touching dismissed rows', async () => {
+    const now = new Date('2026-12-15T15:00:00Z');
+    const updates = [];
+    const rungAt = '2026-12-14T22:30:00.000Z';
+    let estimateCall = 0;
+    const conn = makeFakeConn({
+      notifications: (op, state, patch) => {
+        if (op === 'select') {
+          return [{
+            id: 'n-eod-partial',
+            title: '2 draft quotes unsent — $1,200 total',
+            body: '2 drafts still unsent from yesterday.',
+            detail: 'Alex Sample ($700) · Jordan Example ($500)',
+            link: '/admin/estimates?editEstimateId=est-sent',
+            metadata: {
+              dedupeKey: `${UNSENT_DRAFTS_KEY_PREFIX}:2026-12-14`,
+              unsent_draft_ids: ['est-sent', 'est-open'],
+              total_dollars: 1200,
+              rungAt,
+            },
+          }];
+        }
+        if (op === 'update') { updates.push({ state: { ...state }, patch }); return 1; }
+        return [];
+      },
+      estimates: () => {
+        estimateCall += 1;
+        return estimateCall === 1
+          ? [
+            { id: 'est-sent', status: 'sent', customer_id: 'c-1', customer_name: 'Alex Sample', annual_total: 700, sent_at: '2026-12-15T13:00:00Z', created_at: '2026-12-14T18:00:00Z' },
+            { id: 'est-open', status: 'draft', customer_id: 'c-2', customer_name: 'Jordan Example', service_interest: 'Lawn Care', annual_total: 868, sent_at: null, archived_at: null, created_at: '2026-12-14T19:00:00Z' },
+          ]
+          : [];
+      },
+      scheduled_services: () => [],
+    });
+
+    const res = await settleUnsentDraftQuotesAlarm({ now, conn });
+    expect(res).toEqual({ checked: 1, closed: 0, refreshed: 1 });
+    expect(updates).toHaveLength(1);
+    const { patch } = updates[0];
+    expect(patch.read_at).toBeUndefined();
+    expect(patch.done_at).toBeUndefined();
+    expect(patch.created_at).toBeUndefined();
+    expect(patch.title).toContain('$868');
+    expect(patch.title).not.toContain('Alex');
+    expect(patch.link).toBe('/admin/estimates?editEstimateId=est-open');
+    expect(patch.metadata.sql).toContain("COALESCE(metadata, '{}'::jsonb)");
+    const metaPatch = JSON.parse(patch.metadata.binds[0]);
+    expect(metaPatch).toEqual({
+      unsent_draft_ids: ['est-open'],
+      tracked_unsent_draft_ids: ['est-sent', 'est-open'],
+      total_dollars: 868,
+    });
+    const nextMeta = { dedupeKey: `${UNSENT_DRAFTS_KEY_PREFIX}:2026-12-14`, rungAt, ...metaPatch };
+
+    // If a previously booked draft's booking is later cancelled, tracked_unsent_draft_ids rediscovers it on the next sweep
+    // and forbidden tokens in a customer name fall back safely without throwing ADMIN_ALERT_RULE.
+    const rediscoveredUpdates = [];
+    let estCallRe = 0;
+    const connRediscovered = makeFakeConn({
+      notifications: (op, _state, patchRe) => {
+        if (op === 'select') return [{ id: 'n-eod-partial', ...patch, metadata: nextMeta }];
+        if (op === 'update') { rediscoveredUpdates.push(patchRe); return 1; }
+        return [];
+      },
+      estimates: () => {
+        estCallRe += 1;
+        return estCallRe === 1
+          ? [
+            { id: 'est-sent', status: 'draft', customer_id: 'c-1', customer_name: 'Alex bad_snake_name', annual_total: 700, sent_at: null, archived_at: null, created_at: '2026-12-14T18:00:00Z' },
+            { id: 'est-open', status: 'draft', customer_id: 'c-2', customer_name: 'Jordan Example', service_interest: 'Lawn Care', annual_total: 868, sent_at: null, archived_at: null, created_at: '2026-12-14T19:00:00Z' },
+          ]
+          : [];
+      },
+      scheduled_services: () => [],
+    });
+    const resRediscovered = await settleUnsentDraftQuotesAlarm({ now, conn: connRediscovered });
+    expect(resRediscovered).toEqual({ checked: 1, closed: 0, refreshed: 1 });
+    expect(JSON.parse(rediscoveredUpdates[0].metadata.binds[0]).unsent_draft_ids).toEqual(['est-open', 'est-sent']);
+    expect(JSON.parse(rediscoveredUpdates[0].metadata.binds[0]).total_dollars).toBe(1568);
+
+    // Same-count dollar edit refreshes text + total quietly too.
+    const sameCountUpdates = [];
+    let estCall2 = 0;
+    const connSameCount = makeFakeConn({
+      notifications: (op, state, patch2) => {
+        if (op === 'select') {
+          return [{
+            id: 'n-eod-edit',
+            title: '1 draft quote unsent — $500',
+            body: 'Jordan Example draft quote unsent.',
+            detail: 'Jordan Example — $500',
+            link: '/admin/estimates?editEstimateId=est-open',
+            metadata: {
+              dedupeKey: `${UNSENT_DRAFTS_KEY_PREFIX}:2026-12-14`,
+              unsent_draft_ids: ['est-open'],
+              total_dollars: 500,
+              rungAt,
+            },
+          }];
+        }
+        if (op === 'update') { sameCountUpdates.push(patch2); return 1; }
+        return [];
+      },
+      estimates: () => {
+        estCall2 += 1;
+        return estCall2 === 1
+          ? [{ id: 'est-open', status: 'draft', customer_id: 'c-2', customer_name: 'Jordan Example', service_interest: 'Lawn Care', annual_total: 868, sent_at: null, archived_at: null, created_at: '2026-12-14T19:00:00Z' }]
+          : [];
+      },
+      scheduled_services: () => [],
+    });
+    const resSameCount = await settleUnsentDraftQuotesAlarm({ now, conn: connSameCount });
+    expect(resSameCount).toEqual({ checked: 1, closed: 0, refreshed: 1 });
+    expect(JSON.parse(sameCountUpdates[0].metadata.binds[0]).total_dollars).toBe(868);
+
+    // Concurrent dismissal between select and update affects 0 rows and never creates a replacement bell.
+    let estCall3 = 0;
+    const connDismissed = makeFakeConn({
+      notifications: (op) => {
+        if (op === 'select') {
+          return [{
+            id: 'n-eod-dismissed',
+            title: '1 draft quote unsent — $500',
+            body: 'Jordan Example',
+            metadata: { dedupeKey: `${UNSENT_DRAFTS_KEY_PREFIX}:2026-12-14`, unsent_draft_ids: ['est-open'], total_dollars: 500 },
+          }];
+        }
+        if (op === 'update') return 0;
+        return [];
+      },
+      estimates: () => {
+        estCall3 += 1;
+        return estCall3 === 1
+          ? [{ id: 'est-open', status: 'draft', customer_id: 'c-2', customer_name: 'Jordan Example', annual_total: 868, sent_at: null, archived_at: null, created_at: '2026-12-14T19:00:00Z' }]
+          : [];
+      },
+      scheduled_services: () => [],
+    });
+    const resDismissed = await settleUnsentDraftQuotesAlarm({ now, conn: connDismissed });
+    expect(resDismissed).toEqual({ checked: 1, closed: 0 });
+    expect(raiseAdminAlert).not.toHaveBeenCalled();
+  });
+
+  test('resolveRingOnRefresh treats explicit boolean false as quiet while preserving default true when omitted', async () => {
+    const NotificationService = require('../services/notification-service');
+    const { resolveRingOnRefresh } = NotificationService._private;
+    await expect(resolveRingOnRefresh(false, {}, {})).resolves.toBe(false);
+    await expect(resolveRingOnRefresh(() => false, {}, {})).resolves.toBe(false);
+    await expect(resolveRingOnRefresh(() => true, {}, {})).resolves.toBe(true);
+    await expect(resolveRingOnRefresh(undefined, {}, {})).resolves.toBe(true);
+    await expect(resolveRingOnRefresh(null, {}, {})).resolves.toBe(true);
   });
 });

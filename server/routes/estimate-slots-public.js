@@ -42,7 +42,7 @@ const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const db = require('../models/db');
 const logger = require('../services/logger');
 const StripeService = require('../services/stripe');
-const { getAvailableSlots, findEstimateSlots, MAX_SLOT_HORIZON_DAYS } = require('../services/estimate-slot-availability');
+const { getAvailableSlots, findEstimateSlots, invalidateEstimate, MAX_SLOT_HORIZON_DAYS } = require('../services/estimate-slot-availability');
 const { addETDays, etDateString } = require('../utils/datetime-et');
 const slotReservation = require('../services/slot-reservation');
 // Office alert when a customer gets stuck booking, plus the search and hold records (fire-and-forget, never throws).
@@ -517,7 +517,6 @@ async function slotBrowseRefusal(estimate) {
   return null;
 }
 
-const MULTI_HOUR_MANUAL_SCHEDULE_MESSAGE = 'Because this service takes over 2 hours, approve online and our office will call to schedule your dedicated time block.';
 
 async function hasLinkedUpcomingAppointmentForEstimate(estimate, estData) {
   if (typeof findLinkedUpcomingAppointment !== 'function') return false;
@@ -527,49 +526,42 @@ async function hasLinkedUpcomingAppointmentForEstimate(estimate, estData) {
   return !!(await findLinkedUpcomingAppointment(estimate, estData, serviceModes ? { serviceModes } : {}));
 }
 
+function multiHourChooserMetadata(estimate, opts) {
+  try {
+    const slotAvail = require('../services/estimate-slot-availability');
+    const p = slotAvail.resolveEstimateSlotProfile(estimate, opts);
+    if (p?.firstVisitChoices?.length > 1) {
+      return { metadata: { serviceProfile: { firstVisitChoices: p.firstVisitChoices, selectedFirstService: p.selectedFirstService } } };
+    }
+  } catch { /* fail-open on mocked unit suites */ }
+  return {};
+}
+
 function multiHourScheduleRefusal(estimate, { serviceMode = 'recurring', selectedFrequency = '', serviceCadences = undefined, firstVisitService = undefined, browse = false } = {}) {
   const estData = parseEstimateData(estimate);
   if (isCommercialAutoEstimate(estimate) || isRodentGuaranteeOnlyEstimate(estimate, estData)) return null;
-  const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
-  const check = evaluateMultiHourOfficeSchedule(estimate, estData, {
-    serviceMode,
-    selectedFrequency,
-    serviceCadences,
-    ...(firstVisitService ? { firstVisitService } : {}),
-  });
+  const {
+    evaluateMultiHourOfficeSchedule,
+    multiHourMetadataFields,
+    multiHourHoldMessage,
+    buildMultiHourHoldRefusalBody,
+  } = require('../services/pricing-engine/service-duration');
+  const opts = { serviceMode, selectedFrequency, serviceCadences, ...(firstVisitService ? { firstVisitService } : {}) };
+  const check = evaluateMultiHourOfficeSchedule(estimate, estData, opts);
   if (!check.multiHourOfficeSchedule) return null;
-  const durationFields = {
-    ...(check.slotMinutes || check.onSiteMinutes ? { estimatedMinutes: check.slotMinutes || check.onSiteMinutes } : {}),
-    ...(check.multiDay ? { multiDay: true } : {}),
-  };
   if (browse) {
-    let chooserMeta = {};
-    try {
-      const slotAvail = require('../services/estimate-slot-availability');
-      const p = slotAvail.resolveEstimateSlotProfile(estimate, { serviceMode, selectedFrequency, serviceCadences, firstVisitService });
-      if (p?.firstVisitChoices?.length > 1) {
-        chooserMeta = { metadata: { serviceProfile: { firstVisitChoices: p.firstVisitChoices, selectedFirstService: p.selectedFirstService } } };
-      }
-    } catch { /* fail-open on mocked unit suites */ }
     return {
       status: 200,
       body: {
         primary: [], expander: [], availableSlots: [], summary: null,
         multiHourManualScheduling: true,
-        ...durationFields,
-        ...chooserMeta,
-        message: MULTI_HOUR_MANUAL_SCHEDULE_MESSAGE,
+        ...multiHourMetadataFields(check),
+        ...multiHourChooserMetadata(estimate, opts),
+        message: multiHourHoldMessage(check),
       },
     };
   }
-  return {
-    status: 409,
-    body: {
-      error: MULTI_HOUR_MANUAL_SCHEDULE_MESSAGE,
-      multiHourManualScheduling: true,
-      ...durationFields,
-    },
-  };
+  return { status: 409, body: buildMultiHourHoldRefusalBody(check) };
 }
 
 router.get('/:token/available-slots', async (req, res) => {
@@ -840,6 +832,50 @@ router.post('/:token/ask', askLimiter, (req, res, next) => {
   return handleEstimateAsk(req, res, next);
 });
 
+// Anti-loop defense on 409 SLOT_UNAVAILABLE: strip the exact refused (date, windowStart, techId)
+// tuple from the refreshed slot lists so a customer can never loop on the same unbookable time.
+function parseRefusedSlot(refusedSlotId) {
+  const parse = slotReservation._internals?.parseSlotId;
+  const parsed = typeof parse === 'function' ? parse(refusedSlotId) : null;
+  return parsed ? {
+    date: parsed.date, windowStart: String(parsed.windowStart || '').slice(0, 5),
+    techId: parsed.techId || null, offerExp: parsed.offerExp ?? null,
+  } : null;
+}
+function slotMatchesRefused(slot, refusedSlotId, parsed) {
+  if (!slot) return false;
+  if (slot.slotId === refusedSlotId) return true;
+  return Boolean(parsed && slot.date === parsed.date && String(slot.windowStart || '').slice(0, 5) === parsed.windowStart && (slot.techId || null) === parsed.techId);
+}
+function stripRefusedSlotFromRefresh(fresh, refusedSlotId, estimateId) {
+  if (!fresh || !refusedSlotId) return fresh;
+  const parsed = parseRefusedSlot(refusedSlotId);
+  let stripped = 0;
+  const drop = (list) => (Array.isArray(list) ? list.filter((s) => (!slotMatchesRefused(s, refusedSlotId, parsed) ? true : ((stripped += 1), false))) : list);
+  let primary = drop(fresh.primary);
+  let expander = drop(fresh.expander);
+  const calendarSlots = drop(fresh.calendarSlots);
+  if (stripped > 0) {
+    if (Array.isArray(primary) && !primary.length && Array.isArray(expander) && expander.length) [primary, expander] = [[expander[0]], expander.slice(1)];
+    logger.warn('[estimate-slots-public] stripped refused slot from 409 refresh', { estimateId, date: parsed?.date || null, windowStart: parsed?.windowStart || null, techId: parsed?.techId || null, stripped });
+  }
+  return { ...fresh, primary, expander, calendarSlots };
+}
+
+async function refreshSlotsAfterConflict(estimate, slotOpts, refusedSlotId) {
+  if (typeof invalidateEstimate === 'function') invalidateEstimate(estimate.id);
+  const parsed = parseRefusedSlot(refusedSlotId);
+  const offerExpired = Number.isFinite(parsed?.offerExp) && parsed.offerExp <= Date.now();
+  let fresh = null;
+  try {
+    fresh = await getAvailableSlots(estimate.id, slotOpts);
+    if (!offerExpired) fresh = stripRefusedSlotFromRefresh(fresh, refusedSlotId, estimate.id);
+  } catch (freshErr) {
+    logger.warn(`[estimate-slots-public] fresh slots lookup failed: ${freshErr.message}`);
+  }
+  return { fresh, offerExpired, nextBest: fresh?.primary?.[0] || fresh?.expander?.[0] || null };
+}
+
 // POST /:token/reserve — create a 15-min hold on a slot
 router.post('/:token/reserve', reserveLimiter, async (req, res) => {
   const token = req.params.token;
@@ -954,18 +990,12 @@ router.post('/:token/reserve', reserveLimiter, async (req, res) => {
         return respondNoBookingRefusal(res, estimate, svcErr.response);
       }
       if (svcErr.code === 'SLOT_UNAVAILABLE') {
-        // Refresh slot availability for the estimate so the caller can
-        // re-render without another round trip.
-        let fresh = null;
-        try {
-          fresh = await getAvailableSlots(estimate.id, slotOpts);
-        } catch (freshErr) {
-          logger.warn(`[estimate-slots-public] fresh slots lookup failed: ${freshErr.message}`);
-        }
+        const { fresh, nextBest, offerExpired } = await refreshSlotsAfterConflict(estimate, slotOpts, svcErr.slotId || slotId);
         return res.status(409).json({
           error: 'slot no longer available',
           slotId: svcErr.slotId,
-          nextBest: fresh?.primary?.[0] || null,
+          ...(offerExpired ? { offerExpired: true } : {}),
+          nextBest,
           availableSlots: fresh,
         });
       }
@@ -1229,7 +1259,7 @@ router.post('/:token/recurring-card-intent', depositLimiter, async (req, res) =>
         return await sendRecheckedIntentResponse(res, estimate, 409, { error: 'No card on file is required for this estimate', exemptReason: 'commercial_manual_billing' }, { retireSetupIntentId: replaceSetupIntentId || null });
       }
       if (!treatAsOneTime
-        && multiHourScheduleRefusal(estimate, { serviceMode: 'recurring', browse: false })
+        && multiHourScheduleRefusal(estimate, { serviceMode: 'recurring', ...parseFirstVisitServiceField(req.body.firstVisitService), browse: false })
         && !(await hasLinkedUpcomingAppointmentForEstimate(estimate, estData))) {
         return await sendRecheckedIntentResponse(res, estimate, 409, { error: 'No card on file is required for this estimate', exemptReason: 'multi_hour_office_schedule' }, { retireSetupIntentId: replaceSetupIntentId || null });
       }
@@ -1300,13 +1330,7 @@ router.post('/:token/recurring-card-intent', depositLimiter, async (req, res) =>
     await recordCheckoutStepReached(estimate.id, CHECKOUT_KIND.RECURRING_CARD, intent.setupIntentId);
     return await sendRecheckedIntentResponse(res, estimate, 200, {
       success: true,
-      clientSecret: intent.clientSecret,
-      setupIntentId: intent.setupIntentId,
-      // Tender families the intent allows (GATE_ACCEPT_ACH_CAPTURE adds
-      // us_bank_account) — the capture UI keys its copy on this.
-      paymentMethodTypes: intent.paymentMethodTypes,
-      // Succeeded replay only: the tender already captured on the intent,
-      // so the UI renders the matching consent instead of defaulting to card.
+      ...intent,
       capturedMethodType: intent.capturedMethodType || null,
       // Both estimate UIs bootstrap Stripe Elements from this response — the
       // public estimate pages have no other authenticated key source.
@@ -1683,4 +1707,4 @@ async function offerableEstimateSlots(estimateId, customerId, { fresh = false } 
 }
 
 module.exports = router;
-module.exports._internals = { SLOT_ESTIMATE_COLUMNS, SETTLED_SLOT_CODES, slotBrowseRefusal, pageSlotPicker, offerableEstimateSlots, pageDefaultSlotSelection, lockedContactReviewRefusal, lockedAreaAddOnLimitRefusal, lockedAreaAddOnRuleRefusal, slotBlockingRefusal, postMintRefusal };
+module.exports._internals = { SLOT_ESTIMATE_COLUMNS, SETTLED_SLOT_CODES, slotBrowseRefusal, pageSlotPicker, offerableEstimateSlots, pageDefaultSlotSelection, lockedContactReviewRefusal, lockedAreaAddOnLimitRefusal, lockedAreaAddOnRuleRefusal, slotBlockingRefusal, postMintRefusal, stripRefusedSlotFromRefresh };

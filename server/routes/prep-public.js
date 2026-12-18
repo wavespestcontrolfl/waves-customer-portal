@@ -21,19 +21,14 @@ const { formatDisplayDate } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
 const { dayOnlyIds, dayOnlyFields } = require('../services/time-display');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
-const { getServiceContactSlots } = require('../services/customer-contact');
+const { publicServiceContactNamesOf } = require('../services/customer-contact');
 const { applyOutlinkTracking } = require('../services/outlink-tracking');
 
 // Full names of the configured service-contact slots (tenant, home buyer,
-// property manager) — same shape as the tracker's contact block
-// (track-public.js).
+// property manager) — same shape as the tracker's contact block (track-public.js),
+// excluding unconfirmed SMS auto-linked slots until staff confirm them.
 function serviceContactNamesOf(customer) {
-  return [...new Set(
-    getServiceContactSlots(customer)
-      .filter((slot) => slot.phone || slot.email)
-      .map((slot) => slot.name)
-      .filter(Boolean),
-  )];
+  return publicServiceContactNamesOf(customer);
 }
 
 router.use(rateLimit({

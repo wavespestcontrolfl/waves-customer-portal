@@ -94,12 +94,15 @@ async function draftServiceDate({ recordDate = null, serviceRecordId = null, sch
   }
 }
 
+const LATE_CLOSE_ASK_MAX_DAYS = 7;
+
 /**
- * A late closeout inside the window (owner 2026-11-20, D6 R3): the visit was worked no more than `maxDays` ET
- * calendar days before it was closed. The worked day is the one the drafter uses (visitWorkedOn). A worked day that
- * cannot be read, or that falls after the close, is outside the window: fewer texts.
+ * A late closeout inside the window (owner 2026-11-20 D6 R3; widened 3 -> 7 days owner 2026-12-15 "fix coverage"):
+ * the visit was worked no more than `maxDays` ET calendar days before it was closed. The worked day is the one the
+ * drafter uses (visitWorkedOn). A worked day that cannot be read, or that falls after the close, is outside the
+ * window: fewer texts.
  */
-function closedWithinDaysOfWorkedDay({ arrivedAt = null, scheduledDate = null, closedAt = null, maxDays = 3 } = {}) {
+function closedWithinDaysOfWorkedDay({ arrivedAt = null, scheduledDate = null, closedAt = null, maxDays = LATE_CLOSE_ASK_MAX_DAYS } = {}) {
   const closeInstant = instantOf(closedAt);
   if (!closeInstant) return false;
   const workedDay = workedOnDay(visitWorkedOn({ arrivedAt, scheduledDate, completedAt: closeInstant }));
@@ -135,7 +138,7 @@ const identityOf = (row) => (row ? IDENTITY_COLUMNS.map((c) => row[c]) : null);
  *                             is_recurring) unread (undefined) or different between them = drift = false.
  *   visit.arrived_at,
  *   visit.scheduled_date,
- *   closedAt                  the worked ET day within 3 ET calendar days of the close (closedWithinDaysOfWorkedDay); an
+ *   closedAt                  the worked ET day within 7 ET calendar days of the close (closedWithinDaysOfWorkedDay); an
  *                             unreadable worked day or close = false.
  *   profile                   resolved STRICT from the locked row inside its own savepoint (a probe or lookup error throws = false and
  *                             never aborts the closeout transaction); a synthesized fallback or a profile without a serviceKey = false; its findingsType,
@@ -202,4 +205,4 @@ async function lateCloseAskKeptForVisit(serviceId, database = db, now = new Date
   }
 }
 
-module.exports = { draftServiceDate, draftVisitDate, visitWorkedOn, closedWithinDaysOfWorkedDay, lateCloseAskVerdict, lateCloseAskVerdictOrNull, lateCloseAskKeptForVisit };
+module.exports = { LATE_CLOSE_ASK_MAX_DAYS, draftServiceDate, draftVisitDate, visitWorkedOn, closedWithinDaysOfWorkedDay, lateCloseAskVerdict, lateCloseAskVerdictOrNull, lateCloseAskKeptForVisit };

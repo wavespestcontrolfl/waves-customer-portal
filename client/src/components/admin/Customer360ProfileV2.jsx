@@ -86,6 +86,7 @@ import HomeNoteSection from "../../pages/tech/HomeNoteSection";
 import Customer360Sections, { CUSTOMER_360_SECTIONS, CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
+import CustomerDocumentsSection from "./CustomerDocumentsSection";
 import Customer360Summary from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
 import MistingRecordsPanel from "./MistingRecordsPanel";
@@ -160,6 +161,7 @@ import {
 import RemovePaymentMethodDialog from "./RemovePaymentMethodDialog";
 import { CONTACT_ROLE_OPTIONS, contactRoleLabel, contactRoleTitle } from "../../lib/contact-roles";
 const ZoneMarkingStep = lazyPanel(() => import("../../pages/admin/SchedulePage").then((module) => ({ default: module.ZoneMarkingStep })));
+import Customer360OutlinesSection from "./Customer360OutlinesSection";
 const StationMarkingStep = lazyPanel(() => import("../../pages/admin/SchedulePage").then((module) => ({ default: module.StationMarkingStep })));
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
 import { describeAutopaySetupLinkResult } from "../schedule/cardLinkStatus";
@@ -2964,6 +2966,17 @@ function TermiteStationsGate({ customerId }) {
   const { enabled, ready } = useFeatureFlagReady("station-map-v1");
   if (!ready || !enabled) return null;
   return <TermiteStationsPanel customerId={customerId} />;
+}
+
+function AdminPropertyTools({ customerId }) {
+  return (
+    <>
+      <PropertyZonesPanel customerId={customerId} />
+      <TermiteStationsGate customerId={customerId} />
+      <Customer360OutlinesSection customerId={customerId} SectionTitle={SectionTitle} />
+      <MistingRecordsPanel customerId={customerId} />
+    </>
+  );
 }
 
 // ─── Termite bait stations panel (station-map-v1) ────────────────
@@ -6255,9 +6268,7 @@ function CustomerProfileOverview({
       {isAdmin && <CustomerMovingCardV2 customerId={customerId} />}
       {/* both customer-scoped zone endpoints are requireAdmin — a
                   technician session would only 403 on expand */}
-      {!embedded && isAdmin && <PropertyZonesPanel customerId={customerId} />}
-      {!embedded && isAdmin && <TermiteStationsGate customerId={customerId} />}
-      {!embedded && isAdmin && <MistingRecordsPanel customerId={customerId} />}
+      {!embedded && isAdmin && <AdminPropertyTools customerId={customerId} />}
       {accountProperties.length > 0 && (
         <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
           {" "}
@@ -6671,7 +6682,7 @@ function CustomerProfileBilling({
         <SectionTitle>Invoices ({invoices.length})</SectionTitle>
       )}
       {invoices.length > 0 ? (
-        <Table className="mb-5">
+        <Table className="mb-5" layout="records">
 
           <THead>
 
@@ -6697,14 +6708,14 @@ function CustomerProfileBilling({
                     </a>
                   </TD>
                 )}
-                <TD>{fmtDate(inv.created_at || inv.invoice_date)}</TD>
-                <TD align="right" className="u-nums">
+                <TD data-label="Date">{fmtDate(inv.created_at || inv.invoice_date)}</TD>
+                <TD align="right" className="u-nums" data-label="Amount">
                   {fmtCurrency(inv.amount_due)}
                 </TD>
-                <TD align="right" className="u-nums">
+                <TD align="right" className="u-nums" data-label="Paid">
                   {fmtCurrency(inv.amount_paid)}
                 </TD>
-                <TD>
+                <TD data-label="Status">
                   {" "}
                   <Badge tone={invoiceStatusTone(inv)}>
                     {inv.status}
@@ -8474,9 +8485,7 @@ function CustomerProfileProperty({
       {embedded && isAdmin && (
         <details className="c360-service-records">
           <summary>Property service tools & historical maps</summary>
-          <PropertyZonesPanel customerId={customerId} />
-          <TermiteStationsGate customerId={customerId} />
-          <MistingRecordsPanel customerId={customerId} />
+          <AdminPropertyTools customerId={customerId} />
         </details>
       )}
       {/* Admin-only: GET /admin/customers/:id/properties is requireAdmin
@@ -9909,7 +9918,7 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                 <div className="text-ui-label text-ink-secondary break-all">{[contact.phone, contact.email].filter(Boolean).join(" · ")}</div>
                 <div className="text-ui-label text-ink-secondary">{summaryFor(contact)}</div>
                 {contact.reportsWithheld && (
-                  <div className="text-ui-label text-ink-secondary">Service reports are withheld from this contact (tenant or managed-account rule).</div>
+                  <div className="text-ui-label text-ink-secondary">Service reports are withheld from this contact (tenant, real estate agent, seller, or managed-account rule).</div>
                 )}
                 {!contact.phone && (
                   <div className="text-ui-label text-ink-secondary">Email-only contact: choices are kept by phone number, so there is nothing to set here.</div>
@@ -10319,8 +10328,7 @@ function AdminOwedCommitmentsSummaries({ isAdmin, customerId, embedded }) {
 
 function CustomerConversation({
   customerId,
-  composerComms,
-  composerReadScope,
+  composerProps,
   feedbackEnabled,
   commsChannel,
   setCommsChannel,
@@ -10420,8 +10428,7 @@ function CustomerConversation({
             active={messageOpen}
             linkRequest={linkRequest}
             customer={c}
-            customerMessages={composerComms}
-            customerReadScope={composerReadScope}
+            {...composerProps}
             customerHistoryError={commsErr}
             feedbackEnabled={feedbackEnabled}
             onRetryCustomerHistory={retryComms}
@@ -11364,9 +11371,12 @@ function useCustomerMessages({
   const [commsChannel, setCommsChannel] = useState("all");
   const [commsRevision, setCommsRevision] = useState(0);
   const [composerContext, setComposerContext] = useState(null);
+  const [messageOpen, setMessageOpen] = useState(false);
+  const [messageOpened, setMessageOpened] = useState(false);
+  const previewOnly = embedded && isAdmin && !messageOpened;
   const threadWanted = !loading && (embedded || activeTab === "comms");
   const adminHistory = useCustomerHistory({
-    customerId, kind: "comms", enabled: isAdmin && threadWanted,
+    customerId, kind: "comms", enabled: isAdmin && threadWanted, pageSize: previewOnly ? 1 : 50,
     query: new URLSearchParams({ channel: commsChannel }).toString(),
     revision: `${profileReloadKey}:${commsRevision}`,
   });
@@ -11375,17 +11385,13 @@ function useCustomerMessages({
     customerId, enabled: !isAdmin && threadWanted, revision: `${profileReloadKey}:${commsRevision}`,
   });
   const history = isAdmin ? adminHistory : technicianHistory;
-  const comms = history.items;
-  const commsLoaded = history.loaded && !history.loading && !history.error;
+  const { items: comms, loading: commsLoading, error: commsErr } = history;
+  const commsLoaded = history.loaded && !commsLoading && !commsErr;
   const [commsComposerReady, setCommsComposerReady] = useState(false);
-  const commsLoading = history.loading;
-  const commsErr = history.error;
   const setCommsLoaded = (loaded) => { if (!loaded) setCommsRevision((value) => value + 1); };
   const [smsReply, setSmsReply] = useState("");
   const [sendingSms, setSendingSms] = useState(false);
   const [smsErr, setSmsErr] = useState("");
-  const [messageOpen, setMessageOpen] = useState(false);
-  const [messageOpened, setMessageOpened] = useState(false);
   // Mount the composer with a loaded thread so its initial sending number is
   // derived from this customer's messages. Keep it mounted on later refreshes
   // so filters and reopening the sheet cannot discard the operator's draft.
@@ -11393,10 +11399,14 @@ function useCustomerMessages({
     if (history.loaded && !history.error && commsChannel === "all" && Array.isArray(history.meta.composerComms)) {
       const senderIds = new Set(history.meta.composerComms.map(message => message.id));
       const messages = [...history.meta.composerComms, ...history.items.filter(message => !senderIds.has(message.id))];
-      setComposerContext({ customerId, messages, readScope: history.meta.readScope });
+      // The server selects the sender independently of page size. A preview
+      // may restore that line, but cannot acknowledge any messages as read.
+      setComposerContext({ customerId, props: {
+        customerMessages: messages, customerReadScope: history.meta.readScope, customerHistoryPreview: previewOnly,
+      } });
       if (messageOpened || !embedded) setCommsComposerReady(true);
     }
-  }, [history.loaded, history.error, history.items, history.meta.composerComms, history.meta.readScope, commsChannel, customerId, messageOpened, embedded]);
+  }, [history.loaded, history.error, history.items, history.meta.composerComms, history.meta.readScope, commsChannel, customerId, messageOpened, embedded, previewOnly]);
   const [linkRequest, setLinkRequest] = useState(0);
   const openMessages = () => {
     if (composerContext?.customerId === customerId) setCommsComposerReady(true);
@@ -11452,8 +11462,7 @@ function useCustomerMessages({
     setSmsReply("");
   }, [customerId]);
   return {
-    composerComms: composerContext?.customerId === customerId ? composerContext.messages : [],
-    composerReadScope: composerContext?.customerId === customerId ? composerContext.readScope : null,
+    composerProps: composerContext?.customerId === customerId ? composerContext.props : undefined,
     commsChannel,
     setCommsChannel,
     commsHasMore: history.hasMore,
@@ -11478,6 +11487,20 @@ function useCustomerMessages({
     messageOpened,
     setMessageOpen,
   };
+}
+
+function scrollWorkspaceTabTarget(panel, tabsAnchor, selector) {
+  const target =
+    typeof selector === "string" ? panel?.querySelector(selector) : null;
+  if (target) {
+    if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+    target.scrollIntoView?.({ block: "start", behavior: "instant" });
+    target.focus?.({ preventScroll: true });
+    return;
+  }
+  if (panel && tabsAnchor) {
+    panel.scrollTo?.({ top: tabsAnchor.offsetTop + 1, behavior: "instant" });
+  }
 }
 
 function useCustomerProfileNavigation({
@@ -11587,16 +11610,11 @@ function useCustomerProfileNavigation({
       document.removeEventListener("touchstart", handler);
     };
   }, [menuOpen]);
-  const changeWorkspaceTab = (next) => {
+  const changeWorkspaceTab = (next, targetSelector) => {
     if (!requestTabChange(next)) return;
-    requestAnimationFrame(() => {
-      if (panelRef.current && tabsAnchorRef.current) {
-        panelRef.current.scrollTo({
-          top: tabsAnchorRef.current.offsetTop + 1,
-          behavior: "instant",
-        });
-      }
-    });
+    requestAnimationFrame(() =>
+      scrollWorkspaceTabTarget(panelRef.current, tabsAnchorRef.current, targetSelector),
+    );
   };
   useEffect(() => {
     if (!embedded || loading || typeof IntersectionObserver === "undefined")
@@ -12074,8 +12092,7 @@ export default function Customer360ProfileV2({
   const timelineRetrying = history.loading;
   const retryTimeline = history.retry;
   const {
-    composerComms,
-    composerReadScope,
+    composerProps,
     commsChannel,
     setCommsChannel,
     commsHasMore,
@@ -12215,8 +12232,7 @@ export default function Customer360ProfileV2({
   const conversation = (
     <CustomerConversation
       customerId={customerId}
-      composerComms={composerComms}
-      composerReadScope={composerReadScope}
+      composerProps={composerProps}
       feedbackEnabled={feedbackEnabled}
       commsChannel={commsChannel}
       setCommsChannel={setCommsChannel}
@@ -12342,13 +12358,10 @@ export default function Customer360ProfileV2({
       />
     ),
     contracts: (
-      <ElectronicAuthorizationContractV2
-        customer={c}
-        consents={paymentMethodConsents}
-        cards={cards}
-        contracts={contracts}
-        onRefresh={reloadCustomer}
-      />
+      <>
+        <CustomerDocumentsSection customer={c} adminOnly={isAdmin} />
+        <ElectronicAuthorizationContractV2 customer={c} consents={paymentMethodConsents} cards={cards} contracts={contracts} onRefresh={reloadCustomer} />
+      </>
     ),
     activity: (
       <Customer360Activity

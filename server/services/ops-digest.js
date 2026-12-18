@@ -113,6 +113,13 @@ function deriveDigestBodyPreview(detail) {
   return firstLine ? truncateAtWord(firstLine, 140) : null;
 }
 
+function resolveDigestBellBody({ summary = null, detail = null, audience = 'owner', activityOnly = false } = {}) {
+  const rawBody = summary ? String(summary) : null;
+  if (rawBody) return rawBody;
+  if (audience !== 'owner' || activityOnly) return null;
+  return deriveDigestBodyPreview(detail);
+}
+
 function digestRowFields({ subject, text, html, headline, summary, audience, newCount } = {}) {
   const kind = deriveKind(subject);
   const resolvedAudience = audience || defaultAudienceFor(kind);
@@ -120,7 +127,7 @@ function digestRowFields({ subject, text, html, headline, summary, audience, new
   const rawBody = summary ? String(summary) : null;
   const detail = String(text || htmlToText(html) || '');
   const activityOnly = resolvedAudience !== 'owner' || isActivityOnlyDigest({ summary: rawBody, detail, newCount });
-  const body = rawBody || (!activityOnly ? deriveDigestBodyPreview(detail) : null);
+  const body = resolveDigestBellBody({ summary: rawBody, detail, audience: resolvedAudience, activityOnly });
   const ownerQuietMeta = resolvedAudience !== 'owner'
     ? {}
     : (activityOnly ? { quiet: true, forcedActivityOnly: true } : { quiet: false });
@@ -758,7 +765,7 @@ async function supersedeOlderDigests({ key, row, conn = null, enabled }) {
 // for legacy rows without one. A delayed 10:00 failure inserted at 10:20
 // must clear under a 10:10 clean observation. The ingest route rejects
 // older re-posts under the same advisory lock, keeping this stamp monotonic.
-async function resolveOpsDigest({ key, source, resolvedBy = 'ops-crons', lockKey = null, notAfter = null, alsoRetire = null, throwOnError = false } = {}) {
+async function resolveOpsDigest({ key, dedupeKey, source, resolvedBy = 'ops-crons', lockKey = null, notAfter = null, alsoRetire = null, throwOnError = false } = {}) {
   const opsKey = String(key || '').trim();
   if (!opsKey) return 0;
   const db = require('../models/db');
@@ -769,6 +776,7 @@ async function resolveOpsDigest({ key, source, resolvedBy = 'ops-crons', lockKey
       .where({ recipient_type: 'admin', category: CATEGORY })
       .whereRaw("COALESCE(metadata->>'resolved', '') <> 'true'")
       .whereRaw("metadata->>'opsKey' = ?", [opsKey]);
+    if (dedupeKey) q = q.whereRaw("metadata->>'dedupeKey' = ?", [String(dedupeKey)]);
     if (source === null) q = q.whereRaw("metadata->>'source' IS NULL");
     else if (source) q = q.whereRaw("metadata->>'source' = ?", [String(source)]);
     if (notAfter) q = q.whereRaw("COALESCE(NULLIF(metadata->>'observedAt', '')::timestamptz, created_at) < ?::timestamptz", [notAfter]);
@@ -827,7 +835,7 @@ async function resolveOpsDigest({ key, source, resolvedBy = 'ops-crons', lockKey
 
 module.exports = {
   MAX_ITEM_KEYS, deliverOpsDigest, resolveOpsDigest, supersedeOlderDigests, readCleanWatermark, cleanWatermarkKey, inAppEnabled, htmlToText, CATEGORY,
-  deriveKind, defaultAudienceFor, fallbackHeadline, truncateAtWord, digestRowFields, isActivityOnlyDigest,
+  deriveKind, defaultAudienceFor, fallbackHeadline, truncateAtWord, deriveDigestBodyPreview, resolveDigestBellBody, digestRowFields, isActivityOnlyDigest,
   alertClassFor, ringDecision, findPriorRungRow, decideRingForNewRow, ringOnRefreshFrom, setKeyFor,
   normalizeItemKeys, hasNewItemKeys, fullSetItemKeys, itemSetHashFor, itemKeysMetaFor,
 };

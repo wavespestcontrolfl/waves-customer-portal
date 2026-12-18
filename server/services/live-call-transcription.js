@@ -319,7 +319,7 @@ async function storeUtterance(callSid, body) {
       await trx('call_live_utterances').where('id', seg.id).update({ text: seg.text, pan_masked: seg.panMasked, updated_at: new Date() });
     }
     const panMasked = scrubbed.some((s) => s.panMasked && (s.id === null || changed.includes(s)));
-    if (panMasked) await stampLiveState(trx, callSid, { pan_detected: true });
+    if (panMasked) { await stampLiveState(trx, callSid, { pan_detected: true }); await stripCardPauseSupplementsInTrx(trx, callSid); }
     storedText = scrubbed.find((s) => s.id === null).text;
     return { stored: true, panMasked };
   });
@@ -376,6 +376,19 @@ async function recordLiveTranscriptionEvent(body = {}) {
 // can land before its purge has run.
 const QUARANTINE_WHERE_SQL = QUARANTINED_SQL.replace(/ AS quarantined$/, '');
 
+async function stripCardPauseSupplementsInTrx(trx, callSid) {
+  const stripSql = (col) => `CASE WHEN POSITION(E'\\n\\n[Live transcript during recording pause]\\n' IN ${col}) > 0 THEN LEFT(${col}, POSITION(E'\\n\\n[Live transcript during recording pause]\\n' IN ${col}) - 1) WHEN POSITION('[Live transcript during recording pause]' IN ${col}) > 0 THEN RTRIM(LEFT(${col}, POSITION('[Live transcript during recording pause]' IN ${col}) - 1)) ELSE ${col} END`;
+  await trx.raw(
+    `UPDATE call_log SET transcription = ${stripSql('transcription')}, transcription_metadata = COALESCE(transcription_metadata, '{}'::jsonb) - 'card_pause_supplemented' - 'card_pause_utterances' - 'card_pause_windows' - 'card_pause_uncovered_windows', updated_at = NOW() WHERE twilio_call_sid = ? AND (COALESCE(transcription, '') LIKE '%[Live transcript during recording pause]%' OR COALESCE(transcription_metadata ->> 'card_pause_supplemented', '') = 'true')`,
+    [callSid],
+  );
+  await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`message:voice:${callSid}`]);
+  await trx.raw(
+    `UPDATE messages SET body = ${stripSql('body')}, updated_at = NOW() WHERE channel = 'voice' AND twilio_sid = ? AND COALESCE(body, '') LIKE '%[Live transcript during recording pause]%'`,
+    [callSid],
+  );
+}
+
 /**
  * The post-call card-number quarantine found a card number on this call: drop its live text too.
  * The live scrub ran on a different transcript, so it may have missed what the post-call scrub saw.
@@ -400,6 +413,7 @@ async function purgeLiveUtterances(callSid) {
           "jsonb_set(metadata, '{live_transcription}', (metadata -> 'live_transcription') - 'early_summary' - 'spoken_notes' - 'assist', true)",
         ),
       });
+    await stripCardPauseSupplementsInTrx(trx, callSid);
     return purged;
   });
 }
@@ -411,13 +425,19 @@ async function purgeLiveUtterances(callSid) {
  */
 async function purgeQuarantinedLiveText({ limit = 25 } = {}) {
   try {
+    // Only sweep live-only pan_detected once the call has ended so active calls keep extending card pauses.
     const result = await db.raw(
       `SELECT c.twilio_call_sid AS call_sid FROM call_log c
-        WHERE COALESCE(c.transcription_metadata ->> 'pan_detected', '') = 'true'
+        WHERE (COALESCE(c.transcription_metadata ->> 'pan_detected', '') = 'true'
+               OR (COALESCE(c.metadata -> 'live_transcription' ->> 'pan_detected', '') = 'true'
+                   AND (c.status IN ('completed', 'busy', 'failed', 'no-answer', 'canceled') OR (c.metadata ->> 'ended_at') IS NOT NULL)))
           AND COALESCE(c.source, '') <> ?
           AND (
             EXISTS (SELECT 1 FROM call_live_utterances u WHERE u.call_sid = c.twilio_call_sid)
             OR jsonb_exists_any(c.metadata -> 'live_transcription', ARRAY['early_summary', 'spoken_notes', 'assist'])
+            OR COALESCE(c.transcription, '') LIKE '%[Live transcript during recording pause]%'
+            OR COALESCE(c.transcription_metadata ->> 'card_pause_supplemented', '') = 'true'
+            OR EXISTS (SELECT 1 FROM messages m WHERE m.channel = 'voice' AND m.twilio_sid = c.twilio_call_sid AND COALESCE(m.body, '') LIKE '%[Live transcript during recording pause]%')
           )
         LIMIT ?`,
       [VOICE_RELAY_SANDBOX_SOURCE, limit],

@@ -43,6 +43,8 @@ const KINDS = {
   visit_hold_suggestion: () => require('./visit-hold-suggestions').buttonHandler,
   // Account Integrity Phase 3 (GATE_INTEGRITY_PROPOSAL_BUTTONS, $0/mo, zero texts): 1-tap loyalty tier badge sync only.
   integrity_tier_badge: () => require('./account-integrity-tier-button').buttonHandler,
+  // Owner 2026-12-14 ("ok do your rec"): 1-tap Approve & send on held AI estimate draft bells (plus Call fallback).
+  estimate_draft_send: () => require('./estimate-draft-send-button').buttonHandler,
 };
 
 // Close-only buttons an emitter puts on its row: Handled on a customer's texts, Called back on a call-back

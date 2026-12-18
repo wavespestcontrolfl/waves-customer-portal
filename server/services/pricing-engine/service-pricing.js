@@ -1398,13 +1398,12 @@ function calculatePestProductionDiagnostics(property) {
   if (!homeSqFt || !footprint) lowConfidenceReasons.push('missing_home_sqft');
   if (storiesSource === 'default' || storiesSource === 'estimated') manualReviewReasons.push('stories_estimated');
   if (poolCageSizeInferred) manualReviewReasons.push('pool_cage_size_inferred');
-  // Owner ruling 2026-11-27: lot size and estimated service minutes (45+/60+ min) are
-  // informational production diagnostics only — never force manualReview or lowConfidence.
+  // Owner rulings 2026-11-27 & 2026-12-15: lot size, estimated service minutes (45+/60+ min),
+  // and confirmed measured large pool cages (+$12 under the two-size rule) are informational
+  // production diagnostics only — never force manualReview or lowConfidence. Legacy oversized
+  // cages, unmeasured/inferred cages (pool_cage_size_inferred above), and conflicting/missing
+  // saved seed evidence (poolCageReview) still stay held.
   if (poolCageSize === 'oversized') lowConfidenceReasons.push('oversized_pool_cage');
-  else if (poolCageSize === 'large') manualReviewReasons.push('large_pool_cage');
-  // GATE_CAGE_TWO_SIZES website hold: the public quote sets f.poolCageReview
-  // when today's four sizes call the cage Large or Oversized but the lookup now
-  // says Medium. The engine reads no gate; nothing else sets this flag.
   else if (f.poolCage && f.poolCageReview === true) manualReviewReasons.push('large_pool_cage');
   // Tree density is excluded from pest entirely (owner directive 2026-07-30,
   // extending the 2026-07-16 price retirement to production diagnostics) —
@@ -6191,8 +6190,8 @@ function priceTermiteBait(property, options = {}) {
     perimeterSource: perimeterResolution.source,
     perimeterWasManualOverride: perimeterResolution.wasManualOverride,
     stations,
-    // Install visit duration ONLY (30 + stations * 5); quarterly monitoring checks remain untouched at catalog default.
-    installEstimatedOnSiteMinutes: Math.round(30 + stations * 5),
+    // Install visit duration ONLY (30 + stations * 3); quarterly monitoring checks remain untouched at catalog default.
+    installEstimatedOnSiteMinutes: require('./service-duration')._internals.termiteBaitInstallMinutes({ stations }),
     measurements: {
       footprintSqFt: measurementObject(footprintResolution.value, footprintResolution.source),
       perimeterLF: measurementObject(perimeter, perimeterResolution.source),
@@ -7290,6 +7289,12 @@ function oneTimeLawnRule(options) {
   return { ...ONE_TIME_LAWN_NEW_RULE, anchor: { oneLaneAnchor: true } };
 }
 
+function oneTimeLawnCatalogKey(treatmentType) {
+  return String(treatmentType || '').toLowerCase() === 'pest'
+    ? 'lawn_pest_knockdown'
+    : 'lawn_care_one_time';
+}
+
 function priceOneTimeLawn(property, options = {}) {
   const {
     treatmentType = 'weed',
@@ -7360,6 +7365,7 @@ function priceOneTimeLawn(property, options = {}) {
 
   return {
     service: 'one_time_lawn',
+    catalogServiceKey: oneTimeLawnCatalogKey(normalizedTreatment),
     price,
     treatmentType: normalizedTreatment,
     // The track the underlying lawn pricer ACTUALLY priced (its grass
@@ -8081,7 +8087,7 @@ function priceTrenching(property = {}, options = {}, replay, renewalReplay) {
     : uniqueList(manualReviewReasons);
 
   const trenchingDurationFields = require('./service-duration').durationMetadataFields(
-    Math.round(45 + measurements.dirtLF * 0.7 + measurements.concreteLF * 1.8),
+    require('./service-duration')._internals.trenchingOnSiteMinutes({ dirtLF: measurements.dirtLF, concreteLF: measurements.concreteLF }),
   );
 
   return {
@@ -8391,7 +8397,7 @@ function priceBoraCare(input, options = {}) {
       gallons: v2.gallons,
       materialCost: v2.materialCost,
       laborHrs: Math.round(v2.laborHrs * 10) / 10,
-      estimatedOnSiteMinutes: Math.round(v2.laborHrs * 60),
+      estimatedOnSiteMinutes: require('./service-duration')._internals.boraCareOnSiteMinutes({ gallons: v2.gallons, laborHrs: v2.laborHrs }),
       isMultiDay: v2.isMultiDay,
       cost: Math.round(v2.cost),
       price,
@@ -8419,7 +8425,7 @@ function priceBoraCare(input, options = {}) {
     gallons,
     materialCost,
     laborHrs: Math.round(laborHrs * 10) / 10,
-    estimatedOnSiteMinutes: Math.round(laborHrs * 60),
+    estimatedOnSiteMinutes: require('./service-duration')._internals.boraCareOnSiteMinutes({ gallons, laborHrs }),
     isMultiDay,
     cost: Math.round(cost),
     price,
@@ -8722,7 +8728,7 @@ function pricePreSlabTermiticide(input, options = {}) {
     fullContainerProductCost: roundMoney(fullContainerProductCost),
     laborHrs: roundMoney(laborHrs),
     // Read-only calibrated duration by treated slabSqFt (never mutates laborCost or customer price).
-    estimatedOnSiteMinutes: require('./service-duration')._internals.preSlabOnSiteMinutes({ slabSqFt }),
+    estimatedOnSiteMinutes: require('./service-duration')._internals.preSlabOnSiteMinutes({ slabSqFt, laborHrs }),
     laborCost: roundMoney(laborCost),
     complianceAdminCost: roundMoney(complianceAdminCost),
     driveCost: roundMoney(driveCost),
@@ -11640,6 +11646,7 @@ function priceStingingInsect(options = {}) {
 //   urgency / afterHours:      passed to applyUrgency
 function isExclusionInspectionWaived(options, workSubtotal, ins) {
   if (options.waiveInspection || options.hasServiceOptIn) return true;
+  if (options.exclusionPricingV2 === true && options.sealScope === 'whole_home' && options.sameDayWholeHomeEligible === true) return true;
   if (Number(options.approvedTotalForWaiver || 0) >= ins.waiveIfApprovedTotalOver) return true;
   if (options.legacyRodentAudit1202 === true) return false;
   return options.waveGuardMember === true || workSubtotal >= ins.waiveIfApprovedTotalOver;
@@ -11733,7 +11740,11 @@ function wholeHomeSealTerms(options = {}) {
   // onetime_exclusion.minimums_by_home_sqft, hydrated by db-bridge) reaches whole-home quotes.
   // A saved estimate's quote-time minimum (frozenMinimum) beats the live table; older rows without one use it.
   const frozen = Number(options.frozenMinimum) > 0 ? Number(options.frozenMinimum) : null;
-  const minimum = frozen ?? _bracketLookup(sqFt, SPECIALTY.exclusion.minimumsByHomeSqFt, 'maxSqFt').minimum;
+  const { wholeHomeMinimumV2 } = require('./exclusion-pricing-v2');
+  const liveMinimum = options.exclusionPricingV2 === true
+    ? wholeHomeMinimumV2(sqFt)
+    : _bracketLookup(sqFt, SPECIALTY.exclusion.minimumsByHomeSqFt, 'maxSqFt').minimum;
+  const minimum = frozen ?? liveMinimum;
   return {
     minimum,
     homeSqFt: sqFt,
@@ -11789,8 +11800,15 @@ function roofStyleTerms(options, cfg) {
     style,
     tile,
     barrel,
-    // One tile multiplier source: the Settings-hydrated value the legacy pricer reads, the code constant only when it is missing.
-    multiplier: tile ? positive(options.frozenTileMultiplier, positive(SPECIALTY.exclusion.roofMultipliers?.tile, cfg.tileRoofMultiplier)) : 1,
+    // One tile multiplier source: quote-time frozen rate first, else V2 1.5x when GATE_EXCLUSION_PRICING_V2 is live, else Settings/code default.
+    multiplier: tile
+      ? positive(
+        options.frozenTileMultiplier,
+        options.exclusionPricingV2 === true
+          ? require('./exclusion-pricing-v2').EXCLUSION_PRICING_V2_TILE_MULTIPLIER
+          : positive(SPECIALTY.exclusion.roofMultipliers?.tile, cfg.tileRoofMultiplier),
+      )
+      : 1,
     eaveFt: barrel ? Math.max(0, Number(options.barrelEaveFt) || 0) : 0,
     perFt: positive(options.frozenBarrelPerFt, cfg.barrelEaveClosure.perFt),
     minimum: positive(options.frozenBarrelMinimum, cfg.barrelEaveClosure.minimum),
@@ -11874,7 +11892,7 @@ function priceRodentExclusionV2(options = {}) {
   // bird boxes, linear mesh, the barrel closure, the job floor and the inspection never take it. A quote priced before
   // the rule keeps its price: options.legacyTwoStory (from input.legacyTwoStoryRoof, the estimate-level rule stamp the
   // estimate engine reads, see estimate-floor-signal-replay.js) drops the factor. Stories come from the inputs being priced.
-  const twoStoryRaw = Number(cfg.modifiers && cfg.modifiers.twoStory);
+  const twoStoryRaw = require('./exclusion-pricing-v2').twoStoryMultiplierForExclusion(options, cfg);
   const twoStoryFactor = options.legacyTwoStory !== true && Number(options.stories) >= 2 && twoStoryRaw > 0 ? twoStoryRaw : 1;
   const advancedPointRate = cfg.wireMeshPoints.advancedRoofHigh * (roof ? roof.multiplier : 1) * twoStoryFactor;
 
@@ -11909,7 +11927,7 @@ function priceRodentExclusionV2(options = {}) {
   const installPrice = Math.max(floor, Math.round(rawInstall));
   const installWithUrgency = applyUrgency(installPrice, urgency, afterHours, options.legacyUrgency === true);
 
-  const inspectionWaived = isExclusionInspectionWaived(options, installWithUrgency, ins);
+  const inspectionWaived = isExclusionInspectionWaived(options, installWithUrgency, ins); const sameDayCreditApplied = require('./exclusion-pricing-v2').wasWaivedSolelyBySameDayCredit(options, installWithUrgency, ins);
   const inspectionFee = inspectionWaived ? 0 : ins.fee;
 
   const total = installWithUrgency + inspectionFee;
@@ -12020,7 +12038,7 @@ function priceRodentExclusionV2(options = {}) {
       detail: componentDetail,
       pricingVersion: 'RODENT_EXCLUSION_V2_MESH_BIRD_BOX',
       ...(jobEstimatedOnSiteMinutes ? { jobEstimatedOnSiteMinutes } : {}),
-      ...guaranteeFields,
+      ...guaranteeFields, ...require('./exclusion-pricing-v2').sameDayCreditLineFields(sameDayCreditApplied),
     });
   };
   const unitParts = (pairs) => pairs.filter(([count]) => count > 0)
@@ -12126,7 +12144,7 @@ function priceRodentExclusionV2(options = {}) {
     ...exclusionDurationFields,
     warrantyEligible: true,
     exclusionCompleted: total > 0,
-    ...guaranteeFields,
+    ...guaranteeFields, ...require('./exclusion-pricing-v2').sameDayCreditLineFields(sameDayCreditApplied),
     // Barrel tile picked with no measured eave: no closure line, and the tool says it needs a measurement.
     ...(barrelNeedsMeasurement ? { barrelClosureNeedsMeasurement: true } : {}),
   };
@@ -12152,6 +12170,19 @@ function priceRodentInspection(options = {}) {
       excludeFromPctDiscount: true,
       creditableWithinDays: ins.creditableWithinDays,
       detail: 'FREE Rodent Assessment — included for active WaveGuard members',
+    };
+  }
+  if (options && options.wholeHomeExclusionCredit === true) {
+    return {
+      service: 'rodent_inspection',
+      name: 'Rodent Inspection',
+      price: 0,
+      waived: true,
+      waiveReason: 'whole_home_exclusion_same_day_credit',
+      discountable: false,
+      excludeFromPctDiscount: true,
+      creditableWithinDays: ins.creditableWithinDays,
+      detail: `$${ins.fee} Rodent Inspection credited toward same-day whole-home exclusion`,
     };
   }
   return {

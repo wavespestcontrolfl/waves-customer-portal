@@ -4,7 +4,11 @@ async function createSmsResponseTables(trx) {
   await trx.raw(`
       CREATE TABLE customers (
         id uuid PRIMARY KEY, phone varchar(32), first_name text, last_name text,
-        deleted_at timestamptz
+        pipeline_stage varchar(50), deleted_at timestamptz
+      );
+      CREATE TABLE leads (
+        id uuid PRIMARY KEY, customer_id uuid, status varchar(40),
+        converted_at timestamptz, deleted_at timestamptz
       );
       CREATE TABLE conversations (id uuid PRIMARY KEY, customer_id uuid, channel varchar(20), contact_phone varchar(32), our_endpoint_id varchar(100));
       CREATE TABLE messages (
@@ -24,10 +28,11 @@ async function createSmsResponseTables(trx) {
       );
       CREATE TABLE scheduled_services (
         id uuid PRIMARY KEY, customer_id uuid, created_at timestamptz NOT NULL DEFAULT now(),
-        recurring_parent_id uuid, source_action varchar(60), status varchar(30)
+        recurring_parent_id uuid, source_action varchar(60), source varchar(60),
+        service_type text, status varchar(30)
       );
       CREATE TABLE invoices (id uuid PRIMARY KEY, customer_id uuid, payment_recorded_at timestamptz, payment_recorded_by text);
-      CREATE TABLE blocked_numbers (id uuid PRIMARY KEY, number varchar(32));
+      CREATE TABLE blocked_numbers (id uuid PRIMARY KEY, number varchar(32), block_type varchar(20) NOT NULL DEFAULT 'hard_block');
       CREATE TABLE message_drafts (id uuid PRIMARY KEY, sms_log_id uuid, customer_id uuid, flags jsonb, intent text, sent_at timestamptz);
       CREATE TABLE messaging_audit_log (
         id uuid PRIMARY KEY, provider_message_id varchar(64), channel varchar(16), metadata jsonb, created_at timestamptz NOT NULL DEFAULT now()

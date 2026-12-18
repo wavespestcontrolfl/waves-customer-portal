@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MobileDispatchList from './MobileDispatchList';
+import { etDateString } from '../../lib/timezone';
 
 const SERVICE = {
   id: 'svc-1',
@@ -26,6 +27,51 @@ afterEach(() => {
 });
 
 describe('MobileDispatchList technician workflow', () => {
+  it('keeps earlier hours and reminders ahead of the highlighted visit, even for the same customer', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-18T11:30:00Z'));
+      const date = etDateString();
+      const next = { ...SERVICE, technicianId: 'tech-1', technicianName: 'Alex Tech', scheduledDate: date,
+        windowStart: '10:00', windowEnd: '11:00' };
+      const later = { ...next, id: 'svc-2', windowStart: '11:00', windowEnd: '12:00' };
+      const reminder = { id: 'r1', status: 'active', reminderDate: date, reminderTime: '09:00', title: 'Restock' };
+      const onEdit = vi.fn();
+      const onEnRoute = vi.fn();
+      render(<MobileDispatchList mode="day" date={date} services={[later, next]} reminders={[reminder]}
+        compactDay inlineVisit={{ stop: next, notes: [] }} onOpenStopMenu={vi.fn()} onCreateSlot={vi.fn()}
+        onEdit={onEdit} onEnRoute={onEnRoute} />);
+      const cue = screen.getByText('Next visit');
+      const scheduled = within(cue.closest('[data-place-id]'));
+      const earlier = screen.getByText('Restock');
+      expect(earlier.compareDocumentPosition(cue) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.getAllByText('Open')[0].compareDocumentPosition(earlier) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      fireEvent.click(scheduled.getByRole('button', { name: 'Review visit' }));
+      expect(onEdit).toHaveBeenCalledWith(next);
+      expect(onEnRoute).not.toHaveBeenCalled();
+      fireEvent.click(scheduled.getByRole('button', { name: 'Tech En Route' }));
+      expect(onEnRoute).toHaveBeenCalledWith(next);
+      expect(onEdit).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps En route, rain and the technician visible today and exposes assignment for an unassigned visit', () => {
+    const date = etDateString();
+    const visit = { ...SERVICE, scheduledDate: date, technicianId: 'tech-1', technicianName: 'Alex Tech', rainAtStop: 65 };
+    const props = { date, mode: 'day', compactDay: true, onOpenStopMenu: vi.fn(), onEnRoute: vi.fn(),
+      technicians: [{ id: 'tech-1', name: 'Alex Tech' }], onProtocol: vi.fn() };
+    const { rerender } = render(<MobileDispatchList {...props} services={[visit]} />);
+    expect(screen.getByText(/Pest Control · Alex Tech/)).toBeVisible();
+    expect(screen.getByText('65% rain')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Tech En Route' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Protocol' })).toBeNull();
+    rerender(<MobileDispatchList {...props} services={[{ ...visit, technicianId: null, technicianName: null }]} />);
+    expect(screen.getByRole('button', { name: 'Assign technician' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Protocol' })).toBeVisible();
+  });
+
   it('offers technician assignment for an unassigned appointment and refreshes after success', async () => {
     const onRefresh = vi.fn();
     fetch.mockResolvedValue({ ok: true, json: async () => ({}) });
@@ -823,4 +869,21 @@ describe('MobileDispatchList stop menu entry (owner 2026-12-03)', () => {
     act(() => { vi.advanceTimersByTime(500); });
     expect(onOpenStopMenu).toHaveBeenCalledTimes(1);
   });
+});
+
+it.each([
+  ['available appointment', {}, true],
+  ['technician', { canAssign: false }, false],
+  ['offline snapshot', { offlineSnapshotAt: '2026-07-14' }, false],
+  ['previous day while switching', { dayReady: false }, false],
+  ['finished appointment', { services: [{ ...SERVICE, status: 'completed' }] }, false],
+])('offers the move sheet only for an eligible visit (%s)', (_, overrides, visible) => {
+  const move = vi.fn();
+  render(<MobileDispatchList mode="day" date="2026-07-15" services={[SERVICE]}
+    canAssign onReschedule={move} {...overrides} />);
+  const button = screen.queryByRole('button', { name: 'Reschedule Pat Sample' });
+  if (!visible) return expect(button).toBeNull();
+  fireEvent.click(button);
+  expect(move).toHaveBeenCalledExactlyOnceWith(SERVICE);
+  expect(fetch).not.toHaveBeenCalled();
 });

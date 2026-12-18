@@ -103,15 +103,19 @@ describe('fetchEngagement', () => {
       .rejects.toThrow(/malformed response body/);
   });
 
-  test('facebook VIDEO targets omit the Post-only shares field and report shares as not measured', async () => {
+  test('facebook VIDEO targets omit the Post-only shares field, report shares as not measured, and read video views', async () => {
     process.env.FACEBOOK_ACCESS_TOKEN = 't';
     const fetchFn = jest.fn(async (url) => {
+      if (url.includes('fields=views&')) {
+        expect(url).toContain('/v25.0/987?fields=views&');
+        return { ok: true, status: 200, json: async () => ({ id: '987', views: 122 }) };
+      }
       expect(url).toContain('/v25.0/987?fields=likes.summary(true),comments.summary(true)&');
       expect(url).not.toContain('shares');
       return { ok: true, status: 200, json: async () => ({ likes: { summary: { total_count: 5 } }, comments: { summary: { total_count: 2 } } }) };
     });
     await expect(Engagement.fetchEngagement({ platform: 'facebook', platformPostId: '987', mediaType: 'video' }, { fetchFn }))
-      .resolves.toEqual({ likes: 5, comments: 2, shares: null, reach: null, views: null, reachUnavailable: null });
+      .resolves.toEqual({ likes: 5, comments: 2, shares: null, reach: null, views: 122, reachUnavailable: null });
   });
 
   test('instagram: media fields + insights shares; an unavailable insight leaves shares null', async () => {
@@ -186,11 +190,12 @@ describe('reach and views', () => {
   const igShares = { data: [{ name: 'shares', values: [{ value: 4 }] }] };
 
   // Routes a Graph URL to a canned reply; records every URL asked.
-  function graph({ fbInsights, igInsights } = {}) {
+  function graph({ fbInsights, fbVideoViews, igInsights } = {}) {
     const urls = [];
     const fetchFn = jest.fn(async (url) => {
       urls.push(url);
       if (url.includes('/insights?metric=post_total_media_view_unique')) return fbInsights();
+      if (url.includes('?fields=views&')) return fbVideoViews ? fbVideoViews() : ok({ id: '123_456' });
       if (url.includes('/insights?metric=reach,views')) return igInsights();
       if (url.includes('/insights?metric=shares')) return ok(igShares);
       return ok(url.includes('like_count') ? igMedia : fbPost);
@@ -248,11 +253,36 @@ describe('reach and views', () => {
     expect(urls.join(' ')).not.toMatch(/impressions|plays|video_views/);
   });
 
-  test('a Facebook video target is not measured and asks Graph nothing for reach', async () => {
-    const { fetchFn, urls } = graph();
+  test('parseFacebookVideoViews handles positive counts, measured zero, and invalid/missing values', () => {
+    expect(Engagement.parseFacebookVideoViews({ id: '9', views: 122 })).toEqual({ reach: null, views: 122 });
+    expect(Engagement.parseFacebookVideoViews({ id: '9', views: '14' })).toEqual({ reach: null, views: 14 });
+    expect(Engagement.parseFacebookVideoViews({ id: '9', views: 0 })).toEqual({ reach: null, views: 0 });
+    expect(Engagement.parseFacebookVideoViews({ id: '9' })).toEqual({ reach: null, views: null });
+    expect(Engagement.parseFacebookVideoViews({ views: '' })).toEqual({ reach: null, views: null });
+    expect(Engagement.parseFacebookVideoViews({ views: '   ' })).toEqual({ reach: null, views: null });
+    expect(Engagement.parseFacebookVideoViews({ views: false })).toEqual({ reach: null, views: null });
+    expect(Engagement.parseFacebookVideoViews({ views: -3 })).toEqual({ reach: null, views: null });
+    expect(Engagement.parseFacebookVideoViews({ views: 'many' })).toEqual({ reach: null, views: null });
+  });
+
+  test('a Facebook video target reads views from ?fields=views without calling /insights; errors never fail likes', async () => {
+    const { fetchFn, urls } = graph({ fbVideoViews: () => ok({ id: '123_456', views: 267 }) });
     const counts = await Engagement.fetchEngagement({ ...fbTarget, mediaType: 'video' }, { fetchFn });
-    expect(counts).toMatchObject({ reach: null, views: null, reachUnavailable: null });
+    expect(counts).toEqual({ likes: 8, comments: 1, shares: null, reach: null, views: 267, reachUnavailable: null });
     expect(urls.some((u) => u.includes('/insights'))).toBe(false);
+    expect(urls.filter((u) => u.includes('?fields=views&'))).toHaveLength(1);
+
+    const missing = graph({ fbVideoViews: () => ok({ id: '123_456' }) });
+    await expect(Engagement.fetchEngagement({ ...fbTarget, mediaType: 'video' }, { fetchFn: missing.fetchFn }))
+      .resolves.toMatchObject({ likes: 8, comments: 1, shares: null, reach: null, views: null, reachUnavailable: null });
+
+    const unsupported = graph({ fbVideoViews: () => refuse(400, '(#100) Tried accessing nonexisting field (views)') });
+    await expect(Engagement.fetchEngagement({ ...fbTarget, mediaType: 'video' }, { fetchFn: unsupported.fetchFn }))
+      .resolves.toMatchObject({ likes: 8, comments: 1, reach: null, views: null, reachUnavailable: 'unsupported' });
+
+    const flaky = graph({ fbVideoViews: () => refuse(503, 'Service temporarily unavailable') });
+    await expect(Engagement.fetchEngagement({ ...fbTarget, mediaType: 'video' }, { fetchFn: flaky.fetchFn }))
+      .resolves.toMatchObject({ likes: 8, comments: 1, reach: null, views: null, reachUnavailable: 'error' });
   });
 
   test('an unsupported metric or a permission error leaves reach and views null; likes and shares still sync', async () => {
@@ -376,6 +406,21 @@ describe('reach and views', () => {
       await Engagement.syncRecentEngagement({ fetchFn });
       expect(stored['p1|facebook']).toMatchObject({ reach: 0, views: 0 });
       expect(stored['p1|instagram']).toMatchObject({ reach: 0, views: null });
+    });
+
+    test('Facebook video views upsert cleanly and retain prior views when a later sweep errors', async () => {
+      fakeDb([{ id: 'v1', platforms_posted: [
+        { platform: 'facebook', postId: '4522199998044808', success: true, mediaType: 'video' },
+      ] }]);
+      const first = graph({ fbVideoViews: () => ok({ id: '4522199998044808', views: 122 }) });
+      await Engagement.syncRecentEngagement({ fetchFn: first.fetchFn });
+      expect(stored['v1|facebook']).toMatchObject({ likes_count: 8, shares_count: null, reach: null, views: 122 });
+      expect(reachWarnings()).toHaveLength(0);
+
+      const second = graph({ fbVideoViews: () => refuse(503, 'down') });
+      await Engagement.syncRecentEngagement({ fetchFn: second.fetchFn });
+      expect(stored['v1|facebook']).toMatchObject({ likes_count: 8, reach: null, views: 122 });
+      expect(reachWarnings()).toHaveLength(1);
     });
   });
 });

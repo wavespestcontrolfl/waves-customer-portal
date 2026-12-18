@@ -137,7 +137,59 @@ describe('flagCallBookingRain', () => {
 
   test('peakChance reads the visit hours plus the drying tail', () => {
     expect(_test.peakChance(HOURLY, { date: D1, start: '12:00', end: '13:00' })).toBe(85);
+    expect(_test.peakChance(HOURLY, { date: D1, start: '10:00', end: '11:00' }, 4)).toBe(85);
     expect(_test.peakChance(HOURLY, { date: D1, start: '08:00', end: '09:00' })).toBe(10);
     expect(_test.peakChance([], { date: D1, start: '08:00', end: '09:00' })).toBeNull();
+  });
+
+  test('lawn phone booking flags rain 3-4 hours after visit end while pest keeps 2 hours', async () => {
+    // Rain starts at 14:00 (3 hours after a 10:00-11:00 visit ends).
+    const pestRun = run({ windowStart: '10:00', windowEnd: '11:00' });
+    expect(await pestRun.result).toEqual({ flagged: false, reason: 'not_wet' });
+
+    const lawnRun = run({
+      visit: visit({ service_type: 'Every 6 Weeks Lawn Care Service' }),
+      catalogRow: { service_key: 'lawn_care_6wk' },
+      windowStart: '10:00',
+      windowEnd: '11:00',
+    });
+    expect(await lawnRun.result).toEqual({ flagged: true, reason: 'wet', peak: 85 });
+    expect(lawnRun.notifyAdmin).toHaveBeenCalledTimes(1);
+    expect(lawnRun.notifyAdmin.mock.calls[0][2].detail).toContain('through 4 hours after it ends.');
+  });
+
+  test('lawn phone booking keeps 4h post-visit forecast check and ignores rain that stopped before visit start', async () => {
+    const today = new Date('2026-12-14T22:00:00Z'); // 17:00 EST Dec 14
+    const hourly = [];
+    for (const d of ['2026-12-14', '2026-12-15', '2026-12-16']) {
+      for (let h = 0; h < 24; h += 1) {
+        // Heavy rain ending Dec 15 08:00 (2h BEFORE 10:00 visit) + storm at 20:00 (9h AFTER: outside 4h tail).
+        const rainChance = (d === '2026-12-15' && (h === 8 || h === 20)) ? 90 : 5;
+        hourly.push({ startTime: `${d}T${String(h).padStart(2, '0')}:00:00-05:00`, rainChance });
+      }
+    }
+    const notFlagged = run({
+      today,
+      scheduledDate: '2026-12-15',
+      windowStart: '10:00',
+      windowEnd: '11:00',
+      visit: visit({ service_type: 'One-Time Lawn Care Service', lat: 27.3364, lng: -82.5307 }),
+      catalogRow: { service_key: 'lawn_care_one_time' },
+    }, { hourlyRain: async () => hourly });
+    expect(await notFlagged.result).toEqual({ flagged: false, reason: 'not_wet' });
+    expect(notFlagged.notifyAdmin).not.toHaveBeenCalled();
+
+    // Rain 3 hours AFTER visit end (14:00, inside 4h lawn spray tail) IS still flagged.
+    const wetAfter = hourly.map((row) => (row.startTime.startsWith('2026-12-15T14') ? { ...row, rainChance: 85 } : row));
+    const flagged = run({
+      today,
+      scheduledDate: '2026-12-15',
+      windowStart: '10:00',
+      windowEnd: '11:00',
+      visit: visit({ service_type: 'One-Time Lawn Care Service', lat: 27.3364, lng: -82.5307 }),
+      catalogRow: { service_key: 'lawn_care_one_time' },
+    }, { hourlyRain: async () => wetAfter });
+    expect(await flagged.result).toEqual({ flagged: true, reason: 'wet', peak: 85 });
+    expect(flagged.notifyAdmin).toHaveBeenCalledTimes(1);
   });
 });

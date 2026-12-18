@@ -24,6 +24,7 @@ describe('adminRoutePreload', () => {
     expect(routePreloadKeyForPath('/admin/pipeline')).toBe('quotes');
     expect(routePreloadKeyForPath('/admin/estimates')).toBe('quotes');
     expect(routePreloadKeyForPath('/admin/customers')).toBe('customers');
+    expect(routePreloadKeyForPath('/admin/more')).toBe('menu');
     expect(routePreloadKeyForPath('/admin/today')).toBe('today');
     expect(routePreloadKeyForPath('/admin', { isMobile: true })).toBe('schedule');
     expect(routePreloadKeyForPath('/admin', { isMobile: false })).toBe('dashboard');
@@ -58,6 +59,7 @@ describe('adminRoutePreload', () => {
       messages: [vi.fn(() => Promise.resolve())],
       quotes: [vi.fn(() => Promise.resolve())],
       customers: [vi.fn(() => Promise.resolve())],
+      menu: [vi.fn(() => Promise.resolve())],
     };
     let scheduledCb = null;
     const cancelIdle = vi.fn();
@@ -118,4 +120,9 @@ describe('adminRoutePreload', () => {
       vi.stubGlobal('sessionStorage', prevStorage);
     }
   });
+});
+
+it.each(['slow-2g', '2g', '3g'])('keeps daily background chunks off %s connections', effectiveType => {
+  expect(canIdlePrefetch({ onLine: true, connection: { effectiveType } })).toBe(false);
+  expect(canIdlePrefetch({ onLine: true, connection: { effectiveType: '4g' } })).toBe(true);
 });

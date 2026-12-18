@@ -10,6 +10,21 @@ const SERVER_OWNED_PREF_KEYS = [
   // The phones the signed-in holder's own portal contacts save listed for contact login
   // (GATE_CONTACT_LOGIN_HOLDER_ONLY): written only by that save, never client-writable.
   'login_attested_phone_keys',
+  // Third-party slot phones (e.g. realtor/lender arranger on a buyer-created account)
+  // that may receive appointment texts but may never use contact login unless the
+  // account holder explicitly attests them in the portal.
+  'no_login_slot_phone_keys',
+  // Promoted calling buyer-agent slot phones authorized to receive appointment
+  // notices (without contact login, reports, or holder tracker links); separates
+  // buyer-arranger callers from seller/non-caller real_estate_agent slots.
+  'promoted_caller_slot_phone_keys',
+  // SMS auto-linked household slots (GATE_SMS_HOUSEHOLD_AUTO_LINK): stays voice-isolated
+  // across portal preference saves and estimate acceptance until office-confirmed.
+  'auto_linked_sms_slot_phones',
+  // Unconfirmed SMS auto-linked household contacts (GATE_SMS_HOUSEHOLD_AUTO_LINK):
+  // stored only in server-owned prefs (never written to service_contact*_phone until
+  // staff confirm), preserved across portal preference saves and estimate acceptance.
+  'auto_linked_sms_contacts',
 ];
 
 // `next` with every server-owned key carried over from `raw` (the stored blob).

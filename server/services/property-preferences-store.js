@@ -298,6 +298,7 @@ async function foldSameAddressPromotionOverrides(trx, customerId, newPrimaryId) 
 
 module.exports = {
   hydrateJsonFields,
+  mergeEffectiveSecondary,
   resolveTargetProperty,
   readEffectivePreferences,
   readEffectiveSecondaryForUpdate,

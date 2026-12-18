@@ -32,8 +32,8 @@ function FieldViewRow({ navigation }) {
     if (saved === true && on) void warmFieldViewLanding({ again: true });
   };
   return (
-    <section className="mt-2">
-      <ul className="list-none pl-0 my-0 bg-white border-y border-hairline border-zinc-200 divide-y divide-zinc-200/70">
+    <section className="mt-3">
+      <ul className="admin-waves-panel overflow-hidden list-none pl-0 my-0 divide-y divide-zinc-200/70">
         <li className="flex items-center gap-3 px-4 py-3">
           <div className="min-w-0 flex-1">
             <div id="field-view-label" className="text-14 text-zinc-900">Field view</div>
@@ -58,8 +58,8 @@ function DarkModeRow({ navigation }) {
     setNotSaved(saved === false);
   };
   return (
-    <section className="mt-2">
-      <ul className="list-none pl-0 my-0 bg-white border-y border-hairline border-zinc-200 divide-y divide-zinc-200/70">
+    <section className="mt-3">
+      <ul className="admin-waves-panel overflow-hidden list-none pl-0 my-0 divide-y divide-zinc-200/70">
         <li className="flex items-center gap-3 px-4 py-3">
           <div className="min-w-0 flex-1">
             <div id={labelId} className="text-14 text-zinc-900">Dark mode</div>
@@ -117,13 +117,12 @@ export default function MorePage() {
 
       {navigation && menu && (
         <>
-          <UiSurface className="space-y-1 border-y border-zinc-200 py-3" density="comfortable">
+          <UiSurface className="admin-waves-panel space-y-1 p-2.5" density="comfortable">
             <PinnedWorkspaceLinks source="more" />
             {menu.quickAccess.length > 0 && (
               <section aria-label="Quick access" className="mb-2">
-                {menu.quickAccess.map((item) => (
-                  <MenuItemRow key={item.id} item={item} active={navigation.selection.itemId === item.id} />
-                ))}
+                <h2 className="admin-nav-section-label m-0 px-3 pb-1 pt-1 text-14 font-medium">Quick access</h2>
+                {menu.quickAccess.map((item) => <MenuItemRow key={item.id} item={item} active={navigation.selection.itemId === item.id} />)}
               </section>
             )}
             {menu.businessGroups.length > 0 && (
@@ -136,7 +135,7 @@ export default function MorePage() {
           </UiSurface>
 
           {menu.systemLinks.length > 0 && (
-            <UiSurface className="mt-2 space-y-1 border-y border-zinc-200 py-2" density="comfortable">
+            <UiSurface className="admin-waves-panel mt-3 space-y-1 p-2.5" density="comfortable">
               <section aria-label="System">
                 {menu.systemLinks.map((item) => (
                   <MenuItemRow key={item.id} item={item} active={navigation.selection.itemId === item.id} />
@@ -171,8 +170,8 @@ export default function MorePage() {
       {navigation && currentRole === "admin" && <FieldViewRow navigation={navigation} />}
       {navigation && <DarkModeRow navigation={navigation} />}
 
-      <section className="mt-6">
-        <ul className="list-none pl-0 my-0 bg-white border-y border-hairline border-zinc-200 divide-y divide-zinc-200/70">
+      <section className="mt-4">
+        <ul className="admin-waves-panel overflow-hidden list-none pl-0 my-0 divide-y divide-zinc-200/70">
           {outletContext?.user?.name && (
             <li className="flex items-center gap-3 px-4 h-14 text-14 text-zinc-600">
               <User size={20} strokeWidth={1.75} className="shrink-0" aria-hidden />

@@ -43,7 +43,7 @@ describe('intake source-evidence wiring', () => {
   });
 });
 
-describePg('intake source evidence SQL (PostgreSQL 16)', () => {
+describePg('intake source evidence SQL (PostgreSQL 16–18)', () => {
   let db;
 
   beforeAll(async () => {
@@ -53,7 +53,7 @@ describePg('intake source evidence SQL (PostgreSQL 16)', () => {
     }
     db = knexFactory({ client: 'pg', connection, pool: { min: 0, max: 1 } });
     const version = Number((await db.raw("SELECT current_setting('server_version_num')::int AS version")).rows[0].version);
-    if (version < 160000 || version >= 170000) throw new Error(`Expected PostgreSQL 16, got ${version}`);
+    if (version < 160000 || version >= 190000) throw new Error(`Expected PostgreSQL 16–18, got ${version}`);
   });
 
   afterAll(async () => { if (db) await db.destroy(); });

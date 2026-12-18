@@ -456,7 +456,9 @@ async function runOpenBlocksAlert({ conn = db, now = new Date() } = {}) {
     bell: true,
     dedupeKey: key,
     detail: fresh ? detail : `${detail}\nThe night re-plan left no numbers this morning, so days with two or more stops are not listed.`,
-    metadata: { openMin: sum.totalMin, slots: sum.slots, freedMin: sum.freedMin, blocks: sum.blocks.length, replayed: sum.replayed, pickDiffers: sum.pickDiffers, fill: fillMetadata(fill, listed), rain: rainMetadata(rain) },
+    // Owner 2026-12-15 ("ok go", Noise Factory Shutdown): keep daily open-hours
+    // summaries in Activity (and on the Open Hours board) without ringing the main bell.
+    metadata: { feed: 'activity', openMin: sum.totalMin, slots: sum.slots, freedMin: sum.freedMin, blocks: sum.blocks.length, replayed: sum.replayed, pickDiffers: sum.pickDiffers, fill: fillMetadata(fill, listed), rain: rainMetadata(rain) },
   });
   // notifyAdmin answers null when its write fails. Then no morning row exists: keep the earlier rows open and fail
   // the tick, so job health shows it (pre-push audit, tune PR). A dedupe hit answers the open row, with its id.

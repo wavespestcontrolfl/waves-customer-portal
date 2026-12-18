@@ -3,3 +3,27 @@
 .estimate-builder [data-ui-text-action] {
   scroll-margin-block: 100px;
 }
+
+.estimate-builder .estimate-sections {
+  margin-bottom: 20px;
+}
+@media (max-width: 767px) {
+  .admin-shell-v2 .estimate-builder .estimate-sections {
+    position: sticky;
+    /* The scrolling main already has top padding for the phone header. */
+    top: -16px;
+    z-index: 4;
+    display: grid;
+    grid-template-columns: 1.3fr 1.1fr 1fr 1fr;
+    box-shadow: var(--waves-shadow-bar);
+  }
+  .admin-shell-v2 .estimate-sections .ui-workspace-nav-action {
+    min-width: 0;
+    min-height: 44px;
+    padding-inline: 1px;
+    white-space: normal;
+  }
+  .estimate-builder .estimate-workflow-section {
+    scroll-margin-top: 48px;
+  }
+}

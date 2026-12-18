@@ -1059,3 +1059,61 @@ describe('a copied Zelle offer is on target only for Zelle or a generic how-to-p
     expect(c.copiesOffTarget([Z], i)).toBe(true);
   });
 });
+
+describe('GATE_PAYMENT_DECLINE_DIAGNOSIS — dark by default, deterministic Class A/B/C sentences when live', () => {
+  const prev = process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
+  afterEach(() => {
+    if (prev === undefined) delete process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
+    else process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS = prev;
+  });
+
+  const failedWalletRow = row({
+    id: 'p-wallet',
+    amount: 55.02,
+    status: 'failed',
+    payment_date: '2026-12-03',
+    metadata: {
+      stripe_decline: {
+        decline_code: 'invalid_account',
+        network_decline_code: '46',
+        wallet_type: 'apple_pay',
+        card_last4: '6412',
+        pm_created_at: '2026-08-05T14:00:00.000Z',
+      },
+    },
+  });
+
+  test('gate OFF keeps legacy payment_failed sentence byte-identical', () => {
+    delete process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
+    const out = c.renderPaymentStatusSentences({ billing: billing({ recentPayments: [failedWalletRow] }) }, { today: '2026-12-04' });
+    const failed = out.find((s) => s.kind.startsWith('payment_failed'));
+    expect(failed).toEqual({
+      kind: 'payment_failed',
+      text: 'A $55.02 card payment attempt on Dec 3, 2026 did not go through.',
+    });
+  });
+
+  test('gate ON renders Class A wallet diagnosis, masks Class C and insufficient_funds to Class B, round-trips SHAPES, and enforces verbatim copy', () => {
+    process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS = 'true';
+    const rendered = c.renderPaymentStatusSentences({ billing: billing({ recentPayments: [failedWalletRow] }) }, { today: '2026-12-04' });
+    const diag = rendered.find((s) => s.kind === 'payment_failed_diagnosed');
+    expect(diag).toBeDefined();
+    expect(diag.text).toBe(
+      'A $55.02 card payment attempt on Dec 3, 2026 did not go through. The card ending in 6412 was saved through Apple Pay in August 2026; wallet cards stop working when a phone or card is replaced. Re-entering your card on your pay link fixes it.',
+    );
+    expect(c.SHAPES.payment_failed_diagnosed.test(diag.text)).toBe(true);
+    const block = `SERVICE HISTORY\nBILLING:\n${c.renderPaymentStatusLines(rendered).join('\n')}\nPENDING ESTIMATE: None`;
+    expect(c.sentencesFromFactsBlock(block)).toEqual(rendered);
+    expect(c.checkPaymentStatusReply({ reply: diag.text, sentences: [diag.text], inboundText: 'Why did my card fail?' }).ok).toBe(true);
+    expect(c.checkPaymentStatusReply({ reply: 'Your card was declined because of fraud.', sentences: [diag.text], inboundText: 'Why did my card fail?' }).ok).toBe(false);
+
+    // Class C (fraudulent) and insufficient_funds stay byte-identical to Class B in automated SMS sentences
+    const classCRow = row({ id: 'p-c', amount: 55.02, status: 'failed', payment_date: '2026-12-03', metadata: { stripe_decline: { decline_code: 'fraudulent' } } });
+    const fundsRow = row({ id: 'p-f', amount: 55.02, status: 'failed', payment_date: '2026-12-03', metadata: { stripe_decline: { decline_code: 'insufficient_funds' } } });
+    const classCText = c.renderPaymentStatusSentences({ billing: billing({ recentPayments: [classCRow] }) }, { today: '2026-12-04' }).find((s) => s.kind === 'payment_failed_diagnosed').text;
+    const fundsText = c.renderPaymentStatusSentences({ billing: billing({ recentPayments: [fundsRow] }) }, { today: '2026-12-04' }).find((s) => s.kind === 'payment_failed_diagnosed').text;
+    expect(classCText).toBe('A $55.02 card payment attempt on Dec 3, 2026 did not go through. Your bank declined it. Banks do not tell us why.');
+    expect(fundsText).toBe(classCText);
+    expect(c.SHAPES.payment_failed_diagnosed.test(classCText)).toBe(true);
+  });
+});

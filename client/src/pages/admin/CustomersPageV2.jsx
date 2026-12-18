@@ -1,3 +1,5 @@
+import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 // client/src/pages/admin/CustomersPageV2.jsx
@@ -35,8 +37,8 @@ import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 // - Quick-add (POST /admin/customers) — phone duplicate check returns
 //   409. Confirm the modal surfaces the conflict cleanly with a
 //   "merge with existing?" path or a clear error.
-import { Suspense, useState, useEffect, useRef, useId } from "react";
-import { useLocation, useSearchParams, useNavigate } from "react-router-dom";
+import { Fragment, Suspense, useState, useEffect, useRef, useId } from "react";
+import { useLocation, useSearchParams, useNavigate, useOutletContext } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminTableViews } from "../../hooks/useAdminTableViews";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
@@ -1025,19 +1027,23 @@ function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin }) 
   );
 }
 
+function PhoneListOptions({ children }) {
+  return (
+    <details className="customer-list-options">
+      <summary className="u-focus-ring">List options</summary>
+      <div className="flex flex-wrap items-end gap-2 py-2">{children}</div>
+    </details>
+  );
+}
+
 function CustomerDirectoryToolbar({
-  enabled,
-  search,
-  onSearchChange,
-  activeFilterCount,
-  onFilter,
-  sortDir,
-  onSortDirChange,
+  isMobile, enabled,
+  search, onSearchChange,
+  activeFilterCount, onFilter,
+  sortDir, onSortDirChange,
   workspaceMode,
-  visibleColumns,
-  onVisibleColumnsChange,
-  savedViewController,
-  onApplySavedView,
+  visibleColumns, onVisibleColumnsChange,
+  savedViewController, onApplySavedView,
   onReset,
 }) {
   const filterButton = (
@@ -1078,6 +1084,7 @@ function CustomerDirectoryToolbar({
     );
   }
 
+  const Options = isMobile ? PhoneListOptions : Fragment;
   return (
     <div className="mb-4">
       <TableToolbar
@@ -1089,6 +1096,7 @@ function CustomerDirectoryToolbar({
         canReset={Boolean(search.trim()) || activeFilterCount > 0}
       >
         {filterButton}
+        <Options>
         <Field label="Sort" className="w-40">
           <Select
             aria-label="Customers sort"
@@ -1114,6 +1122,7 @@ function CustomerDirectoryToolbar({
             onApply={onApplySavedView}
           />
         )}
+        </Options>
       </TableToolbar>
     </div>
   );
@@ -1249,10 +1258,55 @@ function customerSortValue(customer, key) {
   return (customer[key] || "").toString().toLowerCase();
 }
 
+function localDirectoryMatches(customers, term) {
+  const digits = /^[+()\d. -]+$/.test(term) ? term.replace(/\D/g, "") : "";
+  return customers.filter((c) => c.id && !c.approximate && (
+    [c.firstName, c.lastName].join(" ").toLowerCase().includes(term)
+    || directoryAddress(c).toLowerCase().includes(term)
+    || (digits.length >= 3 && String(c.phone || "").replace(/\D/g, "").includes(digits))
+  )).slice(0, 5);
+}
+
+function DirectoryPreview({ place, customers, search, onOpen }) {
+  const term = search.trim().toLowerCase();
+  const status = place ? "Updating customers…" : term ? "Searching customers…" : "Loading customers…";
+  const matches = !place && term.length >= 2 ? localDirectoryMatches(customers, term) : [];
+  if (!matches.length) return (
+    <PhoneListPreview place={place} status={status} fallbackName="Customer">
+      <PhoneListLoading>{status}</PhoneListLoading>
+    </PhoneListPreview>
+  );
+  // Only IDs from the mounted directory can navigate. Never give a saved
+  // tab preview or a pending search access to contact or edit actions.
+  return <section aria-label="From this list" aria-busy="true" className="admin-waves-panel px-3 py-2">
+    <div role="status" className="text-14 text-ink-secondary py-1">{status}</div>
+    {matches.map((c) => (
+      <button key={c.id} type="button" onClick={() => onOpen(c.id)}
+        className="flex w-full min-h-11 cursor-pointer appearance-none items-center gap-3 rounded-lg border-0 bg-transparent px-1 py-3 text-left u-focus-ring">
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          <span className="block text-16 font-medium text-ink-primary">{[c.firstName, c.lastName].join(" ").trim() || c.companyName || "Customer"}</span>
+          <span className="block text-14 text-ink-secondary">{directoryAddress(c) || c.phone}</span>
+        </span>
+        <span className="shrink-0 rounded-full bg-[#ffd700] px-3 py-2 text-14 font-medium text-[#04395e]">View profile</span>
+      </button>
+    ))}
+  </section>;
+}
+
+// Suppress previous results on filter, account, sort or view changes.
+// The first entry of the directory key is the search string.
+function sameDirectory(previous, current) {
+  return previous && JSON.stringify(JSON.parse(previous).slice(1)) === JSON.stringify(JSON.parse(current).slice(1));
+}
+
+function directoryCount(exact, suggested) {
+  const count = (n, label) => `${n} ${label}${n === 1 ? "" : "s"}`;
+  return suggested > 0 ? `${exact} exact · ${count(suggested, "suggestion")}` : count(exact, "result");
+}
+
 function CustomerDirectoryView({
-  view,
-  totalCustomers,
-  approximateCount,
+  preview, view,
+  totalCustomers, approximateCount,
   workspaceMode,
   isMobile,
   sortBy,
@@ -1302,11 +1356,9 @@ function CustomerDirectoryView({
             onDraftActiveChange={onDraftActiveChange}
           />
         )}
-        {" "}
+        {preview || <>
         <div className="u-nums text-ui-caption text-ink-tertiary text-right mb-3 mt-3">
-          {approximateCount > 0
-            ? `${totalCustomers} exact · ${approximateCount} suggestion${approximateCount !== 1 ? "s" : ""}`
-            : `${totalCustomers} result${totalCustomers !== 1 ? "s" : ""}`}
+          {directoryCount(totalCustomers, approximateCount)}
         </div>
         {/* Desktop table header */}
         {!workspaceMode && !isMobile && (
@@ -1395,6 +1447,7 @@ function CustomerDirectoryView({
                     return (
                       <div
                         data-customer-id={c.id}
+                        data-place-id={c.id} data-place-name={[c.firstName, c.lastName].filter(Boolean).join(" ")}
                         className="bg-white border-hairline border-zinc-200 rounded-sm px-3 flex items-center gap-3"
                         style={{ height: 64 }}
                       >
@@ -1627,6 +1680,7 @@ function CustomerDirectoryView({
             </Button>{" "}
           </div>
         )}
+        </>}
       </>
     )
   );
@@ -2122,6 +2176,57 @@ function navigationDiscardsDraft(current, target, { draftActive, isAdmin }) {
 // page has never heard of, …).
 const ELSEWHERE_PATHNAME = "elsewhere";
 
+function useDirectoryState(options, {
+  outlet, savedList, tableState, query, settledQuery, view, loading, editingId, customers, onOpen,
+  isMobile, loadCustomers, loadPipeline, page, setPage, tableControlsEnabled, loadAbortRef, loadSeqRef,
+}) {
+  const previousCustomerViewRef = useRef(view);
+
+  // Start the first Directory read next tick. StrictMode can cancel the
+  // throwaway mount, and search and filter edits still share one debounce.
+  useEffect(() => {
+    const previousView = previousCustomerViewRef.current;
+    previousCustomerViewRef.current = view;
+    if (view === "pipeline") {
+      loadPipeline();
+      return undefined;
+    }
+    // Legacy and overlay Directory reset to page one after a non-directory
+    // view. Do the state transition first so the effect owns the one request.
+    if (view === "directory" && previousView !== "directory"
+      && !tableControlsEnabled && page !== 1) {
+      setPage(1);
+      return undefined;
+    }
+    const t = setTimeout(() => {
+      // Restored Directory state owns its first requested page. Non-directory
+      // views keep their existing single-batch page-one contract.
+      loadCustomers(view === "directory" ? page : 1);
+    }, view === "directory" && loadSeqRef.current === 0 ? 0 : isMobile && view === "directory" ? 100 : 300);
+    return () => {
+      clearTimeout(t);
+      // Invalidate the old result as soon as the query changes, including
+      // the interval before the replacement request starts.
+      if (loadAbortRef.current) {
+        loadSeqRef.current += 1;
+        loadAbortRef.current.abort();
+      }
+    };
+  }, [query]);
+
+  const pending = isMobile && options.active && settledQuery !== query;
+  const ready = !pending && options.ready;
+  useTabReady("customers", options.active, ready);
+  useAdminTableScroll({ ...options, ready });
+  const place = savedList?.options.query === query ? savedList : null;
+  usePhoneListPosition(outlet, "customers", place, options.active && ready, { query, tableState });
+  return {
+    initialLoad: !pending && view !== "pipeline" && loading,
+    preview: pending && !editingId && <DirectoryPreview place={place} onOpen={onOpen}
+      customers={sameDirectory(settledQuery, query) ? customers : []} search={tableState.search} />,
+  };
+}
+
 export default function CustomersPageV2() {
   const isMobile = useIsMobile();
   const navigate = useNavigate();
@@ -2132,6 +2237,7 @@ export default function CustomersPageV2() {
   const [pipelineLoading, setPipelineLoading] = useState(false);
   const [pipelineError, setPipelineError] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [settledQuery, setSettledQuery] = useState(null);
   const [error, setError] = useState(null);
   // Map only: a page after the first failed; the rows read so far stay shown.
   const [mapPartialError, setMapPartialError] = useState(null);
@@ -2177,6 +2283,10 @@ export default function CustomersPageV2() {
     explicitHealthRisk,
     explicitHomeNotes,
   } = customerTableMode(searchParams, customerRoute);
+  const directoryActive = view === "directory" && !selected360Id && !isNewCustomerRoute;
+  const context = useOutletContext();
+  const outlet = location.search ? null : context;
+  const savedList = usePhoneListReturn(outlet, "customers", directoryActive);
   const customerProfileRoute = customerRoute.comms
     ? { initialTab: "comms", tabKey: location.key }
     : CUSTOMER_OVERVIEW_ROUTE;
@@ -2186,7 +2296,7 @@ export default function CustomersPageV2() {
     defaults: CUSTOMER_TABLE_VIEW_DEFAULTS,
     normalize: normalizeCustomerTableViewState,
     initialState: (loaded) => {
-      let next = loaded;
+      let next = savedList?.options.tableState ?? loaded;
       if (explicitHealthRisk) {
         const changed = next.healthFilters.healthRisk !== explicitHealthRisk;
         next = {
@@ -2292,14 +2402,7 @@ export default function CustomersPageV2() {
     setSearchParams(nextParams);
   };
 
-  // The URL is the sole owner of view and selection, including back/forward
-  // and links opened while this page remains mounted.
-  // True once the first customer fetch has resolved. Gates the full-page
-  // "Loading customers…" screen so it only shows on initial load — never on
-  // a search/filter refetch. Without this, narrowing a search to zero
-  // results (customers.length === 0) made the next keystroke swap the whole
-  // page for the loading screen, unmounting the search input and dropping
-  // keyboard focus mid-type.
+  // A refetch must never unmount the search field, even after zero results.
   const hasLoadedRef = useRef(false);
 
   const openAddCustomer = (preset = null) => {
@@ -2556,6 +2659,7 @@ export default function CustomersPageV2() {
           setPage(responseTotalPages);
           return;
         }
+        setSettledQuery(customerQueryKey);
         hasLoadedRef.current = true;
         setCustomers(Array.isArray(data) ? data : data.customers || []);
         setMapPartialError(data.partialError || null);
@@ -2572,6 +2676,7 @@ export default function CustomersPageV2() {
         setTotalCustomers(0);
         setApproximateCount(0);
         setTotalPages(1);
+        setSettledQuery(customerQueryKey);
         setError(e);
         setLoading(false);
       });
@@ -2661,34 +2766,6 @@ export default function CustomersPageV2() {
     savedViewApplication,
   ]);
 
-  const previousCustomerViewRef = useRef(view);
-
-  // Single debounced effect — one fetch per page/filter/search/view change.
-  // StrictMode's mount→cleanup→mount double-fire is absorbed by the
-  // setTimeout cleanup, so dev-mode mount no longer stacks duplicate
-  // `/admin/customers` requests.
-  useEffect(() => {
-    const previousView = previousCustomerViewRef.current;
-    previousCustomerViewRef.current = view;
-    if (view === "pipeline") {
-      loadPipeline();
-      return undefined;
-    }
-    // Legacy and overlay Directory reset to page one after a non-directory
-    // view. Do the state transition first so the effect owns the one request.
-    if (view === "directory" && previousView !== "directory"
-      && !tableControlsEnabled && page !== 1) {
-      setPage(1);
-      return undefined;
-    }
-    const t = setTimeout(() => {
-      // Restored Directory state owns its first requested page. Non-directory
-      // views keep their existing single-batch page-one contract.
-      loadCustomers(view === "directory" ? page : 1);
-    }, 300);
-    return () => clearTimeout(t);
-  }, [customerQueryKey]);
-
   const handleSort = (key) => {
     setTableState((current) => ({
       ...current,
@@ -2699,14 +2776,18 @@ export default function CustomersPageV2() {
     }));
   };
 
-  useAdminTableScroll({
+  const directory = useDirectoryState({
     enabled: savedViewController.available,
-    active: view === "directory" && !selected360Id && !isNewCustomerRoute,
+    active: directoryActive,
     ready: !loading && !error,
     scope: savedViewController.storageKey,
     scrollTop: tableState.scrollTop,
     onScroll: (value) => setTableState((current) => ({ ...current, scrollTop: value })),
     resetKey: JSON.stringify([customerQueryKey, page]),
+  }, {
+    outlet, savedList, tableState, query: customerQueryKey, view, editingId, customers, onOpen: guardedOpenCustomerProfile,
+    isMobile, settledQuery, loadCustomers, loadPipeline, page, setPage, tableControlsEnabled, loadAbortRef, loadSeqRef,
+    loading: loading && !hasLoadedRef.current,
   });
 
   const handleDeleteCustomer = async (customerId, customerName) => {
@@ -2763,7 +2844,7 @@ export default function CustomersPageV2() {
     });
   }
 
-  if (view !== "pipeline" && loading && !hasLoadedRef.current) {
+  if (directory.initialLoad) {
     return (
       <div className="p-16 text-center text-ui-body text-ink-secondary">
         Loading customers…
@@ -2884,7 +2965,7 @@ export default function CustomersPageV2() {
           {attachNotice && (
             <div
               role="status"
-              className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[130] rounded-sm bg-zinc-900 text-white text-ui-body px-4 py-2 shadow-lg"
+              className="fixed left-1/2 -translate-x-1/2 z-[130] rounded-sm bg-zinc-900 text-white text-ui-body px-4 py-2 shadow-lg" style={{ bottom: "var(--admin-float-bottom, 16px)" }}
             >
               {attachNotice}
             </div>
@@ -2901,6 +2982,7 @@ export default function CustomersPageV2() {
       />
       {view === "directory" && (
         <CustomerDirectoryToolbar
+          isMobile={isMobile}
           enabled={tableControlsEnabled}
           search={search}
           onSearchChange={setSearch}
@@ -2969,6 +3051,7 @@ export default function CustomersPageV2() {
       </div>
       {/* ======================= DIRECTORY ======================= */}
       <CustomerDirectoryView
+        preview={directory.preview}
         view={view}
         totalCustomers={totalCustomers}
         approximateCount={approximateCount}

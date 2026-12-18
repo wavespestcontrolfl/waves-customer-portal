@@ -557,6 +557,8 @@ describe('the 15-minute push (no gate)', () => {
       LEAD_STAMPS,
       require('../services/lead-call-reminder').__private.STAMP,
       require('../services/voicemail-callback-reminder').__private.STAMP,
+      require('../services/draft-review-reminder').__private.STAMP,
+      require('../services/draft-review-reminder').__private.DRAFT_STAMPS,
     ].sort());
   });
 

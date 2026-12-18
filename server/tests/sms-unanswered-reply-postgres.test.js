@@ -76,7 +76,8 @@ postgres('unanswered-text reply sweep on PostgreSQL', () => {
     await trx.raw('CREATE SCHEMA ??', [schema]);
     for (const table of ['sms_log', 'agent_decisions', 'message_drafts', 'call_log', 'scheduled_services', 'customers', 'estimates', 'invoices',
       'property_preferences', 'payment_methods', 'payments', 'service_records', 'lawn_assessments',
-      'reschedule_log', 'customer_interactions', 'sms_sequences']) {
+      'reschedule_log', 'customer_interactions', 'sms_sequences',
+      'collections_flags', 'annual_prepay_terms', 'stripe_orphan_charges']) {
       await trx.raw('CREATE TABLE ??.?? (LIKE public.?? INCLUDING ALL)', [schema, table, table]);
     }
     await trx.raw('SET LOCAL search_path TO ??, public', [schema]);

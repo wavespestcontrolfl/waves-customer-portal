@@ -32,6 +32,8 @@ const { isInternalEmailRecipient } = require('../utils/internal-email-recipients
 const { applyLeadsAwaitingContactFilter, waitingPersonKey } = require('./lead-waiting-queue');
 const { judgeLeads } = require('./lead-contact-sync');
 const { estimateSends, estimateItems } = require('./lead-reach-stats');
+const { connectedOutboundCallSql, personCallBackSql } = require('./staff-contact');
+const outboundCallClearedSql = (t) => `(COALESCE(${t}.duration_seconds, 0) >= 60 OR (${connectedOutboundCallSql(t)} AND ${personCallBackSql(t)}))`;
 
 const DIGITAL_LEAD_TYPES = Object.freeze(['form_submission', 'email_inquiry', 'voicemail', 'quote_wizard']);
 const DIGITAL_LEAD_LABELS = Object.freeze({
@@ -216,7 +218,7 @@ async function loadCallbackCalls(cutoff = new Date(), { includeExpired = false }
           -- answer), so a short pickup-and-abandon still counts positive;
           -- >= 60s approximates a real customer conversation (leg-level
           -- connect state is not recorded) (codex r5).
-          AND COALESCE(oc.duration_seconds, 0) >= 60
+          AND ${outboundCallClearedSql('oc')}
           -- A LINKED source call is cleared only by an outbound call
           -- linked to the SAME customer (codex r28): call surfaces insert
           -- unlinked rows for shared numbers, and such a call may concern
@@ -351,7 +353,7 @@ async function loadDroppedFollowUps(cutoff = new Date(), { includeExpired = fals
         SELECT 1 FROM call_log fc
         WHERE fc.direction = 'outbound'
           AND fc.customer_id = t.customer_id
-          AND COALESCE(fc.duration_seconds, 0) >= 60
+          AND ${outboundCallClearedSql('fc')}
           AND fc.created_at > t.created_at
       ))
       -- Unlinked (shared-phone / unmatched) coach tasks correlate through
@@ -360,7 +362,7 @@ async function loadDroppedFollowUps(cutoff = new Date(), { includeExpired = fals
       AND NOT (t.task_type = 'call_back' AND t.customer_id IS NULL AND EXISTS (
         SELECT 1 FROM call_log src
         JOIN call_log fc ON fc.direction = 'outbound'
-          AND COALESCE(fc.duration_seconds, 0) >= 60
+          AND ${outboundCallClearedSql('fc')}
           AND fc.created_at > t.created_at
           AND RIGHT(REGEXP_REPLACE(COALESCE(fc.to_phone, ''), '\\D', '', 'g'), 10)
             = RIGHT(REGEXP_REPLACE(COALESCE(CASE WHEN src.direction = 'outbound' THEN src.to_phone ELSE src.from_phone END, ''), '\\D', '', 'g'), 10)

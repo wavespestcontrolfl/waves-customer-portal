@@ -15,7 +15,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
-const { resolveShortCode, isLegacyShortCode } = require('../services/short-url');
+const { resolveShortCode, isLegacyShortCode, normalizeShortCode } = require('../services/short-url');
 const { shortlinkLegacyExpireLive } = require('../config/feature-gates');
 const { isBotUserAgent } = require('../utils/bot-ua');
 const { shouldRecord } = require('../services/customer-page-views');
@@ -23,10 +23,6 @@ const {
   WAVES_SUPPORT_PHONE_TEL,
   WAVES_SUPPORT_SMS_TEL,
 } = require('../constants/business');
-
-// Accept lowercase alphanum + hyphen only, 3-80 chars. Keeps the route from matching
-// unexpected paths (/l/favicon.ico etc) and short-circuits obvious bots.
-const CODE_RE = /^[a-z0-9-]{3,80}$/;
 
 // /l mounts OUTSIDE the global /api/ limiter — until now the code space was
 // probeable at line speed (security review 2026-08-07). 120/min per key is
@@ -47,8 +43,8 @@ const shortlinkLimiter = require('express-rate-limit')({
 router.use(shortlinkLimiter);
 
 router.get('/:code', async (req, res) => {
-  const code = (req.params.code || '').toLowerCase();
-  if (!CODE_RE.test(code)) return res.status(404).type('html').send(notFoundPage());
+  const code = normalizeShortCode(req.params.code);
+  if (!code) return res.status(404).type('html').send(notFoundPage());
 
   try {
     // We need to distinguish "unknown" from "expired" for the response code,

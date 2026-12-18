@@ -1473,10 +1473,11 @@ router.patch('/:id/photos/:photoId', async (req, res, next) => {
       scheduledServiceId: req.params.id,
       photoId: req.params.photoId,
       caption: req.body?.caption,
+      ifEmpty: req.body?.ifEmpty === true,
       actor: { techRole: req.techRole, technicianId: req.technicianId },
     });
     if (result.error) return refuseStagedPhotoChange(res, result.error);
-    return res.json({ photo: { ...result.photo, staged: true } });
+    return res.json({ photo: { ...result.photo, staged: true }, ...(result.skipped ? { skipped: true } : {}) });
   } catch (err) {
     logger.error(`[tech-track] staged photo description failed: ${err.message}`);
     return next(err);
@@ -2030,7 +2031,18 @@ router.get('/:id/treatment-zone', async (req, res, next) => {
     }
     if (!(await loadOwnedServiceOr403(req, res))) return undefined;
     const row = await getTreatmentZoneMapForScheduledService(req.params.id);
-    if (!row) return res.json({ treatmentZone: null, enabled: true });
+    if (!row) {
+      let reusableOutline = null;
+      if (featureGates.outlineReuseLive()) {
+        const fullSvc = await db('scheduled_services')
+          .where({ id: req.params.id })
+          .first('id', 'customer_id', 'property_id', 'service_type', 'service_key_snapshot', 'scheduled_date', 'is_callback', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_state', 'service_address_zip');
+        reusableOutline = fullSvc
+          ? await require('../services/outline-reuse').findReusablePropertyOutlineSummary({ knex: db, scheduledService: fullSvc })
+          : null;
+      }
+      return res.json({ treatmentZone: null, enabled: true, ...(reusableOutline ? { reusableOutline } : {}) });
+    }
     let snapshotUrl = null;
     if (row.snapshot_s3_key && config.s3?.bucket) {
       snapshotUrl = await getSignedUrl(s3, new GetObjectCommand({

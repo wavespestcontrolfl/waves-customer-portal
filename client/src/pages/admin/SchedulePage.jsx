@@ -1,5 +1,27 @@
 import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentCompletionBlock";
+import {
+  STATION_DRAG_SLOP,
+  STATION_FRAME_H,
+  STATION_FRAME_W,
+  STATION_FULL_VIEW,
+  STATION_MAX_ZOOM,
+  STATION_TAP_RADIUS_PX,
+  clampStationView,
+  createStationPointerGesture,
+  draggedPinPoint,
+  findNearestPin,
+  nudgeStationPoint,
+  overlapsOtherPin,
+  svgPointFromClient,
+} from "../../components/stationPinGeometry";
+import {
+  STATION_ARROW_DELTAS,
+  StationPinGlyph,
+  StationSelectedControls,
+  StationZoomStack,
+} from "../../components/StationMarkingControls";
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
+import OnSiteContactFields, { changedOnSitePatch, normalizeOnSiteDraft, onSiteContactPayload, savedServiceContactsOf } from "../../components/schedule/OnSiteContactFields";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
 import { Visit1TrappingExclusionPrompt } from "../../components/tech/FastCompleteWrapUp";
 import { CompletionReviewTimingSlot, useVisitFollowUpComposerState } from "../../components/tech/VisitFollowUpComposer";
@@ -745,8 +767,15 @@ const CUSTOMER_INTERACTION_OPTIONS = [
   { value: "tech_home_spoke_with_them", label: "Customer home — spoke with them" },
   { value: "not_home_full_access", label: "Customer not home — full access" },
   { value: "not_home_partial_access", label: "Customer not home — partial access" },
+  { value: "met_agent_property_manager", label: "Met agent / property manager", inspectionOnly: true },
   { value: "customer_specific_concern", label: "Customer had specific concern" },
 ];
+function customerInteractionOptionsFor(service, currentValue) {
+  const isInspection = /\binspection\b/i.test(`${service?.serviceType || ""} ${service?.serviceKey || ""}`);
+  return CUSTOMER_INTERACTION_OPTIONS
+    .filter((opt) => !opt.inspectionOnly || isInspection || currentValue === opt.value)
+    .map((opt) => ({ value: opt.value, label: opt.label }));
+}
 const CUSTOMER_INTERACTION_ALIASES = {
   spoke: "tech_home_spoke_with_them",
   not_home_full: "not_home_full_access",
@@ -1890,7 +1919,60 @@ function formatEditStatusLabel(raw) {
   return key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid }) {
+const editorSections = [
+  ["services", "Services"], ["location", "Address"], ["time", "Time"], ["notes", "Notes"],
+];
+
+function AppointmentSections() {
+  const jump = (button, key) => {
+    const header = button.closest("[data-editor-header]");
+    const pane = header.parentElement;
+    const heading = pane.querySelector(`[data-editor-section="${key}"]`);
+    if (!heading) return;
+    heading.focus({ preventScroll: true });
+    pane.scrollTop += heading.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 12;
+  };
+  return (
+    <nav aria-label="Appointment sections" className="flex gap-1 mt-1">
+      {editorSections.map(([key, text]) => (
+        <button key={key} type="button" className="min-h-11 flex-1 rounded-lg bg-[#E3F5FD] text-14 font-medium u-focus-ring"
+          style={{ color: "#04395E", border: "none", padding: "0 2px" }} onClick={event => jump(event.currentTarget, key)}>
+          {text}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+const EDIT_MODAL_COMPLETE_BLOCKED = new Set(["completed", "cancelled", "canceled", "skipped", "no_show"]);
+
+function EditModalCompleteButton({ service, onComplete, busy }) {
+  if (!onComplete || EDIT_MODAL_COMPLETE_BLOCKED.has(String(service?.status || ""))) return null;
+  const disabled = Boolean(busy?.saving || busy?.cancelling || busy?.newPayerSaving);
+  return (
+    <button
+      type="button"
+      onClick={() => onComplete(service)}
+      disabled={disabled}
+      className="font-medium flex-1 md:flex-initial"
+      style={{
+        padding: "11px 14px",
+        borderRadius: 4,
+        background: "#18181B",
+        color: "#fff",
+        border: "1px solid #18181B",
+        fontSize: 14,
+        cursor: disabled ? "wait" : "pointer",
+        opacity: disabled ? 0.6 : 1,
+        whiteSpace: "nowrap",
+      }}
+    >
+      Complete visit
+    </button>
+  );
+}
+
+export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid, onComplete }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
   // Deploy-wide release gate (GATE_DISCOUNT_STACKING), read before any state
@@ -1981,6 +2063,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   // Auto-dispatch lock (recurring occurrences only). Sent with the save as
   // the box's value and the value it opened with; the server acts only on a
   // flip, and may also set the lock itself when the date or time changes.
+  const [onSiteContact, setOnSiteContact] = useState(() => normalizeOnSiteDraft(service.onSiteContact || service.on_site_contact)); const initialOnSitePayloadRef = useRef(JSON.stringify(onSiteContactPayload(onSiteContact)));
   const autoDispatchLockedSeed = autoDispatchLockSeed(service);
   const [autoDispatchLocked, setAutoDispatchLocked] = useState(autoDispatchLockedSeed);
   const [saving, setSaving] = useState(false);
@@ -3606,7 +3689,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       const result = await adminFetch(`/admin/schedule/${service.id}/update-details`, {
         method: "PUT",
         body: JSON.stringify({
-          ...form,
+          ...form, ...changedOnSitePatch(onSiteContact, initialOnSitePayloadRef.current),
           // The auto-dispatch box and the value it opened with; the server acts only on a flip.
           autoDispatchLocked: autoDispatchLockSaveValue(autoDispatchLocked, autoDispatchLockedSeed, autoDispatchCovered),
           autoDispatchLockedWas: autoDispatchLockedSeed,
@@ -4944,14 +5027,10 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         // field changed between them would not be in any of them.
         inert={saving ? "" : undefined}
         data-testid="edit-appointment-body"
-        style={{
-          height: "100%",
-          overflow: "auto",
-        }}
+        style={{ height: "100%", overflow: "auto" }}
       >
-        {" "}
         <div
-          className={isMobile ? "flex flex-col gap-1" : "flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4"}
+          data-editor-header="" className={isMobile ? "flex flex-col gap-1" : "flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4"}
           style={{
             position: "sticky",
             top: 0,
@@ -5031,7 +5110,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               <ToldBadgeLegacy told={service.told} currentDate={service.scheduledDate} colors={D} />{" "}
             </div>{" "}
           </div>{" "}
-          {!isMobile && (
+          {isMobile ? <AppointmentSections /> : (
             <div
               className="w-full md:w-auto"
               style={{
@@ -5042,7 +5121,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 justifyContent: "flex-end",
               }}
             >
-              {" "}
+              <EditModalCompleteButton service={service} onComplete={onComplete} busy={{ saving, cancelling, newPayerSaving }} />{" "}
               {canCancelAppointment && (
                 <button
                   onClick={(event) => {
@@ -5124,7 +5203,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               </button>{" "}
             </div>
           )}{" "}
-        </div>{" "}
+        </div>
         {saveError && <div ref={saveErrorRef} tabIndex={-1} role="alert" style={{ padding: "16px 20px", color: "#C8312F", background: "#fff", fontSize: 14 }}>{saveError}</div>}
         <div
           className="grid grid-cols-1 md:[grid-template-columns:340px_1fr]"
@@ -5410,7 +5489,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             {" "}
             <section style={{ ...sectionStyle, order: 2 }}>
               {" "}
-              <h2 style={sectionTitleStyle}>Location</h2>{" "}
+              <h2 data-editor-section="location" tabIndex={-1} style={sectionTitleStyle}>Location</h2>{" "}
               <label style={labelStyle}>Appointment location</label>{" "}
               <div
                 style={{
@@ -5499,7 +5578,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             </section>{" "}
             <section style={{ ...sectionStyle, order: 1 }}>
               {" "}
-              <h2 style={sectionTitleStyle}>Services and items</h2>{" "}
+              <h2 data-editor-section="services" tabIndex={-1} style={sectionTitleStyle}>Services and items</h2>{" "}
               {renderServiceLine({
                 pickerId: "primary",
                 serviceType: form.serviceType,
@@ -6039,7 +6118,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             </section>{" "}
             <section style={{ ...sectionStyle, order: 3 }}>
               {" "}
-              <h2 style={sectionTitleStyle}>Date and time</h2>{" "}
+              <h2 data-editor-section="time" tabIndex={-1} style={sectionTitleStyle}>Date and time</h2>{" "}
               <div
                 style={{
                   display: "grid",
@@ -6623,16 +6702,10 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             </section>{" "}
             <section style={{ ...sectionStyle, order: 4 }}>
               {" "}
-              <h2 style={sectionTitleStyle}>Notes</h2>{" "}
+              <h2 data-editor-section="notes" tabIndex={-1} style={sectionTitleStyle}>Notes</h2>{" "}
               <label style={labelStyle}>Appointment notes</label>{" "}
-              <textarea
-                value={form.notes}
-                onChange={(e) => update("notes", e.target.value)}
-                disabled={saving}
-                rows={5}
-                className="font-medium"
-                style={{ ...inputStyle, resize: "vertical" }}
-              />{" "}
+              <textarea value={form.notes} onChange={(e) => update("notes", e.target.value)} disabled={saving} rows={5} className="font-medium" style={{ ...inputStyle, resize: "vertical" }} />{" "}
+              <div style={{ marginTop: 14 }}><OnSiteContactFields value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(customer)} autoTextsEnabled={Boolean(service.onsiteContactAutoTextsEnabled)} mode="edit" disabled={saving} idPrefix="edit-appt-onsite" /></div>
               <label
                 style={{
                   display: "flex",
@@ -6923,8 +6996,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 minHeight: 44,
                 padding: "0 12px",
                 borderRadius: 4,
-                background: "#065A8C",
-                color: "#FFFFFF",
+                background: "#FFD700",
+                color: "#04395E",
                 border: "none",
                 fontSize: 14,
                 fontWeight: 700,
@@ -11646,36 +11719,11 @@ export function ZoneMarkingStep({
 // 'activity' reads "Activity" for termite, "Consumption" for rodent
 // (owner rodent-wording rules: exterior bait consumption, never
 // interior-infestation language).
+// Station geometry & drag helpers live in components/stationPinGeometry.js so
+// pins can be dragged directly (mouse + touch, at 1x/2x/4x, even while adding),
+// nudged with directional arrows, and undone cleanly without bloating this file.
 const STATION_PIN_R = 0.035; // normalized against the SHORT side (~12px @340)
-const STATION_TAP_RADIUS_PX = 22;
-// Frame size the pins and the tap math are authored against. Zooming shrinks
-// the rendered viewBox around this same frame — the satellite image and the
-// stored NORMALIZED pin coordinates never change, so a zoomed placement is
-// byte-identical to the same placement at 1× (no re-anchoring, no drift).
-const STATION_FRAME_W = 640;
-const STATION_FRAME_H = 340;
-// The Static Map basemap is fetched at scale=2, so 4× is where the imagery
-// itself runs out of detail — past that the tech is magnifying blur.
-const STATION_MAX_ZOOM = 4;
-const STATION_ZOOM_STEP = 2;
-// Pointer travel in CLIENT PIXELS that turns a tap into a pan. Below it the
-// gesture still places/selects a pin, so the one-tap flow survives the shaky
-// thumb a phone in the field always has. Deliberately NOT frame units: those
-// scale with the rendered width and the zoom, which would shrink a thumb
-// tolerance on exactly the small screens that need it most.
-const STATION_DRAG_SLOP = 6;
-const STATION_FULL_VIEW = { x: 0, y: 0, w: STATION_FRAME_W, h: STATION_FRAME_H };
-// Keep the window inside the basemap so zooming can never reveal blank space.
-// Rounded to 2dp: a pan otherwise writes a 15-decimal viewBox string on every
-// pointermove, and sub-hundredth precision is invisible on a 640-unit frame.
-function clampStationView(view) {
-  const round = (n) => Math.round(n * 100) / 100;
-  return {
-    ...view,
-    x: round(Math.min(Math.max(0, view.x), STATION_FRAME_W - view.w)),
-    y: round(Math.min(Math.max(0, view.y), STATION_FRAME_H - view.h)),
-  };
-}
+
 export function StationMarkingStep({
   map,
   stations, // [{ key, id?, number, label?, shape: {cx,cy,r}|null, stale }]
@@ -11690,7 +11738,7 @@ export function StationMarkingStep({
   // server cap (property-map stationCap) — add-mode stops here so the
   // counts can never claim a pin the registry will refuse
   maxStations = 80,
-  program = "termite", // 'termite' | 'rodent' — labels only, mechanics shared
+  program = "termite", // 'termite' | 'rodent' | 'trapping' — labels only, mechanics shared
   disabled = false,
   dark = false,
   // A declared trap SETUP cannot carry serviced pins (the server rejects
@@ -11704,23 +11752,19 @@ export function StationMarkingStep({
   const [selectedKey, setSelectedKey] = useState(null);
   const [addMode, setAddMode] = useState(false);
   const [armedMoveKey, setArmedMoveKey] = useState(null);
-  // Magnifier over the SAME basemap (owner 2026-08-02: "when I mark rodent
-  // traps I can't zoom in and zoom out like I can with trace where we
-  // sprayed"). Deliberately NOT the tracer's approach — that one re-fetches
-  // the Static Map at a new Google zoom, which is fine for a throwaway trace
-  // but would re-project every stored pin here. This is a pure viewBox
-  // window: the image, the normalized pin coordinates, and the drift
-  // re-anchoring are all untouched, so a pin dropped at 4× lands exactly
-  // where the same tap would land at 1×.
+  const [dragPreview, setDragPreview] = useState(null);
+  const [lastMove, setLastMove] = useState(null);
+  const [moveHint, setMoveHint] = useState("");
   const [view, setView] = useState(STATION_FULL_VIEW);
   const svgRef = useRef(null);
-  // Live pan gesture: null between gestures, else the pointer origin and the
-  // view it started from. `moved` latches once the drag passes the slop, and
-  // suppresses the pin tap that would otherwise fire on pointerup.
   const gestureRef = useRef(null);
 
-  // A new basemap invalidates the window (and the pins re-anchor against it).
-  useEffect(() => { setView(STATION_FULL_VIEW); }, [map?.image?.url]);
+  useEffect(() => {
+    setView(STATION_FULL_VIEW);
+    setDragPreview(null);
+    setLastMove(null);
+    setMoveHint("");
+  }, [map?.image?.url]);
 
   if (!map?.available || !map.image?.url) return null;
 
@@ -11736,51 +11780,28 @@ export function StationMarkingStep({
   const statusOf = (key) => statuses[key] || "ok";
   const activityCount = pinned.filter((station) => statusOf(station.key) === "activity").length;
 
-  // How much of the frame one rendered pixel covers. 1 at full view; 0.5 at
-  // 2×, 0.25 at 4× — the single factor every screen-space number below is
-  // divided by so pins, taps, and labels stay physically the same size.
   const viewScale = view.w / STATION_FRAME_W;
   const zoomLevel = Math.round(1 / viewScale);
   const canPan = view.w < STATION_FRAME_W;
 
-  const svgPointFromEvent = (evt) => {
-    const el = svgRef.current;
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
-    // Client px → viewBox units → normalized against the FULL frame, which
-    // is the coordinate space the pins persist in. At full view the two
-    // conversions cancel and this is the original 0-1 mapping.
-    const frameX = view.x + ((evt.clientX - rect.left) / rect.width) * view.w;
-    const frameY = view.y + ((evt.clientY - rect.top) / rect.height) * view.h;
-    return {
-      x: Math.min(1, Math.max(0, frameX / STATION_FRAME_W)),
-      y: Math.min(1, Math.max(0, frameY / STATION_FRAME_H)),
-    };
-  };
+  const svgPointFromEvent = (evt) => svgPointFromClient({
+    clientX: evt.clientX,
+    clientY: evt.clientY,
+    rect: svgRef.current?.getBoundingClientRect(),
+    view,
+  });
 
-  const nearestPin = (pt) => {
-    let best = null;
-    let bestDist = Infinity;
-    pinned.forEach((station) => {
-      const dx = (station.shape.cx - pt.x) * STATION_FRAME_W;
-      const dy = (station.shape.cy - pt.y) * STATION_FRAME_H;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      if (dist < bestDist) {
-        best = station;
-        bestDist = dist;
-      }
-    });
-    // The tap target is a THUMB, so its tolerance is fixed in screen pixels
-    // and converted with the CURRENT rendered width — not with the nominal
-    // 640-unit frame. Using the frame made the radius scale with the card's
-    // rendered size: on a 390px phone (~340px frame) at 2× it was ~11.7
-    // physical px, so a 15px-off tap missed the pin and add-mode could drop
-    // a duplicate beside it. The 640px test stub hid this because there the
-    // two denominators are equal (codex P2 on #3159).
-    const rect = svgRef.current?.getBoundingClientRect();
-    const unitsPerClientPx = rect?.width ? view.w / rect.width : viewScale;
-    return bestDist <= STATION_TAP_RADIUS_PX * unitsPerClientPx ? best : null;
+  const nearestPin = (pt) => findNearestPin(pinned, pt, {
+    radiusPx: STATION_TAP_RADIUS_PX,
+    rect: svgRef.current?.getBoundingClientRect(),
+    view,
+  });
+
+  const commitMove = (stationKey, origin, nextPt, { selectAfter = true } = {}) => {
+    if (origin) setLastMove({ key: stationKey, prev: origin });
+    setMoveHint("");
+    onMoveStation(stationKey, { cx: nextPt.x, cy: nextPt.y });
+    if (selectAfter) setSelectedKey(stationKey);
   };
 
   const changeZoom = (factor) => {
@@ -11789,28 +11810,31 @@ export function StationMarkingStep({
     if (next === zoomLevel) return;
     const w = STATION_FRAME_W / next;
     const h = STATION_FRAME_H / next;
-    // Zoom about the current centre — the tech has already panned to the
-    // part of the property they're working on.
     const cx = view.x + view.w / 2;
     const cy = view.y + view.h / 2;
     setView(clampStationView({ x: cx - w / 2, y: cy - h / 2, w, h }));
   };
 
+  const resetZoom = () => {
+    if (!disabled) setView(STATION_FULL_VIEW);
+  };
+
   const handlePointerDown = (evt) => {
-    // Panning only exists while zoomed in; at full view the frame keeps its
-    // original tap-only behavior with no gesture state at all.
-    if (disabled || !canPan) return;
+    if (disabled || gestureRef.current || (evt.button != null && evt.button !== 0)) return;
     const el = svgRef.current;
-    const rect = el?.getBoundingClientRect();
-    if (!rect?.width || !rect?.height) return;
-    gestureRef.current = {
+    const gesture = createStationPointerGesture({
       clientX: evt.clientX,
       clientY: evt.clientY,
+      pointerId: evt.pointerId,
+      rect: el?.getBoundingClientRect(),
       view,
-      rect,
-      moved: false,
-    };
-    if (evt.pointerId != null && el.setPointerCapture) {
+      pinned,
+      canPan,
+      allowPinMove: !armedMoveKey && typeof onMoveStation === "function",
+    });
+    if (!gesture) return;
+    gestureRef.current = gesture;
+    if (evt.pointerId != null && el?.setPointerCapture) {
       try { el.setPointerCapture(evt.pointerId); } catch { /* not a real pointer event */ }
     }
   };
@@ -11818,77 +11842,113 @@ export function StationMarkingStep({
   const handlePointerMove = (evt) => {
     const gesture = gestureRef.current;
     if (!gesture) return;
-    // The slop is a THUMB tolerance, so it is measured in the client pixels
-    // the thumb actually moved — never in frame units (codex P2 on #3159).
-    // Converting first made the advertised 6px scale with the rendered
-    // width: on a 390px phone the frame renders ~340px, so 6 frame units was
-    // ~3.2 real pixels and an ordinary shake latched `moved`, silently
-    // swallowing the pin placement. The earlier test hid this by stubbing a
-    // 640px-wide SVG, where the two units happen to coincide.
+    if (gesture.pointerId != null && evt.pointerId != null && evt.pointerId !== gesture.pointerId) return;
     const dxPx = evt.clientX - gesture.clientX;
     const dyPx = evt.clientY - gesture.clientY;
     if (!gesture.moved && Math.abs(dxPx) + Math.abs(dyPx) <= STATION_DRAG_SLOP) return;
+    gesture.moved = true;
+    if (gesture.kind === "pin") {
+      const nextPt = draggedPinPoint(gesture, evt.clientX, evt.clientY);
+      if (!nextPt) return;
+      const blocked = overlapsOtherPin(pinned, nextPt, { excludeKey: gesture.stationKey, rect: gesture.rect, view: gesture.view });
+      setDragPreview({ key: gesture.stationKey, cx: nextPt.x, cy: nextPt.y, origin: gesture.origin, blocked });
+      return;
+    }
     const dx = (dxPx / gesture.rect.width) * gesture.view.w;
     const dy = (dyPx / gesture.rect.height) * gesture.view.h;
-    gesture.moved = true;
-    // Drag the MAP, not the window: content follows the thumb.
     setView(clampStationView({ ...gesture.view, x: gesture.view.x - dx, y: gesture.view.y - dy }));
   };
 
-  const handlePointerUp = (evt) => {
-    const gesture = gestureRef.current;
-    gestureRef.current = null;
-    const el = svgRef.current;
-    if (evt.pointerId != null && el?.releasePointerCapture) {
-      try { el.releasePointerCapture(evt.pointerId); } catch { /* already released */ }
+  const finishPinDrag = (gesture, evt) => {
+    setDragPreview(null);
+    const dropPt = draggedPinPoint(gesture, evt.clientX, evt.clientY);
+    if (!dropPt) return;
+    if (overlapsOtherPin(pinned, dropPt, { excludeKey: gesture.stationKey, rect: gesture.rect, view: gesture.view })) {
+      setMoveHint("Drop slightly clear of the other pin.");
+      return;
     }
-    if (disabled) return;
-    // That gesture was a pan — it must not also drop or select a pin.
-    if (gesture?.moved) return;
-    const pt = svgPointFromEvent(evt);
-    if (!pt) return;
+    commitMove(gesture.stationKey, gesture.origin, dropPt, { selectAfter: !addMode });
+  };
+
+  const applyCanvasTap = (pt) => {
     if (armedMoveKey) {
-      // Same occupied-pin rule as add mode: dropping the moved station on
-      // ANOTHER pin would be skipped server-side (position-occupied) while
-      // the tech believes it moved — ignore the tap and stay armed. A tap
-      // back on the station's own pin just re-places it.
       const occupied = nearestPin(pt);
       if (occupied && occupied.key !== armedMoveKey) return;
-      onMoveStation(armedMoveKey, { cx: pt.x, cy: pt.y });
-      setSelectedKey(armedMoveKey);
+      const target = stations.find((s) => s.key === armedMoveKey);
+      const origin = target?.shape ? { cx: target.shape.cx, cy: target.shape.cy } : null;
+      commitMove(armedMoveKey, origin, pt, { selectAfter: true });
       setArmedMoveKey(null);
       return;
     }
     if (addMode) {
-      // A tap landing on an existing pin must NOT stack a duplicate on top
-      // of it (a double-tap would create two stations at one spot, and the
-      // auto counts would claim a pin the server dedupes away). Ignore it —
-      // the tech moves a thumb-width away or exits add mode to select.
-      if (nearestPin(pt)) return;
-      // Cap gating counts EVERY non-retired station, stale (drift-hidden)
-      // pins included — they hold registry slots even though they don't
-      // render, and an add past the real cap would 400 on save.
-      if (stations.length >= maxStations) return;
-      // stay in add mode — installs drop many pins in a row
+      if (nearestPin(pt) || stations.length >= maxStations) return;
+      setMoveHint("");
       onAddStation({ cx: pt.x, cy: pt.y });
       return;
     }
     const hit = nearestPin(pt);
     setSelectedKey(hit ? hit.key : null);
+    setMoveHint("");
+  };
+
+  const handlePointerUp = (evt) => {
+    if (evt.button != null && evt.button !== 0) return;
+    const gesture = gestureRef.current;
+    if (gesture && gesture.pointerId != null && evt.pointerId != null && evt.pointerId !== gesture.pointerId) return;
+    gestureRef.current = null;
+    try { svgRef.current?.releasePointerCapture?.(evt.pointerId); } catch { /* already released */ }
+    if (disabled) { setDragPreview(null); return; }
+    if (gesture?.moved) {
+      if (gesture.kind === "pin") finishPinDrag(gesture, evt);
+      return;
+    }
+    setDragPreview(null);
+    const pt = svgPointFromEvent(evt);
+    if (pt) applyCanvasTap(pt);
+  };
+
+  const nudgeSelected = (dx, dy) => {
+    if (disabled || !selected?.shape) return;
+    const nextPt = nudgeStationPoint(selected.shape, dx, dy, view);
+    if (!nextPt) return;
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (overlapsOtherPin(pinned, nextPt, { excludeKey: selected.key, rect, view })) {
+      setMoveHint("Can't nudge onto another pin.");
+      return;
+    }
+    const prev = lastMove?.key === selected.key ? lastMove.prev : { cx: selected.shape.cx, cy: selected.shape.cy };
+    commitMove(selected.key, prev, nextPt, { selectAfter: true });
+  };
+
+  const undoSelectedMove = () => {
+    if (disabled || !selected || lastMove?.key !== selected.key) return;
+    if (overlapsOtherPin(pinned, { x: lastMove.prev.cx, y: lastMove.prev.cy }, { excludeKey: selected.key, rect: svgRef.current?.getBoundingClientRect(), view })) {
+      setMoveHint("Original spot is occupied by another pin.");
+      return;
+    }
+    onMoveStation(selected.key, lastMove.prev);
+    setLastMove(null);
+    setMoveHint("");
+  };
+
+  const handleSvgKeyDown = (evt) => {
+    const delta = STATION_ARROW_DELTAS[evt.key];
+    if (!delta || disabled || !selected?.shape || addMode) return;
+    evt.preventDefault();
+    nudgeSelected(delta[0], delta[1]);
   };
 
   const removeSelected = () => {
     if (disabled || !selected) return;
     onRemoveStation(selected.key);
+    if (lastMove?.key === selected.key) setLastMove(null);
     setSelectedKey(null);
     setArmedMoveKey(null);
+    setMoveHint("");
   };
 
   const chipStyle = (active, color) => ({
-    padding: "4px 12px",
-    borderRadius: 999,
-    fontSize: 12,
-    fontWeight: 500,
+    padding: "4px 12px", borderRadius: 999, fontSize: 12, fontWeight: 500,
     cursor: disabled ? "default" : "pointer",
     background: active ? color : "transparent",
     color: active ? "#fff" : ink,
@@ -11896,43 +11956,23 @@ export function StationMarkingStep({
     opacity: disabled ? 0.5 : 1,
   });
 
-  const renderPin = (station) => {
-    const isSelected = station.key === selectedKey;
-    const meta = STATION_STATUS_UI[statusOf(station.key)] || STATION_STATUS_UI.ok;
-    const fill = showStatuses ? meta.color : "#64748b";
-    const cx = station.shape.cx * STATION_FRAME_W;
-    const cy = station.shape.cy * STATION_FRAME_H;
-    // Pins are UI chrome, not map features: scaling them by the view keeps
-    // them a constant size on screen, so zooming in reveals more IMAGE
-    // rather than growing the markers over the detail being aimed at.
-    return (
-      <g key={station.key}>
-        {isSelected && (
-          <circle cx={cx} cy={cy} r={17 * viewScale} fill="none" stroke={accent} strokeWidth={3 * viewScale} />
-        )}
-        <circle
-          cx={cx}
-          cy={cy}
-          r={12 * viewScale}
-          fill={fill}
-          stroke="rgba(255,255,255,0.95)"
-          strokeWidth={2.5 * viewScale}
-        />
-        <text
-          x={cx}
-          y={cy + 4 * viewScale}
-          textAnchor="middle"
-          fontSize={12 * viewScale}
-          fontWeight={700}
-          fill="#fff"
-        >
-          {station.number}
-        </text>
-      </g>
-    );
-  };
+  const renderPin = (station) => (
+    <StationPinGlyph
+      key={station.key}
+      station={station}
+      fill={showStatuses ? (STATION_STATUS_UI[statusOf(station.key)] || STATION_STATUS_UI.ok).color : "#64748b"}
+      viewScale={viewScale}
+      isSelected={station.key === selectedKey}
+      dragPreview={dragPreview}
+      accent={accent}
+      disabled={disabled}
+    />
+  );
 
   const programUi = STATION_PROGRAM_UI[program] || STATION_PROGRAM_UI.termite;
+  const topKey = dragPreview?.key || selectedKey;
+  const topPin = pinned.find((station) => station.key === topKey) || null;
+  const canUndoMove = Boolean(selected && lastMove?.key === selected.key);
 
   return (
     <div style={{ marginTop: 12, border: `1px solid ${hairline}`, borderRadius: 12, background: cardBg, padding: 12 }}>
@@ -11944,13 +11984,18 @@ export function StationMarkingStep({
       </div>
       <div style={{ fontSize: 11, color: mutedInk, margin: "2px 0 8px" }}>
         {addMode
-          ? "Tap the photo where each station sits — one pin per tap."
+          ? "Tap open ground to add pins, or drag any pin to fine-tune its spot."
           : armedMoveKey
             ? `Tap the photo to place station ${stations.find((s) => s.key === armedMoveKey)?.number ?? ""}.`
             : showStatuses
-              ? programUi.hint
-              : "Tap a pin to move or retire it, or add the property's stations from the satellite view."}
+              ? `${programUi.hint} Drag any pin to move it.`
+              : "Drag any pin to move it, tap a pin to nudge or retire, or add stations."}
       </div>
+      {moveHint && (
+        <div role="status" style={{ fontSize: 12, color: dark ? "#fca5a5" : "#b91c1c", margin: "0 0 6px" }}>
+          {moveHint}
+        </div>
+      )}
       {stale.length > 0 && !addMode && !armedMoveKey && (
         <div style={{ fontSize: 11, color: "#f59e0b", fontWeight: 500, margin: "0 0 8px", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <span>
@@ -11973,12 +12018,15 @@ export function StationMarkingStep({
       <div style={{ position: "relative", borderRadius: 10, overflow: "hidden", border: `1px solid ${hairline}` }}>
         <svg
           ref={svgRef}
+          tabIndex={0}
+          aria-label={`${programUi.title} editor`}
           viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
-          style={{ display: "block", width: "100%", touchAction: "none", cursor: disabled ? "default" : "crosshair" }}
+          style={{ display: "block", width: "100%", touchAction: "none", cursor: disabled ? "default" : dragPreview ? "grabbing" : "crosshair" }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerCancel={() => { gestureRef.current = null; }}
+          onPointerCancel={() => { gestureRef.current = null; setDragPreview(null); }}
+          onKeyDown={handleSvgKeyDown}
         >
           <image
             href={map.image.url}
@@ -11988,51 +12036,10 @@ export function StationMarkingStep({
             height={STATION_FRAME_H}
             preserveAspectRatio="xMidYMid slice"
           />
-          {pinned.filter((station) => station.key !== selectedKey).map(renderPin)}
-          {selected && selected.shape ? renderPin(selected) : null}
+          {pinned.filter((station) => station.key !== topKey).map(renderPin)}
+          {topPin ? renderPin(topPin) : null}
         </svg>
-        {/* Zoom stepper — deliberately the SAME affordance as the treatment-
-            zone tracer (position, 40px thumb target, glass chip), because the
-            owner asked for these two map tools to behave alike. It sits over
-            the frame rather than in the button row below so it stays under
-            the thumb while pins are being placed. */}
-        <div style={{ position: "absolute", top: 8, right: 8, display: "flex", flexDirection: "column", gap: 6 }}>
-          {[
-            { label: "+", factor: STATION_ZOOM_STEP, blocked: zoomLevel >= STATION_MAX_ZOOM, name: "Zoom in" },
-            { label: "−", factor: 1 / STATION_ZOOM_STEP, blocked: zoomLevel <= 1, name: "Zoom out" },
-          ].map(({ label, factor, blocked, name }) => (
-            <button
-              key={name}
-              type="button"
-              aria-label={name}
-              disabled={disabled || blocked}
-              // Belt and braces with the tracer: never let the stepper start a
-              // pan gesture on the frame behind it.
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => { e.stopPropagation(); changeZoom(factor); }}
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: 8,
-                border: "none",
-                background: "rgba(15,25,35,0.72)",
-                color: "#fff",
-                fontSize: 22,
-                lineHeight: 1,
-                fontWeight: 500,
-                cursor: disabled || blocked ? "default" : "pointer",
-                opacity: disabled || blocked ? 0.35 : 1,
-                touchAction: "manipulation",
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        {/* Bottom-LEFT, opposite the required attribution: on a 390px phone
-            the frame is only ~172px tall, and the stepper already covers the
-            right edge — parking this in a third corner would leave barely any
-            unobstructed ground to pin on. */}
+        <StationZoomStack zoomLevel={zoomLevel} canPan={canPan} disabled={disabled} onZoom={changeZoom} onReset={resetZoom} />
         {canPan ? (
           <div style={{ position: "absolute", bottom: 4, left: 6, padding: "3px 8px", borderRadius: 999, background: "rgba(15,25,35,0.72)", color: "#fff", fontSize: 11, fontWeight: 500, pointerEvents: "none" }}>
             {zoomLevel}× · drag to pan
@@ -12049,53 +12056,40 @@ export function StationMarkingStep({
           type="button"
           disabled={disabled || (!addMode && stations.length >= maxStations)}
           onClick={() => {
-            if (disabled) return;
-            if (!addMode && stations.length >= maxStations) return;
+            if (disabled || (!addMode && stations.length >= maxStations)) return;
             setAddMode((v) => !v);
             setArmedMoveKey(null);
             setSelectedKey(null);
+            setMoveHint("");
           }}
           style={chipStyle(addMode, accent)}
         >
           {addMode ? "Done adding" : stations.length >= maxStations ? `Station cap (${maxStations})` : "Add stations"}
         </button>
         {selected && !addMode && (
-          <>
-            <span style={{ fontSize: 11, color: mutedInk }}>Station {selected.number}:</span>
-            {showStatuses && Object.entries(STATION_STATUS_UI)
-              .filter(([status]) => status !== "serviced"
-                || !disallowServiced
-                || statusOf(selected.key) === "serviced")
-              .map(([status, meta]) => (
-                <button
-                  key={status}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => { if (!disabled) onSetStatus(selected.key, status); }}
-                  style={chipStyle(statusOf(selected.key) === status, meta.color)}
-                >
-                  {stationStatusLabel(status, program)}
-                </button>
-              ))}
-            {selected.shape && (
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => { if (!disabled) setArmedMoveKey(selected.key); }}
-                style={chipStyle(armedMoveKey === selected.key, accent)}
-              >
-                Move pin
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={removeSelected}
-              style={{ padding: "4px 12px", borderRadius: 8, fontSize: 12, fontWeight: 500, cursor: disabled ? "default" : "pointer", background: "transparent", color: dark ? "#f87171" : "#b91c1c", border: `1px solid ${dark ? "#7f1d1d" : "#fecaca"}`, opacity: disabled ? 0.5 : 1 }}
-            >
-              {selected.id ? "Retire station" : "Remove pin"}
-            </button>
-          </>
+          <StationSelectedControls
+            selected={selected}
+            showStatuses={showStatuses}
+            statusEntries={Object.entries(STATION_STATUS_UI).filter(([status]) => (
+              status !== "serviced" || !disallowServiced || statusOf(selected.key) === "serviced"
+            ))}
+            statusLabel={(status) => stationStatusLabel(status, program)}
+            statusOf={statusOf}
+            armedMoveKey={armedMoveKey}
+            canUndoMove={canUndoMove}
+            disabled={disabled}
+            dark={dark}
+            ink={ink}
+            mutedInk={mutedInk}
+            hairline={hairline}
+            accent={accent}
+            chipStyle={chipStyle}
+            onSetStatus={onSetStatus}
+            onToggleArmMove={() => { if (!disabled) setArmedMoveKey((cur) => (cur === selected.key ? null : selected.key)); }}
+            onNudge={nudgeSelected}
+            onUndoMove={undoSelectedMove}
+            onRemove={removeSelected}
+          />
         )}
       </div>
       {showStatuses && (
@@ -12450,6 +12444,8 @@ const BERMUDA_TEST_PATCH_LINE = "Test patch first: spray a 3x3 ft patch and watc
 
 // A submit-time preview read gives up after this long and counts as a failed read (the unavailable path).
 const SUBMIT_PREVIEW_TIMEOUT_MS = 8000;
+
+const maxCompletionPhotosFor = (treeShrubCloseoutOn) => (treeShrubCloseoutOn ? 5 : 10);
 
 export function CompletionPanel({
   service,
@@ -16914,7 +16910,7 @@ export function CompletionPanel({
   // buildGenerationInputsSnapshot (what invalidates a draft) read, so they
   // cannot drift (pre-push P2, Codex #5145 r4). Captions read straight off
   // the CURRENT servicePhotos array, so a photo the tech deleted before
-  // Generate never contributes one; capped defensively (first 5, 200 chars
+  // Generate never contributes one; capped defensively (first 10, 200 chars
   // each — the server re-caps from scratch and never trusts this client
   // cap, but the snapshot must track the SAME capped list, not the raw
   // one, or an edit past the cap would falsely (or falsely NOT) invalidate).
@@ -16928,7 +16924,7 @@ export function CompletionPanel({
     const captions = (Array.isArray(servicePhotos) ? servicePhotos : [])
       .map((p) => String(p?.caption || "").trim())
       .filter(Boolean)
-      .slice(0, 5)
+      .slice(0, 10)
       .map((c) => c.slice(0, 200));
     const summary = isTypedFindings ? String(typedPhotoSummary || "").trim().slice(0, 600) : "";
     return { captions, summary };
@@ -18000,6 +17996,7 @@ export function CompletionPanel({
       ? { ...prev, areas: prev.areas.filter((entry) => entry.area !== area) }
       : prev));
   }
+  const maxCompletionPhotos = maxCompletionPhotosFor(treeShrubCloseoutOn);
   async function handlePhotoSelect(e) {
     // Photo count is a generation input (payload photoCount) — the set is
     // frozen while the model is drafting, same as every typed field
@@ -18009,8 +18006,8 @@ export function CompletionPanel({
       return;
     }
     const files = Array.from(e.target.files || []);
-    if (servicePhotos.length + files.length > 5) {
-      alert("Maximum 5 photos allowed.");
+    if (servicePhotos.length + files.length > maxCompletionPhotos) {
+      setPhotoAiError(`Maximum ${maxCompletionPhotos} photos allowed.`);
       if (photoInputRef.current) photoInputRef.current.value = "";
       return;
     }
@@ -18019,7 +18016,7 @@ export function CompletionPanel({
       try {
         const photo = await prepareCompletionPhoto(file);
         setServicePhotos((prev) => {
-          if (prev.length >= 5) return prev;
+          if (prev.length >= maxCompletionPhotos) return prev;
           return [...prev, photo];
         });
         // The AI photo summary describes a specific photo set — any
@@ -20798,7 +20795,7 @@ export function CompletionPanel({
                   <input ref={photoInputRef} type="file" accept="image/*" multiple onChange={handlePhotoSelect} style={{ display: "none" }} />
                   <NoteBoxPhotos
                     photos={servicePhotos}
-                    max={5}
+                    max={maxCompletionPhotos}
                     disabled={generating}
                     palette={{ text: M.ink, muted: M.ink3, border: M.hairline, card: M.card, danger: M.err, onDanger: M.actionFg }}
                     dictationServiceId={service.id}
@@ -21223,7 +21220,7 @@ export function CompletionPanel({
               </Field>
             )}
             {!quickComplete && !hideServicePhotos && !noteBoxPhotos && (
-              <Field label={`Service photos (${servicePhotos.length}/5)`}>
+              <Field label={`Service photos (${servicePhotos.length}/${maxCompletionPhotos})`}>
                 {" "}
                 <input
                   ref={photoInputRef}
@@ -21236,10 +21233,10 @@ export function CompletionPanel({
                 <button
                   type="button"
                   onClick={() => photoInputRef.current?.click()}
-                  disabled={servicePhotos.length >= 5 || generating}
+                  disabled={servicePhotos.length >= maxCompletionPhotos || generating}
                   style={{
                     ...secondaryPill,
-                    opacity: servicePhotos.length >= 5 || generating ? 0.5 : 1,
+                    opacity: servicePhotos.length >= maxCompletionPhotos || generating ? 0.5 : 1,
                   }}
                 >
                   Add photos
@@ -21938,7 +21935,7 @@ export function CompletionPanel({
                     key: "customer_interaction",
                     label: "Customer interaction",
                     type: "select",
-                    options: CUSTOMER_INTERACTION_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
+                    options: customerInteractionOptionsFor(service, customerInteraction),
                   }}
                   id="cp-customer-interaction-mobile"
                   name="customerInteraction"
@@ -23330,7 +23327,7 @@ export function CompletionPanel({
               <input ref={photoInputRef} type="file" accept="image/*" multiple onChange={handlePhotoSelect} style={{ display: "none" }} />
               <NoteBoxPhotos
                 photos={servicePhotos}
-                max={5}
+                max={maxCompletionPhotos}
                 disabled={generating}
                 palette={{ text: D.text, muted: D.muted, border: D.border, card: D.input, danger: D.red, onDanger: D.white }}
                 dictationServiceId={service.id}
@@ -23715,7 +23712,7 @@ export function CompletionPanel({
               />{" "}
               <button
                 onClick={() => photoInputRef.current?.click()}
-                disabled={servicePhotos.length >= 5 || generating}
+                disabled={servicePhotos.length >= maxCompletionPhotos || generating}
                 style={{
                   ...btnBase,
                   background: "transparent",
@@ -23723,12 +23720,10 @@ export function CompletionPanel({
                   border: `1px solid ${D.teal}44`,
                   height: 40,
                   fontSize: 13,
-                  opacity: servicePhotos.length >= 5 || generating ? 0.5 : 1,
+                  opacity: servicePhotos.length >= maxCompletionPhotos || generating ? 0.5 : 1,
                 }}
               >
-                {" "}
-                Add Photos (
-                {servicePhotos.length}/5)
+                Add Photos ({servicePhotos.length}/{maxCompletionPhotos})
               </button>
               {servicePhotos.length > 0 && (
                 <div
@@ -24415,7 +24410,7 @@ export function CompletionPanel({
                   key: "customer_interaction",
                   label: "Customer interaction",
                   type: "select",
-                  options: CUSTOMER_INTERACTION_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
+                  options: customerInteractionOptionsFor(service, customerInteraction),
                 }}
                 id="cp-customer-interaction-desktop"
                 name="customerInteraction"

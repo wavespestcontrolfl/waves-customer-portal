@@ -23,7 +23,7 @@ jest.mock('../services/email/gmail-client', () => ({
 jest.mock('../services/email/spam-blocker', () => ({
   isBlocked: jest.fn(async () => false), domainFromAddress: (a) => String(a || '').split('@')[1] || '',
 }));
-jest.mock('../services/email/email-classifier', () => ({ classifyEmail: jest.fn(async () => undefined) }));
+jest.mock('../services/email/email-classifier', () => ({ classifyEmail: jest.fn(async () => undefined), sweepDeferredClassifications: jest.fn(async () => 0) }));
 jest.mock('../services/zelle-notice-reconciler', () => ({ sweepStaleClaims: jest.fn(async () => 0) }));
 jest.mock('../services/content/email-approvals', () => ({ isApprovalControlMessage: jest.fn(async () => false) }));
 jest.mock('../services/newsletter-proof', () => ({ maybeHandleProofApproval: jest.fn(async () => false) }));

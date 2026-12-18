@@ -92,6 +92,7 @@ function bodyFor(url, method) {
   if (p === "/api/admin/auth/me")
     return { id: "qa-admin", name: "Fixture operator", role: "admin" };
   if (p === "/api/admin/feature-flags") return { flags: {} };
+  if (p === "/api/tech/dictation/availability") return { available: false };
   if (p.endsWith("/unread-count")) return { count: 0, conversations: 0 };
   if (p === "/api/admin/usage/track") return { ok: true };
   if (p === "/api/admin/consultations/stats") return { booked: 0 };
@@ -175,6 +176,8 @@ function bodyFor(url, method) {
     };
   if (p === "/api/admin/estimates/source-performance")
     return { drafted: 0, resolved: 0, sources: [] };
+  if (method === "GET" && p === `/api/admin/estimates/${estimate.id}/follow-up-draft`)
+    return { message: null };
   if (p === "/api/admin/estimates")
     return { estimates: [estimate], truncated: false };
   if (p === "/api/admin/customers/customer-fixture/estimates-summary")
@@ -390,7 +393,7 @@ async function main() {
       assert.equal(new URL(page.url()).searchParams.get("lead"), "lead-fixture");
       assert.equal(
         await page
-          .locator(".ui-surface")
+          .locator("main .ui-surface")
           .first()
           .getAttribute("data-ui-density"),
         "comfortable",
@@ -445,6 +448,8 @@ async function main() {
       } else
         await page.getByRole("button", { name: "Board", exact: true }).click();
       await page.getByRole("region", { name: "Lead board" }).waitFor();
+      const tools = page.getByRole("button", { name: /^Tools(, |$)/ });
+      if (width < 768) await tools.click();
       await page.getByRole("button", { name: "Sources", exact: true }).click();
       await page.getByText("Lead Sources (1)").waitFor();
       // is_active: true on the fixture source — assert the active-row
@@ -458,11 +463,11 @@ async function main() {
         /opacity-50/,
         `active source row rendered opacity-50 at ${width}`,
       );
-      const analyticsButton = page.getByRole("button", {
-        name: "Analytics",
-        exact: true,
-      });
-      await analyticsButton.click();
+      if (width < 768) await tools.click();
+      const analytics = page.getByRole("button", { name: "Analytics", exact: true });
+      await analytics.click();
+      const analyticsButton = width < 768 ? tools : analytics;
+      if (width < 768) assert.equal(await tools.innerText(), "Analytics");
       await page.getByText("Channel comparison").waitFor();
       await page.getByText("Organic", { exact: true }).waitFor();
       assert.equal(await analyticsButton.getAttribute("aria-current"), "page");
@@ -482,7 +487,7 @@ async function main() {
           };
         }),
         {
-          backgroundColor: "rgb(24, 24, 27)",
+          backgroundColor: "rgb(6, 90, 140)",
           color: "rgb(255, 255, 255)",
         },
         `Selected analytics control contrast at ${width}`,
@@ -491,7 +496,7 @@ async function main() {
       await page.screenshot({ path: analyticsShot, fullPage: true });
       report.screenshots.push(analyticsShot);
       assert.deepEqual(
-        await page.locator(".ui-surface").first().evaluate(visibleTypography),
+        await page.locator("main .ui-surface").first().evaluate(visibleTypography),
         [],
         `Leads surface text below 14px at ${width}`,
       );

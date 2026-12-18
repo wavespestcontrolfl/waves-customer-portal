@@ -16,3 +16,30 @@ export function cancelPermissionsFor(service, adminActions) {
 export function canRescheduleVisit(service) {
   return !UNMOVABLE_VISIT_STATUSES.has(statusOf(service));
 }
+
+// A quick link can only open the move form for the exact live day and visit.
+// Normal appointment links, stale data and read-only snapshots open details.
+export function canOpenMoveLink(visit, { moveId, targetDate, dataDate, isAdminRole, offlineSnapshotAt, hasScheduleError, online }) {
+  if (!visit || !isAdminRole || offlineSnapshotAt || hasScheduleError || online === false) return false;
+  return Boolean(targetDate && targetDate === dataDate && moveId === String(visit.id) && canRescheduleVisit(visit));
+}
+
+export function canMarkEnRoute(service) {
+  return ['pending', 'confirmed', 'rescheduled'].includes(service?.status);
+}
+
+// Keep assignment and recovery tools exposed for stops that need attention.
+export function compactDayStop(service, date) {
+  return Boolean(service?.id && service.technicianId && service.technicianName && service.customerName?.trim()
+    && service.scheduledDate === date && canMarkEnRoute(service));
+}
+
+export function scheduleDayUrl(date) {
+  return `/admin/dispatch?tab=schedule&date=${encodeURIComponent(date)}`;
+}
+
+// Always re-open the stop on its scheduled day. The schedule resolves the
+// current record before it offers any action.
+export function appointmentUrl(id, scheduledDate) {
+  return `${scheduleDayUrl(String(scheduledDate).slice(0, 10))}&appointment=${encodeURIComponent(id)}`;
+}

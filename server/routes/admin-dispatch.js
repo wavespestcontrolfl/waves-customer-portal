@@ -1,3 +1,4 @@
+const { sanitizeTechCompletionPayload } = require('../services/tech-response-filter');
 const {
   completeScheduledService,
   serviceDateOnly,
@@ -1028,22 +1029,21 @@ router.post('/:serviceId/standard-wording', async (req, res, next) => {
     const profile = await resolveCompletionProfileForScheduledService(svc);
     if (!profile?.findingsType) return res.json({ available: false });
     const { currentValuesFor } = require('../services/visit-typed-facts');
-    const { standardWordingPreview } = require('../services/service-report/standard-wording-preview');
-    const score = req.body?.activityScore;
+    const { standardWordingRoutePayload } = require('../services/service-report/standard-wording-preview');
     const backfillPlan = backfillCompletionPlan({
       backfill: req.body?.backfill === true,
       scheduledDate: svc.scheduled_date,
       role: req.techRole,
     });
-    const wording = await standardWordingPreview(db, {
+    const serviceDate = backfillPlan.active ? backfillPlan.serviceDate : etDateString();
+    const answer = await standardWordingRoutePayload(db, {
       svc,
-      serviceDate: backfillPlan.active ? backfillPlan.serviceDate : etDateString(),
+      serviceDate,
       profile,
       values: currentValuesFor(profile.findingsType, raw),
-      techScore: Number.isInteger(score) ? score : null,
-      products: req.body?.products,
+      body: req.body,
     });
-    return res.json(wording ? { available: true, ...wording } : { available: false });
+    return res.json(answer);
   } catch (err) { return next(err); }
 });
 
@@ -1344,6 +1344,20 @@ router.get('/customers/:customerId/property-map', requireAdmin, async (req, res,
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
     // Same Number(null)=0 trap as the service-scoped handler above.
     return res.json(await buildPropertyMapPayload(customer.id, coordOrNaN(customer.latitude), coordOrNaN(customer.longitude)));
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/dispatch/customers/:customerId/property-outlines — optional
+// Customer 360 desktop view of a property's hand-saved Pest/Lawn/Mosquito
+// outlines plus the target visit for opening TechTreatmentZoneModal (0 migrations).
+router.get('/customers/:customerId/property-outlines', requireAdmin, async (req, res, next) => {
+  try {
+    const payload = await require('../services/customer-property-outlines').loadCustomerPropertyOutlines(
+      req.params.customerId,
+      { knex: db },
+    );
+    if (!payload) return res.status(404).json({ error: 'Customer not found' });
+    return res.json(payload);
   } catch (err) { next(err); }
 });
 
@@ -1873,6 +1887,7 @@ router.get('/:date?', async (req, res, next) => {
       return row;
     }));
 
+    await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, enriched, req);
     const droppedIds = await recheckTechFeedAccessRows(db, req, techRecheckCandidates, (candidate, { lostWindow }) => {
       const knownCodes = collectStoredAccessCodes(candidate.prefs, candidate.visit);
       const safeNotes = lostWindow ? redactFreeTextAccessCodes(candidate.visit.notes || '', knownCodes) : candidate.visit.notes;
@@ -1887,7 +1902,6 @@ router.get('/:date?', async (req, res, next) => {
       }
     });
     const visibleEnriched = droppedIds.size ? enriched.filter((r) => !droppedIds.has(r.id)) : enriched;
-
     // Tech summary
     const techs = {};
     visibleEnriched.forEach(s => {
@@ -1895,8 +1909,7 @@ router.get('/:date?', async (req, res, next) => {
       if (!techs[s.technicianId]) {
         techs[s.technicianId] = {
           technicianId: s.technicianId, technicianName: s.technicianName,
-          initials: s.technicianName?.split(' ').map(n => n[0]).join('') || '?',
-          serviceCount: 0, completedCount: 0,
+          initials: s.technicianName?.split(' ').map(n => n[0]).join('') || '?', serviceCount: 0, completedCount: 0,
         };
       }
       techs[s.technicianId].serviceCount++;
@@ -3854,7 +3867,7 @@ router.get('/:serviceId/completion-status', async (req, res) => {
       serviceId: req.params.serviceId,
       idempotencyKey: String(req.query.idempotencyKey || ''),
     });
-    res.json(status);
+    res.json(sanitizeTechCompletionPayload(req, status));
   } catch (e) {
     logger.error(`[dispatch] completion-status read failed for ${req.params.serviceId}: ${e.message}`);
     res.status(500).json({ error: 'Failed to read completion status' });
@@ -3867,13 +3880,19 @@ router.get('/:serviceId/completion-status', async (req, res) => {
 
 router.post('/:serviceId/complete', async (req, res, next) => {
   try {
+    if (req.body?.autoGenerateReport === true) {
+      return res.status(400).json({
+        error: 'Preview and generate the service report before completing this visit.',
+        code: 'auto_report_requires_preview',
+      });
+    }
     const result = await completeScheduledService({
       serviceId: req.params.serviceId,
       body: req.body,
       actor: { techRole: req.techRole, technicianId: req.technicianId, technician: req.technician },
       idempotencyKey: req.get('Idempotency-Key'),
     });
-    return res.status(result.status).json(result.body);
+    return res.status(result.status).json(sanitizeTechCompletionPayload(req, result.body));
   } catch (err) {
     return next(err);
   }
@@ -4098,6 +4117,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     res.json({
       ...ctx,
       ...(taurusYearly ? { taurusYearly } : {}),
+      ...await require('../services/topchoice-yearly-count').autofillContextFields(ctx),
       ...require('../services/closeout-handoff').phase1ContextField(),
       ...await require('../services/closeout-handoff').handoffContextField(db, ctx),
       ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
@@ -4243,7 +4263,7 @@ router.post('/:stageCompleteServiceId/stage-complete', fastCompleteUndoSendGate,
       body: completionBody,
       idempotencyKey: completionBody.idempotencyKey || req.get('Idempotency-Key') || null,
     });
-    res.status(result.status).json(result.body);
+    res.status(result.status).json(sanitizeTechCompletionPayload(req, result.body));
   } catch (err) { next(err); }
 });
 
@@ -4265,7 +4285,7 @@ router.post('/:stageCompleteServiceId/stage-complete/cancel', async (req, res, n
       scheduledServiceId: id,
       stageId: rawStageId,
     });
-    res.status(result.status).json(result.body);
+    res.status(result.status).json(sanitizeTechCompletionPayload(req, result.body));
   } catch (err) { next(err); }
 });
 
@@ -4285,7 +4305,7 @@ router.post('/:stageCompleteServiceId/stage-complete/flush', async (req, res, ne
       scheduledServiceId: id,
       stageId: rawStageId,
     });
-    res.status(result.status).json(result.body);
+    res.status(result.status).json(sanitizeTechCompletionPayload(req, result.body));
   } catch (err) { next(err); }
 });
 
@@ -4302,7 +4322,7 @@ router.get('/:stageCompleteServiceId/stage-complete/status', async (req, res, ne
       scheduledServiceId: id,
       stageId: rawStageId || null,
     });
-    res.json({ ok: true, staged });
+    res.json(sanitizeTechCompletionPayload(req, { ok: true, staged }));
   } catch (err) { next(err); }
 });
 
@@ -4437,102 +4457,87 @@ router.post('/:serviceId/schedule-followup', async (req, res, next) => {
 });
 
 // POST /:serviceId/photo-analysis/draft — AI-describe the attached
-// completion photos for the customer report (owner spec 2026-06-12).
+// completion photos for the customer report (owner spec 2026-06-12;
+// standardized on the Lawn Gemini 4 Neon -> 3.8 Flash -> GPT-6.2 Sol chain
+// and raised to 10 photos on 2026-12-16).
 // Photos arrive as data-URLs straight from the panel (they only reach S3
 // at submit), so the analysis needs no storage round-trip. Trust shape:
-// assigned tech only, typed profile
-// authoritative, output banned-copy validated with one retry, never in
-// the critical path — a 502 just means the tech writes (or skips) the
-// photo copy manually.
+// assigned tech only, typed profile authoritative, output banned-copy
+// validated with one retry, never in the critical path — a 502 just means
+// the tech writes (or skips) the photo copy manually.
 router.post('/:serviceId/photo-analysis/draft', async (req, res) => {
   try {
     if (!(await assertRecapOwnership(req, res))) return;
-    const { photos, structuredFindings, context } = req.body || {};
-    if (!Array.isArray(photos) || !photos.length) {
-      return res.status(400).json({ error: 'photos array is required', code: 'photos_required' });
-    }
-    if (photos.length > 5) {
-      return res.status(400).json({ error: 'At most 5 photos can be analyzed', code: 'too_many_photos' });
+    const PhotoAnalysis = require('../services/service-report/photo-analysis');
+    const { fastFlashRetryOptions } = require('../services/lawn-visit-assessment');
+    const { photos, photoIds, structuredFindings, context } = req.body || {};
+    const earlyCheck = PhotoAnalysis.validatePhotoAnalysisRequest({
+      photos, photoIds,
+      findingsType: null, photoProfile: null, context: null,
+      isTypedFindingsType: ActivityIndicators.isTypedFindingsType,
+      findingsSchemaForType: ActivityIndicators.findingsSchemaForType,
+    });
+    if (earlyCheck.error) {
+      return res.status(earlyCheck.status).json({ error: earlyCheck.error, code: earlyCheck.code });
     }
     const svc = await db('scheduled_services')
       .where({ id: req.params.serviceId })
       .first('id', 'customer_id', 'service_type', 'service_id');
     if (!svc) return res.status(404).json({ error: 'Service not found' });
     const photoProfile = await resolveCompletionProfileForScheduledService(svc).catch(() => null);
-    const findingsType = structuredFindings?.type;
-    let schema = null;
-    const contextLines = [];
-    if (findingsType) {
-      if (!ActivityIndicators.isTypedFindingsType(findingsType)) {
-        return res.status(400).json({ error: `Unknown findings type: ${findingsType}` });
-      }
-      schema = ActivityIndicators.findingsSchemaForType(findingsType);
-      if (photoProfile?.findingsType !== findingsType) {
-        return res.status(409).json({
-          error: 'This service does not use that findings form.',
-          code: 'findings_type_mismatch',
-        });
-      }
-    } else {
-      // Basic (untyped) completions analyze photos too (owner 2026-07-30) —
-      // grounded in the tech's structured observations instead of a findings
-      // form. A typed service must send its typed findings so the summary
-      // stays grounded in the form the tech actually fills.
-      if (photoProfile?.findingsType) {
-        return res.status(409).json({
-          error: 'This service uses a findings form — send structuredFindings.',
-          code: 'findings_type_mismatch',
-        });
-      }
-      // Report/track egress (AGENTS.md): raw technician notes never reach a
-      // customer-facing LLM — the prompt context is the structured
-      // observations field only, with entry-code-shaped lines dropped.
-      const observations = Array.isArray(context?.observations)
-        ? context.observations
-          .map((o) => String(o).trim())
-          .filter(Boolean)
-          .filter((o) => !COMPLETION_ACCESS_CODE_RE.test(o))
-          .slice(0, 10)
-        : [];
-      if (observations.length) {
-        contextLines.push(`Observations: ${observations.join('; ').slice(0, 600)}`);
-      }
+    const resolved = PhotoAnalysis.validatePhotoAnalysisRequest({
+      photos, photoIds,
+      findingsType: structuredFindings?.type,
+      photoProfile,
+      context,
+      isTypedFindingsType: ActivityIndicators.isTypedFindingsType,
+      findingsSchemaForType: ActivityIndicators.findingsSchemaForType,
+      accessCodeRe: COMPLETION_ACCESS_CODE_RE,
+    });
+    if (resolved.error) {
+      return res.status(resolved.status).json({ error: resolved.error, ...(resolved.code ? { code: resolved.code } : {}) });
     }
     // Decode with the same size cap the completion upload enforces — a
     // photo too big to persist is too big to analyze (the helper default
     // is the looser 15MB buffer cap, not the 2MB completion data-URL cap).
     const { decodeDataUrlPhoto, MAX_COMPLETION_PHOTO_DATA_URL_BYTES } = require('../services/service-photos');
-    const images = [];
-    for (const photo of photos) {
-      const decoded = decodeDataUrlPhoto(photo?.data, { maxBytes: MAX_COMPLETION_PHOTO_DATA_URL_BYTES });
-      images.push({ data: decoded.buffer.toString('base64'), mimeType: decoded.mimeType });
-    }
-    const PhotoAnalysis = require('../services/service-report/photo-analysis');
-    const basePrompt = PhotoAnalysis.buildPhotoAnalysisPrompt({
-      schema,
-      values: structuredFindings?.values || {},
-      photoCount: photos.length,
-      serviceType: svc.service_type,
-      contextLines,
+    const PhotoService = require('../services/photos');
+    const imgResult = await PhotoAnalysis.resolvePhotoAnalysisImages({
+      photos, photoIds, scheduledServiceId: req.params.serviceId,
+      db, PhotoService, decodeDataUrlPhoto, maxBytes: MAX_COMPLETION_PHOTO_DATA_URL_BYTES,
     });
+    if (imgResult.error) {
+      return res.status(imgResult.status).json({ error: imgResult.error, code: imgResult.code });
+    }
+    const basePrompt = PhotoAnalysis.buildPhotoAnalysisPrompt({
+      schema: resolved.schema,
+      values: structuredFindings?.values || {},
+      photoCount: resolved.photoCount,
+      serviceType: svc.service_type,
+      contextLines: resolved.contextLines,
+    });
+    const policy = MODELS.TEXT_POLICIES.photoCaptions;
     const generated = await dispatchWithFallback(
-      MODELS.TEXT_POLICIES.photoCaptions,
-      { laneId: 'photo_scoring', text: basePrompt, images, jsonMode: false, maxTokens: 2048, temperature: 0.2 },
+      policy,
+      { laneId: 'photo_scoring', text: basePrompt, images: imgResult.images, jsonMode: false, maxTokens: 4096, temperature: 0.2, timeoutMs: 75000 },
       {
         validate: (candidate) => {
-          const parsed = PhotoAnalysis.parsePhotoAnalysisResponse(candidate.text, { photoCount: photos.length });
+          const parsed = PhotoAnalysis.parsePhotoAnalysisResponse(candidate.text, { photoCount: resolved.photoCount });
           return parsed.ok ? null : (parsed.error || 'invalid_photo_analysis');
         },
+        reserveFallbackBudget: true,
+        ...fastFlashRetryOptions(policy),
       },
     );
     const result = generated.ok
-      ? PhotoAnalysis.parsePhotoAnalysisResponse(generated.text, { photoCount: photos.length })
+      ? PhotoAnalysis.parsePhotoAnalysisResponse(generated.text, { photoCount: resolved.photoCount })
       : { ok: false };
     if (!result.ok) {
-      logger.warn(`[dispatch] photo analysis failed for ${req.params.serviceId}: ${result.error}${result.violations?.length ? ` (${result.violations.join(', ')})` : ''}`);
+      const viol = result.violations?.length ? ` (${result.violations.join(', ')})` : '';
+      logger.warn(`[dispatch] photo analysis failed for ${req.params.serviceId}: ${result.error}${viol}`);
       return res.status(502).json({ error: 'Photo analysis failed the customer-copy quality check — caption the photos manually or skip.' });
     }
-    res.json({ photoSummary: result.photoSummary, captions: result.captions });
+    res.json({ photoSummary: result.photoSummary, captions: result.captions, ...imgResult.responseMeta });
   } catch (err) {
     logger.warn(`[dispatch] photo analysis failed for ${req.params.serviceId}: ${err.message}`);
     res.status(502).json({ error: 'Photo analysis failed' });
@@ -5014,6 +5019,19 @@ router.get('/:serviceId/rain-out-options', async (req, res, next) => {
 // commit() re-renders and enforces.
 router.post('/:serviceId/rain-out/sms-preview', async (req, res, next) => {
   try {
+    const svc = await db('scheduled_services')
+      .where({ id: req.params.serviceId })
+      .first('id', 'technician_id');
+    if (!svc) return res.status(404).json({ error: 'Service not found' });
+    const ownershipError = completionOwnershipError({
+      role: req.techRole,
+      actorTechnicianId: req.technicianId,
+      assignedTechnicianId: svc.technician_id,
+    });
+    if (ownershipError) return res.status(ownershipError.status).json(ownershipError.payload);
+    const refusal = await techMoveRefusal(req);
+    if (refusal) return res.status(refusal.status).json(refusal.payload);
+
     const { reasonCode, message, target } = req.body || {};
     if (target?.date && !/^\d{4}-\d{2}-\d{2}$/.test(String(target.date))) {
       return res.status(400).json({ error: 'target.date must be YYYY-MM-DD' });
@@ -7813,6 +7831,7 @@ router.get('/jobs/:id', requireAdmin, async (req, res, next) => {
       customer_last_name: row.cust_last_name,   // full last name OK on admin GET
       customer_phone: row.cust_phone || null,
       customer_email: row.cust_email || null,
+      on_site_contact: await require('../services/onsite-contact').loadSingleOnSiteContactForRequest(db, { id: row.job_id, customer_id: row.customer_id }, req),
       address,
       lat,
       lng,

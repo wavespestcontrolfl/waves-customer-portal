@@ -39,6 +39,7 @@
  *     check, no spender, no provider travel.
  */
 const logger = require('../logger');
+const { placementAllowsGrace, slotNeedsArrivalGrace } = require('./travel-gap');
 
 const DEFAULT_BUDGET_MS = 1500;
 const FLOOR_DAYS = 6;
@@ -88,7 +89,7 @@ function floorEndDate(todayEt) {
 function newReport(surface, mode, offered) {
   return {
     surface: surface || '-', mode, offered,
-    removed: 0, keptUnverified: 0, keptOther: 0, targetLate: 0, dayEnd: 0, baselineLate: 0, evaluated: 0, errors: 0,
+    removed: 0, graceRemoved: 0, keptUnverified: 0, keptOther: 0, targetLate: 0, dayEnd: 0, baselineLate: 0, evaluated: 0, errors: 0,
     byReason: {}, floorKept: false, timedOut: false, error: null, skipped: null,
     firstStopHour: null, removedSlots: [],
   };
@@ -108,8 +109,9 @@ function firstStopHourOf(context, technicianId) {
 
 function logReport(report, startedAt) {
   const hour = report.firstStopHour == null ? '-' : String(report.firstStopHour).padStart(2, '0');
+  const gracePart = report.graceRemoved > 0 ? ` grace_removed=${report.graceRemoved}` : '';
   logger.info(`[customer-route-check] surface=${report.surface} mode=${report.mode} offered=${report.offered}`
-    + ` removed=${report.removed} kept_unverified=${report.keptUnverified} kept_other=${report.keptOther} target_late=${report.targetLate} baseline_late=${report.baselineLate} day_end=${report.dayEnd}`
+    + ` removed=${report.removed}${gracePart} kept_unverified=${report.keptUnverified} kept_other=${report.keptOther} target_late=${report.targetLate} baseline_late=${report.baselineLate} day_end=${report.dayEnd}`
     + ` floor_kept=${report.floorKept} timed_out=${report.timedOut} first_stop_hour=${hour} ms=${Date.now() - startedAt}`
     + (report.error ? ` error=${String(report.error).slice(0, 120)}` : ''));
   for (const row of report.removedSlots.slice(0, MAX_REMOVED_LINES)) {
@@ -166,7 +168,7 @@ function contextLoader({ arrivalRoute, conn, target, now }) {
     const key = `${date}|${technicianId}`;
     if (!cache.has(key)) {
       const loading = arrivalRoute.loadArrivalRouteContext({
-        conn, date, technicianId, now,
+        conn, date, technicianId, now, cacheLocation: true,
         ...(target.prospective ? { prospective: target.prospective } : { serviceId: target.serviceId }),
         excludeServiceIds: target.excludeServiceIds || [],
         ...(target.excludeEstimateId ? { excludeEstimateId: target.excludeEstimateId } : {}),
@@ -200,56 +202,110 @@ function skipReason({ runMode, original, target, arrivalRoute }) {
   return !target || (!target.serviceId && !hasPin(target.prospective)) ? 'no_target' : null;
 }
 
+function dropUngraced(slots) {
+  return slots.some(slotNeedsArrivalGrace) ? slots.filter((s) => !slotNeedsArrivalGrace(s)) : slots;
+}
+
+function withoutIndices(list, excluded, alsoExcluded = null) {
+  if (!excluded.size && (!alsoExcluded || !alsoExcluded.size)) return list;
+  return list.filter((_, i) => !excluded.has(i) && !(alsoExcluded && alsoExcluded.has(i)));
+}
+
+function dropRemainingGraced(slots, fromIndex, graceRemove, report) {
+  for (let j = fromIndex; j < slots.length; j += 1) {
+    if (slotNeedsArrivalGrace(slots[j])) {
+      graceRemove.add(j);
+      report.graceRemoved += 1;
+    }
+  }
+}
+
+// Mirrors occupancy.js routeAllowsGracedCandidate: a slot that required arrival-window
+// grace commits ONLY when evaluateArrivalPlacement returns feasible === true (with
+// `place: true` when the target has no stored route_order).
+function gracePlacementCertified(arrivalRoute, context, baseResult, evalArgs) {
+  if (placementAllowsGrace(baseResult)) return true;
+  if (context?.target?.route_order != null) return false;
+  const placed = arrivalRoute.evaluateArrivalPlacement(context, { ...evalArgs, place: true, explain: true });
+  return placementAllowsGrace(placed);
+}
+
+async function evaluateSlot({ arrivalRoute, slot, index, load, durationMinutes, deadline, report, remove, graceRemove, pick }) {
+  const needsGrace = slotNeedsArrivalGrace(slot);
+  const failGrace = () => {
+    if (!needsGrace) return;
+    graceRemove.add(index);
+    report.graceRemoved += 1;
+  };
+  const info = pick(slot);
+  if (!info) { report.keptOther += 1; failGrace(); return { timedOut: false, firstStopHour: null }; }
+  if (!info.technicianId) {
+    report.evaluated += 1;
+    report.byReason.route_unverified = (report.byReason.route_unverified || 0) + 1;
+    report.keptUnverified += 1;
+    failGrace();
+    return { timedOut: false, firstStopHour: null };
+  }
+  try {
+    const loaded = await raceBudget(load(info.date, info.technicianId), deadline);
+    if (!loaded) { report.timedOut = true; return { timedOut: true, firstStopHour: null }; }
+    if (loaded.failed) { report.errors += 1; report.keptOther += 1; failGrace(); return { timedOut: false, firstStopHour: loaded.firstStopHour }; }
+    const evalArgs = { windowStart: hhmm(info.startMin), windowEnd: hhmm(info.startMin + durationMinutes), durationMinutes };
+    const result = arrivalRoute.evaluateArrivalPlacement(loaded.context, { ...evalArgs, explain: true });
+    if (tally(report, result, info)) remove.add(index);
+    if (needsGrace && !gracePlacementCertified(arrivalRoute, loaded.context, result, evalArgs)) failGrace();
+    return { timedOut: false, firstStopHour: loaded.firstStopHour };
+  } catch {
+    report.errors += 1;
+    report.keptOther += 1;
+    failGrace();
+    return { timedOut: false, firstStopHour: null };
+  }
+}
+
 async function evaluateAll({ arrivalRoute, slots, target, durationMinutes, conn, pick, deadline, report }) {
   const load = contextLoader({ arrivalRoute, conn, target, now: new Date() });
   const remove = new Set();
+  const graceRemove = new Set();
   let firstStopHour = null;
-  for (let i = 0; i < slots.length; i++) {
-    if (Date.now() >= deadline) { report.timedOut = true; break; }
-    const info = pick(slots[i]);
-    if (!info) { report.keptOther += 1; continue; }
-    if (!info.technicianId) {
-      report.evaluated += 1;
-      report.byReason.route_unverified = (report.byReason.route_unverified || 0) + 1;
-      report.keptUnverified += 1;
-      continue;
+  for (let i = 0; i < slots.length; i += 1) {
+    if (Date.now() >= deadline) {
+      report.timedOut = true;
+      dropRemainingGraced(slots, i, graceRemove, report);
+      break;
     }
-    try {
-      const loaded = await raceBudget(load(info.date, info.technicianId), deadline);
-      if (!loaded) { report.timedOut = true; break; }
-      if (firstStopHour == null && loaded.firstStopHour != null) firstStopHour = loaded.firstStopHour;
-      if (loaded.failed) {
-        report.errors += 1;
-        report.keptOther += 1;
-        continue;
-      }
-      const result = arrivalRoute.evaluateArrivalPlacement(loaded.context, {
-        windowStart: hhmm(info.startMin), windowEnd: hhmm(info.startMin + durationMinutes), durationMinutes,
-        explain: true,
-      });
-      if (tally(report, result, info)) remove.add(i);
-    } catch {
-      report.errors += 1;
-      report.keptOther += 1;
+    const step = await evaluateSlot({
+      arrivalRoute, slot: slots[i], index: i, load, durationMinutes, deadline, report, remove, graceRemove, pick,
+    });
+    if (firstStopHour == null && step.firstStopHour != null) firstStopHour = step.firstStopHour;
+    if (step.timedOut) {
+      dropRemainingGraced(slots, i, graceRemove, report);
+      break;
     }
   }
   report.firstStopHour = firstStopHour;
-  return remove;
+  return { remove, graceRemove };
 }
 
 // Removals that would empty an existing today..today+6 window keep the list whole, unless the caller has no floor.
 // If the input pool itself starts after today+6 (week-2 search, future move-in, funneled days), removals stand as long
 // as at least one offered start remains; removing every start still trips the floor so the picker never empties.
-function floorBlocks({ slots, remove, pick, today, floor }) {
+// `graceRemove` slots are excluded first: floor protection must NEVER resurrect a graced slot that commit will 409.
+function floorBlocks({ slots, remove, graceRemove = new Set(), pick, today, floor }) {
   if (floor === false || !remove.size) return false;
+  const eligible = [];
+  for (let i = 0; i < slots.length; i += 1) {
+    if (!graceRemove.has(i)) eligible.push({ slot: slots[i], removed: remove.has(i) });
+  }
+  if (!eligible.some((e) => e.removed)) return false;
   const todayEt = todayEtString(today);
   const end = floorEndDate(todayEt);
   const inFloor = (slot) => {
     const date = pick(slot)?.date;
     return date != null && date >= todayEt && date <= end;
   };
-  if (!slots.some(inFloor)) return !slots.some((_, i) => !remove.has(i));
-  return !slots.some((slot, i) => !remove.has(i) && inFloor(slot));
+  if (!eligible.some((e) => inFloor(e.slot))) return !eligible.some((e) => !e.removed);
+  return !eligible.some((e) => !e.removed && inFloor(e.slot));
 }
 
 /**
@@ -278,24 +334,24 @@ async function filterOfferedSlots({ surface, slots, target, durationMinutes, tod
   const report = newReport(surface, runMode, original.length);
   try {
     report.skipped = skipReason({ runMode, original, target, arrivalRoute: require('./arrival-route') });
-    if (report.skipped) return { slots: original, report };
+    if (report.skipped) return { slots: dropUngraced(original), report };
     const arrivalRoute = require('./arrival-route');
     const duration = Number(durationMinutes) > 0 ? Number(durationMinutes) : 60;
     const checkTarget = target.prospective
       ? { ...target, prospective: { ...target.prospective, estimated_duration_minutes: duration } } : target;
-    const remove = await evaluateAll({
+    const { remove, graceRemove } = await evaluateAll({
       arrivalRoute, slots: original, target: checkTarget, durationMinutes: duration,
       conn: conn || require('../../models/db'), pick, deadline: startedAt + budgetMs, report,
     });
-    if (floorBlocks({ slots: original, remove, pick, today, floor })) {
+    if (floorBlocks({ slots: original, remove, graceRemove, pick, today, floor })) {
       report.floorKept = true;
-      return { slots: original, report };
+      return { slots: withoutIndices(original, graceRemove), report };
     }
-    if (runMode !== 'on' || !remove.size) return { slots: original, report };
-    return { slots: original.filter((_, i) => !remove.has(i)), report };
+    if (runMode !== 'on') return { slots: withoutIndices(original, graceRemove), report };
+    return { slots: withoutIndices(original, remove, graceRemove), report };
   } catch (err) {
     report.error = err?.message || String(err);
-    return { slots: original, report };
+    return { slots: dropUngraced(original), report };
   } finally {
     if (!report.skipped && runMode !== 'off') {
       try { logReport(report, startedAt); } catch { /* logging never breaks a picker */ }

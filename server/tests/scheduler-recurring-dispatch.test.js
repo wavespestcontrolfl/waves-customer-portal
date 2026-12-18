@@ -154,10 +154,10 @@ describe('5 AM auto-dispatch catch-up', () => {
     expect(cron.schedule.mock.calls.filter(([, fn]) => String(fn).includes('auto-dispatch-catch-up'))).toHaveLength(0);
   });
 
-  test('borrows the 4:10 writer lock inside its own job and runs the catch-up', async () => {
+  test('borrows the 4:10 writer lock with bounded wait inside its own job and runs the catch-up', async () => {
     await catchUpTick();
     expect(runExclusive).toHaveBeenCalledWith('auto-dispatch-catch-up', expect.any(Function));
-    expect(runExclusive).toHaveBeenCalledWith('auto-dispatch-recurring', expect.any(Function), { recordHealth: false });
+    expect(runExclusive).toHaveBeenCalledWith('auto-dispatch-recurring', expect.any(Function), { recordHealth: false, waitForLockMs: 10 * 60 * 1000 });
     expect(runCatchUp).toHaveBeenCalledWith({ nowDate: expect.any(Date) });
     expect(logger.error).not.toHaveBeenCalled();
     expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('catch-up running now'));
@@ -171,9 +171,17 @@ describe('5 AM auto-dispatch catch-up', () => {
     expect(logger.error).not.toHaveBeenCalled();
   });
 
-  test('writer lock held elsewhere: warns and fails job health', async () => {
-    runExclusive.mockImplementation(async (key, task, opts) => (key === 'auto-dispatch-recurring' ? { skipped: true, reason: 'lease_held' } : task()));
+  test('writer lock held past bounded wait: warns and fails job health, while a lock released inside wait runs catch-up', async () => {
+    const lockOpts = [];
+    runExclusive.mockImplementation(async (key, task, opts) => {
+      if (key === 'auto-dispatch-recurring') {
+        lockOpts.push(opts);
+        return { skipped: true, reason: 'lease_held' };
+      }
+      return task();
+    });
     await catchUpTick();
+    expect(lockOpts).toEqual([{ recordHealth: false, waitForLockMs: 10 * 60 * 1000 }]);
     expect(runCatchUp).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('catch-up skipped (lease_held)'));
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('auto-dispatch catch-up skipped (lease_held)'));

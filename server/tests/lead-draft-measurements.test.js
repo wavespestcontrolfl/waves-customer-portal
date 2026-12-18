@@ -196,7 +196,7 @@ describe('the draft builder\'s cache read', () => {
     const draft = await buildAutomatedLeadDraftEstimate(lead);
 
     expect(performPropertyLookup).toHaveBeenCalledTimes(1);
-    expect(performPropertyLookup).toHaveBeenCalledWith(ADDRESS, { cacheOnly: true, persist: false });
+    expect(performPropertyLookup).toHaveBeenCalledWith(ADDRESS, { cacheOnly: true, persist: false, livePermitLookup: true });
     expect(draft.automation.sizeSource).toBe('county_assessed');
     expect(draft.automation.measurements).toEqual({
       source: 'county_assessed',
@@ -510,19 +510,27 @@ describe('county propertyType, pool cage, photo facts, and aerial turf wiring (2
     expect(medDraft.automation.status).toBe('generated');
     expect(medDraft.annual).toBeGreaterThan(bareDraft.annual);
 
-    // 1,200 sq ft cage -> Oversized (held four-size) -> sets poolCageReview -> parks under large_pool_cage.
+    // Owner ruling 2026-12-15: measured 1,200 sq ft Large cage (+$12) prices cleanly without manual review.
     const bigMeasured = countyMeasurements(lookupOf(countyRecord(), {
       pool: 'YES', poolSource: 'county', poolCage: 'YES', poolCageSqft: 1200, poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED',
     }));
-    expect(bigMeasured.features).toMatchObject({ poolCage: true, poolCageSize: 'large', poolCageReview: true, poolCageSqft: 1200 });
+    expect(bigMeasured.features).toMatchObject({ poolCage: true, poolCageSize: 'large', poolCageSqft: 1200 });
+    expect(bigMeasured.features.poolCageReview).toBeUndefined();
     const bigDraft = await buildAutomatedLeadDraftEstimate({ ...readyLead(), measurements: bigMeasured });
-    expect(bigDraft.automation.status).toBe('manual_review_required');
-    expect(bigDraft.automation.quoteRequired).toBe(true);
-    expect(bigDraft.automation.quoteRequiredReason).toBe('large_pool_cage');
-    expect(bigDraft.monthly).toBe(0);
+    expect(bigDraft.automation.status).toBe('generated');
+    expect(bigDraft.automation.quoteRequired).toBe(false);
+    expect(bigDraft.annual).toBeGreaterThan(medDraft.annual);
+
+    // County screened porch/lanai with pool: 'NO' must NOT be adopted as a pool cage.
+    const porchNoPool = countyMeasurements(lookupOf(countyRecord(), {
+      pool: 'NO', poolSource: 'county', poolCage: 'YES', poolCageSqft: 1200, poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED',
+    }));
+    expect(porchNoPool.features?.poolCage).toBeUndefined();
+    const porchDraft = await buildAutomatedLeadDraftEstimate({ ...readyLead(), measurements: porchNoPool });
+    expect(porchDraft.annual).toBe(bareDraft.annual);
   });
 
-  test('form micro-taps override county cage (explicit no clears cage; explicit large cage holds)', async () => {
+  test('form micro-taps override county cage (explicit no clears cage; county large cage keeps large +$12 price; oversized/unmeasured cages still hold)', async () => {
     process.env.GATE_UNIT_SCOPE_GUARDRAILS = 'true';
     process.env.GATE_CAGE_TWO_SIZES = 'true';
     const countyWithCage = countyMeasurements(lookupOf(countyRecord(), {
@@ -535,36 +543,52 @@ describe('county propertyType, pool cage, photo facts, and aerial turf wiring (2
     expect(noCageDraft.automation.engineInput.features.poolCage).toBe(false);
     expect(noCageDraft.automation.status).toBe('generated');
 
-    // A visitor tapping "medium" must NOT clear a record-backed 1,200 sf large-cage hold.
+    // A visitor tapping "medium" must NOT downgrade a record-backed 1,200 sf large cage price.
     const formMediumBeatsNothing = await buildAutomatedLeadDraftEstimate({
       ...readyLead({ body: { poolCage: 'yes', poolCageSize: 'medium' } }),
       measurements: countyWithCage,
     });
     expect(formMediumBeatsNothing.automation.engineInput.features).toMatchObject({
-      poolCage: true, poolCageSize: 'large', poolCageReview: true,
+      poolCage: true, poolCageSize: 'large',
     });
-    expect(formMediumBeatsNothing.automation.status).toBe('manual_review_required');
-    expect(formMediumBeatsNothing.automation.quoteRequiredReason).toBe('large_pool_cage');
+    expect(formMediumBeatsNothing.automation.engineInput.features.poolCageReview).toBeUndefined();
+    expect(formMediumBeatsNothing.automation.status).toBe('generated');
+    expect(formMediumBeatsNothing.annual).toBeGreaterThan(noCageDraft.annual);
 
-    // Even when the lead states homeSqFt on the form (so county dimensions are not substituted),
-    // county-measured features like a 1,200 sf cage hold must still apply and cannot be bypassed.
-    const statedHomeStillHoldsBigCage = await buildAutomatedLeadDraftEstimate({
+    // Even when the lead states homeSqFt on the form, county-measured features keep the large (+$12) size.
+    const statedHomeKeepsBigCage = await buildAutomatedLeadDraftEstimate({
       ...readyLead({ body: { homeSqFt: 2400, poolCage: 'yes', poolCageSize: 'medium' } }),
       measurements: countyWithCage,
     });
-    expect(statedHomeStillHoldsBigCage.automation.sizeSource).toBe('lead');
-    expect(statedHomeStillHoldsBigCage.automation.engineInput.features).toMatchObject({
-      poolCage: true, poolCageSize: 'large', poolCageReview: true,
+    expect(statedHomeKeepsBigCage.automation.sizeSource).toBe('lead');
+    expect(statedHomeKeepsBigCage.automation.engineInput.features).toMatchObject({
+      poolCage: true, poolCageSize: 'large',
     });
-    expect(statedHomeStillHoldsBigCage.automation.status).toBe('manual_review_required');
-    expect(statedHomeStillHoldsBigCage.automation.quoteRequiredReason).toBe('large_pool_cage');
+    expect(statedHomeKeepsBigCage.automation.engineInput.features.poolCageReview).toBeUndefined();
+    expect(statedHomeKeepsBigCage.automation.status).toBe('generated');
 
     const formLargeCage = await buildAutomatedLeadDraftEstimate({
       ...readyLead({ body: { poolCage: 'yes', poolCageSize: 'large' } }),
       measurements: countyMeasurements(lookupOf(countyRecord())),
     });
-    expect(formLargeCage.automation.status).toBe('manual_review_required');
-    expect(formLargeCage.automation.quoteRequiredReason).toBe('large_pool_cage');
+    expect(formLargeCage.automation.status).toBe('generated');
+    expect(formLargeCage.annual).toBeGreaterThan(noCageDraft.annual);
+
+    // Explicit legacy oversized form selection still holds for manual review.
+    const formOversizedCage = await buildAutomatedLeadDraftEstimate({
+      ...readyLead({ body: { poolCage: 'yes', poolCageSize: 'oversized' } }),
+      measurements: countyMeasurements(lookupOf(countyRecord())),
+    });
+    expect(formOversizedCage.automation.status).toBe('manual_review_required');
+    expect(formOversizedCage.automation.quoteRequired).toBe(true);
+
+    // Unmeasured/inferred cage (poolCage: yes with no size) still holds for manual review.
+    const inferredCage = await buildAutomatedLeadDraftEstimate({
+      ...readyLead({ body: { poolCage: 'yes' } }),
+      measurements: countyMeasurements(lookupOf(countyRecord())),
+    });
+    expect(inferredCage.automation.status).toBe('manual_review_required');
+    expect(inferredCage.automation.quoteRequired).toBe(true);
   });
 
   test('photo facts and aerial turf respect lookup confidence, _observed provenance, zero turf, and scope lawn-doubt facts to pest only', async () => {

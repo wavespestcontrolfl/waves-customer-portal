@@ -71,6 +71,8 @@ function chipLegs(chip, nowEt = null) {
   const g = chip[GAP_LEGS];
   const startMin = toMin(chip.start_time);
   if (!g || !g.prev || !g.next || !g.newStop || startMin == null) return null;
+  // Never spend paid Google road lookups on legs bordering a located calendar reminder ($0 spend rule).
+  if (g.prevIsLocatedBlock || g.nextIsLocatedBlock) return null;
   const modelIn = Number(chip.drive_in_minutes) || 0;
   // From home base the van leaves just in time; from a stop it leaves when
   // that stop's window ends.

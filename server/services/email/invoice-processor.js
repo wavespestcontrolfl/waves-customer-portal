@@ -13,6 +13,8 @@ const { anthropicText } = require('../llm/call');
 const { etDateString, validCalendarDate } = require('../../utils/datetime-et');
 const { taxPeriodFor } = require('../../utils/tax-period');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
+const { observeEmailExpense } = require('../spend-write-guard');
+const { acquirePeriodLock } = require('../accounting/ledger');
 
 const anthropic = new Anthropic();
 
@@ -72,17 +74,23 @@ function readBranchNumber(value) {
 // simply creates no expense. Returns { invoice, degraded }; invoice is null
 // when the reply is not an object.
 const INVOICE_NUMBER_MAX = 64;
+function readOptionalMoney(raw, key, invoice) {
+  invoice[key] = null;
+  if (raw[key] === undefined || raw[key] === null) return false;
+  if (isUsableInvoiceTotal(raw[key])) {
+    invoice[key] = Number(raw[key]);
+    return false;
+  }
+  return true;
+}
+
 function readParsedInvoice(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { invoice: null, degraded: true };
   let degraded = false;
   const invoice = { ...raw };
   const present = (v) => v !== undefined && v !== null;
 
-  invoice.total = null;
-  if (present(raw.total)) {
-    if (isUsableInvoiceTotal(raw.total)) invoice.total = Number(raw.total);
-    else degraded = true;
-  }
+  if (['total', 'amount_paid', 'amount_due'].filter((k) => readOptionalMoney(raw, k, invoice)).length > 0) degraded = true;
   invoice.invoice_number = null;
   if (present(raw.invoice_number)) {
     const n = typeof raw.invoice_number === 'string' || (typeof raw.invoice_number === 'number' && Number.isFinite(raw.invoice_number))
@@ -113,8 +121,8 @@ function readParsedInvoice(raw) {
       if (invoice.line_items.length !== raw.line_items.length) degraded = true;
     } else degraded = true;
   }
-  // Neither a total nor an invoice number: the extraction answered nothing.
-  if (invoice.total === null && !invoice.invoice_number) degraded = true;
+  // Neither a total, an amount paid, nor an invoice number: the extraction answered nothing.
+  if (invoice.total === null && invoice.amount_paid === null && !invoice.invoice_number) degraded = true;
   return { invoice, degraded };
 }
 
@@ -157,7 +165,21 @@ async function vendorForSender(address) {
   const candidates = senderVendorKeys(address);
   if (!candidates.length) return null;
   const rows = await db('vendor_email_domains').whereIn('domain', candidates);
-  return candidates.map((d) => rows.find((r) => String(r.domain).toLowerCase() === d)).find(Boolean) || null;
+  const matched = candidates.map((d) => rows.find((r) => String(r.domain).toLowerCase() === d)).filter(Boolean);
+  const primary = matched[0] || null;
+  if (!primary) return null;
+  // A subdomain row with no category (e.g. mail.anthropic.com) inherits its
+  // parent domain's category (anthropic.com) ONLY when both carry the same
+  // nonblank vendor name. Exact-address rows on shared billing platforms and
+  // blank/distinct subdomain vendor names never inherit.
+  if (!realCategoryName(primary.expense_category) && !String(primary.domain).includes('@')) {
+    const primaryName = String(primary.vendor_name || '').trim().toLowerCase();
+    const parentWithCat = primaryName
+      ? matched.slice(1).find((r) => !String(r.domain).includes('@') && realCategoryName(r.expense_category) && String(r.vendor_name || '').trim().toLowerCase() === primaryName)
+      : null;
+    if (parentWithCat) return { ...primary, expense_category: parentWithCat.expense_category };
+  }
+  return primary;
 }
 
 // The 2026-04-14 seed labelled vendor_email_domains with names no expense
@@ -220,6 +242,148 @@ function duplicateKey(vendorName, invoiceNumber, vendorSource, dateFromInvoice) 
   if (!dateFromInvoice || !DEDUPE_SOURCES.has(vendorSource) || !scalarInvoiceNumber(invoiceNumber)) return null;
   if (fullExpenseDescription(vendorName, invoiceNumber).length > 300 || String(vendorName).length > 200) return null;
   return `expense-dup:${String(vendorName).toLowerCase()}:${invoiceNumber}`;
+}
+
+// Some billing senders (e.g. SendGrid) email both a "new invoice" notice
+// (INV...) and a separate "payment was successful" notice (P-...) for the
+// same charge, hours apart with different IDs and dates. Because the two
+// notices carry different IDs, an opposite-kind match within 7 days is parked
+// for review ("possible_duplicate") rather than auto-inserted or silently
+// merged, while plain receipts (e.g. two $200 AI plans) never match here.
+function billingNoticeKind(subject) {
+  const s = String(subject || '').trim();
+  if (!s) return null;
+  if (/\bpayment\s+(?:to\s+.+?\s+)?(?:was\s+)?successful\b|\bpayment\s+confirmation\b/i.test(s)) return 'payment_confirmation';
+  if (/\byou\s+have\s+a\s+new\s+invoice\b|\bnew\s+invoice\s+from\b/i.test(s)) return 'invoice_notice';
+  return null;
+}
+
+const REVIEW_HOLD_ACTIONS = new Set([
+  'invoice_detected:amount_mismatch',
+  'invoice_detected:possible_duplicate',
+  'invoice_detected:closed_period',
+]);
+const REVIEW_HOLD_LIST_SQL = "coalesce(auto_action, '') NOT IN ('invoice_detected:amount_mismatch', 'invoice_detected:possible_duplicate', 'invoice_detected:closed_period')";
+
+function reviewWindowDates(invoiceDate, dateFromInvoice, receivedAt) {
+  const out = dateFromInvoice ? [invoiceDate] : [];
+  if (receivedAt) {
+    const d = new Date(receivedAt);
+    if (!Number.isNaN(d.getTime())) {
+      const et = etDateString(d);
+      if (!out.includes(et)) out.push(et);
+    }
+  }
+  return out.length ? out : [invoiceDate];
+}
+
+async function findOppositeBillingNotice(conn, email, amount, invoiceDate, dateFromInvoice) {
+  const kind = billingNoticeKind(email.subject);
+  if (!kind || !email.from_address) return null;
+  const centers = reviewWindowDates(invoiceDate, dateFromInvoice, email.received_at);
+  const oppositeKind = kind === 'payment_confirmation' ? 'invoice_notice' : 'payment_confirmation';
+  const windowClauses = centers.map(
+    () => "(x.expense_date BETWEEN (?::date - 7) AND (?::date + 7) OR (e.received_at IS NOT NULL AND DATE(e.received_at AT TIME ZONE 'America/New_York') BETWEEN (?::date - 7) AND (?::date + 7)))",
+  ).join(' OR ');
+  const windowBinds = centers.flatMap((c) => [c, c, c, c]);
+  const rows = await conn('expenses as x')
+    .join('emails as e', 'e.expense_id', 'x.id')
+    .whereRaw('x.amount = round(?::numeric, 2)', [String(amount)])
+    .whereRaw(`(${windowClauses})`, windowBinds)
+    .whereRaw('lower(e.from_address) = lower(?)', [String(email.from_address)])
+    .whereNot('e.id', email.id)
+    .orderByRaw('abs(x.expense_date - ?::date) asc, x.created_at asc', [centers[0]])
+    .select('x.id as expense_id', 'e.subject');
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const hit = rows.find((r) => billingNoticeKind(r.subject) === oppositeKind);
+  return hit ? { id: hit.expense_id } : null;
+}
+
+// Exact half-away-from-zero rounding to integer cents, matching Postgres
+// round(?::numeric, 2) without JS binary float drift (1.005 -> 101n, not 100).
+function toRoundedCents(n) {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return null;
+  const m = String(n).match(/^(-?)(\d+)(?:\.(\d+))?$/);
+  if (!m) return null;
+  const frac = m[3] || '';
+  let cents = BigInt(m[2]) * 100n + BigInt(frac.slice(0, 2).padEnd(2, '0'));
+  if (frac.length > 2 && Number(frac[2]) >= 5) cents += 1n;
+  return m[1] === '-' ? -cents : cents;
+}
+
+// A settled receipt (`amount_due === 0`) whose printed `amount_paid` differs
+// from the booked total (credits, 100%-credited $0, negative/refunded payment,
+// or deposit-settled final bill) cannot be auto-booked safely. Park for review.
+function hasSettledAmountMismatch(parsedInvoice, bookedAmount) {
+  if (!parsedInvoice) return false;
+  const { amount_paid: paid, amount_due: due } = parsedInvoice;
+  if (due !== 0) return false;
+  if (typeof paid !== 'number' || !Number.isFinite(paid)) return false;
+  const expected = parsedInvoice.total != null ? parsedInvoice.total : bookedAmount;
+  if (typeof expected !== 'number' || !Number.isFinite(expected) || expected <= 0) return false;
+  const paidCents = toRoundedCents(paid);
+  const expectedCents = toRoundedCents(expected);
+  return paidCents === null || expectedCents === null || paidCents !== expectedCents;
+}
+
+function readStoredAttachmentInvoice(pdfAttachment) {
+  if (!pdfAttachment?.extracted_data) return null;
+  try {
+    const raw = typeof pdfAttachment.extracted_data === 'string'
+      ? JSON.parse(pdfAttachment.extracted_data)
+      : pdfAttachment.extracted_data;
+    return readParsedInvoice(raw).invoice;
+  } catch {
+    return null;
+  }
+}
+
+// Preserve prior settled-mismatch evidence if a later PDF retry omits
+// amount_paid / amount_due (e.g. after reclassification cleared auto_action).
+function preservePriorMismatchFields(priorInvoice, freshInvoice) {
+  if (!freshInvoice) return priorInvoice;
+  if (!priorInvoice || !hasSettledAmountMismatch(priorInvoice, priorInvoice.total)) return freshInvoice;
+  return {
+    ...freshInvoice,
+    amount_paid: freshInvoice.amount_paid ?? priorInvoice.amount_paid,
+    amount_due: freshInvoice.amount_due ?? priorInvoice.amount_due,
+  };
+}
+
+async function findClosedPeriod(trx, invoiceDate) {
+  const periodMonth = String(invoiceDate).slice(0, 7);
+  await acquirePeriodLock(trx, periodMonth);
+  return trx('gl_periods')
+    .where({ period_month: periodMonth })
+    .whereIn('status', ['soft_closed', 'locked'])
+    .first('period_month', 'status');
+}
+
+async function findExactDuplicateMatch(trx, { email, vendorName, invoiceNumber, amount, invoiceDate, key }) {
+  const fits = fullExpenseDescription(vendorName, invoiceNumber).length <= 300 && String(vendorName).length <= 200;
+  const copy = fits ? await findSameNoticeExpense(trx, email.id, amount, expenseDescription(vendorName, invoiceNumber)) : null;
+  if (copy) return copy;
+  if (!key) return null;
+  await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [key]);
+  return findDuplicateExpense(trx, vendorName, invoiceNumber, amount, invoiceDate);
+}
+
+async function findReviewHoldReason(trx, { email, amount, invoiceDate, dateFromInvoice }) {
+  const opposite = await findOppositeBillingNotice(trx, email, amount, invoiceDate, dateFromInvoice);
+  if (opposite) {
+    return {
+      autoAction: 'invoice_detected:possible_duplicate',
+      logMsg: `[invoice-processor] Email ${email.id} matches opposite-kind billing notice on expense ${opposite.id} — not booked, left for review`,
+    };
+  }
+  const closedPeriod = await findClosedPeriod(trx, invoiceDate);
+  if (closedPeriod) {
+    return {
+      autoAction: 'invoice_detected:closed_period',
+      logMsg: `[invoice-processor] Email ${email.id} resolved to ${closedPeriod.status} period ${closedPeriod.period_month} — not booked, left for review`,
+    };
+  }
+  return null;
 }
 
 // The invoice date is part of the identity: a vendor that reuses an invoice
@@ -288,7 +452,7 @@ function inColumnRange(n) {
 // - A date taxPeriodFor cannot place (e.g. year 0012) falls back to today,
 //   date and tax period together, instead of throwing before the email
 //   outcome is recorded (Codex r20 on #4884).
-function receiptDate(parsedInvoice, classifierDate) {
+function receiptDate(parsedInvoice, classifierDate, emailReceivedAt = null) {
   // The classifier is asked for YYYY-MM-DD; anything else (a number, a
   // written date new Date() would roll over) counts as no date.
   const usableClassifierDate = typeof classifierDate === 'string'
@@ -297,9 +461,13 @@ function receiptDate(parsedInvoice, classifierDate) {
   const raw = parsedInvoice?.invoice_date || usableClassifierDate;
   const parsed = raw ? new Date(raw) : null;
   const candidate = parsed && !Number.isNaN(parsed.getTime()) ? parsed.toISOString().split('T')[0] : null;
-  return candidate && taxPeriodFor(candidate)
-    ? { invoiceDate: candidate, dateFromInvoice: true }
-    : { invoiceDate: etDateString(), dateFromInvoice: false };
+  if (candidate && taxPeriodFor(candidate)) {
+    return { invoiceDate: candidate, dateFromInvoice: true };
+  }
+  const received = emailReceivedAt ? new Date(emailReceivedAt) : null;
+  const receivedDate = received && !Number.isNaN(received.getTime()) ? etDateString(received) : null;
+  const fallbackDate = receivedDate && taxPeriodFor(receivedDate) ? receivedDate : etDateString();
+  return { invoiceDate: fallbackDate, dateFromInvoice: false };
 }
 
 // The classifier returns the amount as printed ("$10.06", "1,234.50 USD").
@@ -313,6 +481,11 @@ function classifierAmount(value) {
   const m = value.trim().match(/^(?:USD\s*)?\$?\s*(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?\s*(?:USD)?$/i);
   if (!m) return null;
   return inColumnRange(Number(m[1].replace(/,/g, '') + (m[2] || '')));
+}
+
+function finishBookExpense(outcome, email) {
+  if (outcome?.created) observeEmailExpense(email);
+  logger[outcome.level](outcome.msg);
 }
 
 // Booking phase: the AI category suggestion (outside any transaction), then
@@ -356,38 +529,33 @@ async function bookExpense(email, { vendorName, vendorSource, expenseCategory, p
     const outcome = await db.transaction(async (trx) => {
       // A reprocessed email (reclassify, replay) that already booked an
       // expense keeps it: no second row, no orphaned first one.
-      const current = await trx('emails').where({ id: email.id }).forUpdate().first('expense_id');
+      const current = await trx('emails').where({ id: email.id }).forUpdate().first('expense_id', 'auto_action');
       // Only a link to a row that still exists counts: an expense an admin
       // deleted leaves a stale id, and that email books again.
       if (current?.expense_id && await trx('expenses').where({ id: current.expense_id }).first('id')) {
-        return { alreadyBooked: current.expense_id };
+        return { level: 'info', msg: `[invoice-processor] Email ${email.id} already booked expense ${current.expense_id}` };
       }
-      // Every receipt runs it, whatever the amount source, so the match does not
-      // depend on which copy is processed first; the per-sender lock covers
-      // two copies processed at once.
+      // Sticky review holds: once automated ingestion parks an email for human
+      // review (amount mismatch, possible duplicate, or closed period), replays
+      // must never silently release the hold or book an expense.
+      if (REVIEW_HOLD_ACTIONS.has(current?.auto_action)) {
+        return { level: 'info', msg: `[invoice-processor] Email ${email.id} retains review hold (${current.auto_action})` };
+      }
+      const clearStaleLink = current?.expense_id ? { expense_id: null } : {};
+      if (hasSettledAmountMismatch(parsedInvoice, amount)) {
+        await trx('emails').where({ id: email.id }).update({ auto_action: 'invoice_detected:amount_mismatch', ...clearStaleLink, updated_at: new Date() });
+        return { level: 'warn', msg: `[invoice-processor] Email ${email.id} settled receipt amount_paid differs from total — not booked, left for review` };
+      }
       await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`expense-notice:${String(email.from_address || '').toLowerCase()}`]);
-      // A clipped description is no identity (the same guard duplicateKey uses).
-      const fits = fullExpenseDescription(vendorName, invoiceNumber).length <= 300 && String(vendorName).length <= 200;
-      const copy = fits ? await findSameNoticeExpense(trx, email.id, amount, expenseDescription(vendorName, invoiceNumber)) : null;
-      if (copy) {
-        await trx('emails').where({ id: email.id }).update({
-          expense_id: copy.id,
-          auto_action: `expense_duplicate:${amount}`,
-          updated_at: new Date(),
-        });
-        return { duplicateOf: copy.id };
+      const matched = await findExactDuplicateMatch(trx, { email, vendorName, invoiceNumber, amount, invoiceDate, key });
+      if (matched) {
+        await trx('emails').where({ id: email.id }).update({ expense_id: matched.id, auto_action: `expense_duplicate:${amount}`, updated_at: new Date() });
+        return { level: 'info', msg: `[invoice-processor] Email ${email.id} is a duplicate of expense ${matched.id}` };
       }
-      if (key) {
-        await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [key]);
-        const duplicate = await findDuplicateExpense(trx, vendorName, invoiceNumber, amount, invoiceDate);
-        if (duplicate) {
-          await trx('emails').where({ id: email.id }).update({
-            expense_id: duplicate.id,
-            auto_action: `expense_duplicate:${amount}`,
-            updated_at: new Date(),
-          });
-          return { duplicateOf: duplicate.id };
-        }
+      const hold = await findReviewHoldReason(trx, { email, amount, invoiceDate, dateFromInvoice });
+      if (hold) {
+        await trx('emails').where({ id: email.id }).update({ auto_action: hold.autoAction, ...clearStaleLink, updated_at: new Date() });
+        return { level: 'warn', msg: hold.logMsg };
       }
       const [created] = await trx('expenses').insert({
         // Column limits (description varchar 300, vendor_name varchar 200): the
@@ -404,29 +572,39 @@ async function bookExpense(email, { vendorName, vendorSource, expenseCategory, p
         payment_method: 'invoice',
         notes: `Auto-imported from email. Subject: "${email.subject}". Pending review.${aiSuggestionNote}`,
       }).returning('*');
-      await trx('emails').where({ id: email.id }).update({
-        expense_id: created.id,
-        auto_action: `expense_created:${amount}`,
-        updated_at: new Date(),
-      });
-      return { expense: created };
+      await trx('emails').where({ id: email.id }).update({ expense_id: created.id, auto_action: `expense_created:${amount}`, updated_at: new Date() });
+      return { created: true, level: 'info', msg: `[invoice-processor] Expense ${created.id} created from email ${email.id}` };
     });
 
-    if (outcome.alreadyBooked) {
-      logger.info(`[invoice-processor] Email ${email.id} already booked expense ${outcome.alreadyBooked}`);
-    } else if (outcome.duplicateOf) {
-      logger.info(`[invoice-processor] Email ${email.id} is a duplicate of expense ${outcome.duplicateOf}`);
-    } else {
-      logger.info(`[invoice-processor] Expense ${outcome.expense.id} created from email ${email.id}`);
-    }
+    finishBookExpense(outcome, email);
   } catch (err) {
     logger.error(`[invoice-processor] Expense creation failed: ${err.message}`);
-    await db('emails').where({ id: email.id }).update({
+    await db('emails').where({ id: email.id }).whereRaw(REVIEW_HOLD_LIST_SQL).update({
       auto_action: `invoice_detected:${amount}:expense_failed`,
       updated_at: new Date(),
     });
   }
 }
+
+const INVOICE_PDF_PROMPT = `Extract invoice details from this PDF. Respond ONLY in JSON:
+{
+  "invoice_number": "string",
+  "invoice_date": "YYYY-MM-DD (US vendor invoices use MM/DD/YYYY — e.g. 12/02/2026 is 2026-12-02, not 2026-02-12)",
+  "due_date": "YYYY-MM-DD or null",
+  "vendor_name": "string",
+  "subtotal": number,
+  "tax": number,
+  "total": number,
+  "amount_paid": "number or null — actual dollar amount paid on a paid receipt after applied credits/balance (e.g. Stripe 'Amount paid'); null on unpaid invoices",
+  "amount_due": "number or null — remaining balance due printed on the invoice/receipt (use 0 when a paid receipt explicitly shows $0.00 due or Paid in full with no balance due; null if not shown)",
+  "payment_terms": "NET 30, etc.",
+  "purchase_order": "the customer PO / PO # printed on the invoice, exactly as printed, or null when none is printed (never guess)",
+  "branch_name": "SiteOne or vendor branch/store name printed on the invoice, or null (never guess)",
+  "branch_number": "branch/store number printed on the invoice, or null",
+  "line_items": [
+    { "description": "string", "quantity": number, "unit_price": number, "total": number, "uom": "the line's unit of measure exactly as printed (EA, CS, ...) or null", "product_name": "if identifiable" }
+  ]
+}`;
 
 async function processVendorInvoice(email, classification) {
   // GATE_EMAIL_AUTH_STRICT: a From header is typed by the sender, and the
@@ -449,7 +627,7 @@ async function processVendorInvoice(email, classification) {
       // A confirmed-stale link (its expense is gone) is cleared with the marker,
       // guarded on the id read above so a link made meanwhile is not overwritten.
       const where = email.expense_id ? { id: email.id, expense_id: email.expense_id } : { id: email.id };
-      await db('emails').where(where).update({
+      await db('emails').where(where).whereRaw(REVIEW_HOLD_LIST_SQL).update({
         auto_action: 'invoice_detected:unauthenticated',
         ...(email.expense_id ? { expense_id: null } : {}),
         updated_at: new Date(),
@@ -460,15 +638,10 @@ async function processVendorInvoice(email, classification) {
   }
   const vendor = await vendorForSender(email.from_address);
   const expenseCategory = realCategoryName(vendor?.expense_category) || 'Uncategorized';
-
-  // Check for PDF attachment
   const attachments = await db('email_attachments').where({ email_id: email.id });
-  const pdfAttachment = attachments.find(a =>
-    a.mime_type === 'application/pdf' ||
-    a.filename?.toLowerCase().endsWith('.pdf')
-  );
+  const pdfAttachment = attachments.find((a) => a.mime_type === 'application/pdf' || a.filename?.toLowerCase().endsWith('.pdf'));
 
-  let parsedInvoice = null;
+  let parsedInvoice = readStoredAttachmentInvoice(pdfAttachment);
 
   // If PDF exists, download and parse with Claude Vision
   if (pdfAttachment) {
@@ -502,23 +675,7 @@ async function processVendorInvoice(email, classification) {
             },
             {
               type: 'text',
-              text: `Extract invoice details from this PDF. Respond ONLY in JSON:
-{
-  "invoice_number": "string",
-  "invoice_date": "YYYY-MM-DD",
-  "due_date": "YYYY-MM-DD or null",
-  "vendor_name": "string",
-  "subtotal": number,
-  "tax": number,
-  "total": number,
-  "payment_terms": "NET 30, etc.",
-  "purchase_order": "the customer PO / PO # printed on the invoice, exactly as printed, or null when none is printed (never guess)",
-  "branch_name": "SiteOne or vendor branch/store name printed on the invoice, or null (never guess)",
-  "branch_number": "branch/store number printed on the invoice, or null",
-  "line_items": [
-    { "description": "string", "quantity": number, "unit_price": number, "total": number, "uom": "the line's unit of measure exactly as printed (EA, CS, ...) or null", "product_name": "if identifiable" }
-  ]
-}`,
+              text: INVOICE_PDF_PROMPT,
             },
           ],
         }],
@@ -531,13 +688,12 @@ async function processVendorInvoice(email, classification) {
       else {
         const read = readParsedInvoice(rawInvoice);
         if (read.degraded) ledgerCallRejected(parseResponse, 'schema_invalid');
-        parsedInvoice = read.invoice;
-      }
-
-      if (parsedInvoice) {
-        await db('email_attachments').where({ id: pdfAttachment.id }).update({
-          extracted_data: JSON.stringify(parsedInvoice),
-        });
+        if (read.invoice) {
+          parsedInvoice = preservePriorMismatchFields(parsedInvoice, read.invoice);
+          await db('email_attachments').where({ id: pdfAttachment.id }).update({
+            extracted_data: JSON.stringify(parsedInvoice),
+          });
+        }
       }
     } catch (err) {
       logger.warn(`[invoice-processor] PDF parsing failed for ${email.id}: ${err.message}`);
@@ -564,12 +720,12 @@ async function processVendorInvoice(email, classification) {
   // total also falls back to the classifier.
   const amountFromClassifier = parsedInvoice?.total == null;
   const invoiceNumber = parsedInvoice?.invoice_number || classification.extracted?.invoice_number;
-  const { invoiceDate, dateFromInvoice } = receiptDate(parsedInvoice, classification.extracted?.invoice_date);
+  const { invoiceDate, dateFromInvoice } = receiptDate(parsedInvoice, classification.extracted?.invoice_date, email.received_at);
   const { tax_year: taxYear, quarter } = taxPeriodFor(invoiceDate);
 
   const paymentStatus = classification.extracted?.payment_status;
   if (amount > 0 && amountFromClassifier && String(paymentStatus || '').trim().toLowerCase() !== PAID) {
-    await db('emails').where({ id: email.id }).update({
+    await db('emails').where({ id: email.id }).whereRaw(REVIEW_HOLD_LIST_SQL).update({
       auto_action: 'invoice_detected:not_paid',
       updated_at: new Date(),
     });
@@ -579,11 +735,22 @@ async function processVendorInvoice(email, classification) {
       dateFromInvoice, taxYear, quarter,
     });
   } else {
-    await db('emails').where({ id: email.id }).update({
+    await db('emails').where({ id: email.id }).whereRaw(REVIEW_HOLD_LIST_SQL).update({
       auto_action: 'invoice_detected:no_amount',
       updated_at: new Date(),
     });
   }
 }
 
-module.exports = { processVendorInvoice, isUsableInvoiceTotal, readParsedInvoice, senderDomainCandidates, senderVendorKeys, classifierAmount };
+module.exports = {
+  processVendorInvoice,
+  isUsableInvoiceTotal,
+  readParsedInvoice,
+  senderDomainCandidates,
+  senderVendorKeys,
+  classifierAmount,
+  billingNoticeKind,
+  hasSettledAmountMismatch,
+  toRoundedCents,
+  receiptDate,
+};

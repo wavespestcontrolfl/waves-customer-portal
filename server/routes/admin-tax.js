@@ -3056,6 +3056,9 @@ router.post('/bank-import/:id/unignore', async (req, res, next) => {
     if (row.suggestion?.releasedRefundOf) {
       return res.status(409).json({ error: 'this credit was released after a manual refund reconciliation — it stays accounted for and cannot re-enter review' });
     }
+    if (row.suggestion?.checkDepositId) {
+      return res.status(409).json({ error: 'this credit is matched to a recorded paper check deposit — it stays accounted for and cannot re-enter review' });
+    }
     // An Inbox Personal or Transfer decision wrote this ignore together with
     // its decision keys; reopening the row drops them in the same write, or
     // the row would read as decided (the rule passes skip it) and a Transfer
@@ -3072,7 +3075,7 @@ router.post('/bank-import/:id/unignore', async (req, res, next) => {
       .where({ id: req.params.id, status: 'ignored' })
       // the CAS re-checks the released marker — a concurrent Release must
       // not be reopened by a stale unignore
-      .whereRaw("suggestion->>'releasedRefundOf' is null")
+      .whereRaw("suggestion->>'releasedRefundOf' is null AND suggestion->>'checkDepositId' is null")
       .update(patch);
     if (!changed) return res.status(409).json({ error: 'row is not ignored' });
     res.json({ success: true });

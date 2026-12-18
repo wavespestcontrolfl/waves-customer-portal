@@ -259,6 +259,7 @@ describe('customerSafeVisitNotes — the ONLY sanctioned tech-notes egress', () 
         'server/routes/admin-schedule.js',
         'server/services/complete-scheduled-service.js',
         'server/services/service-report/report-reconciliation.js',
+        'server/services/service-report/standard-wording-preview.js',
         'server/services/service-report/technician-report-copy.js',
       ],
       'visitReportCustomerCopy(': [

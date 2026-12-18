@@ -58,6 +58,7 @@ async function raiseFiring(rule, windowLabel, attempts) {
     doneWhen: 'bookings_confirm',
     who: 'person',
   }, {
+    bell: true,
     detail: `${attempts} visitors entered the /book funnel in the last ${windowLabel} and ZERO bookings were confirmed. `
       + 'This is the signature of a dead confirm step (like the July slot_sig outage) — test the funnel on wavespestcontrol.com/book/ now.',
     dedupeKey,

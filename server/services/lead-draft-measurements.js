@@ -49,7 +49,7 @@ const {
   poolCageIsRecordBacked,
   waterIsRecordBacked,
 } = require('./lookup-confidence');
-const { fourSizeOf, twoSizeOf, isHeldFourSize } = require('./property-lookup/cage-sizes');
+const { fourSizeOf, twoSizeOf } = require('./property-lookup/cage-sizes');
 const { unitAnywhereOnLine } = require('../utils/address-normalizer');
 
 const MEASUREMENTS_SOURCE = 'county_assessed';
@@ -132,10 +132,11 @@ function trustedCountyPoolCageFeatures(enriched, featuresTrusted) {
   const up = (value) => String(value ?? '').trim().toUpperCase();
   const cageRecordBacked = poolCageIsRecordBacked(enriched);
   const poolRecordBacked = poolFeaturesAreRecordBacked(enriched);
-  const poolCage = cageRecordBacked || (featuresTrusted && up(enriched.poolCage) === 'YES');
+  // Require a decided pool before adopting a county cage area (a county screened-porch
+  // row with pool: 'NO' is a lanai/patio, not a pool cage — matches public-quote.js).
   const pool = (poolRecordBacked && up(enriched.pool) === 'YES')
-    || poolCage
     || (featuresTrusted && up(enriched.pool) === 'YES');
+  const poolCage = pool && (cageRecordBacked || (featuresTrusted && up(enriched.poolCage) === 'YES'));
   const out = {};
   if (pool) out.pool = true;
   if (poolCage) {
@@ -145,7 +146,6 @@ function trustedCountyPoolCageFeatures(enriched, featuresTrusted) {
     const two = twoSizeOf(enriched);
     const size = twoSizesOn ? two : four;
     if (size) out.poolCageSize = size.toLowerCase();
-    if (twoSizesOn && isHeldFourSize(four)) out.poolCageReview = true;
     if (cageRecordBacked) out.poolCageSqft = Math.round(Number(enriched.poolCageSqft));
   }
   return out;

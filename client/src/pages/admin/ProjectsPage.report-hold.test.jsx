@@ -269,4 +269,188 @@ describe("WDO report hold on the project page", () => {
     expect(await screen.findByText("Customer has account credit — use Send report + invoice.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Invoice now, report after payment" })).not.toBeInTheDocument();
   });
+
+  it("auto-closes the project and open linked visit after a clean normal Send report + invoice (even when pre-send billing was unresolved)", async () => {
+    let sent = false;
+    let closedCalled = 0;
+    let projectStatus = "draft";
+    const onChanged = vi.fn();
+    vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
+      const path = String(url).replace(/^\/api/, "");
+      if (path === "/admin/projects/project-1") {
+        return response({
+          project: { ...baseProject, status: projectStatus },
+          photos: [],
+          closeoutPreview: {
+            canClose: sent && projectStatus !== "closed",
+            billing: { required: true, resolved: sent },
+            followup: { required: false, unsupported: false },
+            serviceCompletion: { willCompleteService: true },
+          },
+        });
+      }
+      if (path.endsWith("/activity")) return response({ activity: [] });
+      if (path.endsWith("/send-with-invoice")) {
+        const body = JSON.parse(opts.body);
+        if (body.dry_run) {
+          return response({
+            dry_run: true,
+            invoice: { id: "inv-1", invoice_number: "WPC-1", total: 200, created: false },
+            email_routing: { recipient: "synthetic@example.invalid" },
+          });
+        }
+        sent = true;
+        projectStatus = "sent";
+        return response({
+          sent: true,
+          report_held: false,
+          invoice: { invoice_number: "WPC-1" },
+          channels: { email: { ok: true } },
+        });
+      }
+      if (path === "/admin/projects/project-1/close" && opts.method === "POST") {
+        closedCalled += 1;
+        projectStatus = "closed";
+        return response({ project: { ...baseProject, status: "closed" }, serviceCompleted: true });
+      }
+      throw new Error("Unexpected synthetic project request: " + path);
+    }));
+    render(
+      <MemoryRouter>
+        <ProjectDetail projectId="project-1" typesRegistry={typesRegistry} onClose={() => {}} onChanged={onChanged} canAdminActions />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Send report + invoice" }));
+    const dialog = await screen.findByRole("dialog", { name: "Confirmation" });
+    expect(dialog).toHaveTextContent(/together with the WDO report, and finish this service\?/);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/Report \+ invoice WPC-1 delivered and service closed/)).toBeInTheDocument();
+    expect(closedCalled).toBe(1);
+    expect(onChanged).toHaveBeenCalledWith({ visitCompleted: true });
+  });
+
+  it("never auto-closes a normal Send report + invoice when email outcome is uncertain", async () => {
+    let closedCalled = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
+      const path = String(url).replace(/^\/api/, "");
+      if (path === "/admin/projects/project-1") {
+        return response({
+          project: baseProject,
+          photos: [],
+          closeoutPreview: {
+            canClose: true,
+            billing: { required: false, resolved: true },
+            followup: { required: false, unsupported: false },
+            serviceCompletion: { willCompleteService: true },
+          },
+        });
+      }
+      if (path.endsWith("/activity")) return response({ activity: [] });
+      if (path.endsWith("/send-with-invoice")) {
+        const body = JSON.parse(opts.body);
+        return body.dry_run
+          ? response({ dry_run: true, invoice: { id: "inv-1", invoice_number: "WPC-1", total: 200, created: false }, email_routing: { recipient: "synthetic@example.invalid" } })
+          : response({ sent: true, report_held: false, invoice: { invoice_number: "WPC-1" }, channels: { email: { ok: false, uncertain: true, error: "timeout" } } });
+      }
+      if (path === "/admin/projects/project-1/close") {
+        closedCalled += 1;
+        return response({ project: { ...baseProject, status: "closed" }, serviceCompleted: true });
+      }
+      throw new Error("Unexpected synthetic project request: " + path);
+    }));
+    render(
+      <MemoryRouter>
+        <ProjectDetail projectId="project-1" typesRegistry={typesRegistry} onClose={() => {}} canAdminActions />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Send report + invoice" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/Email delivery outcome is unknown — check that the customer got it before closing/)).toBeInTheDocument();
+    expect(closedCalled).toBe(0);
+  });
+
+  it("skips auto-close when the post-send refetch shows the visit is no longer closeable", async () => {
+    let sent = false;
+    let closedCalled = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
+      const path = String(url).replace(/^\/api/, "");
+      if (path === "/admin/projects/project-1") {
+        return response({
+          project: baseProject,
+          photos: [],
+          closeoutPreview: {
+            canClose: !sent,
+            billing: { required: false, resolved: true },
+            followup: { required: false, unsupported: false },
+            serviceCompletion: { willCompleteService: !sent },
+          },
+        });
+      }
+      if (path.endsWith("/activity")) return response({ activity: [] });
+      if (path.endsWith("/send-with-invoice")) {
+        const body = JSON.parse(opts.body);
+        if (body.dry_run) {
+          return response({ dry_run: true, invoice: { id: "inv-1", invoice_number: "WPC-1", total: 200, created: false }, email_routing: { recipient: "synthetic@example.invalid" } });
+        }
+        sent = true;
+        return response({ sent: true, report_held: false, invoice: { invoice_number: "WPC-1" }, channels: { email: { ok: true } } });
+      }
+      if (path === "/admin/projects/project-1/close") {
+        closedCalled += 1;
+        return response({ project: { ...baseProject, status: "closed" }, serviceCompleted: true });
+      }
+      throw new Error("Unexpected synthetic project request: " + path);
+    }));
+    render(
+      <MemoryRouter>
+        <ProjectDetail projectId="project-1" typesRegistry={typesRegistry} onClose={() => {}} canAdminActions />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Send report + invoice" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/Report \+ invoice WPC-1 delivered/)).toBeInTheDocument();
+    expect(closedCalled).toBe(0);
+  });
+
+  it("auto-closes on report-only Send report when billing is already resolved and surfaces retry notice on close failure", async () => {
+    let closeCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
+      const path = String(url).replace(/^\/api/, "");
+      if (path === "/admin/projects/project-1") {
+        return response({
+          project: baseProject,
+          photos: [],
+          closeoutPreview: {
+            canClose: true,
+            billing: { required: false, resolved: true },
+            followup: { required: false, unsupported: false },
+            serviceCompletion: { willCompleteService: true },
+          },
+        });
+      }
+      if (path.endsWith("/activity")) return response({ activity: [] });
+      if (path.endsWith("/send")) {
+        const body = JSON.parse(opts.body);
+        return body.dry_run
+          ? response({ dry_run: true, email_routing: { recipient: "synthetic@example.invalid" } })
+          : response({ sent: true, channels: { email: { ok: true } } });
+      }
+      if (path === "/admin/projects/project-1/close") {
+        closeCalls += 1;
+        return response({ error: "Close failed" }, 500);
+      }
+      throw new Error("Unexpected synthetic project request: " + path);
+    }));
+    render(
+      <MemoryRouter>
+        <ProjectDetail projectId="project-1" typesRegistry={typesRegistry} onClose={() => {}} canAdminActions />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Send report" }));
+    const dialog = await screen.findByRole("dialog", { name: "Confirmation" });
+    expect(dialog).toHaveTextContent(/Send report to customer and finish this service\?/);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/The report was delivered, but the service could not be closed\. Tap Close project to retry/)).toBeInTheDocument();
+    expect(closeCalls).toBe(1);
+  });
 });

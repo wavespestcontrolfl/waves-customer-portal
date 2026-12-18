@@ -92,6 +92,16 @@ export const CLIP_MAX_MS = 3 * 60 * 1000;
  * true while the handler runs. (Fast Complete voice fill: owner ruling
  * 2026-10-03, "always our transcriber".)
  */
+function buildTranscriptMeta({ money, rawText, cleaned, commands, suggestions }) {
+  const meta = {};
+  if (money) meta.money = money;
+  if (rawText !== undefined) meta.rawText = rawText;
+  if (cleaned) meta.cleaned = true;
+  if (commands) meta.commands = commands;
+  if (Array.isArray(suggestions) && suggestions.length) meta.suggestions = suggestions;
+  return Object.keys(meta).length ? meta : null;
+}
+
 export default function useSpeechDictation(onTranscript, options = {}) {
   const uploadServiceId = options.uploadServiceId ?? null;
   const clipMode = typeof options.clipHandler === "function";
@@ -318,10 +328,9 @@ export default function useSpeechDictation(onTranscript, options = {}) {
         // A send with no answer asks to send the same recording again (null = the person said no).
         const answer = await transcribeClipWithResend(blob, durationSeconds, clip, token, canResend, unmountSignalRef.current);
         if (!answer || !stillWanted()) return;
-        const { text, money } = answer;
-        if (text && onTranscriptRef.current) {
-          if (money) onTranscriptRef.current(text, { money });
-          else onTranscriptRef.current(text);
+        const meta = buildTranscriptMeta(answer);
+        if ((answer.text || answer.commands?.sendNow) && onTranscriptRef.current) {
+          onTranscriptRef.current(answer.text, ...(meta ? [meta] : []));
         }
       } catch (e) {
         if (e?.name === "AbortError") return;

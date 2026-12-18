@@ -212,7 +212,7 @@ const sendgrid = require('../services/sendgrid-mail');
 const { normalizeLeadAddress, splitStreetLineUnit, formatAddress } = require('../utils/address-normalizer');
 const { lookupDimensionIsTrustworthy } = require('../services/lookup-confidence');
 const { normalizeWebAdditionalProperties } = require('../utils/intake-normalize');
-const { zipToCity } = require('../utils/zip-to-city');
+const { inferredLeadZipCity } = require('../services/lead-service-area-guard');
 const { normalizeWebsiteQuoteContact, applyContactNormalization, normalizeContactName } = require('../utils/intake-normalize');
 const { isHoneypotTripped } = require('../utils/lead-abuse');
 const {
@@ -364,43 +364,51 @@ function websiteCageFeatures(ep, trustedTurf) {
     : fourSizeCageFeatures(ep, decidedCage(trustedTurf), { pool, clientCage, noPoolPorch });
 }
 
+function cageSizeIsInferred(ep, trusted) {
+  const { isInferredCage } = require('../services/property-lookup/cage-sizes');
+  // Only a decided YES server re-read owns the cage size; a server NO lets the
+  // client's explicit YES supply the size, so its inferred marker must stay enforced.
+  const trustedYes = String(trusted?.poolCage).toUpperCase() === 'YES' ? trusted : null;
+  return isInferredCage(trustedYes) || (!trustedYes && isInferredCage(ep));
+}
+
+function explicitFourCageSize(ep, noPoolPorch, inferred) {
+  if (noPoolPorch || inferred) return undefined;
+  const own = String(ep.poolCageSize || '').toLowerCase();
+  return ['small', 'medium', 'large', 'oversized'].includes(own) ? own : undefined;
+}
+
 // Gate off. A profile with its own poolCageLegacySize key is a two-size profile from
 // before a rollback: price its four-size answer, the re-read first, and inherit the
-// re-read's cage when the client has no decided answer. Any other profile is today's code exactly.
+// re-read's cage when the client has no decided answer. An inferred lookup size
+// (poolCageSizeInferred: true with no county area) stays undefined so the engine holds it.
 function fourSizeCageFeatures(ep, trusted, { pool, clientCage, noPoolPorch = false }) {
   const { fourSizeOf } = require('../services/property-lookup/cage-sizes');
+  const inferred = cageSizeIsInferred(ep, trusted);
   if (Object.prototype.hasOwnProperty.call(ep, 'poolCageLegacySize')) {
-    const four = fourSizeOf(trusted) || fourSizeOf(ep);
+    const four = inferred ? null : (fourSizeOf(trusted) || fourSizeOf(ep));
     // A client with no decided answer inherits the re-read's decided cage, as the gate-on path does.
     const trustedCage = clientCageUndecided(ep, clientCage) && String(trusted?.poolCage).toUpperCase() === 'YES';
     const poolCage = clientCage || trustedCage;
-    // No cage, no size: the engine reads a Large size as a hold even without a cage.
+    // No cage, no size: the engine reads a Large/Oversized size as a hold even without a cage.
     return { pool: pool || trustedCage, poolCage, poolCageSize: poolCage && four ? four.toLowerCase() : undefined };
   }
-  const own = String(ep.poolCageSize || '').toLowerCase();
-  return {
-    pool,
-    poolCage: clientCage,
-    poolCageSize: !noPoolPorch && ['small', 'medium', 'large', 'oversized'].includes(own) ? String(ep.poolCageSize).toLowerCase() : undefined,
-  };
+  return { pool, poolCage: clientCage, poolCageSize: explicitFourCageSize(ep, noPoolPorch, inferred) };
 }
 
-// Gate on: price the two-size answer, hold the four-size answer's Large and
-// Oversized. A client with no decided poolCage takes the re-read's cage answer, so it
-// prices like an explicit YES (a held cage is held, a Medium one is charged); a YES or
-// an explicit negative from the client stands.
+// Gate on: price the confirmed two-size answer (Medium <= 1,000 sq ft, Large > 1,000 sq ft;
+// owner ruling 2026-12-15 removed the manual hold for confirmed measured Medium/Large cages
+// while keeping unmeasured/inferred cages held via pool_cage_size_inferred). A client with no
+// decided poolCage takes the re-read's cage answer; a YES or explicit negative stands.
 function twoSizeCageFeatures(ep, trusted, { pool, clientCage }) {
-  const { fourSizeOf, twoSizeOf, isHeldFourSize } = require('../services/property-lookup/cage-sizes');
-  const four = fourSizeOf(trusted) || fourSizeOf(ep);
+  const { twoSizeOf } = require('../services/property-lookup/cage-sizes');
   const trustedCage = clientCageUndecided(ep, clientCage) && String(trusted?.poolCage).toUpperCase() === 'YES';
   const poolCage = clientCage || trustedCage;
-  const size = twoSizeOf(trusted) ?? twoSizeOf(ep);
+  const size = cageSizeIsInferred(ep, trusted) ? null : (twoSizeOf(trusted) ?? twoSizeOf(ep));
   return {
     pool: pool || trustedCage,
     poolCage,
-    // No cage, no size: the engine reads a Large size as a hold even without a cage.
     poolCageSize: poolCage && size ? size.toLowerCase() : undefined,
-    ...(poolCage && isHeldFourSize(four) ? { poolCageReview: true } : {}),
   };
 }
 
@@ -1076,31 +1084,9 @@ function estimateBlocksBookingHandoff(estimate) {
   return engineSummaryHasMixedBilling(estimate?.summary || {}, { lineItems: estimate?.lineItems || [] });
 }
 
-// Services with no self-bookable slot shape: bed bug treatment is multi-visit
-// with prep coordination, and bookingServiceFor('Bed Bug Treatment') falls
-// through to the generic 60-minute pest_control slot — undersized and
-// mis-labeled. These quotes show the price but the office schedules them.
-const NO_SELF_BOOK_LINE_SERVICES = new Set([
-  'bed_bug',
-  // Cataloged booking_enabled=false (300–360 min visits): instant price,
-  // never a self-book slot (GH codex #3585).
-  'plugging',
-  'top_dressing',
-  // Standalone cockroach package (catalog cockroach_control): the self-book
-  // funnel collapses the product to the generic pest_control key and persists
-  // a visit with no catalog service_id, so completion could never resolve the
-  // two-treatment profile that schedules the included second visit. Same
-  // rule as bed_bug, the other TWO_TREATMENT_PACKAGE_KEYS member: instant
-  // price, the owner books the first visit (codex #3842 r1 P1).
-  'pest_initial_roach',
-  // Fire Ant Yard Treatment & Area Add-Ons (GATE_TURF_PRICING_V2): instant quote only; office schedules.
-  'area_addon_fire_ant_yard',
-  'area_addon',
-]);
-function estimateBlocksSelfBookLink(estimate) {
-  return estimateBlocksBookingHandoff(estimate)
-    || (estimate?.lineItems || []).some((l) => l && NO_SELF_BOOK_LINE_SERVICES.has(l.service));
-}
+// Office-only quote shapes (bed bug, seasonal lawn renovations, honey bee) share one predicate with booking-pay-at-visit.js.
+const isKeyedOrOfficeOnlyQuote = ({ keyedService, serviceInterest, services }) => Boolean((keyedService && keyedService.booking_enabled === false) || /honey\s*bee/i.test(String(serviceInterest || '')) || String(services?.stinging?.species || '').toUpperCase() === 'HONEY_BEE');
+const estimateBlocksSelfBookLink = (estimate) => estimateBlocksBookingHandoff(estimate) || require('../services/scheduling/service-booking-policy').hasOfficeOnlyWizardQuote(estimate?.lineItems || []);
 
 function compactServiceInterestPart(value) {
   const text = String(value || '').trim();
@@ -1608,7 +1594,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // Fall back to a ZIP lookup when neither the parsed address nor the client
     // supplied a city (free-text address with no Places pick). Feeds the lead,
     // customer, and existing-customer-update writes below.
-    const quoteCity = normalizedAddress.city || city || zipToCity(normalizedAddress.zip) || '';
+    const quoteCity = normalizedAddress.city || city || inferredLeadZipCity(normalizedAddress.zip) || '';
     const quoteState = normalizedAddress.state || 'FL';
     const quoteZip = normalizedAddress.zip || zip || '';
     const quoteFullAddress = normalizedAddress.fullAddress || [quoteAddress, quoteCity, [quoteState, quoteZip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
@@ -4126,7 +4112,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // one-time add-on) and bed bug (no right-sized bookable slot).
     // A keyed product the Service Library has set booking_enabled=false
     // prices instantly but never mints a self-book slot (GH codex #3585).
-    const keyedNotBookable = !!(keyedService && keyedService.booking_enabled === false);
+    const keyedNotBookable = isKeyedOrOfficeOnlyQuote({ keyedService, serviceInterest, services });
     // A house number the county roll could not vouch for gets NO self-book
     // link and no website publication: the price still shows, but the
     // visitor must not book (or publish) the bad address before the
@@ -4233,7 +4219,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         let recurringServiceLabelParam = null;
         if (isOneTimeOnly) {
           const { bookingServiceFor } = require('./estimate-public');
-          const bookingService = bookingServiceFor(serviceInterest);
+          const bookingService = bookingServiceFor(serviceInterest, keyedService);
           bookingServiceId = bookingService.id;
           bookingServiceLabel = serviceInterest || bookingService.label;
         } else {

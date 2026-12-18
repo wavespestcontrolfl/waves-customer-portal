@@ -118,10 +118,13 @@ describe('queueContactReportTexts', () => {
     expect(JSON.parse(rows[1].metadata).contact_report_first_name).toBe('Morgan');
   });
 
-  test('a tenant contact, or an unlabeled contact on a property-manager account, gets no report text', async () => {
-    queueReads({ ...CUSTOMER, service_contact_role: 'tenant' });
-    expect(await ContactReportText.queueContactReportTexts(ARGS)).toBe(1);
-    expect(inserts().map((r) => r.to_phone)).toEqual(['941-555-0456']);
+  test('a tenant, real estate agent, home seller, or an unlabeled contact on a property-manager account gets no report text', async () => {
+    for (const role of ['tenant', 'real_estate_agent', 'realtor', 'listing_agent', 'home_seller']) {
+      db.mockState.calls = [];
+      queueReads({ ...CUSTOMER, service_contact_role: role });
+      expect(await ContactReportText.queueContactReportTexts(ARGS)).toBe(1);
+      expect(inserts().map((r) => r.to_phone)).toEqual(['941-555-0456']);
+    }
 
     db.mockState.calls = [];
     queueReads({ ...CUSTOMER, contact_role: 'property_manager', service_contact2_role: 'property_manager' });

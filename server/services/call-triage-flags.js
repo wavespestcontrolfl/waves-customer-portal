@@ -4,6 +4,7 @@ const { looksGarbledTranscriptEmail } = require('../utils/intake-normalize');
 const { sameGmailInbox } = require('../utils/email-equivalence');
 const { isExcludedLocality, isExcludedZip, sharedZipNeedsCity } = require('./excluded-localities');
 const { parseRawAddress, splitStreetLineUnit, splitUnitFirstLine, normalizeStreetLine, normalizeState, normalizeUnitLine, unitLineValueKey, unitAnywhereOnLine, STREET_SUFFIX_ALIASES } = require('../utils/address-normalizer');
+const { isAuthorizedRodentInspectionArrangerBooking } = require('./call-realtor-buyer');
 
 // Owner ruling 2026-09-30: DeSoto County (Arcadia) is NOT served; owner ruling
 // 2026-10-22: the city of Punta Gorda (inside Charlotte County) is NOT served, and
@@ -346,26 +347,11 @@ function isExplicitlyNonOwner(relationship) {
 // caller_not_authorized is only as good as the relationship it rests on:
 // when the caller is not explicitly a third party, drop it so the merge
 // cannot reintroduce the block the deterministic pass no longer raises.
-function suppressUnsupportedModelFlags(modelFlags, extraction) {
+function suppressUnsupportedModelFlags(modelFlags, extraction, opts = {}) {
   const flags = Array.isArray(modelFlags) ? modelFlags : [];
   if (!flags.includes('caller_not_authorized')) return flags;
   if (isExplicitlyNonOwner(extraction?.caller?.relationship_to_property)) {
-    // A real_estate_agent/lender/home_buyer WDO caller with a confirmed time
-    // on the call is authorized (see isAuthorizedWdoArrangerBooking) — the model
-    // emits caller_not_authorized on these calls itself (it sees the same
-    // third-party relationship), so its copy needs the same demotion the
-    // deterministic derivation gets below, or the merge would reintroduce
-    // the block from the model side alone (live miss, call 17ed9362,
-    // 2026-09-24: a lender ordering a refinance WDO inspection, confirmed
-    // for 10am Monday, blocked with routing.reason "triage_flags" even
-    // though the deterministic pass never raised it — the MODEL's own
-    // triage_flags entry survived the merge unfiltered).
-    // A family_member caller with a confirmed time on the call is authorized
-    // too (owner ruling 2026-09-28, isAuthorizedFamilyMemberBooking) — ANY
-    // service type, not just WDO — and needs the same demotion of the
-    // model's own copy of the flag, or the merge would reintroduce the block
-    // from the model side alone exactly as the WDO-arranger live miss did.
-    if (isAuthorizedWdoArrangerBooking(extraction) || isAuthorizedFamilyMemberBooking(extraction)) {
+    if (isAuthorizedThirdPartyBooking(extraction, opts)) {
       return flags.filter((f) => f !== 'caller_not_authorized');
     }
     return flags;
@@ -501,6 +487,12 @@ function isAuthorizedFamilyMemberBooking(extraction) {
   if (relationship !== 'family_member') return false;
   const scheduling = extraction?.scheduling || {};
   return scheduling.status === 'confirmed' && !!scheduling.confirmed_start_at;
+}
+
+function isAuthorizedThirdPartyBooking(extraction, opts = {}) {
+  return isAuthorizedWdoArrangerBooking(extraction)
+    || isAuthorizedFamilyMemberBooking(extraction)
+    || isAuthorizedRodentInspectionArrangerBooking(extraction, opts);
 }
 
 function computeDeterministicTriageFlags(extraction, opts = {}) {
@@ -672,7 +664,7 @@ function computeDeterministicTriageFlags(extraction, opts = {}) {
   }
 
   if (caller.on_site_authorization === false && isExplicitlyNonOwner(caller.relationship_to_property)
-      && !isAuthorizedWdoArrangerBooking(extraction) && !isAuthorizedFamilyMemberBooking(extraction)) {
+      && !isAuthorizedThirdPartyBooking(extraction, opts)) {
     flags.push('caller_not_authorized');
   }
 
@@ -1038,43 +1030,115 @@ function thirdPartyCustomerOnlyCards(extraction) {
   return [...THIRD_PARTY_CUSTOMER_ONLY_CARDS];
 }
 
-function dropUnneededCallCards(flags, extraction, options) {
-  const { canonicalStreet, preConstructionPretreat, lastNameOnFile } = options || {};
-  const list = Array.isArray(flags) ? flags : [];
-  const dropped = new Set(noTextDroppedCards(extraction));
-  const has = (f) => list.includes(f);
+const NON_BOOKING_REDUNDANT_AUTH_RELATIONSHIPS = new Set(['home_buyer', 'real_estate_agent', 'lender', 'property_manager', 'other', 'family_member', 'employee']);
+
+const QUOTE_DROP_AUTH_STATUSES = new Set(['requested']);
+
+function isDefaultNoAskAuthDrop(status, relationship, extraction) {
+  if (!SCHEDULING_NO_ASK_STATUSES.has(status)) return false;
+  if (AUTHORIZED_THIRD_PARTY_RELATIONSHIPS.has(relationship)) return true;
+  return WDO_ARRANGER_RELATIONSHIPS.has(relationship) && isWdoInspectionRequest(extraction?.service_request || {});
+}
+
+const EXPLICIT_DAYPARTS = new Set(['morning', 'afternoon', 'evening']);
+const TIME_SENSITIVE_URGENCY = new Set(['emergency_same_day', 'within_48_hours', 'within_one_week']);
+
+function hasOutstandingSchedulingWindow(sched = {}, extraction = null) {
+  const pref = String(sched.preferred_time_of_day || '').trim().toLowerCase();
+  const notes = String(sched.scheduling_notes_raw || '').trim();
+  const urgency = String(extraction?.service_request?.urgency || '').trim().toLowerCase();
+  return [
+    sched.agent_committed_booking, sched.caller_accepted_slot,
+    sched.confirmed_start_at, sched.proposed_start_at,
+    sched.requested_date_range_start, sched.requested_date_range_end,
+    sched.callback_window_start, sched.callback_window_end,
+    sched.follow_up_start_at, sched.follow_up_mentioned === true,
+    notes, EXPLICIT_DAYPARTS.has(pref), TIME_SENSITIVE_URGENCY.has(urgency),
+    Array.isArray(sched.blackout_dates) && sched.blackout_dates.length > 0,
+  ].some(Boolean);
+}
+
+function survivingVisibleSiblings({ list, dropped, extraction, canonicalStreet, callbackSpam = false }) {
+  const laterDropped = new Set([
+    ...noActionCallCards(extraction, { canonicalStreet }),
+    ...thirdPartyCustomerOnlyCards(extraction),
+    ...(callbackSpam ? CALLBACK_SPAM_MOOT_CODES : []),
+  ]);
+  return list.filter((f) => f !== 'caller_not_authorized' && !dropped.has(f) && !laterDropped.has(f) && !SMS_ONLY_FLAGS.has(f));
+}
+
+function shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped, canonicalStreet, callbackSpam }) {
+  if (isDefaultNoAskAuthDrop(status, relationship, extraction)) return true;
+  if (!NON_BOOKING_REDUNDANT_AUTH_RELATIONSHIPS.has(relationship)) return false;
+  const otherVisible = survivingVisibleSiblings({ list, dropped, extraction, canonicalStreet, callbackSpam });
+  if (!otherVisible.length) return false;
+  if (status === 'none') return true;
+  const sched = extraction?.scheduling || {};
+  return QUOTE_DROP_AUTH_STATUSES.has(status)
+    && !hasOutstandingSchedulingWindow(sched, extraction)
+    && !hasIndependentBookingCommitment(extraction)
+    && otherVisible.includes('quote_promised');
+}
+
+const BOOKING_COMMITMENT_INTENTS = new Set(['active_infestation_treatment', 'preventative_one_time', 'follow_up_existing_service', 'inspection_only']);
+
+const ACCEPTED_RESPONSES = new Set(['accepted', 'accepted_with_condition']);
+
+function hasIndependentBookingCommitment(extraction) {
+  const sr = extraction?.service_request || {};
+  const prices = [sr.price, ...(Array.isArray(sr.prices) ? sr.prices : [])].filter(Boolean);
+  const priceAccepted = sr.price_accepted_by_caller === true
+    || ACCEPTED_RESPONSES.has(sr.estimate_response)
+    || prices.some((p) => p.accepted === true || ACCEPTED_RESPONSES.has(p.caller_response));
+  return priceAccepted || BOOKING_COMMITMENT_INTENTS.has(String(sr.service_intent || '').trim().toLowerCase());
+}
+
+function redundantNotConfirmedCards(extraction, keptFlags = []) {
+  if (!extraction) return [];
+  const sched = extraction.scheduling || {};
+  if (String(sched.status || 'none') !== 'requested'
+    || hasOutstandingSchedulingWindow(sched, extraction)
+    || hasIndependentBookingCommitment(extraction)) return [];
+  const surviving = Array.isArray(keptFlags) ? keptFlags : [];
+  const disp = extraction.recommended_disposition;
+  if (disp === 'estimate_send' && surviving.includes('quote_promised')) return ['not_confirmed'];
+  if (disp === 'complaint_escalated' && surviving.includes('prior_complaint_unresolved')) return ['not_confirmed'];
+  return [];
+}
+
+function dropScheduleDuplicateCards(has, status, dropped) {
   if (has('cancellation_request')) {
     dropped.add('reschedule_or_cancel');
     dropped.add('existing_appointment_coordination');
-  } else if (has('reschedule_or_cancel')) {
+  } else if (has('reschedule_or_cancel') || status === 'none') {
     dropped.add('existing_appointment_coordination');
   }
-  const status = String(extraction?.scheduling?.status || 'none');
-  if (status === 'none') dropped.add('existing_appointment_coordination');
-  // The merged canonical record counts too: adoptV2PrimaryFields keeps a
-  // V1-only street V2 dropped, and Step 3's backfill can copy it.
-  const statedStreet = String(extraction?.property?.service_address?.street_line_1 || canonicalStreet || '').trim();
-  if (callMakesNoServiceAsk(extraction) && !statedStreet) {
+}
+
+function dropNoStreetAddressCards(has, extraction, statedStreet, dropped) {
+  if (statedStreet) return;
+  if (callMakesNoServiceAsk(extraction)) {
     for (const f of NO_ASK_ADDRESS_CARDS) dropped.add(f);
   }
-  // One address card, not two (2026-10-09 audit: the pair landed on 6 of 16
-  // calls that day). missing_service_address is deterministic: the call gave
-  // no street, city or postal code. The model's address_unverifiable on the
-  // same call says the same thing a second time, so the office saw two cards
-  // for one ask. With a stated street both cards stay (each may carry a
-  // different reading for review). The routing verdict keeps both flags;
-  // only the card goes.
-  if (has('missing_service_address') && !statedStreet) dropped.add('address_unverifiable');
-  // The 2026-10-19 audit rule (one address card per call).
+  if (has('missing_service_address')) dropped.add('address_unverifiable');
+}
+
+function dropUnneededCallCards(flags, extraction, options) {
+  const { canonicalStreet, preConstructionPretreat, lastNameOnFile, callbackSpam } = options || {};
+  const list = Array.isArray(flags) ? flags : [];
+  const dropped = new Set(noTextDroppedCards(extraction));
+  const has = (f) => list.includes(f);
+  const status = String(extraction?.scheduling?.status || 'none');
+  dropScheduleDuplicateCards(has, status, dropped);
+  const statedStreet = String(extraction?.property?.service_address?.street_line_1 || canonicalStreet || '').trim();
+  dropNoStreetAddressCards(has, extraction, statedStreet, dropped);
   duplicateAddressCards(list, dropped).forEach((f) => dropped.add(f));
-  const relationship = String(extraction?.caller?.relationship_to_property || '').trim().toLowerCase();
-  if (SCHEDULING_NO_ASK_STATUSES.has(status)
-      && (AUTHORIZED_THIRD_PARTY_RELATIONSHIPS.has(relationship)
-        || (WDO_ARRANGER_RELATIONSHIPS.has(relationship) && isWdoInspectionRequest(extraction?.service_request || {})))) {
-    dropped.add('caller_not_authorized');
-  }
   pretreatDroppedCards(preConstructionPretreat).forEach((f) => dropped.add(f));
   lastNameOnFileDroppedCards(lastNameOnFile).forEach((f) => dropped.add(f));
+  const relationship = String(extraction?.caller?.relationship_to_property || '').trim().toLowerCase();
+  if (shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped, canonicalStreet, callbackSpam })) {
+    dropped.add('caller_not_authorized');
+  }
   const kept = list.filter((f) => !dropped.has(f));
   return { flags: kept, dropped: list.filter((f) => dropped.has(f)) };
 }
@@ -1260,7 +1324,41 @@ const WHOLE_STRUCTURE_SERVICE_KEYS = new Set([
 // unknown / commercial-ish types never qualify: a condo WDO is a unit-level
 // inspection, and an unknown type cannot prove it is not one.
 const WHOLE_STRUCTURE_PROPERTY_TYPES = new Set(['single_family', 'multi_family', 'townhouse', 'mobile_home']);
-const UNIT_LEVEL_WORDING_RE = /\b(?:condo(?:minium)?s?|apartments?|apts?)\b/i;
+const SIDE_DIRECTION_RE = '(?:left(?:[- ]hand)?|right(?:[- ]hand)?|north|south|east|west|front|back|rear|top|bottom|upper|lower|first|second|third|fourth|1st|2nd|3rd|4th|one|our|my|this|that)';
+const FLOOR_SCOPE_RE = '(?:(?:first|second|third|fourth|1st|2nd|3rd|4th|top|bottom|upper|lower|ground)\\s+(?:floor|level|story)|upstairs|downstairs)';
+const BUILDING_DET_RE = '(?:(?:the|a|an|this|that|our|my)\\s+)?(?:duplex|triplex|fourplex|building|house|property|structure)';
+const NUM_LABEL_RE = '(?:(?:is\\s+|would\\s+be\\s+)?(?:number|no\\.?|num\\.?)\\s*(?:is\\s+|would\\s+be\\s+)?#?\\s*|(?:is|would\\s+be)\\s+#?\\s*|#\\s*)?';
+const FULL_SEP_RE = '(?::\\s*|[\\s-]+)';
+const ABBR_SEP_RE = '(?:[.:]\\s*|[\\s-]+)';
+const SPOKEN_NUM_RE = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\\s]+(?:one|two|three|four|five|six|seven|eight|nine))?)';
+const UNIT_ID_RE = `(?:\\d+[a-z]?|[a-z]{1,3}\\d+[a-z]?|${SPOKEN_NUM_RE}|[a-z])`;
+const UNIT_ID_NON_A_RE = `(?:\\d+[a-z]?|[a-z]{1,3}\\d+[a-z]?|${SPOKEN_NUM_RE}|[b-z])`;
+const MEASURE_UNIT_NEG_LOOKAHEAD = '(?!\\s+(?:acres?|sq\\.?|square|f(?:oo|ee)?t|yards?|meters?|miles?|half|quarter|third|percent|%))';
+const ADDRESS_HASH_UNIT_RE = /#\s*[a-z0-9]+\b/i;
+const ADDRESS_EMBEDDED_UNIT_RE = new RegExp(
+  `(?:#\\s*[a-z0-9]+|\\b(?:lot|space|building|trailer|slip|room|floor|suite|apartment|unit|bay)(?:${FULL_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|:?\\s*#\\s*[a-z0-9]+)|\\b(?:spc|bldg|trlr|rm|flr|ste|apt)(?:${ABBR_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|[.:]?\\s*#\\s*[a-z0-9]+)|\\b(?:lot|spc|space|bldg|building|trlr|trailer|slip|rm|room|flr|floor|ste|suite|apt|apartment|unit|bay)\\d+[a-z]?|\\b(?:apt|unit|bldg)[a-rt-z])\\b`,
+  'i',
+);
+const ACCESS_CODE_HASH_RE = /\b(?:gate|access|door|entry|alarm|lockbox|lock\s+box|keypad|security|pin|box)\s*(?:code|pin|number|#)?\s*(?:is\s*)?#\s*[a-z0-9]+\b/gi;
+const SCOPE_ACTION_RE = '(?:(?:wdo|inspection|treatment|pretreat|pre-treat|service|quote|estimate)\\s+(?:for|on|in)|for|inspect|treat|check|spray|do|need|want|have|get|book|schedule|own|rent|lease|buy|buying)';
+const SIDE_DOOR_TIME_NEG_LOOKAHEAD = '(?!\\s+(?:of\\s+(?:the\\s+)?(?:door|gate|garage|yard|porch|driveway|fence|pool|patio|wall|lockbox)|hour|hr|minute|min|day|month|year))';
+const BUILDING_A_END_RE = 'a(?=\\s*(?:[,.;:!?\\n]|$|fl\\b|\\d{5}|in\\b|at\\b|on\\b|of\\b|for\\b|and\\b|is\\b))';
+const UNIT_LEVEL_WORDING_RE = new RegExp(
+  `\\b(?:condo(?:minium)?s?|apartments?|apts?|(?:suite|unit)(?:${FULL_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|:?\\s*#\\s*[a-z0-9]+)|ste(?:${ABBR_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|[.:]?\\s*#\\s*[a-z0-9]+)|(?:apt|apartment|unit|ste|suite|lot|spc|space|bldg|building|trlr|trailer|bay)\\d+[a-z]?|(?:apt|unit|bldg)[a-rt-z]\\b|(?:our|my|this|that|each|single|one)\\s+(?:unit|suite|bay)\\b|(?:one|each|single)\\s+of\\s+(?:the\\s+)?(?:(?:two|three|four|\\d+)\\s+)?(?:units?|suites?|bays?)\\b|(?:(?<!\\b(?:a\\/?c|hvac|air|window|wall|pool|pump|power|generator)\\s+)unit|suite|bay)\\s+(?:on|in)\\s+(?:the\\s+)?(?:${SIDE_DIRECTION_RE}(?:\\s+(?:side|half))?|${FLOOR_SCOPE_RE})\\b${SIDE_DOOR_TIME_NEG_LOOKAHEAD}|lot(?:${FULL_SEP_RE}(?:${NUM_LABEL_RE}${UNIT_ID_NON_A_RE}\\b${MEASURE_UNIT_NEG_LOOKAHEAD}|(?:is\\s+)?(?:number|no\\.?|num\\.?)\\s*(?:is\\s+)?#?\\s*a\\b|is\\s+#?\\s*a\\b(?!\\s+(?:day|week|month|year|time|more|less|bit|little|lot|new|good|big|small|duplex|house|home|building|property|half|quarter|third|full|flat|corner|vacant|wooded|cleared|acre))|#\\s*a\\b|a\\b(?!\\s+(?:day|week|month|year|time|more|less|bit|little|lot|half|quarter|third|acre)))|:?\\s*#\\s*[a-z0-9]+\\b)|spc(?:${ABBR_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|[.:]?\\s*#\\s*[a-z0-9]+)\\b|(?<!crawl\\s+)space(?:${FULL_SEP_RE}(?:${NUM_LABEL_RE}${UNIT_ID_NON_A_RE}|(?:is\\s+)?(?:number|no\\.?|num\\.?)\\s*(?:is\\s+)?#?\\s*a|#\\s*a|a(?!\\s+(?:little|bit|few|lot|couple|problem|issue|very|pretty|really|more|less)))|:?\\s*#\\s*[a-z0-9]+)\\b|bldg(?:${ABBR_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|[.:]?\\s*#\\s*[a-z0-9]+)\\b|building(?:${FULL_SEP_RE}(?:${NUM_LABEL_RE}${UNIT_ID_NON_A_RE}|${BUILDING_A_END_RE})|\\s*(?:#|(?:is\\s+)?(?:number|no\\.?|num\\.?)\\s*(?:is\\s+)?)#?\\s*a)\\b|trlr(?:${ABBR_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|[.:]?\\s*#\\s*[a-z0-9]+)\\b|trailer(?:${FULL_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|:?\\s*#\\s*[a-z0-9]+)\\b|bay(?:${FULL_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|:?\\s*#\\s*[a-z0-9]+)\\b|side(?:${FULL_SEP_RE}${NUM_LABEL_RE}|\\s*#\\s*)(?:[a-z0-9]|one|two|three|four)\\b|the\\s+[a-z0-9]\\s+side\\b|[a-z0-9]\\s+side\\s+of\\s+${BUILDING_DET_RE}\\b|${SIDE_DIRECTION_RE}\\s+(?:side|half|unit|suite|bay)\\s+of\\s+${BUILDING_DET_RE}\\b|half\\s+(?:of\\s+)?${BUILDING_DET_RE}\\b|${SIDE_DIRECTION_RE}\\s+(?:side|half|unit|suite|bay)\\s+only\\b|${FLOOR_SCOPE_RE}\\s+(?:only|of\\s+${BUILDING_DET_RE})\\b|(?:${SIDE_DIRECTION_RE}\\s+(?:side|half|unit|suite|bay)|${FLOOR_SCOPE_RE})\\s+(?:inspected|treated|checked|sprayed|serviced|covered|done)\\b|(?:only|just)\\s+(?:(?:own|rent|lease|buy|buying|need|want)\\s+)?(?:the\\s+)?(?:${SIDE_DIRECTION_RE}\\s+(?:side|half|unit|suite|bay)|${FLOOR_SCOPE_RE})\\b|${SCOPE_ACTION_RE}\\s+(?:the\\s+)?${FLOOR_SCOPE_RE}\\b|${SCOPE_ACTION_RE}\\s+(?:the\\s+)?${SIDE_DIRECTION_RE}\\s+(?:side|half|unit|suite|bay)\\b${SIDE_DOOR_TIME_NEG_LOOKAHEAD}|strip\\s+(?:mall|center|centre)|shopping\\s+(?:center|centre)|multi-tenant|tenant\\s+space)\\b`,
+  'i',
+);
+const UNIT_QA_ID_RE = `(?:\\d+[a-z]?|[a-z]{1,3}\\d+[a-z]?|${SPOKEN_NUM_RE}|[a-z](?=\\s*(?:[.,!?\\n]|$)))`;
+const UNIT_QA_FILLER_RE = "(?:(?:yes|yeah|yep|sure|uh|um|er|well|oh|like|okay|ok|actually|it(?:'s| is| would be|'d be)|that(?:'s| is| would be)|number)\\b[\\s,]*)+";
+const UNIT_QA_ANSWER_RE = new RegExp(
+  `\\b(?:(?:unit|suite|apt|apartment|bldg)(?:\\s+(?:or\\s+(?:unit|suite|apt|lot|space)\\s+)?(?:number|no\\.?|letter|id))?|(?:lot|space|building)\\s+(?:number|no\\.?|letter|id)|which\\s+(?:unit|suite|apt|lot|space|bldg|building))[^\\n]{0,40}\\?\\s*(?:(?:caller|customer)\\s*:\\s*)?(?:${UNIT_QA_FILLER_RE}(?:#\\s*)?${UNIT_QA_ID_RE}\\b${MEASURE_UNIT_NEG_LOOKAHEAD}|#\\s*[a-z0-9]+\\b|${UNIT_QA_ID_RE}(?=\\s*(?:[.,!?\\n]|$))${MEASURE_UNIT_NEG_LOOKAHEAD})`,
+  'i',
+);
+const UNIT_TEXT_PATTERNS = [UNIT_LEVEL_WORDING_RE, ADDRESS_HASH_UNIT_RE, UNIT_QA_ANSWER_RE];
+
+function addressLineHasUnit(line) {
+  const s = String(line || '');
+  return Boolean(unitAnywhereOnLine(s)) || ADDRESS_EMBEDDED_UNIT_RE.test(s);
+}
 
 function isWholeStructureService({ serviceKey = null } = {}) {
   return !!serviceKey && WHOLE_STRUCTURE_SERVICE_KEYS.has(String(serviceKey));
@@ -1279,18 +1377,19 @@ function isWholeStructureService({ serviceKey = null } = {}) {
  *     corrected street/ZIP on this shape was never adopted, so it is not
  *     waived either);
  *   - the property is not commercial/HOA and not typed or worded as a
- *     condo/apartment (unit-level work).
+ *     condo/apartment/unit-level job.
  * The waived copy keeps the original evidence under
  * `wholeStructureUnitWaived` and clears missingComponents so nothing downstream
  * re-raises the unit ask. Persisted ai_address_validation keeps the ORIGINAL.
  */
 function applyWholeStructureUnitWaiver(av, opts = {}) {
-  if (!isWholeStructureService(opts)) return av;
-  if (!isMissingUnitNumber(av)) return av;
-  if (av.inServiceArea !== true || av.hasUnconfirmed || av.hasReplaced) return av;
-  if (opts.commercial === true) return av;
+  if (!isWholeStructureService(opts) || !isMissingUnitNumber(av)) return av;
+  const confirmedBusiness = av.addressUse?.business === true && av.addressUse?.residential === false;
+  if ([av.inServiceArea !== true, Boolean(av.hasUnconfirmed), Boolean(av.hasReplaced), opts.commercial === true, opts.partialOccupancy === true, opts.hasUnitLine === true, confirmedBusiness].includes(true)) return av;
+  if ((opts.addressLines || []).some(addressLineHasUnit)) return av;
   if (!WHOLE_STRUCTURE_PROPERTY_TYPES.has(String(opts.propertyType || ''))) return av;
-  if (UNIT_LEVEL_WORDING_RE.test(String(opts.text || ''))) return av;
+  const cleanText = String(opts.text || '').replace(/[‘’]/g, "'").replace(ACCESS_CODE_HASH_RE, ' ');
+  if (UNIT_TEXT_PATTERNS.some((re) => re.test(cleanText))) return av;
   return {
     ...av,
     status: 'validated_accept',
@@ -1432,8 +1531,44 @@ function applyBusinessWholeBuildingUnitWaiver(av, opts = {}) {
 //   - any other waiver (whole-structure) carries when the caller-supplied
 //     scalar inputs (service and property type) match: `scalarInputsMatch`.
 // `stored` is the persisted (unwaived, marker-stamped) verdict.
-function waiverCarriesToCandidate(stored, candidate, { transcript = '', scalarInputsMatch = true, outbound = false } = {}) {
-  if (stored?.wholeStructureUnitWaived?.reason !== BUSINESS_WHOLE_BUILDING_WAIVER_REASON) return scalarInputsMatch;
+const RESIDENTIAL_V2_UNSETTLED_FLAGS = new Set(['ambiguous_pest_or_service', 'multi_property_call']);
+
+function residentialWaiverCarriesToCandidate(stored, candidate, transcript) {
+  const prop = candidate.property || {};
+  const addr = prop.service_address || {};
+  const lines = [addr.street_line_1, addr.raw_text].filter(Boolean);
+  const waiver = stored.wholeStructureUnitWaived;
+  const v2SingleBlocked = waiver.v1Retired === true && [
+    [candidate.service_request?.secondary_categories, prop.additional_properties].some((a) => Array.isArray(a) && a.length > 0),
+    [candidate.triage_flags].flat().some((f) => RESIDENTIAL_V2_UNSETTLED_FLAGS.has(f)),
+  ].includes(true);
+  if ([v2SingleBlocked, prop.service_address_occupancy === 'commercial', [prop.whole_building_occupancy, prop.whole_building_occupancy_final].includes(false), Boolean([addr.street_line_2].join('').trim()), lines.some(addressLineHasUnit)].includes(true)) {
+    return false;
+  }
+  const serviceKey = waiver.service;
+  if (!serviceKey) return true;
+  const replayExtracted = {
+    pain_points: [candidate.sentiment_and_lead?.objections_raised].flat().filter(Boolean).join('; '),
+    ...require('../utils/extraction-compat').flatView(candidate),
+  };
+  if (serviceKey === 'wdo_inspection' && require('./call-booking-catalog').hasExplicitWdoRefusal({ extracted: replayExtracted, v2Extraction: candidate, transcription: transcript })) return false;
+  return applyWholeStructureUnitWaiver(stored, {
+    serviceKey,
+    propertyType: prop.property_type,
+    commercial: [prop.property_type === 'commercial', prop.hoa_common_area_service === true].includes(true),
+    addressLines: lines,
+    text: [transcript, candidate.meta?.call_summary, ...lines].filter(Boolean).join('\n'),
+  }) !== stored;
+}
+
+function waiverCarriesToCandidate(stored, candidate, opts) {
+  const o = opts || {};
+  const waiver = stored?.wholeStructureUnitWaived;
+  if (waiver?.reason !== BUSINESS_WHOLE_BUILDING_WAIVER_REASON) {
+    if (o.scalarInputsMatch === false) return false;
+    if (!waiver || !candidate || typeof candidate !== 'object') return true;
+    return residentialWaiverCarriesToCandidate(stored, candidate, o.transcript || '');
+  }
   const property = candidate?.property || {};
   return applyBusinessWholeBuildingUnitWaiver(stored, {
     enabled: true,
@@ -1441,8 +1576,8 @@ function waiverCarriesToCandidate(stored, candidate, { transcript = '', scalarIn
     wholeBuildingOccupancy: property.whole_building_occupancy,
     wholeBuildingFinal: property.whole_building_occupancy_final,
     evidence: candidate?.evidence,
-    transcript,
-    outbound,
+    transcript: o.transcript || '',
+    outbound: o.outbound === true,
   }) !== stored;
 }
 
@@ -2553,6 +2688,24 @@ function unclearServiceAssessmentApplies(extraction, opts, avPositivelyValidated
   return avPositivelyValidated || dispatchesToOnFileAddress(extraction, opts);
 }
 
+function resolveCommercialDictatedDemotion(extraction, opts, {
+  confirmedWithStart, commitStartOnTheHour, appointmentBlockingFlags, unclearServiceDemotedFlags,
+}) {
+  if (!(opts.commercialDictatedBooking === true || opts.commercialAssessmentBooking === true)) return null;
+  if (opts.transcriptLabelsTrusted !== true || !confirmedWithStart || !commitStartOnTheHour) return null;
+  if (!appointmentBlockingFlags.includes('commercial_requires_quote')) return null;
+  if (unclearServiceDemotedFlags.includes('ambiguous_pest_or_service')) return null;
+  const res = require('./call-commercial-dictated-booking').commercialDictatedBookingGrounded({
+    v2: extraction, transcript: opts.transcript, callStartedAt: opts.callStartedAt,
+    quoteBookable: opts.commercialQuoteBookable,
+    ...(opts.commercialAssessmentBooking === true ? {
+      pricedPath: opts.commercialDictatedBooking === true,
+      assessmentBooking: { bookable: opts.commercialAssessmentBookable, outbound: opts.commercialOutbound === true, v1Views: opts.commercialAssessmentV1Views, priceRecordMissing: opts.commercialAssessmentPriceRecordMissing === true },
+    } : {}),
+  });
+  return res.ok ? res : null;
+}
+
 function canAutoRoute(extraction, opts = {}) {
   const out = {};
   const result = canAutoRouteDecision(extraction, opts, out);
@@ -2563,7 +2716,7 @@ function canAutoRoute(extraction, opts = {}) {
 function canAutoRouteDecision(extraction, opts = {}, out = {}) {
   if (!extraction) return { allowed: false, reason: 'no_extraction' };
 
-  const modelFlags = suppressAddressFlagsForAV(suppressUnsupportedModelFlags(extraction.triage_flags, extraction), opts.addressValidation);
+  const modelFlags = suppressAddressFlagsForAV(suppressUnsupportedModelFlags(extraction.triage_flags, extraction, opts), opts.addressValidation);
   const deterministicFlags = computeDeterministicTriageFlags(extraction, opts);
   const mergedFlags = mergeTriageFlags(modelFlags, deterministicFlags);
   // Unconfirmed calls only — EVERY confirmed status keeps the fail-open
@@ -2773,30 +2926,18 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
   // discussed, outbound calls included: the processor passes the catalog check
   // (commercialAssessmentBookable) and whether the call is outbound (commercialOutbound,
   // which adds the staff-identity proof). The priced path stays exactly opts.commercialDictatedBooking.
-  if ((opts.commercialDictatedBooking === true || opts.commercialAssessmentBooking === true)
-      && opts.transcriptLabelsTrusted === true
-      && confirmedWithStart
-      && commitStartOnTheHour
-      && appointmentBlockingFlags.includes('commercial_requires_quote')
-      // GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT waived ambiguous_pest_or_service
-      // above, so the booking is FORCED to the Waves Assessment row and its
-      // treatment price is cleared (forcedAssessmentBooking): a quote validated
-      // against the originally resolved service would never reach the visit.
-      // Fail closed — the call holds on commercial_requires_quote for the office
-      // (codex #5377 r10 P1).
-      && !unclearServiceDemotedFlags.includes('ambiguous_pest_or_service')
-      && require('./call-commercial-dictated-booking').commercialDictatedBookingGrounded({
-        v2: extraction, transcript: opts.transcript, callStartedAt: opts.callStartedAt,
-        quoteBookable: opts.commercialQuoteBookable,
-        ...(opts.commercialAssessmentBooking === true ? {
-          pricedPath: opts.commercialDictatedBooking === true,
-          assessmentBooking: { bookable: opts.commercialAssessmentBookable, outbound: opts.commercialOutbound === true, v1Views: opts.commercialAssessmentV1Views, priceRecordMissing: opts.commercialAssessmentPriceRecordMissing === true },
-        } : {}),
-      }).ok) {
+  const commercialDemotion = resolveCommercialDictatedDemotion(extraction, opts, {
+    confirmedWithStart, commitStartOnTheHour, appointmentBlockingFlags, unclearServiceDemotedFlags,
+  });
+  let commercialRangePrice = null;
+  if (commercialDemotion) {
     appointmentBlockingFlags = appointmentBlockingFlags.filter((f) => {
       if (f === 'commercial_requires_quote') { failedOpenFlags.push(f); gateDemotedFlags.push(f); return false; }
       return true;
     });
+    if (commercialDemotion.priceRange) {
+      commercialRangePrice = { ...commercialDemotion.priceRange, amount: commercialDemotion.bookedPrice };
+    }
   }
 
   if (appointmentBlockingFlags.length > 0) {
@@ -2919,6 +3060,7 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
     // field happened to pick (the flag said the service is unclear), and the
     // resolver's unsupported-call veto must read the full transcript.
     ...(gateDemotedFlags.length ? { gateDemotedFlags } : {}),
+    ...(commercialRangePrice ? { commercialRangePrice } : {}),
     ...(unclearServiceDemotedFlags.length ? {
       // Set whenever this gate admitted the call by waiving EITHER flag: the
       // processor's full-transcript unsupported-call veto rides this signal, not
@@ -2972,7 +3114,7 @@ function streetCompareKey(s) {
  * still confirms it before anyone drives there.
  * Pure: no side effects. The caller mutates `extracted` and persists the reasons.
  */
-function deriveCallReviewBridge({ addressValidation, extracted = {}, v2TriageFlags = [], callerRelationship = null, addressRecovery = null, v2Extraction = null } = {}) {
+function deriveCallReviewBridge({ addressValidation, extracted = {}, v2TriageFlags = [], callerRelationship = null, addressRecovery = null, v2Extraction = null, realtorBuyerBooking, contactPhone } = {}) {
   const av = addressValidation || null;
   const status = av && av.status ? av.status : null;
   const hadStreet = !!String(extracted.address_line1 || '').trim();
@@ -3058,8 +3200,7 @@ function deriveCallReviewBridge({ addressValidation, extracted = {}, v2TriageFla
   // live call site (call-recording-processor.js) passes the full V2
   // extraction so the predicate can see service_request/scheduling.
   if (flags.includes('caller_not_authorized') && isExplicitlyNonOwner(callerRelationship)
-      && !isAuthorizedWdoArrangerBooking(v2Extraction)
-      && !isAuthorizedFamilyMemberBooking(v2Extraction)) needsConfirmation.push('caller_not_authorized');
+      && !isAuthorizedThirdPartyBooking(v2Extraction, { realtorBuyerBooking, contactPhone })) needsConfirmation.push('caller_not_authorized');
   // Finding #4 (round 4 P1, PR #4807): callback_number_needed reaches this
   // function inside bridgeTriageFlags (the processor already merges
   // computeDeterministicTriageFlags's output in before calling this), but
@@ -3692,6 +3833,7 @@ module.exports = {
   dropUnneededCallCards,
   callEndedWithNothingToDo,
   noActionCallCards,
+  redundantNotConfirmedCards,
   thirdPartyCustomerOnlyCards,
   thirdPartyCallMakesNoServiceAsk,
   isThirdPartyCallNature,

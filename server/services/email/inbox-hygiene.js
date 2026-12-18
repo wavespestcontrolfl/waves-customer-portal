@@ -28,16 +28,28 @@
 const psl = require('psl');
 const db = require('../../models/db');
 const logger = require('../logger');
+const { withRunBudget } = require('../spend-write-guard');
 const gmailClient = require('./gmail-client');
 const featureGates = require('../../config/feature-gates');
 // Tolerates a test that partially mocks feature-gates (reader missing = gate off).
 const emailAuthStrictLive = () => typeof featureGates.emailAuthStrictLive === 'function' && featureGates.emailAuthStrictLive();
 const { isOperationalDomain, domainFromAddress, normalizeAddress } = require('./spam-blocker');
+const { addETDaysAtWallClock } = require('../../utils/datetime-et');
 
 const QUARANTINE_LABEL = 'Quarantine';
 const LEGACY_ARCHIVED_NEWSLETTER_RE = /^newsletter_(unsubscribed|unsub_attempted|archived|processing)/;
+const APPROVED_CLEANUP_KEEP_OUT_OF_INBOX = new Set([
+  'owner_approved_unsub_trashed',
+  'owner_approved_unsub_confirmed_trashed',
+  'owner_approved_unsub_processing',
+]);
+const APPROVED_CLEANUP_TRASHED_ACTIONS = [
+  'owner_approved_unsub_trashed',
+  'owner_approved_unsub_confirmed_trashed',
+];
 
 function shouldRestoreInboxAfterCancel(classification, autoAction) {
+  if (APPROVED_CLEANUP_KEEP_OUT_OF_INBOX.has(autoAction || '')) return false;
   if (classification !== 'marketing_newsletter') return true;
   return !LEGACY_ARCHIVED_NEWSLETTER_RE.test(autoAction || '');
 }
@@ -258,7 +270,7 @@ async function sweepQuarantine(now = new Date()) {
             // clearing the quarantine over an action that never ran would
             // strip this sweep of its only retry marker. The refreshed
             // claim re-ages past the grace window for the next sweep.
-            const outcome = await executeAutoAction(fullRow || row, classification);
+            const outcome = await executeAutoAction({ ...(fullRow || row), allow_stale_action: true }, classification);
             if (!outcome?.ok) {
               logger.warn(`[inbox-hygiene] stale-reclass action replay failed (email ${row.id}) — claim retained for retry: ${outcome?.error || 'unknown'}`);
               continue;
@@ -587,6 +599,26 @@ function hasStrictDmarcPass(authResults, fromDomain) {
  * Rescue REQUIRES aligned SPF/DKIM evidence; a known-looking sender without
  * it gets a review notification instead of a move (spoof containment).
  */
+async function applyVerifiedSpamRescue(m, full, verdict, counts, now) {
+  const { isBlocked } = require('./spam-blocker');
+  const blocked = await isBlocked(full?.from_address, {
+    gmailId: m.id, gmailThreadId: full?.gmail_thread_id || null,
+    authResults: full?.authentication_results || null, receivedAt: full?.received_at || null,
+  });
+  if (blocked) return;
+  const enriched = { ...full, gmail_id: full?.gmail_id || m.id };
+  const { stageSpamRescuedCustomerEmail, ringSpamRescuedCustomerEmail } = require('./unlinked-email-bell');
+  if (verdict.kind === 'customer') await stageSpamRescuedCustomerEmail(enriched, { now });
+  await gmailClient.modifyLabels(m.id, ['INBOX', 'IMPORTANT'], ['SPAM']);
+  counts.rescued += 1;
+  if (verdict.kind === 'customer') {
+    counts.customers += 1;
+    await ringSpamRescuedCustomerEmail(enriched, verdict, { now })
+      .catch((err) => logger.warn(`[inbox-hygiene] spam rescue bell failed for ${m.id}: ${err.message}`));
+  }
+  logger.info(`[inbox-hygiene] rescued ${verdict.kind} email from spam (${m.id})`);
+}
+
 async function rescueSpamFolder(now = new Date()) {
   // Scan window reaches back to the last SUCCESSFUL sweep (+1d overlap),
   // capped at Gmail's ~30d spam retention — a fixed 2d query would age
@@ -664,24 +696,7 @@ async function rescueSpamFolder(now = new Date()) {
           if (!reviewBell) throw new Error('email_rescue_review notification insert failed');
           continue;
         }
-        await gmailClient.modifyLabels(m.id, ['INBOX', 'IMPORTANT'], ['SPAM']);
-        counts.rescued += 1;
-        if (verdict.kind === 'customer') {
-          counts.customers += 1;
-          // Through NotificationService so the admin bell policy chokepoint
-          // covers this bell (was a raw insert; failures stay non-critical —
-          // notifyAdmin never throws).
-          await require('../notification-service').notifyAdmin(
-            'email_rescue',
-            'Customer email rescued from Spam',
-            `${full.from_name || fromAddress}: "${(full.subject || '(no subject)').slice(0, 80)}" was in Gmail Spam — moved back to the inbox and marked important.`,
-            {
-              icon: '\u{1F6DF}',
-              link: '/admin/email',
-            },
-          );
-        }
-        logger.info(`[inbox-hygiene] rescued ${verdict.kind} email from spam (${m.id})`);
+        await applyVerifiedSpamRescue(m, full, verdict, counts, now);
       } catch (e) {
         perMessageFailures += 1;
         logger.warn(`[inbox-hygiene] spam rescue failed for message ${m.id}: ${e.message}`);
@@ -826,6 +841,20 @@ function parseExtractedSafe(raw) {
   }
 }
 
+const SILENCED_REGULATORY_ACTIONS = new Set([
+  'regulatory_alert_suppressed',
+  'regulatory_alert_stale_skipped',
+  'regulatory_digest_only',
+]);
+
+function urgentOpsReasonFor(row) {
+  if (row.classification === 'regulatory' && SILENCED_REGULATORY_ACTIONS.has(row.auto_action)) return null;
+  if (row.classification === 'vendor_invoice' && !row.expense_id) return 'unlogged_invoice';
+  if (parseExtractedSafe(row.extracted_data).is_urgent === true) return 'urgent';
+  if (URGENT_OPS_SUBJECT_RE.test(String(row.subject || ''))) return 'action_subject';
+  return null;
+}
+
 /**
  * Non-archived vendor, regulatory, review, or account emails from the last 24h
  * that need owner/office attention (urgent flag, unlogged vendor invoice, or
@@ -841,6 +870,10 @@ async function collectUrgentVendorAndAccountItems(now = new Date(), limit = 8) {
     .whereRaw("NOT jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'SENT')")
     .whereRaw("NOT jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'DRAFT')")
     .whereRaw('LOWER(from_address) <> ?', [ownAddress])
+    .whereRaw(
+      "(classification <> 'regulatory' OR COALESCE(auto_action, '') NOT IN (?, ?, ?))",
+      ['regulatory_alert_suppressed', 'regulatory_alert_stale_skipped', 'regulatory_digest_only'],
+    )
     .where((q) => {
       q.whereRaw("COALESCE(extracted_data->>'is_urgent', '') = 'true'")
         .orWhere((inv) => inv.where('classification', 'vendor_invoice').whereNull('expense_id'))
@@ -853,11 +886,8 @@ async function collectUrgentVendorAndAccountItems(now = new Date(), limit = 8) {
   const picked = [];
   for (const row of rows || []) {
     if (picked.length >= limit) break;
-    const data = parseExtractedSafe(row.extracted_data);
-    const isUrgent = data.is_urgent === true;
-    const unloggedInvoice = row.classification === 'vendor_invoice' && !row.expense_id;
-    const urgentSubject = URGENT_OPS_SUBJECT_RE.test(String(row.subject || ''));
-    if (isUrgent || unloggedInvoice || urgentSubject) {
+    const reason = urgentOpsReasonFor(row);
+    if (reason) {
       picked.push({
         id: row.id,
         from_address: row.from_address,
@@ -865,7 +895,7 @@ async function collectUrgentVendorAndAccountItems(now = new Date(), limit = 8) {
         subject: row.subject,
         classification: row.classification,
         received_at: row.received_at,
-        reason: unloggedInvoice ? 'unlogged_invoice' : (isUrgent ? 'urgent' : 'action_subject'),
+        reason,
       });
     }
   }
@@ -896,21 +926,71 @@ function shortEmailLine(row) {
   return `${who} ("${subj}")`;
 }
 
-/**
- * Collects the three morning action sections in isolation (a single query
- * failure degrades that section to empty without blocking the digest).
- */
-async function collectMorningDigestActionSections(now = new Date()) {
-  let nudges = [];
-  let urgentOps = [];
-  let quarantine = { total: 0, items: [] };
-  try { nudges = await collectUnansweredNudges(now); }
-  catch (e) { logger.warn(`[email-digest] nudge collection failed: ${e.message}`); }
-  try { urgentOps = await collectUrgentVendorAndAccountItems(now); }
-  catch (e) { logger.warn(`[email-digest] urgent ops collection failed: ${e.message}`); }
-  try { quarantine = await collectPendingQuarantinePreview(5); }
-  catch (e) { logger.warn(`[email-digest] quarantine preview failed: ${e.message}`); }
+function isMondayEastern(now = new Date()) {
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    weekday: 'short',
+  }).format(now);
+  return weekday === 'Mon';
+}
 
+/**
+ * Quiet weekly summary of non-urgent government broadcasts routed to
+ * regulatory_digest_only in the past 7 days. Uses immutable
+ * regulatory_digest_routed_at (falling back to received_at) so late-classified
+ * emails are captured on the next Monday and Gmail resyncs bumping updated_at
+ * never repeat previously summarized broadcasts.
+ */
+async function collectWeeklyGovDigestSummary(now = new Date(), { limit = 8, force = false } = {}) {
+  if (!force && !isMondayEastern(now)) return { total: 0, items: [] };
+  const sevenDaysAgo = addETDaysAtWallClock(now, -7);
+  const items = await db('emails')
+    .where({ classification: 'regulatory', auto_action: 'regulatory_digest_only' })
+    .whereRaw(
+      "COALESCE(NULLIF(extracted_data->>'regulatory_digest_routed_at', '')::timestamptz, received_at) >= ?",
+      [sevenDaysAgo],
+    )
+    .orderBy('received_at', 'desc')
+    .limit(limit)
+    .select('id', 'from_address', 'from_name', 'subject', 'received_at');
+  const list = Array.isArray(items) ? items : [];
+  return { total: list.length, items: list };
+}
+
+async function safeDigestCollect(fn, fallback, label) {
+  try {
+    return await fn();
+  } catch (e) {
+    logger.warn(`[email-digest] ${label} failed: ${e.message}`);
+    return fallback;
+  }
+}
+
+/**
+ * Last-24h audit count of owner-approved senders moved to Gmail Trash (30-day
+ * recovery window). Uses immutable validated approved_cleanup_at (falling back
+ * to received_at) so Gmail resyncs bumping updated_at never re-count old rows,
+ * and counts all matching rows separately from the bounded sender preview.
+ */
+async function collectApprovedCleanupSummary(now = new Date(), limit = 5) {
+  const since = addETDaysAtWallClock(now, -1);
+  const cleanupSinceSql = "CASE WHEN COALESCE(extracted_data->>'approved_cleanup_at', '') ~ '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}' THEN (extracted_data->>'approved_cleanup_at')::timestamptz ELSE received_at END >= ?";
+  const [countRow] = await db('emails')
+    .whereIn('auto_action', APPROVED_CLEANUP_TRASHED_ACTIONS)
+    .whereRaw(cleanupSinceSql, [since])
+    .count('* as c');
+  const total = parseInt(countRow?.c || 0, 10) || 0;
+  if (total === 0) return { total: 0, items: [] };
+  const items = await db('emails')
+    .whereIn('auto_action', APPROVED_CLEANUP_TRASHED_ACTIONS)
+    .whereRaw(cleanupSinceSql, [since])
+    .orderBy('received_at', 'desc')
+    .limit(limit)
+    .select('id', 'from_address', 'from_name', 'subject', 'gmail_id');
+  return { total, items: Array.isArray(items) ? items : [] };
+}
+
+function formatMorningDigestSegments({ nudges, urgentOps, quarantine, approvedCleanup, weeklyGovDigest }) {
   const segments = [];
   if (nudges.length) {
     segments.push(`Awaiting your reply: ${nudges.slice(0, 5).map(shortEmailLine).join('; ')}.`);
@@ -923,10 +1003,35 @@ async function collectMorningDigestActionSections(now = new Date()) {
     const more = quarantine.total > quarantine.items.length ? ` (+${quarantine.total - quarantine.items.length} more)` : '';
     segments.push(`Spam Hold (trashes 8 PM): ${preview}${more}.`);
   }
+  if (approvedCleanup.total > 0) {
+    const senders = [...new Set(approvedCleanup.items.map((r) => r.from_name || r.from_address).filter(Boolean))].slice(0, 4);
+    const senderText = senders.length ? ` (${senders.join(', ')})` : '';
+    segments.push(`Approved cleanup (Trash, 30d undo): ${approvedCleanup.total} trashed${senderText}.`);
+  }
+  if (weeklyGovDigest.total > 0) {
+    segments.push(`Gov broadcasts (weekly): ${weeklyGovDigest.items.slice(0, 5).map(shortEmailLine).join('; ')}.`);
+  }
+  return segments;
+}
+
+/**
+ * Collects the morning action sections in isolation (a single query
+ * failure degrades that section to empty without blocking the digest).
+ */
+async function collectMorningDigestActionSections(now = new Date()) {
+  const nudges = await safeDigestCollect(() => collectUnansweredNudges(now), [], 'nudge collection');
+  const urgentOps = await safeDigestCollect(() => collectUrgentVendorAndAccountItems(now), [], 'urgent ops collection');
+  const quarantine = await safeDigestCollect(() => collectPendingQuarantinePreview(5), { total: 0, items: [] }, 'quarantine preview');
+  const weeklyGovDigest = await safeDigestCollect(() => collectWeeklyGovDigestSummary(now), { total: 0, items: [] }, 'weekly gov digest collection');
+  const approvedCleanup = await safeDigestCollect(() => collectApprovedCleanupSummary(now), { total: 0, items: [] }, 'approved cleanup summary');
+
+  const segments = formatMorningDigestSegments({ nudges, urgentOps, quarantine, approvedCleanup, weeklyGovDigest });
   return {
     nudges,
     urgentOps,
     quarantine,
+    approvedCleanup,
+    weeklyGovDigest,
     hasActionItems: nudges.length > 0 || urgentOps.length > 0 || quarantine.total > 0,
     text: segments.length ? ` ${segments.join(' ')}` : '',
   };
@@ -1085,13 +1190,13 @@ async function reconcilePendingDrafts(now = new Date()) {
   // handleNewsletter, whose claim predicate accepts hour-old 'processing'
   // rows (the unsubscribe attempt log keeps live requests once-per-email).
   const staleNewsletters = await db('emails')
-    .where('auto_action', 'newsletter_processing')
+    .whereIn('auto_action', ['newsletter_processing', 'owner_approved_unsub_processing', 'owner_approved_unsub_trash_failed'])
     .where('updated_at', '<', new Date(now.getTime() - 3600000))
-    .select('id', 'gmail_id', 'from_address', 'from_name', 'subject', 'body_text', 'body_html', 'snippet', 'list_unsubscribe', 'list_unsubscribe_post', 'authentication_results', 'auto_action');
+    .select('id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'subject', 'body_text', 'body_html', 'snippet', 'list_unsubscribe', 'list_unsubscribe_post', 'authentication_results', 'extracted_data', 'received_at', 'auto_action', 'is_archived', 'label_ids');
   for (const row of staleNewsletters) {
     try {
       const { executeAutoAction } = require('./email-actions');
-      const outcome = await executeAutoAction(row, { category: 'marketing_newsletter' });
+      const outcome = await executeAutoAction({ ...row, allow_stale_action: true }, { category: 'marketing_newsletter' });
       // Count only real recoveries — a failed handler leaves the stale
       // claim for the next reconcile pass.
       if (outcome?.ok) counts.newslettersRecovered = (counts.newslettersRecovered || 0) + 1;
@@ -1116,12 +1221,15 @@ module.exports = {
   hasStrictDmarcPass,
   quarantineMessage,
   cancelQuarantine,
+  shouldRestoreInboxAfterCancel,
   settleDeferredBlock,
-  sweepQuarantine,
+  sweepQuarantine: (...args) => withRunBudget('writer:email_expense', () => sweepQuarantine(...args), { fresh: true }),
   rescueSpamFolder,
   collectUnansweredNudges,
   collectUrgentVendorAndAccountItems,
   collectPendingQuarantinePreview,
+  collectWeeklyGovDigestSummary,
+  collectApprovedCleanupSummary,
   collectMorningDigestActionSections,
   reconcilePendingDrafts,
 };

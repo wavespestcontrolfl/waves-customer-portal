@@ -31,6 +31,7 @@ const CUSTOM_TIP_MAX_CHARS = 240;
 // The mic on the light sheet: ink outline at rest, filled ink while it listens
 // (`red` is DictationButton's listening colour; the admin look keeps red for errors).
 const MIC_PALETTE = { accent: '#1c1917', muted: '#d6d3d1', red: '#1c1917', card: '#ffffff' };
+const MIC_PALETTE_DARK = { accent: '#f4f5f6', muted: '#3d4450', red: '#f4f5f6', card: '#181b1f' };
 
 export const unitLabel = (unit) => String(unit || '').replace(/_/g, ' ');
 export const methodLabel = (value) => {
@@ -143,6 +144,7 @@ export function FastCompleteFrame({
   hiddenProps,
   overlay,
   dialogClassName,
+  darkSurface = false,
   suspended = false,
   onInputCapture,
   onChangeCapture,
@@ -157,8 +159,9 @@ export function FastCompleteFrame({
     <>
     <UiSurface
       density="touch"
+      data-inspection-mode={darkSurface ? 'true' : undefined}
       {...(suspended ? { style: { display: 'none' }, 'aria-hidden': true, inert: '' } : {})}
-      className={cn('tech-visit-surface tech-visit-overlay', isMobile && 'tech-visit-overlay--fullscreen', fieldPortalClass)}
+      className={cn('tech-visit-surface tech-visit-overlay', isMobile && 'tech-visit-overlay--fullscreen', darkSurface && 'tech-visit-surface--dark', fieldPortalClass)}
       onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onDismiss(); }}
     >
       <section
@@ -972,11 +975,15 @@ function noteMaxHeight(el) {
   return Math.ceil(line * NOTE_MAX_LINES + px(style.paddingTop) + px(style.paddingBottom) + px(style.borderTopWidth) + px(style.borderBottomWidth));
 }
 
-export function VisitNote({ note, onChange, onDictated, onDictationPending, serviceId, locked, onClip, children, micInside = false }) {
+export function VisitNote({
+  note, onChange, onDictated, onDictationPending, serviceId, locked, onClip, children,
+  micInside = false, placeholder = 'What you treated, where, and what you saw', dark = false,
+}) {
   const noteId = useId();
   const noteRef = useRef(null);
   const maxHeight = useCallback(() => noteMaxHeight(noteRef.current), []);
   useAutoGrowTextarea(noteRef, note, maxHeight);
+  const micPalette = dark ? MIC_PALETTE_DARK : MIC_PALETTE;
   const text = (
     <Textarea
       ref={noteRef}
@@ -987,7 +994,7 @@ export function VisitNote({ note, onChange, onDictated, onDictationPending, serv
       value={note}
       disabled={locked}
       onChange={(e) => onChange(e.target.value)}
-      placeholder="What you treated, where, and what you saw"
+      placeholder={placeholder}
     />
   );
   return (
@@ -1003,7 +1010,7 @@ export function VisitNote({ note, onChange, onDictated, onDictationPending, serv
               <div className="tech-visit-note-field">
                 {text}
                 <span className="tech-visit-note-mic">
-                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={MIC_PALETTE} size={40} title="Talk about the visit" disabled={locked} uploadServiceId={serviceId} clipHandler={onClip} />
+                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={micPalette} size={40} title="Talk about the visit" disabled={locked} uploadServiceId={serviceId} clipHandler={onClip} />
                 </span>
               </div>
             );
@@ -1011,7 +1018,7 @@ export function VisitNote({ note, onChange, onDictated, onDictationPending, serv
           })()
         ) : (
           <>
-            <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={MIC_PALETTE} size={48} title="Talk about the visit" disabled={locked} uploadServiceId={serviceId} clipHandler={onClip} />
+            <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={micPalette} size={48} title="Talk about the visit" disabled={locked} uploadServiceId={serviceId} clipHandler={onClip} />
             {children ? <div className="tech-visit-note-box">{text}{children}</div> : text}
           </>
         )}

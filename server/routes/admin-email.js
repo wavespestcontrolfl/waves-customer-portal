@@ -6,6 +6,7 @@ const gmailClient = require('../services/email/gmail-client');
 const { syncEmails } = require('../services/email/email-sync');
 const { classifyEmail } = require('../services/email/email-classifier');
 const { executeAutoAction } = require('../services/email/email-actions');
+const { mergePreservedDigestMeta } = require('../services/email/regulatory-email-rules');
 const { unblockSender, manualBlockSender } = require('../services/email/spam-blocker');
 const { sendEmailMessage } = require('../services/email/send-message');
 const logger = require('../services/logger');
@@ -730,6 +731,10 @@ router.get('/reclassify-options', (req, res) => {
   res.json({ categories: EMAIL_CATEGORIES });
 });
 
+const clearDeferredClaim = (email) => (/^classify_cap_/.test(email?.auto_action || '')
+  ? db('emails').where({ id: email.id }).where('auto_action', 'like', 'classify_cap_%').update({ auto_action: null, updated_at: new Date() })
+  : Promise.resolve());
+
 // POST /message/:id/reclassify — re-run Sonnet classification, or
 // (body.classification) set the label staff picked.
 router.post('/message/:id/reclassify', async (req, res) => {
@@ -912,11 +917,11 @@ router.post('/message/:id/reclassify', async (req, res) => {
       }
     }
     await db('emails').where('id', email.id).update({
-      classification: classification.category,
-      classification_confidence: classification.confidence,
-      extracted_data: JSON.stringify(classification),
+      classification: classification.category, classification_confidence: classification.confidence,
+      extracted_data: JSON.stringify(mergePreservedDigestMeta(email.extracted_data, { ...classification, manual_reclassified: true })),
       updated_at: new Date(),
     });
+    await clearDeferredClaim(email);
     if (staffPick) {
       // Best effort: recordStaffReclassify logs a failed insert and returns.
       await require('../services/email/email-reclassify-incident')
@@ -929,14 +934,14 @@ router.post('/message/:id/reclassify', async (req, res) => {
         // prior state would lie about reality or strand it outside quarantine.
         // Give it a fresh quarantine cycle.
         claimedForReclass = false;
-        await executeAutoAction(email, classification);
+        await executeAutoAction(email, classification, { allowStale: true });
       } else if (claimedForReclass) {
         // Already quarantined — hand the claim back so the normal
         // quarantine flow (window + sweep) resumes untouched.
         await revertReclassClaim();
       } else {
         // Ordinary inbox mail freshly judged spam must actually quarantine.
-        await executeAutoAction(email, classification);
+        await executeAutoAction(email, classification, { allowStale: true });
       }
     } else {
       // The handler's failure must NOT flow into the commit below — clearing
@@ -944,7 +949,7 @@ router.post('/message/:id/reclassify', async (req, res) => {
       // stale-reclass sweep of its only retry marker. Revert the claim and
       // surface a retryable error instead (the persisted verdict is
       // re-derived on retry; handlers are idempotent).
-      const actionOutcome = await executeAutoAction(email, classification);
+      const actionOutcome = await executeAutoAction(email, classification, { allowStale: true });
       if (!actionOutcome?.ok) {
         await revertReclassClaim({ markRetryPending: wasQuarantined });
         return res.status(502).json({ error: 'Reclassified, but the follow-up action failed — quarantine kept; run reclassify again to retry it' });
@@ -979,17 +984,17 @@ router.post('/message/:id/reclassify', async (req, res) => {
         }
       }
       if (wasQuarantined) {
-        const { cancelQuarantine } = require('../services/email/inbox-hygiene');
-        // marketing_newsletter's own handler archives the message — but
-        // ONLY when it actually ran: an authenticated known sender is
+        const { cancelQuarantine, shouldRestoreInboxAfterCancel } = require('../services/email/inbox-hygiene');
+        // marketing_newsletter's own handler archives or trashes the message —
+        // but ONLY when it actually ran: an authenticated known sender is
         // deliberately NOT archived (newsletter_skipped_known_*), and
         // restoreInbox:false on a skipped row would strand that protected
-        // message in All Mail. Decide from what the handler recorded, not
-        // the category alone.
+        // message in All Mail. Share the single decision helper with
+        // inbox-hygiene recovery.
         let restoreInbox = true;
         if (classification.category === 'marketing_newsletter') {
           const postAction = await db('emails').where({ id: email.id }).first();
-          restoreInbox = !/^newsletter_(unsubscribed|unsub_attempted|archived|processing)/.test(postAction?.auto_action || '');
+          restoreInbox = shouldRestoreInboxAfterCancel(classification.category, postAction?.auto_action);
         }
         try {
           await cancelQuarantine(email, { restoreInbox });

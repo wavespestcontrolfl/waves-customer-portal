@@ -148,6 +148,23 @@ describe('what a pass judges', () => {
     expect(retention.KEEP_OPEN_QUOTE_LEAD_SQL).toContain("COALESCE(metadata->>'quote_promised', '') = 'true'");
     expect(retention.KEEP_OPEN_QUOTE_LEAD_SQL).toContain("'customer_quote_form'");
     expect(retention.KEEP_OPEN_QUOTE_LEAD_SQL).toContain("'lead_repeat_form'");
+
+    // OPS 72 (owner 2026-12-15): main-bell claudeQueue='ops-job' rows expire after 72h while
+    // non-ops Claude queue values and sentToClaude stay excluded from quietNarrow.
+    const rawClauses = [];
+    const chain = {
+      where: jest.fn(() => chain),
+      whereNull: jest.fn(() => chain),
+      whereRaw: jest.fn((sql) => { rawClauses.push(sql); return chain; }),
+      select: jest.fn(() => chain),
+      orderByRaw: jest.fn(() => chain),
+      limit: jest.fn(() => Promise.resolve([])),
+    };
+    const fakeConn = jest.fn(() => chain);
+    fakeConn.raw = jest.fn((s) => s);
+    retention.defaultQuietIo(fakeConn).page({ cutoff: now, cursor: null, limit: 10 });
+    expect(rawClauses).toContain("COALESCE(metadata->>'claudeQueue', '') IN ('', 'ops-job')");
+    expect(rawClauses).toContain("metadata->'sentToClaude' IS NULL");
   });
 
   test('protects pre-deploy unpriced-series alert rows and quote-related lead bells, while unrelated lead alerts still expire at 72h', () => {

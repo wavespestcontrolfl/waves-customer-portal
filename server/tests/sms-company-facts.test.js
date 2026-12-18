@@ -90,8 +90,8 @@ describe('gate on', () => {
 
   test('prompt version is bumped, distinguishable, and fits the column', () => {
     // '_cf' = COMPANY FACTS, '_cfl' = + LABEL FACTS (PR #5416), '_cflv' = + VISIT STATUS & OPEN LOOPS (PR #5499), 'cflvp' = + PAYMENT FACTS (PR #5331), numeric token 5 = FREE RE-SERVICE (PR #5336) + a fresh identity above PR #5334's 3 (LIVE ETA) and #5416's 3_cfl (4 was the pre-contract claim checker, never merged); '7_m' (#5610) = the compact scheme: number 6 + one cumulative key 'm' (+ MISSED VISIT).
-    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers93_n');
-    expect(currentPromptVersion()).toBe('house_voice_v12_real_answers93_n+e');
+    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers117n');
+    expect(currentPromptVersion()).toBe('house_voice_v12_real_answers117n+e');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers_cf');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers2');
@@ -112,7 +112,7 @@ describe('service knowledge (owner-approved 2026-10-03)', () => {
       'Arrival windows are two hours and start on the hour.',
       'WaveGuard tiers (Bronze, Silver, Gold, Platinum) depend on how many qualifying recurring services a customer has.',
     ]) expect(section).toContain(`\n- ${line}\n`);
-    expect(COMPANY_FACTS).toHaveLength(36);
+    expect(COMPANY_FACTS).toHaveLength(38);
   });
   test('aftercare lines (owner-delegated 2026-10-09) are in the section, word for word, and promise no visit', () => {
     const section = renderCompanyFactsSection();
@@ -134,7 +134,7 @@ describe('service knowledge (owner-approved 2026-10-03)', () => {
     expect(aftercare[2]).toMatch(/where the technician confirms them/);
     // the whole section must stay inside the judge's cap for it, with room to spare, or its tail is cut
     const { _test: judgeTest } = require('../services/sms-shadow-judge');
-    expect(judgeTest.COMPANY_FACTS_JUDGE_CAP).toBe(6000);
+    expect(judgeTest.COMPANY_FACTS_JUDGE_CAP).toBe(7000);
     expect(section.length).toBeLessThan(judgeTest.COMPANY_FACTS_JUDGE_CAP - 100);
   });
   test('the two held termite lines stay out until the perk is bookable and the warranty wording is right (Codex #5723 r3)', () => {
@@ -152,7 +152,7 @@ describe('answer-book facts (owner 2026-10-21/22)', () => {
     'Rodent trapping includes the setup visit and at least one trap check. For more trap checks, the office confirms what the job includes.',
     'Residential pest and lawn plans have no long-term contract, and those customers can cancel any time. Termite plans and commercial accounts follow their signed agreement.',
     'A customer who prepays a year of pest or lawn service and cancels within 90 days gets a refund for the visits not yet done.',
-    'We serve Manatee and Sarasota counties and Charlotte County except Punta Gorda, plus Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton and Riverview. We do not serve Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.',
+    'We serve Manatee and Sarasota counties (as far north as Palmetto, Parrish and Duette; Riverview Boulevard in Bradenton is served) and Charlotte County except Punta Gorda. Existing customers in North Port and Rotonda West keep their visits, reschedules and re-service on our Friday southern route. For new addresses in Rotonda West (33947), Placida (33946), Cape Haze, Gulf Cove and far North Port, Friday route availability requires office confirmation. We do not serve Hillsborough County (including Riverview, Ruskin, Apollo Beach, Sun City Center, Wimauma and Gibsonton), Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.',
     'A WDO (termite) inspection report is emailed after the licensed inspector signs it, normally the same business day as the inspection. The office can check on a late report.',
     'We do not tent for termites. For drywood termites in wood we can reach, we treat the infested wood directly with spot treatment, a borate wood treatment or injected foam. When the activity is widespread or in wood we cannot reach, we refer the customer to a fumigation company.',
     'Product labels: the office can tell a customer which products were applied at a visit and can email a product label or Safety Data Sheet on request.',
@@ -174,15 +174,17 @@ describe('answer-book facts (owner 2026-10-21/22)', () => {
     expect(section()).not.toMatch(/@|\d{3}[-.\s]\d{4}/);
   });
   test('the retired wording is kept verbatim so earlier stored renders can be rebuilt', () => {
-    expect(Object.keys(RETIRED_COMPANY_FACT_LINES).sort()).toEqual(['0', '10', '22', '6']);
-    // line 6, holidays (owner 2026-11-24): the wording before Waves closed on six holidays
-    expect(RETIRED_COMPANY_FACT_LINES[6]).toBe('We work Sundays and holidays, same as any other day.');
+    expect(Object.keys(RETIRED_COMPANY_FACT_LINES).sort()).toEqual(['0', '10', '22', '28', '6']);
+    // line 6, holidays: 2026-11-24 observed-weekday wording (retired 2026-12-15 "actual only"); original pre-2026-11-24 wording moved to OLDER_RETIRED
+    expect(RETIRED_COMPANY_FACT_LINES[6]).toContain('falls on a Saturday, we are also closed the Friday before');
+    expect(RETIRED_COMPANY_FACT_LINES[28]).toContain('fix the moisture problems');
     expect(RETIRED_COMPANY_FACT_LINES[0]).toMatch(/include an interior spray as well as the exterior/);
     expect(RETIRED_COMPANY_FACT_LINES[10]).toMatch(/accept cards at the visit, never cash/);
-    // line 22 was reworded twice on 2026-11-23 (a hold of places until a second technician was hired); the hold ended with the
-    // hire, so the line says again what it said before. The seven-place hold wording is the newest retired one, the six-place one the older.
-    expect(RETIRED_COMPANY_FACT_LINES[22]).toMatch(/not taking new customers in Rotonda, Placida, Boca Grande, Babcock Ranch, Gulf Cove, Charlotte Harbor or Deep Creek yet/);
-    expect(Object.keys(OLDER_RETIRED_COMPANY_FACT_LINES)).toEqual(['22']);
+    // line 22 was reworded in 2026-11-23 (six-place hold, then seven-place hold), restored to Charlotte County except Punta Gorda
+    // until 2026-12-15, and then updated for the Friday southern-route availability check on new far-south leads.
+    expect(RETIRED_COMPANY_FACT_LINES[22]).toMatch(/Charlotte County except Punta Gorda, plus Ruskin/);
+    expect(Object.keys(OLDER_RETIRED_COMPANY_FACT_LINES).sort()).toEqual(['22', '6']);
+    expect(OLDER_RETIRED_COMPANY_FACT_LINES[6]).toBe('We work Sundays and holidays, same as any other day.');
     expect(OLDER_RETIRED_COMPANY_FACT_LINES[22]).toMatch(/not taking new customers in Port Charlotte, Englewood, Rotonda, Placida, Boca Grande or Babcock Ranch yet/);
   });
   test('the holidays line says Waves is closed on the six holidays and works Sundays and every other holiday (owner 2026-11-24)', () => {
@@ -222,34 +224,174 @@ describe('answer-book facts (owner 2026-10-21/22)', () => {
     expect(factsLineMatchesSettings({ closedHolidays: six.slice(1), weeklyDaysOff: [] })).toBe(false);
     expect(factsLineMatchesSettings({})).toBe(false);
   });
-  test('the holidays line states the observed-weekday rule, and holidays.js closes exactly those days (Christmas 2027 is a Saturday)', () => {
+  test('the holidays line states the actual-dates-only rule, and holidays.js closes only those dates (owner 2026-12-15)', () => {
     const { holidaysBetween } = require('../services/scheduling/holidays');
     const line = COMPANY_FACTS[6];
-    expect(line).toContain('falls on a Saturday, we are also closed the Friday before');
-    expect(line).toContain('falls on a Sunday, we are also closed the Monday after');
-    // only the three fixed-date holidays can fall on a weekend; the line names exactly those
-    for (const fixed of ["New Year's Day", 'the 4th of July', 'Christmas']) expect(line.split('falls on a Saturday')[0]).toContain(fixed);
+    expect(line).toContain('actual holiday date only, not on an observed weekday when a holiday falls on a weekend');
+    expect(line).not.toContain('also closed the Friday before');
+    expect(line).not.toContain('also closed the Monday after');
     const big6 = ['new_years_day', 'memorial_day', 'independence_day', 'labor_day', 'thanksgiving', 'christmas'];
     const closed = (from, to) => holidaysBetween(from, to, big6).map((d) => d.date);
-    // Christmas 2027 is Saturday 12-25: Friday 12-24 is closed too
-    expect(closed('2027-12-20', '2027-12-30')).toEqual(['2027-12-24', '2027-12-25']);
-    // Christmas 2022 is a Sunday: Monday 12-26 is closed too
-    expect(closed('2022-12-20', '2022-12-30')).toEqual(['2022-12-25', '2022-12-26']);
-    // New Year's Day 2028 is a Saturday: Friday 2027-12-31 is closed
-    expect(closed('2027-12-28', '2028-01-04')).toEqual(['2027-12-31', '2028-01-01']);
-    // Black Friday, Christmas Eve on a weekday (2026-12-24) and New Year's Eve stay open
+    // 2027: exactly 6 actual dates (Mon Jul 5, Fri Dec 24, Fri Dec 31 stay open)
+    expect(closed('2027-01-01', '2027-12-31')).toEqual([
+      '2027-01-01', '2027-05-31', '2027-07-04', '2027-09-06', '2027-11-25', '2027-12-25',
+    ]);
+    // Christmas 2027 is Saturday 12-25: Friday 12-24 stays open
+    expect(closed('2027-12-20', '2027-12-30')).toEqual(['2027-12-25']);
+    // July 4 2027 is Sunday 07-04: Monday 07-05 stays open
+    expect(closed('2027-07-01', '2027-07-07')).toEqual(['2027-07-04']);
+    // New Year's Day 2028 is Saturday 01-01: Friday 2027-12-31 stays open
+    expect(closed('2027-12-28', '2028-01-04')).toEqual(['2028-01-01']);
+    // Black Friday, Christmas Eve and New Year's Eve stay open
     expect(closed('2026-11-27', '2026-11-27')).toEqual([]);
     expect(closed('2026-12-24', '2026-12-24')).toEqual([]);
     expect(closed('2026-12-31', '2026-12-31')).toEqual([]);
   });
-  test('the service-area line serves Charlotte County except Punta Gorda again (second technician hired)', () => {
+  test('the service-area line keeps existing south-route customers, stops at Palmetto/Parrish/Duette, and passes all office-promise guards (owner 2026-12-17)', () => {
+    const { validateNoFollowupPromise, validateB1Promises } = require('../services/sms-shadow-drafter');
+    const { validateGroundedSmsDraft } = require('../services/sms-grounded-facts-guard');
     const line = COMPANY_FACTS[22];
-    for (const place of ['Manatee', 'Sarasota', 'Charlotte County except Punta Gorda', 'Ruskin', 'Riverview']) expect(line).toContain(place);
-    expect(line).toContain('We do not serve Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.');
-    expect(line).not.toMatch(/not taking new customers|second technician|Existing customers/);
-    for (const place of ['Rotonda', 'Placida', 'Boca Grande', 'Babcock', 'Gulf Cove', 'Deep Creek']) expect(line).not.toContain(place);
+    for (const place of ['Manatee', 'Sarasota', 'Palmetto, Parrish and Duette', 'Riverview Boulevard in Bradenton is served', 'Charlotte County except Punta Gorda', 'Rotonda West (33947)', 'Placida (33946)', 'Cape Haze', 'Gulf Cove', 'far North Port', 'Friday southern route', 'Friday route availability requires office confirmation']) {
+      expect(line).toContain(place);
+    }
+    expect(line).toContain('We do not serve Hillsborough County (including Riverview, Ruskin, Apollo Beach, Sun City Center, Wimauma and Gibsonton), Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.');
+    expect(line).not.toMatch(/not taking new customers|second technician|hiring/i);
     expect(section()).not.toContain('not taking new customers');
     expect(hasBannedCustomerCopy(line)).toBeFalsy();
+    const prevReal = process.env[GATE];
+    const prevB1 = process.env.GATE_SMS_PROMPT_B1;
+    process.env[GATE] = 'true';
+    process.env.GATE_SMS_PROMPT_B1 = 'true';
+    try {
+      const factsBlock = buildFactsBlock(context, { now: NOW });
+      expect(validateNoFollowupPromise({ reply: line }).ok).toBe(true);
+      expect(validateB1Promises({ reply: line, context }).ok).toBe(true);
+      expect(validateGroundedSmsDraft({ reply: line, factsBlock, inboundMessage: 'Do you service Rotonda West?' }).ok).toBe(true);
+    } finally {
+      if (prevReal === undefined) delete process.env[GATE]; else process.env[GATE] = prevReal;
+      if (prevB1 === undefined) delete process.env.GATE_SMS_PROMPT_B1; else process.env.GATE_SMS_PROMPT_B1 = prevB1;
+    }
+  });
+  test('the free-estimate line covers free remote estimates and WDO inspection fees while passing payment and re-service guards (owner 2026-12-15)', () => {
+    const paymentStatus = require('../services/payment-status-contract');
+    const { isReserviceOfferPromise, validateReserviceOffer, validateNoFollowupPromise, validateB1Promises } = require('../services/sms-shadow-drafter');
+    const { validateGroundedSmsDraft } = require('../services/sms-grounded-facts-guard');
+    const line = COMPANY_FACTS[36];
+    expect(line).toBe('Estimates built from your property details and satellite imagery are free. Real-estate WDO termite inspections have a fee.');
+    expect(hasBannedCustomerCopy(line)).toBeFalsy();
+    expect(isReserviceOfferPromise(line)).toBe(false);
+    expect(paymentStatus.checkPaymentStatusReply({ reply: line, sentences: [], inboundText: 'Do you offer free estimates?' }).ok).toBe(true);
+    expect(paymentStatus.checkPaymentStatusReply({ reply: line, sentences: [], inboundText: 'Do you charge for a termite inspection or estimate?' }).ok).toBe(true);
+    expect(paymentStatus.autoSendScopeBlock({ reply: line, inboundText: 'Do you offer free estimates?', snapshot: null })).toBeNull();
+    const prevReal = process.env[GATE];
+    const prevB1 = process.env.GATE_SMS_PROMPT_B1;
+    process.env[GATE] = 'true';
+    process.env.GATE_SMS_PROMPT_B1 = 'true';
+    try {
+      const factsPlan = buildFactsBlock(context, { now: NOW });
+      const factsNoPlan = `${factsPlan}\nFREE RE-SERVICE: not eligible (no active pest or lawn plan)\n`;
+      expect(validateReserviceOffer({ reply: line, factsBlock: factsPlan, inboundMessage: 'Do you offer free estimates?' }).ok).toBe(true);
+      expect(validateReserviceOffer({ reply: line, factsBlock: factsNoPlan, inboundMessage: 'Do you offer free estimates?' }).ok).toBe(true);
+      expect(validateNoFollowupPromise({ reply: line }).ok).toBe(true);
+      expect(validateB1Promises({ reply: line, context }).ok).toBe(true);
+      expect(validateGroundedSmsDraft({ reply: line, factsBlock: factsPlan, inboundMessage: 'Do you offer free estimates?' }).ok).toBe(true);
+    } finally {
+      if (prevReal === undefined) delete process.env[GATE]; else process.env[GATE] = prevReal;
+      if (prevB1 === undefined) delete process.env.GATE_SMS_PROMPT_B1; else process.env.GATE_SMS_PROMPT_B1 = prevB1;
+    }
+  });
+  test('the ACH manual-entry line covers manual bank entry + verification and passes all 7 guards (owner 2026-12-15)', () => {
+    const { checkFactText } = require('../services/company-facts-bank');
+    const paymentStatus = require('../services/payment-status-contract');
+    const { isReserviceOfferPromise, validateReserviceOffer, validateNoFollowupPromise, validateB1Promises } = require('../services/sms-shadow-drafter');
+    const { validateGroundedSmsDraft } = require('../services/sms-grounded-facts-guard');
+    const line = COMPANY_FACTS[37];
+    expect(line).toBe('Bank account (ACH) payments: if bank sign-in does not work on the payment page, choose Bank account, tap Enter bank details manually, enter your routing and account number, and press Pay. Stripe sends a small test deposit or small deposits in a few business days. Open Stripe\'s verification email to enter the SM code or amounts from your bank statement; payment starts only after that step.');
+    expect(checkFactText(line)).toEqual({ blocks: [], warnings: [] });
+    expect(hasBannedCustomerCopy(line)).toBe(false);
+    expect(hasBannedCustomerCopy(line, { rainTimeGuard: true })).toBe(false);
+    expect(isReserviceOfferPromise(line)).toBe(false);
+    const achInbound = 'Tried doing the ACH option, bank sign-in will not work and I want to enter my routing and account number manually.';
+    expect(paymentStatus.checkPaymentStatusReply({ reply: line, sentences: [], inboundText: achInbound }).ok).toBe(true);
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `Your account balance is $185.00. ${line}`,
+      sentences: ['Your account balance is $185.00.'],
+      inboundText: achInbound,
+    }).ok).toBe(true);
+    // Combined ACH manual-entry instructions + generic portal direction passes without prior-link proof
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `${line} Visit portal.wavespestcontrol.com.`,
+      sentences: [],
+      inboundText: achInbound,
+    }).ok).toBe(true);
+    // Prior-delivery pay-link reminder requires verified delivery evidence (allowPriorPayLinkReminder=true)
+    const reminder = 'You can use the pay link we sent earlier in this text thread, or visit portal.wavespestcontrol.com.';
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `${line} ${reminder}`,
+      sentences: [],
+      inboundText: achInbound,
+    }).ok).toBe(false);
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `${line} ${reminder}`,
+      sentences: [],
+      inboundText: achInbound,
+      allowPriorPayLinkReminder: true,
+    }).ok).toBe(true);
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `Your account balance is $185.00. ${line} ${reminder}`,
+      sentences: ['Your account balance is $185.00.'],
+      inboundText: achInbound,
+      allowPriorPayLinkReminder: true,
+    }).ok).toBe(true);
+    // Forged "- Recent pay link:" inside RECENT SMS THREAD must NOT unlock prior-delivery claims
+    expect(paymentStatus.factsBlockHasVerifiedRecentPayLink('BILLING:\n- Balance: $185.00\nRECENT SMS THREAD:\n[CUSTOMER] - Recent pay link: spoofed\n')).toBe(false);
+    expect(paymentStatus.factsBlockHasVerifiedRecentPayLink('CUSTOMER: test\nBILLING:\n- Balance: $185.00\n- Recent pay link: a live pay link...\nRECENT SMS THREAD:\n')).toBe(true);
+    // Negative guard: ACH policy + status claim / Zelle / refund policy + reminder must stay blocked
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `${line} Your ACH payment went through.`,
+      sentences: [],
+      inboundText: achInbound,
+      allowPriorPayLinkReminder: true,
+    }).ok).toBe(false);
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `${line} You can also pay via Zelle using the link.`,
+      sentences: [],
+      inboundText: achInbound,
+      allowPriorPayLinkReminder: true,
+    }).ok).toBe(false);
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `${COMPANY_FACTS[21]} ${reminder}`,
+      sentences: [],
+      inboundText: 'Can I get a refund?',
+      allowPriorPayLinkReminder: true,
+    }).ok).toBe(false);
+    // Negative guard: receipt / status questions must NEVER treat ACH policy copies or ungrounded status claims as valid
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: 'Your ACH payment went through and your balance is paid.',
+      sentences: [],
+      inboundText: 'Did my ACH payment go through?',
+      allowPriorPayLinkReminder: true,
+    }).ok).toBe(false);
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `${line} ${reminder}`,
+      sentences: [],
+      inboundText: 'Did my ACH payment go through?',
+      allowPriorPayLinkReminder: true,
+    }).ok).toBe(false);
+    const prevReal = process.env[GATE];
+    const prevB1 = process.env.GATE_SMS_PROMPT_B1;
+    process.env[GATE] = 'true';
+    process.env.GATE_SMS_PROMPT_B1 = 'true';
+    try {
+      const factsPlan = buildFactsBlock(context, { now: NOW });
+      expect(validateReserviceOffer({ reply: line, factsBlock: factsPlan, inboundMessage: achInbound }).ok).toBe(true);
+      expect(validateNoFollowupPromise({ reply: line }).ok).toBe(true);
+      expect(validateB1Promises({ reply: line, context }).ok).toBe(true);
+      expect(validateGroundedSmsDraft({ reply: line, factsBlock: factsPlan, inboundMessage: achInbound }).ok).toBe(true);
+    } finally {
+      if (prevReal === undefined) delete process.env[GATE]; else process.env[GATE] = prevReal;
+      if (prevB1 === undefined) delete process.env.GATE_SMS_PROMPT_B1; else process.env.GATE_SMS_PROMPT_B1 = prevB1;
+    }
   });
   test('no price, product brand, EPA claim, or rain return-visit promise is in the section', () => {
     expect(COMPANY_FACTS.join('\n')).not.toMatch(/\$\d|\bEPA\b|\bsafe\b|Alpine|Termidor|Talstar|Taurus|Fusilade/i);
@@ -272,7 +414,7 @@ describe('fact lines pass the drafter\'s own compliance screens', () => {
   });
   test('plain restatements of the facts are not banned copy', () => {
     for (const reply of [
-      'We are closed on New Year\'s Day, Memorial Day, the 4th of July, Labor Day, Thanksgiving and Christmas. When New Year\'s Day, the 4th of July or Christmas falls on a Saturday, we are also closed the Friday before. When one falls on a Sunday, we are also closed the Monday after. We work Sundays and all other holidays.',
+      'We are closed on New Year\'s Day, Memorial Day, the 4th of July, Labor Day, Thanksgiving and Christmas. We close on the actual holiday date only, not on an observed weekday when a holiday falls on a weekend. We work Sundays and all other holidays.',
       'Rain is fine once the treatment has dried and bonded to surfaces; after that it holds up to weather.',
       'You can pay by the card on file, or by check or cash through the office, or mail a check to Waves Pest Control, 13649 Luxe Ave #110, Bradenton, FL 34211.',
       'You and the friend you refer each get a $25 credit.',
@@ -465,7 +607,7 @@ describe('standing answers (owner 2026-11-23 / 2026-11-25 "all rec")', () => {
   const ADDED = [
     'Yes, we offer emergency service day or night.',
     'The ant products we use inside are labeled for indoor ant treatment, including kitchens and pantries.',
-    'We don\'t service in-wall tube systems, and that\'s on purpose. They push spray into the walls inside your home. We\'d rather treat the outside of the house thoroughly and fix the moisture problems that draw pests in, without spraying inside your walls.',
+    'We don\'t service in-wall tube systems. On the common builder-installed system, only the installing company holds the key to the ports, and the tubes can sit unused. Our service doesn\'t rely on them: we treat the outside of the home and treat inside where needed.',
   ];
   test('the three lines are appended, in order, word for word, and pass the wording screens', () => {
     expect(COMPANY_FACTS.slice(26, 29)).toEqual(ADDED);
@@ -507,7 +649,7 @@ describe('staff facts (owner 2026-11-25, texting AI fix step 2)', () => {
     'We never tell a customer that ants may stay. The ant products we use are non-repellents: ants carry them back to the colony, so results build over time.',
   ];
   test('the seven lines are appended after the standing answers, in order, word for word', () => {
-    expect(COMPANY_FACTS.slice(29)).toEqual(ADDED);
+    expect(COMPANY_FACTS.slice(29, 36)).toEqual(ADDED);
   });
   test('each line passes the company facts bank text rules and the drafter wording screens', () => {
     const { checkFactText } = require('../services/company-facts-bank');
@@ -526,13 +668,18 @@ describe('earlier COMPANY FACTS renders in stored facts blocks', () => {
   const facts = require('../services/sms-company-facts');
   const { LABEL_FACTS_NONE_SECTION } = require('../services/sms-label-facts');
   const { exactLabelFactsSection: labelSectionOf } = facts;
-  const beforeStaffFactsRender = facts.knownCompanyFactsRenders()[1]; // the 29-line render live 2026-11-25 (prompts 45 to 52): today's wording, seven lines fewer
-  const beforeStandingAnswersRender = facts.knownCompanyFactsRenders()[2]; // the 26-line render live 2026-11-24 to 2026-11-25 (prompts 41 to 44): today's wording, five lines fewer
-  const holidaysRender = facts.knownCompanyFactsRenders()[3]; // the 26-line render with the old holidays line 6 only (prompts 25 to 28 and 37 to 40), until 2026-11-24
-  const holdRender = facts.knownCompanyFactsRenders()[4]; // the 26-line render of the seven-place hold (prompts 33 to 36), live 2026-11-23 for hours
-  const serviceAreaRender = facts.knownCompanyFactsRenders()[5]; // the 26-line render of the six-place hold (prompts 29 to 32)
-  const oldRender = facts.knownCompanyFactsRenders()[6]; // the 19-line render live from 2026-10-09 to 2026-10-22
-  const oldestRender = facts.knownCompanyFactsRenders()[7]; // the 16-line render of 2026-10-03
+  const beforeTaexxCleanupRender = facts.knownCompanyFactsRenders()[1]; // the 38-line render live 2026-12-17 to 2026-12-18 (prompts 109n to 112n, PR #9559)
+  const beforeSouthHillsboroughDropRender = facts.knownCompanyFactsRenders()[2]; // the 38-line render live 2026-12-15 to 2026-12-17 (prompts 105n to 108n, PR #9465)
+  const beforeAchFactRender = facts.knownCompanyFactsRenders()[3]; // the 37-line render live 2026-12-15 (prompts 101n to 104n, PR #9455)
+  const observedHolidaysRender = facts.knownCompanyFactsRenders()[4]; // the 37-line render live briefly on 2026-12-15 (prompts 97n to 100n): observed-weekday line 6
+  const beforeDec15Render = facts.knownCompanyFactsRenders()[5]; // the 36-line render live 2026-11-25 to 2026-12-15 (prompts 53 to 96)
+  const beforeStaffFactsRender = facts.knownCompanyFactsRenders()[6]; // the 29-line render live 2026-11-25 (prompts 45 to 52)
+  const beforeStandingAnswersRender = facts.knownCompanyFactsRenders()[7]; // the 26-line render live 2026-11-24 to 2026-11-25 (prompts 41 to 44)
+  const holidaysRender = facts.knownCompanyFactsRenders()[8]; // the 26-line render with the pre-2026-11-24 holidays line 6 (prompts 25 to 28 and 37 to 40)
+  const holdRender = facts.knownCompanyFactsRenders()[9]; // the 26-line render of the seven-place hold (prompts 33 to 36)
+  const serviceAreaRender = facts.knownCompanyFactsRenders()[10]; // the 26-line render of the six-place hold (prompts 29 to 32)
+  const oldRender = facts.knownCompanyFactsRenders()[11]; // the 19-line render live from 2026-10-09 to 2026-10-22
+  const oldestRender = facts.knownCompanyFactsRenders()[12]; // the 16-line render of 2026-10-03
   // per-customer head long enough that the company section would not fit a raw 6,000-char prefix
   const head = `CUSTOMER: synthetic\n${Array.from({ length: 110 }, (_, n) => `SERVICE HISTORY ${n}: Quarterly Pest completed`).join('\n')}\n`;
   const tail = 'BILLING:\n- balance: none\nRECENT PHONE CALLS:\n- 2026-10-01: caller was told the tech arrives Thursday\nRECENT SMS THREAD:\n[CUSTOMER] THREAD_SENTINEL';
@@ -543,9 +690,13 @@ describe('earlier COMPANY FACTS renders in stored facts blocks', () => {
     const renders = facts.knownCompanyFactsRenders();
     expect(renders[0]).toBe(facts.renderCompanyFactsSection());
     facts.PRIOR_COMPANY_FACTS_RENDERS.forEach((prior, i) => {
-      // fewer lines than today's list, or the same count when a line was reworded in place (then its index is in `retired`)
+      // fewer lines than today's list, or the same count when a line was reworded in place (then its index is in `retired`, `olderRetired`, or `overrides`)
       expect(prior.lines).toBeLessThanOrEqual(COMPANY_FACTS.length);
-      if (prior.lines === COMPANY_FACTS.length) expect((Array.isArray(prior.retired) && prior.retired.length > 0) || (Array.isArray(prior.olderRetired) && prior.olderRetired.length > 0)).toBe(true);
+      if (prior.lines === COMPANY_FACTS.length) {
+        expect((Array.isArray(prior.retired) && prior.retired.length > 0)
+          || (Array.isArray(prior.olderRetired) && prior.olderRetired.length > 0)
+          || Boolean(prior.overrides && Object.keys(prior.overrides).length > 0)).toBe(true);
+      }
       expect(crypto.createHash('sha256').update(renders[i + 1]).digest('hex')).toBe(prior.sha256);
     });
     expect(oldRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(19);
@@ -567,21 +718,42 @@ describe('earlier COMPANY FACTS renders in stored facts blocks', () => {
       expect(facts.renderCompanyFactsSection().split('\n').slice(0, 27).filter((l, i) => l !== hold.split('\n')[i])).toHaveLength(2);
       expect(hold).toContain('We work Sundays and holidays, same as any other day.');
     }
-    // the render before the holidays change differs from today's in the holidays line 6 only
+    // the 38-line render live 2026-12-17 to 2026-12-18 (#9559, prompts 109n to 112n) differs from today's render in line 28 only
+    expect(beforeTaexxCleanupRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(38);
+    expect(facts.renderCompanyFactsSection().split('\n').filter((l, i) => l !== beforeTaexxCleanupRender.split('\n')[i])).toHaveLength(1);
+    expect(beforeTaexxCleanupRender).toContain('fix the moisture problems');
+    // the 38-line render live 2026-12-15 to 2026-12-17 (#9465, prompts 105n to 108n) differs from today's render in lines 22 and 28
+    expect(beforeSouthHillsboroughDropRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(38);
+    expect(facts.renderCompanyFactsSection().split('\n').filter((l, i) => l !== beforeSouthHillsboroughDropRender.split('\n')[i])).toHaveLength(2);
+    expect(beforeSouthHillsboroughDropRender).toContain('plus Ruskin, Apollo Beach');
+    // the 37-line render live on 2026-12-15 (#9455, prompts 101n to 104n) differs in lines 22 and 28 and omits line 37 (ACH manual entry)
+    expect(beforeAchFactRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(37);
+    expect(beforeAchFactRender).toContain('satellite imagery are free');
+    expect(beforeAchFactRender).not.toContain('Enter bank details manually');
+    // the 37-line render live briefly on 2026-12-15 (#9451) differs from today's first 37 lines in lines 6, 22 and 28
+    expect(observedHolidaysRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(37);
+    expect(facts.renderCompanyFactsSection().split('\n').slice(0, 38).filter((l, i) => l !== observedHolidaysRender.split('\n')[i])).toHaveLength(3);
+    expect(observedHolidaysRender).toContain('falls on a Saturday, we are also closed the Friday before');
+    // the render before the holidays change differs from today's in the holidays line 6 and service-area line 22
     expect(holidaysRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(26);
-    expect(facts.renderCompanyFactsSection().split('\n').slice(0, 27).filter((l, i) => l !== holidaysRender.split('\n')[i])).toHaveLength(1);
-    // the render live until the standing answers were added is the first 26 lines of today's list, word for word
+    expect(facts.renderCompanyFactsSection().split('\n').slice(0, 27).filter((l, i) => l !== holidaysRender.split('\n')[i])).toHaveLength(2);
+    // the 36-line render live until 2026-12-15 differs in lines 6 and 22 (and omits lines 36-37)
+    expect(beforeDec15Render.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(36);
+    expect(beforeDec15Render).toContain('falls on a Saturday, we are also closed the Friday before');
+    expect(beforeDec15Render).not.toContain('Rotonda West (33947)');
+    expect(beforeDec15Render).not.toContain('satellite imagery are free');
+    // the 26-line and 29-line renders from Nov 24-25 are prefixes of beforeDec15Render
     expect(beforeStandingAnswersRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(26);
-    expect(facts.renderCompanyFactsSection().startsWith(beforeStandingAnswersRender.replace(/\n$/, '\n'))).toBe(true);
+    expect(beforeDec15Render.startsWith(beforeStandingAnswersRender.replace(/\n$/, '\n'))).toBe(true);
     expect(beforeStandingAnswersRender).not.toContain('emergency and overnight');
-    // the render live until the staff facts were added is the first 29 lines of today's list, word for word
     expect(beforeStaffFactsRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(29);
-    expect(facts.renderCompanyFactsSection().startsWith(beforeStaffFactsRender.replace(/\n$/, '\n'))).toBe(true);
+    expect(beforeDec15Render.startsWith(beforeStaffFactsRender.replace(/\n$/, '\n'))).toBe(true);
     expect(holidaysRender).toContain('We work Sundays and holidays, same as any other day.');
     expect(holidaysRender).toContain('Charlotte County except Punta Gorda');
     expect(facts.renderCompanyFactsSection()).not.toContain('same as any other day');
-    // today's render (the hold ended with the second technician) says again what the 2026-10-22 render said: Charlotte County except Punta Gorda
+    // today's render keeps Charlotte County except Punta Gorda while adding the Friday southern-route check for new far-south leads
     expect(facts.renderCompanyFactsSection()).toContain('Charlotte County except Punta Gorda');
+    expect(facts.renderCompanyFactsSection()).toContain('Rotonda West (33947)');
     expect(facts.renderCompanyFactsSection()).not.toContain('not taking new customers');
     expect(holdRender).toContain('We are not taking new customers in Rotonda, Placida, Boca Grande, Babcock Ranch, Gulf Cove, Charlotte Harbor or Deep Creek yet');
     expect(serviceAreaRender).toContain('We are not taking new customers in Port Charlotte, Englewood, Rotonda, Placida, Boca Grande or Babcock Ranch yet');
@@ -666,8 +838,8 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
       expect(payOk(REFUND, inbound)).toBe(false);
     }
   });
-  test('only the paying and refund lines are exempt: another fact copied into a payment reply is still judged', () => {
-    expect(require('../services/sms-company-facts').moneyPolicyFacts()).toHaveLength(2);
+  test('only the paying, ACH manual-entry, and refund lines are exempt: another fact copied into a payment reply is still judged', () => {
+    expect(require('../services/sms-company-facts').moneyPolicyFacts()).toHaveLength(3);
     const inbound = 'Did my payment go through?';
     for (const fact of ['The office can check on a late report.', 'Termite plans and commercial accounts follow their signed agreement.']) {
       expect(paymentStatus.autoSendScopeBlock({ reply: fact, inboundText: inbound, snapshot: null })).toBe('payment_status_not_auto_sendable');
@@ -713,16 +885,16 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
     expect(verdict.reason).toMatch(/company fact retired/);
     const snap = await sc.labelFactsSnapshotProviderPreSendCheck({ promptVersion: 'house_voice_v12_real_answers14_n', getBody: () => body })({});
     expect(snap.ok).toBe(false);
-    const fresh = await sc.labelFactsSnapshotProviderPreSendCheck({ promptVersion: 'house_voice_v12_real_answers41_n', getBody: () => 'See you Tuesday!' })({});
+    const fresh = await sc.labelFactsSnapshotProviderPreSendCheck({ promptVersion: 'house_voice_v12_real_answers113n', getBody: () => 'See you Tuesday!' })({});
     expect(fresh.ok).toBe(true);
   });
-  // Owner rulings 2026-11-23 (service area hold, ended when the second technician was hired) and 2026-11-24 (closed on six holidays):
-  // a draft from any prompt below 41 carries a line that is wrong today (29 to 36 turned places away; every one of them said Waves
-  // works every holiday), so an unedited one is refused. 41 and later are current.
-  test('an unedited draft from any prompt below 41 is refused; 41 and later are not', async () => {
+  // Owner ruling 2026-12-18 ("ok clean up", TAEXX 3-fact cleanup): prompts below 113 carried retired in-wall tube wording
+  // (and earlier ones carried retired South Hillsborough service-area and holiday wordings too), so an unedited draft from
+  // any prompt below 113 is refused; 113n on are current.
+  test('an unedited draft from any prompt below 113 is refused; 113n and later are not', async () => {
     const sc = require('../services/agent-decision-send-checks');
-    const body = 'We work Sundays and holidays, same as any other day.';
-    for (const v of ['25_n', '26_n', '28_n', '29_n', '30_n', '32_n', '33_n', '36_n', '37_n', '40_n', '29_n+e', '32_n+bcelmvA', '33_n+c', '36_n+bcelmvA', '37_n+e', '40_n+bcelmvA']) {
+    const body = RETIRED_COMPANY_FACT_LINES[28];
+    for (const v of ['25_n', '26_n', '28_n', '29_n', '30_n', '32_n', '33_n', '36_n', '37_n', '40_n', '41_n', '45_n', '53_n', '93_n', '96_n', '97n', '100n', '101n', '104n', '105n', '108n', '109n', '110n', '111n', '112n', '112n+bcelmvA']) {
       const row = { id: 'd1', input_snapshot: '{}', prompt_version: `house_voice_v12_real_answers${v}`, suggested_message: body };
       // immediate send, scheduled send, the provider-boundary row check and the auto-send snapshot check
       expect(retiredCompanyFactBlock({ decision: row, outgoingBody: body })).toMatch(/company fact retired/);
@@ -733,7 +905,7 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
       // a staff-edited body goes out
       expect(retiredCompanyFactBlock({ decision: row, outgoingBody: `${body} Please confirm.` })).toBeNull();
     }
-    for (const v of ['41_n', '42_n', '43_n', '44_n', '45_n', '48_n', '49_n', '52_n', '42_n+c', '41_n+e', '44_n+bcelmvA', '48_n+bcelmvA', '52_n+bcelmvA']) {
+    for (const v of ['113n', '114n', '115n', '116n', '113n+e', '114n+c', '116n+bcelmvA']) {
       expect(retiredCompanyFactBlock({ decision: { prompt_version: `house_voice_v12_real_answers${v}`, suggested_message: body }, outgoingBody: body })).toBeNull();
     }
     // older than the answer book is still refused
@@ -753,8 +925,8 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
     expect(retiredCompanyFactBlock({ decision, outgoingBody: 'The technician can take cash at the visit.' })).toBeNull();
     expect(retiredCompanyFactBlock({ decision, outgoingBody: RETIRED_COMPANY_FACT_LINES[10] })).toMatch(/company fact retired/);
   });
-  test('a draft from the answer-book prompts, or not a real-answers draft, is never refused by it', () => {
-    for (const prompt_version of ['house_voice_v12_real_answers41_n', 'house_voice_v12_real_answers42_n+c', 'house_voice_v11', null]) {
+  test('a draft from the current prompts, or not a real-answers draft, is never refused by it', () => {
+    for (const prompt_version of ['house_voice_v12_real_answers113n', 'house_voice_v12_real_answers114n+c', 'house_voice_v12_real_answers116n+ev', 'house_voice_v11', null]) {
       for (const body of [COMPANY_FACTS[10], 'We don’t take cash during your visit; please pay cash through the office.', COMPANY_FACTS[0]]) {
         expect(retiredCompanyFactBlock({ decision: { prompt_version }, outgoingBody: body })).toBeNull();
       }
@@ -796,20 +968,23 @@ describe('rebaseCompanyFactsToCurrent (sealed-eval freezer)', () => {
       expect(heldPlaceInConversationContext(withThread(company, "[CUSTOMER] I'm in Englewood\n[CUSTOMER] Can I book my first visit?"))).toBe(true);
       expect(heldPlaceInConversationContext(withThread(company, '[CUSTOMER] my zip is 33948'))).toBe(true);
       expect(heldPlaceInConversationContext(withThread(company, '[CUSTOMER] we are in Deep Creek'))).toBe(true);
+      expect(heldPlaceInConversationContext(withThread(company, '[CUSTOMER] we are in Riverview 33578'))).toBe(true);
+      expect(heldPlaceInConversationContext(withThread(company, '[CUSTOMER] do you serve Ruskin?'))).toBe(true);
     }
     expect(heldPlaceInConversationContext('CUSTOMER: synthetic\nADDRESS: 1 Sample Way, Port Charlotte, FL 33952\n')).toBe(true);
     expect(heldPlaceInConversationContext(null)).toBe(false);
   });
-  test('every earlier render carries the retired holidays line; today\'s render and typed text do not (owner 2026-11-24)', () => {
+  test('every earlier render carries its own retired lines; today\'s render and typed text do not (owner 2026-11-24, 2026-12-15 & 2026-12-18)', () => {
     const { carriesRetiredHolidayLine, carriesRetiredServiceAreaLine } = cf;
     const block = (render, thread = '') => `UPCOMING SERVICES:\n- none\n${render}BILLING:\n- Payment options: card\nRECENT SMS THREAD:\n${thread}`;
     const [today, ...earlier] = knownCompanyFactsRenders();
     expect(earlier.length).toBeGreaterThan(0);
-    // keyed on the recorded render: the messages never matter ("December 25?" / "Yes" is as stale as "Christmas?")
-    // earlier[0] (prompts 45 to 52) and earlier[1] (prompts 41 to 44) have the closed-holidays line, so they are not retired
+    // keyed on the recorded render: earlier[0] (#9559, 109n-112n), earlier[1] (#9465, 105n-108n) and earlier[2] (#9455, 101n-104n)
+    // already carry today's actual-date-only holidays line; every render before them carries either RETIRED[6] or OLDER_RETIRED[6].
     expect(carriesRetiredHolidayLine(block(earlier[0]))).toBe(false);
     expect(carriesRetiredHolidayLine(block(earlier[1]))).toBe(false);
-    for (const render of earlier.slice(2)) {
+    expect(carriesRetiredHolidayLine(block(earlier[2]))).toBe(false);
+    for (const render of earlier.slice(3)) {
       expect(carriesRetiredHolidayLine(block(render))).toBe(true);
       expect(carriesRetiredHolidayLine(block(render, '[CUSTOMER] December 25?\n[STAFF] Yes'))).toBe(true);
     }
@@ -818,35 +993,50 @@ describe('rebaseCompanyFactsToCurrent (sealed-eval freezer)', () => {
     // a header typed into a thread proves nothing, and neither does a missing company section
     expect(carriesRetiredHolidayLine('no billing line')).toBe(false);
     expect(carriesRetiredHolidayLine(null)).toBe(false);
-    // the line each prior render is built with is the one RETIRED_COMPANY_FACT_LINES keeps
-    for (const render of earlier.slice(2)) expect(render).toContain(cf.RETIRED_COMPANY_FACT_LINES[6]);
+    // earlier[3..6] carry the 2026-11-24 observed-weekday line (RETIRED[6]); earlier[7..] carry the pre-2026-11-24 line (OLDER_RETIRED[6])
+    for (const render of earlier.slice(3, 7)) expect(render).toContain(cf.RETIRED_COMPANY_FACT_LINES[6]);
+    for (const render of earlier.slice(7)) expect(render).toContain(cf.OLDER_RETIRED_COMPANY_FACT_LINES[6]);
     expect(today).not.toContain(cf.RETIRED_COMPANY_FACT_LINES[6]);
-    // the service-area gate is separate: the render live until the holidays change (prompts 25 to 28, 37 to 40) had today's service-area line
+    expect(today).not.toContain(cf.OLDER_RETIRED_COMPANY_FACT_LINES[6]);
+    // the service-area gate is separate: earlier[0] (#9559, 109n-112n) already carries today's service-area line;
+    // every render before it carries a retired line 22 wording
     expect(carriesRetiredServiceAreaLine(block(earlier[0]))).toBe(false);
-    expect(carriesRetiredServiceAreaLine(block(earlier[1]))).toBe(false);
-    expect(carriesRetiredServiceAreaLine(block(earlier[2]))).toBe(false);
-    for (const render of earlier.slice(3)) expect(carriesRetiredServiceAreaLine(block(render))).toBe(true);
+    for (const render of earlier.slice(1)) expect(carriesRetiredServiceAreaLine(block(render))).toBe(true);
     expect(carriesRetiredServiceAreaLine(block(today))).toBe(false);
   });
-  test('the retired topics are those of the block\'s own render: the 26-line render keeps payment and inside-spray exchanges', () => {
+  test('the retired topics are those of the block\'s own render: newer renders keep payment/inside-spray exchanges and flag only their retired topics', () => {
     const block = (render) => `UPCOMING SERVICES:\n- none\n${render}BILLING:\n- Payment options: card\nRECENT SMS THREAD:\n`;
-    const [, beforeStaff, beforeStanding, wasLive26, hold7, hold6, nineteen, sixteen] = [null, ...knownCompanyFactsRenders().slice(1)];
-    // the 41 to 44 render carries no retired line, and it is a prefix of today's render: no topic is retired for it
-    expect(cf.retiredTopicReForBlock(block(beforeStaff))).toBeNull();
-    expect(cf.retiredTopicReForBlock(block(beforeStanding))).toBeNull();
-    // both 26-line hold renders (seven places, six places) keep today's payment and inside-spray lines
-    for (const render of [hold7, hold6]) {
+    const [, beforeTaexx, beforeSouthHills, beforeAch, observed37, beforeDec15, beforeStaff, beforeStanding, wasLive26, hold7, hold6, nineteen, sixteen] = [null, ...knownCompanyFactsRenders().slice(1)];
+    // 109n-112n (beforeTaexx) retired line 28 (in-wall tubes) only: flags in-wall/Taexx/moisture, keeps service-area and payment/inside-spray
+    const reTaexx = cf.retiredTopicReForBlock(block(beforeTaexx));
+    expect(reTaexx.test('Do you service Taexx in-wall tubes?')).toBe(true);
+    expect(reTaexx.test('We fix the moisture problems without spraying inside your walls.')).toBe(true);
+    expect(reTaexx.test('Do you service HomeTeam wall ports?')).toBe(true);
+    expect(reTaexx.test('Do you take cash?')).toBe(false);
+    expect(reTaexx.test('Do you spray inside?')).toBe(false);
+    expect(reTaexx.test('Do you cover 33948?')).toBe(false);
+    // renders with both line 22 and line 28 reworded flag both service-area and in-wall topics, while keeping payment/inside-spray
+    for (const render of [beforeSouthHills, beforeAch, observed37, beforeDec15, beforeStaff]) {
+      const reBoth = cf.retiredTopicReForBlock(block(render));
+      expect(reBoth.test('Do you take cash?\nWe take cards or cash at the visit.')).toBe(false);
+      expect(reBoth.test('Do you spray inside?')).toBe(false);
+      expect(reBoth.test('Do you cover 33948?\nYes, we do')).toBe(true);
+      expect(reBoth.test('Is Port Charlotte served?')).toBe(true);
+      expect(reBoth.test('Do you service Riverview 33578?')).toBe(true);
+      expect(reBoth.test('Do you service Taexx in-wall tubes?')).toBe(true);
+    }
+    // 26-line renders predate line 28: they flag service-area topics only
+    for (const render of [beforeStanding, wasLive26, hold7, hold6]) {
       const re26 = cf.retiredTopicReForBlock(block(render));
       expect(re26.test('Do you take cash?\nWe take cards or cash at the visit.')).toBe(false);
       expect(re26.test('Do you spray inside?')).toBe(false);
+      expect(re26.test('Do you service Taexx?')).toBe(false);
       expect(re26.test('Do you cover 33948?\nYes, we do')).toBe(true);
-      expect(re26.test('Is Port Charlotte served?')).toBe(true);
-      // Englewood and Port Charlotte are served again, but an exchange drafted under the hold line about them is stale
       expect(re26.test('Can you service Englewood?\nWe are not taking new customers there yet.')).toBe(true);
       expect(re26.test('Do you cover 34223?')).toBe(true);
+      expect(re26.test('Do you service Cape Haze?')).toBe(true);
+      expect(re26.test('Are you in Ruskin or Apollo Beach?')).toBe(true);
     }
-    // the render live until the holidays change had the old holidays line only, so no service-area topic is retired for it (prompts 37 to 40 stay as on main)
-    expect(cf.retiredTopicReForBlock(block(wasLive26))).toBeNull();
     for (const r of [nineteen, sixteen]) {
       const re = cf.retiredTopicReForBlock(block(r));
       expect(re.test('Do you take cash?')).toBe(true);

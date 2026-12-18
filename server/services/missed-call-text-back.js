@@ -250,9 +250,12 @@ function emptyVoicemailOn() {
 }
 
 // Pure: the pre-connect screen challenged this caller and no key was pressed
-// (see the header). Only the explicit 'failed' stamp counts.
+// ('failed' or 'abandoned' mid-prompt), or the call was routed to silent voicemail.
 function failedPreconnectScreen(row) {
-  return parseMeta(row && row.metadata).preconnect_screen === 'failed';
+  const meta = parseMeta(row && row.metadata);
+  return meta.preconnect_screen === 'failed'
+    || meta.preconnect_screen === 'abandoned'
+    || meta.spam_route === 'silent_voicemail';
 }
 
 function passedPreconnectScreen(row) {

@@ -36,6 +36,7 @@ import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { DEAD_ASSIGNMENT_STATUSES, stopPropertyAlerts, TERMINAL_STATUSES } from './routeStops';
 import { withPassLinks } from './passLinks';
 import CustomerAskedSection from './CustomerAskedSection';
+import VisitBriefOnSiteSection from './VisitBriefOnSiteSection';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
 import { isProjectBackedCompletion, projectReportClosed } from '../../lib/dispatchCompletionRouting';
 import { isMlUnit, mlToFlOz } from '../../lib/measure-units';
@@ -57,6 +58,7 @@ import VisitTextsSection from './VisitTextsSection';
 import { detectServiceCategory } from '../../lib/service-colors';
 import HomeNoteSection from './HomeNoteSection';
 import PastVisitsSection from './PastVisitsSection';
+import LawnPreSprayPhotoCard from '../../components/tech/LawnPreSprayPhotoCard';
 
 // Inside the field workspace (.tech-field, tech-field.css) these resolve to the
 // Waves Admin look; the fallbacks are the same light values, for a render
@@ -391,6 +393,54 @@ function firstLabelWarnings(memberBits) {
 
 function firstGrassWarnings(memberBits) {
   return memberBits.map((m) => m.facts?.labelGrassWarnings).find((w) => w && typeof w.heading === 'string' && Array.isArray(w.lines) && w.lines.length) || null;
+}
+
+function validPreSprayAlert(alert) {
+  return alert && typeof alert.text === 'string' && alert.text.trim().length > 0;
+}
+
+function firstLawnPreSprayBrief(memberBits) {
+  return memberBits.map((m) => m.facts?.lawnPreSprayBrief).find((b) => (
+    b && ((typeof b.summary === 'string' && b.summary.trim().length > 0) || (Array.isArray(b.alerts) && b.alerts.some(validPreSprayAlert)))
+  )) || null;
+}
+
+function lawnPreSprayPhotoContext(stop, memberBits, request) {
+  const isLawn = (m) => m?.id && detectServiceCategory(m.serviceType || m.service_type) === 'lawn';
+  const activeLawn = stop.services.find((m) => isLawn(m) && !TERMINAL_STATUSES.has(m.status)) || null;
+  const service = activeLawn || stop.services.find(isLawn) || null;
+  const initialBrief = memberBits.map((m) => m.facts?.lawnPreSprayBrief?.photoBrief).find(Boolean) || null;
+  return { service, request: activeLawn ? request : null, initialBrief };
+}
+
+function LawnPreSprayBriefSection({ stop, memberBits, request, onPhotoBusyChange }) {
+  const brief = firstLawnPreSprayBrief(memberBits);
+  const photo = stop ? lawnPreSprayPhotoContext(stop, memberBits, request) : null;
+  const summary = typeof brief?.summary === 'string' ? brief.summary.trim() : '';
+  const alerts = (Array.isArray(brief?.alerts) ? brief.alerts : []).filter(validPreSprayAlert);
+  const showRules = Boolean(summary || alerts.length);
+  const showPhoto = Boolean(photo?.service);
+  if (!showRules && !showPhoto) return null;
+  return (
+    <>
+      {showRules && (
+        <div data-testid="visit-brief-lawn-prespray">
+          <SectionLabel>{typeof brief.heading === 'string' && brief.heading.trim() ? brief.heading : 'Pre-spray checks'}</SectionLabel>
+          {summary && <p data-testid="visit-brief-lawn-prespray-summary" style={{ ...factRowStyle, fontWeight: 500 }}>{summary}</p>}
+          {alerts.map((alert, idx) => (
+            <p
+              key={alert.code || `${idx}-${alert.text.slice(0, 24)}`}
+              data-testid={alert.code ? `visit-brief-prespray-${alert.code}` : 'visit-brief-prespray-alert'}
+              style={{ ...factRowStyle, margin: '6px 0 0', paddingLeft: 10, borderLeft: `3px solid ${alert.severity === 'warn' ? DARK.amber : DARK.border}` }}
+            >
+              {alert.text}
+            </p>
+          ))}
+        </div>
+      )}
+      {showPhoto && <LawnPreSprayPhotoCard service={photo.service} request={photo.request} initialBrief={photo.initialBrief} onBusyChange={onPhotoBusyChange} />}
+    </>
+  );
 }
 
 function GrassWarningsSection({ warning }) {
@@ -1114,6 +1164,54 @@ function ConsultationOutcomeAction({ service, onOutcome, style }) {
   return <button className="tf-button" onClick={() => onOutcome(service)} style={style}><ClipboardCheck aria-hidden="true" />Outcome</button>;
 }
 
+// Active On Site Waves Assessment (GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT):
+// 1-tap default-OFF toggle so the tech can arm or disarm the 30-min "Treat today
+// as Visit 1" option directly from the job card without leaving the stop.
+function OnsiteTreatTodayAction({ service, style }) {
+  const offer = service?.onsiteTreatTodayOffer;
+  const [active, setActive] = useState(Boolean(offer?.active));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    setActive(Boolean(offer?.active));
+    setErr('');
+  }, [offer?.active, offer?.estimateId]);
+  if (!offer?.estimateId || service?.status !== 'on_site') return null;
+  const toggle = async () => {
+    if (busy) return;
+    setBusy(true);
+    setErr('');
+    try {
+      const apiBase = import.meta.env.VITE_API_URL || '/api';
+      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('waves_admin_token') : null;
+      const res = await fetch(`${apiBase}/admin/schedule/${encodeURIComponent(service.id)}/onsite-treat-today`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ estimateId: offer.estimateId, enabled: !active }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setActive(Boolean(data.active));
+      } else {
+        setErr(data.error || 'Could not update Treat today switch.');
+      }
+    } catch {
+      setErr('Could not reach server. Try again.');
+    } finally { setBusy(false); }
+  };
+  const activeStyle = active
+    ? { ...style, background: '#ecfdf5', borderColor: '#059669', color: '#065f46' }
+    : style;
+  return (
+    <>
+      <button type="button" className="tf-button" aria-pressed={active} disabled={busy} onClick={toggle} style={activeStyle}>
+        {busy ? 'Updating…' : active ? 'Treat today: ON' : 'Offer treat today'}
+      </button>
+      {err ? <span role="alert" style={{ flexBasis: '100%', fontSize: 12, color: '#b91c1c' }}>{err}</span> : null}
+    </>
+  );
+}
+
 // Per-service actions keep terminal reports read-only and preserve the
 // trace-eligibility guard — one row per member service on a grouped stop.
 function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead, onOutcome, onEstimate = null }) {
@@ -1166,6 +1264,7 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
         {/* The technician estimate tool (GATE_TECH_ESTIMATES): present only when the tool's setup answered. */}
         {onEstimate && <button className="tf-button" onClick={() => onEstimate(service)} style={btn}><ClipboardList aria-hidden="true" />Estimate</button>}
         <ConsultationOutcomeAction service={service} onOutcome={onOutcome} style={btn} />
+        <OnsiteTreatTodayAction service={service} style={btn} />
       </div>
     </div>
   );
@@ -1180,7 +1279,7 @@ const LINE_TEXT_MAX = 600;
 // from the Text toggle — onBusyChange tells the panel): unmounting it
 // would drop the pending state and invite a second POST on a slow
 // connection, and the server has no idempotency key (codex #4072 r5 P2).
-export function LineTextCompose({ line, onSend, onClose, onBusyChange }) {
+export function LineTextCompose({ line, heading, onSend, onClose, onBusyChange }) {
   const [body, setBody] = useState('');
   const [state, setState] = useState({ busy: false, error: '', sent: false });
   async function send() {
@@ -1200,7 +1299,7 @@ export function LineTextCompose({ line, onSend, onClose, onBusyChange }) {
   }
   return (
     <div data-testid="line-text-compose" style={{ marginTop: 8, padding: 10, borderRadius: 4, border: `1px solid ${DARK.border}`, background: DARK.bg }}>
-      <div style={{ ...factMutedStyle, margin: '0 0 6px' }}>Text from your line {line.formatted}</div>
+      <div style={{ ...factMutedStyle, margin: '0 0 6px' }}>{heading || `Text from your line ${line.formatted}`}</div>
       <textarea
         value={body}
         onChange={(e) => setBody(e.target.value.slice(0, LINE_TEXT_MAX))}
@@ -1400,26 +1499,25 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
   const [composeOpen, setComposeOpen] = useState(false);
   const [textBusy, setTextBusy] = useState(false);
   const [callState, setCallState] = useState({ busy: false, note: '', error: '' });
-  const [presetBusy, setPresetBusy] = useState(false);
+  const [presetBusy, setPresetBusy] = useState(false); const [onSiteBusy, setOnSiteBusy] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const callLockTimer = useRef(null);
   useEffect(() => () => clearTimeout(callLockTimer.current), []);
-  // The parent accordion must not unmount a panel with a text or a bridge
-  // in flight (a fresh panel would let the same action go out twice).
-  const busy = textBusy || callState.busy || presetBusy;
+  const lineBusy = [textBusy, callState.busy, presetBusy, onSiteBusy].some(Boolean);
   // …and the panel itself keeps the line mode the action started in while
   // it is in flight: a schedule refresh answering { line: null } (gate off,
   // assignment cleared) or a failed lookup mid-send must not unmount the
   // composer or swap the disabled own-line actions for enabled personal
   // tel:/sms: links — the request can still succeed and a bridge stays
   // locked (codex #4072 r12 P2). The latch clears when the action settles;
-  // the newest answer applies from then on. Busy only ever starts from a
-  // line action, so the held value is the line it started with.
+  // the newest answer applies from then on. Only a phone-line action latches
+  // line mode; photo analysis locks parent navigation without exposing tel:/sms:.
   const heldLine = useRef(null);
-  if (busy) { if (!heldLine.current) heldLine.current = liveLine; } else heldLine.current = null;
-  const line = busy ? heldLine.current : liveLine;
-  const lineUnknown = busy ? false : liveLineUnknown;
+  if (lineBusy) { if (!heldLine.current) heldLine.current = liveLine; } else heldLine.current = null;
+  const line = lineBusy ? heldLine.current : liveLine;
+  const lineUnknown = lineBusy ? false : liveLineUnknown;
   // Publish the lock before a swipe can follow the Sending paint.
-  useLayoutEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
+  useLayoutEffect(() => { onBusyChange?.(lineBusy || photoBusy); }, [lineBusy, photoBusy, onBusyChange]);
   // A dispatch refresh can remove or reassign the stop while its action is
   // in flight; the panel then unmounts without ever reporting false, and
   // the list's busy lock would refuse every header for the rest of the
@@ -1487,9 +1585,6 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
   // code changed since generation would otherwise show stale next to the
   // freshly-built alert text.
   const access = memberBits.map((m) => m.facts?.access || m.visitBrief?.access).find(Boolean) || null;
-  // Label warnings ride the lawn member's own facts (a grouped stop's other members carry none): the first that has them.
-  const labelWarnings = firstLabelWarnings(memberBits);
-  const grassWarnings = firstGrassWarnings(memberBits);
   // Customer-sent prep notes & photos: legacy visit_id groups share ONE stop-level
   // list (take first member); independent same-driveway groups keep distinct per-service
   // lists and thumbnail endpoints, so preserve every member's submissions.
@@ -1502,11 +1597,11 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
       estimates.push(m.estimate);
     }
   }
-  const tel = telHref(phone);
-  const sms = smsHref(phone);
+  const tel = telHref(phone); const sms = smsHref(phone);
 
   return (
     <div data-testid="visit-brief-panel">
+      <VisitBriefOnSiteSection service={service} services={stop.services} line={line} lineUnknown={lineUnknown} request={request} onBusyChange={setOnSiteBusy} />
       {(tel || sms) && (
         <div style={{ display: 'flex', gap: 8 }}>
           {tel && !lineUnknown && (line
@@ -1547,10 +1642,9 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
           .map((m) => m.id)}
         shownCodes={CODE_LABELS.map(([key]) => [PROFILE_CODE_KIND[key], access?.codes?.[key]]).filter(([, v]) => Boolean(v))}
       />
-
-      <LabelWarningsSection warnings={labelWarnings} />
-
-      <GrassWarningsSection warning={grassWarnings} />
+      <LabelWarningsSection warnings={firstLabelWarnings(memberBits)} />
+      <GrassWarningsSection warning={firstGrassWarnings(memberBits)} />
+      <LawnPreSprayBriefSection stop={stop} memberBits={memberBits} request={request} onPhotoBusyChange={setPhotoBusy} />
 
       {awayWatchLines && (
         <div data-testid="visit-brief-away-watch">

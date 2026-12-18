@@ -26,7 +26,7 @@ import React, {
   useRef,
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
-import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
+import { Link, useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
@@ -159,7 +159,8 @@ function mergeEstimateRows(...lists) {
   }
   return Array.from(byId.values());
 }
-function estimatePipelineFetchPaths(filter) {
+function estimatePipelineFetchPaths(filter, selectedQuote) {
+  if (selectedQuote) return [`/admin/estimates?selectedQuote=${encodeURIComponent(selectedQuote)}&limit=1&pricingRisk=1`];
   // limit=all → server-side ESTIMATE_LIST_LIMIT cap. PipelineAnalytics
   // computes all-time KPIs from this list, so a numeric page-size here would
   // silently truncate the funnel once the table outgrows it.
@@ -172,12 +173,13 @@ function estimatePipelineFetchPaths(filter) {
     `/admin/estimates?status=draft&${base}`,
   ];
 }
-async function fetchEstimatePipelineRows(filter) {
+async function fetchEstimatePipelineRows(filter, selectedQuote) {
   const responses = await Promise.all(
-    estimatePipelineFetchPaths(filter).map((path) => adminFetch(path)),
+    estimatePipelineFetchPaths(filter, selectedQuote).map((path) => adminFetch(path)),
   );
+  const rows = mergeEstimateRows(...responses.map((d) => d.estimates || []));
   return {
-    rows: mergeEstimateRows(...responses.map((d) => d.estimates || [])),
+    rows: selectedQuote ? rows.filter((e) => String(e.id) === selectedQuote) : rows,
     // Any capped page means the pipeline list (and its KPIs) is incomplete.
     truncated: responses.some((d) => d?.truncated),
   };
@@ -277,11 +279,13 @@ const V3_CHIPS = [
 // when estimates_v2_status_pills is on, PIPELINE_AND_RISK_FILTERS otherwise).
 const CALL_LIST_CHIPS = [
   { key: "call_today", label: "Call today" },
+  { key: "awaiting_approval", label: "Awaiting approval" },
   { key: "needs_scheduling", label: "Needs visit" },
   { key: "pick_reason", label: "Pick reason" },
 ];
 const CALL_LIST_MATCHERS = {
   call_today: (e) => isCallTodayEstimate(e),
+  awaiting_approval: (e) => isAwaitingApprovalEstimate(e),
   needs_scheduling: (e) => !e.archivedAt && e.status === "accepted" && e.needsScheduling === true,
   pick_reason: (e) => isPickReasonEstimate(e),
 };
@@ -290,8 +294,29 @@ function readLinkedEstimateFilter(searchParams) {
   if (searchParams.get("view") === "needs_scheduling" || searchParams.get("filter") === "needs_scheduling") {
     return "needs_scheduling";
   }
+  if (searchParams.get("filter") === "awaiting_approval") return "awaiting_approval";
   if (searchParams.get("filter") === "drafts") return "drafts";
   return null;
+}
+function AwaitingApprovalFilterButton({ estimates, filter, setFilter, setPage }) {
+  const count = (estimates || []).filter((e) => isAwaitingApprovalEstimate(e)).length;
+  const active = filter === "awaiting_approval";
+  return (
+    <div className="mb-3 flex items-center gap-2 flex-wrap">
+      <Button
+        type="button"
+        size="sm"
+        variant={active ? "primary" : "secondary"}
+        aria-pressed={active}
+        onClick={() => {
+          setFilter(active ? "all" : "awaiting_approval");
+          setPage?.(1);
+        }}
+      >
+        Awaiting approval ({count})
+      </Button>
+    </div>
+  );
 }
 function estimateDollarTotal(estimate) {
   const candidates = [
@@ -353,10 +378,10 @@ async function deleteDraftEstimate({ estimate, actionLocks, performDelete, onDel
 // The list filter, with ?view=call_today (the 9 AM push links here) or ?filter=<key>
 // (e.g. ?filter=drafts from the 5:30 PM unsent-draft bell) selecting that filter.
 // Any other value does nothing. The list takes the parameter once and drops it from the URL.
-function useCallTodayLinkFilter() {
+function useCallTodayLinkFilter(selectedQuote) {
   const [searchParams, setSearchParams] = useSearchParams();
   const { key: navigationKey } = useLocation();
-  const linkedFilter = readLinkedEstimateFilter(searchParams);
+  const linkedFilter = selectedQuote ? null : readLinkedEstimateFilter(searchParams);
   const [filter, setFilter] = useState(linkedFilter || "all");
   const [linksTaken, setLinksTaken] = useState(0);
   const takenNavigation = useRef(linkedFilter ? navigationKey : null);
@@ -654,9 +679,8 @@ function estimateFilterLabel(filter) {
   if (filter === "sent_group") return "Sent";
   if (filter === "follow_up_overdue") return "Follow-up overdue";
   if (filter === "going_cold") return "Going cold";
-  if (filter === "call_today") return "Call today";
-  if (filter === "needs_scheduling") return "Needs visit";
-  if (filter === "pick_reason") return "Pick reason";
+  const callListChip = CALL_LIST_CHIPS.find((c) => c.key === filter);
+  if (callListChip) return callListChip.label;
   if (filter === "pricing_warning") return "Pricing warnings";
   return PIPELINE_AND_RISK_FILTERS.find((f) => f.key === filter)?.label;
 }
@@ -2879,11 +2903,9 @@ function EstimatePipelineViewV2({
               </Button>
             )}{" "}
           </div>
-          <ViewErrorNote
-            message={callOutcomesUnreadNote(estimates, filter)}
-            className="mb-2"
-          />
+          <ViewErrorNote message={callOutcomesUnreadNote(estimates, filter)} className="mb-2" />
           {/* Estimates list */}
+          <AwaitingApprovalFilterButton estimates={estimates} filter={filter} setFilter={setFilter} setPage={paging.setPage} />
           <AcceptedUnscheduledBanner estimates={estimates} filter={filter} onSelectFilter={setFilter} />
           <DraftsTriageBanner filter={filter} rows={filtered} />
           {filtered.length === 0 ? (
@@ -3994,6 +4016,14 @@ function canFollowUpEstimate(estimate) {
     !estimate.undeliveredSelfServe
   );
 }
+function isAwaitingApprovalEstimate(estimate, nowMs = Date.now()) {
+  if (!estimate || !canFollowUpEstimate(estimate)) return false;
+  if (estimate.acceptedAt || estimate.hasAcceptanceRecord || estimate.declinedAt) return false;
+  const sent = Date.parse(estimate.sentAt);
+  if (!Number.isFinite(sent) || sent > nowMs) return false;
+  if (estimate.scheduledAt && !(Date.parse(estimate.scheduledAt) <= nowMs)) return false;
+  return !estimate.expiresAt || Date.parse(estimate.expiresAt) > nowMs;
+}
 function canToggleEstimateOptions(estimate) {
   return (
     !estimate.archivedAt &&
@@ -4040,6 +4070,23 @@ function ViewErrorNote({ message, className }) {
   );
 }
 
+function MobileApprovalActions({ filter, estimate, onFollowUp }) {
+  if (!["all", "awaiting_approval", "sent", "viewed"].includes(filter) || !isAwaitingApprovalEstimate(estimate)) return null;
+  const showAge = filter === "awaiting_approval";
+  const canFollowUp = estimate.customerPhone && onFollowUp;
+  if (!showAge && !canFollowUp) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      {showAge && <span className="text-14 text-ink-secondary">Sent {timeAgo(estimate.sentAt)}</span>}
+      {canFollowUp && (
+        <Button type="button" variant="secondary" className="min-h-11" onClick={() => onFollowUp(estimate)}>
+          Follow up
+        </Button>
+      )}
+    </div>
+  );
+}
+
 // Row in the mobile list. The customer summary is one explicit button and the
 // communication/action controls are siblings. Keeping the card itself
 // non-interactive avoids nesting buttons and links inside a role="button" row.
@@ -4070,6 +4117,7 @@ export function MobileEstimateRow({
   onCallOutcome,
   callOutcomeSaving = false,
   onFollowUp,
+  approvalFilter,
 }) {
   const navigate = useNavigate();
   const sendEstimateFromPipeline = useEstimateSend();
@@ -4296,10 +4344,9 @@ export function MobileEstimateRow({
             </div>
           )}
           <EstimateSoldByRow estimate={estimate} onChanged={onSoldByChanged} />
+          <MobileApprovalActions filter={approvalFilter} estimate={estimate} onFollowUp={onFollowUp} />
           {estimate.lastCallOutcome && (
-            <span className="text-ui-body text-ink-tertiary">
-              {callOutcomeLine(estimate.lastCallOutcome)}
-            </span>
+            <span className="text-ui-body text-ink-tertiary">{callOutcomeLine(estimate.lastCallOutcome)}</span>
           )}
           {stillDecidingLine(estimate.stillDeciding) && (
             <span className="text-ui-body text-ink-tertiary">
@@ -4590,8 +4637,22 @@ export function MobileEstimateRow({
 // 1:1 on data + endpoint (GET /admin/estimates). The Leads, Create Estimate,
 // and Pricing Logic tabs render their own sections under the shared
 // PipelineCommandHeader, which now drives all four tabs on mobile too.
+function QuoteSummary({ selected, quote }) {
+  if (!selected || !quote) return null;
+  const details = [quote.serviceInterest, quote.address, quote.createdAt && fmtDate(quote.createdAt)];
+  return <p className="mb-4 break-words text-14 text-ink-secondary">{details.filter(Boolean).join(" · ")}</p>;
+}
+function EmptyQuoteList({ selectedQuote, hasRows }) {
+  if (selectedQuote) return <p role="status">Quote unavailable</p>;
+  return <>
+    <div className="text-14 text-ink-primary mb-1">{hasRows ? "No estimates found" : "No estimates yet"}</div>
+    <div className="text-ui-body text-ink-tertiary">{hasRows ? "Try adjusting your filters" : "Create or send an estimate before it appears here"}</div>
+  </>;
+}
+
 function EstimatesMobileListView({
   onCreateFromAddress,
+  selectedQuote,
   deepLinkEstimateId = null,
   deepLinkToken = 0,
   tableControlsEnabled = false,
@@ -4606,7 +4667,7 @@ function EstimatesMobileListView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [search, setSearch] = useState("");
-  const [filter, setFilter, callTodayLinksTaken] = useCallTodayLinkFilter();
+  const [filter, setFilter, callTodayLinksTaken] = useCallTodayLinkFilter(selectedQuote);
   const [dateFilter, setDateFilter] = useState("all");
   const [customerPanelId, setCustomerPanelId] = useState(null);
   const [auditTarget, setAuditTarget] = useState(null);
@@ -4624,7 +4685,7 @@ function EstimatesMobileListView({
   const refreshEstimates = useCallback(() => {
     const requestId = ++estimatesRequestRef.current;
     setError(null);
-    fetchEstimatePipelineRows(activeFilterRef.current)
+    fetchEstimatePipelineRows(activeFilterRef.current, selectedQuote)
       .then(({ rows, truncated }) => {
         if (requestId === estimatesRequestRef.current) {
           setEstimates(rows);
@@ -4632,12 +4693,14 @@ function EstimatesMobileListView({
         }
       })
       .catch((err) => {
-        if (requestId === estimatesRequestRef.current) setError(err);
+        if (requestId !== estimatesRequestRef.current) return;
+        if (selectedQuote) setEstimates([]);
+        setError(err);
       })
       .finally(() => {
         if (requestId === estimatesRequestRef.current) setLoading(false);
       });
-  }, []);
+  }, [selectedQuote]);
   const callOutcomes = useCallOutcomes({
     setEstimates,
     refresh: refreshEstimates,
@@ -4934,6 +4997,8 @@ function EstimatesMobileListView({
       {/* Title + tab switcher come from the page-level PipelineCommandHeader
           now that the mobile estimates list renders under the shared tabs;
           the list owns only its search/filter row and rows below. */}
+      <QuoteSummary selected={selectedQuote} quote={estimates[0]} />
+      <div hidden={Boolean(selectedQuote)}>
       {/* Search + Add/filter row — mirrors Customers mobile block. */}
       <EstimateTableControls
         enabled={tableControlsEnabled}
@@ -5033,6 +5098,7 @@ function EstimatesMobileListView({
         enabled={tableControlsEnabled}
         truncated={estimatesTruncated}
       />
+      </div>
       {error && (
         <div className="mb-3 border-hairline border-alert-fg bg-alert-bg text-alert-fg rounded-xs p-3 text-ui-body">
           Failed to load estimates: {error.message || String(error)}
@@ -5049,6 +5115,7 @@ function EstimatesMobileListView({
         </div>
       )}
 
+      <div hidden={Boolean(selectedQuote)}>
       {/* Result count — mirrors Customers */}
       <div className="u-nums text-ui-body text-ink-tertiary text-right mb-3 mt-3">
         {flat.length} result{flat.length !== 1 ? "s" : ""}
@@ -5059,6 +5126,7 @@ function EstimatesMobileListView({
       />
       <AcceptedUnscheduledBanner estimates={estimates} filter={filter} onSelectFilter={setFilter} />
       <DraftsTriageBanner filter={filter} rows={flat} />
+      </div>
       {/* List */}
       {loading ? (
         <div className="p-10 text-center text-ui-body text-ink-secondary">
@@ -5068,17 +5136,7 @@ function EstimatesMobileListView({
         <Card>
           {" "}
           <CardBody className="p-12 text-center">
-            {" "}
-            <div className="text-14 text-ink-primary mb-1">
-              {estimates.length === 0
-                ? "No estimates yet"
-                : "No estimates found"}
-            </div>{" "}
-            <div className="text-ui-body text-ink-tertiary">
-              {estimates.length === 0
-                ? "Create or send an estimate before it appears here"
-                : "Try adjusting your filters"}
-            </div>{" "}
+            <EmptyQuoteList selectedQuote={selectedQuote} hasRows={estimates.length > 0} />
           </CardBody>{" "}
         </Card>
       ) : (
@@ -5095,12 +5153,7 @@ function EstimatesMobileListView({
               onMarkAccepted={markEstimateAccepted}
               onMarkAnnualPrepayAccepted={markEstimateAnnualPrepayAccepted}
               onDeleted={refreshEstimates}
-              onAudit={(estimate, focus = "all") =>
-                setAuditTarget({
-                  estimate,
-                  focus,
-                })
-              }
+              onAudit={(estimate, focus = "all") => setAuditTarget({ estimate, focus })}
               onSendBooking={sendBookingLink}
               onArchive={archiveEstimateMobile}
               onUnarchive={unarchiveEstimateMobile}
@@ -5120,6 +5173,7 @@ function EstimatesMobileListView({
               onCallOutcome={filter === "call_today" ? callOutcomes.save : undefined}
               callOutcomeSaving={callOutcomes.saving.has(e.id)}
               onFollowUp={setFollowUpTarget}
+              approvalFilter={filter}
             />
           ))}
         </div>
@@ -5285,27 +5339,18 @@ function EstimatesWorkspace() {
       moveId: params.get("moveId") || "",
     };
   }, []);
-
-  // Prefill from URL params — populated when arriving from a Customer/Lead
-  // row's "+ Estimate" quick action. Stays in state so consuming the params
-  // (clearing the URL) doesn't blow away the wizard the user just landed on.
-  const [prefill, setPrefill] = useState(() => readLeadPrefill(searchParams));
-  const hasPrefill = !!(
-    prefill.leadId ||
-    prefill.customerId ||
-    prefill.address ||
-    prefill.customerName ||
-    prefill.customerPhone ||
-    prefill.customerEmail ||
-    prefill.serviceInterest ||
-    prefill.editEstimateId ||
-    prefill.moveId
-  );
-  const initialTab = TABS.some((t) => t.key === searchParams.get("tab"))
-    ? searchParams.get("tab")
-    : // A notification deep-link (?estimateId=<id>) or estimate filter (?filter=drafts / ?view=call_today)
-      // carries no tab but must land on the Estimates list.
-      searchParams.get("estimateId") || readLinkedEstimateFilter(searchParams)
+  const incoming = useMemo(() => readLeadPrefill(searchParams), [readLeadPrefill, searchParams]);
+  const hasIncoming = Object.values(incoming).some(Boolean);
+  const [prefill, setPrefill] = useState(incoming);
+  const hasPrefill = Object.values(prefill).some(Boolean);
+  // Explicit tabs take priority over notification highlights and list filters.
+  const tabParam = searchParams.get("tab");
+  const hasTabParam = TABS.some((t) => t.key === tabParam);
+  const estimateId = searchParams.get("estimateId");
+  const linkedFilterParam = readLinkedEstimateFilter(searchParams);
+  const initialTab = hasTabParam
+    ? tabParam
+    : estimateId || linkedFilterParam
       ? "estimates"
       : null;
 
@@ -5347,80 +5392,38 @@ function EstimatesWorkspace() {
   });
   const strippedEstimateIdRef = useRef(false);
 
-  // Watch URL params for incoming prefill. Two cases this needs to handle:
-  //   1. First mount with prefill in URL (e.g. arriving from a Customer panel
-  //      "+ Estimate" link). useState initializer already captured the values;
-  //      this effect just strips the keys so a refresh doesn't re-snap.
-  //   2. Same-route navigation — user clicks the FilePlus2 icon on a row of
-  //      this very page. The component is already mounted, so the useState
-  //      initializer does NOT re-run. We have to react to searchParams here,
-  //      pull the values into prefill state, and switch into the create flow.
+  // A same-route action can supply new builder details without remounting the workspace.
   useEffect(() => {
-    const incoming = readLeadPrefill(searchParams);
-    const hasIncoming = !!(
-      incoming.leadId ||
-      incoming.customerId ||
-      incoming.address ||
-      incoming.customerName ||
-      incoming.customerPhone ||
-      incoming.customerEmail ||
-      incoming.serviceInterest ||
-      incoming.editEstimateId ||
-      incoming.moveId
-    );
-    const tabParam = searchParams.get("tab");
-    const hasTabParam = TABS.some((t) => t.key === tabParam);
-    // A notification deep-link (?estimateId=) that arrives via client-side
-    // navigation while this page is already mounted must still snap to the
-    // Estimates tab so the row can be scrolled to + highlighted. An explicit
-    // tab still wins (e.g. ?estimateId=…&tab=new honors new).
-    const estimateId = searchParams.get("estimateId");
     const secondLookParam = searchParams.get("secondLook") === "1";
-    const linkedFilterParam = readLinkedEstimateFilter(searchParams);
     const justStrippedEstimateId = strippedEstimateIdRef.current;
     strippedEstimateIdRef.current = false;
-    if (
-      !hasIncoming &&
-      !hasTabParam &&
-      !estimateId &&
-      !secondLookParam &&
-      !linkedFilterParam
-    ) {
-      if (justStrippedEstimateId) return;
-      setActiveTab("leads");
+    if (!hasIncoming && !initialTab && !secondLookParam) {
+      if (!justStrippedEstimateId) setActiveTab("leads");
       return;
     }
-    if (hasIncoming) {
-      setPrefill(incoming);
-      setActiveTab("new");
-    } else if (hasTabParam) {
-      setActiveTab(tabParam);
-    } else if (estimateId || secondLookParam || linkedFilterParam) {
-      setActiveTab("estimates");
-    }
+    if (hasIncoming) setPrefill(incoming);
+    setActiveTab(hasIncoming ? "new" : initialTab || "estimates");
     if (linkedFilterParam && !hasTabParam) {
       strippedEstimateIdRef.current = true;
     }
     if (secondLookParam) {
       setShowSecondLook(true);
     }
-    if (estimateId)
-      setDeepLink((prev) => ({
-        id: estimateId,
-        token: prev.token + 1,
-      }));
     // Keep editor identity in the URL so refresh reopens the saved draft.
     // Notification highlights and Second-Look jump remain one-shot; selectTab clears editor keys.
     if (estimateId || secondLookParam) {
       strippedEstimateIdRef.current = true;
       const next = new URLSearchParams(searchParams);
-      if (estimateId) next.delete("estimateId");
+      if (estimateId) {
+        setDeepLink((prev) => ({ id: estimateId, token: prev.token + 1 }));
+        next.delete("estimateId");
+      }
       if (secondLookParam) next.delete("secondLook");
       setSearchParams(next, {
         replace: true,
       });
     }
-  }, [searchParams, setSearchParams, readLeadPrefill]);
+  }, [searchParams, setSearchParams, incoming, hasIncoming, initialTab, estimateId, linkedFilterParam, hasTabParam]);
 
   // One-shot the deep link: once the operator leaves the Estimates tab, drop the
   // captured target. The list unmounts/remounts across tab switches, so without
@@ -5485,7 +5488,9 @@ function EstimatesWorkspace() {
         showSecondLook={showSecondLook}
         onToggleSecondLook={() => setShowSecondLook((prev) => !prev)}
       />
-      {activeTab === "leads" && (
+      {/* Unmount immediately on prefill. Otherwise the queue consumes the builder's
+          leadId as a legacy notification before the tab effect can run. */}
+      {activeTab === "leads" && !hasIncoming && (
         <LeadsSection newLeadRequest={newLeadRequest} />
       )}
       {activeTab === "estimates" &&
@@ -5551,9 +5556,17 @@ function EstimatesWorkspace() {
   );
 }
 export default function EstimatesPageV2() {
+  const [params] = useSearchParams();
+  const selectedQuote = params.get("tab") === "estimates" && params.get("selectedQuote");
   return (
     <EstimateSendProvider>
-      <EstimatesWorkspace />
+      {selectedQuote ? (
+        <UiSurface density="comfortable" className="mx-auto max-w-[680px] text-ui-body text-ink-primary">
+          <Link className="inline-flex min-h-11 items-center text-sky-700 font-medium" to="/admin/pipeline?tab=estimates">All quotes</Link>
+          <h1 className="my-3 text-20 font-medium">Selected quote</h1>
+          <EstimatesMobileListView key={selectedQuote} selectedQuote={selectedQuote} />
+        </UiSurface>
+      ) : <EstimatesWorkspace />}
     </EstimateSendProvider>
   );
 }

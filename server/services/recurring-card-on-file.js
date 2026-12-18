@@ -812,6 +812,7 @@ async function shapeCaptureIntent(setupIntent, paymentMethodType) {
       logger.warn(`[recurring-cof] captured method type lookup failed for replayed intent ${setupIntent.id}: ${err.message}`);
     }
   }
+  const walletCardSave = require('../config/feature-gates').walletCardSaveLive();
   return {
     clientSecret: setupIntent.client_secret,
     setupIntentId: setupIntent.id,
@@ -821,6 +822,7 @@ async function shapeCaptureIntent(setupIntent, paymentMethodType) {
     // Non-null only for a succeeded replay: the tender already on the
     // intent, so the UI initializes its consent to it.
     capturedMethodType,
+    ...(walletCardSave ? { walletCardSave: true } : {}),
   };
 }
 

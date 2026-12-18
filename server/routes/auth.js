@@ -747,6 +747,54 @@ router.get('/properties', authenticate, async (req, res, next) => {
   }
 });
 
+function redactRefreshTokenBody(req) {
+  if (req.body && req.body.refreshToken) {
+    req.body = { ...req.body, refreshToken: '[redacted]' };
+  }
+}
+
+function sendSelectPropertyRotationError(res, result) {
+  if (result.code === 'REFRESH_TOKEN_ALREADY_ROTATED') {
+    return res.status(409).json({
+      error: 'Refresh token was already rotated by this session',
+      code: result.code,
+    });
+  }
+  return res.status(401).json({ error: 'Session has been revoked', code: 'TOKEN_REVOKED' });
+}
+
+async function raiseAccountDeletionBell(customer, customerId, accountId, deletedProfiles, trx) {
+  const { raiseAdminAlert, breaksAlertRules } = require('../services/admin-alert-compose');
+  const { fullName, tidyName, fitAction } = require('../services/admin-alert-names');
+  const rawName = tidyName(fullName(customer));
+  const safeName = rawName && !breaksAlertRules(rawName) ? rawName : '';
+  const action = safeName
+    ? fitAction('Customers', safeName, [(who) => `offboard ${who}'s deleted account`, (who) => `offboard ${who}`])
+    : 'offboard deleted customer account';
+  const profileWord = deletedProfiles === 1 ? '1 profile' : `${deletedProfiles} profiles`;
+  const created = await raiseAdminAlert('billing', {
+    area: 'Customers',
+    action,
+    why: `Account self-deleted ${profileWord} from the app; review billing and recurring plans.`,
+    severity: 'needs-you',
+    link: '/admin/invoices',
+    subject: { type: 'customer', id: String(customerId) },
+    doneWhen: 'account_offboarding_reviewed',
+    who: 'person',
+  }, {
+    bell: true,
+    trx,
+    dedupeKey: `account-self-deleted:${customerId}`,
+    dedupeOpenOnly: true,
+    refreshOnDedupe: true,
+    bumpOnRefresh: true,
+    detail: `Customer ${safeName || customerId} self-deleted ${profileWord} from the app. Review active recurring plans, Stripe subscriptions, and offboarding.`,
+    metadata: { customer_id: customerId, account_id: accountId || null, deleted_profiles: deletedProfiles },
+  });
+  if (!created) throw new Error('account deletion offboarding alert failed to persist');
+  return created;
+}
+
 // =========================================================================
 // POST /api/auth/select-property — Switch portal token to another property
 // =========================================================================
@@ -786,7 +834,7 @@ router.post('/select-property', authenticate, async (req, res, next) => {
         revokeReason: 'property_switch',
       });
       if (switched.ok === false) {
-        return res.status(401).json({ error: 'Session has been revoked', code: 'TOKEN_REVOKED' });
+        return sendSelectPropertyRotationError(res, switched);
       }
       const contactToken = generateToken(target.id, switched.accountId, switched.familyId, { contactKey: req.contactSession.phoneKey });
       const targetContact = findServiceContactSlotByPhoneKey(target, req.contactSession.phoneKey);
@@ -825,7 +873,7 @@ router.post('/select-property', authenticate, async (req, res, next) => {
       { propertyId: targetProperty ? targetProperty.id : null },
     );
     if (refreshSession.ok === false) {
-      return res.status(401).json({ error: 'Session has been revoked', code: 'TOKEN_REVOKED' });
+      return sendSelectPropertyRotationError(res, refreshSession);
     }
     const token = generateToken(target.id, currentAccountId, refreshSession.familyId, {
       propertyId: targetProperty ? targetProperty.id : null,
@@ -842,6 +890,7 @@ router.post('/select-property', authenticate, async (req, res, next) => {
       ...(scopeEnabled ? { selected: { customerId: target.id, propertyId: targetProperty ? targetProperty.id : null } } : {}),
     });
   } catch (err) {
+    redactRefreshTokenBody(req);
     next(err);
   }
 });
@@ -888,18 +937,20 @@ router.delete('/account', authenticate, async (req, res, next) => {
     // was taken for (the frozen snapshot), never a re-derived account scope
     // — a profile attached to the account after the snapshot has no lock in
     // common with this deletion and is left for its own request.
-    const deletedProfiles = await withCustomerDeletionGate(
+    const { deletedProfiles, pendingLiveSessionIds } = await withCustomerDeletionGate(
       affectedIds,
       async (trx) => {
+        const now = new Date();
         const count = await trx('customers')
           .whereIn('id', affectedIds)
           .whereNull('deleted_at')
-          .update({ deleted_at: new Date() });
+          .update({ deleted_at: now });
         // Deactivate all push & Lock Screen live-activity registrations for the
         // deleted profiles inside the same transaction. Once deleted_at is set,
         // the client's subsequent logout -> POST /api/push/native-unsubscribe is
         // rejected with 401 by authenticate (whereNull('deleted_at')), which
         // would otherwise leave APNs/FCM tokens orphaned and active.
+        let pendingIds = [];
         if (affectedIds.length) {
           await trx('push_subscriptions')
             .whereIn('customer_id', affectedIds)
@@ -908,28 +959,47 @@ router.delete('/account', authenticate, async (req, res, next) => {
               live_activity_start_token: null,
               live_activity_os_major: null,
             });
+          pendingIds = await require('../services/visit-live-activity').markSessionsForDismissal(
+            trx,
+            (q) => q.whereIn('customer_id', affectedIds),
+            'account_deleted',
+            now,
+          );
         }
-        return count;
+        // Persist the durable offboarding alert inside the deletion transaction so
+        // it commits atomically with deleted_at and can never be lost on crash/error.
+        if (count > 0) {
+          await raiseAccountDeletionBell(req.customer, customerId, accountId, count, trx);
+        }
+        return { deletedProfiles: count, pendingLiveSessionIds: pendingIds };
       },
     );
 
-    // Account deletion terminates every portal refresh session for the account
-    // so another device cannot mint a fresh access token after deletion.
-    await revokeCustomerRefreshSessions(customerId, accountId, 'account_deleted');
-
-    logger.warn(`[auth] account self-deletion: customer=${customerId} account=${accountId} profiles=${deletedProfiles}`);
-
-    // Best-effort owner notification — never block the deletion on it.
+    // Best-effort immediate APNs dismissal; any transient APNs failure leaves
+    // ended_at NULL with end_reason='account_deleted' so the 2-minute repair sweep retries.
     try {
-      const PushService = require('../services/push-notifications');
-      await PushService.sendToAdmins({
-        title: 'Customer deleted their account',
-        body: `An account self-deleted ${deletedProfiles} profile(s) from the app. Review billing/offboarding.`,
-        url: '/admin/customers',
-      }, ...(require('../config/feature-gates').techLoginPrivacyLive?.() ? [{ adminOnly: true }] : []));
-    } catch (notifyErr) {
-      logger.warn(`[auth] admin notify (account deletion) failed: ${notifyErr.message}`);
+      await require('../services/visit-live-activity').dismissPendingSessions(pendingLiveSessionIds);
+    } catch (laErr) {
+      logger.warn(`[auth] live-activity end broadcast (account deletion) failed: ${laErr.message}`);
     }
+
+    // Account deletion terminates every portal refresh session for the account.
+    // Capture any revocation error so admin push still runs before propagating.
+    let revokeErr = null;
+    try { await revokeCustomerRefreshSessions(customerId, accountId, 'account_deleted'); } catch (err) { revokeErr = err; }
+    logger.warn(`[auth] account self-deletion: customer=${customerId} account=${accountId} profiles=${deletedProfiles}`);
+    if (deletedProfiles > 0) {
+      try {
+        const PushService = require('../services/push-notifications');
+        await PushService.sendToAdmins(
+          { title: 'Customer deleted their account', body: `An account self-deleted ${deletedProfiles} profile(s) from the app. Review billing/offboarding.`, url: '/admin/invoices' },
+          { adminOnly: true },
+        );
+      } catch (notifyErr) {
+        logger.warn(`[auth] admin notify (account deletion) failed: ${notifyErr.message}`);
+      }
+    }
+    if (revokeErr) throw revokeErr;
 
     res.json({ success: true, deletedProfiles });
   } catch (err) {

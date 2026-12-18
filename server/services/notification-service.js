@@ -127,7 +127,7 @@ const CUSTOMER_UNREAD_INBOUND_SQL = `(
 // bell then never refuses that admin's Done (409 changed). The reminders fence their own writes on the whole metadata
 // (lead-reminder-sweep.js). A row without these keys keeps the version it had. Only an object can carry them: any other
 // metadata (null, an array, a scalar) is hashed as stored, because `-` on a JSON scalar is an error.
-const REMINDER_STAMP_KEYS = Object.freeze(['leadCallReminderAt', 'newLeadRealertAt', 'newLeadRealertLeads', 'voicemailCallbackReminderAt']);
+const REMINDER_STAMP_KEYS = Object.freeze(['leadCallReminderAt', 'newLeadRealertAt', 'newLeadRealertLeads', 'voicemailCallbackReminderAt', 'draftReviewReminderAt', 'draftReviewReminderDrafts']);
 const VERSIONED_METADATA_SQL = `CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata${REMINDER_STAMP_KEYS.map((key) => ` - '${key}'`).join('')} ELSE metadata END`;
 const NOTIFICATION_VERSION_SQL = `md5(jsonb_build_array(title, body, link, detail, ${VERSIONED_METADATA_SQL})::text)`;
 // Where a row sits in the admin bell. 0 = metadata.severity is 'needs-you'; 1 = no severity label
@@ -427,10 +427,11 @@ function standingRowChanged(existing, { versionChanged, nextTitle, nextBody, nex
 }
 
 // notifyAdmin's refreshOnDedupe branch (admin-alerts-ring scope 2026-09-28):
-// omitted `ringOnRefresh` defaults to true — byte-identical to the
-// pre-existing "any content change re-bells" behavior.
+// omitted `ringOnRefresh` (null/undefined) defaults to true — byte-identical to the
+// pre-existing "any content change re-bells" behavior — while explicit `false` stays quiet.
 async function resolveRingOnRefresh(ringOnRefresh, existing, existingMeta) {
-  return typeof ringOnRefresh === 'function' ? ringOnRefresh(existing, existingMeta) : true;
+  if (typeof ringOnRefresh === 'function') return ringOnRefresh(existing, existingMeta);
+  return ringOnRefresh !== false;
 }
 
 // Not ringing: keep the row's current bell visibility — `feed`/`quiet` are

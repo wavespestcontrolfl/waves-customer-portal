@@ -51,7 +51,7 @@ let decisions;
 
 function chain(overrides = {}) {
   const q = {};
-  for (const method of ['where', 'whereRaw', 'leftJoin', 'insert', 'onConflict', 'ignore']) q[method] = jest.fn(() => q);
+  for (const method of ['where', 'whereRaw', 'whereNull', 'whereNotNull', 'leftJoin', 'insert', 'onConflict', 'ignore']) q[method] = jest.fn(() => q);
   q.first = jest.fn(async () => null);
   q.returning = jest.fn(async () => [{ id: 'claim-1' }]);
   q.update = jest.fn(async () => 1);
@@ -85,7 +85,7 @@ beforeEach(() => {
   });
 });
 
-const V12 = 'house_voice_v12_real_answers41_cflvp';
+const V12 = 'house_voice_v12_real_answers113_cflvp';
 const COPY = 'We received your $120.00 card payment on Sep 12, 2026.';
 const SNAP = { customer_id: '00000000-0000-4000-8000-000000000002', sentences: [COPY], family_counts: { payment: 1 } };
 const live = (over = {}) => ({ billing: { outstandingBalance: 0, hasProcessingPayment: false, recentPayments: [{ id: 'p1', amount: 120, status: 'paid', payment_date: '2026-09-12', payment_method_type: 'card' }], ...over } });
@@ -199,7 +199,11 @@ describe('auto-send billing fingerprint at the provider boundary', () => {
     await expect(attempt()).resolves.toMatchObject({ sent: true });
     expect(order[0]).toBe('fingerprint'); // BEFORE the full recheck's billing read
     const check = sendCustomerMessage.mock.calls[0][0].providerPreSendCheck;
-    const dbiWith = (fp) => ({ raw: async () => ({ rows: [{ fingerprint: fp }] }) });
+    const dbiWith = (fp) => ({
+      raw: async (sql) => (/open_dispute/i.test(String(sql))
+        ? { rows: [{ open_dispute: false }] }
+        : { rows: [{ fingerprint: fp }] }),
+    });
     await expect(check({ dbi: dbiWith('fp-a') })).resolves.toMatchObject({ ok: true });
     await expect(check({ dbi: dbiWith('fp-b') })).resolves.toMatchObject({ ok: false, code: 'BILLING_CHANGED_AT_BOUNDARY', retryable: true });
     await expect(check.afterMarker({ dbi: dbiWith('fp-b') })).resolves.toMatchObject({ ok: false, code: 'BILLING_CHANGED_AT_BOUNDARY' });

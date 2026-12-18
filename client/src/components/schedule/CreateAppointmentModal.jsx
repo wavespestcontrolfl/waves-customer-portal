@@ -33,6 +33,7 @@ import { createPortal } from 'react-dom';
 import AddressAutocomplete from '../AddressAutocomplete';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
+import OnSiteContactFields, { onSiteContactPayload, optionalOnSiteField, savedServiceContactsOf } from './OnSiteContactFields';
 import useModalFocus from '../../hooks/useModalFocus';
 import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
 import SlotConflictNotice from './SlotConflictNotice';
@@ -694,8 +695,9 @@ export function canSubmitAppointments({
   bookingPropertyState,
   alreadySubmitting,
   addressAskPending = false,
+  timeChosen = true,
 }) {
-  if (alreadySubmitting || addressAskPending) return false;
+  if (!timeChosen || alreadySubmitting || addressAskPending) return false;
   return !!selectedCustomer && services.length > 0 && bookingPropertyState !== 'loading';
 }
 
@@ -1061,7 +1063,7 @@ export function appointmentGroupRequestBody({
   techMode, techId,
   groupSubtotal, groupDuration, linkedEstimate,
   propertyPickerActive, selectedPropertyId,
-  customerNotes, internalNotes,
+  customerNotes, internalNotes, onSiteContact,
   // The appointment-level discount slot (a catalog preset, custom amount
   // already resolved); absent → no slot. Scoped to a single service key
   // only through the discount's OWN catalog service_key_filter /
@@ -1129,8 +1131,7 @@ export function appointmentGroupRequestBody({
     // Only sent when the picker is live — otherwise the server's
     // sole-property anchor decides, exactly as before this picker.
     propertyId: propertyPickerActive && selectedPropertyId ? selectedPropertyId : undefined,
-    notes: customerNotes || undefined,
-    internalNotes: internalNotes || undefined,
+    notes: customerNotes || undefined, internalNotes: internalNotes || undefined, ...optionalOnSiteField(onSiteContact),
     urgency: 'routine',
     createInvoice: true,
   };
@@ -1806,7 +1807,7 @@ function ScheduleModalModeTabs({ modalMode, disabled, onSelect }) {
         marginBottom: 14,
         borderRadius: 10,
         border: `1px solid ${D.border}`,
-        background: '#F4F4F5',
+        background: '#EFF6FB',
       }}
     >
       {MODAL_MODE_TABS.map((tab) => {
@@ -1821,11 +1822,11 @@ function ScheduleModalModeTabs({ modalMode, disabled, onSelect }) {
             onClick={() => onSelect(tab.id)}
             style={{
               minHeight: 44,
-              padding: '8px 12px',
+              padding: '8px 4px',
               borderRadius: 7,
-              border: active ? `1px solid ${D.text}` : '1px solid transparent',
+              border: active ? '1px solid #BFD9EA' : '1px solid transparent',
               background: active ? '#FFFFFF' : 'transparent',
-              color: active ? D.text : D.muted,
+              color: active ? '#04395E' : '#475569',
               fontSize: 14,
               fontWeight: 500,
               cursor: disabled ? 'default' : 'pointer',
@@ -1922,8 +1923,8 @@ function ScheduleModalHeader({
             style={{
               position: 'absolute', right: 0, top: '50%', transform: 'translateY(-50%)',
               height: 44, padding: '0 20px', borderRadius: 999, border: 'none',
-              background: saveEnabled ? '#18181B' : '#E4E4E7',
-              color: saveEnabled ? '#fff' : '#A1A1AA',
+              background: saveEnabled ? '#FFD700' : '#E4E4E7',
+              color: saveEnabled ? '#04395E' : '#52525B',
               fontSize: 14, fontWeight: 500,
               cursor: saveEnabled ? 'pointer' : 'default',
             }}
@@ -1965,8 +1966,8 @@ function ScheduleModalMobileBar({
           minHeight: 52,
           border: 'none',
           borderRadius: 8,
-          background: saveEnabled ? D.text : '#E4E4E7',
-          color: saveEnabled ? D.white : '#A1A1AA',
+          background: saveEnabled ? '#FFD700' : '#E4E4E7',
+          color: saveEnabled ? '#04395E' : '#52525B',
           fontSize: 15,
           fontWeight: 500,
           cursor: saveEnabled ? 'pointer' : 'default',
@@ -1975,6 +1976,21 @@ function ScheduleModalMobileBar({
       >
         {label}
       </button>
+    </div>
+  );
+}
+
+function AppointmentStartTime({ timeChosen, windowStart, onChange, disabled }) {
+  return (
+    <div>
+      <label htmlFor="new-appt-time" style={labelStyle}>Time</label>
+      <select id="new-appt-time" aria-describedby={timeChosen ? undefined : 'new-appt-time-help'} required value={timeChosen ? windowStart : ''} onChange={e => onChange(normalizeHourTime(e.target.value, windowStart))} disabled={disabled} className="waves-sq-date" style={inputStyle}>
+        {!timeChosen && <option value="" disabled>Choose a time</option>}
+        {HOURLY_TIME_OPTIONS.map((option) => (
+          <option key={option.value} value={option.value}>{option.label}</option>
+        ))}
+      </select>
+      {!timeChosen && <p id="new-appt-time-help" style={{ marginTop: 6, fontSize: 14, color: D.muted }}>Choose a start time to save this visit.</p>}
     </div>
   );
 }
@@ -2475,7 +2491,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const { defaultDate: _defaultDate, hhmm: _hhmm } = defaultAppointmentClockET();
   const [apptDate, setApptDate] = useState(defaultDate || _defaultDate);
   const [windowStart, setWindowStartValue] = useState(normalizeHourTime(defaultWindowStart || _hhmm, _hhmm));
-  // requireTimeChoice (Dispatch "Book it" on a call with no agreed whole-hour time): the form
+  // requireTimeChoice (a message or held call with no agreed start): the form
   // has no agreed time to open on, so the person must pick one before it can be saved. Every
   // way of setting the time (the selector, a suggested slot) counts as that choice.
   const [timeChosen, setTimeChosen] = useState(!requireTimeChoice);
@@ -2654,8 +2670,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   // Notes & Confirm state
   const [customerNotes, setCustomerNotes] = useState('');
-  // defaultInternalNotes: Dispatch "Book it" on a held visit prefills the call marker here.
-  const [internalNotes, setInternalNotes] = useState(defaultInternalNotes || '');
+  const [internalNotes, setInternalNotes] = useState(defaultInternalNotes || ''); const [onSiteContact, setOnSiteContact] = useState({ name: '', phone: '', role: '', autoText: false });
   const [sendSms, setSendSms] = useState(true);
   // Secure-card / Auto Pay setup text — OFF by default (owner call): the
   // office opts in per booking; server-side policy (payer exemption,
@@ -2672,7 +2687,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // "Customer saves it here, now" pick. "Text them the link" is exactly
   // today's sendCardLink, so firstGroupSendFlags is untouched. Off or a failed
   // read keeps today's checkbox.
-  const [inPersonAvailable, setInPersonAvailable] = useState(false);
+  const [inPersonAvailable, setInPersonAvailable] = useState(false); const [onsiteAutoTextsEnabled, setOnsiteAutoTextsEnabled] = useState(false);
   const [cardHere, setCardHere] = useState(false);
   // Set after a "here, now" booking saves: the Booked sheet replaces the form.
   const [bookedSheet, setBookedSheet] = useState(null);
@@ -2682,7 +2697,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       .then(r => {
         if (cancelled) return;
         setCardLinkAvailable(!!r?.enabled);
-        setInPersonAvailable(!!r?.enabled && r?.inPerson === true);
+        setInPersonAvailable(!!r?.enabled && r?.inPerson === true); setOnsiteAutoTextsEnabled(r?.onsiteContactAutoTextsEnabled === true);
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -3638,7 +3653,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   const selectCustomer = (c) => {
     if (submittingRef.current || partialCommitLocked) return false;
-    setSelectedCustomer(c);
+    setSelectedCustomer(c); setOnSiteContact({ name: '', phone: '', role: '', autoText: false });
     const label = c.profileLabel && c.profileLabel !== 'Primary' ? ` - ${c.profileLabel}` : '';
     setCustomerSearch(`${c.firstName} ${c.lastName}${label}`);
     setCustomerResults([]);
@@ -3647,7 +3662,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   const clearSelectedCustomer = () => {
     if (submittingRef.current || partialCommitLocked) return false;
-    setSelectedCustomer(null);
+    setSelectedCustomer(null); setOnSiteContact({ name: '', phone: '', role: '', autoText: false });
     setCustomerSearch('');
     return true;
   };
@@ -4768,7 +4783,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // messages and the card choice.
   const saveForm = {
     services, selectedPropertyId, wdoQuoteKey, linkedEstimate, apptDate, windowStart, techMode, techId, customerAskedTime,
-    customerNotes, internalNotes, customerWords, usedSuggestion, separateProgramReason, recurringCount, skipWeekends, weekendShift,
+    customerNotes, internalNotes, onSiteContact, customerWords, usedSuggestion, separateProgramReason, recurringCount, skipWeekends, weekendShift,
     appointmentDiscount, collectPrepay, billAsAnnualPrepay, billAsManualPrepay, prepayMethod, prepayNote, manualPrepay,
     sendCardLink, cardHere, sendSms,
   };
@@ -4977,8 +4992,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               linkedEstimate,
               propertyPickerActive,
               selectedPropertyId,
-              customerNotes,
-              internalNotes,
+              customerNotes, internalNotes, onSiteContact: onSiteContactPayload(onSiteContact),
               appointmentDiscount: carriesAppointmentDiscount ? appointmentDiscount : undefined,
               callBookingReviewedIds: callBookingOverrides.get(key),
               wdoExpectedPrice: wdoExpectedPriceFor(group.lines),
@@ -5372,6 +5386,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   // Header, footer and second-program CTA share one synchronous lock. React
   // state alone can admit two taps before the first render marks us saving.
+  const bookingFields = { selectedCustomer, services, bookingPropertyState, addressAskPending, timeChosen };
   const handleSubmit = async (separateProgram) => {
     // Codex pre-push audit P1 (round 4): the disabled attribute on the
     // primary Save button is not the only path to this handler (the
@@ -5404,13 +5419,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // testable.
     if (handleSubmitBlockedByDiscountOrPreviewState({ discountSaveBlockedReason, previewConfirming })) return;
     if (tierCatalogBlocksSave) return;
-    if (!canSubmitAppointments({
-      selectedCustomer,
-      services,
-      bookingPropertyState,
-      alreadySubmitting: submitLockRef.current,
-      addressAskPending,
-    })) return;
+    if (!canSubmitAppointments({ ...bookingFields, alreadySubmitting: submitLockRef.current })) return;
     submitLockRef.current = true;
     // Codex review round 1 (PR #4656): the freshness re-check used to live
     // HERE, before submitAppointments — but that helper then awaits
@@ -5746,13 +5755,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // While the property list is loading a multi-property customer has no
   // resolved address yet — a submit then would omit propertyId and book the
   // primary before the operator was shown the choice.
-  const canSubmit = timeChosen && canSubmitAppointments({
-    selectedCustomer,
-    services,
-    bookingPropertyState,
-    alreadySubmitting: saving,
-    addressAskPending,
-  }) && !discountSaveBlockedReason && !previewConfirming && !previewGroupError && !tierCatalogBlocksSave;
+  const canSubmit = canSubmitAppointments({ ...bookingFields, alreadySubmitting: saving })
+    && !discountSaveBlockedReason && !previewConfirming && !previewGroupError && !tierCatalogBlocksSave;
   // One Save books a new caller. With no customer
   // selected and the New customer block open, Save first adds the customer
   // (the same quick-add the Add customer button sends), then books through
@@ -6009,7 +6013,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         <style>{`
           .waves-sq-date::-webkit-calendar-picker-indicator { opacity: 0.5; cursor: pointer; filter: grayscale(1); transition: opacity 0.15s; }
           .waves-sq-date::-webkit-calendar-picker-indicator:hover { opacity: 1; }
-          .waves-sq-date::-webkit-datetime-edit { color: #18181B; font-family: inherit; font-weight: 400; }
+          .waves-sq-date::-webkit-datetime-edit { color: inherit; font-family: inherit; font-weight: 400; }
           .waves-sq-date::-webkit-datetime-edit-fields-wrapper { padding: 0; }
           .waves-sq-row { transition: background-color 0.12s ease; }
           .waves-sq-row:hover { background: #F4F4F5; }
@@ -6392,24 +6396,16 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         {/* Section 3: Date — above Services (owner 2026-10-24): the best
             times answer "when can we come" as soon as there is an address. */}
         <div ref={dateSectionRef} style={sectionStyle}>
-          <div style={{ fontSize: 14, fontWeight: 500, color: '#18181B', marginBottom: 10 }}>Date</div>
+          <div style={{ fontSize: 14, fontWeight: 500, color: '#04395E', marginBottom: 10 }}>Date and time</div>
 
           <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 10, marginBottom: 10 }}>
             <div>
               <label htmlFor="new-appt-date" style={labelStyle}>Date</label>
               <input id="new-appt-date" type="date" value={apptDate} onChange={e => setApptDate(e.target.value)} disabled={partialCommitLocked} className="waves-sq-date" style={inputStyle} />
             </div>
-            <div>
-              <label htmlFor="new-appt-time" style={labelStyle}>Time</label>
-              <select id="new-appt-time" value={timeChosen ? windowStart : ''} onChange={e => setWindowStart(normalizeHourTime(e.target.value, windowStart))} disabled={partialCommitLocked} className="waves-sq-date" style={inputStyle}>
-                {!timeChosen && <option value="" disabled>Choose a time</option>}
-                {HOURLY_TIME_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-            </div>
+            <AppointmentStartTime timeChosen={timeChosen} windowStart={windowStart} onChange={setWindowStart} disabled={partialCommitLocked} />
           </div>
-          {!newCallerBookMode && (
+          {!newCallerBookMode && timeChosen && (
             <AskedTimeBoxLegacy id="new-appt-asked-time" checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={partialCommitLocked} colors={D} slot={{ date: apptDate, start: windowStart, timeChosen, reminder24hOn: reminderAnswerFor(bookingReminder24h, selectedCustomer, selectedPropertyId) }} />
           )}
           {duplicateConflict && (
@@ -7616,6 +7612,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             <label htmlFor="new-appt-internal-notes" style={{ ...labelStyle, color: D.amber }}>Internal Notes (Admin only)</label>
             <textarea id="new-appt-internal-notes" value={internalNotes} onChange={e => setInternalNotes(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }} />
           </div>
+          <OnSiteContactFields hidden={newCallerBookMode} value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(selectedCustomer)} autoTextsEnabled={onsiteAutoTextsEnabled} mode="create" disabled={saving} idPrefix="new-appt-onsite" />
           {/* Book sends nothing to the caller: the confirmation goes out once the customer is linked. */}
           {!newCallerBookMode && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 14 }}>

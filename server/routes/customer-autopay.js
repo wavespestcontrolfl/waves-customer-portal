@@ -16,7 +16,7 @@ const {
   isPaused,
 } = require('../services/autopay-eligibility');
 const { isEnabled } = require('../config/feature-gates');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, addETDays } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { computeChargeAmount, isCardMethodType } = require('../services/stripe-pricing');
 const PaymentLifecycleEmail = require('../services/payment-lifecycle-email');
@@ -553,6 +553,31 @@ router.put('/', autopayWriteLimiter, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+const MAX_AUTOPAY_PAUSE_DAYS = 60;
+const MAX_AUTOPAY_PAUSE_REASON_LEN = 300;
+
+function summarizePauseAlertErr(err) {
+  return require('../services/notification-service').safeErrorSummary(err);
+}
+
+function buildAutopayPauseAlertCopy(customer, untilStr, reason) {
+  const { firstSentence, breaksAlertRules } = require('../services/admin-alert-compose');
+  const { fullName, tidyName, fitAction, shortDateET, redactedWords, whyWithQuote } = require('../services/admin-alert-names');
+  const rawName = tidyName(fullName(customer));
+  const safeName = rawName && !breaksAlertRules(rawName) ? rawName : '';
+  const action = safeName
+    ? fitAction('Billing', safeName, [(who) => `review ${who}'s Auto Pay pause`, (who) => `review ${who}'s pause`])
+    : 'review customer Auto Pay pause';
+  const untilLabel = shortDateET(new Date(`${untilStr}T12:00:00Z`)) || 'requested date';
+  const redactedReason = reason ? redactedWords(reason) : '';
+  const shortReason = redactedReason ? firstSentence(redactedReason).replace(/[.!?]+$/, '').trim() : '';
+  const why = shortReason && !breaksAlertRules(shortReason)
+    ? whyWithQuote({ lead: `Auto Pay paused through ${untilLabel} — `, quote: shortReason, tail: '.' })
+    : `Auto Pay paused through ${untilLabel}.`;
+  const detail = `Auto Pay paused through ${untilStr}${redactedReason ? `. Reason: ${redactedReason}` : ''}.`;
+  return { action, why, detail };
+}
+
 /**
  * POST /api/billing/autopay/pause — pause autopay until a date.
  * Body: { until: 'YYYY-MM-DD', reason?: string }
@@ -561,6 +586,13 @@ router.post('/pause', autopayWriteLimiter, async (req, res, next) => {
   try {
     const { until, reason } = req.body || {};
     if (!until) return res.status(400).json({ error: 'until date required (YYYY-MM-DD)' });
+    if (reason != null && typeof reason !== 'string') {
+      return res.status(400).json({ error: 'invalid pause reason' });
+    }
+    const cleanReason = typeof reason === 'string' ? reason.trim() : '';
+    if (cleanReason.length > MAX_AUTOPAY_PAUSE_REASON_LEN) {
+      return res.status(400).json({ error: `Pause reason must be ${MAX_AUTOPAY_PAUSE_REASON_LEN} characters or fewer.` });
+    }
 
     // Validate against the ET calendar, not Date-object comparison: for a
     // 'YYYY-MM-DD' body, new Date() is UTC midnight, which is already past
@@ -570,18 +602,54 @@ router.post('/pause', autopayWriteLimiter, async (req, res, next) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(untilStr) || isNaN(new Date(`${untilStr}T12:00:00Z`).getTime())) {
       return res.status(400).json({ error: 'invalid date' });
     }
-    if (untilStr <= etDateString(new Date())) return res.status(400).json({ error: 'date must be in the future' });
+    const now = new Date();
+    if (untilStr <= etDateString(now)) return res.status(400).json({ error: 'date must be in the future' });
+    if (untilStr > etDateString(addETDays(now, MAX_AUTOPAY_PAUSE_DAYS))) {
+      return res.status(400).json({ error: `Auto Pay can be paused for up to ${MAX_AUTOPAY_PAUSE_DAYS} days.` });
+    }
 
     await db('customers').where({ id: req.customerId }).update({
-      autopay_paused_until: until,
-      autopay_pause_reason: reason || null,
+      autopay_paused_until: untilStr,
+      autopay_pause_reason: cleanReason || null,
     });
 
     await logAutopay(req.customerId, 'autopay_paused', {
-      details: { paused_until: until, reason: reason || null },
+      details: { paused_until: untilStr, reason: cleanReason || null },
     });
 
-    res.json({ success: true, paused_until: until });
+    // Durable office bell (best-effort async — never block or delay the pause response).
+    try {
+      const { raiseAdminAlert } = require('../services/admin-alert-compose');
+      const copy = buildAutopayPauseAlertCopy(req.customer, untilStr, cleanReason);
+      void raiseAdminAlert('billing', {
+        area: 'Billing',
+        action: copy.action,
+        why: copy.why,
+        severity: 'needs-you',
+        link: `/admin/customers?customerId=${encodeURIComponent(String(req.customerId))}`,
+        subject: { type: 'customer', id: String(req.customerId) },
+        doneWhen: 'autopay_pause_reviewed',
+        who: 'person',
+      }, {
+        bell: true,
+        dedupeKey: `autopay-paused:${req.customerId}:${untilStr}`,
+        dedupeOpenOnly: true,
+        refreshOnDedupe: true,
+        bumpOnRefresh: true,
+        detail: copy.detail,
+        metadata: { customer_id: req.customerId, paused_until: untilStr },
+      }).then((written) => {
+        if (!written) {
+          logger.warn(`[customer-autopay] pause admin alert not persisted for customer ${req.customerId}`);
+        }
+      }).catch((alertErr) => {
+        logger.warn(`[customer-autopay] pause admin alert failed for customer ${req.customerId}: ${summarizePauseAlertErr(alertErr)}`);
+      });
+    } catch (alertErr) {
+      logger.warn(`[customer-autopay] pause admin alert failed for customer ${req.customerId}: ${summarizePauseAlertErr(alertErr)}`);
+    }
+
+    res.json({ success: true, paused_until: untilStr });
   } catch (err) { next(err); }
 });
 
@@ -600,5 +668,7 @@ router.post('/resume', autopayWriteLimiter, async (req, res, next) => {
     res.json({ success: true });
   } catch (err) { next(err); }
 });
+
+router.MAX_AUTOPAY_PAUSE_DAYS = MAX_AUTOPAY_PAUSE_DAYS;
 
 module.exports = router;

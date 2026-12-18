@@ -205,6 +205,7 @@ function customerContactText(value) {
     spoke: 'The technician spoke with someone at the home.',
     not_home_full_access: 'No one was home, and the technician had full access to complete service.',
     not_home_partial_access: 'No one was home, and the technician completed the accessible areas.',
+    met_agent_property_manager: 'The technician met with the agent or property manager on site.',
     customer_specific_concern: 'The customer shared a specific concern with the technician.',
     customer_not_home: 'No one was home during the visit.',
     no_customer_contact: 'No customer interaction was recorded for this visit.',

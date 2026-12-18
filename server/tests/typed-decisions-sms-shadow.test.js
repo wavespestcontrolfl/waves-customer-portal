@@ -209,8 +209,14 @@ describe('unknown-sender shadow (sms_solicitation.v1: evidence for GATE_SMS_SPAM
     expect(out).toEqual({ asked: 1, recorded: 1, failed: 0 });
   });
 
-  test('the classifier\'s own model verdict is the production baseline; its regex fast path is not', async () => {
-    await shadowUnknownSenderSms({ smsLogId: 's2', body: ASK, verdict: { solicitation: false, confidence: 0.9, method: 'model' } });
+  test('the classifier\'s own model verdict is the production baseline (B2B only); regex fast path and consumer_blast are not positive B2B baselines', async () => {
+    await shadowUnknownSenderSms({ smsLogId: 's2', body: ASK, verdict: { solicitation: false, confidence: 0.9, kind: 'legitimate', method: 'model' } });
+    expect(mockRecord.mock.calls[0][0].baselines).toEqual({ is_solicitation: { rules: false, production: false } });
+    mockRecord.mockClear();
+    await shadowUnknownSenderSms({ smsLogId: 's2b', body: PITCH, verdict: { solicitation: true, confidence: 0.95, kind: 'b2b_pitch', method: 'model' } });
+    expect(mockRecord.mock.calls[0][0].baselines).toEqual({ is_solicitation: { rules: true, production: true } });
+    mockRecord.mockClear();
+    await shadowUnknownSenderSms({ smsLogId: 's2c', body: 'Memory Experts drink tip example.com/a Reply STOP to end.', verdict: { solicitation: true, confidence: 0.98, kind: 'consumer_blast', method: 'model' } });
     expect(mockRecord.mock.calls[0][0].baselines).toEqual({ is_solicitation: { rules: false, production: false } });
     mockRecord.mockClear();
     await shadowUnknownSenderSms({ smsLogId: 's3', body: PITCH, verdict: { solicitation: true, confidence: 1, method: 'regex' } });

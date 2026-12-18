@@ -9,7 +9,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const db = require('../models/db');
 const logger = require('../services/logger');
-const { SAME_START_PREFIX, sameStartVisitAlerts, _timeWords } = require('../services/same-start-visits-check');
+const { SAME_START_PREFIX, SAME_START_HORIZON_DAYS, sameStartVisitAlerts, _findSameStartVisits, _timeWords } = require('../services/same-start-visits-check');
 const { MAX_HEADLINE_CHARS, MAX_WHY_CHARS } = require('../services/admin-alert-compose');
 
 const TODAY = '2026-11-19';
@@ -22,9 +22,10 @@ const visit = (over = {}) => ({
 // The finder's rows (a thenable knex chain), or a failed read.
 function finderReturns(rows, error = null) {
   const chain = {};
-  for (const m of ['join', 'whereIn', 'where', 'whereNull', 'whereNotExists', 'distinct', 'orderBy']) chain[m] = jest.fn(() => chain);
+  for (const m of ['join', 'whereIn', 'where', 'whereNull', 'whereNot', 'whereNotNull', 'whereRaw', 'whereExists', 'whereNotExists', 'orWhere', 'orWhereRaw', 'orWhereNotIn', 'distinct', 'orderBy']) chain[m] = jest.fn(() => chain);
   chain.then = (res, rej) => (error ? Promise.reject(error) : Promise.resolve(rows)).then(res, rej);
   db.mockImplementation(() => chain);
+  return chain;
 }
 
 beforeEach(() => jest.clearAllMocks());
@@ -259,4 +260,24 @@ test('a failed read is reported, not swallowed into "no pairs": the watchdog the
 
 test('times read the way a person says them', () => {
   expect(['09:00', '12:00', '00:30', '13:05', '16:00'].map(_timeWords)).toEqual(['9 AM', '12 PM', '12:30 AM', '1:05 PM', '4 PM']);
+});
+
+test('horizon is 30 days and finder caps scheduled_date to todayET + 30 days while applying intentional co-visit pair filter', () => {
+  expect(SAME_START_HORIZON_DAYS).toBe(30);
+  const calls = [];
+  const rec = new Proxy({}, {
+    get(_target, prop) {
+      if (prop === 'then') return undefined;
+      return (...args) => {
+        calls.push([String(prop), ...args]);
+        for (const arg of args) if (typeof arg === 'function') arg.call(rec, rec);
+        return rec;
+      };
+    },
+  });
+  db.mockImplementation(() => rec);
+  _findSameStartVisits('2026-12-15');
+  expect(calls).toContainEqual(['where', 'a.scheduled_date', '>', '2026-12-15']);
+  expect(calls).toContainEqual(['where', 'a.scheduled_date', '<=', '2027-01-14']);
+  expect(calls.some(([m, sql]) => m === 'whereRaw' && String(sql).includes('a.property_id = b.property_id'))).toBe(true);
 });

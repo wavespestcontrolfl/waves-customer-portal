@@ -299,15 +299,40 @@ async function planInviteApplies(visitId, request = null) {
 // payer); the autopay-active check fails toward REQUIRING the card (a
 // wrongly sent link is recoverable, a wrongly skipped one loses the
 // protection) — both directions copied from recurring-card-on-file.
-async function resolveExemption({ customerId, scheduledServiceId }) {
+async function lockedVisitCardBlockReason(trx, visitId) {
+  const lockedVisit = await trx('scheduled_services')
+    .where({ id: visitId })
+    .forUpdate()
+    .first('id', 'status', 'source_call_log_id');
+  if (!lockedVisit || !LIVE_VISIT_STATUSES.includes(lockedVisit.status)) {
+    return { blocked: 'visit_not_live', status: lockedVisit ? lockedVisit.status : 'missing' };
+  }
+  const holdRow = await trx('estimate_card_holds').where({ scheduled_service_id: visitId }).first('id');
+  if (holdRow) return { blocked: 'card_hold_lane' };
+  const billingHold = await require('./call-billing-payer-guard')
+    .checkOpenUnresolvedBillingPartyHold(trx, lockedVisit, logger, { throwOnError: true });
+  if (billingHold) return { blocked: billingHold };
+  return null;
+}
+
+async function resolveVisitPayerOrHold({ database = db, customerId, scheduledServiceId, visit = null }) {
+  const resolved = await require('./payer').resolveForInvoice({
+    database,
+    customerId: String(customerId),
+    scheduledServiceId: String(scheduledServiceId),
+    throwOnError: true,
+  });
+  if (resolved?.payerId) return { payerId: resolved.payerId, billingHold: null };
+  const billingHold = await require('./call-billing-payer-guard')
+    .checkOpenUnresolvedBillingPartyHold(database, visit || { id: scheduledServiceId }, logger, { throwOnError: true });
+  return { payerId: null, billingHold };
+}
+
+async function resolveExemption({ customerId, scheduledServiceId, visit = null }) {
   try {
-    const PayerService = require('./payer');
-    const resolved = await PayerService.resolveForInvoice({
-      customerId: String(customerId),
-      scheduledServiceId: String(scheduledServiceId),
-      throwOnError: true,
-    });
-    if (resolved?.payerId) return { exempt: true, reason: 'payer_billed' };
+    const resolved = await resolveVisitPayerOrHold({ customerId, scheduledServiceId, visit });
+    if (resolved.payerId) return { exempt: true, reason: 'payer_billed' };
+    if (resolved.billingHold) return { exempt: true, reason: resolved.billingHold };
   } catch (err) {
     logger.warn(`[appt-card-request] payer check failed — exempting (never risk the wrong party): ${err.message}`);
     return { exempt: true, reason: 'payer_check_uncertain' };
@@ -399,25 +424,10 @@ async function autoSecureFromSavedMethod({ visit, savedMethod, trigger }) {
     // email announcing that rolled-back enrollment would be a lie.
     let deferredEnrollmentEmail = null;
     const secured = await db.transaction(async (trx) => {
-      const live = await trx('scheduled_services')
-        .where({ id: visit.id })
-        .forUpdate()
-        .first('status');
-      if (!live || !LIVE_VISIT_STATUSES.includes(live.status)) {
-        return skip(`visit_not_live_at_secure:${live ? live.status : 'missing'}`);
+      const lockBlock = await lockedVisitCardBlockReason(trx, visit.id);
+      if (lockBlock) {
+        return skip(lockBlock.blocked === 'visit_not_live' ? `visit_not_live_at_secure:${lockBlock.status}` : lockBlock.blocked);
       }
-      // Hold-lane exclusion UNDER THE VISIT LOCK (PR #3496 review P0): the
-      // stranded-hold repair script repoints estimate holds while holding
-      // this same scheduled_services row FOR UPDATE, so checking here —
-      // not before the transaction — is what makes the two mechanisms
-      // serialize instead of race. A hold row in ANY status marks the
-      // visit as the hold rail's; auto-securing would mint a second
-      // competing card consent. A thrown lookup rolls back and skips
-      // (fail closed).
-      const holdLane = await trx('estimate_card_holds')
-        .where({ scheduled_service_id: visit.id })
-        .first('id');
-      if (holdLane) return skip('card_hold_lane');
       // A DIRECT rodent bait series that owes the non-member $99 setup is
       // never auto-secured from a saved card (pre-push codex P0 on r30): this
       // path renders no page, so nothing here disclosed the fee — and the
@@ -532,28 +542,33 @@ async function autoSecureFromSavedMethod({ visit, savedMethod, trigger }) {
 // means a concurrent run owns it — never adopt that. Shared by the
 // service's own SMS delivery and the composer's /sms send. Returns true
 // when this run holds the claim under `stamp`.
-async function claimCardLinkSend(visitId, stamp, token) {
-  const claimed = await db('scheduled_services')
+async function claimCardLinkSendRaw(visitId, stamp, token, dbh = db) {
+  const claimed = await dbh('scheduled_services')
     .where({ id: visitId })
     .whereNull('card_link_sent_at')
     .update({ card_link_sent_at: stamp, updated_at: stamp });
   if (claimed === 1) return true;
-  const current = await db('scheduled_services')
+  const current = await dbh('scheduled_services')
     .where({ id: visitId })
     .first('card_link_sent_at');
-  const row = await db('appointment_card_requests')
+  const row = await dbh('appointment_card_requests')
     .where({ scheduled_service_id: visitId })
     .first('status', 'token', 'sent_at');
   const priorStamp = current?.card_link_sent_at ? new Date(current.card_link_sent_at) : null;
   const stale = priorStamp && (Date.now() - priorStamp.getTime()) > STALE_CLAIM_MS;
   const rowBlocks = row && (row.sent_at || row.status !== 'pending' || (row.token && row.token !== token));
   if (!stale || rowBlocks) return false;
-  const adopted = await db('scheduled_services')
+  const adopted = await dbh('scheduled_services')
     .where({ id: visitId, card_link_sent_at: priorStamp })
     .update({ card_link_sent_at: stamp, updated_at: stamp });
   if (adopted !== 1) return false;
   logger.warn(`[appt-card-request] reclaimed stale send claim for visit ${visitId}`);
   return true;
+}
+
+async function claimCardLinkSend(visitId, stamp, token, dbh = db) {
+  if (dbh !== db) return claimCardLinkSendRaw(visitId, stamp, token, dbh);
+  return claimExternalCardLinkWithReturningGuard(db, { visitId, stamp, token, rawClaimFn: claimCardLinkSendRaw });
 }
 
 async function markCardLinkSendOutcome(visitId, stamp) {
@@ -627,7 +642,101 @@ async function markCardLinkSendOutcome(visitId, stamp) {
 // with past visits and no card on file is offered the page. Every other rule
 // (gate, template, payer exemption, saved card, rodent / commercial, plan,
 // past and unpriced visits) is unchanged.
-async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspecified', delivery = 'sms', recipientPhone = null, customerInitiated = false, inPerson = false }) {
+const {
+  RETURNING_ONETIME_COOLDOWN_DAYS, evaluateReturningOneTimeCardAsk, lockAndRecheckReturningCooldown,
+  claimReturningCardLinkSerialized, claimExternalCardLinkWithReturningGuard, dispatchReturningWithCustomerLock,
+  returningCardInviteWindow, returningCustomerFlagSql, preBudgetReturningCardlessOk,
+  applyReturningCardHistoryFilters, applyReturningInviteDedupeFilters, loadLockedCardInviteHistory,
+} = require('./returning-onetime-card-ask');
+
+const CUSTOMER_LOCK_HELD_TRIGGERS = new Set(['previsit_backstop', 'unified_card_add_sweep']);
+
+async function checkExistingCustomerAskGate({ visit, rodentSetupNeedsDisclosure, savedMethodLookupFailed, visitIsCommercialBait, commercialBaitStaffReview }) {
+  let rodentSetupOwed = rodentSetupNeedsDisclosure;
+  if (!rodentSetupOwed) {
+    try {
+      const { resolveDirectRodentSetupObligation } = require('./secure-appointment-plans');
+      rodentSetupOwed = (await resolveDirectRodentSetupObligation(db, { id: visit.id })) > 0;
+    } catch (err) {
+      logger.warn(`[appt-card-request] rodent setup probe failed for visit ${visit.id} — keeping the existing-customer gate: ${err.message}`);
+    }
+  }
+  if (!rodentSetupOwed) {
+    const verdict = await evaluateReturningOneTimeCardAsk(db, { visit, savedMethodLookupFailed });
+    return verdict.allow ? { blocked: null, returningBypass: true } : { blocked: skip(verdict.reason), returningBypass: false };
+  }
+  if (await visitIsCommercialBait()) return { blocked: await commercialBaitStaffReview('owed'), returningBypass: false };
+  logger.info(`[appt-card-request] existing-customer gate bypassed for visit ${visit.id} — direct rodent series owes its bait-station setup (owner ruling 2026-08-30)`);
+  return { blocked: null, returningBypass: false };
+}
+
+async function insertInlineCardRequest({ visit, trigger, token, returningBypass, customerLockHeld }) {
+  return db.transaction(async (trx) => {
+    if (returningBypass && !customerLockHeld && !CUSTOMER_LOCK_HELD_TRIGGERS.has(trigger)) {
+      const blocked = await lockAndRecheckReturningCooldown(trx, visit);
+      if (blocked) return blocked;
+    }
+    const lockBlock = await lockedVisitCardBlockReason(trx, visit.id);
+    if (lockBlock) return lockBlock.blocked;
+    return trx('appointment_card_requests')
+      .insert({
+        scheduled_service_id: visit.id,
+        customer_id: visit.customer_id,
+        status: 'pending',
+        trigger,
+        token,
+      })
+      .onConflict('scheduled_service_id')
+      .ignore()
+      .returning('id');
+  });
+}
+
+async function claimVisitCardLinkSend({ visit, stamp, token, returningBypass, trigger, customerLockHeld }) {
+  if (returningBypass && !customerLockHeld && !CUSTOMER_LOCK_HELD_TRIGGERS.has(trigger)) {
+    return claimReturningCardLinkSerialized(db, { visit, stamp, token, claimFn: claimCardLinkSendRaw });
+  }
+  const ok = await claimCardLinkSendRaw(visit.id, stamp, token);
+  return ok ? { claimed: true, reason: null } : { claimed: false, reason: 'link_already_sent' };
+}
+
+async function dispatchCardInviteSms({ visit, smsTo, body, trigger, customerInitiated, usedTemplateKey, returningBypass, customerLockHeld }) {
+  const sendNow = () => sendCustomerMessage({
+    to: smsTo,
+    body,
+    channel: 'sms',
+    audience: 'customer',
+    purpose: 'card_request',
+    customerId: visit.customer_id,
+    identityTrustLevel: 'phone_matches_customer',
+    ...(trigger === 'admin' ? { operatorInitiated: true } : {}),
+    ...(customerInitiated === true ? { customerInitiated: true } : {}),
+    metadata: {
+      scheduled_service_id: visit.id,
+      trigger,
+      original_message_type: usedTemplateKey,
+    },
+  });
+  if (returningBypass && !customerLockHeld && !CUSTOMER_LOCK_HELD_TRIGGERS.has(trigger)) {
+    const out = await dispatchReturningWithCustomerLock(db, visit, sendNow);
+    if (out.blockedReason) {
+      return { sent: false, blocked: true, deliveryOutcome: 'not_sent', code: out.blockedReason, reason: out.blockedReason };
+    }
+    return out.result;
+  }
+  return sendNow();
+}
+
+async function dispatchDisclaimedAniEmailLeg({ visit, secureUrl, planChoice, returningBypass, trigger, customerLockHeld }) {
+  const sendEmail = () => runInvitationEmailLeg({ visit, secureUrl, planChoice });
+  if (returningBypass && !customerLockHeld && !CUSTOMER_LOCK_HELD_TRIGGERS.has(trigger)) {
+    const out = await dispatchReturningWithCustomerLock(db, visit, sendEmail);
+    return out.blockedReason ? { sent: false, blocked: true, reason: out.blockedReason } : out.result;
+  }
+  return sendEmail();
+}
+
+async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspecified', delivery = 'sms', recipientPhone = null, customerInitiated = false, inPerson = false, customerLockHeld = false, skipAutoSecure = false }) {
   // Owner ruling 2026-09-25 (callback_number_needed / disclaimed caller
   // ID): set below, inside the delivery==='none' branch, when the visit's
   // SMS leg is held for a disclaimed ANI AND an email invitation might
@@ -641,7 +750,7 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
 
     const visit = await db('scheduled_services')
       .where({ id: scheduledServiceId })
-      .first('id', 'customer_id', 'status', 'scheduled_date', 'window_display', 'service_type', 'service_id', 'card_link_sent_at', 'estimated_price', 'is_recurring', 'recurring_parent_id', 'recurring_pattern');
+      .first('id', 'customer_id', 'status', 'scheduled_date', 'window_display', 'service_type', 'service_id', 'source_call_log_id', 'card_link_sent_at', 'estimated_price', 'is_recurring', 'recurring_parent_id', 'recurring_pattern', 'is_callback', 'followup_included', 'created_at');
     if (!visit) return skip('visit_not_found');
     if (!visit.customer_id) return skip('no_customer');
     const closedReason = visitCardLinkClosedReason(visit);
@@ -667,17 +776,19 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
     const templateActive = !!(await renderTemplate({ first_name: 'x', service_type: 'x', date_line: '', secure_link: 'x', cancel_fee_line: '' }));
     if (!templateActive) return skip('template_inactive');
 
-    // 1. Policy exemption.
-    const exemption = await resolveExemption({ customerId: visit.customer_id, scheduledServiceId: visit.id });
+    // 1. Policy exemption (includes durable unresolved third-party billing hold).
+    const exemption = await resolveExemption({ customerId: visit.customer_id, scheduledServiceId: visit.id, visit });
     if (exemption.exempt) return skip(exemption.reason);
 
     // 2. Chargeable saved method → skip + auto-secure. Lookup failure keeps
-    // the request path going (fail toward asking for the card).
+    // first-timer asks going, but returning-customer one-time asks fail closed.
     let savedMethod = null;
+    let savedMethodLookupFailed = false;
     try {
       const { findConsentedChargeableCard } = require('./payment-method-consents');
       savedMethod = await findConsentedChargeableCard(visit.customer_id);
     } catch (err) {
+      savedMethodLookupFailed = true;
       logger.warn(`[appt-card-request] saved-method check failed — proceeding to request: ${err.message}`);
     }
     // Hold-rail lane exclusion AT CREATION (PR #3496 review P0), checked
@@ -777,6 +888,7 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
       return verdict === 'commercial' || (verdict === 'unknown' && rodentLabeled());
     };
     if (savedMethod) {
+      if (skipAutoSecure) return skip('saved_card_on_file');
       const secured = await autoSecureFromSavedMethod({ visit, savedMethod, trigger });
       // An undisclosed rodent setup is the ONE skip that does not end here:
       // EVERY customer falls through to the ask — the /secure plan page
@@ -884,19 +996,11 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
     // it also collects the card; either way the $99 is disclosed and
     // frozen there instead of silently forgone. A failed probe keeps the
     // gate (never send an ask the rule may forbid).
+    let returningOneTimeBypass = false;
     if (existingCustomer && !inPerson) {
-      let rodentSetupOwed = rodentSetupNeedsDisclosure;
-      if (!rodentSetupOwed) {
-        try {
-          const { resolveDirectRodentSetupObligation } = require('./secure-appointment-plans');
-          rodentSetupOwed = (await resolveDirectRodentSetupObligation(db, { id: visit.id })) > 0;
-        } catch (err) {
-          logger.warn(`[appt-card-request] rodent setup probe failed for visit ${visit.id} — keeping the existing-customer gate: ${err.message}`);
-        }
-      }
-      if (!rodentSetupOwed) return skip('existing_customer');
-      if (await visitIsCommercialBait()) return commercialBaitStaffReview('owed');
-      logger.info(`[appt-card-request] existing-customer gate bypassed for visit ${visit.id} — direct rodent series owes its bait-station setup (owner ruling 2026-08-30)`);
+      const gate = await checkExistingCustomerAskGate({ visit, rodentSetupNeedsDisclosure, savedMethodLookupFailed, visitIsCommercialBait, commercialBaitStaffReview });
+      if (gate.blocked) return gate.blocked;
+      returningOneTimeBypass = gate.returningBypass;
     }
 
     // COMMERCIAL bait obligations never take the /secure rail — including a
@@ -1009,33 +1113,8 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
     // customer abandons the step, the visit is still eligible for exactly
     // one text later (an office/AI trigger through this same funnel).
     if (delivery === 'inline') {
-      // Lane insert under the visit lock (PR #3496 review P0): re-check
-      // the hold rail immediately before the row lands, serialized on the
-      // same scheduled_services row the repair script locks to repoint.
-      const inserted = await db.transaction(async (trx) => {
-        // Liveness re-read UNDER the lock (Codex r9 on #5244): a cancel that
-        // took this row lock first and committed while this waited must
-        // not get a fresh request (or, on the SMS branch, a text) after it.
-        const lockedVisit = await trx('scheduled_services').where({ id: visit.id }).forUpdate().first('id', 'status');
-        if (!lockedVisit || !LIVE_VISIT_STATUSES.includes(lockedVisit.status)) return 'visit_not_live';
-        const holdRow = await trx('estimate_card_holds')
-          .where({ scheduled_service_id: visit.id })
-          .first('id');
-        if (holdRow) return 'card_hold_lane';
-        return trx('appointment_card_requests')
-          .insert({
-            scheduled_service_id: visit.id,
-            customer_id: visit.customer_id,
-            status: 'pending',
-            trigger,
-            token,
-          })
-          .onConflict('scheduled_service_id')
-          .ignore()
-          .returning('id');
-      });
-      if (inserted === 'card_hold_lane') return skip('card_hold_lane');
-      if (inserted === 'visit_not_live') return skip('visit_not_live');
+      const inserted = await insertInlineCardRequest({ visit, trigger, token, returningBypass: returningOneTimeBypass, customerLockHeld });
+      if (typeof inserted === 'string') return skip(inserted);
       if (!inserted || !inserted.length) {
         const raced = await db('appointment_card_requests')
           .where({ scheduled_service_id: visit.id })
@@ -1049,11 +1128,11 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
       return { requested: true, action: 'link_created', reason: 'created', secureUrl, cancelFeeLine: feeLine };
     }
 
-    // 4. One text, ever — atomic claim on the visit row (claimCardLinkSend:
-    // module level so the composer's /sms send claims — and recovers a
-    // stale claim — exactly the same way).
+    // 4. One text, ever — atomic claim on the visit row (returning cardless one-time
+    // direct triggers serialize on the customer-comms + previsit-card-invite lock pair).
     const stamp = new Date();
-    if (!await claimCardLinkSend(visit.id, stamp, token)) return skip('link_already_sent');
+    const claim = await claimVisitCardLinkSend({ visit, stamp, token, returningBypass: returningOneTimeBypass, trigger, customerLockHeld });
+    if (!claim.claimed) return skip(claim.reason);
 
     const releaseClaim = async () => {
       try {
@@ -1134,12 +1213,8 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
         // the row must not land after a repoint that committed since the
         // fast-path check — serialize on the visit row the script locks.
         const inserted = await db.transaction(async (trx) => {
-          const lockedVisit = await trx('scheduled_services').where({ id: visit.id }).forUpdate().first('id', 'status');
-          if (!lockedVisit || !LIVE_VISIT_STATUSES.includes(lockedVisit.status)) return 'visit_not_live';
-          const holdRow = await trx('estimate_card_holds')
-            .where({ scheduled_service_id: visit.id })
-            .first('id');
-          if (holdRow) return 'card_hold_lane';
+          const lockBlock = await lockedVisitCardBlockReason(trx, visit.id);
+          if (lockBlock) return lockBlock.blocked;
           return trx('appointment_card_requests')
             .insert({
               scheduled_service_id: visit.id,
@@ -1152,13 +1227,9 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
             .ignore()
             .returning('id');
         });
-        if (inserted === 'card_hold_lane') {
+        if (typeof inserted === 'string') {
           await releaseClaim();
-          return skip('card_hold_lane');
-        }
-        if (inserted === 'visit_not_live') {
-          await releaseClaim();
-          return skip('visit_not_live');
+          return skip(inserted);
         }
         if (!inserted || !inserted.length) {
           // A row landed between check 3 and the claim — funnel already ran.
@@ -1171,13 +1242,10 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
         // visit lock before texting the link (Fable review on #5309: a
         // cancel committed after the fast-path read would otherwise still get
         // a card text pointing at a dead /secure page).
-        const live = await db.transaction(async (trx) => {
-          const lockedVisit = await trx('scheduled_services').where({ id: visit.id }).forUpdate().first('id', 'status');
-          return Boolean(lockedVisit && LIVE_VISIT_STATUSES.includes(lockedVisit.status));
-        });
-        if (!live) {
+        const lockBlock = await db.transaction((trx) => lockedVisitCardBlockReason(trx, visit.id));
+        if (lockBlock) {
           await releaseClaim();
-          return skip('visit_not_live');
+          return skip(lockBlock.blocked);
         }
       }
     } catch (insertErr) {
@@ -1204,7 +1272,10 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
     // pending row release, so a later trigger (the hold clearing, or the
     // previsit backstop sweep) can retry cleanly.
     if (emailOnlyForDisclaimedAni) {
-      const emailResult = await runInvitationEmailLeg({ visit, secureUrl, planChoice: usedTemplateKey === PLAN_TEMPLATE_KEY })
+      const emailResult = await dispatchDisclaimedAniEmailLeg({
+        visit, secureUrl, planChoice: usedTemplateKey === PLAN_TEMPLATE_KEY,
+        returningBypass: returningOneTimeBypass, trigger, customerLockHeld,
+      })
         .catch((emailErr) => {
           logger.warn(`[appt-card-request] email-only invitation failed for visit ${visit.id}: ${emailErr?.code || emailErr?.name || 'send_error'}`);
           return null;
@@ -1228,26 +1299,9 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
 
     let result;
     try {
-      result = await sendCustomerMessage({
-        to: smsTo,
-        body,
-        channel: 'sms',
-        audience: 'customer',
-        purpose: 'card_request',
-        customerId: visit.customer_id,
-        identityTrustLevel: 'phone_matches_customer',
-        // trigger 'admin' = the schedule page's explicit "request card"
-        // click. customerInitiated = the caller's own inbound-call booking
-        // (owner ruling 2026-09-30). Every other trigger (previsit sweep,
-        // outbound confirm, booking) is automation and stays fenced by the
-        // send window.
-        ...(trigger === 'admin' ? { operatorInitiated: true } : {}),
-        ...(customerInitiated === true ? { customerInitiated: true } : {}),
-        metadata: {
-          scheduled_service_id: visit.id,
-          trigger,
-          original_message_type: usedTemplateKey,
-        },
+      result = await dispatchCardInviteSms({
+        visit, smsTo, body, trigger, customerInitiated, usedTemplateKey,
+        returningBypass: returningOneTimeBypass, customerLockHeld,
       });
     } catch (sendErr) {
       const providerOutcome = sendErr?.providerOutcome;
@@ -1341,6 +1395,7 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
               // already carries the tokenized link, so no new exposure);
               // a reused /book row must never be deleted by onTerminal.
               ...(reuseToken ? {} : { card_row_token: token }),
+              ...(returningOneTimeBypass ? { returning_onetime_card_ask: true } : {}),
             }),
           });
           await markSendOutcome();
@@ -1539,12 +1594,14 @@ async function shapeSecureCaptureIntent(setupIntent) {
       logger.warn(`[appt-card-request] captured method type lookup failed for replayed intent ${setupIntent.id}: ${err.message}`);
     }
   }
+  const walletCardSave = require('../config/feature-gates').walletCardSaveLive();
   return {
     clientSecret: setupIntent.client_secret,
     setupIntentId: setupIntent.id,
     paymentMethodTypes: Array.isArray(setupIntent.payment_method_types) && setupIntent.payment_method_types.length
       ? setupIntent.payment_method_types : ['card'],
     capturedMethodType,
+    ...(walletCardSave ? { walletCardSave: true } : {}),
   };
 }
 
@@ -1933,14 +1990,12 @@ async function secureVisitStillNeedsCard(request, { database = db } = {}) {
     return { ok: false, code: 'no_longer_needed' };
   }
   try {
-    const PayerService = require('./payer');
-    const resolved = await PayerService.resolveForInvoice({
+    const resolved = await resolveVisitPayerOrHold({
       database,
       customerId: String(request.customer_id),
       scheduledServiceId: String(request.scheduled_service_id),
-      throwOnError: true,
     });
-    if (resolved?.payerId) return { ok: false, code: 'no_longer_needed' };
+    if (resolved.payerId || resolved.billingHold) return { ok: false, code: 'no_longer_needed' };
   } catch (err) {
     logger.warn(`[appt-card-request] payer re-check failed — refusing for request ${request.id}: ${err.message}`);
     return { ok: false, code: 'completion_failed' };
@@ -2313,6 +2368,7 @@ function captureIntentFields(intent) {
     setupIntentId: intent.setupIntentId,
     paymentMethodTypes: intent.paymentMethodTypes || ['card'],
     capturedMethodType: intent.capturedMethodType || null,
+    ...(intent.walletCardSave ? { walletCardSave: true } : {}),
   };
 }
 
@@ -2416,13 +2472,11 @@ async function loadSecureCardPageData(token, { consentTextVersion = null } = {})
   // enter a card that completion will refuse. Lookup failure renders the
   // form (completion's own re-check is the enforcement point).
   try {
-    const PayerService = require('./payer');
-    const resolved = await PayerService.resolveForInvoice({
+    const resolved = await resolveVisitPayerOrHold({
       customerId: String(request.customer_id),
       scheduledServiceId: String(request.scheduled_service_id),
-      throwOnError: true,
     });
-    if (resolved?.payerId) return { state: 'closed', ...base };
+    if (resolved.payerId || resolved.billingHold) return { state: 'closed', ...base };
   } catch (err) {
     logger.warn(`[appt-card-request] page payer re-check failed — rendering the form (completion enforces): ${err.message}`);
   }
@@ -2782,13 +2836,12 @@ async function feeEligibleRequestForVisit(scheduledServiceId) {
   // again AT the claim boundary in chargeAppointmentNoShowFee (r8 P1) —
   // this early resolve also keeps the cancel preview honest.
   try {
-    const PayerService = require('./payer');
-    const resolved = await PayerService.resolveForInvoice({
+    const resolved = await resolveVisitPayerOrHold({
       customerId: String(request.customer_id),
       scheduledServiceId: String(scheduledServiceId),
-      throwOnError: true,
     });
-    if (resolved?.payerId) return { request: null, reason: 'payer_billed' };
+    if (resolved.payerId) return { request: null, reason: 'payer_billed' };
+    if (resolved.billingHold) return { request: null, reason: resolved.billingHold, unresolved: true };
   } catch (err) {
     logger.error(`[appt-card-request] payer re-check failed for visit ${scheduledServiceId} — fee rail fails closed: ${err.message}`);
     return { request: null, reason: 'payer_check_failed', unresolved: true };
@@ -3081,20 +3134,19 @@ async function chargeAppointmentNoShowFee({ scheduledServiceId, reason = 'no_sho
       }
       let resolvedPayer;
       try {
-        resolvedPayer = await require('./payer').resolveForInvoice({
+        resolvedPayer = await resolveVisitPayerOrHold({
           database: trx,
           customerId: String(request.customer_id),
           scheduledServiceId: String(scheduledServiceId),
-          throwOnError: true,
         });
       } catch (payerErr) {
         const e = new Error(`payer re-check failed: ${payerErr.message}`);
         e.apptFeeSkip = 'charge_review';
         throw e;
       }
-      if (resolvedPayer?.payerId) {
-        const e = new Error('payer assigned');
-        e.apptFeeSkip = 'payer_billed';
+      if (resolvedPayer.payerId || resolvedPayer.billingHold) {
+        const e = new Error(resolvedPayer.payerId ? 'payer assigned' : 'unresolved billing party hold');
+        e.apptFeeSkip = resolvedPayer.payerId ? 'payer_billed' : 'charge_review';
         throw e;
       }
       const pi = await StripeService.chargeSavedPaymentMethodOffSession({
@@ -3749,14 +3801,11 @@ async function chargeAppointmentCardForRecapCompletion({ scheduledServiceId, ser
     // present → the payer flows own the bill (office alert, no delivery
     // path here); lookup failure → fail closed, alert.
     try {
-      const boundaryPayer = await require('./payer').resolveForInvoice({
-        customerId: String(svc.customer_id),
-        scheduledServiceId: String(scheduledServiceId),
-        throwOnError: true,
-      });
-      if (boundaryPayer?.payerId) {
-        await alertRecapApptCardNeedsReview({ scheduledServiceId, customerId: svc.customer_id, reason: 'payer_billed' });
-        return { charged: false, reason: 'payer_billed' };
+      const boundaryPayer = await resolveVisitPayerOrHold({ customerId: String(svc.customer_id), scheduledServiceId: String(scheduledServiceId) });
+      const blockReason = boundaryPayer.payerId ? 'payer_billed' : boundaryPayer.billingHold;
+      if (blockReason) {
+        await alertRecapApptCardNeedsReview({ scheduledServiceId, customerId: svc.customer_id, reason: blockReason });
+        return { charged: false, reason: blockReason };
       }
     } catch (payerRecheckErr) {
       logger.warn(`[appt-card-request] charge-boundary payer re-check failed for visit ${scheduledServiceId} — not charging: ${payerRecheckErr.message}`);
@@ -4154,6 +4203,14 @@ module.exports = {
   secureVisitStillNeedsCard,
   finishVerifiedSecureCapture,
   STICKY_DISCLOSURE_VERSION,
+  RETURNING_ONETIME_COOLDOWN_DAYS,
+  evaluateReturningOneTimeCardAsk,
+  returningCardInviteWindow,
+  returningCustomerFlagSql,
+  preBudgetReturningCardlessOk,
+  applyReturningCardHistoryFilters,
+  applyReturningInviteDedupeFilters,
+  loadLockedCardInviteHistory,
   _test: {
     dateLineFor,
     resolveExemption,

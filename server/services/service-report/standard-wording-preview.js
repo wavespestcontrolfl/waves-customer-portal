@@ -20,6 +20,7 @@
  */
 
 const ActivityIndicators = require('./activity-indicators');
+const { technicianReportCustomerCopy } = require('./technician-report-copy');
 const { detectServiceLine } = require('./service-line-configs');
 const { canonicalProductId } = require('./report-identity-snapshot');
 
@@ -97,6 +98,38 @@ async function withDerivedWork(knex, { type, values, products, svc }) {
   return next;
 }
 
+const cleanOptionalText = (value, maxChars) => {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return maxChars ? trimmed.slice(0, maxChars) : trimmed;
+};
+
+const previewReportBody = (raw) => (
+  raw === OFFERED_WRITEUP ? OFFERED_WRITEUP : (technicianReportCustomerCopy(raw)?.body || null)
+);
+
+async function typedReportSnapshotPreview(knex, {
+  svc, serviceDate, profile, values: formValues, techScore = null, products = [],
+  technicianReportBody = null, photoSummary = null,
+}) {
+  const type = profile?.findingsType;
+  if (!type || !serviceDate || !formValues || typeof formValues !== 'object' || Array.isArray(formValues)) return null;
+  const values = await withDerivedWork(knex, { type, values: formValues, products, svc });
+  const { indicator, score } = scoreFor(type, values, techScore);
+  const { visitSequence, activity } = await activityFor(knex, svc, serviceDate, indicator, score);
+  return ActivityIndicators.buildTypedReportSnapshot({
+    projectType: type,
+    values,
+    serviceKey: profile.serviceKey || null,
+    serviceLabel: profile.serviceName || svc.service_type || null,
+    visitSequence,
+    activity,
+    photoSummary: cleanOptionalText(photoSummary, 600),
+    technicianReportBody: previewReportBody(technicianReportBody),
+  });
+}
+
 /**
  * The standard wording ({ headline, body }) the visit's report keeps for
  * these values, or null when the report would use a write-up (or the visit
@@ -104,23 +137,11 @@ async function withDerivedWork(knex, { type, values, products, svc }) {
  * (Eastern), or the scheduled day for a backdated closeout; products are the
  * form's product rows as the completion would submit them.
  */
-async function standardWordingPreview(knex, {
-  svc, serviceDate, profile, values: formValues, techScore = null, products = [],
-}) {
-  const type = profile?.findingsType;
-  if (!type || !serviceDate || !formValues || typeof formValues !== 'object' || Array.isArray(formValues)) return null;
-  const values = await withDerivedWork(knex, { type, values: formValues, products, svc });
-  const { indicator, score } = scoreFor(type, values, techScore);
-  const { visitSequence, activity } = await activityFor(knex, svc, serviceDate, indicator, score);
-  const todaysResult = ActivityIndicators.buildTypedReportSnapshot({
-    projectType: type,
-    values,
-    serviceKey: profile.serviceKey || null,
-    serviceLabel: profile.serviceName || svc.service_type || null,
-    visitSequence,
-    activity,
+async function standardWordingPreview(knex, args) {
+  const todaysResult = (await typedReportSnapshotPreview(knex, {
+    ...args,
     technicianReportBody: OFFERED_WRITEUP,
-  })?.todaysResult;
+  }))?.todaysResult;
   if (!todaysResult) return null;
   const headline = String(todaysResult.headline || '');
   const body = String(todaysResult.body || '');
@@ -128,4 +149,26 @@ async function standardWordingPreview(knex, {
   return { headline, body };
 }
 
-module.exports = { standardWordingPreview, OFFERED_WRITEUP };
+async function standardWordingRoutePayload(knex, { svc, serviceDate, profile, values, body }) {
+  const score = body?.activityScore;
+  const baseArgs = {
+    svc,
+    serviceDate,
+    profile,
+    values,
+    techScore: Number.isInteger(score) ? score : null,
+    products: body?.products,
+  };
+  if (body?.includeSnapshot === true) {
+    const typedReport = await typedReportSnapshotPreview(knex, {
+      ...baseArgs,
+      technicianReportBody: body?.technicianReportBody,
+      photoSummary: body?.photoSummary,
+    });
+    return typedReport ? { available: true, typedReport, serviceDate } : { available: false };
+  }
+  const wording = await standardWordingPreview(knex, baseArgs);
+  return wording ? { available: true, ...wording } : { available: false };
+}
+
+module.exports = { standardWordingPreview, typedReportSnapshotPreview, standardWordingRoutePayload, OFFERED_WRITEUP };

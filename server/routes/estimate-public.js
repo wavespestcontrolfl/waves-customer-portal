@@ -170,6 +170,7 @@ const { resolveLawnCareRecurringPlanByCount } = require('../services/self-bookin
 const { beforeYouBookBlock } = require('../services/estimate-before-you-book');
 const { mistingLayoutDocBlock } = require('../services/misting-layouts');
 const { roofPointsDocBlock } = require('../services/estimate-roof-points');
+const { exclusionStudioDocBlock } = require('../services/exclusion-studio-snapshot');
 const { noVisitLinePageBlock } = require('../services/estimate-no-visit-line');
 const { isMistingSystemIdentity, isMistingSelection, mistingCustomerFacts } = require('../utils/mosquito-misting-system');
 
@@ -1077,20 +1078,70 @@ function buildEstimateAskQueryLog({ estimateId, question, result = {} }) {
   };
 }
 
-// Map a one-time service name to the booking page's service id (matches PublicBookingPage SERVICES)
-function bookingServiceFor(name) {
-  const n = String(name || '').toLowerCase();
-  // Bora-Care is checked before termite/pest so a "Bora-Care Wood Treatment" (or
-  // "Termite Bora-Care") label routes the /book link + SMS to the Bora-Care visit
-  // instead of falling through to the Pest Control bucket.
-  if (n.includes('bora') || n.includes('borate')) return { id: 'bora_care', label: 'Bora-Care Wood Treatment Service' };
-  if (n.includes('lawn') || n.includes('turf') || n.includes('aeration') || n.includes('seed') || n.includes('weed')) return { id: 'lawn_care', label: 'Lawn Care' };
-  if (n.includes('mosquito')) return { id: 'mosquito', label: 'Mosquito Control' };
-  if (n.includes('tree') || n.includes('shrub') || n.includes('palm') || n.includes('ornamental')) return { id: 'tree_shrub', label: 'Tree & Shrub Service' };
-  if (n.includes('termite') || n.includes('wdo')) return { id: 'termite', label: 'Termite Inspection' };
-  if (n.includes('rodent') || n.includes('rat') || n.includes('mouse')) return { id: 'rodent', label: 'Rodent Control' };
-  return { id: 'pest_control', label: 'Pest Control' };
+// Map a one-time service name to the booking page's service id (matches PublicBookingPage SERVICES).
+// Two-visit auto-paired packages require a verified catalog key so 1-visit add-on labels never mint a $0 follow-up.
+const BOOKING_SERVICE_RULES = Object.freeze([
+  [/bora|borate/, { id: 'bora_care', label: 'Bora-Care Wood Treatment Service' }], [/\btick\b/, { id: 'tick_control', label: 'Tick Control Service' }],
+  [/mud\s*dauber/, { id: 'mud_dauber_removal', label: 'Mud Dauber Nest Removal' }], [/dead\s*(rodent|animal)/, { id: 'rodent_dead_animal_removal', label: 'Dead Rodent Removal & Odor Control' }],
+  [/web\s*sweep/, { id: 'area_addon_web_sweep', label: 'Web Sweep Service' }], [/fire\s*ant/, { id: 'area_addon_fire_ant_yard', label: 'Fire Ant Yard Treatment' }],
+  [/\bwdo\b/, { id: 'wdo_inspection', label: 'WDO Inspection Service' }], [/misting.*refill/, { id: 'mosquito_misting_refill', label: 'Mosquito Misting Refill' }],
+  [/misting.*(service|plan|maintenance)/, { id: 'mosquito_misting_service', label: 'Mosquito Misting Service Plan' }],
+  [/lawn.*knockdown|knockdown.*lawn/, { id: 'lawn_pest_knockdown', label: 'Lawn Pest Knockdown Service' }], [/rodent.*inspection/, { id: 'rodent_inspection', label: 'Rodent Inspection Service' }],
+  [/lawn|turf|aeration|seed|weed/, { id: 'lawn_care', label: 'Lawn Care' }], [/mosquito/, { id: 'mosquito', label: 'Mosquito Control' }],
+  [/tree|shrub|palm|ornamental/, { id: 'tree_shrub', label: 'Tree & Shrub Service' }], [/termite/, { id: 'termite', label: 'Termite Inspection' }], [/rodent|rat|mouse/, { id: 'rodent', label: 'Rodent Control' }],
+]);
+const BOOKING_SERVICE_BY_CATALOG_KEY = Object.freeze({
+  cockroach_control: { id: 'cockroach_control', label: 'Cockroach Treatment Service' }, german_roach: { id: 'german_roach', label: 'German Roach Cleanout Service' },
+  vehicle_german_roach: { id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' }, flea_tick: { id: 'flea_tick', label: 'Flea & Tick Treatment Service' },
+  lawn_care_one_time: { id: 'lawn_care', label: 'Lawn Care' },
+  ...Object.fromEntries(BOOKING_SERVICE_RULES.map(([, svc]) => [svc.id, svc])),
+});
+const itemCatalogKey = (item) => (typeof item === 'string' ? item : (item?.catalogServiceKey || (item?.service === 'flea_package' ? 'flea_tick' : '') || item?.serviceKey || item?.service_key || ''));
+function bookingServiceFor(name, itemOrCatalogKey = null) {
+  const src = Array.isArray(itemOrCatalogKey) ? itemOrCatalogKey[0] : itemOrCatalogKey;
+  const key = String(itemCatalogKey(src)).trim().toLowerCase();
+  if (key && BOOKING_SERVICE_BY_CATALOG_KEY[key]) return { ...BOOKING_SERVICE_BY_CATALOG_KEY[key] };
+  const hit = BOOKING_SERVICE_RULES.find(([re]) => re.test(String(name || '').toLowerCase()));
+  return hit ? { ...hit[1] } : { id: 'pest_control', label: 'Pest Control' };
 }
+const knownCatalogKey = (k) => (k && BOOKING_SERVICE_BY_CATALOG_KEY[String(k).trim().toLowerCase()] ? k : null);
+const lineCatalogKeyFor = (lines, svc) => {
+  const hit = lines.find((l) => (!svc || l?.service === svc) && knownCatalogKey(itemCatalogKey(l)));
+  return hit ? itemCatalogKey(hit) : null;
+};
+function recoveredOneTimeLawnCatalogKey(estData, src) {
+  if (!src || typeof src !== 'object' || src.service !== 'one_time_lawn') return null;
+  const label = String(src.label || src.name || '');
+  if (/\blawn\s+pest\s+knockdown\b/i.test(label)) return 'lawn_pest_knockdown';
+  const directType = String(src.treatmentType || '').trim().toLowerCase();
+  if (directType) return directType === 'pest' ? 'lawn_pest_knockdown' : 'lawn_care_one_time';
+  const authRows = (normalizeOneTimeBreakdown(estData).items || []).filter((r) => r.service === 'one_time_lawn');
+  if (authRows.length === 1) {
+    const authKey = knownCatalogKey(authRows[0].catalogServiceKey);
+    if (authKey) return authKey;
+    return authRows[0].treatmentType === 'pest' ? 'lawn_pest_knockdown' : 'lawn_care_one_time';
+  }
+  return 'lawn_care_one_time';
+}
+const recoveredCatalogKey = (estData, itemOrList) => {
+  const src = Array.isArray(itemOrList) ? itemOrList[0] : itemOrList;
+  const direct = itemCatalogKey(src);
+  if (knownCatalogKey(direct)) return direct;
+  const lawnKey = recoveredOneTimeLawnCatalogKey(estData, src);
+  if (lawnKey) return lawnKey;
+  const lines = [estData?.engineResult?.lineItems, estData?.lineItems].filter(Array.isArray).flat();
+  return lineCatalogKeyFor(lines, src?.service) || estData?.inputs?.pestInitialRoach?.catalogServiceKey || direct || itemOrList;
+};
+async function isOneTimeFunnelKeyBookable(serviceId, ctx = {}) {
+  const policy = require('../services/scheduling/service-booking-policy');
+  const items = [Array.isArray(ctx.itemOrList) ? ctx.itemOrList : [ctx.itemOrList], ctx.estData?.engineResult?.lineItems, ctx.estData?.lineItems].flat();
+  if (policy.hasOfficeOnlyWizardQuote(items, `${ctx.label || ''} ${ctx.estimate?.service_interest || ''}`)) return false;
+  const catalogKeys = { bora_care: 'bora_care', ...policy.UNLOCKED_FUNNEL_CATALOG_KEYS };
+  return !catalogKeys[serviceId] || policy.isSelfBookingCatalogBookable(db, { serviceKey: serviceId, catalogKeys });
+}
+const isLiveShortCode = (row) => Boolean(row?.code && (!row.expires_at || new Date(row.expires_at).getTime() > Date.now()));
+const shouldSendOneTimeAcceptSms = ({ billByInvoice, treatAsOneTime, catalogDisabled, acceptSmsPhone, customerId, bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow }) => Boolean(!billByInvoice && treatAsOneTime && !catalogDisabled && require('../services/estimate-multihour-sms').hasOneTimeAcceptNoticeChannel({ acceptSmsPhone, customerId, bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow }));
+const withCatalogBookingFallback = (payload, catalogDisabled) => (catalogDisabled && payload.nextStep === 'book_one_time' ? { ...payload, nextStep: 'office_schedule' } : payload);
 
 // Customer-facing service name for the post-booking confirmation SMS.
 // Prefer the specific one-time service the customer actually scheduled
@@ -7872,7 +7923,7 @@ ${shellTopBar()}
         <div class="existing-appt-sub">${escapeHtml(existingAppointment.serviceType || pageCopy.aggregateDayLabel || 'Service visit')}</div>
       </div>
     ` : `
-      <p class="card-sub">${escapeHtml(pageCopy.bookingSubhead)}</p>
+      ${require('../services/onsite-assessment-treat-today').renderPublicTreatTodayHtml(est.onsiteAssessmentOffer)}<p class="card-sub">${escapeHtml(pageCopy.bookingSubhead)}</p>
       <div id="payment-setup-summary" class="payment-setup-summary" style="display:none">
         <div class="payment-setup-summary-main">
           <div class="payment-setup-summary-kicker">Selected invoice option</div>
@@ -8291,7 +8342,7 @@ ${shellQuestionsBar()}
   // Shared state for the booking card. Each step transitions the visible
   // sub-section. Reservation auto-expires server-side after 15 min; the
   // client countdown is cosmetic but matches the backend hold.
-  const EXISTING_APPOINTMENT_ID = ${safeJsonForScript(existingAppointment?.id || null)};
+  const EXISTING_APPOINTMENT_ID = ${safeJsonForScript(existingAppointment?.id || null)}; const ONSITE_TREAT_TODAY_ID = ${safeJsonForScript(require('../services/onsite-assessment-treat-today').legacyOfferId(est))}; let selectedTreatTodayId = null;
   const bookingState = {
     selectedSlotId: null,
     selectedSlotLabel: null,
@@ -9006,7 +9057,7 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
     bookingState.countdownTimer = setInterval(tick, 1000);
   }
 
-  function cancelReservation() {
+  function cancelReservation() { if (typeof exitTreatTodayMode === 'function' && selectedTreatTodayId) exitTreatTodayMode(false);
     if (bookingState.countdownTimer) { clearInterval(bookingState.countdownTimer); bookingState.countdownTimer = null; }
     bookingState.reserveAttemptId += 1;
     bookingState.isReserving = false;
@@ -9138,7 +9189,7 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
       if (EXISTING_APPOINTMENT_ID) {
         payload.existingAppointmentId = EXISTING_APPOINTMENT_ID;
         delete payload.slotId;
-      }
+      } else applyTreatTodayToPayload(payload);
       if (bookingState.serviceMode === 'recurring' && DEFAULT_RECURRING_FREQUENCY) {
         payload.selectedFrequency = DEFAULT_RECURRING_FREQUENCY;
       }
@@ -9177,7 +9228,7 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
         setTimeout(() => location.replace(next.toString()), 1200);
         return;
       }
-      if (r.status === 409) {
+      if (handleTreatTodayAccept409(r, data, btn)) return; if (r.status === 409) {
         toast(/expired|no active reservation/i.test(data.error || '')
           ? 'Reservation expired — pick another time.'
           : 'Slot conflict — pick another time.');
@@ -9210,7 +9261,7 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
           if (EXISTING_APPOINTMENT_ID) pickExistingAppointmentPref(b.dataset.payPref);
           else pickPaymentPref(b.dataset.payPref);
         });
-      });
+      }); ${require('../services/onsite-assessment-treat-today').renderPublicTreatTodayScript()}
   document.querySelectorAll('[data-payment-setup]').forEach((b) => {
     b.addEventListener('click', () => choosePaymentSetup(b.dataset.paymentSetup));
   });
@@ -9960,8 +10011,7 @@ async function handleEstimateView(req, res, next) {
     // legacy page reads that 409 as a slot conflict, so the customer would pick time after time into the same
     // refusal (codex pre-push P1). An accept-active plan quote therefore always gets the React view, like the forces
     // above (holdback excluded, the /api/estimates mount redirects). The mint never sets use_v2_view.
-    const planQuoteForcesReactView = isEstimateAcceptActive(estimate)
-      && (estimate.source === 'plan_restart' || estimate.source === 'plan_start');
+    const planQuoteForcesReactView = planOrSameDayCreditForcesReactView(estimate, estData);
     // Multi-hour jobs (>2h) approve slotless on the React view; the legacy HTML
     // renderer hides payment controls until a slot is selected, which dead-ends
     // customers when /available-slots returns empty multiHourManualScheduling.
@@ -10263,7 +10313,7 @@ async function handleEstimateView(req, res, next) {
       }
     }
 
-    let rateReviewTermsRendered = false;
+    let rateReviewTermsRendered = false; const onsiteLegacyProp = await require('../services/onsite-assessment-treat-today').legacyViewProp(db, { estimate, estData, linkedAppointment });
     const legacyGreetingFirstName = await resolveEstimateGreetingFirstName(estimate, contact);
     const renderLegacyPage = (renderOpts = {}) => renderEstimatePageHtml(req.params.token, {
       id: estimate.id,
@@ -10297,7 +10347,7 @@ async function handleEstimateView(req, res, next) {
       pricingFrequencies: Array.isArray(pricingBundleForView?.frequencies)
         ? stripInternalMarginFieldsDeep(pricingBundleForView.frequencies)
         : [],
-      existingAppointment: shapeLinkedAppointment(linkedAppointment),
+      existingAppointment: shapeLinkedAppointment(linkedAppointment), ...onsiteLegacyProp,
       depositPolicy: depositPolicyForView.enforced ? {
         enforced: true,
         required: depositPolicyForView.required,
@@ -10577,6 +10627,54 @@ function logAcceptRefusals(req, res, next) {
   next();
 }
 
+function sanitizeAcceptContactFields(body = {}) {
+  const { value: sanitizedContactLastName, error: lastNameErr } = sanitizeContactLastName(body?.contactLastName);
+  if (lastNameErr) return { error: lastNameErr };
+  const { value: sanitizedContactFirstName, error: firstNameErr } = sanitizeContactFirstName(body?.contactFirstName);
+  if (firstNameErr) return { error: firstNameErr };
+  const { value: sanitizedContactEmail, error: emailErr } = sanitizeContactEmail(body?.contactEmail);
+  if (emailErr) return { error: emailErr };
+  return { sanitizedContactLastName, sanitizedContactFirstName, sanitizedContactEmail };
+}
+
+function validateAcceptPreflightConflicts({
+  treatTodayAssessmentId, slotId, existingAppointmentId, preflightMultiHour,
+  estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference,
+}) {
+  const onsiteSvc = require('../services/onsite-assessment-treat-today');
+  const check = onsiteSvc.validateTreatTodayAcceptRequest({
+    treatTodayAssessmentId, slotId, existingAppointmentId, estimate, estData,
+    billByInvoice, isCommercialAccept, paymentMethodPreference,
+  });
+  if (check.refuse) return { status: check.status, body: check.body };
+  if (treatTodayAssessmentId && preflightMultiHour?.multiHourOfficeSchedule) {
+    return { status: 409, body: { error: 'Your tech has left — please pick a day below.', code: 'ONSITE_ASSESSMENT_UNAVAILABLE' } };
+  }
+  return null;
+}
+
+async function retireDroppedSetupIntentOnStaffQuoteChange(estimate, body) {
+  const droppedSetupIntentId = typeof body?.recurringCardSetupIntentId === 'string'
+    ? body.recurringCardSetupIntentId.trim() : '';
+  if (!droppedSetupIntentId) return null;
+  try {
+    await retireOrDenyDroppedCapture(estimate, droppedSetupIntentId);
+    return null;
+  } catch (retireErr) {
+    return { status: 503, body: { error: retireErr.message, code: retireErr.code || 'RECURRING_CARD_RETIRE_FAILED' } };
+  }
+}
+
+function validateAnnualPrepayAppointment({ annualPrepaySelected, billByInvoice, slotId, existingAppointmentId, treatTodayAssessmentId, isCommercialAccept, estimate }) {
+  if (annualPrepaySelected && billByInvoice) return { status: 400, body: { error: 'annual prepay is not available for invoice-mode estimates' } };
+  if (!annualPrepaySelected || slotId || existingAppointmentId || treatTodayAssessmentId || isCommercialAccept) return null;
+  const allowSlotlessTermiteSignBeforePay = require('../services/estimate-converter')
+    .isTermiteAnnualSignBeforePayAccept(estimate, parseEstimateDataSafe(estimate), 'prepay_annual')
+    && require('../services/pricing-engine/service-duration')
+      .evaluateMultiHourOfficeSchedule(estimate, null, { serviceMode: 'recurring' }).multiHourOfficeSchedule;
+  return allowSlotlessTermiteSignBeforePay ? null : { status: 400, body: { error: 'annual prepay requires selecting a service appointment first' } };
+}
+
 router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req, res, next) => {
   // A captured SetupIntent a reloadable in-transaction refusal drops: retired
   // AFTER the transaction rolls back (never Stripe I/O under the row locks, and
@@ -10680,15 +10778,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       // quote, so retire the intent this request submits first, as the park above does (codex
       // pre-push P0): a later accept of this estimate must never enroll the discarded card. Stripe
       // unable to confirm = the existing 503, and the tab keeps its intent.
-      const droppedSetupIntentId = typeof req.body?.recurringCardSetupIntentId === 'string'
-        ? req.body.recurringCardSetupIntentId.trim() : '';
-      if (droppedSetupIntentId) {
-        try {
-          await retireOrDenyDroppedCapture(estimate, droppedSetupIntentId);
-        } catch (retireErr) {
-          return res.status(503).json({ error: retireErr.message, code: retireErr.code || 'RECURRING_CARD_RETIRE_FAILED' });
-        }
-      }
+      const retireFail = await retireDroppedSetupIntentOnStaffQuoteChange(estimate, req.body);
+      if (retireFail) return res.status(retireFail.status).json(retireFail.body);
       return res.status(409).json({ error: staffChangedQuote.message, code: staffChangedQuote.code });
     }
     // Florida consumer notice (Rule 5E-14.105(1)): an estimate with a termite line is not
@@ -10709,18 +10800,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // deployed must still be able to accept; the client enforces required)
     // and email is optional by design. The gap verdict, the estimate write
     // and the customer fills all happen inside the accept transaction below.
-    const { value: sanitizedContactLastName, error: contactLastNameError } = sanitizeContactLastName(req.body?.contactLastName);
-    if (contactLastNameError) {
-      return res.status(400).json({ error: contactLastNameError.message, code: contactLastNameError.code });
-    }
-    const { value: sanitizedContactFirstName, error: contactFirstNameError } = sanitizeContactFirstName(req.body?.contactFirstName);
-    if (contactFirstNameError) {
-      return res.status(400).json({ error: contactFirstNameError.message, code: contactFirstNameError.code });
-    }
-    const { value: sanitizedContactEmail, error: contactEmailError } = sanitizeContactEmail(req.body?.contactEmail);
-    if (contactEmailError) {
-      return res.status(400).json({ error: contactEmailError.message, code: contactEmailError.code });
-    }
+    const { sanitizedContactLastName, sanitizedContactFirstName, sanitizedContactEmail, error: contactLastNameError } = sanitizeAcceptContactFields(req.body);
+    if (contactLastNameError) return res.status(400).json({ error: contactLastNameError.message, code: contactLastNameError.code });
     // Only the fields the server itself flags as gaps are ever written —
     // the same verdict /data advertised, recomputed INSIDE the accept
     // transaction on the locked row (codex #5102 r1 P0, r4 P2): a crafted
@@ -10822,8 +10903,10 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // a transaction if the payload is malformed.
     const slotId = req.body && typeof req.body.slotId === 'string' ? req.body.slotId.trim() : '';
     const existingAppointmentId = req.body && typeof req.body.existingAppointmentId === 'string' ? req.body.existingAppointmentId.trim() : '';
+    const onsiteTreatSvc = require('../services/onsite-assessment-treat-today');
+    const treatTodayAssessmentId = onsiteTreatSvc.extractAcceptId(req.body);
     if (slotId && existingAppointmentId) {
-      return res.status(400).json({ error: 'Choose either a new slot or the existing appointment, not both' });
+      return res.status(400).json({ error: 'Cannot specify both slotId and existingAppointmentId' });
     }
     const paymentMethodPreference = normalizeAcceptPaymentMethodPreference(req.body?.paymentMethodPreference);
     // Billing term is a separate concept from payment method. "prepay_annual"
@@ -10867,25 +10950,17 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // resolveEstimateInvoiceMode): no visit to book, so accept creates the
     // invoice directly with no slot, no card hold, no booking SMS.
     const billByInvoice = resolveEstimateInvoiceMode(estimate);
-    if (annualPrepaySelected && billByInvoice) {
-      return res.status(400).json({ error: 'annual prepay is not available for invoice-mode estimates' });
-    }
-    if (annualPrepaySelected && !slotId && !existingAppointmentId && !isCommercialAccept) {
-      const allowSlotlessTermiteSignBeforePay = require('../services/estimate-converter')
-        .isTermiteAnnualSignBeforePayAccept(estimate, parseEstimateDataSafe(estimate), 'prepay_annual')
-        && require('../services/pricing-engine/service-duration')
-          .evaluateMultiHourOfficeSchedule(estimate, null, { serviceMode: 'recurring' }).multiHourOfficeSchedule;
-      if (!allowSlotlessTermiteSignBeforePay) {
-        return res.status(400).json({ error: 'annual prepay requires selecting a service appointment first' });
-      }
-    }
+    const treatTodayEarlyErr = validateAcceptPreflightConflicts({ treatTodayAssessmentId, slotId, existingAppointmentId, preflightMultiHour: null, estimate, estData: parseEstimateDataSafe(estimate), billByInvoice, isCommercialAccept, paymentMethodPreference });
+    if (treatTodayEarlyErr) return res.status(treatTodayEarlyErr.status).json(treatTodayEarlyErr.body);
+    const annualPrepayErr = validateAnnualPrepayAppointment({ annualPrepaySelected, billByInvoice, slotId, existingAppointmentId, treatTodayAssessmentId, isCommercialAccept, estimate });
+    if (annualPrepayErr) return res.status(annualPrepayErr.status).json(annualPrepayErr.body);
     // A plan-start quote (GATE_PORTAL_PLAN_START) is the portal card's booking path: its accept
     // must carry the visit it books, a held slot or the appointment the page shows, so it never
     // starts a plan with no visit (codex pre-push r23 P1). The page asks for a slot first
     // (standard_slot_pick); this refuses a slotless request and leaves the quote open. Both ids
     // are verified below as on every accept.
     if (estimate.source === 'plan_start' && !slotId && !existingAppointmentId) {
-      const planStartMultiHour = require('../services/pricing-engine/service-duration')
+      const planStartMultiHour = Boolean(treatTodayAssessmentId) || require('../services/pricing-engine/service-duration')
         .evaluateMultiHourOfficeSchedule(estimate, null, { serviceMode }).multiHourOfficeSchedule;
       if (!planStartMultiHour) {
         return res.status(400).json({ error: 'Pick a visit time to start your plan.', code: 'plan_start_slot_required' });
@@ -10967,7 +11042,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     if (slotId && isRodentGuaranteeOnlyEstimate(estimate, estData)) {
       return res.status(409).json({ error: 'No appointment is needed for this renewal — accept without selecting a slot.' });
     }
-    const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
+    const { evaluateMultiHourOfficeSchedule, buildMultiHourHoldRefusalBody } = require('../services/pricing-engine/service-duration');
     const preflightServiceMode = (requestedOneTime || isStructuralOneTimeOnlyEstimate(estData, estimate)) ? 'one_time' : 'recurring';
     const preflightCadences = req.body?.serviceCadences && typeof req.body.serviceCadences === 'object' && !Array.isArray(req.body.serviceCadences)
       ? req.body.serviceCadences
@@ -10983,14 +11058,10 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           ? { firstVisitService: req.body.firstVisitService.trim().toLowerCase() } : {}),
       })
       : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
+    const treatTodayMultiHourErr = validateAcceptPreflightConflicts({ treatTodayAssessmentId, slotId: '', existingAppointmentId: '', preflightMultiHour, estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference });
+    if (treatTodayMultiHourErr) return res.status(treatTodayMultiHourErr.status).json(treatTodayMultiHourErr.body);
     if (slotId && preflightMultiHour.multiHourOfficeSchedule) {
-      return res.status(409).json({
-        error: 'Because this service takes over 2 hours, approve online and our office will call to schedule your dedicated time block.',
-        multiHourManualScheduling: true,
-        ...(preflightMultiHour.slotMinutes || preflightMultiHour.onSiteMinutes
-          ? { estimatedMinutes: preflightMultiHour.slotMinutes || preflightMultiHour.onSiteMinutes } : {}),
-        ...(preflightMultiHour.multiDay ? { multiDay: true } : {}),
-      });
+      return res.status(409).json(buildMultiHourHoldRefusalBody(preflightMultiHour));
     }
     if (existingAppointmentId
       && (isRodentGuaranteeOnlyEstimate(estimate, estData)
@@ -11023,13 +11094,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             commercialManualScheduling: true,
           });
         }
-        return res.status(409).json({
-          error: 'Because this service takes over 2 hours, approve online and our office will call to schedule your dedicated time block.',
-          multiHourManualScheduling: true,
-          ...(preflightMultiHour.slotMinutes || preflightMultiHour.onSiteMinutes
-            ? { estimatedMinutes: preflightMultiHour.slotMinutes || preflightMultiHour.onSiteMinutes } : {}),
-          ...(preflightMultiHour.multiDay ? { multiDay: true } : {}),
-        });
+        return res.status(409).json(buildMultiHourHoldRefusalBody(preflightMultiHour));
       }
     }
     // Adoption eligibility runs under the CONTRACT's service modes, exactly
@@ -11097,7 +11162,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     ) {
       return res.status(409).json({ error: 'existing appointment belongs to a different customer' });
     }
-    const estimateForPricing = estData === rawEstData ? estimate : { ...estimate, estimate_data: estData };
+    const { estDataForPricing, estimateForPricing } = await require('../services/pricing-engine/exclusion-pricing-v2').resolveExpiredSameDayPricingContext(estData, rawEstData, estimate, { strictDiscountReplay: true });
     const pricingBundle = await buildPricingBundle(estimateForPricing);
     // Frozen-restart cadence rule (GH r22 P1, relaxing the r21 guard): the
     // estimate page ALWAYS serializes selectedFrequency — it falls back to
@@ -11155,7 +11220,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       recurringSvcList = recurringSvcList.filter((svc) => isPestServiceName(svc?.name || svc?.label || svc?.service));
     }
     const isOneTimeOnly = isStructuralOneTimeOnlyEstimate(estData, estimate);
-    const oneTimeChoicePrice = resolveAcceptOneTimeTotal(estimate, pricingBundle);
+    const oneTimeChoicePrice = resolveAcceptOneTimeTotal(estimateForPricing, pricingBundle);
     const canChooseOneTime = !!estimate.show_one_time_option && oneTimeChoicePrice > 0;
     if (requestedOneTime && !isOneTimeOnly && !canChooseOneTime) {
       return res.status(400).json({ error: 'one-time option is not available for this estimate' });
@@ -11168,7 +11233,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     const treatAsOneTime = isOneTimeOnly || serviceMode === 'one_time';
     // Area add-ons are booked and billed only by the one-time accept; a recurring-mode accept would convert the
     // plan and drop the sold add-on. Refused before any write (the staff books it by hand): the 409 below.
-    assertAreaAddOnsAcceptedOneTime(estimate, treatAsOneTime);
+    assertAreaAddOnsAcceptedOneTime(estimate, treatAsOneTime); require('../services/pricing-engine/exclusion-pricing-v2').assertNoSameDayCreditDrift(estData, estimate, req.body);
 
     // Acceptance terms scope (codex #5434 r1 P0): the record must carry the
     // Services line this tab rendered. Re-derived here from the SAME rule
@@ -11251,6 +11316,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       })
       : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
     const multiHourOfficeSchedule = multiHourAcceptCheck.multiHourOfficeSchedule === true;
+    const treatTodayAcceptMhErr = validateAcceptPreflightConflicts({ treatTodayAssessmentId, slotId: '', existingAppointmentId: '', preflightMultiHour: { multiHourOfficeSchedule }, estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference });
+    if (treatTodayAcceptMhErr) return res.status(treatTodayAcceptMhErr.status).json(treatTodayAcceptMhErr.body);
     const multiHourMinutes = multiHourAcceptCheck.slotMinutes || multiHourAcceptCheck.onSiteMinutes || null;
     const multiHourMultiDay = multiHourAcceptCheck.multiDay === true;
 
@@ -11297,11 +11364,11 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // bill-by-invoice create, and the post-accept refund sweep so all three agree.
     const acceptLinkedSsId = (existingAppointmentId && existingAppointmentRow?.id)
       ? String(existingAppointmentRow.id)
-      : (slotId ? null : await linkedScheduledServiceId(estimate));
+      : ((slotId || treatTodayAssessmentId) ? null : await linkedScheduledServiceId(estimate));
     // A sold area add-on needs a visit to ride on: the /book fallback link creates none of its add-on rows.
     // A visit only linked to the estimate (the fallback above) is financial scope, not an adopted visit: it gets no add-on rows,
     // so it does not count. The page sends existingAppointmentId for a visit it shows.
-    assertAreaAddOnsHaveAppointment(estimate, Boolean(slotId || existingAppointmentId));
+    assertAreaAddOnsHaveAppointment(estimate, Boolean(slotId || existingAppointmentId || treatTodayAssessmentId));
     // resolveDepositPolicyForEstimate adds the LIVE plan-customer fallback
     // (legacy customer-linked estimates have no membershipSnapshot) and
     // oneTimeUninvoiced forces a booking on one-time pay-at-visit accepts —
@@ -11377,7 +11444,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // no per-job payer); existing-appointment accepts use the validated id.
     let recurringCardScopeUncertain = false;
     let recurringCardScopeSsId = acceptLinkedSsId;
-    if (!slotId && !existingAppointmentId && !acceptLinkedSsId) {
+    if (!slotId && !existingAppointmentId && !treatTodayAssessmentId && !acceptLinkedSsId) {
       try {
         recurringCardScopeSsId = await linkedScheduledServiceId(estimate, null, { strict: true });
       } catch (err) {
@@ -11534,7 +11601,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // client. Enforced for EVERY one-time accept while the flag is on (card is
     // how you book), regardless of which payment preference the client sent.
     if (cardHoldPolicy.required) {
-      if (!slotId && !existingAppointmentId) {
+      if (!slotId && !existingAppointmentId && !treatTodayAssessmentId) {
         return res.status(400).json({
           error: 'Please pick your appointment so we can hold it with a card',
           code: 'APPOINTMENT_REQUIRED',
@@ -11596,7 +11663,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     }
     const paymentPreferenceError = validateRecurringSlotPaymentPreference({
       slotId,
-      existingAppointmentId,
+      existingAppointmentId: existingAppointmentId || treatTodayAssessmentId,
       treatAsOneTime,
       billByInvoice,
       paymentMethodPreference,
@@ -12427,6 +12494,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           const { acquireScheduledInvoiceMintLock } = require('../services/scheduled-invoice-mint');
           await acquireScheduledInvoiceMintLock(trx, existingAppointmentRow.id);
         }
+        await onsiteTreatSvc.maybeAcquireMintLock(trx, treatTodayAssessmentId);
       }
       // Rung 6 (scheduling/occupancy.js ORDERING CONTRACT — r21/r22): an
       // existing customer's accept graduates a held slot / books visits, so
@@ -12482,7 +12550,10 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       // #3750): the authority this price carried when it was locked, read
       // from the row this CAS update locks — the pricing-authority gate
       // recognizes a LOCKED sibling only through it.
-      nextEstimateData = { ...(nextEstimateData || {}), pricingAuthorityAtLock: String(estimate.pricing_authority || 'NULL').toUpperCase() };
+      const acceptedFirstVisit = typeof req.body?.firstVisitService === 'string' && req.body.firstVisitService.trim()
+        ? req.body.firstVisitService.trim().toLowerCase()
+        : null;
+      nextEstimateData = { ...(nextEstimateData || {}), pricingAuthorityAtLock: String(estimate.pricing_authority || 'NULL').toUpperCase(), ...(multiHourOfficeSchedule ? { multiHourOfficeSchedule: true, ...(acceptedFirstVisit ? { acceptedFirstVisitService: acceptedFirstVisit } : {}) } : {}) };
       if (nextEstimateData) {
         // Freeze the RENDERED setup fee at acceptance (PR #3476, Codex
         // r10 P1): a fee-less stored snapshot is repaired WITH the fee at
@@ -12547,7 +12618,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         : estimateForPricing;
       if (treatAsOneTime && effectiveOneTimeTotal > 0 && Number(estimate.onetime_total || 0) !== effectiveOneTimeTotal) {
         acceptedUpdates.onetime_total = effectiveOneTimeTotal;
-      }
+      } require('../services/pricing-engine/exclusion-pricing-v2').applyExpiredSameDayCreditToAcceptUpdates(estData, estimate, estDataForPricing, oneTimeChoicePrice, acceptedUpdates);
       let planOfferFrom = null;
       // LIVE call-linkage + marker revalidation INSIDE the money-bearing
       // transaction (codex P0, PR #3304 r26): the call processor can have
@@ -12660,7 +12731,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         // retired after the rollback, as the plan re-check below does.
         const lockedQuoteRefusal = require('../services/cancellation-resolution/restart').staffChangedQuoteRefusal({
           ...estimate, bill_by_invoice: freshLinkRow?.bill_by_invoice, show_one_time_option: freshLinkRow?.show_one_time_option,
-        });
+        }); require('../services/pricing-engine/exclusion-pricing-v2').assertNoSameDayCreditDrift(freshLinkData, freshLinkRow, req.body);
         if (lockedQuoteRefusal) {
           if (recurringCardVerification?.ok && recurringCardVerification.setupIntentId) {
             droppedCaptureToRetire = { estimate, setupIntentId: recurringCardVerification.setupIntentId };
@@ -13756,6 +13827,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           });
         }
       }
+      const onsiteOut = await onsiteTreatSvc.maybeAcceptVisit1(trx, { treatTodayAssessmentId, estimate: acceptedEstimateForScheduling, estData: acceptedEstDataForPricing, customerId, selectedFrequency: acceptedSchedulingFrequencyKey, treatAsOneTime, paymentMethodPreference, visitEstimatedPrice, isTermiteAnnualSignBeforePay });
+      const { assessment: onsiteTreatTodayAssessment, freshVisit1: onsiteTreatTodayVisit } = onsiteOut;
+      reservationCommitted = reservationCommitted || onsiteOut.committed;
 
       // Record the one-time card hold atomically with the booking. The pm id
       // is frozen onto the hold row here (inside the accept transaction) so the
@@ -13768,7 +13842,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         // the accept back) rather than commit a holdless one-time booking — e.g.
         // an email-only lead where customerId never resolved and the slot commit
         // was skipped.
-        const heldAppointmentId = acceptedAppointmentsToRegister[0]?.id || null;
+        const heldAppointmentId = acceptedAppointmentsToRegister[0]?.id || onsiteTreatTodayVisit?.id || null;
         if (!customerId || !reservationCommitted || !heldAppointmentId) {
           throw estimateAcceptError('Could not hold your appointment — please pick a time and try again');
         }
@@ -13985,7 +14059,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         await require('../services/estimate-manual-acceptance').assertNoExistingPlanForPrepay(
           trx,
           {
-            bookedAppointmentIds: rowIds(capacityHold, existingAppointmentRow),
+            bookedAppointmentIds: rowIds(capacityHold, existingAppointmentRow, onsiteTreatTodayVisit),
             createdCustomerId: customerCreatedThisAccept ? customerId : null,
           },
           { ...estimate, customer_id: customerId, estimate_data: estData },
@@ -15141,6 +15215,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         customerId,
         reservationCommitted,
         acceptedAppointmentsToRegister,
+        onsiteTreatTodayAssessment,
+        onsiteTreatTodayVisit,
         invoiceMode: invoiceModeResult,
         invoiceId: invoiceIdResult,
         invoiceAmount: invoiceAmountResult,
@@ -15176,7 +15252,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       throw txErr;
     });
 
-    const { customerId, reservationCommitted } = txResult;
+    const { customerId, reservationCommitted, onsiteTreatTodayAssessment, onsiteTreatTodayVisit } = txResult;
+    await onsiteTreatSvc.maybeFinalizeAfterAccept({ assessment: onsiteTreatTodayAssessment, freshVisit1: onsiteTreatTodayVisit, estimate, customerId });
     // Post-commit, same as the call-capture backfill: the customer now has
     // an email, so open customer_email_missing review cards are settled.
     // Best-effort — a miss leaves them for the nightly auto-resolve sweep.
@@ -16533,20 +16610,13 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // via InvoiceService.sendViaSMS later (pay link, not onboarding /
     // booking link) — so skip this branch entirely when bill_by_invoice
     // is set to avoid a double-text.
-    let bookingUrl = null;
-    let oneTimeBookingService = null;
+    let bookingUrl = null; let oneTimeBookingService = null; let oneTimeCatalogDisabled = false;
     const confirmedAppointmentRow = reservationRow || (existingAppointmentId ? existingAppointmentRow : null);
     if (treatAsOneTime && !billByInvoice && !reservationCommitted && !multiHourOfficeSchedule) {
-      oneTimeBookingService = bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '');
-      // estimate_id carries the estimate correlation into the /book flow so
-      // the resulting scheduled_services row gets source_estimate_id stamped —
-      // without it a booking completed through this link is invisible to the
-      // already-accepted retry rebuild, which would keep answering
-      // book_one_time and enable duplicate appointments. Identity/pricing are
-      // unaffected: /book treats a bare estimate_id (no estimate_token HMAC)
-      // as correlation only.
+      oneTimeBookingService = bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '', recoveredCatalogKey(estData, oneTimeList[0]));
+      oneTimeCatalogDisabled = !(await isOneTimeFunnelKeyBookable(oneTimeBookingService.id, { label: acceptedOneTimeServiceLabel, itemOrList: oneTimeList, estData, estimate }));
       const longBookingUrl = `https://portal.wavespestcontrol.com/book?service=${oneTimeBookingService.id}&source=estimate-accept&estimate_id=${estimate.id}${acceptBookingGateToken(estimate)}`;
-      bookingUrl = await shortenOrPassthrough(longBookingUrl, {
+      bookingUrl = oneTimeCatalogDisabled ? null : await shortenOrPassthrough(longBookingUrl, {
         kind: 'booking',
         entityType: 'estimates',
         entityId: estimate.id,
@@ -16590,10 +16660,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // reaches the email. A customer-less accept has no prefs/email row to
     // resolve, so it still needs a phone to enter. (The annual-prepay
     // acceptance text lives AFTER the invoice delivery below.)
-    if (!billByInvoice && treatAsOneTime && (acceptSmsPhone || customerId)) {
+    if (!onsiteTreatTodayVisit && shouldSendOneTimeAcceptSms({ billByInvoice, treatAsOneTime, catalogDisabled: oneTimeCatalogDisabled, acceptSmsPhone, customerId, bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow })) {
       try {
-        if (treatAsOneTime) {
-          const primarySvc = oneTimeBookingService || bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '');
+          const primarySvc = oneTimeBookingService || bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '', recoveredCatalogKey(estData, oneTimeList[0]));
           const confirmedServiceLabel = confirmationServiceLabel(oneTimeList, estimate, acceptedOneTimeServiceLabel || primarySvc.label);
           if (bookingUrl && !acceptSmsPhone) {
             // Booking link rides SMS only; the onboarding email above
@@ -16644,6 +16713,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
                 logger.info(`[estimate-accept] One-time booking SMS sent for estimate ${estimate.id} - ${primarySvc.label}`);
               }
             }
+          } else if (require('../services/estimate-multihour-sms').shouldSendMultiHourHoldSms({ bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow })) {
+            await require('../services/estimate-multihour-sms').sendMultiHourHoldSms({ estimate, customerId, firstName, serviceLabel: confirmedServiceLabel, acceptSmsPhone, contactDeclinesText, sendCustomerMessage, contactPhoneSmsTrust: require('../services/contact-notification-prefs').contactPhoneSmsTrust, logger });
           } else {
             const scheduledDate = dateOnly(confirmedAppointmentRow?.scheduled_date);
             const serviceDate = scheduledDate
@@ -16783,7 +16854,6 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
               },
             });
           }
-        }
         // Annual prepay: the acceptance text is sent AFTER the invoice
         // delivery below (post-credit amount, delivery-confirmed).
         // Standard recurring accepts no longer send a separate acceptance SMS;
@@ -17201,7 +17271,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         firstVisitBooked: acceptedFirstVisit.firstVisitBooked,
         billingVisitDate: acceptedFirstVisit.billingVisitDate,
         multiHourOfficeSchedule,
-        multiHourMinutes,
+        multiHourMinutes, multiHourReason: multiHourAcceptCheck.officeScheduleReason,
         multiHourMultiDay,
       });
       // bell: true \u2014 accepted estimates must ring the admin bell even under
@@ -17268,7 +17338,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     res.json({
       ...(acceptReferral ? { referral: acceptReferral } : {}),
       ...(acceptPromoCode ? { promoCode: acceptPromoCode } : {}),
-      ...buildAcceptSuccessPayload({
+      ...withCatalogBookingFallback(buildAcceptSuccessPayload({
       invoiceMode,
       invoiceLinkDelivered,
       invoiceId,
@@ -17303,7 +17373,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         : null,
       prepayCoveredByCredit: prepayAutoCharge?.coveredByCredit === true,
       setupFeeAfterFirstVisit: txResult.setupFeeDeferredToFirstVisit === true,
-      }),
+      }), oneTimeCatalogDisabled),
       // The agreement this customer was just issued (or, with none issued,
       // the one GATE_PAF_TERMITE would issue) charges after the station
       // installation, not at signing. Present only when true (gate-off
@@ -19950,14 +20020,19 @@ router.post('/:token/commercial-agreement', commercialAgreementLimiter, async (r
 // acceptance: the estimate keeps its status and nothing is converted, invoiced, scheduled or charged; the office books with
 // the existing accept-on-book. services/estimate-first-visit-request.js owns the storage, the expiry hold and the one bell.
 
+function isMultiHourOneTimeRequestEligible(row, estData) {
+  const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
+  return evaluateMultiHourOfficeSchedule(row, estData, { serviceMode: 'one_time' }).multiHourOfficeSchedule === true;
+}
+
 // The row-derived half of "this estimate may take a first-visit request", the one verdict /data, the route's unlocked read and
-// the route's locked re-check all apply: a published, open standard recurring plan, not one of the frozen or manual shapes.
+// the route's locked re-check all apply: a published, open standard recurring plan or >2h multi-hour one-time job, not frozen/manual shapes.
 function firstVisitRequestRowOpen(row, estData) {
   if (!row || !['sent', 'viewed'].includes(row.status)) return false;
   return isEstimateCustomerViewable(row) && isEstimateAcceptActive(row)
     && !frozenOfferRefusal(row)
     && row.source !== 'plan_start'
-    && !isStructuralOneTimeOnlyEstimate(estData, row)
+    && (!isStructuralOneTimeOnlyEstimate(estData, row) || isMultiHourOneTimeRequestEligible(row, estData))
     && !resolveEstimateInvoiceMode(row)
     && !isCommercialAutoAcceptEstimate(row)
     && !estimateTrenchingReviewRequired(estData);
@@ -20255,6 +20330,24 @@ const measurementReviewLimiter = rateLimit({
   message: { error: 'Too many requests. Please call our office and we’ll get you sorted.' },
 });
 
+async function resolveMeasurementReviewBasis(row, scope) {
+  if (!row) return null;
+  const bundle = getEstimatePricingCache(row) || await buildPricingBundle(row).catch(() => null);
+  const services = bundle && Array.isArray(bundle.services) ? bundle.services : null;
+  if (!services) return null;
+  const isTreeShrub = scope === 'tree_shrub';
+  const sectionKeys = isTreeShrub ? ['tree_shrub'] : ['lawn_care', 'commercial_lawn'];
+  const match = services.find((s) => s && sectionKeys.includes(s.key) && s.intelligence && s.intelligence.measuredBasis);
+  const basis = match ? match.intelligence.measuredBasis : null;
+  if (!basis) return null;
+  if (isTreeShrub) {
+    const rawBed = Number(basis.bedAreaSqFt);
+    const rawPalms = Number(basis.palmCount);
+    return { scope: 'tree_shrub', bedAreaSqFt: Number.isFinite(rawBed) && rawBed > 0 ? Math.round(rawBed) : null, palmCount: Number.isInteger(rawPalms) && rawPalms > 0 ? rawPalms : null, source: basis.source };
+  }
+  return { scope: 'lawn', sqft: Number(String(basis.value).replace(/[^0-9]/g, '')) || null, source: basis.source };
+}
+
 // POST /api/estimates/:token/measurement-review — "Does the lawn size look
 // off?" (owner GO 2026-08-12). Parks a lawn_area_review service_requests row
 // + admin notification; NEVER touches the estimate or messages the customer.
@@ -20272,47 +20365,21 @@ router.post('/:token/measurement-review', measurementReviewLimiter, async (req, 
     const estimateRow = await db('estimates').where({ token: req.params.token }).first();
     // Durable call-side block: same fail-closed check every bearer-token
     // surface applies (codex P0, PR #3304 GH r9b).
-    if (estimateRow && await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimateRow), { estimateStatus: estimateRow?.status })) {
+    if (estimateRow && await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimateRow), { estimateStatus: estimateRow.status })) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
     const { createEstimateMeasurementReview } = require('../services/estimate-measurement-review');
-    // basisFor derives the priced lawn basis from WHATEVER row the service
-    // hands it — the service calls it pre-lock (fast 404 for pest-only
-    // estimates) and again on the LOCKED row, so a concurrent revision can't
-    // leave stale metadata on the request (local audit P1s). Never trusts
-    // the request body (a token holder could forge what "the estimate
-    // showed").
-    const basisFor = async (row) => {
-      if (!row) return null;
-      // What the customer SAW is authoritative (codex #3376): the pricing
-      // bundle's own stamped sections. Cache hit reuses the displayed
-      // bundle; cache miss (>10 min, other process) REBUILDS it — the same
-      // pure-JS engine replay the view itself would run — instead of
-      // reverting to stored data the page may never have shown.
-      let bundle = getEstimatePricingCache(row);
-      if (!bundle) {
-        bundle = await buildPricingBundle(row).catch(() => null);
-      }
-      const stamped = (bundle?.services || []).find(
-        (s) => s && s.key !== 'bundle' && s.intelligence?.measuredBasis
-      )?.intelligence.measuredBasis;
-      const basis = stamped
-        || (() => {
-          const estResult = resolvePricingEstResult(parseEstimateDataSafe(row));
-          return measuredBasisForSection('lawn_care', estResult)
-            || measuredBasisForSection('commercial_lawn', estResult);
-        })();
-      if (!basis) return null;
-      return {
-        sqft: Number(String(basis.value).replace(/[^0-9]/g, '')) || null,
-        source: basis.source,
-      };
-    };
+    const body = req.body || {};
     const result = await createEstimateMeasurementReview({
       estimateToken: req.params.token,
-      reasons: req.body?.reasons,
-      note: req.body?.note,
-      basisFor,
+      scope: body.scope,
+      reasons: body.reasons,
+      note: body.note,
+      reportedPalmCount: body.reportedPalmCount,
+      // Derives the priced basis pre-lock and again on the LOCKED row so a
+      // concurrent revision can't leave stale metadata (local audit P1s).
+      // Never trusts request-body basis figures.
+      basisFor: (row, scope) => resolveMeasurementReviewBasis(row, scope),
       // The route's pre-check above is the fast path; inside the service's
       // transaction this callback re-verifies the call linkage on the LOCKED
       // row using the accept path's exact sequence (codex #3376 final-head
@@ -21043,7 +21110,7 @@ function isAdminIp(ip) {
 // rawEngineInputs (raw stored inputs, no replay injection) now lives in
 // estimate-floor-signal-replay alongside the signal readers that use it —
 // they must not recurse through the injection below, which consults them.
-function extractEngineInputs(estData) {
+function extractEngineInputs(estData, estimate, now) {
   const base = rawEngineInputs(estData);
   if (!base) return null;
   // Saved floor-state replay (pre-push codex P0, round 9 on #2827): every
@@ -21057,7 +21124,7 @@ function extractEngineInputs(estData) {
   // savedEstimateReplay: a stored estimate re-priced as sold, so the lawn pricer's v13 bahia review
   // (which parks NEW bahia quotes) leaves an estimate that was already sent alone. An estimate the
   // caller knows was never issued (buildPricingBundleInner marks it) is not sold: it keeps the review.
-  const out = { ...base, ...savedFloorReplayOverrides(estData), savedEstimateReplay: estData[UNISSUED_ESTIMATE] !== true };
+  const out = { ...base, ...savedFloorReplayOverrides(estData, estimate, now), savedEstimateReplay: estData[UNISSUED_ESTIMATE] !== true };
   // Existing-customer reprice: replay the prior qualifying services persisted at
   // save so any public recompute (bundle CTA, frequency slider) keeps the
   // COMBINED WaveGuard tier instead of reverting to this estimate's services
@@ -21131,11 +21198,11 @@ function extractEngineInputs(estData) {
 
 // Input-level floor overrides for an engine replay of this stored estimate.
 // Only keys with an actual saved signal are set (absence = replay live).
-function savedFloorReplayOverrides(estData) {
+function savedFloorReplayOverrides(estData, estimate = null, now) {
   // Lawn cost floor, lawn program minimum and pest program floor — the same
   // reader serverRecomputeFromEstimateData's replaySavedPricingKnobs branch
   // uses, so the authoritative recompute resolves what this read resolves.
-  const overrides = { ...savedFloorReplaySignals(estData) };
+  const overrides = { ...savedFloorReplaySignals(estData, { acceptedAt: estimate?.accepted_at || null, now }) };
   const tsKnobs = require('../services/estimate-tree-shrub-knob-replay')
     .treeShrubKnobSignalForReplay(estData);
   if (tsKnobs) overrides.treeShrubPricingKnobs = tsKnobs;
@@ -21984,13 +22051,15 @@ function deadAnimalBreakdownFields(item) {
 
 const isIncludedOneTimeRow = (row) => row?.serviceSpecificDiscountApplied === true || row?.memberFreeTier1WaspApplied === true;
 
+const { breakdownIdentityFields, registerBreakdownDedupe } = require('../services/scheduling/onetime-lawn-profile');
+
 function normalizeOneTimeBreakdown(estData) {
   // The authoritative container (estimate-result-container.js), the one the area add-on readers use.
   const result = storedEstimateContainer(estData);
   if (!result) return { items: [], total: 0, quoteRequired: false, quoteRequiredItems: [] };
 
   const rows = [];
-  const seen = new Set();
+  const seen = new Map();
   const oneTime = result.oneTime && typeof result.oneTime === 'object' ? result.oneTime : null;
   const nestedOneTime = result.results?.oneTime && typeof result.results.oneTime === 'object'
     ? result.results.oneTime
@@ -22017,9 +22086,8 @@ function normalizeOneTimeBreakdown(estData) {
       const detail = isTermiteInstallItem({ ...item, label, service })
         ? formatTermiteBaitDetail(result.results?.tmBait, rawDetail)
         : (isMistingSystemIdentity(service) ? customerSafeMistingDetail(rawDetail) : rawDetail);
-      const key = [service || '', label, amount, detail || ''].join('|');
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const baseKey = [service || '', label, amount, detail || ''].join('|');
+      if (registerBreakdownDedupe(seen, baseKey, item.catalogServiceKey || null, rows)) continue;
 
       rows.push({
         service,
@@ -22051,7 +22119,7 @@ function normalizeOneTimeBreakdown(estData) {
         // containment is deliberately blind (codex #3842 r3 P1).
         // Only the dedicated field — the engine's own `serviceKey` is a
         // family token (flea → 'flea'), never a catalog key (codex #3842 r5 P1).
-        catalogServiceKey: item.catalogServiceKey || null,
+        ...breakdownIdentityFields(item, service, estData, result, list),
         ...(Number(item.areaSqFt) > 0 ? { areaSqFt: Number(item.areaSqFt) } : {}),
         ...(Number(item.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(item.onSiteMinutes)) } : {}),
         ...(item.isCommercial === true ? { isCommercial: true } : {}),
@@ -23546,6 +23614,20 @@ async function respondAlreadyAccepted(res, estimate) {
 //   accept-time label; informational-only in this payload).
 // - invoiceKind for a standard conversion invoice: null, exactly as the
 //   first-time response reported it.
+function resolveRetryMultiHourHold(estimate, estData, { reservationCommitted, siteConfirmationHold, treatAsOneTime }) {
+  if (reservationCommitted || siteConfirmationHold || isCommercialAutoAcceptEstimate(estimate) || isRodentGuaranteeOnlyEstimate(estimate, estData)) {
+    return { held: false, minutes: null, multiDay: false };
+  }
+  const opts = { serviceMode: treatAsOneTime ? 'one_time' : 'recurring' };
+  if (estData.acceptedFirstVisitService) opts.firstVisitService = estData.acceptedFirstVisitService;
+  const check = require('../services/pricing-engine/service-duration').evaluateMultiHourOfficeSchedule(estimate, estData, opts);
+  return {
+    held: check.multiHourOfficeSchedule === true || estData.multiHourOfficeSchedule === true,
+    minutes: check.slotMinutes || check.onSiteMinutes || null,
+    multiDay: check.multiDay === true,
+  };
+}
+
 async function buildAlreadyAcceptedSuccessPayload(estimate) {
   const rawEstData = parseEstimateDataSafe(estimate) || {};
   const estData = withSupplementedRecurringServices(rawEstData) || rawEstData || {};
@@ -23639,27 +23721,17 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
   // honors label/service fields — so a lawn estimate whose FIRST row is a
   // discount line still routes to the lawn funnel instead of
   // bookingServiceFor('')'s pest-control default.
-  const retryMultiHourCheck = (!reservationCommitted && !siteConfirmationHold
-    && !isCommercialAutoAcceptEstimate(estimate)
-    && !isRodentGuaranteeOnlyEstimate(estimate, estData))
-    ? require('../services/pricing-engine/service-duration').evaluateMultiHourOfficeSchedule(
-      estimate, estData, { serviceMode: treatAsOneTime ? 'one_time' : 'recurring' },
-    )
-    : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
-  const retryMultiHourOfficeSchedule = retryMultiHourCheck.multiHourOfficeSchedule === true;
-  const retryMultiHourMinutes = retryMultiHourCheck.slotMinutes || retryMultiHourCheck.onSiteMinutes || null;
-  const retryMultiHourMultiDay = retryMultiHourCheck.multiDay === true;
+  const retryMultiHour = resolveRetryMultiHourHold(estimate, estData, { reservationCommitted, siteConfirmationHold, treatAsOneTime });
+  const retryMultiHourOfficeSchedule = retryMultiHour.held;
+  const retryMultiHourMinutes = retryMultiHour.minutes;
+  const retryMultiHourMultiDay = retryMultiHour.multiDay;
 
-  let bookingUrl = null;
+  let bookingUrl = null; let retryCatalogDisabled = false;
   if (treatAsOneTime && !billByInvoice && !reservationCommitted && !retryMultiHourOfficeSchedule) {
     const { oneTimeList } = acceptanceServiceLists(estData);
-    const retryServiceLabel = buildOneTimeInvoiceServiceLabel({
-      estimate,
-      estData,
-      pricingBundle: null,
-      oneTimeList,
-    });
-    const bookingSvc = bookingServiceFor(retryServiceLabel || oneTimeList?.[0]?.name || '');
+    const retryServiceLabel = buildOneTimeInvoiceServiceLabel({ estimate, estData, pricingBundle: null, oneTimeList });
+    const bookingSvc = bookingServiceFor(retryServiceLabel || oneTimeList?.[0]?.name || '', recoveredCatalogKey(estData, oneTimeList));
+    retryCatalogDisabled = !(await isOneTimeFunnelKeyBookable(bookingSvc.id, { label: retryServiceLabel, itemOrList: oneTimeList, estData, estimate }));
     // estimate_id carries the estimate correlation into the /book flow so the
     // resulting scheduled_services row gets source_estimate_id stamped — the
     // exact field the committedAppointment probe above keys on. Without it a
@@ -23678,8 +23750,8 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
       })
       .orderBy('created_at', 'desc')
       .first();
-    if (existingShortCode?.code
-      && (!existingShortCode.expires_at || new Date(existingShortCode.expires_at).getTime() > Date.now())) {
+    if (retryCatalogDisabled) bookingUrl = null;
+    else if (isLiveShortCode(existingShortCode)) {
       // Same base-URL fallback chain as short-url.js's baseUrl() — historical
       // codes keep resolving through /l/:code regardless of which env named
       // the host.
@@ -23835,7 +23907,7 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
   const retryReferral = await estimateReferralCardFor(estimate);
   return {
     ...(retryReferral ? { referral: retryReferral } : {}),
-    ...buildAcceptSuccessPayload({
+    ...withCatalogBookingFallback(buildAcceptSuccessPayload({
       // A settled invoice is not an open payable — invoiceMode stays false so
       // no consumer (including the client's legacy invoiceMode fallback) can
       // route the customer to a pay step for it. Card-lane retries likewise
@@ -23880,7 +23952,7 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
           // asserts neither a charge nor its absence.
           : (termiteAwaitingInstallation ? 'after_installation' : (termiteChargeStaffOwned ? 'ambiguous' : null)))),
       prepayCoveredByCredit: retryPrepayCoveredByCredit,
-    }),
+    }), retryCatalogDisabled),
     ...(invoiceKind === 'annual_prepay_deferred'
       && await require('../services/termite-program-agreement').annualAgreementChargesAfterInstallation({ estimateId: estimate.id, customerId: estimate.customer_id })
       ? { annualChargeAfterInstallation: true } : {}),
@@ -24097,7 +24169,7 @@ function buildAcceptNotificationCopy({
   // Multi-hour job (>2 hours) held from self-booking: customer approved online
   // and office calls to schedule a dedicated block.
   multiHourOfficeSchedule = false,
-  multiHourMinutes = null,
+  multiHourMinutes = null, multiHourReason,
   multiHourMultiDay = false,
 } = {}) {
   // Sign-before-pay (codex round-3 P2 on #4819): the durable notifications
@@ -24264,7 +24336,7 @@ function buildAcceptNotificationCopy({
 
   if (multiHourOfficeSchedule && !reservationCommitted && !billByInvoice && billingTerm !== 'prepay_annual') {
     return require('../services/pricing-engine/service-duration').buildMultiHourAcceptNotification({
-      customerName, serviceLabel, waveguardTier, monthlyText, proposedNote, treatAsOneTime, multiHourMinutes, multiHourMultiDay,
+      customerName, serviceLabel, waveguardTier, monthlyText, proposedNote, treatAsOneTime, multiHourMinutes, multiHourMultiDay, multiHourReason,
     });
   }
 
@@ -28258,9 +28330,41 @@ function turfCapFlagged(estResult = {}) {
   return flags.includes('TURF_CAPPED_TO_PARCEL');
 }
 
-// The lawn sections this line attaches to. commercial_lawn auto-prices from
-// measured turf the same way (codex #3376 r1) — same explanation, same line.
-const MEASURED_BASIS_SECTION_KEYS = new Set(['lawn_care', 'commercial_lawn']);
+// Sections carrying an inline measured-basis line + "Does this look off?"
+// office-review relief valve (owner 2026-08-12 lawn, 2026-12-15 Tree & Shrub).
+const MEASURED_BASIS_SECTION_KEYS = new Set(['lawn_care', 'commercial_lawn', 'tree_shrub']);
+const TREE_SHRUB_DISPLAY_SOURCE = 'Our estimate for your property';
+
+function roundDisplayBedSqFt(rawSqFt) {
+  const rounded = Math.round(rawSqFt);
+  return rounded < 50 ? rounded : Math.round(rounded / 50) * 50;
+}
+
+function findTreeShrubLineItem(estResult) {
+  const services = Array.isArray(estResult.recurring?.services) ? estResult.recurring.services : [];
+  const mapped = services.find((l) => l && l.service === 'tree_shrub' && (l.palmCountSource !== undefined || l.palmReserveActive !== undefined || l.pricingKnobs !== undefined));
+  if (mapped) return mapped;
+  const lines = Array.isArray(estResult.lineItems) ? estResult.lineItems : [];
+  return lines.find((l) => l && l.service === 'tree_shrub') || services.find((l) => l && l.service === 'tree_shrub') || null;
+}
+
+function palmsOnlyTreeShrubBasis(palmCount) {
+  return { scope: 'tree_shrub', label: 'Palms', value: `${palmCount} ${palmCount === 1 ? 'palm' : 'palms'}`, source: TREE_SHRUB_DISPLAY_SOURCE, bedAreaSqFt: null, palmCount };
+}
+
+// Pure Tree & Shrub basis from resolved estResult (zero DB/API/AI calls).
+function treeShrubMeasuredBasis(estResult = {}) {
+  const tsMeta = estResult.results?.tsMeta || estResult.tsMeta;
+  const tsLine = findTreeShrubLineItem(estResult);
+  if (tsLine && tsLine.quoteRequired === true) return null;
+  const rawBed = tsMeta ? firstPositiveNumber(tsMeta.eb, tsMeta.bedArea) : firstPositiveNumber(tsLine?.bedArea);
+  const bedAreaSqFt = rawBed != null ? Math.round(rawBed) : null;
+  const palmCount = pricedTreeShrubPalmCount(tsMeta || tsLine);
+  if (bedAreaSqFt != null) {
+    return { scope: 'tree_shrub', label: 'Plant beds', value: `about ${roundDisplayBedSqFt(bedAreaSqFt).toLocaleString()} sq ft`, source: TREE_SHRUB_DISPLAY_SOURCE, bedAreaSqFt, palmCount };
+  }
+  return palmCount == null ? null : palmsOnlyTreeShrubBasis(palmCount);
+}
 
 // IMPORTANT: takes the RESOLVED estResult — the very object the caller built
 // the price ladder from — never raw estData. ui-verify 2026-08-12 caught the
@@ -28268,43 +28372,45 @@ const MEASURED_BASIS_SECTION_KEYS = new Set(['lawn_care', 'commercial_lawn']);
 // basis had been read from stored estData while a view-time reprice rebuilt
 // pricing from a recomputed result. Binding both reads to one object makes
 // that disagreement impossible by construction.
+function lawnBasisInputs(sectionKey, estResult) {
+  const lines = Array.isArray(estResult.lineItems) ? estResult.lineItems : [];
+  const line = lines.find((l) => l && (l.service === sectionKey || (sectionKey === 'lawn_care' && l.service === 'commercial_lawn'))) || null;
+  const skipMeta = sectionKey === 'commercial_lawn' && lines.some((l) => l && l.service === 'lawn_care');
+  const meta = skipMeta ? null : (estResult.results?.lawnMeta || estResult.lawnMeta || null);
+  return { meta, line };
+}
+
 function measuredBasisForSection(sectionKey, estResult = {}) {
   if (!MEASURED_BASIS_SECTION_KEYS.has(sectionKey)) return null;
-  // v1 saves carry the selected-lawn provenance at results.lawnMeta (some
-  // legacy rows flatten it to lawnMeta).
-  const meta = estResult?.results?.lawnMeta || estResult?.lawnMeta || null;
-  let sqft = Number(meta?.lsf);
-  let basis = String(meta?.turfBasis || '').trim();
-  if (!(Number.isFinite(sqft) && sqft > 0)) {
-    // Engine-backed shape ({engineInputs, engineResult}): the priced area
-    // lives on the lawn line item (codex #3376 r1). Residential lines carry
-    // lawnSqFt; priceCommercialLawn stores turfSf (codex r2) — read both.
-    // Wizard drafts persisted before the mirror carried these fields fall
-    // through to null.
-    const line = (Array.isArray(estResult?.lineItems) ? estResult.lineItems : [])
-      .find((l) => l && (l.service === 'lawn_care' || l.service === 'commercial_lawn'));
-    sqft = Number(line?.lawnSqFt ?? line?.turfSf);
-    basis = String(line?.turfBasis || '').trim();
-  }
-  if (!(Number.isFinite(sqft) && sqft > 0)) return null;
+  if (sectionKey === 'tree_shrub') return treeShrubMeasuredBasis(estResult);
+  const { meta, line } = lawnBasisInputs(sectionKey, estResult);
+  const sqft = firstPositiveNumber(meta?.lsf, line?.lawnSqFt, line?.turfSf);
+  if (sqft == null) return null;
+  const basis = String((meta?.lsf > 0 ? meta.turfBasis : line?.turfBasis) || '').trim();
   const source = basis === 'estimatedTurfSf' && turfCapFlagged(estResult)
     ? TURF_ESTIMATED_DISPLAY_SOURCE
     : (TURF_BASIS_DISPLAY_SOURCE[basis] || TURF_ESTIMATED_DISPLAY_SOURCE);
-  return {
-    label: 'Treatable lawn',
-    value: `${Math.round(sqft).toLocaleString()} sq ft`,
-    source,
-  };
+  return { label: 'Treatable lawn', value: `${Math.round(sqft).toLocaleString()} sq ft`, source };
+}
+
+function buildMeasuredBasisAnchor(anchorEngineResult) {
+  const commLawn = measuredBasisForSection('commercial_lawn', anchorEngineResult);
+  return { lawn_care: measuredBasisForSection('lawn_care', anchorEngineResult) || null, tree_shrub: measuredBasisForSection('tree_shrub', anchorEngineResult) || null, ...(commLawn ? { commercial_lawn: commLawn } : {}) };
 }
 
 // Mutates in place, mirroring attachTermiteBondSelector. Never touches the
 // synthetic 'bundle' section: it carries a combined total, so one member
 // service's area hung off it would read as the basis for the whole plan.
-// Takes the resolved estResult (see measuredBasisForSection).
-function attachMeasuredBasis(services = [], estResult = {}) {
+// Takes the resolved estResult and optional anchor map from finalizePricingBundle.
+function attachMeasuredBasis(services = [], estResult = {}, measuredBasisAnchor = null) {
   for (const section of (Array.isArray(services) ? services : [])) {
     if (!section || !section.intelligence || section.key === 'bundle') continue;
-    const basis = measuredBasisForSection(section.key, estResult);
+    if (section.key === 'tree_shrub' && treeShrubSectionQuoteBlocked(section, { measuredBasisAnchor })) continue;
+    const hasAnchor = !!measuredBasisAnchor
+      && Object.prototype.hasOwnProperty.call(measuredBasisAnchor, section.key);
+    const basis = hasAnchor
+      ? measuredBasisAnchor[section.key]
+      : measuredBasisForSection(section.key, estResult);
     if (basis) section.intelligence.measuredBasis = basis;
   }
 }
@@ -29346,19 +29452,8 @@ function attachPublicPricingContract(payload = {}, estimate = {}, estData = {}) 
   attachMistingSystem(services, estData);
   // Same resolver as buildPricingServices — basis and price ladder must come
   // from ONE result object (ui-verify caught them diverging; see helper).
-  // Engine-invocation bundles carry measuredBasisAnchor: the basis computed
-  // from the SAME regenerated engine result their frequencies were priced
-  // from (codex #3376 final head P2) — it outranks the stored-estData
-  // derivation, including on pricing-cache replays.
-  if (payload.measuredBasisAnchor) {
-    for (const section of services) {
-      if (!section || !section.intelligence || section.key === 'bundle') continue;
-      const anchor = payload.measuredBasisAnchor[section.key];
-      if (anchor) section.intelligence.measuredBasis = anchor;
-    }
-  } else {
-    attachMeasuredBasis(services, resolvePricingEstResult(estData));
-  }
+  // Engine-invocation bundles carry measuredBasisAnchor which outranks stored estData.
+  attachMeasuredBasis(services, resolvePricingEstResult(estData), payload.measuredBasisAnchor || null);
   const combinedRecurring = withCombinedLowConfidenceRange(
     buildCombinedRecurring(contractPayload, estimate, estData, services),
     lowConfidenceRange,
@@ -29786,12 +29881,7 @@ function finalizePricingBundle(payload = {}, estimate = {}, estData = {}, opts =
   // computed from the new one. Stamped onto the payload as plain JSON so
   // pricing-cache replays keep the anchor-derived basis too.
   if (opts.anchorEngineResult) {
-    const anchorBasis = {};
-    for (const key of ['lawn_care', 'commercial_lawn']) {
-      const basis = measuredBasisForSection(key, opts.anchorEngineResult);
-      if (basis) anchorBasis[key] = basis;
-    }
-    payload.measuredBasisAnchor = Object.keys(anchorBasis).length ? anchorBasis : null;
+    payload.measuredBasisAnchor = buildMeasuredBasisAnchor(opts.anchorEngineResult);
   }
   const alignedPayload = alignOneTimeChoiceBreakdown(stripStaleWaveGuardSetupFromBundle(payload, estData), estimate, estData);
   let withQuoteState = attachQuoteRequirement(alignedPayload, estData);
@@ -29931,6 +30021,7 @@ function estimateAcceptanceHolds(estimate, estData, pricingBundle) {
     siteConfirmationHold,
     guaranteeOnlyAccept,
     multiHourOfficeSchedule: multiHourCheck.multiHourOfficeSchedule === true,
+    multiHourReason: multiHourCheck.officeScheduleReason || null,
     recurringMultiHourOfficeSchedule: recurringMultiHourCheck.multiHourOfficeSchedule === true,
     multiHourMinutes: multiHourCheck.slotMinutes || multiHourCheck.onSiteMinutes || null,
     multiHourMultiDay: multiHourCheck.multiDay === true,
@@ -29946,7 +30037,7 @@ function estimateAcceptanceHolds(estimate, estData, pricingBundle) {
 async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
   const {
     defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept,
-    multiHourOfficeSchedule, recurringMultiHourOfficeSchedule,
+    multiHourOfficeSchedule, multiHourReason, recurringMultiHourOfficeSchedule,
     multiHourMinutes, multiHourMultiDay, multiHourByMode,
   } = estimateAcceptanceHolds(estimate, estData, pricingBundle);
   const linkedAppointment = await withDayOnlyDisplay(await findLinkedUpcomingAppointment(estimate, estData, {
@@ -29965,6 +30056,7 @@ async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
     invoiceOnlyContactRequired: guaranteeOnlyAccept && !invoiceOnlyBillable,
     commercialNoSlotAccept,
     multiHourOfficeSchedule,
+    multiHourReason,
     multiHourMinutes,
     multiHourMultiDay,
     multiHourByMode,
@@ -29980,7 +30072,7 @@ async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
   };
 }
 
-function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppointment = null, invoiceOnly = false, invoiceOnlyContactRequired = false, commercialNoSlotAccept = false, multiHourOfficeSchedule = false, multiHourMinutes = null, multiHourMultiDay = false, multiHourByMode = null, preferredTime = null } = {}) {
+function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppointment = null, invoiceOnly = false, invoiceOnlyContactRequired = false, commercialNoSlotAccept = false, multiHourOfficeSchedule = false, multiHourReason, multiHourMinutes = null, multiHourMultiDay = false, multiHourByMode = null, preferredTime = null } = {}) {
   if (quoteRequirement.quoteRequired) {
     return {
       mode: 'quote_required',
@@ -30033,14 +30125,18 @@ function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppoin
   }
   // Multi-hour jobs (>2 hours): customer approves online without picking a
   // 1-hour arrival window, then the office calls to schedule a dedicated block.
+  const schedulingExtras = {
+    ...(preferredTime ? { preferredTime } : {}),
+    ...(multiHourByMode ? { multiHourByMode } : {}),
+  };
   if (multiHourOfficeSchedule) {
     const { multiHourMetadataFields } = require('../services/pricing-engine/service-duration');
     return {
       mode: 'multi_hour_office_schedule',
       ctaLabel: 'Approve estimate',
       reason: null,
-      ...multiHourMetadataFields({ estimatedMinutes: multiHourMinutes, multiDay: multiHourMultiDay }),
-      ...(multiHourByMode ? { multiHourByMode } : {}),
+      ...multiHourMetadataFields({ estimatedMinutes: multiHourMinutes, multiDay: multiHourMultiDay, officeScheduleReason: multiHourReason }),
+      ...schedulingExtras,
     };
   }
   return {
@@ -30048,8 +30144,7 @@ function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppoin
     ctaLabel: 'Pick appointment',
     reason: null,
     // GATE_ESTIMATE_APPROVE_PREFERRED_TIME: the first-visit request under the picker (absent with the gate off).
-    ...(preferredTime ? { preferredTime } : {}),
-    ...(multiHourByMode ? { multiHourByMode } : {}),
+    ...schedulingExtras,
   };
 }
 
@@ -30604,7 +30699,56 @@ function stampedTreeShrubPalmCountInBundle(bundle) {
 // it is nested under a services[] section whose key/category resolves to
 // tree_shrub via recurringServiceKey — and gets frequency.palmCount
 // set/deleted directly instead.
-function stampTreeShrubPalmCount(bundle, count) {
+function estDataHasTreeShrubPalmEvidence(estData = {}) {
+  const estResult = resolvePricingEstResult(estData);
+  if (estResult.results?.tsMeta || estResult.tsMeta) return true;
+  const engLines = Array.isArray(estData?.engineResult?.lineItems) ? estData.engineResult.lineItems : [];
+  const candidates = [findTreeShrubLineItem(estResult), engLines.find((l) => l && l.service === 'tree_shrub')];
+  return candidates.some((r) => !!r && (r.palmCountSource !== undefined || r.palmReserveActive !== undefined || r.pricingKnobs !== undefined));
+}
+
+function estDataBlocksTreeShrubSnapshotBasis(estData = {}) {
+  const estResult = resolvePricingEstResult(estData);
+  return !!(estResult.results?.tsMeta || estResult.tsMeta || findTreeShrubLineItem(estResult)?.quoteRequired === true);
+}
+
+function anchoredTreeShrubPalmCount(bundle, estData) {
+  if (bundle?.measuredBasisAnchor && Object.prototype.hasOwnProperty.call(bundle.measuredBasisAnchor, 'tree_shrub')) {
+    return bundle.measuredBasisAnchor.tree_shrub?.palmCount ?? null;
+  }
+  const fromEst = treeShrubPalmCountForEstData(estData);
+  if (fromEst != null) return fromEst;
+  return estDataHasTreeShrubPalmEvidence(estData) ? null : stampedTreeShrubPalmCountInBundle(bundle);
+}
+
+function treeShrubSectionQuoteBlocked(section, bundle) {
+  if (section.quoteRequired === true || bundle?.measuredBasisAnchor?.tree_shrub === null) return true;
+  const freqs = Array.isArray(section.frequencies) ? section.frequencies : [];
+  return freqs.some((f) => f && (f.quoteRequired === true || (Array.isArray(f.perServiceTreatments) && f.perServiceTreatments.some((r) => r && r.quoteRequired === true))));
+}
+
+function stripMeasuredBasis(intelligence) {
+  if (!intelligence.measuredBasis) return intelligence;
+  const { measuredBasis: _drop, ...rest } = intelligence;
+  return rest;
+}
+
+function syncTreeShrubMeasuredBasis(section, validCount, bundle, synthesizePalmsBasis) {
+  const intelligence = section.intelligence;
+  if (!intelligence || section.key === 'bundle') return intelligence;
+  if (treeShrubSectionQuoteBlocked(section, bundle)) return stripMeasuredBasis(intelligence);
+  const basis = intelligence.measuredBasis;
+  if (!basis) return synthesizePalmsBasis && validCount != null ? { ...intelligence, measuredBasis: palmsOnlyTreeShrubBasis(validCount) } : intelligence;
+  if (basis.scope !== 'tree_shrub') return intelligence;
+  if (firstPositiveNumber(basis.bedAreaSqFt) != null) {
+    return (basis.palmCount > 0 ? basis.palmCount : null) === validCount ? intelligence : { ...intelligence, measuredBasis: { ...basis, palmCount: validCount } };
+  }
+  if (validCount == null) return stripMeasuredBasis(intelligence);
+  const nextBasis = palmsOnlyTreeShrubBasis(validCount);
+  return basis.value === nextBasis.value ? intelligence : { ...intelligence, measuredBasis: nextBasis };
+}
+
+function stampTreeShrubPalmCount(bundle, count, { synthesizePalmsBasis = false } = {}) {
   if (!bundle || typeof bundle !== 'object') return bundle;
   const validCount = Number.isInteger(count) && count > 0 ? count : null;
   const stampRow = (row) => {
@@ -30661,7 +30805,10 @@ function stampTreeShrubPalmCount(bundle, count) {
           if (next !== f) { sectionTouched = true; touched = true; }
           return next;
         });
-        return sectionTouched ? { ...s, frequencies: nextFreqs } : s;
+        const nextIntel = isTsSection ? syncTreeShrubMeasuredBasis(s, validCount, bundle, synthesizePalmsBasis) : s.intelligence;
+        if (nextIntel !== s.intelligence) { sectionTouched = true; touched = true; }
+        if (!sectionTouched) return s;
+        return { ...s, frequencies: nextFreqs, ...(nextIntel !== s.intelligence ? { intelligence: nextIntel } : {}) };
       })
     : bundle.services;
   const serviceCadenceCombos = Array.isArray(bundle.serviceCadenceCombos)
@@ -31016,8 +31163,8 @@ function addMissingBilledPerApplicationFlags(bundle) {
 // P1): the flags in this bundle and the cta.monthlyBilled beside it are read
 // by the same page, and a lookup that succeeds for one call and fails for the
 // other would tell it two contradictory things about the same plan.
-async function buildPricingBundle(estimate, { monthlyBilled = null } = {}) {
-  let bundle = await buildPricingBundleInner(estimate);
+async function buildPricingBundle(estimate, { monthlyBilled = null, now } = {}) {
+  let bundle = await buildPricingBundleInner(estimate, now);
   if (!bundle || typeof bundle !== 'object') return bundle;
   // A bedroom-band offer freezes the engine's own verdict beside its rows, so a link served from the snapshot alone (no inputs, no
   // lines) keeps the band's one-time path at display and acceptance instead of the new footprint rule (isBedroomBandEstimate).
@@ -31057,7 +31204,7 @@ async function buildPricingBundle(estimate, { monthlyBilled = null } = {}) {
 // Pure; also read by the admin Pipeline card, which shows an open offer's
 // per-application price only when the page would sell exactly that snapshot.
 // The plan-start mint publishes a quote only when this returns true.
-function sentSnapshotServesAsIs(snapshotBundle, estimate, estData) {
+function sentSnapshotServesAsIs(snapshotBundle, estimate, estData, now = new Date()) {
   return Boolean(snapshotBundle)
     && Array.isArray(snapshotBundle.frequencies)
     && (pricingBundleMatchesEstimateTotals(snapshotBundle, estimate)
@@ -31091,7 +31238,8 @@ function sentSnapshotServesAsIs(snapshotBundle, estimate, estData) {
     // discounted figures) re-derive through the live (discount-aware)
     // builders — fast-pathing them would bill the undiscounted row a
     // discounted quote displayed. Already-netted legacy snapshots pass.
-    && !pricingBundleLacksManualDiscountNetting(snapshotBundle, estData, estimate);
+    && !pricingBundleLacksManualDiscountNetting(snapshotBundle, estData, estimate)
+    && !require('../services/pricing-engine/exclusion-pricing-v2').hasExpiredSameDayWholeHomeCredit(estData, estimate, now);
 }
 
 function waveguardSetupFeeQuote(estData) {
@@ -31138,11 +31286,23 @@ function resolveFallbackWaveGuardSetupFee(estData, storedOneTimeBreakdown, defau
   };
 }
 
-async function buildPricingBundleInner(estimate) {
+function planOrSameDayCreditForcesReactView(estimate, estData) {
+  return isEstimateAcceptActive(estimate) && (
+    estimate.source === 'plan_restart' || estimate.source === 'plan_start'
+    || require('../services/pricing-engine/exclusion-pricing-v2').hasSameDayInspectionCreditStamp(estData)
+  );
+}
+
+function cachedBundleServesAsIs(cached, estData, estimate, now = new Date()) {
+  return Boolean(cached) && !pricingBundleMissingRequiredSetupFee(cached, estData)
+    && !pricingBundleLacksManualDiscountNetting(cached, estData, estimate)
+    && !require('../services/pricing-engine/exclusion-pricing-v2').hasExpiredSameDayWholeHomeCredit(estData, estimate, now);
+}
+
+async function buildPricingBundleInner(estimate, now = new Date()) {
   cleanupEstimatePricingCache();
-  const estData = typeof estimate.estimate_data === 'string'
-    ? JSON.parse(estimate.estimate_data)
-    : estimate.estimate_data;
+  const expiredPricingCtx = await require('../services/pricing-engine/exclusion-pricing-v2').resolveExpiredSameDayPricingContext(normalizeStoredEstimateData(estimate.estimate_data), null, estimate, { now });
+  const estData = expiredPricingCtx.estDataForPricing; estimate = expiredPricingCtx.estimateForPricing;
   // A row that was never issued (draft, scheduled, first send) is not sold: its replay keeps the
   // GATE_LAWN_V13 bahia review, so the send snapshot cannot price a new bahia plan unreviewed.
   // Set on EVERY call (true or false), so a mark left on a shared object by an earlier call for the same
@@ -31247,7 +31407,7 @@ async function buildPricingBundleInner(estimate) {
       : payload;
   };
   const snapshotBundle = estData?.sendSnapshot?.pricingBundle;
-  if (sentSnapshotServesAsIs(snapshotBundle, estimate, estData)) {
+  if (sentSnapshotServesAsIs(snapshotBundle, estimate, estData, now)) {
     // Chokepoint stamp AFTER finalizePricingBundle (Codex r5 P0 on #4789):
     // attachPublicPricingContract rebuilds services[] split cards there and
     // would drop an earlier stamp. Never a price field, never written back;
@@ -31261,7 +31421,7 @@ async function buildPricingBundleInner(estimate) {
       source: snapshotBundle.source || 'send_snapshot',
       ...palmLabTestFeeField,
       snapshotHit: true,
-    })), estimate, estData), treeShrubPalmCountForEstData(estData) ?? stampedTreeShrubPalmCountInBundle(snapshotBundle));
+    })), estimate, estData), anchoredTreeShrubPalmCount(snapshotBundle, estData), { synthesizePalmsBasis: !estDataBlocksTreeShrubSnapshotBasis(estData) });
   }
 
   // A sent snapshot above is a frozen customer promise. Recomputed engine
@@ -31270,7 +31430,7 @@ async function buildPricingBundleInner(estimate) {
   // This also closes the 10-minute estimate-cache window when another server
   // process handled the Service Library edit.
   const v1 = readV1Shape(estData);
-  let engineInputs = v1 ? null : extractEngineInputs(estData);
+  let engineInputs = v1 ? null : extractEngineInputs(estData, estimate, now);
   if (engineInputs) {
     const hasRodentTrapping = !!engineInputs.services?.rodentTrapping;
     engineInputs = await require('../services/pricing-engine/trusted-catalog-pricing')
@@ -31282,13 +31442,12 @@ async function buildPricingBundleInner(estimate) {
   // Same missing-fee guard as the snapshot fast path: a cached bundle built
   // before the fee rule (or restored oddly) must not serve a first-visit
   // total the converter won't bill.
-  if (cached && !pricingBundleMissingRequiredSetupFee(cached, estData)
-    && !pricingBundleLacksManualDiscountNetting(cached, estData, estimate)) {
+  if (cachedBundleServesAsIs(cached, estData, estimate, now)) {
     // Stamped after finalize for the same reason as the snapshot path; a
     // cache entry written before this deploy must never serve a stale count.
     return stampTreeShrubPalmCount(
       finalizePricingBundle(withChoiceOneTimePrice(withManualDiscount({ ...cached, cacheHit: true })), estimate, estData),
-      treeShrubPalmCountForEstData(estData) ?? stampedTreeShrubPalmCountInBundle(cached),
+      anchoredTreeShrubPalmCount(cached, estData),
     );
   }
 
@@ -32951,7 +33110,7 @@ async function composeEstimateDataPayload(estimate, {
     // cta.monthlyBilled below are read by the same page, so resolving twice
     // risks handing it two different answers (pre-push audit P1).
     const monthlyBilledEstimate = await estimateRendersMonthlyBilling(estimate);
-    const rawPricingBundle = await buildPricingBundle(estimate, { monthlyBilled: monthlyBilledEstimate });
+    const pricingNow = new Date(); const rawPricingBundle = await buildPricingBundle(estimate, { monthlyBilled: monthlyBilledEstimate, now: pricingNow });
     const {
       defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept,
       recurringMultiHourOfficeSchedule, acceptance,
@@ -33617,7 +33776,7 @@ async function composeEstimateDataPayload(estimate, {
       // estimate was sent, shown on the county roof photo in the Waves AI card. The key is absent with no frozen copy,
       // when staff hid the points, and when the estimate has moved to another address, so those responses stay
       // byte-identical. The page prints it; the emailed document does not (EstimateProposalDocument ignores the key).
-      ...(await roofPointsDocBlock(estimate, { staffPreview: verifiedStaffPreview })),
+      ...(await roofPointsDocBlock(estimate, { staffPreview: verifiedStaffPreview })), ...(await exclusionStudioDocBlock(estimate, { staffPreview: verifiedStaffPreview, isPdfRenderPass, docRenderPin })),
       // "No visit needed" line (owner 2026-11-22, option B): the owner's sentence, printed under the satellite photo in
       // the Waves AI card. Page load only. The key is absent on the document render pass, on an accepted, declined,
       // expired or quote-required estimate, when any service on the estimate is not one Waves prices from the measured
@@ -33679,7 +33838,7 @@ async function composeEstimateDataPayload(estimate, {
       // this AND suppresses the mirror add-service offer with it — without the
       // suppression the page answers "remove lawn" with "Add Lawn Care and save
       // more" in three places.
-      ...(offerTiersBlock ? { offerTiers: offerTiersBlock } : {}),
+      ...(offerTiersBlock ? { offerTiers: offerTiersBlock } : {}), ...(await require('../services/onsite-assessment-treat-today').dataPayloadBlock(db, estimate, estimateDataForIntelligence, { adminDraftPreview, isPdfRenderPass, acceptance, acceptActive: isEstimateAcceptActive(estimate) })),
       ...((() => {
         if (!serviceOptOutGateOn()) return {};
         const {
@@ -33951,7 +34110,7 @@ async function composeEstimateDataPayload(estimate, {
           require('../services/plan-offer-estimate').planOfferOf(estimate.estimate_data)),
         // Present only on a plan quote staff changed (staffChangedQuoteForData above): the accept's code and words.
         ...(staffChangedQuoteForData
-          ? { quoteRefusal: { code: staffChangedQuoteForData.code, error: staffChangedQuoteForData.message } } : {}),
+          ? { quoteRefusal: { code: staffChangedQuoteForData.code, error: staffChangedQuoteForData.message } } : {}), ...require('../services/pricing-engine/exclusion-pricing-v2').sameDayCreditDataFields(estimateDataForIntelligence, estimate, pricingNow),
         // What the customer booked (set at accept). Null for legacy accepts +
         // any non-accepted estimate; the accepted recap falls back to the
         // derived mode/frequency when null.
@@ -34866,6 +35025,7 @@ module.exports.withSupplementedRecurringServices = withSupplementedRecurringServ
 module.exports.foamFrequenciesFromEngineResult = foamFrequenciesFromEngineResult;
 module.exports.applySelectedTreeShrubTierToEstimateData = applySelectedTreeShrubTierToEstimateData;
 module.exports.bookingServiceFor = bookingServiceFor;
+module.exports.recoveredCatalogKey = recoveredCatalogKey;
 module.exports.attachPublicPricingContract = attachPublicPricingContract;
 module.exports.serviceCategoryForOneTimeChoice = serviceCategoryForOneTimeChoice;
 module.exports.serviceCategoryForOneTimeItem = serviceCategoryForOneTimeItem;

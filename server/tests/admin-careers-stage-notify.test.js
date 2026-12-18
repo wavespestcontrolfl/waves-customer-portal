@@ -121,6 +121,9 @@ function makeDb() {
             if (typeof resolved.status_history === 'string') {
               try { resolved.status_history = JSON.parse(resolved.status_history); } catch { /* noop */ }
             }
+            if (typeof resolved.prehire_checks === 'string') {
+              try { resolved.prehire_checks = JSON.parse(resolved.prehire_checks); } catch { /* noop */ }
+            }
             const matches = rows.filter((r) => Object.entries(whereCond).every(([k, v]) => r[k] === v));
             for (const r of matches) Object.assign(r, resolved);
             return Promise.resolve(matches.map((r) => ({ ...r })));
@@ -1060,5 +1063,33 @@ describe('Interview link redaction & contact-change handoff invalidation', () =>
     expect(res.status).toBe(200);
     expect(eligibilityBeforeEdit).toBe(true);
     expect(eligibilityAfterEmailEdit).toBe(false);
+  });
+
+  test('PATCH /:id/prehire-checks updates allowlisted check, logs status_history, sends zero comms, and rejects invalid keys', async () => {
+    mockDb.__setRows([appRow({
+      id: APP_ID,
+      status: 'interview',
+      contact_snapshot: { name: 'Alex Tester', phone: '9415550199', email: 'alex@example.com', city: 'Sarasota' },
+      prehire_checks: {},
+    })]);
+
+    const bad = await fetch(`${base}/api/admin/careers/${APP_ID}/prehire-checks`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'social_media', done: true }),
+    });
+    expect(bad.status).toBe(400);
+
+    const okRes = await fetch(`${base}/api/admin/careers/${APP_ID}/prehire-checks`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'fdle_reviewed', done: true, initials: 'AB', note: 'Clear — saved in Staff Docs' }),
+    });
+    expect(okRes.status).toBe(200);
+    const body = await okRes.json();
+    expect(body.application.prehire_checks.fdle_reviewed).toMatchObject({ done: true, initials: 'AB', note: 'Clear — saved in Staff Docs' });
+    expect(body.application.prehire_checks.fdle_reviewed.checked_at).toBeTruthy();
+    expect(body.application.status_history.at(-1).note).toContain('FDLE Florida criminal check');
+    expect(mockSendStageComms).not.toHaveBeenCalled();
   });
 });

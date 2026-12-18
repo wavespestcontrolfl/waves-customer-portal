@@ -12,6 +12,11 @@ describe('auditGateEnv', () => {
       GATE_REVIEW_AUTO_REPLY: 'auto',
       GATE_VISIT_ACCESS_FLAGS: 'on',
       GATE_SCHEDULING_CAPACITY: 'plan',
+      GATE_UNIFIED_CARD_ADD_TRIGGER: 'shadow',
+      GATE_SMS_HOUSEHOLD_AUTO_LINK: 'shadow',
+      GATE_CHECK_DEPOSIT_RECEIPTS: 'shadow',
+      GATE_CALL_CRM_ADDRESS_LINK: 'shadow',
+      GATE_SMS_30007_LINK_FALLBACK: 'shadow',
       GATE_VOICE_AI_BOOKING: 'true',
       GATE_ACCESS_CODES_CALLS_SINCE: '2026-10-24T02:06:00+00:00',
     });
@@ -70,14 +75,20 @@ describe('auditGateEnv', () => {
       GATE_TRUCK_CLOCK_IN: 'true',
       GATE_ALERT_CATALOG: 'true',
       GATE_ONETIME_PLAN_OFFER: 'Live',
+      GATE_UNIFIED_CARD_ADD_TRIGGER: 'true',
+      GATE_CHECK_DEPOSIT_RECEIPTS: 'live',
+      GATE_SMS_HOUSEHOLD_AUTO_LINK: 'maybe',
     });
     expect(res).toEqual({
       unknown: [],
       blank: [],
       invalid: [
         'GATE_ALERT_CATALOG=true',
+        'GATE_CHECK_DEPOSIT_RECEIPTS=live',
         'GATE_ONETIME_PLAN_OFFER=Live',
+        'GATE_SMS_HOUSEHOLD_AUTO_LINK=maybe',
         'GATE_TRUCK_CLOCK_IN=true',
+        'GATE_UNIFIED_CARD_ADD_TRIGGER=true',
       ],
     });
   });

@@ -10,7 +10,7 @@ jest.mock('../services/service-completion-profiles', () => ({
   ...jest.requireActual('../services/service-completion-profiles'),
   resolveCompletionProfileForScheduledService: (...args) => mockResolve(...args),
 }));
-const { draftServiceDate, draftVisitDate, visitWorkedOn, closedWithinDaysOfWorkedDay, lateCloseAskKeptForVisit, lateCloseAskVerdict, lateCloseAskVerdictOrNull } = require('../services/review-visit-day');
+const { LATE_CLOSE_ASK_MAX_DAYS, draftServiceDate, draftVisitDate, visitWorkedOn, closedWithinDaysOfWorkedDay, lateCloseAskKeptForVisit, lateCloseAskVerdict, lateCloseAskVerdictOrNull } = require('../services/review-visit-day');
 const { etCalendarDayOf } = require('../utils/datetime-et');
 
 const DAY = 86400000;
@@ -120,25 +120,28 @@ describe('draftServiceDate: record first, then the cadence\'s visit', () => {
   });
 });
 
-// Late backdated closeouts keep the review ask (owner 2026-11-20, D6 R3): the 3-ET-day window.
-describe('closedWithinDaysOfWorkedDay: the 3-day late-close window', () => {
+// Late backdated closeouts keep the review ask (owner 2026-11-20 D6 R3; widened 3 -> 7 days owner 2026-12-15 "fix coverage").
+describe('closedWithinDaysOfWorkedDay: the 7-day late-close window', () => {
   const closedAt = new Date('2026-11-20T15:00:00Z'); // Nov 20, 10 AM ET
   const within = (scheduledDate, extra = {}) => closedWithinDaysOfWorkedDay({ scheduledDate, closedAt, ...extra });
 
-  test('the same day and 3 days back are inside the window', () => {
+  test('the same day through 7 days back are inside the window', () => {
+    expect(LATE_CLOSE_ASK_MAX_DAYS).toBe(7);
     expect(within('2026-11-20')).toBe(true);
     expect(within('2026-11-17')).toBe(true);
+    expect(within('2026-11-16')).toBe(true);
+    expect(within('2026-11-13')).toBe(true);
   });
 
-  test('4 days back is outside the window', () => {
-    expect(within('2026-11-16')).toBe(false);
+  test('8 days back is outside the window', () => {
+    expect(within('2026-11-12')).toBe(false);
   });
 
   test('a late-evening ET arrival counts by its ET day, not its UTC day', () => {
-    // Nov 16 9 PM ET = Nov 17 02:00 UTC. ET day gap 4 (out); a UTC-cut day would read 3 (in).
-    expect(closedWithinDaysOfWorkedDay({ arrivedAt: '2026-11-17T02:00:00Z', scheduledDate: '2026-11-16', closedAt })).toBe(false);
-    // Nov 17 9 PM ET = Nov 18 02:00 UTC. ET day gap 3 (in).
-    expect(closedWithinDaysOfWorkedDay({ arrivedAt: '2026-11-18T02:00:00Z', scheduledDate: '2026-11-17', closedAt })).toBe(true);
+    // Nov 12 9 PM ET = Nov 13 02:00 UTC. ET day gap 8 (out); a UTC-cut day would read 7 (in).
+    expect(closedWithinDaysOfWorkedDay({ arrivedAt: '2026-11-13T02:00:00Z', scheduledDate: '2026-11-12', closedAt })).toBe(false);
+    // Nov 13 9 PM ET = Nov 14 02:00 UTC. ET day gap 7 (in).
+    expect(closedWithinDaysOfWorkedDay({ arrivedAt: '2026-11-14T02:00:00Z', scheduledDate: '2026-11-13', closedAt })).toBe(true);
   });
 
   test('a stale arrival before the scheduled day falls back to the scheduled day', () => {
@@ -165,9 +168,10 @@ describe('lateCloseAskKeptForVisit: the preview read', () => {
   const IDENT = { id: 'v1', service_id: 'sv-1', service_type: 'General Pest Control', service_key_snapshot: null, is_recurring: true };
   const visitDb = (row, fail = false) => jest.fn(() => ({ where: () => ({ first: async () => { if (fail) throw new Error('pg blip'); return row; } }) }));
 
-  test('a visit worked 2 days ago is kept; one worked 5 days ago is not', async () => {
-    expect(await lateCloseAskKeptForVisit('v1', visitDb({ ...IDENT, arrived_at: null, scheduled_date: '2026-11-18' }), now)).toBe(true);
-    expect(await lateCloseAskKeptForVisit('v1', visitDb({ ...IDENT, arrived_at: null, scheduled_date: '2026-11-15' }), now)).toBe(false);
+  test('a visit worked 5 days ago is kept; one worked 8 days ago is not', async () => {
+    expect(await lateCloseAskKeptForVisit('v1', visitDb({ ...IDENT, arrived_at: null, scheduled_date: '2026-11-15' }), now)).toBe(true);
+    expect(await lateCloseAskKeptForVisit('v1', visitDb({ ...IDENT, arrived_at: null, scheduled_date: '2026-11-13' }), now)).toBe(true);
+    expect(await lateCloseAskKeptForVisit('v1', visitDb({ ...IDENT, arrived_at: null, scheduled_date: '2026-11-12' }), now)).toBe(false);
   });
 
   describe('delivery posture the commit enforces (GATE_REVIEW_LATE_CLOSE_ASK)', () => {
@@ -242,8 +246,10 @@ describe('lateCloseAskVerdict', () => {
     expect(await lateCloseAskVerdict(base)).toBe(false);
   });
 
-  test('worked 5 days ago, or an unreadable worked day: not kept', async () => {
-    const old = { ...visit, scheduled_date: '2026-11-15' };
+  test('worked 7 days ago is kept; worked 8 days ago or an unreadable worked day is not kept', async () => {
+    const sevenDaysAgo = { ...visit, scheduled_date: '2026-11-13' };
+    expect(await lateCloseAskVerdict({ ...base, visit: sevenDaysAgo, preLockVisit: { ...sevenDaysAgo } })).toBe(true);
+    const old = { ...visit, scheduled_date: '2026-11-12' };
     expect(await lateCloseAskVerdict({ ...base, visit: old, preLockVisit: { ...old } })).toBe(false);
     const blank = { ...ident, arrived_at: null, scheduled_date: null };
     expect(await lateCloseAskVerdict({ ...base, visit: blank, preLockVisit: { ...blank } })).toBe(false);
@@ -324,9 +330,9 @@ describe('lateCloseAskVerdict', () => {
   });
 
   test('the window is anchored to the wall-clock close: a combined-visit packet whose historical end is inside the window but whose submission is outside is not kept', async () => {
-    const old = { ...ident, arrived_at: null, scheduled_date: '2026-11-15' };
-    const historicalEnd = new Date('2026-11-17T20:00:00Z'); // 2 ET days after the visit
-    const submittedAt = new Date('2026-11-20T15:00:00Z');   // 5 ET days after the visit
+    const old = { ...ident, arrived_at: null, scheduled_date: '2026-11-10' };
+    const historicalEnd = new Date('2026-11-15T20:00:00Z'); // 5 ET days after the visit (in)
+    const submittedAt = new Date('2026-11-20T15:00:00Z');   // 10 ET days after the visit (out)
     expect(await lateCloseAskVerdict({ ...base, visit: old, preLockVisit: { ...old }, closedAt: historicalEnd })).toBe(true);
     expect(await lateCloseAskVerdict({ ...base, visit: old, preLockVisit: { ...old }, closedAt: submittedAt })).toBe(false);
   });

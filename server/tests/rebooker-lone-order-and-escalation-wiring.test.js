@@ -28,6 +28,10 @@ jest.mock('../services/scheduling/lone-route-order', () => ({
 jest.mock('../services/scheduling/reschedule-escalation', () => ({
   recordAutoRescheduleEscalation: jest.fn().mockResolvedValue(false),
 }));
+jest.mock('../services/scheduling/visit-promise-chokepoint', () => ({
+  ...jest.requireActual('../services/scheduling/visit-promise-chokepoint'),
+  assertAutomatedVisitMovesAllowed: jest.fn().mockResolvedValue({ checked: true, changed: 1 }),
+}));
 jest.mock('../services/scheduling/blackout-dates', () => ({
   ...jest.requireActual('../services/scheduling/blackout-dates'),
   isBlackoutDate: jest.fn().mockResolvedValue(false),

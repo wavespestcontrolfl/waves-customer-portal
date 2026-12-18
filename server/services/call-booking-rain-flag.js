@@ -23,20 +23,21 @@
  */
 const logger = require('./logger');
 const {
-  rainFitFor, withCatalogKeys, isWetWindow, inRainHorizon, boundedHourlyRain, RAIN_PCT, RAIN_AFTER_HOURS,
+  rainFitFor, rainAfterHoursFor, normalizeAfterHours, withCatalogKeys, isWetWindow, inRainHorizon, boundedHourlyRain, RAIN_PCT, RAIN_AFTER_HOURS,
 } = require('./scheduling/rain-fit');
 const { etDateString, parseETDateTime, formatETTime } = require('../utils/datetime-et');
 
 const dateOnly = (value) => (value instanceof Date ? etDateString(value) : String(value || '').slice(0, 10));
 const hhmm = (value) => String(value || '').slice(0, 5);
 
-// The highest hourly chance from the visit's start through RAIN_AFTER_HOURS
-// after its end: the number the notice quotes.
-function peakChance(hourly, { date, start, end }) {
+// The highest hourly chance from the visit's start through `afterHours`
+// (default RAIN_AFTER_HOURS) after its end: the number the notice quotes.
+function peakChance(hourly, { date, start, end }, afterHours = RAIN_AFTER_HOURS) {
   const startHour = Number(start.slice(0, 2));
   const endHour = Math.max(startHour + 1, Math.ceil(Number(end.slice(0, 2)) + Number(end.slice(3, 5)) / 60));
+  const safeAfter = normalizeAfterHours(afterHours);
   let peak = null;
-  for (let hour = startHour; hour < endHour + RAIN_AFTER_HOURS && hour < 24; hour += 1) {
+  for (let hour = startHour; hour < endHour + safeAfter && hour < 24; hour += 1) {
     const key = `${date}T${String(hour).padStart(2, '0')}`;
     const reading = hourly.find((h) => String(h.startTime).slice(0, 13) === key);
     if (reading && Number.isFinite(reading.rainChance) && (peak == null || reading.rainChance > peak)) peak = reading.rainChance;
@@ -94,22 +95,25 @@ function visitWindow({ visit, scheduledDate, windowStart, windowEnd }) {
   return { date, start, end };
 }
 
-// Outdoor by rain-fit's classification, on the catalog row the pipeline
-// resolved (its service_key is the identity), else the visit's name.
-async function isOutdoorVisit(visit, catalogRow, db) {
+// Outdoor verdict and post-visit dry tail by rain-fit's classification, on the
+// catalog row the pipeline resolved (its service_key is the identity), else the
+// visit's name.
+async function classifyVisit(visit, catalogRow, db) {
   const serviceKey = (catalogRow && catalogRow.service_key) || null;
   const services = await withCatalogKeys([{ name: visit.service_type || 'visit', serviceKey }], db);
-  return rainFitFor(services) === 'avoid';
+  return { outdoor: rainFitFor(services) === 'avoid', afterHours: rainAfterHoursFor(services) };
 }
 
 // The peak chance when the window is wet at the customer's point; undefined
 // when it is not (dry, unreadable, or no forecast). `reason` says which.
-async function wetPeak(visit, window, todayYmd, { db, deps }) {
+// Post-visit forecast check only (4 h lawn / 3 h T&S / 2 h pest; rain stopping
+// before a visit does not matter — owner 2026-12-15).
+async function wetPeak(visit, window, todayYmd, { db, deps, afterHours = RAIN_AFTER_HOURS }) {
   const point = await visitPoint(visit, { db, deps });
   if (!point) return { reason: 'no_point' };
   const hourly = await (deps.hourlyRain || boundedHourlyRain)(point.lat, point.lng, true);
-  const wet = isWetWindow(hourly, { date: window.date, start_time: window.start, end_time: window.end }, todayYmd) === true;
-  return wet ? { reason: 'wet', peak: peakChance(hourly, window) } : { reason: 'not_wet' };
+  const wet = isWetWindow(hourly, { date: window.date, start_time: window.start, end_time: window.end }, todayYmd, afterHours) === true;
+  return wet ? { reason: 'wet', peak: peakChance(hourly, window, afterHours) } : { reason: 'not_wet' };
 }
 
 // The notice, raised through the shared composer (docs/admin-notifications.md):
@@ -117,7 +121,7 @@ async function wetPeak(visit, window, todayYmd, { db, deps }) {
 // ISO date), a link that opens the visit, and the exact values in `detail`.
 // One-shot per visit: the dedupe key holds it to one row however many times
 // the call is reprocessed, and the relevance sweep is its backstop.
-async function sendNotice(visit, window, peak, { callSid, db, deps }) {
+async function sendNotice(visit, window, peak, { callSid, db, deps, afterHours = RAIN_AFTER_HOURS }) {
   const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
   const { lookupCustomerName, fitAction } = require('./admin-alert-names');
   const raise = deps.raiseAdminAlert || raiseAdminAlert;
@@ -146,7 +150,7 @@ async function sendNotice(visit, window, peak, { callSid, db, deps }) {
       // One notice per visit, however many times the call is reprocessed.
       dedupeKey: `call-booking-rain:${visit.id}`,
       detail: `${name || 'A customer'}: ${service} booked from a phone call for ${window.date} ${window.start}-${window.end}. `
-        + `Hourly chance of rain reaches ${chance}% from the visit start through ${RAIN_AFTER_HOURS} hours after it ends. `
+        + `Hourly chance of rain reaches ${chance}% from the visit start through ${afterHours} hours after it ends. `
         + 'Nothing was moved and the customer was not contacted.',
       metadata: { scheduledServiceId: visit.id, callSid, rain_chance_pct: peak, scheduled_date: window.date, window_start: window.start },
     },
@@ -169,10 +173,11 @@ async function flagCallBookingRain({
     if (!window) return { flagged: false, reason: 'no_window' };
     const todayYmd = etDateString(today);
     if (!inRainHorizon(window.date, todayYmd)) return { flagged: false, reason: 'past_horizon' };
-    if (!(await isOutdoorVisit(visit, catalogRow, db))) return { flagged: false, reason: 'not_outdoor' };
-    const { reason, peak } = await wetPeak(visit, window, todayYmd, { db, deps });
+    const { outdoor, afterHours } = await classifyVisit(visit, catalogRow, db);
+    if (!outdoor) return { flagged: false, reason: 'not_outdoor' };
+    const { reason, peak } = await wetPeak(visit, window, todayYmd, { db, deps, afterHours });
     if (reason !== 'wet') return { flagged: false, reason };
-    await sendNotice(visit, window, peak, { callSid, db, deps });
+    await sendNotice(visit, window, peak, { callSid, db, deps, afterHours });
     return { flagged: true, reason, peak };
   } catch (err) {
     logger.warn(`[call-booking-rain-flag] skipped: ${err.message}`);

@@ -21,7 +21,13 @@ jest.mock('../services/auto-dispatch/candidate-slots', () => ({
 jest.mock('../services/auto-dispatch/told-visits', () => {
   const loadPromiseLevels = jest.fn();
   const loadPromiseFacts = jest.fn(async (...args) => new Map([...(await loadPromiseLevels(...args))].map(([id, level]) => [id, { level, start: null }])));
-  return { loadToldVisitIds: jest.fn(), loadPromiseLevels, loadPromiseFacts, readSnapshot: (conn, fn) => fn(conn) };
+  return {
+    loadToldVisitIds: jest.fn(),
+    loadPromiseLevels,
+    loadPromiseFacts,
+    loadSignupEmailToldVisitIds: jest.fn(async () => new Set()),
+    readSnapshot: (conn, fn) => fn(conn),
+  };
 });
 const factsFrom = (levelsFn) => async (...args) => new Map([...(await levelsFn(...args))].map(([id, level]) => [id, { level, start: null }]));
 jest.mock('../services/time-promise', () => ({ ...jest.requireActual('../services/time-promise'), dayOnlyEligibility: jest.fn() }));
@@ -129,6 +135,8 @@ describe('fixedReason with the day-told context', () => {
     expect(_internals.fixedReason(stop({ status: 'dispatched' }), base({ dayTold: day }))).toBe('status');
     expect(_internals.fixedReason(stop(), base({ dayTold: day, sent24: day }))).toBe('reminder_24h_sent');
     expect(_internals.fixedReason(stop({ auto_dispatch_locked: true }), base({ dayTold: day }))).toBe('staff_lock');
+    expect(_internals.fixedReason(stop({ estimated_duration_minutes: 150 }), base({ dayTold: day }))).toBe('multi_hour_block');
+    expect(_internals.fixedReason(stop({ estimated_duration_minutes: 120 }), base({ dayTold: day }))).toBeNull();
   });
 
   test('the PR\'s one behavior change: with askRecorded, set_time fixes a stop FIRST, also one told only the day, and before every other told-lock reason', () => {
@@ -269,7 +277,16 @@ describe('loadDayContext', () => {
 describe('recheckVisit inside the move transaction (apply mode)', () => {
   const recurring = { a: { route_order: 1, is_recurring: true, recurring_parent_id: 'p-a' }, b: { route_order: 2, is_recurring: true, recurring_parent_id: 'p-b' },
     c: { route_order: 3, is_recurring: true, recurring_parent_id: 'p-c' }, d: { route_order: 4, is_recurring: true, recurring_parent_id: 'p-d' } };
-  const oneTime = { a: { route_order: 1, recurring_parent_id: null }, b: { route_order: 2, recurring_parent_id: null }, c: { route_order: 3, recurring_parent_id: null }, d: { route_order: 4, recurring_parent_id: null } };
+  const oneTime = {
+    a: { route_order: 1, is_recurring: false, recurring_parent_id: null },
+    b: { route_order: 2, is_recurring: false, recurring_parent_id: null },
+    c: { route_order: 3, is_recurring: false, recurring_parent_id: null },
+    d: { route_order: 4, is_recurring: false, recurring_parent_id: null },
+  };
+  const recurringFirst = {
+    ...recurring,
+    b: { route_order: 2, is_recurring: true, recurring_parent_id: null },
+  };
 
   function world({ rowExtra, over }) {
     const visits = [['a', 8], ['b', 9], ['c', 10], ['d', 11]];
@@ -372,6 +389,14 @@ describe('recheckVisit inside the move transaction (apply mode)', () => {
     const over = deps({ levels: {} });
     const w = world({ rowExtra: oneTime, over });
     expect(await w.run()).toEqual({ status: 'applied', reason: 'applied', moved: 2 });
+  });
+
+  // Owner 2026-12-15: a recurring plan's first visit is always fixed, even under unified nightly locks or day-only notice.
+  test('a recurring first visit refuses in apply mode (visit_not_movable:recurring_first_visit)', async () => {
+    const over = deps({ levels: { a: 'day', b: 'day' } });
+    const w = world({ rowExtra: recurringFirst, over });
+    expect(await w.run()).toEqual({ status: 'skipped', reason: 'visit_not_movable:recurring_first_visit', moved: 0 });
+    expect(w.rowWrites()).toEqual([]);
   });
 
   test('applyDeps carries loadPromiseFacts, toldFactsOf and loadSetTime', () => {

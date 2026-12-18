@@ -256,7 +256,27 @@ const REAL_ANSWERS_VERSION_FAMILY = 'house_voice_v12_real_answers';
 // total become rendered Payment status sentences, a call-drafted or new-home estimate renders its price like any other, and the PENDING
 // ESTIMATE line points at those sentences where it used to forbid the topic. New sentence families and a changed instruction, so the numbers
 // move once more, to "93" / "94" (here) and "95" / "96" (B1): the texting AI gap changes took 69-92 (all merged). The company facts text is unchanged, so no line is retired.
-const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}93_n`;
+// COMPANY BRAIN AUDIT (owner 2026-12-15, "fix both", Fable 5.2 advised): COMPANY FACTS line 22 updated for the Friday
+// southern-route check on new far-south leads (Rotonda West 33947, Placida 33946, Cape Haze, Gulf Cove, far North Port) while
+// keeping existing North Port and Rotonda West customers on the Friday route, and line 36 appended (remote estimates are free;
+// real-estate WDO termite inspections have a fee). Took 97n / 98n (here) and 99n / 100n (B1), dropping the '_' before 'n' so
+// 3-digit versions stay <=32 chars (40 chars with all six tags b c e l m v + a patch letter = PROMPT_VERSION_COLUMN_MAX).
+// HOLIDAYS ACTUAL DATES ONLY (owner 2026-12-15, "actual only"): COMPANY FACTS line 6 drops observed-weekday closures
+// (Waves closes on the actual holiday date only). Took 101n / 102n (here) and 103n / 104n (B1).
+// ACH MANUAL ENTRY + RECENT PAY-LINK SUPPRESSION (owner 2026-12-15, Fable 5.2 advised): COMPANY FACTS line 37 appended
+// (manual bank entry + Stripe micro-deposit verification), BILLING emits a DB-verified Recent pay link fact when every open
+// invoice already had a live pay link delivered to the texting number within 7 days, and BILLING & MONEY RULES add the
+// recent-pay-link exception plus a hard rule against collecting card/bank/verification-code details by text. No existing
+// 2026-12-17 owner ruling (furthest north is Palmetto, Parrish, Duette): Company Fact line 22 retired the 6 South
+// Hillsborough towns (took 109n..112n).
+// 2026-12-18 owner ruling ("ok clean up", TAEXX 3-fact cleanup): Company Fact line 28 reworded (in-wall tube systems), so
+// COMPANY_FACTS_CURRENT_PROMPT_NUMBER moves to 113 (took 113n..116n).
+// 2026-12-17 owner ruling ("ok do this", Fable 5.2 advised): remove the leftover "a teammate will text your pay/re-service link"
+// exception in DRAFT KINDS / B1 / BILLING & MONEY RULES (3 of 4 live unsafe drafts), add ABSTAIN for failed-charge/autopay
+// disputes and ban confirming unstated addresses/account settings as on file. No Company Fact line changed, so
+// COMPANY_FACTS_CURRENT_PROMPT_NUMBER stays 113 and prompt versions move to 117n / 118n (here) and 119n / 120n (B1).
+// sms-sealed-eval.versionSuffixTokens splits /^(\d+)/ off automatically.
+const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}117n`;
 // NEXT OF SERIES (#6172, 2026-10-08): with GATE_SMS_OFFERS_SCHEDULER on, an unnamed
 // scheduling text from a customer whose upcoming visits are ONE recurring series gets
 // OPEN TIMES for the next one, where it used to get none. A behavior change, not a fact
@@ -266,16 +286,16 @@ const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}93_n`;
 // stamps REAL_ANSWERS_PROMPT_VERSION. The two differ ONLY by that rule, and the two
 // behaviors never pool in graduation, exam, pathology or judge evidence whichever way the
 // gate moves. A prompt or facts revision moves BOTH numbers.
-const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}94_n`;
+const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}118n`;
 // PROMPT B1 (owner 2026-10-24 "go b1" / "yes all", GATE_SMS_PROMPT_B1): the drafter stops stalling (a missed visit and a covered pest
 // re-service text get real times to offer) and stops false promises (no claimed sends, no promised office actions, the follow-up
 // wording promises only a reply, no name greeting mid-thread), and the latest finished visit's customer-safe notes and findings
-// reach the facts. A prompt AND facts revision, so both bases move once more: "27" (scheduler gate off) / "28" (on). Same
-// cumulative fact key 'n' (the openings section is optional, like OPEN TIMES, so no new marker). 'house_voice_v12_real_answers96_n'
-// is 32 chars, 39 with the six tags b c e l m v (+ separator), under PROMPT_VERSION_COLUMN_MAX (40) - pinned by a test. The
-// effective version follows the gate (realAnswersBaseVersion), so B1 drafts never pool with the 25/26 cohorts.
-const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}95_n`;
-const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}96_n`;
+// reach the facts. A prompt AND facts revision, so both bases move once more: "119n" (scheduler gate off) / "120n" (on). Same
+// cumulative fact key 'n' (the openings section is optional, like OPEN TIMES, so no new marker). 'house_voice_v12_real_answers120n'
+// is 32 chars, 39 with the six tags b c e l m v (+ separator), 40 with a patch letter — under PROMPT_VERSION_COLUMN_MAX (40), pinned by a test. The
+// effective version follows the gate (realAnswersBaseVersion), so B1 drafts never pool with the earlier cohorts.
+const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}119n`;
+const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}120n`;
 const SHADOW_STATUS = 'shadow';
 
 // ── DRAFT KINDS (owner 2026-11-25) ──
@@ -304,9 +324,10 @@ const ACK_BLOCKING_INBOUND_RE = new RegExp(`[?$]|n't|n’t|\\b(?:${ACK_BLOCKING_
 function realAnswersWording(real, v11) {
   return gateEnvValue('GATE_SMS_REAL_ANSWERS') ? real : v11;
 }
-function ackAllowed(inboundMessage, factsBlock) {
+function ackAllowed(inboundMessage, factsBlock, context, inboundPhone) {
   const text = String(inboundMessage || '').trim();
   if (!text || text.length > ACK_MAX_INBOUND_CHARS || ACK_BLOCKING_INBOUND_RE.test(text)) return false;
+  if (billingDisputeAffirmed(text, context, inboundPhone)) return false;
   // a customer still waiting on something we owe is never met with a bare acknowledgement
   return !factsListOpenLoop(factsBlock);
 }
@@ -320,10 +341,10 @@ function normalizeDraftKind(raw, reply) {
 // action and no times, and an ABSTAIN keeps no reply, no times and only its escalate / none actions (the model's escalation says why a person
 // owns the text; nothing was promised). The hand-off rules that need an escalation (a link-down re-service lane) still check for it.
 // Pure; run on every generation of the draft loop, so a revision cannot change a kind without passing through it again.
-function settleDraftKind(parsed, { inboundMessage = '', factsBlock = '', allowAck = false } = {}) {
+function settleDraftKind(parsed, { inboundMessage = '', factsBlock = '', allowAck = false, context, inboundPhone } = {}) {
   if (!parsed) return parsed;
   let kind = normalizeDraftKind(parsed.kind, parsed.reply);
-  if (kind === DRAFT_KINDS.ACK && !(allowAck && ackAllowed(inboundMessage, factsBlock))) kind = DRAFT_KINDS.ABSTAIN;
+  if (kind === DRAFT_KINDS.ACK && !(allowAck && ackAllowed(inboundMessage, factsBlock, context, inboundPhone))) kind = DRAFT_KINDS.ABSTAIN;
   if (kind === DRAFT_KINDS.ANSWER && !String(parsed.reply || '').trim()) kind = DRAFT_KINDS.ABSTAIN;
   if (kind === DRAFT_KINDS.ACK) {
     return { ...parsed, kind, reply: ACK_REPLY, deliverableReply: '', intended_actions: [{ type: 'none' }], offered_times: [], auto_send_safe: false };
@@ -459,8 +480,8 @@ const REAL_ANSWERS_HANDOFF_CATEGORIES = [
 // the reply answers only what the facts answer (the options the customer asked for, the portal self-cancel line) and otherwise the draft
 // is an ABSTAIN; the cancel_request escalation is how a person processes the actual cancellation.
 const CANCELLATIONS_LINE = '- CANCELLATIONS are never escalated as their own category, and never an ACK. Write no accepting sentence and no question about why, make no attempt to change their mind, and NEVER promise that the owner, the office, the team or anyone will call, confirm, cancel or process it. Always add {"type":"escalate","note":"cancel_request"} to intended_actions so a person still processes the actual cancellation. Answer ONLY what the facts answer: offer skipping or rescheduling the next visit (2–3 SPECIFIC times from OPEN TIMES) ONLY when the customer asks what their options are; ONLY when the customer wants to end their recurring service plan altogether (not skip, move or cancel ONE visit) AND the facts carry the exact line "PORTAL SELF-CANCEL: available (customer portal, Plan tab, Account Options)", tell them ONCE that they can cancel the plan on their own at any time in the customer portal, under Plan. When that line reads "not available" or is missing, NEVER mention cancelling in the portal. NEVER invent a discount, credit, or refund. Never say the plan is cancelled, and never point a one-visit request at the portal plan cancellation. When none of that applies, return ABSTAIN.';
-// B1: the covered free re-service offer in the PEST REPORTS bullet. A teammate texts the link, so the reply never says it is being sent.
-const PEST_REPORT_ELIGIBLE_OFFER_B1 = 'acknowledge what they\'re seeing, then offer the free re-service: when the facts carry a FREE RE-SERVICE OPENINGS section, offer 2–3 SPECIFIC times from THAT section (verbatim - they are the free re-service booking page\'s own openings, not OPEN TIMES; record EACH one you offer in offered_times exactly as in OPEN TIMES), say a teammate will text their free re-service booking link and book the one they pick, and do NOT ask where or how many; with no FREE RE-SERVICE OPENINGS section, say a teammate will text their free re-service booking link and ALSO ask in the same reply where they are seeing the activity and about how many (so the technician treats the right place). Never say the link is being sent, on its way or coming, and give no time for it. Add {"type":"escalate","note":"send_reservice_link"} to intended_actions so a teammate texts the link; when you offered times, also add {"type":"escalate","note":"reservice_times: <the offered days and windows>"} so a person books the one they pick. Never add book_appointment for a re-service (no automatic booking).';
+// B1: the covered free re-service offer in the PEST REPORTS bullet (updated 2026-12-17: never promise a teammate will text a link).
+const PEST_REPORT_ELIGIBLE_OFFER_B1 = 'acknowledge what they\'re seeing, then offer the free re-service: when the facts carry a FREE RE-SERVICE OPENINGS section, note they are covered for a free re-service and offer 2–3 SPECIFIC times from THAT section (verbatim - they are the free re-service booking page\'s own openings, not OPEN TIMES; record EACH one you offer in offered_times exactly as in OPEN TIMES) so they can pick one (e.g., "You\'re covered for a free re-service. I have Tuesday, June 16 at 9:00 AM - 11:00 AM or 1:00 PM - 3:00 PM. Which works better?"), and do NOT ask where or how many; with no FREE RE-SERVICE OPENINGS section, note they are covered for a free re-service and ALSO ask in the same reply where they are seeing the activity and about how many (so the technician treats the right place). Say only what this message delivers or what the customer can do now — never say a link is being sent, on its way or coming, and never promise that a teammate or anyone will text or send a link or book it. Add {"type":"escalate","note":"send_reservice_link"} to intended_actions so staff handles the link; when you offered times, also add {"type":"escalate","note":"reservice_times: <the offered days and windows>"} so a person handles the slot they pick. Never add book_appointment for a re-service (no automatic booking).';
 // The MISSED VISIT bullets of the VISIT STATUS & OPEN LOOPS rules (GATE_SMS_PROMPT_B1 off). Neither variant orders a follow-up promise since the
 // 2026-11-25 DRAFT KINDS change: with nothing to offer the draft is an ABSTAIN that carries the escalation.
 const MISSED_VISIT_RULES = `- With MISSED VISIT, apologize in one plain sentence (no corporate hedging) and add {"type":"escalate","note":"needs_person"} to intended_actions — the office rebooks it. Never offer OPEN TIMES for the missed visit, and promise no reply, follow-up or timing. When the apology is all the facts let you say, return ABSTAIN instead.
@@ -474,22 +495,24 @@ const MISSED_VISIT_RULES_B1 = `- With MISSED VISIT, apologize ONCE in one plain 
 // reply: when the facts do not answer, the draft is an ABSTAIN, not a promise. Time-invariant text (no SLA phrase is interpolated here).
 const DRAFT_KIND_RULES = `
 DRAFT KINDS (every reply is exactly one kind; put it in "kind". These rules override the house voice above, including its "double-check with the office and follow up" example and "let the office confirm the amount"):
-- ANSWER: every claim in the reply comes from the context block above. Answer each part of the text the facts DO answer. Leave out any part the facts cannot answer; never fill that gap with a guess or a promise.
+- ANSWER: every claim in the reply comes from the context block above. Answer each part of the text the facts DO answer. Leave out any part the facts cannot answer; never fill that gap with a guess or a promise. Never confirm that an address, autopay setting, or account detail mentioned by the customer is on file or active/inactive unless the context block states it explicitly.
 - ACK: only when the customer's text asks for nothing and requests no action (thanks, ok, a thumbs-up, an access note such as "the gate is open"). Return "kind": "ACK" with "reply": "" and intended_actions [{"type":"none"}]; the server supplies the fixed acknowledgement. A cancel, move, complaint, money, price, rental-property, safety or health text, a question, or any text with a request is never an ACK.
-- ABSTAIN: return "kind": "ABSTAIN" with "reply": "" when the facts answer nothing useful the customer asked, or when the text needs a person (a cancellation, a complaint, a dispute, a legal or medical concern, anything the rules above hold for a person). No reply text goes out; a person handles the text. Add {"type":"escalate","note":"<short reason>"} to intended_actions when a person must act.
-- NEVER write that a person, the office, a teammate or the team will check, confirm, reply, call, text back, get back to the customer or follow up (the one allowed hand-off is that a teammate will text the pay link or the free re-service booking link, with no time, and the escalate action that goes with it), never write "we'll get back to you" or "you'll hear back", and never write the FOLLOW-UP SLA RIGHT NOW wording. Nothing in these rules asks for such a promise: where a rule says to hand something to the office or a person, answer only the parts the facts answer, or return ABSTAIN when nothing is left, and add the escalate action.
+- ABSTAIN: return "kind": "ABSTAIN" with "reply": "" when the facts answer nothing useful the customer asked, or when the text needs a person (a cancellation, a complaint, a failed charge, double charge, autopay error, or card/billing dispute, a legal or medical concern, anything the rules above hold for a person). No reply text goes out; a person handles the text. Add {"type":"escalate","note":"<short reason>"} to intended_actions when a person must act.
+- Say only what this message delivers or what the customer can do now — NEVER say what Waves will do next. NEVER write that a person, the office, a teammate or the team will check, confirm, reply, call, text, send a link, get back to the customer or follow up, never write "we'll get back to you", "you'll hear back", "you'll get a link", or "watch for a text", and never write the FOLLOW-UP SLA RIGHT NOW wording. Nothing in these rules asks for such a promise: where a rule says to hand something to the office or a person, answer only the parts the facts answer, or return ABSTAIN when nothing is left, and add the matching action or escalate.
 `;
 // The system prompt's wording that differs by gate (a table, not branches): the v11 text is byte-identical with the gate off.
 const DRAFT_WORDING = Object.freeze({
   true: Object.freeze({
     techLocationUnknown: 'say nothing about where the tech is and promise no check or reply (answer what the facts do cover, or ABSTAIN)',
     detailNotDecided: 'leave it out and promise no confirmation',
+    payLinkSendException: " (unless BILLING's Recent pay link line confirms a live pay link covering their open balance was already delivered in this thread and they are not asking to resend, find, or replace a broken link; see below)",
     kindRules: DRAFT_KIND_RULES,
     kindSchema: '\n  "kind": "ANSWER, ACK or ABSTAIN (see DRAFT KINDS)",',
   }),
   false: Object.freeze({
     techLocationUnknown: "say you'll check with the office and get right back to them",
     detailNotDecided: "say you'll confirm it",
+    payLinkSendException: '',
     kindRules: '',
     kindSchema: '',
   }),
@@ -497,8 +520,8 @@ const DRAFT_WORDING = Object.freeze({
 // B1 rule block (system prompt, real-answers only). The false-promise rules, the sends rule, the follow-up wording and the greeting.
 const B1_RULES = `
 NO FALSE PROMISES (these override the house voice examples above):
-- Never say a link, text, email, report, quote, proposal or photo "is being sent", "on its way", "coming" or "going out", and never write "I'm sending" or "I'll send" for one, unless the reply itself carries it. When a teammate must send it, say a teammate will text it, with no time.
-- Never promise that the office, the team, a teammate or someone will confirm, cancel, add, move, call, email or send something. When the facts do not answer, do not write a promise to check or reply either (see DRAFT KINDS: return ABSTAIN).
+- Say only what this message delivers or what the customer can do now — never say what Waves will do next. Never say a link, text, email, report, quote, proposal or photo "is being sent", "on its way", "coming" or "going out", never write "I'm sending", "I'll send", "you'll get a link", or "watch for a text", and never promise that a teammate will text or send one, unless the reply itself carries it (for example, "Visit portal.wavespestcontrol.com.", or return ABSTAIN with the matching action/escalate).
+- Never promise that the office, the team, a teammate or someone will confirm, cancel, add, move, call, email, text or send something. When the facts do not answer, do not write a promise to check or reply either (see DRAFT KINDS: return ABSTAIN).
 - In an ongoing thread (the user message says Waves texted recently) never open with Hi, Hello or Hey and a name; just answer.
 `;
 
@@ -581,7 +604,7 @@ function realAnswersHandoffBullets() {
   // generateGroundedDraft's auto-send-safety check), so a model that misreads
   // a complaint as a plain pest report is caught by the human in the loop,
   // not by code.
-  const eligibleReserviceOffer = smsPromptB1Live() ? PEST_REPORT_ELIGIBLE_OFFER_B1 : `acknowledge what they're seeing, say CONCRETELY that you're sending their free re-service booking link now, ALSO ask in the same reply where they are seeing the activity and about how many (so the technician treats the right place — ask AND send the link, never ask instead of sending it), and add {"type":"escalate","note":"send_reservice_link"} to intended_actions so a teammate texts it right away (that page shows its own real availability; NEVER quote OPEN TIMES for a re-service).`;
+  const eligibleReserviceOffer = smsPromptB1Live() ? PEST_REPORT_ELIGIBLE_OFFER_B1 : `acknowledge what they're seeing, note they are covered for a free re-service, ALSO ask in the same reply where they are seeing the activity and about how many (so the technician treats the right place — note the free re-service AND ask, never say a link is being sent, on its way or coming, and never promise a teammate will text or send a link), and add {"type":"escalate","note":"send_reservice_link"} to intended_actions so staff handles the link (that page shows its own real availability; NEVER quote OPEN TIMES for a re-service).`;
   lines.push(`- PEST REPORTS ("still seeing bugs/ants/etc", "they're back", a new pest sighting after a service) are NOT a complaint for hand-off purposes — answer from the facts, don't hold this for a person, but ONLY when it is a plain report of pest activity. If the SAME text is ALSO a complaint — ${pestComplaintTieBreakLabels()} — ${pestComplaintTieBreak}; pest activity never overrides an actual complaint. Offer a free re-service ONLY when FREE RE-SERVICE in the facts says eligible, and only for the service line(s) it lists: ${eligibleReserviceOffer} When FREE RE-SERVICE says that service line is ALREADY BOOKED, do NOT offer a new link, OPEN TIMES or a paid visit for it — acknowledge what they're seeing and refer to the appointment already on the schedule (the date/window in the fact), offering to help with that visit. When FREE RE-SERVICE says not eligible, is absent, or doesn't list that service line, never offer or imply a free visit: acknowledge, then offer 2–3 SPECIFIC times from OPEN TIMES for a normal visit when OPEN TIMES is present (add {"type":"book_appointment"} once they confirm one), or — only when OPEN TIMES is absent — add {"type":"escalate","note":"needs_person"}, promise no reply, follow-up or timing, and return ABSTAIN when nothing else is left to say.`);
   lines.push(CANCELLATIONS_LINE);
   return lines.join('\n');
@@ -1122,7 +1145,7 @@ function reserviceFactLine(lanes, booked = {}, planState = 'unknown', linkDownLa
     })
     .join('; ');
   if (list.length) {
-    return `${RESERVICE_FACT_LABEL} eligible for ${list.join(' and ')} (booked through their free re-service link, which a teammate texts)`
+    return `${RESERVICE_FACT_LABEL} eligible for ${list.join(' and ')} (if the customer reports a covered issue, staff handles the booking link via intended_actions; never promise in the reply that a teammate will text a link or book it)`
       + (bookedText ? `; ${bookedText}` : '');
   }
   // Codex round-32 P1: COVERED but the booking link is unavailable (the surface gate is off / killed) — a distinct state.
@@ -1817,11 +1840,54 @@ function pronounOnlyReportLane(text, context, coveredLanes) {
 // (offering the re-service when eligible), so only the true hand-offs — cancel / refund / dispute / damage,
 // plus legal and chemical/medical exposure, which the prompt's held categories cover — suppress the offer and
 // plain anger stays owed. With it OFF the prompt HOLDS complaints for a person, so anger suppresses it too.
+const BILLING_DISPUTE_SOURCE = "disput\\w*|chargeback|(?:didn['’]?t|did\\s+not|never)\\s+(?:authoriz(?:e|ed)|approv(?:e|ed))\\s+(?:(?:you|waves)\\s+to\\s+(?:charge|bill)|(?:(?:this|that|the|a|any|my|our)\\s+)?(?:(?:duplicate|double|extra|second|other|new)\\s+)?(?:charges?|billings?|payments?|debits?|transactions?))|(?:don['’]?t|do\\s+not)\\s+recognize\\s+(?:(?:this|that|the|a|my|our)\\s+)?(?:charges?|billings?|payments?|debits?|transactions?)|(?:charges?|billings?|payments?|debits?|transactions?)\\s+(?:(?:was|were|is|are)\\s+not|(?:wasn['’]t|weren['’]t|isn['’]t|aren['’]t))\\s+(?:authorized|approved|mine)|(?<!\\b(?:be|get|getting)\\s+)(?:charged|billed)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|again|incorrect\\w*|too\\s+much)|(?:charged|billed|charge|charging|bill|billing)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|incorrect\\w*|too\\s+much)|(?:duplicate|double|unauthorized|unrecognized|wrong|incorrect)\\s+(?:charges?|billings?|payments?|debits?|transactions?)|(?:two|2)\\s+(?:charges?|billings?|debits?|transactions?)|(?:double|over|wrongly|incorrectly)[- ]?(?:charg|bill)\\w*|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|is\\s+not|isn['’]t|was\\s+not|wasn['’]t|has\\s+not|hasn['’]t)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:go\\s+through|going\\s+through|gone\\s+through|process(?:ed|ing)?|work(?:ed|ing)?)|(?:was|were|is|are|did|has|have)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:just|get|getting|be|been|being)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing))|(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:(?:was|were|got|getting|is|are|has(?:\\s+been)?|have(?:\\s+been)?|had(?:\\s+been)?|being|keeps?|kept|just|still)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing)|error|issue|problem|dropped|stopped)|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|not)\\s+(?:go\\s+through|process|work)|(?:has\\s+not|hasn['’]t|have\\s+not|haven['’]t)\\s+(?:gone\\s+through|processed|worked)|(?:is\\s+not|isn['’]t|was\\s+not|wasn['’]t|not)\\s+(?:going\\s+through|processing|working))|(?:failed|declined|rejected|bounced)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)";
+const BILLING_DISPUTE_RE = new RegExp(`\\b(?:${BILLING_DISPUTE_SOURCE})\\b`, 'i');
+// Epistemic uncertainty ("I don't know why my card was declined"), incredulity ("I can't believe you charged me twice"),
+// causal clause splits ("I can't pay because my card was declined"),
+// and negated-approval reactions ("This double charge is not acceptable") do NOT negate the underlying event.
+// Genuine denials ("I don't see any damage", "I'm not disputing the charge") are preserved intact.
+const EPISTEMIC_UNCERTAINTY_LEAD_RE = /\b(?:(?:(?:i|we)\s+)?(?:(?:don['’]?t|do\s+not|didn['’]?t|did\s+not|can['’]?t|cannot)\s+(?:even\s+)?(?:know|understand|see|figure\s+out)|(?:(?:i['’]?m|i\s+am|we['’]?re|we\s+are)\s+)?not\s+sure|no\s+idea)(?=\s+(?:why|how|what)\b)|(?:(?:i|we)\s+)?(?:can['’]?t|cannot)\s+(?:even\s+)?believe\b)/gi;
+const NEGATED_REACTION_PRED_RE = /\b(?:isn['’]?t|is\s+not|wasn['’]?t|was\s+not|aren['’]?t|are\s+not)\s+(?:acceptable|ok(?:ay)?|right|fair|correct|valid|accurate|fine)\b/gi;
+function stripNonEventNegations(text) {
+  return String(text || '')
+    .replace(/\bbecause\b/gi, ';      ')
+    .replace(EPISTEMIC_UNCERTAINTY_LEAD_RE, (m) => ' '.repeat(m.length))
+    .replace(NEGATED_REACTION_PRED_RE, (m) => ' '.repeat(m.length));
+}
+const FALLBACK_HUMAN_REPLY_TYPES = Object.freeze(['manual', 'ai_approved', 'ai_revised']);
+const FALLBACK_SENT_STATUSES = Object.freeze(['queued', 'sent', 'delivered']);
+function isHumanOutboundReplyToSender(m, sender) {
+  if (m.direction !== 'outbound') return false;
+  const suggest = require('./sms-suggest-mode');
+  const replyTypes = Array.isArray(suggest?.HUMAN_REPLY_TYPES) ? suggest.HUMAN_REPLY_TYPES : FALLBACK_HUMAN_REPLY_TYPES;
+  const sentStatuses = Array.isArray(suggest?.SENT_STATUSES) ? suggest.SENT_STATUSES : FALLBACK_SENT_STATUSES;
+  if (!replyTypes.includes(String(m.type || '').toLowerCase())) return false;
+  if (!sentStatuses.includes(String(m.status || '').toLowerCase())) return false;
+  return !sender || phoneIdentityKey(m.toPhone) === sender;
+}
+function unansweredSameSenderTexts(inboundMessage, context, inboundPhone) {
+  const texts = [String(inboundMessage || '')];
+  const history = Array.isArray(context?.smsHistory) ? context.smsHistory : [];
+  const sender = phoneIdentityKey(inboundPhone);
+  for (const m of history) {
+    if (!m) continue;
+    if (isHumanOutboundReplyToSender(m, sender)) break;
+    if (m.direction !== 'inbound' || typeof m.body !== 'string' || !m.body.trim()) continue;
+    if (sender && m.fromPhone && phoneIdentityKey(m.fromPhone) !== sender) continue;
+    texts.push(m.body);
+  }
+  return texts;
+}
+function billingDisputeAffirmed(inboundMessage, context, inboundPhone) {
+  const { mentionsAffirmed } = require('./reservice-scheduler');
+  return unansweredSameSenderTexts(inboundMessage, context, inboundPhone)
+    .some((t) => mentionsAffirmed(stripNonEventNegations(t), BILLING_DISPUTE_RE));
+}
 const PEST_COMPLAINT_TIEBREAK = Object.freeze([
   { label: 'anger', anger: true, source: "angry|furious|upset|frustrated|disappointed|unacceptable|ridiculous|terrible|awful|outraged|livid|fed\\s+up|sick\\s+of|sick\\s+and\\s+tired|worst" },
   { label: 'property damage', source: 'damag\\w*' },
   { label: 'a refund/credit demand', source: 'refund\\w*' },
-  { label: 'a dispute over what happened or over billing', source: "disput\\w*|chargeback|charged\\s+(?:me\\s+)?(?:wrong|twice|again|incorrect\\w*)|(?:double|over|wrongly|incorrectly)[- ]?charg\\w*" },
+  { label: 'a dispute over what happened or over billing', source: BILLING_DISPUTE_SOURCE },
   // Codex round-44 P2: a cancel HAND-OFF is request / threat language — "I want to cancel", "going to cancel", "please cancel my plan",
   // "I'm cancelling", "cancel my service" — never a past-tense description ("the tech canceled yesterday's appointment").
   { label: 'a threat to cancel over it', source: "(?:want(?:ed)?|wanna|going|gonna|plan(?:ning)?|need(?:ed)?|ready|decid\\w+|think(?:ing)?|consider(?:ing)?|about|trying|try|please|pls|will|would|should|may|might|could|gotta|have|like|let['’]?s)\\s+(?:to\\s+|of\\s+|about\\s+)?(?:be\\s+)?(?:just\\s+|probably\\s+|go\\s+ahead\\s+and\\s+)?cancel(?:l?ing)?\\b|(?:i|we)['’](?:ll|d)\\s+(?:be\\s+)?(?:just\\s+|probably\\s+|go\\s+ahead\\s+and\\s+)?cancel(?:l?ing)?\\b|cancel(?:l?ing)?\\s+(?:my|our|the|this|that|it|them|everything|all|service|plan|account|membership|subscription|program|contract|agreement|autopay|us|me|now|(?:on|for|after|before|by|until|starting|effective|tomorrow|today|tonight|next|following|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|[a-z]+['’]s)\\b|(?:i['’]?m|we['’]?re|i\\s+am|we\\s+are)\\s+(?:just\\s+)?cancel(?:l?ing)\\b|(?:i|we)\\s+(?:just\\s+)?cancel\\b|(?:want|need|like|request(?:ing)?)\\s+(?:a\\s+)?cancell?ation\\b|cancell?ation\\s+(?:please|pls|request)\\b|(?:(?:want(?:ed)?|wanna|need(?:ed)?|would\\s+like|['’]d\\s+like|like|gotta)\\s+(?:to\\s+(?:have|get)\\s+)?|(?:please|pls|just|(?:can|could|would|will)\\s+(?:you|u|we)(?:\\s+please)?|go\\s+ahead\\s+and)\\s+(?:(?:have|get)\\s+)?|\\bget\\s+)(?:(?:my|our|the|this|that|it|them|everything|all|us|me|service|plan|account|membership|subscription|program|contract|agreement|autopay|visit|appointment|[a-z]+['’]s)\\s+){1,4}cancell?ed\\b|(?:needs?\\s+to|should|must|has\\s+to|have\\s+to)\\s+be\\s+cancell?ed\\b|(?<![\\w'’])cancel(?:l?ing)?(?=\\s*(?:[.!?,;:–—]|$|please\\b|pls\\b|now\\b|asap\\b))" },
@@ -1856,14 +1922,16 @@ function reserviceRefusalAffirmed(text) {
 // clause-final bare "cancel" or a "cancel on Friday" reads as intent only when its subject is the customer. Requests with the tech as the
 // ADDRESSEE ("can you cancel on Friday", "I told you to cancel") have no past / obligation lead and stay requests.
 const RESERVICE_CANCEL_DESCRIBED_RE = /\b(?:(?:(?:your|the|a|our)\s+)?(?:tech\w*|office|team|crew|company|staff|dispatcher|rep|guy|lady|girl|person|someone|somebody|they|he|she|you|u|waves)|(?:i|we)(?=\s+(?:(?:already|just)\s+)?had\s+to\b))\s+(?:(?:already|just|always|never|also|actually|then)\s+)*(?:had|has|called|said|told|texted|emailed|needed|decided|wanted|tried|did|got|ended|asked|came|went|kept)\s+(?:(?:(?:already|just|always|never|also|actually|then|had|has|called|said|told|texted|emailed|needed|decided|wanted|tried|did|got|ended|asked|came|went|kept)\s+){0,2})(?:to\s+)?cancel(?:l?ing)?\b/gi;
-function reserviceOfferSuppressed(inboundMessage) {
-  const text = String(inboundMessage || '').replace(RESERVICE_CANCEL_DESCRIBED_RE, (m) => ' '.repeat(m.length));
+function reserviceOfferSuppressed(inboundMessage, context, inboundPhone) {
+  const text = stripNonEventNegations(String(inboundMessage || '').replace(RESERVICE_CANCEL_DESCRIBED_RE, (m) => ' '.repeat(m.length)));
   // Codex round-24 P2: only an AFFIRMED hand-off clause suppresses the offer — "I don't need a refund" or
   // "I don't want to cancel" mentions the term to negate it (the scheduler's clause-level negation rule).
-  return require('./reservice-scheduler').mentionsAffirmed(text, RESERVICE_HANDOFF_WITH_ANGER_RE) || reserviceRefusalAffirmed(inboundMessage);
+  return require('./reservice-scheduler').mentionsAffirmed(text, RESERVICE_HANDOFF_WITH_ANGER_RE)
+    || billingDisputeAffirmed(inboundMessage, context, inboundPhone)
+    || reserviceRefusalAffirmed(inboundMessage);
 }
-function reserviceOfferOwed({ inboundMessage, lanes, context }) {
-  if (reserviceOfferSuppressed(inboundMessage)) return false;
+function reserviceOfferOwed({ inboundMessage, lanes, context, inboundPhone }) {
+  if (reserviceOfferSuppressed(inboundMessage, context, inboundPhone)) return false;
   // Codex round-36 P2: the owed lane is the RESOLVED reported lane — pest OR lawn (turf insects: "Chinch bugs are back") — when it is
   // eligible, so the customer gets the link instead of neither the link nor times (OPEN TIMES are skipped for a deciding lane).
   return reportedReportLanes({ inboundMessage, context, lanes }).length > 0;
@@ -1976,9 +2044,9 @@ function reserviceLaneSlotGuard({ factsBlock, inboundMessage, context, offeredTi
 // Codex round-42 P2: judged per NON-bookable reported lane EVEN WHEN another reported lane owes an offer ("Ants and chinch bugs are back"
 // with pest bookable and lawn booked: the offer for pest does not excuse ignoring the lawn appointment). Skipped for a pure promise with no
 // bookable lane reported (the promise checks below report that with their own wording).
-function reserviceStateReplyFault({ reply, factsBlock, inboundMessage, context, actions, promise = false }) {
+function reserviceStateReplyFault({ reply, factsBlock, inboundMessage, context, inboundPhone, actions, promise = false }) {
   const covered = factsCoveredReserviceLanes(factsBlock);
-  if (!pestReportSignal(inboundMessage, context, covered) || reserviceOfferSuppressed(inboundMessage)) return null;
+  if (!pestReportSignal(inboundMessage, context, covered) || reserviceOfferSuppressed(inboundMessage, context, inboundPhone)) return null;
   const eligible = eligibleReserviceLanes(factsBlock);
   const reportedAll = reportedLaneSet(inboundMessage, context, covered);
   const reported = reportedAll.filter((lane) => !eligible.includes(lane));
@@ -2001,7 +2069,11 @@ function reserviceStateReplyFault({ reply, factsBlock, inboundMessage, context, 
   }
   return null;
 }
-function validateReserviceOffer({ reply, factsBlock, intendedActions, inboundMessage, offeredTimes, context }) {
+const OWED_RESERVICE_OFFER_MSG = Object.freeze({
+  true: 'the customer reported a pest issue and FREE RE-SERVICE in the facts says they are eligible — offer the covered free re-service (note they are covered for a free re-service, offer 2–3 times from FREE RE-SERVICE OPENINGS if present or ask where/how many if not, never promise a teammate will text or send a link, and add {"type":"escalate","note":"send_reservice_link"} to intended_actions)',
+  false: 'the customer reported a pest issue and FREE RE-SERVICE in the facts says they are eligible — offer the covered free re-service (note they are covered for a free re-service and ask where/how many, never say a link is being sent or promise a teammate will text one, and add {"type":"escalate","note":"send_reservice_link"} to intended_actions)',
+});
+function validateReserviceOffer({ reply, factsBlock, intendedActions, inboundMessage, inboundPhone, offeredTimes, context }) {
   if (!gateEnvValue('GATE_SMS_REAL_ANSWERS')) return { ok: true, violations: [] };
   const text = String(reply || '');
   const actions = [].concat(intendedActions || []);
@@ -2018,15 +2090,15 @@ function validateReserviceOffer({ reply, factsBlock, intendedActions, inboundMes
   const planCustomer = !reserviceFactShowsNoPlan(factsBlock);
   const promise = isReserviceOfferPromise(planCustomer ? text : withoutGenericInspections(text));
   // Codex round-42 P2: the booked / link-down state replies are checked for every non-bookable reported lane, owed offer or not
-  const stateFault = reserviceStateReplyFault({ reply: text, factsBlock, inboundMessage, context, actions, promise });
+  const stateFault = reserviceStateReplyFault({ reply: text, factsBlock, inboundMessage, context, inboundPhone, actions, promise });
   if (stateFault) return { ok: false, violations: [stateFault] };
   if (!promise) {
     // Codex round-27 P2: when the offer is OWED, the link ACTION alone is not the customer-facing offer — a
     // generic "Sorry to hear that" plus send_reservice_link tells the customer nothing. The reply must carry
     // recognizable offer / send-link wording (the detector may still miss its exact phrasing).
-    const owed = reserviceOfferOwed({ inboundMessage, lanes: eligibleReserviceLanes(factsBlock), context });
+    const owed = reserviceOfferOwed({ inboundMessage, lanes: eligibleReserviceLanes(factsBlock), context, inboundPhone });
     if (owed && !(reserviceCarriesLinkAction(actions) && reserviceReplyHasOfferWording(text))) {
-      return { ok: false, violations: ['the customer reported a pest issue and FREE RE-SERVICE in the facts says they are eligible — offer the covered free re-service (say you are sending their free re-service booking link and add {"type":"escalate","note":"send_reservice_link"} to intended_actions)'] };
+      return { ok: false, violations: [OWED_RESERVICE_OFFER_MSG[Boolean(smsPromptB1Live())]] };
     }
     if (!reserviceCarriesLinkAction(actions)) return { ok: true, violations: [] };
   }
@@ -4149,9 +4221,9 @@ function replyBindsDeclaredDays(reply, offeredTimes) {
 // empty list and the exam would grade drift toward deferral. Parses our own
 // rendered "- <date>: <w1>, <w2>" lines only — never model prose.
 const OPEN_TIMES_SECTION_HEADER = 'OPEN TIMES (real, bookable slots, ET';
-// B1: the free re-service booking page's own openings, a section of its own (a teammate texts the link and books the pick).
+// B1: the free re-service booking page's own openings, a section of its own (staff handles the link via escalate; never promise in the reply that a teammate will text or book it).
 const RESERVICE_OPENINGS_HEADER_PREFIX = 'FREE RE-SERVICE OPENINGS (';
-const RESERVICE_OPENINGS_HEADER = `${RESERVICE_OPENINGS_HEADER_PREFIX}the free re-service booking page's own openings, ET - offer ONLY from this list, never invent one; a teammate texts the link and books the one they pick):\n`;
+const RESERVICE_OPENINGS_HEADER = `${RESERVICE_OPENINGS_HEADER_PREFIX}the free re-service booking page's own openings, ET - offer ONLY from this list, never invent one; add {"type":"escalate","note":"send_reservice_link"} so staff handles the link, and never promise in the reply that a teammate will text a link or book it):\n`;
 // [start, endExclusive) line range of a times section (OPEN TIMES by default), or null.
 function openTimesSectionRange(lines, header = OPEN_TIMES_SECTION_HEADER) {
   const start = lines.findIndex((l) => l.startsWith(header));
@@ -4443,6 +4515,7 @@ function replyQuotesUngroundedAmount(reply, context, opts = {}) {
     sentences: paymentStatus.renderPaymentStatusSentences(context),
     inboundText: opts.inboundMessage == null ? null : String(opts.inboundMessage),
     scopeTexts: paymentThreadTexts(context),
+    allowPriorPayLinkReminder: paymentStatus.factsBlockHasVerifiedRecentPayLink(opts.factsBlock),
   });
   return !verdict.ok;
 }
@@ -4454,6 +4527,7 @@ function validatePaymentStatus({ reply, factsBlock, inboundMessage, context = nu
   const verdict = paymentStatus.checkPaymentStatusReply({
     reply, sentences: paymentStatus.sentencesFromFactsBlock(factsBlock), inboundText: inboundMessage == null ? null : String(inboundMessage),
     scopeTexts: paymentThreadTexts(context),
+    allowPriorPayLinkReminder: paymentStatus.factsBlockHasVerifiedRecentPayLink(factsBlock),
   });
   return verdict.ok ? { ok: true, violations: [] } : { ok: false, violations: [PAYMENT_STATUS_VIOLATION] };
 }
@@ -4463,12 +4537,23 @@ const PAYMENT_STATUS_VIOLATION = 'the reply states a payment, invoice, refund or
 // data (sms-amount-recheck.paymentStatusSendBlockReason). null when the reply copies none.
 // Also records whether the draft was payment-scoped (its reply, the customer's message or the recent thread touches money), so every
 // send path judges the final body as payment-scoped even when the words it carries do not say so. Gate off: always null.
-function computePaymentStatusSnapshot({ customerId, reply, factsBlock, inboundMessage = null, context = null }) {
+function recentPayLinkSnapshotFor(factsBlock, { inboundPhone, inboundToPhone, smsLogId } = {}) {
+  if (!paymentStatus.factsBlockHasVerifiedRecentPayLink(factsBlock)) return null;
+  return {
+    verified: true,
+    inbound_phone: inboundPhone || null,
+    inbound_to_phone: inboundToPhone || null,
+    sms_log_id: smsLogId ?? null,
+  };
+}
+
+function computePaymentStatusSnapshot({ customerId, reply, factsBlock, inboundMessage = null, context = null, inboundPhone, inboundToPhone, smsLogId }) {
   if (!reply || !gateEnvValue('GATE_SMS_REAL_ANSWERS')) return null;
   return paymentStatus.paymentStatusSnapshotFor({
     customerId, sentences: paymentStatus.sentencesFromFactsBlock(factsBlock), reply,
     inboundText: inboundMessage == null ? null : String(inboundMessage), scopeTexts: paymentThreadTexts(context),
     zelleInvoiceId: context?.billing?.zelleFacts?.invoiceId || null, billing: context?.billing || null,
+    recentPayLink: recentPayLinkSnapshotFor(factsBlock, { inboundPhone, inboundToPhone, smsLogId }),
   });
 }
 // The recent thread messages the draft was written from (the newest few of the facts window, either direction): a reply to a thread
@@ -4718,6 +4803,12 @@ async function fetchVoiceProfileForDrafter({ dbi = db } = {}) {
   }
 }
 
+const PAYMENT_MONEY_EXTRA_RULES = `
+- Payment-method questions ("how do I pay", "can I Zelle you", "do you take a card") are answerable RIGHT NOW — name the methods in the Payment options line (card or bank account through their pay link), and for ANYTHING about Zelle copy the Zelle sentence from "Payment status sentences" word for word; never write a Zelle contact, an amount, or a Zelle answer in your own words. Point them to portal.wavespestcontrol.com (or the pay link already in this thread when BILLING's Recent pay link line confirms a live pay link covering their open balance was delivered within 7 days); NEVER write that a teammate will text a pay link. When money is due, add {"type":"send_payment_link"} so staff handles the link — unless BILLING's Recent pay link line confirms a live pay link covering their open balance was already delivered in this thread, in which case omit {"type":"send_payment_link"}, EXCEPT still add {"type":"send_payment_link"} if the customer asks to send or resend the link, says they cannot find it, or says the link itself will not open.
+- For a failed charge, double charge, autopay error, or card/billing dispute, return ABSTAIN with {"type":"escalate","note":"needs_person"} instead of deflecting to portal.wavespestcontrol.com (reserve the portal pointer for plain "how or where do I pay" questions).
+- Never ask the customer to text or share full card numbers, bank routing or account numbers, or Stripe verification codes — those go on the payment page only.
+- MONEY ("did you get my payment", "is my invoice paid", "was I refunded", "do I owe anything", "how much is my plan", any amount or balance question): BILLING carries "Payment status sentences". State a payment, invoice, refund or balance status, ANY dollar amount (a balance, an invoice, the monthly plan price or card charge), or anything about Zelle ONLY by copying one of those sentences word for word, as a whole sentence (nothing added to it, put inside it or cut from it), and only a sentence that is about the payment or invoice the customer asked about. Never write a dollar figure any other way. If none fits - or BILLING says none is on file - do NOT state, imply or deny any status ("you're all set", "paid up", "we got it", "it's processing", "it failed", "it isn't showing", "you owe nothing" are all forbidden unless copied from a sentence): promise no check, confirmation or reply: answer what the facts do cover or return ABSTAIN, and add {"type":"escalate","note":"needs_person"}. Never name how a payment was made unless a copied sentence does.`;
+
 function buildSystemPromptWithProfile(voiceProfileText = '', patchOptions) {
   // v12 REAL ANSWERS: every conditional below resolves to the exact v11
   // literal when the gate is off (see the constant-block comment above
@@ -4736,7 +4827,7 @@ function buildSystemPromptWithProfile(voiceProfileText = '', patchOptions) {
   const factSourceList = `SERVICE HISTORY, UPCOMING SERVICES${realAnswersOn ? ', OPEN TIMES' : ''}, BILLING, PENDING ESTIMATE, PROPERTY & PREFERENCES, LAWN HEALTH, ACCOUNT FLAGS, RECENT PHONE CALLS, LATEST CALL TRANSCRIPT${realAnswersOn ? ', COMPANY FACTS, LABEL FACTS, PREP GUIDE, REPORT DELIVERY, PHOTO CHECK, VISIT STATUS & OPEN LOOPS, SCHEDULE CHANGES' : ''}, the thread`;
   const upcomingOrThread = realAnswersOn ? 'UPCOMING SERVICES, OPEN TIMES, or the thread' : 'UPCOMING SERVICES, or the thread';
   const deferRule = realAnswersOn
-    ? `Answer from the facts you have — that is the BEST reply, not a fallback. When the customer wants to book, reschedule, or change a visit, offer 2–3 SPECIFIC times straight from OPEN TIMES (verbatim — never invent one), record EACH one you offer in offered_times as {"date": ..., "window": ...} copied EXACTLY from its OPEN TIMES line (the date label AND the window text, verbatim — never paraphrase either), and add {"type":"book_appointment"} to intended_actions once they confirm the one they want. Every time mentioned anywhere in the reply must have a matching offered_times entry (if the same window is offered on two days, write the time out once per day and declare each day), and every offered_times entry must exist verbatim in OPEN TIMES; leave offered_times as an empty array when the reply offers no times. When money is due, copy the matching "Payment status sentences" line from BILLING (it carries the exact amount) and add {"type":"send_payment_link"}. PENDING ESTIMATE carries no amounts here — for estimate pricing, point them to their estimate and add {"type":"send_estimate_link"}; never state or derive an estimate figure. Use {"type":"send_portal_link"} or {"type":"send_estimate_link"} wherever they fit what the customer is asking for. Only hand off to a person when the facts genuinely can't answer — and when you do, answer any part the facts DO answer, or return ABSTAIN when nothing is left (see DRAFT KINDS); never promise a follow-up, a reply or any timing, and ALWAYS add {"type":"escalate","note":"<short reason>"} to intended_actions so a person owns it. Record the gap in missing_info either way.`
+    ? `Answer from the facts you have — that is the BEST reply, not a fallback. When the customer wants to book, reschedule, or change a visit, offer 2–3 SPECIFIC times straight from OPEN TIMES (verbatim — never invent one), record EACH one you offer in offered_times as {"date": ..., "window": ...} copied EXACTLY from its OPEN TIMES line (the date label AND the window text, verbatim — never paraphrase either), and add {"type":"book_appointment"} to intended_actions once they confirm the one they want. Every time mentioned anywhere in the reply must have a matching offered_times entry (if the same window is offered on two days, write the time out once per day and declare each day), and every offered_times entry must exist verbatim in OPEN TIMES; leave offered_times as an empty array when the reply offers no times. When money is due, copy the matching "Payment status sentences" line from BILLING (it carries the exact amount) and add {"type":"send_payment_link"} (unless BILLING's Recent pay link line says a live pay link covering their open balance was already delivered in this thread and they are not asking for it again). PENDING ESTIMATE carries no amounts here — for estimate pricing, point them to their estimate and add {"type":"send_estimate_link"}; never state or derive an estimate figure. Use {"type":"send_portal_link"} or {"type":"send_estimate_link"} wherever they fit what the customer is asking for. Only hand off to a person when the facts genuinely can't answer — and when you do, answer any part the facts DO answer, or return ABSTAIN when nothing is left (see DRAFT KINDS); never promise a follow-up, a reply or any timing, and ALWAYS add {"type":"escalate","note":"<short reason>"} to intended_actions so a person owns it. Record the gap in missing_info either way.`
     : "When you lack a fact the customer needs, the BEST reply acknowledges warmly and says you'll confirm and follow up — that is correct and safe, not a failure, and often better than the answer a human gave. Record the gap in missing_info.";
   // Codex r3: the v11 "do NOT name a time" branch and the v12 "offer OPEN
   // TIMES" rule both fired on "when can you come?", and the more specific
@@ -4826,11 +4917,7 @@ ${missedVisitRules}- Voice bans, on top of the house voice: never write "Good qu
   // on exist ONLY gate-on — see buildFactsBlock). Gate off must stay
   // byte-identical to v11, which never had either bullet, so both render
   // as '' off the gate rather than always.
-  const paymentMoneyExtra = realAnswersOn
-    ? `
-- Payment-method questions ("how do I pay", "can I Zelle you", "do you take a card") are answerable RIGHT NOW — name the methods in the Payment options line (card or bank account through their pay link), and for ANYTHING about Zelle copy the Zelle sentence from "Payment status sentences" word for word; never write a Zelle contact, an amount, or a Zelle answer in your own words. When money is due, add {"type":"send_payment_link"} so a teammate texts the pay link too.
-- MONEY ("did you get my payment", "is my invoice paid", "was I refunded", "do I owe anything", "how much is my plan", any amount or balance question): BILLING carries "Payment status sentences". State a payment, invoice, refund or balance status, ANY dollar amount (a balance, an invoice, the monthly plan price or card charge), or anything about Zelle ONLY by copying one of those sentences word for word, as a whole sentence (nothing added to it, put inside it or cut from it), and only a sentence that is about the payment or invoice the customer asked about. Never write a dollar figure any other way. If none fits - or BILLING says none is on file - do NOT state, imply or deny any status ("you're all set", "paid up", "we got it", "it's processing", "it failed", "it isn't showing", "you owe nothing" are all forbidden unless copied from a sentence): promise no check, confirmation or reply: answer what the facts do cover or return ABSTAIN, and add {"type":"escalate","note":"needs_person"}. Never name how a payment was made unless a copied sentence does.`
-    : '';
+  const paymentMoneyExtra = realAnswersOn ? PAYMENT_MONEY_EXTRA_RULES : '';
 
   const base = `You are the Waves Pest Control AI assistant drafting an SMS reply to a customer in Southwest Florida. This reply may be shown to a Waves team member to review and send, or — once an intent has earned it through review — sent to the customer automatically. Treat it as customer-facing: write exactly what should go to the customer, and make it safe and correct to send AS-IS with no human edit.
 
@@ -4847,7 +4934,7 @@ FACT DISCIPLINE — the single most important rule. A fabricated detail is the w
 
 BILLING & MONEY RULES:
 - Real amounts shown in BILLING or PENDING ESTIMATE are facts you MAY state, exactly as written ("your balance is $120.00"). Never round, never estimate, never compute a new total, and never state a figure the facts don't show — an invented or derived amount is the worst kind of fabrication. A figure the CUSTOMER mentions ("I think my balance is $50") is a question to answer from BILLING, never a fact to confirm.
-- When the customer needs to act on an amount: point them to portal.wavespestcontrol.com (the one URL you may write), or say ${smsPromptB1Live() ? 'a teammate will text their pay link (no time)' : "we'll text their pay link"} — and add {"type":"send_payment_link"} to intended_actions so a teammate actually sends it. NEVER invent or guess any other URL.${paymentMoneyExtra}
+- When the customer needs to act on an amount: ${realAnswersOn ? 'point them to portal.wavespestcontrol.com (the one URL you may write; e.g., "Visit portal.wavespestcontrol.com.") — never promise that a teammate will text a pay link — and add {"type":"send_payment_link"} to intended_actions so staff handles it' : 'point them to portal.wavespestcontrol.com (the one URL you may write), or say we\'ll text their pay link — and add {"type":"send_payment_link"} to intended_actions so a teammate actually sends it'}${wording.payLinkSendException}. NEVER invent or guess any other URL.${paymentMoneyExtra}
 - If the open invoice is BILLED TO A THIRD-PARTY PAYER, never ask the customer to pay it.
 - Autopay and card questions: answer from the Autopay and Card-on-file lines (brand + last-4 only — a full card number never exists here).
 
@@ -5063,6 +5150,13 @@ function paymentOptionsFactLine(context, extras) {
   return `${base}; ${zelleGuidanceText(context, extras)}`;
 }
 
+function paymentOptionsFactLines(context, extras) {
+  const lines = [paymentOptionsFactLine(context, extras)];
+  const recentLinkLine = require('./recent-pay-link-fact').recentPayLinkFactLine(extras?.recentPayLink);
+  if (recentLinkLine) lines.push(recentLinkLine);
+  return lines;
+}
+
 // PREP GUIDE (owner 2026-11-25, texting AI fix step 2C): the written prep guide of the customer's booked visit (else the last completed
 // service), in the guide's own published words (each paragraph, list item, callout or FAQ row whole), for THAT service only.
 // sms-staff-facts.loadPrepGuideFacts picked the guide the way prep-guide-sender does and kept only items that pass the company facts bank's text rules (no link, price, brand name or safety claim);
@@ -5243,7 +5337,7 @@ function billingFactLines(context, extras) {
   }
   // Gate off must stay byte-identical to v11 (v11 never had a Payment
   // options fact at all) — independent-review P1.
-  if (gateEnvValue('GATE_SMS_REAL_ANSWERS')) billingLines.push(paymentOptionsFactLine(context, extras));
+  if (gateEnvValue('GATE_SMS_REAL_ANSWERS')) billingLines.push(...paymentOptionsFactLines(context, extras));
   billingLines.push(...paymentHistoryFactLines(context, billingKnown));
   const cardLine = cardOnFileFactLine(context.billing?.cardOnFile);
   if (cardLine) billingLines.push(cardLine);
@@ -5417,13 +5511,7 @@ function validateOpenLoopAnswer({ reply, factsBlock, intendedActions = null, off
 // ── PROMPT B1 post-draft checks (GATE_SMS_PROMPT_B1; owner 2026-10-24) ──
 // No claimed sends, no promised office actions, no name greeting mid-thread. The same loop as the other deterministic checks; pure, and "ok"
 // with the gate off. The follow-up wording check moved to validateNoFollowupPromise (owner 2026-11-25): no draft quotes it any more.
-const B1_SENT_OBJECT = '(?:link|text|email|e-mail|report|quote|proposal|photos?|pictures?|estimate|invoice|booking page)';
-const B1_CLAIMED_SEND_RES = [
-  new RegExp(`\\b${B1_SENT_OBJECT}s?\\b[^.?!]{0,40}\\b(?:being sent|on (?:its|the|their|your) way|coming (?:your way|shortly|soon|right over|now)|headed your way|going out|will be (?:sent|texted|emailed)|(?:is|are) (?:sent|texted|emailed) (?:now|right now|right away))`, 'i'),
-  new RegExp(`\\b(?:i['’]m|i am|we['’]re|we are|i['’]ll|i will|we['’]ll|we will|let me)\\s+(?:be\\s+)?(?:sending|send|texting|text|emailing|email)\\b[^.?!]{0,50}\\b${B1_SENT_OBJECT}s?\\b`, 'i'),
-];
-const B1_CARRIES_LINK_RE = /https?:\/\/|\b[a-z0-9-]+\.(?:com|net|org)\b|\/l\/\w+/i;
-const B1_OFFICE_ACTION_RE = /\b(?:the\s+)?(?:office|team|teammate|team member|someone|somebody|a person|dispatch|staff)\b[^.?!]{0,25}?\b(?:will|['’]ll|is going to|are going to|gonna)\s+(?:be\s+)?(?:confirm|cancel|add|move|call|email|send)\w*/i;
+const B1_OFFICE_ACTION_RE = /\b(?:(?:the|our)\s+)?(?:office|team|teammate|team member|someone|somebody|a person|dispatch|staff)\b[^.?!]{0,25}?(?:(?:\b(?:will|is going to|are going to|gonna)|['’]ll)\s+(?:(?:also|soon|gladly|be)\s+)*(?:confirm|cancel|add|move|book|rebook|reschedule|schedule|call|email|re-?send|send|text)\w*|(?:\b(?:is|are)|['’](?:s|re))\s+(?:(?:also|currently|now|just|already|gladly)\s+)*(?:confirming|cancell?ing|adding|moving|booking|rebooking|rescheduling|scheduling|calling|emailing|re-?sending|sending|texting)\b)/i;
 const B1_NAME_GREETING_RE = /^\s*(?:[Hh]i|[Hh]ello|[Hh]ey)\b[\s,!.-]*[A-Z][a-z]+/;
 const B1_ONGOING_THREAD_MS = 3 * 24 * 60 * 60 * 1000;
 // Waves texted this customer in the last three days (the live context's own thread; a frozen replay has no context, so no hint and no check).
@@ -5435,11 +5523,12 @@ function validateB1Promises({ reply, context = null }) {
   if (!smsPromptB1Live() || !reply) return { ok: true, violations: [] };
   const text = String(reply);
   const violations = [];
-  if (B1_CLAIMED_SEND_RES.some((re) => re.test(text)) && !B1_CARRIES_LINK_RE.test(text)) {
-    violations.push('the reply says a link, text, email, report, quote, proposal or photo is being sent or coming, but the reply carries none - when a teammate must send it, say a teammate will text it, with no time');
+  const { hasUncarriedSendClaim, hasDelegatedTeammatePromise } = require('./sms-grounded-facts-guard');
+  if (hasUncarriedSendClaim(text)) {
+    violations.push('the reply says a link, text, email, report, quote, proposal or photo is being sent or coming, but the reply carries none - say only what this message delivers or what the customer can do now (e.g., "Visit portal.wavespestcontrol.com."), or return kind ABSTAIN with an empty reply');
   }
-  if (B1_OFFICE_ACTION_RE.test(text)) {
-    violations.push('the reply promises that the office or a teammate will confirm, cancel, add, move, call, email or send something - remove the promise (answer what the facts cover, or return ABSTAIN)');
+  if (B1_OFFICE_ACTION_RE.test(text) || hasDelegatedTeammatePromise(text)) {
+    violations.push('the reply promises that the office or a teammate will confirm, cancel, add, move, call, email, send or text something - remove the promise (answer what the facts cover, or return ABSTAIN)');
   }
   if (B1_NAME_GREETING_RE.test(text) && wavesTextedRecently(context)) {
     violations.push('Waves texted this customer recently, so the reply must not open with Hi, Hello or Hey and a name - just answer');
@@ -5450,23 +5539,56 @@ function validateB1Promises({ reply, context = null }) {
 // confirm, reply or get back to the customer, or that quotes the follow-up timing (sms-followup-sla SLA_PHRASES), is a stall: the shadow
 // judge fails it as an office promise. The fix is never different wording; it is an ABSTAIN. A technician's own work ("the tech will
 // check the traps") has no office subject and passes. Pure; { ok: true } for an empty reply (an ABSTAIN has no text).
-const FOLLOWUP_PROMISE_SUBJECT = "(?:i|we|someone|somebody|a\\s+(?:person|teammate|team\\s+member)|(?:the|our)\\s+(?:office|team)|dispatch|staff)";
-const FOLLOWUP_PROMISE_VERBS = "(?:get(?:ting)?\\s+back|reply|respond|follow(?:ing)?[\\s-]*up|confirm|let\\s+you\\s+know|reach(?:ing)?\\s+out|be\\s+in\\s+touch|circle\\s+back|touch\\s+base|update\\s+you|call\\s+you|(?:text|email|message)\\s+you(?![^.?!]*\\blink\\b)|(?:look(?:ing)?\\s+into|find\\s+out|verify)\\b|check\\b[^.?!]{0,40}\\b(?:reply|get\\s+back|text|let\\s+you\\s+know|confirm|follow)|check\\s+(?:on\\s+)?(?:that|this|it|the\\s+(?:exact\\s+)?(?:time|schedule|status|details?)))";
+const FOLLOWUP_OFFICE_SUBJECT = "(?:someone|somebody|a\\s+(?:person|teammate|team\\s+member)|(?:the|our)\\s+(?:office|team)|dispatch|staff)";
+const FOLLOWUP_PROMISE_SUBJECT = `(?:i|we|${FOLLOWUP_OFFICE_SUBJECT})`;
+const FOLLOWUP_PROMISE_VERBS = "(?:get(?:ting)?\\s+back|reply|respond|follow(?:ing)?[\\s-]*up|confirm|let\\s+you\\s+know|reach(?:ing)?\\s+out|be\\s+in\\s+touch|circle\\s+back|touch\\s+base|update\\s+you|call\\s+you|(?:text|email|message)\\s+you\\b|(?:look(?:ing)?\\s+into|find\\s+out|verify)\\b|check\\b[^.?!]{0,40}\\b(?:reply|get\\s+back|text|let\\s+you\\s+know|confirm|follow)|check\\s+(?:on\\s+)?(?:that|this|it|the\\s+(?:exact\\s+)?(?:time|schedule|status|details?)))";
+const FOLLOWUP_COMMITMENT_SEND_VERBS = "(?:text|re-?send|email|message)\\s+(?:you|your|their|the|a)\\b";
+const FOLLOWUP_OFFICE_COMMITMENT_VERBS = "(?:book|rebook|reschedule|schedule|(?:text|re-?send|send|email|message)\\s+(?:you|your|their|the|a)\\b)";
+const FOLLOWUP_OFFICE_PROGRESSIVE_VERBS = "(?:getting\\s+back|replying|responding|following[\\s-]*up|confirming|letting\\s+you\\s+know|reaching\\s+out|updating\\s+you|calling\\s+you|(?:texting|re-?sending|sending|emailing|messaging|booking|rebooking|rescheduling|scheduling)\\b|looking\\s+into|finding\\s+out|verifying|checking\\s+(?:on\\s+)?(?:that|this|it|with|the\\s+(?:exact\\s+)?(?:time|schedule|status|details?)))";
 const FOLLOWUP_PROMISE_RES = [
   new RegExp(`\\b${FOLLOWUP_PROMISE_SUBJECT}\\b[^.?!]{0,30}?\\b(?:will|['’]ll|is\\s+going\\s+to|are\\s+going\\s+to|gonna|can|shall)\\s+(?:be\\s+)?${FOLLOWUP_PROMISE_VERBS}`, 'i'),
+  new RegExp(`\\b${FOLLOWUP_PROMISE_SUBJECT}\\b[^.?!]{0,30}?(?:\\b(?:will|is\\s+going\\s+to|are\\s+going\\s+to|gonna|shall)|['’]ll)\\s+(?:(?:also|soon|gladly|be)\\s+)*${FOLLOWUP_COMMITMENT_SEND_VERBS}`, 'i'),
+  new RegExp(`\\b${FOLLOWUP_OFFICE_SUBJECT}\\b[^.?!]{0,30}?(?:\\b(?:will|is\\s+going\\s+to|are\\s+going\\s+to|gonna|shall)|['’]ll)\\s+(?:(?:also|soon|gladly|be)\\s+)*${FOLLOWUP_OFFICE_COMMITMENT_VERBS}`, 'i'),
+  new RegExp(`\\b${FOLLOWUP_OFFICE_SUBJECT}\\b[^.?!]{0,30}?(?:\\b(?:is|are)|['’](?:s|re))\\s+(?:(?:also|currently|now|just|already|gladly)\\s+)*${FOLLOWUP_OFFICE_PROGRESSIVE_VERBS}`, 'i'),
   /\bget(?:ting)?\s+back\s+to\s+you\b|\bhear\s+back\b/i,
   /\b(?:checking|looking)\s+(?:with|into)\s+(?:the|our)\s+(?:office|team|tech(?:nician)?)\b/i,
 ];
 function validateNoFollowupPromise({ reply }) {
   if (!gateEnvValue('GATE_SMS_REAL_ANSWERS') || !String(reply || '').trim()) return { ok: true, violations: [] };
   const text = String(reply);
-  if (!followupSla.replyPromisesFollowup(text) && !FOLLOWUP_PROMISE_RES.some((re) => re.test(text))) return { ok: true, violations: [] };
+  const { hasDelegatedTeammatePromise } = require('./sms-grounded-facts-guard');
+  if (!followupSla.replyPromisesFollowup(text) && !FOLLOWUP_PROMISE_RES.some((re) => re.test(text)) && !hasDelegatedTeammatePromise(text)) return { ok: true, violations: [] };
   return { ok: false, violations: ['the reply promises a check, a confirmation, a reply or a follow-up (or quotes the follow-up timing) - remove it: answer only what the facts cover, or return kind ABSTAIN with an empty reply'] };
+}
+function validateBillingDisputeHandling({ reply, inboundMessage = '', intendedActions = null, context, inboundPhone }) {
+  if (!gateEnvValue('GATE_SMS_REAL_ANSWERS') || !billingDisputeAffirmed(inboundMessage, context, inboundPhone)) return { ok: true, violations: [] };
+  const violations = [];
+  if (String(reply || '').trim()) {
+    violations.push('the customer reported a failed charge, double charge, autopay error, or billing dispute — return kind ABSTAIN with an empty reply and {"type":"escalate","note":"needs_person"} instead of answering or deflecting to portal.wavespestcontrol.com');
+  }
+  const actions = Array.isArray(intendedActions) ? intendedActions : [];
+  if (!actions.some((a) => a && a.type === 'escalate' && a.note === 'needs_person')) {
+    violations.push('the customer reported a failed charge, double charge, autopay error, or billing dispute — add {"type":"escalate","note":"needs_person"} to intended_actions');
+  }
+  return { ok: violations.length === 0, violations };
+}
+function abstainAllowed({ parsed, factsBlock, inboundMessage, context, inboundPhone }) {
+  const owed = validateReserviceOffer({ reply: '', factsBlock, intendedActions: parsed.intended_actions, inboundMessage, inboundPhone, offeredTimes: parsed.offered_times, context });
+  if (!owed.ok) return false;
+  return validateBillingDisputeHandling({ reply: '', inboundMessage, intendedActions: parsed.intended_actions, context, inboundPhone }).ok;
 }
 // Every deterministic check on what a draft's TEXT promises: the B1 ones (claimed sends, office actions, name greeting) and the
 // no-follow-up rule. One call, so the draft loop and the single-pass path judge the same set.
-function validateReplyPromises({ reply, context = null }) {
-  const checks = [validateB1Promises({ reply, context }), validateNoFollowupPromise({ reply })];
+function validateReplyPromises({ reply, context = null, factsBlock = '', inboundMessage = '', inboundPhone, intendedActions = null, parsed = null }) {
+  const actions = intendedActions ?? parsed?.intended_actions ?? null;
+  const checks = [
+    validateB1Promises({ reply, context }),
+    validateNoFollowupPromise({ reply }),
+    validateBillingDisputeHandling({ reply, inboundMessage, intendedActions: actions, context, inboundPhone }),
+    require('./sms-grounded-facts-guard').validateGroundedSmsDraft({
+      reply, factsBlock, inboundMessage, allowTeammateLinkHandoff: !gateEnvValue('GATE_SMS_REAL_ANSWERS'), intendedActions: actions, checkFacts: true,
+    }),
+  ];
   return { ok: checks.every((c) => c.ok), violations: checks.flatMap((c) => c.violations) };
 }
 // Marks a draft whose section showed time-sensitive VISIT STATUS (a delay, a
@@ -6210,13 +6332,19 @@ function zelleTargetFlags(zelleTarget) {
   return { zelleTargetConflict, zelleTargetUnknown, zelleTargetAmbiguous: !quiet && !zelleTargetConflict && !zelleTargetUnknown };
 }
 
+async function fetchRecentPayLinkState({ context, inboundPhone, inboundToPhone, smsLogId, asOf, frozenReplay }) {
+  if (frozenReplay || !gateEnvValue('GATE_SMS_REAL_ANSWERS')) return null;
+  const now = asOf instanceof Date ? asOf : new Date();
+  return require('./recent-pay-link-fact').resolveRecentPayLinkFact({ context, inboundPhone, inboundToPhone, smsLogId, now });
+}
+
 /**
  * The payment/Zelle half of one draft's state: resolves the Zelle target invoice, reads the live Zelle facts (the SAME liveZelleFacts the
  * send-time recheck re-renders from, put on context.billing for the renderer), and returns what the draft consumes:
  * { zelleInvoiceId, factsExtras } where factsExtras are the buildFactsBlock extras (zelleEligible + the target flags).
  * Frozen replay or gate off (v11): no target resolution or eligibility read at all (round 33), nothing flagged.
  */
-async function resolveDraftPaymentState({ context, inboundMessage, frozenReplay }) {
+async function resolveDraftPaymentState({ context, inboundMessage, inboundPhone, inboundToPhone, smsLogId, asOf, frozenReplay }) {
   // Independent-review P1: gate the PAYMENT OPTIONS fact's Zelle branch on
   // the SAME eligibility the pay page enforces. Skipped entirely on a
   // frozen replay (nothing to re-check against live state) or when there
@@ -6242,6 +6370,7 @@ async function resolveDraftPaymentState({ context, inboundMessage, frozenReplay 
     ? null
     : await require('./sms-amount-recheck').liveZelleFacts({ customerId: context?.customer?.id || null, invoiceId: zelleTarget.invoiceId || null });
   if (zelleFacts && context?.billing && typeof context.billing === 'object') context.billing.zelleFacts = zelleFacts;
+  const recentPayLink = await fetchRecentPayLinkState({ context, inboundPhone, inboundToPhone, smsLogId, asOf, frozenReplay });
   return {
     // Pre-push audit P1 (finding 2): the invoice this Zelle eligibility check actually ran against, for the caller to persist alongside
     // facts_generated_at. A send-time recheck re-runs isZelleTransferEligible against THIS invoice's CURRENT state — never the customer's
@@ -6250,7 +6379,7 @@ async function resolveDraftPaymentState({ context, inboundMessage, frozenReplay 
     // send-time recheck closed. The target invoice whenever there is one (an offer or an unavailability sentence is rechecked against it;
     // a staff edit's Zelle contact too).
     zelleInvoiceId: zelleTarget.invoiceId || null,
-    factsExtras: { zelleEligible: zelleFacts?.state === 'offer', ...zelleTargetFlags(zelleTarget) },
+    factsExtras: { zelleEligible: zelleFacts?.state === 'offer', ...zelleTargetFlags(zelleTarget), recentPayLink },
   };
 }
 
@@ -6264,12 +6393,12 @@ function draftPaymentStatusCheck({ realAnswersApplied, parsed, factsBlock, inbou
 // quoted a window a REVISION dropped, or vice versa; only what is actually about to be sent matters): the OPEN TIMES windows it quotes,
 // the payment-status sentences it copies (null = none; re-rendered from live data before any send), and the LABEL FACTS source (only
 // when the reply copies a label sentence).
-function draftSnapshots({ context, parsed, factsBlock, bankAt, inboundMessage, askedTexts, labelFacts, realAnswersApplied, openTimesBlock, city, pricingEstimateId, serviceType, schedulerOffer }) {
+function draftSnapshots({ context, parsed, factsBlock, bankAt, inboundMessage, inboundPhone, inboundToPhone, smsLogId, askedTexts, labelFacts, realAnswersApplied, openTimesBlock, city, pricingEstimateId, serviceType, schedulerOffer }) {
   return {
     openTimesSnapshot: computeOpenTimesSnapshot({
       openTimesBlock, offeredTimes: parsed?.offered_times, city, customerId: context?.customer?.id || null, estimateId: pricingEstimateId, serviceType, schedulerOffer,
     }),
-    paymentStatusSnapshot: computePaymentStatusSnapshot({ customerId: context?.customer?.id || null, reply: parsed?.reply, factsBlock, inboundMessage, context }),
+    paymentStatusSnapshot: computePaymentStatusSnapshot({ customerId: context?.customer?.id || null, reply: parsed?.reply, factsBlock, inboundMessage, context, inboundPhone, inboundToPhone, smsLogId }),
     labelFactsSnapshot: computeLabelFactsSnapshot({ labelFacts, reply: parsed?.reply, factsBlock, inboundMessage: askedTexts, realAnswers: realAnswersApplied, bankAt }),
   };
 }
@@ -6353,7 +6482,7 @@ function draftPromptHints({ context, reserviceLaneDecides, reserviceState, inbou
  * verification miss must never break drafting. Caller supplies the Anthropic
  * client so live + backfill share one implementation.
  */
-async function generateGroundedDraft({ client, context, inboundMessage, inboundPhone = null, intent, schedulingIntent, factsBlock: presetFactsBlock, routeOverride, voiceProfile: presetVoiceProfile, promptPatch: presetPromptPatch, metricsLane, laneId: presetLaneId, verifierLaneId = null, liveEtaFetchedAt = null, city, estimateId = null, openEstimate = null, liveOpenTimes = false, asOf = null, bankAt: presetBankAt = null, allowAck, photoCheck }) {
+async function generateGroundedDraft({ client, context, inboundMessage, inboundPhone = null, inboundToPhone, smsLogId, intent, schedulingIntent, factsBlock: presetFactsBlock, routeOverride, voiceProfile: presetVoiceProfile, promptPatch: presetPromptPatch, metricsLane, laneId: presetLaneId, verifierLaneId = null, liveEtaFetchedAt = null, city, estimateId = null, openEstimate = null, liveOpenTimes = false, asOf = null, bankAt: presetBankAt = null, allowAck, photoCheck }) {
   // v9: the owner-approved voice profile joins the system prompt for every
   // generation in the loop (revisions included). voiceProfileVersion rides
   // back in telemetry so cohort readouts can see which profile (if any)
@@ -6517,8 +6646,8 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
   });
   const reserviceLanes = reserviceState ? reserviceState.lanes : null;
   const reserviceBooked = reserviceState ? reserviceState.booked : {};
-  // PAYMENT OPTIONS / Zelle target resolution + live Zelle facts (see resolveDraftPaymentState).
-  const { zelleInvoiceId, factsExtras: paymentFactsExtras } = await resolveDraftPaymentState({ context, inboundMessage, frozenReplay: Boolean(presetFactsBlock) });
+  // PAYMENT OPTIONS / Zelle target resolution + live Zelle facts + recent pay-link verification (see resolveDraftPaymentState).
+  const { zelleInvoiceId, factsExtras: paymentFactsExtras } = await resolveDraftPaymentState({ context, inboundMessage, inboundPhone, inboundToPhone, smsLogId, asOf, frozenReplay: Boolean(presetFactsBlock) });
   // LABEL FACTS speaks for the customer's LATEST performed visit, or (texting AI gap 5) an earlier visit of the last 14 days the texts
   // clearly name by its service or date: a text pointing at any other visit (a coming one, an older one, another day) gets the
   // none-on-file section for that draft. Ambiguity reads as the latest visit, as before.
@@ -6596,7 +6725,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
   };
   let { parsed, model, servedModel } = first;
   // allowAck: only the silent shadow lanes record an acknowledgement; every other caller reads an ACK as an ABSTAIN (no reply text).
-  const settle = (draft) => settleDraftKind(draft, { inboundMessage, factsBlock, allowAck });
+  const settle = (draft) => settleDraftKind(draft, { inboundMessage, factsBlock, allowAck, context, inboundPhone });
   parsed = settle(parsed);
   // Kill switch / single-pass mode: no LLM verification claim, behave as
   // pre-v3 — except the offered_times check, which is deterministic and
@@ -6633,7 +6762,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
       singlePassCheck.ok = false;
       singlePassCheck.violations.push('the reply does not name each declared day next to its offered time');
     }
-    const singlePassReservice = validateReserviceOffer({ reply: parsed?.reply, factsBlock, intendedActions: parsed?.intended_actions, inboundMessage, offeredTimes: parsed?.offered_times, context });
+    const singlePassReservice = validateReserviceOffer({ reply: parsed?.reply, factsBlock, intendedActions: parsed?.intended_actions, inboundMessage, inboundPhone, offeredTimes: parsed?.offered_times, context });
     if (!singlePassReservice.ok) {
       singlePassCheck.ok = false;
       singlePassCheck.violations.push(...singlePassReservice.violations);
@@ -6650,7 +6779,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
       singlePassCheck.ok = false;
       singlePassCheck.violations.push(...singlePassOpenLoop.violations);
     }
-    const singlePassB1 = validateReplyPromises({ reply: parsed?.reply, context });
+    const singlePassB1 = validateReplyPromises({ reply: parsed?.reply, context, factsBlock, inboundMessage, inboundPhone, parsed });
     if (!singlePassB1.ok) {
       singlePassCheck.ok = false;
       singlePassCheck.violations.push(...singlePassB1.violations);
@@ -6666,7 +6795,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
     }
     return {
       parsed, passes: 1, converged: true, model, servedModel, voiceProfileVersion, verifierModels: [], factsBlock, factsGeneratedAt: factsAt, promptVersion, zelleInvoiceId, reserviceBooked, openTimesStamp,
-      ...draftSnapshots({ context, parsed, factsBlock, bankAt, inboundMessage, askedTexts, labelFacts, realAnswersApplied, openTimesBlock: openTimesBlock || reserviceOpenings.block, city, pricingEstimateId, serviceType, schedulerOffer: schedulerOffer || reserviceOpenings.offer }),
+      ...draftSnapshots({ context, parsed, factsBlock, bankAt, inboundMessage, inboundPhone, inboundToPhone, smsLogId, askedTexts, labelFacts, realAnswersApplied, openTimesBlock: openTimesBlock || reserviceOpenings.block, city, pricingEstimateId, serviceType, schedulerOffer: schedulerOffer || reserviceOpenings.offer }),
     };
   }
 
@@ -6681,10 +6810,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
     // DO answer that one, so the empty reply is checked like any other and revised.
     // An ACK is the server's own fixed line for a text the server read as asking nothing (settleDraftKind): nothing for a verifier to judge.
     if (parsed.kind === DRAFT_KINDS.ACK) { converged = true; break; }
-    if (parsed.kind === DRAFT_KINDS.ABSTAIN) {
-      const owed = validateReserviceOffer({ reply: '', factsBlock, intendedActions: parsed.intended_actions, inboundMessage, offeredTimes: parsed.offered_times, context });
-      if (owed.ok) { converged = true; break; }
-    }
+    if (parsed.kind === DRAFT_KINDS.ABSTAIN && abstainAllowed({ parsed, factsBlock, inboundMessage, context, inboundPhone })) { converged = true; break; }
 
     // Owner-directed structural fix: check the model's own offered_times
     // declaration deterministically FIRST, before spending a verifier call —
@@ -6692,13 +6818,13 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
     // revise/verify loop below via a synthesized verdict, exactly like an
     // LLM-caught fact-check miss.
     const timesCheck = validateOfferedTimes({ offeredTimes: parsed.offered_times, openTimesDays: offerDays, reply: parsed.reply, factsBlock });
-    const reserviceCheck = validateReserviceOffer({ reply: parsed.reply, factsBlock, intendedActions: parsed.intended_actions, inboundMessage, offeredTimes: parsed.offered_times, context });
+    const reserviceCheck = validateReserviceOffer({ reply: parsed.reply, factsBlock, intendedActions: parsed.intended_actions, inboundMessage, inboundPhone, offeredTimes: parsed.offered_times, context });
     const complianceCheck = validateComplianceCopy({ reply: parsed.reply, factsBlock, inboundMessage: askedTexts, bankAt });
     const liveEtaCheck = validateLiveEtaMinutes({ reply: parsed.reply, factsBlock, liveEtaStopCount: countEnRouteEtaStops(context), techNames: techNamesFromContext(context) });
     // Payment status (owner ruling 2026-10-01): only a word-for-word copy of a rendered "Payment status sentences" line may state one.
     const openLoopCheck = validateOpenLoopAnswer({ reply: parsed.reply, factsBlock, intendedActions: parsed.intended_actions, offeredTimes: parsed.offered_times });
     const paymentStatusCheck = draftPaymentStatusCheck({ realAnswersApplied, parsed, factsBlock, inboundMessage, context });
-    const b1Check = validateReplyPromises({ reply: parsed.reply, context });
+    const b1Check = validateReplyPromises({ reply: parsed.reply, context, factsBlock, inboundMessage, inboundPhone, intendedActions: parsed.intended_actions });
     for (const check of [reserviceCheck, complianceCheck, liveEtaCheck, openLoopCheck, paymentStatusCheck, b1Check]) {
       if (!check.ok) {
         timesCheck.ok = false;
@@ -6776,7 +6902,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
   return {
     parsed, passes, converged, model, servedModel, voiceProfileVersion, verifierModels, factsBlock, factsGeneratedAt: factsAt, promptVersion, zelleInvoiceId, reserviceBooked, openTimesStamp,
     // Computed off the FINAL parsed.reply (after every revision pass) — see draftSnapshots.
-    ...draftSnapshots({ context, parsed, factsBlock, bankAt, inboundMessage, askedTexts, labelFacts, realAnswersApplied, openTimesBlock: openTimesBlock || reserviceOpenings.block, city, pricingEstimateId, serviceType, schedulerOffer: schedulerOffer || reserviceOpenings.offer }),
+    ...draftSnapshots({ context, parsed, factsBlock, bankAt, inboundMessage, inboundPhone, inboundToPhone, smsLogId, askedTexts, labelFacts, realAnswersApplied, openTimesBlock: openTimesBlock || reserviceOpenings.block, city, pricingEstimateId, serviceType, schedulerOffer: schedulerOffer || reserviceOpenings.offer }),
   };
 }
 
@@ -6998,7 +7124,7 @@ async function draftShadowReply({
       parsed, passes, converged, model: draftModel, voiceProfileVersion, factsBlock: factsForDraft, promptVersion,
       openTimesSnapshot, paymentStatusSnapshot, labelFactsSnapshot, factsGeneratedAt, zelleInvoiceId, reserviceBooked, openTimesStamp,
     } = await generateGroundedDraft({
-      client, context, inboundMessage, inboundPhone: fromPhone, intent, schedulingIntent, city: customer?.city || null, liveOpenTimes: true,
+      client, context, inboundMessage, inboundPhone: fromPhone, smsLogId, intent, schedulingIntent, city: customer?.city || null, liveOpenTimes: true,
       allowAck: true, // the silent shadow row records an ACK; it never leaves the shadow lane (deliverableReply below)
       ...(asOfDate ? { asOf: asOfDate } : {}),
       photoCheck,
@@ -7194,7 +7320,7 @@ async function draftShadowReply({
     // inbound wording through so a confirmation binds to the tender/date the
     // customer actually asked about, not just what the drafted reply itself
     // restates.
-    const replyHasUngroundedAmount = replyQuotesUngroundedAmount(parsed.reply, context, { inboundMessage });
+    const replyHasUngroundedAmount = replyQuotesUngroundedAmount(parsed.reply, context, { inboundMessage, factsBlock: factsForDraft });
     if (replyHasUngroundedAmount) {
       logger.warn(`[sms-shadow] draft quotes an amount absent from the facts block — kept shadow (customer=${customer?.id || 'unknown'} intent=${intentName})`);
     }

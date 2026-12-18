@@ -95,13 +95,13 @@ test('gate on: captions and summary are capped server-side regardless of what th
   process.env.GATE_REPORT_PHOTO_CONTENT = 'true';
   const res = mkRes();
   const longCaption = 'x'.repeat(250);
-  const captions = Array.from({ length: 8 }, () => longCaption);
+  const captions = Array.from({ length: 12 }, () => longCaption);
   await handler(mkReq({ photoCaptions: captions, photoSummary: 'y'.repeat(900) }), res);
   expect(res.statusCode).toBe(200);
   const text = mockProvider.mock.calls[0][0].text;
-  // Only the first 5 captions render, each capped at 200 chars.
-  expect(text).toContain('Photo 5:');
-  expect(text).not.toContain('Photo 6:');
+  // Only the first 10 captions render, each capped at 200 chars.
+  expect(text).toContain('Photo 10:');
+  expect(text).not.toContain('Photo 11:');
   expect(text).toContain(longCaption.slice(0, 200));
   expect(text).not.toContain(longCaption);
   expect(text).toContain('y'.repeat(600));

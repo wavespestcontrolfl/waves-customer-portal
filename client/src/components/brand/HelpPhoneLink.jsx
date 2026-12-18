@@ -65,13 +65,14 @@ export default function HelpPhoneLink({ tone = 'dark', compact, inline = false }
     color,
     lineHeight: 1,
     textDecoration: 'none',
+    minWidth: 44,
     minHeight: 44,
     padding: '10px 8px',
     margin: 0,
     boxSizing: 'border-box',
   };
   return (
-    <span className="waves-shell-icon-row" style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+    <span className="waves-shell-icon-row" style={{ display: 'inline-flex', alignItems: 'center' }}>
       <a className="waves-shell-icon-link" href={HELP_TEL} aria-label={`Call Waves ${HELP_NUMBER}`} title={HELP_NUMBER} style={iconLink}>
         <Phone size={16} fill="currentColor" strokeWidth={0} aria-hidden="true" />
       </a>

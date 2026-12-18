@@ -37,8 +37,12 @@ const TOLLFREE_RE = /^\+1(800|833|844|855|866|877|888)/;
 // mechanical script match, not an inference.
 const ROBOCALL_SCRIPT_MARKERS = [
   // The pitch: "your Google/business listing", "verify your listing",
-  // "front page of Google".
-  { key: 'listing_pitch', re: /\b(google|business|online)\s+listing\b|\bfront\s+page\s+of\s+google\b|\bverify\s+your\s+(business|listing)\b/i },
+  // "front page of Google", "listing verification specialist", "Search Listing Specialists".
+  { key: 'listing_pitch', re: /\b(google|business|online)\s+listing\b|\bfront\s+page\s+of\s+google\b|\bverify\s+your\s+(business|listing)\b|\blisting\s+verification\s+specialist\b|\bsearch\s+listing\s+specialists?\b/i },
+  // Listing-removal / suspension threat boilerplate used by Google-listing bots.
+  // Deliberately avoids overlapping listing_pitch ("flagged your Google listing"
+  // alone must count as only 1 category, never 2).
+  { key: 'listing_threat', re: /\b(removed|suspended)\s+(or\s+suspended\s+)?from\s+google\b|\bremoved\s+or\s+suspended\b|\blisting\s+(will\s+be|may\s+be|is\s+being|has\s+been)\s+(removed|suspended)\b/i },
   // IVR prompt spoken AT the callee — live humans don't say "press 9".
   { key: 'ivr_prompt', re: /\bpress\s+(zero|one|two|three|nine|[0-9])\b/i },
   // Opt-out boilerplate.
@@ -150,16 +154,16 @@ async function callerHistory(fromPhone) {
   const key = String(fromPhone || '').replace(/\D/g, '').slice(-10);
   if (key.length < 10) return { override: false, reason: 'no_usable_number' };
   try {
-    // Same columns the inbound identity matcher consults: the customer's own
-    // number PLUS the three service-contact slot phones — a spouse/tenant
-    // calling from a stored slot number is legitimate history.
-    const PHONE_COLS = ['phone', 'service_contact_phone', 'service_contact2_phone', 'service_contact3_phone'];
-    const phoneMatch = PHONE_COLS
-      .map((c) => `RIGHT(regexp_replace(COALESCE(${c},''),'[^0-9]','','g'),10) = ?`)
-      .join(' OR ');
+    // Same voice-isolation predicate as known-caller-phone.js: primary phone +
+    // confirmed service-contact slots (excludes unconfirmed SMS auto-linked slots).
+    const { voiceKnownCallerPhoneClause } = require('../utils/known-caller-phone');
+    const clause = voiceKnownCallerPhoneClause(fromPhone, ['phone']);
+    if (!clause) return { override: false, reason: 'no_usable_number' };
+    const { sql, bindings } = clause;
     const [customer, lead] = await Promise.all([
       db('customers')
-        .whereRaw(`(${phoneMatch})`, PHONE_COLS.map(() => key))
+        .whereRaw(sql, bindings)
+        .whereNull('deleted_at')
         .whereIn('pipeline_stage', ['active_customer', 'won', 'at_risk'])
         .first('id'),
       db('leads')

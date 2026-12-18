@@ -38,6 +38,7 @@ const circuitBreaker = require('./circuit-breaker');
 // Top-level (not lazy) so the ledger shares this module's agent-control
 // context instance; every use below is wrapped so it can never break a call.
 const metrics = require('../llm-dispatch-metrics');
+const spendWriteGuard = require('../spend-write-guard');
 
 let Anthropic;
 try { Anthropic = require('@anthropic-ai/sdk'); } catch { Anthropic = null; }
@@ -437,12 +438,10 @@ async function callOpenAI({ model, system, text, images = [], documents = [], js
   const base = { provider: 'openai', requestedModel: model, laneId, promptVersion, policyLabel };
   const t0 = nowMs();
   try {
-    const resp = await fetch(OPENAI_RESPONSES_API, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
-      body: JSON.stringify(openAIRequest({ model, system, text, images, documents, jsonMode, jsonSchema, maxTokens, reasoningEffort })),
-      ...abortAfter(timeoutMs, signal),
-    });
+    const body = JSON.stringify(openAIRequest({ model, system, text, images, documents, jsonMode, jsonSchema, maxTokens, reasoningEffort }));
+    const fetchOpts = { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OPENAI_API_KEY}` }, body, ...abortAfter(timeoutMs, signal) };
+    spendWriteGuard.observeLlmDispatch({ provider: 'openai', model, policy: policyLabel }, { laneId });
+    const resp = await fetch(OPENAI_RESPONSES_API, fetchOpts);
     if (!resp.ok) {
       logger.warn(`[llm] OpenAI ${resp.status}`);
       return failedLeg(base, { latencyMs: elapsedMs(t0) }, `openai_${resp.status}`);
@@ -488,12 +487,14 @@ async function callTypeSafe({ model, state, questions, timeoutMs = 15000, laneId
   if (!TYPESAFE_PINNED_MODEL_RE.test(String(model || ''))) return failedLeg(base, { latencyMs: 0 }, 'typesafe_unpinned_model');
   const t0 = nowMs();
   try {
-    const resp = await fetch(TYPESAFE_SYSTEMONE_API, {
+    const reqOpts = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.TYPESAFE_API_KEY}` },
       body: JSON.stringify({ model, state, questions }),
       ...abortAfter(timeoutMs),
-    });
+    };
+    spendWriteGuard.observeLlmDispatch({ provider: 'typesafe', model, policy: policyLabel }, { laneId });
+    const resp = await fetch(TYPESAFE_SYSTEMONE_API, reqOpts);
     if (!resp.ok) {
       logger.warn(`[llm] TypeSafe ${resp.status}`);
       return failedLeg(base, { latencyMs: elapsedMs(t0) }, `typesafe_${resp.status}`);
@@ -584,6 +585,7 @@ async function callWorkersAIDecision({ model, state, questions, images, timeoutM
   const refusal = clefImagesRefusal(plan, bodyText, images);
   if (refusal) return failedLeg(base, { latencyMs: 0 }, refusal);
   const t0 = nowMs();
+  spendWriteGuard.observeLlmDispatch({ provider: 'cloudflare', model, policy: policyLabel }, { laneId });
   try {
     const resp = await fetch(`${WORKERS_AI_ACCOUNTS_API}/${encodeURIComponent(account)}/ai/run/@cf/cloudflare/${model}`, {
       method: 'POST',
@@ -694,12 +696,10 @@ async function callGemini({ model, system, text, images = [], audio = [], jsonMo
   const base = { provider: 'gemini', requestedModel: model, laneId, promptVersion, policyLabel };
   const t0 = nowMs();
   try {
-    const resp = await fetch(geminiUrl(model), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify(geminiRequest({ system, text, images, audio, jsonMode, jsonSchema, maxTokens, temperature, thinkingLevel })),
-      ...abortAfter(timeoutMs, signal),
-    });
+    const body = JSON.stringify(geminiRequest({ system, text, images, audio, jsonMode, jsonSchema, maxTokens, temperature, thinkingLevel }));
+    const fetchOpts = { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body, ...abortAfter(timeoutMs, signal) };
+    spendWriteGuard.observeLlmDispatch({ provider: 'gemini', model, policy: policyLabel }, { laneId });
+    const resp = await fetch(geminiUrl(model), fetchOpts);
     if (!resp.ok) {
       logger.warn(`[llm] Gemini ${resp.status}`);
       return failedLeg(base, { latencyMs: elapsedMs(t0) }, `gemini_${resp.status}`);
@@ -829,6 +829,7 @@ async function callAnthropic({ model, system, text, images = [], documents = [],
     const req = anthropicRequest({
       model, system, text, images, documents, tools, jsonMode, jsonSchema, maxTokens, effort, cacheTtl,
     });
+    spendWriteGuard.observeLlmDispatch({ provider: 'anthropic', model, policy: policyLabel }, { laneId });
     // maxRetries:0 whenever a budget is supplied — the SDK's per-request
     // timeout applies to EACH attempt, so its default retry policy (2 retries)
     // could hold a caller for ~3x its ceiling. Callers with a timeoutMs budget
@@ -1114,17 +1115,43 @@ function checkLegDeadline(signal, deadline, route) {
     : { stop: false, remainingMs };
 }
 
-async function runFallbackChain(policy, payload, { validate, onIncomplete, beforeFallback, reserveFallbackBudget = false, maxAttemptMs, hardDeadline = false } = {}) {
+function buildChainRoutes(policy, primaryRetry, anthropicOnly) {
+  const base = [policy?.primary, policy?.fallback].filter(Boolean)
+    .filter((route) => !anthropicOnly || route.provider === 'anthropic');
+  if (!base.length) return { error: 'no_route', routes: [] };
+  if (base.length > 1 && base[0].provider === base[1].provider) {
+    logger.error(`[llm] invalid fallback policy: both routes use ${base[0].provider}`);
+    return { error: 'same_provider_fallback', routes: [] };
+  }
+  const hasPrimaryRetry = primaryRetry?.provider && primaryRetry?.model
+    && primaryRetry.provider === base[0].provider
+    && primaryRetry.model !== base[0].model;
+  const routes = hasPrimaryRetry ? [base[0], { ...primaryRetry, _sameProviderRetry: true }, ...base.slice(1)] : base;
+  return { error: null, routes };
+}
+
+function legTimeoutMs({ index, remainingMs, remainingLegs, explicitBudget, reserveFallbackBudget, attemptCapMs, primaryTimeoutMs }) {
+  if (index === 0 && Number.isFinite(primaryTimeoutMs) && primaryTimeoutMs > 0) {
+    if (remainingMs > primaryTimeoutMs + 10000) return Math.min(primaryTimeoutMs, attemptCapMs);
+  }
+  const shareMs = explicitBudget && !reserveFallbackBudget
+    ? remainingMs : Math.ceil(remainingMs / remainingLegs);
+  const capped = Math.min(shareMs, attemptCapMs);
+  if (index === 0 && Number.isFinite(primaryTimeoutMs) && primaryTimeoutMs > 0) {
+    return Math.min(capped, primaryTimeoutMs);
+  }
+  return capped;
+}
+
+const SKIP_SAME_PROVIDER_RETRY_REASONS = new Set(['circuit_open', 'no_key']);
+
+async function runFallbackChain(policy, payload, { validate, onIncomplete, beforeFallback, reserveFallbackBudget = false, maxAttemptMs, primaryTimeoutMs, primaryRetry, hardDeadline = false } = {}) {
   // The Mac job's fact-check lanes ride the Max plan, which answers Anthropic only: a fallback to
   // another provider would bill a paid API, so those lanes keep the Anthropic route (max-plan-lanes.js).
   const anthropicOnly = anthropicOnlyLane(payload?.laneId);
-  const routes = [policy?.primary, policy?.fallback].filter(Boolean)
-    .filter((route) => !anthropicOnly || route.provider === 'anthropic');
-  if (!routes.length) return { ok: false, reason: 'no_route', failures: [] };
-  if (routes.length > 1 && routes[0].provider === routes[1].provider) {
-    logger.error(`[llm] invalid fallback policy: both routes use ${routes[0].provider}`);
-    return { ok: false, reason: 'same_provider_fallback', failures: [] };
-  }
+  const built = buildChainRoutes(policy, primaryRetry, anthropicOnly);
+  if (built.error) return { ok: false, reason: built.error, failures: [] };
+  const { routes } = built;
 
   const failures = [];
   // The chain's registry name, so its call rows carry the same policy label
@@ -1143,21 +1170,27 @@ async function runFallbackChain(policy, payload, { validate, onIncomplete, befor
   const attemptCapMs = Number.isFinite(maxAttemptMs) && maxAttemptMs > 0 ? maxAttemptMs : Infinity;
   const deadline = Date.now() + timeoutBudgetMs;
   const reservationRef = { current: null };
+  let skipProviderRetry = null;
   try {
     for (let index = 0; index < routes.length; index += 1) {
       const route = routes[index];
+      // If leg 0 already opened/observed a provider-wide refusal (circuit_open / no_key),
+      // skip any same-provider retry model and proceed straight to the cross-provider backup
+      // so the backup reservation is preserved without spending another probe on the open circuit.
+      if (route._sameProviderRetry && skipProviderRetry === route.provider) continue;
       const gate = checkLegDeadline(payload.signal, deadline, route);
       if (gate.stop) {
         if (gate.failure) failures.push(gate.failure);
         break;
       }
       const { remainingMs } = gate;
-      const shareMs = explicitBudget && !reserveFallbackBudget
-        ? remainingMs : Math.ceil(remainingMs / (routes.length - index));
-      const legMs = Math.min(shareMs, attemptCapMs);
+      const legMs = legTimeoutMs({
+        index, remainingMs, remainingLegs: routes.length - index,
+        explicitBudget, reserveFallbackBudget, attemptCapMs, primaryTimeoutMs,
+      });
       const routePayload = { ...payload, timeoutMs: legMs, policyLabel: chainLabel };
       const backupProviders = routes.slice(index + 1)
-        .filter((backup) => canRouteServePayload(backup, payload))
+        .filter((backup) => backup.provider !== route.provider && canRouteServePayload(backup, payload))
         .map((backup) => ({ provider: backup.provider, model: backup.model, credential: credentialForPayload(backup.provider, payload) }));
       const result = await executeFallbackLeg(route, routePayload, legMs, {
         hardDeadline,
@@ -1172,6 +1205,7 @@ async function runFallbackChain(policy, payload, { validate, onIncomplete, befor
       if (!result.ok) {
         notifyIncomplete(onIncomplete, result, route);
         failures.push(legFailure(route, result.reason || 'error', result));
+        if (SKIP_SAME_PROVIDER_RETRY_REASONS.has(result.reason)) skipProviderRetry = route.provider;
         continue;
       }
 

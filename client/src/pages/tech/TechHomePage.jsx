@@ -51,7 +51,7 @@ import { useCustomerSms } from '../../components/admin/customer360/CustomerSmsPa
 import TechFieldHome from './TechFieldHome';
 import TechHeldVisits from './TechHeldVisits';
 import TechScheduleChanges, { HandoffCards } from './TechScheduleChanges';
-import CalendarRemindersStrip from '../../components/schedule/CalendarRemindersStrip';
+import CalendarRemindersStrip, { EditReminderModal } from '../../components/schedule/CalendarRemindersStrip';
 import { computeTechInlineReminders } from '../../components/schedule/inlineReminders';
 import TechFieldVisit from './TechFieldVisit';
 import TechIntelligenceBar from '../../components/tech/TechIntelligenceBar';
@@ -401,11 +401,23 @@ function scheduleRowsFromResponse(data) {
 
 // One shape for the live payload and the saved snapshot of it, so the
 // offline fallback renders exactly what the last good load rendered.
+const EMPTY_ROUTE_STATE = Object.freeze({ rows: [], unfinishedPriorVisits: [] });
+
+function initialRouteFromSnapshot(snapshot) {
+  return snapshot ? scheduleStateFromResponse(snapshot.data) : EMPTY_ROUTE_STATE;
+}
+
+function filterPriorVisitsForTech(visits, techId) {
+  if (!Array.isArray(visits)) return [];
+  return techId ? visits.filter((v) => String(v.technicianId) === String(techId)) : visits;
+}
+
 function scheduleStateFromResponse(data) {
   return {
     rows: scheduleRowsFromResponse(data).map((service) => ({
       ...service, visitCloseoutEnabled: service.visitCloseoutEnabled === true || data.visitCloseout === true,
     })),
+    unfinishedPriorVisits: Array.isArray(data.unfinishedPriorVisits) ? data.unfinishedPriorVisits : [],
     rainChance: typeof data.rainChance === 'number' ? data.rainChance : null,
   };
 }
@@ -472,6 +484,7 @@ export default function TechHomePage({ section = 'today' }) {
   const [recapRecoveryRevision, setRecapRecoveryRevision] = useState(0);
   const [remindersRefreshKey, setRemindersRefreshKey] = useState(0);
   const [remindersState, setRemindersState] = useState({ reminders: [], active: [], busyId: null, onStatusChange: null });
+  const [editingReminder, setEditingReminder] = useState(null);
   const notifyRecapRecoveryChange = useCallback(() => setRecapRecoveryRevision((revision) => revision + 1), []);
   // Failed recap clips stay here while the visit sheet is closed: they hold
   // the reload of an out-of-date tab for as long as this page lives.
@@ -480,7 +493,9 @@ export default function TechHomePage({ section = 'today' }) {
   // Hydrated before the first fetch so a reopen in a dead zone shows the
   // saved stops at once instead of a spinner that ends in a red banner.
   const [initialSnapshot] = useState(() => loadRouteSnapshot({ techId: staff?.id, date: etDateString() }));
-  const [schedule, setSchedule] = useState(() => (initialSnapshot ? scheduleStateFromResponse(initialSnapshot.data).rows : []));
+  const initialRoute = initialRouteFromSnapshot(initialSnapshot);
+  const [schedule, setSchedule] = useState(initialRoute.rows);
+  const [unfinishedPriorVisits, setUnfinishedPriorVisits] = useState(initialRoute.unfinishedPriorVisits);
   // '' while the route on screen is live; otherwise the sentence that tells
   // the tech they are looking at a saved copy (refreshing, or offline).
   const [routeNotice, setRouteNotice] = useState(() => (initialSnapshot ? refreshingRouteNotice(initialSnapshot.savedAt) : ''));
@@ -658,17 +673,14 @@ export default function TechHomePage({ section = 'today' }) {
       if (seq !== scheduleSeq.current || sessionEnded()) return;
       if (result.kind === 'live') {
         const next = scheduleStateFromResponse(result.data);
-        setScheduleError('');
-        setRouteNotice('');
-        setSchedule(next.rows);
-        setRainChance(next.rainChance);
+        setScheduleError(''); setRouteNotice(''); setSchedule(next.rows); setUnfinishedPriorVisits(next.unfinishedPriorVisits); setRainChance(next.rainChance);
         setVisitHold(result.data?.visitHold === true);
         // Keep only this tech's own stops on the device: the board payload
         // carries every tech's route, and the saved copy needs just the rows
         // this page would render for this login.
         saveRouteSnapshot({ techId, date: today, data: {
-          visitCloseout: result.data?.visitCloseout === true,
-          rainChance: next.rainChance,
+          visitCloseout: result.data?.visitCloseout === true, rainChance: next.rainChance,
+          unfinishedPriorVisits: filterPriorVisitsForTech(next.unfinishedPriorVisits, techId),
           services: scheduleRowsFromResponse(result.data).filter((s) => String(serviceTechnicianId(s)) === String(techId)),
         } });
         // Live signal confirmed: replay any queued offline "On site" taps.
@@ -700,8 +712,7 @@ export default function TechHomePage({ section = 'today' }) {
       const snapshot = result.kind === 'offline' ? loadRouteSnapshot({ techId, date: today }) : null;
       if (snapshot) {
         const saved = scheduleStateFromResponse(snapshot.data);
-        setSchedule(saved.rows);
-        setRainChance(saved.rainChance);
+        setSchedule(saved.rows); setUnfinishedPriorVisits(saved.unfinishedPriorVisits); setRainChance(saved.rainChance);
         setScheduleError('');
         setRouteNotice(savedRouteNotice(snapshot.savedAt));
       } else {
@@ -1161,7 +1172,7 @@ export default function TechHomePage({ section = 'today' }) {
     fetchSchedule,
   });
   const backgroundHoldsStrip = (
-    <BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} />
+    <BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} onCancelHold={drivewayBridge.cancelHold} cancellingId={drivewayBridge.cancellingId} />
   );
   const { rescanIfUnread } = saved;
   const handleProjectQuickAction = useCallback(() => {
@@ -1226,13 +1237,13 @@ export default function TechHomePage({ section = 'today' }) {
       />
         <TechFieldHome
           section={section} stops={stops} nextStop={fieldNextStop} inlineReminders={techInlineReminders.inline}
-          onReminderStatusChange={remindersState.onStatusChange} reminderBusyId={remindersState.busyId}
+          onReminderStatusChange={remindersState.onStatusChange} onEditReminder={setEditingReminder} reminderBusyId={remindersState.busyId}
           loading={loading} refreshing={refreshing} error={scheduleError} notice={[routeNotice, saved.readNotice].filter(Boolean).join(' ')} rainChance={rainChance}
           onRetry={refreshRoute} onOpen={openFieldVisit} busy={navigationBusy} tools={fieldTools} followThrough={<TechFollowThroughCards />}
           handoffCards={handoffs.length > 0 ? <HandoffCards cards={handoffs} onDismiss={(id) => setHandoffs((prev) => prev.filter((h) => h.id !== id))} /> : null}
           scheduleChanges={<TechScheduleChanges canOpenDispatch={techRole === 'admin'} onReady={setScheduleFeedReady} />}
-          reminders={<CalendarRemindersStrip date={todayET} role={techRole} staff={staff} refreshKey={remindersRefreshKey} inlineIds={techInlineReminders.inlineIds} onRemindersChange={setRemindersState} request={sheetRequest} />}
-          backgroundHolds={backgroundHoldsStrip} heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
+          reminders={<CalendarRemindersStrip date={todayET} role={techRole} staff={staff} refreshKey={remindersRefreshKey} inlineIds={techInlineReminders.inlineIds} onRemindersChange={setRemindersState} onMutate={() => refreshRoute()} onEdit={setEditingReminder} request={sheetRequest} />}
+          backgroundHolds={backgroundHoldsStrip} unfinishedPriorVisits={filterPriorVisitsForTech(unfinishedPriorVisits, currentTechId)} heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
           timeClock={<><TechTimeTrackingCard nextStop={fieldNextStop?.primary} /><TechMyHoursCard /></>}
           truckCheck={<TechTruckCheckCard kit={truckKit.data} base={base} visitSearch={visitSearch} />} toolGaps={toolGapsOf(truckKit.data)}
           onboarding={<OnboardingCard available={documentsAvailable} base={base} visitSearch={visitSearch} />}
@@ -1248,9 +1259,7 @@ export default function TechHomePage({ section = 'today' }) {
               onBack={closeFieldVisit} onRetry={refreshRoute} busy={navigationBusy}
               enRouteState={enRouteState} onSiteState={onSiteState}
               onEnRoute={drivewayBridge.handleEnRoute} onSite={handleOnSite} onSync={handleSyncStop}
-              onMove={setRainOutService}
-              onJobCard={setJobCardService}
-              backgroundHolds={backgroundHoldsStrip}
+              onMove={setRainOutService} onJobCard={setJobCardService} backgroundHolds={backgroundHoldsStrip}
             >
               {selectedVisit && <div className="tf-existing"><VisitBriefPanel
                 stop={selectedVisit} detail={stopDetail[selectedVisit.primary.id]}
@@ -1277,6 +1286,7 @@ export default function TechHomePage({ section = 'today' }) {
           ) : null}
         />
         <DriveOffGuardModal {...drivewayBridge.guardProps} />
+        <EditReminderModal reminder={editingReminder} isAdmin={techRole === 'admin'} currentUserId={staffIdForDevice} request={sheetRequest} onSaved={() => { setRemindersRefreshKey((k) => k + 1); refreshRoute(); }} onClose={() => setEditingReminder(null)} />
 
       {showCreateProject && (
         <CreateProjectModal
@@ -1509,7 +1519,7 @@ export default function TechHomePage({ section = 'today' }) {
             // What the Wrap-up reads: billing facts, the customer, the check-in time.
             ...wrapUpSheetFields(lawnReserviceFastService),
             // The stop's gate and access codes for the sheet header.
-            ...accessSheetFields(lawnReserviceFastService),
+            ...accessSheetFields(lawnReserviceFastService), ...drivewayBridge.fieldsFor(lawnReserviceFastService),
             id: lawnReserviceFastService.id,
             customerName: lawnReserviceFastService.customer_name || lawnReserviceFastService.customerName,
             serviceType: lawnReserviceFastService.service_type || lawnReserviceFastService.serviceType,
@@ -1532,7 +1542,7 @@ export default function TechHomePage({ section = 'today' }) {
             setLawnReserviceFastService(null);
             if (options?.refresh) fetchSchedule();
           }}
-          onCompleted={() => { setLawnReserviceFastService(null); fetchSchedule(); }}
+          onCompleted={() => { drivewayBridge.clearHold(lawnReserviceFastService.id); setLawnReserviceFastService(null); fetchSchedule(); }}
           // "Full form" and "+ Other product" with no catalog go to the full
           // completion screen (the Dispatch typed-completion deep link).
           onFullForm={() => {
@@ -2064,14 +2074,19 @@ export function TimecardSignoffCard({ techName }) {
 // lives on the admin appointment detail sheet.
 const RAIN_REASONS = [
   { code: 'weather_rain', label: 'Rain' },
-  { code: 'weather_lightning', label: 'Lightning' },
-  { code: 'weather_wind', label: 'Wind' },
-  { code: 'weather_heat', label: 'Heat' },
+  { code: 'weather_lightning', label: 'Thunderstorms & lightning' },
+  { code: 'weather_flood', label: 'Flooding / flood watch' },
+  { code: 'weather_tropical', label: 'Tropical storm' },
+  { code: 'weather_hurricane', label: 'Hurricane' },
+  { code: 'weather_wind', label: 'High winds' },
+  { code: 'weather_heat', label: 'Extreme heat' },
 ];
 const EXTRA_REASONS = [
   { code: 'running_late', label: 'Running late' },
   { code: 'equipment_issue', label: 'Equipment trouble' },
   { code: 'tech_emergency', label: 'Emergency' },
+  { code: 'tech_sick', label: 'Tech sick' },
+  { code: 'tech_injury', label: 'Tech injury' },
   { code: 'customer_noshow', label: 'No-show' },
   // Single stop only, like No-show (server enforces gate_route_scope);
   // the SMS adds a portal nudge so the customer can put gate access on

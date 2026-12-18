@@ -25,7 +25,7 @@ const LIST_SLOT_COUNT = 3;
 // an estimate parked for the office or sent to review, a commercial estimate
 // the office schedules, an invoice-only renewal. Looking further ahead for
 // them would offer times the page must not book.
-const NO_BOOKING_FLAGS = ['reviewBeforeBooking', 'commercialManualScheduling', 'invoiceOnlyAcceptance'];
+const NO_BOOKING_FLAGS = ['reviewBeforeBooking', 'commercialManualScheduling', 'invoiceOnlyAcceptance', 'multiHourManualScheduling'];
 
 export const bodySlots = (body) => (body ? [...(body.primary || []), ...(body.expander || [])] : []);
 

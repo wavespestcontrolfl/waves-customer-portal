@@ -145,7 +145,7 @@ function Sparkline({ data, width = 90, height = 28 }) {
   const points = data
     .map((v, i) => {
       const x = (i / (data.length - 1)) * width;
-      const y = height - ((v - min) / range) * (height - 4) - 2;
+      const y = ((v - min) / range) * (height - 4) + 2; // lower rank position plots higher
       return `${x},${y}`;
     })
     .join(" ");
@@ -340,8 +340,8 @@ export default function WavesSEODashboard() {
           : null,
       mapPack: r.mapPackPosition || null,
       mapPrev: null,
-      // API doesn't track map pack history separately
-      trend: (r.history || []).map((h) => h.position).filter((p) => p != null),
+      // API returns history newest-first; Sparkline plots left-to-right (oldest to current).
+      trend: [...(r.history || [])].reverse().map((h) => h.position).filter((p) => p != null),
       category: r.service_category || null,
       city: r.primary_city || "All",
     }));

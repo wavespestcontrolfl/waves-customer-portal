@@ -27,7 +27,7 @@ describe('admin lead detail outcome wiring', () => {
   });
 });
 
-describePg('admin lead related visits SQL (PostgreSQL 16)', () => {
+describePg('admin lead related visits SQL (PostgreSQL 16–18)', () => {
   const schema = `lead_outcomes_${process.pid}_${Date.now()}`;
   let setup; let db;
 
@@ -38,7 +38,7 @@ describePg('admin lead related visits SQL (PostgreSQL 16)', () => {
     }
     setup = knexFactory({ client: 'pg', connection, pool: { min: 0, max: 1 } });
     const version = Number((await setup.raw("SELECT current_setting('server_version_num')::int AS version")).rows[0].version);
-    if (version < 160000 || version >= 170000) throw new Error(`Expected PostgreSQL 16, got ${version}`);
+    if (version < 160000 || version >= 190000) throw new Error(`Expected PostgreSQL 16–18, got ${version}`);
     await setup.raw('CREATE SCHEMA ??', [schema]);
     db = knexFactory({ client: 'pg', connection, searchPath: [schema], pool: { min: 0, max: 3 } });
 

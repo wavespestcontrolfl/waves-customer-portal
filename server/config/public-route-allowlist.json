@@ -67,7 +67,7 @@
         "USE /api/public/secure-card (inline function#ef6c40af)",
         "USE /api/public/secure-card (rejectUndecodablePath#bb89d3d2)",
         "USE /api/public/secure-card (inline function#8abc12e6)",
-        "USE /api/public/track (trackPublicPreparser#28c4556d)",
+        "USE /api/public/track (trackPublicPreparser#b1816382)",
         "USE /api/public/email-resubscribe (preParserGuard#94f73947)",
         "USE /api/public/lead-drip (preParserGuard#4eb0e9ac)",
         "USE /api/public/home (preLimiterGuard#fcbfa1c4)",
@@ -98,6 +98,18 @@
         "USE /api/public/form-steps (express-rate-limit({ handler#8c637dbe }))",
         "USE /api/public/form-steps (inline function#c72894ce)",
         "USE /api/public/form-steps (inline function#e7d9b29e)"
+      ]
+    },
+    {
+      "router": "server/routes/public-visit-check.js",
+      "mount": "/api/public/visit-check",
+      "reason": "First-party paid Google Ads click logger for repeat-IP click-fraud evidence on wavespestcontrol.com (owner-approved 2026-12-17, \"build both, use fable and astra as advisors\"). Neutral path avoids ad blockers. Dark behind GATE_AD_PAID_CLICKS (generic unknown-route 404 before limiter/parser while off); no-store/noindex + Cross-Origin-Resource-Policy: cross-origin; 30/min per-IP limiter via unauthenticatedAuthLimitKey; 1 KB text parser with inflate disabled; strict serialized https hub Origin check; GCLID-only payload; uniform 204 before bounded async insert under pg_try_advisory_xact_lock enforcing ET-day caps (2,000 global / 25 per IP bucket); UNIQUE(gclid, ip) dedupe; terminal generic 404; ungated 60-day daily purge. Dashboard evidence only (never triggers automatic alerts or IP exclusions). See docs/public-route-contracts.md.",
+      "routes": [
+        "POST /api/public/visit-check",
+        "USE /api/public/visit-check (express-rate-limit({ handler#8c637dbe }))",
+        "USE /api/public/visit-check (inline function#c72894ce)",
+        "USE /api/public/visit-check (inline function#e62cc15c)",
+        "USE /api/public/visit-check (inline function#e7d9b29e)"
       ]
     },
     {

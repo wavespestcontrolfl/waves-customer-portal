@@ -32,7 +32,7 @@ import {
   SPOT_FLAG_NOTE_MAX,
   customTimeProblem,
   exclusionQuoteHref,
-  isVisit1RodentTrapping,
+  sameDayExclusionPromptCopy,
   previewRecheckWanted,
   wrapUpBilling,
   wrapUpEarlyProblem,
@@ -52,6 +52,22 @@ const REENTRY_STEPS = { exterior: 5, interior: 15 };
 const NEXT_VISIT_DATE = { weekday: 'short', month: 'short', day: 'numeric' };
 const INITIAL_CHOICE = { sendSms: true, includePayLink: true, requestReview: true, reviewOptOutReason: null, reviewTiming: REVIEW_TIMING_DEFAULT, reviewCustomAt: '', adjusted: '', nextVisitNote: '', spotFlag: null };
 
+function initialWrapUpChoice(service) {
+  const draft = service?.restoredFromUndo;
+  if (!draft || draft.autoGenerateReport !== true) return INITIAL_CHOICE;
+  return {
+    ...INITIAL_CHOICE,
+    ...(typeof draft.sendCompletionSms === 'boolean' ? { sendSms: draft.sendCompletionSms } : {}),
+    ...(typeof draft.includePayLink === 'boolean' ? { includePayLink: draft.includePayLink } : {}),
+    ...(typeof draft.requestReview === 'boolean' ? { requestReview: draft.requestReview } : {}),
+    ...(draft.reviewOptOutReason ? { reviewOptOutReason: draft.reviewOptOutReason } : {}),
+    ...(draft.reviewTiming ? { reviewTiming: draft.reviewTiming } : {}),
+    ...(typeof draft.nextVisitAdjustmentNote === 'string'
+      ? { nextVisitNote: draft.nextVisitAdjustmentNote }
+      : (typeof draft.nextVisitNote === 'string' ? { nextVisitNote: draft.nextVisitNote } : {})),
+  };
+}
+
 // `gate` is the context's `wrapUp`. Without it, the section is not `enabled`: nothing is
 // read, drawn or sent, and `fields(fallback)` is the fallback the sheet always posted. `applicationsRecorded`: the sheet
 // records a product (the full form's spray evidence), which brings the re-entry steppers back on
@@ -62,14 +78,31 @@ const INITIAL_CHOICE = { sendSms: true, includePayLink: true, requestReview: tru
 // shown and `includePayLink` posts false. `reviewMarker`: a re-service sheet, whose review ask rides the body with
 // `wrapUpReviewAsk: true` (the server refuses it when the fixed text was asked for and not honored). `onChecking(busy)`: the sheet that owns Close and the lock
 // hears when the submit-time check starts and ends.
+function initialReentryOverrides(service) {
+  const draft = service?.restoredFromUndo;
+  if (!draft || draft.autoGenerateReport !== true) return { initialExt: null, initialInt: null };
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return { initialExt: num(draft.reentryExteriorMinutes), initialInt: num(draft.reentryInteriorMinutes) };
+}
+
+function useRestoreComposerDraft(composer, service) {
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    const draft = service?.restoredFromUndo;
+    if (restoredRef.current || !draft || draft.autoGenerateReport !== true) return;
+    restoredRef.current = true;
+    composer.restore(draft);
+  }, [composer, service?.restoredFromUndo]);
+}
+
 export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, customerConcern, omitAutoTiming, noPayLink, reviewMarker, spotFlagEnabled = false, onChecking }) {
   const enabled = gate === true;
   const spotFlagOn = spotFlagEnabled === true;
   const requestRef = useRef(request);
   requestRef.current = request;
   const isAdmin = enabled && getAdminUser()?.role === 'admin';
-  const [choice, setChoice] = useState(INITIAL_CHOICE);
-  const composer = useVisitFollowUpComposerState();
+  const [choice, setChoice] = useState(() => initialWrapUpChoice(service));
+  const composer = useVisitFollowUpComposerState(); useRestoreComposerDraft(composer, service);
   const [notice, setNotice] = useState('');
   const [checking, setChecking] = useState(false);
   const aliveRef = useRef(true);
@@ -83,7 +116,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
 
   const billing = wrapUpBilling(service);
   const concern = completionReviewSuppressionReason({ customerConcernInteraction: customerConcern });
-  const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded });
+  const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded, ...initialReentryOverrides(service) });
   const nextVisit = useNextVisit({ enabled, customerId: service?.customerId || service?.routedCustomerId, requestRef });
   // The preview follows the tech's choice; once it says the customer is marked as already reviewed
   // (GATE_REVIEW_ALREADY_REVIEWED), the box shows that mark and no review goes out.
@@ -165,7 +198,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       spotFlagEnabled: spotFlagOn,
       composerMeta: review.composerMeta, composer,
       payerBanner: billing.payerBanner,
-      visit1TrappingPrompt: isVisit1RodentTrapping(service) ? { href: exclusionQuoteHref(service), isAdmin } : null,
+      visit1TrappingPrompt: sameDayExclusionPromptCopy(service) ? { href: exclusionQuoteHref(service), isAdmin, copy: sameDayExclusionPromptCopy(service) } : null,
     },
   };
 }
@@ -336,7 +369,7 @@ function Visit1TrappingPrompt({ prompt }) {
     <div className="tech-wrapup-block" role="region" aria-label="Same-day exclusion prompt">
       <span className="tech-product-editor-label">Same-day exclusion follow-up</span>
       <p className="tech-visit-muted">
-        Visit-1 trapping complete — quote or flag same-day rodent exclusion while on site so traps are not reset next month.
+        {prompt.copy || 'Visit-1 trapping complete — quote or flag same-day rodent exclusion while on site so traps are not reset next month.'}
       </p>
       {prompt.isAdmin && (
         <a
@@ -353,16 +386,17 @@ function Visit1TrappingPrompt({ prompt }) {
 }
 
 export function Visit1TrappingExclusionPrompt({ service }) {
-  if (!isVisit1RodentTrapping(service)) return null;
+  const copy = sameDayExclusionPromptCopy(service);
+  if (!copy) return null;
   const isAdmin = getAdminUser()?.role === 'admin';
   return (
     <Visit1TrappingPrompt
-      prompt={{ href: exclusionQuoteHref(service), isAdmin }}
+      prompt={{ href: exclusionQuoteHref(service), isAdmin, copy }}
     />
   );
 }
 
-export default function FastCompleteWrapUp({ wrapUp }) {
+export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
   if (!wrapUp?.enabled) return null;
   const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner, spotFlagEnabled, visit1TrappingPrompt, composerMeta, composer } = wrapUp.view;
   return (
@@ -380,7 +414,7 @@ export default function FastCompleteWrapUp({ wrapUp }) {
         {reviewLabel}
       </Toggle>
       {willReview && !composerReplacesReviewTiming(composerMeta) && <ReviewTiming choice={choice} set={set} hint={hint} />}
-      <VisitFollowUpComposer meta={composerMeta} state={composer} willReview={willReview} reviewHint={hint} />
+      {!hideComposer && <VisitFollowUpComposer meta={composerMeta} state={composer} willReview={willReview} reviewHint={hint} />}
       {nextVisit && <NextVisitBlock nextVisit={nextVisit} note={choice.nextVisitNote} onNote={set('nextVisitNote')} />}
       {spotFlagEnabled && <SpotFlagBlock spotFlag={choice.spotFlag} onChange={set('spotFlag')} />}
       {notice && <p className="tech-visit-feedback" role="alert">{notice}</p>}

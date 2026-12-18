@@ -54,6 +54,13 @@ const { persistAudit } = require('./audit');
 const { sendViaTwilio, mediaUrlsAllowed, mapPurposeToMessageType } = require('./providers/twilio-sms');
 const { isEnabled } = require('../../config/feature-gates');
 
+const isTechLineOnSiteHandoff = (input) => input.audience === 'lead'
+  && input.purpose === 'conversational'
+  && input.standaloneContact === true
+  && input.entryPoint === 'tech_line_text'
+  && input.metadata?.onsite_contact === true
+  && input.metadata?.contact_target === 'onsite';
+
 const DEFAULT_PROVIDER_RETRY_DELAY_MS = 5 * 60 * 1000;
 
 // Receipt re-sharing needs invoice-specific SMS evidence. receipt_sent_at
@@ -103,7 +110,20 @@ async function appointmentMoveHeld(input) {
   // implementation with the appointment-email path, codex r47): live hold,
   // rendered-slot ABA comparison, and a hold RE-READ after the slot/visit
   // awaits. Fail closed inside the helper.
-  return require('../visit-groups').appointmentSendHeld(input.appointmentId, Number.isFinite(input.renderedSlotMs) ? input.renderedSlotMs : null);
+  const { appointmentSendHeld } = require('../visit-groups');
+  const guardSlot = Number(input.metadata?.guard_slot_ms);
+  const primarySlot = Number.isFinite(input.renderedSlotMs) ? input.renderedSlotMs : (Number.isFinite(guardSlot) ? guardSlot : null);
+  if (await appointmentSendHeld(input.appointmentId, primarySlot)) {
+    return true;
+  }
+  const digestMembers = input.metadata?.digest_members;
+  if (!Array.isArray(digestMembers) || digestMembers.length < 2) return false;
+  for (const m of digestMembers) {
+    if (!m?.scheduled_service_id || String(m.scheduled_service_id) === String(input.appointmentId)) continue;
+    const slot = Number(m.rendered_slot_ms ?? m.guard_slot_ms);
+    if (await appointmentSendHeld(m.scheduled_service_id, Number.isFinite(slot) ? slot : null)) return true;
+  }
+  return false;
 }
 
 // Street-level address hold (GATE_CALL_LEAD_FORM_ADDRESS_STREET_LEVEL, owner ruling
@@ -544,6 +564,23 @@ function reportHoldSmsHandoffAllowed(input) {
     && (!row.heldMark || input.metadata?.report_hold === true));
 }
 
+function scheduledCustomerSmsHandoffAllowed(input) {
+  return (input.audience === 'customer' && input.purpose === 'service_completion'
+      && input.metadata?.original_message_type === 'contact_report_ready'
+      && input.entryPoint === 'scheduled_sms_cron')
+    || (input.audience === 'customer' && input.purpose === 'card_request'
+      && input.entryPoint === 'scheduled_sms_cron');
+}
+
+function leadSmsHandoffAllowed(input) {
+  if (input.audience !== 'lead') return false;
+  if (input.purpose === 'conversational') {
+    return ['lead_response_auto_reply', 'lead_webhook_auto_reply', 'lead_call_text_followup'].includes(input.entryPoint)
+      || isTechLineOnSiteHandoff(input);
+  }
+  return input.purpose === 'missed_call_followup' && input.entryPoint === 'lead_call_missed_fallback';
+}
+
 function isLeadDripOrBookingHandoff(input, providerPreSendCheck) {
   if (input.audience !== 'lead' || typeof providerPreSendCheck !== 'function') return false;
   return (input.purpose === 'missed_call_followup' && input.entryPoint === 'call_booking_link_text')
@@ -656,18 +693,11 @@ async function sendCustomerMessageCore(input) {
   // link (its immediate send and its scheduled replay), plus promised
   // reschedule links, are the callers whose authority may change between
   // validation and the handoff.
-  const smsHandoffAllowed = (input.audience === 'lead' && input.purpose === 'conversational'
-      && ['lead_response_auto_reply', 'lead_webhook_auto_reply', 'lead_call_text_followup'].includes(input.entryPoint))
+  const smsHandoffAllowed = leadSmsHandoffAllowed(input)
+    || scheduledCustomerSmsHandoffAllowed(input)
     || (input.audience === 'customer' && input.purpose === 'service_completion'
       && input.metadata?.original_message_type === 'visit_summary'
       && ['visit_closeout_summary', 'scheduled_sms_cron'].includes(input.entryPoint))
-    // The report text to an on-location contact (contact-report-text.js): a
-    // bearer link to a third party, whose contact slot a portal save can
-    // remove between the recheck and the request. Its queued replay holds the
-    // customer row through the handoff (registry contact_report_ready_deferred).
-    || (input.audience === 'customer' && input.purpose === 'service_completion'
-      && input.metadata?.original_message_type === 'contact_report_ready'
-      && input.entryPoint === 'scheduled_sms_cron')
     // A review ask that follows a combined-visit summary shares that
     // summary's packet row through the request.
     || (input.audience === 'customer' && input.purpose === 'review_request'
@@ -1486,7 +1516,7 @@ async function sendCustomerMessageCore(input) {
     // The caller's handoff receives (trx, onProviderStart): the callback fires
     // immediately before the provider request, after the rechecks below, so a
     // caller can tell a failed recheck (nothing sent) from a failed request.
-    withSmsHandoff: activeSmsHandoff && (dispatch => activeSmsHandoff(async (trx, onProviderStart) => {
+    withSmsHandoff: activeSmsHandoff && ((dispatch, handoffCtx) => activeSmsHandoff(async (trx, onProviderStart) => {
       // Lock acquisition may wait past an opt-out commit. Reuse the canonical
       // validators with fresh state on that same connection, before the SDK.
       const currentState = await loadSuppressionState(sendInput, await loadContactState(sendInput, trx), trx);
@@ -1513,7 +1543,7 @@ async function sendCustomerMessageCore(input) {
       // connection while this one is still held.
       await dispatch(trx);
       return { ok: true };
-    })),
+    }, handoffCtx)),
     preSendCheck: providerPreparationCheck,
     // A separate caller predicate runs inside Twilio's final dispatch,
     // after its authoritative annual-offer guard. Keeping it distinct from
@@ -1871,6 +1901,26 @@ async function recordPromiseEvidenceFallback(sendInput, providerOutcome, audit) 
     // A day-only send is recorded as a DAY promise, not an unknown window (which the readers count as an hour).
     promiseLevel: promiseLevelOf(sendInput.metadata),
   }).catch(() => {});
+  await recordDigestPromiseFallbacks(sendInput, providerOutcome, providerSid);
+}
+
+async function recordDigestPromiseFallbacks(sendInput, providerOutcome, providerSid) {
+  const digestMembers = Array.isArray(sendInput.metadata?.digest_members) ? sendInput.metadata.digest_members : [];
+  const secondary = digestMembers.filter((m) => m?.scheduled_service_id && String(m.scheduled_service_id) !== String(sendInput.appointmentId));
+  if (!secondary.length) return;
+  const { recordSentWindowFallback } = require('../no-show-detector');
+  const communicatedAt = providerOutcome.sentAt || new Date();
+  const sid = providerOutcome.provider === 'push' ? null : providerSid;
+  for (const m of secondary) {
+    const mUnknown = m.window_unknown === true || m.promise_level === 'day';
+    const rawSlot = Number(m.rendered_slot_ms);
+    const mSlot = !mUnknown && m.rendered_slot_ms != null && Number.isFinite(rawSlot) ? rawSlot : null;
+    if (mSlot == null && !mUnknown) continue;
+    await recordSentWindowFallback({
+      visitId: m.scheduled_service_id, startAtMs: mSlot, windowUnknown: mUnknown,
+      communicatedAt, providerSid: sid, seriesMoveId: null, stopWide: false, promiseLevel: promiseLevelOf(m),
+    }).catch(() => {});
+  }
 }
 
 function validateContract(input) {

@@ -704,8 +704,8 @@ re-renders tree/shrub PDFs. Gate off (or unset) is byte-identical to before:
 nothing is frozen, no copy changes and the PDF key is unchanged. Auth, token
 gates, rate limits and headers are unchanged.
 
-Report plan summary (owner ask 2026-09-28): `GATE_REPORT_PLAN_SUMMARY` (off
-unless exactly `true`, read at startup). On, the LIVE service-report payload
+Report plan summary (owner ask 2026-09-28; gate retired 2026-12-15, always live):
+the LIVE service-report payload
 (`/api/reports/:token/data`, the only caller that opts in with
 `planSummary: true`, built with `mode: 'live'`; the `/ask` Q&A build and every
 other build neither read nor carry it) may carry `planSummary: { year, visitsThisYear,
@@ -1119,6 +1119,20 @@ Generated or saved tier selections replace the listed service cadences and
 retain omitted companion programs; choosing a tier is not a service removal.
 The existing pest-only recurring choice on eligible one-time-toggle estimates
 retains its intentional companion exclusion, using the acceptance predicate.
+Service-specific self-booking policy (`services/scheduling/service-booking-policy.js`,
+owner 2026-12-08) applies identically on `/api/booking/availability`,
+`/api/booking/find-slots`, `/api/booking/confirm`, and estimate slot offers/reservations:
+Florida lawn renovations stay locked to the warm growing season (`dethatching` Apr–Aug;
+`plugging` and `top_dressing` Apr–Sep), May–Oct attic treatments (`bora_care`,
+`rodent_sanitation*`) require starts at or before `09:00` ET, and prep-required services
+enforce advance lead times (`48h` German Roach / Flea; `72h` Bed Bug). Safe `<=2h`
+short services (`cockroach_control`, `german_roach`, `vehicle_german_roach`, `flea_tick`,
+`tick_control`, `wdo_inspection`, `mud_dauber_removal`, `rodent_dead_animal_removal`,
+`area_addon_web_sweep`, `area_addon_fire_ant_yard`, `lawn_pest_knockdown`,
+`rodent_inspection`, `mosquito_misting_service`, `mosquito_misting_refill`) are accepted
+by `/api/booking/*` with server-pinned durations and catalog `service_id` linking so
+two-treatment packages (`cockroach_control`, `flea_tick`, `vehicle_german_roach`)
+auto-pair Visit 2 at +14 days.
 With default-off `GATE_SCHEDULING_CAPACITY`, these public availability surfaces
 use whole-route feasibility, technician eligibility, existing arrival promises,
 blocked time and return-by-shift-end checks. Only evaluated whole-hour starts
@@ -1333,7 +1347,9 @@ commit), `find-slots` answers the same `409 MOVE_LIMIT`, and `GET` answers `stat
 `reason: 'move_limit'`. No new payload field, no new route; the existing text-or-call card shows. A single-visit move made
 within 15 minutes of another customer move of the visit sends no `appointment_rescheduled` text; once the visit has been
 quiet for 15 minutes the confirmation sweep sends one text with the latest time. The page's pin lookup for a visit with no pin of its own uses the memoized
-`services/geocoder.js` and saves the pin through `persistServicePin`, so a page view makes no repeat Google request.
+`services/geocoder.js` (`requireInServiceArea: false` so existing visits outside
+the new-customer admission boundary keep self-service rescheduling) and saves the
+pin through `persistServicePin`, so a page view makes no repeat Google request.
 
 Reschedule GET `nextVisit` (owner 2026-10-09; `GATE_RESCHEDULE_NEXT_VISIT_DATE`,
 dark, read at call time in `routes/reschedule-public.js`): `GET
@@ -1439,6 +1455,22 @@ log row's original slot, `null` without a row; `to` = the visit now). Both keys
 are OMITTED for every other visit (no extra query) and when building them
 throws; the POST is unchanged (a pick is a single-visit move and clears the
 marker).
+
+Quick Move weather banner & SWFL reasons on `/api/reschedule/:token` (owner
+2026-12-15): `weatherMove` accepts all seven SWFL weather reason codes
+(`weather_rain`, `weather_lightning`, `weather_flood`, `weather_tropical`,
+`weather_hurricane`, `weather_wind`, `weather_heat`), no longer queries NWS for
+rain percentages, and returns `fromChance: null` / `toChance: null` so the
+customer banner never renders `% rain` chips. Internal employee-health Quick
+Move logs (`tech_sick`, `tech_injury`, and their `_series` variants) are
+recognized on both `weatherMove` and `customerPick` and projected publicly to
+`tech_emergency` through `publicMoveReasonCode` (fail-closed allow-list), so
+health or injury status never leaves the server in unauthenticated JSON. The
+companion staff-authenticated
+`POST /api/admin/dispatch/:serviceId/rain-out/sms-preview` endpoint returns the
+masked `previewBody` and enforces `completionOwnershipError` (403 on another
+technician's visit), `techMoveRefusal` (403 when a technician's move switch is
+off), and `404` for an unknown visit before rendering personalized copy.
 
 Lawn rounds on the public reschedule link (owner 2026-10-28, `lawn_rounds_9`;
 no gate, inert until a visit carries that pattern; every other pattern is
@@ -2346,23 +2378,30 @@ which the picker sorts by first; it is absent otherwise, so for
 a neutral booking, no forecast, or no candidate inside the 3 dates the
 payload omits `display_tier`. The forecast (NWS hourly, Open-Meteo
 when NWS fails) is read at the request's own coordinates under a 2.5 s
-bound, and never logged with coordinates. Outbound cost on these
-unauthenticated routes is bounded three ways: nothing is read until the
-slot search has produced a candidate inside the 3 dates; the coordinates
-must fall inside the service area's coarse box (`service-area.js`); and at
-most 60 reads start per minute per process, past which the build keeps
+bound, and never logged with coordinates. Outbound cost on these unauthenticated routes is bounded three ways: nothing is
+read until the slot search has produced a candidate inside the 3 dates; the
+coordinates must fall inside the service area's coarse box (`service-area.js`);
+and at most 60 reads start per minute per process, past which the build keeps
 route-score order. Fail open on every error.
 The estimate page's slot list (`estimate-slot-availability.js`
 `getAvailableSlots`, behind the estimate token routes that list and search
 slots) applies the same rules, service-area check and budget: with a
-slot inside the 3 dates, everything BEHIND the lead cards is reordered by
-rain fit before the display slice. The first card stays the soonest opening
-and a scarce first day's pinned cards stay pinned, so
-`metadata.firstDayAvailability` and its badge keep matching the cards shown.
-A slot moved behind drier ones carries the same one field, `display_tier`
-(integer 1-2; never on a lead card), which the picker's best-times strip
-sorts by first; it is absent otherwise. The token gate, rate limits, signed
-`slotId`s, reserve and commit checks are unchanged. The result rides
+slot inside the 3 dates, confirmed forecast-wet outdoor slots (`tier >= 2`,
+60%+ hourly chance of rain across the visit plus 2 h dry window for pest/mosquito,
+3 h for tree & shrub, or 24 h after visit end inside the trusted 3-day horizon
+for all lawn, lawn re-service, one-time lawn, and foliar weed jobs — owner
+2026-12-14 + 2026-12-15: rain stopping before a visit does not matter and never
+hides or demotes slots) are no longer pinned at card #1 or scarce-first-day slots
+when drier slots exist. Drier slots lead with their normal soonest/scarce-day
+pinning (and `metadata.firstDayAvailability` advances to the lead dry day
+when the entire earliest day is wet so the scarcity badge matches the cards
+shown), while confirmed-wet outdoor slots trail behind them carrying
+`display_tier: 2` (which the picker's best-times strip sorts by first) and
+remain selectable in `calendarPool` and whenever every available slot is
+wet (the list never empties). Unknown-inside-horizon (`tier 1`) and
+rain-OK (`prefer`) slots keep normal lead pinning, with slots behind the
+lead cards reordered by rain fit as before. The token gate, rate limits,
+signed `slotId`s, reserve and commit checks are unchanged. The result rides
 the existing 5-minute wrapper cache.
 **Online-booking arrival grace (`GATE_BOOK_ARRIVAL_GRACE`, owner-approved
 2026-09-29; ships dark).** `/book`'s offers and commit join the same grace,
@@ -4897,7 +4936,7 @@ the legacy SPA `/recap/:token` link (token-shaped and rate-limited; redirects
 to `/report/:token#visit-recap`, where the report embeds the approved "Your
 Visit, in Motion" recap and consumes `/api/reports/:token/recap` +
 `/recap/video`, with the tokenized noindex/no-referrer/no-store headers),
-`/api/stripe/webhook` (its `payment_method.automatically_updated` handling is the `GATE_CARD_DETAILS_SYNC` paragraph after this list), `/api/webhooks/twilio` (all Twilio inbound; the `/voice` press-1 screen's all-unknown trial is the `GATE_CALL_SCREEN_ALL_UNKNOWN` paragraph after this list;
+`/api/stripe/webhook` (its `payment_method.automatically_updated` handling is the `GATE_CARD_DETAILS_SYNC` paragraph after this list), `/api/webhooks/twilio` (all Twilio inbound; the `/voice` press-1 screen's all-unknown trial, Smart Risk Shield, and Voice+Key hands-free mode are the `GATE_CALL_SCREEN_ALL_UNKNOWN`, `GATE_CALL_SCREEN_SMART_SIGNALS` / `GATE_CALL_SCREEN_VOIP_LOOKUP`, and `GATE_CALL_SCREEN_VOICE_KEY` paragraphs after this list;
 recruiting replies (classification is NOT gated — `GATE_RECRUITING_COMMS`
 is the send / public-link kill switch only; applicants texted before it
 was turned off keep classifying from stored evidence for the window; a
@@ -4955,21 +4994,27 @@ interactive policy (`fastStructuredInteractive`) through the shared
 dispatcher with a 6-second budget for both legs, split evenly and enforced by
 the chain (`reserveFallbackBudget`, `hardDeadline`), so a stalled first model
 leaves the backup its share.
-Verdicts (`solicitation`, `confidence`, `method`, `version`, `mode`, `enforced`)
+Verdicts (`solicitation`, `confidence`, `kind`, `method`, `version`, `mode`, `enforced`)
 are stored under `metadata.spam_verdict` on unified messages and ordinary or
-natural-language opt-out `sms_log` rows. Read state, opt-out suppression,
+natural-language opt-out `sms_log` rows (`kind` is `b2b_pitch`, `consumer_blast`,
+`legitimate`, or `unknown`; missing or unknown kinds fail open and never enforce).
+Read state, opt-out suppression,
 TwiML replies, notifications and estimator routing retain their existing
-behavior in shadow mode. Enforced pitches remain in both message stores,
-are marked read when the verdict is attached, and return empty TwiML before
-lead creation, quoting, alerts or
+behavior in shadow mode. Enforced pitches (`kind: 'b2b_pitch'`) and enforced
+mass consumer spam blasts (`kind: 'consumer_blast'`, which additionally require
+a code-verified link or mass-SMS opt-out footer and must pass a transactional
+exemption covering OTP/verification/passcode/delivery/bank alerts) remain in both
+message stores, are marked read when the verdict is attached, and return empty
+TwiML before lead creation, quoting, alerts or
 auto-replies. A compliance-eligible sender's genuine consent command
 (including a natural-language opt-out or a wrong-number report) bypasses
 enforcement — decided before the classifier ever runs — and retains
 suppression and its existing responses. A non-eligible sender's opt-out-
 shaped phrasing, including a vendor's own reply-instruction footer such as
 `Reply NO if you need me to stop texting`, is never treated as the sender's
-own opt-out: only the classifier's model verdict governs enforcement for
-them, and an enforced verdict never creates a suppression row. The
+own opt-out: enforcement for them requires the classifier's explicit model
+verdict (plus the link/footer + non-transactional guard for `consumer_blast`),
+and an enforced verdict never creates a suppression row. The
 unanswered digest omits a thread only when its latest eligible inbound has
 an enforced verdict, so a later genuine message resurfaces.
 Verdict attachment merges metadata without replacing unrelated fields. Failed
@@ -5087,19 +5132,33 @@ Lead call/text follow-up (owner 2026-10-24; always on): on `POST /api/webhooks/t
 
 `GATE_STAFF_FORWARD_INTERNAL_CALLER_ID` (dark, strict `'true'`, read at call time via `staffForwardInternalCallerIdLive()`; owner 2026-12-07 "ok do both"): on `POST /api/webhooks/twilio/voice`, `/conference-enter`, `/relay-complete`, and `/call-complete?stage=tech_line`, every staff-forwarding `<Dial>` (`appendStaffRingDial`) sets `callerId` to the dedicated non-customer-facing `INTERNAL_ALERT_CALLER_ID` (`TWILIO_NUMBERS.internalAlertLine()`, validated with `isValidNanpNumber`, never substituting customer-facing `mainLine` 5749), conference `placeStaffLegs` places every staff leg with `from` set to that number (falling back to `callerFrom`/`callToken` then `wavesLine` only on Twilio From-number refusals `21210`/`21212`; never retrying `429` throttling or ambiguous 5xx/network errors, and marking ambiguous outcomes so `/conference-enter` enters the conference with its no-answer backstop rather than double-ringing via classic `<Dial>`), and warm-transfer `placeTransferCall` uses it as `from` (falling back to dialed `to_phone` only on `21210`/`21212`). A `POST /api/webhooks/twilio/voice` call whose `To` equals that dedicated internal line is intercepted before call logging by `rejectInternalForwardCallback`, persisted in `inbound_webhook_events` (`channel: 'voice_internal'`), and answered with a short informational `<Say>` + `<Hangup/>`, and its subsequent inbound `POST /api/webhooks/twilio/call-status` callback is acked `200` by `skipInternalForwardCallbackStatus` before the missing-row fallback (no `call_log` row, no customer touchpoint, no ring loop), preserving each CallSid's routing decision across server restarts and mid-call gate flips/rollbacks. When `INTERNAL_ALERT_CALLER_ID` is unset, invalid NANP, or matches any registered/main line, the resolver logs an error and omits the override so each path fails open to its pre-existing gate-off caller ID behavior (`<Dial>` caller passthrough, conference `callerFrom + callToken` else dialed `wavesLine`, warm-transfer dialed `to_phone`). Off = byte-identical TwiML and REST calls.
 
+Staff call-ring pause (`staff_call_ring` `system_settings` row; always on, `$0/mo`, owner 2026-12-15): `GET`/`PUT /api/admin/settings/call-routing/staff-ring` (admin-only, advisory-locked) pauses individual phones from `WAVES_FALLBACK_FORWARD_NUMBERS` while requiring at least one phone to remain active (HTTP 400 on last-active pause; runtime fail-open to full env list if a stale row pauses every configured phone, and stored numbers outside the configured list are ignored). On `POST /api/webhooks/twilio/voice`, `/conference-enter`, `/relay-complete`, and `/call-complete?stage=tech_line`, `getActiveForwardNumbers` reads `staff_call_ring` fresh from Postgres (1 s timeout, falling back to last-known paused list on warm DB error or full env list on cold-start error) so changes take effect immediately across processes while staff identity / CSR attribution stays on the full env list. On `POST /api/webhooks/twilio/sms` (`ringForCallReply` / `lead-call-reply-ring.js`), paused staff are skipped using the same effective pause list (never bypassing Virginia's gate, weekday 8–5 ET hours, or booked-callback boundary; when no eligible staff phone can ring on an immediate CALL reply, raises a daily-deduped admin bell with zero customer SMS and inserts no `call_log` row so the 24-hour ring allowance stays intact if staff resume later; when a Virginia cascade skips a paused Adam, competing-call and TEXT-switch suppression still run under the phone advisory lock). Booked callbacks (`lead-callback-scheduler.js`) still raise the owner's 15-minute reminder bell (noting that incoming call ring is paused) while suppressing the 15-minute customer reminder SMS and deferring the booked ring for retry or explicit `needs_owner` handoff if late.
+
 `GATE_CALL_WARM_TRANSFER` (dark; owner 2026-11-16 "ok build all", live-call suite part 6; needs `GATE_CALL_CONFERENCE_PATH`, `GATE_CALL_HOLD` and `CALL_TRANSFER_TO`): five Twilio-signed routes next to the conference routes, all with `parent=<CallSid>` (a bad or missing `parent` or `n` answers `<Hangup/>`, or 200 for the status route). `POST /conference-staff-menu-choice` Digits 2 starts the transfer when it is offered. `POST /conference-transfer-wait?parent=…[&first=1]` is the staff loop while it rings: a 5 s `<Gather numDigits="1">` whose action is `/conference-staff-menu-choice?parent=…&wait=1` (1 cancels and returns; with `wait=1` any key other than 1 or 2 goes back to this loop, never to the hold menu), saying "Calling now. Press 1 to go back to the caller." on `first=1`, then `<Redirect>` to itself; when taken it says "Your call is transferred. Stay on to introduce the caller, or hang up." and joins the room as `staff-2` (no star, no action); when unanswered it says "No answer." and returns the caller as a press 1 does. `POST /conference-transfer-answer?parent=…&n=<n>` is the url of the REST call to `CALL_TRANSFER_TO`: a `<Gather numDigits="1" timeout="8">` with "<name> is transferring a caller. Press 1 to take the call." (twice; "A team member" when the number is not a mapped CSR), else "The transfer ended. Goodbye." or "The caller hung up.". `POST /conference-transfer-accept?parent=…&n=<n>` Digits 1: "Connecting." and the staff `<Dial><Conference>` (his leg becomes the winning leg), or the voicemail goodbye, "The caller hung up.", "The transfer ended. Goodbye." An unhold not confirmed in time answers "One moment.", a 1 s `<Pause>` and a `<Redirect>` to the same route with `&retry=1` (a fetch with no Digits that settles again), never a hang-up: his leg is already the winning leg, so its end would end the room. A closed call ends the loop with "The caller hung up.". After he took the call, any other staff leg that returns (a key on the transfer wait or the menu) joins as a second staff (`participantLabel="staff-2"`, no star, no action), also during a later hold of his: the hold's decision point reads the call's stored winner under its lock, so a press 1 or 2 from that leg neither returns nor transfers his hold, a late or redelivered `/conference-staff-left` from its old `<Dial>` starts no hold (it joins as `staff-2`), and the menu route never gives that leg the hold menu. The roles never depend on the gate: turning it off only stops new transfers. `POST /conference-transfer-status?parent=…&n=<n>` (statusCallback, terminal statuses only, answers 200 either way): an end without a press 1 fails the transfer, and the end of the winning leg after a press 1 ends the room as `/conference-staff-status` does. Gate off = none of these is reached and the hold menu is byte-identical.
 
 `POST /api/webhooks/twilio/conference-wait`: kept temporarily as a Twilio-signed drain handler after retiring the ring-fact experiment, returning plain ringback TwiML (`<Play loop="0">/audio/ringback-us.wav</Play>` + `<Redirect method="POST">` to `/api/webhooks/twilio/conference-wait`) so any in-flight call queued on that `waitUrl` across deploy finishes waiting cleanly.
 
-Pre-connect press-1 challenge TwiML (`GATE_CALL_PRECONNECT_SCREEN`; owner 2026-11-20 "ok do this" + 2026-11-23 wording pick, PR #8183): the challenge that `POST /api/webhooks/twilio/voice` returns (to a B-attested unknown caller, and under `GATE_CALL_SCREEN_ALL_UNKNOWN` to the trial's unknown callers) is built by `buildPreconnectChallengeTwiML`. First `<Gather input="dtmf" numDigits="1" timeout="6" finishOnKey="" action="/api/webhooks/twilio/voice?screened=1">` says the dialed line's opening plus "To help us stop spam calls, please press 1 to reach our office.". The opening is "Thanks for calling <spokenName>." on a spoke-site line (its own brand, never "Waves"), "Thanks for calling Waves in <spokenTown>." on a Waves line with a town, and "Thanks for calling Waves." otherwise. A second identical `<Gather>` says "This is a recording. To reach our office, press any key, or stay on the line to leave a message.". Then `<Redirect>` to `?screenfail=1`, which routes to the voicemail recorder (`appendVoicemailRecording`). On spoke-site lines (`spokenName` present; owner 2026-11-20/11-29), `appendVoicemailRecording` speaks `"Thanks for calling <spokenName>. We're with another customer right now. After the tone, leave your name, number, and a quick message, and we'll call you right back."` and never plays the Waves-branded `WAVES_VOICEMAIL_URL` MP3 even if `WAVES_VOICEMAIL_GREETING=recorded`. Waves lines keep `"Thanks for calling Waves Pest Control..."` unchanged. Any key passes, `#` included (`finishOnKey=""`, so a lone `#` is a digit, not an empty submit). Never a `<Dial>` before a key, never a `<Hangup>`.
+Pre-connect press-1 challenge TwiML (`GATE_CALL_PRECONNECT_SCREEN`; owner 2026-11-20 "ok do this" + 2026-11-23 wording pick, PR #8183; updated owner 2026-12-08): the challenge that `POST /api/webhooks/twilio/voice` returns (to a B-attested unknown caller, and under `GATE_CALL_SCREEN_ALL_UNKNOWN` to the trial's unknown callers) is built by `buildPreconnectChallengeTwiML`. First `<Gather input="dtmf" numDigits="1" timeout="6" finishOnKey="" action="/api/webhooks/twilio/voice?screened=1">` says the dialed line's opening plus "To help us stop spam calls, please press 1 to reach our office.". The opening is "Thanks for calling <spokenName>." on a spoke-site line (its own brand, never "Waves"), "Thanks for calling Waves in <spokenTown>." on a Waves line with a town, and "Thanks for calling Waves." otherwise. A second identical `<Gather>` says "This is a recording. To reach our office, press any key, or stay on the line to leave a message.". Then `<Redirect>` to `?screenfail=1`, which routes to the voicemail recorder (`appendVoicemailRecording`) when the caller is still on the line; if `POST /voice?screenfail=1` arrives with a terminal `CallStatus` (`completed`, `busy`, `failed`, `no-answer`, `canceled`), the handler stamps `metadata.preconnect_screen = 'abandoned'` (without setting `answered_by`/`call_outcome` to `'voicemail'`) and returns empty `<Response/>`. Separately, an inbound terminal `POST /api/webhooks/twilio/call-status` callback conditionally transitions any still-`'gated'` `metadata.preconnect_screen` to `'abandoned'` under the per-CallSid lock so callers who hang up mid-prompt never remain `'gated'`. Active `silent_voicemail` entries in `blocked_numbers` (90-day TTL on `blocked_at`, voice-only — never drops or hides SMS — and bypassed fail-open for any voice-eligible known customer across primary, secondary, and confirmed service-contact slots; unconfirmed SMS auto-linked slots `auto_linked_sms_slot_phones` without `office_confirmed_slot_phones` are excluded from both bounded `knownCallerWithinLimit` and unbounded `voiceKnownCallerPhoneExists` screening bypasses) skip the press-1 challenge and route directly to the Waves voicemail recorder (`buildSilentVoicemailTwiML`: FL §934.03 `greetingUrl` + `appendVoicemailRecording`, zero staff `<Dial>`, never `<Hangup>`), stamping `metadata.spam_route = 'silent_voicemail'` and `answered_by = call_outcome = 'voicemail'`. On spoke-site lines (`spokenName` present; owner 2026-11-20/11-29), `appendVoicemailRecording` speaks `"Thanks for calling <spokenName>. We're with another customer right now. After the tone, leave your name, number, and a quick message, and we'll call you right back."` and never plays the Waves-branded `WAVES_VOICEMAIL_URL` MP3 even if `WAVES_VOICEMAIL_GREETING=recorded`. Waves lines keep `"Thanks for calling Waves Pest Control..."` unchanged. Any key passes, `#` included (`finishOnKey=""`, so a lone `#` is a digit, not an empty submit). Never a `<Dial>` before a key, never a `<Hangup>`.
 
 `GATE_CALL_SCREEN_ALL_UNKNOWN` (dark; owner 2026-11-24 "trial", 14-day trial; needs `GATE_CALL_PRECONNECT_SCREEN`; read at call time): on `POST /api/webhooks/twilio/voice`, the trial ADDS the same pre-connect press-1 challenge TwiML (the entry above) for an unknown caller that attestation B does not already challenge. The B trigger is unchanged; the skips here apply only to the calls the trial adds. A trial challenge is skipped when the number is a Waves line, a staff phone or an active technician phone, on a live lead, shorter than 10 digits, or a remembered caller (an earlier inbound call where a person talked for 30 s or more after the staff press 1 (`forward_acceptance.accepted_at`, else `conference_path.accepted_at`, to Twilio's recorded end, `metadata.ended_at`), or an earlier inbound call sent to the Waves voicemail (`answered_by` voicemail) that no staff accepted, with one recording only (no `additional_recordings` or `superseded_recordings`), over 10 s, and a finished transcript that holds words and is not a phone carrier's voicemail greeting, on a call with no Sandy outcome and no Sandy session key (`relay_*` in metadata); `server/services/press1-screen-all-unknown.js`). Re-entries and known callers never reach the check. The customer read and the trial's single statement each get a 1.5 s limit with a cancelling statement timeout; a timeout, an error, fails open to normal routing. A call the trial challenged is stamped `metadata.preconnect_screen_all_unknown = 'gated'`. Gate off = the TwiML response is byte-identical and no read runs. Only inbound history counts (a person the office called back is nearly always on a lead). A Twilio redelivery of the first request replays the first delivery's trial challenge (its `preconnect_screen_all_unknown` stamp) before the customer match and every screen read, and never runs the trial read itself; a redelivery that lands before that stamp is stored rings through.
+
+`GATE_CALL_SCREEN_SMART_SIGNALS` and `GATE_CALL_SCREEN_VOIP_LOOKUP` (both dark, strict `'true'`, read at call time via `callScreenSmartSignalsLive()` / `callScreenVoipLookupLive()`; owner 2026-12-08 "smart lookup"; `GATE_CALL_SCREEN_SMART_SIGNALS` requires `GATE_CALL_PRECONNECT_SCREEN`, and `GATE_CALL_SCREEN_VOIP_LOOKUP` requires both): on `POST /api/webhooks/twilio/voice`, `GATE_CALL_SCREEN_SMART_SIGNALS` expands the safe bypass list across ALL press-1 screening (including STIR-B) — live customers across primary, secondary, and confirmed service-contact slots (excluding unconfirmed SMS auto-linked slots `auto_linked_sms_slot_phones` without `office_confirmed_slot_phones` on both bounded `knownCallerWithinLimit` and unbounded `voiceKnownCallerPhoneExists` paths), live leads, Waves/staff lines, active technicians, Google Ask Maps allowlist (`GOOGLE_ASK_MAPS_ALLOWLIST_NUMBERS`, default `+18334101092`), remembered callers (same 30 s talk / >10 s real voicemail SQL as above), and staff-replied inbound SMS threads (inbound text from caller + confirmed `sent`/`delivered` manual staff outbound reply with `admin_user_id IS NOT NULL` AND `message_type = 'manual'` on the same Waves line after that inbound text in prior 180 days; automated `auto_reply`, admin-attributed `review_request`, unattributed defaults, and queued/null/failed/canceled/scheduled outbound rows never bypass) — and issues the existing press-1 challenge TwiML to non-bypassed unknown callers matching any `$0` risk signal (`server/services/call-smart-screen.js`, excluding Sandy `relay_*` sessions and `failed`/`busy` routing failures from silent history): active 7-digit NANP thousand-block (`>=2` other distinct unknown non-lead, non-customer-slot numbers with a terminal silent hang-up in 30 days), repeat silent caller (`>=2` prior terminal silent hang-ups in 60 days), cross-line silent caller (`>=1` prior terminal silent hang-up on a different Waves line in 60 days), prior undelivered/failed non-landline outbound SMS in 90 days (excluding `30006`, `30007`, `21610`, `internal_alert`, `landline`/`fixedVoip` cache rows, and active `non_mobile` suppression), toll-free caller (`800/833/844/855/866/877/888`, excluding Google Ask Maps), or cached `nonFixedVoip` in `phone_line_types` (`checked_at >= NOW() - 180 days`). With `GATE_CALL_SCREEN_VOIP_LOOKUP` also on (and `GATE_CALL_SCREEN_ALL_UNKNOWN` off), non-bypassed callers not already flagged by STIR-B or a `$0` signal whose `phone_line_types` row is missing or older than 180 days run one Twilio Lookup v2 `line_type_intelligence` check bounded by a hard 800 ms fail-open timeout with per-number in-flight deduplication held until the 180-day cache upsert settles (overlapping calls fail open without double-billing; a late result still updates the cache; a DB/cache read error or timeout fails open and NEVER runs a paid lookup; only `nonFixedVoip` is challenged — never `landline` or `fixedVoip`). Smart-triggered calls stamp `metadata.preconnect_screen_smart = 'gated'` and `metadata.preconnect_screen_reason` (`thousand_block`, `repeat_silent`, `cross_line_silent`, `undelivered_sms`, `toll_free`, `cached_voip`, `live_voip`). Twilio redeliveries replay stored `preconnect_screen_smart = 'gated'` before customer lookup and never re-run signal reads or paid Lookup v2 (a redelivered STIR-B call still checks `$0` safe bypasses). Both gates off = byte-identical TwiML and zero extra reads or lookups.
+
+`GATE_CALL_SCREEN_VOICE_KEY` (dark, strict `'true'`, read at call time via `callScreenVoiceKeyLive()`; owner 2026-12-14 "OK DO THIS — Hands-free Press 1 or Say Hello"; requires `GATE_CALL_PRECONNECT_SCREEN`; ~$1.95/mo at ~95 screened calls/mo): upgrades the pre-connect challenge TwiML returned on `POST /api/webhooks/twilio/voice` (`server/services/call-screen-voice-key.js`). Before any speech listener opens, it speaks the line's brand opening (`preconnectOpening` — spoke-site lines keep their own `spokenName` and never say "Waves") followed by the brand-neutral FL §934.03 recording/transcription/AI consent notice (`"This call may be recorded, transcribed, and processed with AI to improve service."`), strictly outside `<Gather>` so callers cannot barge past consent. Gather #1 uses `<Gather input="dtmf speech" numDigits="1" timeout="7" speechTimeout="auto" finishOnKey="" language="en-US" hints="hello, hi, hey, yes, yeah, one, 1, office, hola, bueno, si" action="/api/webhooks/twilio/voice?screened=1&attempt=1&disclosed=1" method="POST">` (omits `speechModel` for Gather 2.0 auto-failover at `$0.02/call` without Error 13335, and omits unsupported `maxSpeechTime`/`bargeIn` attributes) saying `"To reach our office, press 1 or say hello."`. Gather #2 stays `$0` DTMF-only (`input="dtmf"`, `timeout="5"`, `action="/api/webhooks/twilio/voice?screened=1&attempt=2&disclosed=1"`) saying `"Sorry, we did not catch that. Press any key to reach our office, or stay on the line to leave a message."`, followed by `<Redirect>` to `/api/webhooks/twilio/voice?screenfail=1&disclosed=1`. Callback classification on `?screened=1&attempt=1|2` decides purely from the signed Twilio request (never re-reading the gate mid-call): any `Digits` passes (`method: 'dtmf'`), and spoken `SpeechResult` passes when punctuation-stripped Unicode text holds 1–5 words and at least 2 letters/digits (or a single digit `0–9`) with no keyword regex and no `Confidence` cutoff; empty/unintelligible or `>5`-word talking robocall pitches at `attempt=1` stamp `preconnect_screen_speech_miss` (`empty`/`too_long`) and return the `$0` Gather #2 DTMF retry TwiML (or `'abandoned'` + `<Response/>` if `CallStatus` is already terminal). Derived metadata only (`preconnect_screen_method`, `preconnect_screen_attempt`, `preconnect_screen_speech_words`, `preconnect_screen_speech_confidence`); raw `SpeechResult` is never logged or persisted. The `disclosed=1` query param on all three signed re-entry URLs suppresses replaying `greetingUrl` a second time on pass or voicemail failover. Any `/voice` request carrying `attempt` or `disclosed` query params is verified directly against `TWILIO_AUTH_TOKEN` + `X-Twilio-Signature` (`requireSignedVoiceKeyCallback`) before dedupe, logging, or disclosure suppression, returning `403` on missing/invalid signatures even if shared signature middleware runs in `log` or `disabled` mode. Contractions with straight or curly apostrophes (`"I'm"`, `"I’m"`) count as one word. Gate off = byte-identical DTMF-only TwiML and zero STT spend.
 
 `GATE_CUSTOMER_TEXT_TO_VISIT_TECH` (dark; census M3, 2026-10-25): on `POST /api/webhooks/twilio/sms`, a text from a KNOWN customer to an office line (any line except a technician line), when the sender's number belongs to exactly ONE live customer across every identity phone slot (primary, service contacts, second phone; a number on two customers relays nothing, even when the webhook matched one by the primary phone), also writes a tech-home text card (`tech_notifications` type `tech_line_sms`, headline "Text from your customer") and one push to the technician of each of that customer's visits TODAY (Eastern) that is en route or on site, or is that technician's next open stop in the dispatch day-plan order (`server/services/visit-tech-relay.js`). One card per technician per text. It is registered before the consuming branches (reschedule reply, lead intake), so a consumed reply is relayed too, and it runs after the response is sent. No copy for an admin technician (the owner already gets the office bell), an inactive or office-only (not field-dispatchable) account, a text to the AI customer-chat line, a STOP / START / HELP keyword, a reaction, a courtesy-only text or a staff sender. The TwiML response, the inbox row, the `sms_log` row, the office bell and the owner forward are unchanged, and nothing is sent to the customer. A relay error is logged and the webhook carries on. Gate off = no visit read at all and every response and side effect byte-identical.
 
 `GATE_SMS_BARE_YES_REPLY` (dark, strict `true`, read at call time via `smsBareYesReplyLive()`; owner 2026-10-29, weekly sweep #5007 B3): on `POST /api/webhooks/twilio/sms`, a compliance-eligible sender's bare "YES" (the opt-in detector's keyword `YES`: any case, trailing punctuation ignored, a tapback quoting it included) is handled as START today: the inbox row is typed `opt_in`, suppression is cleared, recipient asks are confirmed, `notification_prefs.sms_enabled` is set, the TwiML response is `<Message>You've been re-subscribed to Waves SMS.</Message>` (owner 2026-11-04: texts say "Waves") (or the "received your request" text after a failed clear), and the handler returns before every later branch. Gate on, `server/services/messaging/bare-yes-reply.js` decides first, right after the carrier-command detector: the YES keeps that START handling and response only while it can restore something — an active `messaging_suppression` row for the number (`loadSuppressionState`), `notification_prefs.sms_enabled = false` on the matched customer, or a recipient ask this YES would confirm (`yesWouldConfirmAsk`, sharing its predicate with `markRecipientOptin`). Otherwise the text continues down the ordinary inbound path as a text with no carrier command: no opt-in response (the ordinary `<Response></Response>` or whatever a later branch answers), no suppression clear, no consent or preference write, no `opt_in` typing, and the existing courtesy rule decides the reply bell. The decision is made once, before the recruiting lookup (so for any sender's bare YES), and every later keyword check reads it: a YES called a reply takes the ordinary recruiting lookup (fail-closed for a plausible applicant, where a command's lookup is best-effort), is a staff text from an active technician's phone (`GATE_TECH_STAFF_GUARDS`), and reaches the visit-technician relay (`GATE_CUSTOMER_TEXT_TO_VISIT_TECH`). One `logger.info` line with the masked phone. A failed or incomplete lookup keeps START. START, SUBSCRIBE, UNSTOP, OPTIN, OPT IN, STOP/HELP and every non-eligible sender are unchanged. Off (unset) = byte-identical.
 
 `GATE_MAIL_HOME_TEXT_BOOK` (dark, strict `true`, read at call time via `mailHomeTextBookLive()`; owner 2026-11-23, mailer step 2d-3; also needs `GATE_MAIL_HOME_PAGE`): on `POST /api/webhooks/twilio/sms`, a text from a US/NANP sender (a valid `+1` ten-digit number; any other sender gets no reply and no table read, because the card is mailed to SW Florida homes and the SMS pipeline would misread ten international digits as +1) to one of the four office location lines (`TWILIO_NUMBERS.locations`: Lakewood Ranch, Parrish, Sarasota, Venice; never the AI chat line, a technician line, the main line or a tracking line) whose whole body is the house number and street name of a live home on the new-home mail list (`mail_prospects`, `list_key` `new_home`, status `eligible` or `held_back`; the printed name or the name with its street type, with an optional 5-digit ZIP) gets ONE reply through `sendCustomerMessage` (audience `lead`, purpose `conversational`, entry point `mail_home_text_to_book`, a customer action in the send window) from the same office line: that home's link `https://portal.wavespestcontrol.com/nh/<slug>` (`GET /nh/:slug` redirects to the home's page), then "Reply STOP to opt out." The copy is the same for every home and promises no time and no price (the page says what is on offer). It runs after STOP / HELP / START (`complianceCommand`), after the reschedule check and the lead-intake machine, and never for a staff sender (an active technician under `GATE_TECH_STAFF_GUARDS`, or any `TWILIO_NUMBERS.isInternalNumber` phone: our own lines and the staff forward / CSR cells; the service refuses these itself), a reaction, a text with media, a pending time answer, or a sender who owes an estimate clarifying question its answer (`hasAwaitingClarifyAsk`, a read-only check made only for a text that matched a live home: `handleClarifyReply` records the address reply as before). One reply per sender, office line and home per 24 hours (sender and line keyed on their ten digits), and at most 3 replies per sender per 24 hours across every home and office line: `sendCustomerMessage` has no recipient-wide daily cap for a customer-less conversational send, so the cap lives in the claim. The reply is claimed first in `mail_home_text_replies` (keyed by the home's prospect id) under ONE advisory lock per sender, so the cap, the per-home rule and the insert are atomic; the claim is kept for a sent or uncertain reply and released after a provable non-send. A repeat, or a sender over the cap, gets no reply and the text takes the ordinary path. Only two senders are answered, because postcards go to new homeowners: a lead (no customer record has the number; the webhook found no match and its lookup did not fail), and a customer texting from its PRIMARY phone. That customer is passed as `customerId` with identity `phone_matches_customer`, so its SMS opt-out and consent are checked, when its primary phone equals the sender's NANP number (`phoneIdentityKey`: the same ten digits; a stored international number never equals it), a second read of the number (`findOnlyKnownCallerCustomer`) finds that same customer and no other, and no other stored number of that customer merely shares the sender's last ten digits. Any other case (a number only a secondary or service-contact slot holds, two owners, a different owner than the webhook's match, a colliding number, a failed lookup) gets NO reply and no claim, and the text takes the ordinary path. There is no contact-role path: a service contact is never classified or answered. This entry point also needs a SUCCESSFUL suppression lookup (`VERIFIED_SUPPRESSION_ENTRY_POINTS` in `send-customer-message.js`): an unreadable `messaging_suppression` row refuses the send (retryable, the claim is released) and the row is read again at the provider handoff. The opt-out, suppression, landline and consent rules of `sendCustomerMessage` apply, so a refused send falls through the same way. A reply that went out CONSUMES the text: the inbox row and the `sms_log` row are written before the hook as always, the `sms_log` row is retyped `mail_home_text_to_book` ONLY after a confirmed provider handoff (a `NON_ACTIONABLE_INBOUND_TYPES` entry in `sms-response-policy.js`, so the answered text is not in the needs-reply queue or the unanswered-text watcher); an uncertain outcome (the provider may or may not have the text, or a bare send exception) still consumes the text (no AI reply, no retry, the claim stays) but leaves the row actionable, so the office still sees a possibly unanswered request, Twilio is acked first (empty TwiML), then the office thread bell rings once, after the ack, exactly as for any text to an office line (`ringConsumedOfficeText`: `ringUnknownOfficeText` for a stranger, the `sms_reply` bell for a known customer, the quiet Activity row when neither landed, skipped for an unknown sender who texted in the last 4 hours, as for any text, through the shared `isRepeatUnknownSender`), the TwiML response is `<Response></Response>`, and the later branches (the lead call-reply ring and call/text follow-up, the AI auto-reply, everything after them) do not run. A text that names a unit ("101 Example Apt 9") is not matched and takes the ordinary path. Every other outcome (a gate off, no match, an unknown or unlive home, a ZIP that is not the home's, a repeat, a refused send, a sender that is not a lead or a customer's primary phone; a send that threw with no outcome counts as uncertain: the claim stays and the text is consumed) leaves the text on the ordinary path, byte-for-byte. No lead and no customer is created (the booking page creates the customer). Logs carry the prospect id and error codes only, never an address, a slug or a phone. Off (unset) = byte-identical.
+
+`GATE_COLD_TEXT_AUTO_REPLY` (dark, strict `true`, read at call time via `coldTextAutoReplyLive()`; owner 2026-12-14 "do auto text", Fable 5.2 advised): on `POST /api/webhooks/twilio/sms`, after the TwiML `<Response></Response>` ack and `ringInboundNotifications`, `maybeSendColdTextAutoReply` (`server/services/cold-text-auto-reply.js`) sends at most ONE immediate 1-segment GSM-7 reply through `sendCustomerMessage` (audience `lead`, purpose `conversational`, `customerId: null`, `identityTrustLevel: 'phone_provided_unverified'`, `entryPoint: 'cold_text_auto_reply'`, `fromNumber: To`, `original_message_type: 'cold_text_auto_reply'`; in `CUSTOMER_ACTION_ENTRY_POINTS`, never deferred) to an unknown US/NANP non-toll-free sender texting a verified A2P non-spoke Waves line (office locations, main line, `wavespestcontrol.com` hub tracking lines, GBP tracking, paid ads tracking, van wrap; all 16 spoke domains, lawn spokes, AI chat toll-free, tech, and internal lines excluded). Fails closed on spam screening (requires `sms-solicitation-v5` model verdict `version === 'sms-solicitation-v5'`, `kind === 'legitimate'`, `solicitation === false`, `method === 'model'`, `confidence >= 0.7`, rejects `isSolicitationPitch`, reuses classifier blast link/footer checks plus vendor/partner patterns, and requires both a concrete word-bounded pest/lawn topic and service/homeowner request context; skips media, reactions, courtesy, compliance commands, staff, recruiting, and any known/prior contact). Copy is unsigned "Waves", straight ASCII apostrophe, single "Reply STOP to opt out." footer, and includes `wavespestcontrol.com/quote` only on an affirmative quote/estimate/price ask (normalizes smart apostrophes and rejects negated or existing-quote statements). Atomically claims `cold_text_auto_reply_sends` under a transaction lock with a daily cap of 5 sends/ET day, then rechecks live `customers` (including `auto_linked_sms_contacts` when `GATE_SMS_HOUSEHOLD_AUTO_LINK=true`), `leads`, recruiting phones, `voicemail_sms_claims`, `lead_auto_reply_sends`, non-reservation outbound `sms_log`, sent `messaging_audit_log`, other non-job/non-enforced-spam inbound `sms_log` rows from the sender, and `threadHasLiveAnswer` — running the full recheck both pre-dispatch and inside `preSendCheck` at the provider boundary (excluding only its own `cold_text_auto_reply` provider-handoff reservation while still blocking competing human/other reservations); keeps the claim on sent, uncertain, Twilio `21610`, and `SUPPRESSED_*` outcomes, and releases on provable non-sends. Never marks the inbound message read, never suppresses bells, and stays excluded from `HUMAN_REPLY_TYPES` so staff still see the thread as needs-reply. Off (unset) = no-op, byte-identical.
+
+`GATE_SMS_HOUSEHOLD_AUTO_LINK` (dark, values `'off'` | `'shadow'` | `'true'`, read at call time via `smsHouseholdAutoLinkMode()`; owner 2026-12-14 "ok do your picks,m i want auto for all thiugh", `$0/mo`, non-LLM): on `POST /api/webhooks/twilio/sms`, when an unknown US/NANP `+1` ten-digit sender (not a known customer, live lead, staff sender, reaction, or courtesy closer) texts an eligible customer-facing office/GBP/paid-ad line (`ringUnknownOfficeText`) or domain/van tracking line (`ringTrackingLineTextBell` — AI chat and tech lines excluded), `resolveOrAutoLinkHouseholdForInbound` (`server/services/sms-household-link.js`) first resolves any already-saved single-owner household contact (display-only, always on) and otherwise evaluates deterministic 2-factor matching against live active customers (`whereLiveCustomer`). Matching requires: (1) a unique active customer street-address match preserving compound street names and directional suffixes across punctuation with zero conflicting street candidates, dwelling/structural unit conflicts (compact, punctuated, or unresolved), directional mismatches, or ZIP conflicts (refusing >100 candidate rows); (2) independent account-holder name agreement with explicit personal/account/family or shared-surname context after stripping the matched address and city (rejecting service descriptions like `"treat for carpenter ants"`); (3) at least one matching factor from the current inbound text; and (4) zero third-party/tenant/realtor/PM role cues. 7-day same-line inbound `sms_log` context (`loadRecentThreadBodies`) scopes to the same destination line (`to_phone`), excludes recruiting rows via `excludeRecruitingSmsLog` and enforced spam (`spam_verdict.enforced = 'true'`), and fails closed on DB lookup error (aborting auto-linking while allowing the owner bell to continue). In `'shadow'` mode it logs `activity_log` `sms_household_auto_link_shadow` (last-4 + match basis only, no sender-name PII) with zero customer writes. In `'true'` mode it runs inside a transaction under `lockSmsPhone` + `customers FOR UPDATE`, rechecks live customers, live leads, and durable `tenantPhoneKeys`, revalidates the match under lock, and stores the unconfirmed link ONLY in server-owned `customers.service_preferences.auto_linked_sms_contacts` (capped at 5 entries per customer, preserved across customer/admin saves via `SERVER_OWNED_PREF_KEYS`). It NEVER writes to `service_contact*_phone`, `service_contact*_name`, `service_contact*_role`, `service_contacts_consent_at`, or `conversations.customer_id`, so unconfirmed auto-linked contacts are used ONLY for internal office inbox/bell attribution and remain structurally isolated from customer portal preferences/disclosure, portal login, voice known-caller lookup/bypass, public track/prep/review pages, appointment/service-report emails, visit-tech SMS relay, and office Attach confirmation until staff explicitly confirm them. Off (unset) = no auto-link read/write, byte-identical.
+
+`GATE_CALL_CRM_ADDRESS_LINK` (dark, values `'off'` | `'shadow'` | `'true'`, read at call time via `callCrmAddressLinkMode()`; owner 2026-12-15 "fix the copde first", `$0/mo`, zero migrations): internal call-recording-processor Step 3 helper (`server/services/call-crm-address-link.js`) adding no new public routes. On inbound non-voicemail calls from an unrecognized, non-disclaimed ANI (`firstExternalPhone(call.from_phone)`) with no operator-closed family card (`operatorClosedCard`) that state one or more street addresses matching active non-deleted `customers` or active `customer_properties` (failing closed on multi-city, multi-ZIP, or row-limit-truncated bare streets), `'shadow'` logs link verdicts with zero DB writes and `'true'` runs inside one transaction (`lockSmsPhone` + `call_log FOR UPDATE` + `customers FOR UPDATE`), revalidating claim ownership, staff overrides, `operatorClosedCard`, cross-customer phone ownership, and address/name/risk eligibility under locks before storing the pending link ONLY in server-owned `customers.service_preferences.auto_linked_sms_contacts` (`source: 'call_crm_address_link'`, capped at 5). Never writes `service_contact*_phone`/`name`/`email`/`role`, `customers.secondary_phone`, `customers.phone`, or `customers.email`, so unconfirmed call links stay structurally excluded from customer portal notifications/preferences, reschedule authorization, visit-tech SMS relay, outbound SMS, portal OTP login, public track/prep pages, and voice screening until staff confirm them. While `GATE_CALL_CRM_ADDRESS_LINK=true`, `server/services/sms-household-link.js` (`resolveSavedHouseholdSmsContactsBatch`, `listUniqueHouseholdPhonesForCustomer`, `hasAutoLinkedSmsContact`) reads ONLY `source: 'call_crm_address_link'` entries for inbox attribution, the staff Confirm strip, and cold-text suppression without enabling `GATE_SMS_HOUSEHOLD_AUTO_LINK` (SMS-origin entries stay gated on `GATE_SMS_HOUSEHOLD_AUTO_LINK=true`). On both pass 1 and retries (including after customer merges until `customer_link_override` is recorded), pending CRM address links commit `call_log.customer_id` atomically with the pending contact, open the advisory `caller_phone_not_on_file` review card, file `auto_booking_skipped_after_approval` (`skipped_reason: 'pending_crm_address_link'`) whenever a confirmed booking is held independently of V2 routing mode, and are excluded from automatic estimate email delivery (`verifyCustomerOwnerEmail` -> `pending_crm_address_link`), office-visit auto-linking (`linkOfficeVisitFromCall`), `customer_properties` mutations, durable tenant markers (`recordTenantMarkersForCall`), auto-booking (`canCreateAppointmentFromCall`), customer SMS/email confirmation sends (`v2SmsBlocked`/`v2EmailBlocked`), secondary-contact persistence/opt-in asks, `backfillCustomerFromAppointmentContact`, and `new_lead` marketing drip enrollment, while keeping `callerPhoneUnverified = true`. Positive ownership and household-corroboration signals (including shared surname) require positively labeled `Caller:`/`Customer:` transcript turns (unlabeled transcripts, numbered speakers, agent turns, stated addresses, and AI summaries are excluded); stored CRM addresses carrying a unit require matching unit agreement; staff Confirm preserves pending `tenant` roles under lock (`sms-household-link-admin.js`); first-name-only Tier 2 checks `isMembershipCustomerRow`, `payment_methods`, `scheduled_services`, completed/legacy `service_records`, `annual_prepay_terms`, and non-void `invoices`, and multi-address calls fail closed whenever any stated address lookup is ambiguous or truncated. Multi-property `customer_properties` expansion in `matchStatedAddressAccounts` is gated behind `callCrmAddressLinkLive()` so off/shadow modes stay byte-identical. Voice-relay `findUniqueCustomerByAni` (`server/services/voice-agent/relay-context.js`) and `linkedCustomerAcceptsBackfill` (`server/services/call-recording-processor.js`) likewise treat any unconfirmed `auto_linked_sms_slot_phones` slot as unknown until staff record `office_confirmed_slot_phones` (`by` + `at`). Off (unset) = byte-identical no-op.
+
+`GATE_CUSTOMER_DOC_UPLOAD_EMAIL` (dark, strict `'true'`, read at call time via `customerDocUploadEmailLive()`; owner 2026-12-15 "EMAIL TOO", Fable 5.2 advised, `$0/mo` on existing SendGrid plan): admin-only manual email endpoint `POST /api/admin/customers/:customerId/documents/:docId/email` (backend API PR 1; Customer 360 UI ships in follow-up PR 2), adding no new public routes or unauthenticated document links. Uploading a customer document (`POST /api/admin/customers/:customerId/documents`, PDF/JPG/PNG `<=7 MB`, magic-byte validated, opaque UUID S3 key) is always silent and hard-excludes `wdo_inspection`, `service_report`, and `invoice` so WDO reports remain exclusively on the Reports/Projects payment-hold flow. Uploaded `service_agreement` rows are marked non-shareable and blocked from public share-link creation and download (`/api/documents/share/:id` and `/api/documents/shared/:token`). While `GATE_CUSTOMER_DOC_UPLOAD_EMAIL` is unset (default), the email endpoint returns `403` and zero emails are sent. When enabled after owner sample review, sending commits an atomic send-once claim on `customer_documents.email_send_state` (`'sending'`) and holds `lockCustomerComms` + `lockCustomerEmail` + `customers FOR SHARE` through final email/suppression validation (on `trx`) and `sendgrid.sendOne` handoff (`timeoutMs: 30_000`), transitioning to `'sent'` on acceptance, releasing on pre-send refusal or `sendgrid.isDefiniteRejection(err)`, and locking `'uncertain'` on ambiguous `408`/`5xx`/timeout errors. Off (unset) = `403`, zero sends.
 
 `/api/webhooks/twilio/live-transcription` (POST; machine-to-machine
 callback under the existing Twilio-signature-validated mount;
@@ -5286,6 +5345,21 @@ wants it today" when all three answers are known and name a problem
 service line beside the answers ("- Wants Pest Control - Not sure, condo,
 wants it today"); the lead's source row (`lead_source_id`) is NOT changed by
 a quiz: a quiz is a form, not a traffic source.
+Both `/api/webhooks/lead` and `/api/leads` also enforce a server-side
+out-of-service-area backstop (`server/services/lead-service-area-guard.js`,
+owner 2026-12-17: furthest north is Palmetto, Parrish, and Duette): when a
+submitted Florida address definitively matches a listed exclusion in
+`server/services/excluded-localities.js` (DeSoto, Punta Gorda, or the 6 South
+Hillsborough towns / 7 Hillsborough-only ZIPs `33534`, `33569`, `33570`, `33572`,
+`33573`, `33578`, `33579`; shared ZIP `33598` is decided by town/county so
+Duette stays served and Wimauma is rejected), with no contradicting served
+county/city/ZIP, both the verified path and the unverified tokenless hold path
+return the same uniform HTTP `400` `{ error, code: 'out_of_area', outOfArea: { city, zip } }`
+(with canonical allowlisted geographic values only, no phone/customer lookup so
+there is zero existence oracle) before creating a customer, lead, draft estimate,
+unverified hold, or sending any SMS or email; blank addresses, unknown ZIP typos,
+explicit non-FL states, shared ZIPs without an excluded town, and conflicting
+signals remain fail-open.
 Two admin views read the stored answers: the Leads
 screen prints them under the lead (`client/src/lib/leadQuizAnswers.js`, the
 same fixed tokens; an unknown token prints nothing), and the lead funnel's
@@ -5321,12 +5395,14 @@ case-insensitive; unknown values are ignored) alongside `propertyType` /
 `property_type`. Precedence (mirrors `/api/public/quote/calculate`): explicit
 `poolCage`/`pool_cage` decides cage presence (explicit `"no"`/`false` clears a
 county-detected cage); when a cage is present and the county record carries a
-measured `poolCageSqft`, the county's assessed size and large-cage review hold
-win over `poolCageSize` (so a form `"medium"` selection can never clear a
-measured large-cage hold). Otherwise `poolCageSize` supplies the cage size:
-under `GATE_CAGE_TWO_SIZES`, `"large"` and `"oversized"` set `poolCageReview:
-true` (parking the draft for staff review) while `"small"` and `"medium"` price
-at the standard cage tier; with the gate off, all four sizes pass through),
+measured `poolCageSqft`, the county's assessed size wins over `poolCageSize`
+(so a form `"medium"` selection can never downgrade a measured Large cage).
+Under `GATE_CAGE_TWO_SIZES` (owner 2026-12-15), confirmed measured `"medium"`
+(`<= 1,000 sq ft`) and `"large"` (`> 1,000 sq ft`) cages price automatically
+without setting `poolCageReview`; `"oversized"` still sets `poolCageReview:
+true` (parking the draft for staff review), and an unmeasured/inferred cage
+(`poolCage: true` with no size) still holds via `pool_cage_size_inferred`.
+With the gate off, all four sizes pass through (legacy `"oversized"` stays held),
 `server/services/lead-quiz.js`: a named problem, `property` `house` |
 `townhome` | `condo`, `timeline` `this_week` | `this_month` | `browsing`),
 and the submission must name no service key (any nonblank `serviceKey` or
@@ -5515,7 +5591,12 @@ with no `formMs` whose Origin header is not on the CORS allowlist (`config/cors-
 built before the check send no `formMs`, and a browser on a fleet page always sends its Origin)
 writes no row, sends no email, logs one line with the reason and the known source only (never the
 address), and answers the same `{ success: true, pending: true }`; every other source needs no
-`formMs`;
+`formMs`; next, Cloudflare Turnstile (`server/utils/turnstile.js` + header-only Origin/Referer host
+extraction, never raw request-body fields, owner 2026-12-14) verifies `turnstile_token` /
+`cf-turnstile-response` across all sources before any row or confirmation email — dark by default
+behind `GATE_NEWSLETTER_TURNSTILE` (shadow-logged when off, returning `403` on definitive token
+failure with `enforced: true` when `GATE_NEWSLETTER_TURNSTILE=true`, and failing open on Cloudflare
+outage or misconfiguration; never logging the email address);
 and ONLY `source: "out_of_area_waitlist"` also reads the optional body `zip` / `city`
 strings (newer sites; they win) and the optional `tags` array (older sites send only
 `["out_of_area_waitlist", "zip:NNNNN", "city:slug"]`), keeping at most one `zip:` tag that is exactly 5 digits and one `city:` tag normalized to a
@@ -5577,7 +5658,9 @@ http/https/mailto/tel allowlist. Server-side interpolation now also
 substitutes `items[]` and details `label`, and breaks any `](` inside a
 substituted VALUE (`neutralizeLinkSyntax`) so a customer-influenced field
 can never complete link syntax — only template-authored markdown becomes
-an anchor),
+an anchor; `serviceContactNames` omits unconfirmed SMS auto-linked contact
+slots (`auto_linked_sms_slot_phones` without `office_confirmed_slot_phones`)
+until staff confirm them),
 `/api/public/prep/:token/pdf` (downloadable PDF twin of the prep page —
 action-bar Download parity with service reports; same 32-hex token format
 gate, same 60 req/min limiter, same privacy headers, generic 404; payload
@@ -6238,11 +6321,11 @@ center/zoom/size, and the whole success body also runs the shared Maps-key
 scrub (`scrubMapsKeysDeep`) as a last line. The marketing site's quote form
 renders `closeUrl` as a plain `<img src>`, which is why the URL is absolute.
 `satellite.inServiceArea` is the coordinate box AND no excluded place: a geocoded or typed city, ZIP or
-address part naming DeSoto, Punta Gorda or a place held until a second technician is hired (the
-`NOT_YET_SERVED_*` lists, empty since the hire: Rotonda West, Placida, Boca Grande, Babcock Ranch, Gulf Cove /
-El Jobean, Charlotte Harbor and Deep Creek are served), `namesExcludedPlace` over
+address part naming DeSoto, Punta Gorda or a not-yet-served place (`NOT_YET_SERVED_*`: Hillsborough County,
+Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton, Riverview, and Hillsborough-only ZIPs
+33534/33569/33570/33572/33573/33578/33579; owner 2026-12-17), `namesExcludedPlace` over
 `services/excluded-localities.js`, is `false`, for a fresh lookup and a cached one alike. A property whose only locality
-evidence is a ZIP Punta Gorda shares with a served town (33980 / 33982 / 33983), with no city in the geocode, the record or
+evidence is a shared excluded ZIP (33980 / 33982 / 33983 Punta Gorda, or 33598 Wimauma/Duette), with no known town in the geocode, the record or
 any address text (a state / ZIP tail such as "FL 33982" is not a city), is `null`, unknown (`namesSharedZipWithoutCity`), fresh and cached alike; the quote wizard and the
 call lookup treat only `true` as served.
 `/api/public/map-image/:token` (GET/HEAD, read-only signed satellite image
@@ -6352,22 +6435,25 @@ a staff correction) and its prompt are never overwritten. Unknown values are
 silently dropped, the question is never required, and the response is
 unchanged; the pair is staff-only, never part of `extracted_data`, the
 quote text, or any customer-facing copy.
-Pool cage hold (`GATE_CAGE_TWO_SIZES`, owner 2026-11-19, "hold"; dark by default):
-the lookup's `enriched.poolCageLegacySize` (the four-size answer, see the
-property-lookup entry), and the server's own cache-only re-read of the same
-address, decide the cage under the gate state of THIS request, the re-read first
-and the county area first (`server/services/property-lookup/cage-sizes.js`). Gate
-on: the priced size is the two-size answer (Medium up to 1,000 sq ft, Large above),
-and a cage that today's four sizes call Large or Oversized is held
-(`quote_required`, the existing manual-quote answer). A visitor who answers no
-cage (`NO` in any case, or `false`) is not held and not charged; a client with no
-decided cage answer (omitted, `POSSIBLE`, `UNKNOWN` or any other value) takes the
+Pool cage sizing & hold (`GATE_CAGE_TWO_SIZES`, owner 2026-11-19 "cage 1000" &
+2026-12-15 measured-large clearance): the lookup's `enriched.poolCageLegacySize`
+(the four-size answer, see the property-lookup entry), and the server's own
+cache-only re-read of the same address, decide the cage under the gate state of
+THIS request, the re-read first and the county area first
+(`server/services/property-lookup/cage-sizes.js`). Gate on: the priced size is
+the two-size answer (Medium up to 1,000 sq ft, Large above), and confirmed
+measured Medium and Large cages price automatically without triggering
+`quote_required`; an unmeasured/inferred cage (`poolCage: "YES"` with no size)
+still holds (`quote_required: true`). A visitor who answers no cage (`NO` in
+any case, or `false`) is not held and not charged; a client with no decided
+cage answer (omitted, `POSSIBLE`, `UNKNOWN` or any other value) takes the
 re-read's decided answer, so it prices like an explicit answer and a partial or
-undecided `enriched` cannot drop a hold. Gate off: a profile that carries
-`poolCageLegacySize` (one from before a rollback) prices the four-size answer, the
-re-read first, with the same rule for an undecided answer; any other profile
-prices its own `poolCageSize`, exactly as before the gate. Either way a Large or
-Oversized cage is held as before. The response
+undecided `enriched` cannot downgrade a Large cage or drop a cage. Gate off: a
+profile that carries `poolCageLegacySize` (one from before a rollback) prices
+the four-size answer, the re-read first, with the same rule for an undecided
+answer; any other profile prices its own `poolCageSize`. With the gate off,
+`OVERSIZED` (and unmeasured cages) stay held (`quote_required: true`) while
+measured Medium and Large cages price cleanly. The response
 shape does not change; `quote_required` was already a possible answer.
 No-pool screened porch guard (owner 2026-12-01, "fix all"): an unconfirmed lookup
 echo carrying `enrichedProfile.pool` explicitly `"NO"` or `false` alongside
@@ -6577,11 +6663,13 @@ measured home above the 20,000 sq ft public ceiling that a line priced on
 parks the quote, `home_size_above_public_limit`, as a posted size above it
 does); species / severity /
 price override stay staff-scoped, the site prices the native scale; the
-included second visit is booked at completion at no charge). It prices
-instantly but never mints a self-book slot (`bookingUrl` null, like bed
-bug): the self-book funnel collapses it to the generic pest visit with no
-catalog `service_id`, which the included second visit's scheduling needs —
-the owner books the first visit. Instant eligibility also requires the live
+included second visit is auto-paired at +14 days / 30m at no charge). It prices
+instantly and mints a `/book?service=cockroach_control` self-book link whenever
+the Service Library row has `booking_enabled = true` (owner 2026-12-08; bed bug
+and honey bee quotes keep `bookingUrl` null for office confirmation): `/book`
+pins the 45-minute duration, enforces `services.booking_enabled = true`, refuses
+composite combos with 2-visit packages, and stamps `service_id` + `service_key_snapshot`
+so `ensurePackageFollowUpVisit` schedules Visit 2 automatically. Instant eligibility also requires the live
 `regular_standalone.treatments` display count to still read 2 — read from the persisted `pricing_config`
 row itself (never process-local engine constants), on the menu build, on
 the first eligibility read, and again immediately before the engine. The engine input freezes `packageTreatments: 2` and
@@ -7045,8 +7133,13 @@ off = `/api/public/pricing-ranges`, `/api/public/services/menu`, and
 12"-only whole 64-plug trays up to 4 trays (256 sq ft, removing 6"/9" rates
 `$6.31-$14.17/sf`), `/api/public/services/menu` + `/api/public/quote/calculate`
 admit keyed instant quotes for `area_addon_fire_ant_yard` (`$129` standalone min
-up to 5,000 sq ft) and `area_addon_web_sweep` (`$89` standalone) as non-self-book
-quotes, and `estimate-public` strips `pricingKnobs` on `plugging` rows while
+up to 5,000 sq ft) and `area_addon_web_sweep` (`$89` standalone); self-booking
+links and direct `/api/booking/*` availability/confirmation both follow each
+rows' `services.booking_enabled` switch, and confirming `area_addon_fire_ant_yard`
+(standalone only; composite bookings combining fire-ant or two-visit packages are
+refused with `409 PACKAGE_COMBO_UNSUPPORTED` before checking history) enforces the
+property-locked TopChoice annual application limit.
+`estimate-public` strips `pricingKnobs` on `plugging` rows while
 replaying saved pre-V2 and V2 plugging quotes verbatim via `pluggingReplayOverrides`.
 Dead rodent removal row & rodent inspection copy (2026-12-02, owner "skip 1050., do your picks"):
 with `GATE_DEAD_ANIMAL_REMOVAL` set (`1`/`true`/`on`, read at call time through
@@ -7700,6 +7793,31 @@ under-lock UPDATE (a gate flip mid-request cannot 409 an offered row);
 a row that stops qualifying between them answers 409 `existing appointment is no longer available`.
 Adoption stamps `source_estimate_id`, the customer, the accepted plan's
 per-visit price (or clears a stale one), and the catalog identity — it
+
+`/accept` on-site Waves Assessment "Treat today" (`treatTodayAssessmentId` in the
+body, behind `GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT`, strict `'true'`, dark by
+default; owner ruling 2026-12-14): mutually exclusive with `slotId` and
+`existingAppointmentId` (400 if combined). Offered ONLY on strictly single-service
+residential estimates (excluding commercial, mixed recurring+one-time, invoice-mode,
+multi-hour, and termite sign-before-pay accepts) when staff explicitly opted in
+(`offerTreatToday: true` on send, admin `POST /api/admin/estimates/:id/onsite-assessment-offer`,
+or assigned-tech `POST /api/admin/schedule/:id/onsite-treat-today`) while a free
+Waves Assessment (zero price, zero prepay, zero linked non-void invoices) is
+`on_site` (`arrived_at IS NOT NULL`) today at the same affirmatively matched
+property. Both the legacy view and React `GET /api/estimates/:token/data`
+(`onsiteAssessmentOffer`) expose `{ visitId, scheduledDate, serviceLabel, paymentNote, expiresAt }`
+only (never internal staff fields) and render an un-preselected "Treat today while tech is here"
+choice with a truthful billing notice (annual prepay charges on accept; pay-at-visit or saved
+cards charge after today's visit finishes). The 30-minute offer auto-expires when the timer elapses, when
+the assessment leaves `on_site`, or when the assigned technician records
+`en_route_at`/`arrived_at` on another stop today. If unavailable or gated off at
+accept time, `PUT /:token/accept` refuses fail-closed with 409
+`ONSITE_ASSESSMENT_UNAVAILABLE` ("Your tech has left — please pick a day below.")
+so the customer falls back to the slot picker. When valid under lock, the portal
+creates a fresh paid Visit 1 already `on_site` via `createScheduledService`,
+closes the free Waves Assessment quietly post-commit (keeping the Oct 21
+`isAssessmentVisit` exclusion 100% literal), skips duplicate booking/reminder/
+arrival texts, and notifies the technician internally.
 never changes the row's status or date. The customer-wide fallback that
 OFFERS an unlinked same-family row stays behind
 `GATE_ESTIMATE_EXISTING_APPT_CUSTOMER_WIDE`.
@@ -7756,6 +7874,18 @@ satellite photo, which is then not shown, and counts a sketch that fails to load
 page (`EstimateViewPage`, Waves AI card) shows the same card in the place of the satellite photo, with an
 animated blue mist canvas over the picture drawn from `geometry` (paused offscreen and while the tab is hidden, still
 with `prefers-reduced-motion`), and puts the satellite photo back when the picture fails to load.
+`/data` (the normal page load and the `?mode=pdf` document render pass alike) may carry an optional top-level
+`exclusionStudio` block (owner 2026-12-15; no gate, zero migrations): `{ version: 1, address, imageUrl|null, imageYear|null,
+imageLabel|null, frame?, runs: [{ id, kind, points, feet, source }], pins: [{ n, x, y, category, label, photoUrl? }],
+preview? }`, containing ONLY technician-confirmed exclusion work runs and numbered entry-point/advisory pins (all private
+staff metrics, unconfirmed AI dots, unconfirmed starter wall outlines, access codes, customerCopyViolations, untrusted
+image labels, and cross-estimate photo URLs are stripped by `services/exclusion-studio-snapshot.js`). Frozen onto
+`estimates.estimate_data.exclusionStudioFrozen` at every real provider handoff (monotonic `deliveredAt`, address-matched
+via `sameHome`, suppressed immediately when `exclusionStudio.hideOnEstimate === true`). Signed send-time PDF renders
+(`isPdfRenderPass && docRenderPin`) receive the exact pending sanitized snapshot before handoff so the emailed PDF matches
+the published customer link. Absent when unconfirmed so every other `/data` response stays byte-identical. Rendered
+identically as an aerial overlay + vector measured work drawing + photo proof strip on both `EstimateViewPage` (Glass)
+and `EstimateProposalDocument` (Field PDF).
 `/data` (the normal page load and the `?mode=pdf` document render pass alike) may carry an optional top-level
 `roofPoints` block (owner ruling 2026-11-20, choice 4A; no gate): `{ imageUrl, imageYear|null, pins: [{ n, x, y, type,
 label, action }] }`, the roof entry points the Waves technician confirmed on the county roof photo
@@ -7959,10 +8089,10 @@ burn, this route refuses uncollectible statuses (`paid`, `prepaid`, `processing`
 third-party payer / statement-accrued / `payer_billed:*` withdrawn invoices with
 `409 { code: 'invoice_withdrawn_from_customer' }`, and `chemical_addon_review:*`
 held invoices with `409 { code: 'INVOICE_CHEMICAL_ADDON_HOLD' }` (each audited
-under outcome `invoice_changed`). `/handoff` refuses to mint a handoff for the
+under outcome `invoice_changed`). TECHNICIAN OWN-VISIT SCOPE & DEVICE-SESSION REVOCATION (2026-12-17): a technician may mint, validate, and collect only on an invoice bound to their own current assigned visit (`invoice.scheduled_service_id`); visit reassignment after mint refuses `/validate-handoff` and `/payment-intent` (pre-create and under the invoice row lock) with `409 { code: 'invoice_status_changed' }`. Both `/handoff` and `/save-card-handoff` stamp the originating device session's stable `sid` (or access `jti`) into `staff_session_jti`; `/validate-handoff` and `/validate-save-card-handoff` reject revoked sessions with `401 { code: 'staff_session_revoked' }`, and the minted 15m Terminal JWT carries `sessionJti` so single-device logout revokes active Terminal tokens even across access-token refresh. `/handoff` refuses to mint a handoff for the
 same terminal/payer/chemical-hold states (re-checked under the invoice row lock
 before credit apply), and `/payment-intent` and `/apply-surcharge` refuse with
-those same `409` codes both pre-create and under the invoice row lock). RESPONSE (2026-10-31, Waves Admin pay screens): beside
+those same `409` codes both pre-create and under the invoice row lock). RESPONSE (2026-10-31, updated 2026-12-17 for technician balance-only scope): beside
 `invoice_id`, `customer_name`, `amount_cents`, `currency`, `authToken` and the
 surcharge fields, a successful burn returns what the customer pays for:
 `invoice_number`, `items` (`{ description, amount_cents }`, the invoice's
@@ -7972,7 +8102,7 @@ visible service lines via `visibleInvoiceLines` / `invoiceLineParts`) and
 combined row when the discount lines cannot be told apart), commercial tax,
 deposit paid at acceptance, account credit applied, paid so far, via
 `invoiceTotalsFacts`) —
-the rows the invoice PDF prints, down to the amount due. When items plus
+the rows the invoice PDF prints, down to the amount due. For technician callers (`tech.role === 'technician'`), `terminalInvoiceLines` runs in balance-only mode: every item carries `amount_cents: null` and `adjustments` is empty so itemized prices, discounts, and credits stay admin-only while `amount_cents` / `credit_total_cents` show the balance due. When admin items plus
 adjustments do not add up to the handoff amount, every item carries
 `amount_cents: null` and `adjustments` is empty (names only), so the screen
 never shows prices that disagree with the charge; a failure building them
@@ -7995,14 +8125,14 @@ refuses a save_card token the same way), then ONE atomic
 `expired`). The row, not the claim, is the authority: technician, two-step
 proof and card request must agree with the claims (else 401
 `signature_invalid`); the technician must still be active (409
-`technician_not_active`) with the same token version and two-step proof (401
+`technician_not_active`) with the same token version, two-step proof, and unrevoked originating device session `staff_session_jti` (401
 `staff_session_revoked`); the card request must still be pending, its visit
 still need a card and the plan rule hold (409 `request_changed`); the
 SetupIntent must still await a card (409 `setup_intent_not_usable`, 503
 `setup_intent_unavailable` when Stripe cannot be read). Every outcome is
 audited (`terminal.handoff.validate`, metadata `kind: 'save_card'`). RESPONSE:
 `kind: 'save_card'`, `auth_token` (a 15-minute `scope: 'terminal'` staff JWT
-with `save_card: true` and the `jti`), `setup_intent_client_secret`,
+with `save_card: true`, `jti`, and originating `sessionJti`), `setup_intent_client_secret`,
 `setup_intent_id`, `customer_name` (first + last, or null), `service_name` (the
 visit's stored `service_type`) and `card_request_id`. The client secret is the
 only secret in the reply and works only for that one `card_present`
@@ -8076,7 +8206,7 @@ contract is the uniform BODY: response timing is not equalized (the Twilio
 send runs only when the number matches an active customer), so a timing
 observer can still distinguish known numbers — do not widen the claim
 beyond the body, and do not add a second observable difference. `/me`, `/properties`, `/select-property`
-require the customer JWT.
+require the customer JWT. When `/select-property` rotates a supplied `refreshToken`, a concurrent race within the 10-second rotation grace window returns `409 REFRESH_TOKEN_ALREADY_ROTATED` (without revoking the token family, matching `/refresh`) and unexpected errors redact `req.body.refreshToken` before `next(err)`. `DELETE /account` marks active `live_activity_sessions` rows for dismissal inside the deletion transaction (retrying transient APNs broadcast failures through the repair sweep) and raises a durable admin alert when `deletedProfiles > 0`.
 Contact login on the same routes (`GATE_CONTACT_LOGIN`, dark; strict
 `=== 'true'`, read at call time — `contactLoginLive()`): when live, send-code
 and verify-code also serve an ON-LOCATION CONTACT — a number stored in a
@@ -8264,7 +8394,8 @@ days ahead so it never goes stale; cached 1 day).
 `track_view_token` is the ONLY gate (`TOKEN_RE` format) plus a 120 req/min
 rate limit. In ANY state it returns the customer property block — first name,
 service address (line1/line2), lat/lng — and a top-level `prepToken`,
-independent of tracker state. For the holder's token only (never for
+independent of tracker state (`customer.serviceContactNames` omits unconfirmed
+SMS auto-linked contact slots until staff confirm them). For the holder's token only (never for
 `scope: 'visit_recipient'`), `tech` also carries an additive fail-closed
 `isNewTechForCustomer` boolean (`true` only on a recurring visit when the
 customer's prior completed visit had a different technician and the assigned
@@ -8298,8 +8429,8 @@ not approved for customer copy, the payload instead uses neutral
 shape returns no stops count, route progress, approximate vehicle or scheduled
 polling, and the stops-ahead POST does not compute or persist a count for it.
 The track payload never returns or mints a reschedule token. A second
-token kind resolves on this route while GATE_CALL_GIVEN_VISIT_TEXTS is on: a
-visit text recipient's own `visit_text_recipients.track_token` (`vr_` + 48 lowercase hex, a shape of its own that never matches the holder's 64 hex, so the page and the socket auth refuse it as a socket credential by format; while GATE_CALL_GIVEN_VISIT_TEXTS is off the pre-parser answers it with the generic 404 on all three routes before any limiter or database read; minted
+token kind resolves on this route while `GATE_CALL_GIVEN_VISIT_TEXTS` or `GATE_ONSITE_CONTACT_AUTO_TEXTS` is on: a
+visit text recipient's own `visit_text_recipients.track_token` (`vr_` + 48 lowercase hex, a shape of its own that never matches the holder's 64 hex, so the page and the socket auth refuse it as a socket credential by format; while both gates are off the pre-parser answers it with the generic 404 on all three routes before any limiter or database read; minted
 when their en-route text wins its send claim). LIFETIME RULE (one function, `recipientLinkEligible` in
 `server/services/track-token-expiry.js`, used by the module that resolves the
 token and by the GET and both POST routes): the token opens only while the
@@ -8328,8 +8459,8 @@ or review tokens, photos, the offer and referral cards, `customer`,
 `cancellation`, `visitChange`, stops count or route progress, and the cards and
 summary reads do not run. The recipient path is strictly read-only (no
 geocoder, no Bouncie fetch, no paid ETA, no write); the token resolves only while the recipient row is bound to the visit's CURRENT customer (`visit_text_recipients.customer_id` equal to `scheduled_services.customer_id`, re-checked on the token lookup, the final recheck and the route's own visit read; a reassigned visit or a null binding answers 404 like an unknown token; the route's FINAL read on all three routes, the GET's payload read and each POST's recheck, joins `visit_text_recipients` in the SAME query that returns the visit, on the resolved row's id AND `track_token` equal to the request token AND `scheduled_service_id` equal to the visit AND `r.customer_id = s.customer_id`, so a row deleted, replaced, given a new token, moved or rebound after the permission reads matches nothing and answers 404 like an unknown token), the row may also be a copy of the customer's every-visit list (`customer_reminder_contacts`, owner 2026-11-24 PM + 2026-11-26 "simpler": a person a call named, without a "just this visit" limit, is copied onto each live visit of that customer as an ordinary recipient row by `materializeForVisit` right before a send, so a later visit's en-route text can mint that person's own map-only token for THAT visit; a copy also needs the visit's CURRENT customer to list the number, checked in the resolver's permission read and again in the same final joined query on all three routes, so a copy a merge moved to an account that does not list the person answers 404 like an unknown token); a person the account holder or staff STOPPED (owner 2026-11-27; `customer_reminder_contacts.texts_stopped_at`, rule in `server/services/reminder-stop-sql.js`: a stop on the visit customer's own list, or a stop on the list of a record merged into it by a merge not undone that was saved or merged (`merged_at`) after the customer's own last Restart, `texts_restarted_at`) answers 404 the same way for every row of the number on that customer, checked in the resolver and again in the same final joined query and
-the plain permission reads pass (`recipientPermission`: gate, person on the
-visit, no decline, no callback-number hold on the visit or the person's number,
+the plain permission reads pass (`recipientPermission`: per-row source gate [`GATE_ONSITE_CONTACT_AUTO_TEXTS` for `admin_onsite_contact`, `GATE_CALL_GIVEN_VISIT_TEXTS` for call-given sources], person on the
+visit [plus for `admin_onsite_contact`, a live matching `visit_onsite_contacts` row on `(scheduled_service_id, phone_key)` verified in both `recipientPermission` and the final joined query, strictly read-only], no decline [and no pending opt-in for `admin_onsite_contact`], no callback-number hold on the visit or the person's number,
 no call do-not-contact or "no texts"; the choices row is read fail-closed and regardless of `GATE_CONTACT_LOGIN`), and only after the cheap lifetime check passes (a closed link answers 404 with no permission read; the visit is read again after the permission reads and must still be eligible). The live vehicle shows only while the visit is en route, `tech_status.current_job_id` exactly this visit's own id, decided in the same SELECT that returns the fix (no visit-group lookup: a grouped visit whose focus moved to a sibling shows no truck) and the cached fix was reported and received strictly after the visit's `en_route_at`; otherwise `vehicle` is null. The `tech_status` read is STRICT (`resolveFreshTechPosition` with `strict: true`, used only for this scope): a FAILED read answers 404 exactly like an unknown token (code-only log), while a successful read with no usable fix answers 200 with `vehicle: null`. The technician photo is presigned STRICT for this scope (`resolveTechPhotoUrl(..., { strict: true })`): a signing failure throws a code-only error and answers 404 like an unknown token, never a fallback photo (every other caller keeps its fallback; the helper logs the error code only, never the S3 key or the raw message). The GET makes no visit-change read: an eligible row is en route, on site or just completed, which carries no visit change. Its stops-ahead POST answers nulls and its view POST
 records nothing. The page never opens the live socket for this scope. Every
 handler on this router runs inside `safeRoute`: a thrown or `next(err)` error
@@ -8597,33 +8728,47 @@ code, error code, message text, limiter, signature or token changes.
   `POST /:token/find-slots` (primary and expander lists, plus the ASAP
   windows); `POST /api/public/estimates/:token/first-visit/availability`
   (commercial first visit).
-- Phone agent (voice): its availability searches are never filtered. With the
+- Phone agent (voice): its non-graced availability searches are never filtered. With the
   gate set, each search runs the check in shadow only, after the answer is
   built and without waiting for it (the call's tool timeout is 3 seconds).
-- `off`: byte-identical to before; the check code is never loaded.
-- `shadow`: the check runs and logs one `[customer-route-check]` line; the
-  list is today's list.
-- `true`: an hour is removed only if, at every placement that keeps the new
+  Hour/plan-mode candidates that relied on arrival-window grace are stripped
+  on voice because synchronous `placementAllowsGrace` certification does not run.
+- `off`: byte-identical for strict-clear slots; when a surfaced offer list
+  (or `noCustomerReads` practice-line search) contains an hour/plan-mode
+  candidate that relied on arrival-window grace, practice-line drops it with
+  zero customer reads while estimate/confirmation rebuilds certify only the
+  graced subset in shadow mode (`placementAllowsGrace`) without filtering strict slots.
+- `shadow`: the check runs and logs one `[customer-route-check]` line; strict-clear
+  slots stay unchanged, while grace-dependent slots that fail `placementAllowsGrace`
+  are dropped (`grace_removed=N`) so no surfaced list offers a guaranteed-409 slot.
+- `true`: for strict-clear slots, an hour is removed only if, at every placement that keeps the new
   customer's own 2-hour window, a customer who is on time without the new
   visit would arrive late (the evaluator's `explain` diagnosis tries the visit
   at every position of the day; `newlyLateStopIds`). Stops already late
-  before the new visit never count. A late day end alone never removes an
+  before the new visit never count. A late day end alone never removes a strict-clear
   hour. A placement that "saves" the others only by missing the new
   customer's own window does not count. A customer who is newly late is a new
   broken promise even on a day that is already late elsewhere or runs past
   the day end, so such a day still loses the hour. If one placement keeps
   every promise, or the new customer cannot be reached in their own window
-  anywhere (`target_late`), the start stays. A day that is only already late
-  (`baseline_late`) or only past the day end (`day_end`) keeps it. Also kept:
-  unverified routes, return-time, margin or overcommitted results, errors, a
-  missing diagnosis, and starts not checked in time all stay. Each start is checked
-  at its own minute and technician. Order, slot shapes and signed offers
+  anywhere (`target_late`), a strict-clear start stays. A day that is only already late
+  (`baseline_late`) or only past the day end (`day_end`) keeps a strict-clear start. Also kept
+  for strict-clear starts: unverified routes, return-time, margin or overcommitted results, errors, a
+  missing diagnosis, and starts not checked in time all stay. By contrast, a
+  candidate that relied on hour/plan-mode arrival-window grace (`travelGapAdmission.usedGrace`)
+  is kept ONLY when `placementAllowsGrace` (`result?.feasible === true`, retrying with
+  `place: true` when `target.route_order == null` to match `occupancy.js` commit),
+  failing closed on `baseline_late`, `day_end`, `target_late`, `route_unverified`,
+  missing tech, load errors, skipped checks, or budget timeout. Each start is checked
+  at its own minute and technician (with per-hour tech collapse deferred until after
+  certification when any graced candidate is present). Order, slot shapes and signed offers
   (`slot_sig`) of the kept starts are unchanged.
-- Floor: if the input list contains any offered start dated today through
-  today+6 (Eastern) and removals would leave none in that window, the whole
-  list is served unchanged. When the input list itself starts after today+6
+- Floor: if the input list contains any non-graced (or grace-certified) offered start dated today through
+  today+6 (Eastern) and removals would leave none in that window, the eligible
+  list is served unchanged. Uncertified grace-dependent slots are excluded before
+  floor evaluation so the floor never resurrects a guaranteed-409 graced slot. When the input list itself starts after today+6
   (e.g. a week-two search, future move-in date, or funneled days), partial
-  removals stand and the floor keeps the list whole only if removals would
+  removals stand and the floor keeps the eligible list whole only if removals would
   leave zero starts at all. The check runs
   after every eligibility filter (time of day, lead time, season, notice
   window, last start, zone day), so the floor is judged on the list the
@@ -8633,23 +8778,28 @@ code, error code, message text, limiter, signature or token changes.
   the floor, the time budget and the route reads are shared. The reschedule
   list routes skip the check while a late-move limit holds the page back,
   because that limit drops later days after the list is built.
-- Fail-open: any error, a missing pin, `GATE_ADMIN_ARRIVAL_WINDOWS` (and
+- Fail-open: for strict-clear slots, any error, a missing pin, `GATE_ADMIN_ARRIVAL_WINDOWS` (and
   capacity mode) both off, or a check that passes its time budget (about
-  1.5 seconds a request) serves the unfiltered list. The check never throws
+  1.5 seconds a request) serves the unfiltered strict-clear list. Uncertified
+  grace-dependent slots fail closed on those paths so commit never 409-loops. The check never throws
   into the route.
 - Cost: no Google call. Drive times are the default route-optimizer estimate
   (the GPS-fitted drive clock).
-- Commits and confirmations are unchanged and are NOT filtered. Every
+- Commits and confirmations are unchanged for strict-clear slots and are NOT filtered. Every
   confirmation, commit, reserve or recheck path rebuilds its anti-forgery list
-  WITHOUT the check: `POST /api/public/reschedule/:token` (and its SLOT_TAKEN
+  WITHOUT strict-slot filtering (omitting `surface`; when any candidate relied on
+  hour/plan-mode arrival-window grace, only graced candidates are certified via
+  `placementAllowsGrace` in shadow mode so collapsing selects the certified
+  technician while leaving strict-clear slots untouched): `POST /api/public/reschedule/:token` (and its SLOT_TAKEN
   refresh and the move-limit full-range build), `POST /api/public/reservice/:token`,
   `POST /api/public/inspection/:token` and its revalidation,
   `POST /api/public/estimate-assessment/:token`, the commercial first-visit
   booking (`POST /api/public/estimates/:token/first-visit`), `/api/booking/confirm` and the capture-intent revalidation, the
   estimate reserve (`POST /api/public/estimates/:token/reserve` and its
-  SLOT_UNAVAILABLE refresh), the voice booking-time recheck, and the text-link
+  SLOT_UNAVAILABLE refresh, which invalidates the estimate cache and strips the
+  refused slot from the returned `availableSlots`), the voice booking-time recheck, and the text-link
   and one-tap rebuilds. So a time a list offered is still accepted when
-  confirmed, with the gate in any mode. A time the check removed from a list
+  confirmed, with the gate in any mode. A strict-clear time the check removed from a list
   can still be confirmed by a client that already holds it.
 - Estimate page cache: the five-minute slot cache is keyed by the route check
   mode (and by whether the caller asked for the check), so changing the gate
@@ -9193,9 +9343,8 @@ the far-south zone of a typed address that matches the profile, so the
 booking, a refusal's fresh times and the retry read the zone the list read.
 Any other typed address writes its own city: a city the funnel does not need,
 a city in a zone with no truck rule (Sarasota), a place the area check refuses
-(that booking then reads no zone), a typed address that names a served South
-Hillsborough town by city or ZIP (the area check may admit it by that name
-alone), and, with the funnel off, every city. Phase one judges the match on the
+(including Hillsborough County and all six South Hillsborough towns — that
+booking then reads no zone), and, with the funnel off, every city. Phase one judges the match on the
 same view of the profile as the list (its pin can be the primary property's). A profile phase one corrects in place to another
 typed address takes that address's city for all three: the city on file
 named the old address. With the funnel on, the booking transaction also refuses with
@@ -9207,9 +9356,7 @@ page gets the answer an account change under the booking fence already gets:
 times and a refused booking's list) reads the same fallback when the address
 is that customer's own property (the same street and unit, and ZIP or pin) and
 the city is one phase one keeps (never a place the area check refuses, nor over
-a typed South Hillsborough town, unless phase one keeps the whole profile: a
-staff-verified pin, and the typed address matches the customer's row by its own
-ZIP or pin, which the list reads from that row too), so a list never offers an hour that
+an excluded locality or excluded ZIP), so a list never offers an hour that
 zone refuses, nor hides one the booking admits. With the funnel off a list reads no
 fallback and no row. A failed read of that row is no fallback (logged): the list
 reads the address's own zone only, and with none it serves the unfiltered list, as
@@ -9331,25 +9478,25 @@ street-level quality filtering but `requireInServiceArea:false` (the box
 alone is never grounds to discard a geocode as unresolvable); checked
 against the service area via `checkServiceArea`, applied uniformly to every
 resolved location including a customer's stored coordinates: first, the
-address's own city or a Punta Gorda-only ZIP (33950, 33951, 33955; 33980, 33982 and 33983 are shared with served towns, so the city decides) is out
+address's own city or an excluded-only ZIP (DeSoto, Punta Gorda 33950/33951/33955, or South Hillsborough 33534/33569/33570/33572/33573/33578/33579; shared ZIPs 33980, 33982, 33983, and 33598 are decided by city/county) is out
 (Punta Gorda is not served per the 2026-10-22 owner ruling, although Charlotte
 County is; `services/excluded-localities.js`, city / ZIP only, no coordinate
-box), and so is a place held until a second technician is hired (the
-`NOT_YET_SERVED_*` lists, empty since the hire; owner ruling 2026-11-23 held
-Rotonda West, Placida, Boca Grande, Babcock Ranch, Gulf Cove / El Jobean,
-Charlotte Harbor and Deep Creek for a few hours); then county via
+box), and so is any not-yet-served place (`NOT_YET_SERVED_*`: Hillsborough County
+and the 6 South Hillsborough towns — Ruskin, Apollo Beach, Sun City Center,
+Wimauma, Gibsonton, Riverview — per owner ruling 2026-12-17; furthest north is
+Palmetto, Parrish, and Duette); then county via
 `services/address-validation`'s `reverseGeocodeCounty` when a Google key is
 configured (a null county is NOT permission — 503
-`{ error: 'service_area_unavailable' }`, recoverable; a DeSoto county is out,
-DeSoto is not served per the 2026-09-30 owner ruling; when that county is
+`{ error: 'service_area_unavailable' }`, recoverable; DeSoto and Hillsborough
+counties are out; when that county is
 Charlotte, a second lookup, `reverseGeocodeLocality`, reads the locality and
 ZIP Google places on the coordinate: an excluded locality or Punta Gorda-only
 ZIP is out even when the submitted address names none, and a failed or empty
 lookup, or no locality on a shared ZIP 33980 / 33982 / 33983, is 503
 `{ error: 'service_area_unavailable' }`, recoverable), else the explicit
-no-key fallback: outside the coarse box is out; an address with a blank city (or a state / ZIP tail, or only the city
-the ZIP itself maps to, which the lead webhook fills in for a cityless submission) on a
-ZIP Punta Gorda shares with a served town (33980 / 33982 / 33983) cannot be told from Punta Gorda with no lookup to
+no-key fallback: outside the coarse box (latMax 27.66) is out; an address with a blank city (or a state / ZIP tail, or only the city
+the ZIP itself maps to) on any
+shared excluded ZIP (33980 / 33982 / 33983 / 33598) cannot be told from the excluded town with no lookup to
 place the pin, so it is 503 `{ error: 'service_area_unavailable' }`, recoverable (`sharedZipNeedsCity` in
 `services/excluded-localities.js`, the same answer the keyed path gives for that ZIP); inside the DeSoto exclusion
 rectangle (`DESOTO_EXCLUSION`) the point is out unless the address's own ZIP
@@ -9951,7 +10098,12 @@ reverts so the row stays pending, one Billing bell per intent for the office
 to re-collect; the route answers the same 409, the webhook acks). The page
 prompts a refresh, which re-mints under the current text. The visit lane below is unchanged — dark until `APPOINTMENT_CARD_REQUEST`
 AND the `secure_appointment_card` SMS template are both enabled, and
-unreachable until the funnel mints links. Bearer token
+unreachable until the funnel mints links (returning cardless self-pay
+one-time bookings are additionally dark-gated behind
+`GATE_CARD_ASK_RETURNING_ONETIME` + `GATE_CARD_ASK_RETURNING_ONETIME_SINCE`,
+with fail-closed saved-card/plan checks and a 30-day per-customer cooldown;
+the `/secure/:token` token auth, headers, and verification contract are
+unchanged). Bearer token
 (`appointment_card_requests.token` — 22-char base64url / 128-bit since
 2026-08-12 so the SMS link fits 2 GSM segments; legacy 64-hex rows stay
 accepted) with format gate + generic 404 (no existence oracle); its own 60 req/min limiter on top of the global /api
@@ -10261,7 +10413,7 @@ one admin `ops_digest` row
 (bell:true, dedupe on the check+key pair inside a rolling day; links must
 be `/admin`-relative; subject/body/metadata size-capped) or marks rows
 read + `metadata.resolved` — never deletes, never touches customer rows.
-`/api/social/series/media` and `/api/social/series/posts` (POST; machine-to-machine — the weekly numbered "series" job on the owner's primary Mac (moved from the MacBook Air 2026-11-24) hands its Facebook, Instagram and Google Business (GBP) posts to the portal instead of the paid Zernio API; owner decision 2026-11-01. TikTok and X stay on Zernio and are refused here: `platforms` accepts only `facebook`, `instagram`, `gmb`, `gbp`, and `gmb` is `gbp`). Built exactly like `/api/ops/digest`: token-only auth, `SOCIAL_SERIES_INGEST_TOKEN` via `Authorization: Bearer`, constant-time compare; the privacy baseline (`no-store`, `noindex`, `no-referrer`) on every outcome. Fail-closed in ordered layers, the dark check FIRST — a pre-router `app.use('/api/social/series')` gate in server/index.js ahead of the global `cors()`, the global `/api/` limiter and the body parsers, then a pre-parser chain (`ingestPreParsers`: dark gate → own 60/15-min per-IP limiter → bearer auth → the path's capped parse → body-error handler); the router repeats the dark check and auth as its own first layers. While the token is unset EVERY method and path under the prefix (OPTIONS included) reads the SAME generic 404 an unknown route gets — that IS the kill switch (no `GATE_` flag); with it set, a wrong or missing token is 401 `{ ok:false, reason:'invalid_token' }`, and a body is parsed only AFTER auth (`/media` raw JPEG, PNG, WebP or MP4 up to 64 MB; `/posts` JSON up to 256 KB; 413 `payload_too_large`, 400 `invalid_json`). `/media` stores the bytes on the social CDN through `uploadImageToS3` (converted to JPEG, which Instagram needs) or `uploadVideoToS3` (ffmpeg metadata strip) under a generated `series-<uuid>` name and answers 201 `{ ok, url, kind }`; another content type is 415, an empty body or bytes that do not match the declared type is 400, and a helper that returns nothing is 503 `media_hosting_unavailable`. `/posts` takes one post: `id` (the idempotency key), `platforms`, `caption` (plus optional per-channel `captionByPlatform`), optional `mediaUrl` (only a URL `/media` minted: https on `SOCIAL_MEDIA_CDN_DOMAIN`, path `/social-media/series-<uuid>.jpg|.mp4`, no query, so no other CDN object such as an AI studio image can reach a series row or the GBP picture) and `isVideo` (must match the media kind), `gbpLocation` (required with GBP: a location id, a name or service city, or `all`), `scheduleDate` (ISO 8601 with offset; omitted = now; refused more than 1 hour in the past or 60 days ahead) and `dryRun`. Instagram requires media; a video forbids GBP; every requested channel's final copy passes the publisher's own `validateContent` (GBP copy 1500 characters at most). Every refusal is 400 `{ ok:false, reason, detail }`. After validation, and before any insert (a dry run too), it fails closed with 409 `{ ok:false, reason:'scheduled_posts_disabled' }` when `SOCIAL_FLAGS.automationEnabled` or `SOCIAL_FLAGS.scheduledPosts` is off, and 409 `{ ok:false, reason:'platform_disabled', detail:<channel> }` when a requested channel's own flag (`facebookEnabled`, `instagramEnabled`, `gbpEnabled`) is off, because the scheduler would never post that row; the caller keeps its Zernio path for the run. The admin pause (`isPausedByAdmin`) is not checked: it is temporary and the scheduler waits it out. It writes exactly ONE `social_media_posts` row (`source_type 'series'`, `source_guid 'series:<id>'`, `status 'scheduled'`, `publish_status 'pending'`, requested channels in `platforms_posted`, per-channel copy in `custom_content`, `image_url` or `video_url`, `gbp_location_ids`), insert-or-ignore on the partial unique index `idx_social_posts_series_guid_unique`: 201 `{ ok, id, deduped:false, scheduledFor }` for a new row, 200 `deduped:true` for an id already stored, answered FIRST, before the time window, the copy checks and the 409s (a re-send never re-posts or re-schedules, and a retry of an accepted post never reads as failed), and `dryRun` answers 200 with the row it would store and inserts nothing. It posts nothing itself: the existing scheduler (`processScheduledPosts`) publishes the row at its time through `publishToAll`, with the compliance judge, and a judge rejection parks the row for review like any scheduled post. The veto is the portal Calendar's unschedule on that row. Logs carry item ids only, never the token, captions or media URLs. `server/tests/social-series-ingest-routes.test.js` pins the layers, the validation and the stored shape.
+`/api/social/series/media` and `/api/social/series/posts` (POST; machine-to-machine — the weekly numbered "series" job on the owner's primary Mac (moved from the MacBook Air 2026-11-24) hands its Facebook, Instagram, Google Business (GBP) and LinkedIn posts to the portal instead of the paid Zernio API; owner decisions 2026-11-01 and 2026-12-15. TikTok and X stay on Zernio and are refused here: `platforms` accepts only `facebook`, `instagram`, `gmb`, `gbp`, `linkedin`, and `gmb` is `gbp`). Built exactly like `/api/ops/digest`: token-only auth, `SOCIAL_SERIES_INGEST_TOKEN` via `Authorization: Bearer`, constant-time compare; the privacy baseline (`no-store`, `noindex`, `no-referrer`) on every outcome. Fail-closed in ordered layers, the dark check FIRST — a pre-router `app.use('/api/social/series')` gate in server/index.js ahead of the global `cors()`, the global `/api/` limiter and the body parsers, then a pre-parser chain (`ingestPreParsers`: dark gate → own 60/15-min per-IP limiter → bearer auth → the path's capped parse → body-error handler); the router repeats the dark check and auth as its own first layers. While the token is unset EVERY method and path under the prefix (OPTIONS included) reads the SAME generic 404 an unknown route gets — that IS the kill switch (no `GATE_` flag); with it set, a wrong or missing token is 401 `{ ok:false, reason:'invalid_token' }`, and a body is parsed only AFTER auth (`/media` raw JPEG, PNG, WebP or MP4 up to 64 MB; `/posts` JSON up to 256 KB; 413 `payload_too_large`, 400 `invalid_json`). `/media` stores the bytes on the social CDN through `uploadImageToS3` (converted to JPEG, which Instagram needs) or `uploadVideoToS3` (ffmpeg metadata strip) under a generated `series-<uuid>` name and answers 201 `{ ok, url, kind }`; another content type is 415, an empty body or bytes that do not match the declared type is 400, and a helper that returns nothing is 503 `media_hosting_unavailable`. `/posts` takes one post: `id` (the idempotency key), `platforms`, `caption` (plus optional per-channel `captionByPlatform`), optional `mediaUrl` (only a URL `/media` minted: https on `SOCIAL_MEDIA_CDN_DOMAIN`, path `/social-media/series-<uuid>.jpg|.mp4`, no query, so no other CDN object such as an AI studio image can reach a series row or the GBP picture) and `isVideo` (must match the media kind), `gbpLocation` (required with GBP: a location id, a name or service city, or `all`), `scheduleDate` (ISO 8601 with offset; omitted = now; refused more than 1 hour in the past or 60 days ahead) and `dryRun`. Instagram requires media; a video forbids GBP (`video_not_supported_on_gbp`) and LinkedIn (`video_not_supported_on_linkedin`); every requested channel's final copy passes the publisher's own `validateContent` (GBP copy 1500 characters at most, LinkedIn 3000 characters at most). Every refusal is 400 `{ ok:false, reason, detail }`. After validation, and before any insert (a dry run too), it fails closed with 409 `{ ok:false, reason:'scheduled_posts_disabled' }` when `SOCIAL_FLAGS.automationEnabled` or `SOCIAL_FLAGS.scheduledPosts` is off, and 409 `{ ok:false, reason:'platform_disabled', detail:<channel> }` when a requested channel's own flag (`facebookEnabled`, `instagramEnabled`, `gbpEnabled`, `linkedinEnabled`) is off — or, for `linkedin`, when LinkedIn OAuth is not publish-ready (`configured`, `connected` with `w_organization_social` scope and a token valid or refreshable through `max(now, scheduleDate) + 20 min` tick buffer, `companyId`, and `orgVerified !== false`) — because the scheduler would never post that row; the caller keeps its Zernio path for the run. The admin pause (`isPausedByAdmin`) is not checked: it is temporary and the scheduler waits it out. It writes exactly ONE `social_media_posts` row (`source_type 'series'`, `source_guid 'series:<id>'`, `status 'scheduled'`, `publish_status 'pending'`, requested channels in `platforms_posted`, per-channel copy in `custom_content`, `image_url` or `video_url`, `gbp_location_ids`), insert-or-ignore on the partial unique index `idx_social_posts_series_guid_unique`: 201 `{ ok, id, deduped:false, scheduledFor }` for a new row, 200 `deduped:true` for an id already stored, answered FIRST, before the time window, the copy checks and the 409s (a re-send never re-posts or re-schedules, and a retry of an accepted post never reads as failed), and `dryRun` answers 200 with the row it would store and inserts nothing. It posts nothing itself: the existing scheduler (`processScheduledPosts`) publishes the row at its time through `publishToAll`, with the compliance judge, and a judge rejection parks the row for review like any scheduled post. The veto is the portal Calendar's unschedule on that row. Logs carry item ids only, never the token, captions or media URLs. `server/tests/social-series-ingest-routes.test.js` pins the layers, the validation and the stored shape.
 `/api/social/series/numbers` (GET; read-only; the weekly series job's Sunday numbers, replacing the Zernio analytics read for Facebook and Instagram; owner 2026-11-01). The SAME chain as the series POSTs above and nothing new: the pre-router dark gate (generic 404 while `SOCIAL_SERIES_INGEST_TOKEN` is unset, any method), the pre-parser chain (privacy headers, dark gate, the 60/15-min per-IP limiter, bearer auth with the constant-time compare), then the router's own dark check and auth. No body is read. `?days=` is a whole number from 1 to 60 (default 14); anything else (0, 61, `abc`, `1.5`, a repeated value) is 400 `{ ok:false, reason:'invalid_days' }`. It lists the `social_media_posts` rows with `source_type 'series'` and `published_at` inside the window, newest first, at most 200, as `{ ok:true, days, count, posts:[{ id (the series id from `source_guid 'series:<id>'`), title, publishedAt, isVideo (`video_url` is set), platforms:[{ platform, likes, comments, shares, reach, views, syncedAt }] }] }`; `platforms` come from `social_post_engagement` rows that have a successful fetch (`last_success_at`) only, and `shares`, `reach` and `views` are `null` where Meta gave no number (never a made-up zero). Reach and views are filled by the daily engagement sweep. A database failure is 503 `{ ok:false, reason:'read_failed' }`. It reads only, sends nothing and changes nothing. `server/tests/social-series-ingest-routes.test.js` pins it.
 No customer PII may be posted here (the ops-cron contract is id prefixes
 and masked phones). Treat the auth ordering and the exceptions-only kind
@@ -10422,24 +10574,29 @@ mirror /api/public/mcp: GATE_A2A_PUBLIC (404 dark until flipped), per-client
 rate limit (60/15min via the shared /64-collapsing key), 64kb body cap
 ahead of the global parsers, GET 405. Treat the gate, the rate limit, and
 the static-reply-only surface as security-critical).
-`/api/estimates/:token/measurement-review` (POST; while its gate is dark the generic 404 is answered by `darkEstimateRoutePreGuard` (server/index.js) BEFORE the global `/api/` limiter, with the route's own body and headers; the "does the lawn size
-look off?" challenge on a sent estimate — parks ONE `service_requests` row
-(`requested_service='lawn_area_review'`) + an admin bell; the estimate is
-NEVER mutated and the customer is NEVER auto-messaged (owner sends all
-comms). Guards: `GATE_ESTIMATE_MEASUREMENT_REVIEW` dark by default with a
-gate-aware limiter skip so dark-gate probes see the same generic 404 as
-unknown/malformed tokens; estimate token format gate; 5/hr rate limit on
-the shared IPv6-safe key; full customer-viewability + accepted/declined
-exclusion + priced-lawn-basis requirement, ALL re-validated on the LOCKED
-estimate row inside the write transaction; the durable call-side linkage
-verdict re-checked under the estimates → leads → call_log lock order and
-HELD through customer resolution and the insert; open-request dedupe on
-the `service_requests` partial unique index, pre-checked under the lock
-(a 23505 inside the transaction is a bug, not a race); `shownSqFt`/
-`shownSource` derived server-side from the authoritative measured basis —
-request-body figures are ignored. Treat the gate, the lock ordering, the
-generic-404 indistinguishability, and the no-comms contract as
-security-critical.)
+`/api/estimates/:token/measurement-review` (POST; while its gate is dark the generic 404 is answered by `darkEstimateRoutePreGuard` (server/index.js) BEFORE the global `/api/` limiter, with the route's own body and headers; the "does this look
+off?" challenge on a sent estimate for `scope: 'lawn'` (default when omitted) or
+`scope: 'tree_shrub'` (owner 2026-12-15) — parks ONE `service_requests` row per
+scope (`requested_service='lawn_area_review'` or `'tree_shrub_area_review'`,
+`category='measurement_review'`) + an admin bell; the estimate is NEVER mutated
+and the customer is NEVER auto-messaged (owner sends all comms). Guards:
+`GATE_ESTIMATE_MEASUREMENT_REVIEW` dark by default with a gate-aware limiter
+skip so dark-gate probes see the same generic 404 as unknown/malformed tokens;
+estimate token format gate; strict `scope` allowlist (unknown/non-string scope
+= 404); 5/hr rate limit on the shared IPv6-safe key; full customer-viewability
++ accepted/declined exclusion + scope-specific priced-basis requirement, ALL
+re-validated on the LOCKED estimate row inside the write transaction; the
+durable call-side linkage verdict re-checked under the estimates → leads →
+call_log lock order and HELD through customer resolution and the insert;
+open-request dedupe on the `service_requests` partial unique index per
+`(estimate_id, requested_service)`, pre-checked under the lock (a 23505 inside
+the transaction is a bug, not a race); `shownSqFt` / `shownBedAreaSqFt` /
+`shownPalmCount` / `shownSource` derived server-side from the authoritative
+measured basis — request-body shown figures are ignored; optional
+`reportedPalmCount` (integer 0..200) is accepted only on `scope='tree_shrub'`
+and stored in `pricing_revision` without altering estimate pricing. Treat the
+gate, the lock ordering, the generic-404 indistinguishability, and the no-comms
+contract as security-critical.)
 `/api/estimates/:token/referral-link` (POST; while its gate is dark the generic 404 is answered by `darkEstimateRoutePreGuard` (server/index.js) BEFORE the global `/api/` limiter, with the route's own body and headers; the referral card's "Send My
 Referral Link" tap on an ACCEPTED estimate, GATE_ESTIMATE_SUCCESS_REFERRAL.
 Same composer as the service report's tap — `services/referral-share.js`
@@ -10521,7 +10678,9 @@ screen bounded by the shared daily cap (`JOB_SCREEN_CAP`, 200/day default,
 leaving applications saved unscored when exceeded) that is assist-only
 (it never changes status or any applicant-facing outcome — every decision
 is the owner's, which also keeps us clear of automated-employment-decision
-law), an owner bell/push, and — as of the recruiting-comms lane,
+law; `PROMPT_VERSION 6` applies deterministic driver's-license score caps
+`no_fl_license` <= 35 / `driving_issues` <= 65 and admin-only triage flags
+without altering the public `200 {success:true}` contract), an owner bell/push, and — as of the recruiting-comms lane,
 `GATE_RECRUITING_COMMS` — the applicant's own submit confirmation: an
 email whenever one is on file, plus SMS only when `sms_consent` was
 checked on the form. While that gate is dark the confirmation is skipped
@@ -11178,7 +11337,7 @@ Estimate picker full calendar offers, non-`/book` offer signing, and exact US ph
 
 Mailer step 2d, server half (same mount, same gate and the same 404 contract; `server/routes/mail-home-public.js`, `server/services/mail/home-book.js`). The guard now lets exactly three requests through: `GET`/`HEAD /:token` (the page above), `GET /:token/times` and `POST /:token/book`; every other path or method is the generic 404 as before. `GET /:token` keeps its contract above (a live row, `held_back` or unpriced included, answers 200 with `price: null`). `times` and `book` are stricter: a token whose row is not `eligible` and `priced` (a home with no price or no stored fact included) gets the generic 404 on those two, as does a gate-off or malformed request on all three, so there is no existence oracle. Limits per IP (`ipFallbackKey`), on top of the 60 a minute: `times` 15 a minute (it runs the `/book` finder and a geocode), `book` 5 a minute. Every outcome carries the same `no-store` and `noindex` headers. `GET /:token/times` answers `{ offers: [{ date, start_time, end_time, start_label, end_label, technician_id, slot_sig }] }`, at most 30, soonest first, from `availabilityForPin` in `server/routes/booking.js` (the `/book` funnel's one finder, at the pin `resolveOfferCoords` gives the address, service `pest_control`). Each offer is the signed offer `/book`'s confirm takes (`slot_sig` binds service, location, date, start, technician and duration, and expires); the page echoes one offer back unchanged. `503 { error: "not_available" }` when `GATE_SELF_BOOKING` is off or the address has no pin. `POST /:token/book` has its own 4 KB `express.json` parser (the router is mounted before the app's parsers); a body that does not parse or is too large is `400 { error: "invalid_contact" }`. Body `{ offer, price, name, phone, email }`, all required (`price` is `{ annual, setupFee }` exactly as `GET /:token` returned it, both fields JSON numbers in whole cents (a missing field, `null`, a boolean, a string or an array is invalid); missing or malformed is `400 { error: "invalid_price" }`). The signed offer is verified first (the funnel's `verifySlotOfferField`, this pin and service; unsigned or expired is `400 invalid_offer`), before any contact lookup or write. Fields: `name` 2 to 80 characters with a letter (the first word is the first name, the rest the last name), `phone` a US number (`normalizeNanpPhone`, as the other intake paths store it), `email` a valid address (`cleanValidEmailOrNull`). `400 { error: "invalid_contact", field }` for a bad one, `400 { error: "invalid_offer" }` for a malformed offer. Before anything is written, `priceHome` (`server/services/mail/home-quote.js`, the shadow price pass's own verdict: no Waves member at the address, one clean pest line, no quote-required or review line) must give the price the sent `price` shows, and so must the stored row and the saved draft (annual and setup fee, each to the cent; no tolerance), else `409 { error: "price_changed" }`; the one exception is a mailed home inside its price hold (`heldUntil` above), where the stored row must still show the sent price and the draft is saved at the lower of the printed and the live amounts, or `409 { error: "not_available" }` for a member at the address, a quote-required or review price (`503` when the check itself failed). The customer comes first, as in the quote wizard: a phone or email that the wizard's own matcher (`findExistingCustomerByContact`) finds on any customer is `409 { error: "contact_on_file" }` (nothing is written; the page tells the person to call), except the pre-customer row an earlier tap of this page minted (`lead_source = mail_new_home`, still a pre-customer stage, same phone and address), which a repeat tap reuses. A new contact gets one `customers` row the way the wizard mints one (`ensureCustomerAccount` with `matchEmail`, under the phone fence and then the email fence, `lockCustomerEmail`; an email already on any live profile refuses, `pipeline_stage = new_lead`, `lead_source = mail_new_home`, `lead_source_detail = new_home_postcard`, a `WAVES-` referral code, the address pin; no lot or property size), written after the price check passes. Then the canonical `createOrReuseAdminEstimate` runs live (not a dry run), with that `customerId`, with the stored facts (`estimateBody` + `engineInputFor`, no paid property lookup) and the typed contact; its id is derived from the home, the contact and the shown price, so a repeat tap reuses the draft and a repriced home starts a fresh one. A disclosed setup fee above zero is frozen into the draft as the wizard freezes it (`estimate_data.setupFeeQuote = { amount, kind: "waveguard_membership" }`), the only field `createSelfBooking` bills a pest setup fee from (`stampDisclosedSetupFee`). The new-customer insert runs in one transaction under the phone fence (`ensureCustomerAccount` with `lockPhone`); an account it would attach to, or a contact the matcher finds under the fence, is `contact_on_file` and writes nothing. `createSelfBooking` also gets an internal `commitGuard`, run inside its booking transaction after its own replay and conflict checks: the mail gate and `GATE_SELF_BOOKING` still on, and the prospect row (`FOR SHARE`) still `eligible` and `priced` at the shown price, and, under a per-prospect advisory lock (`pg_advisory_xact_lock`, held until the visit commits) that serializes first bookings of one home, the draft the visit is priced from (read `FOR SHARE`) still holding the shown annual total and frozen setup fee to the cent as a server price, still no Waves member at the address (the strict `memberStatusOf` check, run again on the booking transaction; a member, a near member or a check that cannot finish refuses), with `GATE_BOOKING_PAY_AT_VISIT` on the visit price and follow-up price `createSelfBooking` is about to stamp equal, to the cent, what `resolveBookingVisitPrice` gives for the locked draft (linked to that draft, `pay_at_visit`; a price that failed to resolve refuses), and no other live visit of this prospect (a visit whose `source_estimate_id` is a draft carrying the `estimate_data.mailProspectId` the server writes, with the visit's own status not cancelled, skipped or rescheduled; never a `source` string a request can send; a second household member gets `not_available`). The booking is sent `source_estimate_id` = the draft, so the link exists whatever the gates. `createSelfBooking`'s own replay for this caller answers only a live visit linked to that draft, else the booking is refused (`409`, code `COMMIT_GUARD_REFUSED`, mapped in `createSelfBooking`'s transaction-error branch). The minted customer is seeded with `createDefaultCustomerRows` (notification and property preferences) in the same transaction, and `createSelfBooking` is sent the phone as the row stores it (E.164) so its `customer_id` phone match resolves that row. An exact retry of a booking that already committed (a live visit of this prospect, found the same way, at that slot, its customer matching the phone, in any stage) skips the contact and price checks and goes straight to `createSelfBooking`'s own replay. The draft is marked `source = quote_wizard` (the shape `/book`'s handoff accepts) and `lead_source = mail_new_home`, `lead_source_detail = new_home_postcard`; the visit's `source` is `mail_new_home`. Then `createSelfBooking` runs with `customer_id`, `pricing_estimate_id`, a token from `mintEstimateHandoffToken`, `service_id: pest_control`, `recurring_pattern: quarterly` and the address coordinates, so every `/book` check and side effect runs unchanged (the signed offer, the customers-only handoff pass, the customer record, the visit, the quarterly follow-ups, and the booking confirmation text and email). `200 { booked: true, date, window: { start, end }, price? }`, where `window` is the customer arrival window from the committed start (start plus 120 minutes, `arrivalWindowRange`), not the visit's own end, and `price` (`{ annual, monthly, setupFee }`, dollars) is the price the booking was made on: the sent price, or during a mailed home's price hold the lower of the printed and the live amount; a retry of a booking that already committed, and a concurrent submission answered as its replay, carry that booking's price (the snapshot on its draft; absent when the snapshot is not there). The setup fee is 0 when the booking itself waived it. `409 { error: "slot_taken", offers }` with the times open now; `409 { error: "contact_on_file" }` when the phone is already a customer's (the office books that household); `409`/`503 { error: "not_available" }` for every other `/book` refusal. No confirmation code, card link or customer record is returned. An unexpected failure is `500` with only the error code logged. Nothing on the `mail_prospects` row records the booking (no column fits); the booked home is found through the estimate's `lead_source` and the visit's `source`.
 
-`/api/estimates/:token/first-visit-request` (POST; the estimate page's "None of these times work? Tell us when suits you." request, GATE_ESTIMATE_APPROVE_PREFERRED_TIME; `server/routes/estimate-public.js`, `server/services/estimate-first-visit-request.js`; owner 2026-11-23 "do all"). Body `{ days: ['mon'..'sat'], window: 'morning' | 'afternoon' | 'either', note?: string (collapsed, at most 300 characters) }`. A REQUEST, never an acceptance, and STATELESS: the estimate row is not written at all (no status, `estimate_data`, expiry or `updated_at`), and no conversion, visit, invoice, card step, price change, customer text or email is made. Its only effect is ONE admin bell (the days, window, masked note, the estimate's expiry date), written on the route's transaction and deduped open-only on `estimate-first-visit-request:<estimateId>`: `201 { success, requestPending: true, days, window }` when it rings, `200` with the same body when the estimate's bell is already open and nothing rings. Guards mirror commercial-agreement: `firstVisitRequestPreGuard`, mounted in `server/index.js` on `/api/estimates` BEFORE the global `/api/` limiter, stamps the privacy headers (`no-store`, `no-cache`, `noindex`, `no-referrer`) on every response and answers the generic 404 with the gate dark, ahead of any limiter; then the gate-aware route limiter skip (dark = generic 404, 10/hr shared IPv6-safe key), token format gate through `router.param`, the durable call-side verdict, and the eligibility rules: published sent or viewed estimate, `isEstimateCustomerViewable` + `isEstimateAcceptActive`, not a frozen plan offer, not `plan_start`, not one-time-only, invoice-mode, commercial or a termite trenching review, the one blocking-state decision every public write shares (quote required, recomputed from the row; termite trenching review; the B18 `contact_review` park, whose candidate read is FOR SHARE on the writing transaction; a lookup that fails counts as blocked), no visit tied to the estimate (any `scheduled_services` row that is not cancelled, a rescheduled one included, by `source_estimate_id` or the id the estimate data names, or a live hold) and no upcoming visit the customer could adopt (`findLinkedUpcomingAppointment`, the page's own lookup), and the staff-preview marker `?adminPreview=1` = 404; all of those answer the same generic 404, and the body is validated only after them (`400 { error, code: 'PREFERRED_TIME_INVALID' }`). The gate, the row eligibility, the call-side linkage, the blocking state and the visit checks are re-run on the estimate row locked in the writing transaction, right before the bell (the gate again after the lock): a change landing in between writes nothing and answers `409 { error, code: 'REQUEST_UNAVAILABLE' }`. An unexpected failure answers a generic `500 { error }`, logs `err.code` only (never the token or the note) and never hands the raw error to the global handler. The 5-minute settle pass (`closeSettledRequestBells`, scheduler) closes the open bell once the estimate is no longer open (not sent or viewed, archived, past its expiry date, or gone). The same gate adds `estimate.acceptance.preferredTime` to `GET /api/estimates/:token/data` on a `standard_slot_pick` acceptance only: `{ offered: true }` and nothing else (no request state, note, id or PII); absent with the gate off, when the estimate is not eligible or when it is parked (`contact_review`). `PUT /api/estimates/:token/accept` is unchanged. Treat the gate, the no-acceptance rule, the no-write-to-the-estimate rule, the no-comms-from-this-route rule and the locked re-check as security-critical.
+`/api/estimates/:token/first-visit-request` (POST; the estimate page's "None of these times work? Tell us when suits you." request, GATE_ESTIMATE_APPROVE_PREFERRED_TIME; `server/routes/estimate-public.js`, `server/services/estimate-first-visit-request.js`; owner 2026-11-23 "do all"). Body `{ days: ['mon'..'sat'], window: 'morning' | 'afternoon' | 'either', note?: string (collapsed, at most 300 characters) }`. A REQUEST, never an acceptance, and STATELESS: the estimate row is not written at all (no status, `estimate_data`, expiry or `updated_at`), and no conversion, visit, invoice, card step, price change, customer text or email is made. Its only effect is ONE admin bell (the days, window, masked note, the estimate's expiry date), written on the route's transaction and deduped open-only on `estimate-first-visit-request:<estimateId>`: `201 { success, requestPending: true, days, window }` when it rings, `200` with the same body when the estimate's bell is already open and nothing rings. Guards mirror commercial-agreement: `firstVisitRequestPreGuard`, mounted in `server/index.js` on `/api/estimates` BEFORE the global `/api/` limiter, stamps the privacy headers (`no-store`, `no-cache`, `noindex`, `no-referrer`) on every response and answers the generic 404 with the gate dark, ahead of any limiter; then the gate-aware route limiter skip (dark = generic 404, 10/hr shared IPv6-safe key), token format gate through `router.param`, the durable call-side verdict, and the eligibility rules: published sent or viewed estimate, `isEstimateCustomerViewable` + `isEstimateAcceptActive`, not a frozen plan offer, not `plan_start`, not a standard (`<=2h`) one-time-only estimate (multi-hour `>2h` one-time estimates held under `multi_hour_office_schedule` ARE eligible), invoice-mode, commercial or a termite trenching review, the one blocking-state decision every public write shares (quote required, recomputed from the row; termite trenching review; the B18 `contact_review` park, whose candidate read is FOR SHARE on the writing transaction; a lookup that fails counts as blocked), no visit tied to the estimate (any `scheduled_services` row that is not cancelled, a rescheduled one included, by `source_estimate_id` or the id the estimate data names, or a live hold) and no upcoming visit the customer could adopt (`findLinkedUpcomingAppointment`, the page's own lookup), and the staff-preview marker `?adminPreview=1` = 404; all of those answer the same generic 404, and the body is validated only after them (`400 { error, code: 'PREFERRED_TIME_INVALID' }`). The gate, the row eligibility, the call-side linkage, the blocking state and the visit checks are re-run on the estimate row locked in the writing transaction, right before the bell (the gate again after the lock): a change landing in between writes nothing and answers `409 { error, code: 'REQUEST_UNAVAILABLE' }`. An unexpected failure answers a generic `500 { error }`, logs `err.code` only (never the token or the note) and never hands the raw error to the global handler. The 5-minute settle pass (`closeSettledRequestBells`, scheduler) closes the open bell once the estimate is no longer open (not sent or viewed, archived, past its expiry date, or gone). The same gate adds `estimate.acceptance.preferredTime` to `GET /api/estimates/:token/data` on `standard_slot_pick` and `multi_hour_office_schedule` acceptances: `{ offered: true }` and nothing else (no request state, note, id or PII); absent with the gate off, when the estimate is not eligible or when it is parked (`contact_review`). `PUT /api/estimates/:token/accept` is unchanged. Treat the gate, the no-acceptance rule, the no-write-to-the-estimate rule, the no-comms-from-this-route rule and the locked re-check as security-critical.
 
 What you pay and when (estimate page box, 2026-11-23). `GET /api/estimates/:token/data` carries one new top-level key, `whatYouPay`, read-only and null unless it resolves: `{ selection: { frequency, serviceCadences }, lines: [{ key, label, perApplication, applicationsPerYear }], setupFee, setupWaivedWithPrepay, firstVisitTotal }`. It is built by `whatYouPayForData` in `server/routes/estimate-public.js` for a standard, open, residential, per-application, non-invoice estimate on the plan the page opens on (`selection`: the default frequency key and the default per-service cadence map the accept receives). The first application per line is `sameDayVisitRowAmounts` / `sameDayVisitTotalForPricingFrequency` over the accept's own recurring service list, the setup fee is `shouldIncludeWaveGuardSetupFeeForRecurring` with `frozenSetupFeeAmount`, and the waiver flag is `acceptPrepayAvailable`. The key is null whenever any of those cannot resolve, a service lacks a priced row, a plan or preference credit, a rodent bait or misting setup, another first-visit fee or a one-time charge beside the plan moves the first bill off the plain line prices, or the printed lines do not add up to the first invoice amount to the cent. No new route, no gate, no new exposure: every figure is one the same payload already carries in `pricing`, and the page prints it only while its own selection equals `selection`.
 
@@ -11212,15 +11371,15 @@ Phase 4 Specialty Living Visuals (`specialtyVisualV2`, ungated pure CSS/SVG stru
 - Batch 4A families: `rodent_suite`, `waves_mister`, `bed_bug`, `flea`.
 - Batch 4B families: `tick_control`, `stinging_insects` (honors FL Rule 5E-14.151 honey bee live-removal referral vs wasps/hornets/yellowjackets/carpenter bees), `fire_ants`, `palm_injection`, `termite_liquid_foam`, `non_wdo_inspection`, `one_time_and_event`, and `lawn_specialty_addons`.
 
-Estimator big-job durations & 2-hour self-book hold (2026-11-29, owner ruling `estimator-big-job-duration-2026-11-29`, `server/services/pricing-engine/service-duration.js`, `server/services/estimate-slot-availability.js`, `server/routes/estimate-public.js`, `server/routes/estimate-slots-public.js`, `client/src/pages/EstimateViewPage.jsx`, `client/src/pages/estimateDocumentNextSteps.jsx`):
+Estimator big-job durations, whole-hour rounding & 2-hour self-book hold (2026-11-29 `estimator-big-job-duration-2026-11-29`, updated 2026-12-18 `whole-hour-big-job-rounding-ruling-2026-12-18`, `server/services/pricing-engine/service-duration.js`, `server/services/pricing-engine/v1-legacy-mapper.js`, `server/services/estimate-slot-availability.js`, `server/routes/estimate-public.js`, `server/routes/estimate-slots-public.js`, `client/src/components/estimate/SlotPicker.jsx`, `client/src/pages/EstimateViewPage.jsx`, `client/src/pages/estimateDocumentNextSteps.jsx`):
 - **Routine visits (`<= 60 min`):** unchanged across every route (`60 min` arrival window and existing `planning-minutes.js` table).
-- **Mid-sized big jobs (`61–120 min`):** `GET /api/public/estimates/:token/available-slots`, `POST /api/public/estimates/:token/find-slots`, and `POST /api/public/estimates/:token/reserve` size the slot to the calibrated quarter-hour duration (`75`, `90`, `105`, or `120 min`) for both one-time and recurring estimates regardless of `GATE_SCHEDULING_CAPACITY=plan`. No new route, header, or PII.
-- **Multi-hour jobs (`> 120 min`):** when no higher-precedence state (`quote_required`, `existing_appointment`, `invoice_only`, `contact_office`, `commercial_site_confirmation`, `termite_trenching_review`, or area-addon appointment requirement) applies, the customer approves online without picking a 1-hour slot and the office calls to schedule a dedicated block:
-  - `GET /api/estimates/:token/data`: returns `estimate.acceptance = { mode: 'multi_hour_office_schedule', ctaLabel: 'Approve estimate', reason: null, estimatedMinutes?, multiDay?, multiHourByMode? }` (attaching `multiHourByMode` when recurring and one-time cross the 2-hour cutoff differently so mode toggles stay in sync), closes `annualPrepayEligible` on non-sign-before-pay recurring bundles when recurring exceeds 2 hours, and exempts `cardHoldPolicy` / `recurringCardPolicy` (`exemptReason: 'multi_hour_office_schedule'`).
-  - `GET /api/public/estimates/:token/available-slots` and `POST /api/public/estimates/:token/find-slots`: return `200 { primary: [], expander: [], availableSlots: [], summary: null, multiHourManualScheduling: true, estimatedMinutes?, multiDay?, message }`; `offerableEstimateSlots` withholds times via `pageSlotPicker`.
-  - `POST /api/public/estimates/:token/reserve` (pre-txn + locked `revalidateEstimate`) and `POST /api/public/estimates/:token/reserve/:scheduledServiceId/extend` (pre-txn + locked): refuse with `409 { error, multiHourManualScheduling: true, estimatedMinutes?, multiDay? }`.
+- **Whole-hour rounding for multi-hour (`> 60 min`) booked blocks:** calibrated `> 60 min` on-site durations round to the nearest whole hour (`:01–:29` rounds down, `:30–:59` rounds up, min `60 min`, e.g. `75m -> 60m`, `90m -> 120m`, `149m -> 120m`, `150m -> 180m`) across `GET /api/public/estimates/:token/available-slots`, `POST /api/public/estimates/:token/find-slots`, `POST /api/public/estimates/:token/reserve`, and admin schedule conversion in both `GATE_SCHEDULING_CAPACITY=plan` and `GATE_SCHEDULING_CAPACITY=true` modes. No new route, header, or PII.
+- **Multi-hour jobs (rounded block `> 120 min`, i.e., `>= 150 min` raw) & Termite Bait installs:** when no higher-precedence state (`quote_required`, `existing_appointment`, `invoice_only`, `contact_office`, `commercial_site_confirmation`, `termite_trenching_review`, or area-addon appointment requirement) applies, jobs whose rounded block exceeds `120 min` — and all termite bait station installations (owned or rented; excluding `monitoringOnly: true` renewals, `reason: 'termite_bait_install_office_schedule'`) — let the customer approve online without picking a self-book slot while the office calls to confirm station stock / schedule a dedicated block:
+  - `GET /api/estimates/:token/data`: returns `estimate.acceptance = { mode: 'multi_hour_office_schedule', ctaLabel: 'Approve estimate', reason: 'termite_bait_install_office_schedule' | null, estimatedMinutes?, multiDay?, preferredTime?, multiHourByMode? }` (attaching `preferredTime: { offered: true }` when `GATE_ESTIMATE_APPROVE_PREFERRED_TIME` is live and eligible, and `multiHourByMode` when recurring and one-time cross the hold boundary differently so mode toggles stay in sync), closes `annualPrepayEligible` on non-sign-before-pay recurring bundles when recurring holds, and exempts `cardHoldPolicy` / `recurringCardPolicy` (`exemptReason: 'multi_hour_office_schedule'`).
+  - `GET /api/public/estimates/:token/available-slots` and `POST /api/public/estimates/:token/find-slots`: return `200 { primary: [], expander: [], availableSlots: [], summary: null, multiHourManualScheduling: true, estimatedMinutes?, multiDay?, reason?, metadata?, message }`; `offerableEstimateSlots` withholds times via `pageSlotPicker`. On multi-service bundles, `metadata.serviceProfile.firstVisitChoices` stays attached so the customer can switch to a self-bookable sibling service first.
+  - `POST /api/public/estimates/:token/reserve` (pre-txn + locked `revalidateEstimate`) and `POST /api/public/estimates/:token/reserve/:scheduledServiceId/extend` (pre-txn + locked): refuse with `409 { error, multiHourManualScheduling: true, estimatedMinutes?, multiDay?, reason? }`.
   - `POST /api/public/estimates/:token/card-hold-intent` and `POST /api/public/estimates/:token/recurring-card-intent`: return `409 { error, exemptReason: 'multi_hour_office_schedule' }`.
-  - `PUT /api/estimates/:token/accept`: refuses a submitted `slotId` or uncommitted adopted hold with the same `409 { error, multiHourManualScheduling: true, ... }`; accepts slotless with `skipAutoSchedule: true`, skips `/book` self-book link generation/SMS, raises a `needs-you` (`visit_booked`) admin bell with estimated hours, and answers `{ success: true, nextStep: 'office_schedule', multiHourOfficeSchedule: true, estimatedMinutes?, multiDay?, ... }` (including on already-accepted retries). No new public route, no new gate, no customer prices changed, and no internal cost/margin data exposed.
+  - `PUT /api/estimates/:token/accept`: refuses a submitted `slotId` or uncommitted adopted hold with the same `409 { error, multiHourManualScheduling: true, estimatedMinutes?, multiDay?, reason? }` via shared `buildMultiHourHoldRefusalBody`; accepts slotless with `skipAutoSchedule: true`, skips `/book` self-book link generation/SMS, and for one-time acceptances (`treatAsOneTime`) sends the honest office-call confirmation notice via `estimate-multihour-sms.js` (honoring customer SMS/email prefs and SendGrid ledger idempotency, never sending "booked for your selected date"), raises a `needs-you` (`visit_booked`) admin bell with estimated hours (and station-stock hold note for termite bait installs), and answers `{ success: true, nextStep: 'office_schedule', multiHourOfficeSchedule: true, estimatedMinutes?, multiDay?, ... }` (including on already-accepted retries). No new public route, no new gate, no customer prices changed, and no internal cost/margin data exposed.
 
 `/api/public/lead-drip/close/:token` (GET, and `POST /close/:token`; the "Close your Waves request?" confirmation page reached from the quiet `Close my file` short link on Days 5–21 of the `new_lead` follow-up drip, owner 2026-11-29 /grill-me Decisions 7–8; `server/routes/public-lead-drip.js`, `server/utils/lead-drip-close-token.js`). Dark behind `GATE_NEW_LEAD_DRIP_EXTENDED` (strict `'true'`, read per request via `newLeadDripExtendedLive()`). `preParserGuard` mounts in `server/index.js` before the global `/api/` limiter and body parsers (and re-runs on the router): every response carries `Cache-Control: no-store`, `X-Robots-Tag: noindex`, and `Referrer-Policy: no-referrer`, and while dark both GET and POST answer the same uniform 404 "This link has expired" HTML page (`404 { success: false, state: 'expired' }` for non-form POST) so dark probes never receive 429 or parser 400. Router limit when live: 30 req/min per caller via `unauthenticatedAuthLimitKey`. Token verification is fail-closed HMAC-SHA256 (`lead-drip-close:` namespace, 30-day TTL, verified by `verifyLeadDripCloseToken` binding `leadId` and `enrollmentId` UUIDs); `loadState` additionally verifies `automation_enrollments.template_key = 'new_lead'` and `metadata->>'lead_id' = leadId`, answering the same uniform 404 for any malformed, expired, mismatched, or missing token/enrollment (no existence oracle). **GET is strictly read-only** (scanner-safe; zero DB writes): renders a confirmation POST form when the enrollment is still `active` or the linked lead row is still open (`OPEN_LEAD_STATUSES`, not deleted, not converted, not `already_handled`, and `closed_file_at` unset); otherwise renders an idempotent "Your file is already closed" page. **POST is the deliberate state write**, inside one `db.transaction`: cancels an `active` `new_lead` enrollment (`status = 'cancelled'`, `next_send_at = null`, `completed_at = now`, `metadata.cancel_reason = 'lead_closed_file'`, `metadata.closed_file_at = now`) or stamps `metadata.closed_file_at` on a completed enrollment; marks an open unconverted lead `status = 'lost'`, `lost_reason = 'already_handled'` (never touches converted/closed leads) and inserts one `lead_activities` note (`performed_by = 'lead_self_serve'`) when the lead row updated; and resolves open `new_lead_drip_hot_clicks` rows for `enrollment_id` or `lead_id` (`resolved_reason = 'lead_closed_file'`). Answers HTML for form submits or `200 { success: true, closed: true }` for JSON POST, sends zero customer communications, and logs only error code/name (never the token or customer PII).
 
@@ -11260,3 +11419,37 @@ Rich cross-channel SMS composer AI Draft (`GATE_SMS_RICH_AI_DRAFT`, owner 2026-1
 
 Rich inbound new-lead SMS auto-drafts (`GATE_SMS_RICH_LEAD_DRAFTS`, owner 2026-12-07 `"ok lets build this"`, `server/config/feature-gates.js`, `server/services/model-switchboard.js`, `server/services/agent-control/lane-policies.js`, `server/services/sms-rich-lead-drafter.js`, `server/routes/twilio-webhook.js`, `server/routes/admin-communications.js`):
 - `GATE_SMS_RICH_LEAD_DRAFTS` (`smsRichLeadDraftsLive()` in `server/config/feature-gates.js`, strict `'true'`, ships DARK by default): when off, inbound webhook skips rich lead auto-drafting ($0 spend) and both `GET /api/admin/communications/agent-draft` and `verifyAgentDecisionForSend` fail closed on existing `workflow='sms_rich_lead_draft'` rows. When `'true'`, schedules a 90s debounced Sonnet rich draft (`laneId: 'sms_rich_lead_draft'`, capped at 25/day globally and 3/phone/day in ET) for unconverted non-customer leads on eligible hub/main/office/GBP/ad lines only, publishing a single `pending_review` `agent_decisions` row (`mode='suggest'`, never auto-sent). Excludes customers, spoke lines, AI/tech lines, recruiting threads, and opted-out phones; supersedes stale drafts on newer inbound, sensitive hold, manual reply, or customer conversion. No public routes added or modified.
+
+Apple Pay & Google Pay card-saving on SetupIntent flows (`GATE_WALLET_CARD_SAVE`, owner 2026-12-14 `"ALL REC"`, `server/config/feature-gates.js`, `server/routes/billing-v2.js`, `server/routes/estimate-slots-public.js`, `server/services/recurring-card-on-file.js`, `server/services/appointment-card-request.js`, `client/src/components/billing/WalletCardSaveButton.jsx`, `client/src/components/estimate/InlineAutoPayCapture.jsx`, `client/src/pages/SecureAppointmentPage.jsx`, `client/src/components/billing/AutopayCard.jsx`, `client/src/pages/PortalPage.jsx`):
+- `GATE_WALLET_CARD_SAVE` (`walletCardSaveLive()` in `server/config/feature-gates.js`, strict `'true'`, ships DARK by default, $0/mo vendor spend): when off, `POST /api/billing/cards/setup-intent`, `POST /api/public/estimates/:token/recurring-card-intent`, and `GET / POST /api/public/secure-card/:token` omit `walletCardSave` byte-identically and the client mounts nothing. When `'true'`, those responses echo `walletCardSave: true`, enabling Stripe Express Checkout (`applePay: 'auto'`, `googlePay: 'auto'`, `link: 'never'`) under the Card tab only (Bank remains first). Button stays hidden and both `click` and `confirm` fail closed until the authorization checkbox (and any estimate terms on `/secure`) is checked, shares an in-flight lock with the parent form, stays unmounted on Book-at-the-Table phone hand-off (`hideWallets=true`), and reuses the existing SetupIntent + `/save-card` / `/accept` / `/complete` server verification without new routes or migrations.
+
+Offer-vs-commit arrival-grace parity & 409 anti-loop refresh (2026-12-14, `server/services/scheduling/travel-gap.js`, `server/services/scheduling/occupancy.js`, `server/services/scheduling/customer-route-check.js`, `server/services/estimate-slot-availability.js`, `server/routes/booking.js`, `server/routes/estimate-slots-public.js`, `client/src/pages/EstimateViewPage.jsx`, `client/src/components/estimate/SlotPicker.jsx`):
+- No new public routes, auth changes, or wire fields (internal non-JSON Symbol markers only). Updates the `Customer route check (GATE_CUSTOMER_ROUTE_CHECK)` contract above so hour/plan-mode grace-dependent slots require `placementAllowsGrace` parity on surfaced offer lists (while honoring service-line priority before grace preference), and confirmation rebuilds (omitting `surface`) certify only graced candidates in shadow mode without filtering strict-clear slots. `POST /api/public/estimates/:token/reserve` on `409 SLOT_UNAVAILABLE` invalidates the estimate's slot cache before refreshing `availableSlots` and strips the refused `(date, windowStart, techId)` from `primary`/`expander`/`calendarSlots`; `EstimateViewPage` / `SlotPicker` record the refused slot key in `excludedSlotKeys` and trigger a fresh offer-policy `GET /available-slots` so the refused slot cannot loop.
+
+Paper check deposit reconciliation & dark receipt gate (`GATE_CHECK_DEPOSIT_RECEIPTS`, owner 2026-12-15 `"do your picks"`, `server/config/feature-gates.js`, `server/services/check-deposit-reconciler.js`, `server/services/accounting/posting-rules.js`, `server/services/accounting/sync-bridge.js`, `server/services/plaid-sync.js`, `server/services/scheduler.js`):
+- `GATE_CHECK_DEPOSIT_RECEIPTS` (`checkDepositReceiptsMode()` in `server/config/feature-gates.js`, modes `off | shadow | true`, ships DARK by default, est. ~$0.07-$0.13/mo Twilio SMS once enabled): governs only whether the hourly Plaid bank-feed check-deposit reconciler enqueues paid self-pay invoice receipts via `receipt-delivery-queue` when a recorded check matches a posted Capital One Mobile Deposit (`off` and `shadow` enqueue zero customer receipts). No public routes added or modified.
+
+Customer 360 optional desktop Property Outlines viewer & tracer (owner 2026-12-15 `"PACK, MAKE THEM ALL OPTIONAL FOR NOW"`, `server/services/customer-property-outlines.js`, `server/routes/admin-dispatch.js`, `client/src/components/admin/Customer360OutlinesSection.jsx`, `client/src/components/admin/Customer360ProfileV2.jsx`):
+- `GET /api/admin/dispatch/customers/:customerId/property-outlines` (admin-only `requireAdmin`): returns `{ enabled, customerName, address, lat, lng, items }` summarizing hand-saved Pest, Lawn, and Mosquito outlines (with presigned S3 snapshot previews) and the best target visit per family (upcoming visit preferred, else latest completed) so desktop admins can open `TechTreatmentZoneModal` (`openVisitOnly=false`) to outline a property once without DB migrations. No public routes added or modified.
+
+Optional property outline reuse at closeout (`GATE_OUTLINE_REUSE`, owner 2026-12-15 `"PACK, MAKE THEM ALL OPTIONAL FOR NOW"`, `server/config/feature-gates.js`, `server/services/outline-reuse.js`, `server/services/treatment-zone-maps.js`, `server/services/complete-scheduled-service.js`, `server/services/lawn-fast-complete.js`, `server/routes/tech-track.js`):
+- `GATE_OUTLINE_REUSE` (`outlineReuseLive()` in `server/config/feature-gates.js`, strict `'true'`, ships DARK by default, $0/mo): when off, `GET /api/tech/track/:id/treatment-zone`, lawn fast-complete context, completion persistence, and report payloads are byte-identical with zero extra DB reads/writes. When `'true'`, staff-only `GET /api/tech/track/:id/treatment-zone` and lawn fast-complete context may include an optional `reusableOutline` summary (`sourceId`, `sourceUpdatedAt`) when an earlier manual hand-saved outline exists for the same service family (`pest`/`lawn`/`mosquito`) and canonical visit address; completion locks the source row `FOR SHARE`, verifies offer identity/version and full-coverage exterior evidence (using `shared/treatment-area-scopes.json`, `propertyAreaSqft`, and perimeter linear feet), preserves Skip across one-tap Undo, and freezes a copy onto today's `treatment_zone_maps` row unless the tech taps Skip. Reused rows preserve source provenance (`reusedOutline: true` + non-"on-site" saved-map caption on `treatmentMap.traced`), shared S3 deletes check DB ref counts first, and no historical reports or public routes are modified.
+
+Rodent Exclusion Pricing V2 (`GATE_EXCLUSION_PRICING_V2`, owner 2026-12-15 `"ok go"`, `server/config/feature-gates.js`, `server/services/pricing-engine/exclusion-pricing-v2.js`, `server/services/pricing-engine/service-pricing.js`, `server/services/pricing-engine/estimate-engine.js`, `server/services/estimate-floor-signal-replay.js`, `server/routes/admin-pricing-config.js`):
+- `GATE_EXCLUSION_PRICING_V2` (`exclusionPricingV2Live()` in `server/config/feature-gates.js`, strict `'true'`, ships DARK by default, $0/mo): when off, all existing exclusion pricing, whole-home minimums (`$395/$595/$895/$1,295`), `1.25x` tile / `1.30x` two-story multipliers, and `trap_exclusion`/`full_remediation` bundle discounts stay byte-identical. When `'true'`, new quotes raise whole-home minimums (ground-floor footprint) to `$795/$1,095/$1,495/$1,995`, raise eligible roof/high point two-story and tile multipliers to `1.50x/1.50x` (never multiplying `$210` tile bird boxes), credit the `$75` rodent inspection on whole-home exclusions signed same day (stamping `sameDayInspectionCreditApplied: true`; active WaveGuard members remain `$0`; spot seals `<$995` unchanged), replace 7%–10% rodent exclusion bundle percentage cuts with that credit, and default fresh residential exclusion quotes to Whole home first in `EstimateToolViewV2`. Pre-gate and saved estimates replay quote-time pricing verbatim via stamped `exclusionPricingV2` (server-derived only; client replay fields stripped). Public `GET /api/estimates/:token/data` adds `estimate.sameDayCreditActive` only on stamped same-day credit quotes, accept-active stamped credit quotes force the React estimate renderer (excluding GrowthBook v1 holdback and redirecting `/api/estimates/:token`), bypasses expired snapshots/caches (including on reopen after next-day acceptance), idempotently refreshes stored v1/engine one-time totals & breakdowns on expiry, and `PUT /api/estimates/:token/accept` refuses stale pre-midnight accepts with `409 SAME_DAY_CREDIT_EXPIRED` unless `acceptedSameDayCreditActive: false` is attested.
+
+Exclusion Studio canvas UI & edit-source hydration (owner 2026-12-15 `"ok go"`, `server/services/exclusion-studio-snapshot.js`, `server/routes/admin-estimates.js`, `client/src/components/admin/exclusion-studio/*`, `client/src/pages/admin/EstimateToolViewV2.jsx`):
+- `GET /api/admin/estimates/:id/edit-source` (staff `requireTechOrAdmin`): adds `exclusionStudio` (`null`, `{ hideOnEstimate: true }`, or sanitized Exclusion Studio draft preserving `photoKey` alongside presigned short-lived `photoUrl`) so reopened estimates hydrate confirmed runs, pins, and pin photos cleanly. No public routes modified.
+
+Paid Google Ads click IP logger (`GATE_AD_PAID_CLICKS`, owner 2026-12-17 `"build both, use fable and astra as advisors"`, migration `20261217193000_ad_paid_clicks.js`, `server/routes/public-visit-check.js`, `server/services/ads/paid-clicks.js`, `server/services/ads/ads-health.js`, `client/src/components/admin/AdsHealthCard.jsx`):
+- `POST /api/public/visit-check` (dark behind `GATE_AD_PAID_CLICKS`, `adPaidClicksLive()`, strict `'true'`, `$0/mo`, neutral path to avoid ad blockers): mounted ABOVE global `cors()`, global `/api/` limiter, and global body parsers; stamps `noStore` + `Cross-Origin-Resource-Policy: cross-origin`; returns generic unknown-route `404` before limiter/parser when off. When on, enforces 30/min per-IP limiter (`unauthenticatedAuthLimitKey`), 1 KB text parser (`inflate: false`), strict hub `Origin` (`https://wavespestcontrol.com` or `https://www.wavespestcontrol.com`), GCLID-only payload `{ c, w? }`, uniform `204` before bounded in-flight write under `pg_try_advisory_xact_lock` enforcing ET-day caps (`2,000` global / `25` per IPv4 or IPv6 `/64` bucket), `UNIQUE(gclid, ip)` dedupe, and terminal generic `404`. Daily 3:30 AM ET retention purges rows older than 60 days regardless of gate state. Dashboard evidence only (never triggers automatic alerts or Google Ads IP exclusions).
+- `GET /api/admin/ads/health` (admin-only): adds optional `paidClicks` (`{ windowDays: 7, repeatIps }` grouping 7-day repeat paid clicks by IPv4 or IPv6 `/64` with daily Google `click_view` verification and boolean `becameLead` flag).
+
+12-Month Multi-Cycle Birth-Time Recurring Corridor Scorer shadow pass (`GATE_RECURRING_BIRTH_CORRIDOR`, owner 2026-12-17 `"do both phases"` / `"build our own"`, `server/config/feature-gates.js`, `server/services/scheduling/recurring-cycle-scorer.js`, `server/services/recurring-appointment-seeder.js`):
+- `GATE_RECURRING_BIRTH_CORRIDOR` (`recurringBirthCorridorMode()` in `server/config/feature-gates.js`, modes `off | shadow`, ships DARK by default, `$0/mo`): governs only an internal read-only shadow log when newly seeded non-`lawn_rounds_9` recurring series commit (zero seeded-date changes, zero customer comms). No public routes added or modified.
+
+Multi-Day Group Route Solver shadow runner (`GATE_AUTO_DISPATCH_MULTIDAY_SOLVER`, owner 2026-12-17 `"do both phases"` / `"build our own"`, `server/config/feature-gates.js`, `server/services/auto-dispatch/multiday-shadow-runner.js`, `server/services/scheduler.js`):
+- `GATE_AUTO_DISPATCH_MULTIDAY_SOLVER` (`autoDispatchMultidaySolverMode()` in `server/config/feature-gates.js`, modes `off | shadow`, ships DARK by default, `$0/mo`): governs only the internal 4:40 AM scheduler read-only shadow soak after day re-plan (zero DB writes, zero customer comms). No public routes added or modified.
+
+Always-email 24-hour appointment reminders (`GATE_REMINDER_24H_ALWAYS_EMAIL`, owner 2026-12-18 `"ok go"`, `server/config/feature-gates.js`, `server/services/reminder-24h-channel.js`, `server/services/appointment-reminders.js`, `server/routes/notifications.js`):
+- `GATE_REMINDER_24H_ALWAYS_EMAIL` (`reminder24hAlwaysEmailLive()` in `server/config/feature-gates.js`, strict `'true'`, ships DARK by default, `$0/mo` within existing SendGrid plan): when off, 24-hour reminders and authenticated `GET/PUT /api/notifications/preferences` stay byte-identical. When `'true'`, promotes the default 24-hour reminder channel from `'sms'` to `'both'` (Text + Email) when SMS is enabled and the account carries a deliverable email on file, rechecking promoted preferences under the customer-comms lock before sending while honoring `service_reminder_24h=false`, `sms_enabled=false`, `email_enabled=false`, explicit Text opt-outs (`service_reminder_24h_channel_explicit=true`), App (`'push'`) choices, unreadable preferences, and global email suppressions. No public routes added or modified.

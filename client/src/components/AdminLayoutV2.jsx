@@ -1,3 +1,5 @@
+import { forgetPhoneLists, switchPhoneTab } from "../hooks/usePhoneListReturn";
+import { beginTabTiming, useTabTimingSession } from "../hooks/useMobileTabTiming";
 import { clearStaffDeviceData, getAdminAuthToken, notifyServerLogout, releaseWebPushOnSignOut } from "../lib/adminAuth";
 import { IntelligenceBarPageDataProvider } from '../hooks/useIntelligenceBarPageData';
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/ScheduleSaveNotice';
@@ -21,8 +23,8 @@ import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
 import { prepareInAppReader } from "../lib/tapToPay";
 import { onInAppAlertTap, registerInAppPush } from "../native/wavesAdminPush";
 import { registerSaveCardRelay } from "../native/wavesAdminSaveCard";
-import { cn } from "./ui/cn";
 import { Button } from "./ui";
+import { AdminMobileTitleContext } from "./admin/AdminMobileTitleContext";
 import {
   Search,
   Sparkles,
@@ -31,10 +33,13 @@ import useIsMobile from "../hooks/useIsMobile";
 import { refetchFlags, useFeatureFlag } from "../hooks/useFeatureFlag";
 import { trackAdminPageView, markUsageSource } from "../lib/adminUsage";
 import {
+  ADMIN_NAV_ITEMS,
   getAdminMobileTabs,
+  getAdminWorkspaceSelection,
   isAdminNavItemActive,
   isPathAdminOnly,
 } from "../config/adminNavigation";
+import "../styles/admin-waves.css";
 import NotificationBell from "./NotificationBell";
 import useUnreadConversations from "../hooks/useUnreadConversations";
 import GlobalCommandPalette from "./admin/GlobalCommandPalette";
@@ -111,9 +116,12 @@ function MobileTabLinks({ role, location, navigate, unreadConversations }) {
     return (
       <Link
         key={path}
-        to={path}
+        to={role === "admin" && item.id === "schedule" && !active ? "/admin/dispatch?tab=schedule" : path}
+        state={active ? null : { returnTab: item.id }}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          switchPhoneTab(active);
+          beginTabTiming(active ? null : item.id);
           // Same stale-mark guard as the sidebar: a no-op re-tap
           // fires no route change and must not leave a mark.
           if (`${location.pathname}${location.search}` !== path) {
@@ -125,13 +133,8 @@ function MobileTabLinks({ role, location, navigate, unreadConversations }) {
           }
         }}
         aria-current={active ? "page" : undefined}
-        className={cn(
-          "flex-1 flex flex-col items-center justify-center gap-[3px] select-none no-underline",
-        )}
+        className="admin-mobile-tab flex-1 flex flex-col items-center justify-center gap-[3px] select-none no-underline"
         style={{
-          color: active
-            ? "var(--text-primary)"
-            : "var(--text-tertiary)",
           minHeight: 44,
         }}
       >
@@ -152,7 +155,7 @@ function MobileTabLinks({ role, location, navigate, unreadConversations }) {
           style={{
             fontSize: 14,
             lineHeight: 1.1,
-            letterSpacing: "0.02em",
+            letterSpacing: "-0.01em",
             fontWeight: 500,
           }}
         >
@@ -162,6 +165,37 @@ function MobileTabLinks({ role, location, navigate, unreadConversations }) {
       </Link>
     );
   });
+}
+
+function useWorkspaceViewport(location) {
+  const isMobile = useIsMobile();
+  if (!isMobile) return { isMobile, phoneTitle: "" };
+  const phoneTitle = location.pathname === "/admin/more"
+    ? ADMIN_NAV_ITEMS.more.label
+    : ADMIN_NAV_ITEMS[getAdminWorkspaceSelection(location).itemId]?.label || "";
+  return { isMobile, phoneTitle };
+}
+
+function MobilePageTitle({ title }) {
+  return (
+    <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center" }}>
+      {title ? <span className="admin-mobile-title">{title}</span> : null}
+    </div>
+  );
+}
+
+function WorkspaceOutlet({ user, unreadConversations, phoneTitle, isMobile }) {
+  const location = useLocation();
+  const navigation = useNavigationType();
+  const phoneLists = Boolean(isMobile && user?.id && user.role === "admin");
+  const returnTab = navigation === "PUSH" ? location.state?.returnTab : null;
+  useTabTimingSession(user?.id);
+  return (
+    <AdminMobileTitleContext.Provider value={phoneTitle}>
+      <Outlet context={{ user, unreadConversations, phoneLists, returnTab }} />
+      <ScheduleSaveNotice />
+    </AdminMobileTitleContext.Provider>
+  );
 }
 
 function AdminCallScreenPopSlot({ sessionReady, user, isMobile }) {
@@ -178,7 +212,7 @@ export default function AdminLayoutV2() {
   const navigate = useNavigate();
   const location = useLocation();
   const navigationType = useNavigationType();
-  const isMobile = useIsMobile();
+  const { isMobile, phoneTitle } = useWorkspaceViewport(location);
   // Field navigation lock (TechNavigationLock, mounted in App outside the
   // router): while a visit action is in flight on /admin/today, the field
   // shell disables its own links; the admin shell's sidebar, tab bar, palette
@@ -276,9 +310,7 @@ export default function AdminLayoutV2() {
   // position. "instant" opts out of the shell's smooth scroll-behavior —
   // animating across a route change is disorienting.
   const mainRef = useRef(null);
-  useEffect(() => {
-    mainRef.current?.scrollTo({ top: 0, behavior: "instant" });
-  }, [location.pathname]);
+  useEffect(() => { mainRef.current?.scrollTo({ top: 0, behavior: "instant" }); }, [location.pathname]);
 
   // First-party usage beacon (Settings → Portal Usage). Fire-and-forget,
   // dedup'd inside the lib; PostHog is banned from /admin so this is the
@@ -309,6 +341,7 @@ export default function AdminLayoutV2() {
     clearStaffDeviceData();
     clearEmailDrafts();
     clearLastAdminRoutes();
+    forgetPhoneLists();
     clearScheduleSaveNotices();
     localStorage.removeItem("waves_admin_token");
     localStorage.removeItem("waves_admin_user");
@@ -363,6 +396,7 @@ export default function AdminLayoutV2() {
       {/* Mobile top bar — only visible below breakpoint */}
       {isMobile && (
         <div
+          className="admin-mobile-topbar"
           {...fieldHold}
           style={{
             position: "fixed",
@@ -370,11 +404,9 @@ export default function AdminLayoutV2() {
             left: 0,
             right: 0,
             height: "calc(52px + env(safe-area-inset-top))",
-            background: "var(--surface-primary)",
-            borderBottom: "1px solid var(--border-default)",
             display: "flex",
             alignItems: "center",
-            gap: 10,
+            gap: 8,
             paddingTop: "env(safe-area-inset-top)",
             paddingLeft: "max(8px, env(safe-area-inset-left))",
             paddingRight: "max(8px, env(safe-area-inset-right))",
@@ -383,20 +415,20 @@ export default function AdminLayoutV2() {
         >
           {/* No menu button: on a phone the Settings tab is the one full menu
               (owner 2026-10-29), so the top bar keeps search, Ask and the bell. */}
-          <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 24, marginLeft: 8 }} />
-          <div style={{ flex: 1 }} />
-          <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="!px-3"><Search size={20} aria-hidden /></Button>
+          <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 38, width: "auto", marginLeft: 4, flexShrink: 0 }} />
+          <MobilePageTitle title={phoneTitle} />
+          <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><Search size={20} aria-hidden /></Button>
           <button
             type="button"
+            className="admin-mobile-topbar-action"
             onClick={openPalette}
             aria-label="Ask Waves"
             style={{
               background: "none",
               border: "none",
-              color: "var(--text-primary)",
               width: 44,
               height: 44,
-              borderRadius: 6,
+              borderRadius: 10,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -417,6 +449,7 @@ export default function AdminLayoutV2() {
       {!isMobile && (
         <aside
           id="admin-sidebar"
+          className="admin-sidebar-waves"
           {...fieldHold}
           style={{
             width: 240,
@@ -459,7 +492,7 @@ export default function AdminLayoutV2() {
         ref={mainRef}
       >
         {canRenderRoute ? (
-          <><Outlet context={{ user }} /><ScheduleSaveNotice /></>
+          <WorkspaceOutlet isMobile={isMobile} user={user} unreadConversations={unreadConversations} phoneTitle={phoneTitle} />
         ) : (
           <div role={authStatus === "error" ? "alert" : "status"}>
             {authStatus === "error"

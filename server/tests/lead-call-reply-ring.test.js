@@ -67,6 +67,7 @@ jest.mock('../models/db', () => mockDb);
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../config/feature-gates', () => ({
   isEnabled: (key) => key === 'currentCustomerQuoteText' && mockState.quoteGate,
+  leadCallFallbackLive: () => false,
 }));
 const mockBridge = jest.fn(async () => ({ callSid: 'CA-ring', callLogId: 'log-1' }));
 const mockInsertRow = jest.fn(async () => 'log-1');

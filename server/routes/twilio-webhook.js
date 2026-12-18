@@ -453,14 +453,10 @@ router.post('/sms', async (req, res) => {
     // automations (reschedule, lead intake, estimator).
     const quietReaction = smsReaction && (isQuietSmsReaction(Body)
       || await isAffirmativeReactionToAutomatedText(Body, From, To));
-    // Hoisted from the AI-reply section: the reaction path below needs it too.
-    const AI_ASSISTANT_NUMBER = '+18559260203';
-    const toClean = (To || '').replace(/\D/g, '');
-    const isAiNumber = toClean === '18559260203' || toClean === '8559260203' || To === AI_ASSISTANT_NUMBER;
-
-    // Try to match sender to a single active customer. Twilio sends E.164,
-    // while older customer rows may still have local formatting.
-    const customer = await findSingleCustomerByPhone(From);
+    const isAiNumber = ['18559260203', '8559260203'].includes((To || '').replace(/\D/g, ''));
+    const onSiteComms = require('../services/onsite-contact-comms');
+    const { customer, standaloneReply } = await onSiteComms.resolveInboundCustomerOrStandalone(db, { fromPhone: From, toPhone: To, body: Body, findCustomer: findSingleCustomerByPhone })
+      .catch((err) => { sourcePersistenceFailed = true; throw err; });
 
     // Event-driven health rescore on a hot inbound signal (competitor mention,
     // cancellation, price complaint). Fire-and-forget so it never delays the
@@ -582,7 +578,7 @@ router.post('/sms', async (req, res) => {
       // THIS message only; the number's earlier unknown thread is kept
       // (codex #6268 r14).
       preserveUnknownThread: customer?.sharedPhoneLinked === true,
-      channel: 'sms',
+      channel: 'sms', ...onSiteComms.standaloneTouchpointPatch(standaloneReply),
       ourEndpointId: To,
       contactPhone: From,
       direction: 'inbound',
@@ -597,7 +593,7 @@ router.post('/sms', async (req, res) => {
       // Loud reactions are typed as ordinary inbound so the unanswered digest
       // and completion guard count them (codex r3).
       messageType: recruitingReply ? 'job_applicant_reply' : (quietReaction ? 'sms_reaction' : undefined),
-      metadata: { location: numberConfig?.label, numberType: numberConfig?.type, ...(courtesyOnly ? { courtesyOnly: true } : {}), ...(recruitingReply ? { job_application_id: recruitingReply.applicationId } : {}) },
+      metadata: { location: numberConfig?.label, numberType: numberConfig?.type, ...onSiteComms.standaloneMetadataPatch(standaloneReply), ...(courtesyOnly ? { courtesyOnly: true } : {}), ...(recruitingReply ? { job_application_id: recruitingReply.applicationId } : {}) },
     }).catch(() => {});
 
     sourcePersistenceFailed = !inboundTouchpoint?.message?.id;
@@ -1062,7 +1058,7 @@ router.post('/sms', async (req, res) => {
           locationId: numberConfig.locationId,
           source: numberConfig.type,
           domain: numberConfig.domain,
-          media: inboundMedia,
+          media: inboundMedia, ...onSiteComms.standaloneMetadataPatch(standaloneReply),
         }),
       }).catch(() => {});
       if (!quietReaction) {
@@ -1097,7 +1093,7 @@ router.post('/sms', async (req, res) => {
         // text — codex #4053 r2 P2); quiet ones stay silent everywhere.
         if (numberConfig.type === 'tech_line') {
           await require('../services/tech-line').notifyTechLineText({
-            lineNumber: To, from: From, body: Body, customer, mediaCount: inboundMedia.length,
+            lineNumber: To, from: From, body: Body, customer, mediaCount: inboundMedia.length, standaloneReply,
           }).catch((e) => logger.warn(`[tech-line] reaction notify failed: ${e.message}`));
         }
       }
@@ -1123,12 +1119,8 @@ router.post('/sms', async (req, res) => {
       // sms_log-backed unread counts agree with the unified messages row.
       ...((courtesyOnly || unifiedAlreadyRead || solicitationEnforced) ? { is_read: true } : {}),
       metadata: JSON.stringify({
-        ...solicitationMeta,
-        locationId: numberConfig.locationId,
-        source: numberConfig.type,
-        domain: numberConfig.domain,
-        media: inboundMedia,
-        ...(courtesyOnly ? { courtesyOnly: true } : {}),
+        ...solicitationMeta, locationId: numberConfig.locationId, source: numberConfig.type, domain: numberConfig.domain,
+        media: inboundMedia, ...onSiteComms.standaloneMetadataPatch(standaloneReply), ...(courtesyOnly ? { courtesyOnly: true } : {}),
       }),
     }).returning(['id', 'created_at']).catch(() => {
       sourcePersistenceFailed = true;
@@ -1189,6 +1181,7 @@ router.post('/sms', async (req, res) => {
     // Keep both source rows, then stop before lead creation, quoting,
     // notifications or any auto-reply. This also covers tracking/tech lines.
     if (solicitationEnforced && !tagReleased) return res.type('text/xml').send('<Response></Response>');
+    if (standaloneReply) { res.type('text/xml').send('<Response></Response>'); void ringInboundNotifications({ customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, standaloneReply, skipLeadDraft: true, skipHouseholdLink: true, allowTrackingLines: true }); return; }
 
     // Test answer in the customer's language (GATE_SMS_ANY_LANGUAGE_TRIAL, read inside; its own
     // gate): registered here, right after the source row is kept and before any consuming branch
@@ -1406,7 +1399,7 @@ router.post('/sms', async (req, res) => {
     if ((numberConfig.type === 'domain_tracking' || numberConfig.type === 'van_tracking') && !customer && !staffSender && !smsReaction && !courtesyOnly && (Body || inboundMedia.length)) {
       try {
         await require('../services/sms-reply-alert-delivery').ringTrackingLineTextBell({
-          From,
+          From, To,
           MessageSid,
           source: numberConfig.domain || 'van wrap',
           message: Body,
@@ -1502,11 +1495,8 @@ router.post('/sms', async (req, res) => {
     res.type('text/xml').send('<Response></Response>');
     setImmediate(() => { void (async () => {
      try {
-    await ringInboundNotifications({
-      customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
-      To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry,
-      leadPreference: intakeLeadPreference,
-    });
+    await ringInboundNotifications({ customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, leadPreference: intakeLeadPreference });
+    void require('../services/cold-text-auto-reply').maybeSendColdTextAutoReply({ from: From, to: To, body: Body, customer, complianceEligible, knownCallerRecord, knownCallerLookupFailed, staffSender, smsReaction, courtesyOnly, complianceCommand, solicitation, solicitationEnforced, recruitingReply, recruitingLedgerEvidence, recruitingLedgerLookupFailed, mediaCount: inboundMedia.length, smsLogEntry });
 
     // Van wrap tracking — new lead flow
     if (numberConfig.type === 'tracking' && !staffSender) {
@@ -2210,7 +2200,7 @@ async function ringKnownCustomerBell({ customer, From, MessageSid, Body, mediaCo
 }
 
 function scheduleRichLeadDraftIfEnabled(ctx) {
-  if (process.env.GATE_SMS_RICH_LEAD_DRAFTS === 'true') require('../services/sms-rich-lead-drafter').maybeScheduleRichLeadDraft(ctx);
+  if (!ctx.skipLeadDraft && process.env.GATE_SMS_RICH_LEAD_DRAFTS === 'true') require('../services/sms-rich-lead-drafter').maybeScheduleRichLeadDraft(ctx);
 }
 
 // Single shared post-ack inbound notification path used by the main POST /sms
@@ -2221,7 +2211,7 @@ function scheduleRichLeadDraftIfEnabled(ctx) {
 async function ringInboundNotifications(ctx) {
   const {
     customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
-    To, From, MessageSid, Body, mediaCount = 0, smsLogEntry, leadPreference, skipAiLine = false,
+    To, From, MessageSid, Body, mediaCount = 0, smsLogEntry, leadPreference, skipAiLine = false, standaloneReply,
   } = ctx;
   if (skipAiLine && isAiNumber) return;
   const hasContent = Boolean(Body || mediaCount);
@@ -2231,7 +2221,7 @@ async function ringInboundNotifications(ctx) {
   try {
     let knownInboundNotified = await require('../services/sms-reply-alert-delivery').ringUnknownOfficeText({
       customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
-      To, From, MessageSid, message: Body, mediaCount,
+      To, From, MessageSid, message: Body, mediaCount, skipHouseholdLink: ctx.skipHouseholdLink, allowTrackingLines: ctx.allowTrackingLines,
     });
     if (customer && ringable && TWILIO_NUMBERS.isCustomerFacingSmsLine(numberConfig, To)) {
       knownInboundNotified = await ringKnownCustomerBell({
@@ -2240,7 +2230,7 @@ async function ringInboundNotifications(ctx) {
     }
     if (lineType === 'tech_line' && ringable) {
       await require('../services/tech-line').notifyTechLineText({
-        lineNumber: To, from: From, body: Body, customer, mediaCount,
+        lineNumber: To, from: From, body: Body, customer, mediaCount, standaloneReply,
       }).catch((e) => logger.warn(`[tech-line] text notify failed: ${e.code || e.name || 'error'}`));
     }
     const repeatUnknownSender = await isRepeatUnknownSender({ customer, hasContent, smsLogEntry, From, MessageSid });

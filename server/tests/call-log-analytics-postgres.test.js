@@ -1,7 +1,7 @@
 /**
  * Real PostgreSQL proof for call-log list helpers. Creates and drops one
  * task-private schema; all rows are synthetic. Opt in with
- * CALL_ANALYTICS_TEST_DATABASE_URL pointing at local PostgreSQL 16.
+ * CALL_ANALYTICS_TEST_DATABASE_URL pointing at local PostgreSQL 16–18.
  */
 const connection = process.env.CALL_ANALYTICS_TEST_DATABASE_URL;
 const describePg = connection ? describe : describe.skip;
@@ -16,7 +16,7 @@ const { whereNotSandboxCall } = require('../services/voice-agent/relay-protocol'
 
 jest.setTimeout(30000);
 
-describePg('call-log analytics SQL (PostgreSQL 16)', () => {
+describePg('call-log analytics SQL (PostgreSQL 16–18)', () => {
   const schema = `call_analytics_${process.pid}_${Date.now()}`;
   const now = new Date('2026-11-18T17:00:00.000Z');
   const month = currentETMonthWindow(now);
@@ -27,7 +27,7 @@ describePg('call-log analytics SQL (PostgreSQL 16)', () => {
     if (!['localhost', '127.0.0.1', '::1'].includes(url.hostname)) throw new Error('Test URL must point to local PostgreSQL');
     setup = knexFactory({ client: 'pg', connection, pool: { min: 0, max: 1 } });
     const version = Number((await setup.raw("SELECT current_setting('server_version_num')::int AS version")).rows[0].version);
-    if (version < 160000 || version >= 170000) throw new Error(`Expected PostgreSQL 16, got ${version}`);
+    if (version < 160000 || version >= 190000) throw new Error(`Expected PostgreSQL 16–18, got ${version}`);
     await setup.raw('CREATE SCHEMA ??', [schema]);
     db = knexFactory({ client: 'pg', connection, searchPath: [schema], pool: { min: 0, max: 3 } });
     await db.schema.createTable('call_log', (t) => {

@@ -227,7 +227,7 @@ describe('pest-control pricing hardening', () => {
       scaleKey: 'regular_standalone',
       price: 239,
       footprintBracket: '<2501',
-      margin: 0.692,
+      margin: 0.619,
     }));
     expect(pricePestInitialRoach({ footprint: 2501 }, { roachType: 'regular', standalone: true }).price).toBe(289);
 

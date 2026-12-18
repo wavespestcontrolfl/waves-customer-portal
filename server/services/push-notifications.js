@@ -415,9 +415,9 @@ class PushNotificationService {
     return claimLost && !stats.sent ? { ...stats, reason: 'push_in_flight' } : stats;
   }
 
-  // adminOnly: admin-role devices only (GATE_TECH_LOGIN_PRIVACY callers); the
-  // default reaches every staff device, technicians included, as before.
-  async sendToAdmins(notification, { adminOnly = false } = {}) {
+  // Fail closed to admin-role devices by default so admin alerts never leak to
+  // technicians unless a caller explicitly opts in with { adminOnly: false }.
+  async sendToAdmins(notification, { adminOnly = true } = {}) {
     const subs = await staffMfaPushFilter(db('push_subscriptions as ps')
       .join('technicians as t', 'ps.admin_user_id', 't.id')
       .where({ 'ps.active': true, 't.active': true })

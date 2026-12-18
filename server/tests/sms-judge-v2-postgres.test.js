@@ -36,7 +36,7 @@ jest.setTimeout(120000);
     await database.raw('CREATE SCHEMA ??', [schema]);
     await database.raw(`CREATE TABLE sms_log (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid, direction text, message_type text, status text,
-      message_body text, metadata jsonb, created_at timestamptz NOT NULL DEFAULT now())`);
+      from_phone text, to_phone text, message_body text, metadata jsonb, created_at timestamptz NOT NULL DEFAULT now())`);
     await database.raw(`CREATE TABLE message_drafts (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid, inbound_message text, draft_response text, intent text,
       context_summary text, facts_block text, created_at timestamptz NOT NULL DEFAULT now(), sms_log_id uuid, status text,
@@ -68,12 +68,18 @@ jest.setTimeout(120000);
   async function seedPair() {
     const customerId = randomUUID();
     const t0 = new Date(Date.now() - 30 * HOUR);
-    const [inbound] = await database('sms_log').insert({ customer_id: customerId, direction: 'inbound', message_type: 'inbound', status: 'received', message_body: 'Hi', created_at: t0 }).returning('id');
+    const [inbound] = await database('sms_log').insert({
+      customer_id: customerId, direction: 'inbound', message_type: 'inbound', status: 'received',
+      from_phone: '+19415550101', to_phone: '+19412975749', message_body: 'Hi', created_at: t0,
+    }).returning('id');
     const [draft] = await database('message_drafts').insert({
       customer_id: customerId, inbound_message: 'Can you confirm Friday?', draft_response: 'Friday works.', intent: 'GENERAL',
       status: 'shadow', sms_log_id: inbound.id, created_at: new Date(t0.getTime() + 60000), prompt_version: 'house_voice_v12',
     }).returning('id');
-    await database('sms_log').insert({ customer_id: customerId, direction: 'outbound', message_type: 'manual', status: 'sent', message_body: 'Yes, Friday.', created_at: new Date(t0.getTime() + 600000) });
+    await database('sms_log').insert({
+      customer_id: customerId, direction: 'outbound', message_type: 'manual', status: 'sent',
+      from_phone: '+19412975749', to_phone: '+19415550101', message_body: 'Yes, Friday.', created_at: new Date(t0.getTime() + 600000),
+    });
     return draft.id;
   }
 

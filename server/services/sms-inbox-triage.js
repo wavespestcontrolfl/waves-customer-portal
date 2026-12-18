@@ -84,6 +84,7 @@ async function resolvePeerInboundTargets(db, {
   phone = null,
   readBefore,
   isTechnician = false,
+  standaloneOnly = false,
 } = {}) {
   // Office-only triage: technicians have restricted billing/thread visibility
   // and must never auto-clear office inbox state or unread bells.
@@ -102,14 +103,18 @@ async function resolvePeerInboundTargets(db, {
   const projection = canonicalSmsAddressProjectionSql({
     messageAlias: 'm', conversationAlias: 'c', customerAlias: 'cu', legacyAlias: 'legacy',
   });
-  const rows = await db('messages as m')
+  const q = db('messages as m')
     .join('conversations as c', 'c.id', 'm.conversation_id')
     .leftJoin('customers as cu', 'cu.id', 'c.customer_id')
     .joinRaw(`LEFT JOIN LATERAL (${legacyLink}) legacy ON true`)
     .where({ 'm.channel': 'sms', 'm.direction': 'inbound' })
     .where('m.created_at', '<=', readBefore)
-    .whereRaw(`${projection.peerSql} = ?`, [peerKey])
-    .select('m.id', 'm.conversation_id', 'm.is_read');
+    .whereRaw(`${projection.peerSql} = ?`, [peerKey]);
+  if (standaloneOnly) {
+    q.whereNull('c.customer_id')
+      .whereRaw("(COALESCE(c.metadata->>'standalone_contact', 'false') = 'true' OR COALESCE(m.metadata->>'standalone_contact', 'false') = 'true' OR COALESCE(m.metadata->>'onsite_contact', 'false') = 'true')");
+  }
+  const rows = await q.select('m.id', 'm.conversation_id', 'm.is_read');
 
   const messageIds = rows.filter((r) => !r.is_read).map((r) => r.id).filter(Boolean);
   const convIds = [...new Set([
@@ -119,13 +124,15 @@ async function resolvePeerInboundTargets(db, {
   return { messageIds, conversationIds: convIds };
 }
 
-async function resolvePinnedConversationIdsForPeer(db, peerKey, started) {
+async function resolvePinnedConversationIdsForPeer(db, peerKey, started, standaloneOnly = false) {
   if (!peerKey) return [];
   const contactKeySql = phoneIdentitySql('c.contact_phone');
   const customerKeySql = phoneIdentitySql('cu.phone');
-  const rows = await db('conversations as c')
+  const q = db('conversations as c')
     .leftJoin('customers as cu', 'cu.id', 'c.customer_id')
-    .where('c.channel', 'sms')
+    .where('c.channel', 'sms');
+  if (standaloneOnly) q.whereNull('c.customer_id').whereRaw("COALESCE(c.metadata->>'standalone_contact', 'false') = 'true'");
+  const rows = await q
     .where((b) => {
       b.where((peer) => {
         peer.whereRaw("jsonb_typeof(c.metadata->'inbox_peer_triage'->?) = 'object'", [peerKey])
@@ -182,11 +189,11 @@ async function clearThreadAfterHumanReply(opts = {}) {
   const started = parseBoundaryDate(cfg.sendStartedAt, new Date());
   const readBefore = inclusiveScreenBoundary(cfg.replyToCreatedAt, started);
   const target = await resolvePeerInboundTargets(cfg.db, {
-    conversationIds: cfg.conversationIds, phone: cfg.phone, readBefore, isTechnician: isTech,
+    conversationIds: cfg.conversationIds, phone: cfg.phone, readBefore, isTechnician: isTech, standaloneOnly: cfg.standaloneOnly === true,
   });
   const peerKey = cfg.phone ? phoneIdentityKey(cfg.phone) : '';
   const pinnedConvIds = (!isTech && peerKey)
-    ? await resolvePinnedConversationIdsForPeer(cfg.db, peerKey, started)
+    ? await resolvePinnedConversationIdsForPeer(cfg.db, peerKey, started, cfg.standaloneOnly === true)
     : [];
   const targetConvIds = [...new Set([...target.conversationIds, ...pinnedConvIds])];
   if (!target.messageIds.length && !targetConvIds.length) {
@@ -531,7 +538,7 @@ async function handleConversationTriagePost(req, res, next) {
 }
 
 async function maybeClearInboxAfterRouteSend(req, {
-  realProviderSend, likeTarget, barPins, to, customerId, sendStartedAt, isTechnician, logger,
+  realProviderSend, likeTarget, barPins, to, customerId, sendStartedAt, isTechnician, standaloneOnly = false, logger,
 } = {}) {
   return maybeClearAfterHumanSend({
     realProviderSend: Boolean(realProviderSend && !likeTarget),
@@ -543,6 +550,7 @@ async function maybeClearInboxAfterRouteSend(req, {
     adminUserId: req.technicianId || null,
     role: req.techRole,
     isTechnician: Boolean(isTechnician),
+    standaloneOnly: Boolean(standaloneOnly),
     logger,
   });
 }

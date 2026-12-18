@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useId } from 'react';
 import { createPortal } from 'react-dom';
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
 import useModalFocus from '../hooks/useModalFocus';
+import useOptionalNavigate, { navigateSpaOrFallback } from '../hooks/useOptionalNavigate';
 import { useBiometricLock } from './BiometricGate';
 import { ensurePushSubscription, isPushEnabled, syncPushSubscription } from '../lib/push-subscribe.js';
 import { isNativeApp, nativePushConnectionState, nativePushPermissionState, requestNativePushPermission } from '../native/nativePush.js';
@@ -15,6 +16,9 @@ import AuthenticatedCallAudio from './admin/AuthenticatedCallAudio';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const PUSH_RECEIVED_MESSAGE = 'waves:push-received';
+const isBellPanelVisible = (open, biometricLocked) => open && !biometricLocked;
+const redirectDocumentHref = (url) => { window.location.href = url; };
+const runWhenVisible = (fn) => () => { if (document.visibilityState !== 'hidden') fn(); };
 
 // Local, unverified role hint from the staff JWT — gates nothing
 // security-sensitive (same pattern as push-subscribe.js): the server
@@ -581,6 +585,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   const [pushEnabling, setPushEnabling] = useState(false);
   const [pushError, setPushError] = useState(null);
   const biometricLocked = useBiometricLock();
+  const routerNavigate = useOptionalNavigate();
   const pushPromptRequested = useRef(false);
   const bellRef = useRef(null);
   const panelRef = useRef(null);
@@ -658,9 +663,11 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   };
 
   useEffect(() => {
+    if (biometricLocked) return undefined;
     countActiveRef.current = true;
-    fetchCount();
-    const iv = setInterval(fetchCount, 30000);
+    const poll = runWhenVisible(fetchCount);
+    poll();
+    const iv = setInterval(poll, 30000);
     const onVisible = () => { if (document.visibilityState === 'visible') fetchCount(); };
     const onPushReceived = (event) => {
       if (event.data?.type === PUSH_RECEIVED_MESSAGE && document.visibilityState === 'visible') fetchCount();
@@ -681,7 +688,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
       document.removeEventListener('visibilitychange', onVisible);
       serviceWorker?.removeEventListener?.('message', onPushReceived);
     };
-  }, [type, customerId, nativeCustomer]);
+  }, [type, customerId, nativeCustomer, biometricLocked]);
 
   // Close on click outside. The panel is portaled to document.body, so it
   // is NOT a DOM descendant of the bell wrapper — check both refs.
@@ -698,7 +705,8 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   // Preserve the page's scroll offset while the customer panel is open.
   // A bare body overflow lock turns body into a new iOS scroll container and
   // can make the sticky portal header disappear when opened mid-scroll.
-  useLockBodyScroll(open && type !== 'admin', { preserveSticky: true });
+  const panelVisible = isBellPanelVisible(open, biometricLocked);
+  useLockBodyScroll(panelVisible && type !== 'admin', { preserveSticky: true });
 
   // Self-heal the push link on load and on PWA resume (admin only). iOS
   // Safari rotates/drops push endpoints, and the server deactivates a
@@ -747,12 +755,10 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     }
   }, [open, type]);
 
-  // Open a notification's link with a full page load (server-owned links and
-  // request cards must re-read their data).
-  const openLink = (href) => {
-    setOpen(false);
-    window.location.href = href;
-  };
+  // Prefer SPA router navigation for same-origin app routes so tapping a
+  // notification does not reload the document or re-lock Face ID; external
+  // URLs and server-handled paths (/api, /l, /r) keep document navigation.
+  const openLink = (href) => { setOpen(false); navigateSpaOrFallback(routerNavigate, href, redirectDocumentHref); };
 
   const handleEnablePush = async () => {
     setPushEnabling(true);
@@ -884,7 +890,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   // bell on close (same as the other portal dialogs). Merge its ref with the
   // existing panelRef (used for outside-click detection) since only one of
   // the mobile/desktop panels renders at a time.
-  const dialogFocusRef = useModalFocus(open, () => setOpen(false));
+  const dialogFocusRef = useModalFocus(panelVisible, () => setOpen(false));
   const attachPanelRef = (node) => {
     panelRef.current = node;
     dialogFocusRef.current = node;
@@ -918,8 +924,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     e.stopPropagation();
     e.preventDefault();
     if (!n.read_at) await markRead(n.id);
-    setOpen(false);
-    window.location.href = report;
+    openLink(report);
   };
 
   const markRead = async (id) => {
@@ -1359,7 +1364,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
           (backdrop-filter), which makes it the containing block for fixed
           descendants — rendered in place, the panel would collapse to the
           header's box instead of covering the viewport. */}
-      {open && createPortal(
+      {panelVisible && createPortal(
         isMobile ? (
           // Customer: floating glass sheet (data-glass="modal" picks up the
           // liquid-glass material from glass-theme.css — same idiom as the

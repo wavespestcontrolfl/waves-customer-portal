@@ -81,44 +81,109 @@ async function raiseFirstVisitRequestBell({ estimate, request, trx }) {
     dedupeKey: `${KEY_PREFIX}${estimate.id}`,
     dedupeOpenOnly: true,
     detail,
-    metadata: { estimateId: String(estimate.id), source: 'estimate_first_visit_request' },
+    metadata: { estimateId: String(estimate.id), source: 'estimate_first_visit_request', preferredWhen: when, ...(note ? { preferredNote: note } : {}) },
   });
   if (!filed || filed.id == null || filed.suppressed === true) throw new Error('first-visit request bell was not written');
   return { deduped: filed.deduped === true };
 }
 
-// Why the estimate no longer takes a request (so its open bell is done), or null while it is open. `now` is the pass's clock.
-function settledReason(row, now) {
+function acceptedModeForRow(row) {
+  const saved = String(row?.accepted_service_mode || '').trim().toLowerCase();
+  if (saved === 'one_time' || saved === 'recurring') return saved;
+  return (Number(row?.monthly_total || 0) > 0 || Number(row?.annual_total || 0) > 0) ? 'recurring' : 'one_time';
+}
+function parseEstData(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(String(raw)); } catch { return null; }
+}
+function extractBellRequestContext(open) {
+  const meta = (open.metadata && typeof open.metadata === 'object') ? open.metadata : {};
+  const oldDetail = String(open.detail || '');
+  return {
+    meta,
+    when: meta.preferredWhen || oldDetail.match(/Preferred days and time:\s*([^\n.]+)/)?.[1]?.trim() || 'their requested days',
+    note: meta.preferredNote || oldDetail.match(/Their note:\s*“([^”\n]+)”/)?.[1]?.trim() || '',
+  };
+}
+async function refreshAcceptedRequestBell(trx, key, row) {
+  const open = await trx('notifications').where({ recipient_type: 'admin' }).whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' = ?", [key]).whereRaw("metadata->>'acceptedRefreshed' IS DISTINCT FROM 'true'")
+    .forUpdate().first('id', 'detail', 'metadata');
+  if (!open) return;
+  const { when, note } = extractBellRequestContext(open);
+  const detail = [
+    `${row.customer_name || 'The customer'} approved this multi-hour estimate and still needs a dedicated block scheduled.`,
+    `Preferred days and time: ${when}.`, note ? `Their note: “${note}”` : null, `Estimate: /admin/estimates?estimateId=${row.id}`,
+  ].filter(Boolean).join('\n');
+  await trx('notifications').where({ id: open.id }).whereNull('done_at').update({
+    body: `Estimate approved; prefers ${when}. Call to schedule their multi-hour block.`, detail,
+    metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ acceptedRefreshed: true })]),
+  });
+}
+function acceptedMultiHourPending(row, hasLiveVisit) {
+  if (hasLiveVisit) return false;
+  if (parseEstData(row?.estimate_data)?.multiHourOfficeSchedule === true) return true;
+  return require('./pricing-engine/service-duration').evaluateMultiHourOfficeSchedule(row, null, { serviceMode: acceptedModeForRow(row) }).multiHourOfficeSchedule === true;
+}
+function settledReason(row, now, { hasLiveVisit = false } = {}) {
   if (!row) return 'estimate gone';
   if (row.archived_at) return 'estimate archived';
   const status = String(row.status || '').toLowerCase();
+  if (status === 'accepted') return acceptedMultiHourPending(row, hasLiveVisit) ? null : 'estimate accepted';
   if (status !== 'sent' && status !== 'viewed') return `estimate ${status || 'closed'}`;
   if (row.expires_at && new Date(row.expires_at) < now) return 'estimate expired';
   return null;
 }
-
-// Close the open request bell once its estimate is no longer open. The same settle pass the stuck and hot-view bells use: the key
-// set is read, each close re-reads the estimate under the per-key lock, and only while alert episodes are live (closeAdminAlertKeys
-// stamps autoCleared). Called from the scheduler's 5-minute estimate tick; never throws.
+async function hasLinkedCommittedVisit(trx, row) {
+  if (!row?.id) return false;
+  const rawLinked = parseEstData(row.estimate_data)?.scheduled_service_id;
+  const linkedSvcId = typeof rawLinked === 'string' && UUID_RE.test(rawLinked.trim()) ? rawLinked.trim() : null;
+  const q = require('./assessment-booking').excludeAssessmentBookings(
+    trx('scheduled_services as ss').leftJoin('services as sv', 'sv.id', 'ss.service_id').whereNull('ss.reservation_expires_at')
+      .where((s) => s.whereNull('ss.status').orWhereNotIn('ss.status', ['cancelled', 'canceled', 'rescheduled', 'skipped', 'no_show']))
+      .where((b) => b.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start')),
+    'ss', 'sv',
+  ).where(function () { this.where('ss.source_estimate_id', row.id); if (linkedSvcId) this.orWhere('ss.id', linkedSvcId); });
+  return Boolean(await q.first('ss.id'));
+}
+async function settleKeyPrefix(conn, episodes, prefix, now, evalRow, onKeys) {
+  const keys = await episodes.openAdminAlertKeys(conn, prefix);
+  if (onKeys) onKeys(keys.length);
+  let closedCount = 0;
+  for (const key of keys) {
+    const id = key.slice(prefix.length);
+    if (!UUID_RE.test(id)) continue;
+    const closed = await conn.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${key}`]);
+      const why = await evalRow(trx, key, id);
+      return why ? (Number(await episodes.closeAdminAlertKeys(trx, [key], why, { now, resolution: `${why.charAt(0).toUpperCase()}${why.slice(1)}` })) || 0) : 0;
+    });
+    if (closed > 0) closedCount += 1;
+  }
+  return closedCount;
+}
 async function closeSettledRequestBells({ now = new Date(), conn = require('../models/db') } = {}) {
   const result = { ran: false, open: 0, closed: 0 };
   try {
     if (!require('../config/feature-gates').alertEpisodesLive()) return result;
     result.ran = true;
     const episodes = require('./admin-alert-episodes');
-    const keys = await episodes.openAdminAlertKeys(conn, KEY_PREFIX);
-    result.open = keys.length;
-    for (const key of keys) {
-      const id = key.slice(KEY_PREFIX.length);
-      if (!UUID_RE.test(id)) continue;
-      const closed = await conn.transaction(async (trx) => {
-        await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${key}`]);
-        const why = settledReason(await trx('estimates').where({ id }).first('id', 'status', 'archived_at', 'expires_at'), now);
-        if (!why) return 0;
-        return Number(await episodes.closeAdminAlertKeys(trx, [key], why, { now, resolution: `${why.charAt(0).toUpperCase()}${why.slice(1)}` })) || 0;
-      });
-      if (closed > 0) result.closed += 1;
-    }
+    result.closed += await settleKeyPrefix(conn, episodes, KEY_PREFIX, now, async (trx, key, id) => {
+      const estRow = await trx('estimates').where({ id }).first('id', 'status', 'archived_at', 'expires_at', 'customer_id', 'customer_name', 'accepted_at', 'created_at', 'estimate_data', 'pricing_authority', 'show_one_time_option', 'accepted_service_mode', 'monthly_total', 'annual_total');
+      const isAccepted = String(estRow?.status || '').toLowerCase() === 'accepted';
+      const why = settledReason(estRow, now, { hasLiveVisit: isAccepted && estRow ? await hasLinkedCommittedVisit(trx, estRow) : false });
+      if (!why && isAccepted && estRow) await refreshAcceptedRequestBell(trx, key, estRow);
+      return why;
+    }, (n) => { result.open = n; });
+    result.closed += await settleKeyPrefix(conn, episodes, 'multihour-hold-unreachable:', now, async (trx, _key, id) => {
+      const estRow = await trx('estimates').where({ id }).first('id', 'status', 'archived_at', 'estimate_data');
+      const st = String(estRow?.status || '').toLowerCase();
+      if (!estRow) return 'estimate gone';
+      if (estRow.archived_at) return 'estimate archived';
+      if (st !== 'accepted') return `estimate ${st || 'closed'}`;
+      return (await hasLinkedCommittedVisit(trx, estRow)) ? 'visit booked' : null;
+    });
     return result;
   } catch (err) {
     require('./logger').warn(`[estimate-first-visit-request] settle pass failed: ${String(err?.code || err?.name || 'error').slice(0, 40)}`);
@@ -129,4 +194,5 @@ async function closeSettledRequestBells({ now = new Date(), conn = require('../m
 module.exports = {
   DAYS, WINDOWS, MAX_NOTE_CHARS, KEY_PREFIX,
   normalizeFirstVisitRequest, describeRequest, raiseFirstVisitRequestBell, settledReason, closeSettledRequestBells,
+  hasLinkedCommittedVisit, _test: { hasLinkedCommittedVisit },
 };

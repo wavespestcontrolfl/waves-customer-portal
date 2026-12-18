@@ -555,11 +555,124 @@ async function updateAutoSendMetadata(database, estimate, patch, status = estima
   return updated;
 }
 
+const cleanStr = (v) => String(v || '').trim();
+const normText = (v) => cleanStr(v).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const zip5 = (v) => (cleanStr(v).match(/\d{5}/) || [''])[0];
+
+function formatAddressParts(line1, line2, city, state, zip) {
+  const { normalizeUnitLine, splitStreetLineUnit, unitLineValueKey } = require('../utils/address-normalizer');
+  let street1 = cleanStr(line1);
+  let unit = normalizeUnitLine(line2);
+  if (street1 && unit) {
+    const inline = splitStreetLineUnit(street1);
+    if (inline.unit && unitLineValueKey(normalizeUnitLine(inline.unit)) === unitLineValueKey(unit)) {
+      street1 = inline.street;
+    } else if (street1.toLowerCase().includes(unit.toLowerCase())) {
+      unit = '';
+    }
+  }
+  const street = [street1, unit].filter(Boolean).join(' ');
+  const stateZip = [state, zip].map(cleanStr).filter(Boolean).join(' ');
+  return [street, cleanStr(city), stateZip].filter(Boolean).join(', ');
+}
+
+function fieldAgreesWithProperty(kind, visitVal, propVal) {
+  if (!cleanStr(visitVal)) return true;
+  if (!cleanStr(propVal)) return false;
+  if (kind === 'zip') return zip5(visitVal) === zip5(propVal);
+  if (kind === 'line1') {
+    const { parseDisplayAddress } = require('./lead-address-unverified');
+    const { splitStreetLineUnit } = require('../utils/address-normalizer');
+    const a = parseDisplayAddress(splitStreetLineUnit(visitVal).street || visitVal).street || normText(visitVal);
+    const b = parseDisplayAddress(splitStreetLineUnit(propVal).street || propVal).street || normText(propVal);
+    return Boolean(a && b && a === b);
+  }
+  return normText(visitVal) === normText(propVal);
+}
+
+function partialServiceAgreesWithProperty(visit, prop) {
+  const { premiseUnitKey } = require('../utils/address-normalizer');
+  const visitUnit = premiseUnitKey(visit.service_address_line1, visit.service_address_line2);
+  const propUnit = premiseUnitKey(prop.address_line1, prop.address_line2);
+  if (visitUnit && (!propUnit || visitUnit !== propUnit)) return false;
+  return fieldAgreesWithProperty('line1', visit.service_address_line1, prop.address_line1)
+    && fieldAgreesWithProperty('city', visit.service_address_city, prop.city)
+    && fieldAgreesWithProperty('state', visit.service_address_state, prop.state)
+    && fieldAgreesWithProperty('zip', visit.service_address_zip, prop.zip);
+}
+
+function joinPropertyUnits(cpLine1, cpLine2) {
+  const { normalizeUnitLine, splitStreetLineUnit, unitLineValueKey } = require('../utils/address-normalizer');
+  const u1 = normalizeUnitLine(splitStreetLineUnit(cleanStr(cpLine1)).unit);
+  const u2 = normalizeUnitLine(cpLine2);
+  if (u1 && u2 && unitLineValueKey(u1) === unitLineValueKey(u2)) return u2;
+  return [u1, u2].filter(Boolean).join(' ');
+}
+
+function visitDisplayAddress(visit) {
+  if (!visit) return '';
+  const { premiseUnitKey, splitStreetLineUnit } = require('../utils/address-normalizer');
+  const hasVisitUnit = Boolean(premiseUnitKey(visit.service_address_line1, visit.service_address_line2));
+  const visitLine1 = cleanStr(visit.service_address_line1);
+  const baseLine1 = visitLine1 || (splitStreetLineUnit(cleanStr(visit.cp_address_line1)).street || visit.cp_address_line1);
+  const hydratedUnit = hasVisitUnit
+    ? cleanStr(visit.service_address_line2)
+    : joinPropertyUnits(visit.cp_address_line1, visit.cp_address_line2);
+  const merged = formatAddressParts(
+    baseLine1,
+    hydratedUnit,
+    cleanStr(visit.service_address_city) || visit.cp_city,
+    cleanStr(visit.service_address_state) || visit.cp_state,
+    cleanStr(visit.service_address_zip) || visit.cp_zip,
+  );
+  if (merged) return merged;
+  return cleanStr(visit.address);
+}
+
+async function attachVisitPropertyAddresses(database, visits) {
+  const list = Array.isArray(visits) ? visits : [];
+  const propIds = [...new Set(list.filter((v) => v?.property_id).map((v) => String(v.property_id)))];
+  if (!propIds.length) return list;
+  const propQuery = typeof database === 'function' ? database('customer_properties') : null;
+  if (!propQuery || typeof propQuery.whereIn !== 'function' || typeof propQuery.select !== 'function') return list;
+  const propRows = await propQuery
+    .whereIn('id', propIds)
+    .select('id', 'address_line1', 'address_line2', 'city', 'state', 'zip');
+  const byId = new Map((Array.isArray(propRows) ? propRows : []).map((p) => [String(p.id), p]));
+  if (!byId.size) return list;
+  return list.map((v) => {
+    const prop = v?.property_id ? byId.get(String(v.property_id)) : null;
+    if (!prop || !partialServiceAgreesWithProperty(v, prop)) return v;
+    return {
+      ...v,
+      cp_address_line1: prop.address_line1,
+      cp_address_line2: prop.address_line2,
+      cp_city: prop.city,
+      cp_state: prop.state,
+      cp_zip: prop.zip,
+    };
+  });
+}
+
+function bookingMatchesSameAddress(visit, estimate, estAddr) {
+  const visitAddr = visitDisplayAddress(visit);
+  if (!estAddr || !visitAddr) return false;
+  const { sameProperty } = require('./estimate-draft-retire');
+  return sameProperty({
+    draft_property_id: estimate.property_id || null,
+    draft_address: estAddr,
+    sent_property_id: visit?.property_id || null,
+    sent_address: visitAddr,
+  });
+}
+
 function bookingMatchesDraft(visit, estimate) {
   const srcEstId = visit?.source_estimate_id ?? visit?.estimate_id;
   if (srcEstId && String(srcEstId) === String(estimate.id)) return true;
   if (estimate.property_id && visit?.property_id) return String(visit.property_id) === String(estimate.property_id);
-  return !estimate.property_id && !String(estimate.address || '').trim();
+  const estAddr = String(estimate.address || '').trim();
+  if (estAddr) return bookingMatchesSameAddress(visit, estimate, estAddr);
+  return !estimate.property_id;
 }
 
 // Guard against auto-sending a stale ghost draft when the customer already booked a live visit
@@ -569,9 +682,13 @@ async function findAutoSendCustomerConflict(database, estimate) {
   const createdAt = new Date(estimate.created_at);
   if (Number.isNaN(createdAt.getTime())) return null;
   const { whereLiveBooking } = require('./admin-alert-relevance');
-  const laterVisits = await whereLiveBooking(database('scheduled_services').where({ customer_id: estimate.customer_id }).where('created_at', '>', createdAt))
-    .select('id', 'property_id', 'source_estimate_id', 'created_at');
-  if ((laterVisits || []).some((v) => bookingMatchesDraft(v, estimate))) return 'customer_already_booked';
+  const rawLaterVisits = await whereLiveBooking(database('scheduled_services').where({ customer_id: estimate.customer_id }).where('created_at', '>', createdAt))
+    .select(
+      'id', 'property_id', 'source_estimate_id', 'created_at',
+      'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_state', 'service_address_zip',
+    );
+  const laterVisits = await attachVisitPropertyAddresses(database, rawLaterVisits);
+  if (laterVisits.some((v) => bookingMatchesDraft(v, estimate))) return 'customer_already_booked';
   const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
   const { sameProperty } = require('./estimate-draft-retire');
   const laterSent = await whereEstimateCustomerOwnership(
@@ -787,6 +904,8 @@ module.exports = {
   DEFAULT_DELAY_MINUTES,
   DEFAULT_STALE_CLAIM_MINUTES,
   bookingMatchesDraft,
+  visitDisplayAddress,
+  attachVisitPropertyAddresses,
   claimLeadEstimateAutoSend,
   isStaleAutoSendClaim,
   staleAutoSendRecoveryDecision,

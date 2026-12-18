@@ -356,6 +356,11 @@
   html.admin-app[data-admin-theme="dark"] :is(.text-waves-blue, .text-waves-blue-dark, .text-blue-600, .text-blue-700, .text-blue-800, .text-sky-700, .text-\[\#04395E\]) {
     color: #60a5fa;
   }
+  /* The visit sheet renders under body, outside the admin shell theme. */
+  html.admin-app[data-admin-theme="dark"] [role="dialog"][aria-label="Appointment details"] :is(button, a).bg-white.text-\[\#065A8C\] {
+    color: #6ad9ff;
+    border-color: rgba(106, 217, 255, 0.55);
+  }
 
   /* Form controls (:where keeps specificity below :focus and :disabled) */
   html.admin-app[data-admin-theme="dark"] :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea, select) {
@@ -499,4 +504,20 @@
     background-color: rgba(24, 27, 31, 0.92) !important;
     color: #f4f5f6 !important;
   }
+}
+
+/* These two editors still draw light panels with inline colors. Keep their
+   native fields on the same palette, including WebKit date controls. */
+@media not print {
+  html.admin-app[data-admin-theme="dark"] :is([aria-labelledby="new-appointment-title"], [aria-labelledby="edit-appointment-title"]) {
+    color-scheme: light;
+  }
+  html.admin-app[data-admin-theme="dark"] :is([aria-labelledby="new-appointment-title"], [aria-labelledby="edit-appointment-title"])
+    :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select) {
+    background-color: #fff !important;
+    color: #18181b !important;
+    border-color: #a1a1aa !important;
+  }
+  html.admin-app[data-admin-theme="dark"] :is([aria-labelledby="new-appointment-title"], [aria-labelledby="edit-appointment-title"])
+    :is(input, textarea)::placeholder { color: #52525b; }
 }

@@ -31,12 +31,14 @@ const SERVICE_TIME_STANDARDS = Object.freeze({
   mistingServicePlan: Object.freeze({ planMinutes: 30, workMinutes: 25 }),
   mistingRefill: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
 
-  fleaTick: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
-  fleaTickFollowUp: Object.freeze({ planMinutes: 15, workMinutes: 15 }),
-  cockroach: Object.freeze({ planMinutes: 35, workMinutes: 30 }),
-  cockroachFollowUp: Object.freeze({ planMinutes: 15, workMinutes: 15 }),
+  fleaTick: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
+  fleaTickFollowUp: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
+  cockroach: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
+  cockroachFollowUp: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
   germanRoach: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
-  germanRoachFollowUp: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
+  germanRoachFollowUp: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
+  vehicleRoach: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
+  vehicleRoachFollowUp: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
 
   rodentTrapping: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
   rodentCheck: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
@@ -44,8 +46,9 @@ const SERVICE_TIME_STANDARDS = Object.freeze({
   termiteTreatment: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
 
   stingingInsect: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
+  honeyBee: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
   assessment: Object.freeze({ planMinutes: 25, workMinutes: 20 }),
-  wdoInspection: Object.freeze({ planMinutes: 40, workMinutes: 35 }),
+  wdoInspection: Object.freeze({ planMinutes: 60, workMinutes: 55 }),
   deadAnimal: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
   smallPestJob: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
 });
@@ -72,8 +75,11 @@ const PLANNING_MINUTES = Object.freeze({
   cockroachFollowUp: SERVICE_TIME_STANDARDS.cockroachFollowUp.planMinutes,
   germanRoach: SERVICE_TIME_STANDARDS.germanRoach.planMinutes,
   germanRoachFollowUp: SERVICE_TIME_STANDARDS.germanRoachFollowUp.planMinutes,
+  vehicleRoach: SERVICE_TIME_STANDARDS.vehicleRoach.planMinutes,
+  vehicleRoachFollowUp: SERVICE_TIME_STANDARDS.vehicleRoachFollowUp.planMinutes,
   smallPestJob: SERVICE_TIME_STANDARDS.smallPestJob.planMinutes,
   stingingInsect: SERVICE_TIME_STANDARDS.stingingInsect.planMinutes,
+  honeyBee: SERVICE_TIME_STANDARDS.honeyBee.planMinutes,
   fleaTick: SERVICE_TIME_STANDARDS.fleaTick.planMinutes,
   fleaTickFollowUp: SERVICE_TIME_STANDARDS.fleaTickFollowUp.planMinutes,
   mosquito: SERVICE_TIME_STANDARDS.mosquito.planMinutes,
@@ -158,10 +164,15 @@ function sizedLawnMinutes(measurements, { newVisit = false } = {}) {
 }
 
 function sizedAtticMinutes(kind, measurements) {
+  if (kind === 'wdoInspection') {
+    const homeSqFt = positiveMeasure(measurements.homeSqFt);
+    if (homeSqFt) return homeSqFt < 1500 ? 45 : (homeSqFt <= 2500 ? 60 : 90);
+    const atticSqFt = positiveMeasure(measurements.atticSqFt);
+    return atticSqFt ? Math.max(45, Math.round(35 + (atticSqFt / 1000) * 12)) : null;
+  }
   const atticSqFt = positiveMeasure(measurements.atticSqFt);
   if (!atticSqFt) return null;
   const walk = 20 + (atticSqFt / 1000) * 5;
-  if (kind === 'wdoInspection') return Math.round(walk + 10);
   if (kind === 'rodentTrapping') return Math.max(30, Math.round(walk));
   return Math.round(walk);
 }

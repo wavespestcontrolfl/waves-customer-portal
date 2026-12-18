@@ -25,6 +25,16 @@ describe('MobileNewCustomerSheet', () => {
     vi.unstubAllGlobals();
   });
 
+  it('keeps a single Save available with only first name and phone', () => {
+    render(<MobileNewCustomerSheet open onClose={vi.fn()} onCreated={vi.fn()} />);
+    const save = screen.getByRole('button', { name: 'Save' });
+    expect(save).toBeDisabled();
+    expect(screen.getByLabelText('Phone number')).toBeRequired();
+    fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'Avery' } });
+    fireEvent.change(screen.getByLabelText('Phone number'), { target: { value: '9415550100' } });
+    expect(save).toBeEnabled();
+  });
+
   it('sends address line 2 when creating a customer', async () => {
     const fetchMock = vi.fn(() => Promise.resolve(new Response(JSON.stringify({
       customer: { id: 'customer-a' },

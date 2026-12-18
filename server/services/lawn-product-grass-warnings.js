@@ -181,7 +181,7 @@ const PRODUCT_GRASS_RULES = Object.freeze([
   Object.freeze({
     key: 'headway',
     shortName: 'Headway (liquid)',
-    pattern: '\\bheadway\\b(?!\\s*(?:g\\b|granular\\b))',
+    pattern: '\\b(?:headway|strobe\\s*pro)\\b(?!\\s*(?:g\\b|granular\\b))',
     restrictOn: Object.freeze([]),
     cautionOn: Object.freeze(['bermuda']),
     restrictedMessage: '',

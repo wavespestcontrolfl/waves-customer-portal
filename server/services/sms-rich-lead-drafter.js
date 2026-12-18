@@ -185,9 +185,29 @@ async function reserveLeadDraftAttempt({ dbi, from, smsLogId, phoneKey, ctx, clo
 function isPublishableLeadDraftResult(result) {
   return Boolean(result && !result.sensitiveHold && result.ok && result.draft && !/\$\s*\d/.test(String(result.draft)));
 }
-async function withholdReservedLeadDraft(trx, { decisionId, phoneKey, anchorCreatedAt, note }) {
-  await trx('agent_decisions').where({ id: decisionId, status: 'drafting' })
-    .update({ status: 'withheld', correction_note: note, updated_at: new Date() });
+function buildWithholdDiagnostics(result) {
+  if (!result) return { reason: 'dispatch_error', flags: ['dispatch_error'], note: 'Draft withheld (dispatch_error) — reply manually.' };
+  if (result.sensitiveHold) {
+    const cat = String(result.holdCategory || 'sensitive').trim();
+    return { reason: 'sensitive_hold', flags: [`sensitive_hold:${cat}`], note: `Draft withheld (sensitive_hold:${cat}) — reply manually.` };
+  }
+  if (Array.isArray(result.violations) && result.violations.length) {
+    const flags = result.violations.map((v) => String(v)).slice(0, 6);
+    return { reason: 'draft_held', flags, note: `Draft withheld (${flags.join(', ')}) — reply manually.` };
+  }
+  if (result.ok && result.draft && /\$\s*\d/.test(String(result.draft))) {
+    return { reason: 'draft_held', flags: ['lead_dollar_amount'], note: 'Draft withheld (lead_dollar_amount) — reply manually.' };
+  }
+  return { reason: 'draft_held', flags: ['unpublishable_draft'], note: 'Newer inbound held or unpublishable — reply manually.' };
+}
+async function withholdReservedLeadDraft(trx, { decisionId, phoneKey, anchorCreatedAt, note, diagnostics = null, ctx = null, result = null, leadUuid = null }) {
+  const patch = { status: 'withheld', correction_note: note, updated_at: new Date() };
+  if (diagnostics && Array.isArray(diagnostics.flags) && diagnostics.flags.length) {
+    patch.safety_flags = JSON.stringify(diagnostics.flags);
+  }
+  if (result && result.model) patch.model = result.model;
+  if (ctx && result) patch.input_snapshot = buildSnapshotJson({ phoneKey, ctx, result, leadUuid });
+  await trx('agent_decisions').where({ id: decisionId, status: 'drafting' }).update(patch);
   await supersedeOlderPendingLeadDrafts(trx, { phoneKey, anchorCreatedAt, strict: false, excludeDecisionId: decisionId, note });
 }
 
@@ -200,8 +220,9 @@ async function finalizeLeadDraftAttempt({ dbi, decisionId, anchorCreatedAt, lead
       return { published: false, reason: 'gate_off' };
     }
     if (!isPublishableLeadDraftResult(result)) {
-      await withholdReservedLeadDraft(trx, { decisionId, phoneKey, anchorCreatedAt, note: 'Newer inbound held or unpublishable — reply manually.' });
-      return { published: false, reason: result && result.sensitiveHold ? 'sensitive_hold' : 'draft_held' };
+      const diagnostics = buildWithholdDiagnostics(result);
+      await withholdReservedLeadDraft(trx, { decisionId, phoneKey, anchorCreatedAt, note: diagnostics.note, diagnostics, ctx, result, leadUuid });
+      return { published: false, reason: diagnostics.reason };
     }
     if (await hasActiveCustomerForPhone(trx, from)) {
       await withholdReservedLeadDraft(trx, { decisionId, phoneKey, anchorCreatedAt, note: 'Lead converted to customer.' });
@@ -225,7 +246,7 @@ function isEligibleLeadContext(ctx) {
 }
 function invokeLeadDrafter(ctx, deps) {
   const draftFn = deps.draftRichSmsReply || draftRichSmsReply;
-  const opts = { laneId: 'sms_rich_lead_draft' };
+  const opts = { laneId: 'sms_rich_lead_draft', leadAutoDraft: true };
   if (deps.dispatchWithFallback) opts.dispatchWithFallback = deps.dispatchWithFallback;
   return draftFn(ctx, opts);
 }

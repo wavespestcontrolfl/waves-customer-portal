@@ -54,15 +54,15 @@ const zigzagRows = (extra = {}) => [
   row('a', 0.30, 8, extra.a), row('b', 0.02, 9, extra.b), row('c', 0.31, 10, extra.c), row('d', 0.03, 11, extra.d),
 ];
 
-function makeDb({ rows = [], reminders = [], blocks = [] } = {}) {
-  const db = { rows, reminders, blocks, plans: [], inserts: [], updates: [], reads: { stops: 0 } };
+function makeDb({ rows = [], reminders = [], blocks = [], calendarReminders = [] } = {}) {
+  const db = { rows, reminders, blocks, calendarReminders, plans: [], inserts: [], updates: [], reads: { stops: 0 } };
   const eq = (a, b) => (a == null && b == null) || String(a) === String(b);
   const colOf = (c) => String(c).replace(/^[a-z_]+\./, '');
   const copy = (r) => ({ ...r });
 
   const conn = (table) => {
     const preds = [];
-    const source = () => ({ scheduled_services: db.rows, appointment_reminders: db.reminders, tech_schedule_blocks: db.blocks, day_replan_plans: db.plans }[table] || []);
+    const source = () => ({ scheduled_services: db.rows, appointment_reminders: db.reminders, tech_schedule_blocks: db.blocks, calendar_reminders: db.calendarReminders, day_replan_plans: db.plans }[table] || []);
     const match = () => source().filter((r) => preds.every((p) => p(r)));
     const chain = new Proxy({}, {
       get(_t, prop) {
@@ -112,13 +112,16 @@ function makeDb({ rows = [], reminders = [], blocks = [] } = {}) {
     });
     return chain;
   };
-  conn.raw = (sql) => ({ sql });
+  conn.raw = (sql) => (String(sql).includes('pg_try_advisory_xact_lock')
+    ? Promise.resolve({ rows: [{ locked: true }] })
+    : { sql });
   conn.fn = { now: () => 'NOW()' };
   // A real transaction undoes its writes when it throws: the rows come back as they were.
   conn.transaction = async (fn) => {
     const snap = { rows: db.rows.map(copy), inserts: db.inserts.length, updates: db.updates.length };
+    const trx = Object.assign((table) => conn(table), conn, { isTransaction: true });
     try {
-      return await fn(conn);
+      return await fn(trx);
     } catch (err) {
       db.rows.splice(0, db.rows.length, ...snap.rows);
       db.inserts.length = snap.inserts;
@@ -166,6 +169,8 @@ function makeApplyDeps(db, { now, blocks = [], over = {} } = {}) {
     loadPromiseFacts: jest.fn(async () => new Map()),
     loadSetTime: jest.fn(async () => new Map()),
     isPersonPlacedVisit: jest.fn(async () => ({ placed: false })),
+    loadProofreaderHoldIds: jest.fn(async () => new Set()),
+    loadSameNightAutoDispatchMoveIds: jest.fn(async () => new Set()),
   };
   const liveRows = (dateStr) => db.rows.filter((r) => String(r.scheduled_date).slice(0, 10) === dateStr && !excludedStatuses.includes(r.status) && !r.reservation_expires_at);
   const deps = {

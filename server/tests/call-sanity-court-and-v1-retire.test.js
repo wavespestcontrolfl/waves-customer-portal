@@ -541,16 +541,61 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
       triggerSpy.mockRestore();
     }
 
-    // Dual-extractor commercial booking guard fails CLOSED when V1 was retired, even if transcript mentions rodent trapping
-    const { _test: { commercialQuoteBookableFor } } = require('../services/call-recording-processor');
-    const rodentCatalog = [{ id: 's-rodent', name: 'Rodent Trapping', service_key: 'rodent_trapping', base_price: 250, billing_type: 'one_time' }];
+    // When V1 is retired (GATE_CALL_RETIRE_V1_EXTRACTION=true), commercialQuoteBookableFor,
+    // commercialAssessmentBookableFor, and wholeStructureUnitWaiverForCall allow clean
+    // concrete single-service V2 extractions (owner rulings 2026-12-08 & 2026-12-14)
+    // while failing CLOSED on coarse/ambiguous/multi-service/multi-property V2 extractions.
+    const { _test: { commercialQuoteBookableFor, commercialAssessmentBookableFor, wholeStructureUnitWaiverForCall } } = require('../services/call-recording-processor');
+    const rodentCatalog = [
+      { id: 's-rodent', name: 'Rodent Trapping', service_key: 'rodent_trapping', base_price: 250, billing_type: 'one_time' },
+      { id: 's-assess', name: 'Waves Assessment', service_key: 'lawn_inspection', base_price: null, billing_type: 'one_time' },
+      { id: 's-wdo', name: 'WDO Inspection (Termite Letter)', service_key: 'wdo_inspection', base_price: 150, billing_type: 'one_time' },
+    ];
     const checkRetired = commercialQuoteBookableFor({
       extracted: { specific_service_name: 'Rodent Trapping', v1_retired: true },
       preAdoptionExtracted: { specific_service_name: 'Rodent Trapping', v1_retired: true },
       transcription: 'Caller: We need rodent trapping for rats in the warehouse. Agent: $250 one-time.',
       services: rodentCatalog,
     });
-    expect(checkRetired(250, { meta: { schema_version: '1.30.0' }, service_request: { primary_service_category: 'rodent', specific_service_name: 'Rodent Trapping' } })).toBe(false);
+    expect(checkRetired(250, { meta: { schema_version: '1.30.0' }, service_request: { primary_service_category: 'rodent', specific_service_name: 'Rodent Trapping' } })).toBe(true);
+    expect(checkRetired(250, { meta: { schema_version: '1.30.0' }, service_request: { primary_service_category: 'rodent', specific_service_name: null } })).toBe(false);
+    expect(checkRetired(250, { meta: { schema_version: '1.30.0' }, triage_flags: ['ambiguous_pest_or_service'], service_request: { primary_service_category: 'rodent', specific_service_name: 'Rodent Trapping' } })).toBe(false);
+    const checkAssessRetired = commercialAssessmentBookableFor({
+      extracted: { matched_service: 'Rodent Control', specific_service_name: 'Waves Assessment', v1_retired: true },
+      preAdoptionExtracted: { matched_service: 'Rodent Control', specific_service_name: 'Waves Assessment', v1_retired: true },
+      transcription: 'Caller: Can you come assess our shop for rats? Agent: Yes, Thursday at noon.',
+      services: rodentCatalog,
+    });
+    expect(checkAssessRetired({ meta: { schema_version: '1.30.0' }, service_request: { primary_service_category: 'inspection_only', specific_service_name: 'Waves Assessment' } })).toBe(true);
+    expect(checkAssessRetired({ meta: { schema_version: '1.30.0' }, service_request: { primary_service_category: 'rodent', specific_service_name: 'Waves Assessment' } })).toBe(true);
+    expect(checkAssessRetired({ meta: { schema_version: '1.30.0' }, service_request: { primary_service_category: 'inspection_only', specific_service_name: null } })).toBe(false);
+    expect(checkAssessRetired({ meta: { schema_version: '1.30.0' }, service_request: { primary_service_category: 'rodent', specific_service_name: 'Waves Assessment', secondary_categories: ['termite'] } })).toBe(false);
+    expect(checkAssessRetired({ meta: { schema_version: '1.30.0' }, triage_flags: ['ambiguous_pest_or_service'], service_request: { primary_service_category: 'inspection_only', specific_service_name: 'Waves Assessment' } })).toBe(false);
+    expect(checkAssessRetired({ meta: { schema_version: '1.30.0' }, property: { additional_properties: [{ street_line_1: '200 Oak St' }] }, service_request: { primary_service_category: 'inspection_only', specific_service_name: 'Waves Assessment' } })).toBe(false);
+
+    const avMissingUnit = { status: 'ambiguous', granularity: 'PREMISE', inServiceArea: true, missingComponents: ['subpremise'], hasUnconfirmed: false, hasReplaced: false };
+    const wsRetired = wholeStructureUnitWaiverForCall({
+      addressValidation: avMissingUnit,
+      extracted: { matched_service: 'WDO Inspection (Termite Letter)', specific_service_name: 'WDO Inspection (Termite Letter)', v1_retired: true },
+      preAdoptionExtracted: { matched_service: 'WDO Inspection (Termite Letter)', specific_service_name: 'WDO Inspection (Termite Letter)', v1_retired: true },
+      services: rodentCatalog,
+      v2Extraction: {
+        meta: { schema_version: '1.30.0' },
+        property: { property_type: 'multi_family', service_address: { raw_text: '100 Example Loop' } },
+        service_request: { primary_service_category: 'wdo', specific_service_name: 'WDO Inspection (Termite Letter)' },
+      },
+    });
+    expect(wsRetired.status).toBe('validated_accept');
+    expect(wholeStructureUnitWaiverForCall({
+      addressValidation: avMissingUnit,
+      extracted: { specific_service_name: 'WDO Inspection (Termite Letter)', v1_retired: true },
+      services: rodentCatalog,
+      v2Extraction: {
+        meta: { schema_version: '1.30.0' },
+        property: { property_type: 'multi_family' },
+        service_request: { primary_service_category: 'wdo', specific_service_name: null },
+      },
+    })).toBe(avMissingUnit);
 
     // Gate ON + V2 schema_failed -> falls back to V1 AND preserves failed v2Result so V2 is never called twice
     const failedV2 = { status: 'schema_failed', extraction: null, errors: [{ message: 'bad schema' }] };

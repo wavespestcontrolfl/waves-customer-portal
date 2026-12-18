@@ -3639,3 +3639,10 @@ Owner 2026-11-27: "once a week look at upcoming appts, and buy for the entire we
 ## 2026-12-01 — Zelle bank feed: opt in checking accounts whose Plaid feed sends bare person names
 
 Owner 2026-12-01 (Option A after a read-only historical replay of the linked checking feed). **Decision.** Plaid FDX on Capital One checking omits the "Zelle money received from " prefix that CSV statements carry and emits only the sender's name (`original_description === description`, e.g., `PAT DOE`). Rather than loosening matching across all accounts, `ZELLE_BARE_NAME_ACCOUNTS` opts specific lowercase `account_label` values into bare 2–5 word person-name matching (`parseBarePersonName`, rejecting digits, single words, and bank/transfer/merchant/corporate terms). `bankZelleText` and `parseBankZellePayer` still check explicit "Zelle" wording first so `"Zelle"` or `"Zelle money returned to you"` never fall back to bare-name parsing. All existing `GATE_ZELLE_BANK_RECONCILE` guards (14-day lookback, 72-hour stale cutoff, invoice-before-deposit check, exact-cent + name corroboration, `bankEvidenceHolds` `FOR SHARE` fence, and `alertChangedSettlements`) apply unchanged.
+
+## 2026-12-15 — Waves Admin colors
+
+**Decision** The owner approved Waves blues for the V2 staff shell, navigation, current stop, inbox and directory, with yellow primary actions and dark blue text in both themes. This supersedes the monochrome rule for those surfaces only.
+**Context** The owner chose this phone layout for faster access to Schedule and Messages, which accounted for 310 of 375 recorded bottom bar selections from December 2 through 15.
+**Reasoning** Blue identifies the active workspace and current visit. Yellow distinguishes the main action. Keep warning, destructive and alert treatments distinct. Retain staff typography, permissions, and existing controls.
+**Revisit if** staff confuse selection with action or lose visibility of warnings. Customer pages and the separate technician field app keep their own design systems.

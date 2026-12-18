@@ -1,4 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
+import AdminSectionNav from "./AdminSectionNav";
+import { AdminMobileTitleContext } from "./AdminMobileTitleContext";
 import { ChevronDown } from "lucide-react";
 import { Button, cn, useUiDensity } from "../ui";
 
@@ -89,7 +91,7 @@ function OverflowSectionsPanel({ open, menuRef, items, activeKey, onChange, onCl
               onChange?.(key);
             }}
             className={cn(
-              "flex w-full items-center justify-between px-3 py-2 text-left text-14 hover:bg-zinc-100",
+              "flex min-h-11 w-full items-center justify-between px-3 py-2 text-left text-14 hover:bg-zinc-100",
               selected ? "font-bold text-zinc-900 bg-zinc-50" : "font-normal text-zinc-700",
             )}
           >
@@ -119,6 +121,13 @@ function withHeaderDefaults(rawProps) {
     if (value !== undefined) merged[key] = value;
   }
   return merged;
+}
+
+function usePhoneHeadingClass(title, headingLevel, subtitle, hasSections) {
+  const phoneTitle = useContext(AdminMobileTitleContext);
+  return phoneTitle && phoneTitle === title && headingLevel === 1 && !subtitle && hasSections
+    ? "waves-repeat-heading"
+    : "";
 }
 
 export default function AdminCommandHeader(rawProps) {
@@ -165,19 +174,7 @@ export default function AdminCommandHeader(rawProps) {
   const overflowMenuRef = useRef(null);
   useDismissMenu(overflowOpen, setOverflowOpen, overflowTriggerRef, overflowMenuRef);
 
-  // Below md the strip scrolls; a deep link can select a section that sits
-  // past the viewport edge, so bring the active tab into view whenever it
-  // changes (no-op at md+ where nothing overflows).
-  const primaryNavRef = useRef(null);
-  const secondaryNavRef = useRef(null);
-  useEffect(() => {
-    for (const nav of [primaryNavRef.current, secondaryNavRef.current]) {
-      const el = nav?.querySelector('[aria-current="page"]');
-      if (el && nav.scrollWidth > nav.clientWidth) {
-        el.scrollIntoView({ block: "nearest", inline: "nearest" });
-      }
-    }
-  }, [activeKey, secondaryActiveKey]);
+  const phoneHeadingClass = usePhoneHeadingClass(title, headingLevel, subtitle, hasSections);
 
   const renderSections = (list, active, onChange) =>
     list.map(({ key, label, Icon: SectionIcon, className: sectionClassName }) => {
@@ -220,11 +217,12 @@ export default function AdminCommandHeader(rawProps) {
         className,
       )}
     >
-      <div className={presentation.frame}>
+      <div className={presentation.frame} data-workspace={title}>
         <div
           className={cn(
             presentation.heading,
             "ui-command-heading",
+            phoneHeadingClass,
             hasSections && presentation.divider,
           )}
         >
@@ -268,7 +266,7 @@ export default function AdminCommandHeader(rawProps) {
                     {ActionIcon && (
                       <ActionIcon size={15} strokeWidth={1.9} aria-hidden />
                     )}
-                    {item.label}
+                    <span>{item.label}</span>
                   </Button>
                 );
               })}
@@ -276,15 +274,13 @@ export default function AdminCommandHeader(rawProps) {
           )}
         </div>
         {hasSections && (
-          <nav
-            ref={primaryNavRef}
-            aria-label={ariaLabel || `${title} section`}
-            className={cn(
-              // Each navigation landmark owns one row. Its presentation
-              // keeps the focus ring inside the horizontal scrollport.
-              presentation.nav,
-              navGridClassName,
-            )}
+          <AdminSectionNav
+            workspace={variant === "workspace"}
+            label={ariaLabel || `${title} section`}
+            className={cn(presentation.nav, navGridClassName)}
+            active={activeKey}
+            items={[...sections, ...overflowSections]}
+            onChange={onSectionChange}
           >
             {renderSections(sections, activeKey, onSectionChange)}
             <OverflowSectionsTrigger
@@ -296,12 +292,15 @@ export default function AdminCommandHeader(rawProps) {
               label={overflowLabel}
               presentation={presentation}
             />
-          </nav>
+          </AdminSectionNav>
         )}
         {hasSecondary && (
-          <nav
-            ref={secondaryNavRef}
-            aria-label={secondaryAriaLabel || `${title} sub-section`}
+          <AdminSectionNav
+            workspace={variant === "workspace"}
+            active={secondaryActiveKey}
+            items={secondarySections}
+            onChange={onSecondaryChange}
+            label={secondaryAriaLabel || `${title} sub-section`}
             className={cn(
               presentation.nav,
               "border-t border-hairline border-zinc-200",
@@ -309,7 +308,7 @@ export default function AdminCommandHeader(rawProps) {
             )}
           >
             {renderSections(secondarySections, secondaryActiveKey, onSecondaryChange)}
-          </nav>
+          </AdminSectionNav>
         )}
       </div>
       <OverflowSectionsPanel

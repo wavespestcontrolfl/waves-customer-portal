@@ -339,6 +339,58 @@ function verifiedOverridesOfRow(row) {
   return Object.keys(overrides).length ? overrides : null;
 }
 
+const MULTI_UNIT_TYPE_RE = /condo|hoa|multi|apartment|townhome_assoc/i;
+
+function isMultiUnitOrCommercialLookup(snap, record) {
+  const unitCount = Number(record?.unitCount || snap?.unitCount || 0);
+  if (unitCount > 1) return true;
+  if (snap?.isMultiUnit === true || snap?.aggregateParcel === true) return true;
+  const propType = String(snap?.propertyType || record?.propertyType || '').trim();
+  return Boolean(propType && MULTI_UNIT_TYPE_RE.test(propType));
+}
+
+function positiveDim(...vals) {
+  for (const val of vals) {
+    const n = Number(val);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
+function isCountySnapshotSafe(snap, record) {
+  if (!snap || typeof snap !== 'object' || !record || typeof record !== 'object') return false;
+  if (snap.unassessedVacantParcel || hasUnconfirmedCountyEvidence(record)) return false;
+  if (isPreMarkerParkRecord(record) || !hasCountyEvidence(record)) return false;
+  return !isMultiUnitOrCommercialLookup(snap, record);
+}
+
+function extractStoredDimensions(row) {
+  if (!row) return null;
+  const overrides = row.verified_overrides || {};
+  const allowSnapshot = !isCacheDisabled() && isCountySnapshotSafe(row.enriched_snapshot, row.property_record);
+  const safe = allowSnapshot ? row.enriched_snapshot : {};
+  const homeSqFt = positiveDim(overrides.squareFootage?.value, safe.homeSqFt, safe.livingAreaSqFt);
+  const lotSqFt = positiveDim(overrides.lotSize?.value, safe.lotSqFt, safe.lotSizeSqFt);
+  const footprintSqFt = positiveDim(safe.footprintSqFt, safe.footprint);
+  return (homeSqFt || lotSqFt || footprintSqFt) ? { homeSqFt, lotSqFt, footprintSqFt } : null;
+}
+
+// Read-only $0 fallback for closeout dosage sizing when the 180-day Estimator
+// vision TTL expired (or a newer tech override invalidated vision cache).
+async function getStoredPropertyDimensions(address) {
+  if (!address) return null;
+  try {
+    const { hash } = addressKey(address);
+    const row = await db('property_lookups')
+      .where({ address_hash: hash })
+      .first('enriched_snapshot', 'property_record', 'verified_overrides');
+    return extractStoredDimensions(row);
+  } catch (err) {
+    logger.warn('[lookup-cache] stored dimensions read failed', { code: err?.code || 'none' });
+    return null;
+  }
+}
+
 // Backfill patch for rows cached BEFORE the FEMA NFHL provider shipped:
 // their stored property_record has no _floodZone key and the default TTL
 // keeps them for 180 days. Attaches the evidence to the stored JSON via an
@@ -364,6 +416,10 @@ const EVIDENCE_BACKFILL_KEYS = {
   // Shadow-only Manatee 2025 RGB+NIR pixel-turf measurement (PR 1, never changes price).
   // Allows a later successful retry to replace a transient fallback while preserving an existing 'ok'.
   _pixelTurfShadow: "(NOT (property_record \\? '_pixelTurfShadow') OR COALESCE(property_record->'_pixelTurfShadow'->>'status', '') <> 'ok')",
+  // On-demand live Accela building permit facts: only fills missing/null/zero-sqft stamps so
+  // an existing resolved permit is never overwritten by a later null.
+  _permitBuildingFacts: "(NOT (property_record \\? '_permitBuildingFacts') OR property_record->'_permitBuildingFacts' = 'null'::jsonb OR COALESCE((property_record->'_permitBuildingFacts'->>'conditionedSqft')::int, 0) <= 0)",
+  _permitLiveStatus: 'TRUE',
 };
 
 // The profile as it may be stored. Google's Places policies allow storing a
@@ -433,6 +489,61 @@ async function attachCommercialSuiteSizeToCachedLookup(address, stamp) {
 
 async function attachPixelTurfShadowToCachedLookup(address, shadow, attemptId) {
   return attachEvidenceToCachedLookup(address, '_pixelTurfShadow', shadow, { attemptId });
+}
+
+async function getStoredLivePermitEvidence(address) {
+  if (isCacheDisabled()) return { facts: null, poolPermits: null };
+  try {
+    const { hash } = addressKey(address);
+    const row = await db('property_lookups')
+      .where({ address_hash: hash })
+      .whereNotNull('property_record')
+      .first('property_record');
+    const rec = row?.property_record || {};
+    const facts = rec._permitBuildingFacts;
+    const pool = rec._poolPermits;
+    const poolPermit = pool?.poolPermit?.source === 'accela_live' ? pool.poolPermit : null;
+    const enclosurePermit = pool?.enclosurePermit?.source === 'accela_live' ? pool.enclosurePermit : null;
+    return {
+      facts: facts && Number(facts.conditionedSqft) > 0 ? facts : null,
+      poolPermits: poolPermit || enclosurePermit ? { poolPermit, enclosurePermit } : null,
+    };
+  } catch {
+    return { facts: null, poolPermits: null };
+  }
+}
+
+async function attachPermitBuildingFactsToCachedLookup(address, facts) {
+  return attachEvidenceToCachedLookup(address, '_permitBuildingFacts', facts);
+}
+
+async function attachPermitLiveStatusToCachedLookup(address, status) {
+  return attachEvidenceToCachedLookup(address, '_permitLiveStatus', status);
+}
+
+// Atomic non-clobbering merge for _poolPermits: fills null/absent poolPermit
+// or enclosurePermit fields from a live permit discovery while preserving any
+// already-found permit on the cached row.
+async function mergePoolPermitsToCachedLookup(address, incoming) {
+  if (isCacheDisabled() || !incoming || (!incoming.poolPermit && !incoming.enclosurePermit)) return;
+  try {
+    const { hash } = addressKey(address);
+    const patch = {};
+    if (incoming.poolPermit) patch.poolPermit = incoming.poolPermit;
+    if (incoming.enclosurePermit) patch.enclosurePermit = incoming.enclosurePermit;
+    await db('property_lookups')
+      .where({ address_hash: hash })
+      .whereNotNull('property_record')
+      .update({
+        property_record: db.raw(
+          "jsonb_set(property_record, '{_poolPermits}', jsonb_strip_nulls(?::jsonb) || jsonb_strip_nulls(COALESCE(property_record->'_poolPermits', '{}'::jsonb)), true)",
+          [JSON.stringify(patch)],
+        ),
+        updated_at: db.fn.now(),
+      });
+  } catch (err) {
+    logger.warn('[lookup-cache] pool permit merge failed', { code: err?.code || 'none' });
+  }
 }
 
 // ── Attempt lifecycle (owner ruling 2026-08-11) ─────────────────
@@ -745,6 +856,7 @@ module.exports = {
   addressKey,
   applyVerifiedOverrides,
   getCachedLookup,
+  getStoredPropertyDimensions,
   hasVerifiedOverrides,
   getVerifiedOverrides,
   verifiedOverridesOfRow,
@@ -755,6 +867,10 @@ module.exports = {
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
   attachPixelTurfShadowToCachedLookup,
+  getStoredLivePermitEvidence,
+  attachPermitBuildingFactsToCachedLookup,
+  attachPermitLiveStatusToCachedLookup,
+  mergePoolPermitsToCachedLookup,
   saveLookup,
   enrichedSnapshotForStorage,
   markLookupAttempt,

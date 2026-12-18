@@ -252,7 +252,7 @@ describe('a customer already marked as reviewed (GATE_REVIEW_ALREADY_REVIEWED)',
   });
 });
 
-// GATE_REVIEW_LATE_CLOSE_ASK (owner 2026-11-20, D6 R3): a backdated closeout within 3 days of the worked day keeps the ask.
+// GATE_REVIEW_LATE_CLOSE_ASK (owner 2026-11-20 D6 R3; widened 3 -> 7 days owner 2026-12-15): a backdated closeout within 7 days of the worked day keeps the ask.
 describe('late close ask (GATE_REVIEW_LATE_CLOSE_ASK)', () => {
   test('backdated and kept: no suppression reason, so the box follows the toggle', () => {
     const reason = completionReviewSuppressionReason({ backfillQuietCloseout: true, lateCloseAskKept: true });
@@ -302,7 +302,7 @@ describe('late close ask (GATE_REVIEW_LATE_CLOSE_ASK)', () => {
 
   test('the label says the ask still goes, never over a suppression or a first ask', () => {
     expect(reviewBoxLabel({ reviewSuppressionReason: null, lateCloseAskKept: true, willReview: true })).toBe(LATE_CLOSE_ASK_LABEL);
-    expect(LATE_CLOSE_ASK_LABEL).toBe('Keep the review request (closed within 3 days)');
+    expect(LATE_CLOSE_ASK_LABEL).toBe('Keep the review request (closed within 7 days)');
     expect(reviewBoxLabel({ reviewSuppressionReason: 'backfill', lateCloseAskKept: true, willReview: true })).toBe('Review request suppressed');
     expect(reviewBoxLabel({ reviewSuppressionReason: null, firstAsk: true, lateCloseAskKept: true, willReview: true })).toBe(FIRST_REVIEW_ASK_LABEL);
     expect(reviewBoxLabel({ reviewSuppressionReason: null })).toBe('Send review request');

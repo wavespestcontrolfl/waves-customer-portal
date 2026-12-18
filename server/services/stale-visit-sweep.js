@@ -32,7 +32,8 @@ const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const NotificationService = require('./notification-service');
-const { etDateString } = require('../utils/datetime-et');
+const { etCalendarDaysUntil, etDateString } = require('../utils/datetime-et');
+const { LATE_CLOSE_ASK_MAX_DAYS } = require('./review-visit-day');
 
 const OPEN_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site'];
 const REMIND_DAYS = 7;
@@ -40,6 +41,23 @@ const CATEGORY = 'stale_visit_sweep';
 const SUPERSEDED_RESOLUTION = 'Replaced by a newer list of stale visits';
 const CLEARED_RESOLUTION = 'Cleared: no past-dated visit is still open';
 const CLEAR_REASON = 'stale_visits_clear';
+
+function applyStaleVisitEligibility(query, today, tableAlias = null) {
+  const { heldVisitSubquery } = require('./street-level-hold');
+  const { INTERNAL_TEST_CUSTOMER_IDS } = require('./internal-test-customers');
+  const col = (name) => (tableAlias ? `${tableAlias}.${name}` : name);
+  const tableRef = tableAlias || 'scheduled_services';
+  require('./visit-hold').excludeHeld(query.whereIn(col('status'), OPEN_STATUSES), tableRef)
+    .where(col('scheduled_date'), '<', today)
+    .where((q) => q.whereNotNull(col('customer_id')).orWhereNull(col('reservation_expires_at')))
+    .whereNotExists(function unclearedAddressHold() {
+      heldVisitSubquery(this, tableRef);
+    });
+  if (INTERNAL_TEST_CUSTOMER_IDS.length) {
+    query.where((q) => q.whereNull(col('customer_id')).orWhereNotIn(col('customer_id'), INTERNAL_TEST_CUSTOMER_IDS));
+  }
+  return query;
+}
 
 // Query failures propagate — a schema/connection outage must surface as a
 // failed sweep in the scheduler's error log, never as clean:true (this sweep
@@ -51,15 +69,8 @@ async function findStaleVisits(now = new Date()) {
   // floor on purpose: same-day misses belong to the 6PM checker; by this
   // sweep's definition every match is at least a day past.
   const today = etDateString(now);
-  const { heldVisitSubquery } = require('./street-level-hold');
   const { isInternalTestCustomerId } = require('./internal-test-customers');
-  const rows = await require('./visit-hold').excludeHeld(db('scheduled_services')
-    .whereIn('status', OPEN_STATUSES), 'scheduled_services')
-    .where('scheduled_date', '<', today)
-    .where((q) => q.whereNotNull('customer_id').orWhereNull('reservation_expires_at'))
-    .whereNotExists(function unclearedAddressHold() {
-      heldVisitSubquery(this, 'scheduled_services');
-    })
+  const rows = await applyStaleVisitEligibility(db('scheduled_services'), today, null)
     .select('id', 'status', 'scheduled_date', 'customer_id');
   return rows.filter((row) => !isInternalTestCustomerId(row.customer_id));
 }
@@ -89,6 +100,19 @@ function oldestDate(visits) {
   return oldest;
 }
 
+// Open past-dated visits still inside the 7-day late-close review-ask window (owner 2026-12-15):
+// closing these before day 8 still sends the customer's normal review ask.
+function recentReviewWindowCount(visits, now = new Date()) {
+  let count = 0;
+  for (const v of visits) {
+    const d = dateOnly(v.scheduled_date);
+    if (!d) continue;
+    const gap = etCalendarDaysUntil(d, now);
+    if (gap < 0 && gap >= -LATE_CLOSE_ASK_MAX_DAYS) count += 1;
+  }
+  return count;
+}
+
 // Stable fingerprint of the backlog picture: total + per-status counts +
 // oldest date + a hash of the sorted member IDs. Identical picture two nights
 // running → no second bell. The ID hash is what makes MEMBERSHIP churn ring
@@ -105,14 +129,18 @@ function summarySignature(visits) {
   return `total:${visits.length}|${parts.join('|')}|oldest:${oldestDate(visits) || 'none'}|ids:${idHash}`;
 }
 
-function summarize(visits) {
+function summarize(visits, now = new Date()) {
   const counts = countsByStatus(visits);
   const breakdown = OPEN_STATUSES
     .filter((s) => counts[s] > 0)
     .map((s) => `${counts[s]} ${s.replace('_', ' ')}`)
     .join(', ');
   const oldest = oldestDate(visits);
-  return `${visits.length} past-dated visit${visits.length === 1 ? '' : 's'} still open (${breakdown})${oldest ? `, oldest ${oldest}` : ''}`;
+  const recent = recentReviewWindowCount(visits, now);
+  const recentPart = recent > 0
+    ? `, ${recent} from the last ${LATE_CLOSE_ASK_MAX_DAYS} days (inside review-ask window)`
+    : '';
+  return `${visits.length} past-dated visit${visits.length === 1 ? '' : 's'} still open (${breakdown})${recentPart}${oldest ? `, oldest ${oldest}` : ''}`;
 }
 
 // Latest prior bell for this category — the dedupe baseline. Propagates on
@@ -193,7 +221,8 @@ async function runStaleVisitSweep({ now = new Date() } = {}) {
     }
 
     const standing = await openRowIds();
-    const summary = summarize(visits);
+    const recentCount = recentReviewWindowCount(visits, now);
+    const summary = summarize(visits, now);
     const bell = await NotificationService.notifyAdmin(
       CATEGORY,
       'Stale visits need attention',
@@ -205,6 +234,8 @@ async function runStaleVisitSweep({ now = new Date() } = {}) {
           summary_signature: signature,
           counts: countsByStatus(visits),
           total: visits.length,
+          recent_count: recentCount,
+          review_window_days: LATE_CLOSE_ASK_MAX_DAYS,
           oldest_date: oldestDate(visits),
         },
       },
@@ -222,6 +253,8 @@ async function runStaleVisitSweep({ now = new Date() } = {}) {
 }
 
 module.exports = {
+  OPEN_STATUSES,
+  applyStaleVisitEligibility,
   runStaleVisitSweep,
-  _private: { findStaleVisits, countsByStatus, oldestDate, summarySignature, summarize, priorBellCovers },
+  _private: { findStaleVisits, countsByStatus, oldestDate, recentReviewWindowCount, summarySignature, summarize, priorBellCovers },
 };

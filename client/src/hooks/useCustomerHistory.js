@@ -5,8 +5,8 @@ const empty = { items: [], meta: {}, loaded: false, loading: false, error: "", f
 
 // Shared by the customer message thread and activity feed. A new customer,
 // filter, or refresh starts a new cursor chain; late pages cannot join it.
-export default function useCustomerHistory({ customerId, kind, enabled, query = "", revision = 0 }) {
-  const key = `${customerId}/${kind}?${query}#${revision}`;
+export default function useCustomerHistory({ customerId, kind, enabled, query = "", revision = 0, pageSize = 50 }) {
+  const key = `${customerId}/${kind}?${query}#${revision}:${pageSize}`;
   const currentKey = useRef(key);
   currentKey.current = key;
   const requestRef = useRef({ sequence: 0, controller: null, pending: false });
@@ -24,7 +24,7 @@ export default function useCustomerHistory({ customerId, kind, enabled, query = 
     const current = () => !controller.signal.aborted && sequence === tracker.sequence && currentKey.current === key;
     setState((previous) => ({ ...(cursor && previous.key === key ? previous : empty), key, loading: true }));
     const params = new URLSearchParams(query);
-    params.set("limit", "50");
+    params.set("limit", String(pageSize));
     if (cursor) params.set("cursor", cursor);
     try {
       const result = await adminFetch(`/admin/customers/${customerId}/${kind}?${params}`, { signal: controller.signal });
@@ -43,7 +43,7 @@ export default function useCustomerHistory({ customerId, kind, enabled, query = 
     } finally {
       if (sequence === tracker.sequence) tracker.pending = false;
     }
-  }, [customerId, enabled, key, kind, query]);
+  }, [customerId, enabled, key, kind, query, pageSize]);
   const latestRequest = useRef(request);
   latestRequest.current = request;
   const reload = useCallback(() => latestRequest.current(), []);

@@ -581,10 +581,11 @@ describe('property-lookup callers declare their scope decision', () => {
   });
 
   test('lookupOptionsFor: opt-in only for declared callers, never from the call site', () => {
-    expect(lookupOptionsFor('admin_estimate_tool', { refresh: true })).toEqual({ refresh: true, commercialSuiteSizing: true });
-    expect(lookupOptionsFor('estimator_engine', { persist: false })).toEqual({ persist: false, commercialSuiteSizing: true });
-    expect(lookupOptionsFor('public_quote', { cacheOnly: true, commercialSuiteSizing: true })).toEqual({ cacheOnly: true });
+    expect(lookupOptionsFor('admin_estimate_tool', { refresh: true })).toEqual({ refresh: true, commercialSuiteSizing: true, livePermitLookup: true });
+    expect(lookupOptionsFor('estimator_engine', { persist: false })).toEqual({ persist: false, commercialSuiteSizing: true, livePermitLookup: true });
+    expect(lookupOptionsFor('public_quote', { cacheOnly: true, commercialSuiteSizing: true, livePermitLookup: true })).toEqual({ cacheOnly: true });
     expect(lookupOptionsFor('report_cross_sell')).toEqual({});
+    expect(lookupOptionsFor('report_cross_sell_prewarm', { livePermitLookup: true })).toEqual({});
     expect(() => lookupOptionsFor('nope')).toThrow(/unknown property-lookup caller/);
     // Pinned INDEPENDENTLY of the registry (which this test otherwise reads):
     // the only two ids that may opt in, each bound to its one approved file,
@@ -609,10 +610,14 @@ describe('property-lookup callers declare their scope decision', () => {
     for (const [id, c] of Object.entries(CALLERS)) {
       expect(['staff', 'automation', 'public', 'customer']).toContain(c.surface);
       expect(typeof c.suiteSizing).toBe('boolean');
+      expect(typeof c.livePermitLookup).toBe('boolean');
       expect(Number.isInteger(c.calls) && c.calls >= 1).toBe(true);
       expect(c.why.length).toBeGreaterThan(8);
       expect(fs.existsSync(path.join(SERVER_ROOT, c.file))).toBe(true);
-      if (c.surface === 'public' || c.surface === 'customer') expect(c.suiteSizing).toBe(false);
+      if (c.surface === 'public' || c.surface === 'customer') {
+        expect(c.suiteSizing).toBe(false);
+        expect(c.livePermitLookup).toBe(false);
+      }
       expect(id).toMatch(/^[a-z_]+$/);
     }
   });

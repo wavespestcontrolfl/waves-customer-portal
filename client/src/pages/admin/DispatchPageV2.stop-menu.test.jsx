@@ -21,7 +21,7 @@ vi.mock('../../hooks/useFeatureFlag', () => ({
 vi.mock('../../components/admin/AuthenticatedCallAudio', () => ({ default: () => null }));
 vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: () => <div>Day strip</div> }));
 vi.mock('../../components/schedule/RecurringAlertsBannerV2', () => ({ default: () => null }));
-vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null }));
+vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null, EditReminderModal: () => null, patchCalendarReminder: vi.fn() }));
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
 vi.mock('./OnHoldStrip', () => ({ default: () => null }));
 vi.mock('../../components/schedule/BatchRainOutSheet', () => ({ default: () => null }));
@@ -39,7 +39,7 @@ vi.mock('./SchedulePage', () => ({
     </div>
   ),
   EditServiceModal: () => null,
-  ProtocolPanel: () => null,
+  ProtocolPanel: ({ service }) => <div>Protocol for {service.id}</div>,
 }));
 
 const STOP = {
@@ -139,10 +139,78 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     vi.clearAllMocks();
     sessionStorage.clear();
     localStorage.clear();
     document.body.style.position = '';
+  });
+
+  function assignedDay() {
+    const base = adminFetch.getMockImplementation();
+    adminFetch.mockImplementation(async (url, init) => {
+      const result = await base(url, init);
+      if (!url.startsWith('/admin/schedule?date=')) return result;
+      return { ...result, techSummary: [], summary: {}, services: [{ ...STOP, technicianName: 'Sample Tech' }],
+        technicians: [{ id: 'tech-1', name: 'Sample Tech' }, { id: 'tech-2', name: 'Second Tech' }] };
+    });
+  }
+
+  it('keeps day tools and search one tap away without fetching another schedule', async () => {
+    renderDispatch('admin');
+    fireEvent.click(await screen.findByRole('button', { name: 'Day tools' }));
+    expect(screen.getByRole('button', { name: 'Block Time' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Rain-Out Route' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Search appointments' }));
+    expect(screen.getByLabelText('Search clients for upcoming appointments')).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Block Time' })).toBeNull();
+    expect(adminFetch.mock.calls.filter(([url]) => url.startsWith('/admin/schedule?date='))).toHaveLength(1);
+    expect(writes()).toEqual([]);
+  });
+
+  it('keeps the three common actions and the assigned name visible and opens the right protocol', async () => {
+    assignedDay();
+    renderDispatch('admin');
+    const row = within((await screen.findByRole('button', { name: 'More actions for Avery Sample' })).closest('[data-place-id]'));
+    expect(row.getByText(/Sample Tech/)).toBeVisible();
+    expect(row.getByRole('link', { name: /Google Maps/ })).toBeVisible();
+    expect(row.getByRole('button', { name: 'Message Avery Sample' })).toBeVisible();
+    expect(row.getByRole('button', { name: 'Reschedule Avery Sample' })).toBeVisible();
+    expect(row.queryByRole('button', { name: 'Protocol' })).toBeNull();
+    const menu = within(await openMenu());
+    fireEvent.click(menu.getByRole('button', { name: /Technician/ }));
+    expect(menu.getByRole('button', { name: 'Second Tech' })).toBeEnabled();
+    expect(menu.getByRole('button', { name: /Sample Tech .*current/ })).toBeDisabled();
+    fireEvent.click(menu.getByRole('button', { name: 'Protocol' }));
+    expect(await screen.findByText('Protocol for svc-1')).toBeVisible();
+    expect(writes()).toEqual([]);
+  });
+
+  it('requires a separate settled press before marking an assigned stop en route', async () => {
+    assignedDay();
+    renderDispatch('admin');
+    const menu = within(await openMenu());
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
+    fireEvent.click(menu.getByRole('button', { name: 'En route' }));
+    const confirm = menu.getByRole('button', { name: 'Mark en route' });
+    fireEvent.pointerDown(confirm);
+    fireEvent.click(confirm, { detail: 1 });
+    expect(writes()).toEqual([]);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(writes()).toEqual(['PUT /admin/schedule/svc-1/status']));
+    expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/svc-1/status', expect.objectContaining({
+      body: JSON.stringify({ status: 'en_route' }),
+    }));
+  });
+
+  it('keeps technician visits on the original layout and omits the office choices', async () => {
+    assignedDay();
+    renderDispatch('technician');
+    expect(await screen.findByRole('button', { name: 'Protocol' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Day tools' })).toBeNull();
+    const menu = within(await openMenu());
+    expect(menu.queryByRole('group', { name: 'Visit tools' })).toBeNull();
+    expect(writes()).toEqual([]);
   });
 
   it('office: Message closes the menu and opens the message sheet in place', async () => {

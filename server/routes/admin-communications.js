@@ -28,7 +28,8 @@ const {
 } = require('../services/sms-response-policy');
 const { loadPendingSmsConversations, NEEDS_REPLY_SINCE } = require('../services/sms-pending-conversations');
 const { loadComposerThreadSupplement } = require('../services/communications-thread-context');
-const { resolveVerifiedOutboundAttachments, signMediaForClient } = require('../services/sms-media');
+const { logPage } = require('../services/inbox-preview');
+const { resolveVerifiedOutboundAttachments } = require('../services/sms-media');
 const { alertTwilioFailure } = require('../services/twilio-failure-alerts');
 const { placeBridgeCall } = require('../services/call-bridge');
 const { etDateString, etParts } = require('../utils/datetime-et');
@@ -338,24 +339,49 @@ function customerDisplayName(customer) {
   return [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || null;
 }
 
-async function resolveSmsLogCustomerFallbacks(rows) {
-  const phones = new Map();
+const { resolveMessageHouseholdIdentity } = require('../services/sms-household-link');
+const { isStandaloneMessageRow, notStandaloneSmsSql } = require('../utils/call-link-override');
+
+function collectFallbackPhoneBuckets(rows) {
+  const unlinkedPhones = new Map();
+  const linkedOtherPhones = new Map();
   for (const row of rows || []) {
-    if (row.customer_id || row.first_name) continue;
+    if (isStandaloneMessageRow(row)) continue;
     const contactPhone = row.effective_contact_phone || row.contact_phone || row.customer_phone;
     // phoneIdentityKey (utils/phone.js) — NOT normalizePhoneLast10 — so an
-    // international contact never buckets under the same key as a US
-    // customer sharing its last ten digits; see findSingleCustomerForPhone.
+    // international contact never buckets under the same key as a US customer.
     const key = phoneIdentityKey(contactPhone);
-    if (key && !phones.has(key)) phones.set(key, contactPhone);
+    if (!key) continue;
+    if (!row.customer_id && !row.first_name) {
+      if (!unlinkedPhones.has(key)) unlinkedPhones.set(key, contactPhone);
+    } else if (row.customer_id && key !== phoneIdentityKey(row.customer_phone)) {
+      if (!linkedOtherPhones.has(key)) linkedOtherPhones.set(key, contactPhone);
+    }
   }
-  if (!phones.size) return new Map();
+  return { unlinkedPhones, linkedOtherPhones };
+}
 
+async function resolveSmsLogCustomerFallbacks(rows) {
+  const { unlinkedPhones, linkedOtherPhones } = collectFallbackPhoneBuckets(rows);
+  if (!unlinkedPhones.size && !linkedOtherPhones.size) return new Map();
+
+  const { resolveSavedHouseholdSmsContactsBatch } = require('../services/sms-household-link');
   const resolved = new Map();
-  await Promise.all([...phones.entries()].map(async ([key, phone]) => {
+  const householdPhones = new Map();
+  await Promise.all([...unlinkedPhones.entries()].map(async ([key, phone]) => {
     const customer = await findSingleCustomerForPhone(phone);
     if (customer) resolved.set(key, customer);
+    else householdPhones.set(key, phone);
   }));
+  for (const [key, phone] of linkedOtherPhones.entries()) {
+    if (!unlinkedPhones.has(key)) householdPhones.set(key, phone);
+  }
+  if (!householdPhones.size) return resolved;
+  const hhBatch = await resolveSavedHouseholdSmsContactsBatch(db, [...householdPhones.values()]).catch(() => new Map());
+  for (const [key] of householdPhones.entries()) {
+    const hh = hhBatch.get(key);
+    if (hh) resolved.set(key, { ...hh.customer, _householdContact: hh });
+  }
   return resolved;
 }
 
@@ -432,6 +458,11 @@ async function recordVerifiedLeadSmsOutreach(leadIds, { to, cleanBody, result, p
   } catch (outreachErr) {
     logger.warn(`[admin-communications] lead outreach audit failed: ${outreachErr.message}`);
   }
+}
+
+function cronLockSkipResponse(result, busyMessage, heldMessage) {
+  if (result?.reason === 'no_connection') return { status: 503, error: busyMessage };
+  return { status: 409, error: heldMessage };
 }
 
 async function sendSmsHandler(req, res, next) {
@@ -1206,9 +1237,7 @@ async function sendSmsHandler(req, res, next) {
           },
           { recordHealth: false },
         );
-        if (seam?.skipped) {
-          return abortUnsent(409, 'A review request to this customer is already being sent — try again in a moment.');
-        }
+        if (seam?.skipped) { const skip = cronLockSkipResponse(seam, 'System is busy right now — try sending again in a moment.', 'A review request to this customer is already being sent — try again in a moment.'); return abortUnsent(skip.status, skip.error); }
         if (seam.consent) {
           return abortUnsent(422, 'This customer can no longer receive a review request by text (preferences, already-reviewed flag, or the record was removed) — remove the review link before sending.');
         }
@@ -1897,7 +1926,8 @@ async function sendSmsHandler(req, res, next) {
     next(err);
   }
 }
-router.post('/sms', sendSmsHandler);
+const { onSiteSmsMiddleware, onSiteCallMiddleware } = require('../services/onsite-contact-comms');
+router.post('/sms', onSiteSmsMiddleware, sendSmsHandler);
 
 // POST /api/admin/communications/name-check — the composer's note when a greeting uses another
 // listed spelling of the customer's first name ("Hi Gina," to a record that says Gena). Read-only:
@@ -2379,7 +2409,7 @@ async function callHandler(req, res, next) {
     next(err);
   }
 }
-router.post('/call', requireAdmin, callHandler);
+router.post('/call', requireAdmin, onSiteCallMiddleware, callHandler);
 
 // GET /api/admin/communications/log — SMS history (reads unified messages
 // table since PR 2; sms_log still gets dual-written for legacy consumers).
@@ -2587,21 +2617,11 @@ router.get('/log', async (req, res, next) => {
     const spamTag = require('../services/sms-spam-tag');
     const taggedKeys = await spamTag.taggedSenderKeys();
 
-    const messages = await Promise.all(rows.map(async (m) => {
-      const initialContact = m.effective_contact_phone || m.contact_phone || m.customer_phone;
-      const fallbackCustomer = !m.customer_id && initialContact
-        ? fallbackCustomers.get(phoneIdentityKey(initialContact))
-        : null;
-      const customerName = m.first_name
-        ? `${m.first_name} ${m.last_name || ''}`.trim()
-        : customerDisplayName(fallbackCustomer);
+    const messages = rows.map((m) => {
+      const {
+        fallbackCustomer, contact, contactKey, customerName, recipientCustomerId, householdContact,
+      } = resolveMessageHouseholdIdentity(m, fallbackCustomers, customerDisplayName);
       const ours = m.effective_our_endpoint_id || m.our_endpoint_id;
-      const contact = m.effective_contact_phone || m.contact_phone || m.customer_phone || fallbackCustomer?.phone;
-      const contactKey = phoneIdentityKey(contact);
-      const currentCustomerKey = phoneIdentityKey(m.customer_phone);
-      const recipientCustomerId = m.customer_id
-        ? (contactKey && currentCustomerKey && contactKey === currentCustomerKey ? m.customer_id : null)
-        : (fallbackCustomer?.id || null);
       const from = m.direction === 'inbound' ? contact : ours;
       const to = m.direction === 'inbound' ? ours : contact;
       const { courtesyOnly, spamEnforced } = require('../services/sms-response-policy').responseFlags({
@@ -2620,9 +2640,7 @@ router.get('/log', async (req, res, next) => {
       return {
         id: m.id, conversationId: m.conversation_id, twilioSid: m.twilio_sid || null, direction: m.direction, from, to,
         body: m.body, status: m.status, messageType: m.message_type,
-        responseMessageType,
-        responseStatus,
-        responseIsAnswer,
+        responseMessageType, responseStatus, responseIsAnswer,
         ...(needsResponse === 'true'
           ? { responseNeedsResponse: pendingIdSet.has(String(m.id)) }
           : {}),
@@ -2634,7 +2652,10 @@ router.get('/log', async (req, res, next) => {
         // service-contact numbers (customerId above is the REPLY recipient and
         // stays null then). Call actions send it as a soft customerIdHint,
         // which /call re-validates against that customer's known numbers.
-        linkedCustomerId: m.customer_id || fallbackCustomer?.id || null,
+        // Display-only household attribution stays out of linkedCustomerId (carried
+        // on householdContact.customerId instead) so /call customerIdHint is unchanged.
+        linkedCustomerId: m.customer_id || (householdContact ? null : (fallbackCustomer?.id || null)),
+        ...(householdContact ? { householdContact } : {}),
         createdAt: m.effective_created_at || m.created_at,
         isRead: !!m.is_read,
         readAt: m.read_at,
@@ -2644,17 +2665,13 @@ router.get('/log', async (req, res, next) => {
         ...officeLike.likeFieldsForClient({
           direction: m.direction, body: m.body, metadata: m.metadata, messageType: m.message_type,
         }),
-        media: await signMediaForClient(m.media),
+        media: m.media,
       };
-    }));
-
-    res.json({
-      messages,
-      page: requestedPage,
-      limit: effectiveLimit,
-      hasMore,
-      nextPage: hasMore ? requestedPage + 1 : null,
     });
+    const payload = await logPage(req, messages, { page: requestedPage, limit: effectiveLimit, hasMore, nextPage: hasMore ? requestedPage + 1 : null });
+    res.json(await require('../services/sms-household-link-admin').attachThreadHouseholdSuggestion(
+      db, payload, { req, contactFilter, anchorSid, messages: payload.messages },
+    ));
   } catch (err) { next(err); }
 });
 
@@ -3069,7 +3086,8 @@ router.post('/ai-draft', async (req, res, next) => {
         this.where('from_phone', 'like', `%${cleanPhone}`).orWhere('to_phone', 'like', `%${cleanPhone}`);
       }),
     )
-      .whereRaw("COALESCE(sms_log.message_type, '') NOT LIKE 'job\\_%'");
+      .whereRaw("COALESCE(sms_log.message_type, '') NOT LIKE 'job\\_%'")
+      .whereRaw(notStandaloneSmsSql('sms_log'));
     // A technician's draft reads texts of its own customers only, even when the
     // number is shared with another record.
     if (isTechnicianRequest(req)) historyQuery = historyQuery.whereIn('sms_log.customer_id', technicianCustomerIdsSubquery(req, db));
@@ -4251,7 +4269,12 @@ router.post('/link-library/sync', requireAdmin, async (req, res) => {
       { recordHealth: false },
     );
     if (result?.skipped) {
-      return res.status(409).json({ error: 'A sitemap sync is already running — try again in a moment' });
+      const skip = cronLockSkipResponse(
+        result,
+        'System is busy right now — try again in a moment',
+        'A sitemap sync is already running — try again in a moment',
+      );
+      return res.status(skip.status).json({ error: skip.error });
     }
     res.json(result);
   } catch (err) {
@@ -4656,17 +4679,13 @@ router.post('/blocked-numbers', requireAdmin, async (req, res, next) => {
       });
     }
 
-    const existing = await db('blocked_numbers').where({ number }).first();
-    if (existing) return res.json({ success: true, alreadyBlocked: true });
-
-    await db('blocked_numbers').insert({
+    const outcome = await require('../middleware/spam-block').upsertHardBlockNumber({
       number,
-      block_type: blockType || 'hard_block',
-      blocked_by: req.technicianId,
+      blockType: blockType || 'hard_block',
+      blockedBy: req.technicianId,
       reason: reason || null,
-      auto_blocked: false,
     });
-    res.json({ success: true });
+    res.json({ success: true, ...(outcome.alreadyBlocked ? { alreadyBlocked: true } : {}), ...(outcome.upgraded ? { upgraded: true } : {}) });
   } catch (err) { next(err); }
 });
 
@@ -4714,6 +4733,13 @@ router.delete('/spam-senders/:number', requireAdmin, async (req, res, next) => {
     next(err);
   }
 });
+
+// POST /api/admin/communications/household-link — admin-only 1-tap Link / Confirm / Unlink
+// for household SMS contacts ($0/mo, owner 2026-12-14). Never mutates conversations.customer_id,
+// service_contacts_consent_at, or login_attested_phone_keys.
+router.post('/household-link', requireAdmin, (req, res, next) => (
+  require('../services/sms-household-link-admin').handleHouseholdLinkRoute(db, req, res).catch(next)
+));
 
 // GET /api/admin/communications/compliance-export
 // Query: customerId?, phone?, days?, format=json|csv

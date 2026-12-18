@@ -132,11 +132,24 @@ function normalizeBoolean(value, field) {
   throw validationError(`${field} must be a boolean`);
 }
 
+// Legacy shared short_names renamed by migration 20261215235500; retained in
+// archive reference scans so unlinked historical visits/add-ons still block archiving.
+const LEGACY_SHORT_NAME_ALIASES = {
+  lawn_care_6week: 'Lawn Care',
+  lawn_care_monthly: 'Lawn Care',
+  lawn_care_one_time: 'Lawn Care',
+  lawn_care_quarterly: 'Lawn Care',
+  lawn_care_recurring: 'Lawn Care',
+  mosquito_monthly: 'Mosquito',
+  mosquito_one_time: 'Mosquito',
+};
+
 function serviceTextPatterns(service) {
   const candidates = [
     service.name,
     service.short_name,
     service.service_key ? service.service_key.replace(/_/g, ' ') : null,
+    service.service_key ? LEGACY_SHORT_NAME_ALIASES[service.service_key] : null,
   ];
   return [...new Set(candidates
     .map(v => String(v || '').trim())

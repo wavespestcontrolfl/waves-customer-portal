@@ -27,10 +27,18 @@ describe('Fix 5: soil-temp disease triggers, Headway backpack compliance, and EP
     expect(notes).toMatch(/never use SDHIs \(Velista\) for take-all/);
     expect(notes).toMatch(/soil temperature drops below 80 F/);
     expect(notes).toMatch(/AzProp Select \(EPA 89442-41, 2025-11-10 label\) caps handheld landscape-turf sprays at 0\.6 fl oz\/acre/);
+    expect(notes).toMatch(/Quali-Pro Strobe Pro SC, EPA 53883-418, max 0\.62 fl oz\/gal/);
     expect(notes).not.toMatch(/Headway Fungicide \(or AzProp Select\)/);
   });
 
-  test('label-rain-rules carries verified EPA 89442-41 (10 mph ground boom, p.6; waterIn p.9) and EPA 53883-480 (duringRain/wind p.5, waterIn p.9)', () => {
+  test('label-rain-rules carries verified EPA 53883-418 (15 mph wind p.7, no waterIn), EPA 89442-41 (10 mph ground boom, p.6; waterIn p.9) and EPA 53883-480 (duringRain/wind p.5, waterIn p.9)', () => {
+    expect(LABEL_RAIN_RULES['53883-418']).toMatchObject({
+      product: 'Quali-Pro Strobe Pro SC',
+      label: '053883-00418-20260817.pdf',
+      wind: { mph: 15, page: 7 },
+    });
+    expect(LABEL_RAIN_RULES['53883-418'].waterIn).toBeUndefined();
+    expect(classifyLawnProduct('Quali-Pro Strobe Pro SC')).toMatchObject({ family: 'fungicide' });
     expect(LABEL_RAIN_RULES['89442-41']).toMatchObject({
       product: 'AzProp Select Fungicide',
       label: '089442-00041-20251110.pdf',

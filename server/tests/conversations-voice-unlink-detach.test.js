@@ -76,3 +76,17 @@ test('a message already in the caller\'s unowned thread is not moved again', asy
   expect(updated.conversation_id).toBeUndefined();
   expect(builders.filter((b) => b.table === 'conversations' && b.calls.some((c) => c[0] === 'update'))).toHaveLength(0);
 });
+
+test('P0 guard: syncVoiceMessageForCall strips card-pause supplement from stale body when call is PAN-quarantined', async () => {
+  harness({
+    call_log: [
+      callRow({ metadata: { source: 'voice_webhook' } }),
+      { transcription_metadata: { pan_detected: true }, metadata: { live_transcription: { quarantined_at: '2026-12-16T21:13:00.000Z' } } },
+    ],
+    messages: [{ id: 'm1', conversation_id: 'conv-1' }],
+  });
+  const updated = await syncVoiceMessageForCall(SID, {
+    body: 'Agent: Hi\n\n[Live transcript during recording pause]\nCaller: Cash Friday at 2:00',
+  });
+  expect(updated.body).toBe('Agent: Hi');
+});

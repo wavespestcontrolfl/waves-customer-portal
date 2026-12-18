@@ -249,6 +249,143 @@ function Timeline({ rows }) {
   );
 }
 
+function SearchSafeguards({ data }) {
+  if (!data) return null;
+  const campaigns = data.campaigns || [];
+  return (
+    <Section title="Search safeguards" data={data}>
+      {campaigns.length === 0 ? (
+        <Muted>No enabled Search campaigns to check.</Muted>
+      ) : data.allOk ? (
+        <div className="text-ui-body text-zinc-900">
+          All {campaigns.length} enabled Search {campaigns.length === 1 ? "campaign uses" : "campaigns use"} Presence only, with Search Partners, Display, and URL expansion off.
+        </div>
+      ) : (
+        <ul className="list-none [margin:0] [padding:0]">
+          {campaigns.map((c) => (
+            <li key={c.id || c.name} className="flex flex-wrap items-center [gap:4px_8px] [padding:4px_0]">
+              <span className="text-ui-body font-medium text-zinc-900">{c.name}</span>
+              <Badge tone={c.ok ? "strong" : "alert"}>{c.ok ? "Protected" : "Check settings"}</Badge>
+              {!c.ok && <span className="text-ui-body text-alert-fg">{(c.issues || []).join(" · ")}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function ClickQuality({ data }) {
+  if (!data) return null;
+  const campaigns = data.campaigns || [];
+  return (
+    <Section title="Click quality" data={data}>
+      <Muted className="[margin-bottom:8px]">
+        Google filters invalid clicks before billing (not dollars charged).
+      </Muted>
+      {campaigns.length === 0 ? (
+        <Muted>No Search campaign click data synced yet.</Muted>
+      ) : (
+        <ul className="list-none [margin:0] [padding:0]">
+          {campaigns.map((c) => {
+            const high = c.invalidClicks >= 10 && c.invalidClickRatePct >= 25;
+            const coverage = c.daysWithData < (data.windowDays || 30)
+              ? ` (${c.daysWithData} of ${data.windowDays || 30} days synced)`
+              : ` (${data.windowDays || 30} days)`;
+            return (
+              <li key={c.id || c.name} className="flex flex-wrap items-center [gap:4px_8px] [padding:4px_0]">
+                <span className="text-ui-body font-medium text-zinc-900">{c.name}</span>
+                <span className={high ? "text-ui-body text-alert-fg font-medium" : "text-ui-body text-zinc-900"}>
+                  {c.invalidClicks} invalid / {c.clicks + c.invalidClicks} total ({c.invalidClickRatePct}%)
+                </span>
+                <span className="text-ui-body text-ink-secondary">{coverage}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function RepeatIpRow({ row, copyStatus, onCopy }) {
+  const verifiedNote = row.verifiedClicks > 0
+    ? `${row.verifiedClicks} Google-confirmed${row.unverifiedClicks > 0 ? `, ${row.unverifiedClicks} unconfirmed` : ""}`
+    : `${row.unverifiedClicks} unconfirmed`;
+  const buttonLabel = copyStatus === "copied" ? "Copied" : copyStatus === "failed" ? "Copy failed" : "Copy IP";
+  return (
+    <TR>
+      <TD className="text-ui-body align-top whitespace-nowrap">
+        <div className="font-mono">{row.ipBucket}</div>
+        <div className="flex flex-wrap [gap:4px] [margin-top:4px]">
+          {row.becameLead && <Badge tone="strong">Became lead</Badge>}
+          {row.isMobileHint && <Badge tone="neutral">Mobile device (may share carrier IP)</Badge>}
+          {row.hasWebdriver && <Badge tone="alert">Automated browser</Badge>}
+        </div>
+      </TD>
+      <TD className="text-ui-body align-top">
+        <div>{row.distinctClicks} paid clicks</div>
+        <Muted>{verifiedNote}</Muted>
+      </TD>
+      <TD className="text-ui-body whitespace-nowrap align-top">{whenET(row.lastSeenAt)}</TD>
+      <TD className="text-ui-body align-top">
+        <Button variant="secondary" className="whitespace-nowrap" onClick={() => onCopy(row.ipBucket)}>
+          {buttonLabel}
+        </Button>
+      </TD>
+    </TR>
+  );
+}
+
+function RepeatPaidClickIps({ data }) {
+  const [copyState, setCopyState] = useState({ ip: null, status: null });
+  if (!data) return null;
+  const repeatIps = data.repeatIps || [];
+  const handleCopy = async (ip) => {
+    if (!navigator?.clipboard?.writeText) {
+      setCopyState({ ip, status: "failed" });
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(ip);
+      setCopyState({ ip, status: "copied" });
+    } catch {
+      setCopyState({ ip, status: "failed" });
+    }
+  };
+  return (
+    <Section title={`Repeat paid-click IPs (last ${data.windowDays || 7} days)`} data={data}>
+      <Muted className="[margin-bottom:8px]">
+        Paid Google Ads clicks logged on wavespestcontrol.com. Never auto-block shared mobile carrier IPs.
+      </Muted>
+      {repeatIps.length === 0 ? (
+        <Muted>No repeat paid-click IPs logged in the last {data.windowDays || 7} days.</Muted>
+      ) : (
+        <Table aria-label="Repeat paid-click IPs">
+          <THead>
+            <TR>
+              <TH className="text-ui-body">IP / Network</TH>
+              <TH className="text-ui-body">Clicks</TH>
+              <TH className="text-ui-body">Last seen (ET)</TH>
+              <TH className="text-ui-body">Action</TH>
+            </TR>
+          </THead>
+          <TBody>
+            {repeatIps.map((row) => (
+              <RepeatIpRow
+                key={row.ipBucket}
+                row={row}
+                copyStatus={copyState.ip === row.ipBucket ? copyState.status : null}
+                onCopy={handleCopy}
+              />
+            ))}
+          </TBody>
+        </Table>
+      )}
+    </Section>
+  );
+}
+
 function CardBody({ data }) {
   const google = data.google || {};
   return (
@@ -258,10 +395,13 @@ function CardBody({ data }) {
       ) : (
         <>
           <Serving data={google.serving} />
+          <SearchSafeguards data={google.hygiene} />
           <Approvals data={google.disapprovals} />
         </>
       )}
       <Uploads uploads={data.uploads} check={google.configured === false ? null : google.uploadCheck} />
+      <ClickQuality data={data.clickQuality} />
+      <RepeatPaidClickIps data={data.paidClicks} />
       <Timeline rows={data.timeline || []} />
       {(data.notes || []).map((n) => (
         <Muted key={n}>{n}</Muted>

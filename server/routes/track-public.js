@@ -47,7 +47,7 @@ const {
 const { resolveFreshTechPosition } = require('../services/tracking-vehicle-location');
 const { ensureCustomerGeocoded } = require('../services/geocoder');
 const { stampedDivergesSql, stampedLine2Sql } = require('../services/stamped-address');
-const { SERVICE_CONTACT_COLUMNS, getServiceContactSlots } = require('../services/customer-contact');
+const { SERVICE_CONTACT_COLUMNS, publicServiceContactNamesOf } = require('../services/customer-contact');
 const {
   computeStopsAhead,
   isServiceDateToday,
@@ -119,14 +119,9 @@ function firstNameOf(fullName) {
 }
 
 // Full names of the configured service-contact slots (tenant, home buyer,
-// property manager) for the card's identity block.
+// property manager) for the card's identity block, excluding unconfirmed SMS auto-links.
 function serviceContactNamesOf(customerRow) {
-  return [...new Set(
-    getServiceContactSlots(customerRow)
-      .filter((slot) => slot.phone || slot.email)
-      .map((slot) => slot.name)
-      .filter(Boolean),
-  )];
+  return publicServiceContactNamesOf(customerRow);
 }
 
 function composeWindowIso(scheduledDate, windowTime) {
@@ -755,6 +750,13 @@ function withRecipientRow(query, hit, token) {
           .whereRaw('l.customer_id = s.customer_id AND l.phone_key = r.phone_key');
       });
     })
+    // An admin-entered on-site contact link stands only while the visit still has that exact on-site phone.
+    .where(function onsiteStillMatches() {
+      this.whereNot('r.source', 'admin_onsite_contact').orWhereExists(function stillOnSite() {
+        this.select(db.raw('1')).from('visit_onsite_contacts as oc')
+          .whereRaw('oc.scheduled_service_id = s.id AND oc.phone_key = r.phone_key');
+      });
+    })
     // A stop on the customer's list (owner 2026-11-27) closes the link for every row of the number, in this same final read.
     // A stop on the customer's list, or on a record merged into it, after the customer's own last Restart: the same rule
     // the senders use (reminder-stop-sql.js), in this same final read.
@@ -822,6 +824,7 @@ function readTrackVisit(where, narrow = (query) => query) {
       // for the identity block. Deliberately NOT selecting c.email or
       // c.phone: contact PII never enters this tokenized payload.
       ...SERVICE_CONTACT_COLUMNS.map((col) => `c.${col}`),
+      'c.service_preferences',
       db.raw('COALESCE(s.service_address_line1, c.address_line1) as address_line1'),
       db.raw(`${stampedLine2Sql('s', 'c')} as address_line2`),
       db.raw('COALESCE(s.service_address_city, c.city) as city'),
@@ -1185,6 +1188,7 @@ async function trackCardCustomerId(token) {
       's.payer_id as job_payer_id', 'c.payer_id as customer_payer_id',
       'c.active as customer_active', 'c.deleted_at as customer_deleted_at',
       ...SERVICE_CONTACT_COLUMNS.map((col) => `c.${col}`),
+      'c.service_preferences',
     );
   if (!row?.customer_id || !isTrackTokenLive(row.track_token_expires_at)) return null;
   // The cards live only as long as the link does (it expires a day after the

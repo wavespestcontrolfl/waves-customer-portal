@@ -195,7 +195,87 @@ async function section(title, work) {
   return lines.length ? [title, ...lines].join('\n') : '';
 }
 
-async function buildEmailDraftFacts({ customer, receivedAt, conn = defaultDb } = {}) {
+async function bounceStatusLines(conn, customer) {
+  if (!customer?.email) return [];
+  try {
+    const status = await require('../email-bounce-notice').bounceStatus(customer.email, { dbh: conn });
+    if (!status?.bounced) return [];
+    return [`- The email on file (${status.maskedEmail}) previously bounced; ask the customer to confirm their best email address.`];
+  } catch {
+    return [];
+  }
+}
+
+function parsePaymentMetaObject(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw) || {}; } catch { return {}; }
+}
+
+function formatPaymentDayText(paymentDate) {
+  const dayStr = etCalendarDayOf(paymentDate);
+  if (!dayStr) return null;
+  return formatETDate(parseETDateTime(`${dayStr}T12:00`));
+}
+
+async function findOwnDiagnosableFailedPayment(conn, customerId) {
+  const linkage = await require('../payer-linkage').loadLivePayerLinkage(customerId, conn);
+  if (!linkage || linkage.failed === true) return null;
+  const since = new Date(Date.now() - 14 * 86400000);
+  const rows = await conn('payments')
+    .where({ customer_id: customerId, status: 'failed' })
+    .whereNull('payer_id')
+    .whereNull('superseded_by_payment_id')
+    .where('created_at', '>=', since)
+    .orderBy('created_at', 'desc')
+    .limit(5)
+    .select('id', 'amount', 'payment_date', 'metadata', 'payer_id', 'stripe_payment_intent_id', 'stripe_charge_id', 'description');
+  const { isReceiptRow } = require('../payment-status-contract');
+  // Inspect ONLY the single newest own receipt failure so an un-diagnosed newer failure
+  // can never accidentally surface an older attempt's decline reason (including low funds).
+  const newestOwnFailure = (Array.isArray(rows) ? rows : []).find((r) => (
+    !linkage.isPayerLinked(r) && isReceiptRow(r)
+  ));
+  if (!newestOwnFailure) return null;
+  return parsePaymentMetaObject(newestOwnFailure.metadata).stripe_decline ? newestOwnFailure : null;
+}
+
+async function failedPaymentDiagnosisLines(conn, customer, { spfDkimPass = false, senderMatchesPayer = false, customerAskedWhy = false } = {}) {
+  if (!require('../../config/feature-gates').paymentDeclineDiagnosisLive()) return [];
+  if (spfDkimPass !== true || senderMatchesPayer !== true) return [];
+  try {
+    const ownRow = await findOwnDiagnosableFailedPayment(conn, customer.id);
+    if (!ownRow) return [];
+    const stripeDecline = parsePaymentMetaObject(ownRow.metadata).stripe_decline;
+    const { renderPaymentDeclineReply, notifyClassCDeclineAlert } = require('../payment-decline-diagnosis');
+    const rendered = renderPaymentDeclineReply({
+      amount: ownRow.amount,
+      paymentDate: formatPaymentDayText(ownRow.payment_date),
+      decline: stripeDecline,
+      channel: 'email_staff_reply',
+      contactRole: 'payer',
+      payerVerified: true,
+      customerAskedWhy: Boolean(customerAskedWhy),
+      spfDkimPass: true,
+      senderMatchesPayer: true,
+    });
+    if (rendered.raiseAdminAlert) {
+      await notifyClassCDeclineAlert({
+        customerId: customer.id,
+        paymentId: ownRow.id,
+        declineCode: stripeDecline.decline_code || stripeDecline.code,
+      });
+    }
+    return rendered.allowed && rendered.text ? [`- ${rendered.text}`] : [];
+  } catch {
+    return [];
+  }
+}
+
+async function buildEmailDraftFacts({
+  customer, receivedAt, conn = defaultDb,
+  spfDkimPass = false, senderMatchesPayer = false, customerAskedWhy = false,
+} = {}) {
   if (!customer?.id) return '';
   try {
     const at = receivedAt ? new Date(receivedAt) : new Date();
@@ -209,6 +289,11 @@ async function buildEmailDraftFacts({ customer, receivedAt, conn = defaultDb } =
       `Texts Waves already sent this customer in the last ${SMS_LOOKBACK_HOURS} hours (oldest first, ET):`,
       () => sentTextLines(conn, customer.id),
     ));
+    blocks.push(await section('Email delivery notice:', () => bounceStatusLines(conn, customer)));
+    blocks.push(await section(
+      'Payment decline diagnosis (verified payer):',
+      () => failedPaymentDiagnosisLines(conn, customer, { spfDkimPass, senderMatchesPayer, customerAskedWhy }),
+    ));
     return blocks.filter(Boolean).join('\n');
   } catch (e) {
     logger.warn(`[email-draft-facts] facts unavailable, drafting without them: ${e.message}`);
@@ -216,4 +301,4 @@ async function buildEmailDraftFacts({ customer, receivedAt, conn = defaultDb } =
   }
 }
 
-module.exports = { buildEmailDraftFacts };
+module.exports = { buildEmailDraftFacts, failedPaymentDiagnosisLines };

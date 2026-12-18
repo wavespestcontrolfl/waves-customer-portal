@@ -131,7 +131,13 @@ const ON_DEMAND_POLICIES = new Set(['contentDraft']);
 // 11-22 to mine and alarmed "ZERO calls yesterday"; 11-24 made 10 calls.
 // smsOperationalActions: runs only when a customer texts, so one quiet day is normal.
 // techSnapId: runs only when a technician snaps a field photo, so quiet days are normal.
-const EVENT_DRIVEN_POLICIES = new Set(['imageScreen', 'visionAnalysis', 'callExtraction', 'callResearch', 'smsOperationalActions', 'techSnapId']);
+// estimateVision: runs only on live property lookups / quote vision legs; quiet weekend days with 0 lookups are normal.
+// fastStructuredInteractive: runs only on tech visit voice/lane/typed facts, unknown-sender SMS solicitation screening,
+//   and complex reschedule time parsing; quiet weekend days with 0 completed visits and 0 unknown-sender texts are normal.
+const EVENT_DRIVEN_POLICIES = new Set([
+  'imageScreen', 'visionAnalysis', 'callExtraction', 'callResearch',
+  'smsOperationalActions', 'techSnapId', 'estimateVision', 'fastStructuredInteractive',
+]);
 
 // Silence is expected for all three lists above; absence detection reads them as
 // one set.
@@ -663,6 +669,7 @@ async function ledgerCall(provider, requestedModel, fn, { promptVersion = null, 
   // not dilute the live lane's failure rate or keep a silent live lane
   // looking active (Codex r15 on #4884).
   const policy = applyReplayLane(label || laneId || agentContext.current().laneId || `${provider}/${requestedModel}`);
+  require('./spend-write-guard').observeLlmDispatch({ provider, model: requestedModel, policy }, { laneId });
   let value;
   try {
     value = await fn();

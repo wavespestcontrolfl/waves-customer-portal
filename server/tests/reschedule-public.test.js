@@ -402,23 +402,19 @@ describe('weatherMove banner context (GATE_RAINOUT_MOVE_BANNER)', () => {
     expect(mockDb).not.toHaveBeenCalled();
   });
 
-  test('gate on: a recent weather move the visit still sits on returns was/now + forecast chances', async () => {
+  test('gate on: a recent weather move returns was/now with null rain chances and zero NWS calls (owner 2026-12-15)', async () => {
     process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
     wireLog(LOG);
-    getDailyRainOutlookBounded.mockResolvedValueOnce({
-      '2026-07-03': { rainChance: 80 },
-      '2026-07-04': { rainChance: 15 },
-    });
 
     const move = await loadWeatherMove(SVC, NOW);
     expect(move).toEqual({
       reasonCode: 'weather_rain',
       from: { date: '2026-07-03', windowStart: '12:00' },
       to: { date: '2026-07-04', windowStart: '09:00' },
-      fromChance: 80,
-      toChance: 15,
+      fromChance: null,
+      toChance: null,
     });
-    expect(getDailyRainOutlookBounded).toHaveBeenCalledWith('27.4', '-82.4', { deadlineMs: 1500 });
+    expect(getDailyRainOutlookBounded).not.toHaveBeenCalled();
   });
 
   test('forecast failure or no coverage is fail-open: move present, chips null', async () => {
@@ -437,16 +433,13 @@ describe('weatherMove banner context (GATE_RAINOUT_MOVE_BANNER)', () => {
     expect(await loadWeatherMove(SVC, NOW)).toBeNull();
   });
 
-  test('a series rain-out (reason weather_rain_series) still banners with the normalized reason (codex P2)', async () => {
+  test('a series rain-out (reason weather_rain_series) still banners with the normalized reason and null chances (codex P2)', async () => {
     process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
     wireLog({ ...LOG, reason_code: 'weather_rain_series' });
-    getDailyRainOutlookBounded.mockResolvedValueOnce({
-      '2026-07-03': { rainChance: 80 },
-      '2026-07-04': { rainChance: 15 },
-    });
 
     const move = await loadWeatherMove(SVC, NOW);
-    expect(move).toMatchObject({ reasonCode: 'weather_rain', fromChance: 80, toChance: 15 });
+    expect(move).toMatchObject({ reasonCode: 'weather_rain', fromChance: null, toChance: null });
+    expect(getDailyRainOutlookBounded).not.toHaveBeenCalled();
   });
 
   test('a customer-initiated move keeping the weather reason is the customer\'s pick, not a banner (codex r3)', async () => {
@@ -483,13 +476,26 @@ describe('weatherMove banner context (GATE_RAINOUT_MOVE_BANNER)', () => {
     expect(getDailyRainOutlookBounded).not.toHaveBeenCalled();
   });
 
-  test('missing coordinates skip the forecast but keep the banner', async () => {
+  test('missing coordinates keep the banner with null chances and no forecast call', async () => {
     process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
     wireLog(LOG);
     const move = await loadWeatherMove({ ...SVC, latitude: null, longitude: null }, NOW);
     expect(move).toMatchObject({ fromChance: null, toChance: null });
-    // Bounded lookup is still invoked; it no-ops on null coords itself.
-    expect(getDailyRainOutlookBounded).toHaveBeenCalledWith(null, null, { deadlineMs: 1500 });
+    expect(getDailyRainOutlookBounded).not.toHaveBeenCalled();
+  });
+
+  test('SWFL weather reasons (flood, tropical, hurricane) banner with normalized codes and no percentages', async () => {
+    process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
+    for (const [raw, expected] of [
+      ['weather_flood', 'weather_flood'],
+      ['weather_tropical_series', 'weather_tropical'],
+      ['weather_hurricane', 'weather_hurricane'],
+    ]) {
+      wireLog({ ...LOG, reason_code: raw });
+      const move = await loadWeatherMove(SVC, NOW);
+      expect(move).toMatchObject({ reasonCode: expected, fromChance: null, toChance: null });
+    }
+    expect(getDailyRainOutlookBounded).not.toHaveBeenCalled();
   });
 
   test('the non-weather Quick Move reasons get the banner with no chips and no forecast fetch', async () => {
@@ -508,6 +514,23 @@ describe('weatherMove banner context (GATE_RAINOUT_MOVE_BANNER)', () => {
         toChance: null,
       });
     }
+    expect(getDailyRainOutlookBounded).not.toHaveBeenCalled();
+  });
+
+  test('tech_sick and tech_injury (including _series) project publicly to tech_emergency and never leak health codes', async () => {
+    process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
+    for (const raw of ['tech_sick', 'tech_sick_series', 'tech_injury', 'tech_injury_series']) {
+      wireLog({ ...LOG, reason_code: raw });
+      const move = await loadWeatherMove(SVC, NOW);
+      expect(move).toMatchObject({
+        reasonCode: 'tech_emergency',
+        fromChance: null,
+        toChance: null,
+      });
+      expect(JSON.stringify(move)).not.toMatch(/\b(sick|ill|illness|injur\w*|medical|hurt|hospital)\b|tech_(sick|injury)/i);
+    }
+    wireLog({ ...LOG, reason_code: 'unknown_internal_reason' });
+    expect(await loadWeatherMove(SVC, NOW)).toBeNull();
     expect(getDailyRainOutlookBounded).not.toHaveBeenCalled();
   });
 });

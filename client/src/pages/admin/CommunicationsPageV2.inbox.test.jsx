@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { Link, MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SmsTab } from "./CommunicationsPageV2";
+import { forgetPhoneLists, switchPhoneTab } from "../../hooks/usePhoneListReturn";
 import { SMS_DRAFT_STORAGE_KEY } from "../../hooks/useSmsDraft";
 
 vi.mock("../../utils/imageCompression", async (original) => ({ ...await original(), fitImagesToBudget: async (files) => ({ ok: true, files }) }));
@@ -1534,4 +1535,391 @@ it("opening another row leaves the first row's Undo in place", async () => {
   await tick(0);
   expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
   expect(readPosts("/messages/read-all")).toHaveLength(0);
+});
+
+const recordContext = {
+  nextVisit: { id: "visit-1", scheduledDate: "2099-12-19", serviceType: "Pest" },
+  openQuote: { id: "quote-1", status: "sent" },
+};
+function withRecordReads(read) {
+  const previous = fetch.getMockImplementation();
+  fetch.mockImplementation(async (url, options) => {
+    if (url.includes("/communications/agent-draft?")) return response({ threadContext: recordContext });
+    if (url.includes("/dispatch/jobs/") || url.includes("/estimates?")) return read(url, options);
+    return previous(url, options);
+  });
+}
+
+it("keeps a reply in place across both read-only details and closes on a recipient change", async () => {
+  messages = [
+    { ...inbound("a", "First home"), customerId: "acct-2", customerName: "Test Account" },
+    { ...inbound("b", "Other home", "+19415550101"), customerId: "acct-3", customerName: "Other Account" },
+  ];
+  const read = vi.fn((url) => url.includes("/dispatch/jobs/")
+    ? response({ id: "visit-1", customer_id: "acct-2", status: "confirmed", scheduled_date: "2099-12-19", tech_full_name: "Sample Tech" })
+    : response({ estimates: [{ id: "quote-1", customerId: "acct-2", status: "viewed", serviceInterest: "Sample service", token: "secret" }] }));
+  withRecordReads(read);
+  const { container } = setupWithOwner("records-owner");
+  await tick();
+  fireEvent.click(screen.getByText("First home"));
+  await tick(650);
+  const input = container.querySelector('textarea[name="smsMessage"]');
+  fireEvent.change(input, { target: { value: "Keep this reply" } });
+  await tick(650); // Let the existing greeting check finish before measuring detail reads.
+  expect(read).not.toHaveBeenCalled();
+  const start = fetch.mock.calls.length;
+  const visit = screen.getByRole("button", { name: /Next visit/ });
+  fireEvent.click(visit);
+  await tick();
+  expect(screen.getByText("Sample Tech")).toBeVisible();
+  const otherDay = screen.getByLabelText("Check another day");
+  const beforeDate = fetch.mock.calls.length;
+  fireEvent.change(otherDay, { target: { value: "2099-03-08" } });
+  const dateLink = screen.getByRole("link", { name: /Open .*Mar 8 in Schedule/ });
+  expect(dateLink).toHaveAttribute("href", "/admin/dispatch?tab=schedule&date=2099-03-08");
+  expect(dateLink).toHaveAttribute("target", "_blank");
+  expect(dateLink).toHaveAttribute("rel", "noopener noreferrer");
+  fireEvent.change(otherDay, { target: { value: "" } });
+  expect(dateLink).not.toBeInTheDocument();
+  expect(fetch.mock.calls).toHaveLength(beforeDate);
+  expect(screen.getByRole("link", { name: /Open in Schedule/ })).toHaveAttribute("href", "/admin/dispatch?tab=schedule&date=2099-12-19&appointment=visit-1");
+  fireEvent.click(screen.getByRole("button", { name: "Back to Messages" }));
+  expect(visit).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: /Quote Sent/i }));
+  await tick();
+  expect(screen.getByText("Sample service")).toBeVisible();
+  expect(screen.queryByLabelText("Check another day")).toBeNull();
+  const link = screen.getByRole("link", { name: /Open in Quotes/ });
+  expect(link).toHaveAttribute("href", "/admin/pipeline?tab=estimates&selectedQuote=quote-1");
+  expect(link).toHaveAttribute("target", "_blank");
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(container.querySelector('textarea[name="smsMessage"]')).toBe(input);
+  expect(input).toHaveValue("Keep this reply");
+  expect(fetch.mock.calls.slice(start).every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+  expect(mockNavigate).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  await tick();
+  let finish;
+  read.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  fireEvent.click(screen.getByRole("button", { name: /Next visit/ }));
+  const signal = read.mock.calls.at(-1)[1].signal;
+  fireEvent.click(screen.getByText("Other home"));
+  await tick();
+  expect(signal.aborted).toBe(true);
+  finish(response({ id: "visit-1", customer_id: "acct-2", status: "confirmed", scheduled_date: "2099-12-19", tech_full_name: "Late result" }));
+  await tick();
+  expect(screen.queryByText("Late result")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each([
+  ["different customer", /Next visit/, { id: "visit-1", customer_id: "acct-9", scheduled_date: "2099-12-19", status: "confirmed" }],
+  ["moved", /Next visit/, { id: "visit-1", customer_id: "acct-2", scheduled_date: "2099-12-22", status: "confirmed" }],
+  ["cancelled", /Next visit/, { id: "visit-1", customer_id: "acct-2", scheduled_date: "2099-12-19", status: "cancelled" }],
+  ["closed quote", /Quote Sent/i, { estimates: [{ id: "quote-1", customerId: "acct-2", status: "accepted" }] }],
+  ["wrong quote", /Quote Sent/i, { estimates: [{ id: "quote-2", customerId: "acct-2", status: "sent" }] }],
+  ["other account", /Quote Sent/i, { estimates: [{ id: "quote-1", customerId: "acct-3", status: "sent" }] }],
+])("withholds the full link for a changed record (%s)", async (_, name, data) => {
+  messages = [{ ...inbound("a", "First home"), customerId: "acct-2", customerName: "Test Account" }];
+  const read = vi.fn(() => response(data)).mockResolvedValueOnce(response({}, 503));
+  withRecordReads(read);
+  setupWithOwner("records-owner");
+  await tick();
+  fireEvent.click(screen.getByText("First home"));
+  await tick(650);
+  fireEvent.click(screen.getByRole("button", { name }));
+  await tick();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await tick();
+  const modal = within(screen.getByRole("dialog"));
+  expect(modal.getByRole("alert")).toHaveTextContent("no longer available");
+  expect(modal.queryByLabelText("Check another day")).toBeNull();
+  expect(modal.queryByRole("link")).toBeNull();
+});
+
+it.each([
+  ["linked customer", { customerId: "acct-2" }, "admin", true],
+  ["unknown message", {}, "admin", false],
+  ["shared phone", { customerId: "acct-1" }, "admin", false],
+  ["conflicting link", { customerId: "acct-2", linkedCustomerId: "acct-1" }, "admin", false],
+  ["technician", { customerId: "acct-2" }, "technician", false],
+])("offers a booking handoff only from a consistent office thread (%s)", async (_, identity, role, visible) => {
+  withRecordReads(vi.fn());
+  messages = [
+    { ...inbound("new", "Can I book?"), customerId: "acct-2", customerName: "Test Account" },
+    { ...inbound("old", "Earlier text"), ...identity, createdAt: "2024-06-30T12:00:00Z" },
+  ];
+  render(<MemoryRouter><Routes><Route element={<Outlet context={{ user: { role, id: "fixture" } }} />}>
+    <Route path="*" element={<SmsTab active />} />
+  </Route></Routes></MemoryRouter>);
+  await tick();
+  fireEvent.click(screen.getByText("Can I book?"));
+  await tick(650);
+  expect(Boolean(screen.queryByRole("button", { name: /Next visit/ }))).toBe(visible);
+  expect(Boolean(screen.queryByRole("button", { name: /Quote Sent/i }))).toBe(visible);
+  const link = screen.queryByRole("link", { name: /Book visit/ });
+  if (!visible) return expect(link).toBeNull();
+  expect(link).toHaveAttribute("href", "/admin/dispatch?tab=schedule&customer=acct-2&chooseTime=1");
+  expect(link).toHaveAttribute("target", "_blank");
+  expect(link).toHaveAttribute("rel", "noopener noreferrer");
+});
+
+it.each([
+  ["one account", {}, true],
+  ["conflicting link", { linkedCustomerId: "acct-3" }, false],
+  ["conflicting household", { householdContact: { customerId: "acct-4" } }, false],
+  ["unknown number", { customerId: null }, false],
+])("books from the mobile unanswered list without opening or marking the thread (%s)", async (_, identity, visible) => {
+  messages = [{ ...inbound("new", "Can I book?"), isRead: false, responseNeedsResponse: true,
+    customerId: "acct-2", customerName: "Sample Contact", ...identity }];
+  render(<MemoryRouter><Routes><Route element={<Outlet context={{ phoneLists: true, user: { role: "admin", id: "fixture" } }} />}>
+    <Route path="*" element={<SmsTab active />} />
+  </Route></Routes></MemoryRouter>);
+  await tick();
+  expect(screen.queryByRole("link", { name: /Book visit/ })).toBeNull();
+  fireEvent.click(phoneButton("Needs reply"));
+  expect(screen.queryByRole("link", { name: /Book visit/ })).toBeNull();
+  await tick();
+  expect(screen.getByText("Can I book?")).toBeInTheDocument();
+  const link = screen.queryByRole("link", { name: /Book visit/ });
+  if (!visible) return expect(link).toBeNull();
+  expect(link).toHaveAttribute("href", "/admin/dispatch?tab=schedule&customer=acct-2&chooseTime=1");
+  expect(link).toHaveAttribute("target", "_blank");
+  link.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(link);
+  await tick();
+  expect(phoneButton("Needs reply")).toHaveAttribute("aria-pressed", "true");
+  expect(readPosts("/messages/read")).toHaveLength(0);
+});
+
+it("restores a filtered mobile search with fresh pages and no previous recipient", async () => {
+  const showInbox = (returnTab) => render(<MemoryRouter><Routes><Route element={
+    <Outlet context={{ phoneLists: true, returnTab, user: { role: "admin", id: "fixture" } }} />
+  }><Route path="*" element={<main id="admin-main"><SmsTab active /></main>} /></Route></Routes></MemoryRouter>);
+  let label = "Original";
+  loadLog = (url) => {
+    const page = Number(url.searchParams.get("page"));
+    return response({ page, hasMore: page === 1, messages: [
+      { ...inbound(String(page), label + " gate " + page, "+1941555010" + page), responseNeedsResponse: true },
+    ] });
+  };
+  const list = showInbox(null);
+  await tick();
+  fireEvent.click(phoneButton("Needs reply"));
+  fireEvent.change(screen.getByRole("textbox", { name: /Search texts/ }), { target: { value: "gate" } });
+  await tick();
+  fireEvent.click(screen.getByRole("button", { name: /Load older conversations/ }));
+  await tick();
+  fireEvent.click(screen.getByText("Original gate 2"));
+  switchPhoneTab(false);
+  list.unmount();
+  label = "Updated";
+  fetch.mockClear();
+  showInbox("communications");
+  expect(screen.getByText("Updating conversations…")).toBeInTheDocument();
+  await tick(0);
+  expect(phoneButton("Needs reply")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("textbox", { name: /Search texts/ })).toHaveValue("gate");
+  expect(screen.getByText("Updated gate 2")).toBeInTheDocument();
+  expect(logRequests()).toHaveLength(2);
+  for (const [url] of logRequests()) {
+    expect(url).toContain("needsResponse=true");
+    expect(url).toContain("search=gate");
+  }
+  expect(screen.queryByText("Original gate 2")).toBeNull();
+  expect(screen.queryByRole("link", { name: /Book visit/ })).toBeNull();
+  forgetPhoneLists();
+});
+
+async function openLongPhoneThread({ unread = false, alert = false } = {}) {
+  messages = Array.from({ length: 58 }, (_, i) => ({
+    ...inbound(`old-${i}`, `History item ${i}`), twilioSid: `SM-${i}`,
+    isRead: !(unread && i === 1), createdAt: new Date(Date.UTC(2026, 11, 1, 1, i)).toISOString(),
+  })).reverse();
+  if (alert) window.history.replaceState({}, "", "/?thread=%2B19415550100&message=SM-1");
+  render(<MemoryRouter><Routes><Route element={<Outlet context={{ user: { id: "office", role: "admin" }, phoneLists: true }} />}>
+    <Route path="*" element={<SmsTab active />} />
+  </Route></Routes></MemoryRouter>);
+  await tick();
+  if (!alert) fireEvent.click(screen.getByText("History item 57"));
+  await tick();
+}
+
+it("opens a long phone conversation at its recent messages and reveals older batches without refetching", async () => {
+  await openLongPhoneThread();
+  expect(Element.prototype.scrollIntoView.mock.instances.at(-1)?.id).toBe("sms-message-old-57");
+  const calls = logRequests().length;
+  expect(screen.getByText("History item 34")).toBeVisible();
+  expect(screen.queryByText("History item 33")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Show 24 earlier messages/ }));
+  expect(screen.getByText("History item 10")).toBeVisible();
+  expect(screen.queryByText("History item 9")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Show 10 earlier messages/ }));
+  expect(screen.getByText("History item 0")).toBeVisible();
+  expect(logRequests()).toHaveLength(calls);
+});
+
+it.each(["unread", "alert"])("keeps the older %s visible in a long phone conversation", async (kind) => {
+  await openLongPhoneThread({ [kind]: true });
+  expect(Element.prototype.scrollIntoView.mock.instances.at(-1)?.id).toBe("sms-message-old-1");
+  expect(screen.getByText("History item 1")).toBeVisible();
+  await tick(4000);
+  expect(screen.getByText("History item 1")).toBeVisible();
+});
+
+function phoneInbox(path = "/admin/communications") {
+  render(<MemoryRouter initialEntries={[path]}><Routes>
+    <Route element={<Outlet context={{ user: { id: "fixture", role: "admin" }, phoneLists: true }} />}>
+      <Route path="*" element={<SmsTab active />} />
+    </Route>
+  </Routes></MemoryRouter>);
+}
+
+const phoneButton = (name) => screen.getByRole("button", { name });
+
+it("keeps bulk read out of phone searches and limited results, even during a reload", async () => {
+  messages = [{ ...inbound("a", "Please check the gate"), isRead: false, responseNeedsResponse: true }];
+  phoneInbox(); await tick();
+  const tools = phoneButton("Inbox tools");
+  const search = screen.getByRole("textbox", { name: /Search texts/ });
+  search.focus();
+  fireEvent.change(search, { target: { value: "gate" } });
+  expect(search).toHaveFocus();
+  await tick();
+  fireEvent.click(tools);
+  expect(phoneButton("Refresh messages")).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(tools).toHaveFocus();
+  expect(tools).toHaveAttribute("aria-expanded", "false");
+  fireEvent.change(search, { target: { value: "" } });
+  fireEvent.click(tools);
+  expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
+  await tick();
+  expect(phoneButton("Mark all read")).toBeEnabled();
+  fireEvent.pointerDown(document.body);
+  expect(tools).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(phoneButton("Needs reply"));
+  await tick();
+  expect(logRequests().at(-1)[0]).toContain("needsResponse=true");
+  fireEvent.click(tools);
+  expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
+  expect(readPosts("/messages/read-all")).toHaveLength(0);
+  expect(readPosts("/messages/read")).toHaveLength(0);
+});
+
+it("keeps unread and waiting separate and lets staff undo a phone bulk read", async () => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  const createdAt = "2026-12-18T13:30:00Z";
+  messages = [
+    { ...inbound("a", "Visit today?"), isRead: false, createdAt, responseNeedsResponse: true },
+    { ...inbound("b", "Please call", "+19415550101"), createdAt, responseNeedsResponse: true },
+    { ...inbound("c", "Thank you", "+19415550102"), createdAt, responseNeedsResponse: false },
+  ];
+  phoneInbox(); await tick();
+  expect(screen.getByText("2 shown").parentElement).toHaveTextContent("Needs reply");
+  expect(screen.getByText("Earlier & handled").parentElement).toHaveTextContent("1 shown");
+  expect(logRequests()).toHaveLength(1);
+  fireEvent.click(phoneButton("Inbox tools"));
+  expect(screen.getByText(/Includes older texts/)).toBeInTheDocument();
+  fireEvent.click(phoneButton("Mark all read"));
+  expect(phoneButton("Inbox tools")).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText("2 shown")).toBeVisible();
+  expect(screen.queryByLabelText("Unread")).toBeNull();
+  fireEvent.click(phoneButton("Undo"));
+  await tick(5500);
+  expect(readPosts("/messages/read-all")).toHaveLength(0);
+  expect(screen.getByLabelText("Unread")).toBeInTheDocument();
+  fireEvent.click(phoneButton("Unread")); await tick();
+  expect(screen.getByText("1 shown")).toBeVisible();
+  expect(screen.queryByText("Please call")).toBeNull();
+  expect(screen.getByText("Visit today?")).toBeVisible();
+});
+
+it("identifies an empty phone filter, closes on selection and keeps refresh errors visible", async () => {
+  phoneInbox(); await tick();
+  const more = phoneButton("More filters");
+  fireEvent.click(more);
+  fireEvent.click(phoneButton("Spam")); await tick();
+  expect(more).toHaveFocus();
+  expect(more).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("Spam").parentElement).toHaveTextContent("0 shown");
+  fireEvent.click(more);
+  fireEvent.click(phoneButton("Unknown")); await tick();
+  expect(screen.getByText("Please check the gate")).toBeVisible();
+  fireEvent.click(phoneButton("All")); await tick();
+  expect(more).toHaveAttribute("aria-pressed", "false");
+  failLog = true;
+  fireEvent.click(phoneButton("Inbox tools"));
+  fireEvent.click(phoneButton("Refresh messages")); await tick();
+  expect(screen.getByRole("alert")).toHaveTextContent("Messages could not be refreshed");
+  expect(screen.getByText("Please check the gate")).toBeVisible();
+});
+
+const previewRow = { ...inbound("a", undefined), previewText: "Short preview", inboxPreview: true, isRead: false };
+
+it("opens only a complete phone thread and acknowledges it after the detail response", async () => {
+  let resolve;
+  loadLog = (url) => {
+    expect(url.searchParams.get("view")).toBe("inbox");
+    return url.searchParams.get("expandId") === "a" ? new Promise((done) => { resolve = done; })
+      : response({ inboxRows: [previewRow], page: 1 });
+  };
+  phoneInbox(); await tick();
+  fireEvent.click(screen.getByText("Short preview"));
+  await tick();
+  expect(screen.getByText("Opening conversation…")).toBeVisible();
+  const preview = screen.getByRole("region", { name: "Conversation preview" });
+  expect(preview).toHaveTextContent("Short preview");
+  expect(preview.querySelector("button, a, textarea, input")).toBeNull();
+  expect(readPosts("/messages/read")).toHaveLength(0);
+  expect(document.querySelector(".staff-conversation-header")).toBeNull();
+  resolve(response({ inboxRows: [{ ...inbound("a", "Complete request"), isRead: false }], page: 1 }));
+  await tick();
+  expect(document.getElementById("sms-message-a")).toHaveTextContent("Complete request");
+  expect(readPosts("/messages/read")).toHaveLength(1);
+});
+
+it.each([
+  ["partial", [previewRow]],
+  ["moved", [{ ...inbound("a", "Changed phone", "+19415550101"), isRead: false }]],
+  ["missing", [{ ...inbound("other", "Wrong record"), isRead: false }]],
+])("never opens or acknowledges a %s inbox result", async (_, inboxRows) => {
+  loadLog = (url) => response({ inboxRows: url.searchParams.has("expandId") ? inboxRows : [previewRow], page: 1 });
+  phoneInbox(); await tick();
+  fireEvent.click(screen.getByText("Short preview")); await tick();
+  expect(screen.getByText(/This conversation changed/)).toBeInTheDocument();
+  expect(document.querySelector(".staff-conversation-header")).toBeNull();
+  expect(readPosts("/messages/read")).toHaveLength(0);
+});
+
+it("ignores a delayed phone detail after Back and searches full history", async () => {
+  let resolve;
+  loadLog = (url) => {
+    if (url.searchParams.has("expandId")) return new Promise((done) => { resolve = done; });
+    if (url.searchParams.get("search")) return response({ messages: [inbound("b", "Older text")] });
+    return response({ inboxRows: [previewRow], page: 1 });
+  };
+  phoneInbox(); await tick();
+  fireEvent.click(screen.getByText("Short preview")); await tick();
+  fireEvent.click(screen.getByRole("button", { name: "Back to conversations" }));
+  resolve(response({ inboxRows: [{ ...inbound("a", "Late text"), isRead: false }] }));
+  await tick();
+  expect(screen.getByText("Short preview")).toBeVisible();
+  expect(readPosts("/messages/read")).toHaveLength(0);
+  fireEvent.change(screen.getByRole("textbox", { name: /Search texts/ }), { target: { value: "Older" } });
+  await tick();
+  expect(logRequests().at(-1)[0]).not.toContain("view=inbox");
+  expect(screen.getByText("Older text")).toBeVisible();
+});
+
+it("upgrades both pages from a phone preview when loading older conversations", async () => {
+  loadLog = (url) => url.searchParams.has("view") ? response({ inboxRows: [previewRow], hasMore: true, page: 1 })
+    : response({ messages: [url.searchParams.get("page") === "1" ? inbound("a", "Full first") : inbound("b", "Full second", "+19415550101")] });
+  phoneInbox(); await tick();
+  fireEvent.click(screen.getByRole("button", { name: /Load older conversations/ })); await tick();
+  expect(screen.getByText("Full first")).toBeVisible();
+  expect(screen.getByText("Full second")).toBeVisible();
+  expect(screen.queryByText("Short preview")).toBeNull();
 });

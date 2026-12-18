@@ -35,6 +35,10 @@ jest.mock('../services/outbound-call-reason', () => ({
   REASONS: jest.requireActual('../services/outbound-call-reason').REASONS,
   resolveOutboundCallReason: jest.fn(async () => ({ reason: 'generic', evidence: {} })),
 }));
+const mockResolveVisitContact = jest.fn();
+jest.mock('../services/onsite-contact', () => ({
+  resolveVisitContact: (...args) => mockResolveVisitContact(...args),
+}));
 jest.mock('twilio', () => {
   const actual = jest.requireActual('twilio');
   const update = jest.fn(async () => ({}));
@@ -86,6 +90,7 @@ function installDb(rows = {}) {
   db.mockImplementation((table) => {
     const b = {};
     b.where = jest.fn(() => b);
+    b.whereNull = jest.fn(() => b);
     b.whereRaw = jest.fn(() => b);
     b.first = jest.fn(async () => state.rows[table]);
     b.update = jest.fn(async (patch) => { state.updates.push({ table, patch }); return 1; });
@@ -106,6 +111,7 @@ beforeEach(() => {
   callbackCards.enabled.mockReturnValue(false);
   sendOutboundVoicemailText.mockImplementation(async () => ({ sent: true, providerMessageId: 'SM_sent', templateKey: 'outbound_voicemail_missed_you' }));
   resolveOutboundCallReason.mockImplementation(async () => ({ reason: 'generic', evidence: {} }));
+  mockResolveVisitContact.mockResolvedValue({ phone: CUSTOMER, name: 'Chris Carter' });
   installDb();
 });
 
@@ -239,6 +245,51 @@ describe('POST /outbound-connect', () => {
     expect(res.body).not.toContain('<Dial');
     expect(res.body).toContain('<Hangup/>');
   });
+
+  test('standalone on-site calls suppress AMD and voicemail texting via query flag or persisted call_log source', async () => {
+    isEnabled.mockImplementation(() => true);
+    const VISIT_ID = '11111111-1111-4111-8111-111111111111';
+    const promptRes = mockRes();
+    await handlerFor('/outbound-admin-prompt')({
+      query: { callLogId: CALL_LOG_ID, customerNumber: CUSTOMER, callerIdNumber: MAIN_LINE, noVoicemailSms: '1' },
+      body: { CallSid: 'CA_parent' },
+    }, promptRes);
+    expect(promptRes.body).toContain('noVoicemailSms=1');
+
+    installDb({ call_log: { source: 'admin-onsite', metadata: { onsiteContact: true, onSiteVisitId: VISIT_ID } } });
+    const byFlag = mockRes();
+    await connect()({ query: { ...req().query, noVoicemailSms: '1' }, body: { Digits: '1' } }, byFlag);
+    expect(byFlag.body).toContain(`<Number>${CUSTOMER}</Number>`);
+    expect(byFlag.body).not.toContain('machineDetection');
+    expect(byFlag.body).not.toContain('outbound-amd');
+    expect(byFlag.body).not.toContain('outbound-dial-complete');
+
+    const byRow = mockRes();
+    await connect()(req(), byRow);
+    expect(byRow.body).toContain(`<Number>${CUSTOMER}</Number>`);
+    expect(byRow.body).not.toContain('machineDetection');
+    expect(byRow.body).not.toContain('outbound-amd');
+    expect(byRow.body).not.toContain('outbound-dial-complete');
+  });
+
+  test('standalone on-site call hangs up on press-1 if the visit contact changed or was removed while ringing', async () => {
+    const VISIT_ID = '11111111-1111-4111-8111-111111111111';
+    installDb({ call_log: { source: 'admin-onsite', metadata: { onsiteContact: true, onSiteVisitId: VISIT_ID } } });
+
+    mockResolveVisitContact.mockResolvedValueOnce({ phone: '+19415559999', name: 'New Contact' });
+    const changedRes = mockRes();
+    await connect()({ query: { ...req().query, noVoicemailSms: '1' }, body: { Digits: '1' } }, changedRes);
+    expect(changedRes.body).not.toContain('<Dial');
+    expect(changedRes.body).toContain('<Hangup/>');
+    expect(state.updates).toEqual([]);
+
+    mockResolveVisitContact.mockResolvedValueOnce({ error: 'On-site contact not found', status: 404 });
+    const removedRes = mockRes();
+    await connect()(req(), removedRes);
+    expect(removedRes.body).not.toContain('<Dial');
+    expect(removedRes.body).toContain('<Hangup/>');
+    expect(state.updates).toEqual([]);
+  });
 });
 
 describe('POST /outbound-amd', () => {
@@ -334,6 +385,18 @@ describe('POST /outbound-amd', () => {
     expect(sendOutboundVoicemailText).toHaveBeenCalledWith(expect.objectContaining({
       phone: CUSTOMER, customerId: null, firstName: '', callLogId: CALL_LOG_ID,
     }));
+  });
+
+  test('standalone on-site call_log row skips voicemail text and leaves customer leg up', async () => {
+    installDb({ call_log: { id: CALL_LOG_ID, customer_id: null, source: 'admin-onsite', metadata: { onsiteContact: true }, to_phone: CUSTOMER } });
+    const res = mockRes();
+    await amd()(req('machine_start'), res);
+    expect(res.sendStatus).toHaveBeenCalledWith(200);
+    expect(sendOutboundVoicemailText).not.toHaveBeenCalled();
+    expect(twilio.__calls).not.toHaveBeenCalled();
+    expect(metadataPatches()[1]).toEqual({
+      voicemail_text: { outcome: 'skipped', reason: 'onsite_contact', code: null, call_reason: 'onsite_contact' },
+    });
   });
 
   test('hangup REST failure after a real send is logged; the text is already out', async () => {

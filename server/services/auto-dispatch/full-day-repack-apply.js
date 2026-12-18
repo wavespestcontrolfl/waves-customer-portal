@@ -26,6 +26,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const SmartRebooker = require('../rebooker');
 const visitHold = require('../visit-hold');
+const rainTerm = require('./rain-term');
 const { toDateStr } = require('./dates');
 const flexTier = require('./flex-tier');
 const { getCustomerSchedulingPreferences } = require('./preferences');
@@ -36,6 +37,7 @@ const dayReplanApply = require('../day-replan/apply');
 const { coVisitGroups } = require('../day-replan/app-sim');
 const { promisedWindowOrder, effectiveDayOrder } = require('../route-reorder-window-fit');
 const { isBeyondRouteOrderHorizon } = require('../scheduling/route-order-horizon');
+const { blocksFingerprint } = require('../scheduling/day-blocks');
 
 const REPACK_INITIATOR = 'day_replan';
 const REPACK_REASON_CODE = 'auto_dispatch_repack';
@@ -45,7 +47,7 @@ function coded(code, message) {
 }
 
 function sortedBlocksKey(blocks) {
-  return JSON.stringify((blocks || []).map((b) => [b.startMin, b.endMin]).sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+  return blocksFingerprint(blocks);
 }
 
 function groupMembershipKey(groups) {
@@ -183,21 +185,36 @@ async function tidyOriginRouteOrder(trx, deps, { origDate, techId, runNow }) {
   }
 }
 
-async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNow }) {
+async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNow, rainTermState = null }) {
   const techId = entry.service.technician_id;
   const origDate = toDateStr(entry.service.scheduled_date);
   const destDate = toDateStr(best.date);
 
   await lockRepackDays(trx, deps, { techId, origDate, destDate });
   const destRows = await verifyLockedRepackDays(trx, deps, { service: entry.service, techId, origDate, destDate, plan });
+  if (typeof deps.loadManualSmsTimePromiseIds === 'function') {
+    const origLocked = await deps.loadManualSmsTimePromiseIds(trx, [entry.service], origDate, typeof deps.now === 'function' ? deps.now() : runNow);
+    if (origLocked.has(entry.service.id)) {
+      throw Object.assign(coded('NOT_MOVABLE', 'the visit is no longer movable: manual_sms_time_promise'), { why: 'manual_sms_time_promise' });
+    }
+  }
+
+  if (rainTermState
+    && await rainTerm.isForecastWetDestination(rainTermState, entry.service, destDate, runNow, trx)) {
+    throw coded('WET_DESTINATION', `Destination ${destDate} is forecast-wet for outdoor visit ${entry.service.id}`);
+  }
 
   const neighborMoves = plan.neighborMoves || [];
+  const preloaded = neighborMoves.length > 0 && typeof dayReplanApply._internals.preloadRecheckSets === 'function'
+    ? await dayReplanApply._internals.preloadRecheckSets(trx, deps, { moveIds: neighborMoves.map((m) => m.id), dateStr: destDate })
+    : {};
   for (const move of neighborMoves) {
     await dayReplanApply._internals.recheckVisit(trx, deps, {
       id: move.id,
       dateStr: destDate,
       toStart: move.toStart,
       allowSameTechSameCustomer: true,
+      ...preloaded,
     });
   }
   await recheckNeighborTimePrefs(trx, deps, { destRows, neighborMoves });
@@ -253,7 +270,7 @@ async function runRepackTransactionWithRetry(conn, payload) {
 }
 
 async function applyAutoDispatchFullDayRepack({
-  entry, best, plan, config, runId, runNow = new Date(), env = null, deps = null, conn = db,
+  entry, best, plan, config, runId, runNow = new Date(), env = null, deps = null, conn = db, rainTermState = null,
 }) {
   const live = await autoDispatchApply.revalidatePlacement(entry.service);
   if (!live.ok) throw coded(live.code, live.reason);
@@ -265,7 +282,7 @@ async function applyAutoDispatchFullDayRepack({
 
   const activeDeps = deps || dayReplan._internals.applyDeps();
   const { moveResult, writtenNeighbors } = await runRepackTransactionWithRetry(conn, {
-    entry, best, spec, plan, deps: activeDeps, env, runNow,
+    entry, best, spec, plan, deps: activeDeps, env, runNow, rainTermState,
   });
 
   if (typeof moveResult.postCommit === 'function') {

@@ -27,6 +27,14 @@ describe('MobileDayStrip', () => {
     expect(selected[0]).toHaveAccessibleName('Friday, September 4, 2026');
   });
 
+  it('keeps consecutive Eastern dates across the spring clock change and leap day', () => {
+    const { container } = render(<MobileDayStrip date="2028-02-29" onSelect={() => {}} />);
+    const days = Array.from(container.querySelectorAll('[data-iso]'), isoOf);
+    expect(days.slice(59, 62)).toEqual(['2028-02-28', '2028-02-29', '2028-03-01']);
+    expect(days.slice(71, 74)).toEqual(['2028-03-11', '2028-03-12', '2028-03-13']);
+    expect(new Set(days).size).toBe(181);
+  });
+
   it('shows the month and year of the selected date', () => {
     render(<MobileDayStrip date="2026-12-30" onSelect={() => {}} />);
     expect(screen.getByText('December 2026')).toBeInTheDocument();

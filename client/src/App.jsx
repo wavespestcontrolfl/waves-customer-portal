@@ -1,5 +1,5 @@
 import React, { Component, useEffect, useRef, useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation, useOutletContext, useParams } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { reportError } from './lib/reportError';
 import {
   CHUNK_RELOAD_FLAG, isChunkError, isStaleChunkReloadPending, markStaleChunkReloadPending, missingCodeIsNewVersion,
@@ -12,6 +12,7 @@ import { CUSTOMER_SURFACE } from './theme-customer';
 import { useGlassSurface } from './glass/glass-engine';
 import Icon from './components/Icon';
 import CustomerDialogHost from './components/brand/CustomerDialogHost';
+import TechPortalRedirect from './components/tech/TechPortalRedirect';
 
 function TodayEstimateRedirect() {
   const outlet = useOutletContext() || {};
@@ -111,7 +112,7 @@ export class PageErrorBoundary extends Component {
         return (
           <CustomerFailureScreen
             title="Something went wrong"
-            message={this.state.error.message || 'This page could not be displayed. Please try again.'}
+            message="This page could not be displayed. Please try again."
             onRetry={() => { this.setState({ error: null }); window.location.reload(); }}
           />
         );
@@ -242,9 +243,26 @@ function AdminSafariShell() {
   useAdminViewport(active);
   useEffect(() => {
     if (!active) return undefined;
-    preloadAdminRouteForPath(pathname);
-    return scheduleDailyAdminPrefetch();
+    let cancelled = false;
+    let cleanup;
+    trackStaffImport(() => import('./lib/adminRoutePreload'))
+      .then((mod) => {
+        if (cancelled || !mod) return;
+        mod.preloadAdminRouteForPath(pathname);
+        cleanup = mod.scheduleDailyAdminPrefetch();
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
   }, [active, pathname]);
+  return null;
+}
+
+function NativeLinkNavigator() {
+  const navigate = useNavigate();
+  useEffect(() => registerNativeNavigator((to) => navigate(to)), [navigate]);
   return null;
 }
 
@@ -254,40 +272,38 @@ function AdminSafariShell() {
 // this hard redirect; /newsletter/archive/:id stays (the Learn tab's reader).
 function NewsletterExternalRedirect() {
   useEffect(() => {
-    window.location.replace('https://www.wavespestcontrol.com/newsletter/');
+    if (isNativeApp()) openExternalUrl('https://www.wavespestcontrol.com/newsletter/');
+    else window.location.replace('https://www.wavespestcontrol.com/newsletter/');
   }, []);
-  return null;
+  return isNativeApp() ? <Navigate to="/" replace /> : null;
 }
 
 function ExternalRedirect({ to }) {
+  const { search, hash } = useLocation();
+  const targetRef = useRef(`${to}${search}${hash}`);
   useEffect(() => {
-    window.location.replace(`${to}${window.location.search}${window.location.hash}`);
-  }, [to]);
-  return null;
+    if (isNativeApp()) openExternalUrl(targetRef.current);
+    else window.location.replace(targetRef.current);
+  }, []);
+  return isNativeApp() ? <Navigate to="/" replace /> : null;
 }
 
 import {
   ESTIMATE_MARKETING_REDIRECTS,
   ESTIMATE_QUOTE_URL,
 } from './lib/estimateMarketingRedirects';
-import AdminLayout from './components/AdminLayoutV2';
-import AdminFieldViewEntry from './components/AdminFieldViewEntry';
-import AdminIndexRedirect from './components/AdminIndexRedirect';
-import TechPortalRedirect from './components/tech/TechPortalRedirect';
 import TechNavigationLock from './components/tech/TechNavigationLock';
 import BiometricGate from './components/BiometricGate';
 import PublicFunnelTracking from './components/analytics/PublicFunnelTracking';
 import useAdminBookmarkMeta from './hooks/useAdminBookmarkMeta';
 import useAdminViewport from './hooks/useAdminViewport';
 import { isAdminPath, isFieldPath, routerPath } from './lib/adminBookmarkMeta';
-import { preloadAdminRouteForPath, scheduleDailyAdminPrefetch } from './lib/adminRoutePreload';
 import AdminTabRedirect from './components/admin/AdminTabRedirect';
-// Static, not lazy: on a phone the Settings tab is the one full admin menu, and
-// the service worker caches a lazy page only after a first visit, so a lazy
-// menu could fail to open with no signal (the old drawer was static too).
-import AdminMorePage from './pages/admin/MorePage';
 import AdminDetailRedirect from './components/admin/AdminDetailRedirect';
+import AdminFieldViewEntry from './components/AdminFieldViewEntry';
+import AdminIndexRedirect from './components/AdminIndexRedirect';
 import { isNativeApp } from './native/platform';
+import { openExternalUrl, registerNativeNavigator } from './native/nativeLinks';
 import { lazy, Suspense } from 'react';
 
 // Rendered when a lazy chunk still fails after the one automatic reload —
@@ -446,6 +462,8 @@ export function lazyWithRetry(factory) {
 // lazyWithRetry + per-route Suspense treatment as the rest of the pages;
 // no rendered-output change.
 const LoginPage = lazyWithRetry(() => import('./pages/LoginPage'));
+const AdminLayout = lazyWithRetry(() => import('./components/AdminLayoutV2'));
+const AdminMorePage = lazyWithRetry(() => import('./pages/admin/MorePage'));
 const AdminLoginPage = lazyWithRetry(() => import('./pages/AdminLoginPage'));
 const AdminChangePasswordPage = lazyWithRetry(() => import('./pages/AdminChangePasswordPage'));
 const AdminForgotPasswordPage = lazyWithRetry(() => import('./pages/AdminForgotPasswordPage'));
@@ -620,24 +638,18 @@ export function ProtectedRoute({ children }) {
   });
   const targetPending = isAuthenticated && pending;
   const switchingTarget = useRef(null);
+  const switchInFlightRef = useRef(false);
+  const switchGenRef = useRef(0);
+  const [switchTick, setSwitchTick] = useState(0);
   const [targetError, setTargetError] = useState(null);
-  // A target the in-memory list does not carry is re-read ONCE before it is
-  // refused: a house added after this tab last loaded `properties` (a warm
-  // app session, an in-app bell tap) is valid on the server but absent here
-  // (GitHub codex r10 P2). `refreshedFor` records the destination whose
-  // re-read finished, so the second pass decides on the fresh list; a
-  // failed re-read sets propertiesError and fails closed above.
+  const destination = `${targetProperty}:${resolvedTargetPropertyId || ''}`;
+  // Re-read `properties` once for an unseen target (warm session / in-app bell).
   const refreshingFor = useRef(null);
   const [refreshedFor, setRefreshedFor] = useState(null);
   useEffect(() => {
-    const destination = `${targetProperty}:${resolvedTargetPropertyId || ''}`;
-    // Destination satisfied (or gone): release the in-flight guard so a
-    // later return to the same notification URL — Billing, a manual switch
-    // to another house, Back — switches again instead of loading forever
-    // (uncapped codex r2d P1).
-    if (!targetPending) { switchingTarget.current = null; return; }
-    if (loading || switchingTarget.current === destination) return;
-    if (propertiesError) { setTargetError('Your service properties could not be checked. Try again.'); return; }
+    if (!targetPending) { switchGenRef.current += 1; switchingTarget.current = null; setTargetError(null); return; }
+    if (loading || switchInFlightRef.current || switchingTarget.current === destination) return;
+    if (propertiesError) { setTargetError({ destination, message: 'Your service properties could not be checked. Try again.' }); return; }
     const refreshUnseen = () => {
       if (refreshedFor === destination) return false;
       if (refreshingFor.current === destination) return true;
@@ -650,7 +662,7 @@ export function ProtectedRoute({ children }) {
     if (primaryUnknown) {
       // Entries for this profile are listed but none is its primary (the
       // office retired it): nothing safe to open — fail closed.
-      if (currentProfileEntries.length > 0) setTargetError('This notification belongs to a property that is no longer available on your account.');
+      if (currentProfileEntries.length > 0) setTargetError({ destination, message: 'This notification belongs to a property that is no longer available on your account.' });
       return; // otherwise keep waiting for the list
     }
     // Saved-property entries carry composite ids (GATE_APP_PROPERTY_SCOPE);
@@ -663,7 +675,7 @@ export function ProtectedRoute({ children }) {
     // P1); a customer-wide one proceeds to the ownership-checked switch.
     if (propertyScopedDestination && !properties.some((property) => String(property.customerId || property.id) === targetProperty)) {
       if (refreshUnseen()) return;
-      setTargetError('This notification belongs to a property that is no longer available on your account.');
+      setTargetError({ destination, message: 'This notification belongs to a property that is no longer available on your account.' });
       return;
     }
     // A named saved property must be one of that profile's listed entries.
@@ -672,55 +684,32 @@ export function ProtectedRoute({ children }) {
       : null;
     if (resolvedTargetPropertyId && !savedEntry) {
       if (refreshUnseen()) return;
-      setTargetError('This notification belongs to a property that is no longer available on your account.');
+      setTargetError({ destination, message: 'This notification belongs to a property that is no longer available on your account.' });
       return;
     }
+    const gen = ++switchGenRef.current;
+    switchInFlightRef.current = true;
     switchingTarget.current = destination;
-    // select-property verifies ownership again on the server. The portal
-    // stays unmounted until the authenticated customer matches the target.
-    void switchProperty(savedEntry ? { customerId: savedEntry.customerId, propertyId: savedEntry.propertyId } : targetProperty).then((switched) => {
-      if (!switched) setTargetError('This property could not be opened. Try again.');
-    }).catch(() => setTargetError('This property could not be opened. Try again.'));
-  }, [targetPending, targetProperty, resolvedTargetPropertyId, primaryUnknown, propertyScopedDestination, currentProfileEntries.length, loading, properties, propertiesError, switchProperty, refreshProperties, refreshedFor]);
+    void switchProperty(savedEntry ? { customerId: savedEntry.customerId, propertyId: savedEntry.propertyId } : targetProperty)
+      .then((ok) => { if (switchGenRef.current === gen && !ok) setTargetError({ destination, message: 'This property could not be opened. Try again.' }); })
+      .catch(() => { if (switchGenRef.current === gen) setTargetError({ destination, message: 'This property could not be opened. Try again.' }); })
+      .finally(() => { switchInFlightRef.current = false; setSwitchTick((n) => n + 1); });
+  }, [destination, targetPending, targetProperty, resolvedTargetPropertyId, primaryUnknown, propertyScopedDestination, currentProfileEntries.length, loading, properties, propertiesError, switchProperty, refreshProperties, refreshedFor, switchTick]);
   // The auth-check screen mounts the same glass scene as the portal, so
   // loading renders like the real UI instead of a flat placeholder.
   useGlassSurface(loading || targetPending);
 
-  if (targetPending && targetError) {
-    return <CustomerFailureScreen title="Property unavailable" message={targetError} onRetry={() => window.location.assign('/')} />;
+  if (targetPending && targetError?.destination === destination) {
+    return <CustomerFailureScreen title="Property unavailable" message={targetError.message} onRetry={() => window.location.assign('/')} />;
   }
   if (loading || targetPending) {
     return (
-      <div style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: 'transparent',
-        fontFamily: FONTS.body,
-        padding: 24,
-        boxSizing: 'border-box',
-      }}>
-        <div data-glass="card" style={{
-          width: 'min(360px, 100%)',
-          background: '#fff',
-          border: '1px solid #E7E2D7',
-          borderRadius: 16,
-          padding: 28,
-          textAlign: 'center',
-          color: COLORS.glassNavy,
-          boxShadow: '0 1px 2px rgba(15,23,42,0.04)',
-          position: 'relative',
-        }}>
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', fontFamily: FONTS.body, padding: 24, boxSizing: 'border-box' }}>
+        <div data-glass="card" style={{ width: 'min(360px, 100%)', background: '#fff', border: '1px solid #E7E2D7', borderRadius: 16, padding: 28, textAlign: 'center', color: COLORS.glassNavy, boxShadow: '0 1px 2px rgba(15,23,42,0.04)', position: 'relative' }}>
           <img
             src="/waves-logo.png"
             alt="Waves"
-            style={{
-              height: 64,
-              display: 'block',
-              margin: '0 auto 14px',
-              animation: 'portalPulse 1.4s ease infinite',
-            }}
+            style={{ height: 64, display: 'block', margin: '0 auto 14px', animation: 'portalPulse 1.4s ease infinite' }}
           />
           <div style={{ fontSize: 17, fontWeight: 700, fontFamily: FONTS.heading }}>Loading your portal</div>
           {/* Headline + logo only on a normal (fast) load — but while useAuth
@@ -749,7 +738,7 @@ export default function App() {
     <AuthProvider>
       <TechNavigationLock>
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <PublicFunnelTracking />
+        <NativeLinkNavigator /><PublicFunnelTracking />
         <AdminSafariShell />
         <Suspense fallback={null}><InstallPrompt /></Suspense>
         <PortalUpdateBar />
@@ -824,7 +813,7 @@ export default function App() {
               /admin/today. Installed PWAs, push notifications and bookmarks still
               open /tech/*, so every such URL redirects there permanently. */}
           <Route path="/tech/*" element={<TechPortalRedirect />} />
-          <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <PageErrorBoundary><AdminFieldViewEntry><AdminLayout /></AdminFieldViewEntry></PageErrorBoundary>}>
+          <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <PageErrorBoundary><Suspense fallback={<RouteFallback label="Loading admin..." />}><AdminFieldViewEntry><AdminLayout /></AdminFieldViewEntry></Suspense></PageErrorBoundary>}>
             <Route index element={<AdminIndexRedirect />} />
             <Route path="dashboard" element={<Suspense fallback={<RouteFallback label="Loading dashboard..." />}><AdminDashboardPage /></Suspense>} />
             <Route path="customers" element={<Suspense fallback={<RouteFallback label="Loading customers..." />}><AdminCustomersPage /></Suspense>} />
@@ -941,7 +930,7 @@ export default function App() {
             <Route path="price-change" element={<AdminTabRedirect to="/admin/pricing-logic" queryKey="area" tab="notices" />} />
             {/* The rate-review ops email links ?area=rate-review&batch=<key>; the alias keeps the batch param. */}
             <Route path="rate-review" element={<AdminTabRedirect to="/admin/pricing-logic" queryKey="area" tab="rate-review" />} />
-            <Route path="more" element={<AdminMorePage />} />
+            <Route path="more" element={<Suspense fallback={<RouteFallback label="Loading menu..." />}><AdminMorePage /></Suspense>} />
             <Route path="_design-system" element={<Suspense fallback={<RouteFallback label="Loading design system..." />}><DesignSystemPage /></Suspense>} />
             <Route path="_design-system/flags" element={<Suspense fallback={<RouteFallback label="Loading flags..." />}><DesignSystemFlagsPage /></Suspense>} />
             {/* Unknown staff URLs stay in the admin shell instead of falling through to the customer login. */}

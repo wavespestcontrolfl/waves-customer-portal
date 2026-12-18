@@ -112,6 +112,10 @@ function queryUnifiedCardCandidates(dbh, { now = new Date(), sinceDate, todayEt,
   const createCutoff = new Date(now.getTime() - SETTLE_AGE_MINUTES * 60 * 1000);
   const updateCutoff = new Date(now.getTime() - UPDATE_SETTLE_MINUTES * 60 * 1000);
   const candidateStatuses = monitorBefore ? LIVE_VISIT_STATUSES : [...LIVE_VISIT_STATUSES, ...UNDERWAY_VISIT_STATUSES];
+  const {
+    returningCardInviteWindow, returningCustomerFlagSql, applyReturningCardHistoryFilters, applyReturningInviteDedupeFilters,
+  } = require('./appointment-card-request');
+  const returningWindow = returningCardInviteWindow(now);
   const query = excludeHeld(
     dbh('scheduled_services as s').join('customers as c', 's.customer_id', 'c.id').whereNull('c.deleted_at').whereIn('s.status', candidateStatuses),
     's',
@@ -132,15 +136,16 @@ function queryUnifiedCardCandidates(dbh, { now = new Date(), sinceDate, todayEt,
       .where((nc) => nc.whereRaw("s.booking_source IS DISTINCT FROM 'phone_call'").whereNull('s.source_call_log_id')
         .where((sa) => sa.whereNull('s.source_action').orWhereNotIn('s.source_action', OFFICE_REVIEW_SOURCE_ACTIONS)))
       .orWhereNotNull('s.call_sms_cleared_at'))
-    .whereNotExists(function ch() { this.select(dbh.raw('1')).from('estimate_card_holds as h').whereRaw('h.scheduled_service_id = s.id'); })
-    .whereNotExists(function pc() { this.select(dbh.raw('1')).from('scheduled_services as d').whereRaw('d.customer_id = s.customer_id').where('d.status', 'completed'); })
+    .whereNotExists(function ch() { this.select(dbh.raw('1')).from('estimate_card_holds as h').whereRaw('h.scheduled_service_id = s.id'); });
+
+  applyReturningCardHistoryFilters(query, dbh, returningWindow);
+  query
     .whereNotExists(function rp() {
       this.select(dbh.raw('1')).from('scheduled_services as rec').whereRaw('rec.customer_id = s.customer_id').whereNotIn('rec.status', TERMINAL_STATUSES)
         .where((qb) => qb.where('rec.is_recurring', true).orWhereNotNull('rec.recurring_parent_id').orWhereNotNull('rec.recurring_pattern'));
     })
-    .whereRaw(notMembershipCustomerSql('c'))
-    .whereNotExists(function hr() { this.select(dbh.raw('1')).from('appointment_card_requests as r').join('scheduled_services as v', 'r.scheduled_service_id', 'v.id').whereRaw('v.customer_id = s.customer_id'); })
-    .whereNotExists(function hs() { this.select(dbh.raw('1')).from('scheduled_services as v2').whereRaw('v2.customer_id = s.customer_id').whereNotNull('v2.card_link_sent_at'); });
+    .whereRaw(notMembershipCustomerSql('c'));
+  applyReturningInviteDedupeFilters(query, dbh, returningWindow);
 
   if (horizonEt) query.whereBetween('s.scheduled_date', [todayEt, horizonEt]);
   else query.where('s.scheduled_date', '>=', todayEt);
@@ -152,6 +157,7 @@ function queryUnifiedCardCandidates(dbh, { now = new Date(), sinceDate, todayEt,
       's.followup_included', 's.service_type', 's.booking_source', 's.source_call_log_id', 's.source_action',
       's.card_link_sent_at', 's.call_sms_cleared_at', 's.call_sms_cleared_recipient', 's.created_at',
       'c.phone as customer_phone', 'c.waveguard_tier as customer_waveguard_tier', 'c.monthly_rate as customer_monthly_rate',
+      returningCustomerFlagSql(dbh, returningWindow),
     )
     .limit(500);
 }
@@ -197,14 +203,21 @@ async function hasLockedPreSendBlocker({ trx, visit, liveVisit, liveCustomer, no
   });
 }
 
+const buildLiveCardReqArgs = (visit, liveVisit, isReturning) => ({
+  scheduledServiceId: visit.id,
+  trigger: 'unified_card_add_sweep',
+  recipientPhone: liveVisit.call_sms_cleared_recipient || null,
+  ...(isReturning ? { skipAutoSecure: true } : {}),
+});
+
 async function sendLiveUnderCustomerLock(dbh, visit, { nowFn = () => new Date() } = {}) {
   let outcome = 'skipped';
   await dbh.transaction(async (trx) => {
     await lockCustomerComms(trx, visit.customer_id);
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['previsit-card-invite', String(visit.customer_id)]);
-    const [reqRow, stampRow, holdRow, liveVisit, liveCustomer, recurringRow] = await Promise.all([
-      trx('appointment_card_requests as r').join('scheduled_services as v', 'r.scheduled_service_id', 'v.id').where('v.customer_id', visit.customer_id).first('r.id'),
-      trx('scheduled_services').where({ customer_id: visit.customer_id }).whereNotNull('card_link_sent_at').first('id'),
+    const { loadLockedCardInviteHistory, requestCardForAppointment } = require('./appointment-card-request');
+    const [{ reqRow, stampRow, isReturning }, holdRow, liveVisit, liveCustomer, recurringRow] = await Promise.all([
+      loadLockedCardInviteHistory(trx, visit, nowFn()),
       trx('estimate_card_holds').where({ scheduled_service_id: visit.id }).first('id'),
       trx('scheduled_services').where({ id: visit.id }).first(
         'id', 'customer_id', 'status', 'estimated_price', 'is_callback', 'followup_included',
@@ -218,9 +231,7 @@ async function sendLiveUnderCustomerLock(dbh, visit, { nowFn = () => new Date() 
     if (reqRow || stampRow || holdRow || !liveCustomer || recurringRow || isMembershipCustomerRow(liveCustomer)) return;
     if (await hasLockedPreSendBlocker({ trx, visit, liveVisit, liveCustomer, nowFn })) return;
 
-    const result = await require('./appointment-card-request').requestCardForAppointment({
-      scheduledServiceId: visit.id, trigger: 'unified_card_add_sweep', recipientPhone: liveVisit.call_sms_cleared_recipient || null,
-    });
+    const result = await requestCardForAppointment(buildLiveCardReqArgs(visit, liveVisit, isReturning));
     if (result?.action === 'sent' || result?.requested === true) outcome = 'sent';
     else if (result?.action === 'auto_secured') outcome = 'auto_secured';
   });
@@ -246,6 +257,7 @@ async function isVisitExemptBeforeBudget(visit) {
 }
 
 async function isUndeliverableNoPhone(dbh, visit, savedCardCache) {
+  if (visit.is_returning_customer && (await hasChargeableSavedCard(dbh, visit.customer_id, savedCardCache)) !== false) return true;
   if (String(visit.call_sms_cleared_recipient || visit.customer_phone || '').trim()) return false;
   return (await hasChargeableSavedCard(dbh, visit.customer_id, savedCardCache)) === false;
 }

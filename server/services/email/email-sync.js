@@ -3,6 +3,68 @@ const gmailClient = require('./gmail-client');
 const logger = require('../logger');
 const { isBlocked } = require('./spam-blocker');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
+const { STALE_EMAIL_MAX_AGE_MS, STALE_EMAIL_SKIPPED, isStaleInboundEmail } = require('./email-staleness');
+
+const RECOVERY_LOOKBACK_BUFFER_MS = 2 * 24 * 60 * 60 * 1000;
+const isHistoryExpiredError = (err) => Boolean(err)
+  && (Number(err.code) === 404 || Number(err.status) === 404 || Number(err.response?.status) === 404 || err.code === 'HISTORY_BACKLOG_EXCEEDED');
+const HISTORY_EXPIRED_ERROR = 'History expired, will full sync next run';
+function buildRecoveryPlan(state, now = new Date()) {
+  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+  const maxLookbackMs = nowMs - STALE_EMAIL_MAX_AGE_MS;
+  const rawLastSyncMs = state?.last_sync_at ? new Date(state.last_sync_at).getTime() : NaN;
+  const trustedLastSyncMs = (!state?.errors || state.errors === HISTORY_EXPIRED_ERROR) ? rawLastSyncMs : NaN;
+  const rawStartMs = Number.isFinite(trustedLastSyncMs) ? Math.max(trustedLastSyncMs - RECOVERY_LOOKBACK_BUFFER_MS, maxLookbackMs) : maxLookbackMs;
+  const safeStartMs = Math.min(rawStartMs, nowMs - RECOVERY_LOOKBACK_BUFFER_MS);
+  const gapTruncated = Number.isFinite(rawLastSyncMs) && rawLastSyncMs < maxLookbackMs;
+  return { query: `after:${Math.floor(safeStartMs / 1000)}`, gapTruncated, gapStartAt: gapTruncated ? new Date(rawLastSyncMs) : null, windowStartAt: new Date(safeStartMs) };
+}
+const buildRecoveryListQuery = (state, now = new Date()) => buildRecoveryPlan(state, now).query;
+function fullSyncListPlan(state, initialConnect) {
+  if (initialConnect) return { query: '', label: 'initial', gapTruncated: false, gapStartAt: null, windowStartAt: null };
+  const plan = buildRecoveryPlan(state);
+  return { ...plan, label: `recovery ${plan.query}` };
+}
+async function reportRecoveryGapIfTruncated(plan) {
+  if (!plan?.gapTruncated || !plan.gapStartAt) return;
+  const gapDay = plan.gapStartAt.toISOString().slice(0, 10);
+  logger.warn(`[email-sync] Recovery window capped at 14d — skipped gap ${plan.gapStartAt.toISOString()}..${plan.windowStartAt.toISOString()}`);
+  try {
+    await require('../admin-alert-compose').raiseAdminAlert('system', {
+      area: 'System', action: 'review skipped Gmail archive gap', why: 'Gmail sync was offline over two weeks, so older mail was not backfilled.',
+      severity: 'needs-you', link: '/admin/communications#tab=email', subject: { type: 'check', id: `email-sync-gap:${gapDay}` }, doneWhen: 'office_checked', who: 'person',
+    }, {
+      bell: true, dedupeKey: `email-sync-gap:${gapDay}`,
+      detail: `Recovery scanned from ${plan.windowStartAt.toISOString()}; messages between ${plan.gapStartAt.toISOString()} and ${plan.windowStartAt.toISOString()} were not backfilled.`,
+      metadata: { source: 'email-sync-recovery-gap', gapStartAt: plan.gapStartAt.toISOString(), windowStartAt: plan.windowStartAt.toISOString() },
+    });
+  } catch (err) { logger.error(`[email-sync] recovery-gap alert failed: ${err.message}`); }
+}
+const isFullSyncBackfillMessage = (parsed, initialConnect, scanBoundary) => {
+  const receivedTs = parsed.received_at ? new Date(parsed.received_at).getTime() : 0;
+  return (initialConnect && Boolean(scanBoundary) && receivedTs < scanBoundary.getTime()) || isStaleInboundEmail(parsed);
+};
+async function applySkipLiveAutomationFields(emailData, parsed, backfill) {
+  const labelIds = parsed.label_ids || [];
+  emailData.is_archived = !labelIds.includes('INBOX') || labelIds.includes('TRASH');
+  emailData.auto_action = backfill ? 'backfill_skipped' : STALE_EMAIL_SKIPPED;
+  if (await bellClaimColumnExists()) emailData.customer_bell_settled_at = new Date();
+}
+async function maybeTrashBlockedInbound(parsed, emailData, skipLiveAutomation, approvalControlEarly) {
+  if (skipLiveAutomation || approvalControlEarly) return null;
+  if (!(await isBlocked(parsed.from_address, { gmailId: parsed.gmail_id, gmailThreadId: parsed.gmail_thread_id, authResults: parsed.authentication_results, receivedAt: parsed.received_at }))) return null;
+  try { await gmailClient.trashMessage(parsed.gmail_id); } catch { /* non-critical */ }
+  Object.assign(emailData, { is_archived: true, classification: 'spam', auto_action: 'blocked_sender_trashed' });
+  const blockedInsert = await db('emails').insert(emailData).onConflict('gmail_id').ignore().returning('id');
+  return blockedInsert.length > 0;
+}
+async function persistEmailWithAttachments(emailData, attachments) {
+  return db.transaction(async (trx) => {
+    const rows = await trx('emails').insert(emailData).onConflict('gmail_id').ignore().returning('*');
+    if (rows.length && attachments?.length > 0) await trx('email_attachments').insert(attachments.map((att) => attachmentRow(rows[0].id, att)));
+    return rows;
+  });
+}
 
 // Prevent concurrent syncs from racing on email_sync_state counters.
 let SYNC_IN_FLIGHT = null;
@@ -86,9 +148,11 @@ async function alertSkippedMessage(gmailId) {
   }
 }
 
+const { withRunBudget } = require('../spend-write-guard');
+
 async function syncEmails() {
   if (SYNC_IN_FLIGHT) return SYNC_IN_FLIGHT;
-  SYNC_IN_FLIGHT = (async () => {
+  SYNC_IN_FLIGHT = withRunBudget('writer:email_expense', async () => {
     const connected = await gmailClient.isConnected();
     if (!connected) return { newEmails: 0, error: 'Gmail not connected' };
 
@@ -110,13 +174,15 @@ async function syncEmails() {
       await emailActions.sweepPendingRegulatoryAlerts()
         .catch((err) => logger.warn(`[email-sync] regulatory alert sweep failed: ${err.message}`));
     }
-
-    if (state?.last_history_id) {
-      return incrementalSync(state);
-    } else {
-      return fullSync(state);
+    const result = state?.last_history_id ? await incrementalSync(state) : await fullSync(state);
+    if (!result?.error) {
+      await require('./unlinked-email-bell').sweepUnclaimedUnlinkedEmailBells()
+        .catch((err) => logger.warn(`[email-sync] unlinked bell sweep failed: ${err.message}`));
     }
-  })().finally(() => { SYNC_IN_FLIGHT = null; });
+    const { sweepDeferredClassifications } = require('./email-classifier');
+    setImmediate(() => sweepDeferredClassifications({ batchSize: 10 }).catch((err) => logger.warn(`[email-sync] deferred classify sweep failed: ${err.message}`)));
+    return result;
+  }).finally(() => { SYNC_IN_FLIGHT = null; });
   return SYNC_IN_FLIGHT;
 }
 
@@ -148,26 +214,20 @@ async function fullSync(state) {
       const fresh = await db('email_sync_state').where('id', state.id).first('initial_scan_started_at');
       if (fresh?.initial_scan_started_at) scanBoundary = new Date(fresh.initial_scan_started_at); // another pod may have won
     }
-    const messages = await gmailClient.listMessages('', Number.isFinite(fullSyncLimit) ? fullSyncLimit : null);
-    logger.info(`[email-sync] Full sync: fetching ${messages.length} messages`);
+    const syncPlan = fullSyncListPlan(state, initialConnect);
+    const messages = await gmailClient.listMessages(syncPlan.query, Number.isFinite(fullSyncLimit) ? fullSyncLimit : null);
+    logger.info(`[email-sync] Full sync (${syncPlan.label}): fetching ${messages.length} messages`);
+    await reportRecoveryGapIfTruncated(syncPlan);
     // fullSync serves two cases: first connect (mailbox HISTORY, never
-    // notify) and expired-history-cursor recovery (genuinely new arrivals
-    // are among these, so the 24h age guard decides, as for an incremental
-    // sync). Decided from the sync-state row read BEFORE the remote scan —
-    // durable across pods: a pod that has never completed a sync has no
-    // last_sync_at, so two concurrent first syncs both see "initial" (both
-    // stay silent); recovery has a completed prior sync (hook P1).
-    // initial_sync_completed_at is written exactly once, when a full sync
-    // COMPLETES (failed/incomplete runs also stamp last_sync_at, so that
-    // cannot be the signal — codex P1). Null ⇒ this IS the first connect.
-
+    // notify) and expired-history-cursor recovery (bounded to recent mail).
+    // initial_sync_completed_at is written once when a full sync COMPLETES.
     let succeededMessages = 0;
     const failed = [];
     for (const msg of messages) {
       try {
         const parsed = await gmailClient.getMessage(msg.id);
-        const receivedTs = parsed.received_at ? new Date(parsed.received_at).getTime() : 0;
-        const inserted = await upsertEmail(parsed, { backfill: initialConnect && Boolean(scanBoundary) && receivedTs < scanBoundary.getTime() });
+        const backfill = isFullSyncBackfillMessage(parsed, initialConnect, scanBoundary);
+        const inserted = await upsertEmail(parsed, { backfill });
         forgetMessage(msg.id);
         succeededMessages += 1;
         if (inserted) newEmails++;
@@ -199,7 +259,6 @@ async function fullSync(state) {
         : 'no current history anchor (getProfile failed)';
       await db('email_sync_state').where('id', state.id).update({
         errors: `full sync incomplete: ${why} — retrying next run`,
-        last_sync_at: new Date(),
       });
       if (newEmails > 0) {
         await db('email_sync_state').where('id', state.id).increment('emails_synced', newEmails);
@@ -229,7 +288,6 @@ async function fullSync(state) {
     logger.error(`[email-sync] Full sync failed: ${err.message}`);
     await db('email_sync_state').where('id', state.id).update({
       errors: err.message,
-      last_sync_at: new Date(),
     });
     return { newEmails: 0, error: err.message };
   }
@@ -312,7 +370,7 @@ async function incrementalSync(state) {
 
     await db('email_sync_state').where('id', state.id).update({
       last_history_id: held ? state.last_history_id : latestHistoryId,
-      last_sync_at: new Date(),
+      ...(held ? {} : { last_sync_at: new Date() }),
       errors: held ? `incremental sync incomplete: ${held} message(s) failed — cursor withheld, retrying next run` : null,
     });
     // The cursor moved past every failed message: none is listed again.
@@ -323,9 +381,9 @@ async function incrementalSync(state) {
     }
     return { newEmails };
   } catch (err) {
-    // If historyId is expired, do a full re-sync
-    if (err.message?.includes('historyId') || err.code === 404) {
-      logger.warn('[email-sync] History ID expired, resetting for full sync');
+    // If historyId is expired (404) or history backlog overflowed 50 pages, reset for bounded recovery
+    if (isHistoryExpiredError(err)) {
+      logger.warn('[email-sync] History ID expired, resetting for bounded recovery sync');
       await db('email_sync_state').where('id', state.id).update({
         last_history_id: null,
         errors: 'History expired, will full sync next run',
@@ -335,7 +393,6 @@ async function incrementalSync(state) {
     logger.error(`[email-sync] Incremental sync failed: ${err.message}`);
     await db('email_sync_state').where('id', state.id).update({
       errors: err.message,
-      last_sync_at: new Date(),
     });
     return { newEmails: 0, error: err.message };
   }
@@ -398,6 +455,7 @@ function resolveReplyToFields(existing, parsed) {
 }
 
 async function upsertEmail(parsed, { backfill = false } = {}) {
+  const skipLiveAutomation = backfill || isStaleInboundEmail(parsed);
   const existing = await db('emails').where('gmail_id', parsed.gmail_id).first();
 
   // Match sender to customer — never when the sender is one of OUR OWN
@@ -517,7 +575,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     // classification here using the refreshed row (including updated auth
     // headers) and guarded by scheduleBackgroundClassify.
     const refreshedExisting = { ...existing, ...refreshedFields };
-    if (!backfill && !isArchived && !existing.auto_action
+    if (!skipLiveAutomation && !isArchived && !existing.auto_action
       && (!existing.classification || existing.classification === 'vendor')
       && bellRecovery === 'ineligible'
       && !(await isControlMessage(refreshedExisting))) {
@@ -555,41 +613,21 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     approvalControlEarly = await isApprovalControlMessage({ subject: parsed.subject, from_address: parsed.from_address });
   } catch { /* module unavailable — fall through to normal handling */ }
 
-  // Check blocklist before inserting — skip blocked senders
-  if (!approvalControlEarly && await isBlocked(parsed.from_address, {
-    gmailId: parsed.gmail_id,
-    gmailThreadId: parsed.gmail_thread_id,
-    authResults: parsed.authentication_results,
-    receivedAt: parsed.received_at,
-  })) {
-    // Auto-trash without wasting a Sonnet call
-    try { await gmailClient.trashMessage(parsed.gmail_id); } catch (e) { /* non-critical */ }
-    emailData.is_archived = true;
-    emailData.classification = 'spam';
-    emailData.auto_action = 'blocked_sender_trashed';
-    const blockedInsert = await db('emails').insert(emailData).onConflict('gmail_id').ignore().returning('id');
-    return blockedInsert.length > 0; // true only if this sync actually inserted it (else a concurrent sync won)
-  }
+  // Check blocklist before inserting — skip blocked senders on live mail only
+  // (backfill / >14d historical mail is stored quietly without trashing Gmail).
+  const blockedResult = await maybeTrashBlockedInbound(parsed, emailData, skipLiveAutomation, approvalControlEarly);
+  if (blockedResult !== null) return blockedResult;
 
-  // First-connect history is pre-claimed at insert so the retry sweep can
-  // never re-offer it (hook P1). Column guard: the migration runs prebuild,
-  // but a sync racing an older pod must not fail the insert.
-  if (backfill && await bellClaimColumnExists()) emailData.customer_bell_settled_at = new Date();
+  // Historical / backfill mail is pre-settled at insert so it never burns AI
+  // classifier spend, auto-restocks old Amazon receipts, or rings bells.
+  if (skipLiveAutomation) await applySkipLiveAutomationFields(emailData, parsed, backfill);
   // The row and its attachment rows commit together: a failed attachment
   // insert rolls the email back as well, so the message fails and the sync
   // retries it whole. A row committed alone would take the existing-row path
   // on the retry, which never stored the rest.
-  const inserted = await db.transaction(async (trx) => {
-    const rows = await trx('emails').insert(emailData).onConflict('gmail_id').ignore().returning('*');
-    if (rows.length && parsed.attachments?.length > 0) {
-      await trx('email_attachments').insert(parsed.attachments.map((att) => attachmentRow(rows[0].id, att)));
-    }
-    return rows;
-  });
-  if (!inserted.length) {
-    // Lost the insert race with a concurrent sync — already stored.
-    return false;
-  }
+  const inserted = await persistEmailWithAttachments(emailData, parsed.attachments);
+  if (!inserted.length) return false;
+  if (skipLiveAutomation) return true;
   // A new inbound email from someone on the customer list rings the admin
   // bell like a text does (owner ruling 2026-08-28) — but only AFTER the
   // async classifier has had its say (spam / marketing_newsletter arrive
@@ -633,39 +671,19 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     email.list_unsubscribe = parsed.list_unsubscribe;
   }
 
-  // Newsletter proof-approval replies are deterministic control messages —
-  // check them before AI classification. Gated + fail-closed inside the
-  // handler; a throw here must never break the sync loop. When the handler
-  // recognizes the email as proof traffic, skip classification entirely:
-  // a control message must not burn a classifier call or risk an
-  // auto-action archiving it.
-  let proofHandled = false;
-  try {
-    const { maybeHandleProofApproval } = require('../newsletter-proof');
-    proofHandled = await maybeHandleProofApproval(email);
-  } catch (err) {
-    logger.error(`[email-sync] Proof-approval check failed for ${email.id}: ${err?.message || err}`);
-  }
-
-  // Content-approval replies ([EA-xxxxxxxx] subjects) are control messages
-  // too: the IMAP poller owns the decision — they must never burn a
-  // classifier call or risk an auto-action archiving/answering them. The
-  // EARLY verdict (computed before the blocklist branch) is reused so a
-  // decision the poller executed between the two points can't flip this
-  // to false (Codex r10).
-  const approvalControl = approvalControlEarly;
-
-  // Control messages never ring AND must never reach the recovery sweep,
-  // which would otherwise read their unclassified row as a crash recovery
-  // and run the classifier (auto-actions) over them. Pre-claim the bell so
-  // the sweep skips them (hook P1). Best-effort: a miss here is caught by
-  // the sweep's own control check.
-  if ((proofHandled || approvalControl) && await bellClaimColumnExists()) {
+  // Deterministic control messages (proof approvals, content approvals) and
+  // owner-approved exact-sender cleanup run before AI classification so they
+  // never burn a classifier call or reach the customer-bell recovery sweep.
+  const preClassifyHandled = await handlePreClassifyEmailHooks(email, { backfill, approvalControlEarly });
+  if (preClassifyHandled && await bellClaimColumnExists()) {
     await settleCustomerEmailBell(email.id).catch(() => {});
   }
 
-  // Classify in background (don't block sync)
-  if (!proofHandled && !approvalControl && (!email.classification || email.classification === 'vendor')) {
+  // Classify in background (don't block sync). During backfill, propagate
+  // skip_approved_cleanup so historical/archived mail is never trashed or
+  // unsubscribed by background newsletter classification.
+  if (!preClassifyHandled && (!email.classification || email.classification === 'vendor')) {
+    const classifyTarget = backfill ? { ...email, skip_approved_cleanup: true } : email;
     const { classifyEmail } = require('./email-classifier');
     if (bellCandidate) {
       // Bell candidates only: classification + bell are AWAITED so the sync
@@ -680,15 +698,37 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
       // columns don't exist — fall back to the plain background classify.
       const lease = (await bellClaimColumnExists()) ? await claimCustomerEmailBell(email.id) : null;
       if (lease) {
-        const classified = await classifyOwned(email);
+        const classified = await classifyOwned(classifyTarget);
         await ringCustomerEmailBell(email, { customerId, parsed, classified, lease });
       }
     } else {
-      scheduleBackgroundClassify(email);
+      scheduleBackgroundClassify(classifyTarget);
     }
   }
 
   return true; // new email
+}
+
+async function handlePreClassifyEmailHooks(email, { backfill, approvalControlEarly }) {
+  let handled = Boolean(approvalControlEarly);
+  if (!handled) {
+    try {
+      const { maybeHandleProofApproval } = require('../newsletter-proof');
+      handled = Boolean(await maybeHandleProofApproval(email));
+    } catch (err) {
+      logger.error(`[email-sync] Proof-approval check failed for ${email.id}: ${err?.message || err}`);
+    }
+  }
+  if (!handled && !backfill) {
+    try {
+      const { maybeHandleOwnerApprovedCleanup } = require('./email-actions');
+      const cleanupOutcome = await maybeHandleOwnerApprovedCleanup(email);
+      handled = Boolean(cleanupOutcome?.matched);
+    } catch (err) {
+      logger.error(`[email-sync] Approved-sender cleanup failed for ${email.id} (code=${err?.code || err?.name || 'unknown_error'})`);
+    }
+  }
+  return handled;
 }
 
 const CUSTOMER_EMAIL_BELL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -709,7 +749,9 @@ async function bellClaimColumnExists() {
 
 async function sweepUnclaimedCustomerEmailBells() {
   if (!(await bellClaimColumnExists())) return 0;
-  const rows = await db('emails')
+  const { getActiveSpamRescuedGmailIds } = require('./unlinked-email-bell');
+  const spamRescuedIds = [...(await getActiveSpamRescuedGmailIds())];
+  let q = db('emails')
     .whereNull('customer_bell_settled_at')
     // Unclaimed, or a lease that went stale (process died mid-delivery) —
     // reclaimable, never permanently lost (hook P1).
@@ -717,12 +759,16 @@ async function sweepUnclaimedCustomerEmailBells() {
     .whereNotNull('customer_id')
     .where('received_at', '>', new Date(Date.now() - CUSTOMER_EMAIL_BELL_MAX_AGE_MS))
     .where({ is_archived: false })
+    // Never prematurely settle SPAM-foldered rows before rescueSpamFolder runs
+    // (COALESCE keeps NULL label_ids rows intact), and leave spam-rescued rows
+    // to unlinked-email-bell's 48h rescue recovery sweep.
+    .whereRaw("NOT COALESCE(jsonb_exists(label_ids::jsonb, 'SPAM'), false)")
     // Terminal exclusions the DB can see (bulk class, List-Unsubscribe)
     // never occupy the page (hook P1 — starvation).
     .whereNull('list_unsubscribe')
-    .where((b) => b.whereNull('classification').orWhereNotIn('classification', [...NEVER_RING_CLASSES]))
-    .orderBy('received_at', 'asc')
-    .limit(50);
+    .where((b) => b.whereNull('classification').orWhereNotIn('classification', [...NEVER_RING_CLASSES]));
+  if (spamRescuedIds.length) q = q.whereNotIn('gmail_id', spamRescuedIds);
+  const rows = await q.orderBy('received_at', 'asc').limit(50);
   let rung = 0;
   for (const row of rows) {
     const parsed = { from_name: row.from_name, from_address: row.from_address, subject: row.subject, label_ids: row.label_ids || [] };
@@ -768,6 +814,11 @@ async function isControlMessage(row) {
  * two as handled; 'offered' means the claim was attempted).
  */
 async function recoverLostCustomerEmailBell(existing, { customerId, parsed, backfill }) {
+  // Spam-rescued rows own their own 48h bell recovery sweep; returning
+  // 'ineligible' lets upsertEmail still run normal safeguarded classification
+  // for unclassified rows while sweepUnclaimedCustomerEmailBells excludes them.
+  const { isSpamRescuedGmailId } = require('./unlinked-email-bell');
+  if (await isSpamRescuedGmailId(existing.gmail_id)) return 'ineligible';
   // A persisted NON-bulk classification (the crash window is after the
   // classifier wrote, before the bell) must not disqualify the row.
   const bulk = existing.classification && NEVER_RING_CLASSES.has(existing.classification);
@@ -793,7 +844,8 @@ async function recoverLostCustomerEmailBell(existing, { customerId, parsed, back
   // bell candidate — otherwise spam without a List-Unsubscribe header could
   // ring through the recovery lane (codex r4). Classifier failure keeps the
   // insert path's fallback: ring (classified:false).
-  const classified = existing.classification ? true : await classifyOwned(existing);
+  const classified = (existing.classification || String(existing.auto_action || '').startsWith('classify_cap_processing'))
+    ? true : await classifyOwned(existing);
   await ringCustomerEmailBell(existing, {
     customerId: existing.customer_id || customerId, parsed, classified, lease,
     // A stale lease we took over may have died AFTER its bell was written.
@@ -868,30 +920,24 @@ async function ringCustomerEmailBell(email, { customerId, parsed, classified, le
     // notification with the same tag rather than stacking a second one —
     // settling before dispatch would instead turn that crash into a
     // permanent loss (hook P1).
-    if (reclaimed) {
-      const prior = await db('notifications').where({ recipient_type: 'admin', category: 'inbound_email' })
-        .whereRaw("metadata->'payload'->>'emailId' = ?", [String(email.id)]).first('id');
-      if (prior) { await settleCustomerEmailBell(email.id, lease); return; }
+    const { hasPriorBellForEmail, isBellDelivered, emailBellDedupeKey } = require('./unlinked-email-bell');
+    if (await hasPriorBellForEmail({ emailId: email.id, gmailId: email.gmail_id })) {
+      await settleCustomerEmailBell(email.id, lease);
+      return;
     }
     const { triggerNotification } = require('../notification-triggers');
+    const dedupeKey = emailBellDedupeKey(email);
     let stats = null;
     try {
       stats = await triggerNotification('customer_email_received', {
         fromName: parsed.from_name || parsed.from_address,
         subject: parsed.subject,
         emailId: email.id,
+        ...(email.gmail_id ? { gmailId: email.gmail_id } : {}),
         customerId,
-      });
+      }, dedupeKey ? { dedupeKey } : undefined);
     } finally {
-      // Settle only on a real outcome: a bell written, a push sent, or a
-      // deliberate suppression (prefs/policy). Any other no-delivery (prefs
-      // lookup failed, empty recipients, insert/push failure) releases the
-      // lease so the sweep can retry (hook P1). Both writes are fenced on
-      // the lease token. A crash here leaves the lease to go stale — the
-      // sweep reclaims it and the bell-row check above prevents a repeat.
-      const delivered = Boolean(stats && !stats.error
-        && (stats.bellWritten || Number(stats.push?.sent || 0) > 0 || stats.suppressed || stats.policySilenced));
-      if (delivered) {
+      if (isBellDelivered(stats)) {
         await settleCustomerEmailBell(email.id, lease).catch(() => {});
       } else {
         await db('emails').where({ id: email.id, customer_bell_claimed_at: lease })
@@ -930,4 +976,7 @@ function customerEmailBellEligible({ customerId, classification, listUnsubscribe
   return hasAlignedAuth(authenticationResults, domainFromAddress(fromAddress));
 }
 
-module.exports = { syncEmails, upsertEmail, replyToInvalidOnInsert, resolveReplyToFields, customerEmailBellEligible, sweepUnclaimedCustomerEmailBells, NEVER_RING_CLASSES };
+module.exports = {
+  syncEmails, upsertEmail, replyToInvalidOnInsert, resolveReplyToFields, customerEmailBellEligible,
+  sweepUnclaimedCustomerEmailBells, NEVER_RING_CLASSES, isHistoryExpiredError, buildRecoveryPlan, buildRecoveryListQuery,
+};

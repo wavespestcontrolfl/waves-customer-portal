@@ -99,12 +99,34 @@ describe('models registry — cross-provider routing', () => {
     expect(M.TEXT_POLICIES.report.fallback).toEqual({ provider: 'anthropic', model: M.FLAGSHIP });
   });
 
-  test('photoCaptions runs Gemini first, Claude only as the fallback (owner 2026-09-24)', () => {
-    const M = require('../config/models');
-    expect(M.TEXT_POLICIES.photoCaptions.primary).toEqual({ provider: 'gemini', model: M.GEMINI_VISION_BEST });
-    expect(M.TEXT_POLICIES.photoCaptions.fallback).toEqual({ provider: 'anthropic', model: M.VISION });
-    // visionAnalysis (vision-delta, and every other photo lane) is untouched.
-    expect(M.TEXT_POLICIES.visionAnalysis.primary).toEqual({ provider: 'anthropic', model: M.VISION });
+  test('photoCaptions runs on dedicated GEMINI_REPORT_PHOTOS (Gemini 4 Neon) with GPT-6.2 Sol backup, off MODEL_GEMINI_VISION (owner 2026-12-16)', () => {
+    const saved = { report: process.env.MODEL_GEMINI_REPORT_PHOTOS, vision: process.env.MODEL_GEMINI_VISION, legacyPin: process.env.GEMINI_VISION_MODEL };
+    jest.resetModules();
+    delete process.env.MODEL_GEMINI_REPORT_PHOTOS;
+    process.env.MODEL_GEMINI_VISION = 'gemini-4-hydrogen';
+    process.env.GEMINI_VISION_MODEL = 'gemini-legacy-pin';
+    try {
+      let M = require('../config/models');
+      expect(M.GEMINI_REPORT_PHOTOS).toBe('gemini-4-neon');
+      expect(M.TEXT_POLICIES.photoCaptions.primary).toEqual({ provider: 'gemini', model: 'gemini-4-neon' });
+      expect(M.TEXT_POLICIES.photoCaptions.fallback).toEqual({ provider: 'openai', model: M.OPENAI_LAWN_ASSESSMENT });
+      // Other photo lanes still follow MODEL_GEMINI_VISION / GEMINI_VISION_MODEL.
+      expect(M.GEMINI_VISION_BEST).toBe('gemini-4-hydrogen');
+      expect(M.TEXT_POLICIES.estimateVision.primary.model).toBe('gemini-legacy-pin');
+      expect(M.TEXT_POLICIES.visionAnalysis.primary).toEqual({ provider: 'anthropic', model: M.VISION });
+
+      jest.resetModules();
+      process.env.MODEL_GEMINI_REPORT_PHOTOS = 'gemini-report-canary';
+      M = require('../config/models');
+      expect(M.GEMINI_REPORT_PHOTOS).toBe('gemini-report-canary');
+      expect(M.TEXT_POLICIES.photoCaptions.primary.model).toBe('gemini-report-canary');
+      expect(M.GEMINI_VISION_BEST).toBe('gemini-4-hydrogen');
+    } finally {
+      if (saved.report === undefined) delete process.env.MODEL_GEMINI_REPORT_PHOTOS; else process.env.MODEL_GEMINI_REPORT_PHOTOS = saved.report;
+      if (saved.vision === undefined) delete process.env.MODEL_GEMINI_VISION; else process.env.MODEL_GEMINI_VISION = saved.vision;
+      if (saved.legacyPin === undefined) delete process.env.GEMINI_VISION_MODEL; else process.env.GEMINI_VISION_MODEL = saved.legacyPin;
+      jest.resetModules();
+    }
   });
 
   test('photoIdVision runs Gemini first and ChatGPT\'s best vision model second, no Claude (owner 2026-09-26)', () => {
@@ -223,17 +245,19 @@ describe('models registry — cross-provider routing', () => {
     }
   });
 
-  test('photoCaptions honors the shared GEMINI_VISION_MODEL override like the other photo lanes', () => {
-    const prev = process.env.GEMINI_VISION_MODEL;
+  test('photoCaptions ignores the shared GEMINI_VISION_MODEL pin and uses MODEL_GEMINI_REPORT_PHOTOS instead', () => {
+    const prev = { pin: process.env.GEMINI_VISION_MODEL, report: process.env.MODEL_GEMINI_REPORT_PHOTOS };
     process.env.GEMINI_VISION_MODEL = 'gemini-pinned-rollback';
+    delete process.env.MODEL_GEMINI_REPORT_PHOTOS;
     try {
       jest.isolateModules(() => {
         const M = require('../config/models');
-        expect(M.TEXT_POLICIES.photoCaptions.primary).toEqual({ provider: 'gemini', model: 'gemini-pinned-rollback' });
+        expect(M.TEXT_POLICIES.photoCaptions.primary).toEqual({ provider: 'gemini', model: 'gemini-4-neon' });
+        expect(M.TEXT_POLICIES.estimateVision.primary).toEqual({ provider: 'gemini', model: 'gemini-pinned-rollback' });
       });
     } finally {
-      if (prev === undefined) delete process.env.GEMINI_VISION_MODEL;
-      else process.env.GEMINI_VISION_MODEL = prev;
+      if (prev.pin === undefined) delete process.env.GEMINI_VISION_MODEL; else process.env.GEMINI_VISION_MODEL = prev.pin;
+      if (prev.report === undefined) delete process.env.MODEL_GEMINI_REPORT_PHOTOS; else process.env.MODEL_GEMINI_REPORT_PHOTOS = prev.report;
     }
   });
 

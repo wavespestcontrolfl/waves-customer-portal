@@ -75,12 +75,22 @@ const INVOICE = '[A-Za-z0-9][A-Za-z0-9-]{0,29}';
 // a service name inside an estimate or prepaid-plan sentence (no period or comma, so the sentence cannot split or pose as another one)
 const PLAN_LABEL = "[A-Za-z][A-Za-z0-9 &'()/+-]{1,58}";
 const FOR_PLAN_LABEL = `(?: for ${PLAN_LABEL})?`;
+const DECLINE_DIAGNOSIS_TAILS = [
+  'Your bank declined it\\. Banks do not tell us why\\.',
+  'The card (?:ending in \\d{4}|on file) was saved through (?:Apple|Google) Pay(?: in [A-Z][a-z]+ \\d{4})?; wallet cards stop working when a phone or card is replaced\\. Re-entering your card on your pay link fixes it\\.',
+  'The card (?:ending in \\d{4}|on file) is expired\\. Updating it on your pay link will take care of it\\.',
+  "The security code on the card didn't match\\. Re-entering it on your pay link should go through\\.",
+  "The card number didn't match\\. Re-entering it on your pay link should go through\\.",
+  "The billing ZIP code didn't match what your bank has on file\\. Re-entering your card with the matching ZIP should go through\\.",
+  'Your bank asked for extra card verification before approving it\\. Completing it through your pay link will let it go through\\.',
+].join('|');
 const SHAPES = Object.freeze({
   payment_received: new RegExp(`^We received your ${AMT}${TENDER} payment on ${DAY}\\.$`),
   payment_partly_refunded: new RegExp(`^We received your ${AMT}${TENDER} payment on ${DAY}, and ${AMT} of it was refunded\\.$`),
   payment_refunded: new RegExp(`^Your ${AMT}${TENDER} payment on ${DAY} was refunded in full\\.$`),
   payment_processing: new RegExp(`^Your ${AMT}${TENDER} payment from ${DAY} is still processing\\.$`),
   payment_failed: new RegExp(`^A ${AMT}${TENDER} payment attempt on ${DAY} did not go through\\.$`),
+  payment_failed_diagnosed: new RegExp(`^A ${AMT}${TENDER} payment attempt on ${DAY} did not go through\\. (?:${DECLINE_DIAGNOSIS_TAILS})$`),
   invoice_paid: new RegExp(`^Invoice ${INVOICE} for ${AMT} is paid\\.$`),
   invoice_refunded: new RegExp(`^Invoice ${INVOICE} for ${AMT} was refunded\\.$`),
   invoice_due: new RegExp(`^Invoice ${INVOICE} has ${AMT} due(?: by ${DAY})?\\.$`),
@@ -187,7 +197,15 @@ function inFlightPaymentSentence(f) {
 function failedPaymentSentence(f) {
   const { p, total, date, tender } = f;
   if (p?.superseded_by_payment_id != null) return null; // a retry collected it
-  return { kind: 'payment_failed', text: `A ${money(total)}${tender ? ` ${tender}` : ''} payment attempt on ${dateText(date)} did not go through.` };
+  const baseText = `A ${money(total)}${tender ? ` ${tender}` : ''} payment attempt on ${dateText(date)} did not go through.`;
+  if (!require('../config/feature-gates').paymentDeclineDiagnosisLive()) {
+    return { kind: 'payment_failed', text: baseText };
+  }
+  const meta = paymentMetadata(p);
+  if (!meta.stripe_decline) return { kind: 'payment_failed', text: baseText };
+  const { classifyStripeDecline } = require('./payment-decline-diagnosis');
+  const diag = classifyStripeDecline(meta.stripe_decline, { channel: 'auto_notice', payerVerified: true, customerAskedWhy: false });
+  return { kind: 'payment_failed_diagnosed', text: `${baseText} ${diag.customerCopy}` };
 }
 // disputed, requires_action, canceled, void, unknown, ...: no entry here - a person answers
 const PAYMENT_STATUS_RENDERERS = new Map([
@@ -471,7 +489,10 @@ function withoutCopies(text, candidates) {
   if (String(text ?? '').length > MAX_REPLY_CHARS) return out;
   for (const s of candidates || []) {
     if (typeof s !== 'string') continue;
-    for (const { start, end } of copyRanges(out, s).reverse()) out = `${out.slice(0, start)} ; ${out.slice(end)}`;
+    for (const { start, end } of copyRanges(out, s).reverse()) {
+      const sep = out.slice(0, start).trim() ? ' ; ' : '';
+      out = `${out.slice(0, start)}${sep}${out.slice(end)}`;
+    }
   }
   return out;
 }
@@ -993,44 +1014,83 @@ function remainderHasMoney(remainder, inboundText = null) {
 // Each policy sentence answers one kind of question (Codex #6447 r10): a Paying sentence only a how-to-pay question, a refund
 // sentence only a refund / cancel question. With no customer message, or one that asks something else ("Did my payment go
 // through?"), nothing is removed and the detectors judge the whole reply.
-const PAYING_QUESTION_RE = /\b(?:how\s+(?:do|can|should|would)\s+(?:i|we)\s+pay|ways?\s+to\s+pay|pay(?:ment)?\s+(?:options?|methods?)|pay\s+(?:the\s+|your\s+)?(?:tech|technician)|(?:pay|paying)\s+(?:with|by|in)\s+(?:cash|checks?|cheques?|cards?|credit|debit)|(?:take|takes|accept|accepts)\s+(?:cash|checks?|cheques?|cards?|credit|debit)|(?:send|mail)\s+(?:you\s+)?(?:a\s+)?(?:check|cheque|payment))\b/i;
+const PAYING_QUESTION_RE = /\b(?:how\s+(?:do|can|should|would)\s+(?:i|we)\s+pay|ways?\s+to\s+pay|pay(?:ment)?\s+(?:options?|methods?)|pay\s+(?:the\s+|your\s+)?(?:tech|technician)|(?:pay|paying)\s+(?:with|by|in|via)\s+(?:cash|checks?|cheques?|cards?|credit|debit|ach|bank(?:\s+account)?)|(?:take|takes|accept|accepts)\s+(?:cash|checks?|cheques?|cards?|credit|debit|ach|bank(?:\s+account)?)|(?:send|mail)\s+(?:you\s+)?(?:a\s+)?(?:check|cheque|payment)|(?:use|using|do(?:ing)?|try(?:ing)?|tried(?:\s+doing)?|set(?:ting)?\s+up)\s+(?:the\s+)?(?:ach|bank\s+account)|ach\s+option|bank\s+(?:sign-?in|log-?in|details)|routing(?:\s+(?:and|&|\/)\s+account)?\s+number|manual(?:ly)?\s+(?:enter|add|pay|bank|ach)|micro-?deposits?|sm\s+code|verify(?:\s+(?:my|our|the))?\s+bank)\b/i;
 // only an explicit refund question ("refund", "money back", "reimburse"). Cancel wording is never read as one: "cancel my plan"
 // and "cancel my service for tomorrow's visit" cannot be told apart by a pattern (Codex #6447 r11-r15), and a miss only holds
 // the reply for a person.
 const REFUND_QUESTION_RE = /\b(?:refund\w*|money\s+back|reimburs\w*)\b/i;
+const GENERIC_PORTAL_REMINDER_CLAUSE_RE = /^(?:(?:you\s+can\s+|please\s+|feel\s+free\s+to\s+|or\s+|and\s+)*(?:visit|go\s+to|log\s+in\s+(?:at|to)|sign\s+in\s+(?:at|to))\s+portal\.wavespestcontrol\.com|a\s+teammate\s+will\s+text\s+your\s+pay(?:ment)?\s+links?)$/i;
+const PRIOR_LINK_REMINDER_CLAUSE_RE = /^(?:(?:you\s+can\s+|please\s+|feel\s+free\s+to\s+|or\s+|and\s+)*(?:use|open|click|tap|follow|try|check)\s+(?:the\s+|your\s+)?(?:personal\s+)?pay(?:ment)?\s+links?(?:\s+(?:we\s+sent(?:\s+earlier)?|that\s+(?:we\s+)?sent(?:\s+earlier)?|already\s+(?:sent|texted|delivered|in\s+this\s+(?:text\s+)?thread)|(?:from|in)\s+(?:earlier|above|our\s+(?:last|earlier|previous)\s+(?:text|message|sms)|this\s+(?:text\s+)?thread)|above|earlier(?:\s+in\s+this\s+(?:text\s+)?thread)?))?(?:\s+(?:from|in)\s+(?:earlier|above|our\s+(?:last|earlier|previous)\s+(?:text|message|sms)|this\s+(?:text\s+)?thread))?|(?:we|waves)\s+(?:already\s+)?(?:sent|texted|delivered)\s+(?:you\s+)?(?:a\s+|the\s+|your\s+)?pay(?:ment)?\s+links?(?:\s+(?:earlier|above|in\s+(?:this\s+(?:text\s+)?thread|our\s+(?:last|earlier|previous)\s+(?:text|message|sms))))?|(?:the\s+|your\s+)pay(?:ment)?\s+links?\s+(?:is|are|was|were)\s+(?:already\s+)?(?:sent|texted|delivered|above|earlier|in\s+(?:this\s+(?:text\s+)?thread|our\s+(?:last|earlier|previous)\s+(?:text|message|sms)))(?:\s+(?:earlier|above|in\s+this\s+(?:text\s+)?thread))?)$/i;
+const PRIOR_LINK_CLAIM_RE = /\b(?:pay(?:ment)?\s+links?\s+(?:(?:is|are|was|were)\s+)?(?:(?:already\s+)?(?:sent|texted|delivered|in\s+this)|we\s+(?:already\s+)?(?:sent|texted)|that\s+(?:we\s+)?(?:already\s+)?(?:sent|texted)|(?:from|in)\s+(?:earlier|above|our\s+(?:last|earlier|previous)\s+(?:text|message|sms)|this\s+(?:text\s+)?thread)|above|earlier)|(?:earlier|previous|above|existing)\s+pay(?:ment)?\s+links?|(?:we|waves)\s+(?:already\s+)?(?:sent|texted|delivered)\s+(?:you\s+)?(?:a\s+|the\s+|your\s+)?pay(?:ment)?\s+links?)\b/i;
+function hasPriorPayLinkClaim(text) {
+  return PRIOR_LINK_CLAIM_RE.test(String(text || '').replace(/[’‘]/g, "'"));
+}
+function isPayLinkReminderClause(raw, allowPriorPayLinkReminder = false) {
+  const clause = String(raw || '').replace(/[’‘]/g, "'").replace(/^[.!?;,\s]+|[.!?;,\s]+$/g, '').replace(/\s+/g, ' ').trim();
+  if (!clause || MONEY_FIGURE_RE.test(clause) || ZELLE_WORD_RE.test(clause) || statusHit(clause)) return false;
+  if (GENERIC_PORTAL_REMINDER_CLAUSE_RE.test(clause)) return true;
+  return Boolean(allowPriorPayLinkReminder) && PRIOR_LINK_REMINDER_CLAUSE_RE.test(clause);
+}
+function remainderIsInertOrPayLinkReminder(text, allowPriorPayLinkReminder = false) {
+  const cleaned = String(text ?? '').replace(/[’‘]/g, "'").trim();
+  if (!cleaned) return true;
+  const clauses = cleaned.split(INERT_CLAUSE_BREAK_RE).map((c) => c.trim()).filter(Boolean);
+  return clauses.length > 0 && clauses.every((c) => isInertClause(c) || isPayLinkReminderClause(c, allowPriorPayLinkReminder));
+}
+function factsBlockHasVerifiedRecentPayLink(factsBlock) {
+  const raw = String(factsBlock || '');
+  const billingIdx = raw.indexOf('\nBILLING:\n');
+  if (billingIdx < 0) return false;
+  const afterBilling = raw.slice(billingIdx + '\nBILLING:\n'.length);
+  const nextSection = afterBilling.search(/\n[A-Z][A-Z0-9 &/()-]*:\n/);
+  const billingBody = nextSection < 0 ? afterBilling : afterBilling.slice(0, nextSection);
+  return billingBody.split('\n').some((line) => line.startsWith('- Recent pay link: '));
+}
 let companyPolicySentenceCache = null;
 function companyPolicySentences() {
   if (!companyPolicySentenceCache) {
     const out = new Map();
     for (const fact of require('./sms-company-facts').moneyPolicyFacts()) {
-      const question = fact.startsWith('Paying:') ? PAYING_QUESTION_RE : REFUND_QUESTION_RE;
+      const isPaying = fact.startsWith('Paying:') || fact.startsWith('Bank account (ACH) payments:');
+      const question = isPaying ? PAYING_QUESTION_RE : REFUND_QUESTION_RE;
       for (const sentence of fact.split(/(?<=[.!?])\s+/)) {
         if (MONEY_FIGURE_RE.test(sentence) || ZELLE_WORD_RE.test(sentence)) continue;
-        out.set(sentence, question);
+        out.set(sentence, { question, isPaying });
         const text = /^[A-Z][^:.]{0,40}:\s+(.+)$/.exec(sentence);
-        if (text) out.set(text[1], question);
+        if (text) out.set(text[1], { question, isPaying });
       }
     }
     companyPolicySentenceCache = [...out].sort((a, b) => b[0].length - a[0].length);
   }
   return companyPolicySentenceCache;
 }
-// `remainder` (copies already removed) with the policy copies that answer `inboundText` removed too, when what is left is inert;
-// else unchanged.
-function withoutCompanyPolicyCopies(remainder, inboundText = null) {
+// `remainder` (copies already removed) with the policy copies that answer `inboundText` removed too, when what is left is inert
+// (or, for paying / ACH how-to-pay copies only, inert plus a plain pay-link / portal reminder with zero status/money claims); else unchanged.
+function withoutCompanyPolicyCopies(remainder, inboundText = null, { allowPriorPayLinkReminder = false } = {}) {
   const inbound = String(inboundText ?? '');
-  const answering = inbound ? companyPolicySentences().filter(([, question]) => question.test(inbound)).map(([text]) => text) : [];
-  if (!answering.length) return remainder;
+  const matched = inbound ? companyPolicySentences().filter(([, meta]) => meta.question.test(inbound)) : [];
+  if (!matched.length) return remainder;
+  const answering = matched.map(([text]) => text);
   const stripped = withoutCopies(remainder, answering);
-  return stripped !== canonText(remainder) && remainderIsInert(stripped) ? stripped : remainder;
+  if (stripped === canonText(remainder)) return remainder;
+  if (remainderIsInert(stripped)) return stripped;
+  const copiedEntries = matched.filter(([text]) => copiesSentence(remainder, text));
+  const payingOnly = copiedEntries.length > 0 && copiedEntries.every(([, meta]) => meta.isPaying);
+  return payingOnly && remainderIsInertOrPayLinkReminder(stripped, allowPriorPayLinkReminder) ? stripped : remainder;
 }
 
-function checkPaymentStatusReply({ reply, sentences, inboundText = null, scopeTexts = [], scoped = false }) {
+function checkPaymentStatusReply({ reply, sentences, inboundText = null, scopeTexts = [], scoped = false, allowPriorPayLinkReminder = false }) {
   const texts = (sentences || []).map((s) => (typeof s === 'string' ? s : s.text));
   const text = String(reply ?? '');
   if (text.length > MAX_REPLY_CHARS) return { ok: false, copied: [], remainder: canonText(text) };
+  if (require('./sms-grounded-facts-guard').solicitsSensitivePaymentDetails(text)) {
+    return { ok: false, copied: [], remainder: canonText(text) };
+  }
   const copied = copiedSentences(text, texts);
-  const remainder = withoutCompanyPolicyCopies(withoutCopies(text, copied), inboundText);
+  const remainder = withoutCompanyPolicyCopies(withoutCopies(text, copied), inboundText, { allowPriorPayLinkReminder });
+  if (hasPriorPayLinkClaim(remainder) && !allowPriorPayLinkReminder) {
+    return { ok: false, copied, remainder };
+  }
   const ok = !copiesOffTarget(copied, inboundText) && !estimateTermsCopyNotAlone(copied, remainder) && !remainderHasMoney(remainder, inboundText)
     && !assertsPaymentStatus(remainder, { inboundText, scopeTexts, scoped });
   return { ok, copied, remainder };
@@ -1076,6 +1136,7 @@ function withoutSnapshotCopies(reply, snapshot) {
   return withoutCopies(text, copiedSentences(text, asTexts(snapshot?.sentences)).filter((t) => sentenceFamily(t) != null));
 }
 function autoSendScopeBlock({ reply, inboundText = null, snapshot = null }) {
+  if (require('./sms-grounded-facts-guard').solicitsSensitivePaymentDetails(reply)) return 'sensitive_payment_solicitation';
   const sentences = asTexts(snapshot?.sentences);
   const scoped = isPaymentScoped({ reply, inboundText, scoped: snapshot?.scoped === true || sentences.length > 0 });
   if (!scoped) return null;
@@ -1188,7 +1249,8 @@ function copiesAmbiguousFamily(copied, snapshot) {
  * What a decision persists (input_snapshot.payment_status_snapshot): the sentences its final reply copies, and whether the draft was
  * payment-scoped (the reply, the customer's message or the thread it was written from touches money). null when it is neither.
  */
-function paymentStatusSnapshotFor({ customerId = null, sentences, reply, inboundText = null, scopeTexts = [], zelleInvoiceId = null, billing = null }) {
+const recentPayLinkField = (recentPayLink) => (recentPayLink?.verified === true ? { recent_pay_link: recentPayLink } : {});
+function paymentStatusSnapshotFor({ customerId = null, sentences, reply, inboundText = null, scopeTexts = [], zelleInvoiceId = null, billing = null, recentPayLink }) {
   const copied = copiedSentences(reply, (sentences || []).map((s) => (typeof s === 'string' ? s : s.text)));
   // (a snapshot that copied a sentence is payment-scoped by that alone; `scoped` marks the draft that copied none)
   const scoped = !copied.length && isPaymentScoped({ reply, inboundText, scopeTexts });
@@ -1199,11 +1261,15 @@ function paymentStatusSnapshotFor({ customerId = null, sentences, reply, inbound
   const counts = copied.some((t) => sentenceFamily(t)) ? candidateFamilyCounts((sentences || []).map((s) => (typeof s === 'string' ? s : s.text)), billing) : null;
   return {
     customer_id: customerId ?? null, sentences: copied, ...(scoped ? { scoped: true } : {}), ...(zelle ? { zelle } : {}), ...(counts ? { family_counts: counts } : {}),
+    ...recentPayLinkField(recentPayLink),
   };
 }
 
 module.exports = {
+  isReceiptRow,
   withoutCompanyPolicyCopies,
+  factsBlockHasVerifiedRecentPayLink,
+  hasPriorPayLinkClaim,
   sentenceFamily,
   familyCounts,
   copiesOffTarget,

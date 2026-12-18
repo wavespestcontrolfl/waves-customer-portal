@@ -46,7 +46,19 @@ jest.setTimeout(60000);
   const rows = () => database('roof_entry_reads').orderBy('created_at');
   const insertId = (table, extra = {}) => database(table).insert(extra).returning('id').then(([r]) => r.id);
 
+  let testJpeg;
   beforeAll(async () => {
+    const sharp = require('sharp');
+    const raw = Buffer.alloc(64 * 64 * 3);
+    for (let i = 0; i < 64 * 64; i += 1) {
+      const x = i % 64;
+      const y = Math.floor(i / 64);
+      const roof = x >= 16 && x < 48 && y >= 16 && y < 48;
+      raw[i * 3] = roof ? 190 : 50;
+      raw[i * 3 + 1] = roof ? 160 : 120;
+      raw[i * 3 + 2] = roof ? 140 : 60;
+    }
+    testJpeg = await sharp(raw, { raw: { width: 64, height: 64, channels: 3 } }).jpeg().toBuffer();
     database = knex({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema], pool: { min: 0, max: 5 } });
     mockDb = database;
     await database.raw('CREATE SCHEMA ??', [schema]);
@@ -56,7 +68,7 @@ jest.setTimeout(60000);
   });
   beforeEach(() => {
     mockDispatch.mockReset().mockImplementation(async () => goodAnswer());
-    global.fetch = jest.fn(async () => ({ ok: true, headers: { get: (n) => (n === 'content-type' ? 'image/jpeg' : null) }, body: (async function* () { yield Uint8Array.from([0xff, 0xd8, 1]); }()) }));
+    global.fetch = jest.fn(async () => ({ ok: true, headers: { get: (n) => (n === 'content-type' ? 'image/jpeg' : null) }, body: (async function* () { yield testJpeg; }()) }));
   });
   afterEach(async () => {
     global.fetch = realFetch;
@@ -75,7 +87,7 @@ jest.setTimeout(60000);
     const all = await rows();
     expect(all).toHaveLength(1);
     // 'done' proves the completion's `claimed_at = <renewed value>` matched the stored (ms-truncated) timestamp.
-    expect(all[0]).toEqual(expect.objectContaining({ status: 'done', ai_tier: 'med', model: PRIMARY_MODEL, county: 'manatee', image_source: 'manatee_2025_rgb', context_key: 'c:', source_id: null }));
+    expect(all[0]).toEqual(expect.objectContaining({ status: 'done', ai_tier: 'med', model: PRIMARY_MODEL, county: 'manatee', image_source: 'manatee_2026_rgb', context_key: 'c:', source_id: null }));
     expect(all[0].cost_estimate_cents).toBe(1);
     expect(all[0].claimed_at).toBeInstanceOf(Date);
     expect(all[0].ai_flags).toEqual(flags());
@@ -114,7 +126,7 @@ jest.setTimeout(60000);
 
   test('a pending claim blocks a second request (in_progress, no fetch, no call); a stale one is taken over', async () => {
     await database('roof_entry_reads').insert({
-      lookup_key: svc.lookupKey({ source: 'manatee_2025_rgb', lat: 27.46, lng: -82.57 }), county: 'manatee', image_source: 'manatee_2025_rgb', image_year: 2025,
+      lookup_key: svc.lookupKey({ source: 'manatee_2026_rgb', lat: 27.46, lng: -82.57 }), county: 'manatee', image_source: 'manatee_2026_rgb', image_year: 2026,
       model: 'm', ai_flags: '{}', ai_tier: 'pending', status: 'pending', context_key: 'c:', cost_estimate_cents: 5, claimed_at: database.fn.now(),
     });
     const blocked = await svc.runRoofEntryRead(home());

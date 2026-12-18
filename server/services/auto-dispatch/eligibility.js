@@ -74,29 +74,51 @@ function resolveDateLockDenial(service, ctx, dateStr) {
 // (owner 2026-11-22: "i dont think it matters if staff pick it or tom confirmed
 // it", and again that evening, "this is all too limiting"; this replaces the
 // 2026-10-09 confirmed hold). The reminders carry the final day and hour.
+const { MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES } = require('../pricing-engine/service-duration');
+
+function isMultiHourDedicatedBlock(service) {
+  if (!service) return false;
+  if (Number(service.estimated_duration_minutes) > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES) return true;
+  const { startMin, endMin } = require('../scheduling/window-rules').rowBlockMinutes(service);
+  return startMin != null && endMin != null && (endMin - startMin) > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES;
+}
+
 function heldOutOfAutoDispatch(service) {
   if (service.auto_dispatch_locked === true) return deny('MANUALLY_LOCKED', 'Locked from auto-dispatch by staff');
   if (service.auto_dispatch_excluded === true) return deny('AUTO_DISPATCH_EXCLUDED', 'Excluded from auto-dispatch');
+  if (isMultiHourDedicatedBlock(service)) {
+    return deny('MULTI_HOUR_BLOCK', 'Dedicated multi-hour block (>2h) stays locked from auto-dispatch');
+  }
+  return null;
+}
+
+function isRecurringFirstVisit(service) {
+  return Boolean(service && service.is_recurring === true && service.recurring_parent_id == null);
+}
+
+// Series-position rule (owner 2026-12-15, partially superseding 2026-11-26):
+//   - A plan's FIRST visit (is_recurring=true, recurring_parent_id=null) is
+//     fixed and cannot be auto-dispatched: the customer accepted and was told
+//     that initial slot on signup. Standing conflict alerts still fire for it.
+//   - A booster-month row (is_recurring=false WITH a recurring_parent_id) is
+//     not part of the series cadence and stays out.
+//   - Recurring child visits (Visit 2+) and un-told one-time visits remain
+//     eligible subject to the told lock, 25h freeze, and proofreader.
+function seriesPositionDenial(service) {
+  if (service.is_recurring !== true && service.recurring_parent_id != null) {
+    return deny('NON_RECURRING', 'Booster-month visit (not part of the series cadence)');
+  }
+  if (isRecurringFirstVisit(service)) {
+    return deny('RECURRING_FIRST_VISIT', 'First visit of a recurring plan is fixed and cannot be auto-dispatched');
+  }
   return null;
 }
 
 function isEligibleForAutoDispatch(service, ctx = {}) {
   if (!service) return deny('NOT_FOUND', 'Service row missing');
 
-  // Every visit may move before the told lock except a booster-month visit
-  // (owner 2026-11-26: "the only visits that should not be moved are these
-  // [customer asked for this time] ... even reservices or reschedules by
-  // customers can be moved"; it replaced the 2026-09-25 rule that kept a plan's
-  // first visit and every one-time visit fixed). A plan's first visit (the
-  // parent row) moves as a this-visit-only move: the night writers stamp its
-  // cadence position (rebooker.js dateExceptionStamp), so the plan keeps its
-  // dates. A booster-month visit carries a recurring_parent_id but is stored
-  // is_recurring=false so cadence maintenance ignores it
-  // (services/waveguard-existing-services.js); it is not a member of the
-  // series order the flex guards read, so it stays out.
-  if (service.is_recurring !== true && service.recurring_parent_id != null) {
-    return deny('NON_RECURRING', 'Booster-month visit (not part of the series cadence)');
-  }
+  const positionDenial = seriesPositionDenial(service);
+  if (positionDenial) return positionDenial;
 
   const status = String(service.status || '');
   if (!VALID_STATUSES.has(status)) {
@@ -165,7 +187,7 @@ function planKey(service) {
   return `${service.customer_id}:${service.recurring_parent_id || service.id}`;
 }
 
-async function lapsedPlanKeys(services, db) {
+async function lapsedPlanKeys(services, db, { strict = false } = {}) {
   const parentIds = [...new Set(services.map((s) => s.recurring_parent_id || s.id).filter(Boolean))];
   if (!parentIds.length) return new Set();
   try {
@@ -175,7 +197,8 @@ async function lapsedPlanKeys(services, db) {
       .whereNull('resolved_at')
       .select('recurring_parent_id', 'customer_id');
     return new Set(alerts.map((a) => `${a.customer_id}:${a.recurring_parent_id}`));
-  } catch (_) {
+  } catch (err) {
+    if (strict) throw err;
     return new Set();
   }
 }
@@ -373,5 +396,5 @@ async function loadNewestSlotRows(db, serviceId, { withIntent = false } = {}) {
 }
 
 module.exports = {
-  isEligibleForAutoDispatch, heldOutOfAutoDispatch, isRecurringPlanActive, lapsedPlanKeys, planKey, isPersonPlacedVisit, isCustomerPickedVisit, loadNewestSlotRows, newestPlacementRows, PLACEMENT_SQL, CUSTOMER_INITIATORS, VALID_STATUSES, SLOT_CHANGED_SQL,
+  isEligibleForAutoDispatch, heldOutOfAutoDispatch, isMultiHourDedicatedBlock, isRecurringFirstVisit, isRecurringPlanActive, lapsedPlanKeys, planKey, isPersonPlacedVisit, isCustomerPickedVisit, loadNewestSlotRows, newestPlacementRows, PLACEMENT_SQL, placementSql, CUSTOMER_INITIATORS, VALID_STATUSES, SLOT_CHANGED_SQL,
 };

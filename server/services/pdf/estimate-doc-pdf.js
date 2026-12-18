@@ -50,7 +50,7 @@ function hashToken(token) {
 // admin download route — and is bound to the token hash and the 15 min TTL
 // like every pin, so a bare public request (no pin, or a pin without the
 // claim) still gets the generic 404 for a draft.
-function signEstimateDocPin(token, { validThrough = null, staffPreview = false } = {}) {
+function signEstimateDocPin(token, { validThrough = null, staffPreview = false, deliveryRender = false } = {}) {
   const secret = docPinSecret();
   if (!secret) return null;
   let vexp;
@@ -65,6 +65,7 @@ function signEstimateDocPin(token, { validThrough = null, staffPreview = false }
       tokenHash: hashToken(token),
       ...(vexp ? { vexp } : {}),
       ...(staffPreview === true ? { staffPreview: true } : {}),
+      ...(deliveryRender === true ? { deliveryRender: true } : {}),
     },
     secret,
     { expiresIn: DOC_PIN_TTL_SECONDS },
@@ -84,15 +85,19 @@ function verifyEstimateDocPin(pin, token) {
     if (payload?.kind !== 'estimate_doc_render') return null;
     if (payload.tokenHash !== hashToken(token)) return null;
     if (payload.vexp != null && Number.isNaN(Date.parse(payload.vexp))) return null;
-    return { validThrough: payload.vexp || null, staffPreview: payload.staffPreview === true };
+    return {
+      validThrough: payload.vexp || null,
+      staffPreview: payload.staffPreview === true,
+      ...(payload.deliveryRender === true ? { deliveryRender: true } : {}),
+    };
   } catch {
     return null;
   }
 }
 
-function estimateDocumentUrl(token, { validThrough = null, staffPreview = false } = {}) {
+function estimateDocumentUrl(token, { validThrough = null, staffPreview = false, deliveryRender = false } = {}) {
   const base = serviceReportPublicBase(null).replace(/\/+$/, '');
-  const pin = signEstimateDocPin(token, { validThrough, staffPreview });
+  const pin = signEstimateDocPin(token, { validThrough, staffPreview, deliveryRender });
   if (!pin) {
     // FAIL CLOSED (same trade as the service-report assessment pin): an
     // unpinned server render would fire the estimate's view side effects —
@@ -145,9 +150,9 @@ async function withDocumentPdfCapacity(render) {
 // download route (a document without a map beats no document) but not for a
 // permanent emailed copy, so there the render throws a tagged error instead and
 // the send goes out without the file (codex #6343 r12).
-async function renderEstimateDocumentPdf(estimate, { validThrough = null, failOnImageErrors = false, staffPreview = false } = {}) {
+async function renderEstimateDocumentPdf(estimate, { validThrough = null, failOnImageErrors = false, staffPreview = false, deliveryRender = false } = {}) {
   if (!estimate?.token) throw new Error('estimate token required for document render');
-  return withDocumentPdfCapacity(() => renderEstimateDocumentPdfInner(estimate, { validThrough, failOnImageErrors, staffPreview }));
+  return withDocumentPdfCapacity(() => renderEstimateDocumentPdfInner(estimate, { validThrough, failOnImageErrors, staffPreview, deliveryRender }));
 }
 
 // The page's own count of images that failed to load, read after the render;
@@ -165,8 +170,8 @@ async function pageImageFailures(page) {
   }
 }
 
-async function renderEstimateDocumentPdfInner(estimate, { validThrough = null, failOnImageErrors = false, staffPreview = false } = {}) {
-  const url = estimateDocumentUrl(estimate.token, { validThrough, staffPreview });
+async function renderEstimateDocumentPdfInner(estimate, { validThrough = null, failOnImageErrors = false, staffPreview = false, deliveryRender = false } = {}) {
+  const url = estimateDocumentUrl(estimate.token, { validThrough, staffPreview, deliveryRender });
   const browser = await launchBrowser();
   let page = null;
   try {
@@ -216,7 +221,7 @@ function sanitizeRenderError(err) {
 // SendGrid attachment shape — same filename convention as the pdfkit
 // attachment builder so the email channel is unchanged either way.
 async function buildEstimateDocEmailAttachment(estimate, { validThrough = null } = {}) {
-  const buffer = await renderEstimateDocumentPdf(estimate, { validThrough });
+  const buffer = await renderEstimateDocumentPdf(estimate, { validThrough, ...(estimate?.status === 'sending' ? { deliveryRender: true } : {}) });
   const { normalizeProposal } = require('../estimate-proposal');
   const proposal = normalizeProposal(estimate);
   return {
@@ -265,10 +270,11 @@ const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function renderWhileNotBusy(estimate, { validThrough, render, sleep, attempts, delayMs }) {
   const doRender = render || renderEstimateDocumentPdf;
   const wait = sleep || defaultSleep;
+  const delivery = estimate?.status === 'sending' ? { deliveryRender: true } : {};
   for (let attempt = 1; ; attempt += 1) {
     try {
       // Only the emailed copy asks the render to fail on a failed image.
-      return await doRender(estimate, { validThrough, failOnImageErrors: true });
+      return await doRender(estimate, { validThrough, failOnImageErrors: true, ...delivery });
     } catch (e) {
       if (e?.code !== 'estimate_doc_render_busy' || attempt >= attempts) throw e;
       await wait(delayMs);

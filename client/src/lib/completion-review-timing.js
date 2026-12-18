@@ -267,7 +267,7 @@ export function completionTimeOnSiteBody({ backfill, typedMinutes, elapsed, adju
 // the review checkbox shows the suppressed state and the custom-review-time
 // validation never blocks a submit the server would silence anyway.
 // GATE_REVIEW_LATE_CLOSE_ASK: `lateCloseAskKept` (the send-time preview says a closeout made now is
-// within 3 days of the worked day) lifts only that reason; the other reasons still apply.
+// within 7 days of the worked day) lifts only that reason; the other reasons still apply.
 export function completionReviewSuppressionReason({
   isIncompleteVisit = false,
   backfillQuietCloseout = false,
@@ -326,10 +326,10 @@ export const COMPLAINT_ON_SITE_PROMPT = "Turn it off for a complaint on site? OK
 // The client suppression reason for a customer marked as already reviewed (GATE_REVIEW_ALREADY_REVIEWED).
 export const ALREADY_REVIEWED_SUPPRESSION = "already_reviewed";
 export const ALREADY_REVIEWED_LABEL = "Already left a Google review";
-// GATE_REVIEW_LATE_CLOSE_ASK: a backdated closeout within 3 days of the worked day still sends the review ask.
-export const LATE_CLOSE_ASK_LABEL = "Keep the review request (closed within 3 days)";
+// GATE_REVIEW_LATE_CLOSE_ASK: a backdated closeout within 7 days of the worked day still sends the review ask.
+export const LATE_CLOSE_ASK_LABEL = "Keep the review request (closed within 7 days)";
 // Shown when a fresh preview says a closeout that looked suppressed now keeps its review request; the operator confirms by submitting again.
-export const LATE_CLOSE_NOW_KEPT_MESSAGE = "This closeout now keeps its review request (closed within 3 days). Check the review box, then submit again.";
+export const LATE_CLOSE_NOW_KEPT_MESSAGE = "This closeout now keeps its review request (closed within 7 days). Check the review box, then submit again.";
 
 // The label of the review box: the suppressed, included and plain wordings are today's.
 // `reviewedOn` ('YYYY-MM-DD' or null) dates the already-reviewed label.

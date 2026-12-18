@@ -174,7 +174,8 @@ const goodWithPins = () => {
   j.flags.chimney_or_flue = entry('no');
   return j;
 };
-const BYTES = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+const sharp = require('sharp');
+let BYTES;
 async function* oneChunk() { yield BYTES; }
 const jpeg = (type = 'image/jpeg', ok = true) => ({
   ok,
@@ -185,7 +186,20 @@ const jpeg = (type = 'image/jpeg', ok = true) => ({
 let server;
 let baseUrl;
 let fetchSpy;
-beforeAll(() => {
+beforeAll(async () => {
+  const w = 64;
+  const h = 64;
+  const raw = Buffer.alloc(w * h * 3);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const off = (y * w + x) * 3;
+      const inRoof = x >= 16 && x < 48 && y >= 16 && y < 48;
+      raw[off] = inRoof ? 180 : 40;
+      raw[off + 1] = inRoof ? 160 : 120;
+      raw[off + 2] = inRoof ? 140 : 60;
+    }
+  }
+  BYTES = await sharp(raw, { raw: { width: w, height: h, channels: 3 } }).jpeg().toBuffer();
   const app = express();
   app.use(express.json());
   app.use('/api/admin/roof-entry-read', router);
@@ -288,8 +302,8 @@ describe('POST /', () => {
       estimate_id: EST,
       customer_id: null,
       county: 'manatee',
-      image_source: 'manatee_2025_rgb',
-      image_year: 2025,
+      image_source: 'manatee_2026_rgb',
+      image_year: 2026,
       model: 'test-vision',
       tier: 'med',
       tech_final_count: null,
@@ -357,7 +371,7 @@ describe('POST /', () => {
   });
 
   it('answers no_image and makes no model call for a county without a service', async () => {
-    const res = await post(home({ county: 'Hillsborough' }));
+    const res = await post(home({ county: 'DeSoto' }));
     expect(res.json).toEqual({ status: 'no_image', cached: false, read: null });
     expect(res.json).not.toHaveProperty('image_url');
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -498,10 +512,10 @@ describe('references and county text', () => {
   });
 });
 
-const CROP_KEY = () => svc.lookupKey({ source: 'manatee_2025_rgb', lat: 27.46, lng: -82.57 });
+const CROP_KEY = () => svc.lookupKey({ source: 'manatee_2026_rgb', lat: 27.46, lng: -82.57 });
 const crop = (over = {}) => ({
   context_key: svc.contextKey({ estimateId: over.estimate_id, customerId: over.customer_id }),
-  id: 'row-x', lookup_key: CROP_KEY(), county: 'manatee', image_source: 'manatee_2025_rgb', image_year: 2025, model: 'm',
+  id: 'row-x', lookup_key: CROP_KEY(), county: 'manatee', image_source: 'manatee_2026_rgb', image_year: 2026, model: 'm',
   ai_flags: '{}', ai_tier: 'pending', status: 'pending', cost_estimate_cents: 0, estimate_id: null, customer_id: null,
   tech_final_count: null, tech_final_flags: null, created_at: new Date().toISOString(), claimed_at: new Date().toISOString(), ...over,
 });
@@ -526,7 +540,7 @@ describe('claim row', () => {
       return { ok: true, provider: 'gemini', model: 'test-vision', json: goodJson(), usage: {} };
     });
     await post(home({ estimate_id: EST, customer_id: CUST }));
-    expect(atCall).toEqual(expect.objectContaining({ status: 'pending', ai_tier: 'pending', estimate_id: EST, customer_id: CUST, county: 'manatee', image_source: 'manatee_2025_rgb', image_year: 2025, cost_estimate_cents: svc.FALLBACK_COST_CENTS }));
+    expect(atCall).toEqual(expect.objectContaining({ status: 'pending', ai_tier: 'pending', estimate_id: EST, customer_id: CUST, county: 'manatee', image_source: 'manatee_2026_rgb', image_year: 2026, cost_estimate_cents: svc.FALLBACK_COST_CENTS }));
     expect(atCall.model).toBe(MODELS_PRIMARY_MODEL);
     expect(atCall.claimed_at).toEqual(expect.any(String));
   });
@@ -1087,7 +1101,13 @@ describe('aerial download cap', () => {
   });
 
   it('accepts a body just under the cap, read in several chunks', async () => {
-    const body = (async function* big() { for (let i = 0; i < 4; i += 1) yield new Uint8Array(1024 * 1024 - 1); }());
+    const chunkSize = 1024 * 1024 - 1;
+    const first = Buffer.alloc(chunkSize);
+    BYTES.copy(first, 0);
+    const body = (async function* big() {
+      yield first;
+      for (let i = 1; i < 4; i += 1) yield new Uint8Array(chunkSize);
+    }());
     fetchSpy.mockResolvedValue(response(body));
     expect((await post(home())).json.status).toBe('ok');
     expect(mockDispatch.mock.calls[0][1].images[0].data.length).toBeGreaterThan(5 * 1024 * 1024);
@@ -1188,9 +1208,9 @@ describe('one row per estimate or customer context', () => {
   });
 
   it('counts the reuse window from the paid read: a copy never extends it', async () => {
-    const key = svc.lookupKey({ source: 'manatee_2025_rgb', lat: 27.46, lng: -82.57 });
+    const key = svc.lookupKey({ source: 'manatee_2026_rgb', lat: 27.46, lng: -82.57 });
     const day = 86400000;
-    const base = { lookup_key: key, county: 'manatee', image_source: 'manatee_2025_rgb', image_year: 2025, model: 'm', ai_flags: JSON.stringify(goodJson().flags), ai_tier: 'med', status: 'done', tech_final_count: null, tech_final_flags: null };
+    const base = { lookup_key: key, county: 'manatee', image_source: 'manatee_2026_rgb', image_year: 2026, model: 'm', ai_flags: JSON.stringify(goodJson().flags), ai_tier: 'med', status: 'done', tech_final_count: null, tech_final_flags: null };
     const ctxKey = (estimateId) => svc.contextKey({ estimateId, customerId: null });
     // Paid 91 days ago; a copy for estimate 2 was made at day 86 (5 days ago).
     mockRows.push({ ...base, id: 'paid', context_key: ctxKey(null), cost_estimate_cents: 2, estimate_id: null, customer_id: null, created_at: new Date(Date.now() - 91 * day).toISOString() });
@@ -1263,9 +1283,10 @@ describe('estimate and customer must belong together', () => {
 
 describe('county imagery requests', () => {
   it.each([
-    ['Manatee', 'www.mymanatee.org', '/gisimg/rest/services/2025/AERIAL_2025_RGB/ImageServer/exportImage'],
+    ['Manatee', 'www.mymanatee.org', '/gisimg/rest/services/2026/AERIAL_2026_RGB/ImageServer/exportImage'],
     ['Sarasota County', 'srqgis.sarasotafl.gov', '/server/rest/services/Aerials_COS_2025/ImageServer/exportImage'],
     ['charlotte', 'agis.charlottecountyfl.gov', '/arcgis/rest/services/Aerials/Aerials2026/MapServer/export'],
+    ['Hillsborough County', 'maps.hillsboroughcounty.org', '/arcgis/rest/services/Aerials/HC_Aerials_2023_WGS/ImageServer/exportImage'],
   ])('%s asks the free public service for a ~60 m square crop', async (county, host, pathName) => {
     await svc.fetchAerial(27.3, -82.5, county);
     const url = new URL(fetchSpy.mock.calls[0][0]);
@@ -1457,7 +1478,7 @@ describe('saveTechCount pins', () => {
   const ADDRESS = '12 Synthetic Way, Bradenton, FL 34203';
   beforeEach(() => {
     mockRows.push({
-      id: READ_A, lookup_key: CROP_KEY(), county: 'manatee', image_source: 'manatee_2025_rgb', image_year: 2025, model: 'm',
+      id: READ_A, lookup_key: CROP_KEY(), county: 'manatee', image_source: 'manatee_2026_rgb', image_year: 2026, model: 'm',
       ai_flags: {}, ai_tier: 'med', status: 'done', tech_final_count: null, tech_final_flags: null, tech_pins: null,
       hide_on_estimate: false, crop_lat: null, crop_lng: null, created_at: new Date().toISOString(),
     });
@@ -1836,7 +1857,7 @@ describe('PATCH /:id/tech-count with points', () => {
   const patch = (body, opts) => call('PATCH', `/${READ_A}/tech-count`, { body, ...opts });
   beforeEach(() => {
     mockRows.push({
-      id: READ_A, lookup_key: CROP_KEY(), county: 'manatee', image_source: 'manatee_2025_rgb', image_year: 2025, model: 'm',
+      id: READ_A, lookup_key: CROP_KEY(), county: 'manatee', image_source: 'manatee_2026_rgb', image_year: 2026, model: 'm',
       ai_flags: {}, ai_tier: 'med', status: 'done', tech_final_count: null, tech_final_flags: null, tech_pins: null,
       hide_on_estimate: false, crop_lat: null, crop_lng: null, created_at: new Date().toISOString(),
     });

@@ -393,9 +393,65 @@ function maybeScheduleManateePixelTurfShadow(address, lookupResult, attachShadow
   }
 }
 
-const LIVE_TIMEOUT_MS = 4500;
+const LIVE_TIMEOUT_MS = 20000;
+const LIVE_PREFETCH_TIMEOUT_MS = 25000;
+const LIVE_PREFETCH_TAIL_WAIT_MS = 8000;
 const LIVE_MIN_TURF_SQFT = 300;
 const LIVE_CEILING_SLACK = 1.15;
+
+/**
+ * Starts the Manatee 4-band TIFF + PAO neighbor fetch and pixel worker in parallel
+ * BEFORE Google Maps / AI vision calls run (~12-18s), so daytime Manatee ImageServer
+ * responses (15-23s) finish with minimal or zero added wait time. Never throws.
+ */
+function startManateePixelTurfPrefetch(propertyRecord, { timeoutMs = LIVE_PREFETCH_TIMEOUT_MS, fetchImpl, workerRunner } = {}) {
+  try {
+    if (!featureGates.manateePixelTurfLive() || !propertyRecord?._parcel || activeWorkers >= 1) {
+      return null;
+    }
+    if (propertyRecord.measuredTurfSf != null) return null;
+    const yr = Number(propertyRecord.yearBuilt ?? propertyRecord._parcel.yearBuilt);
+    const preEnriched = {
+      isCommercial: Boolean(propertyRecord.isCommercial),
+      propertyType: propertyRecord.propertyType || 'Single Family',
+      yearBuilt: yr,
+    };
+    if (!checkEligibility({ parcel: propertyRecord._parcel, enriched: preEnriched }).ok) {
+      return null;
+    }
+    activeWorkers++;
+    const promise = Promise.resolve()
+      .then(() => runManateePixelTurfShadow({
+        parcel: propertyRecord._parcel,
+        enriched: preEnriched,
+        fetchImpl,
+        workerRunner,
+        timeoutMs,
+      }))
+      .catch(() => null)
+      .finally(() => {
+        activeWorkers = Math.max(0, activeWorkers - 1);
+      });
+    return { promise };
+  } catch {
+    return null;
+  }
+}
+
+function waitWithTailCap(promise, tailWaitMs) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) { settled = true; resolve(null); }
+    }, tailWaitMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    promise.then((val) => {
+      if (!settled) { settled = true; clearTimeout(timer); resolve(val); }
+    }, () => {
+      if (!settled) { settled = true; clearTimeout(timer); resolve(null); }
+    });
+  });
+}
 
 function canApplyLivePixelTurf(lookupResult) {
   if (!lookupResult?.enriched || !lookupResult?.propertyRecord?._parcel) return false;
@@ -457,28 +513,37 @@ function reapplyStoredManateePixelTurf(lookupResult) {
   }
 }
 
+async function resolveLiveShadow(lookupResult, { prefetch, timeoutMs, tailWaitMs, fetchImpl, workerRunner }) {
+  if (prefetch?.promise) {
+    return waitWithTailCap(prefetch.promise, tailWaitMs);
+  }
+  if (activeWorkers >= 1) return null;
+  activeWorkers++;
+  try {
+    return await runManateePixelTurfShadow({
+      parcel: lookupResult.propertyRecord._parcel,
+      enriched: lookupResult.enriched,
+      fetchImpl,
+      workerRunner,
+      timeoutMs,
+    });
+  } finally {
+    activeWorkers = Math.max(0, activeWorkers - 1);
+  }
+}
+
 /**
  * Live Manatee pixel-turf application (PR 2, gated behind GATE_MANATEE_PIXEL_TURF_LIVE).
- * Shares the concurrency=1 worker slot, enforces deadline cancellation, persists _pixelTurf
- * on propertyRecord for cache-hit parity, and applies in-lot + curb strip (strip in ruling).
+ * Reuses parallel prefetch when available (started before AI vision), enforces concurrency=1,
+ * persists _pixelTurf on propertyRecord for cache-hit parity, and applies in-lot + curb strip.
  */
-async function applyLiveManateePixelTurf(lookupResult, { timeoutMs = LIVE_TIMEOUT_MS, fetchImpl, workerRunner } = {}) {
+async function applyLiveManateePixelTurf(
+  lookupResult,
+  { prefetch = null, timeoutMs = LIVE_TIMEOUT_MS, tailWaitMs = LIVE_PREFETCH_TAIL_WAIT_MS, fetchImpl, workerRunner } = {},
+) {
   try {
-    if (!featureGates.manateePixelTurfLive()) return false;
-    if (!canApplyLivePixelTurf(lookupResult) || activeWorkers >= 1) return false;
-    activeWorkers++;
-    let shadow;
-    try {
-      shadow = await runManateePixelTurfShadow({
-        parcel: lookupResult.propertyRecord._parcel,
-        enriched: lookupResult.enriched,
-        fetchImpl,
-        workerRunner,
-        timeoutMs,
-      });
-    } finally {
-      activeWorkers = Math.max(0, activeWorkers - 1);
-    }
+    if (!featureGates.manateePixelTurfLive() || !canApplyLivePixelTurf(lookupResult)) return false;
+    const shadow = await resolveLiveShadow(lookupResult, { prefetch, timeoutMs, tailWaitMs, fetchImpl, workerRunner });
     if (!passesLiveSanityGuards(shadow, lookupResult.enriched)) return false;
     const pixelTurf = {
       version: shadow.version,
@@ -487,7 +552,7 @@ async function applyLiveManateePixelTurf(lookupResult, { timeoutMs = LIVE_TIMEOU
       totalSf: shadow.pixelTotalSf,
       lotSqFt: shadow.lotSqFt,
       lookupLotSqFt: finiteNonNegOrNull(lookupResult.enriched.lotSqFt),
-      aiTurfSf: shadow.aiTurfSf,
+      aiTurfSf: readVisionTurfBaseline(lookupResult.enriched),
       elapsedMs: shadow.elapsedMs,
     };
     lookupResult.propertyRecord._pixelTurf = pixelTurf;
@@ -541,6 +606,7 @@ module.exports = {
   scheduleManateePixelTurfShadow,
   maybeScheduleManateePixelTurfShadow,
   applyLiveManateePixelTurf,
+  startManateePixelTurfPrefetch,
   reapplyStoredManateePixelTurf,
   isPixelTurfLotStale,
   resolvePixelTurfFieldsForEngine,

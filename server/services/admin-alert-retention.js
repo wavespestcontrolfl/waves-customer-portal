@@ -144,8 +144,8 @@ const isKeptOpenQuoteLead = (row, meta) => row.category === 'lead'
     || KEEP_OPEN_QUOTE_LEAD_SOURCES.includes(meta?.source));
 // Accepted-but-unbooked estimate bells and active schedule overlap bells stay open past 72 quiet
 // hours until a visit is booked, the overlap clears, or the 30-day age30 ceiling (owner ruling 2026-12-07).
-const KEEP_OPEN_ACCEPTED_UNBOOKED_SQL = "(COALESCE(category, '') = 'estimate' AND COALESCE(metadata->>'doneWhen', '') = 'visit_booked')";
-const isKeptAcceptedUnbooked = (row, meta) => row.category === 'estimate' && meta?.doneWhen === 'visit_booked';
+const KEEP_OPEN_ACCEPTED_UNBOOKED_SQL = "(COALESCE(category, '') = 'estimate' AND COALESCE(metadata->>'doneWhen', '') IN ('visit_booked', 'multihour_visit_booked'))";
+const isKeptAcceptedUnbooked = (row, meta) => row.category === 'estimate' && (meta?.doneWhen === 'visit_booked' || meta?.doneWhen === 'multihour_visit_booked');
 const KEEP_OPEN_ACTIVE_OVERLAP_SQL = "COALESCE(COALESCE(category, '') = 'schedule_conflict'"
   + " OR (COALESCE(category, '') = 'schedule' AND CASE WHEN jsonb_typeof(metadata->'conflicting_visit_ids') = 'array' THEN jsonb_array_length(metadata->'conflicting_visit_ids') > 0 ELSE FALSE END)"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'same-start-visits:'), FALSE)";
@@ -162,6 +162,8 @@ const RESOLUTION_OF = { ...RESOLUTIONS, quiet72: QUIET_RESOLUTION };
 //   kind 'periodic' : a sweep raises it again while the condition holds.
 //   live            : name of a check in LIVE_CHECKS; a row it calls live is skipped.
 const RERING = [
+  { emitter: 'autopay-paused', files: ['routes/customer-autopay.js'], prefixes: ['autopay-paused:'], kind: 'event',
+    decision: 'expire: only a fresh customer Auto Pay pause after a prior alert was marked done raises it again' },
   { emitter: 'lead-repeat-form', files: ['routes/lead-webhook.js'], prefixes: ['lead-repeat-form:'], kind: 'event',
     decision: 'expire: only a new quote form from the same customer raises it again' },
   { emitter: 'customer-quote-form', files: ['routes/lead-webhook.js'], prefixes: ['customer-quote-form:'], kind: 'event',
@@ -213,6 +215,8 @@ const RERING = [
     decision: 'expire, capped: while a vendor cost spike or modeled margin breach still holds, the next daily watchdog sweep raises one fresh row' },
   { emitter: 'family-drop-below-two', files: ['services/multi-home-family.js'], prefixes: ['family-drop-below-two:'], kind: 'event',
     decision: 'expire: only another family unlink, archive, or cancellation that drops a family below 2 active homes raises it again' },
+  { emitter: 'account-self-deleted', files: ['routes/auth.js'], prefixes: ['account-self-deleted:'], kind: 'event',
+    decision: 'expire: only a new customer self-deletion after an account was restored and prior offboarding alert closed raises it again' },
   { emitter: 'call-extraction-outage', files: ['services/call-hygiene-guards.js'], prefixes: ['call-extraction-outage:'], kind: 'event',
     decision: 'expire: only a new burst of 3+ call extraction failures in 60 minutes raises it again' },
   { emitter: 'postmaster-tools', files: ['services/email/postmaster-tools.js'], prefixes: ['postmaster-tools:'], kind: 'periodic',
@@ -229,6 +233,10 @@ const RERING = [
     decision: 'expire: only a new unexpected booking crash on a confirmed call raises it again' },
   { emitter: 'termite-quote-rescue', files: ['services/termite-quote-rescue-alerts.js'], prefixes: ['termite-draft-stale:', 'termite-quote-hot-unfollowed:'], kind: 'periodic',
     decision: 'expire, capped: while a stale termite draft or unfollowed multi-view termite quote stays open, the daily sweep raises one fresh row (auto-closes on send/follow-up)' },
+  { emitter: 'email-sync-health', files: ['services/email/email-sync-health.js'], prefixes: ['email-sync-health:'], kind: 'periodic',
+    decision: 'expire, capped: while Gmail sync cursor stays missing/stale or historical emails trigger live automation, the next hourly check raises one fresh row' },
+  { emitter: 'permit-sync', files: ['services/property-lookup/permit-sync-run.js'], prefixes: ['permit_sync:'], kind: 'periodic',
+    decision: 'expire, capped: while Manatee permit sync keeps failing on back-to-back runs, the next failed run raises one fresh row (auto-closes on clean sync)' },
 ];
 
 const parseMeta = (metadata) => {
@@ -667,8 +675,9 @@ async function undoRetentionRun({ run, execute = false, conn = db, now = new Dat
 // lastActivityMs and ringRiskFor, writes through the same expireBatch (version fence, lock and statement timeouts),
 // keeps its place with the same cursor helpers, and records and undoes like a retention run. What differs is the
 // cadence (its own cron, every 10 minutes, its own runExclusive key) and the rules below.
-//   - Bell rows only (NOT_ACTIVITY_SQL), never Claude's queue (metadata.claudeQueue / sentToClaude), never a
-//     KEEP_UNTIL_SETTLED_CATEGORIES row.
+//   - Bell rows only (NOT_ACTIVITY_SQL), never Claude's non-ops queue (metadata.claudeQueue except 'ops-job',
+//     or metadata.sentToClaude; owner 2026-12-15 "OPS 72": dev/ops reminders stay in the main bell for 72h then
+//     expire normally), never a KEEP_UNTIL_SETTLED_CATEGORIES or KEEP_OPEN_CONTACT_CATEGORIES row.
 //   - Idle more than 72 hours by lastActivityMs: created_at, rungAt, observedAt, lastFailureAt and a Reopen's
 //     quietHoldFrom (ACTIVITY_STAMP_KEYS, one list for both policies; junk and impossible times are ignored, so a
 //     Reopen or a re-arm gives the row 72 more hours).
@@ -688,7 +697,7 @@ const QUIET_CURSOR_KEY = (mode) => `admin_alert_quiet_cursor_${mode}`;
 // Candidates for the quiet policy: created_at alone is past the cutoff (last activity is never earlier than created_at).
 const quietNarrow = (cutoff) => (query) => query.where('created_at', '<', cutoff)
   .whereRaw(NOT_ACTIVITY_SQL)
-  .whereRaw("metadata->'claudeQueue' IS NULL")
+  .whereRaw("COALESCE(metadata->>'claudeQueue', '') IN ('', 'ops-job')")
   .whereRaw("metadata->'sentToClaude' IS NULL")
   .whereRaw("NOT (COALESCE(category, '') = ANY(?::text[]))", [[...KEEP_UNTIL_SETTLED_CATEGORIES, ...KEEP_OPEN_CONTACT_CATEGORIES]])
   .whereRaw(`NOT (${KEPT_MONEY_DEDUPE_SQL})`, KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES)

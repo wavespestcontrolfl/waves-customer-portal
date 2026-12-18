@@ -46,13 +46,15 @@ const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const { toE164, isValidNanpNumber } = require('../utils/phone');
-const { mapSecondaryContactToLegacy, appointmentTextsScope } = require('../utils/extraction-compat');
+const { mapSecondaryContactToLegacy, canonicalV2Secondary, appointmentTextsScope } = require('../utils/extraction-compat');
 const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 const { recipientLinkEligible } = require('./track-token-expiry');
 const { SCHEDULED_SMS_MAX_ATTEMPTS } = require('./messaging/scheduled-sms-limits');
 
 const SOURCE = 'call_caller_provided';
 const CONSENT_VERSION = 'owner-ruling-2026-11-24-visit-only';
+const ADMIN_ONSITE_SOURCE = 'admin_onsite_contact';
+const ADMIN_ONSITE_CONSENT_VERSION = 'third-party-provided-admin-entered';
 const ROLE = 'visit_text_recipient';
 const TABLE = 'visit_text_recipients';
 // The customer's list of people named on a call for every visit (owner 2026-11-24 PM; owner 2026-11-26 "simpler").
@@ -83,10 +85,13 @@ const LIVE_STATUSES = ['pending', 'confirmed', 'en_route'];
 const lastTen = (value) => String(value || '').replace(/\D/g, '').slice(-10);
 
 /** GATE_CALL_GIVEN_VISIT_TEXTS, read at call time. Every sender asks here, so one test double of feature-gates covers them all. */
-function gateLive() {
-  const gates = require('../config/feature-gates');
-  return typeof gates.callGivenVisitTextsLive === 'function' && gates.callGivenVisitTextsLive() === true;
-}
+function gateLive() { return require('../config/feature-gates').callGivenVisitTextsLive?.() === true; }
+const onsiteAutoTextsGateLive = () => require('../config/feature-gates').onsiteContactAutoTextsLive?.() === true;
+const anyGateLive = () => gateLive() || onsiteAutoTextsGateLive();
+const dispatchModeForContacts = (n) => (n > 0 ? (anyGateLive() ? 'all' : null) : (onsiteAutoTextsGateLive() ? 'admin_onsite_only' : null));
+const rowAllowedByGate = (row, opts) => (opts.adminOnSiteOnly && row.source !== ADMIN_ONSITE_SOURCE ? false : (row.source === ADMIN_ONSITE_SOURCE ? onsiteAutoTextsGateLive() : (!opts.enforceRowGate || gateLive())));
+const adminOnlyOpt = (mode, coveredPhones) => ({ ...(mode === 'admin_onsite_only' ? { adminOnSiteOnly: true } : {}), ...(onsiteAutoTextsGateLive() && coveredPhones ? { coveredPhones } : {}) });
+const gateAllowedForNotify = (adminOnSiteOnly) => (adminOnSiteOnly ? onsiteAutoTextsGateLive() : anyGateLive());
 
 /** The visit-only kind for a holder notice ('confirmation', '72h', '24h' in deliverAppointmentNotice), or null. */
 function kindForNotice(notice) {
@@ -102,19 +107,53 @@ const messageTypeFor = (kind) => KINDS[kind].messageType;
  * on_site alone (a person who will be at the property) never qualify. The merged V1/V2 contact is never
  * used, so one person's flag cannot move onto another person's number. Pure.
  */
-function eligibleEntries(v2Extraction, { excludePhones = [] } = {}) {
-  const taken = new Set(excludePhones.map(lastTen).filter(Boolean));
-  const raw = [v2Extraction?.secondary_contact, ...(Array.isArray(v2Extraction?.secondary_contacts) ? v2Extraction.secondary_contacts : [])];
-  // A "this_visit" limit or a "tenant" role on ANY copy of a number (the singleton and its array mirror, in either order) wins for that number.
-  const visitOnlyKeys = new Set();
+// Transaction-only parties (realtors, listing agents, home sellers) never join
+// the customer's permanent every-visit reminder list (owner 2026-12-15 "fix"):
+// when a caller asks to text them, they get map-only texts for THIS visit only.
+const VISIT_ONLY_TRANSACTION_ROLES = new Set(['real_estate_agent', 'realtor', 'listing_agent', 'home_seller']);
+const VISIT_ONLY_TRANSACTION_ROLE_LIST = [...VISIT_ONLY_TRANSACTION_ROLES];
+const isTransactionOnlyRole = (role) => VISIT_ONLY_TRANSACTION_ROLES.has(String(role || '').trim().toLowerCase());
+const isVisitOnlyEntry = (rawEntry, mapped) => (
+  appointmentTextsScope(rawEntry && rawEntry.appointment_texts_scope) === 'this_visit'
+  || isTransactionOnlyRole(mapped?.role)
+);
+
+function phoneKeySet(list) {
+  return new Set((Array.isArray(list) ? list : []).map(lastTen).filter(Boolean));
+}
+
+function collectVisitOnlyPhones(extracted = {}, visitOnlyPhones = []) {
+  const out = Array.isArray(visitOnlyPhones) ? [...visitOnlyPhones] : [];
+  const sec = extracted?.secondary_contact;
+  const role = String(sec?.role || '').trim().toLowerCase();
+  if (sec?.phone && VISIT_ONLY_TRANSACTION_ROLES.has(role)) out.push(sec.phone);
+  return out;
+}
+
+function scanVisitOnlyAndTenantKeys(raw, v2Extraction, visitOnlyPhones) {
+  const visitOnlyKeys = phoneKeySet(visitOnlyPhones);
   const tenantKeys = new Set();
   for (const rawEntry of raw) {
     const mapped = mapSecondaryContactToLegacy(rawEntry);
     const key = mapped ? lastTen(mapped.phone) : '';
     if (!key) continue;
-    if (appointmentTextsScope(rawEntry && rawEntry.appointment_texts_scope) === 'this_visit') visitOnlyKeys.add(key);
+    if (isVisitOnlyEntry(rawEntry, mapped)) visitOnlyKeys.add(key);
     if (isTenantRole(mapped.role)) tenantKeys.add(key);
   }
+  const canonical = canonicalV2Secondary(v2Extraction);
+  const canonicalKey = canonical ? lastTen(canonical.phone) : '';
+  if (canonicalKey && VISIT_ONLY_TRANSACTION_ROLES.has(String(canonical.role || '').trim().toLowerCase())) {
+    visitOnlyKeys.add(canonicalKey);
+  }
+  if (canonicalKey && isTenantRole(canonical.role)) tenantKeys.add(canonicalKey);
+  return { visitOnlyKeys, tenantKeys };
+}
+
+function eligibleEntries(v2Extraction, { excludePhones = [], visitOnlyPhones } = {}) {
+  const taken = phoneKeySet(excludePhones);
+  const raw = [v2Extraction?.secondary_contact, ...(Array.isArray(v2Extraction?.secondary_contacts) ? v2Extraction.secondary_contacts : [])];
+  // A "this_visit" limit, a transaction-only role (including sparse V2 singleton+mirror merges), or a "tenant" role on ANY copy of a number wins for that number.
+  const { visitOnlyKeys, tenantKeys } = scanVisitOnlyAndTenantKeys(raw, v2Extraction, visitOnlyPhones);
   const out = [];
   for (const rawEntry of raw) {
     const entry = mapSecondaryContactToLegacy(rawEntry);
@@ -162,7 +201,7 @@ async function suppressedNumber(phoneKey, conn) {
  * `blocked`: the call-level SMS verdict (do-not-contact, the TCPA gate, a disclaimed caller number).
  * `excludePhones`: the call legs and the caller's own numbers (callerNumbers).
  */
-async function recordForVisit({ scheduledServiceId, customerId = null, callLogId = null, v2Extraction, excludePhones = [], blocked = false, conn = db }) {
+async function recordForVisit({ scheduledServiceId, customerId = null, callLogId = null, v2Extraction, excludePhones = [], visitOnlyPhones, blocked = false, conn = db }) {
   const result = { recorded: [], skipped: [] };
   if (!scheduledServiceId) return { ...result, skipped: [{ reason: 'no_visit' }] };
   const { disclaimedNumberHeld } = require('./disclaimed-number-holds');
@@ -182,7 +221,7 @@ async function recordForVisit({ scheduledServiceId, customerId = null, callLogId
     await recordTenantMarkers({ customerId: holder.customer_id, entries: tenantEntries, callLogId, conn });
   }
   if (blocked) return { ...result, skipped: [{ reason: 'call_sms_blocked' }] };
-  for (const entry of eligibleEntries(v2Extraction, { excludePhones: [...excludePhones, holder.phone] })) {
+  for (const entry of eligibleEntries(v2Extraction, { excludePhones: [...excludePhones, holder.phone], visitOnlyPhones })) {
     if (await disclaimedNumberHeld(entry.phoneE164, conn, { strict: true })) { result.skipped.push({ reason: 'disclaimed_number' }); continue; }
     if (await suppressedNumber(entry.phoneKey, conn)) { result.skipped.push({ reason: 'suppressed' }); continue; }
     const fresh = {
@@ -335,7 +374,7 @@ async function recordTenantMarkersForCall({ customerId, call = {}, v2Extraction,
  * The call pipeline's entry, at the point it books the visit. Fail-soft: a write error leaves the person
  * unrecorded (nobody extra is texted) and never touches the booking. `blocked` is the call-level SMS verdict.
  */
-async function recordForCall({ scheduledServiceId, customerId, call, contactPhone = null, extracted = {}, v2Extraction, blocked = false }) {
+async function recordForCall({ scheduledServiceId, customerId, call, contactPhone = null, extracted = {}, v2Extraction, visitOnlyPhones = [], blocked = false }) {
   if (!gateLive() || !customerId) return null;
   try {
     const result = await recordForVisit({
@@ -344,6 +383,7 @@ async function recordForCall({ scheduledServiceId, customerId, call, contactPhon
       callLogId: call.id,
       v2Extraction,
       excludePhones: callerNumbers({ call, contactPhone, extractedPhone: extracted.phone, v2Extraction }),
+      visitOnlyPhones: collectVisitOnlyPhones(extracted, visitOnlyPhones),
       blocked,
     });
     if (result.recorded.length) logger.info(`[call-visit-recipient] ${result.recorded.length} recipient(s) recorded for visit ${scheduledServiceId}`);
@@ -378,22 +418,24 @@ async function materializeForVisit(scheduledServiceId, conn = db, { expectedCust
     // A row for a listed number that is NOT bound to the visit's current customer (never bound, or left over from a customer the
     // visit was moved away from) would hold the unique key and block the copy: delete it first, so the copy is a fresh row with a
     // NEW id and anything queued or minted under the old id (a held text, a claim, a tracker token) finds no row and drops.
+    const rolePlaceholders = VISIT_ONLY_TRANSACTION_ROLE_LIST.map(() => '?').join(', ');
     await trx.raw(
       `DELETE FROM ${TABLE} r
         USING scheduled_services s
         WHERE s.id = ? AND s.customer_id = ? AND s.status IN (${live.map(() => '?').join(', ')}) AND r.scheduled_service_id = s.id
           AND r.customer_id IS DISTINCT FROM s.customer_id
-          AND r.phone_key IN (SELECT c.phone_key FROM ${REMINDER_TABLE} c WHERE c.customer_id = s.customer_id AND c.listed_for_visits = true)`,
-      [scheduledServiceId, owner, ...live],
+          AND r.phone_key IN (SELECT c.phone_key FROM ${REMINDER_TABLE} c WHERE c.customer_id = s.customer_id AND c.listed_for_visits = true AND LOWER(TRIM(COALESCE(c.role, ''))) NOT IN (${rolePlaceholders}))`,
+      [scheduledServiceId, owner, ...live, ...VISIT_ONLY_TRANSACTION_ROLE_LIST],
     );
     await trx.raw(
       `INSERT INTO ${TABLE} (scheduled_service_id, customer_id, phone_key, phone_e164, first_name, last_name, role, source, consent_version, call_log_id)
        SELECT s.id, s.customer_id, c.phone_key, c.phone_e164, c.first_name, c.last_name, c.role, ?, c.consent_version, c.call_log_id
          FROM scheduled_services s
          JOIN ${REMINDER_TABLE} c ON c.customer_id = s.customer_id AND c.listed_for_visits = true AND c.texts_stopped_at IS NULL
+           AND LOWER(TRIM(COALESCE(c.role, ''))) NOT IN (${rolePlaceholders})
         WHERE s.id = ? AND s.customer_id = ? AND s.status IN (${LIVE_STATUSES.map(() => '?').join(', ')})
        ON CONFLICT (scheduled_service_id, phone_key) DO NOTHING`,
-      [REMINDER_SOURCE, scheduledServiceId, owner, ...LIVE_STATUSES],
+      [REMINDER_SOURCE, ...VISIT_ONLY_TRANSACTION_ROLE_LIST, scheduledServiceId, owner, ...LIVE_STATUSES],
     );
     // The visit moved to another customer while the copy ran: the copy may be incomplete for the new customer. Throw, so the
     // sender treats it as an unreadable recipient list (one staff bell), never a silent miss.
@@ -446,9 +488,13 @@ function stopFields(phoneKey, stops) {
   return { stopped: !!stop, stoppedAt: stop ? stop.texts_stopped_at : null, stoppedBy: stop ? stop.texts_stopped_by || null : null };
 }
 
-// The customer lists the number for every visit.
+// The customer lists the number for every visit (excluding transaction-only roles).
 async function listedBy(customerId, phoneKey, conn) {
-  return !!(await conn(REMINDER_TABLE).where({ customer_id: customerId, phone_key: phoneKey, listed_for_visits: true }).first('id'));
+  const placeholders = VISIT_ONLY_TRANSACTION_ROLE_LIST.map(() => '?').join(', ');
+  return !!(await conn(REMINDER_TABLE)
+    .where({ customer_id: customerId, phone_key: phoneKey, listed_for_visits: true })
+    .whereRaw(`LOWER(TRIM(COALESCE(role, ''))) NOT IN (${placeholders})`, VISIT_ONLY_TRANSACTION_ROLE_LIST)
+    .first('id'));
 }
 
 /**
@@ -456,7 +502,7 @@ async function listedBy(customerId, phoneKey, conn) {
  * purpose or texts altogether), a recipient_optin decline on the account, STOP or any active
  * suppression. Read only. Throws on an unreadable answer; callers fail closed.
  */
-async function declinedByRecipient({ customerId, phoneKey, phoneE164, purpose, conn = db }) {
+async function declinedByRecipient({ customerId, phoneKey, phoneE164, purpose, source = null, conn = db }) {
   // A stop on the customer's list (the account holder in the app, or staff) is sticky and covers EVERY visit row of the
   // number on this customer: list copies and a call's "just this visit" grant alike. Nothing is deleted.
   if (await stoppedOnList(customerId, phoneKey, conn)) return true;
@@ -466,7 +512,10 @@ async function declinedByRecipient({ customerId, phoneKey, phoneE164, purpose, c
   // or unreadable choices table THROWS (a send is held and retried, the link answers an error) instead of reading as "no choices".
   const prefs = require('./contact-notification-prefs');
   if (!prefs.contactAllows(await prefs.getContactPrefRow(customerId, phoneE164, { dbh: conn, failClosed: true }), KINDS_BY_PURPOSE[purpose]?.prefsColumn ?? null, 'sms')) return true;
-  const optin = await conn('recipient_optin').where({ customer_id: customerId, phone_key: phoneKey, status: 'declined' }).first('status');
+  const blockedOptinStatuses = source === ADMIN_ONSITE_SOURCE ? ['declined', 'pending'] : ['declined'];
+  const optin = blockedOptinStatuses.length === 1
+    ? await conn('recipient_optin').where({ customer_id: customerId, phone_key: phoneKey, status: 'declined' }).first('status')
+    : await conn('recipient_optin').where({ customer_id: customerId, phone_key: phoneKey }).whereIn('status', blockedOptinStatuses).first('status');
   if (optin) return true;
   return suppressedNumber(phoneKey, conn);
 }
@@ -484,7 +533,12 @@ const KINDS_BY_PURPOSE = {
  * texts, anything in `excludePhones`, and anyone who has declined (declinedByRecipient). Fails closed: a
  * read error answers nobody (`throwOnError` re-throws it for the replay, which retries instead).
  */
-async function contactsForVisit(scheduledServiceId, kind, { excludePhones = [], conn = db, throwOnError = false, anyVisitStatus = false, copiedFor, recipientId } = {}) {
+function gateLiveForSource(source) {
+  return source === ADMIN_ONSITE_SOURCE ? onsiteAutoTextsGateLive() : gateLive();
+}
+
+async function contactsForVisit(scheduledServiceId, kind, opts) {
+  const { excludePhones = [], conn = db, throwOnError = false, anyVisitStatus = false, copiedFor, recipientId, adminOnSiteOnly, readOnly, enforceRowGate } = opts || {};
   if (!scheduledServiceId || !KINDS[kind]) return [];
   try {
     const visit = await conn('scheduled_services').where({ id: scheduledServiceId }).first('id', 'status', 'scheduled_date', 'window_start', 'customer_id', 'service_type');
@@ -492,13 +546,14 @@ async function contactsForVisit(scheduledServiceId, kind, { excludePhones = [], 
     if (!visit || (!anyVisitStatus && !LIVE_STATUSES.includes(String(visit.status)))) return [];
     assertStillCopiedFor(visit, copiedFor);
     // `recipientId`: one person's recheck reads that row only.
-    const rows = await conn(TABLE).where({ scheduled_service_id: scheduledServiceId, ...(recipientId ? { id: recipientId } : {}) }).orderBy('created_at', 'asc');
+    const rows = (await conn(TABLE).where({ scheduled_service_id: scheduledServiceId, ...(recipientId ? { id: recipientId } : {}) }).orderBy('created_at', 'asc'))
+      .filter((row) => rowAllowedByGate(row, { adminOnSiteOnly, enforceRowGate }));
     if (!rows.length) return [];
     const holder = await conn('customers').where({ id: visit.customer_id }).first('phone');
     const taken = new Set([...excludePhones, holder?.phone].map(lastTen).filter(Boolean));
     const contacts = [];
     for (const row of rows) {
-      const contact = await ownedContact(row, visit, kind, conn, taken);
+      const contact = await ownedContact(row, visit, kind, conn, taken, { readOnly });
       if (contact) contacts.push(contact);
     }
     return contacts;
@@ -522,15 +577,22 @@ function rowBelongsToVisitCustomer(row, visit) {
   return Boolean(row && visit && row.customer_id && visit.customer_id && String(row.customer_id) === String(visit.customer_id));
 }
 
+async function adminOnSitePhoneStillMatches(row, visit, conn, readOnly) {
+  if (row.source !== ADMIN_ONSITE_SOURCE || await require('./onsite-contact').visitOnSitePhoneMatches(conn, visit.id, row.phone_key)) return true;
+  if (!readOnly && typeof conn(TABLE)?.where === 'function') await conn(TABLE).where({ id: row.id, source: ADMIN_ONSITE_SOURCE }).del().catch(() => {});
+  return false;
+}
+
 // One recipient row as a contact a sender can text, or null: a number already texted (`taken`), a row bound to another customer (the
 // visit was reassigned) or to none, or a person who has declined.
-async function ownedContact(row, visit, kind, conn, taken) {
+async function ownedContact(row, visit, kind, conn, taken, opts) {
   if (taken.has(row.phone_key) || !rowBelongsToVisitCustomer(row, visit)) return null;
+  if (!(await adminOnSitePhoneStillMatches(row, visit, conn, Boolean(opts && opts.readOnly)))) return null;
   // A copy of the every-visit list grants only while the visit's CURRENT customer lists the number: a merge moves the visit
   // (and the copy) to an account that may not list them. Entries are never deleted, so this answer only ever widens when that
   // customer itself lists the person.
-  if (row.source === REMINDER_SOURCE && !(await listedBy(visit.customer_id, row.phone_key, conn))) return null;
-  if (await declinedByRecipient({ customerId: visit.customer_id, phoneKey: row.phone_key, phoneE164: row.phone_e164, purpose: KINDS[kind].purpose, conn })) return null;
+  if (row.source === REMINDER_SOURCE && (isTransactionOnlyRole(row.role) || !(await listedBy(visit.customer_id, row.phone_key, conn)))) return null;
+  if (await declinedByRecipient({ customerId: visit.customer_id, phoneKey: row.phone_key, phoneE164: row.phone_e164, purpose: KINDS[kind].purpose, source: row.source, conn })) return null;
   const windowStart = visit.window_start ? String(visit.window_start).slice(0, 5) : null;
   const scheduledDate = dateOnlyString(visit.scheduled_date);
   return {
@@ -539,6 +601,7 @@ async function ownedContact(row, visit, kind, conn, taken) {
     name: [row.first_name, row.last_name].filter(Boolean).join(' '),
     // Not a service-contact role: the send runs at phone_matches_customer trust. This person has no slot and no login.
     role: ROLE,
+    source: row.source || SOURCE,
     visitRecipientId: row.id,
     // The customer this row was recorded for, carried in every send's recheck and replay: a row with another binding is another row.
     recipientCustomerId: row.customer_id,
@@ -653,6 +716,7 @@ async function queueDeferred({ contact, kind, body, result, promiseMeta = {}, re
       claim_token: claimToken,
       kind,
       appointment_contact_role: ROLE,
+      ...(contact.source === ADMIN_ONSITE_SOURCE ? { visit_recipient_source: ADMIN_ONSITE_SOURCE } : {}),
       original_block_code: 'QUIET_HOURS_HOLD',
       ...promiseMeta,
       ...(recheckMeta.arrival_start ? { arrival_start: recheckMeta.arrival_start } : {}),
@@ -684,11 +748,11 @@ async function queueDeferred({ contact, kind, body, result, promiseMeta = {}, re
  * `gate(contact)`: optional per-recipient check by the sender, 'send' (default), 'skip' or 'abort'
  * (the pipeline lost its claim). Never throws into the sender. Returns false only when a gate aborted.
  */
-async function notifyVisitRecipients({ scheduledServiceId, kind, customerId, excludePhones = [], context = {}, dayOnly = false, gate = null, conn = db }) {
-  if (!gateLive() || !KINDS[kind] || !scheduledServiceId) return true;
+async function notifyVisitRecipients({ scheduledServiceId, kind, customerId, excludePhones = [], context = {}, dayOnly = false, gate = null, adminOnSiteOnly, coveredPhones, conn = db }) {
+  if (!gateAllowedForNotify(adminOnSiteOnly) || !KINDS[kind] || !scheduledServiceId) return true;
   let contacts;
   try {
-    contacts = await copyThenList(scheduledServiceId, kind, { customerId, excludePhones, conn });
+    contacts = await copyThenList(scheduledServiceId, kind, { customerId, excludePhones, adminOnSiteOnly, conn });
   } catch (err) {
     // A lookup that throws is NOT "nobody is owed": the person named on the call may have been left without a text. No retry
     // (a late retry cannot prove it is still for the same slot); ONE admin bell per visit and notice, so someone can text them.
@@ -701,7 +765,7 @@ async function notifyVisitRecipients({ scheduledServiceId, kind, customerId, exc
       const verdict = gate ? await gate(contact) : 'send';
       if (verdict === 'abort') return false;
       if (verdict === 'skip') continue;
-      await sendToRecipient({ contact, kind, context, dayOnly: dayOnly === true && KINDS[kind].dayOnlyOk, conn });
+      await sendToRecipient({ contact, kind, context, dayOnly: dayOnly === true && KINDS[kind].dayOnlyOk, coveredPhones, conn });
     }
   } catch (err) {
     logger.warn(`[call-visit-recipient] ${kind} for visit ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`);
@@ -709,12 +773,36 @@ async function notifyVisitRecipients({ scheduledServiceId, kind, customerId, exc
   return true;
 }
 
-// The every-visit copy for the notice's customer, then the people owed this text. Throws on any failed read.
-async function copyThenList(scheduledServiceId, kind, { customerId, excludePhones, conn }) {
-  const copiedFor = await materializeForVisit(scheduledServiceId, conn, { expectedCustomerId: customerId });
-  // A visit with no customer has nobody to text.
-  if (!copiedFor) return [];
-  return contactsForVisit(scheduledServiceId, kind, { excludePhones, conn, throwOnError: true, copiedFor });
+async function groupedSiblingIds(conn, scheduledServiceId, kind, includeSelf) {
+  const row = await conn('scheduled_services').where({ id: scheduledServiceId }).first('visit_id');
+  if (!row?.visit_id) return [];
+  const q = conn('scheduled_services').where({ visit_id: row.visit_id }).whereIn('status', LIVE_STATUSES);
+  if (!includeSelf) q.whereNot({ id: scheduledServiceId });
+  if (kind === 'en_route') q.where({ track_state: 'en_route' });
+  return q.pluck('id');
+}
+const errTag = (err) => err?.code || err?.name || 'error';
+async function notifyGroupedSiblingAdminOnSite(opts) {
+  const { scheduledServiceId, kind, customerId, coveredPhones, context, dayOnly, stillOwnsClaim, gateFor, includeSelf, conn } = opts;
+  if (!onsiteAutoTextsGateLive() || !scheduledServiceId || !KINDS[kind]) return;
+  const dbConn = conn || db;
+  let sibs;
+  try { sibs = await groupedSiblingIds(dbConn, scheduledServiceId, kind, includeSelf === true); } catch (err) { logger.warn(`[call-visit-recipient] sibling lookup for ${scheduledServiceId} skipped: ${errTag(err)}`); return; }
+  const seen = coveredPhones || new Set();
+  for (const sid of sibs) {
+    if (stillOwnsClaim && !(await stillOwnsClaim())) return;
+    await notifyVisitRecipients({ scheduledServiceId: sid, kind, customerId, excludePhones: [...seen], context, dayOnly: dayOnly === true, adminOnSiteOnly: true, gate: gateFor?.(sid) || null, coveredPhones: seen, conn: dbConn });
+  }
+}
+
+// The every-visit copy for the notice's customer (ONLY when GATE_CALL_GIVEN_VISIT_TEXTS is on), then the people owed this text.
+async function copyThenList(scheduledServiceId, kind, { customerId, excludePhones, adminOnSiteOnly = false, conn }) {
+  let copiedFor = customerId || null;
+  if (!adminOnSiteOnly && gateLive()) {
+    copiedFor = await materializeForVisit(scheduledServiceId, conn, { expectedCustomerId: customerId });
+    if (!copiedFor) return [];
+  }
+  return contactsForVisit(scheduledServiceId, kind, { excludePhones, conn, throwOnError: true, copiedFor, adminOnSiteOnly, enforceRowGate: true });
 }
 
 // The bell for a notice that could not be sent because the recipients could not be read. The copy and the dedupe key carry no
@@ -834,7 +922,7 @@ const { RECIPIENT_TRACK_TOKEN_RE: TRACK_TOKEN_RE, RECIPIENT_TRACK_TOKEN_MINT_SQL
  * expiry is refused). The caller serves the reduced, map-only view. Throws on an unreadable answer (the route answers an error, never an open view).
  */
 async function visitForTrackToken(token, { conn = db } = {}) {
-  if (!gateLive() || !TRACK_TOKEN_RE.test(token || '')) return null;
+  if (!anyGateLive() || !TRACK_TOKEN_RE.test(token || '')) return null;
   try {
     return await resolveTrackToken(token, conn);
   } catch (err) {
@@ -844,8 +932,8 @@ async function visitForTrackToken(token, { conn = db } = {}) {
 }
 
 async function resolveTrackToken(token, conn) {
-  const row = await conn(TABLE).where({ track_token: token }).first('id', 'scheduled_service_id', 'customer_id');
-  if (!row) return null;
+  const row = await conn(TABLE).where({ track_token: token }).first('id', 'scheduled_service_id', 'customer_id', 'source');
+  if (!row || !gateLiveForSource(row.source)) return null;
   // The cheap check FIRST: the short lifetime (en route within 3 h of en_route_at, on site within 4 h of arrived_at, or up to two
   // hours after completion; never scheduled,
   // cancelled, skipped, parked or rebooking) and a live, finite expiry on the visit's own tracker link. A closed link
@@ -857,7 +945,7 @@ async function resolveTrackToken(token, conn) {
     if (!visit || !rowBelongsToVisitCustomer(row, visit) || !recipientLinkEligible(visit)) return null;
     // Only a link that can still open pays for the permission reads: the same check the en-route send makes at the
     // provider handoff, read fresh on every request.
-    const permission = await recipientPermission({ scheduled_service_id: row.scheduled_service_id, kind: 'en_route', visit_recipient_id: row.id, recipient_customer_id: row.customer_id }, { conn, anyVisitStatus: true });
+    const permission = await recipientPermission({ scheduled_service_id: row.scheduled_service_id, kind: 'en_route', visit_recipient_id: row.id, recipient_customer_id: row.customer_id }, { conn, anyVisitStatus: true, readOnly: true });
     if (!permission.ok) return null;
     // The final recheck: the visit as it stands now, after the permission reads.
     const again = await readLinkVisit(row.scheduled_service_id, conn);
@@ -903,7 +991,11 @@ async function buildMessage(contact, kind, context, dayOnly, conn) {
   return { body, slotMs: arrival.hhmm ? at.getTime() : null, arrivalStart: arrival.hhmm || null };
 }
 
-async function sendToRecipient({ contact, kind, context, dayOnly, conn }) {
+function recordCoveredPhone(outcome, contact, coveredPhones) {
+  if (coveredPhones && (outcome.skipped ? outcome.reason === 'already_sent' : (outcome.result.visitRecipientQueued || deliveryAccepted(outcome.result)))) coveredPhones.add(contact.phone);
+}
+
+async function sendToRecipient({ contact, kind, context, dayOnly, coveredPhones = null, conn }) {
   const message = await buildMessage(contact, kind, context, dayOnly, conn);
   if (!message) return;
   const { body, slotMs, arrivalStart, withLink } = message;
@@ -942,13 +1034,22 @@ async function sendToRecipient({ contact, kind, context, dayOnly, conn }) {
       // The permission is re-read at the provider handoff: the contact-login check does not apply to this recipient.
       providerPreSendCheck: () => providerCheck(recheckMeta, { conn }),
       // scheduled_service_id + the role are how a bounce is recognised as the recipient's, never the holder's (appointment-reminders.js handleUndeliveredSms).
-      metadata: { original_message_type: KINDS[kind].messageType, appointment_contact_role: ROLE, scheduled_service_id: contact.visit.id, ...promiseMeta },
+      metadata: {
+        original_message_type: KINDS[kind].messageType,
+        appointment_contact_role: ROLE,
+        ...(contact.source === ADMIN_ONSITE_SOURCE ? { visit_recipient_source: ADMIN_ONSITE_SOURCE } : {}),
+        scheduled_service_id: contact.visit.id,
+        ...promiseMeta,
+      },
     });
-    if (!result.sent && result.code === 'QUIET_HOURS_HOLD' && result.deferred && result.nextAllowedAt && KINDS[kind].deferrable) {
+    const canDefer = KINDS[kind].deferrable || (kind === 'reminder_24h' && contact.source === ADMIN_ONSITE_SOURCE
+      && result.nextAllowedAt && require('../utils/datetime-et').etDateString(new Date(result.nextAllowedAt)) < contact.visit.scheduledDate);
+    if (!result.sent && result.code === 'QUIET_HOURS_HOLD' && result.deferred && result.nextAllowedAt && canDefer) {
       if (await queueDeferred({ contact, kind, body, result, promiseMeta, recheckMeta, claimToken, conn })) return { ...result, visitRecipientQueued: true };
     }
     return result;
   }, { conn });
+  recordCoveredPhone(outcome, contact, coveredPhones);
   if (outcome.skipped) logger.info(`[call-visit-recipient] ${kind} skipped (${outcome.reason}) for visit ${contact.visit.id}`);
   else if (outcome.result.visitRecipientQueued) logger.info(`[call-visit-recipient] ${kind} held for the send window, queued for visit ${contact.visit.id}`);
   else if (!deliveryAccepted(outcome.result)) logger.warn(`[call-visit-recipient] ${kind} not sent for visit ${contact.visit.id}: ${outcome.result.code || outcome.result.reason || 'unknown'}`);
@@ -974,13 +1075,13 @@ const noVerdict = (code, reason) => ({ ok: false, code, reason });
  * tracker link (visitForTrackToken), so no door opens that another keeps shut. Returns { ok:true, mine } or a verdict.
  * `anyVisitStatus`: the tracker link also serves a visit that is on site or just completed. Throws on an unreadable answer.
  */
-async function recipientPermission(meta, { conn = db, anyVisitStatus = false } = {}) {
-  if (!gateLive()) return noVerdict('VISIT_TEXT_GATE_OFF', 'gate-off');
+async function recipientPermission(meta, { conn = db, anyVisitStatus = false, readOnly = false } = {}) {
+  if (!anyGateLive()) return noVerdict('VISIT_TEXT_GATE_OFF', 'gate-off');
   // The raw reader THROWS on a failed read (the boolean wrapper turns it into "held"): a failed read retries, never drops the text.
   if (await require('./disclaimed-number-holds').disclaimedNumberHeldForVisit({ scheduledServiceId: meta.scheduled_service_id }, conn, { strict: true })) {
     return noVerdict('CALLBACK_NUMBER_HOLD', 'callback-number-hold');
   }
-  const contacts = await contactsForVisit(meta.scheduled_service_id, meta.kind, { conn, throwOnError: true, anyVisitStatus, recipientId: meta.visit_recipient_id || null });
+  const contacts = await contactsForVisit(meta.scheduled_service_id, meta.kind, { conn, throwOnError: true, anyVisitStatus, recipientId: meta.visit_recipient_id || null, readOnly, enforceRowGate: true });
   const mine = contacts.find((contact) => contact.visitRecipientId === meta.visit_recipient_id);
   if (!mine) return noVerdict('VISIT_RECIPIENT_NOT_OWED', 'recipient-not-owed');
   // The row must be the one the send was built with: its id (found above) AND its customer binding. A caller with no recorded
@@ -1012,6 +1113,9 @@ async function recipientStillOwed(meta, { conn = db } = {}) {
   if (meta.arrival_start && (await arrivalSnapshot(mine.visit, conn)).hhmm !== meta.arrival_start) return no('VISIT_ARRIVAL_MOVED', 'arrival-moved');
   // A queued day-only text is frozen: it may go only while the day promise still stands (the 24-hour reminder still on, no later
   // promise delivered). A fresh send just made that decision with the holder's, so only a replay re-asks.
+  if (meta.replay && meta.kind === 'reminder_24h' && require('../utils/datetime-et').etDateString(new Date()) >= mine.visit.scheduledDate) {
+    return no('VISIT_DAY_REACHED', 'same-day-24h-stale');
+  }
   if (meta.replay && meta.promise_level === 'day') {
     const verdict = await require('./appointment-reminders').revalidateDelayedDaySend({ customerId: mine.visit.customerId, scheduledServiceId: meta.scheduled_service_id });
     if (verdict !== 'day') return no('VISIT_DAY_PROMISE_STALE', verdict === 'suppress' ? 'day-promise-superseded' : 'day-promise-no-longer-valid');
@@ -1232,8 +1336,15 @@ module.exports = {
   extractTenantEntries,
   isTenantRole,
   gateLive,
+  onsiteAutoTextsGateLive,
+  anyGateLive,
+  gateLiveForSource,
+  dispatchModeForContacts,
+  adminOnlyOpt,
   SOURCE,
   CONSENT_VERSION,
+  ADMIN_ONSITE_SOURCE,
+  ADMIN_ONSITE_CONSENT_VERSION,
   ROLE,
   REMINDER_SOURCE,
   DEFERRED_ENTRY_POINT,
@@ -1252,6 +1363,7 @@ module.exports = {
   ensureTrackToken,
   visitForTrackToken,
   notifyVisitRecipients,
+  notifyGroupedSiblingAdminOnSite,
   sendOnce,
   deliveryAccepted,
   recipientStillOwed,

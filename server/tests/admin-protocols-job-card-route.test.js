@@ -14,7 +14,12 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 // fn.ownedRow (a row = the tech owns the visit; null = not theirs).
 jest.mock('../models/db', () => {
   const chain = {};
-  for (const m of ['where', 'whereNotIn', 'whereILike', 'orWhereILike', 'orWhereNull', 'orderBy', 'limit']) chain[m] = () => chain;
+  for (const m of ['whereNotIn', 'whereILike', 'orWhereILike', 'orWhereNull', 'orderBy', 'limit']) chain[m] = () => chain;
+  chain.where = (...args) => {
+    fn.whereCalls.push(args);
+    if (typeof args[0] === 'function') args[0].call(chain);
+    return chain;
+  };
   chain.select = (...cols) => { fn.selected = cols; return chain; };
   chain.modify = (fn2) => { fn2(chain); return chain; };
   chain.first = async () => fn.ownedRow;
@@ -24,6 +29,7 @@ jest.mock('../models/db', () => {
   fn.ownedRow = null;
   fn.products = [];
   fn.selected = null;
+  fn.whereCalls = [];
   fn.raw = () => ({});
   fn.schema = { hasTable: async () => true };
   return fn;
@@ -109,11 +115,14 @@ describe('job-card routes', () => {
     expect((await run('/job-card/products', { q: 'cel', __tech: true })).body).toEqual({ enabled: false, products: [] });
     process.env.GATE_JOB_CARD = 'true';
     expect((await run('/job-card/products', { q: 'c', __tech: true })).body).toEqual({ enabled: true, products: [] });
+    db.whereCalls = [];
     db.products = [{ id: 'p1', name: 'Celsius WG', category: 'herbicide' }];
     const res = await run('/job-card/products', { q: 'cel', __tech: true });
     expect(res.body).toEqual({ enabled: true, products: db.products });
     // No rate or pricing columns leave this route.
     expect(db.selected).toEqual(['id', 'name', 'category']);
+    // Quarantined products (tech_selectable = false, e.g. AzProp Select) are filtered out of Tank search.
+    expect(db.whereCalls.some((args) => args[0] === 'tech_selectable' && args[1] === true)).toBe(true);
   });
 
   test('tech-accessible: neither route carries requireAdmin', () => {

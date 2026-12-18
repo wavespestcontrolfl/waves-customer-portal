@@ -243,13 +243,24 @@ async function recordLeaseFreeJobEnd(jobName, startedAtMs, error) {
 // today) cannot recover a dropped tick tomorrow. Same-job overlap is coalesced in
 // runExclusive before any slot is taken (see activeRuns); the advisory
 // try-lock still covers overlap across instances.
+const INTERACTIVE_RESERVED_SLOTS = 2;
+
 function lockHolderCap() {
   const poolMax = Number(db.client?.pool?.max)
     || Number(db.client?.config?.pool?.max)
     || 20;
   return Math.max(1, Math.floor(poolMax / 2));
 }
-let activeLockHolders = 0;
+
+// Reserve 2 lock slots exclusively for interactive HTTP callers when the pool
+// cap is at least 4 so scheduled cron bursts cannot starve admin routes.
+function scheduledLockCap() {
+  const cap = lockHolderCap();
+  return cap >= 4 ? cap - INTERACTIVE_RESERVED_SLOTS : cap;
+}
+let activeScheduledHolders = 0;
+let activeInteractiveHolders = 0;
+const activeLockHolders = () => activeScheduledHolders + activeInteractiveHolders;
 const lockSlotWaiters = []; // FIFO of { resolve, timer }
 // jobName → promise of the in-flight run's LEASE decision ({ held } or
 // { held: false, reason }). Present from before the slot wait until the
@@ -268,12 +279,16 @@ const SLOT_WAIT_MAX_MS = 10 * 60 * 1000;
 // semaphore instead of deadlocking on its own slot at small caps.
 const lockSlotContext = new AsyncLocalStorage();
 
-function tryAcquireLockSlot() {
-  if (activeLockHolders < lockHolderCap()) {
-    activeLockHolders += 1;
+function tryAcquireLockSlot({ interactive = false } = {}) {
+  const cap = lockHolderCap();
+  if (activeLockHolders() >= cap) return false;
+  if (interactive) {
+    activeInteractiveHolders += 1;
     return true;
   }
-  return false;
+  if (activeScheduledHolders >= scheduledLockCap()) return false;
+  activeScheduledHolders += 1;
+  return true;
 }
 
 // Resolves true once a slot is held, false if none freed up before
@@ -281,8 +296,8 @@ function tryAcquireLockSlot() {
 // that coalesces and retries never restarts its clock.
 async function acquireLockSlot(jobName, deadlineAt) {
   if (Date.now() >= deadlineAt) return false;
-  if (tryAcquireLockSlot()) return true;
-  logger.warn(`[cron-lock] ${jobName}: ${activeLockHolders} lock holders active (cap ${lockHolderCap()}) — waiting for a slot`);
+  if (tryAcquireLockSlot({ interactive: false })) return true;
+  logger.warn(`[cron-lock] ${jobName}: ${activeLockHolders()} lock holders active (scheduled cap ${scheduledLockCap()}/${lockHolderCap()}) — waiting for a slot`);
   return new Promise((resolve) => {
     const entry = {
       resolve: (granted) => {
@@ -300,10 +315,17 @@ async function acquireLockSlot(jobName, deadlineAt) {
   });
 }
 
-function releaseLockSlot() {
-  const next = lockSlotWaiters.shift();
-  if (next) next.resolve(true); // slot handed to the waiter; counter unchanged
-  else activeLockHolders -= 1;
+function releaseLockSlot({ interactive = false } = {}) {
+  if (interactive) activeInteractiveHolders = Math.max(0, activeInteractiveHolders - 1);
+  else activeScheduledHolders = Math.max(0, activeScheduledHolders - 1);
+  if (
+    lockSlotWaiters.length > 0
+    && activeScheduledHolders < scheduledLockCap()
+    && activeLockHolders() < lockHolderCap()
+  ) {
+    activeScheduledHolders += 1;
+    lockSlotWaiters.shift().resolve(true);
+  }
 }
 
 // A slot for a holder that is not a job lock (#8256): a caller that pins one
@@ -314,7 +336,13 @@ function releaseLockSlot() {
 // that gives the slot back, to call exactly once, or null when no slot is
 // free.
 function holdLockSlot() {
-  return tryAcquireLockSlot() ? releaseLockSlot : null;
+  if (!tryAcquireLockSlot({ interactive: true })) return null;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    releaseLockSlot({ interactive: true });
+  };
 }
 
 // waitForSlot defaults to "running inside a scheduled tick" (see
@@ -353,14 +381,14 @@ async function runExclusive(jobName, fn, { recordHealth = true, waitForSlot = is
     return runExclusiveLocked(jobName, lockKey, fn, recordHealth, nested.conn, undefined, waitForLockMs);
   }
   if (!waitForSlot) {
-    if (!tryAcquireLockSlot()) {
-      logger.warn(`[cron-lock] ${jobName}: ${activeLockHolders} lock holders active (cap ${lockHolderCap()}) — request-scoped lock fails fast`);
+    if (!tryAcquireLockSlot({ interactive: true })) {
+      logger.warn(`[cron-lock] ${jobName}: ${activeLockHolders()} lock holders active (cap ${lockHolderCap()}) — request-scoped lock fails fast`);
       return { skipped: true, reason: 'no_connection' };
     }
     try {
       return await runExclusiveLocked(jobName, lockKey, fn, recordHealth, undefined, undefined, waitForLockMs);
     } finally {
-      releaseLockSlot();
+      releaseLockSlot({ interactive: true });
     }
   }
   // Arrival time and deadline are fixed HERE and travel through every

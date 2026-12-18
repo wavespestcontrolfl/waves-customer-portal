@@ -25,6 +25,7 @@ const {
   workDuration, currentOrder, effectiveWindowRange, isCoVisitPair, startCoVisitChain, advanceCoVisit,
 } = require('../route-reorder-window-fit');
 const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
+const { hasBlockCoords } = require('../scheduling/day-blocks');
 const { driveMin, haversine, HQ } = require('./geo');
 
 const DEFAULT_DURATION_MINUTES = 60;
@@ -285,14 +286,51 @@ function physicalChainStopCount(chain) {
   return count;
 }
 
+function stopStartMinutes(stop) {
+  if (Number.isFinite(stop?.startMin)) return stop.startMin;
+  return hhmmToMin(stop?.window_start);
+}
+
+function mergeLocatedBlocksIntoChain(chain, locatedBlocks) {
+  const valid = (locatedBlocks || []).filter(hasBlockCoords)
+    .sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+  if (!valid.length) return chain;
+  const out = [...chain];
+  for (const b of valid) {
+    const entry = {
+      id: `block:${b.id ?? b.startMin}`,
+      isLocatedBlock: true,
+      startMin: b.startMin,
+      minutes: Math.max(0, b.endMin - b.startMin),
+      geo: { lat: Number(b.lat), lng: Number(b.lng), isLocatedBlock: true },
+    };
+    let insertAt = 0;
+    for (let i = 0; i < out.length; i += 1) {
+      const sMin = stopStartMinutes(out[i]);
+      if (Number.isFinite(sMin) && sMin < b.startMin) insertAt = i + 1;
+    }
+    out.splice(insertAt, 0, entry);
+  }
+  return out;
+}
+
+function locatedBlockMinutes(locatedBlocks) {
+  return (locatedBlocks || [])
+    .filter((b) => Number.isFinite(b?.startMin) && Number.isFinite(b?.endMin) && b.endMin > b.startMin)
+    .reduce((sum, b) => sum + (b.endMin - b.startMin), 0);
+}
+
 function routeCost(otherStops, visit, home = HQ, options = {}) {
   const ramp = normalizeRampMinutes(options?.rampExtraMinutes);
+  const locatedBlocks = (options?.locatedBlocks || []).filter(hasBlockCoords);
+  const blockMinutes = locatedBlockMinutes(locatedBlocks);
   const sequence = physicalStops(otherStops);
-  const driveWithoutMinutes = chainDriveMinutes(sequence.map((s) => s.geo), home);
+  const seqWithBlocks = mergeLocatedBlocksIntoChain(sequence, locatedBlocks);
+  const driveWithoutMinutes = chainDriveMinutes(seqWithBlocks.map((s) => s.geo), home);
   // Every other physical stop is on-site time plus one Month-1 ramp buffer.
   const otherBaseMinutes = sequence.reduce((sum, s) => sum + s.minutes, 0);
   const otherServiceMinutes = otherBaseMinutes + sequence.length * ramp;
-  const routeTimeWithoutMinutes = driveWithoutMinutes + otherServiceMinutes;
+  const routeTimeWithoutMinutes = driveWithoutMinutes + otherServiceMinutes + blockMinutes;
   if (!visit || !visit.geo) {
     return {
       driveWithoutMinutes,
@@ -303,21 +341,28 @@ function routeCost(otherStops, visit, home = HQ, options = {}) {
     };
   }
   const chain = chainWithVisit(sequence, visit);
-  const driveWithMinutes = chainDriveMinutes(chain.map((s) => s.geo), home);
+  const chainWithBlocks = mergeLocatedBlocksIntoChain(chain, locatedBlocks);
+  const driveWithMinutes = chainDriveMinutes(chainWithBlocks.map((s) => s.geo), home);
   // Charge the larger of (a) marginal detour in the solver's baseline order
   // (so stale-order repairs never hide candidate detour) and (b) total added
   // drive over the original stored order (so a longer reorder never looks free).
   const baselineDrive = Array.isArray(visit.routeOrderIds)
-    ? chainDriveMinutes(chain.filter((s) => s.id !== visit.id && !(s.memberIds || []).includes(visit.id)).map((s) => s.geo), home)
+    ? chainDriveMinutes(
+      mergeLocatedBlocksIntoChain(
+        chain.filter((s) => s.id !== visit.id && !(s.memberIds || []).includes(visit.id)),
+        locatedBlocks,
+      ).map((s) => s.geo),
+      home,
+    )
     : driveWithoutMinutes;
   // Charge one ramp per physical stop in the combined chain so merging into an
   // existing legacy co-visit adds only a single buffer for that physical stop.
   const visitBaseMinutes = stopPlanningMinutes(visit) + sumPlanningMinutes(visit.unitMembers);
-  const routeTimeWithMinutes = driveWithMinutes + otherBaseMinutes + visitBaseMinutes + physicalChainStopCount(chain) * ramp;
+  const routeTimeWithMinutes = driveWithMinutes + otherBaseMinutes + visitBaseMinutes + physicalChainStopCount(chain) * ramp + blockMinutes;
   const detourMinutes = Math.max(0, driveWithMinutes - baselineDrive, driveWithMinutes - driveWithoutMinutes);
   return {
     driveWithoutMinutes, driveWithMinutes, detourMinutes, routeTimeWithoutMinutes, routeTimeWithMinutes,
-    neighbours: neighboursOf(chain, visit, home),
+    neighbours: neighboursOf(chainWithBlocks, visit, home),
   };
 }
 

@@ -62,6 +62,14 @@ describe('largeHomePestChip', () => {
     const scaleBack = largeHomePestChip(scaledRows, 3850);
     expect(scaleBack.isScaled).toBe(true);
     expect(scaleBack.patches['1']).toEqual({ totalAmount: '1.6', rateInput: null, rateMethod: null });
+
+    // P0 guard: never match a gal-unit row (0.0125 gal == 1.6 fl oz) and overwrite it with fl oz numbers.
+    const galRows = [
+      { ...baseRows[0], totalAmount: '0.0125', amountUnit: 'gal' },
+      baseRows[1],
+      baseRows[2],
+    ];
+    expect(largeHomePestChip(galRows, 3850)).toBeNull();
   });
 });
 

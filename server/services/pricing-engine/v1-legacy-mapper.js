@@ -210,6 +210,17 @@ const PLAN_LABELED_SERVICES = new Set(['trap_only_retainer', 'area_addon']);
 // downstream guesses from the display name. One application per estimate, so
 // `price` is the whole charge. Empty for any other service.
 const AREA_ADDON_PRICE_UNIT = 'application';
+function oneTimeLineIdentityFields(li = {}) {
+  const fields = {};
+  if (typeof li.catalogServiceKey === 'string' && li.catalogServiceKey.trim()) {
+    fields.catalogServiceKey = li.catalogServiceKey.trim();
+  }
+  if (li.service === 'one_time_lawn' && typeof li.treatmentType === 'string' && li.treatmentType.trim()) {
+    fields.treatmentType = li.treatmentType.trim().toLowerCase();
+  }
+  return fields;
+}
+
 function areaAddOnFields(li = {}) {
   if (li.service !== 'area_addon') return {};
   return {
@@ -629,9 +640,26 @@ function termiteLegacyExtras(tbLI) {
   };
 }
 
-function termiteServiceRowExtras(tbLI) {
-  if (tbLI?.plan !== 'annual_monitoring') return {};
+function termiteInstallRowFields(tbLI) {
+  if (!tbLI || typeof tbLI !== 'object') return {};
+  if (tbLI.monitoringOnly === true) return { monitoringOnly: true };
+  const stations = Number(tbLI.stations);
+  if (!(Number.isFinite(stations) && stations > 0)) return {};
+  const isInstall = tbLI.ownership === 'rent' || Boolean(tbLI.installation);
+  if (!isInstall) return {};
+  const installMin = Number(tbLI.installEstimatedOnSiteMinutes);
   return {
+    hasTermiteInstall: true,
+    stations: Math.round(stations),
+    ...(Number.isFinite(installMin) && installMin > 0 ? { installEstimatedOnSiteMinutes: Math.round(installMin) } : {}),
+  };
+}
+
+function termiteServiceRowExtras(tbLI) {
+  const installFields = termiteInstallRowFields(tbLI);
+  if (tbLI?.plan !== 'annual_monitoring') return installFields;
+  return {
+    ...installFields,
     plan: 'annual_monitoring',
     annual: tbLI.annualFee ?? Math.round((tbLI.monitoring?.monthly || 0) * 12 * 100) / 100,
     stationsOwnedBy: tbLI.stationsOwnedBy || 'waves',
@@ -686,7 +714,7 @@ function specItemFlags(s) {
     ...(s.includesScreening !== undefined ? { includesScreening: s.includesScreening === true } : {}),
     ...includedReentryGuaranteeFields(s),
     ...(hasIncludedReentryGuarantee(s) && Number(s.wholeHomeMinimum) > 0 ? { wholeHomeMinimum: Number(s.wholeHomeMinimum) } : {}),
-    ...roofStyleRowFields(s),
+    ...roofStyleRowFields(s), ...require('./exclusion-pricing-v2').exclusionPricingV2RowFields(s),
     ...(s.includedFollowUps !== undefined ? { includedFollowUps: s.includedFollowUps } : {}),
     ...(s.includedCallbacks !== undefined ? { includedCallbacks: s.includedCallbacks } : {}),
     ...(typeof s.unlimitedCallbacks === 'boolean' ? { unlimitedCallbacks: s.unlimitedCallbacks } : {}),
@@ -1410,7 +1438,7 @@ function mapV1ToLegacyShape(v1Result) {
         name,
         price,
         detail: mappedDetail,
-        ...areaAddOnFields(li),
+        ...oneTimeLineIdentityFields(li), ...areaAddOnFields(li),
         ...pluggingMetadataFields(li),
         ...measurementMetadataFields(li),
         ...termiticideMetadataFields(li),
@@ -1522,7 +1550,7 @@ function mapV1ToLegacyShape(v1Result) {
         // Whole-home exclusion (GATE_EXCLUSION_WHOLE_HOME): the included 1-year re-entry guarantee.
         ...includedReentryGuaranteeFields(li),
         ...(hasIncludedReentryGuarantee(li) && Number(li.wholeHomeMinimum) > 0 ? { wholeHomeMinimum: Number(li.wholeHomeMinimum) } : {}),
-        ...roofStyleRowFields(li),
+        ...roofStyleRowFields(li), ...require('./exclusion-pricing-v2').exclusionPricingV2RowFields(li),
         // Trapping allowance the copy pack renders (owner ruling 2026-09-26;
         // codex #4932 pre-push P1 — without it a new quote read as legacy
         // unlimited callbacks).

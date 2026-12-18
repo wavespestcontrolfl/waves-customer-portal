@@ -222,15 +222,22 @@ describe('Schedule & Dispatch audit Batch 1 — completion, billing & warn-never
     expect(updatedIds).toEqual(['inv-self']);
   });
 
-  test('P1-5b: applyPrepaidCreditToInvoice computes against invoiceAmountDue (total minus credit_applied)', () => {
+  test('P1-5b: applyPrepaidCreditToInvoice delegates to planScheduledServicePrepayment against invoiceAmountDue without reducing total', () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'services', 'complete-scheduled-service.js'), 'utf8');
     const helper = source.match(/const applyPrepaidCreditToInvoice = async \(invoiceRow\) => \{([\s\S]*?)\n {4}\};/);
     expect(helper).not.toBeNull();
     expect(helper[1]).toContain('const amountDueCents = toCents(invoiceAmountDue(lockedInvoice));');
-    expect(helper[1]).toContain('const creditCents = Math.min(prepaidCents, amountDueCents);');
-    expect(helper[1]).toContain('const remainingDueCents = Math.max(0, amountDueCents - creditCents);');
-    expect(helper[1]).toContain('const remainingTotalCents = Math.max(0, invoiceTotalCents - creditCents);');
-    expect(helper[1]).toContain('const paidByPrepayment = remainingDueCents <= 0;');
+    expect(helper[1]).toContain('planScheduledServicePrepayment(lockedInvoice, svc');
+    expect(helper[1]).not.toContain('remainingTotalCents');
+    const { planScheduledServicePrepayment } = require('../services/scheduled-service-prepaid');
+    const plan = planScheduledServicePrepayment(
+      { id: 'inv-1', invoice_number: 'WPC-1', status: 'sent', total: '214.00', credit_applied: '50.00', amount_paid: '0.00' },
+      { id: 'svc-1', customer_id: 'cust-1', prepaid_method: 'cash' },
+      { prepaidCents: 16400, nowSql: 'NOW()', stamp: '2026-12-17' },
+    );
+    expect(plan.paidByPrepayment).toBe(true);
+    expect(plan.creditCents).toBe(16400);
+    expect(plan.invoiceUpdate).not.toHaveProperty('total');
   });
 
   test('P1-5c: acceptanceTaxRefusal and mintPacketInvoiceInner pass skipCustomerExemption for payer-billed packets', async () => {

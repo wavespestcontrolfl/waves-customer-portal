@@ -129,6 +129,29 @@ function VerifiedDirectory({ remountable = false }) {
 }
 
 describe('CustomersPageV2 workflow state', () => {
+  it('opens the directory next tick once and still debounces typing', async () => {
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+      vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+      const requests = () => fetch.mock.calls.map(([url]) => String(url)).filter(url => url.includes('/admin/customers?'));
+      render(<React.StrictMode><MemoryRouter initialEntries={['/admin/customers']}><VerifiedDirectory /></MemoryRouter></React.StrictMode>);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(requests()).toHaveLength(1);
+      const input = screen.getByRole('searchbox', { name: 'Customers search' });
+      fireEvent.change(input, { target: { value: 'Av' } });
+      await act(() => vi.advanceTimersByTimeAsync(150));
+      fireEvent.change(input, { target: { value: 'Avery' } });
+      await act(() => vi.advanceTimersByTimeAsync(299));
+      expect(requests()).toHaveLength(1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(requests()).toHaveLength(2);
+      expect(requests()[1]).toContain('search=Avery');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['/admin/customers', '/admin/customers?view=intelligence'])('keeps office intelligence out of technician navigation at %s', async (entry) => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
@@ -1742,3 +1765,42 @@ function NewCustomerLink() {
     <a href="/admin/customers/new" onClick={(e) => { e.preventDefault(); navigate('/admin/customers/new'); }}>New customer</a>
   </>;
 }
+
+it('keeps phone search focused during first load and ignores late results while typing', async () => {
+  vi.useFakeTimers();
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+  const replies = [];
+  vi.stubGlobal('fetch', vi.fn((url, init) => String(url).includes('/admin/customers?')
+    ? new Promise((resolve) => replies.push({ url, init, resolve })) : response({})));
+  try {
+    render(<MemoryRouter initialEntries={['/admin/customers']}><VerifiedDirectory /></MemoryRouter>);
+    const field = screen.getByRole('searchbox', { name: 'Customers search' });
+    field.focus();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    fireEvent.change(field, { target: { value: 'Blake' } });
+    expect(replies[0].init.signal.aborted).toBe(true);
+    await act(async () => replies[0].resolve(await response(list)));
+    expect(screen.queryByText('Avery Customer')).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(160));
+    expect(replies[1].url).toContain('search=Blake');
+    await act(async () => replies[1].resolve(await response({ ...list, customers: [{ ...list.customers[0], firstName: 'Blake' }] })));
+    expect(field).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Open Blake Customer customer profile' })).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: 'Blak' } });
+    expect(screen.getByText('Blake Customer')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open Blake Customer customer profile' })).toBeNull();
+    expect(screen.getByText('Searching customers…')).toBeInTheDocument();
+    expect(field).toHaveFocus();
+    fireEvent.change(field, { target: { value: 'Palm Ave' } });
+    const quick = screen.getByRole('region', { name: 'From this list' });
+    expect(quick).toHaveTextContent('10 Palm Ave');
+    expect(quick.querySelectorAll('button')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: /Blake Customer.*View profile/ }));
+    expect(screen.queryByRole('searchbox', { name: 'Customers search' })).toBeNull();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
+  }
+});

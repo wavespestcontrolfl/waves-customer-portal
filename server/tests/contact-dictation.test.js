@@ -7,6 +7,9 @@ const {
   detectContactDictationSignals,
   decodeDictatedContacts,
   applyEmailDictationPolicy,
+  boundedEditDistance,
+  emailBelongsToSecondaryContact,
+  selectCallerEmailDictationEntry,
   nameSpellingDifferences,
   nameSpellingCardDecision,
   nameSpellingCardText,
@@ -201,6 +204,175 @@ describe('applyEmailDictationPolicy', () => {
   test('no dictation → inert', () => {
     expect(applyEmailDictationPolicy({ extracted: {}, dictation: null })).toEqual({ adopt: null, hold: false, payload: null });
     expect(applyEmailDictationPolicy({ extracted: {}, dictation: { emails: [], addresses: [] } })).toEqual({ adopt: null, hold: false, payload: null });
+  });
+
+  test('secondary-contact email dictation never leaks onto caller when V2 heard no caller email', () => {
+    // Spelling variant (local typo), domain typo, and unrelated email are all blocked
+    // when V2 heard no caller email and dictation heard no more emails than secondaries.
+    for (const candidateEmail of [
+      'elena.reed@acme.biz',      // 1-edit local typo of ellena.reed@acme.biz
+      'ellena.reed@acne.biz',     // 1-edit domain typo
+      'totally.different@foo.io', // >2 edits, still blocked by V2-null count cap
+    ]) {
+      const out = applyEmailDictationPolicy({
+        extracted: { email: null },
+        dictation: dictationWith([{ value: candidateEmail, confidence: 0.92, basis: [], risks: [] }]),
+        v2CallerEmail: null,
+        secondaryEmails: ['ellena.reed@acme.biz'],
+      });
+      expect(out).toEqual({ adopt: null, hold: false, payload: null });
+    }
+  });
+
+  test('secondary-contact email spoken first is skipped in favor of caller email spoken second', () => {
+    const out = applyEmailDictationPolicy({
+      extracted: { email: null },
+      dictation: {
+        emails: [
+          {
+            raw_spoken: 'daughter email E-L-E-N-A dot reed at acme dot biz',
+            candidates: [{ value: 'elena.reed@acme.biz', confidence: 0.9, basis: [], risks: [] }],
+            needs_confirmation: false,
+          },
+          {
+            raw_spoken: 'my email is pat dot reed at example dot com',
+            candidates: [{ value: 'pat.reed@example.com', confidence: 0.88, basis: [], risks: [] }],
+            needs_confirmation: true,
+            confirmation_question: 'Is your email pat.reed@example.com?',
+          },
+        ],
+        addresses: [],
+      },
+      v2CallerEmail: 'pat.reed@example.com',
+      secondaryEmails: ['ellena.reed@acme.biz'],
+    });
+    expect(out.adopt).toBe('pat.reed@example.com');
+    expect(out.hold).toBe(false);
+    expect(out.payload.email_candidates).toEqual([{ value: 'pat.reed@example.com', confidence: 0.88 }]);
+  });
+
+  test('secondary dictation does not demote a distinct caller email, but DOES hold a misspelled secondary email in extracted.email', () => {
+    const kept = applyEmailDictationPolicy({
+      extracted: { email: 'pat.caller@example.com' },
+      dictation: dictationWith([{ value: 'elena.reed@acme.biz', confidence: 0.9, basis: [], risks: [] }]),
+      v2CallerEmail: 'pat.caller@example.com',
+      secondaryEmails: ['ellena.reed@acme.biz'],
+    });
+    expect(kept).toEqual({ adopt: null, hold: false, payload: null });
+
+    // If V1 already placed a misspelled secondary email into extracted.email, rejecting
+    // secondary dictation holds it for quarantine rather than letting it ship unguarded.
+    const held = applyEmailDictationPolicy({
+      extracted: { email: 'elena.reed@acme.biz' },
+      dictation: dictationWith([{ value: 'elena.reed@acme.biz', confidence: 0.9, basis: [], risks: [] }]),
+      v2CallerEmail: null,
+      secondaryEmails: ['ellena.reed@acme.biz'],
+    });
+    expect(held).toEqual({ adopt: null, hold: true, payload: null });
+
+    // Even when >2 edits away from secondary, if V1 copied the rejected lone dictation candidate
+    // with no distinct V2 caller email, hold it for quarantine.
+    const heldWide = applyEmailDictationPolicy({
+      extracted: { email: 'alt.spelling@other.io' },
+      dictation: dictationWith([{ value: 'alt.spelling@other.io', confidence: 0.9, basis: [], risks: [] }]),
+      v2CallerEmail: null,
+      secondaryEmails: ['ellena.reed@acme.biz'],
+    });
+    expect(heldWide).toEqual({ adopt: null, hold: true, payload: null });
+  });
+});
+
+describe('emailBelongsToSecondaryContact & selectCallerEmailDictationEntry', () => {
+  test('boundedEditDistance computes exact distance up to maxDist and caps above', () => {
+    expect(boundedEditDistance('abc', 'abc', 2)).toBe(0);
+    expect(boundedEditDistance('elena.reed@acme.biz', 'ellena.reed@acme.biz', 2)).toBe(1);
+    expect(boundedEditDistance('ellena.reed@acne.biz', 'ellena.reed@acme.biz', 2)).toBe(1);
+    expect(boundedEditDistance('e.reed@acme.biz', 'ellena.reed@acme.biz', 2)).toBe(3);
+  });
+
+  test('matches exact, Gmail dot-equivalent, local-typo, and domain-typo secondary emails', () => {
+    expect(emailBelongsToSecondaryContact({
+      email: 'jane.doe@gmail.com',
+      secondaryEmails: ['janedoe@gmail.com'],
+    })).toBe(true);
+    expect(emailBelongsToSecondaryContact({
+      email: 'elena.reed@acme.biz',
+      secondaryEmails: ['ellena.reed@acme.biz'],
+    })).toBe(true);
+    expect(emailBelongsToSecondaryContact({
+      email: 'ellena.reed@acne.biz',
+      secondaryEmails: ['ellena.reed@acme.biz'],
+    })).toBe(true);
+    // Exact / Gmail-equivalent match to secondary ALWAYS wins even if V2 duplicated it into caller.email
+    expect(emailBelongsToSecondaryContact({
+      email: 'ellena.reed@acme.biz',
+      v2CallerEmail: 'ellena.reed@acme.biz',
+      secondaryEmails: ['ellena.reed@acme.biz'],
+    })).toBe(true);
+    expect(emailBelongsToSecondaryContact({
+      email: 'jane.doe@gmail.com',
+      v2CallerEmail: 'janedoe@gmail.com',
+      secondaryEmails: ['janedoe@gmail.com'],
+    })).toBe(true);
+  });
+
+  test('protects distinct caller emails at the same firm or spouse accounts when V2 extracted both', () => {
+    expect(emailBelongsToSecondaryContact({
+      email: 'bsmith@firm.com',
+      v2CallerEmail: 'bsmith@firm.com',
+      secondaryEmails: ['rsmith@firm.com'],
+    })).toBe(false);
+    expect(emailBelongsToSecondaryContact({
+      email: 'jsmith1@gmail.com',
+      v2CallerEmail: 'jsmith1@gmail.com',
+      secondaryEmails: ['jsmith2@gmail.com'],
+    })).toBe(false);
+    // Short local part (<4 chars) with v2CallerEmail=null does not falsely fuzzy-match
+    expect(emailBelongsToSecondaryContact({
+      email: 'bob@firm.com',
+      v2CallerEmail: null,
+      secondaryEmails: ['rob@firm.com'],
+    })).toBe(false);
+    // allowFuzzy:false (pre-save scrub) never clears a 1-edit coworker mailbox when V2 is null,
+    // while still scrubbing exact and Gmail-canonical matches
+    expect(emailBelongsToSecondaryContact({
+      email: 'bsmith@firm.com',
+      v2CallerEmail: null,
+      secondaryEmails: ['rsmith@firm.com'],
+      allowFuzzy: false,
+    })).toBe(false);
+    expect(emailBelongsToSecondaryContact({
+      email: 'jane.doe@gmail.com',
+      v2CallerEmail: null,
+      secondaryEmails: ['janedoe@gmail.com'],
+      allowFuzzy: false,
+    })).toBe(true);
+  });
+
+  test('selectCallerEmailDictationEntry returns null when V2 has no caller email and entries <= secondaries', () => {
+    const dictation = {
+      emails: [{ raw_spoken: 'x', candidates: [{ value: 'other@example.com', confidence: 0.9 }] }],
+    };
+    expect(selectCallerEmailDictationEntry({
+      dictation,
+      v2CallerEmail: null,
+      secondaryEmails: ['ellena.reed@acme.biz'],
+    })).toBeNull();
+  });
+
+  test('selectCallerEmailDictationEntry prefers exact/Gmail caller match over an earlier misheard entry', () => {
+    const dictation = {
+      emails: [
+        { raw_spoken: 'misheard', candidates: [{ value: 'alx.red@acme.biz', confidence: 0.9 }] },
+        { raw_spoken: 'caller', candidates: [{ value: 'j.smith@gmail.com', confidence: 0.9 }] },
+      ],
+    };
+    const picked = selectCallerEmailDictationEntry({
+      dictation,
+      v2CallerEmail: 'jsmith@gmail.com',
+      secondaryEmails: ['elena.reed@acme.biz'],
+    });
+    expect(picked.raw_spoken).toBe('caller');
   });
 });
 

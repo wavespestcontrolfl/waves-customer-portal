@@ -48,7 +48,8 @@ const { parseETDateTime } = require('../../utils/datetime-et');
 const { staleOrderReasons, promisedWindowOrder } = require('../route-reorder-window-fit');
 const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { withHour, appSimCheck, coVisitGroups } = require('./app-sim');
-const { DEFAULT_OPTIONS } = require('./planner');
+const { DEFAULT_OPTIONS, computeOverlapMaxReturnAtMin, OVERLAP_CLEAR_MAX_EXTRA_END_MIN } = require('./planner');
+const { blocksFingerprint, hasBlockCoords } = require('../scheduling/day-blocks');
 
 const INITIATOR = 'day_replan';
 const REASON_CODE = 'day_replan';
@@ -174,8 +175,11 @@ function finalRoute(fresh, env, techId) {
   const ordered = best.order.flatMap((id) => groupOf.get(String(id)) || []);
   const numbered = ordered.map((r, i) => ({ ...r, route_order: i + 1, window_start: (toStart.has(String(r.id)) ? withHour(r, toStart.get(String(r.id))) : r).window_start }));
   if (staleOrderReasons(numbered, numbered, { futureDay: true }).length > 0) return null;
+  const activeBlocks = fresh.effectiveBlocks || fresh.blocks || [];
+  const hasLocated = activeBlocks.some(hasBlockCoords);
   const sim = appSimCheck({
     groups: finalGroups, baselineOrder: best.order, best: null, origin: fresh.origin, departureMin: env.departureMin, marginMin: DEFAULT_OPTIONS.marginMin,
+    ...(hasLocated ? { locatedBlocks: activeBlocks, strictBaseline: true } : {}),
   });
   const planned = fresh.check.planned;
   if (!sim.current || !planned || sim.current.driveMin !== planned.driveMin || sim.current.endMin !== planned.endMin) return null;
@@ -222,25 +226,93 @@ async function toldLockFacts(trx, deps, { row, id, dateStr }) {
  */
 async function promiseLevelFacts(trx, deps, { id, dateStr }) {
   try {
-    return deps.toldFactsOf(await deps.loadPromiseFacts(trx, [id], deps.now()), [id], dateStr);
+    const out = deps.toldFactsOf(await deps.loadPromiseFacts(trx, [id], deps.now()), [id], dateStr);
+    if (typeof deps.loadSignupEmailToldVisitIds === 'function') {
+      const signupIds = await deps.loadSignupEmailToldVisitIds(trx, [id], deps.now());
+      for (const sid of signupIds || []) {
+        out.told.add(sid);
+        out.toldStart.delete(sid);
+        out.toldCap.delete(sid);
+      }
+    }
+    return out;
   } catch (_) {
     return { told: new Set([id]), dayTold: new Set(), toldStart: new Map(), toldCap: new Map() };
   }
+}
+
+/** Preload 24h reminder-sent, manual-SMS, and proofreader-hold lock sets ONCE per transaction (zero N+1 inside the lock). */
+async function preloadRecheckSets(trx, deps, { moveIds, dateStr, lockSameNightAutoDispatch = false }) {
+  const ids = [...new Set((moveIds || []).map(String))];
+  const out = {};
+  if (!ids.length) return out;
+  if (typeof deps.loadReminder24hSent === 'function') out.sent24 = await deps.loadReminder24hSent(trx, ids);
+  const needManualSms = typeof deps.loadManualSmsTimePromiseIds === 'function';
+  if (typeof deps.loadProofreaderHoldIds !== 'function') {
+    throw Object.assign(coded('NOT_MOVABLE', 'the visit is no longer movable: proofreader_hold_check_missing'), { why: 'proofreader_hold_check_missing' });
+  }
+  const moveRows = await trx('scheduled_services').whereIn('id', ids).select('id', 'customer_id', 'window_start');
+  if (needManualSms) {
+    out.manualSmsLocked = await deps.loadManualSmsTimePromiseIds(trx, moveRows, dateStr, deps.now());
+  }
+  out.proofreaderHeld = await deps.loadProofreaderHoldIds(trx, moveRows, dateStr, { throwOnError: true });
+  if (lockSameNightAutoDispatch && typeof deps.loadSameNightAutoDispatchMoveIds === 'function') {
+    out.movedByAutoDispatchToday = await deps.loadSameNightAutoDispatchMoveIds(trx, moveRows, dateStr, deps.now(), { throwOnError: true });
+  }
+  return out;
+}
+
+async function resolveRecheckSent24(trx, deps, id, preloaded) {
+  if (preloaded) return preloaded;
+  if (typeof deps.loadReminder24hSent === 'function') return deps.loadReminder24hSent(trx, [id]);
+  const reminder = await trx('appointment_reminders').where({ scheduled_service_id: id }).first('reminder_24h_sent');
+  return new Set(reminder && reminder.reminder_24h_sent === true ? [id] : []);
+}
+
+async function resolveRecheckManualSms(trx, deps, row, dateStr, preloaded) {
+  if (preloaded) return preloaded;
+  if (typeof deps.loadManualSmsTimePromiseIds === 'function') return deps.loadManualSmsTimePromiseIds(trx, [row], dateStr, deps.now());
+  return null;
+}
+
+async function resolveRecheckProofreaderHold(trx, deps, row, dateStr, preloaded) {
+  if (preloaded) return preloaded;
+  if (typeof deps.loadProofreaderHoldIds !== 'function') {
+    throw Object.assign(coded('NOT_MOVABLE', 'the visit is no longer movable: proofreader_hold_check_missing'), { why: 'proofreader_hold_check_missing' });
+  }
+  return deps.loadProofreaderHoldIds(trx, [row], dateStr, { throwOnError: true });
+}
+
+async function resolveRecheckSameNightMove(trx, deps, row, dateStr, preloaded, enabled) {
+  if (preloaded) return preloaded;
+  if (enabled && typeof deps.loadSameNightAutoDispatchMoveIds === 'function') {
+    return deps.loadSameNightAutoDispatchMoveIds(trx, [row], dateStr, deps.now(), { throwOnError: true });
+  }
+  return null;
+}
+
+async function assertCustomerCommsFree(trx, row) {
+  if (!row.customer_id || !trx || !trx.isTransaction || typeof trx.raw !== 'function') return;
+  const locked = await require('../../utils/customer-comms-lock').tryLockCustomerComms(trx, row.customer_id);
+  if (!locked) throw Object.assign(coded('NOT_MOVABLE', 'the visit is no longer movable: comms_in_flight'), { why: 'comms_in_flight' });
 }
 
 /**
  * The visit, read inside its own move transaction, must still be movable under the rules the planner used.
  * `toStart` is checked as well as the current start: a visit may not be moved INTO the 24-hour reach either.
  */
-async function recheckVisit(trx, deps, { id, dateStr, toStart, allowSameTechSameCustomer = false }) {
+async function recheckVisit(trx, deps, {
+  id, dateStr, toStart, allowSameTechSameCustomer = false, lockSameNightAutoDispatch = false, sent24: preloadedSent24, manualSmsLocked: preloadedManualSms, proofreaderHeld: preloadedProofreaderHeld, movedByAutoDispatchToday: preloadedSameNight,
+}) {
   const visitHold = require('../visit-hold');
   const row = await trx('scheduled_services').where({ id }).first(
-    'id', 'status', 'technician_id', 'window_start', 'customer_id', 'property_id', 'visit_id', 'reservation_expires_at', 'auto_dispatch_locked', 'auto_dispatch_excluded',
+    'id', 'status', 'technician_id', 'window_start', 'window_end', 'customer_id', 'property_id', 'visit_id', 'reservation_expires_at', 'auto_dispatch_locked', 'auto_dispatch_excluded', 'estimated_duration_minutes',
     ...TOLD_ROW_COLUMNS,
     ...visitHold.heldColumn(),
   );
   if (!row) throw coded('NOT_MOVABLE', 'the visit no longer exists');
   if (visitHold.rowIsHeld(row)) throw Object.assign(coded('NOT_MOVABLE', 'the visit is no longer movable: on_hold'), { why: 'on_hold' });
+  await assertCustomerCommsFree(trx, row);
   const live = (q) => q.whereNotIn('status', deps.excludedStatuses);
   const mate = row.visit_id != null
     ? await live(trx('scheduled_services').where({ visit_id: row.visit_id }).whereNot({ id })).first('id') : null;
@@ -249,8 +321,10 @@ async function recheckVisit(trx, deps, { id, dateStr, toStart, allowSameTechSame
       .whereRaw('(reservation_expires_at IS NULL OR reservation_expires_at > NOW())').select('id', 'technician_id') : [];
   const otherTechSameCustomer = sameCustomerRows.some((other) => (other.technician_id == null ? null : String(other.technician_id))
     !== (row.technician_id == null ? null : String(row.technician_id)));
-  const reminder = await trx('appointment_reminders').where({ scheduled_service_id: id })
-    .first('reminder_24h_sent');
+  const sent24 = await resolveRecheckSent24(trx, deps, id, preloadedSent24);
+  const manualSmsLocked = await resolveRecheckManualSms(trx, deps, row, dateStr, preloadedManualSms);
+  const proofreaderHeld = await resolveRecheckProofreaderHold(trx, deps, row, dateStr, preloadedProofreaderHeld);
+  const movedByAutoDispatchToday = await resolveRecheckSameNightMove(trx, deps, row, dateStr, preloadedSameNight, lockSameNightAutoDispatch);
   const ctx = {
     dateStr,
     now: deps.now(),
@@ -258,16 +332,19 @@ async function recheckVisit(trx, deps, { id, dateStr, toStart, allowSameTechSame
     customerCounts: new Map(row.customer_id != null ? [[row.customer_id, sameCustomerRows.length > 0 ? 2 : 1]] : []),
     allowSameTechSameCustomer,
     otherTechSameCustomer: new Set(otherTechSameCustomer ? [id] : []),
-    sent24: new Set(reminder && reminder.reminder_24h_sent === true ? [id] : []),
+    sent24,
+    manualSmsLocked,
+    proofreaderHeld,
+    movedByAutoDispatchToday,
     // Whether the 24-hour reminder will still go out (it carries the new hour), read with the transaction; fails closed.
     ...(typeof deps.loadReminder24hOffIds === 'function' ? { reminder24hOff: await deps.loadReminder24hOffIds(trx, [row]) } : {}),
     ...(await toldLockFacts(trx, deps, { row, id, dateStr })),
   };
-  const why = deps.fixedReason(row, ctx) || deps.fixedReason({ ...row, window_start: minToHhmm(toStart) }, ctx);
+  const why = deps.fixedReason(row, ctx) || deps.fixedReason({ ...row, window_start: minToHhmm(toStart), window_end: null }, ctx);
   if (why) throw Object.assign(coded('NOT_MOVABLE', `the visit is no longer movable: ${why}`), { why });
 }
 
-const sortedBlocks = (blocks) => JSON.stringify((blocks || []).map((b) => [b.startMin, b.endMin]).sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+const sortedBlocks = (blocks) => blocksFingerprint(blocks);
 const groupMembershipKey = (groups) => JSON.stringify(groups.map((g) => g.map((r) => String(r.id)).sort()).sort((a, b) => a[0].localeCompare(b[0])));
 
 /** The day under the locks must be exactly the day that was validated: every live row of the date, the technician's stops, co-visit groups and blocks. */
@@ -299,7 +376,16 @@ function writtenEntry(move, row, start, end) {
  * Writes every moved visit and its reschedule_log row. The columns are the rebooker's for a same-day, same-technician
  * window change by a night writer; the CAS is the row as it was read under the locks.
  */
+const { assertAutomatedVisitMovesAllowed } = require('../scheduling/visit-promise-chokepoint');
+
+const writeMovesClock = (deps) => (typeof deps?.now === 'function' ? deps.now() : new Date());
+
 async function writeMoves(trx, deps, { dateStr, moves, initiator = INITIATOR, reasonCode = REASON_CODE }) {
+  await assertAutomatedVisitMovesAllowed(
+    trx,
+    moves.map((m) => ({ id: m.id, date: dateStr, windowStart: minToHhmm(m.toStart) })),
+    { initiatedBy: initiator, now: writeMovesClock(deps) },
+  );
   const rows = await trx('scheduled_services').whereIn('id', moves.map((m) => m.id)).select(...WRITE_COLUMNS);
   const byId = new Map(rows.map((r) => [String(r.id), r]));
   const written = [];
@@ -339,6 +425,14 @@ async function writeMoves(trx, deps, { dateStr, moves, initiator = INITIATOR, re
   return written;
 }
 
+function effectiveSharedReturnByMin(fresh) {
+  if (fresh?.verdict?.reason !== 'overlap_cleared' || fresh?.returnByMin == null) return fresh?.returnByMin ?? null;
+  return computeOverlapMaxReturnAtMin(fresh?.check?.current?.returnAtMin ?? null, {
+    overlapClearMaxExtraEndMin: OVERLAP_CLEAR_MAX_EXTRA_END_MIN,
+    returnByMin: fresh.returnByMin,
+  });
+}
+
 /** Verify the post-write tech-day rows in `route.order` satisfy every shared-window invariant inside `trx`. */
 async function verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env }) {
   const { routeFitsSharedHour } = require('../scheduling/shared-arrival-windows');
@@ -352,8 +446,8 @@ async function verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, f
     stops: techRows,
     origin: fresh?.origin,
     departureMin: env?.departureMin ?? 8 * 60,
-    blockedIntervals: fresh?.blocks || [],
-    returnByMin: fresh?.returnByMin ?? null,
+    blockedIntervals: fresh?.effectiveBlocks || fresh?.blocks || [],
+    returnByMin: effectiveSharedReturnByMin(fresh),
     allowEqualHourPermutations: false,
   });
   return check.fits === true;
@@ -420,7 +514,10 @@ async function writeDay(trx, deps, { dateStr, techId, fresh, moves, route, env =
   await deps.lockTechDays(trx, [{ techId, date: dateStr }, { techId: null, date: dateStr }]);
   await deps.lockDayRows(trx, dateStr);
   await verifyLockedDay(trx, deps, { dateStr, techId, fresh, route });
-  for (const move of moves) await recheckVisit(trx, deps, { id: move.id, dateStr, toStart: move.toStart, allowSameTechSameCustomer: true });
+  const preloaded = await preloadRecheckSets(trx, deps, { moveIds: moves.map((m) => m.id), dateStr, lockSameNightAutoDispatch: true });
+  for (const move of moves) {
+    await recheckVisit(trx, deps, { id: move.id, dateStr, toStart: move.toStart, allowSameTechSameCustomer: true, lockSameNightAutoDispatch: true, ...preloaded });
+  }
   const written = await writeMoves(trx, deps, { dateStr, moves });
   await assertNoClash(trx, deps, { dateStr, techId, written, route, fresh, env });
   await writeRouteOrder(trx, deps, {
@@ -562,5 +659,5 @@ async function reconcileApplied(conn, depsOrGetter, { today }) {
 
 module.exports = {
   applyAcceptedDay, reconcileApplied, INITIATOR, REASON_CODE,
-  _internals: { changesKey, recheckVisit, movesFrom, finalRoute, fingerprintOf, stopSignature, reconcileReminders, writeMoves, writeRouteOrder, assertNoClash, afterCommit },
+  _internals: { changesKey, preloadRecheckSets, recheckVisit, movesFrom, finalRoute, fingerprintOf, stopSignature, reconcileReminders, writeMoves, writeRouteOrder, assertNoClash, afterCommit },
 };

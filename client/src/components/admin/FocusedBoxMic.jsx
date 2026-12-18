@@ -7,7 +7,7 @@ import { readToken } from "../../hooks/useServerDictationMode";
 import { setDictationPending } from "../../hooks/dictationPending";
 import { LiveWordsBubble, RecordingStatusPill } from "../tech/DictationButton";
 import { useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
-import { boxFits, canAcceptDictatedText, insertDictatedText, isBoxOpen, isEligibleBox, isSingleLineInput, readSelection } from "../../lib/dictationInsert";
+import { boxFits, canAcceptDictatedText, detectDictationChannel, insertDictatedText, isBoxOpen, isEligibleBox, isSingleLineInput, readSelection, restoreBoxValue } from "../../lib/dictationInsert";
 
 // One Waves mic for every staff multi-line text box that has none of its own
 // (GATE_SERVER_DICTATION). AdminLayoutV2 mounts it once. While an eligible
@@ -247,8 +247,8 @@ function Notice({ message, host }) {
   return createPortal(
     <div
       role="status"
-      className="fixed left-1/2 -translate-x-1/2 bottom-4 max-w-[90vw] rounded-sm border border-zinc-300 bg-white px-3 py-2 text-ui-body text-zinc-900 shadow-sm"
-      style={{ zIndex: Z_INDEX }}
+      className="fixed left-1/2 -translate-x-1/2 max-w-[90vw] rounded-sm border border-zinc-300 bg-white px-3 py-2 text-ui-body text-zinc-900 shadow-sm"
+      style={{ bottom: "var(--admin-float-bottom, 16px)", zIndex: Z_INDEX }}
     >
       {message}
     </div>,
@@ -300,15 +300,15 @@ function MicButton({ micRef, host, place, listening, uploading, liveText, audioL
   const shift = nudge.host === host ? nudge : { x: 0, y: 0 };
   const style = place
     ? { top: place.top + shift.y, left: place.left + shift.x, width: size, height: size }
-    : { bottom: 16, right: 16, width: 40, height: 40 };
+    : { bottom: "var(--admin-float-bottom, 16px)", right: 16, width: 40, height: 40 };
   // The recording pill (level bars + timer + Cancel) sits just to the left of the mic.
   const pillStyle = place
     ? { top: place.top + shift.y + Math.max(0, (size - 26) / 2), left: place.left + shift.x - 6, transform: "translateX(-100%)" }
-    : { bottom: 22, right: 64 };
+    : { bottom: "calc(var(--admin-float-bottom, 16px) + 6px)", right: 64 };
   // The live preview sits above the mic when recording so it never overlaps the recording pill.
   const bubbleStyle = place
     ? { top: Math.max(8, place.top + shift.y - 54), left: place.left + shift.x + size, maxWidth: Math.max(120, Math.min(260, place.room + size)), transform: "translateX(-100%)" }
-    : { bottom: 64, right: 16, maxWidth: 224 };
+    : { bottom: "calc(var(--admin-float-bottom, 16px) + 48px)", right: 16, maxWidth: 224 };
   return createPortal(
     <>
     {liveText && listening ? (
@@ -395,39 +395,83 @@ function useAutoClearNotice(notice, setNotice) {
   }, [notice, setNotice]);
 }
 
-function FocusedBoxMicInner() {
-  const pageData = useIntelligenceBarPageData();
-  // appointment_id is a scheduled_services id (Dispatch publishes the open visit's row id).
-  const dictationContext = {
+function UndoToast({ undoEntry, notice, onUndo }) {
+  const toastHost = undoEntry?.el ? hostFor(undoEntry.el) : null;
+  if (!undoEntry || notice || !toastHost) return null;
+  return createPortal(
+    <div
+      className="fixed left-1/2 -translate-x-1/2 z-[1200] flex items-center gap-2 rounded-full bg-zinc-900 px-3 py-1.5 text-12 text-white shadow-md"
+      style={{ bottom: "var(--admin-float-bottom, 16px)" }}
+      data-testid="focused-mic-undo"
+    >
+      <span>Dictation inserted</span>
+      <button type="button" className="font-semibold underline" onMouseDown={(e) => e.preventDefault()} onClick={onUndo}>
+        Undo
+      </button>
+    </div>,
+    toastHost,
+  );
+}
+
+function buildBoxDictationContext(pageData, pinned, focused) {
+  return {
     customerId: pageData?.customer_id ? String(pageData.customer_id) : undefined,
     serviceId: pageData?.appointment_id ? String(pageData.appointment_id) : undefined,
+    channel: detectDictationChannel(pinned || focused, pageData),
   };
+}
+
+function useBoxUndo() {
+  const [undoEntry, setUndoEntry] = useState(null);
+  useAutoClearNotice(undoEntry, setUndoEntry);
+  useEffect(() => {
+    const el = undoEntry?.el;
+    if (!el) return undefined;
+    const onInput = () => {
+      if (el.value !== undoEntry.afterValue) setUndoEntry(null);
+    };
+    el.addEventListener("input", onInput);
+    return () => el.removeEventListener("input", onInput);
+  }, [undoEntry]);
+  const handleUndo = useCallback(() => {
+    if (!undoEntry) return;
+    if (undoEntry.el?.isConnected && undoEntry.el.value === undoEntry.afterValue) {
+      restoreBoxValue(undoEntry.el, undoEntry.prevValue);
+    }
+    setUndoEntry(null);
+  }, [undoEntry]);
+  return { undoEntry, setUndoEntry, handleUndo };
+}
+
+function FocusedBoxMicInner() {
+  const pageData = useIntelligenceBarPageData();
   const micRef = useRef(null);
   const focused = useFocusedBox(micRef);
-  // The box and caret of the tap in flight; the words go there even if focus has moved.
   const sessionRef = useRef(null);
   const [pinned, setPinned] = useState(null);
   const [notice, setNotice] = useState(null);
+  const { undoEntry, setUndoEntry, handleUndo } = useBoxUndo();
+  const dictationContext = buildBoxDictationContext(pageData, pinned, focused);
 
   const onTranscript = useCallback((text) => {
     const session = sessionRef.current;
     if (!session) return;
+    const prevValue = session.el?.value ?? "";
     const result = insertDictatedText(session.el, text, session.selection);
     if (!result.ok) setNotice(NOTICES[result.reason]);
-  }, []);
+    else if (text) setUndoEntry({ el: session.el, prevValue, afterValue: session.el?.value ?? "" });
+  }, [setUndoEntry]);
   const resendWanted = useCallback(() => canAcceptDictatedText(sessionRef.current?.el, sessionRef.current?.selection), []);
   const { listening, recording, starting, uploading, toggle, abandon, mode, supported, liveText, audioLevel, elapsedSeconds } = useSpeechDictation(onTranscript, { dictationContext, resendWanted });
   const uploadMode = supported && mode === "upload";
   const busy = uploadMode && (starting || listening || uploading);
 
-  // Send / Ask buttons wait for words still in flight (dictationPending.js).
   const pendingId = useId();
   useEffect(() => {
     setDictationPending(pendingId, busy);
     return () => setDictationPending(pendingId, false);
   }, [busy, pendingId]);
 
-  // The tap's box is let go once nothing is recording or in flight.
   useEffect(() => {
     if (busy) return;
     sessionRef.current = null;
@@ -485,6 +529,7 @@ function FocusedBoxMicInner() {
         />
       ) : null}
       <Notice message={notice} host={host} />
+      <UndoToast undoEntry={undoEntry} notice={notice} onUndo={handleUndo} />
     </>
   );
 }

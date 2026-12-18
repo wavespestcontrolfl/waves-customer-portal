@@ -29,7 +29,7 @@
  */
 const logger = require('../logger');
 const {
-  rainFitFor, rainClassOf, withCatalogKeys, inRainHorizon,
+  rainFitFor, rainAfterHoursFor, normalizeAfterHours, rainClassOf, withCatalogKeys, inRainHorizon,
   RAIN_AFTER_HOURS, RAIN_DAYS,
 } = require('../scheduling/rain-fit');
 const { fetchHourlyObs, liveRainAt } = require('../scheduling/work-hour-rain');
@@ -281,10 +281,10 @@ function candidateStarts({ reach, earliestMin, dayStartMin, dayEndMin }) {
 // start, or null. Dry: every hour of the moved stop and its drying time
 // reads below DRY_PCT. Open: no other stop of that technician overlaps it.
 // Today's targets start at least LEAD_MINUTES from now.
-function dryStart({ hourly, alerts = null, date, reach, isFree, earliestMin, dayStartMin, dayEndMin }) {
+function dryStart({ hourly, alerts = null, date, reach, isFree, earliestMin, dayStartMin, dayEndMin, afterHours = RAIN_AFTER_HOURS }) {
   let best = null;
   for (const { own, start, end } of candidateStarts({ reach, earliestMin, dayStartMin, dayEndMin })) {
-    const storm = spanStorm(hourly, date, start, end, alerts, { thunderMinPct: THUNDER_DRY_PCT });
+    const storm = spanStorm(hourly, date, start, end, alerts, { thunderMinPct: THUNDER_DRY_PCT, afterHours });
     if (!storm.complete || storm.peak >= DRY_PCT || storm.wetByStorm || !isFree(start, end)) continue;
     if (best == null || Math.abs(own - reach.ownStartMin) < Math.abs(best - reach.ownStartMin)) best = own;
   }
@@ -404,7 +404,7 @@ function groupStops(rows, addOns = []) {
   return stops;
 }
 
-function buildWetStopVerdict({ storm, liveObs, peak, movePct = MOVE_PCT, work, proposal, advisoryFields }) {
+function buildWetStopVerdict({ storm, liveObs, peak, movePct = MOVE_PCT, work, proposal, afterHours, advisoryFields }) {
   const wetByObserved = Boolean(liveObs && liveObs.wet === true);
   const observedLabel = wetByObserved
     ? (liveObs.thunder
@@ -427,6 +427,7 @@ function buildWetStopVerdict({ storm, liveObs, peak, movePct = MOVE_PCT, work, p
     reason: wetReason,
     peak,
     work,
+    afterHours,
     proposal: proposal == null ? null : toHHMM(proposal),
     ...optionalStorm,
     ...advisoryFields,
@@ -460,6 +461,7 @@ async function judgeStop(visit, ctx) {
   if (rainFitFor(services) !== 'avoid') return { wet: false, reason: 'not_outdoor' };
   const outdoor = services.find((service) => rainClassOf(service) === 'outdoor');
   const work = String([outdoor?.name, outdoor, visit.service_type, 'visit'].find((v) => v != null));
+  const afterHours = rainAfterHoursFor(services);
   const { reach } = visit;
   const earliestMin = date === today ? nowMin + (deps.leadMinutes ?? LEAD_MINUTES) : 0;
   if (reach.ownStartMin < earliestMin) return { wet: false, reason: 'too_soon' };
@@ -467,22 +469,22 @@ async function judgeStop(visit, ctx) {
   if (!point) return { wet: false, reason: 'no_point' };
   const hourly = await ctx.readHourly(point.lat, point.lng);
   const alerts = ctx.readAlerts ? await ctx.readAlerts(point.lat, point.lng) : [];
-  const storm = spanStorm(hourly, date, reach.startMin, reach.endMin, alerts);
+  const storm = spanStorm(hourly, date, reach.startMin, reach.endMin, alerts, { afterHours });
   const { peak, complete } = storm;
   const advisoryFields = storm.advisories.length ? { advisories: storm.advisories.map((a) => ({ event: a.event, category: a.category })) } : {};
   const movePct = movePctForDate(date);
   const liveObs = observedRainForStop(date, today, reach, nowMin, ctx, point);
   if (!storm.wetByStorm && !(liveObs && liveObs.wet === true)) {
-    if (peak == null) return { wet: false, reason: 'no_forecast', ...advisoryFields };
-    if (peak < movePct) return { wet: false, reason: 'not_wet', peak, dry: complete, ...advisoryFields };
+    if (peak == null) return { wet: false, reason: 'no_forecast', afterHours, ...advisoryFields };
+    if (peak < movePct) return { wet: false, reason: 'not_wet', peak, dry: complete, afterHours, ...advisoryFields };
   }
   const isFree = (startMin, endMin) => !occupancy.conflicts(visit, date, startMin, endMin);
   const proposal = dryStart({
-    hourly, alerts, date, reach, isFree,
+    hourly, alerts, date, reach, isFree, afterHours,
     earliestMin: proposalFloorForStop(earliestMin, nowMin, liveObs),
     dayStartMin: day.startMin, dayEndMin: day.endMin,
   });
-  return buildWetStopVerdict({ storm, liveObs, peak, movePct, work, proposal, advisoryFields });
+  return buildWetStopVerdict({ storm, liveObs, peak, movePct, work, proposal, afterHours, advisoryFields });
 }
 
 // The technician's other stops, from Rain Out's own occupancy probe (the one
@@ -674,14 +676,15 @@ async function sendNotice(row, { db, deps, reopen = null, now = new Date() }) {
   const spokenDay = at.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/New_York' }).replace(',', '');
   const service = String(row.work || visit.service_type || 'visit').replace(/\s+/g, ' ').trim();
   const dry = proposal ? `; ${formatETTime(parseETDateTime(`${date}T${proposal}`))} is dry and open` : '; no dry open hour that day';
+  const afterHours = normalizeAfterHours(row.afterHours);
   const [weatherDesc, weatherDetail] = row.stormLabel
     ? [
         `${row.stormLabel}${peak != null ? ` (${peak}% rain)` : ''}`,
-        `Forecast / NWS alert: ${row.stormLabel}${peak != null ? ` (${peak}% hourly rain chance)` : ''} across the visit span through ${RAIN_AFTER_HOURS} hours after it ends. `,
+        `Forecast / NWS alert: ${row.stormLabel}${peak != null ? ` (${peak}% hourly rain chance)` : ''} across the visit span through ${afterHours} hours after it ends. `,
       ]
     : [
         `${peak}% rain`,
-        `Hourly chance of rain reaches ${peak}% from the visit start through ${RAIN_AFTER_HOURS} hours after it ends. `,
+        `Hourly chance of rain reaches ${peak}% from the visit start through ${afterHours} hours after it ends. `,
       ];
   const tail = ` ${spokenDay} ${formatETTime(at)} has ${weatherDesc}${dry}.`;
   const stormMeta = Object.fromEntries([

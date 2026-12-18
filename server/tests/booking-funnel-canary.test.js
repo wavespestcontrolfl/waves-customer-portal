@@ -172,3 +172,35 @@ test('a read error is logged and rethrown so job_health records the run', async 
   expect(raiseAdminAlert).not.toHaveBeenCalled();
   expect(TwilioService.sendSMS).not.toHaveBeenCalled();
 });
+
+test('passes bell:true so real bell policy admits outage alert and owner SMS fires under GATE_ADMIN_BELL_POLICY=true', async () => {
+  const bellPolicy = require('../services/notification-bell-policy');
+  const { stampClaudeQueue } = require('../services/admin-alert-routing');
+  const prevPolicy = process.env.GATE_ADMIN_BELL_POLICY;
+  process.env.GATE_ADMIN_BELL_POLICY = 'true';
+  bellPolicy.clearOverrideCache();
+  let routedToActivity = null;
+  raiseAdminAlert.mockImplementationOnce(async (category, _spec, opts) => {
+    const stamped = stampClaudeQueue({ category, metadata: { ...(opts?.metadata || {}), dedupeKey: opts?.dedupeKey }, dedupeKey: opts?.dedupeKey });
+    routedToActivity = stamped?.feed === 'activity';
+    const allowed = await bellPolicy.bellAllowed({ category, options: opts || {} });
+    if (!allowed) return { id: null, suppressed: true };
+    return { id: 'notif-live-canary', deduped: false };
+  });
+  try {
+    queueCounts(6, 0, 8, 0);
+    const out = await runBookingFunnelCanary();
+    expect(out.firing).toBe('fast');
+    expect(routedToActivity).toBe(false);
+    expect(raiseAdminAlert.mock.calls[0][2]).toMatchObject({ bell: true });
+    expect(TwilioService.sendSMS).toHaveBeenCalledTimes(1);
+    expect(TwilioService.sendSMS.mock.calls[0][2]).toMatchObject({
+      messageType: 'internal_alert',
+      allowOwnerSms: true,
+    });
+  } finally {
+    if (prevPolicy === undefined) delete process.env.GATE_ADMIN_BELL_POLICY;
+    else process.env.GATE_ADMIN_BELL_POLICY = prevPolicy;
+    bellPolicy.clearOverrideCache();
+  }
+});

@@ -307,36 +307,34 @@ function citationKindOf(elements) {
   return maps === urls.length ? 'map_cards' : 'mixed';
 }
 
-async function sweepOne(row) {
-  // One attempt: a retry after a dropped connection can be a second billed task.
-  const data = await dataforseo.request(SERP_PATH, [{
-    keyword: row.query,
-    ...serpPoint(row.location || locationForCity(DEFAULT_CITY)),
-    language_name: 'English',
-    device: 'mobile',
-    os: osFor('mobile'),
-    load_async_ai_overview: true,
-  }], 1);
-  // A dropped connection can still be a billed task: book one call's estimate
-  // so repeated failures cannot run past the cap at zero recorded cost.
-  if (data == null) return { status: 'request_error', error: 'DataForSEO request failed', aio_shown: null, cost_usd: EST_CALL_COST_USD };
+function organicRankOf(organicTop) {
+  const wavesRank = organicTop.find((o) => o.url && isOwnedUrl(o.url));
+  if (!wavesRank) return null;
+  return wavesRank.rank_group ?? wavesRank.rank_absolute ?? null;
+}
 
-  const task = data.tasks?.[0];
+function formatSweepTaskError(task) {
   const cost = Number(task?.cost) || 0;
-  if (task?.status_code !== 20000) {
-    return { status: 'task_error', cost_usd: cost, aio_shown: null, error: `${task?.status_code ?? 'no status'}: ${task?.status_message ?? 'no task'}` };
-  }
+  return {
+    status: 'task_error',
+    cost_usd: cost,
+    aio_shown: null,
+    error: `${task?.status_code ?? 'no status'}: ${task?.status_message ?? 'no task'}`,
+  };
+}
 
-  const result = task.result?.[0] || {};
+function formatSweepResult(task) {
+  if (!task || task.status_code !== 20000) return formatSweepTaskError(task);
+  const cost = Number(task.cost) || 0;
+  const result = (task.result && task.result[0]) || {};
   const parsed = parseSerp(result.items);
-  const wavesRank = parsed.organicTop.find((o) => o.url && isOwnedUrl(o.url));
   const base = {
     cost_usd: cost,
     check_url: result.check_url || null,
     organic_top: json(parsed.organicTop),
     paa: json(parsed.paa),
     local_pack: json(parsed.localPack),
-    waves_organic_rank: wavesRank ? (wavesRank.rank_group ?? wavesRank.rank_absolute ?? null) : null,
+    waves_organic_rank: organicRankOf(parsed.organicTop),
   };
   if (!parsed.aio) return { ...base, status: 'none', aio_shown: false, waves_cited: false };
   return {
@@ -351,6 +349,26 @@ async function sweepOne(row) {
     elements: json(parsed.elements),
     aio_references: json(parsed.references),
   };
+}
+
+async function sweepOne(row) {
+  if (dataforseo.isPaymentRequired()) return { status: 'payment_required', cost_usd: 0 };
+  let paymentRequired = false;
+  // One attempt: a retry after a dropped connection can be a second billed task.
+  const data = await dataforseo.request(SERP_PATH, [{
+    keyword: row.query,
+    ...serpPoint(row.location || locationForCity(DEFAULT_CITY)),
+    language_name: 'English',
+    device: 'mobile',
+    os: osFor('mobile'),
+    load_async_ai_overview: true,
+  }], 1, { onPaymentRequired: () => { paymentRequired = true; } });
+  // Cooldown or 402/40200 made no billed call: leave the row pending at $0 cost.
+  if (paymentRequired) return { status: 'payment_required', cost_usd: 0 };
+  // A dropped connection can still be a billed task: book one call's estimate
+  // so repeated failures cannot run past the cap at zero recorded cost.
+  if (data == null) return { status: 'request_error', error: 'DataForSEO request failed', aio_shown: null, cost_usd: EST_CALL_COST_USD };
+  return formatSweepResult(data.tasks?.[0]);
 }
 
 // Closes the run only while it is still open (an admin cancel wins a race).
@@ -391,6 +409,81 @@ async function finishRun(runId, status) {
   return db('seo_aio_sweep_runs').where({ id: runId, status: 'open' }).update({ status, finished_at: db.fn.now() });
 }
 
+async function releaseClaimedRow(rowId, runId) {
+  try {
+    await db('seo_aio_sweep_results')
+      .where({ id: rowId, status: 'running' })
+      .update({ status: 'pending', captured_at: null });
+  } catch (err) {
+    logger.error(`[aio-sweep] could not release result ${rowId} after 402: ${err.message}`);
+  }
+  logger.warn(`[aio-sweep] run ${runId} paused: DataForSEO returned 402 Payment Required`);
+}
+
+async function runSweepRow(row) {
+  try {
+    return await sweepOne(row);
+  } catch (err) {
+    // Log the row id only: a Search Console query can hold a name or a phone number.
+    logger.error(`[aio-sweep] result ${row.id} failed: ${err.message}`);
+    return { status: 'request_error', error: String(err.message || err).slice(0, 500), aio_shown: null };
+  }
+}
+
+function recordSummaryOutcome(summary, update, cost) {
+  summary.costUsd += cost;
+  summary.processed += 1;
+  if (update.status === 'shown') summary.shown += 1;
+  else if (update.status === 'none') summary.none += 1;
+  else summary.errors += 1;
+}
+
+// The result and the run's cost move together. If the full write fails,
+// a minimal one still takes the row out of 'pending' and books the cost,
+// so the row is never paid for twice and the cap stays true.
+async function storeSweepOutcome(runId, rowId, update, cost) {
+  try {
+    await storeResult(runId, rowId, { ...update, captured_at: db.fn.now() }, cost);
+    return true;
+  } catch (err) {
+    logger.error(`[aio-sweep] could not store result ${rowId}: ${err.message}`);
+    try {
+      await storeResult(runId, rowId, { status: 'request_error', error: 'result could not be stored', cost_usd: cost, captured_at: db.fn.now() }, cost);
+      return true;
+    } catch (err2) {
+      // The paid call is not booked and the row is still pending: stop the
+      // chunk so no more calls run on a ledger that cannot be written.
+      logger.error(`[aio-sweep] could not mark result ${rowId}, chunk stopped: ${err2.message}`);
+      return false;
+    }
+  }
+}
+
+async function countPendingOrRunning(runId) {
+  const row = await db('seo_aio_sweep_results')
+    .where({ run_id: runId })
+    .whereIn('status', ['pending', 'running'])
+    .count({ n: '*' })
+    .first();
+  return Number(row?.n) || 0;
+}
+
+async function closeIfExhausted(runId, summary, runCost, maxCost, aborted) {
+  const remaining = await countPendingOrRunning(runId);
+  if (!remaining) {
+    if (await finishRun(runId, 'done')) summary.status = 'done';
+    return true;
+  }
+  if (!aborted && runCost + EST_CALL_COST_USD > maxCost) {
+    if (await finishRun(runId, 'stopped_budget')) {
+      logger.warn(`[aio-sweep] run ${runId} stopped: $${runCost.toFixed(4)} leaves no room under the $${maxCost} cap; ${remaining} rows pending`);
+      summary.status = 'stopped_budget';
+    }
+    return true;
+  }
+  return false;
+}
+
 /**
  * One chunk of the open run. Never throws for a row failure: the error is
  * recorded on that row. Returns a summary ({runId: null} with no open run).
@@ -409,17 +502,9 @@ async function processSweepChunk({ chunkSize = DEFAULT_CHUNK_SIZE } = {}) {
   // spend nothing more until recoverInterrupted settles it.
   const inFlightLeft = await db('seo_aio_sweep_results').where({ run_id: run.id, status: 'running' }).count({ n: '*' }).first();
   if (Number(inFlightLeft?.n)) return summary;
-  // A run with nothing left is done, whatever its cost.
-  const left = await db('seo_aio_sweep_results').where({ run_id: run.id }).whereIn('status', ['pending', 'running']).count({ n: '*' }).first();
-  if (!Number(left?.n)) {
-    if (await finishRun(run.id, 'done')) summary.status = 'done';
-    return summary;
-  }
-  if (runCost + EST_CALL_COST_USD > maxCost) {
-    if (await finishRun(run.id, 'stopped_budget')) {
-      logger.warn(`[aio-sweep] run ${run.id} stopped: $${runCost} leaves no room for another call under the $${maxCost} cap`);
-      summary.status = 'stopped_budget';
-    }
+  if (await closeIfExhausted(run.id, summary, runCost, maxCost, false)) return summary;
+  if (dataforseo.isPaymentRequired()) {
+    logger.warn(`[aio-sweep] run ${run.id} paused: DataForSEO 402 Payment Required cooldown active`);
     return summary;
   }
 
@@ -434,13 +519,13 @@ async function processSweepChunk({ chunkSize = DEFAULT_CHUNK_SIZE } = {}) {
   const worker = async () => {
     // Reserve this call's estimated cost before taking a row: the run's booked
     // cost plus every call in flight plus this one must stay under the cap.
-    while (!aborted && next < rows.length && runCost + (inFlight + 1) * EST_CALL_COST_USD <= maxCost) {
+    while (!aborted && !dataforseo.isPaymentRequired() && next < rows.length && runCost + (inFlight + 1) * EST_CALL_COST_USD <= maxCost) {
       const row = rows[next];
       next += 1;
       inFlight += 1;
       // A cancel (or a budget stop) mid-chunk must stop new paid calls; the
       // row is claimed first so concurrent workers never share an index.
-      if (!(await runStillOpen(run.id))) { inFlight -= 1; break; }
+      if (!(await runStillOpen(run.id)) || dataforseo.isPaymentRequired()) { inFlight -= 1; break; }
       // Durable claim before the paid call: a crash after DataForSEO accepts
       // the task leaves the row 'running', never 'pending', so it is not paid
       // for twice (recoverInterrupted settles it on a later tick).
@@ -450,54 +535,24 @@ async function processSweepChunk({ chunkSize = DEFAULT_CHUNK_SIZE } = {}) {
         .whereRaw("exists (select 1 from seo_aio_sweep_runs r where r.id = ? and r.status = 'open')", [run.id])
         .update({ status: 'running', captured_at: db.fn.now() });
       if (!claimed) { inFlight -= 1; continue; }
-      let update;
-      try {
-        update = await sweepOne(row);
-      } catch (err) {
-        // Log the row id only: a Search Console query can hold a name or a phone number.
-        logger.error(`[aio-sweep] result ${row.id} failed: ${err.message}`);
-        update = { status: 'request_error', error: String(err.message || err).slice(0, 500), aio_shown: null };
+      const update = await runSweepRow(row);
+      if (update.status === 'payment_required') {
+        inFlight -= 1;
+        aborted = true;
+        await releaseClaimedRow(row.id, run.id);
+        break;
       }
       const cost = Number(update.cost_usd) || 0;
       runCost += cost;
       inFlight -= 1;
-      summary.costUsd += cost;
-      summary.processed += 1;
-      if (update.status === 'shown') summary.shown += 1;
-      else if (update.status === 'none') summary.none += 1;
-      else summary.errors += 1;
-      // The result and the run's cost move together. If the full write fails,
-      // a minimal one still takes the row out of 'pending' and books the cost,
-      // so the row is never paid for twice and the cap stays true.
-      try {
-        await storeResult(run.id, row.id, { ...update, captured_at: db.fn.now() }, cost);
-      } catch (err) {
-        logger.error(`[aio-sweep] could not store result ${row.id}: ${err.message}`);
-        try {
-          await storeResult(run.id, row.id, { status: 'request_error', error: 'result could not be stored', cost_usd: cost, captured_at: db.fn.now() }, cost);
-        } catch (err2) {
-          // The paid call is not booked and the row is still pending: stop the
-          // chunk so no more calls run on a ledger that cannot be written.
-          aborted = true;
-          logger.error(`[aio-sweep] could not mark result ${row.id}, chunk stopped: ${err2.message}`);
-        }
-      }
+      recordSummaryOutcome(summary, update, cost);
+      if (!(await storeSweepOutcome(run.id, row.id, update, cost))) aborted = true;
     }
   };
   await Promise.all(Array.from({ length: Math.min(CHUNK_CONCURRENCY, rows.length) }, worker));
 
   // A 'running' row (a crash mid-call, settled after 30 minutes) keeps the run open.
-  const remaining = await db('seo_aio_sweep_results').where({ run_id: run.id }).whereIn('status', ['pending', 'running']).count({ n: '*' }).first();
-  if (!Number(remaining?.n)) {
-    if (await finishRun(run.id, 'done')) summary.status = 'done';
-  } else if (!aborted && runCost + EST_CALL_COST_USD > maxCost) {
-    // An aborted chunk keeps the run open, so recoverInterrupted can settle its
-    // unbooked 'running' row on a later tick.
-    if (await finishRun(run.id, 'stopped_budget')) {
-      logger.warn(`[aio-sweep] run ${run.id} stopped: $${runCost.toFixed(4)} leaves no room under the $${maxCost} cap; ${remaining.n} rows pending`);
-      summary.status = 'stopped_budget';
-    }
-  }
+  await closeIfExhausted(run.id, summary, runCost, maxCost, aborted);
   logger.info(`[aio-sweep] run ${run.id} chunk: ${JSON.stringify(summary)}`);
   return summary;
 }

@@ -2,6 +2,22 @@ const db = require('../../models/db');
 const gmailClient = require('./gmail-client');
 const logger = require('../logger');
 const { isOperationalDomain, isGovernmentDomain, domainFromAddress, domainMatches, normalizeAddress } = require('./spam-blocker');
+const {
+  REGULATORY_MAX_AGE_MS,
+  REGULATORY_ALERT_STALE_SKIPPED,
+  REGULATORY_DIGEST_ONLY,
+  REGULATORY_ALLOWLIST_DOMAINS,
+  isStaleRegulatoryEmail,
+  classifyRegulatoryDigestOnly,
+} = require('./regulatory-email-rules');
+const { STALE_EMAIL_SKIPPED, isStaleInboundEmail } = require('./email-staleness');
+const {
+  OWNER_APPROVED_UNSUB_PROCESSING,
+  OWNER_APPROVED_UNSUB_TRASHED,
+  OWNER_APPROVED_UNSUB_CONFIRMED_TRASHED,
+  OWNER_APPROVED_UNSUB_TRASH_FAILED,
+  maybeHandleOwnerApprovedCleanup,
+} = require('./owner-approved-cleanup');
 const { whereLiveCustomer } = require('../customer-stages');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
 const { emailSourceEvidence, ownMailboxAddress } = require('./email-source-tag');
@@ -423,8 +439,33 @@ async function maybeDraftEstimateFromEmailLead({ email, extracted, lead }) {
   return outcome;
 }
 
-async function executeAutoAction(email, classification) {
+async function maybeSkipStaleAutoAction(email, classification, { allowStale = false, now = new Date() } = {}) {
+  if (classification.category === 'regulatory' || allowStale || email?.allow_stale_action || classification?.staff_label === true || !isStaleInboundEmail(email, now)) return null;
+  if (email?.id) await db('emails').where({ id: email.id }).whereNull('auto_action').update({ auto_action: STALE_EMAIL_SKIPPED, updated_at: new Date() });
+  logger.info(`[email-actions] Skipped stale ${classification.category} auto-action (>14d old, email ${email.id})`);
+  return { ok: true, skipped: true, reason: 'stale_email' };
+}
+
+const AUTO_ACTION_HANDLERS = {
+  spam: handleSpam, marketing_newsletter: handleNewsletter, lead_inquiry: handleLeadInquiry,
+  customer_request: handleCustomerRequest, scheduling: handleCustomerRequest, complaint: handleComplaint,
+  vendor_invoice: handleVendorInvoice, vendor_communication: handleVendorComm, regulatory: handleRegulatoryEmail,
+};
+
+async function notifyPostActionUnlinkedBell(email, classification, now) {
+  if (!email || !email.id) return;
   try {
+    const { maybeRingUnlinkedCustomerBell } = require('./unlinked-email-bell');
+    await maybeRingUnlinkedCustomerBell(email, classification, now ? { now } : undefined);
+  } catch (err) {
+    logger.warn(`[email-actions] unlinked bell check failed for ${email.id}: ${err.message}`);
+  }
+}
+
+async function executeAutoAction(email, classification, opts = {}) {
+  try {
+    const staleSkip = await maybeSkipStaleAutoAction(email, classification, opts);
+    if (staleSkip) return staleSkip;
     if (shouldSkipAutoAction(classification.category, email.from_address, email.authentication_results)) {
       await db('emails').where({ id: email.id }).update({
         auto_action: 'operational_sender_skipped',
@@ -447,36 +488,9 @@ async function executeAutoAction(email, classification) {
       logger.info(`[email-actions] Skipped auto-action for Google LSA call receipt (email ${email.id})`);
       return { ok: true, skipped: true };
     }
-    switch (classification.category) {
-      case 'spam':
-        await handleSpam(email, classification);
-        break;
-      case 'marketing_newsletter':
-        await handleNewsletter(email);
-        break;
-      case 'lead_inquiry':
-        await handleLeadInquiry(email, classification);
-        break;
-      case 'customer_request':
-      case 'scheduling':
-        await handleCustomerRequest(email, classification);
-        break;
-      case 'complaint':
-        await handleComplaint(email, classification);
-        break;
-      case 'vendor_invoice':
-        await handleVendorInvoice(email, classification);
-        break;
-      case 'vendor_communication':
-        await handleVendorComm(email);
-        break;
-      case 'regulatory':
-        await handleRegulatoryEmail(email, classification);
-        break;
-      default:
-        // No auto-action for other categories
-        break;
-    }
+    const handler = AUTO_ACTION_HANDLERS[classification.category];
+    if (handler) await handler(email, classification);
+    await notifyPostActionUnlinkedBell(email, classification, opts?.now);
   } catch (err) {
     logger.error(`[email-actions] Auto-action failed for ${email.id} (${classification.category}): ${err.message}`);
     // Callers that clear recovery state on success (reclassify commit, the
@@ -491,6 +505,11 @@ async function executeAutoAction(email, classification) {
 const REGULATORY_ALERT_PENDING = 'regulatory_alert_pending';
 const REGULATORY_ALERTED = 'regulatory_alerted';
 const REGULATORY_ALERT_SUPPRESSED = 'regulatory_alert_suppressed';
+const REGULATORY_TERMINAL_ACTIONS = new Set([
+  REGULATORY_ALERTED,
+  REGULATORY_ALERT_SUPPRESSED,
+  REGULATORY_ALERT_STALE_SKIPPED,
+]);
 const REGULATORY_RETRY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 async function persistRegulatoryAlertPending(email, database = db) {
@@ -499,9 +518,10 @@ async function persistRegulatoryAlertPending(email, database = db) {
   if (/^spam_/.test(email.auto_action || '')) return;
   let query = database('emails').where({ id: email.id });
   if (typeof query.whereRaw === 'function') {
-    query = query.whereRaw("COALESCE(auto_action, '') NOT IN (?, ?)", [
+    query = query.whereRaw("COALESCE(auto_action, '') NOT IN (?, ?, ?)", [
       REGULATORY_ALERTED,
       REGULATORY_ALERT_SUPPRESSED,
+      REGULATORY_ALERT_STALE_SKIPPED,
     ]);
   }
   await query.update({
@@ -535,28 +555,128 @@ function regulatoryAlertActionFor(result) {
 const REAL_REGULATORY_GUARD_RE = /\b(fdacs|epa|dep|floridadep|irs|floridarevenue|osha|usda|ftc|attorney\s+general|permit|hearing|violation|citation|enforcement|compliance|audit|inspection|penalty|fine|subpoena|cease\s+and\s+desist|revocation|revoked|suspension|suspended|licens\w*|renewal|tax|filing|complaint|notice\s+of)\b/i;
 const MUNICIPAL_OUTREACH_SENDER_RE = /(\bosd@stpete\.org\b|supplier\s+diversity|procurement|economic\s+development)/i;
 const MUNICIPAL_OUTREACH_INVITE_RE = /(outreach\s+event|vendor\s+(outreach|fair|workshop|expo)|business\s+outreach|invit\w*[^.\n]{0,60}(event|workshop|fair|expo))/i;
+const MFMP_PORTAL_DOMAINS = new Set(['dms.myflorida.com']);
+const MFMP_ADVERTISEMENT_SUBJECT_RE = /^\s*advertisement\s+posted\s*-\s*[a-z0-9-]+/i;
+const MFMP_BODY_BRAND_RE = /myfloridamarketplace|vendor\s+information\s+portal/i;
+const MFMP_BODY_NOTICE_RE = /bid\s+advertisement|commodity\s+code/i;
+const GOV_TRAINING_PROMO_DOMAINS = new Set(['messages.dhs.gov', 'public.govdelivery.com']);
+const GOV_TRAINING_PROMO_SUBJECT_RE = /\bregister\s+for\s+free\b[^.\n]{0,60}\b(?:trainings?|webinars?)\b|\bfree\b[^.\n]{0,40}\b(?:trainings?|webinars?)\b/i;
+// Exact E-Verify trademark footer copy that mentions "License Application" without being a regulatory notice.
+const EVERIFY_TRADEMARK_FOOTER_RE = /\*?\s*Apply\s+to\s+use\s+the\s+E-Verify\s+logo\.\s*Complete\s+and\s+submit\s+the\s+License\s+Application\s+for\s+the\s+Use\s+of\s+the\s+E-Verify\s+Trademark(?:\s*\[[^\]]*\])?/gi;
+const EVERIFY_EXTRA_COMPLIANCE_GUARD_RE = /\b(tentative\s+nonconfirmation|\btnc\b|final\s+nonconfirmation|notice\s+of\s+inspection|\bnoi\b|case\s+number|action\s+required|mandatory|required|must\s+(?:attend|complete|register|respond|submit)|account\s+terminat\w*)\b/i;
+const GOV_TRAINING_PROMO_BODY_RE = /\b(?:grab\s+your\s+free\s+spot|free\s+(?:training|webinar|spot)|training\s+calendar|view\s+our\s+training|optional\s+(?:training|webinar)|register\s+today)\b/i;
+
+const HTML_ENTITY_MAP = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+function decodeHtmlEntities(text) {
+  return String(text || '').replace(/&(#x[0-9a-f]+|#\d+|nbsp|amp|lt|gt|quot|apos);/gi, (match, code) => {
+    const lower = code.toLowerCase();
+    if (HTML_ENTITY_MAP[lower]) return HTML_ENTITY_MAP[lower];
+    if (lower.startsWith('#x')) return String.fromCharCode(parseInt(lower.slice(2), 16));
+    return lower.startsWith('#') ? String.fromCharCode(Number(lower.slice(1))) : match;
+  });
+}
+
+function combinedEmailText(email) {
+  const htmlText = decodeHtmlEntities(String(email?.body_html || '').replace(/<[^>]+>/g, ' '));
+  return [String(email?.body_text || ''), htmlText].map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ');
+}
+
+function emailRegulatoryHaystack(email, classification, bodyText) {
+  return [email?.from_address, email?.from_name, email?.subject, classification?.summary, bodyText].filter(Boolean).join(' ');
+}
 
 function isMunicipalProcurementOutreach(email, classification = {}) {
   const e = email || {};
   if (e.has_attachments === true) return false;
   const sender = [e.from_address, e.from_name].filter(Boolean).join(' ');
   const content = [e.subject, classification.summary].filter(Boolean).join(' ');
-  const combinedBody = [String(e.body_text || '').trim(), String(e.body_html || '').replace(/<[^>]+>/g, ' ').trim()]
-    .filter(Boolean).join(' ');
-  if (!combinedBody) return false;
-  if (REAL_REGULATORY_GUARD_RE.test(`${sender} ${content} ${combinedBody}`)) return false;
+  const combinedBody = combinedEmailText(e);
+  if (!combinedBody || REAL_REGULATORY_GUARD_RE.test(`${sender} ${content} ${combinedBody}`)) return false;
   return MUNICIPAL_OUTREACH_SENDER_RE.test(sender) && MUNICIPAL_OUTREACH_INVITE_RE.test(content);
 }
 
-async function handleRegulatoryEmail(email, classification = {}, { database = db } = {}) {
-  if (!email?.id) return;
-  if (email.auto_action === REGULATORY_ALERTED || email.auto_action === REGULATORY_ALERT_SUPPRESSED) return;
-  if (isMunicipalProcurementOutreach(email, classification)) {
+function isAutomatedGovBidPortalNotice(email, classification = {}) {
+  if (!email || email.has_attachments === true) return false;
+  if (!domainMatches(domainFromAddress(email.from_address), MFMP_PORTAL_DOMAINS)) return false;
+  if (!MFMP_ADVERTISEMENT_SUBJECT_RE.test(String(email.subject || ''))) return false;
+  const combinedBody = combinedEmailText(email);
+  if (!combinedBody || !MFMP_BODY_BRAND_RE.test(combinedBody) || !MFMP_BODY_NOTICE_RE.test(combinedBody)) return false;
+  return !REAL_REGULATORY_GUARD_RE.test(emailRegulatoryHaystack(email, classification, combinedBody));
+}
+
+function isUrgentClassification(classification) {
+  return Boolean(classification?.is_urgent === true || ['high', 'critical'].includes(classification?.urgency));
+}
+
+function isGovTrainingWebinarPromo(email, classification = {}) {
+  if (!email || email.has_attachments === true || isUrgentClassification(classification)) return false;
+  if (!domainMatches(domainFromAddress(email.from_address), GOV_TRAINING_PROMO_DOMAINS)) return false;
+  if (!GOV_TRAINING_PROMO_SUBJECT_RE.test(String(email.subject || ''))) return false;
+  const scrubbedBody = combinedEmailText(email).replace(EVERIFY_TRADEMARK_FOOTER_RE, ' ').trim();
+  if (!scrubbedBody || !GOV_TRAINING_PROMO_BODY_RE.test(scrubbedBody)) return false;
+  const haystack = emailRegulatoryHaystack(email, classification, scrubbedBody);
+  return !REAL_REGULATORY_GUARD_RE.test(haystack) && !EVERIFY_EXTRA_COMPLIANCE_GUARD_RE.test(haystack);
+}
+
+function regulatoryAlertSuppressionReason(email, classification = {}) {
+  if (isUrgentClassification(classification)) return null;
+  const rules = [
+    [isMunicipalProcurementOutreach, 'municipal procurement outreach'],
+    [isAutomatedGovBidPortalNotice, 'automated gov bid portal notice'],
+    [isGovTrainingWebinarPromo, 'gov training webinar promo'],
+  ];
+  const hit = rules.find(([fn]) => fn(email, classification));
+  return hit ? hit[1] : null;
+}
+
+function regulatoryDigestOnlyReason(email, classification = {}) {
+  const scrubbedBody = combinedEmailText(email).replace(EVERIFY_TRADEMARK_FOOTER_RE, ' ').trim();
+  const haystack = emailRegulatoryHaystack(email, classification, scrubbedBody);
+  return classifyRegulatoryDigestOnly(email, {
+    haystack,
+    isUrgent: isUrgentClassification(classification),
+    realRegulatoryRe: REAL_REGULATORY_GUARD_RE,
+    everifyComplianceRe: EVERIFY_EXTRA_COMPLIANCE_GUARD_RE,
+  });
+}
+
+function shouldSkipRegulatoryEmail(email, classification) {
+  if (REGULATORY_TERMINAL_ACTIONS.has(email.auto_action)) return true;
+  return email.auto_action === REGULATORY_DIGEST_ONLY && !isUrgentClassification(classification);
+}
+
+async function handleRegulatoryEmail(email, classification = {}, { database = db, now = new Date() } = {}) {
+  if (!email?.id || shouldSkipRegulatoryEmail(email, classification)) return;
+  if (isStaleRegulatoryEmail(email, now)) {
+    await database('emails').where({ id: email.id }).update({
+      auto_action: REGULATORY_ALERT_STALE_SKIPPED,
+      updated_at: new Date(),
+    });
+    logger.info(`[email-actions] Regulatory alert skipped (older than 14 days) for email ${email.id}`);
+    return;
+  }
+  const suppressReason = regulatoryAlertSuppressionReason(email, classification);
+  if (suppressReason) {
     await database('emails').where({ id: email.id }).update({
       auto_action: REGULATORY_ALERT_SUPPRESSED,
       updated_at: new Date(),
     });
-    logger.info(`[email-actions] Regulatory alert suppressed (municipal procurement outreach) for email ${email.id}`);
+    logger.info(`[email-actions] Regulatory alert suppressed (${suppressReason}) for email ${email.id}`);
+    return;
+  }
+  const digestReason = regulatoryDigestOnlyReason(email, classification);
+  if (digestReason) {
+    const routedAt = now instanceof Date ? now : new Date(now);
+    const mergedExtracted = database.raw(
+      "COALESCE(extracted_data::jsonb, '{}'::jsonb) || jsonb_build_object('regulatory_digest_routed_at', COALESCE(NULLIF(extracted_data::jsonb->>'regulatory_digest_routed_at', ''), ?::text), 'regulatory_digest_reason', ?::text)",
+      [routedAt.toISOString(), digestReason],
+    );
+    await database('emails').where({ id: email.id }).update({
+      auto_action: REGULATORY_DIGEST_ONLY,
+      extracted_data: mergedExtracted,
+      updated_at: new Date(),
+    });
+    logger.info(`[email-actions] Regulatory email routed to weekly summary (${digestReason}) for email ${email.id}`);
     return;
   }
   const { triggerNotification } = require('../notification-triggers');
@@ -609,13 +729,13 @@ async function sweepPendingRegulatoryAlerts({
     .where('updated_at', '>=', cutoff)
     .orderBy('updated_at', 'asc')
     .limit(limit)
-    .select('id', 'from_name', 'from_address', 'subject', 'body_text', 'body_html', 'has_attachments', 'auto_action', 'extracted_data');
+    .select('id', 'from_name', 'from_address', 'subject', 'body_text', 'body_html', 'has_attachments', 'received_at', 'list_unsubscribe', 'auto_action', 'extracted_data');
 
   let succeeded = 0;
   let failed = 0;
   for (const row of rows) {
     try {
-      await handleRegulatoryEmail(row, parseClassificationData(row.extracted_data), { database });
+      await handleRegulatoryEmail(row, parseClassificationData(row.extracted_data), { database, now });
       succeeded += 1;
     } catch (err) {
       failed += 1;
@@ -761,8 +881,14 @@ async function handleNewsletter(email) {
   // vendor misclassified as a newsletter gets marked important.
   if (await skipIfAuthenticatedKnownSender(email, 'newsletter')) return;
 
-  // Owner ruling 2026-12-01: the email agent only removes spam — never
-  // auto-archive or auto-unsubscribe newsletters, promos, or lead/bid alerts.
+  // 1. Exact senders explicitly approved by the owner for unsubscribe + Trash.
+  // When matched (settled, already claimed by another worker, or parked for
+  // Trash retry), return without overwriting with newsletter_kept.
+  const cleanupOutcome = await maybeHandleOwnerApprovedCleanup(email);
+  if (cleanupOutcome.matched) return;
+
+  // Owner ruling 2026-12-01 (updated 2026-12-15): keep all other newsletters
+  // in inbox — never broad-category auto-archive or auto-unsubscribe.
   await db('emails').where({ id: email.id }).update({
     is_archived: false,
     auto_action: 'newsletter_kept',
@@ -986,13 +1112,13 @@ async function findExistingCustomerForLead(email, extracted) {
           };
           if (last10s.length === 1) {
             addRaw(
-              "(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') ~ '^1?[0-9]{10}$' AND RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?)",
+              "(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') ~ '^1{0,1}[0-9]{10}$' AND RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?)",
               [last10s[0]],
             );
           } else if (last10s.length > 1) {
             const marks = last10s.map(() => '?').join(', ');
             addRaw(
-              `(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') ~ '^1?[0-9]{10}$' AND RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) IN (${marks}))`,
+              `(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') ~ '^1{0,1}[0-9]{10}$' AND RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) IN (${marks}))`,
               last10s,
             );
           }
@@ -1090,6 +1216,72 @@ async function findExistingOpenLeadForEmail(email, dedupEmailNormalized, leadPho
       .first();
   }
   return existingLead;
+}
+
+function buildNewLeadBellArgs(email, lead, classification, fullNameLabel, emailDraft) {
+  const drafted = emailDraft && emailDraft.created === true;
+  const estId = drafted ? emailDraft.estimateId : null;
+  const summary = classification.summary || email.subject;
+  const title = drafted ? `New lead from email: ${fullNameLabel} — draft estimate ready` : `New lead from email: ${fullNameLabel}`;
+  const body = drafted ? `${summary} Draft estimate created — review and send.` : summary;
+  const link = drafted ? (estId ? `/admin/estimates?estimateId=${estId}` : '/admin/estimates') : '/admin/email';
+  return {
+    title,
+    body,
+    opts: {
+      icon: '\uD83D\uDCE7',
+      link,
+      metadata: { emailId: email.id, leadId: lead.id, ...(estId ? { estimateId: estId } : {}) },
+      ...ringNewLeadEmailOpts(email.id, 'lead'),
+    },
+  };
+}
+
+async function notifyNewLeadEmailBell(email, lead, classification, fullNameLabel, emailDraft) {
+  const lease = new Date();
+  const { claimEmailBellLease, settleOrReleaseClaim } = require('./unlinked-email-bell');
+  let claimed = false;
+  try {
+    if (email && email.id) {
+      claimed = Boolean(await claimEmailBellLease(email.id, lease, false, lease.getTime()));
+      if (!claimed) return;
+    }
+    const { title, body, opts } = buildNewLeadBellArgs(email, lead, classification, fullNameLabel, emailDraft);
+    const bellResult = await require('../notification-service').notifyAdmin('new_lead', title, body, opts);
+    if (claimed) {
+      await settleOrReleaseClaim(email.id, lease, bellResult ? { customer_bell_settled_at: new Date() } : { customer_bell_claimed_at: null });
+    }
+  } catch (e) {
+    if (claimed) await settleOrReleaseClaim(email.id, lease, { customer_bell_claimed_at: null });
+  }
+}
+
+async function notifyFollowUpLeadDraftBell(email, existingLead, classification, followUpDraft) {
+  const lease = new Date();
+  const { claimEmailBellLease, settleOrReleaseClaim } = require('./unlinked-email-bell');
+  let claimed = false;
+  try {
+    if (email && email.id) {
+      claimed = Boolean(await claimEmailBellLease(email.id, lease, false, lease.getTime()));
+      if (!claimed) return;
+    }
+    const bellResult = await require('../notification-service').notifyAdmin(
+      'new_lead',
+      'Email follow-up completed a quote request — draft estimate ready',
+      classification.summary || email.subject,
+      {
+        icon: '📧',
+        link: followUpDraft.estimateId ? `/admin/estimates?estimateId=${followUpDraft.estimateId}` : '/admin/estimates',
+        metadata: { emailId: email.id, leadId: existingLead.id, estimateId: followUpDraft.estimateId },
+        ...ringNewLeadEmailOpts(email.id, 'draft'),
+      },
+    );
+    if (claimed) {
+      await settleOrReleaseClaim(email.id, lease, bellResult ? { customer_bell_settled_at: new Date() } : { customer_bell_claimed_at: null });
+    }
+  } catch (e) {
+    if (claimed) await settleOrReleaseClaim(email.id, lease, { customer_bell_claimed_at: null });
+  }
 }
 
 async function handleLeadInquiry(email, classification) {
@@ -1241,25 +1433,7 @@ async function handleLeadInquiry(email, classification) {
         logger.warn(`[email-actions] follow-up email draft failed (link stands): ${e.message}`);
       }
       if (followUpDraft?.created) {
-        try {
-          // Through NotificationService so the admin bell policy chokepoint
-          // covers this bell (was a raw insert).
-          await require('../notification-service').notifyAdmin(
-            'new_lead',
-            `Email follow-up completed a quote request — draft estimate ready`,
-            classification.summary || email.subject,
-            {
-              icon: '📧',
-              link: followUpDraft.estimateId ? `/admin/estimates?estimateId=${followUpDraft.estimateId}` : '/admin/estimates',
-              metadata: {
-                emailId: email.id,
-                leadId: existingLead.id,
-                estimateId: followUpDraft.estimateId,
-              },
-              ...ringNewLeadEmailOpts(email.id, 'draft'),
-            },
-          );
-        } catch (e) { /* non-critical */ }
+        await notifyFollowUpLeadDraftBell(email, existingLead, classification, followUpDraft);
       }
     }
     return {
@@ -1400,30 +1574,10 @@ async function handleLeadInquiry(email, classification) {
     }
   }
   const drafted = emailDraft?.created === true;
-
   // Notification — through NotificationService so the admin bell policy
-  // chokepoint covers this bell (was a raw insert).
-  try {
-    await require('../notification-service').notifyAdmin(
-      'new_lead',
-      drafted
-        ? `New lead from email: ${fullNameLabel} — draft estimate ready`
-        : `New lead from email: ${fullNameLabel}`,
-      drafted
-        ? `${classification.summary || email.subject} Draft estimate created — review and send.`
-        : (classification.summary || email.subject),
-      {
-        icon: '\uD83D\uDCE7',
-        link: drafted ? (emailDraft.estimateId ? `/admin/estimates?estimateId=${emailDraft.estimateId}` : '/admin/estimates') : '/admin/email',
-        metadata: {
-          emailId: email.id,
-          leadId: lead.id,
-          ...(drafted ? { estimateId: emailDraft.estimateId } : {}),
-        },
-        ...ringNewLeadEmailOpts(email.id, 'lead'),
-      },
-    );
-  } catch (e) { /* non-critical */ }
+  // chokepoint covers this bell, then stamp the bell claim so retries never
+  // double-ring inbound_email.
+  await notifyNewLeadEmailBell(email, lead, classification, fullNameLabel, emailDraft);
 
   // Owner 2026-11-25 (*drafts*, queue row 16): a new lead's email gets a Gmail draft reply for the office to review
   // and send, as customer requests already do (GATE_EMAIL_AUTO_DRAFTS). Never sent by itself. A relay sender
@@ -1539,10 +1693,52 @@ function companyFactsSystemEntry() {
   return `${renderCompanyFactsSection().replace(/\n$/, '')}${bank ? `\n${bank}` : ''}\nUse only the lines that answer what the customer asked. They promise no visit, date, price, or contact; the rules above still apply.`;
 }
 
+// Strip quoted email thread history so an older quoted decline question cannot
+// trigger an insufficient-funds disclosure on a newer routine reply.
+function stripQuotedEmailReply(text) {
+  const raw = String(text || '');
+  const cutMarkers = [
+    /\r?\nOn\s[^\n]{4,180}wrote:\s*(?:\r?\n|$)/i,
+    /\r?\n-{2,}\s*Original Message\s*-{2,}/i,
+    /\r?\nFrom:\s+\S+/i,
+  ];
+  let cut = raw;
+  for (const re of cutMarkers) {
+    const m = cut.match(re);
+    if (m && m.index != null) cut = cut.slice(0, m.index);
+  }
+  return cut
+    .split(/\r?\n/)
+    .filter((line) => !line.trimStart().startsWith('>'))
+    .join('\n');
+}
+
+// Only treat an email as asking WHY a payment failed when the newest non-quoted
+// text mentions a payment/card/billing term AND either asks why a decline/failure
+// happened or disputes that there are sufficient funds in the account.
+const DECLINE_PAYMENT_TERM_RE = /\b(?:payment|card|debit|credit|charge|autopay|auto-pay|billing|bill|bank)\b/i;
+const DECLINE_EVENT_RE = /\b(?:declin\w*|fail(?:ed|ing|ure)?|didn'?t go through|did not go through|not go through|won'?t go through|reject\w*|bounc\w*|not accepted|couldn'?t process|could not process)\b/i;
+const DECLINE_WHY_RE = /\b(?:why|what happened|how come|reason|explain)\b/i;
+const DECLINE_BALANCE_DISPUTE_RE = /\b(?:must be something wrong|enough (?:money )?in (?:the|my) account|plenty (?:of money )?in (?:the|my) account|money in (?:the|my) account)\b/i;
+
+function emailAsksWhyPaymentFailed(email) {
+  const freshBody = stripQuotedEmailReply(email?.body_text || email?.snippet || '');
+  const freshText = `${email?.subject || ''} ${freshBody}`;
+  if (!DECLINE_PAYMENT_TERM_RE.test(freshText)) return false;
+  return (DECLINE_EVENT_RE.test(freshText) && DECLINE_WHY_RE.test(freshText))
+    || DECLINE_BALANCE_DISPUTE_RE.test(freshText);
+}
+
 async function draftFactsSystemEntries(email, customer) {
   const company = companyFactsSystemEntry();
   if (!customer || !senderOwnsCustomerFacts(email, customer)) return [company];
-  const facts = await require('./email-draft-facts').buildEmailDraftFacts({ customer, receivedAt: email.received_at });
+  const facts = await require('./email-draft-facts').buildEmailDraftFacts({
+    customer,
+    receivedAt: email.received_at,
+    spfDkimPass: true,
+    senderMatchesPayer: true,
+    customerAskedWhy: emailAsksWhyPaymentFailed(email),
+  });
   if (!facts) return [company];
   const { formatETDay, formatETDate, formatETTime } = require('../../utils/datetime-et');
   const now = new Date();
@@ -1824,11 +2020,23 @@ async function loadMatchedEmailParity(email, assembled, customer) {
     const matchedCustomer = customer && String(customer.id) === String(assembled.customer.id)
       ? customer
       : assembled.customer;
-    return await require('./email-draft-parity').loadEmailDraftParity({
+    const parity = await require('./email-draft-parity').loadEmailDraftParity({
       email,
       customer: matchedCustomer,
       threadMessages: assembled.untrusted?.emailThread?.messages || [],
     });
+    if (senderOwnsCustomerFacts(email, matchedCustomer)) {
+      const diagLines = await require('./email-draft-facts').failedPaymentDiagnosisLines(db, matchedCustomer, {
+        spfDkimPass: true,
+        senderMatchesPayer: true,
+        customerAskedWhy: emailAsksWhyPaymentFailed(email),
+      });
+      if (diagLines.length) {
+        const diagBlock = `PAYMENT DECLINE FACTS (verified payer):\n${diagLines.join('\n')}`;
+        return { ...parity, block: parity?.block ? `${parity.block}\n\n${diagBlock}` : diagBlock };
+      }
+    }
+    return parity;
   } catch (err) {
     logger.warn(`[email-actions] draft parity context skipped (email ${email.id}): ${err.message}`);
     return { block: '', labelFactsSection: '' };
@@ -2535,25 +2743,9 @@ async function handleComplaint(email, classification) {
   // Complaints are always important in Gmail, matched or not.
   try { await gmailClient.modifyLabels(email.gmail_id, ['IMPORTANT', 'STARRED'], []); } catch (e) { /* non-critical */ }
   await draftReplyForEmail(email, { customer, tone: 'complaint' });
-
-  try { await gmailClient.modifyLabels(email.gmail_id, ['STARRED'], []); } catch (e) { /* non-critical */ }
-
-  // Urgent notification
-  try {
-    // Through NotificationService so the admin bell policy chokepoint
-    // covers this bell (was a raw insert).
-    await require('../notification-service').notifyAdmin(
-      'email_alert',
-      `Complaint from ${email.from_name || email.from_address}`,
-      classification.summary || email.subject,
-      {
-        icon: '\u26A0\uFE0F',
-        link: '/admin/email',
-        metadata: { emailId: email.id, customerId: customer?.id },
-      },
-    );
-  } catch (e) { /* non-critical */ }
-
+  // Matched primary customers ring via email-sync; unlinked complaints ring
+  // once through unlinked-email-bell after executeAutoAction (replaces the
+  // muted raw email_alert call so toggling the bell policy never doubles bells).
   logger.warn(`[email-actions] COMPLAINT received (email ${email.id})`);
 }
 
@@ -2584,7 +2776,22 @@ async function handleVendorComm(email) {
 module.exports = {
   executeAutoAction,
   sweepPendingRegulatoryAlerts,
+  handleRegulatoryEmail,
+  isStaleRegulatoryEmail,
+  REGULATORY_MAX_AGE_MS,
+  REGULATORY_ALLOWLIST_DOMAINS,
+  REGULATORY_ALERT_STALE_SKIPPED,
+  REGULATORY_DIGEST_ONLY,
+  OWNER_APPROVED_UNSUB_PROCESSING,
+  OWNER_APPROVED_UNSUB_TRASHED,
+  OWNER_APPROVED_UNSUB_CONFIRMED_TRASHED,
+  OWNER_APPROVED_UNSUB_TRASH_FAILED,
+  maybeHandleOwnerApprovedCleanup,
   isMunicipalProcurementOutreach,
+  isAutomatedGovBidPortalNotice,
+  isGovTrainingWebinarPromo,
+  regulatoryAlertSuppressionReason,
+  regulatoryDigestOnlyReason,
   // Exported for unit testing the operational-sender guard
   shouldSkipAutoAction,
   // Exported for unit testing the lead-creation guards
@@ -2615,6 +2822,7 @@ module.exports = {
   emailAutoDraftsEnabled,
   draftReplyForEmail,
   senderOwnsCustomerFacts,
+  emailAsksWhyPaymentFailed,
   findUniqueLiveCustomerByEmail,
   // Exported for unit testing
   __test: { companyFactsSystemEntry, formatEmailVoiceProfileBlock, buildExemplarQueryText, scrubEmailExemplar, emailExemplarCandidateFilter },

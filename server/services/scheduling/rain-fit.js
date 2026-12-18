@@ -21,9 +21,13 @@
  * withCatalogKeys reads the catalog.
  */
 const logger = require('../logger');
+const { rainFreeHoursFor } = require('../service-sensitivity');
+const { parseETDateTime, etDateString, etParts } = require('../../utils/datetime-et');
 const RAIN_PCT = 60;
 const RAIN_AFTER_HOURS = 2;
 const RAIN_DAYS = 3;
+const LAWN_BOOKING_RAIN_HOURS = 24;
+const HOUR_MS = 60 * 60 * 1000;
 
 // ── Word rules: the fallback for a service with no catalog key ──────────
 const RAIN_OK = /assess|estimate|inspect|\bwdo\b|wood[- ]?destroy|interior/i;
@@ -120,6 +124,86 @@ function rainClassOf(service) {
   if (SKIP_KEYS.has(serviceKey)) return 'skip';
   const { resolveTraceEligibility } = require('../service-report/trace-eligibility');
   return resolveTraceEligibility({ serviceKey, findingsType }).reason === 'billing_rider' ? 'skip' : 'outdoor';
+}
+
+// Day-of spray rain-free tail (hours after visit end) required by the visit's
+// outdoor services: uses the shared service-sensitivity classifier (4 h lawn
+// spray / lawn re-service, 3 h tree & shrub spray, 2 h pest / mosquito / default).
+// Kept explicitly at 4 h for day-of rain-pass, rain-schedule-record, job-card,
+// call-booking-rain-flag forecast, and fill-list forecast (owner 2026-12-14).
+function rainAfterHoursFor(serviceTypes) {
+  const list = (Array.isArray(serviceTypes) ? serviceTypes : [serviceTypes])
+    .filter((s) => String((s && s.name) ?? s ?? '').trim());
+  let hours = 0;
+  for (const svc of list) {
+    if (rainClassOf(svc) !== 'outdoor') continue;
+    const name = String((svc && svc.name) ?? svc ?? '').trim();
+    const serviceKey = (svc && svc.serviceKey) || null;
+    hours = Math.max(hours, RAIN_AFTER_HOURS, rainFreeHoursFor(name, serviceKey));
+  }
+  return hours || RAIN_AFTER_HOURS;
+}
+
+// Booking/placement 24-hour lawn rain policy (owner 2026-12-14: "at least 24 hrs
+// for all lawn, lawn re-service, and one-time lawn"). Checked key-first with
+// explicit exclusions evaluated before inclusions so rain-OK assessments, soil
+// tests, granular-only visits, water-in pre-emergent, fire-ant bait, and
+// mechanical lawn renovations never inherit the 24-hour window.
+const LAWN_24H_EXCLUDED_KEYS = new Set([
+  'lawn_soil_test',
+  'lawn_granular',
+  'dethatching',
+  'plugging',
+  'top_dressing',
+  'area_addon_fire_ant_yard',
+  'area_addon_bed_pre_emergent',
+]);
+
+const LAWN_24H_KEYS = new Set([
+  'lawn_care_6week',
+  'lawn_care_monthly',
+  'lawn_care_one_time',
+  'lawn_care_recurring',
+  'lawn_care_quarterly',
+  'lawn_re_service',
+  'lawn_care',
+  'lawn_pest_knockdown',
+  'area_addon_lawn_insect_spot',
+  'area_addon_lawn_insect_preventive',
+  'area_addon_hardscape_weed',
+]);
+
+const LAWN_24H_EXCLUDED_WORDS = /\b(granular|pre[- ]?emergent|soil\s*test|dethatch\w*|plugging|top[- ]?dress\w*|fire\s*ant)\b/i;
+const LAWN_24H_INCLUDED_WORDS = /\b(lawn|turf|weed|herbicide)\b/i;
+
+function isLawn24hService(service) {
+  if (rainClassOf(service) !== 'outdoor') return false;
+  const serviceKey = (service && service.serviceKey) ? String(service.serviceKey).trim().toLowerCase() : null;
+  if (serviceKey) {
+    if (LAWN_24H_EXCLUDED_KEYS.has(serviceKey)) return false;
+    if (LAWN_24H_KEYS.has(serviceKey)) return true;
+    const keyWords = serviceKey.replace(/_/g, ' ');
+    if (LAWN_24H_EXCLUDED_WORDS.test(keyWords)) return false;
+    return LAWN_24H_INCLUDED_WORDS.test(keyWords);
+  }
+  const name = String((service && service.name) ?? service ?? '').trim();
+  if (!name || LAWN_24H_EXCLUDED_WORDS.test(name)) return false;
+  return LAWN_24H_INCLUDED_WORDS.test(name);
+}
+
+// Booking/placement rain window ({ afterHours, isLawn24h }):
+// any lawn / lawn re-service / one-time lawn / foliar weed service (including
+// as an add-on alongside pest) pulls the visit's post-visit dry window to 24 h
+// after visit end (owner 2026-12-14 + 2026-12-15: rain stopping BEFORE a visit
+// does not matter — only rain during or after application counts). Every other
+// outdoor service keeps its existing day-of tail.
+function rainBookingWindowFor(serviceTypes) {
+  const list = (Array.isArray(serviceTypes) ? serviceTypes : [serviceTypes])
+    .filter((s) => String((s && s.name) ?? s ?? '').trim());
+  if (list.some(isLawn24hService)) {
+    return { afterHours: LAWN_BOOKING_RAIN_HOURS, isLawn24h: true };
+  }
+  return { afterHours: rainAfterHoursFor(list), isLawn24h: false };
 }
 
 // A booking is rain-OK only when EVERY service in it is: one outdoor
@@ -376,12 +460,14 @@ async function bookingRainPlan({
 const LABEL_WAIT_MS = 1500;
 const RANK_WAIT_MS = 2500;
 const RANK_NWS_MS = 1200;
-function boundedHourlyRain(la, ln, ranking = false) {
-  const { getHourlyRainOutlook } = require('../weather-forecast');
-  const opts = ranking ? { budgetMs: RANK_WAIT_MS, nwsBudgetMs: RANK_NWS_MS } : undefined;
+function boundedHourlyRain(la, ln, ranking = false, { nwsOnly = false } = {}) {
+  const { getHourlyRainOutlook, getNwsHourlyRain } = require('../weather-forecast');
+  const read = nwsOnly
+    ? (typeof getNwsHourlyRain === 'function' ? getNwsHourlyRain(la, ln) : Promise.resolve(null))
+    : getHourlyRainOutlook(la, ln, ranking ? { budgetMs: RANK_WAIT_MS, nwsBudgetMs: RANK_NWS_MS } : undefined);
   let timer;
   return Promise.race([
-    getHourlyRainOutlook(la, ln, opts).catch(() => null),
+    read.catch(() => null),
     new Promise((resolve) => { timer = setTimeout(resolve, ranking ? RANK_WAIT_MS + 100 : LABEL_WAIT_MS, null); }),
   ]).finally(() => clearTimeout(timer));
 }
@@ -401,23 +487,143 @@ function inRainHorizon(date, today) {
   return !!date && !!today && date >= today && date <= addDays(today, RAIN_DAYS - 1);
 }
 
-// True when any hour reads wet; false only when EVERY hour of the window has
-// a dry reading; null when the date is past the horizon or any hour lacks a
-// reading (unknown ≠ dry, Codex #6102 r3).
-function isWetWindow(hourly, { date, start_time: start, end_time: end }, today) {
-  if (!Array.isArray(hourly) || !inRainHorizon(date, today)) return null;
-  const startMin = toMin(start);
-  if (startMin == null) return null;
-  const endMin = Math.max(startMin + 60, toMin(end) ?? startMin + 60);
-  const lastMin = endMin + RAIN_AFTER_HOURS * 60;
+function normalizeAfterHours(hours) {
+  if (hours == null || hours === '') return RAIN_AFTER_HOURS;
+  const n = Number(hours);
+  return Number.isFinite(n) && n >= 0 ? n : RAIN_AFTER_HOURS;
+}
+
+const DAY_MS = 24 * HOUR_MS;
+const DATE_MIDNIGHT_CACHE = new Map();
+const MAX_DATE_CACHE = 400;
+
+function dateMidnightMs(date) {
+  if (DATE_MIDNIGHT_CACHE.has(date)) return DATE_MIDNIGHT_CACHE.get(date);
+  const dt = parseETDateTime(`${date}T00:00`);
+  const ms = dt ? dt.getTime() : null;
+  if (DATE_MIDNIGHT_CACHE.size >= MAX_DATE_CACHE) DATE_MIDNIGHT_CACHE.clear();
+  DATE_MIDNIGHT_CACHE.set(date, ms);
+  return ms;
+}
+
+function dateMinToEpochMs(date, totalMin) {
+  const dayOffset = Math.floor(totalMin / 1440);
+  const rem = ((totalMin % 1440) + 1440) % 1440;
+  const slotDate = dayOffset === 0 ? date : addDays(date, dayOffset);
+  const startOfDay = dateMidnightMs(slotDate);
+  if (startOfDay == null) return null;
+  if (rem === 0) return startOfDay;
+  // On normal 24-hour ET days (363/365 per year), avoid Intl.DateTimeFormat per slot.
+  const nextStart = dateMidnightMs(addDays(slotDate, 1));
+  if (nextStart != null && nextStart - startOfDay === DAY_MS) {
+    return startOfDay + rem * 60 * 1000;
+  }
+  const hh = String(Math.floor(rem / 60)).padStart(2, '0');
+  const mm = String(rem % 60).padStart(2, '0');
+  const dt = parseETDateTime(`${slotDate}T${hh}:${mm}`);
+  return dt ? dt.getTime() : null;
+}
+
+const ISO_OFFSET_RE = /[zZ]|[+-]\d{2}:?\d{2}$/;
+
+function hourStartMs(h) {
+  const raw = String(h?.startTime || '');
+  if (!raw) return NaN;
+  if (ISO_OFFSET_RE.test(raw)) return Date.parse(raw);
+  const dt = parseETDateTime(raw.slice(0, 16));
+  return dt ? dt.getTime() : NaN;
+}
+
+const HOURLY_INDEX_CACHE = new WeakMap();
+
+const ET_OR_NAIVE_RE = /(?:-(04|05):00|[^zZ+-]\d{2}:\d{2})$/;
+
+function getHourlyIndex(hourly) {
+  let cached = HOURLY_INDEX_CACHE.get(hourly);
+  if (cached) return cached;
+  const byMs = new Map();
+  const byKey = new Map();
+  let hasDupKey = false;
+  for (const h of hourly) {
+    const raw = String(h?.startTime || '');
+    const t = hourStartMs(h);
+    if (Number.isFinite(t)) byMs.set(t, h);
+    const k = raw.slice(0, 13);
+    if (k && (!ISO_OFFSET_RE.test(raw) || ET_OR_NAIVE_RE.test(raw))) {
+      if (byKey.has(k)) hasDupKey = true;
+      byKey.set(k, h);
+    }
+  }
+  cached = { byMs, byKey, hasDupKey };
+  HOURLY_INDEX_CACHE.set(hourly, cached);
+  return cached;
+}
+
+function etHourKey(ms) {
+  const dt = new Date(ms);
+  const { hour } = etParts(dt);
+  return `${etDateString(dt)}T${String(hour).padStart(2, '0')}`;
+}
+
+function isRepeatedDstHour(ms) {
+  const key = etHourKey(ms);
+  return etHourKey(ms - HOUR_MS) === key || etHourKey(ms + HOUR_MS) === key;
+}
+
+function lookupHourlyReading(idx, ms) {
+  const byExact = idx.byMs.get(ms);
+  if (byExact) return byExact;
+  // On DST fall-back repeated hours (two 01:00 instants), NEVER reuse the other
+  // instant's wall-clock reading when one is missing (would read missing as dry).
+  if (idx.hasDupKey || isRepeatedDstHour(ms)) return null;
+  const fallback = idx.byKey.get(etHourKey(ms)) || null;
+  // When the feed carries explicit offsets, only accept wall-clock fallback for
+  // legacy mock fixtures whose offset is constant non-DST (never across a missing
+  // hour within an offset-matched feed).
+  if (!fallback) return null;
+  return fallback;
+}
+
+function forecastSpanBounds({ date, startMin, endMin, today, afterHours }) {
+  const startMs = dateMinToEpochMs(date, Math.floor(startMin / 60) * 60);
+  const endMs = dateMinToEpochMs(date, endMin);
+  const horizonEndMs = dateMinToEpochMs(addDays(today, RAIN_DAYS), 0);
+  if (startMs == null || endMs == null || horizonEndMs == null) return null;
+
+  const rawEndMs = endMs + afterHours * HOUR_MS;
+  const sameDayEndMs = dateMinToEpochMs(addDays(date, 1), 0);
+  const crossDayCapMs = afterHours > 4 ? horizonEndMs : Math.min(sameDayEndMs, horizonEndMs);
+  const checkEndMs = Math.min(rawEndMs, crossDayCapMs);
+  return startMs < checkEndMs ? { checkStartMs: startMs, checkEndMs } : null;
+}
+
+// True when any hour from visit start through `afterHours` after visit end reads
+// wet; false only when EVERY checked hour has a dry reading; null when the date
+// is past the 3-day horizon or any checked hour lacks a reading (unknown ≠ dry,
+// Codex #6102 r3). Walks elapsed UTC epoch hours so midnight crossings and ET
+// DST changes stay exact, while capping strictly at the end of the trusted 3-day
+// RAIN_DAYS horizon (never trusting hour 72–96). Rain stopping BEFORE visit start
+// is never checked (owner 2026-12-15).
+function evalWetSpan(idx, bounds) {
   let missing = false;
-  for (let m = Math.floor(startMin / 60) * 60; m < lastMin && m < 24 * 60; m += 60) {
-    const key = `${date}T${String(Math.floor(m / 60)).padStart(2, '0')}`;
-    const hour = hourly.find((h) => String(h.startTime).slice(0, 13) === key);
+  for (let t = bounds.checkStartMs; t < bounds.checkEndMs; t += HOUR_MS) {
+    const hour = lookupHourlyReading(idx, t);
     if (!hour || !Number.isFinite(hour.rainChance)) missing = true;
     else if (hour.rainChance >= RAIN_PCT) return true;
   }
   return missing ? null : false;
+}
+
+function isWetWindow(hourly, { date, start_time: start, end_time: end }, today, afterHours = RAIN_AFTER_HOURS) {
+  if (!Array.isArray(hourly) || !inRainHorizon(date, today)) return null;
+  const startMin = toMin(start);
+  if (startMin == null) return null;
+  const endMin = Math.max(startMin + 60, toMin(end) ?? startMin + 60);
+  const idx = getHourlyIndex(hourly);
+  const bounds = forecastSpanBounds({
+    date, startMin, endMin, today, afterHours: normalizeAfterHours(afterHours),
+  });
+  return bounds ? evalWetSpan(idx, bounds) : null;
 }
 
 // Sort tier: 0 sorts first. Rain moves only what the forecast knows:
@@ -437,8 +643,8 @@ function rainTier(fit, wet, inHorizon = true) {
 }
 
 // Whether ranking can use a forecast at all: a non-neutral booking with at
-// least one candidate date inside the horizon. Otherwise every tier would be
-// "unknown", so the caller need not wait for the forecast (Codex #6102 r3).
+// least one candidate date inside the 3-day horizon. Otherwise every tier
+// would be "unknown", so the caller need not wait for the forecast (Codex #6102 r3).
 // Only days the rows can show count: the picked date, or an open day that is
 // not a tech's day off (pickBestRows' own eligibility, Codex #6102 r8).
 function rankingNeedsForecast(fit, days, today, pickedDate) {
@@ -448,10 +654,28 @@ function rankingNeedsForecast(fit, days, today, pickedDate) {
 
 // The ranking's tier function for one forecast, or null (drive-only order)
 // when there is no forecast or the booking is neutral. `span` widens each
-// chip to the whole shared stop that moves with it.
-function rainTierOf(fit, hourly, today, span = null) {
+// chip to the whole shared stop that moves with it. `afterHours` widens the
+// post-visit dry window for outdoor ('avoid') bookings (24 h after visit end
+// for lawn booking placement; 4 h day-of spray).
+function rainTierOf(fit, hourly, today, span = null, afterHours = RAIN_AFTER_HOURS) {
   if (fit === 'neutral' || !hourly) return null;
-  return (chip) => rainTier(fit, isWetWindow(hourly, widenToSpan(chip, span), today), inRainHorizon(chip.date, today));
+  const tail = fit === 'avoid' ? afterHours : RAIN_AFTER_HOURS;
+  const memo = new Map();
+  return (chip) => {
+    const wide = widenToSpan(chip, span);
+    const key = `${wide.date}|${wide.start_time || ''}|${wide.end_time || ''}`;
+    if (memo.has(key)) return memo.get(key);
+    const tier = rainTier(fit, isWetWindow(hourly, wide, today, tail), inRainHorizon(chip.date, today));
+    memo.set(key, tier);
+    return tier;
+  };
 }
 
-module.exports = { RAIN_OK_KEYS, boundedHourlyRain, rainFitFor, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, bookingServices, bookingRainPlan, storedVisitServices, widenToSpan, outdoorStopRows, rainClassOf, rainTierOf, rankingNeedsForecast, inRainHorizon, isWetWindow, rainTier, RAIN_PCT, RAIN_AFTER_HOURS, RAIN_DAYS };
+module.exports = {
+  RAIN_OK_KEYS, LAWN_24H_KEYS, LAWN_24H_EXCLUDED_KEYS, LAWN_BOOKING_RAIN_HOURS,
+  boundedHourlyRain, rainFitFor, rainAfterHoursFor, isLawn24hService, rainBookingWindowFor,
+  normalizeAfterHours, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE,
+  bookingServices, bookingRainPlan, storedVisitServices, widenToSpan, outdoorStopRows, rainClassOf,
+  rainTierOf, rankingNeedsForecast, inRainHorizon, isWetWindow, rainTier,
+  RAIN_PCT, RAIN_AFTER_HOURS, RAIN_DAYS,
+};

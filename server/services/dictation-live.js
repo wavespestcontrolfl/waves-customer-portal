@@ -35,9 +35,12 @@ const { buildDictationHints } = require('./dictation-word-list');
 const { takeLiveSessionBudget } = require('./dictation-upload');
 const { transcriptionKeywords, mergeTranscriptionKeywords } = require('./call-recording-processor');
 const { scrubPansDetailed } = require('../utils/pan-scrub');
+const { recordDictationFailure, recordDictationSuccess } = require('./dictation-health');
 
 const OPENAI_LIVE_URL = 'wss://api.openai.com/v1/realtime?intent=transcription';
 const DEFAULT_LIVE_MODEL = 'gpt-live-transcribe';
+// OpenAI realtime transcription rejects prompts over 1024 chars (string_above_max_length).
+const LIVE_PROMPT_MAX_CHARS = 950;
 const SAMPLE_RATE = 24000;
 const BYTES_PER_SECOND = SAMPLE_RATE * 2;
 
@@ -68,6 +71,14 @@ function liveKeywords(extra) {
   return mergeTranscriptionKeywords(transcriptionKeywords(), extra).map(cleanKeyword).filter(Boolean);
 }
 
+function trimLivePrompt(prompt) {
+  const s = String(prompt || '').trim();
+  if (s.length <= LIVE_PROMPT_MAX_CHARS) return s;
+  const cut = s.slice(0, LIVE_PROMPT_MAX_CHARS);
+  const boundary = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf(', '));
+  return (boundary > 200 ? cut.slice(0, boundary + 1) : cut).trim();
+}
+
 function sessionUpdate(prompt, keywords) {
   return {
     type: 'session.update',
@@ -76,7 +87,7 @@ function sessionUpdate(prompt, keywords) {
       audio: {
         input: {
           format: { type: 'audio/pcm', rate: SAMPLE_RATE },
-          transcription: { model: liveModel(), prompt, keywords: liveKeywords(keywords), languages: ['en'] },
+          transcription: { model: liveModel(), prompt: trimLivePrompt(prompt), keywords: liveKeywords(keywords), languages: ['en'] },
           // gpt-live-transcribe has no server-side turn detection; the whole recording is one turn.
           turn_detection: null,
         },
@@ -117,6 +128,7 @@ function handleUpstream(session, event) {
   session.events += 1;
   const type = event?.type;
   if (type === 'conversation.item.input_audio_transcription.delta') {
+    recordDictationSuccess('live');
     const seg = segmentFor(session, event.item_id);
     if (!seg.done) seg.text += String(event.delta || '');
     emitText(session);
@@ -132,11 +144,14 @@ function handleUpstream(session, event) {
     session.committedItem = String(event.item_id || '');
     maybeFinishStop(session);
   } else if (type === 'conversation.item.input_audio_transcription.failed') {
+    recordDictationFailure('live', 'transcription_failed');
     segmentFor(session, event.item_id).done = true;
     maybeFinishStop(session);
   } else if (type === 'error') {
     // The code only: the message may quote a keyword or part of the word list.
-    logger.warn(`[dictation-live] upstream error code=${String(event?.error?.code || event?.error?.type || 'unknown').slice(0, 60)}`);
+    const code = String(event?.error?.code || event?.error?.type || 'unknown').slice(0, 60);
+    logger.warn(`[dictation-live] upstream error code=${code}`);
+    recordDictationFailure('live', code);
     endSession(session, 'upstream_error');
   }
 }
@@ -289,7 +304,11 @@ async function onStart(socket, payload, ack, WebSocketImpl) {
     const refused = await refusal(socket);
     if (refused) return reply({ ok: false, reason: refused });
     const actor = { techRole: socket.userType, technicianId: socket.userId };
-    const ids = await fenceDictationContext(actor, { customerId: payload?.customerId, serviceId: payload?.serviceId });
+    const ids = await fenceDictationContext(actor, {
+      customerId: payload?.customerId,
+      serviceId: payload?.serviceId,
+      phone: payload?.phone,
+    });
     const hints = await buildDictationHints({
       ...ids,
       scope: socket.userType === 'technician' ? { technicianId: socket.userId } : {},
@@ -301,6 +320,7 @@ async function onStart(socket, payload, ack, WebSocketImpl) {
     const { ws } = session;
     session.openTimer = setTimeout(() => {
       if (!session.ready) {
+        recordDictationFailure('live', 'open_timeout');
         reply({ ok: false, reason: 'open_timeout' });
         endSession(session, 'open_timeout');
       }
@@ -318,7 +338,9 @@ async function onStart(socket, payload, ack, WebSocketImpl) {
     });
     ws.on('error', (err) => {
       // The error text is not logged: a handshake failure can echo request details.
-      logger.warn(`[dictation-live] upstream socket error name=${String(err?.name || 'Error').slice(0, 40)}`);
+      const errName = String(err?.name || 'Error').slice(0, 40);
+      logger.warn(`[dictation-live] upstream socket error name=${errName}`);
+      recordDictationFailure('live', `socket_${errName}`);
       if (!session.ready) reply({ ok: false, reason: 'open_failed' });
       endSession(session, 'upstream_error');
     });

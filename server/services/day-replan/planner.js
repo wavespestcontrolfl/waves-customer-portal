@@ -57,6 +57,12 @@
  * nearest-neighbour order. Tie-break: less drive, earlier end, fewer changed hours, then ids.
  */
 
+const { hasBlockCoords, LOCATED_BLOCK_ARRIVAL_GRACE_MIN } = require('../scheduling/day-blocks');
+
+const OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN = 15;
+const OVERLAP_CLEAR_MAX_EXTRA_END_MIN = 30;
+const OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP = 2;
+
 const DEFAULT_OPTIONS = Object.freeze({
   promiseMin: 120,
   marginMin: 15,
@@ -76,14 +82,30 @@ const DEFAULT_OPTIONS = Object.freeze({
   // `home 6` cutoff (owner 2026-11-29): when set, the simulated return to origin (last service end + return drive)
   // must be <= returnByMin. Null = no return-to-origin cap (legacy / admin flexible).
   returnByMin: null,
+  overlapClearAllowanceMin: null,
+  overlapClearMaxExtraEndMin: null,
+  maxMovedHouseholdsPerOverlap: OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP,
+  // Hard cap on search iterations so a pathological day falls through cleanly to no plan (#6358).
+  maxSearchIterations: 50000,
 });
 
 const MAX_LOCAL_PASSES = 500;
 const SHARED_MAX_WIDTH_MIN = 60;
+const EXCLUDED_OVERLAP_STATUSES = new Set(['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show']);
 
 // Hours held by stops are two bitmasks (hour h = bit h); hours are 0..23:
 //   used1: at least one stop holds hour h;
 //   used2: hour h is full (reached maxPerHour, or held exclusively by a >60m/unshareable stop or blockedHours).
+// Lawn-morning priority on mixed days (owner 2026-12-14 'lawn morning'):
+// when movable 4h+ lawn sprays ('long') and movable 1-3h exterior pest/T&S
+// stops ('short') fall on the same day, each hour a movable long stop starts
+// past its earliest feasible slot adds LAWN_MORNING_PENALTY_MIN (capped at
+// MAX_LAWN_MORNING_PENALTY_MIN) to effectivePlanCost. Strictly monotone in
+// each lawn stop's start hour and always >= 0, so branch-and-bound pruning
+// stays exact and leaving 8 AM idle can never reduce the penalty.
+const LAWN_MORNING_PENALTY_MIN = 3;
+const MAX_LAWN_MORNING_PENALTY_MIN = 6;
+
 function hourBit(hour) {
   return 1 << hour;
 }
@@ -108,6 +130,11 @@ function isShareableStop(stop) {
   return widthHours(stop) === 1 && width <= SHARED_MAX_WIDTH_MIN && work <= SHARED_MAX_WIDTH_MIN;
 }
 
+function isShareableAtSlot(stop, startMin) {
+  if (!isShareableStop(stop) || !Number.isFinite(startMin) || startMin % 60 !== 0) return false;
+  return Math.floor(startMin / 60) === Math.ceil((startMin + (Number(stop.slotWidthMin) || 60)) / 60) - 1;
+}
+
 /** Advance (used1, used2) bitmasks when placing a stop covering `mask`. */
 function markHourOccupancy(used1, used2, mask, shareable, maxPerHour) {
   if (maxPerHour <= 1 || !shareable) return { used1: used1 | mask, used2: used2 | mask };
@@ -122,20 +149,69 @@ function fixedHoursMask(stop) {
   return hoursMask(first, Math.max(1, last - first + 1));
 }
 
+function recordStopHours(byHour, stop, startMin) {
+  const first = Math.floor(startMin / 60);
+  const last = Math.max(first, Math.ceil((startMin + (Number(stop.slotWidthMin) || 60)) / 60) - 1);
+  const shareable = isShareableAtSlot(stop, startMin);
+  for (let h = first; h <= last; h += 1) {
+    const b = byHour.get(h) || { total: 0, exclusive: 0 };
+    b.total += 1;
+    if (!shareable) b.exclusive += 1;
+    byHour.set(h, b);
+  }
+}
+
+function hourOverlapExcess(bucket, isBlocked, cap) {
+  if (isBlocked) return bucket.total;
+  if (bucket.total <= 1) return 0;
+  return cap <= 1 || bucket.exclusive > 0 ? bucket.total - 1 : Math.max(0, bucket.total - cap);
+}
+
+/** Order-independent count of illegal same-tech hour overlaps matching occupancy and shared-window rules. */
+function countIllegalOverlaps(stops, slotsByIdOrArr, maxPerHour = 1, blockedHours = []) {
+  const cap = Math.max(1, Math.min(2, Math.floor(maxPerHour || 1)));
+  const blocked = new Set((blockedHours || []).filter((h) => Number.isInteger(h) && h >= 0 && h < 24));
+  const byHour = new Map();
+  const isArr = Array.isArray(slotsByIdOrArr);
+  for (let i = 0; i < stops.length; i += 1) {
+    const s = stops[i];
+    if (!s || EXCLUDED_OVERLAP_STATUSES.has(s.status)) continue;
+    const startMin = isArr ? slotsByIdOrArr[i] : slotsByIdOrArr?.[s.id];
+    if (Number.isFinite(startMin)) recordStopHours(byHour, s, startMin);
+  }
+  let overlaps = 0;
+  for (const [hour, bucket] of byHour.entries()) overlaps += hourOverlapExcess(bucket, blocked.has(hour), cap);
+  return overlaps;
+}
+
+const householdKeyOf = (stop) => stop.householdKey || stop.customerId || String(stop.id);
+
+/** Distinct households whose assigned slot changed from its current slotStartMin. */
+function countMovedHouseholds(stops, slotsByIdOrArr) {
+  const moved = new Set();
+  const isArr = Array.isArray(slotsByIdOrArr);
+  for (let i = 0; i < stops.length; i += 1) {
+    const startMin = isArr ? slotsByIdOrArr[i] : slotsByIdOrArr?.[stops[i].id];
+    if (Number.isFinite(startMin) && startMin !== stops[i].slotStartMin) moved.add(householdKeyOf(stops[i]));
+  }
+  return moved.size;
+}
+
 function resolveOptions(options) {
   const merged = { ...DEFAULT_OPTIONS };
   for (const key of Object.keys(DEFAULT_OPTIONS)) {
     if (options && options[key] != null && Number.isFinite(Number(options[key]))) merged[key] = Number(options[key]);
   }
   merged.maxPerHour = Math.max(1, Math.min(2, Math.floor(merged.maxPerHour || 1)));
+  merged.maxSearchIterations = Math.max(1, Math.floor(merged.maxSearchIterations || DEFAULT_OPTIONS.maxSearchIterations));
   // Not a number: set by the runner for a day a technician's shift closes (lastStartHour).
   merged.closeByWork = options?.closeByWork === true;
   return merged;
 }
 
-/** Leg matrix: leg[i][j] for stops 0..n-1 and the origin as index n. */
-function buildLegs(stops, origin, legMin) {
-  const points = [...stops, origin];
+/** Leg matrix: leg[i][j] for stops 0..n-1, origin as index n, and locatedBlocks as n+1.. */
+function buildLegs(stops, origin, locatedBlocks, legMin) {
+  const points = [...stops, origin, ...(locatedBlocks || [])];
   return points.map((a, i) => points.map((b, j) => (i === j ? 0 : Number(legMin(a, b)) || 0)));
 }
 
@@ -178,6 +254,7 @@ function buildContext(stops, origin, departureMin, legMin, options) {
   });
   let fixedUsed1 = 0;
   let fixedUsed2 = 0;
+  const blockedHours = [];
   // Hours held by rows that are NOT this day's route stops (unassigned visits, other technicians' visits):
   // always exclusive — no movable stop may take or share them, and they add no drive.
   for (const hour of (options && options.blockedHours) || []) {
@@ -185,18 +262,41 @@ function buildContext(stops, origin, departureMin, legMin, options) {
       const bit = hourBit(hour);
       fixedUsed1 |= bit;
       fixedUsed2 |= bit;
+      if (hour < 24) blockedHours.push(hour);
     }
   }
   for (const s of stops) {
     if (s.movable) continue;
-    const next = markHourOccupancy(fixedUsed1, fixedUsed2, fixedHoursMask(s), isShareableStop(s), opts.maxPerHour);
+    const next = markHourOccupancy(fixedUsed1, fixedUsed2, fixedHoursMask(s), isShareableAtSlot(s, s.slotStartMin), opts.maxPerHour);
     fixedUsed1 = next.used1;
     fixedUsed2 = next.used2;
   }
+  const hhMap = new Map();
+  const stopHouseholdIdx = stops.map((s) => {
+    const key = householdKeyOf(s);
+    if (!hhMap.has(key)) hhMap.set(key, hhMap.size);
+    return hhMap.get(key);
+  });
+  const longIndices = [];
+  const shortIndices = [];
+  stops.forEach((s, i) => {
+    if (!s.movable) return;
+    if (s.dryMorningClass === 'long') longIndices.push(i);
+    else if (s.dryMorningClass === 'short') shortIndices.push(i);
+  });
+  const locatedBlocks = blocks.filter((b) => hasBlockCoords(b) && b.endMin > departureMin).map((b, i) => ({
+    ...b,
+    lat: Number(b.lat),
+    lng: Number(b.lng),
+    legIdx: stops.length + 1 + i,
+  }));
+  const unlocatedBlocks = blocks.filter((b) => !hasBlockCoords(b));
   return {
     stops,
     n: stops.length,
-    leg: buildLegs(stops, origin, legMin),
+    locatedBlocks,
+    unlocatedBlocks,
+    leg: buildLegs(stops, origin, locatedBlocks, legMin),
     departureMin,
     opts,
     bound: opts.promiseMin - opts.marginMin,
@@ -207,6 +307,11 @@ function buildContext(stops, origin, departureMin, legMin, options) {
     grandfathered,
     bookedOverlaps,
     dayEndMin: Infinity,
+    longIndices,
+    shortIndices,
+    hasMixedMorning: longIndices.length > 0 && shortIndices.length > 0,
+    blockedHours, stopHouseholdIdx, householdCount: hhMap.size,
+    maxReturnAtMin: opts.returnByMin, iterations: 0, maxIterations: opts.maxSearchIterations, iterationLimitExceeded: false,
   };
 }
 
@@ -239,10 +344,18 @@ function hourUsable(ctx, stop, hour, used1, used2) {
  * The arrival hour (minutes) a movable stop takes when the van gets there at t, or null. `minSlot` is the hour of
  * the stop before it in the order: the stop takes no earlier hour (the route reads in hour order, see the header).
  */
+function ownHourIfUsable(ctx, stop, t, used1, used2, minSlot, clear) {
+  if (ctx.preferOwnHour !== true || stop.slotStartMin % 60 !== 0) return null;
+  const own = Math.floor(stop.slotStartMin / 60);
+  return own * 60 >= minSlot && hourUsable(ctx, stop, own, used1, used2) && t <= own * 60 + ctx.bound && clear(own) ? own * 60 : null;
+}
+
 function pickHour(ctx, stop, t, used1, used2, minSlot) {
   const h0 = Math.floor(t / 60);
   // The service itself ([start, start + work)) may not run through a block.
   const clear = (hour) => !hitsBlock(ctx.blocks, Math.max(t, hour * 60), stop.workMin);
+  const kept = ownHourIfUsable(ctx, stop, t, used1, used2, minSlot, clear);
+  if (kept != null) return kept;
   for (const hour of [h0 - 1, h0]) {
     if (hour * 60 >= minSlot && hourUsable(ctx, stop, hour, used1, used2) && t >= hour * 60 && t - hour * 60 <= ctx.bound && clear(hour)) return hour * 60;
   }
@@ -252,15 +365,70 @@ function pickHour(ctx, stop, t, used1, used2, minSlot) {
   return null;
 }
 
-/** One stop appended to a partial plan; null when that makes the plan infeasible. */
-function step(ctx, state, idx) {
+function drivePastUnlocatedBlocks(unlocatedBlocks, departMin, driveMin) {
+  let depart = departMin;
+  for (let attempt = 0; attempt <= unlocatedBlocks.length; attempt += 1) {
+    const blocked = unlocatedBlocks.find((u) => depart < u.endMin && depart + driveMin > u.startMin);
+    if (!blocked) break;
+    depart = blocked.endMin;
+  }
+  return depart;
+}
+
+function advancePlannerLocatedBlock(ctx, state, block, { allowLate = false } = {}) {
+  const d = ctx.leg[state.prev][block.legIdx];
+  const depart = drivePastUnlocatedBlocks(ctx.unlocatedBlocks, state.t, d);
+  const arrive = depart + d;
+  const targetStart = Number.isFinite(block.reminderStartMin) ? block.reminderStartMin : block.startMin;
+  if (!allowLate && arrive > targetStart + LOCATED_BLOCK_ARRIVAL_GRACE_MIN) return null;
+  const startAt = Math.max(arrive, targetStart);
+  const blockSpan = Number.isFinite(block.durationMinutes) && block.durationMinutes > 0
+    ? Math.min(block.durationMinutes, Math.max(1, block.endMin - block.startMin))
+    : Math.max(1, block.endMin - block.startMin);
+  const departAt = Math.max(block.endMin, startAt + blockSpan);
+  if (!allowLate && departAt > ctx.dayEndMin) return null;
+  if (!allowLate && ctx.maxReturnAtMin != null && departAt > ctx.maxReturnAtMin) return null;
+  return { ...state, t: departAt, prev: block.legIdx, drive: state.drive + d, locIdx: state.locIdx + 1 };
+}
+
+function canDrainPlannerLocated(ctx, state) {
+  let cur = state;
+  while (cur.locIdx < ctx.locatedBlocks.length) {
+    cur = advancePlannerLocatedBlock(ctx, cur, ctx.locatedBlocks[cur.locIdx]);
+    if (!cur) return false;
+  }
+  return true;
+}
+
+function advanceBeforeStop(ctx, state, idx, stop) {
+  let cur = state;
+  while (cur.locIdx < ctx.locatedBlocks.length) {
+    const b = ctx.locatedBlocks[cur.locIdx];
+    const dStop = ctx.leg[cur.prev][idx];
+    const arriveStop = (ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, dStop) : cur.t) + dStop;
+    const startAt = stop.movable
+      ? pickHour(ctx, stop, arriveStop, cur.used1, cur.used2, cur.lastSlot)
+      : (stop.slotStartMin < b.startMin ? stop.slotStartMin : null);
+    if (startAt != null) {
+      const finishStop = Math.max(arriveStop, startAt) + stop.workMin;
+      if (canDrainPlannerLocated(ctx, { ...cur, t: finishStop, prev: idx })) break;
+    }
+    cur = advancePlannerLocatedBlock(ctx, cur, b);
+    if (!cur) return null;
+  }
+  return cur;
+}
+
+/** Place stop `idx` directly from `cur` without advancing past more located blocks. */
+function stepAtState(ctx, cur, idx) {
   const stop = ctx.stops[idx];
-  const d = ctx.leg[state.prev][idx];
-  let t = state.t + d;
-  let { used1, used2 } = state;
+  const d = ctx.leg[cur.prev][idx];
+  const depart = ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, d) : cur.t;
+  let t = depart + d;
+  let { used1, used2 } = cur;
   let slot;
   if (stop.movable) {
-    slot = pickHour(ctx, stop, t, used1, used2, state.lastSlot);
+    slot = pickHour(ctx, stop, t, used1, used2, cur.lastSlot);
     if (slot == null) return null;
     const nextUsed = markHourOccupancy(used1, used2, hoursMask(slot / 60, widthHours(stop)), isShareableStop(stop), ctx.opts.maxPerHour);
     used1 = nextUsed.used1;
@@ -268,27 +436,83 @@ function step(ctx, state, idx) {
   } else {
     slot = stop.slotStartMin;
     // The route reads in hour order: a fixed stop may not follow a stop with a later hour.
-    if (slot < state.lastSlot) return null;
+    if (slot < cur.lastSlot) return null;
     if (t > slot + ctx.bound) return null;
     if (!fixedBlockOk(ctx, idx, Math.max(t, slot), stop.workMin)) return null;
   }
   if (t < slot) t = slot;
   t += stop.workMin;
   if (t > ctx.dayEndMin) return null;
-  // `home 6` early prune: cannot return to origin by returnByMin if service itself ends after returnByMin.
-  if (ctx.opts.returnByMin != null && t > ctx.opts.returnByMin) return null;
+  // `home 6` early prune: cannot return to origin by maxReturnAtMin if service itself ends after maxReturnAtMin.
+  if (ctx.maxReturnAtMin != null && t > ctx.maxReturnAtMin) return null;
   // A shift closes the day (closeByWork): a movable stop's simulated work ends by the close, however late in its hour
   // the van arrives. A fixed stop keeps its hour, and the current route is measured as it is (simulateCurrent).
   if (ctx.opts.closeByWork === true && stop.movable && t > ctx.opts.closeMin) return null;
-  return { t, prev: idx, drive: state.drive + d, used1, used2, slot, lastSlot: slot };
+  return { t, prev: idx, drive: cur.drive + d, used1, used2, slot, lastSlot: slot, locIdx: cur.locIdx };
+}
+
+/** One stop appended to a partial plan; null when that makes the plan infeasible. */
+function step(ctx, state, idx) {
+  const stop = ctx.stops[idx];
+  const cur = advanceBeforeStop(ctx, state, idx, stop);
+  return cur ? stepAtState(ctx, cur, idx) : null;
+}
+
+/** All feasible placements of `idx` across before/after remaining located reminders. */
+function stepChoices(ctx, state, idx) {
+  const stop = ctx.stops[idx];
+  if (!stop.movable || state.locIdx >= ctx.locatedBlocks.length) {
+    const one = step(ctx, state, idx);
+    return one ? [one] : [];
+  }
+  const choices = [];
+  let cur = state;
+  while (cur) {
+    const nextBlock = ctx.locatedBlocks[cur.locIdx];
+    const next = stepAtState(ctx, cur, idx);
+    if (next && (!nextBlock || next.slot < nextBlock.startMin) && canDrainPlannerLocated(ctx, next)) {
+      choices.push(next);
+    }
+    if (!nextBlock) break;
+    cur = advancePlannerLocatedBlock(ctx, cur, nextBlock);
+  }
+  return choices;
 }
 
 function startState(ctx) {
-  return { t: ctx.departureMin, prev: ctx.n, drive: 0, used1: ctx.fixedUsed1, used2: ctx.fixedUsed2, slot: null, lastSlot: -Infinity };
+  return { t: ctx.departureMin, prev: ctx.n, drive: 0, used1: ctx.fixedUsed1, used2: ctx.fixedUsed2, slot: null, lastSlot: -Infinity, locIdx: 0 };
+}
+
+function mergeFrontierChoice(nextByKey, item, idx, next) {
+  const key = `${next.locIdx}|${next.slot}`;
+  const prev = nextByKey.get(key);
+  if (prev && (next.drive > prev.state.drive || (next.drive === prev.state.drive && next.t >= prev.state.t))) return;
+  const slots = item.slots.slice();
+  slots[idx] = next.slot;
+  nextByKey.set(key, { state: next, slots });
+}
+
+function evaluateWithLocated(ctx, order) {
+  let frontier = [{ state: startState(ctx), slots: new Array(ctx.n) }];
+  for (const idx of order) {
+    const nextByKey = new Map();
+    for (const item of frontier) {
+      for (const next of stepChoices(ctx, item.state, idx)) mergeFrontierChoice(nextByKey, item, idx, next);
+    }
+    frontier = [...nextByKey.values()];
+    if (!frontier.length) return null;
+  }
+  let best = null;
+  for (const item of frontier) {
+    const plan = finish(ctx, item.state, order, item.slots);
+    if (plan && betterPlan(ctx, plan, best)) best = plan;
+  }
+  return best;
 }
 
 /** Full simulation of one order (array of stop indexes); null when infeasible. */
 function evaluate(ctx, order) {
+  if (ctx.locatedBlocks.length > 0) return evaluateWithLocated(ctx, order);
   let state = startState(ctx);
   const slots = new Array(ctx.n);
   for (const idx of order) {
@@ -299,16 +523,60 @@ function evaluate(ctx, order) {
   return finish(ctx, state, order, slots);
 }
 
-function finish(ctx, state, order, slots) {
-  const returnLeg = ctx.leg[state.prev][ctx.n];
-  const returnAtMin = state.t + returnLeg;
-  if (ctx.opts.returnByMin != null && returnAtMin > ctx.opts.returnByMin) return null;
+function verdictInputForCtx(ctx, planned, plannedOverlaps, movedHouseholds, budgetExceeded = false) {
   return {
-    driveMin: state.drive + returnLeg,
-    endMin: state.t,
+    ...ctx.opts, current: ctx.currentPlan, planned, currentOverlaps: ctx.currentOverlaps,
+    plannedOverlaps, movedHouseholds, budgetExceeded,
+  };
+}
+
+function attachEarliestLongSlots(ctx) {
+  if (!ctx.hasMixedMorning) return;
+  const start = startState(ctx);
+  ctx.earliestLongSlot = new Map(ctx.longIndices.map((i) => {
+    const first = step(ctx, start, i);
+    return [i, first ? first.slot : Infinity];
+  }));
+}
+
+function morningOrderPenaltyMin(ctx, slots) {
+  if (!ctx.hasMixedMorning) return 0;
+  let lateHours = 0;
+  for (const i of ctx.longIndices) {
+    const earliest = ctx.earliestLongSlot ? (ctx.earliestLongSlot.get(i) ?? Infinity) : Infinity;
+    if (slots[i] > earliest) lateHours += Math.floor((slots[i] - earliest) / 60);
+  }
+  return Math.min(MAX_LAWN_MORNING_PENALTY_MIN, lateHours * LAWN_MORNING_PENALTY_MIN);
+}
+
+function effectivePlanCost(plan) {
+  return plan.driveMin + (plan.morningPenaltyMin || 0);
+}
+
+function finish(ctx, state, order, slots) {
+  let cur = state;
+  while (cur.locIdx < ctx.locatedBlocks.length) {
+    cur = advancePlannerLocatedBlock(ctx, cur, ctx.locatedBlocks[cur.locIdx]);
+    if (!cur) return null;
+  }
+  const returnLeg = ctx.leg[cur.prev][ctx.n];
+  const retDepart = ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, returnLeg) : cur.t;
+  const returnAtMin = retDepart + returnLeg;
+  if (ctx.maxReturnAtMin != null && returnAtMin > ctx.maxReturnAtMin) return null;
+  const plan = {
+    driveMin: cur.drive + returnLeg,
+    morningPenaltyMin: morningOrderPenaltyMin(ctx, slots),
+    endMin: cur.t,
+    returnAtMin,
     order: order.slice(),
     slots: slots.slice(),
   };
+  if (ctx.overlapLimit != null) {
+    plan.overlaps = countIllegalOverlaps(ctx.stops, plan.slots, ctx.opts.maxPerHour, ctx.blockedHours);
+    plan.movedHouseholds = countMovedHouseholds(ctx.stops, plan.slots);
+    plan.verdict = evaluateVerdict(verdictInputForCtx(ctx, plan, plan.overlaps, plan.movedHouseholds));
+  }
+  return plan;
 }
 
 function changedCount(ctx, plan) {
@@ -328,54 +596,118 @@ function compareIds(ctx, a, b) {
   return 0;
 }
 
+function consumeIteration(ctx) {
+  ctx.iterations += 1;
+  if (ctx.iterations <= ctx.maxIterations) return true;
+  ctx.iterationLimitExceeded = true;
+  return false;
+}
+
+function compareDriveTieBreak(ctx, a, b) {
+  return (effectivePlanCost(a) - effectivePlanCost(b))
+    || (a.driveMin - b.driveMin)
+    || (a.endMin - b.endMin)
+    || (changedCount(ctx, a) - changedCount(ctx, b))
+    || compareIds(ctx, a, b);
+}
+
+function compareOverlapPlans(ctx, a, b) {
+  if (a.verdict.accepted !== b.verdict.accepted) return a.verdict.accepted ? -1 : 1;
+  if (!a.verdict.accepted) {
+    const overHh = (p) => Math.max(0, p.movedHouseholds - ctx.opts.maxMovedHouseholdsPerOverlap * Math.max(0, ctx.currentOverlaps - p.overlaps));
+    return (a.overlaps - b.overlaps)
+      || (Math.max(0, a.driveMin - ctx.overlapLimit) - Math.max(0, b.driveMin - ctx.overlapLimit))
+      || (overHh(a) - overHh(b)) || (a.movedHouseholds - b.movedHouseholds) || compareDriveTieBreak(ctx, a, b);
+  }
+  if (a.overlaps !== b.overlaps) return a.overlaps - b.overlaps;
+  const driveA = a.verdict.reason === 'accepted';
+  if (driveA !== (b.verdict.reason === 'accepted')) return driveA ? -1 : 1;
+  if (driveA) return compareDriveTieBreak(ctx, a, b);
+  return (a.movedHouseholds - b.movedHouseholds) || (changedCount(ctx, a) - changedCount(ctx, b))
+    || (Math.round(a.driveMin) - Math.round(b.driveMin)) || compareDriveTieBreak(ctx, a, b);
+}
+
 /** Negative when plan a beats plan b. */
 function comparePlans(ctx, a, b) {
+  if (ctx.overlapLimit != null) return compareOverlapPlans(ctx, a, b);
   if (ctx.packLimit != null) {
     const overA = a.driveMin > ctx.packLimit;
     const overB = b.driveMin > ctx.packLimit;
     if (overA !== overB) return overA ? 1 : -1;
     if (a.endMin !== b.endMin) return a.endMin - b.endMin;
+  } else if (ctx.qualifyDriveLimit != null) {
+    // Never let the soft morning preference discard a route that clears the savings floor.
+    const qualA = a.driveMin <= ctx.qualifyDriveLimit;
+    const qualB = b.driveMin <= ctx.qualifyDriveLimit;
+    if (qualA !== qualB) return qualA ? -1 : 1;
   }
-  if (a.driveMin !== b.driveMin) return a.driveMin - b.driveMin;
-  if (a.endMin !== b.endMin) return a.endMin - b.endMin;
-  const changed = changedCount(ctx, a) - changedCount(ctx, b);
-  if (changed !== 0) return changed;
-  return compareIds(ctx, a, b);
+  return compareDriveTieBreak(ctx, a, b);
 }
 
 function betterPlan(ctx, candidate, best) {
   return !best || comparePlans(ctx, candidate, best) < 0;
 }
 
-/** Every order, depth first. A prefix is pruned when it is infeasible or already drives more than the best plan. */
+function searchDriveCap(ctx, best) {
+  if (ctx.overlapLimit != null) {
+    if (best?.verdict?.reason === 'accepted' && best.overlaps <= ctx.fixedOverlaps) {
+      return Math.min(ctx.currentDriveMin - ctx.opts.minSavingMin, effectivePlanCost(best));
+    }
+    return ctx.overlapLimit;
+  }
+  if (ctx.packLimit != null) return ctx.packLimit;
+  if (!best) return Infinity;
+  const eff = effectivePlanCost(best);
+  if (ctx.qualifyDriveLimit != null && best.driveMin <= ctx.qualifyDriveLimit) {
+    return Math.min(ctx.qualifyDriveLimit, eff);
+  }
+  return eff;
+}
+
+function shouldPruneOverlapBranch(ctx, best, nextDrive, movedHh) {
+  if (ctx.overlapLimit == null || nextDrive <= ctx.currentDriveMin - ctx.opts.minSavingMin) return false;
+  if (movedHh > ctx.maxOverlapClearHouseholds) return true;
+  return Boolean(best?.verdict?.accepted && best.overlaps <= ctx.fixedOverlaps && movedHh > best.movedHouseholds);
+}
+
+/** Every order, depth first. Prunes infeasible, over-cap, or over-iteration prefixes. */
 function exhaustiveSearch(ctx) {
   let best = null;
   const order = [];
   const slots = new Array(ctx.n);
   const taken = new Array(ctx.n).fill(false);
-  const visit = (state) => {
+  const hhCounts = new Array(ctx.householdCount).fill(0);
+  const expand = (state, movedHh, idx, cap) => {
+    for (const next of stepChoices(ctx, state, idx)) {
+      if (next.drive > cap) continue;
+      const moved = next.slot !== ctx.stops[idx].slotStartMin;
+      const hh = ctx.stopHouseholdIdx[idx];
+      const nextMovedHh = moved && hhCounts[hh] === 0 ? movedHh + 1 : movedHh;
+      if (shouldPruneOverlapBranch(ctx, best, next.drive, nextMovedHh)) continue;
+      if (moved) hhCounts[hh] += 1;
+      taken[idx] = true;
+      order.push(idx);
+      slots[idx] = next.slot;
+      visit(next, nextMovedHh);
+      order.pop();
+      taken[idx] = false;
+      if (moved) hhCounts[hh] -= 1;
+    }
+  };
+  function visit(state, movedHh) {
+    if (ctx.iterationLimitExceeded || !consumeIteration(ctx)) return;
     if (order.length === ctx.n) {
       const plan = finish(ctx, state, order, slots);
       if (plan && betterPlan(ctx, plan, best)) best = plan;
       return;
     }
-    for (let idx = 0; idx < ctx.n; idx += 1) {
-      if (taken[idx]) continue;
-      const next = step(ctx, state, idx);
-      // Strictly more: an equal prefix can still tie on drive and win on the later tie-breaks.
-      // The pack objective prunes at its drive limit; the live rule at the best plan's drive.
-      const cap = ctx.packLimit != null ? ctx.packLimit : (best ? best.driveMin : Infinity);
-      if (!next || next.drive > cap) continue;
-      taken[idx] = true;
-      order.push(idx);
-      slots[idx] = next.slot;
-      visit(next);
-      order.pop();
-      taken[idx] = false;
+    const cap = searchDriveCap(ctx, best);
+    for (let idx = 0; idx < ctx.n && !ctx.iterationLimitExceeded; idx += 1) {
+      if (!taken[idx]) expand(state, movedHh, idx, cap);
     }
-  };
-  visit(startState(ctx));
-  return best;
+  }
+  visit(startState(ctx), 0);
+  return ctx.iterationLimitExceeded ? null : best;
 }
 
 function* neighbours(order) {
@@ -395,13 +727,15 @@ function* neighbours(order) {
   }
 }
 
-/** First-improvement descent from one starting order; null when the start is infeasible. */
+/** First-improvement descent from one starting order; null when the start is infeasible or budget runs out. */
 function descend(ctx, startOrder) {
+  if (ctx.iterationLimitExceeded || !consumeIteration(ctx)) return null;
   let best = evaluate(ctx, startOrder);
   if (!best) return null;
   for (let pass = 0; pass < MAX_LOCAL_PASSES; pass += 1) {
     let improved = false;
     for (const candidate of neighbours(best.order)) {
+      if (ctx.iterationLimitExceeded || !consumeIteration(ctx)) return null;
       const plan = evaluate(ctx, candidate);
       if (plan && comparePlans(ctx, plan, best) < 0) {
         best = plan;
@@ -467,6 +801,7 @@ function greedyFeasibleOrder(ctx) {
 }
 
 function evaluatePartial(ctx, partialOrder) {
+  if (ctx.iterationLimitExceeded || !consumeIteration(ctx)) return null;
   let state = startState(ctx);
   for (const idx of partialOrder) {
     state = step(ctx, state, idx);
@@ -477,13 +812,15 @@ function evaluatePartial(ctx, partialOrder) {
 
 function localSearch(ctx) {
   const starts = [ctx.baseOrder, nearestNeighbourOrder(ctx)];
-  if (ctx.opts.maxPerHour > 1) {
+  if (ctx.opts.maxPerHour > 1 || ctx.overlapLimit != null) {
     const greedy = greedyFeasibleOrder(ctx);
+    if (ctx.iterationLimitExceeded) return null;
     if (greedy) starts.push(greedy);
   }
   let best = null;
   for (const start of starts) {
     const plan = descend(ctx, start);
+    if (ctx.iterationLimitExceeded) return null;
     if (plan && betterPlan(ctx, plan, best)) best = plan;
   }
   return best;
@@ -492,24 +829,35 @@ function localSearch(ctx) {
 /** The day as it stands: every stop fixed at its slot, slot order, lateness allowed and reported. */
 /** The day as it stands, visited in `order` (stop indexes): every stop fixed at its slot, lateness reported. */
 function simulateCurrent(ctx, order) {
-  let t = ctx.departureMin;
-  let prev = ctx.n;
-  let drive = 0;
+  let cur = { t: ctx.departureMin, prev: ctx.n, drive: 0, locIdx: 0 };
   const late = [];
   for (const idx of order) {
     const stop = ctx.stops[idx];
-    const d = ctx.leg[prev][idx];
-    drive += d;
-    t += d;
-    const over = t - (stop.slotStartMin + ctx.bound);
+    while (cur.locIdx < ctx.locatedBlocks.length) {
+      const b = ctx.locatedBlocks[cur.locIdx];
+      // Baseline diagnostic stays in chronological order to match simulateArrivalRoute(reportLate: true).
+      if (stop.slotStartMin < b.startMin) break;
+      cur = advancePlannerLocatedBlock(ctx, cur, b, { allowLate: true });
+    }
+    const d = ctx.leg[cur.prev][idx];
+    const depart = ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, d) : cur.t;
+    cur.drive += d;
+    cur.t = depart + d;
+    const over = cur.t - (stop.slotStartMin + ctx.bound);
     if (over > 0) late.push({ id: stop.id, lateMin: over });
-    if (t < stop.slotStartMin) t = stop.slotStartMin;
-    t += stop.workMin;
-    prev = idx;
+    if (cur.t < stop.slotStartMin) cur.t = stop.slotStartMin;
+    cur.t += stop.workMin;
+    cur.prev = idx;
   }
+  while (cur.locIdx < ctx.locatedBlocks.length) {
+    cur = advancePlannerLocatedBlock(ctx, cur, ctx.locatedBlocks[cur.locIdx], { allowLate: true });
+  }
+  const returnLeg = ctx.leg[cur.prev][ctx.n];
+  const retDepart = ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, returnLeg) : cur.t;
   return {
-    driveMin: drive + ctx.leg[prev][ctx.n],
-    endMin: t,
+    driveMin: cur.drive + returnLeg,
+    endMin: cur.t,
+    returnAtMin: retDepart + returnLeg,
     order: order.map((i) => ctx.stops[i].id),
     slots: Object.fromEntries(ctx.stops.map((s) => [s.id, s.slotStartMin])),
     late,
@@ -549,6 +897,7 @@ function describePlan(ctx, plan) {
   return {
     driveMin: plan.driveMin,
     endMin: plan.endMin,
+    returnAtMin: plan.returnAtMin,
     order: plan.order.map((i) => ctx.stops[i].id),
     slots: Object.fromEntries(ctx.stops.map((s, i) => [s.id, plan.slots[i]])),
   };
@@ -560,10 +909,59 @@ function slotChanges(ctx, plan) {
     .filter((c) => c.fromMin !== c.toMin);
 }
 
-function decide(current, best, minSavingMin) {
-  if (!best) return { accepted: false, reason: 'no_feasible_order' };
-  if (best.driveMin <= current.driveMin - minSavingMin) return { accepted: true, reason: 'accepted' };
+/** Bounded end-of-day cap: at most +maxExtra later capped by limit, never stricter than current. */
+function boundedEndCap(cur, maxExtra, limit) {
+  if (cur == null) return limit ?? null;
+  const target = limit != null ? Math.min(cur + maxExtra, limit) : cur + maxExtra;
+  return Math.max(cur, target);
+}
+
+const computeOverlapMaxServiceEndMin = (cur, { overlapClearMaxExtraEndMin, closeMin } = {}) => boundedEndCap(cur, overlapClearMaxExtraEndMin ?? OVERLAP_CLEAR_MAX_EXTRA_END_MIN, closeMin);
+const computeOverlapMaxReturnAtMin = (cur, { overlapClearMaxExtraEndMin, returnByMin } = {}) => boundedEndCap(cur, overlapClearMaxExtraEndMin ?? OVERLAP_CLEAR_MAX_EXTRA_END_MIN, returnByMin);
+
+function overlapEndCapsOk(current, planned, opts) {
+  if (planned.endMin > computeOverlapMaxServiceEndMin(current.endMin, opts)) return false;
+  if (planned.returnAtMin != null) {
+    const maxReturn = computeOverlapMaxReturnAtMin(current.returnAtMin ?? null, opts);
+    return maxReturn == null || planned.returnAtMin <= maxReturn;
+  }
+  return opts.returnByMin == null || planned.endMin <= opts.returnByMin;
+}
+
+function clearsOverlapWithinBounds(args) {
+  const { current, planned, currentOverlaps, plannedOverlaps, movedHouseholds = 0, overlapClearAllowanceMin } = args;
+  const maxHh = args.maxMovedHouseholdsPerOverlap === undefined ? OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP : args.maxMovedHouseholdsPerOverlap;
+  const removed = currentOverlaps - plannedOverlaps;
+  if (overlapClearAllowanceMin == null || currentOverlaps <= 0 || removed <= 0) return false;
+  if (planned.driveMin > current.driveMin + overlapClearAllowanceMin) return false;
+  if (maxHh != null && movedHouseholds > maxHh * removed) return false;
+  return overlapEndCapsOk(current, planned, args);
+}
+
+/** Unified acceptance rule: drop overlaps within hard caps, or keep overlaps equal with >= minSavingMin saved. */
+function evaluateVerdict(args) {
+  const { current, planned, minSavingMin, currentOverlaps = 0, plannedOverlaps = 0, returnByMin = null, budgetExceeded = false } = args;
+  if (budgetExceeded) return { accepted: false, reason: 'search_budget_exceeded' };
+  if (!planned) return { accepted: false, reason: 'no_feasible_order' };
+  if (plannedOverlaps > currentOverlaps) return { accepted: false, reason: 'overlaps_increased' };
+  const returnOk = returnByMin == null || planned.returnAtMin == null || planned.returnAtMin <= returnByMin;
+  if (current.driveMin - planned.driveMin >= minSavingMin && planned.endMin <= current.endMin && returnOk) {
+    return { accepted: true, reason: 'accepted' };
+  }
+  if (clearsOverlapWithinBounds(args)) return { accepted: true, reason: 'overlap_cleared' };
   return { accepted: false, reason: 'saving_below_floor' };
+}
+
+function searchBestPlan(ctx) {
+  const run = () => (ctx.n <= ctx.opts.exactLimit ? exhaustiveSearch(ctx) : localSearch(ctx));
+  if (ctx.overlapLimit == null) return run();
+  ctx.preferOwnHour = true;
+  const keepBest = run();
+  if (ctx.iterationLimitExceeded) return null;
+  ctx.preferOwnHour = false;
+  const flexBest = run();
+  if (ctx.iterationLimitExceeded) return null;
+  return !keepBest || (flexBest && betterPlan(ctx, flexBest, keepBest)) ? flexBest : keepBest;
 }
 
 /**
@@ -575,19 +973,40 @@ function decide(current, best, minSavingMin) {
 function planDay({ stops, origin, departureMin, legMin, options = {} }) {
   const ctx = buildContext(stops, origin, departureMin, legMin, options);
   const current = chooseCurrent(ctx, options.baselines);
-  ctx.dayEndMin = current.endMin;
+  const currentOverlaps = countIllegalOverlaps(stops, current.slots, ctx.opts.maxPerHour, ctx.blockedHours);
+  const fixedOverlaps = countIllegalOverlaps(stops.filter((s) => !s.movable), current.slots, ctx.opts.maxPerHour, ctx.blockedHours);
+  Object.assign(ctx, {
+    currentPlan: current, currentDriveMin: current.driveMin, currentOverlaps, fixedOverlaps,
+    dayEndMin: current.endMin, maxReturnAtMin: ctx.opts.returnByMin,
+  });
+  if (ctx.opts.overlapClearAllowanceMin != null && currentOverlaps > fixedOverlaps) {
+    ctx.overlapLimit = current.driveMin + ctx.opts.overlapClearAllowanceMin;
+    ctx.maxOverlapClearHouseholds = ctx.opts.maxMovedHouseholdsPerOverlap * (currentOverlaps - fixedOverlaps);
+    ctx.dayEndMin = computeOverlapMaxServiceEndMin(current.endMin, ctx.opts);
+    ctx.maxReturnAtMin = computeOverlapMaxReturnAtMin(current.returnAtMin, ctx.opts);
+  }
   if (ctx.opts.packAllowanceMin != null) ctx.packLimit = current.driveMin + ctx.opts.packAllowanceMin;
-  const found = ctx.n <= ctx.opts.exactLimit ? exhaustiveSearch(ctx) : localSearch(ctx);
+  else ctx.qualifyDriveLimit = current.driveMin - ctx.opts.minSavingMin;
+  attachEarliestLongSlots(ctx);
+  const found = searchBestPlan(ctx);
   const best = found ? describePlan(ctx, found) : null;
-  const verdict = decide(current, best, ctx.opts.minSavingMin);
+  const plannedOverlaps = best ? countIllegalOverlaps(stops, best.slots, ctx.opts.maxPerHour, ctx.blockedHours) : currentOverlaps;
+  const movedHouseholds = best ? countMovedHouseholds(stops, best.slots) : 0;
+  const verdict = evaluateVerdict(verdictInputForCtx(ctx, best, plannedOverlaps, movedHouseholds, ctx.iterationLimitExceeded));
   return {
     current,
     best,
     ...verdict,
+    currentOverlaps, plannedOverlaps, movedHouseholds, searchIterations: ctx.iterations,
     savedMin: best ? current.driveMin - best.driveMin : 0,
     grandfathered: [...ctx.grandfathered].sort((a, b) => a - b).map((i) => ctx.stops[i].id),
     changes: found && verdict.accepted ? slotChanges(ctx, found) : [],
   };
 }
 
-module.exports = { planDay, DEFAULT_OPTIONS };
+module.exports = {
+  planDay, DEFAULT_OPTIONS, LAWN_MORNING_PENALTY_MIN, MAX_LAWN_MORNING_PENALTY_MIN,
+  OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN, OVERLAP_CLEAR_MAX_EXTRA_END_MIN,
+  OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP, countIllegalOverlaps, countMovedHouseholds,
+  computeOverlapMaxServiceEndMin, computeOverlapMaxReturnAtMin, evaluateVerdict,
+};

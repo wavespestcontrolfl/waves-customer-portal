@@ -13,6 +13,92 @@ import '../glass/glass-theme.css';
 // cover without forcing another biometric prompt. Cold launches and returns
 // past this window always require fresh biometric authentication.
 export const UNLOCK_GRACE_MS = 5 * 60 * 1000;
+export const UNLOCK_GRACE_STORAGE_KEY = 'waves_biometric_unlocked_at';
+
+function nowMono() {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : null;
+}
+
+function readSavedUnlockWall(graceMs) {
+  if (!(graceMs > 0)) return 0;
+  try {
+    const raw = sessionStorage.getItem(UNLOCK_GRACE_STORAGE_KEY);
+    if (!raw) return 0;
+    const wall = Number(JSON.parse(raw)?.wall);
+    const elapsed = Date.now() - wall;
+    if (Number.isFinite(wall) && wall > 0 && elapsed >= 0 && elapsed < graceMs) return wall;
+    sessionStorage.removeItem(UNLOCK_GRACE_STORAGE_KEY);
+    return 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeSavedUnlockWall(wall) {
+  try { sessionStorage.setItem(UNLOCK_GRACE_STORAGE_KEY, JSON.stringify({ wall })); } catch { /* storage blocked */ }
+}
+
+function clearSavedUnlockWall() {
+  try { sessionStorage.removeItem(UNLOCK_GRACE_STORAGE_KEY); } catch { /* storage blocked */ }
+}
+
+function initialUnlockWall(graceMs) {
+  if (!isNativeApp()) return 0;
+  if (!hasSessionToken()) { clearSavedUnlockWall(); return 0; }
+  return readSavedUnlockWall(graceMs);
+}
+
+function clearUnlockAnchors(wallRef, monoRef, timerRef) {
+  if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+  wallRef.current = 0;
+  monoRef.current = null;
+  clearSavedUnlockWall();
+}
+
+function armUnlockGrace(wall, graceMs, wallRef, monoRef, timerRef, { persist = true } = {}) {
+  if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+  const elapsed = Math.max(0, Date.now() - wall);
+  const mono = nowMono();
+  wallRef.current = wall;
+  monoRef.current = mono !== null ? mono - elapsed : null;
+  if (persist) writeSavedUnlockWall(wall);
+  const remaining = graceMs - elapsed;
+  if (remaining > 0) {
+    timerRef.current = setTimeout(() => clearUnlockAnchors(wallRef, monoRef, timerRef), remaining);
+  } else {
+    clearUnlockAnchors(wallRef, monoRef, timerRef);
+  }
+}
+
+function initialUnlockMono(initialWall) {
+  if (!initialWall) return null;
+  const mono = nowMono();
+  return mono !== null ? mono - Math.max(0, Date.now() - initialWall) : null;
+}
+
+function useClearGraceOnSignOut(auth, wallRef, monoRef, timerRef) {
+  useEffect(() => {
+    if (auth && !auth.isAuthenticated && !auth.loading) {
+      clearUnlockAnchors(wallRef, monoRef, timerRef);
+    }
+  }, [auth, wallRef, monoRef, timerRef]);
+}
+
+function isWithinGraceWindow({ graceMs, needsPhoneCode, wall, mono }) {
+  const monoNow = nowMono();
+  const wallElapsed = Date.now() - wall;
+  const monoElapsed = monoNow !== null && mono !== null ? monoNow - mono : -1;
+  return graceMs > 0
+    && !needsPhoneCode
+    && wall > 0
+    && monoElapsed >= 0
+    && wallElapsed >= 0
+    && wallElapsed < graceMs
+    && monoElapsed < graceMs
+    && (wallElapsed + 2000) >= monoElapsed;
+}
 
 export const BiometricLockContext = createContext(false);
 
@@ -64,6 +150,10 @@ const LOCK_KEYFRAMES = `
 }
 `;
 
+// Transparent cutout UI logo (not /waves-logo-512.png, which is the opaque
+// brand-blue square PWA launcher tile).
+const LOCK_LOGO_SRC = '/waves-logo-ui.png';
+
 // How long a camera / photo picker the app opened may excuse a hidden document if
 // it never reports back (older iOS has no `cancel` event).
 const PICKER_GRACE_MS = 3 * 60 * 1000;
@@ -81,7 +171,8 @@ const PICKER_GRACE_MS = 3 * 60 * 1000;
  * token pages (/pay, /report, …) are never gated.
  */
 export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
-  const [locked, setLocked] = useState(() => isNativeApp() && hasSessionToken());
+  const [initialWall] = useState(() => initialUnlockWall(graceMs));
+  const [locked, setLocked] = useState(() => isNativeApp() && hasSessionToken() && !initialWall);
   const [checking, setChecking] = useState(false);
   // Face ID / biometrics cannot run in this app build: the lock offers the
   // phone number code sign-in instead (owner 11-26). It never opens without a check.
@@ -96,10 +187,10 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
   // dismisses, which would otherwise re-trigger another prompt indefinitely.
   const promptInFlightRef = useRef(false); // a biometric prompt is currently showing
   const suppressStateRef = useRef(false);  // ignore app-state churn our own prompt causes
-  const lockedRef = useRef(false);         // latest lock state for the stable listener closure
+  const lockedRef = useRef(locked);        // latest lock state for the stable listener closure
   const needsPhoneCodeRef = useRef(false); // latest phone-code fallback state
-  const lastUnlockedAtRef = useRef(0);     // wall-clock timestamp of last successful unlock (covers sleep)
-  const lastUnlockedMonoRef = useRef(null); // monotonic timestamp of last unlock (guards against clock rollbacks)
+  const lastUnlockedAtRef = useRef(initialWall); // wall-clock timestamp of last successful unlock (covers sleep)
+  const lastUnlockedMonoRef = useRef(initialUnlockMono(initialWall)); // monotonic timestamp of last unlock (guards against clock rollbacks)
   const graceTimerRef = useRef(null);      // invalidates unlock anchors as soon as graceMs elapses
   const suppressTimerRef = useRef(null);   // pending timer that clears suppressStateRef
   // Our own camera / photo picker (the native camera sheet or an <input type="file">,
@@ -126,7 +217,11 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
   const pickerOpen = () => Date.now() < pickerOpenUntilRef.current;
 
   const attempt = useCallback(async () => {
-    if (!isNativeApp() || !hasSessionToken()) { setLocked(false); return; }
+    if (!isNativeApp() || !hasSessionToken()) {
+      clearUnlockAnchors(lastUnlockedAtRef, lastUnlockedMonoRef, graceTimerRef);
+      setLocked(false);
+      return;
+    }
     // Never run two prompts at once — without this, the foreground event from the
     // biometric sheet's own dismissal re-enters attempt() and Face ID loops forever.
     if (promptInFlightRef.current) return;
@@ -153,22 +248,10 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
       setNeedsPhoneCode(phoneCode);
       needsPhoneCodeRef.current = phoneCode;
       const unlocked = ok === true && stillForeground;
-      if (graceTimerRef.current) { clearTimeout(graceTimerRef.current); graceTimerRef.current = null; }
       if (unlocked) {
-        lastUnlockedAtRef.current = Date.now();
-        lastUnlockedMonoRef.current = typeof performance !== 'undefined' && typeof performance.now === 'function'
-          ? performance.now()
-          : null;
-        if (graceMs > 0) {
-          graceTimerRef.current = setTimeout(() => {
-            lastUnlockedAtRef.current = 0;
-            lastUnlockedMonoRef.current = null;
-            graceTimerRef.current = null;
-          }, graceMs);
-        }
+        armUnlockGrace(Date.now(), graceMs, lastUnlockedAtRef, lastUnlockedMonoRef, graceTimerRef);
       } else {
-        lastUnlockedAtRef.current = 0;
-        lastUnlockedMonoRef.current = null;
+        clearUnlockAnchors(lastUnlockedAtRef, lastUnlockedMonoRef, graceTimerRef);
       }
       setLocked(!unlocked);
       lockedRef.current = !unlocked;
@@ -188,6 +271,7 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
   // reload cannot land back on this lock), then open the code sign-in.
   const usePhoneCode = useCallback(async () => {
     setSigningOut(true);
+    clearUnlockAnchors(lastUnlockedAtRef, lastUnlockedMonoRef, graceTimerRef);
     try {
       if (auth?.logout) {
         await auth.logout();
@@ -198,6 +282,9 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
     } catch { /* the sign-in page still opens */ }
     window.location.assign('/login');
   }, [auth]);
+
+  // Clear persisted unlock grace immediately when a session signs out.
+  useClearGraceOnSignOut(auth, lastUnlockedAtRef, lastUnlockedMonoRef, graceTimerRef);
 
   // Keep lockedRef in sync so the (stable) appStateChange listener reads current state.
   useEffect(() => { lockedRef.current = locked; }, [locked]);
@@ -214,32 +301,11 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
 
   useEffect(() => {
     if (!isNativeApp()) return undefined;
-    attempt();
+    if (lockedRef.current || !lastUnlockedAtRef.current) attempt();
+    else armUnlockGrace(lastUnlockedAtRef.current, graceMs, lastUnlockedAtRef, lastUnlockedMonoRef, graceTimerRef, { persist: false });
     const withinGrace = () => {
-      const monoNow = typeof performance !== 'undefined' && typeof performance.now === 'function'
-        ? performance.now()
-        : null;
-      const wallElapsed = Date.now() - lastUnlockedAtRef.current;
-      const monoElapsed = monoNow !== null && lastUnlockedMonoRef.current !== null
-        ? monoNow - lastUnlockedMonoRef.current
-        : -1;
-      // Require BOTH clocks to agree and stay inside graceMs: wall clock covers
-      // device sleep where performance.now() may pause, while monotonic clock
-      // prevents a backward wall-clock adjustment from reviving an expired window.
-      // Fail closed if elapsed time is uncertain or rolled back, and clear both
-      // anchors permanently once expired so later clock edits cannot revive grace.
-      const ok = graceMs > 0
-        && !needsPhoneCodeRef.current
-        && lastUnlockedAtRef.current > 0
-        && monoElapsed >= 0
-        && wallElapsed >= 0
-        && wallElapsed < graceMs
-        && monoElapsed < graceMs
-        && (wallElapsed + 2000) >= monoElapsed;
-      if (!ok) {
-        lastUnlockedAtRef.current = 0;
-        lastUnlockedMonoRef.current = null;
-      }
+      const ok = isWithinGraceWindow({ graceMs, needsPhoneCode: needsPhoneCodeRef.current, wall: lastUnlockedAtRef.current, mono: lastUnlockedMonoRef.current });
+      if (!ok) clearUnlockAnchors(lastUnlockedAtRef, lastUnlockedMonoRef, graceTimerRef);
       return ok;
     };
     // Clear the app-switcher privacy cover immediately when returning within
@@ -305,6 +371,7 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
     document.addEventListener('change', onPickerDone, true);
     document.addEventListener('cancel', onPickerDone, true);
     document.addEventListener(NATIVE_PICKER_EVENT, onNativePicker);
+    let active = true;
     let listener;
     import('@capacitor/app')
       .then(({ App }) => App.addListener('appStateChange', ({ isActive }) => {
@@ -325,15 +392,22 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
           // from the OS app-switcher snapshot.
           setLocked(true);
           lockedRef.current = true;
+          withinGrace();
           if (pickerOpen()) {
             unlockAfterPickerRef.current = true;
             resignedSincePickerRef.current = true;
           }
+        } else {
+          clearUnlockAnchors(lastUnlockedAtRef, lastUnlockedMonoRef, graceTimerRef);
         }
       }))
-      .then((l) => { listener = l; })
+      .then((l) => {
+        if (!active) { try { l?.remove?.(); } catch { /* noop */ } return; }
+        listener = l;
+      })
       .catch(() => {});
     return () => {
+      active = false;
       document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener('click', onPickerOpen, true);
       document.removeEventListener('change', onPickerDone, true);
@@ -431,7 +505,7 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
             }}
           >
             <img
-              src="/waves-logo-512.png"
+              src={LOCK_LOGO_SRC}
               alt=""
               width={230}
               height={230}

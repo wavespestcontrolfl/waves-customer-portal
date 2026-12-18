@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
-// Waves Chat pill: the one floating pill on the customer portal. With
-// Messages offered it opens the Waves Chat sheet, the customer's thread with
-// the office, with the message box ready; with Messages off, or for a
-// cancelled or contact session, there is no pill. Photo ID is not behind it.
-// An unread answer shows on the pill.
+// The floating gold Waves Chat pill was retired after #9198 turned Messages
+// into a read-only archive. Past Messages stays readable from the More menu,
+// while the floating pill never renders for any session.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { BrowserRouter } from 'react-router-dom';
@@ -55,7 +53,6 @@ const notFound = () => Object.assign(new Error('Not found'), { status: 404 });
 const messagesOn = (count = 0) => api.getPortalMessagesUnread.mockResolvedValue({ count });
 const messagesOff = () => api.getPortalMessagesUnread.mockRejectedValue(notFound());
 const photoIdOn = () => api.getPhotoIds.mockResolvedValue({ items: [] });
-const photoIdOff = () => api.getPhotoIds.mockRejectedValue(notFound());
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -91,74 +88,32 @@ async function renderHome() {
   render(<BrowserRouter><PortalPage /></BrowserRouter>);
   await screen.findByText(/hello pat/i);
 }
-async function openChat() {
-  await renderHome();
-  const pill = await screen.findByRole('button', { name: /^Waves Chat/ });
-  pill.focus(); // a real tap or key press focuses the pill first
-  fireEvent.click(pill);
-  return { pill, sheet: await screen.findByRole('dialog', { name: 'Waves Chat' }) };
-}
 
-describe('Waves Chat pill with Messages offered', () => {
-  beforeEach(() => { messagesOn(); photoIdOn(); });
+describe('Retired floating Waves Chat pill', () => {
+  beforeEach(() => { messagesOn(2); photoIdOn(); });
 
-  it('opens the thread in a sheet with no menu, hides the compose box, and closing returns focus to the pill', async () => {
-    const { pill, sheet } = await openChat();
-    expect(await within(sheet).findByText('Your visit is set for Thursday.')).toBeInTheDocument();
-    expect(within(sheet).getByRole('heading', { name: 'Waves Chat' })).toBeInTheDocument();
-    expect(within(sheet).queryByRole('textbox')).toBeNull();
-    expect(within(sheet).getByRole('link', { name: 'Text Waves' })).toHaveAttribute('href', 'sms:+19412975749');
-    expect(within(sheet).getByRole('link', { name: 'Call (941) 297-5749' })).toHaveAttribute('href', 'tel:+19412975749');
-    expect(within(sheet).getByRole('link', { name: 'Email Us' })).toHaveAttribute('href', 'mailto:contact@wavespestcontrol.com');
-    // Photo ID is not offered from the pill, and the page behind stays where it was.
-    expect(within(sheet).queryByText(/Photo ID/)).toBeNull();
-    expect(window.location.search).toBe('');
-
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Close chat' }));
-    expect(screen.queryByRole('dialog', { name: 'Waves Chat' })).toBeNull();
-    expect(pill).toHaveFocus();
-  });
-
-  it('a new empty chat directs the customer to text, call, or email without a compose box', async () => {
-    api.getPortalMessages.mockResolvedValue({ messages: [], hasMore: false, unread: 0 });
-    const { sheet } = await openChat();
-    expect(await within(sheet).findByText('Hi Pat, need anything?')).toBeInTheDocument();
-    expect(within(sheet).queryByRole('textbox')).toBeNull();
-    expect(within(sheet).getByRole('link', { name: 'Text Waves' })).toHaveAttribute('href', 'sms:+19412975749');
-    expect(api.sendPortalMessage).not.toHaveBeenCalled();
-  });
-
-  it('a session switch while the sheet is open reloads the thread for the new account', async () => {
-    const view = render(<BrowserRouter><PortalPage /></BrowserRouter>);
-    await screen.findByText(/hello pat/i);
-    fireEvent.click(await screen.findByRole('button', { name: /^Waves Chat/ }));
-    const before = await screen.findByRole('dialog', { name: 'Waves Chat' });
-    await within(before).findByText('Your visit is set for Thursday.');
-
-    api.getPortalMessages.mockResolvedValue({
-      messages: [{ id: 'w9', from: 'waves', body: 'Second account thread.', createdAt: '2026-11-03T17:00:00.000Z' }],
-      hasMore: false,
-      unread: 0,
-    });
-    auth.epoch = 1;
-    view.rerender(<BrowserRouter><PortalPage /></BrowserRouter>);
-    const after = await screen.findByRole('dialog', { name: 'Waves Chat' });
-    expect(await within(after).findByText('Second account thread.')).toBeInTheDocument();
-    expect(within(after).queryByText('Your visit is set for Thursday.')).toBeNull();
-    expect(within(after).queryByRole('textbox')).toBeNull();
-  });
-
-  it('shows an unread answer on the pill and clears it once the sheet has shown it', async () => {
-    messagesOn(2);
+  it('does not render a floating Waves Chat pill even when Messages and Photo ID are offered', async () => {
     await renderHome();
-    const pill = await screen.findByRole('button', { name: 'Waves Chat, 2 unread messages' });
-    fireEvent.click(pill);
+    await waitFor(() => expect(api.getPortalMessagesUnread).toHaveBeenCalled());
+    await waitFor(() => expect(api.getPhotoIds).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: /^Waves Chat/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Help/ })).toBeNull();
+  });
+
+  it('keeps past Messages readable from the More menu without a compose box', async () => {
+    await renderHome();
+    fireEvent.click(await screen.findByRole('button', { name: /2 unread messages.*More/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'More navigation' });
+    fireEvent.click(await within(sheet).findByRole('button', { name: /Messages/ }));
+    expect(await screen.findByText('Your visit is set for Thursday.')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Text Waves' })).toHaveAttribute('href', 'sms:+19412975749');
+    expect(screen.getByRole('link', { name: 'Call (941) 297-5749' })).toHaveAttribute('href', 'tel:+19412975749');
     await waitFor(() => expect(api.markPortalMessagesRead).toHaveBeenCalledWith('w1'));
-    await waitFor(() => expect(pill).toHaveAccessibleName('Waves Chat'));
   });
 });
 
-describe('Waves Chat pill without Messages', () => {
+describe('Floating chat pill without Messages or for restricted sessions', () => {
   it('is not on the page when Messages is off, even with Photo ID offered', async () => {
     messagesOff(); photoIdOn();
     await renderHome();

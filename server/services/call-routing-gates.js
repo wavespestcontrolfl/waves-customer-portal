@@ -378,8 +378,16 @@ function checkTcpaConsent(extraction, opts = {}) {
 // one an earlier pass parked on not_confirmed can move to auto-route and must
 // write a fresh decision row. A stated period that conflicts with the
 // reading, approximations, alternatives and offers stay unconfirmed.
-const V2_DECISION_VERSION = 'v2-1.51.0';
-const V2_DECISION_VERSIONS = ['v2-1.0.0', 'v2-1.1.0', 'v2-1.2.0', 'v2-1.3.0', 'v2-1.4.0', 'v2-1.5.0', 'v2-1.6.0', 'v2-1.7.0', 'v2-1.8.0', 'v2-1.9.0', 'v2-1.10.0', 'v2-1.11.0', 'v2-1.12.0', 'v2-1.13.0', 'v2-1.14.0', 'v2-1.15.0', 'v2-1.16.0', 'v2-1.17.0', 'v2-1.18.0', 'v2-1.19.0', 'v2-1.20.0', 'v2-1.21.0', 'v2-1.22.0', 'v2-1.23.0', 'v2-1.24.0', 'v2-1.25.0', 'v2-1.26.0', 'v2-1.27.0', 'v2-1.28.0', 'v2-1.29.0', 'v2-1.30.0', 'v2-1.31.0', 'v2-1.32.0', 'v2-1.33.0', 'v2-1.34.0', 'v2-1.35.0', 'v2-1.36.0', 'v2-1.37.0', 'v2-1.38.0', 'v2-1.39.0', 'v2-1.40.0', 'v2-1.41.0', 'v2-1.42.0', 'v2-1.43.0', 'v2-1.44.0', 'v2-1.45.0', 'v2-1.47.0', 'v2-1.48.0', 'v2-1.49.0', 'v2-1.50.0', 'v2-1.51.0'];
+// v2-1.52.0 (owner ruling 2026-12-08): inbound staff-dictated commercial
+// bookings with a stated one-time price range now clear commercial_requires_quote
+// at the higher end of the quoted range, and commercial quote bookability reads
+// concrete one-time V2 services directly when V1 extraction is retired.
+// v2-1.53.0 (owner ruling 2026-12-14): commercial assessment bookability and
+// residential whole-structure unit waivers read concrete single-service V2
+// extractions directly when V1 extraction is retired, with unit-designator and
+// partial-building occupancy safeguards.
+const V2_DECISION_VERSION = 'v2-1.53.0';
+const V2_DECISION_VERSIONS = ['v2-1.0.0', 'v2-1.1.0', 'v2-1.2.0', 'v2-1.3.0', 'v2-1.4.0', 'v2-1.5.0', 'v2-1.6.0', 'v2-1.7.0', 'v2-1.8.0', 'v2-1.9.0', 'v2-1.10.0', 'v2-1.11.0', 'v2-1.12.0', 'v2-1.13.0', 'v2-1.14.0', 'v2-1.15.0', 'v2-1.16.0', 'v2-1.17.0', 'v2-1.18.0', 'v2-1.19.0', 'v2-1.20.0', 'v2-1.21.0', 'v2-1.22.0', 'v2-1.23.0', 'v2-1.24.0', 'v2-1.25.0', 'v2-1.26.0', 'v2-1.27.0', 'v2-1.28.0', 'v2-1.29.0', 'v2-1.30.0', 'v2-1.31.0', 'v2-1.32.0', 'v2-1.33.0', 'v2-1.34.0', 'v2-1.35.0', 'v2-1.36.0', 'v2-1.37.0', 'v2-1.38.0', 'v2-1.39.0', 'v2-1.40.0', 'v2-1.41.0', 'v2-1.42.0', 'v2-1.43.0', 'v2-1.44.0', 'v2-1.45.0', 'v2-1.47.0', 'v2-1.48.0', 'v2-1.49.0', 'v2-1.50.0', 'v2-1.51.0', 'v2-1.52.0', 'v2-1.53.0'];
 
 // Columns a later pass REFRESHES on an existing route_decisions row. The audit
 // key (call, version, mode, recording) used to make a reprocess a no-op
@@ -1058,7 +1066,7 @@ function buildTriageItem({
     address_recovered: 'address_review',
     address_readback: 'address_review',
     secondary_contact_captured: 'customer_field_conflict',
-    secondary_contact_is_existing_customer: 'customer_field_conflict',
+    secondary_contact_is_existing_customer: 'customer_field_conflict', buyer_property_owner_conflict: 'customer_field_conflict',
     // A family caller named an account holder: live accounts with that exact name, for the office
     // to confirm and link the call to (call-family-name-link.js). Suggest-only.
     family_account_candidates: 'customer_field_conflict',
@@ -1082,7 +1090,7 @@ function buildTriageItem({
     // AI extraction retry budget exhausted (call-recording-processor) — the
     // call has NO extraction, so nothing downstream (lead/customer/route
     // decision) exists; this card is the only surface it gets.
-    extraction_failed_permanent: 'service_unknown',
+    extraction_failed_permanent: 'service_unknown', card_pause_recording_truncated: 'service_unknown',
     // A second Twilio recording arrived while the row's recording was
     // load-bearing (a pass was reading it, or the call had finished) — the
     // office listens and adopts it deliberately (twilio-voice-webhook
@@ -1096,8 +1104,8 @@ function buildTriageItem({
     // one admin-only card with a one-tap accept of the open estimate as annual prepay.
     call_prepay_choice: 'billing_review',
     // A call booked a pest visit while the customer had an open estimate (call-phone-yes-accept.js,
-    // GATE_CALL_PHONE_YES_ACCEPT): one admin card, so the office accepts the estimate.
-    call_phone_yes: 'billing_review',
+    // GATE_CALL_PHONE_YES_ACCEPT), or named a distinct paying party without an active payer_id.
+    call_phone_yes: 'billing_review', unresolved_billing_party: 'billing_review',
   };
 
   const synopsis = extraction?.meta?.call_summary || null;
@@ -1146,6 +1154,8 @@ const SUPERSEDE_KEPT_REASON_CODES = Object.freeze([
   // The phone-yes card belongs to the booked visit and the open estimate, not to the transcript (also in
   // SUPERSEDE_KEPT_CARD_SQL below, which the implausible-transcript rejection reads).
   'call_phone_yes',
+  // Billing-party card holds survive recording replacement/rejection until billing is resolved.
+  'unresolved_billing_party',
 ]);
 
 // Owner ruling 2026-09-30: a street-level address hold's review card (the
@@ -1162,7 +1172,7 @@ const SUPERSEDE_KEPT_REASON_CODES = Object.freeze([
 // because a terminal card blocks re-filing it (codex #5559 r13).
 // The phone-yes card (GATE_CALL_PHONE_YES_ACCEPT) belongs to the booked visit and the open estimate, for the same
 // reason: its sweep re-reads the yes from the new read, and closes it when the visit or the estimate is gone.
-const SUPERSEDE_KEPT_CARD_SQL = "NOT ((reason_code = 'outbound_booking_review' AND COALESCE(payload->>'street_level_address', '') = 'true') OR (reason_code = 'attached_booking_followup_unbooked' AND COALESCE(payload->>'skipped_reason', '') = 'street_level_address_confirmed_follow_up_unbooked') OR reason_code = 'call_phone_yes' OR reason_code = 'missing_first_name')";
+const SUPERSEDE_KEPT_CARD_SQL = "NOT ((reason_code = 'outbound_booking_review' AND COALESCE(payload->>'street_level_address', '') = 'true') OR (reason_code = 'attached_booking_followup_unbooked' AND COALESCE(payload->>'skipped_reason', '') = 'street_level_address_confirmed_follow_up_unbooked') OR reason_code = 'call_phone_yes' OR reason_code = 'unresolved_billing_party' OR reason_code = 'missing_first_name')";
 
 module.exports = {
   SUPERSEDE_KEPT_CARD_SQL,

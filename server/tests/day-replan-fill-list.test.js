@@ -1221,4 +1221,18 @@ describe('fillList', () => {
       holds: [], siblingDates: [], deactivated: [], prospective: true,
     }, [], { date: todayStr, technicianId: TECH, now: todayNow, today: todayStr, closed: false }).reason).toBe('actual_progress_required');
   });
+
+  test('rainVerdict ignores rain that stopped before a lawn fill-in and still blocks rain within 4h after', () => {
+    const hours = [];
+    for (let h = 0; h < 24; h += 1) {
+      // Heavy rain 06:00-08:00 (stopped 1h before 09:00 fill-in) -> dry.
+      hours.push({ startTime: `2026-12-15T${String(h).padStart(2, '0')}:00:00-05:00`, rainChance: h <= 8 ? 90 : 5 });
+    }
+    const rule = { hours, fit: 'avoid', afterHours: 4 };
+    const fit = { windowStart: '09:00', length: 60, endMin: 600 };
+    expect(_internals.rainVerdict(rule, '2026-12-15', fit, '2026-12-14')).toBeNull();
+    // Rain at 12:00 (2h after 09:00-10:00 fill-in, inside 4h lawn spray tail) -> blocked ('out').
+    const wetAfter = hours.map((row) => (row.startTime.startsWith('2026-12-15T12') ? { ...row, rainChance: 80 } : row));
+    expect(_internals.rainVerdict({ ...rule, hours: wetAfter }, '2026-12-15', fit, '2026-12-14')).toBe('out');
+  });
 });

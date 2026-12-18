@@ -26,7 +26,6 @@ const { inferServiceLine, inferSpecificService, inferServiceBucket } = require('
 const { backfillCallLeadAttribution } = require('../services/ads/call-attribution');
 const { normalizeLeadAddress, formatAddress } = require('../utils/address-normalizer');
 const { normalizeWebAdditionalProperties } = require('../utils/intake-normalize');
-const { zipToCity } = require('../utils/zip-to-city');
 const { verifyLeadPrefillToken, mintLeadAttachToken, ATTACH_TTL_SECONDS } = require('../utils/lead-prefill-token');
 const { noStore } = require('../middleware/no-store');
 const { OPEN_LEAD_STATUSES } = require('../services/lead-statuses');
@@ -36,6 +35,7 @@ const { properCase } = require('../utils/name-case');
 const { verifyTurnstileToken } = require('../utils/turnstile');
 const { isHoneypotTripped, resolveSubmitHost, isHoldableTokenlessPost } = require('../utils/lead-abuse');
 const { holdUnverifiedLead } = require('../services/lead-unverified-hold');
+const { rejectOutOfAreaLeadIfApplicable, inferredLeadZipCity } = require('../services/lead-service-area-guard');
 const {
   blockIfAutomatedEstimateDuplicate,
   withAutomatedEstimatePhoneLock,
@@ -270,6 +270,52 @@ async function resolveLeadSourceId(leadSource, utmContent) {
 }
 
 // POST /api/webhooks/lead — website lead-form submission webhook
+/**
+ * Holds a tokenless fleet-site submission when Turnstile is enforced and
+ * GATE_LEAD_UNVERIFIED_HOLD is enabled, after running the out-of-area guard.
+ * Returns true if the response was already sent (either 400 out_of_area or
+ * 200 held); returns false so the caller falls through to the 403 refusal.
+ */
+async function handleUnverifiedTokenlessHold(req, res, body, turnstile) {
+  if (turnstile.reason !== 'missing_token' || !isEnabled('leadUnverifiedHold') || !isHoldableTokenlessPost(req)) {
+    return false;
+  }
+  try {
+    const heldIntake = buildLeadWebhookIntake(body);
+    if (rejectOutOfAreaLeadIfApplicable({
+      res,
+      normalizedAddress: heldIntake.normalizedAddress,
+      intake: heldIntake,
+      body,
+      source: 'unverified_hold',
+      logger,
+    })) {
+      return true;
+    }
+    const holdAttr = await resolveUnverifiedHoldAttribution(heldIntake);
+    const held = await holdUnverifiedLead({
+      intake: heldIntake,
+      commercialFields: commercialLeadFields(evaluateLeadEstimateAutomationReadiness({
+        intake: heldIntake,
+        body,
+        serviceInterest: heldIntake.serviceInterest,
+      })),
+      leadSourceId: holdAttr.leadSourceId,
+      ...(holdAttr.walkupTech ? { walkupTech: holdAttr.walkupTech } : {}),
+      reason: turnstile.reason,
+    });
+    if (held.held) {
+      res.status(200).json({ success: true });
+      return true;
+    }
+  } catch (holdErr) {
+    // Code only: a knex error message carries the SQL bindings (the
+    // submitted name, phone, address and message).
+    logger.error(`[lead-webhook] unverified hold failed, refusing as before: ${holdErr.code || holdErr.name || 'error'}`);
+  }
+  return false;
+}
+
 router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res) => {
   // When the form arrived: the delayed lead fallback stands down for any text
   // exchanged with the customer after this moment.
@@ -310,43 +356,13 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           `(enforced=${turnstile.enforced}, gate=${isEnabled('leadTurnstile')})`
       );
       if (isEnabled('leadTurnstile') && turnstile.enforced) {
-        // A form whose background check never finished posts with no token.
-        // That is usually a real visitor on a slow phone, so the request is
-        // held for the office instead of dropped: a customer-less lead and a
-        // bell, none of the fan-out below (services/lead-unverified-hold).
-        // Eligibility (utils/lead-abuse isHoldableTokenlessPost): the token
-        // fields are genuinely absent and the browser-set Origin/Referer
-        // names a fleet site. It does not depend on the secret configuration.
-        if (turnstile.reason === 'missing_token' && isEnabled('leadUnverifiedHold')
-          && isHoldableTokenlessPost(req)) {
-          try {
-            const heldIntake = buildLeadWebhookIntake(body);
-            const holdAttr = await resolveUnverifiedHoldAttribution(heldIntake);
-            const held = await holdUnverifiedLead({
-              intake: heldIntake,
-              // Same deterministic commercial verdict the verified path
-              // records on its lead row.
-              commercialFields: commercialLeadFields(evaluateLeadEstimateAutomationReadiness({
-                intake: heldIntake,
-                body,
-                serviceInterest: heldIntake.serviceInterest,
-              })),
-              leadSourceId: holdAttr.leadSourceId,
-              ...(holdAttr.walkupTech ? { walkupTech: holdAttr.walkupTech } : {}),
-              reason: turnstile.reason,
-            });
-            if (held.held) return res.status(200).json({ success: true });
-          } catch (holdErr) {
-            // Code only: a knex error message carries the SQL bindings (the
-            // submitted name, phone, address and message).
-            logger.error(`[lead-webhook] unverified hold failed, refusing as before: ${holdErr.code || holdErr.name || 'error'}`);
-          }
-        }
+        if (await handleUnverifiedTokenlessHold(req, res, body, turnstile)) return;
         return res.status(403).json({ error: 'Verification failed. Please try again.' });
       }
     }
 
     const intake = buildLeadWebhookIntake(body);
+    if (rejectOutOfAreaLeadIfApplicable({ res, normalizedAddress: intake.normalizedAddress, intake, body, source: 'lead_webhook', logger })) return;
     const {
       email,
       rawPhone,
@@ -435,7 +451,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     // non-city source area ("SW Florida" for the brand-wide lawn domain, or
     // arbitrary Google Ads utm_content) must lose to the ZIP city — storing it
     // would mislabel the city and break downstream city-based routing.
-    const zipCity = zipToCity(normalizedAddress.zip) || '';
+    const zipCity = inferredLeadZipCity(normalizedAddress.zip);
     const resolvedCity = normalizedAddress.city
       || (isOfficeCity(leadSource.area) ? leadSource.area : '')
       || zipCity
@@ -1131,7 +1147,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
         leadId: leadRecord?.id || customer.id,
         // The bell's Call (alert-call-button.js) dials the lead row's number, or this customer's when the lead row
         // failed and leadId above is the customer id.
-        customerId: customer.id,
+        customerId: customer.id, draftEstimateId: createdEstimateId,
         // The lead's intake bell only when this submission created the lead row. A form attached to an open call lead
         // made no lead: its bell is a later inquiry, judged from the form, never settled by the call that made the lead.
         createdLead,

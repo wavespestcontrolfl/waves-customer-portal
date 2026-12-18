@@ -181,6 +181,119 @@ postgres('same-start visits check on Postgres', () => {
     expect(ids(rows)).toEqual(ids([v1, v2, extra]));
   });
 
+  test('30-day horizon suppresses conflicts >30 days out and alerts once they enter the 30-day window (owner 2026-12-15 "30 DAYS")', async () => {
+    const { _findSameStartVisits, sameStartVisitAlerts } = require('../services/same-start-visits-check');
+    const tech = await technician();
+    const cust = await customer();
+    // TODAY is 2040-01-10 -> day +30 is 2040-02-09 (included), day +31 is 2040-02-10 (deferred).
+    const inside = await pair(cust, { scheduled_date: '2040-02-09', technician_id: tech });
+    const outside = await pair(cust, { scheduled_date: '2040-02-10', technician_id: tech });
+
+    const day0Rows = (await _findSameStartVisits(TODAY)).filter((r) => String(r.customer_id) === cust);
+    expect(ids(day0Rows)).toEqual(ids(inside));
+
+    // Advance one calendar day to 2040-01-11 -> 2040-02-10 enters the 30-day window and alerts.
+    const day1Rows = (await _findSameStartVisits('2040-01-11')).filter((r) => String(r.customer_id) === cust);
+    expect(ids(day1Rows)).toEqual(ids([...inside, ...outside]));
+    const { alerts } = await sameStartVisitAlerts('2040-01-11');
+    const mine = alerts.find((a) => String(a[3].customer_id) === cust);
+    expect(mine[3].itemKeys).toEqual(['2040-02-09', '2040-02-10']);
+  });
+
+  test('intentional same-home same-tech co-visit pairs stay silent while 2-property overlaps, duplicate services, stale moves, and 3rd visits still alert (owner 2026-12-15 "KEEP PAIRS")', async () => {
+    const { _findSameStartVisits } = require('../services/same-start-visits-check');
+    const tech = await technician();
+    const cust = await customer();
+    const propA = randomUUID();
+    const propB = randomUUID();
+    await trx('customer_properties').insert([
+      { id: propA, customer_id: cust, label: 'Main Home', address_line1: '100 Main St', city: 'Bradenton', state: 'FL', zip: '34205' },
+      { id: propB, customer_id: cust, label: 'Rental', address_line1: '102 Main St', city: 'Bradenton', state: 'FL', zip: '34205' },
+    ]);
+
+    // 1. Intentional pair: same home, same tech, distinct services, admin/auto_dispatch placement after partner existed -> suppressed.
+    const [p1, p2] = await pair(cust, {
+      scheduled_date: '2040-01-18', window_start: '11:00', window_end: '12:00', technician_id: tech, property_id: propA,
+      created_at: new Date('2040-01-01T12:00:00Z'),
+    });
+    await trx('reschedule_log').insert({
+      scheduled_service_id: p2.id, customer_id: cust, original_date: '2040-01-14', new_date: '2040-01-18',
+      new_window: '11:00-12:00', initiated_by: 'auto_dispatch', reason_code: 'co_visit', created_at: new Date('2040-01-05T12:00:00Z'),
+    });
+    expect((await _findSameStartVisits(TODAY)).filter((r) => String(r.customer_id) === cust)).toEqual([]);
+
+    // 2. Two different properties at the same slot -> MUST alert even if moved by admin.
+    const twoProps = [
+      await visit(cust, { scheduled_date: '2040-01-19', technician_id: tech, property_id: propA, service_type: 'Lawn Care Service' }),
+      await visit(cust, { scheduled_date: '2040-01-19', technician_id: tech, property_id: propB, service_type: 'Pest Control Service' }),
+    ];
+    await trx('reschedule_log').insert({
+      scheduled_service_id: twoProps[1].id, customer_id: cust, original_date: '2040-01-14', new_date: '2040-01-19',
+      new_window: '10:00-11:00', initiated_by: 'admin', reason_code: 'manual',
+    });
+
+    // 3. Same property, identical service type (duplicate accidental booking) -> MUST alert.
+    const dupService = [
+      await visit(cust, { scheduled_date: '2040-01-20', technician_id: tech, property_id: propA, service_type: 'Pest Control Service' }),
+      await visit(cust, { scheduled_date: '2040-01-20', technician_id: tech, property_id: propA, service_type: 'Pest Control Service' }),
+    ];
+    await trx('reschedule_log').insert({
+      scheduled_service_id: dupService[1].id, customer_id: cust, original_date: '2040-01-14', new_date: '2040-01-20',
+      new_window: '10:00-11:00', initiated_by: 'admin', reason_code: 'manual',
+    });
+
+    // 4. Stale reschedule_log predating a later accidental booking -> MUST alert.
+    const olderMoved = await visit(cust, {
+      scheduled_date: '2040-01-21', technician_id: tech, property_id: propA, service_type: 'Lawn Care Service',
+      created_at: new Date('2040-01-01T12:00:00Z'),
+    });
+    await trx('reschedule_log').insert({
+      scheduled_service_id: olderMoved.id, customer_id: cust, original_date: '2040-01-14', new_date: '2040-01-21',
+      new_window: '10:00-11:00', initiated_by: 'auto_dispatch', reason_code: 'route', created_at: new Date('2040-01-02T12:00:00Z'),
+    });
+    const laterAccidental = await visit(cust, {
+      scheduled_date: '2040-01-21', technician_id: tech, property_id: propA, service_type: 'Pest Control Service',
+      created_at: new Date('2040-01-08T12:00:00Z'),
+    });
+
+    // 5. Date-only move (new_window null) matches only its preserved original_window, never a different later start time.
+    const dateOnlyMismatch = await pair(cust, {
+      scheduled_date: '2040-01-22', window_start: '13:00', window_end: '14:00', technician_id: tech, property_id: propA,
+      created_at: new Date('2040-01-01T12:00:00Z'),
+    });
+    await trx('reschedule_log').insert({
+      scheduled_service_id: dateOnlyMismatch[1].id, customer_id: cust, original_date: '2040-01-14', new_date: '2040-01-22',
+      original_window: '09:00-10:00', new_window: null, initiated_by: 'admin', reason_code: 'manual', created_at: new Date('2040-01-05T12:00:00Z'),
+    });
+
+    // 6. Superseded intentional placement followed by a later customer move -> MUST alert.
+    const supersededPair = await pair(cust, {
+      scheduled_date: '2040-01-23', window_start: '14:00', window_end: '15:00', technician_id: tech, property_id: propA,
+      created_at: new Date('2040-01-01T12:00:00Z'),
+    });
+    await trx('reschedule_log').insert([
+      {
+        scheduled_service_id: supersededPair[1].id, customer_id: cust, original_date: '2040-01-14', new_date: '2040-01-23',
+        original_window: '10:00-11:00', new_window: '14:00-15:00', initiated_by: 'auto_dispatch', reason_code: 'co_visit',
+        created_at: new Date('2040-01-04T12:00:00Z'),
+      },
+      {
+        scheduled_service_id: supersededPair[1].id, customer_id: cust, original_date: '2040-01-23', new_date: '2040-01-23',
+        original_window: '14:00-15:00', new_window: '15:00-16:00', initiated_by: 'customer_self_serve', reason_code: 'customer',
+        created_at: new Date('2040-01-06T12:00:00Z'),
+      },
+    ]);
+
+    // 7. Adding a 3rd live visit onto the intentional pair (p1, p2) -> ALL 3 must alert.
+    const thirdVisit = await visit(cust, {
+      scheduled_date: '2040-01-18', window_start: '11:00', window_end: '12:00', technician_id: tech, property_id: propA,
+      service_type: 'Mosquito Service',
+    });
+
+    const rows = (await _findSameStartVisits(TODAY)).filter((r) => String(r.customer_id) === cust);
+    expect(ids(rows)).toEqual(ids([...twoProps, ...dupService, olderMoved, laterAccidental, ...dateOnlyMismatch, ...supersededPair, p1, p2, thirdVisit]));
+  });
+
   test('one bell through the watchdog: raised, a new day rings, a fixed day is quiet, the split closes it, a comeback rings', async () => {
     const { runInner } = require('../services/schedule-integrity-watchdog');
     const tech = await technician();

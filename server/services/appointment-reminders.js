@@ -43,6 +43,7 @@ function appointmentTimeParts(value) {
   return { date: etDateString(dt), windowStart: hhmm };
 }
 const AppointmentEmail = require('./appointment-email');
+const { resolve24hChannel, resolve24hChannelForPrefs, resolveHasAccountEmail } = require('./reminder-24h-channel');
 const NotificationService = require('./notification-service');
 const { buildRescheduleLink, rescheduledTextLine } = require('./reschedule-link');
 const { buildAppointmentLink } = require('./appointment-link');
@@ -498,7 +499,7 @@ async function callbackNumberHoldConfirmedForVisit(idsOrScheduledServiceId) {
 // `emailIdempotencyKey` (grouped reminders): the visit-scoped key the
 // claim owner sends under — see visitReminderEmailKey. Null keeps the
 // per-service key.
-async function sendAppointmentNoticeEmail({ kind, customerId, scheduledServiceId = null, apptTime = null, serviceLabel = 'service', rescheduleUrl = null, cardHoldNote = null, emailIdempotencyKey = null, requestedChannel = 'sms', dayOnly, dayOnlyStrict }) {
+async function sendAppointmentNoticeEmail({ kind, customerId, scheduledServiceId = null, apptTime = null, serviceLabel = 'service', rescheduleUrl = null, cardHoldNote = null, emailIdempotencyKey = null, requestedChannel = 'sms', dayOnly, dayOnlyStrict, skipOptedOutHolderFallback }) {
   try {
     if (!customerId) return { ok: false, reason: 'no_customer' };
     // App backups, including the terminal quiet-hour email, share one
@@ -531,7 +532,7 @@ async function sendAppointmentNoticeEmail({ kind, customerId, scheduledServiceId
       return await AppointmentEmail.sendAppointmentConfirmationEmail({ customerId, scheduledServiceId, appointmentTime: apptTime, serviceLabel, rescheduleUrl: resolvedRescheduleUrl, idempotencyKey: emailIdempotencyKey || undefined, ...dayOnlyArg(dayOnly, dayOnlyStrict) });
     }
     if (kind === '72h' || kind === '24h') {
-      return await AppointmentEmail.sendAppointmentReminderEmail({ customerId, scheduledServiceId, appointmentTime: apptTime, serviceLabel, kind, rescheduleUrl: resolvedRescheduleUrl, cardHoldPolicyNote: cardHoldNote, idempotencyKey: emailIdempotencyKey || undefined, ...dayOnlyArg(dayOnly, dayOnlyStrict) });
+      return await AppointmentEmail.sendAppointmentReminderEmail({ customerId, scheduledServiceId, appointmentTime: apptTime, serviceLabel, kind, rescheduleUrl: resolvedRescheduleUrl, cardHoldPolicyNote: cardHoldNote, idempotencyKey: emailIdempotencyKey || undefined, ...optedOutHolderFallbackArg(skipOptedOutHolderFallback), ...dayOnlyArg(dayOnly, dayOnlyStrict) });
     }
     return { ok: false, reason: 'unsupported_kind' };
   } catch (err) {
@@ -738,8 +739,22 @@ async function deliverMoveNoticeEmail({ kind, customerId, scheduledServiceId, ap
 // gate on, a reschedule or cancellation text owes its own. Off, a reschedule
 // text (purpose appointment_confirmation) keeps today's confirmation email and
 // a cancellation text owes nothing.
+async function handleCustomerlessBounce(kind, audit) {
+  if (kind === 'multihour_hold') await require('./estimate-multihour-sms').recoverBouncedHoldSms({ audit, customerId: null, logger });
+}
+async function handleTerminalBouncedNotice({ kind, audit, customer, customerId, scheduledServiceId }) {
+  if (kind === 'multihour_hold') {
+    await require('./estimate-multihour-sms').recoverBouncedHoldSms({ audit, customerId, logger });
+    return;
+  }
+  if (!looksLikeEmail(customer.email)) {
+    await alertNoReachableChannel({ customerId, kind, scheduledServiceId });
+  }
+}
+
 function bouncedNoticeKind(audit) {
   const mtype = audit.metadata?.original_message_type || '';
+  if (mtype === 'estimate_accepted_multihour_hold') return 'multihour_hold';
   if (MOVE_NOTICE_KINDS.has(mtype) && require('../config/feature-gates').moveNoticeEmailLive()) return MOVE_NOTICE_KINDS.get(mtype);
   return PURPOSE_TO_KIND[audit.purpose] || MTYPE_TO_KIND[mtype];
 }
@@ -850,9 +865,75 @@ function cancellationNoticeReport(noticeSent, emailed) {
 // call-visit-recipient.js decides who is owed the text, writes its informational copy (no reschedule or tracker link,
 // the same day-only promise as the holder's), honors their existing declines and the send window, and persists a held
 // text; no customer, slot, consent stamp or opt-in row is written. Never throws.
+async function closePreferenceSkippedConfirmation(record, { scheduledServiceId, customerId, apptTime, prefs, recheckBeforeSend }) {
+  if (require('./call-visit-recipient').onsiteAutoTextsGateLive() && scheduledServiceId) {
+    if (recheckBeforeSend) {
+      const fresh = await db('appointment_reminders').where({ id: record.id }).first('appointment_time', 'cancelled', 'confirmation_sent', 'move_hold_until');
+      const freshAt = fresh?.appointment_time ? new Date(fresh.appointment_time).getTime() : null;
+      if (!fresh || fresh.cancelled || fresh.confirmation_sent || (fresh.move_hold_until && new Date(fresh.move_hold_until).getTime() > Date.now()) || (freshAt != null && freshAt !== apptTime.getTime())) return false;
+    }
+    await dispatchAdminOnSiteOnlyLeg({ kind: 'confirmation', customerId, scheduledServiceId, dayOnly: await confirmationDayOnly(record, { scheduledServiceId, apptTime, prefs }) });
+  }
+  await db('appointment_reminders').where({ id: record.id }).update({ confirmation_sent: true, confirmation_sent_at: new Date() });
+  logger.info(`[appt-remind] Confirmation skipped by preference for customer ${customerId}`);
+  return false;
+}
+async function acquireGroupedAdminReminderClaim(svcVisitId, scheduledServiceId, tierKey) {
+  if (!svcVisitId) return { status: 'send', owns: false };
+  const vg = require('./visit-groups');
+  const claim = await vg.claimVisitNotification({ id: scheduledServiceId, visit_id: svcVisitId }, tierKey);
+  if (claim?.state === 'taken') return { status: 'taken', owns: false };
+  if (claim && (claim.state === 'in_flight' || claim.state === 'error')) return { status: 'defer', owns: false };
+  return { status: 'send', owns: claim?.state === 'owner', vg, claim };
+}
+async function runFencedAdminOnSiteReminder({ r, svcVisitId, tier, apptTime, prefs }) {
+  const tierKey = tier === '72h' ? 'reminder_72h' : 'reminder_24h';
+  const lease = await acquireGroupedAdminReminderClaim(svcVisitId, r.scheduled_service_id, tierKey);
+  if (lease.status !== 'send') return lease.status === 'taken';
+  const startAt = lease.owns ? ((await visitReminderCopyInputs(svcVisitId, r))?.apptTime || apptTime) : apptTime;
+  const dayOnly = tier === '72h' ? await dayOnlyForSend({ id: r.scheduled_service_id, startAt, reminder24hEnabled: reminder24hWillSend(prefs) }) : false;
+  const stillOwnsClaim = lease.owns ? () => lease.vg.renewNotificationLease(svcVisitId, tierKey, lease.claim.token, { dedupeKey: lease.claim.dedupeKey }) : undefined;
+  if (stillOwnsClaim && !(await stillOwnsClaim())) return false;
+  const sibs = lease.owns ? await db('scheduled_services').where({ visit_id: svcVisitId }).whereNotIn('status', ['cancelled', 'skipped', 'completed']).pluck('id') : [];
+  const ran = await withReminderSendFence(r, tier, async () => {
+    const seen = new Set();
+    for (const sid of [...new Set([r.scheduled_service_id, ...sibs])]) await dispatchAdminOnSiteOnlyLeg({ kind: tier, customerId: r.customer_id, scheduledServiceId: sid, dayOnly, stillOwnsClaim, seenPhones: seen });
+    return true;
+  });
+  if (lease.owns) await lease.vg.finalizeVisitNotification(svcVisitId, tierKey, ran === null ? 'retry' : 'sent', new Date(), lease.claim.token, { dedupeKey: lease.claim.dedupeKey });
+  return ran !== null;
+}
+async function handlePreferenceSkippedReminder({ r, svcVisitId, tier, apptTime, now, prefs, hoursFromBookingToAppt, results }) {
+  const vr = require('./call-visit-recipient');
+  const tierKey = tier === '72h' ? 'reminder_72h' : 'reminder_24h';
+  const eligible = tier === '72h' ? hoursFromBookingToAppt >= 72 : etDateString(apptTime) === etDateString(addETDays(now, 1));
+  if (vr.onsiteAutoTextsGateLive() && r.scheduled_service_id && eligible) {
+    let owed;
+    try { owed = await vr.contactsForVisit(r.scheduled_service_id, tierKey, { adminOnSiteOnly: true, readOnly: true, enforceRowGate: true, throwOnError: true }); } catch (err) {
+      logger.warn(`[appt-remind] ${tier} admin on-site lookup unreadable for ${r.scheduled_service_id} (${err.code || err.name || 'error'}) — leaving unmarked`);
+      return;
+    }
+    if (owed.length > 0 && !(await runFencedAdminOnSiteReminder({ r, svcVisitId, tier, apptTime, prefs }))) return;
+  }
+  const patch = tier === '72h' ? { reminder_72h_sent: true, reminder_72h_sent_at: new Date() } : { reminder_24h_sent: true, reminder_24h_sent_at: new Date() };
+  const closed = await db('appointment_reminders').where({ id: r.id }).where('appointment_time', r.appointment_time).update(patch);
+  if (closed === 0) logger.info(`[appt-remind] ${tier} preference-skip close skipped for ${r.scheduled_service_id} — appointment moved during scan; leaving re-armed row`);
+  else { logger.info(`[appt-remind] Skipping ${tier} reminder for ${r.scheduled_service_id} — disabled by customer preference`); results.skipped++; }
+}
+async function dispatchAdminOnSiteOnlyLeg({ kind, customerId, scheduledServiceId, dayOnly = false, stillOwnsClaim, seenPhones }) {
+  const vr = require('./call-visit-recipient');
+  const recipientKind = vr.onsiteAutoTextsGateLive() && scheduledServiceId ? vr.kindForNotice(kind) : null;
+  if (!recipientKind) return;
+  try {
+    if ((stillOwnsClaim && !(await stillOwnsClaim())) || await callbackNumberHoldActiveForVisit({ scheduledServiceId })) return;
+    const gate = recipientKind === 'confirmation' ? async (c) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: c.phone }).catch(() => false)) ? 'skip' : 'send') : null;
+    await vr.notifyVisitRecipients({ scheduledServiceId, kind: recipientKind, customerId, excludePhones: seenPhones ? [...seenPhones] : [], dayOnly: dayOnly === true, adminOnSiteOnly: true, gate, coveredPhones: seenPhones });
+  } catch (err) { logger.warn(`[appt-remind] admin on-site ${kind} for visit ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`); }
+}
+
 async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayOnly, stillOwnsClaim, servedPhones = [] }) {
   const visitRecipients = require('./call-visit-recipient');
-  const recipientKind = visitRecipients.gateLive() && scheduledServiceId ? visitRecipients.kindForNotice(kind) : null;
+  const recipientKind = visitRecipients.anyGateLive() && scheduledServiceId ? visitRecipients.kindForNotice(kind) : null;
   if (!recipientKind) return;
   try {
     if (stillOwnsClaim && !(await stillOwnsClaim())) return;
@@ -862,7 +943,10 @@ async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayO
     if (!customer || prefs === PREFS_UNAVAILABLE || prefs.__prefsUnavailable === true) return;
     if (await callbackNumberHoldActiveForVisit({ scheduledServiceId })) return;
     const { contacts } = await resolveNoticeContacts(customer, prefs, visitRecipients.messageTypeFor(recipientKind), visitRecipients.purposeFor(recipientKind));
-    if (!contacts.length) return;
+    const mode = visitRecipients.dispatchModeForContacts(contacts.length);
+    if (!mode) return;
+    const coveredPhones = new Set(servedPhones);
+    const confGate = (sid) => (recipientKind === 'confirmation' ? async (contact) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId: sid, phone: contact.phone }).catch(() => false)) ? 'skip' : 'send') : undefined);
     await visitRecipients.notifyVisitRecipients({
       scheduledServiceId,
       kind: recipientKind,
@@ -870,11 +954,11 @@ async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayO
       // Only the numbers the notice really TEXTED: a holder on email, or a contact whose text was held or failed, is not covered.
       excludePhones: servedPhones,
       dayOnly: dayOnly === true,
+      ...visitRecipients.adminOnlyOpt(mode, coveredPhones),
       // A confirmation another sender already logged to this number (the call pipeline's own contact fan-out) is not sent twice.
-      ...(recipientKind === 'confirmation'
-        ? { gate: async (contact) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: contact.phone }).catch(() => false)) ? 'skip' : 'send') }
-        : {}),
+      ...(recipientKind === 'confirmation' ? { gate: confGate(scheduledServiceId) } : {}),
     });
+    await visitRecipients.notifyGroupedSiblingAdminOnSite({ scheduledServiceId, kind: recipientKind, customerId, coveredPhones, dayOnly: dayOnly === true, stillOwnsClaim, gateFor: confGate });
   } catch (err) {
     logger.warn(`[appt-remind] visit-only ${kind} for visit ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`);
   }
@@ -893,7 +977,7 @@ async function deliverAppointmentNotice(args) {
   return reached;
 }
 
-async function deliverHolderNotice({ channel, kind, customerId, scheduledServiceId = null, apptTime = null, serviceLabel = 'service', rescheduleUrl = null, smsAttempt, smsOutcome = null, cardHoldNote = null, emailIdempotencyKey = null, stillOwnsClaim = null, dayState }) {
+async function deliverHolderNotice({ channel, kind, customerId, scheduledServiceId = null, apptTime = null, serviceLabel = 'service', rescheduleUrl = null, smsAttempt, smsOutcome = null, cardHoldNote = null, emailIdempotencyKey = null, stillOwnsClaim = null, dayState, skipOptedOutHolderFallback }) {
   // LAST-moment unit-move hold check, at the one chokepoint every
   // confirmation/72h/24h leg passes — inline creation confirmations
   // included (codex #3609 r30 P1): a grouped move stamped after a caller's
@@ -919,8 +1003,9 @@ async function deliverHolderNotice({ channel, kind, customerId, scheduledService
   // dayState (GATE_DAY_ONLY_PROMISE): { dayOnly } the caller decided; its SMS closure sets dayOnly false when the text
   // fell back to the window copy, so the email leg that follows never tells a different story than the text did.
   // Read when each email leg runs, not when this function starts. No dayState (every other caller) adds no key.
-  const emailArgsNow = () => ({
+  const emailArgsNow = (allowSkip) => ({
     kind, customerId, scheduledServiceId, apptTime, serviceLabel, rescheduleUrl, cardHoldNote, emailIdempotencyKey,
+    ...optedOutHolderFallbackArg(skipOptedOutHolderFallback, allowSkip),
     ...dayOnlyArg(dayState?.dayOnly, dayState?.smsDelivered),
   });
   // Both hold codes are deferrals with the same contract: no fallback
@@ -938,7 +1023,7 @@ async function deliverHolderNotice({ channel, kind, customerId, scheduledService
   // has moved, no later leg (the 'both' email) may go out on the
   // superseded pass's behalf (codex #3677 P1). Null = unconditional.
   const legPermitted = async () => !stillOwnsClaim || !!(await stillOwnsClaim());
-  const sendEmailLeg = async () => (await legPermitted()) ? sendAppointmentNoticeEmail(emailArgsNow()) : { ok: false, reason: 'claim_lost' };
+  const sendEmailLeg = async (allowSkip) => (await legPermitted()) ? sendAppointmentNoticeEmail(emailArgsNow(allowSkip)) : { ok: false, reason: 'claim_lost' };
   const runSms = async () => {
     if (!(await legPermitted())) return false;
     try {
@@ -990,11 +1075,11 @@ async function deliverHolderNotice({ channel, kind, customerId, scheduledService
       // (the old shape) lost BOTH legs for a night booking of a pre-8AM
       // visit: at 08:00 the past-appointment guard closes the row before
       // the sweep can deliver anything.
-      const heldEmailRes = await sendEmailLeg();
+      const heldEmailRes = await sendEmailLeg(true);
       logger.info(`[appt-remind] ${kind} SMS leg for ${customerId} held at the send-window boundary — SMS deferred, email leg ${heldEmailRes?.ok ? 'sent now' : `not sent (${heldEmailRes?.reason || heldEmailRes?.error || 'unknown'})`}`);
       return false;
     }
-    const emailRes = await sendEmailLeg();
+    const emailRes = await sendEmailLeg(smsOk);
     const emailOk = !!emailRes?.ok;
     // Claim moved between the legs: the superseded pass sent nothing more,
     // and the replacement pass owns the notice — no alert.
@@ -1047,10 +1132,10 @@ async function deliverHolderNotice({ channel, kind, customerId, scheduledService
 // multi-contact sends. Take it after visit claims/copy preparation (their
 // scheduling locks precede comms), then reject any stale scan under the lock.
 // null means defer without closing flags or finalizing a visit claim as sent.
-async function withReminderSendFence(row, tier, send) {
-  const { withCustomerCommsLock } = require('../utils/customer-comms-lock');
+async function withReminderSendFence(row, tier, send, { extraLockCustomerId = null } = {}) {
+  const { withCustomerCommsLock, lockCustomerComms } = require('../utils/customer-comms-lock');
   const { getHeldConnection } = require('../utils/cron-lock');
-  return withCustomerCommsLock(db, row.customer_id, async (trx) => {
+  const runFence = async (trx) => {
     const current = await trx('appointment_reminders')
       .where({
         id: row.id,
@@ -1064,7 +1149,15 @@ async function withReminderSendFence(row, tier, send) {
       .first('id');
     if (!current) return null;
     return send();
-  }, { connection: getHeldConnection() });
+  };
+  const lockIds = [...new Set([row.customer_id, extraLockCustomerId].filter(Boolean).map(String))].sort();
+  if (lockIds.length > 1) {
+    return db.transaction(async (trx) => {
+      for (const id of lockIds) await lockCustomerComms(trx, id);
+      return runFence(trx);
+    }, { connection: getHeldConnection() });
+  }
+  return withCustomerCommsLock(db, row.customer_id, runFence, { connection: getHeldConnection() });
 }
 
 // Reconstruct an appointment's ET instant from its scheduled_services row —
@@ -1307,13 +1400,34 @@ const DAY_72H_KEY = 'reminder_72h_day_v1';
 const DAY_72H_NO_PICK_KEY = 'reminder_72h_no_reply_day_v1';
 const DAY_CONFIRMATION_KEYS = Object.freeze({ v2: 'appointment_confirmation_day_v2', v1: 'appointment_confirmation_day_v1' });
 
+const optedOutHolderFallbackArg = (skip, allowSkip = true) => (skip && allowSkip ? { skipOptedOutHolderFallback: true } : {});
+
+// Revalidate a promoted or App-routed 24h channel inside withReminderSendFence
+// after acquiring customer-comms so a concurrent portal opt-out (selecting Text
+// or turning email/SMS/reminder off) is honored before either send path runs.
+async function recheckFenced24hChannel(r, prefs, channel24, { nightSkip = false } = {}) {
+  const promoted = prefs.reminder24hChannel === 'sms' && channel24 === 'both';
+  if (!promoted && !(nightSkip && channel24 === 'push')) return { channel: channel24, rawPrefs: prefs.raw, promoted: false };
+  const livePrefs = await getReminderPrefs(r.customer_id, { scheduledServiceId: r.scheduled_service_id });
+  if (livePrefs.unavailable) return { held: true, reason: 'preferences_unavailable' };
+  const liveChannel = resolve24hChannelForPrefs(livePrefs);
+  const livePromoted = livePrefs.reminder24hChannel === 'sms' && liveChannel === 'both';
+  if (nightSkip) {
+    const stillValid = livePrefs.serviceReminder24h && liveChannel === channel24;
+    return stillValid ? { channel: liveChannel, rawPrefs: livePrefs.raw, promoted: livePromoted } : { held: true, reason: 'preferences_changed' };
+  }
+  if (!reminder24hWillSend(livePrefs)) return { held: true, reason: 'preferences_changed' };
+  return { channel: liveChannel, rawPrefs: livePrefs.raw, promoted: livePromoted };
+}
+
 /** Will the 24-hour reminder actually go out for this customer? The ONE predicate the 24-hour branch of the reminder scan
- *  skips-and-closes on (the reminder is on, and a text-only choice is not paired with texts being off), shared with the
- *  day-only decision so the two cannot drift: a day-only promise ("we'll text your arrival window the day before") is made
- *  only when that reminder will really be sent. Unreadable or missing preferences: false (window copy). */
+ *  skips-and-closes on (the reminder is on, and a text-only effective channel is not paired with texts being off), shared
+ *  with the day-only decision so the two cannot drift: a day-only promise ("we'll send your arrival window the day before")
+ *  is made only when that reminder will really be sent. Unreadable or missing preferences: false (window copy). */
 function reminder24hWillSend(prefs) {
   if (!prefs || prefs.unavailable) return false;
-  return Boolean(prefs.serviceReminder24h) && !(prefs.reminder24hChannel === 'sms' && !prefs.smsEnabled);
+  if (!prefs.serviceReminder24h) return false;
+  return !(resolve24hChannelForPrefs(prefs) === 'sms' && !prefs.smsEnabled);
 }
 
 /** True when this send may promise only the day. Any error: false. */
@@ -2421,34 +2535,7 @@ async function safeSend(customerId, phone, body, messageType = 'appointment_remi
   // 429/5xx/timeouts — sendCustomerMessage returns { sent:false,
   // retryable:true }) from deterministic non-delivery pass an out-param:
   // the boolean return alone collapses that distinction (codex #3233 r6).
-  if (sendOutcome && typeof sendOutcome === 'object') {
-    // Sticky-true across a multi-contact loop (codex r7): one retryable
-    // failure must survive a later contact's deterministic block. A
-    // THROWING preDispatchCheck surfaces as a blocked result with code
-    // PRE_DISPATCH_CHECK_FAILED — that's transient infra (our fence's DB
-    // read failed), retryable, not a deterministic block (codex r25).
-    sendOutcome.retryable = sendOutcome.retryable === true || result.retryable === true
-      // Consent/suppression lookup failures are transient infra by
-      // contract (codex r47) — terminal suppression would drop the
-      // notice permanently on a blip.
-      || result.code === 'PRE_DISPATCH_CHECK_FAILED'
-      || result.code === 'CONSENT_LOOKUP_FAILED';
-    // QUIET_HOURS_HOLD and MOVE_HOLD are STICKY across the contact fanout
-    // (like retryable/providerAccepted): a later opted-out contact's block
-    // must not erase the evidence that an eligible contact was held at the
-    // boundary — the callers' defer-don't-close decision reads this code.
-    sendOutcome.blockedCode = ['QUIET_HOURS_HOLD', 'MOVE_HOLD', 'PUSH_IN_FLIGHT', 'REMINDER_PREFERENCES_HOLD'].includes(sendOutcome.blockedCode)
-      ? sendOutcome.blockedCode
-      : (result.code || null);
-    // NON-sticky per-call evidence for safeSendAppointment's fan-out loop:
-    // the sticky blockedCode above cannot say WHICH contact was held once
-    // an earlier contact set it, so the loop reads this call's own code
-    // (reset by the loop before each contact). deferred + nextAllowedAt
-    // ride along so a held contact can be queued on the scheduled rail.
-    sendOutcome.lastCode = result.code || null;
-    sendOutcome.lastDeferred = result.deferred === true;
-    sendOutcome.lastNextAllowedAt = result.nextAllowedAt || null;
-  }
+  applySafeSendOutcome(sendOutcome, result);
   if (result.blocked || result.sent === false) {
     logger.warn(`[appt-remind] SMS blocked for customer ${customerId}: ${result.code || 'unknown'} ${result.reason || ''}`);
     return false;
@@ -2459,6 +2546,31 @@ async function safeSend(customerId, phone, body, messageType = 'appointment_remi
   // recipient. Callers finalize 'sent' when this is set.
   if (sendOutcome && typeof sendOutcome === 'object') sendOutcome.providerAccepted = true;
   return true;
+}
+
+function applySafeSendOutcome(sendOutcome, result) {
+  if (!sendOutcome || typeof sendOutcome !== 'object') return;
+  sendOutcome.retryable = sendOutcome.retryable === true || result.retryable === true
+    || result.code === 'PRE_DISPATCH_CHECK_FAILED'
+    || result.code === 'CONSENT_LOOKUP_FAILED';
+  if (result.deliveryOutcome === 'uncertain') sendOutcome.dispatchUncertain = true;
+  sendOutcome.blockedCode = ['QUIET_HOURS_HOLD', 'MOVE_HOLD', 'PUSH_IN_FLIGHT', 'REMINDER_PREFERENCES_HOLD'].includes(sendOutcome.blockedCode)
+    ? sendOutcome.blockedCode
+    : (result.code || null);
+  sendOutcome.lastCode = result.code || null;
+  sendOutcome.lastDeferred = result.deferred === true;
+  sendOutcome.lastNextAllowedAt = result.nextAllowedAt || null;
+}
+
+async function hasDeliveredAppointmentAudit(serviceIds, customerId) {
+  const direct = Boolean(await db('messaging_audit_log')
+    .whereIn('appointment_id', serviceIds)
+    .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h', 'appointment_confirmation'])
+    .whereNotNull('sent_at')
+    .whereRaw("(provider_message_id ~ '^(SM|MM)' OR channel IN ('email', 'push'))")
+    .first('id'));
+  if (direct) return true;
+  return require('./same-day-reminder-digest').hasDeliveredDigestReminder(db, { customerId, serviceIds });
 }
 
 // Short stable key for one text recipient (a hash of the last ten phone digits): the cancel card pins who gets the
@@ -2927,20 +3039,20 @@ async function resolveChannelPrefsRow(customerId, prefs = null, customerRow = nu
   const swallow = () => { resolutionFailed = true; return null; };
   const customer = (customerRow && customerRow.account_id !== undefined)
     ? customerRow
-    : await conn('customers').where({ id: customerId }).first('account_id', 'is_primary_profile').catch(swallow);
+    : await conn('customers').where({ id: customerId }).first('account_id', 'is_primary_profile', 'email').catch(swallow);
+  let primary = null;
   if (customer && customer.is_primary_profile !== true && customer.account_id) {
-    const primary = await conn('customers')
+    primary = await conn('customers')
       .where({ account_id: customer.account_id, is_primary_profile: true })
-      .first('id')
+      .first('id', 'email')
       .catch(swallow);
     if (primary && String(primary.id) !== String(customerId)) {
       const ownerPrefs = await conn('notification_prefs').where({ customer_id: primary.id }).first().catch(swallow);
-      if (ownerPrefs) channelPrefs = ownerPrefs;
+      channelPrefs = Object.assign({ __primaryCustomerId: primary.id }, ownerPrefs || channelPrefs);
     }
   }
-  if (resolutionFailed) {
-    channelPrefs = { ...(channelPrefs || {}), __prefsUnavailable: true };
-  }
+  if (resolutionFailed) return { ...(channelPrefs || {}), __prefsUnavailable: true };
+  if (!resolveHasAccountEmail(customer, primary)) return Object.assign({ __hasAccountEmail: false }, channelPrefs);
   return channelPrefs;
 }
 
@@ -2972,47 +3084,64 @@ async function visitPrefsRow(customerId, scheduledServiceId = null, conn = db) {
   }
 }
 
-// The three preference fields reminder24hWillSend reads, from the customer's notification_prefs row and the owner-resolved
+// The preference fields reminder24hWillSend reads, from the customer's notification_prefs row and the owner-resolved
 // channel row. THE one place that maps them: getReminderPrefs (the senders) and loadReminder24hAnswers (the office's bulk
 // read) both call it, so the two cannot drift.
-function reminder24hInputsFromRows(prefs, channelPrefs) {
+function reminder24hInputsFromRows(prefs, channelPrefs, { hasAccountEmail = true } = {}) {
   return {
     smsEnabled: prefs?.sms_enabled !== false,
+    emailEnabled: prefs?.email_enabled !== false,
+    ownerEmailEnabled: channelPrefs?.email_enabled !== false,
     serviceReminder24h: prefs?.service_reminder_24h !== false,
     reminder24hChannel: apptChannel(channelPrefs?.service_reminder_24h_channel, { preserveAppChoice: true }),
+    reminder24hChannelExplicit: channelPrefs?.service_reminder_24h_channel_explicit === true,
+    hasAccountEmail: hasAccountEmail !== false,
   };
 }
 
 /**
  * The customer-level facts the 24-hour answer needs, from THREE bulk reads however many customers (the customers, their
- * account owners, the prefs rows): Map<customerId, { own, channel }> where `own` is the customer's notification_prefs row
- * (undefined = the table defaults, reminder on) and `channel` the row the channel is read from (the account owner's row
- * for a secondary profile, as resolveChannelPrefsRow does). Throws on a failed read.
+ * account owners, the prefs rows): Map<customerId, { own, channel, customer, primary }> where `own` is the customer's
+ * notification_prefs row (undefined = the table defaults, reminder on) and `channel` the row the channel is read from
+ * (the account owner's row for a secondary profile, as resolveChannelPrefsRow does). Throws on a failed read.
  */
 async function loadCustomerReminderContext(conn, ids) {
   const out = new Map();
   if (!ids.length) return out;
-  const customers = await conn('customers').whereIn('id', ids).select('id', 'account_id', 'is_primary_profile');
+  const customers = await conn('customers').whereIn('id', ids).select('id', 'account_id', 'is_primary_profile', 'email');
   const accounts = [...new Set(customers.filter((c) => c.is_primary_profile !== true && c.account_id).map((c) => c.account_id))];
   const owners = accounts.length
-    ? await conn('customers').whereIn('account_id', accounts).where({ is_primary_profile: true }).select('id', 'account_id') : [];
-  const ownerOf = new Map(owners.map((o) => [String(o.account_id), String(o.id)]));
-  const rows = await conn('notification_prefs').whereIn('customer_id', [...ids, ...ownerOf.values()]).select('*');
+    ? await conn('customers').whereIn('account_id', accounts).where({ is_primary_profile: true }).select('id', 'account_id', 'email') : [];
+  const ownerByAccount = new Map(owners.map((o) => [String(o.account_id), o]));
+  const ownerIds = [...ownerByAccount.values()].map((o) => String(o.id));
+  const rows = await conn('notification_prefs').whereIn('customer_id', [...ids, ...ownerIds]).select('*');
   const prefsOf = new Map(rows.map((r) => [String(r.customer_id), r]));
   const accountOf = new Map(customers.map((c) => [String(c.id), c]));
   for (const id of ids) {
     const customer = accountOf.get(id);
-    const ownerId = customer && customer.is_primary_profile !== true && customer.account_id ? ownerOf.get(String(customer.account_id)) : null;
+    const primary = customer && customer.is_primary_profile !== true && customer.account_id
+      ? ownerByAccount.get(String(customer.account_id)) || null : null;
+    const ownerId = primary ? String(primary.id) : null;
     const own = prefsOf.get(id);
-    out.set(id, { own, channel: ownerId && ownerId !== id && prefsOf.get(ownerId) ? prefsOf.get(ownerId) : own });
+    out.set(id, {
+      own,
+      channel: ownerId && ownerId !== id && prefsOf.get(ownerId) ? prefsOf.get(ownerId) : own,
+      customer,
+      primary,
+    });
   }
   return out;
 }
 
 /** reminder24hWillSend over a customer's context, with the property's toggles laid over the row when `overlay` is given. */
-function reminder24hAnswer({ own, channel }, overlay) {
+function reminder24hAnswer({ own, channel, customer, primary }, overlay) {
   const prefs = overlay ? require('./property-notification-prefs').overlayPropertyPrefs(overlay.property, overlay.row, own) : own;
-  return reminder24hWillSend({ unavailable: false, ...reminder24hInputsFromRows(prefs, channel) });
+  return reminder24hWillSend({
+    unavailable: false,
+    ...reminder24hInputsFromRows(prefs, channel, {
+      hasAccountEmail: resolveHasAccountEmail(customer, primary),
+    }),
+  });
 }
 
 const distinctIds = (values) => [...new Set((values || []).filter((v) => v != null).map(String))];
@@ -3069,8 +3198,10 @@ async function loadBookingReminder24hAnswers(conn, customerId) {
 // `conn`: the caller's transaction (the make-room proof reads inside a reserve or extend); default the pool.
 async function getReminderPrefs(customerId, { scheduledServiceId = null, conn = db } = {}) {
   const prefs = await visitPrefsRow(customerId, scheduledServiceId, conn);
-  const channelPrefs = await resolveChannelPrefsRow(customerId, prefs, null, conn);
-  const reminder24hInputs = reminder24hInputsFromRows(prefs, channelPrefs);
+  const channelPrefs = (await resolveChannelPrefsRow(customerId, prefs, null, conn)) || {};
+  const reminder24hInputs = reminder24hInputsFromRows(prefs, channelPrefs, {
+    hasAccountEmail: channelPrefs.__hasAccountEmail !== false,
+  });
 
   return {
     raw: prefs || {},
@@ -3084,7 +3215,7 @@ async function getReminderPrefs(customerId, { scheduledServiceId = null, conn = 
     // the owner-profile channel resolution (Codex #3361 r28 P1): a
     // secondary-profile appointment whose owner lookup failed is equally
     // unknowable.
-    unavailable: prefs?.__prefsUnavailable === true || channelPrefs?.__prefsUnavailable === true,
+    unavailable: prefs?.__prefsUnavailable === true || channelPrefs.__prefsUnavailable === true,
     smsEnabled: reminder24hInputs.smsEnabled,
     // Portal-wide email opt-out (pre-push #3588 P1): the email-first 72h
     // promotion must not route around it — AppointmentEmail sends on the
@@ -3092,23 +3223,27 @@ async function getReminderPrefs(customerId, { scheduledServiceId = null, conn = 
     // itself. Same fail-open default shape as smsEnabled; the `unavailable`
     // sentinel above already fails the promotion closed when this could
     // not actually be read.
-    emailEnabled: prefs?.email_enabled !== false,
+    emailEnabled: reminder24hInputs.emailEnabled,
+    ownerEmailEnabled: reminder24hInputs.ownerEmailEnabled,
     appointmentConfirmation: prefs?.appointment_confirmation !== false,
     serviceReminder72h: prefs?.service_reminder_72h !== false,
     serviceReminder24h: reminder24hInputs.serviceReminder24h,
-    confirmationChannel: apptChannel(channelPrefs?.appointment_confirmation_channel),
+    confirmationChannel: apptChannel(channelPrefs.appointment_confirmation_channel),
     // Explicit confirmation-channel choice: stamped by the notifications
     // route on any customer write of the channel; read from the same
     // owner-resolved row as the channel itself. The new-client text + email
     // promotion skips it.
-    confirmationChannelExplicit: channelPrefs?.appointment_confirmation_channel_explicit === true,
-    reminder72hChannel: apptChannel(channelPrefs?.service_reminder_72h_channel, { preserveAppChoice: true }),
+    confirmationChannelExplicit: channelPrefs.appointment_confirmation_channel_explicit === true,
+    reminder72hChannel: apptChannel(channelPrefs.service_reminder_72h_channel, { preserveAppChoice: true }),
     // Explicit delivery-method choice (Codex #3588 P1): stamped by the
     // notifications route on any customer write of the 72h channel. Read
     // from the same owner-resolved row as the channel itself so a secondary
     // profile honors the account owner's choice.
-    reminder72hChannelExplicit: channelPrefs?.service_reminder_72h_channel_explicit === true,
+    reminder72hChannelExplicit: channelPrefs.service_reminder_72h_channel_explicit === true,
     reminder24hChannel: reminder24hInputs.reminder24hChannel,
+    reminder24hChannelExplicit: reminder24hInputs.reminder24hChannelExplicit,
+    hasAccountEmail: reminder24hInputs.hasAccountEmail,
+    primaryCustomerId: channelPrefs.__primaryCustomerId || null,
   };
 }
 
@@ -3324,11 +3459,7 @@ async function deliverConfirmation(record, { scheduledServiceId, customerId, app
       return false;
     }
     if (!prefs.appointmentConfirmation) {
-      await db('appointment_reminders')
-        .where({ id: record.id })
-        .update({ confirmation_sent: true, confirmation_sent_at: new Date() });
-      logger.info(`[appt-remind] Confirmation skipped by preference for customer ${customerId}`);
-      return false;
+      return closePreferenceSkippedConfirmation(record, { scheduledServiceId, customerId, apptTime, prefs, recheckBeforeSend });
     }
     // New-client promotion: every later read
     // of the channel below uses this value, so the send-window hold, the held
@@ -4205,6 +4336,90 @@ async function sendCancellationNotice({ record, scheduledServiceId, options, not
 }
 
 
+function applySameDayDigest(reminders, now, results) {
+  return require('./same-day-reminder-digest').applySameDayDigestPass({
+    reminders, now, results, helpers: sameDayDigestHelpers(),
+  });
+}
+
+function sameDayDigestHelpers() {
+  return {
+    REMINDER_BLOCKING_STATUSES, isStreetLevelHoldVisit, isBookedAfterNoPick, holdFreshCallBookedRow,
+    getReminderPrefs, resolve72hChannel, resolve24hChannelForPrefs, reminder24hWillSend, callbackNumberHoldActiveForVisit,
+    resolveNoticeContacts, lastTenDigits, reminderSendWindowHold, liveReminderServiceLabel,
+    formatArrivalWindow, dayOnlyForSend, getCustomerAndTech, safeSendAppointment,
+    firstNameFrom, dispatchVisitOnlyLeg, handOffToOffice,
+    heldColumn: () => require('./visit-hold').heldColumn(),
+    rowIsHeld: (svc) => require('./visit-hold').rowIsHeld(svc),
+    appointmentSendHeld: (sid, slotMs) => require('./visit-groups').appointmentSendHeld(sid, slotMs),
+    heldCardForScheduledService: (sid) => require('./estimate-card-holds').heldCardForScheduledService(sid),
+    lawnPrevisitLineForVisit: (args) => require('./lawn-previsit-line').lawnPrevisitLineForVisit(args),
+  };
+}
+
+async function resolveGroupedBouncedCopy({ kind, scheduledServiceId, audit, reminderRow }) {
+  if ((kind !== '72h' && kind !== '24h') || !scheduledServiceId) return {};
+  try {
+    const svc = await db('scheduled_services').where({ id: scheduledServiceId }).first('visit_id');
+    const visit = svc?.visit_id ? await db('service_visits').where({ id: svc.visit_id }).first('id', 'scheduled_date') : null;
+    if (!visit) return {};
+    const textedDate = bouncedOccurrenceDate(audit.metadata);
+    const visitDate = visit.scheduled_date instanceof Date ? visit.scheduled_date.toISOString().slice(0, 10) : String(visit.scheduled_date || '').slice(0, 10);
+    if (textedDate && textedDate !== visitDate) {
+      logger.info(`[appt-remind] skipping ${kind} email fallback for ${scheduledServiceId} — grouped visit ${visit.id} moved from ${textedDate} to ${visitDate} since the text; the re-armed reminders own the new date`);
+      return { skip: true };
+    }
+    if (!textedDate) return {};
+    const copy = await visitReminderCopyInputs(visit.id, reminderRow);
+    return {
+      apptTime: copy.apptTime,
+      cardHoldNote: copy.holdNote,
+      serviceLabel: await liveReminderServiceLabel(reminderRow, { visitId: visit.id }),
+      emailIdempotencyKey: visitReminderEmailKey(kind, require('./visit-groups').dedupeKeyFor(visit, `reminder_${kind}`)),
+    };
+  } catch (visitErr) {
+    logger.warn(`[appt-remind] grouped copy rebuild failed for ${scheduledServiceId} — emailing the per-row copy: ${visitErr.message}`);
+    return {};
+  }
+}
+
+async function recoverBouncedReminderEmail({ audit, kind, customerId, scheduledServiceId }) {
+  if (await require('./same-day-reminder-digest').recoverBouncedDigestSms({
+    audit, kind, customerId,
+    helpers: {
+      REMINDER_BLOCKING_STATUSES, bouncedOccurrenceDate, smsServiceLabelStored, recoverBouncedNotice, handOffToOffice,
+      heldColumn: () => require('./visit-hold').heldColumn(),
+      rowIsHeld: (svc) => require('./visit-hold').rowIsHeld(svc),
+    },
+  })) return;
+
+  const reminderRow = scheduledServiceId
+    ? await db('appointment_reminders').where({ scheduled_service_id: scheduledServiceId }).first().catch(() => null)
+    : await db('appointment_reminders')
+      .where({ customer_id: customerId, cancelled: false })
+      .where('appointment_time', '>=', db.raw("now() - interval '1 hour'"))
+      .orderBy('appointment_time', 'asc')
+      .first()
+      .catch(() => null);
+  if (reminderRow?.cancelled) {
+    logger.info(`[appt-remind] Skipping email fallback for cancelled appointment ${scheduledServiceId || customerId}`);
+    return;
+  }
+  let apptTime = reminderRow ? new Date(reminderRow.appointment_time) : null;
+  let serviceLabel = reminderRow ? smsServiceLabelStored(reminderRow.service_type) : 'service';
+  let cardHoldNote = null;
+  let emailIdempotencyKey = null;
+  if (reminderRow) {
+    const grouped = await resolveGroupedBouncedCopy({ kind, scheduledServiceId, audit, reminderRow });
+    if (grouped.skip) return;
+    if (grouped.apptTime) apptTime = grouped.apptTime;
+    if (grouped.cardHoldNote !== undefined) cardHoldNote = grouped.cardHoldNote;
+    if (grouped.serviceLabel) serviceLabel = grouped.serviceLabel;
+    if (grouped.emailIdempotencyKey) emailIdempotencyKey = grouped.emailIdempotencyKey;
+  }
+  await recoverBouncedNotice({ audit, kind, customerId, scheduledServiceId, apptTime, serviceLabel, cardHoldNote, emailIdempotencyKey });
+}
+
 const AppointmentReminders = {
 
   // Exposed for route-level registration wrappers (spawned-visit path in
@@ -5028,7 +5243,7 @@ const AppointmentReminders = {
             .whereRaw('customers.id = appointment_reminders.customer_id')
             .whereNotNull('customers.deleted_at');
         })
-        .select('*');
+        .select('*').then((rows) => applySameDayDigest(rows, now, results));
 
       for (const r of reminders) {
         // Live-status guard. The reminder row carries its own cancelled flag, but
@@ -5129,24 +5344,7 @@ const AppointmentReminders = {
           // customer has opted out of texts. An email/both preference still
           // sends by email even when SMS is suppressed.
           if (!prefs.serviceReminder72h || (channel72 === 'sms' && !prefs.smsEnabled)) {
-            // Close the window like the neighboring skip branches — an
-            // unmarked preference skip re-enters every 15-minute scan forever.
-            // Guarded on appointment_time like the post-send flag update
-            // below: a concurrent move re-arms this row with the NEW time,
-            // and an unguarded close by id would stomp the re-arm and
-            // silently close the new appointment's reminder. 0 rows matched
-            // = the row moved out from under us; skip the bookkeeping and
-            // leave the re-armed row alone.
-            const closed72 = await db('appointment_reminders')
-              .where({ id: r.id })
-              .where('appointment_time', r.appointment_time)
-              .update({ reminder_72h_sent: true, reminder_72h_sent_at: new Date() });
-            if (closed72 === 0) {
-              logger.info(`[appt-remind] 72h preference-skip close skipped for ${r.scheduled_service_id} — appointment moved during scan; leaving re-armed row`);
-            } else {
-              logger.info(`[appt-remind] Skipping 72h reminder for ${r.scheduled_service_id} — disabled by customer preference`);
-              results.skipped++;
-            }
+            await handlePreferenceSkippedReminder({ r, svcVisitId, tier: '72h', apptTime, now, prefs, hoursFromBookingToAppt, results });
             continue;
           }
 
@@ -5380,25 +5578,12 @@ const AppointmentReminders = {
             logger.warn(`[appt-remind] 24h reminder for ${r.scheduled_service_id} held: notification preferences unreadable`);
             continue;
           }
-          const channel24 = prefs.reminder24hChannel;
+          const channel24 = resolve24hChannelForPrefs(prefs);
           // Skip only if the reminder is off, or it is SMS-only and the
           // customer has opted out of texts. An email/both preference still
           // sends by email even when SMS is suppressed.
           if (!reminder24hWillSend(prefs)) {
-            // Close the window like the neighboring skip branches — see the
-            // 72h twin above: guarded on appointment_time so a concurrent
-            // move's re-arm is never stomped; 0 rows matched = the row
-            // moved, skip the bookkeeping and leave the re-armed row alone.
-            const closed24 = await db('appointment_reminders')
-              .where({ id: r.id })
-              .where('appointment_time', r.appointment_time)
-              .update({ reminder_24h_sent: true, reminder_24h_sent_at: new Date() });
-            if (closed24 === 0) {
-              logger.info(`[appt-remind] 24h preference-skip close skipped for ${r.scheduled_service_id} — appointment moved during scan; leaving re-armed row`);
-            } else {
-              logger.info(`[appt-remind] Skipping 24h reminder for ${r.scheduled_service_id} — disabled by customer preference`);
-              results.skipped++;
-            }
+            await handlePreferenceSkippedReminder({ r, svcVisitId, tier: '24h', apptTime, now, prefs, hoursFromBookingToAppt: null, results });
             continue;
           }
 
@@ -5469,23 +5654,19 @@ const AppointmentReminders = {
                   continue;
                 }
                 const emailRes = await withReminderSendFence(r, '24h', async () => {
-                  if (channel24 === 'push') {
-                    const currentPrefs = await getReminderPrefs(r.customer_id, { scheduledServiceId: r.scheduled_service_id });
-                    if (currentPrefs.unavailable || currentPrefs.reminder24hChannel !== 'push') {
-                      return { held: true, reason: 'preferences_changed' };
-                    }
-                  }
+                  const check = await recheckFenced24hChannel(r, prefs, channel24, { nightSkip: true });
+                  if (check.held) return { held: true, reason: check.reason };
                   return sendAppointmentNoticeEmail({
                     kind: '24h',
-                    requestedChannel: channel24,
+                    requestedChannel: check.channel,
                     customerId: r.customer_id,
                     scheduledServiceId: r.scheduled_service_id,
                     apptTime: nightCopy ? nightCopy.apptTime : apptTime,
                     serviceLabel: nightLabel,
                     cardHoldNote: nightCopy ? nightCopy.holdNote : null,
-                    emailIdempotencyKey: ownsNight ? visitReminderEmailKey('24h', nightClaim.dedupeKey) : null,
+                    emailIdempotencyKey: ownsNight ? visitReminderEmailKey('24h', nightClaim.dedupeKey) : null, ...optedOutHolderFallbackArg(check.promoted),
                   });
-                }) ?? { held: true };
+                }, { extraLockCustomerId: prefs.primaryCustomerId }) ?? { held: true };
                 // A move or preference hold at the email handoff is a
                 // deferral: finalizing it terminally would mark the whole
                 // visit's only deliverable leg taken. Release the claim as
@@ -5575,56 +5756,60 @@ const AppointmentReminders = {
             const reminder24Meta = {};
             // GATE_LAWN_PREVISIT_LINE: the lawn sentence, read once for the visit and only when an SMS actually renders.
             let lawnLine24;
-            const reached24 = await withReminderSendFence(r, '24h', () => deliverAppointmentNotice({
-              channel: channel24,
-              kind: '24h',
-              customerId: r.customer_id,
-              scheduledServiceId: r.scheduled_service_id,
-              apptTime: apptCopy24,
-              cardHoldNote: copy24 ? copy24.holdNote : null,
-              emailIdempotencyKey: ownsVisit24 ? visitReminderEmailKey('24h', claim24.dedupeKey) : null,
-              serviceLabel,
-              rescheduleUrl: reschedule.url,
-              // callback_number_needed hold (P1-C + owner ruling
-              // 2026-09-25, codex round-2 finding #7) — see the 72h twin
-              // above: gated at the safeSendAppointment boundary now, which
-              // returns a plain false and lets the normal email fallback
-              // run instead of deferring. visit_id carries the grouped
-              // occurrence (finding #5).
-              smsAttempt: () => safeSendAppointment(customer, prefs.raw, async (contact) => {
-                const firstName = firstNameFrom(contact.name) || customer?.first_name || 'there';
-                const ladder = {};
-                if (lawnLine24 === undefined) {
-                  lawnLine24 = await require('./lawn-previsit-line').lawnPrevisitLineForVisit({ scheduledServiceId: r.scheduled_service_id, customerId: r.customer_id, apptTime: apptCopy24 });
-                }
-                const lawnBody24 = lawnLine24 ? await renderLawn24hReminder({ lawnLine: lawnLine24, firstName, serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointmentLink: () => buildAppointmentLink(r.scheduled_service_id, { customerId: r.customer_id }), rescheduleLine: reschedule.line, cardHoldPolicyLine: cardHoldPolicyLine24, scheduledServiceId: r.scheduled_service_id, ladder }) : null;
-                if (lawnBody24) {
-                  reminder24Meta.templateKey = ladder.templateKey;
-                  return lawnBody24;
-                }
-                const rendered24 = await renderAppointmentPageTemplate(
-                  'reminder_24h',
-                  // v2: the page carries the detail — body keeps the arrival
-                  // window + fee disclosure and hands off to the link.
-                  // BOTH var sets carry {window} AND {time}: getTemplate
-                  // suppresses the whole SMS on an unresolved placeholder,
-                  // and this render must survive either body shape (v2 or
-                  // legacy) plus an admin edit that reintroduces {time}.
-                  async () => {
-                    const appointment24 = await buildAppointmentLink(r.scheduled_service_id, { customerId: r.customer_id });
-                    return { first_name: firstName, service_type: serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointment_line: appointment24.line, card_hold_policy_line: cardHoldPolicyLine24 };
-                  },
-                  { first_name: firstName, service_type: serviceLabel, time, window: formatArrivalWindow(apptCopy24), reschedule_line: reschedule.line, card_hold_policy_line: cardHoldPolicyLine24 },
-                  { workflow: 'appointment_reminder_24h', entity_type: 'scheduled_service', entity_id: r.scheduled_service_id },
-                  ladder,
-                );
-                // Read by safeSendAppointment after this render (see the
-                // confirmation twin): the row that rendered, v2 or base.
-                if (ladder.templateKey) reminder24Meta.templateKey = ladder.templateKey;
-                return rendered24;
-              }, 'appointment_reminder', 'appointment_reminder_24h', Object.assign(reminder24Meta, { scheduled_service_id: r.scheduled_service_id, visit_id: svcVisitId, rendered_slot_ms: apptCopy24 ? apptCopy24.getTime() : undefined, notificationEventKey: ownsVisit24 ? claim24.dedupeKey : undefined }), { sendOutcome: smsOutcome24, expectedChannel: channel24 }),
-              smsOutcome: smsOutcome24,
-            }));
+            const reached24 = await withReminderSendFence(r, '24h', async () => {
+              const check = await recheckFenced24hChannel(r, prefs, channel24);
+              if (check.held) { smsOutcome24.blockedCode = 'REMINDER_PREFERENCES_HOLD'; return false; }
+              return deliverAppointmentNotice({
+                channel: check.channel,
+                kind: '24h',
+                customerId: r.customer_id,
+                scheduledServiceId: r.scheduled_service_id,
+                apptTime: apptCopy24,
+                cardHoldNote: copy24 ? copy24.holdNote : null,
+                emailIdempotencyKey: ownsVisit24 ? visitReminderEmailKey('24h', claim24.dedupeKey) : null, ...optedOutHolderFallbackArg(check.promoted),
+                serviceLabel,
+                rescheduleUrl: reschedule.url,
+                // callback_number_needed hold (P1-C + owner ruling
+                // 2026-09-25, codex round-2 finding #7) — see the 72h twin
+                // above: gated at the safeSendAppointment boundary now, which
+                // returns a plain false and lets the normal email fallback
+                // run instead of deferring. visit_id carries the grouped
+                // occurrence (finding #5).
+                smsAttempt: () => safeSendAppointment(customer, check.rawPrefs, async (contact) => {
+                  const firstName = firstNameFrom(contact.name) || customer?.first_name || 'there';
+                  const ladder = {};
+                  if (lawnLine24 === undefined) {
+                    lawnLine24 = await require('./lawn-previsit-line').lawnPrevisitLineForVisit({ scheduledServiceId: r.scheduled_service_id, customerId: r.customer_id, apptTime: apptCopy24 });
+                  }
+                  const lawnBody24 = lawnLine24 ? await renderLawn24hReminder({ lawnLine: lawnLine24, firstName, serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointmentLink: () => buildAppointmentLink(r.scheduled_service_id, { customerId: r.customer_id }), rescheduleLine: reschedule.line, cardHoldPolicyLine: cardHoldPolicyLine24, scheduledServiceId: r.scheduled_service_id, ladder }) : null;
+                  if (lawnBody24) {
+                    reminder24Meta.templateKey = ladder.templateKey;
+                    return lawnBody24;
+                  }
+                  const rendered24 = await renderAppointmentPageTemplate(
+                    'reminder_24h',
+                    // v2: the page carries the detail — body keeps the arrival
+                    // window + fee disclosure and hands off to the link.
+                    // BOTH var sets carry {window} AND {time}: getTemplate
+                    // suppresses the whole SMS on an unresolved placeholder,
+                    // and this render must survive either body shape (v2 or
+                    // legacy) plus an admin edit that reintroduces {time}.
+                    async () => {
+                      const appointment24 = await buildAppointmentLink(r.scheduled_service_id, { customerId: r.customer_id });
+                      return { first_name: firstName, service_type: serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointment_line: appointment24.line, card_hold_policy_line: cardHoldPolicyLine24 };
+                    },
+                    { first_name: firstName, service_type: serviceLabel, time, window: formatArrivalWindow(apptCopy24), reschedule_line: reschedule.line, card_hold_policy_line: cardHoldPolicyLine24 },
+                    { workflow: 'appointment_reminder_24h', entity_type: 'scheduled_service', entity_id: r.scheduled_service_id },
+                    ladder,
+                  );
+                  // Read by safeSendAppointment after this render (see the
+                  // confirmation twin): the row that rendered, v2 or base.
+                  if (ladder.templateKey) reminder24Meta.templateKey = ladder.templateKey;
+                  return rendered24;
+                }, 'appointment_reminder', 'appointment_reminder_24h', Object.assign(reminder24Meta, { scheduled_service_id: r.scheduled_service_id, visit_id: svcVisitId, rendered_slot_ms: apptCopy24 ? apptCopy24.getTime() : undefined, notificationEventKey: ownsVisit24 ? claim24.dedupeKey : undefined }), { sendOutcome: smsOutcome24, expectedChannel: check.channel }),
+                smsOutcome: smsOutcome24,
+              });
+            }, { extraLockCustomerId: prefs.primaryCustomerId });
             if (reached24 === null) smsOutcome24.blockedCode = 'MOVE_HOLD';
 
             // Boundary hold — leave the row UNMARKED and let the next
@@ -5715,7 +5900,7 @@ const AppointmentReminders = {
       if (!kind) return; // not an appointment message this fallback covers
 
       const customerId = audit.customer_id;
-      if (!customerId) return;
+      if (!customerId) { await handleCustomerlessBounce(kind, audit); return; }
 
       const customer = await db('customers').where({ id: customerId }).first().catch(() => null);
       if (!customer) return;
@@ -5800,91 +5985,12 @@ const AppointmentReminders = {
         return;
       }
 
-      if (kind === 'en_route') {
-        // A late en-route ETA email is stale — don't send it. Only alert if the
-        // customer has no email either, so a human can still reach them.
-        if (!looksLikeEmail(customer.email)) {
-          await alertNoReachableChannel({ customerId, kind, scheduledServiceId });
-        }
+      if (kind === 'en_route' || kind === 'multihour_hold') {
+        await handleTerminalBouncedNotice({ kind, audit, customer, customerId, scheduledServiceId });
         return;
       }
 
-      // confirmation / 72h / 24h: reconstruct the appointment details and email it.
-      let apptTime = null;
-      let serviceLabel = 'service';
-      const reminderRow = scheduledServiceId
-        ? await db('appointment_reminders').where({ scheduled_service_id: scheduledServiceId }).first().catch(() => null)
-        : await db('appointment_reminders')
-          .where({ customer_id: customerId, cancelled: false })
-          .where('appointment_time', '>=', db.raw("now() - interval '1 hour'"))
-          .orderBy('appointment_time', 'asc')
-          .first()
-          .catch(() => null);
-      // If the appointment was cancelled (a cancellation callback can arrive after
-      // handleCancellation flips the row), don't email stale appointment details —
-      // the cancellation notice owns the customer message.
-      if (reminderRow?.cancelled) {
-        logger.info(`[appt-remind] Skipping email fallback for cancelled appointment ${scheduledServiceId || customerId}`);
-        return;
-      }
-      let cardHoldNote = null;
-      let emailIdempotencyKey = null;
-      if (reminderRow) {
-        apptTime = new Date(reminderRow.appointment_time);
-        serviceLabel = smsServiceLabelStored(reminderRow.service_type);
-        // Grouped stop (GH codex r5 P1): the bounced text was the visit's
-        // ONE reminder, sent by the claim owner on behalf of every member
-        // — rebuilding from the owner's row alone would email the owner's
-        // time and service. Rebuild the grouped copy from the CURRENT
-        // visit (earliest sendable member, merged member label, every
-        // held member's disclosure). Best-effort: a dissolved visit falls
-        // through to the per-row copy above; a failed read keeps whatever
-        // was rebuilt before it (each piece beats the owner's own).
-        if ((kind === '72h' || kind === '24h') && scheduledServiceId) {
-          try {
-            const svc = await db('scheduled_services').where({ id: scheduledServiceId }).first('visit_id');
-            const visit = svc?.visit_id
-              ? await db('service_visits').where({ id: svc.visit_id }).first('id', 'scheduled_date')
-              : null;
-            if (visit) {
-              // The OCCURRENCE the bounced text represented is its own
-              // rendered slot (audit metadata), never the visit's current
-              // date (pre-push codex r8 P1): a late bounce after a unit
-              // move would otherwise email the NEW date's copy under the
-              // new date's key and dedupe away the correctly timed
-              // reminder for that occurrence. Moved since the text ⇒ the
-              // bounced notice is stale; the re-armed rows own the new
-              // date. Every grouped send stamps rendered_slot_ms, so a
-              // missing stamp means an ungrouped send — per-row copy.
-              // A day-only text records no rendered_slot_ms (it promised no hour), so its occurrence comes from the
-              // non-promise guard fields instead (bouncedOccurrenceDate).
-              const textedDate = bouncedOccurrenceDate(audit.metadata);
-              const visitDate = visit.scheduled_date instanceof Date
-                ? visit.scheduled_date.toISOString().slice(0, 10)
-                : String(visit.scheduled_date || '').slice(0, 10);
-              if (textedDate && textedDate !== visitDate) {
-                logger.info(`[appt-remind] skipping ${kind} email fallback for ${scheduledServiceId} — grouped visit ${visit.id} moved from ${textedDate} to ${visitDate} since the text; the re-armed reminders own the new date`);
-                return;
-              }
-              if (textedDate) {
-                const copy = await visitReminderCopyInputs(visit.id, reminderRow);
-                apptTime = copy.apptTime;
-                cardHoldNote = copy.holdNote;
-                serviceLabel = await liveReminderServiceLabel(reminderRow, { visitId: visit.id });
-                // Same visit-scoped key the direct email leg used, so a
-                // 'both'-channel bounce recovery dedupes against the email
-                // that already went out (GH codex r7 P1).
-                emailIdempotencyKey = visitReminderEmailKey(kind, require('./visit-groups').dedupeKeyFor(visit, `reminder_${kind}`));
-              }
-            }
-          } catch (visitErr) {
-            logger.warn(`[appt-remind] grouped copy rebuild failed for ${scheduledServiceId} — emailing the per-row copy: ${visitErr.message}`);
-          }
-        }
-      }
-
-      // A bounced day-only text is followed by the day-only email (GATE_DAY_ONLY_PROMISE).
-      await recoverBouncedNotice({ audit, kind, customerId, scheduledServiceId, apptTime, serviceLabel, cardHoldNote, emailIdempotencyKey });
+      await recoverBouncedReminderEmail({ audit, kind, customerId, scheduledServiceId });
     } catch (err) {
       logger.error(`[appt-remind] handleUndeliveredSms failed: ${err.message}`);
     }
@@ -7026,12 +7132,7 @@ const AppointmentReminders = {
           settled += group.length;
           continue;
         }
-        let delivered = Boolean(await db('messaging_audit_log')
-          .whereIn('appointment_id', serviceIds)
-          .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h', 'appointment_confirmation'])
-          .whereNotNull('sent_at')
-          .whereRaw("(provider_message_id ~ '^(SM|MM)' OR channel IN ('email', 'push'))")
-          .first('id'));
+        let delivered = await hasDeliveredAppointmentAudit(serviceIds, seed.customer_id);
         if (!delivered) {
           // Appointment EMAILS audit into customer_interactions (r23).
           delivered = Boolean(await db('customer_interactions')
@@ -7467,6 +7568,8 @@ AppointmentReminders._test = {
   estimateBackedServiceName,
   apptChannel,
   resolve72hChannel,
+  resolve24hChannel,
+  recheckFenced24hChannel,
   resolveConfirmationChannel,
   isOneTimeVisit,
   deliverAppointmentNotice,
@@ -7523,6 +7626,7 @@ AppointmentReminders.visitPrefsRow = visitPrefsRow;
 // GATE_DAY_ONLY_PROMISE part B2: the move-notice senders (services/day-only-move-notice.js) ask whether the customer's
 // 24-hour reminder will really be sent before promising only the day.
 AppointmentReminders.getReminderPrefs = getReminderPrefs;
+AppointmentReminders.resolveConfirmationChannel = resolveConfirmationChannel;
 AppointmentReminders.reminder24hWillSend = reminder24hWillSend;
 // GATE_DAY_ONLY_PROMISE part E: the office's bulk read of the same answer (the phone-script hint).
 AppointmentReminders.loadReminder24hAnswers = loadReminder24hAnswers;
@@ -7534,6 +7638,7 @@ AppointmentReminders.loadBookingReminder24hAnswers = loadBookingReminder24hAnswe
 // (scheduling/booking-make-room.js), which reads the settings through
 // getReminderPrefs above.
 AppointmentReminders.resolve72hChannel = resolve72hChannel;
+AppointmentReminders.resolve24hChannel = resolve24hChannel;
 
 // classifyDeliveryCertainty verdict -> replay result.
 const REPLAY_DELIVERY_RESULT = Object.freeze({

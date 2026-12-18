@@ -207,7 +207,7 @@ const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { geocodeAddressWithStatus } = require('../services/geocoder');
 const { reverseGeocodeCounty, reverseGeocodeLocality } = require('../services/address-validation');
 const { isInServiceAreaCounty } = require('../services/call-triage-flags');
-const { isInServiceAreaBox, isInServiceAreaCoarseBox, servedSouthHillsborough, isServedSouthHillsboroughTown } = require('../services/service-area');
+const { isInServiceAreaBox, isInServiceAreaCoarseBox } = require('../services/service-area');
 const { isExcludedLocality, isExcludedZip, sharedZipNeedsCity } = require('../services/excluded-localities');
 const { isAssessmentBooking, scopeToAssessmentBookings, ASSESSMENT_SERVICE_KEY } = require('../services/assessment-booking');
 const { isOpenLeadRow } = require('../services/lead-statuses');
@@ -844,10 +844,9 @@ async function checkServiceArea(location, address = null) {
     }
     return { ok: true, county };
   }
-  // South Hillsborough is served by the Parrish office (config/locations.js
-  // SOUTH_HILLSBOROUGH_CITIES — Codex #4737 r16 P1): a Hillsborough address
-  // in one of those localities (by city, or by its ZIP's city) is in area.
-  return { ok: servedSouthHillsborough(county, address), county };
+  // Hillsborough County (including South Hillsborough towns) is not served
+  // (owner ruling 2026-12-17: furthest north is Palmetto, Parrish, Duette).
+  return { ok: false, county };
 }
 
 // The ONE place a "final" booking location is ever produced — every caller
@@ -931,8 +930,7 @@ const customerAddressFields = (cust) => ({
 // booked, the city createSelfBooking falls back to: a sibling phase 1 reused keeps its own city, even a refused place.
 const zoneFallbackCity = (customer, address, coords, { retained = false } = {}) => (
   customer && profileMatchesAddress(customer, address, coords)
-    && (retained || !(isExcludedLocality(customer.city)
-      || isServedSouthHillsboroughTown({ cities: [address.city], zips: address.zip ? [address.zip] : [] })))
+    && (retained || !(isExcludedLocality(customer.city) || isExcludedLocality(address?.city) || isExcludedZip(address?.zip) || sharedZipNeedsCity(address?.city, address?.zip)))
     ? customer.city : null
 );
 async function listFallbackCity(conn, customer, address, coords) {

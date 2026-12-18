@@ -1,6 +1,12 @@
 const { savepointRead } = require('../utils/savepoint-read');
 const { isPreEmergent } = require('./service-report/lawn-watering-rule');
 const { dateOnlyString } = require('../utils/date-only');
+const {
+  TAKE_ALL_BACKPACK_LEGAL_EPAS,
+  isTakeAllAzoxyPropProduct,
+  isHeadwayLiquidProduct,
+  isStrobeProLiquidProduct,
+} = require('../config/lawn-fungicide-equivalents');
 
 function normalizeText(value) {
   return String(value || '')
@@ -148,9 +154,9 @@ const TAKE_ALL_PAIR_MAX_DAYS = 45;
 // Two spacings of 45 days at most, so a third application still sees the first.
 const TAKE_ALL_SEASON_DAYS = 90;
 const TAKE_ALL_TARGET = /\btake all\b/;
-// The pair is Artavia then Headway (or Artavia twice): the second product, and the first one, by name.
-const TAKE_ALL_SECOND = /\b(artavia|headway)\b/;
+// The pair is Artavia then liquid Headway / Quali-Pro Strobe Pro SC (or Artavia twice): the first product is always Artavia.
 const TAKE_ALL_FIRST = /\bartavia\b/;
+const TAKE_ALL_SECOND_PAIR_NAMES = Object.freeze(['Headway Fungicide', 'Quali-Pro Strobe Pro SC', 'Strobe Pro SC']);
 
 function dayNumber(value) {
   const time = Date.parse(`${String(value instanceof Date ? value.toISOString() : value || '').slice(0, 10)}T00:00:00Z`);
@@ -208,10 +214,14 @@ async function takeAllEvidence(knex, { targets, serviceProductId, strict }) {
 }
 
 // The same for the application being judged: its recorded targets, else the plan's staged row for the product
-// (plan.protocol.structured.products, the rows the visit is applied under).
+// (plan.protocol.structured.products, the rows the visit is applied under). When the tech swaps in Quali-Pro
+// Strobe Pro SC (EPA 53883-418) for a staged liquid Headway Take-All row on Fast Complete (no recorded targets),
+// that staged Headway Take-All row supplies the same take-all evidence.
 function currentTakeAllEvidence({ input, product, plan }) {
   if (targetList(input.targets).length) return hasTakeAllTarget(input.targets);
-  const rows = (plan?.protocol?.structured?.products || []).filter((row) => String(row?.productId) === String(product?.id));
+  const staged = plan?.protocol?.structured?.products || [];
+  const rows = staged.filter((row) => String(row?.productId) === String(product?.id)
+    || (isStrobeProLiquidProduct(product) && isHeadwayLiquidProduct(row)));
   return rows.some(rowNamesTakeAll);
 }
 
@@ -230,12 +240,18 @@ async function takeAllArtaviaHistory(knex, customerId, productNames, serviceDate
   const rows = await savepointRead(knex, (k) => k('service_products as sp')
     .join('service_records as sr', 'sp.service_record_id', 'sr.id')
     .leftJoin('scheduled_services as ss', 'sr.scheduled_service_id', 'ss.id')
+    .leftJoin('products_catalog as pc_ta', 'sp.product_id', 'pc_ta.id')
     // v13: unplaced history counts at every property (it can only withhold the exemption). Gate off: as before.
     .modify((query) => scopeToTreatedProperty(query, propertyId, { includeUnplaced: v13 }))
     .where('sr.customer_id', customerId)
     .where('sr.status', 'completed')
     .where('sr.service_date', '<', serviceDate)
-    .whereIn('sp.product_name', productNames)
+    .where(function matchTakeAllFamily() {
+      for (const name of productNames) this.orWhere('sp.product_name', name);
+      if (v13) {
+        for (const epa of TAKE_ALL_BACKPACK_LEGAL_EPAS) this.orWhere('pc_ta.epa_reg_number', epa);
+      }
+    })
     .orderBy('sr.service_date', 'desc')
     .select('sp.id as service_product_id', 'sr.service_date', 'sp.product_name', 'sp.targets'))
     .catch((err) => { if (strict) throw err; return []; });
@@ -271,15 +287,20 @@ async function isV13TakeAllPair(knex, { customerId, propertyId, product, plan, g
   // property's, which must not break a valid pair here (the repeat finding itself stays customer-wide).
   const last = await latestComparableGroupApplication(knex, customerId, product, groupType, groupValue, serviceDate, { strict, scopeToProperty: true, propertyId });
   if (!last) return false;
-  // Artavia after Artavia, or Headway after Artavia; the first of the pair is always Artavia.
-  if (!TAKE_ALL_SECOND.test(normalizeText(product.name)) || !TAKE_ALL_FIRST.test(normalizeText(last.product_name))) return false;
-  if (TAKE_ALL_FIRST.test(normalizeText(product.name)) && normalizeText(last.product_name) !== normalizeText(product.name)) return false;
+  // Artavia after Artavia, or liquid Headway / Quali-Pro Strobe Pro SC after Artavia; the first of the pair is always Artavia.
+  const secondIsArtavia = TAKE_ALL_FIRST.test(normalizeText(product.name));
+  const secondIsAzoxyProp = isTakeAllAzoxyPropProduct(product);
+  if ((!secondIsArtavia && !secondIsAzoxyProp) || !TAKE_ALL_FIRST.test(normalizeText(last.product_name))) return false;
+  if (secondIsArtavia && normalizeText(last.product_name) !== normalizeText(product.name)) return false;
   if (!currentTakeAllEvidence({ input, product, plan })) return false;
   if (!(await takeAllEvidence(knex, { targets: last.targets, serviceProductId: last.service_product_id, strict }))) return false;
-  const history = await takeAllArtaviaHistory(knex, customerId, [...new Set([product.name, last.product_name])], serviceDate, { strict, propertyId });
+  // Always include the full Take-All pair family in season history so Strobe Pro SC -> Artavia -> Artavia
+  // (or Headway -> Artavia -> Artavia) never receives the 2-application exemption on its 3rd pass.
+  const historyNames = [...new Set([product.name, last.product_name, ...TAKE_ALL_SECOND_PAIR_NAMES])];
+  const history = await takeAllArtaviaHistory(knex, customerId, historyNames, serviceDate, { strict, propertyId });
   if (history.length !== 1 || !TAKE_ALL_FIRST.test(normalizeText(history[0].product_name))) return false;
   const apart = dayNumber(serviceDate) - dayNumber(history[0].service_date);
-  const minDays = /\bheadway\b/.test(normalizeText(product.name)) ? TAKE_ALL_HEADWAY_MIN_DAYS : TAKE_ALL_PAIR_MIN_DAYS;
+  const minDays = secondIsAzoxyProp ? TAKE_ALL_HEADWAY_MIN_DAYS : TAKE_ALL_PAIR_MIN_DAYS;
   return apart >= minDays && apart <= TAKE_ALL_PAIR_MAX_DAYS
     && dayNumber(history[0].service_date) === dayNumber(last.service_date);
 }
@@ -553,6 +574,20 @@ function oneFindingPerGroup(product, findings) {
   return findings.filter((finding) => best.get(keyOf(finding)) === finding);
 }
 
+// Approved one-jug generic Quali-Pro Strobe Pro SC (EPA 53883-418) inherits the planned/conditional
+// protocol membership of liquid Headway Fungicide (EPA 100-1216) on the visit's plan so techs are not
+// flagged off_protocol_product when substituting Strobe Pro SC for Headway (owner 2026-12-18).
+function protocolMembershipForProduct(product, productId, plan, plannedIds, conditionalIds) {
+  let inPlanned = plannedIds.has(productId);
+  let inConditional = conditionalIds.has(productId);
+  if (!inPlanned && !inConditional && isStrobeProLiquidProduct(product)) {
+    const hasHeadway = (list) => (Array.isArray(list) ? list : []).some((item) => isHeadwayLiquidProduct(item?.product || item));
+    if (hasHeadway(plan?.protocol?.base) || hasHeadway(plan?.mixCalculator?.items)) inPlanned = true;
+    else if (hasHeadway(plan?.protocol?.conditional)) inConditional = true;
+  }
+  return { inPlanned, inConditional };
+}
+
 async function evaluateWaveGuardManagerApprovals(knex, {
   customerId,
   service,
@@ -567,8 +602,7 @@ async function evaluateWaveGuardManagerApprovals(knex, {
   const plannedIds = collectProductIds([plan?.protocol?.base, plan?.mixCalculator?.items]);
   const conditionalIds = collectProductIds([plan?.protocol?.conditional]);
   const catalogRows = submittedProductIds.length
-    ? await savepointRead(knex, (k) => k('products_catalog').whereIn('id', submittedProductIds))
-      .catch((err) => { if (strict) throw err; return []; })
+    ? await savepointRead(knex, (k) => k('products_catalog').whereIn('id', submittedProductIds)).catch((err) => { if (strict) throw err; return []; })
     : [];
   const catalogById = new Map(catalogRows.map((row) => [String(row.id), row]));
 
@@ -578,7 +612,8 @@ async function evaluateWaveGuardManagerApprovals(knex, {
     const product = catalogById.get(productId);
     if (!product) continue;
 
-    if (conditionalIds.has(productId) && !plannedIds.has(productId)) {
+    const { inPlanned, inConditional } = protocolMembershipForProduct(product, productId, plan, plannedIds, conditionalIds);
+    if (inConditional && !inPlanned) {
       blocks.push({
         code: 'conditional_protocol_product_review',
         severity: 'block',
@@ -586,7 +621,7 @@ async function evaluateWaveGuardManagerApprovals(knex, {
         productName: product.name,
         message: `${product.name} is conditional on the WaveGuard protocol card and was not in the generated mix; manager review is required before applying it.`,
       });
-    } else if ((plannedIds.size || conditionalIds.size) && !plannedIds.has(productId) && !conditionalIds.has(productId)) {
+    } else if ((plannedIds.size || conditionalIds.size) && !inPlanned && !inConditional) {
       blocks.push({
         code: 'off_protocol_product',
         severity: 'block',

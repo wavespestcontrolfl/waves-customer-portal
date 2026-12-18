@@ -12,6 +12,7 @@ const {
   runManateePixelTurfShadow,
   scheduleManateePixelTurfShadow,
   maybeScheduleManateePixelTurfShadow,
+  startManateePixelTurfPrefetch,
   applyLiveManateePixelTurf,
   reapplyStoredManateePixelTurf,
 } = require('../services/property-lookup/manatee-pixel-turf');
@@ -473,6 +474,64 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
         workerRunner: async () => ({ inLotSf: 7500, stripSf: 500, totalSf: 8000 }),
       })).toBe(false);
       expect(ceilingResult.enriched.estimatedTurfSf).toBe(8000);
+
+      // Parallel prefetch: reuses in-flight Manatee result without re-fetching, stamps final aiTurfSf
+      let prefetchFetchCalls = 0;
+      const countingFetch = async (url, opts) => {
+        prefetchFetchCalls++;
+        return makeFetch()(url, opts);
+      };
+      const prefetchRecord = {
+        yearBuilt: 2018,
+        propertyType: 'Single Family',
+        _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+      };
+      const prefetch = startManateePixelTurfPrefetch(prefetchRecord, {
+        fetchImpl: countingFetch,
+        workerRunner: async () => ({ inLotSf: 3529, stripSf: 339, totalSf: 3868 }),
+      });
+      expect(prefetch).toBeTruthy();
+      const parallelResult = {
+        propertyRecord: prefetchRecord,
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018, estimatedTurfSf: 3800, turfSource: 'vision', countyTurfCeilingSf: 6000 },
+      };
+      expect(await applyLiveManateePixelTurf(parallelResult, {
+        prefetch,
+        fetchImpl: () => { throw new Error('must reuse prefetch instead of fetching again'); },
+        workerRunner: async () => { throw new Error('must reuse prefetch worker result'); },
+      })).toBe(true);
+      expect(prefetchFetchCalls).toBe(2); // 1 aerial TIFF + 1 PAO neighbors
+      expect(parallelResult.enriched.estimatedTurfSf).toBe(3868);
+      expect(parallelResult.enriched.pixelTurf.aiTurfSf).toBe(3800);
+      expect(parallelResult.propertyRecord._pixelTurf.totalSf).toBe(3868);
+
+      // Prefetch skips commercial / Condo / measured parcels immediately
+      expect(startManateePixelTurfPrefetch({
+        yearBuilt: 2018,
+        isCommercial: true,
+        _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+      })).toBeNull();
+      expect(startManateePixelTurfPrefetch({
+        yearBuilt: 2018,
+        measuredTurfSf: 4200,
+        _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+      })).toBeNull();
+
+      // Tail-wait cap falls back cleanly to AI without hanging when prefetch is slow
+      let releaseSlow;
+      const slowPrefetch = {
+        promise: new Promise((resolve) => { releaseSlow = resolve; }),
+      };
+      const slowResult = {
+        propertyRecord: { _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates } },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018, estimatedTurfSf: 4100, turfSource: 'vision' },
+      };
+      expect(await applyLiveManateePixelTurf(slowResult, {
+        prefetch: slowPrefetch,
+        tailWaitMs: 25,
+      })).toBe(false);
+      expect(slowResult.enriched.estimatedTurfSf).toBe(4100);
+      releaseSlow(null);
     } finally {
       if (prev === undefined) delete process.env.GATE_MANATEE_PIXEL_TURF_LIVE;
       else process.env.GATE_MANATEE_PIXEL_TURF_LIVE = prev;

@@ -78,6 +78,9 @@ function pass1Travel(config, travel) {
 function legsFor(place) {
   const g = place && place[ROAD_LEGS];
   if (!g) return null;
+  // Spend guard: never call paid Google Routes API on legs entering or leaving
+  // a located calendar reminder / drive-by; keep those on the $0 model.
+  if (g.prev?.isLocatedBlock || g.next?.isLocatedBlock) return null;
   // One departure for the three legs: the traffic at the hour of the visit.
   const leg = (from, to) => ({ date: g.date, from, to, departureMin: g.startMin });
   return [leg(g.prev, g.stop), leg(g.stop, g.next), leg(g.prev, g.next)];

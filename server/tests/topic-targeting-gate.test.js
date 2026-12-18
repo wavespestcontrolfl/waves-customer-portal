@@ -299,20 +299,22 @@ describe('out-of-footprint coverage beyond the original 48-name list (hook r4)',
       expect(gate.geoBlockReason(t, { allowStatewide: true })).toBe(gate.CODES.GEO_OUT_OF_AREA);
     }
   });
-  test('served south-Hillsborough towns and person-name places stay clear', () => {
-    expect(gate.classifyGeoScope('pest control ruskin').scope).toBe('footprint');
-    expect(gate.classifyGeoScope('pest control apollo beach').scope).toBe('footprint');
+  test('south-Hillsborough towns are out_of_area; Parrish/Palmetto/Duette stay footprint; person-name places stay clear', () => {
+    expect(gate.classifyGeoScope('pest control ruskin').scope).toBe('out_of_area');
+    expect(gate.classifyGeoScope('pest control apollo beach').scope).toBe('out_of_area');
+    expect(gate.classifyGeoScope('pest control riverview').scope).toBe('out_of_area');
+    expect(gate.classifyGeoScope('pest control parrish').scope).toBe('footprint');
+    expect(gate.classifyGeoScope('pest control palmetto').scope).toBe('footprint');
+    expect(gate.classifyGeoScope('pest control duette').scope).toBe('footprint');
     expect(gate.classifyGeoScope('ask virginia about your plan').scope).toBe('none');
     expect(gate.classifyGeoScope('brandon asked about ghost ants').scope).toBe('none');
   });
-  test('PR codex r2: Hillsborough County blocks county-wide targeting only, never a served locality (and is not in the prose blocklist)', () => {
+  test('PR codex r2: Hillsborough County always blocks targeting (owner 2026-12-17: South Hillsborough excluded)', () => {
     expect(gate.classifyGeoScope('pest control hillsborough county').scope).toBe('out_of_area');
     expect(gate.classifyGeoScope('Tampa, Hillsborough County termite bond').scope).toBe('out_of_area');
-    const served = gate.classifyGeoScope('pest control in Ruskin, Hillsborough County');
-    expect(served.scope).toBe('footprint');
-    expect(served.out_of_area).toEqual([]);
-    expect(gate.classifyGeoScope('Sun City Center, south Hillsborough County lawn care').scope).toBe('footprint');
-    expect(gate._internals.outOfAreaCityList().map((c) => c.toLowerCase())).not.toContain('hillsborough county');
+    expect(gate.classifyGeoScope('pest control in Ruskin, Hillsborough County').scope).toBe('out_of_area');
+    expect(gate.classifyGeoScope('Sun City Center, south Hillsborough County lawn care').scope).toBe('out_of_area');
+    expect(gate._internals.outOfAreaCityList().map((c) => c.toLowerCase())).toContain('hillsborough county');
   });
 });
 
@@ -480,11 +482,11 @@ describe('PR codex r3 (86e165cc1)', () => {
     expect(gate.classifyGeoScope('new construction pest control in florida').scope).toBe('statewide');
     expect(gate.classifyGeoScope('florida room pest control in florida').scope).toBe('statewide');
   });
-  test('the Hillsborough County exemption needs a south-Hillsborough town, not any served city', () => {
+  test('Hillsborough County always blocks targeting including all 6 former south-Hillsborough towns (owner 2026-12-17)', () => {
     expect(gate.classifyGeoScope('Hillsborough County vs Sarasota County pest control').scope).toBe('out_of_area');
     expect(gate.classifyGeoScope('Pest control across Hillsborough County and Bradenton').scope).toBe('out_of_area');
     for (const town of ['Ruskin', 'Apollo Beach', 'Sun City Center', 'Wimauma', 'Gibsonton', 'Riverview']) {
-      expect(gate.classifyGeoScope(`pest control in ${town}, Hillsborough County`).scope).toBe('footprint');
+      expect(gate.classifyGeoScope(`pest control in ${town}, Hillsborough County`).scope).toBe('out_of_area');
     }
   });
   test('a legacy status=published row (no astro fields) is an existing post → refresh-exempt before the corpus loads', async () => {
@@ -646,9 +648,10 @@ describe('PR codex r8 (864fcd91a)', () => {
       expect(r.ok).toBe(false);
       expect(r.findings[0]).toMatchObject({ code: gate.CODES.GEO_OUT_OF_AREA, cities: [city] });
     }
-    for (const city of ['Sarasota', 'Lakewood Ranch', 'Apollo Beach', 'Manatee County', 'Southwest Florida']) {
+    for (const city of ['Sarasota', 'Lakewood Ranch', 'Parrish', 'Manatee County', 'Southwest Florida']) {
       expect((await gate.evaluateBlogPostRow({ ...generic, city }, { index })).ok).toBe(true);
     }
+    expect((await gate.evaluateBlogPostRow({ ...generic, city: 'Apollo Beach' }, { index })).ok).toBe(false);
   });
 });
 
@@ -689,9 +692,10 @@ describe('PR codex r10 (7854a3c91)', () => {
     }
     // Out-of-state suffix is caught by the free-text rule first (cities [GA]) — still blocked.
     expect((await gate.evaluateBlogPostRow({ ...generic, city: 'Bradenton, GA' }, { index })).findings[0].code).toBe(gate.CODES.GEO_OUT_OF_AREA);
-    for (const city of ['Venice', 'Venice, FL', 'venice florida', 'Lakewood Ranch', 'Sun City Center', 'Manatee County', 'Southwest Florida', 'SWFL']) {
+    for (const city of ['Venice', 'Venice, FL', 'venice florida', 'Lakewood Ranch', 'Duette', 'Manatee County', 'Southwest Florida', 'SWFL']) {
       expect((await gate.evaluateBlogPostRow({ ...generic, city }, { index })).ok).toBe(true);
     }
+    expect((await gate.evaluateBlogPostRow({ ...generic, city: 'Sun City Center' }, { index })).ok).toBe(false);
   });
   test('"or" is Oregon between a locality and service intent, or trailing "<service> <locality>"; never as the conjunction', () => {
     for (const t of ['Portland OR pest control', 'Salem OR termite treatment', 'pest control Portland OR', 'exterminator services bend or?']) {
@@ -792,10 +796,10 @@ describe('PR codex r12 (4e38a9eb8)', () => {
   test('the semantic city validates through the publisher service-area mapping', async () => {
     const index = gate.indexCorpus(CORPUS);
     const generic = { title: 'How Often Should Pest Control Come?', keyword: 'pest control frequency', slug: 'pest-control-frequency', status: 'draft' };
-    for (const city of ['Ruskin', 'Anna Maria', 'Venice, FL', 'Manatee County', 'Southwest Florida']) {
+    for (const city of ['Parrish', 'Anna Maria', 'Venice, FL', 'Manatee County', 'Southwest Florida']) {
       expect((await gate.evaluateBlogPostRow({ ...generic, city }, { index })).ok).toBe(true);
     }
-    for (const city of ['Boise', 'Venice Beach', 'Toronto']) {
+    for (const city of ['Ruskin', 'Boise', 'Venice Beach', 'Toronto']) {
       expect((await gate.evaluateBlogPostRow({ ...generic, city }, { index })).ok).toBe(false);
     }
   });

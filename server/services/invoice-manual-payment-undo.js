@@ -68,6 +68,12 @@ const DEFINITIVE_NON_SEND_CODES = Object.freeze([
 // Things that must NOT have happened since the payment (:since) or must not exist at all. One row from the query = refused.
 // Each probe names the side effect of recordManualPayment, or of what followed it, that Undo cannot take back.
 const AFTER_PAYMENT_PROBES = [
+  // Tracked check deposit (single or multi-invoice): cannot undo one invoice individually here.
+  {
+    code: 'check_deposit_linked',
+    message: 'This invoice belongs to a tracked check deposit and cannot be undone individually here.',
+    sql: 'SELECT 1 FROM check_deposit_invoices WHERE invoice_id = :invoiceId',
+  },
   // The invoice's own receipt stamps (email, text), and a receipt queued for delivery that has not gone out yet.
   {
     code: 'receipt',
