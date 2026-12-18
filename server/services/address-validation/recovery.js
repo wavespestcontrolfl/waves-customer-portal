@@ -215,7 +215,21 @@ Return ONLY JSON: {"candidates": ["...", "..."]}`;
  * (or city, when the caller gave no ZIP) corroborates what the caller stated.
  * Returns the AV-normalized address or null.
  */
-async function confirmPrediction(prediction, { houseNumber, callerZip, callerCity }, validate) {
+function cityCorroboratesPrediction(n, callerCity, callerUnit) {
+  if (!callerCity) return false;
+  if (cityKey(n.city) === cityKey(callerCity)) return true;
+  if (!sharedAddressResolverLive() || !swflCitiesCorroborate(callerCity, n.city, n.postal_code)) return false;
+  if (!callerUnit) return true;
+  const { premiseUnitKey } = require('../../utils/address-normalizer');
+  return premiseUnitKey(n.street_line_1, n.street_line_2) === callerUnit;
+}
+
+function callerUnitKey(street, extracted) {
+  const { premiseUnitKey } = require('../../utils/address-normalizer');
+  return premiseUnitKey(street, extracted?.address_line2 || '');
+}
+
+async function confirmPrediction(prediction, { houseNumber, callerZip, callerCity, callerUnit = '' }, validate) {
   const av = await validate({ addressLines: [prediction] });
   if (!av || (av.status !== STATUSES.VALIDATED_ACCEPT && av.status !== STATUSES.CORRECTED)) return null;
   const n = av.normalized || {};
@@ -223,9 +237,7 @@ async function confirmPrediction(prediction, { houseNumber, callerZip, callerCit
   const callerZip5 = zip5(callerZip);
   if (callerZip5) {
     if (zip5(n.postal_code) !== callerZip5) return null;
-  } else if (!callerCity || (cityKey(n.city) !== cityKey(callerCity) && !(sharedAddressResolverLive() && swflCitiesCorroborate(callerCity, n.city, n.postal_code)))) {
-    // No ZIP to corroborate — require the city (or verified SWFL postal-city
-    // alias when GATE_SHARED_ADDRESS_RESOLVER=live) to match instead.
+  } else if (!cityCorroboratesPrediction(n, callerCity, callerUnit)) {
     return null;
   }
   // avResult rides along so enforce-mode routing can treat a recovered
@@ -339,7 +351,7 @@ async function recoverStreetAddress({ extracted = {}, avStatus, extraStreetCandi
     if (callRouteSpellingRetryLive() && !outOfBudget('route respelling')) {
       const respelled = numberedRouteRespelling(street);
       if (respelled) {
-        const hit = await confirmPrediction(`${respelled}, ${locality}`, { houseNumber, callerZip, callerCity }, validate);
+        const hit = await confirmPrediction(`${respelled}, ${locality}`, { houseNumber, callerZip, callerCity, callerUnit: callerUnitKey(street, extracted) }, validate);
         if (hit && numberedRouteKey(hit.street_line_1) === respelled) {
           return {
             attempted: true,
@@ -393,7 +405,7 @@ async function recoverStreetAddress({ extracted = {}, avStatus, extraStreetCandi
     const confirmed = [];
     for (const prediction of predictions.slice(0, MAX_CONFIRMATIONS)) {
       if (outOfBudget('confirmation')) { truncated = true; break; }
-      const hit = await confirmPrediction(prediction, { houseNumber, callerZip, callerCity }, validate);
+      const hit = await confirmPrediction(prediction, { houseNumber, callerZip, callerCity, callerUnit: callerUnitKey(street, extracted) }, validate);
       if (hit) confirmed.push(hit);
     }
     // Distinct confirmed premises — two different validated streets is genuine

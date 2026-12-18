@@ -113,9 +113,11 @@ async function persistSmsIntakeAddress(customer, rawAddress) {
   const hadExisting = Boolean(customer.address_line1 && String(customer.address_line1).trim());
   // Preserve legacy persistence byte-identically when gate is off or shadow.
   if (mode !== 'live') {
-    if (mode === 'shadow' && !hadExisting) await resolveSmsIntakeAddress(rawAddress, { hadExistingAddress: false, resolverMode: 'shadow' });
     await db('customers').where({ id: customer.id }).update({ address_line1: rawAddress });
     customer.address_line1 = rawAddress;
+    if (mode === 'shadow' && !hadExisting) {
+      resolveSmsIntakeAddress(rawAddress, { hadExistingAddress: false, resolverMode: 'shadow' }).catch(() => {});
+    }
     return { saved: true };
   }
   // In live mode, never overwrite an existing saved address; route conflicting replies to human inbox.

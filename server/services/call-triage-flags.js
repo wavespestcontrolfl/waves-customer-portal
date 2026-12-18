@@ -1042,6 +1042,13 @@ function isServedStreetlessZip(rawZip) {
   return isServedServiceAreaZip(rawZip) && !isExcludedZip(rawZip);
 }
 
+function streetlessCityZipConsistent(rawCity, rawZip) {
+  if (!rawCity || !rawZip) return true;
+  const { zipToCity } = require('../utils/zip-to-city');
+  const primary = zipToCity(rawZip);
+  return Boolean(primary && swflCitiesCorroborate(rawCity, primary, rawZip));
+}
+
 function isInAreaStreetlessLocalityCard(extraction, status, statedStreet) {
   if (!sharedAddressResolverLive() || statedStreet || status === 'confirmed') return false;
   const sa = extraction?.property?.service_address || {};
@@ -1049,8 +1056,13 @@ function isInAreaStreetlessLocalityCard(extraction, status, statedStreet) {
   if (state && state !== 'FL') return false;
   const rawCity = String(sa.city || '').trim();
   const rawZip = String(sa.postal_code || '').trim();
-  if (!rawCity && !rawZip) return false;
-  return isServedStreetlessCity(rawCity) && isServedStreetlessZip(rawZip) && !sharedZipNeedsCity(rawCity, rawZip);
+  return [
+    Boolean(rawCity || rawZip),
+    isServedStreetlessCity(rawCity),
+    isServedStreetlessZip(rawZip),
+    !sharedZipNeedsCity(rawCity, rawZip),
+    streetlessCityZipConsistent(rawCity, rawZip),
+  ].every(Boolean);
 }
 
 function dropScheduleAndStreetlessCards(has, status, extraction, statedStreet, dropped) {

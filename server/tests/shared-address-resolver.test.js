@@ -174,17 +174,27 @@ describe('resolveAddressViaCountyGis safety contract', () => {
     });
     expect(mixedCondo.status).toBe('unit_missing');
 
-    // Mixed master parcel + bare trailing unit parcel ('Sample Brook Ln 10A') -> holds as unit_missing
+    // Mixed master parcel + bare trailing unit parcel ('4-B', '10A', 'PH1') -> holds as unit_missing
     const mixedBareCondo = await resolveAddressViaCountyGis({
       street: '310 Sample Brook Ln',
       city: 'Bradenton',
       zip: '34212',
       lookupParcels: async () => [
         { parcelId: 'M-1', county: 'Manatee', situsAddress: '310 SAMPLE BROOK LN', situsCity: 'BRADENTON', situsZip: '34212' },
-        { parcelId: 'U-2', county: 'Manatee', situsAddress: '310 SAMPLE BROOK LN 10A', situsCity: 'BRADENTON', situsZip: '34212' },
+        { parcelId: 'U-2', county: 'Manatee', situsAddress: '310 SAMPLE BROOK LN 4-B', situsCity: 'BRADENTON', situsZip: '34212' },
       ],
     });
     expect(mixedBareCondo.status).toBe('unit_missing');
+
+    // City-only query MUST require actual county situsCity (not zipToCity inference on a missing situsCity)
+    const missingCountyCity = await resolveAddressViaCountyGis({
+      street: '100 Sample Ave',
+      city: 'Bradenton',
+      lookupParcels: async () => [
+        { parcelId: 'P-MC', county: 'Manatee', situsAddress: '100 SAMPLE AVE', situsCity: '', situsZip: '34211' },
+      ],
+    });
+    expect(missingCountyCity.status).toBe('not_found');
 
     // Hyphenated apartment Apt 4-5 MUST NOT collapse to Apt 45
     const hyphenUnit = await resolveAddressViaCountyGis({
@@ -276,6 +286,8 @@ describe('Brake 1a & 1b guards in call-triage-flags (strictly gated on GATE_SHAR
     expect(dropUnneededCallCards(['address_unverified'], { scheduling: { status: 'none' }, property: { service_address: { city: 'Lithia', postal_code: '33547' } } }).flags).toEqual(['address_unverified']);
     expect(dropUnneededCallCards(['address_unverified'], { scheduling: { status: 'none' }, property: { service_address: { city: 'Rusken' } } }).flags).toEqual(['address_unverified']);
     expect(dropUnneededCallCards(['address_unverified'], { scheduling: { status: 'none' }, property: { service_address: { city: 'Sarasota', postal_code: '33602' } } }).flags).toEqual(['address_unverified']);
+    // Conflicting served city + served ZIP (Venice + 34211 Bradenton) MUST keep address_unverified
+    expect(dropUnneededCallCards(['address_unverified'], { scheduling: { status: 'none' }, property: { service_address: { city: 'Venice', postal_code: '34211' } } }).flags).toEqual(['address_unverified']);
     // Shared Punta Gorda ZIP 33980 without city MUST keep address_unverified
     expect(dropUnneededCallCards(['address_unverified'], { scheduling: { status: 'none' }, property: { service_address: { postal_code: '33980' } } }).flags).toEqual(['address_unverified']);
   });
@@ -384,6 +396,14 @@ describe('Cross-channel wiring (calls recovery, estimate address-status, SMS int
       resolverMode: 'live',
     });
     expect(sawBareUnitLookup).toBe(false);
+    // Comma-free bare unit ('100 Sample St 204 Bradenton FL 34211') rejects rather than dropping '204'
+    let sawCommaFreeLookup = false;
+    await resolveAddressStatus('100 Sample St 204 Bradenton FL 34211', {
+      validate: async () => ({ status: 'confirm_needed', inServiceArea: true, granularity: 'ROUTE', missingComponents: [], addressUse: {} }),
+      resolveCountyGis: async (q) => { if (q.street) sawCommaFreeLookup = true; return { status: 'not_eligible', resolved: null }; },
+      resolverMode: 'live',
+    });
+    expect(sawCommaFreeLookup).toBe(false);
     // Transient county_error MUST NOT be cached for 24 hours in address-status
     let countyAttempts = 0;
     const transientValidate = async () => ({ status: 'confirm_needed', inServiceArea: true, granularity: 'ROUTE', missingComponents: [], addressUse: {} });

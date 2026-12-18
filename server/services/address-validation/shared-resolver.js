@@ -179,7 +179,7 @@ function peelTrailingDirAndSuffix(tokens) {
   return { core: rest, preDir, postDir, suffix };
 }
 
-const BARE_TRAILING_UNIT_RE = /^(?:\d+[a-z]?|[a-z]\d+|\d+-\d+|[a-z])$/i;
+const BARE_TRAILING_UNIT_RE = /^(?:[a-z]{0,3}\d+[a-z]?|[a-z0-9]+-[a-z0-9]+|[a-z])$/i;
 
 function isBareUnitToken(tok) {
   return Boolean(tok) && BARE_TRAILING_UNIT_RE.test(tok) && !DIR_MAP[tok] && !STREET_SUFFIX_ALIASES[tok];
@@ -271,22 +271,24 @@ function localityMatchesParcel(pCity, pZip, { city, zip }) {
   return Boolean(inZip || (city && pCity));
 }
 
+function parcelLocalityEvidence(parcel, locality) {
+  const pZip = zip5Of(parcel.situsZip);
+  const countyCity = String(parcel.situsCity || '').trim();
+  const displayCity = countyCity || zipToCity(pZip) || '';
+  const checkCity = zip5Of(locality.zip) ? displayCity : countyCity;
+  return localityMatchesParcel(checkCity, pZip, locality) ? { city: displayCity, zip: pZip } : null;
+}
+
 function matchParcelAgainstInput(parcel, parsed, locality) {
   if (!parcel?.situsAddress || !parcelInServedArea(parcel)) return null;
   const p = parseStreetComponents(parcel.situsAddress);
   if (!p || p.houseNumber !== parsed.houseNumber || !dirsCorroborated(parsed, p)) return null;
-  // A caller-supplied unit must be corroborated by the parcel (never drop a spoken unit onto a unitless parcel).
   if (parsed.unit && parsed.unit !== p.unit) return null;
-  const pZip = zip5Of(parcel.situsZip);
-  const pCity = String(parcel.situsCity || zipToCity(pZip) || '').trim();
-  if (!localityMatchesParcel(pCity, pZip, locality)) return null;
-  const kind = coreMatchKind(parsed, p);
+  const loc = parcelLocalityEvidence(parcel, locality);
+  const kind = loc ? coreMatchKind(parsed, p) : null;
   if (!kind) return null;
-  const isMultiUnitParcel = Number(parcel.residentialUnits) > 1;
-  return {
-    kind, parcel, city: pCity, zip: pZip, unit: p.unit,
-    unrequestedUnit: Boolean((p.unit || isMultiUnitParcel) && !parsed.unit),
-  };
+  const unrequestedUnit = !parsed.unit && Boolean(p.unit || Number(parcel.residentialUnits) > 1);
+  return { kind, parcel, city: loc.city, zip: loc.zip, unit: p.unit, unrequestedUnit };
 }
 
 function formatResolvedParcel(match) {
@@ -439,7 +441,7 @@ function parseGisQueryFromRawAddress(rawAddress, timeoutMs = DEFAULT_TIMEOUT_MS)
   }
   const parsed = parseRawAddress(raw);
   const unit = extractUnitFromRawAddress(raw);
-  if (hasUnconsumedTailSegments(raw, parsed, unit)) {
+  if (/\d/.test(parsed.city || '') || hasUnconsumedTailSegments(raw, parsed, unit)) {
     return { street: '', unit: '', city: '', state: 'FL', zip: '', timeoutMs };
   }
   return {
