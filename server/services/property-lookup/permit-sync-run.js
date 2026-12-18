@@ -36,6 +36,53 @@ const { etWeekStart, parseETDateTime } = require('../../utils/datetime-et');
 
 const REPORT_FRESH_MS = 6 * 60 * 60 * 1000;
 const RETRY_DETAIL_BUDGET_MS = 5 * 60 * 1000;
+const PERMIT_SYNC_JOB_NAME = 'permit-sync';
+const PERMIT_SYNC_ALERT_KEY = 'permit_sync:consecutive_failures';
+const CONSECUTIVE_FAILURE_THRESHOLD = 2;
+
+async function notifyPermitSyncOutcome({ ok, errorMessage = null, now = Date.now, dbConn = null } = {}) {
+  try {
+    const db = dbConn || require('../../models/db');
+    const nowDate = new Date(now());
+    const episodes = require('../admin-alert-episodes');
+    if (ok) {
+      const openKeys = await episodes.openAdminAlertKeys(db, PERMIT_SYNC_ALERT_KEY);
+      if (openKeys.includes(PERMIT_SYNC_ALERT_KEY)) {
+        await episodes.closeAdminAlertKeys(db, [PERMIT_SYNC_ALERT_KEY], 'permit_sync_recovered', {
+          now: nowDate,
+          resolution: 'Cleared: Manatee permit sync completed cleanly.',
+        });
+      }
+      return { alerted: false, cleared: openKeys.includes(PERMIT_SYNC_ALERT_KEY) };
+    }
+    const row = await db('job_health').where({ job_name: PERMIT_SYNC_JOB_NAME }).first('consecutive_failures');
+    const priorFailures = Number(row?.consecutive_failures || 0);
+    const totalFailures = priorFailures + 1;
+    if (totalFailures < CONSECUTIVE_FAILURE_THRESHOLD) return { alerted: false, cleared: false };
+    await require('../admin-alert-compose').raiseAdminAlert('system', {
+      area: 'System',
+      action: 'check failing Manatee permit sync',
+      why: `Manatee County permit sync failed ${totalFailures} runs in a row.`,
+      severity: 'needs-you',
+      link: '/admin/dashboard',
+      subject: { type: 'check', id: PERMIT_SYNC_ALERT_KEY },
+      doneWhen: 'permit_sync_succeeded',
+      who: 'person',
+    }, {
+      bell: true,
+      dedupeKey: PERMIT_SYNC_ALERT_KEY,
+      dedupeOpenOnly: true,
+      refreshOnDedupe: true,
+      ringOnRefresh: () => false,
+      detail: `Consecutive failures: ${totalFailures}. Latest error: ${String(errorMessage || 'unknown error').slice(0, 300)}`,
+      metadata: { source: 'permit-sync', consecutiveFailures: totalFailures, error: String(errorMessage || '').slice(0, 300) },
+    });
+    return { alerted: true, cleared: false };
+  } catch (alertErr) {
+    logger.warn(`[permit-sync] office bell update failed (non-blocking): ${alertErr.message}`);
+    return { alerted: false, cleared: false };
+  }
+}
 /**
  * Start of this week's Monday in ET (the week runs Monday to Sunday, so on a
  * Sunday it is six days back). A report commit at or after it is this
@@ -92,11 +139,13 @@ async function runPermitReportCatchUp({ now = Date.now } = {}) {
     res = await sync.syncPermits();
   } catch (err) {
     logger.error(`Permit sync catch-up failed: ${err.message}`);
+    await notifyPermitSyncOutcome({ ok: false, errorMessage: `report sync (catch-up): ${err.message}`, now });
     throw new Error(`report sync (catch-up): ${err.message}`);
   }
   if (res && !res.skipped) {
     const part = (r) => (r ? `${r.written}/${r.fetched} rows` : 'failed');
     logger.info(`Permit sync catch-up: pool ${part(res.pool)}; construction ${part(res.construction)}`);
+    await notifyPermitSyncOutcome({ ok: true, now });
   }
   return res;
 }
@@ -132,13 +181,21 @@ async function runPermitSyncSteps({ afterKill = false, now = Date.now } = {}) {
   }
   // Both steps ran; a failure in either still reaches the lease so job
   // health records it (a swallowed error would read as success).
-  if (failures.length) throw new Error(failures.join(' | '));
+  if (failures.length) {
+    const msg = failures.join(' | ');
+    await notifyPermitSyncOutcome({ ok: false, errorMessage: msg, now });
+    throw new Error(msg);
+  }
+  await notifyPermitSyncOutcome({ ok: true, now });
 }
 
 module.exports = {
   runPermitSyncSteps,
   reportCatchUpDue,
   runPermitReportCatchUp,
+  notifyPermitSyncOutcome,
+  PERMIT_SYNC_ALERT_KEY,
+  CONSECUTIVE_FAILURE_THRESHOLD,
   REPORT_FRESH_MS,
   RETRY_DETAIL_BUDGET_MS,
   thisWeeksMondayStart,
