@@ -192,7 +192,7 @@ async function loadSuppressionState(input, contactState, dbh = db) {
       // 2396f5557).
       return contactState;
     }
-    logger.warn(`[messaging:suppression] lookup failed: ${err.message}`);
+    logger.warn(`[messaging:suppression] lookup failed (${err?.code || err?.name || 'db_error'})`);
     // Transient failure: suppression state is UNKNOWN, not empty.
     // checkSuppression keeps failing open here (recipients with a prefs
     // row still have the sms_enabled gate), but the consent validator's

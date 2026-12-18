@@ -291,16 +291,21 @@ describe('onVisitCancelledForAutofill guards', () => {
     const burstRecheck = makeChain(['job-9']);
     const cooldownRecheck = makeChain([{ phone_last10: '9415550222', customer_id: 'cust-2' }]); // concurrently claimed!
     const smsOfferRecheck = makeChain(['9415550333']); // competing sms_offers opened concurrently!
+    const lockedVisits = makeChain([{
+      id: 'svc-1', customer_id: 'cust-1', property_id: null, scheduled_date: '2026-12-24',
+      window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null,
+    }]);
+    const lockedPrefs = makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true }]);
     const campInsert = makeChain([], { returningRows: [{ id: 'camp-99' }] });
     const offerInsert = makeChain([]);
-    const trxCalls = [burstRecheck, cooldownRecheck, smsOfferRecheck, campInsert, offerInsert];
+    const trxCalls = [burstRecheck, cooldownRecheck, smsOfferRecheck, lockedVisits, lockedPrefs, campInsert, offerInsert];
     const trx = jest.fn(() => trxCalls.shift());
     trx.raw = jest.fn(async () => ({}));
     const calls = [
       makeChain([{
         id: 'job-9', customer_id: 'cust-0', technician_id: 'tech-1',
-        scheduled_date: '2026-12-22', window_start: '10:00:00', window_end: '11:00:00',
-        estimated_duration_minutes: 60, status: 'cancelled',
+        scheduled_date: '2026-12-22', window_start: '10:00:00', window_end: '11:30:00',
+        estimated_duration_minutes: 90, status: 'cancelled',
       }]),
       makeChain(['job-9']),
       makeChain([], { countVal: 0 }),
@@ -318,18 +323,18 @@ describe('onVisitCancelledForAutofill guards', () => {
         findCandidates: jest.fn(async () => [
           {
             customerId: 'cust-1', scheduledServiceId: 'svc-1', phoneLast10: '9415550111',
-            fromDate: '2026-12-24', fromStart: '13:00', addedDriveMin: 6,
-            visitSnapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed' },
+            fromDate: '2026-12-24', fromStart: '13:00', offeredEnd: '11:00', addedDriveMin: 6,
+            visitSnapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed', customer_id: 'cust-1', visit_id: null },
           },
           {
             customerId: 'cust-2', scheduledServiceId: 'svc-2', phoneLast10: '9415550222',
-            fromDate: '2026-12-24', fromStart: '14:00', addedDriveMin: 8,
-            visitSnapshot: { date: '2026-12-24', start: '14:00', end: '15:00', status: 'confirmed' },
+            fromDate: '2026-12-24', fromStart: '14:00', offeredEnd: '11:00', addedDriveMin: 8,
+            visitSnapshot: { date: '2026-12-24', start: '14:00', end: '15:00', status: 'confirmed', customer_id: 'cust-2', visit_id: null },
           },
           {
             customerId: 'cust-3', scheduledServiceId: 'svc-3', phoneLast10: '9415550333',
-            fromDate: '2026-12-24', fromStart: '15:00', addedDriveMin: 9,
-            visitSnapshot: { date: '2026-12-24', start: '15:00', end: '16:00', status: 'confirmed' },
+            fromDate: '2026-12-24', fromStart: '15:00', offeredEnd: '11:00', addedDriveMin: 9,
+            visitSnapshot: { date: '2026-12-24', start: '15:00', end: '16:00', status: 'confirmed', customer_id: 'cust-3', visit_id: null },
           },
         ]),
       },
@@ -338,8 +343,8 @@ describe('onVisitCancelledForAutofill guards', () => {
     expect(workableSpy).toHaveBeenCalledTimes(2); // initial check + locked recheck inside trx!
     expect(trx.raw).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['sms_offers', '9415550111']);
     expect(trx.raw).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), ['p:9415550111']);
-    expect(campInsert._state.inserts[0]).toMatchObject({ mode: 'shadow', status: 'open', slot_date: '2026-12-22', slot_start: '10:00' });
-    expect(offerInsert._state.inserts[0]).toMatchObject({ campaign_id: 'camp-99', status: 'shadow', phone_last10: '9415550111' });
+    expect(campInsert._state.inserts[0]).toMatchObject({ mode: 'shadow', status: 'open', slot_date: '2026-12-22', slot_start: '10:00', slot_end: '11:30' });
+    expect(offerInsert._state.inserts[0]).toMatchObject({ campaign_id: 'camp-99', status: 'shadow', phone_last10: '9415550111', offered_end: '11:00' });
 
     const failingConn = jest.fn(() => { throw new Error('db_down'); });
     const errRes = await cancelAutofill.onVisitCancelledForAutofill('job-9', { conn: failingConn, now });
@@ -553,5 +558,11 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
       scheduleBlocks: [{ source: 'calendar_reminder', startMin: 615, endMin: 645 }],
     }, { technicianId: 'tech-1', startMin: 600, endMin: 660 });
     expect(collision).toBe('tech_schedule_blocked');
+
+    const conflictRes = await cancelAutofill.isSlotWorkableAndOpen(conn, {
+      technicianId: 'tech-1', slotDate: '2026-12-22', startMin: 600, endMin: 660,
+      deps: { findConflictingVisits: jest.fn(async () => [{ id: 'interview-1' }]) },
+    });
+    expect(conflictRes).toEqual({ ok: false, reason: 'slot_already_occupied' });
   });
 });
