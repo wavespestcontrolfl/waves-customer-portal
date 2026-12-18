@@ -11426,3 +11426,6 @@ Rodent Exclusion Pricing V2 (`GATE_EXCLUSION_PRICING_V2`, owner 2026-12-15 `"ok 
 
 Exclusion Studio canvas UI & edit-source hydration (owner 2026-12-15 `"ok go"`, `server/services/exclusion-studio-snapshot.js`, `server/routes/admin-estimates.js`, `client/src/components/admin/exclusion-studio/*`, `client/src/pages/admin/EstimateToolViewV2.jsx`):
 - `GET /api/admin/estimates/:id/edit-source` (staff `requireTechOrAdmin`): adds `exclusionStudio` (`null`, `{ hideOnEstimate: true }`, or sanitized Exclusion Studio draft preserving `photoKey` alongside presigned short-lived `photoUrl`) so reopened estimates hydrate confirmed runs, pins, and pin photos cleanly. No public routes modified.
+
+12-Month Multi-Cycle Birth-Time Recurring Corridor Scorer shadow pass (`GATE_RECURRING_BIRTH_CORRIDOR`, owner 2026-12-17 `"do both phases"` / `"build our own"`, `server/config/feature-gates.js`, `server/services/scheduling/recurring-cycle-scorer.js`, `server/services/recurring-appointment-seeder.js`):
+- `GATE_RECURRING_BIRTH_CORRIDOR` (`recurringBirthCorridorMode()` in `server/config/feature-gates.js`, modes `off | shadow`, ships DARK by default, `$0/mo`): governs only an internal read-only shadow log when newly seeded non-`lawn_rounds_9` recurring series commit (zero seeded-date changes, zero customer comms). No public routes added or modified.

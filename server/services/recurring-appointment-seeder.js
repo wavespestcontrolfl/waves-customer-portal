@@ -1480,6 +1480,22 @@ async function applySeededPrepayCoverage(conn, parent, columns, coverageDates = 
   }
 }
 
+async function maybeLogBirthCorridorShadow(conn, existingDates, anchoredParent, parent, pattern, opts, skipWeekends, blackoutDates) {
+  if (existingDates.size > 1) return;
+  try {
+    if (require('../config/feature-gates').recurringBirthCorridorMode() === 'shadow') {
+      await require('./scheduling/recurring-cycle-scorer').evaluateBirthCorridorShadow(conn, anchoredParent, {
+        pattern,
+        intervalDays: opts.recurringIntervalDays ?? parent.recurring_interval_days ?? null,
+        skipWeekends,
+        blackoutDates,
+      });
+    }
+  } catch (shadowErr) {
+    require('./logger').warn(`[birth-corridor] shadow skipped: ${shadowErr.message}`);
+  }
+}
+
 async function seedFollowUpsForParent(conn, inputParent, inputOpts = {}) {
   const rounds = lawnRoundsSeedInput(inputParent, inputOpts);
   const parent = rounds ? rounds.parent : inputParent;
@@ -1639,11 +1655,9 @@ async function seedFollowUpsForParent(conn, inputParent, inputOpts = {}) {
   // remainder cents land on the final visit. Best-effort by design — an
   // uncovered visit is a billing question someone can correct, a failed
   // seed is a missing visit the customer feels.
-  await applySeededPrepayCoverage(
-    conn, parent, columns,
-    insertedRows.map((r) => dateOnly(r.scheduled_date)).filter(Boolean),
-  );
+  await applySeededPrepayCoverage(conn, parent, columns, insertedRows.map((r) => dateOnly(r.scheduled_date)).filter(Boolean));
   await syncCustomerTierAfterSeeding(conn, parent.customer_id);
+  await maybeLogBirthCorridorShadow(conn, existingDates, anchoredParent, parent, pattern, opts, skipWeekends, blackoutDates);
   notifyShortfallAfterCommit();
   return {
     pattern,
