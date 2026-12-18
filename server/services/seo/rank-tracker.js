@@ -433,15 +433,8 @@ function hasPopulatedSerpRow(row, kw = null) {
 }
 
 async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
-  const {
-    organicPosition = null,
-    mapPackPosition = null,
-    serpFeatures = {},
-    aiOverviewCited = false,
-    aiOverviewSources = [],
-    competitorPositions = [],
-  } = snapshot;
-  const incomingQueryKey = serpFeatures?.query_key || '';
+  const features = snapshot.serpFeatures || {};
+  const incomingQueryKey = features.query_key || '';
   const result = await db.raw(
     `INSERT INTO seo_rank_history (
        keyword_id, check_date, organic_position, map_pack_position,
@@ -470,31 +463,23 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
     [
       keywordId,
       checkDate,
-      organicPosition,
-      mapPackPosition,
-      JSON.stringify(serpFeatures),
-      Boolean(aiOverviewCited),
-      JSON.stringify(aiOverviewSources),
-      JSON.stringify(competitorPositions),
+      snapshot.organicPosition ?? null,
+      snapshot.mapPackPosition ?? null,
+      JSON.stringify(features),
+      Boolean(snapshot.aiOverviewCited),
+      JSON.stringify(snapshot.aiOverviewSources || []),
+      JSON.stringify(snapshot.competitorPositions || []),
       incomingQueryKey,
       incomingQueryKey,
     ],
   );
   const written = result?.rows?.[0];
-  if (written) {
-    return {
-      wrote: true,
-      cited: Boolean(written.ai_overview_cited),
-      organicPosition: written.organic_position ?? null,
-      mapPackPosition: written.map_pack_position ?? null,
-    };
-  }
-  const winner = (await db('seo_rank_history').where({ keyword_id: keywordId, check_date: checkDate }).first()) || {};
+  const row = written || (await db('seo_rank_history').where({ keyword_id: keywordId, check_date: checkDate }).first()) || {};
   return {
-    wrote: false,
-    cited: Boolean(winner.ai_overview_cited),
-    organicPosition: winner.organic_position ?? null,
-    mapPackPosition: winner.map_pack_position ?? null,
+    wrote: Boolean(written),
+    cited: Boolean(row.ai_overview_cited),
+    organicPosition: row.organic_position ?? null,
+    mapPackPosition: row.map_pack_position ?? null,
   };
 }
 
