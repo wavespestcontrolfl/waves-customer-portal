@@ -3327,7 +3327,7 @@ function failOpenKnownCustomer(knownCaller) {
     addressLine2: knownCaller.addressLine2 || null,
     addressCity: knownCaller.addressCity || null,
     addressZip: knownCaller.addressZip || null,
-    propertyCount: knownCaller.propertyCount ?? null,
+    ...(Number.isFinite(knownCaller.propertyCount) ? { propertyCount: knownCaller.propertyCount } : {}),
   };
 }
 
