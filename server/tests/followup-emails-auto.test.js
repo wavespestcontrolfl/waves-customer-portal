@@ -169,7 +169,11 @@ describe('GATE_FOLLOWUP_EMAILS_AUTO & autonomous weekly follow-up runner', () =>
     const secondLook = { listSecondLookCandidates: jest.fn(), approveAndSendSecondLook: jest.fn() };
     const winback = { MAX_WINBACK_BATCH: 20, getFollowUpQueue: jest.fn(), approveAndSendWinback: jest.fn() };
 
-    const res = await runWeeklyAutoFollowupEmails({ conn, deps: { secondLook, winback } });
+    const res = await runWeeklyAutoFollowupEmails({
+      now: new Date('2026-12-18T15:31:00Z'),
+      conn,
+      deps: { secondLook, winback },
+    });
     expect(res.secondLook.skipped).toBe('weekly_cap_reached');
     expect(secondLook.listSecondLookCandidates).not.toHaveBeenCalled();
     expect(secondLook.approveAndSendSecondLook).not.toHaveBeenCalled();
@@ -193,7 +197,11 @@ describe('GATE_FOLLOWUP_EMAILS_AUTO & autonomous weekly follow-up runner', () =>
     };
     const winback = { MAX_WINBACK_BATCH: 20, getFollowUpQueue: jest.fn(), approveAndSendWinback: jest.fn() };
 
-    const res = await runWeeklyAutoFollowupEmails({ conn, deps: { secondLook, winback } });
+    const res = await runWeeklyAutoFollowupEmails({
+      now: new Date('2026-12-18T15:31:00Z'),
+      conn,
+      deps: { secondLook, winback },
+    });
     expect(res.winback.skipped).toBe('gate_off');
     expect(winback.getFollowUpQueue).not.toHaveBeenCalled();
   });
@@ -403,16 +411,21 @@ describe('GATE_FOLLOWUP_EMAILS_AUTO & autonomous weekly follow-up runner', () =>
       approveAndSendWinback: jest.fn(async () => ({ sent: 1, skipped: 0, failed: 0 })),
     };
 
-    await expect(runWeeklyAutoFollowupEmails({ conn, deps: { secondLook, winback } }))
-      .rejects.toThrow(/second_look:failed_1/);
-    expect(secondLook.approveAndSendSecondLook).toHaveBeenCalledWith(expect.objectContaining({
-      now: undefined,
-      requireAutoGate: true,
-    }));
-    expect(winback.approveAndSendWinback).toHaveBeenCalledWith(expect.objectContaining({
-      now: undefined,
-      requireAutoGate: true,
-    }));
+    jest.useFakeTimers({ now: new Date('2026-12-18T15:31:00Z') });
+    try {
+      await expect(runWeeklyAutoFollowupEmails({ conn, deps: { secondLook, winback } }))
+        .rejects.toThrow(/second_look:failed_1/);
+      expect(secondLook.approveAndSendSecondLook).toHaveBeenCalledWith(expect.objectContaining({
+        now: undefined,
+        requireAutoGate: true,
+      }));
+      expect(winback.approveAndSendWinback).toHaveBeenCalledWith(expect.objectContaining({
+        now: undefined,
+        requireAutoGate: true,
+      }));
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('estimate-second-look provider boundary stops mid-batch if GATE_ESTIMATE_SECOND_LOOK flips off', async () => {
