@@ -4300,6 +4300,7 @@ function sameDayDigestHelpers() {
     firstNameFrom, dispatchVisitOnlyLeg, handOffToOffice,
     heldColumn: () => require('./visit-hold').heldColumn(),
     rowIsHeld: (svc) => require('./visit-hold').rowIsHeld(svc),
+    appointmentSendHeld: (sid, slotMs) => require('./visit-groups').appointmentSendHeld(sid, slotMs),
     heldCardForScheduledService: (sid) => require('./estimate-card-holds').heldCardForScheduledService(sid),
     lawnPrevisitLineForVisit: (args) => require('./lawn-previsit-line').lawnPrevisitLineForVisit(args),
   };

@@ -242,6 +242,25 @@ async function findAlreadyDeliveredDigestIds(trx, customerId, sorted, tier) {
   return delivered;
 }
 
+async function recheckOneMemberAtHandoff({ m, freshCustomer, tier, expectedKey, helpers }) {
+  if (await helpers.appointmentSendHeld(m.r.scheduled_service_id, m.apptTime.getTime())) {
+    return { ok: false, code: 'MOVE_HOLD', reason: 'Digest member slot changed or held before handoff' };
+  }
+  const prefs = await resolveSmsEligibility(m.r, tier, helpers);
+  if (!prefs) return { ok: false, code: 'REMINDER_PREFERENCES_HOLD', reason: 'Digest member eligibility changed before handoff' };
+  if (tier === '72h' && m.dayOnly && !helpers.reminder24hWillSend(prefs)) {
+    return { ok: false, code: 'REMINDER_PREFERENCES_HOLD', reason: '24h reminder disabled for day-only digest member before handoff' };
+  }
+  const { allowedContacts } = await helpers.resolveNoticeContacts(
+    freshCustomer, prefs.raw, tier === '72h' ? 'reminder_72h' : 'appointment_reminder',
+    tier === '72h' ? 'appointment_reminder_72h' : 'appointment_reminder_24h',
+  );
+  if (recipientPhonesKey(allowedContacts, helpers.lastTenDigits) !== expectedKey) {
+    return { ok: false, code: 'REMINDER_PREFERENCES_HOLD', reason: 'Digest recipients changed before handoff' };
+  }
+  return { ok: true };
+}
+
 async function recheckDigestAtHandoff({ trx, customer, sorted, tier, helpers }) {
   try {
     if (!(await verifyOwnedMembersUnderLock(trx, customer.id, sorted, tier, new Date(), helpers))) {
@@ -253,15 +272,8 @@ async function recheckDigestAtHandoff({ trx, customer, sorted, tier, helpers }) 
     }
     const expectedKey = sorted[0].recipientKey;
     for (const m of sorted) {
-      const prefs = await resolveSmsEligibility(m.r, tier, helpers);
-      if (!prefs) return { ok: false, code: 'REMINDER_PREFERENCES_HOLD', reason: 'Digest member eligibility changed before handoff' };
-      const { allowedContacts } = await helpers.resolveNoticeContacts(
-        freshCustomer, prefs.raw, tier === '72h' ? 'reminder_72h' : 'appointment_reminder',
-        tier === '72h' ? 'appointment_reminder_72h' : 'appointment_reminder_24h',
-      );
-      if (recipientPhonesKey(allowedContacts, helpers.lastTenDigits) !== expectedKey) {
-        return { ok: false, code: 'REMINDER_PREFERENCES_HOLD', reason: 'Digest recipients changed before handoff' };
-      }
+      const check = await recheckOneMemberAtHandoff({ m, freshCustomer, tier, expectedKey, helpers });
+      if (!check.ok) return check;
     }
     return { ok: true };
   } catch (err) {
@@ -305,11 +317,11 @@ async function finalizeDigestOutcome({ outcome, reconciledIds, tier, customer, s
     results.errors++;
     markAllHandled(sorted, handledSet);
     logger.error(`[appt-remind] ${tier} digest delivery uncertain for customer ${customer.id}: ${caughtErr?.message || sendOutcome.blockedCode || 'uncertain'}`);
-    await helpers.handOffToOffice(`Combined ${tier} reminder send uncertain`, `A combined ${tier} reminder text for ${customer.first_name || 'a customer'} on ${apptDateET} had an uncertain delivery or bookkeeping failure - check Messages before resending.`);
+    await helpers.handOffToOffice(`Combined ${tier} reminder send uncertain`, `A combined ${tier} reminder text for customer ${customer.id} on ${apptDateET} had an uncertain delivery or bookkeeping failure - check Messages before resending.`);
     return;
   }
   if (outcome === 'unsent_throw') { results.errors++; markAllHandled(sorted, handledSet); return; }
-  if (sendOutcome.retryable === true || TRANSIENT_HOLDS.has(sendOutcome.blockedCode)) markAllHandled(sorted, handledSet);
+  if (TRANSIENT_HOLDS.has(sendOutcome.blockedCode)) markAllHandled(sorted, handledSet);
 }
 
 async function runLockedDigestAttempt({ trx, tier, customer, sorted, copy, sampleBody, sendOutcome, state, helpers }) {
@@ -396,13 +408,51 @@ async function processCustomerDayGroup({ entries, tier, now, results, handledSet
   }
 }
 
+function deliveredDigestKeySet(rows) {
+  const keys = new Set();
+  for (const row of rows || []) {
+    for (const m of row?.metadata?.digest_members || []) {
+      const slot = Number(m?.rendered_slot_ms ?? m?.guard_slot_ms);
+      if (m?.scheduled_service_id && Number.isFinite(slot)) keys.add(`${row.customer_id}|${m.scheduled_service_id}|${slot}`);
+    }
+  }
+  return keys;
+}
+
+async function reconcilePriorDeliveredDigests({ groups, tier, now, handledSet }) {
+  const customerIds = [...new Set([...groups.values()].flat().map((e) => e.r.customer_id))];
+  if (!customerIds.length) return;
+  const purpose = tier === '72h' ? 'appointment_reminder_72h' : 'appointment_reminder_24h';
+  const rows = await db('messaging_audit_log')
+    .whereIn('customer_id', customerIds)
+    .where({ purpose })
+    .whereNotNull('sent_at')
+    .where('sent_at', '>=', new Date(now.getTime() - 5 * 86400000))
+    .whereRaw("provider_message_id ~ '^(SM|MM)'")
+    .whereRaw("jsonb_exists(metadata, 'digest_members')")
+    .select('customer_id', 'metadata');
+  const deliveredKeys = deliveredDigestKeySet(rows);
+  if (!deliveredKeys.size) return;
+  for (const [key, entries] of groups.entries()) {
+    const matched = entries.filter((e) => deliveredKeys.has(`${e.r.customer_id}|${e.r.scheduled_service_id}|${e.apptTime.getTime()}`));
+    if (!matched.length) continue;
+    await markBucketSentUnderLock(db, matched[0].r.customer_id, matched, tier);
+    markAllHandled(matched, handledSet);
+    groups.set(key, entries.filter((e) => !handledSet.has(e.r.id)));
+  }
+}
+
 async function runSameDayReminderDigests({ reminders, now, results, helpers }) {
   const handled72 = new Set();
   const handled24 = new Set();
-  if (!isDigestGateLive() || !Array.isArray(reminders) || reminders.length < 2) return { handled72, handled24 };
+  if (!isDigestGateLive() || !Array.isArray(reminders) || reminders.length === 0) return { handled72, handled24 };
   const tomorrowET = etDateString(addETDays(now, 1));
   for (const [tier, handledSet] of [['72h', handled72], ['24h', handled24]]) {
-    for (const entries of groupCandidatesByCustomerDay(reminders, tier, now, tomorrowET, helpers.holdFreshCallBookedRow).values()) {
+    const groups = groupCandidatesByCustomerDay(reminders, tier, now, tomorrowET, helpers.holdFreshCallBookedRow);
+    await reconcilePriorDeliveredDigests({ groups, tier, now, handledSet }).catch((err) => {
+      logger.warn(`[appt-remind] ${tier} digest pre-reconcile skipped: ${err.message}`);
+    });
+    for (const entries of groups.values()) {
       if (entries.length < 2) continue;
       try { await processCustomerDayGroup({ entries, tier, now, results, handledSet, helpers }); } catch (err) {
         results.errors++;

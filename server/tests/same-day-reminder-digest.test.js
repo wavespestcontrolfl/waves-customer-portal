@@ -157,6 +157,7 @@ function makeHelpers(overrides = {}) {
       return `between ${fmt(hr)} and ${fmt(hr + 2)}`;
     }),
     dayOnlyForSend: jest.fn(async () => false),
+    appointmentSendHeld: jest.fn(async () => false),
     heldCardForScheduledService: jest.fn(async () => null),
     lawnPrevisitLineForVisit: jest.fn(async () => ''),
     getCustomerAndTech: jest.fn(async (id) => ({
@@ -440,6 +441,8 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
     expect([...resUncertain.handled72].sort()).toEqual(['ar-1', 'ar-2']);
     expect(u1.filter((u) => u.patch.reminder_72h_sent === true)).toHaveLength(2);
     expect(handOffCalls).toHaveLength(1);
+    expect(handOffCalls[0][1]).toContain('customer cust-1');
+    expect(handOffCalls[0][1]).not.toContain('Alex');
 
     // Pre-handoff throw (before renderBody) leaves rows unmarked for retry
     const { updates: uPre } = mockDbFor({
@@ -736,31 +739,109 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
     expect(await hasDeliveredDigestReminder(fakeConn, { customerId: 'cust-1', serviceIds: ['svc-2'] })).toBe(true);
   });
 
-  test('second scan reconciles prior delivered digest from messaging_audit_log without resending', async () => {
+  test('second scan reconciles prior delivered digest even when the group shrank to 1 remaining visit', async () => {
     const r1 = makeReminder({ id: 'ar-1', scheduled_service_id: 'svc-1', appointment_time: '2026-12-16T17:00:00.000Z' });
     const r2 = makeReminder({ id: 'ar-2', scheduled_service_id: 'svc-2', appointment_time: '2026-12-16T18:00:00.000Z' });
+    const deliveredAuditRows = [{
+      customer_id: 'cust-1',
+      metadata: {
+        digest_members: [
+          { scheduled_service_id: 'svc-1', rendered_slot_ms: new Date(r1.appointment_time).getTime() },
+          { scheduled_service_id: 'svc-2', rendered_slot_ms: new Date(r2.appointment_time).getTime() },
+        ],
+      },
+    }];
     const { updates } = mockDbFor({
       servicesById: {
         'svc-1': makeService({ id: 'svc-1', property_id: 'p1', _arId: 'ar-1', _apptTime: r1.appointment_time }),
         'svc-2': makeService({ id: 'svc-2', property_id: 'p2', _arId: 'ar-2', _apptTime: r2.appointment_time }),
       },
-      deliveredAuditRows: [{
-        metadata: {
-          digest_members: [
-            { scheduled_service_id: 'svc-1', rendered_slot_ms: new Date(r1.appointment_time).getTime() },
-            { scheduled_service_id: 'svc-2', rendered_slot_ms: new Date(r2.appointment_time).getTime() },
-          ],
-        },
-      }],
+      deliveredAuditRows,
     });
     const { helpers, sentMessages } = makeHelpers();
+    // Only r1 remains (r2 cancelled after prior digest succeeded & DB commit rolled back)
     const res = await runSameDayReminderDigests({
-      reminders: [r1, r2], now: new Date('2026-12-13T17:00:00.000Z'),
+      reminders: [r1], now: new Date('2026-12-13T17:00:00.000Z'),
       results: { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 }, helpers,
     });
     expect(sentMessages).toHaveLength(0);
-    expect(updates.filter((u) => u.patch.reminder_72h_sent === true)).toHaveLength(2);
-    expect([...res.handled72].sort()).toEqual(['ar-1', 'ar-2']);
+    expect(updates.filter((u) => u.patch.reminder_72h_sent === true)).toHaveLength(1);
+    expect([...res.handled72]).toEqual(['ar-1']);
+  });
+
+  test('preDispatchCheck guards secondary slot moves, day-only 24h opt-out, and retryable non-send falls back per-row', async () => {
+    const r1 = makeReminder({ id: 'ar-1', scheduled_service_id: 'svc-1', appointment_time: '2026-12-16T17:00:00.000Z' });
+    const r2 = makeReminder({ id: 'ar-2', scheduled_service_id: 'svc-2', appointment_time: '2026-12-16T18:00:00.000Z' });
+    mockDbFor({
+      servicesById: {
+        'svc-1': makeService({ id: 'svc-1', property_id: 'p1', _arId: 'ar-1', _apptTime: r1.appointment_time }),
+        'svc-2': makeService({ id: 'svc-2', property_id: 'p2', _arId: 'ar-2', _apptTime: r2.appointment_time }),
+      },
+    });
+    let preCheckSlot = null;
+    const { helpers: hSlot } = makeHelpers({
+      appointmentSendHeld: jest.fn(async (sid) => sid === 'svc-2'),
+      safeSendAppointment: jest.fn(async (_c, _p, _r, _mt, _pu, _m, opts) => {
+        preCheckSlot = await opts.preDispatchCheck();
+        opts.sendOutcome.retryable = true;
+        return false;
+      }),
+    });
+    const resSlot = await runSameDayReminderDigests({
+      reminders: [r1, r2], now: new Date('2026-12-13T17:00:00.000Z'),
+      results: { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 }, helpers: hSlot,
+    });
+    expect(preCheckSlot).toEqual(expect.objectContaining({ ok: false, code: 'MOVE_HOLD' }));
+    // Retryable definite non-send without a TRANSIENT_HOLDS code leaves rows unmarked so per-row / email fallback can run
+    expect(resSlot.handled72.size).toBe(0);
+
+    // Day-only 72h member aborts if 24h reminder is disabled before handoff
+    let calls24 = 0;
+    let preCheckDayOnly = null;
+    const { helpers: hDayOnly } = makeHelpers({
+      dayOnlyForSend: jest.fn(async () => true),
+      reminder24hWillSend: jest.fn(() => ++calls24 <= 2),
+      safeSendAppointment: jest.fn(async (_c, _p, _r, _mt, _pu, _m, opts) => {
+        preCheckDayOnly = await opts.preDispatchCheck();
+        return false;
+      }),
+    });
+    await runSameDayReminderDigests({
+      reminders: [r1, r2], now: new Date('2026-12-13T17:00:00.000Z'),
+      results: { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 }, helpers: hDayOnly,
+    });
+    expect(preCheckDayOnly).toEqual(expect.objectContaining({ ok: false, code: 'REMINDER_PREFERENCES_HOLD' }));
+  });
+
+  test('recordPromiseEvidenceFallback writes fallback evidence for secondary digest members when audit write fails', async () => {
+    const noShow = require('../services/no-show-detector');
+    const spy = jest.spyOn(noShow, 'recordSentWindowFallback').mockResolvedValue(true);
+    const { _internals: { recordPromiseEvidenceFallback } } = require('../services/messaging/send-customer-message');
+    const slot1 = new Date('2026-12-16T17:00:00.000Z').getTime();
+    const slot2 = new Date('2026-12-16T18:00:00.000Z').getTime();
+    await recordPromiseEvidenceFallback(
+      {
+        appointmentId: 'svc-1',
+        renderedSlotMs: slot1,
+        promisedWindowUnknown: false,
+        metadata: {
+          digest_members: [
+            { scheduled_service_id: 'svc-1', rendered_slot_ms: slot1 },
+            { scheduled_service_id: 'svc-2', rendered_slot_ms: slot2 },
+            { scheduled_service_id: 'svc-3', rendered_slot_ms: null, window_unknown: true, promise_level: 'day' },
+          ],
+        },
+      },
+      { provider: 'twilio', providerMessageId: 'SM0123456789abcdef0123456789abcdef', sentAt: new Date('2026-12-15T18:00:00.000Z') },
+      { id: null },
+    );
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(spy.mock.calls.map((c) => [c[0].visitId, c[0].startAtMs, c[0].promiseLevel])).toEqual([
+      ['svc-1', slot1, null],
+      ['svc-2', slot2, null],
+      ['svc-3', null, 'day'],
+    ]);
+    spy.mockRestore();
   });
 
   test('preDispatchCheck reloads fresh customer and aborts if primary phone changed before handoff', async () => {

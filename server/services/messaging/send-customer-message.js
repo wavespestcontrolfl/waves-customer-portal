@@ -1888,6 +1888,27 @@ async function recordPromiseEvidenceFallback(sendInput, providerOutcome, audit) 
     // A day-only send is recorded as a DAY promise, not an unknown window (which the readers count as an hour).
     promiseLevel: promiseLevelOf(sendInput.metadata),
   }).catch(() => {});
+  const digestMembers = sendInput.metadata?.digest_members;
+  if (Array.isArray(digestMembers) && digestMembers.length >= 2) {
+    await recordDigestPromiseFallbacks(digestMembers, sendInput.appointmentId, providerOutcome, providerSid);
+  }
+}
+
+async function recordDigestPromiseFallbacks(digestMembers, primaryId, providerOutcome, providerSid) {
+  const { recordSentWindowFallback } = require('../no-show-detector');
+  for (const m of digestMembers) {
+    if (!m?.scheduled_service_id || String(m.scheduled_service_id) === String(primaryId)) continue;
+    const mUnknown = m.window_unknown === true || m.promise_level === 'day';
+    const mSlot = !mUnknown && m.rendered_slot_ms != null && Number.isFinite(Number(m.rendered_slot_ms))
+      ? Number(m.rendered_slot_ms) : null;
+    if (mSlot == null && !mUnknown) continue;
+    await recordSentWindowFallback({
+      visitId: m.scheduled_service_id, startAtMs: mSlot, windowUnknown: mUnknown,
+      communicatedAt: providerOutcome.sentAt || new Date(),
+      providerSid: providerOutcome.provider === 'push' ? null : providerSid,
+      seriesMoveId: null, stopWide: false, promiseLevel: promiseLevelOf(m),
+    }).catch(() => {});
+  }
 }
 
 function validateContract(input) {
