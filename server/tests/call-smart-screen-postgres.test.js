@@ -343,6 +343,30 @@ jest.setTimeout(30000);
     await expect(evaluateSmartScreen({
       from: legitApplicant, to: LINE_A, stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
     })).resolves.toEqual({ bypassed: true, hit: false, reason: null });
+
+    // Scenario 4: innocent spoof-callback victim (processing_status='spam' with
+    // metadata.spoof_callback_voicemail=true) KEEPS remembered bypass after a real conversation.
+    const spoofVictim = '+19415550193';
+    await insertCall({
+      twilio_call_sid: 'CA_SPOOF_VICTIM_VM',
+      from_phone: spoofVictim,
+      answered_by: 'voicemail',
+      processing_status: 'spam',
+      metadata: { spoof_callback_voicemail: true },
+    });
+    await insertCall({
+      twilio_call_sid: 'CA_SPOOF_VICTIM_TALK',
+      from_phone: spoofVictim,
+      answered_by: 'human',
+      processing_status: 'processed',
+      metadata: {
+        forward_acceptance: { accepted_at: daysAgo(1).toISOString() },
+        ended_at: new Date(daysAgo(1).getTime() + 60_000).toISOString(),
+      },
+    });
+    await expect(evaluateSmartScreen({
+      from: spoofVictim, to: LINE_A, stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
+    })).resolves.toEqual({ bypassed: true, hit: false, reason: null });
     expect(lookupSpy).not.toHaveBeenCalled();
   });
 });

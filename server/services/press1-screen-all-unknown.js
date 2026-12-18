@@ -88,9 +88,10 @@ const CARRIER_GREETING_SQL = String.raw`forwarded to (an automated voice messagi
 // metadata.spam_route so a real caller routed to voicemail can still earn trust.
 function confirmedSpamConditionSql(alias = '') {
   const p = alias ? `${alias}.` : '';
-  return `(COALESCE(${p}processing_status, '') = 'spam'`
+  return `(COALESCE(${p}metadata->>'spoof_callback_voicemail', '') <> 'true'`
+    + ` AND (COALESCE(${p}processing_status, '') = 'spam'`
     + ` OR COALESCE(${p}disposition, '') = 'spam_discarded'`
-    + ` OR COALESCE(${p}metadata->>'is_spam', '') = 'true')`;
+    + ` OR COALESCE(${p}metadata->>'is_spam', '') = 'true'))`;
 }
 
 function confirmedSpamVeto(key) {
