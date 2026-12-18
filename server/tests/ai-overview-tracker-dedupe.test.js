@@ -1,8 +1,7 @@
 const mockUpdates = [];
-const mockInserts = [];
-const mockMerges = [];
+const mockUpserts = [];
 let mockHistoryRow = null;
-let mockPersistedCited = null;
+let mockUpsertWinner = null;
 const mockKeywords = [
   { id: 'kw-1', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 },
   { id: 'kw-2', keyword: 'termite treatment sarasota', primary_city: 'Sarasota', priority: 1 },
@@ -38,28 +37,28 @@ jest.mock('../models/db', () => {
           mockUpdates.push(payload);
           return 1;
         }),
-        insert: jest.fn((payload) => {
-          mockInserts.push(payload);
-          return {
-            onConflict: jest.fn((cols) => ({
-              merge: jest.fn((mergeSpec) => {
-                mockMerges.push({ cols, mergeSpec });
-                return {
-                  returning: jest.fn(async () => [{
-                    ai_overview_cited: mockPersistedCited !== null ? mockPersistedCited : payload.ai_overview_cited,
-                    organic_position: payload.organic_position,
-                  }]),
-                };
-              }),
-            })),
-          };
-        }),
       };
       return chain;
     }
     throw new Error(`Unexpected table ${table}`);
   });
-  fn.raw = jest.fn((sql) => ({ __raw: sql }));
+  fn.raw = jest.fn(async (sql, bindings) => {
+    const [keyword_id, check_date, organic_position, map_pack_position, serp_features, ai_overview_cited, ai_overview_sources, competitor_positions] = bindings;
+    const row = {
+      sql,
+      keyword_id,
+      check_date,
+      organic_position,
+      map_pack_position,
+      serp_features,
+      ai_overview_cited,
+      ai_overview_sources,
+      competitor_positions,
+    };
+    mockUpserts.push(row);
+    if (mockUpsertWinner) return { rows: [] };
+    return { rows: [{ ai_overview_cited, organic_position }] };
+  });
   fn.schema = { hasTable: jest.fn(async () => true) };
   return fn;
 });
@@ -73,10 +72,9 @@ const AIOverviewTracker = require('../services/seo/ai-overview-tracker');
 
 beforeEach(() => {
   mockUpdates.length = 0;
-  mockInserts.length = 0;
-  mockMerges.length = 0;
+  mockUpserts.length = 0;
   mockHistoryRow = null;
-  mockPersistedCited = null;
+  mockUpsertWinner = null;
   jest.clearAllMocks();
 });
 
@@ -97,6 +95,7 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(res).toEqual({ checked: 2, cited: 1, reused: 2 });
     expect(dataforseo.serpOrganic).not.toHaveBeenCalled();
     expect(mockUpdates).toHaveLength(0);
+    expect(mockUpserts).toHaveLength(0);
   });
 
   test('inserts a separate same-day row instead of overwriting Sunday history when today row is missing', async () => {
@@ -132,14 +131,14 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(res).toEqual({ checked: 2, cited: 2, reused: 0 });
     expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(2);
     expect(mockUpdates).toHaveLength(0);
-    expect(mockInserts).toHaveLength(2);
-    expect(mockInserts[0].keyword_id).toBe('kw-1');
-    expect(mockInserts[0].organic_position).toBe(3);
-    expect(mockInserts[0].ai_overview_cited).toBe(true);
-    expect(JSON.parse(mockInserts[0].ai_overview_sources)[0]).toMatchObject({ domain: 'wavespestcontrol.com', cited: true });
+    expect(mockUpserts).toHaveLength(2);
+    expect(mockUpserts[0].keyword_id).toBe('kw-1');
+    expect(mockUpserts[0].organic_position).toBe(3);
+    expect(mockUpserts[0].ai_overview_cited).toBe(true);
+    expect(JSON.parse(mockUpserts[0].ai_overview_sources)[0]).toMatchObject({ domain: 'wavespestcontrol.com', cited: true });
   });
 
-  test('upserts today unpopulated shell row via conflict-safe merge that preserves concurrent populated rank snapshots', async () => {
+  test('upserts today unpopulated shell row via conditional ON CONFLICT WHERE that preserves concurrent populated rank snapshots', async () => {
     mockHistoryRow = (whereArg) => {
       if (whereArg && whereArg.check_date) return { id: `today-${whereArg.keyword_id}`, serp_features: '{}' };
       return null;
@@ -163,12 +162,10 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
 
     expect(res).toEqual({ checked: 2, cited: 2, reused: 0 });
     expect(mockUpdates).toHaveLength(0);
-    expect(mockInserts).toHaveLength(2);
-    expect(mockMerges).toHaveLength(2);
-    expect(mockMerges[0].cols).toEqual(['keyword_id', 'check_date']);
-    expect(mockMerges[0].mergeSpec.organic_position.__raw).toContain('ELSE seo_rank_history.organic_position END');
-    expect(mockMerges[0].mergeSpec.serp_features.__raw).toContain('ELSE seo_rank_history.serp_features END');
-    expect(mockMerges[0].mergeSpec.competitor_positions.__raw).toContain('ELSE seo_rank_history.competitor_positions END');
+    expect(mockUpserts).toHaveLength(2);
+    expect(mockUpserts[0].sql).toContain('ON CONFLICT (keyword_id, check_date) DO UPDATE SET');
+    expect(mockUpserts[0].sql).toContain("WHERE (seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb)");
+    expect(mockUpserts[0].sql).toContain('RETURNING ai_overview_cited, organic_position');
   });
 
   test('persists valid searches returning no AI Overview so dashboard clears stale citations and same-day reruns reuse the row, while skipping failed API responses', async () => {
@@ -190,26 +187,26 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
 
     const first = await AIOverviewTracker.trackDaily();
     expect(first).toEqual({ checked: 2, cited: 0, reused: 0 });
-    expect(mockInserts).toHaveLength(1);
-    expect(mockInserts[0].keyword_id).toBe('kw-1');
-    expect(mockInserts[0].organic_position).toBe(4);
-    expect(mockInserts[0].ai_overview_cited).toBe(false);
-    expect(JSON.parse(mockInserts[0].ai_overview_sources)).toEqual([]);
-    expect(JSON.parse(mockInserts[0].serp_features)).toMatchObject({ ai_overview: false });
+    expect(mockUpserts).toHaveLength(1);
+    expect(mockUpserts[0].keyword_id).toBe('kw-1');
+    expect(mockUpserts[0].organic_position).toBe(4);
+    expect(mockUpserts[0].ai_overview_cited).toBe(false);
+    expect(JSON.parse(mockUpserts[0].ai_overview_sources)).toEqual([]);
+    expect(JSON.parse(mockUpserts[0].serp_features)).toMatchObject({ ai_overview: false });
 
     // Simulate today's persisted row now present in DB: second same-day scan reuses kw-1 at $0,
     // and empty/null items SERP payloads for kw-2 are skipped without persisting or blocking retries.
-    storedToday.set('kw-1', mockInserts[0]);
+    storedToday.set('kw-1', mockUpserts[0]);
     dataforseo.serpOrganic.mockResolvedValueOnce({ tasks: [{ result: [{ items: [] }] }] });
     const second = await AIOverviewTracker.trackDaily();
     expect(second).toEqual({ checked: 2, cited: 0, reused: 1 });
-    expect(mockInserts).toHaveLength(1);
-    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(3); // only kw-2 retried, kw-1 reused
+    expect(mockUpserts).toHaveLength(1);
+    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(3);
 
     dataforseo.serpOrganic.mockResolvedValueOnce({ tasks: [{ result: [{ items: null }] }] });
     const third = await AIOverviewTracker.trackDaily();
     expect(third).toEqual({ checked: 2, cited: 0, reused: 1 });
-    expect(mockInserts).toHaveLength(1);
+    expect(mockUpserts).toHaveLength(1);
     expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(4);
   });
 
@@ -239,20 +236,32 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(dash.results[0].aioPresent).toBe(true);
   });
 
-  test('reports the persisted ai_overview_cited value when a concurrent populated rank snapshot wins the conflict', async () => {
-    mockHistoryRow = () => null;
-    mockPersistedCited = false;
+  test('when a concurrent populated RankTracker row wins the conflict, returns the winner citation flag and emits NO duplicate drop alert', async () => {
+    let todayReadCount = 0;
+    mockUpsertWinner = { ai_overview_cited: false, organic_position: 9 };
+    mockHistoryRow = (whereArg) => {
+      if (whereArg && whereArg['check_date <']) return { organic_position: 2 };
+      if (whereArg && whereArg.check_date) {
+        todayReadCount++;
+        // First read (before SERP call) sees no row; post-conflict read sees concurrent RankTracker winner.
+        return todayReadCount % 2 === 1 ? null : mockUpsertWinner;
+      }
+      return null;
+    };
     dataforseo.serpOrganic.mockResolvedValue({
       tasks: [{
         result: [{
-          items: [{
-            type: 'ai_overview',
-            items: [{
-              type: 'ai_overview_element',
-              text: 'Waves Pest Control handles Bradenton pests.',
-              references: [{ domain: 'www.wavespestcontrol.com', url: 'https://www.wavespestcontrol.com/', title: 'Waves' }],
-            }],
-          }],
+          items: [
+            { type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 9 },
+            {
+              type: 'ai_overview',
+              items: [{
+                type: 'ai_overview_element',
+                text: 'Waves Pest Control handles Bradenton pests.',
+                references: [{ domain: 'www.wavespestcontrol.com', url: 'https://www.wavespestcontrol.com/', title: 'Waves' }],
+              }],
+            },
+          ],
         }],
       }],
     });
@@ -260,9 +269,10 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     const res = await AIOverviewTracker.trackDaily();
 
     expect(res).toEqual({ checked: 2, cited: 0, reused: 0 });
+    expect(ownerAlerts.recordOwnerAlert).not.toHaveBeenCalled();
   });
 
-  test('records a shared seo-rank-drops owner alert when a weekday AI Overview scan detects a 3+ position drop', async () => {
+  test('records a shared seo-rank-drops owner alert when a weekday AI Overview scan actually writes a 3+ position drop', async () => {
     mockHistoryRow = (whereArg) => {
       if (whereArg && whereArg['check_date <']) return { organic_position: 3 };
       return null;

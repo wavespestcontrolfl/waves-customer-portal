@@ -20,31 +20,49 @@ async function persistTodayAiOverview(keywordId, today, items, wavesCited, sourc
   const sourcesJson = JSON.stringify(sources);
   const competitorsJson = JSON.stringify(snapshot ? snapshot.competitorPositions : []);
 
-  const rows = await db('seo_rank_history').insert({
-    keyword_id: keywordId,
-    check_date: today,
-    organic_position: snapshot ? snapshot.organicPosition : null,
-    map_pack_position: snapshot ? snapshot.mapPackPosition : null,
-    serp_features: serpFeaturesJson,
-    ai_overview_cited: wavesCited,
-    ai_overview_sources: sourcesJson,
-    competitor_positions: competitorsJson,
-  }).onConflict(['keyword_id', 'check_date']).merge({
-    // Preserve any concurrent populated RankTracker snapshot on conflict; only fill
-    // unpopulated shell rows so overlapping manual/scheduled scans cannot clobber ranks.
-    organic_position: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN COALESCE(seo_rank_history.organic_position, EXCLUDED.organic_position) ELSE seo_rank_history.organic_position END`),
-    map_pack_position: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN COALESCE(seo_rank_history.map_pack_position, EXCLUDED.map_pack_position) ELSE seo_rank_history.map_pack_position END`),
-    serp_features: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN EXCLUDED.serp_features ELSE seo_rank_history.serp_features END`),
-    ai_overview_cited: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN EXCLUDED.ai_overview_cited ELSE seo_rank_history.ai_overview_cited END`),
-    ai_overview_sources: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN EXCLUDED.ai_overview_sources ELSE seo_rank_history.ai_overview_sources END`),
-    competitor_positions: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN COALESCE(NULLIF(seo_rank_history.competitor_positions, '[]'::jsonb), EXCLUDED.competitor_positions) ELSE seo_rank_history.competitor_positions END`),
-  }).returning(['ai_overview_cited', 'organic_position']);
-  const persisted = Array.isArray(rows) ? rows[0] : rows;
+  // Conditional ON CONFLICT DO UPDATE: only inserts a new same-day row or fills an
+  // unpopulated shell row. If a concurrent RankTracker already wrote a populated
+  // snapshot, WHERE is false and RETURNING yields 0 rows so we neither clobber it
+  // nor emit a duplicate rank-drop alert.
+  const result = await db.raw(
+    `INSERT INTO seo_rank_history (
+       keyword_id, check_date, organic_position, map_pack_position,
+       serp_features, ai_overview_cited, ai_overview_sources, competitor_positions
+     ) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb)
+     ON CONFLICT (keyword_id, check_date) DO UPDATE SET
+       organic_position = COALESCE(seo_rank_history.organic_position, EXCLUDED.organic_position),
+       map_pack_position = COALESCE(seo_rank_history.map_pack_position, EXCLUDED.map_pack_position),
+       serp_features = EXCLUDED.serp_features,
+       ai_overview_cited = EXCLUDED.ai_overview_cited,
+       ai_overview_sources = EXCLUDED.ai_overview_sources,
+       competitor_positions = COALESCE(NULLIF(seo_rank_history.competitor_positions, '[]'::jsonb), EXCLUDED.competitor_positions),
+       updated_at = NOW()
+     WHERE ${UNPOPULATED_ROW_SQL}
+     RETURNING ai_overview_cited, organic_position`,
+    [
+      keywordId,
+      today,
+      snapshot ? snapshot.organicPosition : null,
+      snapshot ? snapshot.mapPackPosition : null,
+      serpFeaturesJson,
+      wavesCited,
+      sourcesJson,
+      competitorsJson,
+    ],
+  );
+  const written = result?.rows?.[0];
+  if (written) {
+    return {
+      wrote: true,
+      cited: typeof written.ai_overview_cited === 'boolean' ? written.ai_overview_cited : wavesCited,
+      organicPosition: written.organic_position ?? null,
+    };
+  }
+  const winner = await db('seo_rank_history').where({ keyword_id: keywordId, check_date: today }).first();
   return {
-    cited: persisted && typeof persisted.ai_overview_cited === 'boolean' ? persisted.ai_overview_cited : wavesCited,
-    organicPosition: persisted && 'organic_position' in persisted
-      ? persisted.organic_position
-      : (snapshot ? snapshot.organicPosition : null),
+    wrote: false,
+    cited: Boolean(winner?.ai_overview_cited),
+    organicPosition: null,
   };
 }
 
@@ -89,7 +107,7 @@ class AIOverviewTracker {
       ? (extractAiOverviewSources ? extractAiOverviewSources(aio) : { sources: [], wavesCited: false })
       : { sources: [], wavesCited: false };
     const persisted = await persistTodayAiOverview(kw.id, today, items, wavesCited, sources, Boolean(aio));
-    const dropAlert = await detectPriorityDrop(kw, today, persisted.organicPosition);
+    const dropAlert = persisted.wrote ? await detectPriorityDrop(kw, today, persisted.organicPosition) : null;
     return { reused: false, cited: persisted.cited, dropAlert };
   }
 
