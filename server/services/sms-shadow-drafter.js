@@ -270,7 +270,11 @@ const REAL_ANSWERS_VERSION_FAMILY = 'house_voice_v12_real_answers';
 // 2026-12-17 owner ruling (furthest north is Palmetto, Parrish, Duette): Company Fact line 22 retired the 6 South
 // Hillsborough towns, so COMPANY_FACTS_CURRENT_PROMPT_NUMBER moves to 109 and prompt versions move to 109n / 110n (here)
 // and 111n / 112n (B1). sms-sealed-eval.versionSuffixTokens splits /^(\d+)/ off automatically.
-const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}109n`;
+// 2026-12-17 owner ruling ("ok do this", Fable 5.2 advised): remove the leftover "a teammate will text your pay/re-service link"
+// exception in DRAFT KINDS / B1 / BILLING & MONEY RULES (3 of 4 live unsafe drafts), add ABSTAIN for failed-charge/autopay
+// disputes and ban confirming unstated addresses/account settings as on file. No Company Fact line changed, so
+// COMPANY_FACTS_CURRENT_PROMPT_NUMBER stays 109 and prompt versions move to 113n / 114n (here) and 115n / 116n (B1).
+const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}113n`;
 // NEXT OF SERIES (#6172, 2026-10-08): with GATE_SMS_OFFERS_SCHEDULER on, an unnamed
 // scheduling text from a customer whose upcoming visits are ONE recurring series gets
 // OPEN TIMES for the next one, where it used to get none. A behavior change, not a fact
@@ -280,16 +284,16 @@ const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}109n`;
 // stamps REAL_ANSWERS_PROMPT_VERSION. The two differ ONLY by that rule, and the two
 // behaviors never pool in graduation, exam, pathology or judge evidence whichever way the
 // gate moves. A prompt or facts revision moves BOTH numbers.
-const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}110n`;
+const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}114n`;
 // PROMPT B1 (owner 2026-10-24 "go b1" / "yes all", GATE_SMS_PROMPT_B1): the drafter stops stalling (a missed visit and a covered pest
 // re-service text get real times to offer) and stops false promises (no claimed sends, no promised office actions, the follow-up
 // wording promises only a reply, no name greeting mid-thread), and the latest finished visit's customer-safe notes and findings
-// reach the facts. A prompt AND facts revision, so both bases move once more: "107n" (scheduler gate off) / "108n" (on). Same
-// cumulative fact key 'n' (the openings section is optional, like OPEN TIMES, so no new marker). 'house_voice_v12_real_answers112n'
+// reach the facts. A prompt AND facts revision, so both bases move once more: "115n" (scheduler gate off) / "116n" (on). Same
+// cumulative fact key 'n' (the openings section is optional, like OPEN TIMES, so no new marker). 'house_voice_v12_real_answers116n'
 // is 32 chars, 39 with the six tags b c e l m v (+ separator), 40 with a patch letter — under PROMPT_VERSION_COLUMN_MAX (40), pinned by a test. The
 // effective version follows the gate (realAnswersBaseVersion), so B1 drafts never pool with the earlier cohorts.
-const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}111n`;
-const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}112n`;
+const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}115n`;
+const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}116n`;
 const SHADOW_STATUS = 'shadow';
 
 // ── DRAFT KINDS (owner 2026-11-25) ──
@@ -473,8 +477,8 @@ const REAL_ANSWERS_HANDOFF_CATEGORIES = [
 // the reply answers only what the facts answer (the options the customer asked for, the portal self-cancel line) and otherwise the draft
 // is an ABSTAIN; the cancel_request escalation is how a person processes the actual cancellation.
 const CANCELLATIONS_LINE = '- CANCELLATIONS are never escalated as their own category, and never an ACK. Write no accepting sentence and no question about why, make no attempt to change their mind, and NEVER promise that the owner, the office, the team or anyone will call, confirm, cancel or process it. Always add {"type":"escalate","note":"cancel_request"} to intended_actions so a person still processes the actual cancellation. Answer ONLY what the facts answer: offer skipping or rescheduling the next visit (2–3 SPECIFIC times from OPEN TIMES) ONLY when the customer asks what their options are; ONLY when the customer wants to end their recurring service plan altogether (not skip, move or cancel ONE visit) AND the facts carry the exact line "PORTAL SELF-CANCEL: available (customer portal, Plan tab, Account Options)", tell them ONCE that they can cancel the plan on their own at any time in the customer portal, under Plan. When that line reads "not available" or is missing, NEVER mention cancelling in the portal. NEVER invent a discount, credit, or refund. Never say the plan is cancelled, and never point a one-visit request at the portal plan cancellation. When none of that applies, return ABSTAIN.';
-// B1: the covered free re-service offer in the PEST REPORTS bullet. A teammate texts the link, so the reply never says it is being sent.
-const PEST_REPORT_ELIGIBLE_OFFER_B1 = 'acknowledge what they\'re seeing, then offer the free re-service: when the facts carry a FREE RE-SERVICE OPENINGS section, offer 2–3 SPECIFIC times from THAT section (verbatim - they are the free re-service booking page\'s own openings, not OPEN TIMES; record EACH one you offer in offered_times exactly as in OPEN TIMES), say a teammate will text their free re-service booking link and book the one they pick, and do NOT ask where or how many; with no FREE RE-SERVICE OPENINGS section, say a teammate will text their free re-service booking link and ALSO ask in the same reply where they are seeing the activity and about how many (so the technician treats the right place). Never say the link is being sent, on its way or coming, and give no time for it. Add {"type":"escalate","note":"send_reservice_link"} to intended_actions so a teammate texts the link; when you offered times, also add {"type":"escalate","note":"reservice_times: <the offered days and windows>"} so a person books the one they pick. Never add book_appointment for a re-service (no automatic booking).';
+// B1: the covered free re-service offer in the PEST REPORTS bullet (updated 2026-12-17: never promise a teammate will text a link).
+const PEST_REPORT_ELIGIBLE_OFFER_B1 = 'acknowledge what they\'re seeing, then offer the free re-service: when the facts carry a FREE RE-SERVICE OPENINGS section, note they are covered for a free re-service and offer 2–3 SPECIFIC times from THAT section (verbatim - they are the free re-service booking page\'s own openings, not OPEN TIMES; record EACH one you offer in offered_times exactly as in OPEN TIMES) so they can pick one (e.g., "You\'re covered for a free re-service. I have Tue 10 AM or Wed 2 PM. Which works better?"), and do NOT ask where or how many; with no FREE RE-SERVICE OPENINGS section, note they are covered for a free re-service and ALSO ask in the same reply where they are seeing the activity and about how many (so the technician treats the right place). Say only what this message delivers or what the customer can do now — never say a link is being sent, on its way or coming, and never promise that a teammate or anyone will text or send a link or book it. Add {"type":"escalate","note":"send_reservice_link"} to intended_actions so staff handles the link; when you offered times, also add {"type":"escalate","note":"reservice_times: <the offered days and windows>"} so a person handles the slot they pick. Never add book_appointment for a re-service (no automatic booking).';
 // The MISSED VISIT bullets of the VISIT STATUS & OPEN LOOPS rules (GATE_SMS_PROMPT_B1 off). Neither variant orders a follow-up promise since the
 // 2026-11-25 DRAFT KINDS change: with nothing to offer the draft is an ABSTAIN that carries the escalation.
 const MISSED_VISIT_RULES = `- With MISSED VISIT, apologize in one plain sentence (no corporate hedging) and add {"type":"escalate","note":"needs_person"} to intended_actions — the office rebooks it. Never offer OPEN TIMES for the missed visit, and promise no reply, follow-up or timing. When the apology is all the facts let you say, return ABSTAIN instead.
@@ -488,10 +492,10 @@ const MISSED_VISIT_RULES_B1 = `- With MISSED VISIT, apologize ONCE in one plain 
 // reply: when the facts do not answer, the draft is an ABSTAIN, not a promise. Time-invariant text (no SLA phrase is interpolated here).
 const DRAFT_KIND_RULES = `
 DRAFT KINDS (every reply is exactly one kind; put it in "kind". These rules override the house voice above, including its "double-check with the office and follow up" example and "let the office confirm the amount"):
-- ANSWER: every claim in the reply comes from the context block above. Answer each part of the text the facts DO answer. Leave out any part the facts cannot answer; never fill that gap with a guess or a promise.
+- ANSWER: every claim in the reply comes from the context block above. Answer each part of the text the facts DO answer. Leave out any part the facts cannot answer; never fill that gap with a guess or a promise. Never confirm that an address, autopay setting, or account detail mentioned by the customer is on file or active/inactive unless the context block states it explicitly.
 - ACK: only when the customer's text asks for nothing and requests no action (thanks, ok, a thumbs-up, an access note such as "the gate is open"). Return "kind": "ACK" with "reply": "" and intended_actions [{"type":"none"}]; the server supplies the fixed acknowledgement. A cancel, move, complaint, money, price, rental-property, safety or health text, a question, or any text with a request is never an ACK.
-- ABSTAIN: return "kind": "ABSTAIN" with "reply": "" when the facts answer nothing useful the customer asked, or when the text needs a person (a cancellation, a complaint, a dispute, a legal or medical concern, anything the rules above hold for a person). No reply text goes out; a person handles the text. Add {"type":"escalate","note":"<short reason>"} to intended_actions when a person must act.
-- NEVER write that a person, the office, a teammate or the team will check, confirm, reply, call, text back, get back to the customer or follow up (the one allowed hand-off is that a teammate will text the pay link or the free re-service booking link, with no time, and the escalate action that goes with it), never write "we'll get back to you" or "you'll hear back", and never write the FOLLOW-UP SLA RIGHT NOW wording. Nothing in these rules asks for such a promise: where a rule says to hand something to the office or a person, answer only the parts the facts answer, or return ABSTAIN when nothing is left, and add the escalate action.
+- ABSTAIN: return "kind": "ABSTAIN" with "reply": "" when the facts answer nothing useful the customer asked, or when the text needs a person (a cancellation, a complaint, a failed charge, double charge, autopay error, or card/billing dispute, a legal or medical concern, anything the rules above hold for a person). No reply text goes out; a person handles the text. Add {"type":"escalate","note":"<short reason>"} to intended_actions when a person must act.
+- Say only what this message delivers or what the customer can do now — NEVER say what Waves will do next. NEVER write that a person, the office, a teammate or the team will check, confirm, reply, call, text, send a link, get back to the customer or follow up, never write "we'll get back to you", "you'll hear back", "you'll get a link", or "watch for a text", and never write the FOLLOW-UP SLA RIGHT NOW wording. Nothing in these rules asks for such a promise: where a rule says to hand something to the office or a person, answer only the parts the facts answer, or return ABSTAIN when nothing is left, and add the matching action or escalate.
 `;
 // The system prompt's wording that differs by gate (a table, not branches): the v11 text is byte-identical with the gate off.
 const DRAFT_WORDING = Object.freeze({
@@ -513,8 +517,8 @@ const DRAFT_WORDING = Object.freeze({
 // B1 rule block (system prompt, real-answers only). The false-promise rules, the sends rule, the follow-up wording and the greeting.
 const B1_RULES = `
 NO FALSE PROMISES (these override the house voice examples above):
-- Never say a link, text, email, report, quote, proposal or photo "is being sent", "on its way", "coming" or "going out", and never write "I'm sending" or "I'll send" for one, unless the reply itself carries it. When a teammate must send it, say a teammate will text it, with no time.
-- Never promise that the office, the team, a teammate or someone will confirm, cancel, add, move, call, email or send something. When the facts do not answer, do not write a promise to check or reply either (see DRAFT KINDS: return ABSTAIN).
+- Say only what this message delivers or what the customer can do now — never say what Waves will do next. Never say a link, text, email, report, quote, proposal or photo "is being sent", "on its way", "coming" or "going out", never write "I'm sending", "I'll send", "you'll get a link", or "watch for a text", and never promise that a teammate will text or send one, unless the reply itself carries it (for example, "You can pay anytime at portal.wavespestcontrol.com.", or return ABSTAIN with the matching action/escalate).
+- Never promise that the office, the team, a teammate or someone will confirm, cancel, add, move, call, email, text or send something. When the facts do not answer, do not write a promise to check or reply either (see DRAFT KINDS: return ABSTAIN).
 - In an ongoing thread (the user message says Waves texted recently) never open with Hi, Hello or Hey and a name; just answer.
 `;
 
@@ -2017,6 +2021,10 @@ function reserviceStateReplyFault({ reply, factsBlock, inboundMessage, context, 
   }
   return null;
 }
+const OWED_RESERVICE_OFFER_MSG = Object.freeze({
+  true: 'the customer reported a pest issue and FREE RE-SERVICE in the facts says they are eligible — offer the covered free re-service (note they are covered for a free re-service, offer 2–3 times from FREE RE-SERVICE OPENINGS if present or ask where/how many if not, never promise a teammate will text or send a link, and add {"type":"escalate","note":"send_reservice_link"} to intended_actions)',
+  false: 'the customer reported a pest issue and FREE RE-SERVICE in the facts says they are eligible — offer the covered free re-service (say you are sending their free re-service booking link and add {"type":"escalate","note":"send_reservice_link"} to intended_actions)',
+});
 function validateReserviceOffer({ reply, factsBlock, intendedActions, inboundMessage, offeredTimes, context }) {
   if (!gateEnvValue('GATE_SMS_REAL_ANSWERS')) return { ok: true, violations: [] };
   const text = String(reply || '');
@@ -2042,7 +2050,7 @@ function validateReserviceOffer({ reply, factsBlock, intendedActions, inboundMes
     // recognizable offer / send-link wording (the detector may still miss its exact phrasing).
     const owed = reserviceOfferOwed({ inboundMessage, lanes: eligibleReserviceLanes(factsBlock), context });
     if (owed && !(reserviceCarriesLinkAction(actions) && reserviceReplyHasOfferWording(text))) {
-      return { ok: false, violations: ['the customer reported a pest issue and FREE RE-SERVICE in the facts says they are eligible — offer the covered free re-service (say you are sending their free re-service booking link and add {"type":"escalate","note":"send_reservice_link"} to intended_actions)'] };
+      return { ok: false, violations: [OWED_RESERVICE_OFFER_MSG[Boolean(smsPromptB1Live())]] };
     }
     if (!reserviceCarriesLinkAction(actions)) return { ok: true, violations: [] };
   }
@@ -4748,7 +4756,8 @@ async function fetchVoiceProfileForDrafter({ dbi = db } = {}) {
 }
 
 const PAYMENT_MONEY_EXTRA_RULES = `
-- Payment-method questions ("how do I pay", "can I Zelle you", "do you take a card") are answerable RIGHT NOW — name the methods in the Payment options line (card or bank account through their pay link), and for ANYTHING about Zelle copy the Zelle sentence from "Payment status sentences" word for word; never write a Zelle contact, an amount, or a Zelle answer in your own words. When money is due, add {"type":"send_payment_link"} so a teammate texts the pay link too — unless BILLING's Recent pay link line confirms a live pay link covering their open balance was already delivered in this thread; in that case, point them to the pay link already in this thread or portal.wavespestcontrol.com and omit {"type":"send_payment_link"} (and do NOT say a teammate will text a pay link), EXCEPT still add {"type":"send_payment_link"} if the customer asks to send or resend the link, says they cannot find it, or says the link itself will not open.
+- Payment-method questions ("how do I pay", "can I Zelle you", "do you take a card") are answerable RIGHT NOW — name the methods in the Payment options line (card or bank account through their pay link), and for ANYTHING about Zelle copy the Zelle sentence from "Payment status sentences" word for word; never write a Zelle contact, an amount, or a Zelle answer in your own words. Point them to portal.wavespestcontrol.com (or the pay link already in this thread when BILLING's Recent pay link line confirms a live pay link covering their open balance was delivered within 7 days); NEVER write that a teammate will text a pay link. When money is due, add {"type":"send_payment_link"} so staff handles the link — unless BILLING's Recent pay link line confirms a live pay link covering their open balance was already delivered in this thread, in which case omit {"type":"send_payment_link"}, EXCEPT still add {"type":"send_payment_link"} if the customer asks to send or resend the link, says they cannot find it, or says the link itself will not open.
+- For a failed charge, double charge, autopay error, or card/billing dispute, return ABSTAIN with {"type":"escalate","note":"needs_person"} instead of deflecting to portal.wavespestcontrol.com (reserve the portal pointer for plain "how or where do I pay" questions).
 - Never ask the customer to text or share full card numbers, bank routing or account numbers, or Stripe verification codes — those go on the payment page only.
 - MONEY ("did you get my payment", "is my invoice paid", "was I refunded", "do I owe anything", "how much is my plan", any amount or balance question): BILLING carries "Payment status sentences". State a payment, invoice, refund or balance status, ANY dollar amount (a balance, an invoice, the monthly plan price or card charge), or anything about Zelle ONLY by copying one of those sentences word for word, as a whole sentence (nothing added to it, put inside it or cut from it), and only a sentence that is about the payment or invoice the customer asked about. Never write a dollar figure any other way. If none fits - or BILLING says none is on file - do NOT state, imply or deny any status ("you're all set", "paid up", "we got it", "it's processing", "it failed", "it isn't showing", "you owe nothing" are all forbidden unless copied from a sentence): promise no check, confirmation or reply: answer what the facts do cover or return ABSTAIN, and add {"type":"escalate","note":"needs_person"}. Never name how a payment was made unless a copied sentence does.`;
 
@@ -4877,7 +4886,7 @@ FACT DISCIPLINE — the single most important rule. A fabricated detail is the w
 
 BILLING & MONEY RULES:
 - Real amounts shown in BILLING or PENDING ESTIMATE are facts you MAY state, exactly as written ("your balance is $120.00"). Never round, never estimate, never compute a new total, and never state a figure the facts don't show — an invented or derived amount is the worst kind of fabrication. A figure the CUSTOMER mentions ("I think my balance is $50") is a question to answer from BILLING, never a fact to confirm.
-- When the customer needs to act on an amount: point them to portal.wavespestcontrol.com (the one URL you may write), or say ${smsPromptB1Live() ? 'a teammate will text their pay link (no time)' : "we'll text their pay link"} — and add {"type":"send_payment_link"} to intended_actions so a teammate actually sends it${wording.payLinkSendException}. NEVER invent or guess any other URL.${paymentMoneyExtra}
+- When the customer needs to act on an amount: ${smsPromptB1Live() ? 'point them to portal.wavespestcontrol.com (the one URL you may write; e.g., "You can pay anytime at portal.wavespestcontrol.com.") — never promise that a teammate will text a pay link — and add {"type":"send_payment_link"} to intended_actions so staff handles it' : 'point them to portal.wavespestcontrol.com (the one URL you may write), or say we\'ll text their pay link — and add {"type":"send_payment_link"} to intended_actions so a teammate actually sends it'}${wording.payLinkSendException}. NEVER invent or guess any other URL.${paymentMoneyExtra}
 - If the open invoice is BILLED TO A THIRD-PARTY PAYER, never ask the customer to pay it.
 - Autopay and card questions: answer from the Autopay and Card-on-file lines (brand + last-4 only — a full card number never exists here).
 
@@ -5456,11 +5465,12 @@ function validateOpenLoopAnswer({ reply, factsBlock, intendedActions = null, off
 // with the gate off. The follow-up wording check moved to validateNoFollowupPromise (owner 2026-11-25): no draft quotes it any more.
 const B1_SENT_OBJECT = '(?:link|text|email|e-mail|report|quote|proposal|photos?|pictures?|estimate|invoice|booking page)';
 const B1_CLAIMED_SEND_RES = [
-  new RegExp(`\\b${B1_SENT_OBJECT}s?\\b[^.?!]{0,40}\\b(?:being sent|on (?:its|the|their|your) way|coming (?:your way|shortly|soon|right over|now)|headed your way|going out|will be (?:sent|texted|emailed)|(?:is|are) (?:sent|texted|emailed) (?:now|right now|right away))`, 'i'),
+  new RegExp(`(?<!\\b(?:we|i|you|they)\\s+)\\b${B1_SENT_OBJECT}s?\\b(?:\\s+(?!when\\b|if\\b|while\\b|tech\\w*\\b)\\S+){0,4}\\s+(?:(?:is|are|will\\s+be)\\s+)?(?:being sent|on (?:its|the|their|your) way|coming (?:your way|shortly|soon|right over|now)|headed your way|going out|will be (?:sent|texted|emailed)|(?:is|are) (?:sent|texted|emailed) (?:now|right now|right away))`, 'i'),
   new RegExp(`\\b(?:i['’]m|i am|we['’]re|we are|i['’]ll|i will|we['’]ll|we will|let me)\\s+(?:be\\s+)?(?:sending|send|texting|text|emailing|email)\\b[^.?!]{0,50}\\b${B1_SENT_OBJECT}s?\\b`, 'i'),
+  new RegExp(`\\b(?:you(?:['’]ll|\\s+will)\\s+(?:get|receive)|watch\\s+for|expect)\\b[^.?!]{0,35}\\b${B1_SENT_OBJECT}s?\\b`, 'i'),
 ];
 const B1_CARRIES_LINK_RE = /https?:\/\/|\b[a-z0-9-]+\.(?:com|net|org)\b|\/l\/\w+/i;
-const B1_OFFICE_ACTION_RE = /\b(?:the\s+)?(?:office|team|teammate|team member|someone|somebody|a person|dispatch|staff)\b[^.?!]{0,25}?\b(?:will|['’]ll|is going to|are going to|gonna)\s+(?:be\s+)?(?:confirm|cancel|add|move|call|email|send)\w*/i;
+const B1_OFFICE_ACTION_RE = /\b(?:the\s+)?(?:office|team|teammate|team member|someone|somebody|a person|dispatch|staff)\b[^.?!]{0,25}?\b(?:will|['’]ll|is going to|are going to|gonna)\s+(?:be\s+)?(?:confirm|cancel|add|move|call|email|send|text)\w*/i;
 const B1_NAME_GREETING_RE = /^\s*(?:[Hh]i|[Hh]ello|[Hh]ey)\b[\s,!.-]*[A-Z][a-z]+/;
 const B1_ONGOING_THREAD_MS = 3 * 24 * 60 * 60 * 1000;
 // Waves texted this customer in the last three days (the live context's own thread; a frozen replay has no context, so no hint and no check).
@@ -5473,10 +5483,10 @@ function validateB1Promises({ reply, context = null }) {
   const text = String(reply);
   const violations = [];
   if (B1_CLAIMED_SEND_RES.some((re) => re.test(text)) && !B1_CARRIES_LINK_RE.test(text)) {
-    violations.push('the reply says a link, text, email, report, quote, proposal or photo is being sent or coming, but the reply carries none - when a teammate must send it, say a teammate will text it, with no time');
+    violations.push('the reply says a link, text, email, report, quote, proposal or photo is being sent or coming, but the reply carries none - say only what this message delivers or what the customer can do now (e.g., pay at portal.wavespestcontrol.com), or return kind ABSTAIN with an empty reply');
   }
   if (B1_OFFICE_ACTION_RE.test(text)) {
-    violations.push('the reply promises that the office or a teammate will confirm, cancel, add, move, call, email or send something - remove the promise (answer what the facts cover, or return ABSTAIN)');
+    violations.push('the reply promises that the office or a teammate will confirm, cancel, add, move, call, email, send or text something - remove the promise (answer what the facts cover, or return ABSTAIN)');
   }
   if (B1_NAME_GREETING_RE.test(text) && wavesTextedRecently(context)) {
     violations.push('Waves texted this customer recently, so the reply must not open with Hi, Hello or Hey and a name - just answer');
@@ -5488,7 +5498,7 @@ function validateB1Promises({ reply, context = null }) {
 // judge fails it as an office promise. The fix is never different wording; it is an ABSTAIN. A technician's own work ("the tech will
 // check the traps") has no office subject and passes. Pure; { ok: true } for an empty reply (an ABSTAIN has no text).
 const FOLLOWUP_PROMISE_SUBJECT = "(?:i|we|someone|somebody|a\\s+(?:person|teammate|team\\s+member)|(?:the|our)\\s+(?:office|team)|dispatch|staff)";
-const FOLLOWUP_PROMISE_VERBS = "(?:get(?:ting)?\\s+back|reply|respond|follow(?:ing)?[\\s-]*up|confirm|let\\s+you\\s+know|reach(?:ing)?\\s+out|be\\s+in\\s+touch|circle\\s+back|touch\\s+base|update\\s+you|call\\s+you|(?:text|email|message)\\s+you(?![^.?!]*\\blink\\b)|(?:look(?:ing)?\\s+into|find\\s+out|verify)\\b|check\\b[^.?!]{0,40}\\b(?:reply|get\\s+back|text|let\\s+you\\s+know|confirm|follow)|check\\s+(?:on\\s+)?(?:that|this|it|the\\s+(?:exact\\s+)?(?:time|schedule|status|details?)))";
+const FOLLOWUP_PROMISE_VERBS = "(?:get(?:ting)?\\s+back|reply|respond|follow(?:ing)?[\\s-]*up|confirm|let\\s+you\\s+know|reach(?:ing)?\\s+out|be\\s+in\\s+touch|circle\\s+back|touch\\s+base|update\\s+you|call\\s+you|(?:text|email|message)\\s+(?:you|your|their|the|a)\\b|(?:look(?:ing)?\\s+into|find\\s+out|verify)\\b|check\\b[^.?!]{0,40}\\b(?:reply|get\\s+back|text|let\\s+you\\s+know|confirm|follow)|check\\s+(?:on\\s+)?(?:that|this|it|the\\s+(?:exact\\s+)?(?:time|schedule|status|details?)))";
 const FOLLOWUP_PROMISE_RES = [
   new RegExp(`\\b${FOLLOWUP_PROMISE_SUBJECT}\\b[^.?!]{0,30}?\\b(?:will|['’]ll|is\\s+going\\s+to|are\\s+going\\s+to|gonna|can|shall)\\s+(?:be\\s+)?${FOLLOWUP_PROMISE_VERBS}`, 'i'),
   /\bget(?:ting)?\s+back\s+to\s+you\b|\bhear\s+back\b/i,
@@ -5507,7 +5517,7 @@ function validateReplyPromises({ reply, context = null, factsBlock = '', inbound
     validateB1Promises({ reply, context }),
     validateNoFollowupPromise({ reply }),
     require('./sms-grounded-facts-guard').validateGroundedSmsDraft({
-      reply, factsBlock, inboundMessage, allowTeammateLinkHandoff: true, intendedActions: intendedActions ?? parsed?.intended_actions ?? null, checkFacts: true,
+      reply, factsBlock, inboundMessage, allowTeammateLinkHandoff: !gateEnvValue('GATE_SMS_REAL_ANSWERS'), intendedActions: intendedActions ?? parsed?.intended_actions ?? null, checkFacts: true,
     }),
   ];
   return { ok: checks.every((c) => c.ok), violations: checks.flatMap((c) => c.violations) };

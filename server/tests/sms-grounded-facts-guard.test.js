@@ -223,5 +223,21 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       allowTeammateLinkHandoff: true,
       intendedActions: [{ type: 'none' }],
     }).codes).toContain('unowned_teammate_promise');
+
+    // Passive send promises without an actual URL are blocked when teammate handoff is off; safe non-promise wording passes
+    for (const passive of ["You'll get a link shortly.", 'Watch for a text.', 'Your pay link is on its way.']) {
+      expect(validateGroundedSmsDraft({
+        reply: passive,
+        factsBlock: BASE_FACTS,
+        allowTeammateLinkHandoff: false,
+      }).codes).toContain('unowned_teammate_promise');
+    }
+    for (const safe of ['Thanks for your text.', 'Text us anytime.', 'You can pay anytime at portal.wavespestcontrol.com.', 'We text you when your tech is on the way.']) {
+      expect(validateGroundedSmsDraft({
+        reply: safe,
+        factsBlock: BASE_FACTS,
+        allowTeammateLinkHandoff: false,
+      }).ok).toBe(true);
+    }
   });
 });

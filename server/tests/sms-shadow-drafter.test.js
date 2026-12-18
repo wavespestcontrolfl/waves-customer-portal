@@ -1304,6 +1304,10 @@ describe('draft kinds', () => {
       'Your quote will be ready by 9 AM tomorrow morning.',
       'A teammate will text you tomorrow.',
       'Someone will call you back.',
+      // owner 2026-12-17: the leftover teammate link hand-off exception is gone (3 of 4 live unsafe drafts)
+      'A teammate will text their free re-service booking link.',
+      'Sorry about the ants. A teammate will text you the link to book the free re-service.',
+      'A teammate will text their pay link.',
     ])('rejects %p', (reply) => {
       expect(validateNoFollowupPromise({ reply }).ok).toBe(false);
     });
@@ -1312,14 +1316,41 @@ describe('draft kinds', () => {
       'We check the traps at each visit.',
       'The tech will check the traps on the next visit.',
       'You can pay at portal.wavespestcontrol.com.',
-      // the hand-off the rules allow: a teammate texts the pay link or the free re-service booking link, no time (Codex #8543 r1)
-      'A teammate will text their free re-service booking link.',
-      'Sorry about the ants. A teammate will text you the link to book the free re-service.',
-      'A teammate will text their pay link.',
+      'Thanks for your text.',
+      'Text us anytime.',
+      'We text you when your tech is on the way.',
       'Got it, thank you.',
       '',
     ])('accepts %p', (reply) => {
       expect(validateNoFollowupPromise({ reply }).ok).toBe(true);
+    });
+    test('parity: validateReplyPromises (gate-on) and validateGroundedSmsDraft agree on teammate and passive link promises', () => {
+      process.env.GATE_SMS_REAL_ANSWERS = 'true';
+      process.env.GATE_SMS_PROMPT_B1 = 'true';
+      const { validateReplyPromises } = require('../services/sms-shadow-drafter');
+      const { validateGroundedSmsDraft } = require('../services/sms-grounded-facts-guard');
+      const factsBlock = 'FREE RE-SERVICE: Eligible for free return visit.\nBILLING:\n- Balance due: $91.20';
+      const actions = [{ type: 'send_payment_link' }, { type: 'escalate', note: 'send_reservice_link' }];
+      for (const bad of [
+        'A teammate will text your pay link.',
+        'A teammate will text your free re-service booking link.',
+        "You'll get a link shortly.",
+        'Watch for a text with your pay link.',
+        'A link is on its way.',
+      ]) {
+        expect(validateReplyPromises({ reply: bad, factsBlock, intendedActions: actions }).ok).toBe(false);
+        expect(validateGroundedSmsDraft({ reply: bad, factsBlock, allowTeammateLinkHandoff: false, intendedActions: actions }).ok).toBe(false);
+      }
+      for (const good of [
+        'You can pay anytime at portal.wavespestcontrol.com.',
+        'Thanks for your text.',
+        'Text us anytime.',
+        'We text you when your tech is on the way.',
+      ]) {
+        expect(validateReplyPromises({ reply: good, factsBlock, intendedActions: actions }).ok).toBe(true);
+        expect(validateGroundedSmsDraft({ reply: good, factsBlock, allowTeammateLinkHandoff: false, intendedActions: actions }).ok).toBe(true);
+      }
+      delete process.env.GATE_SMS_PROMPT_B1;
     });
     test('a gate-off draft is never judged by it', () => {
       delete process.env.GATE_SMS_REAL_ANSWERS;

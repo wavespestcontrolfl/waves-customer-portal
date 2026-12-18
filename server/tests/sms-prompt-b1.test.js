@@ -48,18 +48,18 @@ describe('gate reader', () => {
 });
 
 describe('version identity', () => {
-  test('B1 off keeps 25_n / 26_n; on mints 27_n / 28_n following the scheduler gate (each with the e tag)', () => {
+  test('B1 off keeps 113n / 114n; on mints 115n / 116n following the scheduler gate (each with the e tag)', () => {
     const d = freshDrafter();
     process.env.GATE_SMS_REAL_ANSWERS = 'true';
-    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers109n+e');
+    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers113n+e');
     process.env.GATE_SMS_OFFERS_SCHEDULER = 'true';
-    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers110n+e');
+    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers114n+e');
     process.env.GATE_SMS_PROMPT_B1 = 'true';
-    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers112n+e');
+    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers116n+e');
     delete process.env.GATE_SMS_OFFERS_SCHEDULER;
-    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers111n+e');
-    expect(d.B1_PROMPT_VERSION).toBe('house_voice_v12_real_answers111n');
-    expect(d.B1_NEXT_OF_SERIES_PROMPT_VERSION).toBe('house_voice_v12_real_answers112n');
+    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers115n+e');
+    expect(d.B1_PROMPT_VERSION).toBe('house_voice_v12_real_answers115n');
+    expect(d.B1_NEXT_OF_SERIES_PROMPT_VERSION).toBe('house_voice_v12_real_answers116n');
   });
 
   test('the longest identity (every tag) fits the varchar(40) columns', () => {
@@ -68,7 +68,7 @@ describe('version identity', () => {
     process.env.GATE_SMS_OFFERS_SCHEDULER = 'true';
     process.env.GATE_SMS_VOICE_PROFILE_PIN = '3';
     const longest = d.currentPromptVersion();
-    expect(longest).toBe('house_voice_v12_real_answers112n+ev');
+    expect(longest).toBe('house_voice_v12_real_answers116n+ev');
     expect(longest.length).toBe(35);
     expect(longest.length).toBeLessThanOrEqual(40);
   });
@@ -79,22 +79,22 @@ describe('version identity', () => {
     expect(d.currentPromptVersion()).toBe(`${d.PROMPT_VERSION}+e`);
   });
 
-  test('the sealed exam contract: 103n / 104n need the same facts as 101n, so frozen items stay compatible', () => {
+  test('the sealed exam contract: 115n / 116n need the same facts as 113n, so frozen items stay compatible', () => {
     const { requiredFactMarkers, forbiddenFactMarkers } = require('../services/sms-sealed-eval');
-    for (const v of ['house_voice_v12_real_answers111n', 'house_voice_v12_real_answers112n+c']) {
-      expect(requiredFactMarkers(v)).toEqual(requiredFactMarkers('house_voice_v12_real_answers109n'));
-      expect(forbiddenFactMarkers(v)).toEqual(forbiddenFactMarkers('house_voice_v12_real_answers109n'));
+    for (const v of ['house_voice_v12_real_answers115n', 'house_voice_v12_real_answers116n+c']) {
+      expect(requiredFactMarkers(v)).toEqual(requiredFactMarkers('house_voice_v12_real_answers113n'));
+      expect(forbiddenFactMarkers(v)).toEqual(forbiddenFactMarkers('house_voice_v12_real_answers113n'));
     }
   });
 
-  test('a facts block with the re-service openings section keeps the exam contract for 109n and 111n', () => {
+  test('a facts block with the re-service openings section keeps the exam contract for 113n and 115n', () => {
     const d = freshDrafter();
     const { itemCompatibleWith } = require('../services/sms-sealed-eval');
     on();
     const facts = d.buildFactsBlock(baseContext, { now: NOW, reserviceOpeningsBlock: '- Tuesday, June 16: 9:00 AM - 11:00 AM' });
     expect(facts).toContain('FREE RE-SERVICE OPENINGS (');
-    expect(itemCompatibleWith(facts, 'house_voice_v12_real_answers111n')).toBe(true);
-    expect(itemCompatibleWith(facts, 'house_voice_v12_real_answers109n')).toBe(true);
+    expect(itemCompatibleWith(facts, 'house_voice_v12_real_answers115n')).toBe(true);
+    expect(itemCompatibleWith(facts, 'house_voice_v12_real_answers113n')).toBe(true);
   });
 });
 
@@ -114,14 +114,14 @@ describe('system prompt: gate off vs on', () => {
     expect(off).not.toContain('using the EXACT wording from FOLLOW-UP SLA RIGHT NOW');
   });
 
-  test('PEST REPORTS: a teammate texts the link, offers the openings, never says it is being sent', () => {
+  test('PEST REPORTS: offers the openings or asks where/how many, never promises a teammate will text a link', () => {
     const p = promptOn();
     expect(p).not.toContain("you're sending their free re-service booking link now");
     expect(p).toContain('FREE RE-SERVICE OPENINGS');
-    expect(p).toContain('say a teammate will text their free re-service booking link');
+    expect(p).toContain('note they are covered for a free re-service and offer 2–3 SPECIFIC times from THAT section');
     expect(p).toContain('do NOT ask where or how many');
-    expect(p).toContain('with no FREE RE-SERVICE OPENINGS section, say a teammate will text their free re-service booking link and ALSO ask');
-    expect(p).toContain('Never say the link is being sent, on its way or coming');
+    expect(p).toContain('with no FREE RE-SERVICE OPENINGS section, note they are covered for a free re-service and ALSO ask');
+    expect(p).toContain('never say a link is being sent, on its way or coming, and never promise that a teammate or anyone will text or send a link or book it');
     expect(p).toContain('Never add book_appointment for a re-service');
     expect(p).toContain('"note":"send_reservice_link"');
     expect(p).toContain('"note":"reservice_times: <the offered days and windows>"');
@@ -150,21 +150,34 @@ describe('system prompt: gate off vs on', () => {
     expect(p).not.toContain('Never offer OPEN TIMES for the missed visit');
   });
 
-  test('NO FALSE PROMISES block: sends, office actions, SLA = reply only, greeting, and the other confirm wordings', () => {
+  test('NO FALSE PROMISES block: bans teammate link promises, passive link promises, and billing-dispute deflections across all 4 gate-on prompt variants', () => {
     const p = promptOn();
     expect(p).toContain('NO FALSE PROMISES');
-    expect(p).toContain('say a teammate will text it, with no time');
-    expect(p).toContain('Never promise that the office, the team, a teammate or someone will confirm, cancel, add, move, call, email or send something');
+    expect(p).not.toContain('say a teammate will text it, with no time');
+    expect(p).not.toContain('a teammate will text their pay link (no time)');
+    expect(p).not.toContain('the one allowed hand-off is that a teammate will text');
+    expect(p).toContain('Never promise that the office, the team, a teammate or someone will confirm, cancel, add, move, call, email, text or send something');
     expect(p).not.toContain('promises only a REPLY');
     expect(p).toContain('never open with Hi, Hello or Hey and a name');
-    expect(p).toContain('a teammate will text their pay link (no time)');
+    expect(p).toContain('You can pay anytime at portal.wavespestcontrol.com.');
     expect(p).not.toContain("or say we'll text their pay link");
-    // owner 2026-11-25: the "a person will check and reply" stall line is gone from every rule; an ABSTAIN replaces it
+    // owner 2026-11-25 & 2026-12-17: no stall line, no teammate link promise exception, billing disputes ABSTAIN, unstated account details never confirmed
     expect(p).not.toContain('a person will check');
     expect(p).not.toContain('using the EXACT wording');
     expect(p).toContain('do not write a promise to check or reply either (see DRAFT KINDS: return ABSTAIN)');
-    // the DRAFT KINDS ban keeps the link hand-off the B1 rules above it still order
-    expect(p).toContain('the one allowed hand-off is that a teammate will text the pay link or the free re-service booking link, with no time');
+    expect(p).toContain('Say only what this message delivers or what the customer can do now');
+    expect(p).toContain('Never confirm that an address, autopay setting, or account detail mentioned by the customer is on file');
+    expect(p).toContain('For a failed charge, double charge, autopay error, or card/billing dispute, return ABSTAIN');
+    // Prompt lint across all 4 gate-on variants (113n, 114n, 115n, 116n)
+    for (const [b1, sched] of [[false, false], [false, true], [true, false], [true, true]]) {
+      delete process.env.GATE_SMS_PROMPT_B1;
+      delete process.env.GATE_SMS_OFFERS_SCHEDULER;
+      process.env.GATE_SMS_REAL_ANSWERS = 'true';
+      if (b1) process.env.GATE_SMS_PROMPT_B1 = 'true';
+      if (sched) process.env.GATE_SMS_OFFERS_SCHEDULER = 'true';
+      const variantPrompt = freshDrafter().buildSystemPrompt();
+      expect(variantPrompt).not.toMatch(/say\s+a\s+teammate\s+will\s+text|the\s+one\s+allowed\s+hand-?off\s+is\s+that\s+a\s+teammate\s+will\s+text/i);
+    }
   });
 
   test('the system prompt stays time-invariant (no SLA phrase interpolated)', () => {
@@ -188,16 +201,39 @@ describe('validateB1Promises', () => {
     'Your report will be sent today.',
     'Photos are coming your way soon.',
     "I'll email the proposal this afternoon.",
-  ])('rejects a claimed send with no link in the reply: %s', (reply) => {
+    "You'll get a link shortly.",
+    'Watch for a text with your link.',
+    'Expect a booking page soon.',
+  ])('rejects a claimed or passive send with no link in the reply: %s', (reply) => {
     const r = check(reply);
     expect(r.ok).toBe(false);
     expect(r.violations.join(' ')).toMatch(/being sent or coming/);
+    expect(r.violations.join(' ')).not.toMatch(/say a teammate will text/i);
   });
 
-  test('accepts a send claim when the reply carries the link, and the teammate wording', () => {
+  test('accepts a send claim carrying a real URL and safe non-promise wording, and rejects teammate link promises', () => {
     expect(check('Here is your pay link: portal.wavespestcontrol.com/pay and it is on its way too.').ok).toBe(true);
-    expect(check('A teammate will text your free re-service booking link.').ok).toBe(true);
-    expect(check('Sorry about the ants. A teammate will text you the link to book the free re-service.').ok).toBe(true);
+    expect(check('You can pay anytime at portal.wavespestcontrol.com.').ok).toBe(true);
+    expect(check("You're covered for a free re-service. I have Tue 10 AM or Wed 2 PM. Which works better?").ok).toBe(true);
+    expect(check('Thanks for your text.').ok).toBe(true);
+    expect(check('Text us anytime.').ok).toBe(true);
+    expect(check('We text you when your tech is on the way.').ok).toBe(true);
+    expect(check('A teammate will text your free re-service booking link.').ok).toBe(false);
+    expect(check('Sorry about the ants. A teammate will text you the link to book the free re-service.').ok).toBe(false);
+    expect(check('A teammate will text your pay link.').ok).toBe(false);
+  });
+
+  test('every approved company fact passes validateB1Promises, validateNoFollowupPromise, and validateGroundedSmsDraft without false positives', () => {
+    on();
+    const d = freshDrafter();
+    const { COMPANY_FACTS } = require('../services/sms-company-facts');
+    const { validateGroundedSmsDraft } = require('../services/sms-grounded-facts-guard');
+    const factsBlock = `COMPANY FACTS:\n${COMPANY_FACTS.map((f) => `- ${f}`).join('\n')}`;
+    for (const fact of COMPANY_FACTS) {
+      expect(d.validateB1Promises({ reply: fact }).ok).toBe(true);
+      expect(d.validateNoFollowupPromise({ reply: fact }).ok).toBe(true);
+      expect(validateGroundedSmsDraft({ reply: fact, factsBlock, allowTeammateLinkHandoff: false }).ok).toBe(true);
+    }
   });
 
   test.each([
@@ -366,7 +402,7 @@ describe('generateGroundedDraft wiring (single pass, nothing is sent)', () => {
     const onRun = await draftFor(ctx, 'ok thanks');
     expect(onSlots).toHaveBeenCalledWith('Venice', null, { customerId: 'cust-1', serviceType: 'Pest Control' });
     expect(onRun.factsBlock).toContain('Tuesday, June 16: 9:00 AM - 11:00 AM');
-    expect(onRun.promptVersion).toBe('house_voice_v12_real_answers111n');
+    expect(onRun.promptVersion).toBe('house_voice_v12_real_answers115n');
   });
 
   test('a missed visit with a linked estimate for another service keeps the hand-off: no OPEN TIMES at all', async () => {
