@@ -1797,17 +1797,12 @@ function isFreshCallEnd(call, now) {
   return Number.isFinite(ms) && ms >= 0 && ms <= INBOUND_REPLY_MAX_CALL_AGE_MS;
 }
 
-function canonicalE164(v) {
-  const { toE164: normalizePhoneE164 } = require('../utils/phone');
-  const e164 = normalizePhoneE164(v);
-  return e164 && isLikelyE164(e164) ? e164 : '';
-}
-
 function recipientMatchesInboundCaller(call, recipientPhone) {
   if (recipientPhone === undefined) return true;
-  const caller = canonicalE164(call?.from_phone);
-  const recipient = canonicalE164(recipientPhone);
-  return Boolean(caller && recipient && caller === recipient);
+  const { phoneMatchDigits } = require('../utils/phone');
+  const caller = phoneMatchDigits(call?.from_phone);
+  const recipient = phoneMatchDigits(recipientPhone);
+  return caller.length > 0 && recipient.length > 0 && caller.some((d) => recipient.includes(d));
 }
 
 function cardAddCustomerInitiated(call = {}, now = Date.now(), { isReprocess = false, isVoicemail = false, recipientPhone } = {}) {

@@ -1078,6 +1078,7 @@ function shouldDropRedundantAuthCard({ status, relationship, extraction, list, d
   const sched = extraction?.scheduling || {};
   return QUOTE_DROP_AUTH_STATUSES.has(status)
     && !hasOutstandingSchedulingWindow(sched, extraction)
+    && !hasIndependentBookingCommitment(extraction)
     && otherVisible.includes('quote_promised');
 }
 
@@ -1097,10 +1098,12 @@ function hasIndependentBookingCommitment(extraction) {
 function redundantNotConfirmedCards(extraction, keptFlags = []) {
   if (!extraction) return [];
   const sched = extraction.scheduling || {};
-  if (String(sched.status || 'none') !== 'requested' || hasOutstandingSchedulingWindow(sched, extraction)) return [];
+  if (String(sched.status || 'none') !== 'requested'
+    || hasOutstandingSchedulingWindow(sched, extraction)
+    || hasIndependentBookingCommitment(extraction)) return [];
   const surviving = Array.isArray(keptFlags) ? keptFlags : [];
   const disp = extraction.recommended_disposition;
-  if (disp === 'estimate_send' && surviving.includes('quote_promised') && !hasIndependentBookingCommitment(extraction)) return ['not_confirmed'];
+  if (disp === 'estimate_send' && surviving.includes('quote_promised')) return ['not_confirmed'];
   if (disp === 'complaint_escalated' && surviving.includes('prior_complaint_unresolved')) return ['not_confirmed'];
   return [];
 }
