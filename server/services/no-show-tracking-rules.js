@@ -177,13 +177,13 @@ async function reconcileStretchBells(conn, { allowReopen = true } = {}) {
     .whereNotExists(function noOpenStretchAlert() { matchOpenAlert(this); })
     .update(donePatch);
   if (!allowReopen) return { closed: Number(closed) || 0, reopened: 0 };
-  const cleared = priv?.DONE_CLEARED || { done_at: null, done_by: null, resolution: null };
+  const DONE_CLEARED = priv?.DONE_CLEARED || { done_at: null, done_by: null, resolution: null };
   const reopened = await conn('notifications')
     .where({ recipient_type: 'admin', done_by: 'dispatch' })
     .whereNotNull('done_at')
     .whereRaw("metadata->>'late_stretch_key' IS NOT NULL")
     .whereExists(function hasOpenStretchAlert() { matchOpenAlert(this); })
-    .update({ ...cleared, read_at: conn.raw('COALESCE(read_at, NOW())') });
+    .update({ ...DONE_CLEARED, read_at: conn.raw('COALESCE(read_at, NOW())') });
   return { closed: Number(closed) || 0, reopened: Number(reopened) || 0 };
 }
 module.exports = { ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, PUSH_FRESHNESS_MS, stage1MinutesFor, formatETClock, standingWindowFloor, hasHistoricalArrival, isFreshTrackingPush, loadArrivalHistory, loadAssignableTechIds, loadRecipientTech, isOwnerTechnician, lateStretchFor, stretchAlertBell, officeTrackingBell, reconcileStretchBells };
