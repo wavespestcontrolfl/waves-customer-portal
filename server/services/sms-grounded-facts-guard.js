@@ -14,7 +14,8 @@ const ISO_DATE_RE = /\b(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/g;
 const DOLLAR_RE = /\$\s*(\d{1,5}(?:,\d{3})*(?:\.\d{1,2})?)/g;
 const TEAMMATE_PROMISE_RE = /\b(?:a\s+(?:teammate|team\s+member|person)|someone|somebody|(?:the|our)\s+(?:office|team)|dispatch|staff)\b[^.?!]{0,30}?\b(?:will|['’]ll|is\s+going\s+to|are\s+going\s+to|gonna)\s+(?:(?:also|soon|gladly|be)\s+)*(?:text|send|email|call|check|confirm|cancel|add|move|set\s+up|work\s+out|follow\s+up|reach\s+out|get\s+back)\w*/i;
 const PASSIVE_SEND_OBJECT = '(?:link|text|email|e-mail|report|quote|proposal|photos?|pictures?|estimate|invoice|booking page)';
-const PASSIVE_SEND_PROMISE_RE = new RegExp(`\\b(?:you(?:['’]ll|\\s+will)\\s+(?:get|receive)|watch\\s+for|expect)\\b[^.?!]{0,35}\\b${PASSIVE_SEND_OBJECT}s?\\b|(?<!\\b(?:we|i|you|they)\\s+)\\b${PASSIVE_SEND_OBJECT}s?\\b(?:\\s+(?!when\\b|if\\b|while\\b|tech\\w*\\b)\\S+){0,4}\\s+(?:(?:is|are|will\\s+be)\\s+)?(?:being\\s+sent|on\\s+(?:its|the|their|your)\\s+way|coming\\s+(?:your\\s+way|shortly|soon|right\\s+over|now)|headed\\s+your\\s+way|going\\s+out|will\\s+be\\s+(?:sent|texted|emailed))\\b`, 'i');
+const PASSIVE_FUTURE_SEND_RE = new RegExp(`\\b(?:you(?:['’]ll|\\s+will)\\s+(?:get|receive)|watch\\s+for|expect)\\b[^.?!]{0,35}\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'i');
+const PASSIVE_SEND_PROMISE_RE = new RegExp(`(?<!\\b(?:we|i|you|they)\\s+)\\b${PASSIVE_SEND_OBJECT}s?(?:['’](?:s|re))?\\b(?:\\s+(?!when\\b|if\\b|while\\b|tech\\w*\\b)\\S+){0,4}\\s+(?:(?:is|are|will\\s+be)\\s+)?(?:being\\s+sent|on\\s+(?:its|the|their|your)\\s+way|coming\\s+(?:your\\s+way|shortly|soon|right\\s+over|now)|headed\\s+your\\s+way|going\\s+out|will\\s+be\\s+(?:sent|texted|emailed))\\b`, 'i');
 const CARRIES_LINK_RE = /https?:\/\/|\b[a-z0-9-]+\.(?:com|net|org)\b|\/l\/\w+/i;
 const LINK_HANDOFF_RE = /\b(?:text|send)\b[^.?!]{0,55}\b(?:pay(?:ment)?|re-?service|booking)\s+link\b|\blink\s+to\s+(?:book|pay)\b/i;
 const SENSITIVE_PAYMENT_ITEM_SRC = '(?:(?:full\\s+)?(?:credit\\s+|debit\\s+)?card\\s*(?:numbers?\\b|#|no\\.?\\b|num\\.?\\b)|(?:bank\\s+)?routing(?:\\s+(?:and|&|\\/)\\s+(?:account|acct\\.?))?\\s*(?:numbers?\\b|#|no\\.?\\b|num\\.?\\b)|(?:bank\\s+)?(?:account|acct\\.?)\\s*(?:numbers?\\b|#|no\\.?\\b|num\\.?\\b)|bank\\s+(?:details|info(?:rmation)?|log-?in|credentials?|passwords?)\\b|online\\s+banking\\s+(?:log-?in|credentials?|passwords?)\\b|(?:cvv2?|cvc|security\\s+codes?|(?:stripe\\s+|bank\\s+|micro-?deposit\\s+)?verification\\s+codes?|sm\\s+codes?|(?:small\\s+|test\\s+|micro-?deposit\\s+)?deposit\\s+amounts?|micro-?deposits?(?:\\s+(?:amounts?|codes?))?)\\b)';
@@ -176,11 +177,11 @@ function factsAllowLinkHandoff(factsLower, sentence, intendedActions = null) {
 }
 
 function hasUnownedTeammatePromise(reply, factsLower, allowTeammateLinkHandoff, intendedActions = null) {
-  const sentences = String(reply || '').split(/[.!?\n]+/).map((s) => s.trim()).filter(Boolean);
-  const carriesLink = CARRIES_LINK_RE.test(String(reply || ''));
+  // Preserve domains like portal.wavespestcontrol.com when splitting into sentences (split on terminal punctuation + whitespace/end).
+  const sentences = String(reply || '').split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
   return sentences.some((s) => (
     (TEAMMATE_PROMISE_RE.test(s) && !(allowTeammateLinkHandoff && factsAllowLinkHandoff(factsLower, s, intendedActions)))
-    || (!allowTeammateLinkHandoff && !carriesLink && PASSIVE_SEND_PROMISE_RE.test(s))
+    || (!allowTeammateLinkHandoff && (PASSIVE_FUTURE_SEND_RE.test(s) || (!CARRIES_LINK_RE.test(s) && PASSIVE_SEND_PROMISE_RE.test(s))))
   ));
 }
 

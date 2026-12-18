@@ -107,7 +107,8 @@ describe('system prompt: gate off vs on', () => {
     const off = promptOff();
     expect(off).toContain("say CONCRETELY that you're sending their free re-service booking link now");
     expect(off).toContain('Never offer OPEN TIMES for the missed visit, and promise no reply');
-    expect(off).toContain("or say we'll text their pay link");
+    expect(off).not.toContain("or say we'll text their pay link");
+    expect(off).toContain('You can pay anytime at portal.wavespestcontrol.com.');
     expect(off).not.toContain('NO FALSE PROMISES');
     // owner 2026-11-25: neither variant orders a follow-up promise any more; both carry the DRAFT KINDS rules
     expect(off).toContain('DRAFT KINDS (every reply is exactly one kind');
@@ -168,7 +169,7 @@ describe('system prompt: gate off vs on', () => {
     expect(p).toContain('Say only what this message delivers or what the customer can do now');
     expect(p).toContain('Never confirm that an address, autopay setting, or account detail mentioned by the customer is on file');
     expect(p).toContain('For a failed charge, double charge, autopay error, or card/billing dispute, return ABSTAIN');
-    // Prompt lint across all 4 gate-on variants (113n, 114n, 115n, 116n)
+    // Prompt lint across all 4 gate-on variants (113n, 114n, 115n, 116n): no teammate link promise and no conflicting "we'll text their pay link"
     for (const [b1, sched] of [[false, false], [false, true], [true, false], [true, true]]) {
       delete process.env.GATE_SMS_PROMPT_B1;
       delete process.env.GATE_SMS_OFFERS_SCHEDULER;
@@ -176,7 +177,7 @@ describe('system prompt: gate off vs on', () => {
       if (b1) process.env.GATE_SMS_PROMPT_B1 = 'true';
       if (sched) process.env.GATE_SMS_OFFERS_SCHEDULER = 'true';
       const variantPrompt = freshDrafter().buildSystemPrompt();
-      expect(variantPrompt).not.toMatch(/say\s+a\s+teammate\s+will\s+text|the\s+one\s+allowed\s+hand-?off\s+is\s+that\s+a\s+teammate\s+will\s+text/i);
+      expect(variantPrompt).not.toMatch(/say\s+a\s+teammate\s+will\s+text|the\s+one\s+allowed\s+hand-?off\s+is\s+that\s+a\s+teammate\s+will\s+text|or\s+say\s+we'll\s+text\s+their\s+pay\s+link/i);
     }
   });
 
@@ -196,6 +197,8 @@ describe('validateB1Promises', () => {
   test.each([
     "I'm sending your free re-service booking link now.",
     'Your link is on its way.',
+    "Your link's on its way.",
+    'Your report’s coming soon.',
     "We'll text you the link shortly.",
     'The quote is being sent over.',
     'Your report will be sent today.',
@@ -204,6 +207,9 @@ describe('validateB1Promises', () => {
     "You'll get a link shortly.",
     'Watch for a text with your link.',
     'Expect a booking page soon.',
+    'You can pay at portal.wavespestcontrol.com. Watch for a text with your booking link.',
+    'You can pay at portal.wavespestcontrol.com. Your booking link is on its way.',
+    'Pay at portal.wavespestcontrol.com and watch for a text with your booking link.',
   ])('rejects a claimed or passive send with no link in the reply: %s', (reply) => {
     const r = check(reply);
     expect(r.ok).toBe(false);
@@ -214,7 +220,7 @@ describe('validateB1Promises', () => {
   test('accepts a send claim carrying a real URL and safe non-promise wording, and rejects teammate link promises', () => {
     expect(check('Here is your pay link: portal.wavespestcontrol.com/pay and it is on its way too.').ok).toBe(true);
     expect(check('You can pay anytime at portal.wavespestcontrol.com.').ok).toBe(true);
-    expect(check("You're covered for a free re-service. I have Tue 10 AM or Wed 2 PM. Which works better?").ok).toBe(true);
+    expect(check("You're covered for a free re-service. I have Tuesday, June 16 at 9:00 AM - 11:00 AM or 1:00 PM - 3:00 PM. Which works better?").ok).toBe(true);
     expect(check('Thanks for your text.').ok).toBe(true);
     expect(check('Text us anytime.').ok).toBe(true);
     expect(check('We text you when your tech is on the way.').ok).toBe(true);
@@ -495,6 +501,16 @@ describe('re-service offer validation with openings', () => {
   const offered = [{ date: 'Tuesday, June 16', window: '9:00 AM - 11:00 AM' }, { date: 'Tuesday, June 16', window: '1:00 PM - 3:00 PM' }];
   const link = [{ type: 'escalate', note: 'send_reservice_link' }];
   const base = { inboundMessage: 'The ants are back in my kitchen', context: { ...baseContext, serviceHistory: [{ type: 'Quarterly Pest', date: '2026-05-20' }] } };
+
+  test('prompt example reply for re-service openings passes offered_times, reservice offer, promise, and grounded guards together', () => {
+    const facts = factsWithOpenings();
+    const d = freshDrafter();
+    const exampleReply = "You're covered for a free re-service. I have Tuesday, June 16 at 9:00 AM - 11:00 AM or 1:00 PM - 3:00 PM. Which works better?";
+    const days = d.parseOpenTimesDaysFromFactsBlock(facts, 'FREE RE-SERVICE OPENINGS (');
+    expect(d.validateOfferedTimes({ offeredTimes: offered, openTimesDays: days, reply: exampleReply, factsBlock: facts }).ok).toBe(true);
+    expect(d.validateReserviceOffer({ ...base, reply: exampleReply, factsBlock: facts, intendedActions: link, offeredTimes: offered }).ok).toBe(true);
+    expect(d.validateReplyPromises({ reply: exampleReply, factsBlock: facts, inboundMessage: base.inboundMessage, intendedActions: link }).ok).toBe(true);
+  });
 
   test('openings on: declared times pass; book_appointment is still refused', () => {
     const facts = factsWithOpenings();

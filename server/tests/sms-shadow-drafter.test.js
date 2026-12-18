@@ -1337,6 +1337,10 @@ describe('draft kinds', () => {
         "You'll get a link shortly.",
         'Watch for a text with your pay link.',
         'A link is on its way.',
+        "Your link's on its way.",
+        'Your report’s coming soon.',
+        'You can pay at portal.wavespestcontrol.com. Watch for a text with your booking link.',
+        'You can pay at portal.wavespestcontrol.com. Your booking link is on its way.',
       ]) {
         expect(validateReplyPromises({ reply: bad, factsBlock, intendedActions: actions }).ok).toBe(false);
         expect(validateGroundedSmsDraft({ reply: bad, factsBlock, allowTeammateLinkHandoff: false, intendedActions: actions }).ok).toBe(false);
