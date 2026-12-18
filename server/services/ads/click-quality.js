@@ -9,7 +9,7 @@
 const { enums } = require('google-ads-api');
 const db = require('../../models/db');
 const { alertEpisodesLive } = require('../../config/feature-gates');
-const { composeAdminAlert, raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
+const { composeAdminAlert, raiseAdminAlert, breaksAlertRules, cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
 const { fitAction } = require('../admin-alert-names');
 const { hasNewItemKeys } = require('../ops-digest');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
@@ -84,7 +84,7 @@ async function readClickQualitySummary(now = new Date()) {
   const { startDay, endDay } = completedETRange(DASHBOARD_WINDOW_DAYS, now);
   const perfRes = await db.raw(
     `SELECT c.id, c.campaign_name AS name, c.status, c.campaign_type,
-       COALESCE(SUM(p.clicks), 0)::int AS clicks,
+       COALESCE(SUM(p.clicks) FILTER (WHERE (p.metadata->>'invalid_clicks') ~ '^[0-9]+$'), 0)::int AS clicks,
        COALESCE(SUM(CASE WHEN (p.metadata->>'invalid_clicks') ~ '^[0-9]+$' THEN (p.metadata->>'invalid_clicks')::int ELSE 0 END), 0)::int AS invalid_clicks,
        COUNT(p.date) FILTER (WHERE (p.metadata->>'invalid_clicks') ~ '^[0-9]+$')::int AS days_with_data,
        COUNT(p.date)::int AS days_total
@@ -153,15 +153,20 @@ function buildAlertPayload(breached) {
   const itemKeys = breached.map((c) => `campaign:${c.id}`).sort();
   const top = breached[0];
   const pct = (top.rate * 100).toFixed(1);
+  const fallbackAction = `Check invalid clicks on a Search campaign (${pct}%)`;
   const action = breached.length === 1
-    ? fitAction(AREA, top.name, [
-      (n) => `Check invalid clicks on ${n} (${pct}%)`,
-      (n) => `Invalid clicks on ${n} (${pct}%)`,
-      (n) => `Invalid clicks: ${n}`,
-    ])
+    ? (breaksAlertRules(top.name)
+      ? fallbackAction
+      : fitAction(AREA, top.name, [
+        (n) => `Check invalid clicks on ${n} (${pct}%)`,
+        (n) => `Invalid clicks on ${n} (${pct}%)`,
+        () => fallbackAction,
+      ]))
     : `Check invalid clicks on ${breached.length} Search campaigns`;
+  const namedWhy = `Google blocked ${top.invalidClicks} invalid clicks (${pct}%) on ${top.name} over 7 days ($${top.spend.toFixed(0)} billed)`;
+  const fallbackWhy = `Google blocked ${top.invalidClicks} invalid clicks (${pct}%) on a Search campaign over 7 days ($${top.spend.toFixed(0)} billed)`;
   const rawWhy = breached.length === 1
-    ? `Google blocked ${top.invalidClicks} invalid clicks (${pct}%) on ${top.name} over 7 days ($${top.spend.toFixed(0)} billed)`
+    ? (breaksAlertRules(namedWhy) ? fallbackWhy : namedWhy)
     : `${breached.length} active Search campaigns topped 25% Google-blocked invalid clicks over 7 days`;
   const detail = breached
     .map((c) => `${c.name}: ${c.invalidClicks} invalid / ${c.clicks + c.invalidClicks} total (${(c.rate * 100).toFixed(1)}%), $${c.spend.toFixed(2)} billed spend (7d)`)

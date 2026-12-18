@@ -98,18 +98,31 @@ postgres('ad click quality against migrated PostgreSQL', () => {
       campaign_type: 'SEARCH',
       status: 'active',
     });
-    await trx('ad_performance_daily').insert({
-      id: randomUUID(),
-      campaign_id: campId,
-      date: yday,
-      impressions: 200,
-      clicks: 30,
-      cost: 80,
-      metadata: JSON.stringify({ invalid_clicks: 10, invalid_click_rate: 0.25 }),
-    });
+    const olderDay = etDateString(addETDays(new Date(), -15));
+    await trx('ad_performance_daily').insert([
+      {
+        id: randomUUID(),
+        campaign_id: campId,
+        date: yday,
+        impressions: 200,
+        clicks: 30,
+        cost: 80,
+        metadata: JSON.stringify({ invalid_clicks: 10, invalid_click_rate: 0.25 }),
+      },
+      {
+        // Historical row predating invalid_clicks metadata: must not dilute the rate denominator.
+        id: randomUUID(),
+        campaign_id: campId,
+        date: olderDay,
+        impressions: 500,
+        clicks: 120,
+        cost: 200,
+        metadata: JSON.stringify({}),
+      },
+    ]);
 
     const summary = await ClickQuality.readClickQualitySummary(new Date());
     const camp = summary.campaigns.find((c) => c.id === campId);
-    expect(camp).toMatchObject({ clicks: 30, invalidClicks: 10, invalidClickRatePct: 25, daysWithData: 1 });
+    expect(camp).toMatchObject({ clicks: 30, invalidClicks: 10, invalidClickRatePct: 25, daysWithData: 1, daysTotal: 2 });
   });
 });

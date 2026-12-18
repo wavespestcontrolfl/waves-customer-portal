@@ -153,4 +153,19 @@ describe('evaluateClickQualityAlert', () => {
     expect(out).toEqual({ outcome: 'closed', count: 0 });
     expect(mockCloseKeys).toHaveBeenCalledWith(expect.anything(), [ClickQuality.ALERT_KEY], 'count_zero', expect.any(Object));
   });
+
+  test('falls back to neutral alert copy when campaign name violates alert copy rules while keeping original name in detail', async () => {
+    mockRaw.mockResolvedValueOnce({
+      rows: [{ id: 'c2', name: 'Search [Brand]_v2', campaign_type: 'SEARCH', spend_7d: '250.00', clicks_7d: 20, invalid_7d: 10, rows_7d: 7, metadata_rows_7d: 7 }],
+    });
+    mockRaw.mockResolvedValueOnce({ rows: [] });
+    mockRaiseWithReopen.mockResolvedValueOnce({ id: 'n2', deduped: false });
+
+    const out = await ClickQuality.evaluateClickQualityAlert({ now: NOW });
+    expect(out).toEqual({ outcome: 'raised', count: 1 });
+    const [, headline, why, opts] = mockRaiseWithReopen.mock.calls[0];
+    expect(headline).not.toContain('[');
+    expect(why).not.toContain('[');
+    expect(opts.detail).toContain('Search [Brand]_v2');
+  });
 });
