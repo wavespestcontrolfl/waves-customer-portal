@@ -328,6 +328,22 @@ function dropLegacyReceiptAppEcho(updates) {
   return updates;
 }
 
+// An untouched 'sms' default renders as 'both' while GATE_REMINDER_24H_ALWAYS_EMAIL
+// is on. Drop an echoed 'both' on an unexplicit default so legacy full-form saves
+// never freeze a promoted default into an explicit DB choice (which would survive
+// gate rollback or email_enabled=false). Deliberate edits ('sms', 'email', or 'both'
+// after opting out) still persist normally.
+function stripPromoted24hEcho(updates, channelDbUpdates, beforeRow) {
+  if (updates?.serviceReminder24hChannel !== 'both') return false;
+  const stored = beforeRow?.service_reminder_24h_channel;
+  if ((stored && stored !== 'sms') || beforeRow?.service_reminder_24h_channel_explicit === true) return false;
+  if (resolve24hChannelForRow(beforeRow) !== 'both') return false;
+  delete channelDbUpdates.service_reminder_24h_channel;
+  delete channelDbUpdates.service_reminder_24h_channel_explicit;
+  delete updates.serviceReminder24hChannel;
+  return true;
+}
+
 // Marks the routed notices a customer wrote as explicit choices, Text included.
 // The receipt choice is per row and its legacy form is echoed by a full billing
 // save, so an echo of the stored value (what the page showed) is not a choice.
@@ -1175,8 +1191,7 @@ router.put('/preferences', async (req, res, next) => {
     const existingPrimary = String(primaryId) === String(req.customerId) ? existing : await ensurePrefs(primaryId);
 
     const checksBillingEmail = hasBillingArrayUpdates || updates.billingEmail !== undefined || disablesBillingDelivery;
-    let auditBefore = { ...(existing || {}) };
-    for (const col of CHANNEL_DB_COLUMNS) auditBefore[col] = existingPrimary?.[col];
+    let auditBefore = {};
     let previousBillingEmailAvailable = true;
     // Older native builds render an unknown channel as Text and may echo it
     // when saving another setting. Their saves must not erase an App choice.
@@ -1227,6 +1242,7 @@ router.put('/preferences', async (req, res, next) => {
       const lockedPrimary = lockedPrefs.get(String(primaryId)) || existingPrimary || {};
       auditBefore = { ...lockedExisting, __ownerEmailEnabled: lockedPrimary.email_enabled !== false };
       for (const col of CHANNEL_DB_COLUMNS) auditBefore[col] = lockedPrimary[col];
+      stripPromoted24hEcho(updates, channelDbUpdates, auditBefore);
       if (checksBillingEmail) {
         const lockedCustomer = await trx('customers').where({ id: req.customerId }).first('email');
         previousBillingEmailAvailable = deliverableEmail(lockedCustomer?.email)
@@ -1715,6 +1731,7 @@ router._private = {
   comparableEmail,
   notificationPrefsDbUpdates,
   dropLegacyReceiptAppEcho,
+  stripPromoted24hEcho,
   preferencePayload,
   preferenceChangeItems,
   serviceContactPayload,

@@ -499,7 +499,7 @@ async function callbackNumberHoldConfirmedForVisit(idsOrScheduledServiceId) {
 // `emailIdempotencyKey` (grouped reminders): the visit-scoped key the
 // claim owner sends under — see visitReminderEmailKey. Null keeps the
 // per-service key.
-async function sendAppointmentNoticeEmail({ kind, customerId, scheduledServiceId = null, apptTime = null, serviceLabel = 'service', rescheduleUrl = null, cardHoldNote = null, emailIdempotencyKey = null, requestedChannel = 'sms', dayOnly, dayOnlyStrict }) {
+async function sendAppointmentNoticeEmail({ kind, customerId, scheduledServiceId = null, apptTime = null, serviceLabel = 'service', rescheduleUrl = null, cardHoldNote = null, emailIdempotencyKey = null, requestedChannel = 'sms', dayOnly, dayOnlyStrict, skipOptedOutHolderFallback }) {
   try {
     if (!customerId) return { ok: false, reason: 'no_customer' };
     // App backups, including the terminal quiet-hour email, share one
@@ -532,7 +532,7 @@ async function sendAppointmentNoticeEmail({ kind, customerId, scheduledServiceId
       return await AppointmentEmail.sendAppointmentConfirmationEmail({ customerId, scheduledServiceId, appointmentTime: apptTime, serviceLabel, rescheduleUrl: resolvedRescheduleUrl, idempotencyKey: emailIdempotencyKey || undefined, ...dayOnlyArg(dayOnly, dayOnlyStrict) });
     }
     if (kind === '72h' || kind === '24h') {
-      return await AppointmentEmail.sendAppointmentReminderEmail({ customerId, scheduledServiceId, appointmentTime: apptTime, serviceLabel, kind, rescheduleUrl: resolvedRescheduleUrl, cardHoldPolicyNote: cardHoldNote, idempotencyKey: emailIdempotencyKey || undefined, ...dayOnlyArg(dayOnly, dayOnlyStrict) });
+      return await AppointmentEmail.sendAppointmentReminderEmail({ customerId, scheduledServiceId, appointmentTime: apptTime, serviceLabel, kind, rescheduleUrl: resolvedRescheduleUrl, cardHoldPolicyNote: cardHoldNote, idempotencyKey: emailIdempotencyKey || undefined, ...optedOutHolderFallbackArg(skipOptedOutHolderFallback), ...dayOnlyArg(dayOnly, dayOnlyStrict) });
     }
     return { ok: false, reason: 'unsupported_kind' };
   } catch (err) {
@@ -977,7 +977,7 @@ async function deliverAppointmentNotice(args) {
   return reached;
 }
 
-async function deliverHolderNotice({ channel, kind, customerId, scheduledServiceId = null, apptTime = null, serviceLabel = 'service', rescheduleUrl = null, smsAttempt, smsOutcome = null, cardHoldNote = null, emailIdempotencyKey = null, stillOwnsClaim = null, dayState }) {
+async function deliverHolderNotice({ channel, kind, customerId, scheduledServiceId = null, apptTime = null, serviceLabel = 'service', rescheduleUrl = null, smsAttempt, smsOutcome = null, cardHoldNote = null, emailIdempotencyKey = null, stillOwnsClaim = null, dayState, skipOptedOutHolderFallback }) {
   // LAST-moment unit-move hold check, at the one chokepoint every
   // confirmation/72h/24h leg passes — inline creation confirmations
   // included (codex #3609 r30 P1): a grouped move stamped after a caller's
@@ -1003,8 +1003,9 @@ async function deliverHolderNotice({ channel, kind, customerId, scheduledService
   // dayState (GATE_DAY_ONLY_PROMISE): { dayOnly } the caller decided; its SMS closure sets dayOnly false when the text
   // fell back to the window copy, so the email leg that follows never tells a different story than the text did.
   // Read when each email leg runs, not when this function starts. No dayState (every other caller) adds no key.
-  const emailArgsNow = () => ({
+  const emailArgsNow = (allowSkip) => ({
     kind, customerId, scheduledServiceId, apptTime, serviceLabel, rescheduleUrl, cardHoldNote, emailIdempotencyKey,
+    ...optedOutHolderFallbackArg(skipOptedOutHolderFallback, allowSkip),
     ...dayOnlyArg(dayState?.dayOnly, dayState?.smsDelivered),
   });
   // Both hold codes are deferrals with the same contract: no fallback
@@ -1022,7 +1023,7 @@ async function deliverHolderNotice({ channel, kind, customerId, scheduledService
   // has moved, no later leg (the 'both' email) may go out on the
   // superseded pass's behalf (codex #3677 P1). Null = unconditional.
   const legPermitted = async () => !stillOwnsClaim || !!(await stillOwnsClaim());
-  const sendEmailLeg = async () => (await legPermitted()) ? sendAppointmentNoticeEmail(emailArgsNow()) : { ok: false, reason: 'claim_lost' };
+  const sendEmailLeg = async (allowSkip) => (await legPermitted()) ? sendAppointmentNoticeEmail(emailArgsNow(allowSkip)) : { ok: false, reason: 'claim_lost' };
   const runSms = async () => {
     if (!(await legPermitted())) return false;
     try {
@@ -1074,11 +1075,11 @@ async function deliverHolderNotice({ channel, kind, customerId, scheduledService
       // (the old shape) lost BOTH legs for a night booking of a pre-8AM
       // visit: at 08:00 the past-appointment guard closes the row before
       // the sweep can deliver anything.
-      const heldEmailRes = await sendEmailLeg();
+      const heldEmailRes = await sendEmailLeg(true);
       logger.info(`[appt-remind] ${kind} SMS leg for ${customerId} held at the send-window boundary — SMS deferred, email leg ${heldEmailRes?.ok ? 'sent now' : `not sent (${heldEmailRes?.reason || heldEmailRes?.error || 'unknown'})`}`);
       return false;
     }
-    const emailRes = await sendEmailLeg();
+    const emailRes = await sendEmailLeg(smsOk);
     const emailOk = !!emailRes?.ok;
     // Claim moved between the legs: the superseded pass sent nothing more,
     // and the replacement pass owns the notice — no alert.
@@ -1399,21 +1400,24 @@ const DAY_72H_KEY = 'reminder_72h_day_v1';
 const DAY_72H_NO_PICK_KEY = 'reminder_72h_no_reply_day_v1';
 const DAY_CONFIRMATION_KEYS = Object.freeze({ v2: 'appointment_confirmation_day_v2', v1: 'appointment_confirmation_day_v1' });
 
+const optedOutHolderFallbackArg = (skip, allowSkip = true) => (skip && allowSkip ? { skipOptedOutHolderFallback: true } : {});
+
 // Revalidate a promoted or App-routed 24h channel inside withReminderSendFence
 // after acquiring customer-comms so a concurrent portal opt-out (selecting Text
 // or turning email/SMS/reminder off) is honored before either send path runs.
 async function recheckFenced24hChannel(r, prefs, channel24, { nightSkip = false } = {}) {
   const promoted = prefs.reminder24hChannel === 'sms' && channel24 === 'both';
-  if (!promoted && !(nightSkip && channel24 === 'push')) return { channel: channel24, rawPrefs: prefs.raw };
+  if (!promoted && !(nightSkip && channel24 === 'push')) return { channel: channel24, rawPrefs: prefs.raw, promoted: false };
   const livePrefs = await getReminderPrefs(r.customer_id, { scheduledServiceId: r.scheduled_service_id });
   if (livePrefs.unavailable) return { held: true, reason: 'preferences_unavailable' };
   const liveChannel = resolve24hChannelForPrefs(livePrefs);
+  const livePromoted = livePrefs.reminder24hChannel === 'sms' && liveChannel === 'both';
   if (nightSkip) {
     const stillValid = livePrefs.serviceReminder24h && liveChannel === channel24;
-    return stillValid ? { channel: liveChannel, rawPrefs: livePrefs.raw } : { held: true, reason: 'preferences_changed' };
+    return stillValid ? { channel: liveChannel, rawPrefs: livePrefs.raw, promoted: livePromoted } : { held: true, reason: 'preferences_changed' };
   }
   if (!reminder24hWillSend(livePrefs)) return { held: true, reason: 'preferences_changed' };
-  return { channel: liveChannel, rawPrefs: livePrefs.raw };
+  return { channel: liveChannel, rawPrefs: livePrefs.raw, promoted: livePromoted };
 }
 
 /** Will the 24-hour reminder actually go out for this customer? The ONE predicate the 24-hour branch of the reminder scan
@@ -5578,7 +5582,7 @@ const AppointmentReminders = {
                     apptTime: nightCopy ? nightCopy.apptTime : apptTime,
                     serviceLabel: nightLabel,
                     cardHoldNote: nightCopy ? nightCopy.holdNote : null,
-                    emailIdempotencyKey: ownsNight ? visitReminderEmailKey('24h', nightClaim.dedupeKey) : null,
+                    emailIdempotencyKey: ownsNight ? visitReminderEmailKey('24h', nightClaim.dedupeKey) : null, ...optedOutHolderFallbackArg(check.promoted),
                   });
                 }, { extraLockCustomerId: prefs.primaryCustomerId }) ?? { held: true };
                 // A move or preference hold at the email handoff is a
@@ -5680,7 +5684,7 @@ const AppointmentReminders = {
                 scheduledServiceId: r.scheduled_service_id,
                 apptTime: apptCopy24,
                 cardHoldNote: copy24 ? copy24.holdNote : null,
-                emailIdempotencyKey: ownsVisit24 ? visitReminderEmailKey('24h', claim24.dedupeKey) : null,
+                emailIdempotencyKey: ownsVisit24 ? visitReminderEmailKey('24h', claim24.dedupeKey) : null, ...optedOutHolderFallbackArg(check.promoted),
                 serviceLabel,
                 rescheduleUrl: reschedule.url,
                 // callback_number_needed hold (P1-C + owner ruling

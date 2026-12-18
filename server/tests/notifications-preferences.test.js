@@ -21,7 +21,7 @@ jest.mock('../services/account-membership-email', () => ({
 const db = require('../models/db');
 const notificationsRoute = require('../routes/notifications');
 
-const { notificationPrefsDbUpdates, preferencePayload, preferenceChangeItems, CHANNEL_DB_COLUMNS } = notificationsRoute._private;
+const { notificationPrefsDbUpdates, stripPromoted24hEcho, preferencePayload, preferenceChangeItems, CHANNEL_DB_COLUMNS } = notificationsRoute._private;
 const { resolvePrimaryProfileId } = require('../services/account-properties');
 
 describe('notification preference updates', () => {
@@ -423,5 +423,29 @@ describe('GATE_REMINDER_24H_ALWAYS_EMAIL portal sync and opt-out', () => {
       { serviceReminder24hChannel: 'both' },
       { scope: 'Account', channelEmailAvailable: true },
     )).toEqual([]);
+  });
+
+  test('gate on: legacy echoed promoted both is stripped on unrelated saves so gate rollback and email_enabled=false still apply', () => {
+    process.env.GATE_REMINDER_24H_ALWAYS_EMAIL = 'true';
+    const untouchedRow = { service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: false, sms_enabled: true, email_enabled: true };
+    const updates = { weatherAlerts: false, serviceReminder24hChannel: 'both' };
+    const channelDbUpdates = { service_reminder_24h_channel: 'both', service_reminder_24h_channel_explicit: true };
+
+    expect(stripPromoted24hEcho(updates, channelDbUpdates, untouchedRow)).toBe(true);
+    expect(channelDbUpdates).toEqual({});
+    expect(updates).toEqual({ weatherAlerts: false });
+
+    // Deliberately choosing 'both' AFTER an explicit Text opt-out is NOT stripped
+    const optedOutRow = { ...untouchedRow, service_reminder_24h_channel_explicit: true };
+    const reoptUpdates = { serviceReminder24hChannel: 'both' };
+    const reoptChannelDb = { service_reminder_24h_channel: 'both', service_reminder_24h_channel_explicit: true };
+    expect(stripPromoted24hEcho(reoptUpdates, reoptChannelDb, optedOutRow)).toBe(false);
+    expect(reoptChannelDb).toEqual({ service_reminder_24h_channel: 'both', service_reminder_24h_channel_explicit: true });
+
+    // Deliberately tapping 'sms' (opt-out) is NEVER stripped
+    const optOutUpdates = { serviceReminder24hChannel: 'sms' };
+    const optOutChannelDb = { service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: true };
+    expect(stripPromoted24hEcho(optOutUpdates, optOutChannelDb, untouchedRow)).toBe(false);
+    expect(optOutChannelDb).toEqual({ service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: true });
   });
 });
