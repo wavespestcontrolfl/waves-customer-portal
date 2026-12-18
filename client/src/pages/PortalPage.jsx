@@ -9499,7 +9499,7 @@ function PetTypePicker({ value, onChange, labelStyle, muted }) {
         >
           <div style={{ ...labelStyle, marginBottom: 4 }}>Other type (optional)</div>
           <div style={{ fontSize: 14, color: muted, marginBottom: 8 }}>
-            Helps technicians plan safe treatments around ponds, hives, and backyard animals.
+            Helps technicians plan treatments around ponds, hives, and backyard animals.
           </div>
           <PillSelector
             value={otherType}

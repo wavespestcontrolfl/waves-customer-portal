@@ -69,6 +69,8 @@ describe('Pets form kinds', () => {
     await screen.findByText('Pet 1');
     fireEvent.click(screen.getByRole('button', { name: 'Other' }));
     expect(screen.getByRole('button', { name: 'Other pet' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Helps technicians plan treatments around ponds, hives, and backyard animals.')).toBeInTheDocument();
+    expect(screen.queryByText(/safe treatments/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: label }));
     expect(screen.getByRole('button', { name: 'Other' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: label })).toHaveAttribute('aria-pressed', 'true');
