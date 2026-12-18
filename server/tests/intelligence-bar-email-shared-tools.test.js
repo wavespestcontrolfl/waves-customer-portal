@@ -60,6 +60,19 @@ describe('classifyEmailDeliveryStatus & draft labeling', () => {
     expect(classifyEmailDeliveryStatus(['SENT'], {
       from_address: 'Waves <contact@wavespestcontrol.com>',
       to_address: 'contact@wavespestcontrol.com',
+      cc_address: null,
+      bcc_address: null,
+    })).toEqual({ is_draft: false, delivery_status: 'unknown' });
+    expect(classifyEmailDeliveryStatus(['SENT'], {
+      from_address: 'Waves <contact@wavespestcontrol.com>',
+      to_address: 'customer@example.test',
+      cc_address: null,
+      bcc_address: null,
+    })).toEqual({ is_draft: false, delivery_status: 'sent' });
+    expect(classifyEmailDeliveryStatus(['SENT'], {
+      from_address: 'Waves <contact@wavespestcontrol.com>',
+      to_address: 'contact@wavespestcontrol.com',
+      cc_address: '',
       bcc_address: 'customer@example.test',
     })).toEqual({ is_draft: false, delivery_status: 'sent' });
     expect(classifyEmailDeliveryStatus(['DRAFT', 'SENT'])).toEqual({ is_draft: false, delivery_status: 'sent' });

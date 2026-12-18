@@ -16,7 +16,7 @@ const { anthropicText } = require('../llm/call');
 const { etDateString, parseETDateTime, addETDays } = require('../../utils/datetime-et');
 const { sendManualCustomerSms, manualSmsDeliveryState } = require('../messaging/send-manual-customer-sms');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
-const { extractEmailAddresses } = require('../email/email-customer-link');
+const { extractEmailAddresses, capturedRecipients } = require('../email/email-customer-link');
 
 const INTERLOCK_REFUSAL_CODE = 'MANUAL_REPLY_OUTCOME_UNRESOLVED';
 
@@ -369,13 +369,16 @@ function normalizeEmailLabels(labelIds) {
   return [];
 }
 
-function isSelfAddressedOnly(row) {
-  if (!row) return false;
+function classifySentRecipientScope(row) {
+  if (!row) return 'sent';
   const froms = extractEmailAddresses(row.from_address);
-  const recipients = [row.to_address, row.cc_address, row.bcc_address].flatMap(extractEmailAddresses);
-  if (!froms.length || !recipients.length) return false;
+  if (!froms.length) return 'sent';
   const fromSet = new Set(froms);
-  return recipients.every((addr) => fromSet.has(addr));
+  const known = [row.to_address, row.cc_address, row.bcc_address].flatMap(extractEmailAddresses);
+  if (known.some((addr) => !fromSet.has(addr))) return 'sent';
+  const complete = capturedRecipients(row);
+  if (!complete) return 'unknown';
+  return complete.length > 0 && complete.every((addr) => fromSet.has(addr)) ? 'received' : 'sent';
 }
 
 function classifyEmailDeliveryStatus(labelIds, row = null) {
@@ -383,11 +386,12 @@ function classifyEmailDeliveryStatus(labelIds, row = null) {
   const isDraft = labels.includes('DRAFT') && !labels.includes('SENT');
   // Match email-sync.js / email-customer-link.js: SENT+INBOX and archived
   // self-addressed mail (where Gmail archiving strips INBOX) are inbound/self
-  // mail, not outbound replies to a customer. Synced DRAFT rows keep their
-  // DRAFT label even if later discarded in Gmail (historical snapshot).
+  // mail, not outbound replies to a customer. When Cc/Bcc headers were never
+  // captured (NULL) on a self-addressed row, return unknown instead of guessing.
+  // Synced DRAFT rows keep their DRAFT label even if discarded (historical snapshot).
   let deliveryStatus = 'unknown';
   if (isDraft) deliveryStatus = 'draft_snapshot';
-  else if (labels.includes('SENT') && !labels.includes('INBOX') && !isSelfAddressedOnly(row)) deliveryStatus = 'sent';
+  else if (labels.includes('SENT') && !labels.includes('INBOX')) deliveryStatus = classifySentRecipientScope(row);
   else if (labels.length > 0) deliveryStatus = 'received';
   return { is_draft: isDraft, delivery_status: deliveryStatus };
 }
