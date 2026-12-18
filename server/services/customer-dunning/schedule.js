@@ -1101,7 +1101,7 @@ async function releaseTerminalDeclineMemberHolds(schedule, customer, invoiceIds,
   const AutopayInvoiceHold = require('../autopay-invoice-hold');
   return database.transaction(async (trx) => {
     await takeLock(trx, schedule.customer_id);
-    const owned = await guardedOpen(trx, schedule, claimStamp).forUpdate().first('id');
+    const owned = await guardedOpen(trx, schedule, claimStamp, CLAIMABLE_STATUSES).forUpdate().first('id');
     if (!owned) return [];
     const invoices = await trx('invoices').whereIn('id', sortedIds).orderBy('id').forUpdate().select('*');
     const releasedSeqIds = [];

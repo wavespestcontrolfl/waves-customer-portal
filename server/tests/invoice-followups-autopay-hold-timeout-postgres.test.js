@@ -64,8 +64,9 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid NOT NULL, stripe_payment_intent_id text,
       resolved boolean NOT NULL DEFAULT false, resolved_at timestamptz, resolution_notes text)`);
     await mockPg.raw(`CREATE TABLE payments (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid NOT NULL, status text, next_retry_at timestamptz,
-      description text, metadata jsonb, processor text, stripe_charge_id text, stripe_payment_intent_id text, superseded_by_payment_id uuid, created_at timestamptz DEFAULT now())`);
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid NOT NULL, payment_method_id uuid, amount numeric, base_amount_cents integer,
+      status text, next_retry_at timestamptz, description text, metadata jsonb, processor text,
+      stripe_charge_id text, stripe_payment_intent_id text, superseded_by_payment_id uuid, created_at timestamptz DEFAULT now())`);
     await mockPg.raw(`CREATE TABLE payment_methods (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid NOT NULL, processor text DEFAULT 'stripe',
       method_type text, stripe_payment_method_id text, is_default boolean DEFAULT true, autopay_enabled boolean DEFAULT true,
@@ -1801,6 +1802,9 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       if (withPaymentRow) {
         await mockPg('payments').insert({
           customer_id: h.customerId,
+          payment_method_id: pmId,
+          amount: 120,
+          base_amount_cents: 12000,
           status: 'failed',
           processor: 'stripe',
           next_retry_at: null,
@@ -1813,6 +1817,7 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
             ambiguous_outcome: false,
             decline_code: declineCode,
             payment_method_type: 'card',
+            base_amount_cents: 12000,
           },
           created_at: createdAt,
           ...paymentOver,
@@ -1866,6 +1871,45 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       }
       expect(await sweep({ now })).toMatchObject({ candidates: 1, released: 1 });
       expect((await seqOf(h.invoiceId)).status).toBe('active');
+    });
+
+    test('smart retry live: post-cutoff soft decline missing original base_amount_cents (permanently excluded by smart retry) releases instead of holding forever', async () => {
+      process.env.GATE_FAILED_CARD_SMART_RETRY = 'true';
+      process.env.FAILED_CARD_SMART_RETRY_CREATED_AFTER = '2026-12-01T00:00:00Z';
+      const postCutoff = new Date('2026-12-05T15:00:00Z');
+      const now = new Date('2026-12-18T15:16:00Z');
+
+      const h = await held({ at: now, heldDaysAgo: 10, anchorDaysAgo: 13, visitStatus: 'completed' });
+      const pmId = await enrollCard(h.customerId);
+      await recordDecline(h, {
+        declineCode: 'do_not_honor',
+        pmId,
+        createdAt: postCutoff,
+        paymentOver: {
+          base_amount_cents: null,
+          metadata: {
+            invoice_id: h.invoiceId, source: 'card_on_file_failed_attempt', ambiguous_outcome: false,
+            decline_code: 'do_not_honor', payment_method_type: 'card',
+          },
+        },
+      });
+      expect(await sweep({ now })).toMatchObject({ candidates: 1, released: 1 });
+      expect((await seqOf(h.invoiceId)).status).toBe('active');
+    });
+
+    test('indirect open visit linked only through service_record_id keeps the hold', async () => {
+      const openVisitId = randomUUID();
+      const recordId = randomUUID();
+      const customerId = randomUUID();
+      const h = await held({ customerId, invoiceFields: { service_record_id: recordId } });
+      await mockPg('scheduled_services').insert({ id: openVisitId, customer_id: customerId, status: 'confirmed' });
+      await mockPg('service_records').insert({ id: recordId, scheduled_service_id: openVisitId, status: 'in_progress' });
+      const pmId = await enrollCard(customerId);
+      await recordDecline(h, { declineCode: 'lost_card', pmId });
+
+      expect(await sweep()).toMatchObject({ candidates: 0, released: 0 });
+      await untouched(h);
+      expect(await invoiceHasTerminalSavedCardDecline(mockPg, h.invoiceId)).toBe(false);
     });
 
     test('pre-cutoff soft decline (smart retry predates_cutoff) releases cleanly', async () => {
@@ -1962,8 +2006,12 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
             invoice_id: invoiceId, payment_method_id: pmId, status: 'failed', decline_code: declineCode, created_at: createdAt,
           });
           await mockPg('payments').insert({
-            customer_id: customerId, status: 'failed', processor: 'stripe',
-            metadata: { invoice_id: invoiceId, source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: declineCode },
+            customer_id: customerId, payment_method_id: pmId, amount: 105.3, base_amount_cents: 10530,
+            status: 'failed', processor: 'stripe',
+            metadata: {
+              invoice_id: invoiceId, source: 'card_on_file_failed_attempt', ambiguous_outcome: false,
+              decline_code: declineCode, payment_method_type: 'card', base_amount_cents: 10530,
+            },
             created_at: createdAt,
           });
         }

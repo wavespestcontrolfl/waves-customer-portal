@@ -16,12 +16,11 @@ const { failedCardSmartRetryLive } = require('../config/feature-gates');
 const {
   SOFT_DECLINE_CODES,
   HARD_DECLINE_CODES,
-  SMART_RETRY_OFFSETS_DAYS,
   AUDIT_ACTION_RUNG,
   AUDIT_ACTION_PAY_LINK,
   failedCardSmartRetryConfigFromEnv,
   classifyFailedCardDecline,
-  isInvoiceEligibleForSmartRetry,
+  evaluateFailedInvoiceRetryState,
 } = require('./invoice-card-smart-retry');
 
 const COLLECTIBLE_INVOICE_STATUSES = Object.freeze(['sent', 'viewed', 'overdue']);
@@ -75,12 +74,17 @@ function attemptCardTypeFromPayments(attempt, ownPaymentRows) {
 
 // Affirmative card evidence required for EVERY attempt: a deleted bank method
 // leaves payment_method_id NULL (ON DELETE SET NULL) and must never pass as a card.
-async function allAttemptsConfirmedCard(database, attempts, ownPaymentRows) {
-  const pmIds = [...new Set(attempts.map((a) => a.payment_method_id).filter(Boolean))];
-  const pmRows = pmIds.length
-    ? await database('payment_methods').whereIn('id', pmIds).select('id', 'method_type')
-    : [];
-  const pmById = new Map((pmRows || []).map((pm) => [String(pm.id), String(pm.method_type || '').trim().toLowerCase()]));
+async function loadPaymentMethodTypes(database, attempts, ownPaymentRows) {
+  const pmIds = [...new Set([
+    ...attempts.map((a) => a.payment_method_id),
+    ...(ownPaymentRows || []).map((p) => p.payment_method_id),
+  ].filter(Boolean))];
+  if (!pmIds.length) return new Map();
+  const rows = await database('payment_methods').whereIn('id', pmIds).select('id', 'method_type');
+  return new Map((rows || []).map((pm) => [String(pm.id), String(pm.method_type || '').trim().toLowerCase()]));
+}
+
+function allAttemptsConfirmedCard(attempts, ownPaymentRows, pmById) {
   return attempts.every((att) => {
     const pmType = att.payment_method_id ? pmById.get(String(att.payment_method_id)) : null;
     if (pmType) return pmType === 'card' && !isBankType(pmType);
@@ -100,8 +104,9 @@ async function hasReconciliationPending(database, invoiceId) {
 }
 
 async function hasOpenVisitOrActivePlan(database, invoice) {
-  if (invoice.scheduled_service_id) {
-    const visit = await database('scheduled_services').where({ id: invoice.scheduled_service_id }).first('status');
+  const visitId = await require('./bill-by-invoice').invoiceVisitId(database, invoice);
+  if (visitId) {
+    const visit = await database('scheduled_services').where({ id: visitId }).first('status');
     const st = String(visit?.status || '').trim().toLowerCase();
     if (visit && (!st || !TERMINAL_SCHEDULED_SERVICE_STATUSES.includes(st))) return true;
   }
@@ -148,7 +153,10 @@ async function readPaymentSignals(database, invoice) {
         );
       }
     })
-    .select('id', 'status', 'next_retry_at', 'processor', 'stripe_charge_id', 'stripe_payment_intent_id', 'description', 'metadata', 'created_at', 'superseded_by_payment_id')
+    .select(
+      'id', 'status', 'next_retry_at', 'processor', 'stripe_charge_id', 'stripe_payment_intent_id',
+      'description', 'metadata', 'created_at', 'superseded_by_payment_id', 'payment_method_id', 'amount', 'base_amount_cents',
+    )
     .orderBy('created_at', 'asc');
   const ownPaymentRows = [];
   const failedCardRows = [];
@@ -167,18 +175,6 @@ async function readPaymentSignals(database, invoice) {
   return { blocked: false, ownPaymentRows, failedCardRows };
 }
 
-function smartRetryEpisodeStart(invoice, attempts, failedCardRows) {
-  if (attempts.some((a) => classifyFailedCardDecline(a.decline_code) === 'hard')) return null;
-  if (!failedCardSmartRetryLive()) return null;
-  const cfg = failedCardSmartRetryConfigFromEnv();
-  if (!(cfg.createdAfter instanceof Date) || !Number.isFinite(cfg.createdAfter.getTime())) return null;
-  if (!failedCardRows.length || !isInvoiceEligibleForSmartRetry(invoice)) return null;
-  if (!invoice.scheduled_service_id && invoice.service_record_id) return null;
-  const firstAt = new Date(failedCardRows[0].created_at);
-  if (!Number.isFinite(firstAt.getTime()) || firstAt.getTime() <= cfg.createdAfter.getTime()) return null;
-  return firstAt;
-}
-
 async function customerHasRetryableCard(database, customer, invoiceCustomerId, now) {
   const cust = customer || await database('customers').where({ id: invoiceCustomerId }).first();
   if (!cust || !await customerOnAutopay(cust, { db: database, failClosed: true, now })) return false;
@@ -187,27 +183,39 @@ async function customerHasRetryableCard(database, customer, invoiceCustomerId, n
   return Boolean(pm?.id && !isBankType(pm.method_type));
 }
 
-async function isSmartRetryStillPending(database, invoice, attempts, failedCardRows, { customer = null, now = new Date() } = {}) {
-  const firstAt = smartRetryEpisodeStart(invoice, attempts, failedCardRows);
-  if (!firstAt) return false;
+async function isSmartRetryStillPending(database, invoice, attempts, failedCardRows, pmById, { customer = null, now = new Date() } = {}) {
+  if (!failedCardSmartRetryLive()) return false;
+  const cfg = failedCardSmartRetryConfigFromEnv();
+  if (!(cfg.createdAfter instanceof Date) || !Number.isFinite(cfg.createdAfter.getTime())) return false;
+  if (!failedCardRows.length || (!invoice.scheduled_service_id && invoice.service_record_id)) return false;
   const prepayTerm = await database('annual_prepay_terms').where({ prepay_invoice_id: invoice.id }).first('id');
-  if (prepayTerm) return false;
   const audits = await database('audit_log')
     .where({ resource_type: 'invoice', resource_id: invoice.id })
     .whereIn('action', [AUDIT_ACTION_RUNG, AUDIT_ACTION_PAY_LINK])
-    .where('created_at', '>=', firstAt)
-    .select('action');
-  if ((audits || []).some((r) => r.action === AUDIT_ACTION_PAY_LINK)) return false;
-  const auditRungs = (audits || []).filter((r) => r.action === AUDIT_ACTION_RUNG).length;
-  const retriesDone = Math.max(auditRungs, Math.max(0, failedCardRows.length - 1));
-  if (retriesDone >= SMART_RETRY_OFFSETS_DAYS.length) return false;
-  return customerHasRetryableCard(database, customer, invoice.customer_id, now);
+    .orderBy('created_at', 'asc')
+    .select('id', 'action', 'created_at', 'metadata');
+  const state = evaluateFailedInvoiceRetryState({
+    invoice: prepayTerm ? { ...invoice, annual_prepay_term_id: prepayTerm.id } : invoice,
+    failedRows: failedCardRows,
+    auditRows: audits || [],
+    chargeAttempts: attempts,
+    chargeAttemptsById: new Map(attempts.filter((a) => a.id).map((a) => [String(a.id), a])),
+    chargeAttemptsByKey: new Map(attempts.filter((a) => a.idempotency_key).map((a) => [String(a.idempotency_key), a])),
+    methodTypeById: pmById,
+    hasUnresolvedFence: false,
+    hasDeliveredFallbackEmail: false,
+    createdAfter: cfg.createdAfter,
+    now,
+  });
+  const pending = state.action === 'retry_charge' || (state.action === 'skip' && state.reason === 'not_due_yet');
+  return pending ? customerHasRetryableCard(database, customer, invoice.customer_id, now) : false;
 }
 
 async function loadInvoiceIfNeeded(database, invoiceOrId) {
   const complete = invoiceOrId && typeof invoiceOrId === 'object'
     && invoiceOrId.id && invoiceOrId.customer_id !== undefined && invoiceOrId.status !== undefined
-    && invoiceOrId.total !== undefined && invoiceOrId.invoice_number !== undefined && invoiceOrId.scheduled_service_id !== undefined;
+    && invoiceOrId.total !== undefined && invoiceOrId.invoice_number !== undefined
+    && invoiceOrId.scheduled_service_id !== undefined && invoiceOrId.service_record_id !== undefined;
   if (complete) return invoiceOrId;
   const invoiceId = typeof invoiceOrId === 'string' ? invoiceOrId : invoiceOrId?.id;
   return invoiceId ? database('invoices').where({ id: invoiceId }).first() : null;
@@ -230,9 +238,10 @@ async function evaluateTerminalDeclineForInvoice(database, invoiceOrId, invoiceI
 
   const { blocked, ownPaymentRows, failedCardRows } = await readPaymentSignals(database, invoice);
   if (blocked) return false;
-  if (!await allAttemptsConfirmedCard(database, attempts, ownPaymentRows)) return false;
+  const pmById = await loadPaymentMethodTypes(database, attempts, ownPaymentRows);
+  if (!allAttemptsConfirmedCard(attempts, ownPaymentRows, pmById)) return false;
 
-  return !(await isSmartRetryStillPending(database, invoice, attempts, failedCardRows, { customer, now }));
+  return !(await isSmartRetryStillPending(database, invoice, attempts, failedCardRows, pmById, { customer, now }));
 }
 
 async function invoiceHasTerminalSavedCardDecline(database, invoiceOrId, { customer = null, now = new Date(), failClosed = true } = {}) {

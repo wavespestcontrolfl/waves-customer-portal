@@ -99,7 +99,8 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
     });
     await app.schema.createTable('payments', (t) => {
       t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()'));
-      t.uuid('customer_id'); t.text('status'); t.timestamp('next_retry_at'); t.text('processor');
+      t.uuid('customer_id'); t.uuid('payment_method_id'); t.decimal('amount', 10, 2); t.integer('base_amount_cents');
+      t.text('status'); t.timestamp('next_retry_at'); t.text('processor');
       t.text('stripe_charge_id'); t.text('stripe_payment_intent_id'); t.text('description'); t.jsonb('metadata');
       t.uuid('superseded_by_payment_id'); t.timestamp('created_at').defaultTo(app.fn.now());
     });
@@ -109,12 +110,15 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
     await app.schema.createTable('scheduled_services', (t) => {
       t.uuid('id').primary(); t.text('status');
     });
+    await app.schema.createTable('service_records', (t) => {
+      t.uuid('id').primary(); t.uuid('scheduled_service_id');
+    });
     await app.schema.createTable('annual_prepay_terms', (t) => {
       t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()')); t.uuid('prepay_invoice_id');
     });
     await app.schema.createTable('audit_log', (t) => {
       t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()')); t.text('resource_type'); t.uuid('resource_id');
-      t.text('action'); t.timestamp('created_at').defaultTo(app.fn.now());
+      t.text('action'); t.jsonb('metadata'); t.timestamp('created_at').defaultTo(app.fn.now());
     });
     await app.schema.createTable('invoices', (t) => {
       t.uuid('id').primary();
@@ -130,6 +134,7 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
       t.string('scheduled_send_error');
       t.string('invoice_number');
       t.uuid('scheduled_service_id');
+      t.uuid('service_record_id');
     });
     await app.schema.createTable('invoice_followup_sequences', (t) => {
       t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()'));
@@ -947,7 +952,7 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
         await Schedule.releaseClaim({ ...claim, memberSeqIds: [...claim.memberSeqIds, ...released] }, { database: app });
         expect((await seqRow(declinedMember.seq.id)).touch_claimed_at).toBeNull();
 
-        // Also verify Runner.processSchedule drives reconciliation end-to-end on member_autopay_hold.
+        // Also verify Runner.processSchedule drives reconciliation end-to-end when the schedule starts in autopay_hold.
         const declined2 = await member(c, { sentDaysAgo: 25, step: 0, status: 'autopay_hold' });
         await app('invoices').where({ id: declined2.invoiceId }).update({ invoice_number: 'WPC-DECL-2' });
         const attempt2 = randomUUID();
@@ -960,6 +965,7 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
           metadata: { invoice_id: declined2.invoiceId, saved_card_attempt_id: attempt2, source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card' },
           created_at: ago(20),
         });
+        await app('customer_dunning_schedules').where({ id: s.id }).update({ status: 'autopay_hold', next_touch_at: ago(0.05) });
         autopay().mockResolvedValue(true);
         mockResolve
           .mockResolvedValueOnce({
