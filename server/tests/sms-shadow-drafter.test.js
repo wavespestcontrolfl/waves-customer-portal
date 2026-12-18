@@ -1383,6 +1383,8 @@ describe('draft kinds', () => {
         'Your report from the technician is on its way.',
         'Your report’s coming soon.',
         "I'm sending your free re-service booking link now.",
+        "I'll send you one now.",
+        "We're sending it now.",
         'Sending your pay link now.',
         "We'll also send your booking link.",
         "We're going to send you a payment link.",
@@ -1402,6 +1404,8 @@ describe('draft kinds', () => {
       delete process.env.GATE_SMS_PROMPT_B1;
       for (const badNonB1 of [
         "I'm sending your free re-service booking link now.",
+        "I'll send you one now.",
+        "We're sending it now.",
         'Sending your pay link now.',
         "We'll also send your booking link.",
         'You should receive a payment link shortly.',
@@ -1492,6 +1496,8 @@ describe('draft kinds', () => {
         "I can't believe you charged me twice.",
         "I didn't authorize the duplicate charge.",
         "I didn't authorize this charge.",
+        "I didn't authorize you to charge my card.",
+        "I don't recognize this charge.",
         'I never authorized this charge.',
         'I never approved this payment.',
         'This charge was not authorized.',
@@ -1509,12 +1515,13 @@ describe('draft kinds', () => {
       }
 
       // Unanswered prior dispute from the same sender carries through failed/automated/other-phone outbounds
-      // (using ContextAggregator's normalized `type: m.message_type` shape)
+      // (using ContextAggregator's normalized `type: m.message_type` + `status` shape; only HUMAN_REPLY_TYPES + SENT_STATUSES stop scan)
       const priorDisputeCtx = {
         smsHistory: [
           { direction: 'outbound', toPhone: '+19415551234', status: 'failed', type: 'manual', body: 'Failed send' },
           { direction: 'outbound', toPhone: '+19415551234', status: 'delivered', type: 'reminder', body: 'Visit reminder' },
-          { direction: 'outbound', toPhone: '+19415551234', status: 'delivered', type: 'review_request', body: 'How did we do?' },
+          { direction: 'outbound', toPhone: '+19415551234', status: 'delivered', type: 'receipt', body: 'Receipt' },
+          { direction: 'outbound', toPhone: null, status: 'delivered', type: 'manual', body: 'Missing recipient' },
           { direction: 'outbound', toPhone: '+19415559999', status: 'delivered', type: 'manual', body: 'Reply to spouse' },
           { direction: 'inbound', fromPhone: '+19415551234', type: 'inbound', body: 'You charged my card twice.' },
         ],
@@ -1527,6 +1534,22 @@ describe('draft kinds', () => {
         inboundPhone: '+19415551234',
         intendedActions: [{ type: 'send_payment_link' }],
       }).ok).toBe(false);
+
+      // A delivered human reply to the same sender DOES clear the prior dispute
+      const answeredDisputeCtx = {
+        smsHistory: [
+          { direction: 'outbound', toPhone: '+19415551234', status: 'delivered', type: 'manual', body: 'Refunded the duplicate charge.' },
+          { direction: 'inbound', fromPhone: '+19415551234', type: 'inbound', body: 'You charged my card twice.' },
+        ],
+      };
+      expect(validateReplyPromises({
+        reply: 'Visit portal.wavespestcontrol.com.',
+        factsBlock,
+        context: answeredDisputeCtx,
+        inboundMessage: 'How do I pay my balance?',
+        inboundPhone: '+19415551234',
+        intendedActions: [{ type: 'send_payment_link' }],
+      }).ok).toBe(true);
 
       // Already-booked re-service beside an unanswered prior dispute still allows ABSTAIN + needs_person (no deadlock)
       const { validateReserviceOffer } = require('../services/sms-shadow-drafter');

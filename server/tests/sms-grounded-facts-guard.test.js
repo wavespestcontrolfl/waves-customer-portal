@@ -255,6 +255,8 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       'Your report from the technician is on its way.',
       'Your report’s coming soon.',
       "I'm sending your free re-service booking link now.",
+      "I'll send you one now.",
+      "We're sending it now.",
       'Sending your pay link now.',
       "We'll also send your booking link.",
       "We're going to send you a payment link.",

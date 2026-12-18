@@ -197,6 +197,8 @@ describe('validateB1Promises', () => {
 
   test.each([
     "I'm sending your free re-service booking link now.",
+    "I'll send you one now.",
+    "We're sending it now.",
     'Sending your pay link now.',
     "We'll also send your booking link.",
     "You'll be texted a payment link.",
@@ -595,6 +597,8 @@ describe('re-service offer validation with openings', () => {
     "The ants are back. I can't believe you charged me twice.",
     "The ants are back. I didn't authorize the duplicate charge.",
     "The ants are back. I didn't authorize this charge.",
+    "The ants are back. I didn't authorize you to charge my card.",
+    "The ants are back. I don't recognize this charge.",
     'The ants are back. I never authorized this charge.',
     'The ants are back. I never approved this payment.',
     'The ants are back. This charge was not authorized.',
