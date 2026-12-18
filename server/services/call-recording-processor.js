@@ -71,7 +71,7 @@ const {
   markUnhandledExplicitOptinAsks,
 } = require('./call-explicit-optin-guard');
 const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
-const { callStartedAt } = require('../utils/call-timeline');
+const { callStartedAt, callEndedAt: callTimelineEndedAt } = require('../utils/call-timeline');
 const { resolveLocation } = require('../config/locations');
 const { isInDesotoExclusion } = require('./service-area');
 const { isDesotoLocality, isDesotoZip, isPuntaGordaLocality, isPuntaGordaZip, isNotYetServedLocality, isNotYetServedZip, sharedZipNeedsCity } = require('./excluded-localities');
@@ -1782,23 +1782,23 @@ function isVoicemailCallRow(call) {
   return [call.answered_by, call.call_outcome].some((v) => String(v || '').toLowerCase() === 'voicemail');
 }
 
-function isUnstampedRecoveredCall(call) {
-  const meta = callMetadataObject(call) || {};
-  if (meta.source !== 'twilio_recording_status_recovered') return false;
-  const rawEnd = meta.ended_at;
-  return !(typeof rawEnd === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(rawEnd) && Number.isFinite(Date.parse(rawEnd)));
+function isFreshCallEnd(call, now) {
+  const ended = callTimelineEndedAt(call);
+  const ms = ended ? now - ended.getTime() : Number.NaN;
+  return Number.isFinite(ms) && ms >= 0 && ms <= INBOUND_REPLY_MAX_CALL_AGE_MS;
 }
 
 function cardAddCustomerInitiated(call = {}, now = Date.now(), { isReprocess = false, isVoicemail = false } = {}) {
   const row = call || {};
-  if (isReprocess || isVoicemail || isVoicemailCallRow(row) || isUnstampedRecoveredCall(row)) return false;
+  if (isReprocess || isVoicemail || isVoicemailCallRow(row)) return false;
   if (!String(row.direction || '').toLowerCase().startsWith('inbound')) return false;
-  return isFreshInboundCall(row, now);
+  return isFreshCallEnd(row, now);
 }
 
-function collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, canonicalStreet) {
+function collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, canonicalStreet, callbackSpam = false) {
   for (const code of noActionCallCards(v2Extraction, { canonicalStreet })) unneededCards.add(code);
   for (const code of thirdPartyCustomerOnlyCards(v2Extraction)) unneededCards.add(code);
+  if (callbackSpam) for (const code of CALLBACK_SPAM_MOOT_CODES) unneededCards.add(code);
   const surviving = finalFlags.filter((f) => !unneededCards.has(f));
   for (const code of redundantNotConfirmedCards(v2Extraction, surviving)) unneededCards.add(code);
 }
@@ -15150,6 +15150,7 @@ const CallRecordingProcessor = {
           // Cards nobody needs (2026-10-05 audit) — trims the Needs Review
           // cards only; finalFlags, the route decision and the routing
           // verdict keep every flag.
+          const callbackSpam = callbackVerdictSpam(call);
           const unneededCards = new Set(dropUnneededCallCards(finalFlags, v2Extraction, {
             canonicalStreet: extracted?.address_line1,
             preConstructionPretreat: finalFlags.includes('missing_unit_number')
@@ -15162,15 +15163,10 @@ const CallRecordingProcessor = {
               call, knownCaller, lastNameOnFile: knownCallerLastNameOnFile,
               callMeta: parseJsonObjectSafe(call.metadata), before: callStartedAt(call) || call.created_at,
             }),
+            callbackSpam,
           }).dropped);
-          // No-action, applicant/vendor, and duplicate not_confirmed card trimming.
-          collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, extracted?.address_line1);
-          // A voicemail whose office callback reached a solicitor (the standing
-          // callback_verdict, written under the parent lock, so it is current
-          // for this pass): the asks a return call would have answered are
-          // moot and file no card again (CALLBACK_SPAM_MOOT_CODES' contract;
-          // codex #6271 r51 P2). The route decision keeps every flag.
-          if (callbackVerdictSpam(call)) for (const code of CALLBACK_SPAM_MOOT_CODES) unneededCards.add(code);
+          // No-action, applicant/vendor, callback-spam moot, and duplicate not_confirmed card trimming.
+          collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, extracted?.address_line1, callbackSpam);
           if (unneededCards.size) {
             logger.info(`[call-proc] No card for ${maskSid(callSid)}: ${[...unneededCards].join(', ')} (nothing for the office to do)`);
             // Only cards this pass would file are skipped. Cards an earlier

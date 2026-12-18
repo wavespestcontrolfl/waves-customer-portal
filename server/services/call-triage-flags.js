@@ -1042,30 +1042,33 @@ function isDefaultNoAskAuthDrop(status, relationship, extraction) {
   return WDO_ARRANGER_RELATIONSHIPS.has(relationship) && isWdoInspectionRequest(extraction?.service_request || {});
 }
 
+const EXPLICIT_DAYPARTS = new Set(['morning', 'afternoon', 'evening']);
+
 function hasOutstandingSchedulingWindow(sched = {}) {
   const pref = String(sched.preferred_time_of_day || '').trim().toLowerCase();
-  const hasExplicitPref = Boolean(pref && pref !== 'any' && pref !== 'none' && pref !== 'unknown');
-  const hasBlackouts = Array.isArray(sched.blackout_dates) && sched.blackout_dates.length > 0;
-  return Boolean(
-    sched.agent_committed_booking || sched.caller_accepted_slot
-    || sched.requested_date_range_start || sched.requested_date_range_end
-    || sched.callback_window_start || sched.callback_window_end
-    || hasExplicitPref || hasBlackouts,
-  );
+  const notes = String(sched.scheduling_notes_raw || '').trim();
+  return [
+    sched.agent_committed_booking, sched.caller_accepted_slot,
+    sched.requested_date_range_start, sched.requested_date_range_end,
+    sched.callback_window_start, sched.callback_window_end,
+    sched.follow_up_start_at, notes, EXPLICIT_DAYPARTS.has(pref),
+    Array.isArray(sched.blackout_dates) && sched.blackout_dates.length > 0,
+  ].some(Boolean);
 }
 
-function survivingVisibleSiblings({ list, dropped, extraction, canonicalStreet }) {
+function survivingVisibleSiblings({ list, dropped, extraction, canonicalStreet, callbackSpam = false }) {
   const laterDropped = new Set([
     ...noActionCallCards(extraction, { canonicalStreet }),
     ...thirdPartyCustomerOnlyCards(extraction),
+    ...(callbackSpam ? CALLBACK_SPAM_MOOT_CODES : []),
   ]);
   return list.filter((f) => f !== 'caller_not_authorized' && !dropped.has(f) && !laterDropped.has(f) && !SMS_ONLY_FLAGS.has(f));
 }
 
-function shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped, canonicalStreet }) {
+function shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped, canonicalStreet, callbackSpam }) {
   if (isDefaultNoAskAuthDrop(status, relationship, extraction)) return true;
   if (!NON_BOOKING_REDUNDANT_AUTH_RELATIONSHIPS.has(relationship)) return false;
-  const otherVisible = survivingVisibleSiblings({ list, dropped, extraction, canonicalStreet });
+  const otherVisible = survivingVisibleSiblings({ list, dropped, extraction, canonicalStreet, callbackSpam });
   if (!otherVisible.length) return false;
   if (status === 'none') return true;
   const sched = extraction?.scheduling || {};
@@ -1103,7 +1106,7 @@ function dropNoStreetAddressCards(has, extraction, statedStreet, dropped) {
 }
 
 function dropUnneededCallCards(flags, extraction, options) {
-  const { canonicalStreet, preConstructionPretreat, lastNameOnFile } = options || {};
+  const { canonicalStreet, preConstructionPretreat, lastNameOnFile, callbackSpam } = options || {};
   const list = Array.isArray(flags) ? flags : [];
   const dropped = new Set(noTextDroppedCards(extraction));
   const has = (f) => list.includes(f);
@@ -1115,7 +1118,7 @@ function dropUnneededCallCards(flags, extraction, options) {
   pretreatDroppedCards(preConstructionPretreat).forEach((f) => dropped.add(f));
   lastNameOnFileDroppedCards(lastNameOnFile).forEach((f) => dropped.add(f));
   const relationship = String(extraction?.caller?.relationship_to_property || '').trim().toLowerCase();
-  if (shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped, canonicalStreet })) {
+  if (shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped, canonicalStreet, callbackSpam })) {
     dropped.add('caller_not_authorized');
   }
   const kept = list.filter((f) => !dropped.has(f));

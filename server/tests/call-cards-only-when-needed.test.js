@@ -127,6 +127,10 @@ describe('dropUnneededCallCards', () => {
     expect(dropUnneededCallCards(['caller_not_authorized', 'missing_last_name'], ext({ relationship: 'property_manager', status: 'none' }), { lastNameOnFile: true }).flags).toEqual(['caller_not_authorized']);
     expect(dropUnneededCallCards(['caller_not_authorized', 'no_sms_consent_captured'], ext({ relationship: 'home_buyer', status: 'none' })).flags).toEqual(['caller_not_authorized', 'no_sms_consent_captured']);
     expect(dropUnneededCallCards(['caller_not_authorized', 'missing_service_address'], { ...ext({ relationship: 'home_buyer', status: 'none', intent: 'new_service' }), recommended_disposition: 'no_action_needed', meta: { is_voicemail: false } }).flags).toEqual(['caller_not_authorized', 'missing_service_address']);
+    expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'home_buyer', status: 'none' }), { callbackSpam: true }).flags).toEqual(['caller_not_authorized', 'quote_promised']);
+    // Schema's default 'unspecified' preferred_time_of_day still drops duplicate auth card
+    const reqUnspecified = { ...ext({ relationship: 'home_buyer', status: 'requested' }), scheduling: { status: 'requested', preferred_time_of_day: 'unspecified' } };
+    expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], reqUnspecified).flags).toEqual(['quote_promised']);
     // Quote-promised requested call WITH an explicit scheduling preference/date keeps caller_not_authorized
     const reqWithDate = { ...ext({ relationship: 'property_manager', status: 'requested' }), scheduling: { status: 'requested', requested_date_range_start: '2026-12-20' } };
     expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], reqWithDate).flags).toEqual(['caller_not_authorized', 'quote_promised']);
@@ -240,6 +244,7 @@ describe('noActionCallCards: a call that ended with nothing to do', () => {
 
 describe('redundantNotConfirmedCards: zero silently lost calls (owner 2026-12-18)', () => {
   test('drops duplicate not_confirmed card only on estimate_send/complaint_escalated requested calls with matching sibling card and no separate scheduling window', () => {
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', preferred_time_of_day: 'unspecified' } }, ['quote_promised'])).toEqual(['not_confirmed']);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested' } }, ['quote_promised'])).toEqual(['not_confirmed']);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'complaint_escalated', scheduling: { status: 'requested' } }, ['prior_complaint_unresolved'])).toEqual(['not_confirmed']);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested' } }, [])).toEqual([]);
@@ -252,6 +257,8 @@ describe('redundantNotConfirmedCards: zero silently lost calls (owner 2026-12-18
     }
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', requested_date_range_start: '2026-12-20' } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', preferred_time_of_day: 'morning' } }, ['quote_promised'])).toEqual([]);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', scheduling_notes_raw: 'first slot of the day' } }, ['quote_promised'])).toEqual([]);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', follow_up_start_at: '2026-12-20T14:00:00Z' } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', blackout_dates: ['2026-12-21'] } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', callback_window_start: '2026-12-20T10:00' } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', agent_committed_booking: true } }, ['quote_promised'])).toEqual([]);
