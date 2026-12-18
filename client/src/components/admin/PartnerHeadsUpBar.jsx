@@ -10,18 +10,24 @@ const fallbackHint = (canSendSms) => (
     : "In-app partner texting is off — copy to text from your phone."
 );
 
+const previewText = (partner) => (
+  partner.headsUpPreview
+  || `Waves just shared your ${(partner.trade || "service").toLowerCase()} contact info with a homeowner who asked. They may reach out directly.`
+);
+
 /** Post-send bar for optional zero-PII partner heads-up SMS (Copy fallback when dark). */
 export default function PartnerHeadsUpBar({ partner, canSendSms = false, onDismiss }) {
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
   const [status, setStatus] = useState(null);
+  const [fallbackKey] = useState(() => `ref-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
 
   useEffect(() => { setStatus(null); setCopied(false); }, [partner?.partnerId, partner?.referralNonce]);
   if (!partner) return null;
 
   const canSendNow = Boolean(canSendSms && partner.notifySmsEnabled);
-  const preview = partner.headsUpPreview
-    || `Waves just shared your ${(partner.trade || "service").toLowerCase()} contact info with a homeowner who asked. They may reach out directly.`;
+  const preview = previewText(partner);
+  const idempotencyKey = String(partner.referralNonce || fallbackKey);
 
   const handleSend = async () => {
     if (sending || !canSendNow) return;
@@ -30,7 +36,7 @@ export default function PartnerHeadsUpBar({ partner, canSendSms = false, onDismi
     try {
       await adminFetch(`/admin/communications/referral-partners/${partner.partnerId}/notify`, {
         method: "POST",
-        body: JSON.stringify({}),
+        body: JSON.stringify({ idempotencyKey }),
       });
       setStatus({ ok: true, text: `Heads-up text sent to ${partner.businessName}.` });
     } catch (err) {

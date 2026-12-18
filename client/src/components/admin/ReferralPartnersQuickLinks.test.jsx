@@ -86,13 +86,13 @@ describe("Referral Partners in Quick Links", () => {
     expect(screen.queryByRole("button", { name: /Send heads-up text/i })).not.toBeInTheDocument();
 
     adminFetch.mockResolvedValueOnce({ ok: true, sent: true });
-    rerender(<PartnerHeadsUpBar partner={SAMPLE_PARTNER_ROW} canSendSms onDismiss={() => {}} />);
+    rerender(<PartnerHeadsUpBar partner={{ ...SAMPLE_PARTNER_ROW, referralNonce: "SM-cust-ref-1" }} canSendSms onDismiss={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: /Send heads-up text/i }));
 
     await waitFor(() => {
       expect(adminFetch).toHaveBeenCalledWith(
         "/admin/communications/referral-partners/1/notify",
-        expect.objectContaining({ method: "POST", body: "{}" }),
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ idempotencyKey: "SM-cust-ref-1" }) }),
       );
     });
     expect(screen.getByText(/Heads-up text sent to Suncoast Mowing Test/i)).toBeInTheDocument();
@@ -100,7 +100,7 @@ describe("Referral Partners in Quick Links", () => {
     // A second accepted referral to the SAME partner resets the bar with a fresh send action.
     rerender(
       <PartnerHeadsUpBar
-        partner={{ ...SAMPLE_PARTNER_ROW, referralNonce: 2 }}
+        partner={{ ...SAMPLE_PARTNER_ROW, referralNonce: "SM-cust-ref-2" }}
         canSendSms
         onDismiss={() => {}}
       />,
@@ -122,6 +122,16 @@ describe("Referral Partners in Quick Links", () => {
     );
 
     expect(screen.getByText(/Suncoast Mowing Test/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Heads-up: Off" }));
+    await waitFor(() => {
+      expect(adminFetch).toHaveBeenCalledWith(
+        "/admin/communications/referral-partners/1",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ notifySmsEnabled: true, expectedPhoneE164: "+19415550142" }),
+        }),
+      );
+    });
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     await waitFor(() => {
       expect(adminFetch).toHaveBeenCalledWith(

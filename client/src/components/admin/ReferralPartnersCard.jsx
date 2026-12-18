@@ -104,7 +104,7 @@ function PartnerList({ partners, busyId, onPatch, onRemove }) {
           onToggleActive={(r) => onPatch(r, { active: !r.active }, r.active ? `${r.businessName} paused.` : `${r.businessName} resumed.`)}
           onToggleNotify={(r) => onPatch(
             r,
-            { notifySmsEnabled: !r.notifySmsEnabled },
+            { notifySmsEnabled: !r.notifySmsEnabled, expectedPhoneE164: r.phoneE164 },
             r.notifySmsEnabled ? `Heads-up texts turned off for ${r.businessName}.` : `Heads-up texts enabled for ${r.businessName}.`,
           )}
           onRemove={onRemove}

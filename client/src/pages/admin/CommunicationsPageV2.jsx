@@ -2811,8 +2811,9 @@ export function SmsTab({
         if (!isAcceptedSms(sent)) {
           throw new Error(sent?.reason || sent?.error || "Text was not handed to the provider. Your draft is retained.");
         }
+        const referralIdempotencyKey = String(sent?.providerMessageId || sent?.message?.id || `ref-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
         setSendResult({ ok: true, text: `Provider accepted; delivery is not yet confirmed.${reviewEmailNote(sent?.reviewEmail)}` });
-        setPendingPartnerHeadsUp(partnerForHeadsUp ? { ...partnerForHeadsUp, referralNonce: Date.now() } : null);
+        setPendingPartnerHeadsUp(partnerForHeadsUp ? { ...partnerForHeadsUp, referralNonce: referralIdempotencyKey } : null);
         setInsertedPartner(null);
       }
       // the text the translation card answered has now been answered
