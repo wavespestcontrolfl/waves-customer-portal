@@ -947,6 +947,7 @@ module.exports = {
   classifyTrack,
   basicLeadWinbackBlock,
   mailboxPrefsWinbackBlock,
+  emailSuppressionWinbackBlock,
   buildSuggestedInquirySms,
   MAX_WINBACK_BATCH,
   WINBACK_COOLDOWN_DAYS,

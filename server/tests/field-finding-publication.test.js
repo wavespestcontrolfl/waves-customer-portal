@@ -55,13 +55,15 @@ function makeEstimate(overrides = {}) {
 function makeMockKnex(handlers = {}) {
   const fn = (table) => {
     const chain = {};
-    for (const m of ['where', 'whereNull', 'whereNotIn', 'whereIn', 'leftJoin', 'join', 'forUpdate', 'select', 'orderBy', 'limit', 'count', 'modify']) {
+    for (const m of ['where', 'whereRaw', 'whereNull', 'whereNotIn', 'whereIn', 'leftJoin', 'join', 'forUpdate', 'select', 'orderBy', 'limit', 'count', 'modify']) {
       chain[m] = () => chain;
     }
     chain.first = async (...cols) => {
       if (handlers.onSelect) handlers.onSelect(table, cols);
       if (typeof handlers[table] === 'function') return handlers[table](cols);
-      return handlers[table] ?? null;
+      if (handlers[table] !== undefined) return handlers[table];
+      if (table === 'customers as c' && Array.isArray(handlers['customers as c_list'])) return handlers['customers as c_list'].find((r) => r.id === 'cust-1') || handlers['customers as c_list'][0] || null;
+      return null;
     };
     chain.update = async (patch) => {
       if (handlers.onUpdate) handlers.onUpdate(table, patch);
@@ -369,7 +371,7 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     expect(stale).toMatchObject({ ok: false, code: 'YARD_FINDING_STALE_SCHEDULE' });
     const deferredPastOriginal = makeEstimate({
       scheduled_at: '2026-12-18T14:00:00Z',
-      data: { yardFindingOriginalScheduledAt: '2026-12-16T14:00:00Z' },
+      data: { manualSendAttempts: [{ scheduleReview: { scheduledAt: '2026-12-18T14:00:00.000Z', originalScheduledAt: '2026-12-16T14:00:00.000Z' } }] },
     });
     expect(await pub.evaluateYardFindingSendGuards(nightKnex, deferredPastOriginal, {
       sendMethod: 'both', now: new Date('2026-12-18T14:05:00Z'), isScheduledRun: true,
@@ -381,7 +383,7 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
 
     // 3. Reopened/undone source visit, missing serviceId, OR unscoped multi-property visit -> blocks
     const reopenedKnex = makeMockKnex({
-      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
+      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'active_customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
       scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'scheduled' },
     });
     const reopened = await pub.evaluateYardFindingSendGuards(reopenedKnex, est, {
@@ -395,7 +397,7 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     })).toMatchObject({ ok: false, code: 'YARD_FINDING_VISIT_NOT_COMPLETED' });
 
     const unscopedVisitKnex = makeMockKnex({
-      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
+      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'active_customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
       scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'completed' },
     });
     expect(await pub.evaluateYardFindingSendGuards(unscopedVisitKnex, est, {
@@ -418,7 +420,7 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     const ownedKnex = makeMockKnex({
       onSelect: (t, cols) => selectedCols.push([t, cols]),
       scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'completed', service_address_line1: '100 Main St', service_address_city: 'Bradenton', service_address_zip: '34205' },
-      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
+      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'active_customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
     });
     const owned = await pub.evaluateYardFindingSendGuards(ownedKnex, est, {
       sendMethod: 'both', now: new Date('2026-12-16T14:05:00Z'), isScheduledRun: true,
@@ -438,17 +440,21 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     });
     expect(ownErr).toMatchObject({ ok: false, code: 'YARD_FINDING_OWNERSHIP_UNAVAILABLE' });
 
-    // Inactive customer (active: false) blocks send
-    const inactiveKnex = makeMockKnex({
-      scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'completed' },
-      customers: { id: 'cust-1', deleted_at: null, active: false, pipeline_stage: 'customer' },
-    });
-    expect(await pub.evaluateYardFindingSendGuards(inactiveKnex, est, { sendMethod: 'email', now: new Date('2026-12-16T14:05:00Z') })).toMatchObject({ ok: false, code: 'YARD_FINDING_CUSTOMER_INACTIVE' });
+    // Inactive / former / dormant / lead customers are rejected (whereLiveCustomer stages only)
+    for (const badCust of [
+      { id: 'cust-1', deleted_at: null, active: false, pipeline_stage: 'active_customer' },
+      { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'past_customer' },
+      { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'dormant' },
+      { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'new_lead' },
+    ]) {
+      const badKnex = makeMockKnex({ scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'completed' }, customers: badCust });
+      expect(await pub.evaluateYardFindingSendGuards(badKnex, est, { sendMethod: 'email', now: new Date('2026-12-16T14:05:00Z') })).toMatchObject({ ok: false, code: 'YARD_FINDING_CUSTOMER_INACTIVE' });
+    }
 
-    // 5. Missing marketing SMS consent OR blank/non-SMS channel OR mismatched current phone -> blocks SMS leg while keeping email ok
+    // 5. Missing marketing SMS consent, blank channel, stale owner phone (even if another account opted in on old phone!) -> blocks SMS leg
     const noConsentKnex = makeMockKnex({
       scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'completed', service_address_line1: '100 Main St', service_address_city: 'Bradenton', service_address_zip: '34205' },
-      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
+      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'active_customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
       'customers as c_list': [{ id: 'cust-1', phone: '(941) 555-0199', sms_enabled: true, marketing_offers: true, marketing_channel: '', marketing_sms_consent_phone: '(941) 555-0199' }],
     });
     const noConsent = await pub.evaluateYardFindingSendGuards(noConsentKnex, est, {
@@ -456,17 +462,20 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     });
     expect(noConsent).toMatchObject({ ok: true, smsBlocked: { ok: false, code: 'NO_MARKETING_SMS_CONSENT' } });
 
-    const stalePhoneKnex = makeMockKnex({
+    const stolenPhoneKnex = makeMockKnex({
       scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'completed', service_address_line1: '100 Main St', service_address_city: 'Bradenton', service_address_zip: '34205' },
-      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
-      'customers as c_list': [{ id: 'cust-1', phone: '(941) 555-9999', sms_enabled: true, marketing_offers: true, marketing_channel: 'sms', marketing_sms_consent_phone: '(941) 555-0199' }],
+      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'active_customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
+      'customers as c_list': [
+        { id: 'cust-1', phone: '(941) 555-9999', sms_enabled: true, marketing_offers: true, marketing_channel: 'sms', marketing_sms_consent_phone: '(941) 555-9999' },
+        { id: 'cust-other-owner', phone: '(941) 555-0199', sms_enabled: true, marketing_offers: true, marketing_channel: 'sms', marketing_sms_consent_phone: '(941) 555-0199' },
+      ],
     });
-    expect(await pub.evaluateYardFindingSendGuards(stalePhoneKnex, est, { sendMethod: 'both', now: new Date('2026-12-16T14:05:00Z') })).toMatchObject({ ok: true, smsBlocked: { ok: false, code: 'NO_MARKETING_SMS_CONSENT' } });
+    expect(await pub.evaluateYardFindingSendGuards(stolenPhoneKnex, est, { sendMethod: 'both', now: new Date('2026-12-16T14:05:00Z') })).toMatchObject({ ok: true, smsBlocked: { ok: false, code: 'NO_MARKETING_SMS_CONSENT' } });
 
     // Cross-account phone opt-out (another customer sharing the destination phone opted out) blocks SMS leg
     const siblingOptOutKnex = makeMockKnex({
       scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'completed', service_address_line1: '100 Main St', service_address_city: 'Bradenton', service_address_zip: '34205' },
-      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
+      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'active_customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
       'customers as c_list': [
         { id: 'cust-1', phone: '(941) 555-0199', sms_enabled: true, marketing_offers: true, marketing_channel: 'sms', marketing_sms_consent_phone: '(941) 555-0199' },
         { id: 'cust-2', phone: '(941) 555-0199', sms_enabled: true, marketing_offers: false, marketing_channel: 'email', marketing_sms_consent_phone: null },
@@ -474,18 +483,24 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     });
     expect(await pub.evaluateYardFindingSendGuards(siblingOptOutKnex, est, { sendMethod: 'both', now: new Date('2026-12-16T14:05:00Z') })).toMatchObject({ ok: true, smsBlocked: { ok: false, code: 'NO_MARKETING_SMS_CONSENT' } });
 
-    // Promotional email opt-out (across ANY account sharing the mailbox) blocks email leg
+    // Promotional email opt-out (notification_prefs OR newsletter unsubscribe / suppression) blocks email leg
     const emailOptOutKnex = makeMockKnex({
       scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'completed', service_address_line1: '100 Main St', service_address_city: 'Bradenton', service_address_zip: '34205' },
-      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
+      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'active_customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
       'notification_prefs as np': { customer_id: 'cust-sibling-same-email' },
     });
     expect(await pub.evaluateYardFindingSendGuards(emailOptOutKnex, est, { sendMethod: 'email', now: new Date('2026-12-16T14:05:00Z') })).toMatchObject({ ok: true, emailBlocked: { ok: false, code: 'NO_MARKETING_EMAIL_CONSENT' } });
+    const unsubKnex = makeMockKnex({
+      scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'completed', service_address_line1: '100 Main St', service_address_city: 'Bradenton', service_address_zip: '34205' },
+      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'active_customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
+      newsletter_subscribers: { id: 'unsub-1' },
+    });
+    expect(await pub.evaluateYardFindingSendGuards(unsubKnex, est, { sendMethod: 'email', now: new Date('2026-12-16T14:05:00Z') })).toMatchObject({ ok: true, emailBlocked: { ok: false, code: 'NO_MARKETING_EMAIL_CONSENT' } });
 
     // 6. Florida 3-texts/24h cap reached -> blocks SMS leg cleanly
     const cappedKnex = makeMockKnex({
       scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'completed', service_address_line1: '100 Main St', service_address_city: 'Bradenton', service_address_zip: '34205' },
-      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
+      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'active_customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
       'customers as c_list': [{ id: 'cust-1', phone: '(941) 555-0199', sms_enabled: true, marketing_offers: true, marketing_channel: 'both', marketing_sms_consent_phone: '(941) 555-0199' }],
       sms_log: { cnt: 3 },
     });
@@ -497,7 +512,7 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     // 7. Under cap + phone-bound marketing opt-in -> allowed with marketing consentBasis
     const okKnex = makeMockKnex({
       scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'completed', service_address_line1: '100 Main St', service_address_city: 'Bradenton', service_address_zip: '34205' },
-      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
+      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'active_customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
       'customers as c_list': [{ id: 'cust-1', phone: '(941) 555-0199', sms_enabled: true, marketing_offers: true, marketing_channel: 'sms', marketing_sms_consent_phone: '(941) 555-0199' }],
       sms_log: { cnt: 2 },
     });

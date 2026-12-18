@@ -16,7 +16,8 @@ const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryP
 const { loadOwnedRecurringServiceKeys } = require('./waveguard-existing-services');
 const { resolveLeadPromotionalConsent, buildPhoneDripHandoff } = require('./new-lead-phone-sms-drip');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
-const { mailboxPrefsWinbackBlock } = require('./lead-followup-queue');
+const { CUSTOMER_STAGES, whereLiveCustomer } = require('./customer-stages');
+const { mailboxPrefsWinbackBlock, emailSuppressionWinbackBlock } = require('./lead-followup-queue');
 const { FIELD_FINDING_SERVICES, FIELD_FINDING_OBSERVATIONS, cleanObservation, safeFieldFindingPhotoKey, signFieldFindingPhotoKey } = require('./field-finding-photo');
 
 const BIG_6_HOLIDAY_KEYS = new Set(['new_years_day', 'memorial_day', 'independence_day', 'labor_day', 'thanksgiving', 'christmas']);
@@ -26,7 +27,6 @@ const YARD_FINDING_SMS_KEYS = Object.freeze({ noPhoto: 'estimate_sent_yard_findi
 const YARD_FINDING_SMS_KEY_SET = new Set(Object.values(YARD_FINDING_SMS_KEYS));
 const YARD_FINDING_EMAIL_KEY = 'estimate.yard_finding_delivery';
 const TERMINAL_HIDDEN_STATUSES = new Set(['expired', 'declined', 'voided', 'cancelled', 'archived']);
-const INACTIVE_STAGES = new Set(['cancelled', 'churned', 'inactive', 'lost']);
 const SMS_CAP_EXCLUDED = ['failed', 'blocked', 'suppressed', 'cancelled', 'scheduled'];
 const [FLORIDA_24H_SMS_CAP, DAY_MS] = [3, 24 * 60 * 60 * 1000];
 const YARD_FINDING_PHRASES = Object.freeze({ lawn_care: 'lawn care needs', mosquito: 'mosquito control needs', rodent: 'exterior rodent control needs', termite: 'an exterior area to inspect', pest_control: 'exterior pest control needs', tree_shrub: 'tree and shrub care needs', other: 'an exterior yard care need' });
@@ -196,9 +196,20 @@ async function detectThirdPartyPayerWarning(knex, estimate) {
   }
 }
 
+async function ownerPhoneConsentValid(conn, customerId, phone) {
+  const target = digitsOf(phone);
+  if (!customerId || target.length !== 10) return false;
+  const owner = await conn('customers as c').leftJoin('notification_prefs as np', 'np.customer_id', 'c.id')
+    .where('c.id', customerId).whereNull('c.deleted_at')
+    .first('c.phone', 'np.sms_enabled', 'np.marketing_offers', 'np.marketing_channel', 'np.marketing_sms_consent_phone');
+  const ch = String(owner?.marketing_channel || '').trim().toLowerCase();
+  return Boolean(owner && owner.sms_enabled !== false && owner.marketing_offers === true && (ch === 'sms' || ch === 'both') && digitsOf(owner.phone) === target && digitsOf(owner.marketing_sms_consent_phone) === target);
+}
 async function queryMarketingSmsCheck(conn, estimate, phone, now) {
   const consent = await resolveLeadPromotionalConsent(conn, { customer_id: estimate.customer_id, phone });
-  if (!consent?.consentBasis) return { ok: false, code: 'NO_MARKETING_SMS_CONSENT', reason: 'Customer has not opted in to marketing texts for this phone number.' };
+  if (!consent?.consentBasis || !(await ownerPhoneConsentValid(conn, estimate.customer_id, phone))) {
+    return { ok: false, code: 'NO_MARKETING_SMS_CONSENT', reason: 'Customer has not opted in to marketing texts for this phone number.' };
+  }
   const [digits, cids] = [digitsOf(phone), [...new Set([estimate.customer_id, ...(consent.matchedCustomerIds || [])].filter(Boolean))]];
   const recent = await conn('sms_log').where('direction', 'outbound').where('created_at', '>=', new Date(now.getTime() - DAY_MS)).whereNotIn('status', SMS_CAP_EXCLUDED).modify(excludeUnresolvedSendReservations)
     .where((w) => { if (cids.length) w.whereIn('customer_id', cids); if (digits.length === 10) w.orWhereRaw("RIGHT(REGEXP_REPLACE(COALESCE(to_phone, ''), '\\D', '', 'g'), 10) = ?", [digits]); })
@@ -215,7 +226,8 @@ async function checkMarketingEmailEligibility(knex, estimate) {
   const email = String(estimate?.customer_email || '').trim().toLowerCase();
   if (!email) return { ok: true };
   try {
-    const block = await mailboxPrefsWinbackBlock(knex, estimate.customer_id || null, email);
+    const block = await mailboxPrefsWinbackBlock(knex, estimate.customer_id || null, email)
+      || await emailSuppressionWinbackBlock(knex, { phone: estimate.customer_phone || null }, email);
     return block ? { ok: false, code: 'NO_MARKETING_EMAIL_CONSENT', reason: 'Customer opted out of promotional emails.' } : { ok: true };
   } catch {
     return { ok: false, code: 'MARKETING_EMAIL_CHECK_FAILED', reason: 'Could not verify promotional email preferences.' };
@@ -252,15 +264,22 @@ async function checkSourceVisitBinding(knex, estimate, cust, serviceId, deps = {
 }
 async function checkVisitAndCustomerActive(knex, estimate, flag, deps = {}) {
   if (!estimate.customer_id) return { block: true, code: 'YARD_FINDING_CUSTOMER_INACTIVE', reason: 'Estimate is missing a verified customer link; yard-finding send stopped.' };
-  const cust = await knex('customers').where({ id: estimate.customer_id }).first('id', 'deleted_at', 'active', 'pipeline_stage', 'has_multi_home', 'address_line1', 'address_line2', 'city', 'zip');
-  if (!cust || cust.deleted_at || cust.active === false || INACTIVE_STAGES.has(String(cust.pipeline_stage || '').toLowerCase())) {
+  const cust = await knex('customers').where({ id: estimate.customer_id }).modify(whereLiveCustomer)
+    .first('id', 'deleted_at', 'active', 'pipeline_stage', 'has_multi_home', 'address_line1', 'address_line2', 'city', 'zip');
+  if (!cust || cust.deleted_at || cust.active !== true || !CUSTOMER_STAGES.includes(String(cust.pipeline_stage || ''))) {
     return { block: true, code: 'YARD_FINDING_CUSTOMER_INACTIVE', reason: 'Customer account is inactive or cancelled; yard-finding send stopped.' };
   }
   return await checkSourceVisitBinding(knex, estimate, cust, flag?.serviceId, deps) || checkOwnedServiceConflict(knex, estimate, cust, flag?.serviceKey, deps);
 }
 
+function originalScheduleMsFor(estimate) {
+  const curIso = estimate.scheduled_at ? new Date(estimate.scheduled_at).toISOString() : null;
+  const attempts = parseJson(estimate.estimate_data)?.manualSendAttempts;
+  const rev = curIso && Array.isArray(attempts) ? attempts.find((e) => e?.scheduleReview?.scheduledAt === curIso) : null;
+  return timeMs(rev?.scheduleReview?.originalScheduledAt || estimate.scheduled_at);
+}
 function scheduledWindowBlock(estimate, now) {
-  const baseMs = timeMs(parseJson(estimate.estimate_data)?.yardFindingOriginalScheduledAt || estimate.scheduled_at);
+  const baseMs = originalScheduleMsFor(estimate);
   if (Number.isFinite(baseMs) && now.getTime() - baseMs > DAY_MS) return { ok: false, code: 'YARD_FINDING_STALE_SCHEDULE', reason: 'Scheduled yard-finding send is more than 24 hours past due; parked for office review.' };
   if (!isWithinSendWindowET(now) || isClosedHoliday(etDateString(now), BIG_6_HOLIDAY_KEYS)) return { ok: false, deferTo: nextEligibleYardFindingSendAt(now), code: 'YARD_FINDING_DEFERRED_WINDOW', reason: 'Deferred to next eligible 9:00 AM ET window (quiet hours or holiday).' };
   return null;
