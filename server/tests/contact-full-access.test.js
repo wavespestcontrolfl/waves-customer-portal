@@ -604,6 +604,10 @@ describe('Admin Customer 360 contact access update helper', () => {
     const revokedIntent = await ContactGrants.verifyContactSetupIntentStillAuthorized(CUSTOMER_ID, { metadata: meta });
     expect(revokedIntent.allowed).toBe(false);
     expect(revokedIntent.reason).toBe('grant_revoked_or_expired');
+    const enrollmentRefusal = await ContactGrants.contactEnrollmentRefusalInTx(db, CUSTOMER_ID, { metadata: meta });
+    expect(enrollmentRefusal).toEqual({ enrolled: false, reason: 'contact_access_revoked' });
+    const saveOnlyAllowed = await ContactGrants.contactSaveOnlyAuthorizedInTx(db, CUSTOMER_ID, { metadata: meta });
+    expect(saveOnlyAllowed).toBe(false);
 
     // Locked autopay helper returns empty wallet payload without reading cards (P0-6).
     PayerService.resolveForInvoice.mockResolvedValueOnce({ payerId: 'payer-42' });

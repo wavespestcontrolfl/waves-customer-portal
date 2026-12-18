@@ -5358,14 +5358,62 @@ function isStaleSaveOnlyPortalWebhook(setupIntent, wavesCustomerId) {
 
 async function completePortalSaveOnlyWebhook(setupIntent, wavesCustomerId, saved, contactIntentAuth) {
   const SaveOnlyCard = require('../services/portal-save-only-card');
+  const ContactGrants = require('../services/contact-access-grants');
   if (!SaveOnlyCard.setupIntentSavesOnly(setupIntent)) return false;
-  await SaveOnlyCard.finishSaveOnlyAdd({
+  const settled = await SaveOnlyCard.finishSaveOnlyAdd({
     customerId: wavesCustomerId,
     method: saved,
     ...SaveOnlyCard.saveOnlyEvidence(setupIntent),
     via: 'portal_add_method_webhook',
+    ...(ContactGrants.isContactSetupIntent(setupIntent) ? { contactSetupIntent: setupIntent } : {}),
   });
-  require('../services/contact-access-grants').notifyWebhookContactCardSave(contactIntentAuth, setupIntent);
+  if (settled?.contactRevoked) {
+    logger.warn(`[stripe-webhook] portal-add-method save-only SI ${setupIntent?.id} skipped (contact_access_revoked) for ${wavesCustomerId}`);
+    return true;
+  }
+  ContactGrants.notifyWebhookContactCardSave(contactIntentAuth, setupIntent);
+  return true;
+}
+
+async function completeContactPortalAddMethodWebhook({ setupIntent, wavesCustomerId, saved, stripePmId, needsEnrollmentScopedConsent, contactIntentAuth }) {
+  const ContactGrants = require('../services/contact-access-grants');
+  if (!ContactGrants.isContactSetupIntent(setupIntent)) return false;
+  const ConsentService = require('../services/payment-method-consents');
+  const source = isBankMethodType(saved.method_type) ? 'portal_add_bank' : 'portal_add_card';
+  try {
+    const enrollment = await ContactGrants.completeContactConsentAndEnrollInTx({
+      customerId: wavesCustomerId,
+      setupIntent,
+      isBank: isBankMethodType(saved.method_type),
+      needsConsent: needsEnrollmentScopedConsent,
+      consentArgs: {
+        customerId: wavesCustomerId,
+        paymentMethodId: saved.id,
+        stripePaymentMethodId: stripePmId,
+        source,
+        methodType: saved.method_type || 'card',
+      },
+      enrollArgs: {
+        customerId: wavesCustomerId,
+        paymentMethodId: saved.id,
+        source,
+        details: { via: 'portal_add_method_webhook', setup_intent_id: setupIntent.id },
+        authorizedAt: setupIntent.created ? new Date(setupIntent.created * 1000) : null,
+      },
+    });
+    await ConsentService.linkPaymentMethodId(stripePmId, saved.id);
+    if (enrollment.enrolled || enrollment.reason === 'already_enrolled') {
+      ContactGrants.notifyWebhookContactCardSave(contactIntentAuth, setupIntent);
+    } else {
+      logger.warn(`[stripe-webhook] portal-add-method enrollment refused (${enrollment.reason}) for customer ${wavesCustomerId} pm ${stripePmId}`);
+    }
+  } catch (err) {
+    if (err?.contactAccessError) {
+      logger.warn(`[stripe-webhook] portal-add-method SI ${setupIntent?.id} skipped under lock (${err.code}) for ${wavesCustomerId}`);
+      return true;
+    }
+    throw err;
+  }
   return true;
 }
 
@@ -5885,6 +5933,7 @@ async function handleSetupIntentSucceeded(setupIntent, { eventCreatedAt = null }
           // enrollment (Codex #4311 r38 P1) — this completion can land days
           // after the pre-check above.
           invoiceId: coveredInvoiceId,
+          ...(ContactGrants.isContactSetupIntent(setupIntent) ? { contactSetupIntent: setupIntent } : {}),
           dbh: trx,
         });
       }
@@ -6016,7 +6065,11 @@ async function handleSetupIntentSucceeded(setupIntent, { eventCreatedAt = null }
       if (isBankMethodType(saved.method_type) && saved.ach_status !== 'verified') {
         await db('payment_methods').where({ id: saved.id }).update({ ach_status: 'verified' });
       }
-      ContactGrants.notifyWebhookContactCardSave(contactIntentAuth, setupIntent);
+      if (await completeContactPortalAddMethodWebhook({
+        setupIntent, wavesCustomerId, saved, stripePmId, needsEnrollmentScopedConsent, contactIntentAuth,
+      })) {
+        return;
+      }
       // A freshly VERIFIED bank clears a customer-level needs_verification
       // block (Codex r2): that state asks for exactly this proof, and
       // without clearing it the replacement bank stays unusable

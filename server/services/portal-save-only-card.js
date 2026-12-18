@@ -95,17 +95,20 @@ async function recordSaveOnlyEvent(trx, customerId, method, { consentTextVersion
  * never writes a consent row. `method` is the payment_methods row just saved. Resolves the row as it now stands, or
  * null when the method was removed in the meantime (nothing is recorded).
  */
-async function finishSaveOnlyAdd({ customerId, method, consentTextVersion = null, ip = null, userAgent = null, via }) {
+async function finishSaveOnlyAdd({ customerId, method, consentTextVersion = null, ip = null, userAgent = null, via, contactSetupIntent }) {
   const settled = await db.transaction(async (trx) => {
     // The customer row lock comes first: the browser save and the webhook finish at about the same time, and the audit
     // check and the default role must each be decided by whichever of them holds it.
     const customer = await trx('customers').where({ id: customerId }).forUpdate().first('id', 'ach_status');
+    const { contactSaveOnlyAuthorizedInTx } = require('./contact-access-grants');
+    if (!(await contactSaveOnlyAuthorizedInTx(trx, customerId, contactSetupIntent))) return { contactRevoked: true };
     // A removal that committed after the caller read the method leaves nothing to record or promote.
     const rows = await trx('payment_methods').where({ customer_id: customerId });
     if (!rows.some((row) => String(row.id) === String(method.id))) return null;
     await recordSaveOnlyEvent(trx, customerId, method, { consentTextVersion, ip, userAgent, via });
     return settleDefault(trx, customer, rows, method);
   });
+  if (settled?.contactRevoked) return settled;
   if (!settled) {
     logger.warn(`[portal-save-only-card] pm ${method.id} was removed before the save-only add finished for customer ${customerId}`);
     return null;

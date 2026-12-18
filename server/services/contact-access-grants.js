@@ -464,29 +464,97 @@ function findMatchingContactSlotByFp(hydrated, targetFp) {
   }) || null;
 }
 
+function isContactSetupIntent(setupIntent) {
+  return setupIntent?.metadata?.portal_actor_kind === 'contact';
+}
+
+function loadSetupIntentCustomer(database, customerId, lock) {
+  const query = database('customers').where({ id: customerId, active: true }).whereNull('deleted_at');
+  if (lock) query.forUpdate();
+  return query.first();
+}
+
+function checkSetupIntentSlotGrant(hydrated, meta) {
+  const matchingSlot = findMatchingContactSlotByFp(hydrated, String(meta.portal_actor_fp || ''));
+  if (!matchingSlot) return { allowed: false, isContact: true, reason: 'contact_removed' };
+  const grant = activeFullAccessGrant(hydrated, matchingSlot.phone);
+  if (!grant) return { allowed: false, isContact: true, reason: 'grant_revoked_or_expired' };
+  if (meta.portal_actor_grant_at && String(grant.granted_at) !== String(meta.portal_actor_grant_at)) {
+    return { allowed: false, isContact: true, reason: 'grant_rotated' };
+  }
+  return { allowed: true, isContact: true, customer: hydrated, contact: matchingSlot };
+}
+
 // Re-verify a contact-minted SetupIntent (POST /cards or deferred webhook)
 // against the live customer row before persisting or enrolling payment methods.
-async function verifyContactSetupIntentStillAuthorized(customerId, setupIntent, { database = db } = {}) {
+async function verifyContactSetupIntentStillAuthorized(customerId, setupIntent, { database = db, lock = false } = {}) {
   const meta = setupIntent?.metadata || {};
   if (meta.portal_actor_kind !== 'contact') return { allowed: true, isContact: false };
   if (!isContactLoginLive() || !isFullAccessLive()) {
     return { allowed: false, isContact: true, reason: 'gate_off' };
   }
-  const customer = await database('customers').where({ id: customerId, active: true }).whereNull('deleted_at').first();
+  const customer = await loadSetupIntentCustomer(database, customerId, lock);
   if (!customer) return { allowed: false, isContact: true, reason: 'customer_inactive' };
   const hydrated = await hydrateCustomerForContactAccess(customer, { database });
   if (await isPayerWalletLocked(customerId, { database })) {
     return { allowed: false, isContact: true, reason: 'payer_wallet_locked' };
   }
-  const matchingSlot = findMatchingContactSlotByFp(hydrated, String(meta.portal_actor_fp || ''));
-  if (!matchingSlot) return { allowed: false, isContact: true, reason: 'contact_removed' };
-  const grant = activeFullAccessGrant(hydrated, matchingSlot.phone);
-  if (!grant) return { allowed: false, isContact: true, reason: 'grant_revoked_or_expired' };
-  const expectedGrantAt = meta.portal_actor_grant_at;
-  if (expectedGrantAt && String(grant.granted_at) !== String(expectedGrantAt)) {
-    return { allowed: false, isContact: true, reason: 'grant_rotated' };
+  return checkSetupIntentSlotGrant(hydrated, meta);
+}
+
+async function contactEnrollmentRefusalInTx(trx, customerId, contactSetupIntent) {
+  if (!isContactSetupIntent(contactSetupIntent)) return null;
+  const authResult = await verifyContactSetupIntentStillAuthorized(customerId, contactSetupIntent, { database: trx, lock: true });
+  return authResult.allowed ? null : { enrolled: false, reason: 'contact_access_revoked' };
+}
+
+async function contactSaveOnlyAuthorizedInTx(trx, customerId, contactSetupIntent) {
+  if (!isContactSetupIntent(contactSetupIntent)) return true;
+  const authResult = await verifyContactSetupIntentStillAuthorized(customerId, contactSetupIntent, { database: trx, lock: true });
+  return authResult.allowed;
+}
+
+async function recordContactProtectedConsent({ customerId, setupIntent, consentArgs }) {
+  const ConsentService = require('./payment-method-consents');
+  if (!isContactSetupIntent(setupIntent)) {
+    await ConsentService.recordConsent(consentArgs);
+    return;
   }
-  return { allowed: true, isContact: true, customer: hydrated, contact: matchingSlot };
+  await db.transaction(async (trx) => {
+    const authResult = await verifyContactSetupIntentStillAuthorized(customerId, setupIntent, { database: trx, lock: true });
+    if (!authResult.allowed) {
+      throw makeGrantError(403, 'CONTACT_ACCESS_REVOKED', 'Authorized contact access changed before setup completed.');
+    }
+    await ConsentService.recordConsent({ ...consentArgs, database: trx });
+  });
+}
+
+async function completeContactConsentAndEnrollInTx({ customerId, setupIntent, isBank, needsConsent = true, consentArgs, enrollArgs }) {
+  const ConsentService = require('./payment-method-consents');
+  const { enrollConsentedMethod } = require('./autopay-enrollment');
+  const enrollment = await db.transaction(async (trx) => {
+    const authResult = await verifyContactSetupIntentStillAuthorized(customerId, setupIntent, { database: trx, lock: true });
+    if (!authResult.allowed) {
+      throw makeGrantError(403, 'CONTACT_ACCESS_REVOKED', 'Authorized contact access changed before setup completed.');
+    }
+    if (isBank) {
+      await trx('customers').where({ id: customerId, ach_status: 'needs_verification' }).update({ ach_status: 'active' });
+    }
+    if (needsConsent && consentArgs) {
+      await ConsentService.recordConsent({ ...consentArgs, database: trx });
+    }
+    const res = await enrollConsentedMethod({ ...enrollArgs, contactSetupIntent: setupIntent, dbh: trx });
+    if (res && !res.enrolled && res.reason === 'contact_access_revoked') {
+      throw makeGrantError(403, 'CONTACT_ACCESS_REVOKED', 'Authorized contact access changed before setup completed.');
+    }
+    return res;
+  });
+  if (typeof enrollment?.sendEnrollmentConfirmation === 'function') {
+    await enrollment.sendEnrollmentConfirmation().catch((err) => {
+      logger.warn(`[contact-access-grants] post-commit enrollment confirmation failed for ${customerId}: ${err.message}`);
+    });
+  }
+  return enrollment;
 }
 
 async function assertContactSetupIntentAuthorized(req, setupIntent) {
@@ -857,7 +925,12 @@ module.exports = {
   rejectContactCancellation,
   shouldOfferReservicePicker,
   contactStripeMetadata,
+  isContactSetupIntent,
   verifyContactSetupIntentStillAuthorized,
+  contactEnrollmentRefusalInTx,
+  contactSaveOnlyAuthorizedInTx,
+  recordContactProtectedConsent,
+  completeContactConsentAndEnrollInTx,
   assertContactSetupIntentAuthorized,
   authorizePortalAddMethodWebhook,
   notifyHolderOfContactAction,

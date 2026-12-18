@@ -19,10 +19,54 @@ const {
   assertContactAutopayAuthorizedInTx,
   sendContactAccessError,
   contactStripeMetadata,
+  isContactSetupIntent,
+  recordContactProtectedConsent,
+  completeContactConsentAndEnrollInTx,
   assertContactSetupIntentAuthorized,
   notifyHolderIfContact,
   notifyHolderOfContactCardSave,
 } = require('../services/contact-access-grants');
+
+function buildPortalCardConsentArgs(req, card, resolvedPaymentMethodId) {
+  return {
+    customerId: req.customerId,
+    paymentMethodId: card.id,
+    stripePaymentMethodId: resolvedPaymentMethodId,
+    source: isBankMethodType(card.method_type) ? 'portal_add_bank' : 'portal_add_card',
+    methodType: card.method_type || 'card',
+    ip: req.ip,
+    userAgent: req.get('user-agent') || null,
+  };
+}
+
+async function finishPortalSaveOnlyResponse(req, res, setupIntent, setupIntentId, card) {
+  const settled = await finishSaveOnlyAdd({
+    customerId: req.customerId,
+    method: card,
+    ...saveOnlyEvidence(setupIntent),
+    via: 'portal_add_card',
+    ...(isContactSetupIntent(setupIntent) ? { contactSetupIntent: setupIntent } : {}),
+  });
+  if (settled?.contactRevoked) {
+    return res.status(403).json({ error: 'Authorized contact access changed before setup completed.', code: 'CONTACT_ACCESS_REVOKED' });
+  }
+  if (!settled) return res.status(409).json({ code: 'payment_method_removed', error: 'That payment method was just removed. Add it again.' });
+  notifyHolderOfContactCardSave({ customer: req.customer, contact: req.contactSession, setupIntentId });
+  return res.json({ success: true, enrolled: false, enrollReason: 'save_only', card: savedCardPayload(settled) });
+}
+
+async function clearVerifiedBankStatusIfHolder(req, card, setupIntent) {
+  if (!isBankMethodType(card.method_type)) return;
+  if (card.ach_status !== 'verified') {
+    await db('payment_methods').where({ id: card.id }).update({ ach_status: 'verified' });
+    card.ach_status = 'verified';
+  }
+  if (!isContactSetupIntent(setupIntent)) {
+    await db('customers')
+      .where({ id: req.customerId, ach_status: 'needs_verification' })
+      .update({ ach_status: 'active' });
+  }
+}
 const { loadFailedPaymentFacts, standaloneFailedTotal, isNeverAttemptedDeferral } = require('../services/failed-payments');
 const { isEnabled } = require('../config/feature-gates');
 const { removePaymentMethod } = require('../services/payment-method-removal');
@@ -456,14 +500,18 @@ router.post('/cards', requireContactWalletUnlocked, async (req, res, next) => {
       }
       const ConsentService = require('../services/payment-method-consents');
       if (!(await ConsentService.hasConsentFor(req.customerId, resolvedPaymentMethodId))) {
-        await ConsentService.recordConsent({
+        await recordContactProtectedConsent({
           customerId: req.customerId,
-          paymentMethodId: pendingRow.id,
-          stripePaymentMethodId: resolvedPaymentMethodId,
-          source: 'portal_add_bank',
-          methodType: pendingRow.method_type || 'ach',
-          ip: req.ip,
-          userAgent: req.get('user-agent') || null,
+          setupIntent,
+          consentArgs: {
+            customerId: req.customerId,
+            paymentMethodId: pendingRow.id,
+            stripePaymentMethodId: resolvedPaymentMethodId,
+            source: 'portal_add_bank',
+            methodType: pendingRow.method_type || 'ach',
+            ip: req.ip,
+            userAgent: req.get('user-agent') || null,
+          },
         });
       }
       notifyHolderOfContactCardSave({ customer: req.customer, contact: req.contactSession, setupIntentId });
@@ -514,77 +562,39 @@ router.post('/cards', requireContactWalletUnlocked, async (req, res, next) => {
     if (!card) {
       card = await StripeService.savePaymentMethod(req.customerId, resolvedPaymentMethodId, {
         enableAutopay: false,
-        // The save-only form (the "add a card" email link) inserts non-default on both paths; finishSaveOnlyAdd settles
-        // the default role under the customer lock, so a usable default is never displaced by the insert.
-        makeDefault: !currentAutopayMethod && !setupIntentSavesOnly(setupIntent),
+        // Save-only and contact-minted cards insert non-default so the locked transaction below settles default/Auto Pay
+        // only after verifying eligibility and live contact authorization under the customer row lock.
+        makeDefault: !currentAutopayMethod && !setupIntentSavesOnly(setupIntent) && !isContactSetupIntent(setupIntent),
       });
     }
 
-    // Returned-from-hosted-verification (Codex #2706 r2): the SetupIntent
-    // is succeeded, so a micro-deposit row still marked pending is now
-    // VERIFIED — the customer beat the setup_intent.succeeded webhook back
-    // to the portal. Without this mirror of the webhook's update, the
-    // enrollment below runs against a row the autopay routes still refuse.
-    if (isBankMethodType(card.method_type)) {
-      if (card.ach_status !== 'verified') {
-        await db('payment_methods').where({ id: card.id }).update({ ach_status: 'verified' });
-        card.ach_status = 'verified';
-      }
-      // ANY successful bank SetupIntent is verification proof, so the
-      // customer-level needs_verification block clears for every bank save
-      // (Codex r6) — an FC-instant save arrives already 'verified' and the
-      // old pending-only conditional left the block set, 409ing the
-      // enrollment below. 'suspended' deliberately stays (see the webhook
-      // branch).
-      await db('customers')
-        .where({ id: req.customerId, ach_status: 'needs_verification' })
-        .update({ ach_status: 'active' });
-    }
-
-    // Record consent — the portal add-card modal shows SaveCardConsent
-    // as locked + checked because saving is the whole point of the
-    // modal. Arriving here means the customer saw the copy. Enrollment is
-    // consent-gated and UNIVERSAL across save surfaces (Codex #2507): the
-    // same locked copy that enrolls a pay-page save enrolls a portal save,
-    // so a customer who adds a method here is on Auto Pay too — a healthy
-    // method already powering autopay keeps the default role
-    // (enrollConsentedMethod's incumbent semantics), matching the old
-    // "don't displace the current autopay card" behavior. If the consent
-    // insert fails, NO enrollment happens (the gate is the row).
-    //
-    // Consent/enrollment failures FAIL the request (Codex #2507 round-7
-    // P2): this route has no webhook or later /consent retry behind it,
-    // and the client refreshes the Auto Pay card off this response — a
-    // swallowed failure would show Auto Pay off with no retry path while
-    // the method sits saved-only. The save above is idempotent, so the
-    // customer's retry re-enters here and completes consent + enrollment.
-    // Save-only form (the "add a card" reminder email link, services/portal-save-only-card.js): the card is saved and
-    // Auto Pay is NOT turned on. No consent row is written (a row is what the enrollment gates read), so turning Auto
-    // Pay on later asks for the Auto Pay checkbox; the audit event keeps what the customer saw. The stamp is on the
-    // SetupIntent itself, so a redirect return and the portal_add_method webhook answer the same way.
+    await clearVerifiedBankStatusIfHolder(req, card, setupIntent);
     if (setupIntentSavesOnly(setupIntent)) {
-      const settled = await finishSaveOnlyAdd({
+      return finishPortalSaveOnlyResponse(req, res, setupIntent, setupIntentId, card);
+    }
+    const consentArgs = buildPortalCardConsentArgs(req, card, resolvedPaymentMethodId);
+    if (isContactSetupIntent(setupIntent)) {
+      const enrollment = await completeContactConsentAndEnrollInTx({
         customerId: req.customerId,
-        method: card,
-        ...saveOnlyEvidence(setupIntent),
-        via: 'portal_add_card',
+        setupIntent,
+        isBank: isBankMethodType(card.method_type),
+        needsConsent: true,
+        consentArgs,
+        enrollArgs: { customerId: req.customerId, paymentMethodId: card.id, source: 'portal_add_card' },
       });
-      if (!settled) return res.status(409).json({ code: 'payment_method_removed', error: 'That payment method was just removed. Add it again.' });
+      if (!enrollment.enrolled && enrollment.reason !== 'already_enrolled') {
+        return res.status(409).json({
+          error: enrollment.reason === 'ach_blocked'
+            ? 'Payment method saved, but Auto Pay can’t use this bank account until its verification clears — add a card to enable Auto Pay, or try again once the bank account is verified.'
+            : 'Payment method saved, but Auto Pay could not be enabled — please try again.',
+          enrollReason: enrollment.reason,
+        });
+      }
       notifyHolderOfContactCardSave({ customer: req.customer, contact: req.contactSession, setupIntentId });
-      return res.json({ success: true, enrolled: false, enrollReason: 'save_only', card: savedCardPayload(settled) });
+      return res.json({ success: true, card: savedCardPayload(card) });
     }
     const ConsentService = require('../services/payment-method-consents');
-    await ConsentService.recordConsent({
-      customerId: req.customerId,
-      paymentMethodId: card.id,
-      stripePaymentMethodId: resolvedPaymentMethodId,
-      // Distinct audit source for bank saves (portal ACH lane) — the
-      // snapshot itself is already method-correct via methodType.
-      source: isBankMethodType(card.method_type) ? 'portal_add_bank' : 'portal_add_card',
-      methodType: card.method_type || 'card',
-      ip: req.ip,
-      userAgent: req.get('user-agent') || null,
-    });
+    await ConsentService.recordConsent(consentArgs);
     // Payer routing BEFORE enrollment (Codex #3395 r7 P1): a customer whose
     // invoices route to a third-party payer must never have their saved
     // card flipped into Auto Pay — self-pay charging would point at the
