@@ -367,6 +367,31 @@ jest.setTimeout(30000);
     await expect(evaluateSmartScreen({
       from: spoofVictim, to: LINE_A, stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
     })).resolves.toEqual({ bypassed: true, hit: false, reason: null });
+
+    // Scenario 5: wrong-number caller (processing_status='spam' with disposition='wrong_number_closed')
+    // KEEPS remembered bypass after a later legitimate conversation.
+    const wrongNumberCaller = '+19415550194';
+    await insertCall({
+      twilio_call_sid: 'CA_WRONG_NUMBER_OLD',
+      from_phone: wrongNumberCaller,
+      answered_by: 'human',
+      disposition: 'wrong_number_closed',
+      processing_status: 'spam',
+      metadata: {},
+    });
+    await insertCall({
+      twilio_call_sid: 'CA_WRONG_NUMBER_REAL_TALK',
+      from_phone: wrongNumberCaller,
+      answered_by: 'human',
+      processing_status: 'processed',
+      metadata: {
+        forward_acceptance: { accepted_at: daysAgo(1).toISOString() },
+        ended_at: new Date(daysAgo(1).getTime() + 60_000).toISOString(),
+      },
+    });
+    await expect(evaluateSmartScreen({
+      from: wrongNumberCaller, to: LINE_A, stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
+    })).resolves.toEqual({ bypassed: true, hit: false, reason: null });
     expect(lookupSpy).not.toHaveBeenCalled();
   });
 });

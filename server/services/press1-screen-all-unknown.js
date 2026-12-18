@@ -89,7 +89,7 @@ const CARRIER_GREETING_SQL = String.raw`forwarded to (an automated voice messagi
 function confirmedSpamConditionSql(alias = '') {
   const p = alias ? `${alias}.` : '';
   return `(COALESCE(${p}metadata->>'spoof_callback_voicemail', '') <> 'true'`
-    + ` AND (COALESCE(${p}processing_status, '') = 'spam'`
+    + ` AND ((COALESCE(${p}processing_status, '') = 'spam' AND COALESCE(${p}disposition, '') <> 'wrong_number_closed')`
     + ` OR COALESCE(${p}disposition, '') = 'spam_discarded'`
     + ` OR COALESCE(${p}metadata->>'is_spam', '') = 'true'))`;
 }
