@@ -164,3 +164,44 @@ it("triggers onMessage in place and preserves technician eligibility on Messages
   render(<CustomerDirectoryTable customers={[{ id: "", firstName: "NoId", lastName: "Sample", phone: "+15555550102" }]} canEdit onMessage={onMessage} />);
   expect(screen.getByRole("button", { name: /Messages/ })).toBeInTheDocument();
 });
+
+it("distinguishes same-name phone results by the address and available phone ending on this page", () => {
+  const first = { id: "one", firstName: "Jordan", lastName: "Brooks", phone: "(941) 555-0102", address: "9 Lake Rd, Unit 3, Venice, FL 34285", profileLabel: "Beach house" };
+  const customers = [
+    first, { ...first, id: "two", firstName: " jordan ", lastName: "BROOKS", phone: "+19415550103", address: "4 Main St" },
+    { ...first, id: "missing", phone: null, address: null }, { id: "unique", firstName: "Jane", phone: "9415550199" },
+  ];
+  const view = render(<CustomerDirectoryTable compact canEdit customers={customers} />);
+  const address = screen.getByRole("link", { name: first.address });
+  expect(address.href).toContain(encodeURIComponent(first.address));
+  expect(screen.getAllByRole("button", { name: "Open Jordan Brooks customer profile" })[0])
+    .toHaveAccessibleDescription(/9 Lake Rd, Unit 3.*Venice, FL 34285.*0102/);
+  expect(screen.getAllByText("Beach house")).toHaveLength(3);
+  for (const ending of ["0102", "0103"]) {
+    expect(screen.getByText(new RegExp(ending)).closest("button, a")).toBeNull();
+  }
+  expect(screen.queryByText(/0199/)).toBeNull();
+  expect(screen.getAllByText("No address on file")).toHaveLength(2);
+  view.rerender(<CustomerDirectoryTable compact canEdit customers={[first]} />);
+  expect(screen.queryByText(/0102/)).toBeNull();
+  view.rerender(<CustomerDirectoryTable compact canEdit customers={customers} visibleColumns={["customer", "actions"]} />);
+  expect(screen.queryByText(/0102|0103/)).toBeNull();
+  expect(screen.queryByRole("link", { name: first.address })).toBeNull();
+  view.rerender(<CustomerDirectoryTable compact customers={customers} />);
+  expect(screen.queryByText(/0102|0103/)).toBeNull();
+  view.rerender(<CustomerDirectoryTable canEdit customers={customers} />);
+  expect(screen.queryByText(/0102|0103/)).toBeNull();
+});
+
+it("waits for a phone menu to open before building actions and preserves focus on dismissal", async () => {
+  const customer = { id: "one", firstName: "Jordan", lastName: "Brooks" };
+  const onOpen = vi.fn();
+  render(<CustomerDirectoryTable compact canEdit customers={[customer]} onOpen={onOpen} />);
+  const trigger = screen.getByLabelText("Actions for Jordan Brooks");
+  expect(trigger.closest("details").querySelector(".ui-action-menu")).toBeNull();
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole("button", { name: "Open profile" }));
+  expect(onOpen).toHaveBeenCalledWith("one");
+  expect(trigger.closest("details").open).toBe(false);
+  expect(trigger).toHaveFocus();
+});

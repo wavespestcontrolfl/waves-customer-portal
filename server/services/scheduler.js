@@ -979,6 +979,26 @@ async function runNightlyRetentionSweeps() {
   }
 }
 
+async function runPayerAndAutoFollowupTick() {
+  logger.info('Running: payer statement dunning');
+  try {
+    await runExclusive('payer-statement-followups', async () => {
+      const StatementFollowups = require('./payer-statement-followups');
+      const result = await StatementFollowups.runPending();
+      logger.info(`Payer statement dunning done: ${result.sent} sent, ${result.skipped} skipped`);
+    });
+  } catch (err) {
+    logger.error(`Payer statement dunning failed: ${err.message}`);
+  }
+  // Reuses the existing Tue–Fri 10:31 AM ET slot (owner 2026-12-06 cron cap) for Tue/Fri
+  // autonomous Expired-Quote Second-Look & 90-Day Lead Win-Back (GATE_FOLLOWUP_EMAILS_AUTO).
+  try {
+    await require('./followup-emails-auto').runAutoFollowupEmailsTick();
+  } catch (err) {
+    logger.error(`[followup-emails-auto] weekly tick failed: ${err.code || err.name || 'error'}`);
+  }
+}
+
 function initScheduledJobs() {
   const { isEnabled, logGateStatus } = require('../config/feature-gates');
   logGateStatus();
@@ -5844,18 +5864,7 @@ function initScheduledJobs() {
   // stagger plan) so the two dunning sweeps never contend for the pool.
   // Never contacts the homeowner — AP inbox only.
   // =========================================================================
-  cron.schedule('31 10 * * 2-5', async () => {
-    logger.info('Running: payer statement dunning');
-    try {
-      await runExclusive('payer-statement-followups', async () => {
-        const StatementFollowups = require('./payer-statement-followups');
-        const result = await StatementFollowups.runPending();
-        logger.info(`Payer statement dunning done: ${result.sent} sent, ${result.skipped} skipped`);
-      });
-    } catch (err) {
-      logger.error(`Payer statement dunning failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('31 10 * * 2-5', runPayerAndAutoFollowupTick, { timezone: 'America/New_York' });
 
   // =========================================================================
   // EVERY 10 MIN (:04, :14, …) — Estimate sent ⇒ Waves Assessment closed

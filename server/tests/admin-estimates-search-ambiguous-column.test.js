@@ -39,6 +39,19 @@ describe('applyEstimateSearchFilter', () => {
     expect(sql).toContain('estimates.customer_phone');
     expect(sql).toContain('estimates.address');
     expect(sql).toContain('estimates.customer_email');
+    expect(sql).not.toContain('estimates.estimate_slug');
+  });
+
+  test('matches estimate-number queries (estimate_slug) without poisoning ordinary address searches', () => {
+    for (const term of ['EST-2026-1350', '#EST-2026-1350', 'EST 2026 1350']) {
+      const { sql, bindings } = applyEstimateSearchFilter(listQuery(), term).toSQL().toNative();
+      expect(sql).toContain('estimates.estimate_slug');
+      expect(bindings).toContain('%EST-2026-1350%');
+    }
+    for (const ordinary of ['123 Main St', '2026 Pine', 'Esteban']) {
+      const { sql } = applyEstimateSearchFilter(listQuery(), ordinary).toSQL().toNative();
+      expect(sql).not.toContain('estimates.estimate_slug');
+    }
   });
 
   test('leaves no bare column reference that technicians could also satisfy', () => {

@@ -144,4 +144,100 @@ describe('first-visit request on the estimate page', () => {
     expect(fetchMock.calls.some((c) => c.url.includes('/accept'))).toBe(false);
     expect(fetchMock.calls.some((c) => c.url.includes('/reserve'))).toBe(false);
   });
+
+  it('shows termite bait installation office-schedule copy (not over-2-hours copy) when reason is termite_bait_install_office_schedule', async () => {
+    stubLocalStorage();
+    const baitPayload = {
+      ...payload(),
+      estimate: {
+        ...payload().estimate,
+        serviceCategory: 'termite_bait',
+        acceptance: {
+          mode: 'multi_hour_office_schedule',
+          ctaLabel: 'Approve estimate',
+          reason: 'termite_bait_install_office_schedule',
+          estimatedMinutes: 120,
+          preferredTime: { offered: true },
+        },
+      },
+    };
+    vi.stubGlobal('fetch', makeFetch(baitPayload));
+    render(<EstimateViewPage />);
+    expect(await screen.findByText('Approve online — our office will schedule your installation.')).toBeInTheDocument();
+    expect(screen.getByText(/We confirm station inventory and your yard layout/)).toBeInTheDocument();
+    expect(screen.queryByText(/takes over 2 hours/i)).toBeNull();
+  });
+
+  it('on a Pest + Termite Bait bundle, keeps the first-visit chooser visible while rendering bait install office copy instead of empty-calendar text', async () => {
+    stubLocalStorage();
+    const bundlePayload = {
+      ...payload(),
+      estimate: {
+        ...payload().estimate,
+        serviceCategory: 'pest_control',
+        acceptance: {
+          mode: 'multi_hour_office_schedule',
+          ctaLabel: 'Approve estimate',
+          reason: 'termite_bait_install_office_schedule',
+          estimatedMinutes: 120,
+          preferredTime: { offered: true },
+        },
+      },
+      pricing: {
+        ...payload().pricing,
+        services: [
+          ...payload().pricing.services,
+          {
+            key: 'termite_bait',
+            label: 'Termite Bait',
+            isRecurring: true,
+            frequencies: [{ key: 'quarterly', label: 'Quarterly', monthly: 45, annual: 540, included: [{ key: 'service', label: 'Station monitoring' }], addOns: [] }],
+            copy: { priceWording: {} },
+          },
+        ],
+      },
+    };
+    const choices = [
+      { service: 'termite_bait', label: 'Termite Bait' },
+      { service: 'pest_control', label: 'Pest Control' },
+    ];
+    const fetchMock = vi.fn(async (url) => {
+      const u = String(url);
+      if (u.includes('/available-slots')) {
+        if (u.includes('firstVisitService=pest_control')) {
+          return jsonResponse({
+            primary: [{ slotId: 'slot-pest-1', date: '2026-07-15', windowStart: '09:00', windowEnd: '11:00' }],
+            expander: [],
+            metadata: { serviceProfile: { firstVisitChoices: choices, selectedFirstService: 'pest_control' } },
+          });
+        }
+        return jsonResponse({
+          primary: [],
+          expander: [],
+          availableSlots: [],
+          summary: null,
+          multiHourManualScheduling: true,
+          estimatedMinutes: 120,
+          reason: 'termite_bait_install_office_schedule',
+          message: 'Approve online and our office will confirm station inventory and call to schedule your termite bait installation.',
+          metadata: { serviceProfile: { firstVisitChoices: choices, selectedFirstService: 'termite_bait' } },
+        });
+      }
+      if (u.includes('/data')) return jsonResponse(bundlePayload);
+      return jsonResponse({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<EstimateViewPage />);
+
+    // Chooser + bait install office copy + multi-hour preferred days render; empty calendar copy does NOT.
+    expect(await screen.findByText('Which service would you like first?')).toBeInTheDocument();
+    expect(screen.getByText('Approve online — our office will schedule your installation.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Pick your preferred days/ })).toBeInTheDocument();
+    expect(screen.queryByText(/No open slots in the next 14 days/i)).toBeNull();
+
+    // Switching to Pest Control unlocks self-booking slots.
+    fireEvent.click(screen.getByRole('button', { name: 'Pest Control' }));
+    expect((await screen.findAllByRole('button', { name: /^Choose / })).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Approve online — our office will schedule your installation.')).toBeNull();
+  });
 });

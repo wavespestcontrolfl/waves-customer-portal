@@ -404,6 +404,7 @@ async function runLeadStalenessSweep() {
 module.exports = {
   runLeadStalenessSweep,
   getThresholdDays,
+  staleLeadScope,
   buildStaleLeadUpdate,
   buildExpiredEstimateLeadUpdate,
 };

@@ -46,6 +46,85 @@ function deferred() {
   return { promise, resolve, reject };
 }
 describe('Pipeline queue navigation', () => {
+  it('keeps the common phone views visible and dismisses Tools without reloading leads', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    mount();
+    await screen.findByRole('button', { name: 'QA Prospect' });
+    const tools = screen.getByRole('button', { name: 'Tools' });
+    expect(screen.getByRole('button', { name: 'Work queue' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: 'Follow-Up' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Sources' })).toBeNull();
+    fireEvent.click(tools);
+    expect(screen.getByRole('button', { name: 'Analytics' })).toBeVisible();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(tools).toHaveFocus();
+    expect(tools).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(tools);
+    fireEvent.pointerDown(document.body);
+    expect(tools).toHaveAttribute('aria-expanded', 'false');
+    expect(queueCalls()).toHaveLength(1);
+    fireEvent.click(tools);
+    fireEvent.click(screen.getByRole('button', { name: 'Sources' }));
+    expect(tools).toHaveAttribute('aria-current', 'page');
+    expect(tools).toHaveAccessibleName('Tools, Sources');
+    expect(tools).toHaveAttribute('aria-expanded', 'false');
+    vi.stubGlobal('innerWidth', 768);
+    fireEvent.resize(window);
+    expect(screen.getByRole('button', { name: 'Sources' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByRole('button', { name: /^Tools/ })).toBeNull();
+  });
+
+  it('keeps phone stages independent of expansion and shows the source explanation in details', async () => {
+    vi.stubGlobal('innerWidth', 320);
+    const sample = { ...lead, phone: '+19415550123', source_evidence: { kind: 'website', label: 'Website', detail: 'Contact form' } };
+    fetch.mockImplementation(async (url) => {
+      const body = String(url).includes('/admin/leads?') ? { leads: [sample], total: 1 } : {};
+      return { ok: true, json: async () => body };
+    });
+    mount();
+    const name = await screen.findByRole('button', { name: 'QA Prospect' });
+    expect(screen.getByText('(941) 555-0123').closest('a')).toBeNull();
+    expect(screen.getByText('Website')).toBeVisible();
+    expect(screen.queryByText('Contact form')).toBeNull();
+    fireEvent.click(screen.getByRole('combobox', { name: 'Stage for QA Prospect' }));
+    expect(name).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(name);
+    expect(await screen.findByText('Contact form')).toBeVisible();
+    expect(name).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('shows one quote action on a phone and retains the search when returning from the builder', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    const leads = [
+      { ...lead, status: 'contacted', phone: '+19415550123' },
+      { ...lead, id: 'preview', status: 'new', estimate_preview: { status: 'draft' } },
+      { ...lead, id: 'existing', status: 'contacted', estimate_id: 'linked' },
+      { ...lead, id: 'closed', status: 'won' },
+    ];
+    const base = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options) => {
+      const response = await base(url, options);
+      if (String(url).includes('/admin/leads?')) response.json = async () => ({ leads, total: leads.length });
+      if (String(url).endsWith('/admin/leads/lead-qa')) response.json = async () => ({ lead: leads[0] });
+      return response;
+    });
+    mountWorkspace('/admin/pipeline?tab=leads&leadSearch=Prospect');
+    const start = await screen.findByRole('button', { name: 'Start quote' });
+    const reads = queueCalls().length;
+    fireEvent.click(start);
+    // The real workspace lazy-loads its estimator on the first quote.
+    expect(await screen.findByDisplayValue('QA Prospect', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByDisplayValue('+19415550123')).toBeInTheDocument();
+    const route = new URLSearchParams(screen.getByLabelText('Current route').textContent);
+    expect(route.get('leadId')).toBe(lead.id);
+    expect(route.get('customerPhone')).toBe('+19415550123');
+    expect(route.has('lead')).toBe(false);
+    expect(queueCalls()).toHaveLength(reads);
+    fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
+    expect(await screen.findByRole('searchbox', { name: 'Search leads' })).toHaveValue('Prospect');
+    expect(await screen.findByRole('button', { name: 'Start quote' })).toBeVisible();
+  });
+
   it('starts from the selected lead without expanding or reusing stale estimate identifiers', async () => {
     const prospects = [
       { ...lead, status: 'new', address: '100 Test Lane' },

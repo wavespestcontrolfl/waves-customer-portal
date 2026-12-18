@@ -75,7 +75,7 @@ function makeConn({
     const rows = byTable[table] || [];
     const c = {};
     let lastEqWhere = null;
-    for (const m of ['whereIn', 'whereNotIn', 'whereNull', 'whereNotNull', 'whereRaw', 'join', 'orderBy', 'select']) c[m] = jest.fn(() => c);
+    for (const m of ['whereIn', 'whereNotIn', 'whereNull', 'whereNotNull', 'whereRaw', 'join', 'leftJoin', 'orderBy', 'select']) c[m] = jest.fn(() => c);
     c.where = jest.fn((w) => { if (w && typeof w === 'object') lastEqWhere = w; return c; });
     c.first = jest.fn(async () => {
       if (!lastEqWhere) return rows[0] || null;
@@ -89,12 +89,13 @@ function makeConn({
     hasTable: jest.fn(async (name) => hasTables[name] !== false),
     hasColumn: jest.fn(async () => true),
   };
-  // Mirrors `pg_try_advisory_xact_lock(...) AS acquired` — the bound id is
-  // the second parameter (tryAcquireScheduledInvoiceMintLock's own call
-  // shape: [namespace, String(scheduledServiceId)]).
+  // Mirrors `pg_try_advisory_xact_lock(...) AS acquired` / `AS locked` —
+  // the bound key/id is the second parameter (mint lock: scheduledServiceId,
+  // visit.stop lock: baseKey).
   conn.raw = jest.fn(async (_sql, params) => {
-    const id = params?.[1];
-    return { rows: [{ acquired: !denyTryLockFor.has(id) }] };
+    const key = params?.[1];
+    const ok = !denyTryLockFor.has(key);
+    return { rows: [{ acquired: ok, locked: ok }] };
   });
   return conn;
 }
@@ -300,5 +301,36 @@ describe("'completing' card confirmation refusal", () => {
       editedId: 'edited-1', editedRow: null, parentId: 'parent-1', fromDateStr: null,
       fields: { technician_id: 'tech-2' }, serviceChanged: false, priceChanged: false, cols: { technician_id: {} },
     })).resolves.toBeDefined();
+  });
+
+  test('a sibling with an active completion refuses the propagation with REPRICE_BLOCKED_ACTIVE_COMPLETION before any sibling write', async () => {
+    const conn = withCardRequests(makeConn({
+      candidateIds: ['sib-a', 'sib-b'],
+      targets,
+      hasTables: ALL_TABLES,
+      byTable: {
+        ...baseByTable,
+        service_completion_attempts: [{ service_id: 'sib-b', status: 'pending' }],
+      },
+    }), []);
+    await expect(propagatePriceServiceToFollowingSiblings(conn, args))
+      .rejects.toMatchObject({ statusCode: 409, code: 'REPRICE_BLOCKED_ACTIVE_COMPLETION' });
+    expect(siblingUpdateSpy).not.toHaveBeenCalled();
+  });
+
+  test('a sibling whose stop lock is busy refuses the propagation with VISIT_BUSY_RETRY before any sibling write', async () => {
+    const stopTargets = [
+      { id: 'sib-a', customer_id: 'cust-1', property_id: null, scheduled_date: '2099-02-01', pre_service_brief_type: null },
+    ];
+    const conn = withCardRequests(makeConn({
+      candidateIds: ['sib-a'],
+      targets: stopTargets,
+      hasTables: ALL_TABLES,
+      byTable: baseByTable,
+      denyTryLockFor: new Set(['cust-1:2099-02-01']),
+    }), []);
+    await expect(propagatePriceServiceToFollowingSiblings(conn, args))
+      .rejects.toMatchObject({ statusCode: 409, code: 'VISIT_BUSY_RETRY' });
+    expect(siblingUpdateSpy).not.toHaveBeenCalled();
   });
 });

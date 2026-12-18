@@ -522,7 +522,7 @@ const SHAPES = {
   '/admin/estimates': {
     body: {
       estimates: [{
-        id: UUID, status: 'sent', customerName: 'Sample Person', customerId: UUID, monthlyTotal: 59, onetimeTotal: 0, tier: 'Gold', sentAt: '2026-10-01T00:00:00Z', viewCount: 2, source: 'manual',
+        id: UUID, estimateSlug: 'EST-2026-0001', status: 'sent', customerName: 'Sample Person', customerId: UUID, monthlyTotal: 59, onetimeTotal: 0, tier: 'Gold', sentAt: '2026-10-01T00:00:00Z', viewCount: 2, source: 'manual',
         leadSourceDetail: PASSWORD_NOTE, serviceInterest: LINK_NOTE, description: LINK_NOTE, notes: PASSWORD_NOTE, declineReason: LINK_NOTE, dispositionNote: PASSWORD_NOTE, token: 'TOKEN-PLACEHOLDER-0002',
         estimatorEngine: { lane: 'review', laneReasons: ['new customer'], reviewNotes: LINK_NOTE, marginWarnings: [] },
         agentDraftReview: { reasoning: PASSWORD_NOTE, assumptions: [LINK_NOTE], uncertainty: [PASSWORD_NOTE], sqftSource: 'measured', unverifiedLineCount: 0 },
@@ -534,7 +534,7 @@ const SHAPES = {
       'estimates.0.estimatorEngine.laneReasons', 'estimates.0.estimatorEngine.reviewNotes', 'estimates.0.agentDraftReview.reasoning', 'estimates.0.agentDraftReview.assumptions', 'estimates.0.agentDraftReview.uncertainty',
     ],
     omitted: ['estimates.0.token'],
-    kept: { 'estimates.0.status': 'sent', 'estimates.0.monthlyTotal': 59, 'estimates.0.estimatorEngine.lane': 'review', truncated: false },
+    kept: { 'estimates.0.estimateSlug': 'EST-2026-0001', 'estimates.0.status': 'sent', 'estimates.0.monthlyTotal': 59, 'estimates.0.estimatorEngine.lane': 'review', truncated: false },
   },
   // admin-invoices.js:540 -> invoice.js:10029 list: invoices.* plus customer fields, card_on_file, active_payment_plan.
   '/admin/invoices': {

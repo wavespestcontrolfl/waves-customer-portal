@@ -7,6 +7,9 @@
  *
  * Set these as environment variables on Railway:
  *   GATE_CANCEL_AUTOFILL_SMS=true (owner 2026-12-18 "autofill", est. ~$0.05/day / ~$1-$2/mo Twilio SMS when flipped live, dark by default [modes: off | shadow | live]: when a future single visit cancels on an active tech's day outside the 24h lock, finds up to 3 nearby later-week customers [<=15 min added drive, <=3d pull-up on monthly/lawn cadences or <=7d on bi-monthly/quarterly, 14d cooldown, one open offer per phone_last10, skipping mass/series cancels] and records durable cancel_autofill_campaigns + cancel_autofill_offers rows; shadow records candidates only with $0 spend and zero customer texts, live [wired in follow-up PR 2b with atomic MOVE claim] sends 8 AM-8 PM ET Waves texts capped at 9/day. Read at call time via cancelAutofillSmsMode()/cancelAutofillSmsEnabled()/cancelAutofillSmsLive(). Off = zero DB queries and zero texts. Owner-flip only. Kill = unset.)
+ *   GATE_EMAIL_DECISION_ROUTER=shadow (owner 2026-12-18 "ok swiotch, only if you thinks its better", est. ~$0.45/mo Gemini Decision 2 replacing ~$12-$15/mo Opus email_classify in live mode [net -$11 to -$14/mo], dark by default [off]. Modes: off | shadow | live. Runs Gemini Decision 2 [POST v1beta/decisions, 2500ms timeout, 3-failure/60s burst breaker] as a confidence-gated front-door router in email-classifier.js: off = byte-identical Opus only [$0 extra]; shadow = runs router alongside Opus and records emails.extracted_data.router_shadow with zero change to live classification; live = short-circuits Opus ONLY for high-confidence spam [>=0.90 + !isTransactionalOrAccountEmail], marketing_newsletter [>=0.85], or other [>=0.85] with combined non-action mass >=0.90 across all 12 calibrated categories, while always escalating known customers, attachments, replies/forwards, known vendor_email_domains, regulatory/payment-dispute domains, lead relays, and any error/timeout to Opus. Read at call time via emailDecisionRouterMode(). Owner-flip only. Kill = unset or off.)
+ *   GATE_FOLLOWUP_EMAILS_AUTO=true (owner 2026-12-18 "ok do your picks" -> auto send both, $0/mo inside existing SendGrid plan, dark by default: enables the Tue/Fri 10:31 AM ET autonomous weekly runner [server/services/followup-emails-auto.js] for the two already-built idle email queues — Expired-Quote Second-Look [GATE_ESTIMATE_SECOND_LOOK] and 90-Day Lead Win-Back [GATE_NEW_LEAD_FOLLOWUP_WINBACK] — capped at 20 emails per rolling 7 days per queue, requiring current pricing on Second-Look [skips >60d / pricing_drift / outdated pricing_version], enforcing a shared fail-closed 14-day cross-queue marketing cooldown across Second-Look, Win-Back, and One-Time Plan Offer, and re-verifying the auto gate at the provider boundary so unsetting halts mid-batch immediately. Zero texts sent. Off = scheduler exits before acquiring any DB lock and runWeeklyAutoFollowupEmails returns skipped:'gate_off' with zero DB queries or sends. Kill = unset.)
+ *   GATE_SHARED_ADDRESS_RESOLVER=true (owner 2026-12-18 "all rec + shared free" + replay-before-live, $0/mo free county ArcGIS rolls, dark by default [off]. Modes: off | shadow | live. Enables $0 shared County Parcel GIS exact-match fallback + SWFL town/postal-city corroboration across phone call recovery, inbound estimate address status, and new SMS lead intake [never overwrites existing customer addresses, fail-closed on any county error, fuzzy single-typo hits stay suggestion-only, Punta Gorda/DeSoto/non-served Hillsborough excluded, zero owner names stored]. Read at call time via sharedAddressResolverMode()/sharedAddressResolverEnabled()/sharedAddressResolverLive(). Named kill-switch risk: wrong-house dispatch + external county GIS availability. Kill = unset or off.)
  *   GATE_REMINDER_24H_ALWAYS_EMAIL=true (owner 2026-12-18 "ok go", $0/mo within existing SendGrid plan, dark by default: promotes the default 24-hour appointment reminder channel from 'sms' to 'both' [Text + Email] for accounts with SMS enabled and a deliverable account email on file, while honoring service_reminder_24h=false, sms_enabled=false, email_enabled=false, explicit Text choices [service_reminder_24h_channel_explicit=true], App ['push'] choices, unreadable preferences, and global email suppressions; rechecks promoted preferences inside the customer-comms lock before sending and syncs reminder24hWillSend and GET/PUT /api/notifications/preferences so promoted customers see Text + Email in the portal and can tap Text to opt back out. Read at call time via reminder24hAlwaysEmailLive(), strict 'true'. Off = byte-identical SMS-led 24h reminders. Owner-flip only. Kill = unset.)
  *   GATE_AD_PAID_CLICKS=true (owner 2026-12-17 "build both, use fable and astra as advisors", $0/mo, dark by default: enables POST /api/public/visit-check to log GCLID-only paid Google Ads clicks [gclid, ip, truncated UA, webdriver flag] for 60 days on wavespestcontrol.com to surface repeat-IP click-fraud evidence in Ad Health; strict hub Origin, 30/min per-IP limiter, ET-day caps [2,000 global / 25 per IP bucket] under advisory lock, dashboard evidence only, never auto-blocks IPs or drives automatic alerts. Read at call time via adPaidClicksLive(), strict 'true'. Off = generic unknown-route 404 before limiter/parser; 60-day daily retention purge always runs. Kill = unset.)
  *   GATE_ONSITE_CONTACT_AUTO_TEXTS=true (owner 2026-12-15 "add auto text", est. ~$0.10-$0.95/mo Twilio SMS, dark by default: enables automatic single-visit booking confirmation, 72h/24h reminders, and en-route map-only vr_... tracker texts via visit_text_recipients [source='admin_onsite_contact', consent_version='third-party-provided-admin-entered'] to a manually added visit_onsite_contacts person [server API PR 2a; Create/Edit checkbox UI ships in PR #9517] while keeping invoices, pay links, portal logins, and service reports strictly with the buyer; bypasses buyer-only SMS prefs for this source only, enforces fail-closed opt-out/pending/disclaimed blocks, pre-claims already-passed stages on Edit so Edit sends zero immediate texts, and revalidates live visit_onsite_contacts phone match on send and tracker GET. Read at call time via onsiteContactAutoTextsLive(), strict 'true'. Off = checkbox hidden, API refuses autoText with 409, clearing/editing still revokes any row, and cron/en-route/tracker ignore admin_onsite_contact [$0 spend]. Owner-flip only. Kill = unset.)
@@ -95,6 +98,7 @@
  *   GATE_CALL_SCREEN_SMART_SIGNALS=true (owner 2026-12-08 "smart lookup"; needs GATE_CALL_PRECONNECT_SCREEN: expands safe bypasses across all press-1 screening including STIR-B — customers across 5 slots, live leads, staff/active techs, Google Ask Maps 833, remembered callers, and staff-replied SMS threads — and screens risky unknowns via $0 behavioral/network signals: active 7-digit spam blocks, repeat/cross-line silent callers, prior undelivered non-landline SMS, toll-free lines, and 180-day cached nonFixedVoip; fails open on timeout/error. Read at call time via callScreenSmartSignalsLive(); dark by default. Kill = unset.)
  *   GATE_CALL_SCREEN_VOIP_LOOKUP=true (owner 2026-12-08 "smart lookup", ~$0.48-$0.80/mo; needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS: runs Twilio Lookup v2 line_type_intelligence on cache miss/expiry with a hard 800 ms fail-open timeout and 180-day cache in phone_line_types, screening only nonFixedVoip and never landline/fixedVoip or broken-cache reads. Read at call time via callScreenVoipLookupLive(); dark by default. Kill = unset.)
  *   GATE_CALL_SCREEN_VOICE_KEY=true (owner 2026-12-14 "OK DO THIS — Hands-free Press 1 or Say Hello", ~$1.95/mo at ~95 screened calls/mo; needs GATE_CALL_PRECONNECT_SCREEN: plays opening + FL §934.03 recording/transcription disclosure before a single <Gather input="dtmf speech"> ("press 1 or say hello", 1-5 spoken words or any key passes; Gather #2 stays $0 DTMF-only fallback and retries failed/over-cap speech; disclosed=1 prevents double disclosure). Read at call time via callScreenVoiceKeyLive(); dark by default. Kill = unset.)
+ *   GATE_CALL_SCREEN_VOIP_C_VOICEMAIL=true (owner 2026-12-18 "fix both", $0/mo; needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS: routes non-bypassed unknown out-of-area +1 NANP callers outside regional SWFL area codes 941/239/813/727/656/863 with BOTH STIR/SHAKEN C-level attestation (/-C$/) AND exact nonFixedVoip line type directly to Waves voicemail via buildSilentVoicemailTwiML instead of press-1, stopping live call-center reps from pressing 1 while letting any rare real caller leave a transcribed voicemail. Named kill-switch risk: a real caller routed to voicemail. Zero extra Twilio Lookups. Read at call time via callScreenVoipCVoicemailLive(); dark by default. Kill = unset.)
  *   GATE_LEAD_CALL_FALLBACK=true (owner 2026-12-14 "ok do your rec", ~$0.10-$0.20/mo: routes bare CALL replies during weekday office hours Mon-Fri 8 AM-5 PM ET to Virginia first (from WAVES_CSR_NUMBER_MAP / VIRGINIA_PHONE, 18 s timeout), falls back to Adam's cell if unanswered, and sends one 1-segment GSM-7 fallback text when the final staff ring goes unanswered (8 AM-8 PM ET, idempotent per root ring row, capped at <=3 automated outbound texts per phone in 24 h). Read at call time via leadCallFallbackLive(); dark by default; off = byte-identical Adam-only ring with no fallback text. Kill = unset.)
  *   GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT=true (owner 2026-12-14 "build now", $0/mo: adds a default-OFF tech toggle on single-service quotes and on the active On Site Waves Assessment job card so a customer accepting on site can choose "Treat today while tech is here" instead of booking a future day. Holds assessment auto-closeout for 30 minutes while armed (ends immediately if the tech starts another stop), creates a fresh paid Visit 1 already on_site via createScheduledService (preserving Oct 21 protection against adopting assessment rows), suppresses duplicate booking/reminder/arrival texts, quietly closes the original free assessment post-commit, and notifies the tech. Read at call time via estimateConvertOnsiteAssessmentLive(); dark by default. Kill = unset.)
  *   GATE_CUSTOMER_APP_NOTIFICATIONS=true (customer App first preferences, account device resolution; strict opt-in via gateEnvValue)
@@ -1988,6 +1992,12 @@ const gates = {
   // disclosure before a single <Gather input="dtmf speech"> (1-5 words or any
   // key passes; Gather #2 stays $0 DTMF-only fallback). Kill = unset.
   callScreenVoiceKey: process.env.GATE_CALL_SCREEN_VOICE_KEY === 'true',
+  // Smart Risk Shield out-of-area virtual-VoIP + STIR-C voicemail route (owner 2026-12-18
+  // "fix both", $0/mo; needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS;
+  // read at call time via callScreenVoipCVoicemailLive()). Routes non-bypassed unknown
+  // out-of-area +1 NANP callers (outside 941/239/813/727/656/863) with STIR-C AND exact
+  // nonFixedVoip straight to Waves voicemail instead of press-1. Kill = unset.
+  callScreenVoipCVoicemail: process.env.GATE_CALL_SCREEN_VOIP_C_VOICEMAIL === 'true',
   // CALL-reply Virginia-first routing + missed-CALL 1-segment GSM-7 fallback text
   // (owner 2026-12-14 "ok do your rec", ~$0.10-$0.20/mo; read at call time via
   // leadCallFallbackLive()). Rings Virginia first Mon-Fri 8 AM-5 PM ET, falls back
@@ -4748,6 +4758,8 @@ const gates = {
   recurringBirthCorridor: String(process.env.GATE_RECURRING_BIRTH_CORRIDOR || '').trim().toLowerCase() === 'shadow',
   // GATE_AUTO_DISPATCH_MULTIDAY_SOLVER=shadow (owner 2026-12-17, Phase 2a). Boot-log entry only; call-time reader is autoDispatchMultidaySolverMode().
   autoDispatchMultidaySolver: String(process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER || '').trim().toLowerCase() === 'shadow',
+  // GATE_EMAIL_DECISION_ROUTER=shadow|live (owner 2026-12-18). Boot-log entry only; call-time reader is emailDecisionRouterMode().
+  emailDecisionRouter: ['shadow', 'live'].includes(String(process.env.GATE_EMAIL_DECISION_ROUTER || '').trim().toLowerCase()),
 };
 
 // Parse a gate env var at CALL time (for request-time availability checks
@@ -6892,6 +6904,8 @@ const NON_TRUE_MODE_GATES = Object.freeze({
   GATE_SMS_HOUSEHOLD_AUTO_LINK: { values: new Set(['off', 'false', 'shadow', 'true']) },
   GATE_CHECK_DEPOSIT_RECEIPTS: { values: new Set(['off', 'false', 'shadow', 'true']) },
   GATE_CALL_CRM_ADDRESS_LINK: { values: new Set(['off', 'false', 'shadow', 'true']) },
+  GATE_SHARED_ADDRESS_RESOLVER: { values: new Set(['off', 'shadow', 'live']) },
+  GATE_EMAIL_DECISION_ROUTER: { values: new Set(['off', 'shadow', 'live']) },
 });
 
 function knownGateCatalog() {
@@ -9776,6 +9790,59 @@ function sameDayReminderDigestLive(env = process.env) {
 }
 // GATE_SAME_DAY_REMINDER_DIGEST reader, on its own line so gate PRs never conflict.
 module.exports.sameDayReminderDigestLive = sameDayReminderDigestLive;
+
+// GATE_SHARED_ADDRESS_RESOLVER read at CALL time (owner 2026-12-18 "all rec + shared free", DARK by default).
+// Modes: 'off' | 'shadow' | 'live'. $0/mo County Parcel GIS exact-match fallback + SWFL town/postal-city corroboration
+// across phone calls, inbound estimates, and new SMS lead intake. Off = zero county GIS calls. Kill = unset.
+function sharedAddressResolverMode(env = process.env) {
+  const value = String(env.GATE_SHARED_ADDRESS_RESOLVER || '').trim().toLowerCase();
+  return value === 'shadow' || value === 'live' ? value : 'off';
+}
+function sharedAddressResolverEnabled(env = process.env) {
+  return sharedAddressResolverMode(env) !== 'off';
+}
+function sharedAddressResolverLive(env = process.env) {
+  return sharedAddressResolverMode(env) === 'live';
+}
+// GATE_SHARED_ADDRESS_RESOLVER readers, on their own lines so gate PRs never conflict.
+module.exports.sharedAddressResolverMode = sharedAddressResolverMode;
+module.exports.sharedAddressResolverEnabled = sharedAddressResolverEnabled;
+module.exports.sharedAddressResolverLive = sharedAddressResolverLive;
+
+// GATE_FOLLOWUP_EMAILS_AUTO read at CALL time (owner 2026-12-18 "ok do your picks" -> auto send both, DARK by default).
+// Strict 'true'. Enables autonomous Tue/Fri 10:31 AM ET weekly sending of Expired-Quote Second-Look (requires
+// GATE_ESTIMATE_SECOND_LOOK=true) and 90-Day Lead Win-Back (requires GATE_NEW_LEAD_FOLLOWUP_WINBACK=true), capped
+// at 20 emails per rolling 7 days per queue, current-priced standard residential pest Second-Look quotes only, with a
+// shared bidirectional 14-day cross-queue marketing cooldown and mid-batch provider-boundary kill check. $0/mo, zero SMS. Kill = unset.
+function followupEmailsAutoLive(env = process.env) {
+  return env.GATE_FOLLOWUP_EMAILS_AUTO === 'true';
+}
+// GATE_FOLLOWUP_EMAILS_AUTO reader, on its own line so gate PRs never conflict.
+module.exports.followupEmailsAutoLive = followupEmailsAutoLive;
+
+// GATE_CALL_SCREEN_VOIP_C_VOICEMAIL read at CALL time (owner 2026-12-18 "fix both", DARK by default).
+// Strict 'true'. Routes non-bypassed unknown out-of-area +1 NANP callers (outside 941/239/813/727/656/863)
+// with BOTH STIR/SHAKEN C attestation (/-C$/) AND exact nonFixedVoip straight to Waves voicemail instead of
+// press-1 (requires GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS). $0/mo (zero extra Lookups).
+// Named kill-switch risk: a real caller routed to voicemail. Kill = unset.
+function callScreenVoipCVoicemailLive(env = process.env) {
+  return env.GATE_CALL_SCREEN_VOIP_C_VOICEMAIL === 'true';
+}
+// GATE_CALL_SCREEN_VOIP_C_VOICEMAIL reader, on its own line so gate PRs never conflict.
+module.exports.callScreenVoipCVoicemailLive = callScreenVoipCVoicemailLive;
+
+// GATE_EMAIL_DECISION_ROUTER read at CALL time (owner 2026-12-18 "ok switch, only if you think it's better", DARK by default).
+// Modes: 'off' | 'shadow' | 'live'. Front-door Gemini Decision 2 pre-filter before Opus 5.5 email_classify.
+// Only short-circuits high-confidence spam (>=0.90, non-transactional), marketing_newsletter (>=0.85), or other (>=0.85)
+// with P(non-action) >= 0.90 after deterministic pre-escalation of customers, replies/forwards, attachments, known vendors,
+// regulatory/.gov domains, and lead relays. 'shadow' records comparison in emails.extracted_data without changing live sorting.
+// Kill = unset (returns immediately to pure Opus 5.5).
+function emailDecisionRouterMode(env = process.env) {
+  const value = String(env.GATE_EMAIL_DECISION_ROUTER || '').trim().toLowerCase();
+  return value === 'shadow' || value === 'live' ? value : 'off';
+}
+// GATE_EMAIL_DECISION_ROUTER reader, on its own line so gate PRs never conflict.
+module.exports.emailDecisionRouterMode = emailDecisionRouterMode;
 
 // GATE_CANCEL_AUTOFILL_SMS read at CALL time (owner 2026-12-18 "autofill", DARK by default).
 // Modes: 'off' | 'shadow' | 'live' (accepts 'true' as 'live'). Off = zero DB queries, zero texts ($0).

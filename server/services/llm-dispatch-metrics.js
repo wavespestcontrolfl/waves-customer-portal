@@ -391,6 +391,23 @@ function servedModelOf(provider, value) {
   return provider === 'anthropic' ? anthropicServedModel(value) : (value?.model || value?.modelVersion);
 }
 
+function extractGeminiUsage(data, out) {
+  const u = data?.usageMetadata;
+  if (u && typeof u === 'object') {
+    out.input_tokens = toCount(u.promptTokenCount);
+    out.cached_input_tokens = toCount(u.cachedContentTokenCount);
+    out.output_tokens = toCount(u.candidatesTokenCount);
+    out.reasoning_tokens = toCount(u.thoughtsTokenCount);
+    return;
+  }
+  const d = data?.usage;
+  if (d && typeof d === 'object') {
+    // Google Decisions API (v1beta/decisions) reports total_input_tokens and 0 output tokens.
+    out.input_tokens = toCount(d.total_input_tokens);
+    out.output_tokens = toCount(d.total_output_tokens);
+  }
+}
+
 function extractUsage(provider, data) {
   const out = { input_tokens: null, cached_input_tokens: null, cache_write_tokens: null, output_tokens: null, reasoning_tokens: null };
   try {
@@ -409,12 +426,7 @@ function extractUsage(provider, data) {
       out.output_tokens = toCount(u.output_tokens);
       out.reasoning_tokens = toCount(u.output_tokens_details?.reasoning_tokens);
     } else if (provider === 'gemini') {
-      const u = data?.usageMetadata;
-      if (!u || typeof u !== 'object') return out;
-      out.input_tokens = toCount(u.promptTokenCount);
-      out.cached_input_tokens = toCount(u.cachedContentTokenCount);
-      out.output_tokens = toCount(u.candidatesTokenCount);
-      out.reasoning_tokens = toCount(u.thoughtsTokenCount);
+      extractGeminiUsage(data, out);
     } else if (provider === 'typesafe' || provider === 'cloudflare') {
       const u = data?.usage;
       if (!u || typeof u !== 'object') return out;

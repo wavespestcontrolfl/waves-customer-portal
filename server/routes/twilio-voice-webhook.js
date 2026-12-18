@@ -787,6 +787,7 @@ const VOICEMAIL_COMPLETE_ACTION = '/api/webhooks/twilio/voicemail-complete';
 // that gate on.
 function preconnectScreenDecision({ knownCaller, stirVerstat, gateOn, allUnknownHit = false, smartHit = false }) {
   if (knownCaller) return 'none';
+  if (smartHit === 'voicemail') return gateOn ? 'voicemail' : 'none';
   if (!/-B$/.test(String(stirVerstat || '')) && !allUnknownHit && !smartHit) return 'none';
   return gateOn ? 'gate' : 'would_gate';
 }
@@ -796,16 +797,21 @@ function preconnectScreenDecision({ knownCaller, stirVerstat, gateOn, allUnknown
 //    issued), later 'passed'/'failed'/'abandoned'. Absent when nothing triggered.
 //  - preconnect_screen_all_unknown: 'gated' when the trial challenged the call
 //    (not attestation B). The 14-day watch reads these rows.
-//  - preconnect_screen_smart + preconnect_screen_reason: set when Smart Risk
-//    Shield (GATE_CALL_SCREEN_SMART_SIGNALS / GATE_CALL_SCREEN_VOIP_LOOKUP)
-//    challenged the call. The 30-day watch reads these rows.
+//  - preconnect_screen_smart + preconnect_screen_reason: 'gated' when Smart Risk
+//    Shield challenged the call, or 'voicemail' when GATE_CALL_SCREEN_VOIP_C_VOICEMAIL
+//    routed an unknown out-of-area virtual-VoIP + STIR-C caller directly to voicemail.
 function preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigger = false, smartReason = null, silentVoicemailRoute = false }) {
+  if (screenDecision === 'voicemail') {
+    const stamps = { spam_route: 'silent_voicemail', preconnect_screen_smart: 'voicemail' };
+    if (smartReason) stamps.preconnect_screen_reason = smartReason;
+    return stamps;
+  }
   const stamps = {};
   if (screenDecision !== 'none') stamps.preconnect_screen = screenDecision === 'gate' ? 'gated' : 'would_gate';
-  if (allUnknownTrigger && screenDecision === 'gate') stamps.preconnect_screen_all_unknown = 'gated';
-  if (smartTrigger && screenDecision === 'gate') {
-    stamps.preconnect_screen_smart = 'gated';
-    if (smartReason) stamps.preconnect_screen_reason = smartReason;
+  if (screenDecision === 'gate') {
+    if (allUnknownTrigger) stamps.preconnect_screen_all_unknown = 'gated';
+    if (smartTrigger) stamps.preconnect_screen_smart = 'gated';
+    if (smartReason && (smartTrigger || smartReason === 'prior_spam')) stamps.preconnect_screen_reason = smartReason;
   }
   if (silentVoicemailRoute) stamps.spam_route = 'silent_voicemail';
   return stamps;
@@ -820,31 +826,36 @@ function preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigge
 // a caller because Postgres hiccupped.
 const NO_SCREEN = Object.freeze({ knownCaller: false, allUnknownTrigger: false });
 
-function screenGateFlags() {
+function screenGateFlags({ redelivery = false } = {}) {
   const gates = require('../config/feature-gates');
   const screenOn = Boolean(gates.isEnabled('callPreconnectScreen'));
   const trialOn = screenOn && gates.callScreenAllUnknownLive();
   const smartOn = screenOn && gates.callScreenSmartSignalsLive();
-  const voipLookupOn = smartOn && !trialOn && gates.callScreenVoipLookupLive();
-  return { screenOn, trialOn, smartOn, voipLookupOn };
+  const extraOn = smartOn && !trialOn && !redelivery;
+  const voipLookupOn = extraOn && gates.callScreenVoipLookupLive();
+  const voipCVoicemailOn = extraOn && gates.callScreenVoipCVoicemailLive();
+  return { screenOn, trialOn, smartOn, voipLookupOn, voipCVoicemailOn };
 }
 
-// Replay a stored trial or smart challenge on a Twilio redelivery before the
-// customer match and screen reads, so one call never gets two answers or runs
-// a paid lookup twice. Fails open on error.
+// Replay a stored trial or smart challenge/voicemail route on a Twilio redelivery
+// before the customer match and screen reads, so one call never gets two answers
+// or runs a paid lookup twice. Fails open on error.
 async function replayStoredScreenChallenge({ owned, callSid, screenReentry, langReentry, silentVoicemailRoute }) {
-  if (owned || !callSid || screenReentry || langReentry || silentVoicemailRoute) {
-    return { replayedTrial: false, replayedSmart: false, smartReason: null };
-  }
+  const noReplay = { replayedTrial: false, replayedSmart: false, smartReason: null };
+  if ([owned, !callSid, screenReentry, langReentry, silentVoicemailRoute].some(Boolean)) return noReplay;
   const { trialOn, smartOn } = screenGateFlags();
-  const replayedTrial = trialOn && await press1ScreenAllUnknown.storedTrialDecision(callSid);
-  const smartReplay = !replayedTrial && smartOn
-    ? await callSmartScreen.storedSmartDecision(callSid)
-    : { gated: false, reason: null };
+  if (trialOn) {
+    const trial = await press1ScreenAllUnknown.storedTrialDecision(callSid, { withReason: true });
+    if (trial === true || (trial && trial.gated)) {
+      return { replayedTrial: true, replayedSmart: false, smartReason: trial.reason || null };
+    }
+  }
+  if (!smartOn) return noReplay;
+  const smart = await callSmartScreen.storedSmartDecision(callSid);
   return {
-    replayedTrial: Boolean(replayedTrial),
-    replayedSmart: Boolean(smartReplay.gated),
-    smartReason: smartReplay.reason || null,
+    replayedTrial: false,
+    replayedSmart: smart.routeVoicemail ? 'voicemail' : Boolean(smart.gated),
+    smartReason: smart.reason || null,
   };
 }
 
@@ -865,27 +876,39 @@ async function screenKnownCaller(from, useBounded) {
 
 function smartCandidateResult(smart) {
   if (smart.bypassed) return { ...NO_SCREEN, knownCaller: true };
+  if (smart.routeVoicemail) {
+    return { knownCaller: false, allUnknownTrigger: false, smartTrigger: 'voicemail', smartReason: smart.reason };
+  }
   if (smart.hit) return { knownCaller: false, allUnknownTrigger: false, smartTrigger: true, smartReason: smart.reason };
+  if (smart.reason === 'prior_spam') return { knownCaller: false, allUnknownTrigger: false, smartReason: 'prior_spam' };
   return null;
+}
+
+function trialCandidateResult(trialRes) {
+  const hit = Boolean(trialRes && typeof trialRes === 'object' ? trialRes.hit : trialRes);
+  const priorSpam = Boolean(trialRes && typeof trialRes === 'object' && trialRes.priorSpam);
+  return priorSpam
+    ? { knownCaller: false, allUnknownTrigger: hit, smartReason: 'prior_spam' }
+    : { knownCaller: false, allUnknownTrigger: hit };
 }
 
 async function screenCandidate(from, stirVerstat, opts = {}) {
   const redelivery = Boolean(opts.redelivery);
-  const { trialOn, smartOn, voipLookupOn } = screenGateFlags();
+  const { trialOn, smartOn, voipLookupOn, voipCVoicemailOn } = screenGateFlags({ redelivery });
   const attestationB = /-B$/.test(String(stirVerstat || ''));
-  const needsExtra = !redelivery && (trialOn || smartOn);
-  if (!attestationB && !needsExtra) return NO_SCREEN;
+  if (!attestationB && (redelivery || !(trialOn || smartOn))) return NO_SCREEN;
   if (await screenKnownCaller(from, trialOn || smartOn)) return { ...NO_SCREEN, knownCaller: true };
   if (smartOn) {
     const smart = await callSmartScreen.evaluateSmartScreen({
-      from, to: opts.to, callSid: opts.callSid, attestationB,
-      voipLookupOn: voipLookupOn && !redelivery, bypassOnly: redelivery,
+      from, to: opts.to, callSid: opts.callSid, attestationB, stirVerstat,
+      voipLookupOn, voipCVoicemailOn, bypassOnly: redelivery,
     });
     const outcome = smartCandidateResult(smart);
     if (outcome) return outcome;
   }
-  const allUnknownTrigger = Boolean(trialOn && !redelivery && !attestationB && await press1ScreenAllUnknown.screenAllUnknownHit(from));
-  return { knownCaller: false, allUnknownTrigger };
+  const trialRes = trialOn && !redelivery && !attestationB
+    && await press1ScreenAllUnknown.screenAllUnknownHit(from, { withReason: true });
+  return trialCandidateResult(trialRes);
 }
 
 // Press-1 prompt words. The end of the first prompt lives in ONE constant so
@@ -1578,7 +1601,7 @@ router.post('/voice', async (req, res) => {
       if (existing) {
         await trx('call_log').where({ id: existing.id }).update({
           customer_id: existing.customer_id || customer?.id || null,
-          ...silentVoicemailOutcomeFields(silentVoicemailRoute, existing),
+          ...silentVoicemailOutcomeFields(silentVoicemailRoute, existing, screenDecision),
           metadata: JSON.stringify(foldVoiceMetadata(existing.metadata, freshCallMetadata)),
           updated_at: new Date(),
         });
@@ -1590,7 +1613,7 @@ router.post('/voice', async (req, res) => {
           to_phone: toE164(To),
           twilio_call_sid: CallSid,
           status: CallStatus || 'ringing',
-          ...silentVoicemailOutcomeFields(silentVoicemailRoute),
+          ...silentVoicemailOutcomeFields(silentVoicemailRoute, null, screenDecision),
           ...dialedSourceColumn(To),
           metadata: JSON.stringify(freshCallMetadata),
         });
@@ -1599,7 +1622,7 @@ router.post('/voice', async (req, res) => {
     // call_log now committed — don't release the claim on a later error.
     callLogged = true;
     // GATE_CALL_SCREEN_POP (dark by default): fire-and-forget admin-only screen-pop on ring.
-    fireRingScreenPop(CallSid, silentVoicemailRoute);
+    fireRingScreenPop(CallSid, silentVoicemailRoute, screenDecision);
 
     // Dual-write to unified messages table. Recording + transcription
     // arrive in later webhooks and update this row via twilio_sid.
@@ -1640,7 +1663,7 @@ router.post('/voice', async (req, res) => {
     // intentional.
     const greetingUrl = greetingUrlForVoiceReentry(screenReentry, req);
     const screenTwiml = await resolvePreconnectScreenTwiML({
-      silentVoicemailRoute, screenReentry, screenDecision, callSid: CallSid,
+      silentVoicemailRoute, screenReentry, screenDecision, smartReason, callSid: CallSid,
       callStatus: CallStatus, from: From, greetingUrl, numberConfig, body: req.body, query: req.query,
     });
     if (screenTwiml) return res.type('text/xml').send(screenTwiml);
@@ -5392,16 +5415,16 @@ function buildSilentVoicemailTwiML({ greetingUrl, numberConfig = null } = {}) {
   return silentTwiml.toString();
 }
 
-function silentVoicemailOutcomeFields(silentVoicemailRoute, existing = null) {
-  if (!silentVoicemailRoute) return {};
+function silentVoicemailOutcomeFields(silentVoicemailRoute, existing = null, screenDecision = null) {
+  if (!silentVoicemailRoute && screenDecision !== 'voicemail') return {};
   return {
     ...(!existing?.answered_by ? { answered_by: 'voicemail' } : {}),
     ...(!existing?.call_outcome ? { call_outcome: 'voicemail' } : {}),
   };
 }
 
-function fireRingScreenPop(callSid, silentVoicemailRoute) {
-  if (silentVoicemailRoute) return;
+function fireRingScreenPop(callSid, silentVoicemailRoute, screenDecision = null) {
+  if (silentVoicemailRoute || screenDecision === 'voicemail') return;
   void require('../services/call-screen-pop')
     .notifyInboundCallScreenPop({ callSid, stage: 'ring' })
     .catch((err) => logger.warn(`[call-screen-pop] ring notify skipped: ${err?.code || err?.name || 'error'}`));
@@ -5470,10 +5493,14 @@ async function resolvePreconnectPassedTwiML({ callSid, callStatus, from, greetin
 }
 
 async function resolvePreconnectScreenTwiML({
-  silentVoicemailRoute, screenReentry, screenDecision, callSid, callStatus, from, greetingUrl, numberConfig, body, query,
+  silentVoicemailRoute, screenReentry, screenDecision, smartReason = null, callSid, callStatus, from, greetingUrl, numberConfig, body, query,
 }) {
   if (silentVoicemailRoute) {
     logger.info(`[spam-block] silent_voicemail for ${maskPhone(from)} (${maskSid(callSid)}) — routing directly to Waves voicemail`);
+    return buildSilentVoicemailTwiML({ greetingUrl, numberConfig });
+  }
+  if (screenDecision === 'voicemail') {
+    logger.info(`[preconnect-screen] voip_stir_c voicemail for ${maskPhone(from)} (${maskSid(callSid)}) — routing directly to Waves voicemail`);
     return buildSilentVoicemailTwiML({ greetingUrl, numberConfig });
   }
   if (screenReentry === 'failed') {
@@ -5483,7 +5510,8 @@ async function resolvePreconnectScreenTwiML({
     return resolvePreconnectPassedTwiML({ callSid, callStatus, from, greetingUrl, numberConfig, body, query });
   }
   if (screenDecision === 'gate') {
-    const voiceKey = require('../config/feature-gates').callScreenVoiceKeyLive();
+    // prior_spam callers stay strictly $0 DTMF-only (never incur Gather 2.0 STT spend).
+    const voiceKey = smartReason !== 'prior_spam' && require('../config/feature-gates').callScreenVoiceKeyLive();
     logger.info(`[preconnect-screen] challenging unknown caller ${maskPhone(from)} (${maskSid(callSid)}, voiceKey=${voiceKey})`);
     return buildPreconnectChallengeTwiML(numberConfig, { voiceKey });
   }
@@ -5516,6 +5544,7 @@ router._test = {
   resolvePreconnectScreenTwiML,
   requireSignedVoiceKeyCallback,
   buildSilentVoicemailTwiML,
+  silentVoicemailOutcomeFields,
   callStatusMetadataPatch,
   isPreconnectScreenAbandoned,
   preconnectOpening,

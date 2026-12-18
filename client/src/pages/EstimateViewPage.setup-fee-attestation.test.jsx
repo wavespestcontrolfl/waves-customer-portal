@@ -28,7 +28,7 @@ describe('EstimateViewPage setup-fee promise attestation', () => {
     // A consent / billing refusal clears it: the refetched /data decides again.
     expect(src).toMatch(/if \(body\.code === 'CONSENT_VARIANT_STALE' \|\| body\.code === 'ACCEPT_BILLING_CHANGED'\) \{[\s\S]{0,2400}setSetupFeePromiseOverride\(null\);\s*recurringCardSetupIntentIdRef\.current = null;/);
     expect(src).toMatch(/const setupFeeServerAnswer = setupFeePromiseOverride\?\.key === afterVisitSelectionKey \? setupFeePromiseOverride\.value : null;/);
-    expect(src).toMatch(/const setupFeePromiseEnabled = setupFeeServerAnswer \?\? !!data\?\.recurringCardPolicy\?\.setupFeeAfterFirstVisit;/);
+    expect(src).toMatch(/const setupFeePromiseEnabled = setupFeeServerAnswer \?\? !!effectiveRecurringCardPolicy\?\.setupFeeAfterFirstVisit;/);
     expect(src).toMatch(/enabled: setupFeePromiseEnabled,/);
     // Both payment-option surfaces read the same override-aware value.
     expect(src.match(/setupFeeAfterFirstVisit=\{setupFeePromiseEnabled\}/g)).toHaveLength(2);

@@ -28,6 +28,8 @@ const DATA_HYGIENE_AGENT_ACTOR_ID = '0d0c4979-b8b8-5a37-a82b-5a7d8f7a7c2f';
  * across callers. `auditTerminalHandoffMint` below is the template.
  * Grep `audit*` before writing a new raw recordAuditEvent().
  */
+const { attachPortalActorMetadata } = require('./portal-actor-context');
+
 async function recordAuditEvent({
   actor_type,
   actor_id = null,
@@ -46,7 +48,7 @@ async function recordAuditEvent({
     action,
     resource_type,
     resource_id,
-    metadata,
+    metadata: attachPortalActorMetadata(metadata),
     ip_address,
     user_agent,
   };

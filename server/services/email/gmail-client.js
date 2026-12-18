@@ -165,6 +165,8 @@ function parseMessage(msg) {
     // RFC Message-ID — required (with In-Reply-To/References) for a reply
     // draft to join the source thread.
     message_id: getHeader('Message-ID') || null,
+    in_reply_to: getHeader('In-Reply-To'),
+    has_references: Boolean(getHeader('References')),
     reply_to: replyTo,
     reply_to_invalid: replyToInvalid,
     // RFC 8058 one-click consent — POST is only allowed when the sender

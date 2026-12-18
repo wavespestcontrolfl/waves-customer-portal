@@ -2665,6 +2665,32 @@ async function summarizePriorCall(contactPhone, currentCallId = null, conn = db,
   }
 }
 
+async function summarizeKnownCallerWithPropertyCount(customer) {
+  const summary = summarizeKnownCaller(customer);
+  if (!summary || !customer?.id) return summary;
+  try {
+    const row = await db('customer_properties').where({ customer_id: customer.id, active: true }).count('* as n').first();
+    const n = Number(row?.n);
+    if (Number.isFinite(n) && n > 0) {
+      summary.propertyCount = n;
+    } else if (n === 0 && summary.addressLine1) {
+      const anyRow = await db('customer_properties').where({ customer_id: customer.id }).first('id');
+      summary.propertyCount = anyRow ? null : 1;
+    } else {
+      summary.propertyCount = null;
+    }
+  } catch {
+    summary.propertyCount = null;
+  }
+  return summary;
+}
+
+function persistedKnownCallerPropertyCount(call) {
+  const av = parseJsonObjectSafe(call?.ai_validation);
+  const n = av?.known_caller_property_count;
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 // Short, PII-light caller hint for the extraction prompt. Returns null when the
 // inbound number doesn't map to a single known customer.
 function summarizeKnownCaller(customer) {
@@ -3301,6 +3327,7 @@ function failOpenKnownCustomer(knownCaller) {
     addressLine2: knownCaller.addressLine2 || null,
     addressCity: knownCaller.addressCity || null,
     addressZip: knownCaller.addressZip || null,
+    ...(Number.isFinite(knownCaller.propertyCount) ? { propertyCount: knownCaller.propertyCount } : {}),
   };
 }
 
@@ -3390,8 +3417,21 @@ function auditCommercialAssessmentOptions({ call, gates, transcript, extracted, 
   };
 }
 
+function knownCallerPropertyCountForAudit(knownCaller) {
+  return Number.isFinite(knownCaller?.propertyCount) ? knownCaller.propertyCount : null;
+}
+
+function applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount }) {
+  if (!knownCaller) return;
+  const verdict = onFileAddressVerdict !== undefined ? onFileAddressVerdict : persistedOnFileAddressVerdict(call);
+  applyOnFileAddressVerdict(knownCaller, verdict);
+  const replayCount = propertyCount !== undefined ? propertyCount : persistedKnownCallerPropertyCount(call);
+  if (Number.isFinite(replayCount) && replayCount > 0) knownCaller.propertyCount = replayCount;
+}
+
 function buildFailOpenRoutingContext({
   call = {}, customer = null, contactPhone = null, failOpenEnabled = false, onFileAddressVerdict = undefined,
+  propertyCount = undefined,
   unclearServiceAssessmentEnabled = false,
   // The transcript the routing decision is grounded in (default: the row's
   // own); `gates` lets a test inject the gate reads.
@@ -3405,10 +3445,7 @@ function buildFailOpenRoutingContext({
   // A new lead's trust comes from the verdict production persisted for this
   // call (ai_validation.on_file_address_validation), never from a fresh
   // network call and never from stored columns (codex #4685 r2 P1).
-  if (knownCaller) {
-    const verdict = onFileAddressVerdict !== undefined ? onFileAddressVerdict : persistedOnFileAddressVerdict(call);
-    applyOnFileAddressVerdict(knownCaller, verdict);
-  }
+  applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount });
   return {
     knownCaller,
     options: {
@@ -13540,7 +13577,7 @@ const CallRecordingProcessor = {
           ? await db('customers').where({ id: customerLinkOverride.customer_id }).whereNull('deleted_at').first()
           : null)
         : await findCustomerForCallContact(contactPhone, {});
-      knownCaller = summarizeKnownCaller(knownCustomer);
+      knownCaller = await summarizeKnownCallerWithPropertyCount(knownCustomer);
       knownCallerLastNameOnFile = !!knownCustomer
         && !require('./call-commitments').isMissingName(knownCustomer.last_name);
     } catch (e) {
@@ -26187,7 +26224,7 @@ const CallRecordingProcessor = {
         // The on-file address verdict this pass judged a new lead by (null
         // when none was needed) — replayed by buildFailOpenRoutingContext so
         // the offline audits mirror the live lane (codex #4685 r2 P1).
-        on_file_address_validation: knownCaller?.onFileAddressVerdict || null,
+        on_file_address_validation: knownCaller?.onFileAddressVerdict || null, known_caller_property_count: knownCallerPropertyCountForAudit(knownCaller),
         errors: v2Result.errors || null,
         generated_at: new Date().toISOString(),
       };

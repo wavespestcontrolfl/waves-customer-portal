@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ChevronDown, LogOut, Moon, Pin, Search, Sparkles, Sun } from 'lucide-react';
 import { Button, Switch, UiSurface } from '../ui';
@@ -28,8 +28,9 @@ export function WorkspaceLink({ item, children, active, onNavigate, source = 'si
     }}>{children || item.label}</Link>;
 }
 
-export function WorkspaceGroup({ group, onNavigate, unreadCount, source = 'sidebar' }) {
+export function WorkspaceGroup({ group, hint, onNavigate, unreadCount, source = 'sidebar' }) {
   const panelId = useId();
+  const section = useRef(null);
   const { expanded, toggleGroup, selection } = useAdminNavigation();
   // Always-open groups (Daily) render their items directly as one-click rows
   // with icons so core screens never sit behind a chevron.
@@ -48,20 +49,30 @@ export function WorkspaceGroup({ group, onNavigate, unreadCount, source = 'sideb
   const children = group.items.filter((item) => item.id !== group.target?.id);
   const hasChildren = children.length > 0;
   const isExpanded = hasChildren && Boolean(expanded[group.id]);
+  const toggle = () => {
+    toggleGroup(group.id);
+    // Reveal the newly opened phone links, never scroll on saved-state restoration.
+    if (hint && !isExpanded) {
+      requestAnimationFrame(() => section.current?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' }));
+    }
+  };
   const isActive = selection.groupId === group.id;
   const Icon = group.icon;
-  const label = <><Icon size={18} strokeWidth={1.75} className="shrink-0" aria-hidden /><span className="min-w-0 flex-1">{group.label}</span>
+  const description = hint ? { 'aria-label': group.label, 'aria-describedby': panelId + '-hint' } : {};
+  const label = <><Icon size={18} strokeWidth={1.75} className="shrink-0" aria-hidden /><span className="min-w-0 flex-1">{group.label}
+      {hint && <span id={panelId + '-hint'} className="office-menu-hint">{hint}</span>}
+    </span>
     {group.id === 'communications' && <UnreadPill count={unreadCount} />}</>;
   const expansion = <ChevronDown size={16} aria-hidden className={cn('shrink-0 transition-transform', isExpanded && 'rotate-180')} />;
-  return <div>
+  return <div ref={section} className="admin-workspace-group">
     <div className={cn('flex items-stretch rounded-[10px]', isActive && 'admin-nav-group-active')}>
       {group.target ? <WorkspaceLink item={group.target} active={isActive && selection.itemId === group.target.id} onNavigate={onNavigate} source={source}>
         {label}
-      </WorkspaceLink> : <Button variant="ghost" className={rowClass} aria-expanded={isExpanded} aria-controls={panelId} onClick={() => toggleGroup(group.id)}>
+      </WorkspaceLink> : <Button variant="ghost" className={rowClass} {...description} aria-expanded={isExpanded} aria-controls={panelId} onClick={toggle}>
         {label}{expansion}
       </Button>}
       {group.target && hasChildren && <Button variant="ghost" aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${group.label}`} aria-expanded={isExpanded} aria-controls={panelId}
-        onClick={() => toggleGroup(group.id)} className="shrink-0 !px-2 min-w-[36px] max-lg:min-w-11 [@media(any-pointer:coarse)]:min-w-11">{expansion}</Button>}
+        onClick={toggle} className="shrink-0 !px-2 min-w-[36px] max-lg:min-w-11 [@media(any-pointer:coarse)]:min-w-11">{expansion}</Button>}
     </div>
     {hasChildren && <div id={panelId} hidden={!isExpanded} className="admin-nav-children ml-6 border-l border-zinc-200 pl-2">
       {children.map((item) => <WorkspaceLink key={item.id} item={item} active={selection.itemId === item.id} onNavigate={onNavigate} source={source} className="!px-2" />)}

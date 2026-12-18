@@ -65,6 +65,7 @@ const { CUSTOMER_STAGES, whereLiveCustomer } = require('./customer-stages');
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('./pest-pressure/first-visit');
 const { planOfferOf, samePlanOffer } = require('./plan-offer-estimate');
 const { undeliveredSelfServeSql, isUndeliveredSelfServe } = require('./self-serve-estimates');
+const { planOfferCrossQueueGuard } = require('./followup-emails-auto');
 
 // The catalog keys of the two one-time jobs the offer follows by default (owner 2026-11-19: pest and roach only).
 const JOB_SERVICE_KEYS = ['one_time_pest_control', 'cockroach_control'];
@@ -1142,7 +1143,8 @@ async function handoffGuard(trx, { customer, jobId, estimateId, now, deps, accou
   return (await offerEstimateGuard(trx, { customer, jobId, estimateId, now, deps }))
     || (accountGuard ? await accountGuard(trx) : null)
     || (await autoPayGuard(trx, { customer, now, deps }))
-    || optedOutGuard(trx, { customer, deps });
+    || (await optedOutGuard(trx, { customer, deps }))
+    || planOfferCrossQueueGuard(trx, customer.email, now);
 }
 
 // The plan-start accept's bar at the reminder's handoff, on the handoff's transaction: a plan rate or tier added
@@ -1181,7 +1183,9 @@ async function optedOutGuard(trx, { customer, deps }) {
 // later morning, never "offered". `reserved` is a send in flight, or one a crash left: the ledger settles it on
 // a later morning. Any other row (sent) is the offer.
 // The handoff's own refusals (boundaryGuard): the job is held, whatever the ledger settled the row as.
-const HANDOFF_HOLDS = ['OFFER_ESTIMATE_GONE', 'OFFER_GATE_OFF', 'AUTOPAY_PAUSED', 'AUTOPAY_OFF', 'NO_CUSTOMER', 'ACCOUNT_CHANGED'];
+const HANDOFF_HOLDS = [
+  'OFFER_ESTIMATE_GONE', 'OFFER_GATE_OFF', 'AUTOPAY_PAUSED', 'AUTOPAY_OFF', 'NO_CUSTOMER', 'ACCOUNT_CHANGED', 'CROSS_QUEUE_COOLDOWN',
+];
 const EARLIER_ATTEMPT = Object.freeze({ skipped: 'send_dropped', reserved: 'send_in_flight' });
 async function settleOfferSend(out, { deps }) {
   if (HANDOFF_HOLDS.includes(out.reason)) return { verdict: 'held', reason: out.reason.toLowerCase() };
@@ -1245,7 +1249,8 @@ async function mintAndSend(ctx, option) {
     // The address the payload was built for: the ledger refuses the send if the customer's address changed.
     expectedRecipientEmail: customer.email,
     guard: async (trx) => (await offeredBeforeGuard(trx, { customerId: customer.id, jobId: job.id, now }))
-      || optedOutGuard(trx, { customer, deps }),
+      || (await optedOutGuard(trx, { customer, deps }))
+      || planOfferCrossQueueGuard(trx, customer.email, now),
     boundaryGuard: (trx) => handoffGuard(trx, { customer, jobId: job.id, estimateId: minted.estimateId, now, deps }),
     // linkEstimateId: provenance only (email_messages.estimate_id), the estimate this email links to.
     template: { templateKey: OFFER_TEMPLATE, payload, categories: [OFFER_CATEGORY], linkEstimateId: minted.estimateId },
@@ -1603,7 +1608,7 @@ async function reminderJob(job, { now, deps }) {
     idempotencyKey: reminderKey(job.id),
     now,
     expectedRecipientEmail: customer.email,
-    guard: (trx) => optedOutGuard(trx, { customer, deps }),
+    guard: async (trx) => (await optedOutGuard(trx, { customer, deps })) || planOfferCrossQueueGuard(trx, customer.email, now),
     boundaryGuard: (trx) => handoffGuard(trx, {
       customer, jobId: job.id, estimateId: estimate.id, now, deps, accountGuard: (handoff) => acceptGuard(handoff, { estimate, deps }),
     }),

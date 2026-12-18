@@ -291,12 +291,13 @@ const DEFAULTS = Object.freeze({
   // stays on Flash while the other photo lanes run Argon. Argon took 48-64 s per
   // 4-photo read against the 70 s lawn budget and timed out on 1 of 3.
   GEMINI_LAWN_ASSESSMENT: 'gemini-3.8-flash',
-  // Service-report photo analysis & captions across all non-lawn service lines
-  // (admin-dispatch.js photo-analysis/draft, laneId 'photo_scoring'). Owner
-  // ruling 2026-12-16: standardize ALL service report photos on the Dec 15 Lawn
-  // bake-off stack — Gemini 4 Neon primary (30s cap -> 3.8 Flash retry) ->
-  // GPT-6.2 Sol backup, off MODEL_GEMINI_VISION so estimate/Photo-ID lanes stay
-  // independent. Override with MODEL_GEMINI_REPORT_PHOTOS.
+  // Service-report photo analysis across all non-lawn service lines
+  // (admin-dispatch.js photo-analysis/draft, laneId 'photo_scoring';
+  // tree-shrub-assessment.js, laneId 'tree_shrub'). Owner rulings 2026-12-16
+  // & 2026-12-18 ("go neon"): standardize ALL service report photos on the
+  // Dec 15 Lawn bake-off stack — Gemini 4 Neon primary (30s cap -> 3.8 Flash
+  // retry) -> GPT-6.2 Sol backup, off MODEL_GEMINI_VISION so estimate/Photo-ID
+  // lanes stay independent. Override with MODEL_GEMINI_REPORT_PHOTOS.
   GEMINI_REPORT_PHOTOS: 'gemini-4-neon',
   // Call sound check (owner 2026-11-25 "both"): the one lane where a model
   // LISTENS to a call recording (caller mood, talk-over, rushed answers, risky
@@ -333,6 +334,9 @@ const DEFAULTS = Object.freeze({
   // answers. Cloudflare publishes no dated ids, so the pin is the id itself
   // plus the model the provider reports serving, recorded on every ledger row.
   CLOUDFLARE_CLEF: 'clef-flash',
+  // Google Gemini Decision API (v1beta/decisions): calibrated yes/no, choice,
+  // and rubric scoring with zero output tokens ($0.10/1M input).
+  GEMINI_DECISION: 'gemini-decision-2',
 });
 
 const FLAGSHIP  = process.env.MODEL_FLAGSHIP  || DEFAULTS.FLAGSHIP;
@@ -419,6 +423,9 @@ const TYPESAFE_JEV = process.env.MODEL_TYPESAFE_JEV || DEFAULTS.TYPESAFE_JEV;
 // Cloudflare Clef typed-decision model (ROUTES.typedDecisionClef): a second
 // provider for the same decision packages. clef-flash (9B) or clef (27B).
 const CLOUDFLARE_CLEF = process.env.MODEL_CLOUDFLARE_CLEF || DEFAULTS.CLOUDFLARE_CLEF;
+// Google Gemini Decision API model (ROUTES.geminiDecision): calibrated choice/noul/score
+// with zero output tokens (used by GATE_EMAIL_DECISION_ROUTER).
+const GEMINI_DECISION = process.env.MODEL_GEMINI_DECISION || DEFAULTS.GEMINI_DECISION;
 
 const OPENAI_BALANCED      = process.env.MODEL_OPENAI_BALANCED
   || process.env.MODEL_OPENAI_BEST
@@ -620,6 +627,9 @@ const MODEL_CATALOG = {
   // shapes as Jev. Never a text or vision picker option.
   'clef-flash': { label: 'Cloudflare Clef-flash', provider: 'cloudflare', caps: ['decision'], status: 'current' },
   'clef': { label: 'Cloudflare Clef', provider: 'cloudflare', caps: ['decision'], status: 'current' },
+  // Google Gemini Decisions API: calibrated decision-only models (0 output tokens).
+  'gemini-decision-2': { label: 'Gemini Decision 2', provider: 'gemini', caps: ['decision'], status: 'current' },
+  'gemini-decision-1': { label: 'Gemini Decision 1', provider: 'gemini', caps: ['decision'], status: 'current' },
   'muse-spark-1.3': { label: 'Muse Spark 1.3', provider: 'unknown', caps: ['text'], status: 'unavailable' },
 };
 
@@ -673,6 +683,9 @@ const ROUTES = Object.freeze({
   // beside Jev for comparison. Single-leg like typedDecision; dark behind
   // GATE_TYPED_DECISIONS_CLEF (which also needs GATE_TYPED_DECISIONS).
   typedDecisionClef: Object.freeze({ provider: PROVIDER.CLOUDFLARE, model: CLOUDFLARE_CLEF }),
+  // Google Gemini Decisions API (v1beta/decisions): single-leg calibrated
+  // choice/noul/score decisions (0 output tokens). Never a TEXT_POLICIES leg.
+  geminiDecision: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_DECISION }),
   // Call sound check (owner 2026-11-25 "both", call-sound-check.js): the model
   // hears the call recording (the payload's `audio`). Single leg, no automatic
   // fallback: only the Gemini leg of llm/call.js takes audio, and a miss
@@ -819,6 +832,16 @@ const TEXT_POLICIES = Object.freeze({
     // provider backup (same OpenAI leg as lawnVisitAssessment). Runs on its own
     // selector MODEL_GEMINI_REPORT_PHOTOS so estimate/Photo-ID lanes stay on
     // MODEL_GEMINI_VISION.
+    primary: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_REPORT_PHOTOS }),
+    fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_LAWN_ASSESSMENT }),
+  }),
+  treeShrubAssessment: Object.freeze({
+    name: 'treeShrubAssessment',
+    // Tree & Shrub visit photo health scoring (tree-shrub-assessment.js, laneId
+    // 'tree_shrub'). Owner ruling 2026-12-18 ("go neon"): standardize alongside
+    // Lawn and photoCaptions on Gemini 4 Neon primary (30s cap -> Gemini 3.8
+    // Flash retry) with GPT-6.2 Sol cross-provider backup, off
+    // MODEL_GEMINI_VISION so estimate/Photo-ID lanes stay independent.
     primary: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_REPORT_PHOTOS }),
     fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_LAWN_ASSESSMENT }),
   }),
@@ -1023,6 +1046,7 @@ module.exports = {
   SMS_OPERATIONAL_ACTIONS,
   TYPESAFE_JEV,
   CLOUDFLARE_CLEF,
+  GEMINI_DECISION,
   OPENAI_SMS_DRAFT,
   OPENAI_EVENTS_INGEST,
   OPENAI_EVENTS_EDITORIAL,

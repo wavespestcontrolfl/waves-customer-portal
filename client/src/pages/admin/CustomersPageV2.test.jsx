@@ -129,6 +129,41 @@ function VerifiedDirectory({ remountable = false }) {
 }
 
 describe('CustomersPageV2 workflow state', () => {
+  it('keeps one phone toolbar through search, sort, reset and rotation without a second list read', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+    const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/admin/customers?'));
+    render(<MemoryRouter initialEntries={['/admin/customers']}><VerifiedDirectory /></MemoryRouter>);
+    const controls = within(screen.getByRole('region', { name: 'Customers controls' }));
+    const field = controls.getByRole('searchbox', { name: 'Customers search' });
+    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
+    expect(screen.queryByRole('button', { name: 'Directory' })).toBeNull();
+    expect(controls.getByRole('button', { name: 'Add Customer' })).toBeVisible();
+    expect(controls.getByText('1 result')).toBeVisible();
+    const options = controls.getByRole('button', { name: 'List options' });
+    expect(options).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(options);
+    expect(controls.getByRole('button', { name: /Columns/ })).toBeVisible();
+    expect(reads()).toHaveLength(1);
+    fireEvent.change(controls.getByLabelText('Customers sort'), { target: { value: 'desc' } });
+    await waitFor(() => expect(String(reads().at(-1)[0])).toContain('order=desc'));
+    fireEvent.click(options);
+    field.focus();
+    fireEvent.change(field, { target: { value: 'Avery' } });
+    expect(field).toHaveFocus();
+    expect(controls.queryByText('1 result')).toBeNull();
+    await waitFor(() => expect(String(reads().at(-1)[0])).toContain('search=Avery'));
+    fireEvent.click(controls.getByRole('button', { name: 'Reset filters' }));
+    expect(field).toHaveValue('');
+    await controls.findByText('1 result');
+    vi.stubGlobal('innerWidth', 1200);
+    fireEvent(window, new Event('resize'));
+    expect(screen.getByRole('button', { name: 'Directory' })).toBeVisible();
+    expect(screen.getAllByRole('button', { name: 'Add Customer' })).toHaveLength(1);
+    expect(screen.getAllByText('1 result')).toHaveLength(1);
+    expect(reads()).toHaveLength(4);
+  });
+
   it('opens the directory next tick once and still debounces typing', async () => {
     vi.useFakeTimers();
     try {

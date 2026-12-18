@@ -253,12 +253,145 @@ jest.setTimeout(30000);
     expect(lookupSpy).not.toHaveBeenCalled();
   });
 
-  test('storedSmartDecision replays persisted smart challenge and returns false when absent', async () => {
+  test('storedSmartDecision replays persisted smart challenge or voicemail route and returns false when absent', async () => {
     await insertCall({
       twilio_call_sid: 'CA_SMART_STORED',
       metadata: { preconnect_screen: 'gated', preconnect_screen_smart: 'gated', preconnect_screen_reason: 'live_voip' },
     });
-    await expect(storedSmartDecision('CA_SMART_STORED')).resolves.toEqual({ gated: true, reason: 'live_voip' });
-    await expect(storedSmartDecision('CA_SMART_ABSENT')).resolves.toEqual({ gated: false, reason: null });
+    await insertCall({
+      twilio_call_sid: 'CA_SMART_VOICEMAIL',
+      metadata: { spam_route: 'silent_voicemail', preconnect_screen_smart: 'voicemail', preconnect_screen_reason: 'voip_stir_c' },
+    });
+    await expect(storedSmartDecision('CA_SMART_STORED')).resolves.toEqual({ gated: true, routeVoicemail: false, reason: 'live_voip' });
+    await expect(storedSmartDecision('CA_SMART_VOICEMAIL')).resolves.toEqual({ gated: false, routeVoicemail: true, reason: 'voip_stir_c' });
+    await expect(storedSmartDecision('CA_SMART_ABSENT')).resolves.toEqual({ gated: false, routeVoicemail: false, reason: null });
+  });
+
+  test('number-level confirmed-spam veto revokes remembered bypass without extra paid Lookups, while a real silent_voicemail message still earns trust', async () => {
+    // Scenario 1: caller left a >10s voicemail on call 1 (not spam), then talked 60s on call 2
+    // and was classified vendor_logged / spam -> MUST NOT bypass screening and MUST NOT trigger a paid Lookup.
+    const spamRepeat = '+12125550170';
+    const lookupSpy = jest.spyOn(lineTypeValidator, 'lookupLineType').mockResolvedValue('mobile');
+    await insertCall({
+      twilio_call_sid: 'CA_SPAM_REPEAT_VM',
+      from_phone: spamRepeat,
+      answered_by: 'voicemail',
+      disposition: 'voicemail_processed',
+      processing_status: 'voicemail',
+      recording_duration_seconds: 45,
+      recording_sid: 'RE_SPAM_REPEAT_VM',
+      transcription_status: 'completed',
+      transcription: 'Hello, calling about an online directory listing offer.',
+      metadata: {},
+    });
+    await insertCall({
+      twilio_call_sid: 'CA_SPAM_REPEAT_FLAG',
+      from_phone: spamRepeat,
+      answered_by: 'human',
+      disposition: 'vendor_logged',
+      processing_status: 'spam',
+      metadata: {
+        forward_acceptance: { accepted_at: daysAgo(1).toISOString() },
+        ended_at: new Date(daysAgo(1).getTime() + 60_000).toISOString(),
+      },
+    });
+    // Without a phone_line_types cache row, prior_spam fires ($0) and skips live Lookup v2.
+    await expect(evaluateSmartScreen({ from: spamRepeat, to: LINE_A, voipLookupOn: true }))
+      .resolves.toEqual({ bypassed: false, hit: true, reason: 'prior_spam' });
+    expect(lookupSpy).not.toHaveBeenCalled();
+
+    // With cached nonFixedVoip + STIR-C + out-of-area, routes straight to voicemail ($0).
+    await database('phone_line_types').insert({ phone: spamRepeat, line_type: 'nonFixedVoip', checked_at: daysAgo(2) });
+    await expect(evaluateSmartScreen({
+      from: spamRepeat, to: LINE_A, stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
+    })).resolves.toEqual({ bypassed: false, hit: true, reason: 'voip_stir_c', routeVoicemail: true });
+    expect(lookupSpy).not.toHaveBeenCalled();
+
+    // Scenario 2: a real caller routed via spam_route='silent_voicemail' (voip_stir_c)
+    // who leaves a genuine 20s spoken voicemail (NOT classified spam/vendor) STILL earns the remembered bypass.
+    const realHomeowner = '+13025550191';
+    await database('phone_line_types').insert({ phone: realHomeowner, line_type: 'nonFixedVoip', checked_at: daysAgo(1) });
+    await insertCall({
+      twilio_call_sid: 'CA_REAL_VOIP_C_VM',
+      from_phone: realHomeowner,
+      answered_by: 'voicemail',
+      disposition: 'voicemail_processed',
+      processing_status: 'processed',
+      recording_duration_seconds: 22,
+      recording_sid: 'RE_REAL_VOIP_C',
+      transcription_status: 'completed',
+      transcription: 'Hi, I need a pest control quote for my home.',
+      metadata: { spam_route: 'silent_voicemail', preconnect_screen_smart: 'voicemail', preconnect_screen_reason: 'voip_stir_c' },
+    });
+    await expect(evaluateSmartScreen({
+      from: realHomeowner, to: LINE_A, stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
+    })).resolves.toEqual({ bypassed: true, hit: false, reason: null });
+    // Scenario 3: legitimate partner or job applicant with disposition='vendor_logged'
+    // and processing_status='processed' (NOT spam) KEEPS remembered bypass.
+    const legitApplicant = '+19415550192';
+    await insertCall({
+      twilio_call_sid: 'CA_LEGIT_APPLICANT',
+      from_phone: legitApplicant,
+      answered_by: 'human',
+      disposition: 'vendor_logged',
+      processing_status: 'processed',
+      metadata: {
+        forward_acceptance: { accepted_at: daysAgo(2).toISOString() },
+        ended_at: new Date(daysAgo(2).getTime() + 90_000).toISOString(),
+      },
+    });
+    await expect(evaluateSmartScreen({
+      from: legitApplicant, to: LINE_A, stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
+    })).resolves.toEqual({ bypassed: true, hit: false, reason: null });
+
+    // Scenario 4: innocent spoof-callback victim (processing_status='spam' with
+    // metadata.spoof_callback_voicemail=true) KEEPS remembered bypass after a real conversation.
+    const spoofVictim = '+19415550193';
+    await insertCall({
+      twilio_call_sid: 'CA_SPOOF_VICTIM_VM',
+      from_phone: spoofVictim,
+      answered_by: 'voicemail',
+      processing_status: 'spam',
+      metadata: { spoof_callback_voicemail: true },
+    });
+    await insertCall({
+      twilio_call_sid: 'CA_SPOOF_VICTIM_TALK',
+      from_phone: spoofVictim,
+      answered_by: 'human',
+      processing_status: 'processed',
+      metadata: {
+        forward_acceptance: { accepted_at: daysAgo(1).toISOString() },
+        ended_at: new Date(daysAgo(1).getTime() + 60_000).toISOString(),
+      },
+    });
+    await expect(evaluateSmartScreen({
+      from: spoofVictim, to: LINE_A, stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
+    })).resolves.toEqual({ bypassed: true, hit: false, reason: null });
+
+    // Scenario 5: wrong-number caller (processing_status='spam' with disposition='wrong_number_closed')
+    // KEEPS remembered bypass after a later legitimate conversation.
+    const wrongNumberCaller = '+19415550194';
+    await insertCall({
+      twilio_call_sid: 'CA_WRONG_NUMBER_OLD',
+      from_phone: wrongNumberCaller,
+      answered_by: 'human',
+      disposition: 'wrong_number_closed',
+      processing_status: 'spam',
+      metadata: {},
+    });
+    await insertCall({
+      twilio_call_sid: 'CA_WRONG_NUMBER_REAL_TALK',
+      from_phone: wrongNumberCaller,
+      answered_by: 'human',
+      processing_status: 'processed',
+      metadata: {
+        forward_acceptance: { accepted_at: daysAgo(1).toISOString() },
+        ended_at: new Date(daysAgo(1).getTime() + 60_000).toISOString(),
+      },
+    });
+    await expect(evaluateSmartScreen({
+      from: wrongNumberCaller, to: LINE_A, stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
+    })).resolves.toEqual({ bypassed: true, hit: false, reason: null });
+    expect(lookupSpy).not.toHaveBeenCalled();
   });
 });
