@@ -222,6 +222,8 @@
  *   GATE_TECH_VISIT_TEXTS=true (owner 2026-11-26 "ALL REC" + "also include pictures they send": the technician's Visit Brief shows, for his own visit only, the texts between that visit's customer and Waves from the 7 days before the visit date up to now, with the photos the customer texted in. Texts about bills, cards and payments, texts that contain a number of 3+ digits (a gate or door code, a phone number, a house number), and every text type not on the visit allow-list, stay hidden and show only as a count; no call words, no model call. GET /:id/visit-texts answers 404 {enabled:false} and reads nothing while off. Read at call time via techVisitTextsLive(), strict 'true', dark by default; customer free text on a technician's screen needs an instant off switch, so the owner flips it. Rollback = unset.)
  *   GATE_SAME_DAY_REMINDER_DIGEST=true (owner 2026-12-18: combines 2+ eligible SMS-channel 72h or 24h appointment reminders for the same customer_id on the same ET calendar day — both multi-home landlords and same-home multi-service visits at different times or techs — into one GSM-7 list; En Route and On Site stay untouched, never merges across customer accounts, dark by default via sameDayReminderDigestLive(), $0/mo, owner flips; kill = unset)
  *   GATE_PARTNER_REFERRAL_TEXTS=true (owner 2026-12-18: enables the optional second-tap zero-customer-PII heads-up SMS to an opted-in referral partner after staff sends a customer referral text from Quick Links; dark by default via partnerReferralTextsLive(), ~$0.0083/segment on existing Twilio line, owner flips after checking A2P fit; kill = unset)
+ *   GATE_REVIEW_CHECKIN_ONETIME=true (owner 2026-12-18 "do all": switches One-Time Pest, Bee/Wasp Removal, and Final Multi-Visit review cadences from Day-0 asks to Day-3 10 AM ET no-link check-in -> Day-5 10 AM ET neutral ask on silence -> Day-8 email nudge, with deterministic 14-day max reply hold and moves One-Time Pest nurture.plan_offer FIRST_DAY from 3 to 7; dark by default via reviewCheckinOnetimeLive(), owner flips; kill = unset)
+ *   GATE_REVIEW_CHECKIN_RECURRING_PEST=true (owner 2026-12-18 "do all": switches Recurring Pest Visit 1 from Day-0 ask to Day-5 10 AM ET light no-link check-in -> Day-8 10 AM ET single neutral ask with deterministic 14-day max reply hold; Visits 2+ stay quiet with 0 check-ins; dark by default via reviewCheckinRecurringPestLive(), owner flips; kill = unset)
  *   GATE_TECH_VISIT_TEXT_PHOTOS=true (owner 2026-11-26 "also include pictures they send", needs GATE_TECH_VISIT_TEXTS too: the Visit Brief's customer texts also carry the photos the customer texted in, as signed links the server mints per request, image types only. A photo of a card or a check cannot be screened by its picture, so the photos have their own switch: on = a photo with no words shows as its image (allowed image types only, signed link only), and a photo whose caption the text screens hide stays hidden with its row; off = each text shows its words and a count of photos not shown, and no photo link is ever signed. Read at call time via techVisitTextPhotosLive(), strict 'true', dark by default; the owner flips it. Rollback = unset.)
  *   GATE_TECH_STAFF_GUARDS=true (census M12 + M6, owner 2026-10-25: (M12) an inbound text or call FROM the phone of an ACTIVE technician (technicians.employment_status 'active') is staff, like the env staff phones: a text to an office line stays in the office inbox (unread, with the owner's usual unknown-sender text forward) but gets no spam screen, estimator draft or new-prospect bell; a call keys no customer or lead and gets no missed-call text-back; a number that is also on a customer record stays a customer. Outbound sends and the owner phone set are unchanged. (M6) a technician's En Route or On Site tap on a booking the office has not reviewed no longer approves it: the tap answers 409 and ONE office notification per visit rings (Schedule, needs-you); an admin login still auto-confirms. Read at call time via techStaffGuardsLive(), strict 'true', dark by default; off = today's behavior byte for byte; rollback = unset. Sends nothing to a customer.)
  *   GATE_TECH_COST_RATES=true (L11a, owner 2026-10-26: "we need real actual calculation, this ($35) was a number I just thought". Job costing charges each visit for its own on-site minutes plus its drive minutes at its technician's worked-hour cost, and for its miles and vehicle time, when a cost card is in effect for that technician on the visit date (technician_cost_cards, vehicle_cost_cards; admin API /api/admin/cost-cards; Cost cards section on Settings > Operating costs). Read at call time via techCostRatesLive(), dark by default; exactly `true`. Off, or no card in effect = the no-card costing: loaded_labor_rate x on-job hours, and the Average Drive Time at that rate for the stop's drive. Customer prices never change. Kill switch: unset.)
@@ -9892,3 +9894,24 @@ function partnerReferralTextsLive(env = process.env) {
 }
 // GATE_PARTNER_REFERRAL_TEXTS reader, on its own line so gate PRs never conflict.
 module.exports.partnerReferralTextsLive = partnerReferralTextsLive;
+
+// GATE_REVIEW_CHECKIN_ONETIME read at CALL time (owner 2026-12-18 "do all", DARK by default).
+// Strict 'true'. Switches One-Time Pest, Bee/Wasp Removal, and Final Multi-Visit jobs to Day-3 10 AM ET
+// check-in SMS -> Day-5 10 AM ET neutral review ask -> Day-8 email nudge (~$0.13/mo Twilio SMS at ~13/mo),
+// with deterministic 14-day max reply hold, and moves One-Time Pest nurture.plan_offer FIRST_DAY 3 -> 7.
+// Owner-flip only. Kill = unset.
+function reviewCheckinOnetimeLive(env = process.env) {
+  return env.GATE_REVIEW_CHECKIN_ONETIME === 'true';
+}
+// GATE_REVIEW_CHECKIN_ONETIME reader, on its own line so gate PRs never conflict.
+module.exports.reviewCheckinOnetimeLive = reviewCheckinOnetimeLive;
+
+// GATE_REVIEW_CHECKIN_RECURRING_PEST read at CALL time (owner 2026-12-18 "do all", DARK by default).
+// Strict 'true'. Switches Recurring Pest Visit 1 to Day-5 10 AM ET light check-in SMS -> Day-8 10 AM ET
+// single neutral review ask (~$0.16/mo Twilio SMS at ~16/mo) with deterministic 14-day max reply hold;
+// Visits 2+ stay quiet. Owner-flip only. Kill = unset.
+function reviewCheckinRecurringPestLive(env = process.env) {
+  return env.GATE_REVIEW_CHECKIN_RECURRING_PEST === 'true';
+}
+// GATE_REVIEW_CHECKIN_RECURRING_PEST reader, on its own line so gate PRs never conflict.
+module.exports.reviewCheckinRecurringPestLive = reviewCheckinRecurringPestLive;
