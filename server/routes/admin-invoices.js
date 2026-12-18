@@ -728,6 +728,14 @@ router.get('/payment-notices', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+async function findLiveExactNoticeInvoice(amountCents, invoiceId) {
+  const { openSelfPayInvoicesByAmountDue, MAX_AMOUNT_CANDIDATES } = require('../services/open-balance');
+  const page = await openSelfPayInvoicesByAmountDue(amountCents);
+  const hit = page.find((r) => r.id === invoiceId);
+  if (hit || page.length < MAX_AMOUNT_CANDIDATES) return hit || null;
+  return (await openSelfPayInvoicesByAmountDue(amountCents, { invoiceId })).find((r) => r.id === invoiceId) || null;
+}
+
 // POST /payment-notices/:id/apply { invoiceId } — the operator's one-click
 // resolution of a parked notice: settle `invoiceId` through the SAME
 // recordManualPayment path the reconciler uses (Zelle tender, receipt email +
@@ -762,8 +770,8 @@ router.post('/payment-notices/:id/apply', requireAdmin, async (req, res, next) =
     // cent RIGHT NOW, and pass the payer re-resolution — a $117 notice can
     // never settle a $120 invoice, and a since-paid or since-reassigned
     // invoice is refused.
-    const { openSelfPayInvoicesByAmountDue, rowIsSelfPayDue } = require('../services/open-balance');
-    const exact = (await openSelfPayInvoicesByAmountDue(notice.amount_cents)).find((r) => r.id === invoiceId);
+    const { rowIsSelfPayDue } = require('../services/open-balance');
+    const exact = await findLiveExactNoticeInvoice(notice.amount_cents, invoiceId);
     if (!exact || !(await rowIsSelfPayDue(exact.customer_id, exact))) {
       return res.status(400).json({ error: 'Invoice is not an open self-pay invoice with exactly this amount due — pick an exact-amount invoice, or record the payment from the invoice itself' });
     }
