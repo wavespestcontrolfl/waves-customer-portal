@@ -7879,15 +7879,18 @@ with `prefers-reduced-motion`), and puts the satellite photo back when the pictu
 `walkthroughPhotos` block (owner 2026-12-18; dark-gated on `GATE_ESTIMATE_PHOTO_WALKTHROUGH`): `{ items: [{ id, serviceKey,
 sortOrder, title, finding, protocolNote, imageUrl }], preview? }`. Only reviewed (`reviewed_at IS NOT NULL`), visible
 (`visible_to_customer = true`), owner-matched (`customer_id` / `lead_changes` first-customer conversion), address-matched
-(`sameHome`), copy-sanitized items (shared `customerCopyViolations` + `containsReportAccessCode`, no dollar amounts, no
-yearly/annual wording, no fixed re-entry minutes, no banned safety/EPA/license/non-WDO termite claims, and estimate-wide
-guarantee scope enforcement) are frozen into `estimate_walkthrough_snapshots` at real provider handoff or locked monotonic
-explicit publish (`publishWalkthroughPhotos`, no SMS/email). Public reads and ordinary customer PDF downloads NEVER fall back
-to draft rows, verify holder isolation and `sameHome`, intersect frozen items against live owner-matched visible
-`estimate_walkthrough_photos` rows so hiding or deleting a photo pulls it immediately with zero broken images, and mint 24-hour
-presigned URLs from random UUID S3 keys. Only verified delivery PDF renders (`isPdfRenderPass && docRenderPin.deliveryRender === true
-&& status === 'sending'`) resolve pending eligible rows ahead of a prior snapshot so resend PDFs match the newly published link.
-Absent when gate is off or empty so all other `/data` responses stay byte-identical.
+(`sameHome`), copy-sanitized items (shared `customerCopyViolations` + `containsReportAccessCode` across both individual and
+combined caption fields, no dollar/USD amounts, no yearly/annual wording, no fixed re-entry minutes, no banned
+safety/EPA/license/non-WDO termite claims, and authoritative estimate guarantee scope enforcement) are frozen into
+`estimate_walkthrough_snapshots` at real provider handoff or locked monotonic explicit publish (`publishWalkthroughPhotos`, no
+SMS/email; clearing persists an empty `[]` snapshot watermark to preserve monotonic `delivered_at`). Public reads and ordinary
+customer PDF downloads NEVER fall back to draft rows, omit `walkthroughPhotos` completely on regulated certificate surfaces
+(`isRegulatedCertificateSurface`), verify holder isolation and `sameHome`, intersect frozen items against live owner-matched
+visible `estimate_walkthrough_photos` rows so hiding or deleting a photo pulls it immediately with zero broken images, and mint
+24-hour presigned URLs from random UUID S3 keys. Only verified delivery PDF renders (`isPdfRenderPass &&
+docRenderPin.deliveryRender === true && status === 'sending'`) resolve pending eligible rows ahead of a prior snapshot so resend
+PDFs match the newly published link. Absent when gate is off, on regulated surfaces, or empty so all other `/data` responses stay
+byte-identical.
 `/data` (the normal page load and the `?mode=pdf` document render pass alike) may carry an optional top-level
 `exclusionStudio` block (owner 2026-12-15; no gate, zero migrations): `{ version: 1, address, imageUrl|null, imageYear|null,
 imageLabel|null, frame?, runs: [{ id, kind, points, feet, source }], pins: [{ n, x, y, category, label, photoUrl? }],

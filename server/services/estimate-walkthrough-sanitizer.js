@@ -29,7 +29,7 @@ const DISALLOWED_PATTERNS = Object.freeze([
   { code: 'license_claim', label: 'license or insurance claim', re: /\b(?:jb\s*\d{4,}|fdacs\s+licens\w*|licensed\s*(?:&|and)\s*insured)\b/i },
 ]);
 
-const NON_WDO_TERMITE_RE = /\b(?:active\s+termites?|subterranean\s+termites?|drywood\s+termites?|wood[- ]?destroying\s+(?:organisms?|insects?)|wdo\s+findings?)\b/i;
+const NON_WDO_TERMITE_RE = /\b(?:termites?|wood[- ]?destroying\s+(?:organisms?|insects?)|wdo)\b/i;
 
 function parseData(raw) {
   if (!raw) return {};
@@ -107,6 +107,12 @@ function makeValidationError(message) {
   return err;
 }
 
+function combinedWalkthroughTexts(title, finding, protocolNote) {
+  const all = [title, finding, protocolNote].filter(Boolean).join(' ');
+  const titleAndProtocol = title && protocolNote && finding ? `${title} ${protocolNote}` : '';
+  return [all, titleAndProtocol].filter(Boolean);
+}
+
 function validateWalkthroughFields({ serviceKey, title, finding, protocolNote }, { requireText = false, estimateScope = 'all' } = {}) {
   const resolvedServiceKey = normalizeServiceKey(serviceKey);
   if (!resolvedServiceKey) throw makeValidationError('Unsupported service key for walkthrough photo.');
@@ -125,7 +131,13 @@ function validateWalkthroughFields({ serviceKey, title, finding, protocolNote },
     throw makeValidationError('Add a title, finding, or protocol note.');
   }
 
-  for (const [fieldName, text] of [['Title', cleaned.title], ['Finding', cleaned.finding], ['Protocol note', cleaned.protocolNote]]) {
+  const checks = [
+    ['Title', cleaned.title],
+    ['Finding', cleaned.finding],
+    ['Protocol note', cleaned.protocolNote],
+    ...combinedWalkthroughTexts(cleaned.title, cleaned.finding, cleaned.protocolNote).map((text) => ['Caption', text]),
+  ];
+  for (const [fieldName, text] of checks) {
     const verdict = findDisallowedWalkthroughReason(text, { serviceKey: resolvedServiceKey, estimateScope });
     if (!verdict.ok) throw makeValidationError(`${fieldName} contains disallowed ${verdict.label} ("${verdict.match}").`);
   }
@@ -142,7 +154,8 @@ function isWalkthroughItemSafe(item, { estimateScope = 'all' } = {}) {
   if (title.length > MAX_TITLE_CHARS || finding.length > MAX_FINDING_CHARS || protocolNote.length > MAX_PROTOCOL_NOTE_CHARS) {
     return false;
   }
-  return [title, finding, protocolNote].every((t) => findDisallowedWalkthroughReason(t, { serviceKey, estimateScope }).ok);
+  const texts = [title, finding, protocolNote, ...combinedWalkthroughTexts(title, finding, protocolNote)];
+  return texts.every((t) => findDisallowedWalkthroughReason(t, { serviceKey, estimateScope }).ok);
 }
 
 module.exports = {

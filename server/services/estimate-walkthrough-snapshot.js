@@ -250,7 +250,7 @@ async function resolvePendingBlock(liveVisibleRows, estimate, estimateScope, { p
 
 async function walkthroughPhotosDocBlock(estimate, opts = {}) {
   const { knex = db } = opts;
-  if (!walkthroughPhotosEnabled() || !estimate?.id) return {};
+  if (!walkthroughPhotosEnabled() || opts.regulatedSurface === true || !estimate?.id) return {};
   try {
     const estimateScope = deriveEstimateGuaranteeScope(estimate, opts);
     const liveVisibleRows = await knex(PHOTOS_TABLE)
@@ -276,14 +276,16 @@ async function walkthroughPhotosDocBlock(estimate, opts = {}) {
 }
 
 function walkthroughFreezeField(result) {
-  if (!result || (Number(result.publishedCount || 0) === 0 && Number(result.skippedCount || 0) === 0)) {
+  const reasons = Array.isArray(result?.skippedReasons) ? result.skippedReasons : [];
+  if (!result || (Number(result.publishedCount || 0) === 0 && Number(result.skippedCount || 0) === 0 && reasons.length === 0)) {
     return {};
   }
   return {
     walkthroughPhotos: {
+      status: result.status || 'skipped',
       publishedCount: Number(result.publishedCount || 0),
       skippedCount: Number(result.skippedCount || 0),
-      skippedReasons: Array.isArray(result.skippedReasons) ? result.skippedReasons : [],
+      skippedReasons: reasons,
     },
   };
 }

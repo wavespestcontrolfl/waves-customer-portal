@@ -181,6 +181,15 @@ postgres('estimate_walkthrough_photos against migrated PostgreSQL', () => {
     const staleOverwrite = await freezeWalkthroughPhotosForEstimate(sentEst, { deliveredAt: '2026-12-18T13:00:00Z', knex: trx });
     expect(staleOverwrite.status).toBe('skipped');
 
+    // Regulated certificate surfaces suppress walkthroughPhotos completely, even with a frozen snapshot.
+    expect(await walkthroughPhotosDocBlock(sentEst, { knex: trx, regulatedSurface: true })).toEqual({});
+    expect(await walkthroughPhotosDocBlock({ ...sentEst, status: 'sending' }, {
+      knex: trx,
+      regulatedSurface: true,
+      isPdfRenderPass: true,
+      docRenderPin: { deliveryRender: true },
+    })).toEqual({});
+
     // Explicit clear via publish persists empty snapshot watermark so older freezes cannot resurrect photos.
     await trx('estimate_walkthrough_photos').where({ id: p1.id }).update({ visible_to_customer: false });
     await trx('estimate_walkthrough_photos').where({ id: p2.id }).update({ visible_to_customer: false });

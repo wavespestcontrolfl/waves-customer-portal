@@ -53,6 +53,8 @@ describe('estimate walkthrough sanitizer', () => {
     ['fdacs license', 'Licensed & insured FL #JB351547', 'pest_control', 'all'],
     ['non-WDO termite diagnosis', 'Observed active subterranean termite tubes', 'pest_control', 'all'],
     ['plural non-WDO termite diagnosis', 'We found active termites in the attic.', 'general', 'all'],
+    ['plain termite presence statement', 'Termites are present in the attic.', 'general', 'all'],
+    ['termite activity statement', 'Termite activity observed near soffit.', 'pest_control', 'all'],
     ['plural wood-destroying organisms', 'Evidence of wood-destroying organisms along sill plate.', 'pest_control', 'all'],
     ['rodent no-contract leak', 'Month-to-month with no long-term contract', 'rodent_bait', 'all'],
     ['termite guarantee leak', 'Satisfaction guaranteed on every station', 'termite', 'all'],
@@ -92,6 +94,27 @@ describe('estimate walkthrough sanitizer', () => {
     ).ok).toBe(true);
     expect(findDisallowedWalkthroughReason('Satisfaction guaranteed on station placement.', { serviceKey: 'rodent_bait' }).ok).toBe(false);
     expect(findDisallowedWalkthroughReason('Free callbacks between quarterly checks.', { serviceKey: 'rodent_bait' }).ok).toBe(false);
+  });
+
+  test('blocks access codes split across separate caption fields', () => {
+    expect(() => validateWalkthroughFields({
+      serviceKey: 'general',
+      title: 'Gate code',
+      finding: '1234',
+      protocolNote: 'Treat perimeter along side wall.',
+    })).toThrow(/access code/i);
+    expect(isWalkthroughItemSafe({
+      serviceKey: 'general',
+      title: 'Gate code',
+      finding: '1234',
+      protocolNote: '',
+    })).toBe(false);
+    expect(isWalkthroughItemSafe({
+      serviceKey: 'general',
+      title: 'Gate code',
+      finding: 'Side yard fence',
+      protocolNote: '1234',
+    })).toBe(false);
   });
 
   test('enforces field length limits and allowed service keys', () => {
@@ -136,11 +159,34 @@ describe('estimate walkthrough gates and freeze field helper', () => {
     expect(walkthroughAiEnabled()).toBe(true);
   });
 
-  test('walkthroughFreezeField omits key when empty and reports counts/reasons when populated', () => {
+  test('walkthroughFreezeField omits key when empty and preserves storage_error and counts when populated', () => {
     expect(walkthroughFreezeField(null)).toEqual({});
-    expect(walkthroughFreezeField({ publishedCount: 0, skippedCount: 0, skippedReasons: [] })).toEqual({});
-    expect(walkthroughFreezeField({ publishedCount: 2, skippedCount: 1, skippedReasons: ['unreviewed_ai'] })).toEqual({
-      walkthroughPhotos: { publishedCount: 2, skippedCount: 1, skippedReasons: ['unreviewed_ai'] },
+    expect(walkthroughFreezeField({ status: 'disabled', publishedCount: 0, skippedCount: 0, skippedReasons: [] })).toEqual({});
+    expect(walkthroughFreezeField({
+      status: 'skipped',
+      publishedCount: 0,
+      skippedCount: 0,
+      skippedReasons: ['storage_error'],
+    })).toEqual({
+      walkthroughPhotos: {
+        status: 'skipped',
+        publishedCount: 0,
+        skippedCount: 0,
+        skippedReasons: ['storage_error'],
+      },
+    });
+    expect(walkthroughFreezeField({
+      status: 'frozen',
+      publishedCount: 2,
+      skippedCount: 1,
+      skippedReasons: ['unreviewed_ai'],
+    })).toEqual({
+      walkthroughPhotos: {
+        status: 'frozen',
+        publishedCount: 2,
+        skippedCount: 1,
+        skippedReasons: ['unreviewed_ai'],
+      },
     });
   });
 });

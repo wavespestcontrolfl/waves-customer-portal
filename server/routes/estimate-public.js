@@ -33777,7 +33777,7 @@ async function composeEstimateDataPayload(estimate, {
       // estimate was sent, shown on the county roof photo in the Waves AI card. The key is absent with no frozen copy,
       // when staff hid the points, and when the estimate has moved to another address, so those responses stay
       // byte-identical. The page prints it; the emailed document does not (EstimateProposalDocument ignores the key).
-      ...(await roofPointsDocBlock(estimate, { staffPreview: verifiedStaffPreview })), ...(await exclusionStudioDocBlock(estimate, { staffPreview: verifiedStaffPreview, isPdfRenderPass, docRenderPin })), ...(await walkthroughPhotosDocBlock(estimate, { staffPreview: verifiedStaffPreview, isPdfRenderPass, docRenderPin, noGuaranteeClaims, noEstimateWideGuarantee })),
+      ...(await roofPointsDocBlock(estimate, { staffPreview: verifiedStaffPreview })), ...(await exclusionStudioDocBlock(estimate, { staffPreview: verifiedStaffPreview, isPdfRenderPass, docRenderPin })), ...(await walkthroughPhotosDocBlock(estimate, { staffPreview: verifiedStaffPreview, isPdfRenderPass, docRenderPin, noGuaranteeClaims, noEstimateWideGuarantee, regulatedSurface: isRegulatedCertificateSurface })),
       // "No visit needed" line (owner 2026-11-22, option B): the owner's sentence, printed under the satellite photo in
       // the Waves AI card. Page load only. The key is absent on the document render pass, on an accepted, declined,
       // expired or quote-required estimate, when any service on the estimate is not one Waves prices from the measured
