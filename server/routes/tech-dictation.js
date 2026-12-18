@@ -52,8 +52,9 @@ const { normalizeSpokenMoney } = require('../utils/spoken-money');
 const { respellRecordName } = require('../utils/name-spelling');
 const { cleanupDictationTranscript } = require('../services/dictation-cleanup');
 const { formatDictationDeterministic, normalizeSmsPunctuation } = require('../utils/dictation-format');
+const { buildDictationSuggestions } = require('../utils/dictation-suggestions');
 
-const ALLOWED_CHANNELS = new Set(['sms', 'tech_note', 'general']);
+const ALLOWED_CHANNELS = new Set(['sms', 'tech_note', 'search', 'general']);
 const normalizeChannel = (v) => (ALLOWED_CHANNELS.has(String(v || '').trim()) ? String(v).trim() : 'general');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -146,25 +147,25 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
     } catch (err) { return next(err); }
   });
 
+const hasMoneyNotes = (m) => Boolean(m && (m.changes.length || m.ambiguous.length));
+const moneySignature = (m) => JSON.stringify([m.changes.map((c) => c.to), m.ambiguous.map((a) => a.heard)]);
+
+const SUGGESTION_CHANNELS = new Set(['sms', 'tech_note']);
+
 async function finalizeDictationTranscript(heard, { channel = 'general', recordName = null, cleanupContext = null } = {}) {
-  // Always inspect spoken money on the raw transcript first so warnings survive every transform.
+  if (channel === 'search') return dictationAnswer(heard, { rawText: heard, cleaned: false });
   const rawMoney = normalizeSpokenMoney(heard);
-  // Step 1 ($0 deterministic): spoken breaks, "send now" command, numbers/times/codes, GSM-7 punctuation.
   const { text: formatted, commands } = formatDictationDeterministic(heard, { channel });
-  // Step 2 (optional AI cleanup, GATE_DICTATION_CLEANUP): guarded by validateProtectedFacts() + spoken-money lock.
   const cleanupRes = await maybeCleanupTranscript(formatted, { context: cleanupContext, channel });
-  const rawMoneySig = JSON.stringify([rawMoney.changes.map((c) => c.to), rawMoney.ambiguous.map((a) => a.heard)]);
-  const cleanedMoney = normalizeSpokenMoney(cleanupRes.text);
-  const cleanedMoneySig = JSON.stringify([cleanedMoney.changes.map((c) => c.to), cleanedMoney.ambiguous.map((a) => a.heard)]);
-  const moneyChanged = (rawMoney.changes.length || rawMoney.ambiguous.length) && rawMoneySig !== cleanedMoneySig;
-  const working = moneyChanged ? formatted : cleanupRes.text;
-  const cleaned = !moneyChanged && cleanupRes.cleaned;
-  // Step 3: record first-name spelling in greetings ("Hi Sarah." -> "Hi Sara.").
-  const { text: respelled, fixes } = respellRecordName(working, recordName || {});
+  const moneyChanged = hasMoneyNotes(rawMoney) && moneySignature(rawMoney) !== moneySignature(normalizeSpokenMoney(cleanupRes.text));
+  const { text: respelled, fixes } = respellRecordName(moneyChanged ? formatted : cleanupRes.text, recordName || {});
   if (fixes.length) logger.info(`[server-dictation] record name respelled count=${fixes.length}`);
   const finalText = channel === 'sms' ? normalizeSmsPunctuation(respelled) : respelled;
-  const wasTransformed = cleaned || formatted !== heard;
-  return dictationAnswer(finalText, { rawText: heard, cleaned: wasTransformed, commands, rawMoney });
+  const cleaned = (!moneyChanged && cleanupRes.cleaned) || formatted !== heard;
+  const suggestions = SUGGESTION_CHANNELS.has(channel)
+    ? buildDictationSuggestions(finalText, { recordName, customerNames: cleanupContext?.customerNames })
+    : [];
+  return dictationAnswer(finalText, { rawText: heard, cleaned, commands, rawMoney, suggestions });
 }
 
 async function maybeCleanupTranscript(formatted, { context = null, channel = 'general' } = {}) {
@@ -178,12 +179,11 @@ async function maybeCleanupTranscript(formatted, { context = null, channel = 'ge
 
 // Suggests "$61.33" for "sixty-one thirty-three" where a money cue is next to it, and flags an amount
 // that could be $61.33 or $6,133. The heard text is never rewritten.
-function dictationAnswer(text, { rawText, cleaned = false, commands = null, rawMoney = null } = {}) {
+function dictationAnswer(text, opts = {}) {
+  const { rawText, cleaned, commands, rawMoney, suggestions } = opts;
   const finalMoney = normalizeSpokenMoney(text);
-  const money = (finalMoney.changes.length || finalMoney.ambiguous.length)
-    ? finalMoney
-    : (rawMoney || finalMoney);
-  if (money.changes.length || money.ambiguous.length) {
+  const money = hasMoneyNotes(finalMoney) ? finalMoney : (rawMoney || finalMoney);
+  if (hasMoneyNotes(money)) {
     logger.info(`[server-dictation] money changes=${money.changes.length} ambiguous=${money.ambiguous.length}`);
   }
   const out = { text, money: { changes: money.changes, ambiguous: money.ambiguous } };
@@ -192,6 +192,7 @@ function dictationAnswer(text, { rawText, cleaned = false, commands = null, rawM
     if (typeof rawText === 'string' && rawText !== text) out.rawText = rawText;
   }
   if (commands?.sendNow) out.commands = { sendNow: true };
+  if (suggestions?.length) out.suggestions = suggestions;
   return out;
 }
 

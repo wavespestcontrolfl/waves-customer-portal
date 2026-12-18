@@ -31,10 +31,38 @@ function mergeMoneyWarnings(prev, incoming) {
   return changes.length || ambiguous.length ? { changes, ambiguous } : null;
 }
 
-/** Encapsulates SMS dictation, cursor insertion, paragraph breaks, Undo, money warnings, and "send now". */
+function mergeSuggestions(prev, incoming) {
+  const list = [...(prev || []), ...(Array.isArray(incoming) ? incoming : [])];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (!item?.found || seen.has(item.found)) continue;
+    seen.add(item.found);
+    out.push(item);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
+function dropMoneyChange(prev, item) {
+  if (!prev) return null;
+  const idx = (prev.changes || []).indexOf(item);
+  const changes = idx >= 0 ? prev.changes.filter((_, i) => i !== idx) : (prev.changes || []);
+  const ambiguous = prev.ambiguous || [];
+  return changes.length || ambiguous.length ? { changes, ambiguous } : null;
+}
+
+function replaceSuggestionWord(text, found, replacement) {
+  const escaped = String(found).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(?<!\\w)${escaped}(?!\\w)`);
+  return re.test(text) ? text.replace(re, replacement) : text.replace(found, replacement);
+}
+
+/** Encapsulates SMS dictation, cursor insertion, paragraph breaks, Undo, money warnings, tap-to-fix chips, and "send now". */
 export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody, disabled = false }) {
   const [undo, setUndo] = useState(null);
   const [money, setMoney] = useState(null);
+  const [suggestions, setSuggestions] = useState([]);
   const [voiceSendConfirm, setVoiceSendConfirm] = useState(false);
 
   const insertAtCursor = useCallback((snippet, { rawSnippet = null, preserveUndo = false, moveCaret = false } = {}) => {
@@ -69,6 +97,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
   useEffect(() => {
     setUndo(null);
     setMoney(null);
+    setSuggestions([]);
     setVoiceSendConfirm(false);
   }, [selectedCustomerId, toNumber]);
 
@@ -77,6 +106,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     if (!String(msgBody || "").trim()) {
       setUndo(null);
       setMoney(null);
+      setSuggestions([]);
       setVoiceSendConfirm(false);
     }
   }, [msgBody]);
@@ -85,6 +115,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     if (text) insertAtCursor(text, { rawSnippet: meta?.rawText || null, preserveUndo: true });
     const merged = mergeMoneyWarnings(money, meta?.money);
     setMoney(merged);
+    if (meta?.suggestions?.length) setSuggestions((prev) => mergeSuggestions(prev, meta.suggestions));
     setVoiceSendConfirm(Boolean(meta?.commands?.sendNow && !merged));
   }, { dictationContext: { customerId: selectedCustomerId, phone: toNumber, channel: "sms" } });
 
@@ -92,6 +123,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     dictation,
     undo,
     money,
+    suggestions,
     voiceSendConfirm,
     insertParagraphBreak,
     breakDisabled: Boolean(disabled),
@@ -99,24 +131,16 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     dismissMoney: () => setMoney(null),
     applyMoneyChange: (c) => {
       setMsgBody((prev) => String(prev || "").replace(c.from, c.to));
-      setMoney((prev) => {
-        if (!prev) return null;
-        const idx = (prev.changes || []).indexOf(c);
-        const nextChanges = idx >= 0 ? prev.changes.filter((_, i) => i !== idx) : (prev.changes || []);
-        const nextAmb = prev.ambiguous || [];
-        return nextChanges.length || nextAmb.length ? { changes: nextChanges, ambiguous: nextAmb } : null;
-      });
+      setMoney((prev) => dropMoneyChange(prev, c));
     },
+    applySuggestion: (item, option) => {
+      setMsgBody((prev) => replaceSuggestionWord(String(prev || ""), item.found, option));
+      setSuggestions((prev) => prev.filter((s) => s.found !== item.found));
+    },
+    dismissSuggestion: (found) => setSuggestions((prev) => prev.filter((s) => s.found !== found)),
     cancelVoiceSend: () => setVoiceSendConfirm(false),
-    useRaw: () => {
-      if (undo?.rawBody) setMsgBody(undo.rawBody);
-      setUndo(null);
-    },
-    undoLast: () => {
-      if (undo) setMsgBody(undo.prevBody);
-      setUndo(null);
-      setVoiceSendConfirm(false);
-    },
+    useRaw: () => { if (undo?.rawBody) setMsgBody(undo.rawBody); setUndo(null); },
+    undoLast: () => { if (undo) setMsgBody(undo.prevBody); setUndo(null); setVoiceSendConfirm(false); },
   };
 }
 
@@ -154,15 +178,51 @@ function MoneyWarningBanner({ money, busy, onDismiss, onApply }) {
   );
 }
 
-/** Spoken-money warning, 1-tap voice "send now" confirm bar, and Undo/Raw links for SMS dictation. */
+function SuggestionChips({ suggestions, busy, onApply, onDismiss }) {
+  if (!Array.isArray(suggestions) || !suggestions.length) return null;
+  return (
+    <div className="mt-2 flex flex-col gap-1.5" data-testid="dictation-suggestion-chips">
+      {suggestions.map((item) => (
+        <div
+          key={item.found}
+          className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 bg-zinc-50 border border-zinc-200 rounded-sm text-12 text-zinc-800"
+        >
+          <span className="text-ink-secondary">Fix &ldquo;{item.found}&rdquo;:</span>
+          {item.options.map((opt) => (
+            <button
+              key={opt}
+              type="button"
+              disabled={busy}
+              onClick={() => onApply(item, opt)}
+              className="px-2 py-0.5 rounded-sm bg-white border border-zinc-300 font-medium text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
+            >
+              {opt}
+            </button>
+          ))}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onDismiss(item.found)}
+            className="ml-auto text-12 underline text-ink-tertiary hover:text-zinc-900 disabled:opacity-50"
+          >
+            Keep
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Spoken-money warning, tap-to-fix chips, 1-tap voice "send now" confirm bar, and Undo/Raw links for SMS dictation. */
 export default function SmsDictationAssist({ dict, msgBody, nameCheck, busyFlags, sendTiming = "now", onConfirmVoiceSend }) {
   const busy = Array.isArray(busyFlags) ? busyFlags.some(Boolean) : Boolean(busyFlags);
-  const { money, undo, voiceSendConfirm, dismissMoney, applyMoneyChange, cancelVoiceSend, useRaw, undoLast } = dict;
+  const { money, suggestions, undo, voiceSendConfirm, dismissMoney, applyMoneyChange, applySuggestion, dismissSuggestion, cancelVoiceSend, useRaw, undoLast } = dict;
   const showSendConfirm = Boolean(voiceSendConfirm && sendTiming === "now" && String(msgBody || "").trim() && !nameCheck?.fix);
 
   return (
     <>
       <MoneyWarningBanner money={money} busy={busy} onDismiss={dismissMoney} onApply={applyMoneyChange} />
+      <SuggestionChips suggestions={suggestions} busy={busy} onApply={applySuggestion} onDismiss={dismissSuggestion} />
       {showSendConfirm && (
         <div
           className="mt-2 px-3 py-2 bg-zinc-900 text-white rounded-sm flex items-center justify-between gap-2"

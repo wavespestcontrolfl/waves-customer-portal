@@ -150,3 +150,30 @@ export function insertDictatedText(el, text, selection) {
   el.dispatchEvent(new Event("input", { bubbles: true }));
   return { ok: true };
 }
+
+/** Restores a box's prior value after an accidental dictation (1-tap Undo in FocusedBoxMic). */
+export function restoreBoxValue(el, prevValue) {
+  if (!isBoxOpen(el) || locked(el)) return false;
+  nativeSet(el, String(prevValue ?? ""));
+  const end = el.value.length;
+  try {
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(end, end);
+  } catch {
+    /* ignore */
+  }
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  return true;
+}
+
+const SEARCH_HINT_RE = /\b(?:search|filter|find)\b/i;
+const NOTE_HINT_RE = /\b(?:note|finding|treatment|recap|comment|observation|summary)\b/i;
+
+/** Infers the dictation channel ("search" | "tech_note" | "general") from the focused box and page context. */
+export function detectDictationChannel(el, pageData) {
+  if (!el) return "general";
+  const hints = [el.getAttribute?.("name"), el.getAttribute?.("placeholder"), el.getAttribute?.("aria-label")].filter(Boolean).join(" ");
+  if (el.tagName === "INPUT" && (el.type === "search" || SEARCH_HINT_RE.test(hints))) return "search";
+  if (pageData?.appointment_id || NOTE_HINT_RE.test(hints)) return "tech_note";
+  return "general";
+}

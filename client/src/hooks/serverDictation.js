@@ -138,13 +138,15 @@ async function postClip(url, blob, durationSeconds, token, { signal, timeoutMs =
 }
 
 function parseClipAnswer(data) {
+  const d = data && typeof data === "object" ? data : {};
   const out = {
-    text: String(data?.text || "").trim(),
-    money: data?.money && typeof data.money === "object" ? data.money : null,
+    text: String(d.text || "").trim(),
+    money: d.money && typeof d.money === "object" ? d.money : null,
   };
-  if (typeof data?.rawText === "string") out.rawText = data.rawText;
-  if (data?.cleaned === true) out.cleaned = true;
-  if (data?.commands && typeof data.commands === "object") out.commands = data.commands;
+  if (typeof d.rawText === "string") out.rawText = d.rawText;
+  if (d.cleaned === true) out.cleaned = true;
+  if (d.commands && typeof d.commands === "object") out.commands = d.commands;
+  if (Array.isArray(d.suggestions) && d.suggestions.length) out.suggestions = d.suggestions;
   return out;
 }
 

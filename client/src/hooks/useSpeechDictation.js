@@ -92,12 +92,13 @@ export const CLIP_MAX_MS = 3 * 60 * 1000;
  * true while the handler runs. (Fast Complete voice fill: owner ruling
  * 2026-10-03, "always our transcriber".)
  */
-function buildTranscriptMeta({ money, rawText, cleaned, commands }) {
+function buildTranscriptMeta({ money, rawText, cleaned, commands, suggestions }) {
   const meta = {};
   if (money) meta.money = money;
   if (rawText !== undefined) meta.rawText = rawText;
   if (cleaned) meta.cleaned = true;
   if (commands) meta.commands = commands;
+  if (Array.isArray(suggestions) && suggestions.length) meta.suggestions = suggestions;
   return Object.keys(meta).length ? meta : null;
 }
 
