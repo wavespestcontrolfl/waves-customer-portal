@@ -14,13 +14,8 @@ const { customerOnAutopay, getChargeableAutopayMethod, isBankMethodType } = requ
 const { TERMINAL_SCHEDULED_SERVICE_STATUSES } = require('./scheduled-service-statuses');
 const { failedCardSmartRetryLive } = require('../config/feature-gates');
 const {
-  SOFT_DECLINE_CODES,
-  HARD_DECLINE_CODES,
-  AUDIT_ACTION_RUNG,
-  AUDIT_ACTION_PAY_LINK,
-  failedCardSmartRetryConfigFromEnv,
-  classifyFailedCardDecline,
-  evaluateFailedInvoiceRetryState,
+  SOFT_DECLINE_CODES, HARD_DECLINE_CODES, AUDIT_ACTION_RUNG, AUDIT_ACTION_PAY_LINK,
+  failedCardSmartRetryConfigFromEnv, classifyFailedCardDecline, evaluateFailedInvoiceRetryState,
 } = require('./invoice-card-smart-retry');
 
 const COLLECTIBLE_INVOICE_STATUSES = Object.freeze(['sent', 'viewed', 'overdue']);
@@ -29,24 +24,13 @@ const TERMINAL_DECLINE_CODES = Object.freeze([...HARD_DECLINE_CODES, ...SOFT_DEC
 const OFF_GATEWAY_PAID_TENDER = "p.status = 'paid' AND p.processor IS NULL AND p.stripe_charge_id IS NULL AND p.stripe_payment_intent_id IS NULL";
 const BANK_METHOD_TYPES_SQL = "'ach', 'us_bank_account', 'bank', 'bank_account'";
 const BANK_METHOD_TYPES = Object.freeze(new Set(['ach', 'us_bank_account', 'bank', 'bank_account']));
-const isBankType = (t) => (typeof isBankMethodType === 'function'
-  ? isBankMethodType(t)
-  : BANK_METHOD_TYPES.has(String(t || '').trim().toLowerCase()));
-const RECONCILIATION_FENCE_CODES = Object.freeze(new Set([
-  'STRIPE_CHARGE_IN_PROGRESS',
-  'STRIPE_AMBIGUOUS_OUTCOME',
-  'STRIPE_CHARGED_DB_FAILED',
-]));
+const isBankType = (t) => (typeof isBankMethodType === 'function' ? isBankMethodType(t) : BANK_METHOD_TYPES.has(String(t || '').trim().toLowerCase()));
+const RECONCILIATION_FENCE_CODES = Object.freeze(new Set(['STRIPE_CHARGE_IN_PROGRESS', 'STRIPE_AMBIGUOUS_OUTCOME', 'STRIPE_CHARGED_DB_FAILED']));
 
 function parseJsonObject(raw) {
   if (!raw) return {};
   if (typeof raw === 'object') return raw;
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
+  try { const parsed = JSON.parse(raw); return parsed && typeof parsed === 'object' ? parsed : {}; } catch { return {}; }
 }
 
 const isCollectibleStatus = (invoice) => Boolean(invoice)
@@ -60,14 +44,20 @@ function allAttemptsAreKnownCardDeclines(attempts) {
   ));
 }
 
+function paymentMetadataMethodTypes(meta) {
+  return [meta?.payment_method_type, meta?.payment_method, meta?.stripe_decline?.payment_method_type]
+    .map((v) => String(v || '').trim().toLowerCase())
+    .filter(Boolean);
+}
+
 function attemptCardTypeFromPayments(attempt, ownPaymentRows) {
   for (const row of ownPaymentRows || []) {
     const meta = parseJsonObject(row.metadata);
     const idMatch = meta.saved_card_attempt_id && String(meta.saved_card_attempt_id) === String(attempt.id);
     const keyMatch = attempt.idempotency_key && meta.idempotency_key && String(meta.idempotency_key) === String(attempt.idempotency_key);
     if (!idMatch && !keyMatch) continue;
-    const raw = String(meta.payment_method_type || meta.stripe_decline?.payment_method_type || '').trim().toLowerCase();
-    if (raw) return raw;
+    const types = paymentMetadataMethodTypes(meta);
+    if (types.length) return types[0];
   }
   return null;
 }
@@ -133,7 +123,7 @@ function isBlockingOwnInvoicePayment(payment) {
   const meta = parseJsonObject(payment?.metadata);
   if (meta.ambiguous_outcome === true) return true;
   if (meta.source === FAILED_CARD_SOURCE && meta.ambiguous_outcome !== false) return true;
-  return isBankType(meta.payment_method_type);
+  return paymentMetadataMethodTypes(meta).some((t) => isBankType(t));
 }
 
 async function readPaymentSignals(database, invoice) {
@@ -177,17 +167,27 @@ async function readPaymentSignals(database, invoice) {
 
 async function customerHasRetryableCard(database, customer, invoiceCustomerId, now) {
   const cust = customer || await database('customers').where({ id: invoiceCustomerId }).first();
-  if (!cust || !await customerOnAutopay(cust, { db: database, failClosed: true, now })) return false;
+  if (!cust || cust.autopay_enabled === false) return false;
+  // A temporary autopay_paused_until pause will expire and let smart retry resume;
+  // evaluate card chargeability ignoring temporary pause so we don't release early.
+  const unpaused = { ...cust, autopay_paused_until: null };
+  if (!await customerOnAutopay(unpaused, { db: database, failClosed: true, now })) return false;
   if (typeof getChargeableAutopayMethod !== 'function') return true;
-  const pm = await getChargeableAutopayMethod(cust, database, { rethrow: true, now });
+  const pm = await getChargeableAutopayMethod(unpaused, database, { rethrow: true, now });
   return Boolean(pm?.id && !isBankType(pm.method_type));
 }
 
+function activeSmartRetryCutoff(invoice, failedCardRows) {
+  if (!failedCardSmartRetryLive() || !failedCardRows.length) return null;
+  if (!invoice.scheduled_service_id && invoice.service_record_id) return null;
+  const { createdAfter } = failedCardSmartRetryConfigFromEnv();
+  return createdAfter instanceof Date && Number.isFinite(createdAfter.getTime()) ? createdAfter : null;
+}
+
 async function isSmartRetryStillPending(database, invoice, attempts, failedCardRows, pmById, { customer = null, now = new Date() } = {}) {
-  if (!failedCardSmartRetryLive()) return false;
-  const cfg = failedCardSmartRetryConfigFromEnv();
-  if (!(cfg.createdAfter instanceof Date) || !Number.isFinite(cfg.createdAfter.getTime())) return false;
-  if (!failedCardRows.length || (!invoice.scheduled_service_id && invoice.service_record_id)) return false;
+  const createdAfter = activeSmartRetryCutoff(invoice, failedCardRows);
+  if (!createdAfter) return false;
+  if (await require('./bill-by-invoice').billByInvoiceInvoice(database, invoice)) return false;
   const prepayTerm = await database('annual_prepay_terms').where({ prepay_invoice_id: invoice.id }).first('id');
   const audits = await database('audit_log')
     .where({ resource_type: 'invoice', resource_id: invoice.id })
@@ -196,16 +196,10 @@ async function isSmartRetryStillPending(database, invoice, attempts, failedCardR
     .select('id', 'action', 'created_at', 'metadata');
   const state = evaluateFailedInvoiceRetryState({
     invoice: prepayTerm ? { ...invoice, annual_prepay_term_id: prepayTerm.id } : invoice,
-    failedRows: failedCardRows,
-    auditRows: audits || [],
-    chargeAttempts: attempts,
+    failedRows: failedCardRows, auditRows: audits || [], chargeAttempts: attempts,
     chargeAttemptsById: new Map(attempts.filter((a) => a.id).map((a) => [String(a.id), a])),
     chargeAttemptsByKey: new Map(attempts.filter((a) => a.idempotency_key).map((a) => [String(a.idempotency_key), a])),
-    methodTypeById: pmById,
-    hasUnresolvedFence: false,
-    hasDeliveredFallbackEmail: false,
-    createdAfter: cfg.createdAfter,
-    now,
+    methodTypeById: pmById, hasUnresolvedFence: false, hasDeliveredFallbackEmail: false, createdAfter, now,
   });
   const pending = state.action === 'retry_charge' || (state.action === 'skip' && state.reason === 'not_due_yet');
   return pending ? customerHasRetryableCard(database, customer, invoice.customer_id, now) : false;
@@ -239,6 +233,7 @@ async function evaluateTerminalDeclineForInvoice(database, invoiceOrId, invoiceI
   const { blocked, ownPaymentRows, failedCardRows } = await readPaymentSignals(database, invoice);
   if (blocked) return false;
   const pmById = await loadPaymentMethodTypes(database, attempts, ownPaymentRows);
+  if (ownPaymentRows.some((p) => p.payment_method_id && isBankType(pmById.get(String(p.payment_method_id))))) return false;
   if (!allAttemptsConfirmedCard(attempts, ownPaymentRows, pmById)) return false;
 
   return !(await isSmartRetryStillPending(database, invoice, attempts, failedCardRows, pmById, { customer, now }));
@@ -274,57 +269,31 @@ function terminalCardDeclineHoldSql(query) {
   return query
     .whereExists(function hasTerminalCardDecline() {
       this.select(defaultDb.raw('1')).from('stripe_invoice_charge_attempts as a')
-        .whereRaw('a.invoice_id = s.invoice_id')
-        .where('a.status', 'failed')
+        .whereRaw('a.invoice_id = s.invoice_id').where('a.status', 'failed')
         .whereRaw(`LOWER(BTRIM(COALESCE(a.decline_code, ''))) IN (${placeholders})`, TERMINAL_DECLINE_CODES);
     })
     .whereNotExists(function noNonTerminalAttempt() {
       this.select(defaultDb.raw('1')).from('stripe_invoice_charge_attempts as a')
         .whereRaw('a.invoice_id = s.invoice_id')
-        .whereRaw(
-          `(a.status IS DISTINCT FROM 'failed' OR a.decline_code IS NULL OR LOWER(BTRIM(a.decline_code)) NOT IN (${placeholders}))`,
-          TERMINAL_DECLINE_CODES,
-        );
+        .whereRaw(`(a.status IS DISTINCT FROM 'failed' OR a.decline_code IS NULL OR LOWER(BTRIM(a.decline_code)) NOT IN (${placeholders}))`, TERMINAL_DECLINE_CODES);
     })
     .whereNotExists(function noUnresolvedOrphanCharge() {
       this.select(defaultDb.raw('1')).from('stripe_orphan_charges as o')
-        .whereRaw('o.invoice_id = s.invoice_id')
-        .where('o.resolved', false);
+        .whereRaw('o.invoice_id = s.invoice_id').where('o.resolved', false);
     })
     .whereNotExists(function noOwnBlockingPayment() {
       this.select(defaultDb.raw('1')).from('payments as p')
-        .join('invoices as ci', 'ci.id', 's.invoice_id')
-        .whereRaw('p.customer_id = s.customer_id')
-        .whereRaw(`(
-          p.metadata->>'invoice_id' = s.invoice_id::text
-          OR p.metadata->>'waves_invoice_id' = s.invoice_id::text
-          OR (
-            p.metadata->>'invoice_id' IS NULL AND p.metadata->>'waves_invoice_id' IS NULL
-            AND NULLIF(BTRIM(ci.invoice_number), '') IS NOT NULL
-            AND POSITION(LOWER(BTRIM(ci.invoice_number)) IN LOWER(COALESCE(p.description, ''))) > 0
-          )
-        )`)
-        .whereRaw(`(
-          (p.status IS DISTINCT FROM 'failed' AND NOT (${OFF_GATEWAY_PAID_TENDER}))
-          OR (p.status = 'failed' AND (
-            COALESCE((p.metadata->>'ambiguous_outcome')::boolean, false) = true
-            OR (p.metadata->>'source' = '${FAILED_CARD_SOURCE}' AND p.metadata->>'ambiguous_outcome' IS DISTINCT FROM 'false')
-            OR LOWER(COALESCE(p.metadata->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL})
-          ))
-        )`);
+        .join('invoices as ci', 'ci.id', 's.invoice_id').whereRaw('p.customer_id = s.customer_id')
+        .whereRaw(`(p.metadata->>'invoice_id' = s.invoice_id::text OR p.metadata->>'waves_invoice_id' = s.invoice_id::text OR (p.metadata->>'invoice_id' IS NULL AND p.metadata->>'waves_invoice_id' IS NULL AND NULLIF(BTRIM(ci.invoice_number), '') IS NOT NULL AND POSITION(LOWER(BTRIM(ci.invoice_number)) IN LOWER(COALESCE(p.description, ''))) > 0))`)
+        .whereRaw(`((p.status IS DISTINCT FROM 'failed' AND NOT (${OFF_GATEWAY_PAID_TENDER})) OR (p.status = 'failed' AND (COALESCE((p.metadata->>'ambiguous_outcome')::boolean, false) = true OR (p.metadata->>'source' = '${FAILED_CARD_SOURCE}' AND p.metadata->>'ambiguous_outcome' IS DISTINCT FROM 'false') OR LOWER(COALESCE(p.metadata->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL}) OR LOWER(COALESCE(p.metadata->>'payment_method', '')) IN (${BANK_METHOD_TYPES_SQL}) OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL}))))`);
     })
     .whereNotExists(function noCustomerInFlightPayment() {
       this.select(defaultDb.raw('1')).from('payments as p')
-        .whereRaw('p.customer_id = s.customer_id')
-        .whereIn('p.status', ['processing', 'pending']);
+        .whereRaw('p.customer_id = s.customer_id').whereIn('p.status', ['processing', 'pending']);
     });
 }
 
 module.exports = {
-  TERMINAL_DECLINE_CODES,
-  autopayHoldsInvoice,
-  invoiceHasTerminalSavedCardDecline,
-  autopayHoldsInvoiceSet,
-  terminalCardDeclineHoldSql,
+  TERMINAL_DECLINE_CODES, autopayHoldsInvoice, invoiceHasTerminalSavedCardDecline, autopayHoldsInvoiceSet, terminalCardDeclineHoldSql,
   _test: { allAttemptsAreKnownCardDeclines, invoicePaymentMatches, isBlockingOwnInvoicePayment },
 };

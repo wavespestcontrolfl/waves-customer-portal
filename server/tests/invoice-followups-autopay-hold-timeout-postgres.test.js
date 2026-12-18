@@ -78,6 +78,7 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       payer_id uuid, is_callback boolean DEFAULT false, service_type text, is_recurring boolean DEFAULT false, recurring_parent_id uuid, recurring_pattern text,
       source_estimate_id uuid, prepaid_amount numeric, prepaid_method text)`);
     await mockPg.raw('CREATE TABLE service_records (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), scheduled_service_id uuid, status text, structured_notes jsonb, created_at timestamptz NOT NULL DEFAULT now())');
+    await mockPg.raw('CREATE TABLE estimates (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), status text, bill_by_invoice boolean, estimate_data jsonb)');
     await mockPg.raw('CREATE TABLE estimate_card_holds (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), scheduled_service_id uuid, status text)');
     await mockPg.raw('CREATE TABLE appointment_card_requests (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), scheduled_service_id uuid, customer_id uuid, status text, accepted_amount numeric, selected_plan text)');
     await mockPg.raw('CREATE TABLE setup_fee_claims (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid, amount numeric)');
@@ -108,7 +109,7 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
   });
 
   beforeEach(async () => {
-    await mockPg.raw('TRUNCATE customers, invoices, annual_prepay_terms, setup_fee_claims, service_records, estimate_card_holds, appointment_card_requests, invoice_followup_sequences, stripe_invoice_charge_attempts, stripe_orphan_charges, payments, payment_methods, payment_plans, scheduled_services, customer_dunning_schedules, audit_log, fail_release, collections_flags');
+    await mockPg.raw('TRUNCATE customers, invoices, annual_prepay_terms, setup_fee_claims, service_records, estimates, estimate_card_holds, appointment_card_requests, invoice_followup_sequences, stripe_invoice_charge_attempts, stripe_orphan_charges, payments, payment_methods, payment_plans, scheduled_services, customer_dunning_schedules, audit_log, fail_release, collections_flags');
     delete process.env.GATE_AUTOPAY_HOLD_TIMEOUT;
     mockNotify.mockClear();
   });
@@ -1871,6 +1872,44 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       }
       expect(await sweep({ now })).toMatchObject({ candidates: 1, released: 1 });
       expect((await seqOf(h.invoiceId)).status).toBe('active');
+    });
+
+    test('smart retry live: temporary Auto Pay pause preserves pending smart-retry hold, while Bill-by-invoice soft decline releases', async () => {
+      process.env.GATE_FAILED_CARD_SMART_RETRY = 'true';
+      process.env.FAILED_CARD_SMART_RETRY_CREATED_AFTER = '2026-12-01T00:00:00Z';
+      const postCutoff = new Date('2026-12-05T15:00:00Z');
+      const now = new Date('2026-12-18T15:16:00Z');
+
+      // Temporarily paused customer still has smart retry waiting after pause expires -> keep hold.
+      const paused = await held({ at: now, heldDaysAgo: 10, anchorDaysAgo: 13, visitStatus: 'completed' });
+      const pausedPm = await enrollCard(paused.customerId);
+      await mockPg('customers').where({ id: paused.customerId }).update({ autopay_paused_until: '2026-12-25' });
+      await recordDecline(paused, { declineCode: 'do_not_honor', pmId: pausedPm, createdAt: postCutoff });
+
+      // Commercial Bill-by-invoice soft decline: smart retry excludes billByInvoiceInvoice -> releases cleanly.
+      const estId = randomUUID();
+      await mockPg('estimates').insert({
+        id: estId, status: 'accepted', bill_by_invoice: true,
+        estimate_data: { proposal: { enabled: true, title: 'Commercial', buildings: [{ name: 'B1', lineItems: [{ description: 'Pest', quantity: 1, unitPrice: 120, frequency: 'monthly', amount: 120 }] }], commercialTerms: { paymentTerms: 'net30' } } },
+      });
+      const bbi = await held({ at: now, heldDaysAgo: 10, anchorDaysAgo: 13, visitStatus: 'completed', visitFields: { source_estimate_id: estId } });
+      const bbiPm = await enrollCard(bbi.customerId);
+      await recordDecline(bbi, { declineCode: 'do_not_honor', pmId: bbiPm, createdAt: postCutoff });
+
+      // Subsequent failed ACH payment stored via pay-page metadata.payment_method or webhook stripe_decline.payment_method_type keeps hold.
+      const achAfterCard = await held({ at: now, heldDaysAgo: 10, anchorDaysAgo: 13, visitStatus: 'completed' });
+      const cardPm = await enrollCard(achAfterCard.customerId);
+      await recordDecline(achAfterCard, { declineCode: 'lost_card', pmId: cardPm, createdAt: postCutoff });
+      await mockPg('payments').insert({
+        customer_id: achAfterCard.customerId, status: 'failed', processor: 'stripe',
+        metadata: { invoice_id: achAfterCard.invoiceId, payment_method: 'us_bank_account' },
+        created_at: new Date(postCutoff.getTime() + DAY),
+      });
+
+      expect(await sweep({ now })).toMatchObject({ candidates: 1, released: 1 });
+      await untouched(paused);
+      await untouched(achAfterCard);
+      expect((await seqOf(bbi.invoiceId)).status).toBe('active');
     });
 
     test('smart retry live: post-cutoff soft decline missing original base_amount_cents (permanently excluded by smart retry) releases instead of holding forever', async () => {
