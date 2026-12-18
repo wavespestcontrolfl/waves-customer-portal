@@ -123,8 +123,9 @@ describe('dropUnneededCallCards', () => {
     expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'home_buyer', status: 'none' })).flags).toEqual(['quote_promised']);
     expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'other', status: 'none' })).flags).toEqual(['quote_promised']);
     expect(dropUnneededCallCards(['caller_not_authorized', 'do_not_contact_requested'], ext({ relationship: 'property_manager', status: 'none' })).flags).toEqual(['do_not_contact_requested']);
-    // If the only sibling card was itself dropped (e.g. missing_last_name on file), caller_not_authorized stays so the call is never silently lost
+    // If the only sibling card was itself dropped (e.g. missing_last_name on file) or is SMS-only (e.g. no_sms_consent_captured), caller_not_authorized stays so the call is never silently lost
     expect(dropUnneededCallCards(['caller_not_authorized', 'missing_last_name'], ext({ relationship: 'property_manager', status: 'none' }), { lastNameOnFile: true }).flags).toEqual(['caller_not_authorized']);
+    expect(dropUnneededCallCards(['caller_not_authorized', 'no_sms_consent_captured'], ext({ relationship: 'home_buyer', status: 'none' })).flags).toEqual(['caller_not_authorized', 'no_sms_consent_captured']);
     // Quote-promised requested/offered calls drop caller_not_authorized for non-tenants while keeping quote_promised
     expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'family_member', status: 'offered' })).flags).toEqual(['quote_promised']);
     expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'home_buyer', status: 'requested' })).flags).toEqual(['quote_promised']);
@@ -234,19 +235,21 @@ describe('noActionCallCards: a call that ended with nothing to do', () => {
 });
 
 describe('redundantNotConfirmedCards: zero silently lost calls (owner 2026-12-18)', () => {
-  test('drops duplicate not_confirmed card only when quote_promised or prior_complaint_unresolved survives on an unconfirmed call', () => {
-    expect(redundantNotConfirmedCards({ scheduling: { status: 'requested' } }, ['quote_promised'])).toEqual(['not_confirmed']);
-    expect(redundantNotConfirmedCards({ scheduling: { status: 'offered' } }, ['prior_complaint_unresolved'])).toEqual(['not_confirmed']);
-    expect(redundantNotConfirmedCards({ scheduling: { status: 'requested' } }, [])).toEqual([]);
-    expect(redundantNotConfirmedCards({ scheduling: { status: 'requested' } }, ['customer_email_missing'])).toEqual([]);
+  test('drops duplicate not_confirmed card only on estimate_send/complaint_escalated requested calls with matching sibling card and no separate scheduling window', () => {
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested' } }, ['quote_promised'])).toEqual(['not_confirmed']);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'complaint_escalated', scheduling: { status: 'requested' } }, ['prior_complaint_unresolved'])).toEqual(['not_confirmed']);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested' } }, [])).toEqual([]);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'lead_response_flow_triggered', scheduling: { status: 'requested' } }, ['quote_promised'])).toEqual([]);
   });
 
-  test('keeps not_confirmed on confirmed, ambiguous, reschedule, canceled, or agent-committed/caller-accepted calls', () => {
-    for (const status of ['confirmed', 'ambiguous', 'reschedule_requested', 'canceled']) {
-      expect(redundantNotConfirmedCards({ scheduling: { status } }, ['quote_promised'])).toEqual([]);
+  test('keeps not_confirmed on offered, confirmed, ambiguous, reschedule, canceled, or when a separate date/callback window or slot commitment exists', () => {
+    for (const status of ['offered', 'confirmed', 'ambiguous', 'reschedule_requested', 'canceled']) {
+      expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status } }, ['quote_promised'])).toEqual([]);
     }
-    expect(redundantNotConfirmedCards({ scheduling: { status: 'requested', agent_committed_booking: true } }, ['quote_promised'])).toEqual([]);
-    expect(redundantNotConfirmedCards({ scheduling: { status: 'offered', caller_accepted_slot: true } }, ['quote_promised'])).toEqual([]);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', requested_date_range_start: '2026-12-20' } }, ['quote_promised'])).toEqual([]);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', callback_window_start: '2026-12-20T10:00' } }, ['quote_promised'])).toEqual([]);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', agent_committed_booking: true } }, ['quote_promised'])).toEqual([]);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'complaint_escalated', scheduling: { status: 'requested', caller_accepted_slot: true } }, ['prior_complaint_unresolved'])).toEqual([]);
   });
 });
 

@@ -1033,8 +1033,6 @@ function thirdPartyCustomerOnlyCards(extraction) {
 const NON_BOOKING_REDUNDANT_AUTH_RELATIONSHIPS = new Set([
   'home_buyer', 'real_estate_agent', 'lender', 'property_manager', 'other', 'family_member', 'employee',
 ]);
-const REDUNDANT_NOT_CONFIRMED_SIBLINGS = new Set(['quote_promised', 'prior_complaint_unresolved']);
-const NOT_CONFIRMED_KEEP_STATUSES = new Set(['confirmed', 'reschedule_requested', 'canceled', 'ambiguous']);
 
 const QUOTE_DROP_AUTH_STATUSES = new Set(['requested', 'offered']);
 
@@ -1047,23 +1045,33 @@ function isDefaultNoAskAuthDrop(status, relationship, extraction) {
 function shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped }) {
   if (isDefaultNoAskAuthDrop(status, relationship, extraction)) return true;
   if (!NON_BOOKING_REDUNDANT_AUTH_RELATIONSHIPS.has(relationship)) return false;
-  const otherSurviving = list.filter((f) => f !== 'caller_not_authorized' && !dropped.has(f));
-  if (!otherSurviving.length) return false;
+  // Exclude SMS-only flags: they never mint staff-visible review cards.
+  const otherVisible = list.filter((f) => f !== 'caller_not_authorized' && !dropped.has(f) && !SMS_ONLY_FLAGS.has(f));
+  if (!otherVisible.length) return false;
   if (status === 'none') return true;
   const sched = extraction?.scheduling || {};
   return QUOTE_DROP_AUTH_STATUSES.has(status)
     && !sched.agent_committed_booking && !sched.caller_accepted_slot
-    && otherSurviving.includes('quote_promised');
+    && otherVisible.includes('quote_promised');
+}
+
+function hasOutstandingSchedulingWindow(sched) {
+  return Boolean(
+    sched.agent_committed_booking || sched.caller_accepted_slot
+    || sched.requested_date_range_start || sched.requested_date_range_end
+    || sched.callback_window_start || sched.callback_window_end,
+  );
 }
 
 function redundantNotConfirmedCards(extraction, keptFlags = []) {
   if (!extraction) return [];
   const sched = extraction.scheduling || {};
-  const status = String(sched.status || 'none');
-  if (NOT_CONFIRMED_KEEP_STATUSES.has(status)) return [];
-  if (sched.agent_committed_booking === true || sched.caller_accepted_slot === true) return [];
+  if (String(sched.status || 'none') !== 'requested' || hasOutstandingSchedulingWindow(sched)) return [];
   const surviving = Array.isArray(keptFlags) ? keptFlags : [];
-  return surviving.some((f) => REDUNDANT_NOT_CONFIRMED_SIBLINGS.has(f)) ? ['not_confirmed'] : [];
+  const disp = extraction.recommended_disposition;
+  if (disp === 'estimate_send' && surviving.includes('quote_promised')) return ['not_confirmed'];
+  if (disp === 'complaint_escalated' && surviving.includes('prior_complaint_unresolved')) return ['not_confirmed'];
+  return [];
 }
 
 function dropScheduleDuplicateCards(has, status, dropped) {
