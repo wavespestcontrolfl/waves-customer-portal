@@ -680,6 +680,21 @@ async function applyPreSendCheckinHolds(service, { seq, plan, stepForSpacing, st
   return null;
 }
 
+async function persistReresolvedPlan(seq, re) {
+  const firstStep = Array.isArray(re.plan) ? re.plan[0] : null;
+  const deferTo = firstStep && Number(firstStep.day) > 0 && firstStep.sendHourET
+    ? baseNextTouchAt(seq.started_at || new Date(), firstStep, firstStep.day, new Date())
+    : null;
+  const deferFuture = deferTo && deferTo.getTime() > Date.now();
+  await db("review_sequences").where({ id: seq.id, status: "active" }).update({
+    plan: JSON.stringify(re.plan),
+    series_final: re.seriesFinal === true,
+    ...(deferFuture ? { next_run_at: deferTo, decision: sequenceDecision({ reason: "results_checkin", plannedAt: deferTo, nextEvalAt: deferTo }) } : {}),
+    updated_at: new Date(),
+  });
+  return deferFuture ? { ran: false, deferred: true, reason: "results_checkin", retryAt: deferTo } : null;
+}
+
 /**
  * When the next sequence touch should fire. Base schedule is
  * started_at + step.day days; three corrections:
@@ -7327,13 +7342,10 @@ const ReviewService = {
           return { ran: false, stopped: true, reason: re.skip };
         }
         if (re.plan && JSON.stringify(re.plan) !== JSON.stringify(plan)) {
-          await db("review_sequences").where({ id: seq.id, status: "active" }).update({
-            plan: JSON.stringify(re.plan),
-            series_final: re.seriesFinal === true,
-            updated_at: new Date(),
-          });
+          const deferred = await persistReresolvedPlan(seq, re);
           plan = re.plan;
           seq.series_final = re.seriesFinal === true;
+          if (deferred) return deferred;
         }
       } catch {
         // Same posture as re.error (codex r19): a blip mid-swap must defer,
