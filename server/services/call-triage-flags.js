@@ -1030,11 +1030,9 @@ function thirdPartyCustomerOnlyCards(extraction) {
   return [...THIRD_PARTY_CUSTOMER_ONLY_CARDS];
 }
 
-const NON_BOOKING_REDUNDANT_AUTH_RELATIONSHIPS = new Set([
-  'home_buyer', 'real_estate_agent', 'lender', 'property_manager', 'other', 'family_member', 'employee',
-]);
+const NON_BOOKING_REDUNDANT_AUTH_RELATIONSHIPS = new Set(['home_buyer', 'real_estate_agent', 'lender', 'property_manager', 'other', 'family_member', 'employee']);
 
-const QUOTE_DROP_AUTH_STATUSES = new Set(['requested', 'offered']);
+const QUOTE_DROP_AUTH_STATUSES = new Set(['requested']);
 
 function isDefaultNoAskAuthDrop(status, relationship, extraction) {
   if (!SCHEDULING_NO_ASK_STATUSES.has(status)) return false;
@@ -1082,16 +1080,16 @@ function shouldDropRedundantAuthCard({ status, relationship, extraction, list, d
     && otherVisible.includes('quote_promised');
 }
 
-const BOOKING_COMMITMENT_INTENTS = new Set([
-  'active_infestation_treatment', 'preventative_one_time', 'follow_up_existing_service', 'inspection_only',
-]);
+const BOOKING_COMMITMENT_INTENTS = new Set(['active_infestation_treatment', 'preventative_one_time', 'follow_up_existing_service', 'inspection_only']);
+
+const ACCEPTED_RESPONSES = new Set(['accepted', 'accepted_with_condition']);
 
 function hasIndependentBookingCommitment(extraction) {
   const sr = extraction?.service_request || {};
   const prices = [sr.price, ...(Array.isArray(sr.prices) ? sr.prices : [])].filter(Boolean);
   const priceAccepted = sr.price_accepted_by_caller === true
-    || sr.estimate_response === 'accepted'
-    || prices.some((p) => p.accepted === true || p.caller_response === 'accepted');
+    || ACCEPTED_RESPONSES.has(sr.estimate_response)
+    || prices.some((p) => p.accepted === true || ACCEPTED_RESPONSES.has(p.caller_response));
   return priceAccepted || BOOKING_COMMITMENT_INTENTS.has(String(sr.service_intent || '').trim().toLowerCase());
 }
 
