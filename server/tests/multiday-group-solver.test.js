@@ -134,6 +134,20 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
       todayEt,
     });
     expect(coRes.moves).toEqual([]);
+    // A day containing a stop with missing coordinates is frozen (no moves in or out), and minDestDaysOut cannot bypass MIN_DESTINATION_DAYS_OUT
+    const frozenRes = solveMultiDaySchedule({
+      stops: [
+        { id: 'bad-geo', serviceDate: '2026-12-24', technicianId: 'tech-1', lat: null, lng: null, locked: false },
+        { id: 'good-on-frozen', serviceDate: '2026-12-24', technicianId: 'tech-1', ...PARRISH_1, locked: false, minDate: '2026-12-22', maxDate: '2026-12-28' },
+        { id: 'anc-23', serviceDate: '2026-12-23', technicianId: 'tech-1', ...PARRISH_2, locked: true },
+        { id: 'early-floor', serviceDate: '2026-12-23', technicianId: 'tech-1', ...VENICE_1, locked: false, minDate: '2026-12-19', maxDate: '2026-12-23' },
+        { id: 'anc-19', serviceDate: '2026-12-19', technicianId: 'tech-1', ...VENICE_2, locked: true },
+      ],
+      days: makeDays(['2026-12-19', '2026-12-23', '2026-12-24']),
+      todayEt,
+      options: { minDestDaysOut: 1 },
+    });
+    expect(frozenRes.moves).toEqual([]);
   });
 
   test('never collapses recurring siblings onto one date, never ping-pongs lone stops across empty days, and honors customer blackouts & preferred weekdays', () => {
