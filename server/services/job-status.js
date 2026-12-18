@@ -177,6 +177,11 @@ function runTerminalCancelHooks(jobId, fromStatus, toStatus, { suppressCancelAut
     void require('./cancel-autofill').onVisitCancelledForAutofill(jobId, { suppressNewCampaign: Boolean(suppressCancelAutofill) }).catch((e) => {
       logger.warn(`[job-status] cancel-autofill hook failed for ${jobId}: ${e.code || e.name || 'error'}`);
     });
+  } else if (String(fromStatus) === 'cancelled' && String(toStatus) !== 'cancelled'
+    && require('../config/feature-gates').cancelAutofillSmsEnabled?.() === true) {
+    void require('./cancel-autofill').invalidateRestoredVisitCampaign(jobId).catch((e) => {
+      logger.warn(`[job-status] cancel-autofill restore invalidate failed for ${jobId}: ${e.code || e.name || 'error'}`);
+    });
   }
 }
 

@@ -127,10 +127,10 @@ describe('pure scheduling & copy rules', () => {
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'lawn_rounds_9' })).toBe(3);
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'every_6_weeks' })).toBe(3);
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'custom', recurring_interval_days: 42 })).toBe(3);
-    expect(cancelAutofill.maxMoveUpDaysForVisit({ service_type: 'Monthly Pest Control' })).toBe(3);
+    expect(cancelAutofill.maxMoveUpDaysForVisit({ service_type: 'Monthly Pest Control Service' })).toBe(3);
     expect(cancelAutofill.maxMoveUpDaysForVisit({ service_type: 'Lawn Care Service' })).toBe(3);
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_interval_days: 30 })).toBe(3);
-    expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'bimonthly', recurring_interval_days: 60 })).toBe(7);
+    expect(cancelAutofill.maxMoveUpDaysForVisit({ service_type: 'Bi-Monthly Pest Control Service', recurring_pattern: 'bimonthly', recurring_interval_days: 60 })).toBe(7);
     expect(cancelAutofill.maxMoveUpDaysForVisit({ recurring_pattern: 'quarterly' })).toBe(7);
   });
 
@@ -294,6 +294,7 @@ describe('onVisitCancelledForAutofill guards', () => {
 
   test('records shadow campaign & offers under canonical occupancy/tech-day/sms_offers locks, rechecks slot & cooldown in trx, and NEVER throws', async () => {
     process.env.GATE_CANCEL_AUTOFILL_SMS = 'live'; // Slice 1 still writes shadow only, zero sends
+    const cancelledRecheck = makeChain([{ status: 'cancelled', technician_id: 'tech-1', scheduled_date: '2026-12-22', window_start: '10:00:00' }]);
     const burstRecheck = makeChain(['job-9']);
     const cooldownRecheck = makeChain([{ phone_last10: '9415550222', customer_id: 'cust-2' }]); // concurrently claimed!
     const smsOfferRecheck = makeChain(['9415550333']); // competing sms_offers opened concurrently!
@@ -304,10 +305,11 @@ describe('onVisitCancelledForAutofill guards', () => {
       source_action: null, customer_confirmed: true,
       phone: '9415550111', first_name: 'Pat', last_name: 'Sample', customer_active: true, customer_deleted_at: null,
     }]);
+    const coVisitsRecheck = makeChain([]);
     const lockedPrefs = makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true, service_reminder_24h: true }]);
     const campInsert = makeChain([], { returningRows: [{ id: 'camp-99' }] });
     const offerInsert = makeChain([]);
-    const trxCalls = [burstRecheck, cooldownRecheck, smsOfferRecheck, lockedVisits, lockedPrefs, campInsert, offerInsert];
+    const trxCalls = [cancelledRecheck, burstRecheck, cooldownRecheck, smsOfferRecheck, lockedVisits, coVisitsRecheck, lockedPrefs, campInsert, offerInsert];
     const trx = jest.fn(() => trxCalls.shift());
     trx.raw = jest.fn(async () => ({}));
     const calls = [
@@ -360,6 +362,14 @@ describe('onVisitCancelledForAutofill guards', () => {
     const failingConn = jest.fn(() => { throw new Error('db_down'); });
     const errRes = await cancelAutofill.onVisitCancelledForAutofill('job-9', { conn: failingConn, now });
     expect(errRes.skipped).toBe('error');
+
+    const restoreCamp = makeChain([], { returningRows: [{ id: 'camp-99' }] });
+    const restoreOffers = makeChain([]);
+    const restoreCalls = [restoreCamp, restoreOffers];
+    const invalidated = await cancelAutofill.invalidateRestoredVisitCampaign('job-9', { conn: jest.fn(() => restoreCalls.shift()), now });
+    expect(invalidated).toBe(1);
+    expect(restoreCamp._state.updates[0]).toMatchObject({ status: 'cancelled', skip_reason: 'cancelled_visit_restored' });
+    expect(restoreOffers._state.updates[0]).toMatchObject({ status: 'cancelled', closed_reason: 'cancelled_visit_restored' });
   });
 });
 
