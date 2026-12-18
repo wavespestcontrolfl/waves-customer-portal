@@ -1,7 +1,7 @@
 'use strict';
 
 const featureGates = require('../config/feature-gates');
-const { runMultidayShadowIfEnabled, loadShadowSnapshot } = require('../services/auto-dispatch/multiday-shadow-runner');
+const { runMultidayShadowIfEnabled, loadShadowSnapshot, findHourlyInfeasibleIds } = require('../services/auto-dispatch/multiday-shadow-runner');
 
 describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
   test('gate parser defaults to off, rejects non-shadow truthy values, and skips all DB reads when off', async () => {
@@ -132,5 +132,32 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
     expect(dec24.maxWorkMin).toBe(480); // 540 - 60
     expect(dec25.isBlackout).toBe(false);
     expect(dec25.maxWorkMin).toBe(540);
+  });
+
+  test('rejects hourly-infeasible destination moves via arrival-route simulator', () => {
+    const busyRow = (id, start, end) => ({
+      id, scheduled_date: '2026-12-24', technician_id: 'tech-1', status: 'confirmed',
+      window_start: start, window_end: end, estimated_duration_minutes: 120,
+      lat: 27.588, lng: -82.426, customer_id: `c-${id}`, service_type: 'Pest Control',
+    });
+    // Destination day 2026-12-24 is completely packed 08:00-17:00 with locked 2h appointments
+    const rawRows = [
+      busyRow('b1', '08:00', '10:00'),
+      busyRow('b2', '10:00', '12:00'),
+      busyRow('b3', '12:00', '14:00'),
+      busyRow('b4', '14:00', '16:00'),
+      busyRow('b5', '16:00', '17:00'),
+      { id: 'mover', scheduled_date: '2026-12-23', technician_id: 'tech-1', status: 'confirmed', window_start: '09:00', window_end: '11:00', estimated_duration_minutes: 60, lat: 27.588, lng: -82.426, customer_id: 'c-m', service_type: 'Pest Control' },
+    ];
+    const snapshot = {
+      rawRows, dayBlocks: [],
+      days: [{ date: '2026-12-24', technicianId: 'tech-1', shiftStartMin: 8 * 60, shiftEndMin: 17 * 60, startPoint: { lat: 27.4331, lng: -82.4057 } }],
+    };
+    const rejected = findHourlyInfeasibleIds(
+      [{ serviceId: 'mover', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' }],
+      snapshot,
+      new Date('2026-12-18T09:40:00Z'),
+    );
+    expect(rejected.has('mover')).toBe(true);
   });
 });

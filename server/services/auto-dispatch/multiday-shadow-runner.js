@@ -20,6 +20,7 @@ const { getAutoDispatchConfig } = require('./config');
 const routeTiers = require('./route-tiers');
 const flexTier = require('./flex-tier');
 const moveLimit = require('./move-limit');
+const bounceGuard = require('./bounce-guard');
 const { loadRunOffIds } = require('./reminder-off');
 const { NIGHT_FREEZE_ANY_PROMISE } = require('./told-visits');
 const { loadProofreaderHoldIds } = require('./proofreader-hold-lock');
@@ -31,6 +32,7 @@ const { effectiveServiceAddress } = require('../stamped-address');
 const { mergeEffectiveSecondary } = require('../property-preferences-store');
 const { getBlackoutDates } = require('../scheduling/blackout-dates');
 const { loadDayBlocks, blocksForTechDate, hasBlockCoords } = require('../scheduling/day-blocks');
+const { enumerateArrivalPlacements } = require('../scheduling/arrival-route');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
 const { applyAssignable, absentTechDays } = require('../technician-eligibility');
@@ -68,7 +70,7 @@ function buildTechDayEntry(t, d, weekday, { blackouts, absentSet, startPoints, d
   const blockedMin = dayBlockedMinutes(blocks, shiftStart, shiftEnd);
   const unavailable = !blackouts || !absentSet || !dayBlocks || blackouts.has(d) || absentSet.has(`${t.id}:${d}`);
   return {
-    date: d, technicianId: String(t.id), weekday,
+    date: d, technicianId: String(t.id), weekday, shiftStartMin: shiftStart, shiftEndMin: shiftEnd,
     isBlackout: unavailable || blockedMin > 0 || blocks.some(hasBlockCoords),
     startPoint: (startPoints && homeFromMap(startPoints, t.id)) || HQ,
     maxWorkMin: Math.max(0, (shiftEnd - shiftStart) - blockedMin),
@@ -153,6 +155,7 @@ function isRowLocked(row, guards, bounds) {
   const id = String(row.id);
   const lockedSets = [guards.frozenIds, guards.reminderOffIds, guards.proofreaderIds, guards.manualSmsIds];
   return guards.lapsedPlans.has(planKey(row))
+    || (guards.recentLeftDates.get(id)?.size > 0)
     || moveLimit.atLimit(guards.moveCounts, row.id, guards.config)
     || lockedSets.some((s) => s.has(id));
 }
@@ -161,11 +164,12 @@ function stopPrefConstraints(row, guards) {
   const primary = guards.prefByCust.get(String(row.customer_id)) || null;
   const override = row.property_id != null ? guards.overrideByProp.get(String(row.property_id)) : null;
   const prefRow = override ? mergeEffectiveSecondary(primary, override, row.customer_id) : primary;
-  if (!prefRow) return { blockedWeekdays: [], allowedWeekdays: null, blackoutStart: null, blackoutEnd: null };
+  if (!prefRow) return { hasTimePref: false, blockedWeekdays: [], allowedWeekdays: null, blackoutStart: null, blackoutEnd: null };
   const norm = normalizePreferences(prefRow, row.service_type);
   const blocked = isLawnCareService(row.service_type) && prefRow.mowing_days
     ? [...blockedWeekdays(prefRow.mowing_days, norm.preferred_day_indexes)] : [];
   return {
+    hasTimePref: norm.preferred_time_window != null,
     blockedWeekdays: blocked,
     allowedWeekdays: norm.preferred_day_indexes.length ? norm.preferred_day_indexes : null,
     blackoutStart: norm.blackout ? norm.blackout.start : null,
@@ -176,13 +180,13 @@ function stopPrefConstraints(row, guards) {
 function coVisitKeyOf(row) {
   if (row.visit_id != null) return `v:${row.visit_id}`;
   if (row.customer_id == null) return null;
+  if (row.property_id != null) return `p:${row.customer_id}:${row.property_id}`;
   const eff = effectiveServiceAddress(row, {
     address_line1: row.customer_address_line1, address_line2: row.customer_address_line2,
     city: row.customer_city, state: row.customer_state, zip: row.customer_zip,
   });
   const addr = [eff.line1, eff.line2, eff.zip].map((s) => String(s || '').trim().toLowerCase()).join('|');
-  if (eff.line1) return `a:${row.customer_id}:${addr}`;
-  return row.property_id != null ? `p:${row.customer_id}:${row.property_id}` : null;
+  return eff.line1 ? `a:${row.customer_id}:${addr}` : null;
 }
 
 function toSolverStop(row, guards) {
@@ -191,14 +195,14 @@ function toSolverStop(row, guards) {
   const geo = resolveGeo(row);
   const bounds = buildBounds(row, guards);
   const unassigned = row.technician_id == null;
+  const { hasTimePref, ...prefFields } = stopPrefConstraints(row, guards);
   return {
     id: String(row.id), serviceDate, technicianId: unassigned ? null : String(row.technician_id),
     seriesKey: flexTier.seriesKeyOf(row), lat: geo ? geo.lat : null, lng: geo ? geo.lng : null,
     durationMin: stopPlanningMinutes(row),
-    locked: !geo || unassigned || isRowLocked(row, guards, bounds),
+    locked: !geo || unassigned || hasTimePref || isRowLocked(row, guards, bounds),
     minDate: bounds?.minDate || serviceDate, maxDate: bounds?.maxDate || serviceDate,
-    skipWeekends: row.skip_weekends === true, coVisitKey: coVisitKeyOf(row),
-    ...stopPrefConstraints(row, guards),
+    skipWeekends: row.skip_weekends === true, coVisitKey: coVisitKeyOf(row), ...prefFields,
   };
 }
 
@@ -209,17 +213,16 @@ async function loadPerDateLocks(conn, rows, nowDate) {
     if (!byDate.has(d)) byDate.set(d, []);
     byDate.get(d).push(r);
   }
-  const proofreaderIds = new Set();
-  const manualSmsIds = new Set();
+  const proofreaderIds = new Set(); const manualSmsIds = new Set(); let failed = false;
   for (const [d, list] of byDate.entries()) {
     const [held, smsLocked] = await Promise.all([
-      loadProofreaderHoldIds(conn, list, d).catch(() => new Set(list.map((r) => r.id))),
-      loadManualSmsTimePromiseIds(conn, list, d, nowDate).catch(() => new Set(list.map((r) => r.id))),
+      loadProofreaderHoldIds(conn, list, d).catch(() => { failed = true; return new Set(list.map((r) => r.id)); }),
+      loadManualSmsTimePromiseIds(conn, list, d, nowDate).catch(() => { failed = true; return new Set(list.map((r) => r.id)); }),
     ]);
     for (const id of held) proofreaderIds.add(String(id));
     for (const id of smsLocked) manualSmsIds.add(String(id));
   }
-  return { proofreaderIds, manualSmsIds };
+  return { failed, proofreaderIds, manualSmsIds };
 }
 
 async function loadEffectivePrefMaps(conn, rows) {
@@ -248,7 +251,7 @@ async function loadShadowGuards(conn, rows, nowDate, todayEt, calendarFailed) {
   const ids = rows.map((r) => r.id);
   const config = getAutoDispatchConfig();
   const hasRows = ids.length > 0;
-  const [freeze, anchorMap, neighborMap, reminderOffIds, prefs, perDateLocks, lapsedPlans, moveCounts] = await Promise.all([
+  const [freeze, anchorMap, neighborMap, reminderOffIds, prefs, perDateLocks, lapsedPlans, moveCounts, recentLeftDates] = await Promise.all([
     hasRows ? routeTiers.loadReminderFreeze(conn, ids, nowDate, flexTier.FLEX_TIER_FREEZE_HOURS_24H, { lock24h: true, toldLock: true, anyPromise: NIGHT_FREEZE_ANY_PROMISE }) : { frozen: new Set(), failed: false },
     hasRows ? routeTiers.loadAnchorMap(conn, ids) : new Map(),
     hasRows ? flexTier.loadSeriesNeighbors(conn, rows, { withRadius: true }) : new Map(),
@@ -257,17 +260,18 @@ async function loadShadowGuards(conn, rows, nowDate, todayEt, calendarFailed) {
     loadPerDateLocks(conn, rows, nowDate),
     hasRows ? lapsedPlanKeys(rows, conn, { strict: true }).catch(() => null) : new Set(),
     hasRows ? moveLimit.loadMoveCounts(conn, ids, config) : new Map(),
+    hasRows ? bounceGuard.loadRecentLeftDates(conn, ids, nowDate, config) : new Map(),
   ]);
   const failed = [
-    calendarFailed, freeze?.failed, anchorMap === null, neighborMap === null,
-    reminderOffIds === null, prefs.failed, lapsedPlans === null, moveCounts === null,
+    calendarFailed, freeze?.failed, anchorMap === null, neighborMap === null, reminderOffIds === null,
+    prefs.failed, perDateLocks.failed, lapsedPlans === null, moveCounts === null, recentLeftDates === null,
   ];
   return {
     todayEt, nowDate, config, degraded: failed.some(Boolean),
     frozenIds: new Set([...(freeze?.frozen || [])].map(String)),
     reminderOffIds: new Set([...(reminderOffIds || [])].map(String)),
-    lapsedPlans: lapsedPlans || new Set(), moveCounts, ...perDateLocks, anchorMap, neighborMap,
-    prefByCust: prefs.prefByCust, overrideByProp: prefs.overrideByProp,
+    lapsedPlans: lapsedPlans || new Set(), moveCounts, recentLeftDates: recentLeftDates || new Map(),
+    ...perDateLocks, anchorMap, neighborMap, prefByCust: prefs.prefByCust, overrideByProp: prefs.overrideByProp,
   };
 }
 
@@ -304,10 +308,68 @@ async function loadShadowSnapshot(conn, nowDate, horizonDays = HORIZON_DAYS) {
   const calendarFailed = blackouts === null || absentSet === null || startPoints === null || dayBlocks === null;
   const guards = await loadShadowGuards(conn, rows, nowDate, todayEt, calendarFailed);
   return {
-    todayEt, degraded: guards.degraded,
+    todayEt, degraded: guards.degraded, rawRows: rows, dayBlocks,
     days: buildTechDays(techs, { dateRange, blackouts, absentSet, startPoints, dayBlocks }),
     stops: rows.map((r) => toSolverStop(r, guards)).filter(Boolean),
   };
+}
+
+function withResolvedGeo(row) {
+  const g = resolveGeo(row);
+  return g ? { ...row, lat: g.lat, lng: g.lng } : row;
+}
+
+function checkDayHourlyPlacements(dayMoves, day, dayRows, blocks, rowById, now) {
+  const rejected = []; const units = new Map();
+  for (const m of dayMoves) {
+    const r = rowById.get(String(m.serviceId));
+    if (!r) { rejected.push(String(m.serviceId)); continue; }
+    const k = coVisitKeyOf(r) || String(r.id);
+    if (!units.has(k)) units.set(k, []);
+    units.get(k).push(r);
+  }
+  const simRows = dayRows.map(withResolvedGeo);
+  const shiftStart = day.shiftStartMin ?? 8 * 60;
+  const shiftEnd = day.shiftEndMin ?? 17 * 60;
+  for (const unitRows of units.values()) {
+    const head = withResolvedGeo(unitRows[0]);
+    const dur = unitRows.reduce((s, r) => s + stopPlanningMinutes(r), 0);
+    const target = { ...head, visit_id: null };
+    const ctx = {
+      target, rows: simRows, date: day.date, now, grouped: false, activeTarget: false, activeStop: null,
+      prospective: true, insertTarget: true, placedAt: null, routeOrderPinned: false,
+      blocks, home: day.startPoint || HQ, preserveCapacity: true,
+    };
+    const { placements } = enumerateArrivalPlacements(ctx, {
+      durationMinutes: dur, earliestStartMin: shiftStart, latestServiceEndMin: shiftEnd, dayEndMin: Math.max(shiftEnd, 18 * 60),
+    });
+    if (!placements.length) { unitRows.forEach((r) => rejected.push(String(r.id))); continue; }
+    simRows.push({ ...target, id: `shadow:${target.id}`, scheduled_date: day.date, technician_id: day.technicianId, window_start: placements[0].windowStart, window_end: placements[0].windowEnd, route_order: null });
+  }
+  return rejected;
+}
+
+function findHourlyInfeasibleIds(moves, snapshot, now) {
+  if (!moves || !moves.length) return new Set();
+  const rowById = new Map((snapshot.rawRows || []).map((r) => [String(r.id), r]));
+  const dayByKey = new Map((snapshot.days || []).map((d) => [`${d.date}|${d.technicianId}`, d]));
+  const movedIds = new Set(moves.map((m) => String(m.serviceId)));
+  const byDest = new Map();
+  for (const m of moves) {
+    const k = `${m.toDate}|${m.toTechId}`;
+    if (!byDest.has(k)) byDest.set(k, []);
+    byDest.get(k).push(m);
+  }
+  const rejected = new Set();
+  for (const [k, dayMoves] of byDest.entries()) {
+    const day = dayByKey.get(k);
+    if (!day) { dayMoves.forEach((m) => rejected.add(String(m.serviceId))); continue; }
+    const dayRows = (snapshot.rawRows || []).filter((r) => toDateStr(r.scheduled_date) === day.date
+      && String(r.technician_id ?? '') === day.technicianId && !movedIds.has(String(r.id)));
+    const blocks = snapshot.dayBlocks ? blocksForTechDate(snapshot.dayBlocks, day.technicianId, day.date) : [];
+    for (const id of checkDayHourlyPlacements(dayMoves, day, dayRows, blocks, rowById, now)) rejected.add(id);
+  }
+  return rejected;
 }
 
 function runSolverOffThread(payload) {
@@ -332,7 +394,15 @@ async function runMultidayShadowIfEnabled({ conn = db, now = new Date(), horizon
   const mode = autoDispatchMultidaySolverMode();
   if (mode === 'off') return { status: 'off' };
   const snapshot = await loadShadowSnapshot(conn, now, horizonDays);
-  const result = await runSolverOffThread({ stops: snapshot.stops, days: snapshot.days, todayEt: snapshot.todayEt, options: solverOptions });
+  let result = await runSolverOffThread({ stops: snapshot.stops, days: snapshot.days, todayEt: snapshot.todayEt, options: solverOptions });
+  const badIds = findHourlyInfeasibleIds(result.moves, snapshot, now);
+  if (badIds.size > 0) {
+    const tighter = snapshot.stops.map((s) => (badIds.has(s.id) ? { ...s, locked: true } : s));
+    result = await runSolverOffThread({ stops: tighter, days: snapshot.days, todayEt: snapshot.todayEt, options: solverOptions });
+    if (findHourlyInfeasibleIds(result.moves, snapshot, now).size > 0) {
+      result = { ...result, moves: [], operations: [], savedDriveMin: 0, after: result.before, clearedLightDays: 0 };
+    }
+  }
   const swaps = result.operations.filter((o) => o.type === 'exchange').length;
   const sample = result.moves.slice(0, 3).map((m) => `${m.serviceId}:${m.fromDate}->${m.toDate}`).join(',');
   logger.info(
@@ -343,4 +413,4 @@ async function runMultidayShadowIfEnabled({ conn = db, now = new Date(), horizon
   return { status: 'shadow', mode, degraded: snapshot.degraded, ...result };
 }
 
-module.exports = { runMultidayShadowIfEnabled, loadShadowSnapshot };
+module.exports = { runMultidayShadowIfEnabled, loadShadowSnapshot, findHourlyInfeasibleIds };
