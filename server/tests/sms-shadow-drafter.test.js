@@ -1308,6 +1308,9 @@ describe('draft kinds', () => {
       'A teammate will text their free re-service booking link.',
       'Sorry about the ants. A teammate will text you the link to book the free re-service.',
       'A teammate will text their pay link.',
+      'A teammate is texting you the pay link.',
+      "A teammate's sending your booking link now.",
+      'Our team is calling you back shortly.',
     ])('rejects %p', (reply) => {
       expect(validateNoFollowupPromise({ reply }).ok).toBe(false);
     });
@@ -1334,6 +1337,8 @@ describe('draft kinds', () => {
       for (const bad of [
         'A teammate will text your pay link.',
         'A teammate will text your free re-service booking link.',
+        'A teammate is texting you the pay link.',
+        "A teammate's sending your booking link now.",
         "You'll get a link shortly.",
         'Watch for a text with your pay link.',
         'A link is on its way.',
@@ -1346,6 +1351,9 @@ describe('draft kinds', () => {
         'You can pay at portal.wavespestcontrol.com. Watch for a text with your booking link.',
         'You can pay at portal.wavespestcontrol.com. Your booking link is on its way.',
         'You can pay at portal.wavespestcontrol.com and your booking link is on its way.',
+        'Here is your pay link: /l/p1 and your booking link is on its way.',
+        'Your booking link is on its way and you can pay at portal.wavespestcontrol.com/pay.',
+        "I'm sending your booking link now and you can pay at portal.wavespestcontrol.com/pay.",
       ]) {
         expect(validateReplyPromises({ reply: bad, factsBlock, intendedActions: actions }).ok).toBe(false);
         expect(validateGroundedSmsDraft({ reply: bad, factsBlock, allowTeammateLinkHandoff: false, intendedActions: actions }).ok).toBe(false);

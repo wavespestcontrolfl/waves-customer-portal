@@ -224,7 +224,7 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       intendedActions: [{ type: 'none' }],
     }).codes).toContain('unowned_teammate_promise');
 
-    // Passive & first-person send promises (including contractions, long descriptions, and same-sentence portal URLs) are blocked when teammate handoff is off
+    // Passive, first-person, and present-progressive teammate send promises (including unrelated later URLs) are blocked when teammate handoff is off
     for (const passive of [
       "You'll get a link shortly.",
       'Watch for a text.',
@@ -235,10 +235,17 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       'Your report’s coming soon.',
       "I'm sending your free re-service booking link now.",
       "I'll send a receipt and your booking link.",
+      'A teammate is texting you the pay link.',
+      "A teammate's sending your booking link now.",
+      'Our team is calling you back shortly.',
       'You can pay at portal.wavespestcontrol.com. Watch for a text with your booking link.',
       'You can pay at portal.wavespestcontrol.com. Your booking link is on its way.',
       'You can pay at portal.wavespestcontrol.com and your booking link is on its way.',
       'Here is your pay link: portal.wavespestcontrol.com/pay and your booking link is on its way.',
+      'Here is your pay link: /l/p1 and your booking link is on its way.',
+      'Your booking link is on its way and you can pay at portal.wavespestcontrol.com/pay.',
+      "I'm sending your booking link now and you can pay at portal.wavespestcontrol.com/pay.",
+      "I'll send a receipt (portal.wavespestcontrol.com/pay) and your booking link.",
       'Pay at portal.wavespestcontrol.com and watch for a text with your booking link.',
     ]) {
       expect(validateGroundedSmsDraft({
@@ -247,7 +254,14 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
         allowTeammateLinkHandoff: false,
       }).codes).toContain('unowned_teammate_promise');
     }
-    for (const safe of ['Thanks for your text.', 'Text us anytime.', 'You can pay anytime at portal.wavespestcontrol.com.', 'We text you when your tech is on the way.']) {
+    for (const safe of [
+      'Thanks for your text.',
+      'Text us anytime.',
+      'You can pay anytime at portal.wavespestcontrol.com.',
+      'We text you when your tech is on the way.',
+      'Here is your pay link: portal.wavespestcontrol.com/pay and it is on its way too.',
+      "I'm sending your pay link now: https://portal.wavespestcontrol.com/pay",
+    ]) {
       expect(validateGroundedSmsDraft({
         reply: safe,
         factsBlock: BASE_FACTS,

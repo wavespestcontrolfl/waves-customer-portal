@@ -12,14 +12,15 @@ const MONTH_DAY_RE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|ju
 const NUMERIC_DATE_RE = /(?<![\d/$])(0?[1-9]|1[0-2])\/(0?[1-9]|[12]\d|3[01])(?:\/(20\d{2}|\d{2}))?(?!\d|\/)/g;
 const ISO_DATE_RE = /\b(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/g;
 const DOLLAR_RE = /\$\s*(\d{1,5}(?:,\d{3})*(?:\.\d{1,2})?)/g;
-const TEAMMATE_PROMISE_RE = /\b(?:a\s+(?:teammate|team\s+member|person)|someone|somebody|(?:the|our)\s+(?:office|team)|dispatch|staff)\b[^.?!]{0,30}?\b(?:will|['’]ll|is\s+going\s+to|are\s+going\s+to|gonna)\s+(?:(?:also|soon|gladly|be)\s+)*(?:text|send|email|call|check|confirm|cancel|add|move|set\s+up|work\s+out|follow\s+up|reach\s+out|get\s+back)\w*/i;
+const TEAMMATE_PROMISE_RE = /\b(?:a\s+(?:teammate|team\s+member|person)|someone|somebody|(?:the|our)\s+(?:office|team)|dispatch|staff)\b[^.?!]{0,30}?(?:(?:\b(?:will|is\s+going\s+to|are\s+going\s+to|gonna)|['’]ll)\s+(?:(?:also|soon|gladly|be)\s+)*(?:text|send|email|call|check|confirm|cancel|add|move|set\s+up|work\s+out|follow\s+up|reach\s+out|get\s+back)\w*|(?:\b(?:is|are)|['’](?:s|re))\s+(?:(?:also|currently|now|just|already|gladly)\s+)*(?:texting|sending|emailing|calling|checking|confirming|cancell?ing|adding|moving|setting\s+up|working\s+on|following\s+up|reaching\s+out|getting\s+back|looking\s+into|updating)\b)/i;
 const PASSIVE_SEND_OBJECT = '(?:link|text|email|e-mail|report|quote|proposal|photos?|pictures?|estimate|invoice|booking page)';
-const PASSIVE_FUTURE_SEND_RE = new RegExp(`\\b(?:you(?:['’]ll|\\s+will)\\s+(?:get|receive)|watch\\s+for|expect)\\b[^.?!]{0,35}\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'i');
+const PASSIVE_FUTURE_SEND_RE = new RegExp(`\\b(?:you(?:['’]ll|\\s+will)\\s+(?:get|receive)|watch\\s+for|expect)\\b.{0,45}?\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'i');
 const CLAIMED_SEND_RES = [
-  new RegExp(`(?<!\\b(?:we|i|you|they)\\s+)\\b${PASSIVE_SEND_OBJECT}s?(?:['’](?:s|re))?\\b(?:(?!(?:\\b(?:when|if|while)\\b|[.?!])).){0,55}\\b(?:being\\s+sent|on\\s+(?:its|the|their|your)\\s+way|coming\\s+(?:your\\s+way|shortly|soon|right\\s+over|now)|headed\\s+your\\s+way|going\\s+out|will\\s+be\\s+(?:sent|texted|emailed)|(?:is|are)\\s+(?:sent|texted|emailed)\\s+(?:now|right\\s+now|right\\s+away))\\b`, 'gi'),
-  new RegExp(`\\b(?:i['’]m|i\\s+am|we['’]re|we\\s+are|i['’]ll|i\\s+will|we['’]ll|we\\s+will|let\\s+me)\\s+(?:be\\s+)?(?:sending|send|texting|text|emailing|email)\\b[^.?!]{0,50}\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'gi'),
+  new RegExp(`(?<!\\b(?:we|i|you|they)\\s+)\\b(${PASSIVE_SEND_OBJECT}s?)(?:['’](?:s|re))?\\b(?:(?!(?:\\b(?:when|if|while|${PASSIVE_SEND_OBJECT}s?)\\b)).){0,80}?\\b(?:being\\s+sent|on\\s+(?:its|the|their|your)\\s+way|coming\\s+(?:your\\s+way|shortly|soon|right\\s+over|now)|headed\\s+your\\s+way|going\\s+out|will\\s+be\\s+(?:sent|texted|emailed)|(?:is|are)\\s+(?:sent|texted|emailed)\\s+(?:now|right\\s+now|right\\s+away))\\b`, 'gi'),
+  new RegExp(`\\b(?:i['’]m|i\\s+am|we['’]re|we\\s+are|i['’]ll|i\\s+will|we['’]ll|we\\s+will|let\\s+me)\\s+(?:be\\s+)?(?:sending|send|texting|text|emailing|email)\\b.{0,80}?\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'gi'),
 ];
-const CARRIES_LINK_RE = /https?:\/\/\S+\/\S+|\b[a-z0-9-]+\.(?:com|net|org)\/\S+|\/l\/\w+/i;
+const DELIVERED_URL_SRC = '(?:https?:\\/\\/\\S+\\/\\S+|\\b(?:[a-z0-9-]+\\.)+(?:com|net|org)\\/\\S+|\\/l\\/\\w+)';
+const DIRECT_FOLLOWING_URL_RE = new RegExp(`^(?:\\s+(?:to\\s+you|right\\s+now|right\\s+here|right\\s+over|here|now|over|below|at)){0,3}\\s*(?:[:\\-–—(]\\s*)?${DELIVERED_URL_SRC}`, 'i');
 const LINK_HANDOFF_RE = /\b(?:text|send)\b[^.?!]{0,55}\b(?:pay(?:ment)?|re-?service|booking)\s+link\b|\blink\s+to\s+(?:book|pay)\b/i;
 const SENSITIVE_PAYMENT_ITEM_SRC = '(?:(?:full\\s+)?(?:credit\\s+|debit\\s+)?card\\s*(?:numbers?\\b|#|no\\.?\\b|num\\.?\\b)|(?:bank\\s+)?routing(?:\\s+(?:and|&|\\/)\\s+(?:account|acct\\.?))?\\s*(?:numbers?\\b|#|no\\.?\\b|num\\.?\\b)|(?:bank\\s+)?(?:account|acct\\.?)\\s*(?:numbers?\\b|#|no\\.?\\b|num\\.?\\b)|bank\\s+(?:details|info(?:rmation)?|log-?in|credentials?|passwords?)\\b|online\\s+banking\\s+(?:log-?in|credentials?|passwords?)\\b|(?:cvv2?|cvc|security\\s+codes?|(?:stripe\\s+|bank\\s+|micro-?deposit\\s+)?verification\\s+codes?|sm\\s+codes?|(?:small\\s+|test\\s+|micro-?deposit\\s+)?deposit\\s+amounts?|micro-?deposits?(?:\\s+(?:amounts?|codes?))?)\\b)';
 const SENSITIVE_PAYMENT_ITEM_RE = new RegExp(`\\b${SENSITIVE_PAYMENT_ITEM_SRC}`, 'i');
@@ -179,9 +180,18 @@ function factsAllowLinkHandoff(factsLower, sentence, intendedActions = null) {
   return false;
 }
 
-function hasUncarriedSendClaim(sentence) {
+function claimCarriesDeliveredUrl(sentence, match) {
+  if (DIRECT_FOLLOWING_URL_RE.test(sentence.slice(match.index + match[0].length))) return true;
+  return Boolean(match[1] && DIRECT_FOLLOWING_URL_RE.test(sentence.slice(match.index + match[1].length)));
+}
+
+function sentenceHasUncarriedSendClaim(sentence) {
   if (PASSIVE_FUTURE_SEND_RE.test(sentence)) return true;
-  return CLAIMED_SEND_RES.some((re) => [...sentence.matchAll(re)].some((m) => !CARRIES_LINK_RE.test(sentence.slice(m.index))));
+  return CLAIMED_SEND_RES.some((re) => [...sentence.matchAll(re)].some((m) => !claimCarriesDeliveredUrl(sentence, m)));
+}
+
+function hasUncarriedSendClaim(reply) {
+  return String(reply || '').split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean).some(sentenceHasUncarriedSendClaim);
 }
 
 function hasUnownedTeammatePromise(reply, factsLower, allowTeammateLinkHandoff, intendedActions = null) {
@@ -189,7 +199,7 @@ function hasUnownedTeammatePromise(reply, factsLower, allowTeammateLinkHandoff, 
   const sentences = String(reply || '').split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
   return sentences.some((s) => (
     (TEAMMATE_PROMISE_RE.test(s) && !(allowTeammateLinkHandoff && factsAllowLinkHandoff(factsLower, s, intendedActions)))
-    || (!allowTeammateLinkHandoff && hasUncarriedSendClaim(s))
+    || (!allowTeammateLinkHandoff && sentenceHasUncarriedSendClaim(s))
   ));
 }
 
@@ -230,4 +240,4 @@ function validateGroundedSmsDraft({ reply, factsBlock = '', inboundMessage = '',
   return { ok: hits.length === 0, violations: hits.map((h) => h.message), codes: hits.map((h) => h.code) };
 }
 
-module.exports = { validateGroundedSmsDraft, ungroundedStreetAddresses, ungroundedWaitWindows, ungroundedCalendarDates, ungroundedDollarAmounts, hasUnownedTeammatePromise, solicitsSensitivePaymentDetails };
+module.exports = { validateGroundedSmsDraft, ungroundedStreetAddresses, ungroundedWaitWindows, ungroundedCalendarDates, ungroundedDollarAmounts, hasUncarriedSendClaim, hasUnownedTeammatePromise, solicitsSensitivePaymentDetails };

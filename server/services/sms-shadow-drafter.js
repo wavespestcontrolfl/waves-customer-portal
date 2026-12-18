@@ -1841,7 +1841,7 @@ const PEST_COMPLAINT_TIEBREAK = Object.freeze([
   { label: 'anger', anger: true, source: "angry|furious|upset|frustrated|disappointed|unacceptable|ridiculous|terrible|awful|outraged|livid|fed\\s+up|sick\\s+of|sick\\s+and\\s+tired|worst" },
   { label: 'property damage', source: 'damag\\w*' },
   { label: 'a refund/credit demand', source: 'refund\\w*' },
-  { label: 'a dispute over what happened or over billing', source: "disput\\w*|chargeback|charged\\s+(?:me\\s+)?(?:wrong|twice|again|incorrect\\w*)|(?:double|over|wrongly|incorrectly)[- ]?charg\\w*|(?:payment|charge|card|auto[- ]?pay)\\s+(?:failed|declined|did\\s+not\\s+go\\s+through|didn['’]t\\s+go\\s+through|error|issue|problem|dropped|stopped)|(?:failed|declined)\\s+(?:payment|charge|card|auto[- ]?pay)" },
+  { label: 'a dispute over what happened or over billing', source: "disput\\w*|chargeback|charged\\s+(?:me\\s+)?(?:wrong|twice|again|incorrect\\w*)|(?:double|over|wrongly|incorrectly)[- ]?charg\\w*|(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)\\s+(?:(?:(?:was|were|got|is|has\\s+been|had\\s+been|had|keeps?|kept|just|still)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing)|error|issue|problem|dropped|stopped)|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t)\\s+(?:go\\s+through|process|work)|(?:is\\s+not|isn['’]t|was\\s+not|wasn['’]t|not)\\s+(?:going\\s+through|processing|working))|(?:failed|declined|rejected|bounced)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)" },
   // Codex round-44 P2: a cancel HAND-OFF is request / threat language — "I want to cancel", "going to cancel", "please cancel my plan",
   // "I'm cancelling", "cancel my service" — never a past-tense description ("the tech canceled yesterday's appointment").
   { label: 'a threat to cancel over it', source: "(?:want(?:ed)?|wanna|going|gonna|plan(?:ning)?|need(?:ed)?|ready|decid\\w+|think(?:ing)?|consider(?:ing)?|about|trying|try|please|pls|will|would|should|may|might|could|gotta|have|like|let['’]?s)\\s+(?:to\\s+|of\\s+|about\\s+)?(?:be\\s+)?(?:just\\s+|probably\\s+|go\\s+ahead\\s+and\\s+)?cancel(?:l?ing)?\\b|(?:i|we)['’](?:ll|d)\\s+(?:be\\s+)?(?:just\\s+|probably\\s+|go\\s+ahead\\s+and\\s+)?cancel(?:l?ing)?\\b|cancel(?:l?ing)?\\s+(?:my|our|the|this|that|it|them|everything|all|service|plan|account|membership|subscription|program|contract|agreement|autopay|us|me|now|(?:on|for|after|before|by|until|starting|effective|tomorrow|today|tonight|next|following|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|[a-z]+['’]s)\\b|(?:i['’]?m|we['’]?re|i\\s+am|we\\s+are)\\s+(?:just\\s+)?cancel(?:l?ing)\\b|(?:i|we)\\s+(?:just\\s+)?cancel\\b|(?:want|need|like|request(?:ing)?)\\s+(?:a\\s+)?cancell?ation\\b|cancell?ation\\s+(?:please|pls|request)\\b|(?:(?:want(?:ed)?|wanna|need(?:ed)?|would\\s+like|['’]d\\s+like|like|gotta)\\s+(?:to\\s+(?:have|get)\\s+)?|(?:please|pls|just|(?:can|could|would|will)\\s+(?:you|u|we)(?:\\s+please)?|go\\s+ahead\\s+and)\\s+(?:(?:have|get)\\s+)?|\\bget\\s+)(?:(?:my|our|the|this|that|it|them|everything|all|us|me|service|plan|account|membership|subscription|program|contract|agreement|autopay|visit|appointment|[a-z]+['’]s)\\s+){1,4}cancell?ed\\b|(?:needs?\\s+to|should|must|has\\s+to|have\\s+to)\\s+be\\s+cancell?ed\\b|(?<![\\w'’])cancel(?:l?ing)?(?=\\s*(?:[.!?,;:–—]|$|please\\b|pls\\b|now\\b|asap\\b))" },
@@ -5463,14 +5463,7 @@ function validateOpenLoopAnswer({ reply, factsBlock, intendedActions = null, off
 // ── PROMPT B1 post-draft checks (GATE_SMS_PROMPT_B1; owner 2026-10-24) ──
 // No claimed sends, no promised office actions, no name greeting mid-thread. The same loop as the other deterministic checks; pure, and "ok"
 // with the gate off. The follow-up wording check moved to validateNoFollowupPromise (owner 2026-11-25): no draft quotes it any more.
-const B1_SENT_OBJECT = '(?:link|text|email|e-mail|report|quote|proposal|photos?|pictures?|estimate|invoice|booking page)';
-const B1_CLAIMED_SEND_RES = [
-  new RegExp(`(?<!\\b(?:we|i|you|they)\\s+)\\b${B1_SENT_OBJECT}s?(?:['’](?:s|re))?\\b(?:(?!(?:\\b(?:when|if|while)\\b|[.?!])).){0,55}\\b(?:being sent|on (?:its|the|their|your) way|coming (?:your way|shortly|soon|right over|now)|headed your way|going out|will be (?:sent|texted|emailed)|(?:is|are) (?:sent|texted|emailed) (?:now|right now|right away))\\b`, 'gi'),
-  new RegExp(`\\b(?:i['’]m|i am|we['’]re|we are|i['’]ll|i will|we['’]ll|we will|let me)\\s+(?:be\\s+)?(?:sending|send|texting|text|emailing|email)\\b[^.?!]{0,50}\\b${B1_SENT_OBJECT}s?\\b`, 'gi'),
-];
-const B1_PASSIVE_FUTURE_SEND_RE = new RegExp(`\\b(?:you(?:['’]ll|\\s+will)\\s+(?:get|receive)|watch\\s+for|expect)\\b[^.?!]{0,35}\\b${B1_SENT_OBJECT}s?\\b`, 'i');
-const B1_CARRIES_LINK_RE = /https?:\/\/\S+\/\S+|\b[a-z0-9-]+\.(?:com|net|org)\/\S+|\/l\/\w+/i;
-const B1_OFFICE_ACTION_RE = /\b(?:the\s+)?(?:office|team|teammate|team member|someone|somebody|a person|dispatch|staff)\b[^.?!]{0,25}?\b(?:will|['’]ll|is going to|are going to|gonna)\s+(?:be\s+)?(?:confirm|cancel|add|move|call|email|send|text)\w*/i;
+const B1_OFFICE_ACTION_RE = /\b(?:(?:the|our)\s+)?(?:office|team|teammate|team member|someone|somebody|a person|dispatch|staff)\b[^.?!]{0,25}?(?:(?:\b(?:will|is going to|are going to|gonna)|['’]ll)\s+(?:(?:also|soon|gladly|be)\s+)*(?:confirm|cancel|add|move|call|email|send|text)\w*|(?:\b(?:is|are)|['’](?:s|re))\s+(?:(?:also|currently|now|just|already|gladly)\s+)*(?:confirming|cancell?ing|adding|moving|calling|emailing|sending|texting)\b)/i;
 const B1_NAME_GREETING_RE = /^\s*(?:[Hh]i|[Hh]ello|[Hh]ey)\b[\s,!.-]*[A-Z][a-z]+/;
 const B1_ONGOING_THREAD_MS = 3 * 24 * 60 * 60 * 1000;
 // Waves texted this customer in the last three days (the live context's own thread; a frozen replay has no context, so no hint and no check).
@@ -5478,16 +5471,11 @@ function wavesTextedRecently(context, now = Date.now()) {
   return (context?.smsHistory || []).some((m) => m && m.direction === 'outbound' && now - new Date(m.date).getTime() < B1_ONGOING_THREAD_MS);
 }
 const ONGOING_THREAD_HINT = 'ONGOING THREAD: Waves texted this customer within the last three days. Do not open the reply with Hi, Hello or Hey and a name; just answer.';
-function hasUncarriedClaimedSend(text) {
-  const sentences = String(text || '').split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
-  return sentences.some((s) => B1_PASSIVE_FUTURE_SEND_RE.test(s)
-    || B1_CLAIMED_SEND_RES.some((re) => [...s.matchAll(re)].some((m) => !B1_CARRIES_LINK_RE.test(s.slice(m.index)))));
-}
 function validateB1Promises({ reply, context = null }) {
   if (!smsPromptB1Live() || !reply) return { ok: true, violations: [] };
   const text = String(reply);
   const violations = [];
-  if (hasUncarriedClaimedSend(text)) {
+  if (require('./sms-grounded-facts-guard').hasUncarriedSendClaim(text)) {
     violations.push('the reply says a link, text, email, report, quote, proposal or photo is being sent or coming, but the reply carries none - say only what this message delivers or what the customer can do now (e.g., pay at portal.wavespestcontrol.com), or return kind ABSTAIN with an empty reply');
   }
   if (B1_OFFICE_ACTION_RE.test(text)) {
@@ -5502,10 +5490,13 @@ function validateB1Promises({ reply, context = null }) {
 // confirm, reply or get back to the customer, or that quotes the follow-up timing (sms-followup-sla SLA_PHRASES), is a stall: the shadow
 // judge fails it as an office promise. The fix is never different wording; it is an ABSTAIN. A technician's own work ("the tech will
 // check the traps") has no office subject and passes. Pure; { ok: true } for an empty reply (an ABSTAIN has no text).
-const FOLLOWUP_PROMISE_SUBJECT = "(?:i|we|someone|somebody|a\\s+(?:person|teammate|team\\s+member)|(?:the|our)\\s+(?:office|team)|dispatch|staff)";
+const FOLLOWUP_OFFICE_SUBJECT = "(?:someone|somebody|a\\s+(?:person|teammate|team\\s+member)|(?:the|our)\\s+(?:office|team)|dispatch|staff)";
+const FOLLOWUP_PROMISE_SUBJECT = `(?:i|we|${FOLLOWUP_OFFICE_SUBJECT})`;
 const FOLLOWUP_PROMISE_VERBS = "(?:get(?:ting)?\\s+back|reply|respond|follow(?:ing)?[\\s-]*up|confirm|let\\s+you\\s+know|reach(?:ing)?\\s+out|be\\s+in\\s+touch|circle\\s+back|touch\\s+base|update\\s+you|call\\s+you|(?:text|email|message)\\s+(?:you|your|their|the|a)\\b|(?:look(?:ing)?\\s+into|find\\s+out|verify)\\b|check\\b[^.?!]{0,40}\\b(?:reply|get\\s+back|text|let\\s+you\\s+know|confirm|follow)|check\\s+(?:on\\s+)?(?:that|this|it|the\\s+(?:exact\\s+)?(?:time|schedule|status|details?)))";
+const FOLLOWUP_OFFICE_PROGRESSIVE_VERBS = "(?:getting\\s+back|replying|responding|following[\\s-]*up|confirming|letting\\s+you\\s+know|reaching\\s+out|updating\\s+you|calling\\s+you|(?:texting|sending|emailing|messaging)\\b|looking\\s+into|finding\\s+out|verifying|checking\\s+(?:on\\s+)?(?:that|this|it|with|the\\s+(?:exact\\s+)?(?:time|schedule|status|details?)))";
 const FOLLOWUP_PROMISE_RES = [
   new RegExp(`\\b${FOLLOWUP_PROMISE_SUBJECT}\\b[^.?!]{0,30}?\\b(?:will|['’]ll|is\\s+going\\s+to|are\\s+going\\s+to|gonna|can|shall)\\s+(?:be\\s+)?${FOLLOWUP_PROMISE_VERBS}`, 'i'),
+  new RegExp(`\\b${FOLLOWUP_OFFICE_SUBJECT}\\b[^.?!]{0,30}?(?:\\b(?:is|are)|['’](?:s|re))\\s+(?:(?:also|currently|now|just|already|gladly)\\s+)*${FOLLOWUP_OFFICE_PROGRESSIVE_VERBS}`, 'i'),
   /\bget(?:ting)?\s+back\s+to\s+you\b|\bhear\s+back\b/i,
   /\b(?:checking|looking)\s+(?:with|into)\s+(?:the|our)\s+(?:office|team|tech(?:nician)?)\b/i,
 ];

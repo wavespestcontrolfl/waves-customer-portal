@@ -215,6 +215,10 @@ describe('validateB1Promises', () => {
     'You can pay at portal.wavespestcontrol.com. Your booking link is on its way.',
     'You can pay at portal.wavespestcontrol.com and your booking link is on its way.',
     'Here is your pay link: portal.wavespestcontrol.com/pay and your booking link is on its way.',
+    'Here is your pay link: /l/p1 and your booking link is on its way.',
+    'Your booking link is on its way and you can pay at portal.wavespestcontrol.com/pay.',
+    "I'm sending your booking link now and you can pay at portal.wavespestcontrol.com/pay.",
+    "I'll send a receipt (portal.wavespestcontrol.com/pay) and your booking link.",
     'Pay at portal.wavespestcontrol.com and watch for a text with your booking link.',
   ])('rejects a claimed or passive send with no link in the reply: %s', (reply) => {
     const r = check(reply);
@@ -256,6 +260,9 @@ describe('validateB1Promises', () => {
     'The office will move your visit.',
     'A teammate will email you the details.',
     'The team is going to send you a confirmation.',
+    'A teammate is texting you the pay link.',
+    "A teammate's sending your booking link now.",
+    'Our team is calling you back shortly.',
   ])('rejects a promised office action: %s', (reply) => {
     const r = check(reply);
     expect(r.ok).toBe(false);
@@ -518,18 +525,38 @@ describe('re-service offer validation with openings', () => {
     expect(d.validateReplyPromises({ reply: exampleReply, factsBlock: facts, inboundMessage: base.inboundMessage, intendedActions: link }).ok).toBe(true);
   });
 
-  test('failed charge or autopay error beside a pest report suppresses the owed re-service offer so ABSTAIN + needs_person converges', () => {
+  test.each([
+    'The ants are back again. My autopay failed.',
+    'The ants are back again. My card was declined.',
+    'The ants are back again. My payment got declined.',
+    "The ants are back again. My debit card didn't go through.",
+    "The ants are back again. My autopay isn't working.",
+  ])('failed charge or declined card beside a pest report suppresses the owed re-service offer so ABSTAIN + needs_person converges: %s', (inboundMessage) => {
     const facts = factsWithOpenings();
     const d = freshDrafter();
     const res = d.validateReserviceOffer({
       ...base,
-      inboundMessage: 'The ants are back again. My autopay failed.',
+      inboundMessage,
       reply: '',
       factsBlock: facts,
       intendedActions: [{ type: 'escalate', note: 'needs_person' }],
       offeredTimes: [],
     });
     expect(res).toEqual({ ok: true, violations: [] });
+  });
+
+  test('non-failing card mention beside a pest report still owes the re-service offer', () => {
+    const facts = factsWithOpenings();
+    const d = freshDrafter();
+    const res = d.validateReserviceOffer({
+      ...base,
+      inboundMessage: 'The ants are back again. My card is working fine.',
+      reply: '',
+      factsBlock: facts,
+      intendedActions: [{ type: 'escalate', note: 'needs_person' }],
+      offeredTimes: [],
+    });
+    expect(res.ok).toBe(false);
   });
 
   test('openings on: declared times pass; book_appointment is still refused', () => {
