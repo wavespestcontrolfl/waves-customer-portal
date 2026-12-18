@@ -31,38 +31,60 @@ export async function postFieldFindingPhotoSetting(estimateId, payload) {
   return data;
 }
 
-export function resolveExpectedEditVersion(syncedEdit, request) {
-  return syncedEdit?.id === request.id ? syncedEdit.version : request.expectedEditVersion;
+export function resolveExpectedEditVersion(syncedEdit, request, preview = null) {
+  if (syncedEdit?.id === request.id) return syncedEdit.version;
+  return request.expectedEditVersion || preview?.editVersion || null;
 }
 export function nextSyncedEdit(prev, id, res) {
   return res?.editVersion ? { id, version: res.editVersion } : prev;
 }
+export function closeDialogFallback(hasAttempt, syncedEdit, requestId) {
+  if (hasAttempt) return { uncertain: true };
+  return syncedEdit?.id === requestId ? { fieldFindingUpdated: true } : null;
+}
+
+function CaptionSelect({ choices, value, disabled, onChange }) {
+  if (!choices.length) return null;
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor="yard-finding-observation-select" className="text-14 font-medium">Customer photo caption</label>
+      <select id="yard-finding-observation-select" aria-label="Customer photo caption" disabled={disabled} value={value || ''} onChange={(e) => onChange(e.target.value)} className="rounded-xs border border-zinc-300 bg-white px-2.5 py-2 text-14 text-ink-primary disabled:bg-zinc-100">
+        <option value="">No caption</option>
+        {choices.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+      </select>
+    </div>
+  );
+}
 
 function YardFindingPhotoControls({ ff, status, disabled, onApply }) {
+  const [imgState, setImgState] = useState({ url: null, status: 'idle' });
   if (ff.photoRemoved) return <p className="text-14 text-ink-secondary">Yard photo was removed from customer view.</p>;
   if (!ff.hasPhoto) return null;
-  const choices = observationEntries(ff.observationChoices);
   const canRemove = status !== 'draft' || ff.showPhotoToCustomer === true;
+  const loaded = Boolean(ff.photoUrl && imgState.url === ff.photoUrl && imgState.status === 'loaded');
+  const broken = !ff.photoUrl || (imgState.url === ff.photoUrl && imgState.status === 'error');
+  const toggleDisabled = disabled || (!ff.showPhotoToCustomer && !loaded);
   return (
     <div className="space-y-2.5 border-t border-zinc-200 pt-2.5">
       {ff.photoUrl && (
         <a href={ff.photoUrl} target="_blank" rel="noopener noreferrer" className="inline-block">
-          <img src={ff.photoUrl} alt="Yard finding photo" className="h-24 w-36 rounded-xs border-hairline border-zinc-300 object-cover" />
+          <img
+            src={ff.photoUrl}
+            alt="Yard finding photo"
+            onLoad={() => setImgState({ url: ff.photoUrl, status: 'loaded' })}
+            onError={() => setImgState({ url: ff.photoUrl, status: 'error' })}
+            className="h-24 w-36 rounded-xs border-hairline border-zinc-300 object-cover"
+          />
         </a>
       )}
+      {broken && !ff.showPhotoToCustomer && (
+        <p className="text-14 text-ink-secondary">Preview photo could not load — inspect photo before enabling customer view.</p>
+      )}
       <label className="ui-choice-label flex items-start gap-3 text-14">
-        <Checkbox className="mt-1 shrink-0" disabled={disabled} checked={ff.showPhotoToCustomer === true} onChange={(e) => onApply({ showPhotoToCustomer: e.target.checked })} />
+        <Checkbox className="mt-1 shrink-0" disabled={toggleDisabled} checked={ff.showPhotoToCustomer === true} onChange={(e) => { if (!toggleDisabled) onApply({ showPhotoToCustomer: e.target.checked }); }} />
         <span>Show photo to customer (inspect photo for privacy before turning on)</span>
       </label>
-      {choices.length > 0 && (
-        <div className="flex flex-col gap-1">
-          <label htmlFor="yard-finding-observation-select" className="text-14 font-medium">Customer photo caption</label>
-          <select id="yard-finding-observation-select" aria-label="Customer photo caption" disabled={disabled} value={ff.observationKey || ''} onChange={(e) => onApply({ observationKey: e.target.value })} className="rounded-xs border border-zinc-300 bg-white px-2.5 py-2 text-14 text-ink-primary disabled:bg-zinc-100">
-            <option value="">No caption</option>
-            {choices.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
-          </select>
-        </div>
-      )}
+      <CaptionSelect choices={observationEntries(ff.observationChoices)} value={ff.observationKey} disabled={disabled} onChange={(observationKey) => onApply({ observationKey })} />
       {canRemove && (
         <div><Button type="button" variant="secondary" disabled={disabled} onClick={() => onApply({ removePhoto: true })}>Remove photo from customer view</Button></div>
       )}
@@ -86,7 +108,7 @@ function YardFindingScheduleBar({ defaultIso, scheduledAt, locked, onSendNow, on
   );
 }
 
-export default function FieldFindingSendSection({ estimateId, preview, expectedEditVersion, locked, scheduledAt, onInitSchedule, onSendNow, onResetSchedule, onUpdated }) {
+export default function FieldFindingSendSection({ estimateId, preview, expectedEditVersion, locked, scheduledAt, onInitSchedule, onSendNow, onResetSchedule, onMutating, onUpdated }) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const initializedFor = useRef(null);
@@ -106,10 +128,15 @@ export default function FieldFindingSendSection({ estimateId, preview, expectedE
   const statusLabel = !live ? 'Customer photo gate is off' : ff.showPhotoToCustomer ? 'Photo shown to customer' : 'Photo hidden from customer';
 
   const applySetting = async (payload) => {
-    setSaving(true); setSaveError('');
-    try { const res = await postFieldFindingPhotoSetting(estimateId, { ...payload, ...(expectedEditVersion ? { expectedEditVersion } : {}) }); onUpdated?.(res); }
-    catch (err) { setSaveError(err.message); }
-    finally { setSaving(false); }
+    setSaving(true); setSaveError(''); onMutating?.(true);
+    try {
+      const res = await postFieldFindingPhotoSetting(estimateId, { ...payload, ...(expectedEditVersion ? { expectedEditVersion } : {}) });
+      onUpdated?.(res);
+    } catch (err) {
+      setSaveError(err.message); onMutating?.(false);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (

@@ -82,6 +82,7 @@ describe('FieldFindingSendSection & FieldFindingPreviewCard gated admin controls
             isYardFinding: true,
             gateMode: 'pilot',
             hasPhoto: true,
+            photoUrl: 'https://signed.example/yard.jpg',
             showPhotoToCustomer: false,
             photoRemoved: false,
             observationKey: 'spreading_weeds',
@@ -97,6 +98,9 @@ describe('FieldFindingSendSection & FieldFindingPreviewCard gated admin controls
     expect(screen.getByRole('alert')).toHaveTextContent(/Different payer or rental/i);
     expect(screen.getByRole('status')).toHaveTextContent(/Marketing text unavailable/i);
 
+    expect(screen.getByRole('checkbox')).toBeDisabled();
+    fireEvent.load(screen.getByAltText('Yard finding photo'));
+    expect(screen.getByRole('checkbox')).not.toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox'));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       '/api/admin/estimates/est-77/field-finding-photo',
@@ -114,12 +118,7 @@ describe('FieldFindingSendSection & FieldFindingPreviewCard gated admin controls
     expect(onSendNow).toHaveBeenCalledTimes(1);
   });
 
-  it('FieldFindingPreviewCard shows gated photo toggle and Remove photo when gateMode is pilot and stays office-only when off', async () => {
-    const fetchMock = vi.spyOn(global, 'fetch').mockResolvedValue({
-      ok: true,
-      json: async () => ({ ok: true, fieldFinding: { showPhotoToCustomer: true, photoRemoved: false, observationKey: 'spreading_weeds', observationLabel: 'Weeds spreading in lawn' } }),
-    });
-    const setFromEdit = vi.fn();
+  it('FieldFindingPreviewCard stays read-only on the editor and directs staff to Send for photo privacy controls', () => {
     const baseFinding = {
       serviceKey: 'lawn_care',
       serviceLabel: 'Lawn Care',
@@ -129,14 +128,18 @@ describe('FieldFindingSendSection & FieldFindingPreviewCard gated admin controls
       gateMode: 'pilot',
     };
     const { rerender } = render(
-      <FieldFindingPreviewCard state={{ est: baseFinding, setFromEdit }} editMode={{ id: 'est-9', status: 'sent' }} />,
+      <FieldFindingPreviewCard state={{ est: baseFinding }} editMode={{ id: 'est-9', status: 'draft' }} />,
     );
-    fireEvent.click(screen.getByRole('checkbox'));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    expect(setFromEdit).toHaveBeenCalledWith(expect.objectContaining({ showPhotoToCustomer: true }));
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByText(/inspect and enable in Send/i)).toBeInTheDocument();
 
     rerender(
-      <FieldFindingPreviewCard state={{ est: { ...baseFinding, gateMode: 'off' }, setFromEdit }} editMode={{ id: 'est-9', status: 'draft' }} />,
+      <FieldFindingPreviewCard state={{ est: { ...baseFinding, showPhotoToCustomer: true } }} editMode={{ id: 'est-9', status: 'sent' }} />,
+    );
+    expect(screen.getByText(/approved for customer view/i)).toBeInTheDocument();
+
+    rerender(
+      <FieldFindingPreviewCard state={{ est: { ...baseFinding, gateMode: 'off' } }} editMode={{ id: 'est-9', status: 'draft' }} />,
     );
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.getByText(/Office preview only/)).toBeInTheDocument();

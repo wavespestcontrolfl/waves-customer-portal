@@ -6,7 +6,7 @@ import { etDatetimeLocalToISO } from "../../lib/timezone";
 import { adminLoginUrl } from "../../utils/admin-fetch";
 import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
 import ProductDocsPicker from "./ProductDocsPicker";
-import FieldFindingSendSection, { nextSyncedEdit, resolveExpectedEditVersion } from "./FieldFindingSendSection";
+import FieldFindingSendSection, { closeDialogFallback, nextSyncedEdit, resolveExpectedEditVersion } from "./FieldFindingSendSection";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const SendContext = createContext(null);
@@ -316,7 +316,7 @@ export default function EstimateSendDialog({ request, onClose }) {
   const inFlight = useRef(false);
   const attempt = useRef(null);
   const sendingLabel = useRef("");
-  const closeResult = () => outcome || (attempt.current ? { uncertain: true } : null);
+  const closeResult = () => outcome || closeDialogFallback(attempt.current, syncedEdit, request.id);
   const dialogRef = useModalFocus(true, () => { if (!inFlight.current) onClose(closeResult()); });
 
   useEffect(() => {
@@ -446,7 +446,7 @@ export default function EstimateSendDialog({ request, onClose }) {
           </div>
           {preview.smsBlockReason && <ActionFeedback error>{preview.smsBlockReason}</ActionFeedback>}
           {(blocked || stale) && <ActionFeedback error>{stale ? "This offer changed since the editor loaded. Reopen it and review the current version." : preview.blockReason}</ActionFeedback>}
-          <FieldFindingSendSection estimateId={request.id} preview={preview} expectedEditVersion={resolveExpectedEditVersion(syncedEdit, request)} locked={locked} scheduledAt={scheduledAt} onInitSchedule={(val) => setScheduledAt((prev) => prev || val)} onSendNow={() => setScheduledAt("")} onResetSchedule={(val) => { setScheduledAt(val); setOfferTreatToday(false); }} onUpdated={(res) => { setSyncedEdit((prev) => nextSyncedEdit(prev, request.id, res)); setPreviewRetryKey((k) => k + 1); }} />
+          <FieldFindingSendSection estimateId={request.id} preview={preview} expectedEditVersion={resolveExpectedEditVersion(syncedEdit, request, preview)} locked={locked} scheduledAt={scheduledAt} onInitSchedule={(val) => setScheduledAt((prev) => prev || val)} onSendNow={() => setScheduledAt("")} onResetSchedule={(val) => { setScheduledAt(val); setOfferTreatToday(false); }} onMutating={(m) => setPreviewReady(!m)} onUpdated={(res) => { setSyncedEdit((prev) => nextSyncedEdit(prev, request.id, res)); setPreviewRetryKey((k) => k + 1); }} />
           <fieldset disabled={locked} className="border-0 p-0 min-w-0">
             <legend className="font-medium mb-2">Choose delivery channel</legend>
             {Object.entries(CHANNEL_LABELS).map(([key, label]) => <label key={key} className="ui-choice-label flex items-center gap-3">
