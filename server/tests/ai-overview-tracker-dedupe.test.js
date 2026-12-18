@@ -29,9 +29,13 @@ jest.mock('../models/db', () => {
           }
           return chain;
         }),
+        whereRaw: jest.fn((sql, bindings) => {
+          chain._whereRaw = { sql, bindings };
+          return chain;
+        }),
         orderBy: jest.fn(() => chain),
         first: jest.fn(async () => {
-          if (typeof mockHistoryRow === 'function') return mockHistoryRow(chain._where);
+          if (typeof mockHistoryRow === 'function') return mockHistoryRow(chain._where, chain._whereRaw);
           return mockHistoryRow;
         }),
         update: jest.fn(async (payload) => {
@@ -180,7 +184,7 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(mockUpdates).toHaveLength(0);
     expect(mockUpserts).toHaveLength(2);
     expect(mockUpserts[0].sql).toContain('ON CONFLICT (keyword_id, check_date) DO UPDATE SET');
-    expect(mockUpserts[0].sql).toContain("WHERE (seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb OR COALESCE(seo_rank_history.serp_features->>'fallback', '') = 'gsc')");
+    expect(mockUpserts[0].sql).toContain("WHERE (seo_rank_history.serp_features IS NULL OR (seo_rank_history.serp_features - 'query_key' - 'fallback') = '{}'::jsonb OR COALESCE(seo_rank_history.serp_features->>'fallback', '') = 'gsc')");
     expect(mockUpserts[0].sql).toContain('RETURNING ai_overview_cited, organic_position');
   });
 
@@ -271,8 +275,10 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(dash.results[0].aioPresent).toBe(true);
   });
 
-  test('getDashboard ignores stale citations whose query_key does not match the edited keyword or city', async () => {
-    mockHistoryRow = (whereArg) => {
+  test('getDashboard filters by query_key before selecting latest row and ignores stale citations', async () => {
+    const seenBindings = [];
+    mockHistoryRow = (whereArg, whereRawArg) => {
+      if (whereRawArg) seenBindings.push(whereRawArg.bindings);
       if (whereArg?.keyword_id === 'kw-1') {
         return {
           ai_overview_cited: true,
@@ -289,6 +295,7 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
 
     const dash = await AIOverviewTracker.getDashboard();
 
+    expect(seenBindings).toEqual([['pest control bradenton|bradenton'], ['termite treatment sarasota|sarasota']]);
     expect(dash.results[0]).toMatchObject({ keyword: 'pest control bradenton', aioPresent: false, wavesCited: false, sources: [] });
     expect(dash.results[1]).toMatchObject({ keyword: 'termite treatment sarasota', aioPresent: true, wavesCited: true });
     expect(dash.wavesCited).toBe(1);

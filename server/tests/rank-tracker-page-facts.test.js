@@ -150,7 +150,7 @@ describe('checkKeyword', () => {
     await tracker.checkKeyword(keyword, '2026-11-22');
 
     expect(mockInserted[0].organic_position).toBeNull();
-    expect(mockInserted[0].sql).toContain("EXCLUDED.serp_features <> '{}'::jsonb AND COALESCE(EXCLUDED.serp_features->>'fallback', '') <> 'gsc'");
+    expect(mockInserted[0].sql).toContain("(EXCLUDED.serp_features - 'query_key' - 'fallback') <> '{}'::jsonb AND COALESCE(EXCLUDED.serp_features->>'fallback', '') <> 'gsc'");
     expect(mockInserted[0].sql).toContain("seo_rank_history.serp_features->>'query_key' <> EXCLUDED.serp_features->>'query_key'");
     expect(JSON.parse(mockInserted[0].competitor_positions)).toEqual([]);
     expect(JSON.parse(mockInserted[0].serp_features).page).toEqual({
@@ -750,6 +750,11 @@ describe('checkKeyword', () => {
         { serp_features: JSON.stringify({ ai_overview: false }), updated_at: '2026-12-13T10:05:00Z' },
         editedKw,
       )).toBe(true);
+      // Metadata-only query_key rows stamped during an edit/revert do not qualify as populated SERP snapshots.
+      expect(tracker._private.hasPopulatedSerpRow(
+        { serp_features: JSON.stringify({ query_key: 'mosquito control sarasota|sarasota' }), ai_overview_cited: false },
+        editedKw,
+      )).toBe(false);
     } finally {
       jest.useRealTimers();
     }

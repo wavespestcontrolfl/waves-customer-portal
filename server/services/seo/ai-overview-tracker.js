@@ -121,10 +121,11 @@ class AIOverviewTracker {
     const keywords = await db('seo_target_keywords').where('priority', 1);
     const results = [];
 
-    const { snapshotMatchesKeyword } = RankTracker._private;
+    const { snapshotMatchesKeyword, serpQueryKey } = RankTracker._private;
     for (const kw of keywords) {
       const rawLatest = await db('seo_rank_history')
         .where('keyword_id', kw.id)
+        .whereRaw("(COALESCE(serp_features->>'query_key', '') = '' OR serp_features->>'query_key' = ?)", [serpQueryKey(kw)])
         .orderBy('check_date', 'desc')
         .first();
       const latest = rawLatest && snapshotMatchesKeyword(rawLatest, kw) ? rawLatest : null;

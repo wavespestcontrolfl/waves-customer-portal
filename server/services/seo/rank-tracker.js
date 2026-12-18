@@ -400,8 +400,8 @@ async function refreshDailyRankDropAlert(today, options = {}) {
   }
 }
 
-const UNPOPULATED_SERP_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb OR COALESCE(seo_rank_history.serp_features->>'fallback', '') = 'gsc') AND COALESCE(seo_rank_history.ai_overview_cited, false) = false";
-const FULL_SERP_EXCLUDED_SQL = "EXCLUDED.serp_features <> '{}'::jsonb AND COALESCE(EXCLUDED.serp_features->>'fallback', '') <> 'gsc'";
+const UNPOPULATED_SERP_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR (seo_rank_history.serp_features - 'query_key' - 'fallback') = '{}'::jsonb OR COALESCE(seo_rank_history.serp_features->>'fallback', '') = 'gsc') AND COALESCE(seo_rank_history.ai_overview_cited, false) = false";
+const FULL_SERP_EXCLUDED_SQL = "(EXCLUDED.serp_features - 'query_key' - 'fallback') <> '{}'::jsonb AND COALESCE(EXCLUDED.serp_features->>'fallback', '') <> 'gsc'";
 const QUERY_MISMATCH_SQL = "(COALESCE(seo_rank_history.serp_features->>'query_key', '') <> '' AND COALESCE(EXCLUDED.serp_features->>'query_key', '') <> '' AND seo_rank_history.serp_features->>'query_key' <> EXCLUDED.serp_features->>'query_key')";
 const REPLACE_FIELDS_SQL = `(${FULL_SERP_EXCLUDED_SQL} OR ${QUERY_MISMATCH_SQL})`;
 
@@ -410,7 +410,7 @@ function hasPopulatedSerpRow(row, kw = null) {
   const features = parseSerpFeatures(row.serp_features);
   if (features?.fallback === 'gsc') return false;
   if (row.ai_overview_cited === true) return true;
-  return Boolean(features && Object.keys(features).length > 0);
+  return Boolean(features && Object.keys(features).some((k) => k !== 'query_key' && k !== 'fallback'));
 }
 
 async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot, kw) {
