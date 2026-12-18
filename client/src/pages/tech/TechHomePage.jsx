@@ -443,7 +443,7 @@ function serviceTechnicianId(service) {
   return service?.technicianId || service?.technician_id || service?.tech_id || '';
 }
 
-import { serviceWindowLabel, groupServicesIntoStops, currentStopOf, TERMINAL_STATUSES as TERMINAL_STATUSES_VISIT } from './routeStops';
+import { serviceWindowLabel, groupServicesIntoStops, currentStopOf, findSelectedStop, resolveTrackingStop, TERMINAL_STATUSES as TERMINAL_STATUSES_VISIT } from './routeStops';
 
 // The Tools tile for the truck check: present once the kit has been read.
 // Kept out of the page component's decision count.
@@ -461,6 +461,25 @@ function openStopMessagesSheet(openMessages, svc, isAdminRole) {
     subtitle: target.subtitle,
     quickReplies: buildScheduleQuickReplies(target.greetingFirstName),
   });
+}
+
+function useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, pending, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit }) {
+  const routeLive = !loading && !scheduleError && !routeNotice;
+  const isAdminRole = (staffProfile?.role || techRole) === 'admin';
+  const ctxRef = useRef(null);
+  ctxRef.current = { stops, todayET, routeLive, pending, isAdminRole };
+  return useCallback((notice) => {
+    const match = resolveTrackingStop(notice, ctxRef.current);
+    if (!match) return null;
+    const fresh = () => resolveTrackingStop(notice, ctxRef.current);
+    const canMessage = Boolean(buildScheduleMessageTarget(match.service, ctxRef.current.isAdminRole));
+    return {
+      onQuickMove: () => { const live = fresh(); if (live) openQuickMove(live.service, 'running_late'); },
+      onMessage: canMessage ? () => { const live = fresh(); if (live) openStopMessagesSheet(openMessages, live.service, ctxRef.current.isAdminRole); } : null,
+      onEnRoute: match.canEnRoute ? () => { const live = fresh(); if (live?.canEnRoute) drivewayBridge.handleEnRoute(live.service.id); } : null,
+      onOpenStop: () => { const live = fresh(); if (live) openFieldVisit(live.stop); },
+    };
+  }, [stops, todayET, routeLive, pending, isAdminRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit]);
 }
 
 export default function TechHomePage({ section = 'today' }) {
@@ -589,7 +608,9 @@ export default function TechHomePage({ section = 'today' }) {
   }, []);
   const [enRouteState, setEnRouteState] = useState({ pendingId: null, message: '', isError: false });
   const [onSiteState, setOnSiteState] = useState({ pendingId: null, message: '', isError: false });
-  const [rainOutService, setRainOutService] = useState(null); // service object → sheet open
+  const [rainOutModal, setRainOutModal] = useState(null);
+  const openQuickMove = useCallback((service, initialReason) => setRainOutModal({ service, initialReason }), []);
+  const closeQuickMove = useCallback(() => setRainOutModal(null), []);
   const [jobCardService, setJobCardService] = useState(null); // service object → job card open
   const [rainOutResult, setRainOutResult] = useState(''); // post-commit banner
   const [handoffs, setHandoffs] = useState([]); // stops handed to the customer to pick a day
@@ -929,7 +950,7 @@ export default function TechHomePage({ section = 'today' }) {
   // stop — one card, one En Route / On Site tap (the server fans out to the
   // siblings). Ungrouped rows are their own stop, exactly as before.
   const stops = groupServicesIntoStops(myServices);
-  const selectedVisit = stops.find((stop) => stop.key === selectedVisitKey);
+  const selectedVisit = findSelectedStop(stops, selectedVisitKey);
   // The stop the tech is at: of the stops on site, the one arrived at last.
   const fieldNextStop = currentStopOf(stops);
   // Reconcile FORWARD to the most advanced live member (codex r4): a sibling
@@ -1205,6 +1226,7 @@ export default function TechHomePage({ section = 'today' }) {
     ...(socialPostEnabled ? [{ label: 'Social Post', description: 'Prepare field photos for a post', icon: 'social', onClick: () => navigate(`${base}/social-post${visitSearch}`) }] : []),
   ];
   const todayET = etDateString();
+  const resolveTrackingActions = useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, pending: navigationBusy, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit });
   const techInlineReminders = computeTechInlineReminders({ active: remindersState.active, date: todayET, stops, staff, loading, error: scheduleError });
   return (
     <div style={{ margin: '0 auto' }}>
@@ -1222,17 +1244,10 @@ export default function TechHomePage({ section = 'today' }) {
         techLine={techLine}
         request={techRequest}
         onReplySending={setNoticeReplySending}
+        resolveTrackingActions={resolveTrackingActions}
         onStormReview={(payload) => {
-          // Storm-watch nudge → open the Quick Move sheet for that job.
-          // Prefer the live row from today's schedule; fall back to a
-          // minimal object (the sheet fetches its options server-side,
-          // so only id + display label matter here).
           const svc = myServices.find((s) => String(s.id) === String(payload.job_id));
-          setRainOutService(svc || {
-            id: payload.job_id,
-            customer_name: payload.city ? `${payload.city} stop` : 'Upcoming stop',
-            service_type: payload.service_type || null,
-          });
+          openQuickMove(svc || { id: payload.job_id, customer_name: payload.city ? `${payload.city} stop` : 'Upcoming stop', service_type: payload.service_type || null }, 'weather_rain');
         }}
       />
         <TechFieldHome
@@ -1259,7 +1274,7 @@ export default function TechHomePage({ section = 'today' }) {
               onBack={closeFieldVisit} onRetry={refreshRoute} busy={navigationBusy}
               enRouteState={enRouteState} onSiteState={onSiteState}
               onEnRoute={drivewayBridge.handleEnRoute} onSite={handleOnSite} onSync={handleSyncStop}
-              onMove={setRainOutService} onJobCard={setJobCardService} backgroundHolds={backgroundHoldsStrip}
+              onMove={(svc) => openQuickMove(svc, 'weather_rain')} onJobCard={setJobCardService} backgroundHolds={backgroundHoldsStrip}
             >
               {selectedVisit && <div className="tf-existing"><VisitBriefPanel
                 stop={selectedVisit} detail={stopDetail[selectedVisit.primary.id]}
@@ -1730,11 +1745,9 @@ export default function TechHomePage({ section = 'today' }) {
 
       <JobCardOverlay service={jobCardService} onClose={() => setJobCardService(null)} />
 
-      {rainOutService && (
-        <RainOutSheet
-          service={rainOutService}
+      {rainOutModal && (
+        <RainOutSheet service={rainOutModal.service} initialReason={rainOutModal.initialReason} onClose={closeQuickMove}
           stopName={(id) => customerNameOf(schedule.find((r) => String(r.id) === String(id)))}
-          onClose={() => setRainOutService(null)}
           onDone={(result) => {
             // Some stops moved: refresh the route either way.
             fetchSchedule();
@@ -1743,7 +1756,7 @@ export default function TechHomePage({ section = 'today' }) {
             // the sheet until the tech dismisses it; the six-second banner is
             // only for a clean move.
             if (result.needsAttention) return;
-            setRainOutService(null);
+            closeQuickMove();
             setRainOutResult(result.summary);
             // A hand-off leaves a card on Today until the tech clears it.
             if (result.handoff) setHandoffs((prev) => [...prev.filter((h) => h.id !== result.handoff.id), result.handoff]);
@@ -2159,13 +2172,50 @@ function PickSwap({ label, onClick }) {
   );
 }
 
+function hhmmToMin(v) {
+  const m = String(v || '').match(/^(\d{1,2}):(\d{2})/);
+  return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : null;
+}
+
+function optionVisibleForReason(opt, reasonCode, currentStartMin) {
+  if (reasonCode !== 'running_late' || opt.kind !== 'same_day' || currentStartMin == null) return true;
+  const startMin = hhmmToMin(opt.window?.start);
+  return startMin != null && startMin > currentStartMin;
+}
+
+function initialSelectedKeyFor(loaded, reasonCode) {
+  const opts = loaded && loaded.options;
+  if (!opts || loaded.selectedKey === PICK_KEY || opts.customerPickOnly) return loaded ? loaded.selectedKey : null;
+  const pickShown = Boolean(usablePick(opts, reasonCode));
+  const currentStartMin = hhmmToMin(opts.service && opts.service.window && opts.service.window.start);
+  const sameDay = opts.sameDay || [];
+  const pool = pickShown ? sameDay : sameDay.concat(opts.days || []);
+  const visible = pool.filter((opt) => optionVisibleForReason(opt, reasonCode, currentStartMin));
+  const keyOf = (opt) => `${opt.kind}:${opt.date}:${opt.window.start}`;
+  const keep = visible.find((opt) => keyOf(opt) === loaded.selectedKey) || visible[0];
+  if (keep) return keyOf(keep);
+  return pickShown ? PICK_KEY : null;
+}
+
+function resolveLoadedReason(loaded, currentReason) {
+  const isExtra = EXTRA_REASONS.some((r) => r.code === currentReason);
+  return isExtra && !loaded.options?.extraReasonsEnabled ? 'weather_rain' : currentReason;
+}
+
+function applyInitialReasonAndSlot(loaded, reason, setReason, setSelectedKey) {
+  const effectiveReason = resolveLoadedReason(loaded, reason);
+  setReason(effectiveReason);
+  setSelectedKey(initialSelectedKeyFor(loaded, effectiveReason));
+}
+const resolveInitialReason = (code) => code || 'weather_rain';
+
 // The 403 a technician without "Can move visits" gets when the pick option is
 // on: no time options, only the hand-off.
-function RainOutSheet({ service, stopName, onClose, onDone }) {
+function RainOutSheet({ service, initialReason, stopName, onClose, onDone }) {
   const fieldPortalClass = useFieldPortalClass();
   const [options, setOptions] = useState(null);
   const [error, setError] = useState('');
-  const [reason, setReason] = useState('weather_rain');
+  const [reason, setReason] = useState(() => resolveInitialReason(initialReason));
   const [selectedKey, setSelectedKey] = useState(null);
   const [scope, setScope] = useState('job');
   const [notify, setNotify] = useState(true);
@@ -2204,7 +2254,7 @@ function RainOutSheet({ service, stopName, onClose, onDone }) {
         const loaded = readOptionsAnswer(res, data);
         if (!cancelled) {
           setOptions(loaded.options);
-          if (!optionsLoaded.current) setSelectedKey(loaded.selectedKey);
+          if (!optionsLoaded.current) applyInitialReasonAndSlot(loaded, reason, setReason, setSelectedKey);
           optionsLoaded.current = true;
           setOptionsRain(rainReason);
           // A rain list can drop every remaining stop (all rain-OK): the scope
@@ -2227,16 +2277,9 @@ function RainOutSheet({ service, stopName, onClose, onDone }) {
   const keyOf = (opt) => `${opt.kind}:${opt.date}:${opt.window.start}`;
   // "Running behind" can only push a same-day visit LATER — hide same-day
   // presets at/before the current window (server rejects target_not_later).
-  const hhmmMin = (v) => {
-    const m = String(v || '').match(/^(\d{1,2}):(\d{2})/);
-    return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : null;
-  };
+  const hhmmMin = hhmmToMin;
   const currentStartMin = hhmmMin(options?.service?.window?.start);
-  const optionVisibleFor = (opt, reasonCode) => {
-    if (reasonCode !== 'running_late' || opt.kind !== 'same_day' || currentStartMin == null) return true;
-    const startMin = hhmmMin(opt.window?.start);
-    return startMin != null && startMin > currentStartMin;
-  };
+  const optionVisibleFor = (opt, reasonCode) => optionVisibleForReason(opt, reasonCode, currentStartMin);
   // The pick row stands in for the day rows (only the same-day rows stay)
   // unless the tech swapped back to choosing a day themselves.
   const pickShownFor = (code) => !!usablePick(options, code) && (!pickSwapped || !!options?.customerPickOnly);

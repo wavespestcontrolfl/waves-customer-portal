@@ -4,6 +4,7 @@
 // unit-tested without React.
 import { onSiteTimeOf } from '../../lib/on-site-time';
 import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
+import { etParts } from '../../lib/timezone';
 
 // Client copy of server/services/visit-context/statuses.js
 // TERMINAL_ROW_STATUSES — keep the two in sync.
@@ -289,3 +290,67 @@ export const serviceWindowLabel = (service) => {
   const end = fmtWindowClock(service.windowEnd);
   return end ? `${start}–${end}` : start;
 };
+
+// Resolve `?visit=` by exact stop key, else `row:<id>` matching any stop.services member (grouped/driveway).
+export function findSelectedStop(stops, selectedVisitKey) {
+  if (!selectedVisitKey || !Array.isArray(stops)) return null;
+  const exact = stops.find((stop) => stop.key === selectedVisitKey);
+  if (exact) return exact;
+  if (!selectedVisitKey.startsWith('row:')) return null;
+  const serviceId = selectedVisitKey.slice(4);
+  return serviceId ? stops.find((stop) => stop.services.some((s) => String(s.id) === serviceId)) || null : null;
+}
+
+const PRE_EN_ROUTE_STATUSES = new Set(['pending', 'confirmed', 'rescheduled']);
+
+function promisedSlotET(startAt) {
+  const d = startAt ? new Date(startAt) : null;
+  if (!d || Number.isNaN(d.getTime())) return null;
+  const { year, month, day, hour, minute } = etParts(d);
+  return { date: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`, minutes: hour * 60 + minute };
+}
+
+function serviceIsHeld(s) {
+  return Boolean(s?.heldAt || s?.held_at || s?.streetLevelHold || s?.customerPickBy || s?.customer_pick_by);
+}
+
+function findStopMember(stops, visitId) {
+  for (const stop of stops) {
+    const service = stop.services.find((s) => String(s.id) === visitId);
+    if (service) return { stop, service };
+  }
+  return null;
+}
+
+function trackingServiceEligible(stop, service, promised) {
+  if (TERMINAL_STATUSES.has(service.status) || service.status === 'on_site' || serviceIsHeld(service)) return false;
+  const isVisitGroup = !stop.isDrivewayGroup && stop.services.length > 1;
+  if (isVisitGroup && stop.services.some((s) => s.status === 'on_site' || s.status === 'completed')) return false;
+  const svcDate = dayKeyOf(service);
+  const svcMin = parseClockMinutes(service.windowStart || service.window_start);
+  if (svcDate && svcDate !== promised.date) return false;
+  return svcMin != null && svcMin === promised.minutes;
+}
+
+function canMarkEnRoute(stop, service) {
+  if (!PRE_EN_ROUTE_STATUSES.has(service.status)) return false;
+  const isVisitGroup = !stop.isDrivewayGroup && stop.services.length > 1;
+  return !(isVisitGroup && stop.services.some((s) => s.status === 'en_route'));
+}
+
+function trackingNoticeTarget(notice, todayET) {
+  const payload = notice && notice.payload;
+  const visitId = payload && payload.visit_id ? String(payload.visit_id) : '';
+  const promised = promisedSlotET(payload && payload.promised_window && payload.promised_window.start_at);
+  return visitId && promised && promised.date === todayET ? { visitId, promised } : null;
+}
+
+// Resolve a tracking card against today's live stops; null hides mutation actions on stale/off-day/held/moved cards.
+export function resolveTrackingStop(notice, { stops, todayET, routeLive = true, pending = false } = {}) {
+  if (!routeLive || pending || !Array.isArray(stops) || !todayET) return null;
+  const target = trackingNoticeTarget(notice, todayET);
+  if (!target) return null;
+  const found = findStopMember(stops, target.visitId);
+  if (!found || !trackingServiceEligible(found.stop, found.service, target.promised)) return null;
+  return { ...found, canEnRoute: canMarkEnRoute(found.stop, found.service) };
+}
