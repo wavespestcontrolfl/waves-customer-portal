@@ -386,7 +386,7 @@ describe("4. Proofreader unsure hold deduplication", () => {
 
   test('buildUnsureHoldIssues collapses reciprocal pairing holds while keeping distinct evidence, properties, and technicians separate', () => {
     const holdIssues = buildUnsureHoldIssues([
-      // Reciprocal same-house pairing pair (kept_unsure + record_incomplete, same email evidence + tech) -> 1 issue picking 24 min
+      // Reciprocal same-house pairing pair (both kept_unsure, same email evidence + tech) -> 1 issue picking 24 min
       {
         scheduled_service_id: 'p1', customer_id: 'c-pair', property_id: 'prop-1', visit_id: null,
         old_technician_id: 't1', new_technician_id: 't1',
@@ -401,7 +401,7 @@ describe("4. Proofreader unsure hold deduplication", () => {
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Lakewood Ranch',
         old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
         route_metrics_snapshot: { road: { saving_minutes: 24 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
-        constraints_checked: { proofreader: { why: 'record_incomplete', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
       },
       // Duplicate audit log row for p2 (e.g., catch-up re-run) -> must NOT inflate (+1 paired visit) to (+2 paired visits)
       {
@@ -441,7 +441,7 @@ describe("4. Proofreader unsure hold deduplication", () => {
     ]);
 
     expect(holdIssues).toHaveLength(4);
-    expect(holdIssues[0].text).toMatch(/Morgan Lee \(Lakewood Ranch\) \(2027-01-16, ~24 min\) \(\+1 paired visit\): record_incomplete \(unverified email sender\)\./);
+    expect(holdIssues[0].text).toMatch(/Morgan Lee \(Lakewood Ranch\) \(2027-01-16, ~24 min\) \(\+1 paired visit\): kept_unsure \(unverified email sender\)\./);
     expect(holdIssues[1].text).toMatch(/Morgan Lee \(Lakewood Ranch\) \(2027-01-12, ~15 min\): kept_unsure \(unverified email sender\)\./);
     expect(holdIssues[2].text).toMatch(/Jordan Park \(Sarasota\) \(2027-01-08, ~55 min\): kept_unsure \(time masked near access code in text\)\./);
     expect(holdIssues[3].text).toMatch(/Jordan Park \(Sarasota\) \(2027-01-07, ~18 min\): kept_unsure \(time masked near access code in text\)\./);
@@ -795,5 +795,26 @@ describe("4. Proofreader unsure hold deduplication", () => {
       },
     ];
     expect(buildUnsureHoldIssues(evOrderRows)).toEqual(buildUnsureHoldIssues([...evOrderRows].reverse()));
+
+    // Unresolved prior-night kept_unsure (original model_unsure absent from tonight's runs) stays separate from reciprocal record_incomplete
+    const priorNightKeptVsIncomplete = [
+      {
+        scheduled_service_id: 'pn-1', customer_id: 'c-pn', property_id: 'p-pn', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1', reason_code: 'PROOFREADER_UNSURE',
+        first_name: 'Avery', last_name: 'Vance', city: 'Bradenton',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha-prior-night', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      {
+        scheduled_service_id: 'pn-2', customer_id: 'c-pn', property_id: 'p-pn', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1', reason_code: 'PROOFREADER_UNSURE',
+        first_name: 'Avery', last_name: 'Vance', city: 'Bradenton',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 22 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'record_incomplete', question: 'sha-tonight', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+    ];
+    expect(buildUnsureHoldIssues(priorNightKeptVsIncomplete)).toHaveLength(2);
   });
 });

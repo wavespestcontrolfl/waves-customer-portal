@@ -159,12 +159,7 @@ function fullUnreadEvidenceKey(unread) {
   return [...new Set(parts)].join(';');
 }
 
-function unsureCauseKey(why, fullEvidence, entryId) {
-  const whyNorm = (fullEvidence && (why === 'kept_unsure' || why === 'record_incomplete'))
-    ? 'unread_evidence'
-    : why;
-  return `${whyNorm}|ev:${fullEvidence}|en:${entryId || ''}`;
-}
+const unsureCauseKey = (why, fullEvidence, entryId) => `${why}|ev:${fullEvidence}|en:${entryId || ''}`;
 
 function baseUnsureGroupKey(entry, svcKey, multiQuestionSvcs = null) {
   if (entry.cust && entry.visitId != null && !multiQuestionSvcs?.has(svcKey)) {
