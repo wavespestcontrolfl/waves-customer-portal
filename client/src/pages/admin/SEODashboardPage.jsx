@@ -341,10 +341,7 @@ export default function WavesSEODashboard() {
       mapPack: r.mapPackPosition || null,
       mapPrev: null,
       // API returns history newest-first; Sparkline plots left-to-right (oldest to current).
-      trend: [...(r.history || [])]
-        .reverse()
-        .map((h) => h.position)
-        .filter((p) => p != null),
+      trend: [...(r.history || [])].reverse().map((h) => h.position).filter((p) => p != null),
       category: r.service_category || null,
       city: r.primary_city || "All",
     }));
