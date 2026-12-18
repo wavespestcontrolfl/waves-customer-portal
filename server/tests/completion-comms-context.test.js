@@ -1003,4 +1003,23 @@ describe('strict customer comms allowlist & sensitive-topic guards (owner 2026-1
     expect(ctx.text).not.toContain('replace the rodent traps');
     expect(ctx.text).not.toMatch(/\$150|\$185|refund|past due|invoice|discount|landlord|tenant|cancel|frustrated|balance|9912|promised/i);
   });
+
+  test('buildCustomerWordsContext excludes recruiting applicant SMS rows', async () => {
+    const mk = (daysAgo) => new Date(NOW - daysAgo * DAY);
+    const ctx = await buildCustomerWordsContext({
+      customerId: 'c1',
+      scheduledServiceId: 'svc-1',
+      knex: stubKnex({
+        scheduled_services: [{ id: 'svc-1', customer_id: 'c1', service_type: 'Quarterly Pest Control', created_at: mk(200) }],
+        call_log: [],
+        sms_log: [
+          { created_at: mk(1), direction: 'inbound', message_type: 'job_applicant_reply', message_body: 'Confirming my technician interview tomorrow.' },
+          { created_at: mk(2), direction: 'inbound', message_type: 'inbound', message_body: 'Ants near the pantry door.' },
+        ],
+        emails: [],
+      }),
+    });
+    expect(ctx.text).toContain('Ants near the pantry door.');
+    expect(ctx.text).not.toContain('interview');
+  });
 });

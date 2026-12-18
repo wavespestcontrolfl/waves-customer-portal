@@ -107,6 +107,7 @@ import TechServicePhotosModal from './TechServicePhotosModal';
 import TechTreatmentZoneModal from './TechTreatmentZoneModal';
 import InspectionPdfPreviewButton from './InspectionPdfPreviewButton';
 import { useOutlineReuseSkip } from './OptionalOutlineReuseBanner';
+import useTipBlogPairing from './useTipBlogPairing';
 import {
   CollectPayment, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
   BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, PromisesSection, ReportCard, SentSummary, StepFooter, SweepChip,
@@ -2184,22 +2185,6 @@ function diagnosticInspectionUi(service, form, tips) {
   };
 }
 
-function applyTipPickWithBlog(prev, id, { blogPosts, blogAvailable, pairedPostId }) {
-  const isPairedCurrent = Boolean(pairedPostId && prev.blogPost?.id === pairedPostId);
-  if (prev.tipId === id) {
-    return {
-      form: { ...prev, tipId: '', customTip: '', blogPost: isPairedCurrent ? null : prev.blogPost },
-      nextPairedPostId: isPairedCurrent ? null : pairedPostId,
-    };
-  }
-  const linked = blogAvailable && blogPosts ? (blogPosts[id] || null) : null;
-  const replaceBlog = Boolean(linked && (!prev.blogPost || isPairedCurrent));
-  return {
-    form: { ...prev, tipId: id, customTip: '', blogPost: replaceBlog ? linked : prev.blogPost },
-    nextPairedPostId: replaceBlog ? (linked.id || linked.url || id) : pairedPostId,
-  };
-}
-
 function ReportFlowForm({
   service, request, ctx, submission, locked, photos, onOverlay, dictationPending, onDictationPending,
   onPhotoBusy, onCompleted, onFullForm, onFullFormNeeded, isMobile, voiceFillEnabled, onWrapChecking, onTracing, onPaymentOpen,
@@ -2692,34 +2677,6 @@ function VisitStepProducts({
       {stockNotices}
     </>
   );
-}
-
-function useTipBlogPairing({ service, form, tips, blog, setForm }) {
-  const [pairedPostId, setPairedPostId] = useState(null);
-  const restoredBlogIdRef = useRef(service?.restoredFromUndo?.blogPostId || null);
-  const manualTouchedRef = useRef(Boolean(service?.restoredFromUndo && !restoredBlogIdRef.current));
-  const blogPosts = tips?.blogPosts;
-  useEffect(() => {
-    if (!blog.available || !form.tipId || form.blogPost || manualTouchedRef.current) return;
-    const linked = blogPosts?.[form.tipId] || null;
-    if (!linked || (restoredBlogIdRef.current && linked.id !== restoredBlogIdRef.current)) return;
-    setForm((prev) => (prev.tipId === form.tipId && !prev.blogPost ? { ...prev, blogPost: linked } : prev));
-    setPairedPostId(linked.id || linked.url || form.tipId);
-  }, [blog.available, form.tipId, form.blogPost, blogPosts, setForm]);
-  const pickTip = (id) => {
-    restoredBlogIdRef.current = null;
-    const next = applyTipPickWithBlog(form, id, { blogPosts, blogAvailable: blog.available, pairedPostId });
-    if (next.form.tipId && !next.form.blogPost) manualTouchedRef.current = false;
-    setForm(next.form);
-    setPairedPostId(next.nextPairedPostId);
-  };
-  const changeBlog = (post) => {
-    restoredBlogIdRef.current = null;
-    manualTouchedRef.current = true;
-    setPairedPostId(null);
-    setForm((prev) => ({ ...prev, blogPost: post }));
-  };
-  return { pairedPostId, pickTip, changeBlog };
 }
 
 function VisitTipAndBlogSection({ tips, blog, form, setCustomTip, tipBlog, locked, mic }) {

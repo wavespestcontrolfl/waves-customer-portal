@@ -27,6 +27,8 @@ function buildMockKnex({
   properties = {},
   estimates = {},
   selfBookedAppointments = {},
+  propertyPreferences = [],
+  customerAccessCodes = [],
   serviceRecords = [],
   throwsOn = null,
   spy = null,
@@ -73,6 +75,16 @@ function buildMockKnex({
             return row && String(row.customer_id) === String(cond?.customer_id) ? row : null;
           },
         }),
+      };
+    }
+    if (table === 'property_preferences') {
+      return {
+        where: () => ({ select: async () => propertyPreferences }),
+      };
+    }
+    if (table === 'customer_access_codes') {
+      return {
+        where: () => ({ whereNotNull: () => ({ select: async () => customerAccessCodes }) }),
       };
     }
     let pageOffset = 0;
@@ -1033,17 +1045,21 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
     }
   });
 
-  test('handoffContextField includes sanitized recentCustomerComms (strips call prompt tags & redacts access codes) and fails soft', async () => {
+  test('handoffContextField screens recentCustomerComms through tech privacy rules (withholding codes, money, links) and fails closed if stored codes cannot be read', async () => {
     const prevPhase1 = process.env.GATE_FAST_COMPLETE_PHASE1;
     const prevCallGate = process.env.GATE_TECH_REPORT_CALL_COMMS;
     const prevWriterRules = process.env.GATE_REPORT_WRITER_RULES;
     const commsCtx = require('../services/completion-comms-context');
     const spy = jest.spyOn(commsCtx, 'buildCustomerWordsContext').mockResolvedValue({
       text: [
-        'Customer text 2026-12-17: Seeing ants by the kitchen pantry. Gate code 9876.',
+        'Customer text 2026-12-17: Seeing ants by the kitchen pantry.',
+        'Customer text 2026-12-17: Gate code 9876 for the side yard.',
+        'Customer text 2026-12-17: Can you check my invoice of $120?',
+        'Customer text 2026-12-17: See https://pay.example.com/123 for details.',
+        'Customer text 2026-12-17: Use bluebird at the side latch.',
         'Call 2026-12-16 (the customer called; customer-reported service issue only, not verified): Customer reported ghost ants near sink.',
         'Customer email 2026-12-15: Please spray the lanai screen.',
-        'Customer text 2026-12-10: Fourth item should be capped.',
+        'Customer text 2026-12-10: Fourth safe item should be capped.',
       ].join('\n'),
       promptHint: 'internal hint',
     });
@@ -1054,6 +1070,7 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
       const knex = buildMockKnex({
         currentVisit: { id: 'svc-comms', property_id: 'prop-1' },
         properties: { 'prop-1': PROPERTY_A },
+        propertyPreferences: [{ garage_code: 'bluebird' }],
       });
       // Non-pest callers (default includeRecentComms=false) skip customer comms queries entirely
       const skippedOut = await handoffContextField(knex, {
@@ -1075,11 +1092,26 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
         excludeCalls: false,
         structuredCallsOnly: true,
       }));
-      expect(out.recentCustomerComms).toHaveLength(3);
-      expect(out.recentCustomerComms[0]).toContain('Seeing ants by the kitchen pantry');
-      expect(out.recentCustomerComms[0]).not.toContain('9876');
-      expect(out.recentCustomerComms[1]).toBe('Call 2026-12-16: Customer reported ghost ants near sink.');
-      expect(out.recentCustomerComms[2]).toBe('Customer email 2026-12-15: Please spray the lanai screen.');
+      expect(out.recentCustomerComms).toEqual([
+        'Customer text 2026-12-17: Seeing ants by the kitchen pantry.',
+        'Call 2026-12-16: Customer reported ghost ants near sink.',
+        'Customer email 2026-12-15: Please spray the lanai screen.',
+      ]);
+
+      // Fails closed when stored access codes cannot be read (never calls buildCustomerWordsContext)
+      spy.mockClear();
+      const codesBrokenKnex = buildMockKnex({
+        currentVisit: { id: 'svc-comms', property_id: 'prop-1' },
+        properties: { 'prop-1': PROPERTY_A },
+        throwsOn: 'property_preferences',
+      });
+      const closedOut = await handoffContextField(codesBrokenKnex, {
+        ok: true,
+        eligible: true,
+        service: { id: 'svc-comms', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-18' },
+      }, null, { includeRecentComms: true });
+      expect(closedOut.recentCustomerComms).toBeUndefined();
+      expect(spy).not.toHaveBeenCalled();
 
       // When GATE_REPORT_WRITER_RULES is false, excludes calls even when GATE_TECH_REPORT_CALL_COMMS is true
       process.env.GATE_REPORT_WRITER_RULES = 'false';

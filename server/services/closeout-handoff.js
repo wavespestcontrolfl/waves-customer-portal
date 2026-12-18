@@ -286,12 +286,26 @@ function phase1ContextField() {
 const RECENT_COMMS_MAX_ITEMS = 3;
 const RECENT_COMMS_MAX_CHARS = 180;
 const CALL_PROVENANCE_RE = /\s*\((?:the customer called|Waves called the customer|caller unknown);\s*[^)]*\)/i;
+const RECENT_COMM_LINE_RE = /^(Customer text|Call|Customer email)\s+(\d{4}-\d{2}-\d{2}):\s+(.+)$/;
 
 const recentCallsAllowed = () => featureGates.reportWriterRulesLive?.() === true && featureGates.techReportCallCommsLive?.() === true;
+
+function screenRecentCommLine(rawLine, codes, screenBody) {
+  const cleaned = String(rawLine || '').replace(CALL_PROVENANCE_RE, '').replace(/\s+/g, ' ').trim();
+  const match = cleaned.match(RECENT_COMM_LINE_RE);
+  if (!match) return null;
+  const [, label, day, body] = match;
+  if (screenBody(body, { codes }) !== 'ok') return null;
+  const safeBody = redactAccessCodes(body).replace(/\s+/g, ' ').trim();
+  return safeBody ? cutAtWord(`${label} ${day}: ${safeBody}`, RECENT_COMMS_MAX_CHARS) : null;
+}
 
 async function loadRecentCustomerCommsField(knex, service, opts) {
   if (!opts?.includeRecentComms || !service?.customerId) return {};
   try {
+    const { readStoredCodes, screenBodyForTechnician } = require('./tech-visit-texts');
+    const codes = await readStoredCodes(knex, service.customerId);
+    if (codes === false) return {};
     const { buildCustomerWordsContext } = require('./completion-comms-context');
     const out = await buildCustomerWordsContext({
       customerId: service.customerId,
@@ -305,10 +319,9 @@ async function loadRecentCustomerCommsField(knex, service, opts) {
     if (!raw) return {};
     const items = raw
       .split('\n')
-      .map((line) => redactAccessCodes(line.replace(CALL_PROVENANCE_RE, '')).replace(/\s+/g, ' ').trim())
+      .map((line) => screenRecentCommLine(line, codes, screenBodyForTechnician))
       .filter(Boolean)
-      .slice(0, RECENT_COMMS_MAX_ITEMS)
-      .map((line) => cutAtWord(line, RECENT_COMMS_MAX_CHARS));
+      .slice(0, RECENT_COMMS_MAX_ITEMS);
     return items.length ? { recentCustomerComms: items } : {};
   } catch (err) {
     logger.warn(`[closeout-handoff] recent customer comms unavailable for customer ${service.customerId}: ${err?.code || 'Error'}`);

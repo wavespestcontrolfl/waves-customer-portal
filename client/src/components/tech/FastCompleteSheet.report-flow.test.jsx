@@ -654,6 +654,49 @@ describe('generate and read', () => {
     expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
   });
 
+  test('Undo restores a manually selected blog post (even with no tip or outside top-8) and keeps an omitted blog post omitted', async () => {
+    const manualPost = { id: 'post-ants-old', title: 'Ghost Ants in Sarasota Kitchens', url: 'https://wavespestcontrol.com/pest-control/ghost-ants-sarasota/' };
+    const linkedPost = { id: 'post-spiders', title: 'Why Spiders Come Back After Treatment', url: 'https://wavespestcontrol.com/pest-control/why-spiders-come-back-after-treatment/' };
+    const request = makeRequest({
+      context: { fastCompletePhase1: true },
+      tips: {
+        available: true,
+        groups: [{ key: 'pest', label: 'Pest', tips: [{ id: 'porch_led', label: 'Warm porch bulbs', copy: 'Switch to warm LED bulbs.' }] }],
+        more: [],
+        lastSent: {},
+        blogPosts: { porch_led: linkedPost },
+      },
+      blog: (path) => (path.includes('id=post-ants-old')
+        ? { available: true, posts: [manualPost] }
+        : { available: true, posts: [linkedPost] }),
+    });
+    const { unmount } = render(
+      <FastCompleteSheet
+        service={{ ...SERVICE, restoredFromUndo: { autoGenerateReport: true, blogPostId: 'post-ants-old', techTips: { ids: ['porch_led'], custom: null } } }}
+        request={request}
+        onClose={() => {}}
+        onCompleted={() => {}}
+      />,
+    );
+    expect(await screen.findByText('Ghost Ants in Sarasota Kitchens')).toBeTruthy();
+    expect(screen.queryByText('Paired from tip')).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'Blog post for the customer' })).getByText('1 picked')).toBeTruthy();
+    unmount();
+
+    // Undo where the tech had cleared the blog post must stay empty (do not re-pair tip's linked post)
+    render(
+      <FastCompleteSheet
+        service={{ ...SERVICE, restoredFromUndo: { autoGenerateReport: true, techTips: { ids: ['porch_led'], custom: null } } }}
+        request={request}
+        onClose={() => {}}
+        onCompleted={() => {}}
+      />,
+    );
+    await screen.findByRole('button', { name: 'Remove tip' });
+    expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
+    expect(screen.queryByText('Paired from tip')).toBeNull();
+  });
+
   test('a photo read still landing after the manager closes holds the send', async () => {
     const list = [{ id: 'p1', url: 'https://example.test/p1.jpg', caption: 'Counter edge' }];
     let releaseRefresh;

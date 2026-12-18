@@ -193,3 +193,50 @@ describe('POST pest-recap on a visit with no customer yet', () => {
     expect(res.body).toEqual({ error: 'not_pest_control' });
   });
 });
+
+describe('GET pest-recap/context rechecks tech ownership after reading recentCustomerComms', () => {
+  const closeoutHandoff = require('../services/closeout-handoff');
+  const today = require('../utils/datetime-et').etDateString(new Date());
+  const CONTEXT = {
+    ok: true,
+    eligible: true,
+    service: { id: 'visit-1', customerId: 'cust-1', scheduledDate: today, serviceType: 'Quarterly Pest Control' },
+    products: [],
+  };
+  let handoffSpy;
+  beforeEach(() => {
+    PestRecap.buildRecapContext.mockReset().mockResolvedValue(CONTEXT);
+    handoffSpy = jest.spyOn(closeoutHandoff, 'handoffContextField').mockResolvedValue({
+      recentCustomerComms: ['Customer text 2026-12-17: Ants by kitchen sink.'],
+    });
+  });
+  afterEach(() => {
+    handoffSpy.mockRestore();
+    mockDbCurrent = null;
+  });
+
+  test('omits recentCustomerComms when visit is reassigned to another tech mid-read', async () => {
+    let reads = 0;
+    mockDbCurrent = (table) => {
+      const chain = {};
+      for (const m of ['where', 'select', 'leftJoin', 'orderBy']) chain[m] = () => chain;
+      chain.first = async () => {
+        if (table !== 'scheduled_services') return null;
+        reads += 1;
+        return { id: 'visit-1', customer_id: 'cust-1', technician_id: reads === 1 ? 'tech-1' : 'tech-2', status: 'confirmed', scheduled_date: today, service_type: 'Quarterly Pest Control' };
+      };
+      chain.then = (resolve) => Promise.resolve([]).then(resolve);
+      return chain;
+    };
+    const res = await invoke('get', CONTEXT_PATH, { params, actor: { techRole: 'technician', technicianId: 'tech-1' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.recentCustomerComms).toBeUndefined();
+  });
+
+  test('keeps recentCustomerComms when visit ownership, customer, and date still match', async () => {
+    mockDbCurrent = dbWithOwner('tech-1');
+    const res = await invoke('get', CONTEXT_PATH, { params, actor: { techRole: 'technician', technicianId: 'tech-1' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.recentCustomerComms).toEqual(['Customer text 2026-12-17: Ants by kitchen sink.']);
+  });
+});

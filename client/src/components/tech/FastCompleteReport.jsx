@@ -350,17 +350,22 @@ export function useVisitPromises({ base, request }) {
 // answers available for this visit (its own service line is pest). A failed
 // read is no section.
 export function useBlogPostOffer({ base, request }) {
-  const [available, setAvailable] = useState(false);
+  const [state, setState] = useState({ available: false, posts: [] });
   useEffect(() => {
     let cancelled = false;
     Promise.resolve()
       .then(() => request(`${base}/blog-posts`))
-      .then((data) => { if (!cancelled) setAvailable(data?.available === true); })
-      .catch(() => { if (!cancelled) setAvailable(false); });
+      .then((data) => {
+        if (cancelled) return;
+        const available = data?.available === true;
+        setState({ available, posts: available && Array.isArray(data?.posts) ? data.posts : [] });
+      })
+      .catch(() => { if (!cancelled) setState({ available: false, posts: [] }); });
     return () => { cancelled = true; };
   }, [base, request]);
   const search = useCallback((query) => request(`${base}/blog-posts?q=${encodeURIComponent(query)}`), [base, request]);
-  return { available, search };
+  const lookup = useCallback((id) => request(`${base}/blog-posts?id=${encodeURIComponent(id)}`), [base, request]);
+  return { available: state.available, posts: state.posts, search, lookup };
 }
 
 function BlogPostOption({ post, pressed = false, locked, onPick }) {
