@@ -8108,11 +8108,12 @@ async function completeScheduledService(completionInput, packetContext = null) {
             reviewTiming: (!reviewFirstAskLock?.forcedOn && reviewTiming) || null,
             reviewDelayMinutes: completionReviewDelayMinutes == null ? null : completionReviewDelayMinutes,
             reviewScheduledFor: (!reviewFirstAskLock?.forcedOn && reviewScheduledFor) || null,
-            ...require("./post-visit-followup").structuredNotesFields(visitComposerPlan),
-            // Who captured "Customer asked for the link", when, and where —
-            // carried through the paid-invoice deferral (enrollForPaidInvoice).
-            // Frozen off with requestReview: an incomplete / internal-only /
-            // backfill completion never carries a customer request either.
+            reviewCustomNote: visitComposerPlan.noteReviewCustomNote,
+            reviewDelayDays: visitComposerPlan.noteReviewDelayDays,
+            reviewSendAt: visitComposerPlan.noteReviewSendAt,
+            reviewChannel: visitComposerPlan.noteReviewChannel,
+            reviewFollowupCount: visitComposerPlan.noteReviewFollowupCount,
+            // Frozen off with requestReview on incomplete / internal-only / backfill completions.
             customerRequestedReview: (isIncompleteVisit || isInternalOnlyCompletion || (isBackfillCompletion && !lateCloseReviewKept))
               ? null : (customerRequestedReview || null),
             incompleteReason,
