@@ -4,6 +4,8 @@
  * Read-only shadow runner for Waves' pure-Node Multi-Day Group Solver
  * (GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = off | shadow; $0/mo, zero DB writes, zero comms).
  */
+const path = require('path');
+const { Worker } = require('worker_threads');
 const db = require('../../models/db');
 const logger = require('../logger');
 const { autoDispatchMultidaySolverMode } = require('../../config/feature-gates');
@@ -13,6 +15,7 @@ const { toDateStr, shiftDateStr } = require('./dates');
 const { HQ, resolveGeo } = require('./geo');
 const { stopPlanningMinutes } = require('./route-model');
 const { isEligibleForAutoDispatch, lapsedPlanKeys, planKey } = require('./eligibility');
+const { clampHardDateBounds } = require('./placement-guards');
 const { getAutoDispatchConfig } = require('./config');
 const routeTiers = require('./route-tiers');
 const flexTier = require('./flex-tier');
@@ -22,17 +25,23 @@ const { loadProofreaderHoldIds } = require('./proofreader-hold-lock');
 const { loadManualSmsTimePromiseIds } = require('./manual-sms-lock');
 const { isLawnCareService, blockedWeekdays } = require('./mowing-days');
 const { normalizePreferences } = require('./preferences');
+const { isAssessmentVisit } = require('../assessment-booking');
+const { effectiveServiceAddress } = require('../stamped-address');
 const { mergeEffectiveSecondary } = require('../property-preferences-store');
 const { getBlackoutDates } = require('../scheduling/blackout-dates');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
 const { applyAssignable, absentTechDays } = require('../technician-eligibility');
 const { excludeHeld } = require('../visit-hold');
-const { solveMultiDaySchedule } = require('./multiday-group-solver');
 
 const HORIZON_DAYS = 30;
-const ASSESSMENT_RE = /\bassessment\b/i;
 const FREEZE_MS_24H = flexTier.FLEX_TIER_FREEZE_HOURS_24H * 3600000;
+const SOLVER_PATH = path.resolve(__dirname, 'multiday-group-solver.js');
+const WORKER_SCRIPT = `
+  const { workerData, parentPort } = require('worker_threads');
+  const { solveMultiDaySchedule } = require(workerData.solverPath);
+  parentPort.postMessage(solveMultiDaySchedule(workerData.payload));
+`;
 
 function hhmmMin(hhmm) {
   const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || '').trim());
@@ -57,15 +66,25 @@ function buildTechDays(techs, { startDate, endDate, blackouts, absentSet, startP
   return days;
 }
 
+function lookupSeriesNeighbors(row, neighborMap) {
+  if (!flexTier.seriesKeyOf(row)) return { ok: true, neighbors: null };
+  if (!neighborMap) return { ok: false, neighbors: null };
+  if (neighborMap.has(row.id)) return { ok: true, neighbors: neighborMap.get(row.id) };
+  if (neighborMap.has(String(row.id))) return { ok: true, neighbors: neighborMap.get(String(row.id)) };
+  return { ok: false, neighbors: null };
+}
+
 function buildBounds(row, { anchorMap, neighborMap, todayEt }) {
   const anchor = routeTiers.resolveAnchor(row, anchorMap);
-  if (!anchor) return null;
-  const neighbors = neighborMap ? (neighborMap.get(row.id) ?? neighborMap.get(String(row.id))) : null;
-  const win = flexTier.flexTierMoveWindow({ origDate: row.scheduled_date, anchorDate: anchor, today: todayEt, neighbors, radiusDays: flexTier.flexRadiusDaysFor(row) });
-  if (!win || !win.dateFrom || !win.dateTo || win.dateFrom > win.dateTo) return null;
+  const orig = toDateStr(row.scheduled_date);
+  const { ok, neighbors } = lookupSeriesNeighbors(row, neighborMap);
+  if (!anchor || !orig || !ok) return null;
+  const win = flexTier.flexTierMoveWindow({ origDate: orig, anchorDate: anchor, today: todayEt, neighbors, radiusDays: flexTier.flexRadiusDaysFor(row) });
+  if (!win || !win.dateFrom || !win.dateTo || (win.dateFrom === orig && win.dateTo === orig)) return null;
+  const clamped = clampHardDateBounds(row, win.dayMoveFrom || win.dateFrom, win.dayMoveTo || win.dateTo);
   const floor = shiftDateStr(todayEt, routeTiers.MIN_DESTINATION_DAYS_OUT);
-  const minDate = win.dateFrom > floor ? win.dateFrom : floor;
-  return minDate <= win.dateTo ? { minDate, maxDate: win.dateTo } : null;
+  const minDate = clamped.dateFrom && clamped.dateFrom > floor ? clamped.dateFrom : floor;
+  return clamped.dateTo && minDate <= clamped.dateTo ? { minDate, maxDate: clamped.dateTo } : null;
 }
 
 function withinOwnFreeze(row, nowDate) {
@@ -79,7 +98,7 @@ function withinOwnFreeze(row, nowDate) {
 function rowBaseLocked(row, guards) {
   if (row.auto_dispatch_locked || row.auto_dispatch_excluded || row.customer_asked_time) return true;
   if (row.customer_pick_by && new Date(row.customer_pick_by).getTime() > guards.nowDate.getTime()) return true;
-  if (ASSESSMENT_RE.test(String(row.service_type || '')) || withinOwnFreeze(row, guards.nowDate)) return true;
+  if (isAssessmentVisit(row) || withinOwnFreeze(row, guards.nowDate)) return true;
   return !isEligibleForAutoDispatch(row, { today: guards.todayEt, lockBoundary: guards.todayEt, guardMode: 'flex' }).eligible;
 }
 
@@ -110,8 +129,14 @@ function stopPrefConstraints(row, guards) {
 
 function coVisitKeyOf(row) {
   if (row.visit_id != null) return `v:${row.visit_id}`;
-  if (row.customer_id == null || !row.window_start) return null;
-  return `c:${row.customer_id}:${row.property_id ?? ''}:${row.window_start}:${row.window_end || ''}`;
+  if (row.customer_id == null) return null;
+  if (row.property_id != null) return `p:${row.customer_id}:${row.property_id}`;
+  const eff = effectiveServiceAddress(row, {
+    address_line1: row.customer_address_line1, address_line2: row.customer_address_line2,
+    city: row.customer_city, state: row.customer_state, zip: row.customer_zip,
+  });
+  const addr = [eff.line1, eff.line2, eff.zip].map((s) => String(s || '').trim().toLowerCase()).join('|');
+  return eff.line1 ? `a:${row.customer_id}:${addr}` : null;
 }
 
 function toSolverStop(row, guards) {
@@ -184,7 +209,7 @@ async function loadShadowGuards(conn, rows, nowDate, todayEt, calendarFailed) {
     hasRows ? loadRunOffIds(conn, rows) : new Set(),
     loadEffectivePrefMaps(conn, rows),
     loadPerDateLocks(conn, rows, nowDate),
-    hasRows ? lapsedPlanKeys(rows, conn).catch(() => null) : new Set(),
+    hasRows ? lapsedPlanKeys(rows, conn, { strict: true }).catch(() => null) : new Set(),
     hasRows ? moveLimit.loadMoveCounts(conn, ids, config) : new Map(),
   ]);
   const failed = [
@@ -206,13 +231,16 @@ async function loadShadowSnapshot(conn, nowDate, horizonDays = HORIZON_DAYS) {
   const endDate = shiftDateStr(todayEt, horizonDays);
   const [rows, techs, blackouts] = await Promise.all([
     excludeHeld(
-      conn('scheduled_services').leftJoin('customers as c', 'c.id', 'scheduled_services.customer_id')
+      conn('scheduled_services')
+        .leftJoin('customers as c', 'c.id', 'scheduled_services.customer_id')
+        .leftJoin('services as svc', 'svc.id', 'scheduled_services.service_id')
         .whereNull('c.deleted_at').whereIn('scheduled_services.status', ['pending', 'confirmed'])
         .whereNotNull('scheduled_services.window_start').where(bookedVisitOrLiveHold)
         .whereBetween('scheduled_services.scheduled_date', [startDate, endDate]),
       'scheduled_services',
     ).select(
-      'scheduled_services.*', 'c.active as customer_active', 'c.latitude as customer_latitude', 'c.longitude as customer_longitude',
+      'scheduled_services.*', 'svc.service_key as catalog_service_key', 'svc.name as catalog_service_name',
+      'c.active as customer_active', 'c.latitude as customer_latitude', 'c.longitude as customer_longitude',
       'c.address_line1 as customer_address_line1', 'c.address_line2 as customer_address_line2',
       'c.city as customer_city', 'c.state as customer_state', 'c.zip as customer_zip',
     ).limit(5000),
@@ -232,11 +260,29 @@ async function loadShadowSnapshot(conn, nowDate, horizonDays = HORIZON_DAYS) {
   };
 }
 
+function runSolverOffThread(payload) {
+  const budgetMs = Number.isFinite(payload.options?.timeBudgetMs) ? payload.options.timeBudgetMs : 4000;
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(WORKER_SCRIPT, { eval: true, workerData: { solverPath: SOLVER_PATH, payload } });
+    let settled = false;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      worker.terminate().catch(() => {}).finally(() => fn(val));
+    };
+    const timer = setTimeout(() => finish(reject, new Error('multiday solver worker timed out')), Math.max(500, budgetMs + 2000));
+    worker.once('message', (res) => finish(resolve, res));
+    worker.once('error', (err) => finish(reject, err));
+    worker.once('exit', (code) => { if (!settled) finish(reject, new Error(`multiday solver worker exited with code ${code}`)); });
+  });
+}
+
 async function runMultidayShadowIfEnabled({ conn = db, now = new Date(), horizonDays = HORIZON_DAYS, solverOptions = {} } = {}) {
   const mode = autoDispatchMultidaySolverMode();
   if (mode === 'off') return { status: 'off' };
   const snapshot = await loadShadowSnapshot(conn, now, horizonDays);
-  const result = solveMultiDaySchedule({ stops: snapshot.stops, days: snapshot.days, todayEt: snapshot.todayEt, options: solverOptions });
+  const result = await runSolverOffThread({ stops: snapshot.stops, days: snapshot.days, todayEt: snapshot.todayEt, options: solverOptions });
   const swaps = result.operations.filter((o) => o.type === 'exchange').length;
   const sample = result.moves.slice(0, 3).map((m) => `${m.serviceId}:${m.fromDate}->${m.toDate}`).join(',');
   logger.info(

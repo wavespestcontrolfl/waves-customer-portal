@@ -61,4 +61,43 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
       else process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = prev;
     }
   });
+
+  test('handles secondary property preference overrides and catalog-linked assessments without crashing', async () => {
+    const prev = process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+    try {
+      process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = 'shadow';
+      const mockConn = (table) => {
+        const data = {
+          technicians: [{ id: 'tech-1', name: 'Adam', shift_start: '08:00', shift_end: '17:00', work_days: [3, 4, 5, 6, 0] }],
+          scheduled_services: [
+            {
+              id: 'assess-1', scheduled_date: '2026-12-24', window_start: '09:00', window_end: '11:00',
+              technician_id: 'tech-1', customer_id: 'c-1', property_id: 'prop-2', lat: 27.588, lng: -82.426,
+              service_type: 'Custom Consult Name', catalog_service_key: 'lawn_inspection', is_recurring: false,
+            },
+          ],
+          property_preferences: [{ customer_id: 'c-1', preferred_day: 'thursday', mowing_days: 'wednesday' }],
+          property_preference_overrides: [{ property_id: 'prop-2', customer_id: 'c-1', overrides: { mowing_days: 'friday' } }],
+        };
+        const rows = data[table] || [];
+        const chain = {
+          leftJoin: () => chain, where: () => chain, whereNull: () => chain, whereNotNull: () => chain,
+          whereIn: () => chain, whereNotIn: () => chain, whereBetween: () => chain, whereRaw: () => chain,
+          groupBy: () => chain, orderBy: () => chain,
+          select: () => (table === 'scheduled_services' ? chain : Promise.resolve(rows)),
+          limit: () => Promise.resolve(rows),
+          first: () => Promise.resolve(null),
+          then: (res, rej) => Promise.resolve(rows).then(res, rej),
+        };
+        return chain;
+      };
+      const res = await runMultidayShadowIfEnabled({ conn: mockConn, now: new Date('2026-12-18T09:40:00Z'), horizonDays: 10 });
+      expect(res.status).toBe('shadow');
+      expect(res.lockedUnits).toBe(1);
+      expect(res.moves).toEqual([]);
+    } finally {
+      if (prev === undefined) delete process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
+      else process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = prev;
+    }
+  });
 });
