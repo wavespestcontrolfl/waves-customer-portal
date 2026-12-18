@@ -1195,10 +1195,7 @@ async function transitionJobStatus({
   runCancelAutofillHook(jobId, fromStatus, toStatus, { suppressCancelAutofill, generation: captured.cancelAutofillGeneration });
   processCancelNoticeClaim();
   processLegacyOutboundActivation();
-  return {
-    customerPayload: captured.customerPayload,
-    adminPayload: captured.adminPayload,
-  };
+  return { customerPayload: captured.customerPayload, adminPayload: captured.adminPayload };
 }
 
 function emitToCustomer(customerId, payload) {
