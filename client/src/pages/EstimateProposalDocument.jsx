@@ -15,6 +15,7 @@ import { formatETDateTime } from '../lib/timezone';
 import { MISTING_LEGEND_KEYS, mistingLayoutCountsLine } from '../lib/mistingLayoutCounts';
 import { pumpLoad, pumpNotice } from '../lib/mistingLayoutLimits';
 import ExclusionWorkDiagram, { hasExclusionStudio, pdfVisualFailureCount } from '../components/estimate/ExclusionWorkDiagram';
+import WalkthroughPhotosStrip, { documentWalkthroughItems, shouldShowDocIntelligence } from '../components/estimate/WalkthroughPhotosStrip';
 import { mistingRefillLine } from '../lib/mistingPlanText';
 import { MISTING_SWATCH } from '../components/estimate/MistingLegend';
 import { estimateCard, estimateInnerBox } from '../components/estimate/cardStyles';
@@ -354,10 +355,10 @@ export default function EstimateProposalDocument({ data, token }) {
   const [satelliteFailed, setSatelliteFailed] = useState(false);
   // Saved misting layout sketch (GATE_MISTING_LAYOUT_DESIGNER, /data `mistingLayout`): a remote image counted the
   // same way, in the satellite photo's place. Absent key = the satellite photo and its count, exactly as before.
-  const [mistingFailed, setMistingFailed] = useState(false); const [exclusionFailed, setExclusionFailed] = useState(false);
-  const mistingLayout = data?.mistingLayout?.imageUrl ? data.mistingLayout : null; const exclusionStudio = hasExclusionStudio(data?.exclusionStudio) ? data.exclusionStudio : null;
+  const [mistingFailed, setMistingFailed] = useState(false); const [exclusionFailed, setExclusionFailed] = useState(false); const [walkthroughFailed, setWalkthroughFailed] = useState(0);
+  const mistingLayout = data?.mistingLayout?.imageUrl ? data.mistingLayout : null; const exclusionStudio = hasExclusionStudio(data?.exclusionStudio) ? data.exclusionStudio : null; const walkthroughItems = documentWalkthroughItems(data);
   if (typeof window !== 'undefined') {
-    window.__WAVES_PDF_IMAGE_FAILURES = pdfVisualFailureCount({ mistingLayout, mistingFailed, exclusionStudio, exclusionFailed, satelliteFailed });
+    window.__WAVES_PDF_IMAGE_FAILURES = pdfVisualFailureCount({ mistingLayout, mistingFailed, exclusionStudio, exclusionFailed, satelliteFailed }) + walkthroughFailed;
   }
 
   // Distinct service stacks across the proposal lines. Commercial estimates
@@ -904,8 +905,8 @@ export default function EstimateProposalDocument({ data, token }) {
           </div>
         ))}
 
-        {/* How the price was built */}
-        {intelligence ? (
+        <WalkthroughPhotosStrip items={walkthroughItems} variant="document" onImageError={() => setWalkthroughFailed((n) => n + 1)} />
+        {shouldShowDocIntelligence(intelligence, walkthroughItems, mistingLayout, exclusionStudio) ? (
           <div className="doc-keep">
             <SectionHeader>How your price was built</SectionHeader>
             {intelligence.body ? (
