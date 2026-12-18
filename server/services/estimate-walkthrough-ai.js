@@ -93,13 +93,19 @@ function resolveAiRoute() {
   return route;
 }
 
-function inferServiceCounty(estimate) {
-  const estData = parseJson(estimate?.estimate_data, {}) || {};
-  const hint = `${estData.county || ''} ${estData.propertyData?.county || ''} ${estimate?.address || ''}`.toLowerCase();
+function matchCountyText(raw) {
+  const hint = String(raw || '').toLowerCase();
+  if (!hint.trim()) return null;
   if (/\b(?:manatee|bradenton|lakewood\s+ranch|parrish|palmetto|ellenton|anna\s+maria|holmes\s+beach|longboat)\b/.test(hint)) return 'Manatee County, FL';
   if (/\b(?:sarasota|venice|osprey|nokomis|englewood|siesta\s+key|north\s+port)\b/.test(hint)) return 'Sarasota County, FL';
   if (/\b(?:charlotte|port\s+charlotte|punta\s+gorda|rotonda)\b/.test(hint)) return 'Charlotte County, FL';
-  return 'Southwest Florida';
+  return null;
+}
+
+function inferServiceCounty(estimate) {
+  const estData = parseJson(estimate?.estimate_data, {}) || {};
+  const explicit = [estData.county, estData.propertyData?.county, estData.inputs?.county].map(matchCountyText).find(Boolean);
+  return explicit || matchCountyText(estimate?.address) || 'Southwest Florida';
 }
 
 function mapRawServiceKey(raw) {
@@ -130,12 +136,12 @@ function resolveTurfType(estimate) {
   return TURF_ALIASES[norm] || null;
 }
 
-const serviceItemKey = (item) => (typeof item === 'string' ? item : (item?.key || item?.serviceKey || item?.type));
+const serviceItemKey = (item) => (typeof item === 'string' ? item : (item?.service || item?.key || item?.serviceKey || item?.type));
 const isServiceEnabled = (val) => Boolean(val) && val.enabled !== false && val.optedOut !== true;
 
 function collectServiceKeysFromSource(source, keys) {
   const rawKeys = Array.isArray(source)
-    ? source.map(serviceItemKey)
+    ? source.filter((item) => typeof item === 'string' || isServiceEnabled(item)).map(serviceItemKey)
     : (source && typeof source === 'object' ? Object.entries(source).filter(([, v]) => isServiceEnabled(v)).map(([k]) => k) : []);
   for (const raw of rawKeys) {
     const mapped = mapRawServiceKey(raw);
@@ -151,6 +157,7 @@ function extractEstimateServiceKeys(estimate, photos) {
   collectServiceKeysFromSource(estData.inputs?.services, keys);
   collectServiceKeysFromSource(estData.result?.recurring?.services, keys);
   collectServiceKeysFromSource(estData.result?.oneTime?.services, keys);
+  collectServiceKeysFromSource(estData.result?.oneTime?.items, keys);
   for (const p of photos) {
     const mapped = normalizeServiceKey(p.service_key);
     if (mapped && mapped !== 'general') keys.add(mapped);

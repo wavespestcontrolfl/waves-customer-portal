@@ -120,19 +120,22 @@ describe('estimate-walkthrough-ai unit & privacy/gate guards', () => {
     expect(inferServiceCounty({ address: '999 Private Lane, Bradenton, FL 34202' })).toBe('Manatee County, FL');
     expect(inferServiceCounty({ address: '555 Ocean Way, Venice, FL 34285' })).toBe('Sarasota County, FL');
     expect(inferServiceCounty({ address: '101 Harbor Dr, Punta Gorda, FL 33950' })).toBe('Charlotte County, FL');
+    expect(inferServiceCounty({ address: '123 Beach Rd, Englewood, FL 34224', estimate_data: { county: 'Charlotte' } })).toBe('Charlotte County, FL');
     expect(inferServiceCounty({ address: '200 Unknown Rd, FL' })).toBe('Southwest Florida');
 
     const keys = extractEstimateServiceKeys(
       {
         estimate_data: {
-          services: { lawn: { enabled: true }, tree_shrub: { enabled: true }, pest: { enabled: false } },
-          result: { recurring: { services: { mosquito: { enabled: true } } } },
+          result: {
+            recurring: { services: [{ service: 'pest_control' }, { service: 'lawn', enabled: true }, { service: 'mosquito', optedOut: true }] },
+            oneTime: { items: [{ service: 'rodent_exclusion' }] },
+          },
         },
       },
-      [{ service_key: 'rodent_bait' }],
+      [{ service_key: 'general' }],
     );
-    expect(keys).toEqual(expect.arrayContaining(['lawn_care', 'tree_shrub', 'mosquito', 'rodent_bait']));
-    expect(keys).not.toContain('pest_control');
+    expect(keys).toEqual(expect.arrayContaining(['pest_control', 'lawn_care', 'rodent_exclusion']));
+    expect(keys).not.toContain('mosquito');
 
     expect(resolveTurfType({ estimate_data: { inputs: { turfType: 'Zoysia' } } })).toBe('zoysia');
     expect(resolveTurfType({ estimate_data: {} })).toBeNull();
