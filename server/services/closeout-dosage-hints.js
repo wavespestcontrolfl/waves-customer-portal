@@ -3,6 +3,11 @@ const { reviewedAreas, propertyServiceAreasEnabled } = require('./property-servi
 const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimate-property-linkage');
 const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('./service-report/visit-property-scope');
 const { resolveCatalogProductForName } = require('./completion-product-defaults');
+const { fetchStarterFootprint } = require('./exclusion-starter-footprint');
+const { cropBounds, buildMetricFrame } = require('./roof-imagery-geometry');
+
+const FOOTPRINT_LOOKUP_TIMEOUT_MS = 2500;
+const SARASOTA_CITIES_RE = /\b(sarasota|venice|osprey|nokomis|north\s*port|siesta\s*key|englewood|longboat\s*key)\b/i;
 
 const firstPos = (...vals) => vals.map(Number).find((n) => Number.isFinite(n) && n > 0) || null;
 const parseJson = (raw) => {
@@ -82,6 +87,7 @@ function dimsFromEstimateData(raw) {
   const footprintSqFt = inp.buildingSizeMeasured === true ? firstPos(inp.footprintSqFt, inp.footprint) : null;
   return {
     homeSqFt: firstPos(inp.homeSqFt, inp.livingAreaSqFt),
+    linearFtPerimeter: firstPos(inp.linearFtPerimeter, inp.perimeterFt, inp.linearFeet),
     lotSqFt,
     footprintSqFt,
     lawnSqFt: firstPos(inp.measuredTurfSf, inp.lawnSqFt),
@@ -107,7 +113,7 @@ async function loadScopedEstimateDims(db, svc, scope) {
     if (!matchesLinked && !strictSameScope(scope, row.address)) continue;
     const dims = dimsFromEstimateData(row.estimate_data);
     if (!dims) continue;
-    for (const k of ['homeSqFt', 'lotSqFt', 'footprintSqFt', 'lawnSqFt', 'mosquitoSqFt', 'propertyType']) {
+    for (const k of ['homeSqFt', 'linearFtPerimeter', 'lotSqFt', 'footprintSqFt', 'lawnSqFt', 'mosquitoSqFt', 'propertyType']) {
       if (merged[k] == null && dims[k] != null) merged[k] = dims[k];
     }
   }
@@ -129,11 +135,15 @@ function dimsFromCachedRow(cached) {
   const overrides = parseJson(cached.verified_overrides) || {};
   const snap = parseJson(cached.enriched_snapshot);
   const record = parseJson(cached.property_record);
-  const safe = isUnsafeAggregateLookup(snap, record) ? {} : snap;
+  const unsafeAggregate = isUnsafeAggregateLookup(snap, record);
+  const safe = unsafeAggregate ? {} : snap;
   const homeSqFt = firstPos(overrides.squareFootage?.value, safe.homeSqFt, safe.livingAreaSqFt);
   const lotSqFt = firstPos(overrides.lotSize?.value, safe.lotSqFt, safe.lotSizeSqFt);
   const footprintSqFt = firstPos(safe.footprintSqFt, safe.footprint);
-  return (homeSqFt || lotSqFt || footprintSqFt) ? { homeSqFt, lotSqFt, footprintSqFt } : null;
+  if (homeSqFt || lotSqFt || footprintSqFt) {
+    return { homeSqFt, lotSqFt, footprintSqFt, unsafeAggregate };
+  }
+  return unsafeAggregate ? { unsafeAggregate: true } : null;
 }
 
 async function loadLookupDims(address, deps) {
@@ -212,18 +222,90 @@ function resolveMosquitoArea({ areas, estimateDims, lookupDims, property, custom
     : { mosquitoAreaSqft: null, mosquitoAreaEstimated: false };
 }
 
-function buildDosageHints({ areas, estimateDims, lookupDims, turf, property, customer, isPrimary, profile, catalog }) {
-  const homeSqft = firstPos(estimateDims.homeSqFt, lookupDims.homeSqFt);
+function resolveCoords(svc, property, customer, isPrimary) {
+  const sources = [property, svc, isPrimary ? customer : null].filter(Boolean);
+  for (const src of sources) {
+    const lat = Number(src.latitude ?? src.lat);
+    const lng = Number(src.longitude ?? src.lng);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) > 0.1 && Math.abs(lng) > 0.1) {
+      return { lat, lng };
+    }
+  }
+  return null;
+}
+
+function resolveFootprintCounty(svc, property, customer, isPrimary) {
+  const explicit = [property?.county, svc?.service_address_county, isPrimary ? customer?.county : null]
+    .map((v) => String(v || '').trim())
+    .find(Boolean);
+  if (explicit) return explicit;
+  const city = String(property?.city || svc?.service_address_city || (isPrimary ? customer?.city : '') || '').trim();
+  return SARASOTA_CITIES_RE.test(city) ? 'sarasota' : 'manatee';
+}
+
+function isMultiUnitProperty({ property, customer, isPrimary, lookupDims }) {
+  if (lookupDims?.unsafeAggregate) return true;
+  const rawType = String(property?.property_type || (isPrimary ? customer?.property_type : '') || '').trim();
+  return Boolean(rawType && MULTI_UNIT_LOOKUP_RE.test(rawType));
+}
+
+async function loadFootprintDims({ svc, property, customer, isPrimary, estimateDims, lookupDims, deps }) {
+  const propertyType = resolvePropertyType({ property, customer, isPrimary, estimateDims });
+  const hasLinear = Boolean(firstPos(property?.linear_ft_perimeter, estimateDims.linearFtPerimeter, isPrimary ? customer?.linear_ft_perimeter : null));
+  const hasHomeSqft = Boolean(firstPos(estimateDims.homeSqFt, lookupDims.homeSqFt));
+  if ((hasLinear && hasHomeSqft) || propertyType === 'commercial' || isMultiUnitProperty({ property, customer, isPrimary, lookupDims })) {
+    return {};
+  }
+  const coords = resolveCoords(svc, property, customer, isPrimary);
+  if (!coords) return {};
+  const fetchFn = deps.fetchStarterFootprint || fetchStarterFootprint;
+  let timer = null;
+  try {
+    const [xmin, ymin, xmax, ymax] = cropBounds(coords.lat, coords.lng, 60);
+    const frame = buildMetricFrame({ xmin, ymin, xmax, ymax }, 512, 512, coords.lat);
+    const county = resolveFootprintCounty(svc, property, customer, isPrimary);
+    const timeoutPromise = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(null), FOOTPRINT_LOOKUP_TIMEOUT_MS);
+      timer.unref?.();
+    });
+    const fp = await Promise.race([fetchFn(coords.lat, coords.lng, county, frame), timeoutPromise]);
+    if (!fp) return {};
+    return {
+      linearFtPerimeter: firstPos(fp.perimeterFt),
+      footprintSqft: firstPos(fp.areaSqFt),
+    };
+  } catch { return {}; } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function resolveLinearPerimeter({ property, estimateDims, customer, isPrimary, footprintDims }) {
+  if (firstPos(property?.linear_ft_perimeter)) return { linearFtPerimeter: Math.round(Number(property.linear_ft_perimeter)), linearFtSource: 'property' };
+  if (firstPos(estimateDims.linearFtPerimeter)) return { linearFtPerimeter: Math.round(Number(estimateDims.linearFtPerimeter)), linearFtSource: 'estimate' };
+  if (isPrimary && firstPos(customer?.linear_ft_perimeter)) return { linearFtPerimeter: Math.round(Number(customer.linear_ft_perimeter)), linearFtSource: 'customer' };
+  if (firstPos(footprintDims?.linearFtPerimeter)) return { linearFtPerimeter: Math.round(Number(footprintDims.linearFtPerimeter)), linearFtSource: 'footprint' };
+  return {};
+}
+
+function resolveHomeSqftSource(estimateDims, lookupDims, footprintDims) {
+  if (estimateDims.homeSqFt) return 'estimate';
+  if (lookupDims.homeSqFt) return 'lookup';
+  return footprintDims?.footprintSqft ? 'footprint' : null;
+}
+
+function buildDosageHints({ areas, estimateDims, lookupDims, footprintDims = {}, turf, property, customer, isPrimary, profile, catalog }) {
+  const homeSqft = firstPos(estimateDims.homeSqFt, lookupDims.homeSqFt, footprintDims.footprintSqft);
   const { mosquitoAreaSqft, mosquitoAreaEstimated } = resolveMosquitoArea({
     areas, estimateDims, lookupDims, property, customer, isPrimary,
   });
   const exactLawn = firstPos(areas.lawn?.sqft, turf?.lawn_sqft, property?.property_sqft, isPrimary ? customer?.property_sqft : null);
   const lawnSqft = exactLawn || estimateDims.lawnSqFt || null;
   const propertyType = resolvePropertyType({ property, customer, isPrimary, estimateDims });
-  const homeSqftSource = estimateDims.homeSqFt ? 'estimate' : (lookupDims.homeSqFt ? 'lookup' : null);
+  const linearFields = resolveLinearPerimeter({ property, estimateDims, customer, isPrimary, footprintDims });
   return {
     homeSqft: homeSqft ? Math.round(homeSqft) : null,
-    homeSqftSource,
+    homeSqftSource: resolveHomeSqftSource(estimateDims, lookupDims, footprintDims),
+    ...linearFields,
     mosquitoAreaSqft: mosquitoAreaSqft ? Math.round(mosquitoAreaSqft) : null,
     mosquitoAreaEstimated,
     lawnSqft: lawnSqft ? Math.round(lawnSqft) : null,
@@ -251,7 +333,8 @@ async function loadCloseoutDosageHints(db, svc, { profile = null, catalog = [], 
       loadLookupDims(address, deps),
       isPrimary ? db('customer_turf_profiles').where({ customer_id: customer.id, active: true }).first('lawn_sqft').catch(() => null) : Promise.resolve(null),
     ]);
-    return buildDosageHints({ areas, estimateDims, lookupDims, turf, property, customer, isPrimary, profile, catalog });
+    const footprintDims = await loadFootprintDims({ svc, property, customer, isPrimary, estimateDims, lookupDims, deps });
+    return buildDosageHints({ areas, estimateDims, lookupDims, footprintDims, turf, property, customer, isPrimary, profile, catalog });
   } catch { return null; }
 }
 

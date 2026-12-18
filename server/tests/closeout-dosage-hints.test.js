@@ -239,4 +239,58 @@ describe('loadCloseoutDosageHints', () => {
       else process.env.GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL = prevAutofill;
     }
   });
+
+  test('resolves linearFtPerimeter from customer_properties first, then $0 county/FEMA building footprint, and skips footprint on commercial or multi-unit parcels', async () => {
+    const dbStored = fakeDb({
+      customers: [{ id: 'c10', address_line1: '100 Palm Ct', city: 'Bradenton', zip: '34201', property_type: 'single_family', linear_ft_perimeter: 195 }],
+      customer_properties: [{ id: 'p10', customer_id: 'c10', active: true, address_line1: '100 Palm Ct', city: 'Bradenton', zip: '34201', property_type: 'single_family', linear_ft_perimeter: 235, latitude: 27.4989, longitude: -82.5748 }],
+      estimates: [],
+      customer_turf_profiles: [],
+    });
+    const fetchFootprint = jest.fn(async () => ({ perimeterFt: 222, areaSqFt: 2450, source: 'fema_usa_structures' }));
+    const storedRes = await loadCloseoutDosageHints(
+      dbStored,
+      { id: 's10', customer_id: 'c10', property_id: 'p10' },
+      { catalog: CATALOG, deps: { getCachedLookup: async () => ({ enriched_snapshot: { homeSqFt: 2400 } }), fetchStarterFootprint: fetchFootprint } },
+    );
+    expect(storedRes.linearFtPerimeter).toBe(235);
+    expect(storedRes.linearFtSource).toBe('property');
+    expect(fetchFootprint).not.toHaveBeenCalled();
+
+    // Missing stored linear_ft_perimeter + missing PAO homeSqFt -> falls back to $0 Sarasota/FEMA building footprint
+    const dbFootprint = fakeDb({
+      customers: [{ id: 'c11', address_line1: '200 Siesta Dr', city: 'Sarasota', zip: '34231', property_type: 'single_family' }],
+      customer_properties: [{ id: 'p11', customer_id: 'c11', active: true, address_line1: '200 Siesta Dr', city: 'Sarasota', zip: '34231', property_type: 'single_family', latitude: 27.27, longitude: -82.55 }],
+      estimates: [],
+      customer_turf_profiles: [],
+    });
+    const fpRes = await loadCloseoutDosageHints(
+      dbFootprint,
+      { id: 's11', customer_id: 'c11', property_id: 'p11' },
+      { catalog: CATALOG, deps: { getCachedLookup: async () => null, getStoredPropertyDimensions: async () => null, fetchStarterFootprint: fetchFootprint } },
+    );
+    expect(fetchFootprint).toHaveBeenCalledTimes(1);
+    expect(fetchFootprint.mock.calls[0][2]).toBe('sarasota');
+    expect(fpRes.linearFtPerimeter).toBe(222);
+    expect(fpRes.linearFtSource).toBe('footprint');
+    expect(fpRes.homeSqft).toBe(2450);
+    expect(fpRes.homeSqftSource).toBe('footprint');
+
+    // Multi-unit / commercial properties never pull an aggregate building footprint
+    const fetchBlocked = jest.fn(async () => ({ perimeterFt: 650, areaSqFt: 18000, source: 'fema_usa_structures' }));
+    const dbCondo = fakeDb({
+      customers: [{ id: 'c12', address_line1: '300 Condo Way', city: 'Sarasota', zip: '34236', property_type: 'condo_upper' }],
+      customer_properties: [{ id: 'p12', customer_id: 'c12', active: true, address_line1: '300 Condo Way', city: 'Sarasota', zip: '34236', property_type: 'condo_upper', latitude: 27.33, longitude: -82.53 }],
+      estimates: [],
+      customer_turf_profiles: [],
+    });
+    const condoRes = await loadCloseoutDosageHints(
+      dbCondo,
+      { id: 's12', customer_id: 'c12', property_id: 'p12' },
+      { catalog: CATALOG, deps: { getCachedLookup: async () => null, getStoredPropertyDimensions: async () => null, fetchStarterFootprint: fetchBlocked } },
+    );
+    expect(fetchBlocked).not.toHaveBeenCalled();
+    expect(condoRes.linearFtPerimeter).toBeUndefined();
+    expect(condoRes.homeSqft).toBeNull();
+  });
 });
