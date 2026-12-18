@@ -337,18 +337,18 @@ describe('screenCandidate (who the screen may challenge)', () => {
 
       await expect(replayStoredScreenChallenge({
         owned: false, callSid: 'CA_REDELIV', screenReentry: null, langReentry: false, silentVoicemailRoute: false,
-      })).resolves.toEqual({ replayedTrial: false, replayedSmart: true, replayedSmartVoicemail: false, smartReason: 'thousand_block' });
+      })).resolves.toEqual({ replayedTrial: false, replayedSmart: true, smartReason: 'thousand_block' });
       expect(storedSpy).toHaveBeenCalledWith('CA_REDELIV');
 
       storedSpy.mockResolvedValueOnce({ gated: false, routeVoicemail: true, reason: 'voip_stir_c' });
       await expect(replayStoredScreenChallenge({
         owned: false, callSid: 'CA_REDELIV_VM', screenReentry: null, langReentry: false, silentVoicemailRoute: false,
-      })).resolves.toEqual({ replayedTrial: false, replayedSmart: true, replayedSmartVoicemail: true, smartReason: 'voip_stir_c' });
+      })).resolves.toEqual({ replayedTrial: false, replayedSmart: 'voicemail', smartReason: 'voip_stir_c' });
 
       storedSpy.mockClear();
       await expect(replayStoredScreenChallenge({
         owned: true, callSid: 'CA_FIRST', screenReentry: null, langReentry: false, silentVoicemailRoute: false,
-      })).resolves.toEqual({ replayedTrial: false, replayedSmart: false, replayedSmartVoicemail: false, smartReason: null });
+      })).resolves.toEqual({ replayedTrial: false, replayedSmart: false, smartReason: null });
       expect(storedSpy).not.toHaveBeenCalled();
     });
 
@@ -373,7 +373,7 @@ describe('screenCandidate (who the screen may challenge)', () => {
 
       const cand = await screenCandidate('+13024959481', 'TN-Validation-Passed-C', { to: '+19412972606', callSid: 'CA_VOIP_C' });
       expect(cand).toEqual({
-        knownCaller: false, allUnknownTrigger: false, smartTrigger: true, smartReason: 'voip_stir_c', smartVoicemail: true,
+        knownCaller: false, allUnknownTrigger: false, smartTrigger: 'voicemail', smartReason: 'voip_stir_c',
       });
 
       const decision = preconnectScreenDecision({
@@ -381,12 +381,11 @@ describe('screenCandidate (who the screen may challenge)', () => {
         stirVerstat: 'TN-Validation-Passed-C',
         gateOn: true,
         smartHit: cand.smartTrigger,
-        smartVoicemail: cand.smartVoicemail,
       });
       expect(decision).toBe('voicemail');
 
       const stamps = preconnectScreenStamps({
-        screenDecision: decision, allUnknownTrigger: false, smartTrigger: true, smartReason: 'voip_stir_c', silentVoicemailRoute: false,
+        screenDecision: decision, allUnknownTrigger: false, smartTrigger: cand.smartTrigger, smartReason: 'voip_stir_c', silentVoicemailRoute: false,
       });
       expect(stamps).toEqual({
         spam_route: 'silent_voicemail',
@@ -394,7 +393,11 @@ describe('screenCandidate (who the screen may challenge)', () => {
         preconnect_screen_reason: 'voip_stir_c',
       });
 
-      // Voicemail TwiML plays the normal disclosure greeting + Waves voicemail recorder (never dead air or <Hangup/> or <Dial>).
+      // Voicemail TwiML plays the normal disclosure greeting + Waves voicemail recorder (never dead air or <Hangup/> or <Dial>),
+      // and stamps voicemail outcome without marking processing_status='spam' or is_spam='true'.
+      const updateSpy = jest.fn(async () => 1);
+      db.mockImplementationOnce(() => ({ where: jest.fn(() => ({ update: updateSpy })) }));
+      db.raw = jest.fn((s) => s);
       const twiml = await voiceRouter._test.resolvePreconnectScreenTwiML({
         silentVoicemailRoute: false,
         screenReentry: null,
@@ -407,17 +410,12 @@ describe('screenCandidate (who the screen may challenge)', () => {
         body: {},
         query: {},
       });
+      expect(updateSpy).toHaveBeenCalledTimes(1);
       expect(twiml).toContain('<Play>https://portal.wavespestcontrol.com/audio/greeting.mp3</Play>');
       expect(twiml).toContain('<Record');
       expect(twiml).toContain('recordingStatusCallback="/api/webhooks/twilio/recording-status"');
       expect(twiml).not.toContain('<Dial');
       expect(twiml).not.toContain('<Hangup');
-
-      // Outcome fields stamp voicemail without marking processing_status='spam' or is_spam='true'.
-      expect(voiceRouter._test.silentVoicemailOutcomeFields(false, null, decision)).toEqual({
-        answered_by: 'voicemail',
-        call_outcome: 'voicemail',
-      });
 
       // Downstream contract: silent hang-up gets zero text-back, while a real 20s spoken voicemail stays visible in Voicemail Desk.
       const { failedPreconnectScreen } = require('../services/missed-call-text-back');
