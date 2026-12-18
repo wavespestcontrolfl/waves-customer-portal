@@ -219,6 +219,7 @@ const PROTECTED_NUM_RE = /(?:\$\d[\d,]*(?:\.\d+)?|\b\d+(?:[.:/]\d+)*%?#?\*?)/g;
 const NEGATION_RE = /\b(?:not|never|no|none|don't|doesn't|didn't|won't|can't|couldn't|shouldn't|isn't|aren't|wasn't|weren't)\b/gi;
 
 const SELF_CORRECTION_NO_RE = /\bno,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)\b/gi;
+const DISCARDED_NUM_BEFORE_CORRECTION_RE = /(?:\$\d[\d,]*(?:\.\d+)?|\b\d+(?:[.:/]\d+)*%?#?\*?)(?:\s*(?:am|pm))?\s*,?\s*(?:no,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)|actually,?\s+(?:make\s+that|let'?s\s+do)?|scratch\s+that)/gi;
 
 function countFactualNegations(text) {
   return (String(text || '').replace(SELF_CORRECTION_NO_RE, '').match(NEGATION_RE) || []).length;
@@ -234,7 +235,7 @@ function validateProtectedFacts(before, after) {
   const a = String(after || '');
   if (!a.trim()) return false;
 
-  const beforeNums = b.match(PROTECTED_NUM_RE) || [];
+  const beforeNums = b.replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, '').match(PROTECTED_NUM_RE) || [];
   const afterNums = a.match(PROTECTED_NUM_RE) || [];
   const afterCounts = new Map();
   for (const tok of afterNums) afterCounts.set(tok, (afterCounts.get(tok) || 0) + 1);

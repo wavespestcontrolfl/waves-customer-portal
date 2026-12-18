@@ -62,6 +62,7 @@ describe('dictation-format (deterministic $0 layer)', () => {
 
   test('validateProtectedFacts blocks dropped numbers, gate codes, dollar amounts, or negations', () => {
     expect(validateProtectedFacts('Gate code 0047, $61.33, I did not treat the backyard.', 'Gate code 0047, $61.33. I did not treat the backyard.')).toBe(true);
+    expect(validateProtectedFacts('See you at 2 PM, no wait 3 PM.', 'See you at 3 PM.')).toBe(true);
     expect(validateProtectedFacts('Gate code 0047', 'Gate code 47')).toBe(false);
     expect(validateProtectedFacts('Total is $61.33', 'Total is $61.00')).toBe(false);
     expect(validateProtectedFacts('I did not treat the backyard.', 'I did treat the backyard.')).toBe(false);
