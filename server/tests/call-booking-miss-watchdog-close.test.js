@@ -666,16 +666,15 @@ describe('audit-caught booking-miss bell close pass', () => {
     }]);
   });
 
-  test('auto-closes an unlinked audit bell via phone-matched customer booking', async () => {
+  test('auto-closes an unlinked audit bell via direct call provenance under any customer', async () => {
     mockState.calls = [auditCall({ customer_id: null })];
-    mockState.customers = [{ id: 'cust-phone-1', first_name: 'Alex', last_name: 'Sample', phone: '+19415550142', pipeline_stage: 'active_customer' }];
     mockState.open = [openAudit('a1', '10')];
-    mockState.booked = [visit({ customer_id: 'cust-phone-1', sched_date: '2026-10-28', window_start: '10:00:00', created_at: AFTER_CALL, recurring_parent_id: null })];
+    mockState.booked = [visit({ customer_id: 'cust-other', sched_date: '2026-10-28', window_start: '10:00:00', source_call_log_id: AUDIT_CALL_ID })];
     const result = await runCallBookingMissWatchdog({ now: NOW });
     expect(result).toMatchObject({ closed: 1, raised: 0 });
   });
 
-  test('leaves an open audit bell alone for recurring siblings, cancelled non-provenance rows, other services, or conflicting calls', async () => {
+  test('leaves an open audit bell alone for child visits, cancelled non-provenance rows, other services, or conflicting calls', async () => {
     mockState.calls = [auditCall({
       ai_extraction_enriched: {
         caller: { name_full: 'Alex Sample' },
@@ -685,7 +684,9 @@ describe('audit-caught booking-miss bell close pass', () => {
     })];
     mockState.open = [openAudit('a1', '10')];
     mockState.booked = [
-      visit({ customer_id: 'cust-audit', sched_date: '2026-11-10', created_at: AFTER_CALL, recurring_parent_id: 'parent-1' }),
+      visit({ customer_id: 'cust-audit', sched_date: '2026-10-28', created_at: AFTER_CALL, recurring_parent_id: 'parent-1' }),
+      visit({ id: 'v1b', customer_id: 'cust-audit', sched_date: '2026-10-28', created_at: AFTER_CALL, parent_service_id: 'pkg-1' }),
+      visit({ id: 'v1c', customer_id: 'cust-audit', sched_date: '2026-10-28', created_at: AFTER_CALL, followup_source_service_id: 'done-1' }),
       visit({ id: 'v2', customer_id: 'cust-audit', status: 'cancelled', sched_date: '2026-10-28', created_at: AFTER_CALL, source_call_log_id: null }),
       visit({ id: 'v3', customer_id: 'cust-audit', service_type: 'Every 6 Weeks Lawn Care Service', sched_date: '2026-10-28', created_at: AFTER_CALL }),
       visit({ id: 'v4', customer_id: 'cust-audit', sched_date: '2026-10-28', created_at: AFTER_CALL, source_call_log_id: 'call-other' }),

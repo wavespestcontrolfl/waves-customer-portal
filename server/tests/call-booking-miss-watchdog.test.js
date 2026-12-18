@@ -438,36 +438,20 @@ describe('audit-caught booking miss clearing and copy', () => {
     expect(auditClearingRow(c, [bookedRow({ customer_id: 'cust-other', status: 'confirmed', internal_notes: 'Call ID: call-audit-1' })])).toBeDefined();
   });
 
-  test('missing specific_service_name matches every persisted V2 category without cross-service leaks and fails closed on other/missing', () => {
+  test('missing specific_service_name or invalid V2 fails closed to direct call provenance only', () => {
     const after = '2026-07-29T21:00:00Z';
-    const byCat = (cat) => unconfirmedCall({
-      ai_extraction_enriched: { caller: { name_full: 'Alex Sample' }, service_request: { specific_service_name: null, primary_service_category: cat }, scheduling: { status: 'offered' } },
-    });
     const cases = [
-      ['pest_general', 'Quarterly Pest Control Service', 'Rodent Pest Control'],
-      ['termite', 'Termite Bait Station System', 'WDO Inspection'],
-      ['rodent', 'Rodent Control', 'Termite Bait Station System'],
-      ['mosquito', 'Mosquito Control', 'Quarterly Pest Control Service'],
-      ['stinging_insect', 'Wasp Nest Removal', 'Quarterly Pest Control Service'],
-      ['lawn_care', 'Every 6 Weeks Lawn Care Service', 'Termite Inspection'],
-      ['palm_injection', 'Palm Injection', 'Every 6 Weeks Lawn Care Service'],
-      ['bed_bug', 'Bed Bug Treatment', 'Quarterly Pest Control Service'],
-      ['wdo', 'WDO Inspection', 'Termite Bait Station System'],
-      ['exclusion', 'Rodent Exclusion', 'Termite Bait Station System'],
-      ['inspection_only', 'Waves Assessment', 'Every 6 Weeks Lawn Care Service'],
-      ['bundled_waveguard', 'WaveGuard Gold Plan', 'Every 6 Weeks Lawn Care Service'],
+      unconfirmedCall({ ai_extraction_enriched: { caller: { name_full: 'Alex Sample' }, service_request: { specific_service_name: null, primary_service_category: 'termite' }, scheduling: { status: 'offered' } } }),
+      unconfirmedCall({ v2_extraction_status: 'schema_failed' }),
+      unconfirmedCall({ ai_extraction_enriched: { caller: { name_full: 'Alex Sample' }, scheduling: { status: 'offered' } } }),
     ];
-    for (const [cat, matchSvc, otherSvc] of cases) {
-      expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: matchSvc, created_at: after, sched_date: '2026-08-02' }), byCat(cat))).toBe(true);
-      expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: otherSvc, created_at: after, sched_date: '2026-08-02' }), byCat(cat))).toBe(false);
-    }
-    for (const c of [byCat('other'), byCat('constructor'), unconfirmedCall({ v2_extraction_status: 'schema_failed' }), unconfirmedCall({ ai_extraction_enriched: { caller: { name_full: 'Alex Sample' }, scheduling: { status: 'offered' } } })]) {
-      expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: after, sched_date: '2026-08-02' }), c)).toBe(false);
-      expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: after, sched_date: '2026-08-02', source_call_log_id: 'call-audit-1' }), c)).toBe(true);
+    for (const c of cases) {
+      expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Termite Inspection', created_at: after, sched_date: '2026-08-02' }), c)).toBe(false);
+      expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Termite Inspection', created_at: after, sched_date: '2026-08-02', source_call_log_id: 'call-audit-1' }), c)).toBe(true);
     }
   });
 
-  test('live post-call non-extension visit clears; other services, conflicting provenance, far-future rows, recurring siblings, cancelled without provenance, pre-call, and backdated rows do not', () => {
+  test('live post-call top-level visit clears; derived child visits, other services, conflicting provenance, far-future, cancelled without provenance, pre-call, and backdated rows do not', () => {
     const c = unconfirmedCall({
       ai_extraction_enriched: {
         caller: { name_full: 'Alex Sample' },
@@ -483,8 +467,11 @@ describe('audit-caught booking miss clearing and copy', () => {
     expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-08-02', source_call_log_id: 'call-other' }), c)).toBe(false);
     expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-08-02', notes: 'Call SID: CAother999' }), c)).toBe(false);
     expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-10-15' }), c)).toBe(false);
-    // Routine auto-seeded recurring sibling must never suppress a missed new booking.
-    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-08-02', recurring_parent_id: 'parent-visit-1' }), c)).toBe(false);
+    // Recurring, package, and completion follow-up child visits must not suppress without provenance.
+    for (const child of [{ recurring_parent_id: 'p-1' }, { parent_service_id: 'p-2' }, { followup_source_service_id: 'p-3' }]) {
+      expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-08-02', ...child }), c)).toBe(false);
+      expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-08-02', source_call_log_id: 'call-audit-1', ...child }), c)).toBe(true);
+    }
     // Cancelled / skipped without call provenance does not clear.
     for (const status of ['cancelled', 'rescheduled', 'skipped', 'no_show']) {
       expect(auditRowClearsCall(bookedRow({ status, service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-08-02' }), c)).toBe(false);
@@ -516,7 +503,7 @@ describe('audit-caught booking miss clearing and copy', () => {
   test('classifyOpenAuditBookingMiss closes on booking, dismiss, office task, primary bell, or 14-day age', () => {
     const c = unconfirmedCall();
     const open = [{ id: 'a1', created_at: '2026-07-30T08:00:00Z' }];
-    const baseOpts = { now: NOW, phoneMatched: new Map() };
+    const baseOpts = { now: NOW };
     expect(classifyOpenAuditBookingMiss(c, [], open, baseOpts)).toMatchObject({ verdict: 'still_missed', keep: 'a1', closes: [] });
     expect(classifyOpenAuditBookingMiss(c, [bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: '2026-07-29T21:00:00Z', sched_date: '2026-08-02' })], open, baseOpts))
       .toMatchObject({ verdict: 'booked', closes: [{ ids: ['a1'], resolution: 'Visit booked for Sun Aug 2 at 12:00 PM' }] });

@@ -81,7 +81,6 @@ const {
   auditRowClearsCall: checkAuditRowClearsCall,
   auditClearingRow: findAuditClearingRow,
   classifyOpenAuditBookingMiss: classifyAuditBell,
-  loadPhoneMatchedAccounts,
   auditMissAlert: buildAuditMissAlert,
   runAuditBookingMissPass,
 } = require('./call-audit-booking-miss');
@@ -755,7 +754,8 @@ async function loadBookingRows(entries, namesakes) {
       }
     })
     .select(
-      'id', 'customer_id', 'status', 'service_type', 'window_start', 'created_at', 'source_call_log_id', 'notes', 'internal_notes', 'recurring_parent_id',
+      'id', 'customer_id', 'status', 'service_type', 'window_start', 'created_at', 'source_call_log_id', 'notes', 'internal_notes',
+      'recurring_parent_id', 'parent_service_id', 'followup_source_service_id',
       db.raw("to_char(scheduled_date, 'YYYY-MM-DD') AS sched_date"),
     );
 }
@@ -819,7 +819,7 @@ function bookItAlert(m) {
 }
 
 const auditRowClearsCall = (row, call) => checkAuditRowClearsCall(row, call, { sameService });
-const auditClearingRow = (call, bookedRows, phoneMatchedIds) => findAuditClearingRow(call, bookedRows, phoneMatchedIds, { sameService });
+const auditClearingRow = (call, bookedRows) => findAuditClearingRow(call, bookedRows, { sameService });
 const auditMissAlert = (entry) => buildAuditMissAlert(entry, { callFacts, likelyAccountSentence });
 const classifyOpenAuditBookingMiss = (call, bookedRows, openRows, opts) => classifyAuditBell(call, bookedRows, openRows, {
   ...opts, spokenSlot, windowStartMinutes, sameService,
@@ -895,16 +895,12 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
   if (!entries.length) return [];
 
   const { namesakes } = await loadNamesakeAccounts(entries);
-  const auditEntries = entries.filter((e) => e.audit);
-  const phoneMatched = auditEntries.length ? await loadPhoneMatchedAccounts(auditEntries, { callFacts }) : new Map();
-  const bookingPeers = new Map(namesakes);
-  for (const [id, ids] of phoneMatched.entries()) bookingPeers.set(id, new Set([...(bookingPeers.get(id) || []), ...ids]));
-  const bookedRows = await loadBookingRows(entries, bookingPeers);
+  const bookedRows = await loadBookingRows(entries, namesakes);
   const taskCalls = await loadAgreedJobTaskCallIds(entries);
   return entries.map((e) => ({
     call: e.call, slot: e.slot, holdReason: e.holdReason || null, reviewOnly: Boolean(e.reviewOnly),
     plan: e.audit
-      ? classifyOpenAuditBookingMiss(e.call, bookedRows, e.rows, { now, phoneMatched, officeTask: taskCalls.has(String(e.call.id)), hasPrimaryBell: e.hasPrimaryBell })
+      ? classifyOpenAuditBookingMiss(e.call, bookedRows, e.rows, { now, officeTask: taskCalls.has(String(e.call.id)), hasPrimaryBell: e.hasPrimaryBell })
       : classifyOpenBookingMiss(e.call, e.slot, bookedRows, e.rows, { now, namesakes, officeTask: taskCalls.has(String(e.call.id)) }),
   }));
 }

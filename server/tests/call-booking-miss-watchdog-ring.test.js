@@ -618,41 +618,32 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     }
   });
 
-  test('unlinked call clears only on an unambiguous single-account phone match; shared phones and linked-call siblings still ring', async () => {
-    const unlinked = offeredCall({ customer_id: null, ai_extraction_enriched: { caller: { first_name: 'Alex' }, service_request: { specific_service_name: 'Waves Assessment' }, scheduling: { status: 'offered' } } });
+  test('unlinked call stays open without direct provenance (and hints the likely account); provenance clears under any customer', async () => {
+    const unlinked = offeredCall({ customer_id: null, ai_extraction_enriched: { caller: { name_full: 'Alex Sample', first_name: 'Alex', last_name: 'Sample' }, service_request: { specific_service_name: 'Waves Assessment' }, scheduling: { status: 'offered' } } });
     mockState.calls = [unlinked];
     mockState.auditFindings = [finding()];
-    mockState.customers = [{ id: 'cust-phone', first_name: 'Alex', last_name: 'Sample', phone: '(941) 555-0142', pipeline_stage: 'active_customer' }];
-    mockState.booked = [{ customer_id: 'cust-phone', status: 'confirmed', service_type: 'Waves Assessment', sched_date: '2026-10-04', created_at: '2026-10-02T21:00:00Z', recurring_parent_id: null }];
+    mockState.customers = [{ id: 'cust-phone', first_name: 'Alex', last_name: 'Sample', city: 'Sampleton', phone: '(941) 555-0142', pipeline_stage: 'active_customer' }];
+    mockState.booked = [{ customer_id: 'cust-phone', status: 'confirmed', service_type: 'Waves Assessment', sched_date: '2026-10-04', created_at: '2026-10-02T21:00:00Z' }];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 1 });
+    expect(NotificationService.notifyAdmin.mock.calls[0][3].detail).toContain('One account carries this name: Alex Sample (Sampleton).');
+
+    // Direct call provenance clears the unlinked call under any customer.
+    NotificationService.notifyAdmin.mockClear();
+    mockState.booked = [{ customer_id: 'cust-phone', status: 'confirmed', service_type: 'Waves Assessment', sched_date: '2026-10-04', source_call_log_id: AUDIT_CALL_ID }];
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 0, alerted: 0 });
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
-
-    // Shared phone (two accounts, e.g. property manager) stays open for review.
-    mockState.customers.push({ id: 'cust-phone-2', first_name: 'Pat', last_name: 'Property', phone: '+19415550142', pipeline_stage: 'active_customer' });
-    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 1 });
-
-    // Linked call never clears via another account sharing the same phone number.
-    NotificationService.notifyAdmin.mockClear();
-    mockState.calls = [offeredCall({ customer_id: 'cust-audit-1' })];
-    mockState.customers = [
-      { id: 'cust-audit-1', first_name: 'Alex', last_name: 'Sample', phone: '+19415550142', pipeline_stage: 'active_customer' },
-      { id: 'cust-phone', first_name: 'Pat', last_name: 'Property', phone: '+19415550142', pipeline_stage: 'active_customer' },
-    ];
-    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 1 });
   });
 
-  test('still rings for unrelated services, conflicting call provenance, recurring siblings, or name-only namesakes', async () => {
+  test('still rings for child visits (recurring/package/follow-up), unrelated services, conflicting call provenance, or another account', async () => {
     mockState.calls = [offeredCall()];
     mockState.auditFindings = [finding()];
-    mockState.customers = [
-      { id: 'cust-audit-1', first_name: 'Alex', last_name: 'Sample', phone: '+19415550142', pipeline_stage: 'new_lead' },
-      { id: 'cust-namesake', first_name: 'Alex', last_name: 'Sample', phone: '+19415550999', pipeline_stage: 'active_customer' },
-    ];
     for (const row of [
-      { customer_id: 'cust-audit-1', status: 'confirmed', service_type: 'Waves Assessment', sched_date: '2026-12-01', created_at: '2026-10-02T21:00:00Z', recurring_parent_id: 'parent-9' },
+      { customer_id: 'cust-audit-1', status: 'confirmed', service_type: 'Waves Assessment', sched_date: '2026-10-04', created_at: '2026-10-02T21:00:00Z', recurring_parent_id: 'parent-9' },
+      { customer_id: 'cust-audit-1', status: 'confirmed', service_type: 'Waves Assessment', sched_date: '2026-10-04', created_at: '2026-10-02T21:00:00Z', parent_service_id: 'pkg-1' },
+      { customer_id: 'cust-audit-1', status: 'confirmed', service_type: 'Waves Assessment', sched_date: '2026-10-04', created_at: '2026-10-02T21:00:00Z', followup_source_service_id: 'done-1' },
       { customer_id: 'cust-audit-1', status: 'confirmed', service_type: 'Every 6 Weeks Lawn Care Service', sched_date: '2026-10-04', created_at: '2026-10-02T21:00:00Z' },
       { customer_id: 'cust-audit-1', status: 'confirmed', service_type: 'Waves Assessment', sched_date: '2026-10-04', created_at: '2026-10-02T21:00:00Z', source_call_log_id: 'call-other' },
-      { customer_id: 'cust-namesake', status: 'confirmed', service_type: 'Waves Assessment', sched_date: '2026-10-04', created_at: '2026-10-02T21:00:00Z' },
+      { customer_id: 'cust-other', status: 'confirmed', service_type: 'Waves Assessment', sched_date: '2026-10-04', created_at: '2026-10-02T21:00:00Z' },
     ]) {
       mockState.booked = [row];
       NotificationService.notifyAdmin.mockClear();

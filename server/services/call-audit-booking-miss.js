@@ -19,24 +19,6 @@ const REPLACED = 'Replaced by a newer alert for this call';
 const DISMISSED_ON_DISPATCH = 'Dismissed on Dispatch: not booking';
 const REPLACED_BY_OFFICE_TASK = 'Replaced by the one-time job notification for this call';
 
-// Persisted V2 primary_service_category enum -> non-overlapping service_type matchers
-// used only when specific_service_name is null ("other" fails closed to provenance only).
-const SPECIALIZED_PEST_LINE = /\b(?:rodent|termite|mosquito|bed\s*bug|wdo|wasp|hornet|bee|lawn|palm|exclusion)\b/i;
-const CATEGORY_SERVICE_MATCHERS = new Map([
-  ['pest_general', (s) => /\b(?:pest\s+control|general\s+pest|roach|cockroach|ant|spider|flea|tick|silverfish)\b/i.test(s) && !SPECIALIZED_PEST_LINE.test(s)],
-  ['termite', (s) => /\b(?:termite|termidor|pre-?slab|subterranean|drywood|trelona|sentricon)\b/i.test(s)],
-  ['rodent', (s) => /\b(?:rodent|rat|mouse|mice|trap|trapping)\b/i.test(s)],
-  ['mosquito', (s) => /\bmosquito\b/i.test(s)],
-  ['stinging_insect', (s) => /\b(?:wasp|hornet|yellow\s*jacket|bee|stinging)\b/i.test(s)],
-  ['lawn_care', (s) => /\b(?:lawn|turf|sod|tree\s*&?\s*shrub|ornamental|chinch|weed|fertiliz)\b/i.test(s)],
-  ['palm_injection', (s) => /\bpalm\b/i.test(s)],
-  ['bed_bug', (s) => /\bbed\s*bug\b/i.test(s)],
-  ['wdo', (s) => /\b(?:wdo|wood[\s-]destroying)\b/i.test(s)],
-  ['exclusion', (s) => /\bexclusion\b/i.test(s)],
-  ['inspection_only', (s) => /\b(?:assessment|inspection)\b/i.test(s)],
-  ['bundled_waveguard', (s) => /\bwaveguard\b/i.test(s)],
-]);
-
 const dayNumber = (dateET) => Date.parse(`${dateET}T00:00:00Z`) / 86400000;
 const newestFirst = (a, b) => (new Date(b.created_at) - new Date(a.created_at)) || String(b.id).localeCompare(String(a.id));
 
@@ -61,27 +43,10 @@ function rowCarriesOtherCall(row, call) {
   return !!(sidMatch && (!call.twilio_call_sid || sidMatch[1] !== String(call.twilio_call_sid)));
 }
 
-function phone10(value) {
-  const digits = String(value || '').replace(/\D/g, '');
-  return digits.length >= 10 ? digits.slice(-10) : null;
-}
-
 function auditCallerName(call) {
   const ex = readJson(call.ai_extraction_enriched);
   const raw = ex?.caller?.name_full || ex?.caller?.first_name || '';
   return String(raw).replace(/\s+/g, ' ').trim() || 'Unknown caller';
-}
-
-// Non-provenance visits must match a VALID V2 extraction's service (specific_service_name
-// first, else a known primary_service_category matcher). Invalid/missing extractions fail
-// closed so only direct call provenance clears the miss.
-function auditServiceMatches(visitServiceType, call, sameService) {
-  if (call.v2_extraction_status !== 'valid') return false;
-  const sr = readJson(call.ai_extraction_enriched)?.service_request;
-  if (sr?.specific_service_name) return sameService(visitServiceType, sr.specific_service_name);
-  const cat = String(sr?.primary_service_category || '').trim().toLowerCase();
-  const match = CATEGORY_SERVICE_MATCHERS.get(cat);
-  return Boolean(match && visitServiceType && match(String(visitServiceType)));
 }
 
 function auditRowCreatedAtOrAfterCallStart(row, call) {
@@ -91,26 +56,30 @@ function auditRowCreatedAtOrAfterCallStart(row, call) {
   return Number.isFinite(rowAt) && Number.isFinite(callAt) && rowAt >= callAt;
 }
 
+const isDerivedChildVisit = (row) => Boolean(row.recurring_parent_id || row.parent_service_id || row.followup_source_service_id);
+
+// Direct call provenance clears unconditionally. Without provenance, require a top-level live
+// visit (not a recurring, package, or completion follow-up child) with no conflicting call
+// provenance, created at/after call start, scheduled within [callDay, callDay+30d], and
+// matching a valid V2 extraction's exact specific_service_name.
 function auditRowClearsCall(row, call, { sameService }) {
   if (rowCarriesCall(row, call)) return true;
-  if (rowCarriesOtherCall(row, call) || !NAMESAKE_LIVE_STATUSES.has(row.status) || row.recurring_parent_id) return false;
-  if (!auditRowCreatedAtOrAfterCallStart(row, call)) return false;
+  if (rowCarriesOtherCall(row, call) || !NAMESAKE_LIVE_STATUSES.has(row.status) || isDerivedChildVisit(row)) return false;
+  if (call.v2_extraction_status !== 'valid' || !auditRowCreatedAtOrAfterCallStart(row, call)) return false;
   const started = callStartedAt(call);
-  if (!started || !auditServiceMatches(row.service_type, call, sameService)) return false;
+  const expectedService = readJson(call.ai_extraction_enriched)?.service_request?.specific_service_name || null;
+  if (!started || !expectedService || !sameService(row.service_type, expectedService)) return false;
   if (!row.sched_date) return true;
   const deltaDays = dayNumber(row.sched_date) - dayNumber(etDateString(started));
   return deltaDays >= 0 && deltaDays <= AUDIT_VISIT_MAX_DAYS_OUT;
 }
 
-// Linked calls clear only via direct provenance or their own customer_id. Unlinked calls may
-// also clear via an unambiguous (single-account) 10-digit phone match; shared phones and
-// name-only namesakes stay open for human review.
-function auditClearingRow(call, bookedRows, phoneMatchedIds, { sameService }) {
+// Clears on direct call provenance (any customer) or a qualifying visit on the call's own
+// linked customer_id. Unlinked calls and other accounts require direct call provenance.
+function auditClearingRow(call, bookedRows, { sameService }) {
   return bookedRows.find((row) => (
     rowCarriesCall(row, call)
-    || (((!!call.customer_id && row.customer_id === call.customer_id)
-      || (!call.customer_id && !!phoneMatchedIds && phoneMatchedIds.has(row.customer_id)))
-      && auditRowClearsCall(row, call, { sameService }))
+    || (!!call.customer_id && row.customer_id === call.customer_id && auditRowClearsCall(row, call, { sameService }))
   ));
 }
 
@@ -120,14 +89,14 @@ function isAgedOutAuditCall(call, now) {
 }
 
 function classifyOpenAuditBookingMiss(call, bookedRows, openRows, opts) {
-  const { now, phoneMatched, officeTask, hasPrimaryBell, spokenSlot, windowStartMinutes, sameService } = opts;
+  const { now, officeTask, hasPrimaryBell, spokenSlot, windowStartMinutes, sameService } = opts;
   const ordered = [...openRows].sort(newestFirst);
   const [newest] = ordered;
   const closesOf = (rows, resolution) => (rows.length ? [{ ids: rows.map((r) => r.id), resolution }] : []);
   const closeAll = (resolution) => closesOf(ordered, resolution);
   const result = (verdict, row, extra) => ({ verdict, row, mismatch: null, closes: [], keep: null, ring: null, ...extra });
 
-  const cleared = auditClearingRow(call, bookedRows, phoneMatched?.get(call.id), { sameService });
+  const cleared = auditClearingRow(call, bookedRows, { sameService });
   if (cleared) {
     const on = cleared.sched_date ? ` for ${spokenSlot(cleared.sched_date, windowStartMinutes(cleared.window_start))}` : '';
     const cancelled = cleared.status === 'cancelled' ? ', later cancelled' : '';
@@ -138,36 +107,6 @@ function classifyOpenAuditBookingMiss(call, bookedRows, openRows, opts) {
   if (hasPrimaryBell) return result('replaced', null, { closes: closeAll(REPLACED) });
   if (isAgedOutAuditCall(call, now)) return result('past', null, { closes: closeAll('Call aged out with no visit booked') });
   return result('still_missed', null, { keep: newest ? newest.id : null, closes: closesOf(ordered.slice(1), REPLACED) });
-}
-
-// Unlinked calls only, and only when EXACTLY ONE active customer carries the 10-digit phone.
-// Shared lines (property managers, multi-account phones) return no match and stay open.
-async function loadPhoneMatchedAccounts(entries, { callFacts }) {
-  const matched = new Map();
-  const phoneByCall = new Map();
-  for (const m of entries) {
-    if (m.call.customer_id) continue;
-    const p = phone10(callFacts(m.call).contactPhone);
-    if (p) phoneByCall.set(m.call.id, p);
-  }
-  const phones = [...new Set(phoneByCall.values())];
-  if (!phones.length) return matched;
-  const rows = await db('customers')
-    .where('active', true).whereNull('deleted_at')
-    .whereRaw("right(regexp_replace(COALESCE(phone, ''), '\\D', '', 'g'), 10) = ANY(?)", [phones])
-    .select('id', 'phone');
-  const idsByPhone = new Map();
-  for (const r of rows) {
-    const p = phone10(r.phone);
-    if (!p) continue;
-    if (!idsByPhone.has(p)) idsByPhone.set(p, new Set());
-    idsByPhone.get(p).add(r.id);
-  }
-  for (const [callId, p] of phoneByCall.entries()) {
-    const ids = idsByPhone.get(p);
-    if (ids && ids.size === 1) matched.set(callId, new Set(ids));
-  }
-  return matched;
 }
 
 function auditMissAlert({ call, finding, likelyAccount = null }, { callFacts, likelyAccountSentence }) {
@@ -254,9 +193,8 @@ async function runAuditBookingMissPass({ now, windowStart, remainingBudget }, de
   const candidates = selectAuditMissCandidates(calls, findingsByCall, now, deps);
   if (!candidates.length) return { misses: 0, alerted: 0 };
   const { namesakes, accounts } = await deps.loadNamesakeAccounts(candidates);
-  const phoneMatched = await loadPhoneMatchedAccounts(candidates, deps);
-  const bookedRows = await deps.loadBookingRows(candidates, phoneMatched);
-  const unbooked = candidates.filter((entry) => !auditClearingRow(entry.call, bookedRows, phoneMatched.get(entry.call.id), deps));
+  const bookedRows = await deps.loadBookingRows(candidates, new Map());
+  const unbooked = candidates.filter((entry) => !auditClearingRow(entry.call, bookedRows, deps));
   if (!unbooked.length) return { misses: 0, alerted: 0 };
   deps.nameLikelyAccounts(unbooked, namesakes, accounts);
   const officeTaskCalls = await deps.loadAgreedJobTaskCallIds(unbooked);
@@ -280,7 +218,6 @@ module.exports = {
   auditRowClearsCall,
   auditClearingRow,
   classifyOpenAuditBookingMiss,
-  loadPhoneMatchedAccounts,
   auditMissAlert,
   runAuditBookingMissPass,
 };
