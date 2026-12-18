@@ -85,6 +85,8 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
 
   test('handleInboundSmsForPraise builds a valid composeAdminAlert spec with action and /admin/communications?thread= link', async () => {
     const alertCompose = require('../services/admin-alert-compose');
+    const ReviewService = require('../services/review-request');
+    const gateSpy = jest.spyOn(ReviewService, 'checkUnscheduledAskGates').mockResolvedValue({ allowed: true });
     const captured = [];
     const raiseSpy = jest.spyOn(alertCompose, 'raiseAdminAlert').mockImplementation(async (cat, spec, opts) => {
       const composed = alertCompose.composeAdminAlert(spec);
@@ -113,18 +115,21 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
         env: { GATE_REVIEW_PRAISE_CARD: 'true' },
       });
       expect(res.created).toBe(true);
+      expect(gateSpy).toHaveBeenCalledWith('cust-42', { isAsk: true, allowActiveSequence: true });
       expect(captured).toHaveLength(1);
       expect(captured[0].spec.action).toBe('send review link to Pat');
       expect(captured[0].spec.link).toBe('/admin/communications?thread=cust-42');
       expect(captured[0].composed.headline).toBe('Comms — send review link to Pat');
     } finally {
       raiseSpy.mockRestore();
+      gateSpy.mockRestore();
     }
   });
 
-  test('approvePraiseCard claims atomically, calls stopReviewSequence for active+deferred enrollments, passes body + skipLegacyFollowup, handles deferred queued sends, and rejects expired cards', async () => {
+  test('approvePraiseCard enforces shared cap/cooldown via sendGatedAsk, claims atomically, calls stopReviewSequence for active+deferred enrollments, handles deferred queued sends, and rejects expired cards', async () => {
     const ReviewService = require('../services/review-request');
-    const sendSpy = jest.spyOn(ReviewService, 'sendOutreachTouch');
+    const gateSpy = jest.spyOn(ReviewService, 'checkUnscheduledAskGates').mockResolvedValue({ allowed: true });
+    const sendSpy = jest.spyOn(ReviewService, 'sendGatedAsk');
     const stopSpy = jest.spyOn(ReviewService, 'stopReviewSequence').mockResolvedValue({ stopped: true });
     const alertUpdates = [];
     const makeDb = (alertRow, { claimRows = 1 } = {}) => (table) => {
@@ -163,7 +168,17 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
       expect(expired).toEqual({ statusCode: 410, error: 'Praise card has expired.' });
       expect(sendSpy).not.toHaveBeenCalled();
 
-      // 2. Already-claimed card (race loser) returns 409 without sending
+      // 2. Shared 3-in-180d cap / 30d cooldown blocks approval cleanly
+      gateSpy.mockResolvedValueOnce({ allowed: false, outcome: 'at_cap' });
+      const capped = await Praise.approvePraiseCard({
+        db: makeDb({ id: 'a-cap', metadata: { customerId: 'cust-7', firstName: 'Pat', expiresAt: '2026-12-20T00:00:00Z' } }),
+        alertId: 'a-cap',
+        now: new Date('2026-12-18T12:00:00Z'),
+      });
+      expect(capped).toEqual({ statusCode: 409, error: 'Cannot send praise review ask (at_cap).' });
+      expect(sendSpy).not.toHaveBeenCalled();
+
+      // 3. Already-claimed card (race loser) returns 409 without sending
       const raceLoser = await Praise.approvePraiseCard({
         db: makeDb({ id: 'a-race', metadata: { customerId: 'cust-7', firstName: 'Pat', expiresAt: '2026-12-20T00:00:00Z' } }, { claimRows: 0 }),
         alertId: 'a-race',
@@ -172,8 +187,8 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
       expect(raceLoser).toEqual({ statusCode: 409, error: 'Praise card was already claimed.' });
       expect(sendSpy).not.toHaveBeenCalled();
 
-      // 3. Live send claims, passes body + skipLegacyFollowup, and stops both active & deferred sequences via canonical writer
-      sendSpy.mockResolvedValueOnce({ ok: true, sent: true, requestId: 'req-1' });
+      // 4. Live send calls sendGatedAsk with allowActiveSequence + body + skipLegacyFollowup, and stops active+deferred sequences
+      sendSpy.mockResolvedValueOnce({ outcome: 'sent', requestId: 'req-1' });
       const sentRes = await Praise.approvePraiseCard({
         db: makeDb({ id: 'a-1', metadata: { customerId: 'cust-7', firstName: 'Pat', expiresAt: '2026-12-20T00:00:00Z' } }),
         alertId: 'a-1',
@@ -183,17 +198,18 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
       expect(sentRes.statusCode).toBe(200);
       expect(sentRes.payload).toMatchObject({ ok: true, sent: true, queued: false, requestId: 'req-1' });
       expect(sendSpy.mock.calls[0][0]).toMatchObject({
+        customerId: 'cust-7',
         body: 'So glad it helped, Pat! Mind sharing how your Waves visit went?\n\n{review_url}',
         skipLegacyFollowup: true,
         strictChannel: true,
+        allowActiveSequence: true,
       });
-      expect(sendSpy.mock.calls[0][0].customBody).toBeUndefined();
       expect(stopSpy).toHaveBeenCalledWith('seq-active', 'praise_card_approved');
       expect(stopSpy).toHaveBeenCalledWith('seq-deferred', 'praise_card_approved');
       expect(alertUpdates.some((u) => u.resolution === 'praise_sent')).toBe(true);
 
-      // 4. Durably queued send (deferred + requestId + !uncertain) closes alert as praise_queued
-      sendSpy.mockResolvedValueOnce({ ok: false, deferred: true, requestId: 'req-q', nextAllowedAt: '2026-12-19T14:00:00Z' });
+      // 5. Durably queued send (outcome: 'deferred') closes alert as praise_queued
+      sendSpy.mockResolvedValueOnce({ outcome: 'deferred', requestId: 'req-q', nextAllowedAt: '2026-12-19T14:00:00Z' });
       const queuedRes = await Praise.approvePraiseCard({
         db: makeDb({ id: 'a-2', metadata: { customerId: 'cust-7', firstName: 'Pat', expiresAt: '2026-12-20T00:00:00Z' } }),
         alertId: 'a-2',
@@ -203,6 +219,7 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
       expect(queuedRes.payload).toMatchObject({ ok: true, sent: false, queued: true, deferred: true, requestId: 'req-q' });
       expect(alertUpdates.some((u) => u.resolution === 'praise_queued')).toBe(true);
     } finally {
+      gateSpy.mockRestore();
       sendSpy.mockRestore();
       stopSpy.mockRestore();
     }

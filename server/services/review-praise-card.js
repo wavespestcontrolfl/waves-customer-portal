@@ -239,6 +239,10 @@ async function hasPraiseCardWithinCooldown(db, customerId, now = new Date()) {
   return Boolean(sentReq);
 }
 
+function prefsBlockPraiseSms(prefs) {
+  return Boolean(prefs && (prefs.review_request === false || prefs.sms_enabled === false || prefs.review_request_channel === 'email'));
+}
+
 async function evaluateCustomerPraiseEligibility(db, customer, now = new Date()) {
   if (!customer?.id || customer.deleted_at || customer.has_left_google_review) {
     return { eligible: false, reason: 'already_reviewed_or_deleted' };
@@ -248,12 +252,12 @@ async function evaluateCustomerPraiseEligibility(db, customer, now = new Date())
     return { eligible: false, reason: 'already_reviewed_linked' };
   }
   const prefs = await db('notification_prefs').where({ customer_id: customer.id }).first().catch(() => null);
-  if (prefs && (prefs.review_request === false || prefs.sms_enabled === false || prefs.review_request_channel === 'email')) {
-    return { eligible: false, reason: 'opted_out' };
-  }
+  if (prefsBlockPraiseSms(prefs)) return { eligible: false, reason: 'opted_out' };
   if (await hasPraiseCardWithinCooldown(db, customer.id, now)) {
     return { eligible: false, reason: 'praise_90d_cap' };
   }
+  const gate = await ReviewService.checkUnscheduledAskGates(customer.id, { isAsk: true, allowActiveSequence: true });
+  if (!gate?.allowed) return { eligible: false, reason: gate?.outcome || 'ask_gate_blocked' };
   return { eligible: true, reason: null };
 }
 
@@ -425,21 +429,22 @@ async function releasePraiseCardClaim(db, alertId) {
 }
 
 function classifyApprovalSend(sendResult) {
-  const sent = Boolean(sendResult?.ok && sendResult?.sent);
-  const queued = Boolean(!sent && sendResult?.deferred && sendResult?.requestId && !sendResult?.uncertain);
+  const outcome = sendResult?.outcome;
+  const sent = outcome === 'sent';
+  const queued = outcome === 'deferred' || outcome === 'already_queued' || outcome === 'send_failed';
   return { sent, queued, nextAllowedAt: queued ? (sendResult.nextAllowedAt || null) : null, requestId: sendResult?.requestId || null };
 }
 
 async function sendAndFinalizeApproval({ db, alert, customer, chosenTemplate, cleanBody }) {
   const ReviewService = require('./review-request');
-  const sendResult = await ReviewService.sendOutreachTouch({
-    customer, channel: 'sms', templateId: chosenTemplate, body: `${cleanBody}\n\n{review_url}`,
-    triggeredBy: 'praise_card', strictChannel: true, skipLegacyFollowup: true,
+  const sendResult = await ReviewService.sendGatedAsk({
+    customerId: customer.id, customer, channel: 'sms', templateId: chosenTemplate, body: `${cleanBody}\n\n{review_url}`,
+    triggeredBy: 'praise_card', strictChannel: true, skipLegacyFollowup: true, allowActiveSequence: true,
   });
   const outcome = classifyApprovalSend(sendResult);
   if (!outcome.sent && !outcome.queued) {
     await releasePraiseCardClaim(db, alert.id);
-    return { statusCode: 409, error: sendResult?.reason || 'Could not send review text.' };
+    return { statusCode: 409, error: sendResult?.reason || sendResult?.outcome || 'Could not send review text.' };
   }
   await finalizeApprovedPraiseCard(db, alert.id, customer.id, outcome.queued ? 'praise_queued' : 'praise_sent');
   return {
