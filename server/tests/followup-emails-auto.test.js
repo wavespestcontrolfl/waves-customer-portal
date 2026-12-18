@@ -24,6 +24,7 @@ const {
   AUTO_SECOND_LOOK_ACTOR,
   AUTO_WINBACK_ACTOR,
   isAutoFollowupWeekday,
+  isClosedCompanyHoliday,
   countWeeklySecondLookUsed,
   hasRecentCrossQueueMarketingEmail,
   planOfferCrossQueueGuard,
@@ -610,5 +611,32 @@ describe('GATE_FOLLOWUP_EMAILS_AUTO & autonomous weekly follow-up runner', () =>
     const blocked = await autoWinbackLeadQuietBlock(conn, { id: 'lead-1', next_follow_up_at: '2026-12-20T14:00:00Z' }, now);
     expect(blocked).toBe('active_follow_up');
     expect(conn).not.toHaveBeenCalled();
+  });
+
+  test('skips Waves Big 6 company holidays including Christmas Day (Fri Dec 25) and New Year Day (Fri Jan 1) with zero DB/lock calls', async () => {
+    process.env.GATE_FOLLOWUP_EMAILS_AUTO = 'true';
+    const runExclusiveFn = jest.fn();
+    const runWeeklyFn = jest.fn();
+    const conn = jest.fn(() => { throw new Error('must not query DB on company holiday'); });
+
+    const holidayDays = [
+      new Date('2026-12-25T15:31:00Z'), // Fri Christmas Day 10:31 AM ET
+      new Date('2027-01-01T15:31:00Z'), // Fri New Year's Day 10:31 AM ET
+      new Date('2028-07-04T14:31:00Z'), // Tue 4th of July 10:31 AM ET
+    ];
+    for (const day of holidayDays) {
+      expect(isClosedCompanyHoliday(day)).toBe(true);
+      expect(await runAutoFollowupEmailsTick({ now: day, runExclusiveFn, runWeeklyFn }))
+        .toEqual({ ok: true, skipped: 'company_holiday' });
+      expect(await runWeeklyAutoFollowupEmails({ now: day, conn }))
+        .toEqual({ ok: true, skipped: 'company_holiday', secondLook: null, winback: null });
+    }
+    expect(runExclusiveFn).not.toHaveBeenCalled();
+    expect(runWeeklyFn).not.toHaveBeenCalled();
+    expect(conn).not.toHaveBeenCalled();
+
+    // Non-holiday Friday and observed weekday (actual-date-only rule) are not closed.
+    expect(isClosedCompanyHoliday(new Date('2026-12-18T15:31:00Z'))).toBe(false);
+    expect(isClosedCompanyHoliday(new Date('2026-07-03T14:31:00Z'))).toBe(false);
   });
 });
