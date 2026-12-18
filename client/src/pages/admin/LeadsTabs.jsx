@@ -5172,7 +5172,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           .lead-queue-record { display: grid; grid-template-columns: minmax(0, 1fr); padding: 12px 16px; }
           .lead-queue-table :is(button, input, select, textarea) { scroll-margin-block: 90px; }
           .lead-queue-record > td { padding: 0 !important; }
-          .lead-queue-record > td:last-child { padding-top: 8px !important; }
+          .lead-queue-record > td:last-child:not(:only-child) { padding-top: 8px !important; }
           .lead-queue-record select { width: 100%; }
           .lead-queue-table > tbody > tr:not(.lead-queue-record) > td > div { padding: 16px !important; }
           .lead-queue-table[data-table-controls="true"] .lead-queue-record > td[data-label] {

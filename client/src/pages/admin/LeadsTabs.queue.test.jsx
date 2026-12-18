@@ -112,7 +112,8 @@ describe('Pipeline queue navigation', () => {
     const start = await screen.findByRole('button', { name: 'Start quote' });
     const reads = queueCalls().length;
     fireEvent.click(start);
-    expect(await screen.findByDisplayValue('QA Prospect')).toBeInTheDocument();
+    // The real workspace lazy-loads its estimator on the first quote.
+    expect(await screen.findByDisplayValue('QA Prospect', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByDisplayValue('+19415550123')).toBeInTheDocument();
     const route = new URLSearchParams(screen.getByLabelText('Current route').textContent);
     expect(route.get('leadId')).toBe(lead.id);

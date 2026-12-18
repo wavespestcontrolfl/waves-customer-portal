@@ -243,18 +243,15 @@
     padding: 9px clamp(9px, 3vw, 14px) 12px;
     border-color: var(--border-default);
   }
-  .admin-shell-v2 .lead-queue-table[data-mode="phone"] .lead-queue-record > td:last-child {
-    padding-top: 0 !important;
-  }
-  .phone-lead { display: grid; gap: 5px; color: var(--text-secondary); font-size: 14px; }
-  .phone-lead-line, .phone-lead-info {
+  .admin-shell-v2 .phone-lead { display: grid; gap: 5px; color: var(--text-secondary); font-size: 14px; }
+  .admin-shell-v2 .phone-lead-line, .admin-shell-v2 .phone-lead-info {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 6px;
     min-width: 0;
   }
-  .phone-lead-line > button[aria-expanded] {
+  .admin-shell-v2 .phone-lead-line > button[aria-expanded] {
     font-size: 17px;
     font-weight: 600;
     letter-spacing: -0.02em;
@@ -266,8 +263,8 @@
     overflow-wrap: anywhere;
     color: var(--waves-ocean);
   }
-  .phone-lead-line > button.ui-btn-primary { flex: none; padding-inline: 10px; }
-  .phone-lead-line select.ui-control {
+  .admin-shell-v2 .phone-lead-line > button.ui-btn-primary { flex: none; padding-inline: 10px; }
+  .admin-shell-v2 .phone-lead-line select.ui-control {
     field-sizing: content;
     min-width: 76px;
     min-height: 44px;
@@ -277,14 +274,14 @@
     font-weight: 500;
     text-transform: capitalize;
   }
-  .phone-lead-line select.phone-lead-open {
+  .admin-shell-v2 .phone-lead-line select.phone-lead-open {
     background-color: var(--waves-ice);
     border-color: var(--waves-ice-border);
     color: var(--waves-navy);
   }
-  .phone-lead-line [title] { font-weight: 500; color: var(--waves-navy); }
-  .phone-lead-info { flex-wrap: wrap; margin-top: 5px; line-height: 1.35; color: var(--text-secondary); }
-  .phone-lead-info > span:last-child:not(:first-child) { margin-left: auto; }
+  .admin-shell-v2 .phone-lead-line [title] { font-weight: 500; color: var(--waves-navy); }
+  .admin-shell-v2 .phone-lead-info { flex-wrap: wrap; margin-top: 5px; line-height: 1.35; color: var(--text-secondary); }
+  .admin-shell-v2 .phone-lead-info > span:last-child:not(:first-child) { margin-left: auto; }
 }
 
 /* Selected controls should never compete with a primary action. */
