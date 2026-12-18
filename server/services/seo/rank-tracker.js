@@ -355,6 +355,46 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
   };
 }
 
+function reusableTodayResult(todayRow) {
+  if (!hasPopulatedSerpRow(todayRow) && (dataforseo.configured || todayRow?.organic_position == null)) {
+    return null;
+  }
+  return {
+    reused: true,
+    wrote: false,
+    organicPosition: todayRow.organic_position ?? null,
+    previousPosition: undefined,
+    mapPackPosition: todayRow.map_pack_position ?? null,
+    serpFeatures: todayRow.serp_features || {},
+  };
+}
+
+async function fetchKeywordSnapshot(kw) {
+  if (dataforseo.configured) {
+    const location = `${kw.primary_city || 'Bradenton'},Florida,United States`;
+    const serpData = dataforseo.isPaymentRequired() ? null : await dataforseo.serpOrganic(kw.keyword, location);
+    if (!serpData && dataforseo.isPaymentRequired()) return { skipped: 'payment_required' };
+    const items = extractSerpResultItems(serpData);
+    return items ? { snapshot: parseSerpSnapshot(items) } : { skipped: 'no_result' };
+  }
+  try {
+    const gsc = await db('gsc_queries').where('query', kw.keyword).orderBy('date', 'desc').first();
+    if (!gsc) return { skipped: 'no_result' };
+    return {
+      snapshot: {
+        organicPosition: Math.round(parseFloat(gsc.position)),
+        mapPackPosition: null,
+        serpFeatures: {},
+        competitorPositions: [],
+        aiOverviewCited: false,
+        aiOverviewSources: [],
+      },
+    };
+  } catch {
+    return { skipped: 'no_result' };
+  }
+}
+
 class RankTracker {
   /**
    * Run daily rank check for priority-1 keywords (or all if weekly).
@@ -406,16 +446,8 @@ class RankTracker {
   async checkKeyword(kw, date) {
     // Reuse an already-populated same-day SERP snapshot instead of paying DataForSEO twice.
     const todayRow = await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first();
-    if (hasPopulatedSerpRow(todayRow) || (!dataforseo.configured && todayRow?.organic_position != null)) {
-      return {
-        reused: true,
-        wrote: false,
-        organicPosition: todayRow.organic_position ?? null,
-        previousPosition: undefined,
-        mapPackPosition: todayRow.map_pack_position ?? null,
-        serpFeatures: todayRow.serp_features || {},
-      };
-    }
+    const reused = reusableTodayResult(todayRow);
+    if (reused) return reused;
 
     // Get previous position strictly before today for delta calculation
     const prev = await db('seo_rank_history')
@@ -425,51 +457,10 @@ class RankTracker {
       .first();
     const previousPosition = prev ? prev.organic_position : undefined;
 
-    let snapshot = {
-      organicPosition: null,
-      mapPackPosition: null,
-      serpFeatures: {},
-      competitorPositions: [],
-      aiOverviewCited: false,
-      aiOverviewSources: [],
-    };
-
-    let hasResult = false;
-    // Try DataForSEO
-    if (dataforseo.configured) {
-      const location = `${kw.primary_city || 'Bradenton'},Florida,United States`;
-      const serpData = dataforseo.isPaymentRequired() ? null : await dataforseo.serpOrganic(kw.keyword, location);
-      if (!serpData && dataforseo.isPaymentRequired()) {
-        return {
-          skipped: 'payment_required',
-          organicPosition: null,
-          previousPosition,
-          mapPackPosition: null,
-          serpFeatures: {},
-        };
-      }
-      const items = extractSerpResultItems(serpData);
-      if (items) {
-        snapshot = parseSerpSnapshot(items);
-        hasResult = true;
-      }
-    } else {
-      // Fallback: use GSC data if available
-      try {
-        const gsc = await db('gsc_queries')
-          .where('query', kw.keyword)
-          .orderBy('date', 'desc')
-          .first();
-        if (gsc) {
-          snapshot.organicPosition = Math.round(parseFloat(gsc.position));
-          hasResult = true;
-        }
-      } catch { /* GSC might not have this keyword */ }
-    }
-
-    if (!hasResult) {
+    const fetched = await fetchKeywordSnapshot(kw);
+    if (fetched.skipped) {
       return {
-        skipped: 'no_result',
+        skipped: fetched.skipped,
         organicPosition: null,
         previousPosition,
         mapPackPosition: null,
@@ -477,14 +468,14 @@ class RankTracker {
       };
     }
 
-    const persisted = await upsertDailySerpSnapshot(kw.id, date, snapshot);
+    const persisted = await upsertDailySerpSnapshot(kw.id, date, fetched.snapshot);
 
     return {
       wrote: persisted.wrote,
       organicPosition: persisted.organicPosition,
       previousPosition,
       mapPackPosition: persisted.mapPackPosition,
-      serpFeatures: snapshot.serpFeatures,
+      serpFeatures: fetched.snapshot.serpFeatures,
     };
   }
 
