@@ -45,10 +45,12 @@ describe('SWFL town normalization & ZIP-scoped postal-city corroboration', () =>
     expect(swflCitiesCorroborate('Brandon', 'Bradenton', '34211')).toBe(false);
   });
 
-  test('corroborates aliases strictly within verified ZIP groups (never overrides 34205)', () => {
+  test('corroborates aliases strictly via shared zip-to-city registry (34212 Lakewood Ranch yes, 34219 Bradenton no, 34205 Lakewood Ranch no)', () => {
     expect(swflCitiesCorroborate('Lakewood Ranch', 'Bradenton', '34211')).toBe(true);
+    expect(swflCitiesCorroborate('Lakewood Ranch', 'Bradenton', '34212')).toBe(true);
     expect(swflCitiesCorroborate('Lakewood Ranch', 'Sarasota', '34240')).toBe(true);
     expect(swflCitiesCorroborate('Lakewood Ranch', 'Bradenton', '34205')).toBe(false);
+    expect(swflCitiesCorroborate('Bradenton', 'Parrish', '34219')).toBe(false);
     expect(swflCitiesCorroborate('Paris', 'Parrish', '34219')).toBe(true);
     expect(swflCitiesCorroborate('Venice', 'Bradenton', '34205')).toBe(false);
   });
@@ -99,6 +101,23 @@ describe('resolveAddressViaCountyGis safety contract', () => {
     expect((await resolveAddressViaCountyGis({ street: '11743 Sample Rina Cv', lookupParcels: async () => [sampleParcel] })).status).toBe('no_locality_corroboration');
     expect((await resolveAddressViaCountyGis({ street: '100 Sample Ave', city: 'Punta Gorda', zip: '33950', lookupParcels: async () => [] })).status).toBe('excluded_locality');
     expect((await resolveAddressViaCountyGis({ street: '100 Sample Ave', city: 'Port Charlotte', zip: '33952', lookupParcels: async () => [] })).status).toBe('unsupported_county');
+
+    // Missing street suffix ('100 Sample') MUST NOT match '100 SAMPLE AVE'
+    const missingSuffix = await resolveAddressViaCountyGis({
+      street: '100 Sample',
+      city: 'Bradenton',
+      zip: '34208',
+      lookupParcels: async () => [{ parcelId: 'P-SUF', county: 'Manatee', situsAddress: '100 SAMPLE AVE', situsCity: 'BRADENTON', situsZip: '34208' }],
+    });
+    expect(missingSuffix.status).toBe('not_found');
+
+    // City-only query MUST NOT resolve against a parcel with missing city (e.g. non-delivery ZIP 34249)
+    const emptyParcelCity = await resolveAddressViaCountyGis({
+      street: '100 Sample Ave',
+      city: 'Venice',
+      lookupParcels: async () => [{ parcelId: 'P-NOCITY', county: 'Sarasota', situsAddress: '100 SAMPLE AVE', situsCity: '', situsZip: '34249' }],
+    });
+    expect(emptyParcelCity.status).toBe('not_found');
 
     // Positional directional guard: '100 N Sample St' MUST NOT match '100 Sample St N'
     const swappedDir = await resolveAddressViaCountyGis({
@@ -342,14 +361,15 @@ describe('Cross-channel wiring (calls recovery, estimate address-status, SMS int
       const validateMock = async () => ({ status: 'confirm_needed', inServiceArea: true, granularity: 'ROUTE', missingComponents: [], addressUse: {} });
       const live = await resolveAddressStatus('11743 Sample Rina Cv, Lakewood Ranch, FL 34211', { validate: validateMock, resolveCountyGis: gisMock, resolverMode: 'live' });
       expect(live.state).toBe(STATES.CONFIRMED);
-    // Trailing unit after city/state/ZIP is preserved in address-status GIS query (never dropped to unitless)
+    // Trailing compound unit ('Bldg 2 Apt 4') is preserved in full; multi-address raw input is rejected before parsing
     let seenStatusUnit = null;
-    await resolveAddressStatus('11743 Sample Rina Cv, Lakewood Ranch, FL 34211 Apt 5', {
+    await resolveAddressStatus('11743 Sample Rina Cv, Lakewood Ranch, FL 34211, Bldg 2 Apt 4', {
       validate: async () => ({ status: 'confirm_needed', inServiceArea: true, granularity: 'ROUTE', missingComponents: [], addressUse: {} }),
       resolveCountyGis: async (q) => { seenStatusUnit = q.unit; return { status: 'not_found', resolved: null }; },
       resolverMode: 'live',
     });
-    expect(seenStatusUnit).toBe('Apt 5');
+    expect(seenStatusUnit).toBe('Bldg 2 Apt 4');
+    expect(isMultiHouseAddress('100 Sample St, Bradenton and 200 Oak Ave, Bradenton')).toBe(true);
 
     // Prefix fallback county failure propagates county_error and is NOT cached as not_found
     let prefixCalls = 0;

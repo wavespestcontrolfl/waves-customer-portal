@@ -991,7 +991,7 @@ function parseAddressLotsResponse(data, { layer, county, withGeometry, strictTru
     county,
     ...(withGeometry ? { rings: f?.geometry?.rings || null } : {}),
   }));
-  if (strictTruncated && parsedLots.some((lot) => !lot.parcelId)) {
+  if (strictTruncated && parsedLots.some((lot) => !lot.parcelId || !String(lot.situsAddress || '').trim() || !String(lot.situsZip || '').trim())) {
     throw new Error(`${county} address GIS malformed feature`);
   }
   return { lots: parsedLots.filter((lot) => lot.parcelId), truncated };

@@ -121,13 +121,26 @@ async function persistSmsIntakeAddress(customer, rawAddress) {
   // In live mode, never overwrite an existing saved address; route conflicting replies to human inbox.
   if (hadExisting) return { saved: false, conflict: true };
   const patch = (await resolveSmsIntakeAddress(rawAddress, { hadExistingAddress: false, resolverMode: 'live' })) || { address_line1: rawAddress };
-  await db('customers')
+  const updatedCount = await db('customers')
     .where({ id: customer.id })
     .where((qb) => qb.whereNull('address_line1').orWhere('address_line1', ''))
     .update(patch);
+  if (!updatedCount) return { saved: false, conflict: true };
   const fresh = await db('customers').where({ id: customer.id }).first('address_line1', 'city', 'state', 'zip');
   Object.assign(customer, fresh && fresh.address_line1 ? fresh : patch);
   return { saved: true };
+}
+
+async function persistAddressAndMarkClarified(customer, rawAddress) {
+  const saved = await persistSmsIntakeAddress(customer, rawAddress);
+  if (!saved.saved) return false;
+  try {
+    const { recordClarifyAnswer } = require('./estimate-clarify-asks');
+    await recordClarifyAnswer({ phone: customer.phone, items: ['street_address'] });
+  } catch (e) {
+    logger.warn(`[lead-intake] clarify bookkeeping failed: ${e.message}`);
+  }
+  return true;
 }
 
 function stripServiceTailFromAddress(address) {
@@ -447,14 +460,8 @@ async function handleIntakeReply(customer, body, { triggerSmsLogId } = {}) {
       // clarify cooldown suppresses the re-ask — the quote strands.
       const combinedAddress = extractAddressCandidate(body);
       if (combinedAddress) {
-        await persistSmsIntakeAddress(customer, combinedAddress);
+        if (!(await persistAddressAndMarkClarified(customer, combinedAddress))) return { handled: false };
         hasAddress = true;
-        try {
-          const { recordClarifyAnswer } = require('./estimate-clarify-asks');
-          await recordClarifyAnswer({ phone: customer.phone, items: ['street_address'] });
-        } catch (e) {
-          logger.warn(`[lead-intake] clarify bookkeeping failed: ${e.message}`);
-        }
       }
     }
     if (hasAddress) {
@@ -554,15 +561,7 @@ async function handleIntakeReply(customer, body, { triggerSmsLogId } = {}) {
     // Friday's visit, please treat the backyard") in the comms log.
     if (scopePreCheck.terminal) return { handled: true, terminal: true, next: status };
 
-    const saved = await persistSmsIntakeAddress(customer, body.trim());
-    if (!saved.saved) return { handled: false };
-    // Clarify lifecycle bookkeeping — see the awaiting_service branch.
-    try {
-      const { recordClarifyAnswer } = require('./estimate-clarify-asks');
-      await recordClarifyAnswer({ phone: customer.phone, items: ['street_address'] });
-    } catch (e) {
-      logger.warn(`[lead-intake] clarify bookkeeping failed: ${e.message}`);
-    }
+    if (!(await persistAddressAndMarkClarified(customer, body.trim()))) return { handled: false };
 
     const interest = customer.lead_service_interest;
     if (!interest) {

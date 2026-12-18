@@ -23,7 +23,7 @@ const logger = require('../logger');
 const { normalizeState, normalizeStreetLine, parseRawAddress, premiseUnitKey, splitStreetLineUnit, unitAnywhereOnLine, STREET_SUFFIX_ALIASES } = require('../../utils/address-normalizer');
 const { isExcludedLocality, isExcludedZip } = require('../excluded-localities');
 const { SERVICE_AREA_COUNTY_ZIPS } = require('../../config/county-zips');
-const { zipToCity } = require('../../utils/zip-to-city');
+const { zipToCity, cityAcceptedForZip } = require('../../utils/zip-to-city');
 const { lookupCountyParcelsByAddress } = require('../property-lookup/county-parcel-gis');
 
 const DEFAULT_TIMEOUT_MS = 3500;
@@ -55,22 +55,6 @@ const SWFL_TOWN_TYPO_MAP = Object.freeze({
   'myaka city': 'myakka city',
   rusken: 'ruskin',
   'apolo beach': 'apollo beach',
-});
-
-const ZIP_POSTAL_CITY_GROUPS = Object.freeze({
-  34201: ['bradenton', 'sarasota', 'university park'],
-  34202: ['bradenton', 'lakewood ranch', 'sarasota'],
-  34211: ['bradenton', 'lakewood ranch'],
-  34219: ['parrish', 'bradenton'],
-  34222: ['ellenton', 'palmetto'],
-  34223: ['englewood', 'venice'],
-  34224: ['englewood', 'rotonda west'],
-  34228: ['longboat key', 'sarasota', 'bradenton'],
-  34238: ['sarasota', 'palmer ranch'],
-  34240: ['sarasota', 'lakewood ranch'],
-  34242: ['sarasota', 'siesta key'],
-  34243: ['sarasota', 'bradenton', 'university park'],
-  34275: ['nokomis', 'osprey', 'venice'],
 });
 
 const CITY_ALIAS_PAIRS = Object.freeze([
@@ -128,6 +112,7 @@ const DIR_MAP = Object.freeze({
   ne: 'ne', northeast: 'ne', nw: 'nw', northwest: 'nw', se: 'se', southeast: 'se', sw: 'sw', southwest: 'sw',
 });
 const MULTI_HOUSE_ADDRESS_RE = /\b\d{2,6}\s*(?:and|&)\s*\d{2,6}\b/i;
+const SECOND_STREET_ADDRESS_RE = /(?:,|\band\b|&)\s*\d{1,6}\s+(?!(?:fl|florida)\b)[a-z]{2,}\s+[a-z0-9]/i;
 const cleanCityKey = (v) => String(v || '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
 const zip5Of = (v) => (String(v || '').match(/\d{5}/) || [''])[0];
 
@@ -152,16 +137,16 @@ function swflCitiesCorroborate(spokenCity, resolvedCity, resolvedZip = null) {
   if (!a || !b) return false;
   if (a === b) return true;
   const z = zip5Of(resolvedZip);
-  // When a ZIP is known, ONLY accept aliases verified for that exact ZIP (e.g. never treat Bradenton 34205 as Lakewood Ranch).
+  // Consolidate ZIP-scoped aliases on the shared zip-to-city.js registry.
   if (z) {
-    const group = ZIP_POSTAL_CITY_GROUPS[z];
-    return Boolean(group && group.includes(a) && group.includes(b));
+    return Boolean(zipToCity(z)) && cityAcceptedForZip(z, a) && cityAcceptedForZip(z, b);
   }
   return CITY_ALIAS_PAIRS.some(([x, y]) => (a === x && b === y) || (a === y && b === x));
 }
 
 function isMultiHouseAddress(text) {
-  return MULTI_HOUSE_ADDRESS_RE.test(String(text || ''));
+  const s = String(text || '');
+  return MULTI_HOUSE_ADDRESS_RE.test(s) || SECOND_STREET_ADDRESS_RE.test(s);
 }
 
 function peelTrailingDirAndSuffix(tokens) {
@@ -255,7 +240,7 @@ function dirsCorroborated(spoken, parcel) {
 }
 
 function coreMatchKind(parsed, p) {
-  if (parsed.suffix && parsed.suffix !== p.suffix) return null;
+  if (parsed.suffix !== p.suffix) return null;
   if (p.coreText === parsed.coreText) return 'exact';
   const alphaOnly = !/\d/.test(parsed.coreText) && !/\d/.test(p.coreText);
   return (alphaOnly && parsed.coreText.length >= 6 && editDistanceOne(parsed.coreText, p.coreText)) ? 'fuzzy' : null;
@@ -263,9 +248,10 @@ function coreMatchKind(parsed, p) {
 
 function localityMatchesParcel(pCity, pZip, { city, zip }) {
   const inZip = zip5Of(zip);
-  if (inZip && pZip && inZip !== pZip) return false;
-  if (city && pCity && !swflCitiesCorroborate(city, pCity, pZip || inZip)) return false;
-  return true;
+  if (!pZip) return false;
+  if (inZip && inZip !== pZip) return false;
+  if (city && (!pCity || !swflCitiesCorroborate(city, pCity, pZip))) return false;
+  return Boolean(inZip || (city && pCity));
 }
 
 function matchParcelAgainstInput(parcel, parsed, locality) {
@@ -405,18 +391,20 @@ async function resolveAddressViaCountyGis({
   }
 }
 
-const RAW_UNIT_DESIGNATOR_RE = /\b(?:apt|apartment|unit|ste|suite|bldg|building|lot|spc|space|trlr|rm|floor)\.?\s*#?\s*([A-Z0-9]+(?:-[A-Z0-9]+)*)\b|#\s*([A-Z0-9]+(?:-[A-Z0-9]+)*)\b/i;
+const RAW_UNIT_DESIGNATOR_RE = /\b(?:apt|apartment|unit|ste|suite|bldg|building|lot|spc|space|trlr|rm|floor)\.?\s*#?\s*([A-Z0-9]+(?:-[A-Z0-9]+)*)\b|#\s*([A-Z0-9]+(?:-[A-Z0-9]+)*)\b/gi;
 
 function extractUnitFromRawAddress(raw) {
   const s = String(raw || '').trim();
-  const inline = unitAnywhereOnLine(s);
-  if (inline) return inline;
-  const m = s.match(RAW_UNIT_DESIGNATOR_RE);
-  return m ? m[0].trim() : '';
+  const matches = [...s.matchAll(RAW_UNIT_DESIGNATOR_RE)].map((m) => m[0].trim());
+  if (matches.length) return matches.join(' ');
+  return unitAnywhereOnLine(s) || '';
 }
 
 function parseGisQueryFromRawAddress(rawAddress, timeoutMs = DEFAULT_TIMEOUT_MS) {
   const raw = String(rawAddress || '').trim();
+  if (isMultiHouseAddress(raw)) {
+    return { street: raw, unit: '', city: '', state: 'FL', zip: '', timeoutMs };
+  }
   const parsed = parseRawAddress(raw);
   return {
     street: parsed.line1 || raw,

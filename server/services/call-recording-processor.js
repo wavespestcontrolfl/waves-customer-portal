@@ -2632,13 +2632,26 @@ async function summarizeKnownCallerWithPropertyCount(customer) {
   const summary = summarizeKnownCaller(customer);
   if (!summary || !customer?.id) return summary;
   try {
-    const row = await db('customer_properties').where({ customer_id: customer.id }).count('* as n').first();
+    const row = await db('customer_properties').where({ customer_id: customer.id, active: true }).count('* as n').first();
     const n = Number(row?.n);
-    summary.propertyCount = Number.isFinite(n) && n > 0 ? n : 1;
+    if (Number.isFinite(n) && n > 0) {
+      summary.propertyCount = n;
+    } else if (n === 0 && summary.addressLine1) {
+      const anyRow = await db('customer_properties').where({ customer_id: customer.id }).first('id');
+      summary.propertyCount = anyRow ? null : 1;
+    } else {
+      summary.propertyCount = null;
+    }
   } catch {
     summary.propertyCount = null;
   }
   return summary;
+}
+
+function persistedKnownCallerPropertyCount(call) {
+  const av = parseJsonObjectSafe(call?.ai_validation);
+  const n = av?.known_caller_property_count;
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 // Short, PII-light caller hint for the extraction prompt. Returns null when the
@@ -3369,6 +3382,7 @@ function auditCommercialAssessmentOptions({ call, gates, transcript, extracted, 
 
 function buildFailOpenRoutingContext({
   call = {}, customer = null, contactPhone = null, failOpenEnabled = false, onFileAddressVerdict = undefined,
+  propertyCount = undefined,
   unclearServiceAssessmentEnabled = false,
   // The transcript the routing decision is grounded in (default: the row's
   // own); `gates` lets a test inject the gate reads.
@@ -3385,6 +3399,8 @@ function buildFailOpenRoutingContext({
   if (knownCaller) {
     const verdict = onFileAddressVerdict !== undefined ? onFileAddressVerdict : persistedOnFileAddressVerdict(call);
     applyOnFileAddressVerdict(knownCaller, verdict);
+    const replayCount = propertyCount !== undefined ? propertyCount : persistedKnownCallerPropertyCount(call);
+    if (Number.isFinite(replayCount) && replayCount > 0) knownCaller.propertyCount = replayCount;
   }
   return {
     knownCaller,
@@ -26173,6 +26189,7 @@ const CallRecordingProcessor = {
         // when none was needed) — replayed by buildFailOpenRoutingContext so
         // the offline audits mirror the live lane (codex #4685 r2 P1).
         on_file_address_validation: knownCaller?.onFileAddressVerdict || null,
+        known_caller_property_count: Number.isFinite(knownCaller?.propertyCount) ? knownCaller.propertyCount : null,
         errors: v2Result.errors || null,
         generated_at: new Date().toISOString(),
       };
