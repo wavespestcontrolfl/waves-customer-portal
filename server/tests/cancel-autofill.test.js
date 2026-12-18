@@ -72,9 +72,10 @@ function makeChain(rows = [], { countVal = 0, returningRows = null } = {}) {
     insert: jest.fn((payload) => {
       state.inserts.push(payload);
       return {
+        returning: jest.fn(async () => returningRows ?? [{ id: 'row-1', ...payload }]),
         onConflict: jest.fn(() => ({
           ignore: jest.fn(() => ({
-            returning: jest.fn(async () => returningRows ?? [{ id: 'camp-1' }]),
+            returning: jest.fn(async () => returningRows ?? [{ id: 'camp-1', ...payload }]),
           })),
         })),
         then: (resolve, reject) => Promise.resolve([1]).then(resolve, reject),
@@ -295,7 +296,7 @@ describe('onVisitCancelledForAutofill guards', () => {
   });
 
   test('records shadow campaign & offers under canonical occupancy/tech-day/sms_offers locks, rechecks slot & cooldown in trx, and NEVER throws', async () => {
-    process.env.GATE_CANCEL_AUTOFILL_SMS = 'live'; // Slice 1 still writes shadow only, zero sends
+    process.env.GATE_CANCEL_AUTOFILL_SMS = 'shadow';
     const cancelledRecheck = makeChain([{ status: 'cancelled', technician_id: 'tech-1', scheduled_date: '2026-12-22', window_start: '10:00:00' }]);
     const burstRecheck = makeChain(['job-9']);
     const restorationCount = makeChain([], { countVal: 1 }); // restored once earlier -> cancel_generation = 1
@@ -304,7 +305,7 @@ describe('onVisitCancelledForAutofill guards', () => {
     const smsOfferRecheck = makeChain(['9415550333']); // competing sms_offers opened concurrently!
     const cancellingCustPhones = makeChain([{ phone: '9415550999' }]);
     const lockedVisits = makeChain([{
-      id: 'svc-1', customer_id: 'cust-1', property_id: null, scheduled_date: '2026-12-24',
+      id: 'svc-1', customer_id: 'cust-1', property_id: null, technician_id: 'tech-1', scheduled_date: '2026-12-24',
       window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null,
       is_recurring: true, is_callback: false, estimated_duration_minutes: 60, auto_dispatch_locked: false, auto_dispatch_excluded: false,
       source_action: null, customer_confirmed: true,
@@ -406,7 +407,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
       candidate: {
         dayOpen: () => true,
         service: {
-          id, customer_id: custId, scheduled_date: day, window_start: '13:00:00', window_end: '14:00:00',
+          id, customer_id: custId, technician_id: 'tech-1', scheduled_date: day, window_start: '13:00:00', window_end: '14:00:00',
           estimated_duration_minutes: 60, status: 'confirmed', service_type: 'Pest Control',
           recurring_pattern: 'bimonthly', ...extra,
         },
@@ -415,6 +416,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
 
     const visits = [
       mkVisit('v-self', 'cust-canceller', '9415550001', '2026-12-24'), // excluded: same customer
+      mkVisit('v-other-tech', 'cust-other-tech', '9415550098', '2026-12-24', { technician_id: 'tech-2' }), // excluded: assigned to another tech!
       mkVisit('v-self-phone', 'cust-spouse', '9415550001', '2026-12-24'), // excluded: shares cancelling customer's phone
       mkVisit('v-short-far', 'cust-2', '9415550002', '2026-12-27', { recurring_pattern: 'monthly' }), // excluded: 5d > 3d monthly cap
       mkVisit('v-too-long', 'cust-3', '9415550003', '2026-12-24', { estimated_duration_minutes: 90 }), // excluded: 90m > 60m slot
@@ -500,7 +502,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
       row: { id: 'v-prop', customer_id: 'cust-1', property_id: 'prop-2', phone: '9415550099', window_start: '13:00:00' },
       candidate: {
         dayOpen: () => true,
-        service: { id: 'v-prop', customer_id: 'cust-1', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
+        service: { id: 'v-prop', customer_id: 'cust-1', technician_id: 'tech-1', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
       },
     }];
     // Gates OFF: property true must NOT override account appointment_notify_primary=false, and loadVisitProperties isn't called.
@@ -557,7 +559,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
       candidate: {
         dayOpen: () => true,
         service: {
-          id: 'v-overrun', customer_id: 'cust-1', scheduled_date: '2026-12-24',
+          id: 'v-overrun', customer_id: 'cust-1', technician_id: 'tech-1', scheduled_date: '2026-12-24',
           window_start: '13:00:00', window_end: '14:00:00', estimated_duration_minutes: 60,
           status: 'confirmed', service_type: 'Pest Control', recurring_pattern: 'bimonthly',
         },
@@ -593,7 +595,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
     const visits = [{
       day: '2026-12-24',
       row: { id: 'v-1', customer_id: 'cust-1', phone: '9415550099', window_start: '13:00:00' },
-      candidate: { dayOpen: () => true, service: { id: 'v-1', customer_id: 'cust-1', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' } },
+      candidate: { dayOpen: () => true, service: { id: 'v-1', customer_id: 'cust-1', technician_id: 'tech-1', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' } },
     }];
     const failingSelect = { whereIn: () => failingSelect, select: jest.fn(async () => { throw new Error('prefs_down'); }) };
     const calls = [makeChain([]), makeChain([]), makeChain([]), failingSelect];
@@ -635,7 +637,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
         candidate: {
           dayOpen: () => true,
           preferences: { blackout: null, mowing: null },
-          service: { id: 'v-sec-mow', customer_id: 'cust-1', scheduled_date: '2026-12-24', service_type: 'Lawn Care Service', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
+          service: { id: 'v-sec-mow', customer_id: 'cust-1', technician_id: 'tech-1', scheduled_date: '2026-12-24', service_type: 'Lawn Care Service', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
         },
       },
       {
@@ -644,7 +646,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
         candidate: {
           dayOpen: () => false, // Primary home mowed Tue, but secondary home overrides mowing to Thu!
           preferences: { blackout: null, mowing: { blocked_weekdays: [2] } },
-          service: { id: 'v-sec-override-open', customer_id: 'cust-3', scheduled_date: '2026-12-24', service_type: 'Lawn Care Service', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
+          service: { id: 'v-sec-override-open', customer_id: 'cust-3', technician_id: 'tech-1', scheduled_date: '2026-12-24', service_type: 'Lawn Care Service', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
         },
       },
       {
@@ -653,7 +655,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
         candidate: {
           dayOpen: () => true,
           preferences: { blackout: null, mowing: null },
-          service: { id: 'v-sec-blk', customer_id: 'cust-2', scheduled_date: '2026-12-24', service_type: 'Pest Control', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
+          service: { id: 'v-sec-blk', customer_id: 'cust-2', technician_id: 'tech-1', scheduled_date: '2026-12-24', service_type: 'Pest Control', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
         },
       },
       {
@@ -662,7 +664,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
         candidate: {
           dayOpen: () => true,
           preferences: { blackout: null, mowing: null },
-          service: { id: 'v-unreviewed', customer_id: 'cust-4', scheduled_date: '2026-12-24', service_type: 'Pest Control', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly', status: 'pending', source_action: require('../services/call-booking-source-actions').OFFICE_REVIEW_PENDING_SOURCE_ACTIONS[0], customer_confirmed: false },
+          service: { id: 'v-unreviewed', customer_id: 'cust-4', technician_id: 'tech-1', scheduled_date: '2026-12-24', service_type: 'Pest Control', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly', status: 'pending', source_action: require('../services/call-booking-source-actions').OFFICE_REVIEW_PENDING_SOURCE_ACTIONS[0], customer_confirmed: false },
         },
       },
     ];
@@ -711,7 +713,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
     const smsOfferRecheck = makeChain([]);
     const lockCancellingCust = makeChain([{ phone: '9415550999' }]);
     const lockedVisits = makeChain([{
-      id: 'svc-addon', customer_id: 'cust-1', property_id: null, scheduled_date: '2026-12-24',
+      id: 'svc-addon', customer_id: 'cust-1', property_id: null, technician_id: 'tech-1', scheduled_date: '2026-12-24',
       window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null, service_type: 'Pest Control',
       is_recurring: true, is_callback: false, estimated_duration_minutes: 60, auto_dispatch_locked: false, auto_dispatch_excluded: false,
       source_action: null, customer_confirmed: true,
@@ -750,7 +752,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
         findCandidates: jest.fn(async () => [{
           customerId: 'cust-1', scheduledServiceId: 'svc-addon', phoneLast10: '9415550111',
           fromDate: '2026-12-24', fromStart: '13:00', offeredEnd: '11:00', addedDriveMin: 5,
-          visitSnapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed', customer_id: 'cust-1', visit_id: null },
+          visitSnapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed', customer_id: 'cust-1', visit_id: null, service_type: 'Pest Control' },
         }]),
       },
     });
