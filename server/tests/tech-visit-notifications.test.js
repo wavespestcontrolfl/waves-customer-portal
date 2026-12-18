@@ -354,9 +354,38 @@ describe('notifyTechVisitChange', () => {
     }));
   });
 
-  test('an arrival-check push stays one line: the 2026-11-18 ruling covers visit changes only', async () => {
-    await notices.pushTrackingNotice({ technicianId: 'tech-1', visitId: 'visit-1', pushTitle: 'A visit needs an arrival check', cardId: null });
-    expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({ title: 'A visit needs an arrival check', body: '' }));
+  test('tracking push keeps generic title + PII-free deep link, and sends customer details only to verified staff devices (2026-12-18)', async () => {
+    const tracking = {
+      technicianId: 'tech-1',
+      visitId: 'visit-1',
+      stage: 1,
+      promisedWindow: { start_at: '2026-09-10T13:00:00.000Z', end_at: '2026-09-10T15:00:00.000Z' },
+      pushTitle: 'Arrival window ending soon',
+      pushBody: 'Stale Name · Pest Control · Thu Sep 10, 9–11 AM',
+      url: '/admin/today?visit=row%3Avisit-1',
+      cardId: null,
+    };
+    await notices.pushTrackingNotice(tracking);
+    // Verified iOS Waves Admin device gets live customer full name + service + promised window.
+    expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({
+      title: 'Arrival window ending soon',
+      body: 'Ana Ruiz · Pest Control · Thu Sep 10, 9–11 AM',
+      url: '/admin/today?visit=row%3Avisit-1',
+      tag: 'visit-visit-1',
+    }));
+    // Unverified device (no matching staff app iOS subscription) gets body stripped to ''.
+    mockSendToAdminUser.mockClear();
+    mockStaffAppRows = [];
+    try {
+      await notices.pushTrackingNotice(tracking);
+      expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({
+        title: 'Arrival window ending soon',
+        body: '',
+        url: '/admin/today?visit=row%3Avisit-1',
+      }));
+    } finally {
+      mockStaffAppRows = null;
+    }
   });
 
   test('unassigned names who has it now; rescheduled carries the previous slot; cancelled names the actor', async () => {
@@ -602,8 +631,8 @@ describe('notifyTechVisitChange', () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('recheck failed'));
   });
 
-  test('a tracking push re-runs the detector\'s check at the provider boundary and stands down for a newer card (codex #5421 r1/r2)', async () => {
-    const tracking = { technicianId: 'tech-1', visitId: 'visit-1', pushTitle: 'A visit window is underway', cardId: 'card-t' };
+  test('a tracking push re-runs the detector\'s check at the provider boundary, stands down for a newer card, and fails CLOSED on recheck errors', async () => {
+    const tracking = { technicianId: 'tech-1', visitId: 'visit-1', pushTitle: 'Arrival window ending soon', url: '/admin/today?visit=row%3Avisit-1', cardId: 'card-t' };
     // Current: detector says still overdue, no newer card → sent.
     const checkCurrent = jest.fn(async () => true);
     await notices.pushTrackingNotice(tracking, { checkCurrent });
@@ -614,6 +643,11 @@ describe('notifyTechVisitChange', () => {
     mockSendToAdminUser.mockClear();
     await notices.pushTrackingNotice(tracking, { checkCurrent: async () => false });
     expect(mockSendToAdminUser).not.toHaveBeenCalled();
+    // Recheck throws a DB error → fails CLOSED for tracking pushes (never sends an unverified push).
+    mockSendToAdminUser.mockClear();
+    await notices.pushTrackingNotice(tracking, { checkCurrent: async () => { throw new Error('db timeout'); } });
+    expect(mockSendToAdminUser).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('skipping tracking push'));
     // A newer visit_* card for the same tech and visit → not sent.
     newerCard = { id: 'card-newer' };
     await notices.pushTrackingNotice(tracking, { checkCurrent: async () => true });
@@ -1887,15 +1921,31 @@ describe('recordTrackingNotice (dedupe_key revival for an auto-superseded row)',
   // customer details on the visit-change pushes only. Round 1 put the
   // customer's name in the tracking push title; round 5 took it back out and
   // left it on the durable card.
-  test('the push title stays generic — the customer name rides the card, not the lock screen', async () => {
+  test('push title and URL stay generic while verified-device body carries full customer details (2026-12-18)', async () => {
     const mocks = fakeTrx({ insertRows: [{ id: 'row-1' }] });
-    const stage2 = await recordTrackingNotice(mocks.trx, args);
+    const fullArgs = {
+      ...args,
+      payload: {
+        customer_name: 'Example',
+        customer_full_name: 'Jordan Example',
+        service_type: 'Quarterly Pest Control',
+        when: 'Thu Sep 10, 9–11 AM',
+        promised_window: { start_at: '2026-09-10T13:00:00.000Z', end_at: '2026-09-10T15:00:00.000Z' },
+      },
+    };
+    const stage2 = await recordTrackingNotice(mocks.trx, fullArgs);
     expect(stage2.pushTitle).toBe('A visit needs an arrival check');
-    expect(stage2.pushTitle).not.toMatch(/Test Customer/);
-    const stage1 = await recordTrackingNotice(fakeTrx({ insertRows: [{ id: 'row-2' }] }).trx, { ...args, stage: 1 });
-    expect(stage1.pushTitle).toBe('A visit window is underway');
+    expect(stage2.pushTitle).not.toMatch(/Jordan|Example/);
+    expect(stage2.url).toBe('/admin/today?visit=row%3Avisit-1');
+    expect(stage2.url).not.toMatch(/Jordan|Example/);
+    expect(stage2.pushBody).toBe('Jordan Example · Quarterly Pest Control · Thu Sep 10, 9–11 AM');
+    expect(stage2.stage).toBe(2);
+    expect(stage2.promisedStartAt).toBe('2026-09-10T13:00:00.000Z');
+    const stage1 = await recordTrackingNotice(fakeTrx({ insertRows: [{ id: 'row-2' }] }).trx, { ...fullArgs, stage: 1 });
+    expect(stage1.pushTitle).toBe('Arrival window ending soon');
+    expect(stage1.stage).toBe(1);
     // The identifying detail is still written to the row the tech feed renders.
-    expect(mocks.insert.mock.calls[0][0].payload).toEqual(args.payload);
+    expect(mocks.insert.mock.calls[0][0].payload).toEqual(fullArgs.payload);
   });
 
   test('a revive refreshes created_at, not just updated_at — the row reads as a fresh occurrence', async () => {

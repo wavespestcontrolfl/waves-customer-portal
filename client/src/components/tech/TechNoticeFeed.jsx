@@ -154,7 +154,7 @@ async function apiGet(path) {
   return res.ok ? res.json() : Promise.reject(new Error(`${res.status}`));
 }
 
-export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = null, onReplySending = null }) {
+export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = null, onReplySending = null, resolveTrackingActions }) {
   const elsewhere = placement === 'elsewhere';
   const [active, setActive] = useState([]);
   const seenIds = useRef(new Set());
@@ -372,7 +372,7 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
             <TextCard n={n} onDismiss={() => dismissVisitCard(n.id)} techLine={techLine} request={request} onReplyState={setReplyState} />
           )}
           {TRACKING_TYPES.has(n.type) && (
-            <TrackingCard n={n} onDismiss={() => dismissVisitCard(n.id)} />
+            <TrackingCard n={n} onDismiss={() => dismissVisitCard(n.id)} resolveActions={resolveTrackingActions} />
           )}
           {NUDGE_TYPES.has(n.type) && (
             <OpenVisitsCard n={n} onDismiss={() => dismissVisitCard(n.id)} />
@@ -740,30 +740,47 @@ function WateringNoteCard({ n, onDismiss }) {
   );
 }
 
-// A missing-departure/arrival warning on one of this tech's own visits
-// (no-show-detector.js). The server composes `message`; stage 2 means the
-// promised window is well behind, not just due.
-function TrackingCard({ n, onDismiss }) {
+const TRACKING_ACTION_TILE = { flex: '1 1 calc(50% - 4px)', minWidth: 132, minHeight: 44, whiteSpace: 'nowrap' };
+function TrackingCardActions({ actions }) {
+  if (!actions) return null;
+  const buttons = [
+    actions.onQuickMove && { label: 'Quick Move', onClick: actions.onQuickMove, style: btnPrimary },
+    actions.onMessage && { label: 'Message', onClick: actions.onMessage, style: btnSecondary },
+    actions.onEnRoute && { label: 'En Route', onClick: actions.onEnRoute, style: btnSecondary },
+    actions.onOpenStop && { label: 'Open stop', onClick: actions.onOpenStop, style: btnSecondary },
+  ].filter(Boolean);
+  if (!buttons.length) return null;
+  return (
+    <div data-testid="tracking-notice-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+      {buttons.map((b) => <button key={b.label} type="button" onClick={b.onClick} style={{ ...b.style, ...TRACKING_ACTION_TILE }}>{b.label}</button>)}
+    </div>
+  );
+}
+// Missing-departure/arrival warning on this tech's visit (no-show-detector.js); actions hide on stale cards.
+function TrackingCard({ n, onDismiss, resolveActions = null }) {
+  const actions = resolveActions ? resolveActions(n) : null;
   const p = n.payload || {};
   const stage = p.stage;
+  const subline = [p.service_type, p.when].filter(Boolean).join(' · ');
   return (
     <div style={cardStyle(stage === 2 ? COLORS.red : COLORS.amber)} data-testid="tracking-notice">
       <div style={{ fontSize: 14, color: COLORS.muted, marginBottom: 4 }}>
-        {stage === 2 ? '⚠️ Arrival check needed' : '📍 Window underway'}
+        {stage === 2 ? '⚠️ Arrival check needed' : '⏰ Window ending soon'}
       </div>
       {/* Same customer_name/when shape a VisitCard reads — identifies which
           stop this is about (codex P1: a tech with more than one open stop
           can't tell from the bare stage message alone). */}
       <div style={{ fontSize: 16, fontWeight: 500, color: COLORS.text, marginBottom: 4 }}>
-        {p.customer_name || 'Customer'}
+        {p.customer_full_name || p.customer_name || 'Customer'}
       </div>
-      {p.when && (
-        <div style={{ fontSize: 13, color: COLORS.muted, marginBottom: 12 }}>{p.when}</div>
+      {subline && (
+        <div style={{ fontSize: 14, color: COLORS.muted, marginBottom: 8 }}>{subline}</div>
       )}
       <div style={{ fontSize: 14, color: COLORS.text, marginBottom: 12, lineHeight: 1.4 }}>
         {n.message}
       </div>
-      <button onClick={onDismiss} style={{ ...btnSecondary, width: '100%' }}>Got it</button>
+      <TrackingCardActions actions={actions} />
+      <button type="button" onClick={onDismiss} style={{ ...btnSecondary, width: '100%', minHeight: 44 }}>Got it</button>
     </div>
   );
 }

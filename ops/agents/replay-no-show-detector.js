@@ -37,6 +37,15 @@ function coverageAt({ covered, knownBeforeThreshold, liveNow, promise, now, at, 
   return { covered: false, knownBeforeThreshold: true };
 }
 
+function advanceMemberTo(member, at) {
+  while (member.eventIndex < member.events.length && member.events[member.eventIndex].at <= at) {
+    const ev = member.events[member.eventIndex];
+    Object.assign(member.state, ev.patch);
+    if (ev.patch && ev.patch.status === 'on_site') member.arrivalHistory.push(ev.at);
+    member.eventIndex += 1;
+  }
+}
+
 // One visit's timeline at one threshold. Returns the alerts it would have
 // emitted and whether a usable promised window ever existed at a decision
 // point — split out of replay() so the per-tick rules, the validation and the
@@ -61,6 +70,7 @@ function replayVisit(item, { from, to, threshold }) {
         return { ...event, at };
       }).sort((a, b) => a.at - b.at),
       promises: member.promises.map((p) => ({ ...p, visit_id: member.id })),
+      arrivalHistory: Array.isArray(member.initial && member.initial.arrival_history) ? [...member.initial.arrival_history] : [],
       eventIndex: 0,
     };
   });
@@ -79,12 +89,7 @@ function replayVisit(item, { from, to, threshold }) {
   let wasLive = members.some((m) => LIVE_STATUSES.includes(m.state.status));
   for (let at = Math.ceil(from.getTime() / 300000) * 300000; at <= to.getTime(); at += 300000) {
     const now = new Date(at);
-    for (const member of members) {
-      while (member.eventIndex < member.events.length && member.events[member.eventIndex].at <= at) {
-        Object.assign(member.state, member.events[member.eventIndex].patch);
-        member.eventIndex += 1;
-      }
-    }
+    for (const member of members) advanceMemberTo(member, at);
     const memberStates = members.map((m) => m.state);
     // Event LISTS per member, the shape stopPromise needs: it has to see a
     // grouped send even when a later per-service notice displaced it as that
@@ -103,7 +108,9 @@ function replayVisit(item, { from, to, threshold }) {
     // as covered and understated missing_promise_visits, which is exactly
     // the number that says whether a no-alert backtest means "nothing was
     // wrong" or "we had no evidence to judge with" (codex P1, round 4).
-    const alert = evaluateNoShow({ visit: stop, promise, now, stage1Minutes: threshold });
+    const stopEvents = members.flatMap((m) => m.promises);
+    const stopArrivals = members.flatMap((m) => m.arrivalHistory);
+    const alert = evaluateNoShow({ visit: stop, promise, now, stage1Minutes: threshold, promiseEvents: stopEvents, arrivalTimestamps: stopArrivals });
     if (!alert) {
       // Production auto-resolves the card the moment the shape stops
       // matching (an arrival, a changed promise, a stage that no longer
@@ -181,7 +188,7 @@ function replay(input) {
   if (!Array.isArray(input.visits) || !Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || from >= to) throw new Error('A bounded timeline export is required');
   const stops = collapseStops(input.visits);
   const reports = [];
-  for (const threshold of [45, 60]) {
+  for (const threshold of [45, 60, 105]) {
     const alerts = [], days = {}, counts = { route_attention: 0, tracking_gap: 0, on_time: 0, unknown: 0 };
     let missingPromise = 0;
     for (const item of stops) {
@@ -221,6 +228,6 @@ if (require.main === module) {
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   fs.writeFileSync(`${outputPath}.json`, JSON.stringify(report, null, 2));
   fs.writeFileSync(`${outputPath}.md`, markdown(report));
-  process.stdout.write(`Replayed ${report.visits} visits at 45 and 60 minutes; ${report.synthetic ? 'synthetic' : 'operator-supplied'} evidence.\n`);
+  process.stdout.write(`Replayed ${report.visits} visits at 45, 60, and 105 minutes; ${report.synthetic ? 'synthetic' : 'operator-supplied'} evidence.\n`);
 }
 module.exports = { replay, replayVisit, collapseStops, markdown };

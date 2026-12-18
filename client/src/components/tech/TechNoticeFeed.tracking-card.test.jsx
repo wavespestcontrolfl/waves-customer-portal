@@ -12,9 +12,22 @@ function notification(type, payload, id = `n-${type}`) {
   return { id, type, message: 'server message', payload, created_at: '2026-09-08T18:41:00Z' };
 }
 
-const STAGE1 = notification('follow_through_tracking', { stage: 1, customer_name: 'Customer One', when: 'Thu Sep 10, 9–11 AM' }, 'n-track-1');
-STAGE1.message = 'No departure or arrival is recorded for this window yet.';
-const STAGE2 = notification('follow_through_tracking', { stage: 2, customer_name: 'Customer Two', when: 'Thu Sep 10, 9–11 AM' }, 'n-track-2');
+const STAGE1 = notification('follow_through_tracking', {
+  stage: 1,
+  visit_id: 'svc-1',
+  customer_name: 'Customer One',
+  service_type: 'Quarterly Pest Control',
+  when: 'Thu Sep 10, 9–11 AM',
+  promised_window: { start_at: '2026-09-10T13:00:00.000Z', end_at: '2026-09-10T15:00:00.000Z' },
+}, 'n-track-1');
+STAGE1.message = 'No En Route recorded. The promised arrival window ends at 11 AM.';
+const STAGE2 = notification('follow_through_tracking', {
+  stage: 2,
+  visit_id: 'svc-2',
+  customer_name: 'Customer Two',
+  when: 'Thu Sep 10, 9–11 AM',
+  promised_window: { start_at: '2026-09-10T13:00:00.000Z', end_at: '2026-09-10T15:00:00.000Z' },
+}, 'n-track-2');
 STAGE2.message = 'The promised window ended over 30 minutes ago; no arrival is recorded.';
 
 function stubFeed(notifications, { failPosts = false } = {}) {
@@ -41,18 +54,48 @@ describe('TechNoticeFeed — missing-tracking cards', () => {
     vi.useRealTimers();
   });
 
-  it('renders a stage-1 tracking card with the server message and a Got it dismiss', async () => {
+  it('renders a stage-1 tracking card with the server message, service subline, and a Got it dismiss', async () => {
     stubFeed([STAGE1]);
     render(<TechNoticeFeed />);
     await act(async () => { await Promise.resolve(); });
 
     const card = await screen.findByTestId('tracking-notice');
-    expect(card).toHaveTextContent('No departure or arrival is recorded for this window yet.');
+    expect(card).toHaveTextContent('Window ending soon');
+    expect(card).toHaveTextContent('No En Route recorded. The promised arrival window ends at 11 AM.');
     // Identifies the visit — a tech with more than one open stop can't tell
     // which one a bare stage message is about (codex P1).
     expect(card).toHaveTextContent('Customer One');
-    expect(card).toHaveTextContent('Thu Sep 10, 9–11 AM');
+    expect(card).toHaveTextContent('Quarterly Pest Control · Thu Sep 10, 9–11 AM');
     expect(screen.getByRole('button', { name: 'Got it' })).toBeInTheDocument();
+    expect(screen.queryByTestId('tracking-notice-actions')).not.toBeInTheDocument();
+  });
+
+  it('renders 1-tap actions when resolveTrackingActions returns them, and hides them on stale/unmatched cards', async () => {
+    const onQuickMove = vi.fn();
+    const onMessage = vi.fn();
+    const onEnRoute = vi.fn();
+    const onOpenStop = vi.fn();
+    stubFeed([STAGE1, STAGE2]);
+    const resolveTrackingActions = vi.fn((n) => (
+      n.id === STAGE1.id ? { onQuickMove, onMessage, onEnRoute, onOpenStop } : null
+    ));
+    render(<TechNoticeFeed resolveTrackingActions={resolveTrackingActions} />);
+    await act(async () => { await Promise.resolve(); });
+
+    const cards = await screen.findAllByTestId('tracking-notice');
+    expect(cards).toHaveLength(2);
+    // Stage 2 ranks ahead of Stage 1 inside the cap; Stage 2 resolver returned null -> only Got it.
+    expect(cards[0]).toHaveTextContent('Arrival check needed');
+    expect(cards[0].querySelector('[data-testid="tracking-notice-actions"]')).toBeNull();
+    // Stage 1 has all 4 action buttons.
+    fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'En Route' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open stop' }));
+    expect(onQuickMove).toHaveBeenCalledTimes(1);
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(onEnRoute).toHaveBeenCalledTimes(1);
+    expect(onOpenStop).toHaveBeenCalledTimes(1);
   });
 
   it('does not auto-dismiss a stage-2 card after the 5-minute reminder timer', async () => {
