@@ -16,6 +16,7 @@ const { anthropicText } = require('../llm/call');
 const { etDateString, parseETDateTime, addETDays } = require('../../utils/datetime-et');
 const { sendManualCustomerSms, manualSmsDeliveryState } = require('../messaging/send-manual-customer-sms');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
+const { extractEmailAddresses } = require('../email/email-customer-link');
 
 const INTERLOCK_REFUSAL_CODE = 'MANUAL_REPLY_OUTCOME_UNRESOLVED';
 
@@ -315,14 +316,17 @@ async function searchEmails({ search, from, category, days_back = 30, has_attach
     if (is_unread) query = query.where('is_read', false);
 
     const rawResults = await query.select(
-      'id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name',
+      'id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address', 'cc_address', 'bcc_address',
       'subject', 'snippet', 'received_at', 'is_read', 'is_starred',
       'classification', 'has_attachments', 'customer_id', 'auto_action', 'label_ids'
     );
-    const results = rawResults.map((row) => ({
-      ...row,
-      ...classifyEmailDeliveryStatus(row.label_ids),
-    }));
+    const results = rawResults.map((row) => {
+      const { cc_address: _cc, bcc_address: _bcc, ...publicRow } = row;
+      return {
+        ...publicRow,
+        ...classifyEmailDeliveryStatus(row.label_ids, row),
+      };
+    });
 
     return { results, total: results.length };
   } catch (err) {
@@ -365,15 +369,25 @@ function normalizeEmailLabels(labelIds) {
   return [];
 }
 
-function classifyEmailDeliveryStatus(labelIds) {
+function isSelfAddressedOnly(row) {
+  if (!row) return false;
+  const froms = extractEmailAddresses(row.from_address);
+  const recipients = [row.to_address, row.cc_address, row.bcc_address].flatMap(extractEmailAddresses);
+  if (!froms.length || !recipients.length) return false;
+  const fromSet = new Set(froms);
+  return recipients.every((addr) => fromSet.has(addr));
+}
+
+function classifyEmailDeliveryStatus(labelIds, row = null) {
   const labels = normalizeEmailLabels(labelIds);
   const isDraft = labels.includes('DRAFT') && !labels.includes('SENT');
-  // Match email-sync.js / email-customer-link.js: SENT+INBOX is self-addressed
-  // inbound mail (not an outbound reply to a customer), and synced DRAFT rows
-  // keep their DRAFT label even if later discarded in Gmail (historical snapshot).
+  // Match email-sync.js / email-customer-link.js: SENT+INBOX and archived
+  // self-addressed mail (where Gmail archiving strips INBOX) are inbound/self
+  // mail, not outbound replies to a customer. Synced DRAFT rows keep their
+  // DRAFT label even if later discarded in Gmail (historical snapshot).
   let deliveryStatus = 'unknown';
   if (isDraft) deliveryStatus = 'draft_snapshot';
-  else if (labels.includes('SENT') && !labels.includes('INBOX')) deliveryStatus = 'sent';
+  else if (labels.includes('SENT') && !labels.includes('INBOX') && !isSelfAddressedOnly(row)) deliveryStatus = 'sent';
   else if (labels.length > 0) deliveryStatus = 'received';
   return { is_draft: isDraft, delivery_status: deliveryStatus };
 }
@@ -396,7 +410,7 @@ async function getEmailThread({ thread_id, from_name, from_email, subject_search
     const messages = await db('emails')
       .where('gmail_thread_id', threadId)
       .orderBy('received_at', 'asc')
-      .select('id', 'from_name', 'from_address', 'to_address', 'subject',
+      .select('id', 'from_name', 'from_address', 'to_address', 'cc_address', 'bcc_address', 'subject',
         'body_text', 'received_at', 'classification', 'has_attachments', 'customer_id', 'label_ids', 'auto_action');
     const targetFailure = await emailReadTargetFailure(messages, customerIds);
     if (targetFailure) return targetFailure;
@@ -407,12 +421,15 @@ async function getEmailThread({ thread_id, from_name, from_email, subject_search
       ? await db('email_attachments').whereIn('email_id', emailIds).select('email_id', 'filename', 'mime_type', 'size_bytes')
       : [];
 
-    const enriched = messages.map(m => ({
-      ...m,
-      ...classifyEmailDeliveryStatus(m.label_ids),
-      body_text: (m.body_text || '').substring(0, 2000),
-      attachments: attachments.filter(a => a.email_id === m.id),
-    }));
+    const enriched = messages.map(m => {
+      const { cc_address: _cc, bcc_address: _bcc, ...publicMsg } = m;
+      return {
+        ...publicMsg,
+        ...classifyEmailDeliveryStatus(m.label_ids, m),
+        body_text: (m.body_text || '').substring(0, 2000),
+        attachments: attachments.filter(a => a.email_id === m.id),
+      };
+    });
 
     return { thread_id: threadId, message_count: messages.length, messages: enriched };
   } catch (err) {
