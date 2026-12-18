@@ -328,36 +328,59 @@ async function loadTodayPriorityDrops(today) {
   }));
 }
 
-async function runDailyRankDropRefreshOnce(today) {
-  const lockRes = await runExclusive(`seo-rank-drops:${today}`, async () => {
-    const drops = await loadTodayPriorityDrops(today);
-    if (!drops.length) return { drops: [], recorded: true };
-    const alertText = drops.slice(0, 3).map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta})`).join('\n');
-    const res = await require('../owner-alerts').recordOwnerAlert('seo-rank-drops', {
-      action: 'check SEO rank drops',
-      why: `${drops.length} priority keyword${drops.length === 1 ? '' : 's'} fell 3 or more places today.`,
-      subject: { type: 'check', id: 'seo-rank-drops' },
-      text: `SEO Rank Drops:\n${alertText}${drops.length > 3 ? `\n+${drops.length - 3} more` : ''}\n\nCheck: /admin/ads → SEO`,
-      link: '/admin/ads',
-      dedupeKey: `owner-alert:seo-rank-drops:${today}`,
-    });
-    if (res === false || res === null) {
-      logger.warn(`[rank-tracker] daily rank-drop alert write returned ${res} for ${today}`);
+const ALERT_LOCK_MAX_ATTEMPTS = 6;
+const ALERT_LOCK_RETRY_DELAY_MS = 250;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function writeDailyRankDropAlert(today) {
+  const drops = await loadTodayPriorityDrops(today);
+  if (!drops.length) return { drops: [], recorded: true };
+  const alertText = drops.slice(0, 3).map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta})`).join('\n');
+  const res = await require('../owner-alerts').recordOwnerAlert('seo-rank-drops', {
+    action: 'check SEO rank drops',
+    why: `${drops.length} priority keyword${drops.length === 1 ? '' : 's'} fell 3 or more places today.`,
+    subject: { type: 'check', id: 'seo-rank-drops' },
+    text: `SEO Rank Drops:\n${alertText}${drops.length > 3 ? `\n+${drops.length - 3} more` : ''}\n\nCheck: /admin/ads → SEO`,
+    link: '/admin/ads',
+    dedupeKey: `owner-alert:seo-rank-drops:${today}`,
+  });
+  const recorded = Boolean(res?.ok === true && res?.channel === 'in_app');
+  if (!recorded) {
+    logger.warn(`[rank-tracker] daily rank-drop alert write failed (${res?.error || res?.channel || 'no_row'}) for ${today}`);
+  }
+  return { drops, recorded };
+}
+
+async function runDailyRankDropRefreshOnce(today, options = {}) {
+  const maxAttempts = Number.isInteger(options.maxAttempts) && options.maxAttempts > 0
+    ? options.maxAttempts
+    : ALERT_LOCK_MAX_ATTEMPTS;
+  const retryDelayMs = Number.isFinite(options.retryDelayMs) && options.retryDelayMs >= 0
+    ? options.retryDelayMs
+    : ALERT_LOCK_RETRY_DELAY_MS;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const lockRes = await runExclusive(`seo-rank-drops:${today}`, () => writeDailyRankDropAlert(today), { recordHealth: false });
+    if (lockRes && !lockRes.skipped) {
+      return lockRes.recorded ? (lockRes.drops || []) : [];
     }
-    return { drops, recorded: res !== false && res !== null };
-  }, { recordHealth: false });
-  if (lockRes && !lockRes.skipped) return lockRes.drops || [];
-  if (lockRes?.reason && lockRes.reason !== 'lease_held') {
-    logger.warn(`[rank-tracker] skipped daily rank-drop alert refresh (${lockRes.reason}) for ${today}`);
+    if (lockRes?.reason === 'lease_held' && attempt < maxAttempts) {
+      await sleep(retryDelayMs * attempt);
+      continue;
+    }
+    logger.warn(`[rank-tracker] skipped daily rank-drop alert refresh (${lockRes?.reason || 'unknown'}) for ${today}`);
+    return [];
   }
   return [];
 }
 
-async function refreshDailyRankDropAlert(today) {
+async function refreshDailyRankDropAlert(today, options = {}) {
   // Serialize same-process refreshes back-to-back so a later scan's rebuild
   // always runs AFTER an earlier scan finishes instead of racing refreshOnDedupe.
   const prev = dailyAlertSerial.get(today) || Promise.resolve();
-  const next = prev.catch(() => {}).then(() => runDailyRankDropRefreshOnce(today));
+  const next = prev.catch(() => {}).then(() => runDailyRankDropRefreshOnce(today, options));
   dailyAlertSerial.set(today, next);
   try {
     return await next;

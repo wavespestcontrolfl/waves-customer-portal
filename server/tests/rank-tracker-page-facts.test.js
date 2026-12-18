@@ -34,9 +34,12 @@ jest.mock('../utils/cron-lock', () => ({
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/seo/dataforseo', () => ({ configured: true, serpOrganic: jest.fn(), isPaymentRequired: jest.fn(() => false) }));
-jest.mock('../services/owner-alerts', () => ({ recordOwnerAlert: jest.fn(async () => {}) }));
+jest.mock('../services/owner-alerts', () => ({
+  recordOwnerAlert: jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'notif-1' })),
+}));
 
 const dataforseo = require('../services/seo/dataforseo');
+const logger = require('../services/logger');
 const ownerAlerts = require('../services/owner-alerts');
 const { runExclusive } = require('../utils/cron-lock');
 const tracker = require('../services/seo/rank-tracker');
@@ -54,6 +57,7 @@ beforeEach(() => {
   const db = require('../models/db');
   db.mockImplementation(() => mockChain);
   runExclusive.mockImplementation(async (_key, task) => task());
+  ownerAlerts.recordOwnerAlert.mockResolvedValue({ ok: true, channel: 'in_app', id: 'notif-1' });
   mockChain.first.mockReset();
   mockChain.first.mockResolvedValue(null);
   dataforseo.isPaymentRequired.mockReturnValue(false);
@@ -491,6 +495,7 @@ describe('checkKeyword', () => {
 
     const run1 = await tracker.trackRanks(1);
     expect(run1.tracked).toBe(1);
+    expect(run1.alerts).toHaveLength(1);
     expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledTimes(1);
     expect(ownerAlerts.recordOwnerAlert.mock.calls[0][1].text).toContain('"pest control bradenton" 2→6 (↓4)');
 
@@ -507,6 +512,7 @@ describe('checkKeyword', () => {
 
     const run2 = await tracker.trackRanks(1);
     expect(run2.tracked).toBe(1);
+    expect(run2.alerts).toHaveLength(2);
     expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(3); // kw1 was reused on retry
     expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledTimes(2);
     const refreshed = ownerAlerts.recordOwnerAlert.mock.calls[1][1];
@@ -518,8 +524,42 @@ describe('checkKeyword', () => {
     ownerAlerts.recordOwnerAlert.mockClear();
     const run3 = await tracker.trackRanks(1);
     expect(run3.tracked).toBe(0);
+    expect(run3.alerts).toHaveLength(2);
     expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledTimes(1);
     expect(ownerAlerts.recordOwnerAlert.mock.calls[0][1].why).toContain('2 priority keywords');
+  });
+
+  test('refreshDailyRankDropAlert retries lease_held from a concurrent replica so the second replica still reconciles all drops', async () => {
+    mockPersistedDrops = [
+      { keyword: 'pest control bradenton', city: 'Bradenton', prev: 2, curr: 6 },
+      { keyword: 'lawn care sarasota', city: 'Sarasota', prev: 3, curr: 8 },
+    ];
+    runExclusive
+      .mockResolvedValueOnce({ skipped: true, reason: 'lease_held' })
+      .mockResolvedValueOnce({ skipped: true, reason: 'lease_held' })
+      .mockImplementationOnce(async (_key, task) => task());
+
+    const alerts = await tracker._private.refreshDailyRankDropAlert('2026-12-20', { maxAttempts: 4, retryDelayMs: 0 });
+
+    expect(runExclusive).toHaveBeenCalledTimes(3);
+    expect(alerts).toHaveLength(2);
+    expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledTimes(1);
+    expect(ownerAlerts.recordOwnerAlert.mock.calls[0][1].why).toContain('2 priority keywords');
+  });
+
+  test('refreshDailyRankDropAlert classifies non-ok or non-in_app recordOwnerAlert responses as failed instead of recorded alerts', async () => {
+    mockPersistedDrops = [{ keyword: 'pest control bradenton', city: 'Bradenton', prev: 2, curr: 6 }];
+
+    ownerAlerts.recordOwnerAlert.mockResolvedValueOnce({ ok: false, error: 'db_down' });
+    const failedDb = await tracker._private.refreshDailyRankDropAlert('2026-12-20', { retryDelayMs: 0 });
+    expect(failedDb).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('db_down'));
+
+    logger.warn.mockClear();
+    ownerAlerts.recordOwnerAlert.mockResolvedValueOnce({ ok: true, channel: 'email' });
+    const wrongChannel = await tracker._private.refreshDailyRankDropAlert('2026-12-20', { retryDelayMs: 0 });
+    expect(wrongChannel).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('email'));
   });
 
   test('lock acquisition failure (no_connection) surfaces as a keyword error instead of counting as checked or lease_held', async () => {

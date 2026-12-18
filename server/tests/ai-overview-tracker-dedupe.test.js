@@ -70,8 +70,10 @@ jest.mock('../utils/cron-lock', () => ({
   runExclusive: jest.fn(async (_key, task) => task()),
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../services/seo/dataforseo', () => ({ serpOrganic: jest.fn() }));
-jest.mock('../services/owner-alerts', () => ({ recordOwnerAlert: jest.fn(async () => {}) }));
+jest.mock('../services/seo/dataforseo', () => ({ configured: true, serpOrganic: jest.fn(), isPaymentRequired: jest.fn(() => false) }));
+jest.mock('../services/owner-alerts', () => ({
+  recordOwnerAlert: jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'notif-1' })),
+}));
 
 const dataforseo = require('../services/seo/dataforseo');
 const ownerAlerts = require('../services/owner-alerts');
@@ -84,6 +86,9 @@ beforeEach(() => {
   mockUpsertWinner = null;
   mockPersistedDrops = [];
   jest.clearAllMocks();
+  dataforseo.configured = true;
+  dataforseo.isPaymentRequired.mockReturnValue(false);
+  ownerAlerts.recordOwnerAlert.mockResolvedValue({ ok: true, channel: 'in_app', id: 'notif-1' });
 });
 
 describe('AIOverviewTracker.trackDaily deduplication', () => {
@@ -194,7 +199,7 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
       .mockResolvedValueOnce(null);
 
     const first = await AIOverviewTracker.trackDaily();
-    expect(first).toEqual({ checked: 2, cited: 0, reused: 0 });
+    expect(first).toEqual({ checked: 1, cited: 0, reused: 0 });
     expect(mockUpserts).toHaveLength(1);
     expect(mockUpserts[0].keyword_id).toBe('kw-1');
     expect(mockUpserts[0].organic_position).toBe(4);
@@ -203,19 +208,38 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(JSON.parse(mockUpserts[0].serp_features)).toMatchObject({ ai_overview: false });
 
     // Simulate today's persisted row now present in DB: second same-day scan reuses kw-1 at $0,
-    // and empty/null items SERP payloads for kw-2 are skipped without persisting or blocking retries.
+    // and empty/null items SERP payloads for kw-2 are skipped without persisting or counting as checked.
     storedToday.set('kw-1', mockUpserts[0]);
     dataforseo.serpOrganic.mockResolvedValueOnce({ tasks: [{ result: [{ items: [] }] }] });
     const second = await AIOverviewTracker.trackDaily();
-    expect(second).toEqual({ checked: 2, cited: 0, reused: 1 });
+    expect(second).toEqual({ checked: 1, cited: 0, reused: 1 });
     expect(mockUpserts).toHaveLength(1);
     expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(3);
 
     dataforseo.serpOrganic.mockResolvedValueOnce({ tasks: [{ result: [{ items: null }] }] });
     const third = await AIOverviewTracker.trackDaily();
-    expect(third).toEqual({ checked: 2, cited: 0, reused: 1 });
+    expect(third).toEqual({ checked: 1, cited: 0, reused: 1 });
     expect(mockUpserts).toHaveLength(1);
     expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(4);
+  });
+
+  test('does not count unconfigured or 402 payment-required AI Overview checks as completed', async () => {
+    mockHistoryRow = () => null;
+    dataforseo.configured = false;
+
+    const unconfigured = await AIOverviewTracker.trackDaily();
+    expect(unconfigured).toEqual({ checked: 0, cited: 0, reused: 0 });
+    expect(dataforseo.serpOrganic).not.toHaveBeenCalled();
+
+    dataforseo.configured = true;
+    dataforseo.isPaymentRequired
+      .mockReturnValueOnce(false) // before serpOrganic
+      .mockReturnValueOnce(true); // after serpOrganic returns null on 402
+    dataforseo.serpOrganic.mockResolvedValueOnce(null);
+
+    const paused = await AIOverviewTracker.trackDaily();
+    expect(paused).toEqual({ checked: 0, cited: 0, reused: 0 });
+    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(1);
   });
 
   test('getDashboard excludes explicitly uncited potential sources from citationCounts while keeping metadata', async () => {

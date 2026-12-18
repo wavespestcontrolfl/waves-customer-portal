@@ -34,11 +34,17 @@ async function runClaimedAiOverviewCheck(kw, today) {
   if (hasPopulatedSerpRow(rechecked)) {
     return { reused: true, wrote: false, cited: Boolean(rechecked.ai_overview_cited) };
   }
+  if (dataforseo.isPaymentRequired?.()) {
+    return { reused: false, wrote: false, cited: false, skipped: 'payment_required' };
+  }
   const { findAiOverview, extractAiOverviewSources } = RankTracker._private || {};
   const location = kw.primary_city ? `${kw.primary_city},Florida,United States` : 'Bradenton,Florida,United States';
   const data = await dataforseo.serpOrganic(kw.keyword, location);
+  if (!data && dataforseo.isPaymentRequired?.()) {
+    return { reused: false, wrote: false, cited: false, skipped: 'payment_required' };
+  }
   const items = serpItemsFromResponse(data);
-  if (!items) return { reused: false, wrote: false, cited: false };
+  if (!items) return { reused: false, wrote: false, cited: false, skipped: 'no_result' };
 
   const aio = findAiOverview ? findAiOverview(items) : items.find((i) => i.type === 'ai_overview');
   const { sources, wavesCited } = aio
@@ -57,7 +63,7 @@ class AIOverviewTracker {
       return { reused: true, wrote: false, cited: Boolean(todayRow.ai_overview_cited) };
     }
     if (dataforseo.configured === false) {
-      return { reused: false, wrote: false, cited: false };
+      return { reused: false, wrote: false, cited: false, skipped: 'unconfigured' };
     }
 
     const { withKeywordSerpClaim } = RankTracker._private;
@@ -84,6 +90,10 @@ class AIOverviewTracker {
     for (const kw of keywords) {
       try {
         const res = await this.checkKeyword(kw, today);
+        if (res.skipped === 'payment_required') {
+          logger.warn('AI Overview tracker: stopping run — DataForSEO returned 402 Payment Required');
+          break;
+        }
         if (res.skipped) continue;
         if (res.reused) reused++;
         if (res.cited) cited++;
