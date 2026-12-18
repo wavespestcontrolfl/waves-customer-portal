@@ -274,6 +274,14 @@ function rankTrend(delta) {
   return delta < 0 ? 'declining' : 'stable';
 }
 
+function priorityRankDrop(kw, result) {
+  if (kw.priority !== 1 || !result.previousPosition || !result.organicPosition) return null;
+  const delta = result.organicPosition - result.previousPosition;
+  return delta >= 3
+    ? { keyword: kw.keyword, city: kw.primary_city, from: result.previousPosition, to: result.organicPosition, delta }
+    : null;
+}
+
 class RankTracker {
   /**
    * Run daily rank check for priority-1 keywords (or all if weekly).
@@ -307,13 +315,8 @@ class RankTracker {
         if (result?.skipped) continue;
         tracked++;
 
-        // Check for rank drop alert (3+ position drop on priority 1)
-        if (kw.priority === 1 && result.previousPosition && result.organicPosition) {
-          const delta = result.organicPosition - result.previousPosition;
-          if (delta >= 3) {
-            alerts.push({ keyword: kw.keyword, city: kw.primary_city, from: result.previousPosition, to: result.organicPosition, delta });
-          }
-        }
+        const drop = priorityRankDrop(kw, result);
+        if (drop) alerts.push(drop);
       } catch (err) {
         logger.error(`Rank check failed for "${kw.keyword}": ${err.message}`);
       }
