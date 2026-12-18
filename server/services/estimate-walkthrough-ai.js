@@ -36,7 +36,6 @@ const IN_FLIGHT_WINDOW_MS = 5 * 60 * 1000;
 const AI_TIMEOUT_MS = 45_000;
 const AI_MAX_TOKENS = 2048;
 const PROMPT_VERSION = 'walkthrough-captions-v1';
-const LANE_ID = 'estimate_walkthrough_photos';
 const DAILY_LOCK_KEY = 'estimate_walkthrough_ai_daily';
 const ESTIMATE_COLS = ['id', 'customer_id', 'address', 'status', 'estimate_data', 'customer_changes'];
 const AI_DISALLOWED_MEASUREMENT_RE = /\b\d+(?:\.\d+)?\s*(?:%|percent|sq\.?\s*ft\.?|square\s+feet|acres?|inches?|feet|ft\b)/i;
@@ -88,7 +87,7 @@ const sameEstimateOrigin = (origin, locked) => (
 const timestampKey = (v) => (v ? new Date(v).toISOString() : null);
 
 function resolveAiRoute() {
-  const route = MODELS.ROUTES?.estimateWalkthroughPhotos;
+  const route = MODELS.ROUTES && MODELS.ROUTES.estimateWalkthroughPhotos;
   const allowed = MODELS.WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS || [];
   if (!route || route.provider !== MODELS.PROVIDER.GEMINI || !allowed.includes(route.model)) {
     throw operationalError('Walkthrough AI model is not on the approved Gemini allowlist.', 503);
@@ -354,7 +353,7 @@ async function runGeminiCaptionRequest({ route, estimate, targetPhotos, photoSer
     temperature: 0.2,
     thinkingLevel: 'LOW',
     timeoutMs: AI_TIMEOUT_MS,
-    laneId: LANE_ID,
+    laneId: 'estimate_walkthrough_photos',
     promptVersion: PROMPT_VERSION,
     policyLabel: 'estimateWalkthroughPhotos',
   });
