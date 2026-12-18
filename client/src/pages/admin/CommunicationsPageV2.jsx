@@ -1,4 +1,4 @@
-import { usePhoneInbox, useReplyPages, requestInboxPreview, requestNeedsReply, unpackInboxPage } from "../../hooks/usePhoneInbox";
+import { usePhoneInbox, useReplyPages, useReplyLayout, requestInboxPreview, requestNeedsReply, unpackInboxPage } from "../../hooks/usePhoneInbox";
 import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 // client/src/pages/admin/CommunicationsPageV2.jsx
@@ -1882,7 +1882,6 @@ export function SmsTab({
   const [smsLoadingMore, setSmsLoadingMore] = useState(false);
   const smsSearchRef = useRef(smsSearch.trim());
   const smsLoadSeqRef = useRef(0);
-  const replyPages = useReplyPages(phoneInbox, statusFilterRef, smsLoadSeqRef, notifyUnreadChanged);
   // Latest "To" box action: a search reply applies only if no keystroke or pick came after it.
   const toSearchSeqRef = useRef(0);
   const toSearchAbortRef = useRef(null);
@@ -1900,8 +1899,8 @@ export function SmsTab({
   const approvalDraftRequestRef = useRef(0);
   const smsPageRef = useRef(1);
   const returnPages = useRef(place?.options.pages);
-  const smsLoadedSearchRef = useRef(null);
-  const smsLoadedStatusFilterRef = useRef(null);
+  const replyPages = useReplyPages({ inbox: phoneInbox, filter: statusFilterRef, search: smsSearchRef,
+    request: smsRequestRef, loadSeq: smsLoadSeqRef });
   const rewriteContextRef = useRef({
     toNumber: "",
     selectedCustomerId: null,
@@ -2022,13 +2021,12 @@ export function SmsTab({
       page: String(page),
     });
     if (normalizedSearch) params.set("search", normalizedSearch);
-    requestNeedsReply(params, requestedStatusFilter, phoneInbox.current.office);
+    const scope = replyPages.begin(normalizedSearch, requestedStatusFilter, options);
+    requestNeedsReply(params, requestedStatusFilter, scope.excludeHandled);
     const preview = requestInboxPreview(params, phoneInbox.current.enabled && requestedStatusFilter === "all",
-      options, smsLoadedSearchRef.current == null || (options.background && phoneInbox.current.previewsOnly));
+      options, replyPages.loaded.current == null || (options.background && phoneInbox.current.previewsOnly));
     const logUrl = `/admin/communications/log?${params.toString()}`;
-    const refreshesLoadedDataset = options.refresh
-      && smsLoadedSearchRef.current === normalizedSearch
-      && smsLoadedStatusFilterRef.current === requestedStatusFilter;
+    const refreshesLoadedDataset = options.refresh && replyPages.isLoaded(scope);
     const refreshPendingPages = refreshesLoadedDataset && requestedStatusFilter === "unanswered";
     const loadedPageCount = refreshPendingPages
       ? Math.max(page, smsPageRef.current)
@@ -2083,7 +2081,7 @@ export function SmsTab({
         confirmedAbsentPeerKey: peerData.messages.length ? null : openKey,
       };
     });
-    const isCurrent = () => requestSeq === smsLoadSeqRef.current && normalizedSearch === smsSearchRef.current && requestedStatusFilter === statusFilterRef.current;
+    const isCurrent = () => requestSeq === smsLoadSeqRef.current && replyPages.isCurrent(scope);
     void startOptionalSmsStats({
       abortRef: smsStatsAbortRef, skip: options.background || smsSkipsStatsRef.current, isCurrent,
       loadStats: (controller) => adminFetch("/admin/communications/stats", { signal: controller.signal }),
@@ -2111,13 +2109,11 @@ export function SmsTab({
           setActiveThread(null);
           setSmsView("threads");
         }
-        replyPages.stale.current = false;
+        replyPages.commit(scope);
         smsPageRef.current = logData.page || page;
         setSmsPage(smsPageRef.current);
         setSmsHasMore(!!logData.hasMore);
-        smsLoadedSearchRef.current = normalizedSearch;
-        smsLoadedStatusFilterRef.current = requestedStatusFilter;
-        setSmsLoadedScope({ search: normalizedSearch, statusFilter: requestedStatusFilter });
+        setSmsLoadedScope(scope);
         setSmsLoadError("");
       } else {
         setSmsLoadError("Messages could not be refreshed. Any messages shown are from the last successful load.");
@@ -2137,6 +2133,7 @@ export function SmsTab({
     });
   }, [customer?.id]);
 
+  useReplyLayout(active, phoneInbox.current.office, statusFilterRef, smsSearchRef, loadData);
   useEffect(() => {
     if (!active || customer || routeLocationKeyRef.current === location.key) return;
     routeLocationKeyRef.current = location.key;
@@ -2325,7 +2322,7 @@ export function SmsTab({
     // A second tap while one waits or is out would send or repeat the first and leave Undo nothing to take back.
     if (bulkReadBusy) return;
     // The cutoff comes from the whole list only, never from search or Unanswered results still on screen.
-    if (smsLoadedSearchRef.current !== "" || smsLoadedStatusFilterRef.current === "unanswered") return;
+    if (replyPages.loaded.current?.search !== "" || replyPages.loaded.current.statusFilter === "unanswered") return;
     const readBefore = newestCreatedAt(inboxRows);
     if (!readBefore) return;
     startListRead({ all: true, readBefore, blockedKeys: blocked, label: "Marked all texts read" });
@@ -3639,7 +3636,10 @@ export function SmsTab({
   };
 
   const { threads, completeThreads } = useInboxThreads(inboxRows, blocked, hiddenReads, phoneInbox.current.office, statusFilter);
-  const { triageBusyKey, handleTriageThread } = useSmsInboxTriage({ adminFetch, smsThreadKey, newestCreatedAt, setMessages, setListReadError, notifyUnreadChanged: replyPages.onDone });
+  const { triageBusyKey, handleTriageThread } = useSmsInboxTriage({ adminFetch, smsThreadKey, newestCreatedAt, setMessages, setListReadError, notifyUnreadChanged: () => {
+    replyPages.onDone(loadData);
+    notifyUnreadChanged();
+  } });
 
   useEffect(() => {
     if (!activeThread) return;

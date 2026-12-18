@@ -1784,6 +1784,83 @@ function replyRow(id, createdAt = "2026-12-18T13:50:00Z") {
     conversationId: `conv-${id}`, customerName: `Office ${id}`, responseNeedsResponse: true };
 }
 
+it.each(["search", "filter"])("restarts a new phone reply %s if a prior Done finishes during its load", async (change) => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  messages = [replyRow(1)];
+  let finishDone, finishStale;
+  const normal = fetch.getMockImplementation();
+  fetch.mockImplementation((url, opts) => String(url).endsWith("/conversations/triage")
+    ? new Promise((resolve) => { finishDone = resolve; })
+    : normal(url, opts));
+  phoneInbox(change === "filter" ? "/admin/communications" : "/admin/communications?needsResponse=true#tab=sms");
+  await tick();
+  fireEvent.click(phoneButton("Mark Office 1 done")); await tick();
+  loadLog = () => new Promise((resolve) => { finishStale = resolve; });
+  if (change === "filter") fireEvent.click(phoneButton("Needs reply"));
+  else fireEvent.change(screen.getByRole("textbox", { name: /Search texts/ }), { target: { value: "Office 2" } });
+  await tick();
+  loadLog = () => response({ messages: [replyRow(2)], page: 1 });
+  await act(async () => finishDone(response({ inboxHandledAt: "2026-12-18T14:00:00Z" })));
+  await tick();
+  await act(async () => finishStale(response({ messages, page: 1 })));
+  expect(screen.getByText("Question 2")).toBeVisible();
+  expect(screen.queryByText("Question 1")).toBeNull();
+  expect(logRequests()).toHaveLength(3);
+  const params = new URL(logRequests().at(-1)[0], "http://localhost").searchParams;
+  expect(params.get("excludeHandled")).toBe("true");
+  expect(params.get("search")).toBe(change === "filter" ? null : "Office 2");
+});
+
+it("restarts filtered paging on rotation and ignores a late desktop page", async () => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  let finishPage;
+  loadLog = (url) => {
+    const page = Number(url.searchParams.get("page"));
+    const phone = url.searchParams.get("excludeHandled") === "true";
+    if (!phone && page === 2) return new Promise((resolve) => { finishPage = resolve; });
+    return response({ messages: [replyRow(phone ? page + 1 : 1)], hasMore: true, page });
+  };
+  const renderAt = (phoneLists) => <MemoryRouter initialEntries={["/admin/communications?needsResponse=true#tab=sms"]}><Routes>
+    <Route element={<Outlet context={{ user: { id: "fixture", role: "admin" }, phoneLists }} />}>
+      <Route path="*" element={<SmsTab active />} />
+    </Route>
+  </Routes></MemoryRouter>;
+  const view = render(renderAt(false)); await tick();
+  fireEvent.click(phoneButton(/Load older conversations/)); await tick();
+  view.rerender(renderAt(true)); await tick();
+  await act(async () => finishPage(response({ messages: [replyRow(9)], page: 2 })));
+  expect(screen.getByText("Question 2")).toBeVisible();
+  expect(screen.queryByText("Question 9")).toBeNull();
+  fireEvent.click(phoneButton(/Load older conversations/)); await tick();
+  expect(screen.getByText("Question 3")).toBeVisible();
+  view.rerender(renderAt(false)); await tick();
+  expect(screen.getByText("Question 1")).toBeVisible();
+  expect(screen.queryByText("Question 2")).toBeNull();
+  expect(logRequests().map(([url]) => {
+    const params = new URL(url, "http://localhost").searchParams;
+    return [params.get("page"), params.has("excludeHandled")];
+  })).toEqual([["1", false], ["2", false], ["1", true], ["2", true], ["1", false]]);
+});
+
+it("keeps a phone Load older request when Done lands before its next page", async () => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  let finishOldPage, shifted = false;
+  loadLog = (url) => {
+    const page = Number(url.searchParams.get("page"));
+    if (!shifted && page === 2) return new Promise((resolve) => { finishOldPage = resolve; });
+    return response({ messages: [replyRow(shifted ? page + 1 : page)], hasMore: page === 1, page });
+  };
+  phoneInbox("/admin/communications?needsResponse=true#tab=sms"); await tick();
+  fireEvent.click(phoneButton(/Load older conversations/)); await tick();
+  shifted = true;
+  fireEvent.click(phoneButton("Mark Office 1 done")); await tick();
+  await act(async () => finishOldPage(response({ messages: [replyRow(2)], page: 2 })));
+  expect(screen.getByText("Question 2")).toBeVisible();
+  expect(screen.getByText("Question 3")).toBeVisible();
+  expect(screen.queryByText("Question 1")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Load older conversations/ })).toBeNull();
+});
+
 it("offers Done for older chats in phone Needs reply from the list and reader, not All", async () => {
   vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
   messages = [replyRow(1, "2026-10-12T13:00:00Z")];
