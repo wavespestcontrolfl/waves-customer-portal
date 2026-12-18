@@ -22,6 +22,7 @@ const {
   buildOfferMessage, lockAutofillKeys, isSlotWorkableAndOpen,
 } = require('./cancel-autofill');
 
+const ABANDONED_SENDING_MS = 15 * 60000;
 const parseSnap = (raw) => (!raw ? {} : (typeof raw === 'string' ? JSON.parse(raw) : raw));
 
 function visitMatchesSnapshot(visit, offer) {
@@ -59,16 +60,23 @@ async function expireCampaignAndPendingOffers(conn, campaignId, reason, now) {
 }
 
 async function expireStaleCampaigns(conn, now = new Date()) {
+  const abandonedCutoff = new Date(now.getTime() - ABANDONED_SENDING_MS);
+  await conn('cancel_autofill_offers').where({ status: 'sending' }).where('updated_at', '<=', abandonedCutoff)
+    .update({ status: 'uncertain', sent_at: conn.raw('COALESCE(sent_at, updated_at)'), closed_at: now, closed_reason: 'abandoned_send', updated_at: now });
   const stale = await conn('cancel_autofill_campaigns as c')
     .leftJoin('scheduled_services as s', 's.id', 'c.cancelled_service_id')
     .where('c.status', 'open')
     .where((q) => q.where('c.expires_at', '<=', now).orWhereRaw("COALESCE(s.status, '') <> 'cancelled'"))
     .select('c.id');
   const ids = stale.map((r) => r.id).filter(Boolean);
-  if (!ids.length) return 0;
-  await conn('cancel_autofill_campaigns').whereIn('id', ids).where('status', 'open').update({ status: 'expired', updated_at: now });
-  await conn('cancel_autofill_offers').whereIn('campaign_id', ids).whereIn('status', ['pending_send', 'sent', 'shadow'])
-    .update({ status: 'expired', closed_at: now, closed_reason: 'expired', updated_at: now });
+  if (ids.length) {
+    await conn('cancel_autofill_campaigns').whereIn('id', ids).where('status', 'open').update({ status: 'expired', updated_at: now });
+    await conn('cancel_autofill_offers').whereIn('campaign_id', ids).whereIn('status', ['pending_send', 'sending', 'sent', 'shadow'])
+      .update({ status: 'expired', closed_at: now, closed_reason: 'expired', updated_at: now });
+  }
+  await conn('cancel_autofill_offers').whereIn('status', ['pending_send', 'sending', 'sent', 'shadow'])
+    .whereIn('campaign_id', conn('cancel_autofill_campaigns').whereNot('status', 'open').select('id'))
+    .update({ status: 'expired', closed_at: now, closed_reason: 'campaign_closed', updated_at: now });
   return ids.length;
 }
 
@@ -142,6 +150,9 @@ async function validateOfferBeforeSend(conn, offer, campaign, { now, deps }) {
     await expireCampaignAndPendingOffers(conn, campaign.id, workable.reason, now);
     return { ok: false, reason: workable.reason };
   }
+  const stillOwned = await conn('cancel_autofill_offers as o').join('cancel_autofill_campaigns as c', 'c.id', 'o.campaign_id')
+    .where({ 'o.id': offer.id, 'o.status': 'sending', 'c.status': 'open' }).where('c.expires_at', '>', now).first('o.id');
+  if (!stillOwned) return { ok: false, reason: 'campaign_closed' };
   return { ok: true, visit, slotDate };
 }
 
@@ -150,9 +161,10 @@ async function recordSendOutcome(conn, offer, res, now) {
   const code = outcome.code || 'send_failed';
   if (outcome.sent === true && outcome.deliveryOutcome !== 'not_sent') {
     const wavesLine = await resolveWavesLine(conn, outcome);
+    const sentAt = outcome.sentAt ? new Date(outcome.sentAt) : now;
     await conn('cancel_autofill_offers').where({ id: offer.id }).update({
-      status: 'sent', sent_at: outcome.sentAt ? new Date(outcome.sentAt) : now,
-      provider_message_id: outcome.providerMessageId || null, waves_line: wavesLine, updated_at: now,
+      status: conn.raw("CASE WHEN status = 'sending' THEN 'sent' ELSE status END"),
+      sent_at: sentAt, provider_message_id: outcome.providerMessageId || null, waves_line: wavesLine, updated_at: now,
     });
     return { sent: true, status: 'sent', wavesLine };
   }
@@ -161,8 +173,11 @@ async function recordSendOutcome(conn, offer, res, now) {
     return { sent: false, status: 'pending_send', reason: code };
   }
   if (outcome.deliveryOutcome === 'uncertain') {
-    await conn('cancel_autofill_offers').where({ id: offer.id })
-      .update({ status: 'uncertain', sent_at: now, closed_at: now, closed_reason: String(code).slice(0, 60), updated_at: now });
+    await conn('cancel_autofill_offers').where({ id: offer.id }).update({
+      status: conn.raw("CASE WHEN status = 'sending' THEN 'uncertain' ELSE status END"),
+      sent_at: conn.raw('COALESCE(sent_at, ?)', [now]), closed_at: conn.raw('COALESCE(closed_at, ?)', [now]),
+      closed_reason: conn.raw('COALESCE(closed_reason, ?)', [String(code).slice(0, 60)]), updated_at: now,
+    });
     return { sent: false, status: 'uncertain', reason: code };
   }
   const nextStatus = outcome.blocked ? 'blocked' : 'failed';
@@ -238,10 +253,11 @@ async function drainPendingCancelAutofillOffers({ conn = db, now = new Date(), d
 }
 
 async function runScheduledAutofillDrain() {
-  if (!featureGates.cancelAutofillSmsEnabled?.()) return { expired: 0, sent: 0, skipped: 'gate_off' };
+  const recovered = await require('./cancel-autofill-reply').finishPendingAutofillMoveEffects();
+  if (!featureGates.cancelAutofillSmsEnabled?.()) return { expired: 0, sent: 0, recovered, skipped: 'gate_off' };
   const out = await drainPendingCancelAutofillOffers();
   if (out.sent > 0) logger.info(`[sms-offer-ledger-backfill] sent ${out.sent} cancel autofill offer(s)`);
-  return out;
+  return { ...out, recovered };
 }
 
 module.exports = { expireStaleCampaigns, sendOneAutofillOffer, dispatchLiveCampaignOffers, drainPendingCancelAutofillOffers, runScheduledAutofillDrain };

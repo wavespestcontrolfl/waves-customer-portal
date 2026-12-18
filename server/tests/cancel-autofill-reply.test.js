@@ -144,15 +144,17 @@ describe('cancel-autofill-delivery (live send, 8 AM ET drain, quiet hours, 9/day
         makeChain([]), // no co-visit
         makeChain([]), // no competing sms_offers
         makeChain([{ sms_enabled: true, appointment_notify_primary: true, service_reminder_24h: true }]),
+        makeChain([{ id: 'off-1' }]), // stillOwned pre-send check
         smsLogRow,
         outcomeUpdate,
       ];
       const conn = jest.fn(() => connCalls.shift());
+      conn.raw = jest.fn((sql) => sql);
       conn.transaction = jest.fn(async (cb) => cb(trx));
       return { conn, outcomeUpdate };
     };
 
-    // 1) Happy live send
+    // 1) Happy live send (preserves terminal states via conditional SQL CASE)
     const okCtx = buildConn();
     const okRes = await delivery.sendOneAutofillOffer(okCtx.conn, offer, campaign, {
       now: daytimeET,
@@ -162,7 +164,10 @@ describe('cancel-autofill-delivery (live send, 8 AM ET drain, quiet hours, 9/day
       },
     });
     expect(okRes).toEqual({ sent: true, status: 'sent', wavesLine: '9412975749' });
-    expect(okCtx.outcomeUpdate._state.updates[0]).toMatchObject({ status: 'sent', provider_message_id: 'SM123', waves_line: '9412975749' });
+    expect(okCtx.outcomeUpdate._state.updates[0]).toMatchObject({
+      status: "CASE WHEN status = 'sending' THEN 'sent' ELSE status END",
+      provider_message_id: 'SM123', waves_line: '9412975749',
+    });
 
     // 2) QUIET_HOURS_HOLD reverts to pending_send (no sms_log lookup)
     const holdTrxCalls = [makeChain([campaign]), makeChain([], { countVal: 2 }), makeChain([], { returningRows: [{ id: 'off-1' }] })];
@@ -181,6 +186,7 @@ describe('cancel-autofill-delivery (live send, 8 AM ET drain, quiet hours, 9/day
       makeChain([]), // no co-visit
       makeChain([]), // no competing sms_offers
       makeChain([{ sms_enabled: true, appointment_notify_primary: true, service_reminder_24h: true }]),
+      makeChain([{ id: 'off-1' }]), // stillOwned pre-send check
       holdUpdate,
     ];
     const holdConn = jest.fn(() => holdCalls.shift());
@@ -291,17 +297,21 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
       makeChain([offer]),
       makeChain([svc]),
       makeChain([]), // no newer outbound under lock
+      makeChain([]), // no newer inbound/conversation message under lock
+      makeChain([]), // no reschedule_log move since sent_at
       campUpdate,
       winnerUpdate,
       siblingUpdate,
     ];
     const trx = jest.fn(() => trxCalls.shift());
+    const effectsDoneUpdate = makeChain([]);
     const dbCalls = [
       makeChain([offer]),
       makeChain([{ id: 'cust-1', first_name: 'Jordan', phone: '+19415550111' }]),
       makeChain([]), // no newer outbound
       makeChain([campaign]),
       makeChain([{ id: 'off-1' }]), // post-commit accepted confirmation
+      effectsDoneUpdate, // stamps closed_reason='accepted' after reminder sync succeeds
     ];
     const dbh = jest.fn(() => dbCalls.shift());
     dbh.raw = jest.fn(async () => ({}));
@@ -316,6 +326,8 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
     const out = await reply.handleCancelAutofillReply({
       fromPhone: '+19415550111', toPhone: '+19412975749', body: 'MOVE', messageSid: 'SM_IN_WIN', smsLogId: 'log-1', now, dbh,
       deps: {
+        isSlotWorkableAndOpen: jest.fn(async () => ({ ok: true })),
+        fences: { openPortalRequest: jest.fn(async () => false), pendingSmsOffer: jest.fn(async () => false) },
         reschedulePublic: {
           loadById: jest.fn(async () => svc),
           pageEligibility: jest.fn(async () => ({ ok: true, missed: false })),
@@ -338,21 +350,24 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
       expect.objectContaining({ technicianId: 'tech-1', seriesPolicy: 'single', capacityPlacement: true, travelGap: true, sourceSurface: 'sms_reply' }),
     );
     expect(campUpdate._state.updates[0]).toMatchObject({ status: 'claimed', claimed_by_offer_id: 'off-1' });
-    expect(winnerUpdate._state.updates[0]).toMatchObject({ status: 'accepted', replied_message_sid: 'SM_IN_WIN' });
+    expect(winnerUpdate._state.updates[0]).toMatchObject({ status: 'accepted', closed_reason: 'accepted_effects_pending', replied_message_sid: 'SM_IN_WIN' });
+    expect(effectsDoneUpdate._state.updates[0]).toMatchObject({ closed_reason: 'accepted' });
     expect(siblingUpdate._state.updates[0]).toMatchObject({ status: 'slot_taken', closed_reason: 'claimed_by_other' });
     expect(reminderSpy).toHaveBeenCalledWith('svc-cand', '2026-12-22T10:00', expect.objectContaining({ timePromise: 'set_time', customerInitiated: true, customerInitiatedPhone: '+19415550111' }));
     expect(emitSpy).toHaveBeenCalledWith({ jobId: 'svc-cand', actorId: null });
   });
 
-  test('sends runner-up at most ONE polite slot-taken reply when campaign was already claimed', async () => {
+  test('sends runner-up at most ONE polite slot-taken reply using live visit status and finishes pending move effects silently', async () => {
     process.env.GATE_CANCEL_AUTOFILL_SMS = 'live';
     const sendSpy = jest.fn(async () => ({ sent: true }));
+    const slotClaimChain = makeChain([], { returningRows: [{ id: 'off-1' }] });
     const firstCalls = [
       makeChain([{ ...offer, status: 'slot_taken' }]),
       makeChain([{ id: 'cust-1', first_name: 'Jordan', phone: '+19415550111' }]),
       makeChain([]),
       makeChain([{ ...campaign, status: 'claimed' }]),
-      makeChain([], { returningRows: [{ id: 'off-1' }] }), // first atomic claim wins!
+      slotClaimChain, // atomic claim restricted to losing statuses (never 'accepted')
+      makeChain([{ scheduled_date: '2026-12-24', window_start: '13:00:00', status: 'cancelled', service_type: 'Pest Control' }]), // cancelled visit -> omit "still set for..."!
     ];
     const dbh1 = jest.fn(() => firstCalls.shift());
     dbh1.raw = jest.fn((sql) => sql);
@@ -361,8 +376,12 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
       deps: { sendCustomerMessage: sendSpy },
     });
     expect(r1).toEqual({ handled: true, outcome: 'slot_taken' });
+    expect(slotClaimChain._state.whereIn).toContainEqual(['status', ['slot_taken', 'expired', 'cancelled']]);
     expect(sendSpy).toHaveBeenCalledTimes(1);
-    expect(sendSpy.mock.calls[0][0]).toMatchObject({ conversationalContext: true, entryPoint: 'cancel_autofill_slot_taken' });
+    expect(sendSpy.mock.calls[0][0]).toMatchObject({
+      conversationalContext: true, entryPoint: 'cancel_autofill_slot_taken',
+      body: 'Hi Jordan, this is Waves. That opening was just taken.',
+    });
 
     // Second MOVE from same runner-up -> slot_taken_notified_at already set -> returning [] -> zero second text!
     const secondCalls = [
@@ -379,5 +398,22 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
       deps: { sendCustomerMessage: sendSpy },
     });
     expect(sendSpy).toHaveBeenCalledTimes(1);
+
+    // Crash-safe silent move-effects recovery sweep retries unfinished reminder/self-booking sync even when gate is off.
+    delete process.env.GATE_CANCEL_AUTOFILL_SMS;
+    const sweepDone = makeChain([]);
+    const sweepCalls = [
+      makeChain([{ id: 'off-rec', scheduled_service_id: 'svc-rec', offered_date: '2026-12-22', offered_start: '10:00', offered_end: '11:00', from_date: '2026-12-24' }]),
+      sweepDone,
+    ];
+    const sweepDb = jest.fn(() => sweepCalls.shift());
+    sweepDb.raw = jest.fn(async () => ({}));
+    const silentRemSpy = jest.fn(async () => ({ id: 'rem-rec' }));
+    const recovered = await reply.finishPendingAutofillMoveEffects({
+      now, dbh: sweepDb, deps: { reminders: { handleReschedule: silentRemSpy }, emitDispatchJobUpdate: jest.fn(async () => {}) },
+    });
+    expect(recovered).toBe(1);
+    expect(silentRemSpy).toHaveBeenCalledWith('svc-rec', '2026-12-22T10:00', expect.objectContaining({ sendNotification: false, keepPendingConfirmation: true }));
+    expect(sweepDone._state.updates[0]).toMatchObject({ closed_reason: 'accepted' });
   });
 });

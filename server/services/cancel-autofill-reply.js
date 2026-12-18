@@ -11,14 +11,17 @@ const { dateOnlyString } = require('../utils/datetime-et');
 const { toE164, isValidNanpNumber } = require('../utils/phone');
 const { arrivalWindowRange, formatSmsTimeRange } = require('../utils/sms-time-format');
 const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
+const { parseHHMM } = require('./scheduling/window-rules');
 const { phoneIdentitySql } = require('./sms-response-policy');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { rowIsHeld, heldColumn } = require('./visit-hold');
 const { countRestorations } = require('./cancel-generation-fence');
-const { errorCode, hhmm, phoneLast10, shortDayLabel, rowEligibleForMove } = require('./cancel-autofill');
+const { errorCode, hhmm, phoneLast10, shortDayLabel, rowEligibleForMove, isSlotWorkableAndOpen } = require('./cancel-autofill');
 
 const REPLY_LOOKBACK_HOURS = 48;
+const EFFECTS_MIN_AGE_MS = 5 * 60000;
+const EFFECTS_LOOKBACK_MS = 24 * 3600000;
 const MOVE_INTENT_RE = /^move(?:\s+(?:it|me|up|please|it\s+up|me\s+up))?$/;
 const guardError = (code) => Object.assign(new Error(code), { code: 'CANCEL_AUTOFILL_REFUSED', refusal: code });
 const parseOfferSnapshot = (raw) => (!raw ? {} : (typeof raw === 'string' ? JSON.parse(raw) : raw));
@@ -30,13 +33,14 @@ function parseCancelAutofillIntent(body) {
   return MOVE_INTENT_RE.test(normalized) ? 'accept' : null;
 }
 
-function buildSlotTakenMessage({ firstName, serviceType, fromDate, fromStart, expired = false }) {
+function buildSlotTakenMessage({ firstName, serviceType, fromDate, fromStart, expired = false, liveVisitStillSet = true }) {
   const who = String(firstName || '').trim().split(/\s+/)[0] || 'there';
+  const opener = expired ? 'That opening is no longer available' : 'That opening was just taken';
+  if (!liveVisitStillSet || !fromDate) return `Hi ${who}, this is Waves. ${opener}.`;
   const svc = String(serviceType || 'visit').trim().replace(/\s+Service$/i, '');
   const day = shortDayLabel(dateOnlyString(fromDate));
   const range = fromStart ? arrivalWindowRange(hhmm(fromStart)) : null;
   const when = range ? `${day} (${formatSmsTimeRange(range)})` : day;
-  const opener = expired ? 'That opening is no longer available' : 'That opening was just taken';
   return `Hi ${who}, this is Waves. ${opener}, so your ${svc} is still set for ${when}.`;
 }
 
@@ -63,8 +67,19 @@ async function loadAuthorizedCustomer(conn, customerId, phoneKey) {
   return row && KNOWN_CALLER_PHONE_COLS.some((col) => phoneLast10(row[col]) === phoneKey) ? row : null;
 }
 
+async function hasNewerConversationMessage(conn, { phoneKey, wavesLine, repliedAt, smsLogId }) {
+  if (!repliedAt || !wavesLine) return false;
+  let q = excludeUnresolvedSendReservations(conn('sms_log'))
+    .whereRaw(`${phoneIdentitySql("CASE WHEN direction = 'inbound' THEN from_phone ELSE to_phone END")} = ?`, [phoneKey])
+    .whereRaw(`${phoneIdentitySql("CASE WHEN direction = 'inbound' THEN to_phone ELSE from_phone END")} = ?`, [wavesLine])
+    .where('created_at', '>', repliedAt);
+  if (smsLogId) q = q.whereNot('id', smsLogId);
+  return Boolean(await q.first('id'));
+}
+
 async function sendSlotTakenReplyOnce(conn, offer, { fromPhone, customer, smsLogId, messageSid, expired = false, now, deps }) {
-  const claimed = await conn('cancel_autofill_offers').where({ id: offer.id }).whereNull('slot_taken_notified_at')
+  const claimed = await conn('cancel_autofill_offers').where({ id: offer.id })
+    .whereIn('status', ['slot_taken', 'expired', 'cancelled']).whereNull('slot_taken_notified_at')
     .update({
       slot_taken_notified_at: now,
       replied_sms_log_id: conn.raw('COALESCE(replied_sms_log_id, ?)', [smsLogId || null]),
@@ -73,7 +88,14 @@ async function sendSlotTakenReplyOnce(conn, offer, { fromPhone, customer, smsLog
     }).returning('id');
   if (!claimed.length) return false;
   const snap = parseOfferSnapshot(offer.visit_snapshot);
-  const body = buildSlotTakenMessage({ firstName: customer.first_name, serviceType: snap.service_type, fromDate: offer.from_date, fromStart: offer.from_start, expired });
+  const liveVisit = await conn('scheduled_services').where({ id: offer.scheduled_service_id })
+    .first('scheduled_date', 'window_start', 'status', 'service_type').catch(() => null);
+  const liveVisitStillSet = Boolean(liveVisit && ['pending', 'confirmed'].includes(liveVisit.status));
+  const body = buildSlotTakenMessage({
+    firstName: customer.first_name, serviceType: liveVisit?.service_type || snap.service_type,
+    fromDate: liveVisitStillSet ? liveVisit.scheduled_date : null,
+    fromStart: liveVisitStillSet ? liveVisit.window_start : null, expired, liveVisitStillSet,
+  });
   await (deps.sendCustomerMessage || sendCustomerMessage)({
     channel: 'sms', audience: 'customer', purpose: 'appointment', conversationalContext: true,
     to: toE164(fromPhone) || `+1${offer.phone_last10}`, customerId: offer.customer_id,
@@ -99,7 +121,21 @@ function assertLockedRowMovable(row, snap, customerId) {
   }
 }
 
-function buildAutofillMoveGuard({ campaign, offer, snap, phoneKey, smsLogId, messageSid, now, deps = {} }) {
+async function assertNoCompetingActivityUnderLock(trx, { offer, lockedOffer, phoneKey, smsLogId, repliedAt, now, deps }) {
+  if (await hasNewerOutboundOnLine(trx, { phoneKey, wavesLine: lockedOffer.waves_line, sentAt: lockedOffer.sent_at, providerMessageId: lockedOffer.provider_message_id })) {
+    throw guardError('NEWER_OUTBOUND');
+  }
+  if (await hasNewerConversationMessage(trx, { phoneKey, wavesLine: lockedOffer.waves_line, repliedAt, smsLogId })) {
+    throw guardError('NEWER_OUTBOUND');
+  }
+  const moved = await trx('reschedule_log').where({ scheduled_service_id: offer.scheduled_service_id }).where('created_at', '>', lockedOffer.sent_at).first('id');
+  if (moved) throw guardError('VISIT_CHANGED');
+  const fences = deps.fences || require('./call-reschedule-apply');
+  if (await fences.openPortalRequest(trx, offer.customer_id, offer.scheduled_service_id)) throw guardError('VISIT_CHANGED');
+  if (await fences.pendingSmsOffer(trx, offer.customer_id, offer.scheduled_service_id, now)) throw guardError('VISIT_CHANGED');
+}
+
+function buildAutofillMoveGuard({ campaign, offer, snap, phoneKey, smsLogId, messageSid, repliedAt, now, deps = {} }) {
   return async ({ trx }) => {
     const camp = await trx('cancel_autofill_campaigns').where({ id: campaign.id }).forUpdate().first('id', 'status', 'expires_at', 'cancelled_service_id', 'cancel_generation');
     if (!camp || camp.status !== 'open' || new Date(camp.expires_at) <= now) throw guardError('SLOT_TAKEN');
@@ -115,21 +151,30 @@ function buildAutofillMoveGuard({ campaign, offer, snap, phoneKey, smsLogId, mes
     ];
     const row = await trx('scheduled_services').where({ id: offer.scheduled_service_id }).forUpdate().first(...svcCols);
     assertLockedRowMovable(row, snap, offer.customer_id);
-    if (await hasNewerOutboundOnLine(trx, { phoneKey, wavesLine: lockedOffer.waves_line, sentAt: lockedOffer.sent_at, providerMessageId: lockedOffer.provider_message_id })) {
-      throw guardError('NEWER_OUTBOUND');
-    }
+    await assertNoCompetingActivityUnderLock(trx, { offer, lockedOffer, phoneKey, smsLogId, repliedAt, now, deps });
 
     await trx('cancel_autofill_campaigns').where({ id: campaign.id })
       .update({ status: 'claimed', claimed_by_offer_id: offer.id, claimed_at: now, updated_at: now });
     await trx('cancel_autofill_offers').where({ id: offer.id })
-      .update({ status: 'accepted', replied_sms_log_id: smsLogId || null, replied_message_sid: messageSid || null, closed_at: now, closed_reason: 'accepted', updated_at: now });
+      .update({ status: 'accepted', replied_sms_log_id: smsLogId || null, replied_message_sid: messageSid || null, closed_at: now, closed_reason: 'accepted_effects_pending', updated_at: now });
     await trx('cancel_autofill_offers').where({ campaign_id: campaign.id }).whereNot({ id: offer.id })
       .whereIn('status', ['pending_send', 'sending', 'sent'])
       .update({ status: 'slot_taken', closed_at: now, closed_reason: 'claimed_by_other', updated_at: now });
   };
 }
 
-async function runPostMoveEffects({ dbh, svc, offeredDate, offeredStart, offeredEnd, previousDate, fromPhone, customer, deps }) {
+function buildReminderSyncOptions({ offeredDate, offeredStart, previousDate, fromPhone, customer, svc, notify }) {
+  const expectSchedule = { date: offeredDate, windowStart: offeredStart };
+  if (!notify) return { expectSchedule, sendNotification: false, keepPendingConfirmation: true };
+  const holderE164 = liveAccountHolderPhoneE164(fromPhone, customer?.phone ?? svc.customer_phone);
+  return {
+    expectSchedule, timePromise: 'set_time', previousDate,
+    customerInitiated: Boolean(holderE164), customerInitiatedPhone: holderE164,
+  };
+}
+
+async function runPostMoveEffects({ dbh, offerId, svc, offeredDate, offeredStart, offeredEnd, previousDate, fromPhone, customer, notify = true, now = new Date(), deps = {} }) {
+  let selfBookingOk = true;
   try {
     await dbh.raw(
       `UPDATE self_booked_appointments sb SET date = ?::date, start_time = ?, end_time = ?, technician_id = s.technician_id, updated_at = now()
@@ -137,22 +182,57 @@ async function runPostMoveEffects({ dbh, svc, offeredDate, offeredStart, offered
         WHERE s.id = ? AND sb.id = s.self_booking_id AND s.scheduled_date = ?::date AND to_char(s.window_start, 'HH24:MI') = ?`,
       [offeredDate, offeredStart, offeredEnd, svc.id, offeredDate, offeredStart],
     );
-  } catch (err) { logger.warn(`[cancel-autofill] self-booking sync failed for ${svc.id}: ${errorCode(err)}`); }
+  } catch (err) {
+    selfBookingOk = false;
+    logger.warn(`[cancel-autofill] self-booking sync failed for ${svc.id}: ${errorCode(err)}`);
+  }
 
-  const holderE164 = liveAccountHolderPhoneE164(fromPhone, customer.phone ?? svc.customer_phone);
+  let reminderSynced = false;
+  const reminderOpts = buildReminderSyncOptions({ offeredDate, offeredStart, previousDate, fromPhone, customer, svc, notify });
   try {
-    await (deps.reminders || require('./appointment-reminders')).handleReschedule(svc.id, `${offeredDate}T${offeredStart}`, {
-      expectSchedule: { date: offeredDate, windowStart: offeredStart }, timePromise: 'set_time', previousDate,
-      ...(holderE164 ? { customerInitiated: true, customerInitiatedPhone: holderE164 } : { customerInitiated: false, customerInitiatedPhone: null }),
-    });
+    reminderSynced = Boolean(await (deps.reminders || require('./appointment-reminders')).handleReschedule(svc.id, `${offeredDate}T${offeredStart}`, reminderOpts));
   } catch (err) { logger.warn(`[cancel-autofill] reminder sync failed for ${svc.id}: ${errorCode(err)}`); }
 
   try {
     await (deps.emitDispatchJobUpdate || require('./dispatch-assignment').emitDispatchJobUpdate)({ jobId: svc.id, actorId: null });
   } catch (err) { logger.warn(`[cancel-autofill] board broadcast failed for ${svc.id}: ${errorCode(err)}`); }
+
+  const done = selfBookingOk && reminderSynced;
+  if (done && offerId) {
+    try { await dbh('cancel_autofill_offers').where({ id: offerId, status: 'accepted' }).update({ closed_reason: 'accepted', updated_at: now }); } catch { /* retried on next sweep */ }
+  }
+  return done;
 }
 
-async function verifyClaimAvailability({ page, svc, offer, now, deps }) {
+async function finishPendingAutofillMoveEffects({ now = new Date(), dbh = db, deps = {} } = {}) {
+  let finished = 0;
+  try {
+    const minCutoff = new Date(now.getTime() - EFFECTS_MIN_AGE_MS);
+    const maxCutoff = new Date(now.getTime() - EFFECTS_LOOKBACK_MS);
+    const rows = await dbh('cancel_autofill_offers')
+      .where({ status: 'accepted', closed_reason: 'accepted_effects_pending' })
+      .where('updated_at', '<=', minCutoff).where('updated_at', '>=', maxCutoff)
+      .orderBy('updated_at', 'asc').limit(20)
+      .select('id', 'scheduled_service_id', 'offered_date', 'offered_start', 'offered_end', 'from_date');
+    for (const row of rows) {
+      const ok = await runPostMoveEffects({
+        dbh, offerId: row.id, svc: { id: row.scheduled_service_id },
+        offeredDate: dateOnlyString(row.offered_date), offeredStart: hhmm(row.offered_start), offeredEnd: hhmm(row.offered_end),
+        previousDate: dateOnlyString(row.from_date), fromPhone: null, customer: null, notify: false, now, deps,
+      });
+      if (ok) finished += 1;
+    }
+  } catch (err) { logger.warn(`[cancel-autofill] move-effects sweep failed: ${errorCode(err)}`); }
+  return finished;
+}
+
+function slotMatchesOffer(slot, { offeredStart, offeredEnd, technicianId }) {
+  if (!slot || hhmm(slot.start_time) !== offeredStart || hhmm(slot.end_time) !== offeredEnd) return false;
+  if (slot.technician_id != null && String(slot.technician_id) !== String(technicianId)) return false;
+  return true;
+}
+
+async function verifyClaimAvailability({ dbh, page, svc, campaign, offer, now, deps }) {
   const offeredDate = dateOnlyString(offer.offered_date);
   const offeredStart = hhmm(offer.offered_start);
   const offeredEnd = hhmm(offer.offered_end);
@@ -161,12 +241,25 @@ async function verifyClaimAvailability({ page, svc, offer, now, deps }) {
   if (offeredDate < range.rangeFrom || offeredDate > range.rangeTo) return { open: false, offeredDate, offeredStart, offeredEnd };
   const availability = await page.buildAvailabilityForService(svc, { rangeFrom: offeredDate, rangeTo: offeredDate, config, singleMove: true });
   const day = availability?.days?.find((d) => d.date === offeredDate);
-  return { open: Boolean(day?.slots?.find((s) => hhmm(s.start_time) === offeredStart)), offeredDate, offeredStart, offeredEnd };
+  const dayMatch = Boolean(day?.slots?.find((s) => slotMatchesOffer(s, { offeredStart, offeredEnd, technicianId: campaign.technician_id })));
+  if (!dayMatch) return { open: false, offeredDate, offeredStart, offeredEnd };
+  const flatSlots = Array.isArray(availability?.slots) ? availability.slots.filter((s) => s.technician_id != null) : [];
+  if (flatSlots.length && !flatSlots.some((s) => dateOnlyString(s.date || offeredDate) === offeredDate && slotMatchesOffer(s, { offeredStart, offeredEnd, technicianId: campaign.technician_id }))) {
+    return { open: false, offeredDate, offeredStart, offeredEnd };
+  }
+  const workable = await (deps.isSlotWorkableAndOpen || isSlotWorkableAndOpen)(dbh, {
+    technicianId: campaign.technician_id, slotDate: offeredDate, startMin: parseHHMM(offeredStart), endMin: parseHHMM(offeredEnd), now, deps,
+  });
+  return { open: Boolean(workable?.ok), offeredDate, offeredStart, offeredEnd };
 }
 
 async function handleClaimError(err, { dbh, offer, fromPhone, customer, smsLogId, messageSid, now, deps }) {
   const refusal = err?.code === 'CANCEL_AUTOFILL_REFUSED' ? err.refusal : null;
   if (refusal === 'VISIT_CHANGED' || refusal === 'NEWER_OUTBOUND') return { handled: false, reason: refusal };
+  if (refusal === 'OFFER_CLOSED') {
+    const latest = await dbh('cancel_autofill_offers').where({ id: offer.id }).first('status').catch(() => null);
+    if (latest?.status === 'accepted') return { handled: true, outcome: 'duplicate' };
+  }
   if (refusal || err?.statusCode === 409 || err?.isOperational) {
     await dbh('cancel_autofill_offers').where({ id: offer.id, status: 'sent' })
       .update({ status: 'slot_taken', closed_at: now, closed_reason: refusal || 'mover_refused', updated_at: now }).catch(() => {});
@@ -176,7 +269,7 @@ async function handleClaimError(err, { dbh, offer, fromPhone, customer, smsLogId
   throw err;
 }
 
-async function executeAutofillClaim({ dbh, campaign, offer, customer, fromPhone, phoneKey, smsLogId, messageSid, now, deps }) {
+async function executeAutofillClaim({ dbh, campaign, offer, customer, fromPhone, phoneKey, smsLogId, messageSid, repliedAt, now, deps }) {
   const snap = parseOfferSnapshot(offer.visit_snapshot);
   const page = deps.reschedulePublic || require('../routes/reschedule-public')._internals;
   const svc = await page.loadById(offer.scheduled_service_id, dbh);
@@ -184,7 +277,7 @@ async function executeAutofillClaim({ dbh, campaign, offer, customer, fromPhone,
   const eligible = await page.pageEligibility(svc, now, dbh);
   if (!eligible.ok) return { handled: false, reason: 'not_eligible' };
 
-  const slotCheck = await verifyClaimAvailability({ page, svc, offer, now, deps });
+  const slotCheck = await verifyClaimAvailability({ dbh, page, svc, campaign, offer, now, deps });
   if (!slotCheck.open) {
     await dbh('cancel_autofill_offers').where({ id: offer.id, status: 'sent' })
       .update({ status: 'slot_taken', closed_at: now, closed_reason: 'slot_gone', updated_at: now });
@@ -197,7 +290,7 @@ async function executeAutofillClaim({ dbh, campaign, offer, customer, fromPhone,
     if (!eligible.missed && notice.visitInsideMoveNoticeWindow(svc)) throw guardError('VISIT_CHANGED');
     if (notice.violatesSelfServeNotice({ date: slotCheck.offeredDate, startTime: slotCheck.offeredStart })) throw guardError('SLOT_TAKEN');
   };
-  const moveGuard = buildAutofillMoveGuard({ campaign, offer, snap, phoneKey, smsLogId, messageSid, now, deps });
+  const moveGuard = buildAutofillMoveGuard({ campaign, offer, snap, phoneKey, smsLogId, messageSid, repliedAt, now, deps });
   try {
     await (deps.rebooker || require('./rebooker')).reschedule(
       svc.id, slotCheck.offeredDate, { start: slotCheck.offeredStart, end: slotCheck.offeredEnd }, 'customer_request', 'customer_sms',
@@ -216,22 +309,25 @@ async function executeAutofillClaim({ dbh, campaign, offer, customer, fromPhone,
 
   const confirmed = await dbh('cancel_autofill_offers').where({ id: offer.id, status: 'accepted' }).first('id');
   if (!confirmed) return { handled: false, reason: 'guard_not_run' };
-  await runPostMoveEffects({ dbh, svc, ...slotCheck, previousDate: snap.date, fromPhone, customer, deps });
+  await runPostMoveEffects({ dbh, offerId: offer.id, svc, ...slotCheck, previousDate: snap.date, fromPhone, customer, notify: true, now, deps });
   return { handled: true, outcome: 'moved', campaignId: campaign.id, offerId: offer.id };
 }
 
 function classifyClosedOffer(offer, campaign, now) {
   const campOpen = Boolean(campaign && campaign.status === 'open' && new Date(campaign.expires_at) > now);
   if (offer.status === 'sent' && campOpen) return null;
-  const expired = !campaign || (campaign.status !== 'claimed' && (offer.status === 'expired' || !campOpen));
+  const expired = !campaign || (campaign.status !== 'claimed' && (offer.status === 'expired' || offer.status === 'cancelled' || !campOpen));
   return { expired };
 }
 
 async function resolveEligibleReplyContext({ dbh, phoneKey, toLine, messageSid, now }) {
   const cutoff = new Date(now.getTime() - REPLY_LOOKBACK_HOURS * 3600000);
-  const offer = await dbh('cancel_autofill_offers').where({ phone_last10: phoneKey, waves_line: toLine })
-    .whereIn('status', ['sent', 'accepted', 'slot_taken', 'expired']).where('sent_at', '>=', cutoff)
-    .orderBy('sent_at', 'desc').first();
+  const offer = await dbh('cancel_autofill_offers as o').join('cancel_autofill_campaigns as c', 'c.id', 'o.campaign_id')
+    .where({ 'o.phone_last10': phoneKey, 'o.waves_line': toLine })
+    .where((q) => q
+      .where((openQ) => openQ.where('o.status', 'sent').where('c.status', 'open').where('c.expires_at', '>', now))
+      .orWhere((closedQ) => closedQ.whereIn('o.status', ['accepted', 'slot_taken', 'expired', 'cancelled']).where('o.sent_at', '>=', cutoff)))
+    .orderBy('o.sent_at', 'desc').first('o.*');
   if (!offer) return { status: 'ignore' };
   if (messageSid && offer.replied_message_sid === messageSid) return { status: 'duplicate' };
   if (offer.status === 'accepted') return { status: 'ignore' };
@@ -244,7 +340,7 @@ async function resolveEligibleReplyContext({ dbh, phoneKey, toLine, messageSid, 
 }
 
 async function handleCancelAutofillReply(opts) {
-  const { fromPhone, toPhone, body, messageSid, smsLogId, now = new Date(), dbh = db, deps = {} } = opts || {};
+  const { fromPhone, toPhone, body, messageSid, smsLogId, repliedAt, now = new Date(), dbh = db, deps = {} } = opts || {};
   if (!featureGates.cancelAutofillSmsLive?.() || parseCancelAutofillIntent(body) !== 'accept') return { handled: false };
   const phoneKey = phoneLast10(fromPhone);
   const toLine = phoneLast10(toPhone);
@@ -260,11 +356,11 @@ async function handleCancelAutofillReply(opts) {
       await sendSlotTakenReplyOnce(dbh, ctx.offer, { fromPhone, customer: ctx.customer, smsLogId, messageSid, expired: closed.expired, now, deps });
       return { handled: true, outcome: 'slot_taken' };
     }
-    return executeAutofillClaim({ dbh, campaign, offer: ctx.offer, customer: ctx.customer, fromPhone, phoneKey, smsLogId, messageSid, now, deps });
+    return executeAutofillClaim({ dbh, campaign, offer: ctx.offer, customer: ctx.customer, fromPhone, phoneKey, smsLogId, messageSid, repliedAt: repliedAt || now, now, deps });
   } catch (err) {
     logger.warn(`[cancel-autofill] reply handler failed: ${errorCode(err)}`);
     return { handled: false };
   }
 }
 
-module.exports = { parseCancelAutofillIntent, buildSlotTakenMessage, handleCancelAutofillReply };
+module.exports = { parseCancelAutofillIntent, buildSlotTakenMessage, handleCancelAutofillReply, finishPendingAutofillMoveEffects };

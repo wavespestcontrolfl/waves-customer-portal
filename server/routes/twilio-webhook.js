@@ -2116,11 +2116,11 @@ async function handlePendingScheduleSmsReply({ customer, numberConfig, isAiNumbe
   if (!isAiNumber && !staffSender && inboundMedia.length === 0) {
     try {
       const autofill = await require('../services/cancel-autofill-reply').handleCancelAutofillReply({
-        fromPhone: From, toPhone: To, body: Body, messageSid: MessageSid, smsLogId: smsLogEntry.id,
+        fromPhone: From, toPhone: To, body: Body, messageSid: MessageSid, smsLogId: smsLogEntry.id, repliedAt: smsLogEntry.created_at,
       });
       if (autofill?.handled) {
         logger.info(`[cancel-autofill] reply handled (${autofill.outcome})`);
-        await retypeConsumedInbound(smsLogEntry.id, 'cancel_autofill_reply', 'cancel-autofill');
+        await retypeConsumedInbound(smsLogEntry.id, 'reschedule_reply', 'cancel-autofill');
         await db('sms_log').where({ id: smsLogEntry.id }).update({ is_read: true }).catch(() => {});
         await updateByTwilioSid(MessageSid, { is_read: true, read_at: new Date() }).catch(() => {});
         res.type('text/xml').send('<Response></Response>');

@@ -131,7 +131,7 @@ async function cancelBurstCampaigns(conn, visit, recentJobIds, now, { expectedGe
       .update({ status: 'cancelled', skip_reason: 'mass_or_series_cancel', updated_at: now }).returning('id');
     const ids = invalidated.map((r) => r.id).filter(Boolean);
     if (ids.length) {
-      await trx('cancel_autofill_offers').whereIn('campaign_id', ids).whereIn('status', ['shadow', 'pending_send'])
+      await trx('cancel_autofill_offers').whereIn('campaign_id', ids).whereIn('status', ['shadow', 'pending_send', 'sending', 'sent'])
         .update({ status: 'cancelled', closed_at: now, closed_reason: 'mass_or_series_cancel', updated_at: now });
     }
     return true;
@@ -198,10 +198,13 @@ async function loadActiveOfferBlocks(conn, phones, customerIds, now, { shadowMod
   const blockedCustomers = new Set();
   if (!phones.length && !customerIds.length) return { blockedPhones, blockedCustomers };
   const cooldownCutoff = new Date(now.getTime() - COOLDOWN_DAYS * 86400000);
-  const cooldownStatuses = shadowMode ? ['accepted', 'slot_taken', 'declined', 'shadow'] : ['accepted', 'slot_taken', 'declined'];
+  const cooldownStatuses = shadowMode
+    ? ['accepted', 'slot_taken', 'declined', 'uncertain', 'shadow']
+    : ['accepted', 'slot_taken', 'declined', 'uncertain'];
   const recentOffers = await conn('cancel_autofill_offers')
     .where((q) => q.whereIn('phone_last10', phones).orWhereIn('customer_id', customerIds))
     .where((q) => q.whereIn('status', ['pending_send', 'sending', 'sent'])
+      .orWhere('sent_at', '>=', cooldownCutoff)
       .orWhere((s) => s.whereIn('status', cooldownStatuses).where('created_at', '>=', cooldownCutoff)))
     .select('phone_last10', 'customer_id');
   for (const row of recentOffers) {
@@ -445,7 +448,7 @@ async function invalidateRestoredVisitCampaign(jobId, { conn = db, now = new Dat
     const invalidated = await q.update({ status: 'cancelled', skip_reason: 'cancelled_visit_restored', updated_at: now }).returning('id');
     const ids = invalidated.map((r) => r.id).filter(Boolean);
     if (!ids.length) return 0;
-    await trx('cancel_autofill_offers').whereIn('campaign_id', ids).whereIn('status', ['shadow', 'pending_send'])
+    await trx('cancel_autofill_offers').whereIn('campaign_id', ids).whereIn('status', ['shadow', 'pending_send', 'sending', 'sent'])
       .update({ status: 'cancelled', closed_at: now, closed_reason: 'cancelled_visit_restored', updated_at: now });
     return ids.length;
   };
