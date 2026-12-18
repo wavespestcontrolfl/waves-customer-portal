@@ -146,6 +146,7 @@ function mintStaffAccessToken(tech, proof = {}) {
     name: tech.name,
     type: 'access',
     jti: crypto.randomUUID(),
+    ...(isValidJti(proof.sid) ? { sid: proof.sid } : {}),
     tokenVersion,
     ...staffSessionProofClaims(proof),
   }, config.jwt.secret, { expiresIn: STAFF_ACCESS_TOKEN_TTL });
@@ -153,12 +154,14 @@ function mintStaffAccessToken(tech, proof = {}) {
 
 function mintStaffTokens(tech, proof = {}) {
   const tokenVersion = staffTokenVersion(tech);
+  const sid = isValidJti(proof.sid) ? proof.sid : crypto.randomUUID();
   return {
-    token: mintStaffAccessToken(tech, proof),
+    token: mintStaffAccessToken(tech, { ...proof, sid }),
     refreshToken: jwt.sign({
       technicianId: tech.id,
       type: 'refresh',
       jti: crypto.randomUUID(),
+      sid,
       tokenVersion,
       ...staffSessionProofClaims(proof),
     }, config.jwt.secret, { expiresIn: STAFF_REFRESH_TOKEN_TTL }),
@@ -1114,6 +1117,7 @@ async function refreshSession(req, res, next) {
       return res.status(mfaBlock.status).json({ error: mfaBlock.error, code: mfaBlock.code });
     }
     const token = mintStaffAccessToken(tech, {
+      sid: claims.sid,
       mfa: claims.mfa === true,
       mfaRecoveryUntil: staffMfa.recoverySessionCanReplace(claims) ? claims.mfaRecoveryUntil : null,
       googleAuthAt: staffMfa.hasRecentGoogleAuth(claims) ? claims.googleAuthAt : null,
@@ -1142,6 +1146,13 @@ async function revokeRefreshCookieToken(req, techId) {
     technicianId: techId,
     expiresAt: Number.isInteger(claims.exp) ? claims.exp * 1000 : null,
   });
+  if (isValidJti(claims.sid)) {
+    await revokeStaffToken({
+      jti: claims.sid,
+      technicianId: techId,
+      expiresAt: Number.isInteger(claims.exp) ? claims.exp * 1000 : null,
+    });
+  }
 }
 
 async function logout(req, res, next) {
@@ -1151,14 +1162,11 @@ async function logout(req, res, next) {
   const token = req.staffToken || {};
   const techId = req.technicianId || req.technician?.id;
   try {
-    if (typeof token.jti === 'string' && isValidJti(token.jti) && techId) {
-      await revokeStaffToken({
-        jti: token.jti,
-        technicianId: techId,
-        expiresAt: Number.isInteger(token.exp) ? token.exp * 1000 : null,
-      });
-    }
     if (techId) {
+      const expiresAt = Number.isInteger(token.exp) ? token.exp * 1000 : null;
+      for (const jti of [token.jti, token.sid]) {
+        await revokeStaffToken({ jti, technicianId: techId, expiresAt });
+      }
       await revokeRefreshCookieToken(req, techId);
     }
   } catch (err) {

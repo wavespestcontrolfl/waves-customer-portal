@@ -4,6 +4,7 @@
 let mockRole = 'technician';
 const mockFilter = jest.fn((req, q) => { q.where('scheduled_services.technician_id', req.technicianId); return q; });
 jest.mock('../services/technician-visit-scope', () => ({
+  ...jest.requireActual('../services/technician-visit-scope'),
   isTechnicianRequest: (req) => req.techRole === 'technician',
   technicianCurrentVisitFilter: (...a) => mockFilter(...a),
 }));
@@ -18,6 +19,7 @@ const router = require('../routes/dispatch');
 function chain(rows = []) {
   const q = {};
   for (const m of ['leftJoin', 'select', 'orderByRaw', 'orderBy', 'where', 'whereIn', 'whereNotIn', 'modify']) q[m] = jest.fn(() => q);
+  q.first = jest.fn(async () => null);
   q.then = (resolve, reject) => Promise.resolve(rows).then(resolve, reject);
   return q;
 }
@@ -98,6 +100,31 @@ describe('GET /jobs revenue and score fields', () => {
       const jobs = await (await fetch(`${base}/jobs?date=2026-10-30`)).json();
       for (const key of OWNER_ONLY) expect(jobs[0]).toHaveProperty(key);
       expect(jobs[0].estimated_revenue).toBe(120);
+    });
+  });
+
+  test('a technician gets access codes redacted in notes on completed/future visits while admin keeps raw notes', async () => {
+    const completedWithCode = () => ({
+      id: 'svc-done',
+      customer_id: 'cust-1',
+      technician_id: 'tech-1',
+      status: 'completed',
+      service_type: 'General Pest',
+      scheduled_date: '2026-10-30',
+      notes: 'Gate code #4821 at side entrance',
+      customer_gate_code: '4821',
+    });
+    q = chain([completedWithCode()]);
+    db.mockImplementation(() => q);
+    await withServer(async (base) => {
+      const techJobs = await (await fetch(`${base}/jobs?date=2026-10-30`)).json();
+      expect(techJobs).toHaveLength(1);
+      expect(techJobs[0].notes).not.toContain('4821');
+      expect(techJobs[0].notes).toContain('[redacted]');
+
+      mockRole = 'admin';
+      const adminJobs = await (await fetch(`${base}/jobs?date=2026-10-30`)).json();
+      expect(adminJobs[0].notes).toBe('Gate code #4821 at side entrance');
     });
   });
 });

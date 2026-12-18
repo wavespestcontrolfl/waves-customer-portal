@@ -1458,7 +1458,6 @@ export default function DispatchPageV2({
       if (
         isMobile &&
         r?.invoiceId &&
-        r?.invoiceToken &&
         Number(r?.invoiceTotal || 0) > 0 &&
         r?.invoicePaymentActionRequired !== false &&
         !invoiceWasAlreadyBundled &&
@@ -1472,7 +1471,7 @@ export default function DispatchPageV2({
         const handoff = {
           service: completedService,
           invoiceId: r.invoiceId,
-          invoiceToken: r.invoiceToken,
+          invoiceToken: r.invoiceToken || null,
           amount: Number(r.invoiceTotal),
         };
         if (completionPanelOpenServiceRef.current === serviceId) {
