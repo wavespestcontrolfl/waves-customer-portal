@@ -4880,6 +4880,7 @@ function applyEstimateSearchFilter(query, search, selectedQuote) {
   return applyListSearch(query, search, {
     nameExprs: ['estimates.customer_name'],
     textExprs: [
+      'estimates.estimate_slug',
       'estimates.customer_name',
       'estimates.customer_phone',
       'estimates.customer_email',
@@ -5319,7 +5320,7 @@ router.get('/', async (req, res, next) => {
           ),
         } : null;
         return {
-          id: e.id, customerName: e.customer_name,
+          id: e.id, estimateSlug: e.estimate_slug || null, customerName: e.customer_name,
           customerId: e.customer_id,
           address: e.address,
           customerEmail: e.customer_email,

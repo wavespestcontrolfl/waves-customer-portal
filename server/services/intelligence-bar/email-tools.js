@@ -62,7 +62,7 @@ Use for: "what came in today?", "morning inbox briefing", "any urgent emails?", 
   },
   {
     name: 'search_emails',
-    description: `Search emails by sender, subject, body content, category, or date range.
+    description: `Search emails by sender, subject, body content, category, or date range. Check is_draft and delivery_status on each row: is_draft=true (delivery_status="draft") means an unsent Gmail draft, never a sent reply.
 Use for: "find the SiteOne invoice from last week", "emails from Henderson", "show me all lead inquiries this month", "any emails about termite"`,
     input_schema: {
       type: 'object',
@@ -79,7 +79,7 @@ Use for: "find the SiteOne invoice from last week", "emails from Henderson", "sh
   },
   {
     name: 'get_email_thread',
-    description: `Get a full email conversation thread. Shows all messages in order with bodies.
+    description: `Get a full email conversation thread. Shows all messages in order with bodies and delivery_status ("received", "sent", or "draft" for unsent Gmail drafts; never report is_draft=true rows as sent replies).
 Use for: "show me the conversation with Henderson", "pull up that SiteOne thread", "what did we say to the customer who asked about lawn care?"`,
     input_schema: {
       type: 'object',
@@ -314,11 +314,15 @@ async function searchEmails({ search, from, category, days_back = 30, has_attach
     if (has_attachment) query = query.where('has_attachments', true);
     if (is_unread) query = query.where('is_read', false);
 
-    const results = await query.select(
+    const rawResults = await query.select(
       'id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name',
       'subject', 'snippet', 'received_at', 'is_read', 'is_starred',
-      'classification', 'has_attachments', 'customer_id', 'auto_action'
+      'classification', 'has_attachments', 'customer_id', 'auto_action', 'label_ids'
     );
+    const results = rawResults.map((row) => ({
+      ...row,
+      ...classifyEmailDeliveryStatus(row.label_ids),
+    }));
 
     return { results, total: results.length };
   } catch (err) {
@@ -337,6 +341,38 @@ async function emailReadTargetFailure(messages, customerIds = []) {
     return { error: 'This email thread is not linked exclusively to the selected task customer. Select the intended thread or correct its customer link.', code: 'target_clarification_required' };
   }
   return null;
+}
+
+function normalizeEmailLabels(labelIds) {
+  if (Array.isArray(labelIds)) {
+    return labelIds.map((l) => String(l || '').trim().toUpperCase()).filter(Boolean);
+  }
+  if (typeof labelIds === 'string' && labelIds.trim()) {
+    const raw = labelIds.trim();
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((l) => String(l || '').trim().toUpperCase()).filter(Boolean);
+      }
+    } catch {
+      return raw
+        .replace(/^\{|\}$/g, '')
+        .split(',')
+        .map((l) => l.replace(/^"|"$/g, '').trim().toUpperCase())
+        .filter(Boolean);
+    }
+  }
+  return [];
+}
+
+function classifyEmailDeliveryStatus(labelIds) {
+  const labels = normalizeEmailLabels(labelIds);
+  const isDraft = labels.includes('DRAFT') && !labels.includes('SENT');
+  let deliveryStatus = 'unknown';
+  if (isDraft) deliveryStatus = 'draft';
+  else if (labels.includes('SENT')) deliveryStatus = 'sent';
+  else if (labels.length > 0) deliveryStatus = 'received';
+  return { is_draft: isDraft, delivery_status: deliveryStatus };
 }
 
 async function getEmailThread({ thread_id, from_name, from_email, subject_search }, customerIds = []) {
@@ -358,7 +394,7 @@ async function getEmailThread({ thread_id, from_name, from_email, subject_search
       .where('gmail_thread_id', threadId)
       .orderBy('received_at', 'asc')
       .select('id', 'from_name', 'from_address', 'to_address', 'subject',
-        'body_text', 'received_at', 'classification', 'has_attachments', 'customer_id');
+        'body_text', 'received_at', 'classification', 'has_attachments', 'customer_id', 'label_ids', 'auto_action');
     const targetFailure = await emailReadTargetFailure(messages, customerIds);
     if (targetFailure) return targetFailure;
 
@@ -370,6 +406,7 @@ async function getEmailThread({ thread_id, from_name, from_email, subject_search
 
     const enriched = messages.map(m => ({
       ...m,
+      ...classifyEmailDeliveryStatus(m.label_ids),
       body_text: (m.body_text || '').substring(0, 2000),
       attachments: attachments.filter(a => a.email_id === m.id),
     }));
@@ -990,4 +1027,4 @@ async function executeEmailTool(toolName, input, actionContext = {}) {
   }
 }
 
-module.exports = { EMAIL_TOOLS, EMAIL_SHARED_TOOLS, executeEmailTool, draftEmailReply, renderedTextForLinkCheck, sendEmailReplyProposalRefusal, replyViaSmsProposalRefusal };
+module.exports = { EMAIL_TOOLS, EMAIL_SHARED_TOOLS, executeEmailTool, draftEmailReply, renderedTextForLinkCheck, sendEmailReplyProposalRefusal, replyViaSmsProposalRefusal, classifyEmailDeliveryStatus };

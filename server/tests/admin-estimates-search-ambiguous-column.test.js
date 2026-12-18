@@ -35,10 +35,17 @@ describe('applyEstimateSearchFilter', () => {
   });
   test('qualifies every searched column to the estimates table', () => {
     const { sql } = applyEstimateSearchFilter(listQuery(), 'Testerson').toSQL().toNative();
+    expect(sql).toContain('estimates.estimate_slug');
     expect(sql).toContain('estimates.customer_name');
     expect(sql).toContain('estimates.customer_phone');
     expect(sql).toContain('estimates.address');
     expect(sql).toContain('estimates.customer_email');
+  });
+
+  test('matches estimate numbers (estimate_slug) on the joined query', () => {
+    const { sql, bindings } = applyEstimateSearchFilter(listQuery(), 'EST-2026-1350').toSQL().toNative();
+    expect(sql).toContain('estimates.estimate_slug');
+    expect(bindings).toContain('%EST-2026-1350%');
   });
 
   test('leaves no bare column reference that technicians could also satisfy', () => {
@@ -51,9 +58,9 @@ describe('applyEstimateSearchFilter', () => {
     expect(sql).not.toMatch(/(?<!estimates\.)\b(address|customer_name|customer_phone)\b/);
   });
 
-  test('searches name, phone, address, email, and digit-normalized phone with the wrapped term', () => {
+  test('searches slug, name, phone, address, email, and digit-normalized phone with the wrapped term', () => {
     const { sql, bindings } = applyEstimateSearchFilter(listQuery(), '5550100').toSQL().toNative();
     expect(sql).toContain('regexp_replace(COALESCE(estimates.customer_phone');
-    expect(bindings.filter((b) => b === '%5550100%')).toHaveLength(5);
+    expect(bindings.filter((b) => b === '%5550100%')).toHaveLength(6);
   });
 });
