@@ -206,6 +206,18 @@ function nonCollectibleBlocker(invoice) {
   return isCollectibleStatus(invoice) ? null : 'invoice_not_collectible';
 }
 const isUnresolvedAttempt = (a) => ['claimed', 'ambiguous'].includes(String(a?.status || '').trim().toLowerCase()) && !a.resolved_at;
+async function attemptSendBlocker(database, invoice, probe, opts) {
+  const attempts = probe ? await database('stripe_invoice_charge_attempts')
+    .where({ invoice_id: invoice.id }).select('id', 'status', 'decline_code', 'resolved_at', 'payment_method_id', 'idempotency_key', 'created_at') : [];
+  if (attempts.some(isUnresolvedAttempt)) return 'reconciliation_pending';
+  if (attempts.some((a) => isScaCode(a?.decline_code))) return 'sca_pending';
+  const { blocked, ownPaymentRows, failedCardRows } = await readPaymentSignals(database, invoice, { liveRiskOnly: true });
+  if (blocked) return 'payment_in_flight';
+  if (!attempts.length) return null;
+  const pmById = await loadPaymentMethodTypes(database, attempts, ownPaymentRows);
+  return (await isSmartRetryStillPending(database, invoice, attempts, failedCardRows, pmById, opts))
+    ? 'smart_retry_pending' : null;
+}
 async function invoiceActiveSendBlocker(database, invoiceOrId, opts) {
   const invoiceId = typeof invoiceOrId === 'string' ? invoiceOrId : invoiceOrId?.id;
   if (!invoiceId) return null;
@@ -214,21 +226,12 @@ async function invoiceActiveSendBlocker(database, invoiceOrId, opts) {
   const statusBlocker = nonCollectibleBlocker(statusRow);
   if (statusBlocker) return statusBlocker;
   const probe = await database('stripe_invoice_charge_attempts').where({ invoice_id: invoiceId }).first('id');
-  if (!probe) return null;
+  if (!probe && !opts?.checkIndependentFences) return null;
   const invoice = await loadInvoiceIfNeeded(database, invoiceOrId);
   const refreshedBlocker = nonCollectibleBlocker(invoice);
   if (refreshedBlocker) return refreshedBlocker;
   if (await hasReconciliationPending(database, invoice.id)) return 'reconciliation_pending';
-  const attempts = await database('stripe_invoice_charge_attempts')
-    .where({ invoice_id: invoice.id }).select('id', 'status', 'decline_code', 'resolved_at', 'payment_method_id', 'idempotency_key', 'created_at');
-  if (attempts.some((a) => isUnresolvedAttempt(a) || isScaCode(a?.decline_code))) {
-    return attempts.some(isUnresolvedAttempt) ? 'reconciliation_pending' : 'sca_pending';
-  }
-  const { blocked, ownPaymentRows, failedCardRows } = await readPaymentSignals(database, invoice, { liveRiskOnly: true });
-  if (blocked) return 'payment_in_flight';
-  const pmById = await loadPaymentMethodTypes(database, attempts, ownPaymentRows);
-  return (await isSmartRetryStillPending(database, invoice, attempts, failedCardRows, pmById, opts))
-    ? 'smart_retry_pending' : null;
+  return attemptSendBlocker(database, invoice, probe, opts);
 }
 async function applyTerminalDeclineHoldRule(trx, invoice, customer, onAutopay, adoption) {
   const run = (fn) => (adoption ? fn(trx) : savepointScope(trx, fn));
@@ -255,7 +258,7 @@ function followupPaymentSendHooks({ invoiceId, channel = 'sms', operatorInitiate
 }
 async function activeSendBlockerAtDispatch(invoiceId, database = defaultDb, { now = new Date() } = {}) {
   try {
-    const blocker = await invoiceActiveSendBlocker(database, invoiceId, { now });
+    const blocker = await invoiceActiveSendBlocker(database, invoiceId, { now, checkIndependentFences: true });
     if (!blocker) return { ok: true };
     if (blocker === 'invoice_not_collectible' || blocker === 'invoice_missing') {
       return { ok: false, code: 'INVOICE_NOT_COLLECTIBLE', reason: `Invoice is not collectible (${blocker})`, retryable: false };

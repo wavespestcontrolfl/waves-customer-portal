@@ -1805,7 +1805,8 @@ const TOUCH_CLAIM_TTL_MS = 10 * 60 * 1000;
 // on the invoice row this claim locks; a difference claims and sends nothing (returns { previewChanged: true }).
 // report (the same caller only): an object fireTouch fills with the per-leg outcomes (touchLegReport); the return value then
 // says what happened: { notClaimed }, { previewChanged } or { legs }. Every other caller passes neither and gets what it got.
-async function isVerificationReminder(row, ownedMicrodeposit) {
+async function isVerificationReminder(row, ownedMicrodeposit, { operatorInitiated = false, preClaimed = false } = {}) {
+  if (operatorInitiated || preClaimed) return false;
   if (ownedMicrodeposit) return true;
   if (!gates.divertMicrodepositDunning || !row?.invoice_stripe_pi) return false;
   if (!await db('stripe_invoice_charge_attempts').where({ invoice_id: row.invoice_id }).first('id')) return false;
@@ -1859,7 +1860,6 @@ function releaseSendNowClaim(row, preClaimed, claimStamp, claimedSeq) {
 // does not go on.
 async function fireStep(row, { operatorInitiated = false, ownedMicrodeposit = false, approved = null, report = null, claim = null } = {}) {
   const { preClaimed, claimStamp } = claimOf(claim);
-  const verificationNudge = await isVerificationReminder(row, ownedMicrodeposit);
   // The cleanup is predicated on OUR stamp: if this send outlives the TTL
   // and another worker replaces the stale claim, an unconditional clear
   // here would release the successor's live claim and let an edit race its
@@ -1869,6 +1869,7 @@ async function fireStep(row, { operatorInitiated = false, ownedMicrodeposit = fa
   let ownedBy = null;
   let previewChanged = false;
   try {
+    const verificationNudge = await isVerificationReminder(row, ownedMicrodeposit, { operatorInitiated, preClaimed });
     // Claim inside a transaction that locks the INVOICE row first.
     // InvoiceService.update locks the same row before re-checking the claim,
     // so Postgres strictly orders an edit against this claim — without a

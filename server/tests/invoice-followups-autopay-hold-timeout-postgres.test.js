@@ -2210,11 +2210,16 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       expect(await activeSendBlockerAtDispatch(statusChanged.invoiceId, mockPg, { now })).toMatchObject({
         ok: false, code: 'INVOICE_NOT_COLLECTIBLE', retryable: false,
       });
-      // Even with ZERO saved-card attempts (e.g. paid on the public pay page after claim), noncollectible status blocks.
+      // Even with ZERO saved-card attempts, paid status OR an independent online/Terminal orphan charge blocks dispatch.
       const zeroAttemptPaid = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
       await mockPg('invoices').where({ id: zeroAttemptPaid.invoiceId }).update({ status: 'paid' });
       expect(await activeSendBlockerAtDispatch(zeroAttemptPaid.invoiceId, mockPg, { now })).toMatchObject({
         ok: false, code: 'INVOICE_NOT_COLLECTIBLE', retryable: false,
+      });
+      const zeroAttemptOrphan = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
+      await mockPg('stripe_orphan_charges').insert({ invoice_id: zeroAttemptOrphan.invoiceId, stripe_payment_intent_id: 'pi_orphan_web', resolved: false });
+      expect(await activeSendBlockerAtDispatch(zeroAttemptOrphan.invoiceId, mockPg, { now })).toMatchObject({
+        ok: false, code: 'INVOICE_PAYMENT_BLOCKED', retryable: true,
       });
 
       // 2c) Ambiguous failed payment superseded by ANOTHER payment clears the fence (mirrors stripe.js),

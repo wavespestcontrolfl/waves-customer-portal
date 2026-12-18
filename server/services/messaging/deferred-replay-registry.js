@@ -129,6 +129,19 @@ function followupReplayIsVerification(meta) {
   return meta?.original_message_type === 'bank_verification_incomplete' || meta?.billingDeliveryCategory === 'payment_issue';
 }
 
+async function followupReplayCollectibleAndUnblocked(meta) {
+  const collectible = await invoiceStillCollectible(meta);
+  if (collectible?.eligible === false) return collectible;
+  if (!meta?.invoice_id || followupReplayIsVerification(meta)) return null;
+  const pay = await require('../autopay-invoice-hold').activeSendBlockerAtDispatch(meta.invoice_id, db);
+  if (pay.ok) return null;
+  return {
+    eligible: false,
+    reason: pay.code === 'INVOICE_NOT_COLLECTIBLE' ? 'invoice-not-collectible' : 'invoice-payment-blocked',
+    ...(pay.retryable ? { retryable: true } : {}),
+  };
+}
+
 // Stage supersession: for the interview stages only, the application must
 // still be at 'interview', and this queued attempt must not have been
 // superseded by a newer attempt of the same stage in the ledger (Codex r7
@@ -540,8 +553,8 @@ const REGISTRY = {
 
   invoice_followup_deferred: {
     async recheck(meta) {
-      const collectible = await invoiceStillCollectible(meta);
-      if (collectible?.eligible === false) return collectible;
+      const blocked = await followupReplayCollectibleAndUnblocked(meta);
+      if (blocked) return blocked;
       // A dispute hold placed after this reminder queued: wait, send after
       // release (the customer is resolved once and reused below).
       let followupCustomerId;
@@ -647,7 +660,10 @@ const REGISTRY = {
     },
     providerPreSendCheck(meta) {
       if (!meta?.invoice_id || followupReplayIsVerification(meta)) return undefined;
-      return ({ database } = {}) => require('../autopay-invoice-hold').activeSendBlockerAtDispatch(meta.invoice_id, database || db);
+      return ({ dbi, database } = {}) => require('../autopay-invoice-hold').activeSendBlockerAtDispatch(
+        meta.invoice_id,
+        (dbi?.isTransaction ? dbi : null) || database || db,
+      );
     },
     durableFinalize: true,
   },

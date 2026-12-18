@@ -543,11 +543,10 @@ async function reconcileMemberAutopayHolds(run, set, claimed) {
   const heldIds = (set.members || []).filter((m) => m.seqStatus === 'autopay_hold').map((m) => String(m.invoice_id));
   if (!heldIds.length) return false;
   try {
-    const { releasedSeqIds, reconciledCount, earliestDueAt } = await Schedule.releaseTerminalDeclineMemberHolds(run.schedule, run.customer, heldIds, {
+    const { releasedSeqIds, reconciledCount } = await Schedule.releaseTerminalDeclineMemberHolds(run.schedule, run.customer, heldIds, {
       claimStamp: run.claimStamp, now: run.now,
     });
     if (releasedSeqIds.length && Array.isArray(claimed?.memberSeqIds)) claimed.memberSeqIds.push(...releasedSeqIds);
-    if (earliestDueAt && earliestDueAt > run.now) run.minNextTouchAt = earliestDueAt;
     return reconciledCount > 0;
   } catch (err) {
     logger.warn(`[customer-dunning] member autopay-hold reconciliation failed for schedule ${run.schedule.id}: ${redactContact(err.message)}`);
@@ -555,14 +554,17 @@ async function reconcileMemberAutopayHolds(run, set, claimed) {
   }
 }
 
-async function deferIfReconciledNotDue(run, set) {
+async function earliestActiveMemberDueAt(run, set) {
   run.rows = null;
   const rows = Schedule.rowsInSet(await memberRows(run), set);
   const dueTimes = rows.map((r) => (r.next_touch_at ? new Date(r.next_touch_at).getTime() : null)).filter(Number.isFinite);
-  if (!dueTimes.length) return false;
-  const earliest = Math.min(...dueTimes);
-  if (earliest <= run.now.getTime()) return false;
-  const target = new Date(Math.max(earliest, Followups.heldTouchFloor(run.now).getTime()));
+  return dueTimes.length ? new Date(Math.min(...dueTimes)) : null;
+}
+
+async function deferIfReconciledNotDue(run, set) {
+  const earliest = await earliestActiveMemberDueAt(run, set);
+  if (!earliest || earliest.getTime() <= run.now.getTime()) return false;
+  const target = new Date(Math.max(earliest.getTime(), Followups.heldTouchFloor(run.now).getTime()));
   await Schedule.deferReconciledSchedule(run.schedule, target, { claimStamp: run.claimStamp });
   return true;
 }
@@ -573,7 +575,11 @@ async function runClaimed(claimed, opts) {
   if (early) return applyDecision(run, early);
   let set = await resolveDunnableSet(run.schedule.customer_id, { now: run.now });
   const reconciled = await reconcileMemberAutopayHolds(run, set, claimed);
-  if (reconciled) set = await resolveDunnableSet(run.schedule.customer_id, { now: run.now });
+  if (reconciled) {
+    set = await resolveDunnableSet(run.schedule.customer_id, { now: run.now });
+    const earliestAll = await earliestActiveMemberDueAt(run, set);
+    if (earliestAll && earliestAll > run.now) run.minNextTouchAt = earliestAll;
+  }
   const stop = await decideAfterSet(run, set);
   if (stop) return applyDecision(run, stop);
   if (reconciled && !run.operatorInitiated && await deferIfReconciledNotDue(run, set)) return outcome('deferred', { reason: 'member_hold_reconciled' });

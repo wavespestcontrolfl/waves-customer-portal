@@ -1966,10 +1966,15 @@ describe('deferred-replay registry', () => {
     expect(changed.reason).toBe('amount-changed');
 
     // Unchanged balance replays; legacy rows without the stamp skip the pin.
-    db.mockReturnValueOnce(firstChain({ id: 'inv-1', status: 'sent', payer_id: null, total: 100, credit_applied: 0 }));
-    db.mockReturnValueOnce(firstChain({ customer_id: 'cust-1' })); // customer read for the dispute-hold recheck
-    const same = await recheckDeferredReplay('invoice_followup_deferred', { invoice_id: 'inv-1', rendered_amount: '100.00' });
-    expect(same.eligible).toBe(true);
+    const paySpy = jest.spyOn(require('../services/autopay-invoice-hold'), 'activeSendBlockerAtDispatch').mockResolvedValueOnce({ ok: true });
+    try {
+      db.mockReturnValueOnce(firstChain({ id: 'inv-1', status: 'sent', payer_id: null, total: 100, credit_applied: 0 }));
+      db.mockReturnValueOnce(firstChain({ customer_id: 'cust-1' })); // customer read for the dispute-hold recheck
+      const same = await recheckDeferredReplay('invoice_followup_deferred', { invoice_id: 'inv-1', rendered_amount: '100.00' });
+      expect(same.eligible).toBe(true);
+    } finally {
+      paySpy.mockRestore();
+    }
   });
 
   test('notice-contact channel pin (r27): an email-only preference flipped overnight suppresses the SMS replay', async () => {
@@ -2132,8 +2137,15 @@ describe('invoice_followup_deferred × collections policy', () => {
     ledger_reservation_key: 'rk-1', followup_sequence_id: 'seq-1',
   };
 
-  beforeEach(() => { jest.clearAllMocks(); });
-  afterEach(() => { delete process.env.GATE_COLLECTIONS_POLICY; });
+  let payBlockerSpy;
+  beforeEach(() => {
+    jest.clearAllMocks();
+    payBlockerSpy = jest.spyOn(require('../services/autopay-invoice-hold'), 'activeSendBlockerAtDispatch').mockResolvedValue({ ok: true });
+  });
+  afterEach(() => {
+    payBlockerSpy?.mockRestore();
+    delete process.env.GATE_COLLECTIONS_POLICY;
+  });
 
   // KEYED metas carry followup_sequence_id, so collectibility does a SECOND
   // read (invoice_followup_sequences) — queue both chains.
@@ -2217,22 +2229,21 @@ describe('invoice_followup_deferred × collections policy', () => {
     expect(requiresDurableFinalize('invoice_followup_deferred')).toBe(true);
   });
 
-  test('providerPreSendCheck enforces live invoice payment blocker on non-verification replays using supplied database handle', async () => {
+  test('recheck and providerPreSendCheck enforce live invoice payment blocker on non-verification replays (including Twilio dbi)', async () => {
     const { deferredProviderPreSendCheck } = require('../services/messaging/deferred-replay-registry');
-    const AutopayInvoiceHold = require('../services/autopay-invoice-hold');
-    const spy = jest.spyOn(AutopayInvoiceHold, 'activeSendBlockerAtDispatch').mockResolvedValueOnce({
+    payBlockerSpy.mockResolvedValue({
       ok: false, code: 'INVOICE_PAYMENT_BLOCKED', reason: 'Invoice payment blocker active (reconciliation_pending)', retryable: true,
     });
-    try {
-      const check = deferredProviderPreSendCheck('invoice_followup_deferred', KEYED);
-      expect(typeof check).toBe('function');
-      const customTrx = { fakeTrx: true };
-      expect(await check({ database: customTrx })).toMatchObject({ ok: false, code: 'INVOICE_PAYMENT_BLOCKED', retryable: true });
-      expect(spy).toHaveBeenCalledWith('inv-1', customTrx);
-      expect(deferredProviderPreSendCheck('invoice_followup_deferred', { ...KEYED, original_message_type: 'bank_verification_incomplete' })).toBeUndefined();
-    } finally {
-      spy.mockRestore();
-    }
+    armKeyedReads();
+    expect(await recheckDeferredReplay('invoice_followup_deferred', KEYED)).toEqual({
+      eligible: false, reason: 'invoice-payment-blocked', retryable: true,
+    });
+    const check = deferredProviderPreSendCheck('invoice_followup_deferred', KEYED);
+    expect(typeof check).toBe('function');
+    const customTrx = { isTransaction: true };
+    expect(await check({ dbi: customTrx })).toMatchObject({ ok: false, code: 'INVOICE_PAYMENT_BLOCKED', retryable: true });
+    expect(payBlockerSpy).toHaveBeenLastCalledWith('inv-1', customTrx);
+    expect(deferredProviderPreSendCheck('invoice_followup_deferred', { ...KEYED, original_message_type: 'bank_verification_incomplete' })).toBeUndefined();
   });
 });
 
