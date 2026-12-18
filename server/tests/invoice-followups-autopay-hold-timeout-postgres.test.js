@@ -65,7 +65,7 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       resolved boolean NOT NULL DEFAULT false, resolved_at timestamptz, resolution_notes text)`);
     await mockPg.raw(`CREATE TABLE payments (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid NOT NULL, payment_method_id uuid, amount numeric, base_amount_cents integer,
-      status text, next_retry_at timestamptz, description text, metadata jsonb, processor text,
+      status text, next_retry_at timestamptz, retry_count integer DEFAULT 0, failure_reason text, description text, metadata jsonb, processor text,
       stripe_charge_id text, stripe_payment_intent_id text, superseded_by_payment_id uuid, created_at timestamptz DEFAULT now())`);
     await mockPg.raw(`CREATE TABLE payment_methods (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid NOT NULL, processor text DEFAULT 'stripe',

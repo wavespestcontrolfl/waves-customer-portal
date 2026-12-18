@@ -994,8 +994,10 @@ async function alertHeld(schedule, reason, now, database) {
   return sent;
 }
 
+const holdFloorOrLater = (now, minNextTouchAt) => { const floor = Followups.heldTouchFloor(now); return minNextTouchAt && minNextTouchAt > floor ? minNextTouchAt : floor; };
+
 /** HELD: retry at the next run; never stale-skipped (A-7, A-15). */
-async function markHeld(schedule, reason, { claimStamp, now = new Date(), database = db }) {
+async function markHeld(schedule, reason, { claimStamp, now = new Date(), minNextTouchAt = null, database = db }) {
   const heldReason = String(reason).slice(0, 80);
   // A new hold starts its clock and its alert over: any transition INTO held from another status (whatever
   // a stale stamp says), or a DIFFERENT reason than the stored one, so an office hold (account credit,
@@ -1010,7 +1012,7 @@ async function markHeld(schedule, reason, { claimStamp, now = new Date(), databa
   const changed = await guardedOpen(database, schedule, claimStamp, CLAIMABLE_STATUSES).update({
     status: 'held', held_reason: heldReason, held_since: since,
     ...(newHold ? { hold_alerted_at: null } : {}),
-    next_touch_at: Followups.heldTouchFloor(now), updated_at: database.fn.now(),
+    next_touch_at: holdFloorOrLater(now, minNextTouchAt), updated_at: database.fn.now(),
   });
   if (Number(changed) === 1) {
     await alertHeld(newHold ? { ...schedule, held_since: since, hold_alerted_at: null } : schedule, String(reason), now, database);
@@ -1047,11 +1049,11 @@ async function markPaused(schedule, reason, { claimStamp, now = new Date(), data
  * day (next_touch_at = the held-touch floor), never parked with no date: a balance that clears
  * meanwhile closes it, and a customer who leaves autopay resumes it. Also re-arms an existing hold.
  */
-async function markAutopayHold(schedule, { claimStamp, now = new Date(), database = db }) {
+async function markAutopayHold(schedule, { claimStamp, now = new Date(), minNextTouchAt = null, database = db }) {
   const changed = await database(TABLE)
     .where({ id: schedule.id, step_index: schedule.step_index, touch_claimed_at: claimStamp })
     .whereIn('status', CLAIMABLE_STATUSES)
-    .update({ status: 'autopay_hold', next_touch_at: Followups.heldTouchFloor(now), updated_at: database.fn.now() });
+    .update({ status: 'autopay_hold', next_touch_at: holdFloorOrLater(now, minNextTouchAt), updated_at: database.fn.now() });
   // The daily revisit re-arms a hold that already stands and must stay quiet: only a row that was NOT already
   // parked starts a hold episode, and a schedule that resumes and parks again is a new one.
   if (Number(changed) === 1 && schedule.status !== 'autopay_hold') await alertAutopayHold(schedule, now);
@@ -1122,15 +1124,16 @@ function memberReleasePatch(seq, invoice, now, claimStamp, trx) {
 // (advisory lock -> claimed schedule -> invoices in sorted id order -> sequence rows).
 async function releaseTerminalDeclineMemberHolds(schedule, customer, invoiceIds, { claimStamp, now = new Date(), database = db } = {}) {
   const sortedIds = [...new Set((invoiceIds || []).map(String))].sort();
-  if (!sortedIds.length) return { releasedSeqIds: [], reconciledCount: 0 };
+  if (!sortedIds.length) return { releasedSeqIds: [], reconciledCount: 0, earliestDueAt: null };
   const AutopayInvoiceHold = require('../autopay-invoice-hold');
   return database.transaction(async (trx) => {
     await takeLock(trx, schedule.customer_id);
     const owned = await guardedOpen(trx, schedule, claimStamp, CLAIMABLE_STATUSES).forUpdate().first('id');
-    if (!owned) return { releasedSeqIds: [], reconciledCount: 0 };
+    if (!owned) return { releasedSeqIds: [], reconciledCount: 0, earliestDueAt: null };
     const invoices = await trx('invoices').whereIn('id', sortedIds).orderBy('id').forUpdate().select('*');
     const releasedSeqIds = [];
     let reconciledCount = 0;
+    let earliestDueAt = null;
     for (const invoice of invoices) {
       if (Followups.isTerminalInvoice(invoice) || Followups.followupArmBlock(invoice)) continue;
       const seq = await trx('invoice_followup_sequences')
@@ -1140,9 +1143,11 @@ async function releaseTerminalDeclineMemberHolds(schedule, customer, invoiceIds,
       const changed = await trx('invoice_followup_sequences').where({ id: seq.id, status: 'autopay_hold' }).update(patch);
       if (Number(changed) !== 1) continue;
       reconciledCount += 1;
-      if (active) releasedSeqIds.push(seq.id);
+      if (!active) continue;
+      releasedSeqIds.push(seq.id);
+      if (patch.next_touch_at && (!earliestDueAt || patch.next_touch_at < earliestDueAt)) earliestDueAt = patch.next_touch_at;
     }
-    return { releasedSeqIds, reconciledCount };
+    return { releasedSeqIds, reconciledCount, earliestDueAt };
   });
 }
 

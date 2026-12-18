@@ -6,6 +6,7 @@ const defaultDb = require('../models/db');
 const logger = require('./logger');
 const { savepointScope } = require('../utils/savepoint-read');
 const { customerOnAutopay, getChargeableAutopayMethod, isBankMethodType, isPaused } = require('./autopay-eligibility');
+const { MAX_RETRY_RUNGS, ATTEMPT_RECOVERY, monthlyAttemptRecovery } = require('./retry-collectibility');
 const { TERMINAL_SCHEDULED_SERVICE_STATUSES } = require('./scheduled-service-statuses');
 const { failedCardSmartRetryLive } = require('../config/feature-gates');
 const {
@@ -110,20 +111,23 @@ async function readPaymentSignals(database, invoice, opts) {
     .where({ customer_id: invoice.customer_id })
     .where(function relevantPayments() {
       this.whereIn('status', ['processing', 'pending'])
-        .orWhere(function pendingRetry() { this.where('status', 'failed').whereNotNull('next_retry_at'); })
+        .orWhere(function pendingRetry() {
+          this.where('status', 'failed').whereNull('superseded_by_payment_id')
+            .whereRaw('COALESCE(retry_count, 0) < ?', [MAX_RETRY_RUNGS]).whereNotNull('next_retry_at');
+        })
         .orWhereRaw("metadata->>'invoice_id' = ?", [invId])
         .orWhereRaw("metadata->>'waves_invoice_id' = ?", [invId]);
       if (invNum) {
         this.orWhereRaw("metadata->>'invoice_id' IS NULL AND metadata->>'waves_invoice_id' IS NULL AND POSITION(? IN LOWER(COALESCE(description, ''))) > 0", [invNum]);
       }
     })
-    .select('id', 'status', 'next_retry_at', 'processor', 'stripe_charge_id', 'stripe_payment_intent_id', 'description', 'metadata', 'created_at', 'superseded_by_payment_id', 'payment_method_id', 'amount', 'base_amount_cents')
+    .select('id', 'status', 'next_retry_at', 'retry_count', 'failure_reason', 'processor', 'stripe_charge_id', 'stripe_payment_intent_id', 'description', 'metadata', 'created_at', 'superseded_by_payment_id', 'payment_method_id', 'amount', 'base_amount_cents')
     .orderBy('created_at', 'asc');
   const ownPaymentRows = [];
   const failedCardRows = [];
   for (const row of rows || []) {
     const status = String(row.status || '').toLowerCase();
-    if (IN_FLIGHT_PAYMENT_STATUSES.has(status) || (status === 'failed' && row.next_retry_at)) {
+    if (IN_FLIGHT_PAYMENT_STATUSES.has(status) || monthlyAttemptRecovery(row) === ATTEMPT_RECOVERY.ARMED) {
       return { blocked: true, ownPaymentRows, failedCardRows };
     }
     if (!invoicePaymentMatches(row, invoice.id, invoice.invoice_number)) continue;
@@ -212,11 +216,14 @@ async function invoiceActiveSendBlocker(database, invoiceOrId, opts) {
   const probe = await database('stripe_invoice_charge_attempts').where({ invoice_id: invoiceId }).first('id');
   if (!probe) return null;
   const invoice = await loadInvoiceIfNeeded(database, invoiceOrId);
+  const refreshedBlocker = nonCollectibleBlocker(invoice);
+  if (refreshedBlocker) return refreshedBlocker;
   if (await hasReconciliationPending(database, invoice.id)) return 'reconciliation_pending';
   const attempts = await database('stripe_invoice_charge_attempts')
     .where({ invoice_id: invoice.id }).select('id', 'status', 'decline_code', 'resolved_at', 'payment_method_id', 'idempotency_key', 'created_at');
-  if (attempts.some(isUnresolvedAttempt)) return 'reconciliation_pending';
-  if (attempts.some((a) => isScaCode(a?.decline_code))) return 'sca_pending';
+  if (attempts.some((a) => isUnresolvedAttempt(a) || isScaCode(a?.decline_code))) {
+    return attempts.some(isUnresolvedAttempt) ? 'reconciliation_pending' : 'sca_pending';
+  }
   const { blocked, ownPaymentRows, failedCardRows } = await readPaymentSignals(database, invoice, { liveRiskOnly: true });
   if (blocked) return 'payment_in_flight';
   const pmById = await loadPaymentMethodTypes(database, attempts, ownPaymentRows);
@@ -238,9 +245,13 @@ async function applyTerminalDeclineHoldRule(trx, invoice, customer, onAutopay, a
     return true;
   }
 }
-function followupPaymentPreSendCheck({ invoiceId, operatorInitiated = false, mdPending = false, defaultDatabase = defaultDb }) {
-  if (operatorInitiated || mdPending) return undefined;
-  return ({ database } = {}) => activeSendBlockerAtDispatch(invoiceId, database || defaultDatabase);
+function followupPaymentSendHooks({ invoiceId, channel = 'sms', operatorInitiated = false, mdPending = false, defaultDatabase = defaultDb }) {
+  if (operatorInitiated || mdPending) return {};
+  const preSendCheck = ({ database } = {}) => activeSendBlockerAtDispatch(invoiceId, database || defaultDatabase);
+  return {
+    preSendCheck,
+    ...(channel === 'sms' ? { providerPreSendCheck: ({ dbi } = {}) => preSendCheck({ database: dbi?.isTransaction ? dbi : undefined }) } : {}),
+  };
 }
 async function activeSendBlockerAtDispatch(invoiceId, database = defaultDb, { now = new Date() } = {}) {
   try {
@@ -330,7 +341,7 @@ function terminalCardDeclineHoldSql(query) {
 }
 
 module.exports = {
-  TERMINAL_DECLINE_CODES, autopayHoldsInvoice, applyTerminalDeclineHoldRule, guardReleasedDeclineBeforeClaim, activeSendBlockerAtDispatch, followupPaymentPreSendCheck,
+  TERMINAL_DECLINE_CODES, autopayHoldsInvoice, applyTerminalDeclineHoldRule, guardReleasedDeclineBeforeClaim, activeSendBlockerAtDispatch, followupPaymentSendHooks,
   invoiceActiveSendBlocker, invoiceHasTerminalSavedCardDecline, invoiceHeldUnderTemporaryPause, autopayHoldsInvoiceSet, terminalCardDeclineHoldSql,
   _test: { allAttemptsAreKnownCardDeclines, invoicePaymentMatches, isBlockingOwnInvoicePayment },
 };

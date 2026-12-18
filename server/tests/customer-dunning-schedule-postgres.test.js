@@ -100,7 +100,7 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
     await app.schema.createTable('payments', (t) => {
       t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()'));
       t.uuid('customer_id'); t.uuid('payment_method_id'); t.decimal('amount', 10, 2); t.integer('base_amount_cents');
-      t.text('status'); t.timestamp('next_retry_at'); t.text('processor');
+      t.text('status'); t.timestamp('next_retry_at'); t.integer('retry_count').defaultTo(0); t.text('failure_reason'); t.text('processor');
       t.text('stripe_charge_id'); t.text('stripe_payment_intent_id'); t.text('description'); t.jsonb('metadata');
       t.uuid('superseded_by_payment_id'); t.timestamp('created_at').defaultTo(app.fn.now());
     });
@@ -944,7 +944,7 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
           [declinedMember.invoiceId, untouchedMember.invoiceId],
           { claimStamp: claim.claimStamp, now: NOW, database: app },
         );
-        expect(released).toEqual({ releasedSeqIds: [declinedMember.seq.id], reconciledCount: 1 });
+        expect(released).toEqual({ releasedSeqIds: [declinedMember.seq.id], reconciledCount: 1, earliestDueAt: expect.any(Date) });
         const declinedSeq = await seqRow(declinedMember.seq.id);
         expect(declinedSeq).toMatchObject({ status: 'active', is_autopay_held: false });
         expect(declinedSeq.touch_claimed_at).not.toBeNull();
@@ -969,7 +969,7 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
         const expOut = await Schedule.releaseTerminalDeclineMemberHolds(
           expClaim.schedule, { id: c }, [expiredMember.invoiceId], { claimStamp: expClaim.claimStamp, now: NOW, database: app },
         );
-        expect(expOut).toEqual({ releasedSeqIds: [], reconciledCount: 1 });
+        expect(expOut).toEqual({ releasedSeqIds: [], reconciledCount: 1, earliestDueAt: null });
         expect(await seqRow(expiredMember.seq.id)).toMatchObject({
           status: 'completed', step_index: Schedule.STEPS.length, is_autopay_held: false, next_touch_at: null, touch_claimed_at: null,
         });

@@ -217,6 +217,7 @@ const FU_EXPECTED_SEND = {
   // are awaited after this rail's own re-read.
   preDispatchCheck: expect.any(Function),
   preSendCheck: expect.any(Function),
+  providerPreSendCheck: expect.any(Function),
 };
 
 const FU_LIVE_SEQ = {

@@ -543,10 +543,11 @@ async function reconcileMemberAutopayHolds(run, set, claimed) {
   const heldIds = (set.members || []).filter((m) => m.seqStatus === 'autopay_hold').map((m) => String(m.invoice_id));
   if (!heldIds.length) return false;
   try {
-    const { releasedSeqIds, reconciledCount } = await Schedule.releaseTerminalDeclineMemberHolds(run.schedule, run.customer, heldIds, {
+    const { releasedSeqIds, reconciledCount, earliestDueAt } = await Schedule.releaseTerminalDeclineMemberHolds(run.schedule, run.customer, heldIds, {
       claimStamp: run.claimStamp, now: run.now,
     });
     if (releasedSeqIds.length && Array.isArray(claimed?.memberSeqIds)) claimed.memberSeqIds.push(...releasedSeqIds);
+    if (earliestDueAt && earliestDueAt > run.now) run.minNextTouchAt = earliestDueAt;
     return reconciledCount > 0;
   } catch (err) {
     logger.warn(`[customer-dunning] member autopay-hold reconciliation failed for schedule ${run.schedule.id}: ${redactContact(err.message)}`);

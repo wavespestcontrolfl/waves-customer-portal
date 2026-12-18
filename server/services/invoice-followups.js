@@ -41,9 +41,10 @@ const { shortenOrPassthrough, invoiceShortCodePrefix } = require('./short-url');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { customerOnAutopay, isBankMethodType } = require('./autopay-eligibility');
 const {
-  autopayHoldsInvoice, applyTerminalDeclineHoldRule, guardReleasedDeclineBeforeClaim, activeSendBlockerAtDispatch, followupPaymentPreSendCheck,
+  autopayHoldsInvoice, applyTerminalDeclineHoldRule, guardReleasedDeclineBeforeClaim, activeSendBlockerAtDispatch, followupPaymentSendHooks,
   invoiceHasTerminalSavedCardDecline, terminalCardDeclineHoldSql,
 } = require('./autopay-invoice-hold');
+const { MAX_RETRY_RUNGS } = require('./retry-collectibility');
 const { publicPortalUrl } = require('../utils/portal-url');
 const EmailTemplateLibrary = require('./email-template-library');
 const { currency } = require('./email-template');
@@ -2093,19 +2094,15 @@ function hasTransientDenial(policyChannels, policyResults) {
 // (Codex #5404 r2 P1).
 const PAYMENT_BLOCKER_CODES = Object.freeze(new Set(['INVOICE_PAYMENT_BLOCKED', 'INVOICE_PAYMENT_CHECK_FAILED']));
 const TRANSIENT_LEG_REASONS = Object.freeze(new Set(['ledger_unavailable', ...PAYMENT_BLOCKER_CODES]));
-function hasTransientLeg({ policyChannels, policyResults, smsSkipReason, emailResult }) {
-  return policyChannels.some((_channel, index) => !verdictAllows(policyResults[index]) && !verdictDurablyDenied(policyResults[index]))
-    || TRANSIENT_LEG_REASONS.has(smsSkipReason) || TRANSIENT_LEG_REASONS.has(emailResult.reason);
-}
-function deferUnsentSmsTouch(row, claimStamp, smsDeferUntil, { operatorInitiated, smsSkipReason, emailResult }) {
-  if (PAYMENT_BLOCKER_CODES.has(smsSkipReason) || PAYMENT_BLOCKER_CODES.has(emailResult?.reason)) {
-    return holdTouchUntilNextDay(row, claimStamp, smsSkipReason || emailResult.reason, { operatorInitiated });
-  }
-  return db('invoice_followup_sequences').where({ id: row.id }).update({
-    updated_at: db.fn.now(),
-    next_touch_at: smsDeferUntil,
-  });
-}
+const hasTransientLeg = ({ policyChannels, policyResults, smsSkipReason, emailResult }) => (
+  policyChannels.some((_channel, index) => !verdictAllows(policyResults[index]) && !verdictDurablyDenied(policyResults[index]))
+  || TRANSIENT_LEG_REASONS.has(smsSkipReason) || TRANSIENT_LEG_REASONS.has(emailResult.reason)
+);
+const deferUnsentSmsTouch = (row, claimStamp, smsDeferUntil, { operatorInitiated, smsSkipReason, emailResult }) => (
+  PAYMENT_BLOCKER_CODES.has(smsSkipReason) || PAYMENT_BLOCKER_CODES.has(emailResult?.reason)
+    ? holdTouchUntilNextDay(row, claimStamp, smsSkipReason || emailResult.reason, { operatorInitiated })
+    : db('invoice_followup_sequences').where({ id: row.id }).update({ updated_at: db.fn.now(), next_touch_at: smsDeferUntil })
+);
 
 // The text body of the reminder (or of the bank-verification nudge that replaces it).
 function reminderSmsBody({ mdPending, ctx, step, row }) {
@@ -2591,7 +2588,7 @@ async function fireTouch(row, { operatorInitiated = false, claimStamp = null, ve
           ...(operatorInitiated ? { operatorInitiated: true } : {}),
           ...(holdExempt ? { holdExempt } : {}),
           preDispatchCheck: followupDispatchCheck(row.invoice_id, bar),
-          preSendCheck: followupPaymentPreSendCheck({ invoiceId: row.invoice_id, operatorInitiated, mdPending, defaultDatabase: db }),
+          ...followupPaymentSendHooks({ invoiceId: row.invoice_id, channel, operatorInitiated, mdPending, defaultDatabase: db }),
         });
       } catch (err) {
         result = err.providerOutcome || { deliveryOutcome: 'uncertain', deferred: true };
@@ -2688,7 +2685,7 @@ async function fireTouch(row, { operatorInitiated = false, claimStamp = null, ve
         // re-read above, and this rail holds no claim a Bill-To writer
         // fences on. Fail-closed, with no lock held across provider I/O.
         preDispatchCheck: followupDispatchCheck(row.invoice_id, bar),
-          preSendCheck: followupPaymentPreSendCheck({ invoiceId: row.invoice_id, operatorInitiated, mdPending, defaultDatabase: db }),
+        ...followupPaymentSendHooks({ invoiceId: row.invoice_id, channel: 'sms', operatorInitiated, mdPending, defaultDatabase: db }),
       }) : null;
       if (sendResult && heldByDisputeHold(sendResult)) {
         // Dispute hold landed after the preflight: nothing was sent and nothing failed. Release the
@@ -3154,6 +3151,8 @@ function staleAutopayHoldClause(query, cutoff, { chargeMode = false, afterOwnCha
       this.select(db.raw('1')).from('payments as r')
         .whereRaw('r.customer_id = s.customer_id')
         .where('r.status', 'failed')
+        .whereNull('r.superseded_by_payment_id')
+        .whereRaw('COALESCE(r.retry_count, 0) < ?', [MAX_RETRY_RUNGS])
         .whereNotNull('r.next_retry_at');
     })
     .whereNotExists(function noActivePaymentPlan() {
