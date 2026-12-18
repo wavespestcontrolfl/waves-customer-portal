@@ -1528,6 +1528,29 @@ function useInboxPosition({ outlet, place, inboxReady, smsView, smsLoadedScope, 
   return { rememberList, showInboxBooking, compact };
 }
 
+function requestInboxPreview(params, allowed, options, firstLoad) {
+  if (!allowed || params.has("search") || params.get("page") !== "1" || options.append
+    || options.returnPages > 1 || !(firstLoad || options.open)) return false;
+  params.set("view", "inbox");
+  if (options.open) params.set("expandId", options.open.id);
+  return true;
+}
+
+function usePhoneInbox(outlet, location, view, rows) {
+  const list = useRef(null);
+  list.current = {
+    enabled: outlet?.phoneLists && outlet.user?.role === "admin" && !location.search
+      && !location.hash && view === "threads",
+    previewsOnly: rows.length > 0 && rows.every((row) => row.inboxPreview),
+  };
+  return list;
+}
+
+function unpackInboxPage(result, preview) {
+  return preview && Array.isArray(result?.inboxRows)
+    ? { ...result, messages: result.inboxRows } : result;
+}
+
 export function SmsTab({
   active,
   customer = null,
@@ -1553,7 +1576,10 @@ export function SmsTab({
   // no re-check of the sender's route, so a technician login only sends now.
   const smsIsTechnicianRole = smsOutletContext?.user?.role === "technician";
   const navigate = useNavigate();
-  const [messages, setMessages] = useState([]);
+  const [inboxRows, setMessages] = useState([]);
+  const messages = useMemo(() => inboxRows.filter((m) => !m.inboxPreview), [inboxRows]);
+  const [opening, setOpening] = useState(null);
+  const [readyToOpen, setReadyToOpen] = useState(null);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(!customer);
   const [smsLoadError, setSmsLoadError] = useState("");
@@ -1691,6 +1717,7 @@ export function SmsTab({
 
   // Threading
   const [smsView, setSmsView] = useState("threads");
+  const phoneInbox = usePhoneInbox(smsOutletContext, location, smsView, inboxRows);
   const [activeThread, setActiveThread] = useState(null);
   const returnToThreads = useCallback(() => {
     setSmsView("threads");
@@ -1853,6 +1880,8 @@ export function SmsTab({
     smsRequestRef.current?.abort();
     const controller = new AbortController();
     smsRequestRef.current = controller;
+    setOpening(options.open || null);
+    setReadyToOpen(null);
     setSmsRefreshing(true);
     const requestSeq = ++smsLoadSeqRef.current;
     const readSeqAtStart = readCommitSeqRef.current;
@@ -1862,6 +1891,8 @@ export function SmsTab({
     });
     if (normalizedSearch) params.set("search", normalizedSearch);
     if (requestedStatusFilter === "unanswered") params.set("needsResponse", "true");
+    const preview = requestInboxPreview(params, phoneInbox.current.enabled && requestedStatusFilter === "all",
+      options, smsLoadedSearchRef.current == null || (options.background && phoneInbox.current.previewsOnly));
     const logUrl = `/admin/communications/log?${params.toString()}`;
     const refreshesLoadedDataset = options.refresh
       && smsLoadedSearchRef.current === normalizedSearch
@@ -1934,7 +1965,8 @@ export function SmsTab({
       options.background ? null : adminFetch("/admin/communications/blocked-numbers", { signal: controller.signal }),
     ]).then(([logResult, blockedResult]) => {
       if (controller.signal.aborted || !isCurrent()) return;
-      const logData = logResult.status === "fulfilled" ? logResult.value : null;
+      const result = logResult.status === "fulfilled" ? logResult.value : null;
+      const logData = unpackInboxPage(result, preview);
       if (Array.isArray(logData?.messages) && !logData.error) {
         const retainHistory = refreshesLoadedDataset && requestedStatusFilter !== "unanswered";
         // Reads confirmed after this load started still hold on its rows.
@@ -1943,7 +1975,10 @@ export function SmsTab({
         const loaded = laterReads.length
           ? logData.messages.map((m) => (!m.isRead && laterReads.some((read) => pendingReadCovers(read.pending, m)) ? { ...m, isRead: true } : m))
           : logData.messages;
-        setMessages((prev) => append || retainHistory ? mergeSmsMessages(prev, loaded, { reconcileHousehold: !append }) : loaded);
+        setMessages((prev) => append || retainHistory
+          ? mergeSmsMessages(prev.filter((m) => !m.inboxPreview), loaded, { reconcileHousehold: !append })
+          : loaded);
+        if (options.open) setReadyToOpen(options.open);
         if (refreshesLoadedDataset && requestedStatusFilter === "unanswered" && !append) {
           const openPhone = activeThreadRef.current?.contactPhone;
           const openKey = openPhone ? smsThreadKey(openPhone) : "";
@@ -1975,6 +2010,7 @@ export function SmsTab({
     }).finally(() => {
       if (smsRequestRef.current !== controller) return;
       smsRequestRef.current = null;
+      setOpening(null);
       setSmsRefreshing(false);
     });
   }, [customer?.id]);
@@ -2168,7 +2204,7 @@ export function SmsTab({
     if (bulkReadBusy) return;
     // The cutoff comes from the whole list only, never from search or Unanswered results still on screen.
     if (smsLoadedSearchRef.current !== "" || smsLoadedStatusFilterRef.current === "unanswered") return;
-    const readBefore = newestCreatedAt(messages);
+    const readBefore = newestCreatedAt(inboxRows);
     if (!readBefore) return;
     startListRead({ all: true, readBefore, blockedKeys: blocked, label: "Marked all texts read" });
   };
@@ -3482,7 +3518,7 @@ export function SmsTab({
 
   const threads = useMemo(() => {
     const threadMap = {};
-    const sorted = [...messages].sort(
+    const sorted = [...inboxRows].sort(
       (a, b) => new Date(a.createdAt) - new Date(b.createdAt),
     );
     const allNums = new Set(KNOWN_WAVES_NUMBERS);
@@ -3517,7 +3553,7 @@ export function SmsTab({
       applyMessageTriageFields(thread, m);
       if (ourNumber && allNums.has(ourNumber)) thread.ourNumber = ourNumber;
       thread.lastMessage =
-        m.body ||
+        m.previewText || m.body ||
         (Array.isArray(m.media) && m.media.length
           ? `${m.media.length} photo${m.media.length === 1 ? "" : "s"}`
           : "");
@@ -3539,13 +3575,14 @@ export function SmsTab({
       (a, b) => new Date(b.lastTimestamp) - new Date(a.lastTimestamp),
     );
     return orderVisibleSmsThreads(threadList, blocked, smsThreadKey);
-  }, [messages, blocked, hiddenReads]);
+  }, [inboxRows, blocked, hiddenReads]);
+  const completeThreads = useMemo(() => threads.filter((t) => !t.messages.some((m) => m.inboxPreview)), [threads]);
 
   const { triageBusyKey, handleTriageThread } = useSmsInboxTriage({ adminFetch, smsThreadKey, newestCreatedAt, setMessages, setListReadError, notifyUnreadChanged });
 
   useEffect(() => {
     if (!activeThread) return;
-    const nextThread = threads.find(
+    const nextThread = completeThreads.find(
       (t) => smsThreadKey(t.contactPhone) === smsThreadKey(activeThread.contactPhone),
     );
     if (nextThread && nextThread !== activeThread) {
@@ -3556,7 +3593,7 @@ export function SmsTab({
       setActiveThread(null);
       setSmsView("threads");
     }
-  }, [threads, activeThread?.contactPhone, statusFilter, smsHasMore]);
+  }, [completeThreads, activeThread?.contactPhone, statusFilter, smsHasMore]);
 
   // Deep-link from a notification: /admin/communications?thread=<customerId>
   // (a known sender; the sms_reply bell carries the customer id as its thread
@@ -3584,8 +3621,8 @@ export function SmsTab({
     const hasAnchor = (t) => t.messages.some((m) => m.twilioSid === messageSid);
     // The thread that holds the alerted message wins over the customer's
     // newest thread (a customer can text from more than one number).
-    const loaded = (messageSid && threads.find((t) => ofCustomer(t) && hasAnchor(t)))
-      || (threadCustomerId && threads.find(ofCustomer));
+    const loaded = (messageSid && completeThreads.find((t) => ofCustomer(t) && hasAnchor(t)))
+      || (threadCustomerId && completeThreads.find(ofCustomer));
     if (loaded && (!messageSid || hasAnchor(loaded))) {
       setDeepLinkThreadKey(smsThreadKey(loaded.contactPhone));
       return;
@@ -3606,7 +3643,7 @@ export function SmsTab({
           : loaded ? smsThreadKey(loaded.contactPhone) : smsMessageThreadKey(data.messages[0]));
       })
       .catch(() => { if (loaded) setDeepLinkThreadKey(smsThreadKey(loaded.contactPhone)); }); // the list is still there
-  }, [active, customer, loading, threads, location.key, location.state]);
+  }, [active, customer, loading, completeThreads, location.key, location.state]);
   // Open the thread once it is among the loaded ones, and bring the message
   // the alert was about (?message=<sid>) into view and briefly mark it; with
   // no sid, or one not in the thread, the newest message.
@@ -3614,7 +3651,7 @@ export function SmsTab({
   const [highlightMessageId, setHighlightMessageId] = useState(null);
   useEffect(() => {
     if (!deepLinkThreadKey) return;
-    const match = threads.find((t) => smsThreadKey(t.contactPhone) === deepLinkThreadKey);
+    const match = completeThreads.find((t) => smsThreadKey(t.contactPhone) === deepLinkThreadKey);
     if (!match) return;
     setDeepLinkThreadKey(null);
     const openedThread = { ...match };
@@ -3630,7 +3667,7 @@ export function SmsTab({
     // Opening reads the thread now, so a waiting list read of it can no longer be undone: send it.
     if (openedThread.messages.some((m) => pendingReadCovers(pendingReadRef.current, m))) void commitPendingReadRef.current();
     markMessagesRead(openedThread);
-  }, [deepLinkThreadKey, threads, markMessagesRead]);
+  }, [deepLinkThreadKey, completeThreads, markMessagesRead]);
   useEffect(() => {
     if (!scrollTargetRef.current || smsView !== "conversation" || !activeThread) return;
     document.getElementById(`sms-message-${scrollTargetRef.current}`)?.scrollIntoView?.({ block: "center", behavior: "instant" });
@@ -3774,7 +3811,9 @@ export function SmsTab({
     if (smsLoadingMore || !smsHasMore) return;
     setSmsLoadingMore(true);
     try {
-      await loadData(smsSearch.trim(), { page: smsPage + 1, append: true });
+      await loadData(smsSearch.trim(), inboxRows.some((m) => m.inboxPreview)
+        ? { returnPages: smsPage + 1 }
+        : { page: smsPage + 1, append: true });
     } finally {
       setSmsLoadingMore(false);
     }
@@ -3799,6 +3838,39 @@ export function SmsTab({
     outlet: smsOutletContext, place, inboxReady, smsView, smsLoadedScope, smsSearch, statusFilter, smsPage,
   });
   useTabReady("communications", inboxReady);
+
+  function openConversation(thread) {
+    const openedThread = { ...thread };
+    scrollTargetRef.current = phoneReadingTarget(openedThread, compact);
+    setActiveThread(openedThread);
+    setSmsView("conversation");
+    selectSmsRecipient(thread.contactPhone, thread.ourNumber, thread.customerId);
+    if (openedThread.messages.some((m) => pendingReadCovers(pendingReadRef.current, m))) void commitPendingReadRef.current();
+    markMessagesRead(openedThread);
+  }
+
+  useEffect(() => {
+    if (!readyToOpen) return;
+    setReadyToOpen(null);
+    if (!active || sending || uploading || hearing || location.key !== readyToOpen.route || smsView !== "threads") return;
+    const match = completeThreads.find((t) => smsThreadKey(t.contactPhone) === readyToOpen.key
+      && t.messages.some((m) => m.id === readyToOpen.id));
+    if (match) openConversation(match);
+    else setSmsLoadError("This conversation changed. Refresh the inbox and try again.");
+  }, [readyToOpen]);
+
+  if (opening || readyToOpen) {
+    return (
+      <div className="space-y-3">
+        <Button variant="secondary" onClick={() => {
+          smsRequestRef.current?.abort();
+          setOpening(null);
+          setReadyToOpen(null);
+        }}>Back to conversations</Button>
+        <PhoneListLoading>Opening conversation…</PhoneListLoading>
+      </div>
+    );
+  }
   if (loading) {
     return (
       <PhoneListPreview place={place}>
@@ -4579,7 +4651,7 @@ export function SmsTab({
             onClick={() => {
               setSmsView("log");
               setActiveThread(null);
-              if (statusFilterRef.current === "unanswered") {
+              if (statusFilterRef.current === "unanswered" || inboxRows.some((m) => m.inboxPreview)) {
                 statusFilterRef.current = "all";
                 setStatusFilter("all");
                 void loadData(smsSearchRef.current, { statusFilter: "all" });
@@ -4649,7 +4721,7 @@ export function SmsTab({
       ) : smsView === "threads" ? (
         <Card className="p-5">
           {" "}
-          <ConversationFilters count={filteredThreads.length} hasMessages={messages.length > 0}
+          <ConversationFilters count={filteredThreads.length} hasMessages={inboxRows.length > 0}
             smsIsTechnicianRole={smsIsTechnicianRole} smsSearch={smsSearch} smsFilter={smsFilter}
             statusFilter={statusFilter} smsLoadedScope={smsLoadedScope} chipCounts={chipCounts}
             markAllReadFromList={markAllReadFromList} bulkReadBusy={bulkReadBusy} listReadError={listReadError}
@@ -4677,13 +4749,10 @@ export function SmsTab({
                       onClick={() => {
                         if (sending || uploading || hearing) return;
                         rememberList();
-                        const openedThread = { ...t };
-                        scrollTargetRef.current = phoneReadingTarget(openedThread, compact);
-                        setActiveThread(openedThread);
-                        setSmsView("conversation");
-                        selectSmsRecipient(t.contactPhone, t.ourNumber, t.customerId);
-                        if (openedThread.messages.some((m) => pendingReadCovers(pendingReadRef.current, m))) void commitPendingReadRef.current();
-                        markMessagesRead(openedThread);
+                        if (!completeThreads.includes(t)) {
+                          const open = { id: t.messages[0].id, key: smsThreadKey(t.contactPhone), route: location.key };
+                          void loadData(smsSearchRef.current, { open });
+                        } else openConversation(t);
                       }}
                       className={cn(
                         "staff-inbox-row w-full text-left px-3.5 py-3.5 md:py-3 border-b border-hairline border-zinc-200 flex items-center gap-3 cursor-pointer",

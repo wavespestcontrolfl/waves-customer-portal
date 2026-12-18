@@ -221,6 +221,20 @@ function RouteShortcuts({ focus, unread, services, owesCompletion, onReviewVisit
   );
 }
 
+export function PendingDayControls({ date, onShiftDay, onToday }) {
+  return (
+    <div className="route-date-controls">
+      <button type="button" aria-label="Previous day" onClick={() => onShiftDay(-1)}><ChevronLeft aria-hidden="true" size={21} /></button>
+      <button type="button" className="route-calendar" onClick={onToday} aria-label="Go to today">
+        <CalendarDays aria-hidden="true" size={19} />
+        <span>{formatETDateOnly(date, { weekday: 'short', month: 'short', day: 'numeric' })}</span>
+        Today
+      </button>
+      <button type="button" aria-label="Next day" onClick={() => onShiftDay(1)}><ChevronRight aria-hidden="true" size={21} /></button>
+    </div>
+  );
+}
+
 export default function RouteFocus({ children, ...props }) {
   const [expanded, setExpanded] = useState(false);
   const focus = selectRouteFocus(props);

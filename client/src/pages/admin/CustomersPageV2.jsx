@@ -1,3 +1,4 @@
+import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
@@ -36,8 +37,8 @@ import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 // - Quick-add (POST /admin/customers) — phone duplicate check returns
 //   409. Confirm the modal surfaces the conflict cleanly with a
 //   "merge with existing?" path or a clear error.
-import { Suspense, useState, useEffect, useRef, useId } from "react";
-import { useLocation, useSearchParams, useNavigate } from "react-router-dom";
+import { Fragment, Suspense, useState, useEffect, useRef, useId } from "react";
+import { useLocation, useSearchParams, useNavigate, useOutletContext } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminTableViews } from "../../hooks/useAdminTableViews";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
@@ -1026,7 +1027,17 @@ function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin }) 
   );
 }
 
+function PhoneListOptions({ children }) {
+  return (
+    <details className="customer-list-options">
+      <summary className="u-focus-ring">List options</summary>
+      <div className="flex flex-wrap items-end gap-2 py-2">{children}</div>
+    </details>
+  );
+}
+
 function CustomerDirectoryToolbar({
+  isMobile,
   enabled,
   search,
   onSearchChange,
@@ -1079,6 +1090,7 @@ function CustomerDirectoryToolbar({
     );
   }
 
+  const Options = isMobile ? PhoneListOptions : Fragment;
   return (
     <div className="mb-4">
       <TableToolbar
@@ -1090,6 +1102,7 @@ function CustomerDirectoryToolbar({
         canReset={Boolean(search.trim()) || activeFilterCount > 0}
       >
         {filterButton}
+        <Options>
         <Field label="Sort" className="w-40">
           <Select
             aria-label="Customers sort"
@@ -1115,6 +1128,7 @@ function CustomerDirectoryToolbar({
             onApply={onApplySavedView}
           />
         )}
+        </Options>
       </TableToolbar>
     </div>
   );
@@ -1250,7 +1264,24 @@ function customerSortValue(customer, key) {
   return (customer[key] || "").toString().toLowerCase();
 }
 
+function DirectoryPreview({ place, customers, search }) {
+  const term = search.trim().toLowerCase();
+  const digits = term.replace(/\D/g, "");
+  const matches = term && !place ? customers.filter((c) =>
+    [c.firstName, c.lastName].join(" ").toLowerCase().includes(term)
+      || (digits.length >= 3 && String(c.phone || "").replace(/\D/g, "").includes(digits))
+  ).slice(0, 5).map((c) => ({ id: c.id, name: [c.firstName, c.lastName].join(" ") })) : [];
+  const status = place ? "Updating customers…" : term ? "Searching customers…" : "Loading customers…";
+  const preview = place || (matches.length ? { rows: matches, options: {} } : null);
+  return (
+    <PhoneListPreview place={preview} status={status} fallbackName="Customer">
+      <PhoneListLoading>{status}</PhoneListLoading>
+    </PhoneListPreview>
+  );
+}
+
 function CustomerDirectoryView({
+  preview,
   view,
   totalCustomers,
   approximateCount,
@@ -1304,6 +1335,7 @@ function CustomerDirectoryView({
           />
         )}
         {" "}
+        {preview || <>
         <div className="u-nums text-ui-caption text-ink-tertiary text-right mb-3 mt-3">
           {approximateCount > 0
             ? `${totalCustomers} exact · ${approximateCount} suggestion${approximateCount !== 1 ? "s" : ""}`
@@ -1396,6 +1428,7 @@ function CustomerDirectoryView({
                     return (
                       <div
                         data-customer-id={c.id}
+                        data-place-id={c.id} data-place-name={[c.firstName, c.lastName].filter(Boolean).join(" ")}
                         className="bg-white border-hairline border-zinc-200 rounded-sm px-3 flex items-center gap-3"
                         style={{ height: 64 }}
                       >
@@ -1628,6 +1661,7 @@ function CustomerDirectoryView({
             </Button>{" "}
           </div>
         )}
+        </>}
       </>
     )
   );
@@ -2123,9 +2157,16 @@ function navigationDiscardsDraft(current, target, { draftActive, isAdmin }) {
 // page has never heard of, …).
 const ELSEWHERE_PATHNAME = "elsewhere";
 
-function useDirectoryScroll(options) {
-  useTabReady("customers", options.active, options.ready);
-  useAdminTableScroll(options);
+function useDirectoryScroll(options, { outlet, savedList, tableState, query, pending, view, loading, editingId, customers }) {
+  const ready = !pending && options.ready;
+  useTabReady("customers", options.active, ready);
+  useAdminTableScroll({ ...options, ready });
+  const place = savedList?.options.query === query ? savedList : null;
+  usePhoneListPosition(outlet, "customers", place, options.active && ready, { query, tableState });
+  return {
+    initialLoad: !pending && view !== "pipeline" && loading,
+    preview: pending && !editingId && <DirectoryPreview place={place} customers={customers} search={tableState.search} />,
+  };
 }
 
 export default function CustomersPageV2() {
@@ -2138,6 +2179,7 @@ export default function CustomersPageV2() {
   const [pipelineLoading, setPipelineLoading] = useState(false);
   const [pipelineError, setPipelineError] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [settledQuery, setSettledQuery] = useState(null);
   const [error, setError] = useState(null);
   // Map only: a page after the first failed; the rows read so far stay shown.
   const [mapPartialError, setMapPartialError] = useState(null);
@@ -2183,6 +2225,10 @@ export default function CustomersPageV2() {
     explicitHealthRisk,
     explicitHomeNotes,
   } = customerTableMode(searchParams, customerRoute);
+  const directoryActive = view === "directory" && !selected360Id && !isNewCustomerRoute;
+  const context = useOutletContext();
+  const outlet = location.search ? null : context;
+  const savedList = usePhoneListReturn(outlet, "customers", directoryActive);
   const customerProfileRoute = customerRoute.comms
     ? { initialTab: "comms", tabKey: location.key }
     : CUSTOMER_OVERVIEW_ROUTE;
@@ -2192,7 +2238,7 @@ export default function CustomersPageV2() {
     defaults: CUSTOMER_TABLE_VIEW_DEFAULTS,
     normalize: normalizeCustomerTableViewState,
     initialState: (loaded) => {
-      let next = loaded;
+      let next = savedList?.options.tableState ?? loaded;
       if (explicitHealthRisk) {
         const changed = next.healthFilters.healthRisk !== explicitHealthRisk;
         next = {
@@ -2298,14 +2344,7 @@ export default function CustomersPageV2() {
     setSearchParams(nextParams);
   };
 
-  // The URL is the sole owner of view and selection, including back/forward
-  // and links opened while this page remains mounted.
-  // True once the first customer fetch has resolved. Gates the full-page
-  // "Loading customers…" screen so it only shows on initial load — never on
-  // a search/filter refetch. Without this, narrowing a search to zero
-  // results (customers.length === 0) made the next keystroke swap the whole
-  // page for the loading screen, unmounting the search input and dropping
-  // keyboard focus mid-type.
+  // A refetch must never unmount the search field, even after zero results.
   const hasLoadedRef = useRef(false);
 
   const openAddCustomer = (preset = null) => {
@@ -2562,6 +2601,7 @@ export default function CustomersPageV2() {
           setPage(responseTotalPages);
           return;
         }
+        setSettledQuery(customerQueryKey);
         hasLoadedRef.current = true;
         setCustomers(Array.isArray(data) ? data : data.customers || []);
         setMapPartialError(data.partialError || null);
@@ -2578,6 +2618,7 @@ export default function CustomersPageV2() {
         setTotalCustomers(0);
         setApproximateCount(0);
         setTotalPages(1);
+        setSettledQuery(customerQueryKey);
         setError(e);
         setLoading(false);
       });
@@ -2689,8 +2730,16 @@ export default function CustomersPageV2() {
       // Restored Directory state owns its first requested page. Non-directory
       // views keep their existing single-batch page-one contract.
       loadCustomers(view === "directory" ? page : 1);
-    }, view === "directory" && loadSeqRef.current === 0 ? 0 : 300);
-    return () => clearTimeout(t);
+    }, view === "directory" && loadSeqRef.current === 0 ? 0 : isMobile && view === "directory" ? 160 : 300);
+    return () => {
+      clearTimeout(t);
+      // Invalidate the old result as soon as the query changes, including
+      // the interval before the replacement request starts.
+      if (loadAbortRef.current) {
+        loadSeqRef.current += 1;
+        loadAbortRef.current.abort();
+      }
+    };
   }, [customerQueryKey]);
 
   const handleSort = (key) => {
@@ -2703,14 +2752,18 @@ export default function CustomersPageV2() {
     }));
   };
 
-  useDirectoryScroll({
+  const directory = useDirectoryScroll({
     enabled: savedViewController.available,
-    active: view === "directory" && !selected360Id && !isNewCustomerRoute,
+    active: directoryActive,
     ready: !loading && !error,
     scope: savedViewController.storageKey,
     scrollTop: tableState.scrollTop,
     onScroll: (value) => setTableState((current) => ({ ...current, scrollTop: value })),
     resetKey: JSON.stringify([customerQueryKey, page]),
+  }, {
+    outlet, savedList, tableState, query: customerQueryKey, view, editingId, customers,
+    pending: isMobile && directoryActive && settledQuery !== customerQueryKey,
+    loading: loading && !hasLoadedRef.current,
   });
 
   const handleDeleteCustomer = async (customerId, customerName) => {
@@ -2767,7 +2820,7 @@ export default function CustomersPageV2() {
     });
   }
 
-  if (view !== "pipeline" && loading && !hasLoadedRef.current) {
+  if (directory.initialLoad) {
     return (
       <div className="p-16 text-center text-ui-body text-ink-secondary">
         Loading customers…
@@ -2905,6 +2958,7 @@ export default function CustomersPageV2() {
       />
       {view === "directory" && (
         <CustomerDirectoryToolbar
+          isMobile={isMobile}
           enabled={tableControlsEnabled}
           search={search}
           onSearchChange={setSearch}
@@ -2973,6 +3027,7 @@ export default function CustomersPageV2() {
       </div>
       {/* ======================= DIRECTORY ======================= */}
       <CustomerDirectoryView
+        preview={directory.preview}
         view={view}
         totalCustomers={totalCustomers}
         approximateCount={approximateCount}
