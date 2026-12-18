@@ -2266,11 +2266,7 @@ const ReviewService = {
       const effectivePlan = composerSvc.applyComposerPlanOverrides(resolved.plan, { reviewChannel, reviewFollowupCount });
       const { firstTouchAt, timingReason } = resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType, plan: effectivePlan, isBackfill });
       const result = await this.startReviewSequence({
-        customerId,
-        serviceRecordId,
-        scheduledServiceId,
-        serviceType: svcType,
-        techName: tName,
+        customerId, serviceRecordId, scheduledServiceId, serviceType: svcType, techName: tName,
         startedBy: "post_service",
         firstTouchAt,
         plan: effectivePlan,
@@ -6922,7 +6918,7 @@ const ReviewService = {
    * started_at carries the intended firstTouchAt; completed_at records the
    * parking time for the 24h age cap. Write failures propagate.
    */
-  async _parkDeferredFinal({ customerId, customer, plan, locationId, serviceType, techName, serviceRecordId, scheduledServiceId, startedBy, firstTouchAt, seriesFinal, customerRequested = null, askContext = null, decision = null }) {
+  async _parkDeferredFinal({ customerId, customer, plan, locationId, serviceType, techName, serviceRecordId, scheduledServiceId, startedBy, firstTouchAt, seriesFinal, customerRequested = null, askContext, decision = null }) {
     const existingPark = await db("review_sequences")
       .where({ customer_id: customerId })
       .whereIn("status", ["deferred", "redeeming"])
@@ -7923,8 +7919,7 @@ const ReviewService = {
           scheduledServiceId: row.scheduled_service_id,
           firstTouchAt: row.started_at ? new Date(row.started_at) : null,
           seriesFinal: row.series_final === true,
-          customerRequested: parseDecision(row.customer_requested),
-          askContext: parseDecision(row.ask_context),
+          customerRequested: parseDecision(row.customer_requested), askContext: parseDecision(row.ask_context),
           decision: parkedReason ? sequenceDecision({ reason: parkedReason, plannedAt: parkedAtISO, nextEvalAt: parkedAtISO }) : null,
         });
       } catch (err) {
