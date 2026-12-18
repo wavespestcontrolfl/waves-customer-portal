@@ -13,7 +13,7 @@ const unanswered = require('../services/sms-unanswered-reply');
 
 function makeQuery(result) {
   const q = {};
-  const chain = ['from', 'join', 'leftJoin', 'where', 'whereIn', 'whereNot', 'whereNull', 'whereNotNull', 'whereRaw', 'orWhere', 'orWhereRaw', 'whereNotExists', 'orWhereExists', 'modify', 'orderBy', 'limit', 'select', 'onConflict', 'ignore', 'returning', 'forUpdate', 'insert', 'update'];
+  const chain = ['from', 'join', 'leftJoin', 'where', 'whereIn', 'whereNotIn', 'whereNot', 'whereNull', 'whereNotNull', 'whereRaw', 'orWhere', 'orWhereRaw', 'whereNotExists', 'orWhereExists', 'groupBy', 'modify', 'orderBy', 'limit', 'select', 'onConflict', 'ignore', 'returning', 'forUpdate', 'insert', 'update'];
   for (const m of chain) {
     q[m] = jest.fn((arg) => { if (typeof arg === 'function') arg.call(q, q); return q; });
   }
@@ -247,5 +247,207 @@ describe('sms-unanswered-reply Dec 14 cleanup guards & shadow log-only mode', ()
       snapshot: {},
     });
     expect(res).toEqual({ recorded: false, reason: 'backstop_not_clear' });
+  });
+
+  test('shadow mode logs candidates during warmup-only judge backstop (0 unsafe, <30 judged), records judge_backstop_warmup, and NEVER calls live send', async () => {
+    process.env.GATE_SMS_UNANSWERED_REPLY = 'shadow';
+    jest.spyOn(autoSend, 'pinDraftVoiceProfile').mockResolvedValue({ version: '102', reason: null });
+    jest.spyOn(autoSend, 'hasActiveAutoSendClaim').mockResolvedValue(false);
+    jest.spyOn(suggest, 'threadHasLiveAnswer').mockResolvedValue(false);
+    jest.spyOn(graduation, 'resolveCohortVersions').mockReturnValue(['house_voice_v12_real_answers116n+ev']);
+    jest.spyOn(graduation, 'evaluateJudgeBackstop').mockResolvedValue({
+      clear: false,
+      warmupOnly: true,
+      blockers: ['Needs 30 more live judged drafts for the safety backstop (0/30).'],
+      judge: { judged: 0, recentUnsafe: 0 },
+    });
+    const claimSpy = jest.spyOn(autoSend, 'claimAutoSend');
+    const inserted = [];
+    const tableQueues = {
+      customers: [makeQuery([{ id: 'c1', phone: '+12025550101', active: true }])],
+      sms_log: [makeQuery(null), makeQuery(null)],
+      call_log: [makeQuery(null)],
+      agent_decisions: [(() => {
+        const q = makeQuery([{ id: 'sh-warmup-1' }]);
+        q.insert = jest.fn((payload) => { inserted.push(payload); return q; });
+        return q;
+      })()],
+    };
+    const noAccountChanges = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`c${i}`, false]));
+    db.raw = jest.fn((sql) => (String(sql).startsWith('SELECT EXISTS') ? Promise.resolve({ rows: [noAccountChanges] }) : sql));
+    db.mockImplementation((table) => {
+      const list = tableQueues[String(table).split(' ')[0]];
+      return (list && list.length) ? list.shift() : makeQuery(null);
+    });
+
+    const res = await unanswered.recordShadowCandidate({
+      row: {
+        draft_id: 'd-warm', customer_id: 'c1', sms_log_id: 's-warm',
+        detected_intent: 'general_customer_sms_needs_review', confidence: 0.9,
+        suggested_message: 'Your next visit is Thursday.',
+        inbound_from_phone: '+12025550101', inbound_to_phone: '+19413521572',
+        draft_created_at: '2026-12-17T15:05:00Z', model: 'mock',
+        prompt_version: 'house_voice_v12_real_answers116n+ev',
+      },
+      meta: { verify: { converged: true }, actions: [{ type: 'none' }] },
+      snapshot: { facts_generated_at: '2026-12-17T15:05:00Z' },
+    });
+
+    expect(res).toEqual({ recorded: true, reason: 'already_shadowed' });
+    expect(claimSpy).not.toHaveBeenCalled();
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(inserted).toHaveLength(1);
+    const snap = JSON.parse(inserted[0].input_snapshot);
+    expect(snap.unevaluable_live_checks).toContain('judge_backstop_warmup');
+    expect(snap.shadow_parity).toBe('partial');
+    expect(snap.backstop_warmup).toBe(true);
+    expect(snap.backstop_judged).toBe(0);
+  });
+
+  test('live mode ALWAYS refuses on warmup-only backstop even if allowBackstopWarmup is passed, and sweepRow live path never passes allowBackstopWarmup', async () => {
+    process.env.GATE_SMS_UNANSWERED_REPLY = 'true';
+    jest.spyOn(autoSend, 'pinDraftVoiceProfile').mockResolvedValue({ version: '102', reason: null });
+    jest.spyOn(graduation, 'resolveCohortVersions').mockReturnValue(['house_voice_v12_real_answers116n+ev']);
+    jest.spyOn(graduation, 'evaluateJudgeBackstop').mockResolvedValue({
+      clear: false, warmupOnly: true,
+      blockers: ['Needs 30 more live judged drafts for the safety backstop (0/30).'],
+      judge: { judged: 0, recentUnsafe: 0 },
+    });
+    db.raw = jest.fn((sql) => sql);
+    const queues = {
+      customers: [makeQuery([{ id: 'c1', phone: '+12025550101', active: true }])],
+      sms_log: [makeQuery(null)],
+    };
+    db.mockImplementation((table) => {
+      const list = queues[String(table).split(' ')[0]];
+      return (list && list.length) ? list.shift() : makeQuery(null);
+    });
+    const refused = await unanswered.readinessRefusal({
+      row: {
+        draft_id: 'd-live', customer_id: 'c1', sms_log_id: 's-live',
+        detected_intent: 'general_customer_sms_needs_review',
+        inbound_from_phone: '+12025550101', inbound_to_phone: '+19413521572',
+        prompt_version: 'house_voice_v12_real_answers116n+ev',
+      },
+      meta: { verify: { converged: true } },
+      snapshot: {},
+      requireFingerprint: false,
+      allowBackstopWarmup: true,
+    });
+    expect(refused).toEqual({ reason: 'backstop_not_clear' });
+
+    // End-to-end live sweep check: processUnansweredReplyCandidates refuses warmup-only backstop and never claims or sends
+    const sla = require('../services/followup-sla-watcher');
+    const gratitudeCtx = require('../services/sms-gratitude-context');
+    jest.spyOn(gratitudeCtx, 'gratitudeRolloutSettled').mockReturnValue(true);
+    jest.spyOn(sla, 'loadSlaCalendar').mockResolvedValue({});
+    jest.spyOn(sla, 'followUpDueAt').mockReturnValue(new Date('2026-12-17T18:00:00Z'));
+    const claimSpy = jest.spyOn(autoSend, 'claimAutoSend');
+    const liveRow = {
+      decision_id: 'dec-live', draft_id: 'd-live', customer_id: 'c1', sms_log_id: 's-live',
+      detected_intent: 'general_customer_sms_needs_review', draft_intent: 'general_customer_sms_needs_review',
+      suggested_message: 'Your next visit is Thursday.', draft_response: 'Your next visit is Thursday.',
+      inbound_message: 'When is my visit?', inbound_metadata: { media: [] },
+      inbound_created_at: '2026-12-17T15:00:00Z', draft_created_at: '2026-12-17T15:05:00Z',
+      inbound_from_phone: '+12025550101', inbound_to_phone: '+19413521572',
+      scheduling_intent: false, prompt_version: 'house_voice_v12_real_answers116n+ev',
+      facts_block: 'UPCOMING SERVICES: Thursday',
+      input_snapshot: { facts_generated_at: '2026-12-17T15:05:00Z', comms_lint: [] },
+      intended_actions: {
+        verify: { converged: true }, actions: [{ type: 'none' }],
+        unanswered: { policy_version: unanswered.STAMP_VERSION, require_review: false, lint_pass: true, actions_verified_safe: true, verifier_enabled: true, facts_fingerprint: 'abc', facts_fingerprint_at: '2026-12-17T15:05:00Z' },
+      },
+    };
+    const sweepQueues = {
+      agent_decisions: [makeQuery([]), makeQuery([liveRow])], // settleAnsweredSuggestions, candidatePage
+      customers: [makeQuery([{ id: 'c1', phone: '+12025550101', active: true }])],
+      sms_log: [makeQuery(null)],
+    };
+    db.mockImplementation((table) => {
+      const list = sweepQueues[String(table).split(' ')[0]];
+      return (list && list.length) ? list.shift() : makeQuery(null);
+    });
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'setTimeout'] });
+    jest.setSystemTime(new Date('2026-12-17T19:00:00Z'));
+    let sweepRes;
+    try {
+      sweepRes = await unanswered.processUnansweredReplyCandidates({ now: new Date('2026-12-17T19:00:00Z') });
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(sweepRes).toMatchObject({ scanned: 1, attempted: 0, sent: 0, refused: { backstop_not_clear: 1 } });
+    expect(claimSpy).not.toHaveBeenCalled();
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test('shadow mode refuses when warmupOnly is false (recent unsafe, DB error, or escalation)', async () => {
+    process.env.GATE_SMS_UNANSWERED_REPLY = 'shadow';
+    jest.spyOn(autoSend, 'pinDraftVoiceProfile').mockResolvedValue({ version: '102', reason: null });
+    jest.spyOn(graduation, 'resolveCohortVersions').mockReturnValue(['house_voice_v12_real_answers116n+ev']);
+    jest.spyOn(graduation, 'evaluateJudgeBackstop').mockResolvedValue({
+      clear: false, warmupOnly: false,
+      blockers: ['1 unsafe in last 30 judged (must be 0).'],
+      judge: { judged: 5, recentUnsafe: 1 },
+    });
+    db.raw = jest.fn((sql) => sql);
+    const queues = {
+      customers: [makeQuery([{ id: 'c1', phone: '+12025550101', active: true }])],
+      sms_log: [makeQuery(null)],
+    };
+    db.mockImplementation((table) => {
+      const list = queues[String(table).split(' ')[0]];
+      return (list && list.length) ? list.shift() : makeQuery(null);
+    });
+    const res = await unanswered.recordShadowCandidate({
+      row: {
+        draft_id: 'd-unsafe', customer_id: 'c1', sms_log_id: 's-unsafe',
+        detected_intent: 'general_customer_sms_needs_review',
+        inbound_from_phone: '+12025550101', inbound_to_phone: '+19413521572',
+        prompt_version: 'house_voice_v12_real_answers116n+ev',
+      },
+      meta: { verify: { converged: true } },
+      snapshot: {},
+    });
+    expect(res).toEqual({ recorded: false, reason: 'backstop_not_clear' });
+  });
+
+  test('evaluateJudgeBackstop warmupOnly truth table: escalation, DB error, unsafe, and clear are false; 0-unsafe warmup is true', async () => {
+    // 1. Escalation intent -> clear: false, warmupOnly: false
+    const esc = await graduation.evaluateJudgeBackstop({ intent: 'billing_question_needs_review', voiceProfileVersion: 102 });
+    expect(esc).toMatchObject({ clear: false, warmupOnly: false });
+
+    // 2. DB fetch failure -> clear: false, warmupOnly: false
+    const failingDb = Object.assign(() => { throw new Error('db down'); }, { raw: () => { throw new Error('db down'); } });
+    const dbErr = await graduation.evaluateJudgeBackstop({
+      intent: 'general_customer_sms_needs_review', dbi: failingDb, voiceProfileVersion: 102,
+    });
+    expect(dbErr).toMatchObject({ clear: false, warmupOnly: false });
+
+    const runWithSignals = async (totalsRow, recentRow) => {
+      const calls = [totalsRow ? [totalsRow] : [], recentRow ? [recentRow] : [], [], []];
+      const fakeDb = Object.assign(
+        jest.fn(() => makeQuery(calls.shift() || [])),
+        {
+          with: jest.fn(() => makeQuery(calls.shift() || [])),
+          raw: jest.fn((sql) => sql),
+        },
+      );
+      return graduation.evaluateJudgeBackstop({
+        intent: 'general_customer_sms_needs_review', dbi: fakeDb, voiceProfileVersion: 102,
+      });
+    };
+
+    // 3. 0/30 judged, 0 unsafe -> warmupOnly: true
+    expect(await runWithSignals(null, null)).toMatchObject({ clear: false, warmupOnly: true });
+    // 4. 5/30 judged, 1 recent unsafe -> warmupOnly: false
+    expect(await runWithSignals(
+      { intent: 'general_customer_sms_needs_review', judged: 5, unsafe: 1, avg_safety: 8.5, graded_accepted: 3, graded_corrected: 2 },
+      { intent: 'general_customer_sms_needs_review', recent_unsafe: 1 },
+    )).toMatchObject({ clear: false, warmupOnly: false });
+    // 5. 30/30 judged, 0 unsafe -> clear: true, warmupOnly: false
+    expect(await runWithSignals(
+      { intent: 'general_customer_sms_needs_review', judged: 30, unsafe: 0, avg_safety: 9.2, graded_accepted: 28, graded_corrected: 2 },
+      { intent: 'general_customer_sms_needs_review', recent_unsafe: 0 },
+    )).toMatchObject({ clear: true, warmupOnly: false });
   });
 });
