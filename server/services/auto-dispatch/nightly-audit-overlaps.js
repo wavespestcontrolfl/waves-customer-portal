@@ -43,10 +43,7 @@ function mergedCoVisitWorkMin(rows) {
 }
 
 function physicalStopOccupiedEnd(ps) {
-  let maxRowEnd = null;
-  let summedSpan = 0;
-  let summedBaseWork = 0;
-  let maxRamp = 0;
+  let [maxRowEnd, summedSpan, summedBaseWork, maxRamp] = [null, 0, 0, 0];
   const timedStarts = new Set();
   for (const r of ps.rows) {
     const dur = rawRowDurationMin(r);
@@ -54,10 +51,7 @@ function physicalStopOccupiedEnd(ps) {
     summedBaseWork += baseWorkDuration(r);
     maxRamp = Math.max(maxRamp, normalizeRampMinutes(r.ramp_extra_minutes));
     const start = parseHHMM(r.window_start);
-    if (start != null) {
-      timedStarts.add(start);
-      maxRowEnd = maxRowEnd == null ? start + dur : Math.max(maxRowEnd, start + dur);
-    }
+    if (start != null) { timedStarts.add(start); maxRowEnd = maxRowEnd == null ? start + dur : Math.max(maxRowEnd, start + dur); }
   }
   if (maxRowEnd == null || ps.startMin == null) return maxRowEnd;
   const workEnd = Number.isFinite(ps.workMin) && ps.workMin > 0 ? ps.startMin + ps.workMin : 0;
@@ -73,9 +67,7 @@ function physicalStopOccupiedEnd(ps) {
 }
 
 function buildPhysicalStopMaps(physicalStops) {
-  const endById = new Map();
-  const lockedById = new Map();
-  const stopKeyById = new Map();
+  const [endById, lockedById, stopKeyById] = [new Map(), new Map(), new Map()];
   for (const ps of physicalStops) {
     const end = ps.occEnd ?? physicalStopOccupiedEnd(ps);
     const allLocked = ps.rows.length > 0 && ps.rows.every((r) => r.auto_dispatch_locked === true);
@@ -90,14 +82,12 @@ function buildPhysicalStopMaps(physicalStops) {
   return { endById, lockedById, stopKeyById };
 }
 
-function hasConflictingProperty(a, b) {
-  if (a.property_id != null && b.property_id != null) return String(a.property_id) !== String(b.property_id);
-  return premiseStampConflicts(effectivePremise(a), effectivePremise(b));
-}
+const hasConflictingProperty = (a, b) => (
+  a.property_id != null && b.property_id != null ? String(a.property_id) !== String(b.property_id) : premiseStampConflicts(effectivePremise(a), effectivePremise(b))
+);
 
 function isSamePremiseStop(a, b) {
-  if (a.customer_id == null || b.customer_id == null || String(a.customer_id) !== String(b.customer_id)) return false;
-  if (hasConflictingProperty(a, b)) return false;
+  if (a.customer_id == null || b.customer_id == null || String(a.customer_id) !== String(b.customer_id) || hasConflictingProperty(a, b)) return false;
   if (a.visit_id != null && b.visit_id != null && String(a.visit_id) === String(b.visit_id)) return true;
   const allocA = allocationKey(a);
   return (allocA && allocA === allocationKey(b)) || samePlace(a, b);
@@ -110,23 +100,16 @@ function hasPairwiseConflict(rows, pred) {
 const isAmbiguousByPlace = (target, peers) => hasPairwiseConflict(peers.filter((o) => o !== target && samePlace(target, o)), samePlace);
 
 function splitVisitByConnectedWindows(rows) {
-  const timed = rows.filter((r) => parseHHMM(r.window_start) != null)
-    .sort((a, b) => parseHHMM(a.window_start) - parseHHMM(b.window_start));
+  const timed = rows.filter((r) => parseHHMM(r.window_start) != null).sort((a, b) => parseHHMM(a.window_start) - parseHHMM(b.window_start));
   const windowless = rows.filter((r) => parseHHMM(r.window_start) == null);
   if (timed.length <= 1) return [rows];
   const rowEnd = (r) => parseHHMM(r.window_start) + rawRowDurationMin(r);
   const components = [[timed[0]]];
   let maxHi = rowEnd(timed[0]);
   for (let i = 1; i < timed.length; i += 1) {
-    const start = parseHHMM(timed[i].window_start);
-    const hi = rowEnd(timed[i]);
-    if (start <= maxHi) {
-      components[components.length - 1].push(timed[i]);
-      maxHi = Math.max(maxHi, hi);
-    } else {
-      components.push([timed[i]]);
-      maxHi = hi;
-    }
+    const [start, hi] = [parseHHMM(timed[i].window_start), rowEnd(timed[i])];
+    if (start <= maxHi) { components[components.length - 1].push(timed[i]); maxHi = Math.max(maxHi, hi); }
+    else { components.push([timed[i]]); maxHi = hi; }
   }
   if (windowless.length) for (const c of components) c.push(...windowless);
   return components;
