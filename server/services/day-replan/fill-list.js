@@ -602,5 +602,5 @@ async function fillList(conn, blocks, now, { outlooks = null } = {}) {
 
 module.exports = {
   fillList, MAX_PER_BLOCK, MOVE_UP_DAYS,
-  _internals: { openEstimates, openLeads, leadVisit, movableVisits, fitInside, pickLines, rainArea, rainVerdict, rainRules, MAX_ESTIMATES, MAX_LEADS, MAX_VISITS, LEAD_DAYS },
+  _internals: { openEstimates, openLeads, leadVisit, planVisitCandidate, movableVisits, fitInside, pickLines, rainArea, rainVerdict, rainRules, MAX_ESTIMATES, MAX_LEADS, MAX_VISITS, LEAD_DAYS },
 };
