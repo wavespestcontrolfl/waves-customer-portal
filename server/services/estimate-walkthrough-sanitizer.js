@@ -69,11 +69,9 @@ function findDisallowedWalkthroughReason(text, { serviceKey = 'general', estimat
     const match = rule.re.exec(value);
     if (match) return { ok: false, code: rule.code, label: rule.label, match: match[0] };
   }
-  if (serviceKey !== 'termite') {
-    const wdoMatch = NON_WDO_TERMITE_RE.exec(value);
-    if (wdoMatch) {
-      return { ok: false, code: 'wdo_diagnosis', label: 'termite/WDO diagnosis on a non-termite item', match: wdoMatch[0] };
-    }
+  const wdoMatch = NON_WDO_TERMITE_RE.exec(value);
+  if (wdoMatch) {
+    return { ok: false, code: 'wdo_diagnosis', label: 'termite/WDO diagnosis in walkthrough caption', match: wdoMatch[0] };
   }
   const copyViolations = noteRecordCopyViolations(value);
   if (copyViolations.length) {

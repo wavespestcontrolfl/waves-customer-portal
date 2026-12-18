@@ -28,7 +28,6 @@ jest.mock('../services/photos', () => ({
 
 const { randomUUID } = require('node:crypto');
 const {
-  rememberDeliveryWalkthroughCapture,
   freezeWalkthroughPhotosForEstimate,
   publishWalkthroughPhotos,
   walkthroughPhotosDocBlock,
@@ -210,9 +209,20 @@ postgres('estimate_walkthrough_photos against migrated PostgreSQL', () => {
     const repub = await publishWalkthroughPhotos(est.id, { knex: trx });
     expect(repub.publishedCount).toBe(2);
 
-    await rememberDeliveryWalkthroughCapture(sentEst, { knex: trx });
+    const deliveryCapture = { result: null };
+    const preHandoff = await walkthroughPhotosDocBlock({ ...sentEst, status: 'sending' }, {
+      knex: trx,
+      isPdfRenderPass: true,
+      docRenderPin: { deliveryRender: true },
+      deliveryWalkthroughCapture: deliveryCapture,
+    });
+    expect(preHandoff.walkthroughPhotos.items[0].title).toBe('Updated turf caption');
     await trx('estimate_walkthrough_photos').where({ id: p1.id }).update({ title: 'Post-handoff draft edit' });
-    const capturedFreeze = await freezeWalkthroughPhotosForEstimate(sentEst, { deliveredAt: new Date(Date.now() + 2000).toISOString(), knex: trx });
+    const capturedFreeze = await freezeWalkthroughPhotosForEstimate(sentEst, {
+      deliveredAt: new Date(Date.now() + 2000).toISOString(),
+      knex: trx,
+      capturedRef: { walkthroughCaptured: deliveryCapture.result },
+    });
     expect(capturedFreeze.status).toBe('frozen');
     expect((await walkthroughPhotosDocBlock(sentEst, { knex: trx })).walkthroughPhotos.items[0].title).toBe('Updated turf caption');
 

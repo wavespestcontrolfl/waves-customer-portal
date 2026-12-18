@@ -134,11 +134,7 @@ function rowFingerprint(row, { omitExpiry = false } = {}) {
 // billing-dependent proposal lines, the call to action state and the satellite
 // path are covered at once, and a new input the page learns to print is
 // covered as soon as it is added to this list.
-const {
-  walkthroughPhotosFingerprint,
-  rememberDeliveryWalkthroughCapture,
-  clearDeliveryWalkthroughCapture,
-} = require('./estimate-walkthrough-snapshot');
+const { walkthroughPhotosFingerprint, walkthroughPhotosEnabled } = require('./estimate-walkthrough-snapshot');
 
 function documentInputProjection(payload) {
   const estimate = payload?.estimate || {};
@@ -171,14 +167,16 @@ function documentInputProjection(payload) {
 // without one the document shows the stored expires_at, which is also what the
 // row fingerprint reads. `omitExpiry`: the manual delivery send persists
 // expires_at later in its own flow, so its fence leaves the printed date out.
-async function documentInputHash(row, { validThrough = null, omitExpiry = false, delivery = false } = {}) {
+async function documentInputHash(row, { validThrough = null, omitExpiry = false, delivery = false, walkthroughCapture } = {}) {
   const estimatePublic = require('../routes/estimate-public');
   const estimate = structuredClone(row);
   await estimatePublic.reconcileFrozenMembershipSnapshot(estimate);
   const pinned = validThrough ? new Date(validThrough).toISOString() : null;
+  const deliveryWalkthrough = delivery && estimate.status === 'sending' && walkthroughPhotosEnabled();
   const payload = await estimatePublic.composeEstimateDataPayload(estimate, {
     isPdfRenderPass: true,
-    docRenderPin: { validThrough: pinned, ...(delivery && estimate.status === 'sending' ? { deliveryRender: true } : {}) },
+    docRenderPin: { validThrough: pinned, ...(deliveryWalkthrough ? { deliveryRender: true } : {}) },
+    ...(deliveryWalkthrough && walkthroughCapture ? { deliveryWalkthroughCapture: walkthroughCapture } : {}),
   });
   const projection = documentInputProjection(payload);
   if (omitExpiry) delete projection.estimate.expiresAt;
@@ -267,7 +265,6 @@ function pdfBoundaryCheck(estimateId, expectedFingerprint, { validThrough = null
       throw unavailable;
     }
     if (reason) {
-      clearDeliveryWalkthroughCapture(estimateId);
       const veto = new Error(`estimate ${estimateId} not sent with a PDF: ${reason}`);
       veto.providerBoundaryBlocked = true;
       veto.reason = reason;
@@ -380,10 +377,9 @@ async function openEstimateEmailPdf({ estimateId, templateKey, validThrough = nu
 // between the render and the provider request vetoes the send. Returns null
 // when the address being sent to is not the row's current one (no PDF should
 // be built at all).
-async function deliveryPdfFence(freshEstimate, { recipient, validThrough = null } = {}) {
+async function deliveryPdfFence(freshEstimate, { recipient, validThrough = null, walkthroughCapture } = {}) {
   if (!freshEstimate?.id || !sameRecipient(freshEstimate.customer_email, recipient)) return null;
-  await rememberDeliveryWalkthroughCapture(freshEstimate).catch(() => {});
-  const fingerprint = await fullFingerprint(freshEstimate, { omitExpiry: true, delivery: true, validThrough });
+  const fingerprint = await fullFingerprint(freshEstimate, { omitExpiry: true, delivery: true, validThrough, walkthroughCapture });
   const opts = { validThrough, recipient, delivery: true };
   return {
     withProviderHandoff: pdfProviderHandoff(freshEstimate.id, fingerprint, opts),
@@ -504,12 +500,16 @@ async function shouldBuildDeliveryPdf(freshEstimate, reviewedMessages, attachPdf
   return (await deliveryPdfCopyDecision(freshEstimate, db, { attachPdf: requestedPdf })) ? 'build' : 'skip';
 }
 
-async function prepareDeliveryPdfCopy({ freshEstimate, sendTo, validThrough = null, reviewedMessages = null, proposalMode = false, attachPdf = false }) {
+async function prepareDeliveryPdfCopy({ freshEstimate, sendTo, validThrough = null, reviewedMessages = null, proposalMode = false, attachPdf = false, deliveredWalkthroughRef }) {
+  const walkthroughCapture = { result: null };
   const finish = (copy) => ({
     ...copy,
     ...deliveryPdfAnnotate(copy),
     recordDelivered: async (sendResult) => {
-      if (copy.attachment && freshAcceptedSend(sendResult)) await require('./pdf/estimate-doc-pdf').recordEmailedPdfDisclosure(copy.attachment, freshEstimate.id);
+      if (copy.attachment && freshAcceptedSend(sendResult)) {
+        if (deliveredWalkthroughRef && walkthroughCapture.result) deliveredWalkthroughRef.walkthroughCaptured = walkthroughCapture.result;
+        await require('./pdf/estimate-doc-pdf').recordEmailedPdfDisclosure(copy.attachment, freshEstimate.id);
+      }
     },
   });
   if (proposalMode) return finish({ expected: false, attachment: null, note: '', fence: null, warning: null });
@@ -533,7 +533,7 @@ async function prepareDeliveryPdfCopy({ freshEstimate, sendTo, validThrough = nu
   }
   const expected = finish({ expected: true, attachment: null, note: '', fence: noFileFence, warning: NO_FILE_WARNING });
   try {
-    const fence = await deliveryPdfFence(freshEstimate, { recipient: sendTo, validThrough });
+    const fence = await deliveryPdfFence(freshEstimate, { recipient: sendTo, validThrough, walkthroughCapture });
     const pdf = require('./pdf/estimate-doc-pdf');
     const attachment = fence ? await pdf.buildEstimateEmailPdfAttachment(freshEstimate, { validThrough }) : null;
     if (!fence || !attachment) return attachPdf === true ? { ...expected, requiredFailed: true } : expected;

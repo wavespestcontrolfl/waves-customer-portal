@@ -60,6 +60,7 @@ describe('estimate walkthrough sanitizer', () => {
     ['fdacs license', 'Licensed & insured FL #JB351547', 'pest_control', 'all'],
     ['standalone licensed claim', 'We are licensed in Florida.', 'pest_control', 'all'],
     ['non-WDO termite diagnosis', 'Observed active subterranean termite tubes', 'pest_control', 'all'],
+    ['termite key non-WDO diagnosis bypass', 'Observed active subterranean termite tubes', 'termite', 'all'],
     ['plural non-WDO termite diagnosis', 'We found active termites in the attic.', 'general', 'all'],
     ['plain termite presence statement', 'Termites are present in the attic.', 'general', 'all'],
     ['termite activity statement', 'Termite activity observed near soffit.', 'pest_control', 'all'],

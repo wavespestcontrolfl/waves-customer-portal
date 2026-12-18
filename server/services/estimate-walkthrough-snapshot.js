@@ -104,27 +104,7 @@ async function writeFrozenSnapshot(estimate, eligible, at, { knex }) {
   return written.length > 0;
 }
 
-const DELIVERY_CAPTURES = new Map();
-const DELIVERY_CAPTURE_TTL_MS = 5 * 60 * 1000;
-
-async function rememberDeliveryWalkthroughCapture(estimate, { knex = db } = {}) {
-  if (!walkthroughPhotosEnabled() || !estimate?.id) return null;
-  const rows = await knex(PHOTOS_TABLE).where({ estimate_id: estimate.id }).orderBy(PHOTO_ORDER).select();
-  const classified = classifyRowsForFreeze(rows, estimate);
-  if (DELIVERY_CAPTURES.size >= 50) DELIVERY_CAPTURES.clear();
-  DELIVERY_CAPTURES.set(estimate.id, { at: Date.now(), cid: lowerId(estimate.customer_id), addr: String(estimate.address || ''), classified });
-  return classified;
-}
-const clearDeliveryWalkthroughCapture = (estimateId) => { if (estimateId) DELIVERY_CAPTURES.delete(estimateId); };
-function consumeDeliveryWalkthroughCapture(estimate) {
-  const entry = estimate?.id ? DELIVERY_CAPTURES.get(estimate.id) : null;
-  if (!entry) return null;
-  DELIVERY_CAPTURES.delete(estimate.id);
-  return Date.now() - entry.at <= DELIVERY_CAPTURE_TTL_MS && entry.cid === lowerId(estimate.customer_id) && sameHome(entry.addr, estimate.address)
-    ? entry.classified : null;
-}
-
-async function freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt, knex = db, useLiveRows = false } = {}) {
+async function freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt, knex = db, capturedRef = null } = {}) {
   if (!walkthroughPhotosEnabled()) {
     return { status: 'disabled', publishedCount: 0, skippedCount: 0, skippedReasons: [] };
   }
@@ -134,29 +114,14 @@ async function freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt, knex 
 
   try {
     const at = new Date(deliveredAt).toISOString();
-    const captured = useLiveRows ? null : consumeDeliveryWalkthroughCapture(estimate);
-    const { eligible, skippedCount, skippedReasons } = captured || classifyRowsForFreeze(
-      await knex(PHOTOS_TABLE).where({ estimate_id: estimate.id }).orderBy(PHOTO_ORDER).select(),
-      estimate,
-    );
-
-    if (!eligible.length) {
-      const cleared = await writeFrozenSnapshot(estimate, [], at, { knex });
-      return {
-        status: cleared ? 'cleared' : 'skipped',
-        publishedCount: 0,
-        skippedCount,
-        skippedReasons,
-      };
-    }
-
+    const { eligible, skippedCount, skippedReasons } = (capturedRef && capturedRef.walkthroughCaptured)
+      || classifyRowsForFreeze(
+        await knex(PHOTOS_TABLE).where({ estimate_id: estimate.id }).orderBy(PHOTO_ORDER).select(),
+        estimate,
+      );
     const saved = await writeFrozenSnapshot(estimate, eligible, at, { knex });
-    return {
-      status: saved ? 'frozen' : 'skipped',
-      publishedCount: saved ? eligible.length : 0,
-      skippedCount,
-      skippedReasons,
-    };
+    const status = saved ? (eligible.length ? 'frozen' : 'cleared') : 'skipped';
+    return { status, publishedCount: saved ? eligible.length : 0, skippedCount, skippedReasons };
   } catch (err) {
     logger.warn(`[estimate-walkthrough-snapshot] freeze skipped for estimate ${estimate.id}: ${errCode(err)}`);
     return { status: 'skipped', publishedCount: 0, skippedCount: 0, skippedReasons: ['storage_error'] };
@@ -184,7 +149,7 @@ async function publishWalkthroughPhotos(estimateId, { knex = db } = {}) {
       Number.isFinite(existingMs) ? existingMs : 0,
     );
     const publishedAt = new Date(floorMs).toISOString();
-    const result = await freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt: publishedAt, knex: trx, useLiveRows: true });
+    const result = await freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt: publishedAt, knex: trx });
     return { ...result, publishedAt };
   });
 }
@@ -252,9 +217,10 @@ async function resolveFrozenBlock(snapshotRow, liveVisibleRows, estimate, estima
   return items.length ? { walkthroughPhotos: { items } } : {};
 }
 
-async function resolvePendingBlock(liveVisibleRows, estimate, estimateScope, { preview }) {
-  const { eligible } = classifyRowsForFreeze(liveVisibleRows, estimate, { estimateScope });
-  const items = await signCustomerItems(eligible, estimateScope);
+async function resolvePendingBlock(liveVisibleRows, estimate, estimateScope, { preview, capture = null }) {
+  const classified = classifyRowsForFreeze(liveVisibleRows, estimate, { estimateScope });
+  if (capture) capture.result = classified;
+  const items = await signCustomerItems(classified.eligible, estimateScope);
   if (!items.length) return {};
   return preview ? { walkthroughPhotos: { items, preview: true } } : { walkthroughPhotos: { items } };
 }
@@ -270,7 +236,10 @@ async function walkthroughPhotosDocBlock(estimate, opts = {}) {
       .select();
 
     if (isDeliveryPdfPass(estimate, opts)) {
-      return resolvePendingBlock(liveVisibleRows, estimate, estimateScope, { preview: false });
+      return resolvePendingBlock(liveVisibleRows, estimate, estimateScope, {
+        preview: false,
+        capture: opts.deliveryWalkthroughCapture || null,
+      });
     }
 
     const snapshotRow = await knex(SNAPSHOTS_TABLE).where({ estimate_id: estimate.id }).first();
@@ -313,7 +282,6 @@ function walkthroughPhotosFingerprint(payload) {
 module.exports = {
   PHOTOS_TABLE, SNAPSHOTS_TABLE, PHOTO_ORDER, isUuid, operationalError,
   walkthroughPhotosEnabled, walkthroughAiEnabled, parseJson, sameHome, holderMatches,
-  classifyRowsForFreeze, rememberDeliveryWalkthroughCapture, clearDeliveryWalkthroughCapture,
-  freezeWalkthroughPhotosForEstimate, publishWalkthroughPhotos,
+  classifyRowsForFreeze, freezeWalkthroughPhotosForEstimate, publishWalkthroughPhotos,
   walkthroughPhotosDocBlock, walkthroughFreezeField, walkthroughPhotosFingerprint,
 };
