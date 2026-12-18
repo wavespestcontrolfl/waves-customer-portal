@@ -155,4 +155,27 @@ describe('AdsHealthCard', () => {
     render(<AdsHealthCard />);
     expect(await screen.findByText('Ad health could not load: HTTP 500')).toBeInTheDocument();
   });
+
+  it('renders Search safeguards and Click quality campaign invalid-click totals', async () => {
+    const body = payload({
+      clickQuality: {
+        windowDays: 30,
+        campaigns: [
+          { id: '1', name: 'Test Search Campaign', status: 'active', clicks: 30, invalidClicks: 10, invalidClickRatePct: 25, daysWithData: 7, daysTotal: 7 },
+        ],
+      },
+    });
+    body.google.hygiene = {
+      checked: 1,
+      allOk: false,
+      campaigns: [{ id: '1', name: 'Test Search Campaign', ok: false, issues: ['Search Partners is ON'] }],
+    };
+    reply(body);
+    render(<AdsHealthCard />);
+    expect(await screen.findByText('Search safeguards')).toBeInTheDocument();
+    expect(screen.getByText('Search Partners is ON')).toBeInTheDocument();
+    expect(screen.getByText('Click quality')).toBeInTheDocument();
+    expect(screen.getByText('10 invalid / 40 total (25%)')).toBeInTheDocument();
+    expect(screen.getByText('(7 of 30 days synced)')).toBeInTheDocument();
+  });
 });

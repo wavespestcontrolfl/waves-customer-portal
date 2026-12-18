@@ -249,6 +249,65 @@ function Timeline({ rows }) {
   );
 }
 
+function SearchSafeguards({ data }) {
+  if (!data) return null;
+  const campaigns = data.campaigns || [];
+  return (
+    <Section title="Search safeguards" data={data}>
+      {campaigns.length === 0 ? (
+        <Muted>No enabled Search campaigns to check.</Muted>
+      ) : data.allOk ? (
+        <div className="text-ui-body text-zinc-900">
+          All {campaigns.length} enabled Search {campaigns.length === 1 ? "campaign uses" : "campaigns use"} Presence only, with Search Partners, Display, and URL expansion off.
+        </div>
+      ) : (
+        <ul className="list-none [margin:0] [padding:0]">
+          {campaigns.map((c) => (
+            <li key={c.id || c.name} className="flex flex-wrap items-center [gap:4px_8px] [padding:4px_0]">
+              <span className="text-ui-body font-medium text-zinc-900">{c.name}</span>
+              <Badge tone={c.ok ? "strong" : "alert"}>{c.ok ? "Protected" : "Check settings"}</Badge>
+              {!c.ok && <span className="text-ui-body text-alert-fg">{(c.issues || []).join(" · ")}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function ClickQuality({ data }) {
+  if (!data) return null;
+  const campaigns = data.campaigns || [];
+  return (
+    <Section title="Click quality" data={data}>
+      <Muted className="[margin-bottom:8px]">
+        Google filters invalid clicks before billing (not dollars charged).
+      </Muted>
+      {campaigns.length === 0 ? (
+        <Muted>No Search campaign click data synced yet.</Muted>
+      ) : (
+        <ul className="list-none [margin:0] [padding:0]">
+          {campaigns.map((c) => {
+            const high = c.invalidClicks >= 10 && c.invalidClickRatePct >= 25;
+            const coverage = c.daysWithData < (data.windowDays || 30)
+              ? ` (${c.daysWithData} of ${data.windowDays || 30} days synced)`
+              : ` (${data.windowDays || 30} days)`;
+            return (
+              <li key={c.id || c.name} className="flex flex-wrap items-center [gap:4px_8px] [padding:4px_0]">
+                <span className="text-ui-body font-medium text-zinc-900">{c.name}</span>
+                <span className={high ? "text-ui-body text-alert-fg font-medium" : "text-ui-body text-zinc-900"}>
+                  {c.invalidClicks} invalid / {c.clicks + c.invalidClicks} total ({c.invalidClickRatePct}%)
+                </span>
+                <span className="text-ui-body text-ink-secondary">{coverage}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
 function CardBody({ data }) {
   const google = data.google || {};
   return (
@@ -258,10 +317,12 @@ function CardBody({ data }) {
       ) : (
         <>
           <Serving data={google.serving} />
+          <SearchSafeguards data={google.hygiene} />
           <Approvals data={google.disapprovals} />
         </>
       )}
       <Uploads uploads={data.uploads} check={google.configured === false ? null : google.uploadCheck} />
+      <ClickQuality data={data.clickQuality} />
       <Timeline rows={data.timeline || []} />
       {(data.notes || []).map((n) => (
         <Muted key={n}>{n}</Muted>

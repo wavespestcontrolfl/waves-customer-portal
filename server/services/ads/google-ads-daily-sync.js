@@ -55,6 +55,13 @@ async function runGoogleAdsDailySync() {
   if (failed.length) {
     throw Object.assign(new Error(failed[0].message), { syncResult: { synced, failed } });
   }
+  // Post-sync click-quality pass: only when campaigns and performance synced
+  // cleanly (never closes or raises alerts on incomplete Google reads).
+  try {
+    await require('./click-quality').evaluateClickQualityAlert();
+  } catch (err) {
+    require('../logger').warn(`[google-ads-sync] click quality alert eval failed: ${err.message}`);
+  }
   return { synced, failed };
 }
 

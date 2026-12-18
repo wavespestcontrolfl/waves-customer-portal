@@ -219,77 +219,72 @@ function gaqlDateRange(days, now = new Date()) {
   return { since: etDateString(addETDays(now, -days)), until: etDateString(now) };
 }
 
+const metricNum = (value) => Number(value) || 0;
+
+const DAILY_PERF_UPSERT_SQL = `INSERT INTO ad_performance_daily
+  (id, campaign_id, date, impressions, clicks, cost, conversions, conversion_value, ctr, avg_cpc, roas, metadata, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
+ON CONFLICT (campaign_id, date) DO UPDATE SET
+  impressions = EXCLUDED.impressions,
+  clicks = EXCLUDED.clicks,
+  cost = EXCLUDED.cost,
+  conversions = EXCLUDED.conversions,
+  conversion_value = EXCLUDED.conversion_value,
+  ctr = EXCLUDED.ctr,
+  avg_cpc = EXCLUDED.avg_cpc,
+  roas = EXCLUDED.roas,
+  metadata = COALESCE(ad_performance_daily.metadata, '{}'::jsonb) || EXCLUDED.metadata,
+  updated_at = EXCLUDED.updated_at`;
+
 async function syncDailyPerformance(days = 7, { throwOnError = false } = {}) {
   const customer = getCustomer();
   if (!customer) return [];
 
   try {
     logger.info(`[google-ads] Syncing daily performance (last ${days} days)`);
-
     const { since: sinceStr, until: untilStr } = gaqlDateRange(days);
-
     const rows = await customer.query(`
       SELECT
-        campaign.id,
-        segments.date,
-        metrics.impressions,
-        metrics.clicks,
-        metrics.cost_micros,
-        metrics.conversions,
-        metrics.conversions_value,
-        metrics.ctr,
-        metrics.average_cpc
+        campaign.id, segments.date, metrics.impressions, metrics.clicks,
+        metrics.cost_micros, metrics.conversions, metrics.conversions_value,
+        metrics.ctr, metrics.average_cpc, metrics.invalid_clicks, metrics.invalid_click_rate
       FROM campaign
       WHERE segments.date BETWEEN '${sinceStr}' AND '${untilStr}'
         AND campaign.status != 'REMOVED'
     `);
 
     const results = [];
-
     for (const row of rows) {
-      const platformId = String(row.campaign.id);
-      const date = row.segments.date; // YYYY-MM-DD
-
-      // Look up our local campaign id
       const campaign = await db('ad_campaigns')
-        .where({ platform: 'google_ads', platform_campaign_id: platformId })
+        .where({ platform: 'google_ads', platform_campaign_id: String(row.campaign.id) })
         .first();
       if (!campaign) continue;
 
-      const costDollars = Number(row.metrics.cost_micros || 0) / 1_000_000;
-      const conversions = Number(row.metrics.conversions || 0);
-      const conversionValue = Number(row.metrics.conversions_value || 0);
-      const clicks = Number(row.metrics.clicks || 0);
-      const impressions = Number(row.metrics.impressions || 0);
-      const avgCpc = Number(row.metrics.average_cpc || 0) / 1_000_000;
-      const ctr = Number(row.metrics.ctr || 0);
-      const roas = costDollars > 0 ? conversionValue / costDollars : 0;
-
+      const m = row.metrics;
+      const costDollars = metricNum(m.cost_micros) / 1_000_000;
+      const conversions = metricNum(m.conversions);
+      const conversionValue = metricNum(m.conversions_value);
+      const clicks = metricNum(m.clicks);
+      const impressions = metricNum(m.impressions);
+      const avgCpc = metricNum(m.average_cpc) / 1_000_000;
+      const ctr = Math.round(metricNum(m.ctr) * 10000) / 100;
+      const roas = Math.round((costDollars > 0 ? conversionValue / costDollars : 0) * 100) / 100;
+      const metaPatch = {
+        invalid_clicks: metricNum(m.invalid_clicks),
+        invalid_click_rate: metricNum(m.invalid_click_rate),
+      };
+      const now = new Date();
       const data = {
-        campaign_id: campaign.id,
-        date,
-        impressions,
-        clicks,
-        cost: costDollars,
-        conversions,
-        conversion_value: conversionValue,
-        ctr: Math.round(ctr * 10000) / 100, // fraction → percentage
-        avg_cpc: avgCpc,
-        roas: Math.round(roas * 100) / 100,
-        updated_at: new Date(),
+        campaign_id: campaign.id, date: row.segments.date, impressions, clicks,
+        cost: costDollars, conversions, conversion_value: conversionValue,
+        ctr, avg_cpc: avgCpc, roas, metadata: metaPatch, updated_at: now,
       };
 
-      const existing = await db('ad_performance_daily')
-        .where({ campaign_id: campaign.id, date })
-        .first();
-
-      if (existing) {
-        await db('ad_performance_daily').where({ id: existing.id }).update(data);
-      } else {
-        await db('ad_performance_daily')
-          .insert({ id: uuidv4(), ...data, created_at: new Date() });
-      }
-
+      await db.raw(DAILY_PERF_UPSERT_SQL, [
+        uuidv4(), campaign.id, data.date, impressions, clicks, costDollars,
+        conversions, conversionValue, ctr, avgCpc, roas,
+        JSON.stringify(metaPatch), now, now,
+      ]);
       results.push(data);
     }
 
