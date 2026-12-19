@@ -39,6 +39,26 @@ export function findEarlierIncompleteStop(stops, targetServiceId, heldById = {},
   return null;
 }
 
+// Catches an earlier single-service (or unstarted-closeout) stop left `on_site` before rolling to the next stop.
+export function findUnclosedOnSiteStop(stops, targetServiceId, heldById = {}, acknowledgedKeys = null) {
+  if (!targetServiceId || !Array.isArray(stops)) return null;
+  const idStr = String(targetServiceId);
+  const targetIdx = stops.findIndex((s) => Array.isArray(s?.services) && s.services.some((m) => String(m.id) === idStr));
+  if (targetIdx <= 0) return null;
+  for (let i = targetIdx - 1; i >= 0; i -= 1) {
+    const stop = stops[i];
+    if (!stop || !Array.isArray(stop.services) || !stop.services.length) continue;
+    if (acknowledgedKeys && acknowledgedKeys.has(stop.key)) continue;
+    const openOnSite = stop.services.filter((m) => (
+      (m.status === 'on_site' || m.trackState === 'on_property')
+      && !TERMINAL_STATUSES.has(m.status)
+      && !isActiveBackgroundHold(heldById[String(m.id)])
+    ));
+    if (openOnSite.length > 0) return { stop, openServices: openOnSite };
+  }
+  return null;
+}
+
 const BG_HOLDS_STORAGE_KEY = 'waves_tech_bg_holds_v1';
 const storageKeyFor = (operatorId) => (operatorId ? `${BG_HOLDS_STORAGE_KEY}:${String(operatorId)}` : null);
 function readStoredHolds(operatorId) {

@@ -20,6 +20,7 @@ const { redactAccessCodes } = require('./context-aggregator');
 const { liveStops } = require('./visit-tech-relay');
 const { readHomeNote } = require('./home-note');
 const { buildCallbackPhotoAnchor } = require('./waves-vision-field');
+const { evaluateArrivalPromises, evaluateCompanionServices, evaluatePreRollGate } = require('./tech-pre-roll-gate');
 
 // The tech day plan order: dispatch.js jobs, stops-ahead.js and
 // visit-tech-relay.js sort the same way (route_order, window start, created).
@@ -32,6 +33,8 @@ const INSTANT_ANSWER_KINDS = {
   last_treatment: 'Last treatment',
   departure_check: 'Departure check',
   callback_anchor: 'Callback photo check',
+  promises: 'Customer promises',
+  pre_roll: 'Pre-roll check',
 };
 
 // At the stop: the operational status says on_site, or the tracker says
@@ -228,10 +231,11 @@ async function departureCheckLines(conn, stop) {
   const photoReadable = stagedPhotos !== null && readyImages !== null && recordPhotos !== null;
   const photoState = { readable: photoReadable, count: photoReadable ? (stagedPhotos + readyImages + recordPhotos) : 0 };
   const statusLines = buildDepartureStatusLines(recState, photoState, loggedProducts);
-  return [landmarkLine, ...statusLines].filter(Boolean);
+  const companionLines = await evaluateCompanionServices(conn, stop);
+  return [landmarkLine, ...statusLines, ...companionLines].filter(Boolean);
 }
 
-async function stopAnswer(conn, kind, stop) {
+async function stopAnswer(conn, kind, stop, now = new Date()) {
   if (kind === 'next_stop') {
     return { title: atStop(stop) ? 'Current stop' : 'Next stop', lines: nextStopLines(stop) };
   }
@@ -241,6 +245,12 @@ async function stopAnswer(conn, kind, stop) {
   if (kind === 'callback_anchor') {
     const anchor = await buildCallbackPhotoAnchor(conn, stop);
     return { title: INSTANT_ANSWER_KINDS.callback_anchor, lines: anchor.lines, photos: anchor.priorPhotos };
+  }
+  if (kind === 'promises') {
+    return { title: INSTANT_ANSWER_KINDS.promises, lines: await evaluateArrivalPromises(conn, stop) };
+  }
+  if (kind === 'pre_roll') {
+    return { title: INSTANT_ANSWER_KINDS.pre_roll, lines: await evaluatePreRollGate(conn, { technicianId: stop.technician_id, stop, now }) };
   }
   const facts = await deterministicVisitFacts(stop, conn);
   return {
@@ -257,7 +267,7 @@ async function answer(conn, kind, { technicianId, now = new Date() } = {}) {
   if (!stop) {
     return { kind, title: 'No stop', lines: ['No more stops on your route today.'], visitId: null };
   }
-  const body = await stopAnswer(conn, kind, stop);
+  const body = await stopAnswer(conn, kind, stop, now);
   return { kind, title: body.title, lines: body.lines, ...(body.photos ? { photos: body.photos } : {}), visitId: stop.id };
 }
 

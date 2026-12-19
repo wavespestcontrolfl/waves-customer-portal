@@ -7,6 +7,7 @@ import {
   extractCustomerHomeFromStage,
   findDrivewayProgress,
   findEarlierIncompleteStop,
+  findUnclosedOnSiteStop,
   useBackgroundStagedHolds,
   useDrivewaySheetBridge,
 } from './sameDrivewayFlow';
@@ -67,6 +68,19 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       expect(findEarlierIncompleteStop([stopACompleted1, stopB], 'svc-2', {})).toBeNull();
       expect(findEarlierIncompleteStop([stopB, stopACompleted1], 'svc-3', {})).toBeNull();
       expect(findEarlierIncompleteStop([stopACompleted1, stopB], 'svc-3', {}, new Set([stopA.key]))).toBeNull();
+    });
+
+    it('catches earlier single-service on_site stops via findUnclosedOnSiteStop before driving off', () => {
+      const singleOpen = {
+        key: 'row:svc-single',
+        primary: { id: 'svc-single', customerName: 'Alex Ray', serviceType: 'Every 6 Weeks Lawn Care Service', status: 'on_site' },
+        services: [{ id: 'svc-single', customerName: 'Alex Ray', serviceType: 'Every 6 Weeks Lawn Care Service', status: 'on_site' }],
+      };
+      const hit = findUnclosedOnSiteStop([singleOpen, stopB], 'svc-3', {});
+      expect(hit?.stop.key).toBe('row:svc-single');
+      expect(hit?.openServices.map((s) => s.id)).toEqual(['svc-single']);
+      expect(findUnclosedOnSiteStop([singleOpen, stopB], 'svc-3', { 'svc-single': { status: 'pending' } })).toBeNull();
+      expect(findUnclosedOnSiteStop([singleOpen, stopB], 'svc-3', {}, new Set(['row:svc-single']))).toBeNull();
     });
 
     it('scopes persisted holds to operatorId, clears matching IndexedDB attempt on commit, and tracks holds on stage independent of Next', async () => {
