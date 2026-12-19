@@ -51,17 +51,17 @@ test('a failed stats refresh drops the old counts and says the stats failed', as
     return productsList(path);
   });
   mount('tab=products');
-  await screen.findByRole('button', { name: /17 Products/ });
+  await screen.findByRole('button', { name: /All 17/ });
 
   fireEvent.click(screen.getByRole('button', { name: 'Refresh inventory' }));
   await waitFor(() => expect(statsCalls).toBe(2));
   expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load inventory stats: HTTP 503');
-  expect(screen.queryByRole('button', { name: /17 Products/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /All 17/ })).not.toBeInTheDocument();
 
   statsCalls = 0;
   stubFetch((path) => (path.includes('/inventory/stats') ? reply(STATS) : productsList(path)));
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  await screen.findByRole('button', { name: /17 Products/ });
+  await screen.findByRole('button', { name: /All 17/ });
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
