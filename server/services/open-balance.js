@@ -97,6 +97,45 @@ function openInvoiceQuery(customerId, { excludeInvoiceId = null, database = db }
   return query;
 }
 
+function applyWholeBalanceOpenSelfPayPredicates(query) {
+  return applyOpenSelfPayPredicates(query)
+    // Whole-balance match only (partial payments, owner 2026-10-29): a notice never matches an invoice that already holds a part payment.
+    // The office records what is left from the invoice itself.
+    .whereRaw('COALESCE(invoices.amount_paid, 0) = 0');
+}
+
+const UUID_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Live open-self-pay re-check for a batch of stored candidate invoice ids
+// (used by GET /admin/invoices/payment-notices so paid, voided, part-paid, or
+// payer-reassigned invoices never stay in the review dropdown). Shares the
+// exact whole-balance predicate that POST /payment-notices/:id/apply enforces.
+async function openSelfPayInvoicesByIds(invoiceIds, { database = db } = {}) {
+  const validIds = [...new Set((Array.isArray(invoiceIds) ? invoiceIds : [])
+    .map((id) => String(id || '').trim())
+    .filter((id) => UUID_ID_RE.test(id)))];
+  if (!validIds.length) return [];
+  const rows = await applyWholeBalanceOpenSelfPayPredicates(database('invoices'))
+    .join('customers', 'customers.id', 'invoices.customer_id')
+    .whereIn('invoices.id', validIds)
+    .select(
+      'invoices.id', 'invoices.invoice_number', 'invoices.status', 'invoices.customer_id',
+      'invoices.service_type', 'invoices.service_date', 'invoices.due_date', 'invoices.created_at',
+      'invoices.total', 'invoices.credit_applied', 'invoices.amount_paid', 'invoices.scheduled_service_id',
+      'invoices.scheduled_send_error',
+      'customers.first_name as customer_first_name', 'customers.last_name as customer_last_name',
+    );
+  const out = [];
+  let resolveErr = null;
+  const onResolveFailure = (err) => { if (!resolveErr) resolveErr = err || new Error('Payer lookup failed'); };
+  for (const row of rows) {
+    const ok = await rowIsSelfPayDue(row.customer_id, row, { database, onResolveFailure });
+    if (resolveErr) throw resolveErr;
+    if (ok) out.push(row);
+  }
+  return out;
+}
+
 // Cross-customer: every open self-pay invoice whose amount due is within
 // `toleranceCents` of `amountCents` (0 = exact cents — the only value the
 // Zelle reconciler auto-applies on; a wider tolerance only builds the
@@ -109,12 +148,9 @@ async function openSelfPayInvoicesByAmountDue(amountCents, { toleranceCents = 0,
   if (!Number.isFinite(cents) || cents <= 0) return [];
   const lo = cents - Math.max(0, Math.round(Number(toleranceCents) || 0));
   const hi = cents + Math.max(0, Math.round(Number(toleranceCents) || 0));
-  const query = applyOpenSelfPayPredicates(database('invoices'))
+  const query = applyWholeBalanceOpenSelfPayPredicates(database('invoices'))
     .join('customers', 'customers.id', 'invoices.customer_id')
-    .whereRaw('ROUND((invoices.total - COALESCE(invoices.credit_applied, 0) - COALESCE(invoices.amount_paid, 0)) * 100) BETWEEN ? AND ?', [lo, hi])
-    // Whole-balance match only (partial payments, owner 2026-10-29): a notice never matches an invoice that already holds a part payment.
-    // The office records what is left from the invoice itself.
-    .whereRaw('COALESCE(invoices.amount_paid, 0) = 0');
+    .whereRaw('ROUND((invoices.total - COALESCE(invoices.credit_applied, 0) - COALESCE(invoices.amount_paid, 0)) * 100) BETWEEN ? AND ?', [lo, hi]);
   if (invoiceId) query.where('invoices.id', invoiceId);
   if (after) {
     query.whereRaw('(invoices.created_at, invoices.id) > (?::timestamptz, ?::uuid)', [after.created_at, after.id]);
@@ -394,4 +430,4 @@ async function listPayablePortalInvoices(customerId, {
 
 module.exports = {
   // the shared open-self-pay definition (also the cash forecast's open invoices)
-  OPEN_SELF_PAY_SQL, applyOpenSelfPayPredicates, openBalanceInvoices, openBalanceSummary, openBalanceExists, openSelfPayInvoicesByAmountDue, rowIsSelfPayDue, listPayablePortalInvoices, MAX_OPEN_INVOICES, MAX_AMOUNT_CANDIDATES };
+  OPEN_SELF_PAY_SQL, applyOpenSelfPayPredicates, applyWholeBalanceOpenSelfPayPredicates, openBalanceInvoices, openBalanceSummary, openBalanceExists, openSelfPayInvoicesByAmountDue, openSelfPayInvoicesByIds, rowIsSelfPayDue, listPayablePortalInvoices, MAX_OPEN_INVOICES, MAX_AMOUNT_CANDIDATES };
