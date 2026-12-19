@@ -84,6 +84,22 @@ async function resolveEstimate(token) {
   return { estimate, data };
 }
 
+async function suppressedByFirstVisitTreats(estimate, data, conn) {
+  if (!require('../config/feature-gates').generalPestFirstVisitTreatsLive()) return false;
+  const lock = Boolean(conn && conn.isTransaction);
+  const { linkedLeadIdFor } = require('../services/estimate-consultation-offer');
+  const leadId = await linkedLeadIdFor(estimate.id, data, conn, { lock });
+  let linkedLead = null;
+  if (leadId) {
+    const q = conn('leads').where({ id: leadId }).whereNull('deleted_at');
+    if (lock) q.forUpdate();
+    linkedLead = await q.first(
+      'id', 'service_interest', 'service_key', 'transcript_summary', 'extracted_data', 'is_commercial', 'is_residential',
+    );
+  }
+  return require('../services/lead-recurring-intent').shouldSuppressGeneralPestConsultationWithNotes(conn, { lead: linkedLead, estimate, estimateData: data });
+}
+
 // 'gone' (not offered for this estimate), 'already_booked' (an open Waves Assessment), else 'ok' with the customer.
 // Shared with /data's offer (assessmentFirstFor), so the page never offers what this page refuses.
 async function assessmentEligibility(estimate, data, conn = db) {
@@ -107,6 +123,7 @@ async function assessmentEligibility(estimate, data, conn = db) {
   // own check, inspection-public.js).
   const visit = await inspection().findOpenVisit(conn, customer.id, { assessmentOnly: true });
   if (visit) return { state: 'already_booked', customer, visit };
+  if (await suppressedByFirstVisitTreats(estimate, data, conn)) return { state: 'gone' };
   if (await hadCompletedAssessmentLook(conn, estimate)) return { state: 'gone' };
   return { state: 'ok', customer };
 }

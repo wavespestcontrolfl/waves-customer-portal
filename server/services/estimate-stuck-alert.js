@@ -34,10 +34,16 @@ const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { composeAdminAlert, raiseAdminAlert, firstSentence, cutAtWord, breaksAlertRules, MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { fitAction, shortDateET } = require('./admin-alert-names');
+const { isInternalTestContact } = require('./internal-test-customers');
 const episodes = require('./admin-alert-episodes');
 
 const STUCK_CATEGORY = 'estimate_stuck';
 const KEY_PREFIX = `${STUCK_CATEGORY}:`;
+const UNSENT_DRAFT_KEY_PREFIX = 'unsent-estimate-drafts:';
+const UNSENT_DRAFT_MIN_AGE_MS = 24 * 60 * 60 * 1000;
+const UNSENT_DRAFT_OVERDUE_AGE_MS = 72 * 60 * 60 * 1000;
+const UNSENT_DRAFT_LOOKBACK_DAYS = 14;
+const UNSENT_DRAFT_EXCLUDED_SOURCES = ['one_tap_purchase', 'booking_assessment'];
 // The page's look-ahead window (client slotLookahead.js LOOKAHEAD_DAYS, the 90-day booking horizon).
 const LOOKAHEAD_DAYS = 90;
 const EMPTY_SEARCHES = 5;
@@ -505,6 +511,255 @@ async function closeSettledStuckAlerts({ now = new Date(), conn = db } = {}) {
   }
 }
 
+const {
+  buildSentByOwnerMap,
+  isSupersededBySamePropertySend,
+  isCustomerBookedAfterDraft,
+  isDuplicateDraftForSameOwnerAndProperty,
+  loadBookedVisitsForDrafts,
+} = require('./lead-quote-sla-alarms');
+const { firstDeliveryEvidenceMs, firstDeliveryEvidenceSql } = require('./self-serve-estimates');
+const { HANDOFF_COLS, handedOffWithin } = require('./call-commitments');
+
+function parseEstData(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function lineHasPositiveAmount(line) {
+  if (!line || typeof line !== 'object') return false;
+  return [line.amount, line.price, line.total, line.annual, line.monthly, line.perVisit, line.unitPrice]
+    .some((v) => Number(v) > 0);
+}
+
+function hasCommercialProposalPrice(row) {
+  const proposal = parseEstData(row?.estimate_data)?.proposal;
+  if (!proposal || typeof proposal !== 'object') return false;
+  const buildingLines = (Array.isArray(proposal.buildings) ? proposal.buildings : [])
+    .flatMap((b) => (Array.isArray(b?.lineItems) ? b.lineItems : []));
+  const programLines = Array.isArray(proposal.programs) ? proposal.programs : [];
+  const corrective = Array.isArray(proposal.correctiveWork) ? proposal.correctiveWork : [];
+  return [...buildingLines, ...programLines, ...corrective].some(lineHasPositiveAmount);
+}
+
+function draftHasPrice(row) {
+  if (Number(row?.annual_total || 0) > 0 || Number(row?.onetime_total || 0) > 0 || Number(row?.monthly_total || 0) > 0) {
+    return true;
+  }
+  return hasCommercialProposalPrice(row);
+}
+
+function toActionableDraft(row, nowMs) {
+  const ageMs = nowMs - new Date(row.created_at).getTime();
+  return {
+    id: row.id,
+    customerName: String(row.customer_name || 'Prospect').trim() || 'Prospect',
+    serviceInterest: String(row.service_interest || 'Estimate').trim(),
+    ageHours: Math.max(24, Math.floor(ageMs / (60 * 60 * 1000))),
+    overdue: ageMs >= UNSENT_DRAFT_OVERDUE_AGE_MS,
+    needsPrice: !draftHasPrice(row),
+    annualTotal: Number(row.annual_total || 0),
+    oneTimeTotal: Number(row.onetime_total || 0),
+  };
+}
+
+const TERMINAL_ASSESSMENT_VISIT_STATUSES = new Set(['completed', 'cancelled', 'canceled', 'no_show', 'skipped']);
+
+function assessmentPredraftVisitId(row) {
+  const data = parseEstData(row?.estimate_data);
+  const id = data?.scheduled_service_id || data?.assessment_exception?.scheduled_service_id || null;
+  return id ? String(id) : null;
+}
+
+function isPendingAssessmentPredraft(row) {
+  const visitId = assessmentPredraftVisitId(row);
+  if (!visitId) return false;
+  if (Object.prototype.hasOwnProperty.call(row, 'assessment_visit_status')) {
+    const status = row.assessment_visit_status;
+    if (!status) return false;
+    return !TERMINAL_ASSESSMENT_VISIT_STATUSES.has(String(status).trim().toLowerCase());
+  }
+  return true;
+}
+
+function enrichSupersededDeliveryRows(rows) {
+  return (rows || []).map((row) => {
+    if (!row || row.handed_off_at || row.first_handed_off_at || row.accept_witness_at) return row;
+    // Preserve call-commitments.js manual_accept exclusion: only genuine customer
+    // accept_witness_at counts as acceptance delivery evidence, never bare accepted_at.
+    const ms = firstDeliveryEvidenceMs({ ...row, accepted_at: row.accept_witness_at || null });
+    return ms != null ? { ...row, handed_off_at: new Date(ms).toISOString() } : row;
+  });
+}
+
+function isActionableDraftCandidate(row, sentByKey, kept, bookedByCustomer) {
+  const phone = String(row?.customer_phone || '').trim();
+  const email = String(row?.customer_email || '').trim();
+  if (!phone && !email) return false;
+  if (isInternalTestContact({ customerId: row?.customer_id, firstName: row?.customer_name, phone, email })) return false;
+  if (isPendingAssessmentPredraft(row)) return false;
+  const createdMs = Date.parse(row.created_at);
+  if (!Number.isFinite(createdMs)) return false;
+  if (isCustomerBookedAfterDraft(row, createdMs, bookedByCustomer)) return false;
+  if (isSupersededBySamePropertySend(row, createdMs, sentByKey)) return false;
+  return !kept.some((prev) => isDuplicateDraftForSameOwnerAndProperty(row, prev));
+}
+
+function filterActionableUnsentDrafts(rawDrafts, deliveredRows, now, bookedByCustomer = null) {
+  const nowMs = now.getTime();
+  const sentByKey = buildSentByOwnerMap(enrichSupersededDeliveryRows(deliveredRows));
+  const sorted = [...(rawDrafts || [])].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  const kept = [];
+  for (const row of sorted) {
+    if (!isActionableDraftCandidate(row, sentByKey, kept, bookedByCustomer)) continue;
+    kept.push(row);
+  }
+  return kept.map((row) => toActionableDraft(row, nowMs));
+}
+
+function buildUnsentDraftWhy(items, overdueCount, needsPriceCount) {
+  const parts = [];
+  if (overdueCount > 0) parts.push(`${overdueCount} past 72h`);
+  if (needsPriceCount > 0) parts.push(`${needsPriceCount} need${needsPriceCount === 1 ? 's' : ''} price`);
+  const suffix = parts.length ? ` (${parts.join(', ')})` : '';
+  const safeNames = items.slice(0, 4)
+    .map((i) => String(i.customerName || '').replace(/[.?!]/g, '').trim())
+    .filter((n) => n && !breaksAlertRules(n));
+  const candidate = safeNames.length
+    ? cutAtWord(`Drafts older than 24h${suffix}: ${safeNames.join(', ')}.`, MAX_WHY_CHARS)
+    : '';
+  if (candidate && !breaksAlertRules(candidate)) return candidate;
+  return cutAtWord(`${items.length} unsent draft${items.length === 1 ? '' : 's'} older than 24h${suffix}.`, MAX_WHY_CHARS);
+}
+
+function buildUnsentDraftDigestSpec(items, dateEt) {
+  const overdueCount = items.filter((i) => i.overdue).length;
+  const needsPriceCount = items.filter((i) => i.needsPrice).length;
+  const count = items.length;
+  const detailLines = items.slice(0, 10).map((i) => {
+    const tags = [i.overdue ? 'OVERDUE 72h+' : `${i.ageHours}h`, i.needsPrice ? 'needs price' : null].filter(Boolean).join(', ');
+    return `- ${i.customerName} (${i.serviceInterest}) — ${tags}`;
+  });
+  const spec = {
+    area: 'Estimates',
+    severity: 'needs-you',
+    action: `${count} unsent draft${count === 1 ? '' : 's'} waiting to send`,
+    why: buildUnsentDraftWhy(items, overdueCount, needsPriceCount),
+    link: '/admin/estimates?filter=drafts',
+    subject: { type: 'check', id: 'unsent-estimate-drafts' },
+    doneWhen: 'reviewed',
+    who: 'person',
+  };
+  return {
+    spec,
+    ...composeAdminAlert(spec),
+    detail: detailLines.join('\n'),
+    meta: { as_of_date_et: dateEt, count, overdueCount, needsPriceCount },
+  };
+}
+
+async function closePriorUnsentDraftKeys(conn, now, keepKey, status, resolution) {
+  const keys = (await episodes.openAdminAlertKeys(conn, UNSENT_DRAFT_KEY_PREFIX))
+    .filter((k) => !keepKey || k < keepKey);
+  if (!keys.length) return 0;
+  return Number(await episodes.closeAdminAlertKeys(conn, keys, status, { now, resolution })) || 0;
+}
+
+async function loadSupersededDeliveredEstimates(conn, since) {
+  const deliverySql = firstDeliveryEvidenceSql('estimates');
+  return conn('estimates')
+    .whereNull('archived_at')
+    .whereIn('status', ['sent', 'viewed', 'accepted'])
+    .where('created_at', '>=', since)
+    .where((qb) => {
+      handedOffWithin(qb, since);
+      qb.orWhereRaw(`${deliverySql} > ?`, [since]);
+    })
+    .select(
+      'estimates.customer_id', 'estimates.customer_phone', 'estimates.customer_email',
+      'estimates.property_id', 'estimates.address', 'estimates.archived_at',
+      'estimates.created_at', 'estimates.viewed_at', 'estimates.source', 'estimates.estimate_data',
+      ...HANDOFF_COLS(conn),
+    );
+}
+
+/**
+ * Daily morning admin digest of genuinely actionable unsent estimate drafts
+ * aged >=24h (flagging >=72h as overdue and $0 drafts as "needs price").
+ * Skips synthetic/placeholder drafts, pending call-booked assessment predrafts,
+ * contactless rows, test customers, duplicates per prospect+property, booked visits,
+ * and drafts superseded by a newer verified quote handoff, websiteLinkText, or view.
+ * Zero customer comms; closes prior day bells automatically when cleared.
+ */
+async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = raiseAdminAlert } = {}) {
+  const dateEt = etDateString(now);
+  const dedupeKey = `${UNSENT_DRAFT_KEY_PREFIX}${dateEt}`;
+  const cutoff24h = new Date(now.getTime() - UNSENT_DRAFT_MIN_AGE_MS);
+  const lookback = new Date(now.getTime() - UNSENT_DRAFT_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
+
+  const rawDrafts = await conn('estimates')
+    .where({ status: 'draft' })
+    .whereNull('sent_at')
+    .whereNull('viewed_at')
+    .whereNull('archived_at')
+    .whereNull('accepted_at')
+    .whereNull('declined_at')
+    .where('created_at', '<=', cutoff24h)
+    .where('created_at', '>=', lookback)
+    .where(function () { this.whereNull('expires_at').orWhere('expires_at', '>', now); })
+    .where(function () { this.whereNull('source').orWhereNotIn('source', UNSENT_DRAFT_EXCLUDED_SOURCES); })
+    .whereRaw(`NOT EXISTS (
+      SELECT 1 FROM scheduled_services ss
+      WHERE ss.id::text = COALESCE(estimates.estimate_data ->> 'scheduled_service_id', estimates.estimate_data -> 'assessment_exception' ->> 'scheduled_service_id')
+        AND ss.status NOT IN ('completed', 'cancelled', 'canceled', 'no_show', 'skipped')
+    )`)
+    .select(
+      'id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email',
+      'property_id', 'address', 'estimate_data',
+      'service_interest', 'monthly_total', 'annual_total', 'onetime_total', 'created_at', 'expires_at', 'source',
+      conn.raw("(SELECT ss.status FROM scheduled_services ss WHERE ss.id::text = COALESCE(estimates.estimate_data ->> 'scheduled_service_id', estimates.estimate_data -> 'assessment_exception' ->> 'scheduled_service_id') LIMIT 1) AS assessment_visit_status"),
+    );
+
+  if (!Array.isArray(rawDrafts) || rawDrafts.length === 0) {
+    const closed = await closePriorUnsentDraftKeys(conn, now, null, 'cleared', 'Cleared — no aged unsent estimate drafts');
+    return { dateEt, count: 0, overdueCount: 0, needsPriceCount: 0, outcome: 'clean', closed };
+  }
+
+  const [deliveredRows, bookedByCustomer] = await Promise.all([
+    loadSupersededDeliveredEstimates(conn, lookback),
+    loadBookedVisitsForDrafts(conn, rawDrafts),
+  ]);
+  const items = filterActionableUnsentDrafts(rawDrafts, Array.isArray(deliveredRows) ? deliveredRows : [], now, bookedByCustomer);
+  if (items.length === 0) {
+    const closed = await closePriorUnsentDraftKeys(conn, now, null, 'cleared', 'Cleared — no aged unsent estimate drafts');
+    return { dateEt, count: 0, overdueCount: 0, needsPriceCount: 0, outcome: 'clean', closed };
+  }
+
+  const { spec, detail, meta } = buildUnsentDraftDigestSpec(items, dateEt);
+  const created = await raise(STUCK_CATEGORY, spec, {
+    dedupeKey,
+    detail,
+    bellDefault: true,
+    metadata: meta,
+  });
+  if (!created || (created.id == null && !created.suppressed)) {
+    throw new Error(`[unsent-draft-aging] notification insert failed for ${dedupeKey}`);
+  }
+  const closed = created.suppressed
+    ? 0
+    : await closePriorUnsentDraftKeys(conn, now, dedupeKey, 'replaced', "Replaced by today's unsent-draft digest");
+  const outcome = created.deduped ? 'deduped' : (created.suppressed ? 'silenced' : 'raised');
+  logger.info(`[unsent-draft-aging] ${dateEt}: ${items.length} draft(s) (${outcome})`);
+  return { dateEt, count: items.length, overdueCount: meta.overdueCount, needsPriceCount: meta.needsPriceCount, outcome, closed };
+}
+
 module.exports = {
   STUCK_CATEGORY,
   noteSlotAnswer,
@@ -516,6 +771,7 @@ module.exports = {
   noteExpiredReturn,
   noteStillDeciding,
   closeSettledStuckAlerts,
+  runUnsentDraftAgingAlert,
   categorySilenced,
-  _private: { holdLabel, refusalWhy, expiredWhy, settledReason, ROUTINE_ACCEPT_CODES },
+  _private: { holdLabel, refusalWhy, expiredWhy, settledReason, ROUTINE_ACCEPT_CODES, filterActionableUnsentDrafts, buildUnsentDraftDigestSpec, UNSENT_DRAFT_KEY_PREFIX },
 };

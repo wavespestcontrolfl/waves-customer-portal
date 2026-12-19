@@ -1122,4 +1122,10 @@ module.exports = {
   LEAD_SLA_ROLLING_KEY,
   UNSENT_DRAFTS_KEY_PREFIX,
   UNQUOTED_CALL_MAX_AGE_MS,
+  buildSentByOwnerMap,
+  isSupersededBySamePropertySend,
+  isCustomerBookedAfterDraft,
+  isDuplicateDraftForSameOwnerAndProperty,
+  loadLaterSentEstimates,
+  loadBookedVisitsForDrafts,
 };
