@@ -127,6 +127,13 @@ describe('Phase 0: single-property landmark locality restatement', () => {
     ['relocation / other-home cue', savedSingleHome, {
       property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: 'moving to a new house near the golf course 34210' } },
     }],
+    ['other-property cue near landmark', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: 'my other property near the golf course 34210' } },
+    }],
+    ['conflicting local CDP (Cortez) in raw_text', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '34210 near the park in Cortez' } },
+    }],
+    ['shared-phone ambiguous account', { ...savedSingleHome, sharedPhoneAmbiguous: true }, {}],
   ])('blocks on-file trust on %s', (_label, known, override) => {
     const ex = makeConfirmedExtraction(override);
     expect(statesNewAddress(ex, known)).toBe(true);
@@ -184,6 +191,9 @@ describe('Phase 0: open-prospect on-file address trust across both live and repl
     ['churned terminal stage', { pipelineStage: 'churned', propertyCount: 1 }, {}],
     ['realtor caller on open prospect', { pipelineStage: 'contacted', propertyCount: 1 }, { caller: { relationship_to_property: 'realtor' } }],
     ['commercial property on open prospect', { pipelineStage: 'contacted', propertyCount: 1 }, { property: { property_type: 'commercial', service_address: {} } }],
+    ['hoa_common_area property on open prospect', { pipelineStage: 'contacted', propertyCount: 1 }, { property: { property_type: 'hoa_common_area', hoa_common_area_service: false, service_address: {} } }],
+    ['shared-phone open prospect', { pipelineStage: 'contacted', propertyCount: 1, sharedPhoneAmbiguous: true }, {}],
+    ['unconfirmed non-new_lead open prospect (no extra paid AV calls)', { pipelineStage: 'estimate_sent', propertyCount: 1 }, { scheduling: { status: 'requested', confirmed_start_at: null } }],
   ])('refuses open-prospect on-file trust for %s', async (_label, prospectOverride, exOverride) => {
     const prospect = makeProspect(prospectOverride);
     const ex = makeConfirmedExtraction(exOverride);
@@ -264,6 +274,32 @@ describe('Phase 0: collapsed-whitespace County Parcel GIS match & recovery fallb
     expect(out.method).toBe('county_parcel_gis');
     expect(out.recovered).toEqual({ address_line1: '11743 SAMPLERINA CV', city: 'BRADENTON', state: 'FL', zip: '34211' });
   });
+
+  test.each([
+    ['api_unavailable verdict', ['11743 Samplerina Cove, Bradenton, FL 34211'], { status: 'api_unavailable', inServiceArea: null }],
+    ['missing subpremise verdict', ['11743 Samplerina Cove, Bradenton, FL 34211'], { status: 'missing_component', missingComponents: ['subpremise'], inServiceArea: true }],
+    ['truncated prediction list (>3)', [
+      '11743 Samplerina A, Bradenton, FL 34211',
+      '11743 Samplerina B, Bradenton, FL 34211',
+      '11743 Samplerina C, Bradenton, FL 34211',
+      '11743 Samplerina D, Bradenton, FL 34211',
+    ], { status: 'missing_component', granularity: 'PREMISE_PROXIMITY', inServiceArea: true }],
+  ])('does NOT override %s via County GIS fallback', async (_label, predictions, avVerdict) => {
+    const resolveCountyGis = jest.fn();
+    const out = await recoverStreetAddress({
+      extracted: { address_line1: '11743 Sample Rina Cv', city: 'Lakewood Ranch', state: 'FL', zip: '34211' },
+      avStatus: 'missing_component',
+      deps: {
+        resolverMode: 'live',
+        autocomplete: async () => predictions,
+        validate: async () => avVerdict,
+        phonetic: async () => [],
+        resolveCountyGis,
+      },
+    });
+    expect(out.recovered).toBeNull();
+    expect(resolveCountyGis).not.toHaveBeenCalled();
+  });
 });
 
 describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
@@ -289,6 +325,12 @@ describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
 
     const noFailOpen = makeConfirmedExtraction({ triage_flags: ['after_hours_emergency'] });
     expect(canAutoRoute(noFailOpen, { failOpen: false, callerAni: ANI, addressValidation: AV_CLEAN }).allowed).toBe(false);
+
+    const uncommitted = makeConfirmedExtraction({
+      triage_flags: ['after_hours_emergency'],
+      scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-20T17:00:00-05:00', agent_committed_booking: false, caller_accepted_slot: false },
+    });
+    expect(canAutoRoute(uncommitted, { failOpen: true, callerAni: ANI, addressValidation: AV_CLEAN }).allowed).toBe(false);
   });
 });
 
@@ -361,6 +403,13 @@ describe('Phase 0: call-reschedule-apply sole-visit & per-visit newerMove fixes'
       appointmentCreated: false, now: NOW, transcriptLabelsTrusted: true, acceptedSlot: true,
     });
     expect(two).toMatchObject({ action: 'skip', reason: 'ambiguous_visit' });
+
+    const wrongLine = planRescheduleFromCall({
+      v2: baseV2({ service_request: { specific_service_name: null, primary_service_category: 'lawn_care', secondary_categories: [] } }),
+      call, customer: baseCustomer(), properties: [], candidates: [baseVisit()],
+      appointmentCreated: false, now: NOW, transcriptLabelsTrusted: true, acceptedSlot: true,
+    });
+    expect(wrongLine).toMatchObject({ action: 'skip', reason: 'service_needs_review' });
   });
 
   test('scopes newerMove strictly to target visitId (unrelated account visit move does not block)', async () => {
@@ -436,13 +485,18 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
     else process.env.GATE_SHARED_ADDRESS_RESOLVER = prevResolver;
   });
 
-  test('resolves confirmed address_unverified card once staff booked matching visit at sole account address', () => {
-    const item = {
+  test('resolves confirmed address_unverified card once staff booked matching visit at sole account address, and blocks property-manager/missing-extraction cards', () => {
+    const baseItem = {
       id: 'card-1',
       reason_code: 'address_unverified',
       category: 'address_review',
       status: 'open',
       customer_deleted_at: null,
+      call_extraction: {
+        caller: { relationship_to_property: 'owner' },
+        triage_flags: ['address_unverified'],
+        property: { additional_properties: [], service_address: {} },
+      },
       payload: {
         scheduling_status: 'confirmed',
         heard_address: {
@@ -460,12 +514,21 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
         },
       },
     };
-    const decided = classifyTriageItem(item, {
+    const ev = {
       evidence: new Map([['card-1', {
         staff_booked_at_account_address: true,
         booking_after_card: true,
       }]]),
-    });
-    expect(decided).toMatchObject({ action: 'resolve', rule: 'staff_booked_at_account_address' });
+    };
+    expect(classifyTriageItem(baseItem, ev)).toMatchObject({ action: 'resolve', rule: 'staff_booked_at_account_address' });
+
+    const pmItem = {
+      ...baseItem,
+      call_extraction: { ...baseItem.call_extraction, caller: { relationship_to_property: 'property_manager' } },
+    };
+    expect(classifyTriageItem(pmItem, ev)).toBeNull();
+
+    const noExtractionItem = { ...baseItem, call_extraction: null };
+    expect(classifyTriageItem(noExtractionItem, ev)).toBeNull();
   });
 });

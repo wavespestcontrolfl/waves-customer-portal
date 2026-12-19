@@ -481,16 +481,32 @@ function readingMatchesOnFile(item, reading) {
 }
 
 const nonBlankText = (v) => typeof v === 'string' && v.trim().length > 0;
+const LOCALITY_RESOLVE_BLOCK_FLAGS = new Set(['multi_property_call', 'caller_not_authorized', 'second_service_address']);
+
+function localitySnapshotHasStreetOrSubdivision(snap, callEx) {
+  return [
+    snap.street_line_1, snap.street_line_2, snap.subdivision_or_community,
+    callEx.property?.service_address?.subdivision_or_community,
+  ].some(nonBlankText);
+}
 
 function heardLocalityRestatesOnFile(item) {
   const onFile = onFileAddress(item);
-  const payload = parseMaybeJson(item.payload);
-  const snap = payload?.heard_address;
-  if (!onFile?.address_line1 || !snap || typeof snap !== 'object' || payload.address_as_heard) return false;
-  if (nonBlankText(snap.street_line_1) || nonBlankText(snap.street_line_2)) return false;
+  const payload = parseMaybeJson(item.payload) || {};
+  const snap = payload.heard_address;
+  const callEx = parseMaybeJson(item.call_extraction);
+  const ready = [
+    onFile && onFile.address_line1,
+    snap && typeof snap === 'object',
+    !payload.address_as_heard,
+    callEx && typeof callEx === 'object',
+  ].every(Boolean);
+  if (!ready || localitySnapshotHasStreetOrSubdivision(snap, callEx)) return false;
+  const flags = Array.isArray(callEx.triage_flags) ? callEx.triage_flags : [];
+  if (flags.some((f) => LOCALITY_RESOLVE_BLOCK_FLAGS.has(f))) return false;
   if (![snap.city, snap.postal_code, snap.raw_text].some(nonBlankText)) return false;
   const { statesNewAddress } = require('./call-triage-flags');
-  return !statesNewAddress({ property: { service_address: snap } }, {
+  return !statesNewAddress({ ...callEx, property: { ...(callEx.property || {}), service_address: snap } }, {
     hasAddress: true,
     addressLine1: onFile.address_line1,
     addressLine2: onFile.address_line2 ?? null,

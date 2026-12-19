@@ -2676,10 +2676,7 @@ async function summarizeKnownCallerWithPropertyCount(customer) {
         .whereNot('id', customer.id)
         .whereRaw("right(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [phoneDigits])
         .first('id');
-      if (siblingRow) {
-        summary.propertyCount = null;
-        return summary;
-      }
+      if (siblingRow) summary.sharedPhoneAmbiguous = true;
     }
     const row = await db('customer_properties').where({ customer_id: customer.id, active: true }).count('* as n').first();
     const n = Number(row?.n);
@@ -2701,6 +2698,10 @@ function persistedKnownCallerPropertyCount(call) {
   const av = parseJsonObjectSafe(call?.ai_validation);
   const n = av?.known_caller_property_count;
   return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function persistedKnownCallerSharedPhone(call) {
+  return parseJsonObjectSafe(call?.ai_validation)?.known_caller_shared_phone === true;
 }
 
 // Short, PII-light caller hint for the extraction prompt. Returns null when the
@@ -3260,17 +3261,22 @@ const lowerTrim = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
 // existing contract; other open prospect stages (contacted, quoted, follow_up,
 // etc.) qualify only when single-property residential (excluding realtors,
 // landlords, property managers, commercial/HOA, and multi-property phones).
+const OPEN_PROSPECT_ONFILE_EXCLUDED_PROP_TYPES = new Set(['commercial', 'hoa_common_area', 'hoa']);
+
 function isOpenProspectForOnFileAddressTrust(knownCaller, extraction = null) {
-  if (!knownCaller || knownCaller.addressTrusted) return false;
+  if (!knownCaller || knownCaller.addressTrusted || knownCaller.sharedPhoneAmbiguous) return false;
   const stage = lowerTrim(knownCaller.pipelineStage);
   if (!LEAD_PIPELINE_STAGES.has(stage)) return false;
   if (stage === 'new_lead') return true;
-  const role = lowerTrim(extraction?.caller?.relationship_to_property);
-  const propType = lowerTrim(extraction?.property?.property_type);
-  return Number(knownCaller.propertyCount) === 1
-    && !OPEN_PROSPECT_ONFILE_EXCLUDED_ROLES.has(role)
-    && propType !== 'commercial'
-    && extraction?.property?.hoa_common_area_service !== true;
+  const ex = extraction || {};
+  const caller = ex.caller || {};
+  const prop = ex.property || {};
+  const sched = ex.scheduling || {};
+  return sched.status === 'confirmed'
+    && Number(knownCaller.propertyCount) === 1
+    && !OPEN_PROSPECT_ONFILE_EXCLUDED_ROLES.has(lowerTrim(caller.relationship_to_property))
+    && !OPEN_PROSPECT_ONFILE_EXCLUDED_PROP_TYPES.has(lowerTrim(prop.property_type))
+    && prop.hoa_common_area_service !== true;
 }
 
 function applyOnFileAddressVerdict(knownCaller, verdict, extraction = null) {
@@ -3364,6 +3370,7 @@ function failOpenKnownCustomer(knownCaller) {
     addressCity: knownCaller.addressCity || null,
     addressZip: knownCaller.addressZip || null,
     ...(Number.isFinite(knownCaller.propertyCount) ? { propertyCount: knownCaller.propertyCount } : {}),
+    ...(knownCaller.sharedPhoneAmbiguous === true ? { sharedPhoneAmbiguous: true } : {}),
   };
 }
 
@@ -3457,10 +3464,18 @@ function knownCallerPropertyCountForAudit(knownCaller) {
   return Number.isFinite(knownCaller?.propertyCount) ? knownCaller.propertyCount : null;
 }
 
-function applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount }) {
+function knownCallerAuditFields(knownCaller) {
+  const out = { known_caller_property_count: knownCallerPropertyCountForAudit(knownCaller) };
+  if (knownCaller && knownCaller.sharedPhoneAmbiguous === true) out.known_caller_shared_phone = true;
+  return out;
+}
+
+function applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount, sharedPhoneAmbiguous }) {
   if (!knownCaller) return;
   const replayCount = propertyCount !== undefined ? propertyCount : persistedKnownCallerPropertyCount(call);
   if (Number.isFinite(replayCount) && replayCount > 0) knownCaller.propertyCount = replayCount;
+  const replaySharedPhone = sharedPhoneAmbiguous !== undefined ? Boolean(sharedPhoneAmbiguous) : persistedKnownCallerSharedPhone(call);
+  if (replaySharedPhone) knownCaller.sharedPhoneAmbiguous = true;
   const verdict = onFileAddressVerdict !== undefined ? onFileAddressVerdict : persistedOnFileAddressVerdict(call);
   const extraction = parseJsonObjectSafe(call?.ai_extraction_enriched);
   applyOnFileAddressVerdict(knownCaller, verdict, extraction);
@@ -26261,7 +26276,7 @@ const CallRecordingProcessor = {
         // The on-file address verdict this pass judged a new lead by (null
         // when none was needed) — replayed by buildFailOpenRoutingContext so
         // the offline audits mirror the live lane (codex #4685 r2 P1).
-        on_file_address_validation: knownCaller?.onFileAddressVerdict || null, known_caller_property_count: knownCallerPropertyCountForAudit(knownCaller),
+        on_file_address_validation: knownCaller?.onFileAddressVerdict || null, ...knownCallerAuditFields(knownCaller),
         errors: v2Result.errors || null,
         generated_at: new Date().toISOString(),
       };

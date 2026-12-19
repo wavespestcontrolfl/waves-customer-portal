@@ -2751,6 +2751,12 @@ function canAutoRoute(extraction, opts = {}) {
   return result;
 }
 
+function isLiveHumanBookedAfterHours(extraction, startOnTheHour) {
+  const s = extraction?.scheduling;
+  return Boolean(startOnTheHour && extraction?.meta?.is_voicemail !== true
+    && s?.agent_committed_booking === true && s?.caller_accepted_slot === true);
+}
+
 function canAutoRouteDecision(extraction, opts = {}, out = {}) {
   if (!extraction) return { allowed: false, reason: 'no_extraction' };
 
@@ -2857,7 +2863,7 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
     // (restatesOnFileAddress compares it as a house-less street).
     unclearServiceOk = unclearServiceAssessmentApplies(extraction, opts, avPositivelyValidated);
     appointmentBlockingFlags = appointmentBlockingFlags.filter((f) => {
-      if ((f === 'caller_phone_missing' && aniPresent) || (f === 'after_hours_emergency' && startOnTheHour && extraction.meta?.is_voicemail !== true)) { failedOpenFlags.push(f); return false; }
+      if ((f === 'caller_phone_missing' && aniPresent) || (f === 'after_hours_emergency' && isLiveHumanBookedAfterHours(extraction, startOnTheHour))) { failedOpenFlags.push(f); return false; }
       if (f === 'low_extraction_confidence' && knownCustomerConfidenceTrusted) { failedOpenFlags.push(f); return false; }
       if (FAIL_OPEN_KNOWN_CUSTOMER_ADDRESS_FLAGS.has(f) && knownCustomerHasAddress && !newAddressGiven) { failedOpenFlags.push(f); return false; }
       // GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT (owner-approved, 2026-09-30): the
@@ -3528,7 +3534,7 @@ const NEW_ADDRESS_FIELDS = [
  * A restatement must AGREE with the file on every component it names; any
  * conflicting street, city or ZIP is a new address and holds for review.
  */
-const OTHER_HOME_CUE_RE = /\b(?:new\s+(?:house|home|place|property)|moved|moving|rental|renting|my\s+(?:mom|mother|dad|father|daughter|son|brother|sister|grandmother|grandfather)'?s)\b/i;
+const OTHER_HOME_CUE_RE = /\b(?:(?:new|other|another|second|different|investment|vacation)\s+(?:house|home|place|property|condo|unit|building|address)|moved|moving|rental|renting|my\s+(?:mom|mother|dad|father|daughter|son|brother|sister|grandmother|grandfather)'?s)\b/i;
 const THIRD_PARTY_ONFILE_BLOCK_ROLES = new Set([
   'realtor', 'real_estate_agent', 'listing_agent', 'property_manager', 'landlord',
 ]);
@@ -3538,20 +3544,32 @@ const RAW_UNIT_TOKEN_RE = /\b(?:apt|apartment|unit|ste|suite|bldg|building|lot|s
 
 function blocksOnFileTrust(extraction, sa, knownCustomer) {
   if (!sharedAddressResolverLive()) return false;
-  if (Number(knownCustomer?.propertyCount) > 1) return true;
-  const role = String(extraction?.caller?.relationship_to_property || '').trim().toLowerCase();
-  if (THIRD_PARTY_ONFILE_BLOCK_ROLES.has(role)) return true;
-  if (Array.isArray(extraction?.property?.additional_properties) && extraction.property.additional_properties.length > 0) return true;
-  if (isMultiHouseAddress(sa.street_line_1) || isMultiHouseAddress(sa.raw_text)) return true;
-  return Boolean(sa.raw_text && OTHER_HOME_CUE_RE.test(String(sa.raw_text)));
+  const known = knownCustomer || {};
+  const ex = extraction || {};
+  const role = String((ex.caller && ex.caller.relationship_to_property) || '').trim().toLowerCase();
+  const extraProps = ex.property && ex.property.additional_properties;
+  return [
+    known.sharedPhoneAmbiguous === true,
+    Number(known.propertyCount) > 1,
+    THIRD_PARTY_ONFILE_BLOCK_ROLES.has(role),
+    Array.isArray(extraProps) && extraProps.length > 0,
+    isMultiHouseAddress(sa.street_line_1),
+    isMultiHouseAddress(sa.raw_text),
+    Boolean(sa.raw_text && OTHER_HOME_CUE_RE.test(String(sa.raw_text))),
+  ].some(Boolean);
 }
 
 const SWFL_CITY_NAMES = [
-  'bradenton', 'lakewood ranch', 'parrish', 'palmetto', 'ellenton', 'sarasota',
-  'venice', 'nokomis', 'osprey', 'englewood', 'north port', 'port charlotte',
-  'punta gorda', 'anna maria', 'holmes beach', 'longboat key', 'siesta key',
-  'myakka city', 'palmer ranch', 'university park', 'rotunda', 'rotonda west',
-  'babcock ranch', 'ruskin', 'apollo beach', 'sun city center', 'wimauma',
+  'bradenton', 'bradenton beach', 'lakewood ranch', 'parrish', 'palmetto', 'ellenton',
+  'cortez', 'sarasota', 'venice', 'south venice', 'venice gardens', 'nokomis', 'osprey',
+  'laurel', 'englewood', 'north port', 'port charlotte', 'punta gorda', 'anna maria',
+  'holmes beach', 'longboat key', 'siesta key', 'lido key', 'bird key', 'casey key',
+  'myakka city', 'myakka', 'duette', 'oneco', 'samoset', 'tallevast', 'bayshore gardens',
+  'whitfield', 'terra ceia', 'rubonia', 'palmer ranch', 'university park', 'fruitville',
+  'bee ridge', 'gulf gate', 'kensington park', 'desoto lakes', 'rotunda', 'rotonda west',
+  'babcock ranch', 'lake suzy', 'arcadia', 'warm mineral springs', 'ruskin', 'apollo beach',
+  'sun city center', 'wimauma', 'riverview', 'gibsonton', 'brandon', 'valrico', 'lithia',
+  'tampa', 'st pete', 'st petersburg', 'clearwater',
 ];
 
 function rawContainsConflictingSwflCity(raw, savedCity, savedZip, allowAlias) {

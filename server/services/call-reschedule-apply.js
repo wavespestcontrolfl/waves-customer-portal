@@ -205,6 +205,13 @@ function newerMoveForVisit(conn, visitId, after) {
   return conn('reschedule_log').where({ scheduled_service_id: visitId }).where('created_at', '>', after).first('id');
 }
 
+function matchesUnnamedMovedDateVisit(row, movedDate, primaryCategory) {
+  if (dateOnly(row.scheduled_date) !== movedDate) return false;
+  const askedLine = lineOfV2Category(primaryCategory);
+  if (!askedLine) return true;
+  return lineOfServiceName(authoritativeServiceName(row)) === askedLine;
+}
+
 function resolveReschedulePropertyKey(v2, customer, knownKeys) {
   const knownCustomerForAddress = knownKeys.size === 1
     ? { hasAddress: Boolean(customer.address_line1), addressLine1: customer.address_line1 || null, addressLine2: customer.address_line2 || null, addressCity: customer.city || null, addressZip: customer.zip || null, propertyCount: 1 }
@@ -346,7 +353,7 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
     if (namedServices.size === 0 && !movedDate) return skip('service_needs_review');
     const upcoming = namedServices.size > 0
       ? futureAtProperty.filter((row) => serviceNameCandidates(authoritativeServiceName(row)).some((name) => namedServices.has(stripServiceSuffixes(name).toLowerCase())))
-      : futureAtProperty.filter((row) => dateOnly(row.scheduled_date) === movedDate);
+      : futureAtProperty.filter((row) => matchesUnnamedMovedDateVisit(row, movedDate, serviceRequest.primary_service_category));
     if (!upcoming.length) return skip('service_needs_review');
     // Which visit the call moves: the one on the date the extraction grounded
     // as the appointment being moved (scheduling.moved_appointment_date).
