@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { BadgeCheck, Camera, ClipboardList, FileText, Gauge, ShieldCheck } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
 import {
   ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle,
   Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, Textarea,
@@ -51,24 +52,6 @@ function ErrorState({ children, onRetry, className = "" }) {
   </div>;
 }
 
-// tone follows main's accent: amber for the nonblocking warning counts, red only
-// where main used D.red. A boolean "alert" flag collapsed both into reserved red.
-const STAT_TONES = {
-  alert: { border: "border-alert-fg", value: "text-alert-fg", sub: "text-alert-fg" },
-  warn: { border: "border-warn-fg", value: "text-warn-fg", sub: "text-warn-fg" },
-  neutral: { border: undefined, value: "text-zinc-900", sub: "text-ink-secondary" },
-};
-
-function StatCard({ label, value, sub, tone = "neutral" }) {
-  const { border, value: valueTone, sub: subTone } = STAT_TONES[tone] || STAT_TONES.neutral;
-  return <Card className={border}>
-    <CardBody>
-      <div className="text-ui-caption font-medium text-ink-secondary">{label}</div>
-      <div className={`mt-1 text-28 font-medium u-nums ${valueTone}`}>{value ?? "—"}</div>
-      {sub && <div className={`mt-1 text-ui-caption ${subTone}`}>{sub}</div>}
-    </CardBody>
-  </Card>;
-}
 
 function DashboardTab({ token }) {
   const { data, loading, error, reload } = useFetch(`${API}/dashboard`, token);
@@ -81,14 +64,16 @@ function DashboardTab({ token }) {
     : nitrogenLoading || !nitrogenData ? "Checking Nitrogen Blackout…"
       : blackoutActive ? "Nitrogen Blackout Active" : "No Active Nitrogen Blackout";
   return <div className="space-y-5">
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-      <StatCard label="YTD Applications" value={data.ytdApplications} />
-      <StatCard label="Unique Products" value={data.uniqueProducts} />
-      <StatCard label="Warnings" value={data.warningCount} tone={data.warningCount > 0 ? "warn" : "neutral"} />
-      <StatCard label="Licensed Techs" value={data.licensedTechs}
-        sub={data.expiringLicenses > 0 ? `${data.expiringLicenses} expiring soon` : "All current"}
-        tone={data.expiringLicenses > 0 ? "warn" : "neutral"} />
-      <StatCard label="Restricted Use Apps" value={data.restrictedUseApps} />
+    <div>
+      <CompactStatSummary columns={2} items={[
+        { label: "Warnings", value: data.warningCount, tone: data.warningCount > 0 ? "warn" : "neutral" },
+        { label: "Licensed Techs", value: data.licensedTechs, sub: data.expiringLicenses > 0 ? `${data.expiringLicenses} expiring soon` : "All current", tone: data.expiringLicenses > 0 ? "warn" : "neutral" },
+      ]} />
+      <CompactStatDisclosure label="Application totals" columns={3} items={[
+        { label: "YTD Applications", value: data.ytdApplications },
+        { label: "Unique Products", value: data.uniqueProducts },
+        { label: "Restricted Use Apps", value: data.restrictedUseApps },
+      ]} />
     </div>
     <Card className={blackoutActive ? "border-alert-fg" : undefined}>
       <CardHeader><CardTitle className={blackoutActive ? "text-alert-fg" : undefined}>

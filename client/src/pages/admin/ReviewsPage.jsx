@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
 import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
 import {
   Award,
@@ -2611,39 +2612,15 @@ export default function ReviewsPage() {
                   google_reviews fresh without anyone clicking sync. */}
 
               {/* Stats bar */}
-              <div className="flex gap-[12px] mb-[24px] flex-wrap">
-                {" "}
-                <StatCard
-                  label="Total Reviews"
-                  value={totalReviews}
-                  sub={
-                    <span>
-                      <span>{Number(avgRating).toFixed(1)}</span>{" "}
-                      <Stars count={Math.round(avgRating)} size={13} />
-                    </span>
-                  }
-                />{" "}
-                <StatCard
-                  label="No Portal Reply"
-                  value={unresponded}
-                  color={unresponded > 0 ? "text-warn-fg" : "text-green-700"}
-                  sub={
-                    unresponded > 0 ? "reply via AI Reply below" : "all replied"
-                  }
-                />{" "}
-                <StatCard label="New This Month" value={newThisMonth} />{" "}
-                <StatCard
-                  label="Response Rate"
-                  value={`${responseRate}%`}
-                  color={
-                    responseRate >= 90
-                      ? "text-green-700"
-                      : responseRate >= 70
-                        ? "text-warn-fg"
-                        : "text-alert-fg"
-                  }
-                  sub={`${respondedCount} of ${ratedTotal} replied`}
-                />{" "}
+              <div className="mb-6">
+                <CompactStatSummary columns={2} items={[
+                  { label: "Total Reviews", value: totalReviews, sub: <span><span>{Number(avgRating).toFixed(1)}</span> <Stars count={Math.round(avgRating)} size={13} /></span> },
+                  { label: "No Portal Reply", value: unresponded, tone: unresponded > 0 ? "warn" : "success", sub: unresponded > 0 ? "reply via AI Reply below" : "all replied" },
+                ]} />
+                <CompactStatDisclosure label="Review totals" columns={2} items={[
+                  { label: "New This Month", value: newThisMonth },
+                  { label: "Response Rate", value: `${responseRate}%`, tone: responseRate >= 90 ? "success" : responseRate >= 70 ? "warn" : "alert", sub: `${respondedCount} of ${ratedTotal} replied` },
+                ]} />
               </div>
               {/* Per-location cards */}
               <div className="flex gap-[12px] mb-[24px] flex-wrap">
