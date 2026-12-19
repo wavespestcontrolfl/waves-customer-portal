@@ -438,7 +438,7 @@ function SendAutomationModal({ template, onClose, onSent }) {
                   onClick={() => setMode(m.key)}
                   aria-current={active ? "page" : undefined}
                   className={
-                    "h-8 px-3 rounded-sm border-hairline text-14 font-medium uppercase tracking-label u-focus-ring " +
+                    "ui-btn-secondary h-8 px-3 rounded-sm border-hairline text-14 font-medium uppercase tracking-label u-focus-ring " +
                     (active
                       ? "bg-zinc-900 text-white border-zinc-900"
                       : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50")

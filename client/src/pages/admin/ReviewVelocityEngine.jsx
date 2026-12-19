@@ -1079,7 +1079,7 @@ export default function ReviewVelocityEngine() {
             <Button
               key={t.key}
               onClick={() => setPage(t.key)}
-              variant={page === t.key ? "primary" : "secondary"}
+              variant="secondary" aria-pressed={page === t.key}
             >
               {t.label}
               {t.count !== undefined && (
@@ -1747,7 +1747,7 @@ function Pipeline({
             <Button
               key={f.key}
               onClick={() => setCurrentFilter(f.key)}
-              variant={currentFilter === f.key ? "primary" : "secondary"}
+              variant="secondary" aria-pressed={currentFilter === f.key}
             >
               {f.label}
             </Button>

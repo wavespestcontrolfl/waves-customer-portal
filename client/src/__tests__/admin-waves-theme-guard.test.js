@@ -16,6 +16,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC_ROOT = resolve(HERE, '..');
 
 const MIGRATED_ADMIN_FILES = [
+  'components/admin/LeadFollowUpPanel.jsx',
   'components/dispatch/AreaCapacityLedgerPanel.jsx',
   'components/dispatch/RevenuePanelV2.jsx',
   'components/dispatch/DayScorecardPanel.jsx',

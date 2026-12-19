@@ -87,14 +87,14 @@ export function HeldLinesChip({ held, isAdmin }) {
       onClick={held.toggle}
       aria-pressed={held.open}
       className={cn(
-        "inline-flex items-center gap-1.5 h-8 px-3 rounded-md border-hairline text-14 font-medium transition-colors",
+        "ui-btn-secondary inline-flex items-center gap-1.5 h-8 px-3 rounded-md border-hairline text-14 font-medium transition-colors",
         held.open
           ? "bg-zinc-900 text-white border-zinc-900"
           : "bg-surface-card text-ink-secondary border-zinc-200 hover:bg-surface-hover"
       )}
     >
       Held lines
-      {held.lines && <span className={cn("text-14", held.open ? "text-zinc-300" : "text-ink-tertiary")}>{groupHeldLines(held.lines).length}</span>}
+      {held.lines && <span className={cn("text-14", held.open ? "text-current" : "text-ink-tertiary")}>{groupHeldLines(held.lines).length}</span>}
     </button>
   );
 }

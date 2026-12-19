@@ -464,7 +464,7 @@ export default function SocialMediaPage() {
                 key={key}
                 type="button"
                 onClick={() => setTab(key)}
-                variant={active ? "primary" : "secondary"}
+                variant="secondary" aria-pressed={active}
                 className="gap-1.5"
               >
                 <LeafIcon size={14} strokeWidth={1.9} />

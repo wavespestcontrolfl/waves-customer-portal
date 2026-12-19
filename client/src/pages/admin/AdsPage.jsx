@@ -511,7 +511,7 @@ function CallBridgeTab() {
               <Button
                 key={p}
                 onClick={() => setPeriod(p)}
-                variant={period === p ? "primary" : "secondary"}
+                variant="secondary" aria-pressed={period === p}
               >
                 {p}
               </Button>
@@ -744,7 +744,7 @@ function ServiceLinesTab() {
           <Button
             key={p}
             onClick={() => setPeriod(p)}
-            variant={period === p ? "primary" : "secondary"}
+            variant="secondary" aria-pressed={period === p}
           >
             {p === "7d" ? "7 Days" : p === "30d" ? "30 Days" : "90 Days"}
           </Button>

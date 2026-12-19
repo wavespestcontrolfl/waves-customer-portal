@@ -1132,7 +1132,7 @@ export default function CallLogTabV2({ active }) {
                 </div>
               </div>
               <Button
-                variant={callFilter === "voicemail" ? "primary" : "secondary"}
+                variant="secondary" aria-pressed={callFilter === "voicemail"}
                 size="sm"
                 onClick={() =>
                   setCallFilter((p) => (p === "voicemail" ? "all" : "voicemail"))

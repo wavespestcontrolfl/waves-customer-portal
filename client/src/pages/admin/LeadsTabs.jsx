@@ -858,7 +858,7 @@ function PhoneLeadTools({ active, onChange }) {
     <div className="relative min-w-0" ref={root}>
       <Button
         ref={trigger}
-        variant={selected ? "primary" : "secondary"}
+        variant="secondary"
         aria-current={selected ? "page" : undefined}
         aria-expanded={open}
         aria-label={selected ? `Tools, ${selected.label}` : "Tools"}
@@ -867,9 +867,9 @@ function PhoneLeadTools({ active, onChange }) {
         {selected?.label || "Tools"} <ChevronDown size={16} aria-hidden />
       </Button>
       {open && (
-        <div className="absolute right-0 top-full z-20 mt-1 grid w-44 rounded-md border-hairline border-zinc-200 bg-white p-1 shadow-lg">
+        <div className="absolute right-0 top-full z-20 mt-1 grid w-44 rounded-xl border border-[var(--border-default)] bg-[var(--surface-primary)] p-1 shadow-lg">
           {leadTools.map(({ key, label, icon: Icon }) => (
-            <Button key={key} variant="ghost" className="min-h-11 justify-start gap-2"
+            <Button key={key} variant="secondary" aria-current={active === key ? "page" : undefined} className="min-h-11 justify-start gap-2 border-0"
               onClick={() => { close(); onChange(key); }}>
               <Icon size={18} aria-hidden /> {label}
             </Button>
@@ -893,7 +893,7 @@ function LeadsWorkspaceNav({ active, onChange, phone }) {
           key={key}
           onClick={() => onChange(key)}
           aria-current={active === key ? "page" : undefined}
-          variant={active === key ? "primary" : "secondary"}
+          variant="secondary"
         >
           {label}
         </Button>
@@ -2011,7 +2011,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     const legacyFilterMarker = hasLegacyActiveFilters && (
       <span
         aria-label="Active filters"
-        className="h-[6px] w-[6px] rounded-sm bg-white"
+        className="h-[6px] w-[6px] rounded-full bg-current"
       />
     );
     const previewColumnPicker = tableControlsEnabled && (
@@ -2027,7 +2027,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         onClick={() => setFiltersOpen((open) => !open)}
         aria-expanded={filtersOpen}
         aria-controls="lead-queue-filters"
-        variant={tableControlsEnabled ? "secondary" : "primary"}
+        variant="secondary"
         className="inline-flex gap-[6px] items-center"
       >
         <SlidersHorizontal size={18} aria-hidden /> Filters

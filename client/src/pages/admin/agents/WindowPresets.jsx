@@ -25,7 +25,7 @@ export default function WindowPresets({ value, onChange }) {
             aria-pressed={value === key}
             title={LABELS[key].long}
             className={cn(
-              "inline-flex items-center h-8 px-3 rounded-md border-hairline text-13 font-medium transition-colors u-focus-ring",
+              "ui-btn-secondary inline-flex items-center h-8 px-3 rounded-md border-hairline text-14 font-medium transition-colors u-focus-ring",
               value === key ? "bg-zinc-900 text-white border-zinc-900" : "bg-surface-card text-ink-secondary border-zinc-200 hover:bg-surface-hover"
             )}
           >

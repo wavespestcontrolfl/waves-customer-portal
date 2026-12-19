@@ -56,7 +56,7 @@ export function Dialog({
   // preview's `h-[calc(100dvh-2rem)] max-w-6xl`) still wins on desktop.
   const isCompact = size === 'sm';
   const sizeClass =
-    size === 'sm' ? 'max-w-md' : size === 'lg' ? 'max-w-3xl' : 'max-w-xl';
+    size === 'sm' ? 'ui-dialog-compact max-w-md' : size === 'lg' ? 'max-w-3xl' : 'max-w-xl';
   const mobileFullScreenClass = isCompact
     ? ''
     : cn(
@@ -78,7 +78,7 @@ export function Dialog({
         // modals. A dialog opened from INSIDE a higher fixed overlay (the
         // Customer 360 profile is z-[1000]) passes `layer`, mirroring Sheet —
         // otherwise it paints beneath the overlay that opened it.
-        'fixed inset-0 flex items-center justify-center p-4',
+        'ui-dialog fixed inset-0 flex items-center justify-center p-4',
         // `!` beats the inline safe-area padding below; that padding stays for
         // every card layout (compact dialogs, and content dialogs from `md` up).
         !isCompact && 'max-md:!p-0',
@@ -158,7 +158,7 @@ export function DialogTitle({ id, className, children, ...rest }) {
   return (
     <h2
       id={resolvedId}
-      className={cn('text-18 font-medium tracking-tight text-zinc-900', className)}
+      className={cn('ui-dialog-title text-18 font-medium tracking-tight text-zinc-900', className)}
       {...rest}
     >
       {children}

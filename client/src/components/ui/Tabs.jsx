@@ -88,7 +88,7 @@ export function TabList({ className, children, onKeyDown, scrollable = false, ..
     <div
       role="tablist"
       className={cn(
-        ctx?.variant === 'section' ? 'ui-section-list flex items-center' : 'flex items-center gap-4 border-b border-hairline border-zinc-200',
+        ctx?.variant === 'section' ? 'ui-section-list flex items-center' : 'ui-line-tab-list flex items-center gap-4 border-b border-hairline border-zinc-200',
         className
       )}
       onKeyDown={(e) => {
@@ -127,7 +127,9 @@ export function Tab({ value, children, className, disabled, ...rest }) {
       disabled={disabled}
       onClick={() => ctx && ctx.onValueChange && ctx.onValueChange(value)}
       className={cn(
-        ctx?.variant === 'section' ? 'ui-section-tab' : density === 'legacy' ? 'h-9 px-1 text-12 uppercase tracking-label font-medium' : 'ui-tab',
+        ctx?.variant === 'section'
+          ? 'ui-section-tab'
+          : cn('ui-line-tab', density === 'legacy' ? 'h-9 px-1 text-12 uppercase tracking-label font-medium' : 'ui-tab'),
         'u-focus-ring',
         ctx?.variant !== 'section' && 'border-b-2 -mb-px transition-colors',
         active

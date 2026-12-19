@@ -148,7 +148,35 @@ async function exerciseCustomers(page, server, report) {
   await page.getByRole("button", { name: "Open Customer Example 001 customer profile", exact: true }).waitFor();
   await waitForFonts(page);
   await screenshot(page, report, "customers-toolbar");
-  if (report.width < 768) await page.getByRole("button", { name: "List options", exact: true }).click();
+  async function checkControl(button, selected) {
+    await page.mouse.move(0, 0);
+    await button.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+    const style = await button.evaluate((node) => {
+      const css = getComputedStyle(node);
+      return { color: css.color, fill: css.backgroundColor, height: node.offsetHeight };
+    });
+    assert.equal(style.color, "rgb(6, 90, 140)");
+    assert.equal(style.fill, selected ? "rgb(227, 245, 253)" : "rgb(255, 255, 255)");
+    if (report.width < 768) assert.ok(style.height >= 44);
+  }
+  const filter = page.getByRole("button", { name: "Filter customers" });
+  await checkControl(filter, false);
+  await filter.click();
+  const dialog = page.getByRole("dialog", { name: "Filter customers" });
+  const never = dialog.getByRole("button", { name: "Never", exact: true });
+  await never.click();
+  assert.equal(await never.getAttribute("aria-pressed"), "true");
+  await checkControl(never, true);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await checkControl(filter, true);
+  await page.getByRole("button", { name: "Reset filters" }).click();
+  await checkControl(filter, false);
+  if (report.width < 768) {
+    const options = page.getByRole("button", { name: "List options", exact: true });
+    await options.click();
+    assert.equal(await options.getAttribute("aria-expanded"), "true");
+    await checkControl(options, true);
+  }
   report.geometry.push(await geometry(page, "Customers"));
   await columns(page, report, "Customers", "Property", '.customer-directory-table th[data-column="property"]');
   const customerPager = page.getByRole("navigation", { name: "Customers pagination", exact: true });

@@ -341,7 +341,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
               <Button
                 key={d}
                 type="button"
-                variant={selected ? "primary" : "secondary"}
+                variant="secondary" aria-pressed={selected}
                 onClick={() => setDays(d)}
               >
                 +{d} days
@@ -350,7 +350,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
           })}{" "}
           <Button
             type="button"
-            variant={days === "custom" ? "primary" : "secondary"}
+            variant="secondary" aria-pressed={days === "custom"}
             onClick={() => setDays("custom")}
           >
             Custom

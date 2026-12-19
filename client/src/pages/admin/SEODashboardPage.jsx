@@ -268,7 +268,7 @@ function SectionTitle({ children, right }) {
 }
 function FilterPill({ label, active, onClick }) {
   return (
-    <Button onClick={onClick} variant={active ? "primary" : "secondary"}>
+    <Button onClick={onClick} variant="secondary" aria-pressed={active}>
       {label}
     </Button>
   );
@@ -555,7 +555,7 @@ export default function WavesSEODashboard() {
           <Button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            variant={activeTab === tab.id ? "primary" : "secondary"}
+            variant="secondary" aria-pressed={activeTab === tab.id}
           >
             {tab.label}
           </Button>

@@ -55,13 +55,22 @@
 .customer-list-options { min-width: 0; }
 .customer-list-options[open] { flex-basis: 100%; }
 .customer-list-options summary {
-  color: var(--waves-ocean, #065a8c);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid;
   min-height: 44px;
-  padding: 11px 12px;
-  font-size: 15px;
-  font-weight: 600;
+  padding: 8px 14px;
+  font-size: 14px;
+  font-weight: 500;
   cursor: pointer;
+  list-style: none;
 }
+.customer-list-options summary::-webkit-details-marker { display: none; }
+.customer-list-options[open] > summary > svg { transform: rotate(180deg); }
+.customer-filter-count { background-color: var(--waves-ocean); color: var(--surface-primary); }
+.customer-stage-strip { overscroll-behavior-x: contain; scrollbar-width: none; }
+.customer-stage-strip::-webkit-scrollbar { display: none; }
 
 /* The office phone list shares the directory controls and table data. */
 .directory-phone-controls {
@@ -76,9 +85,11 @@
 .directory-phone-controls .c360-search-field > svg { color: var(--waves-ocean); }
 .directory-phone-controls .c360-search-field input { padding-left: 38px; border-radius: 11px; }
 .directory-phone-controls input::placeholder { color: var(--text-secondary); }
-.directory-phone-controls button[aria-controls] { padding-inline: 3px; color: var(--waves-ocean); gap: 3px; }
+.directory-phone-controls button[aria-controls] { padding-inline: 10px; gap: 4px; }
 .directory-phone-controls button[aria-expanded="true"] > svg { transform: rotate(180deg); }
 .directory-phone-controls .ui-btn-primary { padding-inline: 10px; gap: 5px; }
+.directory-phone-options > .ui-field { flex: 1 0 132px; min-width: 0; }
+.directory-phone-options > button { padding-inline: 10px; flex: auto; }
 .directory-phone-options { background: var(--surface-primary); border: 1px solid var(--border-default); border-radius: 14px; padding: 12px; }
 
 @media (max-width: 359px) {

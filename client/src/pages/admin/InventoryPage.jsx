@@ -5646,7 +5646,7 @@ function ProtocolsTab({
                 setServiceFilter(filter.key);
                 setCostHighlightLine(null);
               }}
-              variant={active ? "primary" : "secondary"}
+              variant="secondary" aria-pressed={active}
             >
               {filter.label}
             </Button>

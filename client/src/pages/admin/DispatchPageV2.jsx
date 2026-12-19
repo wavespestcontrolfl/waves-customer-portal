@@ -495,9 +495,9 @@ function DispatchDateControls({ phoneDay, inlineToday, date, dateHeader, setDate
       {activeTab === "board" && (
         <div className="md:hidden mb-3 grid grid-cols-2 gap-1.5">
           {["day", "week"].map((mode) => (
-            <button type="button" key={mode} onClick={() => changeView(mode)}
+            <button type="button" key={mode} aria-pressed={viewMode === mode} onClick={() => changeView(mode)}
               className={cn(
-                "inline-flex items-center justify-center text-14 font-medium px-2 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors",
+                "ui-btn-secondary inline-flex items-center justify-center text-14 font-medium px-2 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors",
                 viewMode === mode ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-ink-secondary border-zinc-300",
               )}>
               {mode === "day" ? "Day" : "Week"}
@@ -1711,23 +1711,15 @@ export default function DispatchPageV2({
           {" "}
           <button
             onClick={() => setActiveTab("board")}
-            className={cn(
-              "flex-1 inline-flex items-center justify-center text-14 font-medium px-3 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors",
-              activeTab === "board"
-                ? "bg-zinc-900 text-white border-zinc-900"
-                : "bg-white text-ink-secondary border-zinc-300",
-            )}
+            aria-pressed={activeTab === "board"}
+            className="ui-btn-secondary flex-1 inline-flex items-center justify-center text-14 font-medium px-3 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors"
           >
             Schedule
           </button>{" "}
           <button
             onClick={() => setShowMoreSheet(true)}
-            className={cn(
-              "flex-1 inline-flex items-center justify-center text-14 font-medium px-3 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors",
-              activeTab !== "board"
-                ? "bg-zinc-900 text-white border-zinc-900"
-                : "bg-white text-ink-secondary border-zinc-300",
-            )}
+            aria-pressed={activeTab !== "board"}
+            className="ui-btn-secondary flex-1 inline-flex items-center justify-center text-14 font-medium px-3 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors"
           >
             {activeTab === "board"
               ? "More"
@@ -2016,12 +2008,8 @@ export default function DispatchPageV2({
                 <button
                   key={t.id}
                   onClick={() => setActiveTab(t.id)}
-                  className={cn(
-                    "h-8 px-3 text-14 font-medium rounded-sm border-hairline border-solid whitespace-nowrap flex-shrink-0 u-focus-ring transition-colors",
-                    activeTab === t.id
-                      ? "bg-zinc-900 text-white border-zinc-900"
-                      : "bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-50",
-                  )}
+                  aria-pressed={activeTab === t.id}
+                  className="ui-btn-secondary h-8 px-3 text-14 font-medium rounded-sm border-hairline border-solid whitespace-nowrap flex-shrink-0 u-focus-ring transition-colors"
                 >
                   {t.label}
                 </button>
