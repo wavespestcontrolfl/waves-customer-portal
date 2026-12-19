@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
+import { bagWeightForProductName, calcBagBreakdown } from '../../lib/product-use-rates';
+import TechProductMixTab from './TechProductMixTab';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -153,15 +155,21 @@ const FALLBACK_SPREADER_CATALOG = {
 
 function buildSpreaderOptions(catalog) {
   const map = new Map();
-  const upsert = (key, bagWeightLb) => {
-    const entry = map.get(key) || { key, rows: [], weighTestOnly: null, noNumber: null, bagWeightLb: 50 };
-    if (Number(bagWeightLb) > 0) entry.bagWeightLb = Number(bagWeightLb);
-    map.set(key, entry);
-    return entry;
-  };
-  for (const row of catalog.rows || []) upsert(row.productMatch, row.bagWeightLb).rows.push(row);
-  for (const item of catalog.weighTestOnly || []) upsert(item.productMatch, item.bagWeightLb).weighTestOnly = item;
-  for (const item of catalog.noNumber || []) upsert(item.productMatch, item.bagWeightLb).noNumber = item;
+  for (const row of catalog.rows || []) {
+    const entry = map.get(row.productMatch) || { key: row.productMatch, rows: [], weighTestOnly: null, noNumber: null };
+    entry.rows.push(row);
+    map.set(row.productMatch, entry);
+  }
+  for (const item of catalog.weighTestOnly || []) {
+    const entry = map.get(item.productMatch) || { key: item.productMatch, rows: [], weighTestOnly: null, noNumber: null };
+    entry.weighTestOnly = item;
+    map.set(item.productMatch, entry);
+  }
+  for (const item of catalog.noNumber || []) {
+    const entry = map.get(item.productMatch) || { key: item.productMatch, rows: [], weighTestOnly: null, noNumber: null };
+    entry.noNumber = item;
+    map.set(item.productMatch, entry);
+  }
   return [...map.values()];
 }
 
@@ -191,11 +199,9 @@ function formatSpreaderSummary({ matchedRow, picked, rateLb }) {
   return 'LESCO #12 is field-tested for 10-0-22 at 4.5 lb/1,000; weigh-test other settings.';
 }
 
-function formatBagSummary(totalLb, bagWeightLb) {
-  const bags = Math.ceil(totalLb / bagWeightLb) || 0;
-  const leftoverLb = Math.round(((bags * bagWeightLb) - totalLb) * 100) / 100;
-  const leftoverText = leftoverLb > 0 ? ` (${leftoverLb} lb left over)` : '';
-  return `${totalLb} lb total → ${bags} whole ${bagWeightLb}-lb bag(s)${leftoverText}.`;
+function optionBagWeight(picked, selectedProduct) {
+  const fromCatalog = picked?.rows?.[0]?.bagWeightLb ?? picked?.weighTestOnly?.bagWeightLb ?? picked?.noNumber?.bagWeightLb ?? null;
+  return bagWeightForProductName(selectedProduct, fromCatalog);
 }
 
 function SpreaderAndTsTab({ plan }) {
@@ -209,13 +215,13 @@ function SpreaderAndTsTab({ plan }) {
 
   const picked = options.find((o) => o.key === selectedProduct) || null;
   const matchedRow = picked ? matchSpreaderRowForRate(picked.rows, rateLb) : null;
-  const bagWeightLb = picked?.bagWeightLb || 50;
-  const totalLb = Math.round(((Number(lawnSqft) || 0) / 1000) * (Number(rateLb) || 0) * 100) / 100;
-  const bagSummary = formatBagSummary(totalLb, bagWeightLb);
+  const bagWeightLb = optionBagWeight(picked, selectedProduct);
+  const { totalLb, wholeBags: bags, leftoverLb } = calcBagBreakdown(((Number(lawnSqft) || 0) / 1000) * (Number(rateLb) || 0), bagWeightLb);
   const palmLb = Number(canopyFt) > 0 ? floorTenth((Number(canopyFt) * Number(canopyFt)) / 105) : 0;
   const bed13013 = Math.round(((Number(bedSqft) || 0) / 100) * 0.75 * 100) / 100;
   const bed8012 = Math.round(((Number(bedSqft) || 0) / 100) * 1.25 * 100) / 100;
   const dialSummary = formatSpreaderSummary({ matchedRow, picked, rateLb });
+  const leftoverText = leftoverLb > 0 ? ` (${leftoverLb} lb leftover)` : '';
 
   function handleProductChange(nextKey) {
     setSelectedProduct(nextKey);
@@ -248,7 +254,10 @@ function SpreaderAndTsTab({ plan }) {
           <label>Rate (lb / 1,000)<input type="number" step="0.1" className="tf-input" value={rateLb} onChange={(e) => setRateLb(e.target.value)} /></label>
         </div>
         <p className="tf-alert">
-          <strong>{bagSummary}</strong> {dialSummary}
+          <strong>
+            {totalLb} lb total → {bags} whole {bagWeightLb}-lb bag(s){leftoverText}.
+          </strong>{' '}
+          {dialSummary}
         </p>
         {catalog.firstUseRule && <p className="tf-muted">{catalog.firstUseRule}</p>}
         {catalog.handheldRule && <p className="tf-muted">{catalog.handheldRule}</p>}
@@ -328,7 +337,7 @@ function FlagTipTab({ serviceId }) {
   );
 }
 
-export default function TechMixCalcDrawer({ open, onClose, serviceId = null, reporterId = null }) {
+export default function TechMixCalcDrawer({ open, onClose, serviceId = null, reporterId = null, serviceLine = null }) {
   const [tab, setTab] = useState('route');
   const [plan, setPlan] = useState(() => readCachedPlan(reporterId));
   const [loading, setLoading] = useState(false);
@@ -359,6 +368,7 @@ export default function TechMixCalcDrawer({ open, onClose, serviceId = null, rep
   }, [open, reporterId]);
 
   if (!open) return null;
+  const activeServiceLine = serviceLine || (serviceId && plan?.stopServiceLines?.[serviceId]) || null;
 
   return (
     <div className="tf-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Mix and Calculators">
@@ -371,6 +381,7 @@ export default function TechMixCalcDrawer({ open, onClose, serviceId = null, rep
           <div className="tf-pill-grid" role="tablist" aria-label="Mix tools">
             {[
               ['route', 'Morning Mix'],
+              ['product', 'Product Mix'],
               ['topoff', 'Top-Off'],
               ['spreader', 'Spreader & T&S'],
               ['flag', 'Flag Rate / Tip'],
@@ -388,6 +399,7 @@ export default function TechMixCalcDrawer({ open, onClose, serviceId = null, rep
             ))}
           </div>
           {tab === 'route' && <RouteTab plan={plan} loading={loading} />}
+          {tab === 'product' && <TechProductMixTab serviceLine={activeServiceLine} />}
           {tab === 'topoff' && <TopOffTab />}
           {tab === 'spreader' && <SpreaderAndTsTab plan={plan} />}
           {tab === 'flag' && <FlagTipTab serviceId={serviceId} />}

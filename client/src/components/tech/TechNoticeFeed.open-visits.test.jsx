@@ -74,6 +74,41 @@ describe('TechNoticeFeed — open visits card', () => {
     expect(card).toHaveTextContent('you have been clocked in for 10 hours');
   });
 
+  it('hides Report missed time on legacy undated tech_auto_clock_out cards so wrong date is never submitted', async () => {
+    stubFeed([{
+      id: 'n-legacy-out',
+      type: 'tech_auto_clock_out',
+      created_at: '2026-12-16T04:00:00Z',
+      message: 'Your shift was closed automatically at 11 PM.',
+      payload: { headline: 'Your shift was closed automatically' },
+    }]);
+    render(<TechNoticeFeed />);
+    await act(async () => { await Promise.resolve(); });
+    expect(await screen.findByTestId('tech-open-visits')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Report missed time' })).not.toBeInTheDocument();
+  });
+
+  it('lets a technician report missed time directly from a tech_auto_clock_out card', async () => {
+    const calls = stubFeed([{
+      id: 'n-auto-out',
+      type: 'tech_auto_clock_out',
+      created_at: '2026-12-16T22:20:00Z',
+      message: 'Your shift ended automatically at 5:05 PM after your last stop.',
+      payload: { headline: 'Clocked out after your last stop', work_date: '2026-12-16' },
+    }]);
+    render(<TechNoticeFeed />);
+    await act(async () => { await Promise.resolve(); });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Report missed time' }));
+    fireEvent.change(screen.getByPlaceholderText(/Extra minutes/i), { target: { value: '15' } });
+    fireEvent.change(screen.getByPlaceholderText(/What did you work on/i), { target: { value: 'Fueled truck on the way home' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send to office' }));
+    await act(async () => { await Promise.resolve(); });
+
+    expect(await screen.findByTestId('missed-time-sent')).toHaveTextContent('Missed time sent to the office');
+    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/api/tech/timetracking/report-missed-time'))).toBe(true);
+  });
+
   it('renders the one series_handover summary card the same way', async () => {
     stubFeed([{
       id: 'n-handover', type: 'series_handover', created_at: '2026-11-01T23:00:00Z',

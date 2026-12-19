@@ -391,6 +391,7 @@ async function applyTruckStarts({ now = new Date(), raise = null, technicianIds 
 
 module.exports = {
   applyTruckStarts,
+  CLOSE_BARRIER_SQL,
   EARLY_TOLERANCE_MS,
   MAX_START_LAG_MS,
   BIG_MOVE_BELL_MS,

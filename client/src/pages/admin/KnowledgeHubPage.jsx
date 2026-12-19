@@ -208,23 +208,23 @@ export default function KnowledgeHubPage() {
       )}
 
       {tab === "articles" && (
-        <>
-          <KnowledgeBaseStats
-            stats={stats}
-            loading={statsLoading}
-            error={statsError}
-            onRetry={loadStats}
-          />
-          <BrowseTab
-            showFeedback={showFeedback}
-            onRefresh={loadStats}
-            isMobile={isMobile}
-            canEdit={isAdminRole}
-            initialView={initialArticleView}
-            onOpenCreate={isAdminRole ? () => setShowCreate(true) : undefined}
-            refreshToken={refreshToken}
-          />
-        </>
+        <BrowseTab
+          showFeedback={showFeedback}
+          onRefresh={loadStats}
+          isMobile={isMobile}
+          canEdit={isAdminRole}
+          initialView={initialArticleView}
+          onOpenCreate={isAdminRole ? () => setShowCreate(true) : undefined}
+          refreshToken={refreshToken}
+          statsNode={(
+            <KnowledgeBaseStats
+              stats={stats}
+              loading={statsLoading}
+              error={statsError}
+              onRetry={loadStats}
+            />
+          )}
+        />
       )}
 
       {tab === "company-facts" && isAdminRole && (

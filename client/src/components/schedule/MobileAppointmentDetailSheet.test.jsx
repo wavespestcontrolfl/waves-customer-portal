@@ -372,4 +372,25 @@ describe('mobile access to appointment availability', () => {
       cleanup();
     }
   });
+
+  it('does not fabricate notes on Complete Service when notesEditable is false', () => {
+    const onCompleteService = vi.fn();
+    const { notes: _omit, ...unloadedService } = baseService;
+    try {
+      render(
+        <MobileAppointmentDetailSheet
+          service={{ ...unloadedService, status: 'confirmed' }}
+          notesEditable={false}
+          onCompleteService={onCompleteService}
+          onClose={vi.fn()}
+        />,
+      );
+      expect(screen.queryByRole('textbox')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Complete/i }));
+      expect(onCompleteService).toHaveBeenCalledTimes(1);
+      expect(Object.prototype.hasOwnProperty.call(onCompleteService.mock.calls[0][0], 'notes')).toBe(false);
+    } finally {
+      cleanup();
+    }
+  });
 });
