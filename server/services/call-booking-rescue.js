@@ -20,8 +20,7 @@ const logger = require('./logger');
 const { raiseAdminAlert } = require('./admin-alert-compose');
 const NotificationService = require('./notification-service');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
-const { etDateString, parseETDateTime, formatETTime } = require('../utils/datetime-et');
-const { callEndedAt } = require('../utils/call-timeline');
+const { etDateString } = require('../utils/datetime-et');
 const { runExclusive } = require('../utils/cron-lock');
 
 const { isRealConversation } = require('./call-held-visits');
@@ -43,18 +42,8 @@ function parseJson(value) {
   try { return JSON.parse(value); } catch { return null; }
 }
 
-// Mirrors call-booking-miss-watchdog's heldWaitStart (Twilio & bridge customer-leg
-// end receipts always outrank duration/created_at estimates).
 function rescueWaitStart(call, createdAt) {
-  const { callEndFor } = require('./call-booking-link-text');
-  const latest = (dates) => {
-    const times = dates.map((d) => (d ? d.getTime() : NaN)).filter((t) => !Number.isNaN(t));
-    return times.length ? new Date(Math.max(...times)) : null;
-  };
-  const receiptsOnly = { direction: call.direction, metadata: call.metadata };
-  return latest([callEndedAt(receiptsOnly), callEndFor(receiptsOnly)])
-    || latest([callEndFor(call), callEndedAt(call)])
-    || createdAt;
+  return require('./call-booking-miss-watchdog').heldWaitStart(call, createdAt);
 }
 
 function liveDecisionBlockedReasons(call, wd) {
@@ -164,13 +153,13 @@ async function loadOpenWatchdogBells(db, callIds) {
   const rows = await db('notifications')
     .where({ recipient_type: 'admin' })
     .whereNull('done_at')
-    .whereIn(db.raw("metadata->>'call_log_id'"), callIds.map(String))
+    .whereIn(db.raw("COALESCE(metadata->>'call_log_id', metadata->>'callLogId')"), callIds.map(String))
     .where((qb) => qb
       .whereRaw("metadata->>'dedupeKey' LIKE 'call-booking-miss:%'")
       .orWhereRaw("metadata->>'dedupeKey' LIKE 'call-booking-miss-date:%'")
       .orWhereRaw("metadata->>'dedupeKey' LIKE ?", [`${AGREED_ONE_TIME_JOB_ALERT_PREFIX}%`]))
     .select(
-      db.raw("metadata->>'call_log_id' AS call_log_id"),
+      db.raw("COALESCE(metadata->>'call_log_id', metadata->>'callLogId') AS call_log_id"),
       db.raw("metadata->>'dedupeKey' AS dedupe_key"),
       db.raw("metadata->'mismatch'->>'visit_id' AS mismatch_visit_id"),
       db.raw("metadata->'mismatch'->>'date' AS mismatch_date"),
@@ -271,9 +260,9 @@ function resolveBookingRow(row, evidence, now, wd) {
 async function closeDraftRescueRows(db, draftRows) {
   let closed = 0;
   for (const row of draftRows) {
-    const est = row.estimate_id ? await db('estimates').where({ id: row.estimate_id }).first('status', 'archived_at') : null;
+    const est = row.estimate_id ? await db('estimates').where({ id: row.estimate_id }).first('status', 'archived_at', 'sent_at') : null;
     const status = String((est && est.status) || '').toLowerCase();
-    if (est && !est.archived_at && OPEN_DRAFT_STATUSES.includes(status)) continue;
+    if (est && !est.archived_at && !est.sent_at && OPEN_DRAFT_STATUSES.includes(status)) continue;
     if (Number(await closeNotificationRow(db, row.id, 'Draft estimate was sent, retired, or closed')) > 0) closed += 1;
   }
   return closed;
@@ -283,7 +272,9 @@ async function closeResolvedCallBookingRescues({ db = defaultDb, now = new Date(
   const watchdog = wd || require('./call-booking-miss-watchdog');
   const openRows = await db('notifications')
     .where({ recipient_type: 'admin' })
-    .whereNull('done_at')
+    .where((q) => q.whereNull('done_at').orWhere((p) => p
+      .whereRaw(`COALESCE(${NotificationService._private.REOPENABLE_DONE_BY_SQL}, false)`)
+      .whereRaw("done_at >= now() - interval '7 days'")))
     .where((qb) => qb
       .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${RESCUE_BOOKING_PREFIX}%`])
       .orWhereRaw("metadata->>'dedupeKey' LIKE ?", [`${RESCUE_DRAFT_PREFIX}%`]))
@@ -400,18 +391,15 @@ async function runHeldBookingRescuePass({ calls, bookedRows = null, namesakes = 
   return alerted;
 }
 
-const DRAFT_LIVE_DECISION_SELECT = `(SELECT row_to_json(d) FROM (
-    SELECT rd.final_action_taken, rd.blocked_reasons, rd.created_at FROM route_decisions rd
-    WHERE rd.call_log_id = c.id AND rd.mode = 'enforce' AND rd.recording_sid = COALESCE(c.recording_sid, '')
-    ORDER BY rd.created_at DESC LIMIT 1
-  ) d) AS live_decision`;
-
 async function queryUnalertedThirdPartyDrafts(db, windowStart, cutoff) {
+  const { LIVE_DECISION_SELECT } = require('./call-booking-miss-watchdog');
+  const draftLiveDecisionSql = LIVE_DECISION_SELECT.replace(/\bcall_log\./g, 'c.');
   return db('estimates as e')
     .join('call_log as c', db.raw("c.id::text = e.estimate_data->'estimatorEngine'->>'callLogId'"))
     .modify((q) => whereNotSandboxCall(q, 'c.source'))
     .where('e.status', 'draft')
     .whereNull('e.archived_at')
+    .whereNull('e.sent_at')
     .where('c.created_at', '>=', windowStart)
     .where('c.created_at', '<=', cutoff)
     .where('c.v2_extraction_status', 'valid')
@@ -422,7 +410,7 @@ async function queryUnalertedThirdPartyDrafts(db, windowStart, cutoff) {
       'c.id', 'c.customer_id', 'c.direction', 'c.created_at', 'c.duration_seconds',
       'c.recording_duration_seconds', 'c.bridged_at', 'c.metadata',
       'c.processing_status', 'c.processing_started_at', 'c.recording_sid',
-      db.raw(DRAFT_LIVE_DECISION_SELECT),
+      db.raw(draftLiveDecisionSql),
       'e.id as estimate_id', 'e.estimate_slug',
     );
 }
@@ -476,14 +464,6 @@ async function runCallBookingRescuePass({
   return { closed, alerted };
 }
 
-function defaultSpokenSlot(dateET, minutes) {
-  const pad = (n) => String(n).padStart(2, '0');
-  const m = minutes == null ? 12 * 60 : minutes;
-  const at = parseETDateTime(`${dateET}T${pad(Math.floor(m / 60))}:${pad(m % 60)}`);
-  const day = at.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/New_York' }).replace(',', '');
-  return minutes == null ? day : `${day} at ${formatETTime(at)}`;
-}
-
 async function runCallBookingRescueWatchdog({ db = defaultDb, now = new Date() } = {}) {
   return runExclusive('call-booking-rescue-watchdog', async () => {
     try {
@@ -523,7 +503,7 @@ async function runCallBookingRescueWatchdog({ db = defaultDb, now = new Date() }
           loadNamesakeAccounts: wd.loadNamesakeAccounts,
           loadBookingRows: wd.loadBookingRows,
           alreadyAlerted,
-          spokenSlot: defaultSpokenSlot,
+          spokenSlot: wd.spokenSlot,
           raiseAdminAlert,
           isCallHumanClosed: async (callId) => wd.officeClosedCall(
             await db('triage_items').where({ call_log_id: callId }).select('id', 'reason_code', 'created_at', 'status', 'resolution_source', 'resolution_rule'),

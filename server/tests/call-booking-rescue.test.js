@@ -127,7 +127,8 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
       const makeDb = (openRows, callRows) => {
         const d = (table) => {
           const q = {
-            where() { return q; },
+            where(fn) { if (typeof fn === 'function') fn(q); return q; },
+            orWhere(fn) { if (typeof fn === 'function') fn(q); return q; },
             whereIn() { return q; },
             whereNull() { return q; },
             whereRaw() { return q; },
@@ -282,9 +283,11 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
           let currentId = null;
           const q = {
             where(arg) {
-              if (arg && typeof arg === 'object' && arg.id) currentId = arg.id;
+              if (typeof arg === 'function') arg(q);
+              else if (arg && typeof arg === 'object' && arg.id) currentId = arg.id;
               return q;
             },
+            orWhere(arg) { if (typeof arg === 'function') arg(q); return q; },
             whereIn() { return q; },
             whereNull() { return q; },
             whereRaw() { return q; },
@@ -365,7 +368,8 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
       const makeDraftDb = (est) => {
         const d = (table) => {
           const q = {
-            where() { return q; },
+            where(arg) { if (typeof arg === 'function') arg(q); return q; },
+            orWhere(arg) { if (typeof arg === 'function') arg(q); return q; },
             whereNull() { return q; },
             whereRaw() { return q; },
             orWhereRaw() { return q; },
@@ -378,9 +382,10 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
         d.raw = (s) => s;
         return d;
       };
-      expect(await closeResolvedCallBookingRescues({ db: makeDraftDb({ status: 'send_failed', archived_at: null }), now: NOW, wd: stillMissedWd })).toBe(0);
-      expect(await closeResolvedCallBookingRescues({ db: makeDraftDb({ status: 'sending', archived_at: null }), now: NOW, wd: stillMissedWd })).toBe(0);
-      expect(await closeResolvedCallBookingRescues({ db: makeDraftDb({ status: 'sent', archived_at: null }), now: NOW, wd: stillMissedWd })).toBe(1);
+      expect(await closeResolvedCallBookingRescues({ db: makeDraftDb({ status: 'send_failed', archived_at: null, sent_at: null }), now: NOW, wd: stillMissedWd })).toBe(0);
+      expect(await closeResolvedCallBookingRescues({ db: makeDraftDb({ status: 'sending', archived_at: null, sent_at: null }), now: NOW, wd: stillMissedWd })).toBe(0);
+      expect(await closeResolvedCallBookingRescues({ db: makeDraftDb({ status: 'draft', archived_at: null, sent_at: '2026-12-18T16:00:00Z' }), now: NOW, wd: stillMissedWd })).toBe(1);
+      expect(await closeResolvedCallBookingRescues({ db: makeDraftDb({ status: 'sent', archived_at: null, sent_at: '2026-12-18T16:00:00Z' }), now: NOW, wd: stillMissedWd })).toBe(1);
     } finally {
       openToCloserSpy.mockRestore();
       doneColsSpy.mockRestore();
