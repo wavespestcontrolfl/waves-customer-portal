@@ -243,6 +243,9 @@ const LANE_RUNTIME = {
   // Payday truck photo check (tech-truck-photo-check.js, Scorecard PR 4, dark: GATE_TECH_TRUCK_PHOTO_CHECK): saves a
   // pass/fail verdict that feeds the monthly scorecard; the owner can override it on appeal, so internal_write.
   truck_photo_check: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'vision_id' },
+  // Estimate walkthrough photo AI caption drafts (estimate-walkthrough-ai.js, dark: GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI):
+  // writes unreviewed AI drafts (reviewed_at = null) that cannot publish until admin edits or marks reviewed.
+  estimate_walkthrough_photos: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'interactive', eval_family: 'vision_id', maturity: 'M2' },
   // offline + M3 (Codex r22): sweepUnscoredOutcomes is a scheduled batch that retries a pair up to 3 attempts, then applies the verdict,
   // score, attempt count and terminal stamp to treatment_outcomes with no human step.
   vision_delta: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id', maturity: 'M3' },
