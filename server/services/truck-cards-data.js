@@ -191,10 +191,13 @@ function buildTreeShrubGuide() {
   return { products, palmChart };
 }
 
+const SPRAY_GRANULE_RE = /\b(wdg|wsg|sg|df|soluble|dispersible|water)\b/i;
+
 function isGranularRow(row) {
   const form = String(row.formulation || '').toLowerCase();
   const method = String(row.application_method || '').toLowerCase();
-  return form === 'granular' || method === 'granular_broadcast';
+  if (method === 'granular_broadcast') return true;
+  return /\bgranular\b/i.test(form) && !SPRAY_GRANULE_RE.test(form);
 }
 
 function granularRateText(r) {
@@ -236,6 +239,21 @@ function buildGranularRows(activeRows, spreaderMeta) {
     .map((r) => formatGranularRow(r, spreaderMeta));
 }
 
+function formatFallbackRate(rateStr, unitStr, allowMl) {
+  if (!rateStr) return 'See label';
+  const rawUnit = String(unitStr || '').trim();
+  const mlMatch = !allowMl && /^ml(\/.*)?$/i.exec(rawUnit);
+  if (mlMatch) {
+    const basis = mlMatch[1] || '';
+    const nums = String(rateStr).match(/\d+(?:\.\d+)?/g);
+    if (nums?.length) {
+      const conv = nums.map((n) => formatMeasure(Number(n), 'mL', { allowMl: false })).join(' – ');
+      return `${conv}${basis}`;
+    }
+  }
+  return `${rateStr} ${rawUnit}`.trim();
+}
+
 function buildInventoryMixRows(activeRows) {
   return activeRows
     .filter((r) => !isGranularRow(r) && r.tech_selectable !== false && !QUARANTINED_PATTERNS.some((re) => re.test(r.name)))
@@ -249,7 +267,7 @@ function buildInventoryMixRows(activeRows) {
         unit: r.rate_unit || 'fl oz',
         carrierGalPer1000: null,
       } : null);
-      const fallbackRate = r.default_rate ? `${r.default_rate} ${r.default_unit || ''}`.trim() : 'See label';
+      const fallbackRate = formatFallbackRate(r.default_rate, r.default_unit, allowMl);
       const tank = primarySite ? tankAmountsForSite(primarySite, allowMl) : { gal1: fallbackRate, gal4: '—', gal100: '—', gal110: '—' };
       return {
         id: r.id,

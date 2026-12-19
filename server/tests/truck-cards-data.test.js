@@ -86,5 +86,15 @@ describe('truck-cards-data service', () => {
 
     const src = fs.readFileSync(path.join(__dirname, '../services/truck-cards-data.js'), 'utf8');
     expect(src).toMatch(/\.where\('r\.active',\s*true\)/);
+
+    const dryAndLegacy = [
+      { id: 20, name: 'Advion Insect Granule', formulation: 'granular bait', default_rate_per_1000: 3, rate_unit: 'lb', tech_selectable: true },
+      { id: 21, name: 'Bloom City Clean Kelp', default_rate: '5-10', default_unit: 'ml/gal', tech_selectable: true },
+    ];
+    expect(buildGranularRows(dryAndLegacy, { firstUseRule: 'Weigh test.' }).map((g) => g.name)).toEqual(['Advion Insect Granule']);
+    const legacyMix = buildInventoryMixRows(dryAndLegacy);
+    expect(legacyMix.map((m) => m.name)).toEqual(['Bloom City Clean Kelp']);
+    expect(legacyMix[0].tank.gal1).not.toMatch(/\bml\b/i);
+    expect(legacyMix[0].tank.gal1).toMatch(/tsp.*\/gal/i);
   });
 });
