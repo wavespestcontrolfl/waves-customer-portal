@@ -1412,16 +1412,14 @@ const STALE_EMPTY_REASON_OVERRIDES = new Set(["name_mismatch", "multiple_matches
 const formatUsdCents = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
 
 export function noticeEffectiveReasonLabel(n = {}, liveCandidates = []) {
-  const hasExact = Array.isArray(liveCandidates)
-    ? liveCandidates.some((c) => c?.exact_amount)
-    : Number(liveCandidates) > 0;
-  if (!hasExact && STALE_EMPTY_REASON_OVERRIDES.has(n?.park_reason)) {
-    return "Saved matches no longer qualify";
-  }
-  if (hasExact && n?.park_reason === "no_match") {
-    return "Review matching invoice";
-  }
-  return NOTICE_REASON_LABELS[n.park_reason] || n.park_reason || "Needs review";
+  const reason = n.park_reason;
+  const fallback = NOTICE_REASON_LABELS[reason] || reason || "Needs review";
+  const exact = Array.isArray(liveCandidates) ? liveCandidates.filter((c) => c && c.exact_amount) : [];
+  if (!exact.length) return STALE_EMPTY_REASON_OVERRIDES.has(reason) ? "Saved matches no longer qualify" : fallback;
+  if (reason === "no_match") return "Review matching invoice";
+  if (reason === "multiple_matches" && exact.length === 1) return "Review matching invoice";
+  if (reason === "name_mismatch" && exact.some((c) => c.name_match || c.last_name_match)) return "Review matching invoice";
+  return fallback;
 }
 
 export function pruneNoticeChoices(prevChoice = {}, nextNotices = []) {

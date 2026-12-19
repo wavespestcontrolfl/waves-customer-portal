@@ -93,8 +93,12 @@ describe("AdminInvoicesPage Zelle notice candidates", () => {
   it("derives stale/live reason badges from current exact-amount eligibility and prunes invalid selections on reload", () => {
     expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 2 }, [])).toBe("Saved matches no longer qualify");
     expect(noticeEffectiveReasonLabel({ park_reason: "multiple_matches", stale_candidates_filtered: 0 }, [near])).toBe("Saved matches no longer qualify");
+    expect(noticeEffectiveReasonLabel({ park_reason: "multiple_matches", stale_candidates_filtered: 1 }, [exact])).toBe("Review matching invoice");
+    expect(noticeEffectiveReasonLabel({ park_reason: "multiple_matches", stale_candidates_filtered: 0 }, [exact, best])).toBe("Several invoices match");
     expect(noticeEffectiveReasonLabel({ park_reason: "no_match", stale_candidates_filtered: 0 }, [exact])).toBe("Review matching invoice");
     expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 1 }, [exact])).toBe("Amount matches, name does not");
+    expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 0 }, [best])).toBe("Review matching invoice");
+    expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 0 }, [exactLast])).toBe("Review matching invoice");
     expect(noticeEffectiveReasonLabel({ park_reason: "stale_notice", stale_candidates_filtered: 2 }, [])).toBe("Too old to record on its own");
     expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 2 })).toContain("no longer qualify for Apply");
     expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 0 })).toContain("No candidate invoices");

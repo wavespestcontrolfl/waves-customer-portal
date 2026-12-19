@@ -413,4 +413,26 @@ describe('enrichParkedNotices & listParkedZelleReviewSummary', () => {
     expect(trunc.scanTruncated).toBe(true);
     expect(trunc.complete).toBe(false);
   });
+
+  test('keeps a candidate-less no_match Plaid notice actionable once a matching exact-amount self-pay invoice opens', async () => {
+    selectsByTable.inbound_payment_notices = [[
+      parkedNotice({ id: 'n-prepaid-later-inv', park_reason: 'no_match', payer_name: 'Pat Doe', amount_cents: 25000, candidates: [] }),
+      parkedNotice({ id: 'n-unrelated-amt', park_reason: 'no_match', payer_name: 'Family Friend', amount_cents: 25000, candidates: [] }),
+    ]];
+    OpenBalance.openSelfPayInvoicesByAmountDue.mockResolvedValueOnce([
+      { id: UUID_1, customer_id: 'cust-pat', customer_first_name: 'Pat', customer_last_name: 'Doe', total: '250.00' },
+    ]);
+    OpenBalance.rowIsSelfPayDue.mockResolvedValueOnce(true);
+
+    const summary = await listParkedZelleReviewSummary({ database: makeDbMock() });
+    expect(summary.actionable.map((a) => a.id)).toEqual(['n-prepaid-later-inv']);
+    expect(summary.silentUnlinkedCount).toBe(1);
+
+    // Fails closed if openSelfPayInvoicesByAmountDue throws (never hides as personal on DB error)
+    selectsByTable.inbound_payment_notices = [[
+      parkedNotice({ id: 'n-err', park_reason: 'no_match', payer_name: 'Pat Doe', amount_cents: 25000, candidates: [] }),
+    ]];
+    OpenBalance.openSelfPayInvoicesByAmountDue.mockRejectedValueOnce(new Error('open lookup down'));
+    await expect(listParkedZelleReviewSummary({ database: makeDbMock() })).rejects.toThrow('open lookup down');
+  });
 });

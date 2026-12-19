@@ -1,20 +1,11 @@
 /**
  * Read-only review helpers for parked Zelle payment notices (zero mutations, zero customer comms):
- *   1. filterLiveNoticeCandidates (fail-closed): drops stored candidates whose invoice is no longer
- *      an open whole-balance self-pay invoice (sharing open-balance's predicate with POST /apply),
- *      propagating payer-resolve failures instead of falsely reporting zero matches, and rebuilding
- *      customer identity and name-match flags from live rows.
- *   2. attachRecentPaidZelleHints (advisory): surfaces factual evidence when the same payer (or
- *      unique household surname) recently had unlinked whole-Zelle paid invoice(s) inside ±7 ET
- *      days — excluding linked/processing notice claims and partial/mixed-tender invoices — plus
- *      live open balance and cross-page competing-transfer warnings. Never auto-ignores money.
- *   3. listParkedZelleReviewSummary: classifies the full parked set before applying any display
- *      limit so silent personal checking transfers can never crowd out actionable rows.
+ * live candidate filtering, advisory recent-paid-Zelle hints, and full-set Morning Ops summary.
  */
 const db = require('../models/db');
 const logger = require('./logger');
 const { invoiceAmountDue } = require('./invoice-helpers');
-const { openSelfPayInvoicesByIds, openBalanceSummary } = require('./open-balance');
+const { openSelfPayInvoicesByIds, openBalanceSummary, openSelfPayInvoicesByAmountDue, rowIsSelfPayDue, MAX_AMOUNT_CANDIDATES } = require('./open-balance');
 const { payerNameCorroborates, payerLastNameMatches } = require('../utils/name-match');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
@@ -58,15 +49,11 @@ function buildLiveCandidate(cand, live, notice, dueCents, noticeCents) {
   const cust = { first_name: live.customer_first_name, last_name: live.customer_last_name };
   const hasLiveCustomer = live.customer_id != null || live.customer_first_name || live.customer_last_name;
   return {
-    ...cand,
-    invoice_id: live.id || cand.invoice_id,
-    invoice_number: live.invoice_number || cand.invoice_number,
-    status: live.status,
-    service_date: live.service_date ?? cand.service_date ?? null,
+    ...cand, invoice_id: live.id || cand.invoice_id, invoice_number: live.invoice_number || cand.invoice_number,
+    status: live.status, service_date: live.service_date ?? cand.service_date ?? null,
     customer_id: live.customer_id ?? cand.customer_id,
     customer_name: hasLiveCustomer ? formatCustomerName(live) : (cand.customer_name || '—'),
-    amount_due_cents: dueCents,
-    exact_amount: noticeCents != null && dueCents === noticeCents,
+    amount_due_cents: dueCents, exact_amount: noticeCents != null && dueCents === noticeCents,
     name_match: hasLiveCustomer ? payerNameCorroborates(notice.payer_name, cust) : Boolean(cand.name_match),
     last_name_match: hasLiveCustomer ? payerLastNameMatches(notice.payer_name, cust) : Boolean(cand.last_name_match),
   };
@@ -79,22 +66,18 @@ function filterNoticeCandidatesFromMap(notice, stored, liveById, toleranceCents)
     const live = liveById.get(String(cand.invoice_id));
     if (!live) continue;
     const dueCents = Math.round(invoiceAmountDue(live) * 100);
-    if (dueCents <= 0) continue;
-    if (noticeCents != null && Math.abs(dueCents - noticeCents) > toleranceCents) continue;
+    if (dueCents <= 0 || (noticeCents != null && Math.abs(dueCents - noticeCents) > toleranceCents)) continue;
     liveCandidates.push(buildLiveCandidate(cand, live, notice, dueCents, noticeCents));
   }
   return { ...notice, candidates: liveCandidates, stale_candidates_filtered: Math.max(0, stored.length - liveCandidates.length) };
 }
 
-// Fail-closed: DB or payer-lookup errors propagate so GET never serves unverified
-// stale/void options or falsely claims zero open matches during an outage.
+// Fail-closed: DB or payer-lookup errors propagate so GET never serves unverified candidates.
 async function filterLiveNoticeCandidates(notices, { database = db, toleranceCents = NEAR_AMOUNT_TOLERANCE_CENTS } = {}) {
   const list = Array.isArray(notices) ? notices : [];
   const parsedByIndex = list.map((n) => parseStoredCandidates(n?.candidates));
   const parkedIds = [];
-  list.forEach((n, idx) => {
-    if (n?.status === 'parked') parsedByIndex[idx].forEach((c) => parkedIds.push(String(c.invoice_id)));
-  });
+  list.forEach((n, idx) => { if (n?.status === 'parked') parsedByIndex[idx].forEach((c) => parkedIds.push(String(c.invoice_id))); });
   const liveRows = parkedIds.length ? await openSelfPayInvoicesByIds(parkedIds, { database }) : [];
   const liveById = new Map(liveRows.map((row) => [String(row.id), row]));
   return list.map((notice, idx) => (notice?.status === 'parked'
@@ -102,16 +85,12 @@ async function filterLiveNoticeCandidates(notices, { database = db, toleranceCen
     : { ...notice, candidates: parsedByIndex[idx] }));
 }
 
-// Batched read of whole-Zelle paid invoices in [minEtDay, maxEtDay] NOT linked to an
-// applied, auto_applied, or in-flight processing notice, and NOT settled via partial or
-// mixed-tender payments (whose final Zelle payment was only a remainder).
+// Batched read of whole-Zelle paid invoices in [minEtDay, maxEtDay] unlinked to notices or partial/mixed payments.
 async function loadUnlinkedPaidZelleInvoices(minEtDay, maxEtDay, { database = db } = {}) {
   const rows = await database('invoices as i')
     .join('customers as c', 'c.id', 'i.customer_id')
-    .where('i.status', 'paid')
-    .whereRaw("LOWER(COALESCE(i.payment_method, '')) = 'zelle'")
-    .whereNull('i.payer_id')
-    .whereNull('i.payer_statement_id')
+    .where('i.status', 'paid').whereRaw("LOWER(COALESCE(i.payment_method, '')) = 'zelle'")
+    .whereNull('i.payer_id').whereNull('i.payer_statement_id')
     .whereRaw('COALESCE(i.payment_recorded_at, i.paid_at) IS NOT NULL')
     .whereRaw("(COALESCE(i.payment_recorded_at, i.paid_at) AT TIME ZONE 'America/New_York')::date BETWEEN ?::date AND ?::date", [minEtDay, maxEtDay])
     .whereNotExists(function noClaimedOrAppliedNoticeLink() {
@@ -120,8 +99,7 @@ async function loadUnlinkedPaidZelleInvoices(minEtDay, maxEtDay, { database = db
     })
     .whereNotExists(function noMixedOrPartialPayment() {
       this.select(database.raw('1')).from('payments as p')
-        .whereRaw("p.metadata::jsonb ->> 'invoice_id' = i.id::text")
-        .whereIn('p.status', ['paid', 'refunded', 'processing'])
+        .whereRaw("p.metadata::jsonb ->> 'invoice_id' = i.id::text").whereIn('p.status', ['paid', 'refunded', 'processing'])
         .whereRaw("(p.metadata::jsonb ->> 'partial_payment' = 'true' OR p.metadata::jsonb ->> 'completes_part_payments' = 'true' OR CASE WHEN p.metadata::jsonb ->> 'method' IS NOT NULL THEN LOWER(p.metadata::jsonb ->> 'method') <> 'zelle' ELSE (p.description IS NOT NULL AND LOWER(p.description) NOT LIKE '%zelle%') END)");
     })
     .orderBy([{ column: 'i.paid_at', order: 'desc' }, { column: 'i.id', order: 'asc' }])
@@ -131,20 +109,14 @@ async function loadUnlinkedPaidZelleInvoices(minEtDay, maxEtDay, { database = db
       'c.first_name as customer_first_name', 'c.last_name as customer_last_name',
     );
   return rows.map((row) => ({
-    ...row,
-    paid_cents: Math.round(invoiceAmountDue(row) * 100),
+    ...row, paid_cents: Math.round(invoiceAmountDue(row) * 100),
     paid_et_day: parseEtCalendarDay(row.paid_et_day || row.payment_recorded_at || row.paid_at),
   })).filter((row) => row.paid_cents > 0 && row.paid_et_day);
 }
 
-// Loads all parked notices inside [minEtDay, maxEtDay] so competing-transfer counts
-// stay accurate even when the caller paginated the display list (`?limit=50`).
 async function loadCompetingParkedWindow(minEtDay, maxEtDay, { database = db } = {}) {
-  return database('inbound_payment_notices as cpn')
-    .where('cpn.status', 'parked')
-    .whereNotNull('cpn.payer_name')
-    .whereNotNull('cpn.amount_cents')
-    .whereNotNull('cpn.received_at')
+  return database('inbound_payment_notices as cpn').where('cpn.status', 'parked')
+    .whereNotNull('cpn.payer_name').whereNotNull('cpn.amount_cents').whereNotNull('cpn.received_at')
     .whereRaw("(cpn.received_at AT TIME ZONE 'America/New_York')::date BETWEEN ?::date AND ?::date", [minEtDay, maxEtDay])
     .select('cpn.id', 'cpn.status', 'cpn.payer_name', 'cpn.amount_cents', 'cpn.received_at');
 }
@@ -351,31 +323,40 @@ async function loadAllParkedNotices(database, { pageSize = PARKED_SCAN_PAGE_SIZE
   return { rows: all, truncated };
 }
 
-// Canonical read-only summary for the 5:30 AM Morning Ops & Money Audit email:
-// fail-closed on BOTH candidate filtering and hint lookup (never silently
-// misclassifies customer no_match rows as personal on DB error), classifies
-// the full parked set before applying the display limit, and reports
-// scanTruncated/complete if the safety page bound is ever hit.
+async function hasLiveExactPayerOpenInvoice(row, openByAmount, database) {
+  const cents = toNoticeCents(row.amount_cents);
+  const payer = String(row.payer_name || '').trim();
+  if (!cents || !payer) return false;
+  if (!openByAmount.has(cents)) {
+    openByAmount.set(cents, await openSelfPayInvoicesByAmountDue(cents, { toleranceCents: 0, limit: MAX_AMOUNT_CANDIDATES, database }));
+  }
+  const openRows = openByAmount.get(cents);
+  if (openRows.length >= MAX_AMOUNT_CANDIDATES) return true;
+  for (const inv of openRows) {
+    const cust = { first_name: inv.customer_first_name, last_name: inv.customer_last_name };
+    if (!payerNameCorroborates(payer, cust) && !payerLastNameMatches(payer, cust)) continue;
+    if (await rowIsSelfPayDue(inv.customer_id, inv, { database, onResolveFailure: (err) => { throw err; } })) return true;
+  }
+  return false;
+}
+
+// Canonical fail-closed summary for the 5:30 AM Morning Ops & Money Audit email.
 async function listParkedZelleReviewSummary({ now = Date.now(), database = db, limit = 100, pageSize = PARKED_SCAN_PAGE_SIZE, maxPages = MAX_PARKED_SCAN_PAGES } = {}) {
   const safeLimit = Math.min(Math.max(1, Number(limit) || 100), 250);
   const { rows: allParked, truncated: scanTruncated } = await loadAllParkedNotices(database, { pageSize, maxPages });
   const filtered = await filterLiveNoticeCandidates(allParked, { database });
   const enriched = await attachRecentPaidZelleHints(filtered, { database, allParkedNotices: filtered });
   const nowMs = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+  const openByAmount = new Map();
   const actionable = [];
   let silentUnlinkedCount = 0;
   for (const row of enriched) {
-    if (isSilentPersonalParkedNotice(row)) silentUnlinkedCount += 1;
+    if (isSilentPersonalParkedNotice(row) && !(await hasLiveExactPayerOpenInvoice(row, openByAmount, database))) silentUnlinkedCount += 1;
     else actionable.push(formatActionableReviewRow(row, nowMs));
   }
   return {
-    totalParked: enriched.length,
-    actionableTotal: actionable.length,
-    actionableTruncated: actionable.length > safeLimit,
-    actionable: actionable.slice(0, safeLimit),
-    silentUnlinkedCount,
-    scanTruncated,
-    complete: !scanTruncated,
+    totalParked: enriched.length, actionableTotal: actionable.length, actionableTruncated: actionable.length > safeLimit,
+    actionable: actionable.slice(0, safeLimit), silentUnlinkedCount, scanTruncated, complete: !scanTruncated,
   };
 }
 
