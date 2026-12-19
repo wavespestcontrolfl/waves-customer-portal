@@ -480,6 +480,19 @@ function readingMatchesOnFile(item, reading) {
     && localityMatches(item, reading) && heardUnitMatches(item, reading);
 }
 
+const nonBlankText = (v) => typeof v === 'string' && v.trim().length > 0;
+const { addressSnapshotRestatesOnFileLocality: checkOnFileLocalitySnapshot } = require('./call-onfile-locality');
+
+function addressSnapshotRestatesOnFileLocality(item, snap, opts = {}) {
+  return checkOnFileLocalitySnapshot(item, snap, onFileAddress(item), opts);
+}
+
+function heardLocalityRestatesOnFile(item, opts = {}) {
+  const payload = parseMaybeJson(item.payload) || {};
+  if (payload.address_as_heard) return false;
+  return addressSnapshotRestatesOnFileLocality(item, payload.heard_address, opts);
+}
+
 // The card's filing-time ask: scheduling_window on the scheduling-shaped
 // cards, quote_scope on quote_promised — the same snapshot under two keys.
 function requestAsk(item) {
@@ -498,11 +511,16 @@ const addressReadings = (a) => [
 // (requested_address — never the call's rolling extraction) named, or null
 // when it cannot be read (no snapshot, or a unit / city / ZIP fragment with
 // no street). An empty list = the ask named no address, i.e. the on-file one.
-function requestedAddressReadings(item) {
+function requestedAddressReadings(item, opts = {}) {
   const ask = requestAsk(item)?.requested_address;
   if (!ask || typeof ask !== 'object') return null;
+  if (!nonBlankText(ask.street_line_1) && !nonBlankText(ask.street_line_2) && addressSnapshotRestatesOnFileLocality(item, ask, opts)) {
+    return [];
+  }
   const readings = addressReadings(ask);
-  if (!readings.length && [ask.street_line_2, ask.city, ask.postal_code].some((v) => String(v || '').trim())) return null;
+  if (!readings.length && [ask.street_line_2, ask.city, ask.postal_code].some((v) => String(v || '').trim())) {
+    return null;
+  }
   return readings;
 }
 
@@ -523,8 +541,8 @@ function additionalAddressReadings(item) {
 // readings, or null when any of them cannot be read. Coverage is judged
 // address by address: a two-property ask is answered only when every
 // property is served.
-function requestedPlaces(item) {
-  const primary = requestedAddressReadings(item);
+function requestedPlaces(item, opts = {}) {
+  const primary = requestedAddressReadings(item, opts);
   const extra = additionalAddressReadings(item);
   return primary && extra ? [primary, ...extra] : null;
 }
@@ -532,10 +550,11 @@ function requestedPlaces(item) {
 // Did the ask name no address at all, or exactly the on-file one — and
 // nothing else? A second property, a different street, or an unreadable
 // snapshot is not an ask the on-file address alone answers.
-function requestedAddressIsOnFile(item) {
-  const readings = requestedAddressReadings(item);
+function requestedAddressIsOnFile(item, opts = {}) {
+  const readings = requestedAddressReadings(item, opts);
   if (!readings || additionalAddressReadings(item)?.length !== 0) return false;
-  return readings.every((r) => readingMatchesOnFile(item, r));
+  return readings.every((r) => readingMatchesOnFile(item, r))
+    || addressSnapshotRestatesOnFileLocality(item, requestAsk(item)?.requested_address, opts);
 }
 
 // The address a booking is POSITIVELY at: its stamped service_address_*
@@ -1247,13 +1266,14 @@ const CLASSIFY_RULES = [
       && !item.customer_deleted_at && heardAddressMatchesOnFile(item) && !cardConfirmedUnbooked(item, ev) },
   // A person booked the account's only address after the card. Same
   // provenance guards as the completed-visit rule: the call must have
-  // named no address, or named exactly the one on file (a heard address
-  // that differs is the very thing the card holds for validation), and a
-  // confirmed call still needs a booking matching its ask.
+  // named no address, named the one on file, or restated only the matching
+  // single-property locality/landmark, and a confirmed call still needs a
+  // booking matching its ask.
   { rule: 'staff_booked_at_account_address', action: 'resolve',
     when: (item, ev) => ADDRESS_MOOT_CODES.has(item.reason_code) && ev?.staff_booked_at_account_address === true
       && !item.customer_deleted_at && !cardConfirmedUnbooked(item, ev)
       && (heardAddressMatchesOnFile(item)
+        || heardLocalityRestatesOnFile(item, { singleProperty: true })
         || (!hasNewAddressEvidence(item.payload) && !callSuppliedAddress(item.call_extraction, item.call_extraction_v1))) },
   // The house-number disagreement answers itself when the record's street
   // now carries the number the caller stated (an operator or the correction
@@ -1374,6 +1394,7 @@ function loadCandidateItems(conn, itemIds = null, callIds = null) {
       'cl.created_at as call_created_at',
       'cl.ai_extraction_enriched as call_extraction',
       'cl.ai_extraction as call_extraction_v1',
+      'cl.ai_validation as call_ai_validation',
       // Evidence-rule inputs: the call's identity for the estimate linkage
       // (call-commitments' resolveFulfillment reads these) and the caller's
       // number for the phone-slot check.
@@ -2019,8 +2040,8 @@ function isBareNotConfirmedAsk(item) {
 // (loadVisitEvidence's contest check, computeContestedNotConfirmedIds) —
 // one booking is not evidence a customer got scheduled twice, whatever
 // shape the competing cards are in.
-function notConfirmedClaimedBookings(item, mine, places) {
-  const asked = requestedPlaces(item);
+function notConfirmedClaimedBookings(item, mine, places, opts = {}) {
+  const asked = requestedPlaces(item, opts);
   if (!asked) return [];
   const bare = isBareNotConfirmedAsk(item);
   const candidates = mine.filter((v) => !v.parent_service_id && !v.recurring_parent_id
@@ -2056,10 +2077,10 @@ function notConfirmedClaimedBookings(item, mine, places) {
 // ALSO claim the SAME booking is not this function's question — see
 // loadVisitEvidence's contest check (computeContestedNotConfirmedIds),
 // which gates the flag this feeds, not this predicate.
-function bareNotConfirmedBookingCoversCall(item, mine, places) {
-  const asked = requestedPlaces(item);
+function bareNotConfirmedBookingCoversCall(item, mine, places, opts = {}) {
+  const asked = requestedPlaces(item, opts);
   if (!asked) return false;
-  const claimed = notConfirmedClaimedBookings(item, mine, places);
+  const claimed = notConfirmedClaimedBookings(item, mine, places, opts);
   return asked.every((readings) => claimed.some((v) => bookingAtReadings(item, v, places, readings)));
 }
 
@@ -2086,7 +2107,8 @@ function bareNotConfirmedBookingCoversCall(item, mine, places) {
 // pairing): any contested booking leaves EVERY card sharing it open for a
 // human, even one of them also has an independent, uncontested booking of
 // its own.
-function computeContestedNotConfirmedIds(visitItems, visitsByCustomer, places) {
+function computeContestedNotConfirmedIds(visitItems, visitsByCustomer, places, soleProperty) {
+  const soleSet = soleProperty || new Set();
   const byCustomer = new Map();
   for (const item of visitItems) {
     if (item.reason_code !== 'not_confirmed' || !item.call_customer_id) continue;
@@ -2100,7 +2122,8 @@ function computeContestedNotConfirmedIds(visitItems, visitsByCustomer, places) {
     const claimants = new Map(); // booking id → Set of card ids claiming it
     for (const item of cards) {
       const mine = visitsByCustomer.get(String(item.call_customer_id)) || [];
-      for (const v of notConfirmedClaimedBookings(item, mine, places)) {
+      const singleProperty = soleSet.has(String(item.call_customer_id));
+      for (const v of notConfirmedClaimedBookings(item, mine, places, { singleProperty })) {
         const ids = claimants.get(v.id) || new Set();
         ids.add(item.id);
         claimants.set(v.id, ids);
@@ -2149,7 +2172,7 @@ function bookingCoversRequest(item, mine, { singleProperty, places, handMade = f
     // legacy cards with no scheduling ask at all and the schema's other,
     // differently-shaped statuses.
     if (!isBareNotConfirmedAsk(item)) return false;
-    return bareNotConfirmedBookingCoversCall(item, mine, places);
+    return bareNotConfirmedBookingCoversCall(item, mine, places, { singleProperty });
   }
   // Parent rows only: neither a follow-up child (parent_service_id) nor a
   // recurring series occurrence (recurring_parent_id) is a booking the
@@ -2159,7 +2182,7 @@ function bookingCoversRequest(item, mine, { singleProperty, places, handMade = f
   const parents = mine.filter((v) => !v.parent_service_id && !v.recurring_parent_id && strictlyAfter(v.created_at, item.created_at));
   const window = requestedWindow(item);
   const inAsk = (v) => cadenceMatches(item, v) && withinRequestedTiming(item, v);
-  const asked = requestedPlaces(item);
+  const asked = requestedPlaces(item, { singleProperty });
   if (!asked) return false;
   // handMade (the staff-work rule): a booking carrying NO call id answers the
   // ask too — the service, cadence, window, hour and address binding below
@@ -2171,7 +2194,7 @@ function bookingCoversRequest(item, mine, { singleProperty, places, handMade = f
   // longer vouch, but the corrected record does (pre-push audit P1 on
   // #4666). Service, cadence, window and hour checks still apply.
   const adoptedAddress = item.reason_code === 'on_file_house_number_conflict' && recordCarriesStatedStreet(item);
-  const association = singleProperty && (requestedAddressIsOnFile(item) || adoptedAddress) && window
+  const association = singleProperty && (requestedAddressIsOnFile(item, { singleProperty }) || adoptedAddress) && window
     ? parents.filter((v) => inAsk(v) && (adoptedAddress ? visitAtStatedAddress(item, v, places) : visitAtOnFileAddress(item, v, places)))
     : [];
   // A house-number dispute the processor durably CLEARED (the stated
@@ -2628,7 +2651,12 @@ async function loadInProgressNotConfirmedSiblings(conn, customerIds) {
       .where('t.reason_code', 'not_confirmed')
       .where('t.status', 'in_progress')
       .whereIn('cl.customer_id', customerIds)
-      .select('t.id', 't.call_log_id', 't.reason_code', 't.created_at', 't.payload', 'cl.customer_id as call_customer_id');
+      .select(
+        't.id', 't.call_log_id', 't.reason_code', 't.created_at', 't.payload',
+        'cl.customer_id as call_customer_id',
+        'cl.ai_extraction_enriched as call_extraction',
+        'cl.ai_validation as call_ai_validation',
+      );
   } catch (e) {
     logger.warn(`[triage-sweep] in_progress sibling lookup for booking contest check failed: ${e.message}`);
     return null;
@@ -2772,7 +2800,7 @@ async function loadVisitFacts(conn, items) {
   // closed for this evidence arm rather than guess card by card.
   const contestedNotConfirmed = inProgressSiblings === null
     ? new Set(openNotConfirmed.map((i) => i.id))
-    : computeContestedNotConfirmedIds([...openNotConfirmed, ...inProgressSiblings], visitsByCustomer, places);
+    : computeContestedNotConfirmedIds([...openNotConfirmed, ...inProgressSiblings], visitsByCustomer, places, soleProperty);
   return { visitItems, openNotConfirmed, visitsByCustomer, places, soleProperty, contestedNotConfirmed };
 }
 
