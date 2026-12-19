@@ -8,7 +8,7 @@ import {
 import useIsMobile from "../../../hooks/useIsMobile";
 import { etDateString } from "../../../lib/timezone";
 import {
-  API_BASE, D, MONO,
+  API_BASE, D, MONO, tint,
   adminFetch, sCard, sBtn, sBadge, sInput, errMessage, LoadFailedNotice,
 } from "./staffShared";
 
@@ -27,13 +27,13 @@ const DOC_CATEGORIES = [
 ];
 
 const DOC_CAT_COLORS = {
-  sop: "#3F3F46", // zinc-700
-  onboarding: "#15803D", // green
-  offer_letter: "#52525B", // zinc-600 — distinct from sop
-  policy: "#A16207", // amber
-  training: "#18181B", // zinc-900 (was hardcoded sky-500)
-  safety: "#991B1B", // alert-fg red
-  general: "#71717A", // zinc-500 muted
+  sop: "var(--staff-zinc-strong, #3F3F46)", // zinc-700
+  onboarding: "var(--staff-green, #15803D)", // green
+  offer_letter: "var(--staff-zinc-mid, #52525B)", // zinc-600 — distinct from sop
+  policy: "var(--staff-amber, #A16207)", // amber
+  training: "var(--staff-accent, #18181B)", // zinc-900 (was hardcoded sky-500)
+  safety: "var(--staff-red, #991B1B)", // alert-fg red
+  general: "var(--staff-muted, #71717A)", // zinc-500 muted
 };
 
 const FILE_ICON_COMPONENTS = {
@@ -53,7 +53,7 @@ function renderFileTypeIcon(fileType) {
   const IconComp = typeof fileType === "string" && Object.hasOwn(FILE_ICON_COMPONENTS, fileType)
     ? FILE_ICON_COMPONENTS[fileType]
     : FileIcon;
-  return <IconComp size={22} strokeWidth={1.75} color="#04395E" aria-hidden="true" />;
+  return <IconComp size={22} strokeWidth={1.75} color={D.docIconFg} aria-hidden="true" />;
 }
 
 export function DocumentsTab({ showToast }) {
@@ -404,7 +404,7 @@ export function DocumentsTab({ showToast }) {
       </div>
       {/* Upload form */}
       {showUpload && (
-        <div style={{ ...sCard, borderColor: D.teal + "44" }}>
+        <div style={{ ...sCard, borderColor: tint(D.teal, 28) }}>
           {" "}
           <div
             style={{
@@ -590,7 +590,7 @@ export function DocumentsTab({ showToast }) {
             return (
               <div
                 key={doc.id}
-                style={{ ...sCard, borderColor: D.teal + "44" }}
+                style={{ ...sCard, borderColor: tint(D.teal, 28) }}
               >
                 {" "}
                 <div
@@ -745,8 +745,8 @@ export function DocumentsTab({ showToast }) {
                     width: 38,
                     height: 38,
                     borderRadius: 8,
-                    background: "#F1F7FA",
-                    border: "1px solid #D5DEE5",
+                    background: D.docIconBg,
+                    border: `1px solid ${D.docIconBorder}`,
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -780,7 +780,7 @@ export function DocumentsTab({ showToast }) {
                     }}
                   >
                     {" "}
-                    <span style={sBadge(catColor + "22", catColor)}>
+                    <span style={sBadge(tint(catColor), catColor)}>
                       {(
                         DOC_CATEGORIES.find((c) => c.value === doc.category) ||
                         {}
@@ -811,7 +811,7 @@ export function DocumentsTab({ showToast }) {
                       }}
                     >
                       {doc.technician_name && (
-                        <span style={sBadge(D.teal + "22", D.teal)}>
+                        <span style={sBadge(tint(D.teal), D.teal)}>
                           {doc.technician_name}
                         </span>
                       )}
@@ -874,7 +874,7 @@ export function DocumentsTab({ showToast }) {
                   onClick={() => handleDownload(doc)}
                   style={{
                     padding: "5px 12px",
-                    background: D.teal + "22",
+                    background: tint(D.teal),
                     border: "none",
                     borderRadius: 6,
                     color: D.teal,
