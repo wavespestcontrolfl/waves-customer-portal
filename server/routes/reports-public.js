@@ -138,7 +138,7 @@ async function staffCanViewSuppressed(req) {
 // token-keyed 5/min action limiter as /events and enforces suppression
 // itself, post-limiter — without the bypass, this param gate's DB read runs
 // on every over-limit request and defeats the limiter's purpose.
-const RATE_LIMITED_WRITE_RE = /^\/[a-f0-9]{32}\/(events|referral-link|inspector-link|pest-pressure\/client-rating)\/?$/i;
+const RATE_LIMITED_WRITE_RE = /^\/[a-f0-9]{32}\/(events|referral-link|inspector-link|agreement-sign-link|pest-pressure\/client-rating)\/?$/i;
 router.param('token', async (req, res, next, token) => {
   try {
     if (!FULL_TOKEN_RE.test(String(token || ''))) return next();
@@ -328,6 +328,7 @@ async function reportAskBudgetFor(service, req, deps = {}) {
 // 404 would then go out without these headers.
 const REPORT_ASK_PATH_RE = /^\/(?:project\/)?[^/]+\/ask\/?$/i;
 const INSPECTOR_PATH_RE = /^\/inspector(?:\/|$)/i;
+const AGREEMENT_SIGN_LINK_PATH_RE = /^\/[^/]+\/agreement-sign-link\/?$/i;
 function handleDarkInspectorRequest(req, res) {
   const path = String(req.path || '');
   const isInspectorData = req.method === 'GET' && INSPECTOR_PATH_RE.test(path);
@@ -342,9 +343,17 @@ function handleDarkInspectorRequest(req, res) {
   return false;
 }
 
+function handleDarkAgreementSignRequest(req, res) {
+  if (req.method !== 'POST' || !AGREEMENT_SIGN_LINK_PATH_RE.test(String(req.path || ''))) return false;
+  if (require('../config/feature-gates').closeoutUnsignedAgreementEmailLive?.() === true) return false;
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(404).json({ error: 'Report not found' });
+  return true;
+}
+
 function reportsAskPrivacyHeaders(req, res, next) {
   const path = String(req.path || '');
-  if (REPORT_ASK_PATH_RE.test(path) || /^\/[^/]+\/capa\/?$/i.test(path)) {
+  if (REPORT_ASK_PATH_RE.test(path) || /^\/[^/]+\/capa\/?$/i.test(path) || AGREEMENT_SIGN_LINK_PATH_RE.test(path)) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   } else if (INSPECTOR_PATH_RE.test(path)) {
@@ -353,7 +362,7 @@ function reportsAskPrivacyHeaders(req, res, next) {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.setHeader('Referrer-Policy', 'no-referrer');
   }
-  if (handleDarkInspectorRequest(req, res)) return;
+  if (handleDarkInspectorRequest(req, res) || handleDarkAgreementSignRequest(req, res)) return;
   next();
 }
 
@@ -398,6 +407,7 @@ const normalizedEventName = (req) => String(req?.body?.eventName || '').trim();
 const isReferralLinkRequest = (req) => /\/referral-link\/?$/.test(String(req?.path || ''));
 const isInspectorLinkRequest = (req) => /\/inspector-link\/?$/.test(String(req?.path || ''));
 const isCapaWriteRequest = (req) => /\/capa\/?$/i.test(String(req?.path || ''));
+const isAgreementSignLinkRequest = (req) => AGREEMENT_SIGN_LINK_PATH_RE.test(String(req?.path || ''));
 const crossSellActionLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 5,
@@ -407,7 +417,8 @@ const crossSellActionLimiter = rateLimit({
   skip: (req) => normalizedEventName(req) !== 'cross_sell_requested'
     && !isReferralLinkRequest(req)
     && !isInspectorLinkRequest(req)
-    && !isCapaWriteRequest(req),
+    && !isCapaWriteRequest(req)
+    && !isAgreementSignLinkRequest(req),
   message: { error: 'Too many requests. Please try again in a minute.' },
 });
 
@@ -604,17 +615,33 @@ function attachLiveCommercialAndOffers(basePayload, {
   reportRelevance,
   crossSell,
   referral,
+  pendingAgreements,
   staffViewer,
 }) {
   return {
     ...basePayload,
     ...(!commercialPartner && crossSell ? { crossSell } : {}),
     ...(!commercialPartner && referral ? { referral } : {}),
+    ...(!commercialPartner && Array.isArray(pendingAgreements) && pendingAgreements.length ? { pendingAgreements } : {}),
     ...(commercialPartner ? { commercialPartner } : {}),
     ...(specialtyVisualV2 ? { specialtyVisualV2 } : {}),
     ...(reportRelevance ? { reportRelevance } : {}),
     ...(staffViewer ? { staffViewer: true } : {}),
   };
+}
+
+async function attachLiveReportExtras({
+  data, dynamicContext, service, mode, preview,
+  commercialPartner, specialtyVisualV2, reportRelevance, crossSell, referral, staffViewer,
+}) {
+  const closeoutAgreements = require('../services/closeout-pending-agreement');
+  const gateOn = mode === 'live' && !preview && !commercialPartner && closeoutAgreements.isCloseoutGateOn();
+  const isCommercial = Boolean(commercialPartner) || (gateOn && await closeoutAgreements.isServiceCommercialForAgreement(service, { isCommercialServiceReport, db }));
+  const pendingAgreements = gateOn ? await closeoutAgreements.loadLiveReportPendingAgreements({ mode, preview, isCommercial, service, data, db }) : [];
+  return attachLiveCommercialAndOffers(
+    { ...data, dynamicContext },
+    { commercialPartner, specialtyVisualV2, reportRelevance, crossSell, referral, pendingAgreements, staffViewer },
+  );
 }
 
 async function resolveCommercialPartnerForLiveReport({ service, data, dynamicContext, mode, preview }) {
@@ -1092,10 +1119,10 @@ async function buildServiceReportV1ResponseData(service, token, {
     commercialPartner,
   });
 
-  return attachLiveCommercialAndOffers(
-    { ...data, dynamicContext },
-    { commercialPartner, specialtyVisualV2, reportRelevance, crossSell, referral, staffViewer },
-  );
+  return attachLiveReportExtras({
+    data, dynamicContext, service, mode, preview,
+    commercialPartner, specialtyVisualV2, reportRelevance, crossSell, referral, staffViewer,
+  });
 }
 
 // The FDACS filing a WDO report link shows: the last one emailed. A report held until paid (GATE_WDO_REPORT_HOLD) whose
@@ -1933,6 +1960,39 @@ router.post('/:token/referral-link', reportEventLimiter, crossSellActionLimiter,
     // phone number in the logs (AGENTS.md PII-in-logs rule).
     logger.warn(`[reports-public] referral-link failed (code=${err?.code || 'none'}, token=${req.params.token.slice(0, 8)}…)`);
     return res.status(503).json({ error: 'Referral link unavailable — please try again' });
+  }
+});
+
+async function loadPublicReportForAgreementAction(token) {
+  const service = await db('service_records')
+    .where({ report_view_token: token })
+    .select('id', 'customer_id', 'scheduled_service_id', 'service_type', 'service_date', 'report_template_version', 'structured_notes')
+    .first();
+  if (!service || service.report_template_version !== 'service_report_v1' || !service.customer_id) return null;
+  if (await serviceReportSuppressedOrHeld(service)) return null;
+  if (await require('../services/closeout-pending-agreement').isServiceCommercialForAgreement(service, { isCommercialServiceReport, db })) return null;
+  return service;
+}
+
+// POST /api/reports/:token/agreement-sign-link — emails a fresh signing link strictly to
+// contract.recipient_email (never returns a raw /contract/:token URL in HTTP response).
+router.post('/:token/agreement-sign-link', reportEventLimiter, crossSellActionLimiter, async (req, res) => {
+  const token = req.params.token || '';
+  const contractId = String(req.body?.contractId || '').trim();
+  if (!FULL_TOKEN_RE.test(token)) return res.status(404).json({ error: 'Report not found' });
+  if (!contractId) return res.status(400).json({ error: 'contractId is required' });
+  try {
+    const service = await loadPublicReportForAgreementAction(token);
+    if (!service) return res.status(404).json({ error: 'Report not found' });
+    const result = await require('../services/closeout-pending-agreement').requestPublicReportAgreementEmail({
+      contractId, customerId: service.customer_id, serviceType: service.service_type || '',
+      visitId: service.scheduled_service_id || null, visitDate: service.service_date || null, req, db,
+    });
+    if (!result.ok) return res.status(result.status || 404).json({ error: result.error, code: result.code });
+    return res.json({ ok: true, sentTo: result.sentTo, title: result.title });
+  } catch (err) {
+    logger.warn(`[reports-public] agreement-sign-link failed (code=${err?.code || 'none'}, token=${token.slice(0, 8)}…)`);
+    return res.status(503).json({ error: 'Could not email the signing link right now. Please try again.' });
   }
 });
 

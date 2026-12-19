@@ -72,6 +72,11 @@ final class AppState: ObservableObject {
         // wavespay://google-signin only ends a Google sign-in, which the sign-in
         // sheet reads itself; it never starts a payment.
         if url.host == GoogleSignInSession.callbackHost { return }
+        // wavespay://meta-dat finishes Meta Wearables registration without touching payments.
+        if GlassesBridge.isMetaCallback(url) {
+            if !HandoffLock.shared.isActive { GlassesBridge.shared.handleIncomingURL(url) }
+            return
+        }
         // Hand-off mode (or the lock screen after a relaunch): no payment starts.
         if HandoffLock.shared.isActive { return }
         // wavespay://save-card only starts from the page's bridge message; a

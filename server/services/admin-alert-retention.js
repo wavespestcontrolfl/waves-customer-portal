@@ -239,6 +239,8 @@ const RERING = [
     decision: 'expire, capped: while Gmail sync cursor stays missing/stale or historical emails trigger live automation, the next hourly check raises one fresh row' },
   { emitter: 'permit-sync', files: ['services/property-lookup/permit-sync-run.js'], prefixes: ['permit_sync:'], kind: 'periodic',
     decision: 'expire, capped: while Manatee permit sync keeps failing on back-to-back runs, the next failed run raises one fresh row (auto-closes on clean sync)' },
+  { emitter: 'call-booking-rescue', files: ['services/call-booking-rescue.js'], prefixes: ['call-booking-rescue:', 'call-third-party-draft-rescue:'], kind: 'event',
+    decision: 'expire: permanent per-call/per-draft 3-minute office rescue alert; auto-closes once booked, sent/voided, dismissed, or past' },
   { emitter: 'unsent-estimate-drafts', files: ['services/estimate-stuck-alert.js'], prefixes: ['unsent-estimate-drafts:'], kind: 'periodic',
     decision: 'expire, capped: daily morning digest of unsent estimate drafts aged >=24h; closes automatically once all drafts are sent, superseded, or archived' },
 ];

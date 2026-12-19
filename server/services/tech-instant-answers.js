@@ -18,6 +18,7 @@ const { etDateString } = require('../utils/datetime-et');
 const { deterministicVisitFacts } = require('./previsit-brief');
 const { redactAccessCodes } = require('./context-aggregator');
 const { liveStops } = require('./visit-tech-relay');
+const { readHomeNote } = require('./home-note');
 
 // The tech day plan order: dispatch.js jobs, stops-ahead.js and
 // visit-tech-relay.js sort the same way (route_order, window start, created).
@@ -28,6 +29,7 @@ const INSTANT_ANSWER_KINDS = {
   next_stop: 'Next stop',
   access_notes: 'Access notes',
   last_treatment: 'Last treatment',
+  departure_check: 'Departure check',
 };
 
 // At the stop: the operational status says on_site, or the tracker says
@@ -142,9 +144,96 @@ function lastTreatmentLines(facts) {
   ].filter(Boolean);
 }
 
+const PHONE_RE = /\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/g;
+
+async function safeCount(queryFn) {
+  try {
+    const row = await queryFn();
+    return Number((row && (row.count ?? row.c)) || 0);
+  } catch {
+    return null;
+  }
+}
+
+async function readLandmarkLine(conn, stop) {
+  try {
+    const home = await readHomeNote(stop, { conn });
+    const body = home && home.note && home.note.body;
+    const cleaned = String(body || '').replace(/\s+/g, ' ').trim();
+    if (!cleaned) return null;
+    // Home notes are unrestricted staff text; redact codes and phone numbers before truncating.
+    const safe = redactAccessCodes(cleaned).replace(PHONE_RE, '[redacted]');
+    return `Landmark: ${safe.slice(0, 200)}`;
+  } catch {
+    return null;
+  }
+}
+
+async function readStopRecord(conn, stopId) {
+  try {
+    const record = await conn('service_records').where({ scheduled_service_id: stopId }).orderBy('created_at', 'desc').first('id', 'technician_notes');
+    return { readable: true, record };
+  } catch {
+    return { readable: false, record: null };
+  }
+}
+
+function buildDepartureStatusLines(recState, photoState, loggedProducts) {
+  const lines = [];
+  if (!photoState.readable) {
+    lines.push('Photos could not be verified. Check the visit screen before leaving.');
+  } else if (photoState.count === 0) {
+    lines.push('No service photos staged yet for this stop.');
+  } else {
+    lines.push(`Service photos staged: ${photoState.count}.`);
+  }
+
+  if (!recState.readable) {
+    lines.push('Closeout note and products could not be verified. Check Visit Complete before leaving.');
+    return lines;
+  }
+  if (!recState.record) {
+    lines.push('Visit not submitted yet: log closeout note and products on Visit Complete before leaving.');
+    return lines;
+  }
+  const missing = [];
+  if (!String(recState.record.technician_notes || '').trim()) missing.push('closeout note');
+  if (loggedProducts === null) {
+    lines.push('Product usage could not be verified. Check Visit Complete before leaving.');
+    return lines;
+  }
+  if (loggedProducts === 0) missing.push('product usage');
+  lines.push(missing.length ? `Missing before leaving: ${missing.join(', ')}.` : 'Closeout note and product usage are logged.');
+  return lines;
+}
+
+async function departureCheckLines(conn, stop) {
+  const [landmarkLine, recState, stagedPhotos, readyImages] = await Promise.all([
+    readLandmarkLine(conn, stop),
+    readStopRecord(conn, stop.id),
+    safeCount(() => conn('scheduled_service_photo_staging').where({ scheduled_service_id: stop.id }).count('* as count').first()),
+    safeCount(() => conn('service_media').where({ scheduled_service_id: stop.id, status: 'ready', media_type: 'image' }).count('* as count').first()),
+  ]);
+  const rec = recState.record;
+  const [recordPhotos, loggedProducts] = rec
+    ? await Promise.all([
+      safeCount(() => conn('service_photos').where({ service_record_id: rec.id }).count('* as count').first()),
+      safeCount(() => conn('service_products').where({ service_record_id: rec.id }).count('* as count').first()),
+    ])
+    : [0, 0];
+
+  const photoReadable = stagedPhotos !== null && readyImages !== null && recordPhotos !== null;
+  const photoState = { readable: photoReadable, count: photoReadable ? (stagedPhotos + readyImages + recordPhotos) : 0 };
+  const statusLines = buildDepartureStatusLines(recState, photoState, loggedProducts);
+  return [landmarkLine, ...statusLines].filter(Boolean);
+}
+
 async function stopAnswer(conn, kind, stop) {
   if (kind === 'next_stop') {
     return { title: atStop(stop) ? 'Current stop' : 'Next stop', lines: nextStopLines(stop) };
+  }
+  if (kind === 'departure_check') {
+    return { title: INSTANT_ANSWER_KINDS.departure_check, lines: await departureCheckLines(conn, stop) };
   }
   const facts = await deterministicVisitFacts(stop, conn);
   return {

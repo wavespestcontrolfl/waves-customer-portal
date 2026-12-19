@@ -125,6 +125,20 @@ Use for: "should I spray today?", "what's the wind like?", "rain probability?"`,
       properties: {},
     },
   },
+  {
+    name: 'get_lawn_stop_context',
+    description: `Get lawn turf profile, irrigation numbers on file, county fertilizer blackout status, and recent lawn/tree-shrub chemical applications for a customer. Pass product_query (e.g. "Celsius") to find the last time that product was applied.
+Use for: "when was Celsius last applied to this lawn?", "do they have their irrigation numbers in the portal?", "why does this lawn look bad?", "what grass type and irrigation schedule do they have?"`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        customer_name: { type: 'string', description: 'Customer name (partial match OK)' },
+        customer_id: { type: 'string' },
+        service_id: { type: 'string', description: 'Scheduled service ID' },
+        product_query: { type: 'string', description: 'Optional product name to check last application date (e.g. "Celsius", "Barricade")' },
+      },
+    },
+  },
 ];
 
 
@@ -187,6 +201,21 @@ async function resolveAuthorizedCustomer(input, techId) {
   return null;
 }
 
+const TECH_TOOL_HANDLERS = {
+  get_my_route: (input, { techContext, technician }) => getMyRoute(techContext.techId, techContext.techName, input.date, { technician }),
+  get_stop_details: (input, { techId, technician, forTech }) => getStopDetails(input, techId, technician, forTech),
+  get_service_history: (input, { techId, technician, forTech }) => getServiceHistory(input, techId, technician, forTech),
+  get_product_info: (input, { forTech }) => getProductInfo(input.product_name, { forTech }),
+  get_protocol: (input, { technician }) => getProtocol(input, { technician }),
+  check_customer_status: (input, { techId, technician }) => checkCustomerStatus(input, techId, { technician }),
+  search_knowledge_base: (input, { forTech, technician }) => searchKnowledgeBase(input.query, { forTech, technician }),
+  get_weather_conditions: (_input, { techId }) => getWeatherConditions(techId),
+  get_my_truck_kit: (_input, { techContext }) => getMyTruckKit(techContext),
+  get_lawn_stop_context: (input, { techId, technician, forTech }) => require('./lawn-field-tools').getLawnStopContext(input, {
+    techId, technician, forTech, resolveAuthorizedCustomer, isMlUnit,
+  }),
+};
+
 async function executeTechTool(toolName, input, techContext) {
   try {
     const techId = techContext?.techId || null;
@@ -198,18 +227,8 @@ async function executeTechTool(toolName, input, techContext) {
     // (the route stamps techRole 'admin' on that context). A tech context with
     // no role counts as a technician: this fails closed.
     const technician = forTech && techContext.techRole !== 'admin';
-    switch (toolName) {
-      case 'get_my_route': return await getMyRoute(techContext.techId, techContext.techName, input.date, { technician });
-      case 'get_stop_details': return await getStopDetails(input, techId, technician, forTech);
-      case 'get_service_history': return await getServiceHistory(input, techId, technician, forTech);
-      case 'get_product_info': return await getProductInfo(input.product_name, { forTech });
-      case 'get_protocol': return await getProtocol(input, { technician });
-      case 'check_customer_status': return await checkCustomerStatus(input, techId, { technician });
-      case 'search_knowledge_base': return await searchKnowledgeBase(input.query, { forTech, technician });
-      case 'get_weather_conditions': return await getWeatherConditions(techId);
-      case 'get_my_truck_kit': return await getMyTruckKit(techContext);
-      default: return { error: `Unknown tech tool: ${toolName}` };
-    }
+    const handler = Object.hasOwn(TECH_TOOL_HANDLERS, toolName) ? TECH_TOOL_HANDLERS[toolName] : null;
+    return handler ? await handler(input, { techContext, techId, technician, forTech }) : { error: `Unknown tech tool: ${toolName}` };
   } catch (err) {
     logger.error(`[intelligence-bar:tech] Tool ${toolName} failed:`, err);
     return { error: err.message };

@@ -2751,6 +2751,24 @@ function canAutoRoute(extraction, opts = {}) {
   return result;
 }
 
+function isLiveHumanBookedAfterHours(extraction, startOnTheHour, opts) {
+  const s = (extraction && extraction.scheduling) || {};
+  const meta = (extraction && extraction.meta) || {};
+  const o = opts || {};
+  const ok = [
+    Boolean(startOnTheHour),
+    meta.is_voicemail !== true,
+    o.answeredByHuman === true,
+    o.agentCommitFailOpen === true,
+    o.transcriptLabelsTrusted === true,
+    s.agent_committed_booking === true,
+    s.caller_accepted_slot === true,
+  ].every(Boolean);
+  if (!ok || !hasAgentCommittedEvidence(extraction, o.transcript, o.callStartedAt)) return false;
+  const { groundNewBookingAgreement } = require('./call-reschedule-agreement');
+  return groundNewBookingAgreement({ v2: extraction, transcript: o.transcript, callStartedAt: o.callStartedAt, acceptedSlot: true }).ok;
+}
+
 function canAutoRouteDecision(extraction, opts = {}, out = {}) {
   if (!extraction) return { allowed: false, reason: 'no_extraction' };
 
@@ -2825,6 +2843,7 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
   // GATE_CALL_COMMERCIAL_DICTATED_BOOKING's), gate-agnostic: the processor
   // demotes an already-open blocking card for each on a reprocess, whichever
   // gate waived it (codex #5377 r4 P1). Empty with every gate off.
+  const startOnTheHour = confirmedStartOnTheHour(extraction.scheduling?.confirmed_start_at);
   const gateDemotedFlags = [];
   if (opts.failOpen && confirmedWithStart) {
     const aniPresent = String(opts.callerAni || '').replace(/\D/g, '').length >= 10;
@@ -2856,8 +2875,8 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
     // (restatesOnFileAddress compares it as a house-less street).
     unclearServiceOk = unclearServiceAssessmentApplies(extraction, opts, avPositivelyValidated);
     appointmentBlockingFlags = appointmentBlockingFlags.filter((f) => {
-      if (f === 'caller_phone_missing' && aniPresent) { failedOpenFlags.push(f); return false; }
-      if (f === 'low_extraction_confidence' && knownCustomerConfidenceTrusted) { failedOpenFlags.push(f); return false; }
+      if ((f === 'caller_phone_missing' && aniPresent) || (f === 'low_extraction_confidence' && knownCustomerConfidenceTrusted)) { failedOpenFlags.push(f); return false; }
+      if (f === 'after_hours_emergency' && isLiveHumanBookedAfterHours(extraction, startOnTheHour, opts)) { failedOpenFlags.push(f); gateDemotedFlags.push(f); return false; }
       if (FAIL_OPEN_KNOWN_CUSTOMER_ADDRESS_FLAGS.has(f) && knownCustomerHasAddress && !newAddressGiven) { failedOpenFlags.push(f); return false; }
       // GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT (owner-approved, 2026-09-30): the
       // service being unclear must not park a booking whose time and place are
@@ -2873,8 +2892,6 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
       return true;
     });
   }
-
-  const startOnTheHour = confirmedStartOnTheHour(extraction.scheduling?.confirmed_start_at);
 
   // caller_not_authorized now fires only for an EXPLICIT third party
   // (isExplicitlyNonOwner) — an 'unknown' relationship never raises it and a
@@ -3529,19 +3546,15 @@ const NEW_ADDRESS_FIELDS = [
  * A restatement must AGREE with the file on every component it names; any
  * conflicting street, city or ZIP is a new address and holds for review.
  */
-const OTHER_HOME_CUE_RE = /\b(?:new\s+(?:house|home|place|property)|moved|moving|rental|renting|my\s+(?:mom|mother|dad|father|daughter|son|brother|sister|grandmother|grandfather)'?s)\b/i;
-
-function blocksOnFileTrust(extraction, sa, knownCustomer) {
-  if (!sharedAddressResolverLive()) return false;
-  if (Number(knownCustomer?.propertyCount) > 1) return true;
-  if (Array.isArray(extraction?.property?.additional_properties) && extraction.property.additional_properties.length > 0) return true;
-  if (isMultiHouseAddress(sa.street_line_1) || isMultiHouseAddress(sa.raw_text)) return true;
-  return Boolean(sa.raw_text && OTHER_HOME_CUE_RE.test(String(sa.raw_text)));
-}
+const {
+  localityCitiesAgree,
+  blocksOnFileTrust: onFileTrustBlocked,
+  rawIsSinglePropertyLandmarkLocality,
+} = require('./call-onfile-locality');
 
 function statesNewAddress(extraction, knownCustomer = null) {
   const sa = extraction?.property?.service_address || {};
-  if (blocksOnFileTrust(extraction, sa, knownCustomer)) return true;
+  if (onFileTrustBlocked(extraction, sa, knownCustomer, isMultiHouseAddress)) return true;
   const state = normalizeState(sa.state);
   const stated = (state && state !== 'FL') || NEW_ADDRESS_FIELDS.some((k) => String(sa[k] || '').trim());
   if (!stated) return false;
@@ -3716,28 +3729,29 @@ function restatesOnFileAddress(sa, knownCustomer) {
   const savedCity = cityKey(saved.addressCity);
   const savedZip = zip5Of(saved.addressZip);
   const allowAlias = canTrustSinglePropertyAlias(saved);
-  const citiesAgree = (spoken, onFileCity) => spoken === onFileCity || (allowAlias && swflCitiesCorroborate(spoken, onFileCity, savedZip));
+  const cityAgrees = (value) => localityCitiesAgree(value, savedCity, savedZip, allowAlias);
   const comparisons = [
-    ...cities.map(value => [citiesAgree(value, savedCity) ? savedCity : value, savedCity]),
+    ...cities.map(value => [cityAgrees(value) ? savedCity : value, savedCity]),
     ...zips.map(value => [value, savedZip]),
     ...states.map(value => [value, 'FL']), ...units.map(value => [unitKey(value), savedUnit]),
   ];
   if (comparisons.some(([value, expected]) => value && value !== expected)) return false;
 
-  const rawIsLocality = raw === savedZip || rawIsPureLocalityPhrase(raw, savedCity, savedZip, allowAlias);
-  const acknowledgment = /^(?:yes|(?:the )?same (?:place|address|as before|as always))\.?$/i.test(raw);
   const rawCity = cityKey(parsedCity);
+  const rawCityAgrees = cityAgrees(rawCity);
+  const hasPositiveLocality = [cities.some(cityAgrees), Boolean(savedZip) && zips.includes(savedZip), rawCityAgrees].some(Boolean);
+  const rawIsLocality = [
+    raw === savedZip,
+    rawIsPureLocalityPhrase(raw, savedCity, savedZip, allowAlias),
+    rawIsSinglePropertyLandmarkLocality({ raw, sa, savedCity, savedZip, allowAlias, structured, units, hasPositiveLocality }),
+  ].some(Boolean);
+  const acknowledgment = /^(?:yes|(?:the )?same (?:place|address|as before|as always))\.?$/i.test(raw);
   const cityUnitLine = String(normalizeUnitLine(parsed.city) || '').toLowerCase();
   const cityIsUnit = Boolean(cityUnitLine) && rawUnits.some((unit) => {
     const line = String(normalizeUnitLine(unit) || '').toLowerCase();
     return line === cityUnitLine || line.endsWith(` ${cityUnitLine}`);
   });
-  const tailAgrees = [!rawCity, rawCity === savedCity, cityIsUnit].some(Boolean);
-  const hasPositiveLocality = Boolean(
-    (savedCity && cities.some((c) => c === savedCity))
-    || (savedZip && zips.some((z) => z === savedZip))
-    || (savedCity && rawCity === savedCity),
-  );
+  const tailAgrees = [!rawCity, rawCityAgrees, cityIsUnit].some(Boolean);
   const { agree, streetEvidenceCount, communityMatchesSavedCity } = restatesStreetEvidence({
     sa, structured, parsed, raw, rawIsLocality, acknowledgment, tailAgrees, hasPositiveLocality, rawAddress, savedCity, savedZip, savedUnit, onFile,
   });

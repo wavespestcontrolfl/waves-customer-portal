@@ -2537,6 +2537,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                             : "--"}
                                         </span>{" "}
                                         <Button
+                                          variant="secondary"
                                           onClick={() => {
                                             setFormData({
                                               leadId: lead.id,
@@ -2935,11 +2936,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                       </Button>
                                     )}{" "}
                                   <Button
-                                    variant={"primary"}
-                                    // Main's C.amber is #52525B (zinc-600) in
-                                    // this file's local palette, not a real
-                                    // amber — restored as the exact gray.
-                                    className="!bg-zinc-600 !border-zinc-600 hover:!bg-zinc-700"
+                                    variant="secondary"
                                     onClick={() =>
                                       setCallbackForm({
                                         leadId: lead.id,
@@ -2957,10 +2954,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                     </summary>
                                     <div className="flex flex-wrap gap-[8px] pb-[8px]">
                                       <Button
-                                        variant={"primary"}
-                                        // Main's C.green is #3F3F46 (zinc-700) in this file's local
-                                        // palette, not a real green — restored as the exact gray.
-                                        className="!bg-zinc-700 !border-zinc-700 hover:!bg-zinc-800"
+                                        variant="secondary"
                                         onClick={() => {
                                           // Multi-service call leads persist a
                                           // composed label ("A + B + C") whose
@@ -3073,10 +3067,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                       </Button>
                                       {lead.phone && (
                                         <Button
-                                          variant={"primary"}
-                                          // Main's C.green is #3F3F46 (zinc-700) in this file's local
-                                          // palette, not a real green — restored as the exact gray.
-                                          className="!bg-zinc-700 !border-zinc-700 hover:!bg-zinc-800"
+                                          variant="secondary"
                                           onClick={() =>
                                             callViaBridge(
                                               lead.phone,
@@ -3090,10 +3081,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                         </Button>
                                       )}
                                       <Button
-                                        variant={"primary"}
-                                        // Main's C.green is #3F3F46 (zinc-700) in this file's local
-                                        // palette, not a real green — restored as the exact gray.
-                                        className="!bg-zinc-700 !border-zinc-700 hover:!bg-zinc-800"
+                                        variant="secondary"
                                         onClick={() => {
                                           setFormData({
                                             leadId: lead.id,
@@ -3186,10 +3174,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                       <div className="flex gap-[8px]">
                                         {" "}
                                         <Button
-                                          variant={"primary"}
-                                          // Main's C.amber is #52525B (zinc-600)
-                                          // here, not a real amber.
-                                          className="!bg-zinc-600 !border-zinc-600 hover:!bg-zinc-700"
+                                          variant="primary"
                                           disabled={
                                             !callbackForm.date ||
                                             !callbackForm.time
@@ -3349,9 +3334,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                     </div>
                                     <div className="flex gap-[8px]">
                                       <Button
-                                        variant={"primary"}
-                                        // Main's C.green is #3F3F46 (zinc-700), not a real green.
-                                        className="!bg-zinc-700 !border-zinc-700 hover:!bg-zinc-800"
+                                        variant="primary"
                                         disabled={
                                           apptSaving ||
                                           !apptForm.date ||
@@ -4020,10 +4003,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                               </div>{" "}
                             </div>{" "}
                             <Button
-                              variant={"primary"}
-                              // Main's C.amber is #52525B (zinc-600), not a
-                              // real amber.
-                              className="!bg-zinc-600 !border-zinc-600 hover:!bg-zinc-700"
+                              variant="secondary"
                               onClick={() => {
                                 setFormData({
                                   sourceId: src.id,
@@ -4910,9 +4890,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           <Button
             onClick={submitForm}
             disabled={loading}
-            variant={"primary"}
-            // Main's C.green is #3F3F46 (zinc-700), not a real green.
-            className="!bg-zinc-700 !border-zinc-700 hover:!bg-zinc-800"
+            variant="primary"
           >
             {loading ? "Converting..." : "Convert"}
           </Button>{" "}
@@ -5148,9 +5126,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           <Button
             onClick={submitForm}
             disabled={loading}
-            variant={"primary"}
-            // Main's C.amber is #52525B (zinc-600), not a real amber.
-            className="!bg-zinc-600 !border-zinc-600 hover:!bg-zinc-700"
+            variant="primary"
           >
             {loading ? "Logging..." : "Log Cost"}
           </Button>{" "}

@@ -146,4 +146,26 @@ describe('workspace navigation (5 flat groups)', () => {
       delete document.documentElement.dataset.adminTheme;
     }
   });
+
+  it('renders tree list items with decorative child icons and open/active parent states', async () => {
+    render(<Fixture route="/admin/reviews" />);
+    const growthBtn = screen.getByRole('button', { name: 'Growth' });
+    const growthHeader = growthBtn.closest('.admin-nav-group-header');
+    expect(growthBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(growthHeader).toHaveClass('admin-nav-group-open', 'admin-nav-group-active');
+
+    const reviewsLink = await screen.findByRole('link', { name: 'Reviews' });
+    expect(reviewsLink).toHaveAttribute('aria-current', 'page');
+    expect(reviewsLink.closest('li')).toHaveClass('admin-nav-child-item');
+    expect(reviewsLink.closest('ul')).toHaveClass('admin-nav-children');
+    const childIcon = reviewsLink.querySelector('svg.admin-nav-child-icon');
+    expect(childIcon).toBeInTheDocument();
+    expect(childIcon).toHaveAttribute('aria-hidden', 'true');
+
+    // Collapsing an active group drops the open fill class while keeping active state on the header.
+    fireEvent.click(growthBtn);
+    expect(growthBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(growthHeader).not.toHaveClass('admin-nav-group-open');
+    expect(growthHeader).toHaveClass('admin-nav-group-active');
+  });
 });

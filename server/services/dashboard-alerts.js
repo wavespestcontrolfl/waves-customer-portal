@@ -25,6 +25,9 @@ const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { listAtRiskMrrAccounts, whereRecurringPlanCustomer } = require('./mrr-breakdown');
 const { autopayActivePredicate } = require('./autopay-eligibility');
 const { loadCloseoutStatuses, closeoutIssuesForVisit, factsFullyKnown } = require('./closeout-alerts');
+const { runBoundedPool } = require('../utils/bounded-pool');
+
+const ALERTS_QUERY_CONCURRENCY = 4;
 
 // Closeout sweep bound — the day view checks at most this many completed
 // visits (Waves runs one technician; a day is ~5-15).
@@ -179,8 +182,8 @@ function oldestTimestamp(rows) {
 // exported openChatScope / openRequestScope so handled portal chats (marked Done)
 // and staff-created source='admin' service requests are excluded, and both link
 // straight to /admin/communications#tab=portal with an oldestCreatedAt SLA anchor.
-async function appendPortalInboxStandingAlerts(alerts, failures) {
-  const { openChatScope, openRequestScope } = require('./portal-inbox');
+async function collectPortalEscalationsAlert(alerts, failures) {
+  const { openChatScope } = require('./portal-inbox');
   try {
     const pendingEsc = (await openChatScope(db('ai_escalations as e')).select('e.id', 'e.created_at')) || [];
     if (pendingEsc.length > 0) {
@@ -196,7 +199,10 @@ async function appendPortalInboxStandingAlerts(alerts, failures) {
       });
     }
   } catch (err) { failures.push({ id: 'ai_escalations_pending' }); logger.error(`[dashboard-alerts] ai_escalations_pending: ${err.message}`); }
+}
 
+async function collectServiceRequestsAlert(alerts, failures) {
+  const { openRequestScope } = require('./portal-inbox');
   try {
     const openReqs = (await openRequestScope(db('service_requests as r')).select('r.id', 'r.created_at')) || [];
     if (openReqs.length > 0) {
@@ -264,12 +270,12 @@ function validFirstSeenIso(row, today) {
 
 async function attachStandingAnchors(alerts, today = etDateString()) {
   if (!alerts.length) return;
-  for (const a of alerts) {
-    const spec = !a.oldestCreatedAt && Array.isArray(a.members) && a.members.length ? MEMBER_ANCHOR_SPEC[a.id] : null;
-    if (spec) {
-      const ts = await oldestMemberAnchor(spec, a.members);
+  const memberAnchored = alerts.filter((a) => !a.oldestCreatedAt && Array.isArray(a.members) && a.members.length && MEMBER_ANCHOR_SPEC[a.id]);
+  if (memberAnchored.length) {
+    await runBoundedPool(ALERTS_QUERY_CONCURRENCY, memberAnchored.map((a) => async () => {
+      const ts = await oldestMemberAnchor(MEMBER_ANCHOR_SPEC[a.id], a.members);
       if (ts) a.oldestCreatedAt = ts;
-    }
+    }));
   }
   const missing = alerts.filter((a) => !a.oldestCreatedAt);
   if (!missing.length) return;
@@ -289,15 +295,13 @@ async function attachStandingAnchors(alerts, today = etDateString()) {
   }
 }
 
-async function computeDashboardAlertsUncached({ fresh = false } = {}) {
-  const today = etDateString();
-  const alerts = [];
-  // Generators that threw. Each one fail-softs, so `alerts` silently lacks that queue; needs-me reads this.
-  // `id` names the generator. A generator that emits alerts under other ids lists
-  // them in `alertIds`: dashboard-alerts-cron.js keeps those ids' state rows, so a
-  // failed read never looks like a cleared alert.
-  const failures = [];
+// Generators that threw. Each one fail-softs, so `alerts` silently lacks that queue; needs-me reads this.
+// `id` names the generator. A generator that emits alerts under other ids lists
+// them in `alertIds`: dashboard-alerts-cron.js keeps those ids' state rows, so a
+// failed read never looks like a cleared alert.
+const plural = (n, s = 's') => (n === 1 ? '' : s);
 
+async function collectOverdue60Alert(alerts, failures) {
   // 1. Invoices 60+ days overdue. paid_at IS NULL is the source of truth
   //    (matches /core-kpis AR Days + getOutstandingBalances). Excludes
   //    drafts and voids. Date math anchored to ET so the boundary doesn't
@@ -323,7 +327,9 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       });
     }
   } catch (err) { failures.push({ id: 'ar_overdue_60' }); logger.error(`[dashboard-alerts] ar_overdue_60: ${err.message}`); }
+}
 
+async function collectFailedPaymentsAlert(alerts, failures, { today }) {
   // 2. Failed payments today. Operator should see these every login.
   try {
     // B10: dues deferred under a dispute hold were never attempted — not failures.
@@ -343,7 +349,9 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       });
     }
   } catch (err) { failures.push({ id: 'payments_failed_today' }); logger.error(`[dashboard-alerts] payments_failed_today: ${err.message}`); }
+}
 
+async function collectUnmappedCallsAlert(alerts, failures) {
   // 3. Inbound calls today on numbers we haven't catalogued in
   //    lead_sources. A non-zero count means real customers are dialing
   //    a Twilio number that won't show up attributed in any panel —
@@ -368,7 +376,29 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       });
     }
   } catch (err) { failures.push({ id: 'calls_unmapped_today' }); logger.error(`[dashboard-alerts] calls_unmapped_today: ${err.message}`); }
+}
 
+async function loadCardExpiryExemptions(horizon) {
+  const coveredIds = [];
+  const partiallyCoveredIds = [];
+  const chargeMethodIds = [];
+  try {
+    const { getCardExpiryExemptions } = require('./annual-prepay-renewals');
+    const exemptions = await getCardExpiryExemptions(horizon);
+    coveredIds.push(...exemptions.customerIds);
+    for (const [customerId, methodIds] of exemptions.chargeMethodIdsByCustomer) {
+      if (!(methodIds instanceof Set)) continue; // unresolved → every card warns
+      partiallyCoveredIds.push(customerId);
+      chargeMethodIds.push(...methodIds);
+    }
+  } catch (coverErr) {
+    // Fail toward the warning: an over-flagged card is noise, not money.
+    logger.warn(`[dashboard-alerts] cards_expiring_7d: prepay exemption lookup failed, not excluding: ${coverErr.message}`);
+  }
+  return { coveredIds, partiallyCoveredIds, chargeMethodIds };
+}
+
+async function collectCardsExpiringAlert(alerts, failures) {
   // 4. Cards expiring in next 7 days. Tighter than billing-health's
   //    60-day window — this is "act this week or autopay breaks."
   //
@@ -394,22 +424,7 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
   //    charge whose method could not be resolved counts every card.
   try {
     const horizon = etDateString(addETDays(new Date(), 7));
-    let coveredIds = [];
-    const partiallyCoveredIds = [];
-    const chargeMethodIds = [];
-    try {
-      const { getCardExpiryExemptions } = require('./annual-prepay-renewals');
-      const exemptions = await getCardExpiryExemptions(horizon);
-      coveredIds = [...exemptions.customerIds];
-      for (const [customerId, methodIds] of exemptions.chargeMethodIdsByCustomer) {
-        if (!(methodIds instanceof Set)) continue; // unresolved → every card warns
-        partiallyCoveredIds.push(customerId);
-        chargeMethodIds.push(...methodIds);
-      }
-    } catch (coverErr) {
-      // Fail toward the warning: an over-flagged card is noise, not money.
-      logger.warn(`[dashboard-alerts] cards_expiring_7d: prepay exemption lookup failed, not excluding: ${coverErr.message}`);
-    }
+    const { coveredIds, partiallyCoveredIds, chargeMethodIds } = await loadCardExpiryExemptions(horizon);
     let expiringQuery = db('payment_methods')
       .join('customers', 'customers.id', 'payment_methods.customer_id')
       .where('customers.active', true)
@@ -443,7 +458,9 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       });
     }
   } catch (err) { failures.push({ id: 'cards_expiring_7d' }); logger.error(`[dashboard-alerts] cards_expiring_7d: ${err.message}`); }
+}
 
+async function collectUnitReviewAlert(alerts, failures) {
   // 5. Inventory unit cleanup. Bad/missing/ambiguous units undermine
   // forecast, readiness, closeout deduction, restock receiving, and costing.
   try {
@@ -465,7 +482,9 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       });
     }
   } catch (err) { failures.push({ id: 'inventory_unit_review' }); logger.error(`[dashboard-alerts] inventory_unit_review: ${err.message}`); }
+}
 
+async function collectChurnRiskAlert(alerts, failures) {
   // 6. Customers at churn risk per the latest health-score snapshot.
   //    Pulls only the most-recent score per customer so a stale
   //    'critical' score from months ago doesn't keep firing forever.
@@ -499,7 +518,9 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       });
     }
   } catch (err) { failures.push({ id: 'churn_at_risk' }); logger.error(`[dashboard-alerts] churn_at_risk: ${err.message}`); }
+}
 
+async function collectStaleDraftInvoicesAlert(alerts, failures) {
   // 6b. Billable draft invoices unsent for 3+ days (owner ruling
   //     2026-08-24, after a 7-week-old unsent completion draft was caught
   //     by hand). Drafts are invisible to dunning, the follow-up
@@ -557,7 +578,105 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       });
     }
   } catch (err) { failures.push({ id: 'stale_draft_invoices' }); logger.error(`[dashboard-alerts] stale_draft_invoices: ${err.message}`); }
+}
 
+function summarizeCloseoutStatuses(completedToday, statuses, carry, sweepTruncated) {
+  const gapIds = [];
+  const gapIdentities = []; // `visitId:issueType` — new work on a listed visit must re-surface
+  const unreadableIds = [];
+  let issueCount = 0;
+  for (const row of completedToday) {
+    const status = statuses.get(row.id);
+    // Unreadable = one of the five MAPPED facts is unknown. Probes
+    // outside them (billing, follow-up, license context) failing must
+    // not hold the alert floor forever (pre-push r14 P1).
+    const unreadable = !factsFullyKnown(status);
+    const issues = closeoutIssuesForVisit(status);
+    if (unreadable) {
+      unreadableIds.push(row.id);
+      const prev = carry.get(row.id) || { count: 0, identities: [] };
+      const merged = [...new Set([...prev.identities, ...issues.map((i) => `${row.id}:${i.identity || i.type}`)])];
+      if (merged.length) {
+        carry.set(row.id, { count: merged.length, identities: merged });
+        gapIds.push(row.id); issueCount += merged.length; gapIdentities.push(...merged);
+      }
+    } else if (issues.length) {
+      const identities = issues.map((i) => `${row.id}:${i.identity || i.type}`);
+      gapIds.push(row.id); issueCount += issues.length; gapIdentities.push(...identities);
+      carry.set(row.id, { count: issues.length, identities });
+    } else {
+      carry.delete(row.id); // complete clean read → genuinely resolved
+    }
+  }
+  if (sweepTruncated) {
+    const window = new Set(completedToday.map((r) => r.id));
+    for (const [id, entry] of carry) {
+      if (!window.has(id)) { gapIds.push(id); issueCount += entry.identities.length; gapIdentities.push(...entry.identities); }
+    }
+  }
+  return { gapIds, gapIdentities, unreadableIds, issueCount };
+}
+
+async function emitCloseoutGapAlert(alerts, today, carry, summary, sweepTruncated) {
+  const { gapIds, gapIdentities, unreadableIds, issueCount } = summary;
+  const persisted = (unreadableIds.length || sweepTruncated)
+    ? await persistedCloseoutAlertForDay(today) : { row: null, error: null };
+  const held = persisted.row;
+  if (held || (persisted.error && (gapIds.length || carry.size))) {
+    const count = Math.max(gapIds.length, Number(held?.current_count || 0), 1);
+    const heldLabel = held?.last_label || `${count} completed visit(s) today not closed out — closeout lookup temporarily unavailable`;
+    alerts.push(heldCloseoutAlert({
+      count,
+      label: gapIds.length
+        ? `${count} completed visit${plural(count)} today not closed out (closeout lookup partially unavailable)`
+        : heldLabel,
+    }));
+    return;
+  }
+  if (!gapIds.length) return;
+  alerts.push({
+    id: 'closeout_gaps_today',
+    kind: 'action',
+    severity: 'warn',
+    count: gapIds.length,
+    members: queueMembers(gapIdentities),
+    label: `${gapIds.length} completed visit${plural(gapIds.length)} today not closed out (${issueCount} open item${plural(issueCount)})`,
+    href: `/admin/dispatch?tab=schedule&date=${today}`,
+  });
+}
+
+async function emitCloseoutSweepOverflowAlert(alerts, today) {
+  const totalRow = await db('scheduled_services')
+    .where({ scheduled_date: today, status: 'completed' })
+    .count('* as n').first().catch(() => null);
+  const total = totalRow ? Number(totalRow.n || 0) : null;
+  const unchecked = total != null && total > CLOSEOUT_SWEEP_CAP ? total - CLOSEOUT_SWEEP_CAP : null;
+  alerts.push({
+    id: 'closeout_sweep_incomplete',
+    kind: 'alert',
+    severity: 'warn',
+    count: unchecked ?? 1,
+    label: unchecked != null
+      ? `Closeout sweep checked only the first ${CLOSEOUT_SWEEP_CAP} completed visits today — ${unchecked} unchecked`
+      : `Closeout sweep checked only the first ${CLOSEOUT_SWEEP_CAP} completed visits today — an unknown number unchecked`,
+    href: `/admin/dispatch?tab=schedule&date=${today}`,
+  });
+}
+
+async function holdCloseoutAlertOnFailure(alerts, today) {
+  try {
+    if (alerts.some((a) => a.id === 'closeout_gaps_today')) return;
+    const { row: held } = await persistedCloseoutAlertForDay(today);
+    const carried = closeoutCarryFor(today).size;
+    if (!held && !carried) return;
+    alerts.push(heldCloseoutAlert({
+      count: Math.max(Number(held?.current_count || 0), carried),
+      label: held?.last_label || `${Math.max(carried, 1)} completed visit(s) today not closed out — closeout check temporarily unavailable`,
+    }));
+  } catch (holdErr) { logger.error(`[dashboard-alerts] closeout_gaps_today hold: ${holdErr.message}`); }
+}
+
+async function collectCloseoutGapsAlert(alerts, failures, { today, fresh }) {
   // 6c. Completed visits TODAY that are not closed out — report, material
   //     log, photos, report delivery, or a completion that never committed —
   //     via the canonical closeout-status service (#3647) and the shared
@@ -571,195 +690,75 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       .orderBy('window_start', 'asc')
       .limit(CLOSEOUT_SWEEP_CAP + 1)
       .select('id')) || [];
-    // cap+1 tells a full day from an overflowing one — overflow is surfaced,
-    // never a silent false-clean.
     const sweepTruncated = completedRows.length > CLOSEOUT_SWEEP_CAP;
     const completedToday = sweepTruncated ? completedRows.slice(0, CLOSEOUT_SWEEP_CAP) : completedRows;
-    if (sweepTruncated) {
-      // Exact overflow needs a count — cap+1 only proves "more".
-      const totalRow = await db('scheduled_services')
-        .where({ scheduled_date: today, status: 'completed' })
-        .count('* as n')
-        .first()
-        .catch(() => null);
-      const total = totalRow ? Number(totalRow.n || 0) : null;
-      const unchecked = total != null && total > CLOSEOUT_SWEEP_CAP ? total - CLOSEOUT_SWEEP_CAP : null;
-      alerts.push({
-        id: 'closeout_sweep_incomplete',
-        kind: 'alert',
-        severity: 'warn',
-        count: unchecked ?? 1,
-        label: unchecked != null
-          ? `Closeout sweep checked only the first ${CLOSEOUT_SWEEP_CAP} completed visits today — ${unchecked} unchecked`
-          : `Closeout sweep checked only the first ${CLOSEOUT_SWEEP_CAP} completed visits today — an unknown number unchecked`,
-        // Same dated schedule-tab deep link as closeout_gaps_today (GH codex
-        // r5 P2): the Board default doesn't list the completed visits.
-        href: `/admin/dispatch?tab=schedule&date=${today}`,
-      });
-    }
-    // After a COMPLETE list read, a visit no longer in today's completed set
-    // owes nothing — drop it so a stale carry can't resurrect a held alert.
-    // Runs even when the set is now EMPTY (every gapped visit un-completed).
+    if (sweepTruncated) await emitCloseoutSweepOverflowAlert(alerts, today);
+    const carry = closeoutCarryFor(today);
     if (!sweepTruncated) {
-      const carry = closeoutCarryFor(today);
       const current = new Set(completedToday.map((r) => r.id));
-      for (const id of [...carry.keys()]) if (!current.has(id)) carry.delete(id);
+      [...carry.keys()].filter((id) => !current.has(id)).forEach((id) => carry.delete(id));
     }
-    if (completedToday.length) {
-      // fresh (dismissals / the cron writing durable state) bypasses the
-      // 90s per-visit memo — a write-sensitive snapshot must not persist a
-      // stale count or membership (pre-push r20 P1).
-      const statuses = await loadCloseoutStatuses(completedToday.map((r) => r.id), { fresh });
-      const carry = closeoutCarryFor(today);
-      const gapIds = [];
-      const gapIdentities = []; // `visitId:issueType` — new work on a listed visit must re-surface
-      const unreadableIds = [];
-      let issueCount = 0;
-      for (const row of completedToday) {
-        const status = statuses.get(row.id);
-        // Unreadable = one of the five MAPPED facts is unknown. Probes
-        // outside them (billing, follow-up, license context) failing must
-        // not hold the alert floor forever (pre-push r14 P1).
-        const unreadable = !factsFullyKnown(status);
-        const issues = closeoutIssuesForVisit(status);
-        if (unreadable) {
-          // Any partial/failed read reconciles against the persisted row
-          // below (held, no-members snapshot). Its carry is the UNION of
-          // what was known and what is readable now — never a shrink.
-          unreadableIds.push(row.id);
-          const prev = carry.get(row.id) || { count: 0, identities: [] };
-          const merged = [...new Set([...prev.identities, ...issues.map((i) => `${row.id}:${i.identity || i.type}`)])];
-          if (merged.length) {
-            carry.set(row.id, { count: merged.length, identities: merged });
-            gapIds.push(row.id); issueCount += merged.length; gapIdentities.push(...merged);
-          }
-        } else if (issues.length) {
-          // identity (contradictions) carries the code so a NEW
-          // contradiction on a dismissed visit reads as new work.
-          const identities = issues.map((i) => `${row.id}:${i.identity || i.type}`);
-          gapIds.push(row.id); issueCount += issues.length; gapIdentities.push(...identities);
-          carry.set(row.id, { count: issues.length, identities });
-        } else {
-          carry.delete(row.id); // complete clean read → genuinely resolved
-        }
-      }
-      // The in-process carry is empty after a restart / on another replica.
-      // The DB-backed dashboard_alert_state row is the shared truth: the
-      // cron deletes it ONLY when the alert is genuinely absent. Whenever ANY
-      // visit is unreadable, reconcile against that row (same ET date only):
-      // hold count = max(readable, persisted) and omit members — an
-      // incomplete read knows a floor, not the set — so an outage can neither
-      // clear the alert nor make its recovery read as an escalation.
-      if (sweepTruncated) {
-        // A truncated sweep is an INCOMPLETE read: gapped visits beyond the
-        // cap were not checked this pass. Their carried identities stay
-        // counted so a clean in-window read can't clear the alert (r15).
-        const window = new Set(completedToday.map((r) => r.id));
-        for (const [id, entry] of carry) {
-          if (!window.has(id)) { gapIds.push(id); issueCount += entry.identities.length; gapIdentities.push(...entry.identities); }
-        }
-      }
-      // EVERY truncated read reconciles against the persisted row (pre-push
-      // r16 P1): a truncated sweep is incomplete even when in-window gaps
-      // were found — after a restart the carry is empty, so one in-window
-      // gap would otherwise emit an exact count 1 and let the cron overwrite
-      // a larger durable count representing unchecked over-cap visits.
-      const persisted = (unreadableIds.length || sweepTruncated)
-        ? await persistedCloseoutAlertForDay(today) : { row: null, error: null };
-      const held = persisted.row;
-      if (held || (persisted.error && (gapIds.length || carry.size))) {
-        // Active row, OR the row itself was unreadable while something is
-        // known open — hold a floor; never let an unverifiable read clear it.
-        const count = Math.max(gapIds.length, Number(held?.current_count || 0), 1);
-        alerts.push(heldCloseoutAlert({
-          count,
-          label: gapIds.length
-            ? `${count} completed visit${count === 1 ? '' : 's'} today not closed out (closeout lookup partially unavailable)`
-            : (held?.last_label || `${count} completed visit(s) today not closed out — closeout lookup temporarily unavailable`),
-        }));
-      } else if (gapIds.length) {
-        alerts.push({
-          id: 'closeout_gaps_today',
-          kind: 'action',
-          severity: 'warn',
-          count: gapIds.length,
-          // Queue membership as visit:issue identities so a dismissal
-          // re-surfaces when a NEW visit joins OR a listed visit grows a new
-          // issue (report published → delivery fails), not just on count.
-          members: queueMembers(gapIdentities),
-          label: `${gapIds.length} completed visit${gapIds.length === 1 ? '' : 's'} today not closed out (${issueCount} open item${issueCount === 1 ? '' : 's'})`,
-          // Schedule tab's day view lists today's visits (GH codex r4 P2:
-          // without tab=schedule the page defaults to the Board tab, which
-          // has no closeout facts). Per-visit facts: IB get_closeout_status
-          // / list_open_closeouts; a JobDrawer panel is a follow-up UI PR.
-          href: `/admin/dispatch?tab=schedule&date=${today}`,
-        });
-      }
-    }
+    if (!completedToday.length) return;
+    // fresh (dismissals / the cron writing durable state) bypasses the
+    // 90s per-visit memo — a write-sensitive snapshot must not persist a
+    // stale count or membership (pre-push r20 P1).
+    const statuses = await loadCloseoutStatuses(completedToday.map((r) => r.id), { fresh });
+    const summary = summarizeCloseoutStatuses(completedToday, statuses, carry, sweepTruncated);
+    await emitCloseoutGapAlert(alerts, today, carry, summary, sweepTruncated);
   } catch (err) {
     failures.push({ id: 'closeout_gaps_today', alertIds: ['closeout_gaps_today', 'closeout_sweep_incomplete'] });
     logger.error(`[dashboard-alerts] closeout_gaps_today: ${err.message}`);
-    // A generator failure must not read as resolution: re-emit the alert
-    // as it last stood (same-day persisted row, else the in-process carry).
-    try {
-      if (!alerts.some((a) => a.id === 'closeout_gaps_today')) {
-        const { row: held } = await persistedCloseoutAlertForDay(today);
-        const carried = closeoutCarryFor(today).size;
-        if (held || carried) {
-          alerts.push(heldCloseoutAlert({
-            count: Math.max(Number(held?.current_count || 0), carried),
-            label: held?.last_label || `${Math.max(carried, 1)} completed visit(s) today not closed out — closeout check temporarily unavailable`,
-          }));
-        }
-      }
-    } catch (holdErr) { logger.error(`[dashboard-alerts] closeout_gaps_today hold: ${holdErr.message}`); }
+    await holdCloseoutAlertOnFailure(alerts, today);
   }
+}
 
+function pushPersistedForecastAlert(alerts, forecast) {
+  if (!forecast) return;
+  const counts = forecast.metadata?.statusCounts || {};
+  const count = ['short', 'warning', 'unit_mismatch', 'not_tracked'].reduce((s, k) => s + Number(counts[k] || 0), 0) || 1;
+  alerts.push({
+    id: 'admin_waveguard_inventory_forecast',
+    severity: forecast.severity === 'high' || forecast.severity === 'critical' ? 'critical' : 'warn',
+    count,
+    label: forecast.title || `${count} WaveGuard inventory forecast warning${plural(count)}`,
+    href: forecast.href || '/admin/inventory?tab=forecast',
+  });
+}
+
+function pushPersistedLawnSweepAlert(alerts, lawnSweep) {
+  if (!lawnSweep) return;
+  const count = Number(lawnSweep.metadata?.violationCount || 0) || 1;
+  alerts.push({
+    id: 'admin_lawn_pricing_invariant_sweep',
+    severity: lawnSweep.severity === 'critical' ? 'critical' : 'warn',
+    count,
+    label: lawnSweep.title || `${count} lawn pricing invariant violation${plural(count)}`,
+    href: lawnSweep.href || '/admin/pricing-logic',
+  });
+}
+
+async function collectPersistedAdminAlerts(alerts, failures) {
   // 7. Persisted admin command-center alerts. These are event-backed
   // operating alerts created by inventory and pricing workflows.
   try {
-    if (await db.schema.hasTable('admin_alerts')) {
-      const forecast = await db('admin_alerts')
-        .where({ status: 'open', type: 'waveguard_inventory_forecast' })
-        .orderBy('last_seen_at', 'desc')
-        .first('severity', 'title', 'href', 'metadata');
-      if (forecast) {
-        const metadata = forecast.metadata || {};
-        const counts = metadata?.statusCounts || {};
-        const count = Number(counts.short || 0)
-          + Number(counts.warning || 0)
-          + Number(counts.unit_mismatch || 0)
-          + Number(counts.not_tracked || 0);
-        alerts.push({
-          id: 'admin_waveguard_inventory_forecast',
-          severity: forecast.severity === 'high' || forecast.severity === 'critical' ? 'critical' : 'warn',
-          count: count || 1,
-          label: forecast.title || `${count || 1} WaveGuard inventory forecast warning${count === 1 ? '' : 's'}`,
-          href: forecast.href || '/admin/inventory?tab=forecast',
-        });
-      }
-
-      const lawnSweep = await db('admin_alerts')
-        .where({ status: 'open', type: 'lawn_pricing_invariant_sweep' })
-        .orderBy('last_seen_at', 'desc')
-        .first('severity', 'title', 'href', 'metadata');
-      if (lawnSweep) {
-        const metadata = lawnSweep.metadata || {};
-        const count = Number(metadata?.violationCount || 0);
-        alerts.push({
-          id: 'admin_lawn_pricing_invariant_sweep',
-          severity: lawnSweep.severity === 'critical' ? 'critical' : 'warn',
-          count: count || 1,
-          label: lawnSweep.title || `${count || 1} lawn pricing invariant violation${count === 1 ? '' : 's'}`,
-          href: lawnSweep.href || '/admin/pricing-logic',
-        });
-      }
-    }
+    if (!(await db.schema.hasTable('admin_alerts'))) return;
+    const forecast = await db('admin_alerts')
+      .where({ status: 'open', type: 'waveguard_inventory_forecast' })
+      .orderBy('last_seen_at', 'desc')
+      .first('severity', 'title', 'href', 'metadata');
+    pushPersistedForecastAlert(alerts, forecast);
+    const lawnSweep = await db('admin_alerts')
+      .where({ status: 'open', type: 'lawn_pricing_invariant_sweep' })
+      .orderBy('last_seen_at', 'desc')
+      .first('severity', 'title', 'href', 'metadata');
+    pushPersistedLawnSweepAlert(alerts, lawnSweep);
   } catch (err) {
     failures.push({ id: 'persisted_admin_alerts', alertIds: ['admin_waveguard_inventory_forecast', 'admin_lawn_pricing_invariant_sweep'] });
     logger.error(`[dashboard-alerts] persisted_admin_alerts: ${err.message}`);
   }
+}
 
+async function collectLeadsAwaitingContactAlert(alerts, failures) {
   // ——— Action Inbox generators (kind: 'action') — "do this now" items, as
   // opposed to the watch-state alarms above. Same fail-soft contract: each
   // generator is independently try/caught so one bad query can't blank the rest.
@@ -791,7 +790,9 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       });
     }
   } catch (err) { failures.push({ id: 'leads_awaiting_contact' }); logger.error(`[dashboard-alerts] leads_awaiting_contact: ${err.message}`); }
+}
 
+async function collectEstimatesExpiringAlert(alerts, failures) {
   // 9. Sent estimates expiring within 3 days — call before the quote dies.
   //    Same exclusions as /sales-capture (archived + internal-test rows out);
   //    value uses the same annualized monthly + one-time formula so the
@@ -841,7 +842,9 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       });
     }
   } catch (err) { failures.push({ id: 'estimates_expiring' }); logger.error(`[dashboard-alerts] estimates_expiring: ${err.message}`); }
+}
 
+async function collectEstimateDraftsUnsentAlert(alerts, failures) {
   // 9b. Estimator drafts waiting to be sent (owner 2026-10-26, "B"). The
   //     estimator engine drafts quotes from calls and texts, but its admin
   //     alerts (category 'lead') are silenced by GATE_ADMIN_BELL_POLICY, so
@@ -884,7 +887,9 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       });
     }
   } catch (err) { failures.push({ id: 'estimate_drafts_unsent' }); logger.error(`[dashboard-alerts] estimate_drafts_unsent: ${err.message}`); }
+}
 
+async function collectAtRiskMrrAlert(alerts, failures) {
   // 10. MRR the next billing run can't count on (service-paused, autopay-paused,
   //     overdue, or prepay payment-pending). Reuses the SAME shared breakdown
   //     the MRR hero tile splits on (services/mrr-breakdown.js), so this item
@@ -909,7 +914,9 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       });
     }
   } catch (err) { failures.push({ id: 'at_risk_mrr' }); logger.error(`[dashboard-alerts] at_risk_mrr: ${err.message}`); }
+}
 
+async function collectAutopayCoverageLowAlert(alerts, failures) {
   // 11. Autopay coverage below target — measured on live recurring-plan
   //     members (excluding one-time customers) using the exact same
   //     whereRecurringPlanCustomer + autopayActivePredicate definitions as
@@ -946,7 +953,9 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       }
     }
   } catch (err) { failures.push({ id: 'autopay_coverage_low' }); logger.error(`[dashboard-alerts] autopay_coverage_low: ${err.message}`); }
+}
 
+async function collectLeadsUnattributedAlert(alerts, failures) {
   // 12. Data quality: this week's leads with no lead_source — they render as
   //     'Unknown' in every attribution panel and silently corrupt LTV:CAC.
   //     Complements calls_unmapped_today (which catches un-catalogued NUMBERS;
@@ -988,7 +997,9 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       });
     }
   } catch (err) { failures.push({ id: 'leads_unattributed_7d' }); logger.error(`[dashboard-alerts] leads_unattributed_7d: ${err.message}`); }
+}
 
+async function collectBuilderWarrantyExpiringAlert(alerts, failures) {
   // 13. Builder termite warranties expiring — open leads whose builder-provided
   //     coverage lapses inside the pitch window (or lapsed recently enough
   //     that the home is uncovered and still shopping). The shared
@@ -1015,7 +1026,9 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       });
     }
   } catch (err) { failures.push({ id: 'builder_warranty_expiring' }); logger.error(`[dashboard-alerts] builder_warranty_expiring: ${err.message}`); }
+}
 
+async function collectDuplicateCustomersAlert(alerts, failures) {
   // Duplicate customers pending review — pairs sharing a phone that haven't
   // been merged or dismissed. Green-tier pairs clear on the nightly auto-merge
   // sweep (when its gate is on); everything else needs a human verdict in the
@@ -1040,9 +1053,56 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       });
     }
   } catch (err) { failures.push({ id: 'customer_duplicates_review' }); logger.error(`[dashboard-alerts] customer_duplicates_review: ${err.message}`); }
+}
 
-  await require('./specialty-quote-alerts').appendSpecialtyQuoteAlerts(alerts, failures, { conn: db, queueMembers });
-  await appendPortalInboxStandingAlerts(alerts, failures);
+async function computeDashboardAlertsUncached({ fresh = false } = {}) {
+  const today = etDateString();
+  const ctx = { today, fresh };
+  // Single-query generators run in a 4-slot bounded pool. Generators whose
+  // dependencies issue internal Promise.all fan-out (card-expiry exemptions,
+  // closeout status probes bounded to 2x2=4, specialty quotes 2-way) run
+  // sequentially in their own phase so total concurrent DB queries never
+  // exceed ALERTS_QUERY_CONCURRENCY (4), while preserving exact output order.
+  const specs = [
+    { run: (a, f) => collectOverdue60Alert(a, f) },
+    { run: (a, f) => collectFailedPaymentsAlert(a, f, ctx) },
+    { run: (a, f) => collectUnmappedCallsAlert(a, f) },
+    { run: (a, f) => collectCardsExpiringAlert(a, f), fanOut: true },
+    { run: (a, f) => collectUnitReviewAlert(a, f) },
+    { run: (a, f) => collectChurnRiskAlert(a, f) },
+    { run: (a, f) => collectStaleDraftInvoicesAlert(a, f) },
+    { run: (a, f) => collectCloseoutGapsAlert(a, f, ctx), fanOut: true },
+    { run: (a, f) => collectPersistedAdminAlerts(a, f) },
+    { run: (a, f) => collectLeadsAwaitingContactAlert(a, f) },
+    { run: (a, f) => collectEstimatesExpiringAlert(a, f) },
+    { run: (a, f) => collectEstimateDraftsUnsentAlert(a, f) },
+    { run: (a, f) => collectAtRiskMrrAlert(a, f) },
+    { run: (a, f) => collectAutopayCoverageLowAlert(a, f) },
+    { run: (a, f) => collectLeadsUnattributedAlert(a, f) },
+    { run: (a, f) => collectBuilderWarrantyExpiringAlert(a, f) },
+    { run: (a, f) => collectDuplicateCustomersAlert(a, f) },
+    { run: (a, f) => require('./specialty-quote-alerts').appendSpecialtyQuoteAlerts(a, f, { conn: db, queueMembers }), fanOut: true },
+    { run: (a, f) => collectPortalEscalationsAlert(a, f) },
+    { run: (a, f) => collectServiceRequestsAlert(a, f) },
+  ];
+  const slots = new Array(specs.length);
+  const runSlot = (idx, run) => async () => {
+    const slotAlerts = [];
+    const slotFailures = [];
+    await run(slotAlerts, slotFailures);
+    slots[idx] = { alerts: slotAlerts, failures: slotFailures };
+  };
+  const pooled = specs.map((spec, idx) => (!spec.fanOut ? runSlot(idx, spec.run) : null)).filter(Boolean);
+  await runBoundedPool(ALERTS_QUERY_CONCURRENCY, pooled);
+  for (let idx = 0; idx < specs.length; idx += 1) {
+    if (specs[idx].fanOut) await runSlot(idx, specs[idx].run)();
+  }
+  const alerts = [];
+  const failures = [];
+  for (const slot of slots) {
+    alerts.push(...slot.alerts);
+    failures.push(...slot.failures);
+  }
   await attachStandingAnchors(alerts, today);
 
   // Everything not explicitly tagged above is a passive watch-state alarm; the

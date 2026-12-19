@@ -63,7 +63,7 @@ export default function DispatchBoardLayout({ left, center, right }) {
             onClick={() => setActivePane(p.key)}
             className={cn(
               'flex-1 py-2.5 text-14 uppercase tracking-label font-medium',
-              'border-b-2 -mb-px transition-colors u-focus-ring',
+              'border-0 border-b-2 border-solid bg-transparent appearance-none cursor-pointer -mb-px transition-colors u-focus-ring',
               activePane === p.key
                 ? 'border-zinc-900 text-ink-primary'
                 : 'border-transparent text-ink-tertiary hover:text-ink-secondary'

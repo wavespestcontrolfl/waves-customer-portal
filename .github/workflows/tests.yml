@@ -563,7 +563,8 @@ jobs:
             tests/ads-paid-clicks-postgres.test.js \
             tests/estimate-walkthrough-photos-postgres.test.js \
             tests/admin-estimate-walkthrough-postgres.test.js \
-            tests/estimate-walkthrough-ai-postgres.test.js
+            tests/estimate-walkthrough-ai-postgres.test.js \
+            tests/dynamic-sales-ladder-postgres.test.js
       # The sweep's commands (sweep #7246 B1, 2026-10-31) run suites whose
       # own variable no step set. Every suite that reads REPAIR_TEST_DATABASE_URL
       # builds its own throwaway schema, so its grep lane picks up a new one by

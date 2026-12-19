@@ -185,6 +185,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('compose_email');
 CURATED_PREVIEW_TOOL_NAMES.add('set_customer_bill_to');
 // set_customer_service_contact: its card lines come from its own preview (service-contact-tools.js cardLines). It sends nothing.
 CURATED_PREVIEW_TOOL_NAMES.add('set_customer_service_contact');
+// update_customer_irrigation: its card lines come from its own preview (lawn-irrigation-write-tools.js cardLines). It sends nothing.
+CURATED_PREVIEW_TOOL_NAMES.add('update_customer_irrigation');
 // The Agent Review draft cards: their card lines come from their own preview (agent-review-tools.js cardLines).
 for (const name of ['approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft']) CURATED_PREVIEW_TOOL_NAMES.add(name);
 // resolve_dispatch_alert / unblock_sender: card lines come from their own previews (dispatch-alert-tools.js and
@@ -283,6 +285,7 @@ const ACTION_LABELS = {
   compose_email: 'Send a new email',
   set_customer_bill_to: 'Set a customer\'s Bill-To payer (sends nothing)',
   set_customer_service_contact: 'Add, change or remove a customer\'s contact (sends nothing)',
+  update_customer_irrigation: 'Save customer irrigation numbers (sends nothing)',
   approve_agent_review_draft: 'Send an Agent Review draft as written',
   revise_agent_review_draft: 'Send an edited Agent Review draft',
   ignore_agent_review_draft: 'Dismiss an Agent Review draft (sends nothing)',
@@ -445,6 +448,12 @@ function pushLeadStatusDerivedEffects(push, newStatus, { bulk = false } = {}) {
     push('operational', `Appends a status-change entry to ${each}'s activity history`);
   }
 }
+
+const CURATED_CARD_LINE_MODULES = Object.freeze({
+  set_customer_bill_to: './bill-to-tools',
+  set_customer_service_contact: './service-contact-tools',
+  update_customer_irrigation: './lawn-irrigation-write-tools',
+});
 
 function buildContract({ toolName, params, displayParams, preview, summary }) {
   if (tierFor(toolName) === 'unknown') throw new Error('This action has no reviewed approval classification');
@@ -1006,13 +1015,9 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
   if (toolName === 'create_invoice' && preview?.preview === true) {
     for (const line of require('./create-invoice-tools').cardLines(toolName, preview)) push(line.kind, line.text);
   }
-  // set_customer_bill_to: the customer, the payer, the invoices that move and stay, and that nothing is sent.
-  if (toolName === 'set_customer_bill_to' && preview?.preview === true) {
-    for (const line of require('./bill-to-tools').cardLines(toolName, preview)) push(line.kind, line.text);
-  }
-  // set_customer_service_contact: the change, every contact after it, who gets emails and texts, and that nothing is sent.
-  if (toolName === 'set_customer_service_contact' && preview?.preview === true) {
-    for (const line of require('./service-contact-tools').cardLines(toolName, preview)) push(line.kind, line.text);
+  // set_customer_bill_to / set_customer_service_contact / update_customer_irrigation: curated lines from their own module preview.
+  if (preview?.preview === true && CURATED_CARD_LINE_MODULES[toolName]) {
+    for (const line of require(CURATED_CARD_LINE_MODULES[toolName]).cardLines(toolName, preview)) push(line.kind, line.text);
   }
   // The Agent Review draft cards: the exact text, the recipient (name and masked number) and the message it answers.
   if (['approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft'].includes(toolName) && preview?.preview === true) {

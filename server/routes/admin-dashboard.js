@@ -24,7 +24,10 @@ const { generateChartSpec, extractImageIntent } = require('../services/ai-chart-
 const { runReadOnlyAnalyticsQuery, validateAnalyticsSql, SqlGuardError } = require('../services/analytics-sql-sandbox');
 const { isUserFeatureEnabled } = require('../services/feature-flags');
 const { resolveAttributionFreshStart, applyAttributionFreshStart } = require('../utils/attribution-fresh-start');
+const { runBoundedPool } = require('../utils/bounded-pool');
 const rateLimit = require('express-rate-limit');
+
+const DASHBOARD_QUERY_CONCURRENCY = 4;
 
 // GATE_CALLBACK_SOURCE_TECH reader, looked up at call time: tests load this
 // route under partial feature-gates mocks, and a missing reader reads as off.
@@ -293,7 +296,7 @@ router.get('/', dashboardCache, async (req, res, next) => {
     const [
       revMTD, revLastMonth, activeCustomers, newThisMonth,
       estimatesPending, servicesWeek, avgResponse, mrrBreakdown, oneTimeMonth,
-      todaysSchedule, recentActivity, tierRevenue, reviewStats, recurringPlans
+      todaysSchedule, recentActivity, tierRevenue, reviewStats, recurringPlans, dailyRevenue,
     ] = await Promise.all([
       paidRevenueTotal(som, today),
       paidRevenueTotal(solm, eolm),
@@ -422,9 +425,8 @@ router.get('/', dashboardCache, async (req, res, next) => {
           return { total: 0, avg_rating: '0', unresponded: 0 };
         }
       })(),
-      // Every WaveGuard plan member across billing lanes — shown beside MRR,
-      // which counts the monthly-dues lane only.
       computeRecurringPlans(db),
+      paidRevenueDaily(som, today),
     ]);
 
     const revMTDVal = parseFloat(revMTD || 0);
@@ -435,9 +437,6 @@ router.get('/', dashboardCache, async (req, res, next) => {
       if (v == null || typeof v !== 'string') return v ?? null;
       try { return JSON.parse(v); } catch { return null; }
     }
-
-    // Revenue chart — daily for current month
-    const dailyRevenue = await paidRevenueDaily(som, today);
 
     res.json({
       kpis: {
@@ -532,6 +531,113 @@ async function queryStaleDraftsSummary() {
   }
 }
 
+// Lead response time + conv — leads table. Log failures so a renamed column
+// doesn't silently turn the tile into "—" for weeks.
+//
+// Conversion denominator excludes non-engaged statuses (cancelled,
+// spam, duplicate) — counting spam/dup leads in the denominator
+// artificially deflates the rate — and second wins (a wizard repeat won
+// beside its won original — scopeToProspects). Internal/test customers (Adam
+// Martinez et al.) are also excluded so test activity can't skew it.
+// Default shape includes `error: null`. If the query throws (renamed
+// column, dropped table, anything), we set `error` to the message so
+// the dashboard can render "metrics unavailable" instead of "—",
+// which otherwise looks identical to a legitimate zero-leads window.
+async function queryCoreLeadMetrics(start, endDate) {
+  const empty = { avgResponseMin: null, conversion: null, leads: 0, booked: 0, error: null };
+  try {
+    const leadAgg = await excludeInternalLeads(
+      applyETTimestampWindow(
+        db('leads').whereNull('deleted_at').modify(scopeToProspects),
+        'first_contact_at',
+        start,
+        endDate,
+      )
+    ).select(
+      db.raw("COUNT(*) as total"),
+      db.raw("COUNT(*) FILTER (WHERE status = 'won') as booked"),
+      // MEDIAN (P50), not AVG — a handful of stale/abandoned leads with a
+      // huge or never-stamped response made the mean read ~17h when the
+      // typical response is ~25m. PERCENTILE_CONT ignores NULLs natively.
+      db.raw("PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY response_time_minutes) as median_resp")
+    ).first();
+    const leads = parseInt(leadAgg?.total || 0);
+    const booked = parseInt(leadAgg?.booked || 0);
+    return {
+      leads,
+      booked,
+      conversion: leads > 0 ? Math.round((booked / leads) * 1000) / 10 : null,
+      // Keyed avgResponseMin for the client/snapshot, but it's the MEDIAN now
+      // (!= null, not truthy, so a legit 0-minute median isn't dropped).
+      avgResponseMin: leadAgg?.median_resp != null ? Math.round(parseFloat(leadAgg.median_resp)) : null,
+      error: null,
+    };
+  } catch (err) {
+    logger.error(`[admin-dashboard] lead metrics failed: ${err.message}`);
+    return { ...empty, error: err.message };
+  }
+}
+
+// AR Days — avg days outstanding on unpaid invoices + DSO
+async function queryCoreArMetrics() {
+  try {
+    // Both day-count math and the overdue boundary are ET-anchored so
+    // numbers don't drift at the UTC midnight boundary. Postgres `NOW()`
+    // and `CURRENT_DATE` use the server's TZ (UTC on Railway), which
+    // would put a 9 PM ET invoice into "tomorrow's" overdue bucket.
+    const arAgg = await db('invoices')
+      .whereNull('paid_at').whereNotIn('status', ['void', 'cancelled', 'draft'])
+      .select(
+        db.raw("COUNT(*) as open_count"),
+        db.raw("SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)) as open_total"),
+        db.raw("AVG(EXTRACT(EPOCH FROM ((NOW() AT TIME ZONE 'America/New_York') - (created_at AT TIME ZONE 'America/New_York'))) / 86400) as avg_days_open"),
+        db.raw("COUNT(*) FILTER (WHERE due_date < (NOW() AT TIME ZONE 'America/New_York')::date) as overdue_count")
+      ).first();
+    return {
+      arDays: arAgg?.avg_days_open ? Math.round(parseFloat(arAgg.avg_days_open)) : null,
+      arOpen: parseFloat(arAgg?.open_total || 0),
+      arOverdue: parseInt(arAgg?.overdue_count || 0),
+    };
+  } catch (err) {
+    logger.error(`[admin-dashboard] AR metrics failed: ${err.message}`);
+    return { arDays: null, arOpen: 0, arOverdue: 0 };
+  }
+}
+
+// Estimate-deposit money — deposits live in their own ledger
+// (estimate_deposits), never as payments/invoices rows, so none of the
+// AR/billing queries above can see them. onHand = received rows' unapplied
+// remainder (amount − credited − refunded, the pendingDepositCredit
+// formula); collectedPeriod = gross deposit money that arrived in the
+// window (received_at is only stamped on real Stripe success, so a bare
+// window filter excludes pending/failed rows). null (not zeros) on a read
+// failure so the tile can show unavailable rather than a real-looking $0.
+async function queryCoreDepositKpis(start, endDate) {
+  try {
+    const [ledger] = await db('estimate_deposits').select(
+      db.raw("COALESCE(SUM(GREATEST(amount - COALESCE(credited_amount, 0) - COALESCE(refunded_amount, 0), 0)) FILTER (WHERE status = 'received'), 0) as on_hand"),
+      db.raw("COUNT(*) FILTER (WHERE status = 'received' AND amount - COALESCE(credited_amount, 0) - COALESCE(refunded_amount, 0) > 0) as on_hand_count"),
+    );
+    const [window] = await db('estimate_deposits')
+      .modify((qb) => applyETTimestampWindow(qb, 'received_at', start, endDate))
+      // Collected = CASH that arrived in the window: face value + the
+      // card surcharge captured with it (amount stays face-only by
+      // design — it is the credit authority; the fee rides
+      // card_surcharge). on_hand above deliberately stays face-based:
+      // the fee is never creditable to an invoice.
+      .select(db.raw('COALESCE(SUM(amount + COALESCE(card_surcharge, 0)), 0) as collected'), db.raw('COUNT(*) as n'));
+    return {
+      onHand: parseFloat(ledger.on_hand),
+      onHandCount: parseInt(ledger.on_hand_count, 10),
+      collectedPeriod: parseFloat(window.collected),
+      collectedPeriodCount: parseInt(window.n, 10),
+    };
+  } catch (err) {
+    logger.error(`[admin-dashboard] deposit kpis failed: ${err.message}`);
+    return null;
+  }
+}
+
 async function computeCoreKpis(period = 'mtd', range = null) {
     const now = new Date();
     const todayStr = etDateString(now);
@@ -557,14 +663,88 @@ async function computeCoreKpis(period = 'mtd', range = null) {
       if (endDate < start) endDate = start;
     }
 
-    // Service completion rate — scheduled_services in window
-    const svcAgg = await db('scheduled_services')
-      .where('scheduled_date', '>=', start).where('scheduled_date', '<=', endDate)
-      .select(
-        db.raw("COUNT(*) as total"),
-        db.raw("COUNT(*) FILTER (WHERE status = 'completed') as completed"),
-        db.raw("COUNT(*) FILTER (WHERE status = 'cancelled') as cancelled")
-      ).first();
+    // Run the 7 independent top-half KPI queries concurrently under the shared
+    // 4-slot pool (exact same SQL, error logging, and fallbacks as before).
+    const secondTechLows = typeof featureGates.secondTechLowsLive === 'function' && featureGates.secondTechLowsLive();
+    const [svcAgg, cbAgg, csatRow, srFin, techState, leadMetrics, arState] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
+      // Service completion rate — scheduled_services in window
+      () => db('scheduled_services')
+        .where('scheduled_date', '>=', start).where('scheduled_date', '<=', endDate)
+        .select(
+          db.raw("COUNT(*) as total"),
+          db.raw("COUNT(*) FILTER (WHERE status = 'completed') as completed"),
+          db.raw("COUNT(*) FILTER (WHERE status = 'cancelled') as cancelled")
+        ).first(),
+      // Callback rate — service_records.is_callback in window
+      () => db('service_records')
+        .where('service_date', '>=', start).where('service_date', '<=', endDate)
+        .select(
+          db.raw("COUNT(*) as total"),
+          db.raw("COUNT(*) FILTER (WHERE is_callback = true) as callbacks")
+        ).first(),
+      // CSAT / NPS — read from review_requests submitted via the customer Rate page.
+      // Rate page writes `score` (1–10) and pre-categorizes as promoter (8–10) /
+      // passive (4–7) / detractor (1–3) on submit. Only count submitted rows.
+      async () => {
+        try {
+          return await db('review_requests')
+            .where('submitted_at', '>=', start)
+            .where({ status: 'submitted' })
+            .whereNotNull('score')
+            .select(
+              db.raw("AVG(score) as avg_score"),
+              db.raw("COUNT(*) as responses"),
+              db.raw("COUNT(*) FILTER (WHERE score >= 8) as promoters"),
+              db.raw("COUNT(*) FILTER (WHERE score <= 3) as detractors")
+            ).first();
+        } catch (err) {
+          logger.error(`[admin-dashboard] CSAT query failed: ${err.message}`);
+          return null;
+        }
+      },
+      // Revenue/job, RPMH, job efficiency, gross margin
+      // Both per-job average AND the aggregate gross margin so a $50 callback
+      // at 100% can't visually offset a $5,000 job at 30%. The aggregate is
+      // SUM(gross_profit) / SUM(revenue) over every costed visit, $0-revenue
+      // ones included: free visits (assessments, re-services, included
+      // follow-ups) cost labor and drive, and weighting by revenue alone hid
+      // that cost (Oct 2026: 31 free visits, 61.5% shown vs 52.4% true).
+      () => db('service_records')
+        .where('service_date', '>=', start).where('service_date', '<=', endDate)
+        .whereNotNull('revenue')
+        .select(
+          db.raw("SUM(revenue) as rev_total"),
+          db.raw("SUM(labor_hours) as hours_total"),
+          db.raw("AVG(revenue) as avg_rev"),
+          db.raw("AVG(revenue_per_man_hour) as avg_rpmh"),
+          db.raw("AVG(gross_margin_pct) as avg_margin"),
+          db.raw("100.0 * SUM(gross_profit) / NULLIF(SUM(revenue), 0) as weighted_margin"),
+          db.raw("COUNT(*) as jobs")
+        ).first(),
+      // Tech utilization — billable hours / available hours (8h/day × techs × days).
+      // Fail loud (null) instead of pretending we have 3 techs when the query
+      // breaks — silent fallbacks distort utilization for weeks before anyone
+      // notices.
+      async () => {
+        try {
+          if (secondTechLows) {
+            // GATE_SECOND_TECH_LOWS (census L1): only assignable field staff, and
+            // below only the days each one works.
+            const workDays = (await applyAssignable(db('technicians')).select('technicians.id', 'technicians.work_days'))
+              .map((row) => normalizeWorkDays(row.work_days));
+            return { numTechs: workDays.length || null, techWorkDays: workDays };
+          }
+          const techCount = await db('technicians').where({ active: true }).count('* as c').first();
+          return { numTechs: parseInt(techCount?.c || 0) || null, techWorkDays: null };
+        } catch (err) {
+          logger.error(`[admin-dashboard] active techs count failed: ${err.message}`);
+          return { numTechs: null, techWorkDays: null };
+        }
+      },
+      () => queryCoreLeadMetrics(start, endDate),
+      () => queryCoreArMetrics(),
+    ]);
+
     const svcTotal = parseInt(svcAgg?.total || 0);
     const svcCompleted = parseInt(svcAgg?.completed || 0);
     const svcCancelled = parseInt(svcAgg?.cancelled || 0);
@@ -576,61 +756,17 @@ async function computeCoreKpis(period = 'mtd', range = null) {
     const svcDenom = svcTotal - svcCancelled;
     const completionRate = svcDenom > 0 ? Math.round((svcCompleted / svcDenom) * 100) : null;
 
-    // Callback rate — service_records.is_callback in window
-    const cbAgg = await db('service_records')
-      .where('service_date', '>=', start).where('service_date', '<=', endDate)
-      .select(
-        db.raw("COUNT(*) as total"),
-        db.raw("COUNT(*) FILTER (WHERE is_callback = true) as callbacks")
-      ).first();
     const srTotal = parseInt(cbAgg?.total || 0);
     const callbacks = parseInt(cbAgg?.callbacks || 0);
     // Callback rate as percent with one decimal
     const callbackRate = srTotal > 0 ? Math.round((callbacks / srTotal) * 1000) / 10 : null;
 
-    // CSAT / NPS — read from review_requests submitted via the customer Rate page.
-    // Rate page writes `score` (1–10) and pre-categorizes as promoter (8–10) /
-    // passive (4–7) / detractor (1–3) on submit. Only count submitted rows.
-    let csatRow = null;
-    try {
-      csatRow = await db('review_requests')
-        .where('submitted_at', '>=', start)
-        .where({ status: 'submitted' })
-        .whereNotNull('score')
-        .select(
-          db.raw("AVG(score) as avg_score"),
-          db.raw("COUNT(*) as responses"),
-          db.raw("COUNT(*) FILTER (WHERE score >= 8) as promoters"),
-          db.raw("COUNT(*) FILTER (WHERE score <= 3) as detractors")
-        ).first();
-    } catch (err) {
-      logger.error(`[admin-dashboard] CSAT query failed: ${err.message}`);
-    }
     const csatAvg = csatRow?.avg_score ? parseFloat(csatRow.avg_score).toFixed(1) : null;
     const csatResponses = parseInt(csatRow?.responses || 0);
     const nps = csatResponses > 0
       ? Math.round(((parseInt(csatRow.promoters) - parseInt(csatRow.detractors)) / csatResponses) * 100)
       : null;
 
-    // Revenue/job, RPMH, job efficiency, gross margin
-    // Both per-job average AND the aggregate gross margin so a $50 callback
-    // at 100% can't visually offset a $5,000 job at 30%. The aggregate is
-    // SUM(gross_profit) / SUM(revenue) over every costed visit, $0-revenue
-    // ones included: free visits (assessments, re-services, included
-    // follow-ups) cost labor and drive, and weighting by revenue alone hid
-    // that cost (Oct 2026: 31 free visits, 61.5% shown vs 52.4% true).
-    const srFin = await db('service_records')
-      .where('service_date', '>=', start).where('service_date', '<=', endDate)
-      .whereNotNull('revenue')
-      .select(
-        db.raw("SUM(revenue) as rev_total"),
-        db.raw("SUM(labor_hours) as hours_total"),
-        db.raw("AVG(revenue) as avg_rev"),
-        db.raw("AVG(revenue_per_man_hour) as avg_rpmh"),
-        db.raw("AVG(gross_margin_pct) as avg_margin"),
-        db.raw("100.0 * SUM(gross_profit) / NULLIF(SUM(revenue), 0) as weighted_margin"),
-        db.raw("COUNT(*) as jobs")
-      ).first();
     const revPerJob = srFin?.avg_rev ? parseFloat(srFin.avg_rev) : null;
     const rpmh = srFin?.avg_rpmh ? parseFloat(srFin.avg_rpmh) : null;
     const grossMarginAvg = srFin?.avg_margin ? parseFloat(srFin.avg_margin) : null;
@@ -638,27 +774,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
     const jobsDone = parseInt(srFin?.jobs || 0);
     const laborHoursTotal = parseFloat(srFin?.hours_total || 0);
 
-    // Tech utilization — billable hours / available hours (8h/day × techs × days).
-    // Fail loud (null) instead of pretending we have 3 techs when the query
-    // breaks — silent fallbacks distort utilization for weeks before anyone
-    // notices.
-    const secondTechLows = typeof featureGates.secondTechLowsLive === 'function' && featureGates.secondTechLowsLive();
-    let numTechs = null;
-    let techWorkDays = null;
-    try {
-      if (secondTechLows) {
-        // GATE_SECOND_TECH_LOWS (census L1): only assignable field staff, and
-        // below only the days each one works.
-        techWorkDays = (await applyAssignable(db('technicians')).select('technicians.id', 'technicians.work_days'))
-          .map((row) => normalizeWorkDays(row.work_days));
-        numTechs = techWorkDays.length || null;
-      } else {
-        const techCount = await db('technicians').where({ active: true }).count('* as c').first();
-        numTechs = parseInt(techCount?.c || 0) || null;
-      }
-    } catch (err) {
-      logger.error(`[admin-dashboard] active techs count failed: ${err.message}`);
-    }
+    const { numTechs, techWorkDays } = techState;
     const daysInPeriod = Math.max(1, Math.ceil((now - new Date(start)) / 86400000) + 1);
     let availableHours = numTechs ? numTechs * 8 * daysInPeriod : 0;
     if (secondTechLows && numTechs) {
@@ -682,73 +798,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
 
     // Route efficiency — stops per hour (completed stops / labor hours)
     const stopsPerHour = laborHoursTotal > 0 ? Math.round((jobsDone / laborHoursTotal) * 10) / 10 : null;
-
-    // Lead response time + conv — leads table. Log failures so a renamed column
-    // doesn't silently turn the tile into "—" for weeks.
-    //
-    // Conversion denominator excludes non-engaged statuses (cancelled,
-    // spam, duplicate) — counting spam/dup leads in the denominator
-    // artificially deflates the rate — and second wins (a wizard repeat won
-    // beside its won original — scopeToProspects). Internal/test customers (Adam
-    // Martinez et al.) are also excluded so test activity can't skew it.
-    // Default shape includes `error: null`. If the query throws (renamed
-    // column, dropped table, anything), we set `error` to the message so
-    // the dashboard can render "metrics unavailable" instead of "—",
-    // which otherwise looks identical to a legitimate zero-leads window.
-    let leadMetrics = { avgResponseMin: null, conversion: null, leads: 0, booked: 0, error: null };
-    try {
-      const leadAgg = await excludeInternalLeads(
-        applyETTimestampWindow(
-          db('leads').whereNull('deleted_at').modify(scopeToProspects),
-          'first_contact_at',
-          start,
-          endDate,
-        )
-      ).select(
-          db.raw("COUNT(*) as total"),
-          db.raw("COUNT(*) FILTER (WHERE status = 'won') as booked"),
-          // MEDIAN (P50), not AVG — a handful of stale/abandoned leads with a
-          // huge or never-stamped response made the mean read ~17h when the
-          // typical response is ~25m. PERCENTILE_CONT ignores NULLs natively.
-          db.raw("PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY response_time_minutes) as median_resp")
-        ).first();
-      const leads = parseInt(leadAgg?.total || 0);
-      const booked = parseInt(leadAgg?.booked || 0);
-      leadMetrics = {
-        leads,
-        booked,
-        conversion: leads > 0 ? Math.round((booked / leads) * 1000) / 10 : null,
-        // Keyed avgResponseMin for the client/snapshot, but it's the MEDIAN now
-        // (!= null, not truthy, so a legit 0-minute median isn't dropped).
-        avgResponseMin: leadAgg?.median_resp != null ? Math.round(parseFloat(leadAgg.median_resp)) : null,
-        error: null,
-      };
-    } catch (err) {
-      logger.error(`[admin-dashboard] lead metrics failed: ${err.message}`);
-      leadMetrics = { ...leadMetrics, error: err.message };
-    }
-
-    // AR Days — avg days outstanding on unpaid invoices + DSO
-    let arDays = null, arOpen = 0, arOverdue = 0;
-    try {
-      // Both day-count math and the overdue boundary are ET-anchored so
-      // numbers don't drift at the UTC midnight boundary. Postgres `NOW()`
-      // and `CURRENT_DATE` use the server's TZ (UTC on Railway), which
-      // would put a 9 PM ET invoice into "tomorrow's" overdue bucket.
-      const arAgg = await db('invoices')
-        .whereNull('paid_at').whereNotIn('status', ['void', 'cancelled', 'draft'])
-        .select(
-          db.raw("COUNT(*) as open_count"),
-          db.raw("SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)) as open_total"),
-          db.raw("AVG(EXTRACT(EPOCH FROM ((NOW() AT TIME ZONE 'America/New_York') - (created_at AT TIME ZONE 'America/New_York'))) / 86400) as avg_days_open"),
-          db.raw("COUNT(*) FILTER (WHERE due_date < (NOW() AT TIME ZONE 'America/New_York')::date) as overdue_count")
-        ).first();
-      arDays = arAgg?.avg_days_open ? Math.round(parseFloat(arAgg.avg_days_open)) : null;
-      arOpen = parseFloat(arAgg?.open_total || 0);
-      arOverdue = parseInt(arAgg?.overdue_count || 0);
-    } catch (err) {
-      logger.error(`[admin-dashboard] AR metrics failed: ${err.message}`);
-    }
+    const { arDays, arOpen, arOverdue } = arState;
 
     // Collection rate — of invoices actually ISSUED in the window, paid vs issued.
     // "Issued" = presented to the customer as a bill: sent (sent_at stamped) OR
@@ -1037,74 +1087,56 @@ async function computeCoreKpis(period = 'mtd', range = null) {
       logger.error(`[admin-dashboard] leaderboard failed: ${err.message}`);
     }
 
-    // Memberships sold — new WaveGuard members whose member_since (a DATE)
-    // lands in the period window. 'none'/'None'/'One-Time'/'Commercial' are
-    // non-membership classifications (Bronze/Silver/Gold/Platinum are the real
-    // tiers — flat commercial plans set member_since but are NOT a membership). Scoped
-    // to LIVE customers (active + not-deleted + real customer stage) the same
-    // way the momentum/customer KPIs are, so a deleted/deactivated/non-customer
-    // row with member_since in the window can't inflate the count.
-    let membershipsSold = null;
-    try {
-      const m = await db('customers')
-        .where({ active: true }).whereNull('deleted_at').modify(whereRealCustomer)
-        .whereNotNull('waveguard_tier')
-        .whereNotIn('waveguard_tier', ['none', 'None', 'One-Time', 'Commercial'])
-        .where('member_since', '>=', start)
-        .where('member_since', '<=', endDate)
-        .count('* as n').first();
-      membershipsSold = parseInt(m?.n || 0, 10);
-    } catch (err) { logger.error(`[admin-dashboard] memberships query failed: ${err.message}`); }
-
-    // Call → Booking — booked leads (leadMetrics.booked) over inbound calls in
-    // the same ET window the /calls-by-source endpoint uses (applyETTimestampWindow
-    // on call_log.created_at, direction='inbound'). Low directional rate.
-    let inboundCalls = 0, callToBooking = null;
-    try {
-      const cc = await db('call_log').where('direction', 'inbound')
-        .modify((qb) => whereNotSandboxCall(qb)) // voice-agent bake-off calls are not customers
-        .modify((qb) => applyETTimestampWindow(qb, 'created_at', start, endDate))
-        .count('* as n').first();
-      inboundCalls = parseInt(cc?.n || 0, 10);
-      // null (not 0%) when the lead-metrics query failed — booked is a stale 0
-      // in that case, so defer to the same fail-loud 'unavailable' the sales
-      // tiles already show rather than painting a real-looking 0% conversion.
-      callToBooking = (!leadMetrics.error && inboundCalls > 0)
-        ? Math.round((leadMetrics.booked / inboundCalls) * 1000) / 10
-        : null;
-    } catch (err) { logger.error(`[admin-dashboard] call-to-booking query failed: ${err.message}`); }
-
-    // Estimate-deposit money — deposits live in their own ledger
-    // (estimate_deposits), never as payments/invoices rows, so none of the
-    // AR/billing queries above can see them. onHand = received rows' unapplied
-    // remainder (amount − credited − refunded, the pendingDepositCredit
-    // formula); collectedPeriod = gross deposit money that arrived in the
-    // window (received_at is only stamped on real Stripe success, so a bare
-    // window filter excludes pending/failed rows). null (not zeros) on a read
-    // failure so the tile can show unavailable rather than a real-looking $0.
-    let deposits = null;
-    try {
-      const [ledger] = await db('estimate_deposits').select(
-        db.raw("COALESCE(SUM(GREATEST(amount - COALESCE(credited_amount, 0) - COALESCE(refunded_amount, 0), 0)) FILTER (WHERE status = 'received'), 0) as on_hand"),
-        db.raw("COUNT(*) FILTER (WHERE status = 'received' AND amount - COALESCE(credited_amount, 0) - COALESCE(refunded_amount, 0) > 0) as on_hand_count"),
-      );
-      const [window] = await db('estimate_deposits')
-        .modify((qb) => applyETTimestampWindow(qb, 'received_at', start, endDate))
-        // Collected = CASH that arrived in the window: face value + the
-        // card surcharge captured with it (amount stays face-only by
-        // design — it is the credit authority; the fee rides
-        // card_surcharge). on_hand above deliberately stays face-based:
-        // the fee is never creditable to an invoice.
-        .select(db.raw('COALESCE(SUM(amount + COALESCE(card_surcharge, 0)), 0) as collected'), db.raw('COUNT(*) as n'));
-      deposits = {
-        onHand: parseFloat(ledger.on_hand),
-        onHandCount: parseInt(ledger.on_hand_count, 10),
-        collectedPeriod: parseFloat(window.collected),
-        collectedPeriodCount: parseInt(window.n, 10),
-      };
-    } catch (err) { logger.error(`[admin-dashboard] deposit kpis failed: ${err.message}`); }
-
-    const staleDrafts = await queryStaleDraftsSummary();
+    // Run the 4 independent tail KPI queries concurrently under the shared 4-slot pool.
+    const [membershipsSold, callBookingState, deposits, staleDrafts] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
+      // Memberships sold — new WaveGuard members whose member_since (a DATE)
+      // lands in the period window. 'none'/'None'/'One-Time'/'Commercial' are
+      // non-membership classifications (Bronze/Silver/Gold/Platinum are the real
+      // tiers — flat commercial plans set member_since but are NOT a membership). Scoped
+      // to LIVE customers (active + not-deleted + real customer stage) the same
+      // way the momentum/customer KPIs are, so a deleted/deactivated/non-customer
+      // row with member_since in the window can't inflate the count.
+      async () => {
+        try {
+          const m = await db('customers')
+            .where({ active: true }).whereNull('deleted_at').modify(whereRealCustomer)
+            .whereNotNull('waveguard_tier')
+            .whereNotIn('waveguard_tier', ['none', 'None', 'One-Time', 'Commercial'])
+            .where('member_since', '>=', start)
+            .where('member_since', '<=', endDate)
+            .count('* as n').first();
+          return parseInt(m?.n || 0, 10);
+        } catch (err) {
+          logger.error(`[admin-dashboard] memberships query failed: ${err.message}`);
+          return null;
+        }
+      },
+      // Call → Booking — booked leads (leadMetrics.booked) over inbound calls in
+      // the same ET window the /calls-by-source endpoint uses (applyETTimestampWindow
+      // on call_log.created_at, direction='inbound'). Low directional rate.
+      async () => {
+        try {
+          const cc = await db('call_log').where('direction', 'inbound')
+            .modify((qb) => whereNotSandboxCall(qb)) // voice-agent bake-off calls are not customers
+            .modify((qb) => applyETTimestampWindow(qb, 'created_at', start, endDate))
+            .count('* as n').first();
+          const inboundCalls = parseInt(cc?.n || 0, 10);
+          // null (not 0%) when the lead-metrics query failed — booked is a stale 0
+          // in that case, so defer to the same fail-loud 'unavailable' the sales
+          // tiles already show rather than painting a real-looking 0% conversion.
+          const callToBooking = (!leadMetrics.error && inboundCalls > 0)
+            ? Math.round((leadMetrics.booked / inboundCalls) * 1000) / 10
+            : null;
+          return { inboundCalls, callToBooking };
+        } catch (err) {
+          logger.error(`[admin-dashboard] call-to-booking query failed: ${err.message}`);
+          return { inboundCalls: 0, callToBooking: null };
+        }
+      },
+      () => queryCoreDepositKpis(start, endDate),
+      () => queryStaleDraftsSummary(),
+    ]);
+    const { inboundCalls, callToBooking } = callBookingState;
 
     return {
       period: range ? 'custom' : period,
@@ -1328,6 +1360,80 @@ router.get('/buyer-view', dashboardCache, async (req, res, next) => {
 // assumptions, prorated to the elapsed month). Company-level profitability,
 // deliberately SEPARATE from the job-level gross-margin tile — see
 // services/ebitda-bridge.js for the formula and the "adjusted" caveats.
+const safeFloat = (v) => parseFloat(v) || 0;
+
+async function queryEbitdaOverhead() {
+  const finRow = await db('company_financials').orderBy('effective_date', 'desc').first().catch(() => null);
+  if (!finRow) return null;
+  let activeCustomers = 0;
+  try {
+    const c = await db('customers').where({ active: true }).whereNull('deleted_at')
+      .modify(whereRealCustomer).count('* as count').first();
+    activeCustomers = parseInt(c?.count || 0, 10);
+  } catch (err) {
+    logger.error(`[admin-dashboard] ebitda-bridge customer count failed: ${err.message}`);
+  }
+  const ovhKeys = ['ovh_office_payroll', 'ovh_rent', 'ovh_insurance', 'ovh_software', 'ovh_vehicle_fixed', 'ovh_other_ga'];
+  const hasEntered = finRow.overhead_entered_at != null && ovhKeys.some((k) => finRow[k] != null);
+  return hasEntered
+    ? {
+      basis: 'entered',
+      enteredAt: finRow.overhead_entered_at,
+      components: {
+        payroll: safeFloat(finRow.ovh_office_payroll),
+        rent: safeFloat(finRow.ovh_rent),
+        insurance: safeFloat(finRow.ovh_insurance),
+        software: safeFloat(finRow.ovh_software),
+        vehicle: safeFloat(finRow.ovh_vehicle_fixed),
+        other: safeFloat(finRow.ovh_other_ga),
+      },
+    }
+    : {
+      basis: 'pricing_defaults',
+      components: {
+        vehicle: safeFloat(finRow.vehicle_cost_per_month),
+        insurance: safeFloat(finRow.insurance_cost_per_month),
+        software: safeFloat(finRow.software_cost_per_month),
+        admin: (safeFloat(finRow.admin_cost_per_customer_year) * activeCustomers) / 12,
+      },
+    };
+}
+
+async function queryEbitdaReferralRewards(monthStart) {
+  try {
+    let perConversion = 50;
+    try {
+      const s = await require('../services/referral-engine').getSettings();
+      perConversion = ((Number(s?.referrer_reward_cents) || 0) + (Number(s?.referee_discount_cents) || 0)) / 100;
+    } catch { /* settings unreadable — keep the default */ }
+    const ids = (await db('ad_service_attribution')
+      .where({ lead_source: 'referral', funnel_stage: 'completed' })
+      .where('lead_date', '>=', monthStart)
+      .distinct('customer_id')).map((r) => r.customer_id).filter(Boolean);
+    return await require('../services/referral-engine').referralAcquisitionCost(db, ids, perConversion);
+  } catch {
+    return 0;
+  }
+}
+
+async function queryEbitdaOpenTime(now, monthStart, today) {
+  if (!openTimeBridgeLive()) return null;
+  try {
+    const yesterday = etDateString(addETDays(now, -1));
+    if (yesterday < monthStart) return null;
+    const { computeOpenTime } = require('../services/open-time');
+    const ot = await computeOpenTime(db, { from: monthStart, to: yesterday, today });
+    return {
+      amount: Math.round(ot.totals.openCostCents) / 100,
+      days: ot.totals.days,
+      openMinutes: ot.totals.openMinutes,
+    };
+  } catch (err) {
+    logger.error(`[admin-dashboard] ebitda-bridge open time failed (${err.code || err.name})`);
+    return null;
+  }
+}
+
 router.get('/ebitda-bridge', dashboardCache, async (req, res, next) => {
   try {
     const { buildEbitdaBridge } = require('../services/ebitda-bridge');
@@ -1338,155 +1444,29 @@ router.get('/ebitda-bridge', dashboardCache, async (req, res, next) => {
     const daysInMonth = Number(etMonthEnd(now).slice(8, 10));
     const monthFraction = elapsedDays / daysInMonth;
 
-    // Revenue + gross profit — same source, window shape, and margin
-    // convention as the core-KPIs gross-margin tile (every costed visit's
-    // gross_profit, $0-revenue visits included; uncosted rows count their
-    // revenue but zero GP), so the bridge and the tile can't disagree.
-    const fin = await db('service_records')
-      .where('service_date', '>=', monthStart).where('service_date', '<=', today)
-      .whereNotNull('revenue')
-      .select(
-        db.raw('SUM(revenue) as rev'),
-        db.raw('COALESCE(SUM(gross_profit), 0) as gp'),
-        db.raw('SUM(revenue) FILTER (WHERE gross_margin_pct IS NULL) as uncosted'),
-        db.raw('COUNT(*) as jobs'),
-      ).first();
-
-    // Marketing ACTUALS for the window — the same three sources the capital-
-    // allocation card's all-in CAC uses (admin-ads.js fetchChannelAttribution):
-    // platform ad spend, channel retainers (prorated: they're monthly figures),
-    // and per-conversion referral rewards. Each guarded so a missing table
-    // (pre-migration env) zeroes that component instead of 500ing the bridge.
-    let adSpend = 0;
-    try {
-      const r = await db('ad_performance_daily').where('date', '>=', monthStart).sum({ c: 'cost' }).first();
-      adSpend = parseFloat(r?.c) || 0;
-    } catch { /* ad_performance_daily absent */ }
-    let fixedCosts = 0;
-    try {
-      const r = await db('channel_fixed_costs').sum({ c: 'monthly_amount' }).first();
-      fixedCosts = (parseFloat(r?.c) || 0) * monthFraction;
-    } catch { /* channel_fixed_costs not present yet */ }
-    let referralRewards = 0;
-    try {
-      let perConversion = 50; // fallback ONLY if the settings row can't be read
-      try {
-        const s = await require('../services/referral-engine').getSettings();
-        perConversion = ((Number(s?.referrer_reward_cents) || 0) + (Number(s?.referee_discount_cents) || 0)) / 100;
-      } catch { /* settings unreadable — keep the default */ }
-      const completedReferrals = () => db('ad_service_attribution')
-        .where({ lead_source: 'referral', funnel_stage: 'completed' })
-        .where('lead_date', '>=', monthStart);
-      // The recorded amounts for a referral with a Step 2 settlement, whatever the gate says now; the flat settings
-      // for every other referral.
-      const ids = (await completedReferrals().distinct('customer_id')).map((r) => r.customer_id).filter(Boolean);
-      referralRewards = await require('../services/referral-engine').referralAcquisitionCost(db, ids, perConversion);
-    } catch { /* no attribution rows — no referral cost */ }
-
-    // Overhead assumptions: latest company_financials row. Admin overhead is
-    // per-customer-year × active real customers ÷ 12 (a monthly figure like the
-    // other three; buildEbitdaBridge prorates all of them by monthFraction).
-    const finRow = await db('company_financials').orderBy('effective_date', 'desc').first().catch(() => null);
-    let overhead = null;
-    if (finRow) {
-      let activeCustomers = 0;
-      try {
-        const c = await db('customers').where({ active: true }).whereNull('deleted_at')
-          .modify(whereRealCustomer).count('* as count').first();
-        activeCustomers = parseInt(c?.count || 0, 10);
-      } catch (err) {
-        logger.error(`[admin-dashboard] ebitda-bridge customer count failed: ${err.message}`);
-      }
-      // Basis resolution (Phase 5): owner-typed ovh_* operating costs are
-      // authoritative once entered; otherwise fall back to the pricing-input
-      // approximation (labeled as such on the card). The two column families
-      // are deliberately separate — pricing tweaks must not rewrite the P&L
-      // view and vice versa.
-      const ovhKeys = ['ovh_office_payroll', 'ovh_rent', 'ovh_insurance', 'ovh_software', 'ovh_vehicle_fixed', 'ovh_other_ga'];
-      const hasEntered = finRow.overhead_entered_at != null && ovhKeys.some((k) => finRow[k] != null);
-      overhead = hasEntered
-        ? {
-          basis: 'entered',
-          enteredAt: finRow.overhead_entered_at,
-          components: {
-            payroll: parseFloat(finRow.ovh_office_payroll) || 0,
-            rent: parseFloat(finRow.ovh_rent) || 0,
-            insurance: parseFloat(finRow.ovh_insurance) || 0,
-            software: parseFloat(finRow.ovh_software) || 0,
-            vehicle: parseFloat(finRow.ovh_vehicle_fixed) || 0,
-            other: parseFloat(finRow.ovh_other_ga) || 0,
-          },
-        }
-        : {
-          basis: 'pricing_defaults',
-          components: {
-            vehicle: parseFloat(finRow.vehicle_cost_per_month) || 0,
-            insurance: parseFloat(finRow.insurance_cost_per_month) || 0,
-            software: parseFloat(finRow.software_cost_per_month) || 0,
-            admin: ((parseFloat(finRow.admin_cost_per_customer_year) || 0) * activeCustomers) / 12,
-          },
-        };
-    }
-
-    // COGS component split — window actuals from the job_costs ledger, gated
-    // to completed visits via scheduled_services (job_costs has no status
-    // column; the join also drops manual/equipment-only rows, matching
-    // ad-attribution-sync's customerRealized discipline). Guarded: a missing
-    // table/link just omits the detail.
-    let cogsSplit = null;
-    try {
-      const jc = await db('job_costs as jc')
-        .join('scheduled_services as ss', 'ss.id', 'jc.scheduled_service_id')
-        .where('ss.status', 'completed')
-        .where('jc.service_date', '>=', monthStart)
-        .where('jc.service_date', '<=', today)
-        .select(
-          db.raw('COALESCE(SUM(jc.labor_cost), 0) as labor'),
-          db.raw('COALESCE(SUM(jc.products_cost), 0) as materials'),
-          db.raw('COALESCE(SUM(COALESCE(jc.drive_cost, 0) + COALESCE(jc.equipment_cost, 0)), 0) as drive'),
-        ).first();
-      cogsSplit = {
-        labor: parseFloat(jc?.labor) || 0,
-        materials: parseFloat(jc?.materials) || 0,
-        drive: parseFloat(jc?.drive) || 0,
-      };
-    } catch { /* job_costs absent — headline COGS only */ }
-
-    // Vehicle fixed cost the gross profit above already carries in its drive
-    // cost (vehicle cost cards, GATE_TECH_COST_RATES): the same service_records
-    // rows and window, so the bridge takes exactly that out of the vehicle
-    // overhead and it counts once. Its own guarded read, so an environment
-    // before the column's migration still gets the bridge.
-    let vehicleFixedInCogs = 0;
-    try {
-      const v = await db('service_records')
-        .where('service_date', '>=', monthStart).where('service_date', '<=', today)
-        .whereNotNull('revenue')
-        .sum({ v: 'vehicle_fixed_cost' })
-        .first();
-      vehicleFixedInCogs = Number(v.v); // NULL sum = none; the bridge reads it as 0
-    } catch { /* vehicle_fixed_cost absent — nothing allocated */ }
-
-    // Open time (L11b, GATE_TECH_OPEN_TIME + GATE_TECH_COST_RATES): the labor cost of the paid technician
-    // minutes the month's finished days (the month start through yesterday) left unbooked. Its own guarded
-    // read: a failure leaves the bridge without the row, as it is without the gates.
-    let openTime = null;
-    if (openTimeBridgeLive()) {
-      try {
-        const yesterday = etDateString(addETDays(now, -1));
-        if (yesterday >= monthStart) {
-          const { computeOpenTime } = require('../services/open-time');
-          const ot = await computeOpenTime(db, { from: monthStart, to: yesterday, today });
-          openTime = {
-            amount: Math.round(ot.totals.openCostCents) / 100,
-            days: ot.totals.days,
-            openMinutes: ot.totals.openMinutes,
-          };
-        }
-      } catch (err) {
-        logger.error(`[admin-dashboard] ebitda-bridge open time failed (${err.code || err.name})`);
-      }
-    }
+    const [fin, adSpend, fixedCosts, referralRewards, overhead, cogsSplit, vehicleFixedInCogs, openTime] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
+      () => db('service_records').where('service_date', '>=', monthStart).where('service_date', '<=', today).whereNotNull('revenue')
+        .select(db.raw('SUM(revenue) as rev'), db.raw('COALESCE(SUM(gross_profit), 0) as gp'), db.raw('SUM(revenue) FILTER (WHERE gross_margin_pct IS NULL) as uncosted'), db.raw('COUNT(*) as jobs')).first(),
+      async () => { try { const r = await db('ad_performance_daily').where('date', '>=', monthStart).sum({ c: 'cost' }).first(); return parseFloat(r?.c) || 0; } catch { return 0; } },
+      async () => { try { const r = await db('channel_fixed_costs').sum({ c: 'monthly_amount' }).first(); return (parseFloat(r?.c) || 0) * monthFraction; } catch { return 0; } },
+      () => queryEbitdaReferralRewards(monthStart),
+      () => queryEbitdaOverhead(),
+      async () => {
+        try {
+          const jc = await db('job_costs as jc').join('scheduled_services as ss', 'ss.id', 'jc.scheduled_service_id')
+            .where('ss.status', 'completed').where('jc.service_date', '>=', monthStart).where('jc.service_date', '<=', today)
+            .select(db.raw('COALESCE(SUM(jc.labor_cost), 0) as labor'), db.raw('COALESCE(SUM(jc.products_cost), 0) as materials'), db.raw('COALESCE(SUM(COALESCE(jc.drive_cost, 0) + COALESCE(jc.equipment_cost, 0)), 0) as drive')).first();
+          return { labor: parseFloat(jc?.labor) || 0, materials: parseFloat(jc?.materials) || 0, drive: parseFloat(jc?.drive) || 0 };
+        } catch { return null; }
+      },
+      async () => {
+        try {
+          const v = await db('service_records').where('service_date', '>=', monthStart).where('service_date', '<=', today).whereNotNull('revenue').sum({ v: 'vehicle_fixed_cost' }).first();
+          return Number(v.v);
+        } catch { return 0; }
+      },
+      () => queryEbitdaOpenTime(now, monthStart, today),
+    ]);
 
     const bridge = buildEbitdaBridge({
       revenue: parseFloat(fin?.rev) || 0,
@@ -1711,56 +1691,25 @@ router.get('/review-trend', dashboardCache, async (req, res, next) => {
 
     const { WAVES_LOCATIONS: trendLocations } = require('../config/locations');
     const trendLocationIds = trendLocations.map(l => l.id);
-    const rows = await db('google_reviews')
-      .where('reviewer_name', '!=', '_stats') // skip Places aggregate rows
-      // Live rows only — the chart sits next to the live total/rating, and a
-      // removed review counted in its posting month would make the trend
-      // disagree with the adjacent current metrics. Configured locations
-      // only (unstamped legacy rows kept), matching the totals below.
-      .whereNull('missing_since')
-      .where(function scopeConfiguredLocations() {
-        this.whereIn('location_id', trendLocationIds).orWhereNull('location_id');
-      })
-      .select(db.raw("to_char(review_created_at AT TIME ZONE 'America/New_York','YYYY-MM') as ym"))
-      .count('* as n')
-      .avg('star_rating as avg')
-      .groupByRaw("to_char(review_created_at AT TIME ZONE 'America/New_York','YYYY-MM')");
-
+    const statsFreshCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const [rows, statsRows] = await Promise.all([
+      db('google_reviews').where('reviewer_name', '!=', '_stats').whereNull('missing_since')
+        .where(function scopeConfiguredLocations() { this.whereIn('location_id', trendLocationIds).orWhereNull('location_id'); })
+        .select(db.raw("to_char(review_created_at AT TIME ZONE 'America/New_York','YYYY-MM') as ym"))
+        .count('* as n').avg('star_rating as avg')
+        .groupByRaw("to_char(review_created_at AT TIME ZONE 'America/New_York','YYYY-MM')"),
+      db('google_reviews').where({ reviewer_name: '_stats' }).whereIn('location_id', trendLocationIds).where('synced_at', '>', statsFreshCutoff),
+    ]);
     const byMonth = {};
     for (const r of rows) {
       byMonth[r.ym] = { count: parseInt(r.n, 10) || 0, avg: r.avg != null ? Number(r.avg) : null };
     }
-
     const trend = window.map((w) => {
       const hit = byMonth[w.ym];
-      return {
-        month: w.ym,
-        label: w.label,
-        count: hit ? hit.count : 0,
-        avgRating: hit && hit.avg != null ? Math.round(hit.avg * 10) / 10 : null,
-      };
+      return { month: w.ym, label: w.label, count: hit ? hit.count : 0, avgRating: hit && hit.avg != null ? Math.round(hit.avg * 10) / 10 : null };
     });
-
-    // All-time total + avg rating: prefer the Places API aggregate stored in
-    // the `_stats` rows. The rest of the dashboard (the hero Google Rating tile,
-    // lines ~219-252) reads these first because the synced google_reviews rows
-    // can be an incomplete sample, so deriving the card total from concrete rows
-    // alone would show a lower count than the rest of the dashboard. Fall back to
-    // the dated rows only when no Places stats exist. The monthly `trend` above
-    // intentionally stays on dated rows — those are the only ones we can bucket
-    // by ET month.
     let total = 0;
     let avgRating = null;
-    // Same validity gate as the Rating tile and /admin/reviews overview:
-    // trust the Places snapshot only when EVERY configured location has a
-    // fresh (24h) _stats row whose payload carries a usable number — stale,
-    // partial, or malformed rows otherwise kept this card on a wrong total
-    // while the corrected headline metrics sat right next to it.
-    const statsFreshCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const statsRows = await db('google_reviews')
-      .where({ reviewer_name: '_stats' })
-      .whereIn('location_id', trendLocationIds)
-      .where('synced_at', '>', statsFreshCutoff);
     const freshStatsLocationIds = new Set();
     let placesTotal = 0, ratingSum = 0, ratingCount = 0;
     for (const row of statsRows) {
@@ -2357,27 +2306,56 @@ router.get('/calls-by-source', dashboardCache, async (req, res, next) => {
 //
 // Groups the `leads` table by lead_source_id (top-of-funnel attribution
 // before customer conversion). Joined to lead_sources for the human label.
+async function queryLeadsSourceRoi(win) {
+  const roiByName = new Map();
+  try {
+    const roiStart = parseETDateTime(`${win.from}T00:00`);
+    const roiEnd = new Date(parseETDateTime(`${win.to}T23:59:59`).getTime() + 999);
+    const roiRows = await leadAttribution.calculateAllSourceROI(roiStart, roiEnd, {
+      includeInactive: true,
+      excludeCustomerNames: INTERNAL_TEST_CUSTOMERS,
+    });
+    const totalRevenue = roiRows.reduce((acc, r) => acc + (r.totalRevenue || 0), 0);
+    for (const r of roiRows) {
+      const ex = roiByName.get(r.source.name);
+      if (ex) {
+        ex.revenue += r.totalRevenue || 0;
+        ex.cost += r.totalCost || 0;
+      } else {
+        roiByName.set(r.source.name, { revenue: r.totalRevenue || 0, cost: r.totalCost || 0 });
+      }
+    }
+    for (const v of roiByName.values()) {
+      v.roi = v.cost > 0
+        ? Math.round(((v.revenue - v.cost) / v.cost) * 1000) / 10
+        : (v.revenue > 0 ? 9999 : 0);
+    }
+    return { roiByName, totalRevenue };
+  } catch (err) {
+    logger.error(`[admin-dashboard] /leads-by-source ROI enrich failed: ${err.message}`);
+    return { roiByName, totalRevenue: null };
+  }
+}
+
 router.get('/leads-by-source', dashboardCache, async (req, res, next) => {
   try {
     const win = resolveAttributionWindow(req.query.period, parseCustomRange(req.query));
-    const rows = await excludeInternalLeads(
-      applyETTimestampWindow(
-        // The same prospect population the core KPIs and the ROI enrichment
-        // count (scopeToProspects): a suppressed rerun or a second win must
-        // not inflate a source's leads or dilute its rate (codex #3834 r18 P2).
-        db('leads as l')
-          .leftJoin('lead_sources as s', 'l.lead_source_id', 's.id')
-          .whereNull('l.deleted_at')
-          .modify((qb) => scopeToProspects(qb, 'l')),
-        'l.first_contact_at',
-        win.from,
-        win.to,
-      ),
-      'l',
-    ).select(
-        // Null-source leads fall back to their first-contact channel, so direct
-        // emails and referrals get their own attribution rows instead of all
-        // landing in "Unattributed" (which then reads as just untracked calls).
+    const [rows, roiResult] = await Promise.all([
+      excludeInternalLeads(
+        applyETTimestampWindow(
+          // The same prospect population the core KPIs and the ROI enrichment
+          // count (scopeToProspects): a suppressed rerun or a second win must
+          // not inflate a source's leads or dilute its rate (codex #3834 r18 P2).
+          db('leads as l')
+            .leftJoin('lead_sources as s', 'l.lead_source_id', 's.id')
+            .whereNull('l.deleted_at')
+            .modify((qb) => scopeToProspects(qb, 'l')),
+          'l.first_contact_at',
+          win.from,
+          win.to,
+        ),
+        'l',
+      ).select(
         db.raw(
           "COALESCE(s.name, CASE WHEN l.first_contact_channel = 'email' THEN 'Email (direct)' " +
             "WHEN l.first_contact_channel = 'referral' THEN 'Referral (direct)' " +
@@ -2390,58 +2368,18 @@ router.get('/leads-by-source', dashboardCache, async (req, res, next) => {
         db.raw('COUNT(l.customer_id) as converted_to_customer'),
         db.raw('SUM(COALESCE(l.monthly_value, 0)) as monthly_value'),
       )
-      .groupByRaw(
-        "COALESCE(s.name, CASE WHEN l.first_contact_channel = 'email' THEN 'Email (direct)' " +
-          "WHEN l.first_contact_channel = 'referral' THEN 'Referral (direct)' " +
-          "ELSE 'Unattributed' END), s.source_type, s.channel",
-      )
-      .orderByRaw('COUNT(*) DESC');
+        .groupByRaw(
+          "COALESCE(s.name, CASE WHEN l.first_contact_channel = 'email' THEN 'Email (direct)' " +
+            "WHEN l.first_contact_channel = 'referral' THEN 'Referral (direct)' " +
+            "ELSE 'Unattributed' END), s.source_type, s.channel",
+        )
+        .orderByRaw('COUNT(*) DESC'),
+      queryLeadsSourceRoi(win),
+    ]);
 
     const totalLeads = rows.reduce((acc, r) => acc + parseInt(r.leads), 0);
     const totalBooked = rows.reduce((acc, r) => acc + parseInt(r.booked), 0);
-
-    // Enrich each source with real-invoice revenue / cost / ROI — the same
-    // per-won-lead, conversion-bounded, de-duped attribution the Leads workspace
-    // uses (calculateAllSourceROI). Mapped by source NAME and aggregated by name
-    // (names aren't unique) to match how the client merges rows. Best-effort:
-    // a failure must not blank the panel, so revenue falls back to null.
-    //
-    // win.from / win.to are ET date strings (inclusive of the `to` day); feed
-    // the helper matching ET-day Date bounds so its revenue window lines up with
-    // the leads window above (applyETTimestampWindow), not a UTC-shifted one.
-    const roiByName = new Map();
-    let totalRevenue = null;
-    try {
-      const roiStart = parseETDateTime(`${win.from}T00:00`);
-      // parseETDateTime only parses through whole seconds, so a ".999" suffix
-      // would fall through to UTC and lop ~4h off the last ET day. Build the
-      // inclusive end as end-of-second ET + 999ms so it covers the full ET day,
-      // matching applyETTimestampWindow's "< next ET day" leads bound above.
-      const roiEnd = new Date(parseETDateTime(`${win.to}T23:59:59`).getTime() + 999);
-      const roiRows = await leadAttribution.calculateAllSourceROI(roiStart, roiEnd, {
-        includeInactive: true,
-        // Same internal/test-account exclusion as the lead counts, so revenue/ROI
-        // measure the same population (the excluded_internal_customers contract).
-        excludeCustomerNames: INTERNAL_TEST_CUSTOMERS,
-      });
-      totalRevenue = roiRows.reduce((acc, r) => acc + (r.totalRevenue || 0), 0);
-      for (const r of roiRows) {
-        const ex = roiByName.get(r.source.name);
-        if (ex) {
-          ex.revenue += r.totalRevenue || 0;
-          ex.cost += r.totalCost || 0;
-        } else {
-          roiByName.set(r.source.name, { revenue: r.totalRevenue || 0, cost: r.totalCost || 0 });
-        }
-      }
-      for (const v of roiByName.values()) {
-        v.roi = v.cost > 0
-          ? Math.round(((v.revenue - v.cost) / v.cost) * 1000) / 10
-          : (v.revenue > 0 ? 9999 : 0);
-      }
-    } catch (err) {
-      logger.error(`[admin-dashboard] /leads-by-source ROI enrich failed: ${err.message}`);
-    }
+    const { roiByName, totalRevenue } = roiResult;
 
     res.json({
       period: win,

@@ -1701,23 +1701,31 @@ async function directEstimatesSentAfter(conn, probes) {
 
 // Shared ownership fence for delivered estimates, including commercial
 // proposals whose estimate is unowned but whose live lead has a customer.
+// Uses = ANY(ARRAY(...)) on positive lead arms so Postgres BitmapOrs existing
+// indexes (estimates_customer_id_index, estimates_pkey, estimates_lead_id_idx)
+// instead of scanning and detoasting every unowned estimate_data blob, and
+// NOT EXISTS + pg_input_is_valid on conflict arms for leads_pkey probes.
 function estimateOwnershipSql(customer) {
   return `(estimates.customer_id = ${customer} OR (
           estimates.customer_id IS NULL
-          AND (estimates.id IN (
+          AND (estimates.id = ANY(ARRAY(
             SELECT l.estimate_id FROM leads l
             WHERE l.deleted_at IS NULL AND l.customer_id = ${customer} AND l.estimate_id IS NOT NULL
-          ) OR estimates.estimate_data ->> 'lead_id' IN (
+          )) OR (estimates.estimate_data ->> 'lead_id') = ANY(ARRAY(
             SELECT l.id::text FROM leads l
             WHERE l.deleted_at IS NULL AND l.customer_id = ${customer}
-          ))
-          AND estimates.id NOT IN (
-            SELECT l.estimate_id FROM leads l
-            WHERE l.deleted_at IS NULL AND l.customer_id IS DISTINCT FROM ${customer} AND l.estimate_id IS NOT NULL
+          )))
+          AND NOT EXISTS (
+            SELECT 1 FROM leads l
+            WHERE l.deleted_at IS NULL AND l.customer_id IS DISTINCT FROM ${customer} AND l.estimate_id = estimates.id
           )
-          AND COALESCE(estimates.estimate_data ->> 'lead_id', '') NOT IN (
-            SELECT l.id::text FROM leads l
-            WHERE l.deleted_at IS NULL AND l.customer_id IS DISTINCT FROM ${customer}
+          AND NOT EXISTS (
+            SELECT 1 FROM leads l
+            WHERE l.id = CASE WHEN pg_input_is_valid(estimates.estimate_data ->> 'lead_id', 'uuid')
+                              THEN (estimates.estimate_data ->> 'lead_id')::uuid END
+              AND l.id::text = estimates.estimate_data ->> 'lead_id'
+              AND l.deleted_at IS NULL
+              AND l.customer_id IS DISTINCT FROM ${customer}
           )
         ))`;
 }

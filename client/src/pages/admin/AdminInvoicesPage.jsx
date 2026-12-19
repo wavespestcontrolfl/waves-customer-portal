@@ -3864,49 +3864,14 @@ function InvoiceTimeline({ invoice }) {
   const events = buildInvoiceTimeline(invoice);
   if (events.length === 0) return null;
   return (
-    <div
-      style={{
-        margin: "4px 0 16px",
-        paddingTop: 12,
-        borderTop: "1px solid #E4E4E7",
-      }}
-    >
-      {" "}
-      <div
-        style={{
-          marginBottom: 12,
-        }}
-        className="text-ui-body font-medium text-ink-secondary"
-      >
+    <div style={{ margin: "4px 0 16px", paddingTop: 12 }} className="border-0 border-t border-solid border-zinc-200">
+      <div style={{ marginBottom: 12 }} className="text-ui-body font-medium text-ink-secondary">
         Activity
-      </div>{" "}
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          gap: 12,
-        }}
-      >
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {events.map((e, i) => (
-          <div
-            key={`${e.kind}-${i}`}
-            style={{
-              display: "flex",
-              gap: 12,
-              alignItems: "flex-start",
-            }}
-          >
-            {" "}
-            <div
-              style={{
-                width: 8,
-                height: 8,
-                background: e.color,
-                marginTop: 6,
-                flexShrink: 0,
-              }}
-              className={cn("rounded-md", "")}
-            />{" "}
+          <div key={`${e.kind}-${i}`} style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+            <div style={{ width: 8, height: 8, marginTop: 6, flexShrink: 0 }} className={cn("rounded-full", e.color === "#C8312F" ? "bg-alert-fg" : e.color === "#18181B" ? "bg-zinc-900" : "bg-zinc-500")} />
             <div
               style={{
                 flex: 1,
@@ -4043,8 +4008,8 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast, isMobile }) {
       style={{
         margin: "4px 0 16px",
         paddingTop: 12,
-        borderTop: "1px solid #E4E4E7",
       }}
+      className="border-0 border-t border-solid border-zinc-200"
     >
       <div
         style={{
@@ -10177,15 +10142,7 @@ function FollowupPanel({ invoiceId, showToast, isMobile }) {
   const combinedControls = combinedReminderControls(data.customerSchedule);
   const sendNowPlan = followupSendNowPlan(data);
   return (
-    <div
-      style={{
-        marginTop: 12,
-        padding: 12,
-        background: "#F8FAFC",
-        border: "1px solid #E4E4E7",
-      }}
-      className="rounded-md"
-    >
+    <div className="mt-3 p-3 rounded-md bg-zinc-50 border border-solid border-zinc-200">
       {" "}
       <div
         style={{

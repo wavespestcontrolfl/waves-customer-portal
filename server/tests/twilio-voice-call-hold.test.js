@@ -92,7 +92,7 @@ describe('staff join <Dial>', () => {
 });
 
 describe('/conference-staff-left', () => {
-  const body = { CallSid: LEG };
+  const body = { CallSid: LEG, CallStatus: 'in-progress' };
 
   test('held: the menu, entered with first=1', async () => {
     callHold.isEnabled.mockReturnValue(true);
@@ -156,6 +156,39 @@ describe('/conference-staff-left', () => {
     callHold.isEnabled.mockReturnValue(true);
     expect((await post('/conference-staff-left', { body, query: { parent: 'nope' } })).body).toBe(response('<Hangup/>'));
     expect(callHold.startHold).not.toHaveBeenCalled();
+  });
+
+  test('normal staff hangup (terminal, missing, or non-in-progress CallStatus) returns Hangup without starting a hold or rejoining', async () => {
+    // Exact Twilio <Dial action> payload on normal staff hangup (CallStatus='completed', DialCallStatus='answered').
+    const hangupPayloads = [
+      { CallSid: LEG, CallStatus: 'completed', DialCallStatus: 'answered', ConferenceSid: `CF${'a'.repeat(32)}` },
+      { CallSid: LEG, CallStatus: 'COMPLETED' },
+      { CallSid: LEG, CallStatus: 'canceled' },
+      { CallSid: LEG, CallStatus: 'busy' },
+      { CallSid: LEG, CallStatus: 'no-answer' },
+      { CallSid: LEG, CallStatus: 'failed' },
+      { CallSid: LEG, CallStatus: 'ringing' },
+      { CallSid: LEG },
+    ];
+    for (const gateOn of [true, false]) {
+      callHold.isEnabled.mockReturnValue(gateOn);
+      for (const payload of hangupPayloads) {
+        for (const query of [{}, { by: 'button' }]) {
+          const res = await post('/conference-staff-left', { body: payload, query });
+          expect(res.body).toBe(response('<Hangup/>'));
+        }
+      }
+    }
+    expect(callHold.startHold).not.toHaveBeenCalled();
+    expect(callHold.roomIsOpen).not.toHaveBeenCalled();
+  });
+
+  test('case-insensitive CallStatus=In-Progress starts the hold normally', async () => {
+    callHold.isEnabled.mockReturnValue(true);
+    callHold.startHold.mockResolvedValue('held');
+    const res = await post('/conference-staff-left', { body: { CallSid: LEG, CallStatus: 'In-Progress' } });
+    expect(callHold.startHold).toHaveBeenCalledWith(SID, { by: 'star', legSid: LEG });
+    expect(res.body).toBe(response(`<Redirect method="POST">${MENU_URL}&amp;first=1</Redirect>`));
   });
 });
 
@@ -236,6 +269,15 @@ describe('/conference-staff-menu', () => {
     callHold.checkHold.mockRejectedValue(new Error('boom'));
     expect((await post('/conference-staff-menu')).body).toBe(response('<Hangup/>'));
   });
+
+  test('terminal CallStatus (staff hung up in hold menu) returns Hangup without altering hold state', async () => {
+    for (const CallStatus of ['completed', 'canceled', 'failed', 'busy', 'no-answer']) {
+      expect((await post('/conference-staff-menu', { body: { CallSid: LEG, CallStatus } })).body)
+        .toBe(response('<Hangup/>'));
+    }
+    expect(callHold.checkHold).not.toHaveBeenCalled();
+    expect(callHold.roomIsOpen).not.toHaveBeenCalled();
+  });
 });
 
 describe('/conference-staff-menu-choice', () => {
@@ -278,6 +320,18 @@ describe('/conference-staff-menu-choice', () => {
   test('a thrown error hangs up rather than a 500', async () => {
     callHold.endHold.mockRejectedValue(new Error('boom'));
     expect((await post('/conference-staff-menu-choice', { body: { Digits: '1' } })).body).toBe(response('<Hangup/>'));
+  });
+
+  test('terminal CallStatus on menu choice returns Hangup without ending hold or starting a transfer', async () => {
+    callHold.transferAvailable.mockReturnValue(true);
+    for (const CallStatus of ['completed', 'canceled', 'failed']) {
+      for (const Digits of ['1', '2', '5']) {
+        expect((await post('/conference-staff-menu-choice', { body: { CallSid: LEG, CallStatus, Digits } })).body)
+          .toBe(response('<Hangup/>'));
+      }
+    }
+    expect(callHold.endHold).not.toHaveBeenCalled();
+    expect(callHold.startTransfer).not.toHaveBeenCalled();
   });
 });
 

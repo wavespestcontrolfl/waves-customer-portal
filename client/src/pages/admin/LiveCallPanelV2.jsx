@@ -277,6 +277,61 @@ function BattlecardsBlock({ battlecards }) {
   );
 }
 
+function nextMissingQuestion(checklist) {
+  const missing = (Array.isArray(checklist) ? checklist : []).find((item) => item && !item.ok && item.label);
+  return missing ? missing.label : null;
+}
+
+function bookingSummaryAddress(brief, ctx) {
+  if (brief.address) return { label: "Saved home:", value: brief.address };
+  if (ctx.address) return { label: "Address to confirm:", value: ctx.address };
+  return null;
+}
+
+function LiveCallBookingSummary({ call }) {
+  const copilot = Object(call && call.copilot);
+  const brief = Object(copilot.brief);
+  const ctx = Object(copilot.action_context);
+  const addr = bookingSummaryAddress(brief, ctx);
+  const openEstimates = Array.isArray(brief.open_estimates) ? brief.open_estimates : [];
+  const primaryEst = openEstimates[0] || null;
+  const nextAsk = nextMissingQuestion(copilot.checklist);
+  const isCommercial = ctx.is_commercial === true;
+  if (!addr && !primaryEst && !nextAsk && !isCommercial) return null;
+  return (
+    <div
+      className="mt-3 rounded-md border border-zinc-200 bg-zinc-50 p-3 space-y-1.5 text-14 text-zinc-900"
+      data-testid="live-call-booking-card"
+    >
+      {addr && (
+        <div className="break-words">
+          <span className="text-zinc-600 mr-1.5">{addr.label}</span>
+          <span className="font-medium">{addr.value}</span>
+        </div>
+      )}
+      {primaryEst && (
+        <div className="break-words">
+          <span className="text-zinc-600 mr-1.5">Prior quote:</span>
+          <span className="font-medium">
+            {`${primaryEst.service}${primaryEst.price_summary ? ` (${primaryEst.price_summary})` : ""} [${primaryEst.status}]`}
+          </span>
+        </div>
+      )}
+      {nextAsk && (
+        <div className="rounded bg-white border border-zinc-300 px-2.5 py-1.5 text-14 text-zinc-900" data-testid="live-call-next-question">
+          <span className="font-semibold mr-1.5">Next question:</span>
+          <span>{nextAsk}</span>
+        </div>
+      )}
+      {isCommercial && (
+        <div className="text-14 font-medium text-zinc-800" data-testid="live-call-commercial-note">
+          Commercial call — inline booking is disabled; verify Dispatch before booking.
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Co-Pilot 2.0 (free /live-only path): instant Caller Brief, full-catalog matching prices,
 // 2 tightest open route slots, live objection/bundle battlecards, and 7-item checklist. Uses div (not ul/li)
 // so transcript list semantics remain cleanly isolated.
@@ -289,7 +344,7 @@ function CopilotSection({ copilot, hasAssistTimes }) {
   if (!copilot.brief && !prices.length && !slots.length && !battlecards.length && !checklist.length) return null;
 
   return (
-    <div className="mt-3 space-y-2 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-13 text-zinc-900" data-testid="live-call-copilot">
+    <div className="mt-3 space-y-2 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-14 sm:text-13 text-zinc-900" data-testid="live-call-copilot">
       <CallerBriefBlock brief={copilot.brief} />
       {prices.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5" data-testid="live-call-catalog-prices">
@@ -397,8 +452,8 @@ export function pickTwoSlotLabels(call) {
   return routeSlots.length >= 2 ? routeSlots.slice(0, 2) : [];
 }
 
-const BOOK_LINK_CLASS = "inline-flex items-center rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-13 font-medium text-zinc-900 no-underline hover:bg-zinc-100";
-const ACTION_BTN_CLASS = "inline-flex items-center rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-13 font-medium text-zinc-900 hover:bg-zinc-100 cursor-pointer";
+const BOOK_LINK_CLASS = "inline-flex items-center min-h-[44px] sm:min-h-0 rounded-md border border-solid border-zinc-300 bg-white px-3.5 py-2 sm:px-3 sm:py-1.5 text-14 sm:text-13 font-medium text-zinc-900 no-underline hover:bg-zinc-100";
+const ACTION_BTN_CLASS = "inline-flex items-center min-h-[44px] sm:min-h-0 rounded-md border border-zinc-300 bg-white px-3.5 py-2 sm:px-3 sm:py-1.5 text-14 sm:text-13 font-medium text-zinc-900 hover:bg-zinc-100 cursor-pointer";
 
 function etDateOffset(offsetDays = 0, now = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -744,7 +799,7 @@ function QuickActionsRow({
 }) {
   const quoteLinkClass = state.canPreviewDraft
     ? BOOK_LINK_CLASS
-    : "inline-flex items-center rounded-md bg-zinc-900 px-3 py-1.5 text-13 font-medium text-white no-underline hover:bg-zinc-800";
+    : "inline-flex items-center min-h-[44px] sm:min-h-0 rounded-md bg-zinc-900 px-3.5 py-2 sm:px-3 sm:py-1.5 text-14 sm:text-13 font-medium text-white no-underline hover:bg-zinc-800";
   return (
     <div className="flex flex-wrap items-center gap-2">
       {state.canPreviewDraft && !quoteSent && (
@@ -752,7 +807,7 @@ function QuickActionsRow({
           type="button"
           onClick={onOpenDraftPreview}
           disabled={quoteLoading}
-          className="inline-flex items-center rounded-md bg-zinc-900 px-3 py-1.5 text-13 font-medium text-white hover:bg-zinc-800 cursor-pointer"
+          className="inline-flex items-center min-h-[44px] sm:min-h-0 rounded-md bg-zinc-900 px-3.5 py-2 sm:px-3 sm:py-1.5 text-14 sm:text-13 font-medium text-white hover:bg-zinc-800 cursor-pointer"
           data-testid="live-call-inline-quote-preview"
         >
           {quoteLoading ? "Loading preview…" : "Preview & Send Draft"}
@@ -939,7 +994,7 @@ export default function LiveCallPanelV2() {
   const now = useNow(calls.length > 0);
   if (!calls.length) return null;
   return (
-    <div className="space-y-3 px-4 pt-4" data-testid="live-call-panel">
+    <div className="space-y-3 px-4 pt-4 pb-36 sm:pb-0" data-testid="live-call-panel">
       {calls.map((call) => (
         <Card key={call.id} className="p-4">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-14 text-zinc-900">
@@ -960,6 +1015,7 @@ export default function LiveCallPanelV2() {
             {call.answered_by && <span className="text-zinc-600">Answered by {call.answered_by}</span>}
             <span className="text-zinc-600 tabular-nums ml-auto">{elapsedLabel(call.started_at, now)}</span>
           </div>
+          <LiveCallBookingSummary call={call} />
           <HoldControl call={call} now={now} lastPollOkAt={lastPollOkAt} onHoldRequested={refresh} />
           <QuickActionsBar call={call} onActionComplete={refresh} />
           <CopilotSection copilot={call.copilot} hasAssistTimes={Boolean(call.assist?.times)} />

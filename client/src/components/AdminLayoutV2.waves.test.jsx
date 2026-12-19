@@ -123,5 +123,23 @@ describe("Waves Admin shell chrome & scoping", () => {
     for (const line of selectorLines) {
       expect(line).toContain(".admin-shell-v2");
     }
+    expect(css).toContain(".admin-shell-v2 .md\\:bg-surface-page");
+    const darkCss = fs.readFileSync(path.resolve(process.cwd(), "src/styles/admin-dark.css"), "utf8");
+    expect(darkCss).toContain(".md\\:bg-surface-page");
+  });
+
+  it("keeps Leads action buttons free of dark-zinc !bg overrides that clash with V2 gold-CTA ink", () => {
+    const leadsSrc = fs.readFileSync(path.resolve(process.cwd(), "src/pages/admin/LeadsTabs.jsx"), "utf8");
+    expect(leadsSrc).not.toMatch(/!bg-zinc-[67]00(?!\/)/);
+  });
+
+  it("keeps dark-mode command icons, section tabs, C360 overlay navigation, and invoice follow-ups theme-aware", () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), "src/styles/admin-waves.css"), "utf8");
+    expect(css).toContain(".admin-shell-v2 .ui-command-icon.bg-zinc-900.text-white");
+    expect(css).toContain('.admin-shell-v2 .ui-section-tab[aria-selected="true"]');
+    const c360Css = fs.readFileSync(path.resolve(process.cwd(), "src/components/admin/customer360-workspace.css"), "utf8");
+    expect(c360Css).toMatch(/\.c360-section-navigation\s*\{[^}]*var\(--surface-primary/);
+    const invoicesSrc = fs.readFileSync(path.resolve(process.cwd(), "src/pages/admin/AdminInvoicesPage.jsx"), "utf8");
+    expect(invoicesSrc).not.toContain('background: "#F8FAFC"');
   });
 });

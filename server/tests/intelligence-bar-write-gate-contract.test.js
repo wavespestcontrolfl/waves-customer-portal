@@ -129,7 +129,7 @@ afterAll(() => {
 // Helpers in services/intelligence-bar/ that are not tool modules. A new
 // non-tool helper added to the directory must be listed here explicitly —
 // otherwise the suite fails, which is the safe default.
-const NON_TOOL_FILES = new Set(['circuit-breaker.js', 'model-failure.js', 'estimate-detail.js', 'tool-events.js', 'write-gates.js', 'pending-actions.js', 'threads.js', 'authorization-contract.js', 'proposal-pins.js', 'action-registry.js', 'agent-estimate-policy.js', 'outcomes.js', 'task-context.js', 'tasks.js', 'tool-definition.js', 'scope-policy.js', 'pii-tools.js', 'ib-access.js', 'outside-write-pins.js', 'invoice-action-effects.js', 'owner-direct.js', 'price-read-back.js', 'rate-change.js', 'billing-mode-change.js', 'tier-upgrade-email.js', 'name-match.js', 'booking-service-match.js', 'tool-search.js', 'tool-additions.js', 'multi-card.js', 'ib-openai-backup.js', 'openai-tool-adapter.js', 'admin-write-snapshots.js', 'record-payment-fences.js', 'model-context.js', 'series-move.js', 'fast-mode.js', 'service-record-facts.js', 'safety-guards.js']);
+const NON_TOOL_FILES = new Set(['circuit-breaker.js', 'model-failure.js', 'estimate-detail.js', 'tool-events.js', 'write-gates.js', 'pending-actions.js', 'threads.js', 'authorization-contract.js', 'proposal-pins.js', 'action-registry.js', 'agent-estimate-policy.js', 'outcomes.js', 'task-context.js', 'tasks.js', 'tool-definition.js', 'scope-policy.js', 'pii-tools.js', 'ib-access.js', 'outside-write-pins.js', 'invoice-action-effects.js', 'owner-direct.js', 'price-read-back.js', 'rate-change.js', 'billing-mode-change.js', 'tier-upgrade-email.js', 'name-match.js', 'booking-service-match.js', 'tool-search.js', 'tool-additions.js', 'multi-card.js', 'ib-openai-backup.js', 'openai-tool-adapter.js', 'admin-write-snapshots.js', 'record-payment-fences.js', 'model-context.js', 'series-move.js', 'fast-mode.js', 'service-record-facts.js', 'safety-guards.js', 'lawn-field-tools.js']);
 
 function isToolShaped(entry) {
   return entry && typeof entry === 'object'
@@ -223,6 +223,7 @@ const WRITE_TWO_STEP = [
   'compose_email',
   'set_customer_bill_to',
   'set_customer_service_contact',
+  'update_customer_irrigation',
   'approve_agent_review_draft',
   'revise_agent_review_draft',
   'ignore_agent_review_draft',
@@ -354,7 +355,7 @@ const READ_ONLY = [
   'query_stock', 'get_stock_movements', 'get_restock_queue',
   'get_revenue_overview', 'get_service_line_pnl', 'get_ad_attribution',
   'get_tech_revenue_performance', 'compare_revenue_periods', 'get_top_revenue_customers',
-  'get_my_route', 'get_stop_details', 'get_service_history', 'get_product_info', 'get_protocol',
+  'get_my_route', 'get_stop_details', 'get_lawn_stop_context', 'get_service_history', 'get_product_info', 'get_protocol',
   'check_customer_status', 'search_knowledge_base', 'get_weather_conditions',
   'get_review_stats', 'get_unresponded_reviews', 'draft_review_reply', 'get_outreach_candidates',
   'search_reviews', 'get_review_trends', 'get_velocity_pipeline',
@@ -947,6 +948,16 @@ const UNCONFIRMED_CALLS = [
     ['service-contact-tools', 'executeServiceContactTool', 'set_customer_service_contact', { customer_id: '00000000-0000-0000-0000-00000000c281', action: 'add', relationship: 'family_member', name: 'Sam Example', phone: '+12025550177' }, {
       customers: [{ id: '00000000-0000-0000-0000-00000000c281', first_name: 'Pat', last_name: 'Tester', phone: '+12025550100', deleted_at: null }],
     }],
+    // update_customer_irrigation's preview reads the customer, active properties, and property preferences; it may not write without confirmed
+    // (waves-vision-wave1-irrigation-write.test.js covers the card itself).
+    ['lawn-irrigation-write-tools', 'executeLawnIrrigationWriteTool', 'update_customer_irrigation', {
+      customer_id: '00000000-0000-0000-0000-00000000c282',
+      zone_minutes: [{ zone: 1, minutes: 15 }, { zone: 2, minutes: 10 }],
+    }, {
+      customers: [{ id: '00000000-0000-0000-0000-00000000c282', first_name: 'Pat', last_name: 'Tester', address_line1: '100 Palm Dr', city: 'Bradenton', deleted_at: null }],
+      customer_properties: [],
+      property_preferences: [],
+    }],
     // link_customer_family / unlink_customer_family previews read both profiles and their families; they may not write
     // without confirmed (intelligence-bar-family-link.test.js covers the cards themselves).
     ['family-link-tools', 'executeFamilyLinkTool', 'link_customer_family', { customer_id: '00000000-0000-0000-0000-00000000a911', other_customer_id: '00000000-0000-0000-0000-00000000a912' }, {
@@ -1452,10 +1463,11 @@ describe('contract-test registry flags gated bare writes as sideEffects', () => 
     // compose_email (_sideEffects): its confirmed run sends an email (live smoke must not).
     // set_customer_bill_to (_sideEffects): its confirmed run sets a customer's Bill-To payer.
     // set_customer_service_contact (_sideEffects): its confirmed run saves a customer's contact slots.
+    // update_customer_irrigation (_sideEffects): its confirmed run saves a customer's irrigation settings.
     // The Agent Review draft cards (_sideEffects): their confirmed runs text the customer (approve, revise) or record the draft ignored.
     // resolve_dispatch_alert / unblock_sender (_sideEffects): their confirmed runs resolve an Action Queue card / remove a blocklist entry and its Gmail filter.
     // link_customer_family / unlink_customer_family (_sideEffects): their confirmed runs change a Same family link.
     // The invoice reminder and payment-plan tools (_sideEffects): their confirmed runs change reminders, send, schedule or create a plan.
-    expect(explicitlySkipped).toEqual(['save_customer_estimate', 'switch_appointment_property', 'resend_receipt', 'create_customer_link', 'send_autopay_setup_link', 'send_estimate', 'send_invoice', 'record_payment', 'void_invoice', 'switch_visit_to_annual_prepay', 'schedule_sms', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan', 'create_invoice', 'compose_email', 'set_customer_bill_to', 'set_customer_service_contact', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft', 'resolve_dispatch_alert', 'unblock_sender', 'link_customer_family', 'unlink_customer_family', 'propose_admin_edit']);
+    expect(explicitlySkipped).toEqual(['save_customer_estimate', 'switch_appointment_property', 'resend_receipt', 'create_customer_link', 'send_autopay_setup_link', 'send_estimate', 'send_invoice', 'record_payment', 'void_invoice', 'switch_visit_to_annual_prepay', 'schedule_sms', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan', 'create_invoice', 'compose_email', 'set_customer_bill_to', 'set_customer_service_contact', 'update_customer_irrigation', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft', 'resolve_dispatch_alert', 'unblock_sender', 'link_customer_family', 'unlink_customer_family', 'propose_admin_edit']);
   });
 });

@@ -19,8 +19,9 @@
  *      /call-complete?conf=1&conf_status=<status>, which runs today's voicemail / AI backstop path. The
  *      backstop is an in-memory timer; a minute sweep (recoverUnansweredRings) redirects a caller whose
  *      backstop a restart lost, 40 s after it was due.
- *   5. The winning staff call ends (its status callback: Twilio requests no <Dial> action when the call
- *      that runs the <Dial> hangs up): the room is ended, so the caller's <Dial> action runs
+ *   5. The winning staff call ends (its status callback — Twilio also posts /conference-staff-left on
+ *      hangup with CallStatus='completed', which that route ignores so this callback owns the room end):
+ *      the room is ended, so the caller's <Dial> action runs
  *      /call-complete as it does when a bridged staff leg hangs up today. Staff join with
  *      endConferenceOnExit=false, so a later star-key hold can leave the room without ending it.
  *      So this callback is the only thing that ends the room: its handling is tried again when it

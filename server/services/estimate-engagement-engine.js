@@ -58,6 +58,15 @@ const {
 const followupShared = require('./estimate-follow-up')._private;
 
 const GONE_QUIET_RULE_KEY = 'viewed_gone_quiet_72h';
+const UNOPENED_24H_RULE_KEY = 'delivery_unopened_24h';
+// Rules carrying the optional "Rather have us come look first? Book a Waves Assessment →"
+// link under their primary CTA. Owner-approved 2026-12-18 ("go all", Phase 1b):
+// adds delivery_unopened_24h alongside viewed_gone_quiet_72h.
+// Spend math (verified prod 30d volume = 7 delivery_unopened_24h jobs = 0.23/day):
+// email send is existing ($0); consultation slot probe reuses stored customer lat/lng
+// when present, and even at 100% cache-miss Google Geocoding list price ($0.005/call)
+// 7/mo is $0.001/day ($0.035/mo ceiling), $0.00/mo inside Google's $200/mo free credit.
+const CONSULTATION_OFFER_RULE_KEYS = new Set([GONE_QUIET_RULE_KEY, UNOPENED_24H_RULE_KEY]);
 // Templates whose body carries an optional {{estimate_not_ready_url}} link
 // opening the "Not ready yet?" soft-exit sheet (owner 2026-11-29). Other rules
 // never mint a short code or include the variable.
@@ -849,17 +858,8 @@ async function processDueBatch(now = new Date()) {
       // ONE new variable, ONE rule (owner ruling 2026-09-26): only the
       // gone-quiet email carries the consultation-offer link; every other
       // rule's payload is byte-identical and never calls either step.
-      const isGoneQuiet = rule.rule_key === GONE_QUIET_RULE_KEY;
-      // The offer's slot probe can take up to 3 s. It runs only for a job
-      // that has passed every check above — no probe, and no time under the
-      // follow-up lock, for a job about to be skipped or deferred (Codex
-      // #4918 r14) — and the job is then judged once more from the top, on
-      // state read AFTER the probe (r7–r12): every check and every payload
-      // field of the send is post-probe. Shadow jobs never reach this point;
-      // with the offer's gate off, no job probes or takes a second pass. Once
-      // the batch has spent its probe budget, a gone-quiet send goes out
-      // without the offer in this single pass (nothing probed, nothing stale).
-      if (isGoneQuiet && estimateEmailConsultationOfferLive() && !probedOffers.has(job.id)) {
+      const hasConsultationOffer = CONSULTATION_OFFER_RULE_KEYS.has(rule.rule_key);
+      if (hasConsultationOffer && estimateEmailConsultationOfferLive() && !probedOffers.has(job.id)) {
         if (offerProbeMs + PROBE_BUDGET_MS > ENGINE_LIMITS.offerProbeBatchBudgetMs) {
           probedOffers.set(job.id, null);
         } else {
@@ -988,7 +988,7 @@ async function processDueBatch(now = new Date()) {
             ...(typeof emailedName === 'string' ? { service_label: emailedName } : {}),
             estimate_accept_url: acceptUrl,
             ...notReadyOverride,
-            ...(isGoneQuiet ? { consultation_url: consultationUrl } : {}),
+            ...(hasConsultationOffer ? { consultation_url: consultationUrl } : {}),
             ...(expiringLifecycle ? {
               expires_date: expiringLifecycle.toLocaleDateString('en-US', {
                 month: 'long', day: 'numeric', timeZone: 'America/New_York',

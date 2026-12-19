@@ -1258,6 +1258,7 @@ async function loadCandidateCalls(db, options) {
     'from_phone',
     'to_phone',
     'direction',
+    'answered_by',
     'source',
     'metadata',
     'processing_status',
@@ -1448,6 +1449,28 @@ async function productionCallFacts({ call, contactPhone, bookableServices, CRP, 
   };
 }
 
+function routeCurrentCandidate(CRP, {
+  call, linkedCustomer, contactPhone, bookableServices, currentExtraction, transcriptForExtraction,
+  failOpenContext, contextFor, conflictCheck, helpers, storedAvForCurrent, priorV2Valid, priorV2,
+}) {
+  const baseCurrentOptions = transcriptForExtraction === call.transcription ? failOpenContext : contextFor(transcriptForExtraction).options;
+  const ctx = CRP.buildFailOpenRoutingContext({
+    call, customer: linkedCustomer, contactPhone, extraction: currentExtraction,
+    failOpenEnabled: process.env.GATE_CALL_FAIL_OPEN_BOOKING === 'true',
+    unclearServiceAssessmentEnabled: process.env.GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT === 'true',
+    bookableServices,
+    ...(transcriptForExtraction !== call.transcription ? { transcript: transcriptForExtraction, extracted: null } : {}),
+  });
+  return routeForV2(
+    currentExtraction,
+    contactPhone,
+    helpers,
+    avVerdictForExtraction(storedAvForCurrent, priorV2Valid ? priorV2 : null, currentExtraction, helpers),
+    { ...baseCurrentOptions, knownCustomer: ctx.options.knownCustomer },
+    { ...conflictCheck, knownCaller: ctx.knownCaller, transcription: transcriptForExtraction },
+  );
+}
+
 async function replayCall(call, context) {
   const { helpers, CRP, db, scheduledColumns, includeValues, retranscribe, fixtureCaseByCallId } = context;
   const contactPhone = contactPhoneForCall(call, CRP);
@@ -1602,12 +1625,10 @@ async function replayCall(call, context) {
     }))
     ? storedAvUnwaived : storedAv;
   const currentRoute = currentExtraction
-    ? routeForV2(currentExtraction, contactPhone, helpers,
-      avVerdictForExtraction(storedAvForCurrent, priorV2Valid ? priorV2 : null, currentExtraction, helpers),
-      // A re-transcription rebuilds the WHOLE context (transcript and the commercial
-      // quote checker grounded in it), never just the text.
-      transcriptForExtraction === call.transcription ? failOpenContext : contextFor(transcriptForExtraction).options,
-      { ...conflictCheck, transcription: transcriptForExtraction })
+    ? routeCurrentCandidate(CRP, {
+      call, linkedCustomer, contactPhone, bookableServices, currentExtraction, transcriptForExtraction,
+      failOpenContext, contextFor, conflictCheck, helpers, storedAvForCurrent, priorV2Valid, priorV2,
+    })
     : { allowed: false, reason: current.status, flags: [] };
 
   const legacyFieldVariances = currentFlat ? compareFlatFields(legacyFlat, currentFlat, includeValues) : [];
