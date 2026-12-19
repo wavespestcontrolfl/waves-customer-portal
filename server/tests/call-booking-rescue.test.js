@@ -2,6 +2,7 @@
 
 const { composeAdminAlert } = require('../services/admin-alert-compose');
 const NotificationService = require('../services/notification-service');
+const watchdog = require('../services/call-booking-miss-watchdog');
 const {
   OFFICE_RESCUE_GRACE_MINUTES,
   RESCUE_BOOKING_PREFIX,
@@ -22,13 +23,23 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
     const call = { id: 'call-1', customer_id: 'cust-1' };
     const slot = { dateET: '2026-12-20', minutes: 17 * 60, service: 'Waves Assessment', name: 'Alex Sample' };
 
-    const resSpec = buildHeldRescueSpec(call, slot, { commercial: false, holdReason: 'the address is not confirmed', spokenSlot });
+    const resSpec = buildHeldRescueSpec(call, slot, {
+      commercial: false, holdReason: 'the address is not confirmed', spokenSlot, heldVisitStripEnabled: true,
+    });
     const resComposed = composeAdminAlert({ ...resSpec });
     expect(resComposed.headline).not.toMatch(/Alex|Sample|941|34210/);
     expect(resComposed.why).not.toMatch(/Alex|Sample|941|34210/);
     expect(resSpec.link).toBe('/admin/dispatch?tab=schedule&date=2026-12-20');
 
-    const commSpec = buildHeldRescueSpec(call, slot, { commercial: true, holdReason: 'a commercial job needs a quote first', spokenSlot });
+    const fallbackSpec = buildHeldRescueSpec(call, slot, {
+      commercial: false, holdReason: 'the address is not confirmed', spokenSlot, heldVisitStripEnabled: false,
+    });
+    expect(fallbackSpec.link).toBe('/admin/communications?tab=calls&callId=call-1');
+    expect(fallbackSpec.detail).not.toContain('dismiss if not booking');
+
+    const commSpec = buildHeldRescueSpec(call, slot, {
+      commercial: true, holdReason: 'a commercial job needs a quote first', spokenSlot, heldVisitStripEnabled: true,
+    });
     const commComposed = composeAdminAlert({ ...commSpec });
     expect(commComposed.headline).toContain('commercial');
     expect(commComposed.headline).not.toMatch(/Alex|Sample|941|34210/);
@@ -163,6 +174,143 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
       expect(updates[0].payload).not.toHaveProperty('updated_at');
       expect(openToCloserSpy).toHaveBeenCalled();
       expect(doneColsSpy).toHaveBeenCalled();
+    } finally {
+      openToCloserSpy.mockRestore();
+      doneColsSpy.mockRestore();
+    }
+  });
+
+  test('works with the real watchdog.classifyOpenBookingMiss Map contract, skips past slots, and keeps booked_other_day open until replacement bell exists', async () => {
+    const raised = [];
+    const deps = {
+      wd: watchdog,
+      callHoldReason: () => 'the address is not confirmed',
+      heldWaitStart: (c) => new Date(c.ended_at),
+      extractConfirmedSlot: (ex) => ex._slot || null,
+      clearingRow: () => false,
+      alreadyAlerted: jest.fn(async () => false),
+      spokenSlot,
+      raiseAdminAlert: jest.fn(async (_cat, spec, opts) => {
+        raised.push({ spec, opts });
+        return { id: `notif-${raised.length}` };
+      }),
+    };
+
+    const calls = [
+      // Past ET date (yesterday 2026-12-17 vs NOW 2026-12-18) must NOT ring a fresh alert
+      {
+        id: 'call-past',
+        customer_id: 'cust-1',
+        processing_status: 'processed',
+        created_at: '2026-12-18T15:00:00Z',
+        ended_at: '2026-12-18T15:02:00Z',
+        ai_extraction_enriched: { _slot: { dateET: '2026-12-17', minutes: 10 * 60, service: 'Waves Assessment' } },
+      },
+      // Cleared by a namesake account booking -> skipped without crashing on namesakes.get(call.id)
+      {
+        id: 'call-namesake-booked',
+        customer_id: 'cust-a',
+        processing_status: 'processed',
+        created_at: '2026-12-18T15:00:00Z',
+        ended_at: '2026-12-18T15:02:00Z',
+        ai_extraction_enriched: { _slot: { dateET: '2026-12-20', minutes: 17 * 60, service: 'Waves Assessment' } },
+      },
+      // Truly missed future slot -> alerts via real classifyOpenBookingMiss
+      {
+        id: 'call-real-miss',
+        customer_id: 'cust-miss',
+        processing_status: 'processed',
+        created_at: '2026-12-18T15:00:00Z',
+        ended_at: '2026-12-18T15:02:00Z',
+        ai_extraction_enriched: { _slot: { dateET: '2026-12-20', minutes: 17 * 60, service: 'Waves Assessment' } },
+      },
+    ];
+    const bookedRows = [{
+      id: 'visit-namesake',
+      customer_id: 'cust-b',
+      sched_date: '2026-12-20',
+      window_start: '17:00:00',
+      status: 'confirmed',
+      service_type: 'Waves Assessment',
+      created_at: '2026-12-18T15:05:00Z',
+    }];
+    const namesakes = new Map([['call-namesake-booked', new Set(['cust-b'])]]);
+
+    const alerted = await runHeldBookingRescuePass({ calls, bookedRows, namesakes, now: NOW, budget: 6, deps });
+    expect(alerted).toBe(1);
+    expect(raised.map((r) => r.opts.dedupeKey)).toEqual([`${RESCUE_BOOKING_PREFIX}call-real-miss`]);
+
+    // Real classifyOpenBookingMiss during close pass: booked_other_day MUST stay open without a replacement bell,
+    // then close once a call-booking-miss date-check replacement exists.
+    const updates = [];
+    const openToCloserSpy = jest.spyOn(NotificationService._private, 'openToCloser').mockImplementation((q) => q);
+    const doneColsSpy = jest.spyOn(NotificationService._private, 'doneColumns').mockImplementation(({ resolution }) => ({
+      done_at: NOW, done_by: 'call-booking-rescue', resolution,
+    }));
+    try {
+      const openRow = {
+        id: 'n-other-day',
+        created_at: '2026-12-18T15:10:00Z',
+        dedupe_key: `${RESCUE_BOOKING_PREFIX}call-wrong-day`,
+        call_log_id: 'call-wrong-day',
+        confirmed_date_et: '2026-12-20',
+        confirmed_minutes: '1020',
+      };
+      const callRow = {
+        id: 'call-wrong-day',
+        customer_id: 'cust-w',
+        created_at: '2026-12-18T15:00:00Z',
+        metadata: {},
+        ai_extraction_enriched: {
+          scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-20T17:00:00-05:00' },
+          service_request: { specific_service_name: 'Waves Assessment' },
+        },
+      };
+      const wrongDayVisit = [{
+        id: 'visit-wrong-day',
+        customer_id: 'cust-w',
+        sched_date: '2026-12-22',
+        window_start: '17:00:00',
+        status: 'confirmed',
+        service_type: 'Waves Assessment',
+        created_at: '2026-12-18T15:05:00Z',
+      }];
+      const makeCloseDb = (replacementRows) => {
+        let notifSelectCount = 0;
+        const d = (table) => {
+          const q = {
+            where() { return q; },
+            whereIn() { return q; },
+            whereNull() { return q; },
+            whereRaw() { return q; },
+            orWhereRaw() { return q; },
+            select() {
+              if (table === 'notifications') {
+                notifSelectCount += 1;
+                return Promise.resolve(notifSelectCount === 1 ? [openRow] : replacementRows);
+              }
+              if (table === 'call_log') return Promise.resolve([callRow]);
+              return Promise.resolve([]);
+            },
+            update(payload) { updates.push(payload); return Promise.resolve(1); },
+          };
+          return q;
+        };
+        d.raw = (s) => s;
+        return d;
+      };
+      const realWd = {
+        ...watchdog,
+        loadNamesakeAccounts: async () => ({ namesakes: new Map() }),
+        loadBookingRows: async () => wrongDayVisit,
+      };
+
+      expect(await closeResolvedCallBookingRescues({ db: makeCloseDb([]), now: NOW, wd: realWd })).toBe(0);
+      expect(updates).toHaveLength(0);
+
+      expect(await closeResolvedCallBookingRescues({ db: makeCloseDb([{ call_log_id: 'call-wrong-day' }]), now: NOW, wd: realWd })).toBe(1);
+      expect(updates).toHaveLength(1);
+      expect(updates[0].resolution).toBe('Replaced by a date check');
     } finally {
       openToCloserSpy.mockRestore();
       doneColsSpy.mockRestore();

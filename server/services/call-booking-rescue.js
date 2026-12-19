@@ -83,21 +83,31 @@ function isThirdPartyDraftEligible(call, wd) {
 
 // Lock-screen-safe copy: ZERO customer names, phone numbers, or street addresses
 // in action/why (only in authenticated detail + deep link).
-function buildHeldRescueSpec(call, slot, { commercial, holdReason, spokenSlot }) {
+function buildHeldRescueSpec(
+  call,
+  slot,
+  { commercial, holdReason, spokenSlot, heldVisitStripEnabled = process.env.GATE_CALL_HELD_VISIT === 'true' },
+) {
   const when = spokenSlot(slot.dateET, slot.minutes);
   const action = commercial ? 'confirm commercial call visit' : 'confirm held call booking';
   const why = commercial
     ? `Commercial visit discussed for ${when} needs staff confirmation.`
     : `Call promised ${when} but auto-booking held it for quick office confirmation.`;
+  const nextStep = heldVisitStripEnabled
+    ? 'Open Dispatch to confirm and book, or dismiss if not booking.'
+    : 'Open Communications > Calls to review the call and book the visit on Dispatch if still needed.';
   const detail = `${commercial ? 'Commercial call commitment' : 'Held confirmed call'} for ${slot.service || 'visit'} on ${when} ET. `
     + (holdReason ? `Hold reason: ${holdReason}. ` : '')
-    + 'Open Dispatch to confirm and book, or dismiss if not booking.';
+    + nextStep;
+  const link = heldVisitStripEnabled
+    ? `/admin/dispatch?tab=schedule&date=${encodeURIComponent(slot.dateET)}`
+    : `/admin/communications?tab=calls&callId=${encodeURIComponent(call.id)}`;
   return {
     area: 'Schedule',
     action,
     why,
     severity: 'needs-you',
-    link: `/admin/dispatch?tab=schedule&date=${encodeURIComponent(slot.dateET)}`,
+    link,
     subject: { type: 'call', id: call.id },
     doneWhen: 'visit_booked',
     who: 'person',
@@ -145,7 +155,7 @@ function slotFromNotificationRow(row, callRow, wd) {
 
 async function loadBookingCloseEvidence(db, bookingRows, wd) {
   const callIds = [...new Set(bookingRows.map((r) => r.call_log_id).filter(Boolean))];
-  if (!callIds.length) return { callMap: new Map(), bookedRows: [], namesakes: new Map() };
+  if (!callIds.length) return { callMap: new Map(), bookedRows: [], namesakes: new Map(), replacedCallIds: new Set() };
   const calls = await db('call_log').whereIn('id', callIds).select(
     'id', 'twilio_call_sid', 'recording_sid', 'customer_id', 'direction', 'created_at',
     'from_phone', 'to_phone', 'ai_extraction_enriched', 'metadata',
@@ -160,26 +170,39 @@ async function loadBookingCloseEvidence(db, bookingRows, wd) {
   }
   const { namesakes } = items.length ? await wd.loadNamesakeAccounts(items) : { namesakes: new Map() };
   const bookedRows = items.length ? await wd.loadBookingRows(items, namesakes) : [];
-  return { callMap, bookedRows, namesakes };
+  const replacementRows = await db('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereIn(db.raw("metadata->>'call_log_id'"), callIds.map(String))
+    .where((qb) => qb
+      .whereRaw("metadata->>'dedupeKey' LIKE 'call-booking-miss:%'")
+      .orWhereRaw("metadata->>'dedupeKey' LIKE 'call-booking-miss-date:%'"))
+    .select(db.raw("metadata->>'call_log_id' AS call_log_id"));
+  const replacedCallIds = new Set((replacementRows || []).map((r) => String(r.call_log_id)));
+  return { callMap, bookedRows, namesakes: namesakes || new Map(), replacedCallIds };
 }
 
-function resolveBookingRow(row, { callMap, bookedRows, namesakes }, now, wd) {
+function verdictResolution(cls, callLogId, replacedCallIds) {
+  if (cls.verdict === 'still_missed') return null;
+  const text = cls.closes?.[0]?.resolution;
+  if (cls.verdict === 'booked_other_day') {
+    return replacedCallIds?.has(String(callLogId)) ? (text || 'Replaced by a date check') : null;
+  }
+  return text || 'Appointment booked or closed';
+}
+
+function resolveBookingRow(row, { callMap, bookedRows, namesakes, replacedCallIds }, now, wd) {
   const call = callMap.get(String(row.call_log_id));
-  const meta = parseJson(call && call.metadata);
-  if (meta && meta.held_visit_dismissed) return 'Dismissed on Dispatch: not booking';
+  if (parseJson(call?.metadata)?.held_visit_dismissed) return 'Dismissed on Dispatch: not booking';
   const slot = call ? slotFromNotificationRow(row, call, wd) : null;
-  if (call && slot) {
+  if (slot) {
     const cls = wd.classifyOpenBookingMiss(call, slot, bookedRows, [{ id: row.id, created_at: row.created_at || now }], {
       now,
-      namesakes: namesakes.get(call.id),
+      namesakes: namesakes || new Map(),
     });
-    if (cls.verdict !== 'still_missed') {
-      return (cls.closes[0] && cls.closes[0].resolution) || 'Appointment booked or closed';
-    }
+    const res = verdictResolution(cls, row.call_log_id, replacedCallIds);
+    if (res) return res;
   }
-  const todayET = etDateString(now);
-  if (row.confirmed_date_et && row.confirmed_date_et < todayET) return 'Agreed day has passed';
-  return null;
+  return row.confirmed_date_et && row.confirmed_date_et < etDateString(now) ? 'Agreed day has passed' : null;
 }
 
 async function closeDraftRescueRows(db, draftRows) {
@@ -241,6 +264,7 @@ async function raiseRescueAlert({ spec, dedupeKey, metadata, raiseAlert = raiseA
 
 function selectDueHeldRescueCandidates(calls, now, deps) {
   const cutoff = new Date(now.getTime() - OFFICE_RESCUE_GRACE_MINUTES * 60 * 1000);
+  const todayET = etDateString(now);
   const due = [];
   for (const call of calls) {
     if (parseJson(call && call.metadata)?.voice_relay_sandbox === true) continue;
@@ -253,7 +277,7 @@ function selectDueHeldRescueCandidates(calls, now, deps) {
     const createdAt = call.created_at ? new Date(call.created_at) : null;
     if (!createdAt || deps.heldWaitStart(call, createdAt) > cutoff) continue;
     const slot = deps.extractConfirmedSlot(extraction);
-    if (!slot) continue;
+    if (!slot || slot.dateET < todayET) continue;
     due.push({ call, slot, holdReason, commercial });
   }
   return due;
@@ -272,11 +296,12 @@ async function loadHeldRescueEvidence(due, bookedRows, namesakes, deps) {
   return { bookedRows: effectiveBookedRows || [], namesakes: safeNamesakes };
 }
 
-async function shouldSkipHeldRescue(call, slot, bookedRows, sameName, dedupeKey, now, deps) {
+async function shouldSkipHeldRescue(call, slot, bookedRows, namesakes, dedupeKey, now, deps) {
+  const safeNamesakes = namesakes || new Map();
   if (deps.wd && typeof deps.wd.classifyOpenBookingMiss === 'function') {
-    const cls = deps.wd.classifyOpenBookingMiss(call, slot, bookedRows, [], { now, namesakes: sameName });
+    const cls = deps.wd.classifyOpenBookingMiss(call, slot, bookedRows, [], { now, namesakes: safeNamesakes });
     if (cls.verdict !== 'still_missed') return true;
-  } else if (deps.clearingRow(call, slot, bookedRows, sameName)) {
+  } else if (deps.clearingRow(call, slot, bookedRows, safeNamesakes.get(call.id))) {
     return true;
   }
   if (typeof deps.isCallHumanClosed === 'function' && await deps.isCallHumanClosed(call.id)) return true;
@@ -293,7 +318,7 @@ async function runHeldBookingRescuePass({ calls, bookedRows = null, namesakes = 
   for (const { call, slot, holdReason, commercial } of due) {
     if (alerted >= budget) break;
     const dedupeKey = `${RESCUE_BOOKING_PREFIX}${call.id}`;
-    if (await shouldSkipHeldRescue(call, slot, loaded.bookedRows, loaded.namesakes.get(call.id), dedupeKey, now, deps)) continue;
+    if (await shouldSkipHeldRescue(call, slot, loaded.bookedRows, loaded.namesakes, dedupeKey, now, deps)) continue;
     const spec = buildHeldRescueSpec(call, slot, { commercial, holdReason, spokenSlot: deps.spokenSlot });
     alerted += await raiseRescueAlert({
       spec,
