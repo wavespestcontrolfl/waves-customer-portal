@@ -7,7 +7,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import TechFieldShell from './TechFieldShell';
 import TechNavigationLock from './TechNavigationLock';
 
-vi.mock('./AddToHomeScreenHint', () => ({ default: () => null }));
 vi.mock('qrcode', () => ({
   default: { toDataURL: vi.fn().mockResolvedValue('data:image/png;base64,MOCKQR') },
 }));
