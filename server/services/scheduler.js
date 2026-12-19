@@ -1084,6 +1084,51 @@ async function runMondayLeadAndRiskyClaimTick() {
   }
 }
 
+let catcherRetiredOnProcess = false;
+async function runOutboundCommsCatcherCron() {
+  const catcher = require('./outbound-comms-catcher');
+  if (!catcher.trialActive()) {
+    if (!catcherRetiredOnProcess) {
+      try {
+        await catcher.retireCatcherIfInactive();
+        catcherRetiredOnProcess = true;
+      } catch (err) {
+        logger.warn(`Outbound comms catcher retire cleanup failed: ${err.message}`);
+      }
+    }
+    return;
+  }
+  catcherRetiredOnProcess = false;
+  const etHour = Number(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', hour: '2-digit', hour12: false,
+  }).format(new Date()));
+  if (etHour < 8 || etHour >= 20) return;
+  try {
+    await runExclusive('outbound-comms-catcher', async () => {
+      const result = await catcher.runOutboundCommsCatcher();
+      if (result && !result.skipped && result.issues > 0) {
+        logger.info(`Outbound comms catcher: ${result.issues} issue(s) across ${result.checked} auto message(s)`);
+      }
+    });
+  } catch (err) {
+    logger.error(`Outbound comms catcher failed: ${err.message}`);
+  }
+}
+
+async function runAppointmentRemindersAndCatcherTick() {
+  try {
+    await runExclusive('appointment-reminders', async () => {
+      const reminders = require('./appointment-reminders');
+      const scan = await reminders.checkAndSendReminders();
+      await reminders.sweepStaleCancellationClaims();
+      if (scan?.scanFailed) throw new Error('appointment-reminders: reminder scan failed');
+    });
+  } catch (err) {
+    logger.error(`Reminder check failed: ${err.message}`);
+  }
+  await runOutboundCommsCatcherCron();
+}
+
 async function runThreeMinuteInboxAndRescueTick() {
   try {
     await runExclusive('messenger-inbox', async () => {
@@ -5356,23 +5401,7 @@ function initScheduledJobs() {
   // =========================================================================
   // EVERY 15 MIN — Appointment reminders (72h, 24h) from appointment_reminders table
   // =========================================================================
-  cron.schedule('*/15 * * * *', async () => {
-    try {
-      await runExclusive('appointment-reminders', async () => {
-        const reminders = require('./appointment-reminders');
-        const scan = await reminders.checkAndSendReminders();
-        // Settle stale cancellation-notice leases (GATE_CANCEL_NOTICE_HOOK;
-        // no-op while the gate is off) — the durable half of the
-        // shared-writer cancellation-notice hook in job-status.js.
-        await reminders.sweepStaleCancellationClaims();
-        // After the later step ran: a failed main scan (not one customer's
-        // send) must reach job_health, which records only a throwing body.
-        if (scan?.scanFailed) throw new Error('appointment-reminders: reminder scan failed');
-      });
-    } catch (err) {
-      logger.error(`Reminder check failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('*/15 * * * *', runAppointmentRemindersAndCatcherTick, { timezone: 'America/New_York' });
 
   // =========================================================================
   // EVERY 5 MIN — Intelligence Bar cancel recovery (GATE_IB_CANCEL_WITH_EFFECTS follow-up). The bar's approved cancel
@@ -8171,12 +8200,14 @@ function initScheduledJobs() {
           logger.warn(`[email-digest] action section collection failed: ${e.message}`);
         }
 
+        const commsCatcherWeeklyLine = await require('./outbound-comms-catcher').collectMondayWeeklyLine();
+
         // Through NotificationService (not a raw insert) so the admin bell
         // policy chokepoint covers the digest; notifyAdmin never throws.
         await require('./notification-service').notifyAdmin(
           'email_digest',
           'Morning Email Digest',
-          `${emails.length} emails overnight. ${parts.join(', ')}.${actionSections.text} Check /admin/email for details.`,
+          `${emails.length} emails overnight. ${parts.join(', ')}.${actionSections.text}${commsCatcherWeeklyLine} Check /admin/email for details.`,
           {
             icon: '\uD83D\uDCE7',
             link: '/admin/email',
