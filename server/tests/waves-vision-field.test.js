@@ -98,6 +98,43 @@ describe('waves-vision-field Phase 1 helpers', () => {
     expect(res.lines.join(' ')).toMatch(/could not be read/i);
   });
 
+  test('buildCallbackPhotoAnchor ignores routine before photos on non-callback stops and redacts codes/phones from summaries', async () => {
+    const routineConn = makeFakeKnex({
+      scheduled_services: [
+        { id: 'visit-ok', customer_id: 'cust-2', status: 'completed', scheduled_date: '2026-12-01', service_record_id: 'rec-ok', notes: 'Quarterly exterior perimeter' },
+      ],
+      service_photos: [
+        { id: 'p-before', service_record_id: 'rec-ok', photo_type: 'before', caption: 'Front yard gate check' },
+      ],
+      scheduled_service_photo_staging: [],
+    });
+    const routine = await buildCallbackPhotoAnchor(routineConn, { id: 'visit-next', customer_id: 'cust-2' });
+    expect(routine.hasPriorCallback).toBe(false);
+
+    const sensitiveConn = makeFakeKnex({
+      scheduled_services: [
+        {
+          id: 'visit-cb', customer_id: 'cust-3', status: 'completed', scheduled_date: '2026-12-05',
+          visit_is_callback: true, service_record_id: 'rec-cb',
+          notes: 'Callback: gate code 4829# call 941-555-0199 ants near patio',
+        },
+        { id: 'visit-old', customer_id: 'cust-3', status: 'completed', scheduled_date: '2026-11-01', service_record_id: 'rec-old', notes: 'Routine visit' },
+      ],
+      service_photos: [
+        { id: 'p-cb', service_record_id: 'rec-cb', photo_type: 'issue', caption: 'Lockbox 7741 by rear door 941-555-0199' },
+        { id: 'p-unrelated', service_record_id: 'rec-old', photo_type: 'before', caption: 'Unrelated prior front lawn' },
+      ],
+      scheduled_service_photo_staging: [],
+    });
+    const sensitive = await buildCallbackPhotoAnchor(sensitiveConn, { id: 'visit-now', customer_id: 'cust-3' });
+    expect(sensitive.hasPriorCallback).toBe(true);
+    expect(sensitive.priorPhotos.map((p) => p.id)).toEqual(['p-cb']);
+    const joined = `${sensitive.lines.join(' ')} ${sensitive.priorPhotos[0].caption}`;
+    expect(joined).not.toContain('4829');
+    expect(joined).not.toContain('7741');
+    expect(joined).not.toContain('941-555-0199');
+  });
+
   test('listPovTrainingStandards returns only admin-tagged POV training entries', async () => {
     const conn = makeFakeKnex({
       audit_log: [

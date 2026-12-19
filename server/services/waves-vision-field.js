@@ -1,10 +1,14 @@
 /**
  * Waves Vision Phase 1 Field Shield & Training Helpers ($0/mo, read-only queries).
  */
+const { redactAccessCodes } = require('./context-aggregator');
+
 const CALLBACK_NOTE_RE = /\b(re-?service|callback|return visit|complaint|still seeing|issue)\b/i;
 const RESERVICE_KEY_RE = /re_?service|callback/i;
+const PHONE_RE = /\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/g;
 
 const cleanText = (raw, maxLen = 180) => String(raw || '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+const redactForVoice = (raw, maxLen = 140) => redactAccessCodes(String(raw || '').replace(/\s+/g, ' ').trim()).replace(PHONE_RE, '[redacted]').slice(0, maxLen);
 
 function dateLabel(val) {
   if (typeof val === 'string') return val.slice(0, 10);
@@ -42,14 +46,14 @@ async function fetchPriorIssuePhotos(conn, priorVisits) {
   return rows || [];
 }
 
-function formatCallbackAnchorResponse(callbackVisit, issuePhotos, hasAfterProof) {
+function formatCallbackAnchorResponse(callbackVisit, anchorPhotos, hasAfterProof) {
   const anchorDate = dateLabel(callbackVisit && callbackVisit.scheduled_date);
   const rawSummary = (callbackVisit && (callbackVisit.notes || callbackVisit.technician_notes))
-    || (issuePhotos[0] && issuePhotos[0].caption)
+    || (anchorPhotos[0] && anchorPhotos[0].caption)
     || 'Prior issue noted';
-  const summary = cleanText(rawSummary, 140);
-  const photoLine = issuePhotos.length
-    ? `${issuePhotos.length} prior photo(s) anchored — match that exact spot today.`
+  const summary = redactForVoice(rawSummary, 140);
+  const photoLine = anchorPhotos.length
+    ? `${anchorPhotos.length} prior photo(s) anchored — match that exact spot today.`
     : 'No prior photo attached; take a clear after-photo of the treated spot.';
   const afterLine = hasAfterProof
     ? 'Callback after-proof photo is staged for this stop.'
@@ -58,8 +62,8 @@ function formatCallbackAnchorResponse(callbackVisit, issuePhotos, hasAfterProof)
     hasPriorCallback: true,
     historyUnavailable: false,
     priorVisitDate: anchorDate,
-    priorPhotos: issuePhotos.map((p) => ({
-      id: p.id, photoType: p.photo_type, caption: cleanText(p.caption, 140), capturedAt: p.captured_at || null,
+    priorPhotos: anchorPhotos.map((p) => ({
+      id: p.id, photoType: p.photo_type, caption: redactForVoice(p.caption, 140), capturedAt: p.captured_at || null,
     })),
     requiresAfterPhotoWarning: !hasAfterProof,
     lines: [`Prior callback/issue${anchorDate ? ` (${anchorDate})` : ''}: ${summary}.`, photoLine, afterLine],
@@ -90,16 +94,20 @@ async function buildCallbackPhotoAnchor(conn, stop) {
         'service_records.technician_notes',
       )) || [];
 
-    const issuePhotos = await fetchPriorIssuePhotos(conn, priorVisits);
-    const callbackVisit = priorVisits.find((v) => isCallbackVisit(v, issuePhotos));
-    if (!callbackVisit && !issuePhotos.length) {
+    const allPhotos = await fetchPriorIssuePhotos(conn, priorVisits);
+    const callbackVisit = priorVisits.find((v) => isCallbackVisit(v, allPhotos));
+    const issueOnlyPhotos = allPhotos.filter((p) => p.photo_type === 'issue');
+    if (!callbackVisit && !issueOnlyPhotos.length) {
       return { hasPriorCallback: false, historyUnavailable: false, priorPhotos: [], requiresAfterPhotoWarning: false, lines: ['No prior callback or issue photos on file for this property.'] };
     }
+    const anchorPhotos = callbackVisit
+      ? allPhotos.filter((p) => p.service_record_id === callbackVisit.service_record_id)
+      : issueOnlyPhotos;
     const afterStaged = await conn('scheduled_service_photo_staging')
       .where({ scheduled_service_id: stop.id, photo_type: 'after' })
       .count('* as count')
       .first();
-    return formatCallbackAnchorResponse(callbackVisit, issuePhotos, Number(afterStaged && afterStaged.count) > 0);
+    return formatCallbackAnchorResponse(callbackVisit, anchorPhotos, Number(afterStaged && afterStaged.count) > 0);
   } catch {
     return {
       hasPriorCallback: false,

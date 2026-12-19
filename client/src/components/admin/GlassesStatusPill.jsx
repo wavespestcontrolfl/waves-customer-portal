@@ -170,7 +170,7 @@ function GlassesControlPopover({ status, busy, notice, activeStopId, canCapture,
     <div
       role="dialog"
       aria-label="Waves Vision controls"
-      className="fixed left-3 right-3 top-14 z-50 rounded-md border border-hairline border-zinc-200 bg-white p-3 text-14 text-zinc-900 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80"
+      className="fixed left-3 right-3 top-[calc(56px+env(safe-area-inset-top))] z-50 rounded-md border border-hairline border-zinc-200 bg-white p-3 text-14 text-zinc-900 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80"
     >
       <PopoverHeader status={status} busy={busy} onPair={() => runAction('Pair', pairGlasses)} />
       {notice && <div role="status" className={`mt-2 rounded border p-2 text-12 ${noticeClass}`}>{notice.text}</div>}
