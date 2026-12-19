@@ -13,6 +13,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const {
   buildCustomerFieldCandidates,
   stageCustomerFieldCandidates,
+  expireStaleCandidates,
   __resetForTests,
 } = require('../services/call-field-candidates');
 
@@ -99,9 +100,25 @@ function installDbStub(rows = [], { callLog = [] } = {}) {
     if (!data) throw new Error(`unexpected table ${table}`);
     const preds = [];
     const chain = {
-      where(a, b) {
-        if (typeof a === 'object') for (const [k, v] of Object.entries(a)) preds.push((r) => r[k] === v);
-        else preds.push((r) => r[a] === b);
+      where(a, b, c) {
+        if (typeof a === 'function') {
+          const orPreds = [];
+          a.call({
+            whereNull(col) { orPreds.push((r) => r[col] == null); return this; },
+            orWhere(col, op, val) { if (op === '<') orPreds.push((r) => r[col] != null && r[col] < val); return this; },
+          });
+          preds.push((r) => orPreds.some((p) => p(r)));
+        } else if (typeof a === 'object') {
+          for (const [k, v] of Object.entries(a)) preds.push((r) => r[k] === v);
+        } else if (b === '<') {
+          preds.push((r) => r[a] < c);
+        } else {
+          preds.push((r) => r[a] === b);
+        }
+        return chain;
+      },
+      whereNot(col, val) {
+        preds.push((r) => r[col] !== val);
         return chain;
       },
       forUpdate() { return chain; },
@@ -354,5 +371,181 @@ describe('round-21 evidence binding', () => {
     // the quote, and a stale routine quote must not suppress a genuine
     // correction.
     expect(data[0].evidence_quote).toBe('you spelled my last name wrong, it is Rodriguez');
+  });
+});
+
+describe('expireStaleCandidates (owner 2026-12-19)', () => {
+  test('expires only pending spoken candidates older than 14 days and never touches customers', async () => {
+    const now = new Date('2026-12-19T12:00:00Z');
+    const rows = [
+      { id: 'old-pending', status: 'pending', created_at: new Date('2026-12-01T00:00:00Z'), updated_at: new Date('2026-12-01T00:00:00Z') },
+      { id: 'refreshed-pending', status: 'pending', created_at: new Date('2026-12-01T00:00:00Z'), updated_at: new Date('2026-12-18T00:00:00Z') },
+      { id: 'fresh-pending', status: 'pending', created_at: new Date('2026-12-15T00:00:00Z'), updated_at: null },
+      { id: 'old-accepted', status: 'accepted', created_at: new Date('2026-11-01T00:00:00Z'), updated_at: new Date('2026-11-01T00:00:00Z') },
+    ];
+    const touched = [];
+    const fakeConn = (table) => {
+      touched.push(table);
+      const preds = [];
+      const chain = {
+        where(a, b, c) {
+          if (typeof a === 'function') {
+            const orPreds = [];
+            a.call({
+              whereNull(col) { orPreds.push((r) => r[col] == null); return this; },
+              orWhere(col, op, val) { if (op === '<') orPreds.push((r) => r[col] != null && r[col] < val); return this; },
+            });
+            preds.push((r) => orPreds.some((p) => p(r)));
+          } else if (typeof a === 'object') {
+            for (const [k, v] of Object.entries(a)) preds.push((r) => r[k] === v);
+          } else if (b === '<') {
+            preds.push((r) => r[a] < c);
+          }
+          return chain;
+        },
+        update(patch) {
+          let count = 0;
+          for (const r of rows) {
+            if (preds.every((p) => p(r))) {
+              Object.assign(r, patch);
+              count += 1;
+            }
+          }
+          return Promise.resolve(count);
+        },
+      };
+      return chain;
+    };
+    fakeConn.schema = { hasTable: async () => true };
+
+    const res = await expireStaleCandidates({ conn: fakeConn, maxAgeDays: 14, now });
+    expect(res).toEqual({ expired: 1 });
+    expect(touched).toEqual(['customer_field_candidates']);
+    expect(rows.find((r) => r.id === 'old-pending').status).toBe('expired');
+    expect(rows.find((r) => r.id === 'refreshed-pending').status).toBe('pending');
+    expect(rows.find((r) => r.id === 'fresh-pending').status).toBe('pending');
+    expect(rows.find((r) => r.id === 'old-accepted').status).toBe('accepted');
+  });
+
+  test('does not poison tableCache after a transient schema probe failure', async () => {
+    __resetForTests();
+    const db = require('../models/db');
+    const prevHasTable = db.schema.hasTable;
+    let calls = 0;
+    db.schema.hasTable = jest.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('transient DB outage');
+      return true;
+    });
+    const rows = [{ id: 'old-1', status: 'pending', created_at: new Date('2026-12-01T00:00:00Z') }];
+    const data = installDbStub(rows);
+    try {
+      const first = await expireStaleCandidates({ maxAgeDays: 14, now: new Date('2026-12-19T12:00:00Z') });
+      expect(first).toEqual({ expired: 0 });
+      const second = await expireStaleCandidates({ maxAgeDays: 14, now: new Date('2026-12-19T12:00:00Z') });
+      expect(second.expired).toBeGreaterThanOrEqual(0);
+      expect(calls).toBe(2);
+      expect(Array.isArray(data)).toBe(true);
+    } finally {
+      db.schema.hasTable = prevHasTable;
+      __resetForTests();
+    }
+  });
+
+  test('stages a fresh candidate when concurrent expiry wins between pending lookup and refresh', async () => {
+    const CALL_ID = '11111111-1111-4111-8111-111111111111';
+    const CUSTOMER_ID = '22222222-2222-4222-8222-222222222222';
+    const data = installDbStub(
+      [{
+        id: 'cand-expired-mid-race',
+        call_log_id: CALL_ID,
+        customer_id: CUSTOMER_ID,
+        field_name: 'last_name',
+        final_recommended_value: 'Rodriguez',
+        source: 'gemini_v2',
+        status: 'pending',
+        evidence_quote: 'old quote',
+        confidence: '0.6',
+      }],
+      { callLog: [{ id: CALL_ID, processing_token: 'owner-token' }] },
+    );
+    // Simulate expireStaleCandidates flipping the row to 'expired' right as the
+    // refresh transaction begins.
+    const db = require('../models/db');
+    const prevTx = db.transaction;
+    db.transaction = async (fn) => {
+      data[0].status = 'expired';
+      return fn(db);
+    };
+    try {
+      const res = await stageCustomerFieldCandidates({
+        callId: CALL_ID,
+        customerId: CUSTOMER_ID,
+        extraction: {},
+        procToken: 'owner-token',
+        v2Extraction: validV2Extraction({
+          caller: { name_full: null, first_name: null, email: null, phone_e164: null },
+          property: { service_address: null },
+          service_request: { primary_service_category: null },
+          evidence: [{ field_path: '/caller/last_name', quote: 'fresh quote Rodriguez', speaker: 'caller' }],
+        }),
+      });
+      expect(res.staged).toBe(1);
+      expect(res.stagedIds).toHaveLength(1);
+      expect(res.stagedIds[0]).not.toBe('cand-expired-mid-race');
+      expect(data.find((r) => r.id === res.stagedIds[0])?.status).toBe('pending');
+    } finally {
+      db.transaction = prevTx;
+    }
+  });
+
+  test('refreshes updated_at on an identical pending candidate match so expiry cannot drop it', async () => {
+    const CALL_ID = '11111111-1111-4111-8111-111111111111';
+    const CUSTOMER_ID = '22222222-2222-4222-8222-222222222222';
+    const oldTs = new Date('2026-12-01T00:00:00Z');
+    const now = new Date('2026-12-19T12:00:00Z');
+    const db = require('../models/db');
+    const prevNow = db.fn.now;
+    db.fn.now = () => now;
+    const data = installDbStub(
+      [{
+        id: 'cand-old-same',
+        call_log_id: CALL_ID,
+        customer_id: CUSTOMER_ID,
+        field_name: 'last_name',
+        final_recommended_value: 'Rodriguez',
+        source: 'gemini_v2',
+        status: 'pending',
+        evidence_quote: 'same quote',
+        confidence: '0.9',
+        created_at: oldTs,
+        updated_at: oldTs,
+      }],
+      { callLog: [{ id: CALL_ID, processing_token: 'owner-token' }] },
+    );
+    try {
+      const res = await stageCustomerFieldCandidates({
+        callId: CALL_ID,
+        customerId: CUSTOMER_ID,
+        extraction: {},
+        procToken: 'owner-token',
+        v2Extraction: validV2Extraction({
+          caller: { name_full: null, first_name: null, email: null, phone_e164: null },
+          property: { service_address: null },
+          service_request: { primary_service_category: null },
+          confidence: { caller_identity: 0.9 },
+          evidence: [{ field_path: '/caller/last_name', quote: 'same quote', speaker: 'caller' }],
+        }),
+      });
+      expect(res.staged).toBe(0);
+      expect(res.stagedIds).toEqual(['cand-old-same']);
+      expect(data[0].updated_at).toEqual(now);
+
+      const swept = await expireStaleCandidates({ maxAgeDays: 14, now });
+      expect(swept).toEqual({ expired: 0 });
+      expect(data[0].status).toBe('pending');
+    } finally {
+      db.fn.now = prevNow;
+    }
   });
 });

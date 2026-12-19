@@ -544,6 +544,7 @@ describe('fail-closed allowlist — cards other code reads as state are NEVER sw
   // 2026-11-09 reader audit in triage-auto-resolve.js).
   const stateCodes = [
     'cancellation_request', 'after_hours_emergency',
+    'prior_complaint_unresolved',
     'auto_booking_skipped_after_approval', 'existing_appointment_same_date',
     'ambiguous_existing_appointment', 'outbound_booking_review',
     'attached_booking_followup_unbooked', 'on_file_house_number_conflict',
@@ -584,6 +585,18 @@ describe('fail-closed allowlist — cards other code reads as state are NEVER sw
     expect(QUIET_AGE_CODES.has(code)).toBe(false);
     expect(classifyTriageItem(item({ reason_code: code, created_at: OLD_31D, updated_at: OLD_31D }), noBookings, { now: NOW })).toBeNull();
     expect(classifyTriageItem(item({ reason_code: code, severity: 'blocking', created_at: OLD_31D, updated_at: OLD_31D }), noBookings, { now: NOW })).toBeNull();
+  });
+
+  test('commercial_requires_quote stays open when blocking, while advisory still quiet-ages after 7d', () => {
+    expect(QUIET_AGE_CODES.has('commercial_requires_quote')).toBe(false);
+    expect(classifyTriageItem(
+      item({ reason_code: 'commercial_requires_quote', severity: 'blocking', created_at: OLD_31D, updated_at: OLD_31D }),
+      noBookings, { now: NOW },
+    )).toBeNull();
+    expect(classifyTriageItem(
+      item({ reason_code: 'commercial_requires_quote', severity: 'advisory', created_at: OLD_31D, updated_at: OLD_31D }),
+      noBookings, { now: NOW },
+    )).toEqual({ action: 'dismiss', rule: 'quiet_aged' });
   });
 
   test('a created booking does NOT clear cancellation/coordination transition requests', () => {

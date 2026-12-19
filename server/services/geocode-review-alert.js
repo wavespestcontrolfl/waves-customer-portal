@@ -70,6 +70,14 @@ function visitHasUsablePin(r) {
     || hasValidCoordPair(r.customer_lat, r.customer_lng);
 }
 
+function visitWindowEntryIso(r) {
+  const dateStr = dateOnlyString(r.scheduled_date);
+  if (!validDateOnly(dateStr)) return null;
+  const hm = typeof r.window_start === 'string' && /^\d{2}:\d{2}/.test(r.window_start) ? r.window_start.slice(0, 5) : '00:00';
+  const startMs = parseETDateTime(`${dateStr}T${hm}`).getTime();
+  return Number.isFinite(startMs) ? new Date(startMs - BOOKED_LOOKAHEAD_DAYS * 86400000).toISOString() : null;
+}
+
 function isWithinNext72Hours(r, nowDate) {
   const dateStr = dateOnlyString(r.scheduled_date);
   if (!validDateOnly(dateStr)) return false;
@@ -147,6 +155,7 @@ async function loadUnpinnedUpcomingBookedVisits(conn = db, nowDate = new Date())
       scheduledDate: dateOnlyString(r.scheduled_date) || '',
       serviceType: r.service_type || 'Scheduled service',
       createdAt: r.created_at || null,
+      windowEntryAt: visitWindowEntryIso(r),
     });
     if (unpinned.length >= 200) break;
   }
