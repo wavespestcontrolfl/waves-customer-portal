@@ -13,11 +13,12 @@ const defaultDb = require('../models/db');
 const { etDateString, etParts, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { zipToCity, ZIP_TO_CITY } = require('../utils/zip-to-city');
 const { CITY_TO_LOCATION } = require('../config/locations');
-const { applyAssignable, absentTechDays } = require('./technician-eligibility');
+const { applyAssignable, absentTechDays, loadTechShifts } = require('./technician-eligibility');
+const { techWorkDaysLive } = require('../config/feature-gates');
 const { getBlackoutDates } = require('./scheduling/blackout-dates');
 const { normalizeRampMinutes } = require('./scheduling/tech-ramp');
 const { ASSESSMENT_SERVICE_KEY, isAssessmentServiceType, isAssessmentVisit } = require('./assessment-booking');
-const { isExcludedLocality, isExcludedZip, normalizeLocality } = require('./excluded-localities');
+const { isExcludedLocality, isExcludedZip, sharedZipNeedsCity, normalizeLocality } = require('./excluded-localities');
 const { applyOpenLeadPredicate } = require('./lead-statuses');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { deliveredTexts } = require('./messaging/auto-text-holds');
@@ -66,12 +67,13 @@ function normalizeAreaTown(city, zip) {
   if ((rawCity && isExcludedLocality(rawCity)) || (cleanZip && isExcludedZip(cleanZip))) {
     return null;
   }
-  const zipCity = cleanZip ? zipToCity(cleanZip) : '';
-  const candidate = rawCity || zipCity || '';
+  if (cleanZip && sharedZipNeedsCity(rawCity, cleanZip, { trustInferred: false })) {
+    return null;
+  }
+  const candidate = rawCity || (cleanZip ? zipToCity(cleanZip) : '');
   if (!candidate) return null;
   const norm = normalizeLocality(candidate);
-  if (isExcludedLocality(norm)) return null;
-  if (!SERVED_TOWN_SET.has(norm) && !zipCity) return null;
+  if (isExcludedLocality(norm) || !SERVED_TOWN_SET.has(norm)) return null;
   return candidate.toLowerCase().replace(/\s+/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
@@ -108,26 +110,50 @@ function shiftStopsForDay(dateStr, { todayET, nowMinET, startMin, endMin, minute
   return fullShiftStops;
 }
 
-function countTechCapacityStops(tech, dates, { absentDays = new Set(), blackoutDates = new Set(), now = null } = {}) {
-  const workDays = parseWorkDays(tech.work_days);
-  const { startMin, endMin } = parseShiftBoundsMinutes(tech.shift_start, tech.shift_end);
+function resolveDayShiftBounds(tech, dateStr, shiftOf) {
+  if (typeof shiftOf === 'function') {
+    const shift = shiftOf(tech.id, dateStr);
+    if (shift && Number.isFinite(shift.startMin) && Number.isFinite(shift.endMin) && shift.endMin > shift.startMin) {
+      return { startMin: shift.startMin, endMin: shift.endMin };
+    }
+    return { startMin: DEFAULT_SHIFT_START_MIN, endMin: DEFAULT_SHIFT_END_MIN };
+  }
+  return parseShiftBoundsMinutes(tech.shift_start, tech.shift_end);
+}
+
+function effectiveWorkDays(tech, opts) {
+  if (opts.workDaysGated && !opts.workDaysLive) return new Set(DEFAULT_WORK_DAYS);
+  return parseWorkDays(tech.work_days);
+}
+
+function nowEtContext(now) {
+  if (!now) return { todayET: null, nowMinET: null };
+  const parts = etParts(now);
+  return { todayET: etDateString(now), nowMinET: parts.hour * 60 + parts.minute };
+}
+
+function countTechCapacityStops(tech, dates, options) {
+  const opts = options || {};
+  const absentDays = opts.absentDays || new Set();
+  const blackoutDates = opts.blackoutDates || new Set();
+  const workDays = effectiveWorkDays(tech, opts);
   const rampExtra = normalizeRampMinutes(tech.ramp_extra_minutes);
   const minutesPerStop = BASE_MINUTES_PER_STOP + rampExtra;
-  const fullShiftStops = Math.max(1, Math.floor((endMin - startMin) / minutesPerStop));
-  const todayET = now ? etDateString(now) : null;
-  const nowParts = now ? etParts(now) : null;
-  const nowMinET = nowParts ? (nowParts.hour * 60 + nowParts.minute) : null;
-  const dayOpts = { todayET, nowMinET, startMin, endMin, minutesPerStop, fullShiftStops };
+  const { todayET, nowMinET } = nowEtContext(opts.now);
 
   let workingDays = 0;
   let plannedStops = 0;
+  let dailyStops = Math.max(1, Math.floor((DEFAULT_SHIFT_END_MIN - DEFAULT_SHIFT_START_MIN) / minutesPerStop));
   for (const dateStr of dates) {
     if (blackoutDates.has(dateStr) || absentDays.has(`${tech.id}:${dateStr}`)) continue;
     if (!workDays.has(parseETDateTime(`${dateStr}T12:00:00`).getDay())) continue;
+    const { startMin, endMin } = resolveDayShiftBounds(tech, dateStr, opts.shiftOf);
+    const fullShiftStops = Math.max(1, Math.floor((endMin - startMin) / minutesPerStop));
+    dailyStops = fullShiftStops;
     workingDays += 1;
-    plannedStops += shiftStopsForDay(dateStr, dayOpts);
+    plannedStops += shiftStopsForDay(dateStr, { todayET, nowMinET, startMin, endMin, minutesPerStop, fullShiftStops });
   }
-  return { workingDays, dailyStops: fullShiftStops, plannedStops, rampExtraMinutes: rampExtra };
+  return { workingDays, dailyStops, plannedStops, rampExtraMinutes: rampExtra };
 }
 
 function classifyTownPriority({ paidLeads, assessmentLeads, totalOpenStops }) {
@@ -143,12 +169,12 @@ function getOrCreateTown(towns, name) {
   return towns.get(name);
 }
 
-// Collapse grouped co-visits (same visit_id or rides_parent_id) into one physical stop.
+// Collapse grouped same-visit co-visits (same visit_id) into one physical stop.
 // If any row in the physical stop is paid, the physical stop counts as paid (never double-counted).
 function collapsePhysicalStops(visits) {
   const byStop = new Map();
   for (const v of visits) {
-    const key = v.visit_id ? `v:${v.visit_id}` : (v.rides_parent_id ? `r:${v.rides_parent_id}` : `id:${v.id}`);
+    const key = v.visit_id ? `v:${v.visit_id}` : `id:${v.id}`;
     const isAssess = isAssessmentService(v.service_type, v.service_key_snapshot, v.catalog_service_key || v.catalog_service_name ? v : null);
     const prev = byStop.get(key);
     if (!prev) {
@@ -190,18 +216,43 @@ function summarizeBookedVisits(visits, towns, todayET) {
   return { visitsByTech, totalPaidStops, totalAssessmentStops, totalBookedStops: totalPaidStops + totalAssessmentStops };
 }
 
-function buildAreaCapacityReport({
-  techs = [], visits = [], openLeads = [], dates = [],
-  absentDays = new Set(), blackoutDates = new Set(), now = null,
-}) {
+function tallyOpenLeadsByTown(openLeads, towns) {
+  for (const lead of openLeads) {
+    const townName = normalizeAreaTown(lead.city, lead.zip);
+    if (!townName) continue;
+    const entry = getOrCreateTown(towns, townName);
+    if (isAssessmentService(lead.service_interest, lead.service_key)) entry.assessmentLeads += 1;
+    else entry.paidLeads += 1;
+  }
+}
+
+function sortAreaRows(towns, totalOpenStops) {
+  return [...towns.values()]
+    .map((a) => ({
+      ...a,
+      totalUnbookedLeads: a.paidLeads + a.assessmentLeads,
+      priority: classifyTownPriority({ paidLeads: a.paidLeads, assessmentLeads: a.assessmentLeads, totalOpenStops }),
+    }))
+    .sort((a, b) => (b.paidLeads - a.paidLeads)
+      || (b.assessmentLeads - a.assessmentLeads)
+      || ((b.bookedPaid + b.bookedAssessments) - (a.bookedPaid + a.bookedAssessments))
+      || a.town.localeCompare(b.town));
+}
+
+function buildAreaCapacityReport(input) {
+  const opts = input || {};
+  const techs = opts.techs || [];
+  const visits = opts.visits || [];
+  const openLeads = opts.openLeads || [];
+  const dates = opts.dates || [];
   const towns = new Map();
-  const todayET = now ? etDateString(now) : null;
+  const todayET = opts.now ? etDateString(opts.now) : null;
   const { visitsByTech, totalPaidStops, totalAssessmentStops, totalBookedStops } = summarizeBookedVisits(visits, towns, todayET);
 
   let totalPlannedStops = 0;
   let totalOpenStops = 0;
   const techSummaries = techs.map((tech) => {
-    const cap = countTechCapacityStops(tech, dates, { absentDays, blackoutDates, now });
+    const cap = countTechCapacityStops(tech, dates, opts);
     const booked = visitsByTech.get(String(tech.id)) || { paid: 0, assessments: 0, remainingBooked: 0 };
     const openStops = Math.max(0, cap.plannedStops - booked.remainingBooked);
     totalPlannedStops += cap.plannedStops;
@@ -218,24 +269,8 @@ function buildAreaCapacityReport({
     };
   });
 
-  for (const lead of openLeads) {
-    const townName = normalizeAreaTown(lead.city, lead.zip);
-    if (!townName) continue;
-    const entry = getOrCreateTown(towns, townName);
-    if (isAssessmentService(lead.service_interest, lead.service_key)) entry.assessmentLeads += 1;
-    else entry.paidLeads += 1;
-  }
-
-  const areas = [...towns.values()]
-    .map((a) => ({
-      ...a,
-      totalUnbookedLeads: a.paidLeads + a.assessmentLeads,
-      priority: classifyTownPriority({ paidLeads: a.paidLeads, assessmentLeads: a.assessmentLeads, totalOpenStops }),
-    }))
-    .sort((a, b) => (b.paidLeads - a.paidLeads)
-      || (b.assessmentLeads - a.assessmentLeads)
-      || ((b.bookedPaid + b.bookedAssessments) - (a.bookedPaid + a.bookedAssessments))
-      || a.town.localeCompare(b.town));
+  tallyOpenLeadsByTown(openLeads, towns);
+  const areas = sortAreaRows(towns, totalOpenStops);
 
   return {
     windowStartDate: dates[0] || null,
@@ -369,7 +404,7 @@ async function loadAreaCapacityInputs(db, now, days) {
     .select('id', 'name', 'work_days', 'shift_start', 'shift_end', 'ramp_extra_minutes');
   const techIds = techs.map((t) => t.id);
 
-  const [visits, openLeads, absentDays, blackoutDates] = await Promise.all([
+  const [visits, openLeads, absentDays, blackoutDates, shiftOf] = await Promise.all([
     db('scheduled_services as ss')
       .leftJoin('customers as c', 'c.id', 'ss.customer_id')
       .leftJoin('services as s', 's.id', 'ss.service_id')
@@ -377,7 +412,7 @@ async function loadAreaCapacityInputs(db, now, days) {
       .where('ss.scheduled_date', '<=', endDate)
       .whereIn('ss.status', OCCUPIED_VISIT_STATUSES)
       .select(
-        'ss.id', 'ss.visit_id', 'ss.rides_parent_id', 'ss.status', 'ss.scheduled_date',
+        'ss.id', 'ss.visit_id', 'ss.status', 'ss.scheduled_date',
         'ss.technician_id', 'ss.service_type', 'ss.service_key_snapshot',
         's.service_key as catalog_service_key', 's.name as catalog_service_name',
         'ss.service_address_city', 'ss.service_address_zip',
@@ -395,8 +430,9 @@ async function loadAreaCapacityInputs(db, now, days) {
       .select('l.id', 'l.city', 'l.zip', 'l.service_interest', 'l.service_key'),
     techIds.length ? absentTechDays(db, { dateFrom: startDate, dateTo: endDate, technicianIds: techIds }) : Promise.resolve(new Set()),
     getBlackoutDates(startDate, endDate, db, { strict: false }),
+    techIds.length ? loadTechShifts(db, { technicianIds: techIds, now }) : Promise.resolve(() => null),
   ]);
-  return { techs, visits, openLeads, dates, absentDays, blackoutDates, now };
+  return { techs, visits, openLeads, dates, absentDays, blackoutDates, shiftOf, workDaysGated: true, workDaysLive: techWorkDaysLive(), now };
 }
 
 async function loadPromiseLedgerInputs(db, now, days) {

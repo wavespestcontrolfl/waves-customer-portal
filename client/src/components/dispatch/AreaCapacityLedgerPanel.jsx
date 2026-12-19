@@ -40,10 +40,16 @@ function PriorityTag({ priority }) {
 
 function PromiseLedgerSection({ ledger }) {
   if (!ledger) return null;
+  const pending = Number(ledger.pendingWithin15m || 0);
+  const settledLeads = Math.max(0, Number(ledger.totalQualifiedLeads || 0) - pending);
+  const pendingNote = pending > 0 ? ` · ${pending} pending` : '';
   const medianNote = ledger.medianMinutes != null ? ` · median ${ledger.medianMinutes}m` : '';
-  const summary = ledger.promisePct == null
-    ? 'No qualified inbound leads in window'
-    : `${ledger.promisePct}% within 15 min (${ledger.promisedWithin15m}/${ledger.totalQualifiedLeads})${medianNote}`;
+  let summary = 'No qualified inbound leads in window';
+  if (ledger.promisePct != null) {
+    summary = `${ledger.promisePct}% within 15 min (${ledger.promisedWithin15m}/${settledLeads})${pendingNote}${medianNote}`;
+  } else if (pending > 0) {
+    summary = `${pending} lead${pending === 1 ? '' : 's'} still inside 15-min window`;
+  }
   return (
     <section className="rounded-lg border border-zinc-200 bg-white p-4 space-y-3" data-testid="promise-ledger-card">
       <div className="flex flex-wrap items-baseline justify-between gap-2">

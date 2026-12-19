@@ -106,6 +106,30 @@ const SHELL_HEIGHT_CLASS = {
 const innerActiveTabFor = (topTab) =>
   topTab === TABS.SCHEDULE ? "board" : topTab;
 
+function DispatchTabContent({ tab, handleOpenCloseout, setOpenCreateHandler }) {
+  if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
+  if (tab === TABS.CAPACITY) {
+    return (
+      <div className="p-4">
+        <AreaCapacityLedgerPanel />
+      </div>
+    );
+  }
+  if (tab === TABS.SCORECARD) {
+    return (
+      <div className="p-4">
+        <DayScorecardPanel />
+      </div>
+    );
+  }
+  return (
+    <DispatchPageV2
+      activeTab={innerActiveTabFor(tab)}
+      setOpenCreateHandler={setOpenCreateHandler}
+    />
+  );
+}
+
 export default function AdminDispatchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const verifiedRole = useOutletContext()?.user?.role || getAdminUser()?.role;
@@ -230,22 +254,11 @@ export default function AdminDispatchPage() {
               </div>
             }
           >
-            {tab === TABS.BOARD ? (
-              <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />
-            ) : tab === TABS.CAPACITY ? (
-              <div className="p-4">
-                <AreaCapacityLedgerPanel />
-              </div>
-            ) : tab === TABS.SCORECARD ? (
-              <div className="p-4">
-                <DayScorecardPanel />
-              </div>
-            ) : (
-              <DispatchPageV2
-                activeTab={innerActiveTabFor(tab)}
-                setOpenCreateHandler={setOpenCreateHandler}
-              />
-            )}
+            <DispatchTabContent
+              tab={tab}
+              handleOpenCloseout={handleOpenCloseout}
+              setOpenCreateHandler={setOpenCreateHandler}
+            />
           </Suspense>
         )}
       </div>{" "}

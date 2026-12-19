@@ -11,7 +11,8 @@ const SAMPLE_PAYLOAD = {
   promiseLedger: {
     fromDate: '2026-12-12',
     toDate: '2026-12-19',
-    totalQualifiedLeads: 10,
+    totalQualifiedLeads: 11,
+    pendingWithin15m: 1,
     promisedWithin15m: 8,
     promisePct: 80,
     bookedWithin15m: 4,
@@ -52,7 +53,7 @@ describe('AreaCapacityLedgerPanel', () => {
     render(<AreaCapacityLedgerPanel />);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
-    expect(screen.getByTestId('promise-ledger-rate')).toHaveTextContent('80% within 15 min (8/10) · median 4.5m');
+    expect(screen.getByTestId('promise-ledger-rate')).toHaveTextContent('80% within 15 min (8/10) · 1 pending · median 4.5m');
     expect(screen.getByTestId('ledger-booked-15m')).toHaveTextContent('4');
     expect(screen.getByTestId('capacity-summary-totals')).toHaveTextContent('54 open stops · 26 paid booked · 4 assessments');
     expect(screen.getByTestId('tech-capacity-grid')).toHaveTextContent('+20m ramp');

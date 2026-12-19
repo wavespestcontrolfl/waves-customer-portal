@@ -21,6 +21,9 @@ describe('Phase 2b: Matt Area-Capacity View & Weekly 15-Minute Promise Ledger', 
     expect(normalizeAreaTown('Miami', '33101')).toBeNull();
     expect(normalizeAreaTown('Miami', '')).toBeNull();
     expect(normalizeAreaTown('', '33570')).toBeNull();
+    // Shared/border ZIP 33982 without explicit served town must not blindly pass via zipToCity
+    expect(normalizeAreaTown('', '33982')).toBeNull();
+    expect(normalizeAreaTown('Unknown', '34210')).toBeNull();
   });
 
   test('never misclassifies paid WDO inspection as a free Waves Assessment, collapses co-visits, and respects absences/blackouts', () => {
