@@ -2052,6 +2052,20 @@ export default function BankingPage() {
     loadStats();
     setCashRefresh((n) => n + 1);
   };
+  const handleSectionChange = (nextTab) => {
+    if (nextTab === tab) return;
+    setTab(nextTab);
+    document.getElementById("admin-main")?.scrollTo({ top: 0, behavior: "instant" });
+  };
+  const standardPayout = {
+    label: "Standard Payout",
+    icon: Clock3,
+    onClick: (event) => {
+      event.currentTarget.focus({ preventScroll: true });
+      setPayoutModalMethod("standard");
+    },
+    disabled: balanceError || !available || available <= 0,
+  };
   return (
     <UiSurface
       density="comfortable"
@@ -2062,25 +2076,14 @@ export default function BankingPage() {
         icon={Landmark}
         sections={nav.sections}
         activeKey={tab}
-        onSectionChange={setTab}
-        action={{
-          label: "Standard Payout",
-          icon: Clock3,
-          onClick: (event) => {
-            event.currentTarget.focus({ preventScroll: true });
-            setPayoutModalMethod("standard");
-          },
-          disabled: balanceError || !available || available <= 0,
-        }}
+        onSectionChange={handleSectionChange}
+        action={tab === "payouts" && standardPayout}
         navGridClassName={nav.grid}
         variant="workspace"
       />
-      {/* Hero balance — Stripe account label, big balance, payout actions */}
-      <div
-        style={{
-          marginBottom: 32,
-        }}
-      >
+      {/* Keep Cash today mounted so tab switches do not request fresh bank balances. */}
+      <div hidden={tab !== "payouts"}>
+        <div style={{ marginBottom: 32 }}>
         <a
           className={buttonStyles({ density: "comfortable", variant: "ghost" })}
           href="https://dashboard.stripe.com/payouts"
@@ -2159,24 +2162,17 @@ export default function BankingPage() {
           }}
         >
           <Button
-            onClick={(event) => {
-              event.currentTarget.focus({
-                preventScroll: true,
-              });
-              setPayoutModalMethod("standard");
-            }}
-            disabled={balanceError || !available || available <= 0}
+            onClick={standardPayout.onClick}
+            disabled={standardPayout.disabled}
             type="button"
             variant="primary"
             className="min-w-11"
           >
-            Standard Payout
+            {standardPayout.label}
           </Button>{" "}
           <Button
             onClick={(event) => {
-              event.currentTarget.focus({
-                preventScroll: true,
-              });
+              event.currentTarget.focus({ preventScroll: true });
               setPayoutModalMethod("instant");
             }}
             disabled={!instantPayoutAvailable}
@@ -2214,6 +2210,7 @@ export default function BankingPage() {
           Could not load deposit totals.
         </ActionFeedback>
       )}
+      </div>
       {tab === "payouts" && <PayoutsTab />}
       {tab === "cashflow" && <CashFlowTab />}
       {tab === "reconciliation" && <ReconciliationTab />}

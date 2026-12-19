@@ -762,6 +762,32 @@ describe("Banking: Cash today card", () => {
     totals: { bank_usd: 1250.5, owed_usd: 400, in_transit_usd: 300 },
   };
 
+  it("shows the selected section above the fold by keeping the cash summary and payout controls on Payouts", async () => {
+    const cashKey = "GET /api/admin/banking/cash-today";
+    overrides.set(cashKey, () => response(cashToday));
+    const scrollTo = vi.fn();
+    render(
+      <MemoryRouter>
+        <main id="admin-main" ref={(el) => { if (el) el.scrollTo = scrollTo; }}>
+          <BankingPage />
+        </main>
+      </MemoryRouter>,
+    );
+    const nav = within(screen.getByRole("navigation", { name: "Banking section" }));
+    const summary = await screen.findByText("Cash today");
+    expect(summary).toBeVisible();
+    fireEvent.click(nav.getByRole("button", { name: "Cashflow" }));
+    expect(await screen.findByText("Revenue In")).toBeVisible();
+    expect(summary).not.toBeVisible();
+    expect(screen.queryAllByRole("button", { name: /^(Standard|Instant) Payout$/ })).toHaveLength(0);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
+
+    fireEvent.click(nav.getByRole("button", { name: "Payouts" }));
+    expect(summary).toBeVisible();
+    expect(screen.getByRole("button", { name: "Instant Payout" })).toBeVisible();
+    expect(requests.filter((r) => r.key === cashKey)).toHaveLength(1);
+  });
+
   it("shows balances, the Stripe parts, the total and the muted lines", async () => {
     overrides.set("GET /api/admin/banking/cash-today", () => response(cashToday));
     open(BankingPage);
