@@ -94,13 +94,18 @@ describe('tech estimate price raises — permissions & strict upward-only valida
         { req: TECH_ALLOWED, keys: ['PEST'], PriceRefusal },
       )).toThrow(/only raise a price/i);
 
-      // Zero or negative raiseAmount is refused.
-      for (const bad of [0, -15, 'abc', NaN]) {
+      // Zero, negative, non-numeric, boolean, array, and object raiseAmounts are refused before numeric coercion.
+      for (const bad of [0, -15, 'abc', NaN, true, false, [20], { valueOf: () => 20 }, null, '']) {
         expect(() => normalizeTechPriceRaises(
           { pest_control: { raiseAmount: bad, reason: 'Bad' } },
           { req: TECH_ALLOWED, keys: ['PEST'], PriceRefusal },
         )).toThrow(/only raise a price/i);
       }
+      // Valid decimal string raiseAmount is accepted cleanly.
+      expect(normalizeTechPriceRaises(
+        { pest_control: { raiseAmount: '22.50', reason: 'Tall brush' } },
+        { req: TECH_ALLOWED, keys: ['PEST'], PriceRefusal },
+      )).toEqual({ pest_control: { raiseAmount: 22.5, reason: 'Tall brush' } });
 
       // Missing internal reason is refused.
       expect(() => normalizeTechPriceRaises(
@@ -401,10 +406,11 @@ describe('tech estimate price raises — lines, raisable preview, fingerprint & 
     expect(raisable.some((r) => r.service === 'rodent_bait_setup')).toBe(false);
   });
 
-  test('P0 send-time guard: unlinked prospect draft blocks with office_sends when phone or address now matches an active customer plan', async () => {
+  test('P0 + P1 send-time guard: unlinked prospect draft uses strict ZIP address lookup, refuses uncertain matches, and routes conflicts to office coverage review (not send-failed)', async () => {
     const knownCaller = require('../utils/known-caller-phone');
     const addrMatch = require('../services/customer-address-match');
     const raisesSvc = require('../services/tech-estimate-price-raises');
+    const bell = require('../services/tech-estimate-office-bell');
     const v1 = generateEstimate(translateV2CallToV1Input(PROFILE, ['PEST'], {
       linePriceOverrides: { pest_control: { raiseAmount: 25, reason: 'Heavy yard' } },
     }));
@@ -417,7 +423,7 @@ describe('tech estimate price raises — lines, raisable preview, fingerprint & 
     };
 
     const phoneSpy = jest.spyOn(knownCaller, 'knownCallerCustomers').mockResolvedValue([{ id: 'cust-b' }, { id: 'cust-a' }]);
-    const addrSpy = jest.spyOn(addrMatch, 'findCustomersAtAddress').mockResolvedValue([{ id: 'cust-c' }]);
+    const addrSpy = jest.spyOn(addrMatch, 'findCustomersAtAddress').mockResolvedValue([{ id: 'cust-c', exactMatch: true }]);
     const verifySpy = jest.spyOn(raisesSvc, 'verifyActiveServicesForRaise').mockImplementation(async (_trx, { customerId }) => {
       if (customerId === 'cust-b') {
         throw new PriceRefusal(409, ACTIVE_SERVICE_RAISE_BLOCKED_MESSAGE, { code: 'active_service_raise_blocked' });
@@ -425,18 +431,43 @@ describe('tech estimate price raises — lines, raisable preview, fingerprint & 
     });
 
     try {
-      // Collects and sorts ALL matching customer IDs from both phone and address for deterministic lock ordering.
+      // Uses strict address lookup with the property's 5-digit ZIP and collects/sorts exact matches.
       const candidates = await sendTool._private.resolveRaiseOwnerCandidates({}, prospectRow);
-      expect(candidates).toEqual({ customerIds: ['cust-a', 'cust-b', 'cust-c'], overflow: false });
+      expect(addrSpy).toHaveBeenCalledWith({}, prospectRow.address, { strict: true, zip: '34205' });
+      expect(candidates).toEqual({ customerIds: ['cust-a', 'cust-b', 'cust-c'], uncertain: false });
 
-      // Blocks send without leaking customer plan ownership to the tech's phone (maps to 409 office_sends).
+      // Blocks send with generic office_first (no customer-plan leak) and flags ctx.raiseCoverageReview (NOT office_sends).
+      const ctx = { row: prospectRow, raiseCoverageReview: false };
       await expect(sendTool._private.verifyLockedRowRaiseOwnership(
         {},
         prospectRow,
         new Set(['cust-a', 'cust-b', 'cust-c']),
-      )).rejects.toMatchObject({ status: 409, extra: { code: 'office_sends' } });
+        ctx,
+      )).rejects.toMatchObject({ status: 409, extra: { code: 'office_first' } });
+      expect(ctx.raiseCoverageReview).toBe(true);
       expect(verifySpy).toHaveBeenCalledWith({}, expect.objectContaining({ customerId: 'cust-a', blockedStatus: 409 }));
       expect(verifySpy).toHaveBeenCalledWith({}, expect.objectContaining({ customerId: 'cust-b', blockedStatus: 409 }));
+
+      // Near/uncertain strict address match or ADDRESS_UNCHECKABLE fails closed to office coverage review.
+      addrSpy.mockResolvedValueOnce([{ id: 'cust-near', exactMatch: false }]);
+      const nearCtx = { row: prospectRow, raiseCoverageReview: false };
+      await expect(sendTool._private.verifyLockedRowRaiseOwnership(
+        {},
+        prospectRow,
+        new Set(['cust-a', 'cust-b']),
+        nearCtx,
+      )).rejects.toMatchObject({ status: 409, extra: { code: 'office_first' } });
+      expect(nearCtx.raiseCoverageReview).toBe(true);
+
+      addrSpy.mockRejectedValueOnce(Object.assign(new Error('cap filled'), { code: addrMatch.ADDRESS_UNCHECKABLE }));
+      const uncheckableCtx = { row: prospectRow, raiseCoverageReview: false };
+      await expect(sendTool._private.verifyLockedRowRaiseOwnership(
+        {},
+        prospectRow,
+        new Set(['cust-a', 'cust-b']),
+        uncheckableCtx,
+      )).rejects.toMatchObject({ status: 409, extra: { code: 'office_first' } });
+      expect(uncheckableCtx.raiseCoverageReview).toBe(true);
 
       // New customer appearing between peek lock and estimate lock triggers safe 409 retry.
       await expect(sendTool._private.verifyLockedRowRaiseOwnership(
@@ -452,6 +483,9 @@ describe('tech estimate price raises — lines, raisable preview, fingerprint & 
         linkedRow,
         new Set(['cust-b']),
       )).rejects.toMatchObject({ status: 409, extra: { code: 'active_service_raise_blocked' } });
+
+      // Dedicated office review bell helper exists and stays distinct from ringSendFailed.
+      expect(typeof bell.ringRaiseCoverageReview).toBe('function');
     } finally {
       phoneSpy.mockRestore();
       addrSpy.mockRestore();

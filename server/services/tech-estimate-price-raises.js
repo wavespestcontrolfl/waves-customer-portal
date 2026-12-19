@@ -22,6 +22,16 @@ const {
 } = require('./pricing-engine/line-price-raises');
 
 const MAX_SANITY_RAISE_DOLLARS = 100000;
+const STRICT_DECIMAL_AMOUNT_RE = /^\d+(?:\.\d+)?$/;
+
+function parseStrictRaiseAmount(raw) {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    return STRICT_DECIMAL_AMOUNT_RE.test(trimmed) ? Number(trimmed) : NaN;
+  }
+  return NaN;
+}
 const ACTIVE_SERVICE_RAISE_BLOCKED_MESSAGE =
   'This customer already has an active plan for that service. Existing plan prices stay on the office 30-day notice.';
 const COVERAGE_UNVERIFIED_MESSAGE =
@@ -71,7 +81,7 @@ function validateTechRaiseEntry(service, entry, allowed, PriceRefusal) {
   if (entry.price !== undefined && entry.price !== null && String(entry.price).trim() !== '') {
     throw new PriceRefusal(400, RAISE_ONLY_ERROR_MESSAGE, { code: 'price_raise_not_higher' });
   }
-  const amount = Number(entry.raiseAmount);
+  const amount = parseStrictRaiseAmount(entry.raiseAmount);
   const rounded = roundMoney(amount);
   if (!Number.isFinite(amount) || rounded < 0.01 || rounded > MAX_SANITY_RAISE_DOLLARS) {
     throw new PriceRefusal(400, RAISE_ONLY_ERROR_MESSAGE, { code: 'price_raise_not_higher' });

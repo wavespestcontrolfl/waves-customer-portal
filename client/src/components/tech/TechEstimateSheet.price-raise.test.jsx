@@ -308,4 +308,34 @@ describe('TechEstimateSheet upward-only price raises', () => {
     const after409Price = calls.filter((c) => c.path === '/price').at(-1);
     expect(after409Price.body.priceRaises).toBeUndefined();
   });
+
+  it('catches a 1-cent list-price shift ($135 -> $135.01) via integer cents comparison', async () => {
+    const ONE_CENT_LIST = {
+      ...LIST_PREVIEW,
+      lines: [{ label: 'Pest Control', monthly: 45, annual: 540.04, perApp: 135.01 }],
+      raisableLines: [{ service: 'pest_control', label: 'Pest Control', unit: 'per_application', listPrice: 135.01, currentPrice: 135.01, raisable: true }],
+      digest: '3'.repeat(64),
+    };
+    const ONE_CENT_RAISED = {
+      ...ONE_CENT_LIST,
+      lines: [{ label: 'Pest Control', monthly: 51.67, annual: 620.04, perApp: 155.01, priceRaised: true, priceRaiseAmount: 20 }],
+      raisableLines: [{ service: 'pest_control', label: 'Pest Control', unit: 'per_application', listPrice: 135.01, currentPrice: 155.01, raisable: true, raiseAmount: 20, reason: 'Heavy pressure' }],
+      digest: '4'.repeat(64),
+    };
+    reply('POST /price', 200, LIST_PREVIEW);
+    reply('POST /price', 200, ONE_CENT_RAISED);
+    reply('POST /price', 200, ONE_CENT_LIST);
+
+    render(<TechEstimateSheet setup={SETUP_WITH_RAISE} service={VISIT} onClose={() => {}} onHandOff={() => {}} />);
+    fireEvent.click(screen.getByLabelText('Recurring pest control'));
+    fireEvent.click(screen.getByRole('button', { name: 'Get price' }));
+    await screen.findByText('$135.00 per visit');
+
+    fireEvent.change(screen.getByLabelText('New price for Pest Control'), { target: { value: '155' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Heavy pressure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Update price' }));
+
+    await screen.findByText('List prices changed. Check the new list prices and re-enter any price raise.');
+    expect(screen.getByText('$135.01 per visit')).toBeInTheDocument();
+  });
 });

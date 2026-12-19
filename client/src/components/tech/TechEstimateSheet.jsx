@@ -97,14 +97,16 @@ function buildRepriceBody(baseBody, pendingFacts, raisePayload, raiseChanged) {
   return next;
 }
 
+const toCents = (value) => Math.round(Number(value) * 100);
+
 function listPricesMovedForRaise(prevLines, nextLines, priceRaises) {
   if (!priceRaises || !Array.isArray(prevLines)) return false;
-  const prevByService = new Map(prevLines.map((r) => [r.service, Number(r.listPrice)]));
+  const prevByService = new Map(prevLines.map((r) => [r.service, toCents(r.listPrice)]));
   const nextByService = new Map((nextLines || []).map((r) => [r.service, r]));
   return Object.keys(priceRaises).some((service) => {
     const prev = prevByService.get(service);
     const next = nextByService.get(service);
-    return prev !== undefined && (!next || !next.raisable || Math.abs(Number(next.listPrice) - prev) >= 0.01);
+    return prev !== undefined && (!next || !next.raisable || toCents(next.listPrice) !== prev);
   });
 }
 
