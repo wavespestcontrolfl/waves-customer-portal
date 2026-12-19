@@ -21,7 +21,7 @@ const COMMON_CAP_WORDS = new Set([
   'need', 'want', 'check', 'price', 'quote', 'invoice', 'waves', 'pest', 'lawn',
 ]);
 
-const BARE_TIME_RE = /\b(at|around|by|before|after)\s+((?:1[0-2]|[1-9])(?::[0-5]\d)?)\b(?!:|\.\d|\s*(?:\d+\s*\/|a\.?m\.?|p\.?m\.?|o'?clock|-\d|\/|%|\$|dollars?|bucks?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|gallons?|gals?|fl\.?(?:\s*oz)?|fluid\s+ounces?|oz|ounces?|lbs?|pounds?|ml|milliliters?|liters?|grams?|g\b|kg|kilograms?|tbsp|tsp|tablespoons?|teaspoons?|cups?|pints?|pts?|quarts?|qts?|cc|mils?|psi|mph|sq\.?\s*ft|sqft|square\s+feet|linear\s+feet|acres?|ft|feet|inches?|in\.|per\b|percent|degrees?|°|and\s+(?:a\s+)?(?:half|quarter|three[- ]quarters?)|half|quarter|visits?|stops?|coats?|bags?|traps?|stations?|drops?|packets?|blocks?|blox|tubes?|bait|granules?|sprays?))/gi;
+const BARE_TIME_RE = /\b(at|around|by|before|after)\s+((?:1[0-2]|[1-9])(?::[0-5]\d)?)\b(?!:|\.\d|[-–—]|[¼½¾⅐-⅞]|\s*(?:\d+\s*\/|a\.?m\.?|p\.?m\.?|o'?clock|\/|%|\$|dollars?|bucks?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|gallons?|gals?|fl\.?(?:\s*oz)?|fluid\s+ounces?|oz|ounces?|lbs?|pounds?|ml|milliliters?|liters?|grams?|g\b|kg|kilograms?|tbsp|tsp|tablespoons?|teaspoons?|cups?|pints?|pts?|quarts?|qts?|cc|mils?|psi|mph|sq\.?\s*ft|sqft|square\s+feet|linear\s+feet|acres?|ft|feet|inches?|in\.|per\b|percent|degrees?|°|and\s+(?:a\s+)?(?:half|quarter|three[- ]quarters?)|half|quarter|visits?|stops?|coats?|bags?|traps?|stations?|drops?|packets?|blocks?|blox|tubes?|bait|granules?|sprays?))/gi;
 
 function firstWordMatchIndex(src, phrase) {
   const escaped = String(phrase).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -104,9 +104,9 @@ function timeSuggestions(text) {
   return out;
 }
 
-function buildDictationSuggestions(text, { recordName = null, customerNames = [] } = {}) {
+function buildDictationSuggestions(text, { recordName = null, customerNames = [], includeTimes = true } = {}) {
   const verified = collectVerifiedNames({ recordName, customerNames });
-  const combined = [...nameSuggestions(text, verified), ...timeSuggestions(text)];
+  const combined = [...nameSuggestions(text, verified), ...(includeTimes ? timeSuggestions(text) : [])];
   return combined.slice(0, MAX_SUGGESTIONS);
 }
 

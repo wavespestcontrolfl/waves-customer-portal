@@ -17,16 +17,12 @@ describe('visit-dictation-format', () => {
     expect(out.payload.rawText).toBe(raw);
   });
 
-  test('respells customer first name from verified record and emits tap-to-fix suggestions & money warnings', () => {
-    const raw = 'Hi Sarah, quoted sixty-one thirty-three dollars for follow-up at 7:30.';
-    const out = formatVisitNoteTranscript(raw, { recordName: { firstName: 'Sara', lastName: 'Sample' } });
+  test('respells customer first name from verified record and emits name suggestions & money warnings without risky time chips', () => {
+    const raw = 'Hi Sarah, met Thomas and quoted sixty-one thirty-three dollars for follow-up at 7:30.';
+    const out = formatVisitNoteTranscript(raw, { recordName: { firstName: 'Sara', lastName: 'Toma' } });
     expect(out.payload.text).toContain('Hi Sara,');
     expect(out.payload.money?.changes?.length || out.payload.money?.ambiguous?.length).toBeGreaterThan(0);
-    expect(out.payload.suggestions).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ kind: 'time', found: 'at 7:30', options: ['at 7:30 AM', 'at 7:30 PM'] }),
-      ]),
-    );
+    expect(out.payload.suggestions).toEqual([{ kind: 'name', found: 'Thomas', options: ['Toma'] }]);
   });
 
   test('keeps spoken pesticide doses, mixing rates, and field prose untouched so validateProductFill stays exact', () => {

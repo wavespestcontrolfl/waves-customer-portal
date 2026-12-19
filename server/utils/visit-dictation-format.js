@@ -34,7 +34,7 @@ function formatVisitNoteTranscript(heardText, { recordName = null } = {}) {
   const { text: respelled, fixes } = respellRecordName(heard, recordName || {});
   const money = normalizeSpokenMoney(respelled);
   const hasMoney = Boolean(money.changes.length || money.ambiguous.length);
-  const suggestions = buildDictationSuggestions(respelled, { recordName });
+  const suggestions = buildDictationSuggestions(respelled, { recordName, includeTimes: false });
   const cleaned = respelled !== heard;
 
   const payload = { text: respelled };
