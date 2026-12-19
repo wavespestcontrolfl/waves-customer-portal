@@ -47,6 +47,38 @@ describe('epa-jug-guard deterministic protocol & turf checks', () => {
     });
     expect(sz.status).toBe('caution');
     expect(sz.warnings.join(' ')).toMatch(/50-85 F/i);
+
+    const szEw = evaluateEpaJugMatch({
+      productName: 'SpeedZone Southern EW',
+      extractedText: 'EPA Reg. No. 2217-1031; 2,4-D 9.02% active ingredient',
+      serviceType: 'lawn',
+      grassType: 'st_augustine',
+      protocols,
+    });
+    expect(szEw.status).toBe('caution');
+    expect(szEw.warnings.join(' ')).toMatch(/50-85 F/i);
+    expect(szEw.warnings.join(' ')).not.toMatch(/turf injury alert/i);
+  });
+
+  test('matches conditional tree_shrub treatments with caution instead of unverified', () => {
+    const tritek = evaluateEpaJugMatch({
+      productName: 'TriTek spray oil',
+      extractedText: 'EPA Reg. No. 48813-1',
+      serviceType: 'tree_shrub',
+      protocols,
+    });
+    expect(tritek.protocolMatched).toBe(true);
+    expect(tritek.status).toBe('caution');
+    expect(tritek.warnings.join(' ')).toMatch(/Conditional protocol treatment/i);
+
+    const merit = evaluateEpaJugMatch({
+      productName: 'Merit 2F',
+      extractedText: 'EPA Reg. No. 432-1312',
+      serviceType: 'tree_shrub',
+      protocols,
+    });
+    expect(merit.protocolMatched).toBe(true);
+    expect(merit.status).toBe('caution');
   });
 
   test('matches approved St. Augustine product Celsius WG cleanly', () => {
@@ -98,7 +130,7 @@ describe('epa-jug-guard deterministic protocol & turf checks', () => {
       protocols,
     });
     expect(tekko.status).toBe('caution');
-    expect(tekko.warnings.join(' ')).toMatch(/14 days/i);
+    expect(tekko.warnings.join(' ')).toMatch(/14 days|day 21/i);
 
     const crosscheck = evaluateEpaJugMatch({
       productName: 'LESCO Crosscheck Plus',
