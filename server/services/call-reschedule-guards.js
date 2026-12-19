@@ -9,7 +9,7 @@ const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 
 const NON_SPECIFIC_V2_CATEGORIES = new Set(['', 'other', 'unknown', 'none']);
 const ONE_TO_ONE_RECURRING_CATEGORIES = new Set(['pest_general', 'mosquito', 'lawn_care']);
-const RESCHEDULE_COMPATIBLE_INTENTS = new Set(['', 'existing_appointment_coordination', 'reschedule', 'recurring_service_adjustment', 'other', 'unknown']);
+const RESCHEDULE_COMPATIBLE_INTENTS = new Set(['', 'follow_up_existing_service']);
 const SPECIALTY_OR_ONETIME_SERVICE_RE = /\b(?:bed\s*bug|flea|tick|stinging|wasp|hornet|bee|yellow\s*jacket|german\s*roach|roach\s+cleanout|fire\s*ant|termite|wdo|rodent|rat|mice|mouse|wildlife|exclusion|bat|mole|vole|carpet\s*beetle|silverfish|moth|drain\s*fl(?:y|ies)|gnat|bird|inspection|assessment|one[\s-]*time)\b/i;
 
 function newerMoveForVisit(conn, plan, settled) {

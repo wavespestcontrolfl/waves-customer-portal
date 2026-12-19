@@ -18,6 +18,7 @@ const {
   applyOnFileAddressVerdict,
   isOpenProspectForOnFileAddressTrust,
   buildFailOpenRoutingContext,
+  knownCallerAuditFields,
 } = require('../services/call-recording-processor')._test;
 const { planRescheduleFromCall, applyCallReschedule } = require('../services/call-reschedule-apply');
 const { classifyTriageItem, requestedAddressIsOnFile, bookingCoversRequest, computeContestedNotConfirmedIds } = require('../services/triage-auto-resolve');
@@ -211,6 +212,23 @@ describe('Phase 0: open-prospect on-file address trust across both live and repl
     // Persisted schema enum `spouse_partner` is also eligible for single-property residential open prospects
     const spouseEx = makeConfirmedExtraction({ caller: { relationship_to_property: 'spouse_partner' } });
     expect(isOpenProspectForOnFileAddressTrust(makeProspect({ pipelineStage: 'estimate_sent' }), spouseEx)).toBe(true);
+
+    // Fresh candidate extraction in buildFailOpenRoutingContext recomputes eligibility (never inherits stale stored extraction)
+    const callWithOwnerStored = {
+      direction: 'inbound',
+      ai_extraction_enriched: ex,
+      ai_validation: {
+        known_caller_property_count: 1,
+        known_caller_shared_phone: false,
+        on_file_address_validation: out.onFileAddressVerdict,
+      },
+    };
+    const customerRow = { id: 'cust-prospect', pipeline_stage: 'estimate_sent', address_line1: '100 Sample Oak Ave', city: 'Bradenton', state: 'FL', zip: '34210' };
+    const staleCtx = buildFailOpenRoutingContext({ call: callWithOwnerStored, customer: customerRow, contactPhone: ANI, failOpenEnabled: true, extraction: ex });
+    expect(staleCtx.knownCaller.addressTrusted).toBe(true);
+    const lenderCandidate = makeConfirmedExtraction({ caller: { relationship_to_property: 'lender' } });
+    const freshCtx = buildFailOpenRoutingContext({ call: callWithOwnerStored, customer: customerRow, contactPhone: ANI, failOpenEnabled: true, extraction: lenderCandidate });
+    expect(freshCtx.knownCaller.addressTrusted).toBe(false);
   });
 
   test.each([
@@ -453,7 +471,7 @@ describe('Phase 0: call-reschedule-apply sole-visit & per-visit newerMove fixes'
       { field_path: '/scheduling/confirmed_start_at', speaker: 'agent', quote: 'Yes, we will switch Thursday to 8 a.m.' },
       { field_path: '/scheduling/moved_appointment_date', speaker: 'caller', quote: 'Can we move Thursday to 8 a.m.?' },
     ],
-    service_request: { specific_service_name: null, secondary_categories: [] },
+    service_request: { specific_service_name: null, service_intent: 'follow_up_existing_service', secondary_categories: [] },
     property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: 'Bradenton' } },
     ...overrides,
   });
@@ -636,7 +654,7 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
       category: 'address_review',
       status: 'open',
       customer_deleted_at: null,
-      call_ai_validation: { known_caller_shared_phone: false, known_caller_property_count: 1 },
+      call_ai_validation: knownCallerAuditFields({ propertyCount: 1, sharedPhoneAmbiguous: false }),
       call_extraction: {
         caller: { relationship_to_property: 'owner' },
         triage_flags: ['address_unverified'],
@@ -695,7 +713,7 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
       status: 'open',
       created_at: '2026-12-18T15:00:00Z',
       customer_deleted_at: null,
-      call_ai_validation: { known_caller_shared_phone: false, known_caller_property_count: 1 },
+      call_ai_validation: knownCallerAuditFields({ propertyCount: 1, sharedPhoneAmbiguous: false }),
       call_extraction: {
         caller: { relationship_to_property: 'owner' },
         triage_flags: ['address_unverified'],

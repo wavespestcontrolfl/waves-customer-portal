@@ -36,7 +36,7 @@ async function main() {
       // now derives identity through that resolver (Codex #4933 r1 P2).
       .select('id', 'transcription', 'from_phone', 'to_phone', 'direction', 'metadata', 'source', 'created_at', 'ai_address_validation', 'ai_extraction_enriched', 'ai_extraction', 'ai_validation',
         // callStartedAt() backs out a post-call fallback row's own length (codex #5377 r12 P2)
-        'duration_seconds', 'recording_duration_seconds',
+        'duration_seconds', 'recording_duration_seconds', 'answered_by',
         // Scoped to the CURRENT extraction pass (codex final-round P2) — a
         // card left from an earlier pass must not vouch for a reprocess where
         // recovery failed. NULL on either side yields NULL (not true), so an
@@ -151,7 +151,7 @@ async function main() {
       const { knownCaller, options: failOpenOptions } = CRP.buildFailOpenRoutingContext({
         call: r,
         customer: pj(r.linked_customer),
-        contactPhone,
+        contactPhone, extraction: e,
         failOpenEnabled: process.env.GATE_CALL_FAIL_OPEN_BOOKING === 'true',
         // GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT — the same gate production reads.
         unclearServiceAssessmentEnabled: process.env.GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT === 'true',

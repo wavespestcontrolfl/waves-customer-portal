@@ -2671,13 +2671,15 @@ async function summarizeKnownCallerWithPropertyCount(customer, callContactPhone 
   try {
     const checkPhones = [...new Set([callContactPhone, customer.phone].filter(Boolean))];
     const { knownCallerCustomers } = require('../utils/known-caller-phone');
+    let sharedPhoneFound = false;
     for (const phoneToCheck of checkPhones) {
       const matches = await knownCallerCustomers(db, phoneToCheck, ['id'], 2);
       if (matches.some((r) => String(r.id) !== String(customer.id))) {
-        summary.sharedPhoneAmbiguous = true;
+        sharedPhoneFound = true;
         break;
       }
     }
+    if (checkPhones.length > 0) summary.sharedPhoneAmbiguous = sharedPhoneFound;
     const row = await db('customer_properties').where({ customer_id: customer.id, active: true }).count('* as n').first();
     const n = Number(row?.n);
     if (Number.isFinite(n) && n > 0) {
@@ -3470,19 +3472,21 @@ function knownCallerPropertyCountForAudit(knownCaller) {
 
 function knownCallerAuditFields(knownCaller) {
   const out = { known_caller_property_count: knownCallerPropertyCountForAudit(knownCaller) };
-  if (knownCaller && knownCaller.sharedPhoneAmbiguous === true) out.known_caller_shared_phone = true;
+  if (knownCaller && typeof knownCaller.sharedPhoneAmbiguous === 'boolean') {
+    out.known_caller_shared_phone = knownCaller.sharedPhoneAmbiguous;
+  }
   return out;
 }
 
-function applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount, sharedPhoneAmbiguous }) {
+function applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount, sharedPhoneAmbiguous, extraction }) {
   if (!knownCaller) return;
   const replayCount = propertyCount !== undefined ? propertyCount : persistedKnownCallerPropertyCount(call);
   if (Number.isFinite(replayCount) && replayCount > 0) knownCaller.propertyCount = replayCount;
   const replaySharedPhone = sharedPhoneAmbiguous !== undefined ? Boolean(sharedPhoneAmbiguous) : persistedKnownCallerSharedPhone(call);
   if (replaySharedPhone) knownCaller.sharedPhoneAmbiguous = true;
   const verdict = onFileAddressVerdict !== undefined ? onFileAddressVerdict : persistedOnFileAddressVerdict(call);
-  const extraction = parseJsonObjectSafe(call?.ai_extraction_enriched);
-  applyOnFileAddressVerdict(knownCaller, verdict, extraction);
+  const effectiveExtraction = extraction !== undefined ? extraction : parseJsonObjectSafe(call?.ai_extraction_enriched);
+  applyOnFileAddressVerdict(knownCaller, verdict, effectiveExtraction);
 }
 
 function auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }) {
@@ -3499,7 +3503,7 @@ function auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }) {
 
 function buildFailOpenRoutingContext({
   call = {}, customer = null, contactPhone = null, failOpenEnabled = false, onFileAddressVerdict = undefined,
-  propertyCount = undefined,
+  propertyCount = undefined, extraction,
   unclearServiceAssessmentEnabled = false,
   // The transcript the routing decision is grounded in (default: the row's
   // own); `gates` lets a test inject the gate reads.
@@ -3513,7 +3517,7 @@ function buildFailOpenRoutingContext({
   // A new lead's trust comes from the verdict production persisted for this
   // call (ai_validation.on_file_address_validation), never from a fresh
   // network call and never from stored columns (codex #4685 r2 P1).
-  applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount });
+  applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount, extraction });
   return {
     knownCaller,
     options: {
@@ -27988,6 +27992,7 @@ CallRecordingProcessor._test = {
   resolveCallBookingPropertyLinkage,
   demoteFailOpenOnV1AddressConflict,
   resolveOnFileAddressAuthority,
+  knownCallerAuditFields,
   buildFailOpenRoutingContext,
   commercialDictatedBookingActive,
   commercialAssessmentBookingActive,
