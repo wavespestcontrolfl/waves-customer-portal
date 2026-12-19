@@ -570,7 +570,7 @@ function toActionableDraft(row, nowMs) {
   };
 }
 
-const TERMINAL_ASSESSMENT_VISIT_STATUSES = new Set(['cancelled', 'canceled', 'no_show', 'skipped']);
+const TERMINAL_ASSESSMENT_VISIT_STATUSES = new Set(['completed', 'cancelled', 'canceled', 'no_show', 'skipped']);
 
 function assessmentPredraftVisitId(row) {
   const data = parseEstData(row?.estimate_data);
@@ -718,7 +718,7 @@ async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = r
     .whereRaw(`NOT EXISTS (
       SELECT 1 FROM scheduled_services ss
       WHERE ss.id::text = COALESCE(estimates.estimate_data ->> 'scheduled_service_id', estimates.estimate_data -> 'assessment_exception' ->> 'scheduled_service_id')
-        AND ss.status NOT IN ('cancelled', 'canceled', 'no_show', 'skipped')
+        AND ss.status NOT IN ('completed', 'cancelled', 'canceled', 'no_show', 'skipped')
     )`)
     .select(
       'id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email',

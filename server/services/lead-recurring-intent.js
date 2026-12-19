@@ -130,7 +130,7 @@ function hasCommercialOrProposalFlag(lead, estimate, data) {
   return Boolean(isCommercialEstimateData(data) || (data.proposal && typeof data.proposal === 'object'));
 }
 
-const EXTRACTED_DATA_TEXT_KEYS = ['quiz', 'service', 'service_key', 'service_interest', 'pain_points', 'pest_types', 'pests', 'issues', 'notes', 'summary', 'service_requested', 'property_type'];
+const EXTRACTED_DATA_TEXT_KEYS = ['quiz', 'service', 'service_key', 'service_interest', 'pestType', 'propertyType', 'pain_points', 'pest_types', 'pests', 'issues', 'notes', 'summary', 'service_requested', 'property_type'];
 
 function flattenExtractedValues(val) {
   if (typeof val === 'string') return [val];
@@ -152,9 +152,13 @@ const GENERAL_PEST_SERVICE_KEYS = new Set([
   'general_pest_control',
   'quarterly_pest',
   'pest_quarterly',
+  'pest_general_quarterly',
+  'pest_general_bimonthly',
+  'pest_general_monthly',
   'recurring_pest',
   'recurring_pest_control',
   'one_time_pest',
+  'one_time_pest_control',
   'onetime_pest',
   'onetimepest',
 ]);
@@ -174,8 +178,10 @@ function hasKeepCue(lead, estimate) {
   if (hasNonGeneralPestServiceKey(lead)) return true;
   const l = lead || {};
   const e = estimate || {};
+  // Note: leads table has no `notes` column (uses transcript_summary + extracted_data + lost_notes);
+  // estimates.notes is a real text column and is still checked below.
   const texts = [
-    l.service_interest, l.service_key, l.transcript_summary, l.notes,
+    l.service_interest, l.service_key, l.transcript_summary, l.lost_notes,
     e.service_interest, e.notes,
     ...extractedLeadTextSnippets(l),
   ];
