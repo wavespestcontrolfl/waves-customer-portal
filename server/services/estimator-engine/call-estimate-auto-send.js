@@ -63,6 +63,7 @@ const DEFER_SKIP_REASONS = new Set([
   'already_claimed',
   'promised_earliest_time_not_reached',
   'call_linkage_in_flight',
+  'partner_referral_comms_hold',
 ]);
 const UNRESOLVED_MANUAL_SEND_SQL = "NOT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(estimate_data->'manualSendAttempts', '[]'::jsonb)) elem WHERE elem->>'startedAt' IS NOT NULL AND elem->>'result' IS NULL)";
 
@@ -592,6 +593,10 @@ async function verifyAndClaimCallEstimate(database, estimate, { now = new Date()
   const runTx = (fn) => (typeof database.transaction === 'function' ? database.transaction(fn) : fn(database));
   return runTx(async (trx) => {
     await acquireEstimateSendScopeLocks(trx, estimate, data);
+    const { hasHeldPartnerReferralForEstimate } = require('../partner-referral-comms-hold');
+    if (await hasHeldPartnerReferralForEstimate(trx, estimate)) {
+      return { claimed: null, blockReason: 'partner_referral_comms_hold' };
+    }
     const callCheck = await verifyCallPromiseAndCompetingInTx(trx, estimate, now);
     if (!callCheck.ok) return { claimed: null, blockReason: callCheck.reason };
 
@@ -639,6 +644,28 @@ function ownedSendingClaimGuard(claimedAtIso) {
     .whereRaw("estimate_data->'automation'->'autoSend'->>'claimedAt' = ?", [claimedAtIso]);
 }
 
+async function handleCallEstimateDeliveryError({ database, claimed, claimedAtIso, now, error }) {
+  if (require('../partner-referral-comms-hold').isPartnerHoldDefiniteAbort(error)) {
+    await updateAutoSendMetadata(database, claimed, {
+      claimedAt: null,
+      claimed_at: null,
+      sendMethod: null,
+    }, 'draft', { send_method: null }, ownedSendingClaimGuard(claimedAtIso));
+    return 'skipped';
+  }
+  // Delivery outcome may be uncertain if provider accepted before throwing:
+  // mark blocked for staff verification instead of allowing silent auto-resend.
+  await updateAutoSendMetadata(database, claimed, {
+    attemptedAt: now.toISOString(),
+    blockedAt: now.toISOString(),
+    blockedReason: 'uncertain_email_delivery_requires_review',
+    result: 'failed_uncertain',
+    error: String(error.message || error).slice(0, 1000),
+  }, 'draft', { send_method: null }, ownedSendingClaimGuard(claimedAtIso));
+  logger.error(`[call-estimate-auto-send] estimate ${claimed.id} failed: ${error.message}`);
+  return 'failed';
+}
+
 async function deliverClaimedCallEstimate({ database, claimed, claimedAtIso, now, sendEstimateNow }) {
   let sendResult;
   try {
@@ -650,17 +677,7 @@ async function deliverClaimedCallEstimate({ database, claimed, claimedAtIso, now
       autoSend: true,
     });
   } catch (error) {
-    // Delivery outcome may be uncertain if provider accepted before throwing:
-    // mark blocked for staff verification instead of allowing silent auto-resend.
-    await updateAutoSendMetadata(database, claimed, {
-      attemptedAt: now.toISOString(),
-      blockedAt: now.toISOString(),
-      blockedReason: 'uncertain_email_delivery_requires_review',
-      result: 'failed_uncertain',
-      error: String(error.message || error).slice(0, 1000),
-    }, 'draft', { send_method: null }, ownedSendingClaimGuard(claimedAtIso));
-    logger.error(`[call-estimate-auto-send] estimate ${claimed.id} failed: ${error.message}`);
-    return 'failed';
+    return handleCallEstimateDeliveryError({ database, claimed, claimedAtIso, now, error });
   }
 
   if (sendResult?.sent) {

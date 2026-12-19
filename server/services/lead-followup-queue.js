@@ -30,6 +30,7 @@ const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 const { etDateString } = require('../utils/datetime-et');
 const { classifyLeadDripTrack } = require('./new-lead-drip-tracks');
 const { newLeadDripStop } = require('./new-lead-drip-stops');
+const { isPartnerReferralCommsHeld } = require('./partner-referral-comms-hold');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_BUCKETS = new Set(['hot_click', 'stale_draft', 'quiet_caller', 'winback']);
@@ -393,6 +394,7 @@ function winbackAgeBlock(lead, now) {
 
 function basicLeadWinbackBlock(lead, email, now) {
   if (!isValidEmail(email) || isInternalEmailRecipient(email)) return 'invalid_email';
+  if (isPartnerReferralCommsHeld(lead)) return 'partner_referral_comms_hold';
   if (String(lead.lead_type || '').toLowerCase() === 'tech_spot_flag') return 'tech_spot_flag_excluded';
   if (lead.is_commercial === true) return 'commercial';
   if (classifyTrack(lead) === 'termite_wdo') return 'termite_wdo';
@@ -518,7 +520,14 @@ async function crossQueueWinbackBlock(conn, email, now, crossQueueCooldownDays) 
 }
 
 async function winbackEmailBlockReason(conn, lead, email, now, opts = {}) {
+  const { hasHeldPartnerReferralLead } = require('./partner-referral-comms-hold');
   return basicLeadWinbackBlock(lead, email, now)
+    || (await hasHeldPartnerReferralLead(conn, {
+      leadId: lead.id,
+      customerId: lead.customer_id,
+      phone: lead.phone,
+      email,
+    }) ? 'partner_referral_comms_hold' : null)
     || await dismissedWinbackBlock(conn, lead.id)
     || await emailSuppressionWinbackBlock(conn, lead, email)
     || await mailboxPrefsWinbackBlock(conn, lead.customer_id, email)
@@ -564,7 +573,7 @@ async function loadWinbackBucket(conn, now, limit = MAX_WINBACK_BATCH, opts) {
       'l.id', 'l.customer_id', 'l.estimate_id', 'l.first_name', 'l.last_name',
       'l.phone', 'l.email', 'l.status', 'l.lead_type', 'l.lost_reason', 'l.converted_at',
       'l.is_commercial', 'l.service_interest', 'l.service_key', 'l.extracted_data',
-      'l.city', 'l.next_follow_up_at', 'l.created_at',
+      'l.city', 'l.next_follow_up_at', 'l.created_at', 'l.referral_partner_id', 'l.partner_comms_hold', 'l.partner_referral_meta',
     );
 
   const eligible = [];
@@ -694,7 +703,7 @@ async function mintWinbackQuoteUrl(lead) {
 const WINBACK_LEAD_COLS = Object.freeze([
   'id', 'customer_id', 'estimate_id', 'first_name', 'last_name', 'phone', 'email',
   'status', 'lead_type', 'lost_reason', 'converted_at', 'is_commercial', 'service_interest', 'service_key',
-  'extracted_data', 'next_follow_up_at', 'created_at',
+  'extracted_data', 'next_follow_up_at', 'created_at', 'referral_partner_id', 'partner_comms_hold', 'partner_referral_meta',
 ]);
 
 async function claimWinbackLead(conn, { leadId, actor, batchKey, now, crossQueueCooldownDays = 0, requireAutoGate = false }) {

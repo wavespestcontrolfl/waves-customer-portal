@@ -9,9 +9,10 @@ import { Badge } from "../ui/Badge";
 import { ActionFeedback } from "../ui/ActionFeedback";
 
 const SUGGESTED_TRADES = [
-  "Lawn Mowing", "Irrigation", "Landscaping", "Wildlife Removal",
-  "Pool Service", "Tree Trimming", "Home Services",
+  "Mowing Crew", "Pool Service", "Lawn Mowing", "Irrigation", "Landscaping",
+  "Home Watch", "Wildlife Removal", "Tree Trimming", "Home Services",
 ];
+const QUICK_TRADE_PRESETS = ["Mowing Crew", "Pool Service", "Landscaping", "Home Watch", "Irrigation"];
 const EMPTY_FORM = {
   businessName: "", contactName: "", trade: "", phone: "",
   googleProfileUrl: "", websiteUrl: "", serviceArea: "", notes: "", notifySmsEnabled: false,
@@ -65,7 +66,23 @@ function PartnerAddForm({ form, setField, onToggleNotify, saving, onSubmit }) {
         <Field label="Contact name"><Input value={form.contactName} onChange={setField("contactName")} placeholder="e.g. Alex" /></Field>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Trade / service" required><Input list="referral-partner-trades" value={form.trade} onChange={setField("trade")} placeholder="e.g. Lawn Mowing, Irrigation, Wildlife Removal" /></Field>
+        <div className="space-y-1.5">
+          <Field label="Trade / service" required>
+            <Input list="referral-partner-trades" value={form.trade} onChange={setField("trade")} placeholder="e.g. Mowing Crew, Pool Service, Landscaping" />
+          </Field>
+          <div className="flex flex-wrap gap-1">
+            {QUICK_TRADE_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setField("trade")({ target: { value: preset } })}
+                className={`px-2 py-0.5 text-xs rounded border ${form.trade === preset ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-50"}`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+        </div>
         <Field label="Phone" required><Input type="tel" value={form.phone} onChange={setField("phone")} placeholder="(941) 555-0100" /></Field>
       </div>
       <datalist id="referral-partner-trades">{SUGGESTED_TRADES.map((t) => <option key={t} value={t} />)}</datalist>

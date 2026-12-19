@@ -316,12 +316,9 @@ async function propagateCustomerEmailChange({
 
   // Snapshot copies exist only when there was an old value to copy.
   if (oldEmail) {
-    counts.leads += await conn('leads')
-      .where({ customer_id: customerId })
-      .whereRaw('LOWER(email) = ?', [oldEmail])
-      .whereNull('deleted_at')
-      .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_LEAD_STATUSES))
-      .update({ email: newEmail, updated_at: now });
+    counts.leads += await conn('leads').where({ customer_id: customerId }).whereRaw('LOWER(email) = ?', [oldEmail])
+      .whereNull('deleted_at').where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_LEAD_STATUSES))
+      .update({ email: newEmail, partner_referral_meta: conn.raw(require('./partner-referral-comms-hold').PARTNER_OPT_IN_REVOKE_SQL), updated_at: now });
 
     // The propagated address is an ownership source for the bounce recovery
     // (estimates.customer_email, notification_prefs.billing_email): its key

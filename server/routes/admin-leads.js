@@ -26,6 +26,64 @@ const { projectRelatedVisits } = require('../services/related-visit-links');
 const { leadServiceDisplayLive } = require('../config/feature-gates');
 
 const { leadRelatedVisitQuery, RELATED_VISITS_LIMIT } = require('../services/lead-related-visits');
+const { sanitizePartnerReferralMeta } = require('../services/partner-referral-comms-hold');
+
+async function resolveReferralPartnerInput(rawId, database = db) {
+  if (rawId === undefined) return { provided: false };
+  if (rawId === null || rawId === '') return { provided: true, id: null };
+  const parsed = Number(rawId);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    return { provided: true, error: 'Invalid referral partner id', status: 400 };
+  }
+  const partner = await database('referral_partners').where({ id: parsed }).first('id');
+  if (!partner) return { provided: true, error: 'Referral partner not found', status: 404 };
+  return { provided: true, id: partner.id };
+}
+
+async function applyReferralPartnerUpdates(updates, database = db) {
+  const partnerUpdate = await resolveReferralPartnerInput(updates.referral_partner_id, database);
+  if (partnerUpdate.error) return partnerUpdate;
+  if (partnerUpdate.provided) {
+    updates.referral_partner_id = partnerUpdate.id;
+    // Durable hold: once a lead is attributed to a partner, keep partner_comms_hold = true
+    // even if the partner row is later deleted (ON DELETE SET NULL). Only direct_homeowner_opt_in lifts it.
+    if (partnerUpdate.id) updates.partner_comms_hold = true;
+  }
+  if (updates.partner_referral_meta !== undefined) {
+    const cleanMeta = sanitizePartnerReferralMeta(updates.partner_referral_meta);
+    updates.partner_referral_meta = cleanMeta ? JSON.stringify(cleanMeta) : null;
+  }
+  return null;
+}
+
+async function validateLeadPutRelations(updates, existingLead) {
+  if (updates.customer_id && String(updates.customer_id) !== String(existingLead.customer_id || '')) {
+    if (Joi.string().uuid().validate(updates.customer_id).error) return { status: 400, error: 'Invalid customer id' };
+    const linkedCustomer = await db('customers').where('id', updates.customer_id).whereNull('deleted_at').first('id');
+    if (!linkedCustomer) return { status: 404, error: 'Customer not found' };
+  }
+  if (updates.assigned_to !== undefined && String(updates.assigned_to || '') !== String(existingLead.assigned_to || '')) {
+    if (updates.assigned_to && Joi.string().uuid().validate(updates.assigned_to).error) return { status: 400, error: 'Invalid technician id' };
+    const assignee = await assertAssignableTechnician(updates.assigned_to || null);
+    updates.assigned_to = assignee ? assignee.id : null;
+  }
+  return applyReferralPartnerUpdates(updates);
+}
+
+function applyLeadPutLockTimestamps(updates, current) {
+  const currentEmailKey = String(current.email || '').trim().toLowerCase() || null;
+  if (updates.email !== undefined && updates.email !== currentEmailKey) {
+    updates.email_confirmed_at = new Date();
+  }
+  const statusChanged = Boolean(updates.status && updates.status !== current.status);
+  if (updates.status === 'won') {
+    updates.converted_at = current.converted_at || new Date();
+    updates.is_qualified = true;
+  }
+  return statusChanged;
+}
+
+const PARTNER_LEAD_COLS = ['referral_partners.business_name as referral_partner_name', 'referral_partners.trade as referral_partner_trade'];
 
 async function loadLeadRelatedVisits(conn, lead) {
   const rows = await leadRelatedVisitQuery(conn, lead);
@@ -131,6 +189,8 @@ const createLeadSchema = Joi.object({
     if (!isRealCalendarDate(value)) return helpers.error('any.invalid');
     return value;
   }).allow('', null),
+  referral_partner_id: Joi.alternatives(Joi.number().integer().positive(), Joi.string().trim().max(20)).allow('', null),
+  partner_referral_meta: Joi.object().unknown(true).allow(null),
 }).unknown(true);
 
 // The signed-in staff member's name for lead history. technicians has one `name`
@@ -928,7 +988,7 @@ router.get('/', async (req, res, next) => {
     if (id && Joi.string().uuid().validate(id).error) return res.status(400).json({ error: 'Invalid lead id' });
 
     let query = db('leads')
-      .leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id')
+      .leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id').leftJoin('referral_partners', 'leads.referral_partner_id', 'referral_partners.id')
       .leftJoin('technicians', 'leads.assigned_to', 'technicians.id')
       // The initiating call's dialed number, for the website-only-line rule in
       // lead-source-evidence.js. twilio_call_sid is unique in call_log.
@@ -938,7 +998,7 @@ router.get('/', async (req, res, next) => {
         'leads.*',
         'lead_sources.name as source_name',
         'lead_sources.source_type',
-        'lead_sources.channel as source_channel',
+        'lead_sources.channel as source_channel', ...PARTNER_LEAD_COLS,
         'lead_call.to_phone as call_dialed_phone',
         'estimates.status as estimate_status',
         'estimates.source as _est_source',
@@ -1109,16 +1169,23 @@ router.post('/', async (req, res, next) => {
       lead_source_id, lead_type, service_interest, urgency,
       is_residential, is_commercial, notes,
       builder_warranty_provider, builder_warranty_expires_on,
+      referral_partner_id, partner_referral_meta,
     } = validated;
 
     const createPhoneProblem = nanpPhoneProblem(phone);
     if (createPhoneProblem) return res.status(400).json({ error: createPhoneProblem, code: 'INVALID_PHONE' });
+    const partnerCheck = await resolveReferralPartnerInput(referral_partner_id);
+    if (partnerCheck.error) return res.status(partnerCheck.status).json({ error: partnerCheck.error });
+    const cleanPartnerMeta = partnerCheck.id ? sanitizePartnerReferralMeta(partner_referral_meta) : null;
 
     const [lead] = await db('leads').insert({
       first_name, last_name,
       phone: leadAttribution.normalizePhone(phone),
       email, address, city, zip,
       lead_source_id: lead_source_id || null,
+      referral_partner_id: partnerCheck.id || null,
+      partner_comms_hold: Boolean(partnerCheck.id),
+      partner_referral_meta: cleanPartnerMeta ? JSON.stringify(cleanPartnerMeta) : null,
       lead_type: lead_type || 'walk_in',
       service_interest, urgency: urgency || 'normal',
       is_residential: is_residential !== false,
@@ -1146,7 +1213,7 @@ router.post('/', async (req, res, next) => {
 router.get('/:id', async (req, res, next) => {
   try {
     const lead = await db('leads')
-      .leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id')
+      .leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id').leftJoin('referral_partners', 'leads.referral_partner_id', 'referral_partners.id')
       .leftJoin('technicians', 'leads.assigned_to', 'technicians.id')
       // The initiating call's dialed number, for the website-only-line rule in
       // lead-source-evidence.js. twilio_call_sid is unique in call_log.
@@ -1155,7 +1222,7 @@ router.get('/:id', async (req, res, next) => {
         'leads.*',
         'lead_sources.name as source_name',
         'lead_sources.source_type',
-        'lead_sources.channel as source_channel',
+        'lead_sources.channel as source_channel', ...PARTNER_LEAD_COLS,
         'lead_call.to_phone as call_dialed_phone',
         db.raw("technicians.name as assigned_name"),
       )
@@ -1364,7 +1431,7 @@ router.put('/:id', async (req, res, next) => {
       'disqualification_reason', 'assigned_to', 'estimate_id', 'customer_id',
       'monthly_value', 'initial_service_value', 'waveguard_tier',
       'next_follow_up_at', 'notes',
-      'builder_warranty_provider', 'builder_warranty_expires_on',
+      'builder_warranty_provider', 'builder_warranty_expires_on', 'referral_partner_id', 'partner_referral_meta',
     ];
     const existingLead = await db('leads').where('id', req.params.id).whereNull('deleted_at').first();
     if (!existingLead) return res.status(404).json({ error: 'Lead not found' });
@@ -1414,19 +1481,8 @@ router.put('/:id', async (req, res, next) => {
         updates.email = normalizedEmail;
       }
     }
-    // This PUT can also link a customer or set the assignee, so the convert and assign
-    // routes' rules hold here: a new customer link only to a live customer, and a new
-    // assignee only one the picker offers. A stored value echoed back is not a new write.
-    if (updates.customer_id && String(updates.customer_id) !== String(existingLead.customer_id || '')) {
-      if (Joi.string().uuid().validate(updates.customer_id).error) return res.status(400).json({ error: 'Invalid customer id' });
-      const linkedCustomer = await db('customers').where('id', updates.customer_id).whereNull('deleted_at').first('id');
-      if (!linkedCustomer) return res.status(404).json({ error: 'Customer not found' });
-    }
-    if (updates.assigned_to !== undefined && String(updates.assigned_to || '') !== String(existingLead.assigned_to || '')) {
-      if (updates.assigned_to && Joi.string().uuid().validate(updates.assigned_to).error) return res.status(400).json({ error: 'Invalid technician id' });
-      const assignee = await assertAssignableTechnician(updates.assigned_to || null);
-      updates.assigned_to = assignee ? assignee.id : null;
-    }
+    const relationErr = await validateLeadPutRelations(updates, existingLead);
+    if (relationErr) return res.status(relationErr.status).json({ error: relationErr.error });
     updates.updated_at = new Date();
 
     const performedBy = staffName(req);
@@ -1441,28 +1497,10 @@ router.put('/:id', async (req, res, next) => {
       // 'handled' (an older Leads tab, any other client) never moves a lead off it.
       const refusal = handledStatusRefusal(updates.status, req.body.seen_status, current.status, req.body.seen_updated_at, current.updated_at);
       if (refusal) return { refusal };
+      const partnerRefusal = require('../services/partner-referral-comms-hold').guardPartnerOptInLeadUpdate(updates, current, req.body);
+      if (partnerRefusal) return { refusal: partnerRefusal };
       previousStatus = current.status;
-      // Email-specific correction provenance (Codex round-4 P1 on the
-      // V1/V2 email-disagreement hold, PR #4802): stamped ONLY when the
-      // email field itself actually changes, never on an unrelated field
-      // edit (status/notes/assignment/...) that also happens to touch this
-      // row's plain updated_at. admin-triage.js's emailDisagreementConfirmed
-      // reads this for customer-less voicemail leads (no first_touch_holds
-      // row to retarget) as the only available correction signal.
-      // Compared normalized (pre-push audit P1): updates.email is already
-      // trimmed + lowercased, so a legacy mixed-case stored value re-saved
-      // unchanged must not read as a correction and falsely confirm a card.
-      const currentEmailKey = String(current.email || '').trim().toLowerCase() || null;
-      if (updates.email !== undefined && updates.email !== currentEmailKey) {
-        updates.email_confirmed_at = new Date();
-      }
-      const statusChanged = updates.status && updates.status !== current.status;
-      // Match booking/conversion semantics: first win owns the timestamp.
-      // Reopening and retrying a manual win never re-dates earned revenue.
-      if (updates.status === 'won') {
-        updates.converted_at = current.converted_at || new Date();
-        updates.is_qualified = true;
-      }
+      const statusChanged = applyLeadPutLockTimestamps(updates, current);
       const [lead] = await trx('leads').where('id', req.params.id).whereNull('deleted_at').update(updates).returning('*');
       if (statusChanged && FIRST_RESPONSE_STATUSES.has(updates.status)) {
         await leadAttribution.logFirstResponse(req.params.id, { database: trx });

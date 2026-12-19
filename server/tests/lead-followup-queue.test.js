@@ -25,6 +25,14 @@ jest.mock('../services/email-template-library', () => ({
 jest.mock('../services/new-lead-drip-stops', () => ({
   newLeadDripStop: jest.fn(async () => null),
 }));
+jest.mock('../services/partner-referral-comms-hold', () => {
+  const actual = jest.requireActual('../services/partner-referral-comms-hold');
+  return {
+    ...actual,
+    hasHeldPartnerReferralLead: jest.fn(async () => false),
+    checkPartnerReferralCommsHold: jest.fn(async () => ({ held: false, unavailable: false })),
+  };
+});
 
 const db = require('../models/db');
 const { checkStaffDnc } = require('../services/email-division/eligibility');

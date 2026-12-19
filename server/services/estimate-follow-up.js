@@ -380,6 +380,13 @@ async function safetyGate(est, now = new Date(), { replay = false } = {}) {
   // contract test).
   if (estimateOptedOutOfFollowups(est))
     return { skip: true, reason: 'engagement-opted-out' };
+  const { checkPartnerReferralHoldForEstimate } = require('./partner-referral-comms-hold');
+  const partnerVerdict = await checkPartnerReferralHoldForEstimate(db, est);
+  if (partnerVerdict.unavailable && replay) {
+    throw new Error('partner-referral-check-unavailable');
+  }
+  if (partnerVerdict.held)
+    return { skip: true, reason: 'partner-referral-comms-hold' };
   if (wasRecentlyOpened(est, RECENT_OPEN_HOURS, now.getTime()))
     return { skip: true, reason: "recently-opened" };
   // Conversion guard: the customer already paid an invoice, booked an
@@ -457,6 +464,14 @@ async function followupMayStillSend(estimateId, { stage = null, quotedExpiresAt 
     if (!est) return { ok: false, final: true, reason: "estimate-missing" };
     const reason = followupFinalVerdict(est, { stage, quotedExpiresAt, nowMs: clock() });
     if (reason) return { ok: false, final: true, reason };
+    const { checkPartnerReferralHoldForEstimate } = require('./partner-referral-comms-hold');
+    const partnerVerdict = await checkPartnerReferralHoldForEstimate(trx, est);
+    if (partnerVerdict.unavailable) {
+      return { ok: false, final: false, reason: 'partner-referral-check-unavailable', retryAt: new Date(clock() + CHECKOUT_ACTIVE_MINUTES * 60000) };
+    }
+    if (partnerVerdict.held) {
+      return { ok: false, final: true, reason: 'partner-referral-comms-hold' };
+    }
     if (await estimateMidCheckout(est.id, { conn: trx, groupId: est.estimate_group_id, throwOnError: true })) {
       return { ok: false, final: false, reason: "customer-mid-checkout", retryAt: new Date(clock() + CHECKOUT_ACTIVE_MINUTES * 60000) };
     }

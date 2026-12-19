@@ -1,5 +1,6 @@
 const db = require('../models/db');
 const logger = require('./logger');
+const { hasHeldPartnerReferralForEstimate, NOT_HELD_PARTNER_LEAD_ESTIMATE_SQL } = require('./partner-referral-comms-hold');
 
 const DEFAULT_DELAY_MINUTES = 5;
 const DEFAULT_LIMIT = 10;
@@ -347,6 +348,7 @@ async function candidateLeadEstimateAutoSends({
         AND estimate_data->'automation'->'autoSend'->>'blocked_at' IS NULL
       )
     )`)
+    .whereRaw(NOT_HELD_PARTNER_LEAD_ESTIMATE_SQL)
     .orderBy('created_at', 'asc')
     .limit(limit)
     .select('*');
@@ -733,6 +735,16 @@ async function revertClaimedConflict(database, claimed, now, reason) {
     .whereRaw("estimate_data->'automation'->'autoSend'->>'claimedAt' = ?", [claimedAt]));
 }
 
+async function releaseClaimedPartnerHold(database, claimed, now) {
+  const claimedAt = now.toISOString();
+  return updateAutoSendMetadata(database, claimed, {
+    claimedAt: null,
+    claimed_at: null,
+    sendMethod: null,
+  }, 'draft', { send_method: null }, (q) => q.where({ status: 'sending' })
+    .whereRaw("estimate_data->'automation'->'autoSend'->>'claimedAt' = ?", [claimedAt]));
+}
+
 async function claimOrBlockConflict(database, estimate, { now, sendMethod }) {
   const preConflict = await findAutoSendCustomerConflict(database, estimate);
   if (preConflict) {
@@ -740,6 +752,12 @@ async function claimOrBlockConflict(database, estimate, { now, sendMethod }) {
   }
   const claimed = await claimLeadEstimateAutoSend(database, estimate, { now, sendMethod });
   if (!claimed) return { outcome: 'skipped', claimed: null };
+  // Recheck partner consent hold after claiming so a partner attribution committed
+  // in the check-to-claim window releases the claim cleanly without permanently blocking.
+  if (await hasHeldPartnerReferralForEstimate(database, claimed)) {
+    await releaseClaimedPartnerHold(database, claimed, now);
+    return { outcome: 'skipped', claimed: null };
+  }
   // Recheck after claiming so a booking or competing quote committed in the
   // check-to-claim race window reverts the claim instead of sending stale work.
   const postConflict = await findAutoSendCustomerConflict(database, claimed);
@@ -751,6 +769,30 @@ async function claimOrBlockConflict(database, estimate, { now, sendMethod }) {
 }
 // Log the missing/bad cutoff once per change, not every 5-minute tick.
 let lastLoggedCutoffProblem = null;
+
+async function resolveAutoSendEligibility(database, estimate, config, now) {
+  const base = leadEstimateAutoSendEligibility(estimate, { ...config, now });
+  if (!base.eligible) return base;
+  if (await hasHeldPartnerReferralForEstimate(database, estimate)) {
+    return { eligible: false, reason: 'partner_referral_comms_hold' };
+  }
+  return base;
+}
+
+async function handleLeadEstimateSendError(database, claimed, now, error, results) {
+  if (require('./partner-referral-comms-hold').isPartnerHoldDefiniteAbort(error)) {
+    await releaseClaimedPartnerHold(database, claimed, now);
+    results.skipped += 1;
+    return;
+  }
+  await updateAutoSendMetadata(database, claimed, {
+    attemptedAt: now.toISOString(),
+    result: 'failed',
+    error: String(error.message || error).slice(0, 1000),
+  }, 'draft', { send_method: null });
+  results.failed += 1;
+  logger.error(`[lead-estimate-auto-send] estimate ${claimed.id} failed: ${error.message}`);
+}
 
 async function processLeadEstimateAutoSendBatch({
   database = db,
@@ -796,31 +838,18 @@ async function processLeadEstimateAutoSendBatch({
 
   const claimedGroupIdsThisScan = new Set();
   for (const estimate of candidates) {
-    const eligibility = leadEstimateAutoSendEligibility(estimate, { ...config, now });
+    const eligibility = await resolveAutoSendEligibility(database, estimate, config, now);
     if (!eligibility.eligible) {
       if (CUTOFF_SKIP_REASONS.includes(eligibility.reason)
-        || ['delay_not_elapsed', 'already_attempted', 'already_blocked', 'already_claimed'].includes(eligibility.reason)) {
+        || ['delay_not_elapsed', 'already_attempted', 'already_blocked', 'already_claimed', 'partner_referral_comms_hold'].includes(eligibility.reason)) {
         results.skipped += 1;
         continue;
       }
-      // The block is metadata only — it never writes status — and it lands
-      // only on the row as the candidate read saw it: same status (a
-      // concurrent gate-off manual send may have moved a fallback row to
-      // 'sending'/'sent'; resetting it to draft would re-deliver — pre-push
-      // codex P1) and, for an authority block, still not SERVER (an engine
-      // re-save since the read must not be stamped already_blocked). A
-      // zero-row result is skipped; the next scan judges the row afresh.
       const outcome = await blockAutoSendCandidate(database, estimate, now, eligibility);
       results[outcome] += 1;
       continue;
     }
 
-    // One auto-send per estimate GROUP per scan (codex #3248 r8): sending
-    // any member publishes its siblings, and two workers pre-claiming
-    // different members would deadlock into mutual aborts that stamp
-    // attemptedAt on both — permanently disqualifying the group. Skip a
-    // member whose group was already claimed this scan or has a mid-send
-    // member; the group send covers it, or the next scan retries.
     if (estimate.estimate_group_id) {
       if (claimedGroupIdsThisScan.has(String(estimate.estimate_group_id))) {
         results.skipped += 1;
@@ -853,20 +882,12 @@ async function processLeadEstimateAutoSendBatch({
       const sendResult = await sender(claimed, config.sendMethod, {
         idempotencyKey: `lead-estimate-auto-send:${claimed.id}`,
         now: () => now,
-        // This path claims the row before calling (codex #3248 r6 contract).
         callerPreClaimed: true,
-        // Automation policy for the group preflight: every published
-        // sibling must carry engine-authoritative pricing regardless of
-        // GATE_SEND_REQUIRES_SERVER_PRICING (pre-push codex P0).
         autoSend: true,
       });
       if (sendResult.sent) {
         const sentEstimate = await database('estimates').where({ id: claimed.id }).first();
         if (sentEstimate) {
-          // Preserve the status sendEstimateNow settled on — a customer who
-          // opens the link mid-send finalizes the row as `viewed`, so don't
-          // force it back to `sent` (which would drop it from viewed/follow-up
-          // metrics). updateAutoSendMetadata defaults status to sentEstimate.status.
           await updateAutoSendMetadata(database, sentEstimate, {
             attemptedAt: now.toISOString(),
             result: 'sent',
@@ -886,13 +907,7 @@ async function processLeadEstimateAutoSendBatch({
         results.failed += 1;
       }
     } catch (error) {
-      await updateAutoSendMetadata(database, claimed, {
-        attemptedAt: now.toISOString(),
-        result: 'failed',
-        error: String(error.message || error).slice(0, 1000),
-      }, 'draft', { send_method: null });
-      results.failed += 1;
-      logger.error(`[lead-estimate-auto-send] estimate ${claimed.id} failed: ${error.message}`);
+      await handleLeadEstimateSendError(database, claimed, now, error, results);
     }
   }
 

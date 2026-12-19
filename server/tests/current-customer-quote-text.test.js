@@ -37,6 +37,10 @@ jest.mock('../models/db', () => {
   return db;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/partner-referral-comms-hold', () => ({
+  ...jest.requireActual('../services/partner-referral-comms-hold'),
+  hasHeldPartnerReferralLead: jest.fn(async () => false),
+}));
 jest.mock('../services/sms-template-renderer', () => ({ renderSmsTemplate: (...args) => mockRender(...args) }));
 jest.mock('../services/messaging/send-customer-message', () => ({
   sendCustomerMessage: (...args) => mockSend(...args),
@@ -98,6 +102,7 @@ test('claims a row under the phone lock, sends the offer and stamps the real sid
     customerId: 'cust-1',
     identityTrustLevel: 'phone_matches_customer',
     entryPoint: 'current_customer_quote_text',
+    providerPreSendCheck: expect.any(Function),
     metadata: { original_message_type: 'auto_reply', customerLocationId: 'loc-1', lead_source: 'website', templateKey: 'current_customer_quote_text' },
   });
   // No STOP line: the recipient is a customer (docs/sms-stop-line-policy.md, test 2).
