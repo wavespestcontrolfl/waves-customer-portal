@@ -2023,7 +2023,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     })(),
     technicianId: service.technicianId || "",
     routeOrder: service.routeOrder || "",
-    notes: service.notes || "",
+    notes: Object.prototype.hasOwnProperty.call(service, "notes") && !service.notesRedacted
+      ? (service.notes ?? "")
+      : undefined,
     // Per-job third-party Bill-To override + PO. Empty payerId = inherit the
     // customer's default payer (or self-pay). selfPayOverride pins the visit to
     // "customer pays (self)" so an account default payer is NOT inherited.
@@ -6704,7 +6706,20 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               {" "}
               <h2 data-editor-section="notes" tabIndex={-1} style={sectionTitleStyle}>Notes</h2>{" "}
               <label style={labelStyle}>Appointment notes</label>{" "}
-              <textarea value={form.notes} onChange={(e) => update("notes", e.target.value)} disabled={saving} rows={5} className="font-medium" style={{ ...inputStyle, resize: "vertical" }} />{" "}
+              <textarea
+                value={form.notes ?? (service.notes || "")}
+                onChange={(e) => { if (!service.notesRedacted) update("notes", e.target.value); }}
+                readOnly={Boolean(service.notesRedacted)}
+                disabled={saving || Boolean(service.notesRedacted)}
+                rows={5}
+                className="font-medium"
+                style={{ ...inputStyle, resize: "vertical" }}
+              />{" "}
+              {service.notesRedacted && (
+                <div style={{ fontSize: 12, color: D.muted, marginTop: 4 }}>
+                  Access codes in this note are hidden outside the visit window.
+                </div>
+              )}
               <div style={{ marginTop: 14 }}><OnSiteContactFields value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(customer)} autoTextsEnabled={Boolean(service.onsiteContactAutoTextsEnabled)} mode="edit" disabled={saving} idPrefix="edit-appt-onsite" /></div>
               <label
                 style={{

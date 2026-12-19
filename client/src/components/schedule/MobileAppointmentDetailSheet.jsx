@@ -225,6 +225,11 @@ export default function MobileAppointmentDetailSheet({
   openCancelPanel,
 }) {
   const [note, setNote] = useState(service?.notes || '');
+  const noteRedacted = Boolean(service?.notesRedacted);
+  useEffect(() => {
+    setNote(service?.notes || '');
+    setNoteSavedAt(null);
+  }, [service?.id, service?.notes]);
   const [showOutcome, setShowOutcome] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
   const [noteSavedAt, setNoteSavedAt] = useState(null);
@@ -1100,11 +1105,18 @@ export default function MobileAppointmentDetailSheet({
           <textarea
             aria-label="Appointment note"
             value={note}
-            onChange={(e) => setNote(e.target.value)}
+            onChange={(e) => { if (!noteRedacted) setNote(e.target.value); }}
+            readOnly={noteRedacted}
+            disabled={noteRedacted}
             rows={4}
-            className="w-full bg-white border-hairline border-zinc-300 rounded-sm px-3 py-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900"
+            className="w-full bg-white border-hairline border-zinc-300 rounded-sm px-3 py-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900 disabled:opacity-60"
             style={{ fontSize: 16, resize: 'vertical', minHeight: 96, fontFamily: 'inherit' }}
           />
+          {noteRedacted && (
+            <div className="text-ink-tertiary mt-1" style={{ fontSize: 13 }}>
+              Access codes in this note are hidden outside the visit window.
+            </div>
+          )}
           <div className="flex items-center justify-between mt-2">
             <span className="text-ink-tertiary" style={{ fontSize: 14 }}>
               {noteSavedAt ? 'Saved' : noteDirty ? 'Unsaved changes' : ''}

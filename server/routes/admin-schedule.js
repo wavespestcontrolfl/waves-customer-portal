@@ -54,6 +54,12 @@ const { invoiceAmountDue, isInvoiceCollectibleStatus } = require('../services/in
 const { previewText } = require('../utils/visit-notes');
 const { compilePropertyAlerts } = require('../services/nextstop-alerts');
 const {
+  serializeScheduleRowNotes,
+  assertSafeScheduleNoteWrite,
+  attachWeekNotesAndPropertyAlerts,
+  recheckTechWeekNotesAndAlerts,
+} = require('../services/scheduling/schedule-notes-and-alerts');
+const {
   loadWalletMethodsForGap,
   startDayViewBatches,
   resolveBatchStopAutopay,
@@ -556,6 +562,9 @@ async function applyTechScheduleFeedRecheck(conn, req, candidates, { enriched, b
     ];
     if (!keepNeighborhood) { delete c.row.neighborhoodGateActions; delete c.row.gateGuidance; }
     if (lostWindow) {
+      const noteOut = serializeScheduleRowNotes(req, false, c.rawNotes, knownCodes);
+      c.row.notes = noteOut.notes;
+      if (noteOut.notesRedacted) c.row.notesRedacted = true;
       c.row.lastServiceNotes = redactFreeTextAccessCodes(c.row.lastServiceNotes, knownCodes);
       c.row.lastLineServiceNotes = redactFreeTextAccessCodes(c.row.lastLineServiceNotes, knownCodes);
     }
@@ -7710,7 +7719,8 @@ router.get('/', async (req, res, next) => {
       const serviceTypeDisplay = formatServiceDisplay(normalizedType, serviceAddons);
       const projectCompletionContext = projectCompletionContextByServiceId.get(s.id) || {};
 
-      const cleanedNotes = (s.notes || '').trim();
+      const rawNotes = s.notes == null ? '' : String(s.notes);
+      const cleanedNotes = rawNotes.trim();
       let checkoutInvoice = null;
       try {
         checkoutInvoice = (await checkoutInvoicesBatchPromise).get(String(s.id)) || null;
@@ -7774,6 +7784,7 @@ router.get('/', async (req, res, next) => {
         neighborhoodGate: rowNeighborhoodGate,
         neighborhoodActions: rowNeighborhoodActions,
       });
+      const rowNoteFields = serializeScheduleRowNotes(req, allowTechVisitWindow, rawNotes, knownCodes);
 
       const zone = s.zone || getZone(s.city, s.zip);
       const autopayActive = await resolveBatchStopAutopay(s, paymentMethodsBatchPromise);
@@ -8047,6 +8058,8 @@ router.get('/', async (req, res, next) => {
         premise: { line1: s.address_line1 || null, line2: s.address_line2 || null, city: s.city || null, zip: s.zip || null },
         materialsNeeded: s.materials_needed ? (typeof s.materials_needed === 'string' ? JSON.parse(s.materials_needed) : s.materials_needed) : [],
         materialsLoaded: s.materials_loaded_confirmed,
+        notes: rowNoteFields.notes,
+        ...(rowNoteFields.notesRedacted ? { notesRedacted: true } : {}),
         propertyAlerts: alerts,
         ...(rowNeighborhoodActions ? { neighborhoodGateActions: true } : {}),
         ...(gateWaypointByVisit.has(s.id) ? { gateWaypoint: gateWaypointByVisit.get(s.id) } : {}),
@@ -8090,7 +8103,7 @@ router.get('/', async (req, res, next) => {
       };
       if (isTechnicianRequest(req)) {
         techRecheckCandidates.push({
-          visit: s, row, prefs, knownCodes, cleanedNotes, genuinelyNew, normalizedType,
+          visit: s, row, prefs, knownCodes, rawNotes, cleanedNotes, genuinelyNew, normalizedType,
           neighborhoodGate: rowNeighborhoodGate, neighborhoodActions: rowNeighborhoodActions,
           hadWindow: allowTechVisitWindow, hadPrimary: allowTechPrimaryPrefs,
         });
@@ -8315,6 +8328,7 @@ router.get('/week', async (req, res, next) => {
         'scheduled_services.prepaid_amount', 'scheduled_services.prepaid_method',
         'scheduled_services.prepaid_at', 'scheduled_services.create_invoice_on_complete',
         'scheduled_services.followup_included',
+        'scheduled_services.notes',
         'scheduled_services.payer_id', 'scheduled_services.po_number',
         ...(hasSelfPayCol ? ['scheduled_services.self_pay_override'] : []),
         ...(discountProvenanceCols.discount_type ? ['scheduled_services.discount_type'] : []),
@@ -8372,7 +8386,7 @@ router.get('/week', async (req, res, next) => {
         'customers.autopay_payment_method_id',
         'customers.ach_status',
         'customers.billing_mode', 'customers.per_application_fee',
-        'customers.service_paused_at',
+        'customers.service_paused_at', 'customers.service_preferences',
         'technicians.name as tech_name')
       .orderByRaw('COALESCE(route_order, 999), scheduled_services.id');
 
@@ -8733,6 +8747,9 @@ router.get('/week', async (req, res, next) => {
     // week; only a visit with a pin gets the key, so every other row is
     // byte-identical. A failed read routes plainly.
     await require('../services/community-gates').attachWeekGateContext(db, weekGateVisits, days, logger, req);
+    const weekTechAlertCandidates = await attachWeekNotesAndPropertyAlerts({
+      conn: db, req, allServices, weekGateVisits, days, normalizeServiceType, logger,
+    });
 
     await attachScheduleFeedExtras(req, days.flatMap((day) => day.services));
     stripTechOwnerOnlyMoney(req, days.flatMap((day) => day.services));
@@ -8740,6 +8757,7 @@ router.get('/week', async (req, res, next) => {
     if (isTechnicianRequest(req)) for (const day of days) if (day.outTechIds) day.outTechIds = day.outTechIds.filter((id) => id === req.technicianId);
     await require('../services/scheduling/schedule-feed-reminders').attachWeekRemindersAndBlocks({ conn: db, days, req });
     await require('../services/community-gates').recheckTechWeekGateGuidance(db, req, weekGateVisits, days);
+    await recheckTechWeekNotesAndAlerts(db, req, days, weekTechAlertCandidates);
     res.json({ startDate, days, visitCloseout: visitCloseoutEnabled, bookingHours: require('../services/scheduling/policy').schedulingPolicyForDisplay() });
   } catch (err) { next(err); }
 });
@@ -17234,6 +17252,17 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         if (updates.payer_id !== undefined || updates.self_pay_override !== undefined) {
           const owner = await trx('scheduled_services').where({ id: req.params.id }).first('customer_id');
           if (owner?.customer_id) await trx('customers').where({ id: owner.customer_id }).forShare().first('id');
+        }
+        if (updates.notes !== undefined) {
+          const lockedNoteRow = await trx('scheduled_services')
+            .where({ id: req.params.id })
+            .forUpdate()
+            .first('id', 'customer_id', 'property_id', 'scheduled_date', 'window_start', 'status', 'technician_id', 'notes');
+          const noteCheck = await assertSafeScheduleNoteWrite(trx, req, lockedNoteRow, updates.notes, {
+            mode: 'update_details',
+            notesChanged: req.body?.notesChanged === true,
+          });
+          if (noteCheck.skip) delete updates.notes;
         }
         let preTupleRow = null;
         if (updates.scheduled_date !== undefined || updates.service_type !== undefined) {

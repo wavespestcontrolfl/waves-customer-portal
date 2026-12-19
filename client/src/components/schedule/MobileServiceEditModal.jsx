@@ -92,13 +92,18 @@ function parsePriceInput(value) {
   return value !== '' && !isNaN(parseFloat(value)) ? parseFloat(value) : undefined;
 }
 
+function initialServiceNotes(service) {
+  if (!service || service.notesRedacted) return undefined;
+  return Object.prototype.hasOwnProperty.call(service, 'notes') ? (service.notes ?? '') : undefined;
+}
+
 function makeInitialEditSnapshot(service, tier, autoDispatchLocked) {
   return {
     tier,
     price: service?.estimatedPrice != null ? String(service.estimatedPrice) : '',
     technicianId: service?.technicianId || '',
     duration: service?.estimatedDuration || 30,
-    notes: service?.notes || '',
+    notes: initialServiceNotes(service),
     autoDispatchLocked,
   };
 }
@@ -141,7 +146,7 @@ export default function MobileServiceEditModal({
   });
   const [technicianId, setTechnicianId] = useState(() => service?.technicianId || '');
   const [duration, setDuration] = useState(() => service?.estimatedDuration || 30);
-  const [notes, setNotes] = useState(() => service?.notes || '');
+  const [notes, setNotes] = useState(() => initialServiceNotes(service));
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [error, setError] = useState(null);
@@ -608,8 +613,10 @@ export default function MobileServiceEditModal({
             Notes
           </div>
           <textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
+            value={notes ?? (service?.notes || '')}
+            onChange={(e) => { if (!service?.notesRedacted) setNotes(e.target.value); }}
+            readOnly={Boolean(service?.notesRedacted)}
+            disabled={saving || Boolean(service?.notesRedacted)}
             placeholder="Add Note"
             rows={3}
             className="w-full text-zinc-900 u-focus-ring"
@@ -623,6 +630,11 @@ export default function MobileServiceEditModal({
               padding: 0,
             }}
           />
+          {service?.notesRedacted && (
+            <div className="text-ink-tertiary" style={{ fontSize: 12, marginTop: 4 }}>
+              Access codes in this note are hidden outside the visit window.
+            </div>
+          )}
         </div>
 
         {sharedStopAsk && (

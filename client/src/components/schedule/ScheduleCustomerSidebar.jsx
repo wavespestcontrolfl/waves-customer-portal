@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { MoreHorizontal, X } from 'lucide-react';
 import { adminFetch } from '../../lib/adminFetch';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
@@ -129,6 +130,7 @@ export default function ScheduleCustomerSidebar({
   onBookNext,
   onSavedNote,
   onCancel,
+  onOpenCustomer360,
   // Optional: opens the smart-slot Reschedule modal (suggested on-route
   // dates). Menu item renders only when the host page wires it.
   onReschedule, onMessageOnSite,
@@ -149,6 +151,7 @@ export default function ScheduleCustomerSidebar({
   // are office-only: their routes refuse a technician, and /admin/invoices
   // bounces one to Today.
   const officeActions = useIsStaffAdmin();
+  const inRouter = useInRouterContext();
 
   useEffect(() => {
     setNote(service?.notes || '');
@@ -254,7 +257,8 @@ export default function ScheduleCustomerSidebar({
   const address = addressText(c, service?.address);
   const phone = service?.customerPhone || c.phone || '';
   const email = c.email || '';
-  const noteDirty = (service?.notes || '') !== note;
+  const noteRedacted = Boolean(service?.notesRedacted);
+  const noteDirty = !noteRedacted && (service?.notes || '') !== note;
   const customerFirstName = (service?.customerName || `${c.firstName || ''} ${c.lastName || ''}`.trim() || 'customer').split(' ')[0];
   const customerDisplayName = service?.customerName || `${c.firstName || ''} ${c.lastName || ''}`.trim() || 'Customer';
   // Legacy series rows carry recurring_pattern without is_recurring; the
@@ -334,6 +338,11 @@ export default function ScheduleCustomerSidebar({
 
   return createPortal(
     <div className="fixed inset-0 z-[1000] pointer-events-none font-sans">
+      <div
+        aria-hidden="true"
+        onClick={onClose}
+        className="pointer-events-auto fixed inset-0 bg-black/10"
+      />
       <aside
         className="pointer-events-auto fixed right-0 top-0 h-[100dvh] max-h-[100dvh] w-full max-w-[430px] bg-white shadow-2xl border-l border-hairline border-zinc-200 overflow-y-auto box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
         aria-label="Appointment details"
@@ -431,14 +440,41 @@ export default function ScheduleCustomerSidebar({
                 <a href={`mailto:${email}`} className="text-14 text-zinc-900 hover:underline break-words">{email}</a>
               </div>
             )}
-            {phone && (
-              <a
-                href={sidebarMessagesHref(phone, service.customerId, officeActions)}
-                className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-12 font-medium uppercase tracking-label text-zinc-900 no-underline u-focus-ring"
-              >
-                View messages
-              </a>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {phone && (
+                <a
+                  href={sidebarMessagesHref(phone, service.customerId, officeActions)}
+                  className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-12 font-medium uppercase tracking-label text-zinc-900 no-underline u-focus-ring"
+                >
+                  View messages
+                </a>
+              )}
+              {officeActions && service.customerId && (
+                typeof onOpenCustomer360 === 'function' ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCustomer360(service.customerId)}
+                    className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-12 font-medium uppercase tracking-label text-zinc-900 u-focus-ring"
+                  >
+                    Customer 360
+                  </button>
+                ) : inRouter ? (
+                  <Link
+                    to={`/admin/customers?customerId=${encodeURIComponent(service.customerId)}`}
+                    className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-12 font-medium uppercase tracking-label text-zinc-900 no-underline u-focus-ring"
+                  >
+                    Customer 360
+                  </Link>
+                ) : (
+                  <a
+                    href={`/admin/customers?customerId=${encodeURIComponent(service.customerId)}`}
+                    className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-12 font-medium uppercase tracking-label text-zinc-900 no-underline u-focus-ring"
+                  >
+                    Customer 360
+                  </a>
+                )
+              )}
+            </div>
           </div>
 
           <Section title="Appointment">
@@ -489,17 +525,17 @@ export default function ScheduleCustomerSidebar({
               <div className="u-nums text-14 font-medium text-zinc-900">{money(total)}</div>
             </div>
             {siblingNeedsReview && (
-              <div className="text-14 mt-1" style={{ color: '#92400E' }}>
+              <div className="text-14 text-alert-fg mt-1">
                 Combined-trip invoice needs review — resolve on Customer 360 before charging.
               </div>
             )}
             {siblingCoverage && siblingCoverage.collectible && (
-              <div className="text-14 mt-1" style={{ color: '#92400E' }}>
+              <div className="text-14 text-ink-primary mt-1">
                 {siblingCoverage.detail}
                 {siblingCoverage.invoiceHref && (
                   <>
                     {' '}
-                    <a href={siblingCoverage.invoiceHref} style={{ color: '#92400E', textDecoration: 'underline' }}>
+                    <a href={siblingCoverage.invoiceHref} className="text-ink-primary underline">
                       Open invoice
                     </a>
                   </>
@@ -522,11 +558,18 @@ export default function ScheduleCustomerSidebar({
           <Section title="Client notes">
             <textarea
               value={note}
-              onChange={(e) => { setNote(e.target.value); setSavedNote(false); }}
+              onChange={(e) => { if (!noteRedacted) { setNote(e.target.value); setSavedNote(false); } }}
+              readOnly={noteRedacted}
+              disabled={noteRedacted}
               placeholder="Add a note"
               rows={4}
-              className="w-full rounded-sm border-hairline border-zinc-300 bg-white px-3 py-2 text-14 text-zinc-900 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+              className="w-full rounded-sm border-hairline border-zinc-300 bg-white px-3 py-2 text-14 text-zinc-900 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900 disabled:opacity-60"
             />
+            {noteRedacted && (
+              <div className="mt-1 text-12 text-ink-tertiary">
+                Access codes in this note are hidden outside the visit window.
+              </div>
+            )}
             <div className="mt-2 flex items-center justify-between gap-3">
               <span className="text-12 text-ink-tertiary">
                 {savedNote ? 'Saved' : noteDirty ? 'Unsaved changes' : ''}
