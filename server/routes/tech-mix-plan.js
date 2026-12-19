@@ -68,14 +68,13 @@ const PURE_CALCULATORS = {
 };
 
 async function resolveCatalogProduct(params, req) {
-  if (params.product) return params.product;
   if (!params.productId && !params.productName) return null;
   const q = db('products_catalog').where({ active: true });
   const row = await (params.productId
     ? q.where({ id: params.productId }).first()
     : q.whereRaw('LOWER(name) = LOWER(?)', [String(params.productName).trim()]).first());
-  const role = String(req?.admin?.role || req?.user?.role || '').toLowerCase();
-  if (row?.tech_selectable === false && !['admin', 'owner'].includes(role)) return null;
+  const isAdmin = String(req?.techRole || '').toLowerCase() === 'admin';
+  if (row?.tech_selectable === false && !isAdmin) return null;
   return row;
 }
 
@@ -85,11 +84,15 @@ router.post('/calculate', async (req, res, next) => {
     const { kind, ...params } = req.body || {};
     const key = typeof kind === 'string' ? kind.trim() : '';
     if (key === 'product_mix') {
+      if (!params.productId && !params.productName) {
+        return res.status(400).json({ error: 'Provide productId or productName' });
+      }
       const product = await resolveCatalogProduct(params, req);
-      if ((params.productId || params.productName) && !product) {
+      if (!product) {
         return res.status(404).json({ error: 'Product not found in active catalog' });
       }
-      const result = calculateProductMix({ ...params, product });
+      const { product: _ignored, ...calcParams } = params;
+      const result = calculateProductMix({ ...calcParams, product });
       return result.error ? res.status(400).json(result) : res.json({ kind: key, result });
     }
     const fn = Object.hasOwn(PURE_CALCULATORS, key) ? PURE_CALCULATORS[key] : null;

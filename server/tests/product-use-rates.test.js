@@ -80,5 +80,15 @@ describe('product-use-rates and All-Inventory Mix Calculator', () => {
     const out = calculateProductMix({ product: kontos });
     expect(out.warnings.some((w) => /Office-only product/i.test(w))).toBe(true);
     expect(out.warnings.some((w) => /greenhouse only/i.test(w))).toBe(true);
+
+    // Granular product with no net_bag_weight_lb returns total lb without crashing
+    const granNoBag = {
+      name: 'Unweighted Granular Sample',
+      label_verified_at: '2026-12-19T00:00:00Z',
+      default_rate_per_1000: 3,
+      rate_unit: 'lb',
+    };
+    const granRes = calculateProductMix({ product: granNoBag, sqft: 5000 });
+    expect(granRes).toMatchObject({ amount: 15, unit: 'lb', bagWeightLb: null, wholeBags: null, leftoverLb: null });
   });
 });

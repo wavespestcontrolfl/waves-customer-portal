@@ -154,9 +154,11 @@ function collectWarnings(product, site, ctx) {
 }
 
 function calcGranularBagMath(productName, totalLb, catalogBagLb, overrideBagLb) {
+  const fromConfig = typeof bagWeightForProduct === 'function' ? bagWeightForProduct(productName) : null;
   const bagWeightLb = Number(overrideBagLb) > 0
     ? Number(overrideBagLb)
-    : (Number(catalogBagLb) > 0 ? Number(catalogBagLb) : bagWeightForProduct(productName));
+    : (Number(catalogBagLb) > 0 ? Number(catalogBagLb) : (Number(fromConfig) > 0 ? Number(fromConfig) : null));
+  if (!(bagWeightLb > 0)) return { bagWeightLb: null, wholeBags: null, leftoverLb: null };
   const wholeBags = totalLb > 0 ? Math.ceil(totalLb / bagWeightLb) : 0;
   const leftoverLb = wholeBags > 0 ? round(wholeBags * bagWeightLb - totalLb, 2) : 0;
   return { bagWeightLb, wholeBags, leftoverLb };

@@ -187,23 +187,13 @@ function canonicalRainFreeHours(p) {
   return Number.isFinite(legacyHours) && legacyHours > 0 ? legacyHours : null;
 }
 
-function fallbackSiteRateLabel(site) {
-  if (!site || site.basis === 'direct') return { rate: null, unit: null };
-  const rate = site.rateMin !== site.rateMax ? `${site.rateMin}-${site.rateMax}` : String(site.defaultRate);
-  const suffix = site.basis === 'per_1000' ? '/1k' : site.basis === 'per_gallon' ? '/gal' : '';
-  return { rate, unit: `${site.unit}${suffix}` };
-}
-
 function productRateFields(p, serviceLine = null) {
   const resolved = resolveProductUseSites(p, { serviceLine });
   const rateAllowed = Boolean(p.label_verified_at) && !isMlUnit(p.default_unit) && p.default_rate != null && p.default_rate !== '';
-  const fallback = rateAllowed ? { rate: null, unit: null } : fallbackSiteRateLabel(resolved.defaultSite);
-  const defaultRate = rateAllowed ? p.default_rate : fallback.rate;
-  const defaultUnit = rateAllowed ? p.default_unit : fallback.unit;
   return {
-    defaultRate,
-    defaultUnit,
-    rateNote: defaultRate ? null : (resolved.rateNote || 'Check product label for current application rate.'),
+    defaultRate: rateAllowed ? p.default_rate : null,
+    defaultUnit: rateAllowed ? p.default_unit : null,
+    rateNote: rateAllowed ? null : (resolved.rateNote || 'Check product label for current application rate.'),
     useSiteRates: resolved.sites,
     defaultSite: resolved.defaultSite,
   };
