@@ -28,7 +28,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { leadInspectionLinkLive } = require('../config/feature-gates');
 const { leadLinkRefusal, consultationUrlForLead } = require('./lead-consultation-link');
-const { leadWantsRecurringPlan } = require('./lead-recurring-intent');
+const { leadEligibleForConsultationWithNotes } = require('./lead-recurring-intent');
 const { TTL_SECONDS } = require('../utils/lead-consultation-token');
 const { createShortCode } = require('./short-url');
 const { ctaButton, blockPalette } = require('./email-template');
@@ -100,11 +100,11 @@ function renderText(baseUrl) {
 // availability.
 async function eligibleLead(leadId, recipientEmail) {
   const lead = await db('leads').where({ id: leadId }).whereNull('deleted_at')
-    .first('id', 'phone', 'email', 'service_interest', 'status', 'converted_at', 'customer_id');
+    .first('id', 'phone', 'email', 'service_interest', 'service_key', 'status', 'converted_at', 'customer_id', 'is_commercial', 'is_residential', 'transcript_summary', 'extracted_data');
   if (!lead) return null;
   if (!recipientIsLead(recipientEmail, lead)) return null;
   if (await leadLinkRefusal(lead)) return null;
-  if (!leadWantsRecurringPlan(lead)) return null;
+  if (!(await leadEligibleForConsultationWithNotes(db, lead))) return null;
   return lead;
 }
 

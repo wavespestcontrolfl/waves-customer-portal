@@ -1036,14 +1036,28 @@ async function runPayerAndAutoFollowupTick() {
 }
 
 async function runDailyForgottenMoneyCron() {
-  if (process.env.FORGOTTEN_MONEY_DAILY_BELL === 'off') return;
+  if (process.env.FORGOTTEN_MONEY_DAILY_BELL !== 'off') {
+    try {
+      await runExclusive('forgotten-money-daily', async () => {
+        const result = await require('./forgotten-money-net').runForgottenMoneyBell();
+        logger.info(`Forgotten money daily bell: ${result.total} item(s) (${result.outcome})`);
+      });
+    } catch (err) {
+      logger.error(`Forgotten money daily bell failed: ${err.message}`);
+    }
+  }
+  await runUnsentDraftAgingCron();
+}
+
+async function runUnsentDraftAgingCron() {
+  if (process.env.UNSENT_DRAFT_AGING_BELL === 'off') return;
   try {
-    await runExclusive('forgotten-money-daily', async () => {
-      const result = await require('./forgotten-money-net').runForgottenMoneyBell();
-      logger.info(`Forgotten money daily bell: ${result.total} item(s) (${result.outcome})`);
+    await runExclusive('unsent-estimate-drafts-daily', async () => {
+      const result = await require('./estimate-stuck-alert').runUnsentDraftAgingAlert();
+      logger.info(`Unsent estimate drafts daily bell: ${result.count} draft(s) (${result.outcome})`);
     });
   } catch (err) {
-    logger.error(`Forgotten money daily bell failed: ${err.message}`);
+    logger.error(`Unsent estimate drafts daily bell failed: ${err.message}`);
   }
 }
 
