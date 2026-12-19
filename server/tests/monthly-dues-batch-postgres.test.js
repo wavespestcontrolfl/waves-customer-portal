@@ -327,6 +327,24 @@ postgres('Batch monthly dues evidence parity and scaling (PostgreSQL)', () => {
     expect(batchQueries).toBe(2);
     expect(batch.resolve(customerIds[0], new Date('2041-06-15T12:00:00Z'))).toBe(true);
     expect(batch.resolve(customerIds[1], new Date('2041-06-15T12:00:00Z'))).toBe(false);
+
+    // Partial failure parity: when the invoices read fails, customers with confirmed payments
+    // still resolve true while customers without payments throw the invoice error (matching monthlyDuesCollected).
+    const partialDb = (table) => {
+      if (table === 'invoices') {
+        const fail = {
+          whereIn: () => fail, where: () => fail, whereRaw: () => fail,
+          select: async () => { throw new Error('invoices unavailable'); },
+        };
+        return fail;
+      }
+      return trx(table);
+    };
+    partialDb.raw = (...args) => trx.raw(...args);
+    partialDb.isTransaction = true;
+    const partialBatch = await loadBatchMonthlyDuesEvidence(partialDb, [customerIds[0], customerIds[1]], ['2041-06']);
+    expect(partialBatch.resolve(customerIds[0], new Date('2041-06-15T12:00:00Z'))).toBe(true);
+    expect(() => partialBatch.resolve(customerIds[1], new Date('2041-06-15T12:00:00Z'))).toThrow(/invoices unavailable/);
   });
 
   test('GET /api/admin/schedule/week keeps query count flat for monthly-membership customers across month-end straddle', async () => {

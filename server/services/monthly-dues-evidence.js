@@ -139,31 +139,38 @@ function indexEvidenceRows(byCustomer, rows, field) {
   }
 }
 
+async function settledRead(fn) {
+  try { return { ok: true, value: await fn() }; } catch (error) { return { ok: false, error }; }
+}
+
 async function loadBatchMonthlyDuesEvidence(dbConn, customerIds, monthKeys) {
   const uniqueCustomerIds = [...new Set((customerIds || []).filter(Boolean))];
   const uniqueMonthKeys = [...new Set((monthKeys || []).map((k) => String(k || '').trim()).filter((k) => /^\d{4}-\d{2}$/.test(k)))];
   const loadedCustomerSet = new Set(uniqueCustomerIds.map(String));
   const loadedMonthSet = new Set(uniqueMonthKeys);
   const byCustomer = new Map();
+  let invoiceReadError = null;
 
   if (uniqueCustomerIds.length && uniqueMonthKeys.length) {
-    const [paymentRows, invoiceRows] = await runBoundedPool(effectivePoolConcurrency(dbConn, 2), [
-      () => applyCollectedDuesPaymentFilter(
+    const [paymentRes, invoiceRes] = await runBoundedPool(effectivePoolConcurrency(dbConn, 2), [
+      () => settledRead(() => applyCollectedDuesPaymentFilter(
         dbConn('payments').whereIn('customer_id', uniqueCustomerIds),
         uniqueMonthKeys,
       ).select(
         'id', 'customer_id', 'status', 'description',
         dbConn.raw("metadata->>'billed_month' as billed_month"),
         dbConn.raw("to_char(payment_date, 'YYYY-MM') as payment_month_ym"),
-      ),
-      () => applyStampedDuesInvoiceFilter(
+      )),
+      () => settledRead(() => applyStampedDuesInvoiceFilter(
         dbConn('invoices').whereIn('customer_id', uniqueCustomerIds),
         uniqueMonthKeys,
         { openInvoiceCovers: true },
-      ).select('id', 'customer_id', 'status', 'scheduled_service_id', 'payer_id', 'line_items'),
+      ).select('id', 'customer_id', 'status', 'scheduled_service_id', 'payer_id', 'line_items')),
     ]);
-    indexEvidenceRows(byCustomer, paymentRows, 'payments');
-    indexEvidenceRows(byCustomer, invoiceRows, 'invoices');
+    if (!paymentRes.ok) throw paymentRes.error;
+    indexEvidenceRows(byCustomer, paymentRes.value, 'payments');
+    if (invoiceRes.ok) indexEvidenceRows(byCustomer, invoiceRes.value, 'invoices');
+    else invoiceReadError = invoiceRes.error;
   }
 
   return {
@@ -176,8 +183,11 @@ async function loadBatchMonthlyDuesEvidence(dbConn, customerIds, monthKeys) {
       if (!loadedCustomerSet.has(String(customerId))) {
         throw new Error(`Monthly dues batch did not load customer ${customerId}`);
       }
+      const evidence = byCustomer.get(String(customerId));
+      if ((evidence?.payments || []).some((row) => paymentMatchesDuesMonth(row, monthKey))) return true;
+      if (invoiceReadError) throw invoiceReadError;
       return resolveMonthlyDuesCollectedFromEvidence(
-        byCustomer.get(String(customerId)),
+        evidence,
         monthKey,
         { excludeScheduledServiceId, openInvoiceCovers },
       );
