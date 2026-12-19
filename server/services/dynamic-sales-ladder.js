@@ -1,0 +1,361 @@
+'use strict';
+
+/**
+ * Dynamic Sales Commission Ladder & 4-Layer Cancellation Engine (owner ruling 2026-12-18 "ok do your picks").
+ * Dark behind GATE_DYNAMIC_SALES_LADDER; pilot runs through April 30, 2027.
+ */
+const db = require('../models/db');
+const { dynamicSalesLadderLive } = require('../config/feature-gates');
+const { roundDiv } = require('./payroll-calc');
+const { addStaffWorkDays } = require('../utils/staff-time-work-date');
+const { etDateString } = require('../utils/datetime-et');
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const PILOT_END_DATE = '2027-04-30';
+const ROLLING_WINDOW_DAYS = 90;
+const QUALITY_GATE_MIN_SCORE = 80;
+const STARTER_FLOOR_BPS = 1000;
+
+const LADDER_TIERS = Object.freeze([
+  Object.freeze({ key: 'starter', label: 'Starter', minPlans: 0, maxPlans: 4, rateBps: 1000 }),
+  Object.freeze({ key: 'builder', label: 'Builder', minPlans: 5, maxPlans: 11, rateBps: 1300 }),
+  Object.freeze({ key: 'closer', label: 'Closer', minPlans: 12, maxPlans: 23, rateBps: 1600 }),
+  Object.freeze({ key: 'top_producer', label: 'Top Producer', minPlans: 24, maxPlans: null, rateBps: 2000 }),
+]);
+
+const SERVICE_RATE_CAPS_BPS = Object.freeze({
+  pest: 2000,
+  mosquito: 2000,
+  lawn: 1300,
+  commercial: 1000,
+  one_time: 1000,
+});
+
+const CANCEL_EXEMPT_REASONS = Object.freeze([
+  'moving_or_property_change',
+  'customer_moved',
+  'home_sold',
+  'customer_deceased',
+]);
+
+function dynamicLadderLive() {
+  return dynamicSalesLadderLive() === true;
+}
+
+function isCancelExempt(plan) {
+  if (!plan) return false;
+  if (plan.cancel_exempt === true || plan.cancelExempt === true) return true;
+  const code = String(plan.cancel_reason_code || plan.cancelReasonCode || '').trim().toLowerCase();
+  return CANCEL_EXEMPT_REASONS.includes(code);
+}
+
+function tierForEffectiveCount(count) {
+  const safe = Math.max(0, Math.floor(Number(count) || 0));
+  const idx = LADDER_TIERS.reduce((best, t, i) => (safe >= t.minPlans ? i : best), 0);
+  const tier = LADDER_TIERS[idx];
+  const nextTier = LADDER_TIERS[idx + 1] || null;
+  return { tier, nextTier, plansToNextTier: nextTier ? Math.max(0, nextTier.minPlans - safe) : 0 };
+}
+
+function inRollingWindow(dateStr, windowStart, asOfDate) {
+  return Boolean(dateStr && YMD_RE.test(dateStr) && dateStr >= windowStart && dateStr <= asOfDate);
+}
+
+function dateAsOf(dateStr, asOfDate) {
+  if (!dateStr || !YMD_RE.test(String(dateStr))) return null;
+  if (asOfDate && String(dateStr) > asOfDate) return null;
+  return String(dateStr);
+}
+
+function normalizePlanEvent(plan, asOfDate = null) {
+  if (!plan) return null;
+  const acceptedOn = dateAsOf(plan.accepted_on || plan.acceptedOn, asOfDate);
+  if (asOfDate && !acceptedOn) return null;
+  const isRecurring = plan.is_recurring !== false && plan.isRecurring !== false;
+  const visit1CompletedOn = dateAsOf(plan.visit_1_completed_on || plan.visit1CompletedOn, asOfDate);
+  const visit2PaidOn = dateAsOf(plan.visit_2_paid_on || plan.visit2PaidOn, asOfDate);
+  const cancelledOn = dateAsOf(plan.cancelled_on || plan.cancelledOn, asOfDate);
+  const cancelledBeforeVisit2 = Boolean(cancelledOn && (!visit2PaidOn || cancelledOn < visit2PaidOn));
+  const visit2Completed = Boolean(visit2PaidOn && !cancelledBeforeVisit2);
+  return { isRecurring, acceptedOn, visit1CompletedOn, visit2PaidOn, cancelledOn, cancelledBeforeVisit2, visit2Completed, exempt: isCancelExempt(plan) };
+}
+
+function classifyPlanForWindow(norm, windowStart, asOfDate) {
+  if (!norm || !norm.isRecurring) return 'ignore';
+  if (norm.cancelledBeforeVisit2) {
+    if (!inRollingWindow(norm.cancelledOn, windowStart, asOfDate)) return 'ignore';
+    return norm.exempt ? 'exempt_cancel' : 'early_cancel';
+  }
+  return inRollingWindow(norm.acceptedOn, windowStart, asOfDate) ? 'active' : 'ignore';
+}
+
+/**
+ * Pure rolling 90-day recurring plan counter with the Visit #2 early-cancel guard.
+ */
+function computeEffectivePlanCount(planRows, asOfDate) {
+  if (!YMD_RE.test(String(asOfDate || ''))) throw new Error('asOfDate must be YYYY-MM-DD');
+  const windowStart = addStaffWorkDays(asOfDate, -(ROLLING_WINDOW_DAYS - 1));
+  const counts = { active: 0, early_cancel: 0, exempt_cancel: 0, ignore: 0 };
+  for (const row of Array.isArray(planRows) ? planRows : []) {
+    counts[classifyPlanForWindow(normalizePlanEvent(row, asOfDate), windowStart, asOfDate)] += 1;
+  }
+  const effectivePlans90d = Math.max(0, counts.active - counts.early_cancel);
+  const { tier, nextTier, plansToNextTier } = tierForEffectiveCount(effectivePlans90d);
+  return {
+    asOfDate,
+    windowStart,
+    activePlans90d: counts.active,
+    earlyCancels90d: counts.early_cancel,
+    exemptCancels90d: counts.exempt_cancel,
+    effectivePlans90d,
+    tier: tier.key,
+    tierLabel: tier.label,
+    tierRateBps: tier.rateBps,
+    nextTier: nextTier ? nextTier.key : null,
+    nextTierLabel: nextTier ? nextTier.label : null,
+    nextTierRateBps: nextTier ? nextTier.rateBps : null,
+    plansToNextTier,
+  };
+}
+
+function resolveEffectiveAsOfDate(asOfDate) {
+  if (asOfDate === null || asOfDate === undefined) return etDateString(new Date());
+  const str = String(asOfDate);
+  return YMD_RE.test(str) ? str : null;
+}
+
+function isPilotExpired(effectiveDate, pilotExtended) {
+  if (pilotExtended === true) return false;
+  return !effectiveDate || effectiveDate > PILOT_END_DATE;
+}
+
+function belowQualityFloor(priorMonthQualityScore) {
+  return priorMonthQualityScore !== null && priorMonthQualityScore !== undefined
+    && Number(priorMonthQualityScore) < QUALITY_GATE_MIN_SCORE;
+}
+
+function pilotGuardResult(asOfDate, pilotExtended) {
+  const effectiveDate = resolveEffectiveAsOfDate(asOfDate);
+  if (!effectiveDate) return { rateBps: STARTER_FLOOR_BPS, tier: 'starter', cappedBy: 'invalid_date', qualityFloorApplied: false };
+  if (isPilotExpired(effectiveDate, pilotExtended)) {
+    return { rateBps: STARTER_FLOOR_BPS, tier: 'starter', cappedBy: 'pilot_ended', qualityFloorApplied: false };
+  }
+  return null;
+}
+
+/**
+ * Resolves the locked origination commission rate in basis points for a single new sale.
+ */
+function resolveCommissionRateBps({
+  effectivePlans90d = 0,
+  serviceCategory = 'pest',
+  isRecurring = true,
+  priorMonthQualityScore = null,
+  asOfDate = null,
+  pilotExtended = false,
+} = {}) {
+  const category = String(serviceCategory || 'one_time').toLowerCase();
+  const capBps = SERVICE_RATE_CAPS_BPS[category] ?? STARTER_FLOOR_BPS;
+  if (!isRecurring || capBps === STARTER_FLOOR_BPS) {
+    return { rateBps: STARTER_FLOOR_BPS, tier: 'starter', cappedBy: 'service_flat_10', qualityFloorApplied: false };
+  }
+  const pilotBlocked = pilotGuardResult(asOfDate, pilotExtended);
+  if (pilotBlocked) return pilotBlocked;
+  const { tier } = tierForEffectiveCount(effectivePlans90d);
+  if (belowQualityFloor(priorMonthQualityScore)) {
+    return { rateBps: STARTER_FLOOR_BPS, tier: tier.key, cappedBy: 'quality_floor_10', qualityFloorApplied: true };
+  }
+  const rateBps = Math.min(tier.rateBps, capBps);
+  return { rateBps, tier: tier.key, cappedBy: rateBps < tier.rateBps ? `${category}_cap` : null, qualityFloorApplied: false };
+}
+
+/**
+ * Gate-enforcing wrapper for payroll/sale boundaries: returns flat 10% Starter rate while GATE_DYNAMIC_SALES_LADDER is dark.
+ */
+function resolveEffectiveCommissionRateForSale(input = {}) {
+  if (!dynamicLadderLive()) {
+    return { rateBps: STARTER_FLOOR_BPS, tier: 'starter', cappedBy: 'gate_dark', qualityFloorApplied: false };
+  }
+  return resolveCommissionRateBps(input);
+}
+
+function toBigIntCents(value, label) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${label} must be a non-negative integer of cents`);
+  return BigInt(value);
+}
+
+function unlockedPrepayCommission(fullOnKept, firstHalfOriginal, { visit1Completed, visit2CompletedAndActive, cancelledBeforeVisit2 }) {
+  if (visit2CompletedAndActive && !cancelledBeforeVisit2) return fullOnKept;
+  if (!visit1Completed) return 0n;
+  return firstHalfOriginal < fullOnKept ? firstHalfOriginal : fullOnKept;
+}
+
+/**
+ * Pure 50/50 annual prepay release & proportional refund offset calculator.
+ */
+function computeAnnualPrepaySchedule(input = {}) {
+  const totalCash = toBigIntCents(input.totalCashCents ?? 0, 'totalCashCents');
+  const refunded = toBigIntCents(input.refundedCashCents ?? 0, 'refundedCashCents');
+  const alreadyPaid = toBigIntCents(input.alreadyPaidCommissionCents ?? 0, 'alreadyPaidCommissionCents');
+  const bps = toBigIntCents(input.rateBps ?? STARTER_FLOOR_BPS, 'rateBps');
+  if (bps > 10000n) throw new Error('rateBps cannot exceed 10000');
+
+  const keptCash = totalCash > refunded ? totalCash - refunded : 0n;
+  const fullOnKept = roundDiv(keptCash * bps, 10000n);
+  const firstHalfOriginal = roundDiv(roundDiv(totalCash * bps, 10000n), 2n);
+  const unlocked = unlockedPrepayCommission(fullOnKept, firstHalfOriginal, input);
+  const openForV2 = !input.cancelledBeforeVisit2 && !input.visit2CompletedAndActive && fullOnKept > unlocked;
+
+  return {
+    keptCashCents: Number(keptCash),
+    fullCommissionOnKeptCents: Number(fullOnKept),
+    unlockedCommissionCents: Number(unlocked),
+    payableNowCents: Number(unlocked > alreadyPaid ? unlocked - alreadyPaid : 0n),
+    awaitingVisit2Cents: Number(openForV2 ? fullOnKept - unlocked : 0n),
+    futureCommissionOffsetCents: Number(alreadyPaid > unlocked ? alreadyPaid - unlocked : 0n),
+    wageClawbackCents: 0,
+  };
+}
+
+function summarizePrepayRows(rows, asOfDate = null) {
+  let prepayAwaitingVisit2Cents = 0;
+  let pendingRefundOffsetCents = 0;
+  let shadowDeltaVsFlat10Cents = 0;
+  for (const row of rows) {
+    if (!row.is_annual_prepay) continue;
+    const norm = normalizePlanEvent(row, asOfDate);
+    if (!norm) continue;
+    const sched = computeAnnualPrepaySchedule({
+      totalCashCents: Number(row.prepay_total_cash_cents || 0),
+      rateBps: Number(row.locked_rate_bps || STARTER_FLOOR_BPS),
+      visit1Completed: Boolean(norm.visit1CompletedOn),
+      visit2CompletedAndActive: norm.visit2Completed,
+      cancelledBeforeVisit2: norm.cancelledBeforeVisit2,
+      refundedCashCents: Number(row.prepay_refunded_cash_cents || 0),
+      alreadyPaidCommissionCents: Number(row.prepay_paid_commission_cents || 0),
+    });
+    prepayAwaitingVisit2Cents += sched.awaitingVisit2Cents;
+    pendingRefundOffsetCents += sched.futureCommissionOffsetCents;
+    const flat10 = Number(roundDiv(BigInt(sched.keptCashCents) * BigInt(STARTER_FLOOR_BPS), 10000n));
+    shadowDeltaVsFlat10Cents += sched.unlockedCommissionCents - flat10;
+  }
+  return { prepayAwaitingVisit2Cents, pendingRefundOffsetCents, shadowDeltaVsFlat10Cents };
+}
+
+/**
+ * Read-only technician Dynamic Sales Ladder snapshot for Scoreboard v3 and shadow payroll audits.
+ */
+async function readTechnicianLadderSnapshot(technicianId, { asOfDate = etDateString(new Date()) } = {}, conn = db) {
+  if (typeof technicianId !== 'string' || !UUID_RE.test(technicianId)) {
+    throw new Error('technicianId must be a valid UUID');
+  }
+  if (!YMD_RE.test(String(asOfDate || ''))) throw new Error('asOfDate must be YYYY-MM-DD');
+  const windowStart = addStaffWorkDays(asOfDate, -(ROLLING_WINDOW_DAYS - 1));
+  const rows = await conn('commission_plan_events')
+    .where({ technician_id: technicianId.toLowerCase() })
+    .where('accepted_on', '<=', asOfDate)
+    .where(function inRange() {
+      this.where('accepted_on', '>=', windowStart)
+        .orWhere('cancelled_on', '>=', windowStart)
+        .orWhere('is_annual_prepay', true);
+    })
+    .select(
+      'id', 'service_category', 'is_recurring', 'is_annual_prepay', 'locked_rate_bps',
+      'cancel_reason_code', 'cancel_exempt',
+      'prepay_total_cash_cents', 'prepay_paid_commission_cents', 'prepay_refunded_cash_cents',
+      conn.raw("to_char(accepted_on, 'YYYY-MM-DD') as accepted_on"),
+      conn.raw("to_char(visit_1_completed_on, 'YYYY-MM-DD') as visit_1_completed_on"),
+      conn.raw("to_char(visit_2_paid_on, 'YYYY-MM-DD') as visit_2_paid_on"),
+      conn.raw("to_char(cancelled_on, 'YYYY-MM-DD') as cancelled_on"),
+    );
+
+  return {
+    gateEnabled: dynamicLadderLive(),
+    pilotEndDate: PILOT_END_DATE,
+    ...computeEffectivePlanCount(rows, asOfDate),
+    ...summarizePrepayRows(rows, asOfDate),
+  };
+}
+
+const optLowerUuid = (val) => (val ? String(val).toLowerCase() : null);
+const optSlice = (val, max) => (val ? String(val).slice(0, max) : null);
+
+function buildRouteCancelRow(input) {
+  const cancelledOn = input.cancelledOn || etDateString(new Date());
+  if (!input.customerId || !UUID_RE.test(String(input.customerId))) throw new Error('customerId must be a valid UUID');
+  if (!YMD_RE.test(String(cancelledOn))) throw new Error('cancelledOn must be YYYY-MM-DD');
+  return {
+    customer_id: String(input.customerId).toLowerCase(),
+    cancellation_case_id: optLowerUuid(input.cancellationCaseId),
+    last_technician_id: optLowerUuid(input.lastTechnicianId),
+    last_visit_id: optLowerUuid(input.lastVisitId),
+    service_family: optSlice(input.serviceFamily, 64),
+    reason_code: optSlice(input.reasonCode, 40),
+    cancelled_on: cancelledOn,
+    pay_impact_cents: 0,
+  };
+}
+
+/**
+ * Logs an existing route cancellation ("cancar") for April 30 pilot review with strictly $0 pay impact.
+ * Enforces GATE_DYNAMIC_SALES_LADDER at the write boundary (no-op with zero DB writes while dark).
+ */
+async function recordRouteCancelAudit(input = {}, conn = db) {
+  if (!dynamicLadderLive()) {
+    return { logged: false, reason: 'gate_dark', payImpactCents: 0 };
+  }
+  if (String(input.resolutionOutcome || '').toLowerCase() === 'accepted') {
+    return { logged: false, reason: 'retention_offer_accepted', payImpactCents: 0 };
+  }
+  const row = buildRouteCancelRow(input);
+  const query = conn('route_cancel_audit_log').insert(row);
+  const [saved] = await (row.cancellation_case_id ? query.onConflict('cancellation_case_id').ignore() : query)
+    .returning(['id', 'pay_impact_cents']);
+  return { logged: Boolean(saved), id: saved?.id || null, payImpactCents: 0 };
+}
+
+/**
+ * Dark-gated, savepoint-safe hook invoked when a cancellation case is persisted.
+ * Performs zero DB reads or writes while GATE_DYNAMIC_SALES_LADDER is off.
+ */
+async function recordRouteCancelAuditForCase(dbh, insertedCase, { customerId, families = [] } = {}) {
+  if (!dynamicLadderLive() || !insertedCase || insertedCase.resolution_outcome === 'accepted') return null;
+  const { savepointScope } = require('../utils/savepoint-read');
+  return savepointScope(dbh, async (k) => {
+    const lastVisit = await k('scheduled_services')
+      .where({ customer_id: customerId, status: 'completed' })
+      .orderBy('completed_at', 'desc')
+      .orderBy('scheduled_date', 'desc')
+      .first('id', 'technician_id', 'service_type');
+    return recordRouteCancelAudit({
+      customerId,
+      cancellationCaseId: insertedCase.id,
+      resolutionOutcome: insertedCase.resolution_outcome,
+      lastTechnicianId: lastVisit?.technician_id || null,
+      lastVisitId: lastVisit?.id || null,
+      serviceFamily: (Array.isArray(families) && families[0]) || lastVisit?.service_type || null,
+      reasonCode: insertedCase.reason_code || null,
+    }, k);
+  }).catch(() => null);
+}
+
+module.exports = {
+  PILOT_END_DATE,
+  ROLLING_WINDOW_DAYS,
+  QUALITY_GATE_MIN_SCORE,
+  STARTER_FLOOR_BPS,
+  LADDER_TIERS,
+  SERVICE_RATE_CAPS_BPS,
+  CANCEL_EXEMPT_REASONS,
+  dynamicLadderLive,
+  isCancelExempt,
+  computeEffectivePlanCount,
+  resolveCommissionRateBps,
+  resolveEffectiveCommissionRateForSale,
+  computeAnnualPrepaySchedule,
+  readTechnicianLadderSnapshot,
+  recordRouteCancelAudit,
+  recordRouteCancelAuditForCase,
+};

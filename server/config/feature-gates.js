@@ -9995,3 +9995,13 @@ function fieldFindingBarAllowedForRole(techRole, env = process.env) {
 module.exports.fieldFindingEstimatePhotosMode = fieldFindingEstimatePhotosMode;
 module.exports.fieldFindingEstimatePhotosLive = fieldFindingEstimatePhotosLive;
 module.exports.fieldFindingBarAllowedForRole = fieldFindingBarAllowedForRole;
+
+// GATE_DYNAMIC_SALES_LADDER read at CALL time (owner 2026-12-18 "ok do your picks", DARK by default).
+// Strict 'true'. Enables the dynamic first-dollar rolling 90-day sales commission ladder (10% -> 13% -> 16% -> 20%
+// Pest/Mosquito, Lawn 13% cap, Commercial/one-time 10%, Visit #2 cancel guard, 50/50 annual prepay split, 80+ quality
+// gate with 10% floor) through the April 30, 2027 pilot. Money/commission gate — owner-flip only. Kill = unset.
+function dynamicSalesLadderLive(env = process.env) {
+  return env.GATE_DYNAMIC_SALES_LADDER === 'true';
+}
+// GATE_DYNAMIC_SALES_LADDER reader, on its own line so gate PRs never conflict.
+module.exports.dynamicSalesLadderLive = dynamicSalesLadderLive;
