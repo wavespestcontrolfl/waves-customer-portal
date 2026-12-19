@@ -2709,6 +2709,18 @@ only for healthy palms or palms next to an affected palm." The card renders it
 under the treatment row. It carries no pricing, no customer data and no
 internal cost basis.
 
+Internal price-override/raise privacy strip (owner ruling 2026-12-19, PR 1).
+`GET /api/estimates/:token/data` and the server-rendered estimate page strip
+every internal price-override and price-raise field
+(`INTERNAL_PRICE_OVERRIDE_KEYS`: `priceOverrideReason`, `priceOverridden`,
+`priceOverridable`, `priceRaised`, `priceRaisable`, `priceRaiseAmount`,
+`priceRaiseUnit`, `enginePrice`, `engineTotal`, `enginePerApp`, `engineAnnual`,
+`engineMonthly`) recursively via `stripInternalMarginFieldsDeep` regardless of
+`GATE_ESTIMATE_PRICE_RAISE`. Public replays (`extractEngineInputs`) re-inject
+stored `linePriceOverrides` without `reason` so frequency switches and service
+mix changes preserve saved raises while keeping internal notes server-side. No
+new route, auth, header, or rate-limit change.
+
 Missing-contact capture (owner ruling 2026-09-27). GET
 `/api/estimates/:token/data` carries `contactGaps: { firstName, lastName, email, phone }` —
 booleans only — while the estimate is accept-active (never on
