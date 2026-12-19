@@ -25,6 +25,7 @@ const { excludeHeld, heldSqlGuard } = require('./visit-hold');
 const { isExcludedLocality, isExcludedZip, sharedZipNeedsCity, normalizeLocality } = require('./excluded-localities');
 const { applyOpenLeadPredicate } = require('./lead-statuses');
 const { leadContactCompleteness } = require('../utils/lead-contact-completeness');
+const { firstDeliveryEvidenceSql } = require('./self-serve-estimates');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { deliveredTexts } = require('./messaging/auto-text-holds');
 const { phoneIdentitySql } = require('./sms-response-policy');
@@ -492,7 +493,7 @@ async function loadAreaCapacityInputs(db, now, days) {
     .select('id', 'name', 'work_days', 'shift_start', 'shift_end', 'ramp_extra_minutes');
   const techIds = techs.map((t) => t.id);
 
-  const [visits, openLeads, absentDays, blackoutDates, shiftOf] = await Promise.all([
+  const [visits, rawOpenLeads, absentDays, blackoutDates, shiftOf] = await Promise.all([
     excludeHeld(db('scheduled_services as ss'), 'ss')
       .leftJoin('customers as c', 'c.id', 'ss.customer_id')
       .leftJoin('services as s', 's.id', 'ss.service_id')
@@ -510,7 +511,7 @@ async function loadAreaCapacityInputs(db, now, days) {
       ),
     applyOpenLeadPredicate(db('leads as l'))
       .whereNull('l.deleted_at')
-      .whereRaw('l.is_qualified IS NOT FALSE')
+      .where('l.is_qualified', true)
       .where('l.created_at', '>=', leadCutoff)
       .whereRaw(`NOT EXISTS (
         SELECT 1 FROM scheduled_services ss
@@ -519,11 +520,16 @@ async function loadAreaCapacityInputs(db, now, days) {
           AND (ss.reservation_expires_at IS NULL OR ss.reservation_expires_at > NOW())
           ${heldSqlGuard('ss')}
       )`)
-      .select('l.id', 'l.city', 'l.zip', 'l.service_interest', 'l.service_key'),
+      .select(
+        'l.id', 'l.city', 'l.zip', 'l.service_interest', 'l.service_key',
+        'l.is_qualified', 'l.disqualification_reason', 'l.first_name', 'l.last_name',
+        'l.address', 'l.email', 'l.deleted_at',
+      ),
     techIds.length ? absentTechDays(db, { dateFrom: startDate, dateTo: endDate, technicianIds: techIds }) : Promise.resolve(new Set()),
     getBlackoutDates(startDate, endDate, db, { strict: false }),
     techIds.length ? loadTechShifts(db, { technicianIds: techIds, now }) : Promise.resolve(() => null),
   ]);
+  const openLeads = (rawOpenLeads || []).filter(isQualifiedLeadRow);
   return { techs, visits, openLeads, dates, absentDays, blackoutDates, shiftOf, workDaysGated: true, workDaysLive: techWorkDaysLive(), now };
 }
 
@@ -614,7 +620,7 @@ async function loadPromiseLedgerInputs(db, now, days) {
   const phones = [...new Set(calls.map((c) => c.phone_key).filter(Boolean))];
   const windowEnd = new Date(to.getTime() + PROMISE_WINDOW_MS);
 
-  const quoteDeliveredSql = "COALESCE(NULLIF(estimate_data->'deliveryState'->>'firstDeliveredAt', '')::timestamptz, sent_at)";
+  const quoteDeliveredSql = firstDeliveryEvidenceSql('e');
   const smsCallIdSql = "COALESCE(metadata->>'call_log_id', metadata->>'callLogId')";
   const callIdTexts = callIds.map(String);
 
@@ -627,13 +633,14 @@ async function loadPromiseLedgerInputs(db, now, days) {
         if (custIds.length) q.orWhere((u) => u.whereNull('source_call_log_id').whereIn('customer_id', custIds));
       })
       .select('source_call_log_id', 'customer_id', 'created_at'),
-    db('estimates')
+    db('estimates as e')
+      .whereNull('e.archived_at')
       .whereRaw(`${quoteDeliveredSql} >= ? AND ${quoteDeliveredSql} <= ?`, [from, windowEnd])
       .where((q) => {
-        if (custIds.length) q.whereIn('customer_id', custIds);
-        if (phones.length) q.orWhereRaw(`${phoneIdentitySql('customer_phone')} = ANY(?)`, [phones]);
+        if (custIds.length) q.whereIn('e.customer_id', custIds);
+        if (phones.length) q.orWhereRaw(`${phoneIdentitySql('e.customer_phone')} = ANY(?)`, [phones]);
       })
-      .select('customer_id', 'sent_at', db.raw(`${quoteDeliveredSql} AS delivered_at`), db.raw(`${phoneIdentitySql('customer_phone')} AS phone_key`)),
+      .select('e.customer_id', 'e.sent_at', db.raw(`${quoteDeliveredSql} AS delivered_at`), db.raw(`${phoneIdentitySql('e.customer_phone')} AS phone_key`)),
     (phones.length || callIdTexts.length)
       ? deliveredTexts(db)
         .where({ direction: 'outbound' })
