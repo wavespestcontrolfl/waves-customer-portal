@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../ui";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
+import { LiveWordsBubble, RecordingStatusPill } from "../tech/DictationButton";
 
 function spliceComposerWithCaret(base, start, end, snippet) {
   const text = String(base || "");
@@ -32,13 +33,13 @@ function restoreCaret(el, nextCaret) {
   });
 }
 
-function mergeMoneyWarnings(prev, incoming) {
+export function mergeMoneyWarnings(prev, incoming) {
   const changes = [...(prev?.changes || []), ...(incoming?.changes || [])];
   const ambiguous = [...(prev?.ambiguous || []), ...(incoming?.ambiguous || [])];
   return changes.length || ambiguous.length ? { changes, ambiguous } : null;
 }
 
-function mergeSuggestions(prev, incoming) {
+export function mergeSuggestions(prev, incoming) {
   const list = [...(prev || []), ...(Array.isArray(incoming) ? incoming : [])];
   const seen = new Set();
   const out = [];
@@ -51,7 +52,7 @@ function mergeSuggestions(prev, incoming) {
   return out;
 }
 
-function dropMoneyChange(prev, item) {
+export function dropMoneyChange(prev, item) {
   if (!prev) return null;
   const idx = (prev.changes || []).indexOf(item);
   const changes = idx >= 0 ? prev.changes.filter((_, i) => i !== idx) : (prev.changes || []);
@@ -59,7 +60,7 @@ function dropMoneyChange(prev, item) {
   return changes.length || ambiguous.length ? { changes, ambiguous } : null;
 }
 
-function replaceSuggestionWord(text, found, replacement) {
+export function replaceSuggestionWord(text, found, replacement) {
   const escaped = String(found).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const re = new RegExp(`(?<!\\w)${escaped}(?!\\w)`);
   return re.test(text) ? text.replace(re, replacement) : text.replace(found, replacement);
@@ -151,18 +152,18 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
   };
 }
 
-function MoneyWarningBanner({ money, busy, onDismiss, onApply }) {
+export function MoneyWarningBanner({ money, busy, onDismiss, onApply, testId = "dictation-money-warning", heading = "Check dictated dollar amount before sending" }) {
   const changes = money?.changes || [];
   const ambiguous = money?.ambiguous || [];
   if (!changes.length && !ambiguous.length) return null;
   return (
     <div
       className="mt-2 px-3 py-2 bg-amber-50 border border-amber-300 rounded-sm text-ui-label text-amber-950"
-      data-testid="dictation-money-warning"
+      data-testid={testId}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">Check dictated dollar amount before sending</span>
-        <button type="button" className="text-12 underline text-amber-900" disabled={busy} onClick={onDismiss}>
+        <span className="font-medium">{heading}</span>
+        <button type="button" className="appearance-none border-0 bg-transparent p-0 cursor-pointer text-12 underline text-amber-900" disabled={busy} onClick={onDismiss}>
           Dismiss
         </button>
       </div>
@@ -185,10 +186,10 @@ function MoneyWarningBanner({ money, busy, onDismiss, onApply }) {
   );
 }
 
-function SuggestionChips({ suggestions, busy, onApply, onDismiss }) {
+export function SuggestionChips({ suggestions, busy, onApply, onDismiss, testId = "dictation-suggestion-chips" }) {
   if (!Array.isArray(suggestions) || !suggestions.length) return null;
   return (
-    <div className="mt-2 flex flex-col gap-1.5" data-testid="dictation-suggestion-chips">
+    <div className="mt-2 flex flex-col gap-1.5" data-testid={testId}>
       {suggestions.map((item) => (
         <div
           key={item.found}
@@ -210,7 +211,7 @@ function SuggestionChips({ suggestions, busy, onApply, onDismiss }) {
             type="button"
             disabled={busy}
             onClick={() => onDismiss(item.found)}
-            className="ml-auto text-12 underline text-ink-tertiary hover:text-zinc-900 disabled:opacity-50"
+            className="ml-auto appearance-none border-0 bg-transparent p-0 cursor-pointer text-12 underline text-ink-tertiary hover:text-zinc-900 disabled:opacity-50"
           >
             Keep
           </button>
@@ -220,14 +221,55 @@ function SuggestionChips({ suggestions, busy, onApply, onDismiss }) {
   );
 }
 
-/** Spoken-money warning, tap-to-fix chips, 1-tap voice "send now" confirm bar, and Undo/Raw links for SMS dictation. */
+function useSmsEscapeAbandon(active, abandon) {
+  useEffect(() => {
+    if (!active || typeof abandon !== "function") return undefined;
+    const onKeyDown = (event) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      abandon();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [active, abandon]);
+}
+
+function SmsLivePreviewBar({ dictation }) {
+  const isRecording = Boolean(dictation?.recording && typeof dictation?.abandon === "function");
+  const liveText = String(dictation?.liveText || "");
+  useSmsEscapeAbandon(isRecording, dictation?.abandon);
+  return (
+    <>
+      {isRecording && (
+        <div className="mt-2 flex items-center gap-2" data-testid="sms-dictation-recording-bar">
+          <RecordingStatusPill
+            elapsedSeconds={dictation.elapsedSeconds}
+            audioLevel={dictation.audioLevel}
+            onCancel={dictation.abandon}
+            migrated
+          />
+          <span className="text-12 text-ink-secondary">Recording… tap mic to finish or Esc to cancel</span>
+        </div>
+      )}
+      {liveText && (
+        <div className="mt-2" data-testid="sms-dictation-live-strip">
+          <LiveWordsBubble text={liveText} migrated fullWidth />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Spoken-money warning, live preview strip, recording status, tap-to-fix chips, 1-tap voice "send now" confirm bar, and Undo/Raw links for SMS dictation. */
 export default function SmsDictationAssist({ dict, msgBody, nameCheck, busyFlags, sendTiming = "now", onConfirmVoiceSend }) {
   const busy = Array.isArray(busyFlags) ? busyFlags.some(Boolean) : Boolean(busyFlags);
-  const { money, suggestions, undo, voiceSendConfirm, dismissMoney, applyMoneyChange, applySuggestion, dismissSuggestion, cancelVoiceSend, useRaw, undoLast } = dict;
+  const { dictation, money, suggestions, undo, voiceSendConfirm, dismissMoney, applyMoneyChange, applySuggestion, dismissSuggestion, cancelVoiceSend, useRaw, undoLast } = dict;
   const showSendConfirm = Boolean(voiceSendConfirm && sendTiming === "now" && String(msgBody || "").trim() && !nameCheck?.fix);
 
   return (
     <>
+      <SmsLivePreviewBar dictation={dictation} />
       <MoneyWarningBanner money={money} busy={busy} onDismiss={dismissMoney} onApply={applyMoneyChange} />
       <SuggestionChips suggestions={suggestions} busy={busy} onApply={applySuggestion} onDismiss={dismissSuggestion} />
       {showSendConfirm && (
@@ -257,11 +299,11 @@ export default function SmsDictationAssist({ dict, msgBody, nameCheck, busyFlags
       {undo && (
         <div className="mt-2 flex items-center gap-2 text-12 text-ink-secondary" data-testid="dictation-undo-bar">
           {undo.rawBody && (
-            <button type="button" className="underline hover:text-zinc-900 disabled:opacity-50" disabled={busy} onClick={useRaw}>
+            <button type="button" className="appearance-none border-0 bg-transparent p-0 cursor-pointer underline hover:text-zinc-900 disabled:opacity-50" disabled={busy} onClick={useRaw}>
               Use raw text
             </button>
           )}
-          <button type="button" className="underline hover:text-zinc-900 disabled:opacity-50" disabled={busy} onClick={undoLast}>
+          <button type="button" className="appearance-none border-0 bg-transparent p-0 cursor-pointer underline hover:text-zinc-900 disabled:opacity-50" disabled={busy} onClick={undoLast}>
             Undo dictation
           </button>
         </div>

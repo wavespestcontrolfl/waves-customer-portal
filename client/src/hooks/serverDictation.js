@@ -284,6 +284,39 @@ export function pickRecorderMime() {
   return ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((t) => window.MediaRecorder.isTypeSupported(t));
 }
 
+// 24 kbps mono keeps a 30-second field clip around ~90 KB (13x-15x smaller than default high-bitrate webm).
+export const DICTATION_AUDIO_BPS = 24000;
+export const DICTATION_AUDIO_CONSTRAINTS = Object.freeze({
+  audio: Object.freeze({
+    channelCount: 1,
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+  }),
+});
+
+/** Opens the microphone with mono field noise suppression, falling back to plain `{ audio: true }` on constraint rejection. */
+export async function requestMicStream() {
+  try {
+    return await navigator.mediaDevices.getUserMedia(DICTATION_AUDIO_CONSTRAINTS);
+  } catch (err) {
+    if (err?.name !== "OverconstrainedError" && err?.name !== "TypeError") throw err;
+    return navigator.mediaDevices.getUserMedia({ audio: true });
+  }
+}
+
+/** Creates a compressed mono MediaRecorder (24 kbps), falling back to default bitrate when unsupported. */
+export function createAudioRecorder(stream, mimeType) {
+  const compressed = mimeType
+    ? { mimeType, audioBitsPerSecond: DICTATION_AUDIO_BPS }
+    : { audioBitsPerSecond: DICTATION_AUDIO_BPS };
+  try {
+    return new window.MediaRecorder(stream, compressed);
+  } catch {
+    return new window.MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+  }
+}
+
 /**
  * The hidden-page and cutoff guard for a clip recording: the recording stops
  * (`stopRecording`) when the page is hidden or closing, or after `maxMs`.
