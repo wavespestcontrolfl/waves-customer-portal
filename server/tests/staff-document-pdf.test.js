@@ -223,3 +223,31 @@ test('historical signature forms with invalid single-character names preserve th
   expect(html).toContain('Typed name');
   expect(html).toContain('>x<');
 });
+
+test('staff PDF letterhead includes Waves company details, FL license, and status badges for issued and draft copies', async () => {
+  const page = { route: jest.fn(), setContent: jest.fn(), pdf: jest.fn().mockResolvedValue(Buffer.from('pdf')) };
+  launchBrowser.mockResolvedValue({ newPage: jest.fn().mockResolvedValue(page), close: jest.fn() });
+  const draftDoc = {
+    document: { staff_kind: 'policy', template_key: 'staff.offer-letter' },
+    version: { version_number: 9 },
+    rendered: { title: 'Offer Letter Terms', kind: 'policy', sections: [], metadata: { owner_role: 'Owner', review_on: '2027-06-30', citations: [], fields: [] } },
+  };
+  await renderStaffDocumentPdf(draftDoc);
+  const draftHtml = page.setContent.mock.calls[0][0];
+  expect(draftHtml).toContain('Waves Pest Control, LLC');
+  expect(draftHtml).toContain('FL License #');
+  expect(draftHtml).toContain('(941) 297-5749');
+  expect(draftHtml).toContain('13649 Luxe Ave #110, Bradenton, FL 34211');
+  expect(draftHtml).toContain('status-pill draft');
+  expect(draftHtml).toContain('Draft — not issued');
+
+  const issuedDoc = { ...draftDoc, version: { version_number: 8, content_hash: 'f'.repeat(64), effective_at: '2027-01-04T14:00:00Z' } };
+  await renderStaffDocumentPdf(issuedDoc);
+  const issuedHtml = page.setContent.mock.calls[1][0];
+  expect(issuedHtml).toContain('status-pill issued');
+  expect(issuedHtml).toContain('Issued controlled copy');
+
+  const pdfOpts = page.pdf.mock.calls[1][0];
+  expect(pdfOpts.headerTemplate).not.toMatch(/style="[^"]*font-family:[^"]*"[^"]*display:flex/);
+  expect(pdfOpts.footerTemplate).not.toMatch(/style="[^"]*font:[^"]*"[^"]*display:flex/);
+});
