@@ -447,7 +447,24 @@ function enrichedSnapshotForStorage(enriched) {
   return rest;
 }
 
-async function attachEvidenceToCachedLookup(address, key, value, { attemptId } = {}) {
+function applyRowVersionGuard(query, { attemptId, dataSavedAt } = {}) {
+  if (attemptId) {
+    query.where({ payload_attempt_id: attemptId });
+    return true;
+  }
+  if (dataSavedAt) {
+    query.whereNull('payload_attempt_id').where({ data_saved_at: dataSavedAt });
+    return true;
+  }
+  return false;
+}
+
+async function attachEvidenceToCachedLookup(
+  address,
+  key,
+  value,
+  { attemptId, dataSavedAt, requireRowVersionGuard = false } = {},
+) {
   if (isCacheDisabled() || !value) return;
   const guard = EVIDENCE_BACKFILL_KEYS[key];
   if (!guard) return;
@@ -457,7 +474,8 @@ async function attachEvidenceToCachedLookup(address, key, value, { attemptId } =
       .where({ address_hash: hash })
       .whereNotNull('property_record')
       .whereRaw(guard);
-    if (attemptId) query.where({ payload_attempt_id: attemptId });
+    const guarded = applyRowVersionGuard(query, { attemptId, dataSavedAt });
+    if (requireRowVersionGuard && !guarded) return;
     await query.update({
       property_record: db.raw('property_record || ?::jsonb', [
         JSON.stringify({ [key]: value }),
@@ -493,11 +511,19 @@ async function attachPixelTurfShadowToCachedLookup(address, shadow, attemptId) {
   return attachEvidenceToCachedLookup(address, '_pixelTurfShadow', shadow, { attemptId });
 }
 
-async function attachPixelTurfDiagToCachedLookup(address, diag, attemptId) {
-  return attachEvidenceToCachedLookup(address, '_pixelTurfDiag', diag, { attemptId });
+async function attachPixelTurfDiagToCachedLookup(address, diag, attemptId, { dataSavedAt } = {}) {
+  return attachEvidenceToCachedLookup(address, '_pixelTurfDiag', diag, {
+    attemptId,
+    dataSavedAt,
+    requireRowVersionGuard: true,
+  });
 }
 
-async function attachPixelTurfToCachedLookup(address, pixelTurf, { attemptId, diag, enrichedPatch } = {}) {
+async function attachPixelTurfToCachedLookup(
+  address,
+  pixelTurf,
+  { attemptId, dataSavedAt, diag, enrichedPatch } = {},
+) {
   if (isCacheDisabled() || !pixelTurf) return false;
   try {
     const { hash } = addressKey(address);
@@ -512,7 +538,7 @@ async function attachPixelTurfToCachedLookup(address, pixelTurf, { attemptId, di
         "(NOT (property_record \\? '_pixelTurf') OR (COALESCE(property_record->'_pixelTurf'->>'version', '') <> '' AND property_record->'_pixelTurf'->>'version' <> ?))",
         [nextVersion],
       );
-    if (attemptId) query.where({ payload_attempt_id: attemptId });
+    if (!applyRowVersionGuard(query, { attemptId, dataSavedAt })) return false;
     const updatePayload = {
       property_record: db.raw('property_record || ?::jsonb', [JSON.stringify(recordPatch)]),
       updated_at: db.fn.now(),

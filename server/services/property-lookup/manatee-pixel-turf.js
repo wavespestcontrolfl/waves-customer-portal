@@ -405,19 +405,9 @@ const LIVE_CEILING_SLACK = 1.15;
 const CACHE_RETRY_COOLDOWN_MS = 10 * 60 * 1000;
 const MAX_RETRY_COOLDOWN_KEYS = 500;
 const PERMANENT_DIAG_REASONS = new Set([
-  'sanity_min_turf',
-  'sanity_ceiling',
-  'blank_imagery',
-  'image_too_large',
-  'not_manatee',
-  'commercial_or_unit_scoped',
-  'non_sfr_property_type',
-  'year_built_ineligible',
-  'unsupported_multi_ring_polygon',
-  'missing_polygon',
-  'lot_out_of_bounds',
-  'measured_override',
-  'unobservable',
+  'sanity_min_turf', 'sanity_ceiling', 'blank_imagery', 'image_too_large', 'not_manatee',
+  'commercial_or_unit_scoped', 'non_sfr_property_type', 'year_built_ineligible',
+  'unsupported_multi_ring_polygon', 'missing_polygon', 'lot_out_of_bounds', 'measured_override', 'unobservable',
 ]);
 const cacheRetryCooldowns = new Map();
 
@@ -702,19 +692,24 @@ function isRetryCooldownActive(key, diag, nowMs = Date.now()) {
 }
 
 async function persistAsyncPixelOutcome({
-  address, shadow, enrichedSnapshot, attemptId, attachPixelTurf, attachDiag, cacheHit,
+  address, shadow, enrichedSnapshot, attemptId, dataSavedAt, attachPixelTurf, attachDiag, cacheHit,
 }) {
   const failReason = sanityFailureReason(shadow, enrichedSnapshot);
   if (failReason) {
     if (typeof attachDiag === 'function') {
-      await attachDiag(address, buildPixelDiag({ status: 'fallback', reason: failReason, elapsedMs: shadow?.elapsedMs, cacheHit }), attemptId);
+      await attachDiag(
+        address,
+        buildPixelDiag({ status: 'fallback', reason: failReason, elapsedMs: shadow?.elapsedMs, cacheHit }),
+        attemptId,
+        { dataSavedAt },
+      );
     }
     return false;
   }
   const pixelTurf = buildPixelTurfRecord(shadow, enrichedSnapshot);
   const okDiag = buildPixelDiag({ status: 'ok', reason: cacheHit ? 'cache_retry_saved' : 'deferred_saved', elapsedMs: shadow.elapsedMs, cacheHit });
   const enrichedPatch = buildPixelEnrichedPatch(pixelTurf, enrichedSnapshot, okDiag);
-  await attachPixelTurf(address, pixelTurf, { attemptId, diag: okDiag, enrichedPatch });
+  await attachPixelTurf(address, pixelTurf, { attemptId, dataSavedAt, diag: okDiag, enrichedPatch });
   return true;
 }
 
@@ -776,6 +771,7 @@ function maybeScheduleCacheHitPixelTurfRetry(address, lookupResult, options = {}
       persist,
       cacheOnly,
       attemptId = null,
+      dataSavedAt = null,
       attachPixelTurf,
       attachDiag,
       fetchImpl,
@@ -791,7 +787,7 @@ function maybeScheduleCacheHitPixelTurfRetry(address, lookupResult, options = {}
     Promise.resolve()
       .then(() => runManateePixelTurfShadow({ parcel, enriched: enrichedSnapshot, fetchImpl, workerRunner, timeoutMs }))
       .then((shadow) => persistAsyncPixelOutcome({
-        address, shadow, enrichedSnapshot, attemptId, attachPixelTurf, attachDiag, cacheHit: true,
+        address, shadow, enrichedSnapshot, attemptId, dataSavedAt, attachPixelTurf, attachDiag, cacheHit: true,
       }))
       .catch((err) => {
         logger.warn('[manatee-pixel-turf] cache-hit retry failed', { message: err?.message || 'unknown' });

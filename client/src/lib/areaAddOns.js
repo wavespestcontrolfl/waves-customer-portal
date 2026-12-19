@@ -451,6 +451,7 @@ export function savedAreaAddOnVisit(editSource) {
 const LAWN_SOURCE_TEXT = {
   Confirmed: "Confirmed lawn area",
   "County aerial": "County aerial",
+  "County estimate": "County records",
   "Using AI": "Property lookup",
 };
 

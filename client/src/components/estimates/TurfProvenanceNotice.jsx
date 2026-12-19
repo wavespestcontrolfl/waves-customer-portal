@@ -2,11 +2,7 @@ import React from "react";
 
 export function TurfProvenanceDetail({ provenance }) {
   if (!provenance?.sourceDetail) return null;
-  return (
-    <div className="mb-2 text-14 text-ink-secondary">
-      {provenance.sourceDetail}
-    </div>
-  );
+  return <div className="mb-2 text-14 text-ink-secondary">{provenance.sourceDetail}</div>;
 }
 
 export function TurfProvenanceCallouts({ provenance }) {
@@ -19,9 +15,7 @@ export function TurfProvenanceCallouts({ provenance }) {
         </div>
       )}
       {provenance.pendingNote && (
-        <div className="mt-2 text-14 text-ink-secondary">
-          {provenance.pendingNote}
-        </div>
+        <div className="mt-2 text-14 text-ink-secondary">{provenance.pendingNote}</div>
       )}
     </>
   );

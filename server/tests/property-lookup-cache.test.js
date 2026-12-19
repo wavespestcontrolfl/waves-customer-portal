@@ -823,9 +823,10 @@ describe('attachPixelTurfToCachedLookup & attachPixelTurfDiagToCachedLookup', ()
   });
 
   test('attachPixelTurfDiagToCachedLookup records attempt diagnostics via evidence helper', async () => {
-    const calls = { whereRaws: [], updates: [] };
+    const calls = { wheres: [], whereNulls: [], whereRaws: [], updates: [] };
     mockDbHandler = () => ({
-      where() { return this; },
+      where(...args) { calls.wheres.push(args); return this; },
+      whereNull(col) { calls.whereNulls.push(col); return this; },
       whereNotNull() { return this; },
       whereRaw(sql) { calls.whereRaws.push(sql); return this; },
       update: async (payload) => { calls.updates.push(payload); return 1; },
@@ -837,6 +838,40 @@ describe('attachPixelTurfToCachedLookup & attachPixelTurfDiagToCachedLookup', ()
       'att-42',
     );
     expect(calls.whereRaws).toEqual(['TRUE']);
+    expect(calls.wheres).toContainEqual([{ payload_attempt_id: 'att-42' }]);
     expect(calls.updates).toHaveLength(1);
+  });
+
+  test('guards legacy null-attempt rows with payload_attempt_id IS NULL + data_saved_at and refuses unguarded writes', async () => {
+    const calls = { wheres: [], whereNulls: [], updates: [] };
+    mockDbHandler = () => ({
+      where(...args) { calls.wheres.push(args); return this; },
+      whereNull(col) { calls.whereNulls.push(col); return this; },
+      whereNotNull() { return this; },
+      whereRaw() { return this; },
+      update: async (payload) => { calls.updates.push(payload); return 1; },
+    });
+
+    const unguarded = await attachPixelTurfToCachedLookup(
+      '100 Oak St, Bradenton, FL 34210',
+      { version: '2025-gbdt-v1', totalSf: 5200 },
+      {},
+    );
+    expect(unguarded).toBe(false);
+    await attachPixelTurfDiagToCachedLookup(
+      '100 Oak St, Bradenton, FL 34210',
+      { status: 'fallback', reason: 'timeout' },
+      null,
+    );
+    expect(calls.updates).toHaveLength(0);
+
+    const legacyOk = await attachPixelTurfToCachedLookup(
+      '100 Oak St, Bradenton, FL 34210',
+      { version: '2025-gbdt-v1', totalSf: 5200 },
+      { attemptId: null, dataSavedAt: '2026-12-01T12:00:00.000Z' },
+    );
+    expect(legacyOk).toBe(true);
+    expect(calls.whereNulls).toContain('payload_attempt_id');
+    expect(calls.wheres).toContainEqual([{ data_saved_at: '2026-12-01T12:00:00.000Z' }]);
   });
 });

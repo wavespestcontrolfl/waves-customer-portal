@@ -4,6 +4,7 @@
 
 const DISAGREEMENT_MIN_SF = 750;
 const DISAGREEMENT_MIN_RATIO = 0.15;
+const PENDING_MAX_AGE_MS = 60 * 1000;
 
 function formatSf(value) {
   const n = Math.round(Number(value));
@@ -13,6 +14,12 @@ function formatSf(value) {
 function positiveInt(value) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
+function nonNegativeInt(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
 }
 
 function formatPixelDetail(pixel) {
@@ -28,24 +35,27 @@ function formatPixelDetail(pixel) {
   return `Manatee County aerial (${imageryWindow}) · ${parts}`;
 }
 
-function resolveBadgeLabel({ pixelActive, aiSf, lotSf }) {
+function resolveBadgeLabel({ pixelActive, countyPriorActive, aiSf, lotSf }) {
   if (pixelActive) return `County aerial ${formatSf(aiSf)}`;
+  if (countyPriorActive) return `County est. ${formatSf(aiSf)}`;
   if (aiSf !== null) return `AI guess ${formatSf(aiSf)}`;
   if (lotSf !== null) return `Lot est. ${formatSf(lotSf)}`;
   return "AI 0 sf";
 }
 
-function resolveDisplaySource({ confirmed, pixelActive, aiSf, lotSf }) {
+function resolveDisplaySource({ confirmed, pixelActive, countyPriorActive, aiSf, lotSf }) {
   if (confirmed) return "Confirmed";
   if (pixelActive) return "County aerial";
+  if (countyPriorActive) return "County estimate";
   if (aiSf !== null) return "Using AI";
   if (lotSf !== null) return "Lot estimate";
   return "No estimate";
 }
 
-function resolveSourceDetail({ confirmed, pixelActive, pixel, aiSf, lotSf }) {
+function resolveSourceDetail({ confirmed, pixelActive, countyPriorActive, pixel, aiSf, lotSf }) {
   if (confirmed) return "Confirmed by staff";
   if (pixelActive) return formatPixelDetail(pixel);
+  if (countyPriorActive) return "Estimated from county records";
   if (aiSf !== null) return "AI satellite guess";
   if (lotSf !== null) return "Estimated from lot size";
   return null;
@@ -54,7 +64,7 @@ function resolveSourceDetail({ confirmed, pixelActive, pixel, aiSf, lotSf }) {
 function buildDisagreementWarning({ pixelActive, confirmed, pixel, aiSf }) {
   if (!pixelActive || confirmed) return null;
   const pixelTotal = positiveInt(pixel?.totalSf ?? aiSf);
-  const aiBaseline = positiveInt(pixel?.aiTurfSf);
+  const aiBaseline = nonNegativeInt(pixel?.aiTurfSf);
   if (pixelTotal === null || aiBaseline === null) return null;
   const diff = Math.abs(pixelTotal - aiBaseline);
   if (diff < DISAGREEMENT_MIN_SF || (diff / Math.max(pixelTotal, 1)) < DISAGREEMENT_MIN_RATIO) {
@@ -63,31 +73,49 @@ function buildDisagreementWarning({ pixelActive, confirmed, pixel, aiSf }) {
   return `County aerial (${formatSf(pixelTotal)}) and AI guess (${formatSf(aiBaseline)}) differ by ${formatSf(diff)} — check the yard photo if this changes the price.`;
 }
 
+function buildPendingNote({ pixelActive, confirmed, diag, nowMs }) {
+  if (pixelActive || confirmed || diag?.status !== "timeout_deferred") return null;
+  const attemptedMs = diag?.attemptedAt ? Date.parse(diag.attemptedAt) : NaN;
+  const ageMs = Number.isFinite(attemptedMs) ? nowMs - attemptedMs : Infinity;
+  if (ageMs >= -PENDING_MAX_AGE_MS && ageMs <= PENDING_MAX_AGE_MS) {
+    return "Manatee aerial check is finishing in the background — run lookup again in a few seconds for pixel turf.";
+  }
+  return "Manatee aerial check timed out — run lookup again to retry pixel turf.";
+}
+
+function resolveTurfModes(enrichedProfile, aiSf, lookupStale) {
+  if (lookupStale || aiSf === null) {
+    return { pixelActive: false, countyPriorActive: false, pixel: null };
+  }
+  const pixelActive = enrichedProfile?.turfMethod === "manatee_aerial_pixel";
+  const countyPriorActive = !pixelActive && enrichedProfile?.turfSource === "county_prior";
+  return {
+    pixelActive,
+    countyPriorActive,
+    pixel: pixelActive ? (enrichedProfile?.pixelTurf || null) : null,
+  };
+}
+
 export function describeTurfProvenance({
   enrichedProfile,
   aiTurfSqFt,
   confirmedTurfSqFt,
   lotEstimateTurfSqFt,
   lookupStale = false,
+  nowMs = Date.now(),
 }) {
   const aiSf = positiveInt(aiTurfSqFt);
   const lotSf = positiveInt(lotEstimateTurfSqFt);
   const confirmed = confirmedTurfSqFt !== null && confirmedTurfSqFt !== undefined;
-  const pixelActive = !lookupStale
-    && enrichedProfile?.turfMethod === "manatee_aerial_pixel"
-    && aiSf !== null;
-  const pixel = pixelActive ? (enrichedProfile?.pixelTurf || null) : null;
-  const diagStatus = !lookupStale ? enrichedProfile?.pixelTurfDiag?.status : null;
-  const pendingNote = !pixelActive && !confirmed && diagStatus === "timeout_deferred"
-    ? "Manatee aerial check is finishing in the background — run lookup again in a few seconds for pixel turf."
-    : null;
+  const { pixelActive, countyPriorActive, pixel } = resolveTurfModes(enrichedProfile, aiSf, lookupStale);
+  const diag = lookupStale ? null : enrichedProfile?.pixelTurfDiag;
 
   return {
     pixelActive,
-    badgeLabel: resolveBadgeLabel({ pixelActive, aiSf, lotSf }),
-    displaySource: resolveDisplaySource({ confirmed, pixelActive, aiSf, lotSf }),
-    sourceDetail: resolveSourceDetail({ confirmed, pixelActive, pixel, aiSf, lotSf }),
+    badgeLabel: resolveBadgeLabel({ pixelActive, countyPriorActive, aiSf, lotSf }),
+    displaySource: resolveDisplaySource({ confirmed, pixelActive, countyPriorActive, aiSf, lotSf }),
+    sourceDetail: resolveSourceDetail({ confirmed, pixelActive, countyPriorActive, pixel, aiSf, lotSf }),
     disagreementWarning: buildDisagreementWarning({ pixelActive, confirmed, pixel, aiSf }),
-    pendingNote,
+    pendingNote: buildPendingNote({ pixelActive, confirmed, diag, nowMs }),
   };
 }

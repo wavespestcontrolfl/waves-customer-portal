@@ -56,34 +56,82 @@ describe("describeTurfProvenance", () => {
     expect(confirmed.disagreementWarning).toBeNull();
   });
 
-  test("shows pending background note when Manatee prefetch timed out and hides it when lookup is stale", () => {
+  test("shows pending background note within budget, expires it to retry prompt after 60s, and hides when stale", () => {
+    const nowMs = Date.parse("2026-12-19T12:00:30.000Z");
     const pending = describeTurfProvenance({
       enrichedProfile: {
         turfSource: "vision",
-        pixelTurfDiag: { status: "timeout_deferred", reason: "prefetch_tail_timeout" },
+        pixelTurfDiag: {
+          status: "timeout_deferred",
+          reason: "prefetch_tail_timeout",
+          attemptedAt: "2026-12-19T12:00:00.000Z",
+        },
       },
       aiTurfSqFt: 5200,
       confirmedTurfSqFt: null,
       lotEstimateTurfSqFt: 4800,
+      nowMs,
     });
     expect(pending.pixelActive).toBe(false);
     expect(pending.badgeLabel).toBe("AI guess 5,200 sf");
     expect(pending.displaySource).toBe("Using AI");
     expect(pending.pendingNote).toContain("finishing in the background");
 
+    const expired = describeTurfProvenance({
+      enrichedProfile: {
+        turfSource: "vision",
+        pixelTurfDiag: {
+          status: "timeout_deferred",
+          reason: "prefetch_tail_timeout",
+          attemptedAt: "2026-12-19T11:55:00.000Z",
+        },
+      },
+      aiTurfSqFt: 5200,
+      confirmedTurfSqFt: null,
+      lotEstimateTurfSqFt: 4800,
+      nowMs,
+    });
+    expect(expired.pendingNote).toContain("timed out");
+    expect(expired.pendingNote).toContain("retry");
+
     const stale = describeTurfProvenance({
       enrichedProfile: {
         turfMethod: "manatee_aerial_pixel",
         pixelTurf: { totalSf: 3995, inLotSf: 3802, stripSf: 193, aiTurfSf: 9000 },
-        pixelTurfDiag: { status: "timeout_deferred" },
+        pixelTurfDiag: { status: "timeout_deferred", attemptedAt: "2026-12-19T12:00:00.000Z" },
       },
       aiTurfSqFt: null,
       confirmedTurfSqFt: null,
       lotEstimateTurfSqFt: 6000,
       lookupStale: true,
+      nowMs,
     });
     expect(stale.pixelActive).toBe(false);
     expect(stale.badgeLabel).toBe("Lot est. 6,000 sf");
     expect(stale.pendingNote).toBeNull();
+  });
+
+  test("distinguishes county_prior estimates from AI guesses and warns when explicit AI zero disagrees with pixel turf", () => {
+    const countyPrior = describeTurfProvenance({
+      enrichedProfile: { turfSource: "county_prior" },
+      aiTurfSqFt: 4100,
+      confirmedTurfSqFt: null,
+      lotEstimateTurfSqFt: 4100,
+    });
+    expect(countyPrior.badgeLabel).toBe("County est. 4,100 sf");
+    expect(countyPrior.displaySource).toBe("County estimate");
+    expect(countyPrior.sourceDetail).toBe("Estimated from county records");
+
+    const zeroAi = describeTurfProvenance({
+      enrichedProfile: {
+        turfMethod: "manatee_aerial_pixel",
+        pixelTurf: { totalSf: 4500, inLotSf: 4200, stripSf: 300, aiTurfSf: 0 },
+      },
+      aiTurfSqFt: 4500,
+      confirmedTurfSqFt: null,
+      lotEstimateTurfSqFt: null,
+    });
+    expect(zeroAi.disagreementWarning).toContain("AI guess (0 sf)");
+    expect(zeroAi.disagreementWarning).toContain("4,500 sf");
   });
 });
