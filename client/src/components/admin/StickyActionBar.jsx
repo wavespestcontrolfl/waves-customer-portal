@@ -24,15 +24,16 @@ import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
  * Only activates at viewport < 768px. Desktop continues using inline actions.
  *
  * Each action is a full-height equal-width column (not a pill) — icon 20px top,
- * label 11px bottom. Primary action uses zinc-900 fill; others neutral.
+ * label 11px bottom. Primary action uses Waves primary styling; others neutral.
  */
 /**
  * @param {object} p
  * @param {Array} p.actions  array of action descriptors (see variants below)
  * @param {string} [p.className]
  * @param {boolean} [p.standalone=false]  true when rendered inside a full-screen
- *   overlay (e.g. Customer360Profile). Drops the 56px holdover offset
- *   and pins to the safe-area bottom directly.
+ *   overlay (e.g. Customer360Profile). Anchors to the viewport bottom and fills
+ *   the home-indicator safe area with padding so scrolling content cannot peek
+ *   underneath.
  */
 export default function StickyActionBar({
   actions,
@@ -42,19 +43,29 @@ export default function StickyActionBar({
   if (!actions?.length) return null;
   // --keyboard-inset (useAdminViewport) lifts the bar above the iOS keyboard
   // in the Safari-bookmark shell; 0px whenever the keyboard is closed.
-  const bottom = standalone
-    ? "calc(env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px))"
-    : "calc(56px + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px))";
+  // Standalone anchors at bottom=var(--keyboard-inset) and extends its solid
+  // surface across env(safe-area-inset-bottom) via paddingBottom when the
+  // keyboard is closed, collapsing that pad to 0px while the keyboard is open.
+  const style = standalone
+    ? {
+        bottom: "var(--keyboard-inset, 0px)",
+        paddingBottom:
+          "max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--keyboard-inset, 0px)))",
+      }
+    : {
+        bottom:
+          "calc(56px + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px))",
+      };
   return (
     <div
       role="toolbar"
       aria-label="Actions"
       className={cn(
-        "md:hidden fixed left-0 right-0 bg-white/95 backdrop-blur border-t border-hairline border-zinc-200",
+        "md:hidden fixed left-0 right-0 bg-white border-0 border-t border-solid border-zinc-200",
         standalone ? "z-[1001]" : "z-30",
         className,
       )}
-      style={{ bottom }}
+      style={style}
     >
       {" "}
       <div className="flex items-stretch h-14">
@@ -77,7 +88,7 @@ function ActionColumn({ action }) {
     danger,
   } = action;
   const cls = cn(
-    "flex-1 flex flex-col items-center justify-center gap-1 transition-colors no-underline appearance-none border-0",
+    "flex-1 flex flex-col items-center justify-center gap-1 transition-colors no-underline appearance-none",
     "border-0 border-r border-solid border-zinc-200 last:border-r-0",
     primary && !disabled && "ui-btn-primary bg-zinc-900 text-white",
     !primary && !danger && !disabled && "bg-transparent text-zinc-900 active:bg-zinc-50",

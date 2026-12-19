@@ -11,7 +11,7 @@
 // change, and only the office's confirm applies it (new home primary, old
 // house's plans stopped after move-out with no customer text and no fee).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, buttonStyles } from "../ui";
+import { Button, buttonStyles, useUiDensity } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -135,19 +135,20 @@ function BlockedNote({ reason, steps, testId }) {
 
 // The new-home estimate action the server picked for one move.
 function NewHomeAction({ move, customerId }) {
+  const density = useUiDensity();
   const { action, estimateId, reason, steps } = move.new_home;
   if (action === "start") {
     const href = `/admin/estimates?tab=new&moveId=${encodeURIComponent(move.id)}&customerId=${encodeURIComponent(customerId)}`;
     return (
       <div className="mt-2" data-testid="new-home-action">
-        <a className={buttonStyles({ variant: "secondary", size: "sm" })} href={href}>Estimate for new home</a>
+        <a className={buttonStyles({ variant: "secondary", size: "sm", density, className: "no-underline" })} href={href}>Estimate for new home</a>
       </div>
     );
   }
   if (action === "open" && estimateId) {
     return (
       <div className="mt-2" data-testid="new-home-action">
-        <a className={buttonStyles({ variant: "secondary", size: "sm" })} href={`/admin/estimates?editEstimateId=${encodeURIComponent(estimateId)}`}>Open new-home estimate</a>
+        <a className={buttonStyles({ variant: "secondary", size: "sm", density, className: "no-underline" })} href={`/admin/estimates?editEstimateId=${encodeURIComponent(estimateId)}`}>Open new-home estimate</a>
       </div>
     );
   }
@@ -277,6 +278,7 @@ export default function CustomerMovingCardV2({ customerId }) {
   const [note, setNote] = useState("");
   const [manualUrl, setManualUrl] = useState("");
   const manualRef = useRef(null);
+  const density = useUiDensity();
   const activeCustomerRef = useRef(customerId);
   activeCustomerRef.current = customerId;
 
@@ -385,13 +387,9 @@ export default function CustomerMovingCardV2({ customerId }) {
             {busy === "copy" ? "Making link" : "Copy moving link"}
           </Button>
           {textLink ? (
-            <a className={buttonStyles({ variant: "secondary", size: "sm" })} href={textLink}>
-              Text moving link
-            </a>
+            <a className={buttonStyles({ variant: "secondary", size: "sm", density, className: "no-underline" })} href={textLink}>Text moving link</a>
           ) : (
-            <Button variant="secondary" size="sm" disabled title="No phone on file">
-              Text moving link
-            </Button>
+            <Button variant="secondary" size="sm" disabled title="No phone on file">Text moving link</Button>
           )}
         </div>
         {newHomeMoves.map((move) => (
