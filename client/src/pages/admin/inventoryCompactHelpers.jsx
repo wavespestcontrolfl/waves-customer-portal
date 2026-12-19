@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Plus, Search, SlidersHorizontal, X } from "lucide-react";
-import { Badge, Button, Input, Select, cn } from "../../components/ui";
+import { ChevronRight, Plus, Search, X } from "lucide-react";
+import { Button, Input, Select, cn } from "../../components/ui";
 
 const formatStatCount = (value) => (value == null ? "—" : String(value));
 const formatStockText = (p) =>
@@ -42,7 +42,7 @@ function productFilters(products, canAuthor) {
   ];
 }
 
-function statRows(stats, isAdminRole) {
+function statRows(stats, isAdminRole, showEmptyQueues = false) {
   if (!stats) return { inline: [], extra: [], product: [] };
   const approvals = stats.approvals?.pending;
   const restock = stats.restockRequests?.open;
@@ -55,6 +55,7 @@ function statRows(stats, isAdminRole) {
     { key: "vendors", label: "Vendors", value: stats.vendors?.total, targetTab: "vendors" },
     { key: "scrape", label: "Scrape Jobs", value: stats.scrapeJobs?.completed, targetTab: "scrape" },
   ] : [];
+  if (showEmptyQueues) return { inline: queue, extra: adminExtra, product };
   return { inline: queue.filter((i) => i.open), extra: [...queue.filter((i) => !i.open), ...adminExtra], product };
 }
 
@@ -67,52 +68,67 @@ function CountTab({ label, value, showCount, active, alert, onClick }) {
   );
 }
 
-export function CompactPhoneInventoryHeader({ visibleGroups, tab, leafLabel, onSelectTab, stats, isAdminRole, onAddProduct }) {
-  const detailsRef = useRef(null);
-  const { extra } = statRows(stats, isAdminRole);
-  const tabs = visibleGroups.flatMap((group) => group.tabs).filter((key) => !extra.some((item) => item.targetTab === key));
-  const pickTab = (nextTab) => { detailsRef.current.open = false; onSelectTab(nextTab); };
+function focusStripKey(event, container) {
+  const buttons = Array.from(container.querySelectorAll("button"));
+  const idx = buttons.indexOf(event.target);
+  if (idx < 0) return;
+  let nextIdx = -1;
+  if (event.key === "ArrowRight") nextIdx = (idx + 1) % buttons.length;
+  else if (event.key === "ArrowLeft") nextIdx = (idx - 1 + buttons.length) % buttons.length;
+  else if (event.key === "Home") nextIdx = 0;
+  else if (event.key === "End") nextIdx = buttons.length - 1;
+  if (nextIdx < 0) return;
+  event.preventDefault();
+  buttons[nextIdx].focus();
+  buttons[nextIdx].scrollIntoView?.({ inline: "nearest", block: "nearest" });
+}
+
+export function InventorySectionHeader({ visibleTabs, tab, leafLabel, onSelectTab, isAdminRole, onAddProduct }) {
+  const stripRef = useRef(null);
+  useLayoutEffect(() => {
+    const activeEl = stripRef.current?.querySelector('[aria-current="page"]');
+    activeEl?.scrollIntoView?.({ inline: "center", block: "nearest" });
+  }, [tab]);
+
   return (
-    <div className="inv-phone-header">
-      <details ref={detailsRef} className="inv-phone-menu" onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.currentTarget.open = false;
-          event.currentTarget.querySelector("summary").focus();
-        }
-      }}>
-        <summary className="inv-phone-menu-trigger u-focus-ring">Inventory <ChevronDown size={16} aria-hidden="true" /></summary>
-        <div className="inv-phone-menu-panel">
-          <div role="navigation" aria-label="Inventory section">
-            {tabs.map((key) => (
-              <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => pickTab(key)} className={cn("inv-menu-item u-focus-ring", tab === key && "inv-menu-item-active")}>
-                {leafLabel(key)}
-              </button>
-            ))}
-          </div>
-          {extra.length > 0 && (
-            <div className="inv-menu-counts" role="region" aria-label="Inventory counts">
-              {extra.map((item) => (
-                <button key={item.key} type="button" onClick={() => pickTab(item.targetTab)} className="inv-menu-item u-focus-ring">
-                  <span className="u-nums font-semibold">{formatStatCount(item.value)}</span>&nbsp;{item.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </details>
-      {isAdminRole && (
-        <Button type="button" variant="primary" onClick={onAddProduct} className="inv-phone-add-btn">
-          <Plus size={15} aria-hidden="true" /> Add Product
-        </Button>
-      )}
-    </div>
+    <header className="inv-header">
+      <div className="inv-header-top">
+        <h1 className="inv-header-title">Inventory</h1>
+        {tab === "products" && isAdminRole && (
+          <Button type="button" variant="primary" onClick={onAddProduct} className="inv-add-btn">
+            <Plus size={15} aria-hidden="true" /> Add Product
+          </Button>
+        )}
+      </div>
+      <nav
+        ref={stripRef}
+        aria-label="Inventory section"
+        className="inv-section-strip u-scroll-strip"
+        onKeyDown={(event) => focusStripKey(event, event.currentTarget)}
+      >
+        {visibleTabs.map((key) => {
+          const active = tab === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              aria-current={active ? "page" : undefined}
+              onClick={() => onSelectTab(key)}
+              className={cn("inv-section-btn u-focus-ring", active && "inv-section-btn-active")}
+            >
+              {leafLabel(key)}
+            </button>
+          );
+        })}
+      </nav>
+    </header>
   );
 }
 
-export function InventoryStatsBar({ stats, tab, isAdminRole, hideMoreCounts = false, onSelectProductFilter, onSelectTab }) {
+export function InventoryStatsBar({ stats, tab, isAdminRole, onSelectProductFilter, onSelectTab }) {
   const [countsOpen, setCountsOpen] = useState(false);
   const { inline, extra, product } = statRows(stats, isAdminRole);
-  const disclosureItems = hideMoreCounts ? [] : tab === "products" ? extra : [...product, ...extra];
+  const disclosureItems = tab === "products" ? extra : [...product, ...extra];
   if (inline.length === 0 && disclosureItems.length === 0) return null;
   const openShortcut = (item) => {
     setCountsOpen(false);
@@ -154,67 +170,79 @@ export function InventoryStatsBar({ stats, tab, isAdminRole, hideMoreCounts = fa
   );
 }
 
-export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilterChange, catFilter, onCatFilterChange, categories, stats, canAuthor }) {
-  const [filtersOpen, setFiltersOpen] = useState(false);
+function ExtraCountsStrip({ open, items, onSelect }) {
+  if (!open || items.length === 0) return null;
+  return (
+    <div className="inv-counts-strip" role="region" aria-label="Inventory counts">
+      {items.map((item) => (
+        <button key={item.key} type="button" onClick={() => onSelect(item.targetTab)} className="inv-flat-link u-focus-ring">
+          <span className="u-nums font-semibold">{formatStatCount(item.value)}</span> {item.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilterChange, catFilter, onCatFilterChange, categories, stats, canAuthor, onSelectTab }) {
+  const [countsOpen, setCountsOpen] = useState(false);
   const start = useRef(null);
   useLayoutEffect(() => {
     start.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
-  }, [search, filter, catFilter, filtersOpen]);
-  const [all, low, ...pricing] = productFilters(stats?.products ?? {}, canAuthor);
-  const activePrice = pricing.find((item) => item.key === filter);
-  const extraCount = Number(Boolean(catFilter)) + Number(Boolean(activePrice));
+  }, [search, filter, catFilter, countsOpen]);
+  const [all, low, ...pricing] = productFilters(stats?.products || {}, canAuthor);
+  const { inline, extra } = statRows(stats, canAuthor, true);
+  const hasActiveFilter = filter !== "all" || Boolean(catFilter) || Boolean(search);
   const renderTab = ({ key, label, value, alert }) => (
     <CountTab key={key} label={label} value={value} showCount={Boolean(stats)} active={filter === key}
       alert={alert} onClick={() => onFilterChange?.(filter === key ? "all" : key)} />
   );
+  const openTabShortcut = (targetTab) => {
+    setCountsOpen(false);
+    onSelectTab?.(targetTab);
+  };
   const resetAll = () => {
     onFilterChange?.("all");
     onCatFilterChange("");
     onSearchChange("");
-    setFiltersOpen(false);
   };
 
   return (
     <>
       <div ref={start} aria-hidden="true" className="md:scroll-mt-3" />
       <div className="inv-search-sticky">
-        <div className="inv-search-field">
-          <Search size={16} aria-hidden="true" className="inv-search-icon" />
-          <Input aria-label="Search products" value={search} onChange={(e) => onSearchChange(e.target.value)} placeholder="Search product or ingredient" className="inv-search-input" />
-          {search && (
-            <Button type="button" variant="ghost" aria-label="Clear search" onClick={() => onSearchChange("")} className="inv-search-clear">
-              <X size={16} aria-hidden="true" />
-            </Button>
-          )}
-        </div>
-        <div className="inv-tabs-row">
-          {renderTab({ ...all, label: "All" })}{renderTab(low)}
-          <button type="button" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((o) => !o)} className={cn("inv-tab-btn inv-tab-filters u-focus-ring", (filtersOpen || extraCount > 0) && "inv-tab-active")}>
-            <SlidersHorizontal size={15} aria-hidden="true" /> Filters{extraCount > 0 ? ` (${extraCount})` : ""}
-          </button>
-          {(filter !== "all" || catFilter || search) && <button type="button" onClick={resetAll} className="inv-tab-btn u-focus-ring">Reset</button>}
-        </div>
-      </div>
-      {!filtersOpen && <FilterMarkers category={catFilter} activePrice={activePrice} />}
-      {filtersOpen && (
-        <div className="inv-filters-panel" role="region" aria-label="Product filters">
-          <Select aria-label="Product category" value={catFilter} onChange={(e) => onCatFilterChange(e.target.value)} className="min-w-[180px] flex-[1_1_200px]">
+        <div className="inv-search-controls">
+          <div className="inv-search-field">
+            <Search size={16} aria-hidden="true" className="inv-search-icon" />
+            <Input aria-label="Search products" value={search} onChange={(e) => onSearchChange(e.target.value)} placeholder="Search product or ingredient" className="inv-search-input" />
+            {search && (
+              <Button type="button" variant="ghost" aria-label="Clear search" onClick={() => onSearchChange("")} className="inv-search-clear">
+                <X size={16} aria-hidden="true" />
+              </Button>
+            )}
+          </div>
+          <Select aria-label="Product category" value={catFilter} onChange={(e) => onCatFilterChange(e.target.value)} className="inv-category-select">
             <option value="">All Categories</option>
             {categories.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.count})</option>)}
           </Select>
-          {canAuthor && <div className="inv-filter-links">{pricing.map(renderTab)}</div>}
         </div>
-      )}
+        <div className="inv-tabs-row u-scroll-strip">
+          {renderTab({ ...all, label: "All" })}
+          {renderTab(low)}
+          {inline.map((item) => (
+            <button key={item.key} type="button" onClick={() => openTabShortcut(item.targetTab)} className="inv-tab-btn inv-tab-shortcut u-focus-ring">
+              <span className="u-nums font-semibold">{formatStatCount(item.value)}</span> {item.label}
+            </button>
+          ))}
+          {hasActiveFilter && <button type="button" onClick={resetAll} className="inv-tab-btn u-focus-ring">Reset</button>}
+          {canAuthor && pricing.map(renderTab)}
+          {extra.length > 0 && (
+            <button type="button" aria-expanded={countsOpen} onClick={() => setCountsOpen((o) => !o)} className={cn("inv-tab-btn u-focus-ring", countsOpen && "inv-tab-active")}>
+              More counts
+            </button>
+          )}
+        </div>
+      </div>
+      <ExtraCountsStrip open={countsOpen} items={extra} onSelect={openTabShortcut} />
     </>
-  );
-}
-
-function FilterMarkers({ category, activePrice }) {
-  if (!category && !activePrice) return null;
-  return (
-    <div className="inv-active-markers">
-      {category && <Badge tone="neutral">Category: {category}</Badge>}
-      {activePrice && <Badge tone={activePrice.key === "priced" ? "neutral" : "warn"}>{activePrice.label}</Badge>}
-    </div>
   );
 }
