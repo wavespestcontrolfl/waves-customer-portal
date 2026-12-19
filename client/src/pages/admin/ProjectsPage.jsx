@@ -4,6 +4,7 @@ import { BookOpen, Calendar, ClipboardList, Mail, Plus } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { Badge, Button, Dialog, DialogBody, DialogFooter, Select } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
+import { useProjectsDirectory } from "../../lib/projectsReadCache";
 import { registerLeaveGuard } from "../../lib/navigation-guard";
 import CreateProjectModal from "../../components/tech/CreateProjectModal";
 import { IssueWarrantyAction } from "../../components/admin/IssueWarrantyDialog";
@@ -1315,54 +1316,25 @@ const confirmDiscardReport = () =>
 export default function ProjectsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialProjectId = searchParams.get("projectId");
-  const [projects, setProjects] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState("");
   const [filterType, setFilterType] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   // ProjectDetail's onDirtyChange: the open report holds unsaved field or
   // photo caption edits.
   const [editorDirty, setEditorDirty] = useState(false);
-  const [typesRegistry, setTypesRegistry] = useState(null);
   const [createMode, setCreateMode] = useState(null);
-  const [error, setError] = useState("");
   const isMobile = useIsMobile(900);
   const isAdmin = getAdminRole() === "admin";
-
-  const loadProjects = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    const qs = new URLSearchParams();
-    qs.set("limit", "500");
-    if (filterStatus) qs.set("status", filterStatus);
-    if (filterType) qs.set("project_type", filterType);
-    try {
-      const requests = [adminFetch(`/admin/projects?${qs.toString()}`)];
-      if (!filterType) {
-        const wdoQs = new URLSearchParams(qs);
-        wdoQs.set("project_type", WDO_TYPE);
-        requests.push(adminFetch(`/admin/projects?${wdoQs.toString()}`));
-      }
-      const responses = await Promise.all(requests);
-      const payloads = await Promise.all(
-        responses.map((res) =>
-          readJsonResponse(res, "Could not load projects"),
-        ),
-      );
-      setProjects(
-        mergeProjectsUnique(payloads.flatMap((data) => data.projects || [])),
-      );
-    } catch (e) {
-      setError(e.message || "Could not load projects");
-      setProjects([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [filterStatus, filterType]);
-
-  useEffect(() => {
-    loadProjects();
-  }, [loadProjects]);
+  const {
+    projects, loading, typesRegistry, error, loadProjects,
+  } = useProjectsDirectory({
+    filterStatus,
+    filterType,
+    wdoType: WDO_TYPE,
+    fetcher: adminFetch,
+    readJson: readJsonResponse,
+    mergeUnique: mergeProjectsUnique,
+  });
 
   // A deep link opens its report by id even when the capped directory lists
   // (500 general + 500 WDO) do not hold it: ProjectDetail loads the report
@@ -1461,13 +1433,6 @@ export default function ProjectsPage() {
       unregister();
     };
   }, [editorDirty, selectedId]);
-
-  useEffect(() => {
-    adminFetch("/admin/projects/types")
-      .then((r) => readJsonResponse(r, "Could not load project types"))
-      .then((d) => setTypesRegistry(d.types))
-      .catch((e) => setError(e.message || "Could not load project types"));
-  }, []);
 
   const regularProjects = projects.filter(
     (p) =>

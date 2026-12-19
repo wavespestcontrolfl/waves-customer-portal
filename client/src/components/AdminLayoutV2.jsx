@@ -33,6 +33,7 @@ import {
 import useIsMobile from "../hooks/useIsMobile";
 import { refetchFlags, useFeatureFlag } from "../hooks/useFeatureFlag";
 import { trackAdminPageView, markUsageSource } from "../lib/adminUsage";
+import { prefetchAdminRoute } from "../lib/adminRoutePrefetch";
 import {
   ADMIN_NAV_ITEMS,
   getAdminMobileTabs,
@@ -146,12 +147,17 @@ function MobileTabLinks({ location, navigate, unreadConversations, transition })
       return <span key={item.id} {...tabProps} aria-disabled="true">{face}</span>;
     }
     const { path } = item;
+    const targetPath = role === "admin" && item.id === "schedule" && !active ? "/admin/dispatch?tab=schedule" : path;
+    const warmTab = () => prefetchAdminRoute(targetPath);
     return (
       <Link
         key={path}
         {...tabProps}
-        to={role === "admin" && item.id === "schedule" && !active ? "/admin/dispatch?tab=schedule" : path}
+        to={targetPath}
         state={active ? null : { returnTab: item.id }}
+        onPointerEnter={warmTab}
+        onFocus={warmTab}
+        onTouchStart={warmTab}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
           switchPhoneTab(active);

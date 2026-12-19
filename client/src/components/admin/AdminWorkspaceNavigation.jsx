@@ -5,6 +5,7 @@ import { Button, Switch, UiSurface } from '../ui';
 import { cn } from '../ui/cn';
 import useAdminNavigation from '../../hooks/useAdminNavigation';
 import { markUsageSource } from '../../lib/adminUsage';
+import { prefetchAdminRoute } from '../../lib/adminRoutePrefetch';
 import NotificationBell from '../NotificationBell';
 
 const rowClass = 'admin-nav-item ui-control ui-action ui-control-compact flex w-full min-w-0 items-center gap-2.5 rounded-[10px] text-left text-14 font-medium no-underline';
@@ -19,8 +20,12 @@ function UnreadPill({ count }) {
 
 export function WorkspaceLink({ item, children, active, onNavigate, source = 'sidebar', className }) {
   const location = useLocation();
+  const warmRoute = () => prefetchAdminRoute(item.path);
   return <Link to={item.path} aria-current={active ? 'page' : undefined}
     className={cn(rowClass, className)}
+    onPointerEnter={warmRoute}
+    onFocus={warmRoute}
+    onTouchStart={warmRoute}
     onClick={(event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
       if (`${location.pathname}${location.search}${location.hash}` !== item.path) markUsageSource(source);
