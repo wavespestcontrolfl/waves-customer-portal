@@ -4,6 +4,7 @@
 // renders one row per card (brand badge + "VISA 9710") with an inline
 // Charge button, and fires /admin/invoices/:id/charge-card on tap.
 
+import useModalFocus from "../../hooks/useModalFocus";
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -153,13 +154,9 @@ export default function MobileCardOnFileSheet({
     };
   }, []);
 
-  const resolvedCustomerId =
-    customerId || service?.customerId || service?.customer_id;
+  const resolvedCustomerId = customerId || service?.customerId || service?.customer_id;
   const resolvedName =
-    customerName ||
-    service?.customerName ||
-    service?.customer_name ||
-    "Customer";
+    customerName || service?.customerName || service?.customer_name || "Customer";
 
   // B10: charge-card goes past a collections dispute hold, so the hold (or a
   // failed check) shows beside the Charge buttons. Admin-only read: the route
@@ -321,11 +318,13 @@ export default function MobileCardOnFileSheet({
     }
   }
 
+  const chargePending = chargingId !== null && !chargeBlocked;
+  const dialogRef = useModalFocus(!migrated, () => { if (!chargePending) onClose?.(); });
   if (migrated) {
     return (
       <Dialog
         open
-        onClose={chargingId && !chargeBlocked ? undefined : onClose}
+        onClose={chargePending ? undefined : onClose}
         layer={400}
       >
         <DialogHeader>
@@ -389,7 +388,7 @@ export default function MobileCardOnFileSheet({
           <Button
             variant="secondary"
             onClick={onClose}
-            disabled={chargingId !== null && !chargeBlocked}
+            disabled={chargePending}
           >
             Back
           </Button>
@@ -400,6 +399,7 @@ export default function MobileCardOnFileSheet({
 
   return (
     <div
+      ref={dialogRef} role="dialog" aria-modal="true" aria-label="Charge card on file"
       className={`fixed inset-0 ${stackedOverSheet ? "z-[1025]" : "z-[115]"} bg-white overflow-y-auto ${desktopVisible ? "" : "md:hidden"}`}
     >
       {/* Header — back button left, customer name centered. */}
@@ -413,7 +413,7 @@ export default function MobileCardOnFileSheet({
         <button
           type="button"
           onClick={onClose}
-          disabled={chargingId !== null && !chargeBlocked}
+          disabled={chargePending}
           aria-label="Back"
           className="flex items-center justify-center h-11 w-11 rounded-full u-focus-ring text-zinc-900 disabled:opacity-40"
           style={{ background: "#F4F4F5" }}

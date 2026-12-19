@@ -5,6 +5,7 @@
 // mints the invoice before this sheet opens, so cash needs to settle that
 // invoice instead of writing only a scheduled-service prepaid marker.
 
+import useModalFocus from '../../hooks/useModalFocus';
 import { ArrowLeft, Delete } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
@@ -34,6 +35,8 @@ export default function MobileCashTenderSheet({
   // page receipt names the whole bill too.
   const [recorded, setRecorded] = useState(null);
   const finish = () => { onRecorded?.(recorded); onClose?.(); };
+  const back = recorded ? finish : onClose;
+  const dialogRef = useModalFocus(true, () => { if (!saving) back?.(); });
 
   const placeholderText = `$${Number(amount || 0).toFixed(2)}`;
 
@@ -113,18 +116,16 @@ export default function MobileCashTenderSheet({
   const displayValue = entered > 0 ? fmt(entered) : '';
 
   return (
-    <div className={`fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white flex flex-col ${desktopVisible ? '' : 'md:hidden'}`}>
-      {/* Header */}
+    <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Cash payment"
+      className={`fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white flex flex-col ${desktopVisible ? '' : 'md:hidden'}`}>
       <div
         className="flex items-center px-3 border-b border-hairline border-zinc-200"
         style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
         <button
           type="button"
-          onClick={recorded ? finish : onClose}
-          // Disabled while the payment request runs: closing then would drop its result (and the parent's refresh).
-          disabled={saving}
-          aria-label="Back"
+          onClick={back}
+          disabled={saving} aria-label="Back"
           className="flex items-center justify-center h-11 w-11 u-focus-ring text-zinc-900"
         >
           <ArrowLeft size={22} strokeWidth={2} />
@@ -160,7 +161,7 @@ export default function MobileCashTenderSheet({
           type="button"
           onClick={recorded ? finish : handleTender}
           disabled={saving}
-          className="w-full u-focus-ring"
+          className="w-full u-focus-ring disabled:opacity-60"
           style={{
             marginTop: 0,
             padding: '18px 24px',
@@ -169,7 +170,6 @@ export default function MobileCashTenderSheet({
             background: '#111111',
             color: '#FFFFFF',
             border: 'none',
-            opacity: saving ? 0.6 : 1,
           }}
         >
           {recorded ? 'Done' : saving ? 'Recording…' : 'Tender'}
@@ -190,7 +190,7 @@ export default function MobileCashTenderSheet({
       <div className="flex-1" />
 
       {/* Numpad */}
-      <div
+      <fieldset disabled={saving || !!recorded}
         className="grid grid-cols-3 border-t border-hairline border-zinc-200"
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0)' }}
       >
@@ -230,7 +230,7 @@ export default function MobileCashTenderSheet({
         >
           <Delete size={22} strokeWidth={1.75} />
         </button>
-      </div>
+      </fieldset>
     </div>
   );
 }

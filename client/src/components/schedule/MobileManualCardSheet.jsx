@@ -18,6 +18,7 @@
 // /finalize (codex #5434 r1 P1) — the same contract as the customer pay
 // page. A one-off invoice saves nothing, shows nothing, attests nothing.
 
+import useModalFocus from '../../hooks/useModalFocus';
 import { ArrowLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { getStripe } from '../../lib/stripeLoader';
@@ -240,20 +241,21 @@ export default function MobileManualCardSheet({
   // until it settles (lib/reloadHolds.js).
   const chargeWhileHeld = () => holdReloadWhileSending('card-payment', handleCharge);
 
+  const back = () => { if (!processing) onClose?.(); };
+  const dialogRef = useModalFocus(true, back);
   const canCharge = ready && complete && !processing && !initError;
   const displayedTotal = quoteData?.total ?? amount;
 
   return (
-    <div className={`fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
-      {/* Header */}
+    <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Manual card payment"
+      className={`fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
       <div
         className="sticky top-0 bg-white flex items-center px-3"
         style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
         <button
           type="button"
-          onClick={() => { if (!processing) onClose?.(); }}
-          disabled={processing}
+          onClick={back} disabled={processing}
           aria-label="Back"
           className="flex items-center justify-center h-11 w-11 rounded-full u-focus-ring text-zinc-900 disabled:opacity-50"
           style={{ background: '#F4F4F5' }}
@@ -264,7 +266,6 @@ export default function MobileManualCardSheet({
       </div>
 
       <div className="px-5 pt-2 pb-10 mx-auto" style={{ maxWidth: 560 }}>
-        {/* Amount */}
         <div
           className="text-zinc-900"
           style={{ fontSize: 56, fontWeight: 500, letterSpacing: '-0.02em', lineHeight: 1.05 }}
