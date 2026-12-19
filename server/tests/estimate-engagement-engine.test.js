@@ -778,6 +778,32 @@ describe('processDueJobs', () => {
       expect(followupShared.estimateEmailPayload.mock.calls[0][3]).not.toHaveProperty('consultation_url');
     });
 
+    test('delivery_unopened_24h (24-48h unopened quote email) also probes, mints, and includes consultation_url (Phase 1)', async () => {
+      const UNOPENED_RULE = {
+        ...QUIET_RULE,
+        rule_key: 'delivery_unopened_24h',
+        template_key: 'estimate.engage_unopened',
+        trigger_type: 'delivery_sweep',
+        params: { eligibleCategories: ['pest'], afterHours: 24, minSpacingHours: 20, maxTouches: 3 },
+      };
+      probeGoneQuietConsultation.mockResolvedValue(CONTEXT);
+      mintGoneQuietConsultationUrl.mockResolvedValue(OFFER_URL);
+      goneQuietConsultationStillValid.mockResolvedValue(true);
+      const unopenedEst = baseEstimate({ last_viewed_at: null, view_count: 0, sent_at: new Date(NOW.getTime() - 30 * H) });
+      enqueue('estimate_followup_jobs', { rows: [pendingJob({ rule_key: 'delivery_unopened_24h', trigger: 'delivery_sweep' })] });
+      enqueue('estimate_followup_rules', { rows: [UNOPENED_RULE, QUIET_RULE] });
+      enqueue('estimates', { first: unopenedEst });
+      enqueue('notification_prefs', { first: { email_enabled: true } });
+      enqueueSecondPass(unopenedEst);
+      enqueueLastRead(unopenedEst);
+
+      const result = await Engine.processDueJobs(NOW);
+
+      expect(result.sent).toBe(1);
+      expect(probeGoneQuietConsultation).toHaveBeenCalledWith('est-1');
+      expect(followupShared.estimateEmailPayload.mock.calls[0][3]).toEqual(expect.objectContaining({ consultation_url: OFFER_URL }));
+    });
+
     // The mint sits between the second pass's reads and the send — the
     // offer check, the estimate row and the opt-out are judged once more,
     // together, last.

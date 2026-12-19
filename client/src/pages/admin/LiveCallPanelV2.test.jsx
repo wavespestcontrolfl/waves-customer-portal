@@ -549,6 +549,32 @@ describe("LiveCallPanelV2", () => {
     expect(screen.queryByTestId("live-call-inline-book")).not.toBeInTheDocument();
   });
 
+  it("surfaces saved home, prior quote, next missing question, and commercial note in the glanceable Live Call Booking Card", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => answer([{
+      ...call(lines(2)),
+      copilot: {
+        actions_enabled: true,
+        brief: {
+          address: "100 Sample Oak Ave, Bradenton, FL 34210",
+          open_estimates: [{ id: "est-9", service: "Lawn + Pest", price_summary: "$1,200/yr", status: "sent" }],
+        },
+        action_context: { customer_id: "cust-1", is_commercial: true },
+        checklist: [
+          { key: "address", label: "Confirm street address", ok: true },
+          { key: "time_preference", label: "Lock preferred appointment window", ok: false },
+        ],
+        route_slot_options: [{ date: "2026-12-20", window_start: "10:00", label: "Sun Dec 20 at 10 AM" }],
+      },
+    }])));
+    render(<LiveCallPanelV2 />);
+    await flush();
+    const card = screen.getByTestId("live-call-booking-card");
+    expect(card).toHaveTextContent("100 Sample Oak Ave, Bradenton, FL 34210");
+    expect(card).toHaveTextContent("Lawn + Pest ($1,200/yr) [sent]");
+    expect(screen.getByTestId("live-call-next-question")).toHaveTextContent("Lock preferred appointment window");
+    expect(screen.getByTestId("live-call-commercial-note")).toBeInTheDocument();
+  });
+
   it("formats the running time as m:ss", () => {
     expect(elapsedLabel("2026-11-17T15:00:00.000Z", Date.parse("2026-11-17T15:57:05.000Z"))).toBe("57:05");
     expect(elapsedLabel("2026-11-17T15:03:00.000Z", NOW.getTime())).toBe("0:00");
