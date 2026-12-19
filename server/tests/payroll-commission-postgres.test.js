@@ -1401,10 +1401,13 @@ postgres('payroll commission ledger', () => {
       expect(Number(rows[0].counted_cents)).toBe(10000);
       expect(dateOnly(rows[0].payment_on)).toBe('2026-09-22');
 
-      // P0 #5: Retroactive separation correction AFTER 12-month window still zeroes post-exit deposit entry!
-      // Advance clock past the original 12-month window_end while keeping deposit receipt inside window_end,
-      // proving ONLY the employment cutoff (not window_end) zeroes the entry.
+      // P0 #5 + P2: Late void after 12 months preserves employed commission, yet retroactive separation
+      // correction moving exit before receipt STILL zeroes the entry even on a voided invoice!
       nowSpy.mockReturnValue(Date.parse('2028-01-15T15:00:00Z'));
+      await trx('invoices').where({ id: inv1 }).update({ status: 'void' });
+      const lateVoid = await recompute(run2.body.run.id);
+      expect(lateVoid.status).toBe(200);
+      expect(commissionOf(lateVoid.body.run, 'Sample DepositTech')).toBe(1000);
       await trx('technician_employment_periods').where({ technician_id: tech }).update({ ended_on: '2026-09-10' });
       await trx('technicians').where({ id: tech }).update({ employment_ended_on: '2026-09-10' });
       const resynced = await recompute(run2.body.run.id);

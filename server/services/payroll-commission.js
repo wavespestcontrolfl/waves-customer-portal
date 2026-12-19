@@ -534,6 +534,16 @@ function sumEligibleDepositSlices(slices, made, techState, sale) {
   return { eligibleBase, eligibleRefund, allocatedTotal, latestReceivedOn };
 }
 
+function hasEmployedDeposit(ledger, made, techState, sale) {
+  if (!techState) return true;
+  const rows = ledger?.rows || [];
+  if (!rows.length) return isEmployedOnDate(techState, made);
+  return rows.some((r) => {
+    const receivedOn = r.receivedOn || made;
+    return (!sale?.window_end || receivedOn <= sale.window_end) && isEmployedOnDate(techState, receivedOn);
+  });
+}
+
 function applicationPayment(estimateId, invoice, cents, ledger, sale, techState = null) {
   const made = etDateOf(invoice.created_at);
   const basePayDate = made > sale.accepted_on ? made : sale.accepted_on;
@@ -544,7 +554,8 @@ function applicationPayment(estimateId, invoice, cents, ledger, sale, techState 
   if (!backed || safeCents === 0n) {
     return {
       id: estimateId, status: 'paid', refund_amount: dollarsOf(safeCents), refunded_surcharge_cents: 0,
-      base_cents: safeCents.toString(), payment_on: basePayDate, deposit_eligible: false, deposit_unbacked: true,
+      base_cents: safeCents.toString(), payment_on: basePayDate, deposit_eligible: false,
+      deposit_unbacked: true, deposit_eligible_any: hasEmployedDeposit(ledger, made, techState, sale),
     };
   }
   const { eligibleBase, eligibleRefund, allocatedTotal, latestReceivedOn } = sumEligibleDepositSlices(
@@ -819,9 +830,12 @@ function evaluateDepositEntry(entry, payment, sale, today) {
   if (!payment || (!payment.deposit_unbacked && BigInt(payment.base_cents) === 0n)) {
     return { entry, counted: 0n, commission: 0n, refund: previous, paymentOn: entry.payment_on };
   }
-  // Voided or unbacked deposit application: within 12 months it zeroes out; after 12 months preserve
-  // the previously earned eligible base unchanged (never expanding base to include post-exit slices).
+  // Voided or unbacked deposit application: employment ineligibility always takes effect immediately;
+  // otherwise within 12 months it zeroes out, and after 12 months preserves the earned base unchanged.
   if (payment.deposit_unbacked) {
+    if (payment.deposit_eligible_any === false) {
+      return { entry, counted: 0n, commission: 0n, refund: previous, paymentOn: entry.payment_on };
+    }
     if (today > sale.window_end) {
       return { entry, counted: BigInt(entry.counted_cents), commission: BigInt(entry.commission_cents), refund: previous, paymentOn: entry.payment_on };
     }
