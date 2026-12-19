@@ -41,7 +41,8 @@ final class NativeBridge {
     private weak var portalPage: WKWebView?
     private var saveCardController: UIViewController?
     private var customerHandoff: CustomerHandoff?
-    private var pendingClipQueueMeta: (kind: String, stopId: String?, note: String?)?
+    private var pendingClipQueueMeta: (token: Int, kind: String, stopId: String?, note: String?)?
+    private var clipMetaSeq = 0
 
     init(lock: HandoffLock? = nil, app: AppState, glasses: GlassesBridge = .shared) {
         self.lock = lock ?? HandoffLock.shared
@@ -130,20 +131,24 @@ final class NativeBridge {
             let resolution = body["resolution"] as? String
             let backgroundSafe = (body["backgroundSafeHEVC"] as? Bool) ?? false
             let queueKind = (body["queueKind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let clipMeta: (kind: String, stopId: String?, note: String?)? = (queueKind?.isEmpty == false)
-                ? (kind: queueKind!, stopId: (body["stopId"] as? String) ?? glasses.activeStopId, note: body["note"] as? String)
+            clipMetaSeq += 1
+            let token = clipMetaSeq
+            let clipMeta: (token: Int, kind: String, stopId: String?, note: String?)? = (queueKind?.isEmpty == false)
+                ? (token: token, kind: queueKind!, stopId: (body["stopId"] as? String) ?? glasses.activeStopId, note: body["note"] as? String)
                 : nil
             Task {
                 do {
                     try await glasses.startSilentClip(maxSeconds: maxSec, resolution: resolution, backgroundSafeHEVC: backgroundSafe) { [weak self, weak page] res in
-                        self?.pendingClipQueueMeta = nil
+                        if self?.pendingClipQueueMeta?.token == token { self?.pendingClipQueueMeta = nil }
                         switch res {
                         case .success(let clip):
                             var d: [String: Any] = [
                                 "event": "clipFinished", "status": "ok", "contentType": "video/mp4",
                                 "durationMs": clip.durationMs, "dataBase64": clip.data.base64EncodedString(),
                             ]
-                            if let self, let meta = clipMeta {
+                            if let self, let alreadyQueued = self.glasses.consumeLastSafetyFlushedItem() {
+                                d["queuedItem"] = alreadyQueued.toPayload()
+                            } else if let self, let meta = clipMeta {
                                 do {
                                     let entry = try self.glasses.offlineQueue.enqueue(data: clip.data, kind: meta.kind, contentType: "video/mp4", durationMs: clip.durationMs, stopId: meta.stopId, note: meta.note)
                                     d["queuedItem"] = entry.toPayload()
@@ -162,11 +167,11 @@ final class NativeBridge {
                 }
             }
         case "glassesStopClip":
+            let meta = pendingClipQueueMeta
+            pendingClipQueueMeta = nil
             Task {
                 do {
-                    let meta = pendingClipQueueMeta
                     let clip = try await glasses.stopSilentClip()
-                    pendingClipQueueMeta = nil
                     var d: [String: Any] = ["status": "ok", "action": type, "contentType": "video/mp4", "durationMs": clip.durationMs, "dataBase64": clip.data.base64EncodedString()]
                     if let meta {
                         do {

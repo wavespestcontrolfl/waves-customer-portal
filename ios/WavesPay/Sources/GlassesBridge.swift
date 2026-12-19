@@ -216,6 +216,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private var voiceStartAt: Date?
     private var voiceTimer, clipTimer: Timer?
     private var pendingClipCompletion: ((Result<(data: Data, durationMs: Int), Error>) -> Void)?
+    private var lastSafetyFlushedItem: GlassesQueuedCapture?
     private var generation = 0
 
     init(healthMonitor: GlassesHealthMonitor? = nil, offlineQueue: GlassesOfflineQueue? = nil) {
@@ -679,6 +680,10 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         onHardwareEvent?(event.toPayload())
     }
     func notifyQueueChanged() { emitDeviceStatePayload() }
+    func consumeLastSafetyFlushedItem() -> GlassesQueuedCapture? {
+        defer { lastSafetyFlushedItem = nil }
+        return lastSafetyFlushedItem
+    }
 
     private func flushActiveClipForSafety() {
         guard isRecordingClip else { if isCameraActive { stopCameraSession() }; return }
@@ -687,14 +692,13 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             guard let self else { return }
             do {
                 let clip = try await self.stopSilentClip()
-                if cb == nil {
-                    _ = try? self.offlineQueue.enqueue(
-                        data: clip.data, kind: "safety_flush_clip", contentType: "video/mp4",
-                        durationMs: clip.durationMs, stopId: self.activeStopId,
-                        note: "Auto-saved on thermal or low-battery pause"
-                    )
-                    self.emitDeviceStatePayload()
-                }
+                let saved = try? self.offlineQueue.enqueue(
+                    data: clip.data, kind: "safety_flush_clip", contentType: "video/mp4",
+                    durationMs: clip.durationMs, stopId: self.activeStopId,
+                    note: "Auto-saved on thermal or low-battery pause"
+                )
+                self.lastSafetyFlushedItem = saved
+                self.emitDeviceStatePayload()
                 cb?(.success(clip))
             } catch { self.stopCameraSession(); cb?(.failure(error)) }
         }
