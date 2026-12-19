@@ -250,14 +250,21 @@ function resolveRateInput(customRate, defaultRate) {
 const num = (v) => Number(v) || 0;
 
 function pickUseSite(resolved, siteKey) {
-  return (siteKey && resolved.sites.find((r) => r.site === siteKey)) || resolved.defaultSite || null;
+  if (siteKey != null && String(siteKey).trim() !== '') {
+    const key = String(siteKey).trim();
+    const match = resolved.sites.find((r) => r.site === key) || null;
+    return match ? { site: match } : { error: `Unknown use site "${key}" for this product.` };
+  }
+  return { site: resolved.defaultSite || null };
 }
 
 function calculateProductMix(params = {}) {
   const { product, siteKey = null, serviceLine = null, customRate = null, carrierGalPer1000 = null, bagWeightLb = null } = params;
   if (!product?.name) return { error: 'Pick a product from inventory.' };
   const resolved = resolveProductUseSites(product, { serviceLine });
-  const site = pickUseSite(resolved, siteKey);
+  const picked = pickUseSite(resolved, siteKey);
+  if (picked.error) return picked;
+  const { site } = picked;
   if (!site) {
     return {
       productName: product.name, site: null, spreaderInfo: spreaderInfoForProduct(product.name),

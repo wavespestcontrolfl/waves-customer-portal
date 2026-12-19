@@ -90,5 +90,9 @@ describe('product-use-rates and All-Inventory Mix Calculator', () => {
     };
     const granRes = calculateProductMix({ product: granNoBag, sqft: 5000 });
     expect(granRes).toMatchObject({ amount: 15, unit: 'lb', bagWeightLb: null, wholeBags: null, leftoverLb: null });
+
+    // Explicitly requested unknown siteKey must be rejected rather than silently substituting defaultSite
+    const badSite = calculateProductMix({ product: zylam, siteKey: 'shrub_typo', shrubHeightFt: 8 });
+    expect(badSite.error).toMatch(/Unknown use site "shrub_typo"/i);
   });
 });
