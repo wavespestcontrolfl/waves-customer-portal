@@ -39,7 +39,9 @@ const LEAN_V3 = {
   },
   salesLadder: {
     gateEnabled: false,
+    hasLadderEvents: true,
     pilotEndDate: '2027-04-30',
+    pilotActive: true,
     activePlans90d: 8,
     earlyCancels90d: 1,
     exemptCancels90d: 1,
@@ -47,6 +49,7 @@ const LEAN_V3 = {
     tier: 'builder',
     tierLabel: 'Builder',
     tierRateBps: 1300,
+    effectiveRateBps: 1000,
     nextTier: 'closer',
     nextTierLabel: 'Closer',
     nextTierRateBps: 1600,
@@ -109,9 +112,9 @@ describe('Lean Scoreboard v3 UI cards', () => {
     expect(container.textContent).not.toMatch(/\$/);
   });
 
-  it('renders Dynamic Sales Ladder with rolling 90d counts, early-cancel guard, 80+ quality floor, and prepay/refund notes', () => {
+  it('renders Dynamic Sales Ladder with shadow live rate, rolling 90d counts, early-cancel guard, 80+ quality floor, and prepay/refund notes', () => {
     render(<SalesLadderCard salesLadder={LEAN_V3.salesLadder} />);
-    expect(screen.getByText(/Shadow preview · Builder 13%/i)).toBeInTheDocument();
+    expect(screen.getByText(/Shadow preview · 10% live/i)).toBeInTheDocument();
     expect(screen.getByText(/7 effective plans \(8 active, -1 early cancel, 1 move\/sale exempt\)/i)).toBeInTheDocument();
     expect(screen.getByText(/5 more recurring plans to Closer \(16%\)/i)).toBeInTheDocument();
     expect(screen.getByText(/Prior month scored below 80/i)).toBeInTheDocument();
@@ -138,7 +141,7 @@ describe('Lean Scoreboard v3 UI cards', () => {
       </MemoryRouter>,
     );
     expect(screen.getByLabelText("Today's win card")).toBeInTheDocument();
-    expect(screen.getByText(/Builder 13% · 7 plans \(90d\) · 5 to Closer/i)).toBeInTheDocument();
+    expect(screen.getByText(/10% live \(Builder preview\) · 7 plans \(90d\) · 5 to Closer/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Full scoreboard' })).toHaveAttribute('href', '/admin/timetracking?tab=scoreboard');
     expect(container.textContent).not.toMatch(/\$/);
   });

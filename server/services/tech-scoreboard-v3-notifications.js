@@ -3,7 +3,8 @@
 /**
  * Parked-Push Policy Guard & Thu/Fri Scoreboard Recaps (owner ruling 2026-12-18):
  * Dark behind GATE_TECH_REWARDS_SCOREBOARD ($0 staff push/in-app only; zero Twilio SMS/customer comms),
- * max 2 scoreboard pushes/ET day (atomic advisory-locked cap), suppressed while driving or off-clock.
+ * max 2 scoreboard pushes/ET day (atomic advisory-locked cap), ephemeral + beforeHandoff recheck so pushes
+ * never deliver while driving or after clock-out, and lock-screen safe (zero dollar figures on push banners).
  */
 const db = require('../models/db');
 const logger = require('./logger');
@@ -27,22 +28,23 @@ function evaluatePushEligibility({ gateEnabled, clockedIn, driving, todayPushCou
   return { allowed: true, reason: null };
 }
 
-function buildThursdayPaceRecap(scoreboard) {
-  const pace = scoreboard?.leanV3?.weeklyPace;
-  const ladder = scoreboard?.leanV3?.salesLadder;
-  const score = scoreboard?.monthly?.complete ? scoreboard.monthly.score : null;
-  const pacePart = pace?.configured ? (pace.aboveBar ? 'Above your 4-shift pace bar' : `${pace.pacePct ?? 0}% of your 4-shift pace bar`) : 'Route pace active';
-  const ladderPart = ladder ? `${ladder.effectivePlans90d} active 90d plans (${ladder.tierLabel} ${(ladder.tierRateBps / 100).toFixed(0)}%)` : 'Sales ladder tracking';
-  const scorePart = score != null ? `Monthly score ${score}/100.` : 'Monthly score building.';
+function buildThursdayPaceRecap(scoreboard = {}) {
+  const { weeklyPace: pace = {}, salesLadder: ladder = {} } = scoreboard.leanV3 || {};
+  const monthly = scoreboard.monthly || {};
+  const barLabel = pace.barType === 'weekly' ? 'weekly pace bar' : '4-shift pace bar';
+  const pacePart = pace.configured ? (pace.aboveBar ? `Above your ${barLabel}` : `${pace.pacePct || 0}% of your ${barLabel}`) : 'Route pace active';
+  const effectivePct = `${(Number(ladder.effectiveRateBps || 1000) / 100).toFixed(0)}%`;
+  const ladderPart = ladder.gateEnabled ? `${ladder.effectivePlans90d} active 90d plans (${effectivePct} current rate)` : `${effectivePct} current origination rate`;
+  const scorePart = monthly.complete ? `Monthly score ${monthly.score}/100.` : 'Monthly score building.';
   return { type: 'scoreboard_thu_recap', title: 'Thursday route pace recap', body: `${pacePart}. ${ladderPart}. ${scorePart}`, url: SCOREBOARD_URL };
 }
 
 function buildFridayPayRecap(scoreboard) {
-  const check = scoreboard?.leanV3?.fridayPay?.latestCheck;
-  const dollars = (cents) => `$${((Number(cents) || 0) / 100).toFixed(2)}`;
-  const body = check
-    ? `Latest paycheck ${dollars(check.netCents)} net (${dollars(check.commissionCents)} commission, ${dollars(check.reviewBonusCents)} reviews).`
-    : `${scoreboard?.reviews?.count || 0} Google reviews this month and ${dollars(scoreboard?.commission?.yearToDateCents)} YTD commission recorded.`;
+  const hasCheck = Boolean(scoreboard?.leanV3?.fridayPay?.latestCheck);
+  // Lock-screen privacy: never expose paycheck or commission dollar amounts on unauthenticated push banners.
+  const body = hasCheck
+    ? 'Your Friday paycheck summary is ready. Open Scoreboard for your Paid-to-the-Cent breakdown.'
+    : 'Your weekly Scoreboard update is ready. Open Scoreboard to view your latest totals.';
   return { type: 'scoreboard_fri_recap', title: 'Friday Paid-to-the-Cent recap', body, url: SCOREBOARD_URL };
 }
 
@@ -70,8 +72,15 @@ async function sendScoreboardPushIfAllowed(technicianId, notice, { dedupeKey, no
     return inserted.length ? { sent: true, reason: null, notificationId: inserted[0]?.id || inserted[0] } : { sent: false, reason: 'already_sent' };
   });
   if (!claimed.sent) return claimed;
-  await push.sendToAdminUser(technicianId, { title: notice.title, body: notice.body, url: notice.url || SCOREBOARD_URL, tag: key, priority: 'low' })
-    .catch((err) => logger.warn(`[scoreboard-v3-push] push failed (${err.code || err.name || 'err'})`));
+  // Recheck shift & driving right before each device handoff and mark ephemeral so offline devices drop stale pushes.
+  const beforeHandoff = async () => {
+    if (!gateOn()) return false;
+    const live = await readTechPushState(conn, technicianId, today);
+    return live.clockedIn && !live.driving;
+  };
+  await push.sendToAdminUser(technicianId, {
+    title: notice.title, body: notice.body, url: notice.url || SCOREBOARD_URL, tag: key, priority: 'low', ephemeral: true,
+  }, { beforeHandoff }).catch((err) => logger.warn(`[scoreboard-v3-push] push failed (${err.code || err.name || 'err'})`));
   return claimed;
 }
 

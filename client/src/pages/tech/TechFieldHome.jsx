@@ -232,7 +232,7 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, in
       <UnfinishedPriorVisitsStrip visits={unfinishedPriorVisits} />
       {backgroundHolds}
       {heldVisits}
-      <TechFieldWinCardSlot />
+      <TechFieldWinCardSlot refreshKey={`${completed}:${stops.length}`} />
       {!loading && !error && stops.length > 0 && <div className="tf-progress" aria-hidden="true">{stops.map((stop) => <span key={stop.key} className={stop.services.every((s) => s.status === 'completed') ? 'done' : stop.key === nextStop?.key ? 'current' : stop.services.some((s) => s.status === 'on_site') ? 'open' : ''} />)}</div>}
       <div className="tf-today-grid">
         <RouteColumn loading={loading} error={error} stops={stops} inlineReminders={inlineReminders} onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} reminderBusyId={reminderBusyId} nextStop={nextStop} completed={completed} onOpen={onOpen} busy={busy} toolGaps={toolGaps} />

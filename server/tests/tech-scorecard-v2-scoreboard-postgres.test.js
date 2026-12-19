@@ -374,20 +374,26 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
       active: true, field_dispatchable: true, hire_date: '2026-01-10',
     });
     await trx('customers').insert({
-      id: custId, first_name: 'SecretCust', last_name: 'PrivateLast', email: 'secret@example.com', phone: '9415550199',
-      address: '999 Private Blvd', city: 'Sarasota', state: 'FL', zip: '34231', active: true,
+      id: custId, first_name: 'SecretCust', last_name: 'PrivateLast', email: 'secret@example.com', phone: '+19415550199',
+      address_line1: '999 Private Blvd', city: 'Sarasota', state: 'FL', zip: '34231', active: true,
     });
     await trx('scheduled_services').insert([
-      { customer_id: custId, technician_id: techId, service_type: 'General Pest Control', scheduled_date: '2027-07-16', status: 'completed' },
-      { customer_id: custId, technician_id: techId, service_type: 'General Pest Control', scheduled_date: '2027-07-16', status: 'cancelled' },
+      {
+        customer_id: custId, technician_id: techId, service_type: 'General Pest Control', scheduled_date: '2027-07-16',
+        status: 'completed', completed_at: new Date('2027-07-16T18:00:00Z'), updated_at: new Date('2027-07-16T18:00:00Z'),
+      },
+      {
+        customer_id: custId, technician_id: techId, service_type: 'General Pest Control', scheduled_date: '2027-07-16',
+        status: 'cancelled', updated_at: new Date('2027-07-16T15:00:00Z'),
+      },
     ]);
     await trx('time_entries').insert({
       technician_id: techId, entry_type: 'shift', status: 'completed',
       clock_in: new Date('2027-07-16T12:00:00Z'), clock_out: new Date('2027-07-16T20:00:00Z'), duration_minutes: 480,
     });
     await trx('estimates').insert({
-      id: estId, customer_id: custId, sold_by_technician_id: techId, status: 'accepted',
-      accepted_at: new Date('2027-07-01T15:00:00Z'), total: 600,
+      id: estId, customer_id: custId, sold_by_technician_id: techId, sold_by_source: 'office', status: 'accepted',
+      accepted_at: new Date('2027-07-01T15:00:00Z'),
     });
     const [saleRow] = await trx('commission_sales').insert({
       estimate_id: estId, technician_id: techId, customer_id: custId, accepted_on: '2027-07-01', window_end: '2028-06-30', rate_bps: 1000,
@@ -395,7 +401,7 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     const saleId = saleRow.id || saleRow;
     await trx('commission_plan_events').insert({
       technician_id: techId, estimate_id: estId, sale_id: saleId, service_category: 'pest', is_recurring: true,
-      is_annual_prepay: false, accepted_on: '2027-07-01', locked_rate_bps: 1000,
+      is_annual_prepay: false, accepted_on: '2027-07-01', locked_rate_bps: 1300,
     });
     await trx('commission_entries').insert({
       sale_id: saleId, payment_id: randomUUID(), technician_id: techId, payment_on: '2027-07-14',
@@ -409,8 +415,9 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
       pausedAtClockOut: true,
       route: { done: 1, target: 1, pct: 100, cancelledExemptCount: 1 },
     });
-    expect(board.leanV3.salesLadder).toMatchObject({ activePlans90d: 1, effectivePlans90d: 1, tier: 'starter', qualityGateMet: true });
+    expect(board.leanV3.salesLadder).toMatchObject({ activePlans90d: 1, effectivePlans90d: 1, tier: 'starter', effectiveRateBps: 1000, qualityGateMet: true });
     expect(board.leanV3.fridayPay.ownSoldPlanLines).toHaveLength(1);
+    // Uses actual payroll rate_bps (1000 = 10%), NOT shadow locked_rate_bps (1300)
     expect(board.leanV3.fridayPay.ownSoldPlanLines[0]).toMatchObject({
       planLabel: 'Pest plan', rateBps: 1000, countedCents: 15000, commissionCents: 1500, status: 'open',
     });
