@@ -48,7 +48,7 @@
  * can never be recorded under a line it did not render.
  */
 
-const ACCEPTANCE_TERMS_VERSION = 'v2026-10';
+const ACCEPTANCE_TERMS_VERSION = 'v2026-12';
 
 const ACCEPTANCE_TERMS_SCOPES = Object.freeze(['plan', 'base']);
 
@@ -60,7 +60,10 @@ const ACCEPTANCE_LINE = 'Accepting authorizes these services at the price shown.
 // carries it.
 const RATE_REVIEW_SENTENCE = 'Rates are reviewed once a year after your first 12 months, with at least 30 days’ written notice before any change.';
 
-// Rendered inside the inline "View terms" drawer. Five short lines; the
+// Service documentation disclosure (verbatim owner-approved Option 1 copy, 2026-12-18).
+const SERVICE_DOCUMENTATION_TEXT = 'your technician may take photos, record short silent exterior video clips of the work, and dictate solo closeout notes (never recording customer conversations) for your visit recap and service record.';
+
+// Rendered inside the inline "View terms" drawer. Six short lines; the
 // Services line has its 'plan' variant beside the base text.
 const ACCEPTANCE_TERMS = [
   {
@@ -71,6 +74,7 @@ const ACCEPTANCE_TERMS = [
   { label: 'Payment', text: 'due when each service is completed. Auto Pay is a separate authorization you can change in your portal.' },
   { label: 'Unpaid balances', text: 'stay due; we’ll remind you, and service may pause until you’re current.' },
   { label: 'Canceling', text: 'anytime. Completed visits are still due. Termite/WDO has its own agreement.' },
+  { label: 'Service documentation', text: SERVICE_DOCUMENTATION_TEXT },
   { label: 'Accepting', text: 'counts as your signature. We keep the version, time and device, and email you a copy. You’ll get service and billing messages by text, email and phone (reply STOP to end texts).' },
 ];
 
@@ -158,6 +162,7 @@ module.exports = {
   ACCEPTANCE_LINE,
   ACCEPTANCE_TERMS,
   RATE_REVIEW_SENTENCE,
+  SERVICE_DOCUMENTATION_TEXT,
   normalizeAcceptanceTermsScope,
   acceptanceTermsLines,
   acceptanceTermsSnapshot,
