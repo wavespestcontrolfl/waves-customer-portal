@@ -8,11 +8,11 @@ import AdminWorkspaceNavigation from './AdminWorkspaceNavigation';
 import { AdminNavigationProvider } from '../../hooks/useAdminNavigation';
 import useRenderedTabBeacon from '../../hooks/useRenderedTabBeacon';
 import { markUsageSource } from '../../lib/adminUsage';
-import { prefetchAdminRoute } from '../../lib/adminRoutePrefetch';
+import { preloadAdminRouteOnIntent } from '../../lib/adminRoutePreload';
 
 vi.mock('../NotificationBell', () => ({ default: () => null }));
 vi.mock('../../lib/adminUsage', () => ({ markUsageSource: vi.fn(), trackAdminPageView: vi.fn() }));
-vi.mock('../../lib/adminRoutePrefetch', () => ({ prefetchAdminRoute: vi.fn() }));
+vi.mock('../../lib/adminRoutePreload', () => ({ preloadAdminRouteOnIntent: vi.fn() }));
 
 function RenderedPage() {
   const location = useLocation();
@@ -175,9 +175,9 @@ describe('workspace navigation (5 flat groups)', () => {
     render(<Fixture />);
     const customers = screen.getByRole('link', { name: 'Customers' });
     fireEvent.pointerEnter(customers);
-    expect(prefetchAdminRoute).toHaveBeenCalledWith('/admin/customers');
+    expect(preloadAdminRouteOnIntent).toHaveBeenCalledWith('/admin/customers');
     const quotes = screen.getByRole('link', { name: 'Quotes' });
     fireEvent.focus(quotes);
-    expect(prefetchAdminRoute).toHaveBeenCalledWith('/admin/pipeline?tab=leads');
+    expect(preloadAdminRouteOnIntent).toHaveBeenCalledWith('/admin/pipeline?tab=leads');
   });
 });

@@ -33,7 +33,7 @@ import {
 import useIsMobile from "../hooks/useIsMobile";
 import { refetchFlags, useFeatureFlag } from "../hooks/useFeatureFlag";
 import { trackAdminPageView, markUsageSource } from "../lib/adminUsage";
-import { prefetchAdminRoute } from "../lib/adminRoutePrefetch";
+import { preloadAdminRouteOnIntent } from "../lib/adminRoutePreload";
 import {
   ADMIN_NAV_ITEMS,
   getAdminMobileTabs,
@@ -148,7 +148,7 @@ function MobileTabLinks({ location, navigate, unreadConversations, transition })
     }
     const { path } = item;
     const targetPath = role === "admin" && item.id === "schedule" && !active ? "/admin/dispatch?tab=schedule" : path;
-    const warmTab = () => prefetchAdminRoute(targetPath);
+    const warmTab = () => preloadAdminRouteOnIntent(targetPath);
     return (
       <Link
         key={path}

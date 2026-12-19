@@ -25,7 +25,86 @@ const LOADERS = {
     () => import('../pages/admin/TodayShell'),
     () => import('../pages/tech/TechHomePage'),
   ],
+  projects: [() => import('../pages/admin/ProjectsPage')],
+  timetracking: [() => import('../pages/admin/TimeTrackingPage')],
+  invoices: [() => import('../pages/admin/AdminInvoicesPage')],
+  billingRecovery: [() => import('../pages/admin/BillingRecoveryPage')],
+  payers: [() => import('../pages/admin/PayersPage')],
+  reviews: [() => import('../pages/admin/ReviewsPage')],
+  seo: [() => import('../pages/admin/SEOPage')],
+  ads: [() => import('../pages/admin/AdsPage')],
+  blog: [() => import('../pages/admin/BlogPage')],
+  agents: [() => import('../pages/admin/AgentsHubPage')],
+  knowledge: [() => import('../pages/admin/KnowledgeHubPage')],
+  inventory: [() => import('../pages/admin/InventoryPage')],
+  equipment: [() => import('../pages/admin/EquipmentPage')],
+  serviceLibrary: [() => import('../pages/admin/ServiceLibraryPage')],
+  contracts: [() => import('../pages/admin/ContractsPage')],
+  compliance: [() => import('../pages/admin/CompliancePage')],
+  recruiting: [() => import('../pages/admin/RecruitingPage')],
+  newsletter: [() => import('../pages/admin/NewsletterPage')],
+  socialMedia: [() => import('../pages/admin/SocialMediaPage')],
+  referrals: [() => import('../pages/admin/ReferralsPageV2')],
+  banking: [() => import('../pages/admin/BankingPage')],
+  accounting: [() => import('../pages/admin/AccountingPage')],
+  tax: [() => import('../pages/admin/TaxPage')],
+  pricingHub: [() => import('../pages/admin/PricingHubPage')],
+  settings: [() => import('../pages/admin/SettingsPage')],
 };
+
+const ROUTE_PRELOAD_KEYS = new Map([
+  ['/admin/dispatch', 'schedule'],
+  ['/admin/schedule', 'schedule'],
+  ['/admin/communications', 'messages'],
+  ['/admin/email', 'messages'],
+  ['/admin/call-recordings', 'messages'],
+  ['/admin/pipeline', 'quotes'],
+  ['/admin/estimates', 'quotes'],
+  ['/admin/leads', 'quotes'],
+  ['/admin/customers', 'customers'],
+  ['/admin/customers/new', 'customers'],
+  ['/admin/health', 'customers'],
+  ['/admin/more', 'menu'],
+  ['/admin/dashboard', 'dashboard'],
+  ['/admin/revenue', 'dashboard'],
+  ['/admin/projects', 'projects'],
+  ['/admin/timetracking', 'timetracking'],
+  ['/admin/invoices', 'invoices'],
+  ['/admin/billing-recovery', 'billingRecovery'],
+  ['/admin/payers', 'payers'],
+  ['/admin/reviews', 'reviews'],
+  ['/admin/seo', 'seo'],
+  ['/admin/ppc', 'ads'],
+  ['/admin/ads', 'ads'],
+  ['/admin/blog', 'blog'],
+  ['/admin/content-engine', 'blog'],
+  ['/admin/agents', 'agents'],
+  ['/admin/drafts', 'agents'],
+  ['/admin/auto-dispatch', 'agents'],
+  ['/admin/knowledge', 'knowledge'],
+  ['/admin/kb', 'knowledge'],
+  ['/admin/inventory', 'inventory'],
+  ['/admin/equipment', 'equipment'],
+  ['/admin/equipment-calibration', 'equipment'],
+  ['/admin/service-library', 'serviceLibrary'],
+  ['/admin/lawn-protocol', 'serviceLibrary'],
+  ['/admin/discounts', 'serviceLibrary'],
+  ['/admin/contracts', 'contracts'],
+  ['/admin/documents', 'contracts'],
+  ['/admin/document-requests', 'contracts'],
+  ['/admin/compliance', 'compliance'],
+  ['/admin/credentials', 'compliance'],
+  ['/admin/recruiting', 'recruiting'],
+  ['/admin/newsletter', 'newsletter'],
+  ['/admin/social-media', 'socialMedia'],
+  ['/admin/referrals', 'referrals'],
+  ['/admin/banking', 'banking'],
+  ['/admin/accounting', 'accounting'],
+  ['/admin/tax', 'tax'],
+  ['/admin/pricing-logic', 'pricingHub'],
+  ['/admin/pricing', 'pricingHub'],
+  ['/admin/settings', 'settings'],
+]);
 
 const DAILY_TAB_KEYS = ['schedule', 'messages', 'quotes', 'customers', 'menu'];
 
@@ -40,7 +119,9 @@ function runLoaders(key, loaders = LOADERS) {
     // Track every speculative staff chunk load so an in-flight prefetch that
     // fails after navigating back to a customer route never triggers the
     // global vite:preloadError reload on that customer page.
-    trackStaffImport(() => fn()).catch(() => {});
+    trackStaffImport(() => fn()).catch(() => {
+      preloaded.delete(key);
+    });
   }
   return true;
 }
@@ -48,16 +129,25 @@ function runLoaders(key, loaders = LOADERS) {
 const TODAY_ROUTE_RE = /^\/admin\/today(?:\/|$)/;
 
 export function routePreloadKeyForPath(pathname, { isMobile = false } = {}) {
-  const path = routerPath(pathname).toLowerCase().replace(/\/+$/, '') || '/';
+  const clean = String(pathname || '').split(/[?#]/)[0];
+  const path = routerPath(clean).toLowerCase().replace(/\/+$/, '') || '/';
   if (path === '/admin') return isMobile ? 'schedule' : 'dashboard';
-  if (['/admin/dispatch', '/admin/schedule'].includes(path)) return 'schedule';
-  if (['/admin/communications', '/admin/email', '/admin/call-recordings'].includes(path)) return 'messages';
-  if (['/admin/pipeline', '/admin/estimates', '/admin/leads'].includes(path)) return 'quotes';
-  if (path === '/admin/customers' || path === '/admin/customers/new') return 'customers';
-  if (path === '/admin/more') return 'menu';
-  if (path === '/admin/dashboard') return 'dashboard';
   if (TODAY_ROUTE_RE.test(path)) return 'today';
+  if (ROUTE_PRELOAD_KEYS.has(path)) return ROUTE_PRELOAD_KEYS.get(path);
   return null;
+}
+
+export function canIntentPrefetch(nav = typeof navigator !== 'undefined' ? navigator : null) {
+  if (!nav) return true;
+  if (nav.onLine === false) return false;
+  if (nav.connection?.saveData) return false;
+  return !['slow-2g', '2g'].includes(nav.connection?.effectiveType);
+}
+
+export function preloadAdminRouteOnIntent(pathname, options = {}) {
+  const { nav = typeof navigator !== 'undefined' ? navigator : null } = options;
+  if (!canIntentPrefetch(nav)) return null;
+  return preloadAdminRouteForPath(pathname, options);
 }
 
 export function preloadAdminRouteForPath(pathname, options = {}) {
