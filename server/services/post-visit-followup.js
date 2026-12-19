@@ -31,10 +31,9 @@ const DEFAULT_CLOSING = 'Mind dropping a quick review?';
 const MAX_NAME_CHARS = 20;
 const MAX_SAFE_PEST_CHIPS = 4;
 
-// Strict lock-screen privacy allowlist for 1-tap Wrap-up review chips (owner 2026-12-18).
-// Sensitive pests (roaches, cockroaches, bed bugs, rats, mice, rodents, fleas) are intentionally
-// excluded so they never appear on a customer's phone lock screen. Every middle line is date-neutral
-// (no "today"), plain ASCII, and verified <= 1 GSM-7 segment by unit tests.
+// 1-tap Wrap-up review pest chips (owner 2026-12-19: allow all pest names including roaches,
+// palmetto bugs, rodents, fleas, and bed bugs). Every middle line is date-neutral (no "today"),
+// plain ASCII, and verified <= 1 GSM-7 segment by unit tests.
 const SAFE_PEST_CHIP_CATALOG = Object.freeze([
   { key: 'mud_daubers', label: 'Mud daubers', re: /\bmud\s*daubers?\b/i, middle: 'Glad we handled those mud daubers for you.' },
   { key: 'wasps', label: 'Wasps', re: /\b(?:paper\s+)?wasps?|yellow\s*jackets?|hornets?\b/i, middle: 'Glad we handled those wasps for you.' },
@@ -43,6 +42,11 @@ const SAFE_PEST_CHIP_CATALOG = Object.freeze([
   { key: 'ants', label: 'Ants', re: /\b(?:ghost|sugar|crazy|carpenter|big[- ]?headed|white[- ]?footed|pavement)?\s*ants?\b/i, middle: 'Glad we treated those ants around your home.' },
   { key: 'spiders', label: 'Spiders', re: /\bspiders?|cobwebs?|spider\s*webs?\b/i, middle: 'Glad we took care of the spiders and webs.' },
   { key: 'mosquitoes', label: 'Mosquitoes', re: /\bmosquito(?:es)?\b/i, middle: 'Glad we treated your yard for mosquitoes.' },
+  { key: 'roaches', label: 'Roaches', re: /\b(?:cock)?roach(?:es)?\b/i, middle: 'Glad we treated those roaches for you.' },
+  { key: 'palmetto_bugs', label: 'Palmetto bugs', re: /\bpalmetto\s*bugs?\b/i, middle: 'Glad we handled those palmetto bugs for you.' },
+  { key: 'rodents', label: 'Rodents', re: /\brats?|mice|mouse|rodents?\b/i, middle: 'Glad we handled that rodent issue for you.' },
+  { key: 'fleas', label: 'Fleas', re: /\bfleas?\b/i, middle: 'Glad we treated for fleas around your home.' },
+  { key: 'bed_bugs', label: 'Bed bugs', re: /\bbed\s*bugs?\b/i, middle: 'Glad we treated those bed bug spots for you.' },
   { key: 'chinch_bugs', label: 'Chinch bugs', re: /\bchinch\s*bugs?\b/i, middle: 'Glad we treated those chinch bug spots.' },
   { key: 'weeds', label: 'Lawn weeds', re: /\b(?:sedge|nutsedge|crabgrass|dollarweed|broadleaf|weeds?)\b/i, middle: 'Glad we treated those weed spots for you.' },
 ]);
