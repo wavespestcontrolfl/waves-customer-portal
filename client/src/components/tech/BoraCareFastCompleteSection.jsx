@@ -3,10 +3,10 @@ import { Button, Input } from '../ui';
 import { Chip } from './FastCompleteParts';
 
 export const BORA_CARE_DILUTION_OPTIONS = Object.freeze([
-  { value: '1:1 mix', label: '1:1 (termite std)', waterParts: 1, totalParts: 2 },
-  { value: '2:1 mix', label: '2:1 mix', waterParts: 2, totalParts: 3 },
-  { value: '3:1 mix', label: '3:1 mix', waterParts: 3, totalParts: 4 },
-  { value: '5:1 mix', label: '5:1 mix', waterParts: 5, totalParts: 6 },
+  { value: '1:1 mix', label: '1:1 (termite std)', waterParts: 1, totalParts: 2, ratePerGalWater: 1 },
+  { value: '2:1 mix', label: '2:1 mix', waterParts: 2, totalParts: 3, ratePerGalWater: 0.5 },
+  { value: '3:1 mix', label: '3:1 mix', waterParts: 3, totalParts: 4, ratePerGalWater: 0.33 },
+  { value: '5:1 mix', label: '5:1 mix', waterParts: 5, totalParts: 6, ratePerGalWater: 0.2 },
 ]);
 
 export const BORA_CARE_METHOD_OPTIONS = Object.freeze([
@@ -46,10 +46,28 @@ export const BORA_CARE_NOTICE_PRESETS = Object.freeze([
 
 const BORA_CARE_NAME_RE = /\bbora[\s_-]*care\b/i;
 
+const UNIT_TO_GALLONS = Object.freeze({
+  gal: 1,
+  gallon: 1,
+  gallons: 1,
+  qt: 1 / 4,
+  quart: 1 / 4,
+  quarts: 1 / 4,
+  pt: 1 / 8,
+  pint: 1 / 8,
+  pints: 1 / 8,
+  fl_oz: 1 / 128,
+  floz: 1 / 128,
+  oz: 1 / 128,
+  l: 1 / 3.785411784,
+  liter: 1 / 3.785411784,
+  ml: 1 / 3785.411784,
+});
+
 export function isBoraCareProductRow(row) {
   if (!row) return false;
   const epa = String(row.epaReg || row.epa_reg || row.epa_reg_number || '').trim();
-  if (epa === '64405-1') return true;
+  if (epa) return epa === '64405-1';
   return BORA_CARE_NAME_RE.test(String(row.name || row.productName || ''));
 }
 
@@ -61,6 +79,16 @@ function fmtGal(val) {
   const n = Number(val);
   if (!Number.isFinite(n) || n <= 0) return '';
   return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
+}
+
+export function rowQuantityInGallons(row) {
+  if (!row || row.active === false) return null;
+  const amount = Number(row.totalAmount);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const rawUnit = String(row.amountUnit || 'gal').trim().toLowerCase().replace(/\/gal$/i, '').replace(/\s+/g, '_');
+  const factor = UNIT_TO_GALLONS[rawUnit];
+  if (!factor) return null;
+  return Number((amount * factor).toFixed(4));
 }
 
 export function formatMixedSolutionReadout(concentrateText, dilutionLabel) {
@@ -84,6 +112,7 @@ export function createInitialBoraCareState(restoredBody = null) {
     atticTouched: saved.atticFloorSqFt != null,
     concentrateGal: numStr(saved.concentrateAppliedGal),
     dilutionLabel: saved.dilutionLabel || '1:1 mix',
+    dilutionTouched: Boolean(saved.dilutionLabel),
     applicationMethod: saved.applicationMethod || 'wood_spray',
     targetOrganism: saved.targetOrganism || '',
     treatedAreas: Array.isArray(saved.treatedAreas) ? saved.treatedAreas : [],
@@ -92,24 +121,37 @@ export function createInitialBoraCareState(restoredBody = null) {
   };
 }
 
-export function applyBoraCareAtticAutofill(state, boraCareHints) {
-  if (!state || state.atticTouched || state.atticFloorSqFt) return state;
-  const attic = Number(boraCareHints?.atticFloorSqFt);
-  if (!Number.isFinite(attic) || attic <= 0) return state;
-  return { ...state, atticFloorSqFt: String(Math.round(attic)) };
+export function applyBoraCareHintsAutofill(state, boraCareHints) {
+  if (!state || !boraCareHints) return state;
+  let next = state;
+  const attic = Number(boraCareHints.atticFloorSqFt);
+  if (!next.atticTouched && !next.atticFloorSqFt && Number.isFinite(attic) && attic > 0) {
+    next = { ...next, atticFloorSqFt: String(Math.round(attic)) };
+  }
+  if (!next.dilutionTouched && boraCareHints.dilutionLabel && boraCareHints.dilutionLabel !== next.dilutionLabel) {
+    next = { ...next, dilutionLabel: boraCareHints.dilutionLabel };
+  }
+  return next;
 }
 
-function resolveConcentrateValue(state, activeRows) {
+export const applyBoraCareAtticAutofill = applyBoraCareHintsAutofill;
+
+function resolveConcentrateValue(state, rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const bcRows = list.filter((r) => isBoraCareProductRow(r));
+  if (bcRows.length > 0) {
+    const activeBc = bcRows.filter((r) => r.active !== false);
+    if (activeBc.length === 0) return null;
+    const total = activeBc.reduce((sum, r) => sum + (rowQuantityInGallons(r) || 0), 0);
+    return total > 0 ? total : null;
+  }
   const fromState = Number(state.concentrateGal);
-  if (Number.isFinite(fromState) && fromState > 0) return fromState;
-  const bcRow = activeRows.find((r) => isBoraCareProductRow(r)) || null;
-  const fromRow = Number(bcRow?.totalAmount);
-  return Number.isFinite(fromRow) && fromRow > 0 ? fromRow : null;
+  return Number.isFinite(fromState) && fromState > 0 ? fromState : null;
 }
 
-export function buildBoraCareSubmissionPayload(state, activeRows = []) {
+export function buildBoraCareSubmissionPayload(state, rows = []) {
   if (!state) return null;
-  const conc = resolveConcentrateValue(state, activeRows);
+  const conc = resolveConcentrateValue(state, rows);
   const attic = Number(state.atticFloorSqFt);
   const notice = String(state.noticeLocation || '').trim();
   const payload = {
@@ -123,6 +165,30 @@ export function buildBoraCareSubmissionPayload(state, activeRows = []) {
   if (state.exclusions.length > 0) payload.exclusions = state.exclusions;
   if (notice) payload.noticeLocation = notice;
   return payload;
+}
+
+export function applyBoraCareToRows(rows, state) {
+  if (!Array.isArray(rows) || !state) return rows;
+  const opt = findDilutionOption(state.dilutionLabel);
+  const method = state.applicationMethod || 'wood_spray';
+  return rows.map((row) => {
+    if (!row || !row.active || !isBoraCareProductRow(row)) return row;
+    return {
+      ...row,
+      methodInput: method,
+      rateInput: String(opt.ratePerGalWater),
+      rateMethod: method,
+      rateUnitOverride: 'gal/gal',
+    };
+  });
+}
+
+export function mergeBoraCareHeard(heard, state) {
+  if (!state) return heard;
+  const base = heard && typeof heard === 'object' ? heard : {};
+  const areas = state.treatedAreas.length > 0 ? state.treatedAreas : (base.areas || []);
+  const pests = state.targetOrganism ? [state.targetOrganism] : (base.pests || []);
+  return { ...base, areas, pests };
 }
 
 function toggleItem(list, item) {
@@ -227,46 +293,90 @@ export function fastCompleteServiceLineFor(service) {
   return isBoraCareSheetService(service) ? 'termite' : 'pest';
 }
 
-export function useBoraCareSheetState(service, ctx, products) {
+function buildFallbackBoraCareRow(catalogBc, rawVal, makeRow) {
+  if (typeof makeRow === 'function') {
+    const built = makeRow(catalogBc, { added: false, totalAmount: rawVal });
+    return { ...built, active: true, totalAmount: rawVal, amountUnit: 'gal' };
+  }
+  return {
+    productId: catalogBc.id,
+    name: catalogBc.name,
+    epaReg: catalogBc.epa_reg || catalogBc.epa_reg_number || '64405-1',
+    product: catalogBc,
+    dimension: 'liquid',
+    catalogMethod: 'wood_spray',
+    labelUnit: String(catalogBc.default_unit || catalogBc.rate_unit || 'gal/gal').trim(),
+    active: true,
+    added: false,
+    totalAmount: rawVal,
+    amountUnit: 'gal',
+    methodInput: null,
+    rateInput: null,
+  };
+}
+
+function syncConcentrateDisplayFromRow(prev, bcRow) {
+  if (!bcRow) return prev;
+  if (bcRow.active === false) {
+    return prev.concentrateGal === '' ? prev : { ...prev, concentrateGal: '' };
+  }
+  const unit = String(bcRow.amountUnit || 'gal').trim().toLowerCase();
+  const nextVal = unit === 'gal'
+    ? String(bcRow.totalAmount ?? '')
+    : fmtGal(rowQuantityInGallons(bcRow));
+  return prev.concentrateGal === nextVal ? prev : { ...prev, concentrateGal: nextVal };
+}
+
+function findBoraCareRow(products) {
+  return (products?.rows || []).find((r) => isBoraCareProductRow(r)) || null;
+}
+
+function applyConcentrateToProducts(rawVal, products, ctxProducts, makeRow) {
+  if (!products?.rows) return;
+  const existing = findBoraCareRow(products);
+  if (existing && products.updateRow) {
+    products.updateRow(existing.productId, { active: true, totalAmount: rawVal, amountUnit: 'gal' });
+    return;
+  }
+  const catalogBc = (ctxProducts || []).find((p) => isBoraCareProductRow(p));
+  if (catalogBc && products.applyFill) {
+    products.applyFill([buildFallbackBoraCareRow(catalogBc, rawVal, makeRow)], {});
+  }
+}
+
+export function useBoraCareSheetState(service, ctx, products, makeRow = null) {
   const enabled = isBoraCareSheetService(service);
-  const restoredBody = service?.restoredFromUndo || null;
-  const [state, setState] = useState(() => createInitialBoraCareState(restoredBody));
+  const [state, setState] = useState(() => createInitialBoraCareState(service?.restoredFromUndo || null));
   const hints = enabled ? (ctx?.dosageHints?.boraCare || null) : null;
+  const bcRow = enabled ? findBoraCareRow(products) : null;
 
   useEffect(() => {
-    if (!enabled || !hints) return;
-    setState((prev) => applyBoraCareAtticAutofill(prev, hints));
+    if (enabled && hints) setState((prev) => applyBoraCareHintsAutofill(prev, hints));
   }, [enabled, hints]);
+
+  useEffect(() => {
+    if (enabled && bcRow) setState((prev) => syncConcentrateDisplayFromRow(prev, bcRow));
+  }, [enabled, bcRow?.active, bcRow?.totalAmount, bcRow?.amountUnit]);
 
   const onConcentrateChange = useCallback((rawVal) => {
     setState((prev) => ({ ...prev, concentrateGal: rawVal }));
-    if (!products?.rows) return;
-    const bcRow = products.rows.find((row) => isBoraCareProductRow(row));
-    if (bcRow && products.updateRow) {
-      products.updateRow(bcRow.productId, { active: true, totalAmount: rawVal, amountUnit: 'gal' });
-      return;
-    }
-    const catalogBc = (ctx?.products || []).find((p) => isBoraCareProductRow(p));
-    if (catalogBc && products.applyFill) {
-      products.applyFill([{
-        productId: catalogBc.id,
-        name: catalogBc.name,
-        epaReg: catalogBc.epa_reg || catalogBc.epa_reg_number || '64405-1',
-        product: catalogBc,
-        active: true,
-        added: false,
-        totalAmount: rawVal,
-        amountUnit: 'gal',
-        methodInput: 'spot_treatment',
-        rateInput: '1',
-        rateUnitOverride: 'gal/gal',
-      }], {});
-    }
-  }, [products, ctx?.products]);
+    applyConcentrateToProducts(rawVal, products, ctx?.products, makeRow);
+  }, [products, ctx?.products, makeRow]);
 
-  const completionField = useCallback((activeRows) => {
+  const effectiveRows = useCallback((rows) => (enabled ? applyBoraCareToRows(rows, state) : rows), [enabled, state]);
+  const mergeHeard = useCallback((heard) => (enabled ? mergeBoraCareHeard(heard, state) : heard), [enabled, state]);
+  const mergeRecordFields = useCallback((rf) => (
+    enabled && rf ? { ...rf, heard: mergeBoraCareHeard(rf.heard, state) } : rf
+  ), [enabled, state]);
+  const signaturePart = useCallback((basePart, rows) => (
+    enabled ? { ...(basePart || {}), boraCare: buildBoraCareSubmissionPayload(state, rows) } : basePart
+  ), [enabled, state]);
+  const writerExtras = useCallback((rows) => (
+    enabled ? { boraCare: buildBoraCareSubmissionPayload(state, rows) } : {}
+  ), [enabled, state]);
+  const completionField = useCallback((rows) => {
     if (!enabled) return {};
-    const boraCare = buildBoraCareSubmissionPayload(state, activeRows);
+    const boraCare = buildBoraCareSubmissionPayload(state, rows);
     const areas = state.treatedAreas.length > 0 ? { areasServiced: state.treatedAreas } : {};
     return { ...(boraCare ? { boraCare } : {}), ...areas };
   }, [enabled, state]);
@@ -283,7 +393,11 @@ export function useBoraCareSheetState(service, ctx, products) {
     />
   ) : null);
 
-  return { enabled, state, hints, completionField, effectiveVoiceFill, renderSection };
+  return {
+    enabled, state, hints,
+    effectiveRows, mergeHeard, mergeRecordFields, signaturePart, writerExtras,
+    completionField, effectiveVoiceFill, renderSection,
+  };
 }
 
 function AtticFloorField({ value, hints, locked, onChange }) {
@@ -314,7 +428,7 @@ function NoticeLocationField({ value, locked, onChange }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <label htmlFor="boracare-notice-location" className="tech-visit-section-title" style={{ margin: 0 }}>
-        Florida posted notice location (F.S. §482.226)
+        Posted notice location (FL F.S. §482.226(5))
       </label>
       <div className="tech-visit-chip-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
         {BORA_CARE_NOTICE_PRESETS.map((preset) => (
@@ -332,7 +446,7 @@ function NoticeLocationField({ value, locked, onChange }) {
         type="text"
         maxLength={120}
         disabled={locked}
-        placeholder="Where the 3×5 yellow notice was posted"
+        placeholder="e.g., Attic access hatch"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="tech-visit-control"
@@ -341,35 +455,60 @@ function NoticeLocationField({ value, locked, onChange }) {
   );
 }
 
-export default function BoraCareFastCompleteSection({
-  state,
-  hints = null,
-  locked = false,
-  onChange,
-  onConcentrateChange,
-}) {
-  if (!state) return null;
-  const update = (patch) => onChange({ ...state, ...patch });
-
+export default function BoraCareFastCompleteSection({ state, hints, locked = false, onChange, onConcentrateChange }) {
+  const patch = (next) => onChange((prev) => ({ ...prev, ...next }));
   return (
-    <section
-      className="tech-visit-section"
-      data-testid="boracare-fast-complete-section"
-      style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
-    >
+    <section className="tech-visit-card" aria-label="Bora-Care treatment details" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ fontWeight: 700, fontSize: 15 }}>Bora-Care wood treatment</div>
       <AtticFloorField
         value={state.atticFloorSqFt}
         hints={hints}
         locked={locked}
-        onChange={(val) => update({ atticFloorSqFt: val, atticTouched: true })}
+        onChange={(val) => patch({ atticFloorSqFt: val, atticTouched: true })}
       />
       <ConcentrateField state={state} hints={hints} locked={locked} onConcentrateChange={onConcentrateChange} />
-      <ChipGroup title="Dilution" options={BORA_CARE_DILUTION_OPTIONS} selected={state.dilutionLabel} locked={locked} onSelect={(val) => update({ dilutionLabel: val })} />
-      <ChipGroup title="Application method" options={BORA_CARE_METHOD_OPTIONS} selected={state.applicationMethod} locked={locked} onSelect={(val) => update({ applicationMethod: val })} />
-      <ChipGroup title="Target organism" options={BORA_CARE_TARGET_OPTIONS} selected={state.targetOrganism} locked={locked} onSelect={(val) => update({ targetOrganism: state.targetOrganism === val ? '' : val })} />
-      <ChipGroup title="Treated wood areas" options={BORA_CARE_TREATED_AREA_OPTIONS} selected={state.treatedAreas} multi locked={locked} onSelect={(val) => update({ treatedAreas: toggleItem(state.treatedAreas, val) })} />
-      <ChipGroup title="Access exclusions" options={BORA_CARE_EXCLUSION_OPTIONS} selected={state.exclusions} multi locked={locked} onSelect={(val) => update({ exclusions: toggleItem(state.exclusions, val) })} />
-      <NoticeLocationField value={state.noticeLocation} locked={locked} onChange={(val) => update({ noticeLocation: val })} />
+      <ChipGroup
+        title="Dilution"
+        options={BORA_CARE_DILUTION_OPTIONS}
+        selected={state.dilutionLabel}
+        locked={locked}
+        onSelect={(val) => patch({ dilutionLabel: val, dilutionTouched: true })}
+      />
+      <ChipGroup
+        title="Application method"
+        options={BORA_CARE_METHOD_OPTIONS}
+        selected={state.applicationMethod}
+        locked={locked}
+        onSelect={(val) => patch({ applicationMethod: val })}
+      />
+      <ChipGroup
+        title="Target organism"
+        options={BORA_CARE_TARGET_OPTIONS}
+        selected={state.targetOrganism}
+        locked={locked}
+        onSelect={(val) => patch({ targetOrganism: state.targetOrganism === val ? '' : val })}
+      />
+      <ChipGroup
+        title="Treated wood areas"
+        options={BORA_CARE_TREATED_AREA_OPTIONS}
+        selected={state.treatedAreas}
+        multi
+        locked={locked}
+        onSelect={(val) => patch({ treatedAreas: toggleItem(state.treatedAreas, val) })}
+      />
+      <ChipGroup
+        title="Access / exclusions"
+        options={BORA_CARE_EXCLUSION_OPTIONS}
+        selected={state.exclusions}
+        multi
+        locked={locked}
+        onSelect={(val) => patch({ exclusions: toggleItem(state.exclusions, val) })}
+      />
+      <NoticeLocationField
+        value={state.noticeLocation}
+        locked={locked}
+        onChange={(val) => patch({ noticeLocation: val })}
+      />
     </section>
   );
 }

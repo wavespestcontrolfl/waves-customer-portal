@@ -5,11 +5,15 @@
  * - Resolves Bora-Care Fast Complete eligibility without widening pest recap
  *   or AI lane voice-fill.
  * - Extracts Bora-Care attic floor sq ft and exact calculated concentrate
- *   gallons (finishedGallons / solutionParts, NEVER jug-rounded purchase
- *   gallons and NEVER silently adopting unsigned estimates).
- * - Sanitizes structured Bora-Care completion data for `service_records.service_data.boraCare`
- *   and enforces concentrate-gallon (`gal`, never `gal/gal`) product accounting.
+ *   gallons using the estimate's curative/preventative solution parts
+ *   (NEVER jug-rounded purchase gallons, NEVER silently adopting unsigned estimates).
+ * - Screens free-text treatment fields through shared customer-copy and
+ *   access-code guards and validates concentrate agreement against verified
+ *   catalog Bora-Care product rows before persisting `service_data.boraCare`.
  */
+
+const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
+const { customerCopyViolations, containsReportAccessCode } = require('./service-report/technician-report-copy');
 
 const BORA_CARE_EPA_REG = '64405-1';
 const BORA_CARE_NAME_RE = /\bbora[\s_-]*care\b/i;
@@ -26,6 +30,35 @@ const DILUTION_PARTS = Object.freeze({
   '5:1 mix': 6,
   '5:1': 6,
 });
+
+const ALLOWLISTED_CHIPS = new Set([
+  'drywood termites',
+  'subterranean termites',
+  'wood-boring beetles',
+  'wood-decay fungi',
+  'attic trusses & rafters',
+  'top plates & decking',
+  'exposed wall framing',
+  'garage framing',
+  'subfloor / crawlspace',
+  'painted or sealed wood',
+  'insulation-covered framing',
+  'inaccessible low eaves',
+  'drywall-enclosed framing',
+  'attic access hatch',
+  'garage scuttle',
+  'electrical panel',
+]);
+
+const CONCENTRATE_TOLERANCE_GAL = 0.02;
+
+function operationalError(message, code) {
+  const err = new Error(message);
+  err.statusCode = 400;
+  err.isOperational = true;
+  if (code) err.code = code;
+  return err;
+}
 
 function parseJsonObject(raw) {
   if (!raw) return null;
@@ -54,12 +87,25 @@ function sanitizeText(val, maxLen = 160) {
   return clean ? clean.slice(0, maxLen) : null;
 }
 
-function cleanStringList(items, limit = 8) {
+function screenCustomerField(text, fieldLabel) {
+  if (!text) return null;
+  if (ALLOWLISTED_CHIPS.has(text.toLowerCase())) return text;
+  if (containsReportAccessCode(text)) {
+    throw operationalError(`Remove gate or access codes from ${fieldLabel}.`, 'BORACARE_COPY_VIOLATION');
+  }
+  const violations = customerCopyViolations(text);
+  if (violations.length > 0) {
+    throw operationalError(`Customer-facing wording in ${fieldLabel} is not allowed: ${violations[0]}`, 'BORACARE_COPY_VIOLATION');
+  }
+  return text;
+}
+
+function cleanStringList(items, fieldLabel, limit = 8) {
   if (!Array.isArray(items)) return [];
   const seen = new Set();
   const out = [];
   for (const item of items) {
-    const text = sanitizeText(item, 80);
+    const text = screenCustomerField(sanitizeText(item, 80), fieldLabel);
     if (!text) continue;
     const key = text.toLowerCase();
     if (seen.has(key)) continue;
@@ -111,15 +157,33 @@ function resolveEstimateAtticSqFt(line, inp) {
   return raw != null ? Math.round(raw) : null;
 }
 
+function dilutionLabelForParts(parts) {
+  const waterParts = Math.round(parts - 1);
+  if (waterParts === 1) return '1:1 mix';
+  if (waterParts === 2) return '2:1 mix';
+  if (waterParts === 3) return '3:1 mix';
+  if (waterParts === 5) return '5:1 mix';
+  return '1:1 mix';
+}
+
+function resolveSolutionParts(line, isPreventative) {
+  const knobs = line?.pricingKnobs || {};
+  if (isPreventative) return positiveNum(knobs.solutionPartsPreventative) || 6;
+  return positiveNum(knobs.solutionPartsCurative) || 2;
+}
+
 function resolveRowVolumes(line) {
   const finishedGal = positiveNum(line?.finishedGallons);
   const purchaseGallons = positiveNum(line?.gallons);
-  const solutionParts = positiveNum(line?.pricingKnobs?.solutionPartsCurative) || 2;
+  const treatmentType = sanitizeText(line?.treatmentType || line?.pricingKnobs?.treatmentType, 40);
+  const isPreventative = (treatmentType || '').toLowerCase() === 'preventative';
+  const solutionParts = resolveSolutionParts(line, isPreventative);
   return {
     estimatedFinishedGal: finishedGal != null ? roundTo(finishedGal, 2) : null,
     estimatedConcentrateGal: finishedGal != null ? roundTo(finishedGal / solutionParts, 2) : null,
     estimatedPurchaseGallons: purchaseGallons != null ? roundTo(purchaseGallons, 2) : null,
-    treatmentType: sanitizeText(line?.treatmentType, 40),
+    treatmentType,
+    dilutionLabel: dilutionLabelForParts(solutionParts),
   };
 }
 
@@ -168,6 +232,7 @@ function acceptedEstimateVolumes(est, accepted) {
       estimatedFinishedGal: null,
       estimatedPurchaseGallons: null,
       treatmentType: null,
+      dilutionLabel: '1:1 mix',
     };
   }
   return {
@@ -175,6 +240,7 @@ function acceptedEstimateVolumes(est, accepted) {
     estimatedFinishedGal: est.estimatedFinishedGal,
     estimatedPurchaseGallons: est.estimatedPurchaseGallons,
     treatmentType: est.treatmentType,
+    dilutionLabel: est.dilutionLabel || '1:1 mix',
   };
 }
 
@@ -187,17 +253,17 @@ function buildBoraCareDosageHints({ profile, svc, scopedEstimateRows = [], looku
   return {
     ...attic,
     ...acceptedEstimateVolumes(est, accepted),
-    dilutionLabel: '1:1 mix',
     linkedEstimateId: est ? est.estimateId : null,
     linkedEstimateStatus: est ? est.estimateStatus : null,
     unacceptedEstimateAtticSqFt: !accepted && est?.atticFloorSqFt ? est.atticFloorSqFt : null,
   };
 }
 
-function isBoraCareProductEntry(product = {}) {
-  const epa = String(product?.epa_reg || product?.epa_reg_number || product?.epaReg || '').trim();
-  if (epa === BORA_CARE_EPA_REG) return true;
-  const name = String(product?.name || product?.productName || product?.product_name || '').trim();
+function isBoraCareCatalogProduct(catalog) {
+  if (!catalog || typeof catalog !== 'object') return false;
+  const epa = String(catalog.epa_reg_number || catalog.epa_registration_number || catalog.epa_reg || catalog.epaReg || '').trim();
+  if (epa) return epa === BORA_CARE_EPA_REG;
+  const name = String(catalog.name || catalog.product_name || '').trim();
   return BORA_CARE_NAME_RE.test(name);
 }
 
@@ -212,19 +278,43 @@ function normalizeDilution(raw) {
   return { label: '1:1 mix', parts: 2 };
 }
 
-function normalizeBoraCareProductRows(products, concentrateAppliedGal) {
-  if (!Array.isArray(products)) return products;
-  return products.map((row) => {
-    if (!row || !isBoraCareProductEntry(row)) return row;
-    const rawUnit = String(row.amountUnit || '').trim().toLowerCase();
-    const needsUnitFix = rawUnit === 'gal/gal' || rawUnit === 'gal per gal' || !rawUnit;
-    const amount = positiveNum(row.totalAmount) ?? concentrateAppliedGal;
-    return {
-      ...row,
-      ...(amount != null ? { totalAmount: roundTo(amount, 2) } : {}),
-      ...(needsUnitFix ? { amountUnit: 'gal' } : {}),
-    };
-  });
+function sumVerifiedBoraCareGallons(products, catalogById, canonicalProductId) {
+  if (!Array.isArray(products) || !(catalogById instanceof Map)) return null;
+  const canon = typeof canonicalProductId === 'function' ? canonicalProductId : (id) => String(id || '').trim().toLowerCase();
+  let totalFlOz = 0;
+  let matchedCount = 0;
+  for (const row of products) {
+    if (!row || !row.productId) continue;
+    const catalog = catalogById.get(canon(row.productId));
+    if (!isBoraCareCatalogProduct(catalog)) continue;
+    const amt = positiveNum(row.totalAmount);
+    if (amt == null) continue;
+    const baseUnit = baseQuantityUnit(row.amountUnit || row.rateUnit || '');
+    const flOz = convertInventoryQuantity(amt, baseUnit, 'fl_oz');
+    if (flOz == null) continue;
+    totalFlOz += flOz;
+    matchedCount += 1;
+  }
+  return matchedCount > 0 ? roundTo(totalFlOz / 128, 4) : null;
+}
+
+function reconcileConcentrateWithProducts(boraCare, parts, verifiedProductGal) {
+  if (verifiedProductGal == null) return boraCare;
+  if (boraCare.concentrateAppliedGal != null) {
+    if (Math.abs(boraCare.concentrateAppliedGal - verifiedProductGal) > CONCENTRATE_TOLERANCE_GAL) {
+      throw operationalError(
+        `Bora-Care concentrate (${boraCare.concentrateAppliedGal} gal) does not match applied product quantity (${roundTo(verifiedProductGal, 2)} gal).`,
+        'BORACARE_CONCENTRATE_MISMATCH',
+      );
+    }
+    return boraCare;
+  }
+  const derived = roundTo(verifiedProductGal, 2);
+  return {
+    ...boraCare,
+    concentrateAppliedGal: derived,
+    finishedSolutionGal: roundTo(derived * parts, 2),
+  };
 }
 
 function buildCleanBoraCareObject(input) {
@@ -239,55 +329,51 @@ function buildCleanBoraCareObject(input) {
     out.finishedSolutionGal = roundTo(conc * parts, 2);
   }
   if (VALID_METHODS.has(methodKey)) out.applicationMethod = methodKey;
-  const target = sanitizeText(input.targetOrganism, 80);
+  const target = screenCustomerField(sanitizeText(input.targetOrganism, 80), 'target organism');
   if (target) out.targetOrganism = target;
-  const treated = cleanStringList(input.treatedAreas, 8);
+  const treated = cleanStringList(input.treatedAreas, 'treated areas', 8);
   if (treated.length > 0) out.treatedAreas = treated;
-  const excl = cleanStringList(input.exclusions, 6);
+  const excl = cleanStringList(input.exclusions, 'exclusions', 6);
   if (excl.length > 0) out.exclusions = excl;
-  const notice = sanitizeText(input.noticeLocation, 120);
+  const notice = screenCustomerField(sanitizeText(input.noticeLocation, 120), 'notice location');
   if (notice) out.noticeLocation = notice;
   if (Object.keys(out).length === 0) return null;
-  return { ...out, dilutionLabel };
+  return { boraCare: { ...out, dilutionLabel }, parts };
 }
 
-function sanitizeBoraCareSubmission(raw, products = []) {
+function sanitizeBoraCareSubmission(raw, { products = [], catalogById = null, canonicalProductId = null } = {}) {
   const input = parseJsonObject(raw);
   if (!input) return null;
-  const boraCare = buildCleanBoraCareObject(input);
-  if (!boraCare) return null;
+  const built = buildCleanBoraCareObject(input);
+  if (!built) return null;
+  const verifiedGal = sumVerifiedBoraCareGallons(products, catalogById, canonicalProductId);
+  const boraCare = reconcileConcentrateWithProducts(built.boraCare, built.parts, verifiedGal);
   return {
     boraCare,
     atticFloorSqFt: boraCare.atticFloorSqFt ?? null,
-    normalizedProducts: normalizeBoraCareProductRows(products, boraCare.concentrateAppliedGal ?? null),
   };
 }
 
-function normalizeBoraCareSubmittedProducts(products, rawBoraCare) {
-  if (!rawBoraCare || !Array.isArray(products)) return products;
-  const input = parseJsonObject(rawBoraCare);
-  const conc = positiveNum(input?.concentrateAppliedGal);
-  return normalizeBoraCareProductRows(products, conc);
-}
-
-function applyBoraCareCompletionFields({ serviceData, recordInsert, serviceRecordCols, rawBoraCare, products, profile, serviceType }) {
-  if (!rawBoraCare || !isBoraCareVisitIdentity(profile, serviceType)) return products;
-  const clean = sanitizeBoraCareSubmission(rawBoraCare, products);
-  if (!clean) return products;
+function applyBoraCareCompletionFields({
+  serviceData, recordInsert, serviceRecordCols, rawBoraCare, products,
+  catalogById, canonicalProductId, profile, serviceType,
+}) {
+  if (!rawBoraCare || !isBoraCareVisitIdentity(profile, serviceType)) return;
+  const clean = sanitizeBoraCareSubmission(rawBoraCare, { products, catalogById, canonicalProductId });
+  if (!clean) return;
   serviceData.boraCare = clean.boraCare;
   if (clean.atticFloorSqFt && serviceRecordCols?.area_serviced_sqft && !recordInsert.area_serviced_sqft) {
     recordInsert.area_serviced_sqft = clean.atticFloorSqFt;
   }
-  return clean.normalizedProducts;
 }
 
 module.exports = {
   BORA_CARE_EPA_REG,
   isBoraCareVisitIdentity,
   isBoraCareFastCompleteProfile,
+  isBoraCareCatalogProduct,
   extractBoraCareRowMetrics,
   buildBoraCareDosageHints,
-  normalizeBoraCareSubmittedProducts,
   sanitizeBoraCareSubmission,
   applyBoraCareCompletionFields,
 };

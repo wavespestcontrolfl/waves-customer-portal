@@ -1,7 +1,6 @@
 const {
   isBoraCareFastCompleteProfile,
   buildBoraCareDosageHints,
-  normalizeBoraCareSubmittedProducts,
   sanitizeBoraCareSubmission,
   applyBoraCareCompletionFields,
 } = require('../services/boracare-closeout');
@@ -16,7 +15,7 @@ describe('boracare-closeout pure hints & completion guards (owner 2026-12-19)', 
     expect(isBoraCareFastCompleteProfile({ serviceKey: 'pre_slab_termiticide' }, 'Pre-Slab Termiticide')).toBe(false);
   });
 
-  test('extracts accepted Bora-Care estimate attic sq ft and exact calculated concentrate (NOT jug-rounded gallons)', () => {
+  test('extracts accepted curative Bora-Care estimate attic sq ft and exact calculated concentrate (NOT jug-rounded gallons)', () => {
     const hints = buildBoraCareDosageHints({
       profile: { serviceKey: 'bora_care' },
       svc: { service_type: 'Bora-Care Wood Treatment Service', source_estimate_id: 'est-1' },
@@ -56,6 +55,39 @@ describe('boracare-closeout pure hints & completion guards (owner 2026-12-19)', 
     });
   });
 
+  test('uses preventative 6-part (5:1) divisor and propagates 5:1 dilution for preventative estimates', () => {
+    const hints = buildBoraCareDosageHints({
+      profile: { serviceKey: 'bora_care' },
+      svc: { service_type: 'Bora-Care Wood Treatment Service', source_estimate_id: 'est-prev' },
+      scopedEstimateRows: [
+        {
+          id: 'est-prev',
+          status: 'accepted',
+          estimate_data: {
+            engineResult: {
+              lineItems: [
+                {
+                  service: 'bora_care',
+                  atticSqFt: 1800,
+                  finishedGallons: 12,
+                  gallons: 3,
+                  treatmentType: 'preventative',
+                  pricingKnobs: { solutionPartsCurative: 2, solutionPartsPreventative: 6 },
+                },
+              ],
+            },
+          },
+        },
+      ],
+      lookupDims: {},
+    });
+
+    expect(hints.estimatedConcentrateGal).toBe(2);
+    expect(hints.estimatedFinishedGal).toBe(12);
+    expect(hints.dilutionLabel).toBe('5:1 mix');
+    expect(hints.treatmentType).toBe('preventative');
+  });
+
   test('never silently adopts an unsigned/unaccepted estimate scope or concentrate gallons; falls back to property lookup for attic only', () => {
     const hints = buildBoraCareDosageHints({
       profile: { serviceKey: 'bora_care' },
@@ -84,15 +116,13 @@ describe('boracare-closeout pure hints & completion guards (owner 2026-12-19)', 
     expect(hints.unacceptedEstimateAtticSqFt).toBe(1521);
   });
 
-  test('normalizes Bora-Care product rows to concentrate gallons (gal), never gal/gal, and computes 1:1 mixed solution without altering concentrate inventory deduction', () => {
-    const submitted = [
-      { productId: 'bc-1', name: 'Bora-Care', epaReg: '64405-1', totalAmount: 6.8, amountUnit: 'gal/gal' },
-      { productId: 'other-1', name: 'Demand CS', totalAmount: 1.5, amountUnit: 'fl_oz' },
-    ];
-    const normalized = normalizeBoraCareSubmittedProducts(submitted, { concentrateAppliedGal: 6.8 });
-    expect(normalized[0]).toMatchObject({ totalAmount: 6.8, amountUnit: 'gal' });
-    expect(normalized[1]).toMatchObject({ totalAmount: 1.5, amountUnit: 'fl_oz' });
+  test('validates concentrate agreement against verified catalog Bora-Care products and derives concentrate when omitted', () => {
+    const catalogById = new Map([
+      ['bc-1', { id: 'bc-1', name: 'Bora-Care', epa_reg_number: '64405-1' }],
+      ['other-1', { id: 'other-1', name: 'Demand CS', epa_reg_number: '100-1066' }],
+    ]);
 
+    // Matching fl_oz quantity (6.8 gal = 870.4 fl_oz) passes cleanly
     const clean = sanitizeBoraCareSubmission({
       atticFloorSqFt: 1554.4,
       concentrateAppliedGal: 6.8,
@@ -102,23 +132,59 @@ describe('boracare-closeout pure hints & completion guards (owner 2026-12-19)', 
       treatedAreas: ['Attic trusses & rafters', 'Top plates & decking'],
       exclusions: ['Painted or sealed wood'],
       noticeLocation: 'Attic access hatch',
-    }, submitted);
-
-    expect(clean.boraCare).toEqual({
+    }, {
+      products: [{ productId: 'bc-1', totalAmount: 870.4, amountUnit: 'fl_oz' }],
+      catalogById,
+    });
+    expect(clean.boraCare).toMatchObject({
       atticFloorSqFt: 1554,
       concentrateAppliedGal: 6.8,
       dilutionLabel: '1:1 mix',
       finishedSolutionGal: 13.6,
-      applicationMethod: 'wood_spray',
-      targetOrganism: 'Drywood termites',
-      treatedAreas: ['Attic trusses & rafters', 'Top plates & decking'],
-      exclusions: ['Painted or sealed wood'],
-      noticeLocation: 'Attic access hatch',
     });
-    expect(clean.atticFloorSqFt).toBe(1554);
+
+    // Mismatched concentrate vs verified product quantity fails closed (400)
+    expect(() => sanitizeBoraCareSubmission(
+      { atticFloorSqFt: 1554, concentrateAppliedGal: 6.8, dilutionLabel: '1:1 mix' },
+      { products: [{ productId: 'bc-1', totalAmount: 4, amountUnit: 'gal' }], catalogById },
+    )).toThrow(/does not match applied product quantity/);
+
+    // Omitted concentrateAppliedGal derives from verified catalog product quantity
+    const derived = sanitizeBoraCareSubmission(
+      { atticFloorSqFt: 1554, dilutionLabel: '5:1 mix' },
+      { products: [{ productId: 'bc-1', totalAmount: 8, amountUnit: 'qt' }], catalogById },
+    );
+    expect(derived.boraCare.concentrateAppliedGal).toBe(2);
+    expect(derived.boraCare.finishedSolutionGal).toBe(12);
+  });
+
+  test('screens free-text treatment fields through customer-copy and access-code guards while allowing clean text and chips', () => {
+    expect(() => sanitizeBoraCareSubmission({
+      atticFloorSqFt: 1521,
+      noticeLocation: 'Pet-safe treatment sticker at attic hatch',
+    })).toThrow(/not allowed/i);
+
+    expect(() => sanitizeBoraCareSubmission({
+      atticFloorSqFt: 1521,
+      noticeLocation: 'Garage hatch — gate code #4821',
+    })).toThrow(/gate or access codes/i);
+
+    expect(() => sanitizeBoraCareSubmission({
+      atticFloorSqFt: 1521,
+      treatedAreas: ['EPA-approved framing'],
+    })).toThrow(/not allowed/i);
+
+    const ok = sanitizeBoraCareSubmission({
+      atticFloorSqFt: 1521,
+      noticeLocation: 'Center vertical truss post at attic access opening',
+    });
+    expect(ok.boraCare.noticeLocation).toBe('Center vertical truss post at attic access opening');
   });
 
   test('applyBoraCareCompletionFields writes serviceData.boraCare and area_serviced_sqft only for Bora-Care visits', () => {
+    const catalogById = new Map([
+      ['bc-1', { id: 'bc-1', name: 'Bora-Care', epa_reg_number: '64405-1' }],
+    ]);
     const serviceData = {};
     const recordInsert = {};
     applyBoraCareCompletionFields({
@@ -126,7 +192,8 @@ describe('boracare-closeout pure hints & completion guards (owner 2026-12-19)', 
       recordInsert,
       serviceRecordCols: { area_serviced_sqft: true },
       rawBoraCare: { atticFloorSqFt: 1521, concentrateAppliedGal: 6.66, noticeLocation: 'Attic truss post at hatch' },
-      products: [{ name: 'Bora-Care', totalAmount: 6.66, amountUnit: 'gal' }],
+      products: [{ productId: 'bc-1', totalAmount: 6.66, amountUnit: 'gal' }],
+      catalogById,
       profile: { serviceKey: 'bora_care' },
       serviceType: 'Bora-Care Wood Treatment Service',
     });
@@ -139,7 +206,7 @@ describe('boracare-closeout pure hints & completion guards (owner 2026-12-19)', 
     });
     expect(recordInsert.area_serviced_sqft).toBe(1521);
 
-    // Non-Bora-Care visit ignores stray boraCare payload
+    // Non-Bora-Care visit ignores stray boraCare payload completely
     const nonBcData = {};
     const nonBcInsert = {};
     applyBoraCareCompletionFields({
@@ -148,6 +215,7 @@ describe('boracare-closeout pure hints & completion guards (owner 2026-12-19)', 
       serviceRecordCols: { area_serviced_sqft: true },
       rawBoraCare: { atticFloorSqFt: 1521, concentrateAppliedGal: 6.66 },
       products: [],
+      catalogById,
       profile: { serviceKey: 'general_pest_control' },
       serviceType: 'Quarterly Pest Control',
     });

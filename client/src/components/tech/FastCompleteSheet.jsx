@@ -2239,7 +2239,9 @@ function ReportFlowForm({
   // since they were read: the sheet loads them again and reads the note again.
   const { errorCode: submitCode } = submission;
   useEffect(() => { if (submitCode === 'station_roster_changed') recordState.stationsChanged(); }, [submitCode]);
-  const boraCare = useBoraCareSheetState(service, ctx, products); const report = useReportDraft({ request, base, mode, houseMix: ctx.houseMix === true, skipAiRead: boraCare.enabled });
+  const productLane = productLaneOf(service);
+  const makeBoraCareRow = useCallback((product, extras) => productRow(product, { serviceType: service.serviceType, added: false, lane: productLane, ...extras }), [service.serviceType, productLane]);
+  const boraCare = useBoraCareSheetState(service, ctx, products, makeBoraCareRow); const report = useReportDraft({ request, base, mode, houseMix: ctx.houseMix === true, skipAiRead: boraCare.enabled });
   const { draft, writing } = report;
   useEffect(() => { if (submitCode === 'REPORT_NOTE_OFF') report.noteTurnedOff(); }, [submitCode]);
   // The Wrap-up: the full form's bottom section, on the visit step and the report step (one state). The report flow posted no
@@ -2253,7 +2255,6 @@ function ReportFlowForm({
   // visit (whose own read fills its record, not its products) no row follows a
   // How, so each row takes the way said for it.
   const voiceFill = boraCare.effectiveVoiceFill(voiceFillEnabled);
-  const productLane = productLaneOf(service);
   const voiceOps = useMemo(() => ({
     ...VOICE_SHEET_OPS,
     ...(mode ? { followsVisitMethod: () => false } : {}),
@@ -2289,7 +2290,7 @@ function ReportFlowForm({
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
   const formWithAddons = addonCheck.withNote(form);
   const promiseMarks = visitPromises.available ? promiseMarksPayload(form.promiseMarks, visitPromises.promises) : [];
-  const signature = writerSignature(formWithAddons, rows, promiseMarks, visitPhotos.photos, recordState.signaturePart(record));
+  const signature = writerSignature(formWithAddons, rows, promiseMarks, visitPhotos.photos, boraCare.signaturePart(recordState.signaturePart(record), rows));
   const stale = !!draft && draft.signature !== signature;
   const action = writeAction(draft, stale, report.writeError);
   const holdInputs = {
@@ -2369,8 +2370,9 @@ function ReportFlowForm({
     report.write({
       buildPayload: (facts, productFill) => {
         const { heard, writerExtras } = recordState.inputs(recordState.settle(facts), facts);
-        const payload = writerPayload({ service, visit: ctx.visit, form: formWithAddons, rows: rowsFor(facts, productFill), facts: heard, sweptEaves: sweptOf(heard), photos: visitPhotos.photos, promiseMarks });
-        return { ...payload, ...writerExtras };
+        const effRows = boraCare.effectiveRows(rowsFor(facts, productFill));
+        const payload = writerPayload({ service, visit: ctx.visit, form: formWithAddons, rows: effRows, facts: boraCare.mergeHeard(heard), sweptEaves: sweptOf(heard), photos: visitPhotos.photos, promiseMarks });
+        return { ...payload, ...writerExtras, ...boraCare.writerExtras(effRows) };
       },
       note: formWithAddons.note,
       // A typed read is judged beside the record's present values.
@@ -2378,7 +2380,7 @@ function ReportFlowForm({
       scoreSet: recordState.scoreSet,
       // A station visit's read also names the stations the sheet shows.
       stationRead: recordState.stationRead,
-      signature: (facts, productFill) => writerSignature(formWithAddons, rowsFor(facts, productFill), promiseMarks, visitPhotos.photos, recordState.signaturePart(recordState.recordFor(facts))),
+      signature: (facts, productFill) => writerSignature(formWithAddons, rowsFor(facts, productFill), promiseMarks, visitPhotos.photos, boraCare.signaturePart(recordState.signaturePart(recordState.recordFor(facts)), rowsFor(facts, productFill))),
       extraRead: oneBreath.extraProductRead(preFilled, form.note),
       fresh,
     });
@@ -2391,8 +2393,8 @@ function ReportFlowForm({
   };
   // The tech's answer to each thing the customer told us rides last; absent unless the block loaded items.
   const buildBody = () => ({ ...reportCompletionBody({
-    form: formWithAddons, rows: diagUi.submittedRows(rows), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice)), promiseMarks,
-    recordFields: recordState.inputs(record, draft?.facts),
+    form: formWithAddons, rows: boraCare.effectiveRows(diagUi.submittedRows(rows)), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice)), promiseMarks,
+    recordFields: boraCare.mergeRecordFields(recordState.inputs(record, draft?.facts)),
     traceOnReport: ctx.traceOnReport, visitPhotos, adjustedMinutes,
   }), ...boraCare.completionField(rows), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.completionOfficeField(draft) });
   const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField: outlineReuse.field(), timeOnSiteField: adjustedTimeOnSiteField(adjustedMinutes), oneBreath });
