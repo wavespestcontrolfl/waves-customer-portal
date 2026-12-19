@@ -135,6 +135,7 @@ export { isSendableRateUnit };
 import {
   OfficeNote, ProductHeardLines, VisitHeardLine, VoiceFillMicBar, VoiceFillReview, useNoteClip, useProductVoiceFill, useVoiceFillSheet,
 } from './FastCompleteVoiceFill';
+import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
 import { Button, Field, Input, ActionFeedback } from '../ui';
 import {
   EXTERIOR_ONLY_LANES, buildVisitFooterConfig, hydrateProductRowsFromUndo, initialReportFormFromUndo,
@@ -2254,12 +2255,10 @@ function ReportFlowForm({
   }), [service.serviceType, mode, productLane]);
   // One-tap: no AI read of the note for products (the tech picks them); the note's mic and its facts read stay.
   const productVoice = useProductVoiceFill({ enabled: diagUi.productVoiceEnabled(voiceFill, oneTap), request, serviceId: service.id, products, ctx, ops: voiceOps, sprayFromNote: !mode });
+  const oneBreath = useOneBreathCloseout({ gate: ctx.oneBreathCloseout, oneTap, mode, serviceId: service.id, note: form.note, setForm, productVoice, activeRows: active, needsProduct: !!noProductHold(mode), hasAmountFn: hasAmount, onUpdateRow: products.updateRow, wrapUp, dictationPending, defaultMethod: DEFAULT_METHOD });
   // A sheet with no product on it yet (a lane visit, a first cleanout), or a row
   // still missing its amount, reads the note for products BEFORE the report.
-  // `readNote` is the note the last read was of: until the note changes, an empty
-  // list or a missing amount holds Generate the way it always has.
-  const [preReading, setPreReading] = useState(false);
-  const [readNote, setReadNote] = useState(null);
+  const [preReading, setPreReading] = useState(false); const [readNote, setReadNote] = useState(null);
 
   const perimeterFeet = perimeterFeetOf(trace.zone);
   // One-tap: the feet the tech typed where no saved trace gives them. Typed here only, never copied from an earlier trace or
@@ -2298,7 +2297,7 @@ function ReportFlowForm({
   const baseGenerateMissing = reportFlowMissing({
     ...holdInputs, stage: 'generate', productsFromNote: !!productVoice.read && noteText !== '' && readNote !== noteText,
   });
-  const generateMissing = { ...baseGenerateMissing, reason: diagUi.holdReason(addonCheck.holdReason(baseGenerateMissing.reason)) };
+  const generateMissing = { ...baseGenerateMissing, reason: oneBreath.holdReason(diagUi.holdReason(addonCheck.holdReason(baseGenerateMissing.reason))) };
   const voiceHolds = productVoice.enabled ? { confirms: productVoice.confirms.length, checks: productVoice.checks.length } : null;
   const completeMissing = reportFlowMissing({
     ...holdInputs, stage: 'complete', draft, writing, perimeterFeet, traceAvailable, traceRead: trace, lane, record, typedSchema: recordState.schema, traceOnReport: ctx.traceOnReport,
@@ -2341,7 +2340,7 @@ function ReportFlowForm({
       return (!on.length && !!noProductHold(mode)) || on.some((row) => !hasAmount(row));
     };
     let preFilled = null;
-    if (productVoice.read && readNote !== noteText && unsettled(rows)) {
+    if (oneBreath.needsProductRead(readNote, noteText, form.note) && unsettled(rows)) {
       setPreReading(true);
       preFilled = productVoice.settle(await productVoice.read(form.note), DEFAULT_METHOD, form.note);
       setPreReading(false);
@@ -2354,7 +2353,7 @@ function ReportFlowForm({
     let filledRows = preFilled;
     const rowsFor = (facts, productFill) => {
       if (filledRows) return filledRows;
-      if (!productVoice.read) return rows;
+      if (oneBreath.skipSettle(form.note)) return rows;
       filledRows = productVoice.settle(productFill, reportSprayMethod(facts), form.note);
       setReadNote(noteText);
       return filledRows;
@@ -2374,7 +2373,7 @@ function ReportFlowForm({
       // A station visit's read also names the stations the sheet shows.
       stationRead: recordState.stationRead,
       signature: (facts, productFill) => writerSignature(formWithAddons, rowsFor(facts, productFill), promiseMarks, visitPhotos.photos, recordState.signaturePart(recordState.recordFor(facts))),
-      extraRead: productVoice.read && !preFilled ? () => productVoice.read(form.note) : null,
+      extraRead: oneBreath.extraProductRead(preFilled, form.note),
       fresh,
     });
   };
@@ -2389,11 +2388,11 @@ function ReportFlowForm({
     form: formWithAddons, rows: diagUi.submittedRows(rows), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice)), promiseMarks,
     recordFields: recordState.inputs(record, draft?.facts),
     traceOnReport: ctx.traceOnReport, visitPhotos, adjustedMinutes,
-  }), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field() });
+  }), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.officeNoteField });
   const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField: outlineReuse.field(), timeOnSiteField: adjustedTimeOnSiteField(adjustedMinutes) });
   // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
   const baseCompleteHeld = heldByAsks(completeMissing, asks);
-  const completeHeld = { ...baseCompleteHeld, reason: diagUi.holdReason(addonCheck.holdReason(baseCompleteHeld.reason)) };
+  const completeHeld = { ...baseCompleteHeld, reason: oneBreath.holdReason(diagUi.holdReason(addonCheck.holdReason(baseCompleteHeld.reason))) };
   const submit = async () => {
     const replaceRestored = Boolean(submission.restored && isEditableOneTapUndoDraft(service?.restoredFromUndo));
     if (completeHeld.reason && (replaceRestored || !submission.hasPendingBody())) return;
@@ -2546,7 +2545,7 @@ function ReportFlowForm({
       footer={visitFooter.footer}
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
       stationServicedCount={stationServicedCount} baitAutoAdded={baitAutoAdded} diagUi={diagUi} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
-      inspectionFindingsCard={diagUi.findingsCard(recordState, draft, locked, preReading)} />
+      inspectionFindingsCard={<>{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
   );
 }
 
