@@ -7,6 +7,7 @@ const { isMultiHouseAddress, normalizeSwflTown, swflCitiesCorroborate, isRecogni
 const { sharedAddressResolverLive } = require('../config/feature-gates');
 const { parseRawAddress, splitStreetLineUnit, splitUnitFirstLine, normalizeStreetLine, normalizeState, normalizeUnitLine, unitLineValueKey, unitAnywhereOnLine, STREET_SUFFIX_ALIASES } = require('../utils/address-normalizer');
 const { isAuthorizedRodentInspectionArrangerBooking } = require('./call-realtor-buyer');
+const { detectAiCallerRelay } = require('./call-ai-caller');
 
 // Owner ruling 2026-09-30: DeSoto County (Arcadia) is NOT served; owner ruling
 // 2026-10-22: the city of Punta Gorda (inside Charlotte County) is NOT served, and
@@ -349,9 +350,34 @@ function isExplicitlyNonOwner(relationship) {
 // caller_not_authorized is only as good as the relationship it rests on:
 // when the caller is not explicitly a third party, drop it so the merge
 // cannot reintroduce the block the deterministic pass no longer raises.
+function isAiCallerRelayOpts(extraction, opts = {}) {
+  if (opts.aiCallerRelay === true) return true;
+  if (opts.aiCallerRelay === false) return false;
+  if (!opts.transcript) return false;
+  return detectAiCallerRelay({ transcript: opts.transcript, v2Extraction: extraction }).detected;
+}
+
+function shouldFlagUnauthorizedCaller(extraction, opts, aiCallerRelay) {
+  const caller = extraction.caller || {};
+  return aiCallerRelay || (caller.on_site_authorization === false
+    && isExplicitlyNonOwner(caller.relationship_to_property) && !isAuthorizedThirdPartyBooking(extraction, opts));
+}
+
+function shouldFlagMissingLastName(caller, sentiment, aiCallerRelay) {
+  return !aiCallerRelay && Boolean(caller.first_name) && !String(caller.last_name || '').trim()
+    && (sentiment.lead_quality === 'hot' || sentiment.lead_quality === 'warm');
+}
+
+function bridgeUnauthorizedNeeded(flags, callerRelationship, v2Extraction, opts, aiCallerRelay) {
+  if (!flags.includes('caller_not_authorized')) return false;
+  if (aiCallerRelay) return true;
+  return isExplicitlyNonOwner(callerRelationship) && !isAuthorizedThirdPartyBooking(v2Extraction, opts);
+}
+
 function suppressUnsupportedModelFlags(modelFlags, extraction, opts = {}) {
   const flags = Array.isArray(modelFlags) ? modelFlags : [];
   if (!flags.includes('caller_not_authorized')) return flags;
+  if (isAiCallerRelayOpts(extraction, opts)) return flags;
   if (isExplicitlyNonOwner(extraction?.caller?.relationship_to_property)) {
     if (isAuthorizedThirdPartyBooking(extraction, opts)) {
       return flags.filter((f) => f !== 'caller_not_authorized');
@@ -665,25 +691,12 @@ function computeDeterministicTriageFlags(extraction, opts = {}) {
     flags.push('low_extraction_confidence');
   }
 
-  if (caller.on_site_authorization === false && isExplicitlyNonOwner(caller.relationship_to_property)
-      && !isAuthorizedThirdPartyBooking(extraction, opts)) {
-    flags.push('caller_not_authorized');
-  }
-
+  const aiCallerRelay = isAiCallerRelayOpts(extraction, opts);
+  if (shouldFlagUnauthorizedCaller(extraction, opts, aiCallerRelay)) flags.push('caller_not_authorized');
   if (property.property_type === 'commercial' || property.hoa_common_area_service === true) {
-    if (!flags.includes('hoa_common_area_requires_approval')) {
-      flags.push('commercial_requires_quote');
-    }
+    if (!flags.includes('hoa_common_area_requires_approval')) flags.push('commercial_requires_quote');
   }
-
-  // Advisory identity signals — emitted here (not just in the shadow bridge) so
-  // they survive once CALL_EXTRACTION_V2_DRIVES_ROUTING is promoted and the
-  // bridge is guarded off. They are ADVISORY (see ADVISORY_TRIAGE_FLAGS): they
-  // reach Needs Review but do NOT block an otherwise-routable appointment.
-  if (caller.first_name && !String(caller.last_name || '').trim()
-      && (sentiment.lead_quality === 'hot' || sentiment.lead_quality === 'warm')) {
-    flags.push('missing_last_name');
-  }
+  if (shouldFlagMissingLastName(caller, sentiment, aiCallerRelay)) flags.push('missing_last_name');
   if (detectRentalSignal({ extracted: { call_summary: extraction.meta.call_summary }, callerRelationship: caller.relationship_to_property })) {
     flags.push('rental_or_tenant_occupied');
   }
@@ -2956,7 +2969,7 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
     // office still gets the advisory card. Live miss (2026-09-23 audit): a
     // confirmed $100 commercial booking fell to the lead-response flow.
     appointmentBlockingFlags = appointmentBlockingFlags.filter((f) => {
-      if (f === 'caller_not_authorized' || f === 'commercial_requires_quote') { failedOpenFlags.push(f); return false; }
+      if ((f === 'caller_not_authorized' && !isAiCallerRelayOpts(extraction, opts)) || f === 'commercial_requires_quote') { failedOpenFlags.push(f); return false; }
       return true;
     });
   }
@@ -3169,7 +3182,7 @@ function streetCompareKey(s) {
  * still confirms it before anyone drives there.
  * Pure: no side effects. The caller mutates `extracted` and persists the reasons.
  */
-function deriveCallReviewBridge({ addressValidation, extracted = {}, v2TriageFlags = [], callerRelationship = null, addressRecovery = null, v2Extraction = null, realtorBuyerBooking, contactPhone } = {}) {
+function deriveCallReviewBridge({ addressValidation, extracted = {}, v2TriageFlags = [], callerRelationship = null, addressRecovery = null, v2Extraction = null, realtorBuyerBooking, contactPhone, aiCallerRelay, transcript } = {}) {
   const av = addressValidation || null;
   const status = av && av.status ? av.status : null;
   const hadStreet = !!String(extracted.address_line1 || '').trim();
@@ -3254,8 +3267,10 @@ function deriveCallReviewBridge({ addressValidation, extracted = {}, v2TriageFla
   // v2Extraction is optional (older callers keep today's behavior) — the one
   // live call site (call-recording-processor.js) passes the full V2
   // extraction so the predicate can see service_request/scheduling.
-  if (flags.includes('caller_not_authorized') && isExplicitlyNonOwner(callerRelationship)
-      && !isAuthorizedThirdPartyBooking(v2Extraction, { realtorBuyerBooking, contactPhone })) needsConfirmation.push('caller_not_authorized');
+  const aiCallerRelayBridge = isAiCallerRelayOpts(v2Extraction, { aiCallerRelay, transcript });
+  if (bridgeUnauthorizedNeeded(flags, callerRelationship, v2Extraction, { realtorBuyerBooking, contactPhone }, aiCallerRelayBridge)) {
+    needsConfirmation.push('caller_not_authorized');
+  }
   // Finding #4 (round 4 P1, PR #4807): callback_number_needed reaches this
   // function inside bridgeTriageFlags (the processor already merges
   // computeDeterministicTriageFlags's output in before calling this), but
@@ -3275,8 +3290,7 @@ function deriveCallReviewBridge({ addressValidation, extracted = {}, v2TriageFla
     needsConfirmation.push('missing_unit_number');
   }
 
-  if (extracted.first_name && !String(extracted.last_name || '').trim()
-      && (extracted.lead_quality === 'hot' || extracted.lead_quality === 'warm')) {
+  if (shouldFlagMissingLastName(extracted, extracted, aiCallerRelayBridge)) {
     needsConfirmation.push('missing_last_name');
   }
 

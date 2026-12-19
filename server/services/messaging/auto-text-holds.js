@@ -49,6 +49,7 @@ const { excludeUnresolvedSendReservations } = require('./review-ask-reservation'
 const { applyOpenLeadPredicate } = require('../lead-statuses');
 const { whereNotSandboxCall } = require('../voice-agent/relay-protocol');
 const { whereCallDoNotContact, V2_SQL: DNC_V2_SQL, LEGACY_SQL: DNC_LEGACY_SQL } = require('../../utils/call-dnc');
+const { isNanpTollFreeNumber } = require('../../utils/phone');
 
 const RECENT_CONVERSATION_MS = 7 * 24 * 60 * 60 * 1000;
 // An estimate reached them when it carries delivery evidence (sent_at or
@@ -192,11 +193,21 @@ async function callVetoesForNumber(phone, { dbi = db } = {}) {
  * @param {string[]} [opts.excludeMessageTypes] the lane's own sms_log types (its one-shot, not a conversation)
  * @returns {Promise<string|null>} a hold reason, or null when the text may go
  */
+async function aiCallerOrTollFreeHold(dbi, phone, digits, originCallId) {
+  if (isNanpTollFreeNumber(phone)) return 'toll_free_number';
+  const aiRelayCall = await callsWith(dbi, digits, originCallId)
+    .whereRaw("metadata->'ai_caller_relay'->>'detected' = 'true'")
+    .first('id');
+  return aiRelayCall ? 'ai_caller_relay' : null;
+}
+
 async function autoTextHoldReason(phone, {
   callAt = new Date(), originCallId = null, excludeMessageTypes = [], dbi = db,
 } = {}) {
   const digits = phoneDigits(phone);
   if (!digits) return null;
+  const aiHold = await aiCallerOrTollFreeHold(dbi, phone, digits, originCallId);
+  if (aiHold) return aiHold;
 
   const quoteLead = await dbi('leads as l').join('estimates as e', 'e.id', 'l.estimate_id')
     .whereNull('l.deleted_at')

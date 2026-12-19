@@ -71,6 +71,15 @@ function isValidNanpNumber(raw) {
   return !!ten && /^[2-9]\d{9}$/.test(ten);
 }
 
+// NANP toll-free NPAs (FCC assigned). Toll-free caller IDs are shared/commercial
+// routing numbers (including consumer AI calling relays such as Google Gemini/Duplex)
+// — never personal residential lines to auto-create customers on or auto-text.
+const NANP_TOLL_FREE_RE = /^(800|833|844|855|866|877|888)\d{7}$/;
+function isNanpTollFreeNumber(raw) {
+  const ten = nanpNationalDigits(raw);
+  return !!ten && NANP_TOLL_FREE_RE.test(ten);
+}
+
 // A readable reason when the input LOOKS like a US/Canada number but cannot be
 // one; null when it is valid, empty, or not NANP-shaped (international and
 // short junk are other validators' business, so they stay accepted here).
@@ -151,5 +160,5 @@ function staffNumberE164(raw) {
 
 module.exports = {
   toE164, normalizePhone: toE164, isLikelyE164, phoneMatchDigits, phoneIdentityKey, isImpossibleNanpPhone,
-  nanpNationalDigits, isValidNanpNumber, nanpPhoneProblem, staffNumberE164,
+  nanpNationalDigits, isValidNanpNumber, isNanpTollFreeNumber, nanpPhoneProblem, staffNumberE164,
 };

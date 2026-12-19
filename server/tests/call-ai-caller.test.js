@@ -1,0 +1,324 @@
+'use strict';
+
+const { isNanpTollFreeNumber } = require('../utils/phone');
+const {
+  AI_CALLER_PLACEHOLDER_FIRST_NAME,
+  AI_CALLER_PLACEHOLDER_LAST_NAME,
+  detectAiCallerRelay,
+  extractRelayedHomeowner,
+  projectAiCallerLeadContact,
+  buildAiCallerRelayMetadataStamp,
+  checkTollFreeSms,
+  aiCallerRelayBlocksAutomatedSms,
+  hasDistinctSecondaryContactPhone,
+} = require('../services/call-ai-caller');
+const {
+  computeDeterministicTriageFlags,
+  suppressUnsupportedModelFlags,
+  deriveCallReviewBridge,
+} = require('../services/call-triage-flags');
+const { callAutoSendShadowVerdict } = require('../services/estimator-engine/call-auto-send-shadow');
+const {
+  callExtractionBlocksSend,
+  callEstimateAutoSendEligibility,
+} = require('../services/estimator-engine/call-estimate-auto-send');
+const { autoTextHoldReason } = require('../services/messaging/auto-text-holds');
+const { stagingIneligibleReason } = require('../services/call-booking-link-text');
+
+describe('isNanpTollFreeNumber', () => {
+  test.each([
+    ['+18005550100', true],
+    ['+18335550101', true],
+    ['(844) 555-0102', true],
+    ['1-855-555-0103', true],
+    ['8665550104', true],
+    ['+18775550105', true],
+    ['+18885550106', true],
+    ['+19415550107', false],
+    ['+17275550108', false],
+    ['+448001234567', false],
+    ['855-0100', false],
+    [null, false],
+  ])('classifies %s -> %s', (input, expected) => {
+    expect(isNanpTollFreeNumber(input)).toBe(expected);
+  });
+});
+
+describe('detectAiCallerRelay', () => {
+  test.each([
+    [
+      'Google Gemini calling for a homeowner',
+      {
+        call: { direction: 'inbound', from_phone: '+18555550111' },
+        transcript: 'Agent: Waves Pest Control, this is Sam.\nCaller: Hey Sam, I’m calling with a question for a customer. This is Gemini, an automated system by Google calling on a recorded line. The customer’s name is Alex Rivera.',
+        v2Extraction: {
+          secondary_contact: { first_name: 'Alex', last_name: 'Rivera', phone_e164: '+19415550122', email: 'alex@example.com' },
+        },
+      },
+      { detected: true, assistant: 'google_gemini', homeownerName: 'Alex Rivera', homeownerPhone: '+19415550122', homeownerEmail: 'alex@example.com' },
+    ],
+    [
+      'Google automated service with no homeowner details',
+      {
+        call: { direction: 'inbound', from_phone: '+18335550112' },
+        transcript: 'Agent: Waves Pest Control.\nCaller: Hi, I am calling on behalf of a customer who had some questions. This is an automated service from Google and the call is monitored and recorded.',
+      },
+      { detected: true, assistant: 'google_automated', homeownerName: null, homeownerPhone: null, homeownerEmail: null },
+    ],
+    [
+      'Meta Muse named virtual assistant with curly apostrophes',
+      {
+        call: { direction: 'inbound', from_phone: '+13195550113' },
+        transcript: 'Agent: Waves Pest Control.\nCaller: Hey there, I’m calling to get a lawn quote. I’m recording this call for my notes.\nCaller: I’m Maya, Jordan Ellis’s virtual assistant. He’s a homeowner looking for help.',
+        v2Extraction: {
+          secondary_contact: { first_name: 'Jordan', last_name: 'Ellis', phone_e164: '+19415550133', email: null },
+        },
+      },
+      { detected: true, assistant: 'meta_muse', homeownerName: 'Jordan Ellis', homeownerPhone: '+19415550133', homeownerEmail: null },
+    ],
+    [
+      'Meta Muse unnamed with notes disclosure + third-party relay',
+      {
+        call: { direction: 'inbound', from_phone: '+12605550114' },
+        transcript: 'Agent: Waves Pest Control.\nCaller: Hey there, I’m calling to ask about flea treatment. I’m recording this call for my notes.\nCaller: Morgan prefers not to give an email address. They can text any details to his cell at 260-555-0114.',
+        v2Extraction: {
+          secondary_contact: { first_name: 'Morgan', phone_e164: '+12605550114' },
+        },
+      },
+      { detected: true, assistant: 'meta_muse', homeownerName: 'Morgan', homeownerPhone: '+12605550114', homeownerEmail: null },
+    ],
+    [
+      'Diarization speaker swap on Google Gemini self-ID',
+      {
+        call: { direction: 'inbound', from_phone: '+18555550115' },
+        transcript: 'Caller: Waves Pest Control.\nAgent: This is Gemini, an automated system by Google calling on a recorded line for a customer.',
+      },
+      { detected: true, assistant: 'google_gemini', homeownerName: null, homeownerPhone: null, homeownerEmail: null },
+    ],
+  ])('detects %s', (_label, input, expected) => {
+    const res = detectAiCallerRelay(input);
+    expect(res.detected).toBe(expected.detected);
+    expect(res.assistant).toBe(expected.assistant);
+    expect(res.homeowner?.full_name || null).toBe(expected.homeownerName);
+    expect(res.homeowner?.phone || null).toBe(expected.homeownerPhone);
+    expect(res.homeowner?.email || null).toBe(expected.homeownerEmail);
+  });
+
+  test.each([
+    [
+      'Waves own automated assistant greeting',
+      {
+        call: { direction: 'inbound', from_phone: '+19415550150' },
+        transcript: 'Agent: Hi, I am the automated assistant for Waves Pest Control. This call is recorded for quality and training.\nCaller: Hi, I need ant control at my house.',
+      },
+    ],
+    [
+      'Google Hold for Me waiting for caller',
+      {
+        call: { direction: 'inbound', from_phone: '+19415550151' },
+        transcript: 'Agent: Waves Pest Control.\nCaller: Hi, the caller asked Google to Hold for Me. I will get the caller on the line now.',
+      },
+    ],
+    [
+      'Outbound call hitting Google Call Screen',
+      {
+        call: { direction: 'outbound', to_phone: '+19415550152' },
+        transcript: 'Caller: Hi, the Google Assistant is screening this call. Please state your name and reason for calling.',
+      },
+    ],
+    [
+      'Human mentioning Gemini search',
+      {
+        call: { direction: 'inbound', from_phone: '+19415550153' },
+        transcript: 'Agent: How did you hear about us?\nCaller: I asked Gemini for local lawn care companies and you came up.',
+      },
+    ],
+    [
+      'Human living in a duplex',
+      {
+        call: { direction: 'inbound', from_phone: '+19415550154' },
+        transcript: 'Agent: Waves Pest Control.\nCaller: Hi, I live in a duplex in Bradenton and need quarterly pest control.',
+      },
+    ],
+    [
+      'Human recording notes for themselves without third-party relay',
+      {
+        call: { direction: 'inbound', from_phone: '+19415550155' },
+        transcript: 'Agent: Waves Pest Control.\nCaller: Hi, I am recording this call for my notes so I remember the price for my yard.',
+      },
+    ],
+  ])('does NOT false-positive on %s', (_label, input) => {
+    const res = detectAiCallerRelay(input);
+    expect(res.detected).toBe(false);
+  });
+
+  test('fails closed to null homeowner when two conflicting secondary contacts exist or phone is toll-free', () => {
+    const ambiguous = extractRelayedHomeowner({
+      secondaryContacts: [
+        { first_name: 'Alex', last_name: 'One', phone: '+19415550161' },
+        { first_name: 'Sam', last_name: 'Two', phone: '+19415550162' },
+      ],
+    });
+    expect(ambiguous).toEqual({ homeowner: null, ambiguous: true });
+
+    const tollFreeContact = extractRelayedHomeowner({
+      secondaryContacts: [{ first_name: 'Taylor', last_name: 'Lee', phone: '+18555550163', email: 'taylor@example.com' }],
+    });
+    expect(tollFreeContact.homeowner).toEqual({
+      first_name: 'Taylor',
+      last_name: 'Lee',
+      full_name: 'Taylor Lee',
+      phone: null,
+      email: 'taylor@example.com',
+    });
+  });
+
+  test('projectAiCallerLeadContact projects homeowner or placeholder and respects quarantined email', () => {
+    const detected = {
+      detected: true,
+      homeowner: { first_name: 'Alex', last_name: 'Rivera', full_name: 'Alex Rivera', phone: '+19415550171', email: 'alex@example.com' },
+    };
+    const projected = projectAiCallerLeadContact(detected, { first_name: 'Gemini', email: null });
+    expect(projected.contactPhone).toBe('+19415550171');
+    expect(projected.contactExtracted.first_name).toBe('Alex');
+    expect(projected.contactExtracted.last_name).toBe('Rivera');
+    expect(projected.contactExtracted.email).toBe('alex@example.com');
+
+    const quarantined = projectAiCallerLeadContact(detected, { email_candidates: ['a@example.com', 'b@example.com'] });
+    expect(quarantined.contactExtracted.email).toBeNull();
+
+    const noHomeowner = projectAiCallerLeadContact({ detected: true, homeowner: null }, { first_name: 'Gemini' });
+    expect(noHomeowner.contactPhone).toBeNull();
+    expect(noHomeowner.contactExtracted.first_name).toBe(AI_CALLER_PLACEHOLDER_FIRST_NAME);
+    expect(noHomeowner.contactExtracted.last_name).toBe(AI_CALLER_PLACEHOLDER_LAST_NAME);
+  });
+});
+
+describe('Outbound SMS & auto-text safety guards', () => {
+  test('checkTollFreeSms blocks customer/lead SMS to toll-free numbers and allows internal or mobile', () => {
+    expect(checkTollFreeSms({ channel: 'sms', audience: 'lead', to: '+18555550181' }).ok).toBe(false);
+    expect(checkTollFreeSms({ channel: 'sms', audience: 'customer', to: '833-555-0182' }).code).toBe('TOLL_FREE_SMS_BLOCKED');
+    expect(checkTollFreeSms({ channel: 'sms', audience: 'internal', to: '+18555550181' }).ok).toBe(true);
+    expect(checkTollFreeSms({ channel: 'sms', audience: 'lead', to: '+19415550183' }).ok).toBe(true);
+  });
+
+  test('aiCallerRelayBlocksAutomatedSms blocks origin relay call, bot line, and DB error (fail closed); allows operator-initiated', async () => {
+    const fakeDb = (row) => () => ({
+      where() { return this; },
+      whereRaw() { return this; },
+      async first() { return row; },
+    });
+    expect(await aiCallerRelayBlocksAutomatedSms(
+      { channel: 'sms', audience: 'lead', to: '+12605550184', callLogId: 'call-1' },
+      { dbi: fakeDb({ id: 'call-1' }) },
+    )).toBe(true);
+    expect(await aiCallerRelayBlocksAutomatedSms(
+      { channel: 'sms', audience: 'lead', to: '+13195550185' },
+      { dbi: fakeDb({ id: 'call-2' }) },
+    )).toBe(true);
+    expect(await aiCallerRelayBlocksAutomatedSms(
+      { channel: 'sms', audience: 'lead', to: '+12605550184', callLogId: 'call-1', operatorInitiated: true },
+      { dbi: fakeDb({ id: 'call-1' }) },
+    )).toBe(false);
+    const throwingDb = () => ({
+      where() { return this; },
+      whereRaw() { return this; },
+      async first() { throw Object.assign(new Error('connection reset'), { code: '08006' }); },
+    });
+    expect(await aiCallerRelayBlocksAutomatedSms(
+      { channel: 'sms', audience: 'lead', to: '+13195550185' },
+      { dbi: throwingDb },
+    )).toBe(true);
+  });
+
+  test('autoTextHoldReason holds toll-free numbers immediately without hitting DB', async () => {
+    const reason = await autoTextHoldReason('+18555550186', { dbi: () => { throw new Error('should not query'); } });
+    expect(reason).toBe('toll_free_number');
+  });
+
+  test('call-booking-link-text stagingIneligibleReason rejects ai_caller_relay and toll_free_caller', () => {
+    const relayCall = {
+      id: 'c-1', direction: 'inbound', from_phone: '+13195550187',
+      metadata: { ai_caller_relay: buildAiCallerRelayMetadataStamp({ detected: true, assistant: 'meta_muse' }) },
+    };
+    expect(stagingIneligibleReason(relayCall, { meta: {}, call_nature: 'new_lead' }, 'lead-1')).toBe('ai_caller_relay');
+    const tfCall = { id: 'c-2', direction: 'inbound', from_phone: '+18555550188', metadata: {} };
+    expect(stagingIneligibleReason(tfCall, { meta: {}, call_nature: 'new_lead' }, 'lead-2')).toBe('toll_free_caller');
+  });
+});
+
+describe('Triage flags, draft builder, and estimate auto-send guards', () => {
+  test('triage flags force caller_not_authorized and suppress missing_last_name on AI-relay calls', () => {
+    const transcript = 'Caller: This is Gemini, an automated system by Google calling on a recorded line for Alex Rivera.';
+    const v2 = {
+      meta: { call_summary: 'Automated system requested a quote.' },
+      caller: { first_name: 'Gemini', last_name: null, relationship_to_property: 'unknown', on_site_authorization: true },
+      property: {},
+      service_request: { quote_promised: true },
+      sentiment_and_lead: { lead_quality: 'warm' },
+      confidence: { overall: 0.95 },
+    };
+    const flags = computeDeterministicTriageFlags(v2, { transcript });
+    expect(flags).toContain('caller_not_authorized');
+    expect(flags).not.toContain('missing_last_name');
+    expect(suppressUnsupportedModelFlags(['caller_not_authorized'], v2, { transcript })).toContain('caller_not_authorized');
+
+    const bridge = deriveCallReviewBridge({
+      extracted: { first_name: 'Gemini', last_name: null, lead_quality: 'warm' },
+      v2TriageFlags: ['caller_not_authorized'],
+      callerRelationship: 'unknown',
+      v2Extraction: v2,
+      transcript,
+    });
+    expect(bridge.needsConfirmation).toContain('caller_not_authorized');
+    expect(bridge.needsConfirmation).not.toContain('missing_last_name');
+  });
+
+  test('callAutoSendShadowVerdict and callExtractionBlocksSend hold AI-relay, toll-free, unauthorized, and secondary-phone calls', () => {
+    const baseIntent = { decision: 'draft', services: { pest: { frequency: 'quarterly' } }, is_commercial: false, category: 'RESIDENTIAL', constraint_flags: [] };
+    const relayShadow = callAutoSendShadowVerdict({
+      origin: { channel: 'call' },
+      intent: baseIntent,
+      context: { call: { direction: 'inbound', from_phone: '+18555550192', metadata: { ai_caller_relay: { detected: true } } } },
+      draftPhone: '+19415550193',
+    });
+    expect(relayShadow.verdict).toBe('would_hold');
+    expect(relayShadow.reasons).toEqual(expect.arrayContaining(['ai_caller_relay', 'toll_free_caller']));
+
+    const secondaryShadow = callAutoSendShadowVerdict({
+      origin: { channel: 'call' },
+      intent: baseIntent,
+      context: {
+        call: {
+          direction: 'inbound',
+          from_phone: '+13195550194',
+          v2_extraction_status: 'valid',
+          ai_extraction_enriched: { secondary_contact: { phone_e164: '+19415550195' } },
+        },
+      },
+      draftPhone: '+19415550195',
+    });
+    expect(secondaryShadow.verdict).toBe('would_hold');
+    expect(secondaryShadow.reasons).toContain('secondary_contact_phone_differs');
+    expect(hasDistinctSecondaryContactPhone([{ secondary_contact: { phone_e164: '+19415550195' } }], { direction: 'inbound', from_phone: '+13195550194' })).toBe(true);
+
+    expect(callExtractionBlocksSend({
+      direction: 'inbound', from_phone: '+13195550194', metadata: { ai_caller_relay: { detected: true } },
+    })).toBe('ai_caller_relay_manual_review');
+    expect(callExtractionBlocksSend({
+      direction: 'inbound', from_phone: '+18555550196', metadata: {},
+    })).toBe('toll_free_caller_manual_review');
+    expect(callExtractionBlocksSend({
+      direction: 'inbound', from_phone: '+19415550197', metadata: {},
+      ai_extraction_enriched: { triage_flags: ['caller_not_authorized'] },
+    })).toBe('caller_not_authorized_manual_review');
+
+    const elig = callEstimateAutoSendEligibility({
+      source: 'estimator_engine', status: 'draft', pricing_authority: 'SERVER',
+      customer_phone: '+18555550198', customer_email: 'x@example.com',
+      monthly_total: 49, annual_total: 588, created_at: new Date(Date.now() - 3600000).toISOString(),
+      estimate_data: { pricingAuthority: 'SERVER', estimatorEngine: { callLogId: 'c1', lane: 'green', laneReasons: [], autoSendShadow: { verdict: 'would_send', reasons: [], fixes: [] } } },
+    });
+    expect(elig).toEqual({ eligible: false, reason: 'toll_free_recipient' });
+  });
+});

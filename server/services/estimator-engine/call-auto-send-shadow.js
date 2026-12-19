@@ -13,6 +13,10 @@
  * Delivery channel / TCPA / DNC checks remain in the send path (step 2).
  * Pure: no I/O, no env reads.
  */
+const { isNanpTollFreeNumber } = require('../../utils/phone');
+const { isCallAiCallerRelay, isCallCallerPhoneTollFree, hasDistinctSecondaryContactPhone } = require('../call-ai-caller');
+const { isExplicitlyNonOwner } = require('../call-triage-flags');
+
 const SHADOW_VERSION = 2;
 const RELAY_TRANSCRIPTION_PROVIDER = 'conversation_relay';
 
@@ -64,27 +68,48 @@ function termiteRequested(extractions) {
   });
 }
 
-// Owner hold rules: { already_booked, termite, commercial }.
+function hasCallerNotAuthorized(extractions) {
+  return extractions.some((x) => {
+    if (Array.isArray(x.triage_flags) && x.triage_flags.includes('caller_not_authorized')) return true;
+    return x.caller?.on_site_authorization === false && isExplicitlyNonOwner(x.caller?.relationship_to_property);
+  });
+}
+
+// Owner hold rules: { already_booked, termite, commercial } + safety holds for
+// consumer AI relays, toll-free caller IDs, unauthorized callers, and distinct secondary phones.
 const HOLD_RULES = [
   ['booked_on_call', (f) => f.extractions.some(bookedOnCall)],
   ['termite_hold', (f) => f.serviceKeys.some((k) => /termite|wdo/i.test(k)) || /termite|wdo|swarmer/i.test(f.flags)
     || termiteRequested(f.extractions)],
   ['commercial_hold', (f) => f.intent.is_commercial === true || f.intent.category === 'COMMERCIAL'],
   ['marin_ai_no_comms_hold', (f) => isTranscriptOnlyMarinCall(f.call)],
+  ['ai_caller_relay', (f) => f.context?.aiCallerRelay?.detected === true
+    || isCallAiCallerRelay(f.call, { transcript: f.context?.transcript, v2Extraction: f.v2Extraction })],
+  ['toll_free_caller', (f) => isCallCallerPhoneTollFree(f.call) || isNanpTollFreeNumber(f.draftPhone)],
+  ['caller_not_authorized', (f) => hasCallerNotAuthorized(f.extractions)],
+  ['secondary_contact_phone_differs', (f) => hasDistinctSecondaryContactPhone(f.extractions, f.call)],
 ];
 
 /**
  * @returns {null | { version: number, verdict: 'would_send'|'would_hold',
  *   reasons: string[], fixes: string[] }} null for a non-call origin.
  */
-function callAutoSendShadowVerdict({ origin = null, intent = null, context = null } = {}) {
+function v2ExtractionOf(call) {
+  return call?.v2_extraction_status === 'valid' ? parseMaybeJson(call.ai_extraction_enriched) : null;
+}
+
+function callAutoSendShadowVerdict({ origin = null, intent = null, context = null, draftPhone } = {}) {
   if (origin?.channel && origin.channel !== 'call') return null;
   if (!intent || intent.decision !== 'draft') return null;
 
   const services = intent.services || {};
+  const call = context?.call || null;
   const facts = {
     intent,
-    call: context?.call || null,
+    call,
+    context,
+    draftPhone,
+    v2Extraction: v2ExtractionOf(call),
     serviceKeys: Object.keys(services),
     extractions: callExtractions(context),
     flags: flagText(intent),

@@ -29,6 +29,7 @@ const { sendConfirmationEmail } = require('./newsletter-confirm');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const staffSenderPhones = require('./staff-sender-phones');
 const { isLikelyE164, isImpossibleNanpPhone } = require('../utils/phone');
+const { prepareCallAiCallerState, projectAiCallerLeadContact, buildFinalCallMetadataExpr } = require('./call-ai-caller');
 const { rejectImpossibleSpokenPhones } = require('./call-spoken-phone-guard');
 const { runCallCrmAddressLink, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState, verifiedCustomerIdForCall } = require('./call-crm-address-link');
 const {
@@ -15754,7 +15755,7 @@ const CallRecordingProcessor = {
         // routing gate (shared with enforce mode); the bridge receives the
         // ORIGINAL AV verdict plus the recovery result and applies its own
         // exactly-one-confirmed-premise adoption rule.
-        const { normalizedAddress, normalizedEmail, needsConfirmation } = deriveCallReviewBridge({ addressValidation: v2AddressValidation, extracted, v2TriageFlags: bridgeTriageFlags, callerRelationship: v2Ext?.caller?.relationship_to_property, v2Extraction: v2Result?.status === 'valid' ? v2Ext : null, addressRecovery, realtorBuyerBooking: callRealtorBuyerBookingActive(), contactPhone });
+        const { normalizedAddress, normalizedEmail, needsConfirmation } = deriveCallReviewBridge({ addressValidation: v2AddressValidation, extracted, v2TriageFlags: bridgeTriageFlags, callerRelationship: v2Ext?.caller?.relationship_to_property, v2Extraction: v2Result?.status === 'valid' ? v2Ext : null, addressRecovery, realtorBuyerBooking: callRealtorBuyerBookingActive(), contactPhone, transcript: transcription });
         // Shadow posture gets the same whole-structure rule as the enforce
         // card filter: no "which unit?" card or unit ask on a slab, trench or
         // WDO job (owner 2026-10-07).
@@ -16282,6 +16283,10 @@ const CallRecordingProcessor = {
     // Step 3: Create or update customer
     let customerId = call.customer_id;
     const phone = resolveCallContactPhone(call, extracted.phone);
+    const { aiCallerRelay, skipCustomerForAiOrTollFree, aiCallerRelayStamp } = await prepareCallAiCallerState(db, {
+      call, procToken, phone, transcription, extracted, v2CanonicalExtraction, callSecondaryContacts, callSid, maskSid, logger,
+    });
+    if (aiCallerRelay.detected && !customerLinkOverride) customerId = null;
     let newsletterResult = null;
     let newsletterCandidate = null;
     let createdCustomerFromCall = false;
@@ -16339,17 +16344,23 @@ const CallRecordingProcessor = {
     };
     // fileFamilyAccountCard never throws; it reports a failed card write here, and a callback match whose
     // card could not be written retries the call instead of finalizing it (callbackSpokenNumberSuggested).
-    const promotedBuyer = await createOrLinkPromotedBuyerCustomer({ db, call, procToken, extracted, v2Extraction: v2CanonicalExtraction, secondaryContacts: callSecondaryContacts, contactPhone: phone, customerId, explicitUnlink, customerLinkOverride, v2NonCustomerCallNature, withoutAnsweringStaffName, backfillLinkedCustomerFromExtraction, resolveLocation, twilioNumbers: TWILIO_NUMBERS, applyContactNormalization, capitalizeName, logger });
+    const promotedBuyer = skipCustomerForAiOrTollFree
+      ? { promoted: false, conflict: false, claimLost: false }
+      : await createOrLinkPromotedBuyerCustomer({ db, call, procToken, extracted, v2Extraction: v2CanonicalExtraction, secondaryContacts: callSecondaryContacts, contactPhone: phone, customerId, explicitUnlink, customerLinkOverride, v2NonCustomerCallNature, withoutAnsweringStaffName, backfillLinkedCustomerFromExtraction, resolveLocation, twilioNumbers: TWILIO_NUMBERS, applyContactNormalization, capitalizeName, logger });
     if (promotedBuyer.claimLost) return abandonToPeer('promoted buyer creation');
     const buyerPromotedAsCustomer = promotedBuyer.promoted; if (buyerPromotedAsCustomer) { customerId = promotedBuyer.customerId; createdCustomerFromCall = promotedBuyer.createdCustomerFromCall; }
-    const { contactExtracted: customerExtracted, contactPhone: customerPhone } = projectBuyerContact(promotedBuyer, extracted, phone);
+    const { contactExtracted: customerExtracted, contactPhone: customerPhone } = aiCallerRelay.detected
+      ? projectAiCallerLeadContact(aiCallerRelay, extracted)
+      : projectBuyerContact(promotedBuyer, extracted, phone);
     const { callSecondaryContacts: keptSecondaryContacts, excludedAccessContacts: excludedSellerAccessContacts } = finalizeCallSecondaryContacts({ buyerPromotedAsCustomer, promotedBuyer, callSecondaryContacts, extracted, v2Extraction: v2CanonicalExtraction, call, withoutAnsweringStaffName }); callSecondaryContacts = keptSecondaryContacts;
     if (promotedBuyer.conflict) v2RoutingBlocked = true;
-    const crmAddrLink = await runCallCrmAddressLink({ conn: db, call, procToken, extracted, v2CanonicalExtraction, statedAddress: v2StatedServiceAddressRaw, additionalProps: callAdditionalProps, transcription, callerAni: firstExternalPhone(call.from_phone), customerId, buyerPromotedAsCustomer, explicitUnlink, customerLinkOverride, isOutbound: isOutboundCall(call), callAniCannotText });
+    const crmAddrLink = skipCustomerForAiOrTollFree
+      ? { linked: false, claimLost: false }
+      : await runCallCrmAddressLink({ conn: db, call, procToken, extracted, v2CanonicalExtraction, statedAddress: v2StatedServiceAddressRaw, additionalProps: callAdditionalProps, transcription, callerAni: firstExternalPhone(call.from_phone), customerId, buyerPromotedAsCustomer, explicitUnlink, customerLinkOverride, isOutbound: isOutboundCall(call), callAniCannotText });
     if (crmAddrLink.claimLost) return abandonToPeer('CRM address auto-link');
     customerId = effectiveLinkedCustomerId(crmAddrLink, customerId);
     const familyCardReport = {};
-    if (!customerLinkOverride) {
+    if (!customerLinkOverride && !aiCallerRelay.detected) {
       if (shouldCheckFamilyCard(buyerPromotedAsCustomer, crmAddrLink)) {
         await require('./call-family-name-link').fileFamilyAccountCard({
           call, procToken, extracted, v2CanonicalExtraction, statedAddress: v2StatedServiceAddressRaw, phone, isOutbound: isOutboundCall(call), contactLookupOpts, report: familyCardReport,
@@ -16372,7 +16383,7 @@ const CallRecordingProcessor = {
     // way. A card an operator already closed is never filed again, so it holds nothing.
     let familyCardHold = false;
     const familyCardCovers = !!familyCardReport.filed && familyCardReport.filed !== 'callback_spoken_number';
-    if (!customerId && phone && !explicitUnlink) {
+    if (!customerId && phone && !explicitUnlink && !skipCustomerForAiOrTollFree) {
       // Try to find an existing customer by the external contact phone.
       // Name match wins; phone-only matching needs a second deterministic
       // signal (single owner / AV-address / household) — see the cascade.
@@ -16666,7 +16677,7 @@ const CallRecordingProcessor = {
             firstName: capitalizeName(extracted.first_name),
             lastName: extracted.last_name ? capitalizeName(extracted.last_name) : null,
           };
-          if (isMarinTranscriptOnlyCall) newsletterCandidate = null;
+          if (isMarinTranscriptOnlyCall || skipCustomerForAiOrTollFree) newsletterCandidate = null;
         } catch (err) {
           logger.error(`[call-proc] Customer creation failed: ${err.message}`);
         }
@@ -18549,7 +18560,10 @@ const CallRecordingProcessor = {
       && !outboundReturnMessagesEligible;
     const workableUnnamedLead = !customerId && !nonLeadCall && !explicitUnlink
       && !outboundColdCallBlocksLead
-      && hasWorkableLeadSignal({ extracted, phone, voicemail: extracted.is_voicemail === true });
+      && (
+        hasWorkableLeadSignal({ extracted: customerExtracted, phone: customerPhone, voicemail: extracted.is_voicemail === true })
+        || (aiCallerRelay.detected && Boolean(concreteServiceText(extracted.matched_service) || concreteServiceText(extracted.requested_service)))
+      );
     // Set when a same-call row is dropped because it is no longer ours (see
     // the ownership re-read in Step 4b). workableUnnamedLead is false
     // whenever customerId exists, so the customer-attached rejection needs
@@ -19186,6 +19200,7 @@ const CallRecordingProcessor = {
               ...(callQuotePromised ? { quote_promised: true } : {}),
               ...(callAdditionalProps.length ? { additional_properties: callAdditionalProps } : {}),
               ...(callSecondaryContact ? { secondary_contact: callSecondaryContact } : {}),
+              ...(aiCallerRelay.detected ? { ai_caller_relay: true, ai_caller_assistant: aiCallerRelay.assistant } : {}),
               // Recovery-pass rows keep the audit stamp the mint used to
               // carry (this write MERGES now, so the stamp persists across
               // later passes rather than being rebuilt away).
@@ -20281,7 +20296,7 @@ const CallRecordingProcessor = {
         // template kill switch) live in the service. Best-effort: a text-back
         // failure must never break call processing or the lead that was just
         // created.
-        if (!isMarinTranscriptOnlyCall && voicemailLeadPath && leadId) {
+        if (!isMarinTranscriptOnlyCall && !skipCustomerForAiOrTollFree && voicemailLeadPath && leadId) {
           // Immediately before an outbound TEXT TO A CUSTOMER: the nearest
           // gate is thousands of lines and several awaits back, and a
           // duplicate text is the least recoverable thing this pass can do
@@ -20385,6 +20400,7 @@ const CallRecordingProcessor = {
         // so a short but genuinely CONFIRMED booking (offer → acceptance →
         // confirmation, 3 turns) still gets its confirmation SMS.
         if (leadId && !droppedMidIntake && !extracted.is_spam && !extracted.is_voicemail
+          && !skipCustomerForAiOrTollFree
           && (!isOutboundCall(call) || (outboundReturnMessagesEligible && hasRealTwoWayConversation(transcription)))
           && v2Result?.extraction?.consent?.do_not_contact_request !== true
           && extracted.do_not_contact_request !== true) {
@@ -25769,7 +25785,7 @@ const CallRecordingProcessor = {
     // unguarded timeline insert below is not idempotent — each replay
     // would duplicate the interaction entry, so the only throwing recovery
     // step sits ahead of it.
-    if (!isMarinTranscriptOnlyCall && !newsletterCandidate && !buyerPromotedAsCustomer && customerId && !createdCustomerFromCall
+    if (!isMarinTranscriptOnlyCall && !newsletterCandidate && !buyerPromotedAsCustomer && !skipCustomerForAiOrTollFree && customerId && !createdCustomerFromCall
         && ['extraction_failed', 'processing'].includes(call.processing_status)) {
       try {
         // ACTUAL call-creation provenance, not timestamps (Codex #3084
@@ -26409,16 +26425,13 @@ const CallRecordingProcessor = {
           // could see.
           ...(reviewReasonCount || schedulingChangeHeld || finalStatus === 'lead_creation_failed' || finalStatus === 'customer_creation_failed'
             ? { review_status: 'open' } : {}),
-          metadata: db.raw(
-            "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{processing_timings}', ?::jsonb, true)",
-            [JSON.stringify({
-              ...stageTimings,
-              total_ms: Date.now() - processingStartedAt.getTime(),
-              generation: procGeneration,
-              started_at: processingStartedAt.toISOString(),
-              finished_at: new Date().toISOString(),
-            })],
-          ),
+          metadata: buildFinalCallMetadataExpr(db, {
+            ...stageTimings,
+            total_ms: Date.now() - processingStartedAt.getTime(),
+            generation: procGeneration,
+            started_at: processingStartedAt.toISOString(),
+            finished_at: new Date().toISOString(),
+          }, aiCallerRelayStamp),
           updated_at: new Date(),
         });
       // The token is cleared in this transaction: from here the heartbeat's missed beat is this

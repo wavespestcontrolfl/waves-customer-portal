@@ -94,7 +94,8 @@ const { isRealProviderSend, isAmbiguousProviderOutcome } = require('./sms-auto-s
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { websiteLineRefusal } = require('./website-line-contact');
-const { phoneIdentityKey } = require('../utils/phone');
+const { phoneIdentityKey, isNanpTollFreeNumber } = require('../utils/phone');
+const { isCallAiCallerRelay, isCallCallerPhoneTollFree } = require('./call-ai-caller');
 const { lockSmsPhone, lockCustomerComms } = require('../utils/customer-comms-lock');
 const { OPEN_ESTIMATE_STATUSES } = require('./estimate-automation-duplicates');
 const {
@@ -697,6 +698,8 @@ const STAGING_CHECKS = [
   (call, extraction, leadId) => (customerPredatesThisCall(call) ? 'existing_customer' : null),
   (call, extraction) => (!extraction ? 'no_extraction' : null),
   (call) => (call.answered_by === 'ai_agent' && !call.recording_url ? 'ai_agent_call' : null),
+  (call, extraction) => (isCallAiCallerRelay(call, { v2Extraction: extraction }) ? 'ai_caller_relay' : null),
+  (call) => (isCallCallerPhoneTollFree(call) ? 'toll_free_caller' : null),
   (call, extraction) => (extraction.meta?.is_voicemail || extraction.meta?.is_spam ? 'voicemail_or_spam' : null),
   (call, extraction) => (extraction.call_nature !== 'new_lead' ? 'not_new_lead_call' : null),
   // conversationSeconds, not callDurationSeconds (codex r1 P1 — see its own
@@ -1361,7 +1364,7 @@ const DISPATCH_CHECKS = [
   // it?". reachVerdict then puts the records test (callerOnFile) in their place.
   ({ call, lead }) => (leadLinkedToExistingCustomer(call, lead) ? 'existing_customer' : null),
   ({ lead }) => (lead.is_commercial === true ? 'commercial_lead' : null),
-  ({ lead }) => (!lead.phone || !isUsPhone(lead.phone) ? 'lead_phone_unusable' : null),
+  ({ lead }) => (!lead.phone || !isUsPhone(lead.phone) || isNanpTollFreeNumber(lead.phone) ? 'lead_phone_unusable' : null),
   async ({ conn, call }) => ((await outboundPriorContactMissing(conn, call)) ? 'outbound_without_prior_contact' : null),
   async ({ conn, call, lead }) => {
     const callStart = callStartedAt(call) || new Date(call.created_at);
