@@ -72,7 +72,7 @@ export function BoraCarePdfSection({ summary, SectionHeader, InfoRow, mutedColor
         <InfoRow key={fact.label} label={fact.label}>{fact.value}</InfoRow>
       ))}
       {summary.scopeNote && (
-        <p style={{ margin: '4px 0 0', fontSize: 10.5, lineHeight: 1.45, color: mutedColor }}>
+        <p style={{ margin: '4px 0 0', fontSize: 14, lineHeight: 1.45, color: mutedColor }}>
           {summary.scopeNote}
         </p>
       )}
