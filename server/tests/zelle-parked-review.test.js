@@ -206,6 +206,19 @@ describe('attachRecentPaidZelleHints', () => {
     expect(edgeOut.recent_paid_zelle).toBeNull();
   });
 
+  test('flags competing parked transfers only when they overlap on the same paid invoice (not separate transfers months apart)', async () => {
+    selectsByTable['invoices as i'] = [[
+      paidInvoiceRow({ id: UUID_1, invoice_number: 'WPC-2026-0041', paid_et_day: '2026-09-21' }),
+      paidInvoiceRow({ id: UUID_2, invoice_number: 'WPC-2026-0042', paid_et_day: '2026-11-21' }),
+    ]];
+    const out = await attachRecentPaidZelleHints([
+      parkedNotice({ id: 'notice-sep', received_at: '2026-09-21T05:00:00.000Z' }),
+      parkedNotice({ id: 'notice-nov', received_at: '2026-11-21T05:00:00.000Z' }),
+    ], { database: makeDbMock() });
+    expect(out[0].recent_paid_zelle).toMatchObject({ multiple_parked_notices: false, competing_parked_count: 1 });
+    expect(out[1].recent_paid_zelle).toMatchObject({ multiple_parked_notices: false, competing_parked_count: 1 });
+  });
+
   test('flags competing parked transfers across pages even when only one notice is in the current display page', async () => {
     selectsByTable['invoices as i'] = [[paidInvoiceRow()]];
     selectsByTable['inbound_payment_notices as cpn'] = [[
@@ -302,8 +315,29 @@ describe('enrichParkedNotices & listParkedZelleReviewSummary', () => {
     expect(summary.silentUnlinkedCount).toBe(2);
     expect(summary.actionableTotal).toBe(2);
     expect(summary.actionableTruncated).toBe(true);
+    expect(summary.scanTruncated).toBe(false);
+    expect(summary.complete).toBe(true);
     expect(summary.actionable.map((a) => ({ id: a.id, daysParked: a.daysParked, hasHint: Boolean(a.recentPaidZelle) }))).toEqual([
       { id: 'n-stale', daysParked: 17, hasHint: true },
     ]);
+  });
+
+  test('listParkedZelleReviewSummary fails closed on hint lookup error and reports scanTruncated when page bound is hit', async () => {
+    const failingDb = makeDbMock();
+    selectsByTable.inbound_payment_notices = [[
+      parkedNotice({ id: 'n-1', park_reason: 'no_match', payer_name: 'Pat Doe', amount_cents: 35000, candidates: [] }),
+    ]];
+    failingDb.mockImplementation((table) => {
+      if (table === 'invoices as i') throw new Error('paid invoice query down');
+      return makeDbMock()(table);
+    });
+    await expect(listParkedZelleReviewSummary({ database: failingDb })).rejects.toThrow('paid invoice query down');
+
+    selectsByTable.inbound_payment_notices = [
+      [parkedNotice({ id: 'n-p1', park_reason: 'no_match', payer_name: 'Personal A', amount_cents: 1000, candidates: [] })],
+    ];
+    const trunc = await listParkedZelleReviewSummary({ database: makeDbMock(), pageSize: 1, maxPages: 1 });
+    expect(trunc.scanTruncated).toBe(true);
+    expect(trunc.complete).toBe(false);
   });
 });

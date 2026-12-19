@@ -1421,14 +1421,14 @@ const formatUsdCents = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
 
 export function noticeEffectiveReasonLabel(n = {}, liveCandidateCount = 0) {
   if (liveCandidateCount === 0 && Number(n?.stale_candidates_filtered) > 0 && STALE_EMPTY_REASON_OVERRIDES.has(n?.park_reason)) {
-    return "No open invoice matches now";
+    return "Saved matches no longer open";
   }
   return NOTICE_REASON_LABELS[n.park_reason] || n.park_reason || "Needs review";
 }
 
 export function noticeEmptyCandidatesText(n = {}) {
   return Number(n?.stale_candidates_filtered) > 0
-    ? "No open invoice matches now — record it from the invoice if it exists, or ignore."
+    ? "Saved candidate invoices are no longer open — check Invoices if a new bill exists, or ignore."
     : "No candidate invoices — record it from the invoice if it exists, or ignore.";
 }
 
