@@ -253,6 +253,40 @@ describe('get_lawn_stop_context', () => {
     expect(noneConfirmed.irrigation.inches_per_week).toBeNull();
   });
 
+  test('ignores unconfirmed former-home North Port turf ordinance_zone after moving to Bradenton in April', async () => {
+    jest.useFakeTimers({ now: new Date('2026-04-15T15:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      mockState.customer_turf_profiles[0] = {
+        ...mockState.customer_turf_profiles[0],
+        municipality: 'North Port',
+        county: 'Sarasota',
+        ordinance_zone: 'north_port',
+      };
+      mockReadEffectivePreferences.mockResolvedValueOnce({
+        prefs: {
+          irrigation_system: true,
+          irrigation_home_changed_at: '2026-04-01T12:00:00.000Z',
+          irrigation_confirmed_fields: JSON.stringify([]),
+        },
+        isSecondary: false,
+        inherited: false,
+        propertyId: PROP_A,
+      });
+      const moved = await getLawnStopContext(
+        { customer_id: CUST_ID },
+        {
+          techId: 't-1', technician: true, forTech: true,
+          resolveAuthorizedCustomer: async () => ({ id: CUST_ID, first_name: 'Pat', last_name: 'Sample', address_line1: '100 Oak St', city: 'Bradenton', zip: '34202' }),
+          isMlUnit: () => false,
+        },
+      );
+      expect(moved.fertilizer_blackout.active).toBe(false);
+      expect(moved.fertilizer_blackout.jurisdiction).toBe('manatee county');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('refuses revoked visit access for technicians', async () => {
     mockState.scheduled_services.push({ id: SVC_B, customer_id: CUST_ID, technician_id: 't-1', status: 'confirmed', scheduled_date: '2026-07-15' });
     mockIsVisitLiveForTechAccess.mockResolvedValueOnce(false);

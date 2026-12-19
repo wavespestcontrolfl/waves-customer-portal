@@ -14,7 +14,7 @@ const { dateOnlyString, diffDateOnlyDays } = require('../../utils/date-only');
 const { loadServiceRecordFacts, SERVICE_RECORD_COLUMNS } = require('./service-record-facts');
 const applicationLimits = require('../application-limits');
 const PropertyPrefsStore = require('../property-preferences-store');
-const { parseConfirmedFields, rainSensorConfirmedAfterMove, waterSourceConfirmedAfterMove } = require('../irrigation-schedule-confirmation');
+const { parseConfirmedFields, rainSensorConfirmedAfterMove, waterSourceConfirmedAfterMove, countyConfirmedAfterMove } = require('../irrigation-schedule-confirmation');
 const { isVisitLiveForTechAccess, collectStoredAccessCodes, redactFreeTextAccessCodes } = require('../technician-visit-scope');
 const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('../service-report/visit-property-scope');
 const linkage = require('../estimate-property-linkage');
@@ -40,6 +40,8 @@ function parseJsonArray(val) {
   if (typeof val !== 'string' || !val.trim()) return [];
   try { const p = JSON.parse(val); return Array.isArray(p) ? p : []; } catch { return []; }
 }
+
+const confirmedBlackoutTurf = (turf, prefs) => (countyConfirmedAfterMove(prefs || {}) ? turf : null);
 
 function fertilizerBlackoutAdvisory(turf, addr, todayDate) {
   const t = turf || {};
@@ -278,7 +280,7 @@ async function getLawnStopContext(input, { techId = null, technician = false, fo
     ...irrigationSnap,
     turf_profile: premise.visitIsPrimary ? shapeTurfSnapshot(turf, customer) : null,
     ...(premise.visitIsPrimary ? {} : { turf_profile_note: 'Primary-home turf profile withheld for secondary or unverified premises.' }),
-    fertilizer_blackout: fertilizerBlackoutAdvisory(turf, blackoutLocation, todayDate),
+    fertilizer_blackout: fertilizerBlackoutAdvisory(confirmedBlackoutTurf(turf, prefs), blackoutLocation, todayDate),
     ...(productMatch !== undefined ? { last_matching_application: productMatch } : {}),
     recent_lawn_visits: formatRecentLawnVisits(records, facts, technician),
   };
