@@ -144,9 +144,12 @@ function roundedTreeShrubTierQuote(v1Result = {}, tsLI = {}, tier = 'standard') 
     // rows the customer can still switch to.
     knobs: tsLI.pricingKnobs,
   });
-  const annual = Math.round(quote.annual);
-  const monthly = roundMoney(annual / 12);
   const visits = Number(quote.frequency || 0) || null;
+  const raiseAmount = tsLI.priceRaised === true && Number(tsLI.priceRaiseAmount) > 0 ? Number(tsLI.priceRaiseAmount) : 0;
+  const annual = visits && raiseAmount > 0
+    ? roundMoney(Math.round(quote.annual) + raiseAmount * visits)
+    : Math.round(quote.annual);
+  const monthly = roundMoney(annual / 12);
   return {
     pa: visits ? roundMoney(annual / visits) : quote.perApp,
     v: visits,
@@ -385,8 +388,15 @@ function measurementMetadataFields(li = {}) {
     'priceOverridden',
     'enginePrice',
     'engineTotal',
+    'enginePerApp',
+    'engineAnnual',
+    'engineMonthly',
     'priceOverrideReason',
     'priceOverridable',
+    'priceRaised',
+    'priceRaisable',
+    'priceRaiseAmount',
+    'priceRaiseUnit',
     'severity',
     'severitySource',
     'pricingModel',
@@ -985,7 +995,7 @@ function mapV1ToLegacyShape(v1Result) {
     const parts = [
       palmLI.treatmentLabel || 'Palm Injection',
       palmLI.palmSize ? `${palmLI.palmSize} palms` : null,
-      `$${palmLI.pricePerPalm}/palm`,
+      palmLI.priceRaised === true ? null : `$${palmLI.pricePerPalm}/palm`,
       `${palmLI.appsPerYear}/yr`,
       palmLI.minimumApplied ? `$${palmLI.perVisit} visit minimum applied` : null,
     ].filter(Boolean);
@@ -1005,15 +1015,7 @@ function mapV1ToLegacyShape(v1Result) {
       monthlyAfterCredits: palmMonthlyAfterCredits,
       treatmentLabel: palmLI.treatmentLabel,
       ...(palmLI.scopeNote ? { scopeNote: palmLI.scopeNote } : {}),
-      measurements: palmLI.measurements,
-      palmCountSource: palmLI.palmCountSource,
-      palmCountWasManualOverride: palmLI.palmCountWasManualOverride,
-      palmCountWasDefaulted: palmLI.palmCountWasDefaulted,
-      servicePalmCountDiffersFromPropertyPalmCount: palmLI.servicePalmCountDiffersFromPropertyPalmCount,
-      measurementWarnings: palmLI.measurementWarnings || [],
-      requiresMeasurement: !!palmLI.requiresMeasurement,
-      requiresManualReview: !!palmLI.requiresManualReview,
-      manualReviewReasons: palmLI.manualReviewReasons || [],
+      ...measurementMetadataFields(palmLI),
       ...palmInjectionLegacyExtras(palmLI),
       detail: parts.join(' · '),
     };
@@ -1587,6 +1589,7 @@ function mapV1ToLegacyShape(v1Result) {
   if (tbLI && (tbLI.installation?.price || 0) > 0) {
     tmInstall = tbLI.installation.price;
     const isSetup = tbLI.installation?.kind === 'setup';
+    const inst = tbLI.installation || {};
     v1OtItems.push({
       // The annual plan's one-time line is the STATION SETUP fee — same
       // one-time identity (repointed, plan §A3), different name and detail.
@@ -1594,13 +1597,16 @@ function mapV1ToLegacyShape(v1Result) {
       name: isSetup ? 'Station Setup' : `${CAP(tbLI.system)} Installation`,
       price: tmInstall,
       detail: isSetup
-        ? `${tbLI.stations} stations · $${tbLI.setup?.perStation ?? ''} per station · Waves-owned`
+        ? (inst.priceRaised === true
+          ? `${tbLI.stations} stations · Waves-owned`
+          : `${tbLI.stations} stations · $${tbLI.setup?.perStation ?? ''} per station · Waves-owned`)
         : `${tbLI.stations} stations · ${tbLI.perimeter} linear ft perimeter`,
       ...(isSetup ? { kind: 'setup', tierDiscountable: false } : {}),
       ...(Number(tbLI.stations) > 0 ? { stations: Number(tbLI.stations) } : {}),
       ...(Number(tbLI.installEstimatedOnSiteMinutes) > 60 ? { estimatedOnSiteMinutes: Math.round(Number(tbLI.installEstimatedOnSiteMinutes)) } : {}),
       ...(tbLI.installMultiDay === true ? { multiDay: true } : {}),
       ...measurementMetadataFields(tbLI),
+      ...require('./line-price-raises').termiteInstallRaiseMappedFields(inst),
     });
   }
 
