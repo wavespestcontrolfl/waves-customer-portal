@@ -570,15 +570,28 @@ function toActionableDraft(row, nowMs) {
   };
 }
 
-function isPendingAssessmentPredraft(row) {
+const TERMINAL_ASSESSMENT_VISIT_STATUSES = new Set(['cancelled', 'canceled', 'no_show', 'skipped']);
+
+function assessmentPredraftVisitId(row) {
   const data = parseEstData(row?.estimate_data);
-  return Boolean(data && (data.scheduled_service_id || data.assessment_exception));
+  const id = data?.scheduled_service_id || data?.assessment_exception?.scheduled_service_id || null;
+  return id ? String(id) : null;
+}
+
+function isPendingAssessmentPredraft(row) {
+  const visitId = assessmentPredraftVisitId(row);
+  if (!visitId) return false;
+  const status = row?.assessment_visit_status;
+  if (status) return !TERMINAL_ASSESSMENT_VISIT_STATUSES.has(String(status).trim().toLowerCase());
+  return true;
 }
 
 function enrichSupersededDeliveryRows(rows) {
   return (rows || []).map((row) => {
     if (!row || row.handed_off_at || row.first_handed_off_at || row.accept_witness_at) return row;
-    const ms = firstDeliveryEvidenceMs(row);
+    // Preserve call-commitments.js manual_accept exclusion: only genuine customer
+    // accept_witness_at counts as acceptance delivery evidence, never bare accepted_at.
+    const ms = firstDeliveryEvidenceMs({ ...row, accepted_at: row.accept_witness_at || null });
     return ms != null ? { ...row, handed_off_at: new Date(ms).toISOString() } : row;
   });
 }
@@ -699,7 +712,11 @@ async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = r
     .where('created_at', '>=', lookback)
     .where(function () { this.whereNull('expires_at').orWhere('expires_at', '>', now); })
     .where(function () { this.whereNull('source').orWhereNotIn('source', UNSENT_DRAFT_EXCLUDED_SOURCES); })
-    .whereRaw("(estimate_data -> 'scheduled_service_id') IS NULL AND (estimate_data -> 'assessment_exception') IS NULL")
+    .whereRaw(`NOT EXISTS (
+      SELECT 1 FROM scheduled_services ss
+      WHERE ss.id::text = COALESCE(estimates.estimate_data ->> 'scheduled_service_id', estimates.estimate_data -> 'assessment_exception' ->> 'scheduled_service_id')
+        AND ss.status NOT IN ('cancelled', 'canceled', 'no_show', 'skipped')
+    )`)
     .select(
       'id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email',
       'property_id', 'address', 'estimate_data',

@@ -49,7 +49,7 @@ const GENERAL_PEST_POSITIVE_LABELS = new Set([
 
 // Complex, specialty, multi-trade, or inspection-request cues that MUST keep
 // the free Waves Assessment consultation offer available (Fable 5.2 + Astra 6.3).
-const CONSULTATION_KEEP_CUE_RE = /\b(lawns?|turf|grass|weeds?|chinch|fungus|sod|trees?|shrubs?|ornamentals?|palms?|termites?|wdo|wood[\s-]?destroying|swarm(?:ers?|s|ing)?|wings?|flying\s+ants?|wood|mud\s+tubes?|tenting|fumigat\w*|rodents?|rats?|mice|mouse|attics?|exclus\w*|squirrels?|wildlife|mosquitoe?s?|mist(?:ing)?|german\s+(?:cock)?roach\w*|bed\s*bugs?|fleas?|ticks?|fire\s+ants?|bees?|wasps?|hornets?|yellow\s*jackets?|commercial|restaurants?|warehouses?|offices?|business(?:es)?|hoa|condo\s+associations?|multi[\s-]?family|inspect(?:ions?|ors?|ing)?|assess(?:ments?|ing)?|come\s+look|not\s+sure|unsure|uncertain|unknown|infestat\w*)\b/i;
+const CONSULTATION_KEEP_CUE_RE = /\b(lawns?|turf|grass|weeds?|chinch|fungus|sod|trees?|shrubs?|ornamentals?|palms?|termites?|wdo|wood[\s-]?destroying|swarm(?:ers?|s|ing)?|wings?|flying\s+ants?|wood|mud\s+tubes?|tenting|fumigat\w*|rodents?|rats?|mice|mouse|attics?|exclus\w*|squirrels?|wildlife|mosquitoe?s?|mist(?:ing)?|german\s+(?:cock)?roach\w*|bed\s*bugs?|fleas?|ticks?|fire\s+ants?|bees?|wasps?|hornets?|yellow\s*jackets?|commercial|restaurants?|warehouses?|offices?|business(?:es)?|hoa|condo\s+associations?|multi[\s-]?family|inspect(?:ions?|ors?|ing)?|assess(?:ments?|ing)?|consult(?:ations?|ing)?|come\s+look|not\s+sure|unsure|uncertain|unknown|infestat\w*)\b/i;
 
 function parseEstimateDataObject(raw) {
   if (!raw) return null;
@@ -63,16 +63,19 @@ function parseEstimateDataObject(raw) {
   }
 }
 
+const STANDARD_PEST_KEYS = new Set(['pest', 'pest_control', 'one_time_pest', 'onetime_pest', 'onetimepest']);
+
 function isStandardPestLineItem(item) {
   const svc = String(item.service || item.serviceKey || item.key || '').trim().toLowerCase();
-  if (svc !== 'pest_control' && svc !== 'pest') return false;
+  if (!STANDARD_PEST_KEYS.has(svc)) return false;
   const roach = String(item.roachType || item.roach_type || '').trim().toLowerCase();
   if (roach && roach !== 'none') return false;
   return !CONSULTATION_KEEP_CUE_RE.test(String(item.name || item.label || ''));
 }
 
 function isStandardPestServiceEntry([key, val]) {
-  if (key !== 'pest' && key !== 'pest_control') return false;
+  const svc = String(key || '').trim().toLowerCase();
+  if (!STANDARD_PEST_KEYS.has(svc)) return false;
   const roach = String(val?.roachType || val?.roach_type || '').trim().toLowerCase();
   return !roach || roach === 'none';
 }
@@ -127,7 +130,7 @@ function hasCommercialOrProposalFlag(lead, estimate, data) {
   return Boolean(isCommercialEstimateData(data) || (data.proposal && typeof data.proposal === 'object'));
 }
 
-const EXTRACTED_DATA_TEXT_KEYS = ['quiz', 'service_interest', 'pain_points', 'pest_types', 'pests', 'issues', 'notes', 'summary', 'service_requested', 'property_type'];
+const EXTRACTED_DATA_TEXT_KEYS = ['quiz', 'service', 'service_key', 'service_interest', 'pain_points', 'pest_types', 'pests', 'issues', 'notes', 'summary', 'service_requested', 'property_type'];
 
 function flattenExtractedValues(val) {
   if (typeof val === 'string') return [val];

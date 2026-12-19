@@ -234,6 +234,19 @@ describe('PR 1A: runUnsentDraftAgingAlert morning digest', () => {
     expect(out.find((i) => i.id === '12')).toBeUndefined();
     expect(out.find((i) => i.id === '13')).toBeUndefined();
     expect(out.find((i) => i.id === '14')).toBeUndefined();
+
+    // Cancelled assessment predraft IS still surfaced (promised quote preserved) and bare manual accepted_at without witness does NOT supersede
+    const edgeOut = filterActionableUnsentDrafts(
+      [
+        { id: 'c-cancel', customer_id: 'c20', customer_name: 'Cancelled Assess', customer_phone: '9415552001', address: '10 Palm Dr, Parrish, FL 34219', created_at: '2026-12-15T10:00:00Z', annual_total: 420, estimate_data: { scheduled_service_id: 'ss-cancelled' }, assessment_visit_status: 'cancelled' },
+        { id: 'c-manual', customer_id: 'c21', customer_name: 'Manual Accept', customer_phone: '9415552002', address: '20 Palm Dr, Parrish, FL 34219', created_at: '2026-12-15T10:00:00Z', annual_total: 420, estimate_data: {} },
+      ],
+      [
+        { id: 'est-manual', customer_id: 'c21', customer_phone: '9415552002', address: '20 Palm Dr, Parrish, FL 34219', created_at: '2026-12-16T10:00:00Z', status: 'accepted', accepted_at: '2026-12-16T11:00:00Z', accept_witness_at: null, estimate_data: {} },
+      ],
+      now,
+    );
+    expect(edgeOut.map((i) => i.id)).toEqual(['c-cancel', 'c-manual']);
   });
 
   test('raises one deduped daily bell validated through real composeAdminAlert and raiseAdminAlert', async () => {
@@ -308,6 +321,19 @@ describe('PR 1B: GATE_GENERAL_PEST_FIRST_VISIT_TREATS consultation suppression',
     expect(shouldSuppressGeneralPestConsultation({
       lead: { service_interest: 'Recurring Pest Control', extracted_data: { quiz: { kind: 'pest', seeing: 'ants', property: 'house' } } },
     })).toBe(true);
+    expect(shouldSuppressGeneralPestConsultation({
+      lead: { service_interest: 'Quarterly Pest Control Service' },
+      estimateData: {
+        result: {
+          recurring: { services: [{ service: 'pest_control', annualTotal: 420 }] },
+          oneTime: { services: [{ service: 'one_time_pest', total: 225 }] },
+        },
+      },
+    })).toBe(true);
+    expect(shouldSuppressGeneralPestConsultation({
+      lead: { service_interest: 'Quarterly Pest Control Service' },
+      estimateData: { engineInputs: { services: { pest: { frequency: 'quarterly' }, oneTimePest: true } } },
+    })).toBe(true);
   });
 
   test('gate ON returns empty consultation email block for standard residential general pest', async () => {
@@ -360,6 +386,9 @@ describe('PR 1B: GATE_GENERAL_PEST_FIRST_VISIT_TREATS consultation suppression',
     ['Quiz lawn kind', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { quiz: { kind: 'lawn', seeing: 'bugs', property: 'house' } } } }],
     ['Specialty service_key (termites)', { lead: { service_interest: 'Recurring Pest Control', service_key: 'termites' } }],
     ['Underscore specialty service_key (rodent_trapping_exclusion)', { lead: { service_interest: 'Recurring Pest Control', service_key: 'rodent_trapping_exclusion' } }],
+    ['Specialty extracted_data.service_key (rodents)', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { service_key: 'rodents' } } }],
+    ['Specialty extracted_data.service (termite_control)', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { service: 'termite_control' } } }],
+    ['Explicit consultation request in transcript_summary', { lead: { service_interest: 'Recurring Pest Control', transcript_summary: 'Caller asked for a free consultation first' } }],
     ['Specialty extracted_data.service_interest', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { service_interest: 'Rodent Exclusion' } } }],
     ['SERVER repriced recurring.services array with pest + lawn', {
       lead: { service_interest: 'Recurring Pest Control' },
