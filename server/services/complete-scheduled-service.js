@@ -3852,9 +3852,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
       tankCleanout,
       protocolActionsCompleted,
       protocolActionScopesCompleted,
-      observations,
+      observations: rawObservations,
       structuredObservations,
-      recommendations,
+      recommendations: rawRecommendations,
       // technician-internal next steps (parked [Next] lines) — merged below,
       // never into the form-provenance list
       internalRecommendations,
@@ -3934,7 +3934,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // Optional station roster seen on Fast Complete station sheet (re-checked under visit lock).
       stationRosterSeen,
     } = completionInput.body;
-    const { technicianNotes, officeNote, hasSplitOfficeNote } = require('../utils/closeout-voice-split').splitCompletionNotes(rawTechnicianNotes, rawOfficeNote, rawExtractedOfficeNote);
+    const { technicianNotes, officeNote, observations, recommendations, hasSplitOfficeNote } = require('../utils/closeout-voice-split').splitCompletionNotes(rawTechnicianNotes, rawOfficeNote, rawExtractedOfficeNote, rawObservations, rawRecommendations);
     // First review ask (owner 2026-10-26): a never-asked customer's ask turned off
     // WITHOUT an off reason ("Complaint on site"; "Already left a review" under GATE_REVIEW_ALREADY_REVIEWED) stays on. Only a tech's explicit requestReview:false on a real,
     // completed, loud, non-re-service visit is looked at; system closeouts, backdated, incomplete, concern and

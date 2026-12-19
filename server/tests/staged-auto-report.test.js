@@ -810,14 +810,16 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
       body: {
         visitOutcome: 'completed',
         autoGenerateReport: true,
-        autoReportContext: { rawNote: 'Office note: gate locked.' },
+        autoReportContext: { rawNote: 'Treated patio. Office note: two aggressive dogs loose in side yard and call before next visit.' },
       },
       actor: { technicianId: 'tech-1' },
       readVoiceFactsFn,
+      generateReportFn: jest.fn(() => { throw new Error('must not invoke AI writer when only office words inflate count'); }),
       buildDeterministicFn: () => 'Completed the scheduled pest control visit.',
       screenFallbackFn: async () => true,
     });
     expect(detRes.ok).toBe(true);
-    expect(detRes.body.extractedOfficeNote).toBe('gate locked.');
+    expect(readVoiceFactsFn).toHaveBeenLastCalledWith('Treated patio.');
+    expect(detRes.body.extractedOfficeNote).toBe('two aggressive dogs loose in side yard and call before next visit.');
   });
 });

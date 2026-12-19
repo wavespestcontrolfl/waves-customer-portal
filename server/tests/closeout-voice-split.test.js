@@ -56,10 +56,18 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
     expect(prosePeriod.hasExplicitMarker).toBe(false);
     expect(prosePeriod.customerNote).toBe('Checked the office note. Treated patio.');
 
-    // Fail-closed: treatment-like verbs ("Applied credit...") after an office marker NEVER leak back to customer copy.
+    // Fail-closed: treatment-like verbs ("Applied credit...") and prose ("Next steps for billing...") NEVER leak back to customer copy.
     const billingVerb = splitExplicitOfficeNote('Office note: Call manager. Applied credit to the wrong account. Send to collections.');
     expect(billingVerb.customerNote).toBe('');
     expect(billingVerb.officeNote).toBe('Call manager. Applied credit to the wrong account. Send to collections.');
+
+    const proseNextSteps = splitExplicitOfficeNote('Office note: Call manager.\nNext steps for billing are private.\nWHAT TO EXPECT\nAnt activity drops over 7 days.');
+    expect(proseNextSteps.officeNote).toBe('Call manager.\nNext steps for billing are private.');
+    expect(proseNextSteps.customerNote).toBe('WHAT TO EXPECT\nAnt activity drops over 7 days.');
+
+    const whatsNext = splitExplicitOfficeNote('Office note: Hold invoice.\nWHAT\u2019S NEXT\nCall if ants return.');
+    expect(whatsNext.officeNote).toBe('Hold invoice.');
+    expect(whatsNext.customerNote).toBe('WHAT\u2019S NEXT\nCall if ants return.');
   });
 
   test('does NOT treat commercial "for the office" or prose "checked the office note" as internal markers', () => {
@@ -126,8 +134,12 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
       safeNote: '',
     });
 
-    // Owned service is never suggested.
+    // Owned service (including canonical waveguard-existing-services keys) is never suggested.
     expect(extractSpokenEstimateIntent('Customer wants a quote for pest control.', { ownedServiceKeys: ['pest_control'] }).primary).toBeNull();
+    expect(extractSpokenEstimateIntent('Customer wants a quote for rodent bait stations.', { ownedServiceKeys: ['rodent_bait'] }).primary).toBeNull();
+    expect(extractSpokenEstimateIntent('Customer wants a quote for termite control.', { ownedServiceKeys: ['termite_bait'] }).primary).toBeNull();
+    expect(extractSpokenEstimateIntent('Customer wants a quote for termite control.', { ownedServiceKeys: ['termite_foam'] }).primary).toBeNull();
+    expect(extractSpokenEstimateIntent('Customer wants a quote for mosquito misting.', { ownedServiceKeys: ['mosquito_misting'] }).primary).toBeNull();
     // Re-service visits never stage estimate requests.
     expect(extractSpokenEstimateIntent('Customer wants a quote for mosquito control.', { isReservice: true }).primary).toBeNull();
     // Negated requests (including send prohibitions, curly apostrophes, and individually negated services) never match.
@@ -157,14 +169,25 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
     const reportSplit = splitReportNotes(
       'Treated perimeter. Office note: customer prefers morning calls.',
       ['[Found] Office note: call collections', 'Observed ants by garage'],
-      ['Office note: bill card on file'],
+      ['Office note: Call manager.', 'Refund the last invoice.'],
     );
     expect(reportSplit.serviceNotes).toBe('Treated perimeter.');
-    expect(reportSplit.observations).toEqual(['Observed ants by garage']);
+    expect(reportSplit.observations).toEqual([]);
     expect(reportSplit.recommendations).toEqual([]);
     expect(reportSplit.extractedOfficeField).toEqual({
-      extractedOfficeNote: 'customer prefers morning calls.\ncall collections\nbill card on file',
+      extractedOfficeNote: 'customer prefers morning calls.\ncall collections\nObserved ants by garage\nCall manager.\nRefund the last invoice.',
     });
+
+    const completionListSplit = splitCompletionNotes(
+      'Treated perimeter.',
+      '',
+      '',
+      ['Observed ants by garage'],
+      ['Office note: Call the manager.', 'Refund last invoice.'],
+    );
+    expect(completionListSplit.observations).toEqual(['Observed ants by garage']);
+    expect(completionListSplit.recommendations).toEqual([]);
+    expect(completionListSplit.officeNote).toBe('Call the manager.\nRefund last invoice.');
   });
 
   test('passes top-level service directly to handoffContextField so barAvailable and ownedServiceKeys apply', async () => {

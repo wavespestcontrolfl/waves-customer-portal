@@ -34,12 +34,12 @@ const LOCAL_SERVICE_NEGATION_RE = /\b(?:not|no|without|except|never|don't\s+need
 const NEGATED_CLAUSE_SPLIT_RE = /,\s*(?=(?:not|no|except|without|but\s+(?:not|no))\b)/i;
 
 const SERVICE_MATCHERS = Object.freeze([
-  { key: 'mosquito', label: 'Mosquito Control', observationKey: 'shaded_harborage', re: /\b(?:mosquito(?:es)?|misting|fogging)\b/i },
-  { key: 'lawn_care', label: 'Lawn Care', observationKey: 'stressed_turf', re: /\b(?:lawn\s*(?:care|service|treatment|fertiliz\w*|weeds?)?|turf|st\.?\s*augustine|zoysia|crabgrass|chinch\s*bugs?)\b/i },
-  { key: 'rodent', label: 'Rodent Control', observationKey: 'rodent_activity', re: /\b(?:rodents?|rats?|mice|mouse|bait\s*stations?|exclusion)\b/i },
-  { key: 'termite', label: 'Termite Control', observationKey: 'wood_moisture_check', re: /\b(?:termites?|wdo|swarmers?|mud\s*tubes?|sentricon|termidor)\b/i },
-  { key: 'tree_shrub', label: 'Tree & Shrub', observationKey: 'stressed_shrubs_palms', re: /\b(?:trees?\s*(?:&|and)\s*shrubs?|ornamentals?|palms?|shrubs?|hedges?|ficus)\b/i },
-  { key: 'pest_control', label: 'Pest Control', observationKey: 'exterior_insect_activity', re: /\b(?:general\s+pest|pest\s+control|interior\s+pest|quarterly\s+pest)\b/i },
+  { key: 'mosquito', ownedKeys: ['mosquito', 'mosquito_misting'], label: 'Mosquito Control', observationKey: 'shaded_harborage', re: /\b(?:mosquito(?:es)?|misting|fogging)\b/i },
+  { key: 'lawn_care', ownedKeys: ['lawn_care', 'lawn'], label: 'Lawn Care', observationKey: 'stressed_turf', re: /\b(?:lawn\s*(?:care|service|treatment|fertiliz\w*|weeds?)?|turf|st\.?\s*augustine|zoysia|crabgrass|chinch\s*bugs?)\b/i },
+  { key: 'rodent', ownedKeys: ['rodent', 'rodent_bait'], label: 'Rodent Control', observationKey: 'rodent_activity', re: /\b(?:rodents?|rats?|mice|mouse|bait\s*stations?|exclusion)\b/i },
+  { key: 'termite', ownedKeys: ['termite', 'termite_bait', 'termite_foam'], label: 'Termite Control', observationKey: 'wood_moisture_check', re: /\b(?:termites?|wdo|swarmers?|mud\s*tubes?|sentricon|termidor)\b/i },
+  { key: 'tree_shrub', ownedKeys: ['tree_shrub'], label: 'Tree & Shrub', observationKey: 'stressed_shrubs_palms', re: /\b(?:trees?\s*(?:&|and)\s*shrubs?|ornamentals?|palms?|shrubs?|hedges?|ficus)\b/i },
+  { key: 'pest_control', ownedKeys: ['pest_control', 'pest'], label: 'Pest Control', observationKey: 'exterior_insect_activity', re: /\b(?:general\s+pest|pest\s+control|interior\s+pest|quarterly\s+pest)\b/i },
 ]);
 
 const WDO_NEUTRAL_KEYS = new Set(['termite', 'other']);
@@ -64,7 +64,7 @@ function findExplicitOfficeMarker(segment) {
   return null;
 }
 
-const CUSTOMER_SECTION_HEADING_RE = /^(?:what\s+we\s+(?:did|found)|next\s+steps|recommendations|observations|\[(?:protocol|found|next)\])/i;
+const CUSTOMER_SECTION_HEADING_RE = /^(?:(?:what\s+we\s+(?:did|found)|what\s+to\s+expect|what['’]s\s+next|next\s+steps|recommendations|observations)\s*:?\s*$|\[(?:protocol|found|next)\](?:\s|$))/i;
 
 function splitSegmentByMarker(segment) {
   const rest = String(segment || '').trim();
@@ -156,7 +156,7 @@ function matchSentenceServices(sentence, intentIndex, owned, seenKeys) {
   const positiveClause = requestedText.split(NEGATED_CLAUSE_SPLIT_RE)[0] || '';
   const hits = [];
   for (const svc of SERVICE_MATCHERS) {
-    if (owned.has(svc.key) || seenKeys.has(svc.key)) continue;
+    if (seenKeys.has(svc.key) || svc.ownedKeys.some((k) => owned.has(k))) continue;
     const match = svc.re.exec(positiveClause);
     if (!match) continue;
     const before = positiveClause.slice(Math.max(0, match.index - 32), match.index);
@@ -272,15 +272,27 @@ function stripOfficeNoteForCustomer(value) {
 function splitReportList(items) {
   if (!Array.isArray(items)) return { cleaned: items, office: '' };
   const cleaned = [];
-  let office = '';
+  const officeParts = [];
+  let inOfficeBlock = false;
   for (const item of items) {
     if (typeof item !== 'string') { cleaned.push(item); continue; }
-    const split = splitExplicitOfficeNote(item);
-    office = mergeOfficeNotes(office, split.officeNote);
-    const customer = split.customerNote.replace(/^\[(?:protocol|found|next)\]\s*$/i, '').trim();
+    const segs = item.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+    const customerSegs = [];
+    for (const seg of segs) {
+      if (inOfficeBlock && !CUSTOMER_SECTION_HEADING_RE.test(seg)) {
+        consumeOfficeContinuation(seg, officeParts);
+        continue;
+      }
+      inOfficeBlock = false;
+      const part = splitSegmentByMarker(seg);
+      if (part.matched) inOfficeBlock = true;
+      if (part.customer) customerSegs.push(part.customer);
+      if (part.office) officeParts.push(part.office);
+    }
+    const customer = customerSegs.join('\n').replace(/^\[(?:protocol|found|next)\]\s*$/i, '').trim();
     if (customer) cleaned.push(customer);
   }
-  return { cleaned, office };
+  return { cleaned, office: officeParts.join('\n').trim() };
 }
 
 /** Splits report-generation serviceNotes, observations, and recommendations into customer-safe text plus extractedOfficeField. */
@@ -299,20 +311,25 @@ function splitReportNotes(rawServiceNotes, rawObservations, rawRecommendations) 
   };
 }
 
-/** Splits explicit office markers from completion notes without truncating extracted staff text. */
-function splitCompletionNotes(rawTechnicianNotes, rawOfficeNote, rawExtractedOfficeNote = '') {
+/** Splits explicit office markers from completion notes, observations, and recommendations without truncating extracted staff text. */
+function splitCompletionNotes(rawTechnicianNotes, rawOfficeNote, rawExtractedOfficeNote = '', rawObservations, rawRecommendations) {
   const extracted = typeof rawExtractedOfficeNote === 'string' ? rawExtractedOfficeNote.trim() : '';
   const split = typeof rawTechnicianNotes === 'string'
     ? splitExplicitOfficeNote(rawTechnicianNotes)
     : { hasExplicitMarker: false, customerNote: rawTechnicianNotes, officeNote: '' };
-  const splitOffice = mergeOfficeNotes(extracted, split.hasExplicitMarker ? split.officeNote : '');
+  const obs = splitReportList(rawObservations);
+  const recs = splitReportList(rawRecommendations);
+  const listOffice = mergeOfficeNotes(obs.office, recs.office);
+  const splitOffice = mergeOfficeNotes(mergeOfficeNotes(extracted, split.hasExplicitMarker ? split.officeNote : ''), listOffice);
   if (!split.hasExplicitMarker && !splitOffice) {
-    return { technicianNotes: rawTechnicianNotes, officeNote: rawOfficeNote, hasSplitOfficeNote: false };
+    return { technicianNotes: rawTechnicianNotes, officeNote: rawOfficeNote, observations: rawObservations, recommendations: rawRecommendations, hasSplitOfficeNote: false };
   }
   const cappedManual = typeof rawOfficeNote === 'string' ? rawOfficeNote.trim().slice(0, OFFICE_NOTE_MAX_CHARS) : '';
   return {
     technicianNotes: split.hasExplicitMarker ? split.customerNote : rawTechnicianNotes,
     officeNote: mergeOfficeNotes(cappedManual, splitOffice),
+    observations: obs.cleaned,
+    recommendations: recs.cleaned,
     hasSplitOfficeNote: Boolean(splitOffice),
   };
 }
