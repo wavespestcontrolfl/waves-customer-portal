@@ -364,4 +364,58 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     expect(clearCap.body).toEqual({ active: false, safetyCap: null });
     expect(await v2Monthly.readActiveSafetyCap(techId, capMonth, trx)).toBeNull();
   });
+
+  it('populates leanV3 dailyRings (clock-out pause + cancel exemption), price-private weeklyPace, salesLadder, and PII-free fridayPay', async () => {
+    const techId = randomUUID();
+    const custId = randomUUID();
+    const estId = randomUUID();
+    await trx('technicians').insert({
+      id: techId, name: 'Lean V3 Tech', role: 'technician', employment_type: 'w2', employment_status: 'active',
+      active: true, field_dispatchable: true, hire_date: '2026-01-10',
+    });
+    await trx('customers').insert({
+      id: custId, first_name: 'SecretCust', last_name: 'PrivateLast', email: 'secret@example.com', phone: '9415550199',
+      address: '999 Private Blvd', city: 'Sarasota', state: 'FL', zip: '34231', active: true,
+    });
+    await trx('scheduled_services').insert([
+      { customer_id: custId, technician_id: techId, service_type: 'General Pest Control', scheduled_date: '2027-07-16', status: 'completed' },
+      { customer_id: custId, technician_id: techId, service_type: 'General Pest Control', scheduled_date: '2027-07-16', status: 'cancelled' },
+    ]);
+    await trx('time_entries').insert({
+      technician_id: techId, entry_type: 'shift', status: 'completed',
+      clock_in: new Date('2027-07-16T12:00:00Z'), clock_out: new Date('2027-07-16T20:00:00Z'), duration_minutes: 480,
+    });
+    await trx('estimates').insert({
+      id: estId, customer_id: custId, sold_by_technician_id: techId, status: 'accepted',
+      accepted_at: new Date('2027-07-01T15:00:00Z'), total: 600,
+    });
+    const [saleRow] = await trx('commission_sales').insert({
+      estimate_id: estId, technician_id: techId, customer_id: custId, accepted_on: '2027-07-01', window_end: '2028-06-30', rate_bps: 1000,
+    }).returning('id');
+    const saleId = saleRow.id || saleRow;
+    await trx('commission_plan_events').insert({
+      technician_id: techId, estimate_id: estId, sale_id: saleId, service_category: 'pest', is_recurring: true,
+      is_annual_prepay: false, accepted_on: '2027-07-01', locked_rate_bps: 1000,
+    });
+    await trx('commission_entries').insert({
+      sale_id: saleId, payment_id: randomUUID(), technician_id: techId, payment_on: '2027-07-14',
+      counted_cents: 15000, commission_cents: 1500, refund_counted_cents: 0,
+      invoice_id: randomUUID(), share_own_cents: 15000, share_all_cents: 15000, pre_tax_cents: 15000, tax_cents: 0,
+    });
+
+    const board = await scoreboardV2.getScoreboardV2(techId, { month: '2027-07', now: new Date('2027-07-16T21:00:00Z') });
+    expect(board.leanV3.dailyRings).toMatchObject({
+      clockStatus: 'paused_clocked_out',
+      pausedAtClockOut: true,
+      route: { done: 1, target: 1, pct: 100, cancelledExemptCount: 1 },
+    });
+    expect(board.leanV3.salesLadder).toMatchObject({ activePlans90d: 1, effectivePlans90d: 1, tier: 'starter', qualityGateMet: true });
+    expect(board.leanV3.fridayPay.ownSoldPlanLines).toHaveLength(1);
+    expect(board.leanV3.fridayPay.ownSoldPlanLines[0]).toMatchObject({
+      planLabel: 'Pest plan', rateBps: 1000, countedCents: 15000, commissionCents: 1500, status: 'open',
+    });
+    // Zero customer PII or route-revenue dollars leak into weeklyPace / board
+    expect(JSON.stringify(board.leanV3.weeklyPace)).not.toMatch(/creditedCents|barCents|shareCents/i);
+    expect(JSON.stringify(board)).not.toMatch(/SecretCust|PrivateLast|999 Private Blvd|secret@example/i);
+  });
 });

@@ -8,6 +8,7 @@ import { Table, TBody, TD, TH, THead, TR } from '../ui/Table';
 import { adminFetch } from '../../lib/adminFetch';
 import useTechScoreboard from '../../hooks/useTechScoreboard';
 import { centsToDollars, dayLabel } from '../payroll/payrollFormat';
+import { FridayPayCard, LeanScoreboardTopCards } from './TechLeanScoreboardCards';
 import YearStatement from './YearStatement';
 
 // Tech Scorecard v2 (PR 8 of 8, owner rulings 2026-11-27 / 2026-11-28 Waterfall flat-cap lock).
@@ -289,6 +290,7 @@ function StayBonusCard({ stayBonus }) {
 
 export function ScoreboardView({ scoreboard, onMonthChange, onSelectPrizeChoice, prizeBusy }) {
   return <div className="grid gap-4" aria-label={`Scoreboard for ${scoreboard.technician.name}`}>
+    <LeanScoreboardTopCards scoreboard={scoreboard} />
     <Card className="grid gap-4 p-4" aria-label="Monthly score summary">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -308,6 +310,7 @@ export function ScoreboardView({ scoreboard, onMonthChange, onSelectPrizeChoice,
 
     <InstantReviewNotice reviews={scoreboard.reviews} monthLabel={scoreboard.monthLabel} />
     <MoneySummaryCard scoreboard={scoreboard} />
+    <FridayPayCard fridayPay={scoreboard.leanV3?.fridayPay} />
     <PartsCard parts={scoreboard.monthly.parts || []} />
     <StreakAndSeasonCard
       streak={scoreboard.streak}
