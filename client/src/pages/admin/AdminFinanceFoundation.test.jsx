@@ -182,14 +182,15 @@ async function taxSection(group, leaf) {
     );
 }
 describe("Finance workflow preservation", () => {
-  it("returns focus to the header payout opener when clicking does not focus it", async () => {
+  it("keeps a single Standard Payout opener and returns focus to it when clicking does not focus it", async () => {
     open(BankingPage);
     const openers = await screen.findAllByRole("button", {
       name: "Standard Payout",
       exact: true,
     });
+    expect(openers).toHaveLength(1);
     await waitFor(() => expect(openers[0]).toBeEnabled());
-    openers[1].focus();
+    screen.getByRole("link", { name: /Stripe payouts/ }).focus();
     fireEvent.click(openers[0]);
     const dialog = within(
       await screen.findByRole("dialog", {
@@ -861,7 +862,7 @@ describe("Banking: Cash today card", () => {
     await waitFor(() =>
       expect(requests.some((r) => r.key === "GET /api/admin/banking/cash-today")).toBe(true),
     );
-    await screen.findByText("MTD Deposited");
+    await screen.findByText("Deposited");
     expect(screen.queryByText("Cash today")).not.toBeInTheDocument();
   });
 });
@@ -903,7 +904,8 @@ describe("Banking: Cash forecast tab", () => {
     overrides.set(inputsKey, () => response({ error: "no" }, 403));
     open(BankingPage);
     await waitFor(() => expect(requests.some((r) => r.key === inputsKey)).toBe(true));
-    await screen.findByText("MTD Deposited");
+    await screen.findByText("Deposited");
     expect(nav().queryByRole("button", { name: "Cash forecast" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /section/i })).not.toBeInTheDocument();
   });
 });
