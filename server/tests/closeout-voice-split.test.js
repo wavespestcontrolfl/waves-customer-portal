@@ -119,9 +119,9 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
     expect(res.primary).toEqual(expect.objectContaining({
       serviceKey: 'mosquito',
       label: 'Mosquito Control',
-      observationKey: 'shaded_harborage',
+      observationKey: '',
     }));
-    expect(res.extras).toEqual([expect.objectContaining({ serviceKey: 'lawn_care', label: 'Lawn Care' })]);
+    expect(res.extras).toEqual([expect.objectContaining({ serviceKey: 'lawn_care', label: 'Lawn Care', observationKey: '' })]);
   });
 
   test('enforces FL WDO neutrality (no raw heard text stored for termite), skips owned/negated/re-service/measurement mentions', () => {
@@ -129,7 +129,7 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
     expect(termite.primary).toEqual({
       serviceKey: 'termite',
       label: 'Termite Control',
-      observationKey: 'wood_moisture_check',
+      observationKey: '',
       heard: '',
       safeNote: '',
     });
@@ -184,10 +184,12 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
       '',
       ['Observed ants by garage'],
       ['Office note: Call the manager.', 'Refund last invoice.'],
+      ['Office note: Parked [Next] billing note.'],
     );
     expect(completionListSplit.observations).toEqual(['Observed ants by garage']);
     expect(completionListSplit.recommendations).toEqual([]);
-    expect(completionListSplit.officeNote).toBe('Call the manager.\nRefund last invoice.');
+    expect(completionListSplit.internalRecommendations).toEqual([]);
+    expect(completionListSplit.officeNote).toBe('Call the manager.\nRefund last invoice.\nParked [Next] billing note.');
   });
 
   test('passes top-level service directly to handoffContextField so barAvailable and ownedServiceKeys apply', async () => {
@@ -274,6 +276,13 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
     expect(splitExplicitOfficeNote('Treated lanai. Office: dog loose in back.').officeNote).toBe('dog loose in back.');
     expect(splitExplicitOfficeNote('Treated patio. Dispatch: reschedule afternoon window.').officeNote).toBe('reschedule afternoon window.');
     expect(splitExplicitOfficeNote('Sprayed eaves. Tell the office that the gate latch sticks.').officeNote).toBe('the gate latch sticks.');
+    const tellPeriod = splitExplicitOfficeNote('WHAT WE DID\nTreated exterior.\n\nWHAT WE FOUND\nSaw ants. Tell the office. Customer disputed the bill.');
+    expect(tellPeriod.officeNote).toBe('Customer disputed the bill.');
+    expect(tellPeriod.customerNote).not.toMatch(/disputed|tell the office/i);
+    expect(splitExplicitOfficeNote('Saw ants\u2014Office note: two dogs loose.').officeNote).toBe('two dogs loose.');
+    const fourSection = splitExplicitOfficeNote('WHAT WE FOUND\nObserved ants.\nOffice note: call billing.\nWHAT WE DID AND WHY\nTreated perimeter.');
+    expect(fourSection.officeNote).toBe('call billing.');
+    expect(fourSection.customerNote).toContain('WHAT WE DID AND WHY\nTreated perimeter.');
     const commercial = splitExplicitOfficeNote('Treated baseboards for the office kitchen.');
     expect(commercial.hasExplicitMarker).toBe(false);
     expect(commercial.officeNote).toBe('');
@@ -283,6 +292,9 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
     const scoped = extractSpokenEstimateIntent('Treated the lawn, customer wants a quote for mosquito control.');
     expect(scoped.primary?.serviceKey).toBe('mosquito');
     expect(scoped.extras).toEqual([]);
+
+    const trailingTreatment = extractSpokenEstimateIntent('Customer wants a quote for pest control, treated the lawn.', { ownedServiceKeys: ['pest_control'] });
+    expect(trailingTreatment.primary).toBeNull();
 
     const handoff = require('../services/closeout-handoff');
     const prev = process.env.GATE_ONE_BREATH_CLOSEOUT;

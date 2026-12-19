@@ -20,7 +20,7 @@
 
 const { COMPLETION_ACCESS_CODE_RE } = require('./../services/completion-access-code');
 
-const EXPLICIT_OFFICE_MARKER_RE = /(?:^|(?<=[\s.!?,;:-]))(?:(?:office|internal|dispatch)\s*(?:notes?\s*[:\-–—]|:\s*)\s*|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch)\s*[:\-–—]\s*|tell\s+(?:the\s+)?(?:office|dispatch)(?:\s+that\b|\s*[:,\-–—]\s*|\s+)|(?:(?:office|internal|dispatch)\s+note|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch))(?:\s*[.,]\s*|\s+|$))/gi;
+const EXPLICIT_OFFICE_MARKER_RE = /(?:^|(?<=[\s.!?,;:\-–—]))(?:(?:office|internal|dispatch)\s*(?:notes?\s*[:\-–—]|:\s*)\s*|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch)\s*[:\-–—]\s*|tell\s+(?:the\s+)?(?:office|dispatch)(?:\s+that\b|\s*[:.,\-–—]\s*|\s+|$)|(?:(?:office|internal|dispatch)\s+note|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch))(?:\s*[.,]\s*|\s+|$))/gi;
 const PROSE_BEFORE_OFFICE_RE = /\b(?:the|a|an|my|our|your|their|this|that|per|from|in|on|of|see|saw|read|check|checked|left|leave|leaving|previous|prior|last|old)\s*$/i;
 
 const UNMARKED_INTERNAL_RE = /\b(?:invoices?|invoiced|billing|card\s+on\s+file|balance|refunds?|disput\w*|didn'?t\s+pay|did\s+not\s+pay|refused\s+to\s+pay|gate\s+(?:was|is)\s+(?:locked|closed|shut)|locked\s+gate|lockbox|codebox|(?:loose|aggressive|barking|mean|unfriendly)\s+dogs?|dogs?\s+(?:was|were|is|got)\s+(?:loose|out|aggressive|barking)|could(?:n'?t|\s+not)\s+get\s+in)\b/i;
@@ -31,15 +31,15 @@ const ESTIMATE_INTENT_RE = /\b(?:wants?\s+(?:an?\s+|to\s+get\s+an?\s+)?(?:[a-z&]
 
 const ESTIMATE_NEGATION_RE = /\b(?:does(?:n't|\s+not)\s+(?:want|need)|did(?:n't|\s+not)\s+(?:want|need|ask)|do(?:n't|\s+not)\s+(?:want|need|send|quote|estimate|add|create|stage)|asked\s+(?:us\s+|me\s+)?not\s+to|told\s+(?:us\s+|me\s+)?not\s+to|said\s+(?:not\s+to|no\b)|prefer(?:s|red)?\s+not\s+to|\bnot\s+to\s+(?:send|quote|estimate|add|create|stage)|no\s+(?:estimate|quote|pricing)|not\s+(?:interested|looking)|never\s+(?:send|quote|estimate)|declined|refused|skip\s+(?:the\s+)?(?:estimate|quote)|already\s+(?:has|have|had|got|received|sent|quoted|estimated|signed|approved)|previous(?:ly)?\s+(?:quoted|estimated|received|sent)|received\s+(?:an?|the)\s+(?:[a-z&]+\s+){0,2}(?:quote|estimate)|last\s+(?:visit|time|week|month|year)\s+(?:we\s+)?(?:quoted|sent|gave))\b/i;
 const LOCAL_SERVICE_NEGATION_RE = /\b(?:not|no|without|except|never|don't\s+need|do\s+not\s+need|already\s+have|skip)\s+(?:a\s+|an\s+|the\s+|any\s+|for\s+)?$/i;
-const NEGATED_CLAUSE_SPLIT_RE = /,\s*(?=(?:not|no|except|without|but\s+(?:not|no))\b)/i;
+const NEGATED_CLAUSE_SPLIT_RE = /,\s*(?=(?:not|no|except|without|but\s+(?:not|no)|(?:also\s+|then\s+|i\s+|we\s+)?(?:treated|sprayed|applied|placed|baited|swept|checked|observed|saw|found|finished|completed|cleaned|dusted|fogged|broadcast|spot[- ]treated))\b)/i;
 
 const SERVICE_MATCHERS = Object.freeze([
-  { key: 'mosquito', ownedKeys: ['mosquito', 'mosquito_misting'], label: 'Mosquito Control', observationKey: 'shaded_harborage', re: /\b(?:mosquito(?:es)?|misting|fogging)\b/i },
-  { key: 'lawn_care', ownedKeys: ['lawn_care', 'lawn'], label: 'Lawn Care', observationKey: 'stressed_turf', re: /\b(?:lawn\s*(?:care|service|treatment|fertiliz\w*|weeds?)?|turf|st\.?\s*augustine|zoysia|crabgrass|chinch\s*bugs?)\b/i },
-  { key: 'rodent', ownedKeys: ['rodent', 'rodent_bait'], label: 'Rodent Control', observationKey: 'rodent_activity', re: /\b(?:rodents?|rats?|mice|mouse|bait\s*stations?|exclusion)\b/i },
-  { key: 'termite', ownedKeys: ['termite', 'termite_bait', 'termite_foam'], label: 'Termite Control', observationKey: 'wood_moisture_check', re: /\b(?:termites?|wdo|swarmers?|mud\s*tubes?|sentricon|termidor)\b/i },
-  { key: 'tree_shrub', ownedKeys: ['tree_shrub'], label: 'Tree & Shrub', observationKey: 'stressed_shrubs_palms', re: /\b(?:trees?\s*(?:&|and)\s*shrubs?|ornamentals?|palms?|shrubs?|hedges?|ficus)\b/i },
-  { key: 'pest_control', ownedKeys: ['pest_control', 'pest'], label: 'Pest Control', observationKey: 'exterior_insect_activity', re: /\b(?:general\s+pest|pest\s+control|interior\s+pest|quarterly\s+pest)\b/i },
+  { key: 'mosquito', ownedKeys: ['mosquito', 'mosquito_misting'], label: 'Mosquito Control', re: /\b(?:mosquito(?:es)?|misting|fogging)\b/i },
+  { key: 'lawn_care', ownedKeys: ['lawn_care', 'lawn'], label: 'Lawn Care', re: /\b(?:lawn\s*(?:care|service|treatment|fertiliz\w*|weeds?)?|turf|st\.?\s*augustine|zoysia|crabgrass|chinch\s*bugs?)\b/i },
+  { key: 'rodent', ownedKeys: ['rodent', 'rodent_bait'], label: 'Rodent Control', re: /\b(?:rodents?|rats?|mice|mouse|bait\s*stations?|exclusion)\b/i },
+  { key: 'termite', ownedKeys: ['termite', 'termite_bait', 'termite_foam'], label: 'Termite Control', re: /\b(?:termites?|wdo|swarmers?|mud\s*tubes?|sentricon|termidor)\b/i },
+  { key: 'tree_shrub', ownedKeys: ['tree_shrub'], label: 'Tree & Shrub', re: /\b(?:trees?\s*(?:&|and)\s*shrubs?|ornamentals?|palms?|shrubs?|hedges?|ficus)\b/i },
+  { key: 'pest_control', ownedKeys: ['pest_control', 'pest'], label: 'Pest Control', re: /\b(?:general\s+pest|pest\s+control|interior\s+pest|quarterly\s+pest)\b/i },
 ]);
 
 const WDO_NEUTRAL_KEYS = new Set(['termite', 'other']);
@@ -64,7 +64,7 @@ function findExplicitOfficeMarker(segment) {
   return null;
 }
 
-const CUSTOMER_SECTION_HEADING_RE = /^(?:(?:what\s+we\s+(?:did|found)|what\s+to\s+expect|what['’]s\s+next|next\s+steps|recommendations|observations)\s*:?\s*$|\[(?:protocol|found|next)\](?:\s|$))/i;
+const CUSTOMER_SECTION_HEADING_RE = /^(?:(?:what\s+we\s+(?:did(?:\s+and\s+why)?|found)|what\s+to\s+expect|what['’]s\s+next)(?::(?:\s+\S.*)?|\s*)$|(?:next\s+steps|recommendations|observations)\s*:?\s*$|\[(?:protocol|found|next)\](?:\s|$))/i;
 
 function splitSegmentByMarker(segment) {
   const rest = String(segment || '').trim();
@@ -170,7 +170,7 @@ function matchSentenceServices(sentence, intentIndex, owned, seenKeys) {
     return {
       serviceKey: svc.key,
       label: svc.label,
-      observationKey: svc.observationKey,
+      observationKey: '',
       heard: neutralOnly ? '' : sentence.slice(0, 140),
       safeNote: '',
     };
@@ -311,18 +311,26 @@ function splitReportNotes(rawServiceNotes, rawObservations, rawRecommendations) 
   };
 }
 
-/** Splits explicit office markers from completion notes, observations, and recommendations without truncating extracted staff text. */
-function splitCompletionNotes(rawTechnicianNotes, rawOfficeNote, rawExtractedOfficeNote = '', rawObservations, rawRecommendations) {
+/** Splits explicit office markers from completion notes, observations, recommendations, and parked [Next] notes without truncating extracted staff text. */
+function splitCompletionNotes(rawTechnicianNotes, rawOfficeNote, rawExtractedOfficeNote = '', rawObservations, rawRecommendations, rawInternalRecommendations) {
   const extracted = typeof rawExtractedOfficeNote === 'string' ? rawExtractedOfficeNote.trim() : '';
   const split = typeof rawTechnicianNotes === 'string'
     ? splitExplicitOfficeNote(rawTechnicianNotes)
     : { hasExplicitMarker: false, customerNote: rawTechnicianNotes, officeNote: '' };
   const obs = splitReportList(rawObservations);
   const recs = splitReportList(rawRecommendations);
-  const listOffice = mergeOfficeNotes(obs.office, recs.office);
+  const internalRecs = splitReportList(rawInternalRecommendations);
+  const listOffice = mergeOfficeNotes(mergeOfficeNotes(obs.office, recs.office), internalRecs.office);
   const splitOffice = mergeOfficeNotes(mergeOfficeNotes(extracted, split.hasExplicitMarker ? split.officeNote : ''), listOffice);
   if (!split.hasExplicitMarker && !splitOffice) {
-    return { technicianNotes: rawTechnicianNotes, officeNote: rawOfficeNote, observations: rawObservations, recommendations: rawRecommendations, hasSplitOfficeNote: false };
+    return {
+      technicianNotes: rawTechnicianNotes,
+      officeNote: rawOfficeNote,
+      observations: rawObservations,
+      recommendations: rawRecommendations,
+      internalRecommendations: rawInternalRecommendations,
+      hasSplitOfficeNote: false,
+    };
   }
   const cappedManual = typeof rawOfficeNote === 'string' ? rawOfficeNote.trim().slice(0, OFFICE_NOTE_MAX_CHARS) : '';
   return {
@@ -330,6 +338,7 @@ function splitCompletionNotes(rawTechnicianNotes, rawOfficeNote, rawExtractedOff
     officeNote: mergeOfficeNotes(cappedManual, splitOffice),
     observations: obs.cleaned,
     recommendations: recs.cleaned,
+    internalRecommendations: internalRecs.cleaned,
     hasSplitOfficeNote: Boolean(splitOffice),
   };
 }
