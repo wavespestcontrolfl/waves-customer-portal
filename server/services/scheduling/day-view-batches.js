@@ -4,6 +4,7 @@
  * existing try/catch so a DB error triggers each field's own fail-safe default
  * without masquerading as empty/$0.
  */
+const { validDateOnly } = require('../../utils/date-only');
 const { etDateString } = require('../../utils/datetime-et');
 const { loadBatchLastServices } = require('../../utils/last-line-service');
 const { loadBatchHasCompletedVisit } = require('../../utils/service-normalizer');
@@ -76,9 +77,8 @@ function duesMonthKeysForDates(now, dateStrings) {
   const keys = [etDateString(now).slice(0, 7)];
   for (const raw of dateStrings || []) {
     const trimmed = String(raw || '').trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) continue;
-    const parsed = new Date(`${trimmed}T12:00:00Z`);
-    if (!Number.isNaN(parsed.getTime())) keys.push(etDateString(parsed).slice(0, 7));
+    if (!validDateOnly(trimmed)) continue;
+    keys.push(etDateString(new Date(`${trimmed}T12:00:00Z`)).slice(0, 7));
   }
   return [...new Set(keys)];
 }
