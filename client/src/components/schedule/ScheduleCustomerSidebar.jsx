@@ -14,6 +14,49 @@ import { canRescheduleVisit } from './visitActions';
 import { siblingCoverageCopy } from '../../lib/siblingInvoiceCoverage';
 import { ScheduleAccessSection } from './ScheduleAccess';
 import { OnSiteContactSection } from './OnSiteContactRow';
+import { ScheduleAppointmentNoteField, useSyncedAppointmentNote } from './ScheduleAppointmentNoteField';
+
+function SidebarContactActions({ phone, customerId, officeActions, onOpenCustomer360 }) {
+  const inRouter = useInRouterContext();
+  const c360Href = customerId ? `/admin/customers?customerId=${encodeURIComponent(customerId)}` : '';
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {phone && (
+        <a
+          href={sidebarMessagesHref(phone, customerId, officeActions)}
+          className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-12 font-medium uppercase tracking-label text-zinc-900 no-underline u-focus-ring"
+        >
+          View messages
+        </a>
+      )}
+      {officeActions && customerId && (
+        typeof onOpenCustomer360 === 'function' ? (
+          <button
+            type="button"
+            onClick={() => onOpenCustomer360(customerId)}
+            className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-12 font-medium uppercase tracking-label text-zinc-900 u-focus-ring"
+          >
+            Customer 360
+          </button>
+        ) : inRouter ? (
+          <Link
+            to={c360Href}
+            className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-12 font-medium uppercase tracking-label text-zinc-900 no-underline u-focus-ring"
+          >
+            Customer 360
+          </Link>
+        ) : (
+          <a
+            href={c360Href}
+            className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-12 font-medium uppercase tracking-label text-zinc-900 no-underline u-focus-ring"
+          >
+            Customer 360
+          </a>
+        )
+      )}
+    </div>
+  );
+}
 
 function money(value) {
   const n = Number(value || 0);
@@ -138,9 +181,9 @@ export default function ScheduleCustomerSidebar({
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [note, setNote] = useState(service?.notes || '');
+  const { note, updateNote, noteSavedAt, setNoteSavedAt, noteDirty } = useSyncedAppointmentNote(service);
   const [savingNote, setSavingNote] = useState(false);
-  const [savedNote, setSavedNote] = useState(false);
+  const savedNote = Boolean(noteSavedAt);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelScope, setCancelScope] = useState('this_only');
@@ -151,12 +194,6 @@ export default function ScheduleCustomerSidebar({
   // are office-only: their routes refuse a technician, and /admin/invoices
   // bounces one to Today.
   const officeActions = useIsStaffAdmin();
-  const inRouter = useInRouterContext();
-
-  useEffect(() => {
-    setNote(service?.notes || '');
-    setSavedNote(false);
-  }, [service?.id, service?.notes]);
 
   useEffect(() => {
     if (!service?.customerId) return;
@@ -257,8 +294,6 @@ export default function ScheduleCustomerSidebar({
   const address = addressText(c, service?.address);
   const phone = service?.customerPhone || c.phone || '';
   const email = c.email || '';
-  const noteRedacted = Boolean(service?.notesRedacted);
-  const noteDirty = !noteRedacted && (service?.notes || '') !== note;
   const customerFirstName = (service?.customerName || `${c.firstName || ''} ${c.lastName || ''}`.trim() || 'customer').split(' ')[0];
   const customerDisplayName = service?.customerName || `${c.firstName || ''} ${c.lastName || ''}`.trim() || 'Customer';
   // Legacy series rows carry recurring_pattern without is_recurring; the
@@ -287,7 +322,7 @@ export default function ScheduleCustomerSidebar({
         const json = await r.json().catch(() => ({}));
         throw new Error(json?.error || `HTTP ${r.status}`);
       }
-      setSavedNote(true);
+      setNoteSavedAt(Date.now());
       onSavedNote?.(service, note);
     } catch (err) {
       window.alert('Failed to save note: ' + err.message);
@@ -338,11 +373,7 @@ export default function ScheduleCustomerSidebar({
 
   return createPortal(
     <div className="fixed inset-0 z-[1000] pointer-events-none font-sans">
-      <div
-        aria-hidden="true"
-        onClick={onClose}
-        className="pointer-events-auto fixed inset-0 bg-black/10"
-      />
+      <div aria-hidden="true" onClick={onClose} className="pointer-events-auto fixed inset-0 bg-black/10" />
       <aside
         className="pointer-events-auto fixed right-0 top-0 h-[100dvh] max-h-[100dvh] w-full max-w-[430px] bg-white shadow-2xl border-l border-hairline border-zinc-200 overflow-y-auto box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
         aria-label="Appointment details"
@@ -440,41 +471,7 @@ export default function ScheduleCustomerSidebar({
                 <a href={`mailto:${email}`} className="text-14 text-zinc-900 hover:underline break-words">{email}</a>
               </div>
             )}
-            <div className="flex flex-wrap items-center gap-2">
-              {phone && (
-                <a
-                  href={sidebarMessagesHref(phone, service.customerId, officeActions)}
-                  className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-12 font-medium uppercase tracking-label text-zinc-900 no-underline u-focus-ring"
-                >
-                  View messages
-                </a>
-              )}
-              {officeActions && service.customerId && (
-                typeof onOpenCustomer360 === 'function' ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenCustomer360(service.customerId)}
-                    className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-12 font-medium uppercase tracking-label text-zinc-900 u-focus-ring"
-                  >
-                    Customer 360
-                  </button>
-                ) : inRouter ? (
-                  <Link
-                    to={`/admin/customers?customerId=${encodeURIComponent(service.customerId)}`}
-                    className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-12 font-medium uppercase tracking-label text-zinc-900 no-underline u-focus-ring"
-                  >
-                    Customer 360
-                  </Link>
-                ) : (
-                  <a
-                    href={`/admin/customers?customerId=${encodeURIComponent(service.customerId)}`}
-                    className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-12 font-medium uppercase tracking-label text-zinc-900 no-underline u-focus-ring"
-                  >
-                    Customer 360
-                  </a>
-                )
-              )}
-            </div>
+            <SidebarContactActions phone={phone} customerId={service.customerId} officeActions={officeActions} onOpenCustomer360={onOpenCustomer360} />
           </div>
 
           <Section title="Appointment">
@@ -556,20 +553,15 @@ export default function ScheduleCustomerSidebar({
           </Section>
 
           <Section title="Client notes">
-            <textarea
+            <ScheduleAppointmentNoteField
               value={note}
-              onChange={(e) => { if (!noteRedacted) { setNote(e.target.value); setSavedNote(false); } }}
-              readOnly={noteRedacted}
-              disabled={noteRedacted}
+              service={service}
+              onChange={updateNote}
               placeholder="Add a note"
               rows={4}
               className="w-full rounded-sm border-hairline border-zinc-300 bg-white px-3 py-2 text-14 text-zinc-900 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900 disabled:opacity-60"
+              hintClassName="mt-1 text-12 text-ink-tertiary"
             />
-            {noteRedacted && (
-              <div className="mt-1 text-12 text-ink-tertiary">
-                Access codes in this note are hidden outside the visit window.
-              </div>
-            )}
             <div className="mt-2 flex items-center justify-between gap-3">
               <span className="text-12 text-ink-tertiary">
                 {savedNote ? 'Saved' : noteDirty ? 'Unsaved changes' : ''}

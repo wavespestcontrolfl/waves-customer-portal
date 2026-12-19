@@ -5,15 +5,9 @@ const { compilePropertyAlerts } = require('../nextstop-alerts');
 const { loadBatchLastServices } = require('../../utils/last-line-service');
 const { loadBatchHasCompletedVisit } = require('../../utils/service-normalizer');
 const {
-  isTechnicianRequest,
-  technicianMayReadVisitAccessCodes,
-  visitHasDirectPremiseStamp,
-  loadTechHomesByCustomerIds,
-  loadTechPrimaryAccessIds,
-  recheckTechFeedAccessRows,
-  redactFreeTextAccessCodes,
-  collectStoredAccessCodes,
-  stripAccessCodePrefs,
+  isTechnicianRequest, technicianMayReadVisitAccessCodes, visitHasDirectPremiseStamp,
+  loadTechHomesByCustomerIds, loadTechPrimaryAccessIds, recheckTechFeedAccessRows,
+  redactFreeTextAccessCodes, collectStoredAccessCodes, stripAccessCodePrefs,
 } = require('../technician-visit-scope');
 
 const REDACTED_MARKER_RE = /\[redacted\]/i;
@@ -23,15 +17,17 @@ const SECONDARY_ACCESS_FIELDS = [
   'side_gate_access', 'parking_notes', 'access_notes', 'special_instructions',
 ];
 
-function asString(val) {
-  return val == null ? '' : String(val);
-}
+const asString = (val) => (val == null ? '' : String(val));
 
 function serializeScheduleRowNotes(req, allowTechVisitWindow, rawNotes, knownCodes = null) {
   const raw = asString(rawNotes);
   const safe = allowTechVisitWindow ? raw : asString(redactFreeTextAccessCodes(raw, knownCodes));
-  const notesRedacted = isTechnicianRequest(req) && !allowTechVisitWindow && safe !== raw;
-  return { notes: safe, notesRedacted };
+  return { notes: safe, notesRedacted: isTechnicianRequest(req) && !allowTechVisitWindow && safe !== raw };
+}
+
+function toScheduleRowNoteSpread(req, allowTechVisitWindow, rawNotes, knownCodes = null) {
+  const out = serializeScheduleRowNotes(req, allowTechVisitWindow, rawNotes, knownCodes);
+  return out.notesRedacted ? { notes: out.notes, notesRedacted: true } : { notes: out.notes };
 }
 
 async function loadVisitKnownCodes(conn, visit) {
@@ -69,15 +65,20 @@ async function assertSafeScheduleNoteWrite(conn, req, lockedRow, incomingNotes, 
   throw makeRedactedNoteError();
 }
 
+async function applySafeUpdateDetailsNoteInTrx(trx, req, serviceId, updates) {
+  if (!updates || updates.notes === undefined) return;
+  const lockedNoteRow = await trx('scheduled_services').where({ id: serviceId }).forUpdate()
+    .first('id', 'customer_id', 'property_id', 'scheduled_date', 'window_start', 'status', 'technician_id', 'notes');
+  const noteCheck = await assertSafeScheduleNoteWrite(trx, req, lockedNoteRow, updates.notes, {
+    mode: 'update_details', notesChanged: req.body?.notesChanged === true,
+  });
+  if (noteCheck.skip) delete updates.notes;
+}
+
 function mergeSecondaryOverridePrefs(visit, primary, ovRow) {
   const explicitOverrides = PropertyPrefsStore.hydrateJsonFields(ovRow.overrides || {});
   const base = primary ? { ...primary } : { customer_id: visit.customer_id };
-  const prefs = {
-    ...base,
-    ...explicitOverrides,
-    contact_preference: primary?.contact_preference ?? null,
-    updated_at: ovRow.updated_at || primary?.updated_at || null,
-  };
+  const prefs = { ...base, ...explicitOverrides, contact_preference: primary?.contact_preference ?? null, updated_at: ovRow.updated_at || primary?.updated_at || null };
   return { prefs, isSecondary: true, explicitOverrides };
 }
 
@@ -91,8 +92,7 @@ function buildEffectivePrefsEntry(visit, primaryByCustomer, homesByCustomer, ove
   if (!match) return { prefs: null, isSecondary: false, explicitOverrides: null };
   if (homes.length <= 1 || match.is_primary) return { prefs: primary, isSecondary: false, explicitOverrides: null };
   const ovRow = overrideByProperty.get(`${cid}:${pid}`);
-  if (!ovRow) return { prefs: primary, isSecondary: true, explicitOverrides: null };
-  return mergeSecondaryOverridePrefs(visit, primary, ovRow);
+  return ovRow ? mergeSecondaryOverridePrefs(visit, primary, ovRow) : { prefs: primary, isSecondary: true, explicitOverrides: null };
 }
 
 function applySecondaryWindowOverrides(alertPrefs, effectivePrefs, allowTechPrimaryPrefs, allowTechVisitWindow) {
@@ -100,9 +100,7 @@ function applySecondaryWindowOverrides(alertPrefs, effectivePrefs, allowTechPrim
   if (!eligible || !effectivePrefs.explicitOverrides || !alertPrefs) return alertPrefs;
   const copy = { ...alertPrefs };
   for (const field of SECONDARY_ACCESS_FIELDS) {
-    if (Object.prototype.hasOwnProperty.call(effectivePrefs.explicitOverrides, field)) {
-      copy[field] = effectivePrefs.explicitOverrides[field];
-    }
+    if (Object.prototype.hasOwnProperty.call(effectivePrefs.explicitOverrides, field)) copy[field] = effectivePrefs.explicitOverrides[field];
   }
   return copy;
 }
@@ -129,31 +127,19 @@ function indexHomeRows(homeRows) {
   return homesByCustomer;
 }
 
-function failClosedForTech(isTech) {
-  return (err) => {
-    if (isTech) throw err;
-    return [];
-  };
-}
+const failClosedForTech = (isTech) => (err) => { if (isTech) throw err; return []; };
 
 async function loadBatchedWeekPrefInputs(conn, allServices, isTech) {
   const customerIds = [...new Set(allServices.map((s) => s.customer_id).filter(Boolean))];
   const hasProps = allServices.some((s) => Boolean(s.property_id));
   if (!customerIds.length) {
-    return {
-      primaryByCustomer: new Map(), homesByCustomer: new Map(), overrideByProperty: new Map(),
-      allOverridesByCustomer: new Map(), completedCustomers: new Set(),
-    };
+    return { primaryByCustomer: new Map(), homesByCustomer: new Map(), overrideByProperty: new Map(), allOverridesByCustomer: new Map(), completedCustomers: new Set() };
   }
   const onSourceError = failClosedForTech(isTech);
   const [primaryRows, homeRows, overrideRows, lastBatch] = await Promise.all([
     conn('property_preferences').whereIn('customer_id', customerIds).select('*').catch(onSourceError),
-    hasProps
-      ? conn('customer_properties').whereIn('customer_id', customerIds).where({ active: true }).select('id', 'customer_id', 'is_primary').catch(onSourceError)
-      : Promise.resolve([]),
-    (hasProps || isTech)
-      ? conn('property_preference_overrides').whereIn('customer_id', customerIds).select('customer_id', 'property_id', 'overrides', 'updated_at').catch(onSourceError)
-      : Promise.resolve([]),
+    hasProps ? conn('customer_properties').whereIn('customer_id', customerIds).where({ active: true }).select('id', 'customer_id', 'is_primary').catch(onSourceError) : Promise.resolve([]),
+    (hasProps || isTech) ? conn('property_preference_overrides').whereIn('customer_id', customerIds).select('customer_id', 'property_id', 'overrides', 'updated_at').catch(onSourceError) : Promise.resolve([]),
     loadBatchLastServices(conn, allServices).catch(() => ({ customersWithCompletedRecord: new Set() })),
   ]);
   const withoutRecord = customerIds.filter((id) => !lastBatch.customersWithCompletedRecord.has(String(id)));
@@ -177,15 +163,11 @@ function buildTechKnownCodes(visit, prefs, primaryByCustomer, allOverridesByCust
   return [...set];
 }
 
-function preservedBillingAlerts(alerts) {
-  if (!Array.isArray(alerts)) return [];
-  return alerts.filter((a) => a && BILLING_FEED_ALERT_TYPES.has(a.type));
-}
+const preservedBillingAlerts = (alerts) => (Array.isArray(alerts) ? alerts.filter((a) => a && BILLING_FEED_ALERT_TYPES.has(a.type)) : []);
 
 function neighborhoodAllowedForRow(isTech, allowWindow, allowPrimary, visitForWindow, sourceEstimateId) {
   if (!isTech) return true;
-  if (!allowWindow) return false;
-  return visitHasDirectPremiseStamp(visitForWindow) || !sourceEstimateId || allowPrimary;
+  return Boolean(allowWindow && (visitHasDirectPremiseStamp(visitForWindow) || !sourceEstimateId || allowPrimary));
 }
 
 function enrichSingleWeekRow(row, s, ctx) {
@@ -197,8 +179,7 @@ function enrichSingleWeekRow(row, s, ctx) {
   const allowNeighborhood = neighborhoodAllowedForRow(ctx.isTech, allowWindow, allowPrimary, visitForWindow, s.source_estimate_id);
   const neighborhoodGate = allowNeighborhood ? (ctx.gateCtx.neighborhoodGateByVisit.get(s.id) || null) : null;
   const neighborhoodActions = Boolean(allowNeighborhood && ctx.gateCtx.gateActionVisits.has(s.id));
-  const basePrefs = allowPrimary ? effective.prefs : stripAccessCodePrefs(effective.prefs, knownCodes);
-  const alertPrefs = applySecondaryWindowOverrides(basePrefs, effective, allowPrimary, allowWindow);
+  const alertPrefs = applySecondaryWindowOverrides(allowPrimary ? effective.prefs : stripAccessCodePrefs(effective.prefs, knownCodes), effective, allowPrimary, allowWindow);
   const rawNotes = asString(s.notes);
   const cleanedNotes = rawNotes.trim();
   const noteOut = serializeScheduleRowNotes(ctx.req, allowWindow, rawNotes, knownCodes);
@@ -207,24 +188,12 @@ function enrichSingleWeekRow(row, s, ctx) {
   row.notes = noteOut.notes;
   if (noteOut.notesRedacted) row.notesRedacted = true;
   row.propertyAlerts = [
-    ...compilePropertyAlerts({
-      prefs: alertPrefs,
-      notes: allowWindow ? cleanedNotes : redactFreeTextAccessCodes(cleanedNotes, knownCodes),
-      genuinelyNew,
-      servicePreferences: s.service_preferences,
-      normalizedServiceType: normalizedType,
-      neighborhoodGate,
-      neighborhoodActions,
-    }),
+    ...compilePropertyAlerts({ prefs: alertPrefs, notes: allowWindow ? cleanedNotes : redactFreeTextAccessCodes(cleanedNotes, knownCodes), genuinelyNew, servicePreferences: s.service_preferences, normalizedServiceType: normalizedType, neighborhoodGate, neighborhoodActions }),
     ...preservedBillingAlerts(row.propertyAlerts),
   ];
   if (neighborhoodActions) row.neighborhoodGateActions = true;
   if (!ctx.isTech) return null;
-  return {
-    visit: visitForWindow, row, prefs: effective.prefs, knownCodes, rawNotes, cleanedNotes,
-    genuinelyNew, normalizedType, servicePreferences: s.service_preferences,
-    neighborhoodGate, neighborhoodActions, hadWindow: allowWindow, hadPrimary: allowPrimary,
-  };
+  return { visit: visitForWindow, row, prefs: effective.prefs, knownCodes, rawNotes, cleanedNotes, genuinelyNew, normalizedType, servicePreferences: s.service_preferences, neighborhoodGate, neighborhoodActions, hadWindow: allowWindow, hadPrimary: allowPrimary };
 }
 
 function withCustomerPrimaryAddress(visit, raw) {
@@ -257,8 +226,7 @@ async function attachWeekNotesAndPropertyAlerts({ conn, req, allServices, weekGa
   const techCandidates = [];
   for (const row of days.flatMap((d) => d.services)) {
     const s = rawById.get(row.id);
-    if (!s) continue;
-    const cand = enrichSingleWeekRow(row, s, ctx);
+    const cand = s ? enrichSingleWeekRow(row, s, ctx) : null;
     if (cand) techCandidates.push(cand);
   }
   return techCandidates;
@@ -269,10 +237,7 @@ function pruneDroppedWeekDays(days, droppedIds) {
     day.services = day.services.filter((s) => !droppedIds.has(s.id));
     day.count = day.services.length;
     const zones = {};
-    for (const s of day.services) {
-      const z = s.zone || 'unknown';
-      zones[z] = (zones[z] || 1 - 1) + 1;
-    }
+    for (const s of day.services) { const z = s.zone || 'unknown'; zones[z] = (zones[z] || 0) + 1; }
     day.zones = zones;
   }
 }
@@ -284,21 +249,10 @@ async function recheckTechWeekNotesAndAlerts(conn, req, days, candidates) {
     const safeCleaned = lostWindow ? redactFreeTextAccessCodes(c.cleanedNotes, knownCodes) : c.cleanedNotes;
     const keepNeighborhood = !lostWindow && (visitHasDirectPremiseStamp(c.visit) || !c.visit.source_estimate_id || !lostPrimary);
     c.row.propertyAlerts = [
-      ...compilePropertyAlerts({
-        prefs: stripAccessCodePrefs(c.prefs, knownCodes),
-        notes: safeCleaned,
-        genuinelyNew: c.genuinelyNew,
-        servicePreferences: c.servicePreferences,
-        normalizedServiceType: c.normalizedType,
-        neighborhoodGate: keepNeighborhood ? c.neighborhoodGate : null,
-        neighborhoodActions: keepNeighborhood && c.neighborhoodActions,
-      }),
+      ...compilePropertyAlerts({ prefs: stripAccessCodePrefs(c.prefs, knownCodes), notes: safeCleaned, genuinelyNew: c.genuinelyNew, servicePreferences: c.servicePreferences, normalizedServiceType: c.normalizedType, neighborhoodGate: keepNeighborhood ? c.neighborhoodGate : null, neighborhoodActions: keepNeighborhood && c.neighborhoodActions }),
       ...preservedBillingAlerts(c.row.propertyAlerts),
     ];
-    if (!keepNeighborhood) {
-      delete c.row.neighborhoodGateActions;
-      delete c.row.gateGuidance;
-    }
+    if (!keepNeighborhood) { delete c.row.neighborhoodGateActions; delete c.row.gateGuidance; }
     if (lostWindow) {
       const noteOut = serializeScheduleRowNotes(req, false, c.rawNotes, knownCodes);
       c.row.notes = noteOut.notes;
@@ -309,8 +263,6 @@ async function recheckTechWeekNotesAndAlerts(conn, req, days, candidates) {
 }
 
 module.exports = {
-  serializeScheduleRowNotes,
-  assertSafeScheduleNoteWrite,
-  attachWeekNotesAndPropertyAlerts,
-  recheckTechWeekNotesAndAlerts,
+  serializeScheduleRowNotes, toScheduleRowNoteSpread, assertSafeScheduleNoteWrite,
+  applySafeUpdateDetailsNoteInTrx, attachWeekNotesAndPropertyAlerts, recheckTechWeekNotesAndAlerts,
 };
