@@ -223,6 +223,15 @@ postgres('zelle-parked-review against migrated PostgreSQL', () => {
       description: 'Prepaid service visit',
       metadata: JSON.stringify({ invoice_id: paidInv.id, method: 'zelle' }),
     });
+    // Old prepayment received 20 days earlier (payment_recorded_at) but applied
+    // on Nov 21 (paid_at) -> MUST be excluded from Nov 21 ±7d window!
+    await seedInvoice(cust.id, {
+      total: '100.00',
+      status: 'paid',
+      payment_method: 'zelle',
+      payment_recorded_at: parseETDateTime('2026-11-01T15:00'),
+      paid_at: parseETDateTime('2026-11-21T18:04'),
+    });
     // Payer-billed (HOA) Zelle invoice -> excluded from homeowner payment hints!
     await seedInvoice(cust.id, {
       total: '100.00',

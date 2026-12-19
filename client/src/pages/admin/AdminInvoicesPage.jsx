@@ -1121,6 +1121,7 @@ export default function AdminInvoicesPage() {
   // Bumped when something outside InvoiceList settles an invoice (the Zelle
   // notice card or paper check modal) so the list refetches instead of showing it still open.
   const [listRefreshKey, setListRefreshKey] = useState(0);
+  const [noticesRefreshKey, setNoticesRefreshKey] = useState(0);
   const [checkModalOpen, setCheckModalOpen] = useState(false);
   const loadStats = useCallback(async () => {
     const request = ++statsRequestRef.current;
@@ -1133,6 +1134,9 @@ export default function AdminInvoicesPage() {
     setStatsError(!s);
     setStatsLoading(false);
   }, []);
+  const handleInvoiceRefresh = useCallback(() => { loadStats(); setNoticesRefreshKey((k) => k + 1); }, [loadStats]);
+  const handleZelleRefresh = useCallback(() => { loadStats(); setListRefreshKey((k) => k + 1); }, [loadStats]);
+  const handleDepositRefresh = useCallback(() => { loadStats(); setListRefreshKey((k) => k + 1); setNoticesRefreshKey((k) => k + 1); }, [loadStats]);
   useEffect(() => {
     loadStats();
   }, [loadStats]);
@@ -1230,31 +1234,19 @@ export default function AdminInvoicesPage() {
         </ActionFeedback>
       )}
       {tab === "list" && (
-        <ZelleNoticesCard
-          showToast={showToast}
-          onRefresh={() => {
-            loadStats();
-            setListRefreshKey((k) => k + 1);
-          }}
-          isMobile={isMobile}
-        />
+        <ZelleNoticesCard showToast={showToast} refreshKey={noticesRefreshKey} onRefresh={handleZelleRefresh} isMobile={isMobile} />
       )}
       {tab === "list" && (
         <CheckDepositsSection
-          adminFetch={adminFetch}
-          adminUpload={adminUpload}
-          showToast={showToast}
-          refreshKey={listRefreshKey}
-          modalOpen={checkModalOpen}
-          onCloseModal={() => setCheckModalOpen(false)}
-          onRefresh={() => { loadStats(); setListRefreshKey((k) => k + 1); }}
-          isMobile={isMobile}
+          adminFetch={adminFetch} adminUpload={adminUpload} showToast={showToast}
+          refreshKey={listRefreshKey} modalOpen={checkModalOpen}
+          onCloseModal={() => setCheckModalOpen(false)} onRefresh={handleDepositRefresh} isMobile={isMobile}
         />
       )}
       {tab === "list" && (
         <InvoiceList
           showToast={showToast}
-          onRefresh={loadStats}
+          onRefresh={handleInvoiceRefresh}
           refreshKey={listRefreshKey}
           onEdit={(inv) => {
             setEditInvoice(inv);
@@ -1423,10 +1415,24 @@ export function noticeEffectiveReasonLabel(n = {}, liveCandidates = []) {
   const hasExact = Array.isArray(liveCandidates)
     ? liveCandidates.some((c) => c?.exact_amount)
     : Number(liveCandidates) > 0;
-  if (!hasExact && Number(n?.stale_candidates_filtered) > 0 && STALE_EMPTY_REASON_OVERRIDES.has(n?.park_reason)) {
+  if (!hasExact && STALE_EMPTY_REASON_OVERRIDES.has(n?.park_reason)) {
     return "Saved matches no longer qualify";
   }
+  if (hasExact && n?.park_reason === "no_match") {
+    return "Review matching invoice";
+  }
   return NOTICE_REASON_LABELS[n.park_reason] || n.park_reason || "Needs review";
+}
+
+export function pruneNoticeChoices(prevChoice = {}, nextNotices = []) {
+  const next = {};
+  for (const n of Array.isArray(nextNotices) ? nextNotices : []) {
+    const picked = prevChoice?.[n.id];
+    if (picked && Array.isArray(n.candidates) && n.candidates.some((c) => c.invoice_id === picked)) {
+      next[n.id] = picked;
+    }
+  }
+  return next;
 }
 
 export function noticeEmptyCandidatesText(n = {}) {
@@ -1509,7 +1515,7 @@ function noticeAmount(n) {
     ? "—"
     : `$${(n.amount_cents / 100).toFixed(2)}`;
 }
-function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
+function ZelleNoticesCard({ showToast, onRefresh, isMobile, refreshKey = 0 }) {
   const busyRef = useRef(false);
   const [notices, setNotices] = useState([]);
   const [choice, setChoice] = useState({});
@@ -1524,7 +1530,9 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
       const data = await adminFetch(
         "/admin/invoices/payment-notices?status=parked&limit=100",
       );
-      setNotices(Array.isArray(data?.notices) ? data.notices : []);
+      const next = Array.isArray(data?.notices) ? data.notices : [];
+      setNotices(next);
+      setChoice((prev) => pruneNoticeChoices(prev, next));
       setError("");
     } catch (err) {
       // 404 = the lane's routes are not deployed yet; stay hidden quietly.
@@ -1535,7 +1543,7 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
   }, []);
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, refreshKey]);
   if (!notices.length && !error) return null;
   const apply = async (n) => {
     if (busyRef.current) return;

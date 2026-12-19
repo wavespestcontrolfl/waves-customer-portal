@@ -26,6 +26,7 @@ import {
   noticeSelectionHint,
   orderNoticeCandidates,
   persistedSendDisposition,
+  pruneNoticeChoices,
   selectedNoticeInvoiceId,
   sendErrorMessage,
   resendConflictMessage,
@@ -89,13 +90,18 @@ describe("AdminInvoicesPage Zelle notice candidates", () => {
     expect(noticeMemoLine({ source: "capitalone_zelle", memo: null, email_subject: "Someone sent you money with Zelle" })).toBe("Email: Someone sent you money with Zelle");
   });
 
-  it("replaces stale open-match badges and empty copy once live filtering removes all disqualified exact candidates", () => {
+  it("derives stale/live reason badges from current exact-amount eligibility and prunes invalid selections on reload", () => {
     expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 2 }, [])).toBe("Saved matches no longer qualify");
-    expect(noticeEffectiveReasonLabel({ park_reason: "multiple_matches", stale_candidates_filtered: 1 }, [near])).toBe("Saved matches no longer qualify");
+    expect(noticeEffectiveReasonLabel({ park_reason: "multiple_matches", stale_candidates_filtered: 0 }, [near])).toBe("Saved matches no longer qualify");
+    expect(noticeEffectiveReasonLabel({ park_reason: "no_match", stale_candidates_filtered: 0 }, [exact])).toBe("Review matching invoice");
     expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 1 }, [exact])).toBe("Amount matches, name does not");
     expect(noticeEffectiveReasonLabel({ park_reason: "stale_notice", stale_candidates_filtered: 2 }, [])).toBe("Too old to record on its own");
     expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 2 })).toContain("no longer qualify for Apply");
     expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 0 })).toContain("No candidate invoices");
+    expect(pruneNoticeChoices({ n1: "inv-gone", n2: "inv-ok" }, [
+      { id: "n1", candidates: [] },
+      { id: "n2", candidates: [{ invoice_id: "inv-ok" }] },
+    ])).toEqual({ n2: "inv-ok" });
   });
 
   it("formats factual recent-paid-Zelle hints without guessing tip and escalates open balances, competing transfers, and ambiguity", () => {

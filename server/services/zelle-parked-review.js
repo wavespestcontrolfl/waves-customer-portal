@@ -112,8 +112,8 @@ async function loadUnlinkedPaidZelleInvoices(minEtDay, maxEtDay, { database = db
     .whereRaw("LOWER(COALESCE(i.payment_method, '')) = 'zelle'")
     .whereNull('i.payer_id')
     .whereNull('i.payer_statement_id')
-    .whereNotNull('i.paid_at')
-    .whereRaw("(i.paid_at AT TIME ZONE 'America/New_York')::date BETWEEN ?::date AND ?::date", [minEtDay, maxEtDay])
+    .whereRaw('COALESCE(i.payment_recorded_at, i.paid_at) IS NOT NULL')
+    .whereRaw("(COALESCE(i.payment_recorded_at, i.paid_at) AT TIME ZONE 'America/New_York')::date BETWEEN ?::date AND ?::date", [minEtDay, maxEtDay])
     .whereNotExists(function noClaimedOrAppliedNoticeLink() {
       this.select(database.raw('1')).from('inbound_payment_notices as ipn')
         .whereRaw('ipn.matched_invoice_id = i.id').whereIn('ipn.status', ['applied', 'auto_applied', 'processing']);
@@ -126,14 +126,14 @@ async function loadUnlinkedPaidZelleInvoices(minEtDay, maxEtDay, { database = db
     })
     .orderBy([{ column: 'i.paid_at', order: 'desc' }, { column: 'i.id', order: 'asc' }])
     .select(
-      'i.id', 'i.invoice_number', 'i.customer_id', 'i.total', 'i.credit_applied', 'i.amount_paid', 'i.paid_at',
-      database.raw("(i.paid_at AT TIME ZONE 'America/New_York')::date::text as paid_et_day"),
+      'i.id', 'i.invoice_number', 'i.customer_id', 'i.total', 'i.credit_applied', 'i.amount_paid', 'i.paid_at', 'i.payment_recorded_at',
+      database.raw("(COALESCE(i.payment_recorded_at, i.paid_at) AT TIME ZONE 'America/New_York')::date::text as paid_et_day"),
       'c.first_name as customer_first_name', 'c.last_name as customer_last_name',
     );
   return rows.map((row) => ({
     ...row,
     paid_cents: Math.round(invoiceAmountDue(row) * 100),
-    paid_et_day: parseEtCalendarDay(row.paid_et_day || row.paid_at),
+    paid_et_day: parseEtCalendarDay(row.paid_et_day || row.payment_recorded_at || row.paid_at),
   })).filter((row) => row.paid_cents > 0 && row.paid_et_day);
 }
 
