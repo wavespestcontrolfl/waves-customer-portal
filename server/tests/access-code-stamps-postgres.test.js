@@ -222,11 +222,23 @@ describePg('Wave 4B access-code receipt verification stamps (PostgreSQL)', () =>
       expect(r2Call.verified_at).not.toBeNull();
 
       // Tick 3: warm tick -> stamps match -> verified_at is untouched (no UPDATE needed), zero LLM reads.
+      // Backdate verified_at by 1 hour inside the same transaction so PG now() (tx-constant) differs from the sentinel.
+      await trx.raw(
+        `UPDATE data_hygiene_source_extractions SET verified_at = now() - interval '1 hour' WHERE id IN (?, ?)`,
+        [r1Email.id, r1Call.id],
+      );
+      const sentinelEmail = await trx('data_hygiene_source_extractions').where({ id: r1Email.id }).first();
+      const sentinelCall = await trx('data_hygiene_source_extractions').where({ id: r1Call.id }).first();
+      expect(new Date(sentinelEmail.verified_at).getTime()).toBeLessThan(new Date(r2Email.verified_at).getTime());
+      expect(new Date(sentinelCall.verified_at).getTime()).toBeLessThan(new Date(r2Call.verified_at).getTime());
+
       const t3 = await runPasses(trx, { readEmail, readCall });
       expect(t3.emails.scanned).toBe(0);
       expect(t3.calls.scanned).toBe(0);
       const r3Email = await trx('data_hygiene_source_extractions').where({ id: r1Email.id }).first();
-      expect(new Date(r3Email.verified_at).getTime()).toBe(new Date(r2Email.verified_at).getTime());
+      const r3Call = await trx('data_hygiene_source_extractions').where({ id: r1Call.id }).first();
+      expect(new Date(r3Email.verified_at).getTime()).toBe(new Date(sentinelEmail.verified_at).getTime());
+      expect(new Date(r3Call.verified_at).getTime()).toBe(new Date(sentinelCall.verified_at).getTime());
     });
   });
 
