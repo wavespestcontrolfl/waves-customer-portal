@@ -724,7 +724,10 @@ router.get('/payment-notices', requireAdmin, async (req, res, next) => {
     if (emailIds.length) {
       for (const e of await db('emails').whereIn('id', emailIds).select('id', 'subject')) subjects.set(String(e.id), e.subject || null);
     }
-    res.json({ notices: rows.map((r) => (r.email_id ? { ...r, email_subject: subjects.get(String(r.email_id)) || null } : r)) });
+    const withSubjects = rows.map((r) => (r.email_id ? { ...r, email_subject: subjects.get(String(r.email_id)) || null } : r));
+    const { enrichParkedNotices } = require('../services/zelle-parked-review');
+    const notices = await enrichParkedNotices(withSubjects, { database: db });
+    res.json({ notices });
   } catch (err) { next(err); }
 });
 
