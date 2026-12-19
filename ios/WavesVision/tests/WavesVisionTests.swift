@@ -320,4 +320,41 @@ final class WavesVisionTests: XCTestCase {
         await task.value
         XCTAssertTrue(engine.stops.isEmpty, "In-flight refresh must not repopulate stops after signOut()")
     }
+
+    @MainActor
+    func testYardFindingIgnoresOtherStopDraftAndStopSwitchClearsGateCodes() async {
+        var sentLeadNote: String?
+        let api = makeStubAPI { req in
+            if (req.url?.path ?? "").hasSuffix("/tech/field-lead") {
+                if let stream = req.httpBodyStream {
+                    stream.open(); defer { stream.close() }
+                    var buf = [UInt8](repeating: 0, count: 4096)
+                    let n = stream.read(&buf, maxLength: buf.count)
+                    if n > 0, let obj = try? JSONSerialization.jsonObject(with: Data(buf.prefix(n))) as? [String: Any] {
+                        sentLeadNote = obj["notes"] as? String
+                    }
+                } else if let data = req.httpBody, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    sentLeadNote = obj["notes"] as? String
+                }
+                return (200, ["success": true])
+            }
+            return (200, ["accessCodes": [["kind": "gate", "code": "#1111"]]])
+        }
+        let engine = GlassesEngine(api: api)
+        engine.stops = [
+            VisionStop(id: "stop-a", customerId: "c1", customerName: "Stop A", address: "100 Main St", city: "Sarasota", serviceType: "Pest", status: "scheduled"),
+            VisionStop(id: "stop-b", customerId: "c2", customerName: "Stop B", address: "200 Oak Ave", city: "Sarasota", serviceType: "Pest", status: "scheduled"),
+        ]
+        engine.setDraftNoteForTesting("Stop A severe chinch bugs", stopId: "stop-a")
+        engine.visualGateCodes = ["Gate: #1111"]
+        let beforeClear = engine.displayClearCount
+        engine.launchNextStopGPS()
+
+        XCTAssertEqual(engine.activeStopIndex, 1)
+        XCTAssertTrue(engine.visualGateCodes.isEmpty, "Gate codes from stop A must clear on advancing to stop B")
+        XCTAssertGreaterThan(engine.displayClearCount, beforeClear, "HUD must clear when advancing stops")
+
+        await engine.stageYardFinding()
+        XCTAssertNotEqual(sentLeadNote, "Stop A severe chinch bugs", "Stop A draft note must never leak into Stop B field lead")
+    }
 }

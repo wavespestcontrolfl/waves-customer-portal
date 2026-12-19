@@ -56,10 +56,11 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
     private var recorder: AVAudioRecorder?
     private var voiceTimer, clipTimer: Timer?
     private var voiceStartAt: Date?
-    private var recordingClipStopId: String?
+    private var recordingClipStopId, draftStopId: String?
     private var recordingClipRole = "perimeter"
     private var recordingVoiceStop: (id: String, customerId: String?, customerName: String)?
     private var sessionGeneration = 0
+    private var selectedDeviceId: DeviceIdentifier?
     private var activeSession: DeviceSession?
     private var activeCamera: Camera?
     private var activeDisplay: Display?
@@ -107,7 +108,8 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
             deviceName = model == .metaRayBanDisplay ? "Mock Meta Ray-Ban Display"
                 : model == .oakleyMetaVanguard ? "Mock Oakley Meta Vanguard" : "Mock Oakley Meta HSTN"
             isConnected = true; batteryPercent = 92
-            activeSession = nil; activeCamera = nil; activeDisplay = nil
+            resetSession()
+            selectedDeviceId = Wearables.shared.devices.last
             if hasDisplay { try? ensureDisplaySession() }
             statusLine = "Simulated \(deviceName) ready."
         } catch { statusLine = "Mock device error: \(error.localizedDescription)" }
@@ -119,8 +121,9 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
             for await ids in Wearables.shared.devicesStream() {
                 let devices = ids.compactMap { Wearables.shared.deviceForIdentifier($0) }
                 guard let chosen = devices.first(where: { $0.linkState == .connected }) ?? devices.first else {
-                    isConnected = false; deviceName = "No glasses paired"; activeDisplay = nil; continue
+                    isConnected = false; deviceName = "No glasses paired"; selectedDeviceId = nil; resetSession(); continue
                 }
+                if selectedDeviceId != chosen.identifier { selectedDeviceId = chosen.identifier; resetSession() }
                 deviceName = chosen.name.isEmpty ? "Meta glasses" : chosen.name
                 isConnected = chosen.linkState == .connected; hasDisplay = chosen.supportsDisplay()
                 batteryPercent = chosen.batteryLevel.flatMap { $0 > 0 ? $0 : nil }
@@ -130,31 +133,43 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
         }
     }
 
-    private func ensureSession() throws -> (DeviceSession, Bool) {
+    private func resetSession() { activeSession = nil; activeCamera = nil; activeDisplay = nil }
+
+    private func preferredDeviceId() -> DeviceIdentifier? {
+        let all = Wearables.shared.devices
+        if let sel = selectedDeviceId, all.contains(sel) { return sel }
+        return all.first(where: { Wearables.shared.deviceForIdentifier($0)?.linkState == .connected }) ?? all.first
+    }
+
+    private func prepareSession() throws -> (DeviceSession, Bool) {
         if let existing = activeSession { return (existing, false) }
-        guard isSDKConfigured, let id = Wearables.shared.devices.first else {
+        guard isSDKConfigured, let id = preferredDeviceId() else {
             throw NSError(domain: "WavesVision", code: 10, userInfo: [NSLocalizedDescriptionKey: "Pair glasses or start mock device first."])
         }
-        let session = try Wearables.shared.createSession(deviceSelector: SpecificDeviceSelector(device: id))
-        activeSession = session
-        return (session, true)
+        return (try Wearables.shared.createSession(deviceSelector: SpecificDeviceSelector(device: id)), true)
     }
 
     func ensureDisplaySession() throws {
         guard hasDisplay, activeDisplay == nil else { return }
-        let (session, isNew) = try ensureSession()
+        let (session, isNew) = try prepareSession()
         let display = try session.addDisplay()
         if isNew { try session.start() }
-        display.start(); activeDisplay = display
+        display.start(); activeSession = session; activeDisplay = display
     }
 
     func attachSession() throws {
-        let (session, isNew) = try ensureSession()
+        let (session, isNew) = try prepareSession()
+        var newCamera: Camera?
         if activeCamera == nil {
             let cfg = StreamConfiguration(videoCodec: .hvc1, audioCodec: nil, resolution: .medium, frameRate: 24)
             guard let camera = try session.addCamera(config: cfg) else {
                 throw NSError(domain: "WavesVision", code: 11, userInfo: [NSLocalizedDescriptionKey: "Camera unavailable on paired glasses."])
             }
+            newCamera = camera
+        }
+        let newDisplay = (hasDisplay && activeDisplay == nil) ? (try? session.addDisplay()) : nil
+        if isNew { try session.start() }
+        if let camera = newCamera {
             let writerBox = clipWriterBox
             camera.stream.videoFramePublisher.listen { writerBox.append($0.sampleBuffer) }.store(in: tokens)
             camera.photo.photoDataPublisher.listen { [weak self] p in
@@ -165,8 +180,8 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
             }.store(in: tokens)
             activeCamera = camera
         }
-        if hasDisplay && activeDisplay == nil, let display = try? session.addDisplay() { display.start(); activeDisplay = display }
-        if isNew { try session.start() }
+        if let display = newDisplay { display.start(); activeDisplay = display }
+        activeSession = session
         activeCamera?.stream.start(); activeCamera?.photo.start()
     }
 
@@ -194,7 +209,7 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
         recorder?.stop(); recorder = nil; activeVoiceMode = nil; recordingVoiceStop = nil
         isRecordingClip = false; recordingClipStopId = nil; _ = clipWriterBox.take()
         completePendingPhoto(.failure(NSError(domain: "WavesVision", code: 13, userInfo: [NSLocalizedDescriptionKey: "Signed out."])))
-        api.token = nil; user = nil; stops = []; activeStopIndex = 0
+        api.token = nil; user = nil; stops = []; activeStopIndex = 0; draftStopId = nil
         visualGateCodes = []; morningMixLines = []; draftNote = ""; draftProducts = []; ibReply = ""
         pendingText = nil; lastFaceIDAt = nil; statusLine = "Signed out."
     }
@@ -216,7 +231,7 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
         do {
             let fetchedStops = try await api.fetchTodayStops(etDate: fmt.string(from: Date()))
             guard gen == sessionGeneration else { return }
-            stops = fetchedStops; activeStopIndex = 0
+            stops = fetchedStops; activeStopIndex = 0; visualGateCodes = []; pendingText = nil
             let mix = (try? await api.fetchMorningMixSummary()) ?? []
             guard gen == sessionGeneration else { return }
             morningMixLines = mix; statusLine = "Loaded \(stops.count) stop(s) for today."
@@ -244,7 +259,7 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
         let gen = sessionGeneration
         do {
             let codes = try await api.fetchVisualAccessCodes(visitId: stop.id)
-            guard gen == sessionGeneration, !isVisualLocked else { return }
+            guard gen == sessionGeneration, !isVisualLocked, activeStop?.id == stop.id else { return }
             visualGateCodes = codes.isEmpty ? ["No gate code on file."] : codes
             await pushDisplayCard(title: "Gate Codes (Visual Only)", subtitle: stop.customerName, lines: visualGateCodes)
         } catch { if gen == sessionGeneration { statusLine = error.localizedDescription } }
@@ -259,6 +274,7 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
               let url = URL(string: "https://maps.apple.com/?daddr=\(q)&dirflg=d") else {
             statusLine = "Stop has no street address."; return
         }
+        if nextIndex != activeStopIndex { visualGateCodes = []; pendingText = nil; clearGlassesDisplay() }
         activeStopIndex = nextIndex; UIApplication.shared.open(url)
         speak("Navigating to \(stop.customerName) at \(stop.streetLabel).")
     }
@@ -342,12 +358,14 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
     func stageYardFinding(serviceType: String = "lawn_care") async {
         guard let stop = activeStop else { statusLine = "Select a stop first."; return }
         let gen = sessionGeneration
-        let note = draftNote.isEmpty ? "Observed opportunity on site via Waves Vision." : draftNote
+        let note = (draftStopId == stop.id && !draftNote.isEmpty) ? draftNote : "Observed opportunity on site via Waves Vision."
         do {
             let msg = try await api.stageFieldFindingLead(customerId: stop.customerId, serviceId: stop.id, serviceType: serviceType, notes: note)
             if gen == sessionGeneration { statusLine = msg }
         } catch { if gen == sessionGeneration { statusLine = error.localizedDescription } }
     }
+
+    func setDraftNoteForTesting(_ note: String, stopId: String) { draftNote = note; draftStopId = stopId }
 
     func toggleSoloVoice(mode: VisionVoiceMode) async {
         let gen = sessionGeneration
@@ -370,7 +388,7 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
                 } else {
                     let products = (try? await api.extractVoiceFillProducts(serviceId: stop.id, note: text)) ?? []
                     guard gen == sessionGeneration else { return }
-                    draftNote = text; draftProducts = products
+                    draftNote = text; draftStopId = stop.id; draftProducts = products
                     statusLine = "Draft ready (\(products.count) product match(es)). Review before sending."
                     await pushDisplayCard(title: "Closeout Draft", subtitle: stop.customerName, lines: [text] + products)
                 }
