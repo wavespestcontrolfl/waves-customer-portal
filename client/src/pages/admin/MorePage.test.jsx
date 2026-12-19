@@ -96,7 +96,11 @@ describe("MorePage — the compact phone Menu", () => {
     expect(quick.getByRole("link", { name: "Recruiting" })).toHaveAttribute("href", "/admin/recruiting");
     fireEvent.click(team);
     expect(team).toHaveAttribute("aria-expanded", "true");
-    expect(groups.getByRole("link", { name: "Recruiting" })).toHaveAttribute("href", "/admin/recruiting");
+    expect(team.closest(".admin-nav-group-header")).toHaveClass("admin-nav-group-open");
+    const teamRecruiting = groups.getByRole("link", { name: "Recruiting" });
+    expect(teamRecruiting).toHaveAttribute("href", "/admin/recruiting");
+    expect(teamRecruiting.closest("li")).toHaveClass("admin-nav-child-item");
+    expect(teamRecruiting.querySelector("svg.admin-nav-child-icon")).toHaveAttribute("aria-hidden", "true");
     fireEvent.click(team);
     expect(groups.queryByRole("link", { name: "Recruiting" })).toBeNull();
     expect(quick.getByRole("link", { name: "Recruiting" })).toBeVisible();
