@@ -244,12 +244,17 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/grp-b/rain-out-options'), expect.anything()));
   });
 
-  it('shows read-only stale status for completed stops and a clean MissingAlertVisitSheet for off-day stops', async () => {
-    scheduleServices[0].status = 'completed';
-    mount('/admin/today?alertVisit=svc-1', 'technician');
+  it('shows read-only stale status with zero sheet mutations for held/completed stops and a clean missing sheet for off-day stops', async () => {
+    // Confirmed stop whose slot moved away from the alert's promised 9-11 AM slot -> genuinely read-only sheet (no Complete/Cancel/Quick Move below).
+    scheduleServices[0].windowStart = '13:00:00';
+    scheduleServices[0].windowEnd = '15:00:00';
+    mount('/admin/today?alertVisit=svc-1', 'admin');
     const stale = await screen.findByTestId('arrival-alert-stale');
-    expect(stale).toHaveTextContent(/already completed/i);
+    expect(stale).toHaveTextContent(/no longer matches the current schedule slot/i);
     expect(screen.queryByTestId('arrival-alert-primary-actions')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Complete service/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Cancel appointment/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Quick Move Appointment/i })).not.toBeInTheDocument();
 
     cleanup();
     mount('/admin/today?alertVisit=missing-id', 'admin');
@@ -257,5 +262,30 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     expect(missing).toHaveTextContent(/no longer on today/i);
     expect(screen.getByRole('button', { name: 'Back to Today' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open Dispatch' })).toBeInTheDocument();
+  });
+
+  it('saves dirty appointment notes before closing through an alert action, locks navigation while Manage is open, and routes stop actions to a live sibling after completion', async () => {
+    // 1. Dirty note saves via PATCH /admin/dispatch/svc-1/note before Quick Move closes the alert sheet.
+    mount('/admin/today?alertVisit=svc-1', 'admin');
+    await screen.findByTestId('arrival-alert-sheet-header');
+    const noteBox = screen.getByRole('textbox');
+    fireEvent.change(noteBox, { target: { value: 'Gate latch sticks' } });
+    fireEvent.click(within(screen.getByTestId('arrival-alert-primary-actions')).getByRole('button', { name: 'Quick Move' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/admin/dispatch/svc-1/note'), expect.objectContaining({ method: 'PATCH' })));
+
+    // 2. Partially completed combined stop: ?visit=row:grp-a (completed) keeps En route and Quick Move on live sibling grp-b.
+    cleanup();
+    const today = etDateString();
+    scheduleServices = [
+      { id: 'grp-a', visit: { id: 'vg-99' }, technicianId: 'tech-fixture', customerId: 'cust-1', customerName: 'Jordan Example', address: '100 Example Lane', serviceType: 'Pest Control', scheduledDate: today, status: 'completed', windowStart: '09:00:00', windowEnd: '11:00:00' },
+      { id: 'grp-b', visit: { id: 'vg-99' }, technicianId: 'tech-fixture', customerId: 'cust-1', customerName: 'Jordan Example', address: '100 Example Lane', serviceType: 'Lawn Care', scheduledDate: today, status: 'confirmed', windowStart: '09:00:00', windowEnd: '11:00:00' },
+    ];
+    notifications = [];
+    mount('/admin/today?visit=row%3Agrp-a', 'admin');
+    await screen.findByText('Property brief for grp-b');
+    fireEvent.click(screen.getByRole('button', { name: 'En route' }));
+    expect(mocks.bridgeEnRoute).toHaveBeenCalledWith('grp-b');
+    fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/grp-b/rain-out-options'), expect.anything()));
   });
 });

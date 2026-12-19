@@ -425,7 +425,7 @@ export function resolveAlertVisitTarget(visitId, { stops, notices = [], todayET,
   };
 }
 
-// Pre-select Running late only when an active arrival alert exists or the promised window has already passed today.
+// Pre-select Running late only when an active arrival alert exists or the 2-hour promised arrival window has already passed today.
 export function quickMoveReasonForStop({ service, notice = null, todayET = null, now = new Date() } = {}) {
   if (notice) return 'running_late';
   if (!service) return undefined;
@@ -433,7 +433,7 @@ export function quickMoveReasonForStop({ service, notice = null, todayET = null,
   if (todayET && svcDay && svcDay !== todayET) return undefined;
   const startMin = parseClockMinutes(service.windowStart || service.window_start);
   if (startMin == null) return undefined;
-  const endMin = parseClockMinutes(service.windowEnd || service.window_end) ?? (startMin + 120);
+  const deadlineMin = startMin + 120;
   const { hour, minute } = etParts(now);
-  return (hour * 60 + minute) >= endMin ? 'running_late' : undefined;
+  return (hour * 60 + minute) >= deadlineMin ? 'running_late' : undefined;
 }

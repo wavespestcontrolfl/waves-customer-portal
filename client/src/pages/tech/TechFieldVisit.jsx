@@ -26,11 +26,13 @@ export default function TechFieldVisit({ stop, targetService = null, loading, er
   if (error && !busy) return <>{back}{routeError}</>;
   if (!stop) return <>{back}<div className="tf-card tf-card-main"><h1>Visit unavailable</h1><p>This stop is no longer on your assigned route for today.</p><button type="button" className="tf-button" onClick={onRetry}>Refresh route</button></div></>;
 
-  const service = targetService || stop.primary;
+  const requested = targetService || stop.primary;
+  const live = stop.services.filter((row) => !TERMINAL_STATUSES.has(row.status));
+  // Preserve exact target for appointment details (Manage), while keeping route-level actions on a live member once requested completes.
+  const service = TERMINAL_STATUSES.has(requested.status) && live.length > 0 ? live[0] : requested;
   const status = service.status;
   const feedback = [onSiteState, enRouteState].find((state) => state.serviceId === service.id && state.message);
   const pending = !!(enRouteState.pendingId || onSiteState.pendingId);
-  const live = stop.services.filter((row) => !TERMINAL_STATUSES.has(row.status));
   const outOfSync = live.some((row) => ['on_site', 'en_route'].includes(row.status))
     && live.some((row) => row.status !== status || (row.trackState && service.trackState && row.trackState !== service.trackState));
   return <>
@@ -47,7 +49,7 @@ export default function TechFieldVisit({ stop, targetService = null, loading, er
       {!outOfSync && status === 'en_route' && <button type="button" className="tf-button" disabled={pending} onClick={() => onSite(service.id)}><MapPin aria-hidden="true" />On site</button>}
       {outOfSync && <button type="button" className="tf-button" disabled={pending} onClick={() => onSync(stop)}>Sync stop</button>}
       {live.length > 0 && <button type="button" className="tf-button" disabled={pending} onClick={() => onMove(service)}>Quick Move</button>}
-      {onManage && <button type="button" className="tf-button" disabled={pending} onClick={() => onManage(service)}>Manage</button>}
+      {onManage && <button type="button" className="tf-button" disabled={pending} onClick={() => onManage(requested)}>Manage</button>}
       <JobCardButtons services={stop.services} onJobCard={onJobCard} />
     </div>
     {pending && <p role="status">Updating visit…</p>}

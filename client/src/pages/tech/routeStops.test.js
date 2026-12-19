@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentStopOf, findSelectedStop, groupServicesIntoStops, nextStopOf, resolveTrackingStop, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopSummaryLabel, stopWindow, stopPropertyAlerts, stopHasCustomerSentPhotos } from './routeStops';
+import { currentStopOf, findSelectedStop, groupServicesIntoStops, nextStopOf, quickMoveReasonForStop, resolveTrackingStop, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopSummaryLabel, stopWindow, stopPropertyAlerts, stopHasCustomerSentPhotos } from './routeStops';
 
 const visit = { id: 'v1', serviceCount: 2 };
 
@@ -308,5 +308,12 @@ describe('findSelectedStop & resolveTrackingStop (late-arrival deep link & card 
       row('vg-2', { visit: { id: 'vg' }, status: 'on_site' }),
     ]);
     expect(resolveTrackingStop(trackingNotice('vg-1'), { stops: visitGroup, todayET: '2026-12-18', routeLive: true })).toBeNull();
+  });
+
+  it('quickMoveReasonForStop uses the 2-hour promised arrival deadline (start + 120), not duration-driven windowEnd', () => {
+    const shortSvc = row('short-1', { windowStart: '09:00:00', windowEnd: '09:30:00', scheduledDate: '2026-12-18' });
+    expect(quickMoveReasonForStop({ service: shortSvc, todayET: '2026-12-18', now: new Date('2026-12-18T15:00:00Z') })).toBeUndefined();
+    expect(quickMoveReasonForStop({ service: shortSvc, todayET: '2026-12-18', now: new Date('2026-12-18T16:05:00Z') })).toBe('running_late');
+    expect(quickMoveReasonForStop({ service: shortSvc, notice: trackingNotice('short-1'), todayET: '2026-12-18', now: new Date('2026-12-18T15:00:00Z') })).toBe('running_late');
   });
 });

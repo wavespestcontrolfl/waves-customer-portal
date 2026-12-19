@@ -698,7 +698,7 @@ export default function MobileAppointmentDetailSheet({
         className="px-4 pt-4 mx-auto"
         style={{ maxWidth: 560, paddingBottom: 'calc(40px + env(safe-area-inset-bottom, 0px))' }}
       >
-        <ArrivalAlertHeader arrivalAlert={arrivalAlert} />
+        <ArrivalAlertHeader arrivalAlert={arrivalAlert} wrapAction={withSavedNote} savingNote={savingNote} />
         {canCompleteService && (
           <button
             type="button"

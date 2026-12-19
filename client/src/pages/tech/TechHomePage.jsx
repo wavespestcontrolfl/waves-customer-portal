@@ -476,7 +476,7 @@ import {
   TERMINAL_STATUSES as TERMINAL_STATUSES_VISIT,
 } from './routeStops';
 import useWavesBridgeCall from './useWavesBridgeCall';
-import { buildArrivalAlertProps, MissingAlertVisitSheet } from './ArrivalAlertOverlay';
+import { buildArrivalAlertProps, ReadOnlyAlertVisitSheet } from './ArrivalAlertOverlay';
 
 // The Tools tile for the truck check: present once the kit has been read.
 // Kept out of the page component's decision count.
@@ -1063,7 +1063,8 @@ export default function TechHomePage({ section = 'today' }) {
   const callBridge = useWavesBridgeCall({ techLine, request: techRequest, onBusyChange: setCallBridgeBusy });
   const routePending = Boolean(busyStopId || enRouteState.pendingId || onSiteState.pendingId || noticeReplySending);
   const navigationBusy = Boolean(
-    routePending || callBridgeBusy || fastSheets.some(Boolean) || createProjectHasPendingPhotos || projectEditorDirty
+    routePending || callBridgeBusy || Boolean(detailService) || fastSheets.some(Boolean)
+      || createProjectHasPendingPhotos || projectEditorDirty
   );
   useLayoutEffect(() => {
     setNavigationBusy?.(navigationBusy);
@@ -1273,7 +1274,7 @@ export default function TechHomePage({ section = 'today' }) {
   const alertTarget = alertVisitId
     ? resolveAlertVisitTarget(alertVisitId, { stops, notices: trackingFeed.notices, todayET, routeLive, pending: routePending })
     : null;
-  const activeSheetService = detailService || (alertTarget && alertTarget.status !== 'missing' ? alertTarget.service : null);
+  const activeSheetService = detailService || (alertTarget?.status === 'ready' ? alertTarget.service : null);
   const activeSheetStop = activeSheetService ? findStopMember(stops, activeSheetService.id)?.stop : null;
   const activeSheetAlertTarget = detailService
     ? (findTrackingNoticeForVisit(trackingFeed.notices, detailService.id)
@@ -1281,8 +1282,8 @@ export default function TechHomePage({ section = 'today' }) {
       : null)
     : alertTarget;
   const closeActiveDetailSheet = () => {
-    setDetailService(null);
-    if (alertVisitId) closeAlertVisit();
+    if (detailService) setDetailService(null);
+    else if (alertVisitId) closeAlertVisit();
   };
   const activeArrivalAlert = buildArrivalAlertProps({
     target: activeSheetAlertTarget,
@@ -1695,9 +1696,9 @@ export default function TechHomePage({ section = 'today' }) {
         />
       )}
 
-      {alertVisitId && alertTarget?.status === 'missing' && (
-        <MissingAlertVisitSheet
-          notice={alertTarget.notice}
+      {!detailService && alertVisitId && alertTarget && alertTarget.status !== 'ready' && (
+        <ReadOnlyAlertVisitSheet
+          target={alertTarget}
           isAdminRole={isAdminRole}
           loading={loading}
           onClose={closeAlertVisit}
