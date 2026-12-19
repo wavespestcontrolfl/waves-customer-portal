@@ -116,13 +116,16 @@ function acceptCleanupCandidate(data, raw, channel) {
   return { text: scrubbed, cleaned: scrubbed !== raw };
 }
 
-const GREETING_NAME_RE = /\b(?:hi|hey|hello|dear|thanks|thank\s+you|mr\.?|mrs\.?|ms\.?)[,\s]+([A-Za-z]{2,})\b/gi;
+const SHORT_STOP_WORDS = new Set([
+  'am', 'an', 'as', 'at', 'be', 'by', 'do', 'go', 'he', 'hi', 'if', 'in',
+  'is', 'it', 'me', 'mr', 'ms', 'my', 'no', 'of', 'ok', 'on', 'or', 'so',
+  'to', 'up', 'us', 'we',
+]);
 
-function looksLikeMisheardKnownName(word, known, allowShort = false) {
-  if (known.has(word)) return false;
+function looksLikeMisheardKnownName(word, known) {
+  if (known.has(word) || SHORT_STOP_WORDS.has(word)) return false;
   for (const name of known) {
     const minLen = Math.min(word.length, name.length);
-    if (!allowShort && minLen < 3) continue;
     const maxDist = minLen <= 2 ? 1 : 2;
     if (Math.abs(word.length - name.length) <= maxDist && editDistance(word, name) <= maxDist) return true;
   }
@@ -140,11 +143,8 @@ function hasPotentialMisheardName(raw, context) {
     const lower = match[1].toLowerCase();
     if (match.index > 0 && !known.has(lower)) return true;
   }
-  for (const match of raw.matchAll(/\b([A-Za-z]{3,})\b/g)) {
+  for (const match of raw.matchAll(/\b([A-Za-z]{2,})\b/g)) {
     if (looksLikeMisheardKnownName(match[1].toLowerCase(), known)) return true;
-  }
-  for (const match of raw.matchAll(GREETING_NAME_RE)) {
-    if (looksLikeMisheardKnownName(match[1].toLowerCase(), known, true)) return true;
   }
   return false;
 }
