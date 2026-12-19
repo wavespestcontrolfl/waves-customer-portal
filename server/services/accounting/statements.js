@@ -1746,6 +1746,8 @@ async function getAccountingOverview({ conn = db } = {}) {
   };
 }
 
+const { getArIntegritySummary } = require('./ar-integrity');
+
 module.exports = {
   computeTrialBalance,
   computeProfitAndLoss,
@@ -1767,5 +1769,6 @@ module.exports = {
   getCashFlowStatement,
   getSalesTaxLiabilitySummary,
   get1099VendorSummary,
+  getArIntegritySummary,
   getAccountingOverview,
 };

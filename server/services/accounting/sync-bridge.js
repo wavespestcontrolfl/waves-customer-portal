@@ -40,6 +40,11 @@ const {
   reverseJournalEntry,
   linkJournalEntryVendor,
 } = require('./ledger');
+const {
+  applyGenuineStripeGapFilter,
+  inspectGapInvoiceUnderLock,
+  isOffStripeSettledInvoice,
+} = require('./stripe-gap-guard');
 const { checkDepositBankEvidenceValid, recordPreviewUndepositedDebit, syncCheckDepositTransfers } = require('./check-deposit-sync');
 const rules = require('./posting-rules');
 const plaidReconcile = require('./plaid-reconcile');
@@ -1674,18 +1679,33 @@ async function hasGenuinePaymentRowForPi(conn, piId, hasPayments) {
  * Pure: recover settled gross + documented card surcharge for a paid Stripe invoice
  * that has no payments row so 1050 Stripe Clearing matches the payout while 1100 A/R clears to $0.00.
  */
-function computeGapReceiptAmounts(inv) {
+function computeGapReceiptAmounts(inv, priorNonStripePaidCents = 0) {
   const creditCents = safeNonNegCents(inv?.credit_applied);
-  const principalDueCents = Math.max(0, billedInvoicePrincipalCents(inv) - creditCents);
-  const settledGrossCents = Math.max(0, safeNonNegCents(inv?.total) - creditCents);
+  const priorPaidCents = Math.max(0, Math.trunc(Number(priorNonStripePaidCents) || 0));
+  const principalDueCents = Math.max(0, billedInvoicePrincipalCents(inv) - creditCents - priorPaidCents);
+  const settledGrossCents = Math.max(0, safeNonNegCents(inv?.total) - creditCents - priorPaidCents);
   const grossCents = Math.max(principalDueCents, settledGrossCents);
   const surchargeCents = Math.max(0, grossCents - principalDueCents);
   return { grossCents, surchargeCents };
 }
 
-async function postGapReceiptSerialized({ piId, fallbackKey, hasPayments, entry, ctx }) {
+async function postGapReceiptSerialized({ piId, fallbackKey, hasPayments, inv = null, buildEntry = null, entry = null, ctx }) {
   const applyGap = async (trx) => {
-    if (await hasGenuinePaymentRowForPi(trx, piId, hasPayments)) {
+    let entryToPost = entry;
+    if (inv) {
+      const inspection = await inspectGapInvoiceUnderLock(trx, inv, hasPayments);
+      if (inspection.skip) {
+        ctx.stats.payments.skipped += 1;
+        return;
+      }
+      if (buildEntry) {
+        entryToPost = buildEntry(inspection.nonStripePaidCents);
+        if (!entryToPost) {
+          ctx.stats.payments.skipped += 1;
+          return;
+        }
+      }
+    } else if (await hasGenuinePaymentRowForPi(trx, piId, hasPayments)) {
       ctx.stats.payments.skipped += 1;
       return;
     }
@@ -1693,7 +1713,7 @@ async function postGapReceiptSerialized({ piId, fallbackKey, hasPayments, entry,
       ctx.stats.payments.skipped += 1;
       return;
     }
-    await postOrPreview(entry, ctx, 'payments', { connOverride: trx });
+    await postOrPreview(entryToPost, ctx, 'payments', { connOverride: trx });
   };
   if (ctx.dryRun) {
     await applyGap(ctx.conn);
@@ -1707,54 +1727,49 @@ async function syncStripeInvoiceGapPayments(conn, from, to, ctx) {
   const hasPayments = await conn.schema.hasTable('payments');
 
   let q = conn('invoices as i')
-    .leftJoin('customers as c', 'c.id', 'i.customer_id')
-    .where({ 'i.status': 'paid', 'i.processor': 'stripe' })
-    .whereNotNull('i.stripe_payment_intent_id')
-    .whereNull('i.archived_at')
+    .leftJoin('customers as c', 'c.id', 'i.customer_id');
+  q = applyGenuineStripeGapFilter(q, conn, { alias: 'i', hasPayments })
     .whereRaw("i.paid_at >= ?::timestamp AT TIME ZONE 'America/New_York'", [`${from}T00:00:00`])
     .whereRaw("i.paid_at < (?::timestamp + INTERVAL '1 day') AT TIME ZONE 'America/New_York'", [`${to}T00:00:00`]);
 
-  if (hasPayments) {
-    q = q.whereNotExists(function noGenuinePayment() {
-      this.select(conn.raw('1'))
-        .from('payments as p')
-        .whereRaw('p.stripe_payment_intent_id = i.stripe_payment_intent_id')
-        .whereRaw("COALESCE(p.metadata->>'source', '') <> 'invoice_refund'");
-    });
-  }
-
   const gapInvoices = await q.select(
-    'i.id', 'i.customer_id', 'i.subtotal', 'i.discount_amount', 'i.tax_amount', 'i.total',
-    'i.credit_applied', 'i.line_items', 'i.service_type', 'i.stripe_payment_intent_id', 'i.paid_at',
+    'i.id', 'i.invoice_number', 'i.customer_id', 'i.subtotal', 'i.discount_amount', 'i.tax_amount', 'i.total',
+    'i.credit_applied', 'i.line_items', 'i.service_type', 'i.stripe_payment_intent_id', 'i.stripe_charge_id', 'i.paid_at',
+    'i.payment_method', 'i.payment_recorded_by', 'i.archived_at',
     'c.first_name', 'c.last_name', 'c.email', 'c.phone', 'c.property_type',
   );
 
   for (const inv of gapInvoices) {
     if (isTestCustomerRow(inv)) continue;
-    const { grossCents, surchargeCents } = computeGapReceiptAmounts(inv);
+    if (isOffStripeSettledInvoice(inv)) continue;
     const paymentDate = timestampToEtDate(inv.paid_at);
-    if (!paymentDate || grossCents <= 0) continue;
+    if (!paymentDate) continue;
 
     const serviceLine = isCommercialProperty(inv.property_type) ? 'commercial' : (inv.service_type || 'pest');
-    const entry = rules.buildPaymentEntry({
-      paymentId: `gap:${inv.id}`,
-      idempotencyKey: `payment:gap:${inv.id}`,
-      paymentDate,
-      grossCents,
-      feeCents: 0,
-      surchargeCents,
-      method: 'stripe',
-      invoiceId: inv.id,
-      customerId: inv.customer_id,
-      serviceLine,
-      reference: inv.stripe_payment_intent_id,
-      memo: 'Stripe receipt (invoice gap recovery)',
-    });
+    const buildEntry = (nonStripePaidCents) => {
+      const { grossCents, surchargeCents } = computeGapReceiptAmounts(inv, nonStripePaidCents);
+      if (grossCents <= 0) return null;
+      return rules.buildPaymentEntry({
+        paymentId: `gap:${inv.id}`,
+        idempotencyKey: `payment:gap:${inv.id}`,
+        paymentDate,
+        grossCents,
+        feeCents: 0,
+        surchargeCents,
+        method: 'stripe',
+        invoiceId: inv.id,
+        customerId: inv.customer_id,
+        serviceLine,
+        reference: inv.stripe_payment_intent_id,
+        memo: 'Stripe receipt (invoice gap recovery)',
+      });
+    };
     await postGapReceiptSerialized({
       piId: inv.stripe_payment_intent_id,
       fallbackKey: `gap:${inv.id}`,
       hasPayments,
-      entry,
+      inv,
+      buildEntry,
       ctx,
     });
   }
@@ -1762,6 +1777,13 @@ async function syncStripeInvoiceGapPayments(conn, from, to, ctx) {
   if (hasPayments) {
     await syncRefundedGapReceiptMarkers(conn, from, to, ctx);
   }
+}
+
+function resolveMarkerSurchargeCents(marker, grossCents) {
+  const fromMarker = extractSurchargeCents(marker, grossCents);
+  if (fromMarker > 0 || !marker.invoice_id) return fromMarker;
+  const documented = Math.max(0, safeNonNegCents(marker.total) - billedInvoicePrincipalCents(marker));
+  return Math.min(grossCents, documented);
 }
 
 async function syncRefundedGapReceiptMarkers(conn, from, to, ctx) {
@@ -1783,6 +1805,7 @@ async function syncRefundedGapReceiptMarkers(conn, from, to, ctx) {
       'm.id', 'm.customer_id', 'm.amount', 'm.base_amount_cents', 'm.surcharge_amount_cents',
       'm.metadata', 'm.stripe_payment_intent_id', conn.raw('m.payment_date::text as payment_date'),
       'gi.id as invoice_id', 'gi.customer_id as invoice_customer_id', 'gi.service_type', 'gi.paid_at',
+      'gi.subtotal', 'gi.discount_amount', 'gi.tax_amount', 'gi.total', 'gi.line_items',
       'c.first_name', 'c.last_name', 'c.email', 'c.phone', 'c.property_type',
     );
 
@@ -1800,7 +1823,7 @@ async function syncRefundedGapReceiptMarkers(conn, from, to, ctx) {
       paymentDate,
       grossCents,
       feeCents: 0,
-      surchargeCents: extractSurchargeCents(m, grossCents),
+      surchargeCents: resolveMarkerSurchargeCents(m, grossCents),
       method: 'stripe',
       invoiceId: m.invoice_id || null,
       customerId,

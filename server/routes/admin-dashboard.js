@@ -25,6 +25,7 @@ const { runReadOnlyAnalyticsQuery, validateAnalyticsSql, SqlGuardError } = requi
 const { isUserFeatureEnabled } = require('../services/feature-flags');
 const { resolveAttributionFreshStart, applyAttributionFreshStart } = require('../utils/attribution-fresh-start');
 const { runBoundedPool } = require('../utils/bounded-pool');
+const { applyGenuineStripeGapFilter, gapRemainingDueSql } = require('../services/accounting/stripe-gap-guard');
 const rateLimit = require('express-rate-limit');
 
 const DASHBOARD_QUERY_CONCURRENCY = 4;
@@ -203,22 +204,15 @@ async function paidRevenueTotal(from, to) {
       .sum('amount as total')
       .first(),
     applyETTimestampWindow(
-      db('invoices as i')
-        .where({ 'i.status': 'paid', 'i.processor': 'stripe' })
-        .whereNotNull('i.stripe_payment_intent_id')
-        .whereNotExists(function () {
-          this.select(db.raw('1'))
-            .from('payments as p')
-            .whereRaw('p.stripe_payment_intent_id = i.stripe_payment_intent_id');
-        })
+      applyGenuineStripeGapFilter(db('invoices as i'), db, { alias: 'i', hasPayments: true })
         .modify(whereNotInternalTestCustomer, 'i.customer_id'),
       'i.paid_at',
       from,
       to,
     )
-      // Net applied account credit — same basis as paidRevenueDaily's gap series, so
-      // the period total reconciles to the chart (the card only collected amount due).
-      .select(db.raw('COALESCE(SUM(GREATEST(i.total - COALESCE(i.credit_applied, 0), 0)), 0) as total'))
+      // Net applied account credit and prior partial off-Stripe payments — same basis as
+      // paidRevenueDaily's gap series and pnl-report.js so period total reconciles to the chart.
+      .select(db.raw(`COALESCE(SUM(${gapRemainingDueSql('i', { hasPayments: true })}), 0) as total`))
       .first(),
   ]);
   return parseFloat(ledger?.total || 0) + parseFloat(paidInvoiceGaps?.total || 0);
@@ -241,24 +235,15 @@ async function paidRevenueDaily(from, to) {
       .groupByRaw("payment_date::date")
       .orderBy('date'),
     applyETTimestampWindow(
-      db('invoices as i')
-        .where({ 'i.status': 'paid', 'i.processor': 'stripe' })
-        .whereNotNull('i.stripe_payment_intent_id')
-        .whereNotExists(function () {
-          this.select(db.raw('1'))
-            .from('payments as p')
-            .whereRaw('p.stripe_payment_intent_id = i.stripe_payment_intent_id');
-        })
+      applyGenuineStripeGapFilter(db('invoices as i'), db, { alias: 'i', hasPayments: true })
         .modify(whereNotInternalTestCustomer, 'i.customer_id'),
       'i.paid_at',
       from,
       to,
     )
-      // Net applied account credit out of the gross total: this gap fallback fills
-      // in paid Stripe invoices that have no payments-ledger row, and the card only
-      // collected amount due (total − credit_applied), so summing gross total would
-      // overstate cash on the revenue chart whenever partial credit was applied.
-      .select(db.raw(`${paidInvoiceGapDateExpr} as date`), db.raw('SUM(GREATEST(i.total - COALESCE(i.credit_applied, 0), 0)) as total'))
+      // Net applied account credit and prior partial off-Stripe payments out of gross total
+      // so the daily revenue chart matches paidRevenueTotal and pnl-report.js.
+      .select(db.raw(`${paidInvoiceGapDateExpr} as date`), db.raw(`SUM(${gapRemainingDueSql('i', { hasPayments: true })}) as total`))
       .groupByRaw(paidInvoiceGapDateExpr)
       .orderBy('date'),
   ]);

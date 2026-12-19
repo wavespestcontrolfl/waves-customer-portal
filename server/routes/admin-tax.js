@@ -14,6 +14,7 @@ const {
 } = require('../services/pnl-report');
 const { invoiceAmountDue } = require('../services/invoice-helpers');
 const TaxCalculator = require('../services/tax-calculator');
+const { applyGenuineStripeGapFilter, gapRemainingDueSql } = require('../services/accounting/stripe-gap-guard');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -1801,23 +1802,18 @@ router.get('/export/tax-package', async (req, res, next) => {
         description: 'Estimate deposit (deposits ledger — no payments row)',
         processor: 'stripe',
       })));
-      const gapRows = await db('invoices as i')
-        .leftJoin('customers as c', 'i.customer_id', 'c.id')
-        .where({ 'i.status': 'paid', 'i.processor': 'stripe' })
-        .whereNotNull('i.stripe_payment_intent_id')
-        .whereNotExists(function gapGuard() {
-          this.select(db.raw('1'))
-            .from('payments as p')
-            .whereRaw('p.stripe_payment_intent_id = i.stripe_payment_intent_id')
-            .whereRaw("COALESCE(p.metadata->>'source', '') <> 'invoice_refund'");
-        })
+      const gapRows = await applyGenuineStripeGapFilter(
+        db('invoices as i').leftJoin('customers as c', 'i.customer_id', 'c.id'),
+        db,
+        { alias: 'i', hasPayments: true },
+      )
         .whereRaw(
           "DATE(i.paid_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date",
           [sd, ed],
         )
         .select(
           db.raw("TO_CHAR(i.paid_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') as payment_date"),
-          db.raw('GREATEST(i.total - COALESCE(i.credit_applied, 0), 0) as amount'),
+          db.raw(`${gapRemainingDueSql('i', { hasPayments: true })} as amount`),
           'i.invoice_number',
           db.raw("COALESCE(c.first_name || ' ' || c.last_name, 'Unknown') as customer_name"),
         );
