@@ -9648,6 +9648,8 @@ const CP_M = {
   actionBgActive: "var(--cp-cta-bg-hover, #000000)",
   actionBorder: "var(--cp-cta-border, transparent)",
   actionFg: "var(--cp-cta-fg, #FFFFFF)",
+  onDanger: "#FFFFFF",
+  overlayBg: "var(--cp-overlay-bg, rgba(250, 250, 250, 0.96))",
   destructive: "var(--cp-error, #C2410C)",
 };
 const CP_FONT = "'Roboto', Arial, sans-serif";
@@ -20146,7 +20148,7 @@ export function CompletionPanel({
                 // the top of the scrolled content, off-screen (owner 07-29).
                 position: "fixed",
                 inset: 0,
-                background: "rgba(250,250,250,0.96)",
+                background: M.overlayBg,
                 display: "flex",
                 flexDirection: "column",
                 // Scrollable, with margin-auto centering on the inner wrapper
@@ -20791,7 +20793,7 @@ export function CompletionPanel({
                     photos={servicePhotos}
                     max={maxCompletionPhotos}
                     disabled={generating}
-                    palette={{ text: M.ink, muted: M.ink3, border: M.hairline, card: M.card, danger: M.err, onDanger: M.actionFg }}
+                    palette={{ text: M.ink, muted: M.ink3, border: M.hairline, card: M.card, danger: M.err, onDanger: M.onDanger }}
                     dictationServiceId={service.id}
                     onAdd={() => photoInputRef.current?.click()}
                     onRemove={removePhoto}
@@ -21086,7 +21088,7 @@ export function CompletionPanel({
                 marks={promiseMarks}
                 onChange={setPromiseMarks}
                 disabled={generating || submitting}
-                tokens={{ ink: M.ink, muted: M.ink3, border: M.hairline, card: M.card, onInk: M.actionFg, font }}
+                tokens={{ ink: M.ink, muted: M.ink3, border: M.hairline, card: M.card, onInk: M.selectedFg, selectedBg: M.selectedBg, selectedFg: M.selectedFg, selectedBorder: M.selectedBorder, font }}
               />
             )}
             {/* AI report — drafts customer-facing visit copy into the notes box
@@ -21273,8 +21275,8 @@ export function CompletionPanel({
                             width: 22,
                             height: 22,
                             borderRadius: "50%",
-                            background: M.ink,
-                            color: M.actionFg,
+                            background: M.selectedBg,
+                            color: M.selectedFg,
                             border: "none",
                             fontSize: 14,
                             lineHeight: 1,
@@ -21988,10 +21990,10 @@ export function CompletionPanel({
                           minWidth: 44,
                           height: 44,
                           borderRadius: 12,
-                          background: selected ? M.ink : M.card,
-                          color: selected ? M.actionFg : M.ink,
+                          background: selected ? M.selectedBg : M.card,
+                          color: selected ? M.selectedFg : M.ink,
                           border: `1px solid ${
-                            selected ? M.ink : M.hairline
+                            selected ? M.selectedBorder : M.hairline
                           }`,
                           fontFamily: font,
                           fontSize: 16,
@@ -23617,7 +23619,7 @@ export function CompletionPanel({
               onChange={setPromiseMarks}
               disabled={generating || submitting}
               compact
-              tokens={{ ink: D.text, muted: D.muted, border: D.border, card: D.card, onInk: D.white }}
+              tokens={{ ink: D.text, muted: D.muted, border: D.border, card: D.card, onInk: D.selectedFg, selectedBg: D.teal, selectedFg: D.selectedFg, selectedBorder: D.teal }}
             />
           )}
           {/* AI Service Report — drafts customer-facing visit copy into the

@@ -67,6 +67,8 @@ describe('Full CompletionPanel and VisitCloseoutSheet Waves Admin V2 scoping', (
     expect(scheduleSrc).not.toMatch(/D\.(?:teal|green|amber|red|bg)\s*\+\s*["'][0-9a-fA-F]{2}["']/);
     expect(scheduleSrc).not.toMatch(/\$\{D\.(?:teal|green)\}[0-9a-fA-F]{2}/);
     expect(scheduleSrc).not.toMatch(/M\.(?:warn|err)\s*\+\s*["'][0-9a-fA-F]{2}["']/);
+    expect(scheduleSrc).not.toContain('rgba(250,250,250,0.96)');
+    expect(scheduleSrc.match(/M\.actionFg/g)).toHaveLength(1);
 
     const wavesCss = readFileSync(resolve(process.cwd(), 'src/styles/admin-waves.css'), 'utf8');
     expect(wavesCss).toContain('.admin-shell-v2.waves-complete-panel');
