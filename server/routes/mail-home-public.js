@@ -16,10 +16,25 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const router = express.Router();
-const { mailHomePageLive } = require('../config/feature-gates');
+const { mailHomePageLive, mailNeighborBlitzLive } = require('../config/feature-gates');
 const { shouldRecord } = require('../services/customer-page-views');
 const { getHomePage } = require('../services/mail/home-page');
 const { getHomeTimes, bookHome } = require('../services/mail/home-book');
+
+function activeHomeListKeys() {
+  const keys = [];
+  if (mailHomePageLive()) keys.push('new_home');
+  if (mailNeighborBlitzLive()) keys.push('neighbor_blitz');
+  return keys;
+}
+
+async function resolveAcrossActiveLists(fn) {
+  for (const listKey of activeHomeListKeys()) {
+    const out = await fn(listKey);
+    if (out) return out;
+  }
+  return null;
+}
 const logger = require('../services/logger');
 const { ipFallbackKey } = require('../middleware/rate-limit-key');
 
@@ -48,7 +63,7 @@ const BOOK_PATH = /^\/[0-9a-f]{32}\/book\/?$/;
  */
 function preLimiterGuard(req, res, next) {
   privacyHeaders(res);
-  if (!mailHomePageLive()) return notFound(res);
+  if (!activeHomeListKeys().length) return notFound(res);
   const read = (req.method === 'GET' || req.method === 'HEAD') && TOKEN_PATH.test(req.path);
   const times = req.method === 'GET' && TIMES_PATH.test(req.path);
   const book = req.method === 'POST' && BOOK_PATH.test(req.path);
@@ -83,12 +98,16 @@ const codeOf = (err) => (err && (typeof err.code === 'string' || typeof err.code
 router.get('/:token', async (req, res) => {
   privacyHeaders(res);
   // The guard runs at the mount; the route checks again, so the router is safe mounted alone.
-  if (!mailHomePageLive()) return notFound(res);
+  if (!activeHomeListKeys().length) return notFound(res);
   try {
     // Only a GET is an open (Express serves HEAD through this handler). shouldRecord skips link-preview and scanner
     // user agents (isBotUserAgent), staff browsers and staff IPs.
     const recordView = req.method === 'GET' && shouldRecord(req);
-    const page = await getHomePage(req.params.token, { recordView });
+    const page = await resolveAcrossActiveLists((listKey) => (
+      listKey === 'new_home'
+        ? getHomePage(req.params.token, { recordView })
+        : getHomePage(req.params.token, { recordView, listKey })
+    ));
     if (!page) return notFound(res);
     return res.json(page);
   } catch (err) {
@@ -99,9 +118,13 @@ router.get('/:token', async (req, res) => {
 
 router.get('/:token/times', timesLimiter, async (req, res) => {
   privacyHeaders(res);
-  if (!mailHomePageLive()) return notFound(res);
+  if (!activeHomeListKeys().length) return notFound(res);
   try {
-    const times = await getHomeTimes(req.params.token);
+    const times = await resolveAcrossActiveLists((listKey) => (
+      listKey === 'new_home'
+        ? getHomeTimes(req.params.token)
+        : getHomeTimes(req.params.token, { listKey })
+    ));
     if (!times) return notFound(res);
     if (times.error) return res.status(503).json({ error: times.error });
     return res.json({ offers: times.offers });
@@ -122,9 +145,14 @@ const parseBookBody = (req, res, next) => bookBody(req, res, (err) => {
 
 router.post('/:token/book', bookLimiter, parseBookBody, async (req, res) => {
   privacyHeaders(res);
-  if (!mailHomePageLive()) return notFound(res);
+  if (!activeHomeListKeys().length) return notFound(res);
   try {
-    const result = await bookHome(req.params.token, req.body && typeof req.body === 'object' ? req.body : {});
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await resolveAcrossActiveLists((listKey) => (
+      listKey === 'new_home'
+        ? bookHome(req.params.token, body)
+        : bookHome(req.params.token, body, { listKey })
+    ));
     if (!result) return notFound(res);
     return res.status(result.status).json(result.body);
   } catch (err) {

@@ -9,12 +9,15 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'home-page-test-secret';
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../models/db', () => jest.fn());
-jest.mock('../config/feature-gates', () => ({ mailHomePageLive: jest.fn(() => true) }));
+jest.mock('../config/feature-gates', () => ({
+  mailHomePageLive: jest.fn(() => true),
+  mailNeighborBlitzLive: jest.fn(() => false),
+}));
 jest.mock('../services/mail/home-page', () => ({ getHomePage: jest.fn() }));
 jest.mock('../services/mail/home-book', () => ({ getHomeTimes: jest.fn(), bookHome: jest.fn() }));
 
 const express = require('express');
-const { mailHomePageLive } = require('../config/feature-gates');
+const { mailHomePageLive, mailNeighborBlitzLive } = require('../config/feature-gates');
 const { getHomePage } = require('../services/mail/home-page');
 const { getHomeTimes, bookHome } = require('../services/mail/home-book');
 
@@ -49,6 +52,7 @@ afterAll((done) => { server.close(done); });
 
 beforeEach(() => {
   mailHomePageLive.mockReset().mockReturnValue(true);
+  mailNeighborBlitzLive.mockReset().mockReturnValue(false);
   getHomePage.mockReset().mockResolvedValue(PAGE);
   getHomeTimes.mockReset();
   bookHome.mockReset();
@@ -342,5 +346,25 @@ describe('GET /api/public/home/:token', () => {
     const res = await get(`/api/public/home/${TOKEN}`);
     expect(res.status).toBe(404);
     expectPrivate(res);
+  });
+
+  test('GATE_MAIL_NEIGHBOR_BLITZ serves neighbor_blitz rows independently when new_home gate is off', async () => {
+    mailHomePageLive.mockReturnValue(false);
+    mailNeighborBlitzLive.mockReturnValue(true);
+    const ip = { 'x-forwarded-for': freshIp() };
+
+    const pageRes = await get(`/api/public/home/${TOKEN}`, { 'user-agent': 'Mozilla/5.0 (iPhone) Safari', ...ip });
+    expect(pageRes.status).toBe(200);
+    expect(getHomePage).toHaveBeenCalledWith(TOKEN, { recordView: true, listKey: 'neighbor_blitz' });
+
+    getHomeTimes.mockResolvedValue({ offers: OFFERS });
+    const timesRes = await get(`/api/public/home/${TOKEN}/times`, ip);
+    expect(timesRes.status).toBe(200);
+    expect(getHomeTimes).toHaveBeenCalledWith(TOKEN, { listKey: 'neighbor_blitz' });
+
+    bookHome.mockResolvedValue({ status: 200, body: { booked: true } });
+    const bookRes = await post(`/api/public/home/${TOKEN}/book`, BOOK_BODY, ip);
+    expect(bookRes.status).toBe(200);
+    expect(bookHome).toHaveBeenCalledWith(TOKEN, BOOK_BODY, { listKey: 'neighbor_blitz' });
   });
 });

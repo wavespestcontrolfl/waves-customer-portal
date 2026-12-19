@@ -56,8 +56,40 @@ const POSTCARD_ATTRIBUTION = Object.freeze({
   observed: true,
   utm: Object.freeze({ source: 'new_home_postcard', medium: 'print' }),
 });
+const NEIGHBOR_HANGER_ATTRIBUTION = Object.freeze({
+  observed: true,
+  utm: Object.freeze({ source: 'door_hanger', medium: 'print', campaign: 'neighbor_blitz' }),
+});
 const HOLD_LABEL = 'Postcard price held';
 const HOLD_REASON = 'mail_new_home: printed postcard price held 60 days';
+
+function bookingSourceForList(listKey) {
+  if (listKey === 'neighbor_blitz') {
+    return {
+      listKey: 'neighbor_blitz',
+      leadSource: 'mail_neighbor_blitz',
+      leadSourceDetail: 'door_hanger',
+      attribution: NEIGHBOR_HANGER_ATTRIBUTION,
+      holdLabel: 'Door hanger price held',
+      holdReason: 'mail_neighbor_blitz: printed door hanger price held 60 days',
+    };
+  }
+  return {
+    listKey: LIST_KEY,
+    leadSource: LEAD_SOURCE,
+    leadSourceDetail: LEAD_SOURCE_DETAIL,
+    attribution: POSTCARD_ATTRIBUTION,
+    holdLabel: HOLD_LABEL,
+    holdReason: HOLD_REASON,
+  };
+}
+
+function homeListGateLive(listKey, gates) {
+  if (listKey === 'neighbor_blitz') {
+    return typeof gates.mailNeighborBlitzLive === 'function' && gates.mailNeighborBlitzLive();
+  }
+  return typeof gates.mailHomePageLive === 'function' && gates.mailHomePageLive();
+}
 const MAX_OFFERS = 30;
 const CONTACT_ON_FILE = 'CONTACT_ON_FILE';
 const DEAD_VISIT_STATUSES = ['cancelled', 'skipped', 'rescheduled'];
@@ -79,11 +111,11 @@ const numOrNull = (v) => (v === null || v === undefined || v === '' || !Number.i
 
 // The live, priced home of this token, or null: the page's own rule (an eligible row of the list whose price pass
 // settled as priced). A home without a price, a held-back home, an unknown token and a malformed one are all null.
-async function loadHome(token) {
+async function loadHome(token, listKey = LIST_KEY) {
   if (typeof token !== 'string' || !TOKEN_RE.test(token)) return null;
   const row = await db('mail_prospects')
-    .where({ page_token: token, list_key: LIST_KEY, status: 'eligible', price_status: 'priced' })
-    .first('id', 'address_line1', 'city', 'state', 'zip', 'price_annual', 'price_setup_fee', 'home_sqft', 'home_sqft_source',
+    .where({ page_token: token, list_key: listKey, status: 'eligible', price_status: 'priced' })
+    .first('id', 'parcel_pin', 'address_line1', 'city', 'state', 'zip', 'price_annual', 'price_setup_fee', 'home_sqft', 'home_sqft_source',
       'home_stories', 'lot_sqft', 'mailed_at', 'mailed_price');
   if (!row) return null;
   const price = rowPriceOf(row);
@@ -92,7 +124,7 @@ async function loadHome(token) {
     homeSqft: numOrNull(row.home_sqft), homeSqftSource: row.home_sqft_source, stories: numOrNull(row.home_stories), lotSqft: numOrNull(row.lot_sqft),
   };
   if (facts.homeSqft == null || facts.stories == null || facts.lotSqft == null || !facts.homeSqftSource) return null;
-  return { row, facts, price, held: priceIsHeld(row.mailed_at) };
+  return { row, facts, price, held: priceIsHeld(row.mailed_at), listKey };
 }
 
 // The price the page shows for this row (home-page.js): a mailed home's PRINTED price (the frozen snapshot, never the
@@ -155,7 +187,7 @@ async function findOffers(pin, booking) {
  *   technician_id, slot_sig }> }>} null = the same 404 as an unknown token.
  */
 async function getHomeTimes(token, deps = {}) {
-  const home = await loadHome(token);
+  const home = await loadHome(token, deps.listKey || LIST_KEY);
   if (!home) return null;
   if (!selfBookingLive(deps)) return { error: 'not_available' };
   const booking = deps.booking || REAL.booking();
@@ -325,8 +357,9 @@ async function findOwnCustomer(home, contact, deps) {
   const conn = deps.db || db;
   const { PRE_CUSTOMER_PIPELINE_STAGES } = require('../booking-contact-linked-handoff');
   const booking = deps.booking || REAL.booking();
+  const src = bookingSourceForList(home.listKey);
   const rows = await conn('customers')
-    .where({ lead_source: LEAD_SOURCE })
+    .where({ lead_source: src.leadSource })
     .whereIn('pipeline_stage', [...PRE_CUSTOMER_PIPELINE_STAGES])
     .whereRaw("regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') LIKE ?", [`%${contact.phone10}`])
     .whereNull('deleted_at')
@@ -392,6 +425,7 @@ async function mintCustomer(home, contact, pin, deps) {
 async function insertCustomer(conn, account, home, contact, pin) {
   const { applyContactNormalization } = require('../../utils/intake-normalize');
   const code = `WAVES-${Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('')}`;
+  const src = bookingSourceForList(home.listKey);
   const [created] = await conn('customers').insert(applyContactNormalization({
     account_id: account.accountId,
     is_primary_profile: !account.existingCustomer,
@@ -409,13 +443,13 @@ async function insertCustomer(conn, account, home, contact, pin) {
     longitude: pin.lng,
     pipeline_stage: 'new_lead',
     pipeline_stage_changed_at: new Date(),
-    lead_source: LEAD_SOURCE,
-    lead_source_detail: LEAD_SOURCE_DETAIL,
+    lead_source: src.leadSource,
+    lead_source_detail: src.leadSourceDetail,
     lead_source_area: home.row.city ? String(home.row.city).slice(0, 50) : null,
     lead_service_interest: SERVICE_LABEL,
     referral_code: code,
     last_contact_date: new Date(),
-    last_contact_type: LEAD_SOURCE,
+    last_contact_type: src.leadSource,
     active: true,
   })).returning(['id']);
   return created.id || created;
@@ -437,9 +471,10 @@ async function saveEstimate(home, contact, customerId, terms, deps) {
   // The held postcard price: the engine's own manual-discount path (estimate_data.operatorPriceAdjustment, replayed on
   // every reprice of the draft), a fixed dollar amount off the one recurring pest line. Server-made, never from a request.
   if (terms.discountCents > 0) {
+    const src = bookingSourceForList(home.listKey);
     body.estimateData = {
       ...body.estimateData,
-      operatorPriceAdjustment: { type: 'FIXED', value: terms.discountCents / 100, label: HOLD_LABEL, internalReason: HOLD_REASON },
+      operatorPriceAdjustment: { type: 'FIXED', value: terms.discountCents / 100, label: src.holdLabel, internalReason: src.holdReason },
     };
   }
   return save(body);
@@ -464,9 +499,10 @@ function savedPriceHolds(saved, terms, deps) {
 //
 // mailShownKey is the id a draft of this contact at the SHOWN price has (draftIdFor): with a held price the draft's own id
 // follows the terms, so the retry recovery finds a committed booking's draft by this key.
-async function markEstimate(estimateId, prospectId, terms, shownKey, deps) {
+async function markEstimate(estimateId, prospectId, terms, shownKey, deps, listKey = LIST_KEY) {
   const conn = deps.db || db;
-  const set = { source: 'quote_wizard', lead_source: LEAD_SOURCE, lead_source_detail: LEAD_SOURCE_DETAIL };
+  const src = bookingSourceForList(listKey);
+  const set = { source: 'quote_wizard', lead_source: src.leadSource, lead_source_detail: src.leadSourceDetail };
   // mailTerms: the amounts this booking is made on, written once here. The retry of a committed booking answers with them
   // (a staff revision can change the draft's totals later; the visit keeps the terms it was booked on).
   const merged = { mailProspectId: String(prospectId), mailShownKey: shownKey, mailTerms: { annualCents: terms.annualCents, setupCents: terms.setupCents } };
@@ -483,11 +519,19 @@ async function markEstimate(estimateId, prospectId, terms, shownKey, deps) {
 // the prospect id), still live. A customer's other bookings are not this postcard's. Live is read from the scheduled visit
 // itself, not only the booking row (staff cancel the visit and leave the booking row as it was): cancelled, skipped and
 // rescheduled visits are not live, as createSelfBooking's own replay reads them. No address matching and no candidate cap.
-function liveProspectVisits(conn, prospectId) {
-  return conn('scheduled_services as ss')
+function liveProspectVisits(conn, prospectId, parcelPin = null) {
+  const q = conn('scheduled_services as ss')
     .join('self_booked_appointments as sba', 'sba.id', 'ss.self_booking_id')
-    .join('estimates as e', 'e.id', 'ss.source_estimate_id')
-    .whereRaw("e.estimate_data->>'mailProspectId' = ?", [String(prospectId)])
+    .join('estimates as e', 'e.id', 'ss.source_estimate_id');
+  if (parcelPin) {
+    q.whereRaw(
+      "(e.estimate_data->>'mailProspectId' = ? OR EXISTS (SELECT 1 FROM mail_prospects mp WHERE mp.parcel_pin = ? AND mp.id::text = e.estimate_data->>'mailProspectId'))",
+      [String(prospectId), String(parcelPin)],
+    );
+  } else {
+    q.whereRaw("e.estimate_data->>'mailProspectId' = ?", [String(prospectId)]);
+  }
+  return q
     .whereNot('sba.status', 'cancelled')
     .whereNotIn('ss.status', DEAD_VISIT_STATUSES);
 }
@@ -560,7 +604,7 @@ async function prepareEstimate(home, contact, pin, shown, deps) {
   }
   if (!savedPriceHolds(saved, terms, deps)) return refuse(409, 'price_changed');
   const estimateId = saved.estimate.id;
-  await markEstimate(estimateId, home.row.id, terms, draftIdFor(home.row.id, contact, shown), deps);
+  await markEstimate(estimateId, home.row.id, terms, draftIdFor(home.row.id, contact, shown), deps, home.listKey);
 
   const estimateToken = (deps.handoffToken || REAL.handoffToken())(estimateId);
   return estimateToken ? { estimateId, estimateToken, customerId, terms } : refuse(503, 'not_available');
@@ -629,14 +673,21 @@ async function answerTermsOf(result, prepared, home, contact, offer, shown, deps
 //      resolveBookingVisitPrice gives for the locked draft, linked to that draft (ctx is what createSelfBooking resolved);
 //   6. no other live visit of this prospect's drafts.
 function commitGuardFor(home, shown, estimateId, deps, terms = shown) {
+  const gates = deps.gates || REAL.gates();
+  const listKey = home.listKey || LIST_KEY;
+  const initialPin = String(home.row.parcel_pin || '').trim();
+  const lockIds = initialPin
+    ? [['mail-home-first-booking-parcel', initialPin], ['mail-home-first-booking', String(home.row.id)]]
+    : [['mail-home-first-booking', String(home.row.id)]];
   return async (trx, ctx = {}) => {
-    const gates = deps.gates || REAL.gates();
-    if (typeof gates.mailHomePageLive !== 'function' || !gates.mailHomePageLive() || !gates.isEnabled('selfBooking')) return false;
-    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['mail-home-first-booking', String(home.row.id)]);
+    if (!homeListGateLive(listKey, gates) || !gates.isEnabled('selfBooking')) return false;
+    for (const pair of lockIds) {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', pair);
+    }
     const row = await trx('mail_prospects')
-      .where({ id: home.row.id, list_key: LIST_KEY, status: 'eligible', price_status: 'priced' })
+      .where({ id: home.row.id, list_key: listKey, status: 'eligible', price_status: 'priced' })
       .forShare()
-      .first('price_annual', 'price_setup_fee', 'mailed_at', 'mailed_price');
+      .first('parcel_pin', 'price_annual', 'price_setup_fee', 'mailed_at', 'mailed_price');
     // The same price the page shows: a mailed home's printed snapshot, else the columns.
     const rowPrice = row && rowPriceOf(row);
     if (!rowPrice || rowPrice.annual == null || toCents(rowPrice.annual) !== shown.annualCents || toCents(rowPrice.setupFee || 0) !== shown.setupCents) return false;
@@ -646,7 +697,8 @@ function commitGuardFor(home, shown, estimateId, deps, terms = shown) {
     if (!draft) return false;
     if (!(await noMemberAtHome(trx, home, deps))) return false;
     if (gates.isEnabled('bookingPayAtVisit') && !stampedPriceIsDrafts(ctx, draft, estimateId, deps)) return false;
-    return !(await liveProspectVisits(trx, home.row.id).first('ss.id'));
+    const livePin = String(row.parcel_pin || initialPin).trim();
+    return !(await liveProspectVisits(trx, home.row.id, livePin).first('ss.id'));
   };
 }
 
@@ -719,8 +771,11 @@ function bookingPayload({ home, contact, offer, pin, gates, estimate }) {
     service_type: SERVICE_LABEL,
     duration_minutes: SERVICE_MINUTES,
     recurring_pattern: RECURRING_PATTERN,
-    source: LEAD_SOURCE,
-    attribution: { observed: POSTCARD_ATTRIBUTION.observed, utm: { ...POSTCARD_ATTRIBUTION.utm } },
+    source: bookingSourceForList(home.listKey).leadSource,
+    attribution: {
+      observed: bookingSourceForList(home.listKey).attribution.observed,
+      utm: { ...bookingSourceForList(home.listKey).attribution.utm },
+    },
     new_customer: {
       first_name: contact.first,
       last_name: contact.last,
@@ -752,7 +807,7 @@ function bookingPayload({ home, contact, offer, pin, gates, estimate }) {
  *   null = the same 404 as an unknown token.
  */
 async function bookHome(token, input, deps = {}) {
-  const home = await loadHome(token);
+  const home = await loadHome(token, deps.listKey || LIST_KEY);
   if (!home) return null;
   const gates = deps.gates || REAL.gates();
   if (!gates.isEnabled('selfBooking')) return { status: 503, body: { error: 'not_available' } };
