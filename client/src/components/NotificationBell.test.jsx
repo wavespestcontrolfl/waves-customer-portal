@@ -76,24 +76,19 @@ afterEach(() => {
 });
 
 describe('NotificationBell panel', () => {
-  it('links admin-role staff to the notification settings tab, technicians to their own list, and never customers', async () => {
+  it('opens the shared Today alert settings for staff only', async () => {
     const staffToken = (role) => `h.${btoa(JSON.stringify({ role })).replace(/=+$/, '')}.s`;
     try {
       localStorage.setItem('waves_admin_token', staffToken('admin'));
       render(<NotificationBell type="admin" />);
       fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
       const link = await screen.findByRole('link', { name: /notification settings/i });
-      // CommunicationsPageV2 reads the hash as #tab=<name>; the per-event
-      // bell/push toggles are the "notifications" tab (PushSettingsV2),
-      // which that page hides from non-admin roles.
-      expect(link).toHaveAttribute('href', '/admin/communications#tab=notifications');
+      expect(link).toHaveAttribute('href', '/admin/today/more#notifications');
       cleanup();
       // AdminLayoutV2 mounts the same bell (type 'admin') for technicians.
       localStorage.setItem('waves_admin_token', staffToken('technician'));
       render(<NotificationBell type="admin" />);
       fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-      // That tab is hidden from technicians; their own list (only the alert
-      // types they can receive) is on Today, More (owner 2026-11-04).
       expect(await screen.findByRole('link', { name: /notification settings/i })).toHaveAttribute('href', '/admin/today/more#notifications');
       cleanup();
       render(<NotificationBell type="customer" customerId="cust-1" />);
@@ -1041,21 +1036,30 @@ describe('NotificationBell admin "Done" (docs/admin-notifications.md section 4.3
     await waitFor(() => expect(global.fetch.mock.calls.some(([url]) => String(url).includes(`page=2&before=${encodeURIComponent(cursor)}`))).toBe(true));
   });
 
-  it('keeps the row when the server refuses the done write', async () => {
+  it('keeps the row and reports failure when the server refuses the done write, then clears on retry success', async () => {
     setup();
+    let doneAttempts = 0;
     global.fetch.mockImplementation(async (url, options = {}) => {
-      if (options.method === 'PUT') return { ok: false, status: 500, json: async () => ({}) };
-      if (String(url).includes('/unread-count')) return jsonResponse({ count: 2 });
+      if (options.method === 'PUT' && String(url).endsWith('/d1/done')) {
+        doneAttempts += 1;
+        if (doneAttempts === 1) return { ok: false, status: 500, json: async () => ({}) };
+        return jsonResponse({ success: true, updated: true });
+      }
+      if (String(url).includes('/unread-count')) return jsonResponse({ count: doneAttempts > 1 ? 1 : 2 });
       return jsonResponse({ notifications: rows() });
     });
     render(<NotificationBell type="admin" />);
     fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
     fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
-    await waitFor(() => expect(global.fetch.mock.calls.some(([, o]) => o?.method === 'PUT')).toBe(true));
+    expect(await screen.findByRole('status')).toHaveTextContent('Couldn\u2019t mark that alert done. Try again.');
     expect(screen.getByText('Schedule: price the series')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByText('Schedule: price the series')).toBeNull());
+    expect(screen.queryByText(/couldn.t mark that alert done/i)).toBeNull();
+    expect(doneAttempts).toBe(2);
   });
 
-  it('keeps the row and re-fetches the list when the row changed since it was shown (409)', async () => {
+  it('keeps the row, reports CHANGED_NOTE, and re-fetches the list when the row changed since it was shown (409)', async () => {
     localStorage.setItem('waves_admin_token', staffToken('admin'));
     let listCalls = 0;
     global.fetch = vi.fn(async (url, options = {}) => {
@@ -1068,6 +1072,7 @@ describe('NotificationBell admin "Done" (docs/admin-notifications.md section 4.3
     fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
     fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
     expect(await screen.findByText('Schedule: price two series')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('That alert changed \u2014 the list was refreshed.');
     expect(screen.queryByText('Schedule: price the series')).toBeNull();
     expect(listCalls).toBe(2);
   });
@@ -1106,6 +1111,23 @@ describe('NotificationBell admin "Recently done" (reopen an accidental Done)', (
       return jsonResponse({ notifications: reopened ? [alive, { ...doneRow, done_at: null }] : [alive] });
     });
   };
+
+  it('refreshes an expanded Recently done list after closing an alert', async () => {
+    localStorage.setItem('waves_admin_token', staffToken('admin'));
+    let closed = false;
+    global.fetch = vi.fn(async (url, options = {}) => {
+      if (String(url).includes('/unread-count')) return jsonResponse({ count: 0 });
+      if (options.method === 'PUT') { closed = true; return jsonResponse({ success: true }); }
+      if (String(url).endsWith('/notifications/done')) return jsonResponse({ notifications: closed ? [doneRow] : [] });
+      return jsonResponse({ notifications: [alive] });
+    });
+    render(<NotificationBell type="admin" />);
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Recently done' }));
+    await screen.findByText(/Nothing marked done/);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(await screen.findByRole('button', { name: 'Reopen' })).toBeVisible();
+  });
 
   it.each([['desktop', 1280], ['phone', 390]])('lists a done row and reopens it (%s)', async (_label, width) => {
     const previousWidth = window.innerWidth;
@@ -1229,6 +1251,106 @@ describe('NotificationBell admin "Recently done" (reopen an accidental Done)', (
     expect(screen.getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
   });
 
+  it('clears stale done rows and cursor on a fresh 500, and retries inline', async () => {
+    localStorage.setItem('waves_admin_token', staffToken('admin'));
+    const cursor = '2026-09-30T10:00:00.000Z~00000000-0000-4000-8000-000000000001';
+    const freshRow = { ...doneRow, id: 'd-fresh', title: 'Fresh done alert' };
+    let doneReads = 0;
+    global.fetch = vi.fn(async (url) => {
+      const u = String(url);
+      if (u.includes('/unread-count')) return jsonResponse({ count: 0 });
+      if (u.includes('/admin/notifications/done')) {
+        doneReads += 1;
+        if (doneReads === 1) return jsonResponse({ notifications: [doneRow], hasMore: true, next: cursor });
+        if (doneReads === 2) return { ok: false, status: 500, json: async () => ({}) };
+        return jsonResponse({ notifications: [freshRow], hasMore: false, next: null });
+      }
+      return jsonResponse({ notifications: [alive] });
+    });
+    render(<NotificationBell type="admin" />);
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+    await screen.findByText('Open alert');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recently done' }));
+    expect(await screen.findByText('Closed by mistake')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Load more done' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide recently done' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Recently done' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t load recently done/i);
+    expect(screen.queryByText('Closed by mistake')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Load more done' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Fresh done alert')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(global.fetch.mock.calls.some(([url]) => String(url).includes('/done?before='))).toBe(false);
+    expect(doneReads).toBe(3);
+  });
+
+  it('retains loaded done rows and cursor when Load more done fails, and retries the same cursor', async () => {
+    localStorage.setItem('waves_admin_token', staffToken('admin'));
+    const cursor = '2026-09-30T10:00:00.000Z~00000000-0000-4000-8000-000000000001';
+    const older = { ...doneRow, id: 'd-older', title: 'Older done alert' };
+    let moreAttempts = 0;
+    global.fetch = vi.fn(async (url) => {
+      const u = String(url);
+      if (u.includes('/unread-count')) return jsonResponse({ count: 0 });
+      if (u.includes('/admin/notifications/done?before=')) {
+        moreAttempts += 1;
+        if (moreAttempts === 1) return { ok: false, status: 500, json: async () => ({}) };
+        return jsonResponse({ notifications: [older], hasMore: false, next: null });
+      }
+      if (u.endsWith('/admin/notifications/done')) return jsonResponse({ notifications: [doneRow], hasMore: true, next: cursor });
+      return jsonResponse({ notifications: [alive] });
+    });
+    render(<NotificationBell type="admin" />);
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+    await screen.findByText('Open alert');
+    fireEvent.click(screen.getByRole('button', { name: 'Recently done' }));
+    await screen.findByText('Closed by mistake');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more done' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t load recently done/i);
+    expect(screen.getByText('Closed by mistake')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Older done alert')).toBeInTheDocument();
+    expect(screen.getByText('Closed by mistake')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    const beforeCalls = global.fetch.mock.calls.filter(([url]) => String(url).endsWith(`/done?before=${encodeURIComponent(cursor)}`));
+    expect(beforeCalls).toHaveLength(2);
+  });
+
+  it('ignores a stale Recently done response when a newer load already finished', async () => {
+    localStorage.setItem('waves_admin_token', staffToken('admin'));
+    const freshRow = { ...doneRow, id: 'd-newer', title: 'Newer done alert' };
+    let finishFirst;
+    let doneReads = 0;
+    global.fetch = vi.fn(async (url) => {
+      const u = String(url);
+      if (u.includes('/unread-count')) return jsonResponse({ count: 0 });
+      if (u.endsWith('/admin/notifications/done')) {
+        doneReads += 1;
+        if (doneReads === 1) return new Promise((resolve) => { finishFirst = resolve; });
+        return jsonResponse({ notifications: [freshRow], hasMore: false, next: null });
+      }
+      return jsonResponse({ notifications: [alive] });
+    });
+    render(<NotificationBell type="admin" />);
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+    await screen.findByText('Open alert');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recently done' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hide recently done' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Recently done' }));
+    expect(await screen.findByText('Newer done alert')).toBeInTheDocument();
+
+    await act(async () => { finishFirst({ ok: false, status: 500, json: async () => ({}) }); });
+    expect(screen.getByText('Newer done alert')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('offers no toggle to a technician role hint or a customer bell', async () => {
     setup();
     localStorage.setItem('waves_admin_token', staffToken('technician'));
@@ -1242,6 +1364,91 @@ describe('NotificationBell admin "Recently done" (reopen an accidental Done)', (
     fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
     await screen.findAllByText('Open alert');
     expect(screen.queryByRole('button', { name: /recently done/i })).toBeNull();
+  });
+});
+
+describe('NotificationBell admin "Mark all read" failures', () => {
+  const staffToken = (role) => `h.${btoa(JSON.stringify({ role })).replace(/=+$/, '')}.s`;
+
+  it('shows a header alert on rejected Mark all read, preserves unread count and unrelated undo notices, and clears on retry success', async () => {
+    localStorage.setItem('waves_admin_token', staffToken('admin'));
+    const version = '0123456789abcdef0123456789abcdef';
+    let readAllAttempts = 0;
+    let count = 2;
+    global.fetch = vi.fn(async (url, options = {}) => {
+      const u = String(url);
+      if (u.includes('/unread-count')) return jsonResponse({ count });
+      if (u.includes('/send-to-claude') && options.method === 'POST') {
+        count = 1;
+        return jsonResponse({ sent: true, at: '2026-12-19T12:00:00Z' });
+      }
+      if (u.endsWith('/admin/notifications/read-all') && options.method === 'PUT') {
+        readAllAttempts += 1;
+        if (readAllAttempts === 1) return { ok: false, status: 500, json: async () => ({}) };
+        count = 0;
+        return jsonResponse({ success: true });
+      }
+      return jsonResponse({
+        notifications: [
+          { id: 's1', category: 'ops_digest', title: 'Sendable alert', body: 'Needs review.', created_at: new Date().toISOString(), read_at: null, version, sendToClaude: true },
+          { id: 's2', category: 'alert', title: 'Second unread alert', body: 'Still unread.', created_at: new Date().toISOString(), read_at: null, version },
+        ],
+      });
+    });
+
+    render(<NotificationBell type="admin" />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications (2 unread)' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+    await screen.findByText('Sendable alert');
+
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Claude' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('Sent to Claude.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn\u2019t mark all read. Try again.');
+    expect(screen.getByRole('button', { name: 'Notifications (1 unread)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mark all read' })).toBeInTheDocument();
+    expect(screen.getByText('Sent to Claude.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('Sent to Claude.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    expect(readAllAttempts).toBe(2);
+  });
+
+  it('clears the Mark all read failure when the admin panel closes and leaves the customer bell unchanged', async () => {
+    localStorage.setItem('waves_admin_token', staffToken('admin'));
+    global.fetch = vi.fn(async (url, options = {}) => {
+      const u = String(url);
+      if (u.includes('/unread-count')) return jsonResponse({ count: 2 });
+      if (u.includes('/read-all') && options.method === 'PUT') return { ok: false, status: 500, json: async () => ({}) };
+      return jsonResponse({ notifications: NOTIFICATIONS });
+    });
+
+    render(<NotificationBell type="admin" />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications (2 unread)' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark all read' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn\u2019t mark all read. Try again.');
+
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+    await screen.findByRole('dialog', { name: 'Notifications' });
+    expect(screen.queryByText(/couldn.t mark all read/i)).toBeNull();
+
+    cleanup();
+    render(<NotificationBell type="customer" customerId="cust-1" />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications (2 unread)' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark all read' }));
+    await act(async () => {});
+    expect(screen.queryByText(/couldn.t mark all read/i)).toBeNull();
   });
 });
 
@@ -1751,7 +1958,7 @@ describe('NotificationBell admin "Send to Claude"', () => {
     expect(sendCalls()[0][1]).toEqual(expect.objectContaining({ method: 'POST', body: JSON.stringify({ version: VERSION, note: 'Seen twice today' }) }));
     expect(screen.queryByText('Estimator data canary: county parser regression')).toBeNull();
     expect(screen.getByText('Text from Diane Dizon')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' }).closest('.admin-bell-scroll')).toBeNull();
   });
 
   it('a send with no note omits it', async () => {
