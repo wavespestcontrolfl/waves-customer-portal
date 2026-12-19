@@ -12,14 +12,11 @@ const logger = require('./logger');
 const { scrubPansDetailed } = require('../utils/pan-scrub');
 const modelsConfig = require('../config/models');
 const { normalizeSmsPunctuation, validateProtectedFacts } = require('../utils/dictation-format');
-const { editDistance } = require('../utils/dictation-suggestions');
 const { recordDictationFailure, recordDictationSuccess } = require('./dictation-health');
 
 const OPENAI_RESPONSES_API = 'https://api.openai.com/v1/responses';
 const DEFAULT_CLEANUP_MODEL = modelsConfig.OPENAI_FAST_INTERACTIVE || modelsConfig.MODELS?.OPENAI_FAST_INTERACTIVE || 'gpt-5.6-luna';
 const MIN_CLEANUP_CHARS = 12;
-const SHORT_CLEAN_MAX_WORDS = 5;
-const FILLER_OR_CORRECTION_RE = /\b(?:um+|uh+|er+|hmm+|like|you\s+know|no,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)|make\s+that|scratch\s+that|strike\s+that|correction|disregard|actually|sorry|wait|never\s*mind|i\s+mean|i\s+meant|rather)\b/i;
 const CLEANUP_TIMEOUT_MS = 4000;
 const CLEANUP_MIN_OUTPUT_TOKENS = 1024;
 const CLEANUP_MAX_OUTPUT_TOKENS = 2048;
@@ -116,43 +113,9 @@ function acceptCleanupCandidate(data, raw, channel) {
   return { text: scrubbed, cleaned: scrubbed !== raw };
 }
 
-function isFuzzyNameMatch(word, known) {
-  if (known.has(word)) return false;
-  for (const name of known) {
-    const maxDist = Math.min(word.length, name.length) <= 2 ? 1 : 2;
-    if (Math.abs(word.length - name.length) <= maxDist && editDistance(word, name) <= maxDist) return true;
-  }
-  return false;
-}
-
-function hasActiveCustomerOrMisheardStaffName(raw, context) {
-  const customers = Array.isArray(context?.customerNames) ? context.customerNames : [];
-  if (customers.some((n) => String(n || '').trim())) return true;
-  const staff = Array.isArray(context?.staffNames) ? context.staffNames : [];
-  if (!staff.length) return false;
-  const known = new Set(staff.flatMap((n) => String(n || '').toLowerCase().match(/[a-z]{2,}/g) || []));
-  const text = String(raw || '');
-  const midCap = [...text.matchAll(/\b([A-Z][a-z]+)\b/g)].some((m) => m.index > 0 && !known.has(m[1].toLowerCase()));
-  if (midCap) return true;
-  return [...text.matchAll(/\b([A-Za-z]{2,})\b/g)].some((m) => isFuzzyNameMatch(m[1].toLowerCase(), known));
-}
-
-/** Skips slow LLM cleanup on short (<=5 words) clean clips with no fillers, corrections, customer context, or misheard staff names. */
-function shouldSkipShortCleanup(raw, context = null) {
-  const words = String(raw || '').trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0 || words.length > SHORT_CLEAN_MAX_WORDS) return false;
-  if (FILLER_OR_CORRECTION_RE.test(raw)) return false;
-  if (hasActiveCustomerOrMisheardStaffName(raw, context)) return false;
-  return true;
-}
-
 async function cleanupDictationTranscript(rawText, { fetchImpl = fetch, context = null, channel = 'general' } = {}) {
   const raw = String(rawText || '').trim();
   if (raw.length < MIN_CLEANUP_CHARS) return { text: raw, cleaned: false };
-  if (shouldSkipShortCleanup(raw, context)) {
-    logger.info(`[dictation-cleanup] skipped reason=short_clean rawChars=${raw.length}`);
-    return { text: raw, cleaned: false };
-  }
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) return { text: raw, cleaned: false };
 
@@ -188,10 +151,8 @@ async function cleanupDictationTranscript(rawText, { fetchImpl = fetch, context 
 
 module.exports = {
   cleanupDictationTranscript,
-  shouldSkipShortCleanup,
   DEFAULT_CLEANUP_MODEL,
   MIN_CLEANUP_CHARS,
-  SHORT_CLEAN_MAX_WORDS,
   CLEANUP_TIMEOUT_MS,
   _extractOutputText: extractOutputText,
   _isPlausibleCleanup: isPlausibleCleanup,

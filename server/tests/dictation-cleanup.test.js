@@ -1,6 +1,5 @@
 const {
   cleanupDictationTranscript,
-  shouldSkipShortCleanup,
   MIN_CLEANUP_CHARS,
   _extractOutputText,
   _isPlausibleCleanup,
@@ -124,26 +123,5 @@ describe('dictation-cleanup', () => {
     expect(_extractOutputText({ output: [{ content: [{ text: 'Clean note.' }] }] })).toBe('Clean note.');
     expect(_isPlausibleCleanup('short raw note here', '')).toBe(false);
     expect(_isPlausibleCleanup('short raw note here', 'Clean note.')).toBe(true);
-  });
-
-  test('skips LLM cleanup for clean <=5-word clips without verified context names while keeping fillers, corrections, and named contexts', async () => {
-    const fetchImpl = jest.fn();
-    expect(shouldSkipShortCleanup('On my way now.')).toBe(true);
-    expect(shouldSkipShortCleanup('On my way now.', { staffNames: ['Adam Benetti', 'Matt Sample'] })).toBe(true);
-    expect(shouldSkipShortCleanup('Mat will arrive soon.', { staffNames: ['Adam Benetti', 'Matt Sample'] })).toBe(false);
-    expect(shouldSkipShortCleanup('Tell Jo to call.', { staffNames: ['Joe Sample'] })).toBe(false);
-    expect(shouldSkipShortCleanup('Gate code is 4829#.')).toBe(true);
-    expect(shouldSkipShortCleanup('Um on my way now')).toBe(false);
-    expect(shouldSkipShortCleanup('Tuesday, no wait Wednesday')).toBe(false);
-    expect(shouldSkipShortCleanup('Tomorrow, make that today')).toBe(false);
-    expect(shouldSkipShortCleanup('Outside, make that inside')).toBe(false);
-    expect(shouldSkipShortCleanup('Appointment scheduled tomorrow, correction, today.')).toBe(false);
-    expect(shouldSkipShortCleanup('Bo will be home.', { customerNames: ['Beau Sample'] })).toBe(false);
-    expect(shouldSkipShortCleanup('See you soon bo.', { customerNames: ['Beau Sample'] })).toBe(false);
-    expect(shouldSkipShortCleanup('Hi Thomas, see you soon', { customerNames: ['Toma Popescu'] })).toBe(false);
-
-    const res = await cleanupDictationTranscript('On my way there now.', { fetchImpl });
-    expect(res).toEqual({ text: 'On my way there now.', cleaned: false });
-    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
