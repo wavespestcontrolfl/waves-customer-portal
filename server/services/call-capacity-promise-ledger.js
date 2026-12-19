@@ -5,15 +5,19 @@
  * (owner 2026-12-18 "go all", $0/mo, read-only admin-only reporting).
  *
  * Zero customer PII in returned payloads: aggregate town counts, technician
- * stop capacity (ramp-aware), and weekly 15-minute promise response percentages.
+ * stop capacity (ramp-, absence-, blackout-, and co-visit-aware), and weekly
+ * 15-minute promise response percentages.
  */
 
 const defaultDb = require('../models/db');
-const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
-const { zipToCity } = require('../utils/zip-to-city');
-const { applyAssignable } = require('./technician-eligibility');
+const { etDateString, etParts, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const { zipToCity, ZIP_TO_CITY } = require('../utils/zip-to-city');
+const { CITY_TO_LOCATION } = require('../config/locations');
+const { applyAssignable, absentTechDays } = require('./technician-eligibility');
+const { getBlackoutDates } = require('./scheduling/blackout-dates');
 const { normalizeRampMinutes } = require('./scheduling/tech-ramp');
-const { isExcludedLocality, isExcludedZip } = require('./excluded-localities');
+const { ASSESSMENT_SERVICE_KEY, isAssessmentServiceType, isAssessmentVisit } = require('./assessment-booking');
+const { isExcludedLocality, isExcludedZip, normalizeLocality } = require('./excluded-localities');
 const { applyOpenLeadPredicate } = require('./lead-statuses');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { deliveredTexts } = require('./messaging/auto-text-holds');
@@ -25,47 +29,61 @@ const PROMISE_WINDOW_MS = 15 * 60 * 1000;
 const IN_CALL_BOOK_SLACK_MS = 2 * 60 * 1000;
 const UNBOOKED_LEAD_LOOKBACK_DAYS = 14;
 const BASE_MINUTES_PER_STOP = 60;
-const DEFAULT_SHIFT_MINUTES = 8 * 60; // 8 stops/day baseline -> 48 stops/6-day week
-const LIVE_VISIT_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site'];
-const ASSESSMENT_RE = /\b(?:assessment|inspection|consultation|waves\s+assessment|free\s+estimate)\b/i;
-const DEFAULT_WORK_DAYS = [1, 2, 3, 4, 5, 6]; // Mon-Sat baseline; Sundays count when in work_days or booked
+const DEFAULT_SHIFT_START_MIN = 8 * 60;
+const DEFAULT_SHIFT_END_MIN = 16 * 60; // 8 stops/day baseline -> 48 stops/6-day week
+const OCCUPIED_VISIT_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site', 'completed'];
+const OFFER_SMS_MESSAGE_TYPES = [
+  'call_booking_link', 'call_route_slot_offer', 'call_price_link', 'call_address_clarify',
+  'call_missed_instant_sms', 'missed_call_text_back', 'voicemail_lead_sms', 'lead_auto_reply',
+  'estimate_sent', 'estimate_followup',
+];
+const LEAD_ASSESSMENT_RE = /\bwaves\s+assessment\b|\bfree\s+(?:property\s+)?(?:assessment|consultation)\b/i;
+const PAID_WDO_RE = /\bwdo\b|wood[\s-]?destroying/i;
+const DEFAULT_WORK_DAYS = [1, 2, 3, 4, 5, 6];
 const DAY_NAME_TO_INDEX = Object.freeze({
   sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tuesday: 2, wed: 3, wednesday: 3,
   thu: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6,
 });
 
-function isAssessmentService(serviceType, serviceKey = null, serviceCategory = null) {
-  const key = String(serviceKey || '').toLowerCase();
-  const cat = String(serviceCategory || '').toLowerCase();
-  if (key.includes('assessment') || key.includes('inspection') || cat === 'inspection') return true;
-  return ASSESSMENT_RE.test(String(serviceType || ''));
+const SERVED_TOWN_SET = new Set(
+  [...Object.values(ZIP_TO_CITY || {}), ...Object.keys(CITY_TO_LOCATION || {})]
+    .map((c) => normalizeLocality(c))
+    .filter((c) => c && !isExcludedLocality(c)),
+);
+
+function isAssessmentService(serviceType, serviceKey = null, catalogRow = null) {
+  if (catalogRow) return isAssessmentVisit(catalogRow);
+  const key = String(serviceKey || '').trim().toLowerCase();
+  if (key === ASSESSMENT_SERVICE_KEY) return true;
+  const text = String(serviceType || '').trim();
+  if (!text || PAID_WDO_RE.test(text)) return false;
+  return isAssessmentServiceType(text) || LEAD_ASSESSMENT_RE.test(text);
 }
 
 function normalizeAreaTown(city, zip) {
   const cleanZip = String(zip || '').trim().slice(0, 5);
   const rawCity = String(city || '').trim();
-  const inferred = !rawCity && cleanZip ? zipToCity(cleanZip) : null;
-  const candidate = rawCity || inferred || '';
-  if (!candidate && !cleanZip) return null;
-  if ((candidate && isExcludedLocality(candidate)) || (cleanZip && isExcludedZip(cleanZip))) {
+  if ((rawCity && isExcludedLocality(rawCity)) || (cleanZip && isExcludedZip(cleanZip))) {
     return null;
   }
+  const zipCity = cleanZip ? zipToCity(cleanZip) : '';
+  const candidate = rawCity || zipCity || '';
   if (!candidate) return null;
-  return candidate
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  const norm = normalizeLocality(candidate);
+  if (isExcludedLocality(norm)) return null;
+  if (!SERVED_TOWN_SET.has(norm) && !zipCity) return null;
+  return candidate.toLowerCase().replace(/\s+/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
-function parseShiftMinutes(shiftStart, shiftEnd) {
+function parseShiftBoundsMinutes(shiftStart, shiftEnd) {
   const toMin = (hhmm) => {
     const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || '').trim());
     return m ? (Number(m[1]) * 60 + Number(m[2])) : null;
   };
   const s = toMin(shiftStart);
   const e = toMin(shiftEnd);
-  if (s == null || e == null || e <= s) return DEFAULT_SHIFT_MINUTES;
-  return Math.min(12 * 60, Math.max(2 * 60, e - s));
+  if (s == null || e == null || e <= s) return { startMin: DEFAULT_SHIFT_START_MIN, endMin: DEFAULT_SHIFT_END_MIN };
+  return { startMin: s, endMin: Math.min(s + 12 * 60, Math.max(s + 2 * 60, e)) };
 }
 
 function parseWorkDays(raw) {
@@ -83,18 +101,33 @@ function parseWorkDays(raw) {
   return out.size ? out : new Set(DEFAULT_WORK_DAYS);
 }
 
-function countTechCapacityStops(tech, dates) {
+function shiftStopsForDay(dateStr, { todayET, nowMinET, startMin, endMin, minutesPerStop, fullShiftStops }) {
+  if (todayET && dateStr === todayET && nowMinET != null && nowMinET > startMin) {
+    return Math.min(fullShiftStops, Math.floor(Math.max(0, endMin - nowMinET) / minutesPerStop));
+  }
+  return fullShiftStops;
+}
+
+function countTechCapacityStops(tech, dates, { absentDays = new Set(), blackoutDates = new Set(), now = null } = {}) {
   const workDays = parseWorkDays(tech.work_days);
-  const shiftMin = parseShiftMinutes(tech.shift_start, tech.shift_end);
+  const { startMin, endMin } = parseShiftBoundsMinutes(tech.shift_start, tech.shift_end);
   const rampExtra = normalizeRampMinutes(tech.ramp_extra_minutes);
   const minutesPerStop = BASE_MINUTES_PER_STOP + rampExtra;
-  const dailyStops = Math.max(1, Math.floor(shiftMin / minutesPerStop));
+  const fullShiftStops = Math.max(1, Math.floor((endMin - startMin) / minutesPerStop));
+  const todayET = now ? etDateString(now) : null;
+  const nowParts = now ? etParts(now) : null;
+  const nowMinET = nowParts ? (nowParts.hour * 60 + nowParts.minute) : null;
+  const dayOpts = { todayET, nowMinET, startMin, endMin, minutesPerStop, fullShiftStops };
+
   let workingDays = 0;
+  let plannedStops = 0;
   for (const dateStr of dates) {
-    const dow = parseETDateTime(`${dateStr}T12:00:00`).getDay();
-    if (workDays.has(dow)) workingDays += 1;
+    if (blackoutDates.has(dateStr) || absentDays.has(`${tech.id}:${dateStr}`)) continue;
+    if (!workDays.has(parseETDateTime(`${dateStr}T12:00:00`).getDay())) continue;
+    workingDays += 1;
+    plannedStops += shiftStopsForDay(dateStr, dayOpts);
   }
-  return { workingDays, dailyStops, plannedStops: workingDays * dailyStops, rampExtraMinutes: rampExtra };
+  return { workingDays, dailyStops: fullShiftStops, plannedStops, rampExtraMinutes: rampExtra };
 }
 
 function classifyTownPriority({ paidLeads, assessmentLeads, totalOpenStops }) {
@@ -110,42 +143,69 @@ function getOrCreateTown(towns, name) {
   return towns.get(name);
 }
 
-function summarizeBookedVisits(visits, towns) {
+// Collapse grouped co-visits (same visit_id or rides_parent_id) into one physical stop.
+// If any row in the physical stop is paid, the physical stop counts as paid (never double-counted).
+function collapsePhysicalStops(visits) {
+  const byStop = new Map();
+  for (const v of visits) {
+    const key = v.visit_id ? `v:${v.visit_id}` : (v.rides_parent_id ? `r:${v.rides_parent_id}` : `id:${v.id}`);
+    const isAssess = isAssessmentService(v.service_type, v.service_key_snapshot, v.catalog_service_key || v.catalog_service_name ? v : null);
+    const prev = byStop.get(key);
+    if (!prev) {
+      byStop.set(key, { ...v, _isAssessment: isAssess });
+    } else if (!isAssess) {
+      prev._isAssessment = false;
+    }
+  }
+  return [...byStop.values()];
+}
+
+function recordTechVisitCount(visitsByTech, v, todayET) {
+  if (!v.technician_id) return;
+  const key = String(v.technician_id);
+  const cur = visitsByTech.get(key) || { paid: 0, assessments: 0, remainingBooked: 0 };
+  if (v._isAssessment) cur.assessments += 1;
+  else cur.paid += 1;
+  const completedToday = v.status === 'completed' && todayET && String(v.scheduled_date || '').slice(0, 10) === todayET;
+  if (!completedToday) cur.remainingBooked += 1;
+  visitsByTech.set(key, cur);
+}
+
+function summarizeBookedVisits(visits, towns, todayET) {
+  const physicalStops = collapsePhysicalStops(visits);
   const visitsByTech = new Map();
   let totalPaidStops = 0;
   let totalAssessmentStops = 0;
-  for (const v of visits) {
-    const isAssess = isAssessmentService(v.service_type, v.service_key_snapshot, v.service_category_snapshot);
-    if (isAssess) totalAssessmentStops += 1;
+
+  for (const v of physicalStops) {
+    if (v._isAssessment) totalAssessmentStops += 1;
     else totalPaidStops += 1;
-
-    if (v.technician_id) {
-      const key = String(v.technician_id);
-      const cur = visitsByTech.get(key) || { paid: 0, assessments: 0 };
-      if (isAssess) cur.assessments += 1;
-      else cur.paid += 1;
-      visitsByTech.set(key, cur);
-    }
-
+    recordTechVisitCount(visitsByTech, v, todayET);
     const townName = normalizeAreaTown(v.service_address_city || v.customer_city, v.service_address_zip || v.customer_zip);
-    if (townName) {
-      const entry = getOrCreateTown(towns, townName);
-      if (isAssess) entry.bookedAssessments += 1;
-      else entry.bookedPaid += 1;
-    }
+    if (!townName) continue;
+    const entry = getOrCreateTown(towns, townName);
+    if (v._isAssessment) entry.bookedAssessments += 1;
+    else entry.bookedPaid += 1;
   }
   return { visitsByTech, totalPaidStops, totalAssessmentStops, totalBookedStops: totalPaidStops + totalAssessmentStops };
 }
 
-function buildAreaCapacityReport({ techs = [], visits = [], openLeads = [], dates = [] }) {
+function buildAreaCapacityReport({
+  techs = [], visits = [], openLeads = [], dates = [],
+  absentDays = new Set(), blackoutDates = new Set(), now = null,
+}) {
   const towns = new Map();
-  const { visitsByTech, totalPaidStops, totalAssessmentStops, totalBookedStops } = summarizeBookedVisits(visits, towns);
+  const todayET = now ? etDateString(now) : null;
+  const { visitsByTech, totalPaidStops, totalAssessmentStops, totalBookedStops } = summarizeBookedVisits(visits, towns, todayET);
 
   let totalPlannedStops = 0;
+  let totalOpenStops = 0;
   const techSummaries = techs.map((tech) => {
-    const cap = countTechCapacityStops(tech, dates);
-    const booked = visitsByTech.get(String(tech.id)) || { paid: 0, assessments: 0 };
+    const cap = countTechCapacityStops(tech, dates, { absentDays, blackoutDates, now });
+    const booked = visitsByTech.get(String(tech.id)) || { paid: 0, assessments: 0, remainingBooked: 0 };
+    const openStops = Math.max(0, cap.plannedStops - booked.remainingBooked);
     totalPlannedStops += cap.plannedStops;
+    totalOpenStops += openStops;
     return {
       id: tech.id,
       name: tech.name,
@@ -154,7 +214,7 @@ function buildAreaCapacityReport({ techs = [], visits = [], openLeads = [], date
       plannedStops: cap.plannedStops,
       bookedPaidStops: booked.paid,
       bookedAssessmentStops: booked.assessments,
-      openStops: Math.max(0, cap.plannedStops - (booked.paid + booked.assessments)),
+      openStops,
     };
   });
 
@@ -166,7 +226,6 @@ function buildAreaCapacityReport({ techs = [], visits = [], openLeads = [], date
     else entry.paidLeads += 1;
   }
 
-  const totalOpenStops = Math.max(0, totalPlannedStops - totalBookedStops);
   const areas = [...towns.values()]
     .map((a) => ({
       ...a,
@@ -191,10 +250,9 @@ function buildAreaCapacityReport({ techs = [], visits = [], openLeads = [], date
   };
 }
 
-function fastestResponseMs(call, { visitsByCall, visitsByCustomer, estimatesByCustomer, estimatesByPhone, smsByPhone }) {
+function fastestResponseMs(call, { visitsByCall, unlinkedVisitsByCustomer, estimatesByCustomer, estimatesByPhone, smsByPhone }) {
   const startMs = new Date(call.started_at || call.created_at).getTime();
   if (Number.isNaN(startMs)) return null;
-  const minBookMs = startMs - IN_CALL_BOOK_SLACK_MS;
   const deadlineMs = startMs + PROMISE_WINDOW_MS;
   const phoneKey = String(call.phone_key || '');
   const custKey = call.customer_id ? String(call.customer_id) : null;
@@ -208,8 +266,9 @@ function fastestResponseMs(call, { visitsByCall, visitsByCustomer, estimatesByCu
       }
     }
   };
-  check(visitsByCall.get(String(call.id)), 'booked', minBookMs);
-  if (custKey) check(visitsByCustomer.get(custKey), 'booked', minBookMs);
+  // Direct attribution allows 2m slack for in-call live bookings; customer fallback requires unlinked visit AFTER call start.
+  check(visitsByCall.get(String(call.id)), 'booked', startMs - IN_CALL_BOOK_SLACK_MS);
+  if (custKey) check(unlinkedVisitsByCustomer.get(custKey), 'booked', startMs);
   if (custKey) check(estimatesByCustomer.get(custKey), 'quote', startMs);
   if (phoneKey) check(estimatesByPhone.get(phoneKey), 'quote', startMs);
   if (phoneKey) check(smsByPhone.get(phoneKey), 'offer_sms', startMs);
@@ -219,9 +278,24 @@ function fastestResponseMs(call, { visitsByCall, visitsByCustomer, estimatesByCu
   return hits[0];
 }
 
-function computeWeeklyPromiseLedger({ calls = [], visits = [], estimates = [], outboundSms = [], fromDate, toDate }) {
+function deduplicateCallers(calls) {
+  const byCaller = new Map();
+  for (const call of calls) {
+    const key = call.caller_key || (call.caller_id_disclaimed ? String(call.id) : (String(call.phone_key || '') || String(call.id)));
+    const prev = byCaller.get(key);
+    if (!prev || new Date(call.started_at || call.created_at) < new Date(prev.started_at || prev.created_at)) {
+      byCaller.set(key, call);
+    }
+  }
+  return [...byCaller.values()];
+}
+
+function buildResponseIndexes(visits, estimates, outboundSms) {
   const visitsByCall = new Map();
-  const visitsByCustomer = new Map();
+  const unlinkedVisitsByCustomer = new Map();
+  const estimatesByCustomer = new Map();
+  const estimatesByPhone = new Map();
+  const smsByPhone = new Map();
   const push = (map, key, val) => {
     if (!key || !val) return;
     const k = String(key);
@@ -229,53 +303,58 @@ function computeWeeklyPromiseLedger({ calls = [], visits = [], estimates = [], o
     map.get(k).push(val);
   };
   for (const v of visits) {
-    push(visitsByCall, v.source_call_log_id, v.created_at);
-    push(visitsByCustomer, v.customer_id, v.created_at);
+    if (v.source_call_log_id) push(visitsByCall, v.source_call_log_id, v.created_at);
+    else push(unlinkedVisitsByCustomer, v.customer_id, v.created_at);
   }
-  const estimatesByCustomer = new Map();
-  const estimatesByPhone = new Map();
   for (const e of estimates) {
     push(estimatesByCustomer, e.customer_id, e.sent_at);
     push(estimatesByPhone, e.phone_key, e.sent_at);
   }
-  const smsByPhone = new Map();
   for (const s of outboundSms) push(smsByPhone, s.phone_key, s.created_at);
+  return { visitsByCall, unlinkedVisitsByCustomer, estimatesByCustomer, estimatesByPhone, smsByPhone };
+}
 
-  const indexes = { visitsByCall, visitsByCustomer, estimatesByCustomer, estimatesByPhone, smsByPhone };
-  let bookedWithin15m = 0;
-  let quoteSentWithin15m = 0;
-  let offerSmsWithin15m = 0;
+function medianRounded(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const raw = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return Math.round(raw * 10) / 10;
+}
+
+function computeWeeklyPromiseLedger({ calls = [], visits = [], estimates = [], outboundSms = [], fromDate, toDate, now = null }) {
+  const indexes = buildResponseIndexes(visits, estimates, outboundSms);
+  const uniqueCallers = deduplicateCallers(calls);
+  const nowMs = now ? new Date(now).getTime() : null;
+  const counts = { booked: 0, quote: 0, offer_sms: 0, pending: 0 };
   const responseMinutes = [];
 
-  for (const call of calls) {
+  for (const call of uniqueCallers) {
     const hit = fastestResponseMs(call, indexes);
-    if (!hit) continue;
-    responseMinutes.push(hit.deltaMs / 60000);
-    if (hit.channel === 'booked') bookedWithin15m += 1;
-    else if (hit.channel === 'quote') quoteSentWithin15m += 1;
-    else offerSmsWithin15m += 1;
+    if (hit) {
+      responseMinutes.push(hit.deltaMs / 60000);
+      counts[hit.channel] += 1;
+    } else if (nowMs != null) {
+      const startMs = new Date(call.started_at || call.created_at).getTime();
+      if (!Number.isNaN(startMs) && (nowMs - startMs) < PROMISE_WINDOW_MS) counts.pending += 1;
+    }
   }
 
-  const totalQualifiedLeads = calls.length;
-  const promisedWithin15m = bookedWithin15m + quoteSentWithin15m + offerSmsWithin15m;
-  const missedPromise = Math.max(0, totalQualifiedLeads - promisedWithin15m);
-  responseMinutes.sort((a, b) => a - b);
-  const mid = Math.floor(responseMinutes.length / 2);
-  const medianMinutes = responseMinutes.length
-    ? Math.round((responseMinutes.length % 2 ? responseMinutes[mid] : (responseMinutes[mid - 1] + responseMinutes[mid]) / 2) * 10) / 10
-    : null;
-
+  const totalQualifiedLeads = uniqueCallers.length;
+  const settledLeads = Math.max(0, totalQualifiedLeads - counts.pending);
+  const promisedWithin15m = counts.booked + counts.quote + counts.offer_sms;
   return {
     fromDate,
     toDate,
     totalQualifiedLeads,
+    pendingWithin15m: counts.pending,
     promisedWithin15m,
-    promisePct: totalQualifiedLeads > 0 ? Math.round((promisedWithin15m / totalQualifiedLeads) * 100) : null,
-    bookedWithin15m,
-    quoteSentWithin15m,
-    offerSmsWithin15m,
-    missedPromise,
-    medianMinutes,
+    promisePct: settledLeads > 0 ? Math.round((promisedWithin15m / settledLeads) * 100) : null,
+    bookedWithin15m: counts.booked,
+    quoteSentWithin15m: counts.quote,
+    offerSmsWithin15m: counts.offer_sms,
+    missedPromise: Math.max(0, settledLeads - promisedWithin15m),
+    medianMinutes: medianRounded(responseMinutes),
   };
 }
 
@@ -285,17 +364,22 @@ async function loadAreaCapacityInputs(db, now, days) {
   const endDate = dates[dates.length - 1];
   const leadCutoff = new Date(now.getTime() - UNBOOKED_LEAD_LOOKBACK_DAYS * 86400 * 1000);
 
-  const [techs, visits, openLeads] = await Promise.all([
-    applyAssignable(db('technicians'))
-      .orderBy('name', 'asc')
-      .select('id', 'name', 'work_days', 'shift_start', 'shift_end', 'ramp_extra_minutes'),
+  const techs = await applyAssignable(db('technicians'))
+    .orderBy('name', 'asc')
+    .select('id', 'name', 'work_days', 'shift_start', 'shift_end', 'ramp_extra_minutes');
+  const techIds = techs.map((t) => t.id);
+
+  const [visits, openLeads, absentDays, blackoutDates] = await Promise.all([
     db('scheduled_services as ss')
       .leftJoin('customers as c', 'c.id', 'ss.customer_id')
+      .leftJoin('services as s', 's.id', 'ss.service_id')
       .where('ss.scheduled_date', '>=', startDate)
       .where('ss.scheduled_date', '<=', endDate)
-      .whereIn('ss.status', LIVE_VISIT_STATUSES)
+      .whereIn('ss.status', OCCUPIED_VISIT_STATUSES)
       .select(
-        'ss.id', 'ss.technician_id', 'ss.service_type', 'ss.service_key_snapshot', 'ss.service_category_snapshot',
+        'ss.id', 'ss.visit_id', 'ss.rides_parent_id', 'ss.status', 'ss.scheduled_date',
+        'ss.technician_id', 'ss.service_type', 'ss.service_key_snapshot',
+        's.service_key as catalog_service_key', 's.name as catalog_service_name',
         'ss.service_address_city', 'ss.service_address_zip',
         'c.city as customer_city', 'c.zip as customer_zip',
       ),
@@ -309,18 +393,22 @@ async function loadAreaCapacityInputs(db, now, days) {
           AND ss.status IN ('pending', 'confirmed', 'en_route', 'on_site')
       )`)
       .select('l.id', 'l.city', 'l.zip', 'l.service_interest', 'l.service_key'),
+    techIds.length ? absentTechDays(db, { dateFrom: startDate, dateTo: endDate, technicianIds: techIds }) : Promise.resolve(new Set()),
+    getBlackoutDates(startDate, endDate, db, { strict: false }),
   ]);
-  return { techs, visits, openLeads, dates };
+  return { techs, visits, openLeads, dates, absentDays, blackoutDates, now };
 }
 
 async function loadPromiseLedgerInputs(db, now, days) {
   const toDate = etDateString(now);
-  const fromDate = etDateString(addETDays(now, -days));
+  const fromDate = etDateString(addETDays(now, 1 - days));
   const from = parseETDateTime(`${fromDate}T00:00:00`);
   const to = now;
   const startedSql = callStartedAtSql('cl');
   const ph = (list) => list.map(() => '?').join(', ');
   const noSpamSql = "cl.processing_status IS DISTINCT FROM 'spam' AND cl.metadata #> '{callback_verdict,spam}' IS DISTINCT FROM 'true'::jsonb";
+  const disclaimedSql = "cl.v2_extraction_status = 'valid' AND cl.ai_extraction_enriched #> '{caller,caller_id_disclaimed}' = 'true'::jsonb";
+  const callerKeySql = `CASE WHEN ${disclaimedSql} THEN cl.id::text ELSE COALESCE(NULLIF(${phoneIdentitySql('cl.from_phone')}, ''), cl.id::text) END`;
 
   const calls = await whereNotSandboxCall(db('call_log as cl'), 'cl.source')
     .whereRaw("cl.direction LIKE 'inbound%'")
@@ -335,9 +423,10 @@ async function loadPromiseLedgerInputs(db, now, days) {
       'cl.id', 'cl.customer_id', 'cl.created_at',
       db.raw(`${startedSql} AS started_at`),
       db.raw(`${phoneIdentitySql('cl.from_phone')} AS phone_key`),
+      db.raw(`${callerKeySql} AS caller_key`),
     );
 
-  if (!calls.length) return { calls: [], visits: [], estimates: [], outboundSms: [], fromDate, toDate };
+  if (!calls.length) return { calls: [], visits: [], estimates: [], outboundSms: [], fromDate, toDate, now };
 
   const callIds = calls.map((c) => c.id);
   const custIds = [...new Set(calls.map((c) => c.customer_id).filter(Boolean))];
@@ -350,7 +439,7 @@ async function loadPromiseLedgerInputs(db, now, days) {
       .where('created_at', '<=', windowEnd)
       .where((q) => {
         q.whereIn('source_call_log_id', callIds);
-        if (custIds.length) q.orWhereIn('customer_id', custIds);
+        if (custIds.length) q.orWhere((u) => u.whereNull('source_call_log_id').whereIn('customer_id', custIds));
       })
       .select('source_call_log_id', 'customer_id', 'created_at'),
     db('estimates')
@@ -365,6 +454,7 @@ async function loadPromiseLedgerInputs(db, now, days) {
     phones.length
       ? deliveredTexts(db)
         .where({ direction: 'outbound' })
+        .whereIn('message_type', OFFER_SMS_MESSAGE_TYPES)
         .where('created_at', '>=', from)
         .where('created_at', '<=', windowEnd)
         .whereRaw(`${phoneIdentitySql('to_phone')} = ANY(?)`, [phones])
@@ -372,7 +462,7 @@ async function loadPromiseLedgerInputs(db, now, days) {
       : Promise.resolve([]),
   ]);
 
-  return { calls, visits, estimates, outboundSms, fromDate, toDate };
+  return { calls, visits, estimates, outboundSms, fromDate, toDate, now };
 }
 
 async function loadCallCapacityPromiseLedger({ db = defaultDb, now = new Date(), days = 7 } = {}) {
@@ -391,10 +481,12 @@ async function loadCallCapacityPromiseLedger({ db = defaultDb, now = new Date(),
 
 module.exports = {
   PROMISE_WINDOW_MS,
+  OFFER_SMS_MESSAGE_TYPES,
   isAssessmentService,
   normalizeAreaTown,
   classifyTownPriority,
   countTechCapacityStops,
+  collapsePhysicalStops,
   buildAreaCapacityReport,
   computeWeeklyPromiseLedger,
   loadCallCapacityPromiseLedger,

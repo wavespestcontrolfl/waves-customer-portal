@@ -18,10 +18,18 @@ describe('Phase 2b: Matt Area-Capacity View & Weekly 15-Minute Promise Ledger', 
     expect(normalizeAreaTown('Riverview', '33578')).toBeNull();
     expect(normalizeAreaTown('Punta Gorda', '33950')).toBeNull();
     expect(normalizeAreaTown('Arcadia', '34266')).toBeNull();
+    expect(normalizeAreaTown('Miami', '33101')).toBeNull();
+    expect(normalizeAreaTown('Miami', '')).toBeNull();
     expect(normalizeAreaTown('', '33570')).toBeNull();
   });
 
-  test('computes ramp-aware technician stop capacity and prioritizes paid unbooked leads over free assessments', () => {
+  test('never misclassifies paid WDO inspection as a free Waves Assessment, collapses co-visits, and respects absences/blackouts', () => {
+    expect(isAssessmentService('Waves Assessment')).toBe(true);
+    expect(isAssessmentService('Lawn Inspection', 'lawn_inspection')).toBe(true);
+    expect(isAssessmentService('WDO Real Estate Inspection')).toBe(false);
+    expect(isAssessmentService('Wood Destroying Organism Inspection')).toBe(false);
+    expect(isAssessmentService('Quarterly Pest Control')).toBe(false);
+
     const dates = ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27'];
     const techs = [
       { id: 't-1', name: 'Tech One', work_days: [1, 2, 3, 4, 5, 6], shift_start: '08:00', shift_end: '16:00', ramp_extra_minutes: 0 },
@@ -29,22 +37,26 @@ describe('Phase 2b: Matt Area-Capacity View & Weekly 15-Minute Promise Ledger', 
     ];
     expect(countTechCapacityStops(techs[0], dates).plannedStops).toBe(48);
     expect(countTechCapacityStops(techs[1], dates).plannedStops).toBe(36);
-
-    expect(isAssessmentService('Waves Assessment')).toBe(true);
-    expect(isAssessmentService('Quarterly Pest Control')).toBe(false);
+    expect(countTechCapacityStops(techs[0], dates, {
+      absentDays: new Set(['t-1:2026-12-22']),
+      blackoutDates: new Set(['2026-12-25']),
+    }).plannedStops).toBe(32);
 
     const report = buildAreaCapacityReport({
       techs,
       dates,
       visits: [
-        { id: 'v-1', technician_id: 't-1', service_type: 'Quarterly Pest Control', service_address_city: 'Bradenton', service_address_zip: '34210' },
-        { id: 'v-2', technician_id: 't-2', service_type: 'Waves Assessment', service_address_city: 'Sarasota', service_address_zip: '34232' },
+        // Two co-visit rows sharing visit_id consume ONE physical stop
+        { id: 'v-1a', visit_id: 'grp-1', technician_id: 't-1', status: 'confirmed', scheduled_date: '2026-12-22', service_type: 'Quarterly Pest Control', service_address_city: 'Bradenton', service_address_zip: '34210' },
+        { id: 'v-1b', visit_id: 'grp-1', technician_id: 't-1', status: 'confirmed', scheduled_date: '2026-12-22', service_type: 'Mosquito Control', service_address_city: 'Bradenton', service_address_zip: '34210' },
+        { id: 'v-2', technician_id: 't-2', status: 'confirmed', scheduled_date: '2026-12-23', service_type: 'Waves Assessment', service_address_city: 'Sarasota', service_address_zip: '34232' },
       ],
       openLeads: [
         { id: 'l-1', city: 'Sarasota', zip: '34232', service_interest: 'Waves Assessment' },
-        { id: 'l-2', city: 'Bradenton', zip: '34210', service_interest: 'Monthly Lawn Care' },
+        { id: 'l-2', city: 'Bradenton', zip: '34210', service_interest: 'WDO Inspection' }, // paid!
         { id: 'l-3', city: 'Bradenton', zip: '34210', service_interest: 'Quarterly Pest Control' },
-        { id: 'l-4', city: 'Ruskin', zip: '33570', service_interest: 'Quarterly Pest Control' }, // excluded South Hillsborough
+        { id: 'l-4', city: 'Ruskin', zip: '33570', service_interest: 'Quarterly Pest Control' },
+        { id: 'l-5', city: 'Miami', zip: '33101', service_interest: 'Quarterly Pest Control' },
       ],
     });
 
@@ -57,33 +69,42 @@ describe('Phase 2b: Matt Area-Capacity View & Weekly 15-Minute Promise Ledger', 
     expect(report.areas[1]).toMatchObject({ town: 'Sarasota', paidLeads: 0, assessmentLeads: 1, priority: 'open_for_assessments' });
   });
 
-  test('computes weekly 15-minute promise ledger across bookings, sent quotes, and delivered offer SMS with null pct when empty', () => {
-    const empty = computeWeeklyPromiseLedger({ calls: [], fromDate: '2026-12-12', toDate: '2026-12-19' });
+  test('computes weekly 15-minute promise ledger with repeat-caller dedupe, pending <15m exclusion, and strict visit attribution', () => {
+    const empty = computeWeeklyPromiseLedger({ calls: [], fromDate: '2026-12-13', toDate: '2026-12-19' });
     expect(empty.promisePct).toBeNull();
     expect(empty.medianMinutes).toBeNull();
 
+    const NOW = new Date('2026-12-18T17:40:00Z');
     const ledger = computeWeeklyPromiseLedger({
       fromDate: '2026-12-12',
-      toDate: '2026-12-19',
+      toDate: '2026-12-18',
+      now: NOW,
       calls: [
         { id: 'c-1', customer_id: 'cu-1', phone_key: '9415550101', started_at: '2026-12-18T14:00:00Z' },
+        // Repeat call from same phone deduplicates to c-1
+        { id: 'c-1-dup', customer_id: 'cu-1', phone_key: '9415550101', started_at: '2026-12-18T14:05:00Z' },
         { id: 'c-2', customer_id: 'cu-2', phone_key: '9415550102', started_at: '2026-12-18T15:00:00Z' },
         { id: 'c-3', customer_id: null, phone_key: '9415550103', started_at: '2026-12-18T16:00:00Z' },
-        { id: 'c-4', customer_id: null, phone_key: '9415550104', started_at: '2026-12-18T17:00:00Z' },
+        // Booking linked to ANOTHER call ('c-other') must NOT falsely clear c-4
+        { id: 'c-4', customer_id: 'cu-4', phone_key: '9415550104', started_at: '2026-12-18T17:00:00Z' },
+        // Call 3 minutes ago is still inside the 15-minute window -> pending, NOT missed
+        { id: 'c-5-pending', customer_id: null, phone_key: '9415550105', started_at: '2026-12-18T17:37:00Z' },
       ],
       visits: [
-        { source_call_log_id: 'c-1', customer_id: 'cu-1', created_at: '2026-12-18T14:03:00Z' }, // 3m booked
+        { source_call_log_id: 'c-1', customer_id: 'cu-1', created_at: '2026-12-18T14:03:00Z' },
+        { source_call_log_id: 'c-other', customer_id: 'cu-4', created_at: '2026-12-18T17:01:00Z' },
       ],
       estimates: [
-        { customer_id: 'cu-2', phone_key: '9415550102', sent_at: '2026-12-18T15:08:00Z' }, // 8m quote
+        { customer_id: 'cu-2', phone_key: '9415550102', sent_at: '2026-12-18T15:08:00Z' },
       ],
       outboundSms: [
-        { phone_key: '9415550103', created_at: '2026-12-18T16:12:00Z' }, // 12m offer SMS
-        { phone_key: '9415550104', created_at: '2026-12-18T17:30:00Z' }, // 30m -> missed >15m
+        { phone_key: '9415550103', created_at: '2026-12-18T16:12:00Z' },
+        { phone_key: '9415550104', created_at: '2026-12-18T17:30:00Z' },
       ],
     });
     expect(ledger).toMatchObject({
-      totalQualifiedLeads: 4,
+      totalQualifiedLeads: 5,
+      pendingWithin15m: 1,
       promisedWithin15m: 3,
       promisePct: 75,
       bookedWithin15m: 1,

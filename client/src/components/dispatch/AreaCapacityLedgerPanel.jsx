@@ -1,7 +1,7 @@
 // client/src/components/dispatch/AreaCapacityLedgerPanel.jsx
 // Admin-only read-only Dispatch panel: Matt's Area-Capacity View + 15-Min Promise Ledger.
 // Monochrome V2 zinc styling, >=14px readable text, >=44px mobile touch targets, safe bottom clearance.
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { adminFetch } from '../../lib/adminFetch';
 
@@ -157,22 +157,35 @@ export default function AreaCapacityLedgerPanel() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const reqSeqRef = useRef(0);
+  const abortRef = useRef(null);
 
   const load = useCallback(async (windowDays) => {
+    const reqId = ++reqSeqRef.current;
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     setError(null);
     try {
-      const res = await adminFetch(`/admin/call-capacity-ledger?days=${windowDays}`);
+      const res = await adminFetch(`/admin/call-capacity-ledger?days=${windowDays}`, { signal: controller.signal });
       if (!res.ok) throw new Error('Could not load capacity and promise ledger.');
-      setData(await res.json());
+      const json = await res.json();
+      if (reqSeqRef.current === reqId) setData(json);
     } catch (err) {
-      setError(err?.message || 'Could not load capacity and promise ledger.');
+      if (err?.name === 'AbortError') return;
+      if (reqSeqRef.current === reqId) setError(err?.message || 'Could not load capacity and promise ledger.');
     } finally {
-      setLoading(false);
+      if (reqSeqRef.current === reqId) setLoading(false);
     }
   }, []);
 
-  useEffect(() => { void load(days); }, [days, load]);
+  useEffect(() => {
+    void load(days);
+    return () => { if (abortRef.current) abortRef.current.abort(); };
+  }, [days, load]);
+
+  const displayedDays = data?.days || days;
 
   return (
     <div className="space-y-5 pb-36 sm:pb-8 text-14 text-zinc-900" data-testid="area-capacity-ledger-panel">
@@ -218,7 +231,7 @@ export default function AreaCapacityLedgerPanel() {
       ) : (
         <>
           <PromiseLedgerSection ledger={data?.promiseLedger} />
-          <AreaCapacitySection capacity={data?.areaCapacity} days={days} />
+          <AreaCapacitySection capacity={data?.areaCapacity} days={displayedDays} />
         </>
       )}
     </div>
