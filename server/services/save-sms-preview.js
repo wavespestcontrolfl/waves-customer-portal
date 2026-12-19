@@ -12,7 +12,7 @@
  */
 
 const featureGates = require('../config/feature-gates');
-const { formatETDay, formatETDate, formatETTime, parseETDateTime, etDateString } = require('../utils/datetime-et');
+const { formatETDay, formatETDate, formatETTime, parseETDateTime, etDateString, dateOnlyString } = require('../utils/datetime-et');
 const { arrivalWindowRange, formatSmsTimeRange, spokenArrivalWindow } = require('../utils/sms-time-format');
 const { shouldPromiseDayOnly } = require('./time-promise');
 const { renderSmsTemplate } = require('./sms-template-renderer');
@@ -57,8 +57,7 @@ function applyGuardedSeriesCopy(body, templateKey = 'appointment_series_reschedu
 }
 
 function dateOnlyStr(value) {
-  if (!value) return '';
-  return value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+  return dateOnlyString(value) || '';
 }
 
 function cleanServiceLabel(serviceLabel) {
@@ -106,8 +105,8 @@ async function resolvePreviewContext(conn, input) {
     : null;
   const customerId = input.customerId || svc?.customer_id || null;
   const serviceLabel = await resolveServiceLabel(conn, input, svc);
-  const rawOriginal = DATE_RE.test(String(input.originalDate || '')) ? String(input.originalDate).slice(0, 10) : null;
-  const originalDate = rawOriginal || (svc?.scheduled_date ? dateOnlyStr(svc.scheduled_date) : null);
+  const rawOriginal = dateOnlyString(input.originalDate);
+  const originalDate = rawOriginal || dateOnlyString(svc?.scheduled_date);
   const firstName = await lookupFirstName(conn, input.firstName, customerId);
   return { firstName, serviceLabel, customerId, originalDate, serviceId: input.serviceId || null, svc };
 }
@@ -249,7 +248,7 @@ async function resolveReminder24hEnabled(conn, input, customerId) {
  */
 async function buildSaveSmsPreview(conn, input = {}, now = new Date()) {
   const kind = ['move', 'series_move', 'create'].includes(input.kind) ? input.kind : 'move';
-  const dateStr = String(input.date || '').slice(0, 10);
+  const dateStr = dateOnlyString(input.date) || '';
   if (!DATE_RE.test(dateStr)) return { enabled: true, error: 'Pick a valid date to preview the outgoing text.' };
   const start = normalizeStartHHMM(input.windowStart);
   if (!start) return { enabled: true, error: 'Pick a start time to preview the outgoing text.' };
