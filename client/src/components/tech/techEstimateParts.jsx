@@ -53,7 +53,9 @@ export function LineList({ lines }) {
             {line.label}
             {line.priceRaised === true && Number(line.priceRaiseAmount) > 0 && (
               <span style={{ display: 'block', fontSize: 12, color: MUTED }}>
-                Raised +{money(line.priceRaiseAmount)}{line.oneTime !== undefined ? '' : ' / visit'}
+                {line.oneTime !== undefined
+                  ? `Raised +${money(line.priceRaiseAmount)}`
+                  : `List raised +${money(line.priceRaiseAmount)} / visit`}
               </span>
             )}
           </span>

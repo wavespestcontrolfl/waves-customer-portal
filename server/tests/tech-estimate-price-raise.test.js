@@ -25,8 +25,10 @@ const {
   buildRaisableLines,
   recordQuietRaiseActivity,
   ACTIVE_SERVICE_RAISE_BLOCKED_MESSAGE,
+  COVERAGE_UNVERIFIED_MESSAGE,
   TECH_RAISE_FORBIDDEN_MESSAGE,
 } = require('../services/tech-estimate-price-raises');
+const sendTool = require('../services/tech-estimate-send');
 const {
   generateEstimate,
 } = require('../services/pricing-engine');
@@ -153,12 +155,15 @@ describe('tech estimate price raises — permissions & strict upward-only valida
       PriceRefusal,
     )).toThrow(ACTIVE_SERVICE_RAISE_BLOCKED_MESSAGE);
 
-    // Null active set (failed lookup) fails conservative on recurring/install raises.
-    expect(() => assertNoRaiseOnActiveServices(
-      { mosquito: { raiseAmount: 15, reason: 'Heavy yard' } },
-      null,
-      PriceRefusal,
-    )).toThrow(ACTIVE_SERVICE_RAISE_BLOCKED_MESSAGE);
+    // Null active set (failed lookup) fails conservative on recurring/install raises with distinct unverified message/code.
+    let unverifiedErr;
+    try {
+      assertNoRaiseOnActiveServices({ mosquito: { raiseAmount: 15, reason: 'Heavy yard' } }, null, PriceRefusal);
+    } catch (e) { unverifiedErr = e; }
+    expect(unverifiedErr).toBeInstanceOf(PriceRefusal);
+    expect(unverifiedErr.status).toBe(400);
+    expect(unverifiedErr.message).toBe(COVERAGE_UNVERIFIED_MESSAGE);
+    expect(unverifiedErr.extra.code).toBe('active_plan_unverified');
 
     // Non-active recurring service and one-time service remain raisable.
     expect(() => assertNoRaiseOnActiveServices(
@@ -199,6 +204,10 @@ describe('tech estimate price raises — lines, raisable preview, fingerprint & 
     expect(pestRaisable).toMatchObject({ service: 'pest_control', raisable: false, blockedReason: 'active_plan' });
     expect(mosqRaisable).toMatchObject({ service: 'mosquito', unit: 'per_application', raisable: true, raiseAmount: 20, reason: 'Wooded lot' });
     expect(termiteInstall).toMatchObject({ service: 'termite_bait_installation', unit: 'installation', raisable: true, raiseAmount: 250, reason: 'Concrete trenching' });
+
+    // Unknown coverage (null) distinguishes coverage_unavailable from confirmed active_plan.
+    const unverifiedRaisable = buildRaisableLines(mapped, null, ['PEST']);
+    expect(unverifiedRaisable[0]).toMatchObject({ service: 'pest_control', raisable: false, blockedReason: 'coverage_unavailable' });
   });
 
   test('requestFingerprint changes when priceRaises change, and stays byte-identical when absent', () => {
@@ -359,7 +368,7 @@ describe('tech estimate price raises — lines, raisable preview, fingerprint & 
       );
       expect(ambiguous).toBeNull();
       expect(() => assertNoRaiseOnActiveServices({ pest_control: { raiseAmount: 10, reason: 'x' } }, ambiguous, PriceRefusal))
-        .toThrow(ACTIVE_SERVICE_RAISE_BLOCKED_MESSAGE);
+        .toThrow(COVERAGE_UNVERIFIED_MESSAGE);
 
       // Missing locality fails closed (503 when failClosed=true; conservative null on preview).
       await expect(loadActiveCustomerServiceKeys(
@@ -390,6 +399,64 @@ describe('tech estimate price raises — lines, raisable preview, fingerprint & 
     const raisable = buildRaisableLines(mapped, new Set(), ['RODENT_BAIT']);
     expect(raisable.map((r) => r.service)).toEqual(['rodent_bait']);
     expect(raisable.some((r) => r.service === 'rodent_bait_setup')).toBe(false);
+  });
+
+  test('P0 send-time guard: unlinked prospect draft blocks with office_sends when phone or address now matches an active customer plan', async () => {
+    const knownCaller = require('../utils/known-caller-phone');
+    const addrMatch = require('../services/customer-address-match');
+    const raisesSvc = require('../services/tech-estimate-price-raises');
+    const v1 = generateEstimate(translateV2CallToV1Input(PROFILE, ['PEST'], {
+      linePriceOverrides: { pest_control: { raiseAmount: 25, reason: 'Heavy yard' } },
+    }));
+    const prospectRow = {
+      id: '00000000-0000-4000-8000-000000000077',
+      customer_id: null,
+      customer_phone: '(941) 555-0142',
+      address: '100 Sample St, Bradenton, FL 34205',
+      estimate_data: { engineResult: v1 },
+    };
+
+    const phoneSpy = jest.spyOn(knownCaller, 'knownCallerCustomers').mockResolvedValue([{ id: 'cust-b' }, { id: 'cust-a' }]);
+    const addrSpy = jest.spyOn(addrMatch, 'findCustomersAtAddress').mockResolvedValue([{ id: 'cust-c' }]);
+    const verifySpy = jest.spyOn(raisesSvc, 'verifyActiveServicesForRaise').mockImplementation(async (_trx, { customerId }) => {
+      if (customerId === 'cust-b') {
+        throw new PriceRefusal(409, ACTIVE_SERVICE_RAISE_BLOCKED_MESSAGE, { code: 'active_service_raise_blocked' });
+      }
+    });
+
+    try {
+      // Collects and sorts ALL matching customer IDs from both phone and address for deterministic lock ordering.
+      const candidates = await sendTool._private.resolveRaiseOwnerCandidates({}, prospectRow);
+      expect(candidates).toEqual({ customerIds: ['cust-a', 'cust-b', 'cust-c'], overflow: false });
+
+      // Blocks send without leaking customer plan ownership to the tech's phone (maps to 409 office_sends).
+      await expect(sendTool._private.verifyLockedRowRaiseOwnership(
+        {},
+        prospectRow,
+        new Set(['cust-a', 'cust-b', 'cust-c']),
+      )).rejects.toMatchObject({ status: 409, extra: { code: 'office_sends' } });
+      expect(verifySpy).toHaveBeenCalledWith({}, expect.objectContaining({ customerId: 'cust-a', blockedStatus: 409 }));
+      expect(verifySpy).toHaveBeenCalledWith({}, expect.objectContaining({ customerId: 'cust-b', blockedStatus: 409 }));
+
+      // New customer appearing between peek lock and estimate lock triggers safe 409 retry.
+      await expect(sendTool._private.verifyLockedRowRaiseOwnership(
+        {},
+        prospectRow,
+        new Set(['cust-a']),
+      )).rejects.toMatchObject({ status: 409, message: /Estimate changed while preparing send/i });
+
+      // Linked route customer surfaces direct active_service_raise_blocked 409.
+      const linkedRow = { ...prospectRow, customer_id: 'cust-b' };
+      await expect(sendTool._private.verifyLockedRowRaiseOwnership(
+        {},
+        linkedRow,
+        new Set(['cust-b']),
+      )).rejects.toMatchObject({ status: 409, extra: { code: 'active_service_raise_blocked' } });
+    } finally {
+      phoneSpy.mockRestore();
+      addrSpy.mockRestore();
+      verifySpy.mockRestore();
+    }
   });
 });
 

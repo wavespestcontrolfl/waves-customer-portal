@@ -113,7 +113,7 @@ describe('TechEstimateSheet upward-only price raises', () => {
     fireEvent.click(updateBtn);
 
     await screen.findByText('$155.00 per visit');
-    expect(screen.getByText('Raised +$20.00 / visit')).toBeInTheDocument();
+    expect(screen.getByText('List raised +$20.00 / visit')).toBeInTheDocument();
     // No office-approval hold on tech raises!
     expect(screen.getByText('This estimate is ready. Save it.')).toBeInTheDocument();
     expect(screen.queryByText('The office checks this one first.')).not.toBeInTheDocument();
@@ -133,18 +133,21 @@ describe('TechEstimateSheet upward-only price raises', () => {
     expect(saveReq.body.digest).toBe(DIGEST_RAISED);
   });
 
-  it('shows active-plan notice instead of a raise input when a line is blocked by an existing plan', async () => {
+  it('distinguishes confirmed active-plan notice from unverified coverage notice', async () => {
     reply('POST /price', 200, {
       ...LIST_PREVIEW,
       raisableLines: [
         { service: 'pest_control', label: 'Pest Control', unit: 'per_application', listPrice: 135, currentPrice: 135, raisable: false, blockedReason: 'active_plan' },
+        { service: 'mosquito', label: 'Mosquito Program', unit: 'per_application', listPrice: 75, currentPrice: 75, raisable: false, blockedReason: 'coverage_unavailable' },
       ],
     });
     render(<TechEstimateSheet setup={SETUP_WITH_RAISE} service={VISIT} onClose={() => {}} onHandOff={() => {}} />);
     fireEvent.click(screen.getByLabelText('Recurring pest control'));
     fireEvent.click(screen.getByRole('button', { name: 'Get price' }));
     await screen.findByText(/Active plan on file/);
+    expect(screen.getByText(/Could not confirm existing plan coverage — price raises are disabled on this line\./)).toBeInTheDocument();
     expect(screen.queryByLabelText('New price for Pest Control')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('New price for Mosquito Program')).not.toBeInTheDocument();
   });
 
   it('useTechEstimateSetup preserves canRaisePrices from GET /setup', async () => {
@@ -174,6 +177,10 @@ describe('TechEstimateSheet upward-only price raises', () => {
     });
     reply('POST /price', 200, {
       ...RAISED_PREVIEW,
+      lines: [{ label: 'Pest Control', monthly: 51.67, annual: 620, perApp: 155, priceRaised: true, priceRaiseAmount: 15 }],
+      raisableLines: [
+        { service: 'pest_control', label: 'Pest Control', unit: 'per_application', listPrice: 140, currentPrice: 155, raisable: true, raiseAmount: 15, reason: 'Heavy pressure' },
+      ],
       facts: { ...LIST_PREVIEW.facts, homeSqFt: { value: 2200, source: 'technician' } },
       officeFirst: { required: true, reasons: ['changed_fact:homeSqFt'] },
     });
@@ -208,7 +215,7 @@ describe('TechEstimateSheet upward-only price raises', () => {
     expect(screen.getByText('+$15.00 / visit above list')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Heavy pressure' }));
     fireEvent.click(screen.getByRole('button', { name: 'Update price' }));
-    await screen.findByText('Raised +$20.00 / visit');
+    await screen.findByText('List raised +$15.00 / visit');
 
     const priceReqs = calls.filter((c) => c.path === '/price');
     expect(priceReqs[1].body).toEqual({ visitId: 'visit-1', services: ['PEST'], facts: { homeSqFt: 2200 } });
@@ -237,5 +244,68 @@ describe('TechEstimateSheet upward-only price raises', () => {
       services: ['PEST'],
       facts: { homeSqFt: 2600 },
     });
+  });
+
+  it('clears raises and requires reconfirmation if list price moves during reprice OR on 409 price_changed save', async () => {
+    const MOVED_LIST = {
+      ...LIST_PREVIEW,
+      lines: [{ label: 'Pest Control', monthly: 48.33, annual: 580, perApp: 145 }],
+      raisableLines: [{ service: 'pest_control', label: 'Pest Control', unit: 'per_application', listPrice: 145, currentPrice: 145, raisable: true }],
+      digest: 'e'.repeat(64),
+    };
+    const MOVED_RAISED = {
+      ...MOVED_LIST,
+      lines: [{ label: 'Pest Control', monthly: 55, annual: 660, perApp: 165, priceRaised: true, priceRaiseAmount: 20 }],
+      raisableLines: [{ service: 'pest_control', label: 'Pest Control', unit: 'per_application', listPrice: 145, currentPrice: 165, raisable: true, raiseAmount: 20, reason: 'Heavy pressure' }],
+      digest: 'f'.repeat(64),
+    };
+    // 1) Initial list ($135), 2) Reprice with +$20 comes back against moved list ($145 -> $165), 3) Automatic clean list reprice ($145).
+    reply('POST /price', 200, LIST_PREVIEW);
+    reply('POST /price', 200, MOVED_RAISED);
+    reply('POST /price', 200, MOVED_LIST);
+
+    render(<TechEstimateSheet setup={SETUP_WITH_RAISE} service={VISIT} onClose={() => {}} onHandOff={() => {}} />);
+    fireEvent.click(screen.getByLabelText('Recurring pest control'));
+    fireEvent.click(screen.getByRole('button', { name: 'Get price' }));
+    await screen.findByText('$135.00 per visit');
+
+    fireEvent.change(screen.getByLabelText('New price for Pest Control'), { target: { value: '155' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Heavy pressure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Update price' }));
+
+    // Silent $155 -> $165 drift is prevented: drops raise, shows $145 list price + reconfirmation notice.
+    await screen.findByText('List prices changed. Check the new list prices and re-enter any price raise.');
+    expect(screen.getByText('$145.00 per visit')).toBeInTheDocument();
+    expect(screen.getByLabelText('New price for Pest Control')).toHaveValue('');
+    const priceCalls = calls.filter((c) => c.path === '/price');
+    expect(priceCalls[2].body.priceRaises).toBeUndefined();
+
+    // Now re-enter raise (+$10 -> $155), then save hits 409 price_changed -> also strips priceRaises on retry!
+    const REENTERED_RAISED = {
+      ...MOVED_LIST,
+      lines: [{ label: 'Pest Control', monthly: 51.67, annual: 620, perApp: 155, priceRaised: true, priceRaiseAmount: 10 }],
+      raisableLines: [{ service: 'pest_control', label: 'Pest Control', unit: 'per_application', listPrice: 145, currentPrice: 155, raisable: true, raiseAmount: 10, reason: 'Heavy pressure' }],
+      digest: '1'.repeat(64),
+    };
+    const NEWER_LIST = {
+      ...LIST_PREVIEW,
+      lines: [{ label: 'Pest Control', monthly: 50, annual: 600, perApp: 150 }],
+      raisableLines: [{ service: 'pest_control', label: 'Pest Control', unit: 'per_application', listPrice: 150, currentPrice: 150, raisable: true }],
+      digest: '2'.repeat(64),
+    };
+    reply('POST /price', 200, REENTERED_RAISED);
+    reply('POST /', 409, { error: 'The price changed. Price it again.', code: 'price_changed' });
+    reply('POST /price', 200, NEWER_LIST);
+
+    fireEvent.change(screen.getByLabelText('New price for Pest Control'), { target: { value: '155' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Heavy pressure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Update price' }));
+    await screen.findByText('List raised +$10.00 / visit');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save estimate' }));
+    await screen.findByText('$150.00 per visit');
+    expect(screen.getByText('List prices changed. Check the new list prices and re-enter any price raise.')).toBeInTheDocument();
+    const after409Price = calls.filter((c) => c.path === '/price').at(-1);
+    expect(after409Price.body.priceRaises).toBeUndefined();
   });
 });

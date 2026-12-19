@@ -24,6 +24,8 @@ const {
 const MAX_SANITY_RAISE_DOLLARS = 100000;
 const ACTIVE_SERVICE_RAISE_BLOCKED_MESSAGE =
   'This customer already has an active plan for that service. Existing plan prices stay on the office 30-day notice.';
+const COVERAGE_UNVERIFIED_MESSAGE =
+  'Could not verify whether this customer already has an active plan for that service. Ask the office to price this raise.';
 const TECH_RAISE_FORBIDDEN_MESSAGE = 'Price raises are not enabled for this login.';
 
 // Selected tech service key -> raisable engine linePriceOverrides key.
@@ -199,18 +201,25 @@ async function loadActiveCustomerServiceKeys(database, subject, { failClosed = f
   }
 }
 
-function isServiceBlockedByActivePlan(service, activeKeys) {
+function blockedReasonForService(service, activeKeys) {
   const ownedFamily = ACTIVE_OWNED_FAMILY_FOR_RAISE[service];
-  if (!ownedFamily) return false;
-  // null activeKeys = ambiguous billing or lookup failure -> fail conservative for recurring/install raises
-  if (activeKeys === null) return true;
-  return activeKeys.has(ownedFamily);
+  if (!ownedFamily) return null;
+  if (activeKeys === null) return 'coverage_unavailable';
+  return activeKeys.has(ownedFamily) ? 'active_plan' : null;
+}
+
+function isServiceBlockedByActivePlan(service, activeKeys) {
+  return blockedReasonForService(service, activeKeys) !== null;
 }
 
 function assertNoRaiseOnActiveServices(raises, activeKeys, PriceRefusal, status = 400) {
   if (!raises) return;
   for (const service of Object.keys(raises)) {
-    if (isServiceBlockedByActivePlan(service, activeKeys)) {
+    const reason = blockedReasonForService(service, activeKeys);
+    if (reason === 'coverage_unavailable') {
+      throw new PriceRefusal(status, COVERAGE_UNVERIFIED_MESSAGE, { code: 'active_plan_unverified' });
+    }
+    if (reason === 'active_plan') {
       throw new PriceRefusal(status, ACTIVE_SERVICE_RAISE_BLOCKED_MESSAGE, { code: 'active_service_raise_blocked' });
     }
   }
@@ -259,7 +268,7 @@ function canonicalPriceRaisesForFingerprint(raw) {
 function recurringRaiseRow(row, activeKeys) {
   const perApp = Number(row.perTreatment ?? row.perApp ?? 0);
   if (!(perApp > 0) || !row.service || row.priceRaisable !== true) return null;
-  const blocked = isServiceBlockedByActivePlan(row.service, activeKeys);
+  const blockedReason = blockedReasonForService(row.service, activeKeys);
   const enginePerApp = row.priceRaised === true && Number(row.enginePerApp) > 0
     ? roundMoney(row.enginePerApp)
     : roundMoney(perApp);
@@ -269,8 +278,8 @@ function recurringRaiseRow(row, activeKeys) {
     unit: 'per_application',
     listPrice: enginePerApp,
     currentPrice: roundMoney(perApp),
-    raisable: !blocked,
-    ...(blocked ? { blockedReason: 'active_plan' } : {}),
+    raisable: !blockedReason,
+    ...(blockedReason ? { blockedReason } : {}),
     ...(row.priceRaised === true ? { raiseAmount: roundMoney(row.priceRaiseAmount), reason: row.priceOverrideReason || '' } : {}),
   };
 }
@@ -278,7 +287,7 @@ function recurringRaiseRow(row, activeKeys) {
 function oneTimeRaiseRow(row, activeKeys) {
   const price = Number(row.price ?? 0);
   if (!(price > 0) || !row.service || row.priceRaisable !== true) return null;
-  const blocked = isServiceBlockedByActivePlan(row.service, activeKeys);
+  const blockedReason = blockedReasonForService(row.service, activeKeys);
   const enginePrice = row.priceRaised === true && Number(row.enginePrice) > 0
     ? roundMoney(row.enginePrice)
     : roundMoney(price);
@@ -288,8 +297,8 @@ function oneTimeRaiseRow(row, activeKeys) {
     unit: row.priceRaiseUnit || 'one_time',
     listPrice: enginePrice,
     currentPrice: roundMoney(price),
-    raisable: !blocked,
-    ...(blocked ? { blockedReason: 'active_plan' } : {}),
+    raisable: !blockedReason,
+    ...(blockedReason ? { blockedReason } : {}),
     ...(row.priceRaised === true ? { raiseAmount: roundMoney(row.priceRaiseAmount), reason: row.priceOverrideReason || '' } : {}),
   };
 }
@@ -359,6 +368,7 @@ async function recordQuietRaiseActivity(database, req, saved) {
 
 module.exports = {
   ACTIVE_SERVICE_RAISE_BLOCKED_MESSAGE,
+  COVERAGE_UNVERIFIED_MESSAGE,
   TECH_RAISE_FORBIDDEN_MESSAGE,
   TECH_RAISABLE_OVERRIDE_KEY,
   canRaiseTechEstimatePrices,
@@ -368,6 +378,7 @@ module.exports = {
   recurringOrInstallRaiseMap,
   normalizeLedgerFamilyKey,
   loadActiveCustomerServiceKeys,
+  blockedReasonForService,
   isServiceBlockedByActivePlan,
   assertNoRaiseOnActiveServices,
   lockCustomerForRaiseCheck,

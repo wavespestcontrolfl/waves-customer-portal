@@ -95,25 +95,73 @@ const claimable = (trx, id) => trx('estimates')
 // One transaction: lock his tool row and the estimate, run every refusal against the stored row, then claim the draft for
 // the send (draft to sending) and, for a new person, store the confirmation time with the claim. `ctx.row` is set as soon
 // as the row is read, so the caller can tell the office about a refusal.
-async function lockCustomerBeforeEstimateForRaise(trx, req, id) {
+const PROSPECT_OWNER_PHONE_LIMIT = 10;
+
+async function resolveRaiseOwnerCandidates(trx, row) {
+  if (row?.customer_id) return { customerIds: [String(row.customer_id)], overflow: false };
+  const ids = new Set();
+  let overflow = false;
+  if (row?.customer_phone) {
+    const { knownCallerCustomers } = require('../utils/known-caller-phone');
+    const phoneRows = await knownCallerCustomers(trx, row.customer_phone, ['id'], PROSPECT_OWNER_PHONE_LIMIT);
+    if (phoneRows.length >= PROSPECT_OWNER_PHONE_LIMIT) overflow = true;
+    for (const r of phoneRows) if (r?.id) ids.add(String(r.id));
+  }
+  if (row?.address) {
+    const { findCustomersAtAddress } = require('./customer-address-match');
+    const addrRows = await findCustomersAtAddress(trx, row.address);
+    for (const r of addrRows) if (r?.id) ids.add(String(r.id));
+  }
+  return { customerIds: [...ids].sort(), overflow };
+}
+
+async function lockCustomersBeforeEstimateForRaise(trx, req, id) {
   const Raises = require('./tech-estimate-price-raises');
   const peek = await trx('tech_estimates as t')
     .join('estimates as e', 'e.id', 't.estimate_id')
     .where({ 't.estimate_id': id, 't.technician_id': req.technicianId })
-    .first('e.customer_id', 'e.estimate_data');
+    .first('e.customer_id', 'e.customer_phone', 'e.address', 'e.estimate_data');
   const peekRaises = peek ? Raises.recurringOrInstallRaiseMap(Raises.appliedRaisesFromEstimate(peek)) : null;
-  const lockedCustomerId = peek?.customer_id && peekRaises ? String(peek.customer_id) : null;
-  if (lockedCustomerId) await Raises.lockCustomerForRaiseCheck(trx, lockedCustomerId);
-  return lockedCustomerId;
+  if (!peekRaises) return new Set();
+  const { customerIds } = await resolveRaiseOwnerCandidates(trx, peek);
+  for (const cid of customerIds) await Raises.lockCustomerForRaiseCheck(trx, cid);
+  return new Set(customerIds);
+}
+
+async function verifyLockedRowRaiseOwnership(trx, row, lockedCustomerIds) {
+  const Raises = require('./tech-estimate-price-raises');
+  const lockedRaises = Raises.recurringOrInstallRaiseMap(Raises.appliedRaisesFromEstimate(row));
+  if (!lockedRaises) return;
+  const { customerIds, overflow } = await resolveRaiseOwnerCandidates(trx, row);
+  if (overflow) throw refuse.officeSends(409);
+  if (customerIds.some((cid) => !lockedCustomerIds.has(cid))) {
+    throw new PriceRefusal(409, 'Estimate changed while preparing send. Try again.');
+  }
+  for (const cid of customerIds) {
+    try {
+      await Raises.verifyActiveServicesForRaise(trx, {
+        customerId: cid,
+        address: row.address,
+        raises: lockedRaises,
+        PriceRefusal,
+        blockedStatus: 409,
+      });
+    } catch (err) {
+      // Unlinked prospect drafts must never leak to the phone that a phone/address now matches a customer plan.
+      if (!row.customer_id && err instanceof PriceRefusal && (err.extra?.code === 'active_service_raise_blocked' || err.extra?.code === 'active_plan_unverified')) {
+        throw refuse.officeSends(409);
+      }
+      throw err;
+    }
+  }
 }
 
 async function claimForSend(req, id, body, ctx) {
   if (typeof id !== 'string' || !UUID_RE.test(id)) throw refuse.notFound();
   return db.transaction(async (trx) => {
-    const Raises = require('./tech-estimate-price-raises');
-    // Lock customer BEFORE estimate row lock when a recurring/install raise is present
+    // Lock matching customer(s) BEFORE estimate row lock when a recurring/install raise is present
     // so customer edits (customer -> estimate) and sends never deadlock on reverse lock order.
-    const lockedCustomerId = await lockCustomerBeforeEstimateForRaise(trx, req, id);
+    const lockedCustomerIds = await lockCustomersBeforeEstimateForRaise(trx, req, id);
     const row = await trx('tech_estimates as t')
       .join('estimates as e', 'e.id', 't.estimate_id')
       .where({ 't.estimate_id': id, 't.technician_id': req.technicianId })
@@ -124,19 +172,7 @@ async function claimForSend(req, id, body, ctx) {
     if (refusal) throw refusal;
     const unsendable = sendabilityRefusal(row);
     if (unsendable) throw unsendable;
-    const lockedRaises = Raises.recurringOrInstallRaiseMap(Raises.appliedRaisesFromEstimate(row));
-    if (lockedRaises && row.customer_id) {
-      if (String(row.customer_id) !== lockedCustomerId) {
-        throw new PriceRefusal(409, 'Estimate changed while preparing send. Try again.');
-      }
-      await Raises.verifyActiveServicesForRaise(trx, {
-        customerId: String(row.customer_id),
-        address: row.address,
-        raises: lockedRaises,
-        PriceRefusal,
-        blockedStatus: 409,
-      });
-    }
+    await verifyLockedRowRaiseOwnership(trx, row, lockedCustomerIds);
     if (!isWithinSendWindowET(clock.now())) throw refuse.outsideHours();
     const [claimed] = await claimable(trx, id).update({ status: 'sending', send_method: 'sms', updated_at: clock.now() }).returning('*');
     if (!claimed) throw refuse.alreadySent();
@@ -266,4 +302,14 @@ async function sendOwn(req, id, rawBody) {
   return settle(req, claim.claimed, await deliver(claim.claimed, claim.consentAt));
 }
 
-module.exports = { sendOwn, _private: { clock, refusalFor, wasUncertain } };
+module.exports = {
+  sendOwn,
+  _private: {
+    clock,
+    refusalFor,
+    wasUncertain,
+    resolveRaiseOwnerCandidates,
+    lockCustomersBeforeEstimateForRaise,
+    verifyLockedRowRaiseOwnership,
+  },
+};

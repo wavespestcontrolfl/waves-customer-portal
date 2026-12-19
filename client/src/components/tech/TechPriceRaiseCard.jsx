@@ -106,10 +106,13 @@ function QuickReasonPicker({ row, reasonStr, onChange, disabled }) {
 function RaiseLineRow({ row, draft, error, onChange, disabled }) {
   const suffix = unitSuffix(row.unit);
   if (!row.raisable) {
+    const blockedText = row.blockedReason === 'coverage_unavailable'
+      ? 'Could not confirm existing plan coverage — price raises are disabled on this line.'
+      : 'Active plan on file — existing plan prices stay on the office 30-day notice.';
     return (
       <div style={{ padding: '8px 0', borderTop: `0.5px solid ${LINE}` }}>
         <div style={{ fontSize: 14, fontWeight: 500, color: INK }}>{row.label}</div>
-        <div style={s.muted}>Active plan on file — existing plan prices stay on the office 30-day notice.</div>
+        <div style={s.muted}>{blockedText}</div>
       </div>
     );
   }

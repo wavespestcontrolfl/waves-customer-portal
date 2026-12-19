@@ -30,6 +30,7 @@ const FACTS = [
 ];
 const FACT_PHRASE = { homeSqFt: 'the home size', lotSqFt: 'the lot size', stories: 'the number of stories', perimeterLF: 'the termite perimeter' };
 const PRICE_CHANGED = 'The price changed. Check it, then save.';
+const RAISE_LIST_CHANGED = 'List prices changed. Check the new list prices and re-enter any price raise.';
 const RETRY = 'Something went wrong. Try again.';
 
 // The verdict, in plain words. Only the three server codes are known; anything else reads as the office check.
@@ -94,6 +95,17 @@ function buildRepriceBody(baseBody, pendingFacts, raisePayload, raiseChanged) {
     else delete next.priceRaises;
   }
   return next;
+}
+
+function listPricesMovedForRaise(prevLines, nextLines, priceRaises) {
+  if (!priceRaises || !Array.isArray(prevLines)) return false;
+  const prevByService = new Map(prevLines.map((r) => [r.service, Number(r.listPrice)]));
+  const nextByService = new Map((nextLines || []).map((r) => [r.service, r]));
+  return Object.keys(priceRaises).some((service) => {
+    const prev = prevByService.get(service);
+    const next = nextByService.get(service);
+    return prev !== undefined && (!next || !next.raisable || Math.abs(Number(next.listPrice) - prev) >= 0.01);
+  });
 }
 
 function Quote({ priced, setup, keys, edits, onEdit, onReprice, raiseDrafts, onRaiseChange, onCancelRaises, onSave, busy }) {
@@ -216,6 +228,23 @@ function SubjectSection({ customer, prospect, busy, onProspectChange }) {
   );
 }
 
+function ServicesPicker({ services, keys, busy, onToggle }) {
+  return (
+    <fieldset style={{ border: 'none', padding: 0, margin: '0 0 14px' }} disabled={busy}>
+      <legend style={s.label}>Services</legend>
+      {services.map((svc) => (
+        <label key={svc.key} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, fontSize: 16, color: INK }}>
+          <input
+            type="checkbox" style={{ width: 20, height: 20 }} checked={keys.includes(svc.key)}
+            onChange={(e) => onToggle(svc.key, e.target.checked)}
+          />
+          {svc.label}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 function NewEstimate({ setup, customer, service, onHandOff, onMine }) {
   const handOffAllowed = useFeatureFlag('commission_sold_by', false);
   const [prospect, setProspect] = useState(EMPTY_PROSPECT);
@@ -238,13 +267,22 @@ function NewEstimate({ setup, customer, service, onHandOff, onMine }) {
     setProblem(null);
     try { await work(); } finally { inFlight.current = false; setBusy(false); }
   };
-  const price = (body, note = '') => run(async () => {
+  const applyPriced = (body, answer, note = '') => {
+    setPriced({ body, answer, draftId: crypto.randomUUID() });
+    setEdits({});
+    setRaiseDrafts(initialRaiseDrafts(answer.raisableLines));
+    setNotice(note);
+  };
+  const price = (body, note = '', prevRaisableLines = null) => run(async () => {
     try {
       const answer = await techEstimateRequest('/price', { method: 'POST', body });
-      setPriced({ body, answer, draftId: crypto.randomUUID() });
-      setEdits({});
-      setRaiseDrafts(initialRaiseDrafts(answer.raisableLines));
-      setNotice(note);
+      if (listPricesMovedForRaise(prevRaisableLines, answer.raisableLines, body.priceRaises)) {
+        const { priceRaises: _dropped, ...cleanBody } = body;
+        const cleanAnswer = await techEstimateRequest('/price', { method: 'POST', body: cleanBody });
+        applyPriced(cleanBody, cleanAnswer, RAISE_LIST_CHANGED);
+        return;
+      }
+      applyPriced(body, answer, note);
     } catch (err) { setProblem(problemOf(err, Boolean(customer))); }
   });
 
@@ -260,7 +298,7 @@ function NewEstimate({ setup, customer, service, onHandOff, onMine }) {
   const repricePending = (pendingFacts, raisePayload, raiseChanged) => {
     const clearedRaise = pendingFacts.length > 0 && Boolean(priced.body.priceRaises);
     const note = clearedRaise ? 'Measured facts updated. Review the new list prices and re-enter any price raise.' : '';
-    price(buildRepriceBody(priced.body, pendingFacts, raisePayload, raiseChanged), note);
+    price(buildRepriceBody(priced.body, pendingFacts, raisePayload, raiseChanged), note, priced.answer.raisableLines);
   };
   const handleRaiseChange = (serviceKey, patch) => setRaiseDrafts((cur) => ({ ...cur, [serviceKey]: { targetPrice: '', reason: '', ...cur[serviceKey], ...patch } }));
   const save = () => run(async () => {
@@ -269,13 +307,11 @@ function NewEstimate({ setup, customer, service, onHandOff, onMine }) {
       setSaved(result);
     } catch (err) {
       if (err.status === 409 && err.code === 'price_changed') {
-        // The price moved since the preview: price the same quote again (a new id), then ask him to look.
         try {
-          const answer = await techEstimateRequest('/price', { method: 'POST', body: priced.body });
-          setPriced({ body: priced.body, answer, draftId: crypto.randomUUID() });
-          setEdits({});
-          setRaiseDrafts(initialRaiseDrafts(answer.raisableLines));
-          setNotice(PRICE_CHANGED);
+          const { priceRaises: hadRaises, ...baseBody } = priced.body;
+          const retryBody = hadRaises ? baseBody : priced.body;
+          const answer = await techEstimateRequest('/price', { method: 'POST', body: retryBody });
+          applyPriced(retryBody, answer, hadRaises ? RAISE_LIST_CHANGED : PRICE_CHANGED);
         } catch (again) { setProblem(problemOf(again, Boolean(customer))); }
         return;
       }
@@ -293,18 +329,12 @@ function NewEstimate({ setup, customer, service, onHandOff, onMine }) {
         busy={busy}
         onProspectChange={(key, value) => { setProspect((p) => ({ ...p, [key]: value })); reset(); }}
       />
-      <fieldset style={{ border: 'none', padding: 0, margin: '0 0 14px' }} disabled={busy}>
-        <legend style={s.label}>Services</legend>
-        {setup.services.map((svc) => (
-          <label key={svc.key} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, fontSize: 16, color: INK }}>
-            <input
-              type="checkbox" style={{ width: 20, height: 20 }} checked={keys.includes(svc.key)}
-              onChange={(e) => { setKeys((k) => (e.target.checked ? [...k, svc.key] : k.filter((x) => x !== svc.key))); reset(); }}
-            />
-            {svc.label}
-          </label>
-        ))}
-      </fieldset>
+      <ServicesPicker
+        services={setup.services}
+        keys={keys}
+        busy={busy}
+        onToggle={(key, checked) => { setKeys((k) => (checked ? [...k, key] : k.filter((x) => x !== key))); reset(); }}
+      />
       {notice && <div role="status" style={s.notice}>{notice}</div>}
       <Problem problem={problem} onHandOff={canHandOff ? () => onHandOff({ service, prospect: customer ? null : typed }) : null} />
       {problem?.final ? null : priced ? (
