@@ -195,6 +195,18 @@ postgres('Batch monthly dues evidence parity and scaling (PostgreSQL)', () => {
     const cLegacyWrongCase = await seedCustomer();
     await seedPayment(cLegacyWrongCase, { status: 'paid', payment_date: '2041-06-12', description: 'waveguard monthly', metadata: null });
 
+    // Double-encoded JSONB string metadata: PostgreSQL metadata->>'billed_month' is NULL,
+    // so only legacy payment_date + WaveGuard Monthly description matches (must not trust inner JSON string).
+    const cDoubleEncoded = await seedCustomer();
+    await trx('payments').insert({
+      customer_id: cDoubleEncoded,
+      amount: 79,
+      status: 'paid',
+      payment_date: '2041-06-15',
+      description: 'WaveGuard Monthly',
+      metadata: JSON.stringify(JSON.stringify({ billed_month: '2041-07' })),
+    });
+
     const cOpenInv = await seedCustomer();
     const visitA = await seedVisit(cOpenInv, { scheduled_date: '2041-06-20' });
     const visitB = await seedVisit(cOpenInv, { scheduled_date: '2041-06-25' });
@@ -239,7 +251,7 @@ postgres('Batch monthly dues evidence parity and scaling (PostgreSQL)', () => {
 
     const allCustomerIds = [
       cPaidBilled, cProcessing, cFailed, cLegacyNull, cLegacyEmptyObj,
-      cLegacyEmptyBilled, cLegacyWrongCase, cOpenInv, cNullVisitInv,
+      cLegacyEmptyBilled, cLegacyWrongCase, cDoubleEncoded, cOpenInv, cNullVisitInv,
       cVoidInv, cPayerInv, cTzBoundary,
     ];
     const batch = await loadBatchMonthlyDuesEvidence(
@@ -260,6 +272,8 @@ postgres('Batch monthly dues evidence parity and scaling (PostgreSQL)', () => {
       [cLegacyEmptyObj, june, {}, true],
       [cLegacyEmptyBilled, june, {}, false],
       [cLegacyWrongCase, june, {}, false],
+      [cDoubleEncoded, june, {}, true],
+      [cDoubleEncoded, july, {}, false],
       [cOpenInv, june, { openInvoiceCovers: true }, true],
       [cOpenInv, june, { openInvoiceCovers: false }, false],
       [cOpenInv, june, { excludeScheduledServiceId: visitA }, false],

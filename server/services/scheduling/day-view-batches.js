@@ -74,8 +74,11 @@ function monthlyMembershipCustomerIds(services) {
 
 function duesMonthKeysForDates(now, dateStrings) {
   const keys = [etDateString(now).slice(0, 7)];
-  for (const dateStr of dateStrings || []) {
-    if (dateStr) keys.push(etDateString(new Date(`${dateStr}T12:00:00Z`)).slice(0, 7));
+  for (const raw of dateStrings || []) {
+    const trimmed = String(raw || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) continue;
+    const parsed = new Date(`${trimmed}T12:00:00Z`);
+    if (!Number.isNaN(parsed.getTime())) keys.push(etDateString(parsed).slice(0, 7));
   }
   return [...new Set(keys)];
 }

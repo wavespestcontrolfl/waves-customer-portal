@@ -86,9 +86,15 @@ function applyStampedDuesInvoiceFilter(query, monthKeys, {
 
 function paymentMatchesDuesMonth(row, monthKey, { statuses = PAID_DUES_PAYMENT_STATUSES } = {}) {
   if (!row || !statuses.includes(row.status)) return false;
-  const meta = safeParseJson(row.metadata);
-  if (meta && typeof meta === 'object' && meta.billed_month != null) {
-    return String(meta.billed_month) === monthKey;
+  let billedMonth = null;
+  if (Object.prototype.hasOwnProperty.call(row, 'billed_month')) {
+    billedMonth = row.billed_month;
+  } else {
+    const meta = safeParseJson(row.metadata);
+    if (meta && typeof meta === 'object') billedMonth = meta.billed_month;
+  }
+  if (billedMonth != null) {
+    return String(billedMonth) === monthKey;
   }
   const ym = row.payment_month_ym != null ? String(row.payment_month_ym) : '';
   return ym === monthKey && String(row.description || '').includes('WaveGuard Monthly');
@@ -146,7 +152,8 @@ async function loadBatchMonthlyDuesEvidence(dbConn, customerIds, monthKeys) {
         dbConn('payments').whereIn('customer_id', uniqueCustomerIds),
         uniqueMonthKeys,
       ).select(
-        'id', 'customer_id', 'status', 'metadata', 'description',
+        'id', 'customer_id', 'status', 'description',
+        dbConn.raw("metadata->>'billed_month' as billed_month"),
         dbConn.raw("to_char(payment_date, 'YYYY-MM') as payment_month_ym"),
       ),
       () => applyStampedDuesInvoiceFilter(
