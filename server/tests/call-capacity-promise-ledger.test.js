@@ -2,6 +2,7 @@
 
 const express = require('express');
 const {
+  OFFER_SMS_MESSAGE_TYPES,
   isAssessmentService,
   normalizeAreaTown,
   countTechCapacityStops,
@@ -53,7 +54,13 @@ describe('Phase 2b: Matt Area-Capacity View & Weekly 15-Minute Promise Ledger', 
         { id: 'v-1a', visit_id: 'grp-1', technician_id: 't-1', status: 'confirmed', scheduled_date: '2026-12-22', service_type: 'Quarterly Pest Control', service_address_city: 'Bradenton', service_address_zip: '34210' },
         { id: 'v-1b', visit_id: 'grp-1', technician_id: 't-1', status: 'confirmed', scheduled_date: '2026-12-22', service_type: 'Mosquito Control', service_address_city: 'Bradenton', service_address_zip: '34210' },
         { id: 'v-2', technician_id: 't-2', status: 'confirmed', scheduled_date: '2026-12-23', service_type: 'Waves Assessment', service_address_city: 'Sarasota', service_address_zip: '34232' },
+        // Free callback occupies capacity without inflating paid counts; unassigned stop reduces fleet open capacity
+        { id: 'v-3-cb', technician_id: 't-1', status: 'confirmed', is_callback: true, scheduled_date: '2026-12-23', service_type: 'Quarterly Pest Control', service_address_city: 'Bradenton', service_address_zip: '34210' },
+        { id: 'v-4-unassigned', technician_id: null, status: 'pending', scheduled_date: '2026-12-24', service_type: 'Quarterly Pest Control', service_address_city: 'Bradenton', service_address_zip: '34210' },
+        // Completed today (as Postgres Date object) must NOT consume already elapsed capacity twice
+        { id: 'v-5-done', technician_id: 't-1', status: 'completed', scheduled_date: new Date('2026-12-21T05:00:00Z'), service_type: 'Quarterly Pest Control', service_address_city: 'Bradenton', service_address_zip: '34210' },
       ],
+      now: new Date('2026-12-21T15:00:00Z'), // Mon 10:00 AM ET -> 6 remaining stops on Mon for t-1, 4 on Mon for t-2
       openLeads: [
         { id: 'l-1', city: 'Sarasota', zip: '34232', service_interest: 'Waves Assessment' },
         { id: 'l-2', city: 'Bradenton', zip: '34210', service_interest: 'WDO Inspection' }, // paid!
@@ -63,10 +70,13 @@ describe('Phase 2b: Matt Area-Capacity View & Weekly 15-Minute Promise Ledger', 
       ],
     });
 
-    expect(report.totalPlannedStops).toBe(84);
-    expect(report.totalPaidStops).toBe(1);
+    // t-1 planned = 6 (today remaining) + 40 = 46; remainingBooked = 2 (v-1, v-3-cb; v-5-done completed today doesn't double-count) -> 44 open
+    // t-2 planned = 4 (today remaining) + 30 = 34; remainingBooked = 1 (v-2) -> 33 open
+    // minus 1 unassigned stop (v-4-unassigned) -> 76 fleet open stops
+    expect(report.totalPlannedStops).toBe(80);
+    expect(report.totalPaidStops).toBe(3);
     expect(report.totalAssessmentStops).toBe(1);
-    expect(report.totalOpenStops).toBe(82);
+    expect(report.totalOpenStops).toBe(76);
     expect(report.areas.map((a) => a.town)).toEqual(['Bradenton', 'Sarasota']);
     expect(report.areas[0]).toMatchObject({ town: 'Bradenton', paidLeads: 2, assessmentLeads: 0, priority: 'fill_paid_first' });
     expect(report.areas[1]).toMatchObject({ town: 'Sarasota', paidLeads: 0, assessmentLeads: 1, priority: 'open_for_assessments' });
@@ -84,17 +94,19 @@ describe('Phase 2b: Matt Area-Capacity View & Weekly 15-Minute Promise Ledger', 
       now: NOW,
       calls: [
         { id: 'c-1', customer_id: 'cu-1', phone_key: '9415550101', started_at: '2026-12-18T14:00:00Z' },
-        // Repeat call from same phone deduplicates to c-1
+        // Repeat call from same phone: booking linked to SECOND call (c-1-dup) at +8m still counts toward first call's 15m deadline
         { id: 'c-1-dup', customer_id: 'cu-1', phone_key: '9415550101', started_at: '2026-12-18T14:05:00Z' },
         { id: 'c-2', customer_id: 'cu-2', phone_key: '9415550102', started_at: '2026-12-18T15:00:00Z' },
         { id: 'c-3', customer_id: null, phone_key: '9415550103', started_at: '2026-12-18T16:00:00Z' },
         // Booking linked to ANOTHER call ('c-other') must NOT falsely clear c-4
         { id: 'c-4', customer_id: 'cu-4', phone_key: '9415550104', started_at: '2026-12-18T17:00:00Z' },
+        // Disclaimed shared phone must NOT receive credit from an unrelated SMS to that shared number
+        { id: 'c-disclaimed', customer_id: null, phone_key: '9415550103', caller_id_disclaimed: true, started_at: '2026-12-18T16:00:00Z' },
         // Call 3 minutes ago is still inside the 15-minute window -> pending, NOT missed
         { id: 'c-5-pending', customer_id: null, phone_key: '9415550105', started_at: '2026-12-18T17:37:00Z' },
       ],
       visits: [
-        { source_call_log_id: 'c-1', customer_id: 'cu-1', created_at: '2026-12-18T14:03:00Z' },
+        { source_call_log_id: 'c-1-dup', customer_id: 'cu-1', created_at: '2026-12-18T14:08:00Z' },
         { source_call_log_id: 'c-other', customer_id: 'cu-4', created_at: '2026-12-18T17:01:00Z' },
       ],
       estimates: [
@@ -105,15 +117,16 @@ describe('Phase 2b: Matt Area-Capacity View & Weekly 15-Minute Promise Ledger', 
         { phone_key: '9415550104', created_at: '2026-12-18T17:30:00Z' },
       ],
     });
+    expect(OFFER_SMS_MESSAGE_TYPES).toEqual(expect.arrayContaining(['call_booking_link_text', 'voicemail_quote_link', 'auto_reply', 'missed_call_text_back']));
     expect(ledger).toMatchObject({
-      totalQualifiedLeads: 5,
+      totalQualifiedLeads: 6,
       pendingWithin15m: 1,
       promisedWithin15m: 3,
-      promisePct: 75,
+      promisePct: 60,
       bookedWithin15m: 1,
       quoteSentWithin15m: 1,
       offerSmsWithin15m: 1,
-      missedPromise: 1,
+      missedPromise: 2,
       medianMinutes: 8,
     });
   });

@@ -11,6 +11,7 @@
 
 const defaultDb = require('../models/db');
 const { etDateString, etParts, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const { zipToCity, ZIP_TO_CITY } = require('../utils/zip-to-city');
 const { CITY_TO_LOCATION } = require('../config/locations');
 const { applyAssignable, absentTechDays, loadTechShifts } = require('./technician-eligibility');
@@ -18,6 +19,9 @@ const { techWorkDaysLive } = require('../config/feature-gates');
 const { getBlackoutDates } = require('./scheduling/blackout-dates');
 const { normalizeRampMinutes } = require('./scheduling/tech-ramp');
 const { ASSESSMENT_SERVICE_KEY, isAssessmentServiceType, isAssessmentVisit } = require('./assessment-booking');
+const { isAlwaysFreeServiceType } = require('./no-cost-visit-types');
+const { RE_SERVICE_SERVICE_KEYS } = require('./re-service');
+const { excludeHeld, heldSqlGuard } = require('./visit-hold');
 const { isExcludedLocality, isExcludedZip, sharedZipNeedsCity, normalizeLocality } = require('./excluded-localities');
 const { applyOpenLeadPredicate } = require('./lead-statuses');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
@@ -34,8 +38,8 @@ const DEFAULT_SHIFT_START_MIN = 8 * 60;
 const DEFAULT_SHIFT_END_MIN = 16 * 60; // 8 stops/day baseline -> 48 stops/6-day week
 const OCCUPIED_VISIT_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site', 'completed'];
 const OFFER_SMS_MESSAGE_TYPES = [
-  'call_booking_link', 'call_route_slot_offer', 'call_price_link', 'call_address_clarify',
-  'call_missed_instant_sms', 'missed_call_text_back', 'voicemail_lead_sms', 'lead_auto_reply',
+  'call_booking_link_text', 'voicemail_quote_link', 'auto_reply', 'missed_call_text_back',
+  'call_route_slot_offer', 'call_price_link', 'call_address_clarify', 'call_missed_instant_sms',
   'estimate_sent', 'estimate_followup',
 ];
 const LEAD_ASSESSMENT_RE = /\bwaves\s+assessment\b|\bfree\s+(?:property\s+)?(?:assessment|consultation)\b/i;
@@ -169,30 +173,50 @@ function getOrCreateTown(towns, name) {
   return towns.get(name);
 }
 
+const STOP_KIND_RANK = Object.freeze({ free: 0, assessment: 1, paid: 2 });
+
+function isFreeNonAssessmentVisit(v) {
+  if (v.is_callback === true || v.followup_included === true) return true;
+  if (isAlwaysFreeServiceType(v.service_type)) return true;
+  return RE_SERVICE_SERVICE_KEYS.has(v.catalog_service_key)
+    || RE_SERVICE_SERVICE_KEYS.has(v.service_key_snapshot)
+    || /\bre-?service\b/i.test(`${v.catalog_service_name || ''} ${v.service_type || ''}`);
+}
+
+function classifyVisitStopKind(v) {
+  const catalogRow = v.catalog_service_key || v.catalog_service_name ? v : null;
+  if (isAssessmentService(v.service_type, v.service_key_snapshot, catalogRow)) return 'assessment';
+  if (isFreeNonAssessmentVisit(v)) return 'free';
+  return 'paid';
+}
+
 // Collapse grouped same-visit co-visits (same visit_id) into one physical stop.
-// If any row in the physical stop is paid, the physical stop counts as paid (never double-counted).
+// Paid outranks assessment, which outranks free callbacks/re-services (never double-counted).
 function collapsePhysicalStops(visits) {
   const byStop = new Map();
   for (const v of visits) {
     const key = v.visit_id ? `v:${v.visit_id}` : `id:${v.id}`;
-    const isAssess = isAssessmentService(v.service_type, v.service_key_snapshot, v.catalog_service_key || v.catalog_service_name ? v : null);
+    const kind = classifyVisitStopKind(v);
     const prev = byStop.get(key);
     if (!prev) {
-      byStop.set(key, { ...v, _isAssessment: isAssess });
-    } else if (!isAssess) {
-      prev._isAssessment = false;
+      byStop.set(key, { ...v, _stopKind: kind });
+    } else if (STOP_KIND_RANK[kind] > STOP_KIND_RANK[prev._stopKind]) {
+      prev._stopKind = kind;
     }
   }
   return [...byStop.values()];
 }
 
-function recordTechVisitCount(visitsByTech, v, todayET) {
+function isCompletedToday(v, todayET) {
+  return Boolean(v.status === 'completed' && todayET && dateOnlyString(v.scheduled_date) === todayET);
+}
+
+function recordTechVisitCount(visitsByTech, v, completedToday) {
   if (!v.technician_id) return;
   const key = String(v.technician_id);
   const cur = visitsByTech.get(key) || { paid: 0, assessments: 0, remainingBooked: 0 };
-  if (v._isAssessment) cur.assessments += 1;
-  else cur.paid += 1;
-  const completedToday = v.status === 'completed' && todayET && String(v.scheduled_date || '').slice(0, 10) === todayET;
+  if (v._stopKind === 'assessment') cur.assessments += 1;
+  else if (v._stopKind === 'paid') cur.paid += 1;
   if (!completedToday) cur.remainingBooked += 1;
   visitsByTech.set(key, cur);
 }
@@ -202,18 +226,27 @@ function summarizeBookedVisits(visits, towns, todayET) {
   const visitsByTech = new Map();
   let totalPaidStops = 0;
   let totalAssessmentStops = 0;
+  let unassignedRemainingStops = 0;
 
   for (const v of physicalStops) {
-    if (v._isAssessment) totalAssessmentStops += 1;
-    else totalPaidStops += 1;
-    recordTechVisitCount(visitsByTech, v, todayET);
+    const completedToday = isCompletedToday(v, todayET);
+    if (v._stopKind === 'assessment') totalAssessmentStops += 1;
+    else if (v._stopKind === 'paid') totalPaidStops += 1;
+    if (v.technician_id) recordTechVisitCount(visitsByTech, v, completedToday);
+    else if (!completedToday) unassignedRemainingStops += 1;
     const townName = normalizeAreaTown(v.service_address_city || v.customer_city, v.service_address_zip || v.customer_zip);
     if (!townName) continue;
     const entry = getOrCreateTown(towns, townName);
-    if (v._isAssessment) entry.bookedAssessments += 1;
-    else entry.bookedPaid += 1;
+    if (v._stopKind === 'assessment') entry.bookedAssessments += 1;
+    else if (v._stopKind === 'paid') entry.bookedPaid += 1;
   }
-  return { visitsByTech, totalPaidStops, totalAssessmentStops, totalBookedStops: totalPaidStops + totalAssessmentStops };
+  return {
+    visitsByTech,
+    totalPaidStops,
+    totalAssessmentStops,
+    totalBookedStops: physicalStops.length,
+    unassignedRemainingStops,
+  };
 }
 
 function tallyOpenLeadsByTown(openLeads, towns) {
@@ -247,16 +280,16 @@ function buildAreaCapacityReport(input) {
   const dates = opts.dates || [];
   const towns = new Map();
   const todayET = opts.now ? etDateString(opts.now) : null;
-  const { visitsByTech, totalPaidStops, totalAssessmentStops, totalBookedStops } = summarizeBookedVisits(visits, towns, todayET);
+  const { visitsByTech, totalPaidStops, totalAssessmentStops, totalBookedStops, unassignedRemainingStops } = summarizeBookedVisits(visits, towns, todayET);
 
   let totalPlannedStops = 0;
-  let totalOpenStops = 0;
+  let totalTechOpenStops = 0;
   const techSummaries = techs.map((tech) => {
     const cap = countTechCapacityStops(tech, dates, opts);
     const booked = visitsByTech.get(String(tech.id)) || { paid: 0, assessments: 0, remainingBooked: 0 };
     const openStops = Math.max(0, cap.plannedStops - booked.remainingBooked);
     totalPlannedStops += cap.plannedStops;
-    totalOpenStops += openStops;
+    totalTechOpenStops += openStops;
     return {
       id: tech.id,
       name: tech.name,
@@ -268,6 +301,7 @@ function buildAreaCapacityReport(input) {
       openStops,
     };
   });
+  const totalOpenStops = Math.max(0, totalTechOpenStops - unassignedRemainingStops);
 
   tallyOpenLeadsByTown(openLeads, towns);
   const areas = sortAreaRows(towns, totalOpenStops);
@@ -285,28 +319,35 @@ function buildAreaCapacityReport(input) {
   };
 }
 
-function fastestResponseMs(call, { visitsByCall, unlinkedVisitsByCustomer, estimatesByCustomer, estimatesByPhone, smsByPhone }) {
-  const startMs = new Date(call.started_at || call.created_at).getTime();
+function collectHits(list, channel, minMs, startMs, deadlineMs, hits) {
+  for (const stamp of (list || [])) {
+    const t = new Date(stamp).getTime();
+    if (!Number.isNaN(t) && t >= minMs && t <= deadlineMs) {
+      hits.push({ channel, deltaMs: Math.max(0, t - startMs) });
+    }
+  }
+}
+
+function fastestResponseMs(group, { visitsByCall, unlinkedVisitsByCustomer, estimatesByCustomer, estimatesByPhone, smsByPhone }) {
+  const startMs = new Date(group.started_at || group.created_at).getTime();
   if (Number.isNaN(startMs)) return null;
   const deadlineMs = startMs + PROMISE_WINDOW_MS;
-  const phoneKey = String(call.phone_key || '');
-  const custKey = call.customer_id ? String(call.customer_id) : null;
+  const phoneKey = group.caller_id_disclaimed ? '' : String(group.phone_key || '');
+  const callIds = group.callIds || [group.id];
+  const custIds = group.customerIds || (group.customer_id ? [group.customer_id] : []);
 
   const hits = [];
-  const check = (list, channel, minMs) => {
-    for (const stamp of (list || [])) {
-      const t = new Date(stamp).getTime();
-      if (!Number.isNaN(t) && t >= minMs && t <= deadlineMs) {
-        hits.push({ channel, deltaMs: Math.max(0, t - startMs) });
-      }
-    }
-  };
-  // Direct attribution allows 2m slack for in-call live bookings; customer fallback requires unlinked visit AFTER call start.
-  check(visitsByCall.get(String(call.id)), 'booked', startMs - IN_CALL_BOOK_SLACK_MS);
-  if (custKey) check(unlinkedVisitsByCustomer.get(custKey), 'booked', startMs);
-  if (custKey) check(estimatesByCustomer.get(custKey), 'quote', startMs);
-  if (phoneKey) check(estimatesByPhone.get(phoneKey), 'quote', startMs);
-  if (phoneKey) check(smsByPhone.get(phoneKey), 'offer_sms', startMs);
+  for (const cid of callIds) {
+    collectHits(visitsByCall.get(String(cid)), 'booked', startMs - IN_CALL_BOOK_SLACK_MS, startMs, deadlineMs, hits);
+  }
+  for (const custId of custIds) {
+    collectHits(unlinkedVisitsByCustomer.get(String(custId)), 'booked', startMs, startMs, deadlineMs, hits);
+    collectHits(estimatesByCustomer.get(String(custId)), 'quote', startMs, startMs, deadlineMs, hits);
+  }
+  if (phoneKey) {
+    collectHits(estimatesByPhone.get(phoneKey), 'quote', startMs, startMs, deadlineMs, hits);
+    collectHits(smsByPhone.get(phoneKey), 'offer_sms', startMs, startMs, deadlineMs, hits);
+  }
 
   if (!hits.length) return null;
   hits.sort((a, b) => a.deltaMs - b.deltaMs);
@@ -318,8 +359,22 @@ function deduplicateCallers(calls) {
   for (const call of calls) {
     const key = call.caller_key || (call.caller_id_disclaimed ? String(call.id) : (String(call.phone_key || '') || String(call.id)));
     const prev = byCaller.get(key);
-    if (!prev || new Date(call.started_at || call.created_at) < new Date(prev.started_at || prev.created_at)) {
-      byCaller.set(key, call);
+    const callTs = new Date(call.started_at || call.created_at).getTime();
+    if (!prev) {
+      byCaller.set(key, {
+        ...call,
+        _earliestTs: callTs,
+        callIds: [call.id],
+        customerIds: call.customer_id ? [call.customer_id] : [],
+      });
+      continue;
+    }
+    prev.callIds.push(call.id);
+    if (call.customer_id && !prev.customerIds.includes(call.customer_id)) prev.customerIds.push(call.customer_id);
+    if (!Number.isNaN(callTs) && (Number.isNaN(prev._earliestTs) || callTs < prev._earliestTs)) {
+      prev._earliestTs = callTs;
+      prev.started_at = call.started_at || call.created_at;
+      prev.created_at = call.created_at;
     }
   }
   return [...byCaller.values()];
@@ -405,15 +460,17 @@ async function loadAreaCapacityInputs(db, now, days) {
   const techIds = techs.map((t) => t.id);
 
   const [visits, openLeads, absentDays, blackoutDates, shiftOf] = await Promise.all([
-    db('scheduled_services as ss')
+    excludeHeld(db('scheduled_services as ss'), 'ss')
       .leftJoin('customers as c', 'c.id', 'ss.customer_id')
       .leftJoin('services as s', 's.id', 'ss.service_id')
       .where('ss.scheduled_date', '>=', startDate)
       .where('ss.scheduled_date', '<=', endDate)
       .whereIn('ss.status', OCCUPIED_VISIT_STATUSES)
+      .where((q) => q.whereNotNull('ss.customer_id').orWhereNull('ss.reservation_expires_at').orWhereRaw('ss.reservation_expires_at > NOW()'))
       .select(
         'ss.id', 'ss.visit_id', 'ss.status', 'ss.scheduled_date',
         'ss.technician_id', 'ss.service_type', 'ss.service_key_snapshot',
+        'ss.is_callback', 'ss.followup_included',
         's.service_key as catalog_service_key', 's.name as catalog_service_name',
         'ss.service_address_city', 'ss.service_address_zip',
         'c.city as customer_city', 'c.zip as customer_zip',
@@ -426,6 +483,8 @@ async function loadAreaCapacityInputs(db, now, days) {
         SELECT 1 FROM scheduled_services ss
         WHERE ss.customer_id = l.customer_id AND l.customer_id IS NOT NULL
           AND ss.status IN ('pending', 'confirmed', 'en_route', 'on_site')
+          AND (ss.reservation_expires_at IS NULL OR ss.reservation_expires_at > NOW())
+          ${heldSqlGuard('ss')}
       )`)
       .select('l.id', 'l.city', 'l.zip', 'l.service_interest', 'l.service_key'),
     techIds.length ? absentTechDays(db, { dateFrom: startDate, dateTo: endDate, technicianIds: techIds }) : Promise.resolve(new Set()),
@@ -458,7 +517,8 @@ async function loadPromiseLedgerInputs(db, now, days) {
     .select(
       'cl.id', 'cl.customer_id', 'cl.created_at',
       db.raw(`${startedSql} AS started_at`),
-      db.raw(`${phoneIdentitySql('cl.from_phone')} AS phone_key`),
+      db.raw(`CASE WHEN ${disclaimedSql} THEN NULL ELSE ${phoneIdentitySql('cl.from_phone')} END AS phone_key`),
+      db.raw(`(${disclaimedSql}) AS caller_id_disclaimed`),
       db.raw(`${callerKeySql} AS caller_key`),
     );
 
