@@ -225,8 +225,39 @@ describe('/api/tech/mix-plan routes', () => {
     expect(res.body.products[0].hasLocalSds).toBe(true);
     expect(res.body.products[1]).toMatchObject({ name: 'TruFuel 50:1 Pre-Mixed Fuel + Oil (2-cycle)', category: 'supplies', sdsUrl: null });
     expect(res.body.emergency.poisonControl).toBe('1-800-222-1222');
+    expect(res.body.emergency.nationalResponseCenter).toBe('1-800-424-8802');
+    expect(res.body.emergency.wavesOffice).toBe('(941) 297-5749');
     expect(res.body.emergency.eyeFlushSource).toMatch(/truck eyewash.*fresh-water/i);
     expect(res.body.emergency.eyeFlushSource).not.toContain('65-gal');
+  });
+
+  test('GET /api/tech/mix-plan/sds-index resolves Adam emergency cell strictly from server env', async () => {
+    const prevAdam = process.env.ADAM_PHONE;
+    const prevOwner = process.env.OWNER_PHONE;
+    const chain = {
+      where: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      select: jest.fn().mockResolvedValue([]),
+    };
+    db.mockReturnValue(chain);
+    try {
+      delete process.env.ADAM_PHONE;
+      delete process.env.OWNER_PHONE;
+      const unsetRes = await reqJson(buildApp(), 'GET', '/api/tech/mix-plan/sds-index');
+      expect(unsetRes.status).toBe(200);
+      expect(unsetRes.body.emergency.fieldLeadPhone).toBeNull();
+      expect(unsetRes.body.emergency.fieldLeadTel).toBeNull();
+
+      process.env.ADAM_PHONE = '+19415550199';
+      const setRes = await reqJson(buildApp(), 'GET', '/api/tech/mix-plan/sds-index');
+      expect(setRes.status).toBe(200);
+      expect(setRes.body.emergency.fieldLeadName).toBe('Adam');
+      expect(setRes.body.emergency.fieldLeadPhone).toBe('(941) 555-0199');
+      expect(setRes.body.emergency.fieldLeadTel).toBe('tel:+19415550199');
+    } finally {
+      if (prevAdam === undefined) delete process.env.ADAM_PHONE; else process.env.ADAM_PHONE = prevAdam;
+      if (prevOwner === undefined) delete process.env.OWNER_PHONE; else process.env.OWNER_PHONE = prevOwner;
+    }
   });
 
   test('calculatePartialTopOff withholds coverage when target is unreachable and validates oldConcentrationFactor', () => {

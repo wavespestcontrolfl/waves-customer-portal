@@ -785,10 +785,11 @@ product that matches the static reviewed config
 primarily (`product.epa_reg_number`, resolved off the catalog join the same
 way the existing product-safety fields are; a NON-EMPTY EPA reg is
 authoritative and never falls back to a name alias) and NOT on a
-termite-family report (`serviceLine !== 'termite'`, `detectServiceLine` /
-`service.service_line` from `service-line-configs.js` — Taurus SC and other
+termite-family report (`allowsReportProductCopy(serviceLine, product)`:
+`serviceLine !== 'termite' || isBoraCareProduct(product)` — Taurus SC and other
 pest-line products carry ant/roach-specific wording that does not belong on
-a termite liquid/trench/bait visit), or by an explicit normalized-name alias
+a termite liquid/trench/bait visit, while Bora-Care `EPA 64405-1` carries its
+own wood-treatment copy), or by an explicit normalized-name alias
 list when no EPA reg is recorded at all (a hand-entered row with no catalog
 `product_id` still carries its snapshotted `product_name`) — gets
 `applications[N].product.report_copy: { how_it_works, also_labeled_for,
@@ -11562,3 +11563,6 @@ General-pest "First Visit Treats" consultation suppression (`GATE_GENERAL_PEST_F
 
 Call Booking Redesign Phase 2a dark-gated wide-net SMS offers & structured `1`/`2` slot booking reply (`GATE_CALL_MISSED_INSTANT_SMS`, `GATE_CALL_PRICE_LINK_SMS`, `GATE_CALL_ROUTE_SLOT_OFFER`, `GATE_CALL_ADDRESS_CLARIFY_SMS`, owner 2026-12-18 `"go all"`, migration `20261219063000_call_wide_net_sms_offers.js`, `server/config/feature-gates.js`, `server/services/call-wide-net-sms-guards.js`, `server/services/call-wide-net-sms.js`, `server/services/scheduler.js`, `server/routes/twilio-webhook.js`):
 - All four call-time gates default strictly OFF (`=== 'true'`, unset = instant kill with zero DB queries). No new public HTTP routes are added or modified; `twilio-webhook.js:handlePendingScheduleSmsReply` short-circuits with `{ matched: false }` when `GATE_CALL_ROUTE_SLOT_OFFER` is off, and when live accepts strictly exact `1`/`2` replies (full sentences fall through to Messages inbox) with live `findAvailableSlots` recheck before booking.
+
+Bora-Care Wood Treatment shared report summary (owner 2026-12-19 `"build both"`, `$0/mo`, 0 new gates, 0 migrations; `server/services/service-report/boracare-report.js`, `server/services/service-report/report-data.js`, `server/services/service-report/pdf-queue.js`, `server/services/service-report/specialty-visuals-phase4b.js`, `server/config/report-product-copy.js`, `server/services/service-report/report-product-copy.js`):
+- `GET /api/reports/:token/data` (and cached PDF / static renders sharing `buildReportV1Data`): adds optional `boraCareSummary` ONLY for Bora-Care wood-treatment service records (omitted on all other visits, WDO inspections, pre-slab certificates, and termite bait-station visits). Derived deterministically from persisted service-record fields (`service_data.boraCare`, `area_serviced_sqft`, `service_products`, and `areas_serviced` — never from mutable estimates): `{ eyebrow, title, inspectionOnly, subtitle, confirmedAtticSqFt, concentrateGal, dilutionLabel, finishedSolutionGal, applicationMethodLabel, targetOrganism, treatedAreas, exclusions, noticeLocation, scopeNote }`. Suppresses the legacy soil-barrier `termite_liquid_foam` specialty visual on Bora-Care visits so web and PDF render the same factual wood-treatment facts. Auth, headers, and routes are unchanged.

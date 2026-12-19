@@ -29,6 +29,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
+  window.history.pushState({}, "", "/");
 });
 
 function mount(role, entry = "/admin/communications") {
@@ -44,16 +45,36 @@ function mount(role, entry = "/admin/communications") {
 }
 
 describe("Communications tabs by role", () => {
-  it("hides Automations and Triage from a technician, who keeps SMS and Promises inside More", async () => {
+  it("hides Automations and Triage from a technician, who keeps SMS and Emergency primary and Promises inside More", async () => {
     mount("technician");
     await screen.findByText("Synthetic customer text");
     expect(screen.getByRole("button", { name: /^SMS/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Emergency/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Calls/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Email/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^More/ }));
     expect(screen.queryByRole("menuitem", { name: /Automations/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /Triage/ })).not.toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /Promises/ })).toBeInTheDocument();
+  });
+
+  it("opens #tab=emergency directly without loading or marking SMS read, and keeps an SMS draft across tab switches", async () => {
+    mount("technician", "/admin/communications?phone=%2B19415550123&thread=conv1#tab=emergency");
+    expect(await screen.findByRole("link", { name: "Call 911" })).toBeInTheDocument();
+    const urls = fetch.mock.calls.map(([url]) => String(url));
+    expect(urls.some((url) => url.includes("/admin/communications/log"))).toBe(false);
+    expect(urls.some((url) => url.includes("/messages/read"))).toBe(false);
+
+    // Switch to SMS, type a draft, switch to Emergency and back — draft stays intact and unsent.
+    fireEvent.click(screen.getByRole("button", { name: /^SMS/ }));
+    const box = await screen.findByRole("textbox", { name: "Text message" });
+    fireEvent.change(box, { target: { value: "Draft stays safe" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Emergency/ }));
+    expect(await screen.findByRole("link", { name: /Poison Control/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^SMS/ }));
+    expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("Draft stays safe");
+    const postSms = fetch.mock.calls.some(([url, opts]) => String(url).endsWith("/communications/sms") && opts?.method === "POST");
+    expect(postSms).toBe(false);
   });
 
   it("resolves a technician's #tab=events / #tab=triage deep link to SMS without fetching either route", async () => {
@@ -74,6 +95,7 @@ describe("Communications tabs by role", () => {
     expect(screen.getByRole("button", { name: /^Calls/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Email/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+    expect(screen.getByRole("menuitem", { name: /Emergency/ })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /Automations/ })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /Promises/ })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /Triage/ })).not.toBeInTheDocument();

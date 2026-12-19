@@ -25,6 +25,7 @@ final class NativeBridge {
         "glassesCapturePhoto", "glassesStartClip", "glassesStopClip",
         "glassesStartVoice", "glassesStopVoice", "glassesMockPair",
         "glassesSetInCase", "glassesSetActiveStop", "glassesClearLastSeen",
+        "glassesConsumeVoiceCommand",
         "glassesQueueList", "glassesQueueRead", "glassesQueueMarkStatus", "glassesQueueDelete",
     ]
     static let capabilities = ["handoffOpen"]
@@ -52,6 +53,7 @@ final class NativeBridge {
             guard let self, !self.lock.isActive else { return }
             Self.dispatch(Self.glassesEvent, detail, requestId: nil, to: self.portalPage)
         }
+        self.glasses.canDeliverLiveVoiceEvent = { [weak self] in self.map { !$0.lock.isActive && $0.portalPage?.url != nil } ?? false }
     }
 
     func attachPortalPage(_ page: WKWebView) {
@@ -104,8 +106,15 @@ final class NativeBridge {
                 catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
             }
         case "glassesSpeak":
-            let ok = glasses.speak((body["text"] as? String) ?? "")
-            reply(["status": ok ? "ok" : "failed", "action": type])
+            let privateOnly = (body["privateOnly"] as? Bool) ?? true
+            let ok = glasses.speak((body["text"] as? String) ?? "", privateOnly: privateOnly)
+            var d: [String: Any] = ["status": ok ? "ok" : "failed", "action": type]
+            if !ok, let reason = glasses.lastSpeechBlockReason { d["message"] = reason }
+            reply(d)
+        case "glassesConsumeVoiceCommand":
+            var d: [String: Any] = ["status": "ok", "action": type]
+            if let cmd = glasses.consumePendingVoiceCommand() { d["command"] = cmd }
+            reply(d)
         case "glassesStopSpeaking":
             glasses.stopSpeaking(); reply(["status": "ok", "action": type])
         case "glassesCapturePhoto":
