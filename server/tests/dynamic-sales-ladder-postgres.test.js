@@ -124,6 +124,30 @@ postgres('Dynamic Sales Commission Ladder & Cancellation Ledger (PostgreSQL)', (
     expect(nullCase1.logged).toBe(true);
     expect(nullCase2.logged).toBe(true);
 
+    // End-to-end committed openCancellationCase hook resolves matched completed visit via scheduled_services + services join
+    const { openCancellationCase } = require('../services/cancellation-resolution');
+    const [visitRow] = await trx('scheduled_services').insert({
+      customer_id: custId, technician_id: techId, service_type: 'Quarterly Pest Control',
+      scheduled_date: '2027-02-01', status: 'completed', completed_at: '2027-02-01T15:00:00Z',
+    }).returning('id');
+    const visitId = visitRow.id || visitRow;
+    const opened = await openCancellationCase({
+      customerId: custId,
+      families: ['pest'],
+      reasonCode: 'price',
+      resolutionOutcome: 'declined',
+      snapshot: { effectiveOn: '2027-02-18' },
+      processed: true,
+    }, trx);
+    const auditRow = await trx('route_cancel_audit_log').where({ cancellation_case_id: opened.id }).first();
+    expect(auditRow).toMatchObject({
+      customer_id: custId,
+      last_technician_id: techId,
+      last_visit_id: visitId,
+      pay_impact_cents: 0,
+    });
+    expect(String(auditRow.cancelled_on).slice(0, 10)).toBe('2027-02-18');
+
     // DB CHECK constraint physically forbids any non-zero pay deduction on route_cancel_audit_log
     const sp = await trx.transaction();
     await expect(sp('route_cancel_audit_log').insert({

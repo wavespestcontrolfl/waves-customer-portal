@@ -33,50 +33,52 @@ describe('Dynamic Sales Commission Ladder & 4-Layer Cancellation Guards (PR 2)',
 
   test('GUARD 2 (First-dollar 10/13/16/20 ladder & zero cliff): pays from Plan #1 and applies service caps + 80+ quality floor', () => {
     expect(PILOT_END_DATE).toBe('2027-04-30');
-    // Zero cliff: Plan #1 pays 10%, 5 pays 13%, 12 pays 16%, 24 pays 20% on Pest & Mosquito (with 80+ quality score)
-    expect(resolveCommissionRateBps({ effectivePlans90d: 0, serviceCategory: 'pest', priorMonthQualityScore: 85, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 1000, tier: 'starter' });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 5, serviceCategory: 'pest', priorMonthQualityScore: 85, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 1300, tier: 'builder' });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 12, serviceCategory: 'mosquito', priorMonthQualityScore: 90, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 1600, tier: 'closer' });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', priorMonthQualityScore: 92, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 2000, tier: 'top_producer' });
+    // Zero cliff: Plan #1 pays 10%, 5 pays 13%, 12 pays 16%, 24 pays 20% on Pest & Mosquito (with 80+ quality score & explicit isRecurring: true)
+    expect(resolveCommissionRateBps({ effectivePlans90d: 0, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 85, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 1000, tier: 'starter' });
+    expect(resolveCommissionRateBps({ effectivePlans90d: 5, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 85, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 1300, tier: 'builder' });
+    expect(resolveCommissionRateBps({ effectivePlans90d: 12, serviceCategory: 'mosquito', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 1600, tier: 'closer' });
+    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 92, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 2000, tier: 'top_producer' });
 
     // Capital lock: Lawn capped at 13% even at Top Producer (24+ plans)
-    expect(resolveCommissionRateBps({ effectivePlans90d: 30, serviceCategory: 'lawn', priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
+    expect(resolveCommissionRateBps({ effectivePlans90d: 30, serviceCategory: 'lawn', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
       .toMatchObject({ rateBps: 1300, cappedBy: 'lawn_cap' });
 
-    // Capital lock: Commercial and one-time stay flat 10%
-    expect(resolveCommissionRateBps({ effectivePlans90d: 30, serviceCategory: 'commercial', priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
+    // Capital lock: Commercial, one-time, omitted, or string isRecurring stay flat 10%
+    expect(resolveCommissionRateBps({ effectivePlans90d: 30, serviceCategory: 'commercial', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
       .toMatchObject({ rateBps: 1000, cappedBy: 'service_flat_10' });
     expect(resolveCommissionRateBps({ effectivePlans90d: 30, serviceCategory: 'pest', isRecurring: false, priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
       .toMatchObject({ rateBps: 1000, cappedBy: 'service_flat_10' });
+    expect(resolveCommissionRateBps({ effectivePlans90d: 30, serviceCategory: 'pest', isRecurring: 'false', priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
+      .toMatchObject({ rateBps: 1000, cappedBy: 'service_flat_10' });
 
     // Zero $0 cliff: sub-80, missing, or malformed quality scores drop to 10% Starter floor (only explicit isNewHireGrace bypasses missing score)
-    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', priorMonthQualityScore: 79, asOfDate: '2027-02-01' }))
+    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 79, asOfDate: '2027-02-01' }))
       .toMatchObject({ rateBps: STARTER_FLOOR_BPS, qualityFloorApplied: true, cappedBy: 'quality_floor_10' });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', priorMonthQualityScore: null, asOfDate: '2027-02-01' }))
+    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: null, asOfDate: '2027-02-01' }))
       .toMatchObject({ rateBps: STARTER_FLOOR_BPS, qualityFloorApplied: true, cappedBy: 'quality_floor_10' });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', priorMonthQualityScore: 'bad', asOfDate: '2027-02-01' }))
+    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 'bad', asOfDate: '2027-02-01' }))
       .toMatchObject({ rateBps: STARTER_FLOOR_BPS, qualityFloorApplied: true, cappedBy: 'quality_floor_10' });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', priorMonthQualityScore: null, isNewHireGrace: true, asOfDate: '2027-02-01' }))
+    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: null, isNewHireGrace: true, asOfDate: '2027-02-01' }))
       .toMatchObject({ rateBps: 2000, qualityFloorApplied: false });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', priorMonthQualityScore: 80, asOfDate: '2027-02-01' }))
+    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 80, asOfDate: '2027-02-01' }))
       .toMatchObject({ rateBps: 2000, qualityFloorApplied: false });
 
-    // Pilot cutoff: after April 30, 2027 reverts to 10% unless explicitly extended === true; malformed date fails closed
-    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', priorMonthQualityScore: 90, asOfDate: '2027-05-01' }))
+    // Pilot cutoff: after April 30, 2027 reverts to 10% unless explicitly extended === true; impossible calendar dates (e.g. Feb 30) fail closed
+    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-05-01' }))
       .toMatchObject({ rateBps: 1000, cappedBy: 'pilot_ended' });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', priorMonthQualityScore: 90, asOfDate: '2027-05-01', pilotExtended: 'yes' }))
+    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-05-01', pilotExtended: 'yes' }))
       .toMatchObject({ rateBps: 1000, cappedBy: 'pilot_ended' });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', priorMonthQualityScore: 90, asOfDate: 'not-a-date' }))
+    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-02-30' }))
       .toMatchObject({ rateBps: 1000, cappedBy: 'invalid_date' });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', priorMonthQualityScore: 90, asOfDate: '2027-05-01', pilotExtended: true }))
+    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-05-01', pilotExtended: true }))
       .toMatchObject({ rateBps: 2000, cappedBy: null });
 
     // Gate enforcement: while GATE_DYNAMIC_SALES_LADDER is dark, sale rate stays flat 10%
     delete process.env.GATE_DYNAMIC_SALES_LADDER;
-    expect(resolveEffectiveCommissionRateForSale({ effectivePlans90d: 24, serviceCategory: 'pest', priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
+    expect(resolveEffectiveCommissionRateForSale({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
       .toMatchObject({ rateBps: 1000, cappedBy: 'gate_dark' });
     process.env.GATE_DYNAMIC_SALES_LADDER = 'true';
-    expect(resolveEffectiveCommissionRateForSale({ effectivePlans90d: 24, serviceCategory: 'pest', priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
+    expect(resolveEffectiveCommissionRateForSale({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
       .toMatchObject({ rateBps: 2000, cappedBy: null });
   });
 

@@ -59,12 +59,20 @@ function tierForEffectiveCount(count) {
   return { tier, nextTier, plansToNextTier: nextTier ? Math.max(0, nextTier.minPlans - safe) : 0 };
 }
 
+function isRealYmd(dateStr) {
+  const s = String(dateStr || '');
+  if (!YMD_RE.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 function inRollingWindow(dateStr, windowStart, asOfDate) {
-  return Boolean(dateStr && YMD_RE.test(dateStr) && dateStr >= windowStart && dateStr <= asOfDate);
+  return Boolean(isRealYmd(dateStr) && dateStr >= windowStart && dateStr <= asOfDate);
 }
 
 function dateAsOf(dateStr, asOfDate) {
-  if (!dateStr || !YMD_RE.test(String(dateStr))) return null;
+  if (!isRealYmd(dateStr)) return null;
   if (asOfDate && String(dateStr) > asOfDate) return null;
   return String(dateStr);
 }
@@ -139,7 +147,7 @@ function computeEffectivePlanCount(planRows, asOfDate) {
 function resolveEffectiveAsOfDate(asOfDate) {
   if (asOfDate === null || asOfDate === undefined) return etDateString(new Date());
   const str = String(asOfDate);
-  return YMD_RE.test(str) ? str : null;
+  return isRealYmd(str) ? str : null;
 }
 
 function isPilotExpired(effectiveDate, pilotExtended) {
@@ -176,14 +184,14 @@ function resolveCommissionRateBps(opts = {}) {
   const {
     effectivePlans90d = 0,
     serviceCategory = 'pest',
-    isRecurring = true,
+    isRecurring = false,
     priorMonthQualityScore = null,
     isNewHireGrace = false,
     asOfDate = null,
     pilotExtended = false,
   } = opts;
   const { category, capBps } = serviceCapFor(serviceCategory);
-  if (!isRecurring || capBps === STARTER_FLOOR_BPS) {
+  if (isRecurring !== true || capBps === STARTER_FLOOR_BPS) {
     return { rateBps: STARTER_FLOOR_BPS, tier: 'starter', cappedBy: 'service_flat_10', qualityFloorApplied: false };
   }
   const pilotBlocked = pilotGuardResult(asOfDate, pilotExtended);
@@ -348,12 +356,28 @@ async function recordRouteCancelAudit(input = {}, conn = db) {
   return { logged: Boolean(saved), id: saved?.id || null, payImpactCents: 0 };
 }
 
+function parseCaseSnapshot(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw); } catch { return {}; }
+}
+
+function effectiveCancelDateForCase(insertedCase) {
+  const snap = parseCaseSnapshot(insertedCase?.snapshot);
+  if (isRealYmd(snap.effectiveOn)) return String(snap.effectiveOn);
+  if (insertedCase?.created_at) return etDateString(new Date(insertedCase.created_at));
+  return etDateString(new Date());
+}
+
 function pickScopedCompletedVisit(visits, families) {
   if (!Array.isArray(visits) || !visits.length) return null;
-  if (!Array.isArray(families) || !families.length) return visits[0];
   const { familyOfServiceRow } = require('./cancellation-processor');
+  if (!Array.isArray(families) || !families.length) {
+    return { visit: visits[0], family: familyOfServiceRow(visits[0]) || visits[0].service_type || null };
+  }
   const wanted = new Set(families.map((f) => String(f || '').trim().toLowerCase()).filter(Boolean));
-  return visits.find((v) => wanted.has(String(familyOfServiceRow(v) || '').toLowerCase())) || null;
+  const match = visits.find((v) => wanted.has(String(familyOfServiceRow(v) || '').toLowerCase()));
+  return match ? { visit: match, family: familyOfServiceRow(match) || null } : null;
 }
 
 /**
@@ -366,20 +390,22 @@ async function recordRouteCancelAuditForCase(dbh, insertedCase, { customerId, fa
   if (insertedCase.status !== 'committed' || insertedCase.resolution_outcome === 'accepted') return null;
   const { savepointScope } = require('../utils/savepoint-read');
   return savepointScope(dbh, async (k) => {
-    const visits = await k('scheduled_services')
-      .where({ customer_id: customerId, status: 'completed' })
-      .orderByRaw("COALESCE((completed_at AT TIME ZONE 'America/New_York')::date, scheduled_date) DESC, completed_at DESC NULLS LAST, id DESC")
+    const visits = await k('scheduled_services as ss')
+      .leftJoin('services as svc', 'svc.id', 'ss.service_id')
+      .where({ 'ss.customer_id': customerId, 'ss.status': 'completed' })
+      .orderByRaw("COALESCE((ss.completed_at AT TIME ZONE 'America/New_York')::date, ss.scheduled_date) DESC, ss.completed_at DESC NULLS LAST, ss.id DESC")
       .limit(25)
-      .select('id', 'technician_id', 'service_type', 'service_category');
-    const lastVisit = pickScopedCompletedVisit(visits, families);
+      .select('ss.id', 'ss.technician_id', 'ss.service_type', 'ss.service_category_snapshot', 'svc.service_key', 'svc.name as service_name');
+    const picked = pickScopedCompletedVisit(visits, families);
     return recordRouteCancelAudit({
       customerId,
       cancellationCaseId: insertedCase.id,
       resolutionOutcome: insertedCase.resolution_outcome,
-      lastTechnicianId: lastVisit?.technician_id || null,
-      lastVisitId: lastVisit?.id || null,
-      serviceFamily: (Array.isArray(families) && families[0]) || lastVisit?.service_type || null,
+      lastTechnicianId: picked?.visit?.technician_id || null,
+      lastVisitId: picked?.visit?.id || null,
+      serviceFamily: picked?.family || (Array.isArray(families) && families[0]) || null,
       reasonCode: insertedCase.reason_code || null,
+      cancelledOn: effectiveCancelDateForCase(insertedCase),
     }, k);
   }).catch(() => null);
 }
