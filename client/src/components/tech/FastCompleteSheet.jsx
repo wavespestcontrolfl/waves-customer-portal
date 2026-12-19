@@ -503,6 +503,7 @@ const oneTapGateOf = (data) => data?.oneTap === true;
 // Owner 2026-10-20, "dont block": /complete takes a pest visit's stock below zero instead of
 // refusing, so no product at 0 in stock holds the sheet. The server says so with `stockAdvisory: true`.
 const stockAdvisoryOf = (data) => data?.stockAdvisory === true;
+const oneBreathCloseoutOf = (data) => data?.oneBreathCloseout === true;
 // It runs on the plain pest report (a visit of a recurring series or a re-service: the server sends `oneTap` for no
 // other) that opens with the house mix on the sheet. A visit that starts with no products (an initial cleanout) keeps
 // the note's products read, and a lane or typed record keeps the sheet as it was.
@@ -629,6 +630,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     oneTap: oneTapGateOf(data),
     fastCompletePhase1: fastCompletePhase1FromContext(data),
     stockAdvisory: stockAdvisoryOf(data),
+    oneBreathCloseout: oneBreathCloseoutOf(data),
     lastTechHandoff: handoffFromContext(data),
     hotspotMemory: hotspotMemoryFromContext(data),
     customerRequest: customerRequestFromContext(data),
@@ -649,7 +651,7 @@ function useFastCompleteContext({
   typedType = null,
 }) {
   const [ctx, setCtx] = useState({
-    loading: true, loadError: '', blockedReason: '', rows: [], products: [], commonProducts: [], visitIdentity: null, visit: null, oneTap: false, fastCompletePhase1: false, taurusYearly: null,
+    loading: true, loadError: '', blockedReason: '', rows: [], products: [], commonProducts: [], visitIdentity: null, visit: null, oneTap: false, fastCompletePhase1: false, oneBreathCloseout: false, taurusYearly: null,
     rating: { allowed: false, scaleLabels: null },
   });
   useEffect(() => {
