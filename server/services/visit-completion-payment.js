@@ -211,6 +211,7 @@ async function withdrawPayerOwnedInvoice(packet, database) {
 
 /** One automatic collection decision for the saved visit, using the invoice rail. */
 async function collectAutopayForVisitCompletion(database, { visit, invoice, packet, customer, method }) {
+  const { customerOnAutopay } = require('./autopay-eligibility');
   const closeoutSkip = await require('./closeout-card-skip').handleVisitCompletionCloseoutSkip(database, invoice, visit);
   if (closeoutSkip.skipped) return { charged: false, reason: closeoutSkip.reason };
   if (method && await customerOnAutopay(customer, { db: database, failClosed: true })
@@ -297,7 +298,7 @@ async function collectVisitCompletionInvoice(packetId, database = db) {
     // still settle zero through the same locked, non-cash invoice authority.
     terminalReason = previous.last_error;
   }
-  const { customerOnAutopay, getChargeableAutopayMethod } = require('./autopay-eligibility');
+  const { getChargeableAutopayMethod } = require('./autopay-eligibility');
   let outcome = 'suppressed';
   let reason = 'payment_needed';
   try {
