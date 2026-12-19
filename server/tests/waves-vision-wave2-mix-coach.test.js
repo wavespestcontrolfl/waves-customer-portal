@@ -11,6 +11,7 @@ jest.mock('../services/tech-mix-plan', () => {
 });
 
 const { getMixCoach } = require('../services/intelligence-bar/mix-coach-tools');
+const { TECH_TOOLS } = require('../services/intelligence-bar/tech-tools');
 
 const TECH_A = '11111111-1111-4111-8111-111111111111';
 const TECH_B = '22222222-2222-4222-8222-222222222222';
@@ -126,5 +127,65 @@ describe('get_mix_coach (Waves Vision Wave 2B)', () => {
     expect(rigs.active_rigs).toHaveLength(4);
     expect(rigs.wales_order).toHaveLength(7);
     expect(rigs.speak).toContain('WALES');
+  });
+
+  test('route_plan speaks mixSafety pair verdicts (never/caution/jar-test) and catalog do-not-mix notes verbatim', async () => {
+    mockBuildRouteMixPlan.mockResolvedValueOnce({
+      date: '2026-12-19',
+      stopCount: 3,
+      counts: { lawn: 3, tree_shrub: 0, pest: 0, mosquito: 0, termite: 0, other: 0 },
+      totalLawnSqft: 9000,
+      missingLawnSqftStops: 0,
+      estimatedRigLoads: {
+        tank_110_1: { gallons: 18, fullTanks: 0.16, carrierGalPer1000: 2.0 },
+        tank_110_2: { gallons: null, fullTanks: null, carrierGalPer1000: 4.0, treeShrubStops: 0 },
+        flowzone_4_gal: { gallons: 0, fills: 0 },
+        bg_1_gal: { gallons: 0, fills: 0 },
+      },
+      routeWarnings: [],
+      mixSafety: {
+        products: [
+          { id: 'p1', name: 'TriTek Oil', found: true },
+          { id: 'p2', name: 'Sulfur DF', found: true },
+          { id: 'p3', name: 'Propiconazole', found: true },
+        ],
+        pairs: [
+          { productAId: 'p1', productAName: 'TriTek Oil', productBId: 'p2', productBName: 'Sulfur DF', verdict: 'never', reason: 'Oil + sulfur causes severe phytotoxicity.', jarTestRequired: false },
+          { productAId: 'p2', productAName: 'Sulfur DF', productBId: 'p3', productBName: 'Propiconazole', verdict: 'caution', reason: 'Check pH before tank mixing.', jarTestRequired: true },
+        ],
+        catalogNotes: [
+          { verdict: 'caution', reason: 'TriTek Oil label: do not tank mix with Captan', source: 'catalog', field: 'do_not_tank_mix_with' },
+        ],
+      },
+    });
+
+    const out = await getMixCoach({ calc: 'route_plan', technician_id: TECH_B, product_ids: ['p1', 'p2', 'p3'] }, { techId: null, technician: false });
+    expect(mockBuildRouteMixPlan).toHaveBeenCalledWith(expect.anything(), {
+      technicianId: TECH_B,
+      date: null,
+      productIds: ['p1', 'p2', 'p3'],
+    });
+    expect(out.speak).toContain('STOP — do not mix TriTek Oil and Sulfur DF: Oil + sulfur causes severe phytotoxicity.');
+    expect(out.speak).toContain('Caution mixing Sulfur DF and Propiconazole: Check pH before tank mixing. Jar test first.');
+    expect(out.speak).toContain('TriTek Oil label: do not tank mix with Captan');
+  });
+
+  test('spreader speech preserves calibration and weigh-test warnings from spreaderSetting()', async () => {
+    const estimated = await getMixCoach({ calc: 'spreader', total_sqft: 5000, product_name: 'LESCO 24-0-11', rate_lb_per_1000: 3.1 });
+    expect(estimated.result.spreader.text).toMatch(/weigh test/i);
+    expect(estimated.speak).toContain(estimated.result.spreader.text);
+
+    const unmatchedRate = await getMixCoach({ calc: 'spreader', total_sqft: 5000, product_name: 'LESCO 10-0-22', rate_lb_per_1000: 99 });
+    expect(unmatchedRate.result.spreader.setting).toBeNull();
+    expect(unmatchedRate.speak).toContain(unmatchedRate.result.spreader.text);
+  });
+
+  test('get_mix_coach schema exposes technician_id for admin lookups and rejects invalid UUIDs', async () => {
+    const tool = TECH_TOOLS.find((t) => t.name === 'get_mix_coach');
+    expect(tool.input_schema.properties.technician_id).toBeDefined();
+
+    const invalid = await getMixCoach({ calc: 'route_plan', technician_id: 'not-a-uuid' }, { techId: null, technician: false });
+    expect(invalid.error).toMatch(/valid UUID/i);
+    expect(mockBuildRouteMixPlan).not.toHaveBeenCalled();
   });
 });

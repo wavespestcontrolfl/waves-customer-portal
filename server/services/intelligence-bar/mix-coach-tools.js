@@ -40,7 +40,41 @@ function checkRigSafety(input) {
   return null;
 }
 
-function summarizeRouteMixSpeak(plan) {
+const MIX_VERDICT_RANK = { never: 3, caution: 2, unknown: 1, ok: 0 };
+const verdictRank = (verdict) => MIX_VERDICT_RANK[verdict] || 0;
+
+function formatPairWarning(pair) {
+  const a = pair.productAName || pair.productAId;
+  const b = pair.productBName || pair.productBId;
+  const reason = pair.reason || 'Read both labels before mixing.';
+  const jar = pair.jarTestRequired && !/jar test/i.test(reason) ? ' Jar test first.' : '';
+  if (pair.verdict === 'never') return `STOP — do not mix ${a} and ${b}: ${reason}`;
+  if (pair.verdict === 'caution') return `Caution mixing ${a} and ${b}: ${reason}${jar}`;
+  if (pair.verdict === 'unknown') return `No mix rule on file for ${a} and ${b}: ${reason}`;
+  if (pair.jarTestRequired) return `Jar test required for ${a} and ${b}.`;
+  return null;
+}
+
+function buildMixSafetySpeech(mixSafety) {
+  if (!mixSafety) return [];
+  const pairs = mixSafety.pairs || [];
+  const lines = [...pairs]
+    .sort((x, y) => verdictRank(y.verdict) - verdictRank(x.verdict))
+    .map(formatPairWarning)
+    .filter(Boolean);
+  const joined = lines.join(' ');
+  const singleProduct = pairs.length === 0;
+  for (const note of mixSafety.catalogNotes || []) {
+    const applicable = singleProduct || note.field === 'do_not_tank_mix_with';
+    if (applicable && note.reason && !joined.includes(note.reason)) lines.push(note.reason);
+  }
+  if (singleProduct && (mixSafety.products || []).some((p) => p.found === false)) {
+    lines.push('Product ID not found in catalog — verify labels before mixing.');
+  }
+  return lines;
+}
+
+function summarizeRouteMixSpeak(plan, safetyLines) {
   const parts = [`Mix plan for ${plan.date}: ${plan.stopCount} stop(s).`];
   const t1 = plan.estimatedRigLoads.tank_110_1;
   const fz = plan.estimatedRigLoads.flowzone_4_gal;
@@ -57,9 +91,7 @@ function summarizeRouteMixSpeak(plan) {
   if (plan.counts.pest > 0) {
     parts.push(`Pest rigs: ${fz.gallons} gallons in the 4-gallon FlowZone and ${bg.gallons} gallons in the 1-gallon B and G.`);
   }
-  if (plan.mixSafety && Array.isArray(plan.mixSafety.warnings) && plan.mixSafety.warnings.length) {
-    parts.push(`Mix safety warning: ${plan.mixSafety.warnings.map((w) => w.message || w).join(' ')}`);
-  }
+  if (safetyLines.length) parts.push(`Mix safety: ${safetyLines.join(' ')}`);
   return parts.join(' ');
 }
 
@@ -67,22 +99,27 @@ async function runRoutePlan(input, { techId, technician }) {
   if (technician && !techId) {
     return { error: 'Technician account is not linked to a route profile.', speak: 'Your technician account is not linked to a route profile yet.' };
   }
-  const reqTech = !technician && input.technician_id && UUID_RE.test(String(input.technician_id).trim())
-    ? String(input.technician_id).trim()
-    : null;
-  const resolvedTechId = technician ? techId : (reqTech || techId || null);
+  let resolvedTechId = techId || null;
+  if (!technician && input.technician_id) {
+    const reqTech = String(input.technician_id).trim();
+    if (!UUID_RE.test(reqTech)) {
+      return { calc: 'route_plan', error: 'technician_id must be a valid UUID.', speak: 'Provide a valid technician ID to load that route plan.' };
+    }
+    resolvedTechId = reqTech;
+  }
   const productIds = Array.isArray(input.product_ids) ? input.product_ids : [];
   const plan = await mixPlan.buildRouteMixPlan(db, {
     technicianId: resolvedTechId,
     date: input.date || null,
     productIds,
   });
+  const safetyLines = buildMixSafetySpeech(plan.mixSafety);
   const speak = resolvedTechId
-    ? summarizeRouteMixSpeak(plan)
-    : `No technician route was linked for ${plan.date}. Select a technician or check today's route first.`;
+    ? summarizeRouteMixSpeak(plan, safetyLines)
+    : [`No technician route was linked for ${plan.date}. Provide technician_id to load a tech's stops.`, ...safetyLines].join(' ');
   return {
     calc: 'route_plan',
-    inputs: { date: plan.date, product_ids: productIds, scoped_to_self: Boolean(technician) },
+    inputs: { date: plan.date, technician_id: resolvedTechId, product_ids: productIds, scoped_to_self: Boolean(technician) },
     speak,
     date: plan.date,
     stop_count: plan.stopCount,
@@ -126,8 +163,8 @@ function runSpreader(input) {
   };
   const out = mixPlan.calculateLawnSpreader(params);
   if (out.error) return { calc: 'spreader', error: out.error, speak: out.error };
-  const dial = out.spreader && out.spreader.setting ? `LESCO setting ${out.spreader.setting}` : 'verify LESCO dial on bag';
-  const speak = `${out.productName} for ${out.totalSqft} sq ft at ${out.rateLbPer1000} lb per 1,000: ${out.totalLb} lb total, ${out.wholeBags} fifty-pound bag(s), ${dial}.`;
+  const dial = (out.spreader && out.spreader.text) || 'Weigh test the spreader before applying.';
+  const speak = `${out.productName} for ${out.totalSqft} sq ft at ${out.rateLbPer1000} lb per 1,000: ${out.totalLb} lb total, ${out.wholeBags} ${out.bagWeightLb}-pound bag(s). ${dial}`;
   return { calc: 'spreader', inputs: params, speak, result: out };
 }
 
