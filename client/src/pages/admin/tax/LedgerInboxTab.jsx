@@ -345,7 +345,7 @@ function StatusBar({ status, applying, onApply }) {
 
 function ViewSwitch({ view, onView }) {
   return (
-    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="View">
+    <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="View">
       {VIEWS.map(([v, label]) => (
         <Button
           key={v}

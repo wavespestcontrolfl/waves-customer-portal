@@ -68,13 +68,64 @@ describe("MobileServiceLibrary", () => {
     },
   );
 
-  it("exposes Treatment Plans from the mobile Services menu", () => {
-    const onOpenProtocols = vi.fn();
-    render(<MobileServiceLibrary onOpenProtocols={onOpenProtocols} />);
+  it("opens directly on the active searchable catalog with secondary aria-pressed status filters", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ services: [] }),
+      })),
+    );
+    render(<MobileServiceLibrary />);
 
-    fireEvent.click(screen.getByRole("button", { name: /Treatments/i }));
+    expect(
+      screen.getByRole("searchbox", { name: "Search All Services" }),
+    ).toBeInTheDocument();
+    const activeBtn = screen.getByRole("button", { name: "Active" });
+    const inactiveBtn = screen.getByRole("button", { name: "Inactive" });
+    expect(activeBtn).toHaveAttribute("aria-pressed", "true");
+    expect(activeBtn.className).not.toContain("ui-btn-primary");
+    expect(inactiveBtn).toHaveAttribute("aria-pressed", "false");
 
-    expect(onOpenProtocols).toHaveBeenCalledTimes(1);
+    fireEvent.click(inactiveBtn);
+    expect(inactiveBtn).toHaveAttribute("aria-pressed", "true");
+    expect(activeBtn).toHaveAttribute("aria-pressed", "false");
+    await waitFor(() =>
+      expect(
+        fetch.mock.calls.some(([url]) => String(url).includes("is_active=false")),
+      ).toBe(true),
+    );
+  });
+
+  it("navigates back from Categories and Discounts to the catalog", async () => {
+    const onBackToCatalog = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url) => ({
+        ok: true,
+        json: async () => (String(url).includes("/admin/services") ? { services: [] } : []),
+      })),
+    );
+    render(<MobileServiceLibrary />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Categories" }));
+    expect(
+      await screen.findByRole("heading", { name: "Categories" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(
+      await screen.findByRole("searchbox", { name: "Search All Services" }),
+    ).toBeInTheDocument();
+    cleanup();
+
+    render(
+      <MobileServiceLibrary
+        initialView="discounts"
+        onBackToCatalog={onBackToCatalog}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(onBackToCatalog).toHaveBeenCalledTimes(1);
   });
 
   it("does not expose custom category creation for the fixed taxonomy", async () => {
@@ -109,8 +160,8 @@ describe("MobileServiceLibrary", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: /Pest Control/i }),
     );
-    expect(screen.getByText("All Services").parentElement).toHaveTextContent(
-      "Categories are set per service. Edit a service from All Services to move it.",
+    expect(screen.getByText("Catalog").parentElement).toHaveTextContent(
+      "Categories are set per service. Edit a service from Catalog to move it.",
     );
   });
 
@@ -132,8 +183,7 @@ describe("MobileServiceLibrary", () => {
             }),
         ),
     );
-    render(<MobileServiceLibrary />);
-    fireEvent.click(screen.getByRole("button", { name: /Categories/i }));
+    render(<MobileServiceLibrary initialView="categories" />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not load categories.",
     );
@@ -156,7 +206,7 @@ describe("MobileServiceLibrary", () => {
 
   it.each([
     ["discounts", "Add"],
-    ["services", "Create Service"],
+    ["services", "Add Service"],
   ])("shows the existing saving label in the %s editor", async (view, openName) => {
     vi.stubGlobal(
       "fetch",

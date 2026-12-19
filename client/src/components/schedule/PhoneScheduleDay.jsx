@@ -50,7 +50,7 @@ export default function PhoneScheduleDay({ date, inlineToday, onSelect, onShiftD
         setPanel(null);
         onAppointment(visit);
       }} />}
-      {panel === 'tools' && <div className="my-2 flex flex-wrap justify-end gap-2 [&_button]:min-h-11">{children}</div>}
+      {panel === 'tools' && <div className="my-2 u-mobile-slider flex items-center md:flex-wrap md:justify-end gap-2 [&_button]:min-h-11">{children}</div>}
       {(!inlineToday || panel === 'calendar') && (
         <MobileDayStrip date={date} compact onSelect={(day) => {
           if (inlineToday) setPanel(null);

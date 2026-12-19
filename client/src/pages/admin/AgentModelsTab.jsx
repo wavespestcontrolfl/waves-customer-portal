@@ -278,7 +278,7 @@ export default function AgentModelsTab() {
           <h2 id="models-lanes-heading" className="m-0 text-14 font-medium text-zinc-900">
             Lanes
           </h2>
-          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Lane filter">
+          <div className="flex md:flex-wrap items-center gap-1 u-mobile-slider" role="group" aria-label="Lane filter">
             {FILTERS.map((f) => (
               <Button key={f.key} size="sm" variant={filter === f.key ? "primary" : "secondary"} onClick={() => setFilter(f.key)} aria-pressed={filter === f.key}>
                 {f.label}

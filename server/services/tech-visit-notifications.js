@@ -296,7 +296,7 @@ function trackingPushBody({ name, service, when }) {
   return fitBody([name, service, when].filter(Boolean).join(' · '));
 }
 function trackingPushUrl(visitId) {
-  return visitId ? `/admin/today?visit=${encodeURIComponent(`row:${visitId}`)}` : '/admin/today';
+  return visitId ? `/admin/today?alertVisit=${encodeURIComponent(visitId)}` : '/admin/today';
 }
 
 // A push's detail lines stay well inside the providers' 4 KB payload (APNs,
@@ -1356,7 +1356,7 @@ function trackingNoticeMeta({ row, technicianId, visitId, stage, payload }) {
   return {
     technicianId, visitId, stage, promisedWindow,
     promisedStartAt: promisedWindow ? promisedWindow.start_at || null : null,
-    pushTitle: stage === 2 ? 'A visit needs an arrival check' : 'Arrival window ending soon',
+    pushTitle: stage === 2 ? 'Arrival window passed' : 'Arrival window ending soon',
     pushBody: trackingPushBody({ name: p.customer_full_name || null, service: p.service_type || null, when: p.when || null }),
     url: trackingPushUrl(visitId),
     cardId: (typeof row === 'object' ? row.id : row) || null,

@@ -696,7 +696,7 @@ export default function BidKitPage({ embedded = false }) {
         anyone. A sign-off covers the item as you saw it; any change clears it.
       </div>
 
-      <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="View">
+      <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="View">
         <Button size="sm" variant={view === "checklist" ? "primary" : "secondary"} aria-pressed={view === "checklist"} onClick={() => switchView("checklist")}>Checklist</Button>
         <Button size="sm" variant={view === "facts" ? "primary" : "secondary"} aria-pressed={view === "facts"} onClick={() => switchView("facts")}>Facts sheet</Button>
         {data && view === "checklist" && <SummaryLine overall={data.summary.overall} />}

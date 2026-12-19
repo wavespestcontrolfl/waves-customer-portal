@@ -108,22 +108,68 @@ function ProductSpreaderBlock({ spreader }) {
   );
 }
 
-function ProductBody({ product }) {
+function ProductUseSitesBlock({ sites }) {
+  if (!Array.isArray(sites) || !sites.length) return null;
   return (
-    <div style={{ display: 'grid', gap: 8, marginTop: 10, fontSize: 14, lineHeight: 1.5 }}>
+    <div style={{ padding: '8px 10px', border: '1px solid var(--tfx-border, #e7e5e4)', borderRadius: 4, display: 'grid', gap: 6 }}>
+      <strong>Verified Use-Site Rates</strong>
+      {sites.map((row) => (
+        <div key={row.site} style={{ display: 'grid', gap: 2 }}>
+          <div>
+            <strong>{row.siteLabel}:</strong>{' '}
+            {row.rateMin === row.rateMax ? row.defaultRate : `${row.rateMin}–${row.rateMax}`} {row.unit}
+            {row.basis === 'per_1000' ? ' / 1,000 sq ft' : row.basis === 'per_gallon' ? ' / gal' : row.basis === 'per_100_bed' ? ' / 100 sq ft bed' : ''}
+            {row.carrierGalPer1000 ? ` (in ${row.carrierGalPer1000} gal/1k)` : ''}
+          </div>
+          {row.note && <div className="tf-muted">{row.note}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ProductWarnings({ product }) {
+  const highRiskWarning = /NON-SELECTIVE|Office only|Never/i.test(product.burnOrSiteWarning || '');
+  return (
+    <>
+      {product.techSelectable === false && (
+        <div className="tf-alert tf-error" style={{ padding: '8px 10px' }}>
+          Office only — hidden from residential technician pickers.
+        </div>
+      )}
+      {product.burnOrSiteWarning && (
+        <div className={`tf-alert ${highRiskWarning ? 'tf-error' : ''}`} style={{ padding: '8px 10px' }}>
+          {product.burnOrSiteWarning}
+        </div>
+      )}
       {product.restrictedUse && (
         <div className="tf-alert tf-error" style={{ padding: '8px 10px' }}>
           Restricted Use Pesticide (RUP) — check license and label before applying.
         </div>
       )}
-      {product.defaultRate ? (
-        <div>
-          <strong>Verified Label Rate:</strong> {product.defaultRate} {product.defaultUnit || ''}
-        </div>
-      ) : (
-        <div className="tf-alert" style={{ padding: '8px 10px' }}>
-          {product.rateNote || 'Check product label for current application rate.'}
-        </div>
+    </>
+  );
+}
+
+function ProductRateSummary({ product }) {
+  if (product.useSiteRates?.length > 0) return <ProductUseSitesBlock sites={product.useSiteRates} />;
+  if (product.defaultRate) {
+    return <div><strong>Verified Label Rate:</strong> {product.defaultRate} {product.defaultUnit || ''}</div>;
+  }
+  return (
+    <div className="tf-alert" style={{ padding: '8px 10px' }}>
+      {product.rateNote || 'Check product label for current application rate.'}
+    </div>
+  );
+}
+
+function ProductBody({ product }) {
+  return (
+    <div style={{ display: 'grid', gap: 8, marginTop: 10, fontSize: 14, lineHeight: 1.5 }}>
+      <ProductWarnings product={product} />
+      <ProductRateSummary product={product} />
+      {product.netBagWeightLb > 0 && (
+        <div><strong>Bag net weight:</strong> {product.netBagWeightLb} lb</div>
       )}
       <ProductSpreaderBlock spreader={product.spreader} />
       {product.formulation && <div><strong>Formulation:</strong> {product.formulation}</div>}

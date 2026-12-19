@@ -6263,10 +6263,11 @@ async function seriesNoticeDayOnly({ result, serviceId, customerId, newDate, sta
 // The day-only series row's body, or null (then today's row renders). Resets `state` to the window copy when the row fails.
 async function renderSeriesDayBody({ state, templateKey, vars, serviceId }) {
   const dayMove = require('../services/day-only-move-notice');
+  const { applyGuardedSeriesCopy } = require('../services/save-sms-preview');
   const key = state.dayOnly ? dayMove.seriesDayKey(templateKey) : null;
   const body = key ? await dayMove.renderDayRow(key, vars, { workflow: 'dispatch_series_reschedule', entity_type: 'scheduled_service', entity_id: serviceId }) : null;
   if (state.dayOnly && !body) dayMove.dayFellBack(state, state.keep);
-  return body;
+  return body ? applyGuardedSeriesCopy(body, templateKey) : null;
 }
 
 function farFutureConflictFeed(dueConflicts, preserved, cardOnly) {
@@ -6726,16 +6727,12 @@ async function applySeriesMoveEffects({ result, serviceId, newDate, newWindow, n
               state: dayState, templateKey: notice.templateKey, serviceId, vars: { first_name: firstName, start_date: displayDate, ...nameVars },
             });
             if (dayBody) return dayBody;
-            return renderRequiredTemplate(notice.templateKey, {
-              first_name: firstName,
-              start_date: displayDate,
-              window_text: windowText,
-              ...nameVars,
-            }, {
-              workflow: 'dispatch_series_reschedule',
-              entity_type: 'scheduled_service',
-              entity_id: serviceId,
-            });
+            const rendered = await renderRequiredTemplate(
+              notice.templateKey,
+              { first_name: firstName, start_date: displayDate, window_text: windowText, ...nameVars },
+              { workflow: 'dispatch_series_reschedule', entity_type: 'scheduled_service', entity_id: serviceId },
+            );
+            return require('../services/save-sms-preview').applyGuardedSeriesCopy(rendered, notice.templateKey);
           }, notice.messageType, 'appointment',
           require('../services/day-only-move-notice').withDayMeta(
             { scheduled_service_id: serviceId, series_move_id: seriesMoveId, reasonText, ...notice.slotMeta }, dayState, notice.slotMeta.rendered_slot_ms,

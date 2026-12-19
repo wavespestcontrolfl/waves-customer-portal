@@ -32,7 +32,7 @@ function WarningStrip({ hasUnpaidBill, hasOpenStop }) {
 
 function TemplateChipRow({ templates, templateId, busy, onPick }) {
   return (
-    <div className="mb-2 flex flex-wrap gap-1.5" role="group" aria-label="Praise reply templates">
+    <div className="mb-2 flex md:flex-wrap gap-1.5 u-mobile-slider" role="group" aria-label="Praise reply templates">
       {templates.map((tpl) => {
         const selected = tpl.id === templateId;
         return (

@@ -341,6 +341,22 @@ function stopMatchesPrimaryProperty(stop) {
   return Boolean(custAddr && svcAddr === custAddr);
 }
 
+function buildStopServiceLines(stops) {
+  const map = {};
+  for (const stop of stops || []) {
+    const kind = classifyStopKind(stop.service_type);
+    if (kind === 'other') continue;
+    if (stop.id) {
+      map[String(stop.id)] = kind;
+      map[`row:${stop.id}`] = kind;
+    }
+    if (stop.visit_id && !map[`visit:${stop.visit_id}`]) {
+      map[`visit:${stop.visit_id}`] = kind;
+    }
+  }
+  return map;
+}
+
 function summarizeStops(stops) {
   const counts = { lawn: 0, tree_shrub: 0, pest: 0, mosquito: 0, termite: 0, other: 0 };
   let totalLawnSqft = 0;
@@ -470,6 +486,7 @@ async function buildRouteMixPlan(conn, { technicianId, date = null, productIds =
       .orderByRaw(DAY_PLAN_ORDER)
       .select(
         'scheduled_services.id',
+        'scheduled_services.visit_id',
         'scheduled_services.service_type',
         'scheduled_services.status',
         'scheduled_services.window_start',
@@ -503,6 +520,7 @@ async function buildRouteMixPlan(conn, { technicianId, date = null, productIds =
   return {
     date: targetDate,
     stopCount: stops.length,
+    stopServiceLines: buildStopServiceLines(stops),
     counts: summary.counts,
     totalLawnSqft: Math.round(summary.totalLawnSqft),
     missingLawnSqftStops: summary.missingLawnSqftStops,

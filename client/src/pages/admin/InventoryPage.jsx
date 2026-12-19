@@ -161,7 +161,7 @@ const TAB_GROUPS = [
   },
   {
     key: "protocols",
-    label: "Protocols",
+    label: "Product usage",
     Icon: FileText,
     tabs: ["protocols", "margins"],
   },
@@ -185,6 +185,7 @@ const LEAF_META = {
   },
   scrape: {
     label: "Scraping",
+    heading: "Scraping",
     Icon: ShieldCheck,
   },
   forecast: {
@@ -193,10 +194,12 @@ const LEAF_META = {
   },
   limits: {
     label: "Limits",
+    heading: "Reorder Limits",
     Icon: ShoppingCart,
   },
   "unit-review": {
     label: "Units",
+    heading: "Unit Review",
     Icon: ClipboardList,
   },
   restock: {
@@ -205,22 +208,26 @@ const LEAF_META = {
   },
   registry: {
     label: "Registry",
+    heading: "Product Registry",
     Icon: ClipboardList,
   },
   lawnFacts: {
     label: "Facts",
+    heading: "Lawn Facts",
     Icon: ShieldCheck,
   },
   lawnContent: {
     label: "Lawn",
+    heading: "Lawn Content",
     Icon: FileText,
   },
   protocols: {
-    label: "Protocols",
+    label: "Product usage",
     Icon: FileText,
   },
   margins: {
     label: "Margins",
+    heading: "Service Margins",
     Icon: Percent,
   },
 };
@@ -260,6 +267,20 @@ const HIDDEN_INVENTORY_TABS = new Set([
   "unit-review",
   "registry",
 ]);
+
+// A saved, hidden view has a heading but no selected navigation group.
+function inventoryBookmarkGroup(tab) {
+  return {
+    key: null,
+    tabs: [],
+    bookmarkHeading: (
+      <h2 className="m-0 mb-4 text-18 font-medium text-ink-primary">
+        {LEAF_META[tab].heading}
+      </h2>
+    ),
+  };
+}
+
 export default function InventoryPage() {
   const { lastMutation } = useIntelligenceBarActions();
   const inventoryRefresh =
@@ -361,6 +382,7 @@ export default function InventoryPage() {
         isAdminRole={isAdminRole}
         onAddProduct={() => setShowAddForm((s) => !s)}
       />
+      {!visibleTabs.includes(tab) && inventoryBookmarkGroup(tab).bookmarkHeading}
       {statsError && (
         <div className="mb-[20px]">
           <LoadRetry what="inventory stats" error={statsError} onRetry={() => { setStatsError(null); loadStats(); }} />
@@ -1232,7 +1254,7 @@ function PriceSyncTab({ showToast }) {
         ))}
       </div>
 
-      <div className="flex gap-[6px] mb-[12px] flex-wrap">
+      <div className="flex gap-[6px] mb-[12px] md:flex-wrap u-mobile-slider">
         {[
           {
             key: "vendors",
@@ -4590,7 +4612,7 @@ function RegistryTab({ showToast }) {
     return <ActionFeedback>Loading...</ActionFeedback>;
   return (
     <div>
-      <div className="flex gap-[6px] mb-[12px] flex-wrap">
+      <div className="flex gap-[6px] mb-[12px] md:flex-wrap u-mobile-slider">
         {[
           {
             key: "all",

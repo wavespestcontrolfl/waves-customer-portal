@@ -96,4 +96,24 @@ describe("LawnProtocolCommandCenterPage embedded navigation", () => {
     expect(screen.getByText("Tank mixing reference")).toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it("labels the inventory link Product usage and makes Knowledge links explicit while retaining article titles", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        protocol: { id: "proto-1", status: "active", window: { key: "spring", wikiRefs: [] }, products: [] },
+        wikiPages: [{ id: "kb-1", title: "St. Augustine Spring Mix SOP", slug: "st-aug-spring", status: "active", confidence: "high", updatedAt: "2026-10-01T00:00:00Z" }],
+      }),
+    })));
+
+    renderProtocol("/admin/service-library?tab=protocols&protocolTab=products");
+    const usageLink = await screen.findByRole("link", { name: "Product usage" });
+    expect(usageLink).toHaveAttribute("href", "/admin/inventory?tab=protocols");
+    expect(screen.queryByRole("link", { name: "Open Inventory" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Instructions" }));
+    const kbLink = await screen.findByRole("link", { name: /St\. Augustine Spring Mix SOP/ });
+    expect(kbLink).toHaveAttribute("href", "/admin/knowledge");
+    expect(kbLink).toHaveTextContent("Open in Knowledge Base");
+  });
 });

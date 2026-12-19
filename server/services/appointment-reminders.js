@@ -1730,7 +1730,7 @@ async function render72hReminder({ noPick = false, vars, rescheduleUrl = null, c
 // and every email-only delivery (codex r2).
 // out (optional): receives out.templateKey = the row that rendered the body
 // (v2 or base), so a caller can record it; the return stays a string.
-async function renderAppointmentPageTemplate(baseKey, v2VarsFactory, legacyVars, context = {}, out = null) {
+async function renderAppointmentPageTemplate(baseKey, v2VarsFactory, legacyVars, context = {}, out = null, renderOpts = undefined) {
   if (process.env.GATE_APPOINTMENT_PAGE === 'true') {
     const v2Key = `${baseKey}_v2`;
     // Fail-soft like renderTemplate: a transient DB error here must not
@@ -1750,7 +1750,7 @@ async function renderAppointmentPageTemplate(baseKey, v2VarsFactory, legacyVars,
         logger.warn(`[appt-remind] ${v2Key} disabled - skipping send rather than reverting to legacy copy`);
         return null;
       }
-      const body = await renderTemplate(v2Key, await v2VarsFactory(), context);
+      const body = await renderTemplate(v2Key, await v2VarsFactory(), context, renderOpts);
       if (body) {
         if (out) out.templateKey = v2Key;
         return body;
@@ -1763,7 +1763,7 @@ async function renderAppointmentPageTemplate(baseKey, v2VarsFactory, legacyVars,
     // Row absent = rolled-back migration; fall back so the customer still
     // gets a text.
   }
-  const legacyBody = await renderTemplate(baseKey, legacyVars, context);
+  const legacyBody = await renderTemplate(baseKey, legacyVars, context, renderOpts);
   if (legacyBody && out) out.templateKey = baseKey;
   return legacyBody;
 }
@@ -3308,13 +3308,14 @@ async function confirmationAppointmentLine(scheduledServiceId, customerId) {
 // appointment_confirmation_day_v2, else appointment_confirmation_day_v1. A missing, disabled or unrenderable day row
 // answers null, and the caller sends today's window copy: a customer always gets a text, and a window text is the safe
 // side. No {window} or {time} var is passed. `out.dayOnly` and `out.templateKey` record the row that rendered.
-async function renderDayOnlyConfirmationBody({ scheduledServiceId, customerId, firstName, serviceLabel, date, day, rescheduleUrl, out }) {
+async function renderDayOnlyConfirmationBody({ scheduledServiceId, customerId, firstName, serviceLabel, date, day, rescheduleUrl, out, previewOverrides = null }) {
   const pageLadder = process.env.GATE_APPOINTMENT_PAGE === 'true';
   const key = pageLadder ? DAY_CONFIRMATION_KEYS.v2 : DAY_CONFIRMATION_KEYS.v1;
   const vars = { first_name: firstName || 'there', service_type: serviceLabel, day, date };
-  if (pageLadder) vars.appointment_line = await confirmationAppointmentLine(scheduledServiceId, customerId);
+  if (pageLadder) vars.appointment_line = previewOverrides?.appointmentLine || await confirmationAppointmentLine(scheduledServiceId, customerId);
   else vars.reschedule_line = require('./reschedule-link').dayOnlyLineFor(rescheduleUrl);
-  const body = await renderDayRow(key, vars, { workflow: 'appointment_confirmation', entity_type: 'scheduled_service', entity_id: scheduledServiceId });
+  const renderOpts = previewOverrides ? { audit: false } : {};
+  const body = await renderDayRow(key, vars, { workflow: 'appointment_confirmation', entity_type: 'scheduled_service', entity_id: scheduledServiceId }, renderOpts);
   if (body) {
     out.templateKey = key;
     out.dayOnly = true;
@@ -3326,25 +3327,27 @@ async function renderDayOnlyConfirmationBody({ scheduledServiceId, customerId, f
 // (deliverConfirmation) and the replay to a service contact who answered YES
 // (sendConfirmationToServiceContact). `ladder` (optional) receives the
 // rendered row's templateKey, and dayOnly: true when the day-only row rendered (dayOnly in, GATE_DAY_ONLY_PROMISE).
-async function renderConfirmationBody({ scheduledServiceId, customerId, firstName, serviceLabel, date, time, day, rescheduleLine, rescheduleUrl = null, dayOnly = false, ladder = null }) {
+async function renderConfirmationBody({ scheduledServiceId, customerId, firstName, serviceLabel, date, time, day, rescheduleLine, rescheduleUrl = null, dayOnly = false, ladder = null, previewOverrides = null }) {
   if (dayOnly) {
     const out = ladder || {};
-    const dayBody = await renderDayOnlyConfirmationBody({ scheduledServiceId, customerId, firstName, serviceLabel, date, day, rescheduleUrl, out });
+    const dayBody = await renderDayOnlyConfirmationBody({ scheduledServiceId, customerId, firstName, serviceLabel, date, day, rescheduleUrl, out, previewOverrides });
     if (dayBody) return dayBody;
     delete out.dayOnly;
   }
+  const renderOpts = previewOverrides ? { audit: false } : undefined;
   return renderAppointmentPageTemplate(
     'appointment_confirmation',
     async () => {
-      const appointmentLine = await confirmationAppointmentLine(scheduledServiceId, customerId);
+      const appointmentLine = previewOverrides?.appointmentLine || await confirmationAppointmentLine(scheduledServiceId, customerId);
       // {window}, not {time} — the v2 body quotes the 2-hour arrival
       // promise, and every sender resolves it through the one helper.
-      const window = await confirmationArrivalWindow({ scheduledServiceId });
+      const window = previewOverrides?.window ?? await confirmationArrivalWindow({ scheduledServiceId });
       return { first_name: firstName || 'there', service_type: serviceLabel, date, time, day, window, appointment_line: appointmentLine };
     },
     { first_name: firstName || 'there', service_type: serviceLabel, date, time, day, reschedule_line: rescheduleLine },
     { workflow: 'appointment_confirmation', entity_type: 'scheduled_service', entity_id: scheduledServiceId },
     ladder,
+    renderOpts,
   );
 }
 
@@ -5203,16 +5206,9 @@ const AppointmentReminders = {
             .whereNotNull('customers.deleted_at');
         })
         .select('scheduled_service_id');
-      for (const r of stranded) {
-        try {
-          await AppointmentReminders.sendConfirmation(r.scheduled_service_id);
-        } catch (e) {
-          logger.error(`[appt-remind] Deferred confirmation recovery failed for ${r.scheduled_service_id}: ${e.message}`);
-        }
-      }
-      if (stranded.length) {
-        logger.info(`[appt-remind] Recovered ${stranded.length} stranded confirmation(s)`);
-      }
+      await require('./save-sms-preview').recoverStrandedConfirmations(
+        db, stranded.map((r) => r.scheduled_service_id), now, AppointmentReminders.sendConfirmation, logger,
+      );
     } catch (e) {
       logger.error(`[appt-remind] Deferred confirmation recovery sweep failed: ${e.message}`);
     }
@@ -7964,6 +7960,7 @@ async function alertHeldNoShowEmail({ customer, scheduledServiceId, customerId, 
   }
 }
 
+AppointmentReminders.renderConfirmationBody = renderConfirmationBody;
 AppointmentReminders._alertHeldNoShowSms = alertHeldNoShowSms;
 AppointmentReminders._alertHeldNoShowEmail = alertHeldNoShowEmail;
 module.exports = AppointmentReminders;
