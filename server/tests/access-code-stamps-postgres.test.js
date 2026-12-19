@@ -37,8 +37,8 @@ describePg('Wave 4B access-code receipt verification stamps (PostgreSQL)', () =>
   const SINCE = '2040-01-01T00:00:00Z';
   const AUTH = 'mx.google.com; dkim=pass header.d=example.invalid header.s=s1; spf=pass smtp.mailfrom=example.invalid';
 
-  async function columnsPresent() {
-    const res = await pg.raw(`
+  async function columnsPresent(conn = pg) {
+    const res = await conn.raw(`
       SELECT column_name
       FROM information_schema.columns
       WHERE table_schema = current_schema()
@@ -174,14 +174,16 @@ describePg('Wave 4B access-code receipt verification stamps (PostgreSQL)', () =>
   });
 
   test('migration up is idempotent and down/up cleanly drops and recreates the 3 nullable stamp columns', async () => {
-    await migration.up(pg);
-    expect(await columnsPresent()).toEqual(['verified_at', 'verified_dep_fp', 'verified_row_version']);
+    await withRolledBackTrx(async (trx) => {
+      await migration.up(trx);
+      expect(await columnsPresent(trx)).toEqual(['verified_at', 'verified_dep_fp', 'verified_row_version']);
 
-    await migration.down(pg);
-    expect(await columnsPresent()).toEqual([]);
+      await migration.down(trx);
+      expect(await columnsPresent(trx)).toEqual([]);
 
-    await migration.up(pg);
-    expect(await columnsPresent()).toEqual(['verified_at', 'verified_dep_fp', 'verified_row_version']);
+      await migration.up(trx);
+      expect(await columnsPresent(trx)).toEqual(['verified_at', 'verified_dep_fp', 'verified_row_version']);
+    });
   });
 
   test('stamps verified email and call receipts on the first post-receipt tick and skips them on warm ticks with zero LLM calls', async () => {
