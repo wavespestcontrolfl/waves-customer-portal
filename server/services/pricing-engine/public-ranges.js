@@ -583,7 +583,7 @@ function buildRows() {
       // No lawn plan collects under the minimum after discounts (owner
       // 2026-11-06), so no list price under it is advertised either.
       (r) => Math.max(r.perApp, Number(constants.LAWN_PRICING_V2.minimumPerVisitAfterDiscount) || 0)),
-    notes: `${lawnCadenceText} applications per year by tier; priced by treatable turf area — larger or more complex lawns price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
+    notes: `${lawnCadenceText} applications per year depending on the schedule you choose; priced by treatable turf area — larger or more complex lawns price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
   }));
 
   add('one_time_lawn', () => rangeRow({
@@ -699,7 +699,7 @@ function buildRows() {
       name: 'Tree & Shrub Care Program',
       unit: 'per application',
       values: pick('perApp'),
-      notes: `Billed after each application; 6 or 9 applications per year by tier ($${average.low}-$${average.high} a month, averaged over the year); priced by planting beds and tree count — larger counts price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
+      notes: `Billed after each application; 6 or 9 applications per year depending on the schedule you choose ($${average.low}-$${average.high} a month, averaged over the year); priced by planting beds and tree count — larger counts price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
     });
   });
 

@@ -144,14 +144,16 @@ describe('public pricing ranges', () => {
 
   test('lawn notes name only the sold cadences, grammatically (6x retired 2026-09-24)', () => {
     const lawn = payload.services.find((s) => s.key === 'lawn_care_program');
-    expect(lawn.notes).toMatch(/^9x or 12x applications per year by tier;/);
+    expect(lawn.notes).toMatch(/^9x or 12x applications per year depending on the schedule you choose;/);
     expect(lawn.notes).not.toMatch(/\b6x\b/);
+    expect(lawn.notes).not.toMatch(/applications per year by tier/i);
   });
 
   test('tree & shrub notes name only the sold cadences (4x/quarterly retired 2026-09-24)', () => {
     const ts = payload.services.find((s) => s.key === 'tree_shrub_care');
-    expect(ts.notes).toMatch(/6 or 9 applications per year by tier/);
+    expect(ts.notes).toMatch(/6 or 9 applications per year depending on the schedule you choose/);
     expect(ts.notes).not.toMatch(/\b4,?\s*6,?\s*or\s*9\b/);
+    expect(ts.notes).not.toMatch(/applications per year by tier/i);
   });
 
   test('tree & shrub range never reflects the retired Light tier (codex pre-push P1)', () => {
@@ -187,7 +189,7 @@ describe('public pricing ranges', () => {
     expect(ts.high).toBe(Math.ceil(Math.max(...perApp)));
     const avg = `$${Math.floor(Math.min(...monthly))}-$${Math.ceil(Math.max(...monthly))} a month, averaged over the year`;
     expect(ts.notes).toContain(avg);
-    expect(ts.notes).toMatch(/^Billed after each application; 6 or 9 applications per year by tier/);
+    expect(ts.notes).toMatch(/^Billed after each application; 6 or 9 applications per year depending on the schedule you choose/);
     expect(ts.notes).not.toMatch(/Monthly-billed/i);
     expect(ts.notes).not.toMatch(/\/\s*mo\b/i);
     // The per-application price is the price: it sits above the monthly average.
