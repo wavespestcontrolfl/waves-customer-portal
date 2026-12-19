@@ -554,33 +554,39 @@ describe('CustomersPageV2 workflow state', () => {
     confirm.mockRestore();
   });
 
-  it('refreshes the customer list after quick-add and Customer 360 mutations', async () => {
-    let customerReads = 0;
+  it('refreshes the customer list on the current page after quick-add and Customer 360 mutations', async () => {
+    const pagesRequested = [];
     vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
       const parsed = new URL(String(url), 'http://fixture.invalid');
       if (parsed.pathname === '/api/admin/customers' && options.method === 'POST') {
         return response({ id: 'customer-new', firstName: 'New', lastName: 'Customer' });
       }
       if (parsed.pathname === '/api/admin/customers') {
-        customerReads += 1;
-        return response(list);
+        pagesRequested.push(parsed.searchParams.get('page'));
+        return response({ ...list, total: 501, totalPages: 2 });
       }
       return response({});
     }));
 
-    render(<MemoryRouter initialEntries={['/admin/customers?customer360=overlay']}><CustomersPageV2 /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/customers?customer360=workspace']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByTestId('geocode-review-refresh')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    await waitFor(() => expect(pagesRequested.at(-1)).toBe('2'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Add Customer' }));
     const dialog = within(screen.getByRole('dialog'));
     fireEvent.change(dialog.getByLabelText('First name *'), { target: { value: 'New' } });
     fireEvent.change(dialog.getByLabelText('Phone *'), { target: { value: '5551234567' } });
     fireEvent.click(dialog.getByRole('button', { name: 'Submit' }));
-    await waitFor(() => expect(customerReads).toBe(2));
+    await waitFor(() => expect(pagesRequested).toHaveLength(3));
+    expect(pagesRequested.at(-1)).toBe('2');
 
+    // Mutation callback receives { customerId, action } — must NOT leak into ?page=
     fireEvent.click(await screen.findByRole('button', { name: 'Save profile address' }));
-    await waitFor(() => expect(customerReads).toBe(3));
+    await waitFor(() => expect(pagesRequested).toHaveLength(4));
+    expect(pagesRequested.at(-1)).toBe('2');
   });
 
   it.each(['/admin/customers', '/admin/customers?customer360=workspace'])('refreshes the directory after a workspace address review at %s', async (entry) => {

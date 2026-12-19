@@ -2405,7 +2405,7 @@ export default function CustomersPageV2() {
     editingId,
     startEdit,
     editor: customerEditor,
-  } = useCustomerEditor(loadCustomers, STAGES, feedbackEnabled);
+  } = useCustomerEditor(() => loadCustomers(), STAGES, feedbackEnabled);
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef(null);
 
@@ -2952,7 +2952,7 @@ export default function CustomersPageV2() {
       // all. A second check here would double-prompt that same click.
       onSelect={openCustomerProfile}
       onClose={closeCustomerProfile}
-      onCustomerMutation={loadCustomers}
+      onCustomerMutation={() => loadCustomers()}
       onDraftActiveChange={handleProfileDraftActiveChange}
       initialTab={customerProfileRoute.initialTab}
       tabKey={customerProfileRoute.tabKey}

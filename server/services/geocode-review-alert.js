@@ -22,7 +22,7 @@ const db = require('../models/db');
 const { deliverOpsDigest } = require('./ops-digest');
 const { retireIfClean } = require('./ops-digest-fall-off');
 const { isInternalEmailRecipient } = require('../utils/internal-email-recipients');
-const { etDateString, addETDays } = require('../utils/datetime-et');
+const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { stampedAddressDiverges } = require('./stamped-address');
 
@@ -36,6 +36,7 @@ const adminPortalUrl = () => (process.env.ADMIN_PORTAL_URL || 'https://portal.wa
 const KEY = 'geocode-review';
 const DEDUPE_KEY = 'ops-digest:geocode-review';
 const BOOKED_LOOKAHEAD_DAYS = 3; // 72 hours
+const MAX_UNPINNED_VISITS = 200;
 const BLOCKING_STATUSES = ['needs_pin', 'needs_details', 'outside_area'];
 
 function esc(value) {
@@ -79,6 +80,22 @@ function visitHasUsablePin(r) {
     || hasValidCoordPair(r.customer_lat, r.customer_lng);
 }
 
+function isWithinNext72Hours(r, nowDate) {
+  const dateStr = formatDateOnly(r.scheduled_date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const nowMs = nowDate.getTime();
+  const cutoffMs = nowMs + BOOKED_LOOKAHEAD_DAYS * 24 * 60 * 60 * 1000;
+  const hm = typeof r.window_start === 'string' && /^\d{2}:\d{2}/.test(r.window_start)
+    ? r.window_start.slice(0, 5) : null;
+  if (hm) {
+    const startMs = parseETDateTime(`${dateStr}T${hm}`).getTime();
+    return Number.isFinite(startMs) && startMs >= nowMs && startMs <= cutoffMs;
+  }
+  const dayStartMs = parseETDateTime(`${dateStr}T00:00`).getTime();
+  const dayEndMs = parseETDateTime(`${dateStr}T23:59:59`).getTime();
+  return dayEndMs >= nowMs && dayStartMs <= cutoffMs;
+}
+
 // Booked visits (pending/confirmed) inside the next 72 hours whose service
 // location has no valid coordinates on the visit, its linked property, or a
 // non-divergent primary property / customer row. Cold leads with 0 booked
@@ -93,6 +110,7 @@ async function loadUnpinnedUpcomingBookedVisits(conn = db, nowDate = new Date())
     SELECT ss.id AS visit_id,
            ss.customer_id,
            ss.scheduled_date,
+           ss.window_start,
            ss.service_type,
            ss.property_id,
            ss.lat AS visit_lat,
@@ -128,13 +146,13 @@ async function loadUnpinnedUpcomingBookedVisits(conn = db, nowDate = new Date())
       AND ss.status IN ('pending', 'confirmed')
       AND ss.scheduled_date >= ?::date
       AND ss.scheduled_date <= ?::date
-    ORDER BY ss.scheduled_date ASC, ss.created_at ASC
-    LIMIT 200
+      AND (ss.lat IS NULL OR ss.lng IS NULL OR ss.lat = 0 OR ss.lng = 0)
+    ORDER BY ss.scheduled_date ASC, ss.window_start ASC NULLS LAST, ss.created_at ASC
   `, [todayEt, endEt]);
 
   const unpinned = [];
   for (const r of res?.rows || []) {
-    if (isInternalTestCustomerId(r.customer_id) || visitHasUsablePin(r)) continue;
+    if (isInternalTestCustomerId(r.customer_id) || !isWithinNext72Hours(r, nowDate) || visitHasUsablePin(r)) continue;
     unpinned.push({
       visitId: String(r.visit_id),
       customerId: String(r.customer_id),
@@ -143,6 +161,7 @@ async function loadUnpinnedUpcomingBookedVisits(conn = db, nowDate = new Date())
       serviceType: r.service_type || 'Scheduled service',
       createdAt: r.created_at || null,
     });
+    if (unpinned.length >= MAX_UNPINNED_VISITS) break;
   }
   return unpinned;
 }

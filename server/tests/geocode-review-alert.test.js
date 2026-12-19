@@ -129,6 +129,42 @@ describe('loadUnpinnedUpcomingBookedVisits', () => {
     expect(out[0]).toMatchObject({ visitId: 'v-div', name: 'Second H.', scheduledDate: '2026-12-20', serviceType: 'Rodent Control' });
     expect(out[1]).toMatchObject({ visitId: 'v-miss', name: 'Missing P.', scheduledDate: '2026-12-21', serviceType: 'Termite Inspection' });
   });
+
+  test('enforces exact 72h ET appointment-time window and does not let >200 pinned rows hide a later unpinned stop', async () => {
+    // 2026-12-19 09:00 EST -> cutoff is 2026-12-22 09:00 EST
+    const nowEst = new Date('2026-12-19T14:00:00Z');
+    const pinnedRows = Array.from({ length: 205 }, (_, i) => ({
+      visit_id: `v-pinned-${i}`,
+      customer_id: `c-pin-${i}`,
+      scheduled_date: '2026-12-20',
+      window_start: '10:00:00',
+      property_id: `p-${i}`,
+      prop_lat: 27.4,
+      prop_lng: -82.4,
+      first_name: 'Pinned',
+      last_name: 'Stop',
+    }));
+    const conn = {
+      raw: jest.fn(async (sql) => {
+        expect(sql).not.toMatch(/\bLIMIT\s+200\b/i);
+        expect(sql).toMatch(/ss\.lat IS NULL OR ss\.lng IS NULL/);
+        return {
+          rows: [
+            // Earlier same-day appointment (08:00 EST < 09:00 EST) -> excluded
+            { visit_id: 'v-past-today', customer_id: 'c-a', scheduled_date: '2026-12-19', window_start: '08:00:00', first_name: 'Past', last_name: 'Today' },
+            // >72h evening appointment (Dec 22 14:00 EST > Dec 22 09:00 EST) -> excluded
+            { visit_id: 'v-over-72h', customer_id: 'c-b', scheduled_date: '2026-12-22', window_start: '14:00:00', first_name: 'Too', last_name: 'Far' },
+            ...pinnedRows,
+            // Inside 72h (Dec 22 08:30 EST <= Dec 22 09:00 EST), sitting AFTER 205 pinned rows -> INCLUDED
+            { visit_id: 'v-late-unpinned', customer_id: 'c-c', scheduled_date: '2026-12-22', window_start: '08:30:00', first_name: 'Late', last_name: 'Stop' },
+          ],
+        };
+      }),
+    };
+
+    const out = await loadUnpinnedUpcomingBookedVisits(conn, nowEst);
+    expect(out.map((r) => r.visitId)).toEqual(['v-late-unpinned']);
+  });
 });
 
 describe('runGeocodeReviewAlert', () => {
