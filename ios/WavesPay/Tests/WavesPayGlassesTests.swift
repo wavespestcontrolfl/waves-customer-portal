@@ -82,6 +82,8 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertFalse(bridge.isCameraActive)
         XCTAssertFalse(bridge.isRecordingClip)
         XCTAssertFalse(bridge.isRecordingVoice)
+        XCTAssertFalse(bridge.isTrackingSpeed)
+        XCTAssertEqual(bridge.speedMps, 0)
     }
 
     func testHandoffLockBlocksGlassesSpeechAndBridgePreservesCoreMessages() {

@@ -140,6 +140,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private(set) var isCameraActive = false
     private(set) var isRecordingClip = false
     private(set) var isRecordingVoice = false
+    private(set) var isTrackingSpeed = false
     private(set) var cameraStopCount = 0
     private(set) var lastSpokenText = ""
     var isVisualLocked: Bool { GlassesGuardrails.isVisualLocked(speedMps: speedMps) }
@@ -234,6 +235,27 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
     #endif
 
+    func startSpeedTracking() {
+        switch locationManager.authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways:
+            guard !isTrackingSpeed else { return }
+            locationManager.startUpdatingLocation()
+            isTrackingSpeed = true
+        case .notDetermined:
+            locationManager.requestWhenInUseAuthorization()
+        default:
+            break
+        }
+    }
+
+    func stopSpeedTracking() {
+        if isTrackingSpeed {
+            locationManager.stopUpdatingLocation()
+            isTrackingSpeed = false
+        }
+        speedMps = 0
+    }
+
     func applySpeed(_ spd: Double) {
         guard spd.isFinite && spd >= 0 else { return }
         speedMps = spd
@@ -296,6 +318,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         recorder = nil; isRecordingVoice = false; voiceStartAt = nil
         isRecordingClip = false; pendingClipCompletion = nil; _ = clipWriterBox.take()
         stopCameraSession()
+        stopSpeedTracking()
     }
 
     func capturePhoto() async throws -> Data {
@@ -309,6 +332,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             throw NSError(domain: "WavesAdminGlasses", code: 13, userInfo: [NSLocalizedDescriptionKey: "Another capture is already running."])
         }
         let gen = generation
+        startSpeedTracking()
         try attachCameraSession()
         defer { stopCameraSession() }
         guard let camera = activeCamera else {
@@ -339,6 +363,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             throw NSError(domain: "WavesAdminGlasses", code: 13, userInfo: [NSLocalizedDescriptionKey: "Another capture is already running."])
         }
         let limit = GlassesGuardrails.clampedClipSeconds(maxSeconds)
+        startSpeedTracking()
         try attachCameraSession()
         let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("waves-clip-\(UUID().uuidString).mp4")
         do {
@@ -442,7 +467,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
                     isConnected = false; deviceName = "No glasses paired"; deviceModel = "none"
                     batteryPercent = nil; selectedDeviceId = nil
                     if hadDevice {
-                        stopCameraSession(); tearDownPassiveListeners(); activeSession = nil
+                        stopCameraSession(); tearDownPassiveListeners(); stopSpeedTracking(); activeSession = nil
                     }
                     continue
                 }
@@ -455,7 +480,12 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
                 batteryPercent = chosen.batteryLevel.flatMap { $0 > 0 ? $0 : nil }
                 thermalStatus = String(describing: chosen.thermalLevel)
                 if hadPrevious && changed { stopCameraSession(); tearDownPassiveListeners(); activeSession = nil }
-                if isConnected { attachPassiveTriggers(deviceId: chosen.identifier) }
+                if isConnected {
+                    startSpeedTracking()
+                    attachPassiveTriggers(deviceId: chosen.identifier)
+                } else {
+                    stopSpeedTracking()
+                }
             }
         }
     }
@@ -549,6 +579,14 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         guard let cont = pendingPhotoContinuation else { return }
         pendingPhotoContinuation = nil
         cont.resume(with: result)
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        Task { @MainActor in
+            if self.isConnected || self.isCameraActive || self.isRecordingClip {
+                self.startSpeedTracking()
+            }
+        }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
