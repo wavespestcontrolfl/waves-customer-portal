@@ -180,6 +180,8 @@ function bodyHasPaymentStatusVocabulary(body) {
 function bodyHasMoneyOrCredentialTrigger(text, inboundMessage) {
   return bodyAmountCents(text).length > 0
     || ZELLE_WORD_RE.test(text)
+    || paymentStatus.hasPercentFigure(text)
+    || paymentStatus.claimsCardFee(text, inboundMessage)
     || paymentStatus.claimsPrepaidCount(text, inboundMessage)
     || paymentStatus.claimsEstimateTerms(text, inboundMessage)
     || paymentStatus.hasPriorPayLinkClaim(text)
@@ -363,8 +365,8 @@ async function precheckPaymentVerdict({ text, afterCopies, snapshot, customerId,
   return verifyRecentPayLinkLive({ snapLink, customerId, ctx, dbh, stripeService });
 }
 
-function verdictRemainderInvalid(remainder, copied, inboundText, scoped) {
-  return paymentStatus.remainderHasMoney(remainder, inboundText)
+function verdictRemainderInvalid(remainder, copied, inboundText, scoped, { allowPriorPayLinkReminder = false } = {}) {
+  return paymentStatus.remainderHasMoney(remainder, inboundText, { allowPriorPayLinkReminder })
     || paymentStatus.assertsPaymentStatus(remainder, { inboundText, scoped })
     || paymentStatus.estimateTermsCopyNotAlone(copied, remainder)
     || paymentStatus.copiesOffTarget(copied, inboundText);
@@ -384,7 +386,7 @@ async function paymentStatusVerdict({ customerId, body, snapshot = null, inbound
     : paymentStatus.withoutCompanyPolicyCopies(afterCopies, inboundMessage, { allowPriorPayLinkReminder: precheck.allowPriorPayLinkReminder });
   const inboundText = inboundMessage == null ? null : String(inboundMessage);
   const scoped = snapshot?.scoped === true || authorized.length > 0;
-  if (verdictRemainderInvalid(remainder, copied, inboundText, scoped)) return { reason: 'payment_status_unauthorized', zelle: null };
+  if (verdictRemainderInvalid(remainder, copied, inboundText, scoped, { allowPriorPayLinkReminder: precheck.allowPriorPayLinkReminder })) return { reason: 'payment_status_unauthorized', zelle: null };
   // The AUTONOMOUS rung does not trust the detector alone: a payment-scoped reply auto-sends only as verbatim copies plus inert text.
   if (autoSend) {
     const scopeBlock = paymentStatus.autoSendScopeBlock({ reply: text, inboundText, snapshot });

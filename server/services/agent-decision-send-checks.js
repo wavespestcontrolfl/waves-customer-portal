@@ -121,7 +121,16 @@ async function amountsBlock({ decision, outgoingBody }) {
   if (!decision.customer_id) {
     // With no customer to re-read billing for, ANY body the recheck would judge (an amount, a Zelle claim, a payment-status
     // assertion, price grammar) cannot be verified - fail closed. Benign copy ("Your invoice is attached") needs no billing.
-    return (zelleClaim || bodyNeedsPaymentRecheck(outgoingBody, { inboundMessage: resolveInboundMessage(decision), promptVersion: decision.prompt_version, statusVocabulary: !staffEdited })) ? 'amount no longer authorized (amount_recheck_no_customer)' : null;
+    // General live payment policy (Card #3: card fees / saved-card Zelle policy) needs no customer record: verify verbatim
+    // against today's livePaymentPolicyLines() before falling back to amount_recheck_no_customer.
+    const inbound = resolveInboundMessage(decision);
+    const afterPolicy = !staffEdited
+      ? require('./payment-status-contract').withoutCompanyPolicyCopies(outgoingBody, inbound)
+      : outgoingBody;
+    const remainingZelle = /\bzelle\b/i.test(String(afterPolicy || ''));
+    return (remainingZelle || bodyNeedsPaymentRecheck(afterPolicy, { inboundMessage: inbound, promptVersion: decision.prompt_version, statusVocabulary: !staffEdited }))
+      ? 'amount no longer authorized (amount_recheck_no_customer)'
+      : null;
   }
   // Pre-push audit P1 (finding 2): the invoice the drafter's Zelle fact was
   // built for, so a body carrying a Zelle contact is rechecked against that

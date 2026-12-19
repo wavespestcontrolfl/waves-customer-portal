@@ -92,7 +92,10 @@ function hasUngroundedMoneyOrBilling(text, ctx, mismatchWarning = null, targetEs
   if (paymentContract.estimateTermsCopyNotAlone(copiedPayment, afterPayment)) return true;
   const onetimeTexts = filterAskedOnetimeEstimates(ctx && ctx.estimates, inboundText, mismatchWarning, targetEstimate)
     .map(renderCanonicalOnetimeEstimateSentence).filter(Boolean);
-  const residual = paymentContract.withoutCopies(afterPayment, onetimeTexts);
+  const residual = paymentContract.withoutCompanyPolicyCopies(
+    paymentContract.withoutCopies(afterPayment, onetimeTexts),
+    inboundText,
+  );
   return paymentContract.assertsPaymentStatus(residual, { inboundText, scopeTexts: fullInbound })
     || paymentContract.remainderHasMoney(residual, inboundText);
 }
