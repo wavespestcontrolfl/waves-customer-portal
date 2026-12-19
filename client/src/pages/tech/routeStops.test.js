@@ -147,23 +147,23 @@ describe('currentStopOf / stillOpenStopsOf', () => {
   });
 });
 
-describe('planned arrival display (shared arrival windows parity)', () => {
-  it('shows planned arrival alongside the 2-hour window when stamped on a single stop', () => {
+describe('booked window display (no guessed planned arrival times)', () => {
+  it('shows only the booked window even when plannedArrivalMin is stamped on a single stop', () => {
     const [stop] = groupServicesIntoStops([
       { id: 's2', status: 'confirmed', windowStart: '09:00', windowEnd: '10:00', windowDisplay: '9:00 AM–10:00 AM', plannedArrivalMin: 9 * 60 + 50 },
     ]);
     const win = stopWindow(stop);
     expect(win.plannedArrivalMin).toBe(590);
-    expect(serviceWindowLabel(win)).toBe('~9:50 AM · 9:00–11:00 AM');
+    expect(serviceWindowLabel(win)).toBe('9:00 AM–10:00 AM');
   });
 
-  it('uses earliest live plannedStopArrivalMin on a grouped visit and falls back cleanly when unmodeled', () => {
+  it('shows only the booked union window on a grouped visit and falls back cleanly when unmodeled', () => {
     const [grouped] = groupServicesIntoStops([
       { id: 'a', status: 'completed', visit, windowStart: '09:00', windowEnd: '10:00', plannedStopArrivalMin: 540 },
       { id: 'b', status: 'confirmed', visit, windowStart: '10:00', windowEnd: '11:00', plannedStopArrivalMin: 555, plannedArrivalMin: 590 },
     ]);
-    expect(serviceWindowLabel(stopWindow(grouped))).toBe('~9:15 AM · 9:00–11:00 AM');
-    // Unmodeled stop falls back to windowDisplay / stored window
+    expect(serviceWindowLabel(stopWindow(grouped))).toBe('9:00 AM–11:00 AM');
+    expect(serviceWindowLabel({ windowStart: '07:00', windowEnd: '10:00', plannedArrivalMin: 7 * 60 + 54 })).toBe('7:00 AM–10:00 AM');
     expect(serviceWindowLabel({ windowStart: '09:00', windowEnd: '10:00', plannedArrivalMin: null })).toBe('9:00 AM–10:00 AM');
   });
 });
