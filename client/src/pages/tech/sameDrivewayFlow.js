@@ -349,7 +349,8 @@ export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawH
   const [cancellingId, setCancellingId] = useState(null);
 
   const handleEnRoute = useCallback((serviceId) => {
-    const incomplete = findEarlierIncompleteStop(stops, serviceId, holdsById, acknowledgedStopsRef.current);
+    const incomplete = findEarlierIncompleteStop(stops, serviceId, holdsById, acknowledgedStopsRef.current)
+      || findUnclosedOnSiteStop(stops, serviceId, holdsById, acknowledgedStopsRef.current);
     if (incomplete) { setGuardError(''); setGuard({ ...incomplete, targetServiceId: serviceId }); return; }
     rawHandleEnRoute(serviceId);
   }, [stops, holdsById, rawHandleEnRoute]);

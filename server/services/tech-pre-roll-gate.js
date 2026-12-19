@@ -96,6 +96,7 @@ async function evaluateCompanionServices(conn, stop, now = new Date()) {
   const earlierOpenOnSite = activeToday.filter((r) => (
     String(r.id) !== String(stop.id)
     && !sameDrivewayMatch(r, stop)
+    && !TERMINAL_STATUSES.has(r.status)
     && (r.status === 'on_site' || r.track_state === 'on_property')
   ));
   if (earlierOpenOnSite.length) {
@@ -107,22 +108,12 @@ async function evaluateCompanionServices(conn, stop, now = new Date()) {
   return lines;
 }
 
-async function isOnPaidShift(conn, technicianId, stop, now = new Date()) {
-  if (stop && (stop.status === 'on_site' || stop.status === 'en_route' || stop.track_state === 'on_property')) {
-    return true;
-  }
+async function isOnPaidShift(conn, technicianId) {
   try {
-    const activeEntry = await conn('time_entries')
-      .where({ technician_id: technicianId })
-      .whereNull('clock_out')
-      .first('id', 'clock_in');
-    if (activeEntry && activeEntry.id) return true;
-    const today = etDateString(now);
-    const todayEntry = await conn('time_entries')
-      .where({ technician_id: technicianId })
-      .where('work_date', today)
+    const activeShift = await conn('time_entries')
+      .where({ technician_id: technicianId, entry_type: 'shift', status: 'active' })
       .first('id');
-    return Boolean(todayEntry && todayEntry.id);
+    return Boolean(activeShift && activeShift.id);
   } catch {
     return false;
   }
@@ -132,39 +123,53 @@ async function readTechQualifications(conn, technicianId) {
   try {
     const row = await conn('technicians')
       .where({ id: technicianId })
-      .first('id', 'role', 'license_number', 'certifications', 'notes');
+      .first('id', 'role', 'fl_applicator_license', 'license_expiry', 'license_categories');
     return row || null;
   } catch {
     return null;
   }
 }
 
-function checkFertQualificationWarning(techRow, stop) {
-  if (!stop || !FERT_SERVICE_RE.test(String(stop.service_type || ''))) return null;
-  if (!techRow || techRow.role === 'admin' || techRow.role === 'owner') return null;
-  const certBlob = [
-    techRow.license_number,
-    typeof techRow.certifications === 'string' ? techRow.certifications : JSON.stringify(techRow.certifications || ''),
-    techRow.notes,
-  ].filter(Boolean).join(' ');
-  if (FERT_CERT_RE.test(certBlob)) return null;
-  return 'Compliance check: Florida LF / Manatee County fertilizer cert is not on file for this technician profile. Confirm with Adam before applying fertilizer.';
+function isExpiredDate(value, now) {
+  if (!value) return false;
+  const iso = value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) && iso < etDateString(now);
 }
 
-async function truckKitWarnings(technicianId) {
+function checkFertQualificationWarning(techRow, stop, now = new Date()) {
+  if (!FERT_SERVICE_RE.test(String(stop?.service_type || ''))) return null;
+  if (techRow?.role === 'admin' || techRow?.role === 'owner') return null;
+  if (!techRow) {
+    return 'Compliance check: could not verify technician fertilizer certification profile. Confirm Florida LF / Manatee County cert with Adam before applying fertilizer.';
+  }
+  const cats = typeof techRow.license_categories === 'string'
+    ? techRow.license_categories
+    : JSON.stringify(techRow.license_categories || '');
+  if (!FERT_CERT_RE.test(`${techRow.fl_applicator_license || ''} ${cats}`)) {
+    return 'Compliance check: Florida LF / Manatee County fertilizer cert is not on file for this technician profile. Confirm with Adam before applying fertilizer.';
+  }
+  if (isExpiredDate(techRow.license_expiry, now)) {
+    return 'Compliance check: technician fertilizer license expiry date is in the past. Confirm active cert with Adam before applying fertilizer.';
+  }
+  return null;
+}
+
+async function truckKitWarnings(technicianId, { conn, now = new Date() } = {}) {
   try {
-    const kit = await truckKit.truckKitStatus(technicianId);
+    const kit = await truckKit.truckKitStatus(technicianId, { conn, now });
     const warnings = [];
-    const openIssues = (kit?.kit || []).filter((item) => item.openAlert || item.state === 'missing' || item.state === 'damaged');
+    const openIssues = (kit?.kit || []).filter((item) => Boolean(item?.open_issue));
     if (openIssues.length) {
       const names = openIssues.slice(0, 4).map((i) => i.name || i.label || 'tool').join(', ');
       warnings.push(`Truck gear alert (${openIssues.length}): ${names}.`);
     }
-    const gaps = (Array.isArray(kit?.toolGaps) ? kit.toolGaps : [])
-      .slice(0, 4)
-      .map((g) => (typeof g === 'string' ? g : g.name || g.label))
-      .filter(Boolean);
-    if (gaps.length) warnings.push(`Not on your truck for today: ${gaps.join(', ')}.`);
+    const missingTools = [...new Set(
+      (kit?.gaps || [])
+        .flatMap((g) => (Array.isArray(g?.missing) ? g.missing : []))
+        .map((label) => String(label || '').trim())
+        .filter(Boolean),
+    )].slice(0, 4);
+    if (missingTools.length) warnings.push(`Not on your truck for today: ${missingTools.join(', ')}.`);
     return warnings;
   } catch {
     // Truck kit is advisory; never block a tech if no vehicle is linked yet.
@@ -174,14 +179,14 @@ async function truckKitWarnings(technicianId) {
 
 async function evaluatePreRollGate(conn, { technicianId, stop, now = new Date() } = {}) {
   if (!technicianId || !stop) return ['No active stop selected for pre-roll check.'];
-  if (!(await isOnPaidShift(conn, technicianId, stop, now))) {
+  if (!(await isOnPaidShift(conn, technicianId))) {
     return ['Pre-roll checks run after your paid shift starts (never off the clock).'];
   }
   const [techRow, kitWarnings] = await Promise.all([
     readTechQualifications(conn, technicianId),
-    truckKitWarnings(technicianId),
+    truckKitWarnings(technicianId, { conn, now }),
   ]);
-  const fertWarn = checkFertQualificationWarning(techRow, stop);
+  const fertWarn = checkFertQualificationWarning(techRow, stop, now);
   const warnings = [fertWarn, ...kitWarnings].filter(Boolean);
   return warnings.length ? warnings : ['Pre-roll check clear: qualifications and truck gear look good for this stop.'];
 }

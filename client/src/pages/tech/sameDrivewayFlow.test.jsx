@@ -83,6 +83,40 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       expect(findUnclosedOnSiteStop([singleOpen, stopB], 'svc-3', {}, new Set(['row:svc-single']))).toBeNull();
     });
 
+    it('useDrivewaySheetBridge.handleEnRoute triggers DriveOffGuard for an earlier single-service on_site stop', async () => {
+      const singleOpen = {
+        key: 'row:svc-single',
+        primary: { id: 'svc-single', customerName: 'Alex Ray', serviceType: 'Every 6 Weeks Lawn Care Service', status: 'on_site' },
+        services: [{ id: 'svc-single', customerName: 'Alex Ray', serviceType: 'Every 6 Weeks Lawn Care Service', status: 'on_site' }],
+      };
+      const rawHandleEnRoute = vi.fn();
+      let bridgeRef = null;
+      function EnRouteHarness() {
+        const bridge = useDrivewaySheetBridge({
+          stops: [singleOpen, stopB],
+          operatorId: 'tech-1',
+          request: vi.fn(),
+          rawHandleEnRoute,
+          openServiceReport: vi.fn(),
+          clearActiveSheets: vi.fn(),
+          fetchSchedule: vi.fn(),
+        });
+        bridgeRef = bridge;
+        return (
+          <button type="button" onClick={() => bridge.handleEnRoute('svc-3')}>
+            Go next
+          </button>
+        );
+      }
+      render(<EnRouteHarness />);
+      fireEvent.click(screen.getByRole('button', { name: 'Go next' }));
+      expect(rawHandleEnRoute).not.toHaveBeenCalled();
+      expect(bridgeRef.guardProps.guard?.stop?.key).toBe('row:svc-single');
+      expect(bridgeRef.guardProps.guard?.openServices?.map((s) => s.id)).toEqual(['svc-single']);
+      fireEvent.click(screen.getByRole('button', { name: 'Go next' }));
+      expect(rawHandleEnRoute).not.toHaveBeenCalled();
+    });
+
     it('scopes persisted holds to operatorId, clears matching IndexedDB attempt on commit, and tracks holds on stage independent of Next', async () => {
       const expired = new Date(Date.now() - 5000).toISOString();
       window.sessionStorage.setItem('waves_tech_bg_holds_v1:op-1', JSON.stringify({
