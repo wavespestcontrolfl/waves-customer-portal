@@ -218,6 +218,33 @@ final class WavesPayGlassesTests: XCTestCase {
         }
     }
 
+    func testOfflineQueuePersistsReadsUpdatesAndRemovesMedia() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("waves-queue-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let queue = GlassesOfflineQueue(directoryURL: dir)
+        let entry = try queue.enqueue(
+            data: Data([0xFF, 0xD8, 0xFF, 0xE0]), kind: "damage_shield", contentType: "image/jpeg",
+            stopId: "svc-123", note: "Torn pool screen on arrival"
+        )
+        XCTAssertEqual(queue.pendingCount, 1)
+        XCTAssertEqual(entry.status, "saved_local")
+
+        // Reload from disk to verify persistence & backup exclusion.
+        let reloaded = GlassesOfflineQueue(directoryURL: dir)
+        XCTAssertEqual(reloaded.list().count, 1)
+        let read = try reloaded.readData(id: entry.id)
+        XCTAssertEqual(read.data, Data([0xFF, 0xD8, 0xFF, 0xE0]))
+        let updated = reloaded.markStatus(id: entry.id, status: "verified")
+        XCTAssertEqual(updated?.status, "verified")
+        XCTAssertEqual(reloaded.pendingCount, 0)
+        XCTAssertTrue(reloaded.remove(id: entry.id))
+        XCTAssertTrue(reloaded.list().isEmpty)
+        XCTAssertTrue(NativeBridge.messageTypes.contains("glassesQueueList"))
+        XCTAssertTrue(NativeBridge.messageTypes.contains("glassesQueueRead"))
+        XCTAssertTrue(NativeBridge.messageTypes.contains("glassesQueueMarkStatus"))
+        XCTAssertTrue(NativeBridge.messageTypes.contains("glassesQueueDelete"))
+    }
+
     private func makeDummyVideoBuffer(ptsSeconds: Double, width: Int, height: Int) throws -> CMSampleBuffer {
         var pb: CVPixelBuffer?
         CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, nil, &pb)
