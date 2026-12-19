@@ -57,13 +57,14 @@ beforeEach(() => {
 });
 
 describe('answers', () => {
-  test('GET / lists the three kinds with labels', async () => {
+  test('GET / lists the four kinds with labels', async () => {
     const { r } = await get('/');
     expect(r.body).toEqual({
       kinds: [
         { kind: 'next_stop', label: 'Next stop' },
         { kind: 'access_notes', label: 'Access notes' },
         { kind: 'last_treatment', label: 'Last treatment' },
+        { kind: 'departure_check', label: 'Departure check' },
       ],
     });
   });
