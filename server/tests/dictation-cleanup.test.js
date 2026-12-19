@@ -131,6 +131,7 @@ describe('dictation-cleanup', () => {
     expect(shouldSkipShortCleanup('On my way now.')).toBe(true);
     expect(shouldSkipShortCleanup('On my way now.', { staffNames: ['Adam Benetti', 'Matt Sample'] })).toBe(true);
     expect(shouldSkipShortCleanup('Mat will arrive soon.', { staffNames: ['Adam Benetti', 'Matt Sample'] })).toBe(false);
+    expect(shouldSkipShortCleanup('Tell Jo to call.', { staffNames: ['Joe Sample'] })).toBe(false);
     expect(shouldSkipShortCleanup('Gate code is 4829#.')).toBe(true);
     expect(shouldSkipShortCleanup('Um on my way now')).toBe(false);
     expect(shouldSkipShortCleanup('Tuesday, no wait Wednesday')).toBe(false);

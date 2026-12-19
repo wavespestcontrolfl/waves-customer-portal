@@ -116,19 +116,25 @@ function acceptCleanupCandidate(data, raw, channel) {
   return { text: scrubbed, cleaned: scrubbed !== raw };
 }
 
+function isFuzzyNameMatch(word, known) {
+  if (known.has(word)) return false;
+  for (const name of known) {
+    const maxDist = Math.min(word.length, name.length) <= 2 ? 1 : 2;
+    if (Math.abs(word.length - name.length) <= maxDist && editDistance(word, name) <= maxDist) return true;
+  }
+  return false;
+}
+
 function hasActiveCustomerOrMisheardStaffName(raw, context) {
-  if (Array.isArray(context?.customerNames) && context.customerNames.some((n) => String(n || '').trim())) return true;
+  const customers = Array.isArray(context?.customerNames) ? context.customerNames : [];
+  if (customers.some((n) => String(n || '').trim())) return true;
   const staff = Array.isArray(context?.staffNames) ? context.staffNames : [];
   if (!staff.length) return false;
   const known = new Set(staff.flatMap((n) => String(n || '').toLowerCase().match(/[a-z]{2,}/g) || []));
-  for (const match of String(raw || '').matchAll(/\b([A-Za-z]{3,})\b/g)) {
-    const word = match[1].toLowerCase();
-    if (known.has(word)) continue;
-    for (const name of known) {
-      if (name.length >= 3 && Math.abs(word.length - name.length) <= 2 && editDistance(word, name) <= 2) return true;
-    }
-  }
-  return false;
+  const text = String(raw || '');
+  const midCap = [...text.matchAll(/\b([A-Z][a-z]+)\b/g)].some((m) => m.index > 0 && !known.has(m[1].toLowerCase()));
+  if (midCap) return true;
+  return [...text.matchAll(/\b([A-Za-z]{2,})\b/g)].some((m) => isFuzzyNameMatch(m[1].toLowerCase(), known));
 }
 
 /** Skips slow LLM cleanup on short (<=5 words) clean clips with no fillers, corrections, customer context, or misheard staff names. */
