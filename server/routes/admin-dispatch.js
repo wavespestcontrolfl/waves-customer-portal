@@ -6725,7 +6725,7 @@ async function applySeriesMoveEffects({ result, serviceId, newDate, newWindow, n
             });
           }, notice.messageType, 'appointment',
           require('../services/day-only-move-notice').withDayMeta(
-            { scheduled_service_id: serviceId, series_move_id: seriesMoveId, reasonText, ...notice.slotMeta }, dayState, notice.slotMeta.rendered_slot_ms,
+            { scheduled_service_id: serviceId, series_move_id: seriesMoveId, reasonText, staff_action_confirmation: STAFF_SERIES_SURFACES.has(markers.source_surface), ...notice.slotMeta }, dayState, notice.slotMeta.rendered_slot_ms,
           ), {
             // Authenticated staff explicitly asked to notify the customer of
             // the series move — exempt from the 8AM-8PM send window like the

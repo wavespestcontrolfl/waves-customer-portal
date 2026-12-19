@@ -202,7 +202,7 @@ async function sendCancellationConfirmations({
       entryPoint,
       metadata: {
         original_message_type: smsTemplateKey,
-        service_request_id: request.id, entry_point: entryPoint,
+        service_request_id: request.id, entry_point: entryPoint, staff_action_confirmation: entryPoint !== 'customer_service_request',
         ...(prepayTermId ? { prepay_term_id: prepayTermId } : {}),
         ...(termEpisodeKey ? { churn_episode: termEpisodeKey } : {}),
         urgency,

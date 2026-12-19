@@ -2654,7 +2654,7 @@ router.get('/log', async (req, res, next) => {
       const responseStatus = m.response_status || m.status;
       const responseIsAnswer = require('../services/sms-response-policy').outboundIsAnswer({
         direction: m.direction, messageType: responseMessageType, status: responseStatus,
-        isClickFollowup: m.response_is_click_followup === true,
+        isClickFollowup: m.response_is_click_followup === true, allowStaffConfirmations: true,
         replyToMessageId: m.response_reply_to_message_id, metadata: m.metadata, legacyMetadata: m.response_metadata, auditMetadata: m.response_audit_metadata,
       });
       return {

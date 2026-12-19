@@ -317,11 +317,10 @@ function inboundNeedsResponse(message) {
   return flags.hasMedia || (!flags.courtesyOnly && !flags.spamEnforced);
 }
 
-function isCustomerInitiatedConfirmation(metadata, legacyMetadata, auditMetadata) {
+function hasStaffActionConfirmation(metadata, legacyMetadata, auditMetadata) {
   for (const raw of [metadata, legacyMetadata, auditMetadata]) {
     const obj = jsonObject(raw);
-    if (obj.customer_initiated === true || obj.customer_initiated === 'true') return true;
-    if (obj.entry_point === 'customer_service_request') return true;
+    if (obj.staff_action_confirmation === true || obj.staff_action_confirmation === 'true') return true;
   }
   return false;
 }
@@ -332,6 +331,7 @@ function outboundIsAnswer({
   status,
   isClickFollowup = false,
   replyToMessageId = null,
+  allowStaffConfirmations = false,
   metadata = null,
   legacyMetadata = null,
   auditMetadata = null,
@@ -341,8 +341,8 @@ function outboundIsAnswer({
   if (HUMAN_REPLY_TYPES.includes(messageType)) {
     return !isClickFollowup && (!DRAFT_REPLY_TYPES.includes(messageType) || Boolean(replyToMessageId));
   }
-  if (STAFF_ACTION_CONFIRMATION_SMS_TYPES.includes(messageType)) {
-    return !isCustomerInitiatedConfirmation(metadata, legacyMetadata, auditMetadata);
+  if (allowStaffConfirmations && STAFF_ACTION_CONFIRMATION_SMS_TYPES.includes(messageType)) {
+    return hasStaffActionConfirmation(metadata, legacyMetadata, auditMetadata);
   }
   return false;
 }

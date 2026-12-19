@@ -313,46 +313,46 @@ postgres('public SMS needs-response count (PostgreSQL)', () => {
     const base = Date.parse('2026-12-10T12:00:00Z');
     const hour = 60 * 60 * 1000;
 
-    // 1. Cleared by appointment_rescheduled (+2h)
+    // 1. Cleared by staff-initiated appointment_rescheduled (+2h)
     const cResched = await makeConv('+19415550201');
     await insertMsg({ convId: cResched, direction: 'inbound', messageType: 'inbound', deliveryStatus: 'received', createdAt: base });
-    await insertMsg({ convId: cResched, direction: 'outbound', messageType: 'appointment_rescheduled', deliveryStatus: 'delivered', createdAt: base + 2 * hour, body: 'Moved to Tuesday.' });
+    await insertMsg({ convId: cResched, direction: 'outbound', messageType: 'appointment_rescheduled', deliveryStatus: 'delivered', createdAt: base + 2 * hour, body: 'Moved to Tuesday.', metadata: { staff_action_confirmation: true } });
 
-    // 2. Cleared by estimate_sent (+4h)
+    // 2. Cleared by staff-initiated estimate_sent (+4h)
     const cEst = await makeConv('+19415550202');
     await insertMsg({ convId: cEst, direction: 'inbound', messageType: 'inbound', deliveryStatus: 'received', createdAt: base });
-    await insertMsg({ convId: cEst, direction: 'outbound', messageType: 'estimate_sent', deliveryStatus: 'sent', createdAt: base + 4 * hour, body: 'Your estimate is ready.' });
+    await insertMsg({ convId: cEst, direction: 'outbound', messageType: 'estimate_sent', deliveryStatus: 'sent', createdAt: base + 4 * hour, body: 'Your estimate is ready.', metadata: { staff_action_confirmation: true } });
 
     // 3. NOT cleared by appointment_reminder (+2h)
     const cRem = await makeConv('+19415550203');
     await insertMsg({ convId: cRem, direction: 'inbound', messageType: 'inbound', deliveryStatus: 'received', createdAt: base });
-    await insertMsg({ convId: cRem, direction: 'outbound', messageType: 'appointment_reminder', deliveryStatus: 'delivered', createdAt: base + 2 * hour, body: 'Reminder for tomorrow.' });
+    await insertMsg({ convId: cRem, direction: 'outbound', messageType: 'appointment_reminder', deliveryStatus: 'delivered', createdAt: base + 2 * hour, body: 'Reminder for tomorrow.', metadata: { staff_action_confirmation: true } });
 
     // 4. NOT cleared by tech_en_route (+2h)
     const cEnRoute = await makeConv('+19415550204');
     await insertMsg({ convId: cEnRoute, direction: 'inbound', messageType: 'inbound', deliveryStatus: 'received', createdAt: base });
     await insertMsg({ convId: cEnRoute, direction: 'outbound', messageType: 'tech_en_route', deliveryStatus: 'delivered', createdAt: base + 2 * hour, body: 'Tech is on the way.' });
 
-    // 5. NOT cleared by appointment_rescheduled after 72h (+80h)
+    // 5. NOT cleared by staff appointment_rescheduled after 72h (+80h)
     const cLate = await makeConv('+19415550205');
     await insertMsg({ convId: cLate, direction: 'inbound', messageType: 'inbound', deliveryStatus: 'received', createdAt: base });
-    await insertMsg({ convId: cLate, direction: 'outbound', messageType: 'appointment_rescheduled', deliveryStatus: 'delivered', createdAt: base + 80 * hour, body: 'Moved later.' });
+    await insertMsg({ convId: cLate, direction: 'outbound', messageType: 'appointment_rescheduled', deliveryStatus: 'delivered', createdAt: base + 80 * hour, body: 'Moved later.', metadata: { staff_action_confirmation: true } });
 
-    // 6. Cleared by service_cancellation_confirmation (+1h), then RE-PENDED by new inbound (+3h)
+    // 6. Cleared by staff service_cancellation_confirmation (+1h), then RE-PENDED by new inbound (+3h)
     const cReopen = await makeConv('+19415550206');
     await insertMsg({ convId: cReopen, direction: 'inbound', messageType: 'inbound', deliveryStatus: 'received', createdAt: base });
-    await insertMsg({ convId: cReopen, direction: 'outbound', messageType: 'service_cancellation_confirmation', deliveryStatus: 'delivered', createdAt: base + hour, body: 'Cancelled.' });
+    await insertMsg({ convId: cReopen, direction: 'outbound', messageType: 'service_cancellation_confirmation', deliveryStatus: 'delivered', createdAt: base + hour, body: 'Cancelled.', metadata: { staff_action_confirmation: true } });
     await insertMsg({ convId: cReopen, direction: 'inbound', messageType: 'inbound', deliveryStatus: 'received', createdAt: base + 3 * hour, body: 'Wait, do I owe a balance?' });
 
-    // 7. NOT cleared by customer self-service reschedule (customer_initiated: true)
+    // 7. NOT cleared by public/self-service reschedule (no staff_action_confirmation flag)
     const cSelfResched = await makeConv('+19415550207');
     await insertMsg({ convId: cSelfResched, direction: 'inbound', messageType: 'inbound', deliveryStatus: 'received', createdAt: base });
-    await insertMsg({ convId: cSelfResched, direction: 'outbound', messageType: 'appointment_rescheduled', deliveryStatus: 'delivered', createdAt: base + hour, body: 'Moved via link.', metadata: { customer_initiated: true } });
+    await insertMsg({ convId: cSelfResched, direction: 'outbound', messageType: 'appointment_rescheduled', deliveryStatus: 'delivered', createdAt: base + hour, body: 'Moved via link.', metadata: {} });
 
-    // 8. NOT cleared by customer portal self-cancel (entry_point: customer_service_request)
+    // 8. NOT cleared by customer portal self-cancel (staff_action_confirmation: false)
     const cSelfCancel = await makeConv('+19415550208');
     await insertMsg({ convId: cSelfCancel, direction: 'inbound', messageType: 'inbound', deliveryStatus: 'received', createdAt: base });
-    await insertMsg({ convId: cSelfCancel, direction: 'outbound', messageType: 'service_cancellation_confirmation', deliveryStatus: 'delivered', createdAt: base + hour, body: 'Cancelled via portal.', metadata: { entry_point: 'customer_service_request' } });
+    await insertMsg({ convId: cSelfCancel, direction: 'outbound', messageType: 'service_cancellation_confirmation', deliveryStatus: 'delivered', createdAt: base + hour, body: 'Cancelled via portal.', metadata: { entry_point: 'customer_service_request', staff_action_confirmation: false } });
 
     const { loadPendingSmsConversations } = require('../services/sms-pending-conversations');
     const pendingPeers = (await loadPendingSmsConversations()).map((r) => r.peer).sort();
