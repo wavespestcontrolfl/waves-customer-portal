@@ -60,11 +60,13 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(normalizeSmsPunctuation('Hi José — we’re “all set”…')).toBe('Hi José - we\'re "all set"...');
   });
 
-  test('validateProtectedFacts blocks dropped numbers, gate codes, dollar amounts, or negations', () => {
+  test('validateProtectedFacts blocks dropped, reordered, or fabricated numbers, gate codes, dollar amounts, or negations', () => {
     expect(validateProtectedFacts('Gate code 0047, $61.33, I did not treat the backyard.', 'Gate code 0047, $61.33. I did not treat the backyard.')).toBe(true);
     expect(validateProtectedFacts('See you at 2 PM, no wait 3 PM.', 'See you at 3 PM.')).toBe(true);
     expect(validateProtectedFacts('Gate code 0047', 'Gate code 47')).toBe(false);
     expect(validateProtectedFacts('Total is $61.33', 'Total is $61.00')).toBe(false);
+    expect(validateProtectedFacts('Total is $61.33', 'Total is $61.33 plus $10')).toBe(false);
+    expect(validateProtectedFacts('Code 0047, total $61.33', 'Code $61.33, total 0047')).toBe(false);
     expect(validateProtectedFacts('I did not treat the backyard.', 'I did treat the backyard.')).toBe(false);
   });
 });

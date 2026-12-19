@@ -219,16 +219,30 @@ const PROTECTED_NUM_RE = /(?:\$\d[\d,]*(?:\.\d+)?|\b\d+(?:[.:/]\d+)*%?#?\*?)/g;
 const NEGATION_RE = /\b(?:not|never|no|none|don't|doesn't|didn't|won't|can't|couldn't|shouldn't|isn't|aren't|wasn't|weren't)\b/gi;
 
 const SELF_CORRECTION_NO_RE = /\bno,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)\b/gi;
+const ANY_SELF_CORRECTION_RE = /\b(?:no,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)|actually,?\s+(?:make\s+that|let'?s\s+do)|scratch\s+that|never\s*mind|i\s+mean)\b/i;
 const DISCARDED_NUM_BEFORE_CORRECTION_RE = /(?:\$\d[\d,]*(?:\.\d+)?|\b\d+(?:[.:/]\d+)*%?#?\*?)(?:\s*(?:am|pm))?\s*,?\s*(?:no,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)|actually,?\s+(?:make\s+that|let'?s\s+do)?|scratch\s+that)/gi;
 
 function countFactualNegations(text) {
   return (String(text || '').replace(SELF_CORRECTION_NO_RE, '').match(NEGATION_RE) || []).length;
 }
 
+function numbersMatchProtected(beforeNums, afterNums, hasSelfCorrection) {
+  if (afterNums.length !== beforeNums.length) return false;
+  if (!hasSelfCorrection) return beforeNums.every((tok, i) => tok === afterNums[i]);
+  const counts = new Map();
+  for (const tok of afterNums) counts.set(tok, (counts.get(tok) || 0) + 1);
+  for (const tok of beforeNums) {
+    const n = counts.get(tok) || 0;
+    if (n <= 0) return false;
+    counts.set(tok, n - 1);
+  }
+  return true;
+}
+
 /**
- * Rejects an LLM cleanup output if it silently dropped or mutated any numeric
- * token (dollar amounts, gate codes, times, fractions, percentages) or dropped
- * a negation ("did not treat" -> "did treat").
+ * Rejects an LLM cleanup output if it silently dropped, altered, reordered, or
+ * fabricated any numeric token (dollar amounts, gate codes, times, fractions,
+ * percentages) or dropped a negation ("did not treat" -> "did treat").
  */
 function validateProtectedFacts(before, after) {
   const b = String(before || '');
@@ -237,19 +251,9 @@ function validateProtectedFacts(before, after) {
 
   const beforeNums = b.replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, '').match(PROTECTED_NUM_RE) || [];
   const afterNums = a.match(PROTECTED_NUM_RE) || [];
-  const afterCounts = new Map();
-  for (const tok of afterNums) afterCounts.set(tok, (afterCounts.get(tok) || 0) + 1);
-  for (const tok of beforeNums) {
-    const n = afterCounts.get(tok) || 0;
-    if (n <= 0) return false;
-    afterCounts.set(tok, n - 1);
-  }
+  if (!numbersMatchProtected(beforeNums, afterNums, ANY_SELF_CORRECTION_RE.test(b))) return false;
 
-  const beforeNegs = countFactualNegations(b);
-  const afterNegs = countFactualNegations(a);
-  if (afterNegs < beforeNegs) return false;
-
-  return true;
+  return countFactualNegations(a) >= countFactualNegations(b);
 }
 
 function formatDictationDeterministic(rawText, { channel = 'general' } = {}) {

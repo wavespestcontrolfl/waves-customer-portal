@@ -118,6 +118,17 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertEqual(plist["com.apple.developer.wifi-aware"] as? [String], ["Subscribe"])
     }
 
+    func testVoiceRecordingBlocksSpeechAndDeactivatesAudioSessionOnStopAndHandoff() {
+        let bridge = GlassesBridge()
+        bridge.setRecordingVoiceForTesting(true)
+        XCTAssertFalse(bridge.speak("Must not bleed into active mic"), "TTS must not speak while recording voice.")
+        let countBefore = bridge.audioSessionDeactivateCount
+        bridge.pauseForHandoff()
+        XCTAssertFalse(bridge.isRecordingVoice)
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Handoff must deactivate AVAudioSession so Bluetooth/WKWebView mic is released.")
+        XCTAssertTrue(bridge.speak("Gate code 4829"), "TTS should resume after recording stops.")
+    }
+
     private func makeDummyVideoBuffer(ptsSeconds: Double, width: Int, height: Int) throws -> CMSampleBuffer {
         var pb: CVPixelBuffer?
         CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, nil, &pb)
