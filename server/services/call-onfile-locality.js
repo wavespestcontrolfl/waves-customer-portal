@@ -2,7 +2,38 @@
 
 // Single-property on-file locality & landmark restatement guards (Phase 0).
 const { sharedAddressResolverLive } = require('../config/feature-gates');
+const { LEAD_PIPELINE_STAGES } = require('../utils/call-lead-customer-gate');
 const { swflCitiesCorroborate } = require('./address-validation/shared-resolver');
+
+const lowerTrim = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+
+// Shared eligibility for server-validated addressOnly trust across live AND
+// replay passes (owner 2026-12-18 "go all", Phase 0): new_lead keeps its
+// existing contract; other open prospect stages (contacted, quoted, follow_up,
+// etc.) qualify only when single-property residential (excluding realtors,
+// landlords, property managers, commercial/HOA, and multi-property phones).
+const OPEN_PROSPECT_ONFILE_ALLOWED_ROLES = new Set([
+  'owner', 'homeowner', 'resident', 'spouse', 'spouse_partner', 'tenant', 'family_member', 'self', 'customer',
+]);
+const OPEN_PROSPECT_ONFILE_ALLOWED_PROP_TYPES = new Set([
+  'single_family', 'townhouse', 'condo', 'duplex', 'mobile_home', 'manufactured_home', 'residential',
+]);
+
+function isOpenProspectForOnFileAddressTrust(knownCaller, extraction = null) {
+  if (!knownCaller || knownCaller.addressTrusted || knownCaller.sharedPhoneAmbiguous) return false;
+  const stage = lowerTrim(knownCaller.pipelineStage);
+  if (!LEAD_PIPELINE_STAGES.has(stage)) return false;
+  if (stage === 'new_lead') return true;
+  const ex = extraction || {};
+  const caller = ex.caller || {};
+  const prop = ex.property || {};
+  const sched = ex.scheduling || {};
+  return sched.status === 'confirmed'
+    && Number(knownCaller.propertyCount) === 1
+    && OPEN_PROSPECT_ONFILE_ALLOWED_ROLES.has(lowerTrim(caller.relationship_to_property))
+    && OPEN_PROSPECT_ONFILE_ALLOWED_PROP_TYPES.has(lowerTrim(prop.property_type))
+    && prop.hoa_common_area_service !== true;
+}
 
 const OTHER_HOME_CUE_RE = /\b(?:(?:new|other|another|second|different|investment|vacation)\s+(?:house|home|place|property|condo|unit|building|address)|moved|moving|rental|renting|my\s+(?:mom|mother|dad|father|daughter|son|brother|sister|grandmother|grandfather)'?s)\b/i;
 const THIRD_PARTY_ONFILE_BLOCK_ROLES = new Set([
@@ -130,4 +161,5 @@ module.exports = {
   localityCitiesAgree,
   blocksOnFileTrust,
   rawIsSinglePropertyLandmarkLocality,
+  isOpenProspectForOnFileAddressTrust,
 };
