@@ -112,8 +112,8 @@ async function resolvePreviewContext(conn, input) {
   return { firstName, serviceLabel, customerId, originalDate, serviceId: input.serviceId || null, svc };
 }
 
-async function resolveProjectedStopStart(conn, svc, requestedStart) {
-  if (!conn || !svc?.visit_id) return requestedStart;
+async function resolveProjectedStopStart(conn, svc, requestedStart, comboMove) {
+  if (!conn || !svc?.visit_id || comboMove === 'separate') return requestedStart;
   const svcStart = normalizeStartHHMM(svc.window_start);
   if (!svcStart) return requestedStart;
   const members = await conn('scheduled_services')
@@ -256,7 +256,7 @@ async function buildSaveSmsPreview(conn, input = {}, now = new Date()) {
 
   const mode = input.timePromiseMode === 'agreed_time' ? 'agreed_time' : 'day_only';
   const ctx = await resolvePreviewContext(conn, input);
-  const effectiveStart = kind === 'create' ? start : await resolveProjectedStopStart(conn, ctx.svc, start);
+  const effectiveStart = kind === 'create' ? start : await resolveProjectedStopStart(conn, ctx.svc, start, input.comboMove);
   const apptTime = parseETDateTime(`${dateStr}T${effectiveStart}:00`);
   if (!apptTime || Number.isNaN(apptTime.getTime())) return { enabled: true, error: 'Invalid date or time for preview.' };
 

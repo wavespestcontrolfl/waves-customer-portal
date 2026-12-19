@@ -65,7 +65,7 @@ function buildPreviewPayload(mode, choice, slot = {}, ctx = {}) {
     serviceId: c.serviceId || null,
     customerId: c.customerId || null,
     firstName: c.firstName || "",
-    serviceType: c.serviceType || "",
+    serviceType: c.serviceType || "", comboMove: c.comboMove || undefined,
     date: sliceStr(s.date, 10),
     originalDate: sliceStr(s.originalDate, 10) || undefined,
     windowStart: sliceStr(s.start, 5),
@@ -241,7 +241,7 @@ function previewContextForService(service, serviceTypeOverride) {
 
 export function EditMoveNotificationSection({
   service, form, seriesPreview, reminder24hOn, notificationType, setNotificationType,
-  customerAskedTime, setCustomerAskedTime, saving, colors, labelStyle, inputStyle,
+  customerAskedTime, setCustomerAskedTime, saving, comboMove, colors, labelStyle, inputStyle,
   picked = true, onPicked = null,
 }) {
   const slot = { date: form.scheduledDate, start: form.windowStart, reminder24hOn, originalDate: service.scheduledDate };
@@ -256,7 +256,7 @@ export function EditMoveNotificationSection({
         onChoice={(next) => applyMoveChoice(next, setNotificationType, setCustomerAskedTime, onPicked)}
         disabled={saving}
         slot={slot}
-        previewContext={previewContextForService(service, form.serviceType)}
+        previewContext={{ ...previewContextForService(service, form.serviceType), comboMove }}
         lockChecked={customerAskedTime}
         onLockChange={setCustomerAskedTime}
         requireSelection

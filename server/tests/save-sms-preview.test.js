@@ -164,6 +164,15 @@ describe('save-sms-preview & GATE_SAVE_TIME_PROMISE_GUARD', () => {
     expect(grouped.body).toContain('12');
     expect(grouped.body).toContain('Pest Control & Mosquito');
 
+    // Split move (comboMove:'separate') preserves the selected member's 13:00 (1 PM) start
+    const splitMove = await buildSaveSmsPreview(groupedConn, {
+      kind: 'move', serviceId: 'svc-2', firstName: 'Alex', serviceType: 'Mosquito',
+      date: '2026-12-20', originalDate: '2026-12-10', windowStart: '13:00', comboMove: 'separate',
+      timePromiseMode: 'agreed_time', reminder24hOn: true,
+    }, now);
+    expect(splitMove.body).toContain('1');
+    expect(splitMove.body).not.toContain('12');
+
     // Disabled templates must NOT invent fallback copy
     renderDayRow.mockResolvedValueOnce(null);
     renderSmsTemplate.mockResolvedValueOnce(null);

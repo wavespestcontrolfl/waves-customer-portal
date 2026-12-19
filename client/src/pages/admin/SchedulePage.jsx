@@ -6397,6 +6397,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   customerAskedTime={customerAskedTime}
                   setCustomerAskedTime={setCustomerAskedTime}
                   saving={saving}
+                  comboMove={comboMove}
                   picked={timePromisePicked}
                   onPicked={() => setTimePromisePicked(true)}
                   colors={D}
