@@ -8,10 +8,10 @@ const db = require('../models/db');
 const { dynamicSalesLadderLive } = require('../config/feature-gates');
 const { roundDiv } = require('./payroll-calc');
 const { addStaffWorkDays } = require('../utils/staff-time-work-date');
+const { validDateOnly } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const PILOT_END_DATE = '2027-04-30';
 const ROLLING_WINDOW_DAYS = 90;
@@ -59,22 +59,14 @@ function tierForEffectiveCount(count) {
   return { tier, nextTier, plansToNextTier: nextTier ? Math.max(0, nextTier.minPlans - safe) : 0 };
 }
 
-function isRealYmd(dateStr) {
-  const s = String(dateStr || '');
-  if (!YMD_RE.test(s)) return false;
-  const [y, m, d] = s.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
-}
-
 function inRollingWindow(dateStr, windowStart, asOfDate) {
-  return Boolean(isRealYmd(dateStr) && dateStr >= windowStart && dateStr <= asOfDate);
+  return Boolean(validDateOnly(dateStr) && dateStr >= windowStart && dateStr <= asOfDate);
 }
 
 function dateAsOf(dateStr, asOfDate) {
-  if (!isRealYmd(dateStr)) return null;
-  if (asOfDate && String(dateStr) > asOfDate) return null;
-  return String(dateStr);
+  if (!validDateOnly(dateStr)) return null;
+  if (asOfDate && dateStr > asOfDate) return null;
+  return dateStr;
 }
 
 const NON_LADDER_COUNT_CATEGORIES = Object.freeze(['one_time', 'commercial']);
@@ -119,7 +111,7 @@ function classifyPlanForWindow(norm, windowStart, asOfDate) {
  * Pure rolling 90-day recurring plan counter with the Visit #2 early-cancel guard.
  */
 function computeEffectivePlanCount(planRows, asOfDate) {
-  if (!YMD_RE.test(String(asOfDate || ''))) throw new Error('asOfDate must be YYYY-MM-DD');
+  if (!validDateOnly(String(asOfDate || ''))) throw new Error('asOfDate must be YYYY-MM-DD');
   const windowStart = addStaffWorkDays(asOfDate, -(ROLLING_WINDOW_DAYS - 1));
   const counts = { active: 0, early_cancel: 0, exempt_cancel: 0, ignore: 0 };
   for (const row of Array.isArray(planRows) ? planRows : []) {
@@ -147,7 +139,7 @@ function computeEffectivePlanCount(planRows, asOfDate) {
 function resolveEffectiveAsOfDate(asOfDate) {
   if (asOfDate === null || asOfDate === undefined) return etDateString(new Date());
   const str = String(asOfDate);
-  return isRealYmd(str) ? str : null;
+  return validDateOnly(str) ? str : null;
 }
 
 function isPilotExpired(effectiveDate, pilotExtended) {
@@ -287,7 +279,7 @@ async function readTechnicianLadderSnapshot(technicianId, { asOfDate = etDateStr
   if (typeof technicianId !== 'string' || !UUID_RE.test(technicianId)) {
     throw new Error('technicianId must be a valid UUID');
   }
-  if (!YMD_RE.test(String(asOfDate || ''))) throw new Error('asOfDate must be YYYY-MM-DD');
+  if (!validDateOnly(String(asOfDate || ''))) throw new Error('asOfDate must be YYYY-MM-DD');
   const windowStart = addStaffWorkDays(asOfDate, -(ROLLING_WINDOW_DAYS - 1));
   const rows = await conn('commission_plan_events')
     .where({ technician_id: technicianId.toLowerCase() })
@@ -307,7 +299,7 @@ async function readTechnicianLadderSnapshot(technicianId, { asOfDate = etDateStr
       conn.raw("to_char(cancelled_on, 'YYYY-MM-DD') as cancelled_on"),
     );
 
-  const isHistorical = Boolean(YMD_RE.test(String(todayDate || '')) && asOfDate < todayDate);
+  const isHistorical = Boolean(validDateOnly(String(todayDate || '')) && asOfDate < todayDate);
   const prepay = isHistorical
     ? { prepayAwaitingVisit2Cents: null, pendingRefundOffsetCents: null, shadowDeltaVsFlat10Cents: null, prepaySummaryLiveOnly: true }
     : { ...summarizePrepayRows(rows, asOfDate), prepaySummaryLiveOnly: false };
@@ -326,7 +318,7 @@ const optSlice = (val, max) => (val ? String(val).slice(0, max) : null);
 function buildRouteCancelRow(input) {
   const cancelledOn = input.cancelledOn || etDateString(new Date());
   if (!input.customerId || !UUID_RE.test(String(input.customerId))) throw new Error('customerId must be a valid UUID');
-  if (!YMD_RE.test(String(cancelledOn))) throw new Error('cancelledOn must be YYYY-MM-DD');
+  if (!validDateOnly(String(cancelledOn))) throw new Error('cancelledOn must be YYYY-MM-DD');
   return {
     customer_id: String(input.customerId).toLowerCase(),
     cancellation_case_id: optLowerUuid(input.cancellationCaseId),
@@ -365,7 +357,7 @@ function parseCaseSnapshot(raw) {
 
 function effectiveCancelDateForCase(insertedCase) {
   const snap = parseCaseSnapshot(insertedCase?.snapshot);
-  if (isRealYmd(snap.effectiveOn)) return String(snap.effectiveOn);
+  if (validDateOnly(snap.effectiveOn)) return snap.effectiveOn;
   if (insertedCase?.created_at) return etDateString(new Date(insertedCase.created_at));
   return etDateString(new Date());
 }
