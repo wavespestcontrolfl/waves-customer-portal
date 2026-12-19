@@ -12,6 +12,7 @@
  *      fertilizer certification readiness before rolling to a Lawn or Tree & Shrub stop.
  */
 const { etDateString } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const { redactAccessCodes } = require('./context-aggregator');
 const { openVisitPromises } = require('./service-report/visit-promises');
 const truckKit = require('./truck-kit');
@@ -131,9 +132,8 @@ async function readTechQualifications(conn, technicianId) {
 }
 
 function isExpiredDate(value, now) {
-  if (!value) return false;
-  const iso = value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
-  return /^\d{4}-\d{2}-\d{2}$/.test(iso) && iso < etDateString(now);
+  const iso = dateOnlyString(value);
+  return Boolean(iso && iso < etDateString(now));
 }
 
 function checkFertQualificationWarning(techRow, stop, now = new Date()) {
