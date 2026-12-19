@@ -345,3 +345,20 @@ describe("isPathAdminOnly casing (Codex #5573 r11)", () => {
     expect(isPathAdminOnly("/ADMIN/TODAY/PROTOCOLS")).toBe(false);
   });
 });
+
+describe("shared Field Ops item list", () => {
+  it("shares the same eight Field Ops ids across desktop, more sections, and phone menu with Today prefix", () => {
+    const expected = ["jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"];
+    const desktopFieldOps = getAdminWorkspaceGroups("admin").find(({ id }) => id === "fieldOps").items.map(({ id }) => id);
+    const moreFieldOps = ADMIN_MOBILE_MORE_SECTIONS.find(({ section }) => section === "Field Ops").items.map(({ id }) => id);
+    const phoneDefaultFieldOps = getAdminMobileMenu("admin", { fieldView: false }).businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id);
+    const phoneFieldViewFieldOps = getAdminMobileMenu("admin", { fieldView: true }).businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id);
+    const techPhoneFieldOps = getAdminMobileMenu("technician").businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id);
+
+    expect(desktopFieldOps).toEqual(expected);
+    expect(moreFieldOps).toEqual(expected);
+    expect(phoneDefaultFieldOps).toEqual(["today", ...expected]);
+    expect(phoneFieldViewFieldOps).toEqual(expected);
+    expect(techPhoneFieldOps).toEqual(["jobs", "assessments", "equipment", "inventory", "knowledge"]);
+  });
+});
