@@ -1,0 +1,111 @@
+// @vitest-environment jsdom
+import React from 'react';
+import fs from 'node:fs';
+import path from 'node:path';
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import ScheduleStatusTicker, { ScheduleStatusBar } from './ScheduleStatusTicker';
+
+afterEach(() => cleanup());
+
+describe('ScheduleStatusTicker', () => {
+  it('combines weather and route totals into one continuously scrolling ticker where every item has an icon and uniform weight', () => {
+    const { container } = render(
+      <ScheduleStatusTicker
+        weather={{
+          weatherTemp: 57,
+          windSpeed: 5,
+          rainProbability: 0,
+          sprayStatus: 'GO',
+          zoneRainAlerts: [['sarasota', 60]],
+          zoneLabels: { sarasota: 'Sarasota' },
+        }}
+        totals={{
+          inlineVisit: true,
+          doneCount: 1,
+          leftCount: 5,
+          openHoursCount: 3,
+          driveLabel: '~1h 15m',
+        }}
+      />,
+    );
+
+    const ticker = container.querySelector('[data-status-ticker="true"]');
+    expect(ticker).not.toBeNull();
+    expect(ticker.querySelector('strong')).toBeNull();
+
+    const primary = ticker.querySelector('[data-ticker-primary="true"]');
+    const clone = ticker.querySelector('[data-ticker-clone="true"]');
+    expect(primary).not.toBeNull();
+    expect(clone).not.toBeNull();
+    expect(clone).toHaveAttribute('aria-hidden', 'true');
+
+    const expectedLabels = [
+      '57°F',
+      '5 mph',
+      '0% rain',
+      'Spray: Go',
+      'Sarasota 60%',
+      '1 of 6 done',
+      '5 left',
+      '3 open hrs',
+      '~1h 15m driving',
+    ];
+    const items = [...primary.querySelectorAll('.schedule-status-item')];
+    expect(items.map((el) => el.textContent)).toEqual(expectedLabels);
+    for (const item of items) {
+      expect(item.querySelector('svg')).not.toBeNull();
+      expect(item).not.toHaveClass('uppercase');
+    }
+    expect(within(primary).getByText('Sarasota 60%').closest('.schedule-status-item')).toHaveClass('text-alert-fg');
+
+    // Duplicate group mirrors the exact same items for a seamless infinite loop.
+    expect([...clone.querySelectorAll('.schedule-status-item')].map((el) => el.textContent)).toEqual(expectedLabels);
+  });
+
+  it('pauses on pointer down and resumes on pointer up or cancel', () => {
+    const { container } = render(
+      <ScheduleStatusTicker
+        weather={{ weatherTemp: 57, windSpeed: 5, rainProbability: 0, sprayStatus: 'CHECK WIND' }}
+        totals={{ inlineVisit: false, doneCount: 0, leftCount: 2, openHoursCount: 1, driveLabel: null }}
+      />,
+    );
+    const ticker = container.querySelector('[data-status-ticker="true"]');
+    expect(ticker).not.toHaveAttribute('data-paused');
+
+    fireEvent.pointerDown(ticker);
+    expect(ticker).toHaveAttribute('data-paused', 'true');
+    fireEvent.pointerUp(ticker);
+    expect(ticker).not.toHaveAttribute('data-paused');
+
+    fireEvent.pointerDown(ticker);
+    expect(ticker).toHaveAttribute('data-paused', 'true');
+    fireEvent.pointerCancel(ticker);
+    expect(ticker).not.toHaveAttribute('data-paused');
+  });
+
+  it('renders desktop ScheduleStatusBar with icons on every weather metric and no duplicate loop copy', () => {
+    const { container } = render(
+      <ScheduleStatusBar
+        weather={{ weatherTemp: 57, windSpeed: 5, rainProbability: 10, sprayStatus: 'HOLD' }}
+      />,
+    );
+    const bar = container.querySelector('[data-testid="schedule-weather-bar"]');
+    expect(bar).not.toBeNull();
+    expect(bar.querySelector('[data-ticker-clone="true"]')).toBeNull();
+    const items = [...bar.querySelectorAll('.schedule-status-item')];
+    expect(items.map((el) => el.textContent)).toEqual(['57°F', '5 mph', '10% rain', 'Spray: Hold']);
+    for (const item of items) {
+      expect(item.querySelector('svg')).not.toBeNull();
+    }
+    expect(items[3]).toHaveClass('text-alert-fg');
+  });
+
+  it('disables continuous scrolling and restores horizontal swipe under prefers-reduced-motion', () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), 'src/components/schedule/phoneSchedule.css'), 'utf8');
+    expect(css).toMatch(/@keyframes schedule-status-ticker-scroll/);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.schedule-status-ticker__track\s*\{\s*animation:\s*none;/);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.schedule-status-ticker__clone\s*\{\s*display:\s*none;/);
+  });
+});

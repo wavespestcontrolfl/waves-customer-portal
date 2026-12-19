@@ -95,19 +95,101 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   margin: 8px 0 0; background: var(--waves-ice); border-color: var(--waves-ice-border); border-radius: 12px;
 }
 .route-shortcuts.phone-today-alerts :is(a, button) { font-size: 14px; min-height: 44px; padding: 7px 10px; gap: 7px; }
-[data-today-weather="true"] {
-  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px;
-  padding: 8px 2px; margin: 0; border: none; background: transparent; white-space: normal; overflow-wrap: anywhere;
+.schedule-status-header,
+[data-compact-day="true"] section > header.schedule-status-header {
+  display: block;
+  padding: 9px 0;
+  margin-bottom: 8px;
+  min-height: 0;
+  border: 1px solid var(--border-default, #e4e4e7);
+  border-radius: 12px;
+  background: var(--surface-primary, #ffffff);
+  box-shadow: var(--waves-shadow-panel, none);
+  overflow: hidden;
 }
-[data-today-weather="true"] > .text-zinc-300 { display: none; }
-[data-today-weather="true"] > .u-nums { display: inline-flex; align-items: center; gap: 3px; }
-[data-today-weather="true"] > .u-nums svg { display: inline; color: var(--waves-ocean); }
-[data-compact-day="true"] section > header[data-route-totals="true"] {
-  font-weight: 500; gap: 4px 8px;
-  background: var(--surface-page); border: 0; border-top: 1px solid var(--border-default); border-radius: 0;
-  padding: 7px 2px 0; font-size: 14px;
+.schedule-status-ticker {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  container-type: inline-size;
+  mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent);
 }
-[data-route-totals="true"] > span:empty { display: none; }
+.schedule-status-ticker__track {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  will-change: transform;
+  animation: schedule-status-ticker-scroll var(--ticker-duration, 24s) linear infinite;
+}
+.schedule-status-ticker:hover .schedule-status-ticker__track,
+.schedule-status-ticker:active .schedule-status-ticker__track,
+.schedule-status-ticker:focus-within .schedule-status-ticker__track,
+.schedule-status-ticker[data-paused="true"] .schedule-status-ticker__track {
+  animation-play-state: paused;
+}
+.schedule-status-ticker__group {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 20px;
+  padding-inline: 10px;
+  min-width: 100cqi;
+}
+.schedule-status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--text-primary, #18181b);
+}
+.schedule-status-item__icon {
+  flex-shrink: 0;
+  color: var(--waves-ocean, #065a8c);
+}
+.schedule-status-item--alert .schedule-status-item__icon,
+.schedule-status-item--caution .schedule-status-item__icon {
+  color: currentColor;
+}
+html.admin-app[data-admin-theme="dark"] .schedule-status-item {
+  color: #f4f5f6;
+}
+html.admin-app[data-admin-theme="dark"] .schedule-status-item--alert {
+  color: #f87171;
+}
+html.admin-app[data-admin-theme="dark"] .schedule-status-item--caution {
+  color: #fcd34d;
+}
+html.admin-app[data-admin-theme="dark"] .schedule-status-item__icon {
+  color: #7dd3fc;
+}
+html.admin-app[data-admin-theme="dark"] .schedule-status-item--alert .schedule-status-item__icon,
+html.admin-app[data-admin-theme="dark"] .schedule-status-item--caution .schedule-status-item__icon {
+  color: currentColor;
+}
+@keyframes schedule-status-ticker-scroll {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-50%, 0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .schedule-status-ticker {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    mask-image: none;
+    -webkit-mask-image: none;
+    padding-inline: 12px;
+  }
+  .schedule-status-ticker::-webkit-scrollbar { display: none; }
+  .schedule-status-ticker__track { animation: none; }
+  .schedule-status-ticker__group { min-width: 0; padding-inline: 0; }
+  .schedule-status-ticker__clone { display: none; }
+}
 .phone-day-stop[data-next-visit] { border-color: #09699d; }
 .phone-day-stop[data-next-visit] > [aria-hidden] { display: none; }
 .phone-day-stop[data-next-visit] .phone-visit-info {
@@ -138,6 +220,6 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   flex-direction: row; gap: 4px;
 }
 @media (max-width: 359px) {
-  .phone-today-date svg:first-child, [data-today-weather="true"] > .u-nums svg { display: none; }
+  .phone-today-date svg:first-child { display: none; }
   .phone-day-tools .phone-today-date { gap: 1px; }
 }
