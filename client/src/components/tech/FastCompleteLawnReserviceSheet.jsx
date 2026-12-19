@@ -581,7 +581,8 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL, the `voiceFillEnabled` prop): the
   // note's mic goes to our own transcriber, and one tap reads the products out of
   // the note onto the rows, each to confirm. Off, the sheet is as it was.
-  const noteClip = useNoteClip({ enabled: voiceFillEnabled, request, serviceId: service?.id, onText: appendNote });
+  const setNoteValue = useCallback((value) => setField('note', value), [setField]);
+  const noteClip = useNoteClip({ enabled: voiceFillEnabled, request, serviceId: service?.id, onText: appendNote, note: form.note, setNote: setNoteValue, onPendingChange: onDictationPending });
   // The one-tap report (GATE_ONE_TAP_REPORT, owner 2026-10-17): no AI read of the note for products, so no fill tap
   // and nothing to confirm; the note's mic stays.
   const voice = useLawnVoiceFill({ enabled: voiceFillEnabled && !ctx.oneTap, request, serviceId: service?.id, products, ctx });
@@ -644,8 +645,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
           {/* The "They told us" block, when it shows items, already leads with the booking words. */}
           {!asks.shows && <CustomerRequest request={ctx.customerRequest} />}
-          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={onDictationPending} serviceId={service?.id} locked={locked || voice.filling} onClip={noteClip.onClip} micInside />
-          {noteClip.error && <p className="tech-visit-muted tech-visit-status--warn" role="status">{noteClip.error}</p>}
+          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={onDictationPending} serviceId={service?.id} locked={locked || voice.filling} onClip={noteClip.onClip} noteClip={noteClip} micInside />
           <NoteProductsFill voice={voice} note={form.note} locked={locked} busy={dictationPending} />
           <VoiceFillReview voice={voice} locked={locked} />
           <ProductsSection ctx={ctx} form={form} products={products} locked={locked || voice.filling} other={picker.button} popover={picker.popover} heardLines={<ProductHeardLines voice={voice} rows={rows.filter((row) => row.active)} />} />

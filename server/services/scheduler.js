@@ -1070,6 +1070,25 @@ async function runMondayLeadAndRiskyClaimTick() {
   }
 }
 
+async function runThreeMinuteInboxAndRescueTick() {
+  try {
+    await runExclusive('messenger-inbox', async () => {
+      await require('./messenger-inbox').pollMessenger();
+    });
+  } catch (err) {
+    logger.error(`[messenger-inbox] poll failed: ${err.message}`);
+  }
+  // Fast 3-minute office rescue alerts (Phase 1a, owner 2026-12-18 "go all", $0/mo).
+  try {
+    const result = await require('./call-booking-rescue').runCallBookingRescueWatchdog();
+    if (result && !result.skipped && (result.alerted > 0 || result.closed > 0)) {
+      logger.info(`[call-booking-rescue] alerted=${result.alerted} closed=${result.closed}`);
+    }
+  } catch (err) {
+    logger.error(`[call-booking-rescue] tick failed (${err?.code || err?.name || 'error'})`);
+  }
+}
+
 async function runDaytimeHourlyAlertsTick() {
   try {
     await runExclusive('report-only-payment-alert', async () => {
@@ -1613,19 +1632,8 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // EVERY 3 MIN — Facebook Messenger intake: the page has no webhook, so new
-  // messages are read from the Graph API into the unified messages store, one
-  // bell per thread with a new customer message. Exclusive, so two instances
-  // never poll at once.
-  cron.schedule('*/3 * * * *', async () => {
-    try {
-      await runExclusive('messenger-inbox', async () => {
-        await require('./messenger-inbox').pollMessenger();
-      });
-    } catch (err) {
-      logger.error(`[messenger-inbox] poll failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // EVERY 3 MIN — Facebook Messenger intake + fast 3-minute call booking rescue alerts.
+  cron.schedule('*/3 * * * *', runThreeMinuteInboxAndRescueTick, { timezone: 'America/New_York' });
 
   // EVERY 2 MIN — Lock Screen visit cards (GATE_VISIT_LIVE_ACTIVITY, read in the sweep): the repair pass
   // behind the tracker's own pokes. Each live card is checked against its visit (a missed step is sent, a

@@ -1,13 +1,35 @@
 // @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
 import React, { useRef, useState } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useSmsComposerDictation } from './SmsDictationAssist';
+import SmsDictationAssist, { useSmsComposerDictation } from './SmsDictationAssist';
+
+let mockDictationState = {
+  supported: true,
+  listening: false,
+  recording: false,
+  starting: false,
+  uploading: false,
+  mode: 'upload',
+  liveText: '',
+  audioLevel: 0,
+  elapsedSeconds: 0,
+  toggle: vi.fn(),
+  abandon: vi.fn(),
+};
 
 vi.mock('../../hooks/useSpeechDictation', () => ({
-  default: () => ({
+  default: () => mockDictationState,
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  mockDictationState = {
     supported: true,
     listening: false,
+    recording: false,
     starting: false,
     uploading: false,
     mode: 'upload',
@@ -16,12 +38,7 @@ vi.mock('../../hooks/useSpeechDictation', () => ({
     elapsedSeconds: 0,
     toggle: vi.fn(),
     abandon: vi.fn(),
-  }),
-}));
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
+  };
 });
 
 function ComposerHarness() {
@@ -42,12 +59,13 @@ function ComposerHarness() {
         value={msgBody}
         onChange={(e) => setMsgBody(e.target.value)}
       />
+      <SmsDictationAssist dict={dict} msgBody={msgBody} onConfirmVoiceSend={vi.fn()} />
       <button type="button" onClick={dict.insertParagraphBreak}>Paragraph</button>
     </div>
   );
 }
 
-describe('useSmsComposerDictation', () => {
+describe('useSmsComposerDictation & SmsDictationAssist', () => {
   test('insertParagraphBreak restores caret immediately after inserted blank line', async () => {
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
       cb(0);
@@ -64,5 +82,26 @@ describe('useSmsComposerDictation', () => {
 
     await waitFor(() => expect(textarea.value).toBe('Hello\n\n world'));
     expect(setSelectionRange).toHaveBeenCalledWith(7, 7);
+  });
+
+  test('renders anchored full-width live preview and recording pill without mutating msgBody, and Esc cancels recording', () => {
+    const abandon = vi.fn();
+    mockDictationState = {
+      ...mockDictationState,
+      listening: true,
+      recording: true,
+      liveText: 'On my way to Lakewood Ranch now',
+      audioLevel: 0.6,
+      elapsedSeconds: 7,
+      abandon,
+    };
+
+    render(<ComposerHarness />);
+    expect(screen.getByLabelText('SMS body')).toHaveValue('Hello world');
+    expect(screen.getByTestId('sms-dictation-recording-bar')).toBeInTheDocument();
+    expect(screen.getByTestId('sms-dictation-live-strip')).toHaveTextContent('On my way to Lakewood Ranch now');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(abandon).toHaveBeenCalledTimes(1);
   });
 });

@@ -84,8 +84,14 @@ const { callStartedAt } = require('../utils/call-timeline');
 const { lockTriageCall } = require('../utils/triage-locks');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { DISPATCH_OWNED_PENDING_SOURCE_ACTIONS, OFFICE_REVIEW_PENDING_SOURCE_ACTIONS } = require('./call-booking-source-actions');
-const { confirmedStartOnTheHour, etWallClockOfConfirmedStart, statesNewAddress } = require('./call-triage-flags');
+const { confirmedStartOnTheHour, etWallClockOfConfirmedStart } = require('./call-triage-flags');
 const { groundRescheduleAgreement } = require('./call-reschedule-agreement');
+const {
+  newerMoveForVisit,
+  selectUnnamedMovedDateCandidates,
+  otherCustomerSharesCallPhone,
+  resolveReschedulePropertyKey,
+} = require('./call-reschedule-guards');
 const { lineOfV2Category, lineOfServiceName, linesOfServiceName } = require('./call-estimate-service-match');
 const { addressKey } = require('./customer-properties');
 const { phoneMatchDigits } = require('../utils/phone');
@@ -240,7 +246,7 @@ function authoritativeServiceName(row) {
  * rows (already filtered to LIVE_STATUSES by the loader); `now` is the
  * clock the future-instant check uses.
  */
-function planRescheduleFromCall({ v2, call, customer, properties = [], candidates = [], appointmentCreated = false, now = new Date(), transcriptLabelsTrusted = false, humanOverride = null, acceptedSlot = false } = {}) {
+function planRescheduleFromCall({ v2, call, customer, properties = [], candidates = [], appointmentCreated = false, now = new Date(), transcriptLabelsTrusted = false, humanOverride = null, acceptedSlot = false, sharedPhoneAmbiguous = false } = {}) {
   if (!v2 || typeof v2 !== 'object') return skip('no_v2_extraction');
   if (appointmentCreated) return skip('pipeline_created_appointment');
   if (v2.meta?.is_spam === true) return skip('spam');
@@ -302,11 +308,7 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
     const saved = properties.filter((p) => p.active !== false);
     const primaryKey = customer.address_line1 ? addressKey(customer) : null;
     const knownKeys = new Set([primaryKey, ...saved.map((p) => addressKey(p))].filter(Boolean));
-    const stated = v2.property?.service_address || {};
-    targetKey = statesNewAddress(v2)
-      ? (stated.street_line_1 ? addressKey({ address_line1: stated.street_line_1, address_line2: stated.street_line_2,
-        city: stated.city, zip: stated.postal_code }) : null)
-      : (knownKeys.size === 1 ? [...knownKeys][0] : null);
+    targetKey = resolveReschedulePropertyKey(v2, customer, knownKeys, call, sharedPhoneAmbiguous);
     if (!targetKey || !knownKeys.has(targetKey)) return skip('property_needs_review');
     const atProperty = candidates.filter((row) => {
       if (row.property_id) return saved.some((p) => String(p.id) === String(row.property_id) && addressKey(p) === targetKey);
@@ -323,17 +325,19 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
     // A visit with no service identity to weigh (its catalog row gone, or the
     // placeholder) may be the one the caller means, whatever the call names.
     if (atProperty.some((row) => !authoritativeServiceName(row))) return skip('service_needs_review');
-    // Only visits of the service the call names. Coarse categories cannot
-    // tell programs apart, so a call naming no service, or one the customer
-    // does not have, stays in review. A row that names a catalog service is
-    // matched on THAT catalog name only: a repoint leaves
-    // scheduled_services.service_type stale, so the label alone can name the
-    // requested program while the row now belongs to a different one.
+    // Only visits of the service the call names — OR, when the caller omitted
+    // the service name AND grounded the exact moved appointment date ("move
+    // Thursday Dec 10 to 8 AM"), the sole live visit on that date at the
+    // property (after the unresolved/placeholder check above). Unnamed calls
+    // without a grounded movedDate stay in service_needs_review.
     const namedServices = new Set(serviceNameCandidates(serviceRequest.specific_service_name)
       .map((name) => stripServiceSuffixes(name).toLowerCase()));
     const today = etDateString(now);
-    const upcoming = atProperty.filter((row) => dateOnly(row.scheduled_date) >= today
-      && serviceNameCandidates(authoritativeServiceName(row)).some((name) => namedServices.has(stripServiceSuffixes(name).toLowerCase())));
+    const futureAtProperty = atProperty.filter((row) => dateOnly(row.scheduled_date) >= today);
+    if (namedServices.size === 0 && !movedDate) return skip('service_needs_review');
+    const upcoming = namedServices.size > 0
+      ? futureAtProperty.filter((row) => serviceNameCandidates(authoritativeServiceName(row)).some((name) => namedServices.has(stripServiceSuffixes(name).toLowerCase())))
+      : selectUnnamedMovedDateCandidates(futureAtProperty, movedDate, serviceRequest, dateOnly, authoritativeServiceName);
     if (!upcoming.length) return skip('service_needs_review');
     // Which visit the call moves: the one on the date the extraction grounded
     // as the appointment being moved (scheduling.moved_appointment_date).
@@ -390,12 +394,13 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
 
   if (currentDate === newDate && currentStart === newStart) {
     if (!MOVABLE_STATUSES.includes(visit.status)) return skip('visit_parked_for_rebook', { visitId: visit.id });
-    return { action: 'already_at_requested_time', propertyKey: targetKey, visitId: visit.id, newDate, newWindow: { start: newStart, end: newEnd }, interiorNote };
+    return { action: 'already_at_requested_time', propertyKey: targetKey, visitId: visit.id, movedDate, from: { date: currentDate, start: currentStart, end: hhmm(visit.window_end) }, newDate, newWindow: { start: newStart, end: newEnd }, interiorNote };
   }
   return {
     action: 'apply',
     propertyKey: targetKey,
     visitId: visit.id,
+    movedDate,
     dateMove: currentDate !== newDate,
     // A date move that shifts the series: every date move except a lawn rounds one-off (size rule,
     // owner 2026-10-31: 7 days or fewer inside the round moves only this visit).
@@ -764,17 +769,17 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
   // move last Tuesday would stand this path down for a week. Rows with no
   // options are exactly the ones reschedule-sms skips (its modern rain-out
   // rows ask for no reply).
-  const newerMove = (trx) => trx('reschedule_log')
-    .whereIn('scheduled_service_id', trx('scheduled_services').where({ customer_id: settled.customer_id }).select('id'))
-    .where('created_at', '>', settled.created_at).first('id');
-  if (await newerMove(conn)) return { outcome: 'skipped', reason: 'handled_after_call' };
   const customer = await conn('customers').where({ id: settled.customer_id }).first();
   const properties = await conn('customer_properties').where({ customer_id: settled.customer_id, active: true }).select('*');
   const candidates = await loadCandidates(conn, settled.customer_id, now);
-  const plan = planRescheduleFromCall({ v2, call: settled, customer, properties, candidates, appointmentCreated, now, transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'), acceptedSlot: true });
+  const plan = planRescheduleFromCall({ v2, call: settled, customer, properties, candidates, appointmentCreated, now, transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'), acceptedSlot: true, sharedPhoneAmbiguous: await otherCustomerSharesCallPhone(conn, settled, counterpartPhone) });
   if (plan.action === 'skip') {
     if (plan.reason !== 'not_a_reschedule' && plan.reason !== 'no_v2_extraction') await stampSkipOnCards(conn, call.id, plan);
     return { outcome: 'skipped', reason: plan.reason, visitId: plan.visitId || null };
+  }
+  if (await newerMoveForVisit(conn, plan, settled)) {
+    await stampSkipOnCards(conn, call.id, { reason: 'handled_after_call', visitId: plan.visitId });
+    return { outcome: 'skipped', reason: 'handled_after_call', visitId: plan.visitId };
   }
   const visit = candidates.find((r) => r.id === plan.visitId);
   if (await openPortalRequest(conn, settled.customer_id, plan.visitId)) {
@@ -803,7 +808,7 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
       .whereRaw("metadata->>'call_log_id' = ?", [String(call.id)]).first('id');
     if (applied) throw Object.assign(new Error('This call was already applied'), { code: 'CALL_RESCHEDULE_ALREADY_APPLIED' });
     const handled = await humanHandledRescheduleCard(trx, call.id);
-    const moved = await newerMove(trx);
+    const moved = await newerMoveForVisit(trx, plan, settled);
     // Under the visit's OWN row lock: routes/schedule.js holds that lock while
     // it inserts the request, so locking here makes a portal submission either
     // visible to this check or forced to start after the move. Its transaction
@@ -820,7 +825,7 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
     const latestProperties = await trx('customer_properties').where({ customer_id: settled.customer_id, active: true }).forShare().select('*');
     const latestCandidates = await loadCandidates(trx, settled.customer_id, now);
     const checked = planRescheduleFromCall({ v2, call: current, customer: latestCustomer, properties: latestProperties,
-      candidates: latestCandidates.map((row) => row.id === visit.id ? { ...row, ...service } : row), appointmentCreated, now, transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'), acceptedSlot: true });
+      candidates: latestCandidates.map((row) => row.id === visit.id ? { ...row, ...service } : row), appointmentCreated, now, transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'), acceptedSlot: true, sharedPhoneAmbiguous: await otherCustomerSharesCallPhone(trx, current, counterpartPhone) });
     const unchanged = service && dateOnly(service.scheduled_date) === dateOnly(visit.scheduled_date)
       && ['customer_id', 'property_id', 'service_id', 'service_type', 'status', 'source_action', 'visit_id', 'is_recurring', 'window_start', 'window_end', 'estimated_duration_minutes']
         .every((key) => (service[key] ?? null) === (visit[key] ?? null));

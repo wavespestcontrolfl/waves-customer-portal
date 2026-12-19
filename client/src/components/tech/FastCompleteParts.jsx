@@ -19,6 +19,7 @@ import { accessLinesOf } from '../../lib/schedule-access';
 import { getAdminUser } from '../../lib/adminAuth';
 import RATE_UNITS from '../../../../shared/rate-units.json';
 import DictationButton from './DictationButton';
+import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
@@ -986,7 +987,7 @@ function noteMaxHeight(el) {
 }
 
 export function VisitNote({
-  note, onChange, onDictated, onDictationPending, serviceId, locked, onClip, children,
+  note, onChange, onDictated, onDictationPending, serviceId, locked, onClip, noteClip, children,
   micInside = false, placeholder = 'What you treated, where, and what you saw', dark = false,
 }) {
   const noteId = useId();
@@ -1020,7 +1021,7 @@ export function VisitNote({
               <div className="tech-visit-note-field">
                 {text}
                 <span className="tech-visit-note-mic">
-                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={micPalette} size={40} title="Talk about the visit" disabled={locked} uploadServiceId={serviceId} clipHandler={onClip} />
+                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={micPalette} size={40} title="Talk about the visit" disabled={locked || Boolean(noteClip?.retrying)} uploadServiceId={serviceId} clipHandler={onClip} />
                 </span>
               </div>
             );
@@ -1033,6 +1034,7 @@ export function VisitNote({
           </>
         )}
       </div>
+      <NoteDictationAssist clip={noteClip} locked={locked} />
     </section>
   );
 }

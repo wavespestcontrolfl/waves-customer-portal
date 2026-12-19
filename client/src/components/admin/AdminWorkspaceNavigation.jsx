@@ -28,6 +28,52 @@ export function WorkspaceLink({ item, children, active, onNavigate, source = 'si
     }}>{children || item.label}</Link>;
 }
 
+function AlwaysOpenWorkspaceGroup({ items, activeItemId, onNavigate, unreadCount, source }) {
+  return <div className="space-y-0.5">
+    {items.map((item) => {
+      const ItemIcon = item.icon;
+      return <WorkspaceLink key={item.id} item={item} active={activeItemId === item.id} onNavigate={onNavigate} source={source}>
+        {ItemIcon && <ItemIcon size={18} strokeWidth={1.75} className="shrink-0" aria-hidden />}
+        <span className="min-w-0 flex-1">{item.label}</span>
+        {item.id === 'communications' && <UnreadPill count={unreadCount} />}
+      </WorkspaceLink>;
+    })}
+  </div>;
+}
+
+function WorkspaceGroupChildren({ panelId, isExpanded, items, activeItemId, onNavigate, source }) {
+  return <ul id={panelId} hidden={!isExpanded} className="admin-nav-children m-0 list-none p-0">
+    {items.map((item) => {
+      const ItemIcon = item.icon;
+      return <li key={item.id} className="admin-nav-child-item">
+        <WorkspaceLink item={item} active={activeItemId === item.id} onNavigate={onNavigate} source={source} className="admin-nav-child-link !px-2.5 !gap-2">
+          {ItemIcon && <ItemIcon size={16} strokeWidth={1.65} className="admin-nav-child-icon shrink-0" aria-hidden />}
+          <span className="min-w-0 flex-1">{item.label}</span>
+        </WorkspaceLink>
+      </li>;
+    })}
+  </ul>;
+}
+
+function WorkspaceGroupHeader({ group, hint, panelId, isExpanded, isActive, hasChildren, activeItemId, unreadCount, onNavigate, onToggle, source }) {
+  const Icon = group.icon;
+  const description = hint ? { 'aria-label': group.label, 'aria-describedby': panelId + '-hint' } : {};
+  const label = <><Icon size={18} strokeWidth={1.75} className="shrink-0" aria-hidden /><span className="min-w-0 flex-1">{group.label}
+      {hint && <span id={panelId + '-hint'} className="office-menu-hint">{hint}</span>}
+    </span>
+    {group.id === 'communications' && <UnreadPill count={unreadCount} />}</>;
+  const expansion = <ChevronDown size={16} aria-hidden className={cn('shrink-0 transition-transform', isExpanded && 'rotate-180')} />;
+  return <div className={cn('admin-nav-group-header flex items-stretch rounded-[10px]', isExpanded && 'admin-nav-group-open', isActive && 'admin-nav-group-active')}>
+    {group.target ? <WorkspaceLink item={group.target} active={isActive && activeItemId === group.target.id} onNavigate={onNavigate} source={source}>
+      {label}
+    </WorkspaceLink> : <Button variant="ghost" className={rowClass} {...description} aria-expanded={isExpanded} aria-controls={panelId} onClick={onToggle}>
+      {label}{expansion}
+    </Button>}
+    {group.target && hasChildren && <Button variant="ghost" aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${group.label}`} aria-expanded={isExpanded} aria-controls={panelId}
+      onClick={onToggle} className="shrink-0 !px-2 min-w-[36px] max-lg:min-w-11 [@media(any-pointer:coarse)]:min-w-11">{expansion}</Button>}
+  </div>;
+}
+
 export function WorkspaceGroup({ group, hint, onNavigate, unreadCount, source = 'sidebar' }) {
   const panelId = useId();
   const section = useRef(null);
@@ -35,16 +81,7 @@ export function WorkspaceGroup({ group, hint, onNavigate, unreadCount, source = 
   // Always-open groups (Daily) render their items directly as one-click rows
   // with icons so core screens never sit behind a chevron.
   if (group.alwaysOpen) {
-    return <div className="space-y-0.5">
-      {group.items.map((item) => {
-        const ItemIcon = item.icon;
-        return <WorkspaceLink key={item.id} item={item} active={selection.itemId === item.id} onNavigate={onNavigate} source={source}>
-          {ItemIcon && <ItemIcon size={18} strokeWidth={1.75} className="shrink-0" aria-hidden />}
-          <span className="min-w-0 flex-1">{item.label}</span>
-          {item.id === 'communications' && <UnreadPill count={unreadCount} />}
-        </WorkspaceLink>;
-      })}
-    </div>;
+    return <AlwaysOpenWorkspaceGroup items={group.items} activeItemId={selection.itemId} onNavigate={onNavigate} unreadCount={unreadCount} source={source} />;
   }
   const children = group.items.filter((item) => item.id !== group.target?.id);
   const hasChildren = children.length > 0;
@@ -56,27 +93,10 @@ export function WorkspaceGroup({ group, hint, onNavigate, unreadCount, source = 
       requestAnimationFrame(() => section.current?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' }));
     }
   };
-  const isActive = selection.groupId === group.id;
-  const Icon = group.icon;
-  const description = hint ? { 'aria-label': group.label, 'aria-describedby': panelId + '-hint' } : {};
-  const label = <><Icon size={18} strokeWidth={1.75} className="shrink-0" aria-hidden /><span className="min-w-0 flex-1">{group.label}
-      {hint && <span id={panelId + '-hint'} className="office-menu-hint">{hint}</span>}
-    </span>
-    {group.id === 'communications' && <UnreadPill count={unreadCount} />}</>;
-  const expansion = <ChevronDown size={16} aria-hidden className={cn('shrink-0 transition-transform', isExpanded && 'rotate-180')} />;
   return <div ref={section} className="admin-workspace-group">
-    <div className={cn('flex items-stretch rounded-[10px]', isActive && 'admin-nav-group-active')}>
-      {group.target ? <WorkspaceLink item={group.target} active={isActive && selection.itemId === group.target.id} onNavigate={onNavigate} source={source}>
-        {label}
-      </WorkspaceLink> : <Button variant="ghost" className={rowClass} {...description} aria-expanded={isExpanded} aria-controls={panelId} onClick={toggle}>
-        {label}{expansion}
-      </Button>}
-      {group.target && hasChildren && <Button variant="ghost" aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${group.label}`} aria-expanded={isExpanded} aria-controls={panelId}
-        onClick={toggle} className="shrink-0 !px-2 min-w-[36px] max-lg:min-w-11 [@media(any-pointer:coarse)]:min-w-11">{expansion}</Button>}
-    </div>
-    {hasChildren && <div id={panelId} hidden={!isExpanded} className="admin-nav-children ml-6 border-l border-zinc-200 pl-2">
-      {children.map((item) => <WorkspaceLink key={item.id} item={item} active={selection.itemId === item.id} onNavigate={onNavigate} source={source} className="!px-2" />)}
-    </div>}
+    <WorkspaceGroupHeader group={group} hint={hint} panelId={panelId} isExpanded={isExpanded} isActive={selection.groupId === group.id}
+      hasChildren={hasChildren} activeItemId={selection.itemId} unreadCount={unreadCount} onNavigate={onNavigate} onToggle={toggle} source={source} />
+    {hasChildren && <WorkspaceGroupChildren panelId={panelId} isExpanded={isExpanded} items={children} activeItemId={selection.itemId} onNavigate={onNavigate} source={source} />}
   </div>;
 }
 
@@ -111,7 +131,7 @@ export default function AdminWorkspaceNavigation({ user, sessionReady, onClose, 
       <PinnedWorkspaceLinks onNavigate={onClose} />
       {['Daily', 'Manage'].map((section) => {
         const entries = groups.filter((group) => group.section === section);
-        return entries.length > 0 && <div key={section} role="group" aria-label={section} className="mb-2">
+        return entries.length > 0 && <div key={section} role="group" aria-label={section} className="admin-nav-section mb-2">
           <h2 className="admin-nav-section-label m-0 px-3 pb-1 pt-2 text-14 font-medium">{section}</h2>
           {entries.map((group) => <WorkspaceGroup key={group.id} group={group} onNavigate={onClose} unreadCount={unreadCount} />)}
         </div>;

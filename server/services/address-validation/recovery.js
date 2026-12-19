@@ -229,8 +229,19 @@ function callerUnitKey(street, extracted) {
   return premiseUnitKey(street, extracted?.address_line2 || '');
 }
 
-async function confirmPrediction(prediction, { houseNumber, callerZip, callerCity, callerUnit = '' }, validate) {
+const COUNTY_FALLBACK_BLOCKED_STATUSES = new Set([
+  STATUSES.API_UNAVAILABLE, STATUSES.NOT_ATTEMPTED, STATUSES.OUT_OF_SERVICE_AREA, STATUSES.AMBIGUOUS,
+]);
+
+function predictionBlocksCountyFallback(av) {
+  if (!av || av.inServiceArea === false || COUNTY_FALLBACK_BLOCKED_STATUSES.has(av.status)) return true;
+  const missing = Array.isArray(av.missingComponents) ? av.missingComponents : [];
+  return missing.some((c) => /subpremise|unit/i.test(String(c)));
+}
+
+async function confirmPrediction(prediction, { houseNumber, callerZip, callerCity, callerUnit = '' }, validate, fallbackState = null) {
   const av = await validate({ addressLines: [prediction] });
+  if (fallbackState && predictionBlocksCountyFallback(av)) fallbackState.blocked = true;
   if (!av || (av.status !== STATUSES.VALIDATED_ACCEPT && av.status !== STATUSES.CORRECTED)) return null;
   const n = av.normalized || {};
   if (houseNumberOf(n.street_line_1) !== houseNumber) return null;
@@ -309,6 +320,23 @@ async function tryCountyGisRecovery({ street, unit = '', callerCity, state, call
  *   recovered = { address_line1, city, state, zip } — set only on exactly ONE confirmed premise.
  *   candidates = distinct house-number-matching prediction strings (for the review payload).
  */
+async function tryCountyGisFallbackAfterUnconfirmed({ street, extracted, callerCity, callerZip, deadline, outOfBudget, deps, predictions }) {
+  const gisFallback = await tryCountyGisRecovery({
+    street, unit: extracted.address_line2 || '', callerCity, state: extracted.state, callerZip, deadline, outOfBudget, deps,
+  });
+  if (gisFallback.recovered) return gisFallback;
+  const out = {
+    attempted: true,
+    recovered: null,
+    candidates: predictions.slice(0, MAX_CONFIRMATIONS + 2),
+    method: null,
+    avResult: null,
+  };
+  if (gisFallback.shadowCountyMatch) out.shadowCountyMatch = true;
+  if (gisFallback.shadowCountySuggestion) out.shadowCountySuggestion = true;
+  return out;
+}
+
 async function resolveUnpredictedOrConfirm({ predictions, street, extracted, houseNumber, callerZip, callerCity, deadline, outOfBudget, deps, validate, method }) {
   if (!predictions.length) {
     return tryCountyGisRecovery({
@@ -317,16 +345,20 @@ async function resolveUnpredictedOrConfirm({ predictions, street, extracted, hou
   }
   let truncated = predictions.length > MAX_CONFIRMATIONS;
   const confirmed = [];
+  const fallbackState = { blocked: false };
   const callerUnit = callerUnitKey(street, extracted);
   for (const prediction of predictions.slice(0, MAX_CONFIRMATIONS)) {
     if (outOfBudget('confirmation')) { truncated = true; break; }
-    const hit = await confirmPrediction(prediction, { houseNumber, callerZip, callerCity, callerUnit }, validate);
+    const hit = await confirmPrediction(prediction, { houseNumber, callerZip, callerCity, callerUnit }, validate, fallbackState);
     if (hit) confirmed.push(hit);
   }
   const premiseKeys = new Set(confirmed.map((c) => `${premiseKey(c.street_line_1)}|${zip5(c.postal_code)}`));
   const recovered = !truncated && premiseKeys.size === 1
     ? { address_line1: confirmed[0].street_line_1, city: confirmed[0].city, state: confirmed[0].state, zip: confirmed[0].postal_code }
     : null;
+  if (!recovered && !truncated && !fallbackState.blocked && confirmed.length === 0) {
+    return tryCountyGisFallbackAfterUnconfirmed({ street, extracted, callerCity, callerZip, deadline, outOfBudget, deps, predictions });
+  }
   return {
     attempted: true,
     recovered,
