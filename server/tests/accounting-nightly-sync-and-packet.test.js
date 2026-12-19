@@ -212,6 +212,18 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
     const [cat, spec] = mockRaiseAdminAlert.mock.calls[0];
     expect(require('../services/admin-alert-retention').KEEP_UNTIL_SETTLED_CATEGORIES).toContain(cat);
     expect(() => jest.requireActual('../services/admin-alert-compose').composeAdminAlert(spec)).not.toThrow();
+
+    // Still alerts on committed shifted entries even when an unrelated bucket reports a posting error
+    mockRaiseAdminAlert.mockClear();
+    mockSyncSubledgers.mockResolvedValueOnce({
+      invoices: { posted: 0, errors: [{ idempotencyKey: 'invoice:i1', message: 'period locked' }] },
+      shifted_entries: [
+        { bucket: 'expenses', idempotencyKey: 'expense:e2', originalDate: '2026-11-30', postedDate: '2026-12-02', reason: 'soft_closed_period' },
+      ],
+    });
+    await expect(runNightlyGlSync({ now: new Date('2026-12-19T12:00:00Z'), conn: {} }))
+      .rejects.toThrow(/Nightly GL sync failed/);
+    expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
   });
 
   test('GET /api/admin/accounting/reports/monthly-packet returns packet or 400 on invalid month', async () => {
