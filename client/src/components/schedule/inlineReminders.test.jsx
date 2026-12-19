@@ -172,7 +172,7 @@ describe('Inline reminder rendering across schedule views', () => {
         date="2099-12-09"
         services={SERVICES}
         technicians={[TECH_1]}
-        reminders={[{ ...REMINDER_TIMED, reminderDate: '2099-12-09', reminderTime: '11:00', durationMinutes: 30 }]}
+        reminders={[{ ...REMINDER_TIMED, reminderDate: '2099-12-09', reminderTime: '11:00', durationMinutes: 30, plannedArrivalMin: 11 * 60 + 24 }]}
         onReminderStatusChange={onStatus}
         onCreateSlot={() => {}}
       />,
@@ -181,6 +181,7 @@ describe('Inline reminder rendering across schedule views', () => {
     expect(screen.getByText('Pick up check - Sample Home')).toBeInTheDocument();
     expect(screen.getByText('Drive-by · 30 min')).toBeInTheDocument();
     expect(screen.getByText('11:00–11:30 AM')).toBeInTheDocument();
+    expect(screen.queryByText(/~11:24 AM/)).not.toBeInTheDocument();
     expect(screen.queryByText('11:00 AM–12:00 PM')).not.toBeInTheDocument();
     expect(screen.queryByText('No close-out')).not.toBeInTheDocument();
     expect(screen.queryByText('For Alex Field')).not.toBeInTheDocument();

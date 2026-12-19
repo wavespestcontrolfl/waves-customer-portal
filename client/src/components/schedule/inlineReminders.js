@@ -6,7 +6,6 @@
 // tie into drive-time chains and open-hour availability.
 
 import { formatTimeWindow } from './timeWindow';
-import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
 
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const ZIP5_RE = /\b(\d{5})(?:-\d{4})?\b/;
@@ -36,16 +35,6 @@ export function formatReminderWindow(item) {
   const dur = reminderDurationMinutes(item);
   const windowStart = minsToHHMM(startMin);
   const windowEnd = minsToHHMM(Math.min(24 * 60, startMin + dur));
-  const rawPlanned = item?.plannedArrivalMin;
-  if (rawPlanned != null && rawPlanned !== '' && Number.isFinite(Number(rawPlanned)) && Math.abs(Number(rawPlanned) - startMin) >= 5) {
-    const withPlanned = formatWindowWithPlanned({
-      windowStart,
-      windowEnd,
-      plannedArrivalMin: Number(rawPlanned),
-      compact: true,
-    });
-    if (withPlanned) return withPlanned;
-  }
   return formatTimeWindow(windowStart, windowEnd) || formatReminderTime12(item.reminderTime);
 }
 
