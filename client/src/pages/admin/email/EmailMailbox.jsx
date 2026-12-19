@@ -12,14 +12,16 @@ import { autoActionNote } from "./emailAutoAction";
 function buildSandboxedEmailHtml(html) {
   return `<!doctype html>
 <html><head><base target="_blank"><meta charset="utf-8"><style>
-body { margin: 0; padding: 0; color: #27272A; font: 14px/1.6 Roboto, system-ui, sans-serif; overflow-wrap: anywhere; }
+:root { color-scheme: light; }
+body { margin: 0; padding: 12px; background: #FFFFFF; color: #27272A; font: 14px/1.6 Roboto, system-ui, sans-serif; overflow-wrap: anywhere; }
 img { max-width: 100%; height: auto; } table { max-width: 100%; } a { color: #18181B; }
 </style></head><body>${html || ""}</body></html>`;
 }
 
 function EmailBody({ html, text }) {
   if (html) return <iframe title="Email body" sandbox="allow-popups allow-popups-to-escape-sandbox"
-    srcDoc={buildSandboxedEmailHtml(html)} className="h-[360px] w-full border-0 bg-transparent" />;
+    srcDoc={buildSandboxedEmailHtml(html)} style={{ backgroundColor: "#FFFFFF" }}
+    className="h-[360px] w-full rounded-md border-hairline border-zinc-200" />;
   return <div className="whitespace-pre-wrap break-words text-ui-body text-ink-primary">{text || ""}</div>;
 }
 
