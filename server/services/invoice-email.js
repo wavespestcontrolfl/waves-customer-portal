@@ -266,6 +266,56 @@ function invoiceEmailHoldRefusal(invoice, options) {
   return null;
 }
 
+function isReportPubliclyLinkable(rec, customer) {
+  if (!rec?.report_view_token || rec.report_template_version !== 'service_report_v1' || customer?.property_type === 'commercial') return false;
+  let notes = rec.structured_notes;
+  if (typeof notes === 'string') { try { notes = JSON.parse(notes); } catch { notes = null; } }
+  return notes?.reportHeld !== true && notes?.reportHeld !== 'true' && (!notes?.typedReportDelivery || notes.typedReportDelivery === 'auto_send');
+}
+function invoiceRecordLookupFilter(invoice) {
+  if (invoice.service_record_id) return { id: invoice.service_record_id, customer_id: invoice.customer_id };
+  return invoice.scheduled_service_id ? { scheduled_service_id: invoice.scheduled_service_id, customer_id: invoice.customer_id } : null;
+}
+function completedVisitFromRecord(rec, invoice, customer, domain) {
+  const reportUrl = isReportPubliclyLinkable(rec, customer) ? `${domain}/report/${rec.report_view_token}` : null;
+  return { visitId: invoice.scheduled_service_id || rec.scheduled_service_id || null, serviceType: rec.service_type || invoice.service_type || '', visitDate: rec.service_date || invoice.service_date || null, reportUrl };
+}
+async function findCompletedInvoiceVisit(invoice, customer, domain) {
+  const filter = invoiceRecordLookupFilter(invoice);
+  if (!filter) return null;
+  const rec = await db('service_records').where(filter).orderBy('created_at', 'desc')
+    .first('id', 'scheduled_service_id', 'status', 'service_type', 'service_date', 'report_view_token', 'report_template_version', 'structured_notes').catch(() => null);
+  if (rec) return rec.status === 'completed' ? completedVisitFromRecord(rec, invoice, customer, domain) : null;
+  if (!invoice.scheduled_service_id) return null;
+  const svc = await db('scheduled_services').where({ id: invoice.scheduled_service_id, customer_id: invoice.customer_id }).first('id', 'status', 'service_type', 'scheduled_date').catch(() => null);
+  return svc?.status === 'completed' ? { visitId: svc.id, serviceType: svc.service_type || invoice.service_type || '', visitDate: svc.scheduled_date || invoice.service_date || null, reportUrl: null } : null;
+}
+function isSelfPayHomeownerInvoice({ invoice, customer, recipient, effectiveOverride, ccList, previewOnly, barApproved }) {
+  const holderEmail = cleanEmail(customer?.email);
+  return !previewOnly && !barApproved && !effectiveOverride && !invoice?.payer_id && (!Array.isArray(ccList) || ccList.length === 0)
+    && recipient?.role === 'primary' && Boolean(holderEmail) && cleanEmail(recipient?.email) === holderEmail;
+}
+async function resolveInvoicePendingAgreementOpt(params) {
+  const closeoutAgreements = require('./closeout-pending-agreement');
+  if (!closeoutAgreements.isCloseoutGateOn() || !isSelfPayHomeownerInvoice(params)) return { templateOpt: {} };
+  try {
+    const visit = await findCompletedInvoiceVisit(params.invoice, params.customer, params.domain);
+    if (!visit || await closeoutAgreements.isServiceCommercialForAgreement({ customer_id: params.invoice.customer_id, scheduled_service_id: visit.visitId, service_type: visit.serviceType }, { db })) return { templateOpt: {} };
+    const append = await closeoutAgreements.buildCloseoutPendingAgreementAppend({ customerId: params.invoice.customer_id, serviceType: visit.serviceType, visitId: visit.visitId, visitDate: visit.visitDate, reportUrl: visit.reportUrl, db });
+    return append ? { templateOpt: { bodyAppend: append }, bodyAppend: append, ...visit } : { templateOpt: {} };
+  } catch (err) {
+    logger.warn(`[invoice-email] pending agreement note skipped (code=${err?.code || 'none'})`);
+    return { templateOpt: {} };
+  }
+}
+async function postSendInvoiceAgreementReminder(ctx, invoice, sendResult) {
+  if (sendResult?.deduped) return;
+  await require('./closeout-pending-agreement').maybeTriggerCloseoutReminder(ctx.bodyAppend, {
+    customerId: invoice.customer_id, serviceType: ctx.serviceType || invoice.service_type || '',
+    visitId: ctx.visitId || invoice.scheduled_service_id || null, visitDate: ctx.visitDate || invoice.service_date || null, db, logger,
+  });
+}
+
 async function sendInvoiceEmailCore(invoiceId, options = {}) {
   const invoice = await db('invoices').where({ id: invoiceId }).first();
   if (!invoice) return { ok: false, error: 'Invoice not found' };
@@ -753,12 +803,9 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
       : 'Your PDF invoice is attached.',
     ...detailPayload,
   };
-  // The bar's card and its send: the rendered email with the pay link as the token (invoice-followups renderedEmailFingerprint,
-  // the reminder card's own fingerprint). The card shows it; the send refuses an email that no longer renders the same.
+  const bodyAppendOpt = await resolveInvoicePendingAgreementOpt({ invoice, customer, recipient, effectiveOverride, ccList, domain, previewOnly, barApproved });
   if (previewOnly || barApproved) {
-    const fingerprint = await require('./invoice-followups')
-      .renderedEmailFingerprint('invoice.sent', { ...templatePayload, invoice_url: INVOICE_EMAIL_PAY_LINK_TOKEN })
-      .catch(() => null);
+    const fingerprint = await require('./invoice-followups').renderedEmailFingerprint('invoice.sent', { ...templatePayload, invoice_url: INVOICE_EMAIL_PAY_LINK_TOKEN }).catch(() => null);
     if (previewOnly) {
       return fingerprint
         ? { ok: true, preview: true, recipient: recipientPayload, cc: ccList, email: fingerprint }
@@ -777,23 +824,12 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
         ...(options.expectedContentHash ? { expectedContentHash: options.expectedContentHash } : {}),
         to: recipient.email,
         ...(ccList.length ? { cc: ccList } : {}),
-        payload: templatePayload,
-        recipientType: 'customer',
-        recipientId: invoice.customer_id || null,
+        payload: templatePayload, ...bodyAppendOpt.templateOpt, recipientType: 'customer', recipientId: invoice.customer_id || null,
         triggerEventId: `invoice_sent:${invoice.id}`,
         categories: ['invoice_sent'],
         attachments: [pdfAttachment(`invoice-${invoice.invoice_number}.pdf`, pdfBuffer)],
-        // Ownership AGAIN at the provider boundary (Codex #4311 r46 P1): the
-        // send fence only recognises `sending`, and the combined send flips
-        // the invoice to `sent` on the text leg — so a Bill-To change can
-        // commit while the short link, the PDF and the template render are
-        // awaited, and this email would still carry the homeowner the pay
-        // link for AP-owned debt. Fail-closed, no lock across provider I/O.
-        // …for a HOMEOWNER delivery only (local audit on r46): a payer
-        // invoice is legitimately emailed to the AP recipient resolved above,
-        // and an unconditional self-pay check would refuse every one of them.
-        // What must not happen is the homeowner receiving a pay link for debt
-        // that moved to AP while this send was being prepared.
+        // Recheck self-pay ownership at provider handoff (Codex #4311 r46 P1) so a homeowner
+        // never receives a pay link for debt moved to AP mid-send; payer invoices stay allowed.
         withProviderHandoff: invoiceAtDispatch,
       });
       // A suppressed/blocked recipient (unsubscribed, on the suppression list)
@@ -812,6 +848,7 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
       }
       const evidence = acceptedInvoiceEmailEvidence(result);
       await markEmailDelivered(evidence);
+      await postSendInvoiceAgreementReminder(bodyAppendOpt, invoice, result);
       logger.info(`[invoice-email] Template invoice email sent for ${invoice.invoice_number} to ${recipient.role || 'recipient'} ${invoice.customer_id || 'unknown'}`);
       // emailMessageId: the persisted email_messages row. A provider-deduped replay returns the ORIGINAL row, so the id is the
       // same on a send and on its replay: it is the payer text's episode key (payer-invoice-sms.js).

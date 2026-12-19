@@ -135,7 +135,8 @@ async function fetchCustomerDocumentContracts(customerId, db = defaultDb) {
       'cc.signed_at', 'cc.created_at', 'cc.updated_at', 'cc.document_template_key',
       'cc.document_variables_snapshot', 'cc.requires_signature_snapshot',
       'dt.requires_signature as document_template_requires_signature',
-      'dt.category as document_template_category', 'c.email as customer_email',
+      'dt.category as document_template_category', 'dt.document_type as document_template_document_type',
+      'c.email as customer_email',
     )
     .orderBy('cc.created_at', 'desc')
     .limit(50);
@@ -223,6 +224,7 @@ module.exports = {
   clean,
   maskEmail,
   visitAgreementScope,
+  contractFamily,
   matchesVisitAgreement,
   serializePendingContract,
   fetchCustomerDocumentContracts,

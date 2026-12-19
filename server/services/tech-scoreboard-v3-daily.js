@@ -1,0 +1,189 @@
+'use strict';
+
+/**
+ * Lean Scoreboard v3 read-only snapshot builders (owner ruling 2026-12-18 "ok do your picks"):
+ * 3 Daily Rings (pausing & freezing at clock-out, 29 CFR §785.11-.13; cancelled-stop exemption),
+ * Planned-Week Pace Bar (4-shift per_shift protection; strict plan-count price privacy — zero dollar figures),
+ * Dynamic Sales Ladder snapshot via authoritative rate resolver, and Paid-to-the-Cent Friday proof (zero customer PII).
+ */
+const { readWeekShareSummary, MAX_PER_SHIFT_BAR_SHIFTS } = require('./production-share');
+const { readTechnicianLadderSnapshot, QUALITY_GATE_MIN_SCORE, resolveCommissionRateBps, resolveEffectiveCommissionRateForSale } = require('./dynamic-sales-ladder');
+const { readArrivalOnTime } = require('./tech-scorecard-arrival');
+const { readCloseoutInTwoHours } = require('./tech-scorecard-closeout');
+const v2Calc = require('./tech-scorecard-v2-calc');
+const { SOURCE_TYPE: COMMISSION_SOURCE_TYPE } = require('./payroll-commission');
+const { PayrollError } = require('./payroll-w4');
+const { STAFF_WORK_DATE_SQL, staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
+
+const EXEMPT_CANCEL_STATUSES = new Set(['cancelled']);
+const CATEGORY_LABELS = Object.freeze({
+  pest: 'Pest plan', mosquito: 'Mosquito plan', lawn: 'Lawn plan', commercial: 'Commercial plan', one_time: 'One-time job',
+});
+const toInt = (val) => Math.max(0, Math.round(Number(val) || 0));
+const ringPct = (done, target) => (target > 0 ? Math.min(100, Math.round((done * 100) / target)) : null);
+const toMs = (val) => { const t = val ? Date.parse(val) : NaN; return Number.isFinite(t) ? t : null; };
+
+function effectiveRowStatusAt(row, cutoffMs) {
+  const status = String(row.status || '').toLowerCase();
+  if (cutoffMs == null || (status !== 'completed' && !EXEMPT_CANCEL_STATUSES.has(status))) return status;
+  const at = status === 'completed' ? (toMs(row.completed_at) ?? toMs(row.updated_at)) : toMs(row.updated_at);
+  return at != null && at > cutoffMs ? 'confirmed' : status;
+}
+
+const clockMin = (v) => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(v || '').trim());
+  return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null;
+};
+function sameDriveway(a, b) {
+  if (a.visit_id || b.visit_id || !a.customer_id || !a.property_id) return false;
+  if (String(a.customer_id) !== String(b.customer_id) || String(a.property_id) !== String(b.property_id)) return false;
+  const ma = clockMin(a.window_start); const mb = clockMin(b.window_start);
+  return ma != null && mb != null && Math.abs(ma - mb) <= 120;
+}
+function groupRouteRows(rows) {
+  const buckets = []; const byVisit = new Map();
+  for (const r of rows) {
+    const k = r.visit_id ? String(r.visit_id) : null;
+    const match = k ? byVisit.get(k) : buckets.find((b) => !b.visit && b.members.every((x) => sameDriveway(x, r)));
+    if (match) { match.members.push(r); continue; }
+    const b = { visit: Boolean(k), members: [r] };
+    if (k) byVisit.set(k, b);
+    buckets.push(b);
+  }
+  return buckets;
+}
+
+function summarizeRouteStops(rows, cutoffMs = null) {
+  let eligible = 0; let completed = 0; let cancelledExempt = 0; let activeEnRoute = false;
+  for (const { members } of groupRouteRows(rows)) {
+    const active = members.map((r) => effectiveRowStatusAt(r, cutoffMs)).filter((s) => !EXEMPT_CANCEL_STATUSES.has(s));
+    if (!active.length) { cancelledExempt += 1; continue; }
+    eligible += 1;
+    if (active.every((s) => s === 'completed')) completed += 1;
+    if (active.includes('en_route')) activeEnRoute = true;
+  }
+  return { eligible, completed, cancelledExempt, activeEnRoute };
+}
+
+function resolveClockState(shiftRows) {
+  if (shiftRows.some((r) => r.status === 'active')) return { clockStatus: 'clocked_in', pausedAt: null, pausedAtMs: null };
+  if (!shiftRows.length) return { clockStatus: 'off_duty', pausedAt: null, pausedAtMs: null };
+  let maxMs = null;
+  for (const row of shiftRows) {
+    const ms = toMs(row.clock_out);
+    if (ms != null && (maxMs == null || ms > maxMs)) maxMs = ms;
+  }
+  return { clockStatus: 'paused_clocked_out', pausedAt: maxMs != null ? new Date(maxMs).toISOString() : null, pausedAtMs: maxMs };
+}
+
+function buildQualityRing(arrival) {
+  const measured = toInt(arrival?.measuredStops);
+  const onTime = toInt(arrival?.onTimeStops);
+  if (measured > 0) return { done: onTime, target: measured, pct: ringPct(onTime, measured), status: 'measured' };
+  return { done: 0, target: 0, pct: null, status: 'unmeasured' };
+}
+
+function buildCareRing(closeout) {
+  const owed = toInt(closeout?.owed);
+  if (closeout?.status === 'owner_missing') return { done: owed, target: owed, pct: 100, status: 'owner_missing' };
+  const onTime = toInt(closeout?.onTime);
+  return { done: onTime, target: owed, pct: ringPct(onTime, owed), status: owed > 0 ? 'measured' : 'ready' };
+}
+
+async function readDailyRings(conn, technicianId, today) {
+  const stopRows = await conn('scheduled_services').where({ technician_id: technicianId, scheduled_date: today }).select('id', 'visit_id', 'customer_id', 'property_id', 'window_start', 'status', 'completed_at', 'updated_at');
+  const shiftRows = await conn('time_entries').where({ technician_id: technicianId, entry_type: 'shift' }).whereNot({ status: 'voided' })
+    .where(function todayOrActive() { this.where({ status: 'active' }).orWhereRaw(`${STAFF_WORK_DATE_SQL} = ?::date`, [today]); }).select('id', 'status', 'clock_out');
+  const { clockStatus, pausedAt, pausedAtMs } = resolveClockState(shiftRows);
+  const arrival = await readArrivalOnTime(technicianId, { from: today, to: today }, { cutoffAt: pausedAt }, conn);
+  const closeout = await readCloseoutInTwoHours(technicianId, { from: today, to: today }, conn, { cutoffAt: pausedAt });
+  const stops = summarizeRouteStops(stopRows, pausedAtMs);
+  const route = { done: stops.completed, target: stops.eligible, pct: ringPct(stops.completed, stops.eligible), cancelledExemptCount: stops.cancelledExempt };
+  const quality = buildQualityRing(arrival);
+  const care = buildCareRing(closeout);
+  const perfectDay = stops.eligible > 0 && route.pct === 100 && (quality.pct == null || quality.pct === 100) && (care.pct == null || care.pct === 100);
+  return { date: today, clockStatus, pausedAtClockOut: clockStatus === 'paused_clocked_out', pausedAt, drivingNow: stops.activeEnRoute, perfectDay, route, quality, care };
+}
+
+function paceBandOf(summary, pacePct) {
+  if (!summary || !summary.configured || summary.recordedNoProductionShare) return 'not_configured';
+  if (!summary.shifts) return 'off_shift';
+  if (summary.creditedCents > summary.barCents && summary.barCents > 0) return 'above_bar';
+  return pacePct != null && pacePct >= 85 ? 'on_pace' : 'building';
+}
+
+async function readWeeklyPaceSummary(conn, technicianId, today) {
+  const weekStart = staffWeekStartForWorkDate(today);
+  const fallback = { weekStart, weekEnd: null, configured: false, barType: null, shiftsWorked: 0, barShifts: 0, fourDayBarProtected: false, pacePct: null, paceBand: 'not_configured', aboveBar: false };
+  try {
+    const summary = await readWeekShareSummary(technicianId, weekStart, conn);
+    const pacePct = summary.configured && summary.barCents > 0 ? Math.min(200, Math.round((summary.creditedCents * 100) / summary.barCents)) : null;
+    const shiftsWorked = toInt(summary.shifts);
+    // Price privacy lock (owner rulings Nov 4 / Dec 18): broad pace & shift counts only, never dollar bars or stop revenue.
+    return { weekStart: summary.weekStart, weekEnd: summary.weekEnd, configured: Boolean(summary.configured && !summary.recordedNoProductionShare), barType: summary.barType || null, shiftsWorked, barShifts: toInt(summary.barShifts), fourDayBarProtected: summary.barType === 'per_shift' && shiftsWorked > MAX_PER_SHIFT_BAR_SHIFTS, pacePct, paceBand: paceBandOf(summary, pacePct), aboveBar: Boolean(summary.configured && summary.barCents > 0 && summary.creditedCents > summary.barCents) };
+  } catch (err) { if (err instanceof PayrollError) return fallback; throw err; }
+}
+
+function formatFinalizedCheck(row) {
+  if (!row) return null;
+  return { weekStart: row.week_start, payDate: row.pay_date, grossCents: Number(row.gross_cents) || 0, regularPayCents: Number(row.regular_pay_cents) || 0, overtimePayCents: Number(row.overtime_pay_cents) || 0, commissionCents: Number(row.commission_cents) || 0, reviewBonusCents: Number(row.review_bonus_cents) || 0, productionShareCents: Number(row.production_share_cents) || 0, techRewardsCents: Number(row.tech_rewards_cents) || 0, netCents: Number(row.net_cents) || 0 };
+}
+
+function classifyCommissionSettlements(entries, paidByEntry) {
+  const newestFirst = [...entries].sort((a, b) => (a.payment_on === b.payment_on ? (String(a.id) < String(b.id) ? -1 : 1) : (a.payment_on < b.payment_on ? 1 : -1)));
+  const totalEarned = newestFirst.reduce((sum, e) => sum + (Number(e.commission_cents) || 0), 0);
+  let totalPaid = 0;
+  for (const cents of paidByEntry.values()) totalPaid += cents;
+  let due = Math.max(0, totalEarned - totalPaid);
+  return newestFirst.map((e) => {
+    const commCents = Number(e.commission_cents) || 0;
+    const refundCountedCents = Number(e.refund_counted_cents) || 0;
+    const paidCents = paidByEntry.get(String(e.id).toLowerCase()) || 0;
+    const remaining = Math.max(0, commCents - paidCents);
+    const openCents = Math.min(remaining, due);
+    due -= openCents;
+    const offsetSettledCents = remaining - openCents;
+    const status = commCents === 0 && refundCountedCents > 0 ? 'refunded' : (openCents > 0 ? 'open' : (offsetSettledCents > 0 ? 'offset_settled' : 'paid'));
+    return { id: e.id, paymentOn: e.payment_on, acceptedOn: e.accepted_on, planLabel: CATEGORY_LABELS[String(e.service_category || '').toLowerCase()] || 'Sold plan', rateBps: Number(e.rate_bps) || 1000, countedCents: Number(e.counted_cents) || 0, commissionCents: commCents, refundCountedCents, paidCents, openCents, offsetSettledCents, status };
+  });
+}
+
+async function readFridayPayProof(conn, technicianId, today, clockStatus) {
+  const latestCheck = await conn('payroll_checks as c').join('payroll_runs as r', 'r.id', 'c.run_id')
+    .where({ 'c.technician_id': technicianId, 'c.status': 'finalized', 'r.status': 'finalized' }).where('c.pay_date', '<=', today)
+    .orderBy([{ column: 'c.pay_date', order: 'desc' }, { column: 'c.week_start', order: 'desc' }])
+    .first(conn.raw("to_char(c.week_start, 'YYYY-MM-DD') as week_start"), conn.raw("to_char(c.pay_date, 'YYYY-MM-DD') as pay_date"), 'c.gross_cents', 'c.regular_pay_cents', 'c.overtime_pay_cents', 'c.commission_cents', 'c.review_bonus_cents', 'c.production_share_cents', 'c.tech_rewards_cents', 'c.net_cents');
+  // Own sold-plan commission proof: zero customers join, authoritative payroll rate & refund-offset settlement mirror of desiredLines.
+  const entries = await conn('commission_entries as n').join('commission_sales as s', 's.id', 'n.sale_id').leftJoin('commission_plan_events as pe', 'pe.sale_id', 's.id')
+    .where({ 's.technician_id': technicianId, 'n.technician_id': technicianId }).where('n.payment_on', '<=', today)
+    .select('n.id', conn.raw("to_char(n.payment_on, 'YYYY-MM-DD') as payment_on"), conn.raw("to_char(s.accepted_on, 'YYYY-MM-DD') as accepted_on"), 's.rate_bps', 'pe.service_category', 'n.counted_cents', 'n.commission_cents', 'n.refund_counted_cents');
+  const entryIds = entries.map((e) => String(e.id).toLowerCase());
+  const paidRows = entryIds.length ? await conn('payroll_pay_lines').where({ technician_id: technicianId, source_type: COMMISSION_SOURCE_TYPE, status: 'paid' })
+    .whereRaw("lower(split_part(source_id, ':', 1)) = ANY(?::text[])", [entryIds])
+    .select(conn.raw("lower(split_part(source_id, ':', 1)) as entry_id"), conn.raw('SUM(amount_cents)::bigint as paid_cents')).groupByRaw("lower(split_part(source_id, ':', 1))") : [];
+  const paidMap = new Map(paidRows.map((r) => [r.entry_id, Number(r.paid_cents) || 0]));
+  return { routeOpen: clockStatus === 'clocked_in', latestCheck: formatFinalizedCheck(latestCheck), ownSoldPlanLines: classifyCommissionSettlements(entries, paidMap).slice(0, 10) };
+}
+
+async function readLeanV3Snapshot(conn, technicianId, { today, asOfDate, isCurrentMonth = true, priorMonthScore, isNewHireGrace = false, currentMonthScore }) {
+  const effectiveAsOf = asOfDate || today;
+  const dailyRings = isCurrentMonth ? await readDailyRings(conn, technicianId, today) : null;
+  const weeklyPace = isCurrentMonth ? await readWeeklyPaceSummary(conn, technicianId, today) : null;
+  const ladder = await readTechnicianLadderSnapshot(technicianId, { asOfDate: effectiveAsOf, todayDate: today }, conn);
+  const fridayPay = await readFridayPayProof(conn, technicianId, today, dailyRings?.clockStatus || 'off_duty');
+  const rateArgs = { effectivePlans90d: ladder.effectivePlans90d, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: priorMonthScore, isNewHireGrace, asOfDate: effectiveAsOf };
+  const liveRate = resolveEffectiveCommissionRateForSale(rateArgs);
+  const previewRate = resolveCommissionRateBps(rateArgs);
+  return { dailyRings, weeklyPace, fridayPay, salesLadder: { ...ladder, hasLadderEvents: (ladder.activePlans90d + ladder.earlyCancels90d + ladder.exemptCancels90d) > 0, effectiveRateBps: liveRate.rateBps, effectiveCappedBy: liveRate.cappedBy, previewRateBps: previewRate.rateBps, pilotActive: previewRate.cappedBy !== 'pilot_ended', qualityGateMinScore: QUALITY_GATE_MIN_SCORE, qualityGateMet: !previewRate.qualityFloorApplied, currentMonthScore: currentMonthScore ?? null } };
+}
+
+async function readLeanV3ForScoreboard(conn, technicianId, { targetMonth, currentMonth, today, monthlyRaw, getMonth }) {
+  const isCurrentMonth = targetMonth === currentMonth;
+  const priorMonthRaw = await getMonth(v2Calc.previousYearMonth(targetMonth));
+  return readLeanV3Snapshot(conn, technicianId, { today, asOfDate: isCurrentMonth ? today : v2Calc.monthWindow(targetMonth).to, isCurrentMonth, priorMonthScore: priorMonthRaw.complete ? priorMonthRaw.score : null, isNewHireGrace: priorMonthRaw.status === 'pre_hire', currentMonthScore: monthlyRaw.complete ? monthlyRaw.score : null });
+}
+
+module.exports = {
+  readLeanV3Snapshot, readLeanV3ForScoreboard, readDailyRings, readWeeklyPaceSummary, readFridayPayProof,
+  __private: { summarizeRouteStops, resolveClockState, paceBandOf, buildQualityRing, buildCareRing, classifyCommissionSettlements },
+};

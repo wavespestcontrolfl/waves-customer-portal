@@ -130,6 +130,7 @@ const PreloadableTypedFindingsCard = createPreloadablePanel(() => import('../com
 const PreloadableTypedVisitTimelineCard = createPreloadablePanel(() => import('../components/report/panels/TypedReportPanels'), (m) => m.TypedVisitTimelineCard);
 const PreloadableCompanionSectionHeader = createPreloadablePanel(() => import('../components/report/panels/TypedReportPanels'), (m) => m.CompanionSectionHeader);
 const PreloadableCrossSellCard = createPreloadablePanel(() => import('../components/report/panels/CrossSellCard'));
+const PreloadablePendingAgreementBanner = createPreloadablePanel(() => import('../components/report/panels/PendingAgreementBanner'));
 const PreloadableCommercialPartnerSection = createPreloadablePanel(() => import('../components/report/commercialV2/CommercialPartnerSection'));
 const PreloadableSpecialtyReportSection = createPreloadablePanel(() => import('../components/report/specialtyV2/SpecialtyReportSection'));
 const PreloadableSmsReportPreview = createPreloadablePanel(() => import('../components/report/panels/SmsReportPreview'));
@@ -262,6 +263,11 @@ function CrossSellCard(props) {
   return <PreloadableCrossSellCard {...props} />;
 }
 
+function PendingAgreementBanner(props) {
+  if (props.mode !== 'live' || isCommercialPartnerData(props.data) || !Array.isArray(props.data?.pendingAgreements) || props.data.pendingAgreements.length === 0) return null;
+  return <PreloadablePendingAgreementBanner {...props} />;
+}
+
 function SmsReportPreview(props) {
   return <PreloadableSmsReportPreview {...props} />;
 }
@@ -301,6 +307,7 @@ const LIVE_CHUNK_PRELOADERS = [
   [(d) => (Array.isArray(d.typedVisitTimeline?.visits) && d.typedVisitTimeline.visits.length >= 2) || (d.companionReports || []).some((c) => Array.isArray(c?.visitTimeline?.visits) && c.visitTimeline.visits.length >= 2), () => PreloadableTypedVisitTimelineCard.preload()],
   [(d) => Array.isArray(d.companionReports) && d.companionReports.length > 0, () => PreloadableCompanionSectionHeader.preload()],
   [(d, m) => m === 'live' && Boolean(d.crossSell?.serviceKey), () => PreloadableCrossSellCard.preload()],
+  [(d, m) => m === 'live' && Array.isArray(d.pendingAgreements) && d.pendingAgreements.length > 0, () => PreloadablePendingAgreementBanner.preload()],
   [(d, m) => m === 'live' && Boolean(d.commercialPartner?.enabled), () => PreloadableCommercialPartnerSection.preload()],
   [(d, m) => m === 'live' && Boolean(d.specialtyVisualV2?.family), () => PreloadableSpecialtyReportSection.preload()],
 ];
@@ -358,6 +365,7 @@ if (import.meta.env.MODE === 'test' && typeof window !== 'undefined') {
     PreloadableTypedVisitTimelineCard.preload(),
     PreloadableCompanionSectionHeader.preload(),
     PreloadableCrossSellCard.preload(),
+    PreloadablePendingAgreementBanner.preload(),
     PreloadableCommercialPartnerSection.preload(),
     PreloadableSpecialtyReportSection.preload(),
     PreloadableSmsReportPreview.preload(),
@@ -4782,12 +4790,8 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {!lawnLayoutOn && <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />}
 
         <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
-
-        {/* GATE_LAWN_REPORT_LAYOUT: from the status card down to the review ask the page body is the
-            standard one, unless the payload carries the lawn layout key on a live lawn report: then
-            LawnLayoutBody prints the same sections in the phone order (LAYOUT_ORDER), built from the
-            elements in `slots`. LawnLayoutSwitch returns these children unchanged otherwise. The
-            children below are not re-indented, to keep this change reviewable. */}
+        <PendingAgreementBanner data={data} token={token} mode={mode} />
+        {/* GATE_LAWN_REPORT_LAYOUT: LawnLayoutBody prints phone-order sections on live lawn reports; otherwise children render unchanged. */}
         <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} />}>
         <LawnLayoutSwitch
           data={data}

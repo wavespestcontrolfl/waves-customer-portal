@@ -822,6 +822,7 @@
         "GET /api/reports/inspector/:inspectorToken/data",
         "GET /api/reports/project/:token/data",
         "GET /api/reports/project/:token/fdacs-pdf",
+        "POST /api/reports/:token/agreement-sign-link",
         "POST /api/reports/:token/ask",
         "POST /api/reports/:token/events",
         "POST /api/reports/:token/inspector-link",

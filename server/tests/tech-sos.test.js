@@ -1,6 +1,20 @@
 const http = require('http');
 const express = require('express');
 
+const mockStagedPhotos = [];
+jest.mock('../models/db', () => jest.fn((table) => {
+  let rows = table === 'scheduled_service_photo_staging' ? mockStagedPhotos.slice() : [];
+  const q = {
+    where(arg, val) {
+      if (typeof arg === 'string') rows = rows.filter((r) => String(r[arg]) === String(val));
+      else if (arg && typeof arg === 'object') rows = rows.filter((r) => Object.entries(arg).every(([k, v]) => String(r[k]) === String(v)));
+      return q;
+    },
+    first: async () => rows[0] || null,
+  };
+  return q;
+}));
+
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => {
     req.technicianId = 'tech-uuid-1';
@@ -47,7 +61,10 @@ async function postJson(app, urlPath, body) {
 }
 
 describe('/api/tech/sos routes', () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockStagedPhotos.length = 0;
+  });
 
   test('POST /api/tech/sos/alert records urgent ringing owner alert and audit log', async () => {
     const res = await postJson(buildApp(), '/api/tech/sos/alert', {
@@ -99,6 +116,51 @@ describe('/api/tech/sos routes', () => {
     expect(ok.body.ok).toBe(true);
     expect(recordOwnerAlert).toHaveBeenCalledWith('tech-field-tip', expect.objectContaining({
       why: 'Side gate sticks, lift handle up first',
+    }));
+  });
+
+  test('POST /api/tech/sos/field-flag supports routine ask_adam and verifies staged visit photo ownership', async () => {
+    const svcId = '00000000-0000-4000-8000-000000000099';
+    const photoId = '00000000-0000-4000-8000-000000000123';
+
+    const badPhoto = await postJson(buildApp(), '/api/tech/sos/field-flag', {
+      kind: 'ask_adam',
+      note: 'Is this take-all root rot or chinch damage?',
+      serviceId: svcId,
+      photoMediaId: 'not-a-uuid',
+    });
+    expect(badPhoto.status).toBe(400);
+
+    const missingRow = await postJson(buildApp(), '/api/tech/sos/field-flag', {
+      kind: 'ask_adam',
+      note: 'Unverified photo UUID must be rejected',
+      serviceId: svcId,
+      photoMediaId: photoId,
+    });
+    expect(missingRow.status).toBe(404);
+    expect(recordOwnerAlert).not.toHaveBeenCalled();
+
+    mockStagedPhotos.push({ id: photoId, scheduled_service_id: svcId, technician_id: 'tech-uuid-1' });
+    const res = await postJson(buildApp(), '/api/tech/sos/field-flag', {
+      kind: 'ask_adam',
+      note: 'Weird yellowing along west fence line',
+      serviceId: `visit:${svcId}`,
+      photoMediaId: photoId,
+    });
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual(expect.objectContaining({
+      ok: true,
+      kind: 'ask_adam',
+      photoMediaId: photoId,
+    }));
+    expect(recordOwnerAlert).toHaveBeenCalledWith('tech-field-tip', expect.objectContaining({
+      action: 'Schedule: Matt asked Adam a field question',
+      text: expect.stringContaining('[staged stop photo attached]'),
+      metadata: expect.objectContaining({ kind: 'ask_adam', serviceId: svcId, photoMediaId: photoId }),
+    }));
+    expect(recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'tech_field_tip_flagged',
+      metadata: expect.objectContaining({ kind: 'ask_adam', photoMediaId: photoId }),
     }));
   });
 });

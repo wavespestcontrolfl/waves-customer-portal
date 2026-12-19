@@ -233,6 +233,19 @@ const DIGEST_TOLD_NOTICES_SQL = `
           AND a.blocked_code IS NULL AND a.sent_at IS NOT NULL AND a.provider_error IS NULL
           AND (a.provider = 'push' OR s.status IN ('sent', 'delivered', 'read') OR (s.id IS NULL AND a.provider_message_id ~* '^(SM|MM)[a-f0-9]{32}$'))`;
 
+function applyArrivalCutoff(rows, cutoffAt) {
+  const cutoffMs = toTimestampMs(cutoffAt);
+  if (cutoffMs == null) return rows;
+  return rows.filter((r) => {
+    const doneMs = toTimestampMs(r.completed_at) ?? toTimestampMs(r.updated_at);
+    return doneMs == null || doneMs <= cutoffMs;
+  }).map((r) => ({
+    ...r,
+    gps_arrived_at: toTimestampMs(r.gps_arrived_at) > cutoffMs ? null : r.gps_arrived_at,
+    arrived_at: toTimestampMs(r.arrived_at) > cutoffMs ? null : r.arrived_at,
+  }));
+}
+
 async function readArrivalOnTime(rawTechnicianId, window, opts = {}, conn = db) {
   const technicianId = requireTechnician(rawTechnicianId);
   const { from, to } = requireWindow(window);
@@ -299,7 +312,7 @@ async function readArrivalOnTime(rawTechnicianId, window, opts = {}, conn = db) 
             ss.scheduled_date,
             ss.window_start,
             ss.route_order,
-            ss.arrived_at,
+            ss.arrived_at, ss.completed_at, ss.updated_at,
             ss.weather_advisory,
             ss.office_move_approved_for,
             ss.last_auto_dispatch_at,
@@ -322,7 +335,7 @@ async function readArrivalOnTime(rawTechnicianId, window, opts = {}, conn = db) 
   return {
     technicianId,
     window: { from, to },
-    ...evaluateArrivalStops(rows, opts),
+    ...evaluateArrivalStops(applyArrivalCutoff(rows, opts?.cutoffAt), opts),
   };
 }
 
