@@ -37,15 +37,14 @@ const { isCommercialEstimateData } = require('./estimate-delivery-options');
 const { etWallClockOfConfirmedStart } = require('./call-triage-flags');
 const {
   loadBookableCallServices,
-  loadCallReServiceRows,
   hasCallReServiceIntent,
   isReServiceCatalogRow,
-  reServiceLaneForRow,
   resolveCallBookingCatalogService,
   resolveCallBookingPrice,
   resolveTwoVisitSplitInstallment,
   callBookingInvoiceOnComplete,
 } = require('./call-booking-catalog');
+const { flatView } = require('../utils/extraction-compat');
 const { inactiveCapabilitiesForServices } = require('./technician-capabilities');
 const { autoTextHoldReason } = require('./messaging/auto-text-holds');
 const { phoneIdentityKey } = require('../utils/phone');
@@ -236,7 +235,6 @@ function normalizeCandidateSlot(s, meta, choice) {
     serviceId: orNull(meta.serviceId),
     serviceKey: orNull(meta.serviceKey),
     billingType: orNull(meta.billingType),
-    isCallback: Boolean(meta.isCallback),
     estimatedPrice: meta.estimatedPrice != null ? meta.estimatedPrice : null,
     createInvoiceOnComplete: Boolean(meta.createInvoiceOnComplete),
     durationMinutes: Number(meta.durationMinutes) || 60,
@@ -271,7 +269,7 @@ async function filterCapableSlots(rawSlots, { db, serviceId, serviceKey, service
 }
 
 async function findTwoNearbyRouteSlots(args) {
-  const { db, lat, lng, serviceKey, serviceType, serviceId, billingType, isCallback, estimatedPrice, createInvoiceOnComplete, durationMinutes, address } = args;
+  const { db, lat, lng, serviceKey, serviceType, serviceId, billingType, estimatedPrice, createInvoiceOnComplete, durationMinutes, address } = args;
   const now = args.now || new Date();
   const findSlotsFn = args.findSlotsFn || findAvailableSlots;
   if (lat == null || lng == null) return [];
@@ -292,7 +290,7 @@ async function findTwoNearbyRouteSlots(args) {
     db, serviceId, serviceKey, serviceType, inactiveCapabilitiesFn: args.inactiveCapabilitiesFn,
   });
   return pickDistinctTwoSlots(capableSlots, {
-    serviceType, serviceId, serviceKey, billingType, isCallback, estimatedPrice, createInvoiceOnComplete, durationMinutes, address,
+    serviceType, serviceId, serviceKey, billingType, estimatedPrice, createInvoiceOnComplete, durationMinutes, address,
   });
 }
 
@@ -542,77 +540,62 @@ async function loadStrictBookableServices(db) {
   }
 }
 
-async function loadReServiceContext(db, customer, extracted, extraction) {
-  if (!customer?.id || customer.active === false || !hasCallReServiceIntent(extracted, extraction)) {
-    return { ok: true, reServices: [], reServiceLanes: [] };
-  }
-  try {
-    const reServices = await loadCallReServiceRows(db);
-    if (!reServices.length) return { ok: true, reServices: [], reServiceLanes: [] };
-    const { reserviceLanesForCustomer } = require('./reservice-scheduler');
-    const fullCustomer = await db('customers').where({ id: customer.id }).first();
-    if (!fullCustomer || fullCustomer.active === false) return { ok: true, reServices, reServiceLanes: [] };
-    const reServiceLanes = await reserviceLanesForCustomer(fullCustomer);
-    return { ok: true, reServices, reServiceLanes };
-  } catch (err) {
-    logger.warn(`[call-wide-net-sms] re-service context failed (${err?.code || 'error'})`);
-    return { ok: false, reServices: [], reServiceLanes: [] };
-  }
-}
-
-async function reServiceCallbackAlreadyOpen(db, chosen, customer) {
-  if (!isReServiceCatalogRow(chosen)) return false;
-  const lane = reServiceLaneForRow(chosen);
-  if (!lane || !customer?.id) return true;
-  const { openCallbackExistsForLane } = require('./reservice-scheduler');
-  return Boolean(await openCallbackExistsForLane(db, customer.id, lane));
-}
-
-async function resolveCatalogServiceForOffer(db, call, extraction, customer) {
-  const services = await loadStrictBookableServices(db);
-  if (!services.length) return null;
+function buildCanonicalServiceView(extraction) {
+  const flat = flatView(extraction) || {};
   const sr = extraction?.service_request || {};
+  const isLead = extraction?.call_nature === 'new_lead' || flat.is_lead === true;
+  return {
+    ...flat,
+    is_lead: isLead,
+    specific_service_name: orNull(flat.specific_service_name || sr.specific_service_name),
+    matched_service: orNull(flat.matched_service || sr.matched_service),
+    requested_service: orNull(flat.requested_service || sr.requested_service || sr.primary_service_category),
+  };
+}
+
+function isReServiceOfferCall(baseView, extraction) {
+  return extraction?.service_request?.service_intent === 'follow_up_existing_service'
+    || hasCallReServiceIntent(baseView, extraction);
+}
+
+// Wide-net route-slot offers target new/paid bookings and assessments only; covered re-service callbacks
+// stay on the dedicated re-service lane so coverage/premise/open-callback rules are never duplicated or bypassed.
+async function resolveCatalogServiceForOffer(db, call, extraction, { loadServicesFn = null } = {}) {
+  const services = loadServicesFn ? await loadServicesFn() : await loadStrictBookableServices(db);
+  if (!Array.isArray(services) || !services.length) return null;
+  const baseView = buildCanonicalServiceView(extraction);
+  if (isReServiceOfferCall(baseView, extraction)) return null;
   const transcription = call?.transcription || '';
   const { applyRecurringIntentDefault } = require('./call-recording-processor');
-  const rawView = {
-    specific_service_name: orNull(sr.specific_service_name),
-    matched_service: orNull(sr.matched_service),
-    requested_service: orNull(sr.requested_service || sr.primary_service_category),
-  };
-  const extracted = applyRecurringIntentDefault(rawView, transcription, services.map((s) => s.name).filter(Boolean));
-  const reCtx = await loadReServiceContext(db, customer, extracted, extraction);
-  if (!reCtx.ok) return null;
-  const resolved = resolveCallBookingCatalogService({
-    extracted, transcription, services,
-    reServices: reCtx.reServices, reServiceLanes: reCtx.reServiceLanes, v2Extraction: orNull(extraction),
-  });
+  const extracted = applyRecurringIntentDefault(baseView, transcription, services.map((s) => s.name).filter(Boolean));
+  const resolved = resolveCallBookingCatalogService({ extracted, transcription, services, v2Extraction: orNull(extraction) });
   const chosen = resolved || services.find((s) => s.service_key === ASSESSMENT_SERVICE_KEY);
-  if (!chosen?.id || await reServiceCallbackAlreadyOpen(db, chosen, customer)) return null;
-  return chosen;
+  return chosen?.id && !isReServiceCatalogRow(chosen) ? chosen : null;
+}
+
+function readOfferQuotedPrice(extraction) {
+  const flat = flatView(extraction) || {};
+  if (flat.quoted_price != null) return flat.quoted_price;
+  const pricing = extraction?.pricing || {};
+  return pricing.quoted_total != null ? pricing.quoted_total : pricing.quoted_price;
 }
 
 function resolveOfferBillingForCatalog(catalog, call, extraction) {
-  if (!catalog || !catalog.id) return null;
-  if (isReServiceCatalogRow(catalog)) {
-    return { isCallback: true, estimatedPrice: null, createInvoiceOnComplete: false };
-  }
-  const pricing = (extraction && extraction.pricing) || {};
-  const quotedPrice = pricing.quoted_total != null ? pricing.quoted_total : pricing.quoted_price;
+  if (!catalog?.id || isReServiceCatalogRow(catalog)) return null;
   const priced = resolveCallBookingPrice({
-    quotedPrice,
+    quotedPrice: readOfferQuotedPrice(extraction),
     catalogRow: catalog,
-    v2Extraction: extraction || null,
-    transcript: (call && call.transcription) || '',
+    v2Extraction: orNull(extraction),
+    transcript: call?.transcription || '',
   });
-  const isOneTimeNonAssessment = catalog.billing_type === 'one_time' && catalog.service_key !== ASSESSMENT_SERVICE_KEY;
-  if (isOneTimeNonAssessment && priced.price == null) return null;
+  const isOneTimePaid = catalog.billing_type === 'one_time' && catalog.service_key !== ASSESSMENT_SERVICE_KEY;
+  if (isOneTimePaid && priced.price == null) return null;
   const split = resolveTwoVisitSplitInstallment({
     totalPrice: priced.price, priceSource: priced.source, catalogRow: catalog,
-    v2Extraction: extraction || null, hasFollowUpPlan: true,
+    v2Extraction: orNull(extraction), hasFollowUpPlan: true,
   });
   if (split) return null;
   return {
-    isCallback: false,
     estimatedPrice: priced.price,
     createInvoiceOnComplete: callBookingInvoiceOnComplete({ price: priced.price, catalogRow: catalog }),
   };
@@ -645,7 +628,7 @@ async function prepareRouteSlotPayload(db, { call, extraction, phoneNorm, custom
   if (!isPropertyEligibleForRouteSlot({ customer, phoneNorm, extraction, routingResult, addressValidation, knownCallerPropertyCount })) {
     return null;
   }
-  const catalog = await resolveCatalogServiceForOffer(db, call, extraction, customer);
+  const catalog = await resolveCatalogServiceForOffer(db, call, extraction);
   const billing = resolveOfferBillingForCatalog(catalog, call, extraction);
   if (!catalog || !billing) return null;
   const address = {
@@ -664,7 +647,6 @@ async function prepareRouteSlotPayload(db, { call, extraction, phoneNorm, custom
     serviceType: catalog.name,
     serviceId: catalog.id,
     billingType: orNull(catalog.billing_type),
-    isCallback: billing.isCallback,
     estimatedPrice: billing.estimatedPrice,
     createInvoiceOnComplete: billing.createInvoiceOnComplete,
     durationMinutes: Number(catalog.default_duration_minutes) || 60,
@@ -789,6 +771,7 @@ module.exports = {
   prepareOfferPayload,
   pickDistinctTwoSlots,
   findTwoNearbyRouteSlots,
+  resolveCatalogServiceForOffer,
   resolveOfferBillingForCatalog,
   checkSharedSendGuards,
   loadVerifiedPublishedEstimate,

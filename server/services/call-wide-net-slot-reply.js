@@ -25,8 +25,7 @@ const { findAvailableSlots } = require('./scheduling/find-time');
 const { acquireOccupancyLock, findConflictingVisits } = require('./scheduling/occupancy');
 const { createScheduledService } = require('./booking/create-scheduled-service');
 const { assertCapabilitiesActive } = require('./technician-capabilities');
-const { reServiceLaneForRow } = require('./call-booking-catalog');
-const { RESERVICE_LANES, openCallbackExistsForLane } = require('./reservice-scheduler');
+const { isReServiceCatalogRow } = require('./call-booking-catalog');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { phoneIdentitySql } = require('./sms-response-policy');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
@@ -117,13 +116,13 @@ async function slotStillAvailableLive(chosen, customer, opts) {
   return ((res && res.slots) || []).some((s) => liveSlotMatchesChoice(s, chosen));
 }
 
-async function hasNewerCompetingConversation(conn, { phoneKey, wavesLineLast10, sentAt, repliedAt, smsLogId, providerMessageId }) {
+// Any message after sentAt (including messages arriving after repliedAt while waiting on a lock) supersedes the choice.
+async function hasNewerCompetingConversation(conn, { phoneKey, wavesLineLast10, sentAt, smsLogId, providerMessageId }) {
   if (!sentAt || !wavesLineLast10) return false;
   let q = excludeUnresolvedSendReservations(conn('sms_log'))
     .whereRaw(`${phoneIdentitySql("CASE WHEN direction = 'inbound' THEN from_phone ELSE to_phone END")} = ?`, [phoneKey])
     .whereRaw(`${phoneIdentitySql("CASE WHEN direction = 'inbound' THEN to_phone ELSE from_phone END")} = ?`, [wavesLineLast10])
-    .where('created_at', '>', sentAt)
-    .where('created_at', '<=', repliedAt);
+    .where('created_at', '>', sentAt);
   if (smsLogId) q = q.whereNot('id', smsLogId);
   if (providerMessageId) q = q.whereRaw("COALESCE(twilio_sid, '') <> ?", [providerMessageId]);
   return Boolean(await q.first('id'));
@@ -132,16 +131,14 @@ async function hasNewerCompetingConversation(conn, { phoneKey, wavesLineLast10, 
 function buildBookedVisitInsertData(offer, chosen, customer) {
   const addr = chosen.address || {};
   const cust = customer || {};
-  const isCallback = chosen.isCallback === true;
   return {
     customer_id: offer.customer_id,
     technician_id: chosen.technicianId,
     service_id: chosen.serviceId,
     service_type: chosen.serviceType || 'Waves Assessment',
     estimated_duration_minutes: Number(chosen.durationMinutes) || 60,
-    estimated_price: isCallback ? null : (chosen.estimatedPrice != null ? chosen.estimatedPrice : null),
-    create_invoice_on_complete: isCallback ? false : Boolean(chosen.createInvoiceOnComplete),
-    ...(isCallback ? { is_callback: true } : {}),
+    estimated_price: chosen.estimatedPrice != null ? chosen.estimatedPrice : null,
+    create_invoice_on_complete: Boolean(chosen.createInvoiceOnComplete),
     scheduled_date: chosen.dateET,
     window_start: chosen.windowStart,
     window_end: orNull(chosen.windowEnd),
@@ -317,31 +314,17 @@ async function checkOfferReplyConflicts(trx, { offer, phoneNorm, toLineLast10, s
   if (booked) return { matched: false };
   const competing = deps.skipCompetingConversationCheck !== true && await hasNewerCompetingConversation(trx, {
     phoneKey: phoneNorm.last10, wavesLineLast10: toLineLast10 || phoneLast10(offer.from_phone_e164),
-    sentAt: offer.sent_at, repliedAt: now, smsLogId, providerMessageId: offer.provider_message_id,
+    sentAt: offer.sent_at, smsLogId, providerMessageId: offer.provider_message_id,
   });
   return competing ? { matched: false } : null;
 }
 
-async function lockAndCheckCallbackLane(trx, { customerId, chosen, deps }) {
-  if (chosen.isCallback !== true) return { ok: true };
-  const lane = reServiceLaneForRow({ service_key: chosen.serviceKey });
-  const laneMeta = lane ? RESERVICE_LANES[lane] : null;
-  if (!lane || !laneMeta) return { ok: false };
-  const lockLane = deps.acquireReserviceLaneLock
-    || ((conn, cid, key) => conn.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['reservice-lane', `${cid}:${key}`]));
-  await lockLane(trx, customerId, laneMeta.serviceKey);
-  const checkOpen = deps.openCallbackExistsForLane || openCallbackExistsForLane;
-  const exists = await checkOpen(trx, customerId, lane);
-  return { ok: !exists };
-}
-
 async function verifyOfferAndBookUnderLocks(trx, { offerId, chosen, choice, phoneNorm, toLineLast10, smsLogId, messageSid, now, deps }) {
+  if (chosen.isCallback === true || isReServiceCatalogRow({ service_key: chosen.serviceKey })) return { matched: false };
   await (deps.acquireOccupancyLock || acquireOccupancyLock)(trx, chosen.dateET);
   const peek = await trx(OFFERS_TABLE).where({ id: offerId }).first('customer_id');
   if (!peek || !peek.customer_id) return { matched: false };
   await (deps.lockCustomerComms || lockCustomerComms)(trx, peek.customer_id);
-  const laneCheck = await lockAndCheckCallbackLane(trx, { customerId: peek.customer_id, chosen, deps });
-  if (!laneCheck.ok) return { matched: false };
 
   const offer = await trx(OFFERS_TABLE).where({ id: offerId, status: 'sent' }).where('expires_at', '>', now).forUpdate().first();
   if (!offer) return { matched: false };
@@ -406,5 +389,6 @@ module.exports = {
   parseSlotChoiceReply,
   liveSlotMatchesChoice,
   slotStillAvailableLive,
+  hasNewerCompetingConversation,
   handleWideNetSlotReply,
 };

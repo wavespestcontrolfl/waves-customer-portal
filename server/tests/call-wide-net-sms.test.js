@@ -28,6 +28,7 @@ const {
   prepareOfferPayload,
   pickDistinctTwoSlots,
   findTwoNearbyRouteSlots,
+  resolveCatalogServiceForOffer,
   resolveOfferBillingForCatalog,
   loadVerifiedPublishedEstimate,
   reserveAndSendWideNetOffer,
@@ -35,6 +36,7 @@ const {
 } = require('../services/call-wide-net-sms');
 const {
   parseSlotChoiceReply,
+  hasNewerCompetingConversation,
   handleWideNetSlotReply,
 } = require('../services/call-wide-net-slot-reply');
 
@@ -352,11 +354,11 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
     expect(twoSlots).toHaveLength(2);
     expect(twoSlots.map((s) => s.technicianId)).toEqual(['t-1', 't-2']);
 
-    // Hour-grid search passes slotStepMinutes: 60 & everyStepStart: true, filters deactivated techs, and keeps covered re-service free
+    // Hour-grid search passes slotStepMinutes: 60 & everyStepStart: true and filters deactivated techs
     const slotCalls = [];
     const filteredSlots = await findTwoNearbyRouteSlots({
-      lat: 27.49, lng: -82.57, serviceKey: 'lawn_re_service', serviceType: 'Lawn Re-Service', serviceId: 'svc-rs',
-      isCallback: true, estimatedPrice: null, createInvoiceOnComplete: false, durationMinutes: 45, now,
+      lat: 27.49, lng: -82.57, serviceKey: 'quarterly_pest_control', serviceType: 'Quarterly Pest Control', serviceId: 'svc-q',
+      estimatedPrice: null, createInvoiceOnComplete: false, durationMinutes: 60, now,
       findSlotsFn: async (opts) => {
         slotCalls.push(opts);
         return {
@@ -367,12 +369,32 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
           ],
         };
       },
-      inactiveCapabilitiesFn: async () => [{ technician_id: 't-off', service_category: 'lawn', active: false }],
+      inactiveCapabilitiesFn: async () => [{ technician_id: 't-off', service_category: 'pest', active: false }],
     });
     expect(slotCalls[0]).toMatchObject({ slotStepMinutes: 60, everyStepStart: true, customerFacing: true, includeWeekends: true });
     expect(filteredSlots.map((s) => s.technicianId)).toEqual(['t-ok', 't-ok']);
-    expect(resolveOfferBillingForCatalog({ id: 'svc-rs', service_key: 'lawn_re_service', billing_type: 'one_time', base_price: 120 }, call, { pricing: { quoted_price: 120 } }))
-      .toEqual({ isCallback: true, estimatedPrice: null, createInvoiceOnComplete: false });
+
+    // New-lead V2 extraction preserves is_lead so recurring-intent default converts singular pick to quarterly program,
+    // while covered follow_up_existing_service calls stay off wide-net slot offers (handled by re-service lane)
+    const mockServices = [
+      { id: 'svc-wasp', service_key: 'bee_wasp_nest_removal', name: 'Bee / Wasp Nest Removal', billing_type: 'one_time', default_duration_minutes: 45 },
+      { id: 'svc-qpc', service_key: 'quarterly_pest_control', name: 'Quarterly Pest Control', billing_type: 'recurring', default_duration_minutes: 60 },
+    ];
+    const recurResolved = await resolveCatalogServiceForOffer(
+      null,
+      { transcription: 'Caller: I have wasps and want to get on a quarterly pest control plan.' },
+      { call_nature: 'new_lead', service_request: { service_intent: 'recurring_membership_inquiry', primary_service_category: 'pest_general', specific_service_name: 'Bee / Wasp Nest Removal' } },
+      { loadServicesFn: async () => mockServices },
+    );
+    expect(recurResolved.service_key).toBe('quarterly_pest_control');
+    const reServiceSkipped = await resolveCatalogServiceForOffer(
+      null,
+      { transcription: 'Caller: We have a lawn plan and need a free callback for chinch bugs.' },
+      { call_nature: 'existing_customer_service', service_request: { service_intent: 'follow_up_existing_service', primary_service_category: 'lawn', specific_service_name: 'One-Time Lawn Care' } },
+      { loadServicesFn: async () => mockServices },
+    );
+    expect(reServiceSkipped).toBeNull();
+    expect(resolveOfferBillingForCatalog({ id: 'svc-rs', service_key: 'lawn_re_service', billing_type: 'one_time', base_price: 120 }, call, {})).toBeNull();
 
     // Unique violation (23505) on atomic reservation skips send completely
     const sendSpy = jest.fn();
@@ -547,7 +569,7 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
     });
     expect(capBlocked).toEqual({ matched: true, booked: false, noticeSent: false, serviceId: null });
 
-    // 5. Existing open callback in the same re-service lane -> refuses duplicate free callback under lane lock
+    // 5. Covered re-service/callback options are refused on wide-net reply & post-repliedAt messages supersede choices
     const cbOffer = {
       ...offerRow,
       slot_options: [{
@@ -555,11 +577,8 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
         serviceKey: 'lawn_re_service',
         serviceType: 'Lawn Re-Service',
         isCallback: true,
-        estimatedPrice: null,
-        createInvoiceOnComplete: false,
       }],
     };
-    const cbLockOrder = [];
     const makeCbTrxDb = () => {
       const trx = (table) => {
         const q = {
@@ -587,14 +606,25 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
       env,
       deps: {
         ...baseDeps,
-        acquireOccupancyLock: async (_trx, d) => { cbLockOrder.push(`occ:${d}`); },
-        lockCustomerComms: async (_trx, cid) => { cbLockOrder.push(`cust:${cid}`); },
-        acquireReserviceLaneLock: async (_trx, cid, key) => { cbLockOrder.push(`lane:${cid}:${key}`); },
-        openCallbackExistsForLane: async () => true,
-        createScheduledService: jest.fn(() => { throw new Error('must not book duplicate callback'); }),
+        createScheduledService: jest.fn(() => { throw new Error('must not book re-service callback'); }),
       },
     });
     expect(dupCb).toEqual({ matched: false });
-    expect(cbLockOrder).toEqual(['occ:2026-12-20', 'cust:cust-99', 'lane:cust-99:lawn_re_service']);
+
+    // Competing conversation check must NOT cap at <= repliedAt (messages arriving after reply while waiting on lock supersede it)
+    const whereOps = [];
+    const compDb = () => {
+      const q = {
+        where(col, op) { whereOps.push({ col, op }); return q; },
+        whereNot() { return q; }, whereRaw() { return q; }, whereNotIn() { return q; },
+        orWhereNotIn() { return q; }, whereNull() { return q; },
+        first: () => Promise.resolve({ id: 'later-withdrawal' }),
+      };
+      return q;
+    };
+    expect(await hasNewerCompetingConversation(compDb, {
+      phoneKey: '9415550101', wavesLineLast10: '9412975749', sentAt: offerRow.sent_at, smsLogId: 'reply-1', providerMessageId: 'SM-offer',
+    })).toBe(true);
+    expect(whereOps.some((w) => w.col === 'created_at' && w.op === '<=')).toBe(false);
   });
 });
