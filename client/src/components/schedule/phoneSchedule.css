@@ -108,6 +108,7 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   overflow: hidden;
 }
 .schedule-status-ticker {
+  box-sizing: border-box;
   position: relative;
   width: 100%;
   max-width: 100%;
@@ -125,6 +126,7 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
 }
 .schedule-status-ticker:hover .schedule-status-ticker__track,
 .schedule-status-ticker:active .schedule-status-ticker__track,
+.schedule-status-ticker:focus .schedule-status-ticker__track,
 .schedule-status-ticker:focus-within .schedule-status-ticker__track,
 .schedule-status-ticker[data-paused="true"] .schedule-status-ticker__track {
   animation-play-state: paused;
@@ -147,6 +149,12 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   font-weight: 500;
   line-height: 1.25;
   color: var(--text-primary, #18181b);
+}
+.schedule-status-item--alert {
+  color: #c8312f;
+}
+.schedule-status-item--caution {
+  color: #b45309;
 }
 .schedule-status-item__icon {
   flex-shrink: 0;

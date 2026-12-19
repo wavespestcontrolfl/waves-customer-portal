@@ -135,17 +135,25 @@ export default function ScheduleStatusTicker({ weather, totals }) {
   const durationSec = Math.max(18, Math.round(items.length * 3.4));
   const pause = () => setPaused(true);
   const resume = () => setPaused(false);
+  const handleKeyDown = (event) => {
+    if (event.key !== ' ' && event.key !== 'Enter') return;
+    event.preventDefault();
+    setPaused((current) => !current);
+  };
   return (
     <div
-      className="schedule-status-ticker"
+      className="schedule-status-ticker u-focus-ring"
       data-status-ticker="true"
       data-paused={paused ? 'true' : undefined}
       role="region"
       aria-label="Day weather and route summary"
+      tabIndex={0}
       onPointerDown={pause}
       onPointerUp={resume}
       onPointerCancel={resume}
       onPointerLeave={resume}
+      onKeyDown={handleKeyDown}
+      onBlur={resume}
     >
       <div
         className="schedule-status-ticker__track"

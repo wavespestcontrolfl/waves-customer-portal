@@ -64,7 +64,7 @@ describe('ScheduleStatusTicker', () => {
     expect([...clone.querySelectorAll('.schedule-status-item')].map((el) => el.textContent)).toEqual(expectedLabels);
   });
 
-  it('pauses on pointer down and resumes on pointer up or cancel', () => {
+  it('pauses on pointer down and keyboard activation, and resumes on release or blur', () => {
     const { container } = render(
       <ScheduleStatusTicker
         weather={{ weatherTemp: 57, windSpeed: 5, rainProbability: 0, sprayStatus: 'CHECK WIND' }}
@@ -72,6 +72,7 @@ describe('ScheduleStatusTicker', () => {
       />,
     );
     const ticker = container.querySelector('[data-status-ticker="true"]');
+    expect(ticker).toHaveAttribute('tabindex', '0');
     expect(ticker).not.toHaveAttribute('data-paused');
 
     fireEvent.pointerDown(ticker);
@@ -82,6 +83,16 @@ describe('ScheduleStatusTicker', () => {
     fireEvent.pointerDown(ticker);
     expect(ticker).toHaveAttribute('data-paused', 'true');
     fireEvent.pointerCancel(ticker);
+    expect(ticker).not.toHaveAttribute('data-paused');
+
+    fireEvent.keyDown(ticker, { key: ' ' });
+    expect(ticker).toHaveAttribute('data-paused', 'true');
+    fireEvent.keyDown(ticker, { key: 'Enter' });
+    expect(ticker).not.toHaveAttribute('data-paused');
+
+    fireEvent.keyDown(ticker, { key: ' ' });
+    expect(ticker).toHaveAttribute('data-paused', 'true');
+    fireEvent.blur(ticker);
     expect(ticker).not.toHaveAttribute('data-paused');
   });
 
@@ -102,8 +113,11 @@ describe('ScheduleStatusTicker', () => {
     expect(items[3]).toHaveClass('text-alert-fg');
   });
 
-  it('disables continuous scrolling and restores horizontal swipe under prefers-reduced-motion', () => {
+  it('preserves light-mode alert/caution colors, border-box sizing, and reduced-motion swipe fallback in CSS', () => {
     const css = fs.readFileSync(path.resolve(process.cwd(), 'src/components/schedule/phoneSchedule.css'), 'utf8');
+    expect(css).toMatch(/\.schedule-status-ticker\s*\{[^}]*box-sizing:\s*border-box;/);
+    expect(css).toMatch(/\.schedule-status-item--alert\s*\{\s*color:\s*#c8312f;/);
+    expect(css).toMatch(/\.schedule-status-item--caution\s*\{\s*color:\s*#b45309;/);
     expect(css).toMatch(/@keyframes schedule-status-ticker-scroll/);
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.schedule-status-ticker__track\s*\{\s*animation:\s*none;/);
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.schedule-status-ticker__clone\s*\{\s*display:\s*none;/);
