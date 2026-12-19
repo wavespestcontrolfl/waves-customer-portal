@@ -15,13 +15,18 @@ const UUID_RE = new RegExp(UUID_PATTERN, 'i');
 
 // Day-scoped field route notices (owner 2026-12-19): hidden at read time once
 // their linked visit's ET calendar day has passed (zero database writes, never
-// marks rows read, never hides standing property notes or tomorrow's stops).
+// marks rows read, never hides standing property notes, 11 PM auto clock-out
+// disputes, or tomorrow's stops).
 const DAY_SCOPED_NOTICE_TYPES_SQL = [
   'customer_visit_photos',
   'tech_open_visit_nudge',
   'tech_clock_out_reminder',
-  'tech_auto_clock_out',
   'schedule_block_reminder',
+].map((type) => `'${type}'`).join(', ');
+
+// Written at visit completion: a visit scheduled yesterday but worked today
+// must stay visible for the rest of the completion day in ET, then hide.
+const CREATED_DAY_NOTICE_TYPES_SQL = [
   'lawn_watering_tech_note',
 ].map((type) => `'${type}'`).join(', ');
 
@@ -30,37 +35,37 @@ const ISO_TS_PATTERN = '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2
 function pastDayRouteNoticeSql(alias, today) {
   // Prefer scheduled_service_id (grouped customer_visit_photos puts the group
   // id in visit_id and the scheduled_services row id in scheduled_service_id)
-  // and service_id (lawn_watering_tech_note) before falling back to visit_id.
+  // before falling back to visit_id.
   const visitId = `CASE`
     + ` WHEN ${alias}.payload->>'scheduled_service_id' ~* '${UUID_PATTERN}' THEN (${alias}.payload->>'scheduled_service_id')::uuid`
-    + ` WHEN ${alias}.payload->>'service_id' ~* '${UUID_PATTERN}' THEN (${alias}.payload->>'service_id')::uuid`
     + ` WHEN ${alias}.payload->>'visit_id' ~* '${UUID_PATTERN}' THEN (${alias}.payload->>'visit_id')::uuid`
     + ' END';
+  const createdDayEt = `to_char(${alias}.created_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD')`;
   const fallbackDay = `CASE`
     + ` WHEN ${alias}.payload->>'scheduled_date' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN LEFT(${alias}.payload->>'scheduled_date', 10)`
     + ` WHEN ${alias}.payload->>'date' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN LEFT(${alias}.payload->>'date', 10)`
-    + ` ELSE to_char(${alias}.created_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD')`
+    + ` ELSE ${createdDayEt}`
     + ' END';
-  // Arrival-check notices belong to one specific promised arrival window;
-  // once that window's ET day passes (even if the visit was later moved to a
-  // future date), hide the old arrival card at read time. Bind ISO_TS_PATTERN
-  // so regex '?' quantifiers are never parsed by Knex as binding placeholders.
-  const trackingWindowDay = `CASE`
+  // Arrival-check notices belong to one specific promised arrival window; that
+  // promise is authoritative when present (even across uncommunicated date
+  // moves). Consult scheduled_date only when no valid promised window exists.
+  const trackingPastDay = `CASE`
     + ` WHEN ${alias}.payload->'promised_window'->>'start_at' ~ ?`
-    + ` THEN to_char((${alias}.payload->'promised_window'->>'start_at')::timestamptz AT TIME ZONE 'America/New_York', 'YYYY-MM-DD')`
-    + ` ELSE to_char(${alias}.created_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD')`
+    + ` THEN to_char((${alias}.payload->'promised_window'->>'start_at')::timestamptz AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') < ?`
+    + ` WHEN EXISTS (SELECT 1 FROM scheduled_services hv_t WHERE hv_t.id = ${visitId})`
+    + ` THEN EXISTS (SELECT 1 FROM scheduled_services hv_t WHERE hv_t.id = ${visitId}`
+    + ` AND hv_t.scheduled_date < ?::date AND NOT (hv_t.customer_pick_by IS NOT NULL AND hv_t.window_start IS NULL))`
+    + ` ELSE ${createdDayEt} < ?`
     + ' END';
   return {
-    sql: `((${alias}.type = 'follow_through_tracking' AND (`
-      + ` (${trackingWindowDay}) < ?`
-      + ` OR EXISTS (SELECT 1 FROM scheduled_services hv WHERE hv.id = ${visitId}`
-      + ` AND hv.scheduled_date < ?::date AND NOT (hv.customer_pick_by IS NOT NULL AND hv.window_start IS NULL))`
-      + `)) OR (${alias}.type IN (${DAY_SCOPED_NOTICE_TYPES_SQL}) AND (`
+    sql: `((${alias}.type = 'follow_through_tracking' AND (${trackingPastDay}))`
+      + ` OR (${alias}.type IN (${CREATED_DAY_NOTICE_TYPES_SQL}) AND ${createdDayEt} < ?)`
+      + ` OR (${alias}.type IN (${DAY_SCOPED_NOTICE_TYPES_SQL}) AND (`
       + ` EXISTS (SELECT 1 FROM scheduled_services hv WHERE hv.id = ${visitId}`
       + ` AND hv.scheduled_date < ?::date AND NOT (hv.customer_pick_by IS NOT NULL AND hv.window_start IS NULL))`
       + ` OR (NOT EXISTS (SELECT 1 FROM scheduled_services hv_any WHERE hv_any.id = ${visitId}) AND (${fallbackDay}) < ?)`
       + ')))',
-    bindings: [ISO_TS_PATTERN, today, today, today, today],
+    bindings: [ISO_TS_PATTERN, today, today, today, today, today, today],
   };
 }
 
