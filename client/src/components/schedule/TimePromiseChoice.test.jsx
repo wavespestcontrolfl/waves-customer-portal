@@ -1,7 +1,17 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
-import TimePromiseChoice from "./TimePromiseChoice";
+import TimePromiseChoice, {
+  RescheduleSlotPreview,
+  CreateTimePromiseSection,
+  moveTimePromiseBlocked,
+  rescheduleTimePromiseBlocked,
+} from "./TimePromiseChoice";
+
+vi.mock("../../lib/adminAuth", () => ({
+  getAdminAuthToken: vi.fn(() => "tok"),
+  loadStaffOfflinePass: vi.fn(() => ({ saveTimePromiseGuardEnabled: true })),
+}));
 
 vi.mock("../../utils/admin-fetch", () => ({
   adminFetch: vi.fn(),
@@ -68,8 +78,8 @@ describe("TimePromiseChoice", () => {
     });
   });
 
-  it("renders 2 options in create mode", () => {
-    adminFetch.mockResolvedValue({ enabled: true, body: "Hi Alex, booked." });
+  it("renders 2 options in create mode and surfaces disabled-template notice", async () => {
+    adminFetch.mockResolvedValue({ enabled: true, body: null, disabled: true });
     render(
       <TimePromiseChoice
         mode="create"
@@ -82,5 +92,69 @@ describe("TimePromiseChoice", () => {
     expect(screen.getByText(/Agreed time — include it & lock it/i)).toBeTruthy();
     expect(screen.getByText(/Day only — flexible window/i)).toBeTruthy();
     expect(screen.queryByText(/Don’t text/i)).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByTestId("time-promise-preview").textContent).toContain("template is disabled");
+    });
+  });
+
+  it("binds RescheduleSlotPreview to each option's exact date and window", async () => {
+    adminFetch.mockImplementation(async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      return { enabled: true, body: `Preview for ${body.date} ${body.windowStart}` };
+    });
+    const service = {
+      id: "svc-1", customerId: "cust-1", customerName: "Alex Sample",
+      serviceType: "Quarterly Pest Control", scheduledDate: "2026-12-10",
+      reminder24hOn: true, saveTimePromiseGuard: true,
+    };
+    render(
+      <>
+        <RescheduleSlotPreview service={service} notificationType="sms" customerAskedTime={false} date="2026-12-20" start="09:00" idPrefix="opt-0" />
+        <RescheduleSlotPreview service={service} notificationType="sms" customerAskedTime={false} date="2026-12-24" start="13:00" idPrefix="opt-1" />
+        <RescheduleSlotPreview service={service} notificationType="none" customerAskedTime={false} date="2026-12-24" start="13:00" idPrefix="opt-none" />
+      </>
+    );
+
+    expect(screen.queryByTestId("opt-none-preview")).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByTestId("opt-0-preview").textContent).toContain("Preview for 2026-12-20 09:00");
+      expect(screen.getByTestId("opt-1-preview").textContent).toContain("Preview for 2026-12-24 13:00");
+    });
+  });
+
+  it("exposes independent time lock when Don't text is selected, requires explicit choice when unpicked, and suppresses preview when sendSms is false", () => {
+    const onLockChange = vi.fn();
+    render(
+      <TimePromiseChoice
+        mode="move"
+        choice="none"
+        onChoice={vi.fn()}
+        lockChecked={false}
+        onLockChange={onLockChange}
+        requireSelection
+      />
+    );
+    fireEvent.click(screen.getByLabelText(/Lock this arrival window from auto-dispatch/i));
+    expect(onLockChange).toHaveBeenCalledWith(true);
+
+    expect(moveTimePromiseBlocked({ service: { saveTimePromiseGuard: true }, moveNotifyOffered: true, picked: false })).toBe(true);
+    expect(moveTimePromiseBlocked({ service: { saveTimePromiseGuard: true }, moveNotifyOffered: true, picked: true })).toBe(false);
+    expect(rescheduleTimePromiseBlocked({ service: { saveTimePromiseGuard: false }, picked: false })).toBe(false);
+
+    cleanup();
+    render(
+      <CreateTimePromiseSection
+        checked={false}
+        onChange={vi.fn()}
+        sendSms={false}
+        picked={false}
+        slot={{ date: "2026-12-22", start: "09:00", reminder24hOn: true }}
+        customer={{ first_name: "Alex" }}
+        services={[{ name: "Quarterly Pest Control" }]}
+      />
+    );
+    expect(screen.getByTestId("new-appt-time-promise-sms-off").textContent).toContain("Confirmation SMS is off");
+    expect(screen.queryByTestId("new-appt-time-promise-preview")).toBeNull();
+    expect(adminFetch).not.toHaveBeenCalled();
   });
 });

@@ -1,51 +1,88 @@
 'use strict';
 
 jest.mock('../services/sms-template-renderer', () => ({
-  renderSmsTemplate: jest.fn(async () => null),
+  renderSmsTemplate: jest.fn(async (key, vars) => {
+    if (key === 'appointment_series_rescheduled') {
+      return `Hi ${vars.first_name}, your recurring Waves visits now start ${vars.start_date}${vars.window_text}.\n\nYou'll get a reminder before each visit.`;
+    }
+    if (key === 'appointment_rescheduled') {
+      return `Hi ${vars.first_name}, your ${vars.service_type} with Waves is now ${vars.day}, ${vars.date}, ${vars.window}.\n\n${vars.different_time_line}`;
+    }
+    return null;
+  }),
 }));
 
 jest.mock('../services/day-only-move-notice', () => ({
   DAY_RESCHEDULED_KEY: 'appointment_rescheduled_day_v1',
-  renderDayRow: jest.fn(async () => null),
+  DAY_SERIES_KEYS: {
+    appointment_series_rescheduled: 'appointment_series_rescheduled_day_v1',
+    appointment_recurring_placement_confirmed: 'appointment_recurring_placement_confirmed_day_v1',
+  },
+  renderDayRow: jest.fn(async (key, vars) => {
+    if (key === 'appointment_series_rescheduled_day_v1') {
+      return `Hi ${vars.first_name}, your recurring Waves visits now start ${vars.start_date}.\n\nWe'll text the arrival window the day before each visit.`;
+    }
+    if (key === 'appointment_rescheduled_day_v1') {
+      return `Hi ${vars.first_name}, your Waves ${vars.service_type} is now ${vars.day}, ${vars.date}. We'll text your arrival window the day before.\n\n${vars.different_time_line}`;
+    }
+    return null;
+  }),
 }));
 
+jest.mock('../services/reschedule-link', () => ({
+  buildRescheduleLink: jest.fn(async () => ({ url: 'https://portal.wavespestcontrol.com/r/abc' })),
+  smsLineFor: (url) => (url ? `Reschedule here: ${url}\n\n` : ''),
+  dayOnlyLineFor: (url) => (url ? `Need a different day or a set time? ${url}\n\n` : 'Need a different day or a set time? Reply here or call.\n\n'),
+  RESCHEDULED_REPLY_LINE: 'Need a different time? Reply here.',
+}));
+
+jest.mock('../services/appointment-reminders', () => ({
+  smsServiceLabelStored: jest.fn((v) => v),
+  renderConfirmationBody: jest.fn(async ({ firstName, serviceLabel, day, date, dayOnly, ladder, previewOverrides }) => {
+    if (ladder) {
+      ladder.templateKey = dayOnly ? 'appointment_confirmation_day_v2' : 'appointment_confirmation_v2';
+      if (dayOnly) ladder.dayOnly = true;
+    }
+    if (dayOnly) {
+      return `Hi ${firstName}, your Waves ${serviceLabel} is booked for ${day}, ${date}. We'll text your arrival window the day before.\n\n${previewOverrides.appointmentLine}`;
+    }
+    return `Hi ${firstName}, your Waves ${serviceLabel} is booked for ${day}, ${date}, ${previewOverrides.window}.\n\n${previewOverrides.appointmentLine}`;
+  }),
+}));
+
+const { renderSmsTemplate } = require('../services/sms-template-renderer');
+const { renderDayRow } = require('../services/day-only-move-notice');
+const { buildRescheduleLink } = require('../services/reschedule-link');
+const AppointmentReminders = require('../services/appointment-reminders');
 const {
-  renderSeriesMoveCopy,
+  applyGuardedSeriesCopy,
   buildSaveSmsPreview,
   dedupeStrandedSeriesConfirmations,
+  recoverStrandedConfirmations,
 } = require('../services/save-sms-preview');
 
-function makeSeriesConn(scheduledRows, confirmedRows = []) {
+function makeSeriesConn(scheduledRows, { stampedBatches = [] } = {}) {
   return (table) => {
     const clean = String(table).split(/\s+/)[0];
-    if (clean === 'scheduled_services' && !String(table).includes(' as ')) {
-      return {
-        whereIn: () => ({
-          select: async () => scheduledRows,
-        }),
-        where: () => ({
-          first: async () => scheduledRows[0] || null,
-        }),
-      };
-    }
     if (clean === 'scheduled_services') {
       return {
-        join: () => ({
+        whereIn: () => ({ select: async () => scheduledRows }),
+        where: () => ({ first: async () => scheduledRows[0] || null }),
+      };
+    }
+    if (clean === 'appointment_reminders') {
+      return {
+        whereIn: (_col, ids) => ({
           where: () => ({
-            where: () => ({
-              where: () => ({
-                select: async () => confirmedRows,
-              }),
-            }),
+            update: async (patch) => {
+              stampedBatches.push({ ids, patch });
+              return ids.length;
+            },
           }),
         }),
       };
     }
-    return {
-      where: () => ({
-        first: async () => null,
-      }),
-    };
+    return { where: () => ({ first: async () => null }) };
   };
 }
 
@@ -53,87 +90,85 @@ describe('save-sms-preview & GATE_SAVE_TIME_PROMISE_GUARD', () => {
   const prevGate = process.env.GATE_SAVE_TIME_PROMISE_GUARD;
 
   afterEach(() => {
+    jest.clearAllMocks();
     if (prevGate === undefined) delete process.env.GATE_SAVE_TIME_PROMISE_GUARD;
     else process.env.GATE_SAVE_TIME_PROMISE_GUARD = prevGate;
   });
 
-  test('gate OFF returns null for renderSeriesMoveCopy (byte-identical fallback)', () => {
+  test('applyGuardedSeriesCopy preserves gate-OFF fallback, custom edits, and placement notices', () => {
+    const seeded = "Hi Alex, your recurring Waves visits now start Sunday, Dec 20.\n\nWe'll text the arrival window the day before each visit.";
     delete process.env.GATE_SAVE_TIME_PROMISE_GUARD;
-    expect(renderSeriesMoveCopy({
-      firstName: 'Alex',
-      displayDate: 'Sunday, Dec 20',
-      windowText: ', 1:00 PM - 3:00 PM',
-      dayOnly: false,
-      isPlacement: false,
-    })).toBeNull();
+    expect(applyGuardedSeriesCopy(seeded, 'appointment_series_rescheduled')).toBe(seeded);
+
+    process.env.GATE_SAVE_TIME_PROMISE_GUARD = 'true';
+    const updated = applyGuardedSeriesCopy(seeded, 'appointment_series_rescheduled');
+    expect(updated).toContain('your next Waves visit is now Sunday, Dec 20.');
+    expect(updated).toContain("We'll text your arrival window the day before each visit.");
+    expect(updated).not.toContain('now start');
+
+    const custom = 'Hi Alex, custom recurring notice for Sunday, Dec 20.';
+    expect(applyGuardedSeriesCopy(custom, 'appointment_series_rescheduled')).toBe(custom);
+    expect(applyGuardedSeriesCopy(seeded, 'appointment_recurring_placement_confirmed')).toBe(seeded);
   });
 
-  test('gate ON renders clearer recurring-move copy for agreed time and day-only (GSM-7, Waves only)', () => {
+  test('buildSaveSmsPreview uses audit:false, live reschedule-link helpers, and honors disabled templates', async () => {
     process.env.GATE_SAVE_TIME_PROMISE_GUARD = 'true';
-    const agreed = renderSeriesMoveCopy({
-      firstName: 'Alex',
-      displayDate: 'Sunday, Dec 20',
-      windowText: ', 1:00 PM - 3:00 PM',
-      dayOnly: false,
-      isPlacement: false,
-    });
-    expect(agreed).toContain('your next Waves visit is now Sunday, Dec 20, 1:00 PM - 3:00 PM.');
-    expect(agreed).not.toContain('now start');
-    expect(agreed).not.toContain('Waves Pest Control');
-
-    const dayOnly = renderSeriesMoveCopy({
-      firstName: 'Alex',
-      displayDate: 'Sunday, Dec 20',
-      windowText: '',
-      dayOnly: true,
-      isPlacement: false,
-    });
-    expect(dayOnly).toContain('your next Waves visit is now Sunday, Dec 20.');
-    expect(dayOnly).toContain("We'll text your arrival window the day before each visit.");
-
-    // Placement notice stays on its own template
-    expect(renderSeriesMoveCopy({
-      firstName: 'Alex',
-      displayDate: 'Sunday, Dec 20',
-      isPlacement: true,
-    })).toBeNull();
-  });
-
-  test('buildSaveSmsPreview renders agreed_time with window and locksTime=true vs day_only', async () => {
-    process.env.GATE_SAVE_TIME_PROMISE_GUARD = 'true';
-    const now = new Date('2026-12-18T22:22:00Z'); // Fri Dec 18 5:22 PM ET
+    const now = new Date('2026-12-18T22:22:00Z');
     const agreed = await buildSaveSmsPreview(null, {
-      kind: 'series_move',
-      firstName: 'Alex',
-      serviceType: 'Quarterly Pest Control Service',
-      date: '2026-12-20',
-      originalDate: '2026-12-10',
-      windowStart: '13:00',
-      timePromiseMode: 'agreed_time',
-      reminder24hOn: true,
+      kind: 'series_move', firstName: 'Alex', serviceType: 'Quarterly Pest Control Service',
+      date: '2026-12-20', originalDate: '2026-12-10', windowStart: '13:00',
+      timePromiseMode: 'agreed_time', reminder24hOn: true,
     }, now);
 
     expect(agreed.dayOnly).toBe(false);
     expect(agreed.locksTime).toBe(true);
-    expect(agreed.body).toContain('Sunday, Dec 20, 1:00 PM - 3:00 PM');
+    expect(agreed.body).toContain('your next Waves visit is now Sunday, Dec 20, 1:00 PM - 3:00 PM');
+    expect(renderSmsTemplate).toHaveBeenCalledWith(
+      'appointment_series_rescheduled', expect.any(Object), expect.any(Object), { audit: false },
+    );
 
-    const dayOnly = await buildSaveSmsPreview(null, {
-      kind: 'series_move',
-      firstName: 'Alex',
-      serviceType: 'Quarterly Pest Control Service',
-      date: '2026-12-20',
-      originalDate: '2026-12-10',
-      windowStart: '13:00',
-      timePromiseMode: 'day_only',
-      reminder24hOn: true,
+    // Single move with reply-only link fallback (buildRescheduleLink returns null URL)
+    buildRescheduleLink.mockResolvedValueOnce({ url: null });
+    const singleReplyOnly = await buildSaveSmsPreview(null, {
+      kind: 'move', serviceId: 'svc-1', firstName: 'Alex', serviceType: 'Quarterly Pest Control Service',
+      date: '2026-12-20', originalDate: '2026-12-10', windowStart: '13:00',
+      timePromiseMode: 'agreed_time', reminder24hOn: true,
     }, now);
+    expect(singleReplyOnly.body).toContain('Need a different time? Reply here.');
 
-    expect(dayOnly.dayOnly).toBe(true);
-    expect(dayOnly.locksTime).toBe(false);
-    expect(dayOnly.body).toContain("We'll text your arrival window the day before each visit.");
+    // Disabled templates must NOT invent fallback copy
+    renderDayRow.mockResolvedValueOnce(null);
+    renderSmsTemplate.mockResolvedValueOnce(null);
+    const disabled = await buildSaveSmsPreview(null, {
+      kind: 'series_move', firstName: 'Alex', serviceType: 'Quarterly Pest Control Service',
+      date: '2026-12-20', originalDate: '2026-12-10', windowStart: '13:00',
+      timePromiseMode: 'day_only', reminder24hOn: true,
+    }, now);
+    expect(disabled.disabled).toBe(true);
+    expect(disabled.body).toBeNull();
   });
 
-  test('dedupeStrandedSeriesConfirmations prevents recurring multi-visit confirmation bursts when gate ON', async () => {
+  test('buildSaveSmsPreview for create delegates to AppointmentReminders.renderConfirmationBody with read-only previewOverrides', async () => {
+    process.env.GATE_SAVE_TIME_PROMISE_GUARD = 'true';
+    const now = new Date('2026-12-18T22:22:00Z');
+    const res = await buildSaveSmsPreview(null, {
+      kind: 'create', firstName: 'Alex', serviceType: 'Quarterly Pest Control Service',
+      date: '2026-12-22', windowStart: '10:00', timePromiseMode: 'day_only', reminder24hOn: true,
+    }, now);
+    expect(AppointmentReminders.renderConfirmationBody).toHaveBeenCalledWith(expect.objectContaining({
+      scheduledServiceId: null,
+      dayOnly: true,
+      time: '10:00 AM',
+      rescheduleLine: 'Reschedule here: portal.wavespestcontrol.com/l/your-link\n\n',
+      previewOverrides: expect.objectContaining({
+        appointmentLine: expect.stringContaining('portal.wavespestcontrol.com/l/your-link'),
+      }),
+    }));
+    expect(res.templateKey).toBe('appointment_confirmation_day_v2');
+    expect(res.dayOnly).toBe(true);
+  });
+
+  test('dedupeStrandedSeriesConfirmations suppresses sibling bursts ONLY after winner actually delivers (never suppresses single stranded parent)', async () => {
     process.env.GATE_SAVE_TIME_PROMISE_GUARD = 'true';
     const rows = [
       { id: 'svc-dec', is_recurring: true, recurring_parent_id: null, scheduled_date: '2026-12-08' },
@@ -141,33 +176,33 @@ describe('save-sms-preview & GATE_SAVE_TIME_PROMISE_GUARD', () => {
       { id: 'svc-jun', is_recurring: true, recurring_parent_id: 'svc-dec', scheduled_date: '2027-06-08' },
       { id: 'svc-one', is_recurring: false, recurring_parent_id: null, scheduled_date: '2026-12-12' },
     ];
-    const conn = makeSeriesConn(rows, []);
-    const res = await dedupeStrandedSeriesConfirmations(
-      conn,
-      ['svc-mar', 'svc-dec', 'svc-jun', 'svc-one'],
-      new Date('2026-12-01T21:45:00Z'),
-    );
-    expect(res.toSendIds).toEqual(expect.arrayContaining(['svc-dec', 'svc-one']));
-    expect(res.toSendIds).toHaveLength(2);
-    expect(res.toStampOnlyIds).toEqual(expect.arrayContaining(['svc-mar', 'svc-jun']));
-    expect(res.toStampOnlyIds).toHaveLength(2);
-  });
+    const now = new Date('2026-12-01T21:45:00Z');
+    const logger = { info: jest.fn(), error: jest.fn() };
 
-  test('dedupeStrandedSeriesConfirmations suppresses all stranded siblings when series already confirmed', async () => {
-    process.env.GATE_SAVE_TIME_PROMISE_GUARD = 'true';
-    const rows = [
-      { id: 'svc-mar', is_recurring: true, recurring_parent_id: 'svc-dec', scheduled_date: '2027-03-09' },
-      { id: 'svc-jun', is_recurring: true, recurring_parent_id: 'svc-dec', scheduled_date: '2027-06-08' },
-    ];
-    const conn = makeSeriesConn(rows, [{ id: 'svc-dec', recurring_parent_id: null }]);
-    const res = await dedupeStrandedSeriesConfirmations(conn, ['svc-mar', 'svc-jun'], new Date('2026-12-01T21:45:00Z'));
-    expect(res.toSendIds).toEqual([]);
-    expect(res.toStampOnlyIds).toEqual(['svc-mar', 'svc-jun']);
-  });
+    // 1. Single stranded parent (e.g., children had sendConfirmation:false) MUST ALWAYS send
+    const lone = await dedupeStrandedSeriesConfirmations(makeSeriesConn([rows[0]]), ['svc-dec'], now);
+    expect(lone.toSendIds).toEqual(['svc-dec']);
+    expect(lone.toStampOnlyIds).toEqual([]);
 
-  test('dedupeStrandedSeriesConfirmations is a no-op when gate OFF', async () => {
+    // 2. Quiet hours / move hold / failed delivery: sendConfirmationFn returns false -> siblings MUST stay pending
+    const quietStamps = [];
+    const quietSend = jest.fn(async () => false);
+    await recoverStrandedConfirmations(makeSeriesConn(rows, { stampedBatches: quietStamps }), ['svc-mar', 'svc-dec', 'svc-jun', 'svc-one'], now, quietSend, logger);
+    expect(quietSend).toHaveBeenCalledTimes(2);
+    expect(quietStamps).toEqual([]);
+
+    // 3. Daytime delivery succeeds (sendConfirmationFn returns true) -> batch siblings ARE suppressed
+    const sentStamps = [];
+    const realSend = jest.fn(async () => true);
+    await recoverStrandedConfirmations(makeSeriesConn(rows, { stampedBatches: sentStamps }), ['svc-mar', 'svc-dec', 'svc-jun', 'svc-one'], now, realSend, logger);
+    expect(realSend).toHaveBeenCalledTimes(2);
+    expect(sentStamps).toHaveLength(1);
+    expect(sentStamps[0].ids).toEqual(['svc-mar', 'svc-jun']);
+
+    // 4. Gate OFF is a no-op
     delete process.env.GATE_SAVE_TIME_PROMISE_GUARD;
-    const res = await dedupeStrandedSeriesConfirmations(null, ['a', 'b']);
-    expect(res).toEqual({ toSendIds: ['a', 'b'], toStampOnlyIds: [] });
+    const off = await dedupeStrandedSeriesConfirmations(null, ['a', 'b']);
+    expect(off.toSendIds).toEqual(['a', 'b']);
+    expect(off.toStampOnlyIds).toEqual([]);
   });
 });
