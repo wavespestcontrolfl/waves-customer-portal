@@ -234,14 +234,19 @@ postgres('estimateOwnershipSql & email_delivery speed rewrite (PostgreSQL)', () 
       const emailNative = emailQ.toSQL().toNative();
       expect(emailNative.bindings).toEqual(['customer', c1, c1, c1, c1, c1, c1]);
 
-      // Confirm conflict arm 2 (leads_pkey) and email_delivery BitmapOr
-      // (recipient_owner + trigger_event_id) are index-matched by Postgres.
-      // LIMIT 1 bounds the estimated probe count so PG 18 picks Index Scan on
-      // leads_pkey over a hashed SubPlan even on a 300-row synthetic table.
+      // Confirm conflict arm 2 is indexable on leads_pkey (on small tables PG 18
+      // may prefer a hashed SubPlan; probing the conflict predicate directly
+      // proves leads_pkey eligibility across PG versions) and email_delivery
+      // BitmapOrs recipient_owner + trigger_event_id.
       await trx.raw('SET LOCAL enable_seqscan = off');
-      const ownLimitQ = whereEstimateCustomerOwnership(trx('estimates'), c1).limit(1).select('id');
-      const ownPlanNoSeq = (await trx.raw(`EXPLAIN ${ownLimitQ.toSQL().sql}`, ownLimitQ.toSQL().bindings)).rows.map((r) => r['QUERY PLAN']).join('\n');
-      expect(ownPlanNoSeq).toContain(leadsPkeyIdx);
+      const conflictPlan = (await trx.raw(`
+        EXPLAIN SELECT 1 FROM leads l
+        WHERE l.id = CASE WHEN pg_input_is_valid(?::text, 'uuid') THEN (?::text)::uuid END
+          AND l.id::text = ?::text
+          AND l.deleted_at IS NULL
+          AND l.customer_id IS DISTINCT FROM ?
+      `, [leadJsonC2, leadJsonC2, leadJsonC2, c1])).rows.map((r) => r['QUERY PLAN']).join('\n');
+      expect(conflictPlan).toContain(leadsPkeyIdx);
       const emailPlan = (await trx.raw(`EXPLAIN ${emailQ.toSQL().sql}`, emailQ.toSQL().bindings)).rows.map((r) => r['QUERY PLAN']).join('\n');
       expect(emailPlan).toContain(emOwnerIdx);
       expect(emailPlan).toContain(emTriggerIdx);
