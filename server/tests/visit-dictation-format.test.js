@@ -9,10 +9,10 @@ describe('visit-dictation-format', () => {
   });
 
   test('returns rawText for Undo when verified record name respelling changes the visit note', () => {
-    const raw = 'Spoke with Sarah at the side gate before treating perimeter.';
+    const raw = 'Hi Sarah, treated the side gate and perimeter.';
     const out = formatVisitNoteTranscript(raw, { recordName: { firstName: 'Sara', lastName: 'Sample' } });
     expect(out.cleaned).toBe(true);
-    expect(out.payload.text).toBe('Spoke with Sara at the side gate before treating perimeter.');
+    expect(out.payload.text).toBe('Hi Sara, treated the side gate and perimeter.');
     expect(out.payload.cleaned).toBe(true);
     expect(out.payload.rawText).toBe(raw);
   });
