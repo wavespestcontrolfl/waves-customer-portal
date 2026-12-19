@@ -216,6 +216,34 @@ router.get('/send-time-preview', adminAuthenticate, requireTechOrAdmin, technici
 
 router.use(adminAuthenticate, requireAdmin);
 
+function parseAiRewriteBody(body = {}) {
+  const str = (v) => (typeof v === 'string' ? v : '');
+  const d = body.delayDays === '' || body.delayDays == null ? 0 : Number(body.delayDays);
+  return {
+    cue: body.cue,
+    firstName: str(body.firstName),
+    techName: str(body.techName),
+    serviceName: str(body.serviceName),
+    closing: str(body.closing),
+    delayDays: Number.isInteger(d) && d >= 0 && d <= 30 ? d : 0,
+  };
+}
+
+// POST /api/admin/reviews/compose-ai-options — 1-call 5-option AI middle-line
+// rewrite for Wrap-up review asks (GATE_VISIT_FOLLOWUP_AI_REWRITE, admin-only).
+router.post('/compose-ai-options', async (req, res, next) => {
+  try {
+    if (!require('../config/feature-gates').visitFollowupAiRewriteLive()) {
+      return res.status(404).json({ enabled: false, error: 'AI review rewrite is disabled.' });
+    }
+    const result = await require('../services/review-wrapup-ai').generateReviewMiddleOptions(parseAiRewriteBody(req.body || {}));
+    return res.json({ enabled: true, ...result });
+  } catch (err) {
+    if (err?.statusCode) return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    return next(err);
+  }
+});
+
 // GET /api/admin/reviews — all reviews with filters
 router.get('/', async (req, res, next) => {
   try {
@@ -1659,6 +1687,38 @@ router.get('/competitors/:id/history', async (req, res, next) => {
       .orderBy('snapshot_date', 'asc')
       .select('snapshot_date', 'rating', 'review_count');
     res.json({ history: rows });
+  } catch (err) { next(err); }
+});
+
+// =========================================================================
+// 1-TAP PRAISE CARDS (GATE_REVIEW_PRAISE_CARD, admin-only, dark by default)
+// =========================================================================
+
+router.get('/praise-cards', async (req, res, next) => {
+  try {
+    if (!require('../config/feature-gates').reviewPraiseCardLive?.()) return res.json({ enabled: false, cards: [] });
+    const cards = await require('../services/review-praise-card').listOpenPraiseCards({ db, customerId: String(req.query.customerId || '').trim() });
+    res.json({ enabled: true, cards });
+  } catch (err) { next(err); }
+});
+
+router.post('/praise-cards/:alertId/approve', async (req, res, next) => {
+  try {
+    if (!require('../config/feature-gates').reviewPraiseCardLive?.()) return res.status(404).json({ error: 'Praise cards are not enabled.' });
+    const result = await require('../services/review-praise-card').approvePraiseCard({
+      db, alertId: req.params.alertId, templateId: req.body?.templateId, body: req.body?.body,
+    });
+    if (result.error) return res.status(result.statusCode).json({ error: result.error });
+    res.json(result.payload);
+  } catch (err) { next(err); }
+});
+
+router.post('/praise-cards/:alertId/dismiss', async (req, res, next) => {
+  try {
+    if (!require('../config/feature-gates').reviewPraiseCardLive?.()) return res.status(404).json({ error: 'Praise cards are not enabled.' });
+    const updated = await require('../services/admin-alert-episodes').closeAdminAlertIds(db, [req.params.alertId], 'praise_dismissed', { resolution: 'praise_dismissed' });
+    if (!updated) return res.status(404).json({ error: 'Praise card is no longer open.' });
+    res.json({ ok: true, dismissed: true, alertId: req.params.alertId });
   } catch (err) { next(err); }
 });
 

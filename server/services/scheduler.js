@@ -716,6 +716,42 @@ async function claimDueScheduledEstimates(now) {
   return result.rows || [];
 }
 
+function retimeUnstartedScheduleReviews(rawData, oldIso, nextIso) {
+  const data = typeof rawData === 'string' ? JSON.parse(rawData) : (rawData && typeof rawData === 'object' ? { ...rawData } : {});
+  const attempts = Array.isArray(data.manualSendAttempts) ? data.manualSendAttempts : [];
+  let matched = false;
+  const nextAttempts = attempts.map((entry) => {
+    if (entry?.scheduleReview?.scheduledAt !== oldIso) return entry;
+    if (entry.startedAt || entry.result) return null;
+    matched = true;
+    return { ...entry, scheduleReview: { ...entry.scheduleReview, originalScheduledAt: entry.scheduleReview.originalScheduledAt || oldIso, scheduledAt: nextIso } };
+  });
+  return matched && !nextAttempts.includes(null) ? JSON.stringify({ ...data, manualSendAttempts: nextAttempts }) : null;
+}
+function stampDeferredOriginMeta(rawData, oldIso) {
+  const data = typeof rawData === 'string' ? JSON.parse(rawData) : (rawData && typeof rawData === 'object' ? { ...rawData } : {});
+  const meta = data.yardFindingScheduleMeta && typeof data.yardFindingScheduleMeta === 'object' ? { ...data.yardFindingScheduleMeta } : {};
+  return JSON.stringify({ ...data, yardFindingScheduleMeta: { ...meta, originalScheduledAt: meta.originalScheduledAt || oldIso } });
+}
+async function deferScheduledEstimateSend(est, err, reviewedSchedule) {
+  if (!(err?.deferTo instanceof Date) || Number.isNaN(err.deferTo.getTime())) return false;
+  const [oldIso, nextIso] = [est?.scheduled_at ? new Date(est.scheduled_at).toISOString() : null, err.deferTo.toISOString()];
+  return db.transaction(async (trx) => {
+    const locked = await trx('estimates').where({ id: est.id, status: 'sending' }).forUpdate().first('id', 'scheduled_send_attempts', 'estimate_data');
+    if (!locked) return false;
+    const nextData = reviewedSchedule
+      ? retimeUnstartedScheduleReviews(locked.estimate_data, oldIso, nextIso)
+      : (oldIso ? stampDeferredOriginMeta(locked.estimate_data, oldIso) : undefined);
+    if (reviewedSchedule && !nextData) return false;
+    logger.info(`Scheduled estimate ${est.id} deferred to ${nextIso}: ${err.message}`);
+    await trx('estimates').where({ id: est.id, status: 'sending' }).update({
+      status: 'scheduled', scheduled_at: err.deferTo, ...(nextData ? { estimate_data: nextData } : {}),
+      scheduled_send_attempts: Math.max(0, Number(locked.scheduled_send_attempts || 1) - 1), last_send_error: null, updated_at: trx.fn.now(),
+    });
+    return true;
+  });
+}
+
 async function markScheduledEstimateSendFailure(est, errorMessage, { retry = false, now = new Date() } = {}) {
   const attempts = Number(est.scheduled_send_attempts || 0);
   const shouldRetry = retry && attempts < SCHEDULED_ESTIMATE_MAX_ATTEMPTS;
@@ -7827,7 +7863,7 @@ function initScheduledJobs() {
           // the attempts ran out; parked as send_failed with no due time it
           // is inert, as the sibling release leaves a held row (pre-push
           // codex P1 on #3750; codex r18 P2 on #3804).
-          const deterministicRefusal = !!(e && ['CLIENT_FALLBACK_PRICING', 'PRICING_AUTHORITY_NOT_SERVER', 'REPRICE_PENDING', 'ESTIMATE_REVIEW_STALE', 'SEND_OUTCOME_UNCERTAIN', 'BID_VALIDITY_EXPIRED', 'LEGACY_AUTOFILL_PRICE', 'PALM_COUNT_REQUIRED', 'PALM_COUNT_MISMATCH'].includes(e.code));
+          const deterministicRefusal = !!(e && ['CLIENT_FALLBACK_PRICING', 'PRICING_AUTHORITY_NOT_SERVER', 'REPRICE_PENDING', 'ESTIMATE_REVIEW_STALE', 'SEND_OUTCOME_UNCERTAIN', 'BID_VALIDITY_EXPIRED', 'LEGACY_AUTOFILL_PRICE', 'PALM_COUNT_REQUIRED', 'PALM_COUNT_MISMATCH', 'YARD_FINDING_STALE_SCHEDULE', 'YARD_FINDING_VISIT_NOT_COMPLETED', 'YARD_FINDING_CUSTOMER_INACTIVE', 'YARD_FINDING_ALREADY_OWNED', 'YARD_FINDING_OWNERSHIP_UNAVAILABLE', 'YARD_FINDING_PROPERTY_MISMATCH', 'YARD_FINDING_GATE_OFF', 'YARD_FINDING_DEFERRED_WINDOW', 'YARD_FINDING_GROUPED_UNSUPPORTED'].includes(e.code));
           // A reviewed attempt cannot be retimed: its receipt and pinned
           // offer belong to the original schedule. Even a bookkeeping throw
           // can follow provider acceptance, so stop for explicit staff review.
@@ -7835,7 +7871,7 @@ function initScheduledJobs() {
           try { if (typeof sendData === 'string') sendData = JSON.parse(sendData); } catch { sendData = null; }
           const scheduledAt = est.scheduled_at ? new Date(est.scheduled_at).toISOString() : null;
           const reviewedSchedule = scheduledAt && (sendData?.manualSendAttempts || []).some((entry) => entry.scheduleReview?.scheduledAt === scheduledAt);
-          await markScheduledEstimateSendFailure(est, e.message, { retry: !deterministicRefusal && !reviewedSchedule, now });
+          if (!(await deferScheduledEstimateSend(est, e, reviewedSchedule))) await markScheduledEstimateSendFailure(est, e.message, { retry: !deterministicRefusal && !reviewedSchedule, now });
         }
       }
       logger.info(`Scheduled estimates processed: ${scheduled.length}`);

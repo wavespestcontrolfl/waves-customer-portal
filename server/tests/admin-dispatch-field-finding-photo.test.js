@@ -111,4 +111,29 @@ describe('POST /api/admin/dispatch/:serviceId/field-finding-photo', () => {
     });
     expect(resOk.body.photoKey).toBeUndefined();
   });
+
+  test('pilot/off mode restricts yard-finding photo upload to admins (403 for technician), true mode opens to technicians', async () => {
+    const prevPhotoGate = process.env.GATE_FIELD_FINDING_ESTIMATE_PHOTOS;
+    try {
+      const handler = routeLayer().route.stack[3].handle;
+      const techReq = { params: { serviceId: 'visit-1' }, techRole: 'technician', technicianId: 'tech-1', file: { buffer: Buffer.from('jpg') } };
+      mockDbCurrent = dbWithVisit({ id: 'visit-1', status: 'in_progress' });
+      uploadFieldFindingPhotoBuffer.mockResolvedValue({ photoId: '11111111-2222-4333-8444-555555555555', photoKey: 'k', photoUrl: 'https://signed.example/yard.jpg' });
+
+      process.env.GATE_FIELD_FINDING_ESTIMATE_PHOTOS = 'pilot';
+      const resPilot = makeRes();
+      await handler(techReq, resPilot);
+      expect(resPilot.statusCode).toBe(403);
+      expect(uploadFieldFindingPhotoBuffer).not.toHaveBeenCalled();
+
+      process.env.GATE_FIELD_FINDING_ESTIMATE_PHOTOS = 'true';
+      const resTrue = makeRes();
+      await handler(techReq, resTrue);
+      expect(resTrue.statusCode).toBe(200);
+      expect(uploadFieldFindingPhotoBuffer).toHaveBeenCalledTimes(1);
+    } finally {
+      if (prevPhotoGate === undefined) delete process.env.GATE_FIELD_FINDING_ESTIMATE_PHOTOS;
+      else process.env.GATE_FIELD_FINDING_ESTIMATE_PHOTOS = prevPhotoGate;
+    }
+  });
 });

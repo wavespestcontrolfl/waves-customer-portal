@@ -584,7 +584,9 @@ function leadSmsHandoffAllowed(input) {
 }
 
 function isLeadDripOrBookingHandoff(input, providerPreSendCheck) {
-  if (input.audience !== 'lead' || typeof providerPreSendCheck !== 'function') return false;
+  if (typeof providerPreSendCheck !== 'function') return false;
+  if (input.audience === 'customer' && input.purpose === 'marketing' && input.entryPoint === 'yard_finding_estimate_send') return true;
+  if (input.audience !== 'lead') return false;
   return (input.purpose === 'missed_call_followup' && input.entryPoint === 'call_booking_link_text')
     || (input.purpose === 'lead_promotional_followup'
       && (input.entryPoint === 'new_lead_phone_sms_drip' || input.entryPoint === 'call_followup_autopilot'));

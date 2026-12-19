@@ -18,7 +18,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 
-const ESTIMATE_SMS_TEMPLATE_TYPES = ['estimate_sent', 'estimate_updated', 'estimate_sent_move'];
+const ESTIMATE_SMS_TEMPLATE_TYPES = ['estimate_sent', 'estimate_updated', 'estimate_sent_move', 'estimate_sent_yard_finding', 'estimate_sent_yard_finding_photo'];
 const FAILED_SMS_STATUSES = ['failed', 'undelivered', 'blocked', 'canceled', 'cancelled'];
 const VALID_SLUG_RE = /^EST-(?:\d{4}-\d{3,6}|[A-Z0-9]{4,12})$/;
 

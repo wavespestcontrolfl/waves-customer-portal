@@ -1247,6 +1247,8 @@ const UNREGISTERED_INTERNAL_KEYS = Object.freeze({
   reviewCustomNote: 'Admin-authored custom middle sentence for the post-visit review SMS (GATE_VISIT_FOLLOWUP_COMPOSER).',
   reviewDelayDays: 'Admin-selected wait days (0-30) for the post-visit review SMS (GATE_VISIT_FOLLOWUP_COMPOSER).',
   reviewSendAt: 'Computed ISO send instant for a delayed custom review SMS, preserved across paid-invoice and packet deferral (GATE_VISIT_FOLLOWUP_COMPOSER).',
+  reviewChannel: 'Admin-selected review ask channel (sms or email), preserved across paid-invoice and packet deferral (GATE_VISIT_FOLLOWUP_AI_REWRITE).',
+  reviewFollowupCount: 'Admin-selected total review follow-up reminder count (0-2), preserved across paid-invoice and packet deferral (GATE_VISIT_FOLLOWUP_AI_REWRITE).',
   customerRequestedReview: 'Review-ask scheduling bookkeeping (who asked, when, where) — carried through paid-invoice deferral, never itself a report claim.',
   reviewFirstAskLock: 'Review-ask audit marker (first review ask): a never-asked customer\'s "no ask" kept on, or turned off with the "Complaint on site" reason or (GATE_REVIEW_ALREADY_REVIEWED) the "Already left a review" reason, which also marks the customer reviewed; read back by a committed retry and the visit-closeout packet, never a report claim.',
   incompleteReason: 'Internal completion-state bookkeeping (why a visit is marked incomplete), not a customer-facing fact.',
