@@ -1,6 +1,7 @@
 import { ArrowRight, BookMarked, BookOpen, Camera, ChevronRight, ClipboardList, CloudRain, FileText, Leaf, MapPin, Navigation, RefreshCw, Truck, Wrench } from 'lucide-react';
 import { onSiteStopsOf, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopPropertyAlerts, stopStatusLabel, stopSummaryLabel, stopWindow, stopHasCustomerSentPhotos } from './routeStops';
-import { directionsHref } from '../../lib/directionsHref';
+import { stopDirectionsHref } from '../../lib/directionsHref';
+import GateNavigationPanel from '../../components/tech/GateNavigationPanel';
 import { formatETTime } from '../../lib/timezone';
 import { interleaveWithReminders, techStopMinutes } from '../../components/schedule/inlineReminders';
 import { TechRouteReminderCard } from '../../components/schedule/InlineReminderCard';
@@ -24,7 +25,21 @@ function stopOpenBalanceAmount(stop) {
   return max;
 }
 
-function StopCard({ stop, onOpen, disabled, featured = false, index, gaps }) {
+function isSameCommunityAsPrevious(stops, stop) {
+  const nbId = stop?.primary?.gateGuidance?.neighborhoodId;
+  if (!nbId || !Array.isArray(stops)) return false;
+  const visited = stops.filter((s) => s.key !== stop.key && s.services.some((r) => r.status === 'completed' || r.status === 'on_site'));
+  const last = visited[visited.length - 1];
+  return Boolean(last && last.primary?.gateGuidance?.neighborhoodId === nbId);
+}
+
+function StopNavigationAction({ service, sameCommunity }) {
+  if (service.gateGuidance) return <GateNavigationPanel key={service.id} service={service} sameCommunity={Boolean(sameCommunity)} />;
+  if (!service.address) return null;
+  return <a className="tf-button" href={stopDirectionsHref(service)} target="_blank" rel="noopener noreferrer"><Navigation aria-hidden="true" />Directions</a>;
+}
+
+function StopCard({ stop, onOpen, disabled, featured = false, index, gaps, sameCommunity }) {
   const service = stop.primary;
   const name = service.customerName || service.customer_name || 'Customer';
   const active = stop.services.some((row) => ['on_site', 'en_route'].includes(row.status));
@@ -65,7 +80,7 @@ function StopCard({ stop, onOpen, disabled, featured = false, index, gaps }) {
             {typeof alert === 'string' ? alert : alert.text}
           </div>
         ))}
-        {service.address && <a className="tf-button" href={directionsHref(service.address, service.gateWaypoint)} target="_blank" rel="noopener noreferrer"><Navigation aria-hidden="true" />Directions</a>}
+        <StopNavigationAction service={service} sameCommunity={sameCommunity} />
         <div className="tf-actions"><button type="button" className="tf-button tf-primary" onClick={() => onOpen(stop)} disabled={disabled}>Open visit <ArrowRight aria-hidden="true" /></button></div>
       </div>
     </article>
@@ -121,7 +136,7 @@ function RouteColumn({ loading, error, stops, inlineReminders = [], onReminderSt
     <div className="tf-col">
       <div className="tf-area-next">
         {loading ? <p role="status">Loading your route…</p> : !error && (nextStop
-          ? <StopCard stop={nextStop} featured onOpen={onOpen} disabled={busy} gaps={toolGaps} />
+          ? <StopCard stop={nextStop} featured onOpen={onOpen} disabled={busy} gaps={toolGaps} sameCommunity={isSameCommunityAsPrevious(stops, nextStop)} />
           : <div className="tf-card tf-card-main"><MapPin aria-hidden="true" /><h2>{emptyTitle}</h2><p className="tf-muted">Refresh to check for schedule updates.</p></div>)}
         <StillOpen stops={stillOpen} onOpen={onOpen} disabled={busy} />
       </div>
@@ -147,14 +162,14 @@ function RouteColumn({ loading, error, stops, inlineReminders = [], onReminderSt
   );
 }
 
-function SideColumn({ handoffCards, scheduleChanges, truckCheck, timeClock, followThrough }) {
+function SideColumn({ handoffCards, scheduleChanges, truckCheck, timeClock, hideTimeClock, followThrough }) {
   return (
     <div className="tf-col">
       {(handoffCards || scheduleChanges) && (
         <div className="tf-area-changes" style={handoffCards ? { display: 'grid', gap: 12 } : undefined}>{handoffCards}{scheduleChanges}</div>
       )}
       {truckCheck && <div className="tf-area-truck">{truckCheck}</div>}
-      {timeClock && <div className="tf-area-clock">{timeClock}</div>}
+      {!hideTimeClock && timeClock && <div className="tf-area-clock">{timeClock}</div>}
       <div className="tf-area-follow">{followThrough}</div>
     </div>
   );
@@ -195,7 +210,17 @@ function UnfinishedPriorVisitsStrip({ visits = [] }) {
   );
 }
 
-export default function TechFieldHome({ section, truckCheck, toolGaps, stops, inlineReminders, onReminderStatusChange, onEditReminder, reminderBusyId, nextStop, loading, refreshing = false, error, notice, rainChance, onRetry, onOpen, busy, tools, timekeeping, visit, followThrough, handoffCards = null, scheduleChanges = null, timeClock = null, onboarding, heldVisits, backgroundHolds = null, unfinishedPriorVisits, reminders = null }) {
+function MoreSection({ hideTimeClock, timecardSignoff, timekeeping }) {
+  return (
+    <div className="tf-page">
+      <h1>More</h1><p className="tf-muted">Your shift and field resources</p>
+      {!hideTimeClock && timecardSignoff}
+      {timekeeping}
+    </div>
+  );
+}
+
+export default function TechFieldHome({ section, truckCheck, toolGaps, stops, inlineReminders, onReminderStatusChange, onEditReminder, reminderBusyId, nextStop, loading, refreshing = false, error, notice, rainChance, onRetry, onOpen, busy, tools, timekeeping, timecardSignoff, visit, followThrough, handoffCards = null, scheduleChanges = null, timeClock = null, hideTimeClock, onboarding, heldVisits, backgroundHolds = null, unfinishedPriorVisits, reminders = null }) {
   if (section === 'tools') return (
     <div className="tf-page">
       <div className="tf-page-heading"><div><h1>Tools</h1><p className="tf-muted">Field references and reporting</p></div><Wrench aria-hidden="true" /></div>
@@ -205,12 +230,7 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, in
       })}</div>
     </div>
   );
-  if (section === 'more') return (
-    <div className="tf-page">
-      <h1>More</h1><p className="tf-muted">Your shift and field resources</p>
-      {timekeeping}
-    </div>
-  );
+  if (section === 'more') return <MoreSection hideTimeClock={hideTimeClock} timecardSignoff={timecardSignoff} timekeeping={timekeeping} />;
   // The saved-copy warning must sit above the visit view too: a reopen at a
   // persisted ?visit= URL lands here, never on the route list.
   const savedNotice = notice && !error && <div role="status" className="tf-alert">{notice}<div><button type="button" className="tf-button" onClick={onRetry} disabled={loading || refreshing}>Try again</button></div></div>;
@@ -236,7 +256,7 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, in
       {!loading && !error && stops.length > 0 && <div className="tf-progress" aria-hidden="true">{stops.map((stop) => <span key={stop.key} className={stop.services.every((s) => s.status === 'completed') ? 'done' : stop.key === nextStop?.key ? 'current' : stop.services.some((s) => s.status === 'on_site') ? 'open' : ''} />)}</div>}
       <div className="tf-today-grid">
         <RouteColumn loading={loading} error={error} stops={stops} inlineReminders={inlineReminders} onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} reminderBusyId={reminderBusyId} nextStop={nextStop} completed={completed} onOpen={onOpen} busy={busy} toolGaps={toolGaps} />
-        <SideColumn handoffCards={handoffCards} scheduleChanges={scheduleChanges} truckCheck={truckCheck} timeClock={timeClock} followThrough={followThrough} />
+        <SideColumn handoffCards={handoffCards} scheduleChanges={scheduleChanges} truckCheck={truckCheck} timeClock={timeClock} hideTimeClock={hideTimeClock} followThrough={followThrough} />
       </div>
     </div>
   );

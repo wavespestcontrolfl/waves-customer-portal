@@ -3,7 +3,6 @@
 // belongs to a visit group; rows without one are their own stop. Pure —
 // unit-tested without React.
 import { onSiteTimeOf } from '../../lib/on-site-time';
-import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
 import { etParts } from '../../lib/timezone';
 
 // Client copy of server/services/visit-context/statuses.js
@@ -274,16 +273,6 @@ const fmtWindowClock = (v) => {
 };
 export const serviceWindowLabel = (service) => {
   if (!service) return null;
-  const plannedArrivalMin = parsePlannedMin(service.plannedArrivalMin ?? service.plannedStopArrivalMin);
-  if (plannedArrivalMin != null) {
-    const withPlanned = formatWindowWithPlanned({
-      windowStart: service.windowStart,
-      windowEnd: service.windowEnd,
-      plannedArrivalMin,
-      compact: true,
-    });
-    if (withPlanned) return withPlanned;
-  }
   if (service.windowDisplay) return service.windowDisplay;
   const start = fmtWindowClock(service.windowStart);
   if (!start) return null;

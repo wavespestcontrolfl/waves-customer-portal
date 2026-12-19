@@ -15,12 +15,13 @@
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
-import { X } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { Button, Textarea } from "../../ui";
 import { cn } from "../../ui/cn";
 import useModalFocus from "../../../hooks/useModalFocus";
 import useIsMobile from "../../../hooks/useIsMobile";
 import useLockBodyScroll from "../../../hooks/useLockBodyScroll";
+import { syncAdminViewportVars } from "../../../hooks/useAdminViewport";
 import { isAcceptedSms } from "../../../utils/sms-delivery";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
@@ -310,23 +311,73 @@ function buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewA
   };
 }
 
+const COMPOSER_BLUR_DELAY_MS = 150;
+const VIEWPORT_RESYNC_DELAY_MS = 120;
+const QUICK_REPLY_SCROLL_STEP_PX = 220;
+
+function useComposerFocus(isMobile, open) {
+  const [focused, setFocused] = useState(false);
+  const blurTimerRef = useRef(null);
+  const resyncTimerRef = useRef(null);
+
+  const clearTimers = useCallback(() => {
+    clearTimeout(blurTimerRef.current);
+    clearTimeout(resyncTimerRef.current);
+    blurTimerRef.current = null;
+    resyncTimerRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (!open || !isMobile) {
+      clearTimers();
+      setFocused(false);
+    }
+    return clearTimers;
+  }, [open, isMobile, clearTimers]);
+
+  const onFocus = useCallback(() => {
+    if (!isMobile) return;
+    clearTimers();
+    setFocused(true);
+    syncAdminViewportVars();
+    resyncTimerRef.current = setTimeout(syncAdminViewportVars, VIEWPORT_RESYNC_DELAY_MS);
+  }, [isMobile, clearTimers]);
+
+  const onBlur = useCallback(() => {
+    if (!isMobile) return;
+    clearTimeout(blurTimerRef.current);
+    // Brief delay prevents mid-tap collapse when tapping Send or a chip.
+    blurTimerRef.current = setTimeout(() => {
+      blurTimerRef.current = null;
+      setFocused(false);
+    }, COMPOSER_BLUR_DELAY_MS);
+  }, [isMobile]);
+
+  const resetFocus = useCallback(() => {
+    clearTimers();
+    setFocused(false);
+  }, [clearTimers]);
+
+  return { focusedAttr: focused ? "true" : undefined, onFocus, onBlur, resetFocus };
+}
+
 function panelLayoutConfig(isMobile, layout) {
   const isMobileSheet = isMobile && layout === "sheet";
   if (isMobileSheet) {
     return {
       isMobileSheet: true,
       dataLayout: "sheet",
-      panelClassName: "customer-sms-sheet border-0 border-t border-solid border-zinc-200 shadow-xl overflow-hidden",
+      panelClassName: "customer-sms-sheet customer-sms-mobile border-0 border-t border-solid border-zinc-200 shadow-xl overflow-hidden",
       panelStyle: undefined,
-      backdropClassName: "fixed inset-0 z-[1049] bg-zinc-900/40",
+      backdropClassName: "fixed inset-0 z-[1049] bg-zinc-900/40 touch-none",
     };
   }
   if (isMobile) {
     return {
       isMobileSheet: false,
       dataLayout: "fullscreen",
-      panelClassName: "inset-0",
-      panelStyle: { paddingTop: "env(safe-area-inset-top, 0px)" },
+      panelClassName: "inset-0 customer-sms-fullscreen customer-sms-mobile overflow-hidden",
+      panelStyle: undefined,
       backdropClassName: null,
     };
   }
@@ -341,11 +392,11 @@ function panelLayoutConfig(isMobile, layout) {
 
 function CustomerSmsHeader({ name, phone, subtitle, fullConversationHref, sending, onLinkClick, onClose }) {
   return (
-    <div className="px-4 py-3 border-0 border-b border-solid border-zinc-200 shrink-0">
+    <div className="customer-sms-header touch-none px-4 py-3 border-0 border-b border-solid border-zinc-200 shrink-0">
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-16 font-medium text-zinc-900 truncate">{name}</div>
-          <div className="u-nums text-14 text-ink-secondary truncate">{phone || "No mobile number on file"}</div>
+          <div className="customer-sms-header-meta u-nums text-14 text-ink-secondary truncate">{phone || "No mobile number on file"}</div>
         </div>
         <Link
           to={fullConversationHref}
@@ -365,41 +416,156 @@ function CustomerSmsHeader({ name, phone, subtitle, fullConversationHref, sendin
           <X size={20} strokeWidth={1.75} aria-hidden />
         </button>
       </div>
-      {subtitle ? <div className="u-nums text-14 text-ink-secondary truncate mt-1">{subtitle}</div> : null}
+      {subtitle ? <div className="customer-sms-header-meta u-nums text-14 text-ink-secondary truncate mt-1">{subtitle}</div> : null}
     </div>
   );
 }
 
-function QuickReplyStrip({ chips, draft, sending, onSelect }) {
-  if (!Array.isArray(chips) || !chips.length) return null;
-  const trimmedDraft = draft.trim();
+function blurContainedFocus(container) {
+  const activeEl = document.activeElement;
+  if (activeEl instanceof HTMLElement && container?.contains(activeEl)) {
+    activeEl.blur();
+  }
+}
+
+function useKeepListAtBottom(open, identity) {
+  const listRef = useRef(null);
+  const nearBottomRef = useRef(true);
+  const isNearBottom = () => {
+    const el = listRef.current;
+    if (!el) return true;
+    return el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX;
+  };
+  const scrollToBottom = () => {
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    nearBottomRef.current = true;
+  };
+  const onListScroll = () => {
+    nearBottomRef.current = isNearBottom();
+  };
+  useEffect(() => {
+    if (!open || typeof ResizeObserver !== "function") return undefined;
+    const el = listRef.current;
+    if (!el) return undefined;
+    let prevHeight = el.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const nextHeight = el.clientHeight;
+      if (nextHeight < prevHeight && nearBottomRef.current) el.scrollTop = el.scrollHeight;
+      prevHeight = nextHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [open, identity]);
+  return { listRef, isNearBottom, scrollToBottom, onListScroll };
+}
+
+function useQuickReplyScroll(hasChips, chips, resetKey) {
+  const stripRef = useRef(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const updateEdges = useCallback(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el || !hasChips) return undefined;
+    el.scrollLeft = 0;
+    updateEdges();
+    const onWheel = (event) => {
+      if (event.shiftKey || el.scrollWidth <= el.clientWidth) return;
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      const before = el.scrollLeft;
+      el.scrollLeft += event.deltaY;
+      if (el.scrollLeft !== before) event.preventDefault();
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(updateEdges) : null;
+    observer?.observe(el);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      observer?.disconnect();
+    };
+  }, [hasChips, chips, resetKey, updateEdges]);
+
+  const scrollStep = (dir) => {
+    const el = stripRef.current;
+    if (!el) return;
+    if (typeof el.scrollBy === "function") el.scrollBy({ left: dir * QUICK_REPLY_SCROLL_STEP_PX, behavior: "smooth" });
+    else el.scrollLeft += dir * QUICK_REPLY_SCROLL_STEP_PX;
+    updateEdges();
+  };
+  return { stripRef, edges, updateEdges, scrollStep };
+}
+
+function QuickReplyArrow({ direction, onStep }) {
+  const isLeft = direction < 0;
+  const Icon = isLeft ? ChevronLeft : ChevronRight;
   return (
-    <div
-      role="group"
-      aria-label="Quick replies"
-      className="quick-reply-strip flex flex-nowrap items-center gap-2 overflow-x-auto -mx-4 px-4 py-1 mb-2"
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-label={isLeft ? "Scroll quick replies left" : "Scroll quick replies right"}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => onStep(direction)}
+      className={cn(
+        "hidden md:inline-flex items-center justify-center absolute top-1/2 -translate-y-1/2 z-[2] h-8 w-8 rounded-full border-hairline border-zinc-300 bg-white text-zinc-900 shadow-sm hover:bg-zinc-50",
+        isLeft ? "-left-2" : "-right-2",
+      )}
     >
-      {chips.map((chip) => {
-        const active = trimmedDraft === chip.fullText;
-        return (
-          <button
-            key={chip.id || chip.label}
-            type="button"
-            disabled={sending}
-            aria-pressed={active}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => onSelect(chip)}
-            className={cn(
-              "min-h-[44px] shrink-0 whitespace-nowrap rounded-full border-hairline px-3.5 text-14 font-medium transition-colors u-focus-ring disabled:opacity-50",
-              active
-                ? "bg-zinc-900 border-zinc-900 text-white"
-                : "bg-zinc-50 border-zinc-300 text-zinc-900 hover:bg-zinc-100 active:bg-zinc-200",
-            )}
-          >
-            {chip.label}
-          </button>
-        );
-      })}
+      <Icon size={16} aria-hidden />
+    </button>
+  );
+}
+
+function QuickReplyStrip({ chips, draft, sending, resetKey, onSelect }) {
+  const hasChips = Array.isArray(chips) && chips.length > 0;
+  const { stripRef, edges, updateEdges, scrollStep } = useQuickReplyScroll(hasChips, chips, resetKey);
+  if (!hasChips) return null;
+  const trimmedDraft = draft.trim();
+  const twoRow = chips.length > 6;
+  return (
+    <div className="quick-reply-strip-wrap mb-2">
+      {edges.left ? <div className="quick-reply-fade-left" aria-hidden="true" /> : null}
+      {edges.right ? <div className="quick-reply-fade-right" aria-hidden="true" /> : null}
+      {edges.left ? <QuickReplyArrow direction={-1} onStep={scrollStep} /> : null}
+      {edges.right ? <QuickReplyArrow direction={1} onStep={scrollStep} /> : null}
+      <div
+        ref={stripRef}
+        role="group"
+        aria-label="Quick replies"
+        onScroll={updateEdges}
+        className={cn(
+          "quick-reply-strip flex flex-nowrap items-center gap-2 overflow-x-auto -mx-4 px-4 py-1",
+          twoRow && "quick-reply-strip--two-row",
+        )}
+      >
+        {chips.map((chip) => {
+          const active = trimmedDraft === chip.fullText;
+          return (
+            <button
+              key={chip.id || chip.label}
+              type="button"
+              disabled={sending}
+              aria-pressed={active}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onSelect(chip)}
+              className={cn(
+                "min-h-[44px] shrink-0 whitespace-nowrap rounded-full border-hairline px-3.5 text-14 font-medium transition-colors u-focus-ring disabled:opacity-50",
+                active
+                  ? "bg-zinc-900 border-zinc-900 text-white"
+                  : "bg-zinc-50 border-zinc-300 text-zinc-900 hover:bg-zinc-100 active:bg-zinc-200",
+              )}
+            >
+              {chip.label}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -413,26 +579,28 @@ function CustomerSmsComposer({
   sentNote,
   nameCheck,
   quickReplies,
+  quickReplyResetKey,
   review,
   onDontEmail,
   onDraftChange,
   onQuickReplySelect,
+  onComposerFocus,
+  onComposerBlur,
   onSend,
 }) {
   return (
-    <div
-      className="shrink-0 border-0 border-t border-solid border-zinc-200 px-4 pt-3"
-      style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px))" }}
-    >
+    <div className="customer-sms-composer shrink-0 border-0 border-t border-solid border-zinc-200 px-4 pt-3">
       {phone ? (
         <>
-          <QuickReplyStrip chips={quickReplies} draft={draft} sending={sending} onSelect={onQuickReplySelect} />
+          <QuickReplyStrip chips={quickReplies} draft={draft} sending={sending} resetKey={quickReplyResetKey} onSelect={onQuickReplySelect} />
           <label htmlFor="c360-sms-draft" className="sr-only">Message to {name}</label>
           <Textarea
             id="c360-sms-draft"
             rows={quickReplyDraftRows(quickReplies, draft)}
             value={draft}
             onChange={(e) => onDraftChange(e.target.value)}
+            onFocus={onComposerFocus}
+            onBlur={onComposerBlur}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -440,14 +608,14 @@ function CustomerSmsComposer({
               }
             }}
             placeholder="Type a message… (Enter to send, Shift+Enter for a new line)"
-            className="text-16"
+            className="text-16 customer-sms-textarea"
             disabled={sending}
           />
           <GreetingNameNote check={nameCheck} disabled={sending} />
           {review?.emailToo ? (
             <div role="status" className="flex items-center justify-between gap-3 mt-2 text-14 text-zinc-700">
               <span>Review email also goes out when you send.</span>
-              <Button size="sm" variant="secondary" onClick={onDontEmail} disabled={sending} className="shrink-0">
+              <Button size="sm" variant="secondary" onMouseDown={(e) => e.preventDefault()} onClick={onDontEmail} disabled={sending} className="shrink-0">
                 Don't email
               </Button>
             </div>
@@ -457,7 +625,7 @@ function CustomerSmsComposer({
               {sendError ? <span className="text-alert-fg">{sendError}</span> : null}
               {!sendError && sentNote ? <span className="text-ink-secondary">{sentNote}</span> : null}
             </div>
-            <Button onClick={onSend} disabled={sending || !draft.trim()} className="shrink-0">
+            <Button onMouseDown={(e) => e.preventDefault()} onClick={onSend} disabled={sending || !draft.trim()} className="shrink-0">
               {sending ? "Sending…" : "Send text"}
             </Button>
           </div>
@@ -514,12 +682,17 @@ export default function CustomerSmsPanel({
   const customerRef = useRef(identity);
   customerRef.current = identity;
   const sendingRef = useRef(false);
-  const listRef = useRef(null);
+  const { listRef, isNearBottom, scrollToBottom, onListScroll } = useKeepListAtBottom(open, identity);
   const knownIdsRef = useRef(new Set());
+  const composerFocus = useComposerFocus(isMobile, open);
+  const panelRefHolder = useRef(null);
+  const { resetFocus } = composerFocus;
   const close = useCallback(() => {
-    if (!sendingRef.current) onClose();
-  }, [onClose]);
+    if (sendingRef.current) return;
+    blurContainedFocus(panelRefHolder.current); resetFocus(); onClose();
+  }, [onClose, resetFocus]);
   const panelRef = useModalFocus(open, close);
+  const bindPanelRef = (node) => { panelRef.current = node; panelRefHolder.current = node; };
 
   // Drop everything that belonged to the previous customer the moment the
   // id changes — a late response for the old customer is discarded by seq.
@@ -594,16 +767,6 @@ export default function CustomerSmsPanel({
     // Every run: the reset effect above clears the note when StrictMode re-runs mount effects.
     setSentNote(link.note);
   }, [link, identity]);
-
-  const isNearBottom = () => {
-    const el = listRef.current;
-    if (!el) return true;
-    return el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX;
-  };
-  const scrollToBottom = () => {
-    const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  };
 
   const markRead = useCallback(async (rows, forCustomerId, seq) => {
     if (!markReadOnOpen) return;
@@ -747,11 +910,12 @@ export default function CustomerSmsPanel({
 
   const panel = (
     <div
-      ref={panelRef}
+      ref={bindPanelRef}
       role="dialog"
       aria-modal="true"
       aria-label={`Messages with ${name}`}
       data-layout={layoutConfig.dataLayout}
+      data-composer-focused={composerFocus.focusedAttr}
       tabIndex={-1}
       className={cn(
         "admin-shell-v2 fixed z-[1050] bg-white flex flex-col outline-none text-zinc-900",
@@ -775,7 +939,7 @@ export default function CustomerSmsPanel({
         onClose={close}
       />
 
-      <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col gap-2" aria-busy={loading}>
+      <div ref={listRef} onScroll={onListScroll} className="customer-sms-list flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 flex flex-col gap-2" aria-busy={loading}>
         {loading && !loaded ? <div className="text-14 text-ink-secondary text-center py-6" role="status">Loading messages…</div> : null}
         {loadError ? (
           <div role="alert" className="flex items-center justify-between gap-3 px-3 py-2 rounded-sm border-hairline border-zinc-300 bg-zinc-50 text-14">
@@ -812,11 +976,10 @@ export default function CustomerSmsPanel({
         sendError={sendError}
         sentNote={sentNote}
         nameCheck={nameCheck}
-        quickReplies={quickReplies}
-        review={liveReviewAsk(reviewAsk, draft)}
-        onDontEmail={dontEmailReview}
-        onDraftChange={onDraftChange}
-        onQuickReplySelect={handleQuickReplyTap}
+        quickReplies={quickReplies} quickReplyResetKey={identity}
+        review={liveReviewAsk(reviewAsk, draft)} onDontEmail={dontEmailReview}
+        onDraftChange={onDraftChange} onQuickReplySelect={handleQuickReplyTap}
+        onComposerFocus={composerFocus.onFocus} onComposerBlur={composerFocus.onBlur}
         onSend={send}
       />
     </div>

@@ -410,7 +410,7 @@ describe('Customer360ProfileV2 profile state', () => {
     let aCommsReads = 0;
     const fetchMock = vi.fn((url) => {
       const path = String(url);
-      if (path.endsWith('/communications/sms')) return response({ sent: true });
+      if (path.endsWith('/communications/sms')) return response({ sent: true, providerMessageId: 'SMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' });
       if (path.split('?')[0].endsWith('/customer-a/comms')) {
         aCommsReads += 1;
         return aCommsReads === 1 ? response({ comms: [] }) : aRefreshComms.promise;
@@ -507,12 +507,12 @@ describe('Customer360ProfileV2 profile state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
     await waitFor(() => expect(aSends).toBe(2));
 
-    await act(async () => { firstPost.resolve(await response({ sent: true })); });
+    await act(async () => { firstPost.resolve(await response({ sent: true, providerMessageId: 'SMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' })); });
     expect(currentComposer).toHaveValue('Current A draft');
     expect(screen.getByRole('button', { name: '…' })).toBeDisabled();
     expect(aDetailReads).toBe(2);
 
-    await act(async () => { currentPost.resolve(await response({ sent: true })); });
+    await act(async () => { currentPost.resolve(await response({ sent: true, providerMessageId: 'SMbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' })); });
     await waitFor(() => expect(currentComposer).toHaveValue(''));
     expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
     expect(aDetailReads).toBe(3);

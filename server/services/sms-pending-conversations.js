@@ -2,6 +2,7 @@ const db = require('../models/db');
 const {
   HUMAN_REPLY_TYPES,
   DRAFT_REPLY_TYPES,
+  STAFF_ACTION_CONFIRMATION_SMS_TYPES,
   NON_ACTIONABLE_INBOUND_TYPES,
   inboundNeedsResponse,
   phoneIdentitySql,
@@ -30,7 +31,7 @@ const REPLY_LOOKBACK = "INTERVAL '24 hours'";
 // message_body/metadata/ai columns through intermediate CTEs, keeping every
 // hash/sort inside work_mem with zero disk spills.
 const INBOUND_LEGACY_COLUMNS = 'sl.id, sl.from_phone, sl.to_phone, sl.message_type, sl.created_at';
-const OUTBOUND_LEGACY_COLUMNS = "sl.id, sl.from_phone, sl.to_phone, sl.message_type, sl.status, sl.metadata->>'draft_id' AS legacy_draft_id, sl.created_at";
+const OUTBOUND_LEGACY_COLUMNS = "sl.id, sl.from_phone, sl.to_phone, sl.message_type, sl.status, sl.metadata->>'draft_id' AS legacy_draft_id, (COALESCE(sl.metadata->>'staff_action_confirmation', '') = 'true') AS legacy_staff_confirmation, sl.created_at";
 
 // When a call ended, as SQL over a call_log alias: the stamp /call-status
 // writes from Twilio's own event time. Nothing else is trusted as an end: a
@@ -89,8 +90,26 @@ function isAfterDone(inboundAt, handledAt, peerState) {
   return !boundary || Boolean(inboundAt && new Date(inboundAt) > new Date(boundary));
 }
 
-function openInboxRows(rows) {
-  return rows.filter((row) => !row.inbox_internal && isAfterDone(row.created_at, row.inbox_handled_at, row.peer_triage));
+// Owner rulings 2026-12-07 & 2026-12-19: read threads older than 14 days drop
+// off the office Schedule reply banner and Messages Needs-reply list, while
+// unread threads always stay visible regardless of age.
+const OFFICE_NEEDS_REPLY_READ_MAX_DAYS = 14;
+const OFFICE_REPLY_DAY_MS = 24 * 60 * 60 * 1000;
+
+function isWithinOfficeReplyWindow(row, now, maxReadAgeDays) {
+  if (!row.is_read || maxReadAgeDays == null) return true;
+  if (!row.created_at) return false;
+  const createdMs = new Date(row.created_at).getTime();
+  if (!Number.isFinite(createdMs)) return false;
+  return createdMs >= now.getTime() - (maxReadAgeDays * OFFICE_REPLY_DAY_MS);
+}
+
+function openInboxRows(rows, { now = new Date(), maxReadAgeDays = null } = {}) {
+  return rows.filter((row) => (
+    !row.inbox_internal
+    && isAfterDone(row.created_at, row.inbox_handled_at, row.peer_triage)
+    && isWithinOfficeReplyWindow(row, now, maxReadAgeDays)
+  ));
 }
 
 function buildWindowPredicates({ since, cutoff, includeExpired, customerId }) {
@@ -232,6 +251,7 @@ function buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPho
       SELECT m.id, m.conversation_id, m.direction, m.created_at, m.twilio_sid,
              m.message_type AS canonical_message_type, m.delivery_status AS canonical_delivery_status,
              m.metadata->>'draft_id' AS canonical_draft_id,
+             (COALESCE(m.metadata->>'staff_action_confirmation', '') = 'true') AS canonical_staff_confirmation,
              m.metadata->>'sms_our_endpoint_id' AS meta_our_endpoint_id,
              c.customer_id, c.contact_phone AS thread_contact_phone, c.our_endpoint_id AS thread_our_endpoint_id,
              ${canonicalFallback.contactPhoneSql} AS contact_phone,
@@ -254,7 +274,8 @@ function buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPho
       ORDER BY sl.twilio_sid, sl.created_at DESC, sl.id DESC
     ), outbound_legacy_null_sid AS MATERIALIZED (
       SELECT matched.canonical_id, matched.id, matched.from_phone, matched.to_phone,
-             matched.message_type, matched.status, matched.legacy_draft_id, matched.created_at
+             matched.message_type, matched.status, matched.legacy_draft_id,
+             matched.legacy_staff_confirmation, matched.created_at
       FROM (
         SELECT s.id AS canonical_id, ${OUTBOUND_LEGACY_COLUMNS},
                count(*) OVER (PARTITION BY s.id) AS match_count
@@ -272,6 +293,8 @@ function buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPho
              COALESCE(legacy_sid.message_type, legacy_null.message_type, s.canonical_message_type, '') AS message_type,
              COALESCE(legacy_sid.status, legacy_null.status, s.canonical_delivery_status, '') AS delivery_status,
              COALESCE(legacy_sid.legacy_draft_id, legacy_null.legacy_draft_id, s.canonical_draft_id) AS metadata_draft_id,
+             (s.canonical_staff_confirmation OR COALESCE(legacy_sid.legacy_staff_confirmation, false)
+               OR COALESCE(legacy_null.legacy_staff_confirmation, false)) AS is_staff_confirmation,
              COALESCE(legacy_sid.created_at, legacy_null.created_at, s.created_at) AS response_created_at,
              s.is_excluded
       FROM canonical_outbound_raw s
@@ -281,7 +304,8 @@ function buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPho
       SELECT sl.id, sl.created_at, sl.twilio_sid, sl.to_phone, sl.from_phone,
              COALESCE(sl.message_type, '') AS message_type,
              COALESCE(sl.status, '') AS delivery_status,
-             sl.metadata->>'draft_id' AS metadata_draft_id
+             sl.metadata->>'draft_id' AS metadata_draft_id,
+             (COALESCE(sl.metadata->>'staff_action_confirmation', '') = 'true') AS is_staff_confirmation
       FROM sms_log sl
       LEFT JOIN customers cu ON cu.id = sl.customer_id
       CROSS JOIN outbound_bounds ob
@@ -299,19 +323,19 @@ function buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPho
 function buildResolutionCtesSql({ draftId, draftReplyToMessageId, callPeer, callEndedAt }) {
   return `all_outbound AS (
       SELECT is_canonical, id, created_at, twilio_sid, peer, endpoint,
-             message_type, delivery_status, metadata_draft_id, response_created_at
+             message_type, delivery_status, metadata_draft_id, is_staff_confirmation, response_created_at
       FROM canonical_outbound_linked
       WHERE NOT is_excluded
       UNION ALL
       SELECT false AS is_canonical, sl.id, sl.created_at, sl.twilio_sid,
              ${phoneIdentitySql('sl.to_phone')} AS peer,
              ${phoneIdentitySql('sl.from_phone')} AS endpoint,
-             sl.message_type, sl.delivery_status, sl.metadata_draft_id,
+             sl.message_type, sl.delivery_status, sl.metadata_draft_id, sl.is_staff_confirmation,
              sl.created_at AS response_created_at
       FROM legacy_only_outbound_candidates sl
     ), outbound_events AS MATERIALIZED (
       SELECT s.is_canonical AS outbound_is_canonical, s.id, s.message_type, s.delivery_status,
-             s.response_created_at, s.twilio_sid, s.metadata_draft_id,
+             s.response_created_at, s.twilio_sid, s.metadata_draft_id, s.is_staff_confirmation,
              li.id AS inbound_id, li.is_canonical AS inbound_is_canonical,
              li.legacy_id AS inbound_legacy_id, li.twilio_sid AS inbound_twilio_sid,
              li.created_at AS inbound_created_at
@@ -336,7 +360,14 @@ function buildResolutionCtesSql({ draftId, draftReplyToMessageId, callPeer, call
         ORDER BY mal.created_at DESC, mal.id DESC LIMIT 1
       ) audit ON os.twilio_sid IS NOT NULL
       LEFT JOIN message_drafts response_draft ON response_draft.id = ${draftId}
-      WHERE os.message_type = ANY(CAST(:humanReplyTypes AS text[]))
+      WHERE (
+          os.message_type = ANY(CAST(:humanReplyTypes AS text[]))
+          OR (
+            os.message_type = ANY(CAST(:staffActionConfirmationTypes AS text[]))
+            AND (os.is_staff_confirmation OR COALESCE(audit.metadata->>'staff_action_confirmation', '') = 'true')
+            AND os.response_created_at <= os.inbound_created_at + INTERVAL '72 hours'
+          )
+        )
         AND os.delivery_status IN ('queued', 'sent', 'delivered')
         AND os.response_created_at > os.inbound_created_at
         AND (CASE WHEN os.message_type = ANY(CAST(:draftReplyTypes AS text[]))
@@ -550,6 +581,7 @@ async function loadPendingSmsConversations(options = {}) {
     ignoredInboundTypes: NON_ACTIONABLE_INBOUND_TYPES,
     humanReplyTypes: HUMAN_REPLY_TYPES,
     draftReplyTypes: DRAFT_REPLY_TYPES,
+    staffActionConfirmationTypes: STAFF_ACTION_CONFIRMATION_SMS_TYPES,
   });
 
   const actionable = rows.filter((row) => inboundNeedsResponse({
@@ -579,17 +611,21 @@ function countPeers(rows) {
   return new Set(rows.map((row) => row.peer)).size;
 }
 
-function countOfficeReplies(pending) {
-  const open = openInboxRows(pending);
+function countOfficeReplies(pending, options = {}) {
+  const maxReadAgeDays = options.maxReadAgeDays !== undefined
+    ? options.maxReadAgeDays
+    : (options.since ? OFFICE_NEEDS_REPLY_READ_MAX_DAYS : null);
+  const open = openInboxRows(pending, { now: options.now, maxReadAgeDays });
   return {
     needsReplyConversations: countPeers(open),
     unreadNeedsReplyConversations: countPeers(open.filter((row) => !row.is_read)),
   };
 }
 
-async function countPendingSmsConversations({
-  excludePhones = [], customerId = null, includePending = false, since = null, unreadOnly = false, role = null,
-} = {}) {
+async function countPendingSmsConversations(options = {}) {
+  const {
+    excludePhones = [], customerId = null, includePending = false, since = null, unreadOnly = false, role = null,
+  } = options;
   const office = unreadOnly && role === 'admin' && !customerId;
   const pending = await loadPendingSmsConversations({
     excludePhones, customerId, since, includeInboxState: office, includeCustomer: false,
@@ -599,7 +635,7 @@ async function countPendingSmsConversations({
   const result = {
     conversations: countPeers(actionable),
     messages: actionable.length,
-    ...(office ? countOfficeReplies(pending) : {}),
+    ...(office ? countOfficeReplies(pending, options) : {}),
   };
   if (includePending) {
     result.pendingMessageIds = actionable
@@ -617,4 +653,5 @@ module.exports = {
   callEndedAtSql,
   callStartedAtSql,
   NEEDS_REPLY_SINCE,
+  OFFICE_NEEDS_REPLY_READ_MAX_DAYS,
 };

@@ -10,6 +10,7 @@ import {
   ClipboardCheck,
   ExternalLink,
   Package,
+  Printer,
   RefreshCw,
   ShieldCheck,
   Sprout,
@@ -18,6 +19,7 @@ import {
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import ProtocolReferenceTabV2 from "./ProtocolReferenceTabV2";
 import MixSafetySection from "./MixSafetySection";
+import TruckCardsSection from "./TruckCardsSection";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -175,6 +177,7 @@ function BridgeList({ title, items }) {
 const PROTOCOL_SECTIONS = [
   { key: "mixing", label: "Mixing", Icon: Beaker },
   { key: "mix-safety", label: "Mix safety", Icon: ShieldCheck },
+  { key: "truck-cards", label: "Truck cards", Icon: Printer },
   { key: "overview", label: "Overview", Icon: Sprout },
   { key: "products", label: "Products", Icon: Package },
   { key: "bridges", label: "Instructions", Icon: BookOpen },
@@ -185,6 +188,7 @@ const PROTOCOL_TAB_KEYS = new Set(PROTOCOL_SECTIONS.map(({ key }) => key));
 const SELF_LOADING_PANELS = new Map([
   ["mixing", ProtocolReferenceTabV2],
   ["mix-safety", MixSafetySection],
+  ["truck-cards", TruckCardsSection],
 ]);
 
 function normalizeProtocolTab(value) {

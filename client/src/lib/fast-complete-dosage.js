@@ -297,9 +297,10 @@ function tierRatePatchFor(spec, tier) {
       : { rateInput: '0.4', rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true };
   }
   if (spec.isCrosscheck) {
-    return tier.gal === 4
-      ? { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false }
-      : { rateInput: String(tier.crosscheckRate), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true };
+    // Always preserve Crosscheck Plus's pest per-gallon dilution (0.625–0.63 fl_oz/gal)
+    // across all tiers including 4-gal, so General Pest reports never fall back to
+    // Crosscheck's 0.5 fl_oz/1k lawn turf catalog rate.
+    return { rateInput: String(tier.crosscheckRate), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true };
   }
   return {};
 }
@@ -343,7 +344,15 @@ export function detectCurrentPestTankGal(rows) {
 export function applyPropertySizedPestRows(rows, dosageHints) {
   if (!Array.isArray(rows) || !rows.length) return rows;
   const tier = pestTankTierForProperty(dosageHints);
-  if (!tier.known) return rows;
+  if (!tier.known) {
+    // Unknown home size keeps the 4-gal default totals, while still stamping
+    // Crosscheck's 0.625 fl_oz/gal pest dilution so it never leaks the lawn 0.5 rate.
+    return rows.map((row) => (
+      row && /^lesco\s*cross-?check\s*plus\b/i.test(String(row.name || '').trim())
+        ? { ...row, rateInput: '0.625', rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }
+        : row
+    ));
+  }
   const patches = pestTankPatchesForGallons(rows, tier.gal);
   return rows.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row));
 }

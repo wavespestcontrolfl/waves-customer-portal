@@ -142,12 +142,18 @@ export function subscribeApiWrites(listener) {
   return () => writeListeners.delete(listener);
 }
 
+const TELEMETRY_ONLY_POST_PATHS = new Set([
+  '/api/admin/usage/track',
+  '/api/client-errors',
+]);
+
 function apiRequest(input, init) {
   const url = typeof input === 'string' ? input : (input?.url || String(input || ''));
   const parsed = new URL(url, window.location.href);
   const api = parsed.origin === window.location.origin && API_PATH.test(parsed.pathname);
   const method = String(init?.method || input?.method || 'GET').toUpperCase();
-  return { api, write: api && !READ_METHODS.has(method) };
+  const telemetryOnly = method === 'POST' && TELEMETRY_ONLY_POST_PATHS.has(parsed.pathname);
+  return { api, write: api && !READ_METHODS.has(method) && !telemetryOnly };
 }
 
 export function installPortalVersionWatch({ target = globalThis } = {}) {

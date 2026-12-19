@@ -361,7 +361,7 @@ describe('MobileDispatchList open hours', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-07-15T10:00:00Z')); // 6:00 AM ET
     const onCreateSlot = vi.fn();
-    render(
+    const { container } = render(
       <MobileDispatchList
         mode="day"
         date="2026-07-15"
@@ -372,7 +372,8 @@ describe('MobileDispatchList open hours', () => {
     );
     vi.useRealTimers();
 
-    expect(screen.getByText('· 10 open hrs', { exact: false })).toBeInTheDocument();
+    const tickerPrimary = container.querySelector('[data-ticker-primary="true"]');
+    expect(within(tickerPrimary).getByText('10 open hrs')).toBeInTheDocument();
     const rows = screen.getAllByRole('button', { name: /^Book open hour/ });
     expect(rows.map((b) => b.getAttribute('aria-label'))).toEqual([
       'Book open hour 7:00–8:00 AM',
@@ -460,7 +461,7 @@ describe('MobileDispatchList open hours with two techs', () => {
 
 describe('MobileDispatchList drive legs', () => {
   it('draws each drive once, above the stop it leads to, and totals the day', () => {
-    render(
+    const { container } = render(
       <MobileDispatchList
         mode="day"
         date="2026-07-15"
@@ -479,13 +480,17 @@ describe('MobileDispatchList drive legs', () => {
     expect(screen.getByText('14 min drive from Sample One')).toBeInTheDocument();
     expect(screen.getByText('61 min drive from Sample Two')).toBeInTheDocument();
     expect(screen.getAllByText(/min drive from/)).toHaveLength(2);
+    const firstDriveLine = screen.getByText('14 min drive from Sample One').parentElement;
+    expect(firstDriveLine).toHaveClass('justify-center', 'text-center', 'font-medium', 'text-14', 'text-ink-secondary');
+    expect(firstDriveLine).not.toHaveClass('font-bold');
     expect(screen.queryByText(/to next|from last stop|First stop|Last stop/)).toBeNull();
     expect(screen.queryByText(/(^|\D)0 min/)).toBeNull();
-    expect(screen.getByText(/~1h 15m driving/)).toBeInTheDocument();
+    const tickerPrimary = container.querySelector('[data-ticker-primary="true"]');
+    expect(within(tickerPrimary).getByText('~1h 15m driving')).toBeInTheDocument();
   });
 
   it('counts the day as done / left and shows rain at every stop: plain, bold from 40%, red from 50%', () => {
-    render(
+    const { container } = render(
       <MobileDispatchList
         mode="day"
         date="2026-07-15"
@@ -498,7 +503,9 @@ describe('MobileDispatchList drive legs', () => {
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
       />,
     );
-    expect(screen.getByText(/1 done · 2 left/)).toBeInTheDocument();
+    const tickerPrimary = container.querySelector('[data-ticker-primary="true"]');
+    expect(within(tickerPrimary).getByText('1 done')).toBeInTheDocument();
+    expect(within(tickerPrimary).getByText('2 left')).toBeInTheDocument();
     expect(screen.queryByText(/Today|Tomorrow|July/)).toBeNull();
     // Owner 2026-11-02: the chance shows on every stop, under 40% too, and
     // each window keeps its minutes.
@@ -541,6 +548,31 @@ describe('MobileDispatchList drive legs', () => {
     );
     const line = screen.getByText('23 min drive from Sample One · 2h 36m past the 4:00–6:00 PM window');
     expect(line.parentElement.className).toContain('text-alert-fg');
+    expect(line.parentElement).toHaveClass('justify-center', 'text-center', 'font-medium');
+  });
+
+  it('uses a transparent centered divider on compact phone cards and rounded alert styling when late', () => {
+    render(
+      <MobileDispatchList
+        mode="day"
+        compactDay
+        date="2026-07-15"
+        services={[
+          { ...SERVICE, customerName: 'Sample One', firstStop: true },
+          { ...SERVICE, id: 'svc-2', customerName: 'Sample Two', windowStart: '10:00', windowEnd: '11:00', driveInShown: true, drivePrevName: 'Sample One', driveFromPrevMin: 15 },
+          { ...SERVICE, id: 'svc-3', customerName: 'Sample Three', windowStart: '11:00', windowEnd: '12:00', driveInShown: true, drivePrevName: 'Sample Two', driveFromPrevMin: 23, driveLateMin: 15, driveLateWindowStart: '11:00', driveLateWindowEnd: '13:00' },
+        ]}
+        technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
+      />,
+    );
+    const normalLine = screen.getByText('15 min drive from Sample One').parentElement;
+    expect(normalLine).toHaveClass('phone-drive-line', 'justify-center', 'text-center', 'font-medium', 'text-14', 'text-ink-secondary');
+    expect(normalLine).toHaveAttribute('data-drive-line', 'true');
+    expect(normalLine).not.toHaveAttribute('data-drive-late');
+    expect(normalLine).not.toHaveClass('bg-zinc-50');
+    const lateLine = screen.getByText('23 min drive from Sample Two · 15 min past the 11:00 AM–1:00 PM window').parentElement;
+    expect(lateLine).toHaveClass('phone-drive-line', 'justify-center', 'text-center', 'font-medium', 'text-14', 'bg-alert-bg', 'text-alert-fg');
+    expect(lateLine).toHaveAttribute('data-drive-late', 'true');
   });
 
   it("names the window the server measured, not the card's own, and never guesses one", () => {
@@ -709,8 +741,16 @@ describe('MobileDispatchList gate codes', () => {
   });
 });
 
-describe('MobileDispatchList planned arrival display (shared arrival windows parity)', () => {
-  it('shows planned arrival alongside the 2-hour window when plannedArrivalMin is present, and keeps stored window otherwise', () => {
+describe('MobileDispatchList booked window display (no guessed planned arrival times)', () => {
+  it('shows only the booked window even when plannedArrivalMin is present', () => {
+    const earlyBoraCare = {
+      ...SERVICE,
+      id: 'svc-early-1',
+      customerName: 'Early Stop',
+      windowStart: '07:00',
+      windowEnd: '10:00',
+      plannedArrivalMin: 7 * 60 + 54,
+    };
     const sharedSecond = {
       ...SERVICE,
       id: 'svc-shared-2',
@@ -732,12 +772,15 @@ describe('MobileDispatchList planned arrival display (shared arrival windows par
       <MobileDispatchList
         mode="day"
         date="2026-07-15"
-        services={[plainDone, sharedSecond]}
+        services={[earlyBoraCare, plainDone, sharedSecond]}
         technicians={[]}
       />,
     );
-    expect(screen.getByText('~9:50 AM · 9:00–11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('7:00–10:00 AM')).toBeInTheDocument();
     expect(screen.getByText('8:00–9:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('9:00–10:00 AM')).toBeInTheDocument();
+    expect(screen.queryByText(/~7:54 AM/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/~9:50 AM/)).not.toBeInTheDocument();
   });
 });
 
@@ -919,6 +962,10 @@ it('renders consistent icons across compact Next Visit buttons and uniform weigh
     const header = container.querySelector('header[data-route-totals="true"]');
     expect(header).not.toBeNull();
     expect(header.querySelector('strong')).toBeNull();
+    expect(header.querySelector('[data-status-ticker="true"]')).not.toBeNull();
+    const tickerItems = header.querySelectorAll('[data-ticker-primary="true"] .schedule-status-item');
+    expect(tickerItems.length).toBeGreaterThanOrEqual(2);
+    tickerItems.forEach((item) => expect(item.querySelector('svg')).not.toBeNull());
     expect(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' }).querySelector('svg')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Message Pat Sample' }).querySelector('svg')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Reschedule Pat Sample' }).querySelector('svg')).not.toBeNull();

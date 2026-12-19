@@ -62,6 +62,15 @@ export function closesOutAsVisit(service) {
 // while the report flow is on. Off, it opens the project editor as before,
 // and so does a visit that completes through a project (its profile says
 // so, a project is already linked, or the profile could not be read).
+export function isBoraCareFastCompleteEligible(service) {
+  return service?.boraCareFastCompleteEnabled === true
+    && service?.fastCompleteReportEnabled === true
+    && !(service?.completionProfile?.companions || []).length
+    && !service?.visitCloseoutPacket
+    && !closesOutAsVisit(service)
+    && completesOnOwnRecord(service);
+}
+
 export function isLaneReportEligible(service) {
   return service?.laneVoiceFillEnabled === true
     && service?.fastCompleteReportEnabled === true
@@ -146,13 +155,24 @@ const laneKeyOf = (service) => resolveSpecialtyServiceKey({
 // a lane visit its lane and for a typed visit its form (each read from the
 // note), and no trace on the sheet for either (a trace stays on the full
 // form).
+function specialtyFlowSelection(service, options) {
+  const boraCareFlow = isBoraCareFastCompleteEligible(service);
+  if (boraCareFlow) return { boraCareFlow: true, laneFlow: false, typedFlow: false };
+  return {
+    boraCareFlow: false,
+    laneFlow: isLaneReportEligible(service),
+    typedFlow: isTypedReportEligible(service, options),
+  };
+}
+
 export function reportFlowFields(service, { stationMapOff = false, stationSheetOn = false } = {}) {
-  const laneFlow = isLaneReportEligible(service);
-  const typedFlow = isTypedReportEligible(service, { stationMapOff, stationSheetOn });
+  const { boraCareFlow, laneFlow, typedFlow } = specialtyFlowSelection(service, { stationMapOff, stationSheetOn });
+  const anySpecialty = laneFlow || typedFlow || boraCareFlow;
   return {
     // A saved report-flow attempt reopens in the report flow whatever the
     // row says now (useSavedFastCompletions).
-    reportFlow: service.fastCompletionRecoveryReportFlow === true || isFastCompleteReportEligible(service) || laneFlow || typedFlow,
+    reportFlow: service.fastCompletionRecoveryReportFlow === true || isFastCompleteReportEligible(service) || anySpecialty,
+    boraCareFlow,
     laneFlow,
     laneKey: laneFlow ? laneKeyOf(service) : null,
     typedFlow,
@@ -163,7 +183,7 @@ export function reportFlowFields(service, { stationMapOff = false, stationSheetO
     stationsFlow: typedFlow && !stationMapOff && stationSheetEligible(service, { stationSheetOn }),
     typedSchema: typedFlow ? service.findingsSchema : null,
     inspectionCredit: typedFlow && offersInspectionCredit(service),
-    traceEligible: service.traceEligible !== false && !laneFlow && !typedFlow,
+    traceEligible: service.traceEligible !== false && !anySpecialty,
   };
 }
 

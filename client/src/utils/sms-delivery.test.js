@@ -315,3 +315,23 @@ it("does not treat a proactive approved draft as an answer but allows a nearby r
   const reply = message("outbound", "2026-09-21T13:01:30Z", { responseIsAnswer: true });
   expect(needsSmsReply([request, nudge, reply])).toBe(false);
 });
+
+it("clears on staff-action confirmations within 72h, keeps customer self-service, >72h, and reminders pending", () => {
+  const request = message("inbound", "2026-12-10T12:00:00Z");
+  expect(needsSmsReply([
+    request,
+    message("outbound", "2026-12-10T14:00:00Z", { messageType: "appointment_rescheduled", responseIsAnswer: true }),
+  ])).toBe(false);
+  expect(needsSmsReply([
+    request,
+    message("outbound", "2026-12-10T14:00:00Z", { messageType: "appointment_rescheduled", responseIsAnswer: false }),
+  ])).toBe(true);
+  expect(needsSmsReply([
+    request,
+    message("outbound", "2026-12-14T00:00:00Z", { messageType: "appointment_rescheduled", responseIsAnswer: true }),
+  ])).toBe(true);
+  expect(needsSmsReply([
+    request,
+    message("outbound", "2026-12-10T14:00:00Z", { messageType: "appointment_reminder", responseIsAnswer: false }),
+  ])).toBe(true);
+});

@@ -90,6 +90,12 @@ const EMPTY_FORM = {
   description: "",
 };
 
+function AccountListFeedback({ loading, error, empty }) {
+  if (error) return <ActionFeedback error>{error}</ActionFeedback>;
+  if (loading) return <ActionFeedback>Loading Chart of Accounts...</ActionFeedback>;
+  return empty ? <ActionFeedback>No accounts found.</ActionFeedback> : null;
+}
+
 export default function ChartOfAccountsTab({ onChanged }) {
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -192,15 +198,16 @@ export default function ChartOfAccountsTab({ onChanged }) {
   return (
     <div className="space-y-4">
       <Card>
-        <CardBody className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
+        <CardBody className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
+          <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-3 min-w-0">
             <Input
+              aria-label="Filter accounts"
               placeholder="Filter code, name, or IRS line..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-64"
+              className="w-full sm:w-64"
             />
-            <Select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="w-48">
+            <Select aria-label="Filter by account type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="w-full sm:w-52">
               <option value="all">All Account Types</option>
               {ACCOUNT_TYPE_ORDER.map((t) => (
                 <option key={t} value={t}>{ACCOUNT_TYPE_LABELS[t]}</option>
@@ -211,7 +218,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
         </CardBody>
       </Card>
 
-      {error ? <ActionFeedback error>{error}</ActionFeedback> : null}
+      <AccountListFeedback error={error} loading={loading} empty={grouped.length === 0} />
 
       {selectedAccount ? (
         <Card>
@@ -219,7 +226,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
             <CardTitle>
               Account Register — {selectedAccount.code} {selectedAccount.name}
             </CardTitle>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {register ? (
                 <Badge tone="strong">Closing Balance: {formatCents(register.closing_balance_cents)}</Badge>
               ) : null}
@@ -227,14 +234,14 @@ export default function ChartOfAccountsTab({ onChanged }) {
             </div>
           </CardHeader>
           <CardBody className="p-0">
-            <div className="flex flex-wrap items-end justify-between gap-3 border-b border-hairline border-zinc-200 bg-zinc-50 px-4 py-3 text-14">
-              <div className="flex flex-wrap items-end gap-2">
+            <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-end lg:justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--surface-hover)] px-4 py-3 text-14">
+              <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-end gap-2">
                 <div>
-                  <label className="block text-14 text-zinc-600 mb-1" htmlFor="reg-from">From</label>
+                  <label className="block text-14 text-[var(--text-secondary)] mb-1" htmlFor="reg-from">From</label>
                   <Input id="reg-from" type="date" value={registerFrom} onChange={(e) => setRegisterFrom(e.target.value)} />
                 </div>
                 <div>
-                  <label className="block text-14 text-zinc-600 mb-1" htmlFor="reg-to">To</label>
+                  <label className="block text-14 text-[var(--text-secondary)] mb-1" htmlFor="reg-to">To</label>
                   <Input id="reg-to" type="date" value={registerTo} onChange={(e) => setRegisterTo(e.target.value)} />
                 </div>
                 <Button
@@ -247,8 +254,8 @@ export default function ChartOfAccountsTab({ onChanged }) {
                 </Button>
               </div>
               {register && Number(register.total) > 0 ? (
-                <div className="flex items-center gap-2">
-                  <span className="text-zinc-600">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="w-full sm:w-auto text-[var(--text-secondary)]">
                     Showing {registerOffset + 1}–{Math.min(registerOffset + (register.transactions?.length || 0), register.total)} of {register.total}
                   </span>
                   <Button
@@ -271,9 +278,9 @@ export default function ChartOfAccountsTab({ onChanged }) {
               ) : null}
             </div>
             {registerLoading ? (
-              <div className="p-6 text-14 text-zinc-500">Loading register...</div>
+              <div className="p-6 text-14 text-[var(--text-tertiary)]">Loading register...</div>
             ) : (
-              <Table>
+              <Table layout="records">
                 <THead>
                   <TR>
                     <TH>Date</TH>
@@ -287,21 +294,21 @@ export default function ChartOfAccountsTab({ onChanged }) {
                 </THead>
                 <TBody>
                   {!register?.transactions?.length ? (
-                    <TR><TD colSpan={7} className="text-center text-zinc-500 py-6">No posted entries for this account yet.</TD></TR>
+                    <TR><TD colSpan={7} className="text-center text-[var(--text-tertiary)] py-6">No posted entries for this account yet.</TD></TR>
                   ) : register.transactions.map((t) => (
                     <TR key={t.id}>
-                      <TD className="whitespace-nowrap">{t.entry_date}</TD>
-                      <TD className="font-mono text-zinc-600">#{t.entry_number}</TD>
+                      <TD data-label="Date" className="whitespace-nowrap">{t.entry_date}</TD>
+                      <TD data-label="Journal" className="font-mono text-[var(--text-secondary)] whitespace-nowrap">#{t.entry_number}</TD>
                       <TD>
-                        <div className="text-zinc-900">{t.memo}</div>
-                        {t.vendor_name ? <div className="text-14 text-zinc-500">{t.vendor_name}</div> : null}
+                        <div className="text-[var(--text-primary)]">{t.memo}</div>
+                        {t.vendor_name ? <div className="text-14 text-[var(--text-tertiary)]">{t.vendor_name}</div> : null}
                       </TD>
-                      <TD>
+                      <TD data-label="Status">
                         {t.reconciled ? <Badge tone="strong">R</Badge> : t.cleared ? <Badge tone="neutral">C</Badge> : null}
                       </TD>
-                      <TD className="text-right font-mono">{t.debit_cents ? formatCents(t.debit_cents) : ""}</TD>
-                      <TD className="text-right font-mono">{t.credit_cents ? formatCents(t.credit_cents) : ""}</TD>
-                      <TD className="text-right font-mono font-medium">{formatCents(t.running_balance_cents)}</TD>
+                      <TD data-label="Debit" align="right" nums className="font-mono whitespace-nowrap">{t.debit_cents ? formatCents(t.debit_cents) : ""}</TD>
+                      <TD data-label="Credit" align="right" nums className="font-mono whitespace-nowrap">{t.credit_cents ? formatCents(t.credit_cents) : ""}</TD>
+                      <TD data-label="Balance" align="right" nums className="font-mono font-medium whitespace-nowrap text-[var(--waves-navy)]">{formatCents(t.running_balance_cents)}</TD>
                     </TR>
                   ))}
                 </TBody>
@@ -311,16 +318,14 @@ export default function ChartOfAccountsTab({ onChanged }) {
         </Card>
       ) : null}
 
-      {loading ? (
-        <div className="text-14 text-zinc-500 p-4">Loading Chart of Accounts...</div>
-      ) : (
+      {!loading && (
         grouped.map(({ type, items }) => (
           <Card key={type}>
             <CardHeader>
               <CardTitle>{ACCOUNT_TYPE_LABELS[type]} ({items.length})</CardTitle>
             </CardHeader>
             <CardBody className="p-0">
-              <Table>
+              <Table layout="records">
                 <THead>
                   <TR>
                     <TH>Code</TH>
@@ -333,17 +338,16 @@ export default function ChartOfAccountsTab({ onChanged }) {
                 <TBody>
                   {items.map((a) => (
                     <TR key={a.id}>
-                      <TD className="font-mono text-zinc-600">{a.code}</TD>
+                      <TD data-label="Code" className="font-mono text-[var(--text-secondary)] whitespace-nowrap">{a.code}</TD>
                       <TD>
-                        <div className="font-medium text-zinc-900">{a.name}</div>
-                        {a.description ? <div className="text-14 text-zinc-500">{a.description}</div> : null}
+                        <div className="font-medium text-[var(--text-primary)]">{a.name}</div>
+                        {a.description ? <div className="text-14 text-[var(--text-tertiary)]">{a.description}</div> : null}
                       </TD>
-                      <TD className="text-zinc-600">
-                        {a.schedule_c_line ? `Line ${a.schedule_c_line}` : "—"}
-                        {a.deductible_pct < 100 ? ` (${a.deductible_pct}%)` : ""}
+                      <TD data-label="Schedule C" className="text-[var(--text-secondary)] whitespace-nowrap">
+                        <span>{a.schedule_c_line ? `Line ${a.schedule_c_line}` : "—"}{a.deductible_pct < 100 ? ` (${a.deductible_pct}%)` : ""}</span>
                       </TD>
-                      <TD className="text-right font-mono font-medium">{formatCents(a.balance_cents)}</TD>
-                      <TD className="text-right">
+                      <TD data-label="Balance" align="right" nums className="font-mono font-medium whitespace-nowrap text-[var(--waves-navy)]">{formatCents(a.balance_cents)}</TD>
+                      <TD align="right" className="whitespace-nowrap">
                         <Button variant="secondary" size="sm" onClick={() => openRegister(a)}>
                           View Register
                         </Button>
@@ -357,7 +361,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
         ))
       )}
 
-      <Dialog open={createOpen} onClose={() => setCreateOpen(false)} size="md">
+      <Dialog open={createOpen} onClose={() => setCreateOpen(false)} size="md" className="admin-shell-v2">
         <form onSubmit={handleCreate}>
           <DialogHeader>
             <DialogTitle>Add Account to Chart of Accounts</DialogTitle>
@@ -366,11 +370,11 @@ export default function ChartOfAccountsTab({ onChanged }) {
             {saveError ? <ActionFeedback error>{saveError}</ActionFeedback> : null}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="coa-code">Account Code</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-code">Account Code</label>
                 <Input id="coa-code" required placeholder="e.g. 6420" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
               </div>
               <div>
-                <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="coa-type">Account Type</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-type">Account Type</label>
                 <Select
                   id="coa-type"
                   value={form.accountType}
@@ -384,7 +388,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
               </div>
             </div>
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="coa-subtype">Account Subtype</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-subtype">Account Subtype</label>
               <Select
                 id="coa-subtype"
                 value={form.subType}
@@ -396,21 +400,21 @@ export default function ChartOfAccountsTab({ onChanged }) {
               </Select>
             </div>
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="coa-name">Account Name</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-name">Account Name</label>
               <Input id="coa-name" required placeholder="e.g. Storage Unit Rent" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="coa-line">Schedule C Line (Optional)</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-line">Schedule C Line (Optional)</label>
                 <Input id="coa-line" placeholder="e.g. 20b" value={form.scheduleCLine} onChange={(e) => setForm({ ...form, scheduleCLine: e.target.value })} />
               </div>
               <div>
-                <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="coa-ded">Tax Deductible %</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-ded">Tax Deductible %</label>
                 <Input id="coa-ded" type="number" min="0" max="100" value={form.deductiblePct} onChange={(e) => setForm({ ...form, deductiblePct: e.target.value })} />
               </div>
             </div>
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="coa-desc">Description</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-desc">Description</label>
               <Input id="coa-desc" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
             </div>
           </DialogBody>

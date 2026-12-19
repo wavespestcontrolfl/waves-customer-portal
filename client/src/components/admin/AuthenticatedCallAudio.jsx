@@ -57,7 +57,7 @@ const AuthenticatedCallAudio = forwardRef(function AuthenticatedCallAudio(
     loadLabel,
     buttonStyle,
     playOnLoad = false,
-    onLoadStart,
+    onLoadStart, active,
     ...audioProps
   },
   ref,
@@ -67,12 +67,9 @@ const AuthenticatedCallAudio = forwardRef(function AuthenticatedCallAudio(
   const requestNumberRef = useRef(0);
   const audioRef = useRef(null);
   const pendingSeekRef = useRef(null);
+  const autoplayRef = useRef(false);
   const [request, setRequest] = useState(null);
-  const [loaded, setLoaded] = useState({
-    id: "",
-    sourceUrl: null,
-    status: "idle",
-  });
+  const [loaded, setLoaded] = useState({ id: "", sourceUrl: null, status: "idle" });
 
   const current = loaded.id === id
     ? loaded
@@ -83,11 +80,12 @@ const AuthenticatedCallAudio = forwardRef(function AuthenticatedCallAudio(
     onLoadStart?.();
     // Inside the tap, on the element that will play (see playOnLoad above). It
     // has no source yet, so this request itself is refused and ignored.
-    if (playOnLoad) playQuietly(audioRef.current);
+    autoplayRef.current = Boolean(playOnLoad && active !== false);
+    if (autoplayRef.current) playQuietly(audioRef.current);
     setLoaded({ id, sourceUrl: null, status: "loading" });
     requestNumberRef.current += 1;
     setRequest({ id, number: requestNumberRef.current });
-  }, [current.status, id, onLoadStart, playOnLoad]);
+  }, [active, current.status, id, onLoadStart, playOnLoad]);
 
   const applySeek = useCallback((seconds, { play } = { play: true }) => {
     const el = audioRef.current;
@@ -119,8 +117,9 @@ const AuthenticatedCallAudio = forwardRef(function AuthenticatedCallAudio(
 
   // playOnLoad: the recording the tap asked for is here, so it plays now.
   useEffect(() => {
-    if (playOnLoad && current.status === "ready") playQuietly(audioRef.current);
-  }, [current.status, playOnLoad]);
+    if (active === false) { autoplayRef.current = false; audioRef.current?.pause?.(); return; }
+    if (autoplayRef.current && current.status === "ready") { autoplayRef.current = false; playQuietly(audioRef.current); }
+  }, [active, current.status]);
 
   useEffect(() => {
     if (!request || request.id !== id) return undefined;

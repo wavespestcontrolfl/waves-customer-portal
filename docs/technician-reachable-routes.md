@@ -240,6 +240,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/protocols/programs/:track/visit/:num` | admin-protocols |
 | GET | `/api/admin/protocols/scripts` | admin-protocols |
 | GET | `/api/admin/protocols/seasonal-index` | admin-protocols |
+| GET | `/api/admin/protocols/truck-cards` | admin-protocols |
 | POST | `/api/admin/push/native-subscribe` | admin-push |
 | POST | `/api/admin/push/native-unsubscribe` | admin-push |
 | GET | `/api/admin/push/preferences` | admin-push |

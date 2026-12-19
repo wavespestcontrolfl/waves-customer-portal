@@ -10,13 +10,14 @@ import {
 } from '../components/report/markedPhotoCopy';
 import PoisonControlCopy, { applicatorIdLine } from '../components/report/PoisonControlCopy';
 import ReportText, { reportSectionsForText } from '../components/report/ReportSections';
-import { isTroubleSpotPhoto, rateWithBasis, sameSentence, techTextBeyondSummary } from './serviceReportCleanup';
+import { fmtAmount, fmtUnit, formatApplicationRate, isTroubleSpotPhoto, sameSentence, techTextBeyondSummary } from './serviceReportCleanup';
 import { FieldDocument, FieldMasthead, FieldTitle } from '../components/FieldDocument';
 import {
   RodentInspectionEvidencePhotos,
   RodentInspectionScopeFooter,
   RodentInspectionSummaryAndTable,
 } from '../components/report/RodentInspectionPdfSections';
+import { BoraCarePdfSection, resolveBoraCareAreaLabel } from '../components/report/boracare/BoraCareReportCard';
 
 // Work-order style service report document (owner direction 2026-08-03,
 // modeled on the TruGreen WO / All U Need service-notification formats):
@@ -135,19 +136,9 @@ function fmtTime(value) {
   return date.toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
 }
 
-// "10.000" -> "10", "0.49" -> "0.49"; units come through as snake_case
-// ("fl_oz") from the application record.
-function fmtAmount(value) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return String(value || '').trim();
-  return String(parseFloat(num.toFixed(3)));
-}
-
 // The rate cell: it says what the rate is per when the record says.
 function rateLabel(app) {
-  if (!(app.rate && app.rateUnit)) return '—';
-  const amount = fmtAmount(app.rate);
-  return rateWithBasis(app, amount) || `${amount} ${fmtUnit(app.rateUnit)}`;
+  return formatApplicationRate(app) || '—';
 }
 
 // A photo card as tall as its photo. The old card was a fixed 190px box,
@@ -158,10 +149,6 @@ const PHOTO_FIT_STYLE = {
   display: 'block', width: '100%', height: 'auto', maxHeight: 190, objectFit: 'contain',
   background: '#F7F8F9', borderRadius: 10, border: `1px solid ${HAIR}`,
 };
-
-function fmtUnit(unit) {
-  return String(unit || '').replace(/_/g, ' ').trim();
-}
 
 // Mirrors the web report's coverageReasonText so a skipped area reads the
 // same way in the printed record as it does online.
@@ -1163,16 +1150,14 @@ export default function ServiceReportDocument({ data, token }) {
                 paragraph prints as before. */}
             {summaryParagraphs.map((paragraph) => (
               <ReportText
-                key={paragraph}
-                text={paragraph}
-                sections={data.reportSections}
+                key={paragraph} text={paragraph} sections={data.reportSections}
                 style={{ margin: '3px 0', fontSize: 11.5, lineHeight: 1.5, color: INK }}
                 titleStyle={{ fontSize: 12, margin: '8px 0 2px', color: NAVY }}
               />
             ))}
           </div>
         )}
-
+        <BoraCarePdfSection summary={data.boraCareSummary} SectionHeader={SectionHeader} InfoRow={InfoRow} mutedColor={MUTED} />
         {/* GATE_LAWN_TECH_PARAGRAPH / GATE_TS_TECH_PARAGRAPH: the same frozen paragraph the
             web report prints under "What we applied today", word for word
             (lead.techParagraph for lawn, reportV2.techParagraph for tree & shrub).
@@ -1562,7 +1547,7 @@ export default function ServiceReportDocument({ data, token }) {
                             {!hideAreas && Array.isArray(app.targets) && app.targets.length > 0 && (
                               <div><strong style={{ color: INK, fontWeight: 600 }}>Target:</strong> {app.targets.join(', ')}</div>
                             )}
-                            {!hideAreas && (
+                            {resolveBoraCareAreaLabel(zoneNames(app, data.zones, data.serviceLine), data.boraCareSummary, { hideAreas }) && (
                               <div><strong style={{ color: INK, fontWeight: 600 }}>Areas:</strong> {zoneNames(app, data.zones, data.serviceLine)}</div>
                             )}
                             {(product.precaution_summary || product.reentry_summary) && (

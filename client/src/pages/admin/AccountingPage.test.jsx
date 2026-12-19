@@ -36,6 +36,40 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     expect((await screen.findAllByText(/GATE_ACCOUNTING_GL=true/)).length).toBeGreaterThan(0);
   });
 
+  it("retries an unavailable status without presenting the ledger as disabled", async () => {
+    global.fetch = vi.fn()
+      .mockImplementationOnce(() => jsonResponse({ error: "Status unavailable" }, 503))
+      .mockImplementationOnce(() => jsonResponse({ enabled: false }));
+
+    render(<AccountingPage />);
+    expect((await screen.findByRole("alert")).textContent).toContain("Status unavailable");
+    expect(screen.queryByText(/GATE_ACCOUNTING_GL=true/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/GATE_ACCOUNTING_GL=true/)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("allows an overview retry without losing the selected tab", async () => {
+    let attempts = 0;
+    global.fetch = vi.fn((url) => {
+      if (url.endsWith("/status")) return jsonResponse({ enabled: true });
+      if (url.endsWith("/overview")) {
+        if (++attempts === 1) return jsonResponse({ error: "Summary unavailable" }, 503);
+        return jsonResponse({ as_of: "2026-12-19", trial_balance_ok: true, balance_sheet_ok: true });
+      }
+      return jsonResponse({ accounts: [] });
+    });
+
+    window.history.pushState({}, "", "/admin/accounting?tab=coa");
+    render(<AccountingPage />);
+    expect((await screen.findByRole("alert")).textContent).toContain("Summary unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect((await screen.findByRole("region", { name: "Ledger summary" })).textContent).toContain("2026-12-19");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Chart of Accounts", selected: true })).toBeTruthy();
+  });
+
   it("renders balanced KPI overview, P&L statement, and Chart of Accounts register when enabled", async () => {
     global.fetch = vi.fn((url) => {
       const u = String(url);
@@ -134,6 +168,11 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Chart of Accounts" }));
     expect(await screen.findByText("Capital One Operating Checking")).toBeTruthy();
 
+    const filter = screen.getByRole("textbox", { name: "Filter accounts" });
+    fireEvent.change(filter, { target: { value: "no match" } });
+    expect(screen.getByText("No accounts found.")).toBeTruthy();
+    fireEvent.change(filter, { target: { value: "" } });
+    expect(screen.queryByText("No accounts found.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "View Register" }));
     await waitFor(() => expect(screen.getByText("Stripe payout settled")).toBeTruthy());
     expect(screen.getByText(/Showing 1–1 of 150/)).toBeTruthy();

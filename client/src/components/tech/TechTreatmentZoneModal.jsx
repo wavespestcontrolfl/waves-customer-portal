@@ -15,6 +15,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
+import { useAdminPortalShellClass, useFieldPortalClass } from './fieldPortal';
 import {
   MAP_WIDTH,
   MAP_HEIGHT,
@@ -51,19 +52,20 @@ const ALIGN_MIN_ANGLE = (4 * Math.PI) / 180;
 // visuals on the photo keep customer brand colors; that snapshot is a
 // customer-report artifact, not admin chrome.
 const LIGHT = {
-  bg: '#FAFAFA',
-  card: '#FFFFFF',
-  border: '#E5E5E5',
-  accent: '#111111',
-  red: '#C2410C',
-  ok: '#111111',
-  noticeBg: '#FFFFFF',
-  noticeBorder: '#E5E5E5',
-  noticeText: '#111111',
-  text: '#111111',
-  muted: '#737373',
-  mapBackdrop: '#F5F5F5',
-  scrim: 'rgba(0,0,0,0.4)',
+  bg: 'var(--tech-card, #FAFAFA)',
+  card: 'var(--tech-card, #FFFFFF)',
+  border: 'var(--tech-border, #E5E5E5)',
+  accent: 'var(--tech-accent, #111111)',
+  red: 'var(--tech-error-text, #C2410C)',
+  redBg: 'var(--tech-error-bg, rgba(194, 65, 12, 0.13))',
+  ok: 'var(--tech-text, #111111)',
+  noticeBg: 'var(--tech-subtle, #FFFFFF)',
+  noticeBorder: 'var(--tech-border, #E5E5E5)',
+  noticeText: 'var(--tech-text, #111111)',
+  text: 'var(--tech-text, #111111)',
+  muted: 'var(--tech-muted, #737373)',
+  mapBackdrop: 'var(--tech-subtle, #F5F5F5)',
+  scrim: 'rgba(0,0,0,0.45)',
   font: "'Roboto', Arial, sans-serif",
 };
 
@@ -79,6 +81,31 @@ const HEAD_COLOR = '#E8622C';
 const API = import.meta.env.VITE_API_URL || '';
 const MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
 const CLOSE_TAP_CSS_PX = 22;
+
+const tzBtnStyle = (kind, disabled) => ({
+  height: 44,
+  padding: '0 16px',
+  borderRadius: 'var(--tech-tz-btn-radius, 999px)',
+  fontFamily: LIGHT.font,
+  fontSize: 14,
+  fontWeight: 'var(--tech-btn-weight, 500)',
+  textTransform: 'var(--tech-tz-btn-transform, uppercase)',
+  letterSpacing: 'var(--tech-tz-btn-tracking, 0.3px)',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  cursor: disabled ? 'not-allowed' : 'pointer',
+  opacity: disabled ? (kind === 'primary' ? 'var(--tech-cta-disabled-opacity, 0.5)' : 0.5) : 1,
+  border: kind === 'primary'
+    ? (disabled ? '1px solid var(--tech-cta-disabled-border, transparent)' : '1px solid var(--tech-cta-border, transparent)')
+    : '1px solid var(--tech-tz-secondary-border, #111111)',
+  background: kind === 'primary'
+    ? (disabled ? 'var(--tech-cta-disabled-bg, #111111)' : 'var(--tech-cta-bg, #111111)')
+    : 'var(--tech-tz-secondary-bg, transparent)',
+  color: kind === 'primary'
+    ? (disabled ? 'var(--tech-cta-disabled-fg, #FFFFFF)' : 'var(--tech-cta-fg, #FFFFFF)')
+    : LIGHT.text,
+});
 
 export default function TechTreatmentZoneModal({
   serviceId, customerName, address, lat, lng, onClose, onSaved,
@@ -106,25 +133,9 @@ export default function TechTreatmentZoneModal({
   inline = false,
 }) {
   const T = LIGHT;
-  // The M-theme pills (44px, rounded-full, UPPERCASE 500).
-  const btnStyle = (kind, disabled) => ({
-    height: 44,
-    padding: '0 16px',
-    borderRadius: 999,
-    fontFamily: LIGHT.font,
-    fontSize: 14,
-    fontWeight: 500,
-    textTransform: 'uppercase',
-    letterSpacing: '0.3px',
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    cursor: disabled ? 'not-allowed' : 'pointer',
-    opacity: disabled ? 0.5 : 1,
-    border: kind === 'primary' ? 'none' : `1px solid ${LIGHT.text}`,
-    background: kind === 'primary' ? LIGHT.accent : 'transparent',
-    color: kind === 'primary' ? '#FFFFFF' : LIGHT.text,
-  });
+  const fieldPortalClass = useFieldPortalClass();
+  const adminPortalClass = useAdminPortalShellClass();
+  const btnStyle = tzBtnStyle;
   // Admin weight cap is 400/500, and the surface keeps a 14px floor for
   // readable text (AGENTS.md).
   const strong = 500;
@@ -688,7 +699,7 @@ export default function TechTreatmentZoneModal({
         )}
         {mapState.status === 'error' && (
           <div style={{
-            background: `${T.red}22`, border: `1px solid ${T.red}`, color: T.red,
+            background: T.redBg, border: `1px solid ${T.red}`, color: T.red,
             padding: '10px 12px', borderRadius: 6, fontSize: 14,
           }}>
             {mapState.message}
@@ -885,7 +896,7 @@ export default function TechTreatmentZoneModal({
             )}
             {saveState && saveState !== 'saving' && saveState !== 'saved' && (
               <div style={{
-                background: `${T.red}22`, border: `1px solid ${T.red}`, color: T.red,
+                background: T.redBg, border: `1px solid ${T.red}`, color: T.red,
                 padding: '8px 10px', borderRadius: 6, fontSize: smallText, marginBottom: 10,
               }}>
                 {saveState}
@@ -925,6 +936,7 @@ export default function TechTreatmentZoneModal({
   if (inline) return card;
   return (
     <div
+      className={[adminPortalClass, fieldPortalClass, 'tech-tz-modal-root'].filter(Boolean).join(' ')}
       onClick={(event) => { event.stopPropagation(); guardedClose(); }}
       style={{
         position: 'fixed', inset: 0, background: T.scrim,

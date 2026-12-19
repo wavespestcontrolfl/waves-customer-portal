@@ -2276,16 +2276,22 @@ describe('time on-site card look', () => {
     expect(card.querySelector('p.tech-visit-on-site-time')).not.toBeNull();
   });
 
-  test('the stylesheet gives it the page\'s values', () => {
+  test('the stylesheet gives it the page\'s values on field and Waves V2 tokens in Admin', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/styles/tech-workflow.css'), 'utf8');
     const rule = (selector) => css.split('\n').find((line) => line.startsWith(selector)) || '';
-    expect(rule('.tech-lawn-sheet .tech-visit-on-site {')).toMatch(/border: 0\.5px solid #e5e5e5; border-radius: 16px; background: #ffffff; padding: 16px|padding: 16px; border: 0\.5px solid #e5e5e5; border-radius: 16px; background: #ffffff/);
+    expect(css).toContain('--tech-lawn-card-radius: 16px;');
+    expect(css).toContain('--tech-card: #ffffff;');
+    expect(css).toContain('--tech-border: #e5e5e5;');
+    expect(rule('.tech-lawn-sheet .tech-visit-on-site {')).toMatch(/padding: 16px; border: 1px solid var\(--tech-border\); border-radius: var\(--tech-lawn-card-radius\); background: var\(--tech-card\)/);
     const digits = rule('.tech-lawn-sheet .tech-visit-on-site-time');
     expect(digits).toContain('font-size: 28px');
     expect(digits).toContain('font-weight: 500');
     expect(digits).toContain('line-height: 1.15');
     expect(digits).toContain('tabular-nums');
     expect(rule('.tech-lawn-sheet .tech-visit-section-title')).toMatch(/letter-spacing: 0\.3px; text-transform: uppercase/);
+    const wavesCss = readFileSync(resolve(process.cwd(), 'src/styles/admin-waves.css'), 'utf8');
+    expect(wavesCss).toContain('.admin-shell-v2 .tech-lawn-sheet');
+    expect(wavesCss).toContain('--tech-lawn-card-radius: 14px;');
   });
 });
 
@@ -2488,6 +2494,32 @@ describe('weed spots and the spot area', () => {
     fireEvent.change(within(weedArea()).getByLabelText(AREA_LABEL), { target: { value: '1000' } });
     expect(within(editorFor('Lead WG')).getByLabelText('Lead WG').value).toBe('2');
     expect(within(editorFor('Cert Herbicide')).getByLabelText('Cert Herbicide').value).toBe('3');
+  });
+
+  test('a surfactant add-on with concentrationPct auto-calculates fl oz and sends 0.32 fl_oz/gal from the spot area', async () => {
+    await open(weedContext(MIX(), {
+      plannedProducts: {
+        source: 'plan',
+        items: [PLANNED[0]],
+        month: 10,
+        weedMix: MIX(),
+        addOns: ADD_ONS.map((a) => (a.productId === P_SURF ? { ...a, concentrationPct: 0.25, carrierGalPer1000: 2 } : a)),
+      },
+    }));
+    addWeedSpots();
+    fireEvent.change(within(weedArea()).getByLabelText(AREA_LABEL), { target: { value: '500' } });
+    // 500 sq ft @ 2 gal/1k = 1 gal × 0.32 fl oz/gal = 0.32 fl oz (1.92 tsp in spoons)
+    expect(within(editorFor('Tank Surfactant')).getByLabelText('Tank Surfactant').value).toBe('1.92');
+    await analyze();
+    await submit();
+    expect(sentProduct(P_SURF)).toMatchObject({
+      totalAmount: 0.32,
+      amountUnit: 'fl_oz',
+      rate: 0.32,
+      rateUnit: 'fl_oz/gal',
+      areaValue: 500,
+      areaUnit: 'sqft',
+    });
   });
 
   describe('the amount is figured from the program\'s rate, not the catalog default', () => {

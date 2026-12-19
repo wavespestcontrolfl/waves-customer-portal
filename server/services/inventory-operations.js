@@ -36,12 +36,74 @@ const { restockMeta } = require('./inventory-restock-queue');
 // The office alert a pest, lawn or tree & shrub visit raises for a product it took below zero
 // (complete-scheduled-service.js notifyOfficeOfStockShortfalls) is keyed by product.
 const stockShortfallKey = (productId) => `stock-shortfall:${productId}`;
+const unverifiedArrivalKey = (productId) => `unverified-stock-arrival:${productId}`;
+const NON_CHEMICAL_CATEGORIES = new Set(['equipment', 'supply', 'supplies', 'trap', 'monitoring', 'ppe', 'tool', 'rodent_trap', 'termite monitoring']);
+
+// Warning-only admin alert when an unverified chemical moves from <=0/untracked to >0 stock (owner ruling 2026-12-19).
+// Runs inside a savepoint so a failed notification never rolls back the inventory movement.
+async function notifyUnverifiedStockArrival(trx, product, stockBefore, stockAfter, unit) {
+  const prev = stockBefore == null ? 0 : Number(stockBefore);
+  const next = Number(stockAfter);
+  if (!product?.id || !(next > 0) || prev > 0 || product.label_verified_at) return null;
+  if (NON_CHEMICAL_CATEGORIES.has(String(product.category || '').toLowerCase().trim())) return null;
+  const dedupeKey = unverifiedArrivalKey(product.id);
+  const name = product.name || 'An unverified chemical';
+  const cleanUnit = String(unit || product.inventory_unit || '').replace(/_/g, ' ').trim();
+  const warnNote = product.burn_or_site_warning ? ` Note: ${product.burn_or_site_warning}` : '';
+  try {
+    return await trx.transaction((sp) => require('./admin-alert-compose').raiseAdminAlert('alert', {
+      area: 'Inventory',
+      action: `verify ${name} label rates`,
+      why: `${name} arrived in stock (${next}${cleanUnit ? ` ${cleanUnit}` : ''}) with an unverified label.`,
+      severity: 'needs-you',
+      who: 'person',
+      subject: { type: 'check', id: dedupeKey },
+      link: `/admin/inventory?tab=products&search=${encodeURIComponent(name)}&productId=${product.id}`,
+      doneWhen: 'label_verified',
+    }, {
+      bell: true,
+      dedupeKey,
+      dedupeOpenOnly: true,
+      trx: sp,
+      detail: `${name} moved from ${prev} to ${next}${cleanUnit ? ` ${cleanUnit}` : ''} on hand without verified catalog label rates.${warnNote} Verify rates, PPE, and mixing rules before techs apply it.`,
+      metadata: { productId: product.id, stockBefore: prev, stockAfter: next, unit: cleanUnit || null, dedupeKey },
+    }));
+  } catch (err) {
+    require('./logger').error(`[inventory] unverified stock arrival alert failed (non-blocking): ${err.message}`);
+    return null;
+  }
+}
 
 // A movement that brings the count back to zero or above closes that alert (docs/admin-notifications.md, "Clear
 // yourself"); with none open it updates nothing. In a savepoint, so a failed close is logged and never rolls back
 // the stock it follows. Every write that can raise a count calls it: adjustStock, a restock request's receive, and
 // the Products table's inline stock edit (routes/admin-inventory.js PUT /:id).
-async function clearStockShortfallAlert(trx, productId, stockAfter, unit) {
+async function checkUnverifiedArrivalAfterMovement(trx, productId, stockAfter, unit, opts = {}) {
+  if (!(Number(stockAfter) > 0)) return null;
+  if (opts.product && opts.stockBefore !== undefined) {
+    return notifyUnverifiedStockArrival(trx, opts.product, opts.stockBefore, stockAfter, unit);
+  }
+  try {
+    const { product, stockBefore } = await trx.transaction(async (sp) => {
+      const p = opts.product || await sp('products_catalog').where({ id: productId }).first();
+      if (!p || p.label_verified_at) return { product: null, stockBefore: null };
+      if (opts.stockBefore !== undefined) return { product: p, stockBefore: opts.stockBefore };
+      const latest = await sp('product_inventory_movements')
+        .where({ product_id: productId, stock_after: stockAfter })
+        .whereRaw('xmin::text = (txid_current() % 4294967296)::text')
+        .orderBy('id', 'desc')
+        .first('stock_before');
+      return { product: p, stockBefore: latest ? latest.stock_before : 1 };
+    });
+    if (!product) return null;
+    return await notifyUnverifiedStockArrival(trx, product, stockBefore, stockAfter, unit);
+  } catch (err) {
+    require('./logger').error(`[inventory] unverified stock arrival lookup failed (non-blocking): ${err.message}`);
+    return null;
+  }
+}
+
+async function clearStockShortfallAlert(trx, productId, stockAfter, unit, opts = {}) {
   if (!(Number(stockAfter) >= 0)) return;
   try {
     await trx.transaction((sp) => require('./admin-alert-episodes').closeAdminAlertKeys(sp, [stockShortfallKey(productId)],
@@ -49,6 +111,7 @@ async function clearStockShortfallAlert(trx, productId, stockAfter, unit) {
   } catch (err) {
     require('./logger').error(`[inventory] stock shortfall alert close failed (non-blocking): ${err.message}`);
   }
+  await checkUnverifiedArrivalAfterMovement(trx, productId, stockAfter, unit, opts);
 }
 
 const optionalText = Joi.string().allow('', null);
@@ -269,7 +332,7 @@ async function adjustStock(productId, raw, options = {}) {
     if (!movement?.id || numberOrNull(saved?.inventory_on_hand) !== plan.stockAfter || saved.inventory_unit !== plan.inventoryUnit) {
       throw inventoryError('Saved stock did not match the adjustment', 409, 'verification_failed');
     }
-    await clearStockShortfallAlert(trx, productId, plan.stockAfter, plan.inventoryUnit);
+    await clearStockShortfallAlert(trx, productId, plan.stockAfter, plan.inventoryUnit, { stockBefore: plan.stockBefore, product: updated });
     return { success: true, product: updated, movement,
       verification: { persisted: true, product_id: productId, movement_id: movement.id, stock_match: true }, href: adjustmentHref(product) };
   };
@@ -636,6 +699,7 @@ async function createCatalogProduct(fields, options = {}) {
           adjustedBy: options.actorId || null,
         },
       });
+      await notifyUnverifiedStockArrival(trx, inserted, 0, initialStock, inventoryUnit);
     }
     return inserted;
   };
@@ -794,7 +858,7 @@ async function updateRestockRequest(requestId, raw, options = {}) {
       if (!movement?.id || numberOrNull(saved?.inventory_on_hand) !== plan.stockAfter || saved.inventory_unit !== plan.inventoryUnit) {
         throw inventoryError('Saved stock did not match the receipt', 409, 'verification_failed');
       }
-      await clearStockShortfallAlert(trx, product.id, plan.stockAfter, plan.inventoryUnit);
+      await clearStockShortfallAlert(trx, product.id, plan.stockAfter, plan.inventoryUnit, { stockBefore: plan.stockBefore, product: saved });
     }
     if (plan.secondReceive) await dispatch.settleLandedAfterReceive(trx, requestId);
     const [updated] = await trx('product_restock_requests').where({ id: requestId }).update({
@@ -816,4 +880,4 @@ module.exports = { previewStockAdjustment, adjustStock, attributeMovementTechnic
   previewRestockRequest, createRestockRequest,
   previewRestockAction, updateRestockRequest, productIdentity, createCatalogProduct,
   lockCatalogCreate, findActiveProductByExactName, findAliasByNormalizedName, createProductAlias, stockShortfallKey,
-  clearStockShortfallAlert };
+  clearStockShortfallAlert, notifyUnverifiedStockArrival, unverifiedArrivalKey };

@@ -13,6 +13,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { X, ChevronRight, Check } from 'lucide-react';
 import { apiErrorMessage } from './seriesMove';
 import AutoDispatchLockBox, { autoDispatchLockSeed, isCoveredByAskedTime } from './AutoDispatchLockBox';
+import { initialEditableServiceNotes, ScheduleAppointmentNoteField } from './ScheduleAppointmentNoteField';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -98,7 +99,7 @@ function makeInitialEditSnapshot(service, tier, autoDispatchLocked) {
     price: service?.estimatedPrice != null ? String(service.estimatedPrice) : '',
     technicianId: service?.technicianId || '',
     duration: service?.estimatedDuration || 30,
-    notes: service?.notes || '',
+    notes: initialEditableServiceNotes(service),
     autoDispatchLocked,
   };
 }
@@ -141,7 +142,7 @@ export default function MobileServiceEditModal({
   });
   const [technicianId, setTechnicianId] = useState(() => service?.technicianId || '');
   const [duration, setDuration] = useState(() => service?.estimatedDuration || 30);
-  const [notes, setNotes] = useState(() => service?.notes || '');
+  const [notes, setNotes] = useState(() => initialEditableServiceNotes(service));
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [error, setError] = useState(null);
@@ -607,21 +608,17 @@ export default function MobileServiceEditModal({
           >
             Notes
           </div>
-          <textarea
+          <ScheduleAppointmentNoteField
             value={notes}
-            onChange={(e) => setNotes(e.target.value)}
+            service={service}
+            disabled={saving}
+            onChange={setNotes}
             placeholder="Add Note"
             rows={3}
             className="w-full text-zinc-900 u-focus-ring"
-            style={{
-              fontSize: 14,
-              background: 'transparent',
-              border: 'none',
-              outline: 'none',
-              resize: 'vertical',
-              minHeight: 60,
-              padding: 0,
-            }}
+            style={{ fontSize: 14, background: 'transparent', border: 'none', outline: 'none', resize: 'vertical', minHeight: 60, padding: 0 }}
+            hintClassName="text-ink-tertiary"
+            hintStyle={{ fontSize: 12, marginTop: 4 }}
           />
         </div>
 

@@ -4,7 +4,7 @@
 // save that posts a state for every item; a kit the office changed reloads.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,8 +33,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const mount = () => render(<MemoryRouter initialEntries={['/admin/today/truck-check']}>
-  <Routes><Route path="/admin/today/truck-check" element={<TechTruckCheckPage />} /></Routes>
+const mount = (techRole = 'technician') => render(<MemoryRouter initialEntries={['/admin/today/truck-check']}>
+  <Routes>
+    <Route element={<Outlet context={{ techRole }} />}>
+      <Route path="/admin/today/truck-check" element={<TechTruckCheckPage />} />
+    </Route>
+  </Routes>
 </MemoryRouter>);
 const itemGroup = (name) => within(screen.getByRole('group', { name }));
 
@@ -78,19 +82,35 @@ describe('TechTruckCheckPage', () => {
     expect(screen.queryByText('Check saved')).not.toBeInTheDocument();
   });
 
-  it('no truck, an empty list and the gate off are plain messages, and a failed read offers a retry', async () => {
+  it('no truck, an empty list and the gate off are plain messages without admin menu paths for technicians, while admins get a direct Equipment link', async () => {
     status = () => ok({ enabled: true, truck: null, kit: [], lastCheck: null, due: false });
-    mount();
+    mount('technician');
     expect(await screen.findByText('No truck assigned to you')).toBeInTheDocument();
+    expect(screen.queryByText(/under Equipment/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open Equipment' })).not.toBeInTheDocument();
+    cleanup();
+    mount('admin');
+    expect(await screen.findByText('No truck assigned to you')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Equipment' })).toHaveAttribute('href', '/admin/equipment');
     cleanup();
     status = () => ok({ enabled: true, truck: { id: 'v1', name: 'Synthetic truck' }, kit: [], lastCheck: null, due: false });
-    mount();
+    mount('technician');
     expect(await screen.findByText('Nothing on the list yet')).toBeInTheDocument();
+    expect(screen.queryByText(/Equipment → Assets/i)).not.toBeInTheDocument();
+    cleanup();
+    mount('admin');
+    expect(await screen.findByText('Nothing on the list yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Equipment' })).toHaveAttribute('href', '/admin/equipment');
     cleanup();
     status = () => ok({ error: 'Database unavailable' }, 503);
     mount();
     expect(await screen.findByRole('alert')).toHaveTextContent('Database unavailable');
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+
+  it('keeps the submission attestation line visible on active truck checks', async () => {
+    mount('technician');
+    expect(await screen.findByText(/Everything else counts as here\./)).toBeInTheDocument();
   });
 });
 
