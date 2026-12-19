@@ -224,6 +224,8 @@ import { ToldBadgeLegacy } from "../../components/schedule/DayOnlyPromiseLegacy"
 import {
   EditMoveNotificationSection,
   moveTimePromiseBlocked,
+  editMoneyPreviewBlocked,
+  editTakePaymentBlocked,
   buildRescheduleTimePromiseProps,
   submitRescheduleBlocked,
 } from "../../components/schedule/TimePromiseChoice";
@@ -4319,17 +4321,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     || (service.prepaidAmount != null && Number(service.prepaidAmount) > 0)
     || createInvoice !== createInvoiceSeedRef.current;
   const timePromiseBlocksSave = moveTimePromiseBlocked({ service, moveNotifyOffered, picked: timePromisePicked });
-  const moneyPreviewBlocksSave =
-    timePromiseBlocksSave || moneyPreviewLoading || (!moneyPreviewFresh && !(previewErroredForLatest && !saveTouchesMoney));
-  // GitHub Codex round 24 P1 (#4657, :3794): the failed-preview bypass
-  // above is justified by "this save cannot change money" — but
-  // saveTouchesMoney cannot see the per-click `takePayment` argument, and
-  // "Save & take payment" posts createInvoice true and moves into billing.
-  // That action always needs the server's confirmed figure (and a witness
-  // to send), whatever the form's money inputs did, so it never takes the
-  // bypass: a preview 5xx / network failure disables it until a fresh
-  // preview resolves, while the plain Save keeps the r14 exception.
-  const takePaymentBlocksSave = timePromiseBlocksSave || moneyPreviewLoading || !moneyPreviewFresh;
+  const moneyPreviewBlocksSave = editMoneyPreviewBlocked({ timePromiseBlocksSave, moneyPreviewLoading, moneyPreviewFresh, previewErroredForLatest, saveTouchesMoney });
+  const takePaymentBlocksSave = editTakePaymentBlocked({ timePromiseBlocksSave, moneyPreviewLoading, moneyPreviewFresh });
   // null (not 0, not a stale figure) while unconfirmed — the render below
   // shows "Confirming…" rather than ever displaying a client-computed
   // guess as if it were the real total.

@@ -58,7 +58,7 @@ import { rankDiscounts } from '../../lib/catalog-search';
 import ServiceSearchResults from './ServiceSearchResults';
 import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
-import { CreateTimePromiseSection, createTimePromiseBlocked } from './TimePromiseChoice';
+import { CreateTimePromiseSection, createSaveBlocked, canSubmitWithTimePromise } from './TimePromiseChoice';
 import { askedTimeCreateFields, reminderAnswerFor } from './dayOnlyPromise';
 import { openEstimateLinkNotice, recentOpenEstimates } from './openEstimateLink';
 import { ReminderModalPanel } from './CalendarRemindersStrip';
@@ -5426,8 +5426,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // the guard itself — not just this DOM path to it — is directly
     // testable.
     if (handleSubmitBlockedByDiscountOrPreviewState({ discountSaveBlockedReason, previewConfirming })) return;
-    if (tierCatalogBlocksSave) return;
-    if (createTimePromiseBlocked({ sendSms, timeChosen, newCallerBookMode, picked: timePromisePicked })) return;
+    if (createSaveBlocked({ tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked })) return;
     if (!canSubmitAppointments({ ...bookingFields, alreadySubmitting: submitLockRef.current })) return;
     submitLockRef.current = true;
     // Codex review round 1 (PR #4656): the freshness re-check used to live
@@ -5764,9 +5763,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // While the property list is loading a multi-property customer has no
   // resolved address yet — a submit then would omit propertyId and book the
   // primary before the operator was shown the choice.
-  const canSubmit = canSubmitAppointments({ ...bookingFields, alreadySubmitting: saving })
-    && !discountSaveBlockedReason && !previewConfirming && !previewGroupError && !tierCatalogBlocksSave
-    && !createTimePromiseBlocked({ sendSms, timeChosen, newCallerBookMode, picked: timePromisePicked });
+  const canSubmit = canSubmitWithTimePromise({ baseOk: canSubmitAppointments({ ...bookingFields, alreadySubmitting: saving }), discountSaveBlockedReason, previewConfirming, previewGroupError, tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked });
   // One Save books a new caller. With no customer
   // selected and the New customer block open, Save first adds the customer
   // (the same quick-add the Add customer button sends), then books through

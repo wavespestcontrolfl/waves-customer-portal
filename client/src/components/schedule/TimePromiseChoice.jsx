@@ -391,3 +391,26 @@ export function CreateTimePromiseSection({
     />
   );
 }
+
+export function createSaveBlocked({ tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked }) {
+  return Boolean(tierCatalogBlocksSave) || createTimePromiseBlocked({ sendSms, timeChosen, newCallerBookMode, picked: timePromisePicked });
+}
+
+export function canSubmitWithTimePromise({
+  baseOk, discountSaveBlockedReason, previewConfirming, previewGroupError,
+  tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked,
+}) {
+  return Boolean(baseOk) && !discountSaveBlockedReason && !previewConfirming && !previewGroupError
+    && !createSaveBlocked({ tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked });
+}
+
+export function editMoneyPreviewBlocked({
+  timePromiseBlocksSave, moneyPreviewLoading, moneyPreviewFresh, previewErroredForLatest, saveTouchesMoney,
+}) {
+  return Boolean(timePromiseBlocksSave) || Boolean(moneyPreviewLoading)
+    || (!moneyPreviewFresh && !(previewErroredForLatest && !saveTouchesMoney));
+}
+
+export function editTakePaymentBlocked({ timePromiseBlocksSave, moneyPreviewLoading, moneyPreviewFresh }) {
+  return Boolean(timePromiseBlocksSave) || Boolean(moneyPreviewLoading) || !moneyPreviewFresh;
+}
