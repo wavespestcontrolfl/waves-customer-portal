@@ -61,7 +61,7 @@ const {
   recoverStrandedConfirmations,
 } = require('../services/save-sms-preview');
 
-function makeSeriesConn(scheduledRows, { stampedBatches = [], visitMembers = [] } = {}) {
+function makeSeriesConn(scheduledRows, { stampedBatches = [], visitMembers = [], reminderServiceType = null } = {}) {
   return (table) => {
     const clean = String(table).split(/\s+/)[0];
     if (clean === 'scheduled_services') {
@@ -77,6 +77,7 @@ function makeSeriesConn(scheduledRows, { stampedBatches = [], visitMembers = [] 
     }
     if (clean === 'appointment_reminders') {
       return {
+        where: () => ({ first: async () => (reminderServiceType ? { service_type: reminderServiceType } : null) }),
         whereIn: (_col, ids) => ({
           where: () => ({
             update: async (patch) => {
@@ -150,9 +151,10 @@ describe('save-sms-preview & GATE_SAVE_TIME_PROMISE_GUARD', () => {
     expect(insideCutoff.body).toContain('Need a different time? Reply here.');
 
     // Grouped visit member moving from 11:00 -> 13:00 while earliest member is 10:00 previews 12:00-2:00 PM landed stop window
+    // and prefers add-on-inclusive appointment_reminders.service_type over the raw primary name
     const groupedConn = makeSeriesConn(
       [{ id: 'svc-2', customer_id: 'c1', service_type: 'Mosquito', scheduled_date: '2026-12-10', window_start: '11:00', visit_id: 'v-1', status: 'confirmed' }],
-      { visitMembers: [{ window_start: '10:00' }, { window_start: '11:00' }] },
+      { visitMembers: [{ window_start: '10:00' }, { window_start: '11:00' }], reminderServiceType: 'Pest Control & Mosquito' },
     );
     const grouped = await buildSaveSmsPreview(groupedConn, {
       kind: 'move', serviceId: 'svc-2', firstName: 'Alex', serviceType: 'Mosquito',
@@ -160,6 +162,7 @@ describe('save-sms-preview & GATE_SAVE_TIME_PROMISE_GUARD', () => {
       timePromiseMode: 'agreed_time', reminder24hOn: true,
     }, now);
     expect(grouped.body).toContain('12');
+    expect(grouped.body).toContain('Pest Control & Mosquito');
 
     // Disabled templates must NOT invent fallback copy
     renderDayRow.mockResolvedValueOnce(null);

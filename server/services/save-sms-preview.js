@@ -89,6 +89,14 @@ function minsToHHMM(total) {
   return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
 }
 
+async function resolveServiceLabel(conn, input, svc) {
+  if (conn && input.serviceId && input.kind !== 'create') {
+    const row = await conn('appointment_reminders').where({ scheduled_service_id: input.serviceId }).first('service_type').catch(() => null);
+    if (row?.service_type) return cleanServiceLabel(String(row.service_type).trim());
+  }
+  return cleanServiceLabel(String(input.serviceType || svc?.service_type || '').trim());
+}
+
 async function resolvePreviewContext(conn, input) {
   const svc = (input.serviceId && conn)
     ? await conn('scheduled_services')
@@ -97,11 +105,11 @@ async function resolvePreviewContext(conn, input) {
       .catch(() => null)
     : null;
   const customerId = input.customerId || svc?.customer_id || null;
-  const serviceLabel = String(input.serviceType || svc?.service_type || '').trim();
+  const serviceLabel = await resolveServiceLabel(conn, input, svc);
   const rawOriginal = DATE_RE.test(String(input.originalDate || '')) ? String(input.originalDate).slice(0, 10) : null;
   const originalDate = rawOriginal || (svc?.scheduled_date ? dateOnlyStr(svc.scheduled_date) : null);
   const firstName = await lookupFirstName(conn, input.firstName, customerId);
-  return { firstName, serviceLabel: cleanServiceLabel(serviceLabel), customerId, originalDate, serviceId: input.serviceId || null, svc };
+  return { firstName, serviceLabel, customerId, originalDate, serviceId: input.serviceId || null, svc };
 }
 
 async function resolveProjectedStopStart(conn, svc, requestedStart) {
