@@ -137,7 +137,7 @@ const ProtocolPanel = lazyPanel(
   () => import("./SchedulePage").then((m) => ({ default: m.ProtocolPanel })),
   { dialog: "Treatment protocol" },
 );
-const ProtocolReferenceTabV2 = lazyPanel(() => import("./ProtocolReferenceTabV2"));
+const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
 const BaseMobileAppointmentDetailSheet = lazyPanel(
   () => import("../../components/schedule/MobileAppointmentDetailSheet"),
   { dialog: "Appointment details" },
@@ -2181,7 +2181,7 @@ export default function DispatchPageV2({
             </div>
           }
         >
-          <ProtocolReferenceTabV2 />
+          <ProtocolGlancePanel searchParams={searchParams} />
         </Suspense>
       )}
       {viewMode === "day" && activeTab === "revenue" && isAdminRole && (

@@ -12,6 +12,7 @@ const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../midd
 const logger = require('../services/logger');
 const equipmentService = require('../services/equipment-maintenance');
 const { etDateString, etParts, addETDays } = require('../utils/datetime-et');
+const { runBoundedPool, effectivePoolConcurrency } = require('../utils/bounded-pool');
 const techProjection = require('../services/equipment-tech-projection');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -98,6 +99,49 @@ router.use(async (req, res, next) => {
   next();
 });
 
+async function enrichEquipmentWithMaintenance(conn, equipment) {
+  if (!equipment.length) return [];
+  const equipmentIds = equipment.map((eq) => eq.id);
+  const [schedules, costRows] = await runBoundedPool(effectivePoolConcurrency(conn, 2), [
+    () => conn('maintenance_schedules')
+      .whereIn('equipment_id', equipmentIds)
+      .where('is_active', true)
+      .orderByRaw('CASE WHEN is_overdue THEN 0 ELSE 1 END, next_due_at ASC NULLS LAST, id ASC')
+      .select('equipment_id', 'task_name', 'next_due_at', 'is_overdue', 'priority'),
+    () => conn('maintenance_records')
+      .whereIn('equipment_id', equipmentIds)
+      .groupBy('equipment_id')
+      .select('equipment_id', conn.raw('COALESCE(AVG(total_cost), 0) as avg_cost')),
+  ]);
+
+  const nextByEquipmentId = new Map();
+  const overdueCountByEquipmentId = new Map();
+  for (const row of schedules || []) {
+    const key = String(row.equipment_id);
+    if (!nextByEquipmentId.has(key)) nextByEquipmentId.set(key, row);
+    if (row.is_overdue) overdueCountByEquipmentId.set(key, (overdueCountByEquipmentId.get(key) || 0) + 1);
+  }
+  const avgCostByEquipmentId = new Map(
+    (costRows || []).map((row) => [String(row.equipment_id), parseFloat(row.avg_cost) || 0]),
+  );
+
+  return equipment.map((eq) => {
+    const key = String(eq.id);
+    const nextSchedule = nextByEquipmentId.get(key);
+    return {
+      ...eq,
+      next_maintenance: nextSchedule ? {
+        task_name: nextSchedule.task_name,
+        next_due_at: nextSchedule.next_due_at,
+        is_overdue: nextSchedule.is_overdue,
+        priority: nextSchedule.priority,
+      } : null,
+      overdue_count: overdueCountByEquipmentId.get(key) || 0,
+      avg_maintenance_cost: avgCostByEquipmentId.get(key) || 0,
+    };
+  });
+}
+
 // ═══════════════════════════════════════════════════════════════════
 // EQUIPMENT CRUD
 // ═══════════════════════════════════════════════════════════════════
@@ -130,38 +174,8 @@ router.get('/', async (req, res, next) => {
 
     const equipment = await query;
 
-    // Enrich with next maintenance info
-    const enriched = await Promise.all(equipment.map(async (eq) => {
-      const nextSchedule = await db('maintenance_schedules')
-        .where('equipment_id', eq.id)
-        .where('is_active', true)
-        .orderByRaw('CASE WHEN is_overdue THEN 0 ELSE 1 END, next_due_at ASC NULLS LAST')
-        .first();
-
-      const overdueCount = await db('maintenance_schedules')
-        .where('equipment_id', eq.id)
-        .where('is_overdue', true)
-        .where('is_active', true)
-        .count('id as count')
-        .first();
-
-      const monthlyAgg = await db('maintenance_records')
-        .where('equipment_id', eq.id)
-        .select(db.raw('COALESCE(AVG(total_cost), 0) as avg_cost'))
-        .first();
-
-      return {
-        ...eq,
-        next_maintenance: nextSchedule ? {
-          task_name: nextSchedule.task_name,
-          next_due_at: nextSchedule.next_due_at,
-          is_overdue: nextSchedule.is_overdue,
-          priority: nextSchedule.priority,
-        } : null,
-        overdue_count: parseInt(overdueCount.count),
-        avg_maintenance_cost: parseFloat(monthlyAgg.avg_cost),
-      };
-    }));
+    // Enrich with next maintenance info (2 batch queries instead of 3*N N+1)
+    const enriched = await enrichEquipmentWithMaintenance(db, equipment);
 
     // A technician gets operational columns only (no purchase, book, tax or
     // maintenance-cost figures).
@@ -870,4 +884,5 @@ router.post('/issue', async (req, res, next) => {
   }
 });
 
+router._test = { enrichEquipmentWithMaintenance };
 module.exports = router;

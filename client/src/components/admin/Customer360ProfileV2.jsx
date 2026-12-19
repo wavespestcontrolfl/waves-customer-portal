@@ -8481,7 +8481,7 @@ function CustomerProfileProperty({
               href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(formatAddress(c.address))}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="block p-5 bg-zinc-50 text-center text-ui-body text-zinc-900 hover:bg-zinc-100 u-focus-ring"
+              className="block p-5 bg-zinc-50 text-center text-ui-body text-zinc-900 no-underline hover:bg-zinc-100 u-focus-ring"
             >
               View on Google Maps
             </a>
@@ -8893,7 +8893,7 @@ function CustomerProfileMobileActions({
           portrait). stopPropagation so taps on the bar (esp. the ⋯ menu)
           don't bubble to the overlay's close handler. */}
       <div
-        className="c360-mobile-actionbar fixed left-0 right-0 z-[1001] items-center justify-between gap-2 px-4 pb-2 bg-white/95 backdrop-blur border-b border-hairline border-zinc-200"
+        className="c360-mobile-actionbar fixed left-0 right-0 z-[1001] items-center justify-between gap-2 px-4 pb-2 bg-white border-0 border-b border-solid border-zinc-200"
         onClick={(e) => e.stopPropagation()}
         style={{
           // Track the Safari-bookmark visual viewport (keyboard / URL bar)

@@ -9,7 +9,7 @@ import { TECH_LINE_NUMBERS } from "../../../constants/techLines";
 import { etDateString, formatETDate } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import {
-  API_BASE, D, MONO,
+  API_BASE, D, MONO, tint,
   adminFetch, sCard, sBtn, sBadge, sInput, fmt, errMessage, ymdOnly,
   readStaffProfile, LoadFailedNotice,
 } from "./staffShared";
@@ -219,6 +219,40 @@ const visitWarningText = (list, tail) =>
   list?.length
     ? `${list.length} upcoming visit${list.length === 1 ? "" : "s"} ${tail}`
     : "";
+
+// Estimate tool switches (GATE_TECH_ESTIMATES / GATE_ESTIMATE_PRICE_RAISE): unknown values stay unsent.
+const estimateSwitchesFromTech = (tech) => ({
+  canCreateEstimates: typeof tech.can_create_estimates === "boolean" ? tech.can_create_estimates : undefined,
+  canRaiseEstimatePrices: typeof tech.can_raise_estimate_prices === "boolean" ? tech.can_raise_estimate_prices : undefined,
+});
+
+function TechEstimatePermissionSwitches({ form, setForm }) {
+  const rowStyle = { display: "flex", alignItems: "center", gap: 8, marginBottom: 12, cursor: "pointer" };
+  return (
+    <>
+      <label style={rowStyle}>
+        <input
+          type="checkbox"
+          checked={form.canCreateEstimates === true}
+          onChange={(e) => setForm((f) => ({ ...f, canCreateEstimates: e.target.checked }))}
+          style={{ width: 14, height: 14, cursor: "pointer" }}
+        />
+        <span style={{ fontSize: 14, color: D.heading }}>Can create estimates</span>
+        <span style={{ fontSize: 14, color: D.muted }}>(off: the Estimate screen does not show for this person)</span>
+      </label>
+      <label style={rowStyle}>
+        <input
+          type="checkbox"
+          checked={form.canRaiseEstimatePrices === true}
+          onChange={(e) => setForm((f) => ({ ...f, canRaiseEstimatePrices: e.target.checked }))}
+          style={{ width: 14, height: 14, cursor: "pointer" }}
+        />
+        <span style={{ fontSize: 14, color: D.heading }}>Can raise estimate prices</span>
+        <span style={{ fontSize: 14, color: D.muted }}>(off: quotes stay at calculator list price only)</span>
+      </label>
+    </>
+  );
+}
 
 export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onOpenPayroll = null }) {
   const [techs, setTechs] = useState([]);
@@ -531,8 +565,8 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
       // Unknown (an older response without the column) stays unsent, so an
       // ordinary edit can never switch moves off by accident.
       canMoveVisits: typeof tech.can_move_visits === "boolean" ? tech.can_move_visits : undefined,
-      // The estimate tool's switch (2026-11-09): same rule, an unknown value stays unsent.
-      canCreateEstimates: typeof tech.can_create_estimates === "boolean" ? tech.can_create_estimates : undefined,
+      // Estimate tool switches (2026-11-09 & 2026-12-19): unknown values stay unsent.
+      ...estimateSwitchesFromTech(tech),
       googleEmail: tech.google_email || "",
       autoFlipEnabled: tech.auto_flip_enabled !== false, // default true if undefined
       payRate: tech.pay_rate != null ? String(tech.pay_rate) : "",
@@ -1012,33 +1046,7 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
           </label>
           {/* The estimate tool (GATE_TECH_ESTIMATES, 2026-11-09): may this person price and save an estimate from the
               phone? Edit only: a new technician starts off, and the create route does not take it. */}
-          {editingId && (
-            <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                marginBottom: 12,
-                cursor: "pointer",
-              }}
-            >
-              {" "}
-              <input
-                type="checkbox"
-                checked={form.canCreateEstimates === true}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, canCreateEstimates: e.target.checked }))
-                }
-                style={{ width: 14, height: 14, cursor: "pointer" }}
-              />{" "}
-              <span style={{ fontSize: 14, color: D.heading }}>
-                Can create estimates
-              </span>{" "}
-              <span style={{ fontSize: 14, color: D.muted }}>
-                (off: the Estimate screen does not show for this person)
-              </span>{" "}
-            </label>
-          )}
+          {editingId && <TechEstimatePermissionSwitches form={form} setForm={setForm} />}
           {/* Auto-flip opt-out (Phase 2E). Default ON. When OFF, the
               vehicle-exit pipeline skips this tech entirely — useful
               for a tech generating false-positive auto-flip SMS while
@@ -1603,7 +1611,7 @@ function OnboardingReadinessStrip({ tech, status, payrollAvailable, onOpenPayrol
             fontSize: 12,
             padding: "2px 6px",
             borderRadius: 4,
-            background: item.done ? `${D.green}18` : `${D.amber}18`,
+            background: item.done ? tint(D.green, 10) : tint(D.amber, 10),
             color: item.done ? D.green : D.amber,
             fontWeight: 500,
           }}
@@ -1752,7 +1760,7 @@ function TechStatusCell({ tech: t, status }) {
   const showCapabilities = Boolean(t.capability_summary && (t.field_dispatchable || t.employment_status === "prospective"));
   return (
     <td style={ROW_CELL_STYLE}>
-      <span style={sBadge(statusTone + "22", statusTone)}>{statusLabel}</span>
+      <span style={sBadge(tint(statusTone), statusTone)}>{statusLabel}</span>
       {t.employment_status === "active" && (
         <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
           {t.field_dispatchable ? "Field dispatchable" : "Office only"}
@@ -2621,11 +2629,11 @@ function EarningsModal({ tech, onClose, showToast }) {
             style={{
               marginTop: 12,
               padding: "8px 12px",
-              background: "#FEF3C7",
+              background: D.amberBg,
               border: `1px solid ${D.amber}`,
               borderRadius: 6,
               fontSize: 14,
-              color: "#78350F",
+              color: D.amberInk,
             }}
           >
             No pay rate configured — using fallback $

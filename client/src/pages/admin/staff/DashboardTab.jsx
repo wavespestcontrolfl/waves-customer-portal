@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import useIsMobile from "../../../hooks/useIsMobile";
 import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import {
-  D, MONO, DAYS, TYPE_COLORS,
+  D, MONO, DAYS, TYPE_COLORS, tint,
   adminFetch, sCard, sBtn, sBadge, fmt, fmtHrs, fmtPct, errMessage,
   effectivePayRate, paidMinutesOf, unpaidMinutesOf, MiniStat, StatCard, LoadFailedNotice, UtilRing,
 } from "./staffShared";
@@ -186,7 +186,7 @@ export function DashboardTab({ showToast }) {
                   </div>{" "}
                   <span
                     style={sBadge(
-                      active ? D.green + "22" : D.muted + "22",
+                      active ? tint(D.green) : tint(D.muted),
                       active ? D.green : D.muted,
                     )}
                   >

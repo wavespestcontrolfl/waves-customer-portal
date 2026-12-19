@@ -68,14 +68,14 @@ describe('CollapsibleWrapUp', () => {
     },
   });
 
-  test('collapses wrap-up by default and opens on Edit wrap-up tap', () => {
+  test('renders wrap-up always open without Edit wrap-up click', () => {
     render(<CollapsibleWrapUp wrapUp={makeWrapUp()} />);
-    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit wrap-up' }));
+    expect(screen.queryByRole('button', { name: 'Edit wrap-up' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Wrap-up summary' })).toBeNull();
     expect(screen.getByRole('checkbox', { name: 'Send completion text' })).toBeTruthy();
   });
 
-  test('auto-opens wrap-up when payerBanner or notice is present', () => {
+  test('renders payerBanner directly inside always-open wrap-up', () => {
     render(<CollapsibleWrapUp wrapUp={makeWrapUp({ payerBanner: 'Billing goes to owner' })} />);
     expect(screen.getByText('Billing goes to owner')).toBeTruthy();
     expect(screen.getByRole('checkbox', { name: 'Send completion text' })).toBeTruthy();

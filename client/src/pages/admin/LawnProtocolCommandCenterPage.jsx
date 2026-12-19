@@ -158,7 +158,7 @@ function BridgeList({ title, items }) {
           <Link
             key={`${item.path}-${item.label}`}
             to={item.path}
-            className="rounded-sm border border-zinc-200 p-3 transition-colors hover:bg-zinc-50"
+            className="rounded-sm border border-zinc-200 p-3 no-underline transition-colors hover:bg-zinc-50"
           >
             <div className="flex items-center justify-between gap-3">
               <div className="text-14 font-medium text-zinc-900">{item.label}</div>
@@ -748,7 +748,7 @@ export default function LawnProtocolCommandCenterPage({ embedded = false, onSeco
                       <Link
                         key={page.id}
                         to="/admin/knowledge"
-                        className="rounded-sm border border-zinc-200 p-3 transition-colors hover:bg-zinc-50"
+                        className="rounded-sm border border-zinc-200 p-3 no-underline transition-colors hover:bg-zinc-50"
                       >
                         <div className="flex items-center justify-between gap-3">
                           <div className="text-13 font-medium text-zinc-900">{page.title}</div>

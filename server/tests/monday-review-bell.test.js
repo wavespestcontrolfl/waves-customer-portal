@@ -38,6 +38,7 @@ const loaders = (over = {}) => ({
   drafts: jest.fn(async () => DRAFTS),
   visits: jest.fn(async () => VISITS),
   parked: jest.fn(async () => ({ count: 0, entries: [] })),
+  humanHolds: jest.fn(async () => ({ count: 0, oldest: null })),
   ...over,
 });
 const ZERO = {
@@ -47,6 +48,7 @@ const ZERO = {
   drafts: async () => ({ count: 0, total: 0 }),
   visits: async () => ({ count: 0, priced: 0 }),
   parked: async () => ({ count: 0, entries: [] }),
+  humanHolds: async () => ({ count: 0, oldest: null }),
 };
 
 beforeEach(() => {
@@ -114,6 +116,86 @@ describe('one alert for a busy week', () => {
       parked: { count: 2, entries: [{ name: 'Dana Whitfield', at: new Date('2026-11-13T15:00:00Z'), location: 'Lakewood Ranch', checkGoogle: false }, { name: 'Lee Park', at: new Date('2026-11-14T15:00:00Z'), location: 'Venice', checkGoogle: false }] },
     }));
     expect(composeAdminAlert(spec).link).toBe('/admin/reviews');
+  });
+
+  test('humanHolds keeps advisory complaints/cancellations, excludes demoted advisory commercial/emergency holds and internal test accounts, deep-links to call, and never leaks free text', async () => {
+    const { INTERNAL_TEST_CUSTOMER_IDS } = require('../services/internal-test-customers');
+    const prevGate = process.env.GATE_GEOCODE_REVIEW;
+    process.env.GATE_GEOCODE_REVIEW = 'true';
+    try {
+      const triageRows = [
+        { id: 't-demo', call_log_id: 'call-demo', call_customer_id: INTERNAL_TEST_CUSTOMER_IDS[0], reason_code: 'prior_complaint_unresolved', severity: 'blocking', created_at: '2026-09-01T12:00:00Z', call_first_name: 'Demo', call_last_name: 'Account' },
+        { id: 't-adv', call_log_id: 'call-adv', reason_code: 'commercial_requires_quote', severity: 'advisory', created_at: '2026-10-01T12:00:00Z', call_first_name: 'Skip', call_last_name: 'Advisory' },
+        { id: 't-emg-adv', call_log_id: 'call-emg', reason_code: 'after_hours_emergency', severity: 'advisory', created_at: '2026-10-02T12:00:00Z', call_first_name: 'Booked', call_last_name: 'Emergency' },
+        // Advisory prior_complaint_unresolved & advisory cancellation_request MUST remain visible!
+        // Oct 31 09:00 EDT (13:00Z) complaint MUST beat a Nov 3 15:00 EST (20:00Z) visit whose 72h window entry is Oct 31 16:00 EDT (20:00Z)!
+        { id: 't-cmp', call_log_id: 'call-cmp-1', reason_code: 'prior_complaint_unresolved', severity: 'advisory', created_at: '2026-10-31T13:00:00Z', call_first_name: 'Jordan', call_last_name: 'Lee', rel_first_name: null, rel_last_name: null, summary: 'Gate code #4829 secret' },
+        { id: 't-can', call_log_id: 'call-can-1', reason_code: 'cancellation_request', severity: 'advisory', created_at: '2026-11-01T15:00:00Z', call_first_name: 'Morgan', call_last_name: 'Ray' },
+      ];
+      const whereInCalls = [];
+      const fakeDb = jest.fn(() => {
+        const ch = {
+          leftJoin: () => ch,
+          where: () => ch,
+          whereIn: (col, vals) => { whereInCalls.push([col, vals]); return ch; },
+          orderBy: () => ch,
+          select: () => Promise.resolve(triageRows),
+        };
+        return ch;
+      });
+      fakeDb.raw = jest.fn(async () => ({
+        rows: [{
+          visit_id: 'v-unpinned',
+          customer_id: 'c-1',
+          scheduled_date: '2026-11-03',
+          window_start: '15:00:00',
+          service_type: 'Quarterly Pest Control',
+          // Booked 90 days ago, but 72h window entry is Oct 31 16:00 EDT — must NOT outrank the Oct 31 09:00 EDT complaint!
+          created_at: '2026-08-01T15:00:00Z',
+          first_name: 'Casey',
+          last_name: 'Brown',
+        }],
+      }));
+
+      const holds = await review._private.loadHumanHolds({ database: fakeDb, now: MONDAY });
+      // Must include both open and in_progress claimed holds.
+      expect(whereInCalls).toContainEqual(['t.status', ['open', 'in_progress']]);
+      expect(holds).toEqual({
+        count: 3,
+        oldest: { kind: 'prior_complaint_unresolved', label: 'Complaint or safety hold', who: 'Jordan L.', date: 'Oct 31' },
+        link: '/admin/communications#tab=calls&call=call-cmp-1',
+        unread: false,
+        hasTriageHolds: true,
+      });
+
+      const out = await review.runMondayReview({
+        now: MONDAY,
+        loaders: { ...ZERO, humanHolds: async () => holds },
+      });
+      expect(out).toMatchObject({ count: 1, outcome: 'raised', counts: { humanHolds: 3 } });
+      const [, , body, opts] = notifyAdmin.mock.calls[0];
+      expect(body).toBe('Waiting for you: 3 human holds.');
+      expect(opts.detail).toContain('Oldest unhandled hold: Complaint or safety hold (Oct 31, Jordan L.).');
+      expect(opts.detail).toContain('Pages: /admin/communications#tab=calls&call=call-cmp-1 (oldest) and /admin/communications#tab=triage (resolve triage)');
+      expect(opts.detail).not.toContain('#4829');
+      expect(opts.link).toBe('/admin/communications#tab=calls&call=call-cmp-1');
+
+      // Map-pin failure preserves loaded triage holds AND marks unread=true so empty+unread never false-clears.
+      fakeDb.raw = jest.fn(async () => { throw new Error('pin query failed'); });
+      const partial = await review._private.loadHumanHolds({ database: fakeDb, now: MONDAY });
+      expect(partial.count).toBe(2);
+      expect(partial.unread).toBe(true);
+      expect(partial.oldest?.kind).toBe('prior_complaint_unresolved');
+
+      const unknownOut = await review.runMondayReview({
+        now: MONDAY,
+        loaders: { ...ZERO, humanHolds: async () => ({ count: 0, oldest: null, unread: true }) },
+      });
+      expect(unknownOut).toEqual({ count: 0, outcome: 'unknown' });
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_GEOCODE_REVIEW;
+      else process.env.GATE_GEOCODE_REVIEW = prevGate;
+    }
   });
 });
 
@@ -481,6 +563,21 @@ describe('assembly', () => {
     });
     expect(unknownOut).toEqual({ count: 0, outcome: 'unknown' });
     expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
+  });
+
+  test('partial human-hold reads qualify count and oldest hold when one source fails', () => {
+    const [list] = buildLists({
+      humanHolds: {
+        count: 1,
+        unread: true,
+        oldest: { kind: 'unpinned_booked_visit', label: 'Unpinned booked visit', who: 'Dana W.', date: 'for Nov 3' },
+        link: '/admin/dispatch?tab=schedule',
+      },
+    });
+    expect(list.phrase).toBe('1+ human hold (partial)');
+    expect(list.detail).toContain('1+ (partial read');
+    expect(list.detail).toContain('Oldest readable unhandled hold: Unpinned booked visit (for Nov 3, Dana W.).');
+    expect(list.detail).not.toContain('Oldest unhandled hold:');
   });
 
   test('no list, no alert', () => {

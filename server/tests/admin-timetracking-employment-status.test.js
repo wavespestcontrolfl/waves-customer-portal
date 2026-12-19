@@ -188,6 +188,19 @@ describe('updateTechnician', () => {
     expect(res.body.technician.can_create_estimates).toBe(true);
   });
 
+  test('canRaiseEstimatePrices (GATE_ESTIMATE_PRICE_RAISE) must be a boolean; a boolean writes can_raise_estimate_prices and comes back on the row', async () => {
+    const bad = await invoke(updateTechnician, { params: { id: 'tech-1' }, body: { canRaiseEstimatePrices: 'yes' }, technicianId: 'adam' });
+    expect(bad.statusCode).toBe(400);
+    const target = makeChain({ first: { ...ADAM, id: 'tech-9', role: 'technician' } });
+    const write = makeChain();
+    const reread = makeChain({ first: { ...ADAM, id: 'tech-9', role: 'technician', can_raise_estimate_prices: true } });
+    installTransaction([target, write, reread]);
+    const res = await invoke(updateTechnician, { params: { id: 'tech-9' }, body: { canRaiseEstimatePrices: true }, technicianId: 'adam' });
+    expect(res.statusCode).toBe(200);
+    expect(write.update).toHaveBeenCalledWith(expect.objectContaining({ can_raise_estimate_prices: true }));
+    expect(res.body.technician.can_raise_estimate_prices).toBe(true);
+  });
+
   test.each([
     ['service history', { scheduled_services: { id: 'ss-1' } }],
     ['completed service records', { service_records: { id: 'sr-1' } }],

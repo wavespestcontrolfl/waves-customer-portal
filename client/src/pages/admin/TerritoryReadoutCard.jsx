@@ -6,11 +6,11 @@ import { useEffect, useState } from "react";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 const D = {
-  card: "#FFFFFF",
-  border: "#E4E4E7",
-  text: "#27272A",
-  muted: "#71717A",
-  heading: "#09090B",
+  card: "var(--surface-primary)",
+  border: "var(--border-default)",
+  text: "var(--text-primary)",
+  muted: "var(--text-secondary)",
+  heading: "var(--text-primary)",
   red: "#991B1B",
 };
 

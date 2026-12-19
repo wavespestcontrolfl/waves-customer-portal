@@ -671,8 +671,9 @@ const PRICE_LINE_NO_CONTEXT =
   + ' queued, or the caller declines to give a missing detail, call capture_lead again WITHOUT'
   + ' estimate_requested, say a team member will follow up — nothing stronger — and end normally.';
 
-const { renderCompanyFactsSection } = require('../sms-company-facts');
+const { renderCompanyFactsSection, renderLivePaymentPolicySection } = require('../sms-company-facts');
 const COMPANY_FACTS_SECTION = renderCompanyFactsSection();
+const LIVE_PAYMENT_POLICY_SECTION = renderLivePaymentPolicySection().replace(/\n$/, '');
 
 const SYSTEM_PROMPT = [
   // The approved company name is "Waves Pest Control" — never an alternate
@@ -727,6 +728,7 @@ const SYSTEM_PROMPT = [
   // The same owner-approved list the texting agent and the email auto-draft read: ONE source
   // (sms-company-facts.COMPANY_FACTS), never a copy here. Rendered text is appended as-is so one
   // approved fact reaches every channel; the lines below it frame it for speech.
+  LIVE_PAYMENT_POLICY_SECTION,
   COMPANY_FACTS_SECTION.replace(/\n$/, ''),
   'These facts answer general questions. Say only the one or two that answer what the caller asked,',
   'in short spoken sentences; never read the list out. They promise no visit time, price, or call',
@@ -974,7 +976,11 @@ function buildBasePrompt(contextEnabled, language = null, { officeOpen = null, b
   const { isTransferGateOn } = require('./relay-transfer');
   const transferSuffix = isTransferGateOn() ? '\n' + transferPromptAddendum(officeOpen) : '';
   const langSuffix = isSpanish(language) ? '\n' + LANGUAGE_ADDENDUM_ES : '';
-  const system = withBankFacts(SYSTEM_PROMPT, bankFacts);
+  const livePolicy = renderLivePaymentPolicySection().replace(/\n$/, '');
+  const baseSystem = livePolicy === LIVE_PAYMENT_POLICY_SECTION
+    ? SYSTEM_PROMPT
+    : SYSTEM_PROMPT.replace(LIVE_PAYMENT_POLICY_SECTION, livePolicy);
+  const system = withBankFacts(baseSystem, bankFacts);
   if (!contextEnabled) return system + transferSuffix + langSuffix;
   const base = system.replace(PRICE_LINE_NO_CONTEXT, PRICE_LINE_CONTEXT) + '\n' + contextPromptAddendum();
   const { isBookingEnabled } = require('./relay-booking');

@@ -2901,7 +2901,7 @@ async function resolveEstimateWritePayload({
   requireLivePricing = false,
   priorPhone = null, // revise only: the ROW's customer_phone, so an unchanged echo is not re-judged
   moveAllowed = false, // create only: the saver is an admin, so body.moveId may start a new-home estimate
-  waiveSetupFeeAllowed, // explicit admin permission for operatorPriceAdjustment.waiveSetupFee
+  waiveSetupFeeAllowed, priceRaiseAllowed, // explicit admin/permitted-tech permissions
 }) {
   // A US-shaped phone that can never be texted (area code or exchange starting
   // 0/1, Twilio 21211) is refused at save, not first at Send (codex #6028 P2).
@@ -3106,7 +3106,7 @@ async function resolveEstimateWritePayload({
     returningAnswerHeld,
     // Revise only: the stored estimate. A save the server cannot price keeps its rule stamps (pest above 5,500 sq ft, the specialty
     // prices), and is read at its size (pest above 5,500 sq ft).
-    storedEstimateData, storedEstimateRow, priceRaiseAllowed: require('./pricing-engine/line-price-raises').isAdminForPriceRaise({ waiveSetupFeeAllowed, moveAllowed, technician }), enforcePriceRaisePolicy: true,
+    storedEstimateData, storedEstimateRow, priceRaiseAllowed: require('./pricing-engine/line-price-raises').isAdminForPriceRaise({ waiveSetupFeeAllowed, moveAllowed, technician, priceRaiseAllowed }), enforcePriceRaisePolicy: true,
   });
   if (pricingOut && typeof pricingOut === 'object') pricingOut.fallbackReason = pricing.fallbackReason || null;
   // The rule's answer, stored as the operator waiver every setup-fee reader honors, with its evidence.
@@ -3354,7 +3354,7 @@ async function createOrReuseAdminEstimate({
   expectedEngineResultDigest = null,
   requireLivePricing = false,
   moveAllowed = false,
-  waiveSetupFeeAllowed,
+  waiveSetupFeeAllowed, priceRaiseAllowed,
 }) {
   // Moving PR B1: a new-home estimate's id is fixed before pricing so its
   // move stamp can name it (an admin's builder draft id, else a fresh one).
@@ -3379,7 +3379,7 @@ async function createOrReuseAdminEstimate({
     pricingOut,
     requireLivePricing,
     moveAllowed,
-    waiveSetupFeeAllowed,
+    waiveSetupFeeAllowed, priceRaiseAllowed,
   });
   const expiresAt = estimateExpiresAt(now);
   const memberLinkageWarning = await detectUnlinkedMemberAddress(database, body);
@@ -4193,7 +4193,7 @@ async function reviseAdminEstimate({
   dryRun = false,
   expectedEngineResultDigest = null,
   requireLivePricing = false,
-  waiveSetupFeeAllowed,
+  waiveSetupFeeAllowed, priceRaiseAllowed,
 }) {
   const estimate = await database('estimates').where({ id: estimateId }).first();
   // The clarify re-price marker this revision OBSERVES before recomputing —
@@ -4287,7 +4287,7 @@ async function reviseAdminEstimate({
     recompute,
     pricingOut,
     requireLivePricing,
-    waiveSetupFeeAllowed,
+    waiveSetupFeeAllowed, priceRaiseAllowed,
   });
   // Moving PR B1: early answer for the dry-run preflight; the LOCKED pass below repeats it.
   await assertMoveEstimateBinding(database, estimate, writeFields);

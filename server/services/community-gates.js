@@ -1,12 +1,14 @@
 'use strict';
 // Community entry/exit gate guidance (owner ruling 2026-12-19). Only status='verified'
 // non-resident-only gates route traffic; keypad codes stay in neighborhood_access.
-const { dateOnlyWeekday } = require('../utils/date-only');
+const { addDateOnlyDays, dateOnlyWeekday, validDateOnly } = require('../utils/date-only');
+const { etDateString } = require('../utils/datetime-et');
 const { addressKey } = require('./customer-property-address-keys');
 const linkage = require('./estimate-property-linkage');
-const { inheritReferenceUnit, premiseStampConflicts } = require('./stamped-address');
+const { inheritReferenceUnit, premiseStampConflicts, stampedLine2Sql } = require('./stamped-address');
 const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-report/visit-property-scope');
 const { isTechnicianRequest, technicianMayReadVisitAccessCodes, visitHasDirectPremiseStamp, recheckTechFeedAccessRows } = require('./technician-visit-scope');
+const { excludeHeld } = require('./visit-hold');
 
 const GATE_STATUSES = ['observed', 'verified', 'disputed', 'temp_closed', 'restricted'];
 const ACCESS_KINDS = ['guardhouse', 'keypad', 'qr_pass', 'open_exit', 'resident_only', 'vendor', 'unknown'];
@@ -14,18 +16,20 @@ const REPORT_OUTCOMES = ['resident_only', 'closed', 'guard_denied', 'wrong_turn'
 const REPORT_DIRECTIONS = ['entry', 'exit', 'report'];
 const DISPUTING_OUTCOMES = new Set(['resident_only', 'closed', 'guard_denied']);
 const BLOCKED_STATUSES = new Set(['restricted', 'temp_closed', 'disputed']);
+const ACTIVE_COVERAGE_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site'];
 const CONFIRMED_NB_SQL = "CASE WHEN neighborhood_source = 'caller' THEN NULL ELSE neighborhood_id END AS neighborhood_id";
 const WEEKDAY_INDEX = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 const ET_CLOCK_FMT = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
-const isMissingCoord = (v) => v === null || v === undefined || v === '' || typeof v === 'boolean' || (typeof v === 'string' && !v.trim());
+const isScalarCoord = (v) => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.trim() !== '');
 function validCoordPair(lat, lng) {
-  if (isMissingCoord(lat) || isMissingCoord(lng)) return null;
+  if (!isScalarCoord(lat) || !isScalarCoord(lng)) return null;
   const la = Number(lat); const ln = Number(lng);
-  if (!Number.isFinite(la) || !Number.isFinite(ln) || Math.abs(la) > 90 || Math.abs(ln) > 180 || (la === 0 && ln === 0)) return null;
-  return { lat: Math.round(la * 1e6) / 1e6, lng: Math.round(ln * 1e6) / 1e6 };
+  if (!Number.isFinite(la) || !Number.isFinite(ln) || Math.abs(la) > 90 || Math.abs(ln) > 180) return null;
+  const rLat = Math.round(la * 1e6) / 1e6; const rLng = Math.round(ln * 1e6) / 1e6;
+  return rLat === 0 && rLng === 0 ? null : { lat: rLat, lng: rLng };
 }
 function haversineMeters(lat1, lng1, lat2, lng2) {
   const dLat = ((lat2 - lat1) * Math.PI) / 180; const dLng = ((lng2 - lng1) * Math.PI) / 180;
@@ -401,10 +405,59 @@ function stampGateGuidance(rows, gateGuidanceByVisit, { req = null, rawVisits = 
   }
 }
 
+function hasOpenVerifiedEntry(gates, visit) {
+  const clock = etClockFromVisit(visit) || new Date();
+  return gates.some((g) => g.status === 'verified' && g.entry_ok && g.access_kind !== 'resident_only' && isGateOpenAt(g.hours_rule, clock));
+}
+
+async function dispatchGateCoverage(conn, { fromDate = etDateString(), days = 14 } = {}) {
+  const startDate = validDateOnly(fromDate) ? fromDate : etDateString();
+  const span = Math.max(1, Math.min(60, Number.isFinite(Number(days)) ? Math.trunc(Number(days)) : 14));
+  const toDate = addDateOnlyDays(startDate, span);
+  const visitsQ = conn('scheduled_services')
+    .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
+    .where('scheduled_services.scheduled_date', '>=', startDate)
+    .where('scheduled_services.scheduled_date', '<', toDate)
+    .whereIn('scheduled_services.status', ACTIVE_COVERAGE_STATUSES)
+    .select(
+      'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.property_id',
+      'scheduled_services.source_estimate_id', 'scheduled_services.scheduled_date', 'scheduled_services.window_start',
+      'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2',
+      'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
+      conn.raw('COALESCE(scheduled_services.service_address_line1, customers.address_line1) as address_line1'),
+      conn.raw(`${stampedLine2Sql('scheduled_services', 'customers')} as address_line2`),
+      conn.raw('COALESCE(scheduled_services.service_address_city, customers.city) as city'),
+      conn.raw('COALESCE(scheduled_services.service_address_zip, customers.zip) as zip'),
+    );
+  excludeHeld(visitsQ, 'scheduled_services');
+  const visits = await visitsQ;
+  const homes = await resolveVisitHomes(conn, visits);
+  const nbIds = [...new Set([...homes.values()].map((h) => h.neighborhoodId).filter(Boolean))];
+  const { rootByNb, hoodByRoot, memberIds, rootByMember } = await loadCanonicalFamilies(conn, nbIds);
+  if (!hoodByRoot.size) return { fromDate: startDate, toDate, totalVisits: visits.length, gatedVisits: 0, verifiedVisits: 0, unverifiedCommunities: [] };
+  const accessNbs = await conn('neighborhood_access').whereIn('neighborhood_id', memberIds).whereNot('status', 'retired').distinct('neighborhood_id').pluck('neighborhood_id');
+  const gateRows = await conn('community_gates').whereIn('neighborhood_id', memberIds).select('neighborhood_id', 'status', 'entry_ok', 'access_kind', 'hours_rule');
+  const gatedRoots = new Set([...accessNbs, ...gateRows.map((g) => g.neighborhood_id)].map((id) => rootByMember.get(id)).filter(Boolean));
+  const gatesByRoot = groupGatesByRoot(gateRows, rootByMember);
+  let gatedVisits = 0; let verifiedVisits = 0;
+  const unverifiedCounts = new Map();
+  for (const visit of visits) {
+    const rootId = homes.get(visit.id) ? rootByNb.get(homes.get(visit.id).neighborhoodId) : null;
+    if (!rootId || !gatedRoots.has(rootId)) continue;
+    gatedVisits += 1;
+    if (hasOpenVerifiedEntry(gatesByRoot.get(rootId) || [], visit)) verifiedVisits += 1;
+    else unverifiedCounts.set(rootId, (unverifiedCounts.get(rootId) || 0) + 1);
+  }
+  const unverifiedCommunities = [...unverifiedCounts.entries()]
+    .map(([id, visitCount]) => ({ id, name: hoodByRoot.get(id).name, visitCount }))
+    .sort((a, b) => b.visitCount - a.visitCount).slice(0, 20);
+  return { fromDate: startDate, toDate, totalVisits: visits.length, gatedVisits, verifiedVisits, unverifiedCommunities };
+}
+
 module.exports = {
   GATE_STATUSES, ACCESS_KINDS, REPORT_OUTCOMES, REPORT_DIRECTIONS, DISPUTING_OUTCOMES,
-  validCoordPair, haversineMeters, validateHoursRule, etClockFromVisit, isGateOpenAt, simplifyTrack,
+  parseStrictInt, validCoordPair, haversineMeters, validateHoursRule, etClockFromVisit, isGateOpenAt, simplifyTrack,
   serializeGate, selectVisitGateGuidance, sanitizeGateGuidanceForTech, reconcileWaypoint,
-  resolveVisitHomes, loadCanonicalFamilies, groupGatesByRoot, gateGuidanceForVisits,
+  resolveVisitHomes, loadCanonicalFamilies, groupGatesByRoot, gateGuidanceForVisits, dispatchGateCoverage,
   loadDayGateContext, attachWeekGateContext, recheckTechWeekGateGuidance, stampGateGuidance,
 };

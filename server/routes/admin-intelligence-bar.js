@@ -281,6 +281,8 @@ const ADMIN_ONLY_TOOL_NAMES = new Set([
   'delete_duplicate_customer', // mirrors requireAdmin DELETE /api/admin/customers/:id
   'link_customer_family', // mirrors requireAdmin POST /api/admin/customers/:id/multi-home-family
   'unlink_customer_family', // mirrors requireAdmin DELETE /api/admin/customers/:id/multi-home-family
+  'save_field_dev_note', // owner fullAccess capture-only Field Dev Inbox
+  'list_field_dev_notes', // owner fullAccess capture-only Field Dev Inbox
   // Billing readers show invoices, balances and payment evidence: admin only,
   // like the requireAdmin invoice routes they mirror.
   ...BILLING_READER_TOOLS.map(t => t.name),
@@ -1078,6 +1080,7 @@ const PINNED_DISPLAY_BUILDERS = {
   // link_customer_family / unlink_customer_family: the card names both profiles and the family size; the lines ride the contract.
   link_customer_family: (params, preview) => require('../services/intelligence-bar/family-link-tools').pinnedDisplay('link_customer_family', preview),
   unlink_customer_family: (params, preview) => require('../services/intelligence-bar/family-link-tools').pinnedDisplay('unlink_customer_family', preview),
+  save_field_dev_note: (params, preview) => require('../services/intelligence-bar/field-dev-notes-tools').pinnedDisplay('save_field_dev_note', preview),
   // Feature switches (Codex r1 on #5489): the card must show the live facts
   // the preview read — current → new, what it means, the target and the
   // restart — not just the raw gate name / value the model sent.
@@ -1164,6 +1167,8 @@ const VERIFIED_VERSION_PARAMS = {
   // link_customer_family / unlink_customer_family bind both profiles and every member of their families the card showed.
   link_customer_family: '_verified_family_link_version',
   unlink_customer_family: '_verified_family_link_version',
+  // save_field_dev_note binds the category, lane, title, notes, and strict context IDs the card showed.
+  save_field_dev_note: '_verified_field_dev_note_version',
   // compose_email binds the recipient, customer link, From, subject and a digest of the exact body the card showed.
   compose_email: '_verified_compose_email_version',
   cancel_queued_message: '_verified_message_version',
@@ -3028,6 +3033,7 @@ FIELD CAPABILITIES (READ-ONLY):
 - Knowledge base: pest ID, treatment guidance, SWFL-specific advice
 - Weather: current conditions, spray/no-spray recommendation
 - Lawn & irrigation context (get_lawn_stop_context): grass type, irrigation numbers on file, county fertilizer blackout, and last application date for any product (e.g. "when was Celsius last applied?")
+- Chemical mix coach (get_mix_coach): morning tank loads, partial top-offs, LESCO spreader settings, palm canopy, bed granular, soil drench, and WALES mixing order. Always read its server-computed \`speak\` numbers verbatim — never do mental mix math.
 
 RESPONSE STYLE:
 - Keep it under 200 words — the tech is in the field

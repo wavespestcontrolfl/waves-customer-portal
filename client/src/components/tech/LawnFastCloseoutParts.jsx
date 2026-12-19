@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
 import { CollapsibleWrapUp } from './FastCompleteSpeedParts';
-import VisitFollowUpComposer from './VisitFollowUpComposer';
 
 const sameId = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
 
@@ -105,25 +104,6 @@ export function TreatmentZoneMapSection({ eligible, traced, hasCurrent, hasPrior
   );
 }
 
-export function LawnWrapUpFooter({ service, phase1, wrapUp, locked }) {
-  const showStatusInline = Boolean(wrapUp.enabled && wrapUp.isAdmin && (wrapUp.view.previewStatus === 'loading' || wrapUp.view.previewStatus === 'error'));
-  const inlineComposer = Boolean(wrapUp.enabled && (wrapUp.view.composerMeta?.enabled || showStatusInline));
-  return (
-    <>
-      {inlineComposer && (
-        <VisitFollowUpComposer
-          meta={wrapUp.view.composerMeta}
-          state={wrapUp.view.composer}
-          willReview={wrapUp.view.willReview}
-          reviewHint={wrapUp.view.hint}
-          disabled={locked}
-          isAdmin={wrapUp.isAdmin}
-          previewStatus={wrapUp.view.previewStatus}
-          onRetryPreview={wrapUp.view.onRetryPreview}
-          request={wrapUp.view.request}
-        />
-      )}
-      <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} hideComposer={inlineComposer} />
-    </>
-  );
+export function LawnWrapUpFooter({ phase1, wrapUp }) {
+  return <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />;
 }

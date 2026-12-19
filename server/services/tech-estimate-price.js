@@ -29,6 +29,7 @@ const { listCapabilities } = require('./technician-capabilities');
 const { normalizeProspect } = require('./field-lead-gps');
 const { SQFT_SOURCES } = require('./estimator-engine/source-arbitration');
 const { roundMoney } = require('./billing-cadence');
+const Raises = require('./tech-estimate-price-raises');
 
 const ONE_TIME_HOLD_DOLLARS = 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -101,6 +102,7 @@ async function setupFor(req) {
   return {
     enabled: true,
     oneTimeHoldDollars: ONE_TIME_HOLD_DOLLARS,
+    ...(Raises.canRaiseTechEstimatePrices(req) ? { canRaisePrices: true } : {}),
     services: services.map(({ key, label, category }) => ({ key, label, category })),
   };
 }
@@ -303,12 +305,15 @@ function estimateBody({ subject, keys, facts: layered, engineInputs }) {
 
 // The dry run of the shared save. A refusal under 500 is "the office prices this one", never echoed; a bad phone is the
 // technician's own typo, so its message stands. A 5xx stays a server error.
-async function dryRun(req, body) {
+async function dryRun(req, body, { priceRaiseAllowed = false } = {}) {
   try {
     return await require('./admin-estimate-persistence').createOrReuseAdminEstimate({
       database: db, body, technicianId: req.technicianId, technician: req.technician, dryRun: true, requireLivePricing: true,
+      ...(priceRaiseAllowed ? { priceRaiseAllowed: true } : {}),
     });
   } catch (err) {
+    const raiseRefusal = Raises.priceRaiseRefusalFromError(err, PriceRefusal);
+    if (raiseRefusal) throw raiseRefusal;
     const status = Number(err && (err.statusCode || err.status));
     if (err && err.code === 'INVALID_PHONE') throw new PriceRefusal(400, err.message);
     if (status >= 400 && status < 500) throw officePrices();
@@ -324,19 +329,42 @@ function cleanName(name) {
   return /^[a-z0-9_]+$/.test(text) ? text.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : text;
 }
 
+function recurringQuoteLine(row) {
+  const monthly = numberOrNull(row.mo ?? row.monthly);
+  if (!(monthly > 0)) return null;
+  const annual = roundMoney(numberOrNull(row.annualAfterDiscount) ?? monthly * 12);
+  const visits = numberOrNull(row.visitsPerYear ?? row.visits);
+  const rawPerApp = numberOrNull(row.perTreatment ?? row.perApp);
+  const perApp = visits > 0 && rawPerApp > 0 ? roundMoney(annual / visits) : rawPerApp;
+  return {
+    label: cleanName(row.name),
+    monthly: roundMoney(annual / 12),
+    annual,
+    ...(perApp > 0 ? { perApp: roundMoney(perApp) } : {}),
+    ...(row.priceRaised === true ? { priceRaised: true, priceRaiseAmount: roundMoney(row.priceRaiseAmount) } : {}),
+  };
+}
+
+function oneTimeQuoteLine(row) {
+  const price = numberOrNull(row.price);
+  if (!(price > 0)) return null;
+  return {
+    label: cleanName(row.name),
+    oneTime: roundMoney(price),
+    ...(row.priceRaised === true ? { priceRaised: true, priceRaiseAmount: roundMoney(row.priceRaiseAmount) } : {}),
+  };
+}
+
 function buildLines(mapped) {
   const lines = [];
   for (const row of (mapped.recurring && mapped.recurring.services) || []) {
-    const monthly = numberOrNull(row.mo ?? row.monthly);
-    if (!(monthly > 0)) continue;
-    // After the WaveGuard bundle tier, like the totals: the lines add up to the monthly and annual totals.
-    const annual = roundMoney(numberOrNull(row.annualAfterDiscount) ?? monthly * 12);
-    lines.push({ label: cleanName(row.name), monthly: roundMoney(annual / 12), annual });
+    const line = recurringQuoteLine(row);
+    if (line) lines.push(line);
   }
   const oneTime = mapped.oneTime || {};
   for (const row of [...(oneTime.items || []), ...(oneTime.specItems || [])]) {
-    const price = numberOrNull(row.price);
-    if (price > 0) lines.push({ label: cleanName(row.name), oneTime: roundMoney(price) });
+    const line = oneTimeQuoteLine(row);
+    if (line) lines.push(line);
   }
   const setup = numberOrNull(oneTime.membershipFee);
   if (setup > 0) lines.push({ label: 'WaveGuard setup fee', oneTime: roundMoney(setup) });
@@ -373,7 +401,15 @@ async function prepareQuote(req, body) {
   const allowed = await servicesFor(req);
   const keys = normalizeServices(body.services, allowed);
   const facts = normalizeFacts(body.facts);
+  const priceRaises = Raises.normalizeTechPriceRaises(body.priceRaises, { req, keys, PriceRefusal });
   const subject = await resolveSubject(req, body);
+  const canRaise = Raises.canRaiseTechEstimatePrices(req);
+  const needsStrictActiveCheck = Raises.hasRecurringOrInstallRaise(priceRaises);
+  const needsActivePreview = canRaise && Raises.hasRecurringOrInstallServiceKeys(keys);
+  const activeKeys = (needsActivePreview || needsStrictActiveCheck)
+    ? await Raises.loadActiveCustomerServiceKeys(db, subject, { failClosed: needsStrictActiveCheck, PriceRefusal })
+    : new Set();
+  if (needsStrictActiveCheck) Raises.assertNoRaiseOnActiveServices(priceRaises, activeKeys, PriceRefusal);
   const lookup = await lookupFor(req, subject.address);
   assertCountyConfirmedHome(lookup, subject.address);
   const layered = layerFacts(lookup, facts, keys);
@@ -384,12 +420,13 @@ async function prepareQuote(req, body) {
     context: {},
     lookupEnriched: lookup.enriched,
   });
-  return { keys, subject, layered, saveBody: estimateBody({ subject, keys, facts: layered, engineInputs }) };
+  if (priceRaises) engineInputs.linePriceOverrides = priceRaises;
+  return { keys, subject, layered, priceRaises, activeKeys, saveBody: estimateBody({ subject, keys, facts: layered, engineInputs }) };
 }
 
 // The dry run of the save, judged.
 async function judgeQuote(req, prep) {
-  return judgePrepared(await dryRun(req, prep.saveBody), prep.keys);
+  return judgePrepared(await dryRun(req, prep.saveBody, { priceRaiseAllowed: Boolean(prep.priceRaises) }), prep.keys);
 }
 
 // A new person whose typed phone is already a customer's goes to the office first (the portal's one phone identity
@@ -439,6 +476,9 @@ async function priceQuote(req, body) {
   const phoneMatch = await phoneMatchesCustomer(prep.subject);
   return {
     ...quoteAnswer(judged.estimate, judged.data, { facts: prep.layered.shown, detailed: detailedReasons(prep, judged, { phoneMatch }) }),
+    ...(Raises.canRaiseTechEstimatePrices(req)
+      ? { raisableLines: Raises.buildRaisableLines(judged.data.result, prep.activeKeys, prep.keys) }
+      : {}),
     // A hash of the engine result, not a price: the create sends it back so a price that moved in between is refused.
     digest: agentEngineResultDigest(judged.data.engineResult),
   };

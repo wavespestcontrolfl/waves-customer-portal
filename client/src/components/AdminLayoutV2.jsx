@@ -42,6 +42,7 @@ import {
 } from "../config/adminNavigation";
 import "../styles/admin-waves.css";
 import NotificationBell from "./NotificationBell";
+import GlassesStatusPill from "./admin/GlassesStatusPill";
 import { useConversationCounts } from "../hooks/useUnreadConversations";
 import GlobalCommandPalette from "./admin/GlobalCommandPalette";
 import FocusedBoxMic from "./admin/FocusedBoxMic";
@@ -497,7 +498,7 @@ export default function AdminLayoutV2() {
             <Sparkles size={20} strokeWidth={1.75} />
           </button>
           {/* Only the verified bell starts polling, once per page. */}
-          {sessionReady ? <NotificationBell type="admin" /> : (
+          {sessionReady ? <><GlassesStatusPill /><NotificationBell type="admin" /></> : (
             <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary"><Bell size={22} /></span>
           )}
         </div>

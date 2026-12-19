@@ -38,6 +38,27 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString } = require('../utils/datetime-et');
 const { MAX_HEADLINE_CHARS, MAX_WHY_CHARS, cutAtWord, raiseAdminAlert } = require('./admin-alert-compose');
+const { loadUnpinnedUpcomingBookedVisits } = require('./geocode-review-alert');
+const { isInternalTestCustomerId } = require('./internal-test-customers');
+const { dateOnlyString } = require('../utils/date-only');
+
+const HUMAN_HOLD_REASONS = Object.freeze([
+  'prior_complaint_unresolved',
+  'after_hours_emergency',
+  'cancellation_request',
+  'commercial_requires_quote',
+]);
+const ADVISORY_EXCLUDED_HOLD_REASONS = new Set([
+  'commercial_requires_quote',
+  'after_hours_emergency',
+]);
+const HUMAN_HOLD_LABELS = Object.freeze({
+  prior_complaint_unresolved: 'Complaint or safety hold',
+  after_hours_emergency: 'After-hours emergency hold',
+  cancellation_request: 'Cancellation request',
+  commercial_requires_quote: 'Commercial quote hold',
+  unpinned_booked_visit: 'Booked visit missing map pin (next 72h)',
+});
 
 const KEY_PREFIX = 'monday-review:';
 const CATEGORY = 'system';
@@ -318,9 +339,127 @@ function parkedReviewsList(parked) {
   }];
 }
 
+function shortHoldName(first, last) {
+  const f = String(first || '').trim();
+  const l = String(last || '').trim();
+  if (!f && !l) return null;
+  return l ? `${f} ${l[0].toUpperCase()}.` : f;
+}
+
+function unpinnedHoldAnchor(v) {
+  const entryMs = v.windowEntryAt ? new Date(v.windowEntryAt).getTime() : NaN;
+  const createdMs = v.createdAt ? new Date(v.createdAt).getTime() : NaN;
+  if (Number.isFinite(entryMs) && Number.isFinite(createdMs)) return new Date(Math.max(createdMs, entryMs));
+  if (Number.isFinite(entryMs)) return new Date(entryMs);
+  return Number.isFinite(createdMs) ? new Date(createdMs) : null;
+}
+function holdCandidate(kind, who, anchor, dateLabel, link) {
+  const ts = anchor ? new Date(anchor).getTime() : NaN;
+  if (!Number.isFinite(ts)) return null;
+  return { kind, label: HUMAN_HOLD_LABELS[kind] || 'Human hold', who: who || null, date: dateLabel || shortDate(anchor), link, ts };
+}
+
+function triageHoldLink(r) {
+  if (r.call_log_id) return `/admin/communications#tab=calls&call=${encodeURIComponent(r.call_log_id)}`;
+  const cid = r.call_customer_id || r.sms_customer_id || r.related_customer_id;
+  if (cid) return `/admin/customers?customerId=${encodeURIComponent(cid)}&tab=comms`;
+  return '/admin/communications#tab=triage';
+}
+
+async function readTriageHumanHolds(database) {
+  const rows = await database('triage_items as t')
+    .leftJoin('call_log as cl', 'cl.id', 't.call_log_id')
+    .leftJoin('sms_log as sl', 'sl.id', 't.sms_log_id')
+    .leftJoin('customers as c_call', 'c_call.id', 'cl.customer_id')
+    .leftJoin('customers as c_sms', 'c_sms.id', 'sl.customer_id')
+    .leftJoin('customers as c_rel', 'c_rel.id', 't.related_customer_id')
+    .whereIn('t.status', ['open', 'in_progress'])
+    .whereIn('t.reason_code', HUMAN_HOLD_REASONS)
+    .orderBy('t.created_at', 'asc')
+    .orderBy('t.id', 'asc')
+    .select(
+      't.id', 't.call_log_id', 't.related_customer_id', 't.reason_code', 't.severity', 't.created_at',
+      'cl.customer_id as call_customer_id', 'sl.customer_id as sms_customer_id',
+      'c_call.first_name as call_first_name', 'c_call.last_name as call_last_name',
+      'c_sms.first_name as sms_first_name', 'c_sms.last_name as sms_last_name',
+      'c_rel.first_name as rel_first_name', 'c_rel.last_name as rel_last_name',
+    );
+  return (rows || []).filter((r) => {
+    if (r.severity === 'advisory' && ADVISORY_EXCLUDED_HOLD_REASONS.has(r.reason_code)) return false;
+    const cid = r.call_customer_id || r.sms_customer_id || r.related_customer_id;
+    return !cid || !isInternalTestCustomerId(cid);
+  });
+}
+
+// Permanent human-only holds (owner 2026-12-19): complaints/safety, emergencies,
+// cancellations, blocking commercial quotes (open or in_progress), and unpinned
+// booked visits inside 72h. Each source fails open independently with `unread`
+// marked so a partial read still surfaces the other source and never false-clears.
+async function loadHumanHolds({ database = db, now = new Date() } = {}) {
+  let unread = false;
+  let triageHolds = [];
+  let unpinnedVisits = [];
+  try {
+    triageHolds = await readTriageHumanHolds(database);
+  } catch (err) {
+    unread = true;
+    logger.warn(`[monday-review] triage human-holds read failed; continuing without it: ${require('./notification-service').safeErrorSummary(err)}`);
+  }
+  try {
+    unpinnedVisits = await loadUnpinnedUpcomingBookedVisits(database, now);
+  } catch (err) {
+    unread = true;
+    logger.warn(`[monday-review] unpinned booked-visit read failed; continuing without it: ${require('./notification-service').safeErrorSummary(err)}`);
+  }
+  const holdWho = (r) => shortHoldName(r.call_first_name, r.call_last_name)
+    || shortHoldName(r.sms_first_name, r.sms_last_name)
+    || shortHoldName(r.rel_first_name, r.rel_last_name);
+  const candidates = [
+    ...triageHolds.map((r) => holdCandidate(r.reason_code, holdWho(r), r.created_at, shortDate(r.created_at), triageHoldLink(r))),
+    ...unpinnedVisits.map((v) => {
+      const ymd = dateOnlyString(v.scheduledDate);
+      const anchor = unpinnedHoldAnchor(v);
+      return holdCandidate('unpinned_booked_visit', v.name, anchor, ymd ? `for ${shortDate(ymd)}` : shortDate(anchor), '/admin/dispatch?tab=schedule');
+    }),
+  ].filter(Boolean).sort((a, b) => a.ts - b.ts);
+  const oldest = candidates.length ? (({ ts: _ts, link: _link, ...rest }) => rest)(candidates[0]) : null;
+  const link = candidates[0]?.link || '/admin/communications#tab=triage';
+  return { count: triageHolds.length + unpinnedVisits.length, oldest, link, unread, hasTriageHolds: triageHolds.length > 0 };
+}
+
+function humanHoldsPagesText(humanHolds, link) {
+  const triagePath = '/admin/communications#tab=triage';
+  const hasTriage = Boolean(humanHolds.hasTriageHolds) || (humanHolds.oldest && humanHolds.oldest.kind !== 'unpinned_booked_visit');
+  if (hasTriage && link !== triagePath) {
+    return `Pages: ${link} (oldest) and ${triagePath} (resolve triage)`;
+  }
+  return `Page: ${link}`;
+}
+
+function humanHoldsList(humanHolds) {
+  if (!humanHolds?.count) return [];
+  const o = humanHolds.oldest;
+  const meta = [o?.date, o?.who].filter(Boolean).join(', ');
+  const partial = Boolean(humanHolds.unread);
+  const countLabel = partial ? `${humanHolds.count}+` : `${humanHolds.count}`;
+  const phrase = `${countLabel} human ${plural(humanHolds.count, 'hold', 'holds')}${partial ? ' (partial)' : ''}`;
+  const oldestHeading = partial ? 'Oldest readable unhandled hold' : 'Oldest unhandled hold';
+  const oldestText = o ? ` ${oldestHeading}: ${o.label}${meta ? ` (${meta})` : ''}.` : '';
+  const partialNote = partial ? ' (partial read — one hold source could not be checked)' : '';
+  const link = humanHolds.link || '/admin/communications#tab=triage';
+  const pagesText = humanHoldsPagesText(humanHolds, link);
+  return [{
+    key: 'humanHolds',
+    count: humanHolds.count,
+    phrase,
+    detail: `Permanent human holds waiting (complaints, cancellations, commercial quotes, unpinned 72h stops): ${countLabel}${partialNote}.${oldestText} ${pagesText}`,
+    link,
+  }];
+}
+
 // The lists with a count above zero, in the owner's order, each with the short
 // phrase for the "why" and the detail text.
-function buildLists({ alerts, staleContacts, promises, drafts, visits, parked }) {
+function buildLists({ alerts, staleContacts, promises, drafts, visits, parked, humanHolds }) {
   const lists = [];
   if (alerts?.count > 0) lists.push(fellOffList(alerts));
   if (staleContacts?.count > 0) lists.push(staleContactsList(staleContacts));
@@ -353,6 +492,7 @@ function buildLists({ alerts, staleContacts, promises, drafts, visits, parked })
     });
   }
   lists.push(...parkedReviewsList(parked));
+  lists.push(...humanHoldsList(humanHolds));
   return lists;
 }
 
@@ -422,6 +562,7 @@ const defaultLoaders = {
   drafts: loadDraftOnlyVisits,
   visits: loadOpenPastVisits,
   parked: loadParkedReviews,
+  humanHolds: loadHumanHolds,
 };
 
 /**
@@ -443,9 +584,14 @@ async function runMondayReview({ now = new Date(), database = db, loaders = {} }
     logger.warn(`[monday-review] parked-reviews list not read; this week goes out without it: ${require('./notification-service').safeErrorSummary(err)}`);
     return null;
   });
-  const lists = buildLists({ alerts, staleContacts, promises, drafts, visits, parked });
+  const humanHolds = await read.humanHolds(ctx).catch((err) => {
+    logger.warn(`[monday-review] human-holds list not read; this week goes out without it: ${require('./notification-service').safeErrorSummary(err)}`);
+    return null;
+  });
+  const lists = buildLists({ alerts, staleContacts, promises, drafts, visits, parked, humanHolds });
   const dedupeKey = `${KEY_PREFIX}${etDateString(now)}`;
-  if (!lists.length && (parked === null || alerts?.unread || alerts?.capped || staleContacts?.unread || staleContacts?.capped)) {
+  const incomplete = parked === null || [alerts, staleContacts, humanHolds].some((x) => !x || x.unread || x.capped);
+  if (!lists.length && incomplete) {
     return { count: 0, outcome: 'unknown' };
   }
   if (!lists.length) {
@@ -474,7 +620,7 @@ module.exports = {
   runMondayReview,
   KEY_PREFIX,
   _private: {
-    loadOverduePromises, loadDraftOnlyVisits, loadOpenPastVisits, loadParkedReviews,
+    loadOverduePromises, loadDraftOnlyVisits, loadOpenPastVisits, loadParkedReviews, loadHumanHolds,
     reviewerLabel, buildLists, composeReview, closeReviewRows, shortDate,
     DRAFT_FLOOR_DAYS, REPLACED, NOTHING,
   },

@@ -994,7 +994,7 @@ async function autoSendBillingRecheck({ claim, reply, customerId, inboundMessage
       return verdict.zelle ? { zelle: verdict.zelle } : null;
     }
     if (/\bzelle\b/i.test(String(reply || ''))) {
-      const verdict = await recheck.outgoingAmountsStale({ customerId, body: reply, promptVersion: claim.promptVersion || null, zelleInvoiceId: claim.zelleInvoiceId || null, inboundMessage, trustOwedAmounts: true });
+      const verdict = await recheck.outgoingAmountsStale({ customerId, body: reply, promptVersion: claim.promptVersion || null, zelleInvoiceId: claim.zelleInvoiceId || null, inboundMessage, trustOwedAmounts: true, autoSend: true });
       if (verdict.stale) {
         logger.warn(`[sms-auto-send] Zelle recheck failed (decision ${claim.decisionId}): ${verdict.reason}`);
         return { reason: verdict.reason, note: 'Auto-send held: the payment instructions are no longer valid — suggestion reopened.' };

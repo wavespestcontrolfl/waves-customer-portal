@@ -292,4 +292,15 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     });
     expect(await screen.findByTestId('call-screen-pop-drawer')).toBeInTheDocument();
   });
+
+  it('uses theme-aware CSS surface tokens instead of hardcoded white hex on the drawer', async () => {
+    global.fetch = vi.fn(async (url) => {
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ ok: true, enabled: true, calls: [{ call_id: EXISTING_DETAIL.call_id, state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Tom Miller' }] }) };
+      return { ok: true, json: async () => ({ ok: true, enabled: true, call: EXISTING_DETAIL }) };
+    });
+    renderPop({ isMobile: true });
+    const drawer = await screen.findByTestId('call-screen-pop-drawer');
+    expect(drawer.style.background).toContain('var(--surface-primary');
+    expect(drawer.style.color).toContain('var(--text-primary');
+  });
 });

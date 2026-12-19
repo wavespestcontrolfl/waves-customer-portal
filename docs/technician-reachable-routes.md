@@ -50,6 +50,8 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/communications/sender` | admin-communications |
 | POST | `/api/admin/communications/sms` | admin-communications |
 | GET | `/api/admin/communications/unread-count` | admin-communications |
+| POST | `/api/admin/community-gates/visits/:visitId/report` | admin-community-gates |
+| POST | `/api/admin/community-gates/visits/:visitId/track` | admin-community-gates |
 | GET | `/api/admin/consultations/:scheduledServiceId/estimate` | admin-consultations |
 | GET | `/api/admin/consultations/:scheduledServiceId/outcome` | admin-consultations |
 | POST | `/api/admin/consultations/:scheduledServiceId/outcome` | admin-consultations |

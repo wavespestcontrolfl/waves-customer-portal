@@ -97,6 +97,7 @@ const MODULES = [
   ['admin-read-tools', 'ADMIN_READ_TOOLS', 'executeAdminReadTool'],
   ['admin-write-tools', 'ADMIN_WRITE_TOOLS', 'executeAdminWriteTool'],
   ['address-tools', 'ADDRESS_TOOLS', 'executeAddressTool'],
+  ['field-dev-notes-tools', 'FIELD_DEV_NOTES_TOOLS', 'executeFieldDevNotesTool'],
 ];
 
 const ajv = new Ajv({ strict: false, allErrors: true, coerceTypes: false });
@@ -196,6 +197,8 @@ const GATED_ACTIONS = {
   read_admin_data: () => adminReadLive(),
   find_admin_edits: () => adminWriteLive(),
   propose_admin_edit: () => adminWriteLive(),
+  save_field_dev_note: () => gateEnvValue('GATE_IB_PLATFORM'),
+  list_field_dev_notes: () => gateEnvValue('GATE_IB_PLATFORM'),
 };
 
 function allowed(action, { role, context, fullAccess } = {}) {
