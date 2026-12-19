@@ -836,7 +836,7 @@ async function queryCoreLeaderboard(start, endDate) {
       callbacks: parseInt(r.callbacks || 0),
       callbackRate: r.jobs > 0 ? Math.round((parseInt(r.callbacks || 0) / parseInt(r.jobs)) * 1000) / 10 : 0,
     }));
-    return callbackSourceTechLive() ? applyCallbackSourceTechCredit(leaderboard, start, endDate) : leaderboard;
+    return callbackSourceTechLive() ? await applyCallbackSourceTechCredit(leaderboard, start, endDate) : leaderboard;
   } catch (err) {
     logger.error(`[admin-dashboard] leaderboard failed: ${err.message}`);
     return [];
