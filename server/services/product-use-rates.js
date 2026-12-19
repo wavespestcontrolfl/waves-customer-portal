@@ -165,7 +165,7 @@ function collectWarnings(product, site, ctx) {
 }
 
 function calcGranularBagMath(productName, totalLb, catalogBagLb, overrideBagLb) {
-  const fromConfig = typeof bagWeightForProduct === 'function' ? bagWeightForProduct(productName) : null;
+  const fromConfig = typeof bagWeightForProduct === 'function' ? bagWeightForProduct(productName, null) : null;
   const bagWeightLb = Number(overrideBagLb) > 0
     ? Number(overrideBagLb)
     : (Number(catalogBagLb) > 0 ? Number(catalogBagLb) : (Number(fromConfig) > 0 ? Number(fromConfig) : null));

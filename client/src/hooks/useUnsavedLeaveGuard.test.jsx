@@ -43,4 +43,28 @@ describe("useUnsavedLeaveGuard", () => {
     rerender(<Harness dirty={false} message="Leave this page?" />);
     expect(confirmLeaveIfGuarded()).toBe(true);
   });
+
+  it("skips prompt on same-document #hash anchors while guarding cross-page #hash links", () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    function HashHarness() {
+      useUnsavedLeaveGuard(true, "Leave?");
+      return (
+        <div>
+          <a id="same-hash" href="#section">Same</a>
+          <a id="other-hash" href="/admin/customers#comms">Other</a>
+        </div>
+      );
+    }
+    render(<HashHarness />);
+
+    const sameClick = new MouseEvent("click", { bubbles: true, cancelable: true });
+    document.getElementById("same-hash").dispatchEvent(sameClick);
+    expect(sameClick.defaultPrevented).toBe(false);
+    expect(confirmSpy).not.toHaveBeenCalled();
+
+    const crossClick = new MouseEvent("click", { bubbles: true, cancelable: true });
+    document.getElementById("other-hash").dispatchEvent(crossClick);
+    expect(crossClick.defaultPrevented).toBe(true);
+    expect(confirmSpy).toHaveBeenCalledWith("Leave?");
+  });
 });

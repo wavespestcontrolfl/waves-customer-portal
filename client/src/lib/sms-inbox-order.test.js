@@ -3,6 +3,7 @@ import {
   applyMessageTriageFields,
   formatWaitTime,
   isThreadNeedsReply,
+  matchesReplyFilter,
   partitionAndSortSmsThreads,
   reconcileIncomingTriageFields,
 } from "./sms-inbox-order";
@@ -133,5 +134,38 @@ describe("sms-inbox-order", () => {
     expect(formatWaitTime(NOW - 25 * 60_000, NOW)).toBe("waiting 25m");
     expect(formatWaitTime(NOW - 4 * 3600_000, NOW)).toBe("waiting 4h");
     expect(formatWaitTime(NOW - 2 * 86400_000, NOW)).toBe("waiting 2d");
+  });
+
+  it("matchesReplyFilter respects Done (inboxHandledAt) on desktop (officePhone=false) and reopens on newer inbound", () => {
+    const handled = makeThread({
+      unanswered: true,
+      inboxHandledAt: "2026-12-09T16:30:00Z",
+      messages: [
+        {
+          id: "m1",
+          direction: "inbound",
+          to: "+19412975749",
+          messageType: "manual",
+          createdAt: "2026-12-09T16:00:00Z",
+        },
+      ],
+    });
+    expect(matchesReplyFilter(handled, false)).toBe(false);
+    expect(matchesReplyFilter(handled, true)).toBe(false);
+
+    const reopened = {
+      ...handled,
+      messages: [
+        ...handled.messages,
+        {
+          id: "m2",
+          direction: "inbound",
+          to: "+19412975749",
+          messageType: "manual",
+          createdAt: "2026-12-09T17:00:00Z",
+        },
+      ],
+    };
+    expect(matchesReplyFilter(reopened, false)).toBe(true);
   });
 });

@@ -14,7 +14,7 @@ const { undoManualPaymentLive, partialPaymentsLive, techCardOnFileLive, checkout
 const logger = require('../services/logger');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { shortenOrPassthrough, invoiceShortCodePrefix } = require('../services/short-url');
-const { assertInvoiceCollectible, INVOICE_UNCOLLECTIBLE_STATUSES, invoiceAmountDue, invoiceWithdrawnFromCustomer, visitRefusesSettlement, isStaleClaimReviewHold } = require('../services/invoice-helpers');
+const { assertInvoiceCollectible, INVOICE_UNCOLLECTIBLE_STATUSES, invoiceAmountDue, invoiceWithdrawnFromCustomer, invoiceHeldForChemicalReview, visitRefusesSettlement, isStaleClaimReviewHold } = require('../services/invoice-helpers');
 const CustomerCredit = require('../services/customer-credit');
 const PaymentPlans = require('../services/payment-plans');
 const { generateInvoiceSummary, generateThankYouMessage } = require('../services/invoice-ai-summary');
@@ -1769,8 +1769,58 @@ router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
 
 // PUT /:id — update invoice
 // Named so the Intelligence Bar's edit_invoice card (editInvoiceFromBar, below) runs this very handler.
+async function releaseChemicalReviewHoldById(invoiceId) {
+  return db.transaction(async (trx) => {
+    const locked = await trx('invoices').where({ id: invoiceId }).forUpdate().first();
+    if (!locked) return { status: 404, body: { error: 'Not found' } };
+    const lockedStatus = String(locked.status || '').trim().toLowerCase();
+    if (INVOICE_UNCOLLECTIBLE_STATUSES.includes(lockedStatus) || invoiceWithdrawnFromCustomer(locked)) {
+      return { status: 409, body: { error: 'Invoice is no longer collectible', code: 'invoice_not_collectible' } };
+    }
+    if (!invoiceHeldForChemicalReview(locked)) {
+      return { status: 409, body: { error: 'Invoice is not under a chemical add-on review hold', code: 'not_held_for_chemical_review' } };
+    }
+    const updated = await trx('invoices')
+      .where({ id: invoiceId, scheduled_send_error: locked.scheduled_send_error })
+      .update({ scheduled_send_error: null, scheduled_send_at: null, updated_at: new Date() });
+    if (!updated) {
+      return { status: 409, body: { error: 'Invoice hold state changed during review release — refresh and retry', code: 'hold_state_changed' } };
+    }
+    return { status: 200 };
+  });
+}
+
+function isSoleChemicalHoldReleaseBody(req) {
+  const body = req.body;
+  return Boolean(!req.ibExpectedEdit && body && body.releaseChemicalReviewHold === true && Object.keys(body).length === 1);
+}
+
+async function tryHandleChemicalHoldRelease(req, res) {
+  if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'releaseChemicalReviewHold')) return false;
+  if (!isSoleChemicalHoldReleaseBody(req)) {
+    res.status(400).json({ error: 'releaseChemicalReviewHold must be sent alone as { releaseChemicalReviewHold: true }' });
+    return true;
+  }
+  const release = await releaseChemicalReviewHoldById(req.params.id);
+  if (release.status !== 200) { res.status(release.status).json(release.body); return true; }
+  const refreshed = await InvoiceService.getById(req.params.id);
+  if (!refreshed) res.status(404).json({ error: 'Not found' });
+  else res.json(refreshed);
+  return true;
+}
+
+const SEND_OUTCOME_CONFLICT_CODES = new Set(['deposit_settlement_pending', 'INVOICE_CHEMICAL_ADDON_HOLD']);
+const SEND_RESULT_CONFLICT_CODES = new Set([
+  'deposit_settlement_pending', 'INVOICE_VISIT_TERMINAL_UNVOIDED', 'balance_changed_retry', 'INVOICE_CHEMICAL_ADDON_HOLD',
+]);
+
+function withSendConflictError(result) {
+  return { ...result, error: result.error || result.reason || 'Invoice is held for review before sending' };
+}
+
 const invoiceUpdateHandler = async (req, res, next) => {
   try {
+    if (await tryHandleChemicalHoldRelease(req, res)) return;
     // Pre-edit provenance FIRST (Codex PR r12 P2): an edit can strip the
     // "accepted estimate #" note along with a tracked line — the post-edit
     // row then carries no linkage and the regression would hide until the
@@ -1981,7 +2031,7 @@ async function invoiceSendHandler(req, res, next) {
           email: { ok: false, code: outcome.code },
         });
       }
-      if (outcome?.code === 'deposit_settlement_pending') {
+      if (SEND_OUTCOME_CONFLICT_CODES.has(outcome?.code)) {
         return res.status(409).json({
           ok: false, code: outcome.code, error: outcome.reason,
           sms: { ok: false, code: outcome.code }, email: { ok: false, code: outcome.code },
@@ -1989,9 +2039,8 @@ async function invoiceSendHandler(req, res, next) {
       }
       throw err;
     }
-    if (result.code === 'deposit_settlement_pending' || result.code === 'INVOICE_VISIT_TERMINAL_UNVOIDED'
-      || result.code === 'balance_changed_retry') {
-      return res.status(409).json(result);
+    if (SEND_RESULT_CONFLICT_CODES.has(result.code)) {
+      return res.status(409).json(withSendConflictError(result));
     }
     if (result.code === 'INVOICE_VISIT_TERMINAL') {
       return res.json({

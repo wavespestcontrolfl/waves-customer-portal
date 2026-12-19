@@ -94,6 +94,7 @@ import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import FastCompleteWrapUp, { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
+import { fastCompleteServiceLineFor, isBoraCareSheetService, normalizeBoraCareRows, useBoraCareSheetState } from './BoraCareFastCompleteSection';
 import {
   ClockHeader, CollapsibleWrapUp, DrivewayProgressStrip, OvernightTimerChips, PreviewGuardNotice, StagedSheetBody, VisitContextStrips,
   canAdjustTimeOnSite, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf,
@@ -232,6 +233,7 @@ const routedStationsOf = (service) => !!routedTypedOf(service) && service.statio
 // to say that flow is on (context.reportFlow); an answer without the field is
 // not a yes.
 function routeStillHolds(context, service) {
+  if (service?.boraCareFlow) return context?.boraCare === true;
   if (service?.typedFlow) return context?.typedType === service.typedType;
   if (service?.laneFlow) return context?.lane === service.laneKey;
   if (service?.reportFlow === true && context?.reportFlow !== true) return false;
@@ -530,7 +532,7 @@ function initialSheetRows({
   }
   if (!shouldApplyProtocolCompletionDefaults(cardDefaults)) return [];
   const rowLane = typedType ? (typedType === 'mosquito_event' ? 'mosquito' : 'typed') : laneKey;
-  const seededRows = protocolCompletionDefaultSelections(cardDefaults, products, (product, opts) => {
+  const seededRows = normalizeBoraCareRows(protocolCompletionDefaultSelections(cardDefaults, products, (product, opts) => {
     const rated = cardRateRow(cardDefaults, product, opts?.applicationMethodOverride);
     const baseRow = productRow(rated.product, {
       serviceType,
@@ -544,7 +546,7 @@ function initialSheetRows({
       ...(rated.applicationMethodOverride && { methodInput: rated.applicationMethodOverride }),
       ...(rated.startRate != null && { rateInput: String(rated.startRate), rateMethod: null }),
     };
-  });
+  }));
   return propertySizedAutofill
     ? applyPropertySizedSpecialtyRows(seededRows, {
       programKey: cardDefaults?.programKey || null,
@@ -593,7 +595,7 @@ function ratingFromContract(ratingContract, typedType) {
 }
 
 function buildFastCompleteContext(data, ratingContract, cardDefaults, {
-  serviceType, reportFlow, laneKey, typedType, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey,
+  serviceType, reportFlow, laneKey, typedType, boraCareFlow, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey,
 }) {
   const visit = data?.service || {};
   const products = withLabelUseRates(Array.isArray(data?.products) ? data.products : [], cardDefaults);
@@ -608,7 +610,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     loadError: '',
     blockedReason: blockedReasonFor(data, {
       routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, reportFlow, routedServiceType, routedServiceKey,
-      laneFlow: !!laneKey, laneKey, typedFlow: !!typedType, typedType,
+      laneFlow: !!laneKey, laneKey, typedFlow: !!typedType, typedType, boraCareFlow,
     }),
     visit,
     contact: data?.contact || null,
@@ -649,6 +651,7 @@ function useFastCompleteContext({
   base, request, serviceType, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey, reportFlow,
   laneKey = null,
   typedType = null,
+  boraCareFlow = false,
 }) {
   const [ctx, setCtx] = useState({
     loading: true, loadError: '', blockedReason: '', rows: [], products: [], commonProducts: [], visitIdentity: null, visit: null, oneTap: false, fastCompletePhase1: false, oneBreathCloseout: false, taurusYearly: null,
@@ -670,14 +673,14 @@ function useFastCompleteContext({
         ]);
         if (!active) return;
         setCtx(buildFastCompleteContext(data, ratingContract, cardDefaults, {
-          serviceType, reportFlow, laneKey, typedType, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey,
+          serviceType, reportFlow, laneKey, typedType, boraCareFlow, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey,
         }));
       } catch (err) {
         if (active) setCtx((prev) => ({ ...prev, loading: false, loadError: err?.message || 'Failed to load products' }));
       }
     })();
     return () => { active = false; };
-  }, [base, request, serviceType, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey, reportFlow, laneKey, typedType]);
+  }, [base, request, serviceType, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey, reportFlow, laneKey, typedType, boraCareFlow]);
   // The stock on hand the server has now, for a product restocked while the
   // sheet is open; nothing else is re-read. Resolves to the fresh catalog
   // rows by id.
@@ -743,11 +746,12 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
     reportFlow,
     laneKey: routedLaneOf(service),
     typedType: routedTypedOf(service),
+    boraCareFlow: isBoraCareSheetService(service),
   });
   // Only the report flow renders the confirmable prompts (the edited-report
   // heads-up, a promise changed since the report was written).
   const submission = useFastCompleteSubmit({
-    base, request, serviceId: service?.id, operatorId, confirmable: reportFlow, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'pest', stageLoading: stageWaitingForContext(ctx, service),
+    base, request, serviceId: service?.id, operatorId, confirmable: reportFlow, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: fastCompleteServiceLineFor(service), stageLoading: stageWaitingForContext(ctx, service),
   });
   const { submitting, done } = submission;
   const photoManager = usePhotoManager();
@@ -1833,7 +1837,7 @@ async function readOwnNote({ request, base, note, mode, offRef }) {
   }
 }
 
-function useReportDraft({ request, base, mode = null, houseMix = false }) {
+function useReportDraft({ request, base, mode = null, houseMix = false, skipAiRead = false }) {
   const [draft, setDraft] = useState(null);
   const [writing, setWriting] = useState(false);
   const [writeError, setWriteError] = useState('');
@@ -1853,7 +1857,7 @@ function useReportDraft({ request, base, mode = null, houseMix = false }) {
     // `extraRead` (voice fill): the note's products, read beside its facts; the
     // answer goes to `signature` and `buildPayload`, which land it on the rows.
     const [heard, extra] = await Promise.all([
-      request(`${base}/${read.endpoint}`, { method: 'POST', body: JSON.stringify(body) }).catch(() => null),
+      skipAiRead ? null : request(`${base}/${read.endpoint}`, { method: 'POST', body: JSON.stringify(body) }).catch(() => null),
       extraRead ? extraRead() : null,
     ]);
     const facts = read.factsOf(heard, { houseMix });
@@ -2235,7 +2239,7 @@ function ReportFlowForm({
   // since they were read: the sheet loads them again and reads the note again.
   const { errorCode: submitCode } = submission;
   useEffect(() => { if (submitCode === 'station_roster_changed') recordState.stationsChanged(); }, [submitCode]);
-  const report = useReportDraft({ request, base, mode, houseMix: ctx.houseMix === true });
+  const productLane = productLaneOf(service); const makeBoraCareRow = useCallback((product, extras) => productRow(product, { serviceType: service.serviceType, added: false, lane: productLane, ...extras }), [service.serviceType, productLane]); const boraCare = useBoraCareSheetState(service, ctx, products, makeBoraCareRow); const report = useReportDraft({ request, base, mode, houseMix: ctx.houseMix === true, skipAiRead: boraCare.enabled });
   const { draft, writing } = report;
   useEffect(() => { if (submitCode === 'REPORT_NOTE_OFF') report.noteTurnedOff(); }, [submitCode]);
   // The Wrap-up: the full form's bottom section, on the visit step and the report step (one state). The report flow posted no
@@ -2248,8 +2252,7 @@ function ReportFlowForm({
   // plain pest visit a spray's way is the note's own read; on a lane or typed
   // visit (whose own read fills its record, not its products) no row follows a
   // How, so each row takes the way said for it.
-  const voiceFill = voiceFillEnabled === true;
-  const productLane = productLaneOf(service);
+  const voiceFill = boraCare.effectiveVoiceFill(voiceFillEnabled);
   const voiceOps = useMemo(() => ({
     ...VOICE_SHEET_OPS,
     ...(mode ? { followsVisitMethod: () => false } : {}),
@@ -2285,7 +2288,7 @@ function ReportFlowForm({
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
   const formWithAddons = addonCheck.withNote(form);
   const promiseMarks = visitPromises.available ? promiseMarksPayload(form.promiseMarks, visitPromises.promises) : [];
-  const signature = writerSignature(formWithAddons, rows, promiseMarks, visitPhotos.photos, recordState.signaturePart(record));
+  const signature = writerSignature(formWithAddons, rows, promiseMarks, visitPhotos.photos, boraCare.signaturePart(recordState.signaturePart(record), rows));
   const stale = !!draft && draft.signature !== signature;
   const action = writeAction(draft, stale, report.writeError);
   const holdInputs = {
@@ -2365,8 +2368,8 @@ function ReportFlowForm({
     report.write({
       buildPayload: (facts, productFill) => {
         const { heard, writerExtras } = recordState.inputs(recordState.settle(facts), facts);
-        const payload = writerPayload({ service, visit: ctx.visit, form: formWithAddons, rows: rowsFor(facts, productFill), facts: heard, sweptEaves: sweptOf(heard), photos: visitPhotos.photos, promiseMarks });
-        return { ...payload, ...writerExtras };
+        const effRows = boraCare.effectiveRows(rowsFor(facts, productFill));
+        return { ...writerPayload({ service, visit: ctx.visit, form: formWithAddons, rows: effRows, facts: boraCare.mergeHeard(heard), sweptEaves: sweptOf(heard), photos: visitPhotos.photos, promiseMarks }), ...writerExtras, ...boraCare.writerExtras(effRows) };
       },
       note: formWithAddons.note,
       // A typed read is judged beside the record's present values.
@@ -2374,7 +2377,7 @@ function ReportFlowForm({
       scoreSet: recordState.scoreSet,
       // A station visit's read also names the stations the sheet shows.
       stationRead: recordState.stationRead,
-      signature: (facts, productFill) => writerSignature(formWithAddons, rowsFor(facts, productFill), promiseMarks, visitPhotos.photos, recordState.signaturePart(recordState.recordFor(facts))),
+      signature: (facts, productFill) => writerSignature(formWithAddons, rowsFor(facts, productFill), promiseMarks, visitPhotos.photos, boraCare.signaturePart(recordState.signaturePart(recordState.recordFor(facts)), rowsFor(facts, productFill))),
       extraRead: oneBreath.extraProductRead(preFilled, form.note),
       fresh,
     });
@@ -2387,10 +2390,10 @@ function ReportFlowForm({
   };
   // The tech's answer to each thing the customer told us rides last; absent unless the block loaded items.
   const buildBody = () => ({ ...reportCompletionBody({
-    form: formWithAddons, rows: diagUi.submittedRows(rows), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice)), promiseMarks,
-    recordFields: recordState.inputs(record, draft?.facts),
+    form: formWithAddons, rows: boraCare.effectiveRows(diagUi.submittedRows(rows)), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice)), promiseMarks,
+    recordFields: boraCare.mergeRecordFields(recordState.inputs(record, draft?.facts)),
     traceOnReport: ctx.traceOnReport, visitPhotos, adjustedMinutes,
-  }), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.completionOfficeField(draft) });
+  }), ...boraCare.completionField(rows), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.completionOfficeField(draft) });
   const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField: outlineReuse.field(), timeOnSiteField: adjustedTimeOnSiteField(adjustedMinutes), oneBreath });
   // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
   const baseCompleteHeld = heldByAsks(completeMissing, asks);
@@ -2547,7 +2550,7 @@ function ReportFlowForm({
       footer={visitFooter.footer}
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
       stationServicedCount={stationServicedCount} baitAutoAdded={baitAutoAdded} diagUi={diagUi} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
-      inspectionFindingsCard={<>{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
+      inspectionFindingsCard={<>{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
   );
 }
 

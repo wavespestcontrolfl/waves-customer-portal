@@ -329,3 +329,35 @@ it.each(["bermuda", "bahia"])("an already-enabled bermuda removal switch stays v
   });
   await waitFor(() => expect(screen.queryByLabelText(/Bermuda removal add-on/)).toBeNull());
 });
+
+it("opens directly to customer selection on a fresh device and keeps photo tips non-blocking on capture", async () => {
+  localStorage.clear();
+  localStorage.setItem("waves_admin_token", "fixture-token");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url) => {
+      if (url.endsWith("/admin/lawn-assessment/customers")) {
+        return response({ customers: [customer] });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }),
+  );
+
+  render(<LawnAssessmentPanel embedded />);
+  expect(screen.queryByText("Lawn Assessment Guide")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Got It/i })).not.toBeInTheDocument();
+
+  fireEvent.click(await screen.findByText("Test Customer"));
+  expect(screen.getByText(/45° angle, 6–8 ft of turf/)).toBeInTheDocument();
+  const tipsBtn = screen.getByRole("button", { name: "Photo tips" });
+  expect(tipsBtn).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText(/front yard, side yard, trouble spots/i)).not.toBeInTheDocument();
+
+  fireEvent.click(tipsBtn);
+  expect(screen.getByRole("button", { name: "Hide tips" })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText(/front yard, side yard, trouble spots/i)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: /Back/i }));
+  fireEvent.click(await screen.findByText("Test Customer"));
+  expect(screen.getByRole("button", { name: "Photo tips" })).toHaveAttribute("aria-expanded", "false");
+});

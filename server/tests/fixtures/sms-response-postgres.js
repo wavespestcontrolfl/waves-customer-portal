@@ -13,12 +13,12 @@ async function createSmsResponseTables(trx) {
       CREATE TABLE conversations (id uuid PRIMARY KEY, customer_id uuid, channel varchar(20), contact_phone varchar(32), our_endpoint_id varchar(100));
       CREATE TABLE messages (
         id uuid PRIMARY KEY, conversation_id uuid NOT NULL, channel varchar(20), direction varchar(12),
-        body text, media jsonb DEFAULT '[]', metadata jsonb DEFAULT '{}', message_type varchar(30),
+        body text, media jsonb DEFAULT '[]', metadata jsonb DEFAULT '{}', message_type varchar(64),
         delivery_status varchar(20), twilio_sid varchar(64), is_read boolean, created_at timestamptz NOT NULL DEFAULT now()
       );
       CREATE TABLE sms_log (
         id uuid PRIMARY KEY, customer_id uuid, direction varchar(12), from_phone varchar(32), to_phone varchar(32),
-        message_body text, metadata jsonb, message_type varchar(30), status varchar(20), twilio_sid varchar(64), created_at timestamptz NOT NULL DEFAULT now()
+        message_body text, metadata jsonb, message_type varchar(64), status varchar(20), twilio_sid varchar(64), created_at timestamptz NOT NULL DEFAULT now()
       );
       CREATE TABLE call_log (
         id uuid PRIMARY KEY, customer_id uuid, direction varchar(12), from_phone varchar(32), to_phone varchar(32),
