@@ -20,12 +20,13 @@ const serverText = require('../services/acceptance-terms-text');
 // the v2026-09 snapshot (its hash is v2026-09's pin) — rodent, one-time-only
 // and one-time-toggle accepts never read, or get recorded under, the rate
 // term.
-const PINNED_VERSION = 'v2026-10';
+const PINNED_VERSION = 'v2026-12';
 const PINNED_SNAPSHOT_SHA256 = {
-  plan: 'ba94d31e56e3cc301f044462015812c88b15f96ee05de80742dceddee6de6e03',
-  base: '517ff8fc3cad1153efc1e440ebed5ba1b5f83f9f96fb2946baf8a5b499e6f495',
+  plan: '1176de7d061637b0f5a30308103f158c55156f850d0777e4d2cb927921ee3e0a',
+  base: '56a6a40c2780bb90a87717d83832501beb5db1109bc4c789ad423b46a3b8b59e',
 };
 const RATE_REVIEW_SENTENCE = 'Rates are reviewed once a year after your first 12 months, with at least 30 days’ written notice before any change.';
+const SERVICE_DOCUMENTATION_TEXT = 'your technician may take photos, record short silent exterior video clips of the work, and dictate solo closeout notes (never recording customer conversations) for your visit recap and service record.';
 
 describe('acceptance terms text', () => {
   test('version AND text are pinned together, per scope — edit the copy ⇒ bump the version and these hashes', () => {
@@ -60,14 +61,21 @@ describe('acceptance terms text', () => {
     expect(() => serverText.acceptanceTermsPayload('all')).toThrow(/unknown scope/);
   });
 
-  test('copy is short: one line above Accept, five drawer lines', () => {
+  test('copy is short: one line above Accept, six drawer lines including Service documentation', () => {
     expect(serverText.ACCEPTANCE_LINE.split(/\s+/).length).toBeLessThanOrEqual(20);
-    expect(serverText.ACCEPTANCE_TERMS).toHaveLength(5);
+    expect(serverText.ACCEPTANCE_TERMS).toHaveLength(6);
     for (const t of serverText.ACCEPTANCE_TERMS) {
       expect(typeof t.label).toBe('string');
       expect(typeof t.text).toBe('string');
     }
-    for (const scope of serverText.ACCEPTANCE_TERMS_SCOPES) expect(serverText.acceptanceTermsLines(scope)).toHaveLength(5);
+    for (const scope of serverText.ACCEPTANCE_TERMS_SCOPES) {
+      const lines = serverText.acceptanceTermsLines(scope);
+      expect(lines).toHaveLength(6);
+      expect(lines.find((l) => l.label === 'Service documentation')).toEqual({
+        label: 'Service documentation',
+        text: SERVICE_DOCUMENTATION_TEXT,
+      });
+    }
   });
 
   test.each(['plan', 'base'])('%s never carries a fee, interest or collection-cost clause (prospective-only rule)', (scope) => {
