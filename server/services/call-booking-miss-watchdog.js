@@ -1173,6 +1173,8 @@ module.exports = {
   auditMissAlert,
   liveDecision,
   decisionHoldReason,
+  heldWaitStart,
+  spokenSlot,
   extractConfirmedSlot,
   confirmedWallClockET,
   rowClearsSlot,
