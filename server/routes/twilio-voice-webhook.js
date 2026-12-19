@@ -4990,9 +4990,9 @@ router.post('/conference-staff-accept', async (req, res) => {
 
 // POST /conference-staff-status — a staff leg ended (completed, busy, no-answer, failed, canceled).
 // Every leg over without a press 1 sends the caller to today's voicemail path; the winning leg's end
-// ends the room, so the caller's <Dial> action runs /call-complete (Twilio requests no <Dial> action
-// when the call that runs it hangs up, so this callback is the signal). Answered 200 either way: an
-// end whose handling throws is retried by the service, and its minute sweep finishes a lost one.
+// ends the room, so the caller's <Dial> action runs /call-complete (Twilio also posts /conference-staff-left
+// on hangup with CallStatus='completed', which that route ignores so this callback owns the room end).
+// Answered 200 either way: an end whose handling throws is retried by the service, and its minute sweep finishes a lost one.
 router.post('/conference-staff-status', async (req, res) => {
   const parentSid = String(req.query.parent || '');
   try {
@@ -5047,38 +5047,47 @@ function staffVoicemailGoodbye(twiml) {
   twiml.hangup();
 }
 
+const STAFF_LEFT_BY = new Set(['button', 'voice']);
+
+// Strict allowlist: only an active ('in-progress') staff leg may start a hold or
+// rejoin from /conference-staff-left. Twilio invokes <Dial action> even on a
+// normal staff hangup with CallStatus='completed' (proven via Call Events 2026-12-18).
+function isStaffLegInProgress(body) {
+  return String(body?.CallStatus || '').trim().toLowerCase() === 'in-progress';
+}
+
 // POST /conference-staff-left — the staff pressed star, the Live call panel's Hold button moved them out of the room
 // (call-hold.js requestHold, `by=button`; `by=voice` is the retired spoken hold, still accepted), or the room
-// ended under them. Gate off (flipped mid-call) or a hold that
-// did not start puts them back in the room; a caller who left ends the call. A duplicate or redelivered star while a
-// hold (or a press 1 return) is open answers like the first: it replaces nothing.
+// ended under them. A terminal/non-in-progress CallStatus (normal staff hangup) immediately returns <Hangup/>
+// without starting a hold or rejoining so /conference-staff-status closes the room cleanly. Gate off (flipped mid-call)
+// or a hold that did not start puts an active staff leg back in the room; a caller who left ends the call.
 router.post('/conference-staff-left', async (req, res) => {
   const parentSid = String(req.query.parent || '');
+  if (!conferencePath.CALL_SID_RE.test(parentSid) || !isStaffLegInProgress(req.body)) {
+    return res.type('text/xml').send(HANGUP_XML);
+  }
   const twiml = new VoiceResponse();
   try {
-    if (!conferencePath.CALL_SID_RE.test(parentSid)) {
-      twiml.hangup();
-    } else if (!callHold.isEnabled()) {
+    if (!callHold.isEnabled()) {
       await rejoinOrHangup(twiml, parentSid);
-    } else {
-      // `by=button` marks the Hold button's move and `by=voice` the retired spoken "please hold"; anything else is a star.
-      // Twilio signs the whole URL.
-      const by = req.query.by === 'button' || req.query.by === 'voice' ? req.query.by : 'star';
-      const held = await callHold.startHold(parentSid, { by, legSid: req.body?.CallSid || null });
-      if (held === 'held') twiml.redirect({ method: 'POST' }, HOLD_ROUTE('conference-staff-menu', parentSid, '&first=1'));
-      else if (held === 'no_room') twiml.hangup();
-      // A star from a leg that is no longer the winner (a late or redelivered request from the staff who pressed 2, after
-      // the owner took the call): no hold starts, and they join as staff-2.
-      else if (held === 'second_staff') await appendSecondStaff(twiml, parentSid);
-      else appendStaffConference(twiml, parentSid);
+      return sendTwiml(res, twiml);
     }
+    // `by=button` marks the Hold button's move and `by=voice` the retired spoken "please hold"; anything else is a star.
+    // Twilio signs the whole URL.
+    const by = STAFF_LEFT_BY.has(req.query.by) ? req.query.by : 'star';
+    const held = await callHold.startHold(parentSid, { by, legSid: req.body?.CallSid || null });
+    if (held === 'held') twiml.redirect({ method: 'POST' }, HOLD_ROUTE('conference-staff-menu', parentSid, '&first=1'));
+    else if (held === 'no_room') twiml.hangup();
+    // A star from a leg that is no longer the winner (a late or redelivered request from the staff who pressed 2, after
+    // the owner took the call): no hold starts, and they join as staff-2.
+    else if (held === 'second_staff') await appendSecondStaff(twiml, parentSid);
+    else appendStaffConference(twiml, parentSid);
     return sendTwiml(res, twiml);
   } catch (err) {
-    logger.error(`[call-hold] staff-left error for ${maskSid(parentSid)} (${err?.code || err?.name || 'error'})`);
+    logger.error(`[call-hold] staff-left error for ${maskSid(parentSid)} (${conferencePath.errorCode(err)})`);
     try {
       const safe = new VoiceResponse();
-      if (conferencePath.CALL_SID_RE.test(parentSid)) await rejoinOrHangup(safe, parentSid);
-      else safe.hangup();
+      await rejoinOrHangup(safe, parentSid);
       return sendTwiml(res, safe);
     } catch {
       return res.type('text/xml').send(HANGUP_XML);
@@ -5089,8 +5098,11 @@ router.post('/conference-staff-left', async (req, res) => {
 // POST /conference-staff-menu — the staff hear the menu once, then a silent 15 s <Gather> loop. Each fetch records
 // the loop's event (the 5 minute limit, the 3 minute reminder) and makes ONE try at any step still wanted (a return
 // the press 1 could not confirm); it never waits. The staff rejoin only once the caller is confirmed off hold.
+// A terminal CallStatus (staff hung up while inside the hold menu) returns <Hangup/> without altering hold state
+// so /conference-staff-status routes the held caller to voicemail.
 router.post('/conference-staff-menu', async (req, res) => {
   const parentSid = String(req.query.parent || '');
+  if (endedParentCallStatus(req.body)) return res.type('text/xml').send(HANGUP_XML);
   const twiml = new VoiceResponse();
   try {
     const state = conferencePath.CALL_SID_RE.test(parentSid) ? await callHold.checkHold(parentSid, { remind: true }) : { closed: true };
@@ -5104,7 +5116,7 @@ router.post('/conference-staff-menu', async (req, res) => {
       });
     } else await rejoinOrHangup(twiml, parentSid);
   } catch (err) {
-    logger.error(`[call-hold] menu error for ${maskSid(parentSid)} (${err?.code || err?.name || 'error'})`);
+    logger.error(`[call-hold] menu error for ${maskSid(parentSid)} (${conferencePath.errorCode(err)})`);
     return res.type('text/xml').send(HANGUP_XML);
   }
   return sendTwiml(res, twiml);
@@ -5158,15 +5170,17 @@ async function appendTransferStart(twiml, parentSid, body) {
 }
 
 // POST /conference-staff-menu-choice — 1 takes the caller off hold and puts the staff back in the room (and cancels a
-// ringing transfer); 2 starts the warm transfer when it is offered.
+// ringing transfer); 2 starts the warm transfer when it is offered. A terminal CallStatus (staff hung up while inside
+// the menu) returns <Hangup/> without altering hold state so /conference-staff-status routes the held caller to voicemail.
 router.post('/conference-staff-menu-choice', async (req, res) => {
   const parentSid = String(req.query.parent || '');
+  if (!conferencePath.CALL_SID_RE.test(parentSid) || endedParentCallStatus(req.body)) {
+    return res.type('text/xml').send(HANGUP_XML);
+  }
   const twiml = new VoiceResponse();
   const digit = String(req.body?.Digits || '').trim();
   try {
-    if (!conferencePath.CALL_SID_RE.test(parentSid)) {
-      twiml.hangup();
-    } else if (digit === '2' && callHold.transferAvailable(req.body?.To || req.body?.Called)) {
+    if (digit === '2' && callHold.transferAvailable(req.body?.To || req.body?.Called)) {
       await appendTransferStart(twiml, parentSid, req.body);
     } else if (digit !== '1') {
       if (req.query.wait === '1') twiml.redirect({ method: 'POST' }, HOLD_ROUTE('conference-transfer-wait', parentSid));
@@ -5175,7 +5189,7 @@ router.post('/conference-staff-menu-choice', async (req, res) => {
       await appendPressOneReturn(twiml, parentSid, req.body?.CallSid);
     }
   } catch (err) {
-    logger.error(`[call-hold] menu choice error for ${maskSid(parentSid)} (${err?.code || err?.name || 'error'})`);
+    logger.error(`[call-hold] menu choice error for ${maskSid(parentSid)} (${conferencePath.errorCode(err)})`);
     return res.type('text/xml').send(HANGUP_XML);
   }
   return sendTwiml(res, twiml);
