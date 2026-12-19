@@ -2,7 +2,7 @@ import React, { useCallback, useState } from "react";
 import { Button } from "../ui";
 
 export function SmsTriageActionButton({ thread, spamTagged, disabled = false, onTriageThread, triageBusy = false }) {
-  if (!onTriageThread || spamTagged || disabled) return null;
+  if (!onTriageThread || disabled) return null;
   if (thread.needsReply) {
     return (
       <Button
@@ -17,6 +17,8 @@ export function SmsTriageActionButton({ thread, spamTagged, disabled = false, on
       </Button>
     );
   }
+  // An older spam verdict still prevents pinning, even after a legitimate new question.
+  if (spamTagged) return null;
   return (
     <Button
       size="sm"

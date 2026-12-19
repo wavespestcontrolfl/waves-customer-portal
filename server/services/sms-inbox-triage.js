@@ -15,7 +15,7 @@
 
 const defaultDb = require('../models/db');
 const { markInboundSmsRead: defaultMarkInboundSmsRead } = require('./inbound-sms-read');
-const { loadPendingSmsConversations: defaultLoadPendingSmsConversations } = require('./sms-pending-conversations');
+const { isAfterDone, loadPendingSmsConversations: defaultLoadPendingSmsConversations } = require('./sms-pending-conversations');
 const { phoneIdentityKey } = require('../utils/phone');
 const {
   phoneIdentitySql,
@@ -342,11 +342,7 @@ async function setConversationInboxTriage(opts = {}) {
 function isRowReopenedAfterHandled(row, peerKey = '') {
   const meta = parseMeta(row.metadata);
   const peerEntry = peerKey && meta.inbox_peer_triage?.[peerKey];
-  const handledIso = peerEntry ? peerEntry.handledAt : row.inbox_handled_at;
-  const handledAt = handledIso ? new Date(handledIso) : null;
-  if (!handledAt) return true;
-  const inboundAt = row.inbound_at ? new Date(row.inbound_at) : null;
-  return Boolean(inboundAt && inboundAt > handledAt);
+  return isAfterDone(row.inbound_at, row.inbox_handled_at, peerEntry);
 }
 
 /**

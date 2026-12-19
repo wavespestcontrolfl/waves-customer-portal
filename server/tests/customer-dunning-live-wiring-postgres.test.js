@@ -149,6 +149,7 @@ postgres('customer-dunning live wiring (PostgreSQL)', () => {
       t.jsonb('metadata');
       t.string('idempotency_key', 120).unique();
     });
+    await app.schema.createTable('stripe_invoice_charge_attempts', (t) => { t.uuid('id').primary(); t.uuid('invoice_id'); });
     await migration.up(app);
   });
 
