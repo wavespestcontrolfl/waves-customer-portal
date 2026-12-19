@@ -132,10 +132,12 @@ function formatDictationNumbers(rawText) {
   let text = String(rawText || '');
   if (!text) return text;
 
-  // 1. Mixed half quantities: "one and a half gallons" -> "1.5 gallons", "twenty-one and a half" -> "21.5"
+  // 1. Mixed half quantities: "one and a half gallons" -> "1.5 gallons" (never split compound hundreds like "one hundred and five and a half")
   text = text.replace(
     /\b((?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[-\s])?(?:one|two|three|four|five|six|seven|eight|nine)|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+and\s+a\s+half\b/gi,
-    (match, n) => {
+    (match, n, offset, full) => {
+      const before = full.slice(Math.max(0, offset - 32), offset);
+      if (COMPOUND_NUM_PREFIX_RE.test(before)) return match;
       const val = parseSmallNumber(n);
       return val != null ? `${val}.5` : match;
     },
@@ -236,11 +238,33 @@ function normalizeSmsPunctuation(text) {
     .replace(/\u00A0/g, ' ');
 }
 
-const PROTECTED_NUM_RE = /(?:\$\d[\d,]*(?:\.\d+)?|\b\d+(?:[.:/]\d+)*%?#?\*?)/g;
+const PROTECTED_UNIT_PAT = 'fl\\.?\\s*oz|fluid\\s+ounces?|gallons?|gals?|ounces?|oz|pounds?|lbs?|grams?|ml|tsp|teaspoons?|am|pm';
+const PROTECTED_NUM_RE = new RegExp(`(?:\\$\\d[\\d,]*(?:\\.\\d+)?|\\b\\d+(?:[.:/]\\d+)*%?#?\\*?)(?:\\s*(?:${PROTECTED_UNIT_PAT})\\b)?`, 'gi');
 const NEGATION_RE = /\b(?:not|never|no|none|don't|doesn't|didn't|won't|can't|couldn't|shouldn't|isn't|aren't|wasn't|weren't)\b/gi;
 
 const SELF_CORRECTION_NO_RE = /\bno,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)\b/gi;
-const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(?:\\$\\d[\\d,]*(?:\\.\\d+)?|\\b\\d+(?:[.:/]\\d+)*%?#?\\*?)(?:\\s*(?:am|pm|${UNIT_NOUNS}))?\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually,?\\s+(?:make\\s+that|let'?s\\s+do)|scratch\\s+that)\\b(?=\\s*(?:,\\s*)?(?:\\$\\d|\\d))`, 'gi');
+const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(?:\\$\\d[\\d,]*(?:\\.\\d+)?|\\b\\d+(?:[.:/]\\d+)*%?#?\\*?)(?:\\s*(?:am|pm|${UNIT_NOUNS}))?\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually(?:,?\\s+(?:make\\s+that|let'?s\\s+do))?|scratch\\s+that)\\b(?=\\s*(?:,\\s*)?(?:\\$\\d|\\d))`, 'gi');
+
+const CANONICAL_PROTECTED_UNITS = {
+  gallon: 'gal', gallons: 'gal', gal: 'gal', gals: 'gal',
+  'fluid ounce': 'fl_oz', 'fluid ounces': 'fl_oz', 'fl oz': 'fl_oz', 'fl. oz': 'fl_oz',
+  ounce: 'oz', ounces: 'oz', oz: 'oz',
+  pound: 'lb', pounds: 'lb', lb: 'lb', lbs: 'lb',
+  gram: 'g', grams: 'g', ml: 'ml', tsp: 'tsp', teaspoon: 'tsp', teaspoons: 'tsp',
+  am: 'am', pm: 'pm',
+};
+
+function normalizeProtectedToken(tok) {
+  const m = /^(\$\d[\d,]*(?:\.\d+)?|\d+(?:[.:/]\d+)*%?#?\*?)(?:\s+(.+))?$/i.exec(String(tok || '').trim());
+  if (!m) return String(tok || '').toLowerCase();
+  const unitKey = m[2] ? m[2].toLowerCase().replace(/\s+/g, ' ') : '';
+  const unit = unitKey ? (CANONICAL_PROTECTED_UNITS[unitKey] || unitKey) : '';
+  return unit ? `${m[1]} ${unit}` : m[1];
+}
+
+function extractProtectedNums(text) {
+  return (String(text || '').match(PROTECTED_NUM_RE) || []).map(normalizeProtectedToken);
+}
 
 function countFactualNegations(text) {
   return (String(text || '').replace(SELF_CORRECTION_NO_RE, '').match(NEGATION_RE) || []).length;
@@ -253,15 +277,15 @@ function numbersMatchProtected(beforeNums, afterNums) {
 /**
  * Rejects an LLM cleanup output if it silently dropped, altered, reordered, or
  * fabricated any numeric token (dollar amounts, gate codes, times, fractions,
- * percentages) or dropped a negation ("did not treat" -> "did treat").
+ * percentages, or measurement units) or dropped a negation ("did not treat" -> "did treat").
  */
 function validateProtectedFacts(before, after) {
   const b = String(before || '');
   const a = String(after || '');
   if (!a.trim()) return false;
 
-  const beforeNums = b.replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, '').match(PROTECTED_NUM_RE) || [];
-  const afterNums = a.match(PROTECTED_NUM_RE) || [];
+  const beforeNums = extractProtectedNums(b.replace(DISCARDED_NUM_BEFORE_CORRECTION_RE, ''));
+  const afterNums = extractProtectedNums(a);
   if (!numbersMatchProtected(beforeNums, afterNums)) return false;
 
   return countFactualNegations(a) >= countFactualNegations(b);

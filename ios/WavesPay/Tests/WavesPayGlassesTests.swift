@@ -130,6 +130,11 @@ final class WavesPayGlassesTests: XCTestCase {
         // Duplicate/idle stopSoloVoice() must NOT deactivate the shared audio session again.
         XCTAssertThrowsError(try bridge.stopSoloVoice())
         XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Idle stopSoloVoice must not interrupt other audio sessions.")
+        // Handoff during permission prep (before setActive(true)) must NOT deactivate a session we never owned.
+        bridge.setPreparingVoiceForTesting(true)
+        XCTAssertFalse(bridge.speak("Blocked while preparing voice"))
+        bridge.pauseForHandoff()
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Handoff before audio activation must not deactivate another audio session.")
     }
 
     private func makeDummyVideoBuffer(ptsSeconds: Double, width: Int, height: Int) throws -> CMSampleBuffer {

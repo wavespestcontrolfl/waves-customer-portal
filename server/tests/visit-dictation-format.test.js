@@ -69,6 +69,14 @@ describe('visit-dictation-format', () => {
       unclear: [],
     }, ctx, hundredAndFive.payload.text);
     expect(wrongFive.products[0].amount).toBeNull();
+
+    const hundredAndFiveHalf = formatVisitNoteTranscript('Applied one hundred and five and a half ounces of Taurus SC.');
+    expect(hundredAndFiveHalf.payload.text).toBe('Applied one hundred and five and a half ounces of Taurus SC.');
+    const wrongFiveHalf = validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 5.5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'one hundred and five and a half ounces of Taurus SC' }],
+      unclear: [],
+    }, ctx, hundredAndFiveHalf.payload.text);
+    expect(wrongFiveHalf.products[0].amount).toBeNull();
   });
 
   test('handles empty input cleanly', () => {

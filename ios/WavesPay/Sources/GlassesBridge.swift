@@ -157,6 +157,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     var isRecordingClip: Bool { capturePhase == .recordingClip }
     private(set) var isRecordingVoice = false
     private var isPreparingVoice = false
+    private var ownsVoiceAudioSession = false
     private(set) var isTrackingSpeed = false
     private(set) var cameraStopCount = 0
     private(set) var audioSessionDeactivateCount = 0
@@ -347,9 +348,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             rec.stop()
             try? FileManager.default.removeItem(at: url)
         }
-        let hadVoice = isRecordingVoice || isPreparingVoice
         recorder = nil; isRecordingVoice = false; isPreparingVoice = false; voiceStartAt = nil
-        if hadVoice { deactivateVoiceAudioSession() }
+        deactivateVoiceAudioSession()
         capturePhase = .idle; pendingClipCompletion = nil; clipWriterBox.take()?.cancelAndCleanup()
         stopCameraSession()
         stopSpeedTracking()
@@ -508,6 +508,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         let av = AVAudioSession.sharedInstance()
         try av.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
         try av.setActive(true)
+        ownsVoiceAudioSession = true
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("waves-voice-\(UUID().uuidString).m4a")
         let rec: AVAudioRecorder
         do {
@@ -536,12 +537,11 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     func stopSoloVoice() throws -> (data: Data, durationSeconds: Int) {
         voiceTimer?.invalidate(); voiceTimer = nil
-        let hadVoice = recorder != nil || isRecordingVoice
         let url = recorder?.url
         recorder?.stop(); recorder = nil; isRecordingVoice = false
         let elapsed = Int(GlassesGuardrails.clampedVoiceSeconds(Date().timeIntervalSince(voiceStartAt ?? Date())))
         voiceStartAt = nil
-        if hadVoice { deactivateVoiceAudioSession() }
+        deactivateVoiceAudioSession()
         guard let url else {
             throw NSError(domain: "WavesAdminGlasses", code: 18, userInfo: [NSLocalizedDescriptionKey: "No active voice recording."])
         }
@@ -550,12 +550,19 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     private func deactivateVoiceAudioSession() {
+        guard ownsVoiceAudioSession else { return }
+        ownsVoiceAudioSession = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         audioSessionDeactivateCount += 1
     }
 
-    func setRecordingVoiceForTesting(_ active: Bool) {
+    func setRecordingVoiceForTesting(_ active: Bool, ownsSession: Bool? = nil) {
         isRecordingVoice = active
+        ownsVoiceAudioSession = ownsSession ?? active
+    }
+
+    func setPreparingVoiceForTesting(_ active: Bool) {
+        isPreparingVoice = active
     }
 
     func signOut() {
