@@ -52,6 +52,14 @@ describe('Lean Scoreboard v3 daily rings & price-privacy pace', () => {
       cancelledExempt: 1,
       activeEnRoute: false,
     });
+
+    // Same-driveway grouping (routeStops.js parity): independent pest + lawn rows at same customer+property within 2h = 1 stop; distinct property = separate stop
+    const driveway = summarizeRouteStops([
+      { id: 'd1', visit_id: null, customer_id: 'c1', property_id: 'p1', window_start: '09:00:00', status: 'completed' },
+      { id: 'd2', visit_id: null, customer_id: 'c1', property_id: 'p1', window_start: '10:30:00', status: 'completed' },
+      { id: 'd3', visit_id: null, customer_id: 'c1', property_id: 'p2', window_start: '09:30:00', status: 'confirmed' },
+    ]);
+    expect(driveway).toEqual({ eligible: 2, completed: 1, cancelledExempt: 0, activeEnRoute: false });
   });
 
   test('resolves clock-out pause timestamp (29 CFR 785.11-.13) and leaves unmeasured arrival as unmeasured (never fake 100%)', () => {

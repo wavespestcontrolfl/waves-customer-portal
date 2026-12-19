@@ -157,4 +157,24 @@ describe('Lean Scoreboard v3 UI cards', () => {
     expect(adminFetch).toHaveBeenCalledTimes(1);
     expect(container).toBeEmptyDOMElement();
   });
+
+  it('TechFieldWinCardSlot refreshes immediately when waves:time-clock-changed fires', async () => {
+    let boardCalls = 0;
+    adminFetch.mockImplementation((path) => {
+      if (path === '/tech/rewards-scoreboard/availability') return Promise.resolve({ ok: true, status: 200, json: async () => ({ available: true }) });
+      boardCalls += 1;
+      const clockStatus = boardCalls === 1 ? 'clocked_in' : 'paused_clocked_out';
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: async () => ({
+          scoreboard: { leanV3: { ...LEAN_V3, dailyRings: { ...LEAN_V3.dailyRings, clockStatus, pausedAtClockOut: clockStatus === 'paused_clocked_out' } } },
+        }),
+      });
+    });
+    render(<MemoryRouter><TechFieldWinCardSlot /></MemoryRouter>);
+    expect(await screen.findByText(/Today's win card · On shift/i)).toBeInTheDocument();
+    window.dispatchEvent(new CustomEvent('waves:time-clock-changed'));
+    expect(await screen.findByText(/Today's win card · Paused at clock-out/i)).toBeInTheDocument();
+    expect(boardCalls).toBe(2);
+  });
 });

@@ -200,8 +200,9 @@ function TechFieldWinCardLoader({ refreshKey = 0 }) {
   useEffect(() => {
     const bump = () => { if (document.visibilityState !== 'hidden') setFocusTick((n) => n + 1); };
     window.addEventListener('focus', bump);
+    window.addEventListener('waves:time-clock-changed', bump);
     document.addEventListener('visibilitychange', bump);
-    return () => { window.removeEventListener('focus', bump); document.removeEventListener('visibilitychange', bump); };
+    return () => { window.removeEventListener('focus', bump); window.removeEventListener('waves:time-clock-changed', bump); document.removeEventListener('visibilitychange', bump); };
   }, []);
   const board = useTechScoreboard('', `${refreshKey}:${focusTick}`);
   return board.status === 'ready' && board.scoreboard?.leanV3?.dailyRings ? <TechFieldWinCard leanV3={board.scoreboard.leanV3} /> : null;

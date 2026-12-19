@@ -30,15 +30,33 @@ function effectiveRowStatusAt(row, cutoffMs) {
   return at != null && at > cutoffMs ? 'confirmed' : status;
 }
 
-function summarizeRouteStops(rows, cutoffMs = null) {
-  const byStop = new Map();
-  for (const row of rows) {
-    const key = String(row.visit_id || row.id);
-    byStop.set(key, [...(byStop.get(key) || []), effectiveRowStatusAt(row, cutoffMs)]);
+const clockMin = (v) => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(v || '').trim());
+  return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null;
+};
+function sameDriveway(a, b) {
+  if (a.visit_id || b.visit_id || !a.customer_id || !a.property_id) return false;
+  if (String(a.customer_id) !== String(b.customer_id) || String(a.property_id) !== String(b.property_id)) return false;
+  const ma = clockMin(a.window_start); const mb = clockMin(b.window_start);
+  return ma != null && mb != null && Math.abs(ma - mb) <= 120;
+}
+function groupRouteRows(rows) {
+  const buckets = []; const byVisit = new Map();
+  for (const r of rows) {
+    const k = r.visit_id ? String(r.visit_id) : null;
+    const match = k ? byVisit.get(k) : buckets.find((b) => !b.visit && b.members.every((x) => sameDriveway(x, r)));
+    if (match) { match.members.push(r); continue; }
+    const b = { visit: Boolean(k), members: [r] };
+    if (k) byVisit.set(k, b);
+    buckets.push(b);
   }
+  return buckets;
+}
+
+function summarizeRouteStops(rows, cutoffMs = null) {
   let eligible = 0; let completed = 0; let cancelledExempt = 0; let activeEnRoute = false;
-  for (const statuses of byStop.values()) {
-    const active = statuses.filter((s) => !EXEMPT_CANCEL_STATUSES.has(s));
+  for (const { members } of groupRouteRows(rows)) {
+    const active = members.map((r) => effectiveRowStatusAt(r, cutoffMs)).filter((s) => !EXEMPT_CANCEL_STATUSES.has(s));
     if (!active.length) { cancelledExempt += 1; continue; }
     eligible += 1;
     if (active.every((s) => s === 'completed')) completed += 1;
@@ -73,7 +91,7 @@ function buildCareRing(closeout) {
 }
 
 async function readDailyRings(conn, technicianId, today) {
-  const stopRows = await conn('scheduled_services').where({ technician_id: technicianId, scheduled_date: today }).select('id', 'visit_id', 'status', 'completed_at', 'updated_at');
+  const stopRows = await conn('scheduled_services').where({ technician_id: technicianId, scheduled_date: today }).select('id', 'visit_id', 'customer_id', 'property_id', 'window_start', 'status', 'completed_at', 'updated_at');
   const shiftRows = await conn('time_entries').where({ technician_id: technicianId, entry_type: 'shift' }).whereNot({ status: 'voided' })
     .where(function todayOrActive() { this.where({ status: 'active' }).orWhereRaw(`${STAFF_WORK_DATE_SQL} = ?::date`, [today]); }).select('id', 'status', 'clock_out');
   const { clockStatus, pausedAt, pausedAtMs } = resolveClockState(shiftRows);
