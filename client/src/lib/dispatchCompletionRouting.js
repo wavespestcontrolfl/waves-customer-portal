@@ -1,6 +1,6 @@
 import { isTreeShrubFastCompleteEligible } from "./tree-shrub-fast-complete";
 import { isLawnFastCompleteEligible, isLawnReserviceFastCompleteEligible, LAWN_FINDINGS_TYPE } from "./lawn-fast-complete";
-import { isFastCompleteReportEligible, isLaneReportEligible, isTypedReportEligible } from "./pest-fast-complete";
+import { isBoraCareFastCompleteEligible, isFastCompleteReportEligible, isLaneReportEligible, isTypedReportEligible } from "./pest-fast-complete";
 import { isAssessmentFastCompleteEligible } from "./assessment-fast-complete";
 
 export const TERMINAL_VISIT_STATUSES = new Set([
@@ -148,7 +148,7 @@ export function shouldOpenPestFastComplete(service) {
 // page's guards go on top, as for the pest sheet above. The sheet's "Full
 // form" hands the visit to the Dispatch completion panel.
 export function shouldOpenSpecialtyFastComplete(service, { stationMapOff = false, stationSheetOn = false } = {}) {
-  return (isLaneReportEligible(service) || isTypedReportEligible(service, { stationMapOff, stationSheetOn }))
+  return (isLaneReportEligible(service) || isTypedReportEligible(service, { stationMapOff, stationSheetOn }) || isBoraCareFastCompleteEligible(service))
     && !(service?.completionProfile?.companions || []).length
     && "propertyId" in service
     && !refusesInvoicedVisit(service);

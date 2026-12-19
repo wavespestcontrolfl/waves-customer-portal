@@ -303,6 +303,7 @@ html.admin-app pre *,
    toolbar + fixed tab bar. 100dvh tracks the visible viewport. */
 :root {
   --admin-vh: 100vh;
+  --vv-height: 100vh;
   --vv-offset-top: 0px;
   --keyboard-inset: 0px;
   --admin-float-bottom: 16px;
@@ -318,6 +319,7 @@ html.admin-app pre *,
 @supports (height: 100dvh) {
   :root {
     --admin-vh: 100dvh;
+    --vv-height: 100dvh;
   }
 }
 
@@ -325,50 +327,148 @@ html.admin-app pre *,
    once --keyboard-inset reaches a keyboard-sized value), slide the fixed
    mobile tab bar off-screen. Left in place it rides up on --keyboard-inset
    and sits on top of the keyboard, covering the field being typed in. */
-html[data-keyboard-open] .admin-mobile-tabbar {
+html[data-keyboard-open] .admin-mobile-tabbar,
+html[data-keyboard-open] .admin-sticky-action-bar {
   transform: translateY(150%);
   visibility: hidden; /* also drops it from the tab order and the AT tree */
   pointer-events: none;
 }
 
-/* Schedule mobile message sheet: ~75% height bottom sheet with rounded top
-   while the keyboard is closed; expands to the full-height layout while
-   html[data-keyboard-open] is set so the thread stays readable above the
-   composer. */
+/* Schedule mobile message sheet and mobile fullscreen panel: pin directly to
+   the visual viewport (--vv-offset-top + --vv-height, bottom: auto) with zero
+   top/height transition so iOS Safari panning never oscillates the composer or
+   pushes the textarea behind the keyboard. Expands immediately on composer
+   focus as well as html[data-keyboard-open] so there is no delayed snap once
+   the keyboard finishes animating. */
 .customer-sms-sheet {
   left: 0;
   right: 0;
-  bottom: 0;
-  height: calc(var(--admin-vh, 100vh) * 0.75);
-  max-height: calc(var(--admin-vh, 100vh) - env(safe-area-inset-top, 0px));
+  --sms-sheet-height: min(
+    calc(var(--vv-height, var(--admin-vh, 100vh)) * 0.75),
+    calc(var(--vv-height, var(--admin-vh, 100vh)) - env(safe-area-inset-top, 0px))
+  );
+  top: calc(var(--vv-offset-top, 0px) + var(--vv-height, var(--admin-vh, 100vh)) - var(--sms-sheet-height));
+  bottom: auto;
+  height: var(--sms-sheet-height);
   border-top-left-radius: 16px;
   border-top-right-radius: 16px;
 }
 @supports (height: 75dvh) {
   .customer-sms-sheet {
-    height: min(75dvh, calc(var(--admin-vh, 100dvh) * 0.75));
+    --sms-sheet-height: min(
+      75dvh,
+      calc(var(--vv-height, 100dvh) * 0.75),
+      calc(var(--vv-height, 100dvh) - env(safe-area-inset-top, 0px))
+    );
   }
 }
-html[data-keyboard-open] .customer-sms-sheet {
-  top: 0;
-  height: auto;
-  max-height: none;
+.customer-sms-fullscreen {
+  left: 0;
+  right: 0;
+  top: var(--vv-offset-top, 0px);
+  bottom: auto;
+  height: var(--vv-height, calc(var(--admin-vh, 100dvh) - var(--vv-offset-top, 0px)));
+  padding-top: env(safe-area-inset-top, 0px);
+}
+html[data-keyboard-open] .customer-sms-sheet,
+.customer-sms-sheet[data-composer-focused="true"] {
+  top: var(--vv-offset-top, 0px);
+  bottom: auto;
+  height: var(--vv-height, calc(var(--admin-vh, 100dvh) - var(--vv-offset-top, 0px)));
   border-top-left-radius: 0;
   border-top-right-radius: 0;
   padding-top: env(safe-area-inset-top, 0px);
 }
+.customer-sms-composer {
+  padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+}
+html[data-keyboard-open] .customer-sms-mobile .customer-sms-header,
+.customer-sms-mobile[data-composer-focused="true"] .customer-sms-header {
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+}
+html[data-keyboard-open] .customer-sms-mobile .customer-sms-header-meta,
+.customer-sms-mobile[data-composer-focused="true"] .customer-sms-header-meta {
+  display: none;
+}
+html[data-keyboard-open] .customer-sms-mobile .customer-sms-composer,
+.customer-sms-mobile[data-composer-focused="true"] .customer-sms-composer {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+html[data-keyboard-open] .customer-sms-mobile .customer-sms-textarea,
+.customer-sms-mobile[data-composer-focused="true"] .customer-sms-textarea {
+  max-height: 96px;
+  overflow-y: auto;
+  resize: none;
+}
+@media (max-height: 400px) {
+  html[data-keyboard-open] .customer-sms-mobile .quick-reply-strip-wrap,
+  .customer-sms-mobile[data-composer-focused="true"] .quick-reply-strip-wrap {
+    display: none;
+  }
+  html[data-keyboard-open] .customer-sms-mobile .customer-sms-textarea,
+  .customer-sms-mobile[data-composer-focused="true"] .customer-sms-textarea {
+    max-height: 56px;
+  }
+}
 
-/* One-tap quick-reply chip row in the schedule message sheet: single sideways-
-   scrolling strip with hidden scrollbar and isolated horizontal pan so touches
-   never trigger parent gestures. */
+/* One-tap quick-reply chip row in the schedule message sheet: sideways-scrolling
+   strip with isolated horizontal pan, edge fades to signal overflow, and an
+   automatic two-row layout when closed with >6 chips (collapses to one row
+   while typing). */
+.quick-reply-strip-wrap {
+  position: relative;
+  --sms-strip-bg: #ffffff;
+}
+html.admin-app[data-admin-theme="dark"] .quick-reply-strip-wrap {
+  --sms-strip-bg: #181b1f;
+}
 .quick-reply-strip {
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x;
   overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 1rem;
+}
+.quick-reply-strip > button {
+  touch-action: pan-x;
+  scroll-snap-align: start;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .quick-reply-strip::-webkit-scrollbar {
   display: none;
+}
+.quick-reply-strip--two-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(2, auto);
+  grid-auto-columns: max-content;
+  align-items: center;
+}
+html[data-keyboard-open] .quick-reply-strip--two-row,
+.customer-sms-mobile[data-composer-focused="true"] .quick-reply-strip--two-row {
+  display: flex;
+  flex-wrap: nowrap;
+}
+.quick-reply-fade-left,
+.quick-reply-fade-right {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 28px;
+  pointer-events: none;
+  z-index: 1;
+}
+.quick-reply-fade-left {
+  left: -1rem;
+  background: linear-gradient(to right, var(--sms-strip-bg), transparent);
+}
+.quick-reply-fade-right {
+  right: -1rem;
+  background: linear-gradient(to left, var(--sms-strip-bg), transparent);
 }
 
 /* Horizontal-scroll affordance for wide admin tables. Overlay scrollbars on

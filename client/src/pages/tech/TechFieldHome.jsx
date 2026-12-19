@@ -162,14 +162,14 @@ function RouteColumn({ loading, error, stops, inlineReminders = [], onReminderSt
   );
 }
 
-function SideColumn({ handoffCards, scheduleChanges, truckCheck, timeClock, followThrough }) {
+function SideColumn({ handoffCards, scheduleChanges, truckCheck, timeClock, hideTimeClock, followThrough }) {
   return (
     <div className="tf-col">
       {(handoffCards || scheduleChanges) && (
         <div className="tf-area-changes" style={handoffCards ? { display: 'grid', gap: 12 } : undefined}>{handoffCards}{scheduleChanges}</div>
       )}
       {truckCheck && <div className="tf-area-truck">{truckCheck}</div>}
-      {timeClock && <div className="tf-area-clock">{timeClock}</div>}
+      {!hideTimeClock && timeClock && <div className="tf-area-clock">{timeClock}</div>}
       <div className="tf-area-follow">{followThrough}</div>
     </div>
   );
@@ -210,7 +210,17 @@ function UnfinishedPriorVisitsStrip({ visits = [] }) {
   );
 }
 
-export default function TechFieldHome({ section, truckCheck, toolGaps, stops, inlineReminders, onReminderStatusChange, onEditReminder, reminderBusyId, nextStop, loading, refreshing = false, error, notice, rainChance, onRetry, onOpen, busy, tools, timekeeping, visit, followThrough, handoffCards = null, scheduleChanges = null, timeClock = null, onboarding, heldVisits, backgroundHolds = null, unfinishedPriorVisits, reminders = null }) {
+function MoreSection({ hideTimeClock, timecardSignoff, timekeeping }) {
+  return (
+    <div className="tf-page">
+      <h1>More</h1><p className="tf-muted">Your shift and field resources</p>
+      {!hideTimeClock && timecardSignoff}
+      {timekeeping}
+    </div>
+  );
+}
+
+export default function TechFieldHome({ section, truckCheck, toolGaps, stops, inlineReminders, onReminderStatusChange, onEditReminder, reminderBusyId, nextStop, loading, refreshing = false, error, notice, rainChance, onRetry, onOpen, busy, tools, timekeeping, timecardSignoff, visit, followThrough, handoffCards = null, scheduleChanges = null, timeClock = null, hideTimeClock, onboarding, heldVisits, backgroundHolds = null, unfinishedPriorVisits, reminders = null }) {
   if (section === 'tools') return (
     <div className="tf-page">
       <div className="tf-page-heading"><div><h1>Tools</h1><p className="tf-muted">Field references and reporting</p></div><Wrench aria-hidden="true" /></div>
@@ -220,12 +230,7 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, in
       })}</div>
     </div>
   );
-  if (section === 'more') return (
-    <div className="tf-page">
-      <h1>More</h1><p className="tf-muted">Your shift and field resources</p>
-      {timekeeping}
-    </div>
-  );
+  if (section === 'more') return <MoreSection hideTimeClock={hideTimeClock} timecardSignoff={timecardSignoff} timekeeping={timekeeping} />;
   // The saved-copy warning must sit above the visit view too: a reopen at a
   // persisted ?visit= URL lands here, never on the route list.
   const savedNotice = notice && !error && <div role="status" className="tf-alert">{notice}<div><button type="button" className="tf-button" onClick={onRetry} disabled={loading || refreshing}>Try again</button></div></div>;
@@ -251,7 +256,7 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, in
       {!loading && !error && stops.length > 0 && <div className="tf-progress" aria-hidden="true">{stops.map((stop) => <span key={stop.key} className={stop.services.every((s) => s.status === 'completed') ? 'done' : stop.key === nextStop?.key ? 'current' : stop.services.some((s) => s.status === 'on_site') ? 'open' : ''} />)}</div>}
       <div className="tf-today-grid">
         <RouteColumn loading={loading} error={error} stops={stops} inlineReminders={inlineReminders} onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} reminderBusyId={reminderBusyId} nextStop={nextStop} completed={completed} onOpen={onOpen} busy={busy} toolGaps={toolGaps} />
-        <SideColumn handoffCards={handoffCards} scheduleChanges={scheduleChanges} truckCheck={truckCheck} timeClock={timeClock} followThrough={followThrough} />
+        <SideColumn handoffCards={handoffCards} scheduleChanges={scheduleChanges} truckCheck={truckCheck} timeClock={timeClock} hideTimeClock={hideTimeClock} followThrough={followThrough} />
       </div>
     </div>
   );

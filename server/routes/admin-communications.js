@@ -26,7 +26,9 @@ const {
   canonicalSmsLegacyLinkSql,
   canonicalSmsAddressProjectionSql,
 } = require('../services/sms-response-policy');
-const { loadPendingSmsConversations, openInboxRows, NEEDS_REPLY_SINCE } = require('../services/sms-pending-conversations');
+const {
+  loadPendingSmsConversations, openInboxRows, NEEDS_REPLY_SINCE, OFFICE_NEEDS_REPLY_READ_MAX_DAYS,
+} = require('../services/sms-pending-conversations');
 const { loadComposerThreadSupplement } = require('../services/communications-thread-context');
 const { logPage } = require('../services/inbox-preview');
 const { resolveVerifiedOutboundAttachments } = require('../services/sms-media');
@@ -2207,6 +2209,21 @@ async function matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relat
 
 // POST /api/admin/communications/call — initiate an outbound call via Twilio.
 // Named so the bell's Call button runs this same handler (placeCallFromAlert below).
+async function resolveCallBridgePhone({ relatedCommitmentId, technicianId, adminPhone }) {
+  if (relatedCommitmentId) {
+    const staff = await db('technicians').where({ id: technicianId, employment_status: 'active' }).first('id', 'phone');
+    const cell = require('../services/tech-line').usableCell(staff);
+    if (!cell) return { errorStatus: 409, error: 'Your staff profile needs a cell number before calls can bridge to you' };
+    return { bridgePhone: cell };
+  }
+  if (!technicianId) return { bridgePhone: adminPhone };
+  const staff = await db('technicians')
+    .where({ id: technicianId, employment_status: 'active' })
+    .first('id', 'phone')
+    .catch(() => null);
+  return { bridgePhone: (staff && require('../services/tech-line').usableCell(staff)) || adminPhone };
+}
+
 async function callHandler(req, res, next) {
   let attemptedFrom = req.body?.fromNumber || null;
   let attemptedTo = req.body?.to || null;
@@ -2264,15 +2281,9 @@ async function callHandler(req, res, next) {
     if (toLast10 && adminPhoneKeys.has(toLast10)) {
       return res.status(400).json({ error: 'to must be a customer phone, not the admin bridge phone' });
     }
-    let bridgePhone = adminPhone;
-    if (relatedCommitmentId) {
-      // A callback card rings the staff member who took it, whatever their
-      // role: the commitment is assigned and audited under that account, so
-      // the same person must be the one who can press 1.
-      const staff = await db('technicians').where({ id: req.technicianId, employment_status: 'active' }).first('id', 'phone');
-      bridgePhone = require('../services/tech-line').usableCell(staff);
-      if (!bridgePhone) return res.status(409).json({ error: 'Your staff profile needs a cell number before calls can bridge to you' });
-    }
+    const bridgeResolved = await resolveCallBridgePhone({ relatedCommitmentId, technicianId: req.technicianId, adminPhone });
+    if (bridgeResolved.errorStatus) return res.status(bridgeResolved.errorStatus).json({ error: bridgeResolved.error });
+    const bridgePhone = bridgeResolved.bridgePhone;
     if (normalizePhone(to) === normalizePhone(bridgePhone)) {
       return res.status(400).json({ error: 'to must be a customer phone, not your bridge phone' });
     }
@@ -2412,13 +2423,16 @@ async function callHandler(req, res, next) {
 }
 router.post('/call', requireAdmin, onSiteCallMiddleware, callHandler);
 
-// The phone Needs reply list must drop Done peers before search or paging.
+// The phone Needs reply list must drop Done peers and read threads older than 14 days before search or paging.
 async function inboxPendingRows(req, customerId) {
   const excludeHandled = req.techRole === 'admin' && !customerId && req.query.excludeHandled === 'true';
   const rows = await loadPendingSmsConversations({
     excludePhones: ADMIN_PHONES, customerId, since: NEEDS_REPLY_SINCE, includeInboxState: excludeHandled,
   });
-  return { pending: excludeHandled ? openInboxRows(rows) : rows, excludeHandled };
+  return {
+    pending: excludeHandled ? openInboxRows(rows, { maxReadAgeDays: OFFICE_NEEDS_REPLY_READ_MAX_DAYS }) : rows,
+    excludeHandled,
+  };
 }
 
 function replyPaging(enabled, pendingIds, next) {
@@ -2649,8 +2663,8 @@ router.get('/log', async (req, res, next) => {
       const responseStatus = m.response_status || m.status;
       const responseIsAnswer = require('../services/sms-response-policy').outboundIsAnswer({
         direction: m.direction, messageType: responseMessageType, status: responseStatus,
-        isClickFollowup: m.response_is_click_followup === true,
-        replyToMessageId: m.response_reply_to_message_id,
+        isClickFollowup: m.response_is_click_followup === true, allowStaffConfirmations: true,
+        replyToMessageId: m.response_reply_to_message_id, metadata: m.metadata, legacyMetadata: m.response_metadata, auditMetadata: m.response_audit_metadata,
       });
       return {
         id: m.id, conversationId: m.conversation_id, twilioSid: m.twilio_sid || null, direction: m.direction, from, to,

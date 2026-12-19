@@ -151,6 +151,28 @@ of the native app.
    - Switch to the native **Waves Admin** iPhone app before solo routes so
      Tap to Pay on iPhone and native push/location alerts work.
 
+### Truck & tool-kit assignment (Day-1 onboarding)
+
+Assign the hire's truck and equipment kit before their first shift so
+**Tools → Truck check** loads their vehicle instead of showing an unassigned
+empty state:
+
+1. Open **Equipment → Assets** in Waves Admin and assign the technician to
+   their vehicle.
+2. Add or verify every tool, sprayer, spreader, and safety item riding on that
+   truck under **Equipment → Assets** so it appears on the technician's
+   pre-shift/weekly **Truck check**.
+
+### Lawn assessment photo framing (Day-1 training)
+
+Cover these three framing rules during Day-1 field training (also available
+under **Photo tips** on the capture screen without blocking assessments):
+
+- Stand upright, angle the phone at roughly 45°, and capture a 6–8 ft section
+  of turf.
+- Keep shadows and feet out of frame.
+- Take 1–3 photos per visit: front yard, side yard, and any trouble spots.
+
 ## Tech line (their own Twilio number)
 
 Each field technician can hold one Waves Twilio line — the number on the

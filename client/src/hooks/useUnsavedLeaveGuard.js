@@ -15,7 +15,13 @@ export function useUnsavedLeaveGuard(dirty, message = "Leave with unsaved change
     };
     const guardLink = (event) => {
       const link = event.target.closest?.("a[href]");
-      if (!link || link.target === "_blank" || event.metaKey || event.ctrlKey || link.hash) return;
+      const sameDocHash = Boolean(
+        link?.hash
+        && link.origin === window.location.origin
+        && link.pathname === window.location.pathname
+        && link.search === window.location.search,
+      );
+      if (!link || link.target === "_blank" || event.metaKey || event.ctrlKey || sameDocHash) return;
       if (!confirmLeave()) {
         event.preventDefault();
         event.stopPropagation();
