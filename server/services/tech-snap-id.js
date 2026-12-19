@@ -539,7 +539,9 @@ function attachJugGuardIfNeeded(result, mode, serviceType, grassType) {
     const existing = new Set(result.safetyNotes);
     result.safetyNotes = [...result.jugGuard.warnings.filter((w) => !existing.has(w)), ...result.safetyNotes].slice(0, 6);
   }
-  if (result.jugGuard.status === 'mismatch') result.needsConfirmation = true;
+  if (result.jugGuard.status === 'mismatch' || result.jugGuard.status === 'unverified') {
+    result.needsConfirmation = true;
+  }
 }
 
 async function analyzeSnapId({ image, mode: rawMode = 'auto', note: rawNote = '', serviceType = '', grassType = '' } = {}) {

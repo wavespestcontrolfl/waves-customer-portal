@@ -77,6 +77,54 @@ describe('epa-jug-guard deterministic protocol & turf checks', () => {
     expect(res.warnings.join(' ')).toMatch(/No Celsius|not labeled for bahia/i);
   });
 
+  test('flags Anuew EZ as mismatch on Zoysia lawn despite secondary prohibition note', () => {
+    const res = evaluateEpaJugMatch({
+      productName: 'Anuew EZ',
+      extractedText: 'EPA Reg. No. 1001-91',
+      serviceType: 'lawn',
+      grassType: 'zoysia',
+      protocols,
+    });
+    expect(res.status).toBe('mismatch');
+    expect(res.protocolMatched).toBe(false);
+    expect(res.warnings.join(' ')).toMatch(/NO Anuew EZ on Zoysia/i);
+  });
+
+  test('binds mosquito repeat restriction to Tekko Pro as caution without flagging Crosscheck Plus as mismatch', () => {
+    const tekko = evaluateEpaJugMatch({
+      productName: 'Tekko Pro',
+      extractedText: 'EPA Reg. No. 53883-335',
+      serviceType: 'mosquito',
+      protocols,
+    });
+    expect(tekko.status).toBe('caution');
+    expect(tekko.warnings.join(' ')).toMatch(/14 days/i);
+
+    const crosscheck = evaluateEpaJugMatch({
+      productName: 'LESCO Crosscheck Plus',
+      extractedText: 'EPA Reg. No. 10404-85',
+      serviceType: 'mosquito',
+      protocols,
+    });
+    expect(crosscheck.status).toBe('caution');
+    expect(crosscheck.warnings.join(' ')).toMatch(/25 ft/i);
+    expect(crosscheck.warnings.join(' ')).not.toMatch(/No Tekko Pro/i);
+  });
+
+  test('surfaces an explicit unverified warning when a non-protocol jug has a readable EPA number', () => {
+    const res = evaluateEpaJugMatch({
+      productName: 'Roundup QuikPRO',
+      extractedText: 'EPA Reg. No. 524-535',
+      serviceType: 'lawn',
+      grassType: 'st_augustine',
+      protocols,
+    });
+    expect(res.status).toBe('unverified');
+    expect(res.protocolMatched).toBe(false);
+    expect(res.warnings.length).toBeGreaterThan(0);
+    expect(res.warnings.join(' ')).toMatch(/Not matched.*524-535/i);
+  });
+
   test('warns when serviceType or lawn grassType is omitted instead of returning clean match', () => {
     const noSite = evaluateEpaJugMatch({
       productName: 'Celsius WG',
