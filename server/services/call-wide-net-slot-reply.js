@@ -19,7 +19,7 @@
 
 const defaultDb = require('../models/db');
 const logger = require('./logger');
-const { callRouteSlotOfferLive } = require('../config/feature-gates');
+const featureGates = require('../config/feature-gates');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { findAvailableSlots } = require('./scheduling/find-time');
 const { acquireOccupancyLock, findConflictingVisits } = require('./scheduling/occupancy');
@@ -28,6 +28,7 @@ const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-re
 const { phoneIdentitySql } = require('./sms-response-policy');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
+const { dateOnlyString } = require('../utils/date-only');
 const {
   MAX_TOUCHES_24H,
   phoneLast10,
@@ -64,7 +65,7 @@ function readLiveSlotTuple(s) {
   const row = s || {};
   const techId = (row.technician && row.technician.id) || row.technician_id || row.technicianId || '';
   return {
-    date: String(row.date || row.dateET || '').slice(0, 10),
+    date: dateOnlyString(row.date || row.dateET) || '',
     start: String(row.window_start || row.windowStart || row.start_time || '').slice(0, 5),
     end: String(row.window_end || row.windowEnd || row.end_time || '').slice(0, 5),
     techId: String(techId),
@@ -304,25 +305,21 @@ function findChosenOption(candidate, choice) {
   return chosen && chosen.dateET && chosen.windowStart && chosen.technicianId ? chosen : null;
 }
 
-async function handleWideNetSlotReply(params) {
-  const opts = params || {};
-  const db = opts.db || defaultDb;
-  const env = opts.env || process.env;
-  const deps = opts.deps || {};
-  if (!callRouteSlotOfferLive(env)) return { matched: false };
-  const choice = parseSlotChoiceReply(opts.body);
-  const phoneNorm = choice ? normalizeUsSmsPhone(opts.fromPhone) : null;
+async function handleWideNetSlotReply({ db = defaultDb, env = process.env, deps = {}, body, fromPhone, toPhone, repliedAt, smsLogId, messageSid } = {}) {
+  if (!featureGates.callRouteSlotOfferLive?.(env)) return { matched: false };
+  const choice = parseSlotChoiceReply(body);
+  const phoneNorm = choice ? normalizeUsSmsPhone(fromPhone) : null;
   if (!phoneNorm) return { matched: false };
 
-  const now = opts.repliedAt ? new Date(opts.repliedAt) : new Date();
-  const toLineLast10 = phoneLast10(opts.toPhone);
+  const now = repliedAt ? new Date(repliedAt) : new Date();
+  const toLineLast10 = phoneLast10(toPhone);
   const candidate = await findMatchingSentOffer(db, { phoneLast10Val: phoneNorm.last10, toLineLast10, now });
   const chosen = findChosenOption(candidate, choice);
   if (!chosen) return { matched: false };
 
   const outcome = await db.transaction((trx) => verifyOfferAndBookUnderLocks(trx, {
     offerId: candidate.id, chosen, choice, phoneNorm, toLineLast10,
-    smsLogId: opts.smsLogId, messageSid: opts.messageSid, now, deps,
+    smsLogId, messageSid, now, deps,
   }));
   if (!outcome.matched) {
     return outcome.ambiguousWithReschedule ? { matched: false, ambiguousWithReschedule: true } : { matched: false };
@@ -337,7 +334,7 @@ async function handleWideNetSlotReply(params) {
     now,
     deps,
   });
-  return { matched: true, booked: outcome.booked, serviceId: outcome.serviceId || null };
+  return { matched: true, booked: outcome.booked, serviceId: orNull(outcome.serviceId) };
 }
 
 module.exports = {

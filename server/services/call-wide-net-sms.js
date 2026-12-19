@@ -26,6 +26,7 @@ const { sendCustomerMessage, classifyDeliveryCertainty } = require('./messaging/
 const { findAvailableSlots } = require('./scheduling/find-time');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { etDateString, addETDays } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const { callEndedAt } = require('../utils/call-timeline');
 const { arrivalWindowRange, formatSmsTimeRange } = require('../utils/sms-time-format');
 const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
@@ -201,7 +202,7 @@ function extractSlotTechId(s) {
 function readSlotWindow(s) {
   const row = s || {};
   return {
-    dateET: String(row.date || row.dateET || '').slice(0, 10),
+    dateET: dateOnlyString(row.date || row.dateET) || '',
     windowStart: String(row.window_start || row.windowStart || row.start_time || '').slice(0, 5),
     windowEnd: String(row.window_end || row.windowEnd || row.end_time || '').slice(0, 5),
     technicianId: extractSlotTechId(row),
