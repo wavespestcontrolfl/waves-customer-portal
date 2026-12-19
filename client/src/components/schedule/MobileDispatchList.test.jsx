@@ -973,9 +973,11 @@ it('puts Map and En route first in a single slider row on non-compact mobile sto
   expect(children[children.length - 1]).toHaveAttribute('aria-label', 'More actions for Pat Sample');
 });
 
-it('clamps the portaled reminder technician menu inside a 390px phone viewport', () => {
+it('clamps and flips the portaled reminder technician menu inside a 390x600 phone viewport and dismisses on scroll', () => {
   const origWidth = window.innerWidth;
+  const origHeight = window.innerHeight;
   Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+  Object.defineProperty(window, 'innerHeight', { value: 600, configurable: true });
   try {
     const reminder = {
       id: 'rem-1',
@@ -1000,13 +1002,48 @@ it('clamps the portaled reminder technician menu inside a 390px phone viewport',
       />,
     );
     const techBtn = screen.getByRole('button', { name: 'Technician: Adam' });
-    techBtn.parentElement.getBoundingClientRect = () => ({ left: 260, right: 344, top: 200, bottom: 256, width: 84, height: 56 });
+    techBtn.parentElement.getBoundingClientRect = () => ({ left: 260, right: 344, top: 520, bottom: 576, width: 84, height: 56 });
     fireEvent.click(techBtn);
     const menu = screen.getByRole('menu');
     expect(menu.style.position).toBe('fixed');
     expect(menu.style.right).toBe('46px');
+    expect(menu.style.bottom).toBe('84px');
     expect(parseFloat(menu.style.maxWidth)).toBeLessThanOrEqual(336);
+    expect(parseFloat(menu.style.maxHeight)).toBeLessThanOrEqual(240);
+    fireEvent.scroll(window);
+    expect(screen.queryByRole('menu')).toBeNull();
   } finally {
     Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: origHeight, configurable: true });
+  }
+});
+
+it('clamps the stop technician picker horizontally when opened near the right edge of a phone', () => {
+  const origWidth = window.innerWidth;
+  const origHeight = window.innerHeight;
+  Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+  Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true });
+  try {
+    render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-07-15"
+        services={[SERVICE]}
+        technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
+        canAssign
+      />,
+    );
+    const assignBtn = screen.getByRole('button', { name: 'Assign technician' });
+    assignBtn.parentElement.getBoundingClientRect = () => ({ left: 290, right: 374, top: 200, bottom: 256, width: 84, height: 56 });
+    fireEvent.click(assignBtn);
+    const unassign = screen.getByRole('button', { name: 'Unassign' });
+    const picker = unassign.parentElement;
+    expect(picker.style.position).toBe('fixed');
+    expect(picker.style.right).toBe('16px');
+    expect(picker.style.left).toBe('');
+    expect(parseFloat(picker.style.maxWidth)).toBeLessThanOrEqual(366);
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: origHeight, configurable: true });
   }
 });

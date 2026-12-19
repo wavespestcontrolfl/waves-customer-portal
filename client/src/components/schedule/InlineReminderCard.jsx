@@ -8,6 +8,7 @@ import {
   formatReminderWindow,
   reminderDurationMinutes,
 } from './inlineReminders';
+import { anchoredMenuStyle, useDismissFloatingMenu } from './InlineTechPicker';
 
 const DRIVE_BY_ACCENT = '#0284C7';
 const REMINDER_ACCENT = '#475569';
@@ -51,34 +52,17 @@ function ButtonLabel({ children }) {
   return <span className="block max-w-full text-center leading-tight" style={{ fontSize: 14 }}>{children}</span>;
 }
 
-const MENU_EDGE_GAP = 8;
-const MENU_MIN_WIDTH = 180;
-
-function reminderMenuStyle(rect) {
-  if (!rect || (rect.width <= 0 && rect.height <= 0)) {
-    return { position: 'absolute', left: 0, top: '100%', marginTop: 4, minWidth: MENU_MIN_WIDTH, maxWidth: `calc(100vw - ${MENU_EDGE_GAP * 2}px)` };
-  }
-  const vw = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 0;
-  if (!vw) return { position: 'fixed', top: rect.bottom + 4, left: rect.left, minWidth: MENU_MIN_WIDTH };
-  const avail = Math.max(0, vw - MENU_EDGE_GAP * 2);
-  if (rect.left > vw / 2) {
-    const right = Math.min(Math.max(MENU_EDGE_GAP, vw - rect.right), Math.max(MENU_EDGE_GAP, vw - MENU_MIN_WIDTH - MENU_EDGE_GAP));
-    const maxWidth = Math.min(avail, Math.max(0, vw - right - MENU_EDGE_GAP));
-    return { position: 'fixed', top: rect.bottom + 4, right, minWidth: Math.min(MENU_MIN_WIDTH, maxWidth), maxWidth };
-  }
-  const left = Math.min(Math.max(MENU_EDGE_GAP, rect.left), Math.max(MENU_EDGE_GAP, vw - MENU_MIN_WIDTH - MENU_EDGE_GAP));
-  const maxWidth = Math.min(avail, Math.max(0, vw - left - MENU_EDGE_GAP));
-  return { position: 'fixed', top: rect.bottom + 4, left, minWidth: Math.min(MENU_MIN_WIDTH, maxWidth), maxWidth };
-}
-
 function ReminderTechMenu({ anchor, reminder, technicians, onReassign, onClose }) {
+  const menuRef = useRef(null);
+  useDismissFloatingMenu(menuRef, onClose, true);
   const rect = anchor.current?.getBoundingClientRect();
   const hasLayoutRect = Boolean(rect && (rect.width > 0 || rect.height > 0));
   const menu = (
     <div
+      ref={menuRef}
       role="menu"
       className="z-[9999] rounded-xs border border-zinc-200 bg-white py-1 shadow-lg"
-      style={reminderMenuStyle(rect)}
+      style={anchoredMenuStyle(rect, { minWidth: 180, maxHeight: 240 })}
       onClick={(e) => e.stopPropagation()}
     >
       {(technicians || []).map((t) => (
