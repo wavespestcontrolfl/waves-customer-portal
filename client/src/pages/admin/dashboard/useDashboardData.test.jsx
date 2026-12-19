@@ -3,6 +3,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import useDashboardData from './useDashboardData';
 import { adminFetch } from '../../../utils/admin-fetch';
+import { _resetAdminReadCacheForTests, beginAdminWrite, clearAdminReadCache, endAdminWrite } from '../../../lib/adminReadCache';
 
 vi.mock('../../../utils/admin-fetch', () => ({ adminFetch: vi.fn() }));
 const deferred = () => {
@@ -37,7 +38,14 @@ beforeEach(() => {
   adminFetch.mockImplementation(async (path) => response(path));
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.resetAllMocks(); });
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  _resetAdminReadCacheForTests();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+});
 
 describe('dashboard request recovery', () => {
   it('retains valid KPI targets when a malformed refresh cannot be mapped', async () => {
@@ -414,5 +422,92 @@ describe('dashboard request recovery', () => {
     await waitFor(() => expect(result.current.refreshing).toBe(false));
     for (const key of ['funnel', 'aging', 'reviewTrend']) expect(result.current.errors[key]).toBeNull();
     expect(result.current.values.aging.aging).toEqual({});
+  });
+
+  it('hydrates cached dashboard feeds on remount within 60s while revalidating live', async () => {
+    let now = 3_000_000_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    localStorage.setItem('waves_admin_token', 'staff-jwt-1');
+
+    const first = renderHook(() => useDashboardData('today', 'period=mtd'));
+    await waitFor(() => expect(first.result.current.refreshing).toBe(false));
+    expect(first.result.current.values.today).toEqual({ total: 2, completed: 1 });
+    first.unmount();
+
+    now += 15_000;
+    const liveReload = deferred();
+    adminFetch.mockImplementation((path) => (
+      path.endsWith('/today-completion') ? liveReload.promise : Promise.resolve(response(path))
+    ));
+
+    const second = renderHook(() => useDashboardData('today', 'period=mtd'));
+    // Frame 0 renders hydrated values immediately while background revalidation runs.
+    expect(second.result.current.values.today).toEqual({ total: 2, completed: 1 });
+    expect(second.result.current.pending.today).toBe(true);
+
+    await act(async () => liveReload.resolve({ total: 5, completed: 4 }));
+    await waitFor(() => expect(second.result.current.refreshing).toBe(false));
+    expect(second.result.current.values.today).toEqual({ total: 5, completed: 4 });
+  });
+
+  it('does not hydrate cached feeds after expiry, write invalidation, logout, or non-cashForecast 403', async () => {
+    let now = 4_000_000_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    localStorage.setItem('waves_admin_token', 'staff-jwt-1');
+
+    const first = renderHook(() => useDashboardData('today', 'period=mtd'));
+    await waitFor(() => expect(first.result.current.refreshing).toBe(false));
+    first.unmount();
+
+    // 1. Write invalidation clears the cache immediately.
+    beginAdminWrite();
+    endAdminWrite();
+    const stalled = deferred();
+    adminFetch.mockReturnValue(stalled.promise);
+    const afterWrite = renderHook(() => useDashboardData('today', 'period=mtd'));
+    expect(afterWrite.result.current.values.today).toBeNull();
+    afterWrite.unmount();
+
+    // 2. Repopulate, then expire past 60s.
+    adminFetch.mockImplementation(async (path) => response(path));
+    const fresh = renderHook(() => useDashboardData('today', 'period=mtd'));
+    await waitFor(() => expect(fresh.result.current.refreshing).toBe(false));
+    fresh.unmount();
+
+    now += 61_000;
+    adminFetch.mockReturnValue(stalled.promise);
+    const expired = renderHook(() => useDashboardData('today', 'period=mtd'));
+    expect(expired.result.current.values.today).toBeNull();
+    expired.unmount();
+
+    // 3. Repopulate, then a 403 on an admin feed clears the cache, while cashForecast 403 preserves sibling feeds.
+    adminFetch.mockImplementation(async (path) => response(path));
+    const cashMount = renderHook(() => useDashboardData('cash', 'period=mtd'));
+    await waitFor(() => expect(cashMount.result.current.refreshing).toBe(false));
+    cashMount.unmount();
+
+    adminFetch.mockImplementation(async (path) => {
+      if (path.endsWith('/cash-runway')) {
+        const err = new Error('Forbidden');
+        err.status = 403;
+        throw err;
+      }
+      return response(path);
+    });
+    const nonOwnerCash = renderHook(() => useDashboardData('cash', 'period=mtd'));
+    await waitFor(() => expect(nonOwnerCash.result.current.refreshing).toBe(false));
+    nonOwnerCash.unmount();
+
+    adminFetch.mockReturnValue(stalled.promise);
+    const afterCash403 = renderHook(() => useDashboardData('cash', 'period=mtd'));
+    expect(afterCash403.result.current.values.aging).toEqual({ path: '/admin/dashboard/aging', aging: {} });
+    expect(afterCash403.result.current.values.cashForecast).toBeNull();
+    afterCash403.unmount();
+
+    // 4. Logout clears cached feeds.
+    clearAdminReadCache();
+    localStorage.removeItem('waves_admin_token');
+    const loggedOut = renderHook(() => useDashboardData('cash', 'period=mtd'));
+    expect(loggedOut.result.current.values.aging).toBeNull();
   });
 });
