@@ -154,22 +154,19 @@ async function withReadOnlySnapshot(conn, work) {
   });
 }
 
-async function loadTaxPackageGlBundle({ conn, from, to, legacyPnlData = null, now = new Date() } = {}) {
-  if (!accountingGlLive()) return null;
+async function readGlSnapshot(readConn, from, to) {
+  const rawCoverage = await queryGlCoverageInWindow(readConn, from, to);
+  if (rawCoverage.posted_count === 0) return null;
 
-  const snapshot = await withReadOnlySnapshot(conn, async (readConn) => {
-    const rawCoverage = await queryGlCoverageInWindow(readConn, from, to);
-    if (rawCoverage.posted_count === 0) return null;
+  const pnlCash = await statements.getProfitAndLoss({ from, to, basis: 'cash', conn: readConn });
+  const balanceSheet = await statements.getBalanceSheet({ asOf: to, conn: readConn });
+  const trialBalance = await statements.getTrialBalance({ asOf: to, conn: readConn });
+  const salesTax = await statements.getSalesTaxLiabilitySummary({ from, to, conn: readConn });
+  const bridgeSources = await queryNonSubledgerGlRevenueBreakdown({ conn: readConn, from, to });
+  return { rawCoverage, pnlCash, balanceSheet, trialBalance, salesTax, bridgeSources };
+}
 
-    const pnlCash = await statements.getProfitAndLoss({ from, to, basis: 'cash', conn: readConn });
-    const balanceSheet = await statements.getBalanceSheet({ asOf: to, conn: readConn });
-    const trialBalance = await statements.getTrialBalance({ asOf: to, conn: readConn });
-    const salesTax = await statements.getSalesTaxLiabilitySummary({ from, to, conn: readConn });
-    const bridgeSources = await queryNonSubledgerGlRevenueBreakdown({ conn: readConn, from, to });
-    return { rawCoverage, pnlCash, balanceSheet, trialBalance, salesTax, bridgeSources };
-  });
-  if (!snapshot) return null;
-
+function assembleGlBundle(snapshot, { from, to, legacyPnlData = null, now = new Date() }) {
   const { rawCoverage, pnlCash, balanceSheet, trialBalance, salesTax, bridgeSources } = snapshot;
   const legacy = legacyPnlData || {};
   const cashTotals = pnlCash.totals || {};
@@ -205,15 +202,42 @@ async function loadTaxPackageGlBundle({ conn, from, to, legacyPnlData = null, no
   };
 }
 
+async function loadTaxPackageGlBundle({ conn, from, to, legacyPnlData = null, now = new Date() } = {}) {
+  if (!accountingGlLive()) return null;
+  const snapshot = await withReadOnlySnapshot(conn, (readConn) => readGlSnapshot(readConn, from, to));
+  if (!snapshot) return null;
+  return assembleGlBundle(snapshot, { from, to, legacyPnlData, now });
+}
+
+async function runPnlInsideSnapshot(readConn, from, to, buildPnlReport) {
+  if (!readConn?.isTransaction || typeof readConn.raw !== 'function') {
+    return buildPnlReport(readConn, from, to);
+  }
+  await readConn.raw('SAVEPOINT tax_pkg_pnl');
+  try {
+    const pnlData = await buildPnlReport(readConn, from, to);
+    await readConn.raw('ROLLBACK TO SAVEPOINT tax_pkg_pnl');
+    return pnlData;
+  } catch (err) {
+    await readConn.raw('ROLLBACK TO SAVEPOINT tax_pkg_pnl').catch(() => {});
+    if (err?.code === '25P02' || err?.code === '42P01') return null;
+    throw err;
+  }
+}
+
 async function loadTaxPackagePnlAndGl({ conn, from, to, buildPnlReport, now = new Date() } = {}) {
   if (!accountingGlLive()) {
     return { pnlData: await buildPnlReport(conn, from, to), glBundle: null };
   }
-  return withReadOnlySnapshot(conn, async (readConn) => {
-    const pnlData = await buildPnlReport(readConn, from, to);
-    const glBundle = await loadTaxPackageGlBundle({ conn: readConn, from, to, legacyPnlData: pnlData, now });
-    return { pnlData, glBundle };
+  const result = await withReadOnlySnapshot(conn, async (readConn) => {
+    const snapshot = await readGlSnapshot(readConn, from, to);
+    if (!snapshot) return { snapshot: null, pnlData: null };
+    const pnlData = await runPnlInsideSnapshot(readConn, from, to, buildPnlReport);
+    return { snapshot, pnlData };
   });
+  const pnlData = result.pnlData || await buildPnlReport(conn, from, to);
+  const glBundle = result.snapshot ? assembleGlBundle(result.snapshot, { from, to, legacyPnlData: pnlData, now }) : null;
+  return { pnlData, glBundle };
 }
 
 function appendGlTaxPackageFiles(archive, glBundle) {

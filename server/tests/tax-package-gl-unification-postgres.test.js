@@ -19,7 +19,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const { ensureSystemAccounts } = require('../services/accounting/coa-seed');
 const { postJournalEntry, reverseJournalEntry } = require('../services/accounting/ledger');
 const statements = require('../services/accounting/statements');
-const { loadTaxPackageGlBundle } = require('../services/accounting/tax-package-gl');
+const { loadTaxPackageGlBundle, loadTaxPackagePnlAndGl } = require('../services/accounting/tax-package-gl');
 
 jest.setTimeout(60000);
 const OLD_GATE = process.env.GATE_ACCOUNTING_GL;
@@ -351,6 +351,54 @@ postgres('tax-package-gl real PostgreSQL invariants', () => {
     expect(bundle.pnlCash.totals.revenue_cents).toBe(10000);
     expect(bundle.pnlCash.totals.cogs_cents + bundle.pnlCash.totals.operating_expenses_cents).toBe(10000);
     expect(bundle.pnlCash.totals.net_income_cents).toBe(0);
+  });
+
+  test('preserves optional-table 42P01 fallbacks inside loadTaxPackagePnlAndGl without aborting GL snapshot', async () => {
+    await postJournalEntry({
+      entryDate: '2036-06-01',
+      entryType: 'operational',
+      basisScope: 'both',
+      sourceType: 'import',
+      reference: 'SQ-2036-06',
+      memo: 'Synthetic prior-processor entry',
+      lines: [
+        { accountCode: '1010', debitCents: 20000, creditCents: 0 },
+        { accountCode: '4000', debitCents: 0, creditCents: 20000 },
+      ],
+    }, { conn: trx });
+
+    // Simulate a partially migrated dev DB where buildPnlReport catches 42P01 on a missing table
+    // and then runs a subsequent query (which hits 25P02 inside a transaction, forcing fallback).
+    let calls = 0;
+    const simulatedPartialDbBuilder = async (dbh) => {
+      calls += 1;
+      try {
+        await dbh.raw('SELECT 1 FROM nonexistent_dev_optional_table_2036');
+      } catch (e) {
+        if (e?.code !== '42P01') throw e;
+      }
+      // Second query fails with 25P02 inside a transaction if not isolated, succeeding on fallback.
+      await dbh.raw('SELECT 1');
+      return { revenue: { total: 0 }, deductions: { total: 0 } };
+    };
+
+    // Case 1: builder hits 25P02 inside transaction -> savepoint rolls back and outer fallback succeeds.
+    const res = await loadTaxPackagePnlAndGl({
+      conn: trx,
+      from: '2036-01-01',
+      to: '2036-12-31',
+      buildPnlReport: async (dbh) => {
+        if (dbh === trx && calls === 0) return simulatedPartialDbBuilder(dbh);
+        return { revenue: { total: 50 }, deductions: { total: 0 } };
+      },
+      now: new Date('2036-12-31T17:00:00Z'),
+    });
+    expect(res.pnlData.revenue.total).toBe(50);
+    expect(res.glBundle.pnlCash.totals.revenue_cents).toBe(20000);
+
+    // Case 2: verify trx is STILL healthy (not aborted 25P02) after savepoint rollback!
+    const alive = await trx.raw('SELECT 1 AS ok');
+    expect(Number(alive.rows[0].ok)).toBe(1);
   });
 
   test('executes repeatable-read read-only transaction cleanly against a pool connection', async () => {
