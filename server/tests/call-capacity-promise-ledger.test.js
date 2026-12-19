@@ -123,17 +123,39 @@ describe('Phase 2b: Matt Area-Capacity View & Weekly 15-Minute Promise Ledger', 
     expect(OFFER_SMS_MESSAGE_TYPES).not.toContain('missed_call_text_back');
     expect(OFFER_SMS_MESSAGE_TYPES).not.toContain('auto_reply');
 
-    // Per-day clamping: overbooked Monday (10 stops on 8-stop day) never steals open stops from empty Tuesday
+    // Per-day clamping + physical-stop key includes tech & date (split frozen visit_id stays 2 stops)
     const clamped = buildAreaCapacityReport({
       techs: [{ id: 't-1', name: 'Tech One', work_days: [1, 2], shift_start: '08:00', shift_end: '16:00', ramp_extra_minutes: 0 }],
       dates: ['2026-12-21', '2026-12-22'],
-      visits: Array.from({ length: 10 }, (_, idx) => ({
-        id: `mon-${idx}`, technician_id: 't-1', status: 'confirmed', scheduled_date: '2026-12-21',
-        service_type: 'Quarterly Pest Control', service_address_city: 'Bradenton', service_address_zip: '34210',
-      })),
+      visits: [
+        ...Array.from({ length: 10 }, (_, idx) => ({
+          id: `mon-${idx}`, visit_id: idx === 0 ? 'split-grp' : null, technician_id: 't-1', status: 'confirmed', scheduled_date: '2026-12-21',
+          service_type: 'Quarterly Pest Control', service_address_city: 'Bradenton', service_address_zip: '34210',
+        })),
+        // Same visit_id moved to Tuesday must NOT collapse into Monday's physical stop
+        { id: 'tue-split', visit_id: 'split-grp', technician_id: 't-1', status: 'confirmed', scheduled_date: '2026-12-22', service_type: 'Mosquito Control', service_address_city: 'Bradenton', service_address_zip: '34210' },
+      ],
     });
-    expect(clamped.technicians[0].openStops).toBe(8);
-    expect(clamped.totalOpenStops).toBe(8);
+    expect(clamped.technicians[0].openStops).toBe(7);
+    expect(clamped.totalOpenStops).toBe(7);
+
+    // Durable delivered_at beats later resent sent_at, and call_log_id credits alternate-number offer SMS
+    const altLedger = computeWeeklyPromiseLedger({
+      fromDate: '2026-12-12',
+      toDate: '2026-12-18',
+      now: NOW,
+      calls: [
+        { id: 'c-resend', customer_id: 'cu-r', phone_key: '9415550201', started_at: '2026-12-18T14:00:00Z' },
+        { id: 'c-alt', customer_id: null, phone_key: '9415550202', started_at: '2026-12-18T15:00:00Z' },
+      ],
+      estimates: [
+        { customer_id: 'cu-r', phone_key: '9415550201', delivered_at: '2026-12-18T14:06:00Z', sent_at: '2026-12-18T16:30:00Z' },
+      ],
+      outboundSms: [
+        { call_log_id: 'c-alt', phone_key: '9415559999', created_at: '2026-12-18T15:04:00Z' },
+      ],
+    });
+    expect(altLedger).toMatchObject({ totalQualifiedLeads: 2, promisedWithin15m: 2, quoteSentWithin15m: 1, offerSmsWithin15m: 1, promisePct: 100 });
 
     // Lead qualification filter excludes incomplete or human-disqualified leads from denominator
     const qLeads = [

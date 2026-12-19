@@ -199,7 +199,7 @@ function classifyVisitStopKind(v) {
 function collapsePhysicalStops(visits) {
   const byStop = new Map();
   for (const v of visits) {
-    const key = v.visit_id ? `v:${v.visit_id}` : `id:${v.id}`;
+    const key = v.visit_id ? `v:${v.visit_id}:${v.technician_id || 'u'}:${dateOnlyString(v.scheduled_date) || ''}` : `id:${v.id}`;
     const kind = classifyVisitStopKind(v);
     const prev = byStop.get(key);
     if (!prev) {
@@ -355,7 +355,7 @@ function collectHits(list, channel, minMs, startMs, deadlineMs, hits) {
   }
 }
 
-function fastestResponseMs(group, { visitsByCall, unlinkedVisitsByCustomer, estimatesByCustomer, estimatesByPhone, smsByPhone }) {
+function fastestResponseMs(group, { visitsByCall, unlinkedVisitsByCustomer, estimatesByCustomer, estimatesByPhone, smsByCall, smsByPhone }) {
   const startMs = new Date(group.started_at || group.created_at).getTime();
   if (Number.isNaN(startMs)) return null;
   const deadlineMs = startMs + PROMISE_WINDOW_MS;
@@ -366,6 +366,7 @@ function fastestResponseMs(group, { visitsByCall, unlinkedVisitsByCustomer, esti
   const hits = [];
   for (const cid of callIds) {
     collectHits(visitsByCall.get(String(cid)), 'booked', startMs - IN_CALL_BOOK_SLACK_MS, startMs, deadlineMs, hits);
+    collectHits(smsByCall?.get(String(cid)), 'offer_sms', startMs, startMs, deadlineMs, hits);
   }
   for (const custId of custIds) {
     collectHits(unlinkedVisitsByCustomer.get(String(custId)), 'booked', startMs, startMs, deadlineMs, hits);
@@ -412,6 +413,7 @@ function buildResponseIndexes(visits, estimates, outboundSms) {
   const unlinkedVisitsByCustomer = new Map();
   const estimatesByCustomer = new Map();
   const estimatesByPhone = new Map();
+  const smsByCall = new Map();
   const smsByPhone = new Map();
   const push = (map, key, val) => {
     if (!key || !val) return;
@@ -424,11 +426,15 @@ function buildResponseIndexes(visits, estimates, outboundSms) {
     else push(unlinkedVisitsByCustomer, v.customer_id, v.created_at);
   }
   for (const e of estimates) {
-    push(estimatesByCustomer, e.customer_id, e.sent_at);
-    push(estimatesByPhone, e.phone_key, e.sent_at);
+    const deliveredAt = e.delivered_at || e.sent_at;
+    push(estimatesByCustomer, e.customer_id, deliveredAt);
+    push(estimatesByPhone, e.phone_key, deliveredAt);
   }
-  for (const s of outboundSms) push(smsByPhone, s.phone_key, s.created_at);
-  return { visitsByCall, unlinkedVisitsByCustomer, estimatesByCustomer, estimatesByPhone, smsByPhone };
+  for (const s of outboundSms) {
+    if (s.call_log_id) push(smsByCall, s.call_log_id, s.created_at);
+    push(smsByPhone, s.phone_key, s.created_at);
+  }
+  return { visitsByCall, unlinkedVisitsByCustomer, estimatesByCustomer, estimatesByPhone, smsByCall, smsByPhone };
 }
 
 function medianRounded(values) {
@@ -608,6 +614,10 @@ async function loadPromiseLedgerInputs(db, now, days) {
   const phones = [...new Set(calls.map((c) => c.phone_key).filter(Boolean))];
   const windowEnd = new Date(to.getTime() + PROMISE_WINDOW_MS);
 
+  const quoteDeliveredSql = "COALESCE(NULLIF(estimate_data->'deliveryState'->>'firstDeliveredAt', '')::timestamptz, sent_at)";
+  const smsCallIdSql = "COALESCE(metadata->>'call_log_id', metadata->>'callLogId')";
+  const callIdTexts = callIds.map(String);
+
   const [visits, estimates, outboundSms] = await Promise.all([
     db('scheduled_services')
       .where('created_at', '>=', new Date(from.getTime() - IN_CALL_BOOK_SLACK_MS))
@@ -618,22 +628,20 @@ async function loadPromiseLedgerInputs(db, now, days) {
       })
       .select('source_call_log_id', 'customer_id', 'created_at'),
     db('estimates')
-      .whereNotNull('sent_at')
-      .where('sent_at', '>=', from)
-      .where('sent_at', '<=', windowEnd)
+      .whereRaw(`${quoteDeliveredSql} >= ? AND ${quoteDeliveredSql} <= ?`, [from, windowEnd])
       .where((q) => {
         if (custIds.length) q.whereIn('customer_id', custIds);
         if (phones.length) q.orWhereRaw(`${phoneIdentitySql('customer_phone')} = ANY(?)`, [phones]);
       })
-      .select('customer_id', 'sent_at', db.raw(`${phoneIdentitySql('customer_phone')} AS phone_key`)),
-    phones.length
+      .select('customer_id', 'sent_at', db.raw(`${quoteDeliveredSql} AS delivered_at`), db.raw(`${phoneIdentitySql('customer_phone')} AS phone_key`)),
+    (phones.length || callIdTexts.length)
       ? deliveredTexts(db)
         .where({ direction: 'outbound' })
         .whereIn('message_type', OFFER_SMS_MESSAGE_TYPES)
         .where('created_at', '>=', from)
         .where('created_at', '<=', windowEnd)
-        .whereRaw(`${phoneIdentitySql('to_phone')} = ANY(?)`, [phones])
-        .select('created_at', db.raw(`${phoneIdentitySql('to_phone')} AS phone_key`))
+        .where((q) => { q.whereRaw(`${smsCallIdSql} = ANY(?)`, [callIdTexts]); if (phones.length) q.orWhereRaw(`${phoneIdentitySql('to_phone')} = ANY(?)`, [phones]); })
+        .select('created_at', db.raw(`${smsCallIdSql} AS call_log_id`), db.raw(`${phoneIdentitySql('to_phone')} AS phone_key`))
       : Promise.resolve([]),
   ]);
 
