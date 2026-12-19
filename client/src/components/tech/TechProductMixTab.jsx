@@ -167,8 +167,8 @@ function ProductSiteCalculator({ product, sites, site, setSiteKey, rate, setRate
     gallons: Number(inputs.gallons) || 0,
     sqft: Number(inputs.sqft) || 0,
     bedSqft: Number(inputs.bedSqft) || 0,
-    dbhIn: Number(inputs.dbhIn) || 0,
-    shrubHeightFt: Number(inputs.shrubHeightFt) || 0,
+    dbhIn: inputMode === 'dbhIn' ? (Number(inputs.dbhIn) || 0) : 0,
+    shrubHeightFt: inputMode === 'shrubHeightFt' ? (Number(inputs.shrubHeightFt) || 0) : 0,
     carrier: Number(inputs.carrier) || null,
   }), [product, site, rate, inputs]);
 

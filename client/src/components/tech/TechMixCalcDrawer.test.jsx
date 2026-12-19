@@ -73,6 +73,13 @@ describe('TechMixCalcDrawer All-Inventory Mix & real bag-weight spreader', () =>
                   { site: 'turf_handheld_spot', siteLabel: 'Lawn handheld spot (5 gal/1k)', serviceLines: ['lawn'], basis: 'per_1000', rateMin: 0.75, rateMax: 3, defaultRate: 3, unit: 'fl oz', carrierGalPer1000: 5 },
                 ],
               },
+              {
+                id: 'p-zylam',
+                name: 'Zylam Insecticide',
+                inStock: true,
+                labelVerified: true,
+                useSiteRates: [{ site: 'shrub', siteLabel: 'Shrub / Sago Drench', serviceLines: ['tree_shrub'], basis: 'per_shrub_ft', rateMin: 0.18, rateMax: 0.4, defaultRate: 0.25, unit: 'fl oz' }],
+              },
             ],
           }),
         };
@@ -107,6 +114,10 @@ describe('TechMixCalcDrawer All-Inventory Mix & real bag-weight spreader', () =>
     expect(screen.getByText(/Add 1\.28 fl oz/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '100-gal Rig' }));
     expect(screen.getByText(/Add 32 fl oz/i)).toBeTruthy();
+
+    // Selecting a shrub-height (per_shrub_ft) site must ignore inactive DBH input and compute dose
+    fireEvent.change(screen.getByLabelText('Inventory product'), { target: { value: 'p-zylam' } });
+    expect(screen.getByText(/Add 1 fl oz/i)).toBeTruthy();
 
     // Searching for another product after selecting must resolve against filtered options, not stale selection
     fireEvent.change(screen.getByLabelText(/Search chemical/i), { target: { value: 'does-not-exist-xyz' } });
