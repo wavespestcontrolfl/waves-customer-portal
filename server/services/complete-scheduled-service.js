@@ -1648,7 +1648,7 @@ async function actualProductInventoryBlocks(submittedProducts = [], database = d
 
   const catalogProducts = await failSoftRead(database, (k) => k('products_catalog')
     .whereIn('id', productIds)
-    .select('id', 'name', 'active', 'tech_selectable', 'inventory_on_hand', 'inventory_unit'), []);
+    .select('id', 'name', 'active', 'tech_selectable', 'inventory_on_hand', 'inventory_unit', 'unit_weight_oz'), []);
   const productById = new Map(catalogProducts.map((product) => [String(product.id), product]));
   const blocks = [];
 
@@ -1670,7 +1670,7 @@ async function actualProductInventoryBlocks(submittedProducts = [], database = d
     const amountUnit = baseQuantityUnit(submitted.amountUnit || submitted.rateUnit || null);
     if (!amount || !Number.isFinite(amount) || amount <= 0 || !amountUnit) continue;
     const inventoryUnit = product.inventory_unit || amountUnit;
-    const required = convertInventoryQuantity(amount, amountUnit, inventoryUnit);
+    const required = convertInventoryQuantity(amount, amountUnit, inventoryUnit, { unitWeightOz: product.unit_weight_oz });
     if (required == null) continue;
     if (required > stockOnHand) {
       blocks.push({
@@ -2035,7 +2035,7 @@ async function deductProductInventory(trx, {
   if (notDeductibleWarning) return { ...snapshot, warning: notDeductibleWarning };
 
   const inventoryUnit = inventoryProduct.inventory_unit || amountUnit;
-  const deductedAmount = convertInventoryQuantity(amount, amountUnit, inventoryUnit);
+  const deductedAmount = convertInventoryQuantity(amount, amountUnit, inventoryUnit, { unitWeightOz: inventoryProduct.unit_weight_oz });
   if (deductedAmount == null) {
     return {
       ...snapshot,

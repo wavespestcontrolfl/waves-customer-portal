@@ -16,6 +16,7 @@ import ReportText, { reportSectionsForText } from '../components/report/ReportSe
 import { COCKROACH_V2_DASHBOARD_FIELD_KEYS } from '../components/report/cockroachV2/fieldKeys';
 import { TERMITE_V2_DASHBOARD_FIELD_KEYS } from '../components/report/termiteV2/fieldKeys';
 import { isProductApplication, reportHasRodenticide } from '../lib/product-application';
+import { formatApplicationRate, formatApplicationTotal, formatLabeledFact } from './serviceReportCleanup';
 import { isLawnFindingSelection } from '../lib/lawn-completion';
 import { serviceCompletionChoicesFor } from '../lib/service-completion-choices';
 import { sanitizeReentryCopy } from '../lib/sanitizeReentryCopy';
@@ -3462,8 +3463,8 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
               storyPresentation && active ? `Active ingredient: ${active}` : null,
               epa ? `EPA reg. ${epa}` : null,
               app.product?.facts_approved ? 'Approved product facts' : null,
-              app.rate && app.rateUnit ? `Rate: ${app.rate} ${app.rateUnit}` : null,
-              app.totalAmount && app.amountUnit ? `Total: ${app.totalAmount} ${app.amountUnit}` : null,
+              formatLabeledFact('Rate', formatApplicationRate(app)),
+              formatLabeledFact('Total', formatApplicationTotal(app)),
               substitution ? `Approved substitute for ${substitution.originalProductName || 'planned protocol product'}` : null,
             ].filter(Boolean);
             return (
