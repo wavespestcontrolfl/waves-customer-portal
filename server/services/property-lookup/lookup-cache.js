@@ -810,11 +810,9 @@ async function saveLookup(address, result, attemptId) {
       payload.payload_attempt_id,
     );
     logger.info('[lookup-cache] saved lookup', {
-      county: payload.county,
-      hasParcel: Boolean(record._parcel),
-      ttlDays,
-      shortTtl: shortTtl || undefined,
+      county: payload.county, hasParcel: Boolean(record._parcel), ttlDays, shortTtl: shortTtl || undefined,
     });
+    return true;
   } catch (err) {
     logger.warn('[lookup-cache] write failed', { code: err?.code || 'none' });
   }

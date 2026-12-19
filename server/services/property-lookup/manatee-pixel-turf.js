@@ -417,14 +417,9 @@ function isManateeParcel(parcel) {
 
 function buildPixelDiag({ status, reason = null, elapsedMs = null, cacheHit = false }) {
   return {
-    status,
-    reason,
-    elapsedMs: Number.isFinite(Number(elapsedMs)) ? Math.round(Number(elapsedMs)) : null,
-    flightYear: FLIGHT_YEAR,
-    imageryWindow: IMAGERY_WINDOW,
-    modelVersion: MODEL_VERSION,
-    cacheHit: Boolean(cacheHit),
-    attemptedAt: new Date().toISOString(),
+    status, reason, elapsedMs: Number.isFinite(Number(elapsedMs)) ? Math.round(Number(elapsedMs)) : null,
+    flightYear: FLIGHT_YEAR, imageryWindow: IMAGERY_WINDOW, modelVersion: MODEL_VERSION,
+    cacheHit: Boolean(cacheHit), attemptedAt: new Date().toISOString(),
   };
 }
 
@@ -453,33 +448,21 @@ function sanityFailureReason(shadow, enriched) {
 
 function buildPixelTurfRecord(shadow, enriched) {
   return {
-    version: shadow.version || MODEL_VERSION,
-    flightYear: shadow.flightYear || FLIGHT_YEAR,
-    imageryWindow: IMAGERY_WINDOW,
-    inLotSf: shadow.pixelInLotSf,
-    stripSf: shadow.pixelStripSf,
-    totalSf: shadow.pixelTotalSf,
-    lotSqFt: shadow.lotSqFt,
-    lookupLotSqFt: finiteNonNegOrNull(enriched?.lotSqFt),
-    aiTurfSf: readVisionTurfBaseline(enriched),
-    elapsedMs: shadow.elapsedMs,
+    version: shadow.version || MODEL_VERSION, flightYear: shadow.flightYear || FLIGHT_YEAR,
+    imageryWindow: IMAGERY_WINDOW, inLotSf: shadow.pixelInLotSf, stripSf: shadow.pixelStripSf,
+    totalSf: shadow.pixelTotalSf, lotSqFt: shadow.lotSqFt, lookupLotSqFt: finiteNonNegOrNull(enriched?.lotSqFt),
+    aiTurfSf: readVisionTurfBaseline(enriched), elapsedMs: shadow.elapsedMs,
     measuredAt: shadow.measuredAt || new Date().toISOString(),
   };
 }
 
 function buildPixelEnrichedPatch(pixelTurf, enriched, diag) {
   const patch = {
-    estimatedTurfSf: pixelTurf.totalSf,
-    turfSource: 'vision',
-    turfMethod: 'manatee_aerial_pixel',
-    turfCappedToParcel: false,
-    pixelTurf,
-    ...(diag ? { pixelTurfDiag: diag } : {}),
+    estimatedTurfSf: pixelTurf.totalSf, turfSource: 'vision', turfMethod: 'manatee_aerial_pixel',
+    turfCappedToParcel: false, pixelTurf, ...(diag ? { pixelTurfDiag: diag } : {}),
   };
   const ceiling = finiteNonNegOrNull(enriched?.countyTurfCeilingSf);
-  if (ceiling !== null && pixelTurf.stripSf > 0) {
-    patch.countyTurfCeilingSf = Math.round(ceiling + pixelTurf.stripSf);
-  }
+  if (ceiling !== null && pixelTurf.stripSf > 0) patch.countyTurfCeilingSf = Math.round(ceiling + pixelTurf.stripSf);
   return patch;
 }
 
@@ -713,13 +696,22 @@ async function persistAsyncPixelOutcome({
   return true;
 }
 
+function canAttachDeferredPixelTurf(address, lookupResult, prefetch, attachPixelTurf) {
+  if (!address || !prefetch?.promise || typeof attachPixelTurf !== 'function') return false;
+  const rec = lookupResult?.propertyRecord;
+  return !rec?._pixelTurf && rec?._pixelTurfDiag?.status === 'timeout_deferred' && canApplyLivePixelTurf(lookupResult);
+}
+
 // Lets a late Manatee prefetch (>8s tail cap) finish in the background and backfill cache.
-function attachDeferredManateePixelTurf(address, lookupResult, prefetch, { attemptId, attachPixelTurf, attachDiag } = {}) {
+function attachDeferredManateePixelTurf(address, lookupResult, prefetch, opts = {}) {
   try {
-    if (!address || !prefetch?.promise || typeof attachPixelTurf !== 'function') return false;
-    if (lookupResult?.propertyRecord?._pixelTurf) return false;
-    if (lookupResult?.propertyRecord?._pixelTurfDiag?.status !== 'timeout_deferred') return false;
-    if (!canApplyLivePixelTurf(lookupResult)) return false;
+    const { saved = true, attemptId, attachPixelTurf, attachDiag } = opts;
+    const diag = lookupResult?.propertyRecord?._pixelTurfDiag;
+    if (diag?.status === 'timeout_deferred' && !saved) {
+      stampPixelDiag(lookupResult, buildPixelDiag({ status: 'fallback', reason: 'prefetch_tail_timeout_unsaved', elapsedMs: diag.elapsedMs }));
+      return false;
+    }
+    if (!canAttachDeferredPixelTurf(address, lookupResult, prefetch, attachPixelTurf)) return false;
     const enrichedSnapshot = { ...lookupResult.enriched };
     Promise.resolve(prefetch.promise)
       .then((shadow) => persistAsyncPixelOutcome({
@@ -770,6 +762,9 @@ function maybeScheduleCacheHitPixelTurfRetry(address, lookupResult, options = {}
     if (reapplied || persist === false || cacheOnly === true) return false;
     if (!canScheduleCacheHitRetry(address, lookupResult, attachPixelTurf)) return false;
     recordRetryCooldown(String(address).trim().toLowerCase());
+    if (lookupResult?.enriched) {
+      lookupResult.enriched.pixelTurfDiag = buildPixelDiag({ status: 'timeout_deferred', reason: 'cache_retry_pending', cacheHit: true });
+    }
     activeWorkers++;
     const parcel = lookupResult.propertyRecord._parcel;
     const enrichedSnapshot = { ...lookupResult.enriched };

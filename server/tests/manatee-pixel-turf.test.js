@@ -611,6 +611,8 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
         fetchImpl: makeFetch(),
         workerRunner: async () => ({ inLotSf: 7354, stripSf: 96, totalSf: 7450 }),
       })).toBe(true);
+      expect(retryHit.enriched.pixelTurfDiag.status).toBe('timeout_deferred');
+      expect(retryHit.enriched.pixelTurfDiag.reason).toBe('cache_retry_pending');
       // Immediate second call for same address is blocked by cooldown
       expect(maybeScheduleCacheHitPixelTurfRetry('200 Retry Ln, Parrish, FL 34219', retryHit, {
         attachPixelTurf: retryAttach,
@@ -654,6 +656,21 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
       })).toBe(true);
       await oldRetryDone;
       expect(oldRetryAttach).toHaveBeenCalledTimes(1);
+
+      // Unsaved lookup (saveLookup returned false) downgrades timeout_deferred so UI never promises a background save
+      const unsavedResult = {
+        propertyRecord: {
+          _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+          _pixelTurfDiag: { status: 'timeout_deferred', reason: 'prefetch_tail_timeout', elapsedMs: 8000 },
+        },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2016, estimatedTurfSf: 8800, turfSource: 'vision', pixelTurfDiag: { status: 'timeout_deferred' } },
+      };
+      expect(attachDeferredManateePixelTurf('204 Unsaved Ln, Parrish, FL 34219', unsavedResult, { promise: Promise.resolve(null) }, {
+        saved: false,
+        attachPixelTurf: retryAttach,
+      })).toBe(false);
+      expect(unsavedResult.enriched.pixelTurfDiag.status).toBe('fallback');
+      expect(unsavedResult.enriched.pixelTurfDiag.reason).toBe('prefetch_tail_timeout_unsaved');
     } finally {
       if (prev === undefined) delete process.env.GATE_MANATEE_PIXEL_TURF_LIVE;
       else process.env.GATE_MANATEE_PIXEL_TURF_LIVE = prev;

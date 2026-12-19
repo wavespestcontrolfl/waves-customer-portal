@@ -1216,7 +1216,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
   await applyLiveManateePixelTurf(result, { prefetch: pixelTurfPrefetch }); result.meta.lookupMs = Date.now() - t0;
 
   // ── STEP 5: Persist ── (fail-open; never caches a failed lookup)
-  if (persist) { await saveLookup(address, result, attemptId); attachDeferredManateePixelTurf(address, result, pixelTurfPrefetch, { attemptId, attachPixelTurf: attachPixelTurfToCachedLookup, attachDiag: attachPixelTurfDiagToCachedLookup }); }
+  let saved = false; if (persist) saved = Boolean(await saveLookup(address, result, attemptId)); attachDeferredManateePixelTurf(address, result, pixelTurfPrefetch, { saved, attemptId, attachPixelTurf: attachPixelTurfToCachedLookup, attachDiag: attachPixelTurfDiagToCachedLookup });
 
   // Finalize the attempt stamp with WHY this lookup resolved or didn't —
   // "no parcel" used to bucket incomplete addresses, geocode failures, new
