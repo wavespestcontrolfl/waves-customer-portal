@@ -4188,6 +4188,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
         && (ctx.service?.isRecurring === true || ctx.service?.isCallback === true || ctx.service?.serviceKey === 'pest_re_service')
         ? { oneTap: true } : {}),
       ...(stockAdvisory ? { stockAdvisory: true } : {}),
+      ...require('../utils/closeout-voice-split').oneBreathContextField(req.techRole),
     });
   } catch (err) { next(err); }
 });
@@ -5705,14 +5706,16 @@ router.post('/:serviceId/fast-complete/voice-fill/products', fastCompleteVoiceFi
     const note = req.body?.note;
     if (typeof note !== 'string') return res.status(400).json({ error: 'note must be text', code: 'bad_note' });
     const VoiceFill = require('../services/fast-complete-voice-fill');
-    const result = await VoiceFill.voiceProductsFromNote({ serviceId: req.params.serviceId, note });
+    const { buildCloseoutVoiceExtras } = require('../utils/closeout-voice-split');
+    const { split, extras } = await buildCloseoutVoiceExtras({ serviceId: req.params.serviceId, note, req, knex: db });
+    const result = await VoiceFill.voiceProductsFromNote({ serviceId: req.params.serviceId, note: split.hasExplicitMarker ? split.customerNote : note });
     if (!result.ok) {
       logger.info(`[voice-fill] products service=${req.params.serviceId} tech=${req.technicianId} chars=${note.trim().length} ok=false reason=${result.reason}`);
       if (VOICE_FILL_VISIT_REASONS.has(result.reason)) return voiceFillVisitRefusal(res, result.reason);
-      return res.json({ enabled: true, available: true, status: 'failed', reason: result.reason, products: [], unclear: [] });
+      return res.json({ enabled: true, available: true, status: 'failed', reason: result.reason, products: [], unclear: [], ...extras });
     }
     logger.info(`[voice-fill] products service=${req.params.serviceId} tech=${req.technicianId} chars=${result.chars} ok=true products=${result.fill.products.length} unclear=${result.fill.unclear.length}`);
-    return res.json({ enabled: true, available: true, status: 'read', products: result.fill.products, unclear: result.fill.unclear });
+    return res.json({ enabled: true, available: true, status: 'read', products: result.fill.products, unclear: result.fill.unclear, ...extras });
   } catch (err) { next(err); }
 });
 

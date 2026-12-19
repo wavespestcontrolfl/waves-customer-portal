@@ -619,7 +619,7 @@ async function draftRecapMessage({ serviceId, technicianNotes, areasTreated, pro
 
   const { recap, source } = await generateRecap({
     serviceType: svc.service_type,
-    technicianNotes,
+    technicianNotes: require('../utils/closeout-voice-split').stripOfficeNoteForCustomer(technicianNotes),
     areasTreated,
     // Tech-chosen solutions feed the AI prompt (context only — the recap
     // rules keep product names out of the customer copy).

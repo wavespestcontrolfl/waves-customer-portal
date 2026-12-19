@@ -284,7 +284,10 @@ function normalizeWriterOutcome(res, serviceId) {
   const status = Number(res?.status) || 0;
   const body = res?.body || {};
   const text = typeof body.report === 'string' ? body.report.trim() : '';
-  if (status >= 200 && status < 300 && text) return { ok: true, text };
+  const extractedOfficeNote = typeof body.extractedOfficeNote === 'string' ? body.extractedOfficeNote.trim() : '';
+  if (status >= 200 && status < 300 && text) {
+    return { ok: true, text, ...(extractedOfficeNote ? { extractedOfficeNote } : {}) };
+  }
   logger.warn(`[staged-auto-report] AI writer refused or unavailable (${status || 'err'}) for ${serviceId}`);
   return {
     ok: false,
@@ -323,9 +326,10 @@ async function hasConfirmedPhotoCaptions({ knex, svc, nextBody, autoCtx, loadSta
 }
 
 async function generateAutoReportBody({
-  knex, svc, actor, autoCtx, rawNote, extracted, cleanNoteFn, generateReportFn, buildDeterministicFn, screenFallbackFn, loadStagedCaptionsFn,
+  knex, svc, actor, autoCtx, rawNote, splitOfficeNote = '', extracted, cleanNoteFn, generateReportFn, buildDeterministicFn, screenFallbackFn, loadStagedCaptionsFn,
 }) {
   const { nextBody, areas, actions, observations } = extracted;
+  const { mergeOfficeNotes } = require('../utils/closeout-voice-split');
   const hasFullNote = countNoteWords(rawNote) >= MIN_AI_REPORT_WORDS;
   const hasPhotoCaptions = await hasConfirmedPhotoCaptions({ knex, svc, nextBody, autoCtx, loadStagedCaptionsFn });
   const ownNoteLive = !autoCtx.mode && require('../config/feature-gates').reportOwnNoteLive();
@@ -338,7 +342,8 @@ async function generateAutoReportBody({
       db: knex,
       customerId: svc.customer_id,
     });
-    return { ok: true, body: { ...nextBody, technicianNotes: rawNote, reportNote: { source: cleaned.source, text: cleaned.text } } };
+    const carriedOwnOffice = mergeOfficeNotes(nextBody.extractedOfficeNote, splitOfficeNote);
+    return { ok: true, body: { ...nextBody, technicianNotes: rawNote, reportNote: { source: cleaned.source, text: cleaned.text }, ...(carriedOwnOffice ? { extractedOfficeNote: carriedOwnOffice } : {}) } };
   }
 
   // Full note OR captioned photos (owner 2026-12-18 "do your picks" — photos ai):
@@ -348,7 +353,8 @@ async function generateAutoReportBody({
   if (hasFullNote || hasPhotoCaptions) {
     const draft = await tryAiWriterDraft({ svc, actor, nextBody, autoCtx, rawNote, areas, actions, observations, generateReportFn });
     if (!draft.ok) return draft;
-    return { ok: true, body: { ...nextBody, technicianNotes: draft.text, reportDraftBase: draft.text } };
+    const carriedOffice = mergeOfficeNotes(mergeOfficeNotes(nextBody.extractedOfficeNote, splitOfficeNote), draft.extractedOfficeNote);
+    return { ok: true, body: { ...nextBody, technicianNotes: draft.text, reportDraftBase: draft.text, ...(carriedOffice ? { extractedOfficeNote: carriedOffice } : {}) } };
   }
 
   const screened = await buildScreenedDeterministicSummary({
@@ -362,7 +368,8 @@ async function generateAutoReportBody({
       code: 'auto_report_screen_failed',
     };
   }
-  return { ok: true, body: { ...nextBody, technicianNotes: screened.text, reportDraftBase: screened.text } };
+  const deterministicOffice = mergeOfficeNotes(nextBody.extractedOfficeNote, splitOfficeNote);
+  return { ok: true, body: { ...nextBody, technicianNotes: screened.text, reportDraftBase: screened.text, ...(deterministicOffice ? { extractedOfficeNote: deterministicOffice } : {}) } };
 }
 
 const DEFAULT_PREPARE_DEPS = {
@@ -389,8 +396,9 @@ async function prepareStagedAutoReport(opts) {
   if (!svc) return { ok: false, status: 404, error: 'Service not found', code: 'not_found' };
 
   const rawNote = String(autoCtx.rawNote ?? cleanBase.technicianNotes ?? '').trim();
-  const extracted = await extractFactsForAutoReport({ cleanBase, autoCtx, rawNote, ...cfg });
-  return generateAutoReportBody({ svc, autoCtx, rawNote, extracted, ...cfg });
+  const noteSplit = require('../utils/closeout-voice-split').splitExplicitOfficeNote(rawNote);
+  const extracted = await extractFactsForAutoReport({ cleanBase, autoCtx, rawNote: noteSplit.customerNote, ...cfg });
+  return generateAutoReportBody({ svc, autoCtx, rawNote: noteSplit.customerNote, splitOfficeNote: noteSplit.officeNote, extracted, ...cfg });
 }
 
 module.exports = {
