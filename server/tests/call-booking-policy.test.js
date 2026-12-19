@@ -5,7 +5,7 @@ const { classifyCallBookingPolicy, TIERS, NEXT_ACTIONS, POLICY_VERSION } = requi
 function baseExtraction(overrides = {}) {
   return {
     meta: { is_spam: false, is_voicemail: false },
-    consent: { do_not_contact_request: false },
+    consent: { do_not_contact_request: false, sms_declined: false },
     property: { property_type: 'single_family', hoa_common_area_service: false },
     scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-20T17:00:00-05:00' },
     service_request: { service_intent: 'recurring_membership_inquiry', quote_requested: false, quote_promised: false, price_discussed: false },
@@ -199,5 +199,73 @@ describe('Phase 1: call-booking-policy 4-path classifier', () => {
       extraction: baseExtraction({ scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-20T15:30:00-05:00' } }),
       routingResult: { allowed: false, appointmentBlockingFlags: ['missing_service_address'] },
     })).toMatchObject({ tier: TIERS.RESCUE_STAFF, missingFact: 'time' });
+  });
+
+  test('fails closed on missing/null sms_declined, in-progress voicemail, voicemail grace window, billing_question, outbound voicemail, vendor voicemail, and cancellation voicemail', () => {
+    const NOW = new Date('2026-12-19T15:10:00Z');
+    // In-progress voicemail (not terminal status) must NOT trigger instant_missed_call_reply
+    expect(classifyCallBookingPolicy({
+      call: { direction: 'inbound', status: 'in-progress', answered_by: 'voicemail', duration_seconds: 25, from_phone: '+19415550199' },
+      extraction: null,
+      now: NOW,
+    }).tier).toBe(TIERS.NO_ACTION);
+
+    // Terminal missed call inside VOICEMAIL_GRACE_MS (2m old) must wait; past 5m grace qualifies
+    expect(classifyCallBookingPolicy({
+      call: { direction: 'inbound', status: 'no-answer', duration_seconds: 25, from_phone: '+19415550199', updated_at: '2026-12-19T15:08:00Z' },
+      extraction: null,
+      now: NOW,
+    }).tier).toBe(TIERS.NO_ACTION);
+    expect(classifyCallBookingPolicy({
+      call: { direction: 'inbound', status: 'no-answer', duration_seconds: 25, from_phone: '+19415550199', updated_at: '2026-12-19T15:04:00Z' },
+      extraction: null,
+      now: NOW,
+    }).nextAction).toBe(NEXT_ACTIONS.INSTANT_MISSED_CALL_REPLY);
+
+    // Missing or null consent.sms_declined fails closed (sms_refusal_unrecorded) on BOTH offers and address clarify
+    for (const consent of [{ do_not_contact_request: false }, { do_not_contact_request: false, sms_declined: null }]) {
+      expect(classifyCallBookingPolicy({
+        extraction: baseExtraction({ consent, scheduling: { status: 'requested', confirmed_start_at: null } }),
+      })).toMatchObject({ tier: TIERS.NO_ACTION, reasonCode: 'sms_suppressed' });
+      expect(classifyCallBookingPolicy({
+        extraction: baseExtraction({ consent }),
+        routingResult: { allowed: false, appointmentBlockingFlags: ['missing_service_address'] },
+        addressValidation: { status: 'missing_component', inServiceArea: true },
+      }).tier).toBe(TIERS.RESCUE_STAFF);
+    }
+
+    // billing_question, outbound voicemail, vendor voicemail (even with requested status), and cancellation voicemail -> no_action
+    expect(classifyCallBookingPolicy({
+      call: { direction: 'inbound' },
+      extraction: baseExtraction({
+        call_nature: 'billing_question',
+        meta: { is_spam: false, is_voicemail: true },
+        scheduling: { status: 'requested', confirmed_start_at: null },
+      }),
+    }).tier).toBe(TIERS.NO_ACTION);
+    expect(classifyCallBookingPolicy({
+      call: { direction: 'outbound-dial' },
+      extraction: baseExtraction({
+        call_nature: 'new_lead',
+        meta: { is_spam: false, is_voicemail: true },
+        scheduling: { status: 'requested', confirmed_start_at: null },
+      }),
+    }).tier).toBe(TIERS.NO_ACTION);
+    expect(classifyCallBookingPolicy({
+      call: { direction: 'inbound' },
+      extraction: baseExtraction({
+        call_nature: 'vendor_or_partner',
+        meta: { is_spam: false, is_voicemail: true },
+        scheduling: { status: 'requested', confirmed_start_at: null },
+      }),
+    }).tier).toBe(TIERS.NO_ACTION);
+    expect(classifyCallBookingPolicy({
+      call: { direction: 'inbound' },
+      extraction: baseExtraction({
+        meta: { is_spam: false, is_voicemail: true },
+        service_request: { service_intent: 'cancellation_request', primary_service_category: 'pest_control' },
+        scheduling: { status: 'requested', confirmed_start_at: null },
+      }),
+    }).tier).toBe(TIERS.NO_ACTION);
   });
 });

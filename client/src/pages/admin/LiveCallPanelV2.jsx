@@ -284,7 +284,7 @@ function nextMissingQuestion(checklist) {
 
 function bookingSummaryAddress(brief, ctx) {
   if (brief.address) return { label: "Saved home:", value: brief.address };
-  if (ctx.address) return { label: "Caller-stated address (confirm):", value: ctx.address };
+  if (ctx.address) return { label: "Address to confirm:", value: ctx.address };
   return null;
 }
 

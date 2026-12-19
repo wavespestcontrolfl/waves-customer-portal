@@ -569,10 +569,28 @@ describe("LiveCallPanelV2", () => {
     render(<LiveCallPanelV2 />);
     await flush();
     const card = screen.getByTestId("live-call-booking-card");
+    expect(card).toHaveTextContent("Saved home:");
     expect(card).toHaveTextContent("100 Sample Oak Ave, Bradenton, FL 34210");
     expect(card).toHaveTextContent("Lawn + Pest ($1,200/yr) [sent]");
     expect(screen.getByTestId("live-call-next-question")).toHaveTextContent("Lock preferred appointment window");
     expect(screen.getByTestId("live-call-commercial-note")).toBeInTheDocument();
+  });
+
+  it("uses a neutral confirmation label when only action_context.address is present", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => answer([{
+      ...call(lines(2)),
+      copilot: {
+        brief: {},
+        action_context: { customer_id: "cust-1", address: "200 Palm Way, Sarasota, FL 34232" },
+        checklist: [],
+      },
+    }])));
+    render(<LiveCallPanelV2 />);
+    await flush();
+    const card = screen.getByTestId("live-call-booking-card");
+    expect(card).toHaveTextContent("Address to confirm:");
+    expect(card).toHaveTextContent("200 Palm Way, Sarasota, FL 34232");
+    expect(card).not.toHaveTextContent("Caller-stated");
   });
 
   it("formats the running time as m:ss", () => {

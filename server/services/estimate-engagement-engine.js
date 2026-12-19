@@ -61,8 +61,11 @@ const GONE_QUIET_RULE_KEY = 'viewed_gone_quiet_72h';
 const UNOPENED_24H_RULE_KEY = 'delivery_unopened_24h';
 // Rules carrying the optional "Rather have us come look first? Book a Waves Assessment →"
 // link under their primary CTA. Owner-approved 2026-12-18 ("go all", Phase 1b):
-// adds delivery_unopened_24h (~2-5 unopened quotes/day; most estimates carry cached lat/lng;
-// any occasional Google geocoding probe stays $0.00/mo inside the existing $200/mo free credit).
+// adds delivery_unopened_24h alongside viewed_gone_quiet_72h.
+// Spend math (verified prod 30d volume = 7 delivery_unopened_24h jobs = 0.23/day):
+// email send is existing ($0); consultation slot probe reuses stored customer lat/lng
+// when present, and even at 100% cache-miss Google Geocoding list price ($0.005/call)
+// 7/mo is $0.001/day ($0.035/mo ceiling), $0.00/mo inside Google's $200/mo free credit.
 const CONSULTATION_OFFER_RULE_KEYS = new Set([GONE_QUIET_RULE_KEY, UNOPENED_24H_RULE_KEY]);
 // Templates whose body carries an optional {{estimate_not_ready_url}} link
 // opening the "Not ready yet?" soft-exit sheet (owner 2026-11-29). Other rules

@@ -16,7 +16,9 @@
  */
 
 const { confirmedStartOnTheHour } = require('./call-triage-flags');
-const { missedCallShapeEligible } = require('./missed-call-bell');
+const { missedCallShapeEligible, TERMINAL_STATUSES, VOICEMAIL_GRACE_MS } = require('./missed-call-bell');
+
+const TERMINAL_STATUS_SET = new Set(TERMINAL_STATUSES);
 
 const POLICY_VERSION = 'cbp-1.0';
 
@@ -65,7 +67,8 @@ const COMMERCIAL_FLAGS = new Set([
   'hoa_common_area_requires_approval',
 ]);
 
-const NON_LEAD_VOICEMAIL_NATURES = new Set([
+const NON_OFFER_NATURES = new Set([
+  'billing_question',
   'billing_or_payment',
   'billing_or_account',
   'vendor_or_partner',
@@ -74,6 +77,7 @@ const NON_LEAD_VOICEMAIL_NATURES = new Set([
   'wrong_number',
   'job_applicant',
   'cancellation_request',
+  'internal_or_staff',
 ]);
 
 const REQUESTED_STATUSES = new Set(['requested', 'offered', 'ambiguous']);
@@ -123,31 +127,60 @@ function isCommercialCall(extraction, flags, isCommercial) {
 }
 
 function isSmsSuppressed(extraction, flags) {
-  const consent = (extraction && extraction.consent) || {};
-  const caller = (extraction && extraction.caller) || {};
-  if (consent.sms_declined === true || consent.do_not_contact_request === true) return true;
-  if (caller.ani_cannot_text === true || caller.caller_id_disclaimed === true) return true;
+  if (extraction && typeof extraction === 'object') {
+    const consent = extraction.consent || {};
+    const caller = extraction.caller || {};
+    // Fail closed when extracted call lacks an explicit boolean sms_declined verdict
+    // (mirrors call-booking-link-text.js sms_refusal_unrecorded guard).
+    if (typeof consent.sms_declined !== 'boolean') return true;
+    if (consent.sms_declined === true || consent.do_not_contact_request === true) return true;
+    if (caller.ani_cannot_text === true || caller.caller_id_disclaimed === true) return true;
+  }
   return [...SMS_SUPPRESSION_FLAGS].some((f) => flags.all.has(f));
 }
 
-function isLeadVoicemail(extraction) {
-  if (!extraction || !extraction.meta || extraction.meta.is_voicemail !== true) return false;
-  const nature = String(extraction.call_nature || '').trim().toLowerCase();
-  if (NON_LEAD_VOICEMAIL_NATURES.has(nature)) return false;
-  const sr = extraction.service_request || {};
-  const sched = extraction.scheduling || {};
-  const intent = String(sr.service_intent || '').trim().toLowerCase();
-  const hasRealServiceAsk = LEAD_VOICEMAIL_INTENTS.has(intent)
-    || Boolean(sr.specific_service_name)
-    || (sr.primary_service_category && !['other', 'unknown', 'none'].includes(String(sr.primary_service_category).toLowerCase()));
-  return hasRealServiceAsk && (LEAD_VOICEMAIL_INTENTS.has(intent) || sched.status === 'requested' || sr.quote_requested === true);
+function isInboundDirection(call) {
+  if (!call || !call.direction) return true;
+  return String(call.direction).trim().toLowerCase() === 'inbound';
 }
 
-// Reuses missed-call-bell's canonical missedCallShapeEligible (with unknownCallers=true)
-// so ringing calls, short hangups, robocall/spam markers, and voicemail-in-progress are excluded.
-function isTerminalMissedInbound(call) {
+const lowerStr = (v) => String(v || '').trim().toLowerCase();
+
+function hasServiceRequestAsk(sr) {
+  const intent = lowerStr(sr.service_intent);
+  const cat = lowerStr(sr.primary_service_category);
+  return LEAD_VOICEMAIL_INTENTS.has(intent)
+    || Boolean(sr.specific_service_name)
+    || (Boolean(cat) && !['other', 'unknown', 'none'].includes(cat));
+}
+
+function isLeadVoicemail(extraction, call) {
+  if (!extraction?.meta?.is_voicemail || !isInboundDirection(call)) return false;
+  if (NON_OFFER_NATURES.has(lowerStr(extraction.call_nature))) return false;
+  const sr = extraction.service_request || {};
+  const intent = lowerStr(sr.service_intent);
+  if (NON_OFFER_INTENTS.has(intent) || !hasServiceRequestAsk(sr)) return false;
+  return LEAD_VOICEMAIL_INTENTS.has(intent)
+    || extraction.scheduling?.status === 'requested'
+    || sr.quote_requested === true;
+}
+
+// Reuses missed-call-bell's canonical TERMINAL_STATUSES, VOICEMAIL_GRACE_MS, and
+// missedCallShapeEligible (with unknownCallers=true) so ringing/in-progress calls,
+// short hangups, robocall/spam markers, and fresh voicemails before grace are excluded.
+function isTerminalMissedInbound(call, now = null) {
   if (!call || typeof call !== 'object') return false;
-  return missedCallShapeEligible(call, { unknownCallers: true }) === true;
+  if (!TERMINAL_STATUS_SET.has(String(call.status || '').trim().toLowerCase())) return false;
+  if (missedCallShapeEligible(call, { unknownCallers: true }) !== true) return false;
+  const stampRaw = call.updated_at || call.created_at;
+  if (stampRaw) {
+    const stampMs = new Date(stampRaw).getTime();
+    const nowMs = now ? new Date(now).getTime() : Date.now();
+    if (!Number.isNaN(stampMs) && !Number.isNaN(nowMs) && (nowMs - stampMs) < VOICEMAIL_GRACE_MS) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function onlyAddressBlockersRemain(blockers, addressValidation) {
@@ -203,28 +236,30 @@ function isHardNoAction(extraction, flags, addressValidation) {
   );
 }
 
-function classifyCommercialUnconfirmed(schedStatus, req, extraction) {
-  if (REQUESTED_STATUSES.has(schedStatus) || req.quote_promised === true || isLeadVoicemail(extraction)) {
+function classifyCommercialUnconfirmed(schedStatus, req, extraction, call) {
+  if (REQUESTED_STATUSES.has(schedStatus) || req.quote_promised === true || isLeadVoicemail(extraction, call)) {
     return result(TIERS.RESCUE_STAFF, 'commercial_confirm_required', NEXT_ACTIONS.STAFF_RESCUE_PUSH, { missingFact: 'commercial_approval', rescueMinutes: 3 });
   }
   return result(TIERS.NO_ACTION, 'non_booking_call', NEXT_ACTIONS.NONE);
 }
 
-function classifyUnconfirmedOpportunity({ extraction, flags, commercial, hasOpenEstimate, hasOpenDraftEstimate, smsSuppressed }) {
+function classifyUnconfirmedOpportunity({ call, extraction, flags, commercial, hasOpenEstimate, hasOpenDraftEstimate, smsSuppressed }) {
   if (flags.all.has('caller_not_authorized') && hasOpenDraftEstimate === true) {
     return result(TIERS.RESCUE_STAFF, 'third_party_draft_quote', NEXT_ACTIONS.STAFF_RESCUE_PUSH, {
       missingFact: 'authorization', rescueMinutes: 3,
     });
   }
-  const schedStatus = String((extraction.scheduling && extraction.scheduling.status) || '').trim().toLowerCase();
+  const schedStatus = lowerStr(extraction.scheduling?.status);
   const req = extraction.service_request || {};
-  if (commercial) return classifyCommercialUnconfirmed(schedStatus, req, extraction);
-  if (smsSuppressed) return result(TIERS.NO_ACTION, 'sms_suppressed', NEXT_ACTIONS.NONE);
-  if (isLeadVoicemail(extraction)) {
-    return result(TIERS.WIDE_NET_OFFER, 'missed_call_or_lead_voicemail', NEXT_ACTIONS.INSTANT_MISSED_CALL_REPLY, { missingFact: 'time' });
-  }
-  if (NON_OFFER_INTENTS.has(String(req.service_intent || '').trim().toLowerCase())) {
+  if (commercial) return classifyCommercialUnconfirmed(schedStatus, req, extraction, call);
+  if (NON_OFFER_NATURES.has(lowerStr(extraction.call_nature)) || NON_OFFER_INTENTS.has(lowerStr(req.service_intent))) {
     return result(TIERS.NO_ACTION, 'non_booking_call', NEXT_ACTIONS.NONE);
+  }
+  if (smsSuppressed) return result(TIERS.NO_ACTION, 'sms_suppressed', NEXT_ACTIONS.NONE);
+  if (extraction.meta?.is_voicemail === true) {
+    return isLeadVoicemail(extraction, call)
+      ? result(TIERS.WIDE_NET_OFFER, 'missed_call_or_lead_voicemail', NEXT_ACTIONS.INSTANT_MISSED_CALL_REPLY, { missingFact: 'time' })
+      : result(TIERS.NO_ACTION, 'non_lead_or_outbound_voicemail', NEXT_ACTIONS.NONE);
   }
   if (REQUESTED_STATUSES.has(schedStatus)) {
     return result(TIERS.WIDE_NET_OFFER, 'unbooked_requested_slots', NEXT_ACTIONS.OFFER_TWO_SLOTS, { missingFact: 'time' });
@@ -237,7 +272,7 @@ function classifyUnconfirmedOpportunity({ extraction, flags, commercial, hasOpen
 
 function classifyCallBookingPolicy(input) {
   const ctx = input || {};
-  const { call, extraction, routingResult, addressValidation, hasOpenEstimate, hasOpenDraftEstimate, isCommercial, hasScheduledVisit } = ctx;
+  const { call, extraction, routingResult, addressValidation, hasOpenEstimate, hasOpenDraftEstimate, isCommercial, hasScheduledVisit, now } = ctx;
   const flags = collectFlags(extraction, routingResult);
   if (isHardNoAction(extraction, flags, addressValidation)) {
     return result(TIERS.NO_ACTION, 'spam_or_dnc_or_out_of_area', NEXT_ACTIONS.NONE);
@@ -247,7 +282,7 @@ function classifyCallBookingPolicy(input) {
   }
   const smsSuppressed = isSmsSuppressed(extraction, flags);
   if (!extraction || typeof extraction !== 'object') {
-    return !smsSuppressed && isTerminalMissedInbound(call)
+    return !smsSuppressed && isTerminalMissedInbound(call, now)
       ? result(TIERS.WIDE_NET_OFFER, 'missed_call_or_lead_voicemail', NEXT_ACTIONS.INSTANT_MISSED_CALL_REPLY, { missingFact: 'time' })
       : result(TIERS.NO_ACTION, 'no_extraction', NEXT_ACTIONS.NONE);
   }
@@ -256,7 +291,7 @@ function classifyCallBookingPolicy(input) {
   if (schedStatus === 'confirmed') {
     return classifyConfirmedCall({ extraction, routingResult, addressValidation, flags, commercial, smsSuppressed });
   }
-  return classifyUnconfirmedOpportunity({ extraction, flags, commercial, hasOpenEstimate, hasOpenDraftEstimate, smsSuppressed });
+  return classifyUnconfirmedOpportunity({ call, extraction, flags, commercial, hasOpenEstimate, hasOpenDraftEstimate, smsSuppressed });
 }
 
 module.exports = {
