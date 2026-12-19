@@ -27,8 +27,7 @@ const ALLOWED_META_FLAGS = Object.freeze([
 
 const NOT_HELD_PARTNER_LEAD_ESTIMATE_SQL = `NOT EXISTS (
   SELECT 1 FROM leads l
-  WHERE l.deleted_at IS NULL
-    AND (l.referral_partner_id IS NOT NULL OR l.partner_comms_hold = true)
+  WHERE (l.referral_partner_id IS NOT NULL OR l.partner_comms_hold = true)
     AND (l.partner_referral_meta->'direct_homeowner_opt_in') IS DISTINCT FROM 'true'::jsonb
     AND (
       l.estimate_id = estimates.id
@@ -96,38 +95,73 @@ function collectNormalized(single, list, fn) {
   return [...new Set(vals.map(fn).filter(Boolean))];
 }
 
-function extractHoldIdentifiers({ leadId, estimateId, customerId, phone, phones, email, emails } = {}) {
+function extractHoldIdentifiers({ leadId, leadIds, estimateId, estimateIds, customerId, customerIds, phone, phones, email, emails } = {}) {
   return {
-    leadUuid: validUuid(leadId),
-    estUuid: validUuid(estimateId),
-    custUuid: validUuid(customerId),
+    leadUuids: collectNormalized(leadId, leadIds, validUuid),
+    estUuids: collectNormalized(estimateId, estimateIds, validUuid),
+    custUuids: collectNormalized(customerId, customerIds, validUuid),
     phones10: collectNormalized(phone, phones, last10Digits),
     normEmails: collectNormalized(email, emails, cleanEmail),
   };
 }
 
+function mergeUnique(arr, val) {
+  if (val && !arr.includes(val)) arr.push(val);
+}
+
+async function enrichLinkedIdentifiers(conn, ids) {
+  if (ids.leadUuids.length) {
+    const leadRow = await conn('leads').whereIn('id', ids.leadUuids).first('phone', 'email', 'customer_id', 'estimate_id');
+    if (leadRow) {
+      mergeUnique(ids.phones10, last10Digits(leadRow.phone));
+      mergeUnique(ids.normEmails, cleanEmail(leadRow.email));
+      mergeUnique(ids.custUuids, validUuid(leadRow.customer_id));
+      mergeUnique(ids.estUuids, validUuid(leadRow.estimate_id));
+    }
+  }
+  if (ids.estUuids.length) {
+    const estRow = await conn('estimates').whereIn('id', ids.estUuids).first('customer_id', 'customer_phone', 'customer_email', 'estimate_data');
+    if (estRow) {
+      const estMeta = parsePartnerReferralMeta(estRow.estimate_data);
+      mergeUnique(ids.leadUuids, validUuid(estMeta?.lead_id));
+      mergeUnique(ids.custUuids, validUuid(estRow.customer_id));
+      mergeUnique(ids.phones10, last10Digits(estRow.customer_phone));
+      mergeUnique(ids.normEmails, cleanEmail(estRow.customer_email));
+    }
+  }
+  if (ids.custUuids.length && !ids.phones10.length) {
+    const custRow = await conn('customers').whereIn('id', ids.custUuids).first('phone', 'email');
+    if (custRow) {
+      mergeUnique(ids.phones10, last10Digits(custRow.phone));
+      mergeUnique(ids.normEmails, cleanEmail(custRow.email));
+    }
+  }
+}
+
 /**
- * Checks whether any non-deleted matching lead is a partner-referred lead without
- * strict boolean direct_homeowner_opt_in === true.
+ * Checks whether any matching lead (including soft-deleted leads, so removing a
+ * referral from the pipeline never releases queued automated outreach without
+ * homeowner consent) is a partner-referred lead without strict boolean
+ * direct_homeowner_opt_in === true.
  * Returns `{ held: boolean, unavailable: boolean }`.
  * Fails CLOSED (`{ held: true, unavailable: true }`) on DB error so callers can
  * refuse dispatch while deferring retryable sequences rather than cancelling them.
  */
-async function checkPartnerReferralCommsHold(conn, identifiers = {}) {
+async function checkPartnerReferralCommsHold(conn, identifiers = {}, { resolveLinked = false } = {}) {
   const ids = extractHoldIdentifiers(identifiers);
-  if (!ids.leadUuid && !ids.estUuid && !ids.custUuid && !ids.phones10.length && !ids.normEmails.length) {
+  if (!ids.leadUuids.length && !ids.estUuids.length && !ids.custUuids.length && !ids.phones10.length && !ids.normEmails.length) {
     return { held: false, unavailable: false };
   }
   if (!conn) return { held: true, unavailable: true };
   try {
+    if (resolveLinked) await enrichLinkedIdentifiers(conn, ids);
     const row = await conn('leads')
-      .whereNull('deleted_at')
       .where((qb) => qb.whereNotNull('referral_partner_id').orWhere('partner_comms_hold', true))
       .whereRaw("(partner_referral_meta->'direct_homeowner_opt_in') IS DISTINCT FROM 'true'::jsonb")
       .where((qb) => {
-        if (ids.leadUuid) qb.orWhere('id', ids.leadUuid);
-        if (ids.estUuid) qb.orWhere('estimate_id', ids.estUuid);
-        if (ids.custUuid) qb.orWhere('customer_id', ids.custUuid);
+        for (const id of ids.leadUuids) qb.orWhere('id', id);
+        for (const estId of ids.estUuids) qb.orWhere('estimate_id', estId);
+        for (const custId of ids.custUuids) qb.orWhere('customer_id', custId);
         for (const p of ids.phones10) {
           qb.orWhereRaw("RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [p]);
         }
@@ -143,8 +177,8 @@ async function checkPartnerReferralCommsHold(conn, identifiers = {}) {
   }
 }
 
-async function hasHeldPartnerReferralLead(conn, identifiers = {}) {
-  const verdict = await checkPartnerReferralCommsHold(conn, identifiers);
+async function hasHeldPartnerReferralLead(conn, identifiers = {}, opts = {}) {
+  const verdict = await checkPartnerReferralCommsHold(conn, identifiers, opts);
   return verdict.held;
 }
 
@@ -177,17 +211,20 @@ async function hasHeldPartnerReferralForEnrollment(conn, { templateKey, leadId, 
     customerId: customer?.id,
     phone: customer?.phone,
     email: normalizedEmail,
-  });
+  }, { resolveLinked: true });
 }
 
 module.exports = {
   ALLOWED_META_FLAGS,
   NOT_HELD_PARTNER_LEAD_ESTIMATE_SQL,
+  last10Digits,
+  cleanEmail,
   parsePartnerReferralMeta,
   sanitizePartnerReferralMeta,
   isPartnerReferralCommsHeld,
   checkPartnerReferralCommsHold,
   hasHeldPartnerReferralLead,
+  estimateHoldIdentifiers,
   checkPartnerReferralHoldForEstimate,
   hasHeldPartnerReferralForEstimate,
   hasHeldPartnerReferralForEnrollment,

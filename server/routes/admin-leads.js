@@ -1498,6 +1498,27 @@ router.put('/:id', async (req, res, next) => {
       if (updates.email !== undefined && updates.email !== currentEmailKey) {
         updates.email_confirmed_at = new Date();
       }
+      // If a partner-referred/held lead's contact identity changes under the row lock
+      // without fresh direct_homeowner_opt_in === true on this request, revoke any
+      // carried-over consent so the replacement recipient never inherits permission.
+      const partnerLeadHeld = Boolean(
+        updates.referral_partner_id || updates.partner_comms_hold || current.referral_partner_id || current.partner_comms_hold,
+      );
+      if (partnerLeadHeld) {
+        const { last10Digits, parsePartnerReferralMeta } = require('../services/partner-referral-comms-hold');
+        const phoneChanged = updates.phone !== undefined && last10Digits(updates.phone) !== last10Digits(current.phone);
+        const emailChanged = updates.email !== undefined && (String(updates.email || '').trim().toLowerCase() || null) !== currentEmailKey;
+        const customerChanged = updates.customer_id !== undefined && String(updates.customer_id || '') !== String(current.customer_id || '');
+        const explicitFreshOptIn = req.body.partner_referral_meta && req.body.partner_referral_meta.direct_homeowner_opt_in === true;
+        if ((phoneChanged || emailChanged || customerChanged) && !explicitFreshOptIn) {
+          const nextMeta = { ...(parsePartnerReferralMeta(updates.partner_referral_meta !== undefined ? updates.partner_referral_meta : current.partner_referral_meta) || {}) };
+          if (nextMeta.direct_homeowner_opt_in === true) {
+            nextMeta.direct_homeowner_opt_in = false;
+            updates.partner_referral_meta = JSON.stringify(nextMeta);
+            updates.partner_comms_hold = true;
+          }
+        }
+      }
       const statusChanged = updates.status && updates.status !== current.status;
       // Match booking/conversion semantics: first win owns the timestamp.
       // Reopening and retrying a manual win never re-dates earned revenue.

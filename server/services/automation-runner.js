@@ -352,8 +352,8 @@ async function checkPartnerReferralForDelivery(enrollment, recipient) {
     leadId: meta.lead_id || null,
     estimateId: meta.estimate_id || null,
     customerId: enrollment ? enrollment.customer_id : null,
-    email: recipient || (enrollment ? enrollment.email : null),
-  });
+    emails: [recipient, enrollment ? enrollment.email : null],
+  }, { resolveLinked: true });
 }
 
 // The new_lead drip's later steps (GATE_NEW_LEAD_DRIP_STEPS + GATE_NEW_LEAD_DRIP_EXTENDED), read at delivery:
@@ -629,7 +629,8 @@ async function enrollCustomer({ templateKey, customer, dbh = db, commsLockMode =
   if (!steps.length) return { enrolled: false, reason: 'no steps' };
 
   const leadId = await enrollmentLeadIdFor({ templateKey, customer, normalizedEmail, context });
-  if (await hasHeldPartnerReferralForEnrollment(dbh, { templateKey, leadId, customer, normalizedEmail })) {
+  const estimateId = context.estimateId ? String(context.estimateId) : null;
+  if (await hasHeldPartnerReferralForEnrollment(dbh, { templateKey, leadId, estimateId, customer, normalizedEmail })) {
     return { enrolled: false, reason: 'partner_referral_comms_hold' };
   }
   // Whose address this enrollment mails, when the enqueue resolved it to an
@@ -637,9 +638,6 @@ async function enrollCustomer({ templateKey, customer, dbh = db, commsLockMode =
   // role): the step's dispatch-time contact recheck reads it back (codex
   // #6363 r10 P1). Absent for the holder's and third-party addresses.
   const recipientRole = require('./customer-contact').isServiceContactRole(context.recipientRole) ? String(context.recipientRole) : null;
-  // The estimate whose send enrolled this episode (estimate_sent): the
-  // delivery check reads it back (estimateAcceptedForFollowUp).
-  const estimateId = context.estimateId ? String(context.estimateId) : null;
 
   // Customer-linked enrollment mutations serialize with a concurrent
   // merge-undo (r21): the undo's active-enrollment absence probe runs
@@ -1142,9 +1140,26 @@ async function stepRecipientAfterContactOptOut(enrollment, step, testRecipient) 
 // step rides the billing authority's own boundary check instead.
 const CONTACT_RECIPIENT_CHANGED = 'CONTACT_RECIPIENT_CHANGED';
 const RETRY_STOPPED = 'CALL_SPELLING_RETRY_STOPPED';
-function contactRecipientBoundaryCheck(enrollment, recipient, testRecipient) {
-  if (testRecipient || !enrollment.customer_id) return null;
+const PARTNER_HOLD_BLOCKED = 'PARTNER_REFERRAL_COMMS_HOLD';
+const PARTNER_HOLD_UNAVAILABLE = 'PARTNER_REFERRAL_HOLD_UNAVAILABLE';
+function contactRecipientBoundaryCheck(enrollment, recipient, testRecipient, templateKey = null) {
+  const needsPartnerCheck = !testRecipient && (templateKey === 'new_lead' || templateKey === 'estimate_sent');
+  if (testRecipient || (!enrollment.customer_id && !needsPartnerCheck)) return null;
   return async () => {
+    if (needsPartnerCheck) {
+      const partnerHold = await checkPartnerReferralForDelivery(enrollment, recipient);
+      if (partnerHold.unavailable) {
+        throw Object.assign(new Error('Partner referral consent check unavailable at provider boundary'), {
+          code: PARTNER_HOLD_UNAVAILABLE, providerBoundaryBlocked: true,
+        });
+      }
+      if (partnerHold.held) {
+        throw Object.assign(new Error('Partner-referred lead requires direct homeowner opt-in before automated email'), {
+          code: PARTNER_HOLD_BLOCKED, providerBoundaryBlocked: true,
+        });
+      }
+    }
+    if (!enrollment.customer_id) return { ok: true };
     // The retry verdict again at the true provider boundary (a gate unset, a claim settled, an email changed by hand, or an
     // address claimed while the request was prepared).
     const retryVerdict = await retryStopVerdict(enrollment, recipient);
@@ -1168,10 +1183,25 @@ function contactRecipientBoundaryCheck(enrollment, recipient, testRecipient) {
 // sent nothing: its queued row goes and the step stays due — the next tick
 // re-resolves it (the holder, or a blocked send when the holder has no
 // address). Every other failure is the caller's as before.
-async function dispatchUnderContactBoundary({ dispatch, enrollment, step, recipient, testRecipient, sendId }) {
+async function dispatchUnderContactBoundary({ dispatch, enrollment, templateKey = null, step, recipient, testRecipient, sendId }) {
   try {
-    return await dispatch(contactRecipientBoundaryCheck(enrollment, recipient, testRecipient));
+    return await dispatch(contactRecipientBoundaryCheck(enrollment, recipient, testRecipient, templateKey));
   } catch (err) {
+    if (err.code === PARTNER_HOLD_UNAVAILABLE) {
+      return deferPaymentFailedForHold({
+        enrollment,
+        sendId,
+        reason: 'Partner referral consent check unavailable; email deferred',
+      });
+    }
+    if (err.code === PARTNER_HOLD_BLOCKED) {
+      return blockSendAndCancelEnrollment({
+        enrollment,
+        sendId,
+        reason: 'Partner-referred lead requires direct homeowner opt-in before automated email',
+        cancelReason: `${templateKey || 'automation'}_partner_referral_hold`,
+      });
+    }
     if (err.code === RETRY_STOPPED) {
       const stopped = await blockStoppedRetry({ enrollment, sendId, recipient, verdict: err.retryVerdict });
       if (stopped) return stopped;
@@ -1465,7 +1495,7 @@ async function sendStepLocked(enrollment, { testRecipient } = {}) {
     await markRetryDispatching(sendRow);
     const res = billingSend
       ? await sendPaymentFailedThroughBillingAuthority({ enrollment, template, recipient, sendId: sendRow.id, dispatch })
-      : await dispatchUnderContactBoundary({ dispatch, enrollment, step, recipient, testRecipient, sendId: sendRow.id });
+      : await dispatchUnderContactBoundary({ dispatch, enrollment, templateKey: template.key, step, recipient, testRecipient, sendId: sendRow.id });
     if (res?.sent === false) return res;
     handoff.accepted = res;
 
@@ -1673,5 +1703,5 @@ module.exports = {
   memberlessNudgeDecision,
   nudgeBody,
   nudgePreviewLine,
-  _private: { automationDeliveryBlock },
+  _private: { automationDeliveryBlock, dispatchUnderContactBoundary },
 };

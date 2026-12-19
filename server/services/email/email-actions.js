@@ -2317,6 +2317,15 @@ async function resolveLeadAutoSendPermission({ email, tone, extracted, classific
   if (!base.eligible) return base;
   const leadCheck = await checkLeadOpenForFirstTouch(effectiveLeadId, email);
   if (!leadCheck.ok) return { eligible: false, reason: leadCheck.reason };
+  const { hasHeldPartnerReferralLead } = require('../partner-referral-comms-hold');
+  if (await hasHeldPartnerReferralLead(db, {
+    leadId: effectiveLeadId,
+    customerId: leadCheck.customerId,
+    phones: [extracted?.phone, email?.extracted_data?.phone],
+    email: email?.from_address,
+  })) {
+    return { eligible: false, reason: 'partner_referral_comms_hold' };
+  }
   const dripCheck = await hasNewLeadDripAlreadySent({
     effectiveLeadId,
     leadCustomerId: leadCheck.customerId,

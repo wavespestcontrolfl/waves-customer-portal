@@ -19,6 +19,7 @@ const { sendCustomerMessage } = require('../services/messaging/send-customer-mes
 const {
   sanitizePartnerReferralMeta,
   isPartnerReferralCommsHeld,
+  checkPartnerReferralCommsHold,
   hasHeldPartnerReferralLead,
 } = require('../services/partner-referral-comms-hold');
 const { newLeadDripStop } = require('../services/new-lead-drip-stops');
@@ -35,7 +36,7 @@ function makeChain(firstRow = null, updateRows = [1]) {
     if (typeof args[0] === 'function') args[0].call(q, q);
     return q;
   };
-  ['where', 'orWhere', 'andWhere', 'whereNull', 'whereNotNull', 'whereIn', 'whereNotIn', 'whereRaw', 'orWhereRaw', 'orderBy', 'limit', 'forUpdate', 'leftJoin', 'join', 'whereNot']
+  ['where', 'orWhere', 'andWhere', 'whereNull', 'whereNotNull', 'orWhereNull', 'orWhereNotNull', 'whereIn', 'orWhereIn', 'whereNotIn', 'whereRaw', 'orWhereRaw', 'orderBy', 'limit', 'forUpdate', 'leftJoin', 'join', 'whereNot']
     .forEach((m) => { q[m] = jest.fn(chain); });
   q.first = jest.fn(async () => firstRow);
   q.select = jest.fn(async () => (firstRow ? (Array.isArray(firstRow) ? firstRow : [firstRow]) : []));
@@ -330,5 +331,78 @@ describe('PR 3: Partner referral hard automated-comms hold (TCPA & consent guard
       'test@example.com',
       now,
     )).toBeNull();
+  });
+
+  test('soft-deleted partner lead stays held, resolveLinked catches duplicate-lead phone/estimate links, and autoTextHoldReason blocks text-backs', async () => {
+    // 1. NOT_HELD_PARTNER_LEAD_ESTIMATE_SQL does not filter out soft-deleted leads
+    const { NOT_HELD_PARTNER_LEAD_ESTIMATE_SQL } = require('../services/partner-referral-comms-hold');
+    expect(NOT_HELD_PARTNER_LEAD_ESTIMATE_SQL).not.toContain('deleted_at IS NULL');
+
+    // 2. resolveLinked enriches estimate_data.lead_id + lead phone and blocks matching partner hold
+    const seenTables = [];
+    let leadQueryCount = 0;
+    const linkedConn = jest.fn((table) => {
+      seenTables.push(table);
+      if (table === 'estimates') {
+        return makeChain({
+          customer_id: null,
+          customer_phone: '(941) 555-0188',
+          customer_email: 'other@example.com',
+          estimate_data: { lead_id: '11111111-1111-4111-8111-111111111111' },
+        });
+      }
+      if (table === 'leads') {
+        leadQueryCount += 1;
+        if (leadQueryCount === 1) {
+          return makeChain({ id: '11111111-1111-4111-8111-111111111111', referral_partner_id: 7, partner_comms_hold: true, partner_referral_meta: null });
+        }
+      }
+      return makeChain(null);
+    });
+    const resolved = await checkPartnerReferralCommsHold(
+      linkedConn,
+      { estimateId: '33333333-3333-4333-8333-333333333333' },
+      { resolveLinked: true },
+    );
+    expect(resolved).toEqual({ held: true, unavailable: false });
+    expect(seenTables).toContain('estimates');
+
+    // 3. autoTextHoldReason blocks missed-call and voicemail text-backs for held partner leads
+    const { autoTextHoldReason } = require('../services/messaging/auto-text-holds');
+    let autoTextCall = 0;
+    const autoTextDbi = jest.fn((table) => {
+      autoTextCall += 1;
+      // Calls 1-3: quoteLead (leads as l), quotedEstimate (estimates), assignedLead (leads) -> null;
+      // Call 4: partner hold check (leads) -> held partner row
+      if (autoTextCall === 4 && table === 'leads') {
+        return makeChain({ id: 'lead-mt', referral_partner_id: 2, partner_comms_hold: true, partner_referral_meta: null });
+      }
+      return makeChain(null);
+    });
+    const holdReason = await autoTextHoldReason('(941) 555-0188', { dbi: autoTextDbi });
+    expect(holdReason).toBe('partner_referral_comms_hold');
+  });
+
+  test('automation-runner SendGrid boundary check enforces partner hold for customerless new_lead enrollments', async () => {
+    db.mockImplementation((table) => {
+      if (table === 'leads') {
+        return makeChain({ id: 'lead-boundary', referral_partner_id: 8, partner_comms_hold: true, partner_referral_meta: null });
+      }
+      return makeChain(null);
+    });
+    const res = await runnerPrivate.dispatchUnderContactBoundary({
+      dispatch: async (boundaryCheck) => {
+        expect(typeof boundaryCheck).toBe('function');
+        await boundaryCheck();
+        return { messageId: 'should-never-send' };
+      },
+      enrollment: { id: 'enr-b1', customer_id: null, email: 'homeowner@example.com', metadata: {} },
+      templateKey: 'new_lead',
+      step: { id: 'step-0', step_order: 0 },
+      recipient: 'homeowner@example.com',
+      testRecipient: null,
+      sendId: 'send-b1',
+    });
+    expect(res).toMatchObject({ sent: false });
   });
 });

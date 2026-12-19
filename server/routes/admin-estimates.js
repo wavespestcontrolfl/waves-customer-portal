@@ -1656,7 +1656,7 @@ function normalizeSendCcList(cc, toEmail) {
 
 // Updated-estimate email: send template estimate.updated_delivery, or the SMTP copy that says "updated".
 // The caller sets it only when that template can send, or from the review.
-async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey, attachments = [], pdf, serviceGuideSnapshot = null, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, updated = false, yardFinding, noVisitLine, cc }) {
+async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey, attachments = [], pdf, serviceGuideSnapshot = null, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, updated = false, yardFinding, noVisitLine, cc, autoSend = false }) {
   const ccField = ccSpread(normalizeSendCcList(cc, estimate.customer_email));
   const provider = sendgrid.isConfigured() ? 'sendgrid' : 'smtp';
   const templateKey = deliveryTemplateKey(proposalMode, updated, yardFinding);
@@ -1669,13 +1669,28 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
     try { freshRow = await (database || db)('estimates').where({ id: estimate.id }).first(); } catch (err) { throw Object.assign(new Error(err.message), { providerBoundaryCheckFailed: true }); }
     if (!freshRow || !serviceGuideInputsMatch(freshRow, serviceGuideSnapshot)) throw Object.assign(new Error(REVIEW_STALE_MESSAGE), { providerBoundaryBlocked: true });
   };
+  const assertAutoSendPartnerConsent = async (database) => {
+    if (!autoSend) return;
+    const held = await require('../services/partner-referral-comms-hold').hasHeldPartnerReferralForEstimate(database || db, estimate);
+    if (held) {
+      throw Object.assign(new Error('Partner-referred lead requires direct homeowner opt-in before automated estimate email'), {
+        providerBoundaryBlocked: true,
+        code: 'PARTNER_REFERRAL_COMMS_HOLD',
+      });
+    }
+  };
   const baseHandoff = pdfPieces.templateOptions.withProviderHandoff;
-  const templateFenceOptions = fieldFindingPub.wrapYardFindingEmailFence(serviceGuideSnapshot ? {
+  const wrappedBase = (serviceGuideSnapshot || autoSend) ? {
     withProviderHandoff: (dispatch) => {
-      const wrapped = (database, baseCheck) => dispatch(database, async () => { if (baseCheck) await baseCheck(); await assertServiceGuideSnapshot(database); });
+      const wrapped = (database, baseCheck) => dispatch(database, async () => {
+        if (baseCheck) await baseCheck();
+        await assertServiceGuideSnapshot(database);
+        await assertAutoSendPartnerConsent(database);
+      });
       return baseHandoff ? baseHandoff(wrapped) : wrapped(db, null);
     },
-  } : pdfPieces.templateOptions, { estimate, yardFinding });
+  } : pdfPieces.templateOptions;
+  const templateFenceOptions = fieldFindingPub.wrapYardFindingEmailFence(wrappedBase, { estimate, yardFinding });
   if (reviewedProvider && reviewedProvider !== provider) return { ok: false, error: 'The reviewed email provider changed. Review the message again before sending.' };
   if (reviewedProvider === 'smtp') {
     const content = estimateSmtpContent({ firstName, viewUrl: `https://portal.wavespestcontrol.com/estimate/${estimate.token}`, proposalMode, updated: isUpdated });
@@ -1761,6 +1776,9 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
     const verdict = await annualHandoffGuard({ db, estimateIds: [estimate.id, ...(estimateIds || [])] })();
     if (verdict.blocked) {
       return { ok: false, blocked: true, error: 'annual_offer_withheld', providerAttempted: false, provider: 'smtp_fallback' };
+    }
+    if (autoSend && await require('../services/partner-referral-comms-hold').hasHeldPartnerReferralForEstimate(db, estimate)) {
+      return { ok: false, blocked: true, error: 'partner_referral_comms_hold', providerAttempted: false, provider: 'smtp_fallback' };
     }
   } catch (err) {
     return { ok: false, providerAttempted: false, error: err.message, provider: 'smtp_fallback' };
@@ -4072,52 +4090,72 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
               throw new Error('invalidated_before_delivery');
             }
           }
-          const result = await sendCustomerMessage({
-            to: normalized,
-            body: smsBody,
-            channel: 'sms',
-            audience: estimate.customer_id ? 'customer' : 'lead',
-            purpose: 'estimate_followup',
-            customerId: estimate.customer_id || undefined,
-            estimateId: estimate.id,
-            estimateIds: deliveryEstimateIds,
-            identityTrustLevel: estimate.customer_id ? 'phone_matches_customer' : 'phone_provided_unverified',
-            consentBasis: estimate.customer_id ? undefined : {
-              status: 'transactional_allowed',
-              source: 'admin_estimate_send',
-              capturedAt: estimate.created_at || new Date().toISOString(),
-            },
-            entryPoint: 'admin_estimate_send',
-            // The app's own send of a new-home estimate (services/moving-auto-send.js)
-            // is automation, not an office click: its entry point keeps the text
-            // inside 8 AM to 8 PM ET (validators/send-window.js).
-            ...(options.movingAutoSend === true ? { entryPoint: 'moving_auto_send' } : {}),
-            // A technician's send from the phone (services/tech-estimate-send.js): its own entry point, fenced to
-            // 8 AM to 8 PM ET like the one above. A new person's consent is the technician's on-site confirmation.
-            ...(options.techEstimateSend ? {
-              entryPoint: 'tech_estimate_send',
-              ...(estimate.customer_id ? {} : { consentBasis: { status: 'transactional_allowed', source: 'tech_estimate_on_site_request', capturedAt: options.techEstimateSend.consentCapturedAt } }),
-            } : {}),
-            ...fieldFindingPub.yardFindingSmsSendOverrides(db, estimate, options.liveYardFindingGuard),
-            metadata: {
-              original_message_type: smsTemplateKey,
-            },
-          });
-          if (!result.sent) {
-            // The code tells the auto-send a text held for the morning from one refused.
-            channels.sms = { ok: false, uncertain: result.code === 'PROVIDER_FAILURE' && result.terminal !== true, ...(result.code ? { code: result.code } : {}), error: result.reason || result.code || 'SMS send blocked/failed' };
-            logger.error(`Estimate SMS failed: ${result.reason || result.code || 'unknown'}`);
+          if (options.autoSend === true && await require('../services/partner-referral-comms-hold').hasHeldPartnerReferralForEstimate(db, estimate)) {
+            channels.sms = { ok: false, blocked: true, code: 'PARTNER_REFERRAL_COMMS_HOLD', error: 'Partner-referred lead requires direct homeowner opt-in before automated estimate SMS' };
           } else {
-            // Suppression is not a provider handoff and never publishes an
-            // offer or clears a promised-estimate obligation.
-            const { isRealProviderSend } = require('../services/sms-auto-send');
-            const real = isRealProviderSend(result);
-            channels.sms = real
-              ? { ok: true, real: true, status: 'provider_accepted' }
-              : { ok: false, real: false, suppressed: true, error: result.reason || 'SMS suppressed; no provider handoff' };
-            if (channels.sms.real) {
-              if (options.leadShapeRef) options.leadShapeRef.delivered = true;
-              await stampLeadHandoffWitness(estimate, options);
+            const yardSmsOverrides = fieldFindingPub.yardFindingSmsSendOverrides(db, estimate, options.liveYardFindingGuard);
+            const existingSmsPreCheck = yardSmsOverrides.providerPreSendCheck;
+            const autoSendSmsPreCheck = options.autoSend === true
+              ? async (ctx = {}) => {
+                  if (existingSmsPreCheck) {
+                    const prev = await existingSmsPreCheck(ctx);
+                    if (prev && prev.ok === false) return prev;
+                  }
+                  const heldNow = await require('../services/partner-referral-comms-hold').hasHeldPartnerReferralForEstimate(ctx.dbi || db, estimate);
+                  if (heldNow) {
+                    return { ok: false, code: 'PARTNER_REFERRAL_COMMS_HOLD', reason: 'Partner-referred lead requires direct homeowner opt-in before automated estimate SMS' };
+                  }
+                  return { ok: true };
+                }
+              : existingSmsPreCheck;
+            const result = await sendCustomerMessage({
+              to: normalized,
+              body: smsBody,
+              channel: 'sms',
+              audience: estimate.customer_id ? 'customer' : 'lead',
+              purpose: 'estimate_followup',
+              customerId: estimate.customer_id || undefined,
+              estimateId: estimate.id,
+              estimateIds: deliveryEstimateIds,
+              identityTrustLevel: estimate.customer_id ? 'phone_matches_customer' : 'phone_provided_unverified',
+              consentBasis: estimate.customer_id ? undefined : {
+                status: 'transactional_allowed',
+                source: 'admin_estimate_send',
+                capturedAt: estimate.created_at || new Date().toISOString(),
+              },
+              entryPoint: 'admin_estimate_send',
+              // The app's own send of a new-home estimate (services/moving-auto-send.js)
+              // is automation, not an office click: its entry point keeps the text
+              // inside 8 AM to 8 PM ET (validators/send-window.js).
+              ...(options.movingAutoSend === true ? { entryPoint: 'moving_auto_send' } : {}),
+              // A technician's send from the phone (services/tech-estimate-send.js): its own entry point, fenced to
+              // 8 AM to 8 PM ET like the one above. A new person's consent is the technician's on-site confirmation.
+              ...(options.techEstimateSend ? {
+                entryPoint: 'tech_estimate_send',
+                ...(estimate.customer_id ? {} : { consentBasis: { status: 'transactional_allowed', source: 'tech_estimate_on_site_request', capturedAt: options.techEstimateSend.consentCapturedAt } }),
+              } : {}),
+              ...yardSmsOverrides,
+              ...(autoSendSmsPreCheck ? { providerPreSendCheck: autoSendSmsPreCheck } : {}),
+              metadata: {
+                original_message_type: smsTemplateKey,
+              },
+            });
+            if (!result.sent) {
+              // The code tells the auto-send a text held for the morning from one refused.
+              channels.sms = { ok: false, uncertain: result.code === 'PROVIDER_FAILURE' && result.terminal !== true, ...(result.code ? { code: result.code } : {}), error: result.reason || result.code || 'SMS send blocked/failed' };
+              logger.error(`Estimate SMS failed: ${result.reason || result.code || 'unknown'}`);
+            } else {
+              // Suppression is not a provider handoff and never publishes an
+              // offer or clears a promised-estimate obligation.
+              const { isRealProviderSend } = require('../services/sms-auto-send');
+              const real = isRealProviderSend(result);
+              channels.sms = real
+                ? { ok: true, real: true, status: 'provider_accepted' }
+                : { ok: false, real: false, suppressed: true, error: result.reason || 'SMS suppressed; no provider handoff' };
+              if (channels.sms.real) {
+                if (options.leadShapeRef) options.leadShapeRef.delivered = true;
+                await stampLeadHandoffWitness(estimate, options);
+              }
             }
           }
         } catch (e) {
@@ -4212,43 +4250,48 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           const emailUpdated = options.reviewedMessages
             ? options.reviewedMessages.email?.updated === true
             : (updatedSend && !proposalMode && (!sendgrid.isConfigured() || (await deliveryEmailLibrary(proposalMode, true)).updated));
-          const baseAttachments = pdfCopy.attachment ? [pdfCopy.attachment] : proposalAttachments;
-          const result = await sendEstimateEmail({
-            estimate: proposalMode ? freshEstimate : estimate,
-            firstName,
-            viewUrl: emailViewUrl,
-            noVisitLine: noVisit.noVisitLineForSend(options.reviewedMessages, noVisitNow),
-            idempotencyKey: options.idempotencyKey || options.emailIdempotencyKey || null,
-            attachments: [...baseAttachments, ...preBuiltServiceGuide.attachments, ...preBuiltProductDocs.attachments],
-            pdf: pdfCopy, serviceGuideSnapshot: preBuiltServiceGuide.snapshot, proposalMode,
-            versionId: options.reviewedMessages?.email?.versionId || null,
-            expectedContentHash: options.reviewedMessages?.email?.contentHash || null,
-            reviewedProvider: options.reviewedMessages?.email?.provider || null,
-            onDispatch: () => { emailDispatchStarted = true; },
-            estimateIds: deliveryEstimateIds, updated: emailUpdated,
-            yardFinding: fieldFindingPub.shouldUseYardFindingEmail(freshEstimate, { proposalMode, updated: emailUpdated, reviewedMessages: options.reviewedMessages }),
-            ...ccSpread(options.ccEmails),
-          });
-          channels.email = result.ok
-            ? {
-                ok: true,
-                providerAttempted: result.providerAttempted,
-                providerAccepted: result.providerAccepted,
-                provider: result.template || result.provider || 'email',
-                ...(result.providerAccepted === true && preBuiltProductDocs.summary.length ? { attachedProductDocs: preBuiltProductDocs.summary } : {}),
-                ...ccSpread(result.cc),
-              }
-            : { ok: false, error: result.error || 'Email send failed' };
-          pdfCopy.annotate(channels.email, result);
-          if (result.ok && result.providerAccepted) {
-            // The provider accepted the email that carried the PDF: only now is
-            // its rate review disclosure evidence (never throws).
-            await pdfCopy.recordDelivered(result);
-            if (options.leadShapeRef) options.leadShapeRef.delivered = true;
-            await stampLeadHandoffWitness(estimate, options);
-          }
-          if (proposalMode && result.ok && result.providerAccepted && proposalAttachments.length > 0) {
-            proposalPdfEmailed = true;
+          if (options.autoSend === true && await require('../services/partner-referral-comms-hold').hasHeldPartnerReferralForEstimate(db, freshEstimate)) {
+            channels.email = { ok: false, blocked: true, code: 'PARTNER_REFERRAL_COMMS_HOLD', error: 'Partner-referred lead requires direct homeowner opt-in before automated estimate email' };
+          } else {
+            const baseAttachments = pdfCopy.attachment ? [pdfCopy.attachment] : proposalAttachments;
+            const result = await sendEstimateEmail({
+              estimate: proposalMode ? freshEstimate : estimate,
+              firstName,
+              viewUrl: emailViewUrl,
+              noVisitLine: noVisit.noVisitLineForSend(options.reviewedMessages, noVisitNow),
+              idempotencyKey: options.idempotencyKey || options.emailIdempotencyKey || null,
+              attachments: [...baseAttachments, ...preBuiltServiceGuide.attachments, ...preBuiltProductDocs.attachments],
+              pdf: pdfCopy, serviceGuideSnapshot: preBuiltServiceGuide.snapshot, proposalMode,
+              versionId: options.reviewedMessages?.email?.versionId || null,
+              expectedContentHash: options.reviewedMessages?.email?.contentHash || null,
+              reviewedProvider: options.reviewedMessages?.email?.provider || null,
+              onDispatch: () => { emailDispatchStarted = true; },
+              estimateIds: deliveryEstimateIds, updated: emailUpdated,
+              yardFinding: fieldFindingPub.shouldUseYardFindingEmail(freshEstimate, { proposalMode, updated: emailUpdated, reviewedMessages: options.reviewedMessages }),
+              autoSend: options.autoSend === true,
+              ...ccSpread(options.ccEmails),
+            });
+            channels.email = result.ok
+              ? {
+                  ok: true,
+                  providerAttempted: result.providerAttempted,
+                  providerAccepted: result.providerAccepted,
+                  provider: result.template || result.provider || 'email',
+                  ...(result.providerAccepted === true && preBuiltProductDocs.summary.length ? { attachedProductDocs: preBuiltProductDocs.summary } : {}),
+                  ...ccSpread(result.cc),
+                }
+              : { ok: false, ...(result.blocked ? { blocked: true } : {}), error: result.error || 'Email send failed' };
+            pdfCopy.annotate(channels.email, result);
+            if (result.ok && result.providerAccepted) {
+              // The provider accepted the email that carried the PDF: only now is
+              // its rate review disclosure evidence (never throws).
+              await pdfCopy.recordDelivered(result);
+              if (options.leadShapeRef) options.leadShapeRef.delivered = true;
+              await stampLeadHandoffWitness(estimate, options);
+            }
+            if (proposalMode && result.ok && result.providerAccepted && proposalAttachments.length > 0) {
+              proposalPdfEmailed = true;
+            }
           }
         }
       } catch (e) {
