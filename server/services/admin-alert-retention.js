@@ -260,6 +260,8 @@ const RERING = [
     decision: 'expire: permanent per-call/per-draft 3-minute office rescue alert; auto-closes once booked, sent/voided, dismissed, or past' },
   { emitter: 'unsent-estimate-drafts', files: ['services/estimate-stuck-alert.js'], prefixes: ['unsent-estimate-drafts:'], kind: 'periodic',
     decision: 'expire, capped: daily morning digest of unsent estimate drafts aged >=24h; closes automatically once all drafts are sent, superseded, or archived' },
+  { emitter: 'outbound-comms-catcher', files: ['services/outbound-comms-catcher.js'], prefixes: ['outbound-comms-catcher:'], kind: 'periodic',
+    decision: 'expire, capped: daytime cross-channel outbound-comms defect alert (auto-after-human clash, 5m SMS burst, or customer confusion reply); 3-week trial ends 2027-01-09 ET' },
 ];
 
 const parseMeta = (metadata) => {

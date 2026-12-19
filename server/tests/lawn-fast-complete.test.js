@@ -565,7 +565,7 @@ describe('buildLawnFastContext', () => {
         process.env.GATE_LAWN_SPOT_RULES = 'true';
         const ctx = await read();
         expect(rateOf(ctx, P_LEAD)).toMatchObject({ ratePer1000: 0.085, rateUnit: 'oz' });
-        expect(rateOf(ctx, P_SURF)).toMatchObject({ ratePer1000: null, rateUnit: null });
+        expect(rateOf(ctx, P_SURF)).toMatchObject({ ratePer1000: null, rateUnit: null, concentrationPct: 0.25, carrierGalPer1000: 2 });
         expect(rateOf(ctx, P_BLIND)).toMatchObject({ ratePer1000: null, rateUnit: null });
         expect(v13ProtocolRows).toHaveBeenCalledWith({ products: [] });
       });

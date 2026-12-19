@@ -101,7 +101,12 @@ const TECH = { id: 'tech-1', name: 'Adam', fl_applicator_license: 'JB351547' };
 describe('ComplianceService.createComplianceRecords (corrected writer)', () => {
   beforeEach(() => {
     db.mockReset();
+    delete db.schema;
     db.transaction = jest.fn(async (fn) => fn(db));
+  });
+
+  afterEach(() => {
+    delete db.schema;
   });
 
   // Codex round 37 on #6135: a host row and an attached add-on's row of the SAME product are two applications.
@@ -115,6 +120,8 @@ describe('ComplianceService.createComplianceRecords (corrected writer)', () => {
       .mockReturnValueOnce(chain({ first: TECH }))
       .mockReturnValueOnce(chain({ rows: [] }))
       .mockReturnValueOnce(chain({ first: CATALOG_PRODUCT }))
+      // One cached site-address lookup shared by both rows when snapshot columns exist
+      .mockReturnValueOnce(chain({ first: { address_line1: '123 Palm Ave', city: 'Bradenton', state: 'FL', zip: '34205' } }))
       .mockReturnValueOnce(inserts[0])
       .mockReturnValueOnce(chain({ first: CATALOG_PRODUCT }))
       .mockReturnValueOnce(inserts[1]);
@@ -125,7 +132,6 @@ describe('ComplianceService.createComplianceRecords (corrected writer)', () => {
     const [hostRow, addOnRow] = inserts.map((q) => q.insert.mock.calls[0][0]);
     expect(hostRow).not.toHaveProperty('area_addon_key');
     expect(addOnRow).toMatchObject({ service_product_id: 'sp-addon', product_id: 'prod-1', area_addon_key: 'area_addon_bed_pre_emergent' });
-    delete db.schema;
   });
 
   test('the ledger identity migration widens the unique index by the add-on and never drops a tagged column on rollback (source)', () => {
@@ -340,6 +346,52 @@ describe('ComplianceService.createComplianceRecords (corrected writer)', () => {
     await ComplianceService.createComplianceRecords('rec-1');
 
     expect(insertChain.insert.mock.calls[0][0].area_treated_sqft).toBeNull();
+  });
+
+  test('never falls back quantity_unit to a rate_unit when amount_unit is absent', async () => {
+    const noAmountUnit = { ...V2_SERVICE_PRODUCT, id: 'sp-no-unit', total_amount: '2.5', amount_unit: null, rate_unit: 'fl_oz/gal' };
+    const insertChain = chain();
+    db
+      .mockReturnValueOnce(chain({ first: SERVICE_RECORD }))
+      .mockReturnValueOnce(chain({ rows: [noAmountUnit] }))
+      .mockReturnValueOnce(chain({ first: TECH }))
+      .mockReturnValueOnce(chain({ rows: [] }))
+      .mockReturnValueOnce(chain({ first: CATALOG_PRODUCT }))
+      .mockReturnValueOnce(insertChain);
+
+    await ComplianceService.createComplianceRecords('rec-1');
+
+    const row = insertChain.insert.mock.calls[0][0];
+    expect(row.quantity_applied).toBe(2.5);
+    expect(row.quantity_unit).toBeNull();
+    expect(row.rate_unit).toBe('fl_oz/gal');
+  });
+
+  test('freezes visit-time product_name_snapshot and site_address_snapshot when columns exist', async () => {
+    const srWithVisit = { ...SERVICE_RECORD, scheduled_service_id: 'svc-1' };
+    const insertChain = chain();
+    db
+      .mockReturnValueOnce(chain({ first: srWithVisit }))
+      .mockReturnValueOnce(chain({ rows: [V2_SERVICE_PRODUCT] }))
+      .mockReturnValueOnce(chain({ first: TECH }))
+      .mockReturnValueOnce(chain({ first: { property_id: 'prop-2' } }))
+      .mockReturnValueOnce(chain({ rows: [] }))
+      .mockReturnValueOnce(chain({ first: CATALOG_PRODUCT }))
+      .mockReturnValueOnce(chain({ first: { address_line1: '999 Beach Rd', address_line2: 'Unit 4B', city: 'Sarasota', state: 'FL', zip: '34231' } }))
+      .mockReturnValueOnce(insertChain);
+    db.schema = {
+      hasColumn: jest.fn(async (_t, col) => col === 'product_name_snapshot' || col === 'site_address_snapshot'),
+    };
+
+    const records = await ComplianceService.createComplianceRecords('rec-1');
+
+    expect(records).toHaveLength(1);
+    expect(insertChain.insert.mock.calls[0][0]).toMatchObject({
+      property_id: 'prop-2',
+      product_name_snapshot: 'Demand CS',
+      site_address_snapshot: '999 Beach Rd Unit 4B, Sarasota, FL, 34231',
+    });
+    delete db.schema;
   });
 });
 
@@ -676,5 +728,55 @@ describe('DACS report + CSV export surface the captured site and weather', () =>
       const [, row] = csv.split('\n');
       expect(row.endsWith(',perimeter,Partly cloudy 84F 71% RH,6,78.1,2026-06-12 1:45 PM,NNW')).toBe(true);
     });
+  });
+
+  test('getDacsReport prefers visit-time snapshots over current customer address and catalog name, skipping blanks', async () => {
+    db.mockReturnValueOnce(chain({
+      rows: [
+        {
+          ...LEDGER_ROW,
+          product_name_snapshot: 'Talak 7.9 F (Legacy)',
+          site_address_snapshot: '400 Old Gulf Dr, Bradenton, FL, 34209',
+          product_name: 'Renamed Catalog Product',
+          address_line1: '999 New Moved Ave',
+        },
+        {
+          ...LEDGER_ROW,
+          id: 'pah-2',
+          property_id: 'prop-2',
+          product_name_snapshot: '   ',
+          sp_product_name: 'Service Product Snapshot',
+          site_address_snapshot: '',
+          pah_address_line1: '200 Second Home Ln',
+          pah_address_line2: 'Suite 12',
+          pah_city: 'Sarasota',
+          pah_state: 'FL',
+          pah_zip: '34232',
+        },
+        {
+          ...LEDGER_ROW,
+          id: 'pah-deleted-prop',
+          property_id: 'prop-deleted',
+          site_address_snapshot: null,
+          pah_address_line1: null,
+          ss_address_line1: '777 Reassigned Property Rd',
+          address_line1: '123 Customer Primary Ave',
+        },
+      ],
+    }));
+
+    const report = await ComplianceService.getDacsReport('2026-01-01', '2026-12-31');
+
+    expect(report.summary.uniqueProducts).toBe(3);
+    expect(report.applications[0]).toMatchObject({
+      productName: 'Talak 7.9 F (Legacy)',
+      siteAddress: '400 Old Gulf Dr, Bradenton, FL, 34209',
+    });
+    expect(report.applications[1]).toMatchObject({
+      productName: 'Service Product Snapshot',
+      siteAddress: '200 Second Home Ln Suite 12, Sarasota, FL, 34232',
+    });
+    // Frozen property deleted without snapshot: never misattribute to reassigned visit or primary home
+    expect(report.applications[2].siteAddress).toBe('');
   });
 });

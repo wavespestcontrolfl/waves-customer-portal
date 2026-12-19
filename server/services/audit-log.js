@@ -948,6 +948,28 @@ async function auditEstimatePriceRaised({
   });
 }
 
+async function auditDispatchTechnicianAssigned({
+  actor_id = null,
+  service_id,
+  from_technician_id = null,
+  to_technician_id = null,
+  trx = null,
+}) {
+  return recordAuditEvent({
+    actor_type: actor_id ? 'admin' : 'system',
+    actor_id,
+    action: 'dispatch.technician_assigned',
+    resource_type: 'scheduled_service',
+    resource_id: service_id,
+    metadata: {
+      from_technician_id: from_technician_id || null,
+      to_technician_id: to_technician_id || null,
+    },
+    trx,
+    critical: false,
+  });
+}
+
 const SCHEDULE_BAD_PAIR_OVERRIDE_ACTION = 'schedule.bad_pair.override';
 
 /**
@@ -991,6 +1013,7 @@ module.exports = {
   auditTerminalHandoffMint,
   auditServiceDetailsPdfOpened,
   auditEstimatePriceRaised,
+  auditDispatchTechnicianAssigned,
   auditTerminalHandoffRateLimited,
   auditTerminalHandoffValidate,
   auditPaymentReconcile,
