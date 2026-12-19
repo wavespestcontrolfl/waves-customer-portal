@@ -194,6 +194,9 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
 const SCOPE_NONE_PII_TOOL_NAMES = new Set([
   'find_admin_reads',
   'find_admin_edits',
+  // Free-form owner field dev notes can reference a customer name or address.
+  'save_field_dev_note',
+  'list_field_dev_notes',
 ]);
 
 const { READ_SCOPES, WRITE_SCOPES, toolsWithScope } = require('./scope-policy');
