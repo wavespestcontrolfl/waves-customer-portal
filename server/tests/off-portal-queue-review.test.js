@@ -252,4 +252,37 @@ describe('3. Owner exception brief — dedupe, money split, and read-only safety
     expect(out.text).not.toContain('Needs Adam');
     expect(out.html).not.toContain('Needs Adam');
   });
+
+  test('pickOldestUnhandledHold chooses the oldest permanent human hold and ignores non-hold triage codes', () => {
+    const now = new Date('2026-12-19T12:00:00Z');
+    const picked = ownerBrief.pickOldestUnhandledHold({
+      triageRows: [
+        { reason_code: 'quote_promised', created_at: '2026-12-10T12:00:00Z', first_name: 'Ignored', last_name: 'Quote' },
+        { reason_code: 'cancellation_request', created_at: '2026-12-15T12:00:00Z', first_name: 'Jordan', last_name: 'Lee' },
+        { reason_code: 'commercial_requires_quote', created_at: '2026-12-17T12:00:00Z', first_name: 'Morgan', last_name: 'Ray' },
+      ],
+      unpinnedVisits: [
+        { visitId: 'v1', name: 'Casey B.', scheduledDate: '2026-12-20', createdAt: '2026-12-18T12:00:00Z' },
+      ],
+      nowDate: now,
+    });
+    expect(picked).toEqual({
+      kind: 'cancellation_request',
+      label: 'Cancellation request',
+      customer: 'Jordan L.',
+      createdAt: '2026-12-15T12:00:00Z',
+      ageLabel: '4d old',
+    });
+
+    const rendered = ownerBrief.renderOwnerExceptionSection({
+      priceSummary: { totalCount: 0, underbilledCount: 0, underbilledTotal: 0, overbilledCount: 0, overbilledTotal: 0, missingPriceCount: 0, missingPriceTotal: 0 },
+      urgentCalls: [],
+      overduePromises: [],
+      pendingPromptFixes: 0,
+      oldestHold: picked,
+    });
+    expect(rendered).not.toBeNull();
+    expect(rendered.text).toContain('Oldest unhandled hold: Cancellation request (4d old, Jordan L.).');
+    expect(rendered.html).toContain('Oldest unhandled hold:');
+  });
 });
