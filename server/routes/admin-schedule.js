@@ -546,11 +546,10 @@ async function applyTechScheduleFeedRecheck(conn, req, candidates, { enriched, b
       }),
       ...preservedBilling,
     ];
-    if (!keepNeighborhood) delete c.row.neighborhoodGateActions;
+    if (!keepNeighborhood) { delete c.row.neighborhoodGateActions; delete c.row.gateGuidance; }
     if (lostWindow) {
       c.row.lastServiceNotes = redactFreeTextAccessCodes(c.row.lastServiceNotes, knownCodes);
       c.row.lastLineServiceNotes = redactFreeTextAccessCodes(c.row.lastLineServiceNotes, knownCodes);
-      delete c.row.gateGuidance;
     }
   });
   if (droppedIds.size) {
@@ -8095,7 +8094,7 @@ router.get('/', async (req, res, next) => {
       return row;
     }));
     require('../services/visit-groups').visitSummariesForRows(enriched);
-    require('../services/community-gates').stampGateGuidance(enriched, gateGuidanceByVisit, { req, rawVisits: services });
+    require('../services/community-gates').stampGateGuidance(enriched, gateGuidanceByVisit, { req, rawVisits: services, allowPrimaryIds: techPrimaryAllowedIds });
     const visitIds = [...new Set(enriched.map((service) => service.visitId).filter(Boolean))];
     const closeouts = visitIds.length
       ? await db('visit_completion_packets').whereIn('visit_id', visitIds).select('id', 'visit_id', 'status')

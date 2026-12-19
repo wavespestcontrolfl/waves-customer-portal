@@ -224,18 +224,25 @@ postgres('community gates postgres schema, guidance, and coverage', () => {
     };
     const ctx3 = await loadDayGateContext(trx, [retargetedRow]);
     expect(ctx3.gateWaypointByVisit.has(visitId)).toBe(false);
+    expect(ctx3.neighborhoodGateByVisit.has(visitId)).toBe(false);
+    expect(ctx3.gateActionVisits.has(visitId)).toBe(false);
 
-    // Conflicting unit on destination still rejects while omitted unit on customer mirror stays compatible
+    // Inline Apt 4 matches stored Unit 4; omitted unit on mirror inherits Unit 4; Unit 9 vs unitless or Unit 4 rejects
     await trx('customer_properties').where({ id: propertyId }).update({ address_line2: 'Unit 4' });
+    const inlineApt4 = {
+      id: visitId, customer_id: customerId, property_id: propertyId, status: 'confirmed',
+      address_line1: '200 Synthetic Blvd Apt 4', address_line2: null, city: 'Bradenton', zip: '34211',
+    };
+    expect((await loadDayGateContext(trx, [inlineApt4])).gateWaypointByVisit.get(visitId)).toEqual({ lat: 27.451, lng: -82.411 });
     const sameBuildingNoUnit = {
       id: visitId, customer_id: customerId, property_id: propertyId, status: 'confirmed',
       address_line1: '200 Synthetic Blvd', address_line2: null, city: 'Bradenton', zip: '34211',
     };
-    const ctx4 = await loadDayGateContext(trx, [sameBuildingNoUnit]);
-    expect(ctx4.gateWaypointByVisit.get(visitId)).toEqual({ lat: 27.451, lng: -82.411 });
+    expect((await loadDayGateContext(trx, [sameBuildingNoUnit])).gateWaypointByVisit.get(visitId)).toEqual({ lat: 27.451, lng: -82.411 });
     const conflictingUnit = { ...sameBuildingNoUnit, address_line2: 'Unit 9' };
-    const ctx5 = await loadDayGateContext(trx, [conflictingUnit]);
-    expect(ctx5.gateWaypointByVisit.has(visitId)).toBe(false);
+    expect((await loadDayGateContext(trx, [conflictingUnit])).gateWaypointByVisit.has(visitId)).toBe(false);
+    await trx('customer_properties').where({ id: propertyId }).update({ address_line2: null });
+    expect((await loadDayGateContext(trx, [conflictingUnit])).gateWaypointByVisit.has(visitId)).toBe(false);
   });
 
   test('recheckTechWeekGateGuidance strips gateGuidance when visit is completed or reassigned before response', async () => {
