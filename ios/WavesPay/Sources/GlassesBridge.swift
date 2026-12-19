@@ -89,14 +89,19 @@ enum GlassesAudioRouteGuard {
         let reason: String?
     }
 
+    static let bluetoothOutputPorts: Set<AVAudioSession.Port> = [.bluetoothHFP, .bluetoothA2DP, .bluetoothLE]
+
     static func evaluatePrivateSpeechRoute(
-        outputPorts: [AVAudioSession.Port],
-        glassesConnected: Bool,
-        privateOnly: Bool
+        outputPorts: [AVAudioSession.Port], glassesConnected: Bool, privateOnly: Bool,
+        outputPortNames: [String]? = nil, deviceName: String? = nil
     ) -> RouteDecision {
         guard privateOnly else { return RouteDecision(allowed: true, reason: nil) }
         if outputPorts.contains(where: { sharedOutputPorts.contains($0) }) {
             return RouteDecision(allowed: false, reason: "Private audio paused while connected to truck CarPlay or external speakers.")
+        }
+        if let names = outputPortNames, names.count == outputPorts.count,
+           let bad = zip(outputPorts, names).first(where: { bluetoothOutputPorts.contains($0.0) && !matchesGlassesPortName($0.1, deviceName: deviceName) }) {
+            return RouteDecision(allowed: false, reason: "Private audio paused on external Bluetooth speaker (\(bad.1)).")
         }
         if glassesConnected {
             let hasPrivateEar = outputPorts.contains(where: { privateOutputPorts.contains($0) })
@@ -305,18 +310,22 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         GlassesGuardrails.isMovingForAudio(speedMps: lastValidSpeedMps, lastUpdatedAt: lastSpeedAt, lastMovingAt: lastMovingAt)
     }
     var isGlassesMicReady: Bool {
+        guard isConnected else { return false }
         let av = AVAudioSession.sharedInstance()
-        return isConnected && GlassesAudioRouteGuard.preferredGlassesInput(from: av.availableInputs ?? [], deviceName: deviceName) != nil
+        guard av.category == .playAndRecord else { return true }
+        return GlassesAudioRouteGuard.preferredGlassesInput(from: av.availableInputs ?? [], deviceName: deviceName) != nil
     }
     var isPrivateAudioSafe: Bool {
-        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         return GlassesAudioRouteGuard.evaluatePrivateSpeechRoute(
-            outputPorts: outputs, glassesConnected: isConnected, privateOnly: true
+            outputPorts: outputs.map(\.portType), glassesConnected: isConnected, privateOnly: true,
+            outputPortNames: outputs.map(\.portName), deviceName: deviceName
         ).allowed
     }
 
     // Fires for glasses Action Button, Capture Button, "Hey Meta, open Waves", and live health updates.
     var onHardwareEvent: (([String: Any]) -> Void)?
+    var canDeliverLiveVoiceEvent: (() -> Bool)?
     // Surfaces Meta SDK's one-time iOS 26 Wi-Fi Aware pairing code sheet when needed.
     @Published var pendingWiFiAwarePairing: PendingWiFiAwarePairing?
 
@@ -421,8 +430,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     @discardableResult
     func queueVoiceCommand(_ raw: String, source: String = "siriIntent") -> Bool {
         guard !HandoffLock.shared.isActive, let cmd = GlassesGuardrails.sanitizedVoiceCommand(raw) else { return false }
-        pendingVoiceCommand = cmd
-        onHardwareEvent?(["event": "voiceCommand", "command": cmd, "source": source])
+        if canDeliverLiveVoiceEvent?() == true { pendingVoiceCommand = nil; onHardwareEvent?(["event": "voiceCommand", "command": cmd, "source": source]) }
+        else { pendingVoiceCommand = cmd }
         return true
     }
 
@@ -549,7 +558,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         let routeCheck = GlassesAudioRouteGuard.evaluatePrivateSpeechRoute(
             outputPorts: av.currentRoute.outputs.map(\.portType),
             glassesConnected: isConnected,
-            privateOnly: privateOnly
+            privateOnly: privateOnly,
+            outputPortNames: av.currentRoute.outputs.map(\.portName),
+            deviceName: deviceName
         )
         guard routeCheck.allowed else {
             lastSpeechBlockReason = routeCheck.reason
@@ -905,8 +916,11 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         reason: AVAudioSession.RouteChangeReason
     ) {
         if speaker.isSpeaking {
+            let routeOutputs = AVAudioSession.sharedInstance().currentRoute.outputs
             let check = GlassesAudioRouteGuard.evaluatePrivateSpeechRoute(
-                outputPorts: outputPorts, glassesConnected: isConnected, privateOnly: lastSpeechPrivateOnly
+                outputPorts: outputPorts, glassesConnected: isConnected, privateOnly: lastSpeechPrivateOnly,
+                outputPortNames: routeOutputs.count == outputPorts.count ? routeOutputs.map(\.portName) : nil,
+                deviceName: deviceName
             )
             if !check.allowed {
                 lastSpeechBlockReason = check.reason

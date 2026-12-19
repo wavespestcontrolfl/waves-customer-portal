@@ -53,6 +53,7 @@ final class NativeBridge {
             guard let self, !self.lock.isActive else { return }
             Self.dispatch(Self.glassesEvent, detail, requestId: nil, to: self.portalPage)
         }
+        self.glasses.canDeliverLiveVoiceEvent = { [weak self] in self.map { !$0.lock.isActive && $0.portalPage?.url != nil } ?? false }
     }
 
     func attachPortalPage(_ page: WKWebView) {
