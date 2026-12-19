@@ -86,11 +86,17 @@ async function resolveEstimate(token) {
 
 async function suppressedByFirstVisitTreats(estimate, data, conn) {
   if (!require('../config/feature-gates').generalPestFirstVisitTreatsLive()) return false;
+  const lock = Boolean(conn && conn.isTransaction);
   const { linkedLeadIdFor } = require('../services/estimate-consultation-offer');
-  const leadId = await linkedLeadIdFor(estimate.id, data);
-  const linkedLead = leadId
-    ? await conn('leads').where({ id: leadId }).whereNull('deleted_at').first('id', 'service_interest', 'service_key', 'notes', 'transcript_summary', 'extracted_data', 'is_commercial', 'is_residential')
-    : null;
+  const leadId = await linkedLeadIdFor(estimate.id, data, conn, { lock });
+  let linkedLead = null;
+  if (leadId) {
+    const q = conn('leads').where({ id: leadId }).whereNull('deleted_at');
+    if (lock) q.forUpdate();
+    linkedLead = await q.first(
+      'id', 'service_interest', 'service_key', 'transcript_summary', 'extracted_data', 'is_commercial', 'is_residential',
+    );
+  }
   return require('../services/lead-recurring-intent').shouldSuppressGeneralPestConsultation({ lead: linkedLead, estimate, estimateData: data });
 }
 

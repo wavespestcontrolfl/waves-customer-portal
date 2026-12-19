@@ -133,7 +133,7 @@ async function estimateConsultationLead({ estimate, estimateData, acceptActive, 
   if (!leadId) return null;
 
   const lead = await db('leads').where({ id: leadId }).whereNull('deleted_at')
-    .first('id', 'phone', 'email', 'service_interest', 'status', 'converted_at', 'customer_id', 'is_commercial', 'is_residential', 'transcript_summary', 'extracted_data');
+    .first('id', 'phone', 'email', 'service_interest', 'service_key', 'status', 'converted_at', 'customer_id', 'is_commercial', 'is_residential', 'transcript_summary', 'extracted_data');
   if (!lead) return null;
   // The pointer is editable on its own (PUT /api/admin/leads/:id), so the
   // lead must still be the estimate's contact (Codex #4906 r1 P1): the
@@ -198,7 +198,7 @@ async function freshRecurringLead(trx, leadId, freshEstimate, freshEstimateData 
   // (Codex #4918 r18/r20: call-origin proof, status, address and contact
   // can no longer move between those checks and this read).
   const freshLead = await trx('leads').where({ id: leadId }).whereNull('deleted_at')
-    .first('id', 'phone', 'email', 'service_interest', 'status', 'converted_at', 'customer_id', 'is_commercial', 'is_residential', 'transcript_summary', 'extracted_data');
+    .first('id', 'phone', 'email', 'service_interest', 'service_key', 'status', 'converted_at', 'customer_id', 'is_commercial', 'is_residential', 'transcript_summary', 'extracted_data');
   if (!freshLead) return null;
   const { leadMatchesEstimateContact } = require('./lead-estimate-link');
   if (!leadMatchesEstimateContact(freshLead, freshEstimate)) return null;

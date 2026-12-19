@@ -80,19 +80,17 @@ function isStandardPestServiceEntry([key, val]) {
 function authoritativeItemsOf(data, pricingAuthority) {
   const container = storedEstimateContainer(data, { pricingAuthority }) || data;
   if (!container || typeof container !== 'object') return [];
-  const nestedRec = container.results && container.results.recurring;
-  const nestedOne = container.results && container.results.oneTime;
-  return [
-    container.lineItems,
-    container.recurring && container.recurring.items,
-    nestedRec && nestedRec.items,
-    container.oneTime && container.oneTime.items,
-    container.oneTime && container.oneTime.specItems,
-    nestedOne && nestedOne.items,
-    nestedOne && nestedOne.specItems,
-    container.specItems,
-    container.quoteRequiredItems,
-  ].filter(Array.isArray).flat().filter((item) => item && typeof item === 'object');
+  const res = Object(container.results);
+  const rec = Object(container.recurring);
+  const resRec = Object(res.recurring);
+  const one = Object(container.oneTime);
+  const resOne = Object(res.oneTime);
+  const lists = [
+    container.lineItems, container.specItems, container.quoteRequiredItems,
+    rec.services, rec.items, resRec.services, resRec.items,
+    one.services, one.items, one.specItems, resOne.services, resOne.items, resOne.specItems,
+  ];
+  return lists.filter(Array.isArray).flat().filter((item) => item && typeof item === 'object');
 }
 
 function servicesMapOf(data) {
@@ -152,7 +150,7 @@ function hasKeepCue(lead, estimate) {
     e.service_interest, e.notes,
     ...extractedLeadTextSnippets(l),
   ];
-  return texts.some((v) => typeof v === 'string' && CONSULTATION_KEEP_CUE_RE.test(v));
+  return texts.some((v) => typeof v === 'string' && CONSULTATION_KEEP_CUE_RE.test(v.replace(/[_/-]+/g, ' ')));
 }
 
 function hasCompoundInterest(lead, estimate) {

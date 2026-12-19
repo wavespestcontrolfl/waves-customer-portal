@@ -1262,7 +1262,7 @@ async function resolveTrackedNewLeadStep({ template, step, enrollment, sendId, r
         .whereNull('deleted_at')
         .first(
           'id', 'email', 'phone', 'customer_id', 'status', 'converted_at', 'deleted_at',
-          'service_interest', 'service_key', 'notes', 'transcript_summary', 'is_commercial', 'is_residential', 'extracted_data',
+          'service_interest', 'service_key', 'transcript_summary', 'is_commercial', 'is_residential', 'extracted_data',
         );
     } catch (err) {
       logger.warn(`[automation-runner] new_lead track lead read failed enrollment=${enrollment.id}: ${(err && (err.code || err.name)) || 'error'}`);
