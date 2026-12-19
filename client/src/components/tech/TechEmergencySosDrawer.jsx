@@ -3,7 +3,7 @@ import EmergencyContactsView from './EmergencyContactsView';
 
 // Offline-safe field shortcut mounted on Today (TechFieldShell).
 // Shares the exact same non-customer data and reporter-scoped outbox as
-// Messages -> Emergency, with consistent neutral Waves monochrome styling.
+// Messages -> Emergency. The drawer styles are local to the field workspace.
 export default function TechEmergencySosDrawer({ open, onClose, serviceId = null, reporterId = null }) {
   const outbox = useEmergencySosOutbox({ active: open, reporterId, serviceId });
 
@@ -11,7 +11,7 @@ export default function TechEmergencySosDrawer({ open, onClose, serviceId = null
 
   return (
     <div className="tf-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Emergency SOS">
-      <div className="tf-drawer">
+      <div className="tf-drawer tf-sos-drawer">
         <div className="tf-drawer-head">
           <div>
             <strong>Emergency Contacts &amp; Chemical Index</strong>

@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ navigationBusy: vi.fn(), socketEvent: null }));
@@ -51,12 +51,18 @@ let briefStatus;
 let fetchMock;
 let followThrough;
 
+function ReferenceDestination() {
+  const { search } = useLocation();
+  return <h1>Reference for {new URLSearchParams(search).get('visit')}</h1>;
+}
+
 function mount(path = '/admin/today', { role = 'technician', techRole = null } = {}) {
   localStorage.setItem('waves_admin_token', 'fixture-only');
   localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'tech-fixture', name: 'Fixture Technician', role }));
   return render(<MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/admin/today" element={<Outlet context={{ setNavigationBusy: mocks.navigationBusy, techRole }} />}>
       <Route index element={<TechHomePage />} />
+      <Route path="reference" element={<ReferenceDestination />} />
       <Route path="tools" element={<TechHomePage section="tools" />} />
       <Route path="more" element={<TechHomePage section="more" />} />
     </Route>
@@ -127,6 +133,22 @@ describe('Tech field workspace uses the existing route workflow', () => {
     expect(await screen.findByText('Call about service access')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Done', exact: true })).toBeInTheDocument();
     expect(await screen.findByText('Route connection unavailable')).toBeInTheDocument();
+  });
+
+  it('places property and chemical alerts before the first visit action', async () => {
+    rows = [row('one', { propertyAlerts: ['Use side entrance', { type: 'chemical', text: 'Chemical warning' }] })];
+    mount('/admin/today?visit=row%3Aone');
+    const directions = await screen.findByRole('link', { name: 'Directions' });
+    for (const text of ['Use side entrance', 'Chemical warning']) {
+      expect(screen.getByText(text).compareDocumentPosition(directions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it.each(['row:two', 'visit:group'])('opens Protocols directly for %s without changing the target', async (key) => {
+    rows = [row('one', { visit: { id: 'group' } }), row('two', { visit: { id: 'group' } })];
+    mount(`/admin/today?visit=${encodeURIComponent(key)}`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Protocols' }));
+    expect(await screen.findByRole('heading', { name: `Reference for ${key}` })).toBeInTheDocument();
   });
 
   it('opens the job card for the selected visit from the Today visit, and closes it', async () => {
@@ -317,6 +339,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     await act(async () => { mocks.socketEvent(); });
     expect(await screen.findByText('Route connection unavailable')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'On site' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Protocols' })).not.toBeInTheDocument();
     scheduleFails = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry route' }));
     expect(await screen.findByRole('button', { name: 'On site' })).toBeEnabled();
@@ -327,6 +350,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     await screen.findByText('Property brief for two');
     fireEvent.click(screen.getByRole('button', { name: 'Start contact action' }));
     expect(mocks.navigationBusy).toHaveBeenLastCalledWith(true);
+    expect(screen.getByRole('button', { name: 'Protocols' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Today' })).toBeDisabled();
   });
 
@@ -455,8 +479,10 @@ describe('Tech field workspace uses the existing route workflow', () => {
   it('preserves owner-only estimating and the social feature gate in Tools', async () => {
     mount('/admin/today/tools');
     expect(await screen.findByRole('heading', { name: 'Tools' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Protocols/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /ID guide and scripts/ })).toBeInTheDocument();
+    const reference = screen.getByRole('region', { name: 'Reference' });
+    expect(reference).toContainElement(screen.getByRole('button', { name: /Protocols/ }));
+    expect(reference).toContainElement(screen.getByRole('button', { name: /ID guide and scripts/ }));
+    expect(screen.getByRole('region', { name: 'Field work' })).toContainElement(screen.getByRole('button', { name: /Lawn Diagnostic/ }));
     expect(screen.queryByRole('button', { name: /Field Estimator/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Social Post/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Messages')).not.toBeInTheDocument();

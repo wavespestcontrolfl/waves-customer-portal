@@ -195,6 +195,23 @@ describe('VisitBriefPanel', () => {
     expect(screen.queryByText('Neighborhood gate:')).not.toBeInTheDocument();
   });
 
+  it('shows an exact access duplicate once and preserves distinct notes and chemical alerts', () => {
+    const stop = stopOf({ ...BASE_SERVICE, propertyAlerts: [
+      { type: 'access', text: 'Use the side entrance' },
+      { type: 'chemical', text: 'Separate chemical warning' },
+    ] });
+    const panel = (accessNotes) => <VisitBriefPanel stop={stop} detail={detailFor({
+      'svc-1': { brief: { facts: { access: { accessNotes, parkingNotes: 'Park by the shed' } } } },
+    })} />;
+    const { rerender } = render(panel('Use the side entrance'));
+    expect(screen.getAllByText('Use the side entrance')).toHaveLength(1);
+    expect(screen.getByText('Separate chemical warning')).toBeInTheDocument();
+    expect(screen.getByText('Park by the shed')).toBeInTheDocument();
+    rerender(panel('Use the side entrance after noon'));
+    expect(screen.getByText('Use the side entrance')).toBeInTheDocument();
+    expect(screen.getByText('Use the side entrance after noon')).toBeInTheDocument();
+  });
+
   it('day-row property alerts render even with no brief data at all', () => {
     render(
       <VisitBriefPanel
@@ -215,6 +232,15 @@ describe('VisitBriefPanel', () => {
     const panel = (stop, props = {}) => render(
       <VisitBriefPanel stop={stop} detail={undefined} onRetry={vi.fn()} onPhotos={vi.fn()} onProject={vi.fn()} onZone={vi.fn()} onLead={vi.fn()} {...props} />,
     );
+
+    it('keeps reportable codes next to their controls when the visit already shows the alerts', () => {
+      const stop = gateStop();
+      stop.primary.propertyAlerts.push('Use side entrance');
+      panel(stop, { leadAlertsShown: true, request: vi.fn() });
+      expect(screen.queryByText('Use side entrance')).not.toBeInTheDocument();
+      expect(screen.getByText('Gate: 4242 (neighborhood)')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Wrong code' })).toBeEnabled();
+    });
 
     it('Wrong code asks first, reports the entry through the visit and refreshes the route', async () => {
       const request = vi.fn().mockResolvedValue({ id: 'entry-1', status: 'needs_confirm' });
