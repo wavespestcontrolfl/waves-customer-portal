@@ -641,7 +641,6 @@ async function loadPromiseLedgerInputs(db, now, days) {
       .leftJoin('estimates as se', 'se.id', 'ss.source_estimate_id')
       .whereNotNull('ss.customer_id')
       .whereNull('ss.reservation_expires_at')
-      .whereNotIn('ss.status', ['cancelled', 'no_show', 'rescheduled'])
       .whereRaw(`${bookedAtSql} >= ? AND ${bookedAtSql} <= ?`, [new Date(from.getTime() - IN_CALL_BOOK_SLACK_MS), windowEnd])
       .where((q) => {
         q.whereIn('ss.source_call_log_id', callIds);
