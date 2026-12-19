@@ -5,8 +5,10 @@
  * Every check runs inside runCheck() so a failing query fails closed as CHECK BROKE
  * instead of silently looking clean. Zero customer comms, zero writes, $0 API spend.
  */
+const crypto = require('crypto');
 const { etDateString, addETDays, etParts } = require('../utils/datetime-et');
 const { toDateStr } = require('./auto-dispatch/dates');
+const { resolveGeo } = require('./auto-dispatch/geo');
 const { ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX } = require('./no-cost-visit-types');
 const { loadOwnerExceptionBrief } = require('./owner-exception-brief');
 const { findRecentSpendWriteBreaches } = require('./spend-write-guard');
@@ -27,6 +29,7 @@ const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const addDaysStr = (nowDate, n) => etDateString(addETDays(nowDate, n));
 const ymd = (v) => toDateStr(v) || '';
 const isSoon = (dt, d2) => Boolean(dt && dt <= d2);
+const idHash = (ids) => crypto.createHash('sha1').update(String(ids || '')).digest('hex').slice(0, 10);
 
 async function runCheck(key, label, fn) {
   try {
@@ -213,16 +216,18 @@ async function checkChurnAndPins(conn, nowDate) {
     });
   }
   const pinRes = await conn.raw(`
-    SELECT ss.id, ss.scheduled_date, c.first_name, c.last_name
+    SELECT ss.id, ss.scheduled_date, ss.lat, ss.lng, ss.service_address,
+           c.address AS customer_address, c.first_name, c.last_name,
+           COALESCE(cp.latitude, c.latitude) AS customer_latitude,
+           COALESCE(cp.longitude, c.longitude) AS customer_longitude
     FROM scheduled_services ss
     JOIN customers c ON c.id = ss.customer_id
     LEFT JOIN customer_properties cp ON cp.id = ss.property_id
     WHERE ss.scheduled_date BETWEEN ? AND ?
       AND COALESCE(ss.status, 'pending') NOT IN ('cancelled', 'canceled', 'completed', 'skipped')
-      AND (COALESCE(cp.latitude, c.latitude) IS NULL OR COALESCE(cp.longitude, c.longitude) IS NULL)
-    ORDER BY ss.scheduled_date ASC LIMIT 10
+    ORDER BY ss.scheduled_date ASC LIMIT 200
   `, [today, d3]);
-  for (const r of pinRes?.rows || []) {
+  for (const r of (pinRes?.rows || []).filter((row) => !resolveGeo(row)).slice(0, 10)) {
     const dt = ymd(r.scheduled_date);
     items.push({
       key: `unpinned-72h:${r.id}`,
@@ -264,7 +269,8 @@ async function checkYesterdayCloseout(conn, nowDate) {
     });
   }
   const uninvRes = await conn.raw(`
-    SELECT COUNT(*)::int AS cnt, COALESCE(SUM(ss.estimated_price), 0)::numeric AS total
+    SELECT COUNT(*)::int AS cnt, COALESCE(SUM(ss.estimated_price), 0)::numeric AS total,
+           STRING_AGG(ss.id::text, ',' ORDER BY ss.id) AS ids
     FROM scheduled_services ss JOIN customers c ON c.id = ss.customer_id
     WHERE ss.status = 'completed' AND ss.scheduled_date >= ?::date - INTERVAL '60 days'
       AND COALESCE(ss.estimated_price, 0) > 0 AND COALESCE(ss.is_callback, false) = false
@@ -272,7 +278,11 @@ async function checkYesterdayCloseout(conn, nowDate) {
       AND ss.annual_prepay_term_id IS NULL AND COALESCE(ss.prepaid_amount, 0) <= 0
       AND COALESCE(LOWER(c.billing_mode), '') NOT IN ('monthly', 'monthly_membership')
       AND NOT (COALESCE(ss.service_type, '') ~* ?)
-      AND NOT EXISTS (SELECT 1 FROM visit_billing_dispositions vbd WHERE vbd.scheduled_service_id = ss.id)
+      AND NOT EXISTS (SELECT 1 FROM visit_billing_dispositions vbd
+        WHERE vbd.scheduled_service_id = ss.id
+          AND (vbd.disposition NOT IN ('billed', 'invoiced')
+            OR EXISTS (SELECT 1 FROM invoices vi WHERE vi.id = vbd.invoice_id
+              AND vi.archived_at IS NULL AND COALESCE(vi.status, '') NOT IN ('void', 'cancelled', 'canceled'))))
       AND NOT EXISTS (SELECT 1 FROM invoices i LEFT JOIN service_records sr ON sr.id = i.service_record_id
         WHERE (i.scheduled_service_id = ss.id OR sr.scheduled_service_id = ss.id)
           AND i.archived_at IS NULL AND COALESCE(i.status, '') NOT IN ('void', 'cancelled', 'canceled'))
@@ -280,7 +290,7 @@ async function checkYesterdayCloseout(conn, nowDate) {
   const uninv = uninvRes?.rows?.[0];
   if (num(uninv?.cnt) > 0) {
     items.push({
-      key: `unbilled-completed:${uninv.cnt}:${Math.round(num(uninv.total))}`,
+      key: `unbilled-completed:${idHash(uninv.ids)}`,
       bucket: 'office',
       title: `${uninv.cnt} completed stop${num(uninv.cnt) === 1 ? '' : 's'} not invoiced (${fmtUsd(uninv.total)})`,
       detail: 'Billable completed visits in last 60 days missing invoice',
@@ -290,7 +300,7 @@ async function checkYesterdayCloseout(conn, nowDate) {
     });
   }
   const overdueRes = await conn.raw(`
-    SELECT COUNT(*)::int AS cnt,
+    SELECT COUNT(*)::int AS cnt, STRING_AGG(id::text, ',' ORDER BY id) AS ids,
            COALESCE(SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)), 0)::numeric AS open_total
     FROM invoices
     WHERE archived_at IS NULL
@@ -301,7 +311,7 @@ async function checkYesterdayCloseout(conn, nowDate) {
   const ov = overdueRes?.rows?.[0];
   if (num(ov?.cnt) > 0) {
     items.push({
-      key: `overdue-invoices:${ov.cnt}:${Math.round(num(ov.open_total))}`,
+      key: `overdue-invoices:${idHash(ov.ids)}`,
       bucket: 'office',
       title: `${ov.cnt} invoice${num(ov.cnt) === 1 ? '' : 's'} >7d past due (${fmtUsd(ov.open_total)})`,
       detail: 'Open Invoices to follow up on collections',
@@ -317,7 +327,7 @@ async function checkPaymentsAndQuotes(conn, nowDate) {
   const cutoff24h = new Date(nowDate.getTime() - 24 * 3600 * 1000);
   const items = [];
   const draftRes = await conn.raw(`
-    SELECT COUNT(*)::int AS cnt,
+    SELECT COUNT(*)::int AS cnt, STRING_AGG(id::text, ',' ORDER BY id) AS ids,
            COALESCE(SUM(COALESCE(NULLIF(onetime_total, 0), NULLIF(annual_total, 0), NULLIF(monthly_total, 0), 0)), 0)::numeric AS total
     FROM estimates
     WHERE status = 'draft'
@@ -328,7 +338,7 @@ async function checkPaymentsAndQuotes(conn, nowDate) {
   const dr = draftRes?.rows?.[0];
   if (num(dr?.cnt) > 0) {
     items.push({
-      key: `unsent-drafts:${dr.cnt}:${Math.round(num(dr.total))}`,
+      key: `unsent-drafts:${idHash(dr.ids)}`,
       bucket: 'adam',
       title: `${dr.cnt} unsent quote draft${num(dr.cnt) === 1 ? '' : 's'} >24h (${fmtUsd(dr.total)})`,
       detail: 'Review and send or archive in Estimates',
@@ -429,7 +439,9 @@ async function checkRouteFillSetting(conn) {
   if (!rfRow?.value) return null;
   const rf = typeof rfRow.value === 'string' ? JSON.parse(rfRow.value) : rfRow.value;
   const campaigns = Array.isArray(rf?.campaigns) ? rf.campaigns : [];
-  const badCampaigns = campaigns.filter((c) => c?.error || c?.push_error || c?.cpa_guard?.tripped || c?.monthly_cap_guard?.tripped);
+  const badCampaigns = campaigns.filter((c) => (
+    c?.push?.ok === false || c?.targets?.ok === false || c?.cpa_guard?.tripped || c?.monthly_cap_guard?.tripped
+  ));
   if (!rf?.error && badCampaigns.length === 0) return null;
   return {
     key: `ads-route-fill:${rf.error || badCampaigns.length}`,
