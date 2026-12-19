@@ -74,7 +74,8 @@ export function base64ToBlob(base64, contentType = 'audio/mp4') {
 export async function isGlassesMicAvailable() {
   if (!isGlassesBridgeAvailable()) return false;
   const st = await getGlassesStatus();
-  return Boolean(st?.status === 'ok' && st.connected && st.glassesMicReady);
+  if (st?.status !== 'ok' || !st.connected) return false;
+  return st.glassesMicReady !== false;
 }
 
 /**

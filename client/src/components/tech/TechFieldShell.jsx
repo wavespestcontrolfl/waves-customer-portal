@@ -18,6 +18,7 @@ async function fetchVoiceAnswer(kind) {
     headers: { Authorization: `Bearer ${token}` },
     cache: 'no-store',
   });
+  if (res.status === 400 && kind === 'promises') return fetchVoiceAnswer('brief');
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
