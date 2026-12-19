@@ -293,10 +293,10 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
         {selectedSystem?.notes && <div style={{
         marginTop: 10,
         padding: "8px 10px",
-        background: "#F4F4F5",
+        background: "var(--surface-hover)",
         borderRadius: 6,
         fontSize: 14,
-        color: "#71717A",
+        color: "var(--text-secondary)",
         lineHeight: 1.4
       }}>
             {selectedSystem.notes}
@@ -314,15 +314,15 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
             </ActionFeedback> : activeCalibration ? <div style={{
         marginTop: 12,
         padding: 10,
-        background: "#F4F4F5",
+        background: "var(--surface-hover)",
         borderRadius: 8,
         fontSize: 14,
-        color: "#27272A"
+        color: "var(--text-secondary)"
       }}>
               {" "}
               <div style={{
           fontWeight: 500,
-          color: "#09090B",
+          color: "var(--text-primary)",
           marginBottom: 4
         }}>
                 Current active calibration
@@ -413,11 +413,11 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
                   <div style={{
             marginBottom: 10,
             padding: 10,
-            background: "#F4F4F5",
+            background: "var(--surface-hover)",
             borderRadius: 8
           }}>
                     <span style={{
-              color: "#71717A"
+              color: "var(--text-secondary)"
             }}>
                       Verified carrier:
                     </span>{" "}
@@ -452,10 +452,10 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
             </div> : <div style={{
         marginTop: 12,
         padding: 10,
-        background: "#F4F4F5",
+        background: "var(--surface-hover)",
         borderRadius: 8,
         fontSize: 14,
-        color: "#52525B"
+        color: "var(--text-secondary)"
       }}>
               No active calibration. Plan engine cannot use this rig until one
               is recorded.
@@ -494,21 +494,21 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
         <div style={{
         marginBottom: 12,
         padding: 12,
-        background: "#F4F4F5",
+        background: "var(--surface-hover)",
         borderRadius: 8,
         textAlign: "center"
       }}>
           {" "}
           <div style={{
           fontSize: 14,
-          color: "#71717A"
+          color: "var(--text-secondary)"
         }}>
             COMPUTED CARRIER RATE
           </div>{" "}
           <div style={{
           fontSize: 24,
           fontWeight: 500,
-          color: computedRate != null ? "#18181B" : "#71717A"
+          color: computedRate != null ? "var(--text-primary)" : "var(--text-secondary)"
         }}>
             {computedRate != null ? `${computedRate} gal / 1,000 sqft` : "—"}
           </div>{" "}
@@ -578,15 +578,15 @@ function SystemLinkSummary({
   return <div style={{
     marginTop: 10,
     padding: "8px 10px",
-    background: "#F4F4F5",
+    background: "var(--surface-hover)",
     borderRadius: 6,
     fontSize: 14,
-    color: "#27272A",
+    color: "var(--text-secondary)",
     lineHeight: 1.4
   }}>
       <div style={{
       fontWeight: 500,
-      color: "#09090B",
+      color: "var(--text-primary)",
       marginBottom: 4
     }}>
         Operational links

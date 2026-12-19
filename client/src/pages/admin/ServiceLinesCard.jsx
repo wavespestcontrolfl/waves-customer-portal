@@ -9,13 +9,13 @@ import { useCallback, useEffect, useState } from "react";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 const D = {
-  card: "#FFFFFF",
-  border: "#E4E4E7",
-  text: "#27272A",
-  muted: "#71717A",
-  heading: "#09090B",
-  input: "#FFFFFF",
-  inputBorder: "#D4D4D8",
+  card: "var(--surface-primary)",
+  border: "var(--border-default)",
+  text: "var(--text-primary)",
+  muted: "var(--text-secondary)",
+  heading: "var(--text-primary)",
+  input: "var(--surface-primary)",
+  inputBorder: "var(--border-strong)",
   red: "#991B1B",
 };
 
@@ -215,7 +215,7 @@ export default function ServiceLinesCard({ techs = [], showToast = () => {} }) {
             minHeight: 44,
             padding: "0 16px",
             background: D.heading,
-            color: "#FFFFFF",
+            color: D.card,
             border: `1px solid ${D.heading}`,
             borderRadius: 4,
             fontSize: 14,
