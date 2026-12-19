@@ -103,13 +103,15 @@ async function buildFailedResponseError(r) {
   return err;
 }
 
-// Strictly concurrent in-flight GET dedup (never caches settled responses).
-// Cleared on any non-GET mutation (both adminFetch and raw /api/* writes
-// watched by portalVersion) when a write starts AND when it settles, and
-// disabled while any write is in flight so post-mutation refreshes never join
-// pre-write or mid-write reads. Cloned per caller so one consumer mutating its
-// copy cannot corrupt another.
+// Strictly opt-in (`dedup: true`) concurrent in-flight GET dedup (never caches
+// settled responses, default off so explicit refreshes / retries / reloads
+// always hit the server). Cleared on any non-GET mutation (both adminFetch and
+// raw /api/* writes watched by portalVersion) when a write starts AND settles,
+// disabled while any write is in flight, and bounded to DEDUP_MAX_AGE_MS so a
+// stalled request never suppresses later polls. Cloned per caller so one
+// consumer mutating its copy cannot corrupt another.
 const inFlightGets = new Map();
+const DEDUP_MAX_AGE_MS = 5000;
 let activeMutations = 0;
 
 if (typeof subscribeApiWrites === 'function') {
@@ -156,7 +158,7 @@ function hasActiveWrite() {
 }
 
 function isDedupableGet(options, dedup) {
-  return dedup !== false
+  return dedup === true
     && isGetMethod(options)
     && !hasActiveWrite()
     && !options.signal
@@ -242,7 +244,7 @@ async function executeAdminFetch(path, { redirectOn401 = true, ...options } = {}
 // redirectOn401: false hands a 401 back to the caller without navigating
 // (a caller that must first check the answer still belongs to the stored
 // token, e.g. the field workspace's staff check).
-export async function adminFetch(path, { redirectOn401 = true, dedup = true, ...options } = {}) {
+export async function adminFetch(path, { redirectOn401 = true, dedup = false, ...options } = {}) {
   if (!isGetMethod(options)) {
     activeMutations += 1;
     inFlightGets.clear();
@@ -259,14 +261,16 @@ export async function adminFetch(path, { redirectOn401 = true, dedup = true, ...
   ensureServiceWorkerPushListener();
   const token = localStorage.getItem('waves_admin_token') || '';
   const key = `${token}\0${redirectOn401 ? '1' : '0'}\0${path}`;
-  let pending = inFlightGets.get(key);
-  if (!pending) {
-    pending = executeAdminFetch(path, { redirectOn401, ...options }).finally(() => {
-      if (inFlightGets.get(key) === pending) inFlightGets.delete(key);
+  const now = Date.now();
+  let entry = inFlightGets.get(key);
+  if (!entry || now - entry.startedAt >= DEDUP_MAX_AGE_MS) {
+    const promise = executeAdminFetch(path, { redirectOn401, ...options }).finally(() => {
+      if (inFlightGets.get(key)?.promise === promise) inFlightGets.delete(key);
     });
-    inFlightGets.set(key, pending);
+    entry = { promise, startedAt: now };
+    inFlightGets.set(key, entry);
   }
-  return clonePayload(await pending);
+  return clonePayload(await entry.promise);
 }
 
 export function isRateLimitError(err) {

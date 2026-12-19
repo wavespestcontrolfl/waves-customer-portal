@@ -123,7 +123,7 @@ describe("silent refresh on 401 TOKEN_EXPIRED", () => {
 });
 
 describe("concurrent in-flight GET dedup", () => {
-  it("coalesces concurrent identical GETs into one fetch and returns independent clones", async () => {
+  it("coalesces concurrent opt-in identical GETs into one fetch and returns independent clones", async () => {
     localStorage.setItem("waves_admin_token", "tok-1");
     let resolveFetch;
     const fetchMock = vi.fn(() => new Promise((resolve) => {
@@ -135,8 +135,8 @@ describe("concurrent in-flight GET dedup", () => {
     }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const p1 = adminFetch("/admin/schedule?date=2026-12-18");
-    const p2 = adminFetch("/admin/schedule?date=2026-12-18");
+    const p1 = adminFetch("/admin/schedule?date=2026-12-18", { dedup: true });
+    const p2 = adminFetch("/admin/schedule?date=2026-12-18", { dedup: true });
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     resolveFetch();
@@ -145,10 +145,25 @@ describe("concurrent in-flight GET dedup", () => {
     expect(r2.items[0].label).toBe("orig");
 
     // Settled responses are never cached — next call issues a fresh fetch.
-    const p3 = adminFetch("/admin/schedule?date=2026-12-18");
+    const p3 = adminFetch("/admin/schedule?date=2026-12-18", { dedup: true });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     resolveFetch();
     await p3;
+  });
+
+  it("leaves GET deduplication off by default so explicit refreshes always hit the server", async () => {
+    localStorage.setItem("waves_admin_token", "tok-1");
+    const resolvers = [];
+    const fetchMock = vi.fn(() => new Promise((resolve) => { resolvers.push(resolve); }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const p1 = adminFetch("/admin/schedule?date=2026-12-18");
+    const p2 = adminFetch("/admin/schedule?date=2026-12-18");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    resolvers[0]({ ok: true, status: 200, json: async () => ({ v: 1 }) });
+    resolvers[1]({ ok: true, status: 200, json: async () => ({ v: 2 }) });
+    await expect(p1).resolves.toEqual({ v: 1 });
+    await expect(p2).resolves.toEqual({ v: 2 });
   });
 
   it("clears in-flight GETs immediately when a non-GET mutation starts", async () => {
@@ -159,9 +174,9 @@ describe("concurrent in-flight GET dedup", () => {
     }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const getBefore = adminFetch("/admin/messages/unread-count");
+    const getBefore = adminFetch("/admin/messages/unread-count", { dedup: true });
     const postMutation = adminFetch("/admin/messages/mark-read", { method: "POST", body: JSON.stringify({ id: "m1" }) });
-    const getAfter = adminFetch("/admin/messages/unread-count");
+    const getAfter = adminFetch("/admin/messages/unread-count", { dedup: true });
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
     resolvers[0]({ ok: true, status: 200, json: async () => ({ count: 3 }) });
@@ -182,12 +197,12 @@ describe("concurrent in-flight GET dedup", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const postMutation = adminFetch("/admin/messages/mark-read", { method: "POST", body: JSON.stringify({ id: "m1" }) });
-    const midWriteGet = adminFetch("/admin/communications/unread-count");
+    const midWriteGet = adminFetch("/admin/communications/unread-count", { dedup: true });
     resolvers[0]({ ok: true, status: 200, json: async () => ({ ok: true }) });
     await postMutation;
 
     // Even while midWriteGet is still pending, a refresh after POST must fire a fresh request.
-    const postWriteRefresh = adminFetch("/admin/communications/unread-count");
+    const postWriteRefresh = adminFetch("/admin/communications/unread-count", { dedup: true });
     expect(fetchMock).toHaveBeenCalledTimes(3);
 
     resolvers[1]({ ok: true, status: 200, json: async () => ({ conversations: 3 }) });
@@ -207,15 +222,15 @@ describe("concurrent in-flight GET dedup", () => {
     const uninstall = installPortalVersionWatch({ target: globalThis });
 
     try {
-      const preWritePoll = adminFetch("/admin/communications/unread-count");
+      const preWritePoll = adminFetch("/admin/communications/unread-count", { dedup: true });
       // Simulates CommunicationsPageV2 calling global fetch directly to mark read.
       const rawWrite = fetch("/api/admin/communications/messages/read", { method: "POST" });
-      const midWritePoll = adminFetch("/admin/communications/unread-count");
+      const midWritePoll = adminFetch("/admin/communications/unread-count", { dedup: true });
 
       resolvers[1]({ ok: true, status: 200, headers: new Headers(), json: async () => ({ ok: true }) });
       await rawWrite;
 
-      const postWriteRefresh = adminFetch("/admin/communications/unread-count");
+      const postWriteRefresh = adminFetch("/admin/communications/unread-count", { dedup: true });
       expect(baseFetch).toHaveBeenCalledTimes(4);
 
       resolvers[0]({ ok: true, status: 200, headers: new Headers(), json: async () => ({ conversations: 4 }) });
@@ -239,9 +254,9 @@ describe("concurrent in-flight GET dedup", () => {
     }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const pendingPoll = adminFetch("/admin/communications/unread-count");
+    const pendingPoll = adminFetch("/admin/communications/unread-count", { dedup: true });
     notifyUnreadChanged();
-    const freshAfterNotify = adminFetch("/admin/communications/unread-count");
+    const freshAfterNotify = adminFetch("/admin/communications/unread-count", { dedup: true });
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     resolvers[0]({ ok: true, status: 200, json: async () => ({ conversations: 2 }) });
@@ -258,13 +273,13 @@ describe("concurrent in-flight GET dedup", () => {
     }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const pendingPoll = adminFetch("/admin/communications/unread-count");
+    const pendingPoll = adminFetch("/admin/communications/unread-count", { dedup: true });
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     document.dispatchEvent(new Event("visibilitychange"));
-    const afterVisible = adminFetch("/admin/communications/unread-count");
+    const afterVisible = adminFetch("/admin/communications/unread-count", { dedup: true });
 
     window.dispatchEvent(new Event("waves:native-notification"));
-    const afterNativePush = adminFetch("/admin/communications/unread-count");
+    const afterNativePush = adminFetch("/admin/communications/unread-count", { dedup: true });
 
     const worker = new EventTarget();
     const hadSw = Object.prototype.hasOwnProperty.call(navigator, "serviceWorker");
@@ -272,9 +287,9 @@ describe("concurrent in-flight GET dedup", () => {
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: worker });
     let afterSwPush;
     try {
-      const beforeSwPush = adminFetch("/admin/communications/unread-count");
+      const beforeSwPush = adminFetch("/admin/communications/unread-count", { dedup: true });
       worker.dispatchEvent(new MessageEvent("message", { data: { type: "waves:push-received" } }));
-      afterSwPush = adminFetch("/admin/communications/unread-count");
+      afterSwPush = adminFetch("/admin/communications/unread-count", { dedup: true });
       expect(fetchMock).toHaveBeenCalledTimes(4);
       resolvers[0]({ ok: true, status: 200, json: async () => ({ conversations: 0 }) });
       resolvers[1]({ ok: true, status: 200, json: async () => ({ conversations: 1 }) });
@@ -292,16 +307,37 @@ describe("concurrent in-flight GET dedup", () => {
     await expect(afterNativePush).resolves.toEqual({ conversations: 2 });
   });
 
+  it("bounds deduplication so a stalled GET does not suppress later polls", async () => {
+    localStorage.setItem("waves_admin_token", "tok-1");
+    const resolvers = [];
+    const fetchMock = vi.fn(() => new Promise((resolve) => { resolvers.push(resolve); }));
+    vi.stubGlobal("fetch", fetchMock);
+    const nowSpy = vi.spyOn(Date, "now");
+    try {
+      nowSpy.mockReturnValue(1000);
+      const stalled = adminFetch("/admin/communications/unread-count", { dedup: true });
+      nowSpy.mockReturnValue(7000);
+      const recovered = adminFetch("/admin/communications/unread-count", { dedup: true });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      resolvers[0]({ ok: true, status: 200, json: async () => ({ conversations: 5 }) });
+      resolvers[1]({ ok: true, status: 200, json: async () => ({ conversations: 1 }) });
+      await expect(stalled).resolves.toEqual({ conversations: 5 });
+      await expect(recovered).resolves.toEqual({ conversations: 1 });
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
   it("isolates by token, redirectOn401, signal, headers, and dedup:false", async () => {
     const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }));
     vi.stubGlobal("fetch", fetchMock);
 
     localStorage.setItem("waves_admin_token", "tok-a");
-    const pA = adminFetch("/admin/ping");
+    const pA = adminFetch("/admin/ping", { dedup: true });
     localStorage.setItem("waves_admin_token", "tok-b");
-    const pB = adminFetch("/admin/ping");
-    const pNoRedirect = adminFetch("/admin/ping", { redirectOn401: false });
-    const pSignal = adminFetch("/admin/ping", { signal: new AbortController().signal });
+    const pB = adminFetch("/admin/ping", { dedup: true });
+    const pNoRedirect = adminFetch("/admin/ping", { dedup: true, redirectOn401: false });
+    const pSignal = adminFetch("/admin/ping", { dedup: true, signal: new AbortController().signal });
     const pNoDedup = adminFetch("/admin/ping", { dedup: false });
     await Promise.all([pA, pB, pNoRedirect, pSignal, pNoDedup]);
     expect(fetchMock).toHaveBeenCalledTimes(5);

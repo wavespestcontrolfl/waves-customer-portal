@@ -1446,6 +1446,7 @@ async function servedLastContactDate(c) {
 }
 
 const COMPACT_OMITTED_AGGREGATE_FIELDS = [
+  'lastContactDate',
   'lifetimeRevenue',
   'totalServices',
   'lastServiceDate',

@@ -131,9 +131,9 @@ postgres('GET /api/admin/customers compact autocomplete & technician facet skip 
     expect(row.firstName).toBe('Jordan');
     expect(row.lastName).toBe(UNIQUE_TOKEN);
     expect(row.propertyCount).toBe(2);
-    // Uncomputed aggregate fields must be omitted in compact mode rather than fabricated as 0/null/[].
+    // Uncomputed aggregate fields must be omitted in compact mode rather than fabricated as 0/null/[] or stale stored columns.
     for (const key of [
-      'balanceOwed', 'overdueInvoiceCount', 'cardsOnFile', 'totalServices',
+      'lastContactDate', 'balanceOwed', 'overdueInvoiceCount', 'cardsOnFile', 'totalServices',
       'lastServiceDate', 'nextServiceDate', 'serviceTypes', 'serviceCount',
       'lastRating', 'tags', 'healthScore', 'healthGrade', 'lifetimeRevenue',
     ]) {
