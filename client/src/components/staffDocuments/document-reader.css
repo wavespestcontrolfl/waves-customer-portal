@@ -153,6 +153,13 @@ html[data-glass-theme] .staff-document-reader-body .field-section-heading {
   font-weight: 600;
 }
 
+.staff-document-reader-prose table thead th strong,
+.staff-document-reader-prose table thead th em,
+.staff-document-reader-prose table thead th a {
+  color: #FFFFFF;
+  text-decoration-color: #B8D4EA;
+}
+
 .staff-document-reader-prose table tbody td {
   padding: 10px 12px;
   border-bottom: 1px solid #E2E8F0 !important;

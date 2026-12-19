@@ -198,6 +198,7 @@ function buildContentCss() {
     `.copy .staff-table-wrap table{margin:0}`,
     `.copy thead{display:table-header-group}.copy tr{break-inside:avoid-page;page-break-inside:avoid}`,
     `.copy th{padding:7px 10px;background:${C.navy};color:${C.white};text-align:left;font-size:8.25pt;font-weight:600;letter-spacing:.01em}`,
+    `.copy th strong,.copy th em,.copy th a{color:${C.white}}.copy th a{text-decoration-color:${C.headerSub}}.copy th code{background:rgba(255,255,255,.16);color:${C.white}}`,
     `.copy td{padding:6.5px 10px;border-bottom:1px solid ${PALETTE.hairline};color:${PALETTE.ink};vertical-align:top}`,
     `.copy tbody tr:nth-child(even) td{background:${PALETTE.surface}}`,
     `.copy tbody tr:last-child td{border-bottom:0}`,

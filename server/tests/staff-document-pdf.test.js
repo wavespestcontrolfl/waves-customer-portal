@@ -250,4 +250,5 @@ test('staff PDF letterhead includes Waves company details, FL license, and statu
   const pdfOpts = page.pdf.mock.calls[1][0];
   expect(pdfOpts.headerTemplate).not.toMatch(/style="[^"]*font-family:[^"]*"[^"]*display:flex/);
   expect(pdfOpts.footerTemplate).not.toMatch(/style="[^"]*font:[^"]*"[^"]*display:flex/);
+  expect(issuedHtml).toContain('.copy th strong,.copy th em,.copy th a{color:#FFFFFF}');
 });
