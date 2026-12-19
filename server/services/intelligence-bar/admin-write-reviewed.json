@@ -367,7 +367,7 @@
         "routes/admin-dispatch.js#trx.update",
         "services/technician-visit-scope.js#trx.forUpdate"
       ],
-      "hash": "a31442e2c353368fc637f0dfff271657"
+      "hash": "5fa86959d5b71e7d6d9a52edf429ce56"
     },
     {
       "method": "PUT",
