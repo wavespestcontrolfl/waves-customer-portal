@@ -1912,12 +1912,7 @@ router.get('/export/tax-package', async (req, res, next) => {
     // P&L from the shared builder — identical numbers to GET /pnl and
     // /export/pnl. (The old inline version had $0 revenue via a dead query,
     // and full-year unprorated depreciation.)
-    const { pnlData, glBundle } = await taxPackageGl.loadTaxPackagePnlAndGl({
-      conn: db,
-      from: sd,
-      to: ed,
-      buildPnlReport,
-    });
+    const { pnlData, glBundle } = await taxPackageGl.loadTaxPackagePnlAndGl({ conn: db, from: sd, to: ed, buildPnlReport });
 
     // Shared bills + home office (nested under GATE_BANK_IMPORT): two extra files, read
     // before the ZIP starts so a failure is an error response, not a cut stream
