@@ -12,9 +12,9 @@ import { adminFetch } from "../utils/admin-fetch";
 const unread = vi.hoisted(() => ({ value: 0, enabledArgs: [] }));
 const mobile = vi.hoisted(() => ({ value: false }));
 vi.mock("../hooks/useUnreadConversations", () => ({
-  default: (enabled) => {
+  useConversationCounts: (enabled) => {
     unread.enabledArgs.push(enabled);
-    return unread.value;
+    return { unread: unread.value, needsReply: { total: 12, unread: unread.value } };
   },
 }));
 vi.mock("../hooks/useIsMobile", () => ({ default: () => mobile.value }));

@@ -42,7 +42,7 @@ import {
 } from "../config/adminNavigation";
 import "../styles/admin-waves.css";
 import NotificationBell from "./NotificationBell";
-import useUnreadConversations from "../hooks/useUnreadConversations";
+import { useConversationCounts } from "../hooks/useUnreadConversations";
 import GlobalCommandPalette from "./admin/GlobalCommandPalette";
 import FocusedBoxMic from "./admin/FocusedBoxMic";
 import CallScreenPop from "./admin/CallScreenPop";
@@ -242,7 +242,7 @@ function MobilePageTitle({ title }) {
   );
 }
 
-function WorkspaceOutlet({ user, unreadConversations, phoneTitle, isMobile }) {
+function WorkspaceOutlet({ user, unreadConversations, needsReplyConversations, phoneTitle, isMobile }) {
   const location = useLocation();
   const navigation = useNavigationType();
   const phoneLists = Boolean(isMobile && user?.id && user.role === "admin");
@@ -250,7 +250,7 @@ function WorkspaceOutlet({ user, unreadConversations, phoneTitle, isMobile }) {
   useTabTimingSession(user?.id);
   return (
     <AdminMobileTitleContext.Provider value={phoneTitle}>
-      <Outlet context={{ user, unreadConversations, phoneLists, returnTab }} />
+      <Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists ? needsReplyConversations : null, phoneLists, returnTab }} />
       <ScheduleSaveNotice />
     </AdminMobileTitleContext.Provider>
   );
@@ -308,7 +308,7 @@ export default function AdminLayoutV2() {
   // only once staff access is verified (same cadence as the bell). The icon's
   // destination is the inbox, never a particular customer.
   // A technician's count covers its own customers only (the server scopes it).
-  const unreadConversations = useUnreadConversations(sessionReady && ["admin", "owner", "technician"].includes(user?.role));
+  const { unread: unreadConversations, needsReply } = useConversationCounts(sessionReady && ["admin", "owner", "technician"].includes(user?.role));
 
   // Safari bookmark identity lives in App (AdminSafariShell) so /admin/login
   // is covered. The layout only owns chrome geometry.
@@ -551,7 +551,7 @@ export default function AdminLayoutV2() {
         ref={mainRef}
       >
         {canRenderRoute ? (
-          <WorkspaceOutlet isMobile={isMobile} user={user} unreadConversations={unreadConversations} phoneTitle={phoneTitle} />
+          <WorkspaceOutlet isMobile={isMobile} user={user} unreadConversations={unreadConversations} needsReplyConversations={needsReply} phoneTitle={phoneTitle} />
         ) : (
           <WorkspaceStatus status={authStatus} transition={transition} />
         )}

@@ -9,22 +9,41 @@ import { adminFetch } from "../utils/admin-fetch";
 
 export const UNREAD_CHANGED_EVENT = "waves:sms-unread-changed";
 const POLL_MS = 30000;
+const EMPTY = { unread: 0, needsReply: null };
+
+function conversationCounts(response) {
+  const unread = response?.conversations;
+  if (!Number.isSafeInteger(unread) || unread < 0) return null;
+  const total = response.needsReplyConversations;
+  const openUnread = response.unreadNeedsReplyConversations ?? unread;
+  const valid = Number.isSafeInteger(total) && Number.isSafeInteger(openUnread)
+    && openUnread >= 0 && openUnread <= unread && openUnread <= total;
+  const needsReply = valid ? { total, unread: openUnread } : null;
+  return { unread, needsReply };
+}
 
 export default function useUnreadConversations(enabled = true, customerId = null) {
-  const [count, setCount] = useState(0);
+  return useConversationCounts(enabled, customerId).unread;
+}
+
+export function useConversationCounts(enabled = true, customerId = null) {
+  const [counts, setCounts] = useState(EMPTY);
 
   useEffect(() => {
     if (!enabled) return undefined;
     let cancelled = false;
     let request = 0;
-    setCount(0);
+    setCounts(EMPTY);
     const load = async () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const currentRequest = ++request;
       try {
         const scope = customerId ? `?customerId=${encodeURIComponent(customerId)}` : "";
-        const r = await adminFetch(`/admin/communications/unread-count${scope}`);
-        if (!cancelled && currentRequest === request && Number.isSafeInteger(r?.conversations) && r.conversations >= 0) setCount(r.conversations);
+        const next = conversationCounts(await adminFetch(`/admin/communications/unread-count${scope}`));
+        if (!cancelled && currentRequest === request && next) {
+          setCounts(prev => prev.unread === next.unread && prev.needsReply?.total === next.needsReply?.total
+            && prev.needsReply?.unread === next.needsReply?.unread ? prev : next);
+        }
       } catch {
         /* keep the last known count */
       }
@@ -49,7 +68,7 @@ export default function useUnreadConversations(enabled = true, customerId = null
     };
   }, [enabled, customerId]);
 
-  return enabled ? count : 0;
+  return enabled ? counts : EMPTY;
 }
 
 export function notifyUnreadChanged() {

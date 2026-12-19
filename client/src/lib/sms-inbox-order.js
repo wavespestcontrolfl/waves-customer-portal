@@ -82,6 +82,13 @@ function isMessageHandled(thread, m) {
   return ms != null && handledMs != null && ms <= handledMs;
 }
 
+// A successful Done patches local triage before the next server refresh.
+// Keep an open question on another line or after the handled boundary.
+export function matchesReplyFilter(thread, officePhone) {
+  if (!officePhone || !thread.unanswered || !thread.inboxHandledAt) return thread.unanswered;
+  return Boolean(unansweredSmsReply(thread.messages.filter((m) => !isMessageHandled(thread, m))));
+}
+
 function unansweredInboundInfo(thread) {
   if (!thread || !Array.isArray(thread.messages)) return { ms: null, conversationId: null };
   // Exclude inbound messages already covered by their own conversation's Done
@@ -211,11 +218,19 @@ export function resolveReplyToCreatedAt(replyContext, activeThread) {
   return replyContext?.createdAt || latestInboundCreatedAt(activeThread);
 }
 
-export function orderVisibleSmsThreads(threadList, blocked, smsThreadKey) {
+export function orderVisibleSmsThreads(threadList, blocked, smsThreadKey, officeReplies = false) {
   const visibleThreads = blocked.size
     ? threadList.filter((t) => !blocked.has(smsThreadKey(t.contactPhone)))
     : threadList;
   const { needsReply, rest } = partitionAndSortSmsThreads(visibleThreads);
+  // The filtered inbox spans older questions than the pinned section on
+  // All. Offer Done in the row and reader without pinning or reordering.
+  if (officeReplies) {
+    for (const thread of rest) {
+      const confirmed = thread.messages.some((m) => m.responseNeedsResponse === true && !isMessageHandled(thread, m));
+      thread.needsReply = confirmed && matchesReplyFilter(thread, true);
+    }
+  }
   return [...needsReply, ...rest];
 }
 
