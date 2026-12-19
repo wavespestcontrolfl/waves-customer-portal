@@ -87,6 +87,9 @@ describe("MobilePaymentSheet Safari Tap-to-Pay return polling", () => {
 
     expect(tapBtn).toBeDisabled();
     expect(tapBtn).toHaveTextContent("Checking payment…");
+    for (const button of screen.getAllByRole("button")) expect(button).toBeDisabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
     expect(onChargeSuccess).not.toHaveBeenCalled();
 
     // Advance 1500ms to the second poll step where status becomes 'paid'.
@@ -136,6 +139,8 @@ describe("MobilePaymentSheet Safari Tap-to-Pay return polling", () => {
 
     expect(onChargeSuccess).not.toHaveBeenCalled();
     expect(tapBtn).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cash" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Close" })).toBeEnabled();
     expect(tapBtn).toHaveTextContent("Tap to Pay on iPhone");
     expect(screen.getByText(/No Tap to Pay payment recorded yet/i)).toBeInTheDocument();
   });
