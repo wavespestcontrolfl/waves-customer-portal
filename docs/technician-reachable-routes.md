@@ -398,6 +398,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/tech/timetracking/history` | tech-timetracking |
 | GET | `/api/tech/timetracking/my-hours` | tech-timetracking |
 | GET | `/api/tech/timetracking/pending-signoff` | tech-timetracking |
+| POST | `/api/tech/timetracking/report-missed-time` | tech-timetracking |
 | POST | `/api/tech/timetracking/sign-week` | tech-timetracking |
 | POST | `/api/tech/timetracking/start-break` | tech-timetracking |
 | POST | `/api/tech/timetracking/start-job/:jobId` | tech-timetracking |

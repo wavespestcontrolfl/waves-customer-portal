@@ -701,6 +701,93 @@ function TextCardActions({ n, onDismiss, techLine, request, onReplyState }) {
   );
 }
 
+// Inline missed-time form for auto clock-out cards (GATE_TRUCK_CLOCK_OUT):
+// posts to POST /api/tech/timetracking/report-missed-time so post-stop work
+// (fueling, supplies, notes) creates a logged audit row + admin review bell.
+function MissedTimeReportControl({ workDate }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [minutes, setMinutes] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [errMsg, setErrMsg] = useState('');
+  const submissionIdRef = useRef(`mt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+
+  if (sent) {
+    return (
+      <div data-testid="missed-time-sent" style={{ fontSize: 13, color: '#166534', marginBottom: 10 }}>
+        Missed time sent to the office for payroll review.
+      </div>
+    );
+  }
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => { setOpen(true); setErrMsg(''); }}
+        style={{ ...btnPrimary, width: '100%', marginBottom: 8 }}
+      >
+        Report missed time
+      </button>
+    );
+  }
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    const trimmed = note.trim();
+    if (trimmed.length < 3) {
+      setErrMsg('Add a short note describing the extra work (at least 3 characters).');
+      return;
+    }
+    setSending(true);
+    setErrMsg('');
+    try {
+      const payload = { note: trimmed, submissionId: submissionIdRef.current };
+      if (workDate) payload.workDate = workDate;
+      if (minutes.trim()) payload.minutes = Number(minutes.trim());
+      await apiPost('/api/tech/timetracking/report-missed-time', payload);
+      setSent(true);
+      setOpen(false);
+    } catch {
+      setErrMsg('Could not send right now — please try again or let the office know.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} data-testid="missed-time-form" style={{ marginBottom: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <input
+        type="number"
+        min="1"
+        max="480"
+        inputMode="numeric"
+        placeholder="Extra minutes (optional)"
+        value={minutes}
+        onChange={(e) => setMinutes(e.target.value)}
+        style={{ padding: '8px 10px', borderRadius: 4, border: `1px solid ${COLORS.borderStrong}`, fontSize: 14 }}
+      />
+      <textarea
+        rows={2}
+        maxLength={300}
+        placeholder="What did you work on after your last stop? (e.g., fueled truck, supply run)"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        style={{ padding: '8px 10px', borderRadius: 4, border: `1px solid ${COLORS.borderStrong}`, fontSize: 14, resize: 'vertical' }}
+      />
+      {errMsg && <div style={{ fontSize: 13, color: COLORS.red }}>{errMsg}</div>}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button type="submit" disabled={sending} style={{ ...btnPrimary, opacity: sending ? 0.6 : 1 }}>
+          {sending ? 'Sending…' : 'Send to office'}
+        </button>
+        <button type="button" disabled={sending} onClick={() => setOpen(false)} style={btnSecondary}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
 // The 7 PM reminder that visits from today are still open
 // (tech-open-visit-nudge.js). The server composes `message`: a count line,
 // then one line per stop. Kept until "Got it" like a visit card.
@@ -714,6 +801,7 @@ function OpenVisitsCard({ n, onDismiss }) {
       <div style={{ fontSize: 14, color: COLORS.text, marginBottom: 12, lineHeight: 1.4, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
         {n.message}
       </div>
+      {n.type === 'tech_auto_clock_out' && Boolean(p.work_date) && <MissedTimeReportControl workDate={p.work_date} />}
       <button onClick={onDismiss} style={{ ...btnSecondary, width: '100%' }}>Got it</button>
     </div>
   );
