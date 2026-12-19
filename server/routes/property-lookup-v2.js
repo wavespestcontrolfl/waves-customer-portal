@@ -44,13 +44,15 @@ const {
   normalizeOccupancyAnswer,
   assertScopeAnswered,
 } = require('../services/property-lookup/business-scope');
-const { applyLiveManateePixelTurf, startManateePixelTurfPrefetch, reapplyStoredManateePixelTurf, resolvePixelTurfFieldsForEngine } = require('../services/property-lookup/manatee-pixel-turf');
+const { applyLiveManateePixelTurf, startManateePixelTurfPrefetch, attachDeferredManateePixelTurf, reapplyStoredManateePixelTurf, maybeScheduleCacheHitPixelTurfRetry, resolvePixelTurfFieldsForEngine } = require('../services/property-lookup/manatee-pixel-turf');
 const {
   attachFloodZoneToCachedLookup,
   attachWaterGisToCachedLookup,
   attachPoolPermitsToCachedLookup,
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
+  attachPixelTurfToCachedLookup,
+  attachPixelTurfDiagToCachedLookup,
   applyVerifiedOverrides,
   getCachedLookup,
   getVerifiedOverrides,
@@ -1214,7 +1216,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
   await applyLiveManateePixelTurf(result, { prefetch: pixelTurfPrefetch }); result.meta.lookupMs = Date.now() - t0;
 
   // ── STEP 5: Persist ── (fail-open; never caches a failed lookup)
-  if (persist) await saveLookup(address, result, attemptId);
+  let saved = false; if (persist) saved = Boolean(await saveLookup(address, result, attemptId)); attachDeferredManateePixelTurf(address, result, pixelTurfPrefetch, { saved, attemptId, attachPixelTurf: attachPixelTurfToCachedLookup, attachDiag: attachPixelTurfDiagToCachedLookup });
 
   // Finalize the attempt stamp with WHY this lookup resolved or didn't —
   // "no parcel" used to bucket incomplete addresses, geocode failures, new
@@ -1372,7 +1374,8 @@ async function buildResultFromCachedLookup(address, row, verifiedOverrides, t0, 
       cachedAt: row.data_saved_at || row.updated_at || null,
     },
   };
-  reapplyStoredManateePixelTurf(result);
+  const pixelReapplied = reapplyStoredManateePixelTurf(result);
+  maybeScheduleCacheHitPixelTurfRetry(address, result, { reapplied: pixelReapplied, persist: options.persist, cacheOnly: options.cacheOnly, attemptId: row.payload_attempt_id, dataSavedAt: row.data_saved_at, attachPixelTurf: attachPixelTurfToCachedLookup, attachDiag: attachPixelTurfDiagToCachedLookup });
   return result;
 }
 
@@ -6604,9 +6607,7 @@ router.post('/calculate-estimate', async (req, res) => {
     v1Input = await require('../services/member-free-wasp-usage').attachMemberFreeWaspUsageForQuote(require('../models/db'), v1Input, options, req.techRole);
     v1Input = await require('../services/pricing-engine/trusted-catalog-pricing')
       .withTrustedCatalogPricing(v1Input);
-    // Reopened estimate (admin only): the save keeps a retained flea line of a DELIVERED estimate as sent unless the operator changed
-    // what moves its price, so the preview reads the same stored row and shows the number the save will persist.
-    let fleaRecord = null;
+    let fleaRecord = null, storedBlobForPriceRaise = null;
     if (options?.reviseEstimateId && req.techRole === 'admin') {
       const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       if (UUID.test(String(options.reviseEstimateId))) {
@@ -6615,14 +6616,14 @@ router.post('/calculate-estimate', async (req, res) => {
           ? (() => { try { return JSON.parse(storedRow.estimate_data); } catch { return null; } })()
           : storedRow.estimate_data);
         if (storedBlob) {
-          fleaRecord = require('../services/estimate-flea-size-replay').fleaPriceRecord(storedRow, storedBlob, { translate: translateV2CallToV1Input, nextAddress: options?.address });
+          storedBlobForPriceRaise = storedBlob; fleaRecord = require('../services/estimate-flea-size-replay').fleaPriceRecord(storedRow, storedBlob, { translate: translateV2CallToV1Input, nextAddress: options?.address });
           v1Input.year1PrepayNoPercent = require('../services/estimate-converter').estimateHasNoYear1PrepayPercent(storedBlob);
           require('../services/estimate-tree-shrub-knob-replay').applyUnchangedRevisionPricingKnobs(v1Input, storedBlob, storedRow);
           require('../services/commercial-floor-replay').applyStoredCommercialAutoPriceSignal(v1Input, storedBlob);
         }
       }
     }
-    const v1 = require('../services/estimate-flea-size-replay').generateWithFleaRecord(pricingEngine.generateEstimate, v1Input, fleaRecord);
+    const v1 = require('../services/pricing-engine/line-price-raises').generateWithPriceRaiseGuard(require('../services/estimate-flea-size-replay').generateWithFleaRecord, pricingEngine.generateEstimate, v1Input, fleaRecord, { enforce: true, isAdmin: req.techRole === 'admin', storedEstimateData: storedBlobForPriceRaise });
     // The same zeroing the save-time recompute applies to a waived setup fee
     // (pest initialFee + solo mosquito membershipSetupFeeWaived), before the mapper sums it.
     const setupFeeWaivedByOperatorOrMove = moveSetupFeeWaived || manualSetupFeeWaived;
@@ -6668,7 +6669,7 @@ router.post('/calculate-estimate', async (req, res) => {
       }
     } catch (_) { /* a convenience flag; the save decides */ }
     // Shared gate flags exposed to Admin EstimateToolViewV2 independently of replayed line stamps.
-    Object.assign(mapped, require('../config/feature-gates').lawnV2FeatureFlags());
+    Object.assign(mapped, require('../config/feature-gates').lawnV2FeatureFlags()); require('../services/pricing-engine/line-price-raises').attachAdminPriceRaiseFlag(mapped, req.techRole);
     // The linked member's current services at the tier this quote moves
     // them to, for staff to tick (owner 2026-10-30 option B). Read-only; a
     // failure only leaves the list off.

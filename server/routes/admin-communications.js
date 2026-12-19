@@ -33,6 +33,7 @@ const { resolveVerifiedOutboundAttachments } = require('../services/sms-media');
 const { alertTwilioFailure } = require('../services/twilio-failure-alerts');
 const { placeBridgeCall } = require('../services/call-bridge');
 const { etDateString, etParts } = require('../utils/datetime-et');
+const { runBoundedPool } = require('../utils/bounded-pool');
 const { ARRIVAL_WINDOW_MINUTES } = require('../utils/sms-time-format');
 const { buildRescheduleLink } = require('../services/reschedule-link');
 const { DISPATCH_OWNED_PENDING_SOURCE_ACTIONS, isUnreviewedDispatchOwned } = require('../services/call-booking-source-actions');
@@ -2934,6 +2935,67 @@ function officeLikeSendVerdict(reply, err = null) {
   return 'not_sent';
 }
 
+async function queryLocationMonthlyCounts(conn, numberList, som) {
+  try {
+    return await conn('messages')
+      .leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
+      .whereIn('conversations.our_endpoint_id', numberList)
+      .where('messages.created_at', '>=', som)
+      .groupBy('conversations.our_endpoint_id')
+      .select(
+        'conversations.our_endpoint_id as endpoint',
+        conn.raw("COUNT(*) FILTER (WHERE messages.channel = 'sms' AND messages.direction = 'outbound') as sent"),
+        conn.raw("COUNT(*) FILTER (WHERE messages.channel = 'sms' AND messages.direction = 'inbound') as received"),
+        conn.raw("COUNT(*) FILTER (WHERE messages.direction = 'inbound') as inbound_this_month"),
+      );
+  } catch {
+    return [];
+  }
+}
+
+async function queryLocationLastInbound(conn, numberList) {
+  try {
+    return await conn('messages')
+      .leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
+      .where('messages.direction', 'inbound')
+      .whereIn('conversations.our_endpoint_id', numberList)
+      .groupBy('conversations.our_endpoint_id')
+      .select(
+        'conversations.our_endpoint_id as endpoint',
+        conn.raw('MAX(messages.created_at) as last_inbound_at'),
+      );
+  } catch {
+    return [];
+  }
+}
+
+function formatLocationMessageStats(allNumbers, monthlyRows, lastInboundRows) {
+  const monthlyByEndpoint = new Map((monthlyRows || []).map((row) => [row.endpoint, row]));
+  const lastInboundByEndpoint = new Map((lastInboundRows || []).map((row) => [row.endpoint, row.last_inbound_at]));
+
+  return (allNumbers || []).map((n) => {
+    const counts = monthlyByEndpoint.get(n.number);
+    const lastInboundAt = lastInboundByEndpoint.get(n.number);
+    return {
+      ...n,
+      sent: parseInt(counts?.sent || 0, 10),
+      received: parseInt(counts?.received || 0, 10),
+      inboundThisMonth: parseInt(counts?.inbound_this_month || 0, 10),
+      lastInboundDate: lastInboundAt ? new Date(lastInboundAt).toISOString() : null,
+    };
+  });
+}
+
+async function loadLocationMessageStats(conn, allNumbers, som) {
+  const numberList = [...new Set((allNumbers || []).map((n) => n?.number).filter(Boolean))];
+  if (!numberList.length) return [];
+  const [monthlyRows, lastInboundRows] = await runBoundedPool(2, [
+    () => queryLocationMonthlyCounts(conn, numberList, som),
+    () => queryLocationLastInbound(conn, numberList),
+  ]);
+  return formatLocationMessageStats(allNumbers, monthlyRows, lastInboundRows);
+}
+
 // GET /api/admin/communications/stats — channel analytics
 router.get('/stats', requireAdmin, async (req, res, next) => {
   try {
@@ -2971,60 +3033,26 @@ router.get('/stats', requireAdmin, async (req, res, next) => {
       return q;
     };
 
-    const [sentTotal] = await excludeAdmin(baseSms().where('messages.direction', 'outbound')).count('* as count');
-    const [receivedTotal] = await excludeAdmin(baseSms().where('messages.direction', 'inbound')).count('* as count');
-
-    const stats = await db('messages')
-      .where('messages.channel', 'sms')
-      .where('messages.direction', 'outbound')
-      .where('messages.created_at', '>=', som)
-      .select('message_type')
-      .count('* as sent')
-      .groupBy('message_type')
-      .orderBy('sent', 'desc');
-
-    // Per-Waves-number counts (channel-agnostic across sms+voice).
     const allNumbers = TWILIO_NUMBERS.allNumbers;
-    const locationStats = await Promise.all(
-      allNumbers.map(async (n) => {
-        try {
-          const sent = await db('messages')
-            .leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
-            .where('messages.channel', 'sms')
-            .where('messages.direction', 'outbound')
-            .where('conversations.our_endpoint_id', n.number)
-            .where('messages.created_at', '>=', som)
-            .count('* as count').first();
-          const received = await db('messages')
-            .leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
-            .where('messages.channel', 'sms')
-            .where('messages.direction', 'inbound')
-            .where('conversations.our_endpoint_id', n.number)
-            .where('messages.created_at', '>=', som)
-            .count('* as count').first();
-          const lastInboundRow = await db('messages')
-            .leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
-            .where('messages.direction', 'inbound')
-            .where('conversations.our_endpoint_id', n.number)
-            .orderBy('messages.created_at', 'desc')
-            .select('messages.created_at')
-            .first();
-          const inboundThisMonthRow = await db('messages')
-            .leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
-            .where('messages.direction', 'inbound')
-            .where('conversations.our_endpoint_id', n.number)
-            .where('messages.created_at', '>=', som)
-            .count('* as count').first();
-          return {
-            ...n,
-            sent: parseInt(sent?.count || 0),
-            received: parseInt(received?.count || 0),
-            inboundThisMonth: parseInt(inboundThisMonthRow?.count || 0),
-            lastInboundDate: lastInboundRow?.created_at ? new Date(lastInboundRow.created_at).toISOString() : null,
-          };
-        } catch { return { ...n, sent: 0, received: 0, inboundThisMonth: 0, lastInboundDate: null }; }
-      })
-    );
+    const numberList = [...new Set(allNumbers.map((n) => n?.number).filter(Boolean))];
+    const [[sentTotal], [receivedTotal], stats, monthlyRows, lastInboundRows] = await runBoundedPool(4, [
+      () => excludeAdmin(baseSms().where('messages.direction', 'outbound')).count('* as count'),
+      () => excludeAdmin(baseSms().where('messages.direction', 'inbound')).count('* as count'),
+      () => db('messages')
+        .where('messages.channel', 'sms')
+        .where('messages.direction', 'outbound')
+        .where('messages.created_at', '>=', som)
+        .select('message_type')
+        .count('* as sent')
+        .groupBy('message_type')
+        .orderBy('sent', 'desc'),
+      // Per-Waves-number counts (channel-agnostic across sms+voice): 2 grouped queries instead of 4*N.
+      () => (numberList.length ? queryLocationMonthlyCounts(db, numberList, som) : Promise.resolve([])),
+      () => (numberList.length ? queryLocationLastInbound(db, numberList) : Promise.resolve([])),
+    ]);
+    const locationStats = numberList.length
+      ? formatLocationMessageStats(allNumbers, monthlyRows, lastInboundRows)
+      : [];
 
     res.json({
       totalSent: parseInt(sentTotal.count),
@@ -5287,5 +5315,6 @@ router._technicianAllowedFromNumber = technicianAllowedFromNumber;
 // Test seam for the like's send verdict.
 router._officeLikeSendVerdict = officeLikeSendVerdict;
 router._techBillingPrivacy = { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage };
+router._loadLocationMessageStats = loadLocationMessageStats;
 module.exports.soonestUpcomingVisit = soonestUpcomingVisit;
 module.exports.customerIdsForAccount = customerIdsForAccount;

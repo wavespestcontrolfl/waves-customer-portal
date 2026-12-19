@@ -87,15 +87,18 @@ const { resolveTechPhotoUrl } = require('../services/tech-photo');
 const { stampedDivergesSql, stampedLine2Sql } = require('../services/stamped-address');
 const { previewText, stripSchedulerAuditText } = require('../utils/visit-notes');
 const { mowingAlertText } = require('../utils/mowing-schedule');
-const { loadLastServices } = require('../utils/last-line-service');
+const { runBoundedPool, effectivePoolConcurrency } = require('../utils/bounded-pool');
+const {
+  loadDispatchDayBatches,
+  makeMemoizedProfileResolver,
+  resolveDispatchAutopay,
+} = require('../services/scheduling/dispatch-day-batches');
 const CompletionRecap = require('../services/completion-recap');
 const { buildRecapVisitContext } = require('../services/recap-visit-context');
 const CompletionAttempts = require('../services/completion-attempts');
 const PropertyZones = require('../services/property-zones');
 const TermiteStations = require('../services/termite-stations');
 const { resolveZoneRowsImageDrift } = require('../services/service-report/zone-drift');
-
-const { customerOnAutopay } = require('../services/autopay-eligibility');
 
 const { assignDispatchJob, emitDispatchJobUpdate, flushDispatchQualityDates } = require('../services/dispatch-assignment');
 const { detectServiceLine, getAdvisoryDefaults, SERVICE_LINE_IDS } = require('../services/service-report/service-line-configs');
@@ -1711,8 +1714,17 @@ router.get('/:date?', async (req, res, next) => {
       : null;
     const techPrimaryAllowedIds = await loadTechPrimaryAccessIds(db, req, orderedServices, activeHomesByCustomer);
     const techRecheckCandidates = [];
-    const enriched = await Promise.all(orderedServices.map(async (s) => {
-      const prefs = await db('property_preferences').where({ customer_id: s.customer_id }).first();
+    const {
+      prefsByCustomer,
+      lastServicesBatch,
+      statusLogsByJob,
+      checkoutInvoicesByService,
+      paymentMethodsResult,
+      projectsByService,
+    } = await loadDispatchDayBatches(db, orderedServices);
+    const resolveCachedProfile = makeMemoizedProfileResolver((svc) => resolveCompletionProfileForScheduledService(svc));
+    const enriched = await runBoundedPool(effectivePoolConcurrency(db), orderedServices.map((s) => async () => {
+      const prefs = prefsByCustomer.get(String(s.customer_id)) || null;
       // Any-line latest keeps the "Last:" card + new-customer detection
       // semantics; the line-scoped record feeds the service dashboard so a
       // pest visit never shows the customer's lawn notes (multi-service
@@ -1720,29 +1732,11 @@ router.get('/:date?', async (req, res, next) => {
       // Paged same-line search — a fixed window silently lost history for
       // high-cadence customers (two weekly lines ≈ 104 rows between annual
       // termite visits).
-      const { lastService, lastLineService } = await loadLastServices(db, s.customer_id, s.service_type);
-      const statusLog = await db('job_status_history')
-        .where({ job_id: s.id })
-        .orderBy('transitioned_at')
-        .select('to_status as status', 'transitioned_at as at', 'notes');
-      let checkoutInvoice = null;
-      try {
-        checkoutInvoice = await db('invoices')
-          .where({ scheduled_service_id: s.id })
-          .whereNot('status', 'void')
-          .orderBy('created_at', 'desc')
-          .first('id', 'status', 'total', 'token');
-      } catch { /* scheduled_service_id may be absent before migration */ }
-      const autopayActive = await customerOnAutopay({
-        id: s.customer_id,
-        autopay_enabled: s.autopay_enabled,
-        autopay_paused_until: s.autopay_paused_until,
-        autopay_payment_method_id: s.autopay_payment_method_id,
-        ach_status: s.ach_status,
-      });
-      let dispatchProfileLookupFailed = false;
-      const completionProfile = await resolveCompletionProfileForScheduledService(s)
-        .catch(() => { dispatchProfileLookupFailed = true; return null; });
+      const { lastService, lastLineService } = await lastServicesBatch.resolve(s.customer_id, s.service_type);
+      const statusLog = statusLogsByJob.get(String(s.id)) || [];
+      const checkoutInvoice = checkoutInvoicesByService.get(String(s.id)) || null;
+      const autopayActive = resolveDispatchAutopay(s, paymentMethodsResult);
+      const { profile: completionProfile, failed: dispatchProfileLookupFailed } = await resolveCachedProfile(s);
       // Trace verdict for the dispatch surface (codex P2 r24):
       // CompletionPanel opened from DispatchPageV2 reads THIS feed, and
       // the client treats an absent flag as eligible — without the
@@ -1758,7 +1752,7 @@ router.get('/:date?', async (req, res, next) => {
       const { traceFeedFields } = require('../services/service-report/trace-eligibility');
       try {
         const {
-          resolveTraceEligibility, combineLineVerdicts, resolveAddonVerdicts, traceEligibilityGateOn,
+          resolveTraceEligibility, resolveAddonVerdicts, traceEligibilityGateOn,
         } = require('../services/service-report/trace-eligibility');
         const { photoMarksGateOn } = require('../services/service-report/photo-marks');
         // A profile OUTAGE omits the verdict (fail open, codex P2 r28)
@@ -1785,19 +1779,7 @@ router.get('/:date?', async (req, res, next) => {
       const prepaidSeriesContext = s.prepaid_amount != null && Number(s.prepaid_amount) > 0
         ? await buildPrepaidSeriesContext(db, s).catch(() => null)
         : null;
-      const linkedProject = await db('projects')
-        .where({ scheduled_service_id: s.id })
-        .orderByRaw(`
-          CASE status
-            WHEN 'draft' THEN 1
-            WHEN 'sent' THEN 2
-            WHEN 'closed' THEN 3
-            ELSE 4
-          END
-        `)
-        .orderBy('created_at', 'desc')
-        .first('id', 'status', 'project_type', 'title', 'report_token', 'service_record_id', 'portal_visible')
-        .catch(() => null);
+      const linkedProject = projectsByService.get(String(s.id)) || null;
 
       // Build property notes — technicians receive raw entry codes only for
       // non-ended visits in [yesterday..tomorrow] ET at the matching home.

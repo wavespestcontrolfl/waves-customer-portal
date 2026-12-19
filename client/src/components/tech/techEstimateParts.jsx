@@ -49,11 +49,28 @@ export function LineList({ lines }) {
     <div>
       {(lines || []).map((line, i) => (
         <div key={`${line.label}-${i}`} style={s.row}>
-          <span>{line.label}</span>
+          <span>
+            {line.label}
+            {line.priceRaised === true && Number(line.priceRaiseAmount) > 0 && (
+              <span style={{ display: 'block', fontSize: 12, color: MUTED }}>
+                {line.oneTime !== undefined
+                  ? `Raised +${money(line.priceRaiseAmount)}`
+                  : `List raised +${money(line.priceRaiseAmount)} / visit`}
+              </span>
+            )}
+          </span>
           <span style={{ textAlign: 'right', flexShrink: 0 }}>
-            {line.oneTime !== undefined
-              ? `${money(line.oneTime)} one time`
-              : <>{money(line.monthly)} a month<span style={{ display: 'block', color: MUTED }}>{money(line.annual)} a year</span></>}
+            {line.oneTime !== undefined ? (
+              `${money(line.oneTime)} one time`
+            ) : (
+              <>
+                {money(line.monthly)} a month
+                {Number(line.perApp) > 0 && (
+                  <span style={{ display: 'block', color: MUTED }}>{money(line.perApp)} per visit</span>
+                )}
+                <span style={{ display: 'block', color: MUTED }}>{money(line.annual)} a year</span>
+              </>
+            )}
           </span>
         </div>
       ))}

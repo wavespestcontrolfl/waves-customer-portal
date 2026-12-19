@@ -191,6 +191,7 @@ async function runCompletionBalanceSweep({ customerId, excludeInvoiceId, payment
     candidates = candidates.filter((inv) => plan.has(String(inv.id)));
     if (candidates.length) {
       const skipTargets = candidates.map((inv) => ({
+        ...inv,
         id: inv.id,
         service_record_id: inv.service_record_id || null,
         scheduled_service_id: inv.scheduled_service_id || plan.get(String(inv.id))?.visitId || null,

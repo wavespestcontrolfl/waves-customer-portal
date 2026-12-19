@@ -135,6 +135,39 @@ input[type="week"] {
   border-right-width: 0;
 }
 
+/* Tailwind preflight is disabled, so Waves Admin class-styled <button> controls
+   otherwise inherit Safari's native gray fill and 3D bevel border, and standard
+   Tailwind border utilities (.border, .border-t/b/l/r/x/y) leave border-style
+   at `none` unless border-solid is also written. Keep both selectors at strict
+   (0, 0, 0) specificity via :where() so every Tailwind utility, component rule
+   (.btn, .ui-control, .border-dashed, .border-dotted, .border-hairline), and
+   inline style always wins; exclude the field workspace (.tech-field*). */
+:where(html.admin-app, .admin-shell-v2)
+  :where(
+    button[class]:not(.tech-field):not(.tech-field *):not(.tech-field-portal):not(.tech-field-portal *)
+  ) {
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: transparent;
+  border: 0;
+  color: inherit;
+}
+:where(html.admin-app, .admin-shell-v2)
+  :where(
+    :is(
+      .border, .border-2, .border-4, .border-8,
+      .border-t, .border-t-2, .border-t-4, .border-t-8,
+      .border-b, .border-b-2, .border-b-4, .border-b-8,
+      .border-l, .border-l-2, .border-l-4, .border-l-8,
+      .border-r, .border-r-2, .border-r-4, .border-r-8,
+      .border-x, .border-x-2, .border-x-4, .border-x-8,
+      .border-y, .border-y-2, .border-y-4, .border-y-8
+    ):not(.tech-field):not(.tech-field *):not(.tech-field-portal):not(.tech-field-portal *)
+  ) {
+  border-width: 0;
+  border-style: solid;
+}
+
 /* Hide scrollbar on HorizontalScroll component */
 .horizontal-scroll::-webkit-scrollbar {
   display: none;

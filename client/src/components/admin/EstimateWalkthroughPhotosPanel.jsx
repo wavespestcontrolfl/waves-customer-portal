@@ -175,7 +175,7 @@ function WalkthroughPanelHeader({ count, maxPhotos, publishedCount, canPublish, 
           </Button>
         ) : null}
         {previewHref ? (
-          <a href={previewHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-xs border-hairline border-zinc-300 bg-white px-2.5 py-1.5 text-14 font-medium text-zinc-900 hover:bg-zinc-100">
+          <a href={previewHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-xs border-hairline border-zinc-300 bg-white px-2.5 py-1.5 text-14 font-medium text-zinc-900 no-underline hover:bg-zinc-100">
             Preview Estimate Glass
           </a>
         ) : null}

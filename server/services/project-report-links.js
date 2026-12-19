@@ -62,10 +62,61 @@ async function projectReportPathForProject(db, project, customer = {}) {
   });
 }
 
+async function loadSentProjectIdsByCustomer(db, customerIds) {
+  if (!customerIds.length) return { ok: true, byCustomer: new Map() };
+  try {
+    const rows = await db('projects')
+      .whereIn('customer_id', customerIds)
+      .whereNotNull('report_token')
+      .whereIn('status', ['sent', 'closed'])
+      .orderByRaw('COALESCE(sent_at, created_at) asc')
+      .orderBy('id', 'asc')
+      .select('id', 'customer_id');
+    const byCustomer = new Map();
+    for (const row of rows || []) {
+      const key = String(row.customer_id);
+      const list = byCustomer.get(key) || [];
+      list.push(String(row.id));
+      byCustomer.set(key, list);
+    }
+    return { ok: true, byCustomer };
+  } catch {
+    return { ok: false, byCustomer: new Map() };
+  }
+}
+
+async function loadBatchProjectReportPaths(db, projects = []) {
+  const result = new Map();
+  const withToken = (projects || []).filter((p) => p?.report_token);
+  if (!withToken.length) return result;
+
+  const customerIds = [...new Set(
+    withToken.filter((p) => p.customer_id && p.id).map((p) => p.customer_id),
+  )];
+  const { ok, byCustomer } = await loadSentProjectIdsByCustomer(db, customerIds);
+
+  for (const project of withToken) {
+    let sequence = 1;
+    if (ok && project.customer_id && project.id) {
+      const ids = byCustomer.get(String(project.customer_id)) || [];
+      const index = ids.indexOf(String(project.id));
+      sequence = index >= 0 ? index + 1 : ids.length + 1;
+    }
+    result.set(String(project.id), projectReportPath({
+      firstName: project.first_name,
+      lastName: project.last_name,
+      sequence,
+      token: project.report_token,
+    }));
+  }
+  return result;
+}
+
 module.exports = {
   FULL_TOKEN_RE,
   SHORT_TOKEN_LENGTH,
   extractProjectReportTokenLookup,
+  loadBatchProjectReportPaths,
   projectReportPath,
   projectReportPathForProject,
   projectReportSequence,

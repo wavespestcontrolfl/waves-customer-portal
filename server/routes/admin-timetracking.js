@@ -29,6 +29,7 @@ const {
   writeCapabilities,
 } = require('../services/technician-capabilities');
 const { etParts, etDateString, addETDays, parseETDateTime, etWeekStart } = require('../utils/datetime-et');
+const { runBoundedPool, effectivePoolConcurrency } = require('../utils/bounded-pool');
 const { dateOnlyString } = require('../utils/date-only');
 const {
   addStaffWorkDays,
@@ -143,8 +144,9 @@ const ADMIN_TECH_RESPONSE_FIELDS = [
   'supply_store',
   // Team tab "Can move visits" switch.
   'can_move_visits',
-  // Team tab "Can create estimates" switch (GATE_TECH_ESTIMATES).
+  // Team tab "Can create estimates" & "Can raise estimate prices" switches (GATE_TECH_ESTIMATES / GATE_ESTIMATE_PRICE_RAISE).
   'can_create_estimates',
+  'can_raise_estimate_prices',
   // Hired button state (Google press only); derived flags, no credential column ships.
   'hire_action', 'hire_login', 'hire_google_only',
   // Team tab "Work days" (GATE_TECH_WORK_DAYS); dropped from the response while the gate is off.
@@ -327,6 +329,62 @@ function techSafeDailySummary(row) {
 // ---------------------------------------------------------------------------
 // GET /  — Dashboard: who's clocked in, today's labor, weekly stats
 // ---------------------------------------------------------------------------
+async function loadTimetrackingDashboardReads(conn, { today, weekStartStr, ownOnly, ownId, techCols }) {
+  const buildShiftQuery = () => {
+    let q = conn('time_entries').where({ entry_type: 'shift', status: 'active' });
+    if (ownOnly) q = q.where('time_entries.technician_id', ownId);
+    return q.leftJoin('technicians', 'time_entries.technician_id', 'technicians.id')
+      .select('time_entries.*', 'technicians.name as tech_name');
+  };
+  const buildTodayQuery = () => {
+    let q = conn('time_entry_daily_summary').where({ work_date: today });
+    if (ownOnly) q = q.where('time_entry_daily_summary.technician_id', ownId);
+    return q.leftJoin('technicians', 'time_entry_daily_summary.technician_id', 'technicians.id')
+      .select('time_entry_daily_summary.*', 'technicians.name as tech_name');
+  };
+  const buildWeekQuery = () => {
+    let q = conn('time_entry_daily_summary').where('work_date', '>=', weekStartStr).where('work_date', '<=', today);
+    if (ownOnly) q = q.where('time_entry_daily_summary.technician_id', ownId);
+    return q.leftJoin('technicians', 'time_entry_daily_summary.technician_id', 'technicians.id')
+      .select('time_entry_daily_summary.*', 'technicians.name as tech_name');
+  };
+  const buildTechQuery = () => {
+    let q = conn('technicians').where({ active: true });
+    if (ownOnly) q = q.where('id', ownId);
+    return q.select(techCols);
+  };
+  const [activeShifts, todaySummaries, weekDailies, activeTechs] = await runBoundedPool(
+    effectivePoolConcurrency(conn, 4),
+    [buildShiftQuery, buildTodayQuery, buildWeekQuery, buildTechQuery],
+  );
+  return { activeShifts, todaySummaries, weekDailies, activeTechs };
+}
+
+async function enrichActiveShiftsWithLiveStatus(conn, activeShifts) {
+  if (!activeShifts.length) return [];
+  const techIds = [...new Set(activeShifts.map((shift) => shift.technician_id).filter(Boolean))];
+  const detailRows = techIds.length
+    ? await conn('time_entries')
+      .where({ 'time_entries.status': 'active' })
+      .whereIn('time_entries.technician_id', techIds)
+      .whereIn('time_entries.entry_type', ['job', 'break'])
+      .leftJoin('customers', 'time_entries.customer_id', 'customers.id')
+      .select('time_entries.*', 'customers.first_name', 'customers.last_name')
+      .orderBy('time_entries.id', 'asc')
+    : [];
+  const jobByTechId = new Map();
+  const breakTechIds = new Set();
+  for (const row of detailRows || []) {
+    const key = String(row.technician_id);
+    if (row.entry_type === 'job' && !jobByTechId.has(key)) jobByTechId.set(key, row);
+    if (row.entry_type === 'break') breakTechIds.add(key);
+  }
+  return activeShifts.map((shift) => {
+    const key = String(shift.technician_id);
+    return { ...shift, currentJob: jobByTechId.get(key) || null, onBreak: breakTechIds.has(key) };
+  });
+}
+
 router.get('/', requireTechOrAdmin, async (req, res, next) => {
   try {
     const today = etDateString(new Date());
@@ -335,53 +393,11 @@ router.get('/', requireTechOrAdmin, async (req, res, next) => {
     const ownOnly = !isAdminCaller(req);
     const ownId = req.technicianId;
 
-    // Active shifts
-    let shiftQuery = db('time_entries').where({ entry_type: 'shift', status: 'active' });
-    if (ownOnly) shiftQuery = shiftQuery.where('time_entries.technician_id', ownId);
-    const activeShifts = await shiftQuery
-      .leftJoin('technicians', 'time_entries.technician_id', 'technicians.id')
-      .select(
-        'time_entries.*',
-        'technicians.name as tech_name',
-      );
-
-    // Enrich each with current job/break status
-    const liveStatus = await Promise.all(activeShifts.map(async (shift) => {
-      const currentJob = await db('time_entries')
-        .where({ technician_id: shift.technician_id, entry_type: 'job', status: 'active' })
-        .leftJoin('customers', 'time_entries.customer_id', 'customers.id')
-        .select('time_entries.*', 'customers.first_name', 'customers.last_name')
-        .first();
-      const onBreak = await db('time_entries')
-        .where({ technician_id: shift.technician_id, entry_type: 'break', status: 'active' })
-        .first();
-      return {
-        ...shift,
-        currentJob: currentJob || null,
-        onBreak: !!onBreak,
-      };
-    }));
-
-    // Today's daily summaries
-    let todayQuery = db('time_entry_daily_summary').where({ work_date: today });
-    if (ownOnly) todayQuery = todayQuery.where('time_entry_daily_summary.technician_id', ownId);
-    const todaySummaries = await todayQuery
-      .leftJoin('technicians', 'time_entry_daily_summary.technician_id', 'technicians.id')
-      .select('time_entry_daily_summary.*', 'technicians.name as tech_name');
-
     // This week's summaries — Monday-anchored week in ET.
     const now = new Date();
     const dayOfWeek = etParts(now).dayOfWeek;
     const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
     const weekStartStr = etDateString(addETDays(now, mondayOffset));
-
-    let weekQuery = db('time_entry_daily_summary')
-      .where('work_date', '>=', weekStartStr)
-      .where('work_date', '<=', today);
-    if (ownOnly) weekQuery = weekQuery.where('time_entry_daily_summary.technician_id', ownId);
-    const weekDailies = await weekQuery
-      .leftJoin('technicians', 'time_entry_daily_summary.technician_id', 'technicians.id')
-      .select('time_entry_daily_summary.*', 'technicians.name as tech_name');
 
     // All technicians for status display. pay_rate flows through
     // so the dashboard can compute labor cost at per-tech rates
@@ -390,9 +406,11 @@ router.get('/', requireTechOrAdmin, async (req, res, next) => {
     // pay_rate stripped so they never see coworker wages.
     const techCols = ['id', 'name', 'role'];
     if (isAdminCaller(req)) techCols.push('pay_rate');
-    let techQuery = db('technicians').where({ active: true });
-    if (ownOnly) techQuery = techQuery.where('id', ownId);
-    const activeTechs = await techQuery.select(techCols);
+
+    const { activeShifts, todaySummaries, weekDailies, activeTechs } = await loadTimetrackingDashboardReads(
+      db, { today, weekStartStr, ownOnly, ownId, techCols },
+    );
+    const liveStatus = await enrichActiveShiftsWithLiveStatus(db, activeShifts);
     // Pull rates for any inactive tech that still has activity in
     // todaySummaries / weekDailies / activeShifts so labor-cost
     // calculations don't silently fall back to the $35 default. A
@@ -1282,11 +1300,18 @@ function uniqueViolationBody(err) {
   return err.constraint === 'technicians_twilio_number_unique' ? TECH_LINE_TAKEN : EMAIL_IN_USE;
 }
 
-// Team tab "Can create estimates" switch (GATE_TECH_ESTIMATES): a boolean, off for every new row.
+// Team tab estimate switches (GATE_TECH_ESTIMATES / GATE_ESTIMATE_PRICE_RAISE): booleans, off for every new row.
 function canCreateEstimatesInput(body) {
-  if (body.canCreateEstimates === undefined) return { patch: {} };
-  if (typeof body.canCreateEstimates !== 'boolean') return { error: 'canCreateEstimates must be a boolean' };
-  return { patch: { can_create_estimates: body.canCreateEstimates } };
+  const patch = {};
+  if (body.canCreateEstimates !== undefined) {
+    if (typeof body.canCreateEstimates !== 'boolean') return { error: 'canCreateEstimates must be a boolean' };
+    patch.can_create_estimates = body.canCreateEstimates;
+  }
+  if (body.canRaiseEstimatePrices !== undefined) {
+    if (typeof body.canRaiseEstimatePrices !== 'boolean') return { error: 'canRaiseEstimatePrices must be a boolean' };
+    patch.can_raise_estimate_prices = body.canRaiseEstimatePrices;
+  }
+  return { patch };
 }
 
 async function createTechnician(req, res, next) {
@@ -2766,7 +2791,9 @@ router.post('/documents/:id/restore', requireAdmin, async (req, res, next) => {
 router._test = {
   STAFF_ENTRY_WORK_DATE_SQL,
   applyStaffEntryWorkDateRange,
+  enrichActiveShiftsWithLiveStatus,
   hireStateFor,
+  loadTimetrackingDashboardReads,
   staffAnalyticsDateRange,
 };
 

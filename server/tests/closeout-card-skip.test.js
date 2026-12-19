@@ -665,21 +665,28 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
     expect(pendingFrag.cardChargeSkippedAtCloseout).toMatchObject({ reason: 'invoice_pending_send' });
     expect(mod.includePayLinkForSkipReason('invoice_pending_send', true)).toBe(true);
 
-    // P0 #1 (r4): a second concurrent checkout send takes ownership; first attempt failing CANNOT release it
+    // P0 #1 (r4) + GitHub Codex P2 (PRRT_kwDOR3YQi87GdnEI): per-attempt SKIP/RELEASE pairing
+    // prevents both cross-request wipeout AND orphaned skips when a competing send fails.
     const secondAttempt = await mod.recordCheckoutSendInvoiceSkipIfEligible(completedDb, { invoiceId: 'inv-done-1' });
     expect(secondAttempt.attemptId).not.toBe(firstAttempt.attemptId);
+    // Request 1 failing releases ONLY Request 1; Request 2 remains active and protects the invoice
     expect(await mod.releaseCheckoutSendInvoiceSkipIfUnsent(completedDb, { invoiceId: 'inv-done-1', attemptId: firstAttempt.attemptId, reason: 'send_failed' }))
-      .toEqual({ released: false, reason: 'superseded_by_newer_send' });
-    // Release also refuses while another delivery owns the invoice send claim (status === 'sending')
+      .toEqual({ released: true });
+    expect(await mod.isInvoiceCardChargeSkippedAtCloseout(completedDb, {
+      id: 'inv-done-1', scheduled_service_id: 'svc-done-1', status: 'draft', sent_at: null,
+    })).toEqual({ skipped: true, reason: 'invoice_pending_send' });
+
+    // Competing checkout send (Request 3) hits delivery_in_progress while Request 2 owns the claim ->
+    // reconcileCompetingCheckoutSendSkip cedes Request 3 back to Request 2 so when Request 2 later fails,
+    // zero orphaned skip remains (and a pending service_record resolves to NOT skipped).
+    const thirdAttempt = await mod.recordCheckoutSendInvoiceSkipIfEligible(completedDb, { invoiceId: 'inv-done-1' });
     const sendingDb = makeMockDb({
-      invoices: [{ id: 'inv-done-1', scheduled_service_id: 'svc-done-1', status: 'sending', send_claim_token: 'tok-live' }],
+      invoices: [{ id: 'inv-done-1', scheduled_service_id: 'svc-done-1', status: 'sending', send_claim_token: 'tok-live', sent_at: null }],
       audit_log: auditRows,
     });
-    expect(await mod.releaseCheckoutSendInvoiceSkipIfUnsent(sendingDb, { invoiceId: 'inv-done-1', attemptId: secondAttempt.attemptId, reason: 'send_failed' }))
-      .toEqual({ released: false, reason: 'delivery_in_progress' });
-
-    // P0 #1 & P0 #2 (r4): once second attempt fails on unsent draft, release succeeds AND
-    // a service_record carrying invoice_pending_send resolves to NOT skipped (no permanent suppression)
+    expect(await mod.reconcileCompetingCheckoutSendSkip(sendingDb, { invoiceId: 'inv-done-1', attemptId: thirdAttempt.attemptId }))
+      .toEqual({ reconciled: true, handedOffToOtherCheckout: true });
+    // Now Request 2 fails unsent and releases its own attempt -> zero active skip remains
     expect(await mod.releaseCheckoutSendInvoiceSkipIfUnsent(completedDb, { invoiceId: 'inv-done-1', attemptId: secondAttempt.attemptId, reason: 'send_failed' }))
       .toEqual({ released: true });
     const failedPendingRecordDb = makeMockDb({
@@ -693,6 +700,33 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
     expect((await mod.loadSkippedInvoiceReasonMap(failedPendingRecordDb, [{
       id: 'inv-done-1', scheduled_service_id: 'svc-done-1', service_record_id: 'rec-pend-1', status: 'draft', sent_at: null,
     }])).size).toBe(0);
+
+    // Competing NON-checkout office send holding the claim: checkout request hits delivery_in_progress ->
+    // reconcile binds a claim-scoped requireDeliveryOnceIdle marker that protects while that claim is
+    // sending or once delivered, and auto-expires if that office send fails unsent.
+    const officeRaceInv = { id: 'inv-off-1', scheduled_service_id: 'svc-off-1', status: 'sending', send_claim_token: 'tok-office-1', payer_id: null, sent_at: null };
+    const officeRaceDb = makeMockDb({
+      invoices: [officeRaceInv],
+      scheduled_services: [{ id: 'svc-off-1', status: 'in_progress' }],
+      estimate_card_holds: [],
+      audit_log: auditRows,
+      service_records: [],
+    });
+    const officeCheckoutAttempt = await mod.recordCheckoutSendInvoiceSkipIfEligible(officeRaceDb, { invoiceId: 'inv-off-1' });
+    expect(await mod.reconcileCompetingCheckoutSendSkip(officeRaceDb, { invoiceId: 'inv-off-1', attemptId: officeCheckoutAttempt.attemptId }))
+      .toEqual({ reconciled: true, boundToCompetingClaim: true });
+    // Active while that exact competing send claim is in flight
+    expect(await mod.isInvoiceCardChargeSkippedAtCloseout(officeRaceDb, { ...officeRaceInv }))
+      .toEqual({ skipped: true, reason: 'invoice_pending_send' });
+    // Auto-expires if the competing office send fails back to unsent draft
+    expect(await mod.isInvoiceCardChargeSkippedAtCloseout(officeRaceDb, { ...officeRaceInv, status: 'draft', send_claim_token: null, sent_at: null }))
+      .toEqual({ skipped: false, reason: null });
+    // Stays inactive during a DIFFERENT later unrelated send claim
+    expect(await mod.isInvoiceCardChargeSkippedAtCloseout(officeRaceDb, { ...officeRaceInv, status: 'sending', send_claim_token: 'tok-later-other', sent_at: null }))
+      .toEqual({ skipped: false, reason: null });
+    // Active if the competing send succeeds with durable sent_at
+    expect(await mod.isInvoiceCardChargeSkippedAtCloseout(officeRaceDb, { ...officeRaceInv, status: 'sent', send_claim_token: null, sent_at: new Date() }))
+      .toEqual({ skipped: true, reason: 'invoice_already_sent' });
 
     // P0 #1: once invoice has durable sent_at, release refuses and skip remains active
     const sentDb = makeMockDb({

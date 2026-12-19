@@ -975,6 +975,7 @@ app.use('/api/admin/customers/:customerId/documents', require('./routes/admin-cu
 app.use('/api/admin/customers', adminCustomerRoutes);
 app.use('/api/admin/customer-duplicates', require('./routes/admin-customer-duplicates'));
 app.use('/api/admin/neighborhood-access', require('./routes/admin-neighborhood-access'));
+app.use('/api/admin/community-gates', require('./routes/admin-community-gates'));
 app.use('/api/admin/payroll', require('./routes/admin-payroll'));
 app.use('/api/admin/tech-protocol-audits', require('./routes/admin-tech-protocol-audit'));
 app.use('/api/admin/tech-rewards-scoreboard', require('./routes/admin-tech-rewards-scoreboard'));
@@ -1278,6 +1279,7 @@ app.use('/api/admin/pricing-proposals', require('./routes/admin-pricing-proposal
 app.use('/api/admin/pricing-reality-check', require('./routes/admin-pricing-reality-check'));
 app.use('/api/admin/rate-review', require('./routes/admin-rate-review'));
 app.use('/api/admin/route-scorecard', require('./routes/admin-route-scorecard'));
+app.use('/api/admin/call-capacity-ledger', require('./routes/admin-call-capacity-ledger'));
 app.use('/api/tech/field-lead', require('./routes/tech-field-lead'));
 // Technician estimate tool (GATE_TECH_ESTIMATES, dark): every path answers 404 {enabled:false} while the gate or the technician's switch is off.
 app.use('/api/tech/estimates', require('./routes/tech-estimates'));

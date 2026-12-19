@@ -1464,7 +1464,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
       }
     }
     // A revision of a delivered estimate keeps a retained flea line's stored row as sent unless the operator changed what moves its price.
-    const v1 = require('./estimate-flea-size-replay').generateWithFleaRecord(generateEstimate, v1Input, deps.fleaRecord);
+    const v1 = require('./pricing-engine/line-price-raises').generateWithPriceRaiseGuard(require('./estimate-flea-size-replay').generateWithFleaRecord, generateEstimate, v1Input, deps.fleaRecord, deps);
     // True setup-fee waiver: the legacy mapper counts the pest line's
     // initialFee into oneTime.total/year1, which would reintroduce the
     // waived $99 into the stored totals on every reprice of an
@@ -1527,7 +1527,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
 // client preview (so a broken engine never blocks Virginia's save) but LOUDLY:
 // every non-authoritative save is stamped CLIENT_FALLBACK (queryable column) and
 // an engine error is logged at error level.
-async function resolveServerAuthoritativePricing({ estimateData, clientPreview, quoteRequired, now, recompute, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, memberFreeTier1WaspUsage, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, returningAnswerHeld, fleaRecord, storedEstimateData = null, storedEstimateRow }) {
+async function resolveServerAuthoritativePricing({ estimateData, clientPreview, quoteRequired, now, recompute, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, memberFreeTier1WaspUsage, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, returningAnswerHeld, fleaRecord, storedEstimateData = null, storedEstimateRow, priceRaiseAllowed, enforcePriceRaisePolicy }) {
   const recomputeFn = recompute || serverRecomputeFromEstimateData;
   const audit = {
     pricing_authority: null,
@@ -1538,17 +1538,18 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
 
   // Quote-required / manager-approval estimates carry no billable price yet —
   // leave them exactly as today (authority null, no recompute), but never
-  // persist a client-forged Year-1 prepay stamp.
+  // persist a client-forged Year-1 prepay stamp or unvalidated price raises.
   if (quoteRequired) {
-    stampYear1PrepayOnClientFallbackSave(estimateData, { storedEstimateData });
-    stampTermiteBaitPctExclusionOnQuoteRequired(estimateData, { storedEstimateData });
+    require('./pricing-engine/line-price-raises').guardNonRecomputedPriceRaises(estimateData, { enforce: enforcePriceRaisePolicy === true, isAdmin: priceRaiseAllowed === true, storedEstimateData, quoteRequired: true });
+    stampYear1PrepayOnClientFallbackSave(estimateData, { storedEstimateData }); stampTermiteBaitPctExclusionOnQuoteRequired(estimateData, { storedEstimateData });
     guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData, clientPreview, quoteRequired: true });
     return { totals: clientPreview, audit, fallbackReason: null };
   }
+  require('./pricing-engine/line-price-raises').canonicalizePersistedLinePriceOverrides(estimateData);
 
   let result;
   try {
-    result = await recomputeFn(estimateData, { now, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, memberFreeTier1WaspUsage, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, fleaRecord, storedEstimateData, storedEstimateRow });
+    result = await recomputeFn(estimateData, { now, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, memberFreeTier1WaspUsage, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, fleaRecord, storedEstimateData, storedEstimateRow, priceRaiseAllowed, enforcePriceRaisePolicy });
   } catch (error) {
     // Fail-open is for BROKEN engines only. A failClosed policy rejection
     // (gated/invalid add-on in the replay) must block the save outright —
@@ -1632,7 +1633,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   // quote (replaySavedPricingKnobs) keeps the sent price. All four sit AFTER the log lines above: a refused save commits nothing, so
   // the route's engine-error bell never rings, and the error-level line is then the only trace of a broken engine.
   assertPestAboveTableClientFallbackSave(estimateData, { storedEstimateData });
-  assertSpecialtyClientFallbackSave(estimateData);
+  assertSpecialtyClientFallbackSave(estimateData); require('./pricing-engine/line-price-raises').guardNonRecomputedPriceRaises(estimateData, { enforce: enforcePriceRaisePolicy === true, isAdmin: priceRaiseAllowed === true, storedEstimateData });
   stampPestAboveTableOnClientFallbackSave(estimateData, { storedEstimateData });
   guardPestGatesOnClientFallbackSave(estimateData, { storedEstimateData });
   stampSpecialtyOnClientFallbackSave(estimateData, { storedEstimateData });
@@ -2833,6 +2834,34 @@ function shouldPreserveStoredSetupFeeQuote(trustedEstimateData, { storedEstimate
 // did not change. operatorPriceAdjustment.waiveSetupFee is admin-only (with an explicit
 // internalReason) or preserved from an already-stored non-returning staff/move waiver on
 // revise; unprivileged technicians or browser payloads cannot forge a waiver.
+async function recordEstimatePriceRaiseAudit(trx, { mode, estimate, priorEstimateData, technicianId, technician }) {
+  if (typeof trx !== 'function' || !estimate?.id) return;
+  const writtenData = parseStoredEstimateData(estimate.estimate_data);
+  const { extractAppliedRaisesFromEngine } = require('./pricing-engine/line-price-raises');
+  const nextRaises = extractAppliedRaisesFromEngine(writtenData?.engineResult);
+  if (nextRaises.length === 0) return;
+  if (priorEstimateData) {
+    const priorRaises = extractAppliedRaisesFromEngine(priorEstimateData?.engineResult);
+    if (JSON.stringify(priorRaises) === JSON.stringify(nextRaises)) return;
+  }
+  const actorType = String(technician?.role || '').toLowerCase() === 'admin' ? 'admin' : 'technician';
+  await require('./audit-log').auditEstimatePriceRaised({
+    actorId: technicianId || null,
+    actorType,
+    estimateId: estimate.id,
+    mode,
+    raises: nextRaises,
+    trx,
+  });
+}
+
+async function finalizeEstimateWriteInTrx(trx, estimate, { now, mode, priorEstimate, technicianId, technician }) {
+  await recordEstimatePriceRaiseAudit(trx, {
+    mode, estimate, priorEstimateData: priorEstimate ? parseStoredEstimateData(priorEstimate.estimate_data) : null, technicianId, technician,
+  });
+  return autoFillSoldBy(trx, estimate, { now });
+}
+
 function sanitizeClientSetupFeeWaivers(
   trustedEstimateData,
   { storedEstimateData, storedEstimateRow, body, technician, moveAllowed, waiveSetupFeeAllowed },
@@ -2872,7 +2901,7 @@ async function resolveEstimateWritePayload({
   requireLivePricing = false,
   priorPhone = null, // revise only: the ROW's customer_phone, so an unchanged echo is not re-judged
   moveAllowed = false, // create only: the saver is an admin, so body.moveId may start a new-home estimate
-  waiveSetupFeeAllowed, // explicit admin permission for operatorPriceAdjustment.waiveSetupFee
+  waiveSetupFeeAllowed, priceRaiseAllowed, // explicit admin/permitted-tech permissions
 }) {
   // A US-shaped phone that can never be texted (area code or exchange starting
   // 0/1, Twilio 21211) is refused at save, not first at Send (codex #6028 P2).
@@ -3077,8 +3106,7 @@ async function resolveEstimateWritePayload({
     returningAnswerHeld,
     // Revise only: the stored estimate. A save the server cannot price keeps its rule stamps (pest above 5,500 sq ft, the specialty
     // prices), and is read at its size (pest above 5,500 sq ft).
-    storedEstimateData,
-    storedEstimateRow,
+    storedEstimateData, storedEstimateRow, priceRaiseAllowed: require('./pricing-engine/line-price-raises').isAdminForPriceRaise({ waiveSetupFeeAllowed, moveAllowed, technician, priceRaiseAllowed }), enforcePriceRaisePolicy: true,
   });
   if (pricingOut && typeof pricingOut === 'object') pricingOut.fallbackReason = pricing.fallbackReason || null;
   // The rule's answer, stored as the operator waiver every setup-fee reader honors, with its evidence.
@@ -3326,7 +3354,7 @@ async function createOrReuseAdminEstimate({
   expectedEngineResultDigest = null,
   requireLivePricing = false,
   moveAllowed = false,
-  waiveSetupFeeAllowed,
+  waiveSetupFeeAllowed, priceRaiseAllowed,
 }) {
   // Moving PR B1: a new-home estimate's id is fixed before pricing so its
   // move stamp can name it (an admin's builder draft id, else a fresh one).
@@ -3351,7 +3379,7 @@ async function createOrReuseAdminEstimate({
     pricingOut,
     requireLivePricing,
     moveAllowed,
-    waiveSetupFeeAllowed,
+    waiveSetupFeeAllowed, priceRaiseAllowed,
   });
   const expiresAt = estimateExpiresAt(now);
   const memberLinkageWarning = await detectUnlinkedMemberAddress(database, body);
@@ -3577,7 +3605,7 @@ async function createOrReuseAdminEstimate({
           }
           clearEstimatePricingCache(existingEstimate.id);
           return {
-            estimate: await autoFillSoldBy(trx, updated, { now }),
+            estimate: await finalizeEstimateWriteInTrx(trx, updated, { now, mode: 'revise', priorEstimate: existingEstimate, technicianId, technician }),
             reused: true,
             memberLinkageWarning,
             pricingFallbackReason: pricingOut.fallbackReason || null,
@@ -3620,7 +3648,7 @@ async function createOrReuseAdminEstimate({
     }
 
     return {
-      estimate: await autoFillSoldBy(trx, created, { now }),
+      estimate: await finalizeEstimateWriteInTrx(trx, created, { now, mode: 'create', priorEstimate: null, technicianId, technician }),
       reused: false,
       memberLinkageWarning,
       pricingFallbackReason: pricingOut.fallbackReason || null,
@@ -4165,7 +4193,7 @@ async function reviseAdminEstimate({
   dryRun = false,
   expectedEngineResultDigest = null,
   requireLivePricing = false,
-  waiveSetupFeeAllowed,
+  waiveSetupFeeAllowed, priceRaiseAllowed,
 }) {
   const estimate = await database('estimates').where({ id: estimateId }).first();
   // The clarify re-price marker this revision OBSERVES before recomputing —
@@ -4259,7 +4287,7 @@ async function reviseAdminEstimate({
     recompute,
     pricingOut,
     requireLivePricing,
-    waiveSetupFeeAllowed,
+    waiveSetupFeeAllowed, priceRaiseAllowed,
   });
   // Moving PR B1: early answer for the dry-run preflight; the LOCKED pass below repeats it.
   await assertMoveEstimateBinding(database, estimate, writeFields);
@@ -4906,7 +4934,7 @@ async function reviseAdminEstimate({
         }
       }
     }
-    return autoFillSoldBy(trx, row, { now });
+    return finalizeEstimateWriteInTrx(trx, row, { now, mode: 'revise', priorEstimate: lockedPrior, technicianId, technician });
   });
   if (!updated) {
     throw errorWithStatus('Estimate was accepted, locked, converted, or expired while you were editing. Refresh and retry.', 409);

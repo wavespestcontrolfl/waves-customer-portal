@@ -117,11 +117,11 @@ describe('estimate dimension boxes govern pricing', () => {
     selectService('Lawn Care');
     await lookUp();
     // Unchanged lot: the county-prior turf still shows and prices.
-    expect(screen.getByText(/Using AI/)).toBeInTheDocument();
+    expect(screen.getByText(/County estimate/)).toBeInTheDocument();
     expect((await generate()).estimatedTurfSf).toBe(6000);
     change('Lot Sq Ft', '12000');
     // The turf panel stops offering it the moment the lot changes…
-    expect(screen.queryByText(/Using AI/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/County estimate/)).not.toBeInTheDocument();
     // …and pricing drops it.
     const corrected = await generate();
     expect(corrected.lotSqFt).toBe(12000);
@@ -134,9 +134,9 @@ describe('estimate dimension boxes govern pricing', () => {
     selectService('Pest Control');
     selectService('Lawn Care');
     await lookUp();
-    expect(screen.getByText(/Using AI/)).toBeInTheDocument();
+    expect(screen.getByText(/County estimate/)).toBeInTheDocument();
     change('Home Sq Ft', '3000');
-    expect(screen.queryByText(/Using AI/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/County estimate/)).not.toBeInTheDocument();
     const profile = await generate();
     expect(profile.lotSqFt).toBe(9000);
     expect(profile.estimatedTurfSf).toBeUndefined();

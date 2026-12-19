@@ -416,6 +416,8 @@ const EVIDENCE_BACKFILL_KEYS = {
   // Shadow-only Manatee 2025 RGB+NIR pixel-turf measurement (PR 1, never changes price).
   // Allows a later successful retry to replace a transient fallback while preserving an existing 'ok'.
   _pixelTurfShadow: "(NOT (property_record \\? '_pixelTurfShadow') OR COALESCE(property_record->'_pixelTurfShadow'->>'status', '') <> 'ok')",
+  // Concise attempt diagnostics (status, reason, elapsedMs, flightYear) for Manatee pixel-turf misses/retries.
+  _pixelTurfDiag: 'TRUE',
   // On-demand live Accela building permit facts: only fills missing/null/zero-sqft stamps so
   // an existing resolved permit is never overwritten by a later null.
   _permitBuildingFacts: "(NOT (property_record \\? '_permitBuildingFacts') OR property_record->'_permitBuildingFacts' = 'null'::jsonb OR COALESCE((property_record->'_permitBuildingFacts'->>'conditionedSqft')::int, 0) <= 0)",
@@ -445,7 +447,24 @@ function enrichedSnapshotForStorage(enriched) {
   return rest;
 }
 
-async function attachEvidenceToCachedLookup(address, key, value, { attemptId } = {}) {
+function applyRowVersionGuard(query, { attemptId, dataSavedAt } = {}) {
+  if (attemptId) {
+    query.where({ payload_attempt_id: attemptId });
+    return true;
+  }
+  if (dataSavedAt) {
+    query.whereNull('payload_attempt_id').where({ data_saved_at: dataSavedAt });
+    return true;
+  }
+  return false;
+}
+
+async function attachEvidenceToCachedLookup(
+  address,
+  key,
+  value,
+  { attemptId, dataSavedAt, requireRowVersionGuard = false } = {},
+) {
   if (isCacheDisabled() || !value) return;
   const guard = EVIDENCE_BACKFILL_KEYS[key];
   if (!guard) return;
@@ -455,7 +474,8 @@ async function attachEvidenceToCachedLookup(address, key, value, { attemptId } =
       .where({ address_hash: hash })
       .whereNotNull('property_record')
       .whereRaw(guard);
-    if (attemptId) query.where({ payload_attempt_id: attemptId });
+    const guarded = applyRowVersionGuard(query, { attemptId, dataSavedAt });
+    if (requireRowVersionGuard && !guarded) return;
     await query.update({
       property_record: db.raw('property_record || ?::jsonb', [
         JSON.stringify({ [key]: value }),
@@ -489,6 +509,52 @@ async function attachCommercialSuiteSizeToCachedLookup(address, stamp) {
 
 async function attachPixelTurfShadowToCachedLookup(address, shadow, attemptId) {
   return attachEvidenceToCachedLookup(address, '_pixelTurfShadow', shadow, { attemptId });
+}
+
+async function attachPixelTurfDiagToCachedLookup(address, diag, attemptId, { dataSavedAt } = {}) {
+  return attachEvidenceToCachedLookup(address, '_pixelTurfDiag', diag, {
+    attemptId,
+    dataSavedAt,
+    requireRowVersionGuard: true,
+  });
+}
+
+async function attachPixelTurfToCachedLookup(
+  address,
+  pixelTurf,
+  { attemptId, dataSavedAt, diag, enrichedPatch } = {},
+) {
+  if (isCacheDisabled() || !pixelTurf) return false;
+  try {
+    const { hash } = addressKey(address);
+    const recordPatch = diag
+      ? { _pixelTurf: pixelTurf, _pixelTurfDiag: diag }
+      : { _pixelTurf: pixelTurf };
+    const nextVersion = String(pixelTurf.version || '');
+    const query = db('property_lookups')
+      .where({ address_hash: hash })
+      .whereNotNull('property_record')
+      .whereRaw(
+        "(NOT (property_record \\? '_pixelTurf') OR (COALESCE(property_record->'_pixelTurf'->>'version', '') <> '' AND property_record->'_pixelTurf'->>'version' <> ?))",
+        [nextVersion],
+      );
+    if (!applyRowVersionGuard(query, { attemptId, dataSavedAt })) return false;
+    const updatePayload = {
+      property_record: db.raw('property_record || ?::jsonb', [JSON.stringify(recordPatch)]),
+      updated_at: db.fn.now(),
+    };
+    if (enrichedPatch && typeof enrichedPatch === 'object') {
+      updatePayload.enriched_snapshot = db.raw(
+        "CASE WHEN enriched_snapshot IS NOT NULL AND NOT (COALESCE(verified_overrides, '{}'::jsonb) \\? 'measuredTurfSf') THEN enriched_snapshot || ?::jsonb ELSE enriched_snapshot END",
+        [JSON.stringify(enrichedPatch)],
+      );
+    }
+    const updated = await query.update(updatePayload);
+    return Number(updated) > 0;
+  } catch (err) {
+    logger.warn('[lookup-cache] pixel turf backfill failed', { code: err?.code || 'none' });
+    return false;
+  }
 }
 
 async function getStoredLivePermitEvidence(address) {
@@ -744,11 +810,9 @@ async function saveLookup(address, result, attemptId) {
       payload.payload_attempt_id,
     );
     logger.info('[lookup-cache] saved lookup', {
-      county: payload.county,
-      hasParcel: Boolean(record._parcel),
-      ttlDays,
-      shortTtl: shortTtl || undefined,
+      county: payload.county, hasParcel: Boolean(record._parcel), ttlDays, shortTtl: shortTtl || undefined,
     });
+    return true;
   } catch (err) {
     logger.warn('[lookup-cache] write failed', { code: err?.code || 'none' });
   }
@@ -867,6 +931,8 @@ module.exports = {
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
   attachPixelTurfShadowToCachedLookup,
+  attachPixelTurfDiagToCachedLookup,
+  attachPixelTurfToCachedLookup,
   getStoredLivePermitEvidence,
   attachPermitBuildingFactsToCachedLookup,
   attachPermitLiveStatusToCachedLookup,

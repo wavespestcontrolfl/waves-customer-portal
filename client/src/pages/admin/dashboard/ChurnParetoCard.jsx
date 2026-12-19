@@ -27,10 +27,10 @@ import { Badge, UiSurface } from "../../../components/ui";
 // "which two reasons are 80% of the bleed" read. The unclassified share is
 // stated ON the card (the honesty metric), never hidden or tooltip'd.
 const TOOLTIP_STYLE = {
-  background: "#FFFFFF",
-  border: "0.5px solid #E4E4E7",
+  background: "var(--surface-primary)",
+  border: "0.5px solid var(--border-default)",
   borderRadius: 6,
-  color: "#18181B",
+  color: "var(--text-primary)",
   fontSize: 14,
   padding: "6px 10px",
 };

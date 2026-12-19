@@ -825,8 +825,9 @@ postgres('estimate sent ⇒ assessment closed (PostgreSQL, canonical completion)
 
   test('materialized CTE + UNION ALL preserves open-first ordering, cross-branch parked date order, duplicate-attempt dedup, and non-positive limit guards', async () => {
     // 1. Open unparked visit (must always be processed before any parked visit, even a newer date).
+    // Uses default startDay() so running between 00:00 and 00:50 ET never puts scheduled_date after en_route_at.
     const openCust = await customer();
-    const openVisit = await visit(openCust, { day: TODAY });
+    const openVisit = await visit(openCust);
     await estimate(openCust);
 
     // 2. Completed visit with TWO parked attempts (must appear once, never consume two limit slots).
@@ -840,7 +841,7 @@ postgres('estimate sent ⇒ assessment closed (PostgreSQL, canonical completion)
 
     // 3. Open visit that also holds a parked attempt on a LATER date (must sort after completed parked on earlier date).
     const openParkedCust = await customer();
-    const openParkedLater = await visit(openParkedCust, { day: YESTERDAY });
+    const openParkedLater = await visit(openParkedCust, { day: etDateString(addETDays(new Date(), -2)) });
     await estimate(openParkedCust);
     await mockPg('service_completion_attempts').insert({
       id: randomUUID(), service_id: openParkedLater,

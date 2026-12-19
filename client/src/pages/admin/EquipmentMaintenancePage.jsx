@@ -69,7 +69,7 @@ function ConditionBar({
   rating
 }) {
   const r = rating || 5;
-  const color = r >= 8 ? "#18181B" : r >= 5 ? "#52525B" : "#C8312F";
+  const color = r >= 8 ? "var(--text-primary)" : r >= 5 ? "var(--text-secondary)" : "#C8312F";
   return <div style={{
     display: "flex",
     alignItems: "center",
@@ -79,7 +79,7 @@ function ConditionBar({
       <div style={{
       flex: 1,
       height: 6,
-      background: "#FFFFFF",
+      background: "var(--surface-hover)",
       borderRadius: 3,
       overflow: "hidden",
       minWidth: 60
@@ -1172,10 +1172,10 @@ function EquipmentCard({
                 <Table className="min-w-[768px]" overflow="visible">
                   <THead>
                     <TR style={{
-                borderBottom: `1px solid ${"#E4E4E7"}`,
+                borderBottom: "1px solid var(--border-default)",
                 position: "sticky",
                 top: 0,
-                background: "#FFFFFF"
+                background: "var(--surface-primary)"
               }}>
                       <TH style={{
                   textAlign: "left",

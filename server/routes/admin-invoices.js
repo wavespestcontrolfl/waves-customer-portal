@@ -2007,7 +2007,15 @@ async function invoiceSendHandler(req, res, next) {
       // operator who made the request.
       const outcome = firstDeliveryOutcome(err, firstDeliveryOnly);
       if (outcome?.type === 'noop') {
-        if (outcome.settled_zero_due) await releasePrePersistedSkip('settled_zero_due');
+        const attemptId = checkoutSkipAttemptId;
+        checkoutSkipAttemptId = null;
+        await require('../services/closeout-card-skip').settleCheckoutSkipOnFirstDeliveryNoop(db, {
+          outcome,
+          invoiceId: id,
+          attemptId,
+          actorId: req.technicianId || null,
+          logger,
+        });
         logger.info(`[admin-invoices] first delivery of invoice ${id} skipped (${outcome.code}): ${err.message}`);
         return res.json({
           ok: true,
@@ -2066,6 +2074,9 @@ async function invoiceSendHandler(req, res, next) {
         error: result.error || result.sms?.error || result.email?.error
           || 'Invoice send failed on both channels',
       });
+    }
+    if (result.settled_zero_due) {
+      await releasePrePersistedSkip('settled_zero_due');
     }
     if (shouldPersistOverrideBillingRecipient(shouldSaveBillingRecipient, overrideEmail, result)) {
       await persistBillingRecipientAfterSend(id, { email: overrideEmail, name: overrideName });

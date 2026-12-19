@@ -14,7 +14,10 @@ const {
   maybeScheduleManateePixelTurfShadow,
   startManateePixelTurfPrefetch,
   applyLiveManateePixelTurf,
+  attachDeferredManateePixelTurf,
   reapplyStoredManateePixelTurf,
+  maybeScheduleCacheHitPixelTurfRetry,
+  _private,
 } = require('../services/property-lookup/manatee-pixel-turf');
 const model = require('../services/property-lookup/manatee-turf-model.json');
 const { calculatePropertyProfile } = require('../services/pricing-engine/property-calculator');
@@ -517,21 +520,157 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
         _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
       })).toBeNull();
 
-      // Tail-wait cap falls back cleanly to AI without hanging when prefetch is slow
+      // Tail-wait cap falls back cleanly to AI without hanging when prefetch is slow,
+      // stamps timeout_deferred diag, and persists _pixelTurf once prefetch completes.
       let releaseSlow;
       const slowPrefetch = {
         promise: new Promise((resolve) => { releaseSlow = resolve; }),
       };
       const slowResult = {
         propertyRecord: { _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates } },
-        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018, estimatedTurfSf: 4100, turfSource: 'vision' },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018, estimatedTurfSf: 4100, turfSource: 'vision', lotSqFt: 10500, countyTurfCeilingSf: 7000 },
       };
       expect(await applyLiveManateePixelTurf(slowResult, {
         prefetch: slowPrefetch,
         tailWaitMs: 25,
       })).toBe(false);
       expect(slowResult.enriched.estimatedTurfSf).toBe(4100);
-      releaseSlow(null);
+      expect(slowResult.propertyRecord._pixelTurfDiag.status).toBe('timeout_deferred');
+      expect(slowResult.enriched.pixelTurfDiag.reason).toBe('prefetch_tail_timeout');
+
+      let resolveDeferred;
+      const deferredDone = new Promise((r) => { resolveDeferred = r; });
+      const attachPixelTurf = jest.fn(async () => { resolveDeferred(); return true; });
+      const attachDiag = jest.fn(async () => {});
+      expect(attachDeferredManateePixelTurf(
+        '100 Test Way, Parrish, FL 34219',
+        slowResult,
+        slowPrefetch,
+        { attemptId: 'att-123', attachPixelTurf, attachDiag },
+      )).toBe(true);
+      releaseSlow({
+        version: '2025-gbdt-v1',
+        flightYear: 2025,
+        status: 'ok',
+        pixelInLotSf: 4800,
+        pixelStripSf: 400,
+        pixelTotalSf: 5200,
+        lotSqFt: 10500,
+        elapsedMs: 26500,
+      });
+      await deferredDone;
+      expect(attachPixelTurf).toHaveBeenCalledTimes(1);
+      const [savedAddr, savedPixel, savedOpts] = attachPixelTurf.mock.calls[0];
+      expect(savedAddr).toBe('100 Test Way, Parrish, FL 34219');
+      expect(savedPixel.totalSf).toBe(5200);
+      expect(savedPixel.aiTurfSf).toBe(4100);
+      expect(savedPixel.imageryWindow).toBe('Dec 2024–Jan 2025');
+      expect(savedOpts.attemptId).toBe('att-123');
+      expect(savedOpts.diag.status).toBe('ok');
+      expect(savedOpts.diag.reason).toBe('deferred_saved');
+      expect(savedOpts.enrichedPatch.estimatedTurfSf).toBe(5200);
+      expect(savedOpts.enrichedPatch.countyTurfCeilingSf).toBe(7400);
+
+      // Model-version parity guard: incompatible cached model version is rejected on cache hit
+      const oldModelHit = {
+        propertyRecord: {
+          _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+          _pixelTurf: { ...liveResult.propertyRecord._pixelTurf, version: '2024-old-v0' },
+        },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018, estimatedTurfSf: 13000, turfSource: 'vision', countyTurfCeilingSf: 9500 },
+      };
+      expect(reapplyStoredManateePixelTurf(oldModelHit)).toBe(false);
+      expect(oldModelHit.enriched.estimatedTurfSf).toBe(13000);
+
+      // Ineligible Manatee parcel (2025 build) stamps clear ineligible diagnostic
+      const build2025 = {
+        propertyRecord: { _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates } },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2025, estimatedTurfSf: 5000, turfSource: 'vision' },
+      };
+      expect(await applyLiveManateePixelTurf(build2025)).toBe(false);
+      expect(build2025.propertyRecord._pixelTurfDiag.status).toBe('ineligible');
+      expect(build2025.propertyRecord._pixelTurfDiag.reason).toBe('year_built_ineligible');
+
+      // Cache-hit retry recovers transient vision-only cache rows, respects 10-min cooldown and permanent failures
+      _private.clearCacheRetryCooldowns();
+      let resolveRetry;
+      const retryDone = new Promise((r) => { resolveRetry = r; });
+      const retryAttach = jest.fn(async () => { resolveRetry(); return true; });
+      const retryDiag = jest.fn(async () => {});
+      const retryHit = {
+        propertyRecord: {
+          _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+          _pixelTurfDiag: { status: 'fallback', reason: 'fetch_failed:HTTP 503', attemptedAt: new Date(Date.now() - 20 * 60 * 1000).toISOString() },
+        },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2016, estimatedTurfSf: 8800, turfSource: 'vision', lotSqFt: 12167, countyTurfCeilingSf: 8713 },
+      };
+      expect(maybeScheduleCacheHitPixelTurfRetry('200 Retry Ln, Parrish, FL 34219', retryHit, {
+        attemptId: 'att-cache-1',
+        attachPixelTurf: retryAttach,
+        attachDiag: retryDiag,
+        fetchImpl: makeFetch(),
+        workerRunner: async () => ({ inLotSf: 7354, stripSf: 96, totalSf: 7450 }),
+      })).toBe(true);
+      expect(retryHit.enriched.pixelTurfDiag.status).toBe('timeout_deferred');
+      expect(retryHit.enriched.pixelTurfDiag.reason).toBe('cache_retry_pending');
+      // Immediate second call for same address is blocked by cooldown
+      expect(maybeScheduleCacheHitPixelTurfRetry('200 Retry Ln, Parrish, FL 34219', retryHit, {
+        attachPixelTurf: retryAttach,
+        fetchImpl: makeFetch(),
+      })).toBe(false);
+      await retryDone;
+      await new Promise((r) => setImmediate(r));
+      expect(_private.getActiveWorkers()).toBe(0);
+      expect(retryAttach).toHaveBeenCalledTimes(1);
+      expect(retryAttach.mock.calls[0][1].totalSf).toBe(7450);
+      expect(retryAttach.mock.calls[0][2].diag.reason).toBe('cache_retry_saved');
+
+      // Permanent sanity rejection or manual measuredTurfSf never triggers cache-hit retry
+      _private.clearCacheRetryCooldowns();
+      expect(maybeScheduleCacheHitPixelTurfRetry('201 Perm Ln, Parrish, FL 34219', {
+        propertyRecord: {
+          _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+          _pixelTurfDiag: { status: 'fallback', reason: 'sanity_ceiling', attemptedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
+        },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2016, estimatedTurfSf: 8800, turfSource: 'vision' },
+      }, { attachPixelTurf: retryAttach })).toBe(false);
+      expect(maybeScheduleCacheHitPixelTurfRetry('202 Manual Ln, Parrish, FL 34219', {
+        propertyRecord: { _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates } },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2016, measuredTurfSf: 6000, estimatedTurfSf: 8800, turfSource: 'vision' },
+      }, { attachPixelTurf: retryAttach })).toBe(false);
+      // Permanent rejection from an older retired model version still allows retry on current model
+      let resolveOldRetry;
+      const oldRetryDone = new Promise((r) => { resolveOldRetry = r; });
+      const oldRetryAttach = jest.fn(async () => { resolveOldRetry(); return true; });
+      expect(maybeScheduleCacheHitPixelTurfRetry('203 OldModel Ln, Parrish, FL 34219', {
+        propertyRecord: {
+          _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+          _pixelTurfDiag: { status: 'fallback', reason: 'sanity_ceiling', modelVersion: '2024-old-v0', attemptedAt: new Date().toISOString() },
+        },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2016, estimatedTurfSf: 8800, turfSource: 'vision', lotSqFt: 12167, countyTurfCeilingSf: 8713 },
+      }, {
+        attemptId: 'att-old-1',
+        attachPixelTurf: oldRetryAttach,
+        fetchImpl: makeFetch(),
+        workerRunner: async () => ({ inLotSf: 7354, stripSf: 96, totalSf: 7450 }),
+      })).toBe(true);
+      await oldRetryDone;
+      expect(oldRetryAttach).toHaveBeenCalledTimes(1);
+
+      // Unsaved lookup (saveLookup returned false) downgrades timeout_deferred so UI never promises a background save
+      const unsavedResult = {
+        propertyRecord: {
+          _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+          _pixelTurfDiag: { status: 'timeout_deferred', reason: 'prefetch_tail_timeout', elapsedMs: 8000 },
+        },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2016, estimatedTurfSf: 8800, turfSource: 'vision', pixelTurfDiag: { status: 'timeout_deferred' } },
+      };
+      expect(attachDeferredManateePixelTurf('204 Unsaved Ln, Parrish, FL 34219', unsavedResult, { promise: Promise.resolve(null) }, {
+        saved: false,
+        attachPixelTurf: retryAttach,
+      })).toBe(false);
+      expect(unsavedResult.enriched.pixelTurfDiag.status).toBe('fallback');
+      expect(unsavedResult.enriched.pixelTurfDiag.reason).toBe('prefetch_tail_timeout_unsaved');
     } finally {
       if (prev === undefined) delete process.env.GATE_MANATEE_PIXEL_TURF_LIVE;
       else process.env.GATE_MANATEE_PIXEL_TURF_LIVE = prev;

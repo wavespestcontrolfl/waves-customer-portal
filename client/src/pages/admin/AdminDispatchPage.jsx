@@ -34,6 +34,7 @@ import {
   CalendarPlus,
   ClipboardList,
   Gauge,
+  Layers,
   Map,
   TrendingUp,
 } from "lucide-react";
@@ -45,6 +46,7 @@ import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const DayScorecardPanel = lazyPanel(() => import("../../components/dispatch/DayScorecardPanel"));
+const AreaCapacityLedgerPanel = lazyPanel(() => import("../../components/dispatch/AreaCapacityLedgerPanel"));
 const DispatchPageV2 = lazyPanel(() => import("./DispatchPageV2"));
 
 const TAB_KEY = "tab";
@@ -53,6 +55,7 @@ const TABS = {
   SCHEDULE: "schedule",
   PROTOCOLS: "protocols",
   REVENUE: "revenue",
+  CAPACITY: "capacity",
   SCORECARD: "scorecard",
 };
 const TAB_LIST = [
@@ -72,6 +75,12 @@ const TAB_LIST = [
     Icon: TrendingUp,
     adminOnly: true,
   },
+  {
+    key: TABS.CAPACITY,
+    label: "Capacity",
+    Icon: Layers,
+    adminOnly: true,
+  },
   // No Insights tab (owner 2026-11-02): its drive share was a fixed 22%,
   // its completion rate counted every future visit, and its tech and
   // seasonal sections read fields the server never sends. A ?tab=insights
@@ -86,6 +95,7 @@ const SHELL_HEIGHT_CLASS = {
   [TABS.SCHEDULE]: "min-h-full",
   [TABS.PROTOCOLS]: "min-h-full",
   [TABS.REVENUE]: "min-h-full",
+  [TABS.CAPACITY]: "min-h-full",
   [TABS.SCORECARD]: "min-h-full",
   null: "min-h-full",
 };
@@ -95,6 +105,30 @@ const SHELL_HEIGHT_CLASS = {
 // sub-tab key matches its top-level key 1:1.
 const innerActiveTabFor = (topTab) =>
   topTab === TABS.SCHEDULE ? "board" : topTab;
+
+function DispatchTabContent({ tab, handleOpenCloseout, setOpenCreateHandler }) {
+  if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
+  if (tab === TABS.CAPACITY) {
+    return (
+      <div className="p-4">
+        <AreaCapacityLedgerPanel />
+      </div>
+    );
+  }
+  if (tab === TABS.SCORECARD) {
+    return (
+      <div className="p-4">
+        <DayScorecardPanel />
+      </div>
+    );
+  }
+  return (
+    <DispatchPageV2
+      activeTab={innerActiveTabFor(tab)}
+      setOpenCreateHandler={setOpenCreateHandler}
+    />
+  );
+}
 
 export default function AdminDispatchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -124,7 +158,7 @@ export default function AdminDispatchPage() {
     && searchParams.get(TAB_KEY) === TABS.SCORECARD;
   const roleTabs = isAdmin ? TAB_LIST : TAB_LIST.filter((t) => !t.adminOnly);
   const tabList = scorecardEnabled ? [...roleTabs, SCORECARD_TAB] : roleTabs;
-  const navGridClassName = `grid-cols-2 md:grid-cols-4 ${scorecardEnabled ? "xl:grid-cols-5" : "xl:grid-cols-4"}`;
+  const navGridClassName = `grid-cols-2 md:grid-cols-3 ${scorecardEnabled ? "xl:grid-cols-6" : "xl:grid-cols-5"}`;
 
   const validTabKeys = tabList.map((t) => t.key);
   // Fallback: Board for an admin, Schedule for a technician (Board is
@@ -220,18 +254,11 @@ export default function AdminDispatchPage() {
               </div>
             }
           >
-            {tab === TABS.BOARD ? (
-              <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />
-            ) : tab === TABS.SCORECARD ? (
-              <div className="p-4">
-                <DayScorecardPanel />
-              </div>
-            ) : (
-              <DispatchPageV2
-                activeTab={innerActiveTabFor(tab)}
-                setOpenCreateHandler={setOpenCreateHandler}
-              />
-            )}
+            <DispatchTabContent
+              tab={tab}
+              handleOpenCloseout={handleOpenCloseout}
+              setOpenCreateHandler={setOpenCreateHandler}
+            />
           </Suspense>
         )}
       </div>{" "}

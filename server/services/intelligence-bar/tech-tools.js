@@ -139,6 +139,44 @@ Use for: "when was Celsius last applied to this lawn?", "do they have their irri
       },
     },
   },
+  {
+    name: 'get_mix_coach',
+    description: `Deterministic chemical mix, tank top-off, spreader, palm canopy, bed granular, soil drench, and morning route load calculator backed by Waves' verified label tables (ZERO AI math).
+Always read the server-computed \`speak\` summary verbatim and NEVER compute, round, or adjust mix quantities in your head — run get_mix_coach again for any changed gallons, sq ft, DBH, height, or rate.
+Use for: "what's my morning tank mix plan?", "I have 35 gallons left in Tank 1, top off to 80 gallons at 0.085 oz per 1,000", "LESCO spreader setting for 7,500 sq ft", "palm fertilizer for a 14-foot canopy", "Merit 2F drench for an 18-inch oak", "what is the WALES mixing order?", or "can I mix in the 65-gallon tank?".`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        calc: {
+          type: 'string',
+          enum: ['route_plan', 'top_off', 'spreader', 'palm_canopy', 'bed_granular', 'soil_drench', 'rigs_and_order'],
+          description: 'Which deterministic mix lookup to run (default route_plan)',
+        },
+        date: { type: 'string', description: 'YYYY-MM-DD route date for route_plan (default today)' },
+        technician_id: { type: 'string', description: 'Optional technician UUID for admin route_plan lookups (ignored for technician logins, which always scope to their own route)' },
+        product_ids: { type: 'array', items: { type: 'string' }, description: 'Optional catalog product IDs for mix compatibility warning check in route_plan' },
+        rig_id: { type: 'string', description: 'Active rig id (tank_110_1, tank_110_2, flowzone_4_gal, bg_1_gal) for top_off' },
+        current_gal: { type: 'number', description: 'Current gallons in tank for top_off' },
+        target_gal: { type: 'number', description: 'Target total gallons for top_off' },
+        rate_per_1000: { type: 'number', description: 'Label product rate per 1,000 sq ft for top_off' },
+        rate_unit: { type: 'string', description: 'Rate unit (default fl oz) for top_off' },
+        carrier_gal_per_1000: { type: 'number', description: 'Carrier gallons per 1,000 sq ft (default 2.0 lawn / 4.0 T&S)' },
+        tank_capacity_gal: { type: 'number', description: 'Tank capacity in gallons (never 65 — fresh water only)' },
+        old_concentration_factor: { type: 'number', description: 'Existing tank concentration multiplier (0 = clean water, 1.0 = full target strength)' },
+        total_sqft: { type: 'number', description: 'Total lawn sq ft for spreader' },
+        product_name: { type: 'string', description: 'Granular or palm product name' },
+        rate_lb_per_1000: { type: 'number', description: 'Pounds per 1,000 sq ft for spreader' },
+        bag_weight_lb: { type: 'number', description: 'Bag weight in lb (default 50)' },
+        canopy_width_ft: { type: 'number', description: 'Palm canopy width in feet for palm_canopy' },
+        season: { type: 'string', description: 'Season for palm_canopy (e.g. summer)' },
+        bed_sqft: { type: 'number', description: 'Ornamental bed sq ft for bed_granular or Sequestar soil_drench' },
+        product_key: { type: 'string', description: 'Product key: 13-0-13, 8-0-12, snapshot_2_5tg (bed_granular) or merit_2f, zylam, sequestar (soil_drench)' },
+        tree_dbh_in: { type: 'number', description: 'Tree trunk diameter at breast height (inches) for soil_drench' },
+        shrub_height_ft: { type: 'number', description: 'Single shrub or sago height (feet) for soil_drench' },
+      },
+      required: ['calc'],
+    },
+  },
 ];
 
 
@@ -213,6 +251,9 @@ const TECH_TOOL_HANDLERS = {
   get_my_truck_kit: (_input, { techContext }) => getMyTruckKit(techContext),
   get_lawn_stop_context: (input, { techId, technician, forTech }) => require('./lawn-field-tools').getLawnStopContext(input, {
     techId, technician, forTech, resolveAuthorizedCustomer, isMlUnit,
+  }),
+  get_mix_coach: (input, { techId, technician }) => require('./mix-coach-tools').getMixCoach(input, {
+    techId, technician,
   }),
 };
 

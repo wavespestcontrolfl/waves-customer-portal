@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { describe, test, expect, afterEach, vi } from 'vitest';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import GlassesStatusPill from './GlassesStatusPill';
+
+describe('GlassesStatusPill', () => {
+  afterEach(() => {
+    cleanup();
+    delete window.webkit;
+  });
+
+  test('renders nothing on desktop web when native glasses bridge is absent', () => {
+    const { container } = render(<GlassesStatusPill />);
+    expect(container.firstChild).toBeNull();
+  });
+
+  test('hides capture buttons when mounted globally without persistence handler, and gates truck-case on native support', () => {
+    render(
+      <GlassesStatusPill
+        forceVisible
+        initialStatus={{ connected: true, deviceName: 'Oakley Meta HSTN', batteryPercent: 85, thermalStatus: 'normal' }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
+    expect(screen.queryByRole('button', { name: /Damage Shield/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Mark In Truck Case/i })).toBeNull();
+    expect(screen.getByText(/Open a stop on Today/i)).toBeTruthy();
+  });
+
+  test('persists captures via onCaptureReady, flips 720p POV Clip to Stop Clip on start, and toggles truck-case when supported', async () => {
+    const posted = [];
+    const onCaptureReady = vi.fn().mockResolvedValue(undefined);
+    window.webkit = {
+      messageHandlers: {
+        wavesAdmin: {
+          postMessage: (msg) => {
+            posted.push(msg);
+            const detail = { requestId: msg.requestId, status: 'ok' };
+            if (msg.type === 'glassesSetInCase') detail.inTruckCase = msg.inCase;
+            else if (msg.type === 'glassesStartClip') detail.action = 'clipStarted';
+            else if (msg.type === 'glassesStatus') Object.assign(detail, { connected: true, batteryPercent: 18, recordingClip: true, inTruckCase: false });
+            else if (msg.type === 'glassesCapturePhoto') Object.assign(detail, { contentType: 'image/jpeg', dataBase64: 'AAAA' });
+            window.dispatchEvent(new CustomEvent('wavesadmin:glasses', { detail }));
+          },
+        },
+      },
+    };
+    render(
+      <GlassesStatusPill
+        forceVisible
+        activeStopId="stop-42"
+        onCaptureReady={onCaptureReady}
+        initialStatus={{
+          connected: true,
+          deviceName: 'Oakley Meta HSTN',
+          batteryPercent: 18,
+          chargingState: 'notCharging',
+          thermalStatus: 'moderate',
+          inTruckCase: false,
+          lastSeenPin: { latitude: 27.4989, longitude: -82.5748, stopLabel: '412 Oak St', batteryPercent: 18 },
+        }}
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: /Waves Vision glasses controls/i });
+    expect(trigger.textContent).toContain('18%');
+    expect(screen.getByLabelText(/Glasses health warning/i)).toBeTruthy();
+
+    fireEvent.click(trigger);
+    expect(screen.getByText(/412 Oak St/i)).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Map/i }).getAttribute('href')).toContain('maps.apple.com');
+
+    fireEvent.click(screen.getByRole('button', { name: /Damage Shield/i }));
+    await waitFor(() => expect(onCaptureReady).toHaveBeenCalledWith(expect.objectContaining({ dataBase64: 'AAAA', kind: 'damage_shield', stopId: 'stop-42' })));
+
+    fireEvent.click(screen.getByRole('button', { name: /720p POV Clip/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Stop Clip/i })).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: /Mark In Truck Case/i }));
+    expect(posted.some((m) => m.type === 'glassesSetInCase' && m.inCase === true)).toBe(true);
+  });
+});

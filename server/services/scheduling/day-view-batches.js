@@ -18,7 +18,9 @@ const {
 
 async function loadWalletMethodsForGap(db, customerId, preloadedPaymentMethodsPromise) {
   if (preloadedPaymentMethodsPromise && customerId) {
-    const byCustomer = await preloadedPaymentMethodsPromise;
+    const byCustomer = typeof preloadedPaymentMethodsPromise === 'function'
+      ? await preloadedPaymentMethodsPromise()
+      : await preloadedPaymentMethodsPromise;
     return byCustomer.get(String(customerId)) || [];
   }
   return db('payment_methods')

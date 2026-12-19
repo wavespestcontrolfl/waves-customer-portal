@@ -7,6 +7,7 @@ import { useFeatureFlag } from '../../hooks/useFeatureFlag';
 import { sendLocked, sendLockNote, techEstimateRequest, useSendLocks } from './useTechEstimates';
 import TechMyEstimates from './TechMyEstimates';
 import TechEstimateSend from './TechEstimateSend';
+import TechPriceRaiseCard, { evaluateTechRaiseDrafts, initialRaiseDrafts } from './TechPriceRaiseCard';
 import { INK, LineList, s, Totals } from './techEstimateParts';
 
 // The technician estimate tool's phone screen (GATE_TECH_ESTIMATES, owner 2026-11-09), step 3 of 4: price a quote,
@@ -29,6 +30,7 @@ const FACTS = [
 ];
 const FACT_PHRASE = { homeSqFt: 'the home size', lotSqFt: 'the lot size', stories: 'the number of stories', perimeterLF: 'the termite perimeter' };
 const PRICE_CHANGED = 'The price changed. Check it, then save.';
+const RAISE_LIST_CHANGED = 'List prices changed. Check the new list prices and re-enter any price raise.';
 const RETRY = 'Something went wrong. Try again.';
 
 // The verdict, in plain words. Only the three server codes are known; anything else reads as the office check.
@@ -76,32 +78,79 @@ function FactRow({ name, label, unit, fact, edit, onEdit, disabled }) {
 
 const NUMBER = /^\d+(\.\d+)?$/;
 
-function Quote({ priced, setup, keys, edits, onEdit, onUpdate, onSave, busy }) {
+function factUpdateHint(invalid, raiseHasChanges) {
+  if (invalid) return 'Type a number in each changed field, or cancel the change.';
+  if (raiseHasChanges) return 'Cancel your unsaved price raise first, then update the measured fact.';
+  return 'Update the price to use your change, or cancel it. Then you can save.';
+}
+
+function buildRepriceBody(baseBody, pendingFacts, raisePayload, raiseChanged) {
+  const next = { ...baseBody };
+  if (pendingFacts.length > 0) {
+    next.facts = { ...(baseBody.facts || {}), ...Object.fromEntries(pendingFacts.map(([name, v]) => [name, Number(v)])) };
+    // Measurement edits move list prices; clear prior price raises so the tech reconfirms against the new list price.
+    delete next.priceRaises;
+  } else if (raiseChanged) {
+    if (raisePayload) next.priceRaises = raisePayload;
+    else delete next.priceRaises;
+  }
+  return next;
+}
+
+const toCents = (value) => Math.round(Number(value) * 100);
+
+function listPricesMovedForRaise(prevLines, nextLines, priceRaises) {
+  if (!priceRaises || !Array.isArray(prevLines)) return false;
+  const prevByService = new Map(prevLines.map((r) => [r.service, toCents(r.listPrice)]));
+  const nextByService = new Map((nextLines || []).map((r) => [r.service, r]));
+  return Object.keys(priceRaises).some((service) => {
+    const prev = prevByService.get(service);
+    const next = nextByService.get(service);
+    return prev !== undefined && (!next || !next.raisable || toCents(next.listPrice) !== prev);
+  });
+}
+
+function Quote({ priced, setup, keys, edits, onEdit, onReprice, raiseDrafts, onRaiseChange, onCancelRaises, onSave, busy }) {
   const { answer } = priced;
   // An open change that is not the value this quote was priced with. While one is open the estimate cannot be saved: the
   // save would keep the old value and say nothing, and the office would not get its check. He updates the price with the
   // change, or cancels it. A field that is not a number cannot be priced, so it blocks the update too.
   const unapplied = Object.entries(edits).filter(([name, v]) => !(NUMBER.test(v.trim()) && Number(v) === Number(answer.facts?.[name]?.value)));
   const invalid = unapplied.some(([, v]) => !NUMBER.test(v.trim()));
-  const blocked = unapplied.length > 0;
+  const factBlocked = unapplied.length > 0;
+  const raiseEval = evaluateTechRaiseDrafts(answer.raisableLines, raiseDrafts);
+  const blocked = factBlocked || raiseEval.hasChanges;
+  const factUpdateOff = busy || invalid || raiseEval.hasChanges;
+  const applyFacts = () => onReprice(unapplied, null, false);
+  const applyRaises = () => onReprice([], raiseEval.payload, true);
   return (
     <div>
       <div style={s.card}>
         <LineList lines={answer.lines} />
         <Totals quote={answer} />
       </div>
+      {setup?.canRaisePrices === true && (
+        <TechPriceRaiseCard
+          raisableLines={answer.raisableLines}
+          drafts={raiseDrafts}
+          evaluation={raiseEval}
+          onChange={onRaiseChange}
+          onUpdate={applyRaises}
+          onCancel={onCancelRaises}
+          factBlocked={factBlocked}
+          disabled={busy}
+        />
+      )}
       <div style={s.card}>
         <h4 style={{ margin: '0 0 4px', fontSize: 16, color: INK }}>What the lookup found</h4>
         {FACTS.filter(([name]) => name !== 'perimeterLF' || keys.includes('TERMITE_BAIT')).map(([name, label, unit]) => (
           <FactRow key={name} name={name} label={label} unit={unit} fact={answer.facts?.[name]} edit={edits[name]} onEdit={onEdit} disabled={busy} />
         ))}
         <p style={s.muted}>If you change a measured fact, the office checks the estimate before it goes.</p>
-        {blocked && (
+        {factBlocked && (
           <>
-            <button type="button" style={{ ...s.secondary, marginTop: 10, marginBottom: 0, opacity: busy || invalid ? 0.5 : 1 }} disabled={busy || invalid} onClick={() => onUpdate(unapplied)}>Update price</button>
-            <p role="status" style={s.muted}>
-              {invalid ? 'Type a number in each changed field, or cancel the change.' : 'Update the price to use your change, or cancel it. Then you can save.'}
-            </p>
+            <button type="button" style={{ ...s.secondary, marginTop: 10, marginBottom: 0, opacity: factUpdateOff ? 0.5 : 1 }} disabled={factUpdateOff} onClick={applyFacts}>Update price</button>
+            <p role="status" style={s.muted}>{factUpdateHint(invalid, raiseEval.hasChanges)}</p>
           </>
         )}
       </div>
@@ -155,12 +204,56 @@ function problemOf(err, visit = false) {
   return { text: err.status && err.message ? err.message : RETRY };
 }
 
+function SubjectSection({ customer, prospect, busy, onProspectChange }) {
+  if (customer) {
+    return (
+      <div style={s.card}>
+        <div style={{ fontSize: 16, fontWeight: 500, color: INK }}>{customer.name}</div>
+        {customer.address && <div style={{ fontSize: 14, color: '#57534e', marginTop: 2 }}>{customer.address}</div>}
+      </div>
+    );
+  }
+  return (
+    <div>
+      <p style={{ ...s.muted, margin: '0 0 10px' }}>A new person. Get their mobile phone and address.</p>
+      {PROSPECT_FIELDS.map(([key, label, autoComplete]) => (
+        <label key={key} style={s.label}>
+          {label}
+          <input
+            autoComplete={autoComplete} disabled={busy} style={{ ...s.input, marginTop: 4, fontWeight: 400 }}
+            inputMode={key === 'phone' ? 'tel' : key === 'zip' ? 'numeric' : undefined}
+            value={prospect[key]} onChange={(e) => onProspectChange(key, e.target.value)}
+          />
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function ServicesPicker({ services, keys, busy, onToggle }) {
+  return (
+    <fieldset style={{ border: 'none', padding: 0, margin: '0 0 14px' }} disabled={busy}>
+      <legend style={s.label}>Services</legend>
+      {services.map((svc) => (
+        <label key={svc.key} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, fontSize: 16, color: INK }}>
+          <input
+            type="checkbox" style={{ width: 20, height: 20 }} checked={keys.includes(svc.key)}
+            onChange={(e) => onToggle(svc.key, e.target.checked)}
+          />
+          {svc.label}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 function NewEstimate({ setup, customer, service, onHandOff, onMine }) {
   const handOffAllowed = useFeatureFlag('commission_sold_by', false);
   const [prospect, setProspect] = useState(EMPTY_PROSPECT);
   const [keys, setKeys] = useState([]);
   const [priced, setPriced] = useState(null); // { body, answer, draftId }: one id for each priced quote
   const [edits, setEdits] = useState({});
+  const [raiseDrafts, setRaiseDrafts] = useState({});
   const [problem, setProblem] = useState(null);
   const [notice, setNotice] = useState('');
   const [saved, setSaved] = useState(null);
@@ -168,7 +261,7 @@ function NewEstimate({ setup, customer, service, onHandOff, onMine }) {
   const inFlight = useRef(false);
 
   const typed = Object.fromEntries(Object.entries(prospect).map(([k, v]) => [k, v.trim()]));
-  const reset = () => { setPriced(null); setEdits({}); setNotice(''); setProblem(null); };
+  const reset = () => { setPriced(null); setEdits({}); setRaiseDrafts({}); setNotice(''); setProblem(null); };
   const run = async (work) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -176,12 +269,22 @@ function NewEstimate({ setup, customer, service, onHandOff, onMine }) {
     setProblem(null);
     try { await work(); } finally { inFlight.current = false; setBusy(false); }
   };
-  const price = (body, note = '') => run(async () => {
+  const applyPriced = (body, answer, note = '') => {
+    setPriced({ body, answer, draftId: crypto.randomUUID() });
+    setEdits({});
+    setRaiseDrafts(initialRaiseDrafts(answer.raisableLines));
+    setNotice(note);
+  };
+  const price = (body, note = '', prevRaisableLines = null) => run(async () => {
     try {
       const answer = await techEstimateRequest('/price', { method: 'POST', body });
-      setPriced({ body, answer, draftId: crypto.randomUUID() });
-      setEdits({});
-      setNotice(note);
+      if (listPricesMovedForRaise(prevRaisableLines, answer.raisableLines, body.priceRaises)) {
+        const { priceRaises: _dropped, ...cleanBody } = body;
+        const cleanAnswer = await techEstimateRequest('/price', { method: 'POST', body: cleanBody });
+        applyPriced(cleanBody, cleanAnswer, RAISE_LIST_CHANGED);
+        return;
+      }
+      applyPriced(body, answer, note);
     } catch (err) { setProblem(problemOf(err, Boolean(customer))); }
   });
 
@@ -194,22 +297,23 @@ function NewEstimate({ setup, customer, service, onHandOff, onMine }) {
     reset();
     price({ ...(customer ? { visitId: customer.visitId } : { prospect: typed }), services: keys });
   };
-  const update = (pending) => {
-    const facts = { ...(priced.body.facts || {}), ...Object.fromEntries(pending.map(([name, v]) => [name, Number(v)])) };
-    price({ ...priced.body, facts });
+  const repricePending = (pendingFacts, raisePayload, raiseChanged) => {
+    const clearedRaise = pendingFacts.length > 0 && Boolean(priced.body.priceRaises);
+    const note = clearedRaise ? 'Measured facts updated. Review the new list prices and re-enter any price raise.' : '';
+    price(buildRepriceBody(priced.body, pendingFacts, raisePayload, raiseChanged), note, priced.answer.raisableLines);
   };
+  const handleRaiseChange = (serviceKey, patch) => setRaiseDrafts((cur) => ({ ...cur, [serviceKey]: { targetPrice: '', reason: '', ...cur[serviceKey], ...patch } }));
   const save = () => run(async () => {
     try {
       const result = await techEstimateRequest('', { method: 'POST', body: { ...priced.body, clientDraftId: priced.draftId, digest: priced.answer.digest } });
       setSaved(result);
     } catch (err) {
       if (err.status === 409 && err.code === 'price_changed') {
-        // The price moved since the preview: price the same quote again (a new id), then ask him to look.
         try {
-          const answer = await techEstimateRequest('/price', { method: 'POST', body: priced.body });
-          setPriced({ body: priced.body, answer, draftId: crypto.randomUUID() });
-          setEdits({});
-          setNotice(PRICE_CHANGED);
+          const { priceRaises: hadRaises, ...baseBody } = priced.body;
+          const retryBody = hadRaises ? baseBody : priced.body;
+          const answer = await techEstimateRequest('/price', { method: 'POST', body: retryBody });
+          applyPriced(retryBody, answer, hadRaises ? RAISE_LIST_CHANGED : PRICE_CHANGED);
         } catch (again) { setProblem(problemOf(again, Boolean(customer))); }
         return;
       }
@@ -221,42 +325,24 @@ function NewEstimate({ setup, customer, service, onHandOff, onMine }) {
   const canHandOff = customer ? true : handOffAllowed;
   return (
     <div>
-      {customer ? (
-        <div style={s.card}>
-          <div style={{ fontSize: 16, fontWeight: 500, color: INK }}>{customer.name}</div>
-          {customer.address && <div style={{ fontSize: 14, color: '#57534e', marginTop: 2 }}>{customer.address}</div>}
-        </div>
-      ) : (
-        <div>
-          <p style={{ ...s.muted, margin: '0 0 10px' }}>A new person. Get their mobile phone and address.</p>
-          {PROSPECT_FIELDS.map(([key, label, autoComplete]) => (
-            <label key={key} style={s.label}>
-              {label}
-              <input
-                autoComplete={autoComplete} disabled={busy} style={{ ...s.input, marginTop: 4, fontWeight: 400 }}
-                inputMode={key === 'phone' ? 'tel' : key === 'zip' ? 'numeric' : undefined}
-                value={prospect[key]} onChange={(e) => { setProspect((p) => ({ ...p, [key]: e.target.value })); reset(); }}
-              />
-            </label>
-          ))}
-        </div>
-      )}
-      <fieldset style={{ border: 'none', padding: 0, margin: '0 0 14px' }} disabled={busy}>
-        <legend style={s.label}>Services</legend>
-        {setup.services.map((svc) => (
-          <label key={svc.key} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, fontSize: 16, color: INK }}>
-            <input
-              type="checkbox" style={{ width: 20, height: 20 }} checked={keys.includes(svc.key)}
-              onChange={(e) => { setKeys((k) => (e.target.checked ? [...k, svc.key] : k.filter((x) => x !== svc.key))); reset(); }}
-            />
-            {svc.label}
-          </label>
-        ))}
-      </fieldset>
+      <SubjectSection
+        customer={customer}
+        prospect={prospect}
+        busy={busy}
+        onProspectChange={(key, value) => { setProspect((p) => ({ ...p, [key]: value })); reset(); }}
+      />
+      <ServicesPicker
+        services={setup.services}
+        keys={keys}
+        busy={busy}
+        onToggle={(key, checked) => { setKeys((k) => (checked ? [...k, key] : k.filter((x) => x !== key))); reset(); }}
+      />
       {notice && <div role="status" style={s.notice}>{notice}</div>}
       <Problem problem={problem} onHandOff={canHandOff ? () => onHandOff({ service, prospect: customer ? null : typed }) : null} />
       {problem?.final ? null : priced ? (
-        <Quote priced={priced} setup={setup} keys={priced.body.services} edits={edits} busy={busy} onSave={save} onUpdate={update}
+        <Quote priced={priced} setup={setup} keys={priced.body.services} edits={edits} busy={busy} onSave={save} onReprice={repricePending}
+          raiseDrafts={raiseDrafts} onRaiseChange={handleRaiseChange}
+          onCancelRaises={() => setRaiseDrafts(initialRaiseDrafts(priced.answer.raisableLines))}
           onEdit={(name, value) => setEdits(({ [name]: _dropped, ...rest }) => (value === undefined ? rest : { ...rest, [name]: value }))} />
       ) : (
         <button type="button" style={{ ...s.primary, opacity: busy ? 0.6 : 1 }} disabled={busy} onClick={getPrice}>{busy ? 'Getting the price…' : 'Get price'}</button>
