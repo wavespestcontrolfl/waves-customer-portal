@@ -312,7 +312,7 @@ async function snapshotVisitArea(input, service, req, knex = db, { treatmentEvid
 }
 
 module.exports = { resolveVisitPropertyId, AREA_KEYS, AREA_SOURCES, propertyServiceAreasEnabled, areaNumber, areaVersion, reviewedAreas,
-  readFertilizerMap, saveFertilizerMap,
+  savedEstimateSizing, readFertilizerMap, saveFertilizerMap,
   validateAreaChanges, lookupSuggestions, loadAreaProperty, readAreaMeasurements, saveAreaMeasurements, snapshotVisitArea,
   hasAreaMeasurementsColumn, sameCustomerAddress,
   _resetAreaColumnCache: () => { areaColumnKnown = false; } };

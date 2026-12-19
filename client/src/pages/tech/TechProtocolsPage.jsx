@@ -157,7 +157,7 @@ export default function TechProtocolsPage() {
           margin: 0, fontSize: 20, fontWeight: 700, color: DARK.text,
           fontFamily: "var(--tfx-font, 'Roboto', system-ui, sans-serif)",
         }}>
-          Protocols
+          ID guide and scripts
         </h1>
       </div>
 

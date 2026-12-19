@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, BookMarked, ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { useTechBasePath } from '../../components/tech/techBasePath';
 import { SPRAYERS } from '../../lib/protocol-mix-amounts';
 import { formatGenericTag } from '../../lib/approved-product-generics';
 import TechMixSafetySection from '../../components/tech/TechMixSafetySection';
+import ProtocolGlancePanel from '../../components/protocols/ProtocolGlancePanel';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -283,13 +283,13 @@ function ReferenceItemCard({ item, expanded, onToggle }) {
         }}
       >
         <span style={{ minWidth: 0, flex: 1 }}>
-          <strong style={{ display: 'block', fontSize: 15 }}>{item.title}</strong>
-          <span className="tf-muted" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4, fontSize: 13 }}>
+          <strong style={{ display: 'block', fontSize: 16 }}>{item.title}</strong>
+          <span className="tf-muted" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4, fontSize: 14 }}>
             <span className="tf-tag">{item.badge}</span>
             {item.subtitle && <span>{item.subtitle}</span>}
           </span>
         </span>
-        {expanded ? <ChevronDown size={18} aria-hidden="true" /> : <ChevronRight size={18} aria-hidden="true" />}
+        <span aria-hidden="true" style={{ fontSize: 14, fontWeight: 700, paddingTop: 2 }}>{expanded ? 'Hide' : 'Show'}</span>
       </button>
 
       {expanded && item.kind === 'articles' && <ArticleBody article={item.data} />}
@@ -356,120 +356,101 @@ export default function TechFieldReferencePage() {
   }, [buckets, section, query]);
 
   return (
-    <div className="tf-page">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+    <div className="tf-page" style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         <button
           type="button"
           className="tf-button"
           onClick={() => navigate(backPath)}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 44 }}
+          style={{ display: 'inline-flex', alignItems: 'center', minHeight: 48, borderRadius: 4, fontSize: 14, fontWeight: 700 }}
         >
-          <ArrowLeft size={16} aria-hidden="true" /> Tools
+          Tools
         </button>
         <div style={{ minWidth: 0, flex: 1 }}>
-          <h1 style={{ margin: 0, fontSize: 20 }}>Field Reference</h1>
-          <p className="tf-muted" style={{ margin: 0, fontSize: 13 }}>
-            Approved SOPs, product labels, protocols, and pest ID
-          </p>
+          <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>Protocols</h1>
         </div>
-        <BookMarked size={22} aria-hidden="true" />
       </div>
 
-      <div style={{ position: 'relative', marginBottom: 12 }}>
-        <Search
-          size={16}
-          aria-hidden="true"
-          style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', opacity: 0.6 }}
-        />
-        <input
-          type="search"
-          aria-label="Search field reference"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search SOPs, products, protocols, pests..."
-          style={{
-            width: '100%',
-            minHeight: 44,
-            padding: '10px 12px 10px 36px',
-            borderRadius: 8,
-            border: '1px solid var(--tfx-border, #d6d3d1)',
-            fontSize: 16,
-            boxSizing: 'border-box',
-          }}
-        />
-      </div>
+      <ProtocolGlancePanel searchParams={searchParams} query={query} onQueryChange={setQuery} />
 
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }} role="group" aria-label="Reference sections">
-        {SECTIONS.map((tab) => {
-          const active = section === tab.key;
-          const count = (buckets[tab.key] || []).length;
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              aria-pressed={active}
-              onClick={() => { setSection(tab.key); setExpandedId(null); }}
-              className="tf-button"
-              style={{
-                minHeight: 40,
-                padding: '6px 12px',
-                fontWeight: active ? 600 : 400,
-                background: active ? 'var(--tfx-accent, #1c1917)' : undefined,
-                color: active ? 'var(--tfx-on-accent, #ffffff)' : undefined,
-              }}
-            >
-              {tab.label} ({count})
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          aria-pressed={section === 'mix-safety'}
-          onClick={() => { setSection('mix-safety'); setExpandedId(null); }}
-          className="tf-button"
-          style={{
-            minHeight: 40,
-            padding: '6px 12px',
-            fontWeight: section === 'mix-safety' ? 600 : 400,
-            background: section === 'mix-safety' ? 'var(--tfx-accent, #1c1917)' : undefined,
-            color: section === 'mix-safety' ? 'var(--tfx-on-accent, #ffffff)' : undefined,
-          }}
-        >
-          Mix safety
-        </button>
-      </div>
-
-      {section === 'mix-safety' && <TechMixSafetySection query={query} />}
-      {section !== 'mix-safety' && loading && <div className="tf-card" style={{ padding: 16 }}>Loading field reference…</div>}
-      {section !== 'mix-safety' && error && (
-        <div role="alert" className="tf-alert tf-error">
-          <div>Could not load field reference: {error}</div>
-          <button type="button" className="tf-button" onClick={() => setRetryKey((k) => k + 1)}>
-            Try again
+      <section aria-label="More results" style={{ display: 'grid', gap: 12, paddingTop: 8 }}>
+        <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>More results</h2>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} role="group" aria-label="Reference sections">
+          {SECTIONS.map((tab) => {
+            const active = section === tab.key;
+            const count = (buckets[tab.key] || []).length;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                aria-pressed={active}
+                onClick={() => { setSection(tab.key); setExpandedId(null); }}
+                className="tf-button"
+                style={{
+                  minHeight: 48,
+                  borderRadius: 4,
+                  padding: '8px 12px',
+                  fontSize: 14,
+                  fontWeight: active ? 700 : 400,
+                  background: active ? 'var(--tfx-accent, #111827)' : undefined,
+                  color: active ? 'var(--tfx-on-accent, #ffffff)' : undefined,
+                }}
+              >
+                {tab.label} ({count})
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            aria-pressed={section === 'mix-safety'}
+            onClick={() => { setSection('mix-safety'); setExpandedId(null); }}
+            className="tf-button"
+            style={{
+              minHeight: 48,
+              borderRadius: 4,
+              padding: '8px 12px',
+              fontSize: 14,
+              fontWeight: section === 'mix-safety' ? 700 : 400,
+              background: section === 'mix-safety' ? 'var(--tfx-accent, #111827)' : undefined,
+              color: section === 'mix-safety' ? 'var(--tfx-on-accent, #ffffff)' : undefined,
+            }}
+          >
+            Mix safety
           </button>
         </div>
-      )}
 
-      {section !== 'mix-safety' && !loading && !error && visibleItems.length === 0 && (
-        <div className="tf-card tf-muted" style={{ padding: 20, textAlign: 'center' }}>
-          {query.trim()
-            ? 'No matching field reference items.'
-            : (section === 'articles' ? 'No approved field SOPs yet.' : 'No field reference items available.')}
-        </div>
-      )}
+        {section === 'mix-safety' && <TechMixSafetySection query={query} />}
+        {section !== 'mix-safety' && loading && <div className="tf-card" style={{ padding: 16 }}>Loading</div>}
+        {section !== 'mix-safety' && error && (
+          <div role="alert" className="tf-alert tf-error">
+            <div>Could not load field reference: {error}</div>
+            <button type="button" className="tf-button" style={{ minHeight: 48, borderRadius: 4 }} onClick={() => setRetryKey((k) => k + 1)}>
+              Try again
+            </button>
+          </div>
+        )}
 
-      {section !== 'mix-safety' && !loading && !error && visibleItems.length > 0 && (
-        <div style={{ display: 'grid', gap: 10 }}>
-          {visibleItems.map((item) => (
-            <ReferenceItemCard
-              key={item.uid}
-              item={item}
-              expanded={expandedId === item.uid}
-              onToggle={() => setExpandedId((prev) => (prev === item.uid ? null : item.uid))}
-            />
-          ))}
-        </div>
-      )}
+        {section !== 'mix-safety' && !loading && !error && visibleItems.length === 0 && (
+          <div className="tf-card tf-muted" style={{ padding: 20, textAlign: 'center' }}>
+            {query.trim()
+              ? 'No matching field reference items.'
+              : (section === 'articles' ? 'No approved field SOPs yet.' : 'No field reference items available.')}
+          </div>
+        )}
+
+        {section !== 'mix-safety' && !loading && !error && visibleItems.length > 0 && (
+          <div style={{ display: 'grid', gap: 10 }}>
+            {visibleItems.map((item) => (
+              <ReferenceItemCard
+                key={item.uid}
+                item={item}
+                expanded={expandedId === item.uid}
+                onToggle={() => setExpandedId((prev) => (prev === item.uid ? null : item.uid))}
+              />
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -11,7 +11,7 @@
 // against America/New_York — the business is in SW Florida. No UTC.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ClipboardCheck, MapPin, MoreHorizontal } from 'lucide-react';
+import { CalendarClock, ClipboardCheck, MapPin, MessageCircle, MoreHorizontal, Navigation } from 'lucide-react';
 import { usePhoneListPosition, PhoneListPreview } from '../../hooks/usePhoneListReturn';
 import { canMarkEnRoute, canRescheduleVisit, compactDayStop } from './visitActions';
 import { Badge } from '../ui';
@@ -231,7 +231,7 @@ function ButtonLabel({ children }) {
   return <span className="block max-w-full text-center leading-tight" style={{ fontSize: 14 }}>{children}</span>;
 }
 
-function MessageStopButton({ service, onMessage, requireCustomerId, className, style }) {
+function MessageStopButton({ compact, service, onMessage, requireCustomerId, className, style }) {
   if (!onMessage || !customerMessageHref(service, { requireCustomerId })) return null;
   const label = String(service?.customerName || '').trim();
   return (
@@ -246,6 +246,7 @@ function MessageStopButton({ service, onMessage, requireCustomerId, className, s
       title="Message customer"
       aria-label={label ? `Message ${label}` : 'Message customer'}
     >
+      {compact && <MessageCircle size={16} aria-hidden />}
       <ButtonLabel>Message</ButtonLabel>
     </button>
   );
@@ -291,11 +292,12 @@ function MapAndMoreButtons({ compact, service, onOpenStopMenu, mapClassName, mor
   );
 }
 
-function MoveStopButton({ service, canAssign, onReschedule, className, style }) {
+function MoveStopButton({ compact, service, canAssign, onReschedule, className, style }) {
   if (!canAssign || !onReschedule || !canRescheduleVisit(service)) return null;
   return (
     <button type="button" className={className} style={style}
       aria-label={`Reschedule ${service.customerName || 'visit'}`} onClick={() => onReschedule(service)}>
+      {compact && <CalendarClock size={16} aria-hidden />}
       <ButtonLabel>Move</ButtonLabel>
     </button>
   );
@@ -395,6 +397,7 @@ function VisitTravel({ service, inlineVisit, compact, showEnRoute, onEnRoute, on
       title="Tech En Route"
       aria-label="Tech En Route"
     >
+      {compact && <Navigation size={16} aria-hidden />}
       <ButtonLabel>En route</ButtonLabel>
     </button>
   );
@@ -585,10 +588,10 @@ function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, o
             <VisitTravel service={service} compact={compact} inlineVisit={inlineVisit} showEnRoute={showEnRoute}
               onEnRoute={onEnRoute} onEdit={onEdit} className={actionBtnClass} btnStyle={btnStyle} />
             <MessageStopButton
-              service={service} onMessage={onMessage} requireCustomerId={!canAssign}
+              compact={compact} service={service} onMessage={onMessage} requireCustomerId={!canAssign}
               className={messageBtnClass} style={btnStyle}
             />
-            <MoveStopButton service={service} canAssign={canAssign} onReschedule={onReschedule}
+            <MoveStopButton compact={compact} service={service} canAssign={canAssign} onReschedule={onReschedule}
               className={messageBtnClass} style={btnStyle} />
             <MapAndMoreButtons
               compact={compact} service={service}
@@ -707,8 +710,8 @@ function DayTotals({ inlineVisit, doneCount, leftCount, openHours, driveLabel })
   const travel = driveLabel && `${driveLabel} driving`;
   if (inlineVisit) return (
     <>
-      <span><strong>{doneCount} of {doneCount + leftCount} done</strong> · {leftCount} left</span>
-      <span>{[openLabel, travel].filter(Boolean).join(' · ')}</span>
+      <span className="font-medium text-zinc-900">{doneCount} of {doneCount + leftCount} done · {leftCount} left</span>
+      <span className="font-medium text-ink-secondary">{[openLabel, travel].filter(Boolean).join(' · ')}</span>
     </>
   );
   return (

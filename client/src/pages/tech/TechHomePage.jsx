@@ -55,6 +55,7 @@ import CalendarRemindersStrip, { EditReminderModal } from '../../components/sche
 import { computeTechInlineReminders } from '../../components/schedule/inlineReminders';
 import TechFieldVisit from './TechFieldVisit';
 import TechIntelligenceBar from '../../components/tech/TechIntelligenceBar';
+import { useCloseStopVoiceCommand } from '../../components/tech/wavesVoiceCommands';
 import TechNoticeFeed from '../../components/tech/TechNoticeFeed';
 import { useTechBasePath } from '../../components/tech/techBasePath';
 import CreateProjectModal, { wdoFeeSeedFromVisit } from '../../components/tech/CreateProjectModal';
@@ -1225,12 +1226,10 @@ export default function TechHomePage({ section = 'today' }) {
     rescanIfUnread();
     // With nothing to open, a tap after a failed read only scans again.
     if (projectServices.length === 0) return;
-    if (projectServices.length === 1) {
-      openServiceReport(projectServices[0]);
-      return;
-    }
+    if (projectServices.length === 1) { openServiceReport(projectServices[0]); return; }
     setShowProjectPicker(true);
   }, [projectServices, openServiceReport, rescanIfUnread]);
+  useCloseStopVoiceCommand(handleProjectQuickAction);
 
   const openFieldVisit = (stop) => {
     if (navigationBusy) return;
@@ -1241,8 +1240,8 @@ export default function TechHomePage({ section = 'today' }) {
     setSearchParams((params) => { params.delete('visit'); return params; });
   };
   const fieldTools = [
-    { label: 'Protocols & SOPs', description: 'Treatment references and field procedures', icon: 'protocol', onClick: () => navigate(`${base}/protocols${visitSearch}`) },
-    { label: 'Field Reference', description: 'Approved SOPs, product labels, protocols, and pest ID', icon: 'reference', onClick: () => navigate(`${base}/reference${visitSearch}`) },
+    { label: 'Protocols', description: 'Mix amounts, safety rules, and full SOPs', icon: 'reference', onClick: () => navigate(`${base}/reference${visitSearch}`) },
+    { label: 'ID guide and scripts', description: 'Pest ID photos, customer scripts, and equipment checklists', icon: 'protocol', onClick: () => navigate(`${base}/protocols${visitSearch}`) },
     ...truckCheckTool(truckKit.data, () => navigate(`${base}/truck-check${visitSearch}`)),
     { label: 'Lawn Diagnostic', description: 'Inspect and document lawn conditions', icon: 'lawn', onClick: () => navigate(`${base}/lawn-diagnostic${visitSearch}`) },
     projectReportTool({ saved, projectServices, loading, onClick: handleProjectQuickAction }),

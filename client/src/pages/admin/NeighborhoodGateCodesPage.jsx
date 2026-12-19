@@ -7,6 +7,7 @@ import {
 } from "../../components/ui";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import { FoundCodeCard } from "../../components/admin/AccessCodePanels";
+import CommunityGatesPanel from "../../components/admin/CommunityGatesPanel";
 
 const PAGE_SIZE = 100;
 const SEARCH_DEBOUNCE_MS = 250;
@@ -491,18 +492,33 @@ function MergedIn({ merges, disabled, onUndo }) {
   );
 }
 
-// The page's two views. Shown only while the access-codes section is on.
-function ViewTabs({ show, tab, onChange, foundTotal }) {
-  if (!show) return null;
+const REQUESTED_VIEWS = { found: "found", gates: "gates" };
+
+function ViewTabs({ showFound, tab, onChange, foundTotal }) {
+  const tabs = [["neighborhoods", "Neighborhoods"], ["gates", "Entrances & exits"]];
+  if (showFound) tabs.push(["found", `Found in messages (${foundTotal})`]);
   return (
-    <div className="mb-3 flex items-center gap-2" role="group" aria-label="Gate codes view">
-      {[["neighborhoods", "Neighborhoods"], ["found", `Found in messages (${foundTotal})`]].map(([key, label]) => (
+    <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Gate codes view">
+      {tabs.map(([key, label]) => (
         <Button key={key} size="sm" variant={tab === key ? "primary" : "secondary"} aria-pressed={tab === key} onClick={() => onChange(key)}>
           {label}
         </Button>
       ))}
     </div>
   );
+}
+
+function GateCodesTabBody({ tab, found, onRetry, onMore, onSave, onDismiss, onLink, onSearch, children }) {
+  if (tab === "gates") return <CommunityGatesPanel />;
+  if (tab === "found") {
+    return (
+      <FoundInMessages
+        items={found.items} total={found.total} loading={found.loading} error={found.error}
+        onRetry={onRetry} onMore={onMore} onSave={onSave} onDismiss={onDismiss} onLink={onLink} onSearch={onSearch}
+      />
+    );
+  }
+  return children;
 }
 
 export default function NeighborhoodGateCodesPage() {
@@ -535,9 +551,9 @@ export default function NeighborhoodGateCodesPage() {
   // "Found in messages": codes customers texted, waiting for the office. The
   // tab exists only when the access codes section answers (404 = off). The
   // found-codes bell links here with ?view=found, which opens that view.
-  const viewFound = searchParams.get("view") === "found";
-  const [tab, setTab] = useState(viewFound ? "found" : "neighborhoods");
-  const [found, setFound] = useState({ available: false, items: [], total: 0, loading: viewFound, error: "" });
+  const requestedView = REQUESTED_VIEWS[searchParams.get("view")] || "";
+  const [tab, setTab] = useState(requestedView || "neighborhoods");
+  const [found, setFound] = useState({ available: false, items: [], total: 0, loading: requestedView === "found", error: "" });
   const foundSeq = useRef(0);
   const loadFound = useCallback(async ({ offset = 0 } = {}) => {
     const seq = ++foundSeq.current;
@@ -625,11 +641,11 @@ export default function NeighborhoodGateCodesPage() {
   useEffect(() => {
     const first = !viewSeen.current;
     viewSeen.current = true;
-    if (!viewFound) return;
-    setTab("found");
-    if (!first) loadFound();
+    if (!requestedView) return;
+    setTab(requestedView);
+    if (requestedView === "found" && !first) loadFound();
     setSearchParams((prev) => { const next = new URLSearchParams(prev); next.delete("view"); return next; }, { replace: true });
-  }, [viewFound, loadFound, setSearchParams]);
+  }, [requestedView, loadFound, setSearchParams]);
   // A save that finishes after the search or filter changed reloads the
   // CURRENT view, never the one it started under.
   const loadRef = useRef(load);
@@ -777,22 +793,17 @@ export default function NeighborhoodGateCodesPage() {
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
       <AdminCommandHeader variant="workspace" title="Neighborhood gate codes" icon={KeyRound} />
 
-      <ViewTabs show={found.available} tab={tab} onChange={setTab} foundTotal={found.total} />
+      <ViewTabs showFound={found.available} tab={tab} onChange={setTab} foundTotal={found.total} />
 
-      {tab === "found" ? (
-        <FoundInMessages
-          items={found.items}
-          total={found.total}
-          loading={found.loading}
-          error={found.error}
-          onRetry={() => loadFound()}
-          onMore={() => loadFound({ offset: found.items.length })}
-          onSave={(row, body) => foundDecision(`/${row.id}/accept`, body)}
-          onDismiss={(row) => foundDecision(`/${row.id}/dismiss`)}
-          onLink={(row, customerId) => foundDecision(`/${row.id}/link`, { customerId })}
-          onSearch={searchCustomers}
-        />
-      ) : (
+      <GateCodesTabBody
+        tab={tab} found={found}
+        onRetry={() => loadFound()}
+        onMore={() => loadFound({ offset: found.items.length })}
+        onSave={(row, body) => foundDecision(`/${row.id}/accept`, body)}
+        onDismiss={(row) => foundDecision(`/${row.id}/dismiss`)}
+        onLink={(row, customerId) => foundDecision(`/${row.id}/link`, { customerId })}
+        onSearch={searchCustomers}
+      >
       <>
 
       <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-ink-secondary">
@@ -985,7 +996,7 @@ export default function NeighborhoodGateCodesPage() {
             </div>
           )}
       </>
-      )}
+      </GateCodesTabBody>
     </UiSurface>
   );
 }
