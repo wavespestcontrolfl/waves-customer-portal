@@ -43,3 +43,33 @@ test.each(GATES.slice(1))('%s off: December still has no swaps key anywhere in t
   expect(JSON.stringify(body)).not.toContain('Black Out');
   expect(december(body)).toMatchObject({ primary: v13.st_augustine.visits[11].primary, secondary: v13.st_augustine.visits[11].secondary, notes: v13.st_augustine.visits[11].notes });
 });
+
+test('program=pest attaches active products_catalog labelUrl and sdsUrl onto mixRates while keeping technician response price-free', async () => {
+  const db = require('../models/db');
+  db.mockImplementation((table) => {
+    if (table !== 'products_catalog') return {};
+    return {
+      where: () => ({
+        select: async () => [
+          {
+            name: 'LESCO Crosscheck Plus',
+            epa_reg_number: '10404-120',
+            label_url: 'https://example.test/crosscheck-label.pdf',
+            sds_url: 'https://example.test/crosscheck-sds.pdf',
+          },
+        ],
+      }),
+    };
+  });
+  const res = { json: jest.fn(), status: jest.fn() };
+  res.status.mockReturnValue(res);
+  const next = jest.fn();
+  await handler({ query: { program: 'pest' }, techRole: 'technician' }, res, next);
+  expect(next).not.toHaveBeenCalled();
+  const body = JSON.parse(JSON.stringify(res.json.mock.calls[0][0]));
+  const crosscheck = body.program.visits[0].mixRates.find((r) => r.product === 'LESCO Crosscheck Plus');
+  expect(crosscheck.labelUrl).toBe('https://example.test/crosscheck-label.pdf');
+  expect(crosscheck.sdsUrl).toBe('https://example.test/crosscheck-sds.pdf');
+  expect(body.viewerRole).toBe('technician');
+  expect(JSON.stringify(body)).not.toMatch(/"material_cost"|"labor_cost"/);
+});

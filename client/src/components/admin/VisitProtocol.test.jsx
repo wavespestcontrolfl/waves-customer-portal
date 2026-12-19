@@ -3,7 +3,7 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom/vitest';
-import VisitProtocol from './VisitProtocol';
+import VisitProtocol, { protocolCardHref } from './VisitProtocol';
 import reference from '../../../../server/config/tree-shrub-field-guide.json';
 import protocols from '../../../../server/config/protocols.json';
 
@@ -200,4 +200,16 @@ it('hides the product-checks button on non-chemical stops (hideTank + hideSprayC
 
   rerender(<VisitProtocol card={{ ...inspectionCard, products: [{ id: 'p1', name: 'Taurus SC', verdict: 'ok' }] }} D={D} onJobCard={() => {}} />);
   expect(screen.getByRole('button', { name: 'View product checks and mixing amounts' })).toBeVisible();
+});
+
+it('links a stop procedure directly to its Protocols glance card on Today and Schedule', () => {
+  expect(protocolCardHref({ programKey: 'pest', visitNumber: 3 }, '/admin/today')).toBe('/admin/today/reference?program=pest&card=3');
+  expect(protocolCardHref({ programKey: 'pest', visitNumber: 3 }, '/admin/dispatch')).toBe('/admin/dispatch?tab=protocols&program=pest&card=3');
+  expect(protocolCardHref({ programKey: 'st_augustine', visitMonth: 'Apr' }, '/admin/today')).toBe('/admin/today/reference?program=st_augustine&month=Apr');
+  expect(protocolCardHref({ programKey: 'area_addon', visitNumber: 1 }, '/admin/today')).toBeNull();
+
+  const linkedProc = { ...procedure, programKey: 'pest', visitNumber: 3 };
+  render(<VisitProtocol card={{ ...card, protocol: { procedure: linkedProc, addons: [] } }} D={D} onJobCard={() => {}} />);
+  const link = screen.getByRole('link', { name: 'Open protocol card' });
+  expect(link).toHaveAttribute('href', '/admin/dispatch?tab=protocols&program=pest&card=3');
 });

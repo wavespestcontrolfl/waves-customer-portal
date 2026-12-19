@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TechFieldReferencePage from './TechFieldReferencePage';
@@ -95,13 +95,46 @@ const SAMPLE_PAYLOAD = {
   ],
 };
 
+const GLANCE_CATALOG = {
+  lawn: { tracks: [{ key: 'st_augustine', name: 'St. Augustine Lawn Care Protocol', visits: 12 }] },
+  programs: [{ key: 'pest', name: 'Pest Control Protocol', visits: 2 }],
+};
+
+const GLANCE_PEST = {
+  name: 'Pest Control Protocol',
+  safety_rules: ['Keep sprays off blooming plants.'],
+  notes: [],
+  visits: [
+    {
+      visit: 1,
+      month: 'Any',
+      visit_type: 'General pest visit',
+      primary: 'Apply exterior perimeter band.',
+      mixRates: [{ product: 'Synthetic Perimeter', where: 'Outside', perGallon: { amount: 0.625, unit: 'fl oz' }, sprayers: ['bg_1_gal', 'flowzone_4_gal'] }],
+    },
+    {
+      visit: 3,
+      month: 'Any',
+      visit_type: 'Ant service',
+      primary: 'Place ant gel along trails.',
+      mixRates: [{ product: 'Synthetic Ant Gel', where: 'Trails', dose: '0.1 to 1 g per spot' }],
+    },
+  ],
+};
+
+function referenceFetchImpl(refPayload = SAMPLE_PAYLOAD) {
+  return async (url) => {
+    const target = String(url);
+    if (target.endsWith('/api/admin/protocols/programs')) return { ok: true, json: async () => GLANCE_CATALOG };
+    if (target.includes('/api/admin/protocols/programs?program=pest')) return { ok: true, json: async () => ({ program: GLANCE_PEST, viewerRole: 'technician' }) };
+    return { ok: true, json: async () => refPayload };
+  };
+}
+
 describe('TechFieldReferencePage', () => {
   beforeEach(() => {
     localStorage.setItem('waves_admin_token', 'tech-token');
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true,
-      json: async () => SAMPLE_PAYLOAD,
-    })));
+    vi.stubGlobal('fetch', vi.fn(referenceFetchImpl()));
   });
 
   afterEach(() => {
@@ -131,7 +164,8 @@ describe('TechFieldReferencePage', () => {
     expect(screen.getByText(/Mix & Dosing/)).toBeInTheDocument();
     expect(screen.getByText(/FlowZone 4 gal: 2\.5 fl oz/)).toBeInTheDocument();
     expect(screen.getByText(/Ready-to-use dry foam: 5 to 10 sec per void/)).toBeInTheDocument();
-    expect(screen.queryByText(/\bmL\b/i)).not.toBeInTheDocument();
+    const moreResults = screen.getByRole('region', { name: 'More results' });
+    expect(within(moreResults).queryByText(/\bmL\b/i)).not.toBeInTheDocument();
 
     // Filter to Products and check verified vs withheld label rate
     fireEvent.click(screen.getByRole('button', { name: 'Products (2)' }));
@@ -145,7 +179,7 @@ describe('TechFieldReferencePage', () => {
 
     // Search filters live
     fireEvent.click(screen.getByRole('button', { name: 'All (5)' }));
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search field reference' }), {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search protocols' }), {
       target: { value: 'german' },
     });
     expect(screen.getByText(/German Cockroach/)).toBeInTheDocument();
@@ -153,14 +187,28 @@ describe('TechFieldReferencePage', () => {
   });
 
   it('shows a retryable error on load failure and recovers on retry', async () => {
-    fetch
-      .mockResolvedValueOnce({ ok: false, status: 503 })
-      .mockResolvedValueOnce({ ok: true, json: async () => SAMPLE_PAYLOAD });
+    let refAttempt = 0;
+    fetch.mockImplementation(async (url) => {
+      if (String(url).includes('/api/tech/knowledge/reference')) {
+        refAttempt += 1;
+        if (refAttempt === 1) return { ok: false, status: 503 };
+        return { ok: true, json: async () => SAMPLE_PAYLOAD };
+      }
+      return referenceFetchImpl()(url);
+    });
 
     renderPage();
     expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 503');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Demand CS')).toBeInTheDocument();
+  });
+
+  it('renders the deep-linked glance card from stop params while preserving Tools return visit', async () => {
+    renderPage('/admin/today/reference?visit=stop-99&program=pest&card=3');
+    expect(await screen.findByRole('heading', { name: 'Protocols' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Ant service' })).toBeInTheDocument();
+    expect(screen.getByTestId('glance-direct-dose')).toHaveTextContent('0.1 to 1 g per spot');
+    expect(screen.getByRole('heading', { name: 'More results' })).toBeInTheDocument();
   });
 
   it('navigates back to Tools while preserving ?visit= context', async () => {
@@ -207,7 +255,7 @@ describe('TechFieldReferencePage', () => {
         },
       ],
     };
-    fetch.mockResolvedValue({ ok: true, json: async () => withSpreader });
+    fetch.mockImplementation(referenceFetchImpl(withSpreader));
 
     renderPage();
     expect(await screen.findByText('LESCO 10-0-22')).toBeInTheDocument();
@@ -281,7 +329,7 @@ describe('TechFieldReferencePage', () => {
       if (String(url).includes('/api/admin/product-mix-rules')) {
         return { ok: true, json: async () => MIX_RULES_PAYLOAD };
       }
-      return { ok: true, json: async () => SAMPLE_PAYLOAD };
+      return referenceFetchImpl()(url);
     });
 
     renderPage();
@@ -331,7 +379,7 @@ describe('TechFieldReferencePage', () => {
           }),
         };
       }
-      return { ok: true, json: async () => SAMPLE_PAYLOAD };
+      return referenceFetchImpl()(url);
     });
 
     renderPage();

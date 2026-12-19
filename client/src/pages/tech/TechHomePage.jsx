@@ -1241,8 +1241,8 @@ export default function TechHomePage({ section = 'today' }) {
     setSearchParams((params) => { params.delete('visit'); return params; });
   };
   const fieldTools = [
-    { label: 'Protocols & SOPs', description: 'Treatment references and field procedures', icon: 'protocol', onClick: () => navigate(`${base}/protocols${visitSearch}`) },
-    { label: 'Field Reference', description: 'Approved SOPs, product labels, protocols, and pest ID', icon: 'reference', onClick: () => navigate(`${base}/reference${visitSearch}`) },
+    { label: 'Protocols', description: 'Mix amounts, safety rules, and full SOPs', icon: 'reference', onClick: () => navigate(`${base}/reference${visitSearch}`) },
+    { label: 'ID guide and scripts', description: 'Pest ID photos, customer scripts, and equipment checklists', icon: 'protocol', onClick: () => navigate(`${base}/protocols${visitSearch}`) },
     ...truckCheckTool(truckKit.data, () => navigate(`${base}/truck-check${visitSearch}`)),
     { label: 'Lawn Diagnostic', description: 'Inspect and document lawn conditions', icon: 'lawn', onClick: () => navigate(`${base}/lawn-diagnostic${visitSearch}`) },
     projectReportTool({ saved, projectServices, loading, onClick: handleProjectQuickAction }),
