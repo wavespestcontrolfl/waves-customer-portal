@@ -46,6 +46,8 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertTrue(audioTracks.isEmpty, "Exterior glasses clip must contain ZERO audio tracks.")
         XCTAssertEqual(videoTracks.count, 1)
         XCTAssertEqual(GlassesBridge.clipStreamCodec, .raw, "Decoded .raw frames must feed AVAssetWriter H.264 encoder.")
+        XCTAssertEqual(GlassesBridge.clipStreamWidth, 504)
+        XCTAssertEqual(GlassesBridge.clipStreamHeight, 896)
     }
 
     func testStopSilentClipAlwaysStopsCameraSessionForBatterySafety() async throws {
@@ -101,6 +103,19 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertFalse(GlassesBridge.isMetaCallback(URL(string: "wavespay://collect?t=abc")!))
         XCTAssertFalse(GlassesBridge.isMetaCallback(URL(string: "wavespay://google-signin?result=abc")!))
         XCTAssertFalse(GlassesBridge.isMetaCallback(URL(string: "wavespay://save-card?t=abc")!))
+    }
+
+    func testEntitlementsKeepTapToPayAndIncludeWiFiAware() throws {
+        let entitlementsURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Resources/WavesPay.entitlements")
+        let data = try Data(contentsOf: entitlementsURL)
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        XCTAssertEqual(plist["com.apple.developer.proximity-reader.payment.acceptance"] as? Bool, true)
+        XCTAssertEqual(plist["com.apple.developer.networking.HotspotConfiguration"] as? Bool, true)
+        XCTAssertEqual(plist["com.apple.developer.networking.wifi-info"] as? Bool, true)
+        XCTAssertEqual(plist["com.apple.developer.wifi-aware"] as? [String], ["Subscribe"])
     }
 
     private func makeDummyVideoBuffer(ptsSeconds: Double, width: Int, height: Int) throws -> CMSampleBuffer {

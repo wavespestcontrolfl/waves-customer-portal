@@ -19,10 +19,17 @@
     <key>aps-environment</key>
     <string>development</string>
     <!--
-      Meta AI glasses Wi-Fi camera/clip transfer requires Hotspot Configuration
-      (Meta Wearables DAT SDK v1.2.0 setup guide). Additive — leaves Tap to Pay untouched.
+      Meta AI glasses Wi-Fi / iOS 26 Wi-Fi Aware camera/clip transfer requires Hotspot Configuration,
+      Access Wi-Fi Information, and Wi-Fi Aware Subscribe (Meta Wearables DAT SDK v1.2.0 CameraAccess
+      entitlements). Additive — leaves Tap to Pay untouched.
     -->
     <key>com.apple.developer.networking.HotspotConfiguration</key>
     <true/>
+    <key>com.apple.developer.networking.wifi-info</key>
+    <true/>
+    <key>com.apple.developer.wifi-aware</key>
+    <array>
+        <string>Subscribe</string>
+    </array>
 </dict>
 </plist>

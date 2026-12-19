@@ -48,6 +48,11 @@ enum GlassesGuardrails {
 }
 
 // Writes compact H.264 MP4 from glasses video frames with ZERO audio track.
+struct PendingWiFiAwarePairing: Identifiable {
+    let handle: WiFiAwarePairingHandle
+    var id: DeviceIdentifier { handle.deviceIdentifier }
+}
+
 final class SilentVideoClipWriter: @unchecked Sendable {
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
@@ -159,18 +164,24 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     // Fires for glasses Action Button, Capture Button, or "Hey Meta, open Waves" launches.
     var onHardwareEvent: (([String: Any]) -> Void)?
+    // Surfaces Meta SDK's one-time iOS 26 Wi-Fi Aware pairing code sheet when needed.
+    @Published var pendingWiFiAwarePairing: PendingWiFiAwarePairing?
 
     private let locationManager = CLLocationManager()
     private let speaker = AVSpeechSynthesizer()
     private let clipWriterBox = ClipWriterBox()
     private var selectedDeviceId: DeviceIdentifier?
     private var activeSession: DeviceSession?
+    private var sessionState: DeviceSessionState = .idle
     private var activeCamera: Camera?
+    private var streamState: StreamState = .stopped
     private var activeInputs: Inputs?
     private var voiceInvocations: VoiceInvocationsStream?
     private var cameraTokens: [any AnyListenerToken] = []
     private var voiceTokens: [any AnyListenerToken] = []
-    private var devicesTask, sessionStartTask, inputsTask, photoTimeoutTask: Task<Void, Never>?
+    private var devicesTask, wifiAwareTask, sessionStartTask, sessionStateTask, sessionErrorTask, sessionStartTimeoutTask, streamReadyTimeoutTask, inputsTask, photoTimeoutTask: Task<Void, Never>?
+    private var sessionStartWaiters: [CheckedContinuation<Void, Error>] = []
+    private var pendingStreamReadyContinuation: CheckedContinuation<Void, Error>?
     private var pendingPhotoContinuation: CheckedContinuation<Data, Error>?
     private var recorder: AVAudioRecorder?
     private var voiceStartAt: Date?
@@ -191,6 +202,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         catch WearablesError.alreadyConfigured { isSDKConfigured = true }
         catch { isSDKConfigured = false }
         if isSDKConfigured && devicesTask == nil { observeDevices() }
+        if isSDKConfigured && wifiAwareTask == nil { observeWiFiAwarePairing() }
         return isSDKConfigured
     }
 
@@ -301,20 +313,22 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         speaker.stopSpeaking(at: .immediate)
     }
 
-    // Stops camera streaming & photo capture immediately so glasses never idle in high-power Wi-Fi mode.
+    // Stops camera streaming immediately so glasses never idle in high-power Wi-Fi mode.
     func stopCameraSession() {
-        let hadActive = isCameraActive || activeCamera != nil || !cameraTokens.isEmpty || pendingPhotoContinuation != nil
+        let hadActive = isCameraActive || activeCamera != nil || !cameraTokens.isEmpty || pendingPhotoContinuation != nil || pendingStreamReadyContinuation != nil
         photoTimeoutTask?.cancel(); photoTimeoutTask = nil
+        streamReadyTimeoutTask?.cancel(); streamReadyTimeoutTask = nil
         let tokensToCancel = cameraTokens; cameraTokens = []
         if !tokensToCancel.isEmpty {
             Task { for t in tokensToCancel { await t.cancel() } }
         }
-        activeCamera?.photo.stop()
         activeCamera?.stream.stop()
         activeCamera?.stop()
         activeCamera = nil
+        streamState = .stopped
         isCameraActive = false
         if hadActive { cameraStopCount += 1 }
+        completePendingStreamReady(.failure(NSError(domain: "WavesAdminGlasses", code: 15, userInfo: [NSLocalizedDescriptionKey: "Camera stopped."])))
         completePendingPhoto(.failure(NSError(domain: "WavesAdminGlasses", code: 15, userInfo: [NSLocalizedDescriptionKey: "Camera stopped."])))
     }
 
@@ -323,6 +337,10 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         speaker.stopSpeaking(at: .immediate)
         voiceTimer?.invalidate(); voiceTimer = nil
         clipTimer?.invalidate(); clipTimer = nil
+        if let pending = pendingWiFiAwarePairing {
+            pending.handle.cancel()
+            pendingWiFiAwarePairing = nil
+        }
         if let rec = recorder {
             let url = rec.url
             rec.stop()
@@ -373,19 +391,20 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         startSpeedTracking()
         try await ensureCameraPermission()
         try validateCaptureAllowed(gen: gen, label: "Photo capture")
-        try await attachCameraSession()
+        let stream = try await attachCameraSession()
         try validateCaptureAllowed(gen: gen, label: "Photo capture")
-        guard let camera = activeCamera else {
-            throw NSError(domain: "WavesAdminGlasses", code: 14, userInfo: [NSLocalizedDescriptionKey: "Glasses camera is unavailable."])
-        }
         capturePhase = .capturingPhoto
         let data = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
             pendingPhotoContinuation = cont
             photoTimeoutTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
-                self?.completePendingPhoto(.failure(NSError(domain: "WavesAdminGlasses", code: 16, userInfo: [NSLocalizedDescriptionKey: "Photo capture timed out."])))
+                do { try await Task.sleep(nanoseconds: 15_000_000_000) } catch { return }
+                guard let self, !Task.isCancelled, self.captureToken == token, self.generation == gen else { return }
+                self.completePendingPhoto(.failure(NSError(domain: "WavesAdminGlasses", code: 16, userInfo: [NSLocalizedDescriptionKey: "Photo capture timed out."])))
             }
-            camera.photo.capturePhoto(resolution: .medium, quality: .medium)
+            guard stream.capturePhoto(format: .jpeg) else {
+                completePendingPhoto(.failure(NSError(domain: "WavesAdminGlasses", code: 24, userInfo: [NSLocalizedDescriptionKey: "Glasses camera rejected photo shutter; try again."])))
+                return
+            }
         }
         guard gen == generation else {
             throw NSError(domain: "WavesAdminGlasses", code: 15, userInfo: [NSLocalizedDescriptionKey: "Session ended during photo capture."])
@@ -413,10 +432,10 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         startSpeedTracking()
         try await ensureCameraPermission()
         try validateCaptureAllowed(gen: gen, label: "Video capture")
-        try await attachCameraSession()
+        _ = try await attachCameraSession()
         try validateCaptureAllowed(gen: gen, label: "Video capture")
         let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("waves-clip-\(UUID().uuidString).mp4")
-        clipWriterBox.set(try SilentVideoClipWriter(outputURL: outURL, maxSeconds: limit))
+        clipWriterBox.set(try SilentVideoClipWriter(outputURL: outURL, width: Self.clipStreamWidth, height: Self.clipStreamHeight, maxSeconds: limit))
         capturePhase = .recordingClip
         started = true
         pendingClipCompletion = onAutoFinish
@@ -521,11 +540,56 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         isSessionAuthorized = false
         pauseForHandoff()
         tearDownPassiveListeners()
-        activeSession?.stop()
-        activeSession = nil
+        resetDeviceSession()
     }
 
     // MARK: - Private Meta DAT wiring
+
+    private func observeWiFiAwarePairing() {
+        let updates = Wearables.shared.wiFiAwarePairingUpdates
+        wifiAwareTask = Task { @MainActor [weak self] in
+            for await state in updates {
+                guard let self else { break }
+                switch state {
+                case let .awaitingConfirmation(handle):
+                    if HandoffLock.shared.isActive {
+                        handle.cancel()
+                    } else {
+                        self.pendingWiFiAwarePairing = PendingWiFiAwarePairing(handle: handle)
+                    }
+                case .finished:
+                    self.pendingWiFiAwarePairing = nil
+                @unknown default:
+                    break
+                }
+            }
+        }
+    }
+
+    private func resetDeviceSession() {
+        sessionStateTask?.cancel(); sessionStateTask = nil
+        sessionErrorTask?.cancel(); sessionErrorTask = nil
+        sessionStartTimeoutTask?.cancel(); sessionStartTimeoutTask = nil
+        stopCameraSession()
+        activeSession?.stop()
+        activeSession = nil
+        sessionState = .idle
+        completeSessionStartWaiters(.failure(NSError(domain: "WavesAdminGlasses", code: 21, userInfo: [NSLocalizedDescriptionKey: "Meta glasses session reset."])))
+    }
+
+    private func completeSessionStartWaiters(_ result: Result<Void, Error>) {
+        sessionStartTimeoutTask?.cancel(); sessionStartTimeoutTask = nil
+        let waiters = sessionStartWaiters
+        sessionStartWaiters = []
+        for cont in waiters { cont.resume(with: result) }
+    }
+
+    private func completePendingStreamReady(_ result: Result<Void, Error>) {
+        streamReadyTimeoutTask?.cancel(); streamReadyTimeoutTask = nil
+        guard let cont = pendingStreamReadyContinuation else { return }
+        pendingStreamReadyContinuation = nil
+        cont.resume(with: result)
+    }
 
     private func observeDevices() {
         devicesTask = Task { [weak self] in
@@ -537,7 +601,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
                     isConnected = false; deviceName = "No glasses paired"; deviceModel = "none"
                     batteryPercent = nil; selectedDeviceId = nil
                     if hadDevice {
-                        stopCameraSession(); tearDownPassiveListeners(); stopSpeedTracking(); activeSession?.stop(); activeSession = nil
+                        tearDownPassiveListeners(); stopSpeedTracking(); resetDeviceSession()
                     }
                     continue
                 }
@@ -549,7 +613,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
                 isConnected = chosen.linkState == .connected
                 batteryPercent = chosen.batteryLevel.flatMap { $0 > 0 ? $0 : nil }
                 thermalStatus = String(describing: chosen.thermalLevel)
-                if hadPrevious && changed { stopCameraSession(); tearDownPassiveListeners(); activeSession?.stop(); activeSession = nil }
+                if hadPrevious && changed { tearDownPassiveListeners(); resetDeviceSession() }
                 if isConnected && isSessionAuthorized && !HandoffLock.shared.isActive {
                     startSpeedTracking()
                     attachPassiveTriggers(deviceId: chosen.identifier)
@@ -570,27 +634,76 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     private func ensureStartedSession() async throws -> DeviceSession {
-        let session: DeviceSession
-        if let existing = activeSession, existing.state != .stopped {
-            session = existing
-        } else {
+        if let existing = activeSession, sessionState == .started || existing.state == .started {
+            sessionState = .started
+            return existing
+        }
+        if let existing = activeSession, sessionState == .stopped || sessionState == .stopping || existing.state == .stopped {
+            resetDeviceSession()
+        }
+        if activeSession == nil {
             guard isSDKConfigured, let id = selectedDeviceId ?? Wearables.shared.devices.first else {
                 throw NSError(domain: "WavesAdminGlasses", code: 10, userInfo: [NSLocalizedDescriptionKey: "Pair Meta glasses first."])
             }
             let created = try Wearables.shared.createSession(deviceSelector: SpecificDeviceSelector(device: id))
+            let states = created.stateStream()
+            let errors = created.errorStream()
             activeSession = created
-            session = created
+            sessionState = .starting
+            sessionStateTask = Task { @MainActor [weak self] in
+                for await state in states {
+                    guard let self, self.activeSession === created else { break }
+                    self.sessionState = state
+                    if state == .started {
+                        self.completeSessionStartWaiters(.success(()))
+                    } else if state == .stopped {
+                        self.completeSessionStartWaiters(.failure(NSError(domain: "WavesAdminGlasses", code: 21, userInfo: [NSLocalizedDescriptionKey: "Meta glasses session stopped before ready."])))
+                    }
+                }
+            }
+            sessionErrorTask = Task { @MainActor [weak self] in
+                for await err in errors {
+                    guard let self, self.activeSession === created else { break }
+                    if err == .datAppOnTheGlassesUpdateRequired {
+                        try? await Wearables.shared.openDATGlassesAppUpdate()
+                    }
+                    let msg = err.errorDescription ?? err.description
+                    let nsErr = NSError(domain: "WavesAdminGlasses", code: 25, userInfo: [NSLocalizedDescriptionKey: msg])
+                    self.completeSessionStartWaiters(.failure(nsErr))
+                    self.completePendingStreamReady(.failure(nsErr))
+                }
+            }
+            do {
+                try created.start()
+            } catch {
+                if let dsErr = error as? DeviceSessionError, dsErr == .datAppOnTheGlassesUpdateRequired {
+                    try? await Wearables.shared.openDATGlassesAppUpdate()
+                }
+                resetDeviceSession()
+                throw error
+            }
+        } else if let existing = activeSession, existing.state == .paused {
+            existing.resume()
         }
-        if session.state == .started { return session }
-        if session.state == .idle || session.state == .paused {
-            try session.start()
+        if let existing = activeSession, sessionState == .started || existing.state == .started {
+            sessionState = .started
+            return existing
         }
-        if session.state == .started { return session }
-        for await state in session.stateStream() {
-            if state == .started { return session }
-            if state == .stopped { break }
+        let targetSession = activeSession
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            sessionStartWaiters.append(cont)
+            if sessionStartTimeoutTask == nil {
+                sessionStartTimeoutTask = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(nanoseconds: 12_000_000_000) } catch { return }
+                    guard let self, !Task.isCancelled, self.activeSession === targetSession else { return }
+                    self.completeSessionStartWaiters(.failure(NSError(domain: "WavesAdminGlasses", code: 21, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for Meta glasses session (wear glasses unfolded)."])))
+                }
+            }
         }
-        throw NSError(domain: "WavesAdminGlasses", code: 21, userInfo: [NSLocalizedDescriptionKey: "Meta glasses session did not start."])
+        guard let started = activeSession, sessionState == .started || started.state == .started else {
+            throw NSError(domain: "WavesAdminGlasses", code: 21, userInfo: [NSLocalizedDescriptionKey: "Meta glasses session did not start."])
+        }
+        return started
     }
 
     private func attachPassiveTriggers(deviceId: DeviceIdentifier) {
@@ -652,28 +765,65 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
     }
 
-    // Decoded raw frames are required so AVAssetWriter can encode H.264 silent clips directly.
+    // Decoded raw frames (.medium = 504x896) feed AVAssetWriter H.264 silent clips and
+    // production stream.capturePhoto(format: .jpeg) without experimental camera.photo conflicts.
     static let clipStreamCodec: VideoCodec = .raw
+    static let clipStreamWidth = 504
+    static let clipStreamHeight = 896
 
-    private func attachCameraSession() async throws {
-        if activeCamera != nil { isCameraActive = true; return }
+    private func attachCameraSession() async throws -> MWDATCamera.Stream {
         let session = try await ensureStartedSession()
-        let cfg = StreamConfiguration(videoCodec: Self.clipStreamCodec, audioCodec: nil, resolution: .medium, frameRate: 24)
-        guard let camera = try session.addCamera(config: cfg) else {
+        if activeCamera == nil {
+            let cfg = StreamConfiguration(videoCodec: Self.clipStreamCodec, audioCodec: nil, resolution: .medium, frameRate: 24)
+            guard let camera = try session.addCamera(config: cfg) else {
+                throw NSError(domain: "WavesAdminGlasses", code: 14, userInfo: [NSLocalizedDescriptionKey: "Camera unavailable on paired glasses."])
+            }
+            let writerBox = clipWriterBox
+            cameraTokens.append(camera.stream.videoFramePublisher.listen { writerBox.append($0.sampleBuffer) })
+            cameraTokens.append(camera.stream.photoDataPublisher.listen { [weak self] p in
+                Task { @MainActor in
+                    guard let self, self.activeCamera === camera else { return }
+                    self.completePendingPhoto(.success(p.data))
+                }
+            })
+            cameraTokens.append(camera.stream.errorPublisher.listen { [weak self] err in
+                Task { @MainActor in
+                    guard let self, self.activeCamera === camera else { return }
+                    let msg = err.errorDescription ?? err.description
+                    let nsErr = NSError(domain: "WavesAdminGlasses", code: 19, userInfo: [NSLocalizedDescriptionKey: msg])
+                    self.completePendingStreamReady(.failure(nsErr))
+                    self.completePendingPhoto(.failure(nsErr))
+                }
+            })
+            cameraTokens.append(camera.stream.statePublisher.listen { [weak self] state in
+                Task { @MainActor in
+                    guard let self, self.activeCamera === camera else { return }
+                    self.streamState = state
+                    if state == .streaming { self.completePendingStreamReady(.success(())) }
+                }
+            })
+            activeCamera = camera
+            streamState = camera.stream.state
+            isCameraActive = true
+            camera.stream.start()
+        }
+        guard let camera = activeCamera else {
             throw NSError(domain: "WavesAdminGlasses", code: 14, userInfo: [NSLocalizedDescriptionKey: "Camera unavailable on paired glasses."])
         }
-        let writerBox = clipWriterBox
-        cameraTokens.append(camera.stream.videoFramePublisher.listen { writerBox.append($0.sampleBuffer) })
-        cameraTokens.append(camera.photo.photoDataPublisher.listen { [weak self] p in
-            Task { @MainActor in self?.completePendingPhoto(.success(p.imageData)) }
-        })
-        cameraTokens.append(camera.photo.errorPublisher.listen { [weak self] err in
-            Task { @MainActor in self?.completePendingPhoto(.failure(NSError(domain: "WavesAdminGlasses", code: 19, userInfo: [NSLocalizedDescriptionKey: "\(err)"]))) }
-        })
-        activeCamera = camera
-        isCameraActive = true
-        camera.stream.start()
-        camera.photo.start()
+        if streamState != .streaming && camera.stream.state != .streaming {
+            guard pendingStreamReadyContinuation == nil else {
+                throw NSError(domain: "WavesAdminGlasses", code: 26, userInfo: [NSLocalizedDescriptionKey: "Camera stream startup already in progress."])
+            }
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                pendingStreamReadyContinuation = cont
+                streamReadyTimeoutTask = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
+                    guard let self, !Task.isCancelled, self.activeCamera === camera else { return }
+                    self.completePendingStreamReady(.failure(NSError(domain: "WavesAdminGlasses", code: 27, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for glasses camera stream (state: \(String(describing: self.streamState)))."])))
+                }
+            }
+        }
+        return camera.stream
     }
 
     private func completePendingPhoto(_ result: Result<Data, Error>) {
