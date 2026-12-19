@@ -15,7 +15,7 @@ const logger = require('../logger');
 const { firstExternalPhone, last10 } = require('../external-phone');
 const { isNanpTollFreeNumber, phoneMatchDigits } = require('../../utils/phone');
 const { detectAiCallerRelay, isCallCallerPhoneTollFree, isOutboundDirection } = require('../call-ai-caller');
-const { normalizeStreetLine, premiseUnitKey, splitStreetLineUnit } = require('../../utils/address-normalizer');
+const { sameStreetAddress, canonicalizeLeadingUnit } = require('./address-compare');
 const { excludeUnresolvedSendReservations } = require('../messaging/review-ask-reservation');
 
 function parseMaybeJson(value) {
@@ -409,18 +409,31 @@ function firstNonEmpty(values) {
   return values.find((v) => String(v || '').trim()) || '';
 }
 
+function composeAddressWithUnit(line1, line2, city, zip) {
+  const street = [String(line1 || '').trim(), String(line2 || '').trim()].filter(Boolean).join(' ');
+  return [street, String(city || '').trim(), String(zip || '').trim()].filter(Boolean).join(', ');
+}
+
 function extractAddressLookupKey(extraction, v1Raw) {
   const ext = extraction || {};
   const addr = (ext.property && ext.property.service_address) || {};
   const v1 = v1Raw || {};
   const rawStreet = firstNonEmpty([addr.street_line_1, ext.address_line1, v1.address_line1]);
   const rawUnit = firstNonEmpty([addr.street_line_2, ext.address_line2, v1.address_line2]);
+  const rawCity = firstNonEmpty([addr.city, ext.city, v1.city]);
   const rawZip = String(firstNonEmpty([addr.postal_code, ext.zip, v1.zip])).replace(/\D/g, '').slice(0, 5);
-  const split = splitStreetLineUnit(rawStreet);
-  const normStreet = normalizeStreetLine(split.street || rawStreet);
-  const statedUnit = premiseUnitKey(rawStreet, rawUnit);
-  const match = normStreet && normStreet.length >= 6 ? normStreet.match(/^(\d+[a-z]?)\b/i) : null;
-  return { normStreet, statedUnit, houseNum: match ? match[1] : '', rawZip };
+  const canonicalStreet = canonicalizeLeadingUnit(rawStreet).split(',')[0].trim();
+  const match = canonicalStreet.length >= 6 ? canonicalStreet.match(/^(\d+[a-z]?)\b/i) : null;
+  const relayAddress = composeAddressWithUnit(rawStreet, rawUnit, rawCity, rawZip);
+  return { relayAddress, houseNum: match ? match[1] : '', rawZip };
+}
+
+async function hasLiveExplicitOperatorLink(call) {
+  const overrideId = parseMaybeJson(call?.metadata)?.customer_link_override?.customer_id || null;
+  if (!overrideId) return false;
+  const { whereLiveCustomer } = require('../customer-stages');
+  const live = await whereLiveCustomer(db('customers')).where({ id: overrideId }).first('id');
+  return Boolean(live);
 }
 
 async function hasLiveCustomerWithEmail(rawEmail) {
@@ -437,27 +450,20 @@ async function hasLiveCustomerWithEmail(rawEmail) {
   return Boolean(owner);
 }
 
-function customerMatchesRelayAddress(candidate, normStreet, statedUnit) {
-  const candSplit = splitStreetLineUnit(candidate.address_line1 || '');
-  const candStreet = normalizeStreetLine(candSplit.street || candidate.address_line1 || '');
-  if (candStreet !== normStreet) return false;
-  const candUnit = premiseUnitKey(candidate.address_line1, candidate.address_line2);
-  return !(statedUnit && candUnit && statedUnit !== candUnit);
-}
-
 async function hasLiveCustomerWithAddress(extraction, v1Raw) {
   const { whereLiveCustomer } = require('../customer-stages');
-  const { normStreet, statedUnit, houseNum, rawZip } = extractAddressLookupKey(extraction, v1Raw);
-  if (!houseNum) return false;
-  const exactHousePattern = `^${houseNum.toLowerCase()}([^a-z0-9]|$)`;
+  const { relayAddress, houseNum, rawZip } = extractAddressLookupKey(extraction, v1Raw);
+  if (!houseNum || !relayAddress) return false;
+  const exactHousePattern = `(^|[^a-z0-9])${houseNum.toLowerCase()}([^a-z0-9]|$)`;
   const candidates = await whereLiveCustomer(db('customers'))
     .whereRaw("LOWER(LTRIM(COALESCE(address_line1, ''))) ~ ?", [exactHousePattern])
     .modify((q) => { if (rawZip) q.whereRaw("LEFT(regexp_replace(COALESCE(zip,''), '\\D', '', 'g'), 5) = ?", [rawZip]); })
-    .select('id', 'address_line1', 'address_line2');
-  return candidates.some((c) => customerMatchesRelayAddress(c, normStreet, statedUnit));
+    .select('id', 'address_line1', 'address_line2', 'city', 'zip');
+  return candidates.some((c) => sameStreetAddress(relayAddress, composeAddressWithUnit(c.address_line1, c.address_line2, c.city, c.zip)));
 }
 
-async function findActiveCustomerConflictForAiRelay({ aiCallerRelay, extraction, v1Raw }) {
+async function findActiveCustomerConflictForAiRelay({ call, aiCallerRelay, extraction, v1Raw }) {
+  if (await hasLiveExplicitOperatorLink(call)) return 'operator_linked_customer';
   if (await hasLiveCustomerWithPhone(aiCallerRelay.homeowner?.phone)) return 'phone';
   if (await hasLiveCustomerWithEmail(aiCallerRelay.homeowner?.email)) return 'email';
   if (await hasLiveCustomerWithAddress(extraction, v1Raw)) return 'address';
@@ -510,7 +516,7 @@ function resolveCallRelayContext(call, extraction, extractionSource, rawCallPhon
 async function verifyAiRelayNotExistingCustomer({ call, aiCallerRelay, extraction, v1Raw }) {
   if (!aiCallerRelay?.detected) return null;
   try {
-    const conflictBy = await findActiveCustomerConflictForAiRelay({ aiCallerRelay, extraction, v1Raw });
+    const conflictBy = await findActiveCustomerConflictForAiRelay({ call, aiCallerRelay, extraction, v1Raw });
     if (conflictBy) {
       logger.warn(`[estimator-engine] AI-relay call matches an active customer by ${conflictBy} — failing closed to identity review`);
       return { error: 'email_matches_existing_customer', call };

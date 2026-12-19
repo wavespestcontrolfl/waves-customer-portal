@@ -340,7 +340,7 @@ describe('PR 2/2 — Estimator context-builder AI-relay isolation & existing-cus
     const ctx = await buildCallContext('call-relay-addr-25');
     expect(ctx.error).toBe('email_matches_existing_customer');
     expect(limitCalled).toBe(false);
-    expect(regexPattern).toBe('^10([^a-z0-9]|$)');
+    expect(regexPattern).toBe('(^|[^a-z0-9])10([^a-z0-9]|$)');
   });
 
   test('address conflict check distinguishes explicitly different units while still catching same unit in alternate format', async () => {
@@ -377,5 +377,59 @@ describe('PR 2/2 — Estimator context-builder AI-relay isolation & existing-cus
     });
     const sameUnitCtx = await buildCallContext('call-unit-same');
     expect(sameUnitCtx.error).toBe('email_matches_existing_customer');
+  });
+
+  test('address conflict check canonicalizes directionals (East vs E) via sameStreetAddress', async () => {
+    const relayCall = {
+      id: 'call-dir-east',
+      twilio_call_sid: 'CA_DIR_E',
+      direction: 'inbound',
+      from_phone: '+13195550194',
+      to_phone: '+19412975749',
+      created_at: '2026-12-19T10:00:00Z',
+      transcription: "Staff: Waves Pest Control.\nCaller: Hi, I'm a virtual assistant calling on behalf of Alex Sample for 100 Example Ave East.",
+      v2_extraction_status: 'valid',
+      ai_extraction_enriched: {
+        caller: { first_name: 'Muse' },
+        secondary_contact: { first_name: 'Alex', last_name: 'Sample' },
+        property: { service_address: { street_line_1: '100 Example Ave East' } },
+      },
+      metadata: {},
+    };
+    db.mockImplementation((table) => {
+      if (table === 'call_log') return mockKnexBuilder(() => [relayCall]);
+      if (table === 'customers') return mockKnexBuilder(() => [{ id: 'live-dir-1', address_line1: '100 Example Ave E', address_line2: null }]);
+      return mockKnexBuilder(() => []);
+    });
+
+    const ctx = await buildCallContext('call-dir-east');
+    expect(ctx.error).toBe('email_matches_existing_customer');
+  });
+
+  test('buildCallContext fails closed when staff explicitly linked a relay call to a live customer via customer_link_override', async () => {
+    const relayCall = {
+      id: 'call-op-link-1',
+      twilio_call_sid: 'CA_OP_LINK_1',
+      direction: 'inbound',
+      from_phone: '+13195550194',
+      to_phone: '+19412975749',
+      customer_id: 'live-op-cust-1',
+      created_at: '2026-12-19T10:00:00Z',
+      transcription: "Staff: Waves Pest Control.\nCaller: Hi, I'm a virtual assistant calling about lawn care.",
+      v2_extraction_status: 'valid',
+      ai_extraction_enriched: {
+        caller: { first_name: 'Muse' },
+        property: {},
+      },
+      metadata: { customer_link_override: { customer_id: 'live-op-cust-1', linked_at: '2026-12-19T11:00:00Z' } },
+    };
+    db.mockImplementation((table) => {
+      if (table === 'call_log') return mockKnexBuilder(() => [relayCall]);
+      if (table === 'customers') return mockKnexBuilder(() => [{ id: 'live-op-cust-1' }]);
+      return mockKnexBuilder(() => []);
+    });
+
+    const ctx = await buildCallContext('call-op-link-1');
+    expect(ctx.error).toBe('email_matches_existing_customer');
   });
 });
