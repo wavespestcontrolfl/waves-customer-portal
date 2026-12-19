@@ -19,7 +19,7 @@ const OPENAI_RESPONSES_API = 'https://api.openai.com/v1/responses';
 const DEFAULT_CLEANUP_MODEL = modelsConfig.OPENAI_FAST_INTERACTIVE || modelsConfig.MODELS?.OPENAI_FAST_INTERACTIVE || 'gpt-5.6-luna';
 const MIN_CLEANUP_CHARS = 12;
 const SHORT_CLEAN_MAX_WORDS = 5;
-const FILLER_OR_CORRECTION_RE = /\b(?:um+|uh+|er+|hmm+|like|you\s+know|no,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)|make\s+that|scratch\s+that|actually|sorry|wait|never\s*mind|i\s+mean)\b/i;
+const FILLER_OR_CORRECTION_RE = /\b(?:um+|uh+|er+|hmm+|like|you\s+know|no,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)|make\s+that|scratch\s+that|strike\s+that|correction|disregard|actually|sorry|wait|never\s*mind|i\s+mean|i\s+meant|rather)\b/i;
 const CLEANUP_TIMEOUT_MS = 4000;
 const CLEANUP_MIN_OUTPUT_TOKENS = 1024;
 const CLEANUP_MAX_OUTPUT_TOKENS = 2048;
@@ -116,13 +116,10 @@ function acceptCleanupCandidate(data, raw, channel) {
   return { text: scrubbed, cleaned: scrubbed !== raw };
 }
 
-const GREETING_NAME_RE = /\b(?:hi|hey|hello|dear|thanks|thank\s+you|mr\.?|mrs\.?|ms\.?)\s+([A-Za-z]{3,})\b/gi;
-
 function looksLikeMisheardKnownName(word, known) {
   if (known.has(word)) return false;
   for (const name of known) {
-    const close = Math.abs(word.length - name.length) <= 2 && editDistance(word, name) <= 2;
-    if (name.length >= 3 && (close || word.slice(0, 3) === name.slice(0, 3))) return true;
+    if (name.length >= 3 && Math.abs(word.length - name.length) <= 2 && editDistance(word, name) <= 2) return true;
   }
   return false;
 }
@@ -137,9 +134,8 @@ function hasPotentialMisheardName(raw, context) {
   for (const match of raw.matchAll(/\b([A-Z][a-z]{2,})\b/g)) {
     const lower = match[1].toLowerCase();
     if (match.index > 0 && !known.has(lower)) return true;
-    if (match.index === 0 && looksLikeMisheardKnownName(lower, known)) return true;
   }
-  for (const match of raw.matchAll(GREETING_NAME_RE)) {
+  for (const match of raw.matchAll(/\b([A-Za-z]{3,})\b/g)) {
     if (looksLikeMisheardKnownName(match[1].toLowerCase(), known)) return true;
   }
   return false;

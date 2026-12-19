@@ -646,6 +646,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             audioSessionDeactivateCount += 1
         } catch {
             audioSessionDeactivateFailureCount += 1
+            if (error as NSError).code == AVAudioSession.ErrorCode.isBusy.rawValue {
+                ownsVoiceAudioSession = false
+            }
         }
     }
 

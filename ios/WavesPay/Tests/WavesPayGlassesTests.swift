@@ -151,6 +151,18 @@ final class WavesPayGlassesTests: XCTestCase {
         shouldFail = false
         bridge.pauseForHandoff()
         XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 2, "Retained ownership must allow retry teardown to succeed.")
+
+        // AVAudioSession.ErrorCode.isBusy clears ownership so a subsequent teardown never interrupts another session.
+        var busyCalls = 0
+        bridge.deactivateAudioSessionHandler = {
+            busyCalls += 1
+            throw NSError(domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.isBusy.rawValue)
+        }
+        bridge.setRecordingVoiceForTesting(true)
+        bridge.pauseForHandoff()
+        XCTAssertEqual(busyCalls, 1)
+        bridge.pauseForHandoff()
+        XCTAssertEqual(busyCalls, 1, "isBusy must clear ownership so later idle teardowns do not retry.")
     }
 
     func testHealthMonitorPreservesZeroBatteryAndHonestAlerts() {
