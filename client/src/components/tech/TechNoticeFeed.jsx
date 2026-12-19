@@ -154,7 +154,54 @@ async function apiGet(path) {
   return res.ok ? res.json() : Promise.reject(new Error(`${res.status}`));
 }
 
-export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = null, onReplySending = null, resolveTrackingActions }) {
+function reconcileFeedCards(prev, notifications, fresh, seenIds, seenAt, replyStates) {
+  const listed = new Set(notifications.map((n) => n.id));
+  const refreshedCards = new Map(notifications.filter((n) => PHOTO_TYPES.has(n.type) || VISIT_TYPES.has(n.type)).map((n) => [n.id, n]));
+  const gone = prev.filter((n) => !listed.has(n.id) && !replyStates.has(n.id));
+  gone.forEach((n) => { seenIds.delete(n.id); seenAt.delete(n.id); });
+  let refreshed = false;
+  const kept = prev.filter((n) => !gone.includes(n)).map((n) => {
+    const latest = refreshedCards.get(n.id);
+    if (!latest || (latest.type === n.type && JSON.stringify(latest.payload) === JSON.stringify(n.payload))) return n;
+    refreshed = true;
+    return { ...n, type: latest.type, payload: latest.payload };
+  });
+  return gone.length === 0 && fresh.length === 0 && !refreshed ? prev : [...kept, ...fresh];
+}
+
+function useTrackingNoticesSync({ active, dismiss, loaded, error, refresh, onChange }) {
+  useEffect(() => {
+    if (!onChange) return;
+    onChange({
+      notices: active.filter((n) => TRACKING_TYPES.has(n.type)),
+      dismiss, loaded, error, refresh,
+    });
+  }, [active, dismiss, loaded, error, refresh, onChange]);
+}
+
+function useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive }) {
+  const [feedLoaded, setFeedLoaded] = useState(false);
+  const [feedError, setFeedError] = useState(false);
+  const pollSeqRef = useRef(0);
+  const poll = useCallback(async () => {
+    const seq = ++pollSeqRef.current;
+    try {
+      const { notifications = [] } = await apiGet('/api/tech/notifications');
+      if (seq !== pollSeqRef.current) return;
+      const fresh = notifications.filter((n) => !seenIds.current.has(n.id));
+      fresh.forEach((n) => seenIds.current.add(n.id));
+      setActive((prev) => reconcileFeedCards(prev, notifications, fresh, seenIds.current, seenAt.current, replyStatesRef.current));
+      setFeedError(false);
+      setFeedLoaded(true);
+    } catch {
+      if (seq !== pollSeqRef.current) return;
+      setFeedError(true);
+    }
+  }, [seenIds, seenAt, replyStatesRef, setActive]);
+  return { feedLoaded, feedError, poll };
+}
+
+export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = null, onReplySending = null, resolveTrackingActions, onTrackingNoticesChange }) {
   const elsewhere = placement === 'elsewhere';
   const [active, setActive] = useState([]);
   const seenIds = useRef(new Set());
@@ -189,45 +236,7 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
     setSeenTick((t) => t + 1);
   }, []);
 
-  const poll = useCallback(async () => {
-    try {
-      const { notifications = [] } = await apiGet('/api/tech/notifications');
-      const fresh = notifications.filter((n) => !seenIds.current.has(n.id));
-      fresh.forEach((n) => seenIds.current.add(n.id));
-      // The server feed is the source of truth for what is still open: a
-      // card the feed no longer lists leaves this screen too (tapped "Got it"
-      // on the tech's other device, pushed out of the feed window by a burst,
-      // or aged out by the server: a storm nudge after 6 hours).
-      // It is forgotten, so it can come back if the feed lists it again. No
-      // /read post: the server already stopped serving it, or another device
-      // handled it. A text card whose Reply is open or sending stays until the
-      // compose closes (the next poll then removes it): its draft or send
-      // result must not vanish under the tech.
-      const listed = new Set(notifications.map((n) => n.id));
-      // A photo card's date is re-read from the live visit on every poll
-      // (visit-prep-tech-alert.js refreshPhotoCardDates), so a card already
-      // on screen takes the new payload when the visit moves (Codex #5303 r6).
-      // A schedule-change card is re-read the same way, and can change kind
-      // too (a moved visit, one now on another route, a cancellation:
-      // tech-visit-notifications.js refreshVisitCards).
-      const refreshedCards = new Map(notifications.filter((n) => PHOTO_TYPES.has(n.type) || VISIT_TYPES.has(n.type)).map((n) => [n.id, n]));
-      setActive((prev) => {
-        const gone = prev.filter((n) => !listed.has(n.id) && !replyStatesRef.current.has(n.id));
-        gone.forEach((n) => { seenIds.current.delete(n.id); seenAt.current.delete(n.id); });
-        let refreshed = false;
-        const kept = prev.filter((n) => !gone.includes(n)).map((n) => {
-          const latest = refreshedCards.get(n.id);
-          if (!latest || (latest.type === n.type && JSON.stringify(latest.payload) === JSON.stringify(n.payload))) return n;
-          refreshed = true;
-          return { ...n, type: latest.type, payload: latest.payload };
-        });
-        if (gone.length === 0 && fresh.length === 0 && !refreshed) return prev;
-        return [...kept, ...fresh];
-      });
-    } catch {
-      // network hiccups are fine; next poll will retry
-    }
-  }, []);
+  const { feedLoaded, feedError, poll } = useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive });
 
   // One read on mount. After that the shared hook reads every POLL_MS only while
   // the page is visible and online, and once at once when the tech comes back
@@ -349,10 +358,12 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
   // "Got it" on a visit card: optimistic, but a dismiss the network lost
   // must not hide the card for the rest of the session — the server still
   // lists it, so forgetting the id lets the next poll bring it back.
-  function dismissVisitCard(id) {
+  const dismissVisitCard = useCallback((id) => {
     setActive((prev) => prev.filter((n) => n.id !== id));
     apiPost(`/api/tech/notifications/${id}/dismiss`).catch(() => { seenIds.current.delete(id); });
-  }
+  }, []);
+
+  useTrackingNoticesSync({ active, dismiss: dismissVisitCard, loaded: feedLoaded, error: feedError, refresh: poll, onChange: onTrackingNoticesChange });
 
   // Only types with a card render (and wait to be seen); the rest ride the timer above.
   const shownCards = cards.filter((n) => TIMED_RENDERED_TYPES.has(n.type) || KEPT_TYPES.has(n.type));
