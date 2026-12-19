@@ -416,6 +416,8 @@ const EVIDENCE_BACKFILL_KEYS = {
   // Shadow-only Manatee 2025 RGB+NIR pixel-turf measurement (PR 1, never changes price).
   // Allows a later successful retry to replace a transient fallback while preserving an existing 'ok'.
   _pixelTurfShadow: "(NOT (property_record \\? '_pixelTurfShadow') OR COALESCE(property_record->'_pixelTurfShadow'->>'status', '') <> 'ok')",
+  // Concise attempt diagnostics (status, reason, elapsedMs, flightYear) for Manatee pixel-turf misses/retries.
+  _pixelTurfDiag: 'TRUE',
   // On-demand live Accela building permit facts: only fills missing/null/zero-sqft stamps so
   // an existing resolved permit is never overwritten by a later null.
   _permitBuildingFacts: "(NOT (property_record \\? '_permitBuildingFacts') OR property_record->'_permitBuildingFacts' = 'null'::jsonb OR COALESCE((property_record->'_permitBuildingFacts'->>'conditionedSqft')::int, 0) <= 0)",
@@ -489,6 +491,44 @@ async function attachCommercialSuiteSizeToCachedLookup(address, stamp) {
 
 async function attachPixelTurfShadowToCachedLookup(address, shadow, attemptId) {
   return attachEvidenceToCachedLookup(address, '_pixelTurfShadow', shadow, { attemptId });
+}
+
+async function attachPixelTurfDiagToCachedLookup(address, diag, attemptId) {
+  return attachEvidenceToCachedLookup(address, '_pixelTurfDiag', diag, { attemptId });
+}
+
+async function attachPixelTurfToCachedLookup(address, pixelTurf, { attemptId, diag, enrichedPatch } = {}) {
+  if (isCacheDisabled() || !pixelTurf) return false;
+  try {
+    const { hash } = addressKey(address);
+    const recordPatch = diag
+      ? { _pixelTurf: pixelTurf, _pixelTurfDiag: diag }
+      : { _pixelTurf: pixelTurf };
+    const nextVersion = String(pixelTurf.version || '');
+    const query = db('property_lookups')
+      .where({ address_hash: hash })
+      .whereNotNull('property_record')
+      .whereRaw(
+        "(NOT (property_record \\? '_pixelTurf') OR (COALESCE(property_record->'_pixelTurf'->>'version', '') <> '' AND property_record->'_pixelTurf'->>'version' <> ?))",
+        [nextVersion],
+      );
+    if (attemptId) query.where({ payload_attempt_id: attemptId });
+    const updatePayload = {
+      property_record: db.raw('property_record || ?::jsonb', [JSON.stringify(recordPatch)]),
+      updated_at: db.fn.now(),
+    };
+    if (enrichedPatch && typeof enrichedPatch === 'object') {
+      updatePayload.enriched_snapshot = db.raw(
+        "CASE WHEN enriched_snapshot IS NOT NULL AND NOT (COALESCE(verified_overrides, '{}'::jsonb) \\? 'measuredTurfSf') THEN enriched_snapshot || ?::jsonb ELSE enriched_snapshot END",
+        [JSON.stringify(enrichedPatch)],
+      );
+    }
+    const updated = await query.update(updatePayload);
+    return Number(updated) > 0;
+  } catch (err) {
+    logger.warn('[lookup-cache] pixel turf backfill failed', { code: err?.code || 'none' });
+    return false;
+  }
 }
 
 async function getStoredLivePermitEvidence(address) {
@@ -867,6 +907,8 @@ module.exports = {
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
   attachPixelTurfShadowToCachedLookup,
+  attachPixelTurfDiagToCachedLookup,
+  attachPixelTurfToCachedLookup,
   getStoredLivePermitEvidence,
   attachPermitBuildingFactsToCachedLookup,
   attachPermitLiveStatusToCachedLookup,

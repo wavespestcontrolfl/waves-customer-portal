@@ -448,7 +448,11 @@ export function savedAreaAddOnVisit(editSource) {
 // bed: the Bed Area box (manualFields says whether staff typed it); lawn: the
 // Treatable Lawn Area the screen shows (turfSource is its "Confirmed" /
 // "Using AI" / "Lot estimate" label).
-const LAWN_SOURCE_TEXT = { Confirmed: "Confirmed lawn area", "Using AI": "Property lookup" };
+const LAWN_SOURCE_TEXT = {
+  Confirmed: "Confirmed lawn area",
+  "County aerial": "County aerial",
+  "Using AI": "Property lookup",
+};
 
 export function buildKnownAreas({ bedSqFt, manualFields, lawnSqFt, turfSource }) {
   const bed = positiveNumber(bedSqFt);

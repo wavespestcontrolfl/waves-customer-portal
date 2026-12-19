@@ -47,6 +47,8 @@ import { buildLinePriceOverridesPayload } from "../../lib/linePriceOverrides";
 import LinePriceOverridesCard from "../../components/admin/LinePriceOverridesCard";
 import "../../styles/estimate-workflow.css";
 import { addressAskNotice, filterAddressAsks } from "../../lib/addressAsks";
+import { describeTurfProvenance } from "../../lib/turfProvenance";
+import { TurfProvenanceDetail, TurfProvenanceCallouts } from "../../components/estimates/TurfProvenanceNotice";
 import { useAutoPropertyLookup, useQuoteDraftAutosave } from "../../lib/quoteDraftAutosave";
 import { QuickTopPlansBar, RestoredQuoteDraftNotice } from "../../components/estimates/QuotePhoneControls";
 import PestProductionDiagnosticsPanel from "../../components/admin/PestProductionDiagnosticsPanel";
@@ -6526,7 +6528,8 @@ export default function EstimateToolViewV2({
   const formDims = formDimensions(form);
   // Same staleness rule as the priced profile — the panel never shows a
   // turf number pricing has dropped.
-  const aiTurfSqFt = lookupTurfIsStale(enrichedProfile, formDims)
+  const lookupTurfStale = lookupTurfIsStale(enrichedProfile, formDims);
+  const aiTurfSqFt = lookupTurfStale
     ? null
     : parseNonNegativeInteger(enrichedProfile?.estimatedTurfSf) ??
       parseNonNegativeInteger(satelliteData?.estimatedTurfSf) ??
@@ -6566,10 +6569,8 @@ export default function EstimateToolViewV2({
   })();
   const effectiveTurfSqFt =
     confirmedTurfSqFt ?? (aiTurfSqFt > 0 ? aiTurfSqFt : null) ?? lotEstimateTurfSqFt ?? 0;
-  const turfDisplaySource =
-    confirmedTurfSqFt !== null ? "Confirmed" :
-    aiTurfSqFt > 0 ? "Using AI" :
-    lotEstimateTurfSqFt > 0 ? "Lot estimate" : "No estimate";
+  const turfProvenance = describeTurfProvenance({ enrichedProfile, aiTurfSqFt, confirmedTurfSqFt, lotEstimateTurfSqFt, lookupStale: lookupTurfStale });
+  const turfDisplaySource = turfProvenance.displaySource;
   // What the area add-ons pre-fill from: the Bed Area box, and the same
   // Treatable Lawn Area the lawn services price on.
   const areaAddOnKnownAreas = buildKnownAreas({
@@ -8055,14 +8056,11 @@ export default function EstimateToolViewV2({
                 || (turfUnobservable && (!!form.svcMosquito || !!form.svcOnetimeMosquito))) && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                   {" "}
-                  <div className="flex items-center justify-between gap-3 mb-2">
-                    <div className="text-14 font-medium text-zinc-900">
-                      Treatable Lawn Area
-                    </div>
-                    <Badge variant="neutral" className="text-14 u-nums">
-                      {aiTurfSqFt > 0 ? `AI ${formatSqFt(aiTurfSqFt)}` : lotEstimateTurfSqFt > 0 ? `Lot est. ${formatSqFt(lotEstimateTurfSqFt)}` : "AI 0 sf"}
-                    </Badge>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <div className="text-14 font-medium text-zinc-900">Treatable Lawn Area</div>
+                    <Badge variant="neutral" className="text-14 u-nums">{turfProvenance.badgeLabel}</Badge>
                   </div>
+                  <TurfProvenanceDetail provenance={turfProvenance} />
                   <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
                     <Field label="Confirmed Sq Ft" className="mb-0">
                       <Input
@@ -8123,6 +8121,7 @@ export default function EstimateToolViewV2({
                       Review turf estimate: {turfReviewReasons.join(", ")}.
                     </div>
                   )}
+                  <TurfProvenanceCallouts provenance={turfProvenance} />
                   {confirmedTurfSqFt !== null && confirmedTurfSqFt > 20000 && (
                     <div className="mt-3 px-3 py-2 bg-white border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900">
                       Confirmed turf is over 20,000 sf and will be marked for
