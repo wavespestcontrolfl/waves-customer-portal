@@ -9,6 +9,7 @@ const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 
 const NON_SPECIFIC_V2_CATEGORIES = new Set(['', 'other', 'unknown', 'none']);
 const ONE_TO_ONE_RECURRING_CATEGORIES = new Set(['pest_general', 'mosquito', 'lawn_care']);
+const RESCHEDULE_COMPATIBLE_INTENTS = new Set(['', 'existing_appointment_coordination', 'reschedule', 'recurring_service_adjustment', 'other', 'unknown']);
 const SPECIALTY_OR_ONETIME_SERVICE_RE = /\b(?:bed\s*bug|flea|tick|stinging|wasp|hornet|bee|yellow\s*jacket|german\s*roach|roach\s+cleanout|fire\s*ant|termite|wdo|rodent|rat|mice|mouse|wildlife|exclusion|bat|mole|vole|carpet\s*beetle|silverfish|moth|drain\s*fl(?:y|ies)|gnat|bird|inspection|assessment|one[\s-]*time)\b/i;
 
 function newerMoveForVisit(conn, plan, settled) {
@@ -26,20 +27,23 @@ function newerMoveForVisit(conn, plan, settled) {
   return q.first('id');
 }
 
-function unnamedCategoryAllowsVisit(row, primaryCategory, authoritativeServiceName) {
-  const raw = String(primaryCategory || '').trim().toLowerCase();
-  if (NON_SPECIFIC_V2_CATEGORIES.has(raw)) return true;
-  if (!ONE_TO_ONE_RECURRING_CATEGORIES.has(raw)) return false;
+function unnamedCategoryAllowsVisit(row, serviceRequest, authoritativeServiceName) {
+  const sr = serviceRequest && typeof serviceRequest === 'object' ? serviceRequest : { primary_service_category: serviceRequest };
+  const intent = String(sr.service_intent || '').trim().toLowerCase();
+  if (!RESCHEDULE_COMPATIBLE_INTENTS.has(intent)) return false;
   if (row.is_recurring !== true) return false;
   const serviceName = authoritativeServiceName(row);
   if (!serviceName || SPECIALTY_OR_ONETIME_SERVICE_RE.test(serviceName)) return false;
+  const raw = String(sr.primary_service_category || '').trim().toLowerCase();
+  if (NON_SPECIFIC_V2_CATEGORIES.has(raw)) return true;
+  if (!ONE_TO_ONE_RECURRING_CATEGORIES.has(raw)) return false;
   const askedLine = lineOfV2Category(raw);
   return Boolean(askedLine) && lineOfServiceName(serviceName) === askedLine;
 }
 
-function selectUnnamedMovedDateCandidates(futureAtProperty, movedDate, primaryCategory, dateOnly, authoritativeServiceName) {
+function selectUnnamedMovedDateCandidates(futureAtProperty, movedDate, serviceRequest, dateOnly, authoritativeServiceName) {
   const onDay = futureAtProperty.filter((row) => dateOnly(row.scheduled_date) === movedDate);
-  if (onDay.length === 1 && !unnamedCategoryAllowsVisit(onDay[0], primaryCategory, authoritativeServiceName)) return [];
+  if (onDay.length === 1 && !unnamedCategoryAllowsVisit(onDay[0], serviceRequest, authoritativeServiceName)) return [];
   return onDay;
 }
 

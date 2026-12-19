@@ -2758,6 +2758,7 @@ function isLiveHumanBookedAfterHours(extraction, startOnTheHour, opts) {
   const ok = [
     Boolean(startOnTheHour),
     meta.is_voicemail !== true,
+    o.answeredByHuman === true,
     o.agentCommitFailOpen === true,
     o.transcriptLabelsTrusted === true,
     s.agent_committed_booking === true,

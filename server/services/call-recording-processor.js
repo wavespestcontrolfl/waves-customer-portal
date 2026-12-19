@@ -3258,7 +3258,7 @@ const lowerTrim = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
 // etc.) qualify only when single-property residential (excluding realtors,
 // landlords, property managers, commercial/HOA, and multi-property phones).
 const OPEN_PROSPECT_ONFILE_ALLOWED_ROLES = new Set([
-  'owner', 'homeowner', 'resident', 'spouse', 'tenant', 'family_member', 'self', 'customer',
+  'owner', 'homeowner', 'resident', 'spouse', 'spouse_partner', 'tenant', 'family_member', 'self', 'customer',
 ]);
 const OPEN_PROSPECT_ONFILE_ALLOWED_PROP_TYPES = new Set([
   'single_family', 'townhouse', 'condo', 'duplex', 'mobile_home', 'manufactured_home', 'residential',
@@ -3490,6 +3490,7 @@ function auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }) {
   if (!failOpenEnabled || isOutboundCall(call) || !readGate('callAgentCommitBooking')) return {};
   return {
     agentCommitFailOpen: true,
+    answeredByHuman: call?.answered_by === 'human',
     transcriptLabelsTrusted: readGate('callAgentCommitTrustedLabels'),
     transcript: transcript !== undefined ? transcript : (call?.transcription || ''),
     callStartedAt: callStartedAt(call) || call?.created_at || null,
@@ -15186,6 +15187,7 @@ const CallRecordingProcessor = {
             // could ground as a Waves commitment. Revisit when outbound speaker
             // identity is deterministic.
             agentCommitFailOpen: isEnabled('callAgentCommitBooking') && !isOutboundCall(call),
+            answeredByHuman: call?.answered_by === 'human',
             // Grounds the agent-commitment evidence quote against the labeled
             // source transcript — evidence objects are untrusted model output.
             transcript: transcription,
@@ -26217,6 +26219,7 @@ const CallRecordingProcessor = {
           knownCustomer: failOpenKnownCustomer(knownCaller),
           // Inbound-only, mirroring the enforce lane (codex #4912 r1 P1).
           agentCommitFailOpen: isEnabled('callAgentCommitBooking') && !isOutboundCall(call),
+          answeredByHuman: call?.answered_by === 'human',
           transcript: transcription,
           transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'),
           // Inbound-only and behind the agent-commit gate, mirroring the

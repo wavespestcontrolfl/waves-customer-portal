@@ -494,8 +494,8 @@ function isProvenSinglePropertyLocality(callAiVal, callEx, singleProperty) {
   const aiVal = callAiVal || {};
   const propCount = aiVal.known_caller_property_count;
   const flags = Array.isArray(callEx.triage_flags) ? callEx.triage_flags : [];
-  return aiVal.known_caller_shared_phone !== true
-    && (singleProperty === true || propCount === 1)
+  return aiVal.known_caller_shared_phone === false
+    && singleProperty === true
     && !(Number.isFinite(propCount) && propCount > 1)
     && !flags.some((f) => LOCALITY_RESOLVE_BLOCK_FLAGS.has(f));
 }
@@ -546,9 +546,12 @@ const addressReadings = (a) => [
 function requestedAddressReadings(item, opts = {}) {
   const ask = requestAsk(item)?.requested_address;
   if (!ask || typeof ask !== 'object') return null;
+  if (!nonBlankText(ask.street_line_1) && !nonBlankText(ask.street_line_2) && addressSnapshotRestatesOnFileLocality(item, ask, opts)) {
+    return [];
+  }
   const readings = addressReadings(ask);
   if (!readings.length && [ask.street_line_2, ask.city, ask.postal_code].some((v) => String(v || '').trim())) {
-    return !nonBlankText(ask.street_line_2) && addressSnapshotRestatesOnFileLocality(item, ask, opts) ? [] : null;
+    return null;
   }
   return readings;
 }
@@ -2069,8 +2072,8 @@ function isBareNotConfirmedAsk(item) {
 // (loadVisitEvidence's contest check, computeContestedNotConfirmedIds) —
 // one booking is not evidence a customer got scheduled twice, whatever
 // shape the competing cards are in.
-function notConfirmedClaimedBookings(item, mine, places) {
-  const asked = requestedPlaces(item);
+function notConfirmedClaimedBookings(item, mine, places, opts = {}) {
+  const asked = requestedPlaces(item, opts);
   if (!asked) return [];
   const bare = isBareNotConfirmedAsk(item);
   const candidates = mine.filter((v) => !v.parent_service_id && !v.recurring_parent_id
@@ -2136,7 +2139,8 @@ function bareNotConfirmedBookingCoversCall(item, mine, places) {
 // pairing): any contested booking leaves EVERY card sharing it open for a
 // human, even one of them also has an independent, uncontested booking of
 // its own.
-function computeContestedNotConfirmedIds(visitItems, visitsByCustomer, places) {
+function computeContestedNotConfirmedIds(visitItems, visitsByCustomer, places, soleProperty) {
+  const soleSet = soleProperty || new Set();
   const byCustomer = new Map();
   for (const item of visitItems) {
     if (item.reason_code !== 'not_confirmed' || !item.call_customer_id) continue;
@@ -2150,7 +2154,8 @@ function computeContestedNotConfirmedIds(visitItems, visitsByCustomer, places) {
     const claimants = new Map(); // booking id → Set of card ids claiming it
     for (const item of cards) {
       const mine = visitsByCustomer.get(String(item.call_customer_id)) || [];
-      for (const v of notConfirmedClaimedBookings(item, mine, places)) {
+      const singleProperty = soleSet.has(String(item.call_customer_id));
+      for (const v of notConfirmedClaimedBookings(item, mine, places, { singleProperty })) {
         const ids = claimants.get(v.id) || new Set();
         ids.add(item.id);
         claimants.set(v.id, ids);
@@ -2678,7 +2683,12 @@ async function loadInProgressNotConfirmedSiblings(conn, customerIds) {
       .where('t.reason_code', 'not_confirmed')
       .where('t.status', 'in_progress')
       .whereIn('cl.customer_id', customerIds)
-      .select('t.id', 't.call_log_id', 't.reason_code', 't.created_at', 't.payload', 'cl.customer_id as call_customer_id');
+      .select(
+        't.id', 't.call_log_id', 't.reason_code', 't.created_at', 't.payload',
+        'cl.customer_id as call_customer_id',
+        'cl.ai_extraction_enriched as call_extraction',
+        'cl.ai_validation as call_ai_validation',
+      );
   } catch (e) {
     logger.warn(`[triage-sweep] in_progress sibling lookup for booking contest check failed: ${e.message}`);
     return null;
@@ -2822,7 +2832,7 @@ async function loadVisitFacts(conn, items) {
   // closed for this evidence arm rather than guess card by card.
   const contestedNotConfirmed = inProgressSiblings === null
     ? new Set(openNotConfirmed.map((i) => i.id))
-    : computeContestedNotConfirmedIds([...openNotConfirmed, ...inProgressSiblings], visitsByCustomer, places);
+    : computeContestedNotConfirmedIds([...openNotConfirmed, ...inProgressSiblings], visitsByCustomer, places, soleProperty);
   return { visitItems, openNotConfirmed, visitsByCustomer, places, soleProperty, contestedNotConfirmed };
 }
 

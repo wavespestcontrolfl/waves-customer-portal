@@ -20,7 +20,7 @@ const {
   buildFailOpenRoutingContext,
 } = require('../services/call-recording-processor')._test;
 const { planRescheduleFromCall, applyCallReschedule } = require('../services/call-reschedule-apply');
-const { classifyTriageItem, requestedAddressIsOnFile, bookingCoversRequest } = require('../services/triage-auto-resolve');
+const { classifyTriageItem, requestedAddressIsOnFile, bookingCoversRequest, computeContestedNotConfirmedIds } = require('../services/triage-auto-resolve');
 
 const AV_MISSING = { status: 'missing_component', inServiceArea: true, county: 'Manatee County' };
 const AV_CLEAN = { status: 'validated_accept', inServiceArea: true, county: 'Manatee County' };
@@ -207,6 +207,10 @@ describe('Phase 0: open-prospect on-file address trust across both live and repl
     const replayed = applyOnFileAddressVerdict(makeProspect({ pipelineStage: 'estimate_sent' }), out.onFileAddressVerdict, ex);
     expect(replayed.addressTrusted).toBe(true);
     expect(replayed.addressOnly).toBe(true);
+
+    // Persisted schema enum `spouse_partner` is also eligible for single-property residential open prospects
+    const spouseEx = makeConfirmedExtraction({ caller: { relationship_to_property: 'spouse_partner' } });
+    expect(isOpenProspectForOnFileAddressTrust(makeProspect({ pipelineStage: 'estimate_sent' }), spouseEx)).toBe(true);
   });
 
   test.each([
@@ -340,7 +344,7 @@ describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
     { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: ACCEPT_QUOTE },
   ];
   const trustedOpts = {
-    failOpen: true, agentCommitFailOpen: true, callerAni: ANI, addressValidation: AV_CLEAN,
+    failOpen: true, agentCommitFailOpen: true, answeredByHuman: true, callerAni: ANI, addressValidation: AV_CLEAN,
     transcriptLabelsTrusted: true, transcript: COMMIT_TRANSCRIPT, callStartedAt: CALL_AT,
   };
 
@@ -361,7 +365,7 @@ describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
     expect(r.gateDemotedFlags).toContain('after_hours_emergency');
 
     const auditCtx = buildFailOpenRoutingContext({
-      call: { direction: 'inbound', transcription: COMMIT_TRANSCRIPT, created_at: CALL_AT },
+      call: { direction: 'inbound', answered_by: 'human', transcription: COMMIT_TRANSCRIPT, created_at: CALL_AT },
       customer: null,
       contactPhone: ANI,
       failOpenEnabled: true,
@@ -370,6 +374,16 @@ describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
     const auditDecision = canAutoRoute(ex, { ...auditCtx.options, addressValidation: AV_CLEAN });
     expect(auditDecision.allowed).toBe(true);
     expect(auditDecision.gateDemotedFlags).toContain('after_hours_emergency');
+
+    // AI-agent answered calls must NEVER pass the live human after-hours waiver
+    const aiAuditCtx = buildFailOpenRoutingContext({
+      call: { direction: 'inbound', answered_by: 'ai_agent', transcription: COMMIT_TRANSCRIPT, created_at: CALL_AT },
+      customer: null,
+      contactPhone: ANI,
+      failOpenEnabled: true,
+      gates: { isEnabled: (g) => g === 'callAgentCommitBooking' || g === 'callAgentCommitTrustedLabels' },
+    });
+    expect(canAutoRoute(ex, { ...aiAuditCtx.options, addressValidation: AV_CLEAN }).allowed).toBe(false);
   });
 
   test('still blocks after_hours_emergency on voicemails, off-hour starts, outbound/disabled commit gate, untrusted labels, ungrounded claims, or failOpen off', () => {
@@ -496,6 +510,13 @@ describe('Phase 0: call-reschedule-apply sole-visit & per-visit newerMove fixes'
     });
     expect(generalVsBedBug).toMatchObject({ action: 'skip', reason: 'service_needs_review' });
 
+    const contradictoryIntent = planRescheduleFromCall({
+      v2: baseV2({ service_request: { specific_service_name: null, primary_service_category: 'other', service_intent: 'inspection_only', secondary_categories: [] } }),
+      call, customer: baseCustomer(), properties: [], candidates: [baseVisit()],
+      appointmentCreated: false, now: NOW, transcriptLabelsTrusted: true, acceptedSlot: true,
+    });
+    expect(contradictoryIntent).toMatchObject({ action: 'skip', reason: 'service_needs_review' });
+
     const sharedPhoneCall = { ...call, ai_validation: { known_caller_shared_phone: true } };
     const sharedBlocked = planRescheduleFromCall({
       v2: baseV2(), call: sharedPhoneCall, customer: baseCustomer(), properties: [], candidates: [baseVisit()],
@@ -615,6 +636,7 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
       category: 'address_review',
       status: 'open',
       customer_deleted_at: null,
+      call_ai_validation: { known_caller_shared_phone: false, known_caller_property_count: 1 },
       call_extraction: {
         caller: { relationship_to_property: 'owner' },
         triage_flags: ['address_unverified'],
@@ -657,6 +679,9 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
     const sharedPhoneItem = { ...baseItem, call_ai_validation: { known_caller_shared_phone: true } };
     expect(classifyTriageItem(sharedPhoneItem, ev)).toBeNull();
 
+    const missingValidationItem = { ...baseItem, call_ai_validation: null };
+    expect(classifyTriageItem(missingValidationItem, ev)).toBeNull();
+
     expect(typeof require('../utils/known-caller-phone').knownCallerCustomers).toBe('function');
   });
 
@@ -670,6 +695,7 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
       status: 'open',
       created_at: '2026-12-18T15:00:00Z',
       customer_deleted_at: null,
+      call_ai_validation: { known_caller_shared_phone: false, known_caller_property_count: 1 },
       call_extraction: {
         caller: { relationship_to_property: 'owner' },
         triage_flags: ['address_unverified'],
@@ -717,5 +743,13 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
     };
     expect(bookingCoversRequest(item, [bookedVisit], { singleProperty: true, places: new Map(), handMade: true })).toBe(true);
     expect(bookingCoversRequest(item, [bookedVisit], { singleProperty: false, places: new Map(), handMade: true })).toBe(false);
+
+    // Two competing landmark-only not_confirmed cards for the same single-property customer must contest the shared booking
+    const nc1 = { ...item, id: 'nc-1', call_log_id: 'call-nc-1', reason_code: 'not_confirmed' };
+    const nc2 = { ...item, id: 'nc-2', call_log_id: 'call-nc-2', reason_code: 'not_confirmed' };
+    const solePropMap = new Map([['cust-1', { id: 'prop-1', address_line1: '100 Sample Oak Ave', city: 'Bradenton', zip: '34210' }]]);
+    const contested = computeContestedNotConfirmedIds([nc1, nc2], new Map([['cust-1', [bookedVisit]]]), new Map(), solePropMap);
+    expect(contested.has('nc-1')).toBe(true);
+    expect(contested.has('nc-2')).toBe(true);
   });
 });

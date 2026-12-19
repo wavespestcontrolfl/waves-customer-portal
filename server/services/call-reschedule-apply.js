@@ -337,7 +337,7 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
     if (namedServices.size === 0 && !movedDate) return skip('service_needs_review');
     const upcoming = namedServices.size > 0
       ? futureAtProperty.filter((row) => serviceNameCandidates(authoritativeServiceName(row)).some((name) => namedServices.has(stripServiceSuffixes(name).toLowerCase())))
-      : selectUnnamedMovedDateCandidates(futureAtProperty, movedDate, serviceRequest.primary_service_category, dateOnly, authoritativeServiceName);
+      : selectUnnamedMovedDateCandidates(futureAtProperty, movedDate, serviceRequest, dateOnly, authoritativeServiceName);
     if (!upcoming.length) return skip('service_needs_review');
     // Which visit the call moves: the one on the date the extraction grounded
     // as the appointment being moved (scheduling.moved_appointment_date).
