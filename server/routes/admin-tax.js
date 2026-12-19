@@ -1913,6 +1913,7 @@ router.get('/export/tax-package', async (req, res, next) => {
     // /export/pnl. (The old inline version had $0 revenue via a dead query,
     // and full-year unprorated depreciation.)
     const pnlData = await buildPnlReport(db, sd, ed);
+    const glBundle = await taxPackageGl.loadTaxPackageGlBundle({ conn: db, from: sd, to: ed, legacyPnlData: pnlData });
 
     // Shared bills + home office (nested under GATE_BANK_IMPORT): two extra files, read
     // before the ZIP starts so a failure is an error response, not a cut stream
@@ -1942,13 +1943,12 @@ router.get('/export/tax-package', async (req, res, next) => {
     // payroll expense schedule (owner labor is not deductible).
     archive.append(csv.laborToCSV(laborSummaries), { name: 'labor-timetracking-informational.csv' });
     if (w2Checks) archive.append(csv.w2PayrollToCSV(w2Checks, { timeOff: w2TimeOff }), { name: 'w2-payroll.csv' });
-    archive.append(csv.pnlToCSV(pnlData), { name: 'pnl.csv' });
     if (homeOffice) archive.append(csv.homeOfficeToCSV(homeOffice, sharedBills.homeOfficeDeduction(homeOffice)), { name: 'home-office.csv' });
     if (sharedBillRows && sharedBillRows.length) archive.append(csv.sharedBillsToCSV(sharedBillRows), { name: 'shared-bills.csv' });
     // GATE_PNL_PAY_RUN_WAGES: the README says the P&L counts the same pay runs. Guarded
     // so a suite that mocks feature-gates without this reader keeps today's README.
     const payRunWages = typeof pnlPayRunWagesLive === 'function' && pnlPayRunWagesLive();
-    archive.append(csv.generateReadme(year, pnlData, { w2Labor, payRunWages }), { name: 'README.txt' });
+    taxPackageGl.appendTaxPackageStatements(archive, { year, pnlData, glBundle, csv, w2Labor, payRunWages });
 
     await archive.finalize();
   } catch (err) { next(err); }
@@ -1971,6 +1971,7 @@ const returnEngine = require('../services/tax-return-engine');
 const { hasYearConstants, YEARS: TAX_YEAR_CONSTANTS } = require('../services/tax-year-constants');
 const { gateEnvValue, taxPackageW2LaborLive, pnlPayRunWagesLive, payrollTimeOffLive } = require('../config/feature-gates');
 const taxPackageW2 = require('../services/tax-package-w2');
+const taxPackageGl = require('../services/accounting/tax-package-gl');
 const worksheets = require('../services/tax-worksheets');
 
 const MAX_STATEMENT_BYTES = 2 * 1024 * 1024;

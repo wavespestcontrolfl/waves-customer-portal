@@ -1,0 +1,205 @@
+'use strict';
+
+// Real PostgreSQL transaction (rolled back): verifies Tax Package GL unification
+// against live PostgreSQL SQL semantics:
+//  1. Multi-level closing reversal chain (closing -> reversal -> reversal-of-reversal)
+//     is excluded consistently by statements.getProfitAndLoss, queryGlCoverageInWindow,
+//     and GL_REVENUE_BRIDGE_SQL.
+//  2. getSalesTaxLiabilitySummary (Account 2100) filters out cash_only entries in both
+//     opening and period queries so it reconciles penny-for-penny to the Accrual
+//     Balance Sheet.
+//  3. loadTaxPackageGlBundle executes cleanly inside a REPEATABLE READ, READ ONLY
+//     snapshot when given a non-transaction connection.
+// CI runs a DB suite only when it carries this exact line (tests.yml greps for it).
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const { ensureSystemAccounts } = require('../services/accounting/coa-seed');
+const { postJournalEntry, reverseJournalEntry } = require('../services/accounting/ledger');
+const statements = require('../services/accounting/statements');
+const { loadTaxPackageGlBundle } = require('../services/accounting/tax-package-gl');
+
+jest.setTimeout(60000);
+const OLD_GATE = process.env.GATE_ACCOUNTING_GL;
+
+postgres('tax-package-gl real PostgreSQL invariants', () => {
+  let database;
+  let trx;
+
+  beforeAll(async () => {
+    const url = new URL(process.env.DATABASE_URL);
+    const privateQa = process.env.WAVES_DATABASE_ENVIRONMENT === 'test'
+      && /^\/waves_qa_[a-f0-9]{32}$/.test(url.pathname);
+    if (!['localhost', '127.0.0.1'].includes(url.hostname) && !privateQa) {
+      throw new Error('Use an isolated local/CI database or labeled private QA database');
+    }
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
+  });
+
+  beforeEach(async () => {
+    process.env.GATE_ACCOUNTING_GL = 'true';
+    trx = await database.transaction();
+    await ensureSystemAccounts(trx);
+  });
+
+  afterEach(async () => {
+    if (trx) await trx.rollback();
+    if (OLD_GATE === undefined) delete process.env.GATE_ACCOUNTING_GL;
+    else process.env.GATE_ACCOUNTING_GL = OLD_GATE;
+  });
+
+  afterAll(async () => {
+    if (database) await database.destroy();
+  });
+
+  test('excludes multi-level closing reversal chains across P&L, coverage, and revenue bridge', async () => {
+    // Use an isolated future year so any pre-existing seed rows cannot interfere.
+    const { entry: revEntry } = await postJournalEntry({
+      entryDate: '2032-06-15',
+      entryType: 'operational',
+      basisScope: 'both',
+      sourceType: 'import',
+      reference: 'SQ-2032-06',
+      memo: 'Prior-processor monthly summary (synthetic)',
+      lines: [
+        { accountCode: '1010', debitCents: 50000, creditCents: 0 },
+        { accountCode: '4000', debitCents: 0, creditCents: 50000 },
+      ],
+    }, { conn: trx });
+    expect(revEntry.id).toBeTruthy();
+
+    // Closing entry zeroes out 4000 -> 3200 Retained Earnings.
+    const { entry: closingEntry } = await postJournalEntry({
+      entryDate: '2032-12-31',
+      entryType: 'closing',
+      basisScope: 'both',
+      sourceType: 'period_close',
+      memo: 'Synthetic year-end close',
+      lines: [
+        { accountCode: '4000', debitCents: 50000, creditCents: 0 },
+        { accountCode: '3200', debitCents: 0, creditCents: 50000 },
+      ],
+    }, { conn: trx });
+
+    // Depth-1 reversal of closing entry, then depth-2 reversal of that reversal.
+    const { reversal: rev1 } = await reverseJournalEntry(closingEntry.id, {
+      reversalDate: '2032-12-31',
+      reason: 'Reopen synthetic year-end close',
+      conn: trx,
+    });
+    const { reversal: rev2 } = await reverseJournalEntry(rev1.id, {
+      reversalDate: '2032-12-31',
+      reason: 'Re-apply synthetic year-end close',
+      conn: trx,
+    });
+    expect(rev2.reverses_entry_id).toBe(rev1.id);
+
+    const bundle = await loadTaxPackageGlBundle({
+      conn: trx,
+      from: '2032-01-01',
+      to: '2032-12-31',
+      legacyPnlData: { revenue: { total: 0 }, deductions: { total: 0 } },
+      now: new Date('2032-12-31T17:00:00Z'),
+    });
+
+    // Without recursive closing-chain exclusion, rev2 would subtract $500 from revenue
+    // and inflate cash_entry_count / latest_cash_date to 2032-12-31.
+    expect(bundle.pnlCash.totals.revenue_cents).toBe(50000);
+    expect(bundle.revenueBridge.prior_processor_cents).toBe(50000);
+    expect(bundle.revenueBridge.unexplained_variance_cents).toBe(0);
+    expect(bundle.coverage.cash_entry_count).toBe(1);
+    expect(bundle.coverage.latest_cash_date).toBe('2032-06-15');
+  });
+
+  test('excludes cash_only entries from accrual sales-tax summary so it reconciles to Balance Sheet 2100', async () => {
+    const baselineSt = await statements.getSalesTaxLiabilitySummary({
+      from: '2033-01-01',
+      to: '2033-12-31',
+      conn: trx,
+    });
+    const baselineBs = await statements.getBalanceSheet({ asOf: '2033-12-31', conn: trx });
+    const bs2100Before = (baselineBs.sections.current_liabilities || []).find((a) => a.code === '2100')?.amount_cents || 0;
+
+    // Opening cash_only 2100 adjustment (must be excluded from accrual sales tax & accrual BS).
+    await postJournalEntry({
+      entryDate: '2032-12-20',
+      entryType: 'adjusting',
+      basisScope: 'cash_only',
+      sourceType: 'manual',
+      memo: 'Synthetic cash-only opening sales tax adjustment',
+      lines: [
+        { accountCode: '1010', debitCents: 1000, creditCents: 0 },
+        { accountCode: '2100', debitCents: 0, creditCents: 1000 },
+      ],
+    }, { conn: trx });
+
+    // Opening accrual ('both') taxable invoice.
+    await postJournalEntry({
+      entryDate: '2032-12-21',
+      entryType: 'operational',
+      basisScope: 'both',
+      sourceType: 'invoice',
+      memo: 'Synthetic prior-year taxable invoice',
+      lines: [
+        { accountCode: '1100', debitCents: 10700, creditCents: 0 },
+        { accountCode: '4000', debitCents: 0, creditCents: 10000 },
+        { accountCode: '2100', debitCents: 0, creditCents: 700 },
+      ],
+    }, { conn: trx });
+
+    // In-period accrual ('both') taxable invoice.
+    await postJournalEntry({
+      entryDate: '2033-06-10',
+      entryType: 'operational',
+      basisScope: 'both',
+      sourceType: 'invoice',
+      memo: 'Synthetic in-period taxable invoice',
+      lines: [
+        { accountCode: '1100', debitCents: 21400, creditCents: 0 },
+        { accountCode: '4000', debitCents: 0, creditCents: 20000 },
+        { accountCode: '2100', debitCents: 0, creditCents: 1400 },
+      ],
+    }, { conn: trx });
+
+    // In-period cash_only 2100 adjustment (must NOT affect DR-15 accrual liability).
+    await postJournalEntry({
+      entryDate: '2033-06-11',
+      entryType: 'adjusting',
+      basisScope: 'cash_only',
+      sourceType: 'manual',
+      memo: 'Synthetic cash-only in-period sales tax adjustment',
+      lines: [
+        { accountCode: '1010', debitCents: 2500, creditCents: 0 },
+        { accountCode: '2100', debitCents: 0, creditCents: 2500 },
+      ],
+    }, { conn: trx });
+
+    const bundle = await loadTaxPackageGlBundle({
+      conn: trx,
+      from: '2033-01-01',
+      to: '2033-12-31',
+      legacyPnlData: { revenue: { total: 0 }, deductions: { total: 0 } },
+      now: new Date('2033-12-31T17:00:00Z'),
+    });
+
+    expect(bundle.salesTax.opening_payable_cents - baselineSt.opening_payable_cents).toBe(700);
+    expect(bundle.salesTax.tax_accrued_cents - baselineSt.tax_accrued_cents).toBe(1400);
+    expect(bundle.salesTax.ending_payable_cents - baselineSt.ending_payable_cents).toBe(2100);
+
+    const bs2100After = (bundle.balanceSheet.sections.current_liabilities || []).find((a) => a.code === '2100')?.amount_cents || 0;
+    expect(bs2100After - bs2100Before).toBe(2100);
+    expect(bundle.salesTax.ending_payable_cents).toBe(bs2100After);
+  });
+
+  test('executes repeatable-read read-only transaction cleanly against a pool connection', async () => {
+    const out = await loadTaxPackageGlBundle({
+      conn: database,
+      from: '2039-01-01',
+      to: '2039-12-31',
+      legacyPnlData: { revenue: { total: 0 }, deductions: { total: 0 } },
+    });
+    expect(out).toBeNull();
+  });
+});

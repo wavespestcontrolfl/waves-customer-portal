@@ -672,13 +672,21 @@ function computeCashFlowStatement(accounts, periodSums, openingSums, { from, to,
 
 // ── Database Query Helpers ───────────────────────────────────────────────────
 
+function nonClosingRootSql(alias = 'e') {
+  return `(${alias}.entry_type <> 'closing' AND NOT EXISTS (`
+    + 'WITH RECURSIVE closing_chain AS ('
+    + `SELECT p.id, p.reverses_entry_id, p.entry_type, 1 AS depth FROM gl_journal_entries p WHERE p.id = ${alias}.reverses_entry_id `
+    + 'UNION ALL '
+    + 'SELECT parent.id, parent.reverses_entry_id, parent.entry_type, cc.depth + 1 '
+    + 'FROM closing_chain cc JOIN gl_journal_entries parent ON parent.id = cc.reverses_entry_id '
+    + 'WHERE cc.reverses_entry_id IS NOT NULL AND cc.depth < 16'
+    + ") SELECT 1 FROM closing_chain WHERE entry_type = 'closing'))";
+}
+
 function excludeClosingEntries(q) {
-  return q
-    .leftJoin('gl_journal_entries as close_orig', 'close_orig.id', 'e.reverses_entry_id')
-    .where('e.entry_type', '<>', 'closing')
-    .where((sub) => {
-      sub.whereNull('close_orig.id').orWhere('close_orig.entry_type', '<>', 'closing');
-    });
+  const joined = q.leftJoin('gl_journal_entries as close_orig', 'close_orig.id', 'e.reverses_entry_id');
+  const pred = nonClosingRootSql('e');
+  return typeof joined.whereRaw === 'function' ? joined.whereRaw(pred) : joined.where(pred);
 }
 
 async function queryAccountSums(conn, { from = null, to = null, basis = 'accrual', excludeClosing = false } = {}) {
@@ -1417,6 +1425,7 @@ async function getSalesTaxLiabilitySummary({ from = null, to = null, conn = db }
       .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
       .where('l.account_id', taxAccount.id)
       .where('e.status', 'posted')
+      .whereIn('e.basis_scope', ['both', 'accrual_only'])
       .where('e.entry_date', '<', start)
       .first(
         conn.raw('COALESCE(SUM(l.debit_cents), 0)::bigint as debit_cents'),
@@ -1427,6 +1436,7 @@ async function getSalesTaxLiabilitySummary({ from = null, to = null, conn = db }
       .leftJoin('gl_journal_entries as orig', 'orig.id', 'e.reverses_entry_id')
       .where('l.account_id', taxAccount.id)
       .where('e.status', 'posted')
+      .whereIn('e.basis_scope', ['both', 'accrual_only'])
       .whereBetween('e.entry_date', [start, end])
       .orderBy('e.entry_date', 'asc')
       .orderBy('e.entry_number', 'asc')
@@ -1767,6 +1777,7 @@ module.exports = {
   getProfitAndLoss,
   getBalanceSheet,
   getCashFlowStatement,
+  nonClosingRootSql,
   getSalesTaxLiabilitySummary,
   get1099VendorSummary,
   getArIntegritySummary,
