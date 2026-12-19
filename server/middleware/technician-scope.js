@@ -128,6 +128,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // worked, or report one wrong. The router pins both to a visit on the
   // technician's own route; the directory itself stays admin-only.
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/neighborhood-access\/visits\/[^/]+\/entries(\/[^/]+\/wrong)?$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/community-gates\/visits\/[^/]+\/(report|track)$/ },
   // Pay at the visit (owner: card on file, pay after the first visit).
   // Void is not on the list (owner 2026-10-03, "narrow"): the route is
   // requireAdmin, so a technician login never reached it.
