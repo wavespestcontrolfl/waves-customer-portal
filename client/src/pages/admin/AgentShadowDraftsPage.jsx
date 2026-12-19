@@ -1101,7 +1101,7 @@ export default function AgentShadowDraftsPage({ embedded = false }) {
 
       <PathologySection data={pathology} busy={pathologyBusy} onReview={reviewProposal} />
 
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Draft intent">
+      <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Draft intent">
         <Button type="button" onClick={() => setIntentFilter("")} variant={intentFilter === "" ? "primary" : "secondary"} aria-pressed={intentFilter === ""}>
           All intents
         </Button>

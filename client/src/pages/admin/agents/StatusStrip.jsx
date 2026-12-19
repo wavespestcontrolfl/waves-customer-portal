@@ -18,7 +18,7 @@ export const STATUS_CHIPS = [
 // no number: a zero, or the previous scope's count, would be a claim.
 export default function StatusStrip({ value, counts, onChange }) {
   return (
-    <div className="flex gap-2 flex-wrap" role="group" aria-label="Lane status">
+    <div className="flex gap-2 md:flex-wrap u-mobile-slider" role="group" aria-label="Lane status">
       {STATUS_CHIPS.map((chip) => {
         const active = value === chip.key;
         const count = counts ? counts[chip.key] ?? 0 : null;

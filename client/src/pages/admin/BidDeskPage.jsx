@@ -597,7 +597,7 @@ function BidDeskControls({
 }) {
   if (!enhanced) {
     return (
-      <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Filter">
+      <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Filter">
         {FILTERS.map(({ key, label }) => (
           <Button key={key} size="sm" variant={filter === key ? "primary" : "secondary"} aria-pressed={filter === key} onClick={() => onFilterChange(key)}>
             {label}

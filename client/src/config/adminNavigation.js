@@ -368,10 +368,21 @@ export const ADMIN_NAV_ITEMS = {
   },
 };
 
+const FIELD_OPS_ITEM_IDS = [
+  "jobs",
+  "assessments",
+  "services",
+  "pricing",
+  "equipment",
+  "inventory",
+  "compliance",
+  "knowledge",
+];
+
 const NAV_SECTION_DEFINITIONS = [
   { section: "Daily", itemIds: ["today", "schedule", "communications", "pipeline", "customers", "dashboard"] },
   { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes", "books"] },
-  { section: "Field Ops", itemIds: ["jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"] },
+  { section: "Field Ops", itemIds: FIELD_OPS_ITEM_IDS },
   { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids", "priceMatch"] },
   { section: "Team & System", itemIds: ["staff", "recruiting", "contracts", "gateCodes", "agents", "settings"] },
 ];
@@ -476,7 +487,7 @@ const WORKSPACE_GROUPS = [
     id: "fieldOps",
     label: "Field Ops",
     icon: Wrench,
-    itemIds: ["jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"],
+    itemIds: FIELD_OPS_ITEM_IDS,
     section: "Manage",
   },
   {
@@ -499,7 +510,7 @@ const WORKSPACE_GROUPS = [
 // collapsible business groups (no Quick access block).
 const MOBILE_BUSINESS_GROUPS = [
   { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "dashboard", "recovery", "payers", "banking", "taxes", "books"] },
-  { id: "fieldOps", label: "Field Ops", icon: Wrench, itemIds: ["today", "jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"] },
+  { id: "fieldOps", label: "Field Ops", icon: Wrench, itemIds: ["today", ...FIELD_OPS_ITEM_IDS] },
   { id: "salesExtras", label: "Sales Extras", icon: ClipboardList, itemIds: ["pipeline", "bids", "priceMatch", "contracts", "gateCodes"] },
   { id: "growth", label: "Growth", icon: Megaphone, itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals"] },
   { id: "team", label: "Team", icon: Users, itemIds: ["staff", "recruiting"] },

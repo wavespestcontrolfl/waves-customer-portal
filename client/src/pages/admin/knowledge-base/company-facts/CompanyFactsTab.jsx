@@ -110,7 +110,7 @@ export default function CompanyFactsTab({ showFeedback }) {
         />
       )}
 
-      <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Fact state">
+      <div className="mb-4 flex md:flex-wrap gap-2 u-mobile-slider" role="group" aria-label="Fact state">
         {STATUSES.map((item) => (
           <Button key={item.key} variant={item.key === statusKey ? "primary" : "secondary"} aria-pressed={item.key === statusKey} onClick={() => chooseStatus(item.key)}>
             {item.label}

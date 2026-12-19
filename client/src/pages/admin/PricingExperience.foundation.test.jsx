@@ -69,4 +69,13 @@ describe("Pricing admin new UI foundation", () => {
       expect(JSON.parse(call[1].body)).toEqual({ data: { value: 42, enabled: true } });
     });
   });
+
+  it("uses Job timing and Pricing examples labels while keeping calibration and specs query keys", async () => {
+    render(<MemoryRouter initialEntries={["/admin/pricing-logic?section=calibration"]}><PricingLogicPage /></MemoryRouter>);
+    expect(await screen.findByText("Loaded labor rate")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Job timing" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Pricing examples" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Calibration" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Services" })).not.toBeInTheDocument();
+  });
 });

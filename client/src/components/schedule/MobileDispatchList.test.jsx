@@ -971,7 +971,179 @@ it('renders consistent icons across compact Next Visit buttons and uniform weigh
     expect(screen.getByRole('button', { name: 'Reschedule Pat Sample' }).querySelector('svg')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Review visit' }).querySelector('svg')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Tech En Route' }).querySelector('svg')).not.toBeNull();
+
+    // Single-row horizontal slider: Map and En route show first; remaining actions scroll horizontally.
+    const actionsRow = container.querySelector('.phone-stop-actions');
+    expect(actionsRow).not.toBeNull();
+    expect(actionsRow.querySelector('.phone-review-tools')).toBeNull();
+    const actionLabels = Array.from(actionsRow.children).map((el) => el.getAttribute('aria-label') || el.textContent.trim());
+    expect(actionLabels.slice(0, 5)).toEqual([
+      'Open 1 Test Lane in Google Maps',
+      'Tech En Route',
+      'Review visit',
+      'Message Pat Sample',
+      'Reschedule Pat Sample',
+    ]);
+    expect(actionLabels[actionLabels.length - 1]).toBe('More actions for Pat Sample');
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('puts Map and En route first in a single slider row on non-compact mobile stops too', () => {
+  const svc = {
+    ...SERVICE,
+    customerId: 'cust-1',
+    customerPhone: '941-555-0101',
+    status: 'confirmed',
+  };
+  const { container } = render(
+    <MobileDispatchList
+      mode="day"
+      date="2026-07-15"
+      services={[svc]}
+      technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
+      canAssign
+      onEdit={vi.fn()}
+      onReschedule={vi.fn()}
+      onEnRoute={vi.fn()}
+      onProtocol={vi.fn()}
+      onMessage={vi.fn()}
+      onOpenStopMenu={vi.fn()}
+    />,
+  );
+  const slider = container.querySelector('.u-mobile-slider');
+  expect(slider).not.toBeNull();
+  const children = Array.from(slider.children);
+  expect(children[0]).toHaveAttribute('aria-label', 'Open 1 Test Lane in Google Maps');
+  expect(children[1]).toHaveAttribute('aria-label', 'Tech En Route');
+  expect(children[children.length - 1]).toHaveAttribute('aria-label', 'More actions for Pat Sample');
+});
+
+it('clamps and flips the portaled reminder technician menu inside a 390x600 phone viewport and dismisses on scroll', () => {
+  const origWidth = window.innerWidth;
+  const origHeight = window.innerHeight;
+  Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+  Object.defineProperty(window, 'innerHeight', { value: 600, configurable: true });
+  try {
+    const reminder = {
+      id: 'rem-1',
+      status: 'active',
+      reminderDate: '2026-07-15',
+      reminderTime: '09:00',
+      title: 'Drop off signs',
+      address: '100 Main St',
+      assignedToId: 'tech-1',
+      assignedToName: 'Adam',
+    };
+    render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-07-15"
+        services={[]}
+        reminders={[reminder]}
+        technicians={[{ id: 'tech-1', name: 'Adam' }, { id: 'tech-2', name: 'Matt Second Tech' }]}
+        canAssign
+        onReminderStatusChange={vi.fn()}
+        onReassignReminder={vi.fn()}
+      />,
+    );
+    const techBtn = screen.getByRole('button', { name: 'Technician: Adam' });
+    techBtn.parentElement.getBoundingClientRect = () => ({ left: 260, right: 344, top: 520, bottom: 576, width: 84, height: 56 });
+    fireEvent.click(techBtn);
+    const menu = screen.getByRole('menu');
+    expect(menu.style.position).toBe('fixed');
+    expect(menu.style.right).toBe('46px');
+    expect(menu.style.bottom).toBe('84px');
+    expect(parseFloat(menu.style.maxWidth)).toBeLessThanOrEqual(336);
+    expect(parseFloat(menu.style.maxHeight)).toBeLessThanOrEqual(240);
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Adam' }));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(techBtn);
+
+    fireEvent.click(techBtn);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    // Tapping the trigger again must toggle closed (not close on pointerdown and immediately reopen on click).
+    fireEvent.pointerDown(techBtn);
+    fireEvent.click(techBtn);
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    fireEvent.click(techBtn);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.scroll(window);
+    expect(screen.queryByRole('menu')).toBeNull();
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: origHeight, configurable: true });
+  }
+});
+
+it('clamps the stop technician picker horizontally when opened near the right edge of a phone', () => {
+  const origWidth = window.innerWidth;
+  const origHeight = window.innerHeight;
+  Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+  Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true });
+  try {
+    render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-07-15"
+        services={[SERVICE]}
+        technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
+        canAssign
+      />,
+    );
+    const assignBtn = screen.getByRole('button', { name: 'Assign technician' });
+    assignBtn.parentElement.getBoundingClientRect = () => ({ left: 290, right: 374, top: 200, bottom: 256, width: 84, height: 56 });
+    fireEvent.click(assignBtn);
+    const unassign = screen.getByRole('button', { name: 'Unassign' });
+    const techOption = screen.getByRole('button', { name: 'Alex Tech' });
+    const picker = unassign.parentElement;
+    expect(picker.style.position).toBe('fixed');
+    expect(picker.style.right).toBe('16px');
+    expect(picker.style.left).toBe('');
+    expect(parseFloat(picker.style.maxWidth)).toBeLessThanOrEqual(366);
+    expect(document.activeElement).toBe(techOption);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: 'Unassign' })).toBeNull();
+    expect(document.activeElement).toBe(assignBtn);
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: origHeight, configurable: true });
+  }
+});
+
+it('keeps keyboard focus on the selected technician option across parent rerenders while the picker is open', () => {
+  const assigned = { ...SERVICE, technicianId: 'tech-1', technicianName: 'Alex Tech' };
+  const technicians = [{ id: 'tech-1', name: 'Alex Tech' }, { id: 'tech-2', name: 'Bailey Tech' }];
+  const { rerender } = render(
+    <MobileDispatchList
+      mode="day"
+      date="2026-07-15"
+      services={[assigned]}
+      technicians={technicians}
+      canAssign
+    />,
+  );
+  const techBtn = screen.getByRole('button', { name: 'Technician: Alex Tech' });
+  fireEvent.click(techBtn);
+  const unassign = screen.getByRole('button', { name: 'Unassign' });
+  const bailey = screen.getByRole('button', { name: 'Bailey Tech' });
+  expect(document.activeElement).toBe(unassign);
+
+  bailey.focus();
+  expect(document.activeElement).toBe(bailey);
+
+  // Parent rerender with a new services reference must not reset focus back to Unassign.
+  rerender(
+    <MobileDispatchList
+      mode="day"
+      date="2026-07-15"
+      services={[{ ...assigned, notes: 'Readiness refreshed' }]}
+      technicians={technicians}
+      canAssign
+    />,
+  );
+  expect(document.activeElement).toBe(bailey);
 });

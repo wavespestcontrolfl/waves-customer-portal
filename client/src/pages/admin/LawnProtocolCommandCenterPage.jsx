@@ -625,7 +625,7 @@ export default function LawnProtocolCommandCenterPage({ embedded = false, onSeco
               <Section
                 title="Protocol Products + Inventory"
                 icon={Package}
-                action={<Link to="/admin/inventory?tab=protocols" className="text-12 font-medium uppercase tracking-label text-zinc-700 hover:text-zinc-900">Open Inventory</Link>}
+                action={<Link to="/admin/inventory?tab=protocols" className="inline-flex min-h-[48px] items-center text-14 font-medium text-ink-secondary hover:text-ink-primary">Product usage</Link>}
               >
                 <div className="overflow-x-auto">
                   <table className="min-w-full text-left text-13">
@@ -749,18 +749,18 @@ export default function LawnProtocolCommandCenterPage({ embedded = false, onSeco
                 {(data?.wikiPages || []).length > 0 && (
                   <div className="mb-3 grid gap-2">
                     {data.wikiPages.map((page) => (
-                      <Link
-                        key={page.id}
+                      <Link key={page.id}
                         to="/admin/knowledge"
-                        className="rounded-sm border border-zinc-200 p-3 no-underline transition-colors hover:bg-zinc-50"
+                        className="block min-h-[48px] rounded-[14px] border border-zinc-200 p-3 no-underline transition-colors hover:bg-zinc-50"
                       >
                         <div className="flex items-center justify-between gap-3">
-                          <div className="text-13 font-medium text-zinc-900">{page.title}</div>
+                          <div className="text-14 font-medium text-ink-primary">{page.title}</div>
                           <Pill tone={page.status === "active" ? "good" : "neutral"}>{page.status || "kb"}</Pill>
                         </div>
-                        <div className="mt-1 text-12 text-zinc-500">
+                        <div className="mt-1 text-14 text-ink-secondary">
                           {page.slug} · {page.confidence || "medium"} confidence · updated {fmtDate(page.updatedAt)}
                         </div>
+                        <div className="mt-1.5 text-14 font-medium text-ink-secondary">Open in Knowledge Base</div>
                       </Link>
                     ))}
                   </div>

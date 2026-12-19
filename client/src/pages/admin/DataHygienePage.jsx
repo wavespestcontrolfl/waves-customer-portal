@@ -234,7 +234,7 @@ export default function DataHygienePage({ embedded = false } = {}) {
 
       <div className="space-y-5 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Proposal status">
+          <div className="flex md:flex-wrap gap-2 u-mobile-slider" role="group" aria-label="Proposal status">
             {STATUSES.map((s) => (
               <Button
                 key={s}

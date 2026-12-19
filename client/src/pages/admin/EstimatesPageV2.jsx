@@ -567,7 +567,7 @@ export function CallOutcomeButtons({ estimate, onPick, saving = false, className
     <div
       role="group"
       aria-label={`Call outcome for ${estimate.customerName || "customer"}`}
-      className={cn("flex flex-wrap items-center gap-1.5", className)}
+      className={cn("flex md:flex-wrap items-center gap-1.5 u-mobile-slider", className)}
     >
       {CALL_OUTCOMES.map((o) => (
         <Button
@@ -1591,7 +1591,7 @@ function EstimatePricingAuditModal({
                   ? ` (${visibleLines.length} of ${audit.lines.length})`
                   : ""}
               </div>{" "}
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex md:flex-wrap gap-1.5 u-mobile-slider">
                 {[
                   {
                     key: "all",
@@ -5047,7 +5047,7 @@ function EstimatesMobileListView({
           aria-label="Search estimates"
           className="block w-full text-14 h-12"
         />{" "}
-        <div className="mt-3 flex items-center gap-2 flex-wrap">
+        <div className="mt-3 flex items-center gap-2 md:flex-wrap u-mobile-slider">
           {" "}
           <MobileChipSheet
             label="Filter"

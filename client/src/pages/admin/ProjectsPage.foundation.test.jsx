@@ -120,7 +120,7 @@ describe("Reports Tier 2 token pass", () => {
     await screen.findByText("Synthetic customer");
     fireEvent.change(screen.getAllByRole("combobox")[1], { target: { value: "pest_inspection" } });
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => url === "/api/admin/projects?limit=500&project_type=pest_inspection")).toBe(true));
-    fireEvent.click(screen.getByRole("button", { name: /New reports/i }));
+    fireEvent.click(screen.getByRole("button", { name: "New report" }));
     expect(screen.getByRole("dialog", { name: "Create report" })).toBeInTheDocument();
   });
 
@@ -419,5 +419,49 @@ describe("Reports deep link outside the loaded lists", () => {
     } finally {
       viewport.mobile = false;
     }
+  });
+});
+
+describe("Reports list layout and accessible filters", () => {
+  it("renders accessible side-by-side filters, wraps long titles without duplicating identical type, and keeps photo count and WDO group", async () => {
+    const duplicateTypeProject = {
+      ...project,
+      id: "project-dup",
+      project_type: "pest_inspection",
+      customer_name: "Very Long Customer Name That Should Wrap Cleanly On Phones",
+      title: "Pest Inspection",
+      photo_count: 3,
+    };
+    const wdoProject = {
+      ...project,
+      id: "project-wdo",
+      project_type: "wdo_inspection",
+      customer_name: "WDO Customer",
+      title: "Closing WDO Inspection",
+      photo_count: 1,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+      const path = String(url).replace(/^\/api/, "");
+      if (path.startsWith("/admin/projects?") && path.includes("project_type=wdo_inspection")) return response({ projects: [wdoProject] });
+      if (path.startsWith("/admin/projects?")) return response({ projects: [duplicateTypeProject] });
+      return response(fixtureFor(url, options));
+    }));
+
+    mount("/admin/projects");
+    const row = await screen.findByRole("button", { name: /Very Long Customer Name/ });
+    expect(within(row).getAllByText("Pest Inspection")).toHaveLength(1);
+    expect(within(row).getByText("3 photos")).toBeInTheDocument();
+    expect(within(row).getByText("Fixture technician")).toBeInTheDocument();
+    expect(row.querySelector(".w-12.h-12")).toBeNull();
+
+    const wdoRow = screen.getByRole("button", { name: /WDO Customer/ });
+    expect(within(wdoRow).getByText("WDO")).toBeInTheDocument();
+    expect(within(wdoRow).getByText("Closing WDO Inspection")).toBeInTheDocument();
+    expect(within(wdoRow).getByText("1 photo")).toBeInTheDocument();
+
+    const statusSelect = screen.getByRole("combobox", { name: "Filter by status" });
+    const typeSelect = screen.getByRole("combobox", { name: "Filter by type" });
+    expect(statusSelect.parentElement).toHaveClass("grid-cols-2");
+    expect(typeSelect).toBeInTheDocument();
   });
 });

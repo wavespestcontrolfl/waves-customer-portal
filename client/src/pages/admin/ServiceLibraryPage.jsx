@@ -1019,6 +1019,20 @@ function CompactCategoryChips({ counts, selectedView, onChange }) {
   );
 }
 
+function ServiceSecondaryPanes({ isMobile, tab, catalogReset, onBackToCatalog }) {
+  if (tab === "protocols") return null;
+  if (isMobile) {
+    return (
+      <MobileServiceLibrary
+        initialView={tab === "discounts" ? "discounts" : "services"}
+        resetToken={catalogReset}
+        onBackToCatalog={onBackToCatalog}
+      />
+    );
+  }
+  return tab === "discounts" ? <DiscountsSection /> : null;
+}
+
 export default function ServiceLibraryPage() {
   const isMobile = useIsMobile(768);
   const [services, setServices] = useState([]);
@@ -1028,6 +1042,7 @@ export default function ServiceLibraryPage() {
   const [secondary, setSecondary] = useState(null);
   const [search, setSearch] = useState("");
   const [showNew, setShowNew] = useState(false);
+  const [catalogReset, setCatalogReset] = useState(0);
   const [toast, setToast] = useState("");
   const toastTimer = useRef(null);
   const [loadError, setLoadError] = useState("");
@@ -1063,6 +1078,7 @@ export default function ServiceLibraryPage() {
       if (normalized === "catalog") {
         next.delete("tab");
         next.delete("protocolTab");
+        setCatalogReset((count) => count + 1);
       } else {
         next.set("tab", normalized);
         if (normalized !== "protocols") next.delete("protocolTab");
@@ -1090,18 +1106,11 @@ export default function ServiceLibraryPage() {
     }
   }, []);
 
-  useEffect(() => {
-    if (tab !== "protocols") loadServices();
-  }, [loadServices, tab]);
+  const isDesktopCatalog = !isMobile && tab === "catalog";
 
-  if (isMobile && tab !== "protocols") {
-    return (
-      <MobileServiceLibrary
-        initialView={tab === "discounts" ? "discounts" : "menu"}
-        onOpenProtocols={() => setTab("protocols")}
-      />
-    );
-  }
+  useEffect(() => {
+    if (isDesktopCatalog) loadServices();
+  }, [isDesktopCatalog, loadServices]);
 
   const activeServices = services.filter(isActiveCatalogService);
   const counts = {
@@ -1164,7 +1173,7 @@ export default function ServiceLibraryPage() {
   };
 
   const tabs = [
-    { key: "catalog", label: "Services", Icon: Library },
+    { key: "catalog", label: "Catalog", Icon: Library },
     { key: "protocols", label: "Treatments", Icon: Sprout },
     { key: "discounts", label: "Discounts", Icon: Percent },
   ];
@@ -1184,7 +1193,7 @@ export default function ServiceLibraryPage() {
         },
       },
     },
-    tab,
+    isDesktopCatalog ? "catalog" : null,
   );
 
   return (
@@ -1200,7 +1209,7 @@ export default function ServiceLibraryPage() {
         activeKey={tab}
         onSectionChange={setTab}
         ariaLabel="Services section"
-        navGridClassName="grid-cols-1 sm:grid-cols-3"
+        navGridClassName="grid-cols-3"
         actions={secondaryActions}
         secondarySections={secondarySections}
         secondaryActiveKey={secondaryActiveKey}
@@ -1215,7 +1224,7 @@ export default function ServiceLibraryPage() {
           {toast}
         </ActionFeedback>
       )}
-      {tab === "catalog" && loadError && (
+      {isDesktopCatalog && loadError && (
         <Card className="mb-3">
           <CardBody className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <ActionFeedback error className="flex-1">
@@ -1228,7 +1237,14 @@ export default function ServiceLibraryPage() {
         </Card>
       )}
 
-      {tab === "catalog" &&
+      <ServiceSecondaryPanes
+        isMobile={isMobile}
+        tab={tab}
+        catalogReset={catalogReset}
+        onBackToCatalog={() => setTab("catalog")}
+      />
+
+      {isDesktopCatalog &&
         (isTablet ? (
           <div className="space-y-3">
             <CompactCategoryChips
@@ -1414,7 +1430,6 @@ export default function ServiceLibraryPage() {
           />
         </Suspense>
       )}
-      {tab === "discounts" && <DiscountsSection />}
     </UiSurface>
   );
 }

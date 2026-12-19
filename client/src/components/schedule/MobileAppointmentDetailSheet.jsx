@@ -19,7 +19,7 @@
 //                      pre-filled (defaultCustomer prop).
 // Note save          → PATCH /admin/dispatch/:id/note (new endpoint).
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -28,6 +28,7 @@ import { confirmCardHoldFeeChoice } from '../../lib/cardHoldCancel';
 import CancelFeeNotice from './CancelFeeNotice';
 import SkipVisitOption from './SkipVisitOption';
 import VisitHoldControls, { OnHoldChip } from './VisitHoldControls';
+import ArrivalAlertHeader, { CustomerCallAction } from './ArrivalAlertHeader';
 import { ScheduleAppointmentNoteField, useSyncedAppointmentNote } from './ScheduleAppointmentNoteField';
 import { OnSiteContactSection } from './OnSiteContactRow';
 import MobileCustomerDetailSheet from './MobileCustomerDetailSheet';
@@ -193,6 +194,84 @@ function isVisitPrepaidCovered(service, isPrepaid, prepaidAmt, total) {
   return service.prepaidCovered === true || (isPrepaid && prepaidAmt >= total);
 }
 
+function useActiveFlowPin({ nestedOverlayOpen, holdFlowActive, actionBusy, savingNote, noteDirty, service, onActiveFlowChange }) {
+  const active = Boolean(nestedOverlayOpen || holdFlowActive || actionBusy || savingNote || noteDirty);
+  useLayoutEffect(() => {
+    onActiveFlowChange?.(active, service);
+  }, [active, service, onActiveFlowChange]);
+  useLayoutEffect(() => () => { onActiveFlowChange?.(false, service); }, [onActiveFlowChange]);
+}
+
+function attachEditableNote(service, note, notesEditable) {
+  return notesEditable && !service?.notesRedacted ? { ...service, notes: note } : service;
+}
+
+function AppointmentNoteSection({ service, notesEditable, note, noteDirty, noteSavedAt, savingNote, onChange, onSaveAndClose }) {
+  return (
+    <section className="mt-8">
+      <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
+        Appointment note
+      </div>
+      {notesEditable ? (
+        <>
+          <ScheduleAppointmentNoteField
+            aria-label="Appointment note"
+            value={note}
+            service={service}
+            onChange={onChange}
+            rows={4}
+            className="w-full bg-white border-hairline border-zinc-300 rounded-sm px-3 py-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900 disabled:opacity-60"
+            style={{ fontSize: 16, resize: 'vertical', minHeight: 96, fontFamily: 'inherit' }}
+            hintStyle={{ fontSize: 13 }}
+          />
+          <div className="flex items-center justify-between mt-2">
+            <span className="text-ink-tertiary" style={{ fontSize: 14 }}>
+              {noteSavedAt ? 'Saved' : noteDirty ? 'Unsaved changes' : ''}
+            </span>
+            <button
+              type="button"
+              onClick={onSaveAndClose}
+              disabled={savingNote}
+              className="rounded-sm border-0 bg-[#065A8C] hover:bg-[#054A73] text-white font-bold u-focus-ring disabled:opacity-50"
+              style={{ minHeight: 44, padding: '8px 18px', fontSize: 14 }}
+            >
+              {savingNote ? 'Saving' : noteDirty ? 'Save note' : 'Done'}
+            </button>
+          </div>
+        </>
+      ) : (
+        <p data-testid="note-unloaded-guard" className="text-ink-secondary" style={{ fontSize: 14 }}>
+          Appointment notes are not loaded in quick view. Open Edit to view or update notes safely.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function DetailRainOutOverlay({ show, service, arrivalAlert, adminActions, committedRef, onDismissRainOut, onCloseSheet, onRescheduled }) {
+  if (!show || !service?.id) return null;
+  return (
+    <RainOutSheet
+      service={service}
+      initialReason={arrivalAlert ? 'running_late' : undefined}
+      allowRouteScope={adminActions}
+      onClose={() => {
+        onDismissRainOut();
+        if (committedRef.current) onCloseSheet?.();
+      }}
+      onDone={(result) => {
+        if (result?.movedCount > 0) committedRef.current = true;
+        const keepOpen = Boolean(result?.failedCount || result?.notTexted || result?.overlapCount);
+        onRescheduled?.(service, { keepOpen });
+        if (!keepOpen) {
+          onDismissRainOut();
+          onCloseSheet?.();
+        }
+      }}
+    />
+  );
+}
+
 export default function MobileAppointmentDetailSheet({
   service,
   onClose,
@@ -225,8 +304,14 @@ export default function MobileAppointmentDetailSheet({
   onHoldChanged,
   // The phone stop menu's Cancel row (owner 2026-12-03): open on this visit's cancel panel; a person still confirms.
   openCancelPanel,
+  // Actionable arrival-alert header + Waves press-1 call bridge + stored-group hold guard (owner 2026-12-19).
+  arrivalAlert = null,
+  callAction = null,
+  isStoredVisitGroup = false,
+  notesEditable = true,
+  onActiveFlowChange = null,
 }) {
-  const { note, setNote, noteSavedAt, setNoteSavedAt, noteDirty } = useSyncedAppointmentNote(service);
+  const { note, setNote, noteSavedAt, setNoteSavedAt, noteDirty: syncedNoteDirty } = useSyncedAppointmentNote(service);
   const [showOutcome, setShowOutcome] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
   const [actionBusy, setActionBusy] = useState('');
@@ -241,6 +326,7 @@ export default function MobileAppointmentDetailSheet({
   const cancelPanelRef = useRef(null);
   const [showCustomer, setShowCustomer] = useState(false);
   const [showRainOut, setShowRainOut] = useState(false);
+  const [holdFlowActive, setHoldFlowActive] = useState(false);
   // A Quick Move that committed but stayed open on a warning: this sheet's row is
   // now stale, so dismissing that warning closes Details too (no second move or
   // text from the old row).
@@ -559,6 +645,8 @@ export default function MobileAppointmentDetailSheet({
     ? 'Continue project'
     : 'Complete project';
 
+  const noteDirty = notesEditable && syncedNoteDirty;
+  useActiveFlowPin({ nestedOverlayOpen, holdFlowActive, actionBusy, savingNote, noteDirty, service, onActiveFlowChange });
   const isLawn = /lawn|turf/.test(String(service?.serviceType || '').toLowerCase());
   const canCompleteService = ['en_route', 'on_site', 'pending', 'confirmed', 'rescheduled'].includes(
     String(service?.status || '').toLowerCase(),
@@ -655,17 +743,21 @@ export default function MobileAppointmentDetailSheet({
     });
   };
 
+  // Only attach notes when the server actually loaded them; otherwise preserve the caller's object
+  // so reopening Details from Fast Complete never unlocks a blank editor that overwrites stored notes.
+  const serviceWithNote = () => attachEditableNote(service, note, notesEditable);
+
   const completeService = () => {
-    withSavedNote(() => onCompleteService?.({ ...service, notes: note }));
+    withSavedNote(() => onCompleteService?.(serviceWithNote()));
   };
 
   const handleReviewAction = () => {
     if (!hasCheckoutAmount && projectBackedCompletion && canCompleteService) {
-      withSavedNote(() => onCompleteService?.({ ...service, notes: note }));
+      withSavedNote(() => onCompleteService?.(serviceWithNote()));
       return;
     }
     if (hasCheckoutAmount || canCompleteService) {
-      withSavedNote(() => onReviewCheckout?.({ ...service, notes: note }));
+      withSavedNote(() => onReviewCheckout?.(serviceWithNote()));
     }
   };
 
@@ -686,13 +778,14 @@ export default function MobileAppointmentDetailSheet({
       <VisitSheetHeader
         service={service} adminActions={adminActions} onEdit={onEdit} onReschedule={onReschedule}
         onClose={saveAndClose} savingNote={savingNote} actionBusy={actionBusy}
-        openAfterSave={(action) => withSavedNote(() => action?.({ ...service, notes: note }))}
+        openAfterSave={(action) => withSavedNote(() => action?.(serviceWithNote()))}
       />
 
       <div
         className="px-4 pt-4 mx-auto"
         style={{ maxWidth: 560, paddingBottom: 'calc(40px + env(safe-area-inset-bottom, 0px))' }}
       >
+        <ArrivalAlertHeader arrivalAlert={arrivalAlert} wrapAction={withSavedNote} savingNote={savingNote} />
         {canCompleteService && (
           <button
             type="button"
@@ -792,7 +885,7 @@ export default function MobileAppointmentDetailSheet({
         {isLawn && (
           <button
             type="button"
-            onClick={() => withSavedNote(() => onTreatmentPlan?.({ ...service, notes: note }))}
+            onClick={() => withSavedNote(() => onTreatmentPlan?.(serviceWithNote()))}
             disabled={savingNote}
             className="w-full rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-bold u-focus-ring mt-3 disabled:opacity-50"
             style={{ padding: '13px 20px', fontSize: 16 }}
@@ -835,9 +928,10 @@ export default function MobileAppointmentDetailSheet({
               savingNote={savingNote}
               onTrigger={() => withSavedNote(() => {
                 onClose?.();
-                onMessage?.({ ...service, notes: note });
+                onMessage?.(serviceWithNote());
               })}
             />
+            <CustomerCallAction callAction={callAction} hidden={Boolean(arrivalAlert)} />
             {(() => {
               const state = cardLinkNotice || describeCardRequestState(cardRequestInfo);
               const showSend = adminActions && !cardLinkNotice && canSendCardRequest(cardRequestInfo);
@@ -1092,36 +1186,17 @@ export default function MobileAppointmentDetailSheet({
         {/* Access — the stop's gate and access codes (owner ruling 2026-10-26), with Wrong code and Add gate code. */}
         <ScheduleAccessSection service={service} variant="sheet" actions onChanged={onAccessChanged} />
 
-        {/* Appointment note — editable */}
-        <section className="mt-8">
-          <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
-            Appointment note
-          </div>
-          <ScheduleAppointmentNoteField
-            aria-label="Appointment note"
-            value={note}
-            service={service}
-            onChange={setNote}
-            rows={4}
-            className="w-full bg-white border-hairline border-zinc-300 rounded-sm px-3 py-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900 disabled:opacity-60"
-            style={{ fontSize: 16, resize: 'vertical', minHeight: 96, fontFamily: 'inherit' }}
-            hintStyle={{ fontSize: 13 }}
-          />
-          <div className="flex items-center justify-between mt-2">
-            <span className="text-ink-tertiary" style={{ fontSize: 14 }}>
-              {noteSavedAt ? 'Saved' : noteDirty ? 'Unsaved changes' : ''}
-            </span>
-            <button
-              type="button"
-              onClick={saveAndClose}
-              disabled={savingNote}
-              className="rounded-sm border-0 bg-[#065A8C] hover:bg-[#054A73] text-white font-bold u-focus-ring disabled:opacity-50"
-              style={{ minHeight: 44, padding: '8px 18px', fontSize: 14 }}
-            >
-              {savingNote ? 'Saving' : noteDirty ? 'Save note' : 'Done'}
-            </button>
-          </div>
-        </section>
+        {/* Appointment note — editable only when the caller loaded the stored note (prevents blank-editor overwrites) */}
+        <AppointmentNoteSection
+          service={service}
+          notesEditable={notesEditable}
+          note={note}
+          noteDirty={noteDirty}
+          noteSavedAt={noteSavedAt}
+          savingNote={savingNote}
+          onChange={setNote}
+          onSaveAndClose={saveAndClose}
+        />
 
         {/* Booked on footer */}
         {service.createdAt && (
@@ -1230,9 +1305,12 @@ export default function MobileAppointmentDetailSheet({
             </>
           )}
           <VisitHoldControls
+            key={service.id}
             service={service}
             enabled={visitHold}
             adminActions={adminActions}
+            isStoredVisitGroup={isStoredVisitGroup}
+            onActiveChange={setHoldFlowActive}
             onChanged={async (svc) => {
               if (noteDirty) await saveNote();
               onHoldChanged?.(svc);
@@ -1253,7 +1331,7 @@ export default function MobileAppointmentDetailSheet({
           {adminActions && (
             <button
               type="button"
-              onClick={() => withSavedNote(() => onBookNext?.({ ...service, notes: note }))}
+              onClick={() => withSavedNote(() => onBookNext?.(serviceWithNote()))}
               disabled={savingNote}
               className="w-full rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-bold u-focus-ring disabled:opacity-50"
               style={{ padding: '14px 20px', fontSize: 16 }}
@@ -1287,34 +1365,16 @@ export default function MobileAppointmentDetailSheet({
         />
       )}
 
-      {/* Quick Move sheet — moves this visit (or the rest of the assigned
-          tech's route) for weather or a schedule delay and texts the
-          customer. On commit
-          the appointment leaves the current view, so refresh the board
-          and dismiss this detail sheet. */}
-      {showRainOut && service.id && (
-        <RainOutSheet
-          service={service}
-          allowRouteScope={adminActions}
-          onClose={() => {
-            setShowRainOut(false);
-            if (rainOutCommitted.current) onClose?.();
-          }}
-          onDone={(result) => {
-            if (result?.movedCount > 0) rainOutCommitted.current = true;
-            // Some stops moved — refresh the board regardless.
-            onRescheduled?.(service);
-            // Only dismiss on a clean move; a partial failure, a
-            // moved-but-not-texted result, or a stop moved onto an occupied
-            // slot (advisory overlap) keeps the RainOutSheet open showing
-            // what still needs attention.
-            if (!result?.failedCount && !result?.notTexted && !result?.overlapCount) {
-              setShowRainOut(false);
-              onClose?.();
-            }
-          }}
-        />
-      )}
+      <DetailRainOutOverlay
+        show={showRainOut}
+        service={service}
+        arrivalAlert={arrivalAlert}
+        adminActions={adminActions}
+        committedRef={rainOutCommitted}
+        onDismissRainOut={() => setShowRainOut(false)}
+        onCloseSheet={onClose}
+        onRescheduled={onRescheduled}
+      />
     </div>,
     document.body,
   );

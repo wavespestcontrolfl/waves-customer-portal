@@ -58,7 +58,7 @@ import { rankDiscounts } from '../../lib/catalog-search';
 import ServiceSearchResults from './ServiceSearchResults';
 import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
-import { AskedTimeBoxLegacy } from './DayOnlyPromiseLegacy';
+import { CreateTimePromiseSection, createSaveBlocked, canSubmitWithTimePromise } from './TimePromiseChoice';
 import { askedTimeCreateFields, reminderAnswerFor } from './dayOnlyPromise';
 import { openEstimateLinkNotice, recentOpenEstimates } from './openEstimateLink';
 import { ReminderModalPanel } from './CalendarRemindersStrip';
@@ -2504,6 +2504,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [timeChosen, setTimeChosen] = useState(!requireTimeChoice);
   // The office can mark "Customer asked for this time".
   const [customerAskedTime, setCustomerAskedTime] = useState(false);
+  const [timePromisePicked, setTimePromisePicked] = useState(false);
   const setWindowStart = (value) => { setWindowStartValue(value); setTimeChosen(true); };
   const [techMode, setTechMode] = useState(defaultTechId ? 'choose' : 'auto');
   const [techId, setTechId] = useState(defaultTechId || '');
@@ -5425,7 +5426,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // the guard itself — not just this DOM path to it — is directly
     // testable.
     if (handleSubmitBlockedByDiscountOrPreviewState({ discountSaveBlockedReason, previewConfirming })) return;
-    if (tierCatalogBlocksSave) return;
+    if (createSaveBlocked({ tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked })) return;
     if (!canSubmitAppointments({ ...bookingFields, alreadySubmitting: submitLockRef.current })) return;
     submitLockRef.current = true;
     // Codex review round 1 (PR #4656): the freshness re-check used to live
@@ -5762,8 +5763,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // While the property list is loading a multi-property customer has no
   // resolved address yet — a submit then would omit propertyId and book the
   // primary before the operator was shown the choice.
-  const canSubmit = canSubmitAppointments({ ...bookingFields, alreadySubmitting: saving })
-    && !discountSaveBlockedReason && !previewConfirming && !previewGroupError && !tierCatalogBlocksSave;
+  const canSubmit = canSubmitWithTimePromise({ baseOk: canSubmitAppointments({ ...bookingFields, alreadySubmitting: saving }), discountSaveBlockedReason, previewConfirming, previewGroupError, tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked });
   // One Save books a new caller. With no customer
   // selected and the New customer block open, Save first adds the customer
   // (the same quick-add the Add customer button sends), then books through
@@ -6413,7 +6413,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             <AppointmentStartTime timeChosen={timeChosen} windowStart={windowStart} onChange={setWindowStart} disabled={partialCommitLocked} />
           </div>
           {!newCallerBookMode && timeChosen && (
-            <AskedTimeBoxLegacy id="new-appt-asked-time" checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={partialCommitLocked} colors={D} slot={{ date: apptDate, start: windowStart, timeChosen, reminder24hOn: reminderAnswerFor(bookingReminder24h, selectedCustomer, selectedPropertyId) }} />
+            <CreateTimePromiseSection checked={customerAskedTime} onChange={setCustomerAskedTime} sendSms={sendSms} picked={timePromisePicked} onPicked={() => setTimePromisePicked(true)} disabled={partialCommitLocked} colors={D} slot={{ date: apptDate, start: windowStart, timeChosen, reminder24hOn: reminderAnswerFor(bookingReminder24h, selectedCustomer, selectedPropertyId) }} customer={selectedCustomer} services={services} />
           )}
           {duplicateConflict && (
             <section ref={duplicateConflictRef} aria-label="Existing recurring programs" style={{ padding: 16, marginBottom: 16, border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 14, lineHeight: 1.5 }}>
