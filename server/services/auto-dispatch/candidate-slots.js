@@ -60,6 +60,7 @@ const { allocationKey } = require('../scheduling/visit-capacity');
 const { isHoldStop } = require('../scheduling/travel-gap');
 const {
   MAX_STOPS_PER_SHARED_HOUR,
+  MAX_CONSECUTIVE_SHARED_HOURS,
   sharedArrivalWindowsLive,
   PACK_CLOSE_MIN,
   canShareHour,
@@ -68,6 +69,7 @@ const {
   coVisitSpillsIntoBlock,
   packingPolicyForTech,
   routeFitsSharedHour,
+  annotateStopForTechRole,
 } = require('../scheduling/shared-arrival-windows');
 const dryTime = require('./dry-time');
 const { serviceFamilyTieBreak, combineServiceTypes } = require('./service-category');
@@ -640,36 +642,32 @@ function withRamp(stop, rampExtraMinutes) {
   return { ...stop, ramp_extra_minutes: rampExtraMinutes };
 }
 
-function sharedSlotFits(placement, overlaps, sharedCtx) {
-  if (!sharedCtx || !sharedArrivalWindowsLive() || placement.windows.length !== 1) return false;
-  const { service, geo, cand, dayStopList, home, departureMin, role, shift, rampExtraMinutes = 0 } = sharedCtx;
-  if (!cand?.technician_id || !geo || service?.visit_id != null) return false;
-  if (overlaps.some((o) => isHardConflictRow(o, cand.technician_id))) return false;
+function sharedSlotFit(placement, overlaps, sharedCtx) {
+  if (!sharedCtx || !sharedArrivalWindowsLive() || placement.windows.length !== 1) return null;
+  const { service, geo, cand, dayStopList, home, departureMin, role, shift } = sharedCtx;
+  if (!cand?.technician_id || !geo || service?.visit_id != null) return null;
+  if (overlaps.some((o) => isHardConflictRow(o, cand.technician_id))) return null;
   const w = placement.windows[0];
-  const candidateStop = withRamp({
-    ...service,
-    lat: geo.lat,
-    lng: geo.lng,
-    technician_id: cand.technician_id,
-    window_start: w.start,
-    window_end: w.end,
-    route_order: null,
-  }, rampExtraMinutes);
-  if (!canShareHour(candidateStop)) return false;
+  const ramp = sharedCtx.rampExtraMinutes || 0;
+  const candidateStop = annotateStopForTechRole(withRamp({
+    ...service, lat: geo.lat, lng: geo.lng, technician_id: cand.technician_id, window_start: w.start, window_end: w.end, route_order: null,
+  }, ramp), role);
+  if (!canShareHour(candidateStop)) return null;
   const techStops = (dayStopList || [])
     .filter((s) => s.technician_id != null && String(s.technician_id) === String(cand.technician_id))
-    .map((s) => withRamp(s, rampExtraMinutes));
-  const policy = packingPolicyForTech({ role, shift });
+    .map((s) => annotateStopForTechRole(withRamp(s, ramp), role));
   const verdict = routeFitsSharedHour({
     stops: [...techStops, candidateStop],
     origin: home,
     departureMin,
     blockedIntervals: sharedCtx.blockedIntervals || [],
-    returnByMin: policy.returnByMin,
+    returnByMin: packingPolicyForTech({ role, shift }).returnByMin,
+    maxConsecutiveSharedHours: MAX_CONSECUTIVE_SHARED_HOURS,
+    targetHour: Math.floor(hhmmToMin(w.start) / 60),
     allowEqualHourPermutations: true,
     candidateId: candidateStop.id,
   });
-  return verdict.fits === true;
+  return verdict.fits ? { fits: true, routeOrderIds: buildCoVisitRouteOrderIds(verdict, dayStopList, candidateStop.id) } : null;
 }
 
 function placementEndMin(placement) {
@@ -686,7 +684,7 @@ function latePlacementWithinReturnCutoff(placement, sharedCtx) {
   if (endMin <= cutoffGateStart) return true;
   if (!cand?.technician_id || !geo || service?.visit_id != null || placement.windows.length !== 1) return false;
   const w = placement.windows[0];
-  const candidateStop = withRamp({
+  const candidateStop = annotateStopForTechRole(withRamp({
     ...service,
     lat: geo.lat,
     lng: geo.lng,
@@ -694,10 +692,10 @@ function latePlacementWithinReturnCutoff(placement, sharedCtx) {
     window_start: w.start,
     window_end: w.end,
     route_order: null,
-  }, rampExtraMinutes);
+  }, rampExtraMinutes), role);
   const techStops = (dayStopList || [])
     .filter((s) => s.technician_id != null && String(s.technician_id) === String(cand.technician_id))
-    .map((s) => withRamp(s, rampExtraMinutes));
+    .map((s) => annotateStopForTechRole(withRamp(s, rampExtraMinutes), role));
   const verdict = routeFitsSharedHour({
     stops: [...techStops, candidateStop],
     origin: home,
@@ -784,7 +782,11 @@ function evaluateSlotOccupancy(placement, occupied, sharedCtx = null) {
   if (coVisit && coVisit.fits) {
     return { taken: false, coVisitSameHour: true, routeOrderIds: coVisit.routeOrderIds };
   }
-  return { taken: !sharedSlotFits(placement, overlaps, sharedCtx), coVisitSameHour: false, routeOrderIds: null };
+  const shared = sharedSlotFit(placement, overlaps, sharedCtx);
+  if (shared && shared.fits) {
+    return { taken: false, coVisitSameHour: false, routeOrderIds: shared.routeOrderIds };
+  }
+  return { taken: true, coVisitSameHour: false, routeOrderIds: null };
 }
 
 function slotTaken(placement, occupied, sharedCtx = null) {

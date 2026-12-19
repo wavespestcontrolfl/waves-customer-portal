@@ -268,9 +268,15 @@ function requiresDestinationNearbyPartnerCheck({
   return changesDayOrTech(current, cand);
 }
 
-// A visit that must leave its slot whatever the score says.
+function actionableConflict(current) {
+  return current?.conflict && current.conflict.alertOnly !== true ? current.conflict : null;
+}
+
+// A visit that must leave its slot whatever the score says. An alert-only
+// distance-cap overlap (customer/office-placed or first-night report-only)
+// raises a notice without forcing an automatic move (owner 2026-12-19).
 function mustMove(service, current) {
-  return isUnplacedDueDate(service) || !!(current && current.conflict);
+  return isUnplacedDueDate(service) || Boolean(actionableConflict(current));
 }
 
 const MIN_OPTIONAL_ARRIVAL_MARGIN_MINUTES = 15;
@@ -421,7 +427,7 @@ function candWithPairingFlags(cand, {
 
 function rankCandidates({ service, current, currentScore, scored, threshold, config, recentLeftDates = null }) {
   const forced = mustMove(service, current);
-  const conflict = (current && current.conflict) || null;
+  const conflict = actionableConflict(current);
   const sameDayFirst = Boolean(conflict && conflict.kind === 'overlap');
   const rowCtx = { service, current, currentScore, threshold, config, forced, conflict, recentLeftDates };
   const rows = scored.map((entry, index) => scoreCandidateRow(entry, index, rowCtx));

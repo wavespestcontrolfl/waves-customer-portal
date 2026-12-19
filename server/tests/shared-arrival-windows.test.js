@@ -170,10 +170,19 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         reason: 'missing_coordinates',
       });
 
-      // Second stop ~40 miles away so arrival misses the 10:45 (15-min cushion) deadline
+      // Second stop ~34 miles away fails the 4.0-mile straight-line pair cap immediately
       const farStart = makeStop('s1', '09:00', { lat: 27.4989, lng: -82.5748, est: 60, routeOrder: 1 });
       const farAway = makeStop('s2', '09:00', { lat: 27.0500, lng: -82.3500, est: 35, routeOrder: 2 });
       expect(routeFitsSharedHour({ stops: [farStart, farAway], origin: HQ, departureMin: 8 * 60 })).toMatchObject({
+        fits: false,
+        reason: 'shared_pair_too_far',
+      });
+
+      // Nearby pair (<= 4.0 mi) still fails with arrival_margin_exceeded when an earlier far long job delays arrival past end - 15m
+      const longEarly = makeStop('s0', '08:00', { end: '11:00', lat: 27.0500, lng: -82.3500, est: 180, serviceType: 'Wood Treatment Service', routeOrder: 1 });
+      const lateNearA = makeStop('s1n', '11:00', { lat: 27.5000, lng: -82.5740, est: 60, routeOrder: 2 });
+      const lateNearB = makeStop('s2n', '11:00', { lat: 27.5020, lng: -82.5720, est: 35, routeOrder: 3 });
+      expect(routeFitsSharedHour({ stops: [longEarly, lateNearA, lateNearB], origin: HQ, departureMin: 8 * 60 })).toMatchObject({
         fits: false,
         reason: 'arrival_margin_exceeded',
       });
@@ -456,14 +465,14 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         occupancyProbeEnd: () => '10:00',
       }));
       const mockShared = require('../services/scheduling/shared-arrival-windows');
-      const spy = jest.spyOn(mockShared, 'verifyTechDaySharedHours').mockResolvedValue({ fits: true, sharedHours: [9] });
+      const spy = jest.spyOn(mockShared, 'verifyTechDaySharedHour').mockResolvedValue({ ok: true, reason: null });
       const { _internals: conflictInternals } = require('../services/auto-dispatch/current-conflict');
       const ids = await conflictInternals.overlappingStopIds(a, { db: {} }, new Set(['a']), '2026-12-05');
       expect(ids).toEqual([]);
       expect(spy).toHaveBeenCalledTimes(1);
 
-      // If route verification fails (e.g. 3rd stop or late arrival), overlap IS still returned!
-      spy.mockResolvedValueOnce({ fits: false, reason: 'arrival_margin_exceeded' });
+      // If per-hour Bad Pair verification fails (e.g. 3rd stop or >4.0 mi), overlap IS still returned!
+      spy.mockResolvedValueOnce({ ok: false, reason: 'shared_hour_cap_exceeded' });
       const badIds = await conflictInternals.overlappingStopIds(a, { db: {} }, new Set(['a']), '2026-12-05');
       expect(badIds).toEqual(['b']);
 
@@ -542,11 +551,17 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       expect(chainShared.reason).toBe('moved_stops_overlap');
     });
 
-    it('filterVerifiedDoubleBookedPairs keeps non-verified pairs when simulation is missing', () => {
-      const a = makeStop('a', '09:00');
-      const b = makeStop('b', '09:00');
-      const pairs = [{ ids: ['a', 'b'], minutes: 60 }];
-      expect(filterVerifiedDoubleBookedPairs({ pairs, stops: [a, b], simulation: null })).toEqual(pairs);
+    it('filterVerifiedDoubleBookedPairs uses per-hour Bad Pair rules (keeps >4.0 mi or missing coords, clears nearby pairs)', () => {
+      const a = makeStop('a', '09:00', { lat: 27.4989, lng: -82.5748 });
+      const near = makeStop('b', '09:00', { lat: 27.5100, lng: -82.5650 });
+      const far = makeStop('c', '09:00', { lat: 27.3300, lng: -82.5300 });
+      const noPin = makeStop('d', '09:00', { lat: null, lng: null });
+      const nearPairs = [{ ids: ['a', 'b'], minutes: 60 }];
+      expect(filterVerifiedDoubleBookedPairs({ pairs: nearPairs, stops: [a, near] })).toEqual([]);
+      const farPairs = [{ ids: ['a', 'c'], minutes: 60 }];
+      expect(filterVerifiedDoubleBookedPairs({ pairs: farPairs, stops: [a, far] })).toEqual(farPairs);
+      const noPinPairs = [{ ids: ['a', 'd'], minutes: 60 }];
+      expect(filterVerifiedDoubleBookedPairs({ pairs: noPinPairs, stops: [a, noPin] })).toEqual(noPinPairs);
     });
 
     it('plan-taken-hour keeps route-verified shared hours when gate is ON and hands off when gate is OFF or infeasible', async () => {
@@ -1030,6 +1045,156 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       verifySpy.mockRestore();
       jest.dontMock('../services/scheduling/window-rules');
       jest.dontMock('../services/auto-dispatch/current-conflict');
+    });
+  });
+
+  describe('2026-12-19 overlap & shared-hour rules (4.0-mi cap, per-hour Bad Pair, max 2 consecutive, Adam 33/32)', () => {
+    const sharedWindows = require('../services/scheduling/shared-arrival-windows');
+
+    it('enforces the single 4.0-mile straight-line pair cap (passes 2.92 mi & 3.54 mi, rejects 4.08 mi & 10.29 mi & missing coords)', () => {
+      const {
+        MAX_SHARED_PAIR_STRAIGHT_MILES, sharedPairStraightMiles, sharedPairWithinDistance,
+      } = sharedWindows;
+      expect(MAX_SHARED_PAIR_STRAIGHT_MILES).toBe(4.0);
+      const base = { lat: 27.4989, lng: -82.5748 };
+      const at292 = { lat: 27.4989 + (2.92 / 69.05), lng: -82.5748 };
+      const at354 = { lat: 27.4989 + (3.54 / 69.05), lng: -82.5748 };
+      const at408 = { lat: 27.4989 + (4.08 / 69.05), lng: -82.5748 };
+      const at1029 = { lat: 27.4989 - (10.29 / 69.05), lng: -82.5748 };
+      expect(sharedPairStraightMiles(base, at292)).toBeLessThan(3.0);
+      expect(sharedPairWithinDistance(base, at292)).toBe(true);
+      expect(sharedPairWithinDistance(base, at354)).toBe(true);
+      expect(sharedPairWithinDistance(base, at408)).toBe(false);
+      expect(sharedPairWithinDistance(base, at1029)).toBe(false);
+      expect(sharedPairWithinDistance(base, { lat: null, lng: null })).toBe(false);
+    });
+
+    it('isolates Sun Dec 20 shape per hour in filterVerifiedDoubleBookedPairs: clean 10 AM (2.92 mi) and 5 PM (3.54 mi) clear while 1 PM 3-stop overbook stays flagged', () => {
+      process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+      const stops = [
+        makeStop('am1', '10:00', { lat: 27.4989, lng: -82.5748, est: 35, routeOrder: 1 }),
+        makeStop('am2', '10:00', { lat: 27.4989 + (2.92 / 69.05), lng: -82.5748, est: 30, serviceType: 'Waves Assessment', routeOrder: 2 }),
+        makeStop('pm1', '13:00', { lat: 27.4989, lng: -82.5748, est: 35, routeOrder: 3 }),
+        makeStop('pm2', '13:00', { lat: 27.5000, lng: -82.5740, est: 35, routeOrder: 4 }),
+        makeStop('pm3', '13:00', { lat: 27.5010, lng: -82.5730, est: 35, routeOrder: 5 }),
+        makeStop('ev1', '17:00', { lat: 27.4989, lng: -82.5748, est: 35, serviceType: 'Recurring Lawn Care Service', routeOrder: 6 }),
+        makeStop('ev2', '17:00', { lat: 27.4989 + (3.54 / 69.05), lng: -82.5748, est: 30, serviceType: 'Waves Assessment', routeOrder: 7 }),
+      ];
+      const occ = sharedWindows.checkSharedHourOccupancy(sharedWindows.collapsePhysicalStops(stops));
+      expect(occ.sharedHours).toEqual([10, 17]);
+      expect(occ.invalidHours.get(13)).toBe('shared_hour_cap_exceeded');
+
+      const pairs = [
+        { ids: ['am1', 'am2'], minutes: 60 },
+        { ids: ['pm1', 'pm2'], minutes: 60 },
+        { ids: ['ev1', 'ev2'], minutes: 60 },
+      ];
+      expect(filterVerifiedDoubleBookedPairs({ pairs, stops })).toEqual([{ ids: ['pm1', 'pm2'], minutes: 60 }]);
+    });
+
+    it('keeps distance-cap violations alertOnly on Night 1 and for office/customer-placed stops, while auto-placed stops after Night 1 remain movable', async () => {
+      const { _internals: conflictInternals } = require('../services/auto-dispatch/current-conflict');
+      const { mustMove } = require('../services/auto-dispatch/move-rules');
+      const makeMockDb = (initiatedBy) => () => ({
+        where: () => ({
+          whereNotNull: () => ({
+            orderBy: () => ({
+              first: async () => (initiatedBy ? { initiated_by: initiatedBy } : null),
+            }),
+          }),
+        }),
+      });
+      // First night (2026-12-20 ET) is report-only even for auto_dispatch-placed visits
+      expect(await conflictInternals.isDistanceCapAlertOnly(
+        makeMockDb('auto_dispatch'), { id: 'svc-1' }, new Date('2026-12-20T09:10:00Z'),
+      )).toBe(true);
+      // After Night 1 (2026-12-21 ET): auto_dispatch / day_replan -> NOT alertOnly; office / null -> alertOnly
+      expect(await conflictInternals.isDistanceCapAlertOnly(
+        makeMockDb('auto_dispatch'), { id: 'svc-1' }, new Date('2026-12-21T09:10:00Z'),
+      )).toBe(false);
+      expect(await conflictInternals.isDistanceCapAlertOnly(
+        makeMockDb('day_replan'), { id: 'svc-1' }, new Date('2026-12-21T09:10:00Z'),
+      )).toBe(false);
+      expect(await conflictInternals.isDistanceCapAlertOnly(
+        makeMockDb('admin'), { id: 'svc-1' }, new Date('2026-12-21T09:10:00Z'),
+      )).toBe(true);
+      expect(await conflictInternals.isDistanceCapAlertOnly(
+        makeMockDb(null), { id: 'svc-1' }, new Date('2026-12-21T09:10:00Z'),
+      )).toBe(true);
+      // move-rules mustMove ignores alertOnly overlaps so customer/office stops are never forced off their hour
+      const svc = { id: 'svc-1', window_start: '10:00:00' };
+      expect(mustMove(svc, { conflict: { kind: 'overlap', date: '2026-12-22', with: ['x'], alertOnly: true } })).toBe(false);
+      expect(mustMove(svc, { conflict: { kind: 'overlap', date: '2026-12-22', with: ['x'] } })).toBe(true);
+    });
+
+    it('enforces max 2 consecutive automatic shared hours in routeFitsSharedHour', () => {
+      const { MAX_CONSECUTIVE_SHARED_HOURS, exceedsConsecutiveSharedHours } = sharedWindows;
+      expect(MAX_CONSECUTIVE_SHARED_HOURS).toBe(2);
+      expect(exceedsConsecutiveSharedHours([9, 10], 2, 10)).toBe(false);
+      expect(exceedsConsecutiveSharedHours([9, 10, 12, 13], 2, 13)).toBe(false);
+      expect(exceedsConsecutiveSharedHours([9, 10, 11], 2, 11)).toBe(true);
+
+      const s = [
+        makeStop('a1', '09:00', { lat: 27.4989, lng: -82.5748, est: 25, routeOrder: 1 }),
+        makeStop('a2', '09:00', { lat: 27.4995, lng: -82.5745, est: 25, routeOrder: 2 }),
+        makeStop('b1', '10:00', { lat: 27.5000, lng: -82.5740, est: 25, routeOrder: 3 }),
+        makeStop('b2', '10:00', { lat: 27.5005, lng: -82.5735, est: 25, routeOrder: 4 }),
+        makeStop('c1', '11:00', { lat: 27.5010, lng: -82.5730, est: 25, routeOrder: 5 }),
+        makeStop('c2', '11:00', { lat: 27.5015, lng: -82.5725, est: 25, routeOrder: 6 }),
+      ];
+      expect(routeFitsSharedHour({
+        stops: s, origin: HQ, departureMin: 8 * 60, maxConsecutiveSharedHours: 2, targetHour: 11,
+      })).toMatchObject({ fits: false, reason: 'consecutive_shared_hours_exceeded' });
+    });
+
+    it('uses Adam 33m pest / 32m lawn for admin role while keeping hired techs at 25m/20m + ramp', () => {
+      process.env.GATE_SCHEDULING_CAPACITY = 'plan';
+      const { plannedWorkMinutes } = require('../services/scheduling/planning-minutes');
+      const { findProjectedLateStops, annotateStopForTechRole } = sharedWindows;
+
+      const pest = { service_type: 'Quarterly Pest Control Service', is_recurring: true, estimated_duration_minutes: 60 };
+      const lawn = { service_type: 'Recurring Lawn Care Service', is_recurring: true, estimated_duration_minutes: 60 };
+      expect(plannedWorkMinutes(pest)).toBe(25);
+      expect(plannedWorkMinutes(lawn)).toBe(20);
+      expect(plannedWorkMinutes(annotateStopForTechRole(pest, 'admin'))).toBe(33);
+      expect(plannedWorkMinutes(annotateStopForTechRole(lawn, 'admin'))).toBe(32);
+      expect(plannedWorkMinutes(annotateStopForTechRole(pest, 'technician'))).toBe(25);
+      expect(plannedWorkMinutes(annotateStopForTechRole(lawn, 'technician'))).toBe(20);
+
+      // Tight 10-stop stacked day (5 shared hours): hired tech (25m) stays on time, admin (33m) projects late
+      const packedDay = Array.from({ length: 10 }, (_, i) => makeStop(`d${i}`, `${String(8 + Math.floor(i / 2)).padStart(2, '0')}:00`, {
+        lat: 27.4989 + i * 0.015, lng: -82.5748 + i * 0.015, est: 60, routeOrder: i + 1,
+        serviceType: 'Quarterly Pest Control Service',
+      }));
+      const adminLate = findProjectedLateStops(packedDay, { origin: HQ, departureMin: 8 * 60, role: 'admin' });
+      const techLate = findProjectedLateStops(packedDay, { origin: HQ, departureMin: 8 * 60, role: 'technician' });
+      expect(adminLate.length).toBeGreaterThan(0);
+      expect(techLate.length).toBe(0);
+    });
+
+    it('persists routeOrderIds from candidate-slots evaluateSlotOccupancy when a shared-hour move fits', () => {
+      process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+      const a = makeStop('a', '09:00', { lat: 27.4989, lng: -82.5748, est: 35, routeOrder: 1 });
+      const b = makeStop('b', '11:00', { lat: 27.5010, lng: -82.5720, est: 35, routeOrder: 2 });
+      const placement = { windows: [{ start: '09:00', end: '10:00' }] };
+      const occupied = [{
+        id: 'a', technician_id: 'tech-1', customer_id: 'cust-a', startMin: 540, endMin: 600,
+        visit_id: null, reservation_expires_at: null, _interview: false,
+      }];
+      const occ = candidateSlots.evaluateSlotOccupancy(placement, occupied, {
+        service: b,
+        geo: { lat: b.lat, lng: b.lng },
+        cand: { technician_id: 'tech-1', date: '2026-12-22', start_time: '09:00', end_time: '10:00' },
+        dayStopList: [a],
+        home: HQ,
+        departureMin: 8 * 60,
+        role: 'technician',
+        shift: null,
+      });
+      expect(occ.taken).toBe(false);
+      expect(Array.isArray(occ.routeOrderIds)).toBe(true);
+      expect(occ.routeOrderIds).toHaveLength(2);
+      expect(new Set(occ.routeOrderIds)).toEqual(new Set(['a', '__candidate__']));
     });
   });
 });
