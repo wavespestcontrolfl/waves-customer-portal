@@ -27,6 +27,7 @@ import { stopDirectionsHref } from '../../lib/directionsHref';
 import { interleaveMobileRows } from './inlineReminders';
 import { RouteReminderRow } from './InlineReminderCard';
 import { customerMessageHref } from './customerMessageHref';
+import './phoneSchedule.css';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -163,10 +164,13 @@ function DriveLine({ service, statusById }) {
     : 'the arrival window';
   return (
     <div
-      className={'flex items-center u-nums font-bold border-b border-hairline ' + 'border-zinc-200 ' + (late ? 'bg-alert-bg text-alert-fg' : 'bg-zinc-50 text-ink-tertiary')}
-      style={{ fontSize: 14, padding: '5px 14px 5px 22px', gap: 8 }}
+      data-drive-line="true"
+      data-drive-late={late ? 'true' : undefined}
+      className={
+        'phone-drive-line flex items-center justify-center text-center text-14 u-nums font-medium ' +
+        (late ? 'bg-alert-bg text-alert-fg' : 'text-ink-secondary')
+      }
     >
-      <span aria-hidden style={{ width: 2, height: 14, borderRadius: 1, background: 'currentColor', opacity: late ? 1 : 0.4, flexShrink: 0 }} />
       <span className="min-w-0">
         {service.driveFromPrevMin} min drive{from}
         {late && ` · ${lateLabel(service.driveLateMin)} past ${missed}`}
