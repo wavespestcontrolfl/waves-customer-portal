@@ -291,4 +291,110 @@ postgres('no-show-detector email join index plan & parity (PostgreSQL)', () => {
     expect(plan).toContain(groupedVisitIdx);
     expect(plan).not.toContain('Seq Scan on email_messages');
   });
+
+  test('series_moves predicate guards malformed/non-string rows and uses messaging_audit_series_move_idx', async () => {
+    const customerId = randomUUID();
+    await db('customers').insert({
+      id: customerId, first_name: 'Series', last_name: 'Plan', phone: '+19415550188',
+    });
+    const mkVisit = async () => {
+      const id = randomUUID();
+      await db('scheduled_services').insert({
+        id, customer_id: customerId, service_type: 'General Pest', scheduled_date: '2026-12-20', status: 'confirmed',
+      });
+      return id;
+    };
+    const vAnchor = await mkVisit();
+    const vMatch = await mkVisit();
+    const vNumeric = await mkVisit();
+    const sentAt = new Date('2026-12-19T14:00:00.000Z');
+    const now = new Date('2026-12-20T12:00:00.000Z');
+
+    const insertMove = async (rowsPayload) => {
+      const moveId = randomUUID();
+      await db('series_moves').insert({
+        id: moveId,
+        customer_id: customerId,
+        anchor_service_id: vAnchor,
+        source_surface: 'test',
+        initiated_by: 'admin',
+        original_date: '2026-12-20',
+        new_date: '2026-12-21',
+        delta_days: 1,
+        customer_notified: true,
+        status: 'committed',
+        rows: db.raw('?::jsonb', [JSON.stringify(rowsPayload)]),
+        result: db.raw("'{}'::jsonb"),
+      });
+      await db('messaging_audit_log').insert({
+        id: randomUUID(),
+        customer_id: customerId,
+        to_hash: `hash-${moveId}`,
+        to_last4: '0188',
+        body_hash: `body-${moveId}`,
+        channel: 'sms',
+        audience: 'customer',
+        purpose: 'appointment',
+        sent_at: sentAt,
+        provider_message_id: `SM${moveId.replaceAll('-', '')}`,
+        metadata: { original_message_type: 'reschedule_series_confirmation', series_move_id: moveId },
+      });
+      return moveId;
+    };
+
+    const validMoveId = await insertMove([{ id: vMatch }]);
+    await insertMove({ id: vMatch }); // JSON object, not array
+    await insertMove(null); // JSON null
+    await insertMove([{ id: 12345 }]); // numeric id, not string
+    await insertMove([[{ id: vMatch }]]); // nested array, not top-level element
+
+    // Seed filler messaging_audit_log rows so planner uses messaging_audit_series_move_idx
+    const fillerAudit = Array.from({ length: 400 }, (_, i) => ({
+      id: randomUUID(),
+      customer_id: customerId,
+      to_hash: `filler-hash-${i}`,
+      to_last4: '0188',
+      body_hash: `filler-body-${i}`,
+      channel: 'sms',
+      audience: 'customer',
+      purpose: 'appointment',
+      sent_at: sentAt,
+      provider_message_id: `SMfiller${i}${randomUUID().replaceAll('-', '').slice(0, 16)}`,
+      metadata: { original_message_type: 'appointment_reminder_24h' },
+    }));
+    await db('messaging_audit_log').insert(fillerAudit);
+    await db.raw('ANALYZE series_moves');
+    await db.raw('ANALYZE messaging_audit_log');
+
+    const captured = [];
+    const onQuery = (q) => captured.push({ sql: q.sql, bindings: q.bindings });
+    db.on('query', onQuery);
+    let events;
+    try {
+      events = await loadPromiseEvents(db, [vMatch, vNumeric], { now });
+    } finally {
+      db.off('query', onQuery);
+    }
+
+    const seriesEvents = events.filter((e) => e.source === 'series_move');
+    expect(seriesEvents.map((e) => `${e.source_id}:${e.visit_id}`)).toEqual([`${validMoveId}:${vMatch}`]);
+
+    const seriesQuery = captured.find((q) => q.sql.includes('reschedule_series_confirmation'));
+    expect(seriesQuery).toBeDefined();
+    // Prove numeric JSON id (12345) is excluded even when '12345' is passed as a text candidate.
+    const numericCheckBindings = seriesQuery.bindings.map((b) => (Array.isArray(b) ? ['12345'] : b));
+    const numericRows = (await db.raw(seriesQuery.sql.replace(/\$\d+/g, '?'), numericCheckBindings)).rows;
+    expect(numericRows).toEqual([]);
+    const { rows: auditIndexes } = await db.raw(`
+      SELECT indexname, indexdef FROM pg_indexes
+      WHERE schemaname = ? AND tablename = 'messaging_audit_log'
+    `, [schema]);
+    const seriesIdx = auditIndexes.find((r) => /series_move_id/.test(r.indexdef));
+    expect(seriesIdx).toBeDefined();
+
+    const plan = (await db.raw(`EXPLAIN ${seriesQuery.sql.replace(/\$\d+/g, '?')}`, seriesQuery.bindings))
+      .rows.map((r) => r['QUERY PLAN']).join('\n');
+    expect(plan).toContain(seriesIdx.indexname);
+    expect(plan).not.toContain('Seq Scan on messaging_audit_log');
+  });
 });
