@@ -77,8 +77,8 @@ async function readDailyRings(conn, technicianId, today) {
   const shiftRows = await conn('time_entries').where({ technician_id: technicianId, entry_type: 'shift' }).whereNot({ status: 'voided' })
     .where(function todayOrActive() { this.where({ status: 'active' }).orWhereRaw(`${STAFF_WORK_DATE_SQL} = ?::date`, [today]); }).select('id', 'status', 'clock_out');
   const { clockStatus, pausedAt, pausedAtMs } = resolveClockState(shiftRows);
-  const arrival = await readArrivalOnTime(technicianId, { from: today, to: today }, {}, conn);
-  const closeout = await readCloseoutInTwoHours(technicianId, { from: today, to: today }, conn);
+  const arrival = await readArrivalOnTime(technicianId, { from: today, to: today }, { cutoffAt: pausedAt }, conn);
+  const closeout = await readCloseoutInTwoHours(technicianId, { from: today, to: today }, conn, { cutoffAt: pausedAt });
   const stops = summarizeRouteStops(stopRows, pausedAtMs);
   const route = { done: stops.completed, target: stops.eligible, pct: ringPct(stops.completed, stops.eligible), cancelledExemptCount: stops.cancelledExempt };
   const quality = buildQualityRing(arrival);
@@ -102,29 +102,32 @@ async function readWeeklyPaceSummary(conn, technicianId, today) {
     const pacePct = summary.configured && summary.barCents > 0 ? Math.min(200, Math.round((summary.creditedCents * 100) / summary.barCents)) : null;
     const shiftsWorked = toInt(summary.shifts);
     // Price privacy lock (owner rulings Nov 4 / Dec 18): broad pace & shift counts only, never dollar bars or stop revenue.
-    return {
-      weekStart: summary.weekStart, weekEnd: summary.weekEnd,
-      configured: Boolean(summary.configured && !summary.recordedNoProductionShare),
-      barType: summary.barType || null, shiftsWorked, barShifts: toInt(summary.barShifts),
-      fourDayBarProtected: summary.barType === 'per_shift' && shiftsWorked > MAX_PER_SHIFT_BAR_SHIFTS,
-      pacePct, paceBand: paceBandOf(summary, pacePct),
-      aboveBar: Boolean(summary.configured && summary.barCents > 0 && summary.creditedCents > summary.barCents),
-    };
-  } catch (err) {
-    if (err instanceof PayrollError) return fallback;
-    throw err;
-  }
+    return { weekStart: summary.weekStart, weekEnd: summary.weekEnd, configured: Boolean(summary.configured && !summary.recordedNoProductionShare), barType: summary.barType || null, shiftsWorked, barShifts: toInt(summary.barShifts), fourDayBarProtected: summary.barType === 'per_shift' && shiftsWorked > MAX_PER_SHIFT_BAR_SHIFTS, pacePct, paceBand: paceBandOf(summary, pacePct), aboveBar: Boolean(summary.configured && summary.barCents > 0 && summary.creditedCents > summary.barCents) };
+  } catch (err) { if (err instanceof PayrollError) return fallback; throw err; }
 }
 
 function formatFinalizedCheck(row) {
   if (!row) return null;
-  return {
-    weekStart: row.week_start, payDate: row.pay_date,
-    grossCents: Number(row.gross_cents) || 0, regularPayCents: Number(row.regular_pay_cents) || 0,
-    overtimePayCents: Number(row.overtime_pay_cents) || 0, commissionCents: Number(row.commission_cents) || 0,
-    reviewBonusCents: Number(row.review_bonus_cents) || 0, productionShareCents: Number(row.production_share_cents) || 0,
-    techRewardsCents: Number(row.tech_rewards_cents) || 0, netCents: Number(row.net_cents) || 0,
-  };
+  return { weekStart: row.week_start, payDate: row.pay_date, grossCents: Number(row.gross_cents) || 0, regularPayCents: Number(row.regular_pay_cents) || 0, overtimePayCents: Number(row.overtime_pay_cents) || 0, commissionCents: Number(row.commission_cents) || 0, reviewBonusCents: Number(row.review_bonus_cents) || 0, productionShareCents: Number(row.production_share_cents) || 0, techRewardsCents: Number(row.tech_rewards_cents) || 0, netCents: Number(row.net_cents) || 0 };
+}
+
+function classifyCommissionSettlements(entries, paidByEntry) {
+  const newestFirst = [...entries].sort((a, b) => (a.payment_on === b.payment_on ? (String(a.id) < String(b.id) ? -1 : 1) : (a.payment_on < b.payment_on ? 1 : -1)));
+  const totalEarned = newestFirst.reduce((sum, e) => sum + (Number(e.commission_cents) || 0), 0);
+  let totalPaid = 0;
+  for (const cents of paidByEntry.values()) totalPaid += cents;
+  let due = Math.max(0, totalEarned - totalPaid);
+  return newestFirst.map((e) => {
+    const commCents = Number(e.commission_cents) || 0;
+    const refundCountedCents = Number(e.refund_counted_cents) || 0;
+    const paidCents = paidByEntry.get(String(e.id).toLowerCase()) || 0;
+    const remaining = Math.max(0, commCents - paidCents);
+    const openCents = Math.min(remaining, due);
+    due -= openCents;
+    const offsetSettledCents = remaining - openCents;
+    const status = commCents === 0 && refundCountedCents > 0 ? 'refunded' : (openCents > 0 ? 'open' : (offsetSettledCents > 0 ? 'offset_settled' : 'paid'));
+    return { id: e.id, paymentOn: e.payment_on, acceptedOn: e.accepted_on, planLabel: CATEGORY_LABELS[String(e.service_category || '').toLowerCase()] || 'Sold plan', rateBps: Number(e.rate_bps) || 1000, countedCents: Number(e.counted_cents) || 0, commissionCents: commCents, refundCountedCents, paidCents, openCents, offsetSettledCents, status };
+  });
 }
 
 async function readFridayPayProof(conn, technicianId, today, clockStatus) {
@@ -132,26 +135,16 @@ async function readFridayPayProof(conn, technicianId, today, clockStatus) {
     .where({ 'c.technician_id': technicianId, 'c.status': 'finalized', 'r.status': 'finalized' }).where('c.pay_date', '<=', today)
     .orderBy([{ column: 'c.pay_date', order: 'desc' }, { column: 'c.week_start', order: 'desc' }])
     .first(conn.raw("to_char(c.week_start, 'YYYY-MM-DD') as week_start"), conn.raw("to_char(c.pay_date, 'YYYY-MM-DD') as pay_date"), 'c.gross_cents', 'c.regular_pay_cents', 'c.overtime_pay_cents', 'c.commission_cents', 'c.review_bonus_cents', 'c.production_share_cents', 'c.tech_rewards_cents', 'c.net_cents');
-  // Own sold-plan commission proof only: zero customers table join, actual payroll rate (commission_sales.rate_bps).
+  // Own sold-plan commission proof: zero customers join, authoritative payroll rate & refund-offset settlement mirror of desiredLines.
   const entries = await conn('commission_entries as n').join('commission_sales as s', 's.id', 'n.sale_id').leftJoin('commission_plan_events as pe', 'pe.sale_id', 's.id')
     .where({ 's.technician_id': technicianId, 'n.technician_id': technicianId }).where('n.payment_on', '<=', today)
-    .orderBy([{ column: 'n.payment_on', order: 'desc' }, { column: 'n.id', order: 'desc' }]).limit(10)
     .select('n.id', conn.raw("to_char(n.payment_on, 'YYYY-MM-DD') as payment_on"), conn.raw("to_char(s.accepted_on, 'YYYY-MM-DD') as accepted_on"), 's.rate_bps', 'pe.service_category', 'n.counted_cents', 'n.commission_cents', 'n.refund_counted_cents');
   const entryIds = entries.map((e) => String(e.id).toLowerCase());
   const paidRows = entryIds.length ? await conn('payroll_pay_lines').where({ technician_id: technicianId, source_type: COMMISSION_SOURCE_TYPE, status: 'paid' })
     .whereRaw("lower(split_part(source_id, ':', 1)) = ANY(?::text[])", [entryIds])
     .select(conn.raw("lower(split_part(source_id, ':', 1)) as entry_id"), conn.raw('SUM(amount_cents)::bigint as paid_cents')).groupByRaw("lower(split_part(source_id, ':', 1))") : [];
   const paidMap = new Map(paidRows.map((r) => [r.entry_id, Number(r.paid_cents) || 0]));
-  return {
-    routeOpen: clockStatus === 'clocked_in', latestCheck: formatFinalizedCheck(latestCheck),
-    ownSoldPlanLines: entries.map((e) => {
-      const paidCents = paidMap.get(String(e.id).toLowerCase()) || 0;
-      const commCents = Number(e.commission_cents) || 0;
-      const refundCountedCents = Number(e.refund_counted_cents) || 0;
-      const status = commCents === 0 && refundCountedCents > 0 ? 'refunded' : (paidCents >= commCents && commCents > 0 ? 'paid' : 'open');
-      return { id: e.id, paymentOn: e.payment_on, acceptedOn: e.accepted_on, planLabel: CATEGORY_LABELS[String(e.service_category || '').toLowerCase()] || 'Sold plan', rateBps: Number(e.rate_bps) || 1000, countedCents: Number(e.counted_cents) || 0, commissionCents: commCents, refundCountedCents, status };
-    }),
-  };
+  return { routeOpen: clockStatus === 'clocked_in', latestCheck: formatFinalizedCheck(latestCheck), ownSoldPlanLines: classifyCommissionSettlements(entries, paidMap).slice(0, 10) };
 }
 
 async function readLeanV3Snapshot(conn, technicianId, { today, asOfDate, isCurrentMonth = true, priorMonthScore, isNewHireGrace = false, currentMonthScore }) {
@@ -163,29 +156,16 @@ async function readLeanV3Snapshot(conn, technicianId, { today, asOfDate, isCurre
   const rateArgs = { effectivePlans90d: ladder.effectivePlans90d, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: priorMonthScore, isNewHireGrace, asOfDate: effectiveAsOf };
   const liveRate = resolveEffectiveCommissionRateForSale(rateArgs);
   const previewRate = resolveCommissionRateBps(rateArgs);
-  return {
-    dailyRings, weeklyPace, fridayPay,
-    salesLadder: {
-      ...ladder, hasLadderEvents: (ladder.activePlans90d + ladder.earlyCancels90d + ladder.exemptCancels90d) > 0,
-      effectiveRateBps: liveRate.rateBps, effectiveCappedBy: liveRate.cappedBy, previewRateBps: previewRate.rateBps,
-      pilotActive: previewRate.cappedBy !== 'pilot_ended', qualityGateMinScore: QUALITY_GATE_MIN_SCORE,
-      qualityGateMet: !previewRate.qualityFloorApplied, currentMonthScore: currentMonthScore ?? null,
-    },
-  };
+  return { dailyRings, weeklyPace, fridayPay, salesLadder: { ...ladder, hasLadderEvents: (ladder.activePlans90d + ladder.earlyCancels90d + ladder.exemptCancels90d) > 0, effectiveRateBps: liveRate.rateBps, effectiveCappedBy: liveRate.cappedBy, previewRateBps: previewRate.rateBps, pilotActive: previewRate.cappedBy !== 'pilot_ended', qualityGateMinScore: QUALITY_GATE_MIN_SCORE, qualityGateMet: !previewRate.qualityFloorApplied, currentMonthScore: currentMonthScore ?? null } };
 }
 
 async function readLeanV3ForScoreboard(conn, technicianId, { targetMonth, currentMonth, today, monthlyRaw, getMonth }) {
   const isCurrentMonth = targetMonth === currentMonth;
   const priorMonthRaw = await getMonth(v2Calc.previousYearMonth(targetMonth));
-  return readLeanV3Snapshot(conn, technicianId, {
-    today, asOfDate: isCurrentMonth ? today : v2Calc.monthWindow(targetMonth).to, isCurrentMonth,
-    priorMonthScore: priorMonthRaw.complete ? priorMonthRaw.score : null,
-    isNewHireGrace: priorMonthRaw.status === 'pre_hire',
-    currentMonthScore: monthlyRaw.complete ? monthlyRaw.score : null,
-  });
+  return readLeanV3Snapshot(conn, technicianId, { today, asOfDate: isCurrentMonth ? today : v2Calc.monthWindow(targetMonth).to, isCurrentMonth, priorMonthScore: priorMonthRaw.complete ? priorMonthRaw.score : null, isNewHireGrace: priorMonthRaw.status === 'pre_hire', currentMonthScore: monthlyRaw.complete ? monthlyRaw.score : null });
 }
 
 module.exports = {
   readLeanV3Snapshot, readLeanV3ForScoreboard, readDailyRings, readWeeklyPaceSummary, readFridayPayProof,
-  __private: { summarizeRouteStops, resolveClockState, paceBandOf, buildQualityRing, buildCareRing },
+  __private: { summarizeRouteStops, resolveClockState, paceBandOf, buildQualityRing, buildCareRing, classifyCommissionSettlements },
 };

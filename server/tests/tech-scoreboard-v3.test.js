@@ -11,12 +11,16 @@ jest.mock('../services/dynamic-sales-ladder', () => ({
   ...jest.requireActual('../services/dynamic-sales-ladder'),
   readTechnicianLadderSnapshot: jest.fn(),
 }));
+jest.mock('../services/completion-record-invariants', () => ({
+  ...jest.requireActual('../services/completion-record-invariants'),
+  deliveryEvidenceForRecords: jest.fn(),
+}));
 
 const { readWeekShareSummary } = require('../services/production-share');
 const pushNotifications = require('../services/push-notifications');
 const {
   readWeeklyPaceSummary,
-  __private: { summarizeRouteStops, resolveClockState, buildQualityRing, buildCareRing },
+  __private: { summarizeRouteStops, resolveClockState, buildQualityRing, buildCareRing, classifyCommissionSettlements },
 } = require('../services/tech-scoreboard-v3-daily');
 const {
   MAX_SCOREBOARD_PUSHES_PER_DAY,
@@ -81,6 +85,50 @@ describe('Lean Scoreboard v3 daily rings & price-privacy pace', () => {
     const weekly = await readWeeklyPaceSummary({}, TECH_ID, '2027-07-16');
     expect(weekly).toMatchObject({ barType: 'weekly', shiftsWorked: 2, barShifts: 1, fourDayBarProtected: false, pacePct: 50 });
   });
+
+  test('classifyCommissionSettlements mirrors desiredLines refund offsets (never leaves offset-settled entries stuck Open)', () => {
+    // Prior sale $10 paid then fully refunded ($0 earned, $10 paid); new sale $15 earned gets $5 paid + $10 offset -> settled!
+    const lines = classifyCommissionSettlements([
+      { id: 'e-old', payment_on: '2027-07-01', accepted_on: '2027-06-20', rate_bps: 1000, service_category: 'pest', counted_cents: 0, commission_cents: 0, refund_counted_cents: 10000 },
+      { id: 'e-new', payment_on: '2027-07-14', accepted_on: '2027-07-10', rate_bps: 1000, service_category: 'mosquito', counted_cents: 15000, commission_cents: 1500, refund_counted_cents: 0 },
+    ], new Map([['e-old', 1000], ['e-new', 500]]));
+    expect(lines[0]).toMatchObject({ id: 'e-new', paidCents: 500, openCents: 0, offsetSettledCents: 1000, status: 'offset_settled' });
+    expect(lines[1]).toMatchObject({ id: 'e-old', status: 'refunded' });
+  });
+
+  test('clock-out cutoff freezes arrival (Quality) and closeout (Reports) readers against post-clock-out updates', async () => {
+    const { readArrivalOnTime } = require('../services/tech-scorecard-arrival');
+    const { readCloseoutInTwoHours } = require('../services/tech-scorecard-closeout');
+    const cutoff = '2027-07-16T20:00:00Z';
+    const arrivalConn = {
+      raw: jest.fn(async () => ({
+        rows: [
+          {
+            id: 'a1', scheduled_date: '2027-07-16', window_start: '09:00', route_order: 1,
+            completed_at: '2027-07-16T14:00:00Z', updated_at: '2027-07-16T14:00:00Z',
+            gps_arrived_at: '2027-07-16T13:30:00Z', arrived_at: null,
+          },
+          {
+            id: 'a2', scheduled_date: '2027-07-16', window_start: '15:00', route_order: 2,
+            completed_at: '2027-07-16T21:15:00Z', updated_at: '2027-07-16T21:15:00Z',
+            gps_arrived_at: '2027-07-16T21:00:00Z', arrived_at: null,
+          },
+        ],
+      })),
+    };
+    const frozenArrival = await readArrivalOnTime(TECH_ID, { from: '2027-07-16', to: '2027-07-16' }, { cutoffAt: cutoff }, arrivalConn);
+    expect(frozenArrival).toMatchObject({ measuredStops: 1, onTimeStops: 1 });
+
+    // Closeout: record 1 delivered after clock-out (20:30Z) must NOT count as on-time at 20:00Z cutoff; record 2 completed after clock-out is excluded
+    const { deliveryEvidenceForRecords } = require('../services/completion-record-invariants');
+    deliveryEvidenceForRecords.mockResolvedValueOnce(new Map([
+      ['r1', { exempt: false, completedAt: new Date('2027-07-16T19:00:00Z'), sendTimes: [new Date('2027-07-16T20:30:00Z')], deliveredIntervals: [], confirmedWithoutTime: false }],
+      ['r2', { exempt: false, completedAt: new Date('2027-07-16T20:20:00Z'), sendTimes: [new Date('2027-07-16T20:25:00Z')], deliveredIntervals: [], confirmedWithoutTime: false }],
+    ]));
+    const closeoutConn = { raw: jest.fn(async () => ({ rows: [{ id: 'r1', created_at: '2027-07-16T19:00:00Z' }, { id: 'r2', created_at: '2027-07-16T20:20:00Z' }] })) };
+    const frozenCloseout = await readCloseoutInTwoHours(TECH_ID, { from: '2027-07-16', to: '2027-07-16' }, closeoutConn, { cutoffAt: cutoff });
+    expect(frozenCloseout).toMatchObject({ owed: 1, onTime: 0 });
+  });
 });
 
 describe('Lean Scoreboard v3 parked-push guard & Thu/Fri recaps', () => {
@@ -108,7 +156,15 @@ describe('Lean Scoreboard v3 parked-push guard & Thu/Fri recaps', () => {
   function makePushConn({ clockedIn = true, driving = false, todayPushCount = 0, insertRows = [{ id: 'notif-1' }] } = {}) {
     const query = (table) => {
       if (table === 'time_entries') return { where: () => ({ first: async () => (clockedIn ? { id: 'shift-1' } : null) }) };
-      if (table === 'scheduled_services') return { where: () => ({ first: async () => (driving ? { id: 'stop-1' } : null) }) };
+      if (table === 'scheduled_services') {
+        return {
+          where: (cond) => {
+            // Driving guard must NOT restrict to today's scheduled_date (prior-date active en_route trips count as driving too)
+            expect(cond).toEqual({ technician_id: TECH_ID, status: 'en_route' });
+            return { first: async () => (driving ? { id: 'stop-1' } : null) };
+          },
+        };
+      }
       if (table === 'tech_notifications') {
         return {
           where: () => ({ where: () => ({ whereRaw: () => ({ count: () => ({ first: async () => ({ n: todayPushCount }) }) }) }) }),

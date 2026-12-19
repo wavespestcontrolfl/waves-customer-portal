@@ -50,7 +50,8 @@ function buildFridayPayRecap(scoreboard) {
 
 async function readTechPushState(trx, technicianId, today) {
   const shift = await trx('time_entries').where({ technician_id: technicianId, entry_type: 'shift', status: 'active' }).first('id');
-  const driving = await trx('scheduled_services').where({ technician_id: technicianId, scheduled_date: today, status: 'en_route' }).first('id');
+  // Check any active en_route visit regardless of scheduled_date (prior-date overdue trips count as driving too).
+  const driving = await trx('scheduled_services').where({ technician_id: technicianId, status: 'en_route' }).first('id');
   const sentCount = await trx('tech_notifications').where({ technician_id: technicianId }).where('type', 'like', `${SCOREBOARD_NOTIFICATION_PREFIX}%`)
     .whereRaw(`(created_at AT TIME ZONE '${STAFF_TIME_ZONE}')::date = ?::date`, [today]).count({ n: '*' }).first();
   return { clockedIn: Boolean(shift), driving: Boolean(driving), todayPushCount: Number(sentCount?.n) || 0 };
@@ -72,15 +73,9 @@ async function sendScoreboardPushIfAllowed(technicianId, notice, { dedupeKey, no
     return inserted.length ? { sent: true, reason: null, notificationId: inserted[0]?.id || inserted[0] } : { sent: false, reason: 'already_sent' };
   });
   if (!claimed.sent) return claimed;
-  // Recheck shift & driving right before each device handoff and mark ephemeral so offline devices drop stale pushes.
-  const beforeHandoff = async () => {
-    if (!gateOn()) return false;
-    const live = await readTechPushState(conn, technicianId, today);
-    return live.clockedIn && !live.driving;
-  };
-  await push.sendToAdminUser(technicianId, {
-    title: notice.title, body: notice.body, url: notice.url || SCOREBOARD_URL, tag: key, priority: 'low', ephemeral: true,
-  }, { beforeHandoff }).catch((err) => logger.warn(`[scoreboard-v3-push] push failed (${err.code || err.name || 'err'})`));
+  const beforeHandoff = async () => { if (!gateOn()) return false; const live = await readTechPushState(conn, technicianId, today); return live.clockedIn && !live.driving; };
+  await push.sendToAdminUser(technicianId, { title: notice.title, body: notice.body, url: notice.url || SCOREBOARD_URL, tag: key, priority: 'low', ephemeral: true }, { beforeHandoff })
+    .catch((err) => logger.warn(`[scoreboard-v3-push] push failed (${err.code || err.name || 'err'})`));
   return claimed;
 }
 

@@ -10,6 +10,7 @@ import { centsToDollars, dayLabel } from '../payroll/payrollFormat';
 const MINI_RADIUS = 22;
 const MINI_CIRC = 2 * Math.PI * MINI_RADIUS;
 const PACE_LABELS = { above_bar: 'Above bar', on_pace: 'On pace', building: 'Building week', off_shift: 'No shifts yet', not_configured: 'Pace not set' };
+const PROOF_STATUS = { paid: 'Paid', offset_settled: 'Offset settled', refunded: 'Refund offset' };
 const LADDER_RUNGS = [
   { key: 'starter', label: 'Starter', range: '0–4', rate: '10%' },
   { key: 'builder', label: 'Builder', range: '5–11', rate: '13%' },
@@ -55,10 +56,7 @@ export function DailyRingsStrip({ dailyRings }) {
   const badge = clockBadgeLabel(dailyRings);
   return <Card className="grid gap-3 p-4" aria-label="Today's daily rings">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <h3 className="m-0 text-ui-title font-medium">Today&apos;s rings</h3>
-        <p className="m-0 text-ui-caption text-ink-secondary">{dailyRings.pausedAtClockOut ? 'Paused at clock-out — off-duty time is yours.' : 'Route stops, on-time arrival quality, and 2-hour reports.'}</p>
-      </div>
+      <div><h3 className="m-0 text-ui-title font-medium">Today&apos;s rings</h3><p className="m-0 text-ui-caption text-ink-secondary">{dailyRings.pausedAtClockOut ? 'Paused at clock-out — off-duty time is yours.' : 'Route stops, on-time arrival quality, and 2-hour reports.'}</p></div>
       <Badge tone={badge.tone}>{badge.label}</Badge>
     </div>
     <ThreeRingsRow dailyRings={dailyRings} />
@@ -72,33 +70,25 @@ export function WeeklyPaceCard({ weeklyPace }) {
   const barWords = weeklyPace.barType === 'weekly' ? 'weekly bar' : `${weeklyPace.barShifts}-shift bar`;
   return <Card className="grid gap-3 p-4" aria-label="Planned-week pace">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <h3 className="m-0 text-ui-title font-medium">Planned-week pace</h3>
-        <p className="m-0 text-ui-caption text-ink-secondary">
-          {weeklyPace.weekStart && weeklyPace.weekEnd ? `${dayLabel(weeklyPace.weekStart)} – ${dayLabel(weeklyPace.weekEnd)}` : 'Current pay week'}
-          {weeklyPace.configured ? ` · ${weeklyPace.shiftsWorked} ${weeklyPace.shiftsWorked === 1 ? 'shift' : 'shifts'} worked (${barWords})` : ''}
-        </p>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {weeklyPace.fourDayBarProtected && <Badge tone="strong">4-shift bar protected</Badge>}
-        <Badge tone={weeklyPace.aboveBar ? 'strong' : 'neutral'}>{label}</Badge>
-      </div>
+      <div><h3 className="m-0 text-ui-title font-medium">Planned-week pace</h3><p className="m-0 text-ui-caption text-ink-secondary">
+        {weeklyPace.weekStart && weeklyPace.weekEnd ? `${dayLabel(weeklyPace.weekStart)} – ${dayLabel(weeklyPace.weekEnd)}` : 'Current pay week'}
+        {weeklyPace.configured ? ` · ${weeklyPace.shiftsWorked} ${weeklyPace.shiftsWorked === 1 ? 'shift' : 'shifts'} worked (${barWords})` : ''}
+      </p></div>
+      <div className="flex flex-wrap items-center gap-2">{weeklyPace.fourDayBarProtected && <Badge tone="strong">4-shift bar protected</Badge>}<Badge tone={weeklyPace.aboveBar ? 'strong' : 'neutral'}>{label}</Badge></div>
     </div>
     {weeklyPace.configured ? <div className="grid gap-1.5">
-      <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-200" role="progressbar" aria-label="Weekly pace progress" aria-valuenow={fillPct} aria-valuemin={0} aria-valuemax={100}>
-        <div className="h-full rounded-full bg-zinc-900" style={{ width: `${fillPct}%` }} />
-      </div>
+      <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-200" role="progressbar" aria-label="Weekly pace progress" aria-valuenow={fillPct} aria-valuemin={0} aria-valuemax={100}><div className="h-full rounded-full bg-zinc-900" style={{ width: `${fillPct}%` }} /></div>
       <p className="m-0 text-ui-caption text-ink-secondary">{weeklyPace.pacePct != null ? `${weeklyPace.pacePct}% of weekly pace bar.` : 'Pace updates as shifts complete.'} Broad pace only — final route share settles on Friday payroll.</p>
     </div> : <p className="m-0 text-ui-caption text-ink-secondary">Weekly route pace appears once route-share settings are active on your profile.</p>}
   </Card>;
 }
 
-function ladderBadgeText(salesLadder) {
-  const effective = fmtRate(salesLadder.effectiveRateBps);
-  if (!salesLadder.gateEnabled) return `Shadow preview · ${effective} live`;
-  if (salesLadder.pilotActive === false) return `Pilot ended · ${effective} flat`;
-  if (salesLadder.qualityGateMet === false) return `Quality floor · ${effective}`;
-  return `Pilot active · ${salesLadder.tierLabel} ${effective}`;
+function ladderBadgeText(s) {
+  const effective = fmtRate(s.effectiveRateBps);
+  if (!s.gateEnabled) return `Shadow preview · ${effective} live`;
+  if (s.pilotActive === false) return `Pilot ended · ${effective} flat`;
+  if (s.qualityGateMet === false) return `Quality floor · ${effective}`;
+  return `Pilot active · ${s.tierLabel} ${effective}`;
 }
 
 function ladderSummaryLine(s) {
@@ -136,13 +126,7 @@ export function SalesLadderCard({ salesLadder }) {
   </Card>;
 }
 
-function PayMetric({ label, value, note }) {
-  return <div className="grid gap-0.5">
-    <span className="text-ui-caption text-ink-secondary">{label}</span>
-    <span className="text-ui-title font-medium">{value}</span>
-    <span className="text-ui-caption text-ink-secondary">{note}</span>
-  </div>;
-}
+const PayMetric = ({ label, value, note }) => <div className="grid gap-0.5"><span className="text-ui-caption text-ink-secondary">{label}</span><span className="text-ui-title font-medium">{value}</span><span className="text-ui-caption text-ink-secondary">{note}</span></div>;
 
 export function FridayPayCard({ fridayPay }) {
   if (!fridayPay) return null;
@@ -150,10 +134,7 @@ export function FridayPayCard({ fridayPay }) {
   const lines = fridayPay.ownSoldPlanLines || [];
   return <Card className="grid gap-3 p-4" aria-label="Paid-to-the-Cent Friday">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <h3 className="m-0 text-ui-title font-medium">Paid-to-the-Cent Friday</h3>
-        <p className="m-0 text-ui-caption text-ink-secondary">{fridayPay.routeOpen ? 'Route open — today finalizes after route close and Friday payroll.' : 'Your latest finalized paycheck and commission proof for plans you sold.'}</p>
-      </div>
+      <div><h3 className="m-0 text-ui-title font-medium">Paid-to-the-Cent Friday</h3><p className="m-0 text-ui-caption text-ink-secondary">{fridayPay.routeOpen ? 'Route open — today finalizes after route close and Friday payroll.' : 'Your latest finalized paycheck and commission proof for plans you sold.'}</p></div>
       {check && <Badge tone="strong">Payday {dayLabel(check.payDate)}</Badge>}
     </div>
     {check ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -169,21 +150,19 @@ export function FridayPayCard({ fridayPay }) {
         <TBody>{lines.map((line) => <TR key={line.id}>
           <TD>{dayLabel(line.paymentOn)}</TD><TD>{line.planLabel}</TD><TD nums align="right">{fmtRate(line.rateBps)}</TD>
           <TD nums align="right">{centsToDollars(line.countedCents)}</TD><TD nums align="right">{centsToDollars(line.commissionCents)}</TD>
-          <TD><Badge tone={line.status === 'paid' ? 'strong' : 'neutral'}>{line.status === 'paid' ? 'Paid' : (line.status === 'refunded' ? 'Refund offset' : 'Open')}</Badge></TD>
+          <TD><Badge tone={line.status === 'paid' || line.status === 'offset_settled' ? 'strong' : 'neutral'}>{PROOF_STATUS[line.status] || 'Open'}</Badge></TD>
         </TR>)}</TBody>
       </Table>
     </div>}
   </Card>;
 }
 
-function winCardLadderPill(salesLadder) {
-  if (!salesLadder) return null;
-  if (!salesLadder.gateEnabled && salesLadder.hasLadderEvents === false) return 'Origination 10% · Sales ladder preview';
-  const live = fmtRate(salesLadder.effectiveRateBps);
-  const tail = salesLadder.plansToNextTier > 0 ? ` · ${salesLadder.plansToNextTier} to ${salesLadder.nextTierLabel}` : '';
-  return salesLadder.gateEnabled
-    ? `${salesLadder.tierLabel} ${live} · ${salesLadder.effectivePlans90d} plans (90d)${tail}`
-    : `${live} live (${salesLadder.tierLabel} preview) · ${salesLadder.effectivePlans90d} plans (90d)${tail}`;
+function winCardLadderPill(s) {
+  if (!s) return null;
+  if (!s.gateEnabled && s.hasLadderEvents === false) return 'Origination 10% · Sales ladder preview';
+  const live = fmtRate(s.effectiveRateBps);
+  const tail = s.plansToNextTier > 0 ? ` · ${s.plansToNextTier} to ${s.nextTierLabel}` : '';
+  return s.gateEnabled ? `${s.tierLabel} ${live} · ${s.effectivePlans90d} plans (90d)${tail}` : `${live} live (${s.tierLabel} preview) · ${s.effectivePlans90d} plans (90d)${tail}`;
 }
 
 // Compact 3-second Win Card for /admin/today (TechFieldHome). Strict plan-count privacy: zero dollar amounts.

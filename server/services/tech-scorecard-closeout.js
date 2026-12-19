@@ -106,12 +106,26 @@ function scoreCloseoutRate(onTimeCount, owedCount) {
   return Number(divideRoundHalfUp(10000n * 100n * onTimeBig, BigInt(CLOSEOUT_FULL_PCT) * owedBig)) / 100;
 }
 
+function evaluateCloseoutRow(row, found, cutoffMs) {
+  const completedMs = (found.completedAt || new Date(row.created_at)).getTime();
+  if (cutoffMs != null && completedMs > cutoffMs) return 'skip';
+  const deadline = completedMs + CLOSEOUT_ON_TIME_MS;
+  const end = cutoffMs != null ? Math.min(deadline, cutoffMs) : deadline;
+  const start = completedMs - CLOSEOUT_SLACK_MS;
+  const eligible = found.sendTimes.map((at) => at.getTime()).filter((ms) => ms >= start && (cutoffMs == null || ms <= cutoffMs));
+  const intervals = found.deliveredIntervals.filter((i) => cutoffMs == null || i.from.getTime() <= cutoffMs).map((i) => classifyInterval(i, start, end));
+  if (eligible.some((ms) => ms <= end) || intervals.includes('inside')) return 'on_time';
+  return found.confirmedWithoutTime || intervals.includes('overlap') ? 'ambiguous' : 'late';
+}
+
 /**
  * Read-only DB reader: scores 2-hour closeout compliance for `technicianId` in `{ from, to }`.
  */
-async function readCloseoutInTwoHours(rawTechnicianId, window, conn = db) {
+async function readCloseoutInTwoHours(rawTechnicianId, window, conn = db, opts = {}) {
   const technicianId = requireTechnician(rawTechnicianId);
   const { from, to } = requireWindow(window);
+  const cutoffRaw = opts?.cutoffAt ? Date.parse(opts.cutoffAt) : NaN;
+  const cutoffMs = Number.isFinite(cutoffRaw) ? cutoffRaw : null;
   const { rows } = await conn.raw(CLOSEOUT_COHORT_SQL, [technicianId, from, to]);
   if (!rows.length) {
     return { technicianId, window: { from, to }, status: 'low_volume', score: null, onTime: 0, owed: 0 };
@@ -124,26 +138,14 @@ async function readCloseoutInTwoHours(rawTechnicianId, window, conn = db) {
   for (const row of rows) {
     const found = evidence.get(String(row.id).toLowerCase());
     if (!found || found.exempt) continue;
+    const verdict = evaluateCloseoutRow(row, found, cutoffMs);
+    if (verdict === 'skip') continue;
     owed += 1;
-    const completedMs = (found.completedAt || new Date(row.created_at)).getTime();
-    const deadline = completedMs + CLOSEOUT_ON_TIME_MS;
-    const windowStart = completedMs - CLOSEOUT_SLACK_MS;
-    const eligible = found.sendTimes.map((at) => at.getTime()).filter((ms) => ms >= windowStart);
-    const intervals = found.deliveredIntervals.map((i) => classifyInterval(i, windowStart, deadline));
-
-    if (eligible.some((ms) => ms <= deadline) || intervals.includes('inside')) {
+    if (verdict === 'on_time') {
       onTime += 1;
-    } else if (found.confirmedWithoutTime || intervals.includes('overlap')) {
+    } else if (verdict === 'ambiguous') {
       logger.warn('[tech-scorecard-closeout] returned owner_missing due to unreadable/ambiguous delivery timing');
-      return {
-        technicianId,
-        window: { from, to },
-        status: 'owner_missing',
-        reason: 'ambiguous_delivery_timing',
-        score: null,
-        onTime,
-        owed,
-      };
+      return { technicianId, window: { from, to }, status: 'owner_missing', reason: 'ambiguous_delivery_timing', score: null, onTime, owed };
     }
   }
 
