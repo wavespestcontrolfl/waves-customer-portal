@@ -1,31 +1,15 @@
 /**
  * <ContractsPage> — top-level "Contracts" surface at /admin/contracts.
  *
- * Consolidates what used to be two sibling nav items — "Documents"
- * (the reusable template library) and "Doc Requests" (the queue of
- * documents sent to customers for signature/acknowledgment) — into one
- * section with two tabs. Both halves run on the same backend pipeline
- * (document_templates -> customer_contracts), so they belong together:
- * Templates = author & send, Requests = track & follow up.
- *
- * Per-tab URL state via ?tab=<templates|requests>. Default = templates.
- *
- * Each child page keeps its own AdminCommandHeader (with its own actions
- * and level-2 filter tabs — categories for Templates, statuses for
- * Requests). This page renders only the slim top-level tab switch above
- * them, so there's no second sticky header to collide with the child's.
- *
- * Legacy /admin/documents and /admin/document-requests routes still work
- * (App.jsx redirects) so existing bookmarks land on the right tab.
- *
- * Tier 1 V2 styling.
+ * Slim 2-tab switcher (Templates | Requests) with zero redundant mobile header
+ * chrome (AdminLayoutV2's app bar already titles the screen "Contracts").
+ * Legacy /admin/documents and /admin/document-requests routes redirect here.
  */
-import React, { Suspense, useState } from "react";
+import React, { Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useSearchParams } from "react-router-dom";
 import { FileClock, FileText } from "lucide-react";
-import { UiSurface } from "../../components/ui";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { UiSurface, cn } from "../../components/ui";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 
 const DocumentTemplatesPage = lazyPanel(() => import("./DocumentTemplatesPage"));
@@ -46,37 +30,39 @@ export default function ContractsPage() {
   useRenderedTabBeacon("/admin/contracts", tab, [searchParams]);
 
   const setTab = (key) => {
-    // Re-clicking the active section renders nothing new — skip the URL
-    // churn (and the usage beacon it would re-fire).
     if (key === tab) return;
     const next = new URLSearchParams(searchParams);
     next.set("tab", key);
     setSearchParams(next, { replace: true });
   };
 
-  const [secondary, setSecondary] = useState(null);
-
   return (
     <UiSurface density="comfortable" className="mx-auto min-w-0 max-w-[1500px] text-ui-body">
-      {/* One header card: Templates / Requests on the first row; the active
-          tab page hands its category/status filters + actions up for the
-          second row instead of stacking a second header. */}
-      <AdminCommandHeader hideSectionPicker
-        variant="workspace"
-        title="Contracts"
-        icon={FileText}
-        sections={TABS}
-        activeKey={tab}
-        onSectionChange={setTab}
-        ariaLabel="Contracts section"
-        navGridClassName="grid-cols-2"
-        actions={secondary?.actions}
-        secondarySections={secondary?.sections || []}
-        secondaryActiveKey={secondary?.activeKey}
-        onSecondaryChange={secondary?.onChange}
-        secondaryAriaLabel={secondary?.ariaLabel}
-        secondaryNavGridClassName={secondary?.navGridClassName}
-      />
+      <h1 className="sr-only">Contracts</h1>
+
+      <nav
+        aria-label="Contracts section"
+        className="ui-workspace-nav mb-3 grid grid-cols-2 gap-1 border-hairline p-1"
+      >
+        {TABS.map(({ key, label, Icon }) => {
+          const active = key === tab;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "ui-workspace-nav-action inline-flex min-h-[44px] items-center justify-center gap-2 border-hairline border-transparent px-3 text-ui-body font-medium u-focus-ring",
+                !active && "hover:bg-white/70 hover:text-zinc-900",
+              )}
+            >
+              <Icon size={16} strokeWidth={1.8} aria-hidden />
+              {label}
+            </button>
+          );
+        })}
+      </nav>
 
       <Suspense
         fallback={
@@ -84,9 +70,9 @@ export default function ContractsPage() {
         }
       >
         {tab === "requests" ? (
-          <DocumentRequestsPage embedded onSecondaryNav={setSecondary} />
+          <DocumentRequestsPage embedded />
         ) : (
-          <DocumentTemplatesPage embedded onSecondaryNav={setSecondary} />
+          <DocumentTemplatesPage embedded />
         )}
       </Suspense>
     </UiSurface>
