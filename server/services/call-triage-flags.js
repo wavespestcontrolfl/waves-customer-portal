@@ -354,7 +354,7 @@ function isAiCallerRelayOpts(extraction, opts = {}) {
   if (opts.aiCallerRelay === true) return true;
   if (opts.aiCallerRelay === false) return false;
   if (!opts.transcript) return false;
-  return detectAiCallerRelay({ transcript: opts.transcript, v2Extraction: extraction }).detected;
+  return detectAiCallerRelay({ transcript: opts.transcript, v2Extraction: extraction, callDirection: opts.callDirection }).detected;
 }
 
 function shouldFlagUnauthorizedCaller(extraction, opts, aiCallerRelay) {
@@ -3182,7 +3182,7 @@ function streetCompareKey(s) {
  * still confirms it before anyone drives there.
  * Pure: no side effects. The caller mutates `extracted` and persists the reasons.
  */
-function deriveCallReviewBridge({ addressValidation, extracted = {}, v2TriageFlags = [], callerRelationship = null, addressRecovery = null, v2Extraction = null, realtorBuyerBooking, contactPhone, aiCallerRelay, transcript } = {}) {
+function deriveCallReviewBridge({ addressValidation, extracted = {}, v2TriageFlags = [], callerRelationship = null, addressRecovery = null, v2Extraction = null, realtorBuyerBooking, contactPhone, aiCallerRelay, transcript, callDirection } = {}) {
   const av = addressValidation || null;
   const status = av && av.status ? av.status : null;
   const hadStreet = !!String(extracted.address_line1 || '').trim();
@@ -3267,7 +3267,7 @@ function deriveCallReviewBridge({ addressValidation, extracted = {}, v2TriageFla
   // v2Extraction is optional (older callers keep today's behavior) — the one
   // live call site (call-recording-processor.js) passes the full V2
   // extraction so the predicate can see service_request/scheduling.
-  const aiCallerRelayBridge = isAiCallerRelayOpts(v2Extraction, { aiCallerRelay, transcript });
+  const aiCallerRelayBridge = isAiCallerRelayOpts(v2Extraction, { aiCallerRelay, transcript, callDirection });
   if (bridgeUnauthorizedNeeded(flags, callerRelationship, v2Extraction, { realtorBuyerBooking, contactPhone }, aiCallerRelayBridge)) {
     needsConfirmation.push('caller_not_authorized');
   }

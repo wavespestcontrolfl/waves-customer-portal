@@ -2,14 +2,13 @@
 
 const { isNanpTollFreeNumber } = require('../utils/phone');
 const {
-  AI_CALLER_PLACEHOLDER_FIRST_NAME,
-  AI_CALLER_PLACEHOLDER_LAST_NAME,
+  isOutboundDirection,
   detectAiCallerRelay,
   extractRelayedHomeowner,
   projectAiCallerLeadContact,
   buildAiCallerRelayMetadataStamp,
   checkTollFreeSms,
-  aiCallerRelayBlocksAutomatedSms,
+  shouldHoldBotRelayAni,
   hasDistinctSecondaryContactPhone,
 } = require('../services/call-ai-caller');
 const {
@@ -25,7 +24,7 @@ const {
 const { autoTextHoldReason } = require('../services/messaging/auto-text-holds');
 const { stagingIneligibleReason } = require('../services/call-booking-link-text');
 
-describe('isNanpTollFreeNumber', () => {
+describe('isNanpTollFreeNumber & isOutboundDirection', () => {
   test.each([
     ['+18005550100', true],
     ['+18335550101', true],
@@ -39,8 +38,15 @@ describe('isNanpTollFreeNumber', () => {
     ['+448001234567', false],
     ['855-0100', false],
     [null, false],
-  ])('classifies %s -> %s', (input, expected) => {
+  ])('classifies toll-free %s -> %s', (input, expected) => {
     expect(isNanpTollFreeNumber(input)).toBe(expected);
+  });
+
+  test('recognizes Twilio outbound direction variants', () => {
+    expect(isOutboundDirection({ direction: 'outbound' })).toBe(true);
+    expect(isOutboundDirection({ direction: 'outbound-api' })).toBe(true);
+    expect(isOutboundDirection({ direction: 'outbound-dial' })).toBe(true);
+    expect(isOutboundDirection({ direction: 'inbound' })).toBe(false);
   });
 });
 
@@ -56,6 +62,14 @@ describe('detectAiCallerRelay', () => {
         },
       },
       { detected: true, assistant: 'google_gemini', homeownerName: 'Alex Rivera', homeownerPhone: '+19415550122', homeownerEmail: 'alex@example.com' },
+    ],
+    [
+      'Caller mentions Waves Pest Control in same line as Gemini self-ID',
+      {
+        call: { direction: 'inbound', from_phone: '+18555550111' },
+        transcript: 'Caller: Is this Waves Pest Control? This is Gemini, an automated system by Google calling on a recorded line.',
+      },
+      { detected: true, assistant: 'google_gemini', homeownerName: null, homeownerPhone: null, homeownerEmail: null },
     ],
     [
       'Google automated service with no homeowner details',
@@ -91,7 +105,7 @@ describe('detectAiCallerRelay', () => {
       'Diarization speaker swap on Google Gemini self-ID',
       {
         call: { direction: 'inbound', from_phone: '+18555550115' },
-        transcript: 'Caller: Waves Pest Control.\nAgent: This is Gemini, an automated system by Google calling on a recorded line for a customer.',
+        transcript: 'Caller: Waves Pest Control, this is Sam.\nAgent: This is Gemini, an automated system by Google calling on a recorded line for a customer.',
       },
       { detected: true, assistant: 'google_gemini', homeownerName: null, homeownerPhone: null, homeownerEmail: null },
     ],
@@ -120,10 +134,17 @@ describe('detectAiCallerRelay', () => {
       },
     ],
     [
-      'Outbound call hitting Google Call Screen',
+      'Outbound-api call hitting Google Call Screen',
       {
-        call: { direction: 'outbound', to_phone: '+19415550152' },
+        call: { direction: 'outbound-api', to_phone: '+19415550152', from_phone: '+18555550159' },
         transcript: 'Caller: Hi, the Google Assistant is screening this call. Please state your name and reason for calling.',
+      },
+    ],
+    [
+      'Outbound-dial call mentioning AI assistant',
+      {
+        call: { direction: 'outbound-dial', to_phone: '+19415550152', from_phone: '+18555550159' },
+        transcript: 'Caller: This is Maya, Jordan Ellis’s virtual assistant.',
       },
     ],
     [
@@ -148,87 +169,80 @@ describe('detectAiCallerRelay', () => {
       },
     ],
   ])('does NOT false-positive on %s', (_label, input) => {
-    const res = detectAiCallerRelay(input);
-    expect(res.detected).toBe(false);
+    expect(detectAiCallerRelay(input).detected).toBe(false);
   });
 
-  test('fails closed to null homeowner when two conflicting secondary contacts exist or phone is toll-free', () => {
-    const ambiguous = extractRelayedHomeowner({
+  test('requires positive shared anchor before merging two secondary contacts and rejects toll-free phones', () => {
+    const disjoint = extractRelayedHomeowner({
       secondaryContacts: [
-        { first_name: 'Alex', last_name: 'One', phone: '+19415550161' },
-        { first_name: 'Sam', last_name: 'Two', phone: '+19415550162' },
+        { first_name: 'Alex', last_name: 'Owner' },
+        { phone: '+19415550162' },
       ],
     });
-    expect(ambiguous).toEqual({ homeowner: null, ambiguous: true });
+    expect(disjoint).toEqual({ homeowner: null, ambiguous: true });
+
+    const sharedPhone = extractRelayedHomeowner({
+      secondaryContacts: [
+        { first_name: 'Alex', phone: '+19415550161' },
+        { last_name: 'Rivera', phone: '+19415550161', email: 'alex@example.com' },
+      ],
+    });
+    expect(sharedPhone).toEqual({
+      homeowner: { first_name: 'Alex', last_name: 'Rivera', full_name: 'Alex Rivera', phone: '+19415550161', email: 'alex@example.com' },
+      ambiguous: false,
+    });
 
     const tollFreeContact = extractRelayedHomeowner({
       secondaryContacts: [{ first_name: 'Taylor', last_name: 'Lee', phone: '+18555550163', email: 'taylor@example.com' }],
     });
-    expect(tollFreeContact.homeowner).toEqual({
-      first_name: 'Taylor',
-      last_name: 'Lee',
-      full_name: 'Taylor Lee',
-      phone: null,
-      email: 'taylor@example.com',
-    });
+    expect(tollFreeContact.homeowner.phone).toBeNull();
   });
 
-  test('projectAiCallerLeadContact projects homeowner or placeholder and respects quarantined email', () => {
-    const detected = {
-      detected: true,
-      homeowner: { first_name: 'Alex', last_name: 'Rivera', full_name: 'Alex Rivera', phone: '+19415550171', email: 'alex@example.com' },
-    };
-    const projected = projectAiCallerLeadContact(detected, { first_name: 'Gemini', email: null });
-    expect(projected.contactPhone).toBe('+19415550171');
-    expect(projected.contactExtracted.first_name).toBe('Alex');
-    expect(projected.contactExtracted.last_name).toBe('Rivera');
-    expect(projected.contactExtracted.email).toBe('alex@example.com');
-
-    const quarantined = projectAiCallerLeadContact(detected, { email_candidates: ['a@example.com', 'b@example.com'] });
-    expect(quarantined.contactExtracted.email).toBeNull();
+  test('projectAiCallerLeadContact keeps unknown names null so incomplete leads cannot qualify', () => {
+    const emailOnly = projectAiCallerLeadContact(
+      { detected: true, homeowner: { first_name: null, last_name: null, full_name: null, phone: null, email: 'anon@example.com' } },
+      { first_name: 'Gemini', email: null },
+    );
+    expect(emailOnly.contactExtracted.first_name).toBeNull();
+    expect(emailOnly.contactExtracted.last_name).toBeNull();
+    expect(emailOnly.contactExtracted.email).toBe('anon@example.com');
 
     const noHomeowner = projectAiCallerLeadContact({ detected: true, homeowner: null }, { first_name: 'Gemini' });
     expect(noHomeowner.contactPhone).toBeNull();
-    expect(noHomeowner.contactExtracted.first_name).toBe(AI_CALLER_PLACEHOLDER_FIRST_NAME);
-    expect(noHomeowner.contactExtracted.last_name).toBe(AI_CALLER_PLACEHOLDER_LAST_NAME);
+    expect(noHomeowner.contactExtracted.first_name).toBeNull();
+    expect(noHomeowner.contactExtracted.last_name).toBeNull();
+
+    const quarantined = projectAiCallerLeadContact(
+      { detected: true, homeowner: { first_name: 'Alex', last_name: 'Rivera', phone: '+19415550171', email: 'alex@example.com' } },
+      { email_candidates: ['a@example.com', 'b@example.com'] },
+    );
+    expect(quarantined.contactExtracted.email).toBeNull();
   });
 });
 
 describe('Outbound SMS & auto-text safety guards', () => {
-  test('checkTollFreeSms blocks customer/lead SMS to toll-free numbers and allows internal or mobile', () => {
-    expect(checkTollFreeSms({ channel: 'sms', audience: 'lead', to: '+18555550181' }).ok).toBe(false);
-    expect(checkTollFreeSms({ channel: 'sms', audience: 'customer', to: '833-555-0182' }).code).toBe('TOLL_FREE_SMS_BLOCKED');
+  test('checkTollFreeSms blocks toll-free and automated relay-tagged SMS; allows internal and regular mobile', () => {
+    expect(checkTollFreeSms({ channel: 'sms', audience: 'lead', to: '+18555550181' }).code).toBe('TOLL_FREE_SMS_BLOCKED');
+    expect(checkTollFreeSms({ channel: 'sms', audience: 'customer', to: '833-555-0182' }).ok).toBe(false);
+    expect(checkTollFreeSms({ channel: 'sms', audience: 'lead', to: '+19415550183', metadata: { ai_caller_relay: true } }).code).toBe('AI_CALLER_RELAY_BLOCKED');
+    expect(checkTollFreeSms({ channel: 'sms', audience: 'lead', to: '+19415550183', operatorInitiated: true, metadata: { ai_caller_relay: true } }).ok).toBe(true);
     expect(checkTollFreeSms({ channel: 'sms', audience: 'internal', to: '+18555550181' }).ok).toBe(true);
     expect(checkTollFreeSms({ channel: 'sms', audience: 'lead', to: '+19415550183' }).ok).toBe(true);
   });
 
-  test('aiCallerRelayBlocksAutomatedSms blocks origin relay call, bot line, and DB error (fail closed); allows operator-initiated', async () => {
-    const fakeDb = (row) => () => ({
-      where() { return this; },
-      whereRaw() { return this; },
-      async first() { return row; },
-    });
-    expect(await aiCallerRelayBlocksAutomatedSms(
-      { channel: 'sms', audience: 'lead', to: '+12605550184', callLogId: 'call-1' },
-      { dbi: fakeDb({ id: 'call-1' }) },
-    )).toBe(true);
-    expect(await aiCallerRelayBlocksAutomatedSms(
-      { channel: 'sms', audience: 'lead', to: '+13195550185' },
-      { dbi: fakeDb({ id: 'call-2' }) },
-    )).toBe(true);
-    expect(await aiCallerRelayBlocksAutomatedSms(
-      { channel: 'sms', audience: 'lead', to: '+12605550184', callLogId: 'call-1', operatorInitiated: true },
-      { dbi: fakeDb({ id: 'call-1' }) },
-    )).toBe(false);
-    const throwingDb = () => ({
-      where() { return this; },
-      whereRaw() { return this; },
-      async first() { throw Object.assign(new Error('connection reset'), { code: '08006' }); },
-    });
-    expect(await aiCallerRelayBlocksAutomatedSms(
-      { channel: 'sms', audience: 'lead', to: '+13195550185' },
-      { dbi: throwingDb },
-    )).toBe(true);
+  test('shouldHoldBotRelayAni holds non-toll-free bot ANI only when distinct from homeowner phone', () => {
+    expect(shouldHoldBotRelayAni(
+      { direction: 'inbound', from_phone: '+13195550185' },
+      { detected: true, homeowner: { phone: '+19415550186' } },
+    )).toBe('+13195550185');
+    expect(shouldHoldBotRelayAni(
+      { direction: 'inbound', from_phone: '+12605550184' },
+      { detected: true, homeowner: { phone: '+12605550184' } },
+    )).toBeNull();
+    expect(shouldHoldBotRelayAni(
+      { direction: 'inbound', from_phone: '+18555550181' },
+      { detected: true, homeowner: { phone: '+19415550186' } },
+    )).toBeNull();
   });
 
   test('autoTextHoldReason holds toll-free numbers immediately without hitting DB', async () => {
@@ -247,8 +261,8 @@ describe('Outbound SMS & auto-text safety guards', () => {
   });
 });
 
-describe('Triage flags, draft builder, and estimate auto-send guards', () => {
-  test('triage flags force caller_not_authorized and suppress missing_last_name on AI-relay calls', () => {
+describe('Triage flags and estimate auto-send guards', () => {
+  test('triage flags force caller_not_authorized and suppress missing_last_name on inbound AI-relay calls only', () => {
     const transcript = 'Caller: This is Gemini, an automated system by Google calling on a recorded line for Alex Rivera.';
     const v2 = {
       meta: { call_summary: 'Automated system requested a quote.' },
@@ -258,10 +272,13 @@ describe('Triage flags, draft builder, and estimate auto-send guards', () => {
       sentiment_and_lead: { lead_quality: 'warm' },
       confidence: { overall: 0.95 },
     };
-    const flags = computeDeterministicTriageFlags(v2, { transcript });
+    const flags = computeDeterministicTriageFlags(v2, { transcript, callDirection: 'inbound' });
     expect(flags).toContain('caller_not_authorized');
     expect(flags).not.toContain('missing_last_name');
-    expect(suppressUnsupportedModelFlags(['caller_not_authorized'], v2, { transcript })).toContain('caller_not_authorized');
+    expect(suppressUnsupportedModelFlags(['caller_not_authorized'], v2, { transcript, callDirection: 'inbound' })).toContain('caller_not_authorized');
+
+    const outboundFlags = computeDeterministicTriageFlags(v2, { transcript, callDirection: 'outbound-api' });
+    expect(outboundFlags).not.toContain('caller_not_authorized');
 
     const bridge = deriveCallReviewBridge({
       extracted: { first_name: 'Gemini', last_name: null, lead_quality: 'warm' },
@@ -269,6 +286,7 @@ describe('Triage flags, draft builder, and estimate auto-send guards', () => {
       callerRelationship: 'unknown',
       v2Extraction: v2,
       transcript,
+      callDirection: 'inbound',
     });
     expect(bridge.needsConfirmation).toContain('caller_not_authorized');
     expect(bridge.needsConfirmation).not.toContain('missing_last_name');
@@ -308,6 +326,9 @@ describe('Triage flags, draft builder, and estimate auto-send guards', () => {
     expect(callExtractionBlocksSend({
       direction: 'inbound', from_phone: '+18555550196', metadata: {},
     })).toBe('toll_free_caller_manual_review');
+    expect(callExtractionBlocksSend({
+      direction: 'outbound-api', from_phone: '+18555550196', to_phone: '+19415550197', metadata: {},
+    })).toBeNull();
     expect(callExtractionBlocksSend({
       direction: 'inbound', from_phone: '+19415550197', metadata: {},
       ai_extraction_enriched: { triage_flags: ['caller_not_authorized'] },

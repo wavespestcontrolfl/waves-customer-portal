@@ -9,13 +9,13 @@ const { toE164, isValidNanpNumber, isNanpTollFreeNumber, phoneIdentityKey } = re
 const { EMAIL_RE } = require('../utils/workable-lead-signal');
 
 const AI_CALLER_DETECTOR_VERSION = 1;
-const AI_CALLER_PLACEHOLDER_FIRST_NAME = 'AI assistant call';
-const AI_CALLER_PLACEHOLDER_LAST_NAME = '(see transcript)';
 const AI_CALLER_REVIEW_WARNING = 'Relayed by AI assistant — call first to confirm contact before sending';
 const TOLL_FREE_SMS_BLOCK = Object.freeze({ ok: false, code: 'TOLL_FREE_SMS_BLOCKED', reason: 'Toll-free numbers cannot receive customer SMS' });
 const AI_CALLER_RELAY_SMS_BLOCK = Object.freeze({ ok: false, code: 'AI_CALLER_RELAY_BLOCKED', reason: 'Call was placed by an AI assistant relay — automated SMS blocked pending human confirmation' });
 
-const WAVES_SELF_LINE_RE = /\b(?:waves\s+pest\s+control|assistant\s+for\s+waves|automated\s+assistant\s+for\s+waves|recording\s+this\s+call\s+for\s+quality|quality\s+and\s+training|monitoring\s+and\s+training)\b/i;
+// Match only Waves' own self-introductions / quality-recording prompts, never a
+// caller opening with "Is this Waves Pest Control? This is Gemini...".
+const WAVES_SELF_LINE_RE = /\b(?:(?:automated|ai)\s+assistant\s+for\s+waves|assistant\s+for\s+waves\s+pest\s+control|thank\s+you\s+for\s+calling\s+waves\s+pest\s+control|waves\s+pest\s+control,?\s+(?:this\s+is|how\s+(?:can|may)\s+i\s+help)\b|recording\s+this\s+call\s+for\s+quality|quality\s+and\s+training|monitoring\s+and\s+training)\b/i;
 const HOLD_OR_SCREEN_RE = /\b(?:hold\s+for\s+me|wait(?:ing)?\s+on\s+hold\s+for|get\s+(?:the\s+caller|them|him|her)\s+on\s+the\s+line|screen(?:ing)?\s+this\s+call|state\s+your\s+name\s+and\s+reason)\b/i;
 const GOOGLE_GEMINI_RE = /\b(?:this\s+is|i'?m|i\s+am|hi,?\s*i'?m)\s+gemini\b[^.\n]{0,90}\b(?:automated|ai|google|assistant|recorded\s+line|calling\s+(?:with|for|on\s+behalf))\b/i;
 const GOOGLE_AUTOMATED_RE = /\b(?:this\s+is\s+)?an?\s+automated\s+(?:service|system|assistant)\s+(?:from|by)\s+google\b/i;
@@ -29,6 +29,11 @@ const NO_RELAY = Object.freeze({ detected: false, version: AI_CALLER_DETECTOR_VE
 
 const trimOrNull = (v) => String(v == null ? '' : v).trim() || null;
 const normName = (v) => String(v || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+
+function isOutboundDirection(callOrDirection) {
+  const dir = typeof callOrDirection === 'string' ? callOrDirection : callOrDirection?.direction;
+  return String(dir || '').trim().toLowerCase().startsWith('outbound');
+}
 
 function parseJsonObject(value) {
   if (!value) return {};
@@ -119,12 +124,22 @@ function contactsConflict(a, b) {
   return Boolean((af && bf && af !== bf) || (al && bl && al !== bl));
 }
 
+function sharesIdentityAnchor(a, b) {
+  const [ap, bp] = [phoneIdentityKey(a.phone), phoneIdentityKey(b.phone)];
+  if (ap && bp && ap === bp) return true;
+  if (a.email && b.email && a.email === b.email) return true;
+  const [af, bf, al, bl] = [normName(a.first_name), normName(b.first_name), normName(a.last_name), normName(b.last_name)];
+  return Boolean(af && al && af === bf && al === bl);
+}
+
 function extractRelayedHomeowner(opts = {}) {
   const candidates = collectSecondaryCandidates(opts);
   if (!candidates.length) return { homeowner: null, ambiguous: false };
   let merged = { ...candidates[0] };
   for (let i = 1; i < candidates.length; i += 1) {
-    if (contactsConflict(merged, candidates[i])) return { homeowner: null, ambiguous: true };
+    if (contactsConflict(merged, candidates[i]) || !sharesIdentityAnchor(merged, candidates[i])) {
+      return { homeowner: null, ambiguous: true };
+    }
     merged = {
       first_name: merged.first_name || candidates[i].first_name || null,
       last_name: merged.last_name || candidates[i].last_name || null,
@@ -189,10 +204,10 @@ function resolveTranscriptText(opts) {
 }
 
 function detectAiCallerRelay(opts = {}) {
-  const { call, usePersisted } = opts;
+  const { call, usePersisted, callDirection } = opts;
   const persisted = usePersisted ? readPersistedAiCallerRelay(call) : null;
   if (persisted && typeof persisted.detected === 'boolean') return hydratePersistedDetection(persisted);
-  if (String(call?.direction || '').toLowerCase() === 'outbound') return { ...NO_RELAY };
+  if (isOutboundDirection(callDirection || call)) return { ...NO_RELAY };
   const rawTranscript = resolveTranscriptText(opts);
   if (!rawTranscript) return { ...NO_RELAY };
   const { callerText, allNonWavesText } = splitTranscriptTurns(rawTranscript);
@@ -229,35 +244,37 @@ function isCallAiCallerRelay(call, opts = {}) {
 
 function isCallCallerPhoneTollFree(call) {
   if (!call) return false;
-  const outbound = String(call.direction || '').toLowerCase() === 'outbound';
-  return isNanpTollFreeNumber(outbound ? call.to_phone : call.from_phone);
+  return isNanpTollFreeNumber(isOutboundDirection(call) ? call.to_phone : call.from_phone);
 }
 
+// Keep unknown names null (never fake placeholder text) so leadContactCompleteness
+// and Google Ads conversion reporting never treat an incomplete relay lead as qualified.
 function projectAiCallerLeadContact(detection, extracted = {}) {
   if (!detection?.detected) return { contactExtracted: extracted, contactPhone: null, projected: false };
   const hw = detection.homeowner;
-  const hasAny = Boolean(hw && Object.values(hw).some(Boolean));
-  if (!hasAny) {
+  if (!hw || !Object.values(hw).some(Boolean)) {
     return {
       projected: true,
       contactPhone: null,
-      contactExtracted: { ...extracted, first_name: AI_CALLER_PLACEHOLDER_FIRST_NAME, last_name: AI_CALLER_PLACEHOLDER_LAST_NAME, email: null },
+      contactExtracted: { ...extracted, first_name: null, last_name: null, email: null },
     };
   }
   const emailQuarantined = Array.isArray(extracted?.email_candidates) && extracted.email_candidates.length >= 2;
-  const firstName = hw.first_name || AI_CALLER_PLACEHOLDER_FIRST_NAME;
-  const lastName = hw.last_name || (hw.first_name ? null : AI_CALLER_PLACEHOLDER_LAST_NAME);
   return {
     projected: true,
     contactPhone: trimOrNull(hw.phone),
-    contactExtracted: { ...extracted, first_name: firstName, last_name: lastName, email: emailQuarantined ? null : trimOrNull(hw.email) },
+    contactExtracted: {
+      ...extracted,
+      first_name: trimOrNull(hw.first_name),
+      last_name: trimOrNull(hw.last_name),
+      email: emailQuarantined ? null : trimOrNull(hw.email),
+    },
   };
 }
 
 function callLegPhoneKey(call) {
   if (!call) return null;
-  const outbound = String(call.direction || '').toLowerCase() === 'outbound';
-  return phoneIdentityKey(outbound ? (call.to_phone || call.from_phone) : (call.from_phone || call.to_phone));
+  return phoneIdentityKey(isOutboundDirection(call) ? (call.to_phone || call.from_phone) : (call.from_phone || call.to_phone));
 }
 
 function hasDistinctSecondaryContactPhone(extractions, call = null) {
@@ -282,68 +299,30 @@ function aiCallerOrThirdPartyAutoSendBlock(callRow, v1, v2, isExplicitlyNonOwner
   return null;
 }
 
-function checkTollFreeSms(input) {
-  if (!input || input.channel !== 'sms' || ['internal', 'admin', 'tech'].includes(input.audience)) return { ok: true };
-  return isNanpTollFreeNumber(input.to) ? TOLL_FREE_SMS_BLOCK : { ok: true };
-}
-
 function isAutomatedCustomerSms(input) {
-  if (!input || input.channel !== 'sms') return false;
-  if (['internal', 'admin', 'tech'].includes(input.audience)) return false;
+  if (!input || input.channel !== 'sms' || ['internal', 'admin', 'tech'].includes(input.audience)) return false;
   const m = input.metadata || {};
   return !(m.humanAuthored === true || m.human_authored === true || input.operatorInitiated === true);
 }
 
-async function queryAiCallerSmsMatch(conn, originCallId, digits) {
-  if (originCallId) {
-    const originRow = await conn('call_log').where({ id: originCallId }).whereRaw("metadata->'ai_caller_relay'->>'detected' = 'true'").first('id');
-    if (originRow) return true;
-  }
-  if (digits.length !== 10) return false;
-  const botLineRow = await conn('call_log')
-    .whereRaw("metadata->'ai_caller_relay'->>'detected' = 'true'")
-    .whereRaw("RIGHT(regexp_replace(COALESCE(from_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits])
-    .whereRaw("(metadata->'ai_caller_relay'->>'homeowner_phone' IS NULL OR RIGHT(regexp_replace(COALESCE(metadata->'ai_caller_relay'->>'homeowner_phone', ''), '[^0-9]', '', 'g'), 10) <> ?)", [digits])
-    .first('id');
-  return Boolean(botLineRow);
+// Pure, 0-DB validator for sendCustomerMessageCore: blocks every customer/lead SMS
+// to NANP toll-free numbers and any automated SMS explicitly tagged ai_caller_relay.
+// Non-toll-free bot ANIs are additionally held via disclaimed_number_holds (step 6.45
+// and twilio.js provider handoff, indexed + fail-closed after check_send_window).
+function checkTollFreeSms(input) {
+  if (!input || input.channel !== 'sms' || ['internal', 'admin', 'tech'].includes(input.audience)) return { ok: true };
+  if (isNanpTollFreeNumber(input.to)) return TOLL_FREE_SMS_BLOCK;
+  if (isAutomatedCustomerSms(input) && input.metadata?.ai_caller_relay === true) return AI_CALLER_RELAY_SMS_BLOCK;
+  return { ok: true };
 }
 
-function extractOriginCallId(input) {
-  const m = input.metadata || {};
-  return input.callLogId || m.call_log_id || m.callLogId || null;
-}
-
-function isNonFatalCallLogLookupError(err) {
-  return err?.code === '42P01' || err instanceof TypeError || /relation .*call_log.* does not exist/i.test(err?.message || '');
-}
-
-function resolveCallLogConn(dbi) {
-  const conn = dbi || require('../models/db');
-  if (typeof conn !== 'function') return null;
-  const probe = conn('call_log');
-  return probe && typeof probe.whereRaw === 'function' ? conn : null;
-}
-
-async function aiCallerRelayBlocksAutomatedSms(input, opts = {}) {
-  if (!isAutomatedCustomerSms(input)) return false;
-  const originCallId = extractOriginCallId(input);
-  const digits = String(input.to || '').replace(/\D/g, '').slice(-10);
-  if (!originCallId && digits.length < 10) return false;
-  try {
-    const conn = resolveCallLogConn(opts.dbi);
-    if (!conn) return false;
-    return await queryAiCallerSmsMatch(conn, originCallId, digits);
-  } catch (err) {
-    if (isNonFatalCallLogLookupError(err)) return false;
-    opts.logger?.warn(`[send_customer_message] ai-caller relay lookup failed — failing CLOSED: ${err?.code || err?.name || 'db_error'}`);
-    return true;
-  }
-}
-
-async function checkAiCallerAndTollFreeSms(input, opts = {}) {
-  const tf = checkTollFreeSms(input);
-  if (!tf.ok) return tf;
-  return (await aiCallerRelayBlocksAutomatedSms(input, opts)) ? AI_CALLER_RELAY_SMS_BLOCK : { ok: true };
+function shouldHoldBotRelayAni(call, aiCallerRelay) {
+  if (!aiCallerRelay?.detected || isOutboundDirection(call)) return null;
+  const ani = trimOrNull(call?.from_phone);
+  if (!ani || isNanpTollFreeNumber(ani)) return null;
+  const aniKey = phoneIdentityKey(ani);
+  const hwKey = phoneIdentityKey(aiCallerRelay.homeowner?.phone);
+  return aniKey && aniKey !== hwKey ? ani : null;
 }
 
 async function persistAiCallerRelayStamp(db, { call, procToken, stamp, callSid, maskSid, logger }) {
@@ -376,13 +355,18 @@ async function prepareCallAiCallerState(db, { call, procToken, phone, transcript
   const skipCustomerForAiOrTollFree = aiCallerRelay.detected || isNanpTollFreeNumber(phone) || isCallCallerPhoneTollFree(call);
   const aiCallerRelayStamp = buildAiCallerRelayMetadataStamp(aiCallerRelay);
   await persistAiCallerRelayStamp(db, { call, procToken, stamp: aiCallerRelayStamp, callSid, maskSid, logger });
+  const botAni = shouldHoldBotRelayAni(call, aiCallerRelay);
+  if (botAni) {
+    await require('./disclaimed-number-holds')
+      .recordDisclaimedNumberHold({ phone: botAni, customerId: null, callLogId: call.id, conn: db })
+      .catch((err) => logger?.warn(`[call-proc] bot relay SMS hold failed for ${maskSid ? maskSid(callSid) : callSid}: ${err.code || err.name || 'db_error'}`));
+  }
   return { aiCallerRelay, skipCustomerForAiOrTollFree, aiCallerRelayStamp };
 }
 
 module.exports = {
-  AI_CALLER_DETECTOR_VERSION, AI_CALLER_PLACEHOLDER_FIRST_NAME, AI_CALLER_PLACEHOLDER_LAST_NAME,
-  AI_CALLER_REVIEW_WARNING, AI_CALLER_RELAY_SMS_BLOCK, TOLL_FREE_SMS_BLOCK,
-  cleanRelayedPhone, checkTollFreeSms, checkAiCallerAndTollFreeSms, aiCallerRelayBlocksAutomatedSms,
+  AI_CALLER_DETECTOR_VERSION, AI_CALLER_REVIEW_WARNING, AI_CALLER_RELAY_SMS_BLOCK, TOLL_FREE_SMS_BLOCK,
+  isOutboundDirection, cleanRelayedPhone, checkTollFreeSms, shouldHoldBotRelayAni,
   persistAiCallerRelayStamp, prepareCallAiCallerState, buildFinalCallMetadataExpr,
   aiCallerOrThirdPartyAutoSendBlock, detectAiCallerRelay, extractRelayedHomeowner,
   projectAiCallerLeadContact, hasDistinctSecondaryContactPhone,

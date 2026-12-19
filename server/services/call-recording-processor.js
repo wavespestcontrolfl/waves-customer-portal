@@ -15256,7 +15256,7 @@ const CallRecordingProcessor = {
           // canonical record. It must be consulted for the unit ask: the
           // adoption retains a V1 unit V2 dropped, so the AV verdict can
           // report a missing subpremise the record already has.
-          const deterministicFlags = computeDeterministicTriageFlags(v2Extraction, { contactPhone, addressValidation, canonicalRecord: extracted, transcript: transcription, realtorBuyerBooking: callRealtorBuyerBookingActive() });
+          const deterministicFlags = computeDeterministicTriageFlags(v2Extraction, { contactPhone, addressValidation, canonicalRecord: extracted, transcript: transcription, callDirection: call.direction, realtorBuyerBooking: callRealtorBuyerBookingActive() });
           // Strip model address flags too when AV accepted/corrected — otherwise
           // a stale model out_of_service_area would hard-veto a verified address.
           // The same model-flag suppression canAutoRoute applies (codex #4890
@@ -15264,7 +15264,7 @@ const CallRecordingProcessor = {
           // verdict dropped (unsupported relationship, or an authorized
           // lender/realtor WDO arranger) must not survive into the persisted
           // flags, cards and route_decisions audit either.
-          const modelFlags = suppressAddressFlagsForAV(suppressUnsupportedModelFlags(v2Extraction.triage_flags, v2Extraction, { contactPhone, realtorBuyerBooking: callRealtorBuyerBookingActive() }), addressValidation);
+          const modelFlags = suppressAddressFlagsForAV(suppressUnsupportedModelFlags(v2Extraction.triage_flags, v2Extraction, { contactPhone, transcript: transcription, callDirection: call.direction, realtorBuyerBooking: callRealtorBuyerBookingActive() }), addressValidation);
           // Address flags the routing verdict found satisfied by the linked
           // customer's on-file address file no card either — the verdict
           // (persisted in ai_validation.routing) is the audit trail.
@@ -15710,7 +15710,7 @@ const CallRecordingProcessor = {
           try {
             bridgeTriageFlags = mergeTriageFlags(
               bridgeTriageFlags,
-              computeDeterministicTriageFlags(v2Ext, { contactPhone, addressValidation: v2AddressValidation, transcript: transcription, realtorBuyerBooking: callRealtorBuyerBookingActive() })
+              computeDeterministicTriageFlags(v2Ext, { contactPhone, addressValidation: v2AddressValidation, transcript: transcription, callDirection: call.direction, realtorBuyerBooking: callRealtorBuyerBookingActive() })
             );
           } catch (_e) { /* fall back to model flags only */ }
         }
@@ -15755,7 +15755,7 @@ const CallRecordingProcessor = {
         // routing gate (shared with enforce mode); the bridge receives the
         // ORIGINAL AV verdict plus the recovery result and applies its own
         // exactly-one-confirmed-premise adoption rule.
-        const { normalizedAddress, normalizedEmail, needsConfirmation } = deriveCallReviewBridge({ addressValidation: v2AddressValidation, extracted, v2TriageFlags: bridgeTriageFlags, callerRelationship: v2Ext?.caller?.relationship_to_property, v2Extraction: v2Result?.status === 'valid' ? v2Ext : null, addressRecovery, realtorBuyerBooking: callRealtorBuyerBookingActive(), contactPhone, transcript: transcription });
+        const { normalizedAddress, normalizedEmail, needsConfirmation } = deriveCallReviewBridge({ addressValidation: v2AddressValidation, extracted, v2TriageFlags: bridgeTriageFlags, callerRelationship: v2Ext?.caller?.relationship_to_property, v2Extraction: v2Result?.status === 'valid' ? v2Ext : null, addressRecovery, realtorBuyerBooking: callRealtorBuyerBookingActive(), contactPhone, transcript: transcription, callDirection: call.direction });
         // Shadow posture gets the same whole-structure rule as the enforce
         // card filter: no "which unit?" card or unit ask on a slab, trench or
         // WDO job (owner 2026-10-07).
@@ -16286,7 +16286,10 @@ const CallRecordingProcessor = {
     const { aiCallerRelay, skipCustomerForAiOrTollFree, aiCallerRelayStamp } = await prepareCallAiCallerState(db, {
       call, procToken, phone, transcription, extracted, v2CanonicalExtraction, callSecondaryContacts, callSid, maskSid, logger,
     });
-    if (aiCallerRelay.detected && !customerLinkOverride) customerId = null;
+    if (aiCallerRelay.detected && !customerLinkOverride) {
+      customerId = null;
+      call.customer_id = null;
+    }
     let newsletterResult = null;
     let newsletterCandidate = null;
     let createdCustomerFromCall = false;
@@ -18366,7 +18369,7 @@ const CallRecordingProcessor = {
     // never a creation failure to file a card for on every reprocess.
     // …and a spoken-number suggestion is the same: the pass
     // deliberately created nobody and the family-account card names the account.
-    const customerExpected = !!((extracted.first_name || firstNameAdvisoryCreate) && phone && !extracted.is_voicemail && !extracted.is_spam && !v2NonCustomerCallNature && !explicitUnlink && !spokenNumberSuggested && !familyCardHold);
+    const customerExpected = !!((extracted.first_name || firstNameAdvisoryCreate) && phone && !extracted.is_voicemail && !extracted.is_spam && !v2NonCustomerCallNature && !explicitUnlink && !spokenNumberSuggested && !familyCardHold && !skipCustomerForAiOrTollFree);
     const customerLanded = !!customerId;
     // Downgraded below if a customer-less recovery lead was expected but its
     // insert failed — that lead is the only durable record for this call, and
@@ -18394,7 +18397,7 @@ const CallRecordingProcessor = {
       customer_id: db.raw(
         "CASE WHEN jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'customer_link_override')"
         + " THEN NULLIF(metadata -> 'customer_link_override' ->> 'customer_id', '')::uuid ELSE ?::uuid END",
-        [customerId || call.customer_id || null],
+        [customerId || (aiCallerRelay.detected ? null : call.customer_id) || null],
       ),
       // Call-creation provenance rides the SAME durable write that links
       // the customer (Codex #3084 r24): customer_id persisted ⇒ marker

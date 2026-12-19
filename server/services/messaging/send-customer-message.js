@@ -53,7 +53,7 @@ const { stripSmsUrlScheme } = require('./sms-link-policy');
 const { persistAudit } = require('./audit');
 const { sendViaTwilio, mediaUrlsAllowed, mapPurposeToMessageType } = require('./providers/twilio-sms');
 const { isEnabled } = require('../../config/feature-gates');
-const { checkAiCallerAndTollFreeSms } = require('../call-ai-caller');
+const { checkTollFreeSms } = require('../call-ai-caller');
 
 const isTechLineOnSiteHandoff = (input) => input.audience === 'lead'
   && input.purpose === 'conversational'
@@ -1024,7 +1024,7 @@ async function sendCustomerMessageCore(input) {
   const segmentMeta = countSegments(sendInput.body || '');
   const pipeline = [
     { name: 'require_input_ids',          fn: () => validateRequiredIds(sendInput, policy) },
-    { name: 'check_ai_caller_and_tf_sms', fn: () => checkAiCallerAndTollFreeSms(sendInput, { logger }) },
+    { name: 'check_toll_free_sms',        fn: () => checkTollFreeSms(sendInput) },
     // Send window IMMEDIATELY after the pure input check (codex r26): the
     // window verdict must never be masked by a DB-dependent validator's
     // fail-closed result. A transient contact-state failure at 21:00 used
