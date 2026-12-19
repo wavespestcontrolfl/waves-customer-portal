@@ -45,13 +45,18 @@ function isSiteOneInvoiceEmail(email) {
     || (from === BILLING_FROM && /your invoice from siteone/i.test(subject));
 }
 
+// Literal sender predicate matching emails_siteone_received_at_idx so Postgres
+// proves the partial index at plan time instead of scanning the full emails table.
+const SITEONE_SENDER_SQL = "(LOWER(from_address) LIKE '%@siteone.com' OR LOWER(from_address) = 'siteoneus@billtrust.com')";
+
 // Candidate invoice emails received at or after `floor`; isSiteOneInvoiceEmail
 // is the exact test.
 function findSiteOneInvoiceEmails(floor, conn = db) {
   return conn('emails').select(EMAIL_COLUMNS)
+    .whereRaw(SITEONE_SENDER_SQL)
     .where((either) => either
-      .where((store) => store.whereRaw('LOWER(from_address) LIKE ?', [`%${STORE_DOMAIN}`]).whereRaw('subject ILIKE ?', ['SiteOne Confirmation%Invoice%']))
-      .orWhere((billing) => billing.whereRaw('LOWER(from_address) = ?', [BILLING_FROM]).whereRaw('subject ILIKE ?', ['%Your Invoice From SiteOne%'])))
+      .where((store) => store.whereRaw("LOWER(from_address) LIKE '%@siteone.com'").whereRaw('subject ILIKE ?', ['SiteOne Confirmation%Invoice%']))
+      .orWhere((billing) => billing.whereRaw("LOWER(from_address) = 'siteoneus@billtrust.com'").whereRaw('subject ILIKE ?', ['%Your Invoice From SiteOne%'])))
     .where('received_at', '>=', floor)
     .whereRaw("COALESCE(auto_action, '') NOT IN ('backfill_skipped', 'stale_email_skipped')")
     .orderBy('received_at', 'asc');
@@ -63,9 +68,10 @@ function findSiteOneInvoiceEmails(floor, conn = db) {
 // email naming exactly this invoice number.
 async function copyReceivedBefore(number, since, conn = db) {
   const candidates = await conn('emails').select(EMAIL_COLUMNS).where('received_at', '<', since)
+    .whereRaw(SITEONE_SENDER_SQL)
     .where((either) => either
-      .where((store) => store.whereRaw('LOWER(from_address) LIKE ?', [`%${STORE_DOMAIN}`]).whereRaw('subject LIKE ?', [`%${number}%`]))
-      .orWhere((billing) => billing.whereRaw('LOWER(from_address) = ?', [BILLING_FROM])
+      .where((store) => store.whereRaw("LOWER(from_address) LIKE '%@siteone.com'").whereRaw('subject LIKE ?', [`%${number}%`]))
+      .orWhere((billing) => billing.whereRaw("LOWER(from_address) = 'siteoneus@billtrust.com'")
         .where((body) => body.whereRaw('body_html LIKE ?', [`%${number}%`]).orWhereRaw('body_text LIKE ?', [`%${number}%`]))));
   return candidates.some((email) => isSiteOneInvoiceEmail(email) && emailInvoiceNumber(email) === number
     && hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address)));
