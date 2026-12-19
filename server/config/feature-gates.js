@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_GENERAL_PEST_FIRST_VISIT_TREATS=true (owner 2026-12-18 "ok do tehse", Fable 5.2 + Astra 6.3 advised, $0/mo, dark by default: suppresses the free-consultation / Waves Assessment offer on estimate pages, gone-quiet estimate emails, and new-lead emails ONLY when positive structured/service evidence identifies standard residential general pest with zero lawn, tree & shrub, termite/WDO/swarmer/wood, rodent/exclusion, mosquito, German roach/bed bug/flea/bee/wasp, commercial, or inspection-request cues — keeping free Waves Assessments intact for every complex/non-general-pest inquiry. Read at call time via generalPestFirstVisitTreatsLive(), strict 'true'. Off = byte-identical consultation offers. Owner-flip only. Kill = unset.)
  *   GATE_CALL_MISSED_INSTANT_SMS=true (owner 2026-12-18 "go all", est. Twilio SMS share of $0.11-$0.24/day / $3.16-$7.20/mo across Phase 2a, dark by default: 1-min unsigned "Waves" SMS on missed inbound calls / lead voicemails deduped against GATE_MISSED_CALL_TEXT_BACK & voicemail_sms_claims, under caller-local + ET quiet hours, 2/24h cap, STOP/past-decline vetoes & 1 open question; owner flips after $0 60d replay. Kill: unset.)
  *   GATE_CALL_PRICE_LINK_SMS=true (owner 2026-12-18 "go all", est. Twilio SMS share of $0.11-$0.24/day / $3.16-$7.20/mo across Phase 2a, dark by default: unsigned "Waves" residential price link SMS when caller asks for a quote under Phase 2a quiet-hours/cap/STOP/past-decline guards; owner flips after $0 60d replay. Kill: unset.)
  *   GATE_CALL_ROUTE_SLOT_OFFER=true (owner 2026-12-18 "go all", est. Twilio SMS share of $0.11-$0.24/day / $3.16-$7.20/mo across Phase 2a, dark by default: texts 2 nearby open route slots in 10-15 min on unbooked requested calls + live-recheck 1/2 reply booking [full sentences go to Messages inbox, 48h lawn rain holds, Sundays open, served SWFL only]; owner flips after $0 60d replay. Kill: unset.)
@@ -10035,6 +10036,17 @@ function estimatePriceRaiseLive(env = process.env) {
 }
 // GATE_ESTIMATE_PRICE_RAISE reader, on its own line so gate PRs never conflict.
 module.exports.estimatePriceRaiseLive = estimatePriceRaiseLive;
+
+// GATE_GENERAL_PEST_FIRST_VISIT_TREATS read at CALL time (owner 2026-12-18 "ok do tehse", Fable 5.2 + Astra 6.3 advised, DARK by default).
+// Strict 'true'. Suppresses free-consultation offers on estimate pages, gone-quiet follow-up emails, and new-lead emails
+// ONLY for positively identified standard residential general pest leads/estimates with zero complex/specialty/inspection cues,
+// guiding them directly to paid Visit 1 ("First Visit Treats") while keeping free Waves Assessments for lawn, T&S, termite,
+// rodent/exclusion, mosquito, commercial, and ambiguous asks. Off = byte-identical consultation offers. Owner-flip only. Kill = unset.
+function generalPestFirstVisitTreatsLive(env = process.env) {
+  return env.GATE_GENERAL_PEST_FIRST_VISIT_TREATS === 'true';
+}
+// GATE_GENERAL_PEST_FIRST_VISIT_TREATS reader, on its own line so gate PRs never conflict.
+module.exports.generalPestFirstVisitTreatsLive = generalPestFirstVisitTreatsLive;
 
 // GATE_CALL_MISSED_INSTANT_SMS read at CALL time (owner 2026-12-18 "go all", Phase 2a, DARK by default).
 // Strict 'true'. Sends a 1-minute unsigned "Waves" SMS on missed inbound calls / lead voicemails not already

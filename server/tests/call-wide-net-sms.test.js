@@ -471,6 +471,9 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
     expect(createdCalls[0].insertData.estimated_price).toBe(175);
     expect(createdCalls[0].insertData.create_invoice_on_complete).toBe(true);
     expect(sentNotices[0].body).toContain('Hi Sam, this is Waves. You are booked for Sun Dec 20 (9-11 AM).');
+    expect(sentNotices[0].appointmentId).toBe('svc-booked-1');
+    expect(Number.isFinite(sentNotices[0].renderedSlotMs)).toBe(true);
+    expect(sentNotices[0].metadata.scheduled_service_id).toBe('svc-booked-1');
     expect(updates[0].patch.status).toBe('replied_booked');
 
     // 3. Conflict / slot filled -> refuses booking and sends slot_taken notice

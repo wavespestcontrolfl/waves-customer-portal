@@ -29,6 +29,7 @@ const { phoneIdentitySql } = require('./sms-response-policy');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 const { dateOnlyString } = require('../utils/date-only');
+const { parseETDateTime } = require('../utils/datetime-et');
 const {
   MAX_TOUCHES_24H,
   SERVICE_CONTACT_COLUMNS,
@@ -168,7 +169,19 @@ async function bookChosenSlotForOffer(trx, { offer, chosen, customer, smsLogId, 
   return created;
 }
 
-async function sendGuardedReplyNotice(db, { offer, phoneNorm, kind, firstName, whenLabel, now, deps }) {
+function buildBookedPromiseFields(kind, serviceId, chosen) {
+  if (kind !== 'slot_booked' || !serviceId) return { input: {}, meta: {} };
+  const slotAt = chosen?.dateET && chosen?.windowStart
+    ? parseETDateTime(`${chosen.dateET}T${chosen.windowStart}:00`)
+    : null;
+  const renderedSlotMs = slotAt && !Number.isNaN(slotAt.getTime()) ? slotAt.getTime() : null;
+  return {
+    input: { appointmentId: serviceId, ...(Number.isFinite(renderedSlotMs) ? { renderedSlotMs } : {}) },
+    meta: { scheduled_service_id: serviceId },
+  };
+}
+
+async function sendGuardedReplyNotice(db, { offer, phoneNorm, kind, firstName, whenLabel, serviceId, chosen, now, deps }) {
   try {
     const quiet = checkCallerAndEtQuietHours(phoneNorm.e164, now);
     if (!quiet.allowed) return false;
@@ -178,6 +191,7 @@ async function sendGuardedReplyNotice(db, { offer, phoneNorm, kind, firstName, w
     }
     const sendMsg = deps.sendCustomerMessage || sendCustomerMessage;
     const body = buildWideNetSmsCopy(kind, { firstName, whenLabel });
+    const promise = buildBookedPromiseFields(kind, serviceId, chosen);
     await sendMsg({
       channel: 'sms',
       audience: 'customer',
@@ -185,6 +199,7 @@ async function sendGuardedReplyNotice(db, { offer, phoneNorm, kind, firstName, w
       conversationalContext: true,
       to: phoneNorm.e164,
       customerId: offer.customer_id,
+      ...promise.input,
       identityTrustLevel: 'service_contact_authorized',
       entryPoint: `call_wide_net_${kind}`,
       body,
@@ -192,6 +207,7 @@ async function sendGuardedReplyNotice(db, { offer, phoneNorm, kind, firstName, w
         original_message_type: `call_wide_net_${kind}`,
         wideNetOfferId: offer.id,
         fromNumber: orNull(offer.from_phone_e164),
+        ...promise.meta,
       },
     });
     return true;
@@ -335,6 +351,8 @@ async function handleWideNetSlotReply({ db = defaultDb, env = process.env, deps 
     kind: outcome.booked ? 'slot_booked' : 'slot_taken',
     firstName: outcome.customer && outcome.customer.first_name,
     whenLabel: outcome.chosen.label,
+    serviceId: outcome.serviceId,
+    chosen: outcome.chosen,
     now,
     deps,
   });

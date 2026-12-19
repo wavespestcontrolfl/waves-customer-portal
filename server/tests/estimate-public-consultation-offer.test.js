@@ -77,6 +77,7 @@ jest.mock('../config/feature-gates', () => ({
   pafSetupFeeLive: () => false,
   estimateConsultationOfferLive: () => process.env.GATE_ESTIMATE_CONSULTATION_OFFER === 'true',
   leadInspectionLinkLive: () => process.env.GATE_LEAD_INSPECTION_LINK === 'true',
+  generalPestFirstVisitTreatsLive: () => process.env.GATE_GENERAL_PEST_FIRST_VISIT_TREATS === 'true',
   commercialProposalSignLive: () => false,
   // The PDF render pass reads both misting layout gates (GATE_MISTING_LAYOUT_DESIGNER); off here.
   mosquitoMistingLive: () => false,
