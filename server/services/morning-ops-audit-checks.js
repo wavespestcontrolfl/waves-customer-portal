@@ -288,8 +288,8 @@ async function checkYesterdayCloseout(conn, nowDate) {
           AND (vbd.disposition NOT IN ('billed', 'invoiced')
             OR EXISTS (SELECT 1 FROM invoices vi WHERE vi.id = vbd.invoice_id
               AND vi.archived_at IS NULL AND COALESCE(vi.status, '') NOT IN ('void', 'cancelled', 'canceled'))))
-      AND NOT EXISTS (SELECT 1 FROM invoices i LEFT JOIN service_records sr ON sr.id = i.service_record_id
-        WHERE (i.scheduled_service_id = ss.id OR sr.scheduled_service_id = ss.id)
+      AND NOT EXISTS (SELECT 1 FROM invoices i LEFT JOIN service_records sr ON sr.id = i.service_record_id LEFT JOIN visit_completion_packet_items vcpi ON vcpi.invoice_id = i.id
+        WHERE (i.scheduled_service_id = ss.id OR sr.scheduled_service_id = ss.id OR vcpi.scheduled_service_id = ss.id)
           AND i.archived_at IS NULL AND COALESCE(i.status, '') NOT IN ('void', 'cancelled', 'canceled'))
   `, [today, ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX]);
   const uninv = uninvRes?.rows?.[0];
