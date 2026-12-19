@@ -139,23 +139,51 @@ postgres('community gates postgres schema, guidance, and coverage', () => {
     expect(guidance.get(visitId).neighborhoodId).toBe(targetNb);
   });
 
-  test('dispatchGateCoverage uses exclusive end date and counts only active dispatch statuses', async () => {
-    const nbUnverified = await seedCommunity('Synthetic Coverage');
+  test('dispatchGateCoverage evaluates gate hours per visit and uses exclusive end date and active statuses', async () => {
+    const nbVendorOnly = await seedCommunity('Synthetic Coverage');
     await trx('community_gates').insert({
-      neighborhood_id: nbUnverified, label: 'Observed gate', entry_ok: true, exit_ok: true,
-      status: 'observed', lat: 27.46, lng: -82.42, source: 'bouncie',
+      neighborhood_id: nbVendorOnly, label: 'Weekday vendor gate', entry_ok: true, exit_ok: false,
+      status: 'verified', access_kind: 'vendor', lat: 27.46, lng: -82.42, source: 'office', verified_at: trx.fn.now(),
+      hours_rule: JSON.stringify({ days: [1, 2, 3, 4, 5], openMin: 420, closeMin: 1020 }),
     });
 
-    // Inside 14-day window (2027-02-01..2027-02-14): 1 confirmed (counted), 1 completed (ignored), 1 rescheduled (ignored)
-    await seedVisit({ neighborhoodId: nbUnverified, scheduledDate: '2027-02-05', status: 'confirmed' });
-    await seedVisit({ neighborhoodId: nbUnverified, scheduledDate: '2027-02-05', status: 'completed' });
-    await seedVisit({ neighborhoodId: nbUnverified, scheduledDate: '2027-02-05', status: 'rescheduled' });
-    // Day 15 (2027-02-15) must be excluded by exclusive upper bound
-    await seedVisit({ neighborhoodId: nbUnverified, scheduledDate: '2027-02-15', status: 'confirmed' });
+    // Inside 14-day window (2027-02-01..2027-02-14):
+    // Thu Feb 4 09:00 -> covered; Sat Feb 6 10:00 -> vendor gate closed -> UNVERIFIED!
+    await seedVisit({ neighborhoodId: nbVendorOnly, scheduledDate: '2027-02-04', windowStart: '09:00:00', status: 'confirmed' });
+    await seedVisit({ neighborhoodId: nbVendorOnly, scheduledDate: '2027-02-06', windowStart: '10:00:00', status: 'confirmed' });
+    // Completed and rescheduled visits ignored
+    await seedVisit({ neighborhoodId: nbVendorOnly, scheduledDate: '2027-02-06', windowStart: '11:00:00', status: 'completed' });
+    await seedVisit({ neighborhoodId: nbVendorOnly, scheduledDate: '2027-02-06', windowStart: '12:00:00', status: 'rescheduled' });
+    // Day 15 (2027-02-15) excluded by exclusive upper bound
+    await seedVisit({ neighborhoodId: nbVendorOnly, scheduledDate: '2027-02-15', windowStart: '10:00:00', status: 'confirmed' });
 
     const cov = await dispatchGateCoverage(trx, { fromDate: '2027-02-01', days: 14 });
-    const row = cov.unverifiedCommunities.find((c) => c.id === nbUnverified);
+    const row = cov.unverifiedCommunities.find((c) => c.id === nbVendorOnly);
     expect(row).toBeDefined();
     expect(row.visitCount).toBe(1);
+    expect(cov.verifiedVisits).toBeGreaterThanOrEqual(1);
+  });
+
+  test('stamped visit on same street with different house number gets neighborhood gate but never the other home track', async () => {
+    const nbId = await seedCommunity('Synthetic Same Street');
+    const [gate] = await trx('community_gates').insert({
+      neighborhood_id: nbId, label: 'Main visitor gate', entry_ok: true, exit_ok: true,
+      status: 'verified', access_kind: 'guardhouse', lat: 27.451, lng: -82.411, source: 'office', verified_at: trx.fn.now(),
+    }).returning('*');
+
+    const { customerId, propertyId } = await seedVisit({ neighborhoodId: nbId });
+    await trx('property_gate_tracks').insert({
+      property_id: propertyId, entry_gate_id: gate.id,
+      inside_track: JSON.stringify([[27.451, -82.411], [27.452, -82.412]]), track_source: 'bouncie',
+    });
+
+    // Unlinked visit stamped at 999 Synthetic Blvd (same street + ZIP, different house from 200 Synthetic Blvd)
+    const otherHouseVisitId = randomUUID();
+    const guidance = await gateGuidanceForVisits(trx, [{
+      id: otherHouseVisitId, customer_id: customerId, property_id: null,
+      service_address_line1: '999 Synthetic Blvd', service_address_zip: '34211',
+    }]);
+    expect(guidance.get(otherHouseVisitId).entryGate.id).toBe(gate.id);
+    expect(guidance.get(otherHouseVisitId).insideTrack).toEqual([]);
   });
 });

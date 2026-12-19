@@ -5,7 +5,7 @@
  * Only status = 'verified' non-resident-only gates route traffic; keypad codes
  * stay exclusively in neighborhood_access.
  */
-const { sameStreetLine } = require('./neighborhood-access');
+const { sameStreetLine, sameHouse } = require('./neighborhood-access');
 const { etDateString } = require('../utils/datetime-et');
 
 const GATE_STATUSES = ['observed', 'verified', 'disputed', 'temp_closed', 'restricted'];
@@ -40,10 +40,17 @@ function haversineMeters(lat1, lng1, lat2, lng2) {
   return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+function parseStrictInt(v) {
+  if (isMissingCoord(v)) return null;
+  const n = Number(v);
+  return Number.isInteger(n) ? n : null;
+}
+
 function parseDays(raw) {
   if (!Array.isArray(raw) || !raw.length) return null;
-  const days = [...new Set(raw.map(Number))];
-  return days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6) ? days.sort((a, b) => a - b) : null;
+  const parsed = raw.map(parseStrictInt);
+  if (parsed.some((d) => d === null || d < 0 || d > 6)) return null;
+  return [...new Set(parsed)].sort((a, b) => a - b);
 }
 
 function validateHoursRule(rule) {
@@ -51,10 +58,10 @@ function validateHoursRule(rule) {
   if (typeof rule !== 'object' || Array.isArray(rule)) return { error: 'hoursRule must be an object or null' };
   const days = parseDays(rule.days);
   if (!days) return { error: 'hoursRule.days must be integers 0 to 6' };
-  const openMin = Number(rule.openMin);
-  const closeMin = Number(rule.closeMin);
-  const validOpen = Number.isInteger(openMin) && openMin >= 0 && openMin <= 1439;
-  const validClose = Number.isInteger(closeMin) && closeMin >= 1 && closeMin <= 1440 && closeMin > openMin;
+  const openMin = parseStrictInt(rule.openMin);
+  const closeMin = parseStrictInt(rule.closeMin);
+  const validOpen = openMin !== null && openMin >= 0 && openMin <= 1439;
+  const validClose = closeMin !== null && closeMin >= 1 && closeMin <= 1440 && closeMin > openMin;
   if (!validOpen || !validClose) return { error: 'hoursRule requires valid openMin < closeMin within 0..1440' };
   return { value: { days, openMin, closeMin } };
 }
@@ -144,9 +151,15 @@ function hasSplitOrRestrictedExit(entryGate, exitGate, restrictedGates) {
   return Boolean(entryGate && exitGate && haversineMeters(entryGate.lat, entryGate.lng, exitGate.lat, exitGate.lng) > 100);
 }
 
+function isIneligibleEntry(g, evalTime) {
+  if (BLOCKED_STATUSES.has(g.status) || g.accessKind === 'resident_only') return true;
+  if (g.status !== 'verified') return false;
+  return !g.entryOk || !isGateOpenAt(g.hoursRule, evalTime);
+}
+
 function activeGatesOf(all, evalTime) {
   const usable = all.filter((g) => g.status === 'verified' && g.accessKind !== 'resident_only');
-  const blockedGates = all.filter((g) => BLOCKED_STATUSES.has(g.status) || g.accessKind === 'resident_only')
+  const blockedGates = all.filter((g) => isIneligibleEntry(g, evalTime))
     .map(({ id, label, lat, lng, status }) => ({ id, label, lat, lng, status }));
   return {
     openEntry: usable.filter((g) => g.entryOk && isGateOpenAt(g.hoursRule, evalTime)),
@@ -177,12 +190,16 @@ function zip5(value) {
   return m ? m[1] : null;
 }
 
-function visitMatchesSoleProperty(visit, prop) {
-  if (!prop) return false;
+function resolveSoleMatch(visit, prop) {
+  if (!prop) return null;
   const stamped = String(visit.service_address_line1 || '').trim();
-  if (!stamped) return true;
+  if (!stamped) return { propertyId: prop.id, neighborhoodId: prop.neighborhood_id || null };
   const vz = zip5(visit.service_address_zip);
-  return sameStreetLine(stamped, prop.address_line1) && vz !== null && vz === zip5(prop.zip);
+  if (vz === null || vz !== zip5(prop.zip)) return null;
+  if (sameHouse(stamped, prop.address_line1)) return { propertyId: prop.id, neighborhoodId: prop.neighborhood_id || null };
+  // Same street + ZIP without matching house number still shares neighborhood gates, never the other home's track.
+  if (sameStreetLine(stamped, prop.address_line1)) return { propertyId: null, neighborhoodId: prop.neighborhood_id || null };
+  return null;
 }
 
 async function loadSoleProperties(conn, customerIds) {
@@ -207,8 +224,13 @@ async function resolveVisitHomes(conn, visits) {
   ]);
   const byProp = new Map(directRows.map((r) => [r.id, r]));
   for (const v of visits) {
-    const p = v.property_id ? byProp.get(v.property_id) : (visitMatchesSoleProperty(v, soleByCust.get(v.customer_id)) ? soleByCust.get(v.customer_id) : null);
-    if (p) out.set(v.id, { propertyId: p.id, neighborhoodId: p.neighborhood_id || null });
+    if (v.property_id) {
+      const p = byProp.get(v.property_id);
+      if (p) out.set(v.id, { propertyId: p.id, neighborhoodId: p.neighborhood_id || null });
+    } else {
+      const matched = resolveSoleMatch(v, soleByCust.get(v.customer_id));
+      if (matched) out.set(v.id, matched);
+    }
   }
   return out;
 }
@@ -290,33 +312,36 @@ function addDays(isoDate, days) {
   return d.toISOString().slice(0, 10);
 }
 
+function hasOpenVerifiedEntry(gates, visit) {
+  const clock = etClockFromVisit(visit) || new Date();
+  return gates.some((g) => g.status === 'verified' && g.entry_ok && g.access_kind !== 'resident_only' && isGateOpenAt(g.hours_rule, clock));
+}
+
 async function dispatchGateCoverage(conn, { fromDate = etDateString(), days = 14 } = {}) {
   const toDate = addDays(fromDate, Math.max(1, Math.min(60, days)));
   const visits = await conn('scheduled_services')
     .where('scheduled_date', '>=', fromDate).where('scheduled_date', '<', toDate)
     .whereIn('status', ACTIVE_COVERAGE_STATUSES)
-    .select('id', 'customer_id', 'property_id', 'service_address_line1', 'service_address_zip');
+    .select('id', 'customer_id', 'property_id', 'scheduled_date', 'window_start', 'service_address_line1', 'service_address_zip');
   const homes = await resolveVisitHomes(conn, visits);
   const nbIds = [...new Set([...homes.values()].map((h) => h.neighborhoodId).filter(Boolean))];
   const { rootByNb, hoodByRoot, memberIds, rootByMember } = await loadCanonicalFamilies(conn, nbIds);
   if (!hoodByRoot.size) return { fromDate, toDate, totalVisits: visits.length, gatedVisits: 0, verifiedVisits: 0, unverifiedCommunities: [] };
   const [accessNbs, gateRows] = await Promise.all([
     conn('neighborhood_access').whereIn('neighborhood_id', memberIds).whereNot('status', 'retired').distinct('neighborhood_id').pluck('neighborhood_id'),
-    conn('community_gates').whereIn('neighborhood_id', memberIds).select('neighborhood_id', 'status', 'entry_ok', 'access_kind'),
+    conn('community_gates').whereIn('neighborhood_id', memberIds).select('neighborhood_id', 'status', 'entry_ok', 'access_kind', 'hours_rule'),
   ]);
   const gatedRoots = new Set([...accessNbs, ...gateRows.map((g) => g.neighborhood_id)].map((id) => rootByMember.get(id)).filter(Boolean));
-  const verifiedRoots = new Set(
-    gateRows.filter((g) => g.status === 'verified' && g.entry_ok && g.access_kind !== 'resident_only')
-      .map((g) => rootByMember.get(g.neighborhood_id)).filter(Boolean)
-  );
+  const gatesByRoot = groupGatesByRoot(gateRows, rootByMember);
   let gatedVisits = 0;
   let verifiedVisits = 0;
   const unverifiedCounts = new Map();
-  for (const { neighborhoodId } of homes.values()) {
-    const rootId = rootByNb.get(neighborhoodId);
+  for (const visit of visits) {
+    const home = homes.get(visit.id);
+    const rootId = home ? rootByNb.get(home.neighborhoodId) : null;
     if (!rootId || !gatedRoots.has(rootId)) continue;
     gatedVisits += 1;
-    if (verifiedRoots.has(rootId)) verifiedVisits += 1;
+    if (hasOpenVerifiedEntry(gatesByRoot.get(rootId) || [], visit)) verifiedVisits += 1;
     else unverifiedCounts.set(rootId, (unverifiedCounts.get(rootId) || 0) + 1);
   }
   const unverifiedCommunities = [...unverifiedCounts.entries()]

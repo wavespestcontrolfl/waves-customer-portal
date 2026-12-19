@@ -8377,7 +8377,7 @@ router.get('/week', async (req, res, next) => {
       for (const s of services) {
         weekGateVisits.push({
           id: s.id, property_id: s.property_id, customer_id: s.customer_id,
-          scheduled_date: s.scheduled_date, window_start: s.window_start,
+          scheduled_date: dateStr, window_start: s.window_start,
           service_address_line1: s.stamped_address_line1, service_address_zip: s.stamped_address_zip,
         });
       }

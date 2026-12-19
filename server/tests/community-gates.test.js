@@ -23,11 +23,15 @@ describe('community-gates pure helpers', () => {
     expect(validCoordPair('bad', -82)).toBeNull();
   });
 
-  test('validateHoursRule accepts valid rules and rejects bad days or reversed times', () => {
+  test('validateHoursRule accepts valid rules and rejects null/boolean/blank/reversed times', () => {
     expect(validateHoursRule(null)).toEqual({ value: null });
     expect(validateHoursRule({ days: [5, 1, 1, 3], openMin: 420, closeMin: 1020 })).toEqual({
       value: { days: [1, 3, 5], openMin: 420, closeMin: 1020 },
     });
+    expect(validateHoursRule({ days: [null], openMin: 420, closeMin: 1020 }).error).toBeDefined();
+    expect(validateHoursRule({ days: [1], openMin: null, closeMin: 1020 }).error).toBeDefined();
+    expect(validateHoursRule({ days: [1], openMin: false, closeMin: 1020 }).error).toBeDefined();
+    expect(validateHoursRule({ days: [1], openMin: '', closeMin: 1020 }).error).toBeDefined();
     expect(validateHoursRule({ days: [], openMin: 420, closeMin: 1020 }).error).toBeDefined();
     expect(validateHoursRule({ days: [1], openMin: 1020, closeMin: 420 }).error).toBeDefined();
     expect(validateHoursRule({ days: [7], openMin: 420, closeMin: 1020 }).error).toBeDefined();
@@ -92,7 +96,7 @@ describe('community-gates pure helpers', () => {
     expect(matched.insideTrack).toHaveLength(2);
   });
 
-  test('reconcileWaypoint lets verified entryGate win and suppresses legacy pins matching blocked gates', () => {
+  test('reconcileWaypoint suppresses legacy pins near restricted, exit-only, or closed-hours gates', () => {
     const legacy = { lat: 27.4501, lng: -82.4101 };
     // Verified entry gate overrides legacy pin
     expect(reconcileWaypoint(legacy, {
@@ -100,11 +104,23 @@ describe('community-gates pure helpers', () => {
       blockedGates: [],
     })).toEqual({ lat: 27.4600, lng: -82.4200 });
 
-    // Legacy pin within 75m of a restricted/disputed/closed gate is cleared
-    expect(reconcileWaypoint(legacy, {
-      entryGate: null,
-      blockedGates: [{ lat: 27.4502, lng: -82.4102, status: 'restricted' }],
-    })).toBeNull();
+    // Exit-only verified gate blocks legacy pin at the same spot
+    const exitOnlyGuidance = selectVisitGateGuidance({
+      neighborhood: { id: 'nb-1', name: 'Sample Exit' },
+      gates: [{ id: 'g-ex', neighborhood_id: 'nb-1', label: 'Exit only', entry_ok: false, exit_ok: true, status: 'verified', access_kind: 'open_exit', lat: 27.4502, lng: -82.4102, source: 'office' }],
+    });
+    expect(reconcileWaypoint(legacy, exitOnlyGuidance)).toBeNull();
+
+    // Weekday-only vendor gate closed on Saturday blocks legacy pin at that gate
+    const closedHoursGuidance = selectVisitGateGuidance({
+      neighborhood: { id: 'nb-1', name: 'Sample Vendor' },
+      gates: [{
+        id: 'g-ven', neighborhood_id: 'nb-1', label: 'Vendor gate', entry_ok: true, exit_ok: false, status: 'verified', access_kind: 'vendor',
+        lat: 27.4502, lng: -82.4102, source: 'office', hours_rule: { days: [1, 2, 3, 4, 5], openMin: 420, closeMin: 1020 },
+      }],
+      now: etClockFromVisit({ scheduled_date: '2027-01-16', window_start: '10:00:00' }),
+    });
+    expect(reconcileWaypoint(legacy, closedHoursGuidance)).toBeNull();
 
     // Unblocked legacy pin stays intact when no verified entry gate exists yet
     expect(reconcileWaypoint(legacy, {
