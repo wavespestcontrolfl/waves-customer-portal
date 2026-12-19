@@ -598,6 +598,7 @@ async function classifyFailedPaymentRetry({
 }
 
 module.exports = {
+  MAX_RETRY_RUNGS,
   REASONS,
   DISPOSITIONS,
   loadRetryContext,

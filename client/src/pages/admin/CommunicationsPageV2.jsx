@@ -1,4 +1,4 @@
-import { usePhoneInbox, requestInboxPreview, unpackInboxPage } from "../../hooks/usePhoneInbox";
+import { usePhoneInbox, useReplyPages, useReplyLayout, requestInboxPreview, unpackInboxPage } from "../../hooks/usePhoneInbox";
 import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 // client/src/pages/admin/CommunicationsPageV2.jsx
@@ -83,6 +83,7 @@ import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCor
 import { isAcceptedSms, unansweredSmsReply } from "../../utils/sms-delivery";
 import {
   applyMessageTriageFields,
+  matchesReplyFilter,
   orderVisibleSmsThreads,
   reconcileIncomingTriageFields,
   resolveReplyToCreatedAt,
@@ -179,6 +180,7 @@ import {
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import SmsDictationAssist, { useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
+import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
 import { ActionFeedback } from "../../components/ui/ActionFeedback";
@@ -495,13 +497,47 @@ function smsMessageMatchesLine(message, lineNumber) {
   return phoneKey(messageLine) === lineKey;
 }
 
+function validLogPage(data) {
+  return Array.isArray(data?.messages) && !data.error;
+}
+
+function shouldClosePendingThread(logData, openPhone) {
+  if (!openPhone) return false;
+  const openKey = smsThreadKey(openPhone);
+  if (!openKey || (logData.hasMore && logData.confirmedAbsentPeerKey !== openKey)) return false;
+  return !logData.messages.some((message) => smsMessageThreadKey(message) === openKey);
+}
+
+// The extra row from the log's existing hasMore check anchors the next page.
+function consecutivePages(previous, next) {
+  return previous.replyVersion === next.replyVersion
+    && (previous.replyNextId === undefined || previous.replyNextId === (next.messages[0]?.id ?? null));
+}
+
 // One log response from several refreshed pages.
 export function mergeRefreshedLogPages(pages, loadedPageCount) {
+  if (pages.some((data, i) => !validLogPage(data) || (i > 0 && !consecutivePages(pages[i - 1], data)))) {
+    return { error: "One or more message pages could not be refreshed." };
+  }
   return {
+    replyVersion: pages[0]?.replyVersion, replyNextId: pages.at(-1)?.replyNextId,
     messages: mergeSmsMessages([], pages.flatMap((pageData) => pageData.messages)),
     hasMore: !!pages.at(-1)?.hasMore,
     page: pages.at(-1)?.page || loadedPageCount,
   };
+}
+
+// Reuse the new page when a shift requires reloading earlier pages.
+async function loadLogPages({ requested, pageAt, page, count, previous }) {
+  const refresh = async (last) => {
+    const pages = await Promise.all(Array.from({ length: count }, (_, i) =>
+      last && i + 1 === count ? last : pageAt(i)));
+    return mergeRefreshedLogPages(pages, count);
+  };
+  if (count > page) return refresh();
+  const next = await requested();
+  if (!previous || !validLogPage(next) || consecutivePages(previous, next)) return next;
+  return { ...await refresh(next), replacePages: true };
 }
 
 function latestIncomingByThreadKey(incoming) {
@@ -1584,7 +1620,7 @@ function useInboxPosition({ outlet, place, inboxReady, smsView, smsLoadedScope, 
 }
 
 // The list may show previews. Only complete threads can enter the reader.
-function useInboxThreads(inboxRows, blocked, hiddenReads) {
+function useInboxThreads(inboxRows, blocked, hiddenReads, officeReplies) {
   const threads = useMemo(() => {
     const threadMap = {};
     const sorted = [...inboxRows].sort(
@@ -1643,8 +1679,8 @@ function useInboxThreads(inboxRows, blocked, hiddenReads) {
     threadList.sort(
       (a, b) => new Date(b.lastTimestamp) - new Date(a.lastTimestamp),
     );
-    return orderVisibleSmsThreads(threadList, blocked, smsThreadKey);
-  }, [inboxRows, blocked, hiddenReads]);
+    return orderVisibleSmsThreads(threadList, blocked, smsThreadKey, officeReplies);
+  }, [inboxRows, blocked, hiddenReads, officeReplies]);
   const completeThreads = useMemo(() => threads.filter((t) => !t.messages.some((m) => m.inboxPreview)), [threads]);
   return { threads, completeThreads };
 }
@@ -1842,7 +1878,7 @@ export function SmsTab({
 
   // Threading
   const [smsView, setSmsView] = useState("threads");
-  const phoneInbox = usePhoneInbox(smsOutletContext, location, smsView, inboxRows);
+  const phoneInbox = usePhoneInbox(smsOutletContext, location, smsView, inboxRows, customer);
   const [activeThread, setActiveThread] = useState(null);
   const partnerHeadsUp = usePartnerReferralHeadsUp(customer, activeThread);
   const returnToThreads = useCallback(() => {
@@ -1894,8 +1930,8 @@ export function SmsTab({
   const approvalDraftRequestRef = useRef(0);
   const smsPageRef = useRef(1);
   const returnPages = useRef(place?.options.pages);
-  const smsLoadedSearchRef = useRef(null);
-  const smsLoadedStatusFilterRef = useRef(null);
+  const replyPages = useReplyPages({ inbox: phoneInbox, filter: statusFilterRef, search: smsSearchRef,
+    request: smsRequestRef, loadSeq: smsLoadSeqRef });
   const rewriteContextRef = useRef({
     toNumber: "",
     selectedCustomerId: null,
@@ -2016,37 +2052,32 @@ export function SmsTab({
       page: String(page),
     });
     if (normalizedSearch) params.set("search", normalizedSearch);
-    if (requestedStatusFilter === "unanswered") params.set("needsResponse", "true");
+    const scope = replyPages.begin(params, normalizedSearch, requestedStatusFilter, options);
     const preview = requestInboxPreview(params, phoneInbox.current.enabled && requestedStatusFilter === "all",
-      options, smsLoadedSearchRef.current == null || (options.background && phoneInbox.current.previewsOnly));
+      options, replyPages.loaded.current == null || (options.background && phoneInbox.current.previewsOnly));
     const logUrl = `/admin/communications/log?${params.toString()}`;
-    const refreshesLoadedDataset = options.refresh
-      && smsLoadedSearchRef.current === normalizedSearch
-      && smsLoadedStatusFilterRef.current === requestedStatusFilter;
-    const loadedPageCount = options.refresh
-      && requestedStatusFilter === "unanswered"
-      && refreshesLoadedDataset
+    const refreshesLoadedDataset = options.refresh && replyPages.isLoaded(scope);
+    const refreshPendingPages = refreshesLoadedDataset && requestedStatusFilter === "unanswered";
+    const loadedPageCount = refreshPendingPages
       ? Math.max(page, smsPageRef.current)
       : options.returnPages || page;
-    const loadedPagesRequest = loadedPageCount > page
-      ? Promise.all(Array.from({ length: loadedPageCount }, (_, index) => {
+    const loadedPagesRequest = loadLogPages({
+      page, count: loadedPageCount,
+      pageAt: (index) => {
         const pageParams = new URLSearchParams(params);
         pageParams.set("page", String(index + 1));
         return adminFetch(`/admin/communications/log?${pageParams.toString()}`, { signal: controller.signal });
-      })).then((pages) => {
-        const hasInvalidPage = pages.some((pageData) => !Array.isArray(pageData?.messages) || pageData.error);
-        if (hasInvalidPage) return { error: "One or more message pages could not be refreshed." };
-        return mergeRefreshedLogPages(pages, loadedPageCount);
-      })
-      : adminFetch(logUrl, { signal: controller.signal });
+      },
+      requested: () => adminFetch(logUrl, { signal: controller.signal }),
+      previous: append && scope.excludeHandled && replyPages.loaded.current,
+    });
+    // Every replacement can displace the open chat, including a layout change.
+    const replacesPending = (data) => requestedStatusFilter === "unanswered" && (!append || data?.replacePages);
     const logRequest = Promise.resolve(loadedPagesRequest).then(async (logData) => {
       if (
-        !refreshesLoadedDataset
-        || requestedStatusFilter !== "unanswered"
-        || append
+        !replacesPending(logData)
         || !logData?.hasMore
-        || !Array.isArray(logData.messages)
-        || logData.error
+        || !validLogPage(logData)
       ) {
         return logData;
       }
@@ -2064,7 +2095,7 @@ export function SmsTab({
       peerParams.set("page", "1");
       peerParams.set("phone", openPhone);
       const peerData = await adminFetch(`/admin/communications/log?${peerParams.toString()}`, { signal: controller.signal });
-      if (!Array.isArray(peerData?.messages) || peerData.error) {
+      if (!validLogPage(peerData)) {
         throw new Error("The open conversation could not be confirmed.");
       }
       const hasUnexpectedPeer = peerData.messages.some((message) => smsMessageThreadKey(message) !== openKey);
@@ -2080,7 +2111,7 @@ export function SmsTab({
         confirmedAbsentPeerKey: peerData.messages.length ? null : openKey,
       };
     });
-    const isCurrent = () => requestSeq === smsLoadSeqRef.current && normalizedSearch === smsSearchRef.current && requestedStatusFilter === statusFilterRef.current;
+    const isCurrent = () => requestSeq === smsLoadSeqRef.current && replyPages.isCurrent(scope);
     void startOptionalSmsStats({
       abortRef: smsStatsAbortRef, skip: options.background || smsSkipsStatsRef.current, isCurrent,
       loadStats: (controller) => adminFetch("/admin/communications/stats", { signal: controller.signal }),
@@ -2091,9 +2122,8 @@ export function SmsTab({
       options.background ? null : adminFetch("/admin/communications/blocked-numbers", { signal: controller.signal }),
     ]).then(([logResult, blockedResult]) => {
       if (controller.signal.aborted || !isCurrent()) return;
-      const result = logResult.status === "fulfilled" ? logResult.value : null;
-      const logData = unpackInboxPage(result, preview);
-      if (Array.isArray(logData?.messages) && !logData.error) {
+      const logData = unpackInboxPage(logResult.value, preview);
+      if (validLogPage(logData)) {
         const retainHistory = refreshesLoadedDataset && requestedStatusFilter !== "unanswered";
         // Reads confirmed after this load started still hold on its rows.
         const laterReads = confirmedReadsRef.current.filter((read) => read.seq > readSeqAtStart);
@@ -2101,34 +2131,26 @@ export function SmsTab({
         const loaded = laterReads.length
           ? logData.messages.map((m) => (!m.isRead && laterReads.some((read) => pendingReadCovers(read.pending, m)) ? { ...m, isRead: true } : m))
           : logData.messages;
-        setMessages((prev) => append || retainHistory
+        setMessages((prev) => (append && !logData.replacePages) || retainHistory
           ? mergeSmsMessages(prev.filter((m) => !m.inboxPreview), loaded, { reconcileHousehold: !append })
           : loaded);
         if (options.open) setReadyToOpen(options.open);
-        if (refreshesLoadedDataset && requestedStatusFilter === "unanswered" && !append) {
-          const openPhone = activeThreadRef.current?.contactPhone;
-          const openKey = openPhone ? smsThreadKey(openPhone) : "";
-          const openThreadStillLoaded = openKey
-            && logData.messages.some((message) => smsMessageThreadKey(message) === openKey);
-          const absenceConfirmed = !logData.hasMore || logData.confirmedAbsentPeerKey === openKey;
-          if (openKey && !openThreadStillLoaded && absenceConfirmed) {
-            setActiveThread(null);
-            setSmsView("threads");
-          }
+        if (replacesPending(logData) && shouldClosePendingThread(logData, activeThreadRef.current?.contactPhone)) {
+          setActiveThread(null);
+          setSmsView("threads");
         }
+        replyPages.commit(scope, logData);
         smsPageRef.current = logData.page || page;
         setSmsPage(smsPageRef.current);
         setSmsHasMore(!!logData.hasMore);
-        smsLoadedSearchRef.current = normalizedSearch;
-        smsLoadedStatusFilterRef.current = requestedStatusFilter;
-        setSmsLoadedScope({ search: normalizedSearch, statusFilter: requestedStatusFilter });
+        setSmsLoadedScope(scope);
         setSmsLoadError("");
       } else {
         setSmsLoadError("Messages could not be refreshed. Any messages shown are from the last successful load.");
       }
       if (!options.background) {
-        const blockedData = blockedResult.status === "fulfilled" ? blockedResult.value : null;
-        if (blockedData && Array.isArray(blockedData.numbers)) {
+        const blockedData = blockedResult.value;
+        if (Array.isArray(blockedData?.numbers)) {
           setBlocked(blockedFromNumbers(blockedData.numbers.filter((b) => b.blockType !== "silent_voicemail").map((b) => b.number)));
         }
       }
@@ -2141,6 +2163,7 @@ export function SmsTab({
     });
   }, [customer?.id]);
 
+  useReplyLayout(active, phoneInbox.current.office, statusFilterRef, smsSearchRef, loadData);
   useEffect(() => {
     if (!active || customer || routeLocationKeyRef.current === location.key) return;
     routeLocationKeyRef.current = location.key;
@@ -2329,7 +2352,7 @@ export function SmsTab({
     // A second tap while one waits or is out would send or repeat the first and leave Undo nothing to take back.
     if (bulkReadBusy) return;
     // The cutoff comes from the whole list only, never from search or Unanswered results still on screen.
-    if (smsLoadedSearchRef.current !== "" || smsLoadedStatusFilterRef.current === "unanswered") return;
+    if (replyPages.loaded.current?.search !== "" || replyPages.loaded.current.statusFilter === "unanswered") return;
     const readBefore = newestCreatedAt(inboxRows);
     if (!readBefore) return;
     startListRead({ all: true, readBefore, blockedKeys: blocked, label: "Marked all texts read" });
@@ -3644,9 +3667,12 @@ export function SmsTab({
     }
   };
 
-  const { threads, completeThreads } = useInboxThreads(inboxRows, blocked, hiddenReads);
-
-  const { triageBusyKey, handleTriageThread } = useSmsInboxTriage({ adminFetch, smsThreadKey, newestCreatedAt, setMessages, setListReadError, notifyUnreadChanged });
+  const officeReplies = replyPages.isOfficeList(smsLoadedScope, smsSearch.trim(), statusFilter);
+  const { threads, completeThreads } = useInboxThreads(inboxRows, blocked, hiddenReads, officeReplies);
+  const { triageBusyKey, handleTriageThread } = useSmsInboxTriage({ adminFetch, smsThreadKey, newestCreatedAt, setMessages, setListReadError, notifyUnreadChanged: () => {
+    replyPages.onDone(loadData);
+    notifyUnreadChanged();
+  } });
 
   useEffect(() => {
     if (!activeThread) return;
@@ -3757,7 +3783,7 @@ export function SmsTab({
     if (statusFilter !== "all") {
       const hasUnseen = t.unread;
       if (statusFilter === "unread" && !hasUnseen) return false;
-      if (statusFilter === "unanswered" && !t.unanswered) return false;
+      if (statusFilter === "unanswered" && !matchesReplyFilter(t, phoneInbox.current.office)) return false;
       if (statusFilter === "unknown" && t.customerName) return false;
       if (statusFilter === "spam" && !t.spamTagged) return false;
     }
@@ -3878,9 +3904,7 @@ export function SmsTab({
     if (smsLoadingMore || !smsHasMore) return;
     setSmsLoadingMore(true);
     try {
-      await loadData(smsSearch.trim(), inboxRows.some((m) => m.inboxPreview)
-        ? { returnPages: smsPage + 1 }
-        : { page: smsPage + 1, append: true });
+      await loadData(smsSearch.trim(), replyPages.nextPage(inboxRows, smsPage));
     } finally {
       setSmsLoadingMore(false);
     }
@@ -4216,7 +4240,7 @@ export function SmsTab({
         </>}
         <fieldset disabled={!toNumber.trim()} className="m-0 min-w-0 border-0 p-0">
         {recordLinks.composer}
-        <SmsInlinePendingDrafts
+        <ReviewPraiseCardInline customerId={selectedCustomerId} activeThread={activeThread} onSent={onSent} /><SmsInlinePendingDrafts
           drafts={threadAssist.drafts}
           loadedMessageDraft={loadedMessageDraft}
           fromNumber={fromNumber}

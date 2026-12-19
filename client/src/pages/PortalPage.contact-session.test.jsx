@@ -16,15 +16,27 @@ vi.mock('../utils/api', () => ({
     getSchedule: vi.fn(),
     getNotificationPrefs: vi.fn(),
     getPropertyNotificationPrefs: vi.fn(),
+    updatePropertyNotificationPrefs: vi.fn(),
+    getReminderContacts: vi.fn(),
     getContactNotificationPrefs: vi.fn(),
     updateContactNotificationPrefs: vi.fn(),
     getNextService: vi.fn(),
     getServices: vi.fn(),
     getStationMap: vi.fn(),
     getTermiteBond: vi.fn(),
+    getTermiteAnnualPlan: vi.fn(),
     getLawnHealth: vi.fn(),
     getRequests: vi.fn(),
     getCustomerPushStatus: vi.fn(),
+    getPayments: vi.fn(),
+    getBalance: vi.fn(),
+    getCards: vi.fn(),
+    getAutopay: vi.fn(),
+    getPropertyRecommendations: vi.fn(),
+    oneTapOffers: vi.fn(),
+    getPestFrequency: vi.fn(),
+    getMovingStatus: vi.fn(),
+    getReferrals: vi.fn(),
   },
 }));
 // The native shell and the device-enrollment hook, so the contact card's
@@ -45,13 +57,20 @@ vi.mock('../components/brand/CustomerDialogHost', () => ({
 }));
 
 import api from '../utils/api';
-import { DocumentSection, ScheduleTab } from './PortalPage';
+import { BillingTab, DocumentSection, MyPlanTab, ReferTab, ScheduleTab } from './PortalPage';
 
 // No tier on a contact session (the server omits the holder's plan).
 const contactCustomer = {
   id: 'cust-1', firstName: 'Sam', lastName: 'Spouse',
   phone: '+19415550202', email: 'sam@example.com', property: {},
-  actor: { kind: 'contact', slot: 1, name: 'Sam Spouse', phone: '+19415550202', email: 'sam@example.com' },
+  actor: { kind: 'contact', slot: 1, name: 'Sam Spouse', phone: '+19415550202', email: 'sam@example.com', accessLevel: 'view_only' },
+};
+const fullAccessContactCustomer = {
+  ...contactCustomer,
+  tier: 'gold',
+  monthlyRate: 89,
+  autoApplyAccountCredit: false,
+  actor: { kind: 'contact', slot: 1, name: 'Taylor Spouse', phone: '+19415550202', email: 'taylor@example.com', accessLevel: 'full_access' },
 };
 const holderCustomer = { ...contactCustomer, firstName: 'Pat', phone: '+19415550101', tier: 'gold', actor: { kind: 'holder' } };
 
@@ -305,5 +324,146 @@ describe('ScheduleTab — a contact on several rows', () => {
     expect(screen.getByText("You're viewing")).toBeInTheDocument();
     expect(screen.queryByText('Next visit at each property')).not.toBeInTheDocument();
     expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
+  });
+});
+
+describe('Full-access contact session (GATE_CONTACT_FULL_ACCESS)', () => {
+  it('ScheduleTab unlocks Confirm, Reschedule, and Request a Visit while still hiding holder prefs and showing ContactNotificationCard', async () => {
+    await renderSchedule(fullAccessContactCustomer, { onRequestVisit: vi.fn() });
+    expect(screen.getByRole('button', { name: /^confirm/i })).toBeInTheDocument();
+    expect(screen.getByText('Reschedule')).toBeInTheDocument();
+    expect(api.getNotificationPrefs).not.toHaveBeenCalled();
+    expect(api.getPropertyNotificationPrefs).not.toHaveBeenCalled();
+    expect(screen.queryByText('Reminder Settings')).not.toBeInTheDocument();
+    expect(screen.queryByText('On-location contacts')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('contact-notification-card')).toBeInTheDocument();
+  });
+
+  it('Holder contacts editor defaults newly added contacts to Full access, keeps existing view-only contacts unchanged, disables tenant slots, and requires both checkboxes', async () => {
+    api.getNotificationPrefs.mockResolvedValue({ appointmentConfirmation: true });
+    api.getReminderContacts.mockResolvedValue({
+      reminderContacts: [{ id: 'rc-1', firstName: 'Jordan', lastName: 'Caller', phone: '+19415550333', stopped: false, inContacts: false, canGiveAppAccess: true }],
+    });
+    api.getPropertyNotificationPrefs.mockResolvedValue({
+      contactFullAccessAvailable: true,
+      fullAccessDisclosureVersion: 'contact_full_access_v1',
+      properties: [{
+        id: 'cust-1',
+        profileLabel: 'Primary',
+        address: { line1: '100 Palm Ave', city: 'Bradenton', state: 'FL', zip: '34205' },
+        preferences: {},
+        serviceContacts: [
+          { firstName: 'Casey', lastName: 'Tenant', phone: '+19415550111', email: '', accessLevel: 'view_only', eligibleForFullAccess: false },
+        ],
+      }],
+    });
+    api.updatePropertyNotificationPrefs.mockImplementation(async (_id, body) => ({
+      success: true,
+      preferences: {},
+      serviceContacts: body.serviceContacts.map((c) => ({ ...c, eligibleForFullAccess: c.phone !== '+19415550111' })),
+    }));
+
+    await renderSchedule(holderCustomer, { onRequestVisit: vi.fn() });
+    const fullRadiosInitial = await screen.findAllByRole('radio', { name: /Full access/i });
+    expect(fullRadiosInitial[0]).toBeDisabled();
+    expect(screen.getByText(/Tenants and managed-property contacts can receive visit alerts only/)).toBeInTheDocument();
+    expect(screen.queryByTestId('contact-full-access-consent')).not.toBeInTheDocument();
+
+    // Add a new contact — defaults to Full access.
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add another contact/i }));
+    const firstInputs = screen.getAllByLabelText('First name');
+    const phoneInputs = screen.getAllByLabelText('Phone number');
+    fireEvent.change(firstInputs[1], { target: { value: 'Taylor' } });
+    fireEvent.change(phoneInputs[1], { target: { value: '9415550199' } });
+
+    const fullRadiosAfterAdd = screen.getAllByRole('radio', { name: /Full access/i });
+    expect(fullRadiosAfterAdd[1]).toHaveAttribute('aria-checked', 'true');
+    const fullConsentBox = await screen.findByTestId('contact-full-access-consent');
+    expect(fullConsentBox).toBeInTheDocument();
+
+    // Ticking only TCPA blocks save until billing authorization is checked too.
+    fireEvent.click(document.getElementById('svc-contact-consent-cust-1'));
+    fireEvent.click(screen.getByRole('button', { name: /Save contacts/i }));
+    expect(alerts.showCustomerAlert).toHaveBeenCalledWith(expect.stringMatching(/full-access billing authorization/i));
+    expect(api.updatePropertyNotificationPrefs).not.toHaveBeenCalled();
+
+    // Ticking both checkboxes submits the full-access payload cleanly.
+    fireEvent.click(document.getElementById('svc-contact-full-access-consent-cust-1'));
+    fireEvent.click(screen.getByRole('button', { name: /Save contacts/i }));
+    await waitFor(() => expect(api.updatePropertyNotificationPrefs).toHaveBeenCalledWith('cust-1', expect.objectContaining({
+      serviceContactsConsent: true,
+      serviceContactsFullAccessConsent: true,
+      fullAccessDisclosureVersion: 'contact_full_access_v1',
+      serviceContacts: expect.arrayContaining([
+        expect.objectContaining({ phone: '+19415550111', accessLevel: 'view_only' }),
+        expect.objectContaining({ firstName: 'Taylor', phone: '9415550199', accessLevel: 'full_access' }),
+      ]),
+    })));
+
+    // "Give app access" from call-named list copies as view_only, never full_access.
+    const giveAccessBtn = await screen.findByRole('button', { name: /Give app access/i });
+    fireEvent.click(giveAccessBtn);
+    const fullRadiosAfterCopy = screen.getAllByRole('radio', { name: /Full access/i });
+    expect(fullRadiosAfterCopy[2]).toHaveAttribute('aria-checked', 'false');
+    expect(screen.queryByTestId('contact-full-access-consent')).not.toBeInTheDocument();
+  });
+
+  it('BillingTab hides holder billing prefs, ignores stripped null payUrl links, and enforces payerWalletLocked', async () => {
+    api.getPayments.mockResolvedValue({ payments: [], hasMore: false });
+    api.getBalance.mockResolvedValue({
+      currentBalance: 89,
+      openInvoices: [{ id: 'inv-1', amountDue: 89, payUrl: null }],
+      credits: [{ id: 'cr-1', amount: 25, type: 'service' }],
+      totalCredits: 25,
+    });
+    api.getCards.mockResolvedValue({ cards: [], payerWalletLocked: true });
+    api.getAutopay.mockResolvedValue({ state: 'locked', payerWalletLocked: true, autopay_enabled: false, payment_methods: [] });
+
+    render(<BillingTab customer={{ ...fullAccessContactCustomer, payerWalletLocked: true }} />);
+    expect(await screen.findByTestId('payer-wallet-locked-banner')).toBeInTheDocument();
+    expect(api.getNotificationPrefs).not.toHaveBeenCalled();
+    expect(api.getCards).not.toHaveBeenCalled();
+    expect(screen.queryByText('Billing notifications')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add payment/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('auto-apply-credit-row')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Pay \$89 now/i)).not.toBeInTheDocument();
+    expect(screen.getAllByText('Managed by payer').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('MyPlanTab hides Account Options (Cancel/Moving) and termite annual plan decline button for contacts', async () => {
+    api.getNextService.mockResolvedValue({ next: upcomingVisit });
+    api.getSchedule.mockResolvedValue({ upcoming: [upcomingVisit], hasCancellableWork: true });
+    api.getServices.mockResolvedValue({ services: [] });
+    api.getAutopay.mockResolvedValue({ state: 'active', billing_mode: 'monthly' });
+    api.getTermiteAnnualPlan.mockResolvedValue({
+      available: true,
+      terms: [{ id: 'term-1', termEnd: '2027-06-01', prepayAmount: 299, declined: false, canDecline: true }],
+    });
+    api.getStationMap.mockResolvedValue({ available: false });
+    api.oneTapOffers.mockResolvedValue({ offers: [] });
+    api.getPestFrequency.mockResolvedValue({ available: false });
+
+    render(<MyPlanTab customer={fullAccessContactCustomer} onOpenRequest={vi.fn()} />);
+    expect(await screen.findByText('Termite Annual Plan')).toBeInTheDocument();
+    expect(screen.queryByText('Account Options')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Don’t renew my plan/i })).not.toBeInTheDocument();
+    expect(api.getMovingStatus).not.toHaveBeenCalled();
+  });
+
+  it('ReferTab shows referral code/copy but hides holder-only SMS and Email invite forms for contacts', async () => {
+    api.getReferrals.mockResolvedValue({
+      enrolled: true,
+      referralCode: 'WAVES123',
+      referralLink: 'https://portal.wavespestcontrol.com/r/WAVES123',
+      stats: { totalReferrals: 1, converted: 0, pending: 1, totalClicks: 2 },
+      referrals: [],
+    });
+
+    render(<ReferTab customer={fullAccessContactCustomer} />);
+    expect(await screen.findByText('WAVES123')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+    expect(screen.queryByText('Send SMS Invite')).not.toBeInTheDocument();
+    expect(screen.queryByText('Send Email Invite')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Email' })).not.toBeInTheDocument();
   });
 });

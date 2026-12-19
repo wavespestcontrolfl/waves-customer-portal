@@ -111,8 +111,9 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, RecentCustomerCommsStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, recentCustomerCommsFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, RecentCustomerCommsStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, recentCustomerCommsFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import useTipBlogPairing from './useTipBlogPairing';
+import useLawnFastDraft, { applyLawnProductDraft, readLawnFastDraft, serializeLawnProductEdits, useClearLawnDraftOnSave } from './useLawnFastDraft';
 import { LawnWrapUpFooter, TreatmentZoneMapSection, treatKnownArea, useFlushClearsBeforeSubmit } from './LawnFastCloseoutParts';
 import { initialCustomerHomeOf } from './SameDrivewayParts';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
@@ -390,6 +391,7 @@ const optionalContextFields = (raw) => {
     customerRequest: customerRequestFromContext(data),
     recentCustomerComms: recentCustomerCommsFromContext(data),
     onSiteAt: data.onSiteAt || null,
+    fieldFindingContext: fieldFindingContextFromContext(data),
     undoSend: undoSendFromContext(data),
     hasCurrentTreatmentZone: data.hasCurrentTreatmentZone === true,
     hasPriorTreatmentZone: data.hasPriorTreatmentZone === true,
@@ -1117,11 +1119,21 @@ function rowsForPlanned(items, ctx, catalog) {
 // A line a new-sod hold covers is not pre-selected (it is listed under "Held for new sod").
 const plannedRows = (ctx, catalog) => rowsForPlanned(splitHeldPlanned(uniquePlanned(ctx.planned), ctx.newSod).start, ctx, catalog);
 
-function useProductRows(ctx, catalog) {
+function useProductRows(ctx, catalog, initialDraft = null) {
+  const initialProductEdits = initialDraft?.productEdits || null;
   const spotRules = !!ctx.spotRules;
-  const [rows, setRows] = useState(() => plannedRows(ctx, catalog));
   // The products the technician added, removed or changed himself this session (a later re-read of the holds leaves his choice alone).
   const touched = useRef(new Set());
+  const baselineIds = useRef([]);
+  const [rows, setRows] = useState(() => {
+    const base = plannedRows(ctx, catalog);
+    baselineIds.current = base.map((r) => r.productId);
+    return applyLawnProductDraft(base, initialProductEdits, {
+      catalog,
+      buildAddedRow: (product, saved) => ({ ...productRow(product, { added: true, weedGroup: saved.weedGroup, guided: saved.guided, spotRules }), troubleSource: saved.troubleSource || null }),
+      touchedSet: touched.current,
+    });
+  });
   const updateRow = useCallback((productId, patch) => {
     touched.current.add(String(productId).toLowerCase());
     setRows((prev) => prev.map((row) => {
@@ -1190,7 +1202,8 @@ function useProductRows(ctx, catalog) {
   const applyStock = useCallback((fresh) => {
     setRows((prev) => prev.map((row) => ({ ...row, product: withFreshStock(row.product, fresh) })));
   }, []);
-  return { rows, updateRow, addProduct, removeRow, removeRows, applyStock, reconcilePlanned, applyScoutPlan };
+  const productEdits = serializeLawnProductEdits(rows, baselineIds.current, touched.current);
+  return { rows, productEdits, updateRow, addProduct, removeRow, removeRows, applyStock, reconcilePlanned, applyScoutPlan };
 }
 
 // ── what is missing, and the body ───────────────────────────────────────────
@@ -1673,6 +1686,7 @@ function waitingView(ctx, catalog, catalogError) {
 }
 
 function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx, propertyAreas, submission, locked, dictationPending, onDictationPending, onOverlay, onCompleted, onFullForm, onViewDetails, isMobile, refreshPlaces, onWrapChecking, collectOnSheet, onPaymentOpen }) {
+  const savedRef = useClearLawnDraftOnSave(service, submission);
   if (submission.done) {
     return (
       <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
@@ -1703,7 +1717,7 @@ function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx
   return (
     <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
       <DrivewayProgressStrip driveway={service?.driveway} />
-      <LawnFastForm service={service} request={request} troubleAnchor={troubleAnchor} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} onViewDetails={onViewDetails} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
+      <LawnFastForm service={service} request={request} troubleAnchor={troubleAnchor} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} savedRef={savedRef} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} onViewDetails={onViewDetails} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
       <TechIrrigationCaptureCard service={service} request={request} locked={locked} />
     </StagedSheetBody>
   );
@@ -1957,14 +1971,22 @@ function TetrinoScoutSection({ value, onChange, onSave, busy, error, saved, lock
   );
 }
 
-function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, locked, dictationPending, onDictationPending, onOverlay, onFullForm, onViewDetails, isMobile, refreshPlaces, onWrapChecking }) {
+function DraftStatusNote({ restored, saved }) {
+  if (!restored && !saved) return null;
+  return (
+    <div role="status" data-testid="lawn-draft-status" className="tech-visit-muted" style={{ fontSize: 14, marginTop: 4 }}>
+      {saved ? 'Draft saved on this device' : 'Draft restored'}
+    </div>
+  );
+}
+
+function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, onViewDetails, isMobile, refreshPlaces, onWrapChecking }) {
   const serviceId = service?.id;
   const base = `/admin/dispatch/${serviceId}`;
-  // From the context's findingsType only (the live profile), never the schedule row.
   const typed = ctx.findingsType === LAWN_FINDINGS_TYPE;
-  const products = useProductRows(ctx, catalog);
-  // The holds as the server last said them. The rooted tick reads the plan and the holds again;
-  // `sheetCtx` is the context with the plan parts of that last read (the opening context until then).
+  const defaultForm = useMemo(() => ({ note: '', condition: '', tipId: '', customTip: '', blogPost: null, customerHome: initialCustomerHomeOf(service, DEFAULT_CUSTOMER_HOME) }), [service]);
+  const [initialDraft] = useState(() => readLawnFastDraft(serviceId, { skip: Boolean(service?.restoredFromUndo) }));
+  const products = useProductRows(ctx, catalog, initialDraft);
   const { newSod, liveCtx: sheetCtx, rereads: sodRereads, confirmSodRooted, sodWait } = useSodHolds({ ctx, service, request, base, reconcilePlanned: products.reconcilePlanned });
   const [tetrinoScout, setTetrinoScout] = useState({ target: '', currentObservations: '', pressure: '', grubTimingEvidence: '', applied: false });
   const [tetrinoScoutBusy, setTetrinoScoutBusy] = useState(false);
@@ -2050,9 +2072,8 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   // Every reader of the rows (Complete's checks, the stock hold, the body, the
   // cards) sees the figured amounts; only the tech's entries live in state.
   // The weed mix's one shared area (spot rules): typed or picked once, it applies to every row of the entry.
-  const [weedArea, setWeedArea] = useState('');
-  // GATE_LAWN_TROUBLE_AREAS: the weed entry's one place (as its one area), and the known areas the tech cleared on this sheet.
-  const [weedPlaces, setWeedPlaces] = useState('');
+  const [weedArea, setWeedArea] = useState(() => initialDraft?.weedArea ?? '');
+  const [weedPlaces, setWeedPlaces] = useState(() => initialDraft?.weedPlaces ?? '');
   const areas = useSheetAreas({ placeCtx, guide, cleared: clearedAreas, refused, refusedCard, moved });
   const clearFlushRef = useRef(null);
   const clearArea = useCallback(async (id) => {
@@ -2078,22 +2099,19 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   useEffect(() => { pruneRefused(JSON.parse(doseKey)); }, [doseKey, pruneRefused]);
   // The Wrap-up: the full form's bottom section.
   const phase1 = ctx.fastCompletePhase1 === true;
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: rowsShowSpray(rows, (row) => row.method), spotFlagEnabled: phase1, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: rowsShowSpray(rows, (row) => row.method), spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
   // Why the property areas hold Complete: the first read has not answered, or a
   // refresh after a refused completion has not brought a fresh version yet (or
   // failed: PropertyServiceAreas shows the error with Retry).
   let areaHold = '';
   if (!propertyAreas.settled) areaHold = 'Checking the lawn area\u2026';
   else if (propertyAreas.refreshing) areaHold = propertyAreas.failed ? 'The property areas did not reload. Tap Retry, then Complete.' : 'Reloading the property areas\u2026';
-  const [form, setForm] = useState({ note: '', condition: '', tipId: '', customTip: '', blogPost: null, customerHome: initialCustomerHomeOf(service, DEFAULT_CUSTOMER_HOME) });
-  // The optional lawn length (inches), the full form's own box; null until typed.
-  const [gaugeHeightIn, setGaugeHeightIn] = useState(null);
+  const [form, setForm] = useState(() => ({ ...defaultForm, ...initialDraft?.form }));
+  const [gaugeHeightIn, setGaugeHeightIn] = useState(() => initialDraft?.gaugeHeightIn ?? null);
+  const draft = useLawnFastDraft({ service, defaults: defaultForm, form, gaugeHeightIn, weedArea, weedPlaces, visitArea: propertyAreas.visitArea, productEdits: products.productEdits, submission, savedRef, initialDraft, setVisitArea: propertyAreas.setVisitArea });
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
-  // Each dictated chunk joins what is already in the box.
   const dictating = useDictationSources(onDictationPending);
-  const appendNote = useCallback((text) => {
-    setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
-  }, []);
+  const appendNote = useCallback((text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })), []);
 
   // The photo step reports back: the confirmed assessment's id (null until
   // there is one), whether a lookup, analysis or confirm is in flight, and how
@@ -2196,9 +2214,8 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
       <div className="tech-visit-body" {...picker.coverProps}>
         <CustomerContact service={service} visit={ctx.visit} request={request} onViewDetails={onViewDetails} />
         <SheetAccessCodes service={service} />
-        <ClockHeader enabled={phase1} since={onSiteAt} service={service} standardMinutes={20}>
-          <TimeOnSite since={onSiteAt} />
-        </ClockHeader>
+        <ClockHeader enabled={phase1} since={onSiteAt} service={service} standardMinutes={20}><TimeOnSite since={onSiteAt} /></ClockHeader>
+        <DraftStatusNote restored={Boolean(initialDraft)} saved={draft.hasDraft} />
         <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />
         <fieldset className="tech-visit-form" disabled={locked}>
           <LastTechHandoffStrip enabled={phase1} handoff={ctx.lastTechHandoff} />

@@ -237,7 +237,7 @@ jest.mock('../services/customer-dunning/schedule', () => {
   return {
     ...actual,
     claim: jest.fn(), releaseClaim: jest.fn(), activeMemberRows: jest.fn(), advance: jest.fn(), completeFinal: jest.fn(),
-    close: jest.fn(), markHeld: jest.fn(), markPaused: jest.fn(), markTold: jest.fn(), markAutopayHold: jest.fn(), resumeFromAutopay: jest.fn(),
+    close: jest.fn(), markHeld: jest.fn(), markPaused: jest.fn(), markTold: jest.fn(), markAutopayHold: jest.fn(), releaseTerminalDeclineMemberHolds: jest.fn(async () => ({ releasedSeqIds: [], reconciledCount: 0, earliestDueAt: null })), deferReconciledSchedule: jest.fn(async () => true), resumeFromAutopay: jest.fn(),
     writeStage: jest.fn(), alertStaff: jest.fn(), promotionCandidates: jest.fn(),
     inReadOnlyTransaction: jest.fn(async (database, fn) => fn(database)),
   };
@@ -1289,6 +1289,36 @@ describe('a cleared balance closes the schedule before the autopay guard; autopa
       expect(args.fromStatuses).toEqual(['active', 'held', 'autopay_hold']);
       expect([...args.namedInvoiceIds].sort()).toEqual(['inv-a', 'inv-b']);
       noSend();
+    });
+  });
+
+  describe('terminal saved-card decline on all members does not re-hold customer dunning', () => {
+    const AutopayHold = require('../services/autopay-invoice-hold');
+    let spy;
+    afterEach(() => { if (spy) { spy.mockRestore(); spy = null; } });
+
+    test('enrolled Auto Pay customer whose every member invoice terminally declined sends and passes the provider boundary', async () => {
+      setup({ stepStatus: 'autopay_hold' });
+      mockOnAutopay.mockResolvedValue(true);
+      spy = jest.spyOn(AutopayHold, 'autopayHoldsInvoiceSet').mockResolvedValue(false);
+      expect((await run()).outcome).toBe('advanced');
+      expect(Schedule.resumeFromAutopay).toHaveBeenCalledTimes(1);
+      expect(Schedule.markAutopayHold).not.toHaveBeenCalled();
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ id: CUSTOMER_ID }), ['inv-a', 'inv-b', 'inv-c'], expect.objectContaining({ failClosed: true }));
+    });
+
+    test('if a member stops being terminally declined at the provider boundary (e.g. mixed balance or retry), boundary refuses AUTOPAY_ENROLLED and parks the schedule', async () => {
+      setup({ stepStatus: 'active' });
+      prefs = { invoice_channels: ['email'] };
+      mockOnAutopay.mockResolvedValue(true);
+      spy = jest.spyOn(AutopayHold, 'autopayHoldsInvoiceSet')
+        .mockResolvedValueOnce(false) // decideAfterSet allows
+        .mockResolvedValue(true);     // boundary re-check refuses
+      expect((await run()).outcome).toBe('autopay_hold');
+      expect(Schedule.markAutopayHold).toHaveBeenCalledTimes(1);
+      expect(mockEmailMessages).toHaveLength(0);
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ id: CUSTOMER_ID }), ['inv-a', 'inv-b', 'inv-c'], expect.objectContaining({ database: MOCK_TRX, failClosed: true }));
     });
   });
 

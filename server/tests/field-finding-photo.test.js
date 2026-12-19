@@ -130,6 +130,8 @@ describe('field-finding-photo service', () => {
       photoId: PHOTO_ID,
       photoUrl: expect.stringContaining('https://signed.example/'),
       showPhotoToCustomer: false,
+      photoRemoved: false,
+      gateMode: 'off',
     });
     expect(editPreview.photoKey).toBeUndefined();
 

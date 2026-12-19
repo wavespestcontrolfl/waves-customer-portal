@@ -10,6 +10,7 @@ import {
 } from '../../lib/visit-followup-composer';
 import { formatETDate } from '../../lib/timezone';
 import { Button, Input } from '../ui';
+import ReviewAiRewriteBar from './ReviewAiRewriteBar';
 import '../../styles/tech-workflow.css';
 
 const REVIEW_DAY_CHIPS = [
@@ -28,17 +29,26 @@ const FOLLOWUP_DAY_CHIPS = [
 export function useVisitFollowUpComposerState() {
   const [reviewCustomNote, setReviewCustomNote] = useState('');
   const [reviewDelayDays, setReviewDelayDays] = useState('');
+  const [reviewChannel, setReviewChannel] = useState('');
+  const [reviewFollowupCount, setReviewFollowupCount] = useState('');
+  const [aiSkipReason, setAiSkipReason] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
   const [followups, setFollowups] = useState([]);
   const addFollowup = () => setFollowups((prev) => [...prev, { id: `fu-${Date.now()}-${prev.length}`, delayDays: '7', text: '' }]);
   const updateFollowup = (id, patch) => setFollowups((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const removeFollowup = (id) => setFollowups((prev) => prev.filter((r) => r.id !== id));
-  const reset = () => { setReviewCustomNote(''); setReviewDelayDays(''); setFollowups([]); };
+  const reset = () => { setReviewCustomNote(''); setReviewDelayDays(''); setReviewChannel(''); setReviewFollowupCount(''); setAiSkipReason(''); setAiBusy(false); setFollowups([]); };
   const restore = (draft = {}) => {
-    setReviewCustomNote(typeof draft?.reviewCustomNote === 'string' ? draft.reviewCustomNote : '');
-    setReviewDelayDays(draft?.reviewDelayDays !== undefined && draft?.reviewDelayDays !== null ? String(draft.reviewDelayDays) : '');
-    setFollowups(normalizeRestoredFollowups(draft?.visitFollowups));
+    const d = draft || {};
+    setReviewCustomNote(typeof d.reviewCustomNote === 'string' ? d.reviewCustomNote : '');
+    setReviewDelayDays(d.reviewDelayDays != null ? String(d.reviewDelayDays) : '');
+    setReviewChannel(['email', 'sms'].includes(d.reviewChannel) ? d.reviewChannel : '');
+    setReviewFollowupCount(d.reviewFollowupCount != null ? String(d.reviewFollowupCount) : '');
+    setAiSkipReason('');
+    setAiBusy(false);
+    setFollowups(normalizeRestoredFollowups(d.visitFollowups));
   };
-  return { reviewCustomNote, setReviewCustomNote, reviewDelayDays, setReviewDelayDays, followups, addFollowup, updateFollowup, removeFollowup, reset, restore };
+  return { reviewCustomNote, setReviewCustomNote, reviewDelayDays, setReviewDelayDays, reviewChannel, setReviewChannel, reviewFollowupCount, setReviewFollowupCount, aiSkipReason, setAiSkipReason, aiBusy, setAiBusy, followups, addFollowup, updateFollowup, removeFollowup, reset, restore };
 }
 
 function DayQuickChips({ options, value, onSelect, disabled, ariaLabel }) {
@@ -63,7 +73,7 @@ function DayQuickChips({ options, value, onSelect, disabled, ariaLabel }) {
   );
 }
 
-function ReviewComposerCard({ meta, state, reviewHint, disabled }) {
+function ReviewComposerCard({ meta, state, reviewHint, disabled, request }) {
   const daysId = useId();
   const noteId = useId();
   const parsedDays = parseDelayDaysInput(state.reviewDelayDays);
@@ -135,9 +145,10 @@ function ReviewComposerCard({ meta, state, reviewHint, disabled }) {
         value={state.reviewCustomNote}
         onChange={(e) => state.setReviewCustomNote(e.target.value)}
       />
-      {check && (
+      {check && state.reviewChannel !== 'email' && (
         <div className="tech-followup-preview" aria-label="Review text preview">{check.rendered}</div>
       )}
+      <ReviewAiRewriteBar meta={meta} state={state} parsedDays={parsedDays} disabled={disabled} request={request} />
       {check?.errors.map((err) => <p key={err} className="tech-followup-err" role="alert">{err}</p>)}
       {check?.warnings.map((w) => <p key={w} className="tech-followup-warn">{w}</p>)}
     </div>
@@ -231,7 +242,7 @@ function ComposerStatusCard({ isAdmin, previewStatus, onRetryPreview, disabled }
 
 export default function VisitFollowUpComposer({
   meta, state, willReview, oneTimeRecapOnly = false, allowFollowups = true, reviewHint = '', disabled = false,
-  isAdmin, previewStatus, onRetryPreview,
+  isAdmin, previewStatus, onRetryPreview, request,
 }) {
   if (!meta?.enabled) {
     return <ComposerStatusCard isAdmin={Boolean(isAdmin)} previewStatus={previewStatus || 'idle'} onRetryPreview={onRetryPreview} disabled={disabled} />;
@@ -244,7 +255,7 @@ export default function VisitFollowUpComposer({
   return (
     <div className="tech-wrapup tech-followup-composer" aria-label="Follow-up and review composer">
       {showReviewCard && (
-        <ReviewComposerCard meta={meta} state={state} reviewHint={reviewHint} disabled={disabled} />
+        <ReviewComposerCard meta={meta} state={state} reviewHint={reviewHint} disabled={disabled} request={request} />
       )}
       {allowFollowups && (
         <div className="tech-wrapup-block tech-followup-card" aria-label="Follow-up texts without review link">
@@ -286,7 +297,7 @@ export default function VisitFollowUpComposer({
 export function CompletionReviewTimingSlot({
   willReview, oneTimeRecapOnly, panelIsAdmin, composerMeta, composerState, backfillQuietCloseout,
   reviewTiming, setReviewTiming, reviewCustomAt, setReviewCustomAt, reviewTimingOptions,
-  reviewTimingHintText, isMobile, inputStyle, hintStyle, margin, maxCustomAt,
+  reviewTimingHintText, isMobile, inputStyle, hintStyle, margin, maxCustomAt, request,
 }) {
   const showLegacy = willReview && !oneTimeRecapOnly && !composerReplacesReviewTiming(panelIsAdmin ? composerMeta : null);
   return (
@@ -310,6 +321,7 @@ export function CompletionReviewTimingSlot({
           oneTimeRecapOnly={oneTimeRecapOnly}
           allowFollowups={!backfillQuietCloseout}
           reviewHint={reviewTimingHintText}
+          request={request}
         />
       )}
     </>

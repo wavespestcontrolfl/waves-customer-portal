@@ -44,6 +44,14 @@ function buildLegacyPhotoBrief(response, assessmentId, photoCount) {
   };
 }
 
+export function formatComparisonTag(brief) {
+  const day = brief?.comparedToPriorDate;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day || ""))) return "";
+  const [y, m, d] = day.split("-").map(Number);
+  const label = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  return brief.priorPhotosLightMatched ? `Compared vs ${label} · light-matched` : `Compared vs ${label}`;
+}
+
 function buildVisitPhotoBrief(va, response, assessmentId, photoCount) {
   const available = response.aiAvailable !== false && va.status === "complete";
   const findings = available ? mapVisitFindings(va.findings) : [];
@@ -54,6 +62,7 @@ function buildVisitPhotoBrief(va, response, assessmentId, photoCount) {
     assessmentId, status: available ? "complete" : "unavailable",
     model: va.model || null, fallbackUsed: Boolean(va.fallbackUsed), photoCount,
     needsCloseup: available && visitNeedsCloseup(va.photoQuality, handChecks),
+    ...(va.comparedToPriorDate ? { comparedToPriorDate: va.comparedToPriorDate, priorPhotosLightMatched: Boolean(va.priorPhotosLightMatched) } : {}),
     summary: String(rawSummary || "").trim().slice(0, 320),
     findings, signals: available ? extractBriefSignals(va.severities) : [], handChecks,
   };

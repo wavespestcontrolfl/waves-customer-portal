@@ -180,6 +180,7 @@ class FixtureImage {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   requests = [];
   completeErrors = [];
   guideAnswer = null;

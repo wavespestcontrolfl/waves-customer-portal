@@ -86,6 +86,8 @@ import { estimateCard, estimateInnerBox } from '../components/estimate/cardStyle
 import MistingLayoutCard from '../components/estimate/MistingLayoutCard';
 import RoofPointsCard, { hasRoofPoints } from '../components/estimate/RoofPointsCard';
 import ExclusionWorkDiagram, { hasExclusionStudio } from '../components/estimate/ExclusionWorkDiagram';
+import WalkthroughPhotosStrip, { walkthroughPageState } from '../components/estimate/WalkthroughPhotosStrip';
+import FieldFindingPhotoCard, { hasFieldFindingPhoto } from '../components/estimate/FieldFindingPhotoCard';
 import TerminalStateCard from '../components/estimate/TerminalStateCard';
 import ProposalDetailCard from '../components/estimate/ProposalDetailCard';
 import CommercialAgreementSign from '../components/estimate/CommercialAgreementSign';
@@ -1079,34 +1081,23 @@ function IntelligenceVisual({ mistingLayout, mistingFailed, onMistingError, excl
   );
 }
 
-function WaveGuardIntelligenceCard({ intelligence, address, copy, showYourWork = null, lockInCta = null, mistingLayout = null, roofPoints, exclusionStudio = null, noVisitLine }) {
+const isIntelligencePhotoReplaced = ({ mistingLayout, mistingFailed, exclusionStudio, roofPoints, roofPointsFailed, fieldFindingPhoto }) => (
+  (Boolean(mistingLayout?.imageUrl) && !mistingFailed) || hasExclusionStudio(exclusionStudio) || (!roofPointsFailed && hasRoofPoints(roofPoints)) || hasFieldFindingPhoto(fieldFindingPhoto)
+);
+function WaveGuardIntelligenceCard({ intelligence, address, copy, showYourWork = null, lockInCta = null, mistingLayout = null, roofPoints, exclusionStudio = null, fieldFindingPhoto = null, noVisitLine }) {
   const phone = useIsMobile(560);
-  // GATE_MISTING_LAYOUT_DESIGNER: the staff-drawn misting layout (/data `mistingLayout`) takes the satellite photo's
-  // place. A picture that fails to load puts the satellite photo back, so there is never a hole.
-  const [mistingFailed, setMistingFailed] = useState(false);
-  // The roof points the Waves technician confirmed (/data `roofPoints`, frozen when the estimate was sent) take the
-  // satellite photo's place too, unless a misting layout is showing (misting wins). A photo that fails to load puts the
-  // satellite photo back.
-  const [roofPointsFailed, setRoofPointsFailed] = useState(false);
-  // The satellite photo that failed to load, by its URL, so a card that later gets another photo starts clean.
+  const [mistingFailed, setMistingFailed] = useState(false); const [roofPointsFailed, setRoofPointsFailed] = useState(false);
   const [failedSatelliteUrl, setFailedSatelliteUrl] = useState(null);
-  if (!intelligence) return null;
-  const photoReplaced = (Boolean(mistingLayout?.imageUrl) && !mistingFailed) || hasExclusionStudio(exclusionStudio) || (!roofPointsFailed && hasRoofPoints(roofPoints));
+  const findingCard = <FieldFindingPhotoCard photo={fieldFindingPhoto} variant="card" />;
+  if (!intelligence) return findingCard;
+  const photoReplaced = isIntelligencePhotoReplaced({ mistingLayout, mistingFailed, exclusionStudio, roofPoints, roofPointsFailed, fieldFindingPhoto });
   const metrics = Array.isArray(intelligence.metrics) ? intelligence.metrics : [];
   const signals = Array.isArray(intelligence.signals) ? intelligence.signals : [];
-  // "Show your work" (estimateShowYourWork gate): the parcel-outline
-  // satellite image replaces the plain one when the server resolved it.
   const satelliteUrl = showYourWork?.overlaySatelliteUrl || intelligence.satelliteUrl;
-  // The owner's "no visit needed" sentence (2026-11-22, option B) sits under the satellite photo. The server decides who
-  // gets it and sends the words (/data `noVisitLine`): an open home estimate whose every service Waves prices from the
-  // measured home and yard alone. The card adds one condition of its own: the satellite photo itself is the picture on the
-  // card. A staff-made picture in its place (misting layout, roof points) means a visit happened, and a photo that did
-  // not load leaves the sentence with nothing to describe.
   const showNoVisitLine = Boolean(noVisitLine) && Boolean(satelliteUrl) && !photoReplaced && failedSatelliteUrl !== satelliteUrl;
   const showYourWorkFacts = Array.isArray(showYourWork?.facts) ? showYourWork.facts : [];
-
   return (
-    <section style={estimateCard()}>
+    <>{findingCard}<section style={estimateCard()}>
       <div style={{ marginBottom: 12 }}>
         <div style={SECTION_KICKER_STYLE}>
           {intelligence.eyebrow || copy?.aiEyebrow || 'Waves AI'}
@@ -1307,7 +1298,7 @@ function WaveGuardIntelligenceCard({ intelligence, address, copy, showYourWork =
       ) : null}
 
       {lockInCta}
-    </section>
+    </section></>
   );
 }
 
@@ -6025,7 +6016,7 @@ export function ServiceSection({
   // Lawn program calendar under the lawn price card — the payload's
   // lawnCalendar block ({ programs: { [frequencyKey]: { visitsPerYear } } },
   // gate on) when the plan is recurring, else null.
-  lawnCalendar = null,
+  lawnCalendar = null, walkthroughPhotos,
 }) {
   // The estimate's scope governs lines that cover the whole estimate, such
   // as the approve CTA below (its approval covers every service, one-time
@@ -6344,7 +6335,7 @@ export function ServiceSection({
             box — multi-service plans no longer detach it into a separate card
             (owner 2026-07-10). Termite renders its install ABOVE the price
             (lead variant above); everything else trails the price block. */}
-        {sectionSlug === 'termite_bait' ? null : <SectionOneTimeBlock contribution={oneTimeEmbed} guaranteeScope={sectionGuaranteeScope} />}
+        {sectionSlug === 'termite_bait' ? null : <SectionOneTimeBlock contribution={oneTimeEmbed} guaranteeScope={sectionGuaranteeScope} />}<WalkthroughPhotosStrip items={walkthroughPhotos} variant="card" />
 
         {serviceDetailsRequest ? (
           <ServiceDetailsRequestRow
@@ -10288,6 +10279,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const whatYouPay = invoiceOnlyAccept || serviceMode !== 'recurring' || paymentPreference === 'prepay_annual' || firstBillCreditApplies
     ? null
     : whatYouPayForSelection(data?.whatYouPay, { frequency: selectedFrequency, serviceCadences });
+  const walkthroughState = walkthroughPageState(data, services, serviceMode, intelligenceDisplay);
 
   // Service/price cards — shared by the live configurator (below) and the
   // read-only recap on an accepted estimate, so reopening an accepted link
@@ -10387,7 +10379,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 bondBusy={bondBusy}
                 onToggleInteriorService={onToggleInteriorService}
                 interiorBusy={interiorBusy}
-                lawnCalendar={serviceMode === 'recurring' ? data?.lawnCalendar || null : null}
+                lawnCalendar={serviceMode === 'recurring' ? data?.lawnCalendar || null : null} walkthroughPhotos={walkthroughState.bySectionKey[section.key]}
                 onMeasurementChallenge={data?.measurementReviewEnabled && !readOnlyPreview
                   ? (basis) => setMeasurementReviewBasis(basis || {})
                   : null}
@@ -10880,7 +10872,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             not for an authored commercial proposal — the PDF document drops
             `intelligence` for it the same way. */}
         {authoredProposalOnPage ? <AuthoredProposalExclusionCard studio={data.exclusionStudio} address={estimate.address} /> : (
-          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} noVisitLine={noVisitLine} />
+          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto} noVisitLine={noVisitLine} />
         )}
         {showAskBar && !isRegulatedCertificateSurface ? (
           <EstimateAskBar
@@ -10970,7 +10962,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     <>
       {!isRegulatedCertificateSurface ? (
         <>
-          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} noVisitLine={noVisitLine} />
+          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto} noVisitLine={noVisitLine} />
           <EstimateAskBar
             preview={readOnlyPreview}
             token={token}
@@ -11015,7 +11007,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
         <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
-        {renderQuoteDetailCards(true)}
+        {renderQuoteDetailCards(true)}<WalkthroughPhotosStrip items={walkthroughState.generalItems} variant="standalone" />
         {aiPanelBlock}
         <ReviewBeforeBookingCard reason={cta?.reviewReason} />
         <AppShowcaseCard />
@@ -11408,7 +11400,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   );
   const treatTodayView = treatToday.viewFlags(canShowFirstVisitSlotPicker, selectedSlotId);
   const bookingContent = (
-    <div id={BOOKING_SECTION_ID} style={{ scrollMarginTop: 76 }}>
+    <div id={BOOKING_SECTION_ID} style={{ scrollMarginTop: 76 }}><WalkthroughPhotosStrip items={walkthroughState.generalItems} variant="standalone" />
             <ConsumerNoticeSign token={token} consumerNotice={cta?.consumerNotice} onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)} />
             {canShowSlotPicker && pickTimePrompt > 0 && !treatTodayView.hasPick ? <SlotIssueBanner key={pickTimePrompt} kind="pick_time" /> : null}
             <OnsiteTreatTodayCard offer={treatTodayView.cardOffer} selected={Boolean(treatToday.selectedId)} disabled={ctaPhase === 'submitting'} onSelectToday={treatToday.selectToday} onPickOtherDay={treatToday.pickOtherDay} />
@@ -11746,13 +11738,12 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               aiPanelBlock spot above and the shared tail below. */}
           {glassContent ? (
             <>
-              <WaveGuardIntelligenceCard
-                intelligence={intelligenceDisplay}
+              <WaveGuardIntelligenceCard intelligence={walkthroughState.effectiveIntelligence}
                 address={estimate.address}
                 copy={copy}
                 showYourWork={data.showYourWork || null}
                 mistingLayout={data.mistingLayout || null}
-                roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio}
+                roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto}
                 noVisitLine={noVisitLine}
                 lockInCta={canShowSlotPicker
                   ? <GlassSectionCta label="This price fits my home — lock it in →" onClick={promptPickTime} style={{ justifyContent: 'center' }} />

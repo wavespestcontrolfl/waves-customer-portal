@@ -310,9 +310,15 @@ function qualifyingJobs(database, { includeExpanded = false } = {}) {
 }
 
 // The qualifying jobs that are due their offer today: the offer day was FIRST_DAY to LAST_DAY days ago (ET).
-// The reminder pass reads its own window of days (REMINDER_WINDOW).
+// When GATE_REVIEW_CHECKIN_ONETIME is live, One-Time Pest plan offers wait until Day 7 (after Day-3 check-in
+// & Day-5 ask) so Waves confirms results before pitching a recurring plan. 30-day credit & Day-21 reminder unchanged.
 const OFFER_WINDOW = Object.freeze({ first: FIRST_DAY, last: LAST_DAY });
-function dueJobs(database, today, window = OFFER_WINDOW, { includeExpanded = false } = {}) {
+const CHECKIN_OFFER_FIRST_DAY = 7;
+function activeOfferWindow(env = process.env) {
+  const checkinOn = Boolean(require('../config/feature-gates').reviewCheckinOnetimeLive?.(env));
+  return checkinOn ? Object.freeze({ first: CHECKIN_OFFER_FIRST_DAY, last: LAST_DAY }) : OFFER_WINDOW;
+}
+function dueJobs(database, today, window = activeOfferWindow(), { includeExpanded = false } = {}) {
   return qualifyingJobs(database, { includeExpanded })
     .whereRaw(`${OFFER_DAY_SQL} BETWEEN ?::date AND ?::date`, [shiftDay(today, -window.last), shiftDay(today, -window.first)]);
 }
@@ -361,7 +367,7 @@ async function dueOfferOfJob(database, { jobId, customerId, now }) {
 // One-time is read from the row by the repository's rule (the reverse of rate-review's PLAN_ROW_SQL, plus no
 // series parent): never a plan visit, a series extra, a free re-service or an included follow-up. A one-time
 // visit stores no pattern, or the 'one_time' marker.
-function dueJobsPage(database, today, after, window = OFFER_WINDOW, onlyWhere = null, { includeExpanded = true } = {}) {
+function dueJobsPage(database, today, after, window = activeOfferWindow(), onlyWhere = null, { includeExpanded = true } = {}) {
   const page = dueJobs(database, today, window, { includeExpanded })
     .orderByRaw(`${OFFER_DAY_SQL} ASC`)
     .orderBy('s.id', 'asc')
@@ -629,7 +635,13 @@ async function noComplaint({ job, jobDay, deps }) {
     .where({ customer_id: job.customer_id })
     .whereNotIn('status', deps.openRequestTerminalStatuses)
     .first('id');
-  return openRequest ? 'open_request' : null;
+  if (openRequest) return 'open_request';
+  const checkinHold = await deps.db('review_sequences')
+    .where({ customer_id: job.customer_id, status: 'active' })
+    .whereRaw("decision::text LIKE '%checkin_reply_hold%'")
+    .first('id')
+    .catch(() => null);
+  return checkinHold ? 'checkin_reply_hold' : null;
 }
 
 // Never a second price beside an estimate the customer can open now, or one that is on its way. Each kind has
@@ -1814,6 +1826,7 @@ module.exports = {
   dueOfferOfJob,
   heldByOpenEstimate,
   offerTerms,
+  activeOfferWindow,
   JOB_SERVICE_KEYS,
   OFFER_TEMPLATE,
   REMINDER_TEMPLATE,
