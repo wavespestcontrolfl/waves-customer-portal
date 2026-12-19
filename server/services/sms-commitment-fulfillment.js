@@ -386,11 +386,11 @@ function cleanCallEvidenceRow(raw, callIn) {
     ...(direction === 'inbound' ? { direction, answered_by: answeredBy } : {}), ...(card ? { card_attempt: true } : {}) };
 }
 
-// Bare-address regex matched against emails_unlinked_nonbare_from_received_idx
+// Bare-address regex matched against emails_unlinked_nonbare_from_received_v2_idx
 // so Postgres uses BitmapOr over (LOWER(from_address), received_at DESC) for
 // bare senders and falls back to the tiny non-bare partial index for display
-// names, comments, or quoted addresses.
-const UNLINKED_FROM_BARE_EMAIL_REGEX = "^[^[:space:]<>(),;:\"']+@[^[:space:]<>(),;:\"']+$";
+// names, comments, quoted addresses, or malformed multi-@ headers.
+const UNLINKED_FROM_BARE_EMAIL_REGEX = "^[^[:space:]<>(),;:\"'@]+@[^[:space:]<>(),;:\"'@]+$";
 const UNLINKED_FROM_BARE_EMAIL_REGEX_SQL = UNLINKED_FROM_BARE_EMAIL_REGEX.replace(/'/g, "''");
 
 // Inbound customer emails (context only), including rows synced with

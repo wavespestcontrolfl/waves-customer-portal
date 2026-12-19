@@ -86,24 +86,25 @@ postgres('hot sms_log and customers LOWER(email) indexes (PostgreSQL)', () => {
     }).catch((err) => { if (err.message !== 'ROLLBACK_EXPLAIN') throw err; });
   });
 
-  test('20261219050000 sweep & unlinked-email indexes match migration regex, survive down/up, hit EXPLAIN, and handle noise vs overflow', async () => {
+  test('20261219050000 + 20261219051500 sweep & unlinked-email indexes match migration regex, survive down/up, hit EXPLAIN, and handle noise vs overflow', async () => {
     const { randomUUID } = require('node:crypto');
     const migration = require('../models/migrations/20261219050000_hot_sweep_and_unlinked_email_indexes');
+    const migrationV2 = require('../models/migrations/20261219051500_fix_unlinked_nonbare_email_index_regex');
     const { loadCustomerEmails, UNLINKED_FROM_BARE_EMAIL_REGEX } = require('../services/sms-commitment-fulfillment');
     const { personSentFilter } = require('../services/email/email-customer-link');
     const { TERMINAL_CALL_STATUSES } = require('../utils/call-timeline');
     const { QUARANTINE_WHERE_SQL } = require('../services/live-call-transcription');
 
-    // Exact regex parity between migration index B and query fallback.
-    expect(UNLINKED_FROM_BARE_EMAIL_REGEX).toBe(migration.UNLINKED_FROM_BARE_EMAIL_REGEX);
+    // Exact regex parity between follow-up migration v2 index and query fallback.
+    expect(UNLINKED_FROM_BARE_EMAIL_REGEX).toBe(migrationV2.UNLINKED_FROM_BARE_EMAIL_REGEX);
 
     const expected = [
       'estimates_wedged_pending_invalidation_idx',
       'call_log_spoken_notes_pending_idx',
       'emails_unlinked_lower_from_received_idx',
-      'emails_unlinked_nonbare_from_received_idx',
+      'emails_unlinked_nonbare_from_received_v2_idx',
     ];
-    const checkValid = async () => {
+    const checkValid = async (names = expected) => {
       const { rows } = await database.raw(`
         SELECT c.relname AS name, i.indisvalid AS valid
         FROM pg_class c
@@ -112,16 +113,22 @@ postgres('hot sms_log and customers LOWER(email) indexes (PostgreSQL)', () => {
         WHERE n.nspname = current_schema()
           AND c.relname = ANY(?)
         ORDER BY c.relname
-      `, [expected]);
+      `, [names]);
       return rows;
     };
 
-    // Exercise reversible CONCURRENTLY lifecycle: down -> up -> idempotent up.
+    // Exercise reversible CONCURRENTLY lifecycle across both migrations:
+    // v2 down -> v1 down -> v1 up -> v2 up -> idempotent v2 up.
+    await migrationV2.down(database);
+    expect(await checkValid(['emails_unlinked_nonbare_from_received_idx', 'emails_unlinked_nonbare_from_received_v2_idx']))
+      .toEqual([{ name: 'emails_unlinked_nonbare_from_received_idx', valid: true }]);
     await migration.down(database);
-    expect(await checkValid()).toEqual([]);
+    expect(await checkValid([...expected, 'emails_unlinked_nonbare_from_received_idx'])).toEqual([]);
     await migration.up(database);
+    await migrationV2.up(database);
     expect(await checkValid()).toEqual(expected.slice().sort().map((name) => ({ name, valid: true })));
-    await migration.up(database);
+    expect(await checkValid(['emails_unlinked_nonbare_from_received_idx'])).toEqual([]);
+    await migrationV2.up(database);
     expect(await checkValid()).toEqual(expected.slice().sort().map((name) => ({ name, valid: true })));
 
     await database.transaction(async (trx) => {
@@ -191,9 +198,11 @@ postgres('hot sms_log and customers LOWER(email) indexes (PostgreSQL)', () => {
       const bareRow = mkEmail(targetEmail.toUpperCase(), 1000);
       const bracketRow = mkEmail(`Avery Sample <${targetEmail}>`, 2000);
       const commentRow = mkEmail(`${targetEmail} (Avery)`, 3000);
+      // Malformed multi-@ header still extracts targetEmail via extractEmailAddresses -> must hit non-bare branch.
+      const extraAtRow = mkEmail(`@${targetEmail}`, 3500);
       // 52 bare substring-noise rows must neither match nor trigger false truncation.
       const noiseRows = Array.from({ length: 52 }, (_, i) => mkEmail(`noise+${targetEmail}`, 4000 + i * 10));
-      await trx('emails').insert([...fillerUnlinked, bareRow, bracketRow, commentRow, ...noiseRows]);
+      await trx('emails').insert([...fillerUnlinked, bareRow, bracketRow, commentRow, extraAtRow, ...noiseRows]);
       await trx.raw('ANALYZE emails');
 
       const unlinkedQ = trx('emails')
@@ -211,15 +220,15 @@ postgres('hot sms_log and customers LOWER(email) indexes (PostgreSQL)', () => {
       const unlinkedSql = unlinkedQ.toSQL();
       const unlinkedPlan = (await trx.raw(`EXPLAIN ${unlinkedSql.sql}`, unlinkedSql.bindings)).rows.map((r) => r['QUERY PLAN']).join('\n');
       expect(unlinkedPlan).toContain('emails_unlinked_lower_from_received_idx');
-      expect(unlinkedPlan).toContain('emails_unlinked_nonbare_from_received_idx');
+      expect(unlinkedPlan).toContain('emails_unlinked_nonbare_from_received_v2_idx');
 
-      // 4. Functional parity: bare, display-name <addr>, comment addr (Name), noise never truncates, exact overflow truncates.
+      // 4. Functional parity: bare, display-name <addr>, comment addr (Name), extra-@ header, noise never truncates, exact overflow truncates.
       const found = await loadCustomerEmails(trx, custId, after, now);
-      expect(found.map((r) => r.id).sort()).toEqual([bareRow.id, bracketRow.id, commentRow.id].sort());
+      expect(found.map((r) => r.id).sort()).toEqual([bareRow.id, bracketRow.id, commentRow.id, extraAtRow.id].sort());
       expect(found.truncated).toBe(false);
 
       // Exact overflow (> 50 matching bare rows) still sets truncated = true.
-      const overflowRows = Array.from({ length: 49 }, (_, i) => mkEmail(targetEmail, 10000 + i * 10));
+      const overflowRows = Array.from({ length: 48 }, (_, i) => mkEmail(targetEmail, 10000 + i * 10));
       await trx('emails').insert(overflowRows);
       const overflowed = await loadCustomerEmails(trx, custId, after, now);
       expect(overflowed.truncated).toBe(true);
