@@ -617,6 +617,8 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
         fetchImpl: makeFetch(),
       })).toBe(false);
       await retryDone;
+      await new Promise((r) => setImmediate(r));
+      expect(_private.getActiveWorkers()).toBe(0);
       expect(retryAttach).toHaveBeenCalledTimes(1);
       expect(retryAttach.mock.calls[0][1].totalSf).toBe(7450);
       expect(retryAttach.mock.calls[0][2].diag.reason).toBe('cache_retry_saved');
@@ -634,6 +636,24 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
         propertyRecord: { _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates } },
         enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2016, measuredTurfSf: 6000, estimatedTurfSf: 8800, turfSource: 'vision' },
       }, { attachPixelTurf: retryAttach })).toBe(false);
+      // Permanent rejection from an older retired model version still allows retry on current model
+      let resolveOldRetry;
+      const oldRetryDone = new Promise((r) => { resolveOldRetry = r; });
+      const oldRetryAttach = jest.fn(async () => { resolveOldRetry(); return true; });
+      expect(maybeScheduleCacheHitPixelTurfRetry('203 OldModel Ln, Parrish, FL 34219', {
+        propertyRecord: {
+          _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+          _pixelTurfDiag: { status: 'fallback', reason: 'sanity_ceiling', modelVersion: '2024-old-v0', attemptedAt: new Date().toISOString() },
+        },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2016, estimatedTurfSf: 8800, turfSource: 'vision', lotSqFt: 12167, countyTurfCeilingSf: 8713 },
+      }, {
+        attemptId: 'att-old-1',
+        attachPixelTurf: oldRetryAttach,
+        fetchImpl: makeFetch(),
+        workerRunner: async () => ({ inLotSf: 7354, stripSf: 96, totalSf: 7450 }),
+      })).toBe(true);
+      await oldRetryDone;
+      expect(oldRetryAttach).toHaveBeenCalledTimes(1);
     } finally {
       if (prev === undefined) delete process.env.GATE_MANATEE_PIXEL_TURF_LIVE;
       else process.env.GATE_MANATEE_PIXEL_TURF_LIVE = prev;

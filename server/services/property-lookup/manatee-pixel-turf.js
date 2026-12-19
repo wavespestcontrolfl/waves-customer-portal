@@ -713,17 +713,8 @@ async function persistAsyncPixelOutcome({
   return true;
 }
 
-/**
- * Called right AFTER saveLookup when a fresh Manatee prefetch exceeded the 8s tail cap.
- * Lets the already-running prefetch finish in the background and atomically persist
- * _pixelTurf + enriched_snapshot for all subsequent cache hits (0 ms added lookup latency).
- */
-function attachDeferredManateePixelTurf(
-  address,
-  lookupResult,
-  prefetch,
-  { attemptId, attachPixelTurf, attachDiag } = {},
-) {
+// Lets a late Manatee prefetch (>8s tail cap) finish in the background and backfill cache.
+function attachDeferredManateePixelTurf(address, lookupResult, prefetch, { attemptId, attachPixelTurf, attachDiag } = {}) {
   try {
     if (!address || !prefetch?.promise || typeof attachPixelTurf !== 'function') return false;
     if (lookupResult?.propertyRecord?._pixelTurf) return false;
@@ -756,14 +747,12 @@ function canScheduleCacheHitRetry(address, lookupResult, attachPixelTurf) {
   const record = lookupResult?.propertyRecord;
   if (!isCacheHitRecordEligibleForRetry(record, lookupResult?.enriched)) return false;
   const diag = record._pixelTurfDiag;
-  if (diag?.reason && PERMANENT_DIAG_REASONS.has(diag.reason)) return false;
+  const sameModel = !diag?.modelVersion || diag.modelVersion === MODEL_VERSION;
+  if (sameModel && diag?.reason && PERMANENT_DIAG_REASONS.has(diag.reason)) return false;
   return !isRetryCooldownActive(String(address).trim().toLowerCase(), diag);
 }
 
-/**
- * Fire-and-forget cache-hit retry for eligible Manatee homes whose initial lookup
- * missed pixel turf due to a transient timeout/fetch failure (fixes cache-sticky misses).
- */
+// Fire-and-forget cache-hit retry for transient Manatee pixel-turf misses.
 function maybeScheduleCacheHitPixelTurfRetry(address, lookupResult, options = {}) {
   try {
     const {

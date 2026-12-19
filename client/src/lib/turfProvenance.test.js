@@ -77,7 +77,7 @@ describe("describeTurfProvenance", () => {
     expect(pending.displaySource).toBe("Using AI");
     expect(pending.pendingNote).toContain("finishing in the background");
 
-    const expired = describeTurfProvenance({
+    const cooling = describeTurfProvenance({
       enrichedProfile: {
         turfSource: "vision",
         pixelTurfDiag: {
@@ -91,8 +91,23 @@ describe("describeTurfProvenance", () => {
       lotEstimateTurfSqFt: 4800,
       nowMs,
     });
-    expect(expired.pendingNote).toContain("timed out");
-    expect(expired.pendingNote).toContain("retry");
+    expect(cooling.pendingNote).toContain("10 minutes");
+
+    const retryReady = describeTurfProvenance({
+      enrichedProfile: {
+        turfSource: "vision",
+        pixelTurfDiag: {
+          status: "timeout_deferred",
+          reason: "prefetch_tail_timeout",
+          attemptedAt: "2026-12-19T11:45:00.000Z",
+        },
+      },
+      aiTurfSqFt: 5200,
+      confirmedTurfSqFt: null,
+      lotEstimateTurfSqFt: 4800,
+      nowMs,
+    });
+    expect(retryReady.pendingNote).toContain("run lookup again to retry");
 
     const stale = describeTurfProvenance({
       enrichedProfile: {

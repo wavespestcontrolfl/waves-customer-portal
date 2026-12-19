@@ -5,6 +5,7 @@
 const DISAGREEMENT_MIN_SF = 750;
 const DISAGREEMENT_MIN_RATIO = 0.15;
 const PENDING_MAX_AGE_MS = 60 * 1000;
+const RETRY_COOLDOWN_MS = 10 * 60 * 1000;
 
 function formatSf(value) {
   const n = Math.round(Number(value));
@@ -79,6 +80,9 @@ function buildPendingNote({ pixelActive, confirmed, diag, nowMs }) {
   const ageMs = Number.isFinite(attemptedMs) ? nowMs - attemptedMs : Infinity;
   if (ageMs >= -PENDING_MAX_AGE_MS && ageMs <= PENDING_MAX_AGE_MS) {
     return "Manatee aerial check is finishing in the background — run lookup again in a few seconds for pixel turf.";
+  }
+  if (ageMs > PENDING_MAX_AGE_MS && ageMs < RETRY_COOLDOWN_MS) {
+    return "Manatee aerial check timed out — run lookup again to check for a saved result, or retry in 10 minutes.";
   }
   return "Manatee aerial check timed out — run lookup again to retry pixel turf.";
 }
