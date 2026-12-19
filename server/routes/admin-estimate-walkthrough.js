@@ -18,14 +18,11 @@ const express = require('express');
 const multer = require('multer');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
-const {
-  MAX_UPLOAD_BYTES, walkthroughPhotosEnabled, listWalkthroughPhotos, uploadWalkthroughPhoto,
-  updateWalkthroughPhoto, reorderWalkthroughPhotos, deleteWalkthroughPhoto, publishWalkthroughPhotos,
-} = require('../services/estimate-walkthrough-photos');
+const walkthroughService = require('../services/estimate-walkthrough-photos');
 
 const router = express.Router();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } });
-const gateOn = (req, res, next) => (walkthroughPhotosEnabled() ? next() : res.status(404).json({ enabled: false, error: 'Not enabled' }));
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: walkthroughService.MAX_UPLOAD_BYTES, files: 1 } });
+const gateOn = (req, res, next) => (walkthroughService.walkthroughPhotosEnabled() ? next() : res.status(404).json({ enabled: false, error: 'Not enabled' }));
 const adminOnly = [adminAuthenticate, requireAdmin, gateOn];
 
 function readSinglePhoto(req, res, next) {
@@ -44,25 +41,42 @@ function handleError(err, req, res, context) {
 
 router.get('/:id/walkthrough-photos', ...adminOnly, async (req, res) => {
   try {
-    return res.json(await listWalkthroughPhotos(req.params.id));
+    return res.json(await walkthroughService.listWalkthroughPhotos(req.params.id));
   } catch (err) {
     return handleError(err, req, res, 'list');
   }
 });
 
-router.post('/:id/walkthrough-photos', ...adminOnly, readSinglePhoto, async (req, res) => {
+async function captureOriginBeforeUpload(req, res, next) {
+  try {
+    req.walkthroughUploadOrigin = await walkthroughService.captureUploadOrigin(req.params.id);
+    return next();
+  } catch (err) {
+    return handleError(err, req, res, 'upload-origin');
+  }
+}
+
+router.post('/:id/walkthrough-photos', ...adminOnly, captureOriginBeforeUpload, readSinglePhoto, async (req, res) => {
   try {
     if (!req.file?.buffer) {
       return res.status(400).json({ error: 'Select a photo to upload.' });
     }
-    const photo = await uploadWalkthroughPhoto({
+    const body = req.body || {};
+    const expectedOrigin = {
+      customerId: body.expectedCustomerId,
+      customerChanges: body.expectedCustomerChanges,
+      address: body.expectedAddress,
+    };
+    const photo = await walkthroughService.uploadWalkthroughPhoto({
       estimateId: req.params.id,
       buffer: req.file.buffer,
-      serviceKey: req.body?.serviceKey,
-      title: req.body?.title,
-      finding: req.body?.finding,
-      protocolNote: req.body?.protocolNote,
+      serviceKey: body.serviceKey,
+      title: body.title,
+      finding: body.finding,
+      protocolNote: body.protocolNote,
       actorId: req.technicianId || null,
+      preCapturedOrigin: req.walkthroughUploadOrigin,
+      expectedOrigin,
     });
     return res.status(201).json({ photo });
   } catch (err) {
@@ -72,7 +86,7 @@ router.post('/:id/walkthrough-photos', ...adminOnly, readSinglePhoto, async (req
 
 router.put('/:id/walkthrough-photos/order', ...adminOnly, async (req, res) => {
   try {
-    const result = await reorderWalkthroughPhotos({
+    const result = await walkthroughService.reorderWalkthroughPhotos({
       estimateId: req.params.id,
       photoIds: req.body?.photoIds,
     });
@@ -84,7 +98,10 @@ router.put('/:id/walkthrough-photos/order', ...adminOnly, async (req, res) => {
 
 router.post('/:id/walkthrough-photos/publish', ...adminOnly, async (req, res) => {
   try {
-    const result = await publishWalkthroughPhotos(req.params.id);
+    const result = await walkthroughService.publishWalkthroughPhotos(req.params.id);
+    if (!result || result.status === 'skipped' || result.status === 'disabled') {
+      return res.status(503).json({ error: 'Could not publish walkthrough photos right now. Please try again.' });
+    }
     return res.json(result);
   } catch (err) {
     return handleError(err, req, res, 'publish');
@@ -93,7 +110,7 @@ router.post('/:id/walkthrough-photos/publish', ...adminOnly, async (req, res) =>
 
 router.patch('/:id/walkthrough-photos/:photoId', ...adminOnly, async (req, res) => {
   try {
-    const photo = await updateWalkthroughPhoto({
+    const photo = await walkthroughService.updateWalkthroughPhoto({
       estimateId: req.params.id,
       photoId: req.params.photoId,
       patch: req.body || {},
@@ -106,7 +123,7 @@ router.patch('/:id/walkthrough-photos/:photoId', ...adminOnly, async (req, res) 
 
 router.delete('/:id/walkthrough-photos/:photoId', ...adminOnly, async (req, res) => {
   try {
-    const result = await deleteWalkthroughPhoto({
+    const result = await walkthroughService.deleteWalkthroughPhoto({
       estimateId: req.params.id,
       photoId: req.params.photoId,
     });

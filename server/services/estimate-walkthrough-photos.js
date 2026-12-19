@@ -22,6 +22,15 @@ const DISPLAY_MAX_EDGE = 1400;
 const JPEG_QUALITY = 82;
 const ADMIN_VIEW_TTL_SECONDS = 15 * 60;
 const ESTIMATE_COLS = ['id', 'customer_id', 'address', 'status', 'estimate_data', 'customer_changes'];
+const CUSTOMER_SERVICE_KEY_MAP = Object.freeze({
+  pest_control: 'pest_control', commercial_pest: 'pest_control', general_pest: 'pest_control', ant_control: 'pest_control',
+  lawn_care: 'lawn_care', turf_care: 'lawn_care',
+  tree_shrub: 'tree_shrub', ornamental: 'tree_shrub', palm_care: 'tree_shrub', palm_injection: 'tree_shrub',
+  rodent_bait: 'rodent_bait', rodent_bait_quarterly: 'rodent_bait', rodent_bait_setup: 'rodent_bait',
+  rodent_exclusion: 'rodent_exclusion', rodent_trapping: 'rodent_exclusion',
+  mosquito: 'mosquito', mosquito_misting: 'mosquito',
+  termite: 'termite', termite_bait: 'termite', termite_monitoring: 'termite',
+});
 
 const errCode = (err) => err?.code || 'error';
 const lowerId = (v) => (v ? String(v).toLowerCase() : null);
@@ -31,6 +40,41 @@ const sameEstimateOrigin = (origin, locked) => (
   && locked.customer_changes === origin.customerChanges
   && sameHome(locked.address, origin.address)
 );
+
+function matchesExpectedOrigin(locked, expected) {
+  if (!expected) return true;
+  if (expected.customerId !== undefined) {
+    const expId = ['null', ''].includes(String(expected.customerId ?? '')) ? null : lowerId(expected.customerId);
+    if (lowerId(locked.customer_id) !== expId) return false;
+  }
+  const hasChanges = expected.customerChanges !== undefined && String(expected.customerChanges ?? '') !== '';
+  if (hasChanges && Number(locked.customer_changes) !== Number(expected.customerChanges)) return false;
+  const expectedAddr = cleanText(expected.address);
+  return !expectedAddr || sameHome(locked.address, expectedAddr);
+}
+
+function addMappedServiceKey(activeKeys, raw) {
+  const mapped = CUSTOMER_SERVICE_KEY_MAP[String(raw || '').trim().toLowerCase()];
+  if (mapped) activeKeys.add(mapped);
+}
+
+function estimateVisibilityState(estimate) {
+  const estData = parseJson(estimate.estimate_data, {}) || {};
+  const { hasRegulatedCertificateServiceMix, normalizeOneTimeBreakdown } = require('../routes/estimate-public');
+  const recurring = estData.result?.recurring?.services || estData.services || [];
+  const oneTime = normalizeOneTimeBreakdown(estData)?.items || [];
+  const categoryText = String(estData.serviceCategory || '').replace(/[_-]+/g, ' ');
+  const regulated = hasRegulatedCertificateServiceMix(recurring, oneTime)
+    || /\bwdo\b|wood destroying|pre slab|slab pre ?treat/i.test(categoryText);
+  const activeKeys = new Set();
+  for (const row of [...recurring, ...oneTime]) {
+    if (!row || row.optedOut === true) continue;
+    const keys = [row.key, row.service, row.name, ...(Array.isArray(row.memberKeys) ? row.memberKeys : [])];
+    keys.forEach((k) => addMappedServiceKey(activeKeys, k));
+  }
+  if (!activeKeys.size) addMappedServiceKey(activeKeys, estData.serviceCategory);
+  return { regulated, activeKeys };
+}
 
 function detectImageType(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
@@ -118,13 +162,17 @@ function livePublishedInfo(snapshot, ownedRows, estimate) {
   if (!snapshot || !snapshotIsFresh(snapshot, estimate) || !holderMatches(snapshot, estimate) || !sameHome(snapshot.address, estimate.address)) {
     return { publishedCount: 0, publishedAt: null };
   }
+  const { regulated, activeKeys } = estimateVisibilityState(estimate);
+  if (regulated) return { publishedCount: 0, publishedAt: null };
   const parsed = parseJson(snapshot.snapshot, []);
   if (!Array.isArray(parsed)) return { publishedCount: 0, publishedAt: null };
   const estimateScope = deriveEstimateGuaranteeScope(estimate);
   const visibleKeys = new Map(ownedRows.filter((r) => r.visible_to_customer !== false).map((r) => [r.id, r.s3_key]));
-  const publishedCount = parsed.filter((item) => (
-    item?.id && item?.s3Key && visibleKeys.get(item.id) === item.s3Key && isWalkthroughItemSafe(item, { estimateScope })
-  )).length;
+  const publishedCount = parsed.filter((item) => {
+    const key = String(item?.serviceKey || '').trim().toLowerCase();
+    const sectionActive = key === 'general' || activeKeys.has(key);
+    return sectionActive && item?.id && item?.s3Key && visibleKeys.get(item.id) === item.s3Key && isWalkthroughItemSafe(item, { estimateScope });
+  }).length;
   return { publishedCount, publishedAt: publishedCount > 0 ? (snapshot.frozen_at || snapshot.delivered_at || null) : null };
 }
 
@@ -146,6 +194,26 @@ async function listWalkthroughPhotos(estimateId, { knex = db } = {}) {
     publishedCount,
     publishedAt,
     canPublish: ['sent', 'viewed'].includes(String(estimate.status || '').toLowerCase()),
+    estimateOrigin: {
+      customerId: lowerId(estimate.customer_id),
+      customerChanges: estimate.customer_changes,
+      address: cleanText(estimate.address),
+    },
+  };
+}
+
+async function captureUploadOrigin(estimateId, { knex = db } = {}) {
+  const estimate = await loadEstimateOrThrow(estimateId, knex);
+  const originAddress = cleanText(estimate.address);
+  if (!originAddress) throw operationalError('Estimate needs a property address before adding photos.', 400);
+  await assertPhotoSlotAvailable(estimate, knex);
+  return {
+    estimate,
+    origin: {
+      customerId: lowerId(estimate.customer_id),
+      customerChanges: estimate.customer_changes,
+      address: originAddress,
+    },
   };
 }
 
@@ -164,12 +232,12 @@ async function cleanupOrphanS3(s3Key) {
   });
 }
 
-async function insertUploadedPhotoRow(trx, { estimateId, origin, photoId, s3Key, rawFields, actorId }) {
+async function insertUploadedPhotoRow(trx, { estimateId, origin, expectedOrigin, photoId, s3Key, rawFields, actorId }) {
   await trx.raw("SET LOCAL lock_timeout = '5s'");
   const locked = await loadEstimateOrThrow(estimateId, trx, { forUpdate: true });
   const lockedAddress = cleanText(locked.address);
   if (!lockedAddress) throw operationalError('Estimate needs a property address before adding photos.', 400);
-  if (!sameEstimateOrigin(origin, locked)) {
+  if (!sameEstimateOrigin(origin, locked) || !matchesExpectedOrigin(locked, expectedOrigin)) {
     throw operationalError('Estimate customer or address changed during upload. Please reload and try again.', 409);
   }
   await assertPhotoSlotAvailable(locked, trx);
@@ -187,16 +255,12 @@ async function insertUploadedPhotoRow(trx, { estimateId, origin, photoId, s3Key,
   return row;
 }
 
-async function uploadWalkthroughPhoto({ estimateId, buffer, serviceKey, title, finding, protocolNote, actorId }, { knex = db } = {}) {
-  const estimate = await loadEstimateOrThrow(estimateId, knex);
-  const originAddress = cleanText(estimate.address);
-  if (!originAddress) throw operationalError('Estimate needs a property address before adding photos.', 400);
-  const origin = {
-    customerId: lowerId(estimate.customer_id),
-    customerChanges: estimate.customer_changes,
-    address: originAddress,
-  };
-  await assertPhotoSlotAvailable(estimate, knex);
+async function uploadWalkthroughPhoto({ estimateId, buffer, serviceKey, title, finding, protocolNote, actorId, preCapturedOrigin, expectedOrigin }, { knex = db } = {}) {
+  const captured = preCapturedOrigin || await captureUploadOrigin(estimateId, { knex });
+  const { estimate, origin } = captured;
+  if (!matchesExpectedOrigin(estimate, expectedOrigin)) {
+    throw operationalError('Estimate customer or address changed during upload. Please reload and try again.', 409);
+  }
 
   const rawFields = { serviceKey: serviceKey || 'general', title: title || '', finding: finding || '', protocolNote: protocolNote || '' };
   validateWalkthroughFields(rawFields, { estimateScope: deriveEstimateGuaranteeScope(estimate) });
@@ -208,7 +272,7 @@ async function uploadWalkthroughPhoto({ estimateId, buffer, serviceKey, title, f
 
   try {
     const inserted = await knex.transaction((trx) => insertUploadedPhotoRow(trx, {
-      estimateId: estimate.id, origin, photoId, s3Key, rawFields, actorId,
+      estimateId: estimate.id, origin, expectedOrigin, photoId, s3Key, rawFields, actorId,
     }));
     return shapeAdminPhoto(inserted);
   } catch (err) {
@@ -237,7 +301,9 @@ function buildPhotoUpdates(existing, patch, estimateScope, knex) {
   };
   if (typeof patch.visibleToCustomer === 'boolean') updates.visible_to_customer = patch.visibleToCustomer;
   if (Number.isInteger(patch.sortOrder) && patch.sortOrder >= 0) updates.sort_order = patch.sortOrder;
-  const textEdited = ['title', 'finding', 'protocolNote'].some((k) => patch[k] !== undefined);
+  const textEdited = nextFields.title !== cleanText(existing.title)
+    || nextFields.finding !== cleanText(existing.finding)
+    || nextFields.protocolNote !== cleanText(existing.protocol_note);
   if (textEdited || patch.markReviewed === true) updates.reviewed_at = knex.fn.now();
   return updates;
 }
@@ -294,6 +360,6 @@ async function deleteWalkthroughPhoto({ estimateId, photoId }, { knex = db } = {
 
 module.exports = {
   MAX_PHOTOS_PER_ESTIMATE, MAX_UPLOAD_BYTES, walkthroughPhotosEnabled, walkthroughAiEnabled,
-  detectImageType, normalizeUploadedPhoto, listWalkthroughPhotos, uploadWalkthroughPhoto,
+  detectImageType, normalizeUploadedPhoto, captureUploadOrigin, listWalkthroughPhotos, uploadWalkthroughPhoto,
   updateWalkthroughPhoto, reorderWalkthroughPhotos, deleteWalkthroughPhoto, publishWalkthroughPhotos,
 };
