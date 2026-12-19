@@ -495,6 +495,11 @@ async function settleCurrentCustomerQuoteText(claimId, smsResult) {
 }
 
 async function sendCurrentCustomerQuoteText({ customer, phoneFormatted, location, leadSource }) {
+  const { hasHeldPartnerReferralLead, currentCustomerQuoteTextPartnerPreSendCheck } = require('./partner-referral-comms-hold');
+  if (await hasHeldPartnerReferralLead(db, { customerId: customer?.id, phone: phoneFormatted, email: customer?.email })) {
+    logger.info(`[lead-auto-reply] Current-customer quote text held for partner-referred customer ${customer?.id || 'unknown'}`);
+    return { sent: false, blocked: true, code: 'PARTNER_REFERRAL_COMMS_HOLD', reason: 'partner_referral_comms_hold' };
+  }
   // Greeted by the first name on the customer row, never the typed one: the
   // form is public, so a typed "name" (a link, an instruction) must never reach
   // a customer's phone from our number. Rendered before the claim: a template
@@ -517,6 +522,7 @@ async function sendCurrentCustomerQuoteText({ customer, phoneFormatted, location
     customerId: customer.id,
     identityTrustLevel: 'phone_matches_customer',
     entryPoint: 'current_customer_quote_text',
+    providerPreSendCheck: currentCustomerQuoteTextPartnerPreSendCheck(db, { customer, phoneFormatted }),
     metadata: {
       original_message_type: 'auto_reply',
       customerLocationId: location.id,

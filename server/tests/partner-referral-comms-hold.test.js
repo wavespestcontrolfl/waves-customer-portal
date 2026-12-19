@@ -458,4 +458,87 @@ describe('PR 3: Partner referral hard automated-comms hold (TCPA & consent guard
     );
     expect(verdict).toMatchObject({ eligible: false, retryable: true });
   });
+
+  test('guardPartnerOptInLeadUpdate rejects stale contact view (409) when enabling direct_homeowner_opt_in', () => {
+    const { guardPartnerOptInLeadUpdate } = require('../services/partner-referral-comms-hold');
+    expect(typeof guardPartnerOptInLeadUpdate).toBe('function');
+    const current = {
+      id: 'lead-stale',
+      phone: '+19415550999',
+      email: 'new-recipient@example.com',
+      customer_id: null,
+      referral_partner_id: 4,
+      partner_comms_hold: true,
+      partner_referral_meta: { homeowner_permission_confirmed: true },
+      updated_at: '2026-12-18T12:00:00.000Z',
+    };
+    const updates = { partner_referral_meta: JSON.stringify({ homeowner_permission_confirmed: true, direct_homeowner_opt_in: true }) };
+    const staleRefusal = guardPartnerOptInLeadUpdate(updates, current, {
+      partner_referral_meta: { homeowner_permission_confirmed: true, direct_homeowner_opt_in: true },
+      seen_contact: { phone: '+19415550111', email: 'old-recipient@example.com', customer_id: null },
+    });
+    expect(staleRefusal).toMatchObject({ code: 409 });
+
+    const freshUpdates = { partner_referral_meta: JSON.stringify({ homeowner_permission_confirmed: true, direct_homeowner_opt_in: true }) };
+    const freshRefusal = guardPartnerOptInLeadUpdate(freshUpdates, current, {
+      partner_referral_meta: { homeowner_permission_confirmed: true, direct_homeowner_opt_in: true },
+      seen_contact: { phone: '+19415550999', email: 'new-recipient@example.com', customer_id: null },
+    });
+    expect(freshRefusal).toBeNull();
+  });
+
+  test('sendCurrentCustomerQuoteText blocks held partner lead before claiming and at providerPreSendCheck', async () => {
+    const { sendCurrentCustomerQuoteText } = require('../services/lead-auto-reply');
+    db.mockImplementation((table) => {
+      if (table === 'leads') {
+        return makeChain({ id: 'lead-cc', referral_partner_id: 5, partner_comms_hold: true, partner_referral_meta: null });
+      }
+      return makeChain(null);
+    });
+    const blocked = await sendCurrentCustomerQuoteText({
+      customer: { id: '33333333-3333-4333-8333-333333333333', first_name: 'Pat', email: 'pat@example.com' },
+      phoneFormatted: '+19415550142',
+      location: { id: 'loc-1' },
+      leadSource: { source: 'website' },
+    });
+    expect(blocked).toMatchObject({ sent: false, blocked: true, code: 'PARTNER_REFERRAL_COMMS_HOLD' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test('wrapEstimateEmailPartnerFence preserves PARTNER_REFERRAL_COMMS_HOLD code across SendGrid boundary block', async () => {
+    const { wrapEstimateEmailPartnerFence, buildEstimateEmailBlockedResult } = require('../services/partner-referral-comms-hold');
+    expect(typeof buildEstimateEmailBlockedResult).toBe('function');
+    const partnerDb = jest.fn((table) => (table === 'leads'
+      ? makeChain({ id: 'lead-em', referral_partner_id: 9, partner_comms_hold: true, partner_referral_meta: null })
+      : makeChain(null)));
+    const state = { partnerHeld: false };
+    const wrapped = wrapEstimateEmailPartnerFence({}, {
+      estimate: { id: '44444444-4444-4444-8444-444444444444', customer_email: 'owner@example.com' },
+      autoSend: true,
+      database: partnerDb,
+      onPartnerHold: () => { state.partnerHeld = true; },
+    });
+    await expect(wrapped.withProviderHandoff((_conn, check) => check())).rejects.toMatchObject({
+      providerBoundaryBlocked: true,
+      code: 'PARTNER_REFERRAL_COMMS_HOLD',
+    });
+    expect(state.partnerHeld).toBe(true);
+    const blockedRes = buildEstimateEmailBlockedResult({ blocked: true, reason: 'provider_boundary_blocked' }, 'estimate.delivery', state.partnerHeld);
+    expect(blockedRes).toMatchObject({ ok: false, blocked: true, code: 'PARTNER_REFERRAL_COMMS_HOLD' });
+  });
+
+  test('hasHeldPartnerReferralForEnrollment throws retryable error on transient DB failure instead of silent skip', async () => {
+    const { hasHeldPartnerReferralForEnrollment } = require('../services/partner-referral-comms-hold');
+    const brokenConn = jest.fn(() => {
+      const c = makeChain(null);
+      c.first = jest.fn(async () => { throw new Error('pg_connection_reset'); });
+      return c;
+    });
+    await expect(hasHeldPartnerReferralForEnrollment(brokenConn, {
+      templateKey: 'new_lead',
+      leadId: '55555555-5555-4555-8555-555555555555',
+      customer: { id: null, phone: '+19415550199' },
+      normalizedEmail: 'owner@example.com',
+    })).rejects.toMatchObject({ code: 'PARTNER_REFERRAL_LOOKUP_UNAVAILABLE', retryable: true });
+  });
 });

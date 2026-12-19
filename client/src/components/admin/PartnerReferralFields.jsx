@@ -98,7 +98,10 @@ export function PartnerReferralBadge({ lead, onOptInRecorded, className = "" }) 
       const nextMeta = Object.assign({}, lead.partner_referral_meta, { direct_homeowner_opt_in: true });
       const res = await adminFetch(`/admin/leads/${lead.id}`, {
         method: "PUT",
-        body: JSON.stringify({ partner_referral_meta: nextMeta }),
+        body: JSON.stringify({
+          partner_referral_meta: nextMeta,
+          seen_contact: { phone: lead.phone, email: lead.email, customer_id: lead.customer_id },
+        }),
       });
       setRecorded(true);
       setConfirming(false);

@@ -231,7 +231,36 @@ function revokePartnerOptInIfContactChanged(updates, current, rawBodyMeta) {
   }
 }
 
-function wrapEstimateEmailPartnerFence(fenceOpts, { estimate, autoSend, database }) {
+function sameUpdatedAt(seen, current) {
+  if (!seen || !current) return false;
+  return new Date(seen).getTime() === new Date(current).getTime();
+}
+
+function staleOptInRefusal(updates, current, reqBody) {
+  const seenContact = reqBody?.seen_contact && typeof reqBody.seen_contact === 'object' ? reqBody.seen_contact : null;
+  if (seenContact) {
+    return didLeadContactChange(seenContact, current)
+      ? { code: 409, error: 'Lead contact details changed since this view loaded. Refresh before recording homeowner opt-in.' }
+      : null;
+  }
+  const hasContactUpdate = ['phone', 'email', 'customer_id'].some((k) => updates[k] !== undefined);
+  if (hasContactUpdate || sameUpdatedAt(reqBody?.seen_updated_at, current.updated_at)) return null;
+  return { code: 409, error: 'Confirm the current lead contact before recording homeowner opt-in.' };
+}
+
+function guardPartnerOptInLeadUpdate(updates, current, reqBody = {}) {
+  const held = [updates.referral_partner_id, updates.partner_comms_hold, current.referral_partner_id, current.partner_comms_hold].some(Boolean);
+  if (!held) return null;
+  const currentMeta = parsePartnerReferralMeta(current.partner_referral_meta);
+  if (reqBody?.partner_referral_meta?.direct_homeowner_opt_in === true && currentMeta?.direct_homeowner_opt_in !== true) {
+    const refusal = staleOptInRefusal(updates, current, reqBody);
+    if (refusal) return refusal;
+  }
+  revokePartnerOptInIfContactChanged(updates, current, reqBody?.partner_referral_meta);
+  return null;
+}
+
+function wrapEstimateEmailPartnerFence(fenceOpts, { estimate, autoSend, database, onPartnerHold } = {}) {
   if (!autoSend) return fenceOpts;
   const baseHandoff = fenceOpts?.withProviderHandoff;
   return {
@@ -240,6 +269,7 @@ function wrapEstimateEmailPartnerFence(fenceOpts, { estimate, autoSend, database
       const wrapped = (conn, baseCheck) => dispatch(conn, async () => {
         if (baseCheck) await baseCheck();
         if (await hasHeldPartnerReferralForEstimate(conn || database, estimate)) {
+          if (typeof onPartnerHold === 'function') onPartnerHold();
           throw Object.assign(new Error('Partner-referred lead requires direct homeowner opt-in before automated estimate email'), {
             providerBoundaryBlocked: true,
             code: 'PARTNER_REFERRAL_COMMS_HOLD',
@@ -249,6 +279,13 @@ function wrapEstimateEmailPartnerFence(fenceOpts, { estimate, autoSend, database
       return baseHandoff ? baseHandoff(wrapped) : wrapped(database, null);
     },
   };
+}
+
+function buildEstimateEmailBlockedResult(result, templateKey, partnerHeld) {
+  if (partnerHeld) {
+    return { ok: false, blocked: true, code: 'PARTNER_REFERRAL_COMMS_HOLD', error: 'partner_referral_comms_hold', template: templateKey };
+  }
+  return { ok: false, blocked: true, error: result?.reason || 'Email suppressed', template: templateKey };
 }
 
 function wrapAutoSendSmsPartnerOverrides(database, estimate, options, yardSmsOverrides) {
@@ -309,15 +346,40 @@ async function partnerHoldReasonForAutoText(database, phone) {
   return verdict.held ? 'partner_referral_comms_hold' : null;
 }
 
+function currentCustomerQuoteTextPartnerPreSendCheck(database, { customer, phoneFormatted }) {
+  return async ({ dbi } = {}) => {
+    const held = await hasHeldPartnerReferralLead(dbi || database, {
+      customerId: customer?.id,
+      phone: phoneFormatted,
+      email: customer?.email,
+    });
+    if (held) {
+      return {
+        ok: false,
+        code: 'PARTNER_REFERRAL_COMMS_HOLD',
+        reason: 'Partner-referred lead requires direct homeowner opt-in before automated quote text',
+      };
+    }
+    return { ok: true };
+  };
+}
+
 async function hasHeldPartnerReferralForEnrollment(conn, { templateKey, leadId, estimateId, customer, normalizedEmail }) {
   if (templateKey !== 'new_lead' && templateKey !== 'estimate_sent') return false;
-  return hasHeldPartnerReferralLead(conn, {
+  const verdict = await checkPartnerReferralCommsHold(conn, {
     leadId,
     estimateId,
     customerId: customer?.id,
     phone: customer?.phone,
     email: normalizedEmail,
   }, { resolveLinked: true });
+  if (verdict.unavailable) {
+    throw Object.assign(new Error('Partner referral consent check unavailable'), {
+      code: 'PARTNER_REFERRAL_LOOKUP_UNAVAILABLE',
+      retryable: true,
+    });
+  }
+  return verdict.held;
 }
 
 module.exports = {
@@ -331,11 +393,14 @@ module.exports = {
   isPartnerReferralCommsHeld,
   isPartnerHoldDefiniteAbort,
   revokePartnerOptInIfContactChanged,
+  guardPartnerOptInLeadUpdate,
   wrapEstimateEmailPartnerFence,
+  buildEstimateEmailBlockedResult,
   wrapAutoSendSmsPartnerOverrides,
   throwIfAllAutoSendChannelsPartnerHeld,
   estimateDeliveryCategories,
   partnerHoldReasonForAutoText,
+  currentCustomerQuoteTextPartnerPreSendCheck,
   checkPartnerReferralCommsHold,
   hasHeldPartnerReferralLead,
   estimateHoldIdentifiers,

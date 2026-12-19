@@ -45285,7 +45285,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Q9NRwsJESp4VFzaz1EIS3P-mjZnDzMwkAB0hlKbVl1c",
+      "reviewedFingerprint": "xAKPuBEi_jBwLDnAmAD3xy46oLS1ixWdB3TrptYltSg",
       "evidence": [
         "server/tests/partner-referral-comms-hold.test.js",
         "client/src/components/admin/PartnerReferralFields.test.jsx"

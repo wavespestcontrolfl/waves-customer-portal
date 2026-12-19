@@ -84,6 +84,7 @@ describe("PartnerReferralFields & PartnerReferralBadge", () => {
         method: "PUT",
         body: JSON.stringify({
           partner_referral_meta: { homeowner_permission_confirmed: true, direct_homeowner_opt_in: true },
+          seen_contact: {},
         }),
       }),
     ));

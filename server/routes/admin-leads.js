@@ -70,6 +70,12 @@ async function validateLeadPutRelations(updates, existingLead) {
   return applyReferralPartnerUpdates(updates);
 }
 
+function leadPutLockRefusal(updates, current, reqBody) {
+  const statusRefusal = handledStatusRefusal(updates.status, reqBody.seen_status, current.status, reqBody.seen_updated_at, current.updated_at);
+  if (statusRefusal) return statusRefusal;
+  return require('../services/partner-referral-comms-hold').guardPartnerOptInLeadUpdate(updates, current, reqBody);
+}
+
 const PARTNER_LEAD_COLS = ['referral_partners.business_name as referral_partner_name', 'referral_partners.trade as referral_partner_trade'];
 
 async function loadLeadRelatedVisits(conn, lead) {
@@ -1482,7 +1488,7 @@ router.put('/:id', async (req, res, next) => {
       // `seen_status`: the status the client SHOWED when staff acted (its page may be
       // hours old). No fallback (codex #5477 r14): a caller that does not say it saw
       // 'handled' (an older Leads tab, any other client) never moves a lead off it.
-      const refusal = handledStatusRefusal(updates.status, req.body.seen_status, current.status, req.body.seen_updated_at, current.updated_at);
+      const refusal = leadPutLockRefusal(updates, current, req.body);
       if (refusal) return { refusal };
       previousStatus = current.status;
       // Email-specific correction provenance (Codex round-4 P1 on the
@@ -1499,7 +1505,6 @@ router.put('/:id', async (req, res, next) => {
       if (updates.email !== undefined && updates.email !== currentEmailKey) {
         updates.email_confirmed_at = new Date();
       }
-      require('../services/partner-referral-comms-hold').revokePartnerOptInIfContactChanged(updates, current, req.body.partner_referral_meta);
       const statusChanged = updates.status && updates.status !== current.status;
       // Match booking/conversion semantics: first win owns the timestamp.
       // Reopening and retrying a manual win never re-dates earned revenue.

@@ -1693,7 +1693,8 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
       return baseHandoff ? baseHandoff(wrapped) : wrapped(db, null);
     },
   } : pdfPieces.templateOptions;
-  const templateFenceOptions = require('../services/partner-referral-comms-hold').wrapEstimateEmailPartnerFence(fieldFindingPub.wrapYardFindingEmailFence(serviceFence, { estimate, yardFinding }), { estimate, autoSend, database: db });
+  let partnerEmailHeld = false;
+  const templateFenceOptions = require('../services/partner-referral-comms-hold').wrapEstimateEmailPartnerFence(fieldFindingPub.wrapYardFindingEmailFence(serviceFence, { estimate, yardFinding }), { estimate, autoSend, database: db, onPartnerHold: () => { partnerEmailHeld = true; } });
   if (reviewedProvider && reviewedProvider !== provider) return { ok: false, error: 'The reviewed email provider changed. Review the message again before sending.' };
   if (reviewedProvider === 'smtp') {
     const content = estimateSmtpContent({ firstName, viewUrl: `https://portal.wavespestcontrol.com/estimate/${estimate.token}`, proposalMode, updated: isUpdated });
@@ -1721,7 +1722,7 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
         ...(estimateIds ? { estimateIds } : {}),
       });
       if (result.blocked) {
-        return { ok: false, blocked: true, error: result.reason || 'Email suppressed', template: templateKey };
+        return require('../services/partner-referral-comms-hold').buildEstimateEmailBlockedResult(result, templateKey, partnerEmailHeld);
       }
       return { ok: !!result.sent, providerAttempted: result.providerAttempted === true, providerAccepted: result.providerAccepted === true, messageId: result.message?.provider_message_id || null, template: templateKey, ...ccField, ...pdfPieces.resultExtras(result) };
     } catch (err) {
