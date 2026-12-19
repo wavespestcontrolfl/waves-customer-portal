@@ -1474,7 +1474,8 @@ export function noticeRecentPaidHint(n = {}) {
   const hint = n?.recent_paid_zelle;
   if (!hint || typeof hint !== "object") return null;
   if (hint.ambiguous) {
-    return { tone: "alert", text: `Multiple customers named ${n.payer_name || "this payer"} have recent unlinked Zelle invoices — check accounts before ignoring.` };
+    const label = hint.match_kind === "last_name" ? "matching this last name" : `named ${n.payer_name || "this payer"}`;
+    return { tone: "alert", text: `Multiple customers ${label} have recent unlinked Zelle invoices — check accounts before ignoring.` };
   }
   const customer = hint.customer_name || "This customer";
   if (hint.multiple_parked_notices) {
@@ -1517,6 +1518,7 @@ function noticeAmount(n) {
 }
 function ZelleNoticesCard({ showToast, onRefresh, isMobile, refreshKey = 0 }) {
   const busyRef = useRef(false);
+  const loadRequestRef = useRef(0);
   const [notices, setNotices] = useState([]);
   const [choice, setChoice] = useState({});
   // id of the notice whose Apply/Ignore is in flight; every row's controls
@@ -1526,18 +1528,18 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile, refreshKey = 0 }) {
   const pending = busy !== null;
   const [error, setError] = useState("");
   const load = useCallback(async () => {
+    const request = ++loadRequestRef.current;
     try {
-      const data = await adminFetch(
-        "/admin/invoices/payment-notices?status=parked&limit=100",
-      );
+      const data = await adminFetch("/admin/invoices/payment-notices?status=parked&limit=100");
+      if (request !== loadRequestRef.current) return;
       const next = Array.isArray(data?.notices) ? data.notices : [];
       setNotices(next);
       setChoice((prev) => pruneNoticeChoices(prev, next));
       setError("");
     } catch (err) {
+      if (request !== loadRequestRef.current) return;
       // 404 = the lane's routes are not deployed yet; stay hidden quietly.
-      if (err?.status !== 404)
-        setError(err.message || "Could not load Zelle notices");
+      if (err?.status !== 404) setError(err.message || "Could not load Zelle notices");
       setNotices([]);
     }
   }, []);

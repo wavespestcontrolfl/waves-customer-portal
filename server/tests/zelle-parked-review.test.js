@@ -30,6 +30,7 @@ const {
   attachRecentPaidZelleHints,
   enrichParkedNotices,
   listParkedZelleReviewSummary,
+  _private,
 } = require('../services/zelle-parked-review');
 
 const UUID_1 = '11111111-1111-4111-8111-111111111111';
@@ -283,13 +284,34 @@ describe('attachRecentPaidZelleHints', () => {
       overage_cents: null,
     });
 
-    // Two distinct customers with the same surname -> null (never guess)
+    // Two distinct customers with the same surname -> ambiguous last_name warning
+    // (never identifies a single customer, participates in competing-transfer checks,
+    // and stays actionable in the review summary instead of disappearing as personal).
     selectsByTable['invoices as i'] = [[
-      paidInvoiceRow({ id: UUID_1, customer_id: 'cust-s1', customer_first_name: 'Sam', customer_last_name: 'Vance' }),
+      paidInvoiceRow({ id: UUID_1, customer_id: 'cust-s1', customer_first_name: 'Pat', customer_last_name: 'Vance' }),
       paidInvoiceRow({ id: UUID_2, customer_id: 'cust-s2', customer_first_name: 'Kim', customer_last_name: 'Vance' }),
     ]];
-    const [twoSurnames] = await attachRecentPaidZelleHints([parkedNotice({ payer_name: 'Pat Vance' })], { database: makeDbMock() });
-    expect(twoSurnames.recent_paid_zelle).toBeNull();
+    const [patOut, samOut] = await attachRecentPaidZelleHints([
+      parkedNotice({ id: 'n-pat', payer_name: 'Pat Vance' }),
+      parkedNotice({ id: 'n-sam', payer_name: 'Sam Vance' }),
+    ], { database: makeDbMock() });
+    expect(patOut.recent_paid_zelle).toMatchObject({
+      ambiguous: false,
+      customer_id: 'cust-s1',
+      competing_parked_count: 2,
+      multiple_parked_notices: true,
+    });
+    expect(samOut.recent_paid_zelle).toEqual({
+      ambiguous: true,
+      match_kind: 'last_name',
+      customer_count: 2,
+      competing_parked_count: 2,
+      multiple_parked_notices: true,
+    });
+    expect(_private.isSilentPersonalParkedNotice({
+      ...parkedNotice({ id: 'n-sam', park_reason: 'no_match', candidates: [], stale_candidates_filtered: 0 }),
+      recent_paid_zelle: samOut.recent_paid_zelle,
+    })).toBe(false);
   });
 
   test('reports live open balance > 0 and degrades to open_balance_complete=false if balance check is incomplete or throws', async () => {

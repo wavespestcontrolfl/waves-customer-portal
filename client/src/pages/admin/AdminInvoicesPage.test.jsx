@@ -184,10 +184,17 @@ describe("AdminInvoicesPage Zelle notice candidates", () => {
 
     const ambiguous = noticeRecentPaidHint({
       payer_name: "Pat Smith",
-      recent_paid_zelle: { ambiguous: true, customer_count: 2 },
+      recent_paid_zelle: { ambiguous: true, match_kind: "full_name", customer_count: 2 },
     });
     expect(ambiguous.tone).toBe("alert");
     expect(ambiguous.text).toContain("Multiple customers named Pat Smith");
+
+    const ambiguousSurname = noticeRecentPaidHint({
+      payer_name: "Sam Smith",
+      recent_paid_zelle: { ambiguous: true, match_kind: "last_name", customer_count: 2 },
+    });
+    expect(ambiguousSurname.tone).toBe("alert");
+    expect(ambiguousSurname.text).toContain("Multiple customers matching this last name");
 
     const unavailableBalance = noticeRecentPaidHint({
       payer_name: "Pat Doe",

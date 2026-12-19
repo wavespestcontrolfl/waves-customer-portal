@@ -179,10 +179,13 @@ function matchRecentPaidCustomer(notice, paidRows, windowDays) {
   if (fullByCust.size === 1) return { matchKind: 'full_name', ambiguous: false, ...[...fullByCust.values()][0] };
   if (fullByCust.size > 1) return { matchKind: 'full_name', ambiguous: true, customerCount: fullByCust.size, invoices: fullMatches };
 
-  const lastByCust = groupByCustomer(inWindow.filter((r) => payerLastNameMatches(payerName, {
+  const lastMatches = inWindow.filter((r) => payerLastNameMatches(payerName, {
     first_name: r.customer_first_name, last_name: r.customer_last_name,
-  })));
-  return lastByCust.size === 1 ? { matchKind: 'last_name', ambiguous: false, ...[...lastByCust.values()][0] } : null;
+  }));
+  const lastByCust = groupByCustomer(lastMatches);
+  if (lastByCust.size === 1) return { matchKind: 'last_name', ambiguous: false, ...[...lastByCust.values()][0] };
+  if (lastByCust.size > 1) return { matchKind: 'last_name', ambiguous: true, customerCount: lastByCust.size, invoices: lastMatches };
+  return null;
 }
 
 async function fetchOpenBalanceSafe(customerId, database) {
@@ -199,7 +202,10 @@ async function fetchOpenBalanceSafe(customerId, database) {
 function buildHintPayload(notice, matched, competingCount, openBalance) {
   if (!matched) return null;
   if (matched.ambiguous) {
-    return { ambiguous: true, match_kind: matched.matchKind, customer_count: matched.customerCount, competing_parked_count: 1, multiple_parked_notices: false };
+    return {
+      ambiguous: true, match_kind: matched.matchKind, customer_count: matched.customerCount,
+      competing_parked_count: competingCount, multiple_parked_notices: competingCount > 1,
+    };
   }
   const noticeCents = toNoticeCents(notice.amount_cents);
   const totalPaidCents = matched.invoices.reduce((sum, r) => sum + r.paid_cents, 0);
@@ -249,7 +255,7 @@ function buildCompetingByInvoice(pageNotices, pageMatches, extraParked, paidRows
 }
 
 function competingCountForMatch(matched, noticesByInvoice) {
-  if (!matched || matched.ambiguous || !Array.isArray(matched.invoices)) return 1;
+  if (!matched || !Array.isArray(matched.invoices)) return 1;
   const overlapping = new Set();
   for (const inv of matched.invoices) {
     const set = noticesByInvoice.get(String(inv.id));
