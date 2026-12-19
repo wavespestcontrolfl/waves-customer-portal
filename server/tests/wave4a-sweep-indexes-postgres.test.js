@@ -64,14 +64,25 @@ describePg('Wave 4A Postgres sweep indexes & query rewrites', () => {
   beforeAll(async () => {
     const connection = process.env.DATABASE_URL;
     const url = new URL(connection);
+    const hasOverrideParam = ['host', 'hostaddr', 'dbname', 'service'].some((k) => url.searchParams.has(k));
     const localHost = ['localhost', '127.0.0.1'].includes(url.hostname);
     const ciDb = url.pathname === '/waves_test';
     const ownedQA = process.env.WAVES_LOCAL_DEV === '1'
       && url.pathname === `/waves_qa_${String(process.env.WAVES_WORKTREE_ID || '').replaceAll('-', '')}`;
-    if (!localHost || (!ciDb && !ownedQA)) {
+    if (hasOverrideParam || !localHost || (!ciDb && !ownedQA)) {
       throw new Error("Refusing to run against non-test database: require localhost /waves_test or this worktree's private /waves_qa_* database");
     }
-    pg = knexLib({ client: 'pg', connection, pool: { min: 1, max: 4 } });
+    pg = knexLib({
+      client: 'pg',
+      connection: {
+        host: url.hostname,
+        port: Number(url.port || 5432),
+        user: url.username ? decodeURIComponent(url.username) : undefined,
+        password: url.password ? decodeURIComponent(url.password) : undefined,
+        database: url.pathname.slice(1),
+      },
+      pool: { min: 1, max: 4 },
+    });
     migration = require('../models/migrations/20261219060000_wave4a_notif_prefix_and_siteone_email_indexes');
     episodes = require('../services/admin-alert-episodes');
     siteOne = require('../services/purchase-receipts/siteone-invoices');
