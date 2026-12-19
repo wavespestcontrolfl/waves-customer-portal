@@ -7,6 +7,7 @@ const SKIP = !process.env.DATABASE_URL;
 
 const knexLib = require('knex');
 const migration = require('../models/migrations/20261101233000_residential_pest_agreement_recap_clips_line');
+const serviceDoc = require('../models/migrations/20261219024000_service_agreements_service_documentation_line');
 
 const LINE = 'Visit recap: your technician may record short video clips of the work for your visit recap.';
 const PEST_KEY = 'service_agreement.residential_pest';
@@ -64,13 +65,15 @@ describeDb('recap clips line migration (PostgreSQL, rolled back)', () => {
   // the line (made active), so each test runs the migration from the state it was written for.
   async function asBeforeTheLine() {
     const { template, active } = await activeOf(PEST_KEY);
-    if (!active || !active.body.includes(LINE)) return;
+    if (!active || (!active.body.includes(LINE) && !active.body.includes(serviceDoc.SERVICE_DOCUMENTATION_LINE))) return;
     const top = await trx('document_template_versions').where({ template_id: template.id }).max('version_number as max').first();
     const [prior] = await trx('document_template_versions').insert({
       template_id: template.id,
       version_number: Number(top.max) + 1,
       title: active.title,
-      body: active.body.replace(`\n\n${LINE}`, ''),
+      body: active.body
+        .replace(`\n\n${serviceDoc.SERVICE_DOCUMENTATION_LINE}`, '')
+        .replace(`\n\n${LINE}`, ''),
       signer_disclosure: active.signer_disclosure,
       variables: JSON.stringify(active.variables ?? []),
       required_fields: JSON.stringify(active.required_fields ?? ['initials', 'signedName']),
