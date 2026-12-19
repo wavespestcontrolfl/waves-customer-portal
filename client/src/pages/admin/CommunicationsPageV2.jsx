@@ -160,6 +160,7 @@ const Customer360ProfileV2 = lazyPanel(
 );
 import { HOW_TO_CAPTION, HOW_TO_GUIDE_LINKS } from "../../lib/howToGuides";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import EmergencyContactsView from "../../components/tech/EmergencyContactsView";
 import {
   Badge,
   Button,
@@ -386,7 +387,18 @@ function findKnownWavesNumber(value) {
   return KNOWN_WAVES_NUMBERS.find((number) => phoneKey(number) === phoneKey(value)) || "";
 }
 
-const SIMPLE_TABS = { queue: WorkQueue, owed: OwedTabV2 };
+function EmergencyTabPanel() {
+  const outletContext = useOutletContext();
+  return (
+    <EmergencyContactsView
+      variant="communications"
+      active
+      reporterId={outletContext?.user?.id || null}
+    />
+  );
+}
+
+const SIMPLE_TABS = { queue: WorkQueue, owed: OwedTabV2, emergency: EmergencyTabPanel };
 
 function ConversationReadError({ error }) {
   if (!error) return null;
@@ -408,6 +420,10 @@ function CallsPanelMount({ isAdmin, visited, active }) {
 const TABS = [
   // Only show primary tabs allowed by the verified role.
   { key: "sms", label: "SMS", Icon: MessageSquare },
+  // Non-customer field emergency contact book (owner 2026-12-19): primary tab
+  // beside SMS for technicians, inside More for admins so the 4-tab admin bar
+  // stays uncrowded. Strictly isolated from customers, SMS search, and Twilio.
+  { key: "emergency", label: "Emergency", Icon: PhoneCall },
   { key: "queue", label: "Queue", Icon: Inbox, adminOnly: true },
   // Calls are owner-only (2026-10-02): a technician login gets no customer
   // calls — no call list, audio or transcript. The server refuses the reads.
@@ -439,6 +455,20 @@ const TABS = [
   },
 ];
 const PRIMARY_TAB_KEYS = new Set(["sms", "queue", "calls", "email"]);
+function isPrimaryCommunicationsTab(item, isAdminRole) {
+  return PRIMARY_TAB_KEYS.has(item.key) || (!isAdminRole && item.key === "emergency");
+}
+function parseCommunicationsHashTab(hashValue, tabs) {
+  const raw = String(hashValue || "").replace(/^#/, "");
+  if (!raw) return { nextTab: "sms", templateKind: null };
+  const nextTab = new URLSearchParams(raw).get("tab");
+  if (!nextTab) return null;
+  if (nextTab === "email_templates") return { nextTab: "templates", templateKind: "email" };
+  return {
+    nextTab: tabs.some((item) => item.key === nextTab) ? nextTab : "sms",
+    templateKind: nextTab === "templates" ? "sms" : null,
+  };
+}
 // The Portal and Messenger tabs. Each summary endpoint's count rides in the tab label. Listed in
 // nav-insertion order: `after` names the anchor tabs, the first one present wins.
 //  - Portal: what customers asked for inside the customer portal and nobody answered.
@@ -5062,25 +5092,16 @@ export default function CommunicationsPageV2() {
   }, [tabs, tab]);
 
   useEffect(() => {
-    const applyHashTab = () => {
-      const raw = window.location.hash.replace(/^#/, "");
-      if (!raw) { setTab("sms"); return; }
-      const params = new URLSearchParams(raw);
-      const nextTab = params.get("tab");
-      if (!nextTab) return;
-      // Back-compat: the standalone Email Templates tab is now a sub-view of
-      // Message Templates, so #tab=email_templates still lands on it.
-      if (nextTab === "email_templates") {
-        setTemplateKind("email");
-        setTab("templates");
-        return;
-      }
-      if (nextTab === "templates") setTemplateKind("sms");
-      setTab(tabs.some((item) => item.key === nextTab) ? nextTab : "sms");
+    const applyHashTab = (hashValue) => {
+      const parsed = parseCommunicationsHashTab(hashValue, tabs);
+      if (!parsed) return;
+      if (parsed.templateKind) setTemplateKind(parsed.templateKind);
+      setTab(parsed.nextTab);
     };
-    applyHashTab();
-    window.addEventListener("hashchange", applyHashTab);
-    return () => window.removeEventListener("hashchange", applyHashTab);
+    applyHashTab(location.hash || window.location.hash);
+    const onHashChange = () => applyHashTab(window.location.hash);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
     // Router transitions can skip an intermediate channel URL. A new query
     // with the same final hash still needs to synchronize the rendered tab.
   }, [tabs, location]);
@@ -5094,12 +5115,12 @@ export default function CommunicationsPageV2() {
     [navSections],
   );
   const primaryNavSections = useMemo(
-    () => visibleNavSections.filter((t) => PRIMARY_TAB_KEYS.has(t.key)),
-    [visibleNavSections],
+    () => visibleNavSections.filter((t) => isPrimaryCommunicationsTab(t, isAdminRole)),
+    [visibleNavSections, isAdminRole],
   );
   const overflowNavSections = useMemo(
-    () => visibleNavSections.filter((t) => !PRIMARY_TAB_KEYS.has(t.key)),
-    [visibleNavSections],
+    () => visibleNavSections.filter((t) => !isPrimaryCommunicationsTab(t, isAdminRole)),
+    [visibleNavSections, isAdminRole],
   );
 
   const navigation = {

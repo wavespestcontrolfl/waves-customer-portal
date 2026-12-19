@@ -937,6 +937,7 @@ async function runDayReplanNightlyWithAudit(runReplan) {
 }
 
 async function runMorningEstimateSweeps() {
+  void runMorningOpsAuditTick();
   logger.info('Running: converted-customer estimate archive sweep');
   try {
     const { archiveConvertedOpenEstimates } = require('./estimate-conversion-guard');
@@ -1082,6 +1083,51 @@ async function runMondayLeadAndRiskyClaimTick() {
       logger.error(`Weekly risky claim bell failed: ${err.message}`);
     }
   }
+}
+
+let catcherRetiredOnProcess = false;
+async function runOutboundCommsCatcherCron() {
+  const catcher = require('./outbound-comms-catcher');
+  if (!catcher.trialActive()) {
+    if (!catcherRetiredOnProcess) {
+      try {
+        await catcher.retireCatcherIfInactive();
+        catcherRetiredOnProcess = true;
+      } catch (err) {
+        logger.warn(`Outbound comms catcher retire cleanup failed: ${err.message}`);
+      }
+    }
+    return;
+  }
+  catcherRetiredOnProcess = false;
+  const etHour = Number(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', hour: '2-digit', hour12: false,
+  }).format(new Date()));
+  if (etHour < 8 || etHour >= 20) return;
+  try {
+    await runExclusive('outbound-comms-catcher', async () => {
+      const result = await catcher.runOutboundCommsCatcher();
+      if (result && !result.skipped && result.issues > 0) {
+        logger.info(`Outbound comms catcher: ${result.issues} issue(s) across ${result.checked} auto message(s)`);
+      }
+    });
+  } catch (err) {
+    logger.error(`Outbound comms catcher failed: ${err.message}`);
+  }
+}
+
+async function runAppointmentRemindersAndCatcherTick() {
+  try {
+    await runExclusive('appointment-reminders', async () => {
+      const reminders = require('./appointment-reminders');
+      const scan = await reminders.checkAndSendReminders();
+      await reminders.sweepStaleCancellationClaims();
+      if (scan?.scanFailed) throw new Error('appointment-reminders: reminder scan failed');
+    });
+  } catch (err) {
+    logger.error(`Reminder check failed: ${err.message}`);
+  }
+  await runOutboundCommsCatcherCron();
 }
 
 async function runThreeMinuteInboxAndRescueTick() {
@@ -5253,6 +5299,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`[event-expiry] failed: ${err.message}`);
     }
+    void runMorningOpsAuditTick();
   }, { timezone: 'America/New_York' });
 
   // Retired 2026-12-15 (owner Core Trim Pack): event-dedup cron removed.
@@ -5367,23 +5414,7 @@ function initScheduledJobs() {
   // =========================================================================
   // EVERY 15 MIN — Appointment reminders (72h, 24h) from appointment_reminders table
   // =========================================================================
-  cron.schedule('*/15 * * * *', async () => {
-    try {
-      await runExclusive('appointment-reminders', async () => {
-        const reminders = require('./appointment-reminders');
-        const scan = await reminders.checkAndSendReminders();
-        // Settle stale cancellation-notice leases (GATE_CANCEL_NOTICE_HOOK;
-        // no-op while the gate is off) — the durable half of the
-        // shared-writer cancellation-notice hook in job-status.js.
-        await reminders.sweepStaleCancellationClaims();
-        // After the later step ran: a failed main scan (not one customer's
-        // send) must reach job_health, which records only a throwing body.
-        if (scan?.scanFailed) throw new Error('appointment-reminders: reminder scan failed');
-      });
-    } catch (err) {
-      logger.error(`Reminder check failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('*/15 * * * *', runAppointmentRemindersAndCatcherTick, { timezone: 'America/New_York' });
 
   // =========================================================================
   // EVERY 5 MIN — Intelligence Bar cancel recovery (GATE_IB_CANCEL_WITH_EFFECTS follow-up). The bar's approved cancel
@@ -8182,12 +8213,14 @@ function initScheduledJobs() {
           logger.warn(`[email-digest] action section collection failed: ${e.message}`);
         }
 
+        const commsCatcherWeeklyLine = await require('./outbound-comms-catcher').collectMondayWeeklyLine();
+
         // Through NotificationService (not a raw insert) so the admin bell
         // policy chokepoint covers the digest; notifyAdmin never throws.
         await require('./notification-service').notifyAdmin(
           'email_digest',
           'Morning Email Digest',
-          `${emails.length} emails overnight. ${parts.join(', ')}.${actionSections.text} Check /admin/email for details.`,
+          `${emails.length} emails overnight. ${parts.join(', ')}.${actionSections.text}${commsCatcherWeeklyLine} Check /admin/email for details.`,
           {
             icon: '\uD83D\uDCE7',
             link: '/admin/email',
@@ -11323,6 +11356,22 @@ function initScheduledJobs() {
   cron.schedule('15 18 * * *', runTechHandoffCheckinTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('tech-handoff-checkin', runTechHandoffCheckinTick);
 
+  scheduleMorningOpsAndInventory();
+
+  logger.info('Scheduled jobs initialized');
+}
+
+// DAILY 5:30 AM ET (6:00 AM ET catch-up) — Morning Ops & Money Audit email
+// to contact@wavespestcontrol.com ($0 spend, idempotent per ET day; owner 2026-12-19).
+// Piggybacks on existing 5:30 AM event-expiry and 6:00 AM estimate-sweep crons (0 new cron slots).
+function runMorningOpsAuditTick() {
+  return runExclusive('morning-ops-audit-email', async () => {
+    const res = await require('./morning-ops-audit-email').runMorningOpsAuditEmail({ nowDate: new Date() });
+    if (res && res.error === true) throw new Error('morning-ops audit email delivery failed');
+  }).catch((err) => logger.error(`[morning-ops-audit] cron failed: ${err.message}`));
+}
+
+function scheduleMorningOpsAndInventory() {
   // FRIDAYS 5:00 AM ET — Zero-tech-work full-auto inventory estimator (runs
   // 10 min before the 5:10 AM ET Mac SiteOne runner and 30 min before the
   // 5:30 AM ET Morning Ops audit email; owner 2026-12-19).
@@ -11331,8 +11380,7 @@ function initScheduledJobs() {
   )).catch((err) => logger.error(`[auto-inventory-shadow] failed: ${err.message}`));
   cron.schedule('0 5 * * 5', runAutoInventoryShadowTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('auto-inventory-shadow', runAutoInventoryShadowTick);
-
-  logger.info('Scheduled jobs initialized');
+  registerDeployKillRetry('morning-ops-audit-email', runMorningOpsAuditTick);
 }
 
 // Banking sync is a passive Stripe→DB mirror with no customer-facing side

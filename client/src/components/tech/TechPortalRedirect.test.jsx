@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const platform = vi.hoisted(() => ({ native: false }));
 vi.mock('../../native/platform', () => ({ isNativeApp: () => platform.native }));
-vi.mock('./AddToHomeScreenHint', () => ({ default: () => <p>Install hint</p> }));
 import TechPortalRedirect from './TechPortalRedirect';
 
 function Where() { const { pathname, search, hash } = useLocation(); return <output>{pathname}{search}{hash}</output>; }
@@ -41,13 +40,14 @@ describe('retired /tech portal redirect', () => {
     expect(screen.getByRole('status').textContent).toBe('/');
   });
 
-  it('signed out: shows the Field Tools page with the install hint and a sign-in link back to Today (Codex #5573 r10)', () => {
+  it('signed out: shows the Waves Admin sign-in landing without the retired Safari install banner (owner 2026-12-19)', () => {
     localStorage.clear();
     renderAt('/tech/tools?visit=row%3Atwo');
-    expect(screen.getByText('Install hint')).toBeInTheDocument();
+    expect(screen.queryByText(/Install Field Tools/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Add to Home Screen/i)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', `/admin/login?next=${encodeURIComponent('/admin/today/tools?visit=row%3Atwo')}`);
     expect(screen.queryByRole('status')).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Waves Field Tools' }).parentElement.style.paddingTop).toContain('safe-area-inset-top');
+    expect(screen.getByRole('heading', { name: 'Waves Admin' }).parentElement.style.paddingTop).toContain('safe-area-inset-top');
   });
 
   it('the signed-out landing carries the Field Tools install identity while mounted (Codex #5573 r16)', () => {

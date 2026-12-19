@@ -510,4 +510,26 @@ describe('dashboard request recovery', () => {
     const loggedOut = renderHook(() => useDashboardData('cash', 'period=mtd'));
     expect(loggedOut.result.current.values.aging).toBeNull();
   });
+
+  it('revalidates retained feeds on a mobile section switch when a mutation bumped adminReadCache version', async () => {
+    let kpiVersion = 1;
+    adminFetch.mockImplementation(async (path) => {
+      if (path.includes('/core-kpis')) return { path, version: kpiVersion };
+      return response(path);
+    });
+    const { result, rerender } = renderHook(({ tab }) => useDashboardData(tab, 'period=mtd'), {
+      initialProps: { tab: 'today' },
+    });
+    await waitFor(() => expect(result.current.refreshing).toBe(false));
+    expect(result.current.values.kpis.version).toBe(1);
+
+    // An admin mutation invalidates adminReadCache while Dashboard stays mounted.
+    kpiVersion = 2;
+    beginAdminWrite();
+    endAdminWrite();
+
+    rerender({ tab: 'profit' });
+    await waitFor(() => expect(result.current.refreshing).toBe(false));
+    expect(result.current.values.kpis.version).toBe(2);
+  });
 });

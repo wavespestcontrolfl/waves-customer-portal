@@ -90,5 +90,34 @@ describe('JobDrawer visit extras', () => {
     expect(screen.queryByText(/Quoted/)).not.toBeInTheDocument();
     expect(screen.queryByText('Access')).not.toBeInTheDocument();
     expect(screen.queryByText('Last Visit')).not.toBeInTheDocument();
+    expect(screen.getByText('9:00–10:00 AM')).toBeInTheDocument();
+    const urls = global.fetch.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.includes('/admin/dispatch/planned-arrivals'))).toBe(false);
+  });
+
+  it('shows only the booked window even when planned_arrival_min is present on the job', async () => {
+    global.fetch = vi.fn(async (url) => {
+      const u = String(url);
+      if (u.includes('/admin/dispatch/jobs/')) {
+        return {
+          ok: true,
+          json: async () => ({
+            ...JOB,
+            window_start: '07:00:00',
+            window_end: '10:00:00',
+            planned_arrival_min: 7 * 60 + 54,
+            tech_id: 'tech-1',
+            scheduled_date: '2026-12-19',
+          }),
+        };
+      }
+      if (u.includes('/admin/dispatch/technicians')) return { ok: true, json: async () => ({ technicians: [] }) };
+      return { ok: true, json: async () => ({}) };
+    });
+    render(<JobDrawer jobId="svc-1" onClose={() => {}} />);
+    expect(await screen.findByText('7:00–10:00 AM')).toBeInTheDocument();
+    expect(screen.queryByText(/~7:54 AM/)).not.toBeInTheDocument();
+    const urls = global.fetch.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.includes('/admin/dispatch/planned-arrivals'))).toBe(false);
   });
 });

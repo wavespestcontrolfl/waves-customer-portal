@@ -1825,6 +1825,8 @@ const SLOT_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ARRIVAL_SLOT_FIELDS = Joi.object({
   serviceId: Joi.string().guid().allow(null),
   technicianId: Joi.string().guid().allow(null),
+  customerId: Joi.string().guid().allow(null),
+  propertyId: Joi.string().guid().allow(null),
   durationMinutes: Joi.number().positive().allow(null),
 }).unknown(true).prefs({ convert: false });
 
@@ -1846,6 +1848,8 @@ async function checkSlots({ targets, caller = null } = {}) {
       excludeServiceIds: Array.isArray(t?.excludeServiceIds) ? t.excludeServiceIds.map(String) : [],
       serviceId: t.serviceId,
       technicianId: t.technicianId,
+      customerId: t.customerId,
+      propertyId: t.propertyId,
       durationMinutes: t.durationMinutes,
       durationEdit: t.durationEdit === true,
     });
@@ -1911,10 +1915,44 @@ async function checkSlots({ targets, caller = null } = {}) {
       }),
     };
   }));
-  // The office's shift line for each picked slot that names a technician (pickedShiftLines), beside its
-  // overlap answer and never in it: `conflicts` is what the pickers count and word as a double booking.
-  const lines = await pickedShiftLines(await pickedSlotAsks(parsed, caller), caller);
-  return { ok: true, results: results.map((result, i) => (lines[i] ? { ...result, shiftWarning: lines[i] } : result)) };
+  // The office's shift line and live Bad Pair advisory for each picked slot.
+  const enriched = await attachSlotAdvisories(results, parsed, caller);
+  return { ok: true, results: enriched };
+}
+
+async function attachSlotAdvisories(results, parsed, caller) {
+  const [lines, badPairs] = await Promise.all([
+    pickedShiftLines(await pickedSlotAsks(parsed, caller), caller),
+    badPairWarningsForSlots(parsed, caller),
+  ]);
+  return results.map((result, i) => ({
+    ...result,
+    ...(lines[i] ? { shiftWarning: lines[i] } : {}),
+    ...(badPairs[i] ? { badPairWarning: badPairs[i] } : {}),
+  }));
+}
+
+async function badPairWarningsForSlots(parsed, caller) {
+  const { sharedArrivalWindowsLive } = require('./scheduling/shared-arrival-windows');
+  if (!sharedArrivalWindowsLive()) return parsed.map(() => null);
+  const { checkBadPairWarning } = require('./scheduling/bad-pair-warning');
+  const isAdmin = caller?.isAdmin === true;
+  return Promise.all(parsed.map((p) => {
+    const allowed = isAdmin || (Boolean(p.technicianId) && mayAskShiftOf(caller, p.technicianId));
+    if (!allowed) return null;
+    return checkBadPairWarning(db, {
+      date: p.date,
+      windowStart: p.window.start,
+      windowEnd: p.window.end,
+      serviceId: p.serviceId,
+      technicianId: p.technicianId,
+      customerId: isAdmin ? p.customerId : null,
+      propertyId: isAdmin ? p.propertyId : null,
+      durationMinutes: p.durationMinutes,
+      durationEdit: p.durationEdit === true,
+      excludeServiceIds: p.excludeServiceIds,
+    }).catch(() => null);
+  }));
 }
 
 /**

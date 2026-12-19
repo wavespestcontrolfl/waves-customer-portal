@@ -97,7 +97,13 @@ describe('FastCompleteSheet visit note', () => {
     fireEvent.change(note, { target: { value: 'Sprayed the garage threshold.' } });
     // The mic is told which visit it is for, so a phone without speech
     // recognition can send a recorded clip for transcription.
-    expect(dictation.options).toEqual({ uploadServiceId: 'svc-1' });
+    expect(dictation.options).toEqual({
+      uploadServiceId: 'svc-1',
+      clipHandler: undefined,
+      dictationContext: undefined,
+      resendWanted: expect.any(Function),
+    });
+    expect(dictation.options.resendWanted()).toBe(true);
     React.act(() => dictation.onTranscript('Ghost ants at the kitchen window.'));
     expect(note.value).toBe('Sprayed the garage threshold. Ghost ants at the kitchen window.');
 

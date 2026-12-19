@@ -14,6 +14,34 @@
   font: inherit;
 }
 
+@media not print {
+  .protocol-tank-document {
+    border-radius: 10px;
+  }
+
+  /* Keep the on-screen tank reference dark-legible without touching .protocol-print-sheet or @media print. */
+  html.admin-app[data-admin-theme="dark"] .protocol-tank-document {
+    background: var(--surface-primary, #181b1f);
+    color: var(--text-primary, #f4f5f6);
+    border-left-color: #38bdf8;
+    box-shadow: none;
+  }
+
+  html.admin-app[data-admin-theme="dark"] .protocol-tank-document > * {
+    --field-navy: #e2e8f0;
+    --field-blue: #38bdf8;
+    --field-ink: #f4f5f6;
+    --field-muted: #b4bac4;
+    --field-rule: #2c313a;
+    --field-soft: #22262c;
+    --field-paper: #181b1f;
+  }
+
+  html.admin-app[data-admin-theme="dark"] .protocol-tank-document a {
+    color: #60a5fa;
+  }
+}
+
 @media print {
   body:has(> .protocol-print-sheet) > :not(.protocol-print-sheet) {
     display: none !important;

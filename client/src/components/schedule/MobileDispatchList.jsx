@@ -22,9 +22,8 @@ import DispatchReadinessStrip from './DispatchReadinessStrip';
 import { ScheduleAccessLine } from './ScheduleAccess';
 import { openHoursForTech, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
 import { formatTimeWindow } from './timeWindow';
-import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
 import { paidReportNotSent } from './visitInvoice';
-import { directionsHref } from '../../lib/directionsHref';
+import { stopDirectionsHref } from '../../lib/directionsHref';
 import { interleaveMobileRows } from './inlineReminders';
 import { RouteReminderRow } from './InlineReminderCard';
 import { customerMessageHref } from './customerMessageHref';
@@ -63,20 +62,9 @@ function parseHHMM(s) {
   return hh * 60 + mm;
 }
 
-// Planned arrival + 2-hour customer window ("~9:50 AM · 9:00–11:00 AM") when
-// the route model stamped `plannedArrivalMin` (shared arrival windows parity),
-// else "7:00–8:00 AM" / "8:00–8:30 AM" (timeWindow.js); '—' with no start time.
+// "7:00–10:00 AM", "8:00–8:30 AM", "11:00 AM–12:00 PM" (timeWindow.js);
+// '—' with no start time.
 export function formatWindow(svc) {
-  const rawPlanned = svc?.plannedArrivalMin;
-  if (rawPlanned != null && rawPlanned !== '' && typeof rawPlanned !== 'boolean' && Number.isFinite(Number(rawPlanned))) {
-    const withPlanned = formatWindowWithPlanned({
-      windowStart: svc.windowStart,
-      windowEnd: svc.windowEnd,
-      plannedArrivalMin: Number(rawPlanned),
-      compact: true,
-    });
-    if (withPlanned) return withPlanned;
-  }
   return formatTimeWindow(svc?.windowStart, svc?.windowEnd) || '—';
 }
 
@@ -260,7 +248,7 @@ function MapAndMoreButtons({ compact, service, onOpenStopMenu, mapClassName, mor
     <span className="flex items-stretch gap-2" style={{ flex: service.address ? '1 1 124px' : '0 0 44px' }}>
       {service.address && (
         <a
-          href={directionsHref(service.address, service.gateWaypoint)}
+          href={stopDirectionsHref(service)}
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}

@@ -228,7 +228,7 @@ export default function MobilePaymentSheet({
             'Content-Type': 'application/json',
             Authorization: `Bearer ${localStorage.getItem('waves_admin_token')}`,
           },
-          body: JSON.stringify({ firstDelivery: true }),
+          body: JSON.stringify({ firstDelivery: true, checkoutSendInvoice: true }),
         });
         if (!r.ok) {
           const d = await r.json().catch(() => ({}));

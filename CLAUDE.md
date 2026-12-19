@@ -67,7 +67,7 @@ Three interfaces:
 
 ## Admin UI & Design Systems
 
-- **Dual style system:** Tier 1 V2 admin uses `components/ui` + Tailwind zinc ramp; Tier 2/legacy uses inline styles + `D` dark palette (never mix in one component; `alert-fg` red = alerts only except Customers V2 indicators; >=14px text; admin stays monochrome; visual refreshes stay 1:1 on data/behavior).
+- **Dual style system:** Tier 1 V2 admin uses `components/ui` + `UiSurface` densities + Waves Admin V2 tokens (`admin-waves.css` / `admin-dark.css` under `data-admin-theme="dark"`; Tailwind `darkMode: false`, so never write Tailwind `dark:` classes): Waves blues (`#1B2C5B` / `#065A8C` / `#E3F5FD`) for navigation/selection, yellow (`#FFD700`) with navy (`#04395E`) strictly for ONE primary action per screen, `14px` rounded cards, `>=14px` readable text, `alert-fg` red = alerts only (except Customers V2 indicators), no pill clutter or decorative icons, and 1:1 data/behavior on visual refreshes. Keep `.tech-field` outdoor readability, customer Liquid Glass, Autopilot green, and existing legacy `D` look during unrelated bug fixes (`check:domain-rules` blocks mixing `D` and `components/ui` in one component).
 - **Mandatory visual check:** For any UI or phone-screen change, load the **`ui-verify` skill**, render desktop (1440px) + mobile (390px) screenshots, inspect the PNGs directly, and match any owner-supplied reference screenshot before pushing.
 - **Full design reference:** Load **`waves-design` skill** (`docs/design/waves-portal-ui-redesign-spec.md`, `docs/design/waves-customer-facing-design-brief.md`, `docs/design/DECISIONS.md`).
 
