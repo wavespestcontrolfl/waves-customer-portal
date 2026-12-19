@@ -286,9 +286,8 @@ const RULE_NOTES = {
   // owed action was PERFORMED after the card was filed.
   quote_fulfilled: 'Auto-resolved: an estimate linked to this call was delivered after the call; the promised quote went out.',
   quote_sent_to_customer: 'Auto-resolved: an estimate covering the promised quote was delivered to this customer after the call (not linked to the call by the system); the promised quote went out.',
-  quote_booked_after_card: 'Auto-resolved: a live appointment was booked for this customer after the call; the promised quote is moot.',
-  cancellation_handled_after_card: 'Auto-resolved: the customer has no active future visits left and a cancellation or staff reply followed the call.',
-  reschedule_handled_after_card: 'Auto-resolved: a visit change or delivered staff reply followed this reschedule call.',
+  cancellation_handled_after_card: 'Auto-resolved: bound visit cancelled after the call with no active future visits remaining.',
+  reschedule_handled_after_card: 'Auto-resolved: bound visit was rescheduled or cancelled after the call.',
   staff_booked_after_card: 'Auto-resolved: staff booked an appointment answering this call\'s request (not linked to the call by the system) after the card was filed.',
   staff_booked_at_account_address: 'Auto-resolved: staff booked an appointment at the account\'s only service address after the call; the address question is answered.',
   email_engaged: 'Auto-resolved: the email captured on this call opened or clicked a later message; the read-back is moot.',
@@ -1245,8 +1244,6 @@ const CLASSIFY_RULES = [
   // caller_not_authorized, commercial, out-of-area or do-not-contact.
   { rule: 'quote_sent_to_customer', action: 'resolve',
     when: (item, ev) => item.reason_code === 'quote_promised' && ev?.estimate_sent_to_customer === true && !item.customer_deleted_at },
-  { rule: 'quote_booked_after_card', action: 'resolve',
-    when: (item, ev) => item.reason_code === 'quote_promised' && ev?.quote_booked_after_card === true && !item.customer_deleted_at },
   { rule: 'cancellation_handled_after_card', action: 'resolve',
     when: (item, ev) => item.reason_code === 'cancellation_request' && ev?.cancellation_handled_after_card === true && !item.customer_deleted_at },
   { rule: 'reschedule_handled_after_card', action: 'resolve',
@@ -2977,10 +2974,7 @@ async function loadEvidence(conn, items, { ignoreGate = false, now = new Date() 
   await loadStaffBookedEvidence(conn, visitFacts, flag);
   loadStaffAddressEvidence(visitFacts, flag);
   await require('./triage-handled-proof').loadHandledCardProofEvidence(conn, candidates, flag, now, {
-    LIVE_BOOKING_STATUSES,
-    toDate, strictlyAfter, parseMaybeJson, cardBoundary, etCalendarDayOf,
-    addressKey, unitOf, withSoleProperty, staffBookingsAfterCard, bookingCoversRequest,
-    loadCardClaimants, soleClaimant,
+    LIVE_BOOKING_STATUSES, toDate, strictlyAfter, cardBoundary, etCalendarDayOf, loadCardClaimants, soleClaimant,
   });
   return evidence;
 }
