@@ -1318,13 +1318,13 @@ export default function MobileAppointmentDetailSheet({
           }}
           onDone={(result) => {
             if (result?.movedCount > 0) rainOutCommitted.current = true;
-            // Some stops moved — refresh the board regardless.
-            onRescheduled?.(service);
             // Only dismiss on a clean move; a partial failure, a
             // moved-but-not-texted result, or a stop moved onto an occupied
             // slot (advisory overlap) keeps the RainOutSheet open showing
             // what still needs attention.
-            if (!result?.failedCount && !result?.notTexted && !result?.overlapCount) {
+            const keepOpen = Boolean(result?.failedCount || result?.notTexted || result?.overlapCount);
+            onRescheduled?.(service, { keepOpen });
+            if (!keepOpen) {
               setShowRainOut(false);
               onClose?.();
             }

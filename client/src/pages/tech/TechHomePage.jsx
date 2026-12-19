@@ -1282,8 +1282,12 @@ export default function TechHomePage({ section = 'today' }) {
       : null)
     : alertTarget;
   const closeActiveDetailSheet = () => {
-    if (detailService) setDetailService(null);
-    else if (alertVisitId) closeAlertVisit();
+    if (detailService) {
+      if (alertVisitId && String(detailService.id) === String(alertVisitId)) closeAlertVisit();
+      setDetailService(null);
+    } else if (alertVisitId) {
+      closeAlertVisit();
+    }
   };
   const activeArrivalAlert = buildArrivalAlertProps({
     target: activeSheetAlertTarget,
@@ -1725,7 +1729,7 @@ export default function TechHomePage({ section = 'today' }) {
           // Pin the service into detailService before refreshing so a nested Quick Move
           // warning stays mounted even after the arrival alert resolves to stale.
           onCancelled={() => { closeFastSheetsBehindDetails(); closeActiveDetailSheet(); fetchSchedule(); }}
-          onRescheduled={(svc) => { closeFastSheetsBehindDetails(); if (!detailService && svc) setDetailService(svc); fetchSchedule(); }}
+          onRescheduled={(svc, meta) => { closeFastSheetsBehindDetails(); if (!detailService && svc && meta?.keepOpen) setDetailService(svc); fetchSchedule(); }}
           onBillingChanged={() => { closeFastSheetsBehindDetails(); closeActiveDetailSheet(); fetchSchedule(); }}
           // After Wrong code or Add gate code in
           // Details → Access, reload the route and hand the section this

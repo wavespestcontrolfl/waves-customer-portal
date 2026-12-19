@@ -264,7 +264,7 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     expect(screen.getByRole('button', { name: 'Open Dispatch' })).toBeInTheDocument();
   });
 
-  it('saves dirty appointment notes when loaded, blocks note editing when notes are unloaded, hides Hold on 1-member visit groups, transitions on Open full stop, and routes stop actions to a live sibling after completion', async () => {
+  it('saves dirty appointment notes when loaded, blocks note editing when notes are unloaded, and transitions on Open full stop', async () => {
     // 1. P0 guard: when schedule feed omits `notes`, textarea is hidden (prevents overwriting stored DB notes).
     mount('/admin/today?alertVisit=svc-1', 'admin');
     await screen.findByTestId('arrival-alert-sheet-header');
@@ -282,22 +282,23 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Gate latch sticks' } });
     fireEvent.click(within(screen.getByTestId('arrival-alert-primary-actions')).getByRole('button', { name: 'Quick Move' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/admin/dispatch/svc-1/note'), expect.objectContaining({ method: 'PATCH' })));
+  });
 
-    // 3. Single visible member with visit.id still hides Hold (server visit-hold rejects any visit_id).
-    cleanup();
+  it('hides Hold on 1-member visit groups, requires live notice for alert actions, and routes stop actions to a live sibling after completion', async () => {
+    // 1. Single visible member with visit.id still hides Hold (server visit-hold rejects any visit_id).
     scheduleServices[0].visit = { id: 'vg-single' };
     mount('/admin/today?alertVisit=svc-1', 'admin');
     await screen.findByTestId('arrival-alert-sheet-header');
     expect(screen.queryByRole('button', { name: /Customer will call - put on hold/i })).not.toBeInTheDocument();
 
-    // 4. Missing/cleared tracking notice cannot bypass stale validation.
+    // 2. Missing/cleared tracking notice cannot bypass stale validation.
     cleanup();
     notifications = [];
     mount('/admin/today?alertVisit=svc-1', 'admin');
     const cleared = await screen.findByTestId('arrival-alert-stale');
     expect(cleared).toHaveTextContent(/already cleared or been dismissed/i);
 
-    // 5. Partially completed combined stop: ?visit=row:grp-a (completed) keeps En route and Quick Move on live sibling grp-b.
+    // 3. Partially completed combined stop: ?visit=row:grp-a (completed) keeps En route and Quick Move on live sibling grp-b.
     cleanup();
     const today = etDateString();
     scheduleServices = [
@@ -311,5 +312,36 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     expect(mocks.bridgeEnRoute).toHaveBeenCalledWith('grp-b');
     fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/grp-b/rain-out-options'), expect.anything()));
+  });
+
+  it('closes the arrival alert sheet on a clean Quick Move and keeps it open only when a move warning needs attention', async () => {
+    let rainOutMoveResponse = { movedCount: 1, failedCount: 0, results: [{ id: 'svc-1', ok: true, smsSent: true }] };
+    const baseFetch = fetchMock;
+    fetchMock = vi.fn(async (url, init) => {
+      if (String(url).endsWith('/admin/dispatch/svc-1/rain-out') && init?.method === 'POST') {
+        return { ok: true, status: 200, json: async () => rainOutMoveResponse };
+      }
+      return baseFetch(url, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    // 1. Clean Quick Move dismisses the arrival alert sheet without pinning detailService open.
+    mount('/admin/today?alertVisit=svc-1', 'admin');
+    await screen.findByTestId('arrival-alert-sheet-header');
+    fireEvent.click(screen.getByRole('button', { name: 'Quick Move Appointment' }));
+    await screen.findByText(/Today, 1:00 PM-3:00 PM/);
+    fireEvent.click(screen.getByRole('button', { name: 'Move appointment' }));
+    await waitFor(() => expect(screen.queryByTestId('arrival-alert-sheet-header')).not.toBeInTheDocument());
+
+    // 2. Moved-but-not-texted result keeps RainOutSheet mounted showing the warning even if the alert clears.
+    cleanup();
+    rainOutMoveResponse = { movedCount: 1, failedCount: 0, results: [{ id: 'svc-1', ok: true, smsSent: false }] };
+    mount('/admin/today?alertVisit=svc-1', 'admin');
+    await screen.findByTestId('arrival-alert-sheet-header');
+    fireEvent.click(screen.getByRole('button', { name: 'Quick Move Appointment' }));
+    await screen.findByText(/Today, 1:00 PM-3:00 PM/);
+    notifications = [];
+    fireEvent.click(screen.getByRole('button', { name: 'Move appointment' }));
+    expect(await screen.findByText(/NOT texted/i)).toBeInTheDocument();
   });
 });
