@@ -134,4 +134,26 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
       dosageHints: { homeSqft: 2500, linearFtPerimeter: 265 },
     })).toEqual({ text: 'Auto · 6 gal · 2,500 sq ft · 265 ft perimeter', unknown: false });
   });
+
+  it('preserves 0.625 fl_oz/gal pest dilution on 4-gal and unknown-size Crosscheck Plus rows (never falls back to lawn 0.5 rate)', () => {
+    const rows = [
+      { productId: 't1', name: 'Taurus SC', active: true, totalAmount: '1.6', amountUnit: 'fl_oz' },
+      { productId: 'c1', name: 'LESCO Crosscheck Plus', active: true, totalAmount: '2.5', amountUnit: 'fl_oz' },
+    ];
+    const fourGal = applyPropertySizedPestRows(rows, { homeSqft: 1941 });
+    expect(fourGal[1]).toMatchObject({
+      totalAmount: '2.5',
+      amountUnit: 'fl_oz',
+      rateInput: '0.625',
+      rateUnitOverride: 'fl_oz/gal',
+      rateAutoSized: true,
+    });
+
+    const unknownSize = applyPropertySizedPestRows(rows, { homeSqft: null });
+    expect(unknownSize[1]).toMatchObject({
+      rateInput: '0.625',
+      rateUnitOverride: 'fl_oz/gal',
+      rateAutoSized: true,
+    });
+  });
 });

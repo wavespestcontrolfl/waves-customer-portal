@@ -356,13 +356,79 @@ function buildRouteWarnings({ counts, missingLawnSqftStops, northPortLawnStops }
   return warnings;
 }
 
+const NON_SELECTIVE_RE = /\b(roundup|quik\s*pro|ranger\s*pro|glyphosate|diquat)\b/i;
+const SEDGEHAMMER_PLUS_RE = /\bsedge\s*hammer\s*(?:\+|plus)\b|halosulfuron[^a-z0-9]*5%/i;
+const FUSILADE_RE = /\bfusilade\b|fluazifop/i;
+const RECOGNITION_RE = /\brecognition\b/i;
+const SURFACTANT_RE = /\b(surfactant|surf-?ac|90\/10|non-?ionic)\b/i;
+
+const productText = (p) => `${p?.name || ''} ${p?.active_ingredient || ''}`;
+const isHerbicideProduct = (p) => /\bherbicide\b/i.test(String(p?.category || '')) || NON_SELECTIVE_RE.test(productText(p));
+const isSurfactantProduct = (p) => /\badjuvant\b/i.test(String(p?.category || '')) || SURFACTANT_RE.test(String(p?.name || ''));
+
+function summarizeTankProducts(products) {
+  const list = Array.isArray(products) ? products.filter(Boolean) : [];
+  return {
+    hasNonSelective: list.some((p) => NON_SELECTIVE_RE.test(productText(p))),
+    hasHerbicide: list.some(isHerbicideProduct),
+    hasFusilade: list.some((p) => FUSILADE_RE.test(productText(p))),
+    hasRecognition: list.some((p) => RECOGNITION_RE.test(String(p.name || ''))),
+    hasSedgePlus: list.some((p) => SEDGEHAMMER_PLUS_RE.test(productText(p))),
+    hasSurfactant: list.some(isSurfactantProduct),
+  };
+}
+
+const NON_HERBICIDE_ROLES = new Set(['tree_shrub', 'pest_exterior', 'pest_interior']);
+
+const SPRAYER_WARNING_CHECKS = [
+  {
+    code: 'non_selective_sprayer_mismatch',
+    when: (rig, f) => f.hasNonSelective && rig && rig.role !== 'non_selective',
+    message: (rig) => `Non-selective herbicide does not belong in ${rig.name} — use a dedicated non-selective sprayer only.`,
+  },
+  {
+    code: 'herbicide_in_non_herbicide_rig',
+    when: (rig, f) => f.hasHerbicide && rig && NON_HERBICIDE_ROLES.has(rig.role),
+    message: (rig) => `Herbicide selected for ${rig.name} — never put herbicides in pest, interior, or tree/shrub tanks.`,
+  },
+  {
+    code: 'fusilade_without_recognition',
+    when: (rig, f) => f.hasFusilade && !f.hasRecognition && rig?.role === 'lawn',
+    message: () => 'Fusilade II without Recognition injures St. Augustine. Mix only with Recognition in a dedicated sprayer.',
+  },
+  {
+    code: 'sedgehammer_plus_extra_surfactant',
+    when: (_rig, f) => f.hasSedgePlus && f.hasSurfactant,
+    message: () => 'SedgeHammer+ already includes surfactant — remove extra nonionic surfactant from this tank.',
+  },
+];
+
+/**
+ * Warning-only sprayer-mismatch and tank-mix compatibility check for active
+ * Waves chemical rigs (never blocks job completion; owner ruling 2026-11-26).
+ */
+function checkSprayerCompatibility(rigId, products = []) {
+  const rig = ACTIVE_CHEMICAL_RIGS.find((r) => r.id === rigId) || null;
+  const flags = summarizeTankProducts(products);
+  const warnings = SPRAYER_WARNING_CHECKS
+    .filter((check) => check.when(rig, flags))
+    .map((check) => ({ code: check.code, severity: 'warning', message: check.message(rig) }));
+  return { ok: warnings.length === 0, rigId: rigId || null, rigName: rig?.name || null, warnings };
+}
+
+async function loadSprayerCompatibility(conn, rigId, cleanIds) {
+  if (!rigId || !cleanIds.length || typeof conn !== 'function') return null;
+  const selected = await conn('products_catalog').whereIn('id', cleanIds).select('id', 'name', 'category', 'active_ingredient').catch(() => []);
+  return checkSprayerCompatibility(rigId, selected);
+}
+
 /**
  * Stateless morning route mix summary for a technician's own stops on `date`.
  * Reads today's live stops and active customer_turf_profiles.lawn_sqft,
  * sizes Tank #1 strictly from measured lawn stops, keeps Tank #2 separate for T&S stops,
  * and checks mix safety for any requested productIds (warning-only).
  */
-async function buildRouteMixPlan(conn, { technicianId, date = null, productIds = [] } = {}) {
+async function buildRouteMixPlan(conn, { technicianId, date = null, productIds = [], rigId = null } = {}) {
   const targetDate = parseDateParam(date);
   if (!targetDate) {
     const err = new Error('date must be a valid calendar date (YYYY-MM-DD)');
@@ -414,6 +480,7 @@ async function buildRouteMixPlan(conn, { technicianId, date = null, productIds =
   if (cleanIds.length >= 2) {
     mixSafety = await mixRules.checkMix(cleanIds);
   }
+  const sprayerCompatibility = await loadSprayerCompatibility(conn, rigId, cleanIds);
 
   return {
     date: targetDate,
@@ -433,6 +500,7 @@ async function buildRouteMixPlan(conn, { technicianId, date = null, productIds =
     rinsateRules: LEFTOVER_RINSATE_RULES,
     routeWarnings: buildRouteWarnings(summary),
     mixSafety,
+    ...(sprayerCompatibility ? { sprayerCompatibility } : {}),
     calculators: {
       bedGranularProducts: BED_GRANULAR_PRODUCTS,
       soilDrenchProducts: SOIL_DRENCH_PRODUCTS,
@@ -486,6 +554,7 @@ module.exports = {
   calculateBedGranular,
   calculateSoilDrench,
   buildRouteMixPlan,
+  checkSprayerCompatibility,
   buildSdsIndex,
   parseDateParam,
 };

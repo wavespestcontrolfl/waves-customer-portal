@@ -213,6 +213,16 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     cautionMessage: 'Dismiss: apply under 85°F only; can cause temporary discoloration on St. Augustine, susceptible Zoysia cultivars, and Bahia.',
     unknownGrassMessage: 'Check grass & heat: Dismiss must be applied under 85°F and can discolor St. Augustine, susceptible Zoysia, or Bahia.',
   }),
+  Object.freeze({
+    key: 'sedgehammer_plus',
+    shortName: 'SedgeHammer+',
+    pattern: '\\bsedge\\s*hammer\\s*(?:\\+|plus)\\b|halosulfuron[^a-z0-9]*5%',
+    restrictOn: Object.freeze([]),
+    cautionOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia', 'bahia']),
+    restrictedMessage: '',
+    cautionMessage: 'SedgeHammer+ already includes surfactant — do not add extra nonionic surfactant (13.5 g packet in 1 gal covers 1,000 sq ft).',
+    unknownGrassMessage: 'SedgeHammer+ already includes surfactant — do not add extra nonionic surfactant (13.5 g packet in 1 gal covers 1,000 sq ft).',
+  }),
 ]);
 
 const BRIEF_LINES_BY_GRASS = Object.freeze({
