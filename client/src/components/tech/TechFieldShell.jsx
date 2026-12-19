@@ -90,6 +90,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
   const [voiceCard, setVoiceCard] = useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, setSosOpen });
   const documentsRoute = Boolean(matchPath(`${base}/documents`, pathname));
   const todayRoute = Boolean(matchPath(base, pathname));
+  const toolsRoute = Boolean(matchPath(`${base}/tools`, pathname));
   const moreRoute = Boolean(matchPath(`${base}/more`, pathname));
   const visit = new URLSearchParams(search).get('visit');
   const visitSearch = visit ? `?visit=${encodeURIComponent(visit)}` : '';
@@ -118,7 +119,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
       </div>
       <div className="tf-main">
         <VoiceAnswerBanner card={voiceCard} onClose={() => setVoiceCard(null)} />
-        {visit && !todayRoute && <Link className="tf-button" to={`${base}${visitSearch}`} onClick={(event) => { if (navigationBusy) event.preventDefault(); }}>Return to visit</Link>}
+        {visit && !todayRoute && <Link className="tf-button tf-return-visit" data-tools={toolsRoute} to={`${base}${visitSearch}`} onClick={(event) => { if (navigationBusy) event.preventDefault(); }}>Return to visit</Link>}
         <div className={legacyTool ? 'tf-existing' : undefined}>
           {documentsRoute && !documentsAvailable
             ? <p>Staff documents are unavailable.</p>

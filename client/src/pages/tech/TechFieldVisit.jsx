@@ -1,5 +1,5 @@
 import { ArrowLeft, MapPin, Navigation } from 'lucide-react';
-import { stopStatusLabel, TERMINAL_STATUSES, visitActionService } from './routeStops';
+import { stopPropertyAlerts, stopStatusLabel, TERMINAL_STATUSES, visitActionService } from './routeStops';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import GateNavigationPanel from '../../components/tech/GateNavigationPanel';
 
@@ -13,29 +13,72 @@ function RouteError({ error, busy, onRetry }) {
 // gets one button for each member, named by its service.
 function JobCardButtons({ services, onJobCard }) {
   if (!onJobCard) return null;
-  if (services.length <= 1) return <button type="button" className="tf-button" onClick={() => onJobCard(services[0])}>Job card</button>;
+  if (services.length <= 1) return <button type="button" className="tf-button tf-btn-outline" onClick={() => onJobCard(services[0])}>Job card</button>;
   return services.map((row) => {
     const name = row.serviceTypeDisplay || row.serviceType || row.service_type || 'Service';
-    return <button key={row.id} type="button" className="tf-button" onClick={() => onJobCard(row)}>Job card: {name}</button>;
+    return <button key={row.id} type="button" className="tf-button tf-btn-outline" onClick={() => onJobCard(row)}>Job card: {name}</button>;
   });
 }
 
-function VisitActionButtons({ stop, service, requested, status, outOfSync, liveCount, pending, onEnRoute, onSite, onSync, onMove, onManage, onJobCard }) {
+function VisitHeading({ stop, service }) {
   return (
-    <div className="tf-actions">
-      {service.address && <a className="tf-button" href={stopDirectionsHref(service)} target="_blank" rel="noopener noreferrer"><Navigation aria-hidden="true" />Directions</a>}
-      {!outOfSync && ['pending', 'confirmed', 'rescheduled'].includes(status) && <button type="button" className="tf-button" disabled={pending} onClick={() => onEnRoute(service.id)}>En route</button>}
-      {!outOfSync && status === 'en_route' && <button type="button" className="tf-button" disabled={pending} onClick={() => onSite(service.id)}><MapPin aria-hidden="true" />On site</button>}
-      {outOfSync && <button type="button" className="tf-button" disabled={pending} onClick={() => onSync(stop)}>Sync stop</button>}
-      {liveCount > 0 && <button type="button" className="tf-button" disabled={pending} onClick={() => onMove(service)}>Quick Move</button>}
-      {onManage && <button type="button" className="tf-button" disabled={pending} onClick={() => onManage(requested)}>Manage</button>}
-      <JobCardButtons services={stop.services} onJobCard={onJobCard} />
-    </div>
+    <>
+      <div className="tf-visit-head">
+        {stop.services.length > 1 && <p className="tf-muted">{stopStatusLabel(stop)}</p>}
+        <h1>{service.customerName || service.customer_name || 'Current visit'}</h1>
+        <p className="tf-muted">{service.address}</p>
+      </div>
+      <div className="tf-tags">{stop.services.map((row) => <span key={row.id} className="tf-tag">{row.serviceTypeDisplay || row.serviceType || row.service_type || 'Service'} · {(row.status || 'pending').replace(/_/g, ' ')}</span>)}</div>
+    </>
   );
 }
 
-export default function TechFieldVisit({ stop, targetService = null, loading, error, onBack, onRetry, busy, enRouteState, onSiteState, onEnRoute, onSite, onSync, onMove, onManage = null, onJobCard, arrivalBanner = null, backgroundHolds, children }) {
-  const back = <button type="button" className="tf-button" onClick={onBack} disabled={busy}><ArrowLeft aria-hidden="true" />Today</button>;
+function VisitAlerts({ stop }) {
+  return stopPropertyAlerts(stop).map((alert, index) => (
+    <div key={index} className={`tf-alert ${alert?.type === 'chemical' ? 'tf-error' : ''}`}>
+      {alert?.type === 'access' && <strong className="tf-alert-title">Access</strong>}
+      <div>{typeof alert === 'string' ? alert : alert.text}</div>
+    </div>
+  ));
+}
+
+function primaryVisitAction({ stop, service, status, outOfSync, pending, onEnRoute, onSite, onSync }) {
+  if (outOfSync) return <button type="button" className="tf-button tf-primary" disabled={pending} onClick={() => onSync(stop)}>Sync stop</button>;
+  if (['pending', 'confirmed', 'rescheduled'].includes(status)) return <button type="button" className="tf-button tf-primary" disabled={pending} onClick={() => onEnRoute(service.id)}>En route</button>;
+  if (status === 'en_route') return <button type="button" className="tf-button tf-primary" disabled={pending} onClick={() => onSite(service.id)}><MapPin aria-hidden="true" />On site</button>;
+  return null;
+}
+
+function VisitActionButtons({ stop, service, requested, status, outOfSync, liveCount, pending, busy, onEnRoute, onSite, onSync, onMove, onManage, onJobCard, onProtocols }) {
+  const directions = service.address ? <a className="tf-button tf-btn-outline" href={stopDirectionsHref(service)} target="_blank" rel="noopener noreferrer"><Navigation aria-hidden="true" />Directions</a> : null;
+  const primary = primaryVisitAction({ stop, service, status, outOfSync, pending, onEnRoute, onSite, onSync });
+  const hasSecondary = liveCount > 0 || Boolean(onManage) || Boolean(onJobCard);
+  return (
+    <>
+      {(directions || primary) && (
+        <div className={`tf-actions${directions && primary ? ' tf-actions-pair' : ''}`}>
+          {directions}
+          {primary}
+        </div>
+      )}
+      {hasSecondary && (
+        <div className="tf-actions">
+          {liveCount > 0 && <button type="button" className="tf-button tf-btn-outline" disabled={pending} onClick={() => onMove(service)}>Quick Move</button>}
+          {onManage && <button type="button" className="tf-button tf-btn-outline" disabled={pending} onClick={() => onManage(requested)}>Manage</button>}
+          <JobCardButtons services={stop.services} onJobCard={onJobCard} />
+        </div>
+      )}
+      {onProtocols && (
+        <div className="tf-actions">
+          <button type="button" className="tf-button tf-btn-protocols" disabled={busy} onClick={onProtocols}>Protocols</button>
+        </div>
+      )}
+    </>
+  );
+}
+
+export default function TechFieldVisit({ stop, targetService = null, loading, error, onBack, onRetry, busy, enRouteState, onSiteState, onEnRoute, onSite, onSync, onMove, onManage = null, onJobCard, onProtocols, arrivalBanner = null, backgroundHolds, children }) {
+  const back = <button type="button" className="tf-button tf-back-btn" onClick={onBack} disabled={busy}><ArrowLeft aria-hidden="true" />Today</button>;
   const routeError = error && <RouteError error={error} busy={busy} onRetry={onRetry} />;
   if (loading) return <>{back}<p role="status">Loading visit…</p></>;
   if (error && !busy) return <>{back}{routeError}</>;
@@ -56,15 +99,17 @@ export default function TechFieldVisit({ stop, targetService = null, loading, er
     {/* Keep pending contact state mounted while stale visit controls are hidden. */}
     <div hidden={Boolean(error)}>
     {arrivalBanner}
-    <div className="tf-section-title"><p className="tf-muted">{stopStatusLabel(stop)}</p><h1>{service.customerName || service.customer_name || 'Current visit'}</h1><p className="tf-muted">{service.address}</p></div>
-    <div className="tf-tags">{stop.services.map((row) => <span key={row.id} className="tf-tag">{row.serviceTypeDisplay || row.serviceType || row.service_type || 'Service'} · {(row.status || 'pending').replace(/_/g, ' ')}</span>)}</div>
-    <VisitActionButtons
-      stop={stop} service={service} requested={requested} status={status}
-      outOfSync={outOfSync} liveCount={live.length} pending={pending}
-      onEnRoute={onEnRoute} onSite={onSite} onSync={onSync}
-      onMove={onMove} onManage={onManage} onJobCard={onJobCard}
-    />
-    <GateNavigationPanel service={service} />
+    <section className="tf-card tf-card-main">
+      <VisitHeading stop={stop} service={service} />
+      <VisitAlerts stop={stop} />
+      <VisitActionButtons
+        stop={stop} service={service} requested={requested} status={status}
+        outOfSync={outOfSync} liveCount={live.length} pending={pending} busy={busy}
+        onEnRoute={onEnRoute} onSite={onSite} onSync={onSync}
+        onMove={onMove} onManage={onManage} onJobCard={onJobCard} onProtocols={onProtocols}
+      />
+      <GateNavigationPanel service={service} />
+    </section>
     {pending && <p role="status">Updating visit…</p>}
     {feedback && <p role="status" className={`tf-alert ${feedback.isError ? 'tf-error' : ''}`}>{feedback.message}</p>}
     {backgroundHolds}
