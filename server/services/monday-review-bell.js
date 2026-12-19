@@ -431,13 +431,18 @@ function humanHoldsList(humanHolds) {
   if (!humanHolds?.count) return [];
   const o = humanHolds.oldest;
   const meta = [o?.date, o?.who].filter(Boolean).join(', ');
-  const oldestText = o ? ` Oldest unhandled hold: ${o.label}${meta ? ` (${meta})` : ''}.` : '';
+  const partial = Boolean(humanHolds.unread);
+  const countLabel = partial ? `${humanHolds.count}+` : `${humanHolds.count}`;
+  const phrase = `${countLabel} human ${plural(humanHolds.count, 'hold', 'holds')}${partial ? ' (partial)' : ''}`;
+  const oldestHeading = partial ? 'Oldest readable unhandled hold' : 'Oldest unhandled hold';
+  const oldestText = o ? ` ${oldestHeading}: ${o.label}${meta ? ` (${meta})` : ''}.` : '';
+  const partialNote = partial ? ' (partial read — one hold source could not be checked)' : '';
   const link = humanHolds.link || '/admin/communications#tab=triage';
   return [{
     key: 'humanHolds',
     count: humanHolds.count,
-    phrase: `${humanHolds.count} human ${plural(humanHolds.count, 'hold', 'holds')}`,
-    detail: `Permanent human holds waiting (complaints, cancellations, commercial quotes, unpinned 72h stops): ${humanHolds.count}.${oldestText} Page: ${link}`,
+    phrase,
+    detail: `Permanent human holds waiting (complaints, cancellations, commercial quotes, unpinned 72h stops): ${countLabel}${partialNote}.${oldestText} Page: ${link}`,
     link,
   }];
 }

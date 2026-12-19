@@ -498,4 +498,54 @@ describe('expireStaleCandidates (owner 2026-12-19)', () => {
       db.transaction = prevTx;
     }
   });
+
+  test('refreshes updated_at on an identical pending candidate match so expiry cannot drop it', async () => {
+    const CALL_ID = '11111111-1111-4111-8111-111111111111';
+    const CUSTOMER_ID = '22222222-2222-4222-8222-222222222222';
+    const oldTs = new Date('2026-12-01T00:00:00Z');
+    const now = new Date('2026-12-19T12:00:00Z');
+    const db = require('../models/db');
+    const prevNow = db.fn.now;
+    db.fn.now = () => now;
+    const data = installDbStub(
+      [{
+        id: 'cand-old-same',
+        call_log_id: CALL_ID,
+        customer_id: CUSTOMER_ID,
+        field_name: 'last_name',
+        final_recommended_value: 'Rodriguez',
+        source: 'gemini_v2',
+        status: 'pending',
+        evidence_quote: 'same quote',
+        confidence: null,
+        created_at: oldTs,
+        updated_at: oldTs,
+      }],
+      { callLog: [{ id: CALL_ID, processing_token: 'owner-token' }] },
+    );
+    try {
+      const res = await stageCustomerFieldCandidates({
+        callId: CALL_ID,
+        customerId: CUSTOMER_ID,
+        extraction: {},
+        procToken: 'owner-token',
+        v2Extraction: validV2Extraction({
+          caller: { name_full: null, first_name: null, email: null, phone_e164: null },
+          property: { service_address: null },
+          service_request: { primary_service_category: null },
+          confidence: {},
+          evidence: [{ field_path: '/caller/last_name', quote: 'same quote', speaker: 'caller' }],
+        }),
+      });
+      expect(res.staged).toBe(0);
+      expect(res.stagedIds).toEqual(['cand-old-same']);
+      expect(data[0].updated_at).toEqual(now);
+
+      const swept = await expireStaleCandidates({ maxAgeDays: 14, now });
+      expect(swept).toEqual({ expired: 0 });
+      expect(data[0].status).toBe('pending');
+    } finally {
+      db.fn.now = prevNow;
+    }
+  });
 });

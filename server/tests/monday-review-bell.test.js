@@ -563,6 +563,21 @@ describe('assembly', () => {
     expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
   });
 
+  test('partial human-hold reads qualify count and oldest hold when one source fails', () => {
+    const [list] = buildLists({
+      humanHolds: {
+        count: 1,
+        unread: true,
+        oldest: { kind: 'unpinned_booked_visit', label: 'Unpinned booked visit', who: 'Dana W.', date: 'for Nov 3' },
+        link: '/admin/dispatch?tab=schedule',
+      },
+    });
+    expect(list.phrase).toBe('1+ human hold (partial)');
+    expect(list.detail).toContain('1+ (partial read');
+    expect(list.detail).toContain('Oldest readable unhandled hold: Unpinned booked visit (for Nov 3, Dana W.).');
+    expect(list.detail).not.toContain('Oldest unhandled hold:');
+  });
+
   test('no list, no alert', () => {
     expect(buildLists({})).toEqual([]);
     expect(buildLists({ alerts: { count: 0 }, promises: { count: 0 }, drafts: { count: 0 }, visits: { count: 0 } })).toEqual([]);

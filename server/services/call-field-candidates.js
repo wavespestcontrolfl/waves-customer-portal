@@ -156,21 +156,13 @@ async function stageSingleCandidateRow(row, procToken) {
 
   if (existing) {
     // Linkage can change between passes (an unlinked call later linked
-    // and force-reprocessed): a same-value row carrying the old/null
-    // customer_id would be returned as this pass's provenance and then
-    // filtered out by the runner's customer scope, silently dropping
-    // the correction (codex #3413 r17). Evidence must be THIS pass's
-    // too (r21): a still-pending row is relinked AND refreshed under the
-    // fence; a row already resolved under the OLD linkage is history —
-    // stage a fresh row instead.
-    const sameLinkage = (existing.customer_id || null) === (row.customer_id || null);
-    if (sameLinkage && sameCandidateEvidence(existing, row)) {
-      return { id: existing.id, inserted: false };
-    }
+    // and force-reprocessed), evidence can change (r21), and an older
+    // pending row must refresh updated_at so nightly 14d expiry cannot
+    // expire it before contact correction consumes stagedIds. Route every
+    // still-pending match through the token-fenced refresh; a row already
+    // resolved under the same linkage+evidence is reused as history, while
+    // one resolved under older linkage/evidence stages a fresh row.
     if (existing.status === 'pending') {
-      // Fenced to the pass that owns the call's processing token (codex
-      // #3413 r18). If concurrent expiry won between lookup and update,
-      // stage a fresh pending row inside the same token-fenced transaction.
       const refresh = await refreshPendingCandidateUnderFence(existing, row, procToken);
       if (refresh.outcome === 'refreshed') return { id: refresh.id, inserted: false };
       if (refresh.outcome === 'inserted') return { id: refresh.id, inserted: true };
@@ -178,6 +170,10 @@ async function stageSingleCandidateRow(row, procToken) {
         logger.warn(`[call-candidates] candidate refresh fenced out for call ${row.call_log_id} (processing token lost)`);
       }
       return { id: null, inserted: false };
+    }
+    const sameLinkage = (existing.customer_id || null) === (row.customer_id || null);
+    if (sameLinkage && sameCandidateEvidence(existing, row)) {
+      return { id: existing.id, inserted: false };
     }
   }
 
