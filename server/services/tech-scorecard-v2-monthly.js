@@ -14,6 +14,8 @@
  */
 const db = require('../models/db');
 const calc = require('./tech-scorecard-v2-calc');
+const { recordAuditEvent } = require('./audit-log');
+const { lockPayrollMutations } = require('./payroll-lock');
 const { readSiteOneProductUse } = require('./tech-scorecard-siteone-use');
 const { readArrivalOnTime } = require('./tech-scorecard-arrival');
 const { readCloseoutInTwoHours } = require('./tech-scorecard-closeout');
@@ -26,6 +28,7 @@ const { _private: { internalTestVisitSql } } = require('./completion-record-inva
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SEASON_MONTHS = Object.freeze(['03', '04', '05', '06', '07', '08']);
+const SAFETY_CAP_REASONS = Object.freeze(['at_fault_accident', 'wrong_product_application']);
 
 class MonthlyScorecardError extends Error {
   constructor(code, message) {
@@ -130,6 +133,109 @@ async function readTruckPart(technicianId, monthWin, conn) {
   };
 }
 
+async function readActiveSafetyCap(technicianId, yearMonth, conn) {
+  // Unit-test stubs that pass only `{ raw }` cannot query Knex tables; real DB pools and transactions are functions.
+  if (typeof conn !== 'function') return null;
+  const row = await conn('tech_scorecard_safety_caps')
+    .where({ technician_id: technicianId, period_month: `${yearMonth}-01` })
+    .whereNull('cleared_at')
+    .first('id', 'reason', 'note', 'recorded_at');
+  if (!row) return null;
+  return {
+    id: row.id,
+    reason: row.reason,
+    note: row.note || null,
+    recordedAt: row.recorded_at || null,
+  };
+}
+
+function requireValidMonthWindow(yearMonth) {
+  try {
+    return calc.monthWindow(yearMonth);
+  } catch (err) {
+    fail('INVALID_MONTH', err?.message || 'month must be YYYY-MM');
+  }
+}
+
+async function assertNoSettledRewardsAffected(trx, technicianId, yearMonth) {
+  const paidMonthlyRows = await trx('payroll_pay_lines')
+    .where({ technician_id: technicianId, kind: 'monthly_score_bonus', status: 'paid' })
+    .select('source_id');
+  const monthlyPrefix = `monthly_score_bonus:${technicianId}:`;
+  const blockedMonths = (paidMonthlyRows || [])
+    .map((r) => String(r.source_id || ''))
+    .filter((sid) => sid.startsWith(monthlyPrefix))
+    .map((sid) => sid.slice(monthlyPrefix.length))
+    .filter((ym) => ym >= yearMonth)
+    .sort();
+  if (blockedMonths.length) {
+    const target = blockedMonths[0];
+    const reason = target === yearMonth
+      ? `The monthly score bonus for ${yearMonth} is already paid.`
+      : `Changing ${yearMonth} can affect the already-paid monthly score bonus for ${target} (Gold streak).`;
+    fail('MONTHLY_BONUS_ALREADY_PAID', `${reason} Void or reconcile that pay run first.`);
+  }
+  const monthNum = Number(yearMonth.slice(5, 7));
+  if (monthNum >= 3 && monthNum <= 8) {
+    const year = yearMonth.slice(0, 4);
+    const paidSeason = await trx('payroll_pay_lines')
+      .where({ technician_id: technicianId, kind: 'season_top_prize', source_id: `season_top_prize:${technicianId}:${year}`, status: 'paid' })
+      .first('id');
+    if (paidSeason) {
+      fail('MONTHLY_BONUS_ALREADY_PAID', `The ${year} busy-season top prize is already paid. Void or reconcile that pay run first.`);
+    }
+  }
+}
+
+async function setMonthlySafetyCap({ technicianId: rawTechId, yearMonth, reason, note = null, clear = false, actorId = null } = {}, conn = db) {
+  const technicianId = requireTechnician(rawTechId);
+  const monthWin = requireValidMonthWindow(yearMonth);
+  const periodMonth = monthWin.from;
+  const cleanNote = typeof note === 'string' && note.trim() ? note.trim().slice(0, 500) : null;
+  if (!clear && !SAFETY_CAP_REASONS.includes(reason)) {
+    fail('INVALID_SAFETY_CAP_REASON', `reason must be one of: ${SAFETY_CAP_REASONS.join(', ')}`);
+  }
+  const write = async (trx) => {
+    await lockPayrollMutations(trx);
+    const tech = await trx('technicians').where({ id: technicianId }).first('id');
+    if (!tech) fail('TECHNICIAN_NOT_FOUND', 'Technician not found');
+    await assertNoSettledRewardsAffected(trx, technicianId, yearMonth);
+    const existing = await trx('tech_scorecard_safety_caps')
+      .where({ technician_id: technicianId, period_month: periodMonth })
+      .whereNull('cleared_at')
+      .forUpdate()
+      .first('id', 'reason', 'note', 'recorded_at');
+    if (clear) {
+      if (!existing) return { active: false, safetyCap: null };
+      await trx('tech_scorecard_safety_caps').where({ id: existing.id }).update({ cleared_at: trx.fn.now(), cleared_by: actorId || null });
+      await recordAuditEvent({
+        trx, critical: true, actor_type: 'admin', actor_id: actorId || null,
+        action: 'tech_scorecard.safety_cap_cleared', resource_type: 'tech_scorecard_safety_caps', resource_id: existing.id,
+        metadata: { technician_id: technicianId, month: yearMonth, reason: existing.reason },
+      });
+      return { active: false, safetyCap: null };
+    }
+    let row = existing;
+    if (existing) {
+      [row] = await trx('tech_scorecard_safety_caps')
+        .where({ id: existing.id })
+        .update({ reason, note: cleanNote, recorded_by: actorId || null, recorded_at: trx.fn.now() })
+        .returning(['id', 'reason', 'note', 'recorded_at']);
+    } else {
+      [row] = await trx('tech_scorecard_safety_caps')
+        .insert({ technician_id: technicianId, period_month: periodMonth, reason, note: cleanNote, recorded_by: actorId || null })
+        .returning(['id', 'reason', 'note', 'recorded_at']);
+    }
+    await recordAuditEvent({
+      trx, critical: true, actor_type: 'admin', actor_id: actorId || null,
+      action: 'tech_scorecard.safety_cap_set', resource_type: 'tech_scorecard_safety_caps', resource_id: row.id,
+      metadata: { technician_id: technicianId, month: yearMonth, reason },
+    });
+    return { active: true, safetyCap: { id: row.id, reason: row.reason, note: row.note || null, recordedAt: row.recorded_at || null } };
+  };
+  return typeof conn.transaction === 'function' ? conn.transaction(write) : write(conn);
+}
+
 async function buildMonthlyScorecard(technicianId, yearMonth, opts, conn) {
   const monthWin = calc.monthWindow(yearMonth);
   const rollingWin = calc.rollingThreeMonthWindow(yearMonth);
@@ -141,6 +247,9 @@ async function buildMonthlyScorecard(technicianId, yearMonth, opts, conn) {
   const truckRes = await readTruckPart(technicianId, monthWin, conn);
   const closeoutRes = await readCloseoutInTwoHours(technicianId, monthWin, conn);
   const reviewsRes = await readMonthlyReviewsPart(technicianId, monthWin, conn);
+  const dbSafetyCap = opts.safetyCapTriggered === undefined
+    ? await readActiveSafetyCap(technicianId, yearMonth, conn)
+    : null;
 
   const parts = {
     callbacks: callbacksRes.part,
@@ -153,7 +262,9 @@ async function buildMonthlyScorecard(technicianId, yearMonth, opts, conn) {
 
   const weights = opts.weights || calc.MONTHLY_DEFAULT_WEIGHTS;
   const cutLines = opts.cutLines || calc.MONTHLY_DEFAULT_CUT_LINES;
-  const safetyCapTriggered = opts.safetyCapTriggered === true;
+  const safetyCapTriggered = opts.safetyCapTriggered !== undefined
+    ? opts.safetyCapTriggered === true
+    : Boolean(dbSafetyCap);
   const consecutiveGoldPrior = opts.consecutiveGoldPrior || 0;
 
   const result = calc.monthlyWeightedScore(parts, weights, { cutLines, safetyCapTriggered });
@@ -167,6 +278,7 @@ async function buildMonthlyScorecard(technicianId, yearMonth, opts, conn) {
     window: monthWin,
     rollingWindow: rollingWin,
     ...result,
+    safetyCap: dbSafetyCap,
     bonusCents,
     details: {
       callbacks: callbacksRes.detail,
@@ -236,6 +348,9 @@ async function readSeasonScorecard(rawTechnicianId, year, opts = {}, conn = db) 
 module.exports = {
   MonthlyScorecardError,
   SEASON_MONTHS,
+  SAFETY_CAP_REASONS,
+  readActiveSafetyCap,
+  setMonthlySafetyCap,
   readMonthlyScorecard,
   readSeasonScorecard,
 };

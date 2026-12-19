@@ -184,18 +184,91 @@ async function findMatchingPrintSlot(trx, estimate, now) {
   return null;
 }
 
+function parseSpotPremise(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw.address ? raw : null;
+  if (typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && parsed.address ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function spotPremiseFields(flag) {
+  const premise = parseSpotPremise(flag.spot_premise);
+  if (premise) {
+    return { customerId: premise.customer_id, addr: premise.address, unit: premise.unit, city: premise.city, zip: premise.zip };
+  }
+  return { customerId: flag.customer_id, addr: flag.address, unit: null, city: flag.city, zip: flag.zip };
+}
+
+// Verifies that a yard-finding spot flag belongs to the same customer AND same visited premise as the estimate.
+// Prefers the immutable visited premise stored in lead_activities.metadata.premise so secondary properties,
+// unit numbers, and later edits to leads.address never misattribute commission credit.
+function spotFlagProvesPremise(flag, estimate) {
+  if (!flag || !estimate?.customer_id || !estimate?.address) return false;
+  const fields = spotPremiseFields(flag);
+  if (String(fields.customerId || '') !== String(estimate.customer_id) || !fields.addr) return false;
+  const { parseDisplayAddress, flagCoversAddress } = require('./lead-address-unverified');
+  const { unitKey } = require('./customer-property-address-keys');
+  const place = parseDisplayAddress(estimate.address);
+  const proved = parseDisplayAddress(fields.addr);
+  if (unitKey(fields.unit || proved.unit) !== unitKey(place.unit)) return false;
+  return flagCoversAddress(
+    { address_line1: proved.line1, city: fields.city || proved.city, zip: fields.zip || proved.zip },
+    { line1: place.line1, city: place.city, state: place.state, zip: place.zip },
+  );
+}
+
+// Matches a closeout yard-finding lead (`lead_type='tech_spot_flag'`, `first_contact_channel='field_spot_flag'`)
+// when the office or auto-draft builds an estimate from it. Bound to the same customer, property address,
+// and linked estimate; one flag credits one estimate; only an active W-2 technician earns credit.
+async function findMatchingSpotFlag(trx, estimate, now) {
+  if (!estimate?.customer_id || !estimate?.address) return null;
+  const since = new Date(now.getTime() - FLAG_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
+  const rows = await trx('leads')
+    .join('lead_activities as la', 'la.lead_id', 'leads.id')
+    .joinRaw("JOIN technicians ON technicians.id::text = la.metadata->>'technicianId'")
+    .where('leads.lead_type', 'tech_spot_flag')
+    .where('leads.first_contact_channel', 'field_spot_flag')
+    .where('leads.estimate_id', estimate.id)
+    .where('leads.customer_id', estimate.customer_id)
+    .whereNull('leads.deleted_at')
+    .where('leads.created_at', '>=', since)
+    .where('leads.created_at', '<=', now)
+    .where('la.activity_type', 'created')
+    .whereRaw("la.metadata->>'source' = 'field_spot_flag'")
+    .where('technicians.employment_type', 'w2')
+    .where('technicians.active', true)
+    .whereNotExists(function creditedElsewhere() {
+      this.select(trx.raw('1')).from('estimates as credited')
+        .whereRaw('credited.sold_by_lead_id = leads.id')
+        .where('credited.sold_by_source', 'flag')
+        .whereNot('credited.id', estimate.id);
+    })
+    .orderBy('leads.created_at', 'desc')
+    .orderBy('leads.id', 'desc')
+    .forUpdate('leads')
+    .skipLocked()
+    .select('leads.id as lead_id', 'technicians.id as technician_id', 'leads.customer_id', 'leads.address', 'leads.city', 'leads.zip',
+      trx.raw("la.metadata->'premise' as spot_premise"));
+  return rows.find((row) => spotFlagProvesPremise(row, estimate)) || null;
+}
+
 /**
  * Auto-fill, inside the estimate's write transaction. Gate off or an accepted estimate changes
  * nothing. A flag-filled estimate is re-checked first (recheckFlagCredit); an office choice,
  * creator credit, print credit or clear is kept. A GPS-verified field flag takes precedence over
- * a print slot tag. Returns the estimate row, with the Sold by columns when this call filled them.
+ * a yard-finding spot flag and a print slot tag. Returns the estimate row, with the Sold by columns when this call filled them.
  */
 async function autoFillSoldBy(trx, estimate, { now = () => new Date() } = {}) {
   if (!soldByLive() || !estimate?.id || estimate.accepted_at) return estimate;
   const current = estimate.sold_by_source === 'flag' ? await recheckFlagCredit(trx, estimate) : estimate;
   if (current.sold_by_source) return current;
   const at = now();
-  const flag = await findMatchingFlag(trx, current, at);
+  const flag = (await findMatchingFlag(trx, current, at)) || (await findMatchingSpotFlag(trx, current, at));
   const match = flag ? { ...flag, source: 'flag' } : await findMatchingPrintSlot(trx, current, at);
   if (!match) return current;
   // The guards ride the write: a concurrent accept or admin choice wins, and the lead must still
@@ -286,9 +359,23 @@ async function creditCreator(trx, estimate, { technicianId, now = () => new Date
 async function recheckFlagCredit(trx, estimate) {
   const flag = estimate.sold_by_lead_id
     ? await trx('leads').where({ id: estimate.sold_by_lead_id })
-      .first('estimate_id', trx.raw("gps_check->>'mode' as gps_mode"), trx.raw("gps_check->'premise' as premise"))
+      .first('estimate_id', 'customer_id', 'lead_type', 'first_contact_channel', 'address', 'city', 'zip',
+        trx.raw("gps_check->>'mode' as gps_mode"), trx.raw("gps_check->'premise' as premise"))
     : null;
-  if (flag && String(flag.estimate_id || '') === String(estimate.id) && flagProvesPremise(flag, estimate)) return estimate;
+  const isSpotFlag = flag && flag.lead_type === 'tech_spot_flag' && flag.first_contact_channel === 'field_spot_flag';
+  let spotPremise = null;
+  if (isSpotFlag) {
+    const act = await trx('lead_activities')
+      .where({ lead_id: estimate.sold_by_lead_id, activity_type: 'created' })
+      .whereRaw("metadata->>'source' = 'field_spot_flag'")
+      .orderBy('created_at', 'desc')
+      .first(trx.raw("metadata->'premise' as spot_premise"));
+    spotPremise = act?.spot_premise || null;
+  }
+  const premiseValid = isSpotFlag
+    ? spotFlagProvesPremise({ ...flag, spot_premise: spotPremise }, estimate)
+    : Boolean(flag && flagProvesPremise(flag, estimate));
+  if (flag && String(flag.estimate_id || '') === String(estimate.id) && premiseValid) return estimate;
   const [dropped] = await trx('estimates')
     .where({ id: estimate.id, sold_by_source: 'flag' })
     .whereNull('accepted_at')

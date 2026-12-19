@@ -73,7 +73,9 @@ const { etDateString } = require('../utils/datetime-et');
 const BAR_TYPES = ['per_shift', 'weekly'];
 const OWN_CALLBACK_DAYS = 30;
 const MAX_CENTS = 100000000; // $1,000,000: a typo guard, not a business limit
-// Locked Nov 27 Waterfall production-share plan defaults and technician levels (offer-letter.v3.md).
+// Locked Offer Letter v7 Waterfall production-share plan defaults and 3 technician levels (owner 2026-12-04).
+// A 4x10h route week caps per-shift bar scaling at 4 stop-days so a Friday callback or makeup stop never raises the weekly bar.
+const MAX_PER_SHIFT_BAR_SHIFTS = 4;
 const WATERFALL_DEFAULTS = Object.freeze({
   tier1CapCents: 125000, // $1,250.00/day
   tier2RateBps: 1500, // 15%
@@ -85,8 +87,7 @@ const WATERFALL_DEFAULTS = Object.freeze({
 const WATERFALL_LEVELS = Object.freeze({
   tech_1: Object.freeze({ label: 'Technician I', rateBps: 2200, barCents: 104545 }),
   tech_2: Object.freeze({ label: 'Technician II', rateBps: 2300, barCents: 100000 }),
-  senior: Object.freeze({ label: 'Senior Technician', rateBps: 2350, barCents: 97872 }),
-  lead: Object.freeze({ label: 'Lead Technician', rateBps: 2400, barCents: 95833 }),
+  lead: Object.freeze({ label: 'Lead Technician', rateBps: 2350, barCents: 97872 }),
 });
 // A follow-up in one of these states is not a planned visit of its job. A 'rescheduled' follow-up still is one: the package
 // booking code (package-followup-booking.js, uq_scheduled_services_followup_source_open) counts it as live.
@@ -259,12 +260,13 @@ function shareForWeek({ credits = [], shifts = 0, settings = null, takeBackCents
   const takeBack = BigInt(takeBackCents);
   const netCredited = rawCredited - takeBack > 0n ? rawCredited - takeBack : 0n;
   if (!settings) {
-    return { creditedCents: Number(netCredited), barCents: null, aboveBarCents: 0, shareCents: 0, shifts, configured: false };
+    return { creditedCents: Number(netCredited), barCents: null, aboveBarCents: 0, shareCents: 0, shifts, barShifts: 0, configured: false };
   }
   if (!BAR_TYPES.includes(settings.barType)) throw new Error('The bar type must be per_shift or weekly');
   const rateBps = parseBps(settings.rateBps, 'The rate');
   const bar = wholeCents(settings.barCents, 'The bar');
-  const scale = settings.barType === 'per_shift' ? BigInt(shifts) : 1n;
+  const barShifts = settings.barType === 'per_shift' ? Math.min(shifts, MAX_PER_SHIFT_BAR_SHIFTS) : 1;
+  const scale = BigInt(barShifts);
   const barCents = bar * scale;
   const wf = parseWaterfallSettings(settings, bar);
 
@@ -273,7 +275,7 @@ function shareForWeek({ credits = [], shifts = 0, settings = null, takeBackCents
     const share = roundDiv(above * rateBps, 10000n);
     return {
       creditedCents: Number(netCredited), barCents: Number(barCents), aboveBarCents: Number(above), shareCents: Number(share),
-      shifts, configured: true,
+      shifts, barShifts, configured: true,
     };
   }
 
@@ -290,6 +292,7 @@ function shareForWeek({ credits = [], shifts = 0, settings = null, takeBackCents
     aboveBarCents: Number(totalAboveBar),
     shareCents: Number(tieredShare + excessShare),
     shifts,
+    barShifts,
     configured: true,
     ...fields,
     ...(wf.hasCap ? {
@@ -1786,30 +1789,37 @@ function frozenSettingsOf(settings, frozen) {
 }
 
 /**
- * Everything the preview shows for one technician and week: the credit rows, the shifts, the settings in force, the
- * share it would be, the stops to review and the refund total. A preview only: nothing is stored or paid.
+ * Read-only core loader shared by previewWeek (admin payroll preview) and readWeekShareSummary (PII-free scoreboard read).
  */
-async function previewWeek(technicianId, weekStart, conn = db) {
+async function loadPreviewWeekCore(technicianId, weekStart, conn) {
   if (!UUID_RE.test(String(technicianId || ''))) throw new PayrollError(404, 'Technician not found.');
   requireWeek(weekStart);
   const technician = await conn('technicians').where({ id: technicianId }).first('id', 'name');
   if (!technician) throw new PayrollError(404, 'Technician not found.');
-  // From here on the id is the one the database holds (lowercase), whatever the caller typed.
   const id = canonicalId(technician.id);
   const settings = await settingsFor(conn, id, weekStart);
-  // A week a final check covers shows what that check froze and nothing read now for a number: its stop rows (credit, kind, review mark), take-backs,
-  // credited production, share and outstanding take-back. Live visit data only fills display details (type, time, address). A refund on one of its
-  // stops is answered as a take-back in a later week, never as an own-week credit the guard would refuse (and no own-week bell rings for it).
-  // The final check is read FIRST. The live week (below) is needed only for a week no final check covers; for a covered week it only fills display
-  // details and the prompts about earlier weeks, so a failure there drops those and never the frozen figures (a no-share check reads none).
   const paidWeek = await finalizedWeekOf(conn, id, weekStart);
   const week = await liveWeekFor(conn, id, weekStart, settings, paidWeek);
   const { frozen, recordedNone, stops, days } = weekRowsOf(paidWeek, week);
   const prompts = week && !recordedNone ? { toSet: week.takeBackToSet, answers: week.takeBackAnswers } : { toSet: [], answers: [] };
   const { applied, result, outstanding } = weekFigures({ frozen, recordedNone, stops, week, settings, days });
-  await require('./production-share-refund-alerts').raiseRefundFlagAlerts({ technicianId: id, weekStart, stops: paidWeek ? [] : stops, takeBackToSet: prompts.toSet });
+  return { technician, id, settings, paidWeek, week, frozen, recordedNone, stops, days, prompts, applied, result, outstanding };
+}
+
+/**
+ * Everything the preview shows for one technician and week: the credit rows, the shifts, the settings in force, the
+ * share it would be, the stops to review and the refund total. Strictly read-only by default (`raiseAlerts = false`)
+ * so polling callers (e.g. Scoreboard reads) never fire office alerts; the owner payroll preview passes `raiseAlerts: true`.
+ */
+async function previewWeek(technicianId, weekStart, conn = db, { raiseAlerts = false } = {}) {
+  const core = await loadPreviewWeekCore(technicianId, weekStart, conn);
+  const { technician, id, settings, paidWeek, week, frozen, recordedNone, stops, days, prompts, applied, result, outstanding } = core;
+  if (raiseAlerts) {
+    await require('./production-share-refund-alerts').raiseRefundFlagAlerts({ technicianId: id, weekStart, stops: paidWeek ? [] : stops, takeBackToSet: prompts.toSet });
+  }
   // The conflict tuples stay on the server: the page gets the stop's revision.
   const shown = stops.map((stop) => { const copy = { ...stop }; delete copy.conflictTuples; delete copy.refundInvoices; return copy; });
+  const unallocated = frozen ? [] : [...new Map(stops.flatMap((stop) => stop.unallocatedRefunds).map((u) => [u.invoiceId, u.refundCents])).values()];
   return {
     technician: { id, name: technician.name },
     weekStart,
@@ -1835,13 +1845,37 @@ async function previewWeek(technicianId, weekStart, conn = db) {
     // finalized before it was recorded omits the line).
     ...(outstanding == null ? {} : { outstandingTakeBackCents: outstanding }),
     // Whole refunds on shared invoices that could not be split, each invoice once.
-    unallocatedRefundCents: frozen ? 0 : [...new Map(stops.flatMap((stop) => stop.unallocatedRefunds).map((u) => [u.invoiceId, u.refundCents])).values()]
-      .reduce((sum, cents2) => sum + cents2, 0),
+    unallocatedRefundCents: unallocated.reduce((sum, cents2) => sum + cents2, 0),
+  };
+}
+
+/**
+ * Strictly read-only, PII-free summary of one technician's weekly production share (zero alert writes, zero customer/stop addresses).
+ * Safe for Scoreboard and internal calculators.
+ */
+async function readWeekShareSummary(technicianId, weekStart, conn = db) {
+  const { settings, frozen, recordedNone, days, result } = await loadPreviewWeekCore(technicianId, weekStart, conn);
+  const activeSettings = frozenSettingsOf(settings, frozen);
+  return {
+    weekStart,
+    weekEnd: addStaffWorkDays(weekStart, 6),
+    shiftDays: days,
+    shifts: result.shifts,
+    barShifts: result.barShifts,
+    configured: result.configured,
+    creditedCents: result.creditedCents,
+    barCents: result.barCents,
+    aboveBarCents: result.aboveBarCents,
+    shareCents: result.shareCents,
+    barType: activeSettings?.barType || null,
+    barPerUnitCents: activeSettings?.barCents ?? null,
+    rateBps: activeSettings?.rateBps ?? null,
+    recordedNoProductionShare: Boolean(recordedNone),
   };
 }
 
 module.exports = {
-  allocateCents, BAR_TYPES, OWN_CALLBACK_DAYS, WATERFALL_DEFAULTS, WATERFALL_LEVELS, stopKeyOf, shareForWeek, jobPartCents, shiftDays, settingsFor, settingsHistory, saveSettings, weekCredits, weekCreditsFor, weekStops, creditsOfStops, paidLedger, applyLedger, loadCreditFacts,
-  previewWeek, overridesOf, setStopOverride, clearStopOverride,
+  allocateCents, BAR_TYPES, OWN_CALLBACK_DAYS, MAX_PER_SHIFT_BAR_SHIFTS, WATERFALL_DEFAULTS, WATERFALL_LEVELS, stopKeyOf, shareForWeek, jobPartCents, shiftDays, settingsFor, settingsHistory, saveSettings, weekCredits, weekCreditsFor, weekStops, creditsOfStops, paidLedger, applyLedger, loadCreditFacts,
+  previewWeek, readWeekShareSummary, overridesOf, setStopOverride, clearStopOverride,
   setRefundTakeBack: refunds.setRefundTakeBack, clearRefundTakeBack: refunds.clearRefundTakeBack,
 };
