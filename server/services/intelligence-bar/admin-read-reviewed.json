@@ -370,7 +370,7 @@
     },
     {
       "endpoint": "/admin/customers/:id/estimates-summary",
-      "reviewed": "Handler: customers explicit-column select, estimates on the customer record (id, status, token, service interest, decline reason, totals, tier, dates) and the newest message preview; conversion stats computed in memory. The estimate bearer token is omitted by the row (the run-time credential pass would also drop it). Free text: decline_reason is withheld by the key-name default; the newest message preview is declared a note. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-reviewed 2026-11-27 (estimates pipeline audit PR 3): estimates select adds archived_at so open counts exclude archived rows in memory; archived_at is outside the keep list, no new table, query, write, outside call, signal, or kept response key. Re-reviewed 2026-12-18 (SMS pending query speed): sms-response-policy.js phoneIdentitySql adds pure SQL E.164 fast-path CASE branches with identical output; same reads, keep list, signals, and unresolved.",
+      "reviewed": "Handler: customers explicit-column select, estimates on the customer record (id, status, token, service interest, decline reason, totals, tier, dates) and the newest message preview; conversion stats computed in memory. The estimate bearer token is omitted by the row (the run-time credential pass would also drop it). Free text: decline_reason is withheld by the key-name default; the newest message preview is declared a note. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-reviewed 2026-11-27 (estimates pipeline audit PR 3): estimates select adds archived_at so open counts exclude archived rows in memory; archived_at is outside the keep list, no new table, query, write, outside call, signal, or kept response key. Re-reviewed 2026-12-18 (SMS pending query speed): sms-response-policy.js phoneIdentitySql adds pure SQL E.164 fast-path CASE branches with identical output; same reads, keep list, signals, and unresolved. Re-reviewed 2026-12-19 (estimate ownership query speed): call-commitments.js estimateOwnershipSql rewrites IN/NOT IN arms to = ANY(ARRAY(...)) and NOT EXISTS with pg_input_is_valid for identical row sets; same tables, keep list, signals, and unresolved.",
       "scope": "customer",
       "scopeParam": "id",
       "params": {
@@ -435,7 +435,7 @@
         "credential_table:scheduled_services"
       ],
       "unresolved": [],
-      "hash": "1c0d62980ce9b1a203602f634768f036"
+      "hash": "27163cc1dcb10ab31c615ee77ec16d10"
     },
     {
       "endpoint": "/admin/customers/:id/latest-scheduled-service",

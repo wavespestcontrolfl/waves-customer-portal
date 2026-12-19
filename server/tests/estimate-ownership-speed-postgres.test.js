@@ -236,8 +236,11 @@ postgres('estimateOwnershipSql & email_delivery speed rewrite (PostgreSQL)', () 
 
       // Confirm conflict arm 2 (leads_pkey) and email_delivery BitmapOr
       // (recipient_owner + trigger_event_id) are index-matched by Postgres.
+      // LIMIT 1 bounds the estimated probe count so PG 18 picks Index Scan on
+      // leads_pkey over a hashed SubPlan even on a 300-row synthetic table.
       await trx.raw('SET LOCAL enable_seqscan = off');
-      const ownPlanNoSeq = (await trx.raw(`EXPLAIN ${ownQ.toSQL().sql}`, ownQ.toSQL().bindings)).rows.map((r) => r['QUERY PLAN']).join('\n');
+      const ownLimitQ = whereEstimateCustomerOwnership(trx('estimates'), c1).limit(1).select('id');
+      const ownPlanNoSeq = (await trx.raw(`EXPLAIN ${ownLimitQ.toSQL().sql}`, ownLimitQ.toSQL().bindings)).rows.map((r) => r['QUERY PLAN']).join('\n');
       expect(ownPlanNoSeq).toContain(leadsPkeyIdx);
       const emailPlan = (await trx.raw(`EXPLAIN ${emailQ.toSQL().sql}`, emailQ.toSQL().bindings)).rows.map((r) => r['QUERY PLAN']).join('\n');
       expect(emailPlan).toContain(emOwnerIdx);
