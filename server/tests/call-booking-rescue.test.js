@@ -27,6 +27,8 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
       commercial: false, holdReason: 'the address is not confirmed', spokenSlot, heldVisitStripEnabled: true,
     });
     const resComposed = composeAdminAlert({ ...resSpec });
+    expect(resComposed.headline).toContain('review held call booking');
+    expect(resComposed.why).toContain('the address is not confirmed');
     expect(resComposed.headline).not.toMatch(/Alex|Sample|941|34210/);
     expect(resComposed.why).not.toMatch(/Alex|Sample|941|34210/);
     expect(resSpec.link).toBe('/admin/dispatch?tab=schedule&date=2026-12-20');
@@ -41,7 +43,8 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
       commercial: true, holdReason: 'a commercial job needs a quote first', spokenSlot, heldVisitStripEnabled: true,
     });
     const commComposed = composeAdminAlert({ ...commSpec });
-    expect(commComposed.headline).toContain('commercial');
+    expect(commComposed.headline).toContain('review commercial call visit');
+    expect(commComposed.why).toContain('a commercial job needs a quote first');
     expect(commComposed.headline).not.toMatch(/Alex|Sample|941|34210/);
 
     const draftSpec = buildThirdPartyDraftRescueSpec(call, { id: 'est-1', estimate_slug: 'est-abc123' });
@@ -81,7 +84,33 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
     expect(raised).toHaveLength(1);
     expect(raised[0].opts.dedupeKey).toBe(`${RESCUE_BOOKING_PREFIX}call-due`);
     expect(raised[0].opts.metadata.confirmed_minutes).toBe(17 * 60);
+    expect(raised[0].opts.metadata.confirmed_service).toBe('Waves Assessment');
     expect(RESCUE_DRAFT_PREFIX).toBe('call-third-party-draft-rescue:');
+  });
+
+  test('skips held rescue when same-recording audit alert already fired and closes on rebook escalation or reprocessed service match', async () => {
+    const raised = [];
+    const deps = {
+      wd: watchdog,
+      callHoldReason: () => 'the address is not confirmed',
+      heldWaitStart: (c) => new Date(c.ended_at),
+      extractConfirmedSlot: () => ({ dateET: '2026-12-20', minutes: 17 * 60, service: 'Waves Assessment', name: 'Alex Sample' }),
+      clearingRow: () => false,
+      auditMediaKey: () => 'media123',
+      alreadyAlerted: jest.fn(async (key) => key === `${watchdog.AUDIT_BELL_DEDUPE_PREFIX}call-audited:media123`),
+      spokenSlot,
+      raiseAdminAlert: jest.fn(async (_cat, spec, opts) => { raised.push({ spec, opts }); return { id: 'n-x' }; }),
+    };
+    const count = await runHeldBookingRescuePass({
+      calls: [{ id: 'call-audited', processing_status: 'processed', created_at: '2026-12-18T16:00:00Z', ended_at: '2026-12-18T16:02:00Z', ai_extraction_enriched: {} }],
+      bookedRows: [],
+      namesakes: new Map(),
+      now: NOW,
+      budget: 6,
+      deps,
+    });
+    expect(count).toBe(0);
+    expect(raised).toHaveLength(0);
   });
 
   test('third-party draft eligibility relies on enforce liveDecision (honoring authorization exceptions)', () => {
@@ -341,7 +370,7 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
       expect(updates).toHaveLength(1);
       expect(updates[0].resolution).toBe('Replaced by a date check');
 
-      // 10-minute escalation bell retires still_missed 3m rescue so staff never see two active alerts
+      // 10-minute escalation bell (or rebook escalation, even if already marked done) retires still_missed 3m rescue
       const stillMissedWd = { ...realWd, loadBookingRows: async () => [] };
       expect(await closeResolvedCallBookingRescues({
         db: makeCloseDb([{ call_log_id: 'call-wrong-day', dedupe_key: 'call-booking-miss:call-wrong-day', mismatch_visit_id: null }]),
@@ -349,6 +378,12 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
         wd: stillMissedWd,
       })).toBe(1);
       expect(updates[1].resolution).toBe('Replaced by the 10-minute booking-miss alert');
+      expect(await closeResolvedCallBookingRescues({
+        db: makeCloseDb([{ call_log_id: 'call-wrong-day', dedupe_key: 'call-booking-miss-rebook:call-wrong-day:99', mismatch_visit_id: null }]),
+        now: NOW,
+        wd: stillMissedWd,
+      })).toBe(1);
+      expect(updates[2].resolution).toBe('Replaced by the 10-minute booking-miss alert');
 
       // Human-closed triage closes the rescue, while quiet_aged dismissal alone does NOT
       expect(await closeResolvedCallBookingRescues({
@@ -361,7 +396,7 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
         now: NOW,
         wd: stillMissedWd,
       })).toBe(1);
-      expect(updates[2].resolution).toBe('Call triage cards resolved by staff');
+      expect(updates[3].resolution).toBe('Call triage cards resolved by staff');
 
       // Draft rescue stays open on sending/send_failed and closes on sent
       const draftOpen = { id: 'n-draft', dedupe_key: `${RESCUE_DRAFT_PREFIX}call-d:est-d`, call_log_id: 'call-d', estimate_id: 'est-d' };

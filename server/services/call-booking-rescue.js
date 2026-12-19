@@ -25,6 +25,7 @@ const { runExclusive } = require('../utils/cron-lock');
 
 const { isRealConversation } = require('./call-held-visits');
 const { AGREED_ONE_TIME_JOB_ALERT_PREFIX } = require('./call-one-time-job');
+const { AUDIT_BELL_DEDUPE_PREFIX, auditMediaKey } = require('./call-audit-booking-miss');
 
 const OFFICE_RESCUE_GRACE_MINUTES = 3;
 const RESCUE_LOOKBACK_HOURS = 48;
@@ -78,14 +79,15 @@ function buildHeldRescueSpec(
   { commercial, holdReason, spokenSlot, heldVisitStripEnabled = process.env.GATE_CALL_HELD_VISIT === 'true' },
 ) {
   const when = spokenSlot(slot.dateET, slot.minutes);
-  const action = commercial ? 'confirm commercial call visit' : 'confirm held call booking';
-  const why = commercial
-    ? `Commercial visit discussed for ${when} needs staff confirmation.`
-    : `Call promised ${when} but auto-booking held it for quick office confirmation.`;
+  const action = commercial ? 'review commercial call visit' : 'review held call booking';
+  const prefix = commercial ? 'Commercial call' : 'Call';
+  const why = holdReason
+    ? `${prefix} for ${when} held because ${holdReason}.`
+    : `${prefix} for ${when} held for office review.`;
   const nextStep = heldVisitStripEnabled
-    ? 'Open Dispatch to confirm and book, or dismiss if not booking.'
-    : 'Open Communications > Calls to review the call and book the visit on Dispatch if still needed.';
-  const detail = `${commercial ? 'Commercial call commitment' : 'Held confirmed call'} for ${slot.service || 'visit'} on ${when} ET. `
+    ? 'Review the call before booking or dismissing on Dispatch.'
+    : 'Open Communications > Calls to review the call before booking on Dispatch.';
+  const detail = `${commercial ? 'Commercial call' : 'Held call'} for ${slot.service || 'visit'} on ${when} ET. `
     + (holdReason ? `Hold reason: ${holdReason}. ` : '')
     + nextStep;
   const link = heldVisitStripEnabled
@@ -139,7 +141,12 @@ function slotFromNotificationRow(row, callRow, wd) {
   if (parsed) return parsed;
   if (!row.confirmed_date_et) return null;
   const minutes = row.confirmed_minutes != null && row.confirmed_minutes !== '' ? Number(row.confirmed_minutes) : null;
-  return { dateET: row.confirmed_date_et, minutes: Number.isFinite(minutes) ? minutes : null, name: null, service: null };
+  return {
+    dateET: row.confirmed_date_et,
+    minutes: Number.isFinite(minutes) ? minutes : null,
+    name: null,
+    service: row.confirmed_service || null,
+  };
 }
 
 function sameMismatchKey(a, b) {
@@ -149,14 +156,14 @@ function sameMismatchKey(a, b) {
     && String(a.time ?? '') === String(b.time ?? '');
 }
 
-async function loadOpenWatchdogBells(db, callIds) {
+async function loadReplacementWatchdogBells(db, callIds) {
   const rows = await db('notifications')
     .where({ recipient_type: 'admin' })
-    .whereNull('done_at')
     .whereIn(db.raw("COALESCE(metadata->>'call_log_id', metadata->>'callLogId')"), callIds.map(String))
     .where((qb) => qb
       .whereRaw("metadata->>'dedupeKey' LIKE 'call-booking-miss:%'")
       .orWhereRaw("metadata->>'dedupeKey' LIKE 'call-booking-miss-date:%'")
+      .orWhereRaw("metadata->>'dedupeKey' LIKE 'call-booking-miss-rebook:%'")
       .orWhereRaw("metadata->>'dedupeKey' LIKE ?", [`${AGREED_ONE_TIME_JOB_ALERT_PREFIX}%`]))
     .select(
       db.raw("COALESCE(metadata->>'call_log_id', metadata->>'callLogId') AS call_log_id"),
@@ -207,7 +214,7 @@ async function loadBookingCloseEvidence(db, bookingRows, wd) {
   const { namesakes } = items.length ? await wd.loadNamesakeAccounts(items) : { namesakes: new Map() };
   const bookedRows = items.length ? await wd.loadBookingRows(items, namesakes) : [];
   const [openBellsByCall, triageByCall] = await Promise.all([
-    loadOpenWatchdogBells(db, callIds),
+    loadReplacementWatchdogBells(db, callIds),
     loadTriageByCall(db, callIds),
   ]);
   return { callMap, bookedRows, namesakes: namesakes || new Map(), openBellsByCall, triageByCall };
@@ -224,6 +231,7 @@ function escalationSupersedesRescue(openBells) {
   return (openBells || []).some((b) => {
     const key = String(b.dedupe_key || '');
     return (key.startsWith('call-booking-miss:') && !b.mismatch_visit_id)
+      || key.startsWith('call-booking-miss-rebook:')
       || key.startsWith(AGREED_ONE_TIME_JOB_ALERT_PREFIX);
   });
 }
@@ -286,6 +294,7 @@ async function closeResolvedCallBookingRescues({ db = defaultDb, now = new Date(
       db.raw("metadata->>'estimate_id' AS estimate_id"),
       db.raw("metadata->>'confirmed_date_et' AS confirmed_date_et"),
       db.raw("metadata->>'confirmed_minutes' AS confirmed_minutes"),
+      db.raw("metadata->>'confirmed_service' AS confirmed_service"),
     );
   if (!openRows.length) return 0;
 
@@ -361,6 +370,8 @@ async function shouldSkipHeldRescue(call, slot, bookedRows, namesakes, dedupeKey
   if (typeof deps.isCallHumanClosed === 'function' && await deps.isCallHumanClosed(call.id)) return true;
   if (await deps.alreadyAlerted(dedupeKey)) return true;
   if (await deps.alreadyAlerted(`call-booking-miss:${call.id}`)) return true;
+  const mediaKey = typeof deps.auditMediaKey === 'function' ? deps.auditMediaKey(call) : auditMediaKey(call);
+  if (await deps.alreadyAlerted(`${AUDIT_BELL_DEDUPE_PREFIX}${call.id}:${mediaKey}`)) return true;
   return Boolean(await deps.alreadyAlerted(`${AGREED_ONE_TIME_JOB_ALERT_PREFIX}${call.id}`));
 }
 
@@ -382,6 +393,7 @@ async function runHeldBookingRescuePass({ calls, bookedRows = null, namesakes = 
         customer_id: call.customer_id || null,
         confirmed_date_et: slot.dateET,
         confirmed_minutes: slot.minutes != null ? slot.minutes : null,
+        confirmed_service: slot.service || null,
         rescue_tier: 'office_3m',
         commercial,
       },
@@ -476,7 +488,7 @@ async function runCallBookingRescueWatchdog({ db = defaultDb, now = new Date() }
         .whereNotNull('ai_extraction_enriched')
         .select(
           'id', 'twilio_call_sid', 'recording_sid', 'customer_id', 'direction', 'answered_by', 'created_at',
-          'from_phone', 'to_phone', 'ai_extraction_enriched', 'processing_status',
+          'from_phone', 'to_phone', 'transcription', 'ai_extraction_enriched', 'processing_status',
           'processing_started_at', db.raw(wd.LIVE_DECISION_SELECT), 'metadata',
           'duration_seconds', 'recording_duration_seconds', 'bridged_at',
           db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"),
