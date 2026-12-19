@@ -177,6 +177,11 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertFalse(mon.needsDisconnectLocationWatch, "Disconnect watch should stop once displacement is logged.")
         XCTAssertTrue(mon.disconnectLog.contains { $0.kind == "displacement" })
 
+        // Disconnect without a valid location must not reuse an older persisted pin for displacement checks.
+        _ = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 83), now: t0.addingTimeInterval(340))
+        _ = mon.evaluate(GlassesHealthSnapshot(connected: false, deviceName: "No glasses paired"), now: t0.addingTimeInterval(350), location: nil)
+        XCTAssertFalse(mon.needsDisconnectLocationWatch, "No-fix disconnect must not measure displacement against a stale pin.")
+
         // In Truck Case suppresses pin overwrite and auto-resets when worn again.
         mon.clearLastSeenPin()
         _ = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 82, donState: "donned"), now: t0.addingTimeInterval(400), location: stopLoc)

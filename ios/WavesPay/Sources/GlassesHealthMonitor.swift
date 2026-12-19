@@ -88,7 +88,7 @@ final class GlassesHealthMonitor {
     private(set) var disconnectLog: [GlassesDisconnectLogEntry] = []
 
     private var sentFull = false, sent20 = false, sent10 = false, sentWarm = false, sentHot = false
-    private var morningDay: String?, firmwareDay: String?, disconnectedAt: Date?, loggedDisplacement = false
+    private var morningDay: String?, firmwareDay: String?, disconnectedAt: Date?, activeDisconnectPin: GlassesLastSeenPin?, loggedDisplacement = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -101,7 +101,7 @@ final class GlassesHealthMonitor {
     }
 
     var needsDisconnectLocationWatch: Bool {
-        !lastSnapshot.connected && !inTruckCase && disconnectedAt != nil && lastSeenPin != nil && !loggedDisplacement
+        !lastSnapshot.connected && !inTruckCase && disconnectedAt != nil && activeDisconnectPin != nil && !loggedDisplacement
     }
     func markGlassesEnrolled() {
         hasEnrolledGlasses = true
@@ -121,7 +121,7 @@ final class GlassesHealthMonitor {
         if v { log("in_case_suppressed", at: now, dist: nil, battery: lastKnownBattery, stop: stopLabel) }
     }
     func setDriveAwayAlarmEnabled(_ v: Bool) { driveAwayAlarmEnabled = v }
-    func clearLastSeenPin() { lastSeenPin = nil; defaults.removeObject(forKey: Self.lastSeenKey) }
+    func clearLastSeenPin() { lastSeenPin = nil; activeDisconnectPin = nil; defaults.removeObject(forKey: Self.lastSeenKey) }
 
     func statusPayload() -> [String: Any] {
         var out: [String: Any] = [
@@ -144,7 +144,7 @@ final class GlassesHealthMonitor {
         if let b = next.batteryLevel { lastKnownBattery = b; lastKnownBatteryAt = now }
         if next.connected && next.donState == "donned" && inTruckCase { inTruckCase = false }
         if !prev.connected && next.connected && disconnectedAt != nil {
-            disconnectedAt = nil; loggedDisplacement = false
+            disconnectedAt = nil; activeDisconnectPin = nil; loggedDisplacement = false
             log("reconnected", at: now, dist: nil, battery: next.batteryLevel, stop: stopLabel)
         }
         evaluateBatteryAndFirmware(next, now: now, into: &evs)
@@ -206,21 +206,21 @@ final class GlassesHealthMonitor {
             log("in_case_suppressed", at: now, dist: nil, battery: lastKnownBattery, stop: stopLabel)
             return
         }
-        disconnectedAt = now; loggedDisplacement = false
+        disconnectedAt = now; activeDisconnectPin = nil; loggedDisplacement = false
         if let loc = location, loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 150 {
             let pin = GlassesLastSeenPin(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude, accuracyMeters: loc.horizontalAccuracy, capturedAtISO: iso.string(from: now), deviceName: prev.deviceName, batteryPercent: lastKnownBattery, stopLabel: stopLabel)
-            lastSeenPin = pin
+            lastSeenPin = pin; activeDisconnectPin = pin
             if let d = try? JSONEncoder().encode(pin) { defaults.set(d, forKey: Self.lastSeenKey) }
         }
         log("disconnect", at: now, dist: 0, battery: lastKnownBattery, stop: stopLabel)
     }
 
     func evaluateLocationWhileDisconnected(_ loc: CLLocation, now: Date = Date(), stopLabel: String? = nil) -> GlassesHealthEvent? {
-        guard !lastSnapshot.connected, !inTruckCase, let dropped = disconnectedAt, let pin = lastSeenPin, !loggedDisplacement,
+        guard !lastSnapshot.connected, !inTruckCase, let dropped = disconnectedAt, let pin = activeDisconnectPin, !loggedDisplacement,
               loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 150, now.timeIntervalSince(dropped) >= 90 else { return nil }
         let dist = loc.distance(from: CLLocation(latitude: pin.latitude, longitude: pin.longitude))
         guard dist >= 120 else { return nil }
-        loggedDisplacement = true
+        loggedDisplacement = true; activeDisconnectPin = nil
         log("displacement", at: now, dist: dist, battery: pin.batteryPercent, stop: pin.stopLabel ?? stopLabel)
         guard driveAwayAlarmEnabled else { return nil }
         return .init(kind: "leftBehind", severity: "critical", title: "Waves Vision left behind?", body: "Last connected at \(pin.stopLabel ?? "your last stop"). Open Waves Admin for the map pin.", shouldSpeak: false, shouldNotify: true, shouldFlushAndStopCamera: false)

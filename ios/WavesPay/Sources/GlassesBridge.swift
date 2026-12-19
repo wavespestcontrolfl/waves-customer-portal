@@ -670,6 +670,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
     private func handleHealthEvent(_ event: GlassesHealthEvent) {
         if event.shouldFlushAndStopCamera { flushActiveClipForSafety() }
+        guard isSessionAuthorized, healthMonitor.hasEnrolledGlasses, !HandoffLock.shared.isActive else { return }
         if event.shouldSpeak && !isRecordingVoice { _ = speak(event.body) }
         if event.shouldNotify { healthMonitor.deliverLocalNotification(event) }
         onHardwareEvent?(event.toPayload())
