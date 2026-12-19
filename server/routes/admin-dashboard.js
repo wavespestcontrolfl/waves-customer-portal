@@ -531,6 +531,113 @@ async function queryStaleDraftsSummary() {
   }
 }
 
+// Lead response time + conv — leads table. Log failures so a renamed column
+// doesn't silently turn the tile into "—" for weeks.
+//
+// Conversion denominator excludes non-engaged statuses (cancelled,
+// spam, duplicate) — counting spam/dup leads in the denominator
+// artificially deflates the rate — and second wins (a wizard repeat won
+// beside its won original — scopeToProspects). Internal/test customers (Adam
+// Martinez et al.) are also excluded so test activity can't skew it.
+// Default shape includes `error: null`. If the query throws (renamed
+// column, dropped table, anything), we set `error` to the message so
+// the dashboard can render "metrics unavailable" instead of "—",
+// which otherwise looks identical to a legitimate zero-leads window.
+async function queryCoreLeadMetrics(start, endDate) {
+  const empty = { avgResponseMin: null, conversion: null, leads: 0, booked: 0, error: null };
+  try {
+    const leadAgg = await excludeInternalLeads(
+      applyETTimestampWindow(
+        db('leads').whereNull('deleted_at').modify(scopeToProspects),
+        'first_contact_at',
+        start,
+        endDate,
+      )
+    ).select(
+      db.raw("COUNT(*) as total"),
+      db.raw("COUNT(*) FILTER (WHERE status = 'won') as booked"),
+      // MEDIAN (P50), not AVG — a handful of stale/abandoned leads with a
+      // huge or never-stamped response made the mean read ~17h when the
+      // typical response is ~25m. PERCENTILE_CONT ignores NULLs natively.
+      db.raw("PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY response_time_minutes) as median_resp")
+    ).first();
+    const leads = parseInt(leadAgg?.total || 0);
+    const booked = parseInt(leadAgg?.booked || 0);
+    return {
+      leads,
+      booked,
+      conversion: leads > 0 ? Math.round((booked / leads) * 1000) / 10 : null,
+      // Keyed avgResponseMin for the client/snapshot, but it's the MEDIAN now
+      // (!= null, not truthy, so a legit 0-minute median isn't dropped).
+      avgResponseMin: leadAgg?.median_resp != null ? Math.round(parseFloat(leadAgg.median_resp)) : null,
+      error: null,
+    };
+  } catch (err) {
+    logger.error(`[admin-dashboard] lead metrics failed: ${err.message}`);
+    return { ...empty, error: err.message };
+  }
+}
+
+// AR Days — avg days outstanding on unpaid invoices + DSO
+async function queryCoreArMetrics() {
+  try {
+    // Both day-count math and the overdue boundary are ET-anchored so
+    // numbers don't drift at the UTC midnight boundary. Postgres `NOW()`
+    // and `CURRENT_DATE` use the server's TZ (UTC on Railway), which
+    // would put a 9 PM ET invoice into "tomorrow's" overdue bucket.
+    const arAgg = await db('invoices')
+      .whereNull('paid_at').whereNotIn('status', ['void', 'cancelled', 'draft'])
+      .select(
+        db.raw("COUNT(*) as open_count"),
+        db.raw("SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)) as open_total"),
+        db.raw("AVG(EXTRACT(EPOCH FROM ((NOW() AT TIME ZONE 'America/New_York') - (created_at AT TIME ZONE 'America/New_York'))) / 86400) as avg_days_open"),
+        db.raw("COUNT(*) FILTER (WHERE due_date < (NOW() AT TIME ZONE 'America/New_York')::date) as overdue_count")
+      ).first();
+    return {
+      arDays: arAgg?.avg_days_open ? Math.round(parseFloat(arAgg.avg_days_open)) : null,
+      arOpen: parseFloat(arAgg?.open_total || 0),
+      arOverdue: parseInt(arAgg?.overdue_count || 0),
+    };
+  } catch (err) {
+    logger.error(`[admin-dashboard] AR metrics failed: ${err.message}`);
+    return { arDays: null, arOpen: 0, arOverdue: 0 };
+  }
+}
+
+// Estimate-deposit money — deposits live in their own ledger
+// (estimate_deposits), never as payments/invoices rows, so none of the
+// AR/billing queries above can see them. onHand = received rows' unapplied
+// remainder (amount − credited − refunded, the pendingDepositCredit
+// formula); collectedPeriod = gross deposit money that arrived in the
+// window (received_at is only stamped on real Stripe success, so a bare
+// window filter excludes pending/failed rows). null (not zeros) on a read
+// failure so the tile can show unavailable rather than a real-looking $0.
+async function queryCoreDepositKpis(start, endDate) {
+  try {
+    const [ledger] = await db('estimate_deposits').select(
+      db.raw("COALESCE(SUM(GREATEST(amount - COALESCE(credited_amount, 0) - COALESCE(refunded_amount, 0), 0)) FILTER (WHERE status = 'received'), 0) as on_hand"),
+      db.raw("COUNT(*) FILTER (WHERE status = 'received' AND amount - COALESCE(credited_amount, 0) - COALESCE(refunded_amount, 0) > 0) as on_hand_count"),
+    );
+    const [window] = await db('estimate_deposits')
+      .modify((qb) => applyETTimestampWindow(qb, 'received_at', start, endDate))
+      // Collected = CASH that arrived in the window: face value + the
+      // card surcharge captured with it (amount stays face-only by
+      // design — it is the credit authority; the fee rides
+      // card_surcharge). on_hand above deliberately stays face-based:
+      // the fee is never creditable to an invoice.
+      .select(db.raw('COALESCE(SUM(amount + COALESCE(card_surcharge, 0)), 0) as collected'), db.raw('COUNT(*) as n'));
+    return {
+      onHand: parseFloat(ledger.on_hand),
+      onHandCount: parseInt(ledger.on_hand_count, 10),
+      collectedPeriod: parseFloat(window.collected),
+      collectedPeriodCount: parseInt(window.n, 10),
+    };
+  } catch (err) {
+    logger.error(`[admin-dashboard] deposit kpis failed: ${err.message}`);
+    return null;
+  }
+}
+
 async function computeCoreKpis(period = 'mtd', range = null) {
     const now = new Date();
     const todayStr = etDateString(now);
@@ -556,14 +663,88 @@ async function computeCoreKpis(period = 'mtd', range = null) {
       if (endDate < start) endDate = start;
     }
 
-    // Service completion rate — scheduled_services in window
-    const svcAgg = await db('scheduled_services')
-      .where('scheduled_date', '>=', start).where('scheduled_date', '<=', endDate)
-      .select(
-        db.raw("COUNT(*) as total"),
-        db.raw("COUNT(*) FILTER (WHERE status = 'completed') as completed"),
-        db.raw("COUNT(*) FILTER (WHERE status = 'cancelled') as cancelled")
-      ).first();
+    // Run the 7 independent top-half KPI queries concurrently under the shared
+    // 4-slot pool (exact same SQL, error logging, and fallbacks as before).
+    const secondTechLows = typeof featureGates.secondTechLowsLive === 'function' && featureGates.secondTechLowsLive();
+    const [svcAgg, cbAgg, csatRow, srFin, techState, leadMetrics, arState] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
+      // Service completion rate — scheduled_services in window
+      () => db('scheduled_services')
+        .where('scheduled_date', '>=', start).where('scheduled_date', '<=', endDate)
+        .select(
+          db.raw("COUNT(*) as total"),
+          db.raw("COUNT(*) FILTER (WHERE status = 'completed') as completed"),
+          db.raw("COUNT(*) FILTER (WHERE status = 'cancelled') as cancelled")
+        ).first(),
+      // Callback rate — service_records.is_callback in window
+      () => db('service_records')
+        .where('service_date', '>=', start).where('service_date', '<=', endDate)
+        .select(
+          db.raw("COUNT(*) as total"),
+          db.raw("COUNT(*) FILTER (WHERE is_callback = true) as callbacks")
+        ).first(),
+      // CSAT / NPS — read from review_requests submitted via the customer Rate page.
+      // Rate page writes `score` (1–10) and pre-categorizes as promoter (8–10) /
+      // passive (4–7) / detractor (1–3) on submit. Only count submitted rows.
+      async () => {
+        try {
+          return await db('review_requests')
+            .where('submitted_at', '>=', start)
+            .where({ status: 'submitted' })
+            .whereNotNull('score')
+            .select(
+              db.raw("AVG(score) as avg_score"),
+              db.raw("COUNT(*) as responses"),
+              db.raw("COUNT(*) FILTER (WHERE score >= 8) as promoters"),
+              db.raw("COUNT(*) FILTER (WHERE score <= 3) as detractors")
+            ).first();
+        } catch (err) {
+          logger.error(`[admin-dashboard] CSAT query failed: ${err.message}`);
+          return null;
+        }
+      },
+      // Revenue/job, RPMH, job efficiency, gross margin
+      // Both per-job average AND the aggregate gross margin so a $50 callback
+      // at 100% can't visually offset a $5,000 job at 30%. The aggregate is
+      // SUM(gross_profit) / SUM(revenue) over every costed visit, $0-revenue
+      // ones included: free visits (assessments, re-services, included
+      // follow-ups) cost labor and drive, and weighting by revenue alone hid
+      // that cost (Oct 2026: 31 free visits, 61.5% shown vs 52.4% true).
+      () => db('service_records')
+        .where('service_date', '>=', start).where('service_date', '<=', endDate)
+        .whereNotNull('revenue')
+        .select(
+          db.raw("SUM(revenue) as rev_total"),
+          db.raw("SUM(labor_hours) as hours_total"),
+          db.raw("AVG(revenue) as avg_rev"),
+          db.raw("AVG(revenue_per_man_hour) as avg_rpmh"),
+          db.raw("AVG(gross_margin_pct) as avg_margin"),
+          db.raw("100.0 * SUM(gross_profit) / NULLIF(SUM(revenue), 0) as weighted_margin"),
+          db.raw("COUNT(*) as jobs")
+        ).first(),
+      // Tech utilization — billable hours / available hours (8h/day × techs × days).
+      // Fail loud (null) instead of pretending we have 3 techs when the query
+      // breaks — silent fallbacks distort utilization for weeks before anyone
+      // notices.
+      async () => {
+        try {
+          if (secondTechLows) {
+            // GATE_SECOND_TECH_LOWS (census L1): only assignable field staff, and
+            // below only the days each one works.
+            const workDays = (await applyAssignable(db('technicians')).select('technicians.id', 'technicians.work_days'))
+              .map((row) => normalizeWorkDays(row.work_days));
+            return { numTechs: workDays.length || null, techWorkDays: workDays };
+          }
+          const techCount = await db('technicians').where({ active: true }).count('* as c').first();
+          return { numTechs: parseInt(techCount?.c || 0) || null, techWorkDays: null };
+        } catch (err) {
+          logger.error(`[admin-dashboard] active techs count failed: ${err.message}`);
+          return { numTechs: null, techWorkDays: null };
+        }
+      },
+      () => queryCoreLeadMetrics(start, endDate),
+      () => queryCoreArMetrics(),
+    ]);
+
     const svcTotal = parseInt(svcAgg?.total || 0);
     const svcCompleted = parseInt(svcAgg?.completed || 0);
     const svcCancelled = parseInt(svcAgg?.cancelled || 0);
@@ -575,61 +756,17 @@ async function computeCoreKpis(period = 'mtd', range = null) {
     const svcDenom = svcTotal - svcCancelled;
     const completionRate = svcDenom > 0 ? Math.round((svcCompleted / svcDenom) * 100) : null;
 
-    // Callback rate — service_records.is_callback in window
-    const cbAgg = await db('service_records')
-      .where('service_date', '>=', start).where('service_date', '<=', endDate)
-      .select(
-        db.raw("COUNT(*) as total"),
-        db.raw("COUNT(*) FILTER (WHERE is_callback = true) as callbacks")
-      ).first();
     const srTotal = parseInt(cbAgg?.total || 0);
     const callbacks = parseInt(cbAgg?.callbacks || 0);
     // Callback rate as percent with one decimal
     const callbackRate = srTotal > 0 ? Math.round((callbacks / srTotal) * 1000) / 10 : null;
 
-    // CSAT / NPS — read from review_requests submitted via the customer Rate page.
-    // Rate page writes `score` (1–10) and pre-categorizes as promoter (8–10) /
-    // passive (4–7) / detractor (1–3) on submit. Only count submitted rows.
-    let csatRow = null;
-    try {
-      csatRow = await db('review_requests')
-        .where('submitted_at', '>=', start)
-        .where({ status: 'submitted' })
-        .whereNotNull('score')
-        .select(
-          db.raw("AVG(score) as avg_score"),
-          db.raw("COUNT(*) as responses"),
-          db.raw("COUNT(*) FILTER (WHERE score >= 8) as promoters"),
-          db.raw("COUNT(*) FILTER (WHERE score <= 3) as detractors")
-        ).first();
-    } catch (err) {
-      logger.error(`[admin-dashboard] CSAT query failed: ${err.message}`);
-    }
     const csatAvg = csatRow?.avg_score ? parseFloat(csatRow.avg_score).toFixed(1) : null;
     const csatResponses = parseInt(csatRow?.responses || 0);
     const nps = csatResponses > 0
       ? Math.round(((parseInt(csatRow.promoters) - parseInt(csatRow.detractors)) / csatResponses) * 100)
       : null;
 
-    // Revenue/job, RPMH, job efficiency, gross margin
-    // Both per-job average AND the aggregate gross margin so a $50 callback
-    // at 100% can't visually offset a $5,000 job at 30%. The aggregate is
-    // SUM(gross_profit) / SUM(revenue) over every costed visit, $0-revenue
-    // ones included: free visits (assessments, re-services, included
-    // follow-ups) cost labor and drive, and weighting by revenue alone hid
-    // that cost (Oct 2026: 31 free visits, 61.5% shown vs 52.4% true).
-    const srFin = await db('service_records')
-      .where('service_date', '>=', start).where('service_date', '<=', endDate)
-      .whereNotNull('revenue')
-      .select(
-        db.raw("SUM(revenue) as rev_total"),
-        db.raw("SUM(labor_hours) as hours_total"),
-        db.raw("AVG(revenue) as avg_rev"),
-        db.raw("AVG(revenue_per_man_hour) as avg_rpmh"),
-        db.raw("AVG(gross_margin_pct) as avg_margin"),
-        db.raw("100.0 * SUM(gross_profit) / NULLIF(SUM(revenue), 0) as weighted_margin"),
-        db.raw("COUNT(*) as jobs")
-      ).first();
     const revPerJob = srFin?.avg_rev ? parseFloat(srFin.avg_rev) : null;
     const rpmh = srFin?.avg_rpmh ? parseFloat(srFin.avg_rpmh) : null;
     const grossMarginAvg = srFin?.avg_margin ? parseFloat(srFin.avg_margin) : null;
@@ -637,27 +774,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
     const jobsDone = parseInt(srFin?.jobs || 0);
     const laborHoursTotal = parseFloat(srFin?.hours_total || 0);
 
-    // Tech utilization — billable hours / available hours (8h/day × techs × days).
-    // Fail loud (null) instead of pretending we have 3 techs when the query
-    // breaks — silent fallbacks distort utilization for weeks before anyone
-    // notices.
-    const secondTechLows = typeof featureGates.secondTechLowsLive === 'function' && featureGates.secondTechLowsLive();
-    let numTechs = null;
-    let techWorkDays = null;
-    try {
-      if (secondTechLows) {
-        // GATE_SECOND_TECH_LOWS (census L1): only assignable field staff, and
-        // below only the days each one works.
-        techWorkDays = (await applyAssignable(db('technicians')).select('technicians.id', 'technicians.work_days'))
-          .map((row) => normalizeWorkDays(row.work_days));
-        numTechs = techWorkDays.length || null;
-      } else {
-        const techCount = await db('technicians').where({ active: true }).count('* as c').first();
-        numTechs = parseInt(techCount?.c || 0) || null;
-      }
-    } catch (err) {
-      logger.error(`[admin-dashboard] active techs count failed: ${err.message}`);
-    }
+    const { numTechs, techWorkDays } = techState;
     const daysInPeriod = Math.max(1, Math.ceil((now - new Date(start)) / 86400000) + 1);
     let availableHours = numTechs ? numTechs * 8 * daysInPeriod : 0;
     if (secondTechLows && numTechs) {
@@ -681,73 +798,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
 
     // Route efficiency — stops per hour (completed stops / labor hours)
     const stopsPerHour = laborHoursTotal > 0 ? Math.round((jobsDone / laborHoursTotal) * 10) / 10 : null;
-
-    // Lead response time + conv — leads table. Log failures so a renamed column
-    // doesn't silently turn the tile into "—" for weeks.
-    //
-    // Conversion denominator excludes non-engaged statuses (cancelled,
-    // spam, duplicate) — counting spam/dup leads in the denominator
-    // artificially deflates the rate — and second wins (a wizard repeat won
-    // beside its won original — scopeToProspects). Internal/test customers (Adam
-    // Martinez et al.) are also excluded so test activity can't skew it.
-    // Default shape includes `error: null`. If the query throws (renamed
-    // column, dropped table, anything), we set `error` to the message so
-    // the dashboard can render "metrics unavailable" instead of "—",
-    // which otherwise looks identical to a legitimate zero-leads window.
-    let leadMetrics = { avgResponseMin: null, conversion: null, leads: 0, booked: 0, error: null };
-    try {
-      const leadAgg = await excludeInternalLeads(
-        applyETTimestampWindow(
-          db('leads').whereNull('deleted_at').modify(scopeToProspects),
-          'first_contact_at',
-          start,
-          endDate,
-        )
-      ).select(
-          db.raw("COUNT(*) as total"),
-          db.raw("COUNT(*) FILTER (WHERE status = 'won') as booked"),
-          // MEDIAN (P50), not AVG — a handful of stale/abandoned leads with a
-          // huge or never-stamped response made the mean read ~17h when the
-          // typical response is ~25m. PERCENTILE_CONT ignores NULLs natively.
-          db.raw("PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY response_time_minutes) as median_resp")
-        ).first();
-      const leads = parseInt(leadAgg?.total || 0);
-      const booked = parseInt(leadAgg?.booked || 0);
-      leadMetrics = {
-        leads,
-        booked,
-        conversion: leads > 0 ? Math.round((booked / leads) * 1000) / 10 : null,
-        // Keyed avgResponseMin for the client/snapshot, but it's the MEDIAN now
-        // (!= null, not truthy, so a legit 0-minute median isn't dropped).
-        avgResponseMin: leadAgg?.median_resp != null ? Math.round(parseFloat(leadAgg.median_resp)) : null,
-        error: null,
-      };
-    } catch (err) {
-      logger.error(`[admin-dashboard] lead metrics failed: ${err.message}`);
-      leadMetrics = { ...leadMetrics, error: err.message };
-    }
-
-    // AR Days — avg days outstanding on unpaid invoices + DSO
-    let arDays = null, arOpen = 0, arOverdue = 0;
-    try {
-      // Both day-count math and the overdue boundary are ET-anchored so
-      // numbers don't drift at the UTC midnight boundary. Postgres `NOW()`
-      // and `CURRENT_DATE` use the server's TZ (UTC on Railway), which
-      // would put a 9 PM ET invoice into "tomorrow's" overdue bucket.
-      const arAgg = await db('invoices')
-        .whereNull('paid_at').whereNotIn('status', ['void', 'cancelled', 'draft'])
-        .select(
-          db.raw("COUNT(*) as open_count"),
-          db.raw("SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)) as open_total"),
-          db.raw("AVG(EXTRACT(EPOCH FROM ((NOW() AT TIME ZONE 'America/New_York') - (created_at AT TIME ZONE 'America/New_York'))) / 86400) as avg_days_open"),
-          db.raw("COUNT(*) FILTER (WHERE due_date < (NOW() AT TIME ZONE 'America/New_York')::date) as overdue_count")
-        ).first();
-      arDays = arAgg?.avg_days_open ? Math.round(parseFloat(arAgg.avg_days_open)) : null;
-      arOpen = parseFloat(arAgg?.open_total || 0);
-      arOverdue = parseInt(arAgg?.overdue_count || 0);
-    } catch (err) {
-      logger.error(`[admin-dashboard] AR metrics failed: ${err.message}`);
-    }
+    const { arDays, arOpen, arOverdue } = arState;
 
     // Collection rate — of invoices actually ISSUED in the window, paid vs issued.
     // "Issued" = presented to the customer as a bill: sent (sent_at stamped) OR
@@ -1036,74 +1087,56 @@ async function computeCoreKpis(period = 'mtd', range = null) {
       logger.error(`[admin-dashboard] leaderboard failed: ${err.message}`);
     }
 
-    // Memberships sold — new WaveGuard members whose member_since (a DATE)
-    // lands in the period window. 'none'/'None'/'One-Time'/'Commercial' are
-    // non-membership classifications (Bronze/Silver/Gold/Platinum are the real
-    // tiers — flat commercial plans set member_since but are NOT a membership). Scoped
-    // to LIVE customers (active + not-deleted + real customer stage) the same
-    // way the momentum/customer KPIs are, so a deleted/deactivated/non-customer
-    // row with member_since in the window can't inflate the count.
-    let membershipsSold = null;
-    try {
-      const m = await db('customers')
-        .where({ active: true }).whereNull('deleted_at').modify(whereRealCustomer)
-        .whereNotNull('waveguard_tier')
-        .whereNotIn('waveguard_tier', ['none', 'None', 'One-Time', 'Commercial'])
-        .where('member_since', '>=', start)
-        .where('member_since', '<=', endDate)
-        .count('* as n').first();
-      membershipsSold = parseInt(m?.n || 0, 10);
-    } catch (err) { logger.error(`[admin-dashboard] memberships query failed: ${err.message}`); }
-
-    // Call → Booking — booked leads (leadMetrics.booked) over inbound calls in
-    // the same ET window the /calls-by-source endpoint uses (applyETTimestampWindow
-    // on call_log.created_at, direction='inbound'). Low directional rate.
-    let inboundCalls = 0, callToBooking = null;
-    try {
-      const cc = await db('call_log').where('direction', 'inbound')
-        .modify((qb) => whereNotSandboxCall(qb)) // voice-agent bake-off calls are not customers
-        .modify((qb) => applyETTimestampWindow(qb, 'created_at', start, endDate))
-        .count('* as n').first();
-      inboundCalls = parseInt(cc?.n || 0, 10);
-      // null (not 0%) when the lead-metrics query failed — booked is a stale 0
-      // in that case, so defer to the same fail-loud 'unavailable' the sales
-      // tiles already show rather than painting a real-looking 0% conversion.
-      callToBooking = (!leadMetrics.error && inboundCalls > 0)
-        ? Math.round((leadMetrics.booked / inboundCalls) * 1000) / 10
-        : null;
-    } catch (err) { logger.error(`[admin-dashboard] call-to-booking query failed: ${err.message}`); }
-
-    // Estimate-deposit money — deposits live in their own ledger
-    // (estimate_deposits), never as payments/invoices rows, so none of the
-    // AR/billing queries above can see them. onHand = received rows' unapplied
-    // remainder (amount − credited − refunded, the pendingDepositCredit
-    // formula); collectedPeriod = gross deposit money that arrived in the
-    // window (received_at is only stamped on real Stripe success, so a bare
-    // window filter excludes pending/failed rows). null (not zeros) on a read
-    // failure so the tile can show unavailable rather than a real-looking $0.
-    let deposits = null;
-    try {
-      const [ledger] = await db('estimate_deposits').select(
-        db.raw("COALESCE(SUM(GREATEST(amount - COALESCE(credited_amount, 0) - COALESCE(refunded_amount, 0), 0)) FILTER (WHERE status = 'received'), 0) as on_hand"),
-        db.raw("COUNT(*) FILTER (WHERE status = 'received' AND amount - COALESCE(credited_amount, 0) - COALESCE(refunded_amount, 0) > 0) as on_hand_count"),
-      );
-      const [window] = await db('estimate_deposits')
-        .modify((qb) => applyETTimestampWindow(qb, 'received_at', start, endDate))
-        // Collected = CASH that arrived in the window: face value + the
-        // card surcharge captured with it (amount stays face-only by
-        // design — it is the credit authority; the fee rides
-        // card_surcharge). on_hand above deliberately stays face-based:
-        // the fee is never creditable to an invoice.
-        .select(db.raw('COALESCE(SUM(amount + COALESCE(card_surcharge, 0)), 0) as collected'), db.raw('COUNT(*) as n'));
-      deposits = {
-        onHand: parseFloat(ledger.on_hand),
-        onHandCount: parseInt(ledger.on_hand_count, 10),
-        collectedPeriod: parseFloat(window.collected),
-        collectedPeriodCount: parseInt(window.n, 10),
-      };
-    } catch (err) { logger.error(`[admin-dashboard] deposit kpis failed: ${err.message}`); }
-
-    const staleDrafts = await queryStaleDraftsSummary();
+    // Run the 4 independent tail KPI queries concurrently under the shared 4-slot pool.
+    const [membershipsSold, callBookingState, deposits, staleDrafts] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
+      // Memberships sold — new WaveGuard members whose member_since (a DATE)
+      // lands in the period window. 'none'/'None'/'One-Time'/'Commercial' are
+      // non-membership classifications (Bronze/Silver/Gold/Platinum are the real
+      // tiers — flat commercial plans set member_since but are NOT a membership). Scoped
+      // to LIVE customers (active + not-deleted + real customer stage) the same
+      // way the momentum/customer KPIs are, so a deleted/deactivated/non-customer
+      // row with member_since in the window can't inflate the count.
+      async () => {
+        try {
+          const m = await db('customers')
+            .where({ active: true }).whereNull('deleted_at').modify(whereRealCustomer)
+            .whereNotNull('waveguard_tier')
+            .whereNotIn('waveguard_tier', ['none', 'None', 'One-Time', 'Commercial'])
+            .where('member_since', '>=', start)
+            .where('member_since', '<=', endDate)
+            .count('* as n').first();
+          return parseInt(m?.n || 0, 10);
+        } catch (err) {
+          logger.error(`[admin-dashboard] memberships query failed: ${err.message}`);
+          return null;
+        }
+      },
+      // Call → Booking — booked leads (leadMetrics.booked) over inbound calls in
+      // the same ET window the /calls-by-source endpoint uses (applyETTimestampWindow
+      // on call_log.created_at, direction='inbound'). Low directional rate.
+      async () => {
+        try {
+          const cc = await db('call_log').where('direction', 'inbound')
+            .modify((qb) => whereNotSandboxCall(qb)) // voice-agent bake-off calls are not customers
+            .modify((qb) => applyETTimestampWindow(qb, 'created_at', start, endDate))
+            .count('* as n').first();
+          const inboundCalls = parseInt(cc?.n || 0, 10);
+          // null (not 0%) when the lead-metrics query failed — booked is a stale 0
+          // in that case, so defer to the same fail-loud 'unavailable' the sales
+          // tiles already show rather than painting a real-looking 0% conversion.
+          const callToBooking = (!leadMetrics.error && inboundCalls > 0)
+            ? Math.round((leadMetrics.booked / inboundCalls) * 1000) / 10
+            : null;
+          return { inboundCalls, callToBooking };
+        } catch (err) {
+          logger.error(`[admin-dashboard] call-to-booking query failed: ${err.message}`);
+          return { inboundCalls: 0, callToBooking: null };
+        }
+      },
+      () => queryCoreDepositKpis(start, endDate),
+      () => queryStaleDraftsSummary(),
+    ]);
+    const { inboundCalls, callToBooking } = callBookingState;
 
     return {
       period: range ? 'custom' : period,
