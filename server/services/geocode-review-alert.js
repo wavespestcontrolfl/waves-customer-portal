@@ -23,6 +23,7 @@ const { deliverOpsDigest } = require('./ops-digest');
 const { retireIfClean } = require('./ops-digest-fall-off');
 const { isInternalEmailRecipient } = require('../utils/internal-email-recipients');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { stampedAddressDiverges } = require('./stamped-address');
 
@@ -36,7 +37,6 @@ const adminPortalUrl = () => (process.env.ADMIN_PORTAL_URL || 'https://portal.wa
 const KEY = 'geocode-review';
 const DEDUPE_KEY = 'ops-digest:geocode-review';
 const BOOKED_LOOKAHEAD_DAYS = 3; // 72 hours
-const MAX_UNPINNED_VISITS = 200;
 const BLOCKING_STATUSES = ['needs_pin', 'needs_details', 'outside_area'];
 
 function esc(value) {
@@ -48,16 +48,6 @@ function shortName(first, last) {
   const l = String(last || '').trim();
   if (!f && !l) return 'Unknown customer';
   return l ? `${f} ${l[0].toUpperCase()}.` : f;
-}
-
-function formatDateOnly(val) {
-  if (!val) return '';
-  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}/.test(val)) return val.slice(0, 10);
-  try {
-    return new Date(val).toISOString().slice(0, 10);
-  } catch {
-    return String(val).slice(0, 10);
-  }
 }
 
 function hasValidCoordPair(lat, lng) {
@@ -81,19 +71,16 @@ function visitHasUsablePin(r) {
 }
 
 function isWithinNext72Hours(r, nowDate) {
-  const dateStr = formatDateOnly(r.scheduled_date);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const dateStr = dateOnlyString(r.scheduled_date);
+  if (!validDateOnly(dateStr)) return false;
   const nowMs = nowDate.getTime();
-  const cutoffMs = nowMs + BOOKED_LOOKAHEAD_DAYS * 24 * 60 * 60 * 1000;
-  const hm = typeof r.window_start === 'string' && /^\d{2}:\d{2}/.test(r.window_start)
-    ? r.window_start.slice(0, 5) : null;
+  const cutoffMs = nowMs + BOOKED_LOOKAHEAD_DAYS * 86400000;
+  const hm = typeof r.window_start === 'string' && /^\d{2}:\d{2}/.test(r.window_start) ? r.window_start.slice(0, 5) : null;
   if (hm) {
     const startMs = parseETDateTime(`${dateStr}T${hm}`).getTime();
     return Number.isFinite(startMs) && startMs >= nowMs && startMs <= cutoffMs;
   }
-  const dayStartMs = parseETDateTime(`${dateStr}T00:00`).getTime();
-  const dayEndMs = parseETDateTime(`${dateStr}T23:59:59`).getTime();
-  return dayEndMs >= nowMs && dayStartMs <= cutoffMs;
+  return parseETDateTime(`${dateStr}T23:59:59`).getTime() >= nowMs && parseETDateTime(`${dateStr}T00:00`).getTime() <= cutoffMs;
 }
 
 // Booked visits (pending/confirmed) inside the next 72 hours whose service
@@ -157,11 +144,11 @@ async function loadUnpinnedUpcomingBookedVisits(conn = db, nowDate = new Date())
       visitId: String(r.visit_id),
       customerId: String(r.customer_id),
       name: shortName(r.first_name, r.last_name),
-      scheduledDate: formatDateOnly(r.scheduled_date),
+      scheduledDate: dateOnlyString(r.scheduled_date) || '',
       serviceType: r.service_type || 'Scheduled service',
       createdAt: r.created_at || null,
     });
-    if (unpinned.length >= MAX_UNPINNED_VISITS) break;
+    if (unpinned.length >= 200) break;
   }
   return unpinned;
 }
