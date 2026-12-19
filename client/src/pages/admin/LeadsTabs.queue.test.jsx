@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LeadsSection } from './LeadsTabs';
 import EstimatesPageV2 from './EstimatesPageV2';
@@ -13,7 +13,7 @@ vi.mock('../../components/admin/customer360/CustomerSmsPanel', () => ({
   openEstimateMessages: vi.fn(),
 }));
 const lead = {
-  id: 'lead-qa', first_name: 'QA', last_name: 'Prospect', status: 'estimate_viewed',
+  id: 'lead-qa', first_name: 'QA', last_name: 'Prospect', status: 'estimate_viewed', phone: '+19415550123',
   service_interest: 'Mosquito', source_name: 'Synthetic source', urgency: 'high',
   response_time_minutes: 12, first_contact_at: new Date().toISOString(),
 };
@@ -245,7 +245,7 @@ describe('Pipeline queue navigation', () => {
     const stage = await screen.findByRole('combobox', { name: 'Stage for QA Prospect' });
     fireEvent.change(stage, { target: { value: 'lost' } });
     const dialog = screen.getByRole('dialog', { name: 'Mark lead lost' });
-    const submit = screen.getByRole('button', { name: 'Mark Lost' });
+    const submit = screen.getByRole('button', { name: 'Mark lost' });
     expect(calls.some(({ path, options }) => path.endsWith('/lead-qa') && options?.method === 'PUT')).toBe(false);
     expect(submit).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/^Reason/), { target: { value: 'no_response' } });
@@ -283,7 +283,7 @@ describe('Pipeline queue navigation', () => {
     await waitFor(() => expect(calls.filter(({ path }) => path === '/api/admin/leads/lead-qa').length).toBeGreaterThan(before));
     expect(screen.getByRole('button', { name: 'QA Prospect', exact: true })).toHaveAttribute('aria-expanded', 'true');
   });
-  it('Create Estimate hands the builder the whole address when the city and ZIP sit in their own columns', async () => {
+  it('Create estimate hands the builder the whole address when the city and ZIP sit in their own columns', async () => {
     const base = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, opts) => {
       if (!String(url).includes('/admin/leads?')) return base(url, opts);
@@ -292,7 +292,7 @@ describe('Pipeline queue navigation', () => {
     });
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Create Estimate' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Create estimate' }));
     await waitFor(() => expect(new URLSearchParams(screen.getByLabelText('Current route').textContent).get('address'))
       .toBe('100 Test Palm Way, Parrish, FL 34219'));
   });
@@ -462,6 +462,17 @@ describe('Pipeline queue navigation', () => {
     expect(calls.some(({ path }) => path.includes('/consultation-link'))).toBe(false);
   });
 
+  it('says why the consultation link is off, where a phone can read it', async () => {
+    const base = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, opts) => String(url).includes('/consultation-link')
+      ? { ok: true, json: async () => ({ enabled: true, available: false, reason: 'Consultation links go to US numbers only' }) }
+      : base(url, opts));
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    expect(await screen.findByText('Consultation links go to US numbers only')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Send consultation link' })).toBeDisabled();
+  });
+
   // Pre-push Codex P2: the ?lead= deep-link expansion path skipped the
   // consultation loader that row-click expansion (expandLead) already runs
   // — the Send consultation link button showed no link at all until the
@@ -472,6 +483,130 @@ describe('Pipeline queue navigation', () => {
     await waitFor(() => expect(calls.some(({ path }) => path.includes('/admin/leads/lead-qa/consultation-link'))).toBe(true));
   });
 
+});
+
+describe('Actions on an open lead', () => {
+  const actionRow = () => screen.findByRole('group', { name: 'Actions for QA Prospect' });
+  const deletes = () => calls.filter(({ options }) => options?.method === 'DELETE');
+  function serveLead(changes, extra = {}) {
+    const base = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, opts) => {
+      if (!String(url).includes('/admin/leads?')) return base(url, opts);
+      await base(url, opts);
+      return { ok: true, json: async () => ({ leads: [{ ...lead, ...changes }], total: 1, ...extra }) };
+    });
+  }
+
+  it('shows every action in one row above the details, all yellow, with delete last and quiet', async () => {
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    const row = await actionRow();
+    const buttons = within(row).getAllByRole('button');
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      'Message', 'Call', 'Create estimate', 'Send consultation link', 'Add appointment', 'Schedule callback',
+      'Convert to customer', 'Assign', 'Mark lost', 'Delete lead',
+    ]);
+    expect(row).toHaveClass('u-mobile-slider');
+    expect(buttons.slice(0, -1).every((button) => button.classList.contains('ui-btn-primary'))).toBe(true);
+    expect(buttons.at(-1)).not.toHaveClass('ui-btn-primary');
+    expect(screen.queryByText('More actions')).toBeNull();
+    expect(row.compareDocumentPosition(screen.getByRole('heading', { name: 'Details' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('offers one way to start an estimate while a new lead is open', async () => {
+    serveLead({ status: 'new' });
+    mount();
+    expect(await screen.findByRole('button', { name: 'Start quote' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'QA Prospect' }));
+    expect(within(await actionRow()).getByRole('button', { name: 'Create estimate' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Start quote' })).toBeNull();
+  });
+
+  it('offers no Message or Call on a lead with no phone number', async () => {
+    serveLead({ phone: null, email: 'qa@example.com' });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    const row = within(await actionRow());
+    expect(row.getByRole('button', { name: 'Create estimate' })).toBeVisible();
+    expect(row.queryByRole('button', { name: 'Message' })).toBeNull();
+    expect(row.queryByRole('button', { name: 'Call' })).toBeNull();
+  });
+
+  it('shows the consultation link greyed out while its check runs, so the row does not move', async () => {
+    serveLead({}, { consultationLinksEnabled: true });
+    const served = fetch.getMockImplementation();
+    const probe = deferred();
+    fetch.mockImplementation((url, opts) => String(url).includes('/consultation-link') ? probe.promise : served(url, opts));
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    const link = within(await actionRow()).getByRole('button', { name: 'Send consultation link' });
+    expect(link).toBeDisabled();
+    await act(async () => probe.resolve({ ok: true, json: async () => ({ enabled: true, available: true }) }));
+    expect(link).toBeEnabled();
+  });
+
+  it('keeps the consultation link ready through the 10-second refresh', async () => {
+    const timers = vi.spyOn(window, 'setInterval');
+    serveLead({}, { consultationLinksEnabled: true });
+    const served = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, opts) => String(url).includes('/consultation-link')
+      ? { ok: true, json: async () => ({ enabled: true, available: true }) }
+      : served(url, opts));
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    const link = within(await actionRow()).getByRole('button', { name: 'Send consultation link' });
+    await waitFor(() => expect(link).toBeEnabled());
+    const seen = (part) => fetch.mock.calls.filter(([url]) => String(url).includes(part)).length;
+    const [checks, lists] = [seen('/consultation-link'), seen('/admin/leads?')];
+    await act(async () => { await timers.mock.calls.filter(([, ms]) => ms === 10_000).at(-1)[0](); });
+    await waitFor(() => expect(seen('/admin/leads?')).toBe(lists + 1));
+    expect(link).toBeEnabled();
+    expect(seen('/consultation-link')).toBe(checks);
+  });
+
+  it('offers no consultation link on a closed lead', async () => {
+    serveLead({ status: 'won' }, { consultationLinksEnabled: true });
+    const served = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, opts) => String(url).includes('/consultation-link')
+      ? { ok: true, json: async () => ({ enabled: true, available: false, reason: 'That lead has already converted or closed' }) }
+      : served(url, opts));
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    await actionRow();
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes('/consultation-link'))).toBe(true));
+    expect(screen.queryByRole('button', { name: 'Send consultation link' })).toBeNull();
+    expect(screen.queryByText('That lead has already converted or closed')).toBeNull();
+  });
+
+  it('deletes a lead only from the popup that names the action', async () => {
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    fireEvent.click(within(await actionRow()).getByRole('button', { name: 'Delete lead' }));
+    let popup = within(screen.getByRole('dialog', { name: 'Delete lead' }));
+    expect(popup.getByText(/This removes QA Prospect from the pipeline/)).toBeVisible();
+    fireEvent.click(popup.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(deletes()).toHaveLength(0);
+    fireEvent.click(within(await actionRow()).getByRole('button', { name: 'Delete lead' }));
+    popup = within(screen.getByRole('dialog', { name: 'Delete lead' }));
+    fireEvent.click(popup.getByRole('button', { name: 'Delete lead' }));
+    await waitFor(() => expect(deletes().map(({ path }) => path)).toEqual(['/api/admin/leads/lead-qa']));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'QA Prospect' })).toBeNull());
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('opens the callback form as a popup and posts it', async () => {
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    fireEvent.click(within(await actionRow()).getByRole('button', { name: 'Schedule callback' }));
+    const popup = screen.getByRole('dialog', { name: 'Schedule callback' });
+    fireEvent.change(popup.querySelector('input[type="date"]'), { target: { value: '2027-01-05' } });
+    fireEvent.change(popup.querySelector('input[type="time"]'), { target: { value: '10:30' } });
+    fireEvent.click(within(popup).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(popup).not.toBeInTheDocument());
+    const saved = calls.find(({ path }) => path.endsWith('/lead-qa/schedule-callback'));
+    expect(JSON.parse(saved.options.body)).toEqual({ date: '2027-01-05', time: '10:30', notes: '' });
+  });
 });
 
 describe('Pipeline shared table controls preview', () => {
