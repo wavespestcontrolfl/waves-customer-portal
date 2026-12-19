@@ -1910,7 +1910,7 @@ export default function AdsPage() {
       density="comfortable"
       className="ads-page mx-auto w-full max-w-[1400px]"
     >
-      <AdminCommandHeader
+      <AdminCommandHeader hideSectionPicker
         title="PPC"
         icon={Megaphone}
         sections={UI_TABS}

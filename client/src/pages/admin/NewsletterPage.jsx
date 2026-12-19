@@ -1385,7 +1385,7 @@ export default function NewsletterPage() {
     <UiSurface density="comfortable" className="space-y-4">
       <div className="space-y-0">
         {" "}
-        <AdminCommandHeader
+        <AdminCommandHeader hideSectionPicker
           title="Newsletter"
           icon={MailPlus}
           sections={NEWSLETTER_TAB_GROUPS.map((g) => ({

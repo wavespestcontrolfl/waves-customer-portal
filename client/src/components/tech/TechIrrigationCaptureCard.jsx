@@ -1,15 +1,29 @@
 import { useState } from 'react';
 import { MAX_RUN_MINUTES } from '@waves/irrigation-runtime';
-import { Button, Field, Input, Select } from '../ui';
+import { Button, Field, Input } from '../ui';
 
-function CaptureFormBody({ minutes, headType, disabled, saving, saved, error, onMinutes, onHeadType, onSave }) {
-  const canSave = !disabled && !saving && Boolean(minutes || headType);
+function CaptureFormBody({ inches, minutes, disabled, saving, saved, error, onInches, onMinutes, onSave }) {
+  const canSave = !disabled && !saving && (inches.trim() !== '' || minutes.trim() !== '');
   const label = saving ? 'Saving…' : (saved ? 'Saved to customer profile' : 'Save sprinkler settings');
   return (
     <div className="mt-2.5 grid gap-2.5">
+      <Field label="Inches per week">
+        <Input
+          type="number"
+          inputMode="decimal"
+          min="0"
+          max="5"
+          step="0.01"
+          value={inches}
+          disabled={disabled || saving}
+          onChange={(e) => onInches(e.target.value)}
+          placeholder="e.g. 0.75"
+        />
+      </Field>
       <Field label="Minutes per zone">
         <Input
           type="number"
+          inputMode="numeric"
           min="1"
           max={MAX_RUN_MINUTES}
           step="1"
@@ -19,16 +33,7 @@ function CaptureFormBody({ minutes, headType, disabled, saving, saved, error, on
           placeholder="e.g. 15"
         />
       </Field>
-      <Field label="Head type">
-        <Select value={headType} disabled={disabled || saving} onChange={(e) => onHeadType(e.target.value)}>
-          <option value="">Not checked</option>
-          <option value="spray">Spray</option>
-          <option value="rotor">Rotor</option>
-          <option value="spray_rotor">Spray + Rotor</option>
-          <option value="drip">Drip</option>
-        </Select>
-      </Field>
-      {error ? <div className="text-xs text-red-600">{error}</div> : null}
+      {error ? <div role="alert" className="text-xs text-red-600">{error}</div> : null}
       <Button type="button" variant="secondary" size="sm" disabled={!canSave} onClick={onSave}>
         {label}
       </Button>
@@ -40,8 +45,8 @@ export default function TechIrrigationCaptureCard({ service, request, locked = f
   const customerId = service?.customerId || service?.customer_id || null;
   const serviceId = service?.id || null;
   const [open, setOpen] = useState(false);
+  const [inches, setInches] = useState('');
   const [minutes, setMinutes] = useState('');
-  const [headType, setHeadType] = useState('');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
@@ -53,14 +58,14 @@ export default function TechIrrigationCaptureCard({ service, request, locked = f
     setSaved(false);
     setSaving(true);
     try {
+      const payload = { customerId, serviceId };
+      const inchesTrimmed = inches.trim();
+      const minutesTrimmed = minutes.trim();
+      if (inchesTrimmed !== '') payload.irrigation_inches_per_week = Number(inchesTrimmed);
+      if (minutesTrimmed !== '') payload.irrigation_run_minutes = Number(minutesTrimmed);
       await request('/admin/lawn-assessment/irrigation-capture', {
         method: 'POST',
-        body: JSON.stringify({
-          customerId,
-          serviceId,
-          irrigation_run_minutes: minutes === '' ? null : Number(minutes),
-          irrigation_system_type: headType || null,
-        }),
+        body: JSON.stringify(payload),
       });
       setSaved(true);
     } catch (err) {
@@ -83,14 +88,14 @@ export default function TechIrrigationCaptureCard({ service, request, locked = f
       </button>
       {open && (
         <CaptureFormBody
+          inches={inches}
           minutes={minutes}
-          headType={headType}
           disabled={locked}
           saving={saving}
           saved={saved}
           error={error}
+          onInches={(v) => { setInches(v); setSaved(false); }}
           onMinutes={(v) => { setMinutes(v); setSaved(false); }}
-          onHeadType={(v) => { setHeadType(v); setSaved(false); }}
           onSave={handleSave}
         />
       )}

@@ -260,7 +260,7 @@ export default function TimeTrackingPage() {
 
   return (
     <div className="staff-foundation mx-auto max-w-[1500px]">
-      <AdminCommandHeader
+      <AdminCommandHeader hideSectionPicker
         title="Staff"
         icon={Users}
         sections={groupSections}

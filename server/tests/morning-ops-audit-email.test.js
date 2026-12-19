@@ -6,7 +6,7 @@ const {
 } = require('../services/morning-ops-audit-email');
 const {
   shortName,
-  _private: { checkMattLaunchWatch },
+  _private: { checkMattLaunchWatch, checkParkedZelleNotices, shortPayerName, runCheck },
 } = require('../services/morning-ops-audit-checks');
 const { _private: { composeNightlyAuditEmail } } = require('../services/auto-dispatch/nightly-audit-email');
 
@@ -175,5 +175,76 @@ describe('Morning Ops & Money Audit Email', () => {
     });
     expect(composed.text).toContain('Morning Ops email yesterday: sent 5:30 AM ET');
     expect(composed.html).toContain('Morning Ops email yesterday: sent 5:30 AM ET');
+  });
+
+  test('checkParkedZelleNotices surfaces actionable rows with PII-safe payer names, stays quiet for anonymous personal transfers, stays Day-2 exempt, and flags truncated scans', async () => {
+    expect(shortPayerName('Pat Doe')).toBe('Pat D.');
+    expect(shortPayerName('Pat Middle Doe')).toBe('Pat D.');
+    expect(shortPayerName('')).toBe('Unknown payer');
+
+    // Silent personal transfers stay quiet (zero items, zero names leaked)
+    const quiet = await checkParkedZelleNotices({}, SAMPLE_DATE, async () => ({
+      totalParked: 2, actionableTotal: 0, actionableTruncated: false, actionable: [],
+      silentUnlinkedCount: 2, scanTruncated: false, complete: true,
+    }));
+    expect(quiet.items).toEqual([]);
+    expect(quiet.meta).toEqual({ totalParked: 2, silentUnlinkedCount: 2 });
+
+    // Actionable row + scan truncation surfaces payer initial, exact dollars, age, hint, and survives Day-2 suppression
+    const res = await checkParkedZelleNotices({}, SAMPLE_DATE, async () => ({
+      totalParked: 3,
+      actionableTotal: 2,
+      actionableTruncated: true,
+      actionable: [{
+        id: 'notice-1',
+        payerName: 'Pat Synthdoe',
+        amountCents: 35000,
+        daysParked: 17,
+        openCandidateCount: 0,
+        recentPaidZelle: {
+          ambiguous: false,
+          multiple_parked_notices: false,
+          invoice_count: 1,
+          total_paid_cents: 25000,
+          open_balance_cents: 0,
+          open_balance_complete: true,
+        },
+      }],
+      silentUnlinkedCount: 1,
+      scanTruncated: true,
+      complete: false,
+    }));
+    expect(res.items).toHaveLength(3);
+    expect(res.items[0]).toMatchObject({
+      key: 'parked-zelle:notice-1',
+      bucket: 'office',
+      title: 'Parked Zelle: Pat S. · $350.00 (17d parked)',
+      dollarImpact: 350,
+      urgent48h: true,
+      link: '/admin/invoices',
+    });
+    expect(res.items[0].title).not.toContain('Synthdoe');
+    expect(res.items[0].detail).toContain('Recent unlinked Zelle paid (1 inv, $250.00); open balance $0.00');
+    expect(res.items[1].title).toContain('1 more parked Zelle transfer waiting in Invoices');
+    expect(res.items[2]).toMatchObject({ key: 'parked-zelle:scan-truncated', bucket: 'adam', urgent48h: true });
+
+    // Day-2 delta still surfaces aged parked Zelle notice even when its key was seen on Day 1
+    const day2 = composeMorningOpsAuditEmail({
+      checks: [makeCheck('parked_zelle_review', 'Parked Zelle payments to review', [res.items[0]])],
+      isFriday: false,
+      priorState: { baselineDate: '2026-12-18', seenKeys: ['parked-zelle:notice-1'] },
+      autoDispatchNote: 'Auto-Dispatch email sent 4:41 AM ET',
+      nowDate: SAMPLE_DATE,
+    });
+    expect(day2.isQuiet).toBe(false);
+    expect(day2.surfacedCount).toBe(1);
+    expect(day2.text).toContain('Parked Zelle: Pat S. · $350.00 (17d parked)');
+
+    // Underlying summary errors fail closed through runCheck as CHECK BROKE
+    const broken = await runCheck('parked_zelle_review', 'Parked Zelle payments to review', () => (
+      checkParkedZelleNotices({}, SAMPLE_DATE, async () => { throw Object.assign(new Error('db down'), { code: 'ECONNRESET' }); })
+    ));
+    expect(broken.ok).toBe(false);
+    expect(broken.error).toBe('ECONNRESET');
   });
 });

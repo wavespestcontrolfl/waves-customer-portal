@@ -16,20 +16,17 @@ import {
   FileText,
   Package,
   Percent,
-  Plus,
   ShoppingCart,
   ShieldCheck,
   Store,
 } from "lucide-react";
-import useIsMobile from "../../hooks/useIsMobile";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import ProductLabelReview from "../../components/admin/ProductLabelReview";
 import StickerMuleAutoOrderCard from "../../components/admin/StickerMuleAutoOrderCard";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import "./inventoryCompact.css";
 import {
-  CompactPhoneInventoryHeader,
+  InventorySectionHeader,
   InventoryStatsBar,
   ProductsSearchToolbar,
   ProductNameButton,
@@ -364,20 +361,7 @@ export default function InventoryPage() {
     setTimeout(() => setToast(""), 3500);
   }, []);
 
-  const isMobile = useIsMobile();
-  const compactPhoneProducts = isMobile && tab === "products";
-  const activeGroup = visibleGroups.find((g) => g.tabs.includes(tab)) || inventoryBookmarkGroup(tab);
-  const groupSections = visibleGroups.map((g) => {
-    let pending = 0;
-    if (g.tabs.includes("approvals")) pending += stats?.approvals?.pending || 0;
-    if (g.tabs.includes("restock"))
-      pending += stats?.restockRequests?.open || 0;
-    return {
-      key: g.key,
-      label: pending > 0 ? `${g.label} (${pending})` : g.label,
-      Icon: g.Icon,
-    };
-  });
+  const visibleTabs = visibleGroups.flatMap((g) => g.tabs);
   const leafLabel = (key) => {
     if (key === "approvals" && stats?.approvals?.pending > 0)
       return `Approvals (${stats.approvals.pending})`;
@@ -390,70 +374,32 @@ export default function InventoryPage() {
       density="comfortable"
       className="inv-compact mx-auto max-w-[1300px] text-ui-body text-ink-primary"
     >
-      {compactPhoneProducts ? (
-        <CompactPhoneInventoryHeader visibleGroups={visibleGroups} tab={tab} leafLabel={leafLabel} onSelectTab={setTab} stats={stats} isAdminRole={isAdminRole} onAddProduct={() => setShowAddForm((s) => !s)} />
-      ) : (
-      <AdminCommandHeader
-        variant="workspace"
-        sticky={tab !== "products"}
-        title="Inventory"
-        icon={Package}
-        sections={groupSections}
-        activeKey={activeGroup.key}
-        onSectionChange={(key) => {
-          const g = visibleGroups.find((x) => x.key === key);
-          if (g) setTab(g.tabs[0]);
-        }}
-        ariaLabel="Inventory section"
-        navGridClassName="grid-cols-2 md:grid-cols-3 xl:grid-cols-5"
-        action={
-          // Product authoring is owner-only (POST/PUT/DELETE 403 for techs).
-          tab === "products" && isAdminRole
-            ? {
-                label: "Add Product",
-                icon: Plus,
-                onClick: () => setShowAddForm((s) => !s),
-              }
-            : null
-        }
+      <InventorySectionHeader
+        visibleTabs={visibleTabs}
+        tab={tab}
+        leafLabel={leafLabel}
+        onSelectTab={setTab}
+        isAdminRole={isAdminRole}
+        onAddProduct={() => setShowAddForm((s) => !s)}
       />
-      )}
-      {activeGroup.bookmarkHeading}
-      {activeGroup.tabs.length > 1 && (
-        <div className="flex flex-wrap justify-center gap-[8px] mb-[16px]">
-          {activeGroup.tabs.map((key) => {
-            const active = tab === key;
-            const LeafIcon = LEAF_META[key].Icon;
-            return (
-              <Button
-                key={key}
-                type="button"
-                onClick={() => setTab(key)}
-                variant="secondary" aria-pressed={active}
-              >
-                <LeafIcon size={14} strokeWidth={1.9} />
-                {leafLabel(key)}
-              </Button>
-            );
-          })}
-        </div>
-      )}
+      {!visibleTabs.includes(tab) && inventoryBookmarkGroup(tab).bookmarkHeading}
       {statsError && (
         <div className="mb-[20px]">
           <LoadRetry what="inventory stats" error={statsError} onRetry={() => { setStatsError(null); loadStats(); }} />
         </div>
       )}
-      <InventoryStatsBar
-        stats={stats}
-        tab={tab}
-        isAdminRole={isAdminRole}
-        hideMoreCounts={compactPhoneProducts}
-        onSelectProductFilter={(nextFilter) => {
-          setTab("products");
-          setProductFilter(nextFilter);
-        }}
-        onSelectTab={setTab}
-      />
+      {tab !== "products" && (
+        <InventoryStatsBar
+          stats={stats}
+          tab={tab}
+          isAdminRole={isAdminRole}
+          onSelectProductFilter={(nextFilter) => {
+            setTab("products");
+            setProductFilter(nextFilter);
+          }}
+          onSelectTab={setTab}
+        />
+      )}
       {tab === "products" && (
         <ProductsTab
           refreshId={inventoryRefresh}
@@ -462,6 +408,7 @@ export default function InventoryPage() {
           showToast={showToast}
           filter={productFilter}
           onFilterChange={setProductFilter}
+          onSelectTab={setTab}
           showAddForm={showAddForm}
           setShowAddForm={setShowAddForm}
           stats={stats}
@@ -2454,6 +2401,7 @@ export function ProductsTab({
   showToast,
   filter = "all",
   onFilterChange,
+  onSelectTab,
   showAddForm,
   setShowAddForm,
   stats = null,
@@ -2643,28 +2591,24 @@ export function ProductsTab({
         }}
       />
     );
+  const changeCriteria = (update) => (value) => {
+    update?.(value);
+    setPage(1);
+  };
   if (loading) return <ActionFeedback>Loading products...</ActionFeedback>;
   return (
     <div>
       <ProductsSearchToolbar
         search={search}
-        onSearchChange={(val) => {
-          setSearch(val);
-          setPage(1);
-        }}
+        onSearchChange={changeCriteria(setSearch)}
         filter={filter}
-        onFilterChange={(nextFilter) => {
-          onFilterChange?.(nextFilter);
-          setPage(1);
-        }}
+        onFilterChange={changeCriteria(onFilterChange)}
         catFilter={catFilter}
-        onCatFilterChange={(val) => {
-          setCatFilter(val);
-          setPage(1);
-        }}
+        onCatFilterChange={changeCriteria(setCatFilter)}
         categories={categories}
         stats={stats}
         canAuthor={canAuthor}
+        onSelectTab={onSelectTab}
       />
       {canAuthor && showAddForm && (
         <Card className="p-4 mb-[16px]">

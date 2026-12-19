@@ -100,15 +100,31 @@ afterEach(() => {
 });
 
 describe('Inventory compact layout and products controls', () => {
-  it('shows open Pending Approvals and Restock inline, puts extra counts in one disclosure, and reaches all counts on other tabs', async () => {
+  it('keeps both queue shortcuts beside Low Stock at zero', async () => {
+    const original = fetch.getMockImplementation();
+    fetch.mockImplementation((url, opts) => String(url).includes('/inventory/stats')
+      ? Promise.resolve(reply({ ...STATS, approvals: { pending: 0 }, restockRequests: { open: 0 } }))
+      : original(url, opts));
+    mount('tab=products', 'admin');
+    const low = await screen.findByRole('button', { name: /Low Stock 2/ });
+    expect(low.nextElementSibling).toHaveAccessibleName('0 Pending Approvals');
+    expect(low.nextElementSibling.nextElementSibling).toHaveAccessibleName('0 Restock');
+  });
+
+  it('puts Pending Approvals, Restock, pricing, and More counts alongside All and Low Stock in one Products row, and reaches all counts on other tabs', async () => {
     mount('tab=products', 'admin');
     await screen.findByText('Synthetic barrier concentrate');
 
-    // Old 8 large stat buttons and second filter bar are gone; counts appear once.
+    // Counts appear once in the single Products row (no separate stats bar on Products).
+    const allBtn = screen.getByRole('button', { name: /All 12/ });
+    const row = allBtn.closest('.inv-tabs-row');
+    expect(row).not.toBeNull();
     expect(screen.getAllByRole('button', { name: /All 12/ })).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: /Low Stock 2/ })).toHaveLength(1);
-    expect(screen.getByRole('button', { name: /2 Pending Approvals/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /1 Restock/ })).toBeInTheDocument();
+    expect(row).toContainElement(screen.getByRole('button', { name: /2 Pending Approvals/ }));
+    expect(row).toContainElement(screen.getByRole('button', { name: /1 Restock/ }));
+    expect(row).toContainElement(screen.getByRole('button', { name: /Priced 9/ }));
+    expect(row).toContainElement(screen.getByRole('button', { name: /Needs Price 3/ }));
     expect(screen.queryByRole('button', { name: /4 Vendors/ })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'More counts' }));
@@ -125,11 +141,14 @@ describe('Inventory compact layout and products controls', () => {
     expect(screen.getByRole('button', { name: /2 Low Stock/ })).toBeInTheDocument();
   });
 
-  it('provides sticky search with clear, Filters disclosure, active markers, and Reset', async () => {
+  it('provides one visible sticky search with clear, compact category and pricing filters without a Filters button, and Reset', async () => {
     mount('tab=products', 'admin');
     await screen.findByText('Synthetic barrier concentrate');
 
-    const search = screen.getByRole('textbox', { name: 'Search products' });
+    expect(screen.queryByRole('button', { name: /Filters/i })).not.toBeInTheDocument();
+    const searches = screen.getAllByRole('textbox', { name: 'Search products' });
+    expect(searches).toHaveLength(1);
+    const search = searches[0];
     expect(search).toHaveAttribute('placeholder', 'Search product or ingredient');
     const start = search.closest('.inv-search-sticky').previousElementSibling;
     start.scrollIntoView = vi.fn();
@@ -142,19 +161,17 @@ describe('Inventory compact layout and products controls', () => {
     expect(search).toHaveValue('');
 
     start.scrollIntoView.mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    const categorySelect = screen.getByLabelText('Product category');
+    fireEvent.change(categorySelect, { target: { value: 'General pest' } });
     expect(start.scrollIntoView).toHaveBeenCalledOnce();
-    fireEvent.change(screen.getByLabelText('Product category'), { target: { value: 'General pest' } });
     fireEvent.click(screen.getByRole('button', { name: /Needs Price 3/ }));
     await waitFor(() =>
       expect(fetch.mock.calls.some(([u]) => String(u).includes('needsPricing=true') && String(u).includes('category=General%20pest'))).toBe(true),
     );
 
-    // Close Filters and verify active filter indicator + Reset.
-    fireEvent.click(screen.getByRole('button', { name: 'Filters (2)' }));
-    expect(screen.getByText('Category: General pest')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
-    await waitFor(() => expect(screen.queryByText('Category: General pest')).not.toBeInTheDocument());
+    expect(categorySelect).toHaveValue('');
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument());
   });
 
   it('shows editable size and category when editing an expanded product', async () => {
@@ -201,27 +218,49 @@ describe('Inventory compact layout and products controls', () => {
     );
   });
 
-  it('uses compact Inventory disclosure on phone Products, folds More counts into it, and respects technician role', async () => {
+  it('renders an accessible horizontally scrollable section strip on phone and desktop, keeps selected tab in view, and respects technician role', async () => {
     const origWidth = window.innerWidth;
+    const origScrollIntoView = Element.prototype.scrollIntoView;
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
     Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
     try {
       mount('tab=products', 'admin');
       await screen.findByText('Synthetic barrier concentrate');
+      const nav = screen.getByRole('navigation', { name: 'Inventory section' });
+      expect(screen.getByRole('heading', { name: 'Inventory' })).toHaveClass('sr-only', 'md:not-sr-only');
+      expect(nav).toHaveClass('inv-section-strip', 'u-scroll-strip');
+      const productsBtn = screen.getByRole('button', { name: 'Products' });
+      const pricesBtn = screen.getByRole('button', { name: 'Prices' });
+      expect(productsBtn).toHaveAttribute('aria-current', 'page');
+      expect(scrollSpy).toHaveBeenCalledWith({ inline: 'center', block: 'nearest' });
       expect(screen.getByRole('button', { name: 'Add Product' })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'More counts' })).not.toBeInTheDocument();
-      fireEvent.click(screen.getByText('Inventory'));
-      expect(screen.getAllByRole('button', { name: /Vendors/ })).toHaveLength(1);
-      expect(screen.getByRole('button', { name: /4 Vendors/ })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /5 Scrape Jobs/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Vendors' })).toBeInTheDocument();
 
+      // ArrowRight moves focus across the horizontal section strip.
+      productsBtn.focus();
+      fireEvent.keyDown(productsBtn, { key: 'ArrowRight' });
+      expect(pricesBtn).toHaveFocus();
+
+      // Selecting Prices moves aria-current and hides Add Product on non-Products tabs.
+      scrollSpy.mockClear();
+      fireEvent.click(pricesBtn);
+      await waitFor(() => expect(pricesBtn).toHaveAttribute('aria-current', 'page'));
+      expect(scrollSpy).toHaveBeenCalledWith({ inline: 'center', block: 'nearest' });
+      expect(screen.queryByRole('button', { name: 'Add Product' })).not.toBeInTheDocument();
+
+      // Technician sees only permitted sections, no Add Product, and no owner-only counts.
       cleanup();
       mount('tab=products', 'technician');
       await screen.findByText('Synthetic barrier concentrate');
       expect(screen.queryByRole('button', { name: 'Add Product' })).not.toBeInTheDocument();
-      fireEvent.click(screen.getByText('Inventory'));
+      expect(screen.queryByRole('button', { name: 'Prices' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Vendors' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /4 Vendors/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Forecast' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /1 Restock/ })).toBeInTheDocument();
     } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView;
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: origWidth });
     }
   });
@@ -238,7 +277,6 @@ describe('Inventory compact layout and products controls', () => {
     try {
       mount('tab=products', 'admin');
       await screen.findByText('Synthetic barrier concentrate');
-      fireEvent.click(screen.getByText('Inventory'));
       expect(screen.getByRole('button', { name: 'Product usage' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Protocols' })).not.toBeInTheDocument();
     } finally {
