@@ -282,6 +282,10 @@ function normalizeServiceReportApplicationMethod(value = '') {
     'foliar_spray',
     'trunk_injection',
     'pin_stream',
+    'wood_spray',
+    'brush_roller',
+    'wood_injection',
+    'foam',
   ].includes(normalized)) return normalized;
   if (normalized.includes('trunk') || normalized.includes('inject')) return 'trunk_injection';
   if (normalized.includes('foliar')) return 'foliar_spray';
@@ -3870,7 +3874,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       noPesticideApplied = false,
       reviewSuppression = null,
       incompleteReason = null,
-      products,
+      products, boraCare,
       equipmentSystemId,
       calibrationId,
       soilTemp,
@@ -8925,7 +8929,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           if (isBackfillCompletion) applyBackfillRecordTimingPolicy(recordTimingFields, effectiveTimeOnSite, svc);
           Object.assign(recordInsert, recordTimingFields);
           if (serviceRecordCols.conditions && conditionsAtApplication) recordInsert.conditions = serializeJsonb(conditionsAtApplication);
-          if (serviceRecordCols.service_data) recordInsert.service_data = serializeJsonb(serviceData);
+          if (serviceRecordCols.service_data) { require('./boracare-closeout').applyBoraCareCompletionFields({ serviceData, recordInsert, serviceRecordCols, rawBoraCare: boraCare, products, catalogById: completionCatalogRowsById, canonicalProductId, profile: completionProfile, serviceType: snapshotVisitRow.service_type }); recordInsert.service_data = serializeJsonb(serviceData); }
           if (serviceRecordCols.advisory && useServiceReportV1) {
             // Pass the completed-action scopes so an interior treatment keeps
             // its re-entry window even when only exterior areas were chipped.

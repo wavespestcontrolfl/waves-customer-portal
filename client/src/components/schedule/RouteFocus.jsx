@@ -128,7 +128,7 @@ function FocusFrame({ label, doneCount, totalCount, leftCount, activeCount, rout
   );
 }
 
-function MultiActiveBody({ focus }) {
+function MultiActiveBody({ focus, onSelectStop }) {
   const breakdown = [focus.onSiteCount && `${focus.onSiteCount} on site`, focus.enRouteCount && `${focus.enRouteCount} en route`].filter(Boolean).join(' · ');
   return (
     <>
@@ -138,7 +138,21 @@ function MultiActiveBody({ focus }) {
       </div>
       <h2 className="route-focus-address">{focus.stops.length} active visits</h2>
       <div className="route-focus-multi-list">
-        {focus.stops.map((s) => <span key={s.id} className="route-focus-multi-chip">{String(s.customerName || '').trim() || 'Unassigned'} · {normStatus(s) === 'on_site' ? 'On site' : 'En route'}</span>)}
+        {focus.stops.map((s) => {
+          const label = `${String(s.customerName || '').trim() || 'Unassigned'} · ${normStatus(s) === 'on_site' ? 'On site' : 'En route'}`;
+          return onSelectStop ? (
+            <button
+              key={s.id}
+              type="button"
+              className="route-focus-multi-chip cursor-pointer border-0 u-focus-ring"
+              onClick={() => onSelectStop(s)}
+            >
+              {label}
+            </button>
+          ) : (
+            <span key={s.id} className="route-focus-multi-chip">{label}</span>
+          );
+        })}
       </div>
     </>
   );
@@ -176,7 +190,8 @@ function streetOf(stop) {
 function VisitCard({ focus, isMobile, verifiedRole, onReviewVisit, onViewStop, onMessage, onOpenStopMenu }) {
   const isAdmin = verifiedRole === 'admin';
   const routeContext = !isAdmin ? ' · My route' : '';
-  if (focus.kind === 'multi_active') return <FocusFrame label="Active visits summary" doneCount={focus.doneCount} totalCount={focus.totalCount} leftCount={focus.leftCount} activeCount={focus.stops.length} routeContext={routeContext}><MultiActiveBody focus={focus} /></FocusFrame>;
+  const selectActiveStop = isMobile ? onReviewVisit : onViewStop;
+  if (focus.kind === 'multi_active') return <FocusFrame label="Active visits summary" doneCount={focus.doneCount} totalCount={focus.totalCount} leftCount={focus.leftCount} activeCount={focus.stops.length} routeContext={routeContext}><MultiActiveBody focus={focus} onSelectStop={selectActiveStop} /></FocusFrame>;
   const { stop, kind } = focus;
   const rawName = String(stop.customerName || '').trim();
   const street = streetOf(stop);

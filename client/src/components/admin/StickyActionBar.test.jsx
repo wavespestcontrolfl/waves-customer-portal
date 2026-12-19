@@ -89,5 +89,6 @@ describe("StickyActionBar layout and native-element reset", () => {
     }
     const bookLink = screen.getByRole("link", { name: /Book/ });
     expect(bookLink).toHaveClass("no-underline", "appearance-none", "ui-btn-primary");
+    expect(screen.getByRole("toolbar", { name: "Actions" })).toHaveClass("admin-sticky-action-bar");
   });
 });

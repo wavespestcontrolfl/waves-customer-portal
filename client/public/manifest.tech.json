@@ -1,8 +1,8 @@
 {
-  "name": "Waves Field Tools",
-  "short_name": "Field Tools",
+  "name": "Waves Admin",
+  "short_name": "Waves Admin",
   "id": "/tech",
-  "description": "Waves field technician tools \u2014 route, estimates, and protocols.",
+  "description": "Waves Pest Control admin and field workspace \u2014 route, estimates, and protocols.",
   "start_url": "/admin/today",
   "scope": "/",
   "display": "standalone",

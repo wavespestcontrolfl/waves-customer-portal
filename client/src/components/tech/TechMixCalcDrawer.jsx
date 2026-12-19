@@ -153,21 +153,15 @@ const FALLBACK_SPREADER_CATALOG = {
 
 function buildSpreaderOptions(catalog) {
   const map = new Map();
-  for (const row of catalog.rows || []) {
-    const entry = map.get(row.productMatch) || { key: row.productMatch, rows: [], weighTestOnly: null, noNumber: null };
-    entry.rows.push(row);
-    map.set(row.productMatch, entry);
-  }
-  for (const item of catalog.weighTestOnly || []) {
-    const entry = map.get(item.productMatch) || { key: item.productMatch, rows: [], weighTestOnly: null, noNumber: null };
-    entry.weighTestOnly = item;
-    map.set(item.productMatch, entry);
-  }
-  for (const item of catalog.noNumber || []) {
-    const entry = map.get(item.productMatch) || { key: item.productMatch, rows: [], weighTestOnly: null, noNumber: null };
-    entry.noNumber = item;
-    map.set(item.productMatch, entry);
-  }
+  const upsert = (key, bagWeightLb) => {
+    const entry = map.get(key) || { key, rows: [], weighTestOnly: null, noNumber: null, bagWeightLb: 50 };
+    if (Number(bagWeightLb) > 0) entry.bagWeightLb = Number(bagWeightLb);
+    map.set(key, entry);
+    return entry;
+  };
+  for (const row of catalog.rows || []) upsert(row.productMatch, row.bagWeightLb).rows.push(row);
+  for (const item of catalog.weighTestOnly || []) upsert(item.productMatch, item.bagWeightLb).weighTestOnly = item;
+  for (const item of catalog.noNumber || []) upsert(item.productMatch, item.bagWeightLb).noNumber = item;
   return [...map.values()];
 }
 
@@ -197,6 +191,13 @@ function formatSpreaderSummary({ matchedRow, picked, rateLb }) {
   return 'LESCO #12 is field-tested for 10-0-22 at 4.5 lb/1,000; weigh-test other settings.';
 }
 
+function formatBagSummary(totalLb, bagWeightLb) {
+  const bags = Math.ceil(totalLb / bagWeightLb) || 0;
+  const leftoverLb = Math.round(((bags * bagWeightLb) - totalLb) * 100) / 100;
+  const leftoverText = leftoverLb > 0 ? ` (${leftoverLb} lb left over)` : '';
+  return `${totalLb} lb total → ${bags} whole ${bagWeightLb}-lb bag(s)${leftoverText}.`;
+}
+
 function SpreaderAndTsTab({ plan }) {
   const catalog = plan?.calculators?.spreaderCatalog || FALLBACK_SPREADER_CATALOG;
   const options = buildSpreaderOptions(catalog);
@@ -208,8 +209,9 @@ function SpreaderAndTsTab({ plan }) {
 
   const picked = options.find((o) => o.key === selectedProduct) || null;
   const matchedRow = picked ? matchSpreaderRowForRate(picked.rows, rateLb) : null;
+  const bagWeightLb = picked?.bagWeightLb || 50;
   const totalLb = Math.round(((Number(lawnSqft) || 0) / 1000) * (Number(rateLb) || 0) * 100) / 100;
-  const bags = Math.ceil(totalLb / 50) || 0;
+  const bagSummary = formatBagSummary(totalLb, bagWeightLb);
   const palmLb = Number(canopyFt) > 0 ? floorTenth((Number(canopyFt) * Number(canopyFt)) / 105) : 0;
   const bed13013 = Math.round(((Number(bedSqft) || 0) / 100) * 0.75 * 100) / 100;
   const bed8012 = Math.round(((Number(bedSqft) || 0) / 100) * 1.25 * 100) / 100;
@@ -226,7 +228,7 @@ function SpreaderAndTsTab({ plan }) {
   return (
     <div className="tf-stack">
       <div className="tf-card tf-card-main">
-        <h3>Lawn Spreader (50-lb Bags)</h3>
+        <h3>Lawn Spreader ({bagWeightLb}-lb Bags)</h3>
         <div className="tf-calc-grid">
           <label>
             Granular product
@@ -246,7 +248,7 @@ function SpreaderAndTsTab({ plan }) {
           <label>Rate (lb / 1,000)<input type="number" step="0.1" className="tf-input" value={rateLb} onChange={(e) => setRateLb(e.target.value)} /></label>
         </div>
         <p className="tf-alert">
-          <strong>{totalLb} lb total → {bags} whole 50-lb bag(s).</strong> {dialSummary}
+          <strong>{bagSummary}</strong> {dialSummary}
         </p>
         {catalog.firstUseRule && <p className="tf-muted">{catalog.firstUseRule}</p>}
         {catalog.handheldRule && <p className="tf-muted">{catalog.handheldRule}</p>}

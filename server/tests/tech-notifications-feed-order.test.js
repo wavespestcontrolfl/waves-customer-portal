@@ -167,4 +167,36 @@ describe('feed age rules', () => {
     expect(chain.whereNot).toHaveBeenCalledWith({ type: 'weather_safety_advisory' });
     expect(chain.orWhereRaw).toHaveBeenCalledWith("created_at >= now() - interval '6 hours'");
   });
+
+  test('hides past-day arrival checks and day-scoped notices at read time without touching tech_line_sms, series_handover, or tech_auto_clock_out', async () => {
+    await run();
+    const chain = db.mock.results[db.mock.results.length - 1].value;
+    const pastDayCall = chain.whereRaw.mock.calls.find(([sql]) => String(sql).includes("follow_through_tracking"));
+    expect(pastDayCall).toBeTruthy();
+    const [sql, bindings] = pastDayCall;
+    // Authoritative promised_window branch for follow_through_tracking (scheduled_date only when promise is absent)
+    expect(sql).toMatch(/promised_window'->>'start_at' ~ \?/);
+    expect(sql).toMatch(/America\/New_York/);
+    expect(sql).toMatch(/hv\.scheduled_date < \?::date/);
+    expect(sql).toMatch(/customer_visit_photos/);
+    expect(sql).toMatch(/tech_open_visit_nudge/);
+    // Watering notes expire by completion/creation ET day, never by a prior scheduled_date
+    expect(sql).toMatch(/IN \('lawn_watering_tech_note'\) AND to_char/);
+    // Prefers scheduled_service_id (grouped photo notices) before visit_id
+    expect(sql.indexOf("payload->>'scheduled_service_id'")).toBeGreaterThan(-1);
+    expect(sql.indexOf("payload->>'visit_id'")).toBeGreaterThan(sql.indexOf("payload->>'scheduled_service_id'"));
+    // Never hides direct tech-line texts, route handovers, or 11 PM auto clock-out disputes
+    expect(sql).not.toMatch(/tech_line_sms/);
+    expect(sql).not.toMatch(/series_handover/);
+    expect(sql).not.toMatch(/tech_auto_clock_out/);
+    expect(bindings).toHaveLength(7);
+    expect(bindings[1]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // Real Knex PG compiler must accept the raw predicate and emit exact positional $1..$7 bindings
+    const pgKnex = require('knex')({ client: 'pg' });
+    const compiled = pgKnex('tech_notifications').whereRaw(sql, bindings).toSQL().toNative();
+    expect(compiled.bindings).toHaveLength(7);
+    expect(compiled.sql).toContain('$1');
+    expect(compiled.sql).toContain('$7');
+    expect(compiled.sql).not.toContain('$8');
+  });
 });

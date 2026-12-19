@@ -13,6 +13,9 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { firstExternalPhone, last10 } = require('../external-phone');
+const { isNanpTollFreeNumber, phoneMatchDigits } = require('../../utils/phone');
+const { detectAiCallerRelay, isCallCallerPhoneTollFree, isOutboundDirection } = require('../call-ai-caller');
+const { sameStreetAddress, canonicalizeLeadingUnit } = require('./address-compare');
 const { excludeUnresolvedSendReservations } = require('../messaging/review-ask-reservation');
 
 function parseMaybeJson(value) {
@@ -386,6 +389,155 @@ async function existingDraftForCall(callLogId) {
   }
 }
 
+async function hasLiveCustomerWithPhone(rawPhone) {
+  const { whereLiveCustomer } = require('../customer-stages');
+  const hwPhoneDigits = phoneMatchDigits(rawPhone || '');
+  if (!hwPhoneDigits.length) return false;
+  const owner = await whereLiveCustomer(db('customers'))
+    .whereRaw(
+      "(RIGHT(regexp_replace(COALESCE(phone,''), '\\D', '', 'g'), 10) = ANY(?)"
+      + " OR RIGHT(regexp_replace(COALESCE(service_contact_phone,''), '\\D', '', 'g'), 10) = ANY(?)"
+      + " OR RIGHT(regexp_replace(COALESCE(service_contact2_phone,''), '\\D', '', 'g'), 10) = ANY(?)"
+      + " OR RIGHT(regexp_replace(COALESCE(service_contact3_phone,''), '\\D', '', 'g'), 10) = ANY(?))",
+      [hwPhoneDigits, hwPhoneDigits, hwPhoneDigits, hwPhoneDigits],
+    )
+    .first('id');
+  return Boolean(owner);
+}
+
+function firstNonEmpty(values) {
+  return values.find((v) => String(v || '').trim()) || '';
+}
+
+function composeAddressWithUnit(line1, line2, city, zip) {
+  const street = [String(line1 || '').trim(), String(line2 || '').trim()].filter(Boolean).join(' ');
+  return [street, String(city || '').trim(), String(zip || '').trim()].filter(Boolean).join(', ');
+}
+
+function extractAddressLookupKey(extraction, v1Raw) {
+  const ext = extraction || {};
+  const addr = (ext.property && ext.property.service_address) || {};
+  const v1 = v1Raw || {};
+  const rawStreet = firstNonEmpty([addr.street_line_1, ext.address_line1, v1.address_line1]);
+  const rawUnit = firstNonEmpty([addr.street_line_2, ext.address_line2, v1.address_line2]);
+  const rawCity = firstNonEmpty([addr.city, ext.city, v1.city]);
+  const rawZip = String(firstNonEmpty([addr.postal_code, ext.zip, v1.zip])).replace(/\D/g, '').slice(0, 5);
+  const canonicalStreet = canonicalizeLeadingUnit(rawStreet).split(',')[0].trim();
+  const match = canonicalStreet.length >= 6 ? canonicalStreet.match(/^(\d+[a-z]?)\b/i) : null;
+  const relayAddress = composeAddressWithUnit(rawStreet, rawUnit, rawCity, rawZip);
+  return { relayAddress, houseNum: match ? match[1] : '', rawZip };
+}
+
+async function hasLiveExplicitOperatorLink(call) {
+  const overrideId = parseMaybeJson(call?.metadata)?.customer_link_override?.customer_id || null;
+  if (!overrideId) return false;
+  const { whereLiveCustomer } = require('../customer-stages');
+  const live = await whereLiveCustomer(db('customers')).where({ id: overrideId }).first('id');
+  return Boolean(live);
+}
+
+async function hasLiveCustomerWithEmail(rawEmail) {
+  const { whereLiveCustomer } = require('../customer-stages');
+  const emailLc = String(rawEmail || '').trim().toLowerCase();
+  if (!emailLc) return false;
+  const owner = await whereLiveCustomer(db('customers'))
+    .whereRaw(
+      '(LOWER(TRIM(email)) = ? OR LOWER(TRIM(service_contact_email)) = ?'
+      + ' OR LOWER(TRIM(service_contact2_email)) = ? OR LOWER(TRIM(service_contact3_email)) = ?)',
+      [emailLc, emailLc, emailLc, emailLc],
+    )
+    .first('id');
+  return Boolean(owner);
+}
+
+async function hasLiveCustomerWithAddress(extraction, v1Raw) {
+  const { whereLiveCustomer } = require('../customer-stages');
+  const { relayAddress, houseNum, rawZip } = extractAddressLookupKey(extraction, v1Raw);
+  if (!houseNum || !relayAddress) return false;
+  const exactHousePattern = `(^|[^a-z0-9])${houseNum.toLowerCase()}([^a-z0-9]|$)`;
+  const candidates = await whereLiveCustomer(db('customers'))
+    .whereRaw("LOWER(LTRIM(COALESCE(address_line1, ''))) ~ ?", [exactHousePattern])
+    .modify((q) => { if (rawZip) q.whereRaw("LEFT(regexp_replace(COALESCE(zip,''), '\\D', '', 'g'), 5) = ?", [rawZip]); })
+    .select('id', 'address_line1', 'address_line2', 'city', 'zip');
+  return candidates.some((c) => sameStreetAddress(relayAddress, composeAddressWithUnit(c.address_line1, c.address_line2, c.city, c.zip)));
+}
+
+async function findActiveCustomerConflictForAiRelay({ call, aiCallerRelay, extraction, v1Raw }) {
+  if (await hasLiveExplicitOperatorLink(call)) return 'operator_linked_customer';
+  if (await hasLiveCustomerWithPhone(aiCallerRelay.homeowner?.phone)) return 'phone';
+  if (await hasLiveCustomerWithEmail(aiCallerRelay.homeowner?.email)) return 'email';
+  if (await hasLiveCustomerWithAddress(extraction, v1Raw)) return 'address';
+  return null;
+}
+
+async function loadCallCustomerForContext({ call, phone, extraction, aiCallerRelay, callerPhoneTollFree }) {
+  let customerMatch = { customer: null, ambiguous: false };
+  let resolvedLoadFailed = false;
+  if (call.customer_id && !aiCallerRelay.detected) {
+    try {
+      const resolved = await db('customers')
+        .select('id', 'first_name', 'last_name', 'phone', 'email', 'address_line1', 'city', 'state', 'zip',
+          'pipeline_stage', 'waveguard_tier', 'member_since', 'lawn_type', 'property_sqft', 'lot_sqft',
+          'property_type', 'company_name')
+        .where({ id: call.customer_id })
+        .whereNull('deleted_at')
+        .first();
+      if (resolved) {
+        customerMatch = { customer: resolved, ambiguous: false };
+      } else {
+        resolvedLoadFailed = true;
+        logger.warn(`[estimator-engine] resolved customer ${call.customer_id} not found — failing closed`);
+      }
+    } catch (err) {
+      resolvedLoadFailed = true;
+      logger.warn(`[estimator-engine] resolved-customer load failed: ${err.message}`);
+    }
+  }
+  if (!customerMatch.customer && !resolvedLoadFailed && !aiCallerRelay.detected && !callerPhoneTollFree) {
+    customerMatch = await loadCustomerByPhone(phone, extraction);
+  }
+  return { customerMatch, resolvedLoadFailed };
+}
+
+function resolveCallRelayContext(call, extraction, extractionSource, rawCallPhone) {
+  const v1Raw = parseMaybeJson(call.ai_extraction);
+  const aiCallerRelay = detectAiCallerRelay({
+    call,
+    transcript: call.transcription,
+    extracted: v1Raw,
+    v2Extraction: extractionSource === 'enriched' ? extraction : null,
+    usePersisted: true,
+  });
+  const callerPhoneTollFree = isNanpTollFreeNumber(rawCallPhone) || isCallCallerPhoneTollFree(call);
+  const phone = aiCallerRelay.detected ? (aiCallerRelay.homeowner?.phone || null) : rawCallPhone;
+  return { v1Raw, aiCallerRelay, callerPhoneTollFree, phone };
+}
+
+async function verifyAiRelayNotExistingCustomer({ call, aiCallerRelay, extraction, v1Raw }) {
+  if (!aiCallerRelay?.detected) return null;
+  try {
+    const conflictBy = await findActiveCustomerConflictForAiRelay({ call, aiCallerRelay, extraction, v1Raw });
+    if (conflictBy) {
+      logger.warn(`[estimator-engine] AI-relay call matches an active customer by ${conflictBy} — failing closed to identity review`);
+      return { error: 'email_matches_existing_customer', call };
+    }
+    return null;
+  } catch (relayCheckErr) {
+    logger.warn(`[estimator-engine] AI-relay existing-customer check failed — failing closed: ${relayCheckErr.code || relayCheckErr.name || 'db_error'}`);
+    return { error: 'customer_lookup_unavailable', call };
+  }
+}
+
+function resolveExtractionEmailLc(extraction, extractionSource, aiCallerRelay) {
+  const isEnriched = extractionSource === 'enriched';
+  const enrichedCallerEmail = isEnriched ? extraction?.caller?.email : null;
+  if (aiCallerRelay?.detected) {
+    const relayEmail = aiCallerRelay.homeowner?.email || (isEnriched ? extraction?.secondary_contact?.email : null);
+    return String(relayEmail || enrichedCallerEmail || '').trim().toLowerCase();
+  }
+  return String(enrichedCallerEmail || '').trim().toLowerCase();
+}
+
 async function buildCallContext(callLogId) {
   const call = await db('call_log').where({ id: callLogId }).first();
   if (!call) return { error: 'call_not_found' };
@@ -398,50 +550,23 @@ async function buildCallContext(callLogId) {
   // dialed party; forwarded INBOUND calls can carry a Waves/DNI line in
   // from_phone too — internal numbers never key the context loads (mirrors
   // resolveCallContactPhone in the call processor).
-  const outbound = String(call.direction || '').toLowerCase() === 'outbound';
+  const outbound = isOutboundDirection(call);
   // v1 extraction stores the caller phone at top-level `phone` (the enriched
   // shape uses caller.phone_e164) — on forwarded-call artifacts where both
   // legs are internal, the extracted number is the only real caller signal.
   const extractedPhone = extraction?.caller?.phone_e164 || extraction?.phone || null;
-  const phone = outbound
+  const rawCallPhone = outbound
     ? firstExternalPhone(call.to_phone, extractedPhone, call.from_phone)
     : firstExternalPhone(call.from_phone, extractedPhone, call.to_phone);
+  // Consumer AI relays arrive on shared bot/toll-free lines. Never project the
+  // bot's ANI onto the draft or pull history keyed on the bot's number.
+  const { v1Raw, aiCallerRelay, callerPhoneTollFree, phone } = resolveCallRelayContext(call, extraction, extractionSource, rawCallPhone);
 
-  // The processor's own shared-phone/slot/address disambiguation already ran
-  // — when it resolved a customer for this call, that beats a phone rematch.
-  let customerMatch = { customer: null, ambiguous: false };
-  let resolvedLoadFailed = false;
-  if (call.customer_id) {
-    try {
-      const resolved = await db('customers')
-        .select('id', 'first_name', 'last_name', 'phone', 'email', 'address_line1', 'city', 'state', 'zip',
-          'pipeline_stage', 'waveguard_tier', 'member_since', 'lawn_type', 'property_sqft', 'lot_sqft',
-          'property_type', 'company_name')
-        .where({ id: call.customer_id })
-        .whereNull('deleted_at')
-        .first();
-      if (resolved) {
-        customerMatch = { customer: resolved, ambiguous: false };
-      } else {
-        // The processor DID resolve a customer but the row is gone (deleted
-        // or stale reference). A phone rematch could select another
-        // shared-line profile or price the known caller as a prospect —
-        // same exposure as a thrown query, so it fails closed the same way.
-        resolvedLoadFailed = true;
-        logger.warn(`[estimator-engine] resolved customer ${call.customer_id} not found — failing closed`);
-      }
-    } catch (err) {
-      // The processor DID resolve a customer; a failed load means we cannot
-      // honor that resolution — falling through to a phone rematch here
-      // would price a known customer as whoever the phone happens to match.
-      resolvedLoadFailed = true;
-      logger.warn(`[estimator-engine] resolved-customer load failed: ${err.message}`);
-    }
-  }
-
-  if (!customerMatch.customer && !resolvedLoadFailed) {
-    customerMatch = await loadCustomerByPhone(phone, extraction);
-  }
+  const { customerMatch, resolvedLoadFailed } = await loadCallCustomerForContext({
+    call, phone, extraction, aiCallerRelay, callerPhoneTollFree,
+  });
+  const relayConflictError = await verifyAiRelayNotExistingCustomer({ call, aiCallerRelay, extraction, v1Raw });
+  if (relayConflictError) return relayConflictError;
   // Email identity guard (codex P1 ×3, PR #3275): the stated email is
   // checked against REAL, active customers whenever the extraction carries
   // one — not only when phone resolution found nobody. The failure modes it
@@ -472,9 +597,7 @@ async function buildCallContext(callLogId) {
     // (Within V2, caller.email is the shape — reading only the top level
     // made this guard a no-op for every valid extraction; codex P1, PR
     // #3275.)
-    const extractionEmailLc = extractionSource === 'enriched'
-      ? String(extraction?.caller?.email || '').trim().toLowerCase()
-      : '';
+    const extractionEmailLc = resolveExtractionEmailLc(extraction, extractionSource, aiCallerRelay);
     if (extractionEmailLc) {
       try {
         // EVERY customer email slot, not just the primary (codex P1 r18):
@@ -546,13 +669,13 @@ async function buildCallContext(callLogId) {
   // 30-day lookback floor relative to THIS call — see loadSmsThread.
   const smsSince = new Date(new Date(call.created_at).getTime() - 30 * 86400000);
 
+  const skipHistoryForRelay = aiCallerRelay.detected || callerPhoneTollFree;
   const [leadMatch, smsThread, priorEstimates] = await Promise.all([
-    loadLeadForCall(call, phone, { phoneFallback: !customerMatch.ambiguous }),
-    // A shared line with MULTIPLE profiles carries texts, estimates, and
-    // leads for other people/properties — none of that history may steer
-    // the composer on an ambiguous match.
-    customerMatch.ambiguous ? Promise.resolve([]) : loadSmsThread(phone, { before: callEndsAt, since: smsSince }),
-    customerMatch.ambiguous ? Promise.resolve([]) : loadPriorEstimates(phone),
+    loadLeadForCall(call, phone, { phoneFallback: !customerMatch.ambiguous && !skipHistoryForRelay }),
+    // A shared line with MULTIPLE profiles — or a bot/toll-free relay line —
+    // carries texts, estimates, and leads for other people/properties.
+    (customerMatch.ambiguous || skipHistoryForRelay) ? Promise.resolve([]) : loadSmsThread(phone, { before: callEndsAt, since: smsSince }),
+    (customerMatch.ambiguous || skipHistoryForRelay) ? Promise.resolve([]) : loadPriorEstimates(phone),
   ]);
   const lead = leadMatch.lead;
 
@@ -580,10 +703,12 @@ async function buildCallContext(callLogId) {
     leadLinkage: leadMatch.linkage || null,
     smsThread,
     priorEstimates,
-    // An AMBIGUOUS shared-phone match must never unlock member pricing
-    // (setup-fee waiver, combined-tier discounts) for whoever happens to be
-    // rows[0] — ambiguous profiles inform the composer but price as a lead.
+    aiCallerRelay,
+    callerPhoneTollFree,
+    // An AMBIGUOUS shared-phone match — or an AI-assistant relay call — must
+    // never unlock member pricing.
     isExistingCustomer: !!(customer
+      && !aiCallerRelay.detected
       && !customerMatch.ambiguous
       && ['active_customer', 'won', 'at_risk'].includes(customer.pipeline_stage)),
   };
@@ -829,5 +954,8 @@ module.exports = {
     last10,
     loadLeadForCall,
     pickCustomerMatch,
+    findActiveCustomerConflictForAiRelay,
+    resolveCallRelayContext,
+    resolveExtractionEmailLc,
   },
 };
