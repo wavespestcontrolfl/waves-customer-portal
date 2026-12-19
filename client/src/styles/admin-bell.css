@@ -96,6 +96,15 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   flex-shrink: 0;
 }
 
+.admin-bell-panel--desktop .admin-bell-header {
+  padding-top: calc(14px + env(safe-area-inset-top, 0px));
+  padding-right: calc(16px + env(safe-area-inset-right, 0px));
+}
+
+.admin-bell-panel--desktop .admin-bell-scroll {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
 .admin-bell-title {
   margin: 0;
   font-size: 18px;
@@ -315,10 +324,7 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   font-size: 14px;
   color: var(--bell-body);
   line-height: 1.4;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }
 
 .admin-bell-customer {

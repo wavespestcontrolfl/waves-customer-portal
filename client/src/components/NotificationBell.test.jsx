@@ -2486,9 +2486,11 @@ describe('NotificationBell customer alerts strip, tabs and link taps', () => {
 describe('NotificationBell admin V2 styling, close consolidation, and More Escape', () => {
   const staffToken = (role) => `h.${btoa(JSON.stringify({ role })).replace(/=+$/, '')}.s`;
 
-  it('keeps every admin-bell.css font-size at >=14px and scopes dark mode under html.admin-app', () => {
+  it('keeps every admin-bell.css font-size at >=14px, preserves safe-area header padding, avoids clamping bodies, and scopes dark mode under html.admin-app', () => {
     const css = fs.readFileSync(path.resolve(process.cwd(), 'src/styles/admin-bell.css'), 'utf8');
     expect(css).toContain('html.admin-app[data-admin-theme="dark"] .admin-bell-panel');
+    expect(css).toContain('calc(14px + env(safe-area-inset-top, 0px))');
+    expect(css).not.toMatch(/\.admin-bell-body\s*\{[^}]*-webkit-line-clamp/);
     expect(css).not.toMatch(/!important/);
     const sizes = [...css.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
     expect(sizes.length).toBeGreaterThan(5);
