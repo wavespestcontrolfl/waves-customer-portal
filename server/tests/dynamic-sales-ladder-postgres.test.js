@@ -73,7 +73,7 @@ postgres('Dynamic Sales Commission Ladder & Cancellation Ledger (PostgreSQL)', (
       locked_rate_bps: 1000, ladder_tier: 'starter',
     });
 
-    const snap = await readTechnicianLadderSnapshot(techId, { asOfDate: '2027-03-01' }, trx);
+    const snap = await readTechnicianLadderSnapshot(techId, { asOfDate: '2027-03-01', todayDate: '2027-03-01' }, trx);
     // 6 active - 1 non-exempt early cancel = 5 effective (Builder 13%); move cancel does not subtract;
     // shadow delta on prepay ($39 unlocked vs $60 flat 10%) is signed -2100 cents.
     expect(snap).toMatchObject({

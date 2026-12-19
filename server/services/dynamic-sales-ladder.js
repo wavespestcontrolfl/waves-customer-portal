@@ -69,17 +69,33 @@ function dateAsOf(dateStr, asOfDate) {
   return String(dateStr);
 }
 
+const NON_LADDER_COUNT_CATEGORIES = Object.freeze(['one_time', 'commercial']);
+
+function isLadderRecurringPlan(plan) {
+  const category = String(plan.service_category || plan.serviceCategory || 'pest').toLowerCase();
+  const explicitRecurring = plan.is_recurring === true || plan.isRecurring === true;
+  return explicitRecurring && !NON_LADDER_COUNT_CATEGORIES.includes(category);
+}
+
 function normalizePlanEvent(plan, asOfDate = null) {
   if (!plan) return null;
   const acceptedOn = dateAsOf(plan.accepted_on || plan.acceptedOn, asOfDate);
   if (asOfDate && !acceptedOn) return null;
-  const isRecurring = plan.is_recurring !== false && plan.isRecurring !== false;
   const visit1CompletedOn = dateAsOf(plan.visit_1_completed_on || plan.visit1CompletedOn, asOfDate);
   const visit2PaidOn = dateAsOf(plan.visit_2_paid_on || plan.visit2PaidOn, asOfDate);
   const cancelledOn = dateAsOf(plan.cancelled_on || plan.cancelledOn, asOfDate);
   const cancelledBeforeVisit2 = Boolean(cancelledOn && (!visit2PaidOn || cancelledOn < visit2PaidOn));
   const visit2Completed = Boolean(visit2PaidOn && !cancelledBeforeVisit2);
-  return { isRecurring, acceptedOn, visit1CompletedOn, visit2PaidOn, cancelledOn, cancelledBeforeVisit2, visit2Completed, exempt: isCancelExempt(plan) };
+  return {
+    isRecurring: isLadderRecurringPlan(plan),
+    acceptedOn,
+    visit1CompletedOn,
+    visit2PaidOn,
+    cancelledOn,
+    cancelledBeforeVisit2,
+    visit2Completed,
+    exempt: isCancelExempt(plan),
+  };
 }
 
 function classifyPlanForWindow(norm, windowStart, asOfDate) {
@@ -131,9 +147,12 @@ function isPilotExpired(effectiveDate, pilotExtended) {
   return !effectiveDate || effectiveDate > PILOT_END_DATE;
 }
 
-function belowQualityFloor(priorMonthQualityScore) {
-  return priorMonthQualityScore !== null && priorMonthQualityScore !== undefined
-    && Number(priorMonthQualityScore) < QUALITY_GATE_MIN_SCORE;
+function belowQualityFloor(priorMonthQualityScore, isNewHireGrace = false) {
+  if (priorMonthQualityScore === null || priorMonthQualityScore === undefined || priorMonthQualityScore === '') {
+    return isNewHireGrace !== true;
+  }
+  const num = Number(priorMonthQualityScore);
+  return !Number.isFinite(num) || num < QUALITY_GATE_MIN_SCORE;
 }
 
 function pilotGuardResult(asOfDate, pilotExtended) {
@@ -145,26 +164,32 @@ function pilotGuardResult(asOfDate, pilotExtended) {
   return null;
 }
 
+function serviceCapFor(serviceCategory) {
+  const category = String(serviceCategory || 'one_time').toLowerCase();
+  return { category, capBps: SERVICE_RATE_CAPS_BPS[category] ?? STARTER_FLOOR_BPS };
+}
+
 /**
  * Resolves the locked origination commission rate in basis points for a single new sale.
  */
-function resolveCommissionRateBps({
-  effectivePlans90d = 0,
-  serviceCategory = 'pest',
-  isRecurring = true,
-  priorMonthQualityScore = null,
-  asOfDate = null,
-  pilotExtended = false,
-} = {}) {
-  const category = String(serviceCategory || 'one_time').toLowerCase();
-  const capBps = SERVICE_RATE_CAPS_BPS[category] ?? STARTER_FLOOR_BPS;
+function resolveCommissionRateBps(opts = {}) {
+  const {
+    effectivePlans90d = 0,
+    serviceCategory = 'pest',
+    isRecurring = true,
+    priorMonthQualityScore = null,
+    isNewHireGrace = false,
+    asOfDate = null,
+    pilotExtended = false,
+  } = opts;
+  const { category, capBps } = serviceCapFor(serviceCategory);
   if (!isRecurring || capBps === STARTER_FLOOR_BPS) {
     return { rateBps: STARTER_FLOOR_BPS, tier: 'starter', cappedBy: 'service_flat_10', qualityFloorApplied: false };
   }
   const pilotBlocked = pilotGuardResult(asOfDate, pilotExtended);
   if (pilotBlocked) return pilotBlocked;
   const { tier } = tierForEffectiveCount(effectivePlans90d);
-  if (belowQualityFloor(priorMonthQualityScore)) {
+  if (belowQualityFloor(priorMonthQualityScore, isNewHireGrace)) {
     return { rateBps: STARTER_FLOOR_BPS, tier: tier.key, cappedBy: 'quality_floor_10', qualityFloorApplied: true };
   }
   const rateBps = Math.min(tier.rateBps, capBps);
@@ -246,8 +271,10 @@ function summarizePrepayRows(rows, asOfDate = null) {
 
 /**
  * Read-only technician Dynamic Sales Ladder snapshot for Scoreboard v3 and shadow payroll audits.
+ * Prepay balance columns store current cumulative payments/refunds, so historical snapshots (`asOfDate < today`)
+ * return null for prepay dollar totals to prevent mixing historical milestones with later payment/refund amounts.
  */
-async function readTechnicianLadderSnapshot(technicianId, { asOfDate = etDateString(new Date()) } = {}, conn = db) {
+async function readTechnicianLadderSnapshot(technicianId, { asOfDate = etDateString(new Date()), todayDate = etDateString(new Date()) } = {}, conn = db) {
   if (typeof technicianId !== 'string' || !UUID_RE.test(technicianId)) {
     throw new Error('technicianId must be a valid UUID');
   }
@@ -271,11 +298,16 @@ async function readTechnicianLadderSnapshot(technicianId, { asOfDate = etDateStr
       conn.raw("to_char(cancelled_on, 'YYYY-MM-DD') as cancelled_on"),
     );
 
+  const isHistorical = Boolean(YMD_RE.test(String(todayDate || '')) && asOfDate < todayDate);
+  const prepay = isHistorical
+    ? { prepayAwaitingVisit2Cents: null, pendingRefundOffsetCents: null, shadowDeltaVsFlat10Cents: null, prepaySummaryLiveOnly: true }
+    : { ...summarizePrepayRows(rows, asOfDate), prepaySummaryLiveOnly: false };
+
   return {
     gateEnabled: dynamicLadderLive(),
     pilotEndDate: PILOT_END_DATE,
     ...computeEffectivePlanCount(rows, asOfDate),
-    ...summarizePrepayRows(rows, asOfDate),
+    ...prepay,
   };
 }
 
@@ -316,19 +348,30 @@ async function recordRouteCancelAudit(input = {}, conn = db) {
   return { logged: Boolean(saved), id: saved?.id || null, payImpactCents: 0 };
 }
 
+function pickScopedCompletedVisit(visits, families) {
+  if (!Array.isArray(visits) || !visits.length) return null;
+  if (!Array.isArray(families) || !families.length) return visits[0];
+  const { familyOfServiceRow } = require('./cancellation-processor');
+  const wanted = new Set(families.map((f) => String(f || '').trim().toLowerCase()).filter(Boolean));
+  return visits.find((v) => wanted.has(String(familyOfServiceRow(v) || '').toLowerCase())) || null;
+}
+
 /**
- * Dark-gated, savepoint-safe hook invoked when a cancellation case is persisted.
- * Performs zero DB reads or writes while GATE_DYNAMIC_SALES_LADDER is off.
+ * Dark-gated, savepoint-safe hook invoked when a committed cancellation case is persisted.
+ * Performs zero DB reads or writes while GATE_DYNAMIC_SALES_LADDER is off, ignores open/failed
+ * attempts, and matches completed visits against the cancelled service family.
  */
 async function recordRouteCancelAuditForCase(dbh, insertedCase, { customerId, families = [] } = {}) {
-  if (!dynamicLadderLive() || !insertedCase || insertedCase.resolution_outcome === 'accepted') return null;
+  if (!dynamicLadderLive() || !insertedCase) return null;
+  if (insertedCase.status !== 'committed' || insertedCase.resolution_outcome === 'accepted') return null;
   const { savepointScope } = require('../utils/savepoint-read');
   return savepointScope(dbh, async (k) => {
-    const lastVisit = await k('scheduled_services')
+    const visits = await k('scheduled_services')
       .where({ customer_id: customerId, status: 'completed' })
-      .orderBy('completed_at', 'desc')
-      .orderBy('scheduled_date', 'desc')
-      .first('id', 'technician_id', 'service_type');
+      .orderByRaw("COALESCE((completed_at AT TIME ZONE 'America/New_York')::date, scheduled_date) DESC, completed_at DESC NULLS LAST, id DESC")
+      .limit(25)
+      .select('id', 'technician_id', 'service_type', 'service_category');
+    const lastVisit = pickScopedCompletedVisit(visits, families);
     return recordRouteCancelAudit({
       customerId,
       cancellationCaseId: insertedCase.id,
