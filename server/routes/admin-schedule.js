@@ -6877,7 +6877,7 @@ async function enrichBillingLaneWithWalletGap({
     if (unbilledAlert) alerts.push(unbilledAlert);
   }
   billingLane.unbilledGap = gap;
-  return billingLane;
+  return require('../services/closeout-card-skip').attachCloseoutSkipEligibility(db, billingLane, svc);
 }
 
 // Recurring bookings must land with a NUMBER on them. A hand-booked customer

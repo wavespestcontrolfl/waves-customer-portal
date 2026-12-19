@@ -76,6 +76,38 @@ const { shortenOrPassthrough, invoiceShortCodePrefix } = require('../services/sh
 const { customerOnAutopay } = require('../services/autopay-eligibility');
 const { refuseBillingLaneDriftInTrx, membershipDuesCoverVisit, completionInvoiceAmount, completionInvoiceIsMembershipDues, isMembershipTier, monthlyDuesCollected, resolveBillingLane, completionLaneFlags, combinedInvoiceVoidedWithoutLiveReplacement, isSiblingCoverageEligibleVisit, hasAuthoritativeZeroPrice } = require('../services/billing-lane');
 const { resolveAppointmentCardLane, resolveExtendedLane, resolvePerApplicationCharge, resolveCompletionChargeCap } = require('../services/completion-charge-verdict');
+const {
+  resolveCommittedCloseoutSkip,
+  refuseCloseoutSkipBeforeClaim,
+  validateCloseoutSkipInput,
+  buildCloseoutSkipRecordContext,
+  handlePostCompletionCloseoutSkip,
+  resolveSkipCompletionLinkFlags,
+} = require('../services/closeout-card-skip');
+
+async function notifyBackfillHeldCard(svc, invoice, liveHold) {
+  logger.warn(`[dispatch] backfill completion: card-hold charge skipped for visit ${svc.id} — hold left held for operator review`);
+  await require('../services/notification-service').notifyAdmin(
+    'billing',
+    'Card hold not charged — backfilled completion',
+    'A stale visit was closed out as a backdated backfill, so its saved-card hold was NOT charged. Review the visit and charge or release the hold manually.',
+    {
+      link: liveHold.customer_id ? `/admin/customers?customerId=${liveHold.customer_id}` : '/admin/dispatch',
+      metadata: { scheduledServiceId: svc.id, invoiceId: invoice.id, holdId: liveHold.id, source: 'backfill_completion' },
+    },
+  );
+}
+
+async function applyCardHoldChargeOutcome(invoice, holdCharge) {
+  if (holdCharge?.charged || holdCharge?.reason === 'covered_by_credit') {
+    const fresh = await db('invoices').where({ id: invoice.id }).first('status', 'paid_at');
+    return fresh ? { ...invoice, ...fresh } : invoice;
+  }
+  if (holdCharge?.reason === 'charge_in_progress') {
+    logger.info(`[admin-dispatch] completion fallback retained while saved-card claim is active for invoice ${invoice.id}`);
+  }
+  return null;
+}
 const lawnProhibited = require('./lawn-prohibited-products');
 const { detectServiceLine, getServiceLineConfig, getAdvisoryDefaults, isSprayApplicationMethod, isNonBaitPesticideProduct, isTermiteNoReentryServiceType } = require('../services/service-report/service-line-configs');
 const { runAndSwallowErrors: runPestPressureForServiceRecord } = require('../services/pest-pressure/orchestrate');
@@ -3767,6 +3799,8 @@ async function finalizePacketEffectsAttemptClaim({ lockTrx, packetEffects, attem
 async function refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, completionInput) {
   const holdConflict = await refuseIfActiveStagedHold(lockTrx, svc.id, completionInput);
   if (holdConflict) return holdConflict;
+  const cardHoldConflict = await refuseCloseoutSkipBeforeClaim(lockTrx, svc, completionInput);
+  if (cardHoldConflict) return cardHoldConflict;
   return revalidatePricingSnapshotUnderStopLock({ lockTrx, svc, idempotencyKey });
 }
 
@@ -3864,7 +3898,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
       formResponses,
       formStartedAt,
       invoiceAlreadySent = false,
-      includePayLink = true,
+      includePayLink: includePayLinkPosted = true,
+      skipCardCharge: skipCardChargeRequested = null,
       backfill = false,             // backdated quiet completion of a stale past-dated visit — see backfillCompletionPlan
 
       lawnAssessmentId = null,
@@ -3939,6 +3974,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // Re-checked under the visit row lock against the registry's active stations.
       stationRosterSeen,
     } = completionInput.body;
+    const skipPlan = validateCloseoutSkipInput({ rawSkipCardCharge: skipCardChargeRequested, isAdmin: completionInput.actor?.techRole === 'admin', visitOutcome, includePayLinkPosted });
+    if (!skipPlan.ok) return skipPlan.response;
+    const { gateOn: closeoutSkipGateOn, reason: skipCardChargeReason, includePayLink } = skipPlan;
     // First review ask (owner 2026-10-26): a never-asked customer's ask turned off
     // WITHOUT an off reason ("Complaint on site"; "Already left a review" under GATE_REVIEW_ALREADY_REVIEWED) stays on. Only a tech's explicit requestReview:false on a real,
     // completed, loud, non-re-service visit is looked at; system closeouts, backdated, incomplete, concern and
@@ -8064,6 +8102,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           // Strict: only an explicit true counts (a server-forced first ask sets it true above); anything else is no ask.
           lateCloseReviewKept = lateCloseChoiceKept({ lateCloseEligible, requestReview, reviewAskAllowed, reviewSuppression });
           if (isBackfillCompletion && !lateCloseEligible) reviewFirstAskLock = null;
+          const skipRecordCtx = await buildCloseoutSkipRecordContext(trx, { svcId: svc.id, gateOn: closeoutSkipGateOn, visitOutcome, isBackfillCompletion, systemQuietCloseout, issuedInvoiceCloseout, skipCardChargeReason, invoiceAlreadySent, includePayLink, recordedByRole: completionInput.actor?.techRole });
           const structuredNotes = {
             ...(propertyAreaSnapshot ? { propertyServiceArea: propertyAreaSnapshot } : {}),
             // Frozen with the record itself, so no reader (recap-delivery's
@@ -8086,9 +8125,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // completion. A tech cannot record cash or a check, so the next-day
             // office check (report-only-payment-alert.js) reads this marker to
             // find a bill that stayed open.
-            ...(includePayLink === false && visitOutcome === 'completed' && !isBackfillCompletion
-              && !systemQuietCloseout && !issuedInvoiceCloseout && !invoiceAlreadySent
-              ? { payLinkOmitted: true } : {}),
+            ...(skipRecordCtx.payLinkOmitted ? { payLinkOmitted: true } : {}),
+            ...(skipRecordCtx.cardChargeSkippedAtCloseout ? { cardChargeSkippedAtCloseout: skipRecordCtx.cardChargeSkippedAtCloseout } : {}),
             // Internal-only consultations never request a customer review —
             // freeze the opt-out so the Stripe paid-invoice webhook
             // (stripe-webhook.js) also suppresses it for a billed assessment.
@@ -8133,7 +8171,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
               },
             } : {}),
             customerInteraction: normalizedCustomerInteraction,
-            invoiceAlreadySent: !!invoiceAlreadySent,
+            invoiceAlreadySent: skipRecordCtx.invoiceAlreadySent,
             // Backfill frozen on the record: a crash-resumed retry may lack
             // the body flag, and the quiet/backdate posture must survive it.
             ...(isBackfillCompletion ? { backfill: true } : {}),
@@ -14730,9 +14768,13 @@ async function completeScheduledService(completionInput, packetContext = null) {
     const completionChargeSource = perApplicationBilling
       ? 'per_application_completion'
       : (apptCardOneTimeCharge ? 'appointment_card_completion' : 'autopay_completion');
+    const committedCardChargeSkip = await resolveCommittedCloseoutSkip(db, record, invoice);
+    const cardChargeSkippedAtCloseout = committedCardChargeSkip.skipped;
+    await handlePostCompletionCloseoutSkip(db, { svc, invoice, source: completionChargeSource, committedCardChargeSkip, isBackfillCompletion, visitPerformed, alreadyPaid, customerAutopayActive, hasChargeLane: [perApplicationCharge, apptCardOneTimeCharge, extendedChargeCandidate].some(Boolean), logger });
     if (!isBackfillCompletion
       && (perApplicationCharge || apptCardOneTimeCharge || extendedChargeCandidate) && visitPerformed && invoice?.id && !alreadyPaid && !invoice.payer_id
       && !['paid', 'prepaid', 'void', 'processing'].includes(String(invoice.status || '').toLowerCase())
+      && !cardChargeSkippedAtCloseout
       && !annualPrepayOfficeReview
       && customerAutopayActive) {
       // Above-quote guardrail (card-on-file spec §3.6, owner default = HARD
@@ -15034,57 +15076,22 @@ async function completeScheduledService(completionInput, packetContext = null) {
             .update({ status: 'charge_review', updated_at: db.fn.now() })
             .catch((e) => logger.error(`[admin-dispatch] failed to park card hold for payment reconciliation: ${e.message}`));
         }
+      } else if (cardChargeSkippedAtCloseout) {
+        logger.info(`[dispatch] closeout skip (${committedCardChargeSkip.reason || 'unspecified'}): card-hold charge skipped for visit ${svc.id}`);
       } else if (isBackfillCompletion) {
-        // Backfill closeouts never move money automatically: skip the hold
-        // charge entirely, leaving any live hold 'held' — un-charged and
-        // reviewable, the same posture the hold service's own withheld-for-
-        // review paths use — and bell the office so it doesn't sit silent
-        // (holds don't surface on the unpaid-invoice feeds).
-        //
-        // EXCEPT an issued-invoice closeout on an invoice that is already
-        // settled (GitHub r12 P2 #4127): the ordinary completion path's hold
-        // charge helper releases a hold whose invoice is no longer collectible
-        // without charging it; leaving that consent live
-        // after the visit is paid and completed would keep completion /
-        // no-show charging armed until someone cleared the alert by hand.
-        // Same no-charge posture, released instead of parked for review.
         try {
           const CardHolds = require('../services/estimate-card-holds');
           const liveHold = await CardHolds.heldCardForScheduledService(svc.id);
           if (liveHold && issuedInvoiceCloseout && ['paid', 'prepaid'].includes(String(invoice.status))) {
             const release = await CardHolds.releaseCardHold({ scheduledServiceId: svc.id, reason: 'issued_invoice_settled' });
             logger.info(`[dispatch] issued-invoice closeout: settled invoice ${invoice.id} — card hold ${liveHold.id} ${release.released ? 'released' : 'not released (parked or moved)'}`);
-          } else if (liveHold) {
-            logger.warn(`[dispatch] backfill completion: card-hold charge skipped for visit ${svc.id} — hold left held for operator review`);
-            await require('../services/notification-service').notifyAdmin(
-              'billing',
-              'Card hold not charged — backfilled completion',
-              'A stale visit was closed out as a backdated backfill, so its saved-card hold was NOT charged. Review the visit and charge or release the hold manually.',
-              {
-                link: liveHold.customer_id ? `/admin/customers?customerId=${liveHold.customer_id}` : '/admin/dispatch',
-                metadata: { scheduledServiceId: svc.id, invoiceId: invoice.id, holdId: liveHold.id, source: 'backfill_completion' },
-              },
-            );
-          }
+          } else if (liveHold) await notifyBackfillHeldCard(svc, invoice, liveHold);
         } catch (e) { logger.warn(`[dispatch] backfill card-hold review alert failed: ${e.message}`); }
       } else try {
         const CardHolds = require('../services/estimate-card-holds');
         const holdCharge = await CardHolds.chargeCardHoldOnCompletion({ scheduledServiceId: svc.id, invoiceId: invoice.id });
-        // covered_by_credit means the charge call found the invoice already
-        // settled by account credit (marked prepaid, hold released) — treat it
-        // the same as a paid completion so we don't send a pay-link SMS.
-        if (holdCharge?.charged || holdCharge?.reason === 'covered_by_credit') {
-          alreadyPaid = true;
-          invoiceCreated = false;
-          const fresh = await db('invoices').where({ id: invoice.id }).first('status', 'paid_at');
-          if (fresh) invoice = { ...invoice, ...fresh };
-        } else if (holdCharge?.reason === 'charge_in_progress') {
-          // Keep the hold and completion fallbacks retryable. Every card rail
-          // now checks the durable attempt fence server-side, so it cannot mint
-          // a second PI while the owner is active; if that owner declines, the
-          // existing pay link/mobile action works without another delivery job.
-          logger.info(`[admin-dispatch] completion fallback retained while saved-card claim is active for invoice ${invoice.id}`);
-        }
+        const settledInv = await applyCardHoldChargeOutcome(invoice, holdCharge);
+        if (settledInv) { alreadyPaid = true; invoiceCreated = false; invoice = settledInv; }
       } catch (e) { logger.error(`[admin-dispatch] completion card-hold charge failed: ${e.message}`); }
     }
 
@@ -15116,7 +15123,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // collection path when no SMS actually goes out (no phone / already handled).
     // includePayLink is an SMS-only concern and is applied to
     // allowCompletionInvoiceLink below instead.
-    const suppressCompletionInvoiceLink = !!invoiceAlreadySent;
+    const { suppressCompletionInvoiceLink, effectiveIncludePayLink } = resolveSkipCompletionLinkFlags({ invoiceAlreadySent, committedCardChargeSkip, resumingCommittedCompletion, includePayLinkPosted, includePayLink });
     const recordStructuredNotes = parseJsonObject(record.structured_notes);
     const completionSmsAttemptedAt = recordStructuredNotes.completionSmsAttemptedAt
       ? new Date(recordStructuredNotes.completionSmsAttemptedAt).getTime()
@@ -15441,7 +15448,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       return duesCoverageSettledMemo;
     };
     const completionPayLinkAllowedSansHold = () => !suppressCompletionInvoiceLink
-      && includePayLink !== false
+      && effectiveIncludePayLink !== false
       // ADMIN-BUG-R13: the covered base needs no link, the add-ons bill does.
       && coveredVisitCollectible
       && !alreadyPaid

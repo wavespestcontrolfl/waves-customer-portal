@@ -38910,7 +38910,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/MobilePaymentSheet.jsx",
-        "line": 73,
+        "line": 225,
         "handler": "handleSendInvoice"
       },
       "operation": {
@@ -38920,10 +38920,10 @@
       },
       "baselineFingerprint": "GEfYjkUtqLCewkGz7hFe48tiOrNUiopv5B23_q6lQ6Q",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "NUjVvK50EEph_yIMzyNvQDfWdX9jQOZktz_DWsFFJqQ",
+      "reviewedFingerprint": "pjg71wqIpfr1u7JI0oxzO6q-g7WIGc0xHg_nE6e4el0",
       "exception": {
-        "review": "Invoice first-delivery pay-link protection lane, PR #4633; server/tests/admin-invoices-delivery-guards.test.js and client/src/components/schedule/MobilePaymentSheet.test.jsx cover the new request contract",
-        "reason": "The mobile checkout Invoice tender's send POST now states firstDelivery: true instead of an empty body — the same endpoint, method and admin auth guard; no internal legacy no-body request shape survives (AGENTS.md). The added flag lets claimInvoiceForSend refuse an already-delivered/parked row atomically instead of re-texting a pay link. Intelligence Bar capability parity remains unsupported/unverified."
+        "review": "Invoice first-delivery pay-link protection lane (PR #4633) + closeout saved-card skip lane (PR #9716, owner 2026-12-19); server/tests/admin-invoices-delivery-guards.test.js, server/tests/closeout-card-skip.test.js, and client/src/components/schedule/MobilePaymentSheet.test.jsx cover the request contract",
+        "reason": "The mobile checkout Invoice tender's send POST states firstDelivery: true and checkoutSendInvoice: true — same endpoint, method, and admin auth guard. firstDelivery prevents duplicate pay-link texts; checkoutSendInvoice persists the dark-gated (GATE_CLOSEOUT_SKIP_CARD_CHARGE) saved-card auto-charge skip only for Checkout -> Send Invoice (never ordinary office sends) and refuses visits with active card holds. Intelligence Bar capability parity remains unsupported/unverified."
       }
     },
     {
