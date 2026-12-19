@@ -86,7 +86,7 @@ export function ReadOnlyAlertVisitSheet({ target, isAdminRole, loading, feedErro
   );
 }
 
-export function useTrackingFeedState(alertVisitId, detailService) {
+export function useTrackingFeedState(alertVisitId, detailService, refreshSchedule = null) {
   const [trackingFeed, setTrackingFeed] = useState({ notices: [], dismiss: null, loaded: false, error: false, refresh: null });
   const [alertFeedPending, setAlertFeedPending] = useState(false);
   const [pinnedAlertService, setPinnedAlertService] = useState(null);
@@ -94,11 +94,15 @@ export function useTrackingFeedState(alertVisitId, detailService) {
   detailRef.current = detailService;
   const refreshRef = useRef(null);
   refreshRef.current = trackingFeed.refresh;
+  const scheduleRef = useRef(null);
+  scheduleRef.current = refreshSchedule;
   useEffect(() => {
     if (!alertVisitId || !refreshRef.current) return undefined;
     let active = true;
     setAlertFeedPending(true);
-    Promise.resolve(refreshRef.current()).finally(() => { if (active) setAlertFeedPending(false); });
+    const jobs = [Promise.resolve(refreshRef.current())];
+    if (scheduleRef.current) jobs.push(Promise.resolve(scheduleRef.current()));
+    Promise.allSettled(jobs).finally(() => { if (active) setAlertFeedPending(false); });
     return () => { active = false; };
   }, [alertVisitId]);
   const handleActiveFlowChange = useCallback((open, svc) => {

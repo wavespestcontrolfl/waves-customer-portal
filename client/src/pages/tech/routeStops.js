@@ -411,30 +411,35 @@ function staleReasonLabel(stop, service, { routeLive, pending, hasNotice, feedLi
   return 'This arrival alert no longer matches the current schedule slot.';
 }
 
+function staleAlertResult(found, notice, state) {
+  const stop = found ? found.stop : null;
+  const service = found ? found.service : null;
+  return {
+    status: 'stale',
+    stop,
+    service,
+    notice,
+    isStoredVisitGroup: found ? isStoredVisitGroupService(stop, service) : false,
+    reasonLabel: staleReasonLabel(stop, service, { ...state, hasNotice: Boolean(notice) }),
+  };
+}
+
 export function resolveAlertVisitTarget(visitId, { stops, notices = [], todayET, routeLive = true, pending = false, feedLive = true, feedError = false } = {}) {
   const found = findStopMember(stops, visitId);
   const notice = findTrackingNoticeForVisit(notices, visitId);
+  const state = { routeLive, pending, feedLive, feedError };
+  if (!routeLive || !feedLive) return staleAlertResult(found, notice, state);
   if (!found) return { status: 'missing', visitId: String(visitId || ''), notice };
-  const isStoredVisitGroup = isStoredVisitGroupService(found.stop, found.service);
   // Require a verified live tracking notice validated against the promised window (never act on stale/cached notices).
-  const live = feedLive && notice ? resolveTrackingStop(notice, { stops, todayET, routeLive, pending }) : null;
-  if (!live) {
-    return {
-      status: 'stale',
-      stop: found.stop,
-      service: found.service,
-      notice,
-      isStoredVisitGroup,
-      reasonLabel: staleReasonLabel(found.stop, found.service, { routeLive, pending, hasNotice: Boolean(notice), feedLive, feedError }),
-    };
-  }
+  const live = notice ? resolveTrackingStop(notice, { stops, todayET, routeLive, pending }) : null;
+  if (!live) return staleAlertResult(found, notice, state);
   return {
     status: 'ready',
     stop: live.stop,
     service: live.service,
     notice,
     canEnRoute: live.canEnRoute,
-    isStoredVisitGroup,
+    isStoredVisitGroup: isStoredVisitGroupService(found.stop, found.service),
   };
 }
 

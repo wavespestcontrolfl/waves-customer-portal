@@ -1061,7 +1061,7 @@ export default function TechHomePage({ section = 'today' }) {
   // A Reply sending from a Today text card (TechNoticeFeed) holds navigation the same way.
   const [noticeReplySending, setNoticeReplySending] = useState(false);
   const [callBridgeBusy, setCallBridgeBusy] = useState(false);
-  const { trackingFeed, setTrackingFeed, alertFeedPending, pinnedAlertService, handleActiveFlowChange, clearPinnedAlert } = useTrackingFeedState(alertVisitId, detailService);
+  const { trackingFeed, setTrackingFeed, alertFeedPending, pinnedAlertService, handleActiveFlowChange, clearPinnedAlert } = useTrackingFeedState(alertVisitId, detailService, fetchSchedule);
   const callBridge = useWavesBridgeCall({ techLine, request: techRequest, onBusyChange: setCallBridgeBusy });
   const todayET = etDateString();
   const routeLive = !loading && !scheduleError && !routeNotice;
@@ -1693,7 +1693,7 @@ export default function TechHomePage({ section = 'today' }) {
           target={alertTarget}
           isAdminRole={isAdminRole}
           loading={loading || alertFeedPending || (!trackingFeed.loaded && !trackingFeed.error)}
-          feedError={trackingFeed.error}
+          feedError={trackingFeed.error || Boolean(scheduleError)}
           onClose={closeAlertVisit}
           onRetry={() => { fetchSchedule(); trackingFeed.refresh?.(); }}
           onDismissNotice={trackingFeed.dismiss}

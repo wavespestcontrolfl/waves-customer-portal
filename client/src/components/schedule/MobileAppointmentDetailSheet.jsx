@@ -566,7 +566,7 @@ export default function MobileAppointmentDetailSheet({
     : 'Complete project';
 
   const noteDirty = notesEditable && (service?.notes || '') !== note;
-  const activeFlowOpen = nestedOverlayOpen || confirmingCancel || Boolean(actionBusy) || savingNote || noteDirty;
+  const activeFlowOpen = nestedOverlayOpen || Boolean(actionBusy) || savingNote || noteDirty;
   useLayoutEffect(() => {
     onActiveFlowChange?.(activeFlowOpen, service);
   }, [activeFlowOpen, service, onActiveFlowChange]);

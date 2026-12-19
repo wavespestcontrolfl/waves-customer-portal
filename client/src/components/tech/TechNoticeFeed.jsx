@@ -159,6 +159,7 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
   const [active, setActive] = useState([]);
   const [feedLoaded, setFeedLoaded] = useState(false);
   const [feedError, setFeedError] = useState(false);
+  const pollSeqRef = useRef(0);
   const seenIds = useRef(new Set());
   // When the tech first saw each card (id → ms). A card with no entry has not
   // been seen and its auto-dismiss clock has not started.
@@ -192,8 +193,10 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
   }, []);
 
   const poll = useCallback(async () => {
+    const seq = ++pollSeqRef.current;
     try {
       const { notifications = [] } = await apiGet('/api/tech/notifications');
+      if (seq !== pollSeqRef.current) return;
       const fresh = notifications.filter((n) => !seenIds.current.has(n.id));
       fresh.forEach((n) => seenIds.current.add(n.id));
       // The server feed is the source of truth for what is still open: a
@@ -229,6 +232,7 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
       setFeedError(false);
       setFeedLoaded(true);
     } catch {
+      if (seq !== pollSeqRef.current) return;
       // network hiccups are fine; next poll will retry — keep feedLoaded false until a read succeeds
       setFeedError(true);
     }

@@ -31,6 +31,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import useIsMobile from "../hooks/useIsMobile";
+import useDictationPending from "../hooks/dictationPending";
 import { refetchFlags, useFeatureFlag } from "../hooks/useFeatureFlag";
 import { trackAdminPageView, markUsageSource } from "../lib/adminUsage";
 import { preloadAdminRouteOnIntent } from "../lib/adminRoutePreload";
@@ -335,6 +336,7 @@ export default function AdminLayoutV2() {
   // Codex P1 on the Today page).
   const fieldLock = useTechNavigationLock();
   const fieldBusy = Boolean(fieldLock?.navigationBusy);
+  const dictationPending = useDictationPending();
   const holdWhileFieldBusy = (event) => {
     if (!fieldBusy) return;
     event.preventDefault();
@@ -408,14 +410,14 @@ export default function AdminLayoutV2() {
   // member is mid-closeout or dictating, hold 1 pending banner instead of
   // dropping the tap or unmounting active work.
   useEffect(() => onInAppAlertTap((path) => {
-    if (fieldBusy || isDictationRecordingActive()) {
+    if (fieldBusy || dictationPending || isDictationRecordingActive()) {
       setPendingAlertPath(path);
       return;
     }
     if (!confirmLeaveIfGuarded()) return;
     setPendingAlertPath(null);
     navigate(mergeAlertTapPath(location, path));
-  }), [navigate, fieldBusy, location]);
+  }), [navigate, fieldBusy, dictationPending, location]);
 
   // Role scoping on deep links: the sidebar/More page hide adminOnly
   // destinations from non-admin roles, but a typed URL bypasses nav.
@@ -625,7 +627,7 @@ export default function AdminLayoutV2() {
             <PendingAlertBanner
               path={pendingAlertPath}
               onOpen={() => {
-                if (fieldBusy || isDictationRecordingActive() || !confirmLeaveIfGuarded()) return;
+                if (fieldBusy || dictationPending || isDictationRecordingActive() || !confirmLeaveIfGuarded()) return;
                 const next = mergeAlertTapPath(location, pendingAlertPath);
                 setPendingAlertPath(null);
                 navigate(next);
