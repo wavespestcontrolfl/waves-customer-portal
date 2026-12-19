@@ -59,10 +59,10 @@ async function countView(id) {
  *   price: { monthly: number, annual: number, setupFee: number|null, pricedAt: string|null } | null, plan: string,
  *   heldUntil: string|null }>}
  */
-async function getHomePage(token, { recordView = false } = {}) {
+async function getHomePage(token, { recordView = false, listKey = LIST_KEY } = {}) {
   if (typeof token !== 'string' || !TOKEN_RE.test(token)) return null;
   const row = await db('mail_prospects')
-    .where({ page_token: token, list_key: LIST_KEY })
+    .where({ page_token: token, list_key: listKey })
     .whereIn('status', LIVE_STATUSES)
     .first('id', 'status', 'address_line1', 'city', 'zip', 'price_status', 'price_annual', 'price_setup_fee', 'priced_at', 'mailed_at', 'mailed_price');
   if (!row) return null;
