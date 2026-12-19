@@ -47,7 +47,9 @@ afterEach(() => {
 
 describe('AreaCapacityLedgerPanel', () => {
   it('renders 15-min promise ledger, technician capacity, and prioritized served areas and switches 7d/14d range', async () => {
-    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => SAMPLE_PAYLOAD }));
+    const fetchMock = vi.fn(async (url) => ({ ok: true, json: async () => ({
+      ...SAMPLE_PAYLOAD, days: String(url).includes('days=14') ? 14 : 7,
+    }) }));
     vi.stubGlobal('fetch', fetchMock);
 
     render(<AreaCapacityLedgerPanel />);
@@ -67,4 +69,21 @@ describe('AreaCapacityLedgerPanel', () => {
     });
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('days=14'))).toBe(true);
   });
+});
+
+it('hides seven-day figures after a failed range change and retries the new range', async () => {
+  const fourteen = { ...SAMPLE_PAYLOAD, days: 14, areaCapacity: { ...SAMPLE_PAYLOAD.areaCapacity, totalOpenStops: 88 } };
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => SAMPLE_PAYLOAD })
+    .mockResolvedValueOnce({ ok: false })
+    .mockResolvedValueOnce({ ok: true, json: async () => fourteen }));
+  render(<AreaCapacityLedgerPanel />);
+  await screen.findByTestId('capacity-summary-totals');
+  fireEvent.click(screen.getByRole('button', { name: '14 days' }));
+  await screen.findByRole('alert');
+  expect(screen.queryByTestId('capacity-summary-totals')).toBeNull();
+  expect(screen.queryByTestId('promise-ledger-rate')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh capacity ledger' }));
+  expect(await screen.findByTestId('capacity-summary-totals')).toHaveTextContent('88 open');
+  expect(fetch.mock.calls.at(-1)[0]).toContain('days=14');
 });

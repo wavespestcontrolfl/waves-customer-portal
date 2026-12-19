@@ -242,3 +242,14 @@ describe("AdminDispatchPage", () => {
     expect(screen.queryByRole("button", { name: "Scorecard" })).not.toBeInTheDocument();
   });
 });
+
+it("drops the enabled scorecard when the current user changes to a technician", async () => {
+  mockAdminFetch.mockResolvedValue({ ok: true, json: async () => ({ enabled: true }) });
+  const view = () => <MemoryRouter initialEntries={["/admin/dispatch?tab=scorecard"]}><AdminDispatchPage /></MemoryRouter>;
+  const { rerender } = render(view());
+  await screen.findByText("Scorecard workspace");
+  localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
+  rerender(view());
+  expect(screen.queryByRole("button", { name: "Scorecard" })).toBeNull();
+  expect(await screen.findByText("Dispatch workspace: board")).toBeInTheDocument();
+});

@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProtocolGlancePanel from "./ProtocolGlancePanel";
@@ -493,5 +493,40 @@ describe("ProtocolGlancePanel", () => {
     const dialog = await screen.findByRole("dialog", { name: "General pest visit Full SOP" });
     expect(dialog.querySelector(".protocol-sop-sheet.tech-field-portal")).not.toBeNull();
     unmount();
+  });
+
+  it("drops old coverage, optional products and SOP labels while the next mix loads", async () => {
+    const base = stubProtocolFetch();
+    vi.stubGlobal("fetch", vi.fn((url, opts) => String(url).includes("lawnSqft=5000")
+      ? new Promise(() => {}) : base(url, opts)));
+    render(<ProtocolGlancePanel initialProgram="st_augustine" initialMonth="Apr" />);
+    await screen.findByRole("checkbox", { name: "Select Synthetic Spot Herbicide" });
+    fireEvent.change(screen.getByLabelText("Treatment area"), { target: { value: "5000" } });
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(document.body.textContent).not.toContain("55,000");
+    expect(screen.getByText("Keep off storm drains.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Full SOP" }));
+    expect(await screen.findByRole("dialog")).not.toHaveTextContent("Synthetic Turf Product");
+  });
+
+  it("keeps the directly selected program when an older search finishes last", async () => {
+    const base = stubProtocolFetch();
+    let finishSearch;
+    vi.stubGlobal("fetch", vi.fn((url, opts) => {
+      if (String(url).includes("program=cockroach") && !finishSearch) {
+        return new Promise((resolve) => { finishSearch = resolve; });
+      }
+      return base(url, opts);
+    }));
+    render(<ProtocolGlancePanel />);
+    await screen.findByRole("heading", { name: "General pest visit" });
+    fireEvent.change(screen.getByLabelText("Search protocols"), { target: { value: "roach" } });
+    expect(finishSearch).toBeTypeOf("function");
+    fireEvent.click(screen.getByRole("button", { name: "Cockroach" }));
+    await screen.findByRole("heading", { name: "German roach cleanout" });
+    await act(async () => {
+      finishSearch({ ok: true, json: async () => ({ program: { ...COCKROACH_PROGRAM, visits: [] } }) });
+    });
+    expect(screen.getByRole("heading", { name: "German roach cleanout" })).toBeInTheDocument();
   });
 });

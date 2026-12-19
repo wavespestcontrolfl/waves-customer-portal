@@ -130,17 +130,16 @@ function DispatchTabContent({ tab, handleOpenCloseout, setOpenCreateHandler }) {
   );
 }
 
-export default function AdminDispatchPage() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const verifiedRole = useOutletContext()?.user?.role || getAdminUser()?.role;
-  const isAdmin = verifiedRole === "admin";
-
+function useScorecardStatus(isAdmin) {
   // GATE_ROUTE_SCORECARD: admin-only, so a technician never fires the
   // request. Off (or the request fails) simply keeps the tab absent —
   // byte-identical to this page before the scorecard existed.
   const [scorecardStatus, setScorecardStatus] = useState("pending");
   useEffect(() => {
-    if (!isAdmin) return undefined;
+    if (!isAdmin) {
+      setScorecardStatus("pending");
+      return undefined;
+    }
     let active = true;
     adminFetch("/admin/route-scorecard/status")
       .then((res) => (res.ok ? res.json() : null))
@@ -148,13 +147,22 @@ export default function AdminDispatchPage() {
       .catch(() => { if (active) setScorecardStatus("off"); });
     return () => { active = false; };
   }, [isAdmin]);
+  return isAdmin ? scorecardStatus : "off";
+}
+
+export default function AdminDispatchPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const verifiedRole = useOutletContext()?.user?.role || getAdminUser()?.role;
+  const isAdmin = verifiedRole === "admin";
+
+  const scorecardStatus = useScorecardStatus(isAdmin);
   const scorecardEnabled = scorecardStatus === "on";
   // A direct ?tab=scorecard load stays unresolved until /status settles
   // (Codex P2): resolving it to Board first would render the wrong
   // workspace and fire an authoritative Board beacon that can flush before
   // the enabled response switches to Scorecard — two page views. Only an
   // admin ever resolves the gate; anyone else falls back as before.
-  const scorecardDeepLinkPending = isAdmin && scorecardStatus === "pending"
+  const scorecardDeepLinkPending = scorecardStatus === "pending"
     && searchParams.get(TAB_KEY) === TABS.SCORECARD;
   const roleTabs = isAdmin ? TAB_LIST : TAB_LIST.filter((t) => !t.adminOnly);
   const tabList = scorecardEnabled ? [...roleTabs, SCORECARD_TAB] : roleTabs;

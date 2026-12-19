@@ -178,6 +178,7 @@ export default function AreaCapacityLedgerPanel() {
       const res = await adminFetch(`/admin/call-capacity-ledger?days=${windowDays}`, { signal: controller.signal });
       if (!res.ok) throw new Error('Could not load capacity and promise ledger.');
       const json = await res.json();
+      if (json?.days !== windowDays) throw new Error('Could not load the selected range.');
       if (reqSeqRef.current === reqId) setData(json);
     } catch (err) {
       if (err?.name === 'AbortError') return;
@@ -192,7 +193,7 @@ export default function AreaCapacityLedgerPanel() {
     return () => { if (abortRef.current) abortRef.current.abort(); };
   }, [days, load]);
 
-  const displayedDays = data?.days || days;
+  const current = data?.days === days && !error ? data : null;
 
   return (
     <UiSurface density="comfortable" className="space-y-5 pb-36 sm:pb-8 text-14 text-ink-primary" data-testid="area-capacity-ledger-panel">
@@ -231,14 +232,14 @@ export default function AreaCapacityLedgerPanel() {
         <div role="alert" className="waves-tint-alert p-3.5 text-14 text-alert-fg">{error}</div>
       )}
 
-      {loading && !data ? (
+      {loading && !current ? (
         <Card role="status" className="p-8 text-center text-14 text-ink-secondary">
           Loading capacity and promise ledger…
         </Card>
       ) : (
         <>
-          <PromiseLedgerSection ledger={data?.promiseLedger} />
-          <AreaCapacitySection capacity={data?.areaCapacity} days={displayedDays} />
+          <PromiseLedgerSection ledger={current?.promiseLedger} />
+          <AreaCapacitySection capacity={current?.areaCapacity} days={days} />
         </>
       )}
     </UiSurface>
