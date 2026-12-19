@@ -34,7 +34,7 @@ function isSameCommunityAsPrevious(stops, stop) {
 }
 
 function StopNavigationAction({ service, sameCommunity }) {
-  if (service.gateGuidance) return <GateNavigationPanel service={service} sameCommunity={Boolean(sameCommunity)} />;
+  if (service.gateGuidance) return <GateNavigationPanel key={service.id} service={service} sameCommunity={Boolean(sameCommunity)} />;
   if (!service.address) return null;
   return <a className="tf-button" href={stopDirectionsHref(service)} target="_blank" rel="noopener noreferrer"><Navigation aria-hidden="true" />Directions</a>;
 }

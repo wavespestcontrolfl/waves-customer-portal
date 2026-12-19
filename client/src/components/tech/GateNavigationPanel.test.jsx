@@ -12,7 +12,7 @@ import GateNavigationPanel from './GateNavigationPanel';
 const GATED_SERVICE = {
   id: 'visit-1',
   address: '4100 Synthetic Cove Way, Bradenton, FL 34211',
-  accessCode: '1234',
+  propertyAlerts: [{ type: 'gate', text: 'Main Gate: 1234 (neighborhood)' }],
   gateGuidance: {
     neighborhoodId: 'nb-1',
     entryGate: {
@@ -99,5 +99,70 @@ describe('GateNavigationPanel', () => {
     delete window.SpeechSynthesisUtterance;
     render(<GateNavigationPanel service={GATED_SERVICE} />);
     expect(screen.queryByRole('button', { name: 'Read gate brief' })).toBeNull();
+  });
+
+  it('preserves legacy gateWaypoint when gateGuidance has no entryGate and retains gateId on verified_here without GPS', async () => {
+    mockAdminFetch.mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ id: 'obs-2', status: 'verified' }) });
+    const legacySvc = {
+      id: 'visit-2',
+      address: '200 Synthetic Way, Bradenton, FL',
+      gateWaypoint: { lat: 27.44, lng: -82.42 },
+      gateGuidance: { neighborhoodId: 'nb-2', entryGate: null, exitGate: null, hasRestrictedExit: true, insideTrack: [] },
+    };
+    render(<GateNavigationPanel service={legacySvc} />);
+    expect(screen.getByRole('link', { name: 'Drive to house' }))
+      .toHaveAttribute('href', 'https://www.google.com/maps/dir/?api=1&destination=200%20Synthetic%20Way%2C%20Bradenton%2C%20FL&waypoints=27.44%2C-82.42&travelmode=driving');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Report gate issue' }));
+    fireEvent.change(screen.getByLabelText('Gate issue type'), { target: { value: 'verified_here' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
+    expect(await screen.findByText(/first to pin this open gate/i)).toBeInTheDocument();
+    expect(mockAdminFetch).not.toHaveBeenCalled();
+
+    cleanup();
+    render(<GateNavigationPanel service={GATED_SERVICE} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Report gate issue' }));
+    fireEvent.change(screen.getByLabelText('Gate issue type'), { target: { value: 'verified_here' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
+    await waitFor(() => {
+      expect(mockAdminFetch).toHaveBeenCalledWith(
+        '/admin/community-gates/visits/visit-1/report',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ outcome: 'verified_here', direction: 'report', gateId: 'g-entry' }),
+        }),
+      );
+    });
+  });
+
+  it('downsamples >500 recorded GPS points and resets recording when visit changes', async () => {
+    let watchCb = null;
+    const clearWatch = vi.fn();
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        watchPosition: vi.fn((cb) => { watchCb = cb; return 42; }),
+        clearWatch,
+      },
+    });
+    mockAdminFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ pointCount: 40 }) });
+
+    const noTrackSvc = { ...GATED_SERVICE, gateGuidance: { ...GATED_SERVICE.gateGuidance, insideTrack: [] } };
+    const { rerender } = render(<GateNavigationPanel service={noTrackSvc} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Record inside path' }));
+    for (let i = 0; i < 520; i += 1) watchCb({ coords: { latitude: 27.45 + i * 0.00001, longitude: -82.41 } });
+    fireEvent.click(screen.getByRole('button', { name: /Save inside path/i }));
+
+    await waitFor(() => {
+      const call = mockAdminFetch.mock.calls.find(([p]) => p.endsWith('/track'));
+      expect(call).toBeTruthy();
+      expect(JSON.parse(call[1].body).points.length).toBeLessThanOrEqual(450);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Record inside path' }));
+    watchCb({ coords: { latitude: 27.45, longitude: -82.41 } });
+    rerender(<GateNavigationPanel service={{ ...noTrackSvc, id: 'visit-99' }} />);
+    expect(clearWatch).toHaveBeenCalledWith(42);
+    expect(screen.getByRole('button', { name: 'Record inside path' })).toBeInTheDocument();
   });
 });

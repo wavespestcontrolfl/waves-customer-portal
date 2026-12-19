@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Navigation, Volume2 } from 'lucide-react';
 import { adminFetch } from '../../lib/adminFetch';
-import { gateFirstDirectionsHref, plainAddressDirectionsHref } from '../../lib/directionsHref';
+import { directionsHref, gateFirstDirectionsHref, plainAddressDirectionsHref } from '../../lib/directionsHref';
+import { accessLinesOf } from '../../lib/schedule-access';
 import InsideTrackSvg from './InsideTrackSvg';
 
 const ACCESS_LABELS = {
@@ -45,11 +46,19 @@ function exitBriefParts(exitGate, hasRestrictedExit) {
   return hasRestrictedExit ? ['Watch for restricted exits when leaving.'] : [];
 }
 
+function spokenCodeParts(service) {
+  const line = accessLinesOf(service).find((l) => !l.reportedWrong && l.kind === 'neighborhood_gate');
+  if (!line) return [];
+  const spoken = line.codeLike ? line.value.split('').join(' ') : line.value;
+  return [`${line.label}: ${spoken}.`];
+}
+
 function buildGateBriefText(service, guidance, sameCommunity) {
-  const parts = entryBriefParts(guidance?.entryGate, sameCommunity);
-  const code = String(service?.accessCode || service?.gateCode || '').trim();
-  if (code) parts.push(`Gate code: ${code.split('').join(' ')}.`);
-  return [...parts, ...exitBriefParts(guidance?.exitGate, guidance?.hasRestrictedExit)].join(' ');
+  return [
+    ...entryBriefParts(guidance?.entryGate, sameCommunity),
+    ...spokenCodeParts(service),
+    ...exitBriefParts(guidance?.exitGate, guidance?.hasRestrictedExit),
+  ].join(' ');
 }
 
 function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
@@ -73,10 +82,13 @@ function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
 
   const submit = async (ev) => {
     ev.preventDefault();
+    if (outcome === 'verified_here' && !coords && !gateId) {
+      setError('Tap "Use my parked GPS" first to pin this open gate.'); return;
+    }
     setBusy(true); setError('');
     try {
       const payload = { outcome, direction: 'report', note: note.trim() || undefined };
-      if (gateId && outcome !== 'verified_here') payload.gateId = gateId;
+      if (gateId && (outcome !== 'verified_here' || !coords)) payload.gateId = gateId;
       if (coords) { payload.lat = coords.lat; payload.lng = coords.lng; }
       const res = await adminFetch(`/admin/community-gates/visits/${visitId}/report`, {
         method: 'POST', body: JSON.stringify(payload),
@@ -117,6 +129,14 @@ function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
   );
 }
 
+function downsamplePoints(points, maxPoints = 450) {
+  if (points.length <= maxPoints) return points;
+  const out = [];
+  const step = (points.length - 1) / (maxPoints - 1);
+  for (let i = 0; i < maxPoints; i += 1) out.push(points[Math.round(i * step)]);
+  return out;
+}
+
 function useActiveTrackRecorder(visitId, entryGateId, exitGateId, onNotice) {
   const [recording, setRecording] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -131,7 +151,10 @@ function useActiveTrackRecorder(visitId, entryGateId, exitGateId, onNotice) {
     }
     watchRef.current = null;
   };
-  useEffect(() => () => stopWatch(), []);
+  useEffect(() => {
+    stopWatch(); setRecording(false); pointsRef.current = []; setCount(0); setError('');
+    return () => stopWatch();
+  }, [visitId, entryGateId]);
 
   const start = () => {
     if (typeof navigator === 'undefined' || typeof navigator.geolocation?.watchPosition !== 'function') {
@@ -152,7 +175,7 @@ function useActiveTrackRecorder(visitId, entryGateId, exitGateId, onNotice) {
     try {
       const res = await adminFetch(`/admin/community-gates/visits/${visitId}/track`, {
         method: 'POST',
-        body: JSON.stringify({ entryGateId, exitGateId: exitGateId || null, points: pointsRef.current }),
+        body: JSON.stringify({ entryGateId, exitGateId: exitGateId || null, points: downsamplePoints(pointsRef.current) }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
@@ -261,6 +284,8 @@ function parseGuidance(service, sameCommunity) {
   const g = s.gateGuidance;
   const entry = g ? g.entryGate : null;
   const exit = g ? g.exitGate : null;
+  const entryHref = sameCommunity ? null : gateFirstDirectionsHref(entry);
+  const fallbackHref = entryHref || sameCommunity ? plainAddressDirectionsHref(s.address) : directionsHref(s.address, s.gateWaypoint);
   return {
     visible: Boolean(g || sameCommunity),
     visitId: s.id,
@@ -269,8 +294,8 @@ function parseGuidance(service, sameCommunity) {
     entryGateId: entry ? entry.id : null,
     exitGateId: exit ? exit.id : null,
     entryLabel: entry ? entry.label : 'Visitor gate',
-    entryHref: sameCommunity ? null : gateFirstDirectionsHref(entry),
-    houseHref: s.address ? plainAddressDirectionsHref(s.address) : null,
+    entryHref,
+    houseHref: s.address ? fallbackHref : null,
     track: g ? parseTrack(g.insideTrack) : null,
     hasRestrictedExit: Boolean(g && g.hasRestrictedExit),
     briefText: buildGateBriefText(s, g, sameCommunity),
