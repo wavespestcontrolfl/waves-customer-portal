@@ -343,7 +343,7 @@ describe('tech-snap-id — analyzeSnapId service', () => {
       },
     ];
 
-    expect(Object.keys(SNAP_ID_MODES)).toEqual(['auto', 'pest', 'weed_lawn', 'label', 'gate_code']);
+    expect(Object.keys(SNAP_ID_MODES)).toEqual(['auto', 'pest', 'weed_lawn', 'label', 'epa_jug', 'gate_code']);
 
     for (const sample of modePayloads) {
       dispatchWithFallback.mockResolvedValueOnce({

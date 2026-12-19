@@ -11,6 +11,7 @@
  */
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
+const { evaluateEpaJugMatch } = require('./epa-jug-guard');
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 // 4 MB decoded is at most ceil(4 MB / 3) * 4 = 5,592,408 base64 chars.
@@ -65,6 +66,11 @@ const SNAP_ID_MODE_LIST = Object.freeze([
     description: 'Chemical / product label or EPA registration reader',
   }),
   Object.freeze({
+    id: 'epa_jug',
+    label: 'Check Jug',
+    description: 'Check chemical jug EPA number against yard turf and service protocol before mixing',
+  }),
+  Object.freeze({
     id: 'gate_code',
     label: 'Gate Code',
     description: 'Gate keypad, lockbox, or access sign reader (read-only)',
@@ -80,6 +86,7 @@ const MODE_GUIDANCE = Object.freeze({
   pest: 'Focus on identifying the pest, insect, spider, rodent sign, or termite/WDO sign. Set category to "pest" unless the photo clearly shows something else.',
   weed_lawn: 'Focus on identifying the turf weed, lawn disease/insect damage, grass type, or tree/shrub/palm issue in Southwest Florida. Set category to "weed_lawn" unless clearly unrelated.',
   label: 'Read the visible chemical or product label carefully. Put the product name, EPA Registration Number, active ingredient(s), signal word, and any clearly printed mix rates into extractedText. Never guess illegible text. Set category to "label".',
+  epa_jug: 'Read the physical chemical jug label before mixing. Put the exact product name, EPA Registration Number, active ingredient(s), and turf/site restrictions into extractedText. Never invent rates or numbers. Set category to "label".',
   gate_code: 'Read only the visible gate keypad numbers, lockbox digits, or posted access sign text into extractedText for one-tap copy. Set category to "gate_code" and protocolKey to null. Never invent digits.',
 });
 
@@ -519,7 +526,23 @@ function normalizeSnapResult(raw, mode) {
   };
 }
 
-async function analyzeSnapId({ image, mode: rawMode = 'auto', note: rawNote = '' } = {}) {
+function attachJugGuardIfNeeded(result, mode, serviceType, grassType) {
+  if (mode !== 'epa_jug' && result.category !== 'label') return;
+  result.jugGuard = evaluateEpaJugMatch({
+    extractedText: result.extractedText,
+    productName: result.name,
+    serviceType,
+    grassType,
+    protocols: loadProtocols(),
+  });
+  if (result.jugGuard.warnings.length) {
+    const existing = new Set(result.safetyNotes);
+    result.safetyNotes = [...result.jugGuard.warnings.filter((w) => !existing.has(w)), ...result.safetyNotes].slice(0, 6);
+  }
+  if (result.jugGuard.status === 'mismatch') result.needsConfirmation = true;
+}
+
+async function analyzeSnapId({ image, mode: rawMode = 'auto', note: rawNote = '', serviceType = '', grassType = '' } = {}) {
   const mode = normalizeMode(rawMode);
   if (!mode) {
     return { ok: false, status: 400, error: 'Unsupported Snap-to-ID mode.' };
@@ -556,9 +579,11 @@ async function analyzeSnapId({ image, mode: rawMode = 'auto', note: rawNote = ''
     };
   }
 
+  const result = normalizeSnapResult(dispatched.json, mode);
+  attachJugGuardIfNeeded(result, mode, serviceType, grassType);
   return {
     ok: true,
-    result: normalizeSnapResult(dispatched.json, mode),
+    result,
     meta: {
       provider: dispatched.provider || null,
       fallbackUsed: Boolean(dispatched.fallbackUsed),
