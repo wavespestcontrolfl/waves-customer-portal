@@ -43,6 +43,7 @@ function makeQuery(rawTable) {
     whereIn(col, vals) { const s = new Set(vals.map(String)); rows = rows.filter((r) => s.has(String(r[stripAlias(col)]))); return q; },
     distinct() { return q; },
     orderBy() { return q; },
+    offset(n) { rows = rows.slice(n); return q; },
     limit(n) { rows = rows.slice(0, n); return q; },
     columnInfo: async () => ({ service_address_line1: {}, service_address_line2: {}, service_address_city: {}, service_address_zip: {}, property_id: {}, source_estimate_id: {} }),
     select() { return q; },
@@ -192,5 +193,94 @@ describe('get_lawn_stop_context', () => {
       { techId: 't-1', technician: true, forTech: true, resolveAuthorizedCustomer: async () => ({ id: CUST_ID }), isMlUnit: () => false },
     );
     expect(revoked).toEqual({ error: 'Customer not found' });
+  });
+
+  test('multi-home customer without a visit today or service_id withholds primary turf, irrigation, history, and blackout location', async () => {
+    mockState.customer_properties.push({ id: PROP_B, customer_id: CUST_ID, active: true, is_primary: false, address_line1: '200 Pine Ave', city: 'North Port', zip: '34286' });
+    const out = await getLawnStopContext(
+      { customer_id: CUST_ID, product_query: 'Celsius' },
+      {
+        techId: 't-1', technician: true, forTech: true,
+        resolveAuthorizedCustomer: async () => ({ id: CUST_ID, first_name: 'Pat', last_name: 'Sample', address_line1: '100 Oak St', city: 'Bradenton', zip: '34202' }),
+        isMlUnit: () => false,
+      },
+    );
+    expect(out.property_scope_required).toBe(true);
+    expect(out.turf_profile).toBeNull();
+    expect(out.irrigation).toBeNull();
+    expect(out.recent_lawn_visits).toEqual([]);
+    expect(out.last_matching_application.found).toBe(false);
+    expect(out.fertilizer_blackout.active).toBeNull();
+    expect(out.fertilizer_blackout.jurisdiction).toBe('Unknown jurisdiction');
+  });
+
+  test('unstamped secondary visits via property_id or source_estimate_id resolve secondary North Port blackout instead of primary Bradenton', async () => {
+    jest.useFakeTimers({ now: new Date('2026-04-15T15:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      const EST_NP = '00000000-0000-4000-8000-00000000e001';
+      const SVC_NP_PROP = '00000000-0000-4000-8000-000000005011';
+      const SVC_NP_EST = '00000000-0000-4000-8000-000000005012';
+      const SVC_BROKEN = '00000000-0000-4000-8000-000000005013';
+      mockState.customer_properties.push({ id: PROP_B, customer_id: CUST_ID, active: true, is_primary: false, address_line1: '200 Pine Ave', city: 'North Port', zip: '34286' });
+      mockState.estimates = [{ id: EST_NP, address: '300 Sumter Blvd, North Port, FL 34287' }];
+      mockState.scheduled_services.push(
+        { id: SVC_NP_PROP, customer_id: CUST_ID, technician_id: 't-1', status: 'confirmed', scheduled_date: '2026-04-15', property_id: PROP_B },
+        { id: SVC_NP_EST, customer_id: CUST_ID, technician_id: 't-1', status: 'confirmed', scheduled_date: '2026-04-15', source_estimate_id: EST_NP },
+        { id: SVC_BROKEN, customer_id: CUST_ID, technician_id: 't-1', status: 'confirmed', scheduled_date: '2026-04-15', property_id: '00000000-0000-4000-8000-00000000dead' },
+      );
+      mockReadEffectivePreferences.mockResolvedValue({ prefs: null, isSecondary: true, inherited: true, explicitOverrides: null, propertyId: PROP_B });
+      const opts = {
+        techId: 't-1', technician: true, forTech: true,
+        resolveAuthorizedCustomer: async () => ({ id: CUST_ID, first_name: 'Pat', last_name: 'Sample', address_line1: '100 Oak St', city: 'Bradenton', zip: '34202' }),
+        isMlUnit: () => false,
+      };
+      const byProp = await getLawnStopContext({ customer_id: CUST_ID, service_id: SVC_NP_PROP }, opts);
+      expect(byProp.fertilizer_blackout).toEqual(expect.objectContaining({ active: true, jurisdiction: 'City of North Port' }));
+
+      const byEst = await getLawnStopContext({ customer_id: CUST_ID, service_id: SVC_NP_EST }, opts);
+      expect(byEst.fertilizer_blackout).toEqual(expect.objectContaining({ active: true, jurisdiction: 'City of North Port' }));
+
+      const broken = await getLawnStopContext({ customer_id: CUST_ID, service_id: SVC_BROKEN }, opts);
+      expect(broken.fertilizer_blackout.active).toBeNull();
+      expect(broken.fertilizer_blackout.jurisdiction).toBe('Unknown jurisdiction');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('pages past other-property records so 105+ primary visits do not hide secondary Celsius history', async () => {
+    mockState.customer_properties.push({ id: PROP_B, customer_id: CUST_ID, active: true, is_primary: false, address_line1: '200 Pine Ave', city: 'North Port', zip: '34286' });
+    mockState.scheduled_services = [];
+    mockState.service_records = [];
+    mockState.service_products = [];
+    for (let i = 0; i < 105; i += 1) {
+      const sid = `svc-a-${i}`;
+      const rid = `sr-a-${i}`;
+      mockState.scheduled_services.push({ id: sid, customer_id: CUST_ID, technician_id: 't-1', status: 'completed', scheduled_date: '2026-06-01', property_id: PROP_A });
+      mockState.service_records.push({ id: rid, customer_id: CUST_ID, scheduled_service_id: sid, status: 'completed', service_date: new Date('2026-06-01T00:00:00Z'), service_type: 'Quarterly Pest Control', technician_id: 't-1' });
+    }
+    mockState.scheduled_services.push(
+      { id: SVC_B, customer_id: CUST_ID, technician_id: 't-1', status: 'confirmed', scheduled_date: '2026-07-15', property_id: PROP_B },
+      { id: 'svc-b-old', customer_id: CUST_ID, technician_id: 't-1', status: 'completed', scheduled_date: '2026-03-10', property_id: PROP_B },
+    );
+    mockState.service_records.push({
+      id: 'sr-b-old', customer_id: CUST_ID, scheduled_service_id: 'svc-b-old', status: 'completed',
+      service_date: new Date('2026-03-10T00:00:00Z'), service_type: 'Bi-Monthly Lawn Care Service', technician_id: 't-1',
+    });
+    mockState.service_products.push({
+      service_record_id: 'sr-b-old', product_name: 'Celsius WG', product_category: 'herbicide', application_rate: 8, rate_unit: 'oz/acre', total_amount: 0.4, amount_unit: 'oz',
+    });
+    mockReadEffectivePreferences.mockResolvedValueOnce({ prefs: null, isSecondary: true, inherited: true, explicitOverrides: null, propertyId: PROP_B });
+
+    const out = await getLawnStopContext(
+      { customer_id: CUST_ID, service_id: SVC_B, product_query: 'Celsius' },
+      {
+        techId: 't-1', technician: true, forTech: true,
+        resolveAuthorizedCustomer: async () => ({ id: CUST_ID, first_name: 'Pat', last_name: 'Sample', address_line1: '100 Oak St', city: 'Bradenton', zip: '34202' }),
+        isMlUnit: () => false,
+      },
+    );
+    expect(out.last_matching_application).toEqual(expect.objectContaining({ found: true, date: '2026-03-10' }));
+    expect(out.recent_lawn_visits).toHaveLength(1);
   });
 });

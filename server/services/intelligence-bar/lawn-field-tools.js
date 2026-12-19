@@ -13,12 +13,14 @@ const { etDateString } = require('../../utils/datetime-et');
 const { loadServiceRecordFacts, SERVICE_RECORD_COLUMNS } = require('./service-record-facts');
 const applicationLimits = require('../application-limits');
 const PropertyPrefsStore = require('../property-preferences-store');
-const { effectiveServiceAddress } = require('../stamped-address');
 const { isVisitLiveForTechAccess, collectStoredAccessCodes, redactFreeTextAccessCodes } = require('../technician-visit-scope');
 const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('../service-report/visit-property-scope');
 const linkage = require('../estimate-property-linkage');
 
 const DEAD_STATUSES = ['cancelled', 'canceled', 'rescheduled', 'skipped', 'no_show'];
+const HISTORY_LIMIT = 25;
+const HISTORY_PAGE_SIZE = 100;
+const HISTORY_MAX_SCAN = 2000;
 const TURF_RISK_FLAGS = [
   ['known_chinch_history', 'chinch_history'],
   ['known_disease_history', 'disease_history'],
@@ -38,15 +40,18 @@ function parseJsonArray(val) {
 
 function fertilizerBlackoutAdvisory(turf, addr, todayDate) {
   const t = turf || {};
-  const location = { city: t.municipality || addr.city || null, zip: addr.zip || null };
+  const loc = addr || {};
+  const location = { city: t.municipality || loc.city || null, zip: loc.zip || null };
   const jurisdictions = applicationLimits.getJurisdictions(location);
   const northPort = t.ordinance_zone === 'north_port' || jurisdictions.includes('north_port');
   const countyKey = jurisdictions.find((j) => j !== 'north_port') || (t.ordinance_zone && t.ordinance_zone !== 'unknown' ? `${t.ordinance_zone}_county` : null);
   if (northPort) {
     return { active: applicationLimits.isInBlackout(todayDate, 'north_port', location), jurisdiction: 'City of North Port', window: 'April 1–September 30 (N+P turf blackout)' };
   }
-  const active = countyKey ? applicationLimits.isInBlackout(todayDate, countyKey, location) : false;
-  return { active, jurisdiction: countyKey ? countyKey.replace(/_/g, ' ') : (t.county || 'Unknown jurisdiction'), window: 'June 1–September 30 (N+P blackout)' };
+  if (countyKey) {
+    return { active: applicationLimits.isInBlackout(todayDate, countyKey, location), jurisdiction: countyKey.replace(/_/g, ' '), window: 'June 1–September 30 (N+P blackout)' };
+  }
+  return { active: null, jurisdiction: 'Unknown jurisdiction', window: 'Unknown — verify property city or ZIP before applying nitrogen or phosphorus fertilizer.' };
 }
 
 function daysBetweenDates(earlierDate, todayStr) {
@@ -121,7 +126,8 @@ async function resolveVisitForLawnContext(customer, input, techId, technician, t
   } else {
     const q = db('scheduled_services').where({ customer_id: customer.id, scheduled_date: todayStr }).whereNotIn('status', DEAD_STATUSES);
     if (techId) q.where('technician_id', techId);
-    visit = (await q.first()) || null;
+    const todays = await q.select();
+    visit = Array.isArray(todays) && todays.length === 1 ? todays[0] : null;
   }
   if (technician && visit && input.service_id) {
     const live = await isVisitLiveForTechAccess(db, { visitId: visit.id, techId, customerId: customer.id, today: todayStr, visit });
@@ -132,32 +138,60 @@ async function resolveVisitForLawnContext(customer, input, techId, technician, t
 
 async function resolvePremiseContext(customer, visit, caches) {
   const primaryStreet = linkage.normalizedStampedStreet(customer.address_line1, customer.address_line2, customer.city, customer.zip);
-  const onlyPrimary = primaryStreet ? await customerHasOnlyPrimaryPremises(db, customer.id, customer, primaryStreet).catch(() => false) : false;
-  const targetScope = visit ? await resolveVisitPropertyScope(visit, db, caches) : { key: primaryStreet, hasEvidence: Boolean(primaryStreet) };
+  const onlyPrimary = primaryStreet
+    ? await customerHasOnlyPrimaryPremises(db, customer.id, customer, primaryStreet, { unresolvedFails: true }).catch(() => false)
+    : false;
+  const targetScope = visit
+    ? await resolveVisitPropertyScope(visit, db, caches)
+    : (onlyPrimary ? { key: primaryStreet, hasEvidence: Boolean(primaryStreet) } : { key: null, hasEvidence: false });
   const visitIsPrimary = Boolean(targetScope.key && primaryStreet && sameResolvedProperty(targetScope.key, primaryStreet))
     || (!targetScope.hasEvidence && onlyPrimary);
   return { primaryStreet, onlyPrimary, targetScope, visitIsPrimary };
 }
 
+const pickCityZip = (src) => (src ? { city: src.city || null, zip: src.zip || null } : { city: null, zip: null });
+
+function resolveBlackoutLocation(visit, customer, premise, caches) {
+  const v = visit || {};
+  if (!premise.targetScope.key) return premise.visitIsPrimary ? pickCityZip(customer) : pickCityZip(null);
+  if (v.service_address_line1) return pickCityZip({ city: v.service_address_city, zip: v.service_address_zip });
+  if (v.property_id) return pickCityZip(caches.propertyById.get(v.property_id));
+  if (v.source_estimate_id) {
+    const est = caches.estimateById.get(v.source_estimate_id);
+    return pickCityZip(est ? linkage.parseEstimateAddress(est.address || '') : null);
+  }
+  return premise.visitIsPrimary ? pickCityZip(customer) : pickCityZip(null);
+}
+
+function matchesPremiseRow(rowScope, premise) {
+  if (rowScope.hasEvidence && !rowScope.key) return false;
+  if (!rowScope.hasEvidence) return Boolean(premise.onlyPrimary);
+  return Boolean(premise.targetScope.key && sameResolvedProperty(rowScope.key, premise.targetScope.key));
+}
+
 async function loadScopedServiceRecords(customer, premise, caches) {
+  if (!premise.targetScope.key && !premise.onlyPrimary) return [];
   const cols = [
     ...SERVICE_RECORD_COLUMNS.map((c) => `sr.${c}`),
     'ss.property_id', 'ss.service_address_line1', 'ss.service_address_line2',
     'ss.service_address_city', 'ss.service_address_zip', 'ss.source_estimate_id',
   ];
-  const raw = await db('service_records as sr')
-    .leftJoin('scheduled_services as ss', 'sr.scheduled_service_id', 'ss.id')
-    .where({ 'sr.customer_id': customer.id, 'sr.status': 'completed' })
-    .orderBy('sr.service_date', 'desc')
-    .limit(25)
-    .select(cols);
-  if (!premise.targetScope.key && !premise.onlyPrimary) return [];
   const kept = [];
-  for (const r of raw || []) {
-    const rowScope = await resolveVisitPropertyScope(r, db, caches);
-    if (rowScope.hasEvidence && !rowScope.key) continue;
-    if (!rowScope.hasEvidence) { if (premise.onlyPrimary) kept.push(r); continue; }
-    if (premise.targetScope.key && sameResolvedProperty(rowScope.key, premise.targetScope.key)) kept.push(r);
+  for (let offset = 0; kept.length < HISTORY_LIMIT && offset < HISTORY_MAX_SCAN; offset += HISTORY_PAGE_SIZE) {
+    const batch = await db('service_records as sr')
+      .leftJoin('scheduled_services as ss', 'sr.scheduled_service_id', 'ss.id')
+      .where({ 'sr.customer_id': customer.id, 'sr.status': 'completed' })
+      .orderBy('sr.service_date', 'desc')
+      .orderBy('sr.id', 'desc')
+      .offset(offset)
+      .limit(HISTORY_PAGE_SIZE)
+      .select(cols);
+    if (!batch || !batch.length) break;
+    for (const r of batch) {
+      if (matchesPremiseRow(await resolveVisitPropertyScope(r, db, caches), premise)) kept.push(r);
+      if (kept.length >= HISTORY_LIMIT) break;
+    }
+    if (batch.length < HISTORY_PAGE_SIZE) break;
   }
   return kept;
 }
@@ -171,7 +205,7 @@ async function loadPropertyIrrigationAndTurf(customer, visit, premise) {
     ]);
     return { prefs: eff && !eff.error ? eff.prefs : null, turf: turf || null, propertyId };
   }
-  if (!propertyId) return { prefs: null, turf: null, propertyId: null };
+  if (!propertyId || !premise.targetScope.key) return { prefs: null, turf: null, propertyId: null };
   const eff = await PropertyPrefsStore.readEffectivePreferences(db, customer.id, propertyId);
   const explicitOnly = eff && !eff.error && !eff.inherited ? (eff.explicitOverrides || null) : null;
   return { prefs: explicitOnly, turf: null, propertyId };
@@ -209,22 +243,27 @@ async function getLawnStopContext(input, { techId = null, technician = false, fo
     loadScopedServiceRecords(customer, premise, caches),
     loadKnownCodesForRedaction(customer, technician),
   ]);
+  const premisesUnverified = !premise.visitIsPrimary && !premise.targetScope.key;
   const facts = await loadServiceRecordFacts(records, { hideUnit: forTech ? isMlUnit : null });
   const { has_irrigation_numbers, irrigation } = shapeIrrigationSnapshot(prefs, turf, { redactFreeText: Boolean(technician), knownCodes });
-  const productMatch = findLastProductMatch(records, facts, input.product_query, todayStr);
+  const productMatch = premisesUnverified && input.product_query
+    ? { query: input.product_query, found: false, note: 'Multiple properties or unverified premises on this account. Pass service_id before checking chemical history.' }
+    : findLastProductMatch(records, facts, input.product_query, todayStr);
+  const blackoutLocation = resolveBlackoutLocation(visit, customer, premise, caches);
 
   return {
     customer: [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim(),
     customer_id: customer.id,
     ...(propertyId ? { property_id: propertyId } : {}),
+    ...(premisesUnverified ? { property_scope_required: true, property_scope_note: 'Multiple properties or unverified premises on this account. Pass service_id to scope lawn, irrigation, and chemical history to a specific visit.' } : {}),
     has_irrigation_numbers,
     irrigation,
     turf_profile: premise.visitIsPrimary ? shapeTurfSnapshot(turf, customer) : null,
     ...(premise.visitIsPrimary ? {} : { turf_profile_note: 'Primary-home turf profile withheld for secondary or unverified premises.' }),
-    fertilizer_blackout: fertilizerBlackoutAdvisory(turf, effectiveServiceAddress(visit || {}, customer), todayDate),
+    fertilizer_blackout: fertilizerBlackoutAdvisory(turf, blackoutLocation, todayDate),
     ...(productMatch !== undefined ? { last_matching_application: productMatch } : {}),
     recent_lawn_visits: formatRecentLawnVisits(records, facts, technician),
   };
 }
 
-module.exports = { getLawnStopContext, _test: { fertilizerBlackoutAdvisory } };
+module.exports = { getLawnStopContext, _test: { fertilizerBlackoutAdvisory, resolveBlackoutLocation } };
