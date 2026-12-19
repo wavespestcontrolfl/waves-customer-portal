@@ -2106,7 +2106,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
           const at = parseETDateTime(`${dateStr}T${start || '08:00'}`);
           return at && !Number.isNaN(at.getTime()) ? at.getTime() : undefined;
         })(),
-        move_notice_at: noticeAt.toISOString(),
+        move_notice_at: noticeAt.toISOString(), staff_action_confirmation: true,
       }, dayState, noticeSlotMs), {
         // Final recheck at the provider handoff: a concurrent move or a
         // terminal transition (cancel/complete/skip/no-show) means this
