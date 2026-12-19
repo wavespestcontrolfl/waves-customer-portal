@@ -57,6 +57,7 @@ export function anchoredMenuStyle(rect, { minWidth = 160, maxHeight = 240 } = {}
 export function useDismissFloatingMenu(ref, onClose, enabled = true, triggerRef = null) {
   useEffect(() => {
     if (!enabled) return undefined;
+    ref.current?.querySelector?.('button:not([disabled])')?.focus?.({ preventScroll: true });
     const onPointerDown = (e) => {
       if (!(e.target instanceof Node)) { onClose(); return; }
       if (ref.current?.contains(e.target) || triggerRef?.current?.contains(e.target)) return;

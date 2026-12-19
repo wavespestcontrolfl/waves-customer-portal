@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, MapPin, MoreHorizontal, X } from 'lucide-react';
 import { Badge, cn } from '../ui';
@@ -55,9 +55,6 @@ function ButtonLabel({ children }) {
 function ReminderTechMenu({ anchor, reminder, technicians, onReassign, onClose }) {
   const menuRef = useRef(null);
   useDismissFloatingMenu(menuRef, onClose, true, anchor);
-  useEffect(() => {
-    menuRef.current?.querySelector('button:not([disabled])')?.focus({ preventScroll: true });
-  }, []);
   const rect = anchor.current?.getBoundingClientRect();
   const hasLayoutRect = Boolean(rect && (rect.width > 0 || rect.height > 0));
   const menu = (

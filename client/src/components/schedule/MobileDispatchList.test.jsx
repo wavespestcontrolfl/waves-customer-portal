@@ -1051,11 +1051,16 @@ it('clamps the stop technician picker horizontally when opened near the right ed
     assignBtn.parentElement.getBoundingClientRect = () => ({ left: 290, right: 374, top: 200, bottom: 256, width: 84, height: 56 });
     fireEvent.click(assignBtn);
     const unassign = screen.getByRole('button', { name: 'Unassign' });
+    const techOption = screen.getByRole('button', { name: 'Alex Tech' });
     const picker = unassign.parentElement;
     expect(picker.style.position).toBe('fixed');
     expect(picker.style.right).toBe('16px');
     expect(picker.style.left).toBe('');
     expect(parseFloat(picker.style.maxWidth)).toBeLessThanOrEqual(366);
+    expect(document.activeElement).toBe(techOption);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: 'Unassign' })).toBeNull();
+    expect(document.activeElement).toBe(assignBtn);
   } finally {
     Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
     Object.defineProperty(window, 'innerHeight', { value: origHeight, configurable: true });
