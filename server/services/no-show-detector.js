@@ -328,6 +328,9 @@ function expandDigestMessageEvents(r, candidates, { slotOf, levelOf, promisedDat
   }];
 }
 
+const SERIES_MOVE_ROW_MATCH_SQL = (alias) => `EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${alias}.rows) = 'array' THEN ${alias}.rows ELSE '[]'::jsonb END) elem WHERE jsonb_typeof(elem->'id') = 'string' AND elem->>'id' = ANY(?::text[]))`;
+const SERIES_MOVE_AUDIT_IDS_SQL = `a.metadata->>'series_move_id' = ANY (ARRAY(SELECT m.id::text FROM series_moves m WHERE m.customer_notified = true AND ${SERIES_MOVE_ROW_MATCH_SQL('m')}))`;
+
 async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
   if (!visitIds.length) return [];
   // No lower time bound — scoped by the candidate visit ids instead (codex
@@ -701,7 +704,7 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       .where('sm.customer_notified', true).where('fb.created_at', '<=', now)
       .where((qb) => qb.whereRaw("fb.metadata->>'provider_sid' IS NULL").orWhereNull('fbs.id')
         .orWhereIn('fbs.status', DELIVERED_SMS_STATUSES))
-      .whereRaw("sm.rows @> ANY (SELECT jsonb_build_array(jsonb_build_object('id', v)) FROM unnest(?::text[]) AS v)", [visitIds])
+      .whereRaw(SERIES_MOVE_ROW_MATCH_SQL('sm'), [visitIds])
       // promise_level: the fallback row of a DAY-ONLY series notice carries the day marker (GATE_DAY_ONLY_PROMISE part B2),
       // so the moved siblings read as a day promise, not an unknown window.
       .select('sm.id', 'sm.anchor_service_id', 'sm.rows', 'sm.result', conn.raw("(fb.metadata->>'communicated_at')::timestamptz as sent_at"),
@@ -734,12 +737,9 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       .where('sm.customer_notified', true)
       .where('a.sent_at', '<=', now).whereNull('a.blocked_code').whereNull('a.provider_error')
       .where(textActuallyWentOut)
-      // ONE set-based predicate, not one OR branch per candidate: a large
-      // recurring schedule put thousands of containment clauses in this
-      // statement, whose construction and planning cost (and expression
-      // limits) could abort the whole tick (codex P2 round 11). The GIN index
-      // still serves each generated element.
-      .whereRaw("sm.rows @> ANY (SELECT jsonb_build_array(jsonb_build_object('id', v)) FROM unnest(?::text[]) AS v)", [visitIds])
+      // Filter messaging_audit_log via its partial series_move_id index from a
+      // single-pass guarded jsonb_array_elements scan of customer_notified series_moves.
+      .whereRaw(SERIES_MOVE_AUDIT_IDS_SQL, [visitIds])
       // promise_level: a DAY-ONLY series notice (GATE_DAY_ONLY_PROMISE part B2) tells the siblings the day, not an hour.
       .select('sm.id', 'sm.anchor_service_id', 'sm.rows', 'sm.result', 'a.sent_at', conn.raw("a.metadata->>'promise_level' as promise_level")),
   ];
