@@ -15,8 +15,9 @@
  *   - `no_action`        : spam, DNC, out-of-area, already booked, SMS-suppressed offer, or non-booking.
  */
 
-const { confirmedStartOnTheHour } = require('./call-triage-flags');
+const { confirmedStartOnTheHour, callerDeclinedThePrice } = require('./call-triage-flags');
 const { missedCallShapeEligible, TERMINAL_STATUSES, VOICEMAIL_GRACE_MS } = require('./missed-call-bell');
+const { failedPreconnectScreen } = require('./missed-call-text-back');
 
 const TERMINAL_STATUS_SET = new Set(TERMINAL_STATUSES);
 
@@ -60,6 +61,7 @@ const SMS_SUPPRESSION_FLAGS = new Set([
   'ani_cannot_text',
   'callback_number_needed',
   'text_number_differs',
+  'caller_phone_missing',
 ]);
 
 const COMMERCIAL_FLAGS = new Set([
@@ -102,9 +104,12 @@ function result(tier, reasonCode, nextAction, extra = {}) {
 
 // Keep booking blockers strictly to appointmentBlockingFlags / blockedReasons / standalone
 // rejection reason so advisory flags (e.g. missing_last_name) never block hold_and_clarify.
-function collectFlags(extraction, routingResult) {
+// Suppress stale model `out_of_service_area` when authoritative addressValidation confirmed in-area.
+function collectFlags(extraction, routingResult, addressValidation) {
   const rr = routingResult || {};
-  const fromEx = Array.isArray(extraction && extraction.triage_flags) ? extraction.triage_flags : [];
+  const inAreaValidated = addressValidation && addressValidation.inServiceArea === true;
+  const fromEx = (Array.isArray(extraction && extraction.triage_flags) ? extraction.triage_flags : [])
+    .filter((f) => !(inAreaValidated && f === 'out_of_service_area'));
   const fromRoute = Array.isArray(rr.appointmentBlockingFlags) ? rr.appointmentBlockingFlags : [];
   const fromBlocked = Array.isArray(rr.blockedReasons) ? rr.blockedReasons : [];
   const fromAllRouteFlags = Array.isArray(rr.flags) ? rr.flags : [];
@@ -171,6 +176,7 @@ function isLeadVoicemail(extraction, call) {
 function isTerminalMissedInbound(call, now = null) {
   if (!call || typeof call !== 'object') return false;
   if (!TERMINAL_STATUS_SET.has(String(call.status || '').trim().toLowerCase())) return false;
+  if (failedPreconnectScreen(call)) return false;
   if (missedCallShapeEligible(call, { unknownCallers: true }) !== true) return false;
   const stampRaw = call.updated_at || call.created_at;
   if (stampRaw) {
@@ -183,9 +189,10 @@ function isTerminalMissedInbound(call, now = null) {
   return true;
 }
 
-function onlyAddressBlockersRemain(blockers, addressValidation) {
+function onlyAddressBlockersRemain(blockers, addressValidation, flags) {
   if (!blockers.length) return false;
   if (addressValidation && addressValidation.inServiceArea === false) return false;
+  if (flags && flags.all && flags.all.has('missing_unit_number')) return false;
   return blockers.every((b) => ADDRESS_ONLY_BLOCKERS.has(b));
 }
 
@@ -209,7 +216,7 @@ function classifyConfirmedCall({ extraction, routingResult, addressValidation, f
   }
   const startAt = extraction.scheduling && extraction.scheduling.confirmed_start_at;
   const onHour = Boolean(startAt) && confirmedStartOnTheHour(startAt);
-  if (onHour && !smsSuppressed && onlyAddressBlockersRemain(flags.blockers, addressValidation)) {
+  if (onHour && !smsSuppressed && onlyAddressBlockersRemain(flags.blockers, addressValidation, flags)) {
     return result(TIERS.HOLD_AND_CLARIFY, 'missing_address_with_locked_time', NEXT_ACTIONS.CLARIFY_ADDRESS, {
       missingFact: 'address', rescueMinutes: 3,
     });
@@ -219,7 +226,15 @@ function classifyConfirmedCall({ extraction, routingResult, addressValidation, f
   });
 }
 
-function wantsPriceOffer(req, hasOpenEstimate) {
+function callerDeclinedEstimateOrPrice(extraction) {
+  const req = (extraction && extraction.service_request) || {};
+  const estResp = lowerStr(extraction?.estimate_response || req.estimate_response);
+  return estResp === 'declined' || callerDeclinedThePrice(req);
+}
+
+function wantsPriceOffer(extraction, hasOpenEstimate) {
+  if (callerDeclinedEstimateOrPrice(extraction)) return false;
+  const req = (extraction && extraction.service_request) || {};
   return req.quote_requested === true
     || req.quote_promised === true
     || (req.price_discussed === true && hasOpenEstimate === true);
@@ -264,7 +279,7 @@ function classifyUnconfirmedOpportunity({ call, extraction, flags, commercial, h
   if (REQUESTED_STATUSES.has(schedStatus)) {
     return result(TIERS.WIDE_NET_OFFER, 'unbooked_requested_slots', NEXT_ACTIONS.OFFER_TWO_SLOTS, { missingFact: 'time' });
   }
-  if (wantsPriceOffer(req, hasOpenEstimate)) {
+  if (wantsPriceOffer(extraction, hasOpenEstimate)) {
     return result(TIERS.WIDE_NET_OFFER, 'quote_asked_price_link', NEXT_ACTIONS.SEND_PRICE_LINK, { missingFact: 'price_acceptance' });
   }
   return result(TIERS.NO_ACTION, 'non_booking_call', NEXT_ACTIONS.NONE);
@@ -273,7 +288,7 @@ function classifyUnconfirmedOpportunity({ call, extraction, flags, commercial, h
 function classifyCallBookingPolicy(input) {
   const ctx = input || {};
   const { call, extraction, routingResult, addressValidation, hasOpenEstimate, hasOpenDraftEstimate, isCommercial, hasScheduledVisit, now } = ctx;
-  const flags = collectFlags(extraction, routingResult);
+  const flags = collectFlags(extraction, routingResult, addressValidation);
   if (isHardNoAction(extraction, flags, addressValidation)) {
     return result(TIERS.NO_ACTION, 'spam_or_dnc_or_out_of_area', NEXT_ACTIONS.NONE);
   }

@@ -268,4 +268,59 @@ describe('Phase 1: call-booking-policy 4-path classifier', () => {
       }),
     }).tier).toBe(TIERS.NO_ACTION);
   });
+
+  test('honors in-area AV over stale model out_of_service_area, keeps missing_unit_number on staff, skips preconnect spam, caller_phone_missing, and declined quotes', () => {
+    // Stale model out_of_service_area suppressed when authoritative addressValidation confirmed inServiceArea=true
+    expect(classifyCallBookingPolicy({
+      extraction: baseExtraction({ triage_flags: ['out_of_service_area'] }),
+      routingResult: { allowed: true, appointmentBlockingFlags: [] },
+      addressValidation: { status: 'validated_accept', inServiceArea: true },
+    })).toMatchObject({ tier: TIERS.BOOK_NOW, nextAction: NEXT_ACTIONS.AUTO_BOOK });
+
+    // missing_unit_number stays human-only rescue_staff even when appointmentBlockingFlags only carries address_unverified
+    expect(classifyCallBookingPolicy({
+      extraction: baseExtraction(),
+      routingResult: { allowed: false, appointmentBlockingFlags: ['address_unverified'], flags: ['address_unverified', 'missing_unit_number'] },
+      addressValidation: { status: 'missing_component', inServiceArea: true },
+    })).toMatchObject({ tier: TIERS.RESCUE_STAFF, nextAction: NEXT_ACTIONS.STAFF_RESCUE_PUSH });
+
+    // Failed preconnect spam screen / silent_voicemail must NOT receive instant_missed_call_reply
+    expect(classifyCallBookingPolicy({
+      call: {
+        direction: 'inbound',
+        status: 'no-answer',
+        duration_seconds: 25,
+        from_phone: '+19415550199',
+        metadata: { preconnect_screen: 'failed' },
+      },
+      extraction: null,
+    }).tier).toBe(TIERS.NO_ACTION);
+    expect(classifyCallBookingPolicy({
+      call: {
+        direction: 'inbound',
+        status: 'completed',
+        answered_by: 'voicemail',
+        duration_seconds: 25,
+        from_phone: '+19415550199',
+        metadata: { spam_route: 'silent_voicemail' },
+      },
+      extraction: null,
+    }).tier).toBe(TIERS.NO_ACTION);
+
+    // caller_phone_missing suppresses SMS offers
+    expect(classifyCallBookingPolicy({
+      extraction: baseExtraction({ scheduling: { status: 'requested', confirmed_start_at: null } }),
+      routingResult: { allowed: false, flags: ['caller_phone_missing'] },
+    })).toMatchObject({ tier: TIERS.NO_ACTION, reasonCode: 'sms_suppressed' });
+
+    // Declined estimate / declined price must NOT trigger send_price_link
+    expect(classifyCallBookingPolicy({
+      extraction: baseExtraction({
+        scheduling: { status: 'not_discussed', confirmed_start_at: null },
+        estimate_response: 'declined',
+        service_request: { service_intent: 'recurring_membership_inquiry', price_discussed: true },
+      }),
+      hasOpenEstimate: true,
+    }).tier).toBe(TIERS.NO_ACTION);
+  });
 });
