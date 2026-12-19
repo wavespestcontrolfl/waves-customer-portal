@@ -50,4 +50,4 @@ function parseArgs(argv) {
   } finally {
     await conn.destroy();
   }
-})().catch((err) => fail(err.message || String(err)));
+})().catch((err) => fail(`mine-community-gates failed (${(err && (err.code || err.name)) || 'error'})`));

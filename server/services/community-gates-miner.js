@@ -14,6 +14,7 @@ const {
 
 const CELL_DEG = 0.0006; // ~65m cell
 const MERGE_RADIUS_M = 75;
+const TRACK_GATE_MATCH_M = 50;
 const MAX_ARRIVAL_HOME_M = 200;
 const MINE_LOCK_A = 19283746;
 const MINE_LOCK_B = 56473829;
@@ -104,23 +105,23 @@ function findPrivateBoundary(pts, homeLat, homeLng, isPublic, backward) {
   const start = backward ? pts.length - 1 : 0; const end = backward ? -1 : pts.length; const step = backward ? -1 : 1;
   for (let i = start; i !== end; i += step) {
     const dist = haversineMeters(pts[i].lat, pts[i].lng, homeLat, homeLng);
-    if (dist < 100) continue;
     if (isPublic(pts[i].lat, pts[i].lng)) {
       pubRun += 1;
-      if (pubRun >= 2) return lastPrivateIdx;
+      if (pubRun >= 2) return { idx: lastPrivateIdx, hitPublic: true };
     } else {
       pubRun = 0;
-      if (dist <= 3000) lastPrivateIdx = i;
+      if (dist >= 100 && dist <= 3000) lastPrivateIdx = i;
     }
   }
-  return -1;
+  return { idx: -1, hitPublic: false };
 }
 
 function pickCorridorEvent(pts, homeLat, homeLng, isPublic, direction) {
   if (pts.length < 4) return null;
   const isEntry = direction === 'entry';
-  const boundaryIdx = findPrivateBoundary(pts, homeLat, homeLng, isPublic, isEntry);
-  // Restrict dwell search strictly to THIS community's own private corridor (never across public roads).
+  const { idx: boundaryIdx, hitPublic } = findPrivateBoundary(pts, homeLat, homeLng, isPublic, isEntry);
+  // Two public samples before any private sample means this corridor is blocked by a public road.
+  if (hitPublic && boundaryIdx < 0) return null;
   const sliceStart = isEntry && boundaryIdx >= 0 ? boundaryIdx : 0;
   const sliceEnd = !isEntry && boundaryIdx >= 0 ? boundaryIdx + 1 : pts.length;
   const corridorPts = pts.slice(sliceStart, sliceEnd);
@@ -229,6 +230,21 @@ function mergeEntryExitClusters(entryClusters, exitClusters) {
   return candidates;
 }
 
+function toAnchoredLeg(r, homes, coordByProp, rootByNb, hoodByRoot) {
+  const home = homes.get(r.id);
+  const rootId = home?.neighborhoodId ? rootByNb.get(home.neighborhoodId) : null;
+  const coord = home?.propertyId ? coordByProp.get(home.propertyId) : null;
+  const imei = String(r.vehicle_imei || '').trim();
+  if (!rootId || !coord || !imei) return null;
+  return {
+    visitId: r.id, propertyId: home.propertyId, addressKey: home.addressKey, rootId,
+    hasAddressEvidence: Boolean(r.service_address_line1 || r.source_estimate_id),
+    rootName: hoodByRoot.get(rootId)?.name || '', serviceDate: dateOnlyString(r.service_date),
+    arrMs: new Date(r.gps_arrived_at).getTime(), depMs: r.gps_departed_at ? new Date(r.gps_departed_at).getTime() : null,
+    imei, techId: r.technician_id || null, homeLat: coord.lat, homeLng: coord.lng,
+  };
+}
+
 async function loadAnchoredLegs(conn, minServiceDate) {
   const rows = await conn('visit_gps_legs as vgl')
     .join('scheduled_services as ss', 'ss.id', 'vgl.scheduled_service_id')
@@ -252,21 +268,7 @@ async function loadAnchoredLegs(conn, minServiceDate) {
   const coordByProp = new Map(propCoords.map((p) => [p.id, validCoordPair(p.latitude, p.longitude)]));
   const nbIds = [...new Set([...homes.values()].map((h) => h.neighborhoodId).filter(Boolean))];
   const { rootByNb, hoodByRoot } = await loadCanonicalFamilies(conn, nbIds);
-  const legs = [];
-  for (const r of rows) {
-    const home = homes.get(r.id);
-    const rootId = home?.neighborhoodId ? rootByNb.get(home.neighborhoodId) : null;
-    const coord = home?.propertyId ? coordByProp.get(home.propertyId) : null;
-    const imei = String(r.vehicle_imei || '').trim();
-    if (!rootId || !coord || !imei) continue;
-    legs.push({
-      visitId: r.id, propertyId: home.propertyId, addressKey: home.addressKey, rootId,
-      rootName: hoodByRoot.get(rootId)?.name || '', serviceDate: dateOnlyString(r.service_date),
-      arrMs: new Date(r.gps_arrived_at).getTime(), depMs: r.gps_departed_at ? new Date(r.gps_departed_at).getTime() : null,
-      imei, techId: r.technician_id || null, homeLat: coord.lat, homeLng: coord.lng,
-    });
-  }
-  return legs;
+  return rows.map((r) => toAnchoredLeg(r, homes, coordByProp, rootByNb, hoodByRoot)).filter(Boolean);
 }
 
 function addSampleToTrip(sample, ptMap) {
@@ -344,9 +346,9 @@ function buildLegWindows(legs, allTrips) {
 }
 
 function recordInboundTrack(agg, leg, inPts, ent) {
-  if (!leg.addressKey || !inPts.length) return;
+  // Require explicit historical address evidence (stamp or source estimate) + arrival near home.
+  if (!leg.addressKey || !leg.hasAddressEvidence || !inPts.length) return;
   const last = inPts[inPts.length - 1];
-  // Refuse historical tracks whose arrival did not reach the property's current coordinates.
   if (haversineMeters(last.lat, last.lng, leg.homeLat, leg.homeLng) > MAX_ARRIVAL_HOME_M) return;
   const pts = simplifyTrack(inPts.slice(ent.sliceIdx).map((p) => [p.lat, p.lng]), 40);
   const prevTrack = agg.tracksByProp.get(leg.propertyId);
@@ -380,16 +382,18 @@ function analyzeCommunities(legWindows, classifierFor, targetRootId) {
 async function persistCommunityTracks(trx, memberIds, existingGates, tracks, stats) {
   const usableEntries = existingGates.filter((g) => g.entry_ok && g.access_kind !== 'resident_only');
   for (const tr of tracks) {
-    const gate = usableEntries.find((g) => haversineMeters(Number(g.lat), Number(g.lng), tr.entryLat, tr.entryLng) <= MERGE_RADIUS_M);
+    // Match the 50m gate-move invalidation threshold so moved gates cannot re-attach obsolete tracks.
+    const gate = usableEntries.find((g) => haversineMeters(Number(g.lat), Number(g.lng), tr.entryLat, tr.entryLng) <= TRACK_GATE_MATCH_M);
     if (!gate) continue;
-    // Lock and revalidate live property address_key + neighborhood before touching tracks.
     const prop = await trx('customer_properties').where({ id: tr.propertyId, active: true }).forShare()
       .first('id', 'address_key', 'neighborhood_id');
     if (!prop || prop.address_key !== tr.addressKey || !memberIds.includes(prop.neighborhood_id)) continue;
     const existing = await trx('property_gate_tracks').where({ property_id: tr.propertyId }).forUpdate().first('*');
-    if (existing && existing.address_key === prop.address_key && existing.track_source !== 'bouncie') continue;
+    const sameAddr = Boolean(existing && existing.address_key === prop.address_key);
+    if (sameAddr && existing.track_source !== 'bouncie') continue;
     const payload = {
       property_id: tr.propertyId, address_key: prop.address_key, entry_gate_id: gate.id,
+      exit_gate_id: sameAddr ? existing.exit_gate_id : null,
       inside_track: JSON.stringify(tr.pts), track_source: 'bouncie', recorded_at: new Date(tr.ms), updated_at: trx.fn.now(),
     };
     if (existing) await trx('property_gate_tracks').where({ id: existing.id }).update(payload);

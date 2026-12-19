@@ -55,6 +55,15 @@ describe('community-gates-miner pure specificity and clustering', () => {
     const picked = pickCorridorEvent(twoCommunityPts, 27.450, -82.41, isPublic, 'entry');
     expect(picked).not.toBeNull();
     expect(picked.lat).toBeCloseTo(27.452, 3);
+    // Blocked corridor: two public points right outside home before any private sample -> reject far dwell
+    const blockedPts = [
+      { lat: 27.460, lng: -82.41, ms: 0, speedMph: 0 },
+      { lat: 27.460, lng: -82.41, ms: 35000, speedMph: 0 },
+      { lat: 27.456, lng: -82.41, ms: 60000, speedMph: 35 },
+      { lat: 27.454, lng: -82.41, ms: 75000, speedMph: 35 },
+      { lat: 27.4539, lng: -82.41, ms: 90000, speedMph: 0 },
+    ];
+    expect(pickCorridorEvent(blockedPts, 27.4538, -82.41, isPublic, 'entry')).toBeNull();
   });
 });
 
@@ -102,6 +111,7 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
     await trx('scheduled_services').insert({
       id: visitId, customer_id: customerId, property_id: propertyId, technician_id: tech.id,
       service_type: 'Quarterly Pest Control', scheduled_date: TODAY, window_start: '09:00:00', status: 'completed',
+      service_address_line1: '300 Synthetic Way', service_address_city: 'Bradenton', service_address_zip: '34211',
     });
     await trx('visit_gps_legs').insert({
       scheduled_service_id: visitId, leg_group_key: `grp-${visitId}`, technician_id: tech.id, vehicle_imei: 'IMEI-SYNTH-1',
@@ -152,10 +162,18 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
     const [afterTrack] = await trx('property_gate_tracks').where({ id: track.id });
     expect(afterTrack.track_source).toBe('office');
 
-    // If customer moves far away in place, stale historical GPS arrival does not save a track to the new address
+    // Nearby in-place move (within 100m): unstamped visit lacks historical address evidence so track is NOT rebound
     await trx('property_gate_tracks').where({ id: track.id }).del();
-    await trx('customer_properties').where({ id: propertyId }).update({ latitude: 27.55, longitude: -82.55, address_key: randomUUID() });
-    const movedRun = await mineCommunityGates(trx, { dryRun: false, lookbackDays: 30, neighborhoodId: nb.id });
-    expect(movedRun.tracksSaved).toBe(0);
+    await trx('scheduled_services').where({ id: visitId }).update({ service_address_line1: null, service_address_city: null, service_address_zip: null });
+    await trx('customer_properties').where({ id: propertyId }).update({ latitude: 27.4565, longitude: -82.4165, address_key: randomUUID() });
+    const nearbyMoveRun = await mineCommunityGates(trx, { dryRun: false, lookbackDays: 30, neighborhoodId: nb.id });
+    expect(nearbyMoveRun.tracksSaved).toBe(0);
+
+    // Gate moved 60m (>50m invalidation threshold) does not re-associate obsolete Bouncie track
+    await trx('scheduled_services').where({ id: visitId }).update({ service_address_line1: '300 Synthetic Way', service_address_city: 'Bradenton', service_address_zip: '34211' });
+    await trx('customer_properties').where({ id: propertyId }).update({ latitude: 27.456, longitude: -82.416, address_key: addrKey });
+    await trx('community_gates').where({ id: gate.id }).update({ lat: 27.4516, lng: -82.411 });
+    const movedGateRun = await mineCommunityGates(trx, { dryRun: false, lookbackDays: 30, neighborhoodId: nb.id });
+    expect(movedGateRun.tracksSaved).toBe(0);
   });
 });
