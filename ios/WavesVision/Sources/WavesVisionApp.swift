@@ -62,9 +62,10 @@ struct VisionHomeView: View {
                             HStack {
                                 Button(engine.isRecordingClip ? "Stop Clip" : "15s Clip") { Task { await engine.toggleSilentRecapClip() } }
                                     .tint(engine.isRecordingClip ? .red : .blue)
-                                Button("Photo") { Task { await engine.captureRecapPhoto() } }
-                                Button("Gate Code") { Task { await engine.revealVisualGateCodes() } }
-                            }.buttonStyle(.borderedProminent).disabled(engine.isVisualLocked)
+                                    .disabled(engine.isVisualLocked && !engine.isRecordingClip)
+                                Button("Photo") { Task { await engine.captureRecapPhoto() } }.disabled(engine.isVisualLocked)
+                                Button("Gate Code") { Task { await engine.revealVisualGateCodes() } }.disabled(engine.isVisualLocked)
+                            }.buttonStyle(.borderedProminent)
                             if !engine.visualGateCodes.isEmpty {
                                 Text(engine.visualGateCodes.joined(separator: " · ")).font(.callout).foregroundStyle(.teal)
                             }
@@ -109,7 +110,7 @@ struct VisionHomeView: View {
             }
             .navigationTitle("Waves Vision")
             .toolbar { if engine.api.token != nil { Button("Sign Out") { engine.signOut() } } }
-            .task { if engine.api.token != nil { await engine.refreshRoute() } }
+            .task { await engine.restoreSession() }
         }
     }
 

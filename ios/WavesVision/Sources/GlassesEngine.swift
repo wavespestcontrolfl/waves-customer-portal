@@ -43,34 +43,35 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
     @Published var isRecordingClip: Bool = false
     @Published var lastFaceIDAt: Date?
 
-    let api = WavesAPI()
+    let api: WavesAPI
     var isRecordingVoice: Bool { activeVoiceMode != nil }
     var isVisualLocked: Bool { SafetyGuardrails.isVisualLocked(speedMps: speedMps) }
     var activeStop: VisionStop? { stops.indices.contains(activeStopIndex) ? stops[activeStopIndex] : nil }
     var ownerIBUnlocked: Bool { SafetyGuardrails.ownerIBAllowed(role: user?.role, lastFaceIDAt: lastFaceIDAt) }
+    private(set) var displayClearCount: Int = 0
+    private(set) var lastSpokenText: String = ""
 
     private let locationManager = CLLocationManager()
     private let speaker = AVSpeechSynthesizer()
     private var recorder: AVAudioRecorder?
-    private var voiceTimer: Timer?
+    private var voiceTimer, clipTimer: Timer?
     private var voiceStartAt: Date?
-    private var clipTimer: Timer?
+    private var recordingClipStopId: String?
+    private var recordingClipRole = "perimeter"
+    private var recordingVoiceStop: (id: String, customerId: String?, customerName: String)?
+    private var sessionGeneration = 0
     private var activeSession: DeviceSession?
     private var activeCamera: Camera?
     private var activeDisplay: Display?
     nonisolated private let clipWriterBox = ClipWriterBox()
     private let tokens = ListenerTokenBag()
     private var pendingPhotoContinuation: CheckedContinuation<Data, Error>?
-    private var photoTimeoutTask: Task<Void, Never>?
-    private var devicesTask: Task<Void, Never>?
+    private var photoTimeoutTask, devicesTask: Task<Void, Never>?
 
-    override init() {
-        super.init()
-        configureSDK()
-        locationManager.delegate = self
-        locationManager.desiredAccuracy = kCLLocationAccuracyBest
-        locationManager.requestWhenInUseAuthorization()
-        locationManager.startUpdatingLocation()
+    init(api: WavesAPI = WavesAPI()) {
+        self.api = api; super.init(); configureSDK()
+        locationManager.delegate = self; locationManager.desiredAccuracy = kCLLocationAccuracyBest
+        locationManager.requestWhenInUseAuthorization(); locationManager.startUpdatingLocation()
         if isSDKConfigured { observeDevices() }
     }
 
@@ -106,6 +107,8 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
             deviceName = model == .metaRayBanDisplay ? "Mock Meta Ray-Ban Display"
                 : model == .oakleyMetaVanguard ? "Mock Oakley Meta Vanguard" : "Mock Oakley Meta HSTN"
             isConnected = true; batteryPercent = 92
+            activeSession = nil; activeCamera = nil; activeDisplay = nil
+            if hasDisplay { try? ensureDisplaySession() }
             statusLine = "Simulated \(deviceName) ready."
         } catch { statusLine = "Mock device error: \(error.localizedDescription)" }
     }
@@ -116,93 +119,135 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
             for await ids in Wearables.shared.devicesStream() {
                 let devices = ids.compactMap { Wearables.shared.deviceForIdentifier($0) }
                 guard let chosen = devices.first(where: { $0.linkState == .connected }) ?? devices.first else {
-                    isConnected = false; deviceName = "No glasses paired"; continue
+                    isConnected = false; deviceName = "No glasses paired"; activeDisplay = nil; continue
                 }
                 deviceName = chosen.name.isEmpty ? "Meta glasses" : chosen.name
-                isConnected = chosen.linkState == .connected
-                hasDisplay = chosen.supportsDisplay()
+                isConnected = chosen.linkState == .connected; hasDisplay = chosen.supportsDisplay()
                 batteryPercent = chosen.batteryLevel.flatMap { $0 > 0 ? $0 : nil }
                 thermalStatus = String(describing: chosen.thermalLevel)
+                if isConnected && hasDisplay && activeDisplay == nil { try? ensureDisplaySession() }
             }
         }
     }
 
-    func attachSession() throws {
+    private func ensureSession() throws -> (DeviceSession, Bool) {
+        if let existing = activeSession { return (existing, false) }
         guard isSDKConfigured, let id = Wearables.shared.devices.first else {
             throw NSError(domain: "WavesVision", code: 10, userInfo: [NSLocalizedDescriptionKey: "Pair glasses or start mock device first."])
         }
         let session = try Wearables.shared.createSession(deviceSelector: SpecificDeviceSelector(device: id))
-        let config = StreamConfiguration(videoCodec: .hvc1, audioCodec: nil, resolution: .medium, frameRate: 24)
-        guard let camera = try session.addCamera(config: config) else {
-            throw NSError(domain: "WavesVision", code: 11, userInfo: [NSLocalizedDescriptionKey: "Camera unavailable on paired glasses."])
-        }
-        let writerBox = clipWriterBox
-        camera.stream.videoFramePublisher.listen { writerBox.append($0.sampleBuffer) }.store(in: tokens)
-        camera.photo.photoDataPublisher.listen { [weak self] photo in
-            Task { @MainActor in self?.completePendingPhoto(.success(photo.imageData)) }
-        }.store(in: tokens)
-        camera.photo.errorPublisher.listen { [weak self] err in
-            Task { @MainActor in
-                self?.completePendingPhoto(.failure(NSError(domain: "WavesVision", code: 12, userInfo: [NSLocalizedDescriptionKey: "\(err)"])))
+        activeSession = session
+        return (session, true)
+    }
+
+    func ensureDisplaySession() throws {
+        guard hasDisplay, activeDisplay == nil else { return }
+        let (session, isNew) = try ensureSession()
+        let display = try session.addDisplay()
+        if isNew { try session.start() }
+        display.start(); activeDisplay = display
+    }
+
+    func attachSession() throws {
+        let (session, isNew) = try ensureSession()
+        if activeCamera == nil {
+            let cfg = StreamConfiguration(videoCodec: .hvc1, audioCodec: nil, resolution: .medium, frameRate: 24)
+            guard let camera = try session.addCamera(config: cfg) else {
+                throw NSError(domain: "WavesVision", code: 11, userInfo: [NSLocalizedDescriptionKey: "Camera unavailable on paired glasses."])
             }
-        }.store(in: tokens)
-        if hasDisplay, let display = try? session.addDisplay() { activeDisplay = display }
-        try session.start()
-        camera.stream.start(); camera.photo.start()
-        activeSession = session; activeCamera = camera
+            let writerBox = clipWriterBox
+            camera.stream.videoFramePublisher.listen { writerBox.append($0.sampleBuffer) }.store(in: tokens)
+            camera.photo.photoDataPublisher.listen { [weak self] p in
+                Task { @MainActor in self?.completePendingPhoto(.success(p.imageData)) }
+            }.store(in: tokens)
+            camera.photo.errorPublisher.listen { [weak self] err in
+                Task { @MainActor in self?.completePendingPhoto(.failure(NSError(domain: "WavesVision", code: 12, userInfo: [NSLocalizedDescriptionKey: "\(err)"]))) }
+            }.store(in: tokens)
+            activeCamera = camera
+        }
+        if hasDisplay && activeDisplay == nil, let display = try? session.addDisplay() { display.start(); activeDisplay = display }
+        if isNew { try session.start() }
+        activeCamera?.stream.start(); activeCamera?.photo.start()
     }
 
     private func completePendingPhoto(_ result: Result<Data, Error>) {
         photoTimeoutTask?.cancel(); photoTimeoutTask = nil
         guard let cont = pendingPhotoContinuation else { return }
-        pendingPhotoContinuation = nil
-        cont.resume(with: result)
+        pendingPhotoContinuation = nil; cont.resume(with: result)
+    }
+
+    private func clearGlassesDisplay() {
+        displayClearCount += 1
+        guard let display = activeDisplay else { return }
+        Task { try? await display.clearDisplay() }
     }
 
     func applySpeed(_ spd: Double) {
         guard spd.isFinite && spd >= 0 else { return }
-        speedMps = spd
-        if isVisualLocked && !visualGateCodes.isEmpty { visualGateCodes = [] }
+        let wasLocked = isVisualLocked; speedMps = spd
+        if isVisualLocked && (!wasLocked || !visualGateCodes.isEmpty) { visualGateCodes = []; clearGlassesDisplay() }
     }
 
     func signOut() {
-        voiceTimer?.invalidate(); voiceTimer = nil
-        clipTimer?.invalidate(); clipTimer = nil
-        recorder?.stop(); recorder = nil; activeVoiceMode = nil
-        isRecordingClip = false; _ = clipWriterBox.take()
+        sessionGeneration += 1; speaker.stopSpeaking(at: .immediate); clearGlassesDisplay()
+        voiceTimer?.invalidate(); voiceTimer = nil; clipTimer?.invalidate(); clipTimer = nil
+        recorder?.stop(); recorder = nil; activeVoiceMode = nil; recordingVoiceStop = nil
+        isRecordingClip = false; recordingClipStopId = nil; _ = clipWriterBox.take()
         completePendingPhoto(.failure(NSError(domain: "WavesVision", code: 13, userInfo: [NSLocalizedDescriptionKey: "Signed out."])))
         api.token = nil; user = nil; stops = []; activeStopIndex = 0
         visualGateCodes = []; morningMixLines = []; draftNote = ""; draftProducts = []; ibReply = ""
         pendingText = nil; lastFaceIDAt = nil; statusLine = "Signed out."
     }
 
-    func refreshRoute() async {
-        let fmt = DateFormatter()
-        fmt.timeZone = TimeZone(identifier: "America/New_York"); fmt.dateFormat = "yyyy-MM-dd"
+    func restoreSession() async {
+        guard api.token != nil else { return }
+        let gen = sessionGeneration
         do {
-            stops = try await api.fetchTodayStops(etDate: fmt.string(from: Date()))
-            activeStopIndex = 0
-            morningMixLines = (try? await api.fetchMorningMixSummary()) ?? []
-            statusLine = "Loaded \(stops.count) stop(s) for today."
-        } catch { statusLine = error.localizedDescription }
+            let restored = try await api.fetchCurrentUser()
+            guard gen == sessionGeneration else { return }
+            user = restored; await refreshRoute()
+        } catch VisionAPIError.unauthorized { if gen == sessionGeneration { signOut() } }
+        catch { if gen == sessionGeneration { statusLine = error.localizedDescription } }
+    }
+
+    func refreshRoute() async {
+        let gen = sessionGeneration
+        let fmt = DateFormatter(); fmt.timeZone = TimeZone(identifier: "America/New_York"); fmt.dateFormat = "yyyy-MM-dd"
+        do {
+            let fetchedStops = try await api.fetchTodayStops(etDate: fmt.string(from: Date()))
+            guard gen == sessionGeneration else { return }
+            stops = fetchedStops; activeStopIndex = 0
+            let mix = (try? await api.fetchMorningMixSummary()) ?? []
+            guard gen == sessionGeneration else { return }
+            morningMixLines = mix; statusLine = "Loaded \(stops.count) stop(s) for today."
+        } catch { if gen == sessionGeneration { statusLine = error.localizedDescription } }
     }
 
     func speakDrivewayBrief() async {
         guard let stop = activeStop else { statusLine = "No open stop loaded."; return }
-        let access = (try? await api.fetchInstantAnswer(kind: "access_notes")) ?? []
-        let lastTx = (try? await api.fetchInstantAnswer(kind: "last_treatment")) ?? []
+        let gen = sessionGeneration
+        let accessAns = try? await api.fetchInstantAnswer(kind: "access_notes")
+        let lastAns = try? await api.fetchInstantAnswer(kind: "last_treatment")
+        guard gen == sessionGeneration else { return }
+        let access = accessAns?.visitId == stop.id ? (accessAns?.lines ?? []) : []
+        let lastTx = lastAns?.visitId == stop.id ? (lastAns?.lines ?? []) : []
+        if (accessAns?.visitId != nil && accessAns?.visitId != stop.id) || (lastAns?.visitId != nil && lastAns?.visitId != stop.id) {
+            statusLine = "Skipped instant notes bound to another stop."
+        }
         speak(SafetyGuardrails.spokenBrief(customerName: stop.customerName, serviceType: stop.serviceType, accessLines: access, lastTreatmentLines: lastTx))
         await pushDisplayCard(title: stop.customerName, subtitle: stop.serviceType, lines: access + lastTx)
     }
 
     func revealVisualGateCodes() async {
-        guard !isVisualLocked else { visualGateCodes = []; statusLine = "Visual codes locked while driving."; return }
+        guard !isVisualLocked else { visualGateCodes = []; clearGlassesDisplay(); statusLine = "Visual codes locked while driving."; return }
         guard let stop = activeStop else { return }
+        let gen = sessionGeneration
         do {
             let codes = try await api.fetchVisualAccessCodes(visitId: stop.id)
+            guard gen == sessionGeneration, !isVisualLocked else { return }
             visualGateCodes = codes.isEmpty ? ["No gate code on file."] : codes
             await pushDisplayCard(title: "Gate Codes (Visual Only)", subtitle: stop.customerName, lines: visualGateCodes)
-        } catch { statusLine = error.localizedDescription }
+        } catch { if gen == sessionGeneration { statusLine = error.localizedDescription } }
     }
 
     func launchNextStopGPS() {
@@ -214,15 +259,15 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
               let url = URL(string: "https://maps.apple.com/?daddr=\(q)&dirflg=d") else {
             statusLine = "Stop has no street address."; return
         }
-        activeStopIndex = nextIndex
-        UIApplication.shared.open(url)
+        activeStopIndex = nextIndex; UIApplication.shared.open(url)
         speak("Navigating to \(stop.customerName) at \(stop.streetLabel).")
     }
 
     func callActiveCustomer() async {
         guard let stop = activeStop else { return }
-        do { statusLine = try await api.placeCustomerCall(serviceId: stop.id) }
-        catch { statusLine = error.localizedDescription }
+        let gen = sessionGeneration
+        do { let msg = try await api.placeCustomerCall(serviceId: stop.id); if gen == sessionGeneration { statusLine = msg } }
+        catch { if gen == sessionGeneration { statusLine = error.localizedDescription } }
     }
 
     func stageSetText(kind: String, previewBody: String) {
@@ -233,14 +278,16 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
 
     func confirmAndSendPendingText() async {
         guard let pending = pendingText else { return }
-        do { statusLine = try await api.sendConfirmedText(pending.withConfirm()); pendingText = nil }
-        catch { statusLine = error.localizedDescription }
+        let gen = sessionGeneration
+        do { let msg = try await api.sendConfirmedText(pending.withConfirm()); if gen == sessionGeneration { statusLine = msg; pendingText = nil } }
+        catch { if gen == sessionGeneration { statusLine = error.localizedDescription } }
     }
 
     func captureRecapPhoto(role: String = "pest") async {
         guard !isVisualLocked else { statusLine = "Capture locked while driving."; return }
         guard pendingPhotoContinuation == nil else { statusLine = "Photo capture already in progress."; return }
         guard let stop = activeStop else { statusLine = "Select a stop first."; return }
+        let gen = sessionGeneration
         do {
             if activeCamera == nil { try attachSession() }
             guard let camera = activeCamera else { return }
@@ -252,31 +299,35 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
                 }
                 camera.photo.capturePhoto(resolution: .medium, quality: .medium)
             }
+            guard gen == sessionGeneration else { return }
             _ = try await api.uploadRecapMedia(serviceId: stop.id, role: role, mediaType: "image", contentType: "image/jpeg", fileData: jpg, durationMs: nil)
-            statusLine = "Glasses photo attached to visit report."
-        } catch { statusLine = "Photo failed: \(error.localizedDescription)" }
+            if gen == sessionGeneration { statusLine = "Glasses photo attached to visit report." }
+        } catch { if gen == sessionGeneration { statusLine = "Photo failed: \(error.localizedDescription)" } }
     }
 
     func toggleSilentRecapClip(role: String = "perimeter") async {
-        guard !isVisualLocked else { statusLine = "Capture locked while driving."; return }
-        guard let stop = activeStop else { statusLine = "Select a stop first."; return }
+        let gen = sessionGeneration
         if isRecordingClip {
             clipTimer?.invalidate(); clipTimer = nil; isRecordingClip = false
-            guard let writer = clipWriterBox.take() else { return }
+            let targetStopId = recordingClipStopId; let targetRole = recordingClipRole; recordingClipStopId = nil
+            guard let writer = clipWriterBox.take(), let stopId = targetStopId else { return }
             do {
                 let (url, durationMs) = try await writer.finish()
                 defer { try? FileManager.default.removeItem(at: url) }
+                guard gen == sessionGeneration else { return }
                 let data = try Data(contentsOf: url)
-                _ = try await api.uploadRecapMedia(serviceId: stop.id, role: role, mediaType: "video", contentType: "video/mp4", fileData: data, durationMs: durationMs)
-                statusLine = "Silent \(durationMs / 1000)s recap clip uploaded to report."
-            } catch { statusLine = "Clip upload failed: \(error.localizedDescription)" }
+                _ = try await api.uploadRecapMedia(serviceId: stopId, role: targetRole, mediaType: "video", contentType: "video/mp4", fileData: data, durationMs: durationMs)
+                if gen == sessionGeneration { statusLine = "Silent \(durationMs / 1000)s recap clip uploaded to report." }
+            } catch { if gen == sessionGeneration { statusLine = "Clip upload failed: \(error.localizedDescription)" } }
             return
         }
+        guard !isVisualLocked else { statusLine = "Capture locked while driving."; return }
+        guard let stop = activeStop else { statusLine = "Select a stop first."; return }
         do {
             if activeCamera == nil { try attachSession() }
             let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("waves-silent-\(UUID().uuidString).mp4")
             clipWriterBox.set(try SilentVideoClipWriter(outputURL: outURL))
-            isRecordingClip = true
+            recordingClipStopId = stop.id; recordingClipRole = role; isRecordingClip = true
             statusLine = "Recording silent exterior clip (15s max)..."
             clipTimer = Timer.scheduledTimer(withTimeInterval: SafetyGuardrails.maxSilentClipSeconds, repeats: false) { [weak self] _ in
                 Task { @MainActor in if self?.isRecordingClip == true { await self?.toggleSilentRecapClip(role: role) } }
@@ -284,37 +335,49 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
         } catch { statusLine = error.localizedDescription }
     }
 
-    func stageYardFinding(serviceType: String = "lawn_care") async {
-        guard let stop = activeStop else { statusLine = "Select a stop first."; return }
-        let note = draftNote.isEmpty ? "Observed opportunity on site via Waves Vision." : draftNote
-        do { statusLine = try await api.stageFieldFindingLead(customerId: stop.customerId, serviceId: stop.id, serviceType: serviceType, notes: note) }
-        catch { statusLine = error.localizedDescription }
+    func beginSilentClipForTesting(writer: SilentVideoClipWriter, stopId: String, role: String = "perimeter") {
+        clipWriterBox.set(writer); recordingClipStopId = stopId; recordingClipRole = role; isRecordingClip = true
     }
 
-    // Press-to-talk solo dictation (hard 45s auto-shutoff) -> Complete Service draft or IB.
+    func stageYardFinding(serviceType: String = "lawn_care") async {
+        guard let stop = activeStop else { statusLine = "Select a stop first."; return }
+        let gen = sessionGeneration
+        let note = draftNote.isEmpty ? "Observed opportunity on site via Waves Vision." : draftNote
+        do {
+            let msg = try await api.stageFieldFindingLead(customerId: stop.customerId, serviceId: stop.id, serviceType: serviceType, notes: note)
+            if gen == sessionGeneration { statusLine = msg }
+        } catch { if gen == sessionGeneration { statusLine = error.localizedDescription } }
+    }
+
     func toggleSoloVoice(mode: VisionVoiceMode) async {
+        let gen = sessionGeneration
         if let active = activeVoiceMode {
             voiceTimer?.invalidate(); voiceTimer = nil
             let recURL = recorder?.url; recorder?.stop(); recorder = nil; activeVoiceMode = nil
-            guard let url = recURL, let stop = activeStop else { return }
+            let origin = recordingVoiceStop; recordingVoiceStop = nil
+            guard let url = recURL, let stop = origin else { return }
             defer { try? FileManager.default.removeItem(at: url) }
             guard let data = try? Data(contentsOf: url) else { return }
             let elapsed = Int(SafetyGuardrails.clampedVoiceSeconds(Date().timeIntervalSince(voiceStartAt ?? Date())))
             do {
                 let text = try await api.transcribeSoloNote(serviceId: stop.id, customerId: stop.customerId, audioData: data, durationSeconds: max(1, elapsed))
+                guard gen == sessionGeneration else { return }
                 if active == .intelligenceBar {
                     let answer = try await api.queryIntelligenceBar(prompt: text, ownerMode: ownerIBUnlocked)
+                    guard gen == sessionGeneration else { return }
                     ibReply = answer; speak(answer)
                     await pushDisplayCard(title: "Intelligence Bar", subtitle: ownerIBUnlocked ? "Owner" : "Route", lines: [answer])
                 } else {
-                    draftNote = text
-                    draftProducts = (try? await api.extractVoiceFillProducts(serviceId: stop.id, note: text)) ?? []
-                    statusLine = "Draft ready (\(draftProducts.count) product match(es)). Review before sending."
-                    await pushDisplayCard(title: "Closeout Draft", subtitle: stop.customerName, lines: [text] + draftProducts)
+                    let products = (try? await api.extractVoiceFillProducts(serviceId: stop.id, note: text)) ?? []
+                    guard gen == sessionGeneration else { return }
+                    draftNote = text; draftProducts = products
+                    statusLine = "Draft ready (\(products.count) product match(es)). Review before sending."
+                    await pushDisplayCard(title: "Closeout Draft", subtitle: stop.customerName, lines: [text] + products)
                 }
-            } catch { statusLine = error.localizedDescription }
+            } catch { if gen == sessionGeneration { statusLine = error.localizedDescription } }
             return
         }
+        guard let stop = activeStop else { statusLine = "Select a stop first."; return }
         do {
             let av = AVAudioSession.sharedInstance()
             try av.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
@@ -322,6 +385,7 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("solo-\(UUID().uuidString).m4a")
             let rec = try AVAudioRecorder(url: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1])
             rec.record(); recorder = rec; voiceStartAt = Date(); activeVoiceMode = mode
+            recordingVoiceStop = (stop.id, stop.customerId, stop.customerName)
             statusLine = mode == .intelligenceBar ? "Listening for IB (45s max)..." : "Solo closeout voice active (45s max)..."
             voiceTimer = Timer.scheduledTimer(withTimeInterval: SafetyGuardrails.maxVoiceDurationSeconds, repeats: false) { [weak self] _ in
                 Task { @MainActor in if let m = self?.activeVoiceMode { await self?.toggleSoloVoice(mode: m) } }
@@ -330,24 +394,29 @@ final class GlassesEngine: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     func unlockOwnerIBWithFaceID() async {
+        let gen = sessionGeneration
         do {
             let ok = try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Waves Owner Intelligence Bar for 15 minutes.")
-            if ok { lastFaceIDAt = Date(); statusLine = "Owner IB unlocked for 15 minutes." }
-        } catch { statusLine = "Face ID required for Owner IB." }
+            if ok && gen == sessionGeneration { lastFaceIDAt = Date(); statusLine = "Owner IB unlocked for 15 minutes." }
+        } catch { if gen == sessionGeneration { statusLine = "Face ID required for Owner IB." } }
     }
 
     private func pushDisplayCard(title: String, subtitle: String, lines: [String]) async {
-        guard hasDisplay, !isVisualLocked, let display = activeDisplay else { return }
-        let card = FlexBox(direction: .column, spacing: 8) {
-            MWDATDisplay.Text(title, style: .heading)
-            MWDATDisplay.Text(subtitle, style: .meta, color: .secondary)
-            MWDATDisplay.Text(lines.prefix(4).joined(separator: "\n"), style: .body)
-        }.padding(14)
-        try? await display.send(card)
+        guard hasDisplay, !isVisualLocked else { return }
+        do {
+            if activeDisplay == nil { try ensureDisplaySession() }
+            guard let display = activeDisplay else { return }
+            let card = FlexBox(direction: .column, spacing: 8) {
+                MWDATDisplay.Text(title, style: .heading)
+                MWDATDisplay.Text(subtitle, style: .meta, color: .secondary)
+                MWDATDisplay.Text(lines.prefix(4).joined(separator: "\n"), style: .body)
+            }.padding(14)
+            try await display.send(card)
+        } catch { statusLine = "HUD display error: \(error.localizedDescription)" }
     }
 
     private func speak(_ text: String) {
-        speaker.stopSpeaking(at: .immediate)
+        lastSpokenText = text; speaker.stopSpeaking(at: .immediate)
         let u = AVSpeechUtterance(string: text); u.rate = 0.52; speaker.speak(u)
     }
 
