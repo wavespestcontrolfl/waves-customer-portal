@@ -379,4 +379,61 @@ describe('update_customer_irrigation (Waves Vision Wave 1)', () => {
     expect(_test.parseExistingZoneNotes('Zone 1: 15 min').map.size).toBe(1);
     expect(_test.parseExistingZoneNotes('Mon Zone 1: 15 minutes').ambiguous).toBe(true);
   });
+
+  test('preserves existing zone label when omitted on partial edit, rejects moved-home partial merge, rejects stale notes vs uniform conflict, rejects zone-count reduction conflict, and requires pinned version on commit', async () => {
+    // 1. Preserve existing zone label on partial edit
+    mockState.property_preferences.push({
+      customer_id: CUST_ID,
+      irrigation_system: true,
+      irrigation_zones: 2,
+      irrigation_schedule_notes: 'Zone 1 (Front): 15 min, Zone 2 (Back): 10 min',
+    });
+    const keepLabel = await executeLawnIrrigationWriteTool('update_customer_irrigation', {
+      customer_id: CUST_ID,
+      zone_minutes: [{ zone: 1, minutes: 20 }],
+    }, { isAdmin: true });
+    expect(keepLabel.preview).toBe(true);
+    expect(keepLabel.would_update.irrigation_schedule_notes).toBe('Zone 1 (Front): 20 min, Zone 2 (Back): 10 min');
+
+    // 2. Reject reducing zones below retained saved zones without replace_zones
+    const badReduce = await executeLawnIrrigationWriteTool('update_customer_irrigation', {
+      customer_id: CUST_ID,
+      zones: 1,
+    }, { isAdmin: true });
+    expect(badReduce.code).toBe('invalid_irrigation_input');
+    expect(badReduce.error).toMatch(/replace_zones: true/i);
+
+    // 3. Reject partial edit when saved notes (15/10) conflict with saved uniform run_minutes (30)
+    mockState.property_preferences[0].irrigation_run_minutes = 30;
+    const conflictSaved = await executeLawnIrrigationWriteTool('update_customer_irrigation', {
+      customer_id: CUST_ID,
+      zone_minutes: [{ zone: 1, minutes: 22 }],
+    }, { isAdmin: true });
+    expect(conflictSaved.code).toBe('invalid_irrigation_input');
+    expect(conflictSaved.error).toMatch(/conflict/i);
+
+    // 4. Reject partial zone merge on a moved home until replace_zones: true
+    mockState.property_preferences[0] = {
+      customer_id: CUST_ID,
+      irrigation_system: true,
+      irrigation_zones: 4,
+      irrigation_run_minutes: 15,
+      irrigation_home_changed_at: '2026-12-01T12:00:00.000Z',
+    };
+    const movedMerge = await executeLawnIrrigationWriteTool('update_customer_irrigation', {
+      customer_id: CUST_ID,
+      zone_minutes: [{ zone: 1, minutes: 20 }],
+    }, { isAdmin: true });
+    expect(movedMerge.code).toBe('invalid_irrigation_input');
+    expect(movedMerge.error).toMatch(/Home address changed/i);
+
+    // 5. Commit without _verified_irrigation_version pin must refuse
+    const noPin = await executeLawnIrrigationWriteTool('update_customer_irrigation', {
+      customer_id: CUST_ID,
+      run_minutes: 15,
+      confirmed: true,
+    }, { isAdmin: true });
+    expect(noPin.failed).toBe(true);
+    expect(noPin.code).toBe('preview_required');
+  });
 });

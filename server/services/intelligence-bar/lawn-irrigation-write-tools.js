@@ -113,7 +113,8 @@ function normalizeZoneMinutes(rawZones) {
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 240) return { error: 'Each zone minutes value must be an integer between 1 and 240.' };
     if (seen.has(zone)) return { error: `Zone ${zone} is listed more than once.` };
     seen.add(zone);
-    entries.push({ zone, minutes, label: cleanStr(item && item.label, 60) });
+    const label = item && Object.prototype.hasOwnProperty.call(item, 'label') ? cleanStr(item.label, 60) : undefined;
+    entries.push({ zone, minutes, label });
   }
   return { entries };
 }
@@ -152,12 +153,24 @@ function resolveUniformConflict(input, existing, existingEntries, updates) {
   return { handled: true, error: null };
 }
 
-function applyNotesAndUniformCheck(input, current, own, updates, parts) {
-  const existing = parseExistingZoneNotes(own ? own.irrigation_schedule_notes : '');
-  const existingEntries = [...existing.map.values()];
-  const conflict = resolveUniformConflict(input, existing, existingEntries, updates);
-  if (conflict.handled) return conflict.error;
-  if (!existingEntries.length && !existing.ambiguous && clearInheritedZoneNotes(input, current, own, updates)) return null;
+function checkZoneCountVsSaved(input, existingEntries) {
+  if (input.zones === undefined || !existingEntries.length) return null;
+  const n = Number(input.zones);
+  const maxSaved = Math.max(...existingEntries.map((e) => e.zone));
+  if (Number.isInteger(n) && n < maxSaved && input.replace_zones !== true) {
+    return `Requested zones (${n}) is fewer than saved per-zone entries (up to Zone ${maxSaved}). Pass replace_zones: true with the updated schedule.`;
+  }
+  return null;
+}
+
+function checkMovedHomeSchedule(input, own, existing, existingEntries) {
+  const hasSavedZones = existingEntries.length > 0 || existing.ambiguous;
+  if (!own || !own.irrigation_home_changed_at || !hasSavedZones || input.replace_zones === true) return null;
+  const touchesSchedule = input.run_minutes != null || input.zones != null || input.schedule_notes !== undefined;
+  return touchesSchedule ? 'Home address changed since the old schedule was saved. Pass replace_zones: true with the new home schedule.' : null;
+}
+
+function applyStandaloneNotes(input, existing, existingEntries, updates, parts) {
   if (input.schedule_notes === undefined) return null;
   if (existing.ambiguous && input.replace_zones !== true) {
     return 'Existing schedule notes contain custom per-zone text that cannot be safely merged. Pass replace_zones: true with the complete schedule to replace it.';
@@ -171,28 +184,70 @@ function applyNotesAndUniformCheck(input, current, own, updates, parts) {
   return null;
 }
 
-function buildMergedZones(input, own, existing, incomingEntries) {
-  if (input.replace_zones === true) {
-    const merged = [...incomingEntries].sort((a, b) => a.zone - b.zone);
-    return { merged, finalZones: Math.max(Number(input.zones || 0), merged[merged.length - 1].zone, merged.length) };
+function applyNotesAndUniformCheck(input, current, own, updates, parts) {
+  const existing = parseExistingZoneNotes(own ? own.irrigation_schedule_notes : '');
+  const existingEntries = [...existing.map.values()];
+  const guardErr = checkMovedHomeSchedule(input, own, existing, existingEntries) || checkZoneCountVsSaved(input, existingEntries);
+  if (guardErr) return guardErr;
+  const conflict = resolveUniformConflict(input, existing, existingEntries, updates);
+  if (conflict.handled) return conflict.error;
+  if (!existingEntries.length && !existing.ambiguous && clearInheritedZoneNotes(input, current, own, updates)) return null;
+  return applyStandaloneNotes(input, existing, existingEntries, updates, parts);
+}
+
+function validatePartialZonePreconditions(input, saved, existing) {
+  if (saved.irrigation_home_changed_at) {
+    return 'Home address changed since the old schedule was saved. Pass replace_zones: true with the new home zone schedule.';
   }
   if (existing.ambiguous) {
-    return { error: 'Existing schedule notes contain custom per-zone text that cannot be safely merged. Pass replace_zones: true with the complete schedule to replace it.' };
+    return 'Existing schedule notes contain custom per-zone text that cannot be safely merged. Pass replace_zones: true with the complete schedule to replace it.';
   }
-  const saved = own || {};
   const priorZones = Number(saved.irrigation_zones || 0);
   const priorMin = saved.irrigation_run_minutes != null ? Number(saved.irrigation_run_minutes) : null;
   if (priorMin != null && !priorZones && !input.zones) {
-    return { error: 'Existing uniform run_minutes has no saved zone count. Pass zones or replace_zones: true so untouched zones are not lost.' };
+    return 'Existing uniform run_minutes has no saved zone count. Pass zones or replace_zones: true so untouched zones are not lost.';
   }
-  const zoneMap = new Map(existing.map);
-  const maxZone = Math.max(priorZones, Number(input.zones || 0), ...incomingEntries.map((e) => e.zone));
+  if (priorMin != null && [...existing.map.values()].some((e) => e.minutes !== priorMin)) {
+    return 'Saved zone notes and uniform run_minutes conflict. Pass replace_zones: true with the full reconciled schedule.';
+  }
+  return null;
+}
+
+function mergeZoneMapEntries(existingMap, priorMin, finalZones, incomingEntries) {
+  const zoneMap = new Map(existingMap);
   if (priorMin != null) {
-    for (let z = 1; z <= maxZone; z += 1) if (!zoneMap.has(z)) zoneMap.set(z, { zone: z, minutes: priorMin, label: null });
+    for (let z = 1; z <= finalZones; z += 1) {
+      if (!zoneMap.has(z)) zoneMap.set(z, { zone: z, minutes: priorMin, label: null });
+    }
   }
-  for (const e of incomingEntries) zoneMap.set(e.zone, e);
-  const merged = [...zoneMap.values()].sort((a, b) => a.zone - b.zone);
-  return { merged, finalZones: Math.max(maxZone, merged.length) };
+  for (const e of incomingEntries) {
+    const prev = zoneMap.get(e.zone);
+    const label = e.label === undefined ? (prev ? prev.label : null) : e.label;
+    zoneMap.set(e.zone, { zone: e.zone, minutes: e.minutes, label });
+  }
+  return [...zoneMap.values()].sort((a, b) => a.zone - b.zone);
+}
+
+function buildMergedZones(input, own, existing, incomingEntries) {
+  const maxIncoming = Math.max(...incomingEntries.map((e) => e.zone));
+  if (input.zones !== undefined && Number(input.zones) < maxIncoming) {
+    return { error: `zones (${input.zones}) cannot be less than Zone ${maxIncoming}.` };
+  }
+  if (input.replace_zones === true) {
+    const merged = incomingEntries.map((e) => ({ ...e, label: e.label || null })).sort((a, b) => a.zone - b.zone);
+    return { merged, finalZones: Math.max(Number(input.zones || 0), maxIncoming, merged.length) };
+  }
+  const saved = own || {};
+  const preErr = validatePartialZonePreconditions(input, saved, existing);
+  if (preErr) return { error: preErr };
+  const priorZones = Number(saved.irrigation_zones || 0);
+  const maxRetained = Math.max(priorZones, maxIncoming, ...[...existing.map.keys(), 0]);
+  if (input.zones !== undefined && Number(input.zones) < maxRetained) {
+    return { error: `Requested zones (${input.zones}) conflicts with retained Zone ${maxRetained}. Pass replace_zones: true to reduce the zone count.` };
+  }
+  const finalZones = Math.max(maxRetained, Number(input.zones || 0));
+  const priorMin = saved.irrigation_run_minutes != null ? Number(saved.irrigation_run_minutes) : null;
+  return { merged: mergeZoneMapEntries(existing.map, priorMin, finalZones, incomingEntries), finalZones };
 }
 
 function applyZoneMinutesInput(input, current, own, updates, parts) {
@@ -266,6 +321,7 @@ function irrigationBeforeFingerprint(prefs, target) {
     property_id: target.propertyId || null,
     property_address: target.propertyAddress || null,
     is_secondary: Boolean(target.isSecondary),
+    inherited: Boolean(target.inherited),
     // Non-volatile key name: AuthorizationContract.normalizePreview strips keys ending in `_at`.
     home_move_stamp: toIsoOrNull(p.irrigation_home_changed_at),
     irrigation_system: orNull(p.irrigation_system),
@@ -319,7 +375,8 @@ async function resolveIrrigationTarget(conn, customer, requestedPropertyId) {
   const isSecondary = Boolean(eff.isSecondary);
   return {
     prefs: eff.prefs, ownPrefs: isSecondary ? (eff.explicitOverrides || {}) : eff.prefs,
-    propertyId: eff.propertyId || null, isSecondary, ...formatPropertyDisplay(matched, customer),
+    propertyId: eff.propertyId || null, isSecondary, inherited: Boolean(eff.inherited),
+    ...formatPropertyDisplay(matched, customer),
   };
 }
 
@@ -363,19 +420,23 @@ async function persistIrrigationRow(trx, customerId, target, built, actionContex
 async function commitIrrigationPlan(input, actionContext) {
   const customerId = String(input.customer_id || '').trim();
   const pinned = input._verified_irrigation_version || null;
+  if (!pinned || typeof pinned !== 'object') {
+    return { failed: true, code: 'preview_required', error: 'Confirm from a fresh irrigation preview card before saving.' };
+  }
   const outcome = await db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['property-preferences', customerId]);
     const customer = await trx('customers').where({ id: customerId }).whereNull('deleted_at').forShare()
       .first('id', 'first_name', 'last_name', 'address_line1', 'address_line2', 'city', 'zip');
     if (!customer) return { error: 'Customer not found or archived.', code: 'customer_not_found' };
-    const target = await resolveIrrigationTarget(trx, customer, input.property_id || (pinned && pinned.property_id) || null);
+    const target = await resolveIrrigationTarget(trx, customer, input.property_id || pinned.property_id || null);
     if (target.error) return target;
     const liveBefore = irrigationBeforeFingerprint(target.prefs, target);
-    if (pinned && JSON.stringify(pinned.before) !== JSON.stringify(liveBefore)) {
-      return { failed: true, code: 'preview_changed', preview_changed: true, error: 'Irrigation settings or home changed after the card was shown, so nothing was saved. Ask again for a fresh confirmation card.' };
-    }
     const built = buildIrrigationUpdates(input, target.prefs, target.ownPrefs);
     if (built.error) return { error: built.error, code: 'invalid_irrigation_input' };
+    const liveVersion = { customer_id: customerId, property_id: target.propertyId, before: liveBefore, updates: built.updates };
+    if (JSON.stringify(pinned) !== JSON.stringify(liveVersion)) {
+      return { failed: true, code: 'preview_changed', preview_changed: true, error: 'Irrigation settings or home changed after the card was shown, so nothing was saved. Ask again for a fresh confirmation card.' };
+    }
     await persistIrrigationRow(trx, customerId, target, built, actionContext);
     return {
       success: true, customer_id: customerId, property_id: target.propertyId, property_display: target.propertyDisplay,
