@@ -107,6 +107,8 @@ async function slotStillAvailableLive(chosen, customer, opts) {
     technicianId: chosen.technicianId,
     includeWeekends: true,
     customerFacing: true,
+    slotStepMinutes: 60,
+    everyStepStart: true,
     topN: 12,
   });
   return ((res && res.slots) || []).some((s) => liveSlotMatchesChoice(s, chosen));
@@ -127,14 +129,16 @@ async function hasNewerCompetingConversation(conn, { phoneKey, wavesLineLast10, 
 function buildBookedVisitInsertData(offer, chosen, customer) {
   const addr = chosen.address || {};
   const cust = customer || {};
+  const isCallback = chosen.isCallback === true;
   return {
     customer_id: offer.customer_id,
     technician_id: chosen.technicianId,
     service_id: chosen.serviceId,
     service_type: chosen.serviceType || 'Waves Assessment',
     estimated_duration_minutes: Number(chosen.durationMinutes) || 60,
-    estimated_price: chosen.estimatedPrice != null ? chosen.estimatedPrice : null,
-    create_invoice_on_complete: Boolean(chosen.createInvoiceOnComplete),
+    estimated_price: isCallback ? null : (chosen.estimatedPrice != null ? chosen.estimatedPrice : null),
+    create_invoice_on_complete: isCallback ? false : Boolean(chosen.createInvoiceOnComplete),
+    ...(isCallback ? { is_callback: true } : {}),
     scheduled_date: chosen.dateET,
     window_start: chosen.windowStart,
     window_end: orNull(chosen.windowEnd),
@@ -157,6 +161,10 @@ async function bookChosenSlotForOffer(trx, { offer, chosen, customer, smsLogId, 
     idempotencyKey: `wide-net-slot:${offer.call_log_id}`,
     insertData: buildBookedVisitInsertData(offer, chosen, customer),
   });
+  if (created) {
+    const ensurePkg = deps.ensurePackageFollowUpVisit || require('./package-followup-booking').ensurePackageFollowUpVisit;
+    await ensurePkg({ trx, primary: created, cols });
+  }
   await trx(OFFERS_TABLE).where({ id: offer.id }).update({
     status: 'replied_booked',
     replied_choice: choice,

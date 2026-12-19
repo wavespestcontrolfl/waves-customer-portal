@@ -27,6 +27,8 @@ const {
   evaluateCallWideNetCandidate,
   prepareOfferPayload,
   pickDistinctTwoSlots,
+  findTwoNearbyRouteSlots,
+  resolveOfferBillingForCatalog,
   loadVerifiedPublishedEstimate,
   reserveAndSendWideNetOffer,
   runCallWideNetSmsSweep,
@@ -350,6 +352,17 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
     expect(twoSlots).toHaveLength(2);
     expect(twoSlots.map((s) => s.technicianId)).toEqual(['t-1', 't-2']);
 
+    // Hour-grid search passes slotStepMinutes: 60 & everyStepStart: true; covered re-service stays free callback
+    const slotCalls = [];
+    await findTwoNearbyRouteSlots({
+      lat: 27.49, lng: -82.57, serviceKey: 'lawn_re_service', serviceType: 'Lawn Re-Service', serviceId: 'svc-rs',
+      isCallback: true, estimatedPrice: null, createInvoiceOnComplete: false, durationMinutes: 45, now,
+      findSlotsFn: async (opts) => { slotCalls.push(opts); return { slots: [] }; },
+    });
+    expect(slotCalls[0]).toMatchObject({ slotStepMinutes: 60, everyStepStart: true, customerFacing: true, includeWeekends: true });
+    expect(resolveOfferBillingForCatalog({ id: 'svc-rs', service_key: 'lawn_re_service', billing_type: 'one_time', base_price: 120 }, call, { pricing: { quoted_price: 120 } }))
+      .toEqual({ isCallback: true, estimatedPrice: null, createInvoiceOnComplete: false });
+
     // Unique violation (23505) on atomic reservation skips send completely
     const sendSpy = jest.fn();
     const dupDb = () => ({
@@ -418,11 +431,14 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
 
     const sentNotices = [];
     const createdCalls = [];
+    const pkgFollowUpCalls = [];
+    const replySlotCalls = [];
     const env = { GATE_CALL_ROUTE_SLOT_OFFER: 'true' };
     const baseDeps = {
       acquireOccupancyLock: async (_trx, date) => { lockOrder.push(`occ:${date}`); },
       lockCustomerComms: async (_trx, cid) => { lockOrder.push(`cust:${cid}`); },
       findConflictingVisits: async (args) => { conflictArgs.push(args); return []; },
+      ensurePackageFollowUpVisit: async (args) => { pkgFollowUpCalls.push(args); return null; },
       skipCompetingConversationCheck: true,
       skipRescheduleConflictCheck: true,
       skipReplyGuardDb: true,
@@ -457,12 +473,18 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
       env,
       deps: {
         ...baseDeps,
-        findAvailableSlots: async () => ({ slots: [{ date: '2026-12-20', window_start: '09:00', window_end: '11:00', technician: { id: 't-1' } }] }),
+        findAvailableSlots: async (opts) => {
+          replySlotCalls.push(opts);
+          return { slots: [{ date: '2026-12-20', window_start: '09:00', window_end: '11:00', technician: { id: 't-1' } }] };
+        },
         createScheduledService: async (args) => { createdCalls.push(args); return { id: 'svc-booked-1' }; },
         sendCustomerMessage: async (msg) => { sentNotices.push(msg); return { deliveryOutcome: 'accepted', providerMessageId: 'SM123' }; },
       },
     });
     expect(bookedRes).toEqual({ matched: true, booked: true, serviceId: 'svc-booked-1' });
+    expect(replySlotCalls[0]).toMatchObject({ slotStepMinutes: 60, everyStepStart: true, customerFacing: true });
+    expect(pkgFollowUpCalls).toHaveLength(1);
+    expect(pkgFollowUpCalls[0].primary).toEqual({ id: 'svc-booked-1' });
     expect(lockOrder).toEqual(['occ:2026-12-20', 'cust:cust-99', 'forUpdate:offer']);
     expect(conflictArgs[0]).toMatchObject({ date: '2026-12-20', windowStart: '09:00', windowEnd: '11:00', technicianId: 't-1' });
     expect(createdCalls[0].source).toEqual({ sourceAction: 'call_wide_net_slot_reply', bookingSource: 'sms_slot_offer' });

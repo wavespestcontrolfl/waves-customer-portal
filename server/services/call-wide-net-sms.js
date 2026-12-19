@@ -37,6 +37,9 @@ const { isCommercialEstimateData } = require('./estimate-delivery-options');
 const { etWallClockOfConfirmedStart } = require('./call-triage-flags');
 const {
   loadBookableCallServices,
+  loadCallReServiceRows,
+  hasCallReServiceIntent,
+  isReServiceCatalogRow,
   resolveCallBookingCatalogService,
   resolveCallBookingPrice,
   callBookingInvoiceOnComplete,
@@ -230,6 +233,7 @@ function normalizeCandidateSlot(s, meta, choice) {
     serviceId: orNull(meta.serviceId),
     serviceKey: orNull(meta.serviceKey),
     billingType: orNull(meta.billingType),
+    isCallback: Boolean(meta.isCallback),
     estimatedPrice: meta.estimatedPrice != null ? meta.estimatedPrice : null,
     createInvoiceOnComplete: Boolean(meta.createInvoiceOnComplete),
     durationMinutes: Number(meta.durationMinutes) || 60,
@@ -253,7 +257,7 @@ function pickDistinctTwoSlots(rawSlots, meta) {
 }
 
 async function findTwoNearbyRouteSlots(args) {
-  const { lat, lng, serviceKey, serviceType, serviceId, billingType, estimatedPrice, createInvoiceOnComplete, durationMinutes, address } = args;
+  const { lat, lng, serviceKey, serviceType, serviceId, billingType, isCallback, estimatedPrice, createInvoiceOnComplete, durationMinutes, address } = args;
   const now = args.now || new Date();
   const findSlotsFn = args.findSlotsFn || findAvailableSlots;
   if (lat == null || lng == null) return [];
@@ -265,11 +269,13 @@ async function findTwoNearbyRouteSlots(args) {
     dateTo: etDateString(addETDays(now, 5)),
     includeWeekends: true, // Sundays open (owner ruling)
     customerFacing: true,
+    slotStepMinutes: 60,
+    everyStepStart: true,
     serviceKey: serviceKey || null,
     topN: 12,
   });
   return pickDistinctTwoSlots(res && res.slots, {
-    serviceType, serviceId, serviceKey, billingType, estimatedPrice, createInvoiceOnComplete, durationMinutes, address,
+    serviceType, serviceId, serviceKey, billingType, isCallback, estimatedPrice, createInvoiceOnComplete, durationMinutes, address,
   });
 }
 
@@ -518,7 +524,25 @@ async function loadStrictBookableServices(db) {
   }
 }
 
-async function resolveCatalogServiceForOffer(db, call, extraction) {
+async function loadReServiceContext(db, customer, extracted, extraction) {
+  if (!customer?.id || customer.active === false || !hasCallReServiceIntent(extracted, extraction)) {
+    return { ok: true, reServices: [], reServiceLanes: [] };
+  }
+  try {
+    const reServices = await loadCallReServiceRows(db);
+    if (!reServices.length) return { ok: true, reServices: [], reServiceLanes: [] };
+    const { reserviceLanesForCustomer } = require('./reservice-scheduler');
+    const fullCustomer = await db('customers').where({ id: customer.id }).first();
+    if (!fullCustomer || fullCustomer.active === false) return { ok: true, reServices, reServiceLanes: [] };
+    const reServiceLanes = await reserviceLanesForCustomer(fullCustomer);
+    return { ok: true, reServices, reServiceLanes };
+  } catch (err) {
+    logger.warn(`[call-wide-net-sms] re-service context failed (${err?.code || 'error'})`);
+    return { ok: false, reServices: [], reServiceLanes: [] };
+  }
+}
+
+async function resolveCatalogServiceForOffer(db, call, extraction, customer) {
   const services = await loadStrictBookableServices(db);
   if (!services.length) return null;
   const sr = extraction?.service_request || {};
@@ -530,13 +554,21 @@ async function resolveCatalogServiceForOffer(db, call, extraction) {
     requested_service: orNull(sr.requested_service || sr.primary_service_category),
   };
   const extracted = applyRecurringIntentDefault(rawView, transcription, services.map((s) => s.name).filter(Boolean));
-  const resolved = resolveCallBookingCatalogService({ extracted, transcription, services, v2Extraction: orNull(extraction) });
+  const reCtx = await loadReServiceContext(db, customer, extracted, extraction);
+  if (!reCtx.ok) return null;
+  const resolved = resolveCallBookingCatalogService({
+    extracted, transcription, services,
+    reServices: reCtx.reServices, reServiceLanes: reCtx.reServiceLanes, v2Extraction: orNull(extraction),
+  });
   const chosen = resolved || services.find((s) => s.service_key === ASSESSMENT_SERVICE_KEY);
   return chosen?.id ? chosen : null;
 }
 
 function resolveOfferBillingForCatalog(catalog, call, extraction) {
   if (!catalog || !catalog.id) return null;
+  if (isReServiceCatalogRow(catalog)) {
+    return { isCallback: true, estimatedPrice: null, createInvoiceOnComplete: false };
+  }
   const pricing = (extraction && extraction.pricing) || {};
   const quotedPrice = pricing.quoted_total != null ? pricing.quoted_total : pricing.quoted_price;
   const priced = resolveCallBookingPrice({
@@ -548,6 +580,7 @@ function resolveOfferBillingForCatalog(catalog, call, extraction) {
   const isOneTimeNonAssessment = catalog.billing_type === 'one_time' && catalog.service_key !== ASSESSMENT_SERVICE_KEY;
   if (isOneTimeNonAssessment && priced.price == null) return null;
   return {
+    isCallback: false,
     estimatedPrice: priced.price,
     createInvoiceOnComplete: callBookingInvoiceOnComplete({ price: priced.price, catalogRow: catalog }),
   };
@@ -580,7 +613,7 @@ async function prepareRouteSlotPayload(db, { call, extraction, phoneNorm, custom
   if (!isPropertyEligibleForRouteSlot({ customer, phoneNorm, extraction, routingResult, addressValidation, knownCallerPropertyCount })) {
     return null;
   }
-  const catalog = await resolveCatalogServiceForOffer(db, call, extraction);
+  const catalog = await resolveCatalogServiceForOffer(db, call, extraction, customer);
   const billing = resolveOfferBillingForCatalog(catalog, call, extraction);
   if (!catalog || !billing) return null;
   const address = {
@@ -598,6 +631,7 @@ async function prepareRouteSlotPayload(db, { call, extraction, phoneNorm, custom
     serviceType: catalog.name,
     serviceId: catalog.id,
     billingType: orNull(catalog.billing_type),
+    isCallback: billing.isCallback,
     estimatedPrice: billing.estimatedPrice,
     createInvoiceOnComplete: billing.createInvoiceOnComplete,
     durationMinutes: Number(catalog.default_duration_minutes) || 60,
@@ -718,6 +752,7 @@ module.exports = {
   prepareOfferPayload,
   pickDistinctTwoSlots,
   findTwoNearbyRouteSlots,
+  resolveOfferBillingForCatalog,
   checkSharedSendGuards,
   loadVerifiedPublishedEstimate,
   reserveAndSendWideNetOffer,
