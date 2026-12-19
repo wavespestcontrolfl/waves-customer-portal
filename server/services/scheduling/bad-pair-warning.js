@@ -13,6 +13,7 @@ const RouteOptimizer = require('../route-optimizer');
 const sharedWindows = require('./shared-arrival-windows');
 const { dayStopsQuery, guardedCoordSelects } = require('./day-stops');
 const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
+const { findInterviewConflicts } = require('./occupancy');
 const { ADMIN_OCCUPANCY_EXCLUDE_STATUSES, parseHHMM } = require('./window-rules');
 const { isHoldStop } = require('./travel-gap');
 const { allocationKey } = require('./visit-capacity');
@@ -22,6 +23,11 @@ const MAX_PAIR_MILES = sharedWindows.MAX_SHARED_PAIR_STRAIGHT_MILES ?? 4.0;
 
 function formatHourLabel(hour) {
   return `${hour % 12 || 12}:00 ${hour >= 12 ? 'PM' : 'AM'}`;
+}
+
+function minToHHMM(min) {
+  const clamped = Math.min(23 * 60 + 59, Math.max(0, min));
+  return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
 }
 
 function pairStraightMiles(a, b) {
@@ -37,14 +43,8 @@ function isExclusiveRow(row, techId) {
   return !sharedWindows.canShareHour(row);
 }
 
-function isSamePremiseMatch(a, b) {
-  if (!a || !b || !a.customer_id || String(a.customer_id) !== String(b.customer_id)) return false;
-  if (a.property_id != null && b.property_id != null) return String(a.property_id) === String(b.property_id);
-  return require('../auto-dispatch/current-conflict').samePlace(a, b);
-}
-
-function buildDistanceWarning(lead, candidate, hour, maxPairMiles) {
-  const miles = candidate ? pairStraightMiles(lead, candidate) : null;
+function buildDistanceWarning(a, b, hour, maxPairMiles) {
+  const miles = pairStraightMiles(a, b);
   if (miles == null || miles <= maxPairMiles) return null;
   const rounded = Math.round(miles * 10) / 10;
   return {
@@ -57,33 +57,31 @@ function buildDistanceWarning(lead, candidate, hour, maxPairMiles) {
   };
 }
 
-function hasExclusiveOverlap(inHour, candidate, techId) {
-  if (candidate && isExclusiveRow(candidate, techId)) return true;
-  return inHour.some((ps) => !ps.shareable || ps.rows.some((r) => isExclusiveRow(r, techId)));
+function sortKeyForCoVisit(row) {
+  const start = String(parseHHMM(row.window_start) ?? 9999).padStart(4, '0');
+  const line2 = String(row.service_address_line2 || row.customer_address_line2 || '').trim().toLowerCase();
+  return `${start}|${row.customer_id || ''}|${row.property_id || ''}|${line2}`;
 }
 
 function orderStopsForCoVisitCollapse(stops) {
-  return stops.slice().sort((a, b) => {
-    const sa = parseHHMM(a.window_start) ?? 9999;
-    const sb = parseHHMM(b.window_start) ?? 9999;
-    if (sa !== sb) return sa - sb;
-    const ca = String(a.customer_id || '');
-    const cb = String(b.customer_id || '');
-    if (ca !== cb) return ca.localeCompare(cb);
-    return String(a.property_id || '').localeCompare(String(b.property_id || ''));
-  });
+  return stops.slice().sort((a, b) => sortKeyForCoVisit(a).localeCompare(sortKeyForCoVisit(b)));
+}
+
+function hasExclusivePhysicalStop(inHour, techId) {
+  return inHour.some((ps) => !ps.shareable || ps.rows.some((r) => isExclusiveRow(r, techId)));
 }
 
 function evaluateBadPairWarning({ stops = [], candidate = null, hour = null, techId = null, maxPairMiles = MAX_PAIR_MILES } = {}) {
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) return null;
   const scoped = techId == null ? stops : stops.filter((s) => s.technician_id == null || String(s.technician_id) === String(techId));
-  const inHour = sharedWindows.collapsePhysicalStops(orderStopsForCoVisitCollapse(scoped))
-    .filter((ps) => ps.hours.includes(hour) && (!candidate || !isSamePremiseMatch(ps.lead, candidate)));
-  if (!inHour.length) return null;
+  const combined = candidate ? [...scoped, candidate] : scoped;
+  const inHour = sharedWindows.collapsePhysicalStops(orderStopsForCoVisitCollapse(combined))
+    .filter((ps) => ps.hours.includes(hour));
+  if (inHour.length <= 1) return null;
 
   const hourLabel = formatHourLabel(hour);
-  const stopCount = inHour.length + 1;
-  if (hasExclusiveOverlap(inHour, candidate, techId)) {
+  const stopCount = inHour.length;
+  if (hasExclusivePhysicalStop(inHour, techId)) {
     return {
       reason: 'exclusive_stop_overlap',
       title: `Exclusive or long job already in ${hourLabel} hour`,
@@ -92,7 +90,7 @@ function evaluateBadPairWarning({ stops = [], candidate = null, hour = null, tec
       stopCount,
     };
   }
-  if (inHour.length >= MAX_STOPS_PER_HOUR) {
+  if (stopCount > MAX_STOPS_PER_HOUR) {
     return {
       reason: 'shared_hour_cap_exceeded',
       title: `${stopCount} customers in ${hourLabel} hour (limit is ${MAX_STOPS_PER_HOUR})`,
@@ -101,7 +99,7 @@ function evaluateBadPairWarning({ stops = [], candidate = null, hour = null, tec
       stopCount,
     };
   }
-  return buildDistanceWarning(inHour[0].lead, candidate, hour, maxPairMiles);
+  return buildDistanceWarning(inHour[0].lead, inHour[1].lead, hour, maxPairMiles);
 }
 
 function deriveCandidateDuration(target) {
@@ -109,6 +107,22 @@ function deriveCandidateDuration(target) {
   const startMin = parseHHMM(target.windowStart);
   const endMin = parseHHMM(target.windowEnd);
   return startMin != null && endMin != null && endMin > startMin ? endMin - startMin : 60;
+}
+
+function pinAddressFields(pin) {
+  return {
+    lat: pin.latitude,
+    lng: pin.longitude,
+    service_address_line1: pin.address_line1 ?? null,
+    service_address_line2: pin.address_line2 ?? null,
+    service_address_city: pin.city ?? null,
+    service_address_zip: pin.zip ?? null,
+    customer_address_line1: pin.address_line1 ?? null,
+    customer_address_line2: pin.address_line2 ?? null,
+    customer_city: pin.city ?? null,
+    customer_state: pin.state ?? null,
+    customer_zip: pin.zip ?? null,
+  };
 }
 
 async function loadExistingServiceCandidate(conn, base, target) {
@@ -140,19 +154,27 @@ async function loadCandidateForBadPair(conn, target) {
     window_end: target.windowEnd || null,
     estimated_duration_minutes: deriveCandidateDuration(target),
     visit_id: null,
+    service_address_line1: null,
+    service_address_line2: null,
   };
   if (target.serviceId) return loadExistingServiceCandidate(conn, base, target);
   const table = target.propertyId ? 'customer_properties' : (target.customerId ? 'customers' : null);
   const id = target.propertyId || target.customerId;
   if (!table) return base;
-  const pin = await conn(table).where({ id }).first('latitude', 'longitude');
-  return pin ? { ...base, lat: pin.latitude, lng: pin.longitude } : base;
+  const pin = await conn(table).where({ id }).first('latitude', 'longitude', 'address_line1', 'address_line2', 'city', 'state', 'zip');
+  return pin ? { ...base, ...pinAddressFields(pin) } : base;
 }
 
 function candidateOccupiedHours(candidate, startMin) {
   const collapsed = sharedWindows.collapsePhysicalStops([candidate]);
   const hours = collapsed[0]?.hours;
   return Array.isArray(hours) && hours.length ? hours : [Math.floor(startMin / 60)];
+}
+
+async function loadInterviewRowsForBadPair(conn, date, windowStart, candidate, startMin) {
+  const windowEnd = candidate.window_end || minToHHMM(startMin + (Number(candidate.estimated_duration_minutes) || 60));
+  const rows = await findInterviewConflicts({ db: conn, date, windowStart, windowEnd }).catch(() => []);
+  return (rows || []).map((row) => ({ ...row, _interview: true, kind: 'interview', technician_id: null }));
 }
 
 async function checkBadPairWarning(conn, target) {
@@ -164,22 +186,30 @@ async function checkBadPairWarning(conn, target) {
     const techId = target.technicianId ?? candidate.technician_id ?? null;
     const excluded = new Set((target.excludeServiceIds || []).map(String));
     if (target.serviceId) excluded.add(String(target.serviceId));
-    const stops = await dayStopsQuery(conn, {
-      dateStr: target.date,
-      technicianId: null,
-      excludeStatuses: ADMIN_OCCUPANCY_EXCLUDE_STATUSES,
-      select: [
-        'scheduled_services.id', 'scheduled_services.technician_id', 'scheduled_services.customer_id',
-        'scheduled_services.property_id', 'scheduled_services.visit_id', 'scheduled_services.route_order',
-        'scheduled_services.created_at', 'scheduled_services.status', 'scheduled_services.service_type',
-        'scheduled_services.window_start', 'scheduled_services.window_end', 'scheduled_services.estimated_duration_minutes',
-        'scheduled_services.reservation_expires_at', 'scheduled_services.reservation_policy_version', 'scheduled_services.reservation_service_mix',
-        'scheduled_services.service_address_line1', 'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
-        'customers.address_line1 as customer_address_line1', 'customers.city as customer_city', 'customers.zip as customer_zip',
-        ...guardedCoordSelects(conn),
-      ],
-    }).where(bookedVisitOrLiveHold);
-    const activeStops = (stops || []).filter((s) => !excluded.has(String(s.id)) && s.window_start);
+    const [stops, interviews] = await Promise.all([
+      dayStopsQuery(conn, {
+        dateStr: target.date,
+        technicianId: null,
+        excludeStatuses: ADMIN_OCCUPANCY_EXCLUDE_STATUSES,
+        select: [
+          'scheduled_services.id', 'scheduled_services.technician_id', 'scheduled_services.customer_id',
+          'scheduled_services.property_id', 'scheduled_services.visit_id', 'scheduled_services.route_order',
+          'scheduled_services.created_at', 'scheduled_services.status', 'scheduled_services.service_type',
+          'scheduled_services.window_start', 'scheduled_services.window_end', 'scheduled_services.estimated_duration_minutes',
+          'scheduled_services.reservation_expires_at', 'scheduled_services.reservation_policy_version', 'scheduled_services.reservation_service_mix',
+          'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2',
+          'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
+          'customers.address_line1 as customer_address_line1', 'customers.address_line2 as customer_address_line2',
+          'customers.city as customer_city', 'customers.state as customer_state', 'customers.zip as customer_zip',
+          ...guardedCoordSelects(conn),
+        ],
+      }).where(bookedVisitOrLiveHold),
+      loadInterviewRowsForBadPair(conn, target.date, target.windowStart, candidate, startMin),
+    ]);
+    const activeStops = [
+      ...(stops || []).filter((s) => !excluded.has(String(s.id)) && s.window_start),
+      ...interviews,
+    ];
     for (const hour of candidateOccupiedHours(candidate, startMin)) {
       const warning = evaluateBadPairWarning({ stops: activeStops, candidate, hour, techId });
       if (warning) return warning;
