@@ -129,11 +129,12 @@ describe('one alert for a busy week', () => {
         { id: 't-cmp', call_log_id: 'call-cmp-1', reason_code: 'prior_complaint_unresolved', severity: 'advisory', created_at: '2026-10-27T15:00:00Z', call_first_name: 'Jordan', call_last_name: 'Lee', rel_first_name: null, rel_last_name: null, summary: 'Gate code #4829 secret' },
         { id: 't-can', call_log_id: 'call-can-1', reason_code: 'cancellation_request', severity: 'advisory', created_at: '2026-10-28T15:00:00Z', call_first_name: 'Morgan', call_last_name: 'Ray' },
       ];
+      const whereInCalls = [];
       const fakeDb = jest.fn(() => {
         const ch = {
           leftJoin: () => ch,
           where: () => ch,
-          whereIn: () => ch,
+          whereIn: (col, vals) => { whereInCalls.push([col, vals]); return ch; },
           orderBy: () => ch,
           select: () => Promise.resolve(triageRows),
         };
@@ -153,10 +154,13 @@ describe('one alert for a busy week', () => {
       }));
 
       const holds = await review._private.loadHumanHolds({ database: fakeDb, now: MONDAY });
+      // Must include both open and in_progress claimed holds.
+      expect(whereInCalls).toContainEqual(['t.status', ['open', 'in_progress']]);
       expect(holds).toEqual({
         count: 3,
         oldest: { kind: 'prior_complaint_unresolved', label: 'Complaint or safety hold', who: 'Jordan L.', date: 'Oct 27' },
         link: '/admin/communications#tab=calls&call=call-cmp-1',
+        unread: false,
       });
 
       const out = await review.runMondayReview({
@@ -169,6 +173,19 @@ describe('one alert for a busy week', () => {
       expect(opts.detail).toContain('Oldest unhandled hold: Complaint or safety hold (Oct 27, Jordan L.).');
       expect(opts.detail).not.toContain('#4829');
       expect(opts.link).toBe('/admin/communications#tab=calls&call=call-cmp-1');
+
+      // Map-pin failure preserves loaded triage holds AND marks unread=true so empty+unread never false-clears.
+      fakeDb.raw = jest.fn(async () => { throw new Error('pin query failed'); });
+      const partial = await review._private.loadHumanHolds({ database: fakeDb, now: MONDAY });
+      expect(partial.count).toBe(2);
+      expect(partial.unread).toBe(true);
+      expect(partial.oldest?.kind).toBe('prior_complaint_unresolved');
+
+      const unknownOut = await review.runMondayReview({
+        now: MONDAY,
+        loaders: { ...ZERO, humanHolds: async () => ({ count: 0, oldest: null, unread: true }) },
+      });
+      expect(unknownOut).toEqual({ count: 0, outcome: 'unknown' });
     } finally {
       if (prevGate === undefined) delete process.env.GATE_GEOCODE_REVIEW;
       else process.env.GATE_GEOCODE_REVIEW = prevGate;
