@@ -397,7 +397,13 @@ async function propagateCustomerPhoneChange({ before, after }, conn = db) {
       .where({ customer_id: customerId })
       .whereNull('deleted_at')
       .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_LEAD_STATUSES))
-  ).update({ phone: newPhone, updated_at: now });
+  ).update({
+    phone: newPhone,
+    // Replacing a partner-referred lead's phone revokes any prior recipient's
+    // direct_homeowner_opt_in so the new number requires fresh consent.
+    partner_referral_meta: conn.raw("CASE WHEN (referral_partner_id IS NOT NULL OR partner_comms_hold = true) AND (partner_referral_meta->'direct_homeowner_opt_in') = 'true'::jsonb THEN jsonb_set(partner_referral_meta, '{direct_homeowner_opt_in}', 'false'::jsonb, false) ELSE partner_referral_meta END"),
+    updated_at: now,
+  });
 
   // Column-only for every estimate state including 'sending' — no phone lives
   // in estimate_data, so there is nothing an in-flight send could lose.

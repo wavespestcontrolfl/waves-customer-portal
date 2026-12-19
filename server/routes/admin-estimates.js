@@ -1784,7 +1784,7 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
       return { ok: false, blocked: true, error: 'annual_offer_withheld', providerAttempted: false, provider: 'smtp_fallback' };
     }
     if (autoSend && await require('../services/partner-referral-comms-hold').hasHeldPartnerReferralForEstimate(db, estimate)) {
-      return { ok: false, blocked: true, error: 'partner_referral_comms_hold', providerAttempted: false, provider: 'smtp_fallback' };
+      return { ok: false, blocked: true, code: 'PARTNER_REFERRAL_COMMS_HOLD', error: 'partner_referral_comms_hold', providerAttempted: false, provider: 'smtp_fallback' };
     }
   } catch (err) {
     return { ok: false, providerAttempted: false, error: err.message, provider: 'smtp_fallback' };
@@ -4286,7 +4286,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
                   ...(result.providerAccepted === true && preBuiltProductDocs.summary.length ? { attachedProductDocs: preBuiltProductDocs.summary } : {}),
                   ...ccSpread(result.cc),
                 }
-              : { ok: false, ...(result.blocked ? { blocked: true } : {}), error: result.error || 'Email send failed' };
+              : { ok: false, ...(result.blocked ? { blocked: true } : {}), ...(result.code ? { code: result.code } : {}), error: result.error || 'Email send failed' };
             pdfCopy.annotate(channels.email, result);
             if (result.ok && result.providerAccepted) {
               // The provider accepted the email that carried the PDF: only now is
@@ -4303,7 +4303,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       } catch (e) {
         logger.error(`Estimate email failed: ${e.message}`);
         if (channels.email?.ok) channels.email.warning = "Provider accepted; some delivery bookkeeping failed.";
-        else channels.email = { ok: false, uncertain: emailDispatchStarted && !sendgrid.isDefiniteRejection(e), error: e.message };
+        else channels.email = { ok: false, ...(e.code ? { code: e.code } : {}), ...(e.providerBoundaryBlocked ? { blocked: true } : {}), uncertain: emailDispatchStarted && !sendgrid.isDefiniteRejection(e), error: e.message };
       }
     }
   }
@@ -4312,6 +4312,22 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
 
   const sentChannels = requestedChannels.filter((ch) => channels[ch]?.ok);
   const failedChannels = requestedChannels.filter((ch) => !channels[ch]?.ok);
+  // If a late partner-referral comms hold blocked EVERY requested channel before
+  // any provider handoff, throw definiteNotSent so auto-send workers release the
+  // claim without burning attemptedAt (preserving retry after opt-in / DB recovery).
+  if (
+    options.autoSend === true
+    && sentChannels.length === 0
+    && requestedChannels.length > 0
+    && requestedChannels.every((ch) => channels[ch]?.code === 'PARTNER_REFERRAL_COMMS_HOLD')
+  ) {
+    await releaseGroupSiblingClaims(claimedGroupSiblings);
+    throw Object.assign(new Error('Partner-referred lead requires direct homeowner opt-in before automated estimate delivery'), {
+      statusCode: 409,
+      code: 'PARTNER_REFERRAL_COMMS_HOLD',
+      definiteNotSent: true,
+    });
+  }
   // Historical email idempotency hits report success without a handoff.
   // Only this invocation's real provider delivery advances a witness.
   const stampChannels = sentChannels.filter((ch) => (ch === 'sms' ? channels.sms?.real === true : channels.email?.providerAccepted === true));

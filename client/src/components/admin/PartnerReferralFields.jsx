@@ -89,25 +89,20 @@ export function PartnerReferralBadge({ lead, onOptInRecorded }) {
 
   if (!lead?.referral_partner_id && lead?.partner_comms_hold !== true) return null;
   const optIn = recorded || lead.partner_referral_meta?.direct_homeowner_opt_in === true;
-  const label = lead.referral_partner_name
-    ? `Partner: ${lead.referral_partner_name}`
-    : "Partner referral";
+  const label = lead.referral_partner_name ? `Partner: ${lead.referral_partner_name}` : "Partner referral";
 
   const handleRecordOptIn = async () => {
     setSaving(true);
     setErr("");
     try {
-      const nextMeta = {
-        ...(lead.partner_referral_meta && typeof lead.partner_referral_meta === "object" ? lead.partner_referral_meta : {}),
-        direct_homeowner_opt_in: true,
-      };
+      const nextMeta = Object.assign({}, lead.partner_referral_meta, { direct_homeowner_opt_in: true });
       const res = await adminFetch(`/admin/leads/${lead.id}`, {
         method: "PUT",
         body: JSON.stringify({ partner_referral_meta: nextMeta }),
       });
       setRecorded(true);
       setConfirming(false);
-      if (typeof onOptInRecorded === "function") onOptInRecorded(res?.lead || null);
+      onOptInRecorded?.(res?.lead || null);
     } catch {
       setErr("Could not save opt-in. Try again.");
     } finally {
@@ -120,16 +115,7 @@ export function PartnerReferralBadge({ lead, onOptInRecorded }) {
       <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-amber-100 text-amber-900 border border-amber-300">
         {optIn ? `${label} · direct opt-in recorded` : `${label} · manual call only`}
       </span>
-      {!optIn && lead.id && !confirming && (
-        <button
-          type="button"
-          onClick={() => setConfirming(true)}
-          className="text-xs font-medium text-sky-700 underline hover:text-sky-900"
-        >
-          Record homeowner opt-in
-        </button>
-      )}
-      {!optIn && confirming && (
+      {!optIn && lead.id && (confirming ? (
         <span className="inline-flex items-center gap-1.5 text-xs">
           <span className="text-zinc-700">Homeowner directly opted in to automated texts/emails?</span>
           <button
@@ -149,7 +135,15 @@ export function PartnerReferralBadge({ lead, onOptInRecorded }) {
             Cancel
           </button>
         </span>
-      )}
+      ) : (
+        <button
+          type="button"
+          onClick={() => setConfirming(true)}
+          className="text-xs font-medium text-sky-700 underline hover:text-sky-900"
+        >
+          Record homeowner opt-in
+        </button>
+      ))}
       {err && <span className="text-xs text-red-700">{err}</span>}
     </span>
   );
