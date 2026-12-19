@@ -33,25 +33,47 @@ describe('TechTimeTrackingCard', () => {
     expect(screen.queryByRole('button', { name: 'Clock in' })).not.toBeInTheDocument();
   });
 
-  it('requires the stop to be on site before enabling its job timer', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => response(200, {
-      clockedIn: true,
-      onBreak: false,
-      currentJob: null,
-      todaySummary: { shiftMinutes: 42, jobCount: 1 },
-    })));
+  it('omits unused Start break and Start job controls when clocked in, while allowing active legacy timers to end', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(200, {
+        clockedIn: true,
+        onBreak: false,
+        currentJob: null,
+        todaySummary: { shiftMinutes: 42, jobCount: 0 },
+        truckClockInActive: true,
+      }))
+      .mockResolvedValueOnce(response(200, {
+        clockedIn: true,
+        onBreak: true,
+        currentJob: null,
+        todaySummary: { shiftMinutes: 42, jobCount: 0 },
+        truckClockInActive: true,
+      }))
+      .mockResolvedValueOnce(response(200, {
+        clockedIn: true,
+        onBreak: false,
+        currentJob: { id: 'j-1', jobId: 'visit-1' },
+        todaySummary: { shiftMinutes: 42, jobCount: 1 },
+        truckClockInActive: true,
+        truckClockOutActive: true,
+      }));
+    vi.stubGlobal('fetch', fetchMock);
 
-    const { rerender } = render(
-      <TechTimeTrackingCard nextStop={{ id: 'visit-1', status: 'en_route', customerName: 'River Home' }} />,
-    );
+    render(<TechTimeTrackingCard nextStop={{ id: 'visit-1', status: 'on_site', customerName: 'River Home' }} />);
 
-    const guardedButton = await screen.findByRole('button', { name: 'Mark on site before starting timer' });
-    expect(guardedButton).toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'Clock out' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start break' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Start job/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Mark on site/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/Truck GPS clocks you in at your first stop/)).toBeInTheDocument();
+    expect(screen.queryByText(/handles normal route shifts/)).not.toBeInTheDocument();
 
-    rerender(
-      <TechTimeTrackingCard nextStop={{ id: 'visit-1', status: 'on_site', customerName: 'River Home' }} />,
-    );
-    expect(screen.getByRole('button', { name: 'Start job · River Home' })).toBeEnabled();
+    window.dispatchEvent(new Event('focus'));
+    expect(await screen.findByRole('button', { name: 'End break' })).toBeInTheDocument();
+
+    window.dispatchEvent(new Event('focus'));
+    expect(await screen.findByRole('button', { name: 'End River Home' })).toBeInTheDocument();
+    expect(screen.getByText(/Truck GPS handles normal route shifts/)).toBeInTheDocument();
   });
 
   it('reloads its status when the window regains focus', async () => {
