@@ -54,11 +54,16 @@ export function anchoredMenuStyle(rect, { minWidth = 160, maxHeight = 240 } = {}
   };
 }
 
-export function useDismissFloatingMenu(ref, onClose, enabled = true, triggerRef = null) {
-  const onCloseRef = useRef(onClose);
+function shouldKeepMenuOpen(e, ref, triggerRef, allowTrigger) {
+  if (!(e.target instanceof Node)) return false;
+  return Boolean(ref.current?.contains(e.target) || (allowTrigger && triggerRef?.current?.contains(e.target)));
+}
+
+export function useDismissFloatingMenu(ref, onClose, enabled = true, triggerRef = null, dismissDisabled = false) {
+  const stateRef = useRef({ onClose, dismissDisabled });
   useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
+    stateRef.current = { onClose, dismissDisabled };
+  }, [onClose, dismissDisabled]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -67,19 +72,21 @@ export function useDismissFloatingMenu(ref, onClose, enabled = true, triggerRef 
 
   useEffect(() => {
     if (!enabled) return undefined;
+    const tryClose = () => {
+      if (stateRef.current.dismissDisabled) return false;
+      stateRef.current.onClose?.();
+      return true;
+    };
     const onPointerDown = (e) => {
-      if (!(e.target instanceof Node)) { onCloseRef.current?.(); return; }
-      if (ref.current?.contains(e.target) || triggerRef?.current?.contains(e.target)) return;
-      onCloseRef.current?.();
+      if (!shouldKeepMenuOpen(e, ref, triggerRef, true)) tryClose();
     };
     const onScroll = (e) => {
-      if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return;
-      onCloseRef.current?.();
+      if (!shouldKeepMenuOpen(e, ref, triggerRef, false)) tryClose();
     };
     const onKeyDown = (e) => {
-      if (e.key !== 'Escape') return;
-      onCloseRef.current?.();
-      triggerRef?.current?.querySelector?.('button')?.focus?.({ preventScroll: true });
+      if (e.key === 'Escape' && tryClose()) {
+        triggerRef?.current?.querySelector?.('button')?.focus?.({ preventScroll: true });
+      }
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('scroll', onScroll, true);
@@ -97,7 +104,7 @@ export default function InlineTechPicker({ serviceId, currentTechId, technicians
   const [error, setError] = useState('');
   const ref = useRef(null);
 
-  useDismissFloatingMenu(ref, onClose, !embedded, triggerRef);
+  useDismissFloatingMenu(ref, onClose, !embedded, triggerRef, busy);
 
   const assign = async (techId) => {
     setBusy(true);
