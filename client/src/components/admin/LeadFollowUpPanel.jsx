@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
-  ExternalLink,
   Flame,
   FileText,
   MessageSquare,
@@ -569,15 +568,6 @@ export default function LeadFollowUpPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            onClick={() => navigate(data?.secondLookPath || "/admin/pipeline?tab=estimates&secondLook=1")}
-          >
-            Expired Quotes (Second-Look)
-            <ExternalLink size={14} className="ml-1" aria-hidden />
-          </Button>
           <Button type="button" size="sm" variant="secondary" disabled={loading} onClick={() => load()}>
             <RotateCw size={14} className={`mr-1 ${loading ? "animate-spin" : ""}`} aria-hidden />
             Refresh
