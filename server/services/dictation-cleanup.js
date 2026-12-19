@@ -12,7 +12,6 @@ const logger = require('./logger');
 const { scrubPansDetailed } = require('../utils/pan-scrub');
 const modelsConfig = require('../config/models');
 const { normalizeSmsPunctuation, validateProtectedFacts } = require('../utils/dictation-format');
-const { editDistance } = require('../utils/dictation-suggestions');
 const { recordDictationFailure, recordDictationSuccess } = require('./dictation-health');
 
 const OPENAI_RESPONSES_API = 'https://api.openai.com/v1/responses';
@@ -116,48 +115,17 @@ function acceptCleanupCandidate(data, raw, channel) {
   return { text: scrubbed, cleaned: scrubbed !== raw };
 }
 
-const SHORT_STOP_WORDS = new Set([
-  'am', 'an', 'as', 'at', 'be', 'by', 'do', 'go', 'he', 'hi', 'if', 'in',
-  'is', 'it', 'me', 'mr', 'ms', 'my', 'no', 'of', 'ok', 'on', 'or', 'so',
-  'to', 'up', 'us', 'we',
-]);
-
-function looksLikeMisheardKnownName(word, known) {
-  if (known.has(word) || SHORT_STOP_WORDS.has(word)) return false;
-  for (const name of known) {
-    const minLen = Math.min(word.length, name.length);
-    const maxDist = minLen <= 2 ? 1 : 2;
-    if (Math.abs(word.length - name.length) <= maxDist && editDistance(word, name) <= maxDist) return true;
-  }
-  return false;
+function hasVerifiedContextNames(context) {
+  return (Array.isArray(context?.customerNames) && context.customerNames.some((n) => String(n || '').trim()))
+    || (Array.isArray(context?.staffNames) && context.staffNames.some((n) => String(n || '').trim()));
 }
 
-const GREETING_OR_ADDRESS_RE = /,|\b(?:hi|hey|hello|dear|thanks|thank\s+you|good\s+(?:morning|afternoon|evening)|mr\.?|mrs\.?|ms\.?)\b/i;
-
-function hasPotentialMisheardName(raw, context) {
-  const names = [
-    ...(Array.isArray(context?.customerNames) ? context.customerNames : []),
-    ...(Array.isArray(context?.staffNames) ? context.staffNames : []),
-  ];
-  if (!names.length) return false;
-  if (GREETING_OR_ADDRESS_RE.test(raw)) return true;
-  const known = new Set(names.flatMap((n) => String(n || '').toLowerCase().match(/[a-z]{2,}/g) || []));
-  for (const match of raw.matchAll(/\b([A-Z][a-z]+)\b/g)) {
-    const lower = match[1].toLowerCase();
-    if (match.index > 0 && !known.has(lower)) return true;
-  }
-  for (const match of raw.matchAll(/\b([A-Za-z]{2,})\b/g)) {
-    if (looksLikeMisheardKnownName(match[1].toLowerCase(), known)) return true;
-  }
-  return false;
-}
-
-/** Skips slow LLM cleanup on short (<=5 words) clean clips with no fillers, self-corrections, or uncertain names. */
+/** Skips slow LLM cleanup on short (<=5 words) clean clips with no fillers, self-corrections, or verified context names. */
 function shouldSkipShortCleanup(raw, context = null) {
   const words = String(raw || '').trim().split(/\s+/).filter(Boolean);
   if (words.length === 0 || words.length > SHORT_CLEAN_MAX_WORDS) return false;
   if (FILLER_OR_CORRECTION_RE.test(raw)) return false;
-  if (hasPotentialMisheardName(raw, context)) return false;
+  if (hasVerifiedContextNames(context)) return false;
   return true;
 }
 
