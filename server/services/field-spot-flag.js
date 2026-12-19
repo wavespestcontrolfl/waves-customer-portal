@@ -129,16 +129,14 @@ async function readEstimatePremise(k, customerId, estimateId) {
 }
 
 async function readSinglePropertyFallback(k, customer) {
-  try {
-    const props = await k('customer_properties').where({ customer_id: customer.id, active: true })
-      .limit(2).select('id', 'address_line1', 'address_line2', 'city', 'zip');
-    if (!Array.isArray(props) || props.length > 1) return null;
-    if (props.length === 1 && props[0]?.address_line1) {
-      const p = props[0];
-      return { propertyId: p.id || null, line1: p.address_line1, line2: p.address_line2, city: p.city, zip: p.zip };
-    }
-    return { propertyId: null, line1: customer.address_line1, line2: customer.address_line2, city: customer.city, zip: customer.zip };
-  } catch { return null; }
+  if (!customer?.address_line1) return null;
+  const { normalizedStampedStreet } = require('./estimate-property-linkage');
+  const { customerHasOnlyPrimaryPremises } = require('./service-report/visit-property-scope');
+  const primary = normalizedStampedStreet(customer.address_line1, customer.address_line2, customer.city, customer.zip);
+  if (!primary) return null;
+  const proven = await customerHasOnlyPrimaryPremises(k, customer.id, customer, primary, { unresolvedFails: true }).catch(() => false);
+  if (!proven) return null;
+  return { propertyId: null, line1: customer.address_line1, line2: customer.address_line2, city: customer.city, zip: customer.zip };
 }
 
 function visitRowPremise(visit, completed) {
@@ -201,7 +199,7 @@ function buildSpotFlagActivityRow({ leadId, actorName, clean, completed, extras 
 
 async function writeSpotFlagLead(k, { completed, clean, actor }) {
   const customer = await k('customers').where({ id: completed.customerId }).whereNull('deleted_at')
-    .first('id', 'first_name', 'last_name', 'phone', 'email', 'address_line1', 'address_line2', 'city', 'zip', 'property_type');
+    .first('id', 'first_name', 'last_name', 'phone', 'email', 'address_line1', 'address_line2', 'city', 'zip', 'property_type', 'has_multi_home');
   if (!customer) return { status: 'no_customer' };
 
   const duplicateLeadId = await findDuplicateSpotFlagLead(k, { customerId: customer.id, clean, serviceId: completed.id });

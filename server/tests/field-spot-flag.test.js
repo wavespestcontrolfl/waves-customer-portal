@@ -17,7 +17,7 @@ const {
 const pricingEngine = require('../services/pricing-engine');
 const { breaksAlertRules } = require('../services/admin-alert-compose');
 
-function createFakeKnex({ customer = null, existingLead = null, visitDupLead = null, insertError = null, properties = [] } = {}) {
+function createFakeKnex({ customer = null, existingLead = null, visitDupLead = null, insertError = null, properties = [], visits = [] } = {}) {
   const inserts = [];
 
   function tableChain(table) {
@@ -28,6 +28,10 @@ function createFakeKnex({ customer = null, existingLead = null, visitDupLead = n
       whereIn: jest.fn(() => chain),
       whereRaw: jest.fn(() => chain),
       limit: jest.fn(() => chain),
+      columnInfo: jest.fn(async () => ({
+        service_address_line1: {}, service_address_line2: {}, service_address_city: {}, service_address_zip: {},
+      })),
+      distinct: jest.fn(async () => (table === 'scheduled_services' ? visits : [])),
       select: jest.fn(async () => (table === 'customer_properties' ? (properties || []) : [])),
       first: jest.fn(async () => {
         if (table === 'customers') return customer;
@@ -1104,5 +1108,23 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
     const retryData = JSON.parse(retryEst.estimate_data);
     expect(retryData.fieldSpotFlag.spottedBy).toBe('Matt');
     expect(retryData.estimatorEngine.reviewNotes).toContain('Spotted on site by Matt');
+
+    // 8. Multi-home account with an unstamped visit (even with 0 customer_properties rows) leaves premise unset
+    const multiHomeTrx = createFakeKnex({
+      customer: {
+        id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', phone: '+19415550199', email: 'alex@example.com',
+        address_line1: '100 Primary St', address_line2: null, city: 'Sarasota', zip: '34231', property_type: 'single_family',
+      },
+      visits: [{ service_address_line1: '900 Beach Condo Way', service_address_city: 'Sarasota', service_address_zip: '34242' }],
+    });
+    const multiRec = await recordFieldSpotFlag(multiHomeTrx, {
+      completed: { id: 'svc-unstamped', customerId: 'cust-1', date: '2026-12-18' },
+      spotFlag: { serviceKey: 'mosquito', note: 'Shaded deck' },
+      actor: { technicianId: 'tech-orig', technician: { name: 'Matt' } },
+    });
+    expect(multiRec.status).toBe('created');
+    expect(multiRec.premise).toBeUndefined();
+    const multiMeta = JSON.parse(multiHomeTrx.inserts.find((i) => i.table === 'lead_activities').row.metadata);
+    expect(multiMeta.premise).toBeUndefined();
   });
 });
