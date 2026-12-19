@@ -28,7 +28,8 @@ const { TTL_SECONDS: CONSULT_TTL_SECONDS } = require('../utils/lead-consultation
 const { leadInspectionLinkLive } = require('../config/feature-gates');
 const { leadLinkRefusal, consultationUrlForLead } = require('./lead-consultation-link');
 const { recipientIsLead } = require('./lead-consultation-email-block');
-const { shouldSuppressGeneralPestConsultation } = require('./lead-recurring-intent');
+const db = require('../models/db');
+const { shouldSuppressGeneralPestConsultationWithNotes } = require('./lead-recurring-intent');
 const { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } = require('../constants/business');
 const logger = require('./logger');
 
@@ -478,7 +479,8 @@ function selectStepCopy({ stepOrder, track, isHotClickNudge, hotClickCtaKind, pe
   return step4Copy(suppressAssessment);
 }
 
-const shouldSuppressTrackedAssessment = (track, lead) => track === 'pest' && shouldSuppressGeneralPestConsultation({ lead });
+const shouldSuppressTrackedAssessment = async (track, lead) => track === 'pest'
+  && await shouldSuppressGeneralPestConsultationWithNotes(db, { lead });
 
 async function renderTrackedNewLeadStep({
   step,
@@ -491,7 +493,7 @@ async function renderTrackedNewLeadStep({
   trackClicks = true,
 } = {}) {
   const track = classifyLeadDripTrack(lead);
-  const suppressAssessment = shouldSuppressTrackedAssessment(track, lead);
+  const suppressAssessment = await shouldSuppressTrackedAssessment(track, lead);
   const pestRange = track === 'pest' && Number(step?.step_order) === 1 && !isHotClickNudge
     ? getLiveQuarterlyPestRange()
     : null;

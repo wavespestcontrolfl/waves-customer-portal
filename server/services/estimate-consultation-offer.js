@@ -16,7 +16,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { estimateConsultationOfferLive, leadInspectionLinkLive } = require('../config/feature-gates');
 const { leadLinkRefusal, consultationUrlForLead } = require('./lead-consultation-link');
-const { leadEligibleForConsultation } = require('./lead-recurring-intent');
+const { leadEligibleForConsultationWithNotes } = require('./lead-recurring-intent');
 const { hadCompletedAssessmentLook } = require('./assessment-booking');
 const { streetKey, normalizeZip, unitKey, streetEmbeddedUnitKey } = require('./customer-properties');
 const { parseRawAddress } = require('../utils/address-normalizer');
@@ -142,7 +142,7 @@ async function estimateConsultationLead({ estimate, estimateData, acceptActive, 
   const { leadMatchesEstimateContact } = require('./lead-estimate-link');
   if (!leadMatchesEstimateContact(lead, estimate)) return null;
   if (await leadLinkRefusal(lead)) return null;
-  if (!leadEligibleForConsultation(lead, { estimate, estimateData })) return null;
+  if (!(await leadEligibleForConsultationWithNotes(db, lead, { estimate, estimateData }))) return null;
 
   const { computeConsultationSlotsForLead } = require('../routes/inspection-public')._internals;
   const probe = startBoundedProbe(() => computeConsultationSlotsForLead(lead.id, { count: 1 }));
@@ -202,7 +202,7 @@ async function freshRecurringLead(trx, leadId, freshEstimate, freshEstimateData 
   if (!freshLead) return null;
   const { leadMatchesEstimateContact } = require('./lead-estimate-link');
   if (!leadMatchesEstimateContact(freshLead, freshEstimate)) return null;
-  if (!leadEligibleForConsultation(freshLead, { estimate: freshEstimate, estimateData: freshEstimateData })) return null;
+  if (!(await leadEligibleForConsultationWithNotes(trx, freshLead, { estimate: freshEstimate, estimateData: freshEstimateData }))) return null;
   // The look already happened (a Waves Assessment completed while this estimate was prepared): the lead link would
   // book a second free one. The lead is the estimate's contact (leadMatchesEstimateContact, customer_id included), so
   // the estimate's customer is the lead's. Last, so nothing else waits on this read.

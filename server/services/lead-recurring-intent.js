@@ -174,18 +174,23 @@ function hasNonGeneralPestServiceKey(lead) {
   });
 }
 
+function hasKeepCueInTexts(texts) {
+  return texts.some((v) => typeof v === 'string' && CONSULTATION_KEEP_CUE_RE.test(v.replace(/[_/-]+/g, ' ')));
+}
+
 function hasKeepCue(lead, estimate) {
   if (hasNonGeneralPestServiceKey(lead)) return true;
   const l = lead || {};
   const e = estimate || {};
-  // Note: leads table has no `notes` column (uses transcript_summary + extracted_data + lost_notes);
-  // estimates.notes is a real text column and is still checked below.
+  // Note: leads table has no `notes` column (manual intake notes persist in
+  // lead_activities.metadata.notes and are checked in shouldSuppressGeneralPestConsultationWithNotes);
+  // estimates.notes is a real text column and is checked directly below.
   const texts = [
     l.service_interest, l.service_key, l.transcript_summary, l.lost_notes,
     e.service_interest, e.notes,
     ...extractedLeadTextSnippets(l),
   ];
-  return texts.some((v) => typeof v === 'string' && CONSULTATION_KEEP_CUE_RE.test(v.replace(/[_/-]+/g, ' ')));
+  return hasKeepCueInTexts(texts);
 }
 
 function hasCompoundInterest(lead, estimate) {
@@ -226,9 +231,41 @@ function leadEligibleForConsultation(lead, { estimate = null, estimateData = nul
   return leadWantsRecurringPlan(lead) && !shouldSuppressGeneralPestConsultation({ lead, estimate, estimateData });
 }
 
+function extractActivityNoteTexts(rows) {
+  return (Array.isArray(rows) ? rows : []).flatMap((row) => {
+    const meta = parseEstimateDataObject(row?.metadata);
+    const out = [];
+    if (typeof meta?.notes === 'string') out.push(meta.notes);
+    if (row?.activity_type === 'note' && typeof row?.description === 'string') out.push(row.description);
+    return out;
+  });
+}
+
+async function shouldSuppressGeneralPestConsultationWithNotes(conn, { lead = null, estimate = null, estimateData = null } = {}) {
+  if (!shouldSuppressGeneralPestConsultation({ lead, estimate, estimateData })) return false;
+  if (!lead?.id) return true;
+  if (!conn) return false;
+  try {
+    const rows = await conn('lead_activities')
+      .where({ lead_id: lead.id })
+      .whereIn('activity_type', ['created', 'note'])
+      .select('activity_type', 'description', 'metadata');
+    return !hasKeepCueInTexts(extractActivityNoteTexts(rows));
+  } catch {
+    return false;
+  }
+}
+
+async function leadEligibleForConsultationWithNotes(conn, lead, { estimate = null, estimateData = null } = {}) {
+  if (!leadWantsRecurringPlan(lead)) return false;
+  return !(await shouldSuppressGeneralPestConsultationWithNotes(conn, { lead, estimate, estimateData }));
+}
+
 module.exports = {
   leadWantsRecurringPlan,
   shouldSuppressGeneralPestConsultation,
+  shouldSuppressGeneralPestConsultationWithNotes,
   leadEligibleForConsultation,
+  leadEligibleForConsultationWithNotes,
   CONSULTATION_KEEP_CUE_RE,
 };

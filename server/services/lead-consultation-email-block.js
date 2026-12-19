@@ -28,7 +28,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { leadInspectionLinkLive } = require('../config/feature-gates');
 const { leadLinkRefusal, consultationUrlForLead } = require('./lead-consultation-link');
-const { leadEligibleForConsultation } = require('./lead-recurring-intent');
+const { leadEligibleForConsultationWithNotes } = require('./lead-recurring-intent');
 const { TTL_SECONDS } = require('../utils/lead-consultation-token');
 const { createShortCode } = require('./short-url');
 const { ctaButton, blockPalette } = require('./email-template');
@@ -104,7 +104,7 @@ async function eligibleLead(leadId, recipientEmail) {
   if (!lead) return null;
   if (!recipientIsLead(recipientEmail, lead)) return null;
   if (await leadLinkRefusal(lead)) return null;
-  if (!leadEligibleForConsultation(lead)) return null;
+  if (!(await leadEligibleForConsultationWithNotes(db, lead))) return null;
   return lead;
 }
 

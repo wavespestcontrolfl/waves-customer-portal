@@ -25,6 +25,7 @@ const { runEstimateExpiration, _private: { hadCustomerDeliveryOrView } } = requi
 const {
   leadWantsRecurringPlan,
   shouldSuppressGeneralPestConsultation,
+  shouldSuppressGeneralPestConsultationWithNotes,
 } = require('../services/lead-recurring-intent');
 const {
   runUnsentDraftAgingAlert,
@@ -425,6 +426,7 @@ describe('PR 1B: GATE_GENERAL_PEST_FIRST_VISIT_TREATS consultation suppression',
     process.env.GATE_GENERAL_PEST_FIRST_VISIT_TREATS = 'true';
     try {
       const { renderTrackedNewLeadStep } = require('../services/new-lead-drip-tracks');
+      db.mockImplementation(() => makeQuery([]));
       const lead = {
         id: '11111111-1111-4111-8111-111111111111',
         email: 'homeowner@example.com',
@@ -466,5 +468,32 @@ describe('PR 1B: GATE_GENERAL_PEST_FIRST_VISIT_TREATS consultation suppression',
       if (prevInsp === undefined) delete process.env.GATE_LEAD_INSPECTION_LINK;
       else process.env.GATE_LEAD_INSPECTION_LINK = prevInsp;
     }
+  });
+
+  test('gate ON honors manual lead notes persisted in lead_activities (created metadata.notes and note rows) and fails safe on lookup errors', async () => {
+    process.env.GATE_GENERAL_PEST_FIRST_VISIT_TREATS = 'true';
+    const lead = { id: '11111111-1111-4111-8111-111111111111', service_interest: 'Recurring Pest Control' };
+
+    const withInspectionNote = jest.fn(() => makeQuery([
+      { activity_type: 'created', description: 'Lead created manually by Virginia', metadata: { notes: 'Homeowner wants a free inspection for rats in attic' } },
+    ]));
+    expect(await shouldSuppressGeneralPestConsultationWithNotes(withInspectionNote, { lead })).toBe(false);
+
+    const withLawnNoteActivity = jest.fn(() => makeQuery([
+      { activity_type: 'note', description: 'Asked to come look at lawn weeds in backyard', metadata: null },
+    ]));
+    expect(await shouldSuppressGeneralPestConsultationWithNotes(withLawnNoteActivity, { lead })).toBe(false);
+
+    const withBenignCreatedNote = jest.fn(() => makeQuery([
+      { activity_type: 'created', description: 'Lead created manually by Virginia', metadata: { notes: 'Called in from Parrish about ant spray' } },
+    ]));
+    expect(await shouldSuppressGeneralPestConsultationWithNotes(withBenignCreatedNote, { lead })).toBe(true);
+
+    const failingConn = jest.fn(() => {
+      const q = makeQuery([]);
+      q.select = jest.fn(async () => { throw new Error('pg_timeout'); });
+      return q;
+    });
+    expect(await shouldSuppressGeneralPestConsultationWithNotes(failingConn, { lead })).toBe(false);
   });
 });

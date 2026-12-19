@@ -97,7 +97,7 @@ async function suppressedByFirstVisitTreats(estimate, data, conn) {
       'id', 'service_interest', 'service_key', 'transcript_summary', 'extracted_data', 'is_commercial', 'is_residential',
     );
   }
-  return require('../services/lead-recurring-intent').shouldSuppressGeneralPestConsultation({ lead: linkedLead, estimate, estimateData: data });
+  return require('../services/lead-recurring-intent').shouldSuppressGeneralPestConsultationWithNotes(conn, { lead: linkedLead, estimate, estimateData: data });
 }
 
 // 'gone' (not offered for this estimate), 'already_booked' (an open Waves Assessment), else 'ok' with the customer.
