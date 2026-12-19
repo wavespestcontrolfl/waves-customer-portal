@@ -1,5 +1,59 @@
+html.admin-app {
+  --staff-bg: #F4F4F5;
+  --staff-card: #FFFFFF;
+  --staff-subtle: #F1F5F9;
+  --staff-border: #E4E4E7;
+  --staff-input: #FFFFFF;
+  --staff-input-border: #D4D4D8;
+  --staff-accent: #18181B;
+  --staff-on-solid: #FFFFFF;
+  --staff-text: #27272A;
+  --staff-heading: #09090B;
+  --staff-muted: #71717A;
+  --staff-green: #15803D;
+  --staff-green-bg: #DCFCE7;
+  --staff-amber: #A16207;
+  --staff-amber-bg: #FEF3C7;
+  --staff-amber-ink: #78350F;
+  --staff-red: #991B1B;
+  --staff-red-bg: #FEF2F2;
+  --staff-zinc-strong: #3F3F46;
+  --staff-zinc-mid: #52525B;
+  --staff-doc-icon-bg: #F1F7FA;
+  --staff-doc-icon-border: #D5DEE5;
+  --staff-doc-icon-fg: #04395E;
+}
+
+@media not print {
+  html.admin-app[data-admin-theme="dark"] {
+    --staff-bg: #111315;
+    --staff-card: #181b1f;
+    --staff-subtle: #22262c;
+    --staff-border: #2c313a;
+    --staff-input: #14171a;
+    --staff-input-border: #3d4450;
+    --staff-accent: #e2ecf8;
+    --staff-on-solid: #111315;
+    --staff-text: #d1d6de;
+    --staff-heading: #f4f5f6;
+    --staff-muted: #9aa2af;
+    --staff-green: #4ade80;
+    --staff-green-bg: rgba(74, 222, 128, 0.16);
+    --staff-amber: #fbbf24;
+    --staff-amber-bg: rgba(251, 191, 36, 0.16);
+    --staff-amber-ink: #fde68a;
+    --staff-red: #f87171;
+    --staff-red-bg: rgba(248, 113, 113, 0.16);
+    --staff-zinc-strong: #d1d6de;
+    --staff-zinc-mid: #b4bac4;
+    --staff-doc-icon-bg: rgba(56, 189, 248, 0.16);
+    --staff-doc-icon-border: rgba(125, 211, 252, 0.32);
+    --staff-doc-icon-fg: #7dd3fc;
+  }
+}
+
 .staff-foundation {
-  color: #27272a;
+  color: var(--staff-text, #27272a);
 }
 
 /* Legacy inline-styled Staff tabs (Dashboard, Time, Roster, Legacy Docs).
