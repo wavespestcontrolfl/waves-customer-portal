@@ -207,7 +207,7 @@ function DraftCard({ draft, busy, onApprove, onRevise, onReject, onRevisionState
 
       <div className="pending-draft-grid">
         {draft.inboundMessage && <Bubble label="Customer" text={draft.inboundMessage} />}
-        <Bubble label="Draft to send" text={draft.draftResponse} tone="#F0F9FF" />
+        <Bubble label="Draft to send" text={draft.draftResponse} tone="var(--surface-active)" />
       </div>
 
       {draft.contextSummary && (
@@ -223,6 +223,7 @@ function DraftCard({ draft, busy, onApprove, onRevise, onReject, onRevisionState
             style={{
               width: "100%",
               boxSizing: "border-box",
+              background: D.card,
               border: `1px solid ${D.border}`,
               borderRadius: 8,
               padding: "8px 10px",

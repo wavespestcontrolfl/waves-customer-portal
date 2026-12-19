@@ -4072,7 +4072,7 @@ function DeliveryPanel({ channels, status }) {
             {" "}
             <span
               style={{
-                color: "#27272A",
+                color: "var(--text-primary)",
                 fontWeight: 500,
                 textTransform: "uppercase",
               }}
@@ -4080,8 +4080,8 @@ function DeliveryPanel({ channels, status }) {
               {channel}
             </span>{" "}
             <span
+              className={result?.ok ? "text-green-700" : "text-red-800"}
               style={{
-                color: result?.ok ? "#15803D" : "#991B1B",
                 textAlign: "right",
               }}
             >
