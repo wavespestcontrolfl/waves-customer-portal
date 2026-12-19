@@ -8,7 +8,7 @@ const {
   projectAiCallerLeadContact,
   buildAiCallerRelayMetadataStamp,
   checkTollFreeSms,
-  shouldHoldBotRelayAni,
+  persistAiCallerRelayStamp,
   hasDistinctSecondaryContactPhone,
 } = require('../services/call-ai-caller');
 const {
@@ -230,19 +230,30 @@ describe('Outbound SMS & auto-text safety guards', () => {
     expect(checkTollFreeSms({ channel: 'sms', audience: 'lead', to: '+19415550183' }).ok).toBe(true);
   });
 
-  test('shouldHoldBotRelayAni holds non-toll-free bot ANI only when distinct from homeowner phone', () => {
-    expect(shouldHoldBotRelayAni(
-      { direction: 'inbound', from_phone: '+13195550185' },
-      { detected: true, homeowner: { phone: '+19415550186' } },
-    )).toBe('+13195550185');
-    expect(shouldHoldBotRelayAni(
-      { direction: 'inbound', from_phone: '+12605550184' },
-      { detected: true, homeowner: { phone: '+12605550184' } },
-    )).toBeNull();
-    expect(shouldHoldBotRelayAni(
-      { direction: 'inbound', from_phone: '+18555550181' },
-      { detected: true, homeowner: { phone: '+19415550186' } },
-    )).toBeNull();
+  test('prefers raw unmerged v2Extraction over pre-merged secondaryContacts and logs only error code on stamp failure', async () => {
+    const rawPreferred = extractRelayedHomeowner({
+      v2Extraction: { secondary_contacts: [{ first_name: 'Alex', last_name: 'Owner' }, { phone_e164: '+19415550162' }] },
+      secondaryContacts: [{ first_name: 'Alex', last_name: 'Owner', phone: '+19415550162' }],
+    });
+    expect(rawPreferred).toEqual({ homeowner: null, ambiguous: true });
+
+    const logged = [];
+    const fakeDb = Object.assign(() => ({
+      where() { return this; },
+      async update() { throw Object.assign(new Error('insert failed with value alex@example.com +19415550162'), { code: '23505' }); },
+    }), { raw: (s) => s });
+    await persistAiCallerRelayStamp(fakeDb, {
+      call: { id: 'c1', metadata: {} },
+      procToken: 'tok-1',
+      stamp: { detected: true, homeowner_email: 'alex@example.com' },
+      callSid: 'CA123456',
+      maskSid: () => 'CA***56',
+      logger: { warn: (msg) => logged.push(msg) },
+    });
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain('23505');
+    expect(logged[0]).not.toContain('alex@example.com');
+    expect(logged[0]).not.toContain('19415550162');
   });
 
   test('autoTextHoldReason holds toll-free numbers immediately without hitting DB', async () => {

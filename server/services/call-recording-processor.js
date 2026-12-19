@@ -15188,6 +15188,7 @@ const CallRecordingProcessor = {
             // Grounds the agent-commitment evidence quote against the labeled
             // source transcript — evidence objects are untrusted model output.
             transcript: transcription,
+            callDirection: call.direction,
             // Speaker labels are LLM-inferred today — the demotion stays dark
             // until this companion gate flips (see feature-gates.js).
             transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'),
@@ -18629,7 +18630,7 @@ const CallRecordingProcessor = {
         const sameCallEligibility = {
           customerId,
           workableUnnamedLead,
-          unclaimedOnly: !!(sharedPhoneAmbiguity.candidates || spokenNumberSuggested || familyCardHold),
+          unclaimedOnly: !!(sharedPhoneAmbiguity.candidates || spokenNumberSuggested || familyCardHold || skipCustomerForAiOrTollFree),
         };
         const { lead: existingLead, matchedVia: existingLeadVia, phoneNameConflictLeadId } = await findReusableCallLead(db, {
           phone: customerPhone,
@@ -26215,9 +26216,9 @@ const CallRecordingProcessor = {
 
       if (v2ExtractionForAudit) {
         // Same suppression as canAutoRoute and the enforce lane (codex #4890 r1 P1).
-        const modelFlags = suppressAddressFlagsForAV(suppressUnsupportedModelFlags(v2ExtractionForAudit.triage_flags, v2ExtractionForAudit, { contactPhone, realtorBuyerBooking: callRealtorBuyerBookingActive() }), v2AddressValidation);
+        const modelFlags = suppressAddressFlagsForAV(suppressUnsupportedModelFlags(v2ExtractionForAudit.triage_flags, v2ExtractionForAudit, { contactPhone, transcript: transcription, callDirection: call.direction, realtorBuyerBooking: callRealtorBuyerBookingActive() }), v2AddressValidation);
         const deterministicFlags = computeDeterministicTriageFlags(v2ExtractionForAudit, {
-          contactPhone, transcript: transcription, addressValidation: v2AddressValidation, canonicalRecord: extracted, realtorBuyerBooking: callRealtorBuyerBookingActive(),
+          contactPhone, transcript: transcription, callDirection: call.direction, addressValidation: v2AddressValidation, canonicalRecord: extracted, realtorBuyerBooking: callRealtorBuyerBookingActive(),
         });
         finalFlags = mergeTriageFlags(modelFlags, deterministicFlags);
         // Direction-independent, mirroring the enforce path (owner directive
@@ -26236,6 +26237,7 @@ const CallRecordingProcessor = {
           agentCommitFailOpen: isEnabled('callAgentCommitBooking') && !isOutboundCall(call),
           answeredByHuman: isHumanAnsweredCall(call),
           transcript: transcription,
+          callDirection: call.direction,
           transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'),
           // Inbound-only and behind the agent-commit gate, mirroring the
           // enforce lane (owner ruling 2026-09-30; codex #5377 r1 P1).

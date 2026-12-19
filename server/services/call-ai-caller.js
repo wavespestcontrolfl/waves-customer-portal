@@ -103,11 +103,14 @@ function listSecondaryEntries(obj) {
   return obj.secondary_contact ? [...arr, obj.secondary_contact] : arr;
 }
 
+// Inspect unmerged raw extraction entries first (V2 when present, else V1, else
+// caller-supplied secondaryContacts) so a pre-merged V1+V2 composite can never
+// bypass sharesIdentityAnchor.
 function collectSecondaryCandidates(opts = {}) {
   const sources = [
-    Array.isArray(opts.secondaryContacts) ? opts.secondaryContacts : [],
     listSecondaryEntries(opts.v2Extraction),
     listSecondaryEntries(opts.extracted),
+    Array.isArray(opts.secondaryContacts) ? opts.secondaryContacts : [],
   ];
   for (const list of sources) {
     const mapped = list.map(normalizeCandidate).filter(Boolean);
@@ -316,15 +319,6 @@ function checkTollFreeSms(input) {
   return { ok: true };
 }
 
-function shouldHoldBotRelayAni(call, aiCallerRelay) {
-  if (!aiCallerRelay?.detected || isOutboundDirection(call)) return null;
-  const ani = trimOrNull(call?.from_phone);
-  if (!ani || isNanpTollFreeNumber(ani)) return null;
-  const aniKey = phoneIdentityKey(ani);
-  const hwKey = phoneIdentityKey(aiCallerRelay.homeowner?.phone);
-  return aniKey && aniKey !== hwKey ? ani : null;
-}
-
 async function persistAiCallerRelayStamp(db, { call, procToken, stamp, callSid, maskSid, logger }) {
   if (!stamp) return;
   await db('call_log')
@@ -333,7 +327,7 @@ async function persistAiCallerRelayStamp(db, { call, procToken, stamp, callSid, 
       metadata: db.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{ai_caller_relay}', ?::jsonb, true)", [JSON.stringify(stamp)]),
       updated_at: new Date(),
     })
-    .catch((err) => logger?.warn(`[call-proc] ai_caller_relay metadata stamp failed for ${maskSid ? maskSid(callSid) : callSid}: ${err.message}`));
+    .catch((err) => logger?.warn(`[call-proc] ai_caller_relay metadata stamp failed for ${maskSid ? maskSid(callSid) : callSid}: ${err?.code || err?.name || 'db_error'}`));
   call.metadata = { ...(typeof call.metadata === 'object' && call.metadata ? call.metadata : {}), ai_caller_relay: stamp };
 }
 
@@ -355,18 +349,12 @@ async function prepareCallAiCallerState(db, { call, procToken, phone, transcript
   const skipCustomerForAiOrTollFree = aiCallerRelay.detected || isNanpTollFreeNumber(phone) || isCallCallerPhoneTollFree(call);
   const aiCallerRelayStamp = buildAiCallerRelayMetadataStamp(aiCallerRelay);
   await persistAiCallerRelayStamp(db, { call, procToken, stamp: aiCallerRelayStamp, callSid, maskSid, logger });
-  const botAni = shouldHoldBotRelayAni(call, aiCallerRelay);
-  if (botAni) {
-    await require('./disclaimed-number-holds')
-      .recordDisclaimedNumberHold({ phone: botAni, customerId: null, callLogId: call.id, conn: db })
-      .catch((err) => logger?.warn(`[call-proc] bot relay SMS hold failed for ${maskSid ? maskSid(callSid) : callSid}: ${err.code || err.name || 'db_error'}`));
-  }
   return { aiCallerRelay, skipCustomerForAiOrTollFree, aiCallerRelayStamp };
 }
 
 module.exports = {
   AI_CALLER_DETECTOR_VERSION, AI_CALLER_REVIEW_WARNING, AI_CALLER_RELAY_SMS_BLOCK, TOLL_FREE_SMS_BLOCK,
-  isOutboundDirection, cleanRelayedPhone, checkTollFreeSms, shouldHoldBotRelayAni,
+  isOutboundDirection, cleanRelayedPhone, checkTollFreeSms,
   persistAiCallerRelayStamp, prepareCallAiCallerState, buildFinalCallMetadataExpr,
   aiCallerOrThirdPartyAutoSendBlock, detectAiCallerRelay, extractRelayedHomeowner,
   projectAiCallerLeadContact, hasDistinctSecondaryContactPhone,
