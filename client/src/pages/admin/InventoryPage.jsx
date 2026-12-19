@@ -164,7 +164,7 @@ const TAB_GROUPS = [
   },
   {
     key: "protocols",
-    label: "Protocols",
+    label: "Product usage",
     Icon: FileText,
     tabs: ["protocols", "margins"],
   },
@@ -188,6 +188,7 @@ const LEAF_META = {
   },
   scrape: {
     label: "Scraping",
+    heading: "Scraping",
     Icon: ShieldCheck,
   },
   forecast: {
@@ -196,10 +197,12 @@ const LEAF_META = {
   },
   limits: {
     label: "Limits",
+    heading: "Reorder Limits",
     Icon: ShoppingCart,
   },
   "unit-review": {
     label: "Units",
+    heading: "Unit Review",
     Icon: ClipboardList,
   },
   restock: {
@@ -208,22 +211,26 @@ const LEAF_META = {
   },
   registry: {
     label: "Registry",
+    heading: "Product Registry",
     Icon: ClipboardList,
   },
   lawnFacts: {
     label: "Facts",
+    heading: "Lawn Facts",
     Icon: ShieldCheck,
   },
   lawnContent: {
     label: "Lawn",
+    heading: "Lawn Content",
     Icon: FileText,
   },
   protocols: {
-    label: "Protocols",
+    label: "Product usage",
     Icon: FileText,
   },
   margins: {
     label: "Margins",
+    heading: "Service Margins",
     Icon: Percent,
   },
 };
@@ -263,6 +270,20 @@ const HIDDEN_INVENTORY_TABS = new Set([
   "unit-review",
   "registry",
 ]);
+
+// A saved, hidden view has a heading but no selected navigation group.
+function inventoryBookmarkGroup(tab) {
+  return {
+    key: null,
+    tabs: [],
+    bookmarkHeading: (
+      <h2 className="m-0 mb-4 text-18 font-medium text-ink-primary">
+        {LEAF_META[tab].heading}
+      </h2>
+    ),
+  };
+}
+
 export default function InventoryPage() {
   const { lastMutation } = useIntelligenceBarActions();
   const inventoryRefresh =
@@ -345,8 +366,7 @@ export default function InventoryPage() {
 
   const isMobile = useIsMobile();
   const compactPhoneProducts = isMobile && tab === "products";
-  const activeGroup =
-    visibleGroups.find((g) => g.tabs.includes(tab)) || visibleGroups[0];
+  const activeGroup = visibleGroups.find((g) => g.tabs.includes(tab)) || inventoryBookmarkGroup(tab);
   const groupSections = visibleGroups.map((g) => {
     let pending = 0;
     if (g.tabs.includes("approvals")) pending += stats?.approvals?.pending || 0;
@@ -370,7 +390,6 @@ export default function InventoryPage() {
       density="comfortable"
       className="inv-compact mx-auto max-w-[1300px] text-ui-body text-ink-primary"
     >
-      {" "}
       {compactPhoneProducts ? (
         <CompactPhoneInventoryHeader visibleGroups={visibleGroups} tab={tab} leafLabel={leafLabel} onSelectTab={setTab} stats={stats} isAdminRole={isAdminRole} onAddProduct={() => setShowAddForm((s) => !s)} />
       ) : (
@@ -399,6 +418,7 @@ export default function InventoryPage() {
         }
       />
       )}
+      {activeGroup.bookmarkHeading}
       {activeGroup.tabs.length > 1 && (
         <div className="flex flex-wrap justify-center gap-[8px] mb-[16px]">
           {activeGroup.tabs.map((key) => {

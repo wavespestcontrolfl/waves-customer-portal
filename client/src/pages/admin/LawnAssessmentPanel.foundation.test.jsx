@@ -361,3 +361,34 @@ it("opens directly to customer selection on a fresh device and keeps photo tips 
   fireEvent.click(await screen.findByText("Test Customer"));
   expect(screen.getByRole("button", { name: "Photo tips" })).toHaveAttribute("aria-expanded", "false");
 });
+
+it("renders native keyboard-accessible visit buttons without nested Profile/History buttons and keeps multi-visit serviceIds distinct", async () => {
+  const morningVisit = { ...customer, serviceId: "service-am", windowStart: "8:00 AM" };
+  const afternoonVisit = { ...customer, serviceId: "service-pm", windowStart: "1:00 PM" };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url) => {
+      if (url.endsWith("/admin/lawn-assessment/customers")) {
+        return response({ customers: [morningVisit, afternoonVisit] });
+      }
+      if (url.includes("/turf-profile")) return response({ profile: { grass_type: "st_augustine" } });
+      if (url.includes("/history")) return response({ history: [] });
+      throw new Error(`Unexpected request: ${url}`);
+    }),
+  );
+
+  render(<LawnAssessmentPanel embedded />);
+  const amBtn = await screen.findByRole("button", { name: /8:00 AM\s+Test Customer/ });
+  const pmBtn = screen.getByRole("button", { name: /1:00 PM\s+Test Customer/ });
+  expect(amBtn.querySelector("button")).toBeNull();
+  expect(pmBtn.querySelector("button")).toBeNull();
+  expect(screen.getAllByRole("button", { name: "Profile" })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: "History" })).toHaveLength(2);
+
+  fireEvent.click(screen.getAllByRole("button", { name: "History" })[0]);
+  expect(await screen.findByText(/Assessment History/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /Back/i }));
+
+  fireEvent.click(await screen.findByRole("button", { name: /1:00 PM\s+Test Customer/ }));
+  expect(await screen.findByText(/45° angle, 6–8 ft of turf/)).toBeInTheDocument();
+});

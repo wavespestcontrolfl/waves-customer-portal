@@ -225,4 +225,29 @@ describe('Inventory compact layout and products controls', () => {
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: origWidth });
     }
   });
+
+  it('labels Protocols as Product usage on desktop and phone and shows actual heading for hidden bookmarks without highlighting Products', async () => {
+    mount('tab=products', 'admin');
+    await screen.findByText('Synthetic barrier concentrate');
+    expect(screen.getByRole('button', { name: 'Product usage' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Protocols' })).not.toBeInTheDocument();
+
+    cleanup();
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+    try {
+      mount('tab=products', 'admin');
+      await screen.findByText('Synthetic barrier concentrate');
+      fireEvent.click(screen.getByText('Inventory'));
+      expect(screen.getByRole('button', { name: 'Product usage' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Protocols' })).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: origWidth });
+    }
+
+    cleanup();
+    mount('tab=margins', 'admin');
+    expect(await screen.findByRole('heading', { name: 'Service Margins', level: 2 })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Products' })).not.toHaveAttribute('aria-current', 'page');
+  });
 });
