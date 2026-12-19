@@ -294,6 +294,12 @@ export default function AdminBellPanel({
             )}
           </div>
         )}
+        {doneProps.isAdminRole && (
+          <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring"
+            onClick={() => handlers.openLink('/admin/dispatch?tab=schedule&view=follow-ups')}>
+            Schedule follow-ups
+          </button>
+        )}
         <AdminBellBody
           isMobile={isMobile}
           loading={loading}

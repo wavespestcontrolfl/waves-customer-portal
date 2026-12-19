@@ -1,6 +1,4 @@
-import { useState } from 'react';
-import { Link, useOutletContext } from 'react-router-dom';
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, MessageCircle, MoreHorizontal } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, MessageCircle, MoreHorizontal } from 'lucide-react';
 import { formatETDateOnly, formatETTime, isETToday } from '../../lib/timezone';
 import { formatWindow, sortByWindow } from './MobileDispatchList';
 import { onSiteTimeOf } from '../../lib/on-site-time';
@@ -46,8 +44,7 @@ export function selectRouteFocus(params) {
   const activeStops = remaining.filter((s) => ACTIVE_STATUSES.has(normStatus(s)));
   if (activeStops.length === 1) {
     const stop = activeStops[0];
-    const next = remaining[0] === stop && isUnambiguousSingleTech(sorted, remaining) ? remaining[1] : null;
-    return { kind: 'active', stop, next, doneCount, totalCount, leftCount: remaining.length };
+    return { kind: 'active', stop, doneCount, totalCount, leftCount: remaining.length };
   }
   if (activeStops.length > 1) {
     const onSiteCount = activeStops.filter((s) => normStatus(s) === 'on_site').length;
@@ -215,35 +212,12 @@ function VisitCard({ focus, isMobile, verifiedRole, onReviewVisit, onViewStop, o
   );
 }
 
-function ReplyShortcut({ unread, replies }) {
-  const needsReply = replies?.total;
-  const isFallback = !replies;
-  const label = isFallback
-    ? `${unread} unread ${unread === 1 ? 'conversation needs' : 'conversations need'} a reply`
-    : `${needsReply} ${needsReply === 1 ? 'chat needs' : 'chats need'} a reply`;
-
-  return (
-    <Link to="/admin/communications?needsResponse=true#tab=sms">
-      <MessageCircle size={19} aria-hidden="true" />
-      <span>{label}</span>
-      {replies?.unread > 0 && <strong>{replies.unread} unread</strong>}
-      <ChevronRight size={18} aria-hidden="true" />
-    </Link>
-  );
-}
-
-function RouteShortcuts({ focus, inlineVisit, unread, verifiedRole, services, owesCompletion, onReviewVisit }) {
-  const outlet = useOutletContext();
-  const replies = verifiedRole === 'admin' ? outlet?.needsReplyConversations : null;
-  const showReplies = (replies?.total ?? unread) > 0;
+function PendingCloseouts({ services, owesCompletion, onReviewVisit }) {
   const owed = owesCompletion ? services.filter(owesCompletion) : [];
-  const next = focus.next;
-  const needsAttention = showReplies || owed.length > 0;
-  if (!next && !needsAttention) return null;
+  if (!owed.length) return null;
   return (
-    <div className={inlineVisit ? 'route-shortcuts phone-today-alerts' : 'route-shortcuts'}>
-      {needsAttention && <h3 className={inlineVisit ? 'sr-only' : undefined}>Needs attention</h3>}
-      {showReplies && <ReplyShortcut unread={unread} replies={replies} />}
+    <div className="route-shortcuts">
+      <h3>Needs attention</h3>
       {owed.map((stop) => (
         <button key={stop.id} type="button" onClick={() => onReviewVisit(stop)}>
           <ClipboardCheck aria-hidden="true" size={19} />
@@ -251,13 +225,6 @@ function RouteShortcuts({ focus, inlineVisit, unread, verifiedRole, services, ow
           <ChevronRight aria-hidden="true" size={18} />
         </button>
       ))}
-      {next && <>
-        <h3>Up next</h3>
-        <button type="button" onClick={() => onReviewVisit(next)}>
-          <span>{streetOf(next)}<small>{[next.customerName, formatWindow(next)].filter(Boolean).join(' · ')}</small></span>
-          <ChevronRight aria-hidden="true" size={18} />
-        </button>
-      </>}
     </div>
   );
 }
@@ -277,25 +244,11 @@ export function PendingDayControls({ date, onShiftDay, onToday }) {
 }
 
 export default function RouteFocus({ children, layout, ...props }) {
-  const [expanded, setExpanded] = useState(false);
   const { focus, inlineVisit } = layout ?? selectRouteLayout(props);
   if (!focus) return children ?? null;
-  if (inlineVisit) return <>{children}<RouteShortcuts {...props} focus={focus} inlineVisit={inlineVisit} /></>;
-  const compact = props.isMobile && Boolean(children);
   return <>
-    <VisitCard {...props} focus={focus} />
-    {compact && <>
-      <RouteShortcuts {...props} focus={focus} />
-      <div className="route-date-controls">
-        {props.onShiftDay && <button type="button" aria-label="Previous day" onClick={() => props.onShiftDay(-1)}><ChevronLeft aria-hidden="true" size={21} /></button>}
-        <button type="button" className="route-calendar" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          <CalendarDays aria-hidden="true" size={19} />
-          <span>Calendar &amp; search<small>{formatETDateOnly(props.date, { weekday: 'short', month: 'short', day: 'numeric' })}</small></span>
-          <ChevronDown aria-hidden="true" size={18} />
-        </button>
-        {props.onShiftDay && <button type="button" aria-label="Next day" onClick={() => props.onShiftDay(1)}><ChevronRight aria-hidden="true" size={21} /></button>}
-      </div>
-    </>}
-    {(!compact || expanded) && children}
+    {!inlineVisit && <VisitCard {...props} focus={focus} />}
+    {children}
+    {props.isMobile && children && <PendingCloseouts {...props} />}
   </>;
 }

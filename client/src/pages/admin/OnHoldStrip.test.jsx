@@ -22,6 +22,15 @@ describe('OnHoldStrip', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it('only hides a disabled list, keeping a failed request visible', async () => {
+    adminFetch.mockRejectedValueOnce({ status: 404, details: { enabled: false } });
+    const { container, rerender } = render(<OnHoldStrip enabled />);
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    adminFetch.mockRejectedValueOnce({ status: 503 });
+    rerender(<OnHoldStrip enabled refreshKey={1} />);
+    expect(await screen.findByText('Could not load held visits.')).toBeInTheDocument();
+  });
+
   it('offers Reschedule, handing the row to the page', async () => {
     adminFetch.mockResolvedValueOnce({ enabled: true, visits: [ROW] });
     const onReschedule = vi.fn();
@@ -42,7 +51,7 @@ describe('OnHoldStrip', () => {
     const onChanged = vi.fn();
     render(<OnHoldStrip enabled onChanged={onChanged} />);
     expect(await screen.findByText(/On hold - customer will call \(1\)/)).toBeInTheDocument();
-    expect(screen.getByText(/Pat Sample/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Pat Sample' })).toHaveAttribute('href', '/admin/customers?customerId=c-1');
     expect(screen.getByText(/on hold 9 days/)).toBeInTheDocument();
     expect(screen.getByText('will call after the trip')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Release hold' }));

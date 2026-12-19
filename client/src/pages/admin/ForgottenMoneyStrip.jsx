@@ -1,11 +1,11 @@
 // client/src/pages/admin/ForgottenMoneyStrip.jsx
 //
-// Daily forgotten-money list for the admin Schedule page (owner 2026-12-18).
+// Daily forgotten-money list for admin Schedule follow-ups (owner 2026-12-18).
 // Surfaces three truth-backed leaks where office staff actually look:
 //   1. Unclosed on-site past visits (started by a tech, never closed/billed).
 //   2. Dropped confirmed phone bookings (confirmed call with no visit created).
 //   3. Forgotten promised phone quotes (>24h old with no delivered quote/visit).
-// Read-only: texts nobody, bills nobody. Renders nothing for techs or when clean.
+// Read-only: texts nobody, bills nobody. Renders nothing for techs.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
 import { adminFetch } from '../../utils/admin-fetch';
@@ -167,6 +167,7 @@ function ForgottenMoneySections({ summary, dropped, stuck, quotes, onLoadMore, l
 
 export default function ForgottenMoneyStrip({ enabled = false, refreshKey = 0 }) {
   const [data, setData] = useState(null);
+  const [failed, setFailed] = useState(false);
   const [nextOffset, setNextOffset] = useState(INITIAL_LIMIT);
   const [loadingMore, setLoadingMore] = useState(false);
   const reqIdRef = useRef(0);
@@ -176,14 +177,15 @@ export default function ForgottenMoneyStrip({ enabled = false, refreshKey = 0 })
     try {
       const res = await adminFetch(`/admin/schedule/forgotten-money?limit=${reqLimit}&offset=${reqOffset}`);
       if (seq !== reqIdRef.current) return;
-      if (res && typeof res === 'object') {
+      setFailed(false);
+      if (res && typeof res.totalCount === 'number') {
         setData((prev) => mergeSnapshotPage(prev, res, append));
         setNextOffset(reqOffset + reqLimit);
-      } else if (!append) {
-        setData(null);
-      }
+      } else throw new Error("Missing follow-up count");
     } catch {
-      if (seq === reqIdRef.current && !append) setData(null);
+      if (seq !== reqIdRef.current) return;
+      setFailed(true);
+      if (!append) setData(null);
     } finally {
       if (seq === reqIdRef.current) setLoadingMore(false);
     }
@@ -201,7 +203,9 @@ export default function ForgottenMoneyStrip({ enabled = false, refreshKey = 0 })
     return undefined;
   }, [enabled, refreshKey, loadPage]);
 
-  if (!enabled || !data || !data.totalCount) return null;
+  if (!enabled) return null;
+  if (!data) return <p role="status">{failed ? 'Could not load money follow-ups.' : 'Loading money follow-ups…'}</p>;
+  if (!data.totalCount) return <p>No missed bookings, unsent quotes or unclosed visits.</p>;
 
   const summary = data.summary || {};
   const stuck = Array.isArray(data.stuckOnSite) ? data.stuckOnSite : [];
@@ -224,6 +228,7 @@ export default function ForgottenMoneyStrip({ enabled = false, refreshKey = 0 })
         </span>
         <SummaryBadges summary={summary} stuckUsd={stuckUsd} />
       </summary>
+      {failed && <p role="alert">Could not load more items. Try again.</p>}
       <ForgottenMoneySections
         summary={summary}
         dropped={dropped}
