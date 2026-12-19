@@ -1,0 +1,439 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getAdminAuthToken } from "../../lib/adminAuth";
+import { formatGenericTag } from "../../lib/approved-product-generics";
+import { SPRAYERS, formatMixAmount, partTankOptions, sprayersForMixRates } from "../../lib/protocol-mix-amounts";
+import ProtocolTankSheet from "../../pages/admin/ProtocolTankSheet";
+import { tankCoverageLines } from "../../pages/admin/protocolTankOptions";
+import TreeShrubFieldGuide from "../admin/TreeShrubFieldGuide";
+import ProtocolSopSheet from "./ProtocolSopSheet";
+
+const API_BASE = import.meta.env.VITE_API_URL || "/api";
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const ST_AUG_FALLBACK_RULES = [
+  "Celsius WG: MAX 3 apps/year/property",
+  "SpeedZone: verify cultivar; apply only 50-85°F; NOT during spring green-up or fall transition",
+  "Hold PGR/hot herbicide on stressed turf",
+  "N blackout Jun 1 to Sep 30",
+];
+const BTN = (on, bg = "bg-[#F4F4F5]") => `min-h-[48px] shrink-0 rounded-[4px] border-0 px-3 text-[14px] cursor-pointer ${on ? "bg-[#111827] font-bold text-white" : `${bg} font-normal text-[#111827]`}`;
+const currentEtMonth = () => Number(new Intl.DateTimeFormat("en-US", { month: "numeric", timeZone: "America/New_York" }).format(new Date()));
+
+function parseMonthNumber(value) {
+  if (value == null || value === "") return null;
+  const num = Number(value);
+  if (Number.isInteger(num) && num >= 1 && num <= 12) return num;
+  const idx = MONTH_NAMES.findIndex((m) => m.toLowerCase() === String(value).trim().slice(0, 3).toLowerCase());
+  return idx >= 0 ? idx + 1 : null;
+}
+
+const programDisplayName = (name, key) => (key === "st_augustine" ? "Lawn" : String(name || key || "").replace(/ (Control |System )?Protocol$/i, "").trim());
+const stripPriceTokens = (text) => (text ? String(text).replace(/\s*\([^)]*\$[^)]*\)/g, "").replace(/[<>]?\$\s?\d[\d,.]*/g, "").replace(/[ \t]{2,}/g, " ").replace(/[ \t]+(\n|$)/g, "$1").trim() : "");
+const stripLegacyNotes = (notes) => stripPriceTokens(String(notes || "").replace(/\*{3}\s*Please make changes.*?(?:\*{3}|$)/gis, "").replace(/Please make changes to this appointment in the [\s\S]*?next sync\./gi, "").replace(/New customer\s*[-\u2013\u2014]\s*first (visit|time)/gi, "").replace(/First[-\s]time customer/gi, "").replace(/\s*\u2014\s*/g, ": "));
+const splitLines = (text) => stripPriceTokens(text).split("\n").map((l) => l.replace(/^[\u2605\u26a0]\s*/, "").replace(/^\d+\.\s*/, "").trim()).filter(Boolean);
+
+function visitDisplayTitle(visit, idx = 0) {
+  const month = String(visit?.month || "").trim();
+  if (month && month.toLowerCase() !== "any") return visit?.visit_type ? `${month} (${visit.visit_type})` : month;
+  return String(visit?.visit_type || splitLines(visit?.primary)[0] || `Visit ${visit?.visit ?? idx + 1}`).replace(/\s*Protocol$/i, "").trim();
+}
+
+async function protocolFetch(path, signal) {
+  const token = getAdminAuthToken();
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    signal,
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error || `HTTP ${res.status}`);
+  return res.json();
+}
+
+function labelProductsForCard({ isLawnTrack, mixPlan, visit }) {
+  const raw = isLawnTrack
+    ? (mixPlan?.items || []).map((i) => i?.product).filter(Boolean).map((p) => ({ name: p.name, epa: p.epaRegNumber, labelUrl: p.labelUrl, sdsUrl: p.sdsUrl }))
+    : (visit?.fieldGuide?.mixRates || visit?.mixRates || []).filter((r) => r?.product).map((r) => ({ name: r.product, generic: r.generic, epa: r.epa, labelUrl: r.labelUrl, sdsUrl: r.sdsUrl }));
+  const seen = new Set();
+  return raw.filter((p) => { const k = String(p.name || "").trim().toLowerCase(); return k && !seen.has(k) && seen.add(k); });
+}
+
+function MixAmountDisplay({ row, activeSprayer, selectedGallons, onSwitchSprayer }) {
+  const hasPerGallon = Number(row.perGallon?.amount) > 0 && Boolean(row.perGallon?.unit);
+  if (!hasPerGallon) {
+    return row.dose ? (
+      <div className="py-1">
+        <div className="text-[20px] font-bold leading-snug" data-testid="glance-direct-dose">{row.dose}</div>
+        <div className="text-[#52525B]">Direct placement, no tank mix</div>
+      </div>
+    ) : null;
+  }
+  const rowSprayers = Array.isArray(row.sprayers) ? row.sprayers : [];
+  if (activeSprayer && rowSprayers.includes(activeSprayer.key)) {
+    const amount = formatMixAmount(row.perGallon.amount, row.perGallon.unit, row.perGallon.amountMax, selectedGallons);
+    return (
+      <div className="py-1">
+        <div className="text-[28px] font-bold leading-tight tabular-nums" data-testid="glance-mix-amount">{amount}</div>
+        <div className="tabular-nums">in {selectedGallons} {selectedGallons === 1 ? "gallon" : "gallons"} of water</div>
+      </div>
+    );
+  }
+  const alts = SPRAYERS.filter((s) => rowSprayers.includes(s.key));
+  return (
+    <div className="space-y-2 py-1">
+      <div className="text-[#52525B]">Not mixed in {activeSprayer?.label || "selected sprayer"}.{alts.length ? ` Uses ${alts.map((s) => s.label).join(", ")}.` : ""}</div>
+      {alts[0] && <button type="button" onClick={() => onSwitchSprayer(alts[0])} className="min-h-[48px] rounded-[4px] border-0 bg-[#F4F4F5] px-3 text-[14px] font-bold text-[#065A8C] cursor-pointer">Switch to {alts[0].label}</button>}
+    </div>
+  );
+}
+
+function MixProductCard({ row, activeSprayer, selectedGallons, onSwitchSprayer }) {
+  return (
+    <div className="rounded-[4px] bg-white p-3 space-y-1.5 text-[14px] text-[#111827]">
+      <div className="text-[16px] font-bold leading-snug">
+        {row.product}
+        {row.generic && <span className="font-normal text-[#52525B]">{formatGenericTag(row.generic)}</span>}
+      </div>
+      {row.condition && <div className="text-[#52525B]">{row.condition}</div>}
+      <MixAmountDisplay row={row} activeSprayer={activeSprayer} selectedGallons={selectedGallons} onSwitchSprayer={onSwitchSprayer} />
+      {row.where && <div><strong className="font-bold">Where</strong> {row.where}</div>}
+      {row.sprayVolume && <div><strong className="font-bold">Spray volume</strong> {row.sprayVolume}</div>}
+      {row.spreader?.text && <div><strong className="font-bold">Spreader</strong> {row.spreader.text}</div>}
+      {row.limit && <div><strong className="font-bold text-[#C8312F]">Most you may apply</strong> {row.limit}</div>}
+      {row.note && <div className="text-[#52525B]">{row.note}</div>}
+    </div>
+  );
+}
+
+function LawnSection({ selectedKey, selectedMonth, safetyRules, onPlanChange }) {
+  const [equipmentOptions, setEquipmentOptions] = useState([]);
+  const [equipmentSystemId, setEquipmentSystemId] = useState("");
+  const [lawnSqft, setLawnSqft] = useState(10000);
+  const [mixPlan, setMixPlan] = useState(null);
+  const [mixLoading, setMixLoading] = useState(false);
+  const [mixError, setMixError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    protocolFetch("/admin/equipment-systems/calibrations", controller.signal)
+      .then((d) => { if (!controller.signal.aborted) setEquipmentOptions(d.calibrations || []); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams({ track: selectedKey, month: String(selectedMonth), lawnSqft: String(lawnSqft || 0) });
+    if (equipmentSystemId) params.set("equipmentSystemId", equipmentSystemId);
+    setMixLoading(true);
+    setMixError("");
+    protocolFetch(`/admin/protocols/lawn-mix?${params.toString()}`, controller.signal)
+      .then((d) => { if (!controller.signal.aborted) { setMixPlan(d); onPlanChange(d); } })
+      .catch((err) => { if (!controller.signal.aborted) { setMixPlan(null); onPlanChange(null); setMixError(err?.message || "Could not load lawn mix plan."); } })
+      .finally(() => { if (!controller.signal.aborted) setMixLoading(false); });
+    return () => controller.abort();
+  }, [selectedKey, selectedMonth, equipmentSystemId, lawnSqft, onPlanChange]);
+
+  const coverage = tankCoverageLines(mixPlan?.equipment);
+  const fallback = mixPlan?.equipment?.tankCoverageSqft ? `${Number(mixPlan.equipment.tankCoverageSqft).toLocaleString("en-US")} sq ft` : "Pick equipment";
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 rounded-[4px] bg-white p-3">
+        <label className="block space-y-1">
+          <span className="block text-[14px] font-bold">Equipment</span>
+          <select aria-label="Equipment" value={equipmentSystemId} onChange={(e) => setEquipmentSystemId(e.target.value)} className="min-h-[48px] w-full rounded-[4px] border border-solid border-[#D4D4D8] bg-white px-3 text-[16px] text-[#111827]">
+            <option value="">Auto-select sprayer</option>
+            {equipmentOptions.map((r) => <option key={r.id} value={r.equipment_system_id}>{r.system_name} ({r.carrier_gal_per_1000} gal/1K)</option>)}
+          </select>
+        </label>
+        <label className="block space-y-1">
+          <span className="block text-[14px] font-bold">Treatment area (sq ft)</span>
+          <input type="number" min="0" step="500" aria-label="Treatment area" value={lawnSqft} onChange={(e) => setLawnSqft(e.target.value)} className="min-h-[48px] w-full rounded-[4px] border border-solid border-[#D4D4D8] bg-white px-3 text-[16px] text-[#111827] tabular-nums" />
+        </label>
+        <div className="rounded-[4px] bg-[#F4F4F5] p-3">
+          <div className="text-[14px] font-bold text-[#52525B]">Tank coverage</div>
+          <div className="mt-1 text-[14px] tabular-nums">{coverage.length ? coverage.map((l) => <div key={l}>{l}</div>) : fallback}</div>
+        </div>
+      </div>
+      {mixError && <div role="alert" className="rounded-[4px] bg-[#FBEDEC] p-3 font-bold text-[#C8312F]">{mixError}</div>}
+      {mixLoading ? <div className="rounded-[4px] bg-white p-4 text-[#52525B]">Loading</div> : (mixPlan && <ProtocolTankSheet plan={mixPlan} safetyRules={safetyRules} />)}
+    </div>
+  );
+}
+
+function ServiceGlanceBody({ cardId, visit, safetyRules, primaryLines }) {
+  const [mixPick, setMixPick] = useState(null);
+  const cardSprayers = useMemo(() => sprayersForMixRates(visit?.mixRates), [visit]);
+  const picked = mixPick && mixPick.cardId === cardId ? mixPick : null;
+  const activeSprayer = (picked && cardSprayers.find((s) => s.key === picked.sprayerKey)) || cardSprayers[0] || null;
+  const gallonOptions = partTankOptions(activeSprayer);
+  const selectedGallons = picked ? picked.gallons : (activeSprayer?.gallons || 1);
+  const pickSprayer = (s) => setMixPick({ cardId, sprayerKey: s.key, gallons: s.gallons });
+  const pickGallons = (gal) => activeSprayer && setMixPick({ cardId, sprayerKey: activeSprayer.key, gallons: gal });
+  return (
+    <>
+      {safetyRules.length > 0 && (
+        <section aria-label="Safety rules" className="rounded-[4px] bg-[#FBEDEC] p-3 space-y-1.5">
+          <div className="text-[14px] font-bold text-[#C8312F]">Safety</div>
+          <ul className="m-0 list-disc pl-5 space-y-1">{safetyRules.map((r, i) => <li key={i}>{r}</li>)}</ul>
+        </section>
+      )}
+      {cardSprayers.length > 0 && (
+        <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${Math.min(cardSprayers.length, 3)}, minmax(0, 1fr))` }} role="group" aria-label="Sprayer">
+          {cardSprayers.map((s) => <button key={s.key} type="button" aria-pressed={activeSprayer?.key === s.key} onClick={() => pickSprayer(s)} className={BTN(activeSprayer?.key === s.key, "bg-white")}>{s.label}</button>)}
+        </div>
+      )}
+      {gallonOptions.length > 0 && (
+        <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${Math.min(gallonOptions.length, 4)}, minmax(0, 1fr))` }} role="group" aria-label="Tank gallons">
+          {gallonOptions.map((gal) => <button key={gal} type="button" aria-pressed={selectedGallons === gal} onClick={() => pickGallons(gal)} className={`${BTN(selectedGallons === gal, "bg-white")} tabular-nums`}>{gal} gal</button>)}
+        </div>
+      )}
+      {visit.mixRates?.length > 0 && (
+        <div className="space-y-2">{visit.mixRates.map((row, i) => <MixProductCard key={`${row.product}-${i}`} row={row} activeSprayer={activeSprayer} selectedGallons={selectedGallons} onSwitchSprayer={pickSprayer} />)}</div>
+      )}
+      {primaryLines.length > 0 && (
+        <section aria-label="First steps" className="rounded-[4px] bg-white p-3">
+          <ol className="m-0 list-decimal pl-5 space-y-1">{primaryLines.map((step, i) => <li key={i}>{step}</li>)}</ol>
+        </section>
+      )}
+    </>
+  );
+}
+
+function searchEntryMatches(cache, catalogItems, needle) {
+  const hits = [];
+  for (const item of catalogItems) {
+    const data = cache.get(item.key);
+    const serviceLabel = programDisplayName(item.name, item.key);
+    if (!data) {
+      if (serviceLabel.toLowerCase().includes(needle)) hits.push({ key: item.key, serviceLabel, visitIdx: 0, monthNum: null, title: serviceLabel, hint: "" });
+      continue;
+    }
+    (data.visits || []).forEach((visit, idx) => {
+      const title = visitDisplayTitle(visit, idx);
+      const products = (visit.mixRates || []).map((r) => [r.product, r.generic, r.where, r.dose, r.epa].filter(Boolean).join(" ")).join(" ");
+      const blob = [serviceLabel, title, visit.visit_type, visit.month, visit.main_goal, stripPriceTokens(visit.primary), stripPriceTokens(visit.secondary), products, ...(data.safety_rules || [])].filter(Boolean).join(" ").toLowerCase();
+      if (!blob.includes(needle)) return;
+      const matched = (visit.mixRates || []).find((r) => `${r.product || ""} ${r.generic || ""}`.toLowerCase().includes(needle));
+      hits.push({ key: item.key, serviceLabel, visitIdx: idx, monthNum: parseMonthNumber(visit.month), title, hint: matched?.product || "" });
+    });
+  }
+  return hits.slice(0, 12);
+}
+
+function SearchBox({ query, onChange, hits, dismissed, onPick }) {
+  return (
+    <div>
+      <label htmlFor="protocol-glance-search" className="sr-only">Search protocols</label>
+      <input id="protocol-glance-search" type="search" aria-label="Search protocols" value={query} onChange={(e) => onChange(e.target.value)} placeholder="Search services, visits, or products..." className="min-h-[48px] w-full rounded-[4px] border border-solid border-[#D4D4D8] bg-white px-3 text-[16px] text-[#111827] box-border" />
+      {query.trim() && !dismissed && (
+        <div className="mt-2 space-y-1" role="region" aria-label="Protocol search results">
+          {!hits.length ? <div className="rounded-[4px] bg-[#F4F4F5] p-3 text-[#52525B]">No matching protocol cards.</div> : hits.map((hit, i) => (
+            <button key={`${hit.key}-${hit.visitIdx}-${i}`} type="button" onClick={() => onPick(hit)} className="flex min-h-[48px] w-full flex-col items-start justify-center rounded-[4px] border-0 bg-[#F4F4F5] px-3 py-2 text-left text-[#111827] cursor-pointer">
+              <span className="font-bold">{hit.title}</span>
+              <span className="text-[#52525B]">{hit.serviceLabel}{hit.hint ? `: ${hit.hint}` : ""}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function VisitPickers({ isMonthly, visits, selectedMonth, selectedVisitIdx, onSelectMonth, onSelectVisit }) {
+  if (isMonthly) {
+    return (
+      <div className="grid grid-cols-4 gap-1 sm:grid-cols-6 md:grid-cols-12" role="group" aria-label="Treatment month">
+        {MONTH_NAMES.map((abbr, i) => <button key={abbr} type="button" aria-pressed={selectedMonth === i + 1} onClick={() => onSelectMonth(i + 1)} className={BTN(selectedMonth === i + 1)}>{abbr}</button>)}
+      </div>
+    );
+  }
+  if (visits.length <= 1) return null;
+  return (
+    <div className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible" role="group" aria-label="Visit type">
+      {visits.map((v, i) => <button key={v.visit ?? i} type="button" aria-pressed={i === selectedVisitIdx} onClick={() => onSelectVisit(i)} className={`${BTN(i === selectedVisitIdx)} whitespace-nowrap text-left`}>{visitDisplayTitle(v, i)}</button>)}
+    </div>
+  );
+}
+
+function findVisitIndex(visits, targetVisit, targetVisitIdx) {
+  if (Number.isInteger(targetVisitIdx) && targetVisitIdx >= 0 && targetVisitIdx < visits.length) return targetVisitIdx;
+  const idx = targetVisit != null && targetVisit !== "" ? visits.findIndex((v) => String(v.visit) === String(targetVisit)) : -1;
+  return idx >= 0 ? idx : 0;
+}
+
+function resolveSelectionFromTarget(data, isLawn, opts) {
+  const visits = Array.isArray(data?.visits) ? data.visits : [];
+  if (isLawn || data?.fieldGuideEnabled) {
+    const match = opts.targetVisit != null ? visits.find((v) => String(v.visit) === String(opts.targetVisit)) : null;
+    return { month: parseMonthNumber(opts.targetMonth) || parseMonthNumber(match?.month) || currentEtMonth() };
+  }
+  return { visitIdx: findVisitIndex(visits, opts.targetVisit, opts.targetVisitIdx) };
+}
+
+function useSearchPrefetch(programs, query, catalogItems, cacheRef, setProgramCache, reloadKey) {
+  const prefetchedRef = useRef(-1);
+  useEffect(() => {
+    if (!programs || !query.trim() || prefetchedRef.current === reloadKey) return;
+    prefetchedRef.current = reloadKey;
+    const missing = catalogItems.filter((item) => !cacheRef.current.has(item.key));
+    if (!missing.length) return;
+    Promise.allSettled(missing.map(async (item) => {
+      const payload = await protocolFetch(`/admin/protocols/programs?${item.isLawn ? "track" : "program"}=${encodeURIComponent(item.key)}`);
+      return [item.key, payload.track || payload.program];
+    })).then((results) => {
+      const entries = results.filter((r) => r.status === "fulfilled" && r.value[1]).map((r) => r.value);
+      if (entries.length) setProgramCache((prev) => { const next = new Map(prev); entries.forEach(([k, v]) => next.set(k, v)); return next; });
+    });
+  }, [programs, query, catalogItems, cacheRef, setProgramCache, reloadKey]);
+}
+
+function useProtocolCatalog({ initialProgram, initialVisit, initialMonth, query }) {
+  const [programs, setPrograms] = useState(null);
+  const [catalogError, setCatalogError] = useState("");
+  const [catalogReload, setCatalogReload] = useState(0);
+  const [selectedKey, setSelectedKey] = useState(null);
+  const [programCache, setProgramCache] = useState(() => new Map());
+  const [programError, setProgramError] = useState("");
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [loadingProgram, setLoadingProgram] = useState(false);
+  const [selectedVisitIdx, setSelectedVisitIdx] = useState(0);
+  const [selectedMonth, setSelectedMonth] = useState(() => parseMonthNumber(initialMonth) || currentEtMonth());
+  const cacheRef = useRef(programCache);
+  cacheRef.current = programCache;
+  const reqRef = useRef(0);
+
+  const catalogItems = useMemo(() => [
+    ...(programs?.lawn?.tracks || []).filter((t) => t.key === "st_augustine").map((t) => ({ ...t, isLawn: true })),
+    ...(programs?.programs || []).map((p) => ({ ...p, isLawn: false })),
+  ], [programs]);
+  const lawnKeySet = useMemo(() => new Set(catalogItems.filter((i) => i.isLawn).map((i) => i.key)), [catalogItems]);
+
+  const loadProgramKey = useCallback(async (key, opts = {}) => {
+    const reqId = ++reqRef.current;
+    const lawn = opts.isLawn ?? lawnKeySet.has(key);
+    setSelectedKey(key);
+    setProgramError("");
+    const apply = (data) => {
+      const pick = resolveSelectionFromTarget(data, lawn, opts);
+      if (pick.month != null) setSelectedMonth(pick.month);
+      if (pick.visitIdx != null) setSelectedVisitIdx(pick.visitIdx);
+    };
+    const cached = cacheRef.current.get(key);
+    if (cached) { apply(cached); return; }
+    setLoadingProgram(true);
+    try {
+      const payload = await protocolFetch(`/admin/protocols/programs?${lawn ? "track" : "program"}=${encodeURIComponent(key)}`);
+      if (reqId !== reqRef.current) return;
+      const data = payload.track || payload.program;
+      setProgramCache((prev) => new Map(prev).set(key, data));
+      apply(data);
+    } catch (err) {
+      if (reqId === reqRef.current) setProgramError(err?.message || "Could not load protocol.");
+    } finally {
+      if (reqId === reqRef.current) setLoadingProgram(false);
+    }
+  }, [lawnKeySet]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoadingCatalog(true);
+    setCatalogError("");
+    protocolFetch("/admin/protocols/programs", controller.signal)
+      .then((d) => { if (!controller.signal.aborted) { setPrograms(d); setLoadingCatalog(false); } })
+      .catch((err) => { if (!controller.signal.aborted) { setCatalogError(err?.message || "Could not load protocols."); setLoadingCatalog(false); } });
+    return () => controller.abort();
+  }, [catalogReload]);
+
+  useEffect(() => {
+    if (!programs) return;
+    const keys = catalogItems.map((i) => i.key);
+    const wanted = initialProgram && keys.includes(initialProgram) ? initialProgram : (keys.includes("pest") ? "pest" : keys[0]);
+    if (wanted) loadProgramKey(wanted, { isLawn: lawnKeySet.has(wanted), targetVisit: initialVisit, targetMonth: initialMonth });
+  }, [programs, catalogItems, lawnKeySet, initialProgram, initialVisit, initialMonth, loadProgramKey]);
+
+  useSearchPrefetch(programs, query, catalogItems, cacheRef, setProgramCache, catalogReload);
+  return {
+    catalogItems, lawnKeySet, selectedKey, programCache, catalogError, programError,
+    loadingCatalog, loadingProgram, selectedVisitIdx, setSelectedVisitIdx, selectedMonth, setSelectedMonth,
+    loadProgramKey, retryCatalog: () => setCatalogReload((n) => n + 1),
+  };
+}
+
+function CardContent({ selectedKey, trackData, isLawnTrack, selectedMonth, currentVisit, safetyRules, primaryLines, cardId, onPlanChange }) {
+  if (isLawnTrack) return <LawnSection selectedKey={selectedKey} selectedMonth={selectedMonth} safetyRules={safetyRules} onPlanChange={onPlanChange} />;
+  if (trackData.fieldGuideEnabled) {
+    return <div className="rounded-[4px] bg-white p-3 sm:p-4">{currentVisit?.fieldGuide ? <TreeShrubFieldGuide key={currentVisit.month} guide={currentVisit.fieldGuide} safetyRules={safetyRules} /> : <div className="text-[#52525B]">No visit mapped to {MONTH_NAMES[selectedMonth - 1]}.</div>}</div>;
+  }
+  if (!currentVisit) return <div className="rounded-[4px] bg-white p-4 text-[#52525B]">No visit available for this protocol.</div>;
+  return <ServiceGlanceBody cardId={cardId} visit={currentVisit} safetyRules={safetyRules} primaryLines={primaryLines} />;
+}
+
+const safetyRulesFor = (trackData, isLawnTrack, selectedKey) => (trackData.safety_rules?.length ? trackData.safety_rules : (isLawnTrack && selectedKey === "st_augustine" ? ST_AUG_FALLBACK_RULES : []));
+
+function GlanceCardFrame({ selectedKey, trackData, isLawnTrack, selectedMonth, selectedVisitIdx, onSelectMonth, onSelectVisit }) {
+  const [mixPlan, setMixPlan] = useState(null);
+  const [sopOpen, setSopOpen] = useState(false);
+  const isMonthly = isLawnTrack || Boolean(trackData.fieldGuideEnabled);
+  const visits = useMemo(() => (Array.isArray(trackData.visits) ? trackData.visits : []), [trackData]);
+  const currentVisit = isMonthly ? visits.find((v) => v.month === MONTH_NAMES[selectedMonth - 1]) || null : visits[selectedVisitIdx] || visits[0] || null;
+  const safetyRules = safetyRulesFor(trackData, isLawnTrack, selectedKey);
+  const serviceName = programDisplayName(trackData.name, selectedKey);
+  const visitTitle = currentVisit ? visitDisplayTitle(currentVisit, selectedVisitIdx) : serviceName;
+  const primaryLines = useMemo(() => splitLines(currentVisit?.primary), [currentVisit]);
+  const secondaryLines = useMemo(() => splitLines(currentVisit?.secondary), [currentVisit]);
+  const labelProducts = useMemo(() => labelProductsForCard({ isLawnTrack, mixPlan, visit: currentVisit }), [isLawnTrack, mixPlan, currentVisit]);
+  const cardId = `${selectedKey}:${isMonthly ? selectedMonth : selectedVisitIdx}:${currentVisit?.visit ?? ""}`;
+  return (
+    <>
+      <VisitPickers isMonthly={isMonthly} visits={visits} selectedMonth={selectedMonth} selectedVisitIdx={selectedVisitIdx} onSelectMonth={onSelectMonth} onSelectVisit={onSelectVisit} />
+      <article aria-label={`${visitTitle} protocol card`} className="rounded-[4px] bg-[#F4F4F5] p-3 sm:p-4 space-y-3">
+        <header>
+          <h2 style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.3, margin: 0, color: "#111827" }}>{visitTitle}</h2>
+          <div className="text-[14px] text-[#52525B]">{serviceName}</div>
+        </header>
+        <CardContent selectedKey={selectedKey} trackData={trackData} isLawnTrack={isLawnTrack} selectedMonth={selectedMonth} currentVisit={currentVisit} safetyRules={safetyRules} primaryLines={primaryLines} cardId={cardId} onPlanChange={setMixPlan} />
+        <button type="button" onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); setSopOpen(true); }} className="min-h-[48px] w-full rounded-[4px] border-0 bg-[#065A8C] px-4 text-[16px] font-bold text-white cursor-pointer">Full SOP</button>
+      </article>
+      <ProtocolSopSheet open={sopOpen} onClose={() => setSopOpen(false)} serviceName={serviceName} visitTitle={visitTitle} safetyRules={safetyRules} primaryLines={primaryLines} secondaryLines={secondaryLines} mainGoal={stripPriceTokens(currentVisit?.main_goal)} visitNotes={stripLegacyNotes(currentVisit?.notes)} programNotes={(trackData.notes || []).map(stripPriceTokens).filter(Boolean)} labelProducts={labelProducts} />
+    </>
+  );
+}
+
+function resolveDeepLink({ searchParams, initialProgram, initialVisit, initialMonth }) {
+  if (!searchParams) return { initialProgram, initialVisit, initialMonth };
+  const rawVisit = searchParams.get("visit") || "";
+  return {
+    initialProgram: initialProgram ?? (searchParams.get("program") || null),
+    initialVisit: initialVisit ?? (searchParams.get("card") || (/^\d+$/.test(rawVisit) ? rawVisit : null)),
+    initialMonth: initialMonth ?? (searchParams.get("month") || null),
+  };
+}
+
+export default function ProtocolGlancePanel({ searchParams = null, initialProgram = null, initialVisit = null, initialMonth = null, query: controlledQuery, onQueryChange = null }) {
+  const [internalQuery, setInternalQuery] = useState("");
+  const [searchDismissed, setSearchDismissed] = useState(false);
+  const query = controlledQuery !== undefined ? controlledQuery : internalQuery;
+  const updateQuery = (next) => { setSearchDismissed(false); if (onQueryChange) onQueryChange(next); else setInternalQuery(next); };
+  const deepLink = resolveDeepLink({ searchParams, initialProgram, initialVisit, initialMonth });
+  const state = useProtocolCatalog({ ...deepLink, query });
+  const trackData = state.selectedKey ? state.programCache.get(state.selectedKey) : null;
+  const searchHits = useMemo(() => (query.trim() && !searchDismissed ? searchEntryMatches(state.programCache, state.catalogItems, query.trim().toLowerCase()) : []), [query, searchDismissed, state.programCache, state.catalogItems]);
+  if (state.loadingCatalog) return <div className="p-6 text-[14px] text-[#52525B]">Loading</div>;
+  if (state.catalogError) {
+    return (
+      <div role="alert" className="rounded-[4px] bg-[#FBEDEC] p-4 space-y-3 text-[14px]">
+        <div className="font-bold text-[#C8312F]">Could not load protocols: {state.catalogError}</div>
+        <button type="button" onClick={state.retryCatalog} className={BTN(true)}>Try again</button>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-4 font-sans text-[14px] text-[#111827]">
+      <SearchBox query={query} onChange={updateQuery} hits={searchHits} dismissed={searchDismissed} onPick={(hit) => { setSearchDismissed(true); state.loadProgramKey(hit.key, { isLawn: state.lawnKeySet.has(hit.key), targetVisitIdx: hit.monthNum ? null : hit.visitIdx, targetMonth: hit.monthNum }); }} />
+      <div className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible" role="group" aria-label="Services">
+        {state.catalogItems.map((item) => <button key={item.key} type="button" aria-pressed={item.key === state.selectedKey} onClick={() => state.loadProgramKey(item.key, { isLawn: item.isLawn })} className={`${BTN(item.key === state.selectedKey)} whitespace-nowrap`}>{programDisplayName(item.name, item.key)}</button>)}
+      </div>
+      {state.programError && <div role="alert" className="rounded-[4px] bg-[#FBEDEC] p-3 font-bold text-[#C8312F]">Could not load protocol: {state.programError}</div>}
+      {state.loadingProgram && <div className="rounded-[4px] bg-[#F4F4F5] p-4 text-[#52525B]">Loading</div>}
+      {!state.loadingProgram && trackData && <GlanceCardFrame selectedKey={state.selectedKey} trackData={trackData} isLawnTrack={state.lawnKeySet.has(state.selectedKey)} selectedMonth={state.selectedMonth} selectedVisitIdx={state.selectedVisitIdx} onSelectMonth={state.setSelectedMonth} onSelectVisit={state.setSelectedVisitIdx} />}
+    </div>
+  );
+}
