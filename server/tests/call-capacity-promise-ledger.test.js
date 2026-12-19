@@ -3,6 +3,8 @@
 const express = require('express');
 const {
   OFFER_SMS_MESSAGE_TYPES,
+  isQualifiedLeadRow,
+  filterQualifiedLeadCalls,
   isAssessmentService,
   normalizeAreaTown,
   countTechCapacityStops,
@@ -117,7 +119,37 @@ describe('Phase 2b: Matt Area-Capacity View & Weekly 15-Minute Promise Ledger', 
         { phone_key: '9415550104', created_at: '2026-12-18T17:30:00Z' },
       ],
     });
-    expect(OFFER_SMS_MESSAGE_TYPES).toEqual(expect.arrayContaining(['call_booking_link_text', 'voicemail_quote_link', 'auto_reply', 'missed_call_text_back']));
+    expect(OFFER_SMS_MESSAGE_TYPES).toEqual(expect.arrayContaining(['call_booking_link_text', 'voicemail_quote_link', 'call_route_slot_offer', 'call_price_link']));
+    expect(OFFER_SMS_MESSAGE_TYPES).not.toContain('missed_call_text_back');
+    expect(OFFER_SMS_MESSAGE_TYPES).not.toContain('auto_reply');
+
+    // Per-day clamping: overbooked Monday (10 stops on 8-stop day) never steals open stops from empty Tuesday
+    const clamped = buildAreaCapacityReport({
+      techs: [{ id: 't-1', name: 'Tech One', work_days: [1, 2], shift_start: '08:00', shift_end: '16:00', ramp_extra_minutes: 0 }],
+      dates: ['2026-12-21', '2026-12-22'],
+      visits: Array.from({ length: 10 }, (_, idx) => ({
+        id: `mon-${idx}`, technician_id: 't-1', status: 'confirmed', scheduled_date: '2026-12-21',
+        service_type: 'Quarterly Pest Control', service_address_city: 'Bradenton', service_address_zip: '34210',
+      })),
+    });
+    expect(clamped.technicians[0].openStops).toBe(8);
+    expect(clamped.totalOpenStops).toBe(8);
+
+    // Lead qualification filter excludes incomplete or human-disqualified leads from denominator
+    const qLeads = [
+      { id: 'l-ok', customer_id: 'cu-ok', is_qualified: true, disqualification_reason: null, first_name: 'Sam', last_name: 'Sample', address: '100 Oak St', email: 'sam@example.com', phone_key: '9415550199' },
+      { id: 'l-disq', customer_id: 'cu-disq', is_qualified: true, disqualification_reason: 'out_of_area', first_name: 'Bad', last_name: 'Lead', address: '100 Oak St', email: 'bad@example.com', phone_key: '9415550198' },
+      { id: 'l-inc', customer_id: 'cu-inc', is_qualified: true, disqualification_reason: null, first_name: 'NoEmail', last_name: 'Lead', address: '100 Oak St', email: '', phone_key: '9415550197' },
+    ];
+    expect(isQualifiedLeadRow(qLeads[0])).toBe(true);
+    expect(isQualifiedLeadRow(qLeads[1])).toBe(false);
+    expect(isQualifiedLeadRow(qLeads[2])).toBe(false);
+    const filtered = filterQualifiedLeadCalls([
+      { id: 'call-ok', customer_id: 'cu-ok', phone_key: '9415550199' },
+      { id: 'call-disq', customer_id: 'cu-disq', phone_key: '9415550198' },
+      { id: 'call-inc', customer_id: 'cu-inc', phone_key: '9415550197' },
+    ], qLeads);
+    expect(filtered.map((c) => c.id)).toEqual(['call-ok']);
     expect(ledger).toMatchObject({
       totalQualifiedLeads: 6,
       pendingWithin15m: 1,

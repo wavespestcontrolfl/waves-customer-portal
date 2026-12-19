@@ -24,6 +24,7 @@ const { RE_SERVICE_SERVICE_KEYS } = require('./re-service');
 const { excludeHeld, heldSqlGuard } = require('./visit-hold');
 const { isExcludedLocality, isExcludedZip, sharedZipNeedsCity, normalizeLocality } = require('./excluded-localities');
 const { applyOpenLeadPredicate } = require('./lead-statuses');
+const { leadContactCompleteness } = require('../utils/lead-contact-completeness');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { deliveredTexts } = require('./messaging/auto-text-holds');
 const { phoneIdentitySql } = require('./sms-response-policy');
@@ -38,8 +39,8 @@ const DEFAULT_SHIFT_START_MIN = 8 * 60;
 const DEFAULT_SHIFT_END_MIN = 16 * 60; // 8 stops/day baseline -> 48 stops/6-day week
 const OCCUPIED_VISIT_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site', 'completed'];
 const OFFER_SMS_MESSAGE_TYPES = [
-  'call_booking_link_text', 'voicemail_quote_link', 'auto_reply', 'missed_call_text_back',
-  'call_route_slot_offer', 'call_price_link', 'call_address_clarify', 'call_missed_instant_sms',
+  'call_booking_link_text', 'voicemail_quote_link',
+  'call_route_slot_offer', 'call_price_link', 'call_address_clarify',
   'estimate_sent', 'estimate_followup',
 ];
 const LEAD_ASSESSMENT_RE = /\bwaves\s+assessment\b|\bfree\s+(?:property\s+)?(?:assessment|consultation)\b/i;
@@ -148,16 +149,19 @@ function countTechCapacityStops(tech, dates, options) {
   let workingDays = 0;
   let plannedStops = 0;
   let dailyStops = Math.max(1, Math.floor((DEFAULT_SHIFT_END_MIN - DEFAULT_SHIFT_START_MIN) / minutesPerStop));
+  const dayCaps = [];
   for (const dateStr of dates) {
     if (blackoutDates.has(dateStr) || absentDays.has(`${tech.id}:${dateStr}`)) continue;
     if (!workDays.has(parseETDateTime(`${dateStr}T12:00:00`).getDay())) continue;
     const { startMin, endMin } = resolveDayShiftBounds(tech, dateStr, opts.shiftOf);
     const fullShiftStops = Math.max(1, Math.floor((endMin - startMin) / minutesPerStop));
+    const planned = shiftStopsForDay(dateStr, { todayET, nowMinET, startMin, endMin, minutesPerStop, fullShiftStops });
     dailyStops = fullShiftStops;
     workingDays += 1;
-    plannedStops += shiftStopsForDay(dateStr, { todayET, nowMinET, startMin, endMin, minutesPerStop, fullShiftStops });
+    plannedStops += planned;
+    dayCaps.push({ dateStr, planned });
   }
-  return { workingDays, dailyStops, plannedStops, rampExtraMinutes: rampExtra };
+  return { workingDays, dailyStops, plannedStops, dayCaps, rampExtraMinutes: rampExtra };
 }
 
 function classifyTownPriority({ paidLeads, assessmentLeads, totalOpenStops }) {
@@ -211,29 +215,36 @@ function isCompletedToday(v, todayET) {
   return Boolean(v.status === 'completed' && todayET && dateOnlyString(v.scheduled_date) === todayET);
 }
 
-function recordTechVisitCount(visitsByTech, v, completedToday) {
+function incrementMapCount(map, key) {
+  if (!key) return;
+  map.set(key, (map.get(key) || 0) + 1);
+}
+
+function recordTechVisitCount(visitsByTech, remainingByTechDay, v, completedToday) {
   if (!v.technician_id) return;
   const key = String(v.technician_id);
-  const cur = visitsByTech.get(key) || { paid: 0, assessments: 0, remainingBooked: 0 };
+  const cur = visitsByTech.get(key) || { paid: 0, assessments: 0 };
   if (v._stopKind === 'assessment') cur.assessments += 1;
   else if (v._stopKind === 'paid') cur.paid += 1;
-  if (!completedToday) cur.remainingBooked += 1;
   visitsByTech.set(key, cur);
+  const dayKey = !completedToday ? dateOnlyString(v.scheduled_date) : null;
+  if (dayKey) incrementMapCount(remainingByTechDay, `${key}:${dayKey}`);
 }
 
 function summarizeBookedVisits(visits, towns, todayET) {
   const physicalStops = collapsePhysicalStops(visits);
   const visitsByTech = new Map();
+  const remainingByTechDay = new Map();
+  const unassignedByDay = new Map();
   let totalPaidStops = 0;
   let totalAssessmentStops = 0;
-  let unassignedRemainingStops = 0;
 
   for (const v of physicalStops) {
     const completedToday = isCompletedToday(v, todayET);
     if (v._stopKind === 'assessment') totalAssessmentStops += 1;
     else if (v._stopKind === 'paid') totalPaidStops += 1;
-    if (v.technician_id) recordTechVisitCount(visitsByTech, v, completedToday);
-    else if (!completedToday) unassignedRemainingStops += 1;
+    if (v.technician_id) recordTechVisitCount(visitsByTech, remainingByTechDay, v, completedToday);
+    else if (!completedToday) incrementMapCount(unassignedByDay, dateOnlyString(v.scheduled_date));
     const townName = normalizeAreaTown(v.service_address_city || v.customer_city, v.service_address_zip || v.customer_zip);
     if (!townName) continue;
     const entry = getOrCreateTown(towns, townName);
@@ -242,10 +253,11 @@ function summarizeBookedVisits(visits, towns, todayET) {
   }
   return {
     visitsByTech,
+    remainingByTechDay,
+    unassignedByDay,
     totalPaidStops,
     totalAssessmentStops,
     totalBookedStops: physicalStops.length,
-    unassignedRemainingStops,
   };
 }
 
@@ -272,6 +284,16 @@ function sortAreaRows(towns, totalOpenStops) {
       || a.town.localeCompare(b.town));
 }
 
+function sumTechDayOpenStops(techId, dayCaps, remainingByTechDay, fleetOpenByDay) {
+  let openStops = 0;
+  for (const { dateStr, planned } of dayCaps) {
+    const dayOpen = Math.max(0, planned - (remainingByTechDay.get(`${techId}:${dateStr}`) || 0));
+    openStops += dayOpen;
+    fleetOpenByDay.set(dateStr, (fleetOpenByDay.get(dateStr) || 0) + dayOpen);
+  }
+  return openStops;
+}
+
 function buildAreaCapacityReport(input) {
   const opts = input || {};
   const techs = opts.techs || [];
@@ -280,16 +302,18 @@ function buildAreaCapacityReport(input) {
   const dates = opts.dates || [];
   const towns = new Map();
   const todayET = opts.now ? etDateString(opts.now) : null;
-  const { visitsByTech, totalPaidStops, totalAssessmentStops, totalBookedStops, unassignedRemainingStops } = summarizeBookedVisits(visits, towns, todayET);
+  const {
+    visitsByTech, remainingByTechDay, unassignedByDay,
+    totalPaidStops, totalAssessmentStops, totalBookedStops,
+  } = summarizeBookedVisits(visits, towns, todayET);
 
   let totalPlannedStops = 0;
-  let totalTechOpenStops = 0;
+  const fleetOpenByDay = new Map();
   const techSummaries = techs.map((tech) => {
     const cap = countTechCapacityStops(tech, dates, opts);
-    const booked = visitsByTech.get(String(tech.id)) || { paid: 0, assessments: 0, remainingBooked: 0 };
-    const openStops = Math.max(0, cap.plannedStops - booked.remainingBooked);
+    const booked = visitsByTech.get(String(tech.id)) || { paid: 0, assessments: 0 };
+    const openStops = sumTechDayOpenStops(tech.id, cap.dayCaps, remainingByTechDay, fleetOpenByDay);
     totalPlannedStops += cap.plannedStops;
-    totalTechOpenStops += openStops;
     return {
       id: tech.id,
       name: tech.name,
@@ -301,7 +325,10 @@ function buildAreaCapacityReport(input) {
       openStops,
     };
   });
-  const totalOpenStops = Math.max(0, totalTechOpenStops - unassignedRemainingStops);
+  let totalOpenStops = 0;
+  for (const dateStr of dates) {
+    totalOpenStops += Math.max(0, (fleetOpenByDay.get(dateStr) || 0) - (unassignedByDay.get(dateStr) || 0));
+  }
 
   tallyOpenLeadsByTown(openLeads, towns);
   const areas = sortAreaRows(towns, totalOpenStops);
@@ -494,6 +521,56 @@ async function loadAreaCapacityInputs(db, now, days) {
   return { techs, visits, openLeads, dates, absentDays, blackoutDates, shiftOf, workDaysGated: true, workDaysLive: techWorkDaysLive(), now };
 }
 
+function isQualifiedLeadRow(lead) {
+  if (!lead || lead.deleted_at || lead.is_qualified !== true) return false;
+  if (String(lead.disqualification_reason || '').trim()) return false;
+  return leadContactCompleteness({
+    first_name: lead.first_name,
+    last_name: lead.last_name,
+    service_address: lead.address,
+    email: lead.email,
+  }).complete;
+}
+
+function filterQualifiedLeadCalls(calls, leads) {
+  const qualified = (leads || []).filter(isQualifiedLeadRow);
+  const byId = new Set(qualified.map((l) => String(l.id)));
+  const bySid = new Set(qualified.map((l) => l.twilio_call_sid).filter(Boolean));
+  const byCust = new Set(qualified.map((l) => l.customer_id && String(l.customer_id)).filter(Boolean));
+  const byPhone = new Set(qualified.map((l) => l.phone_key).filter(Boolean));
+  return calls.filter((c) => (
+    (c.stamped_lead_id && byId.has(String(c.stamped_lead_id)))
+    || (c.twilio_call_sid && bySid.has(c.twilio_call_sid))
+    || (c.customer_id && byCust.has(String(c.customer_id)))
+    || (!c.caller_id_disclaimed && c.phone_key && byPhone.has(String(c.phone_key)))
+  ));
+}
+
+async function loadQualifiedLeadCandidates(db, candidateCalls) {
+  if (!candidateCalls.length) return [];
+  const leadIds = [...new Set(candidateCalls.map((c) => c.stamped_lead_id).filter(Boolean))];
+  const callSids = [...new Set(candidateCalls.map((c) => c.twilio_call_sid).filter(Boolean))];
+  const custIds = [...new Set(candidateCalls.map((c) => c.customer_id).filter(Boolean))];
+  const phones = [...new Set(candidateCalls.map((c) => (!c.caller_id_disclaimed ? c.phone_key : null)).filter(Boolean))];
+  if (!leadIds.length && !callSids.length && !custIds.length && !phones.length) return [];
+
+  const leads = await db('leads')
+    .whereNull('deleted_at')
+    .where('is_qualified', true)
+    .where((q) => {
+      if (leadIds.length) q.orWhereIn('id', leadIds);
+      if (callSids.length) q.orWhereIn('twilio_call_sid', callSids);
+      if (custIds.length) q.orWhereIn('customer_id', custIds);
+      if (phones.length) q.orWhereRaw(`${phoneIdentitySql('phone')} = ANY(?)`, [phones]);
+    })
+    .select(
+      'id', 'twilio_call_sid', 'customer_id', 'is_qualified', 'disqualification_reason',
+      'first_name', 'last_name', 'address', 'email', 'deleted_at',
+      db.raw(`${phoneIdentitySql('phone')} AS phone_key`),
+    );
+  return filterQualifiedLeadCalls(candidateCalls, leads);
+}
+
 async function loadPromiseLedgerInputs(db, now, days) {
   const toDate = etDateString(now);
   const fromDate = etDateString(addETDays(now, 1 - days));
@@ -505,7 +582,7 @@ async function loadPromiseLedgerInputs(db, now, days) {
   const disclaimedSql = "cl.v2_extraction_status = 'valid' AND cl.ai_extraction_enriched #> '{caller,caller_id_disclaimed}' = 'true'::jsonb";
   const callerKeySql = `CASE WHEN ${disclaimedSql} THEN cl.id::text ELSE COALESCE(NULLIF(${phoneIdentitySql('cl.from_phone')}, ''), cl.id::text) END`;
 
-  const calls = await whereNotSandboxCall(db('call_log as cl'), 'cl.source')
+  const rawCalls = await whereNotSandboxCall(db('call_log as cl'), 'cl.source')
     .whereRaw("cl.direction LIKE 'inbound%'")
     .whereRaw(
       `(cl.disposition IN (${ph(STAFF_NEW_LEAD_TAGS)}) OR (cl.v2_extraction_status = 'valid' AND cl.ai_extraction_enriched->>'call_nature' = 'new_lead' AND ${noSpamSql} AND (cl.disposition IS NULL OR cl.disposition IN (${ph(PROSPECT_OUTCOMES)}))))`,
@@ -515,13 +592,15 @@ async function loadPromiseLedgerInputs(db, now, days) {
     .whereRaw(`${startedSql} >= ?`, [from])
     .whereRaw(`${startedSql} <= ?`, [to])
     .select(
-      'cl.id', 'cl.customer_id', 'cl.created_at',
+      'cl.id', 'cl.twilio_call_sid', 'cl.customer_id', 'cl.created_at',
+      db.raw("cl.metadata->>'lead_id' AS stamped_lead_id"),
       db.raw(`${startedSql} AS started_at`),
       db.raw(`CASE WHEN ${disclaimedSql} THEN NULL ELSE ${phoneIdentitySql('cl.from_phone')} END AS phone_key`),
       db.raw(`(${disclaimedSql}) AS caller_id_disclaimed`),
       db.raw(`${callerKeySql} AS caller_key`),
     );
 
+  const calls = await loadQualifiedLeadCandidates(db, rawCalls);
   if (!calls.length) return { calls: [], visits: [], estimates: [], outboundSms: [], fromDate, toDate, now };
 
   const callIds = calls.map((c) => c.id);
@@ -578,6 +657,8 @@ async function loadCallCapacityPromiseLedger({ db = defaultDb, now = new Date(),
 module.exports = {
   PROMISE_WINDOW_MS,
   OFFER_SMS_MESSAGE_TYPES,
+  isQualifiedLeadRow,
+  filterQualifiedLeadCalls,
   isAssessmentService,
   normalizeAreaTown,
   classifyTownPriority,
