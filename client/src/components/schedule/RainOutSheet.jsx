@@ -540,9 +540,30 @@ function RainOutInitialErrorActions({ visible, onCancel, onRetry }) {
   );
 }
 
+function initialReasonAndSlot(answer, requestedReason) {
+  const opts = answer?.options;
+  const effectiveReason = EXTRA_REASON_CODES.has(requestedReason) && !opts?.extraReasonsEnabled
+    ? 'weather_rain'
+    : requestedReason;
+  if (!opts || answer.selectedKey === PICK_KEY || opts.customerPickOnly) {
+    return { reason: effectiveReason, selectedKey: answer ? answer.selectedKey : null };
+  }
+  const pickShown = Boolean(usablePick(opts, effectiveReason));
+  const currentStartMin = hhmmToMin(opts.service?.window?.start);
+  const pool = pickShown ? (opts.sameDay || []) : [...(opts.sameDay || []), ...(opts.days || [])];
+  const visible = pool.filter((opt) => (
+    effectiveReason !== 'running_late' || opt.kind !== 'same_day' || currentStartMin == null
+      ? true
+      : (hhmmToMin(opt.window?.start) ?? -1) > currentStartMin
+  ));
+  const keyOf = (opt) => `${opt.kind}:${opt.date}:${opt.window.start}`;
+  const match = visible.find((opt) => keyOf(opt) === answer.selectedKey) || visible[0];
+  return { reason: effectiveReason, selectedKey: match ? keyOf(match) : (pickShown ? PICK_KEY : null) };
+}
+
 // `allowRouteScope` false (a non-admin login, which POST /rain-out refuses
 // scope 'route' for): this stop only, no whole-route chip.
-export default function RainOutSheet({ service, onClose, onDone, allowRouteScope = true }) {
+export default function RainOutSheet({ service, initialReason, onClose, onDone, allowRouteScope = true }) {
   const isMobile = useIsMobile();
   // Shared dialog focus contract (hooks/useModalFocus): focus moves into the
   // sheet on open, Tab stays inside, Escape closes it, and focus returns to the
@@ -557,7 +578,7 @@ export default function RainOutSheet({ service, onClose, onDone, allowRouteScope
   const customStartId = useId();
   const [options, setOptions] = useState(null);
   const [error, setError] = useState('');
-  const [reason, setReason] = useState('weather_rain');
+  const [reason, setReason] = useState(() => initialReason || 'weather_rain');
   const [selectedKey, setSelectedKey] = useState(null);
   const [scope, setScope] = useState('job');
   const [notify, setNotify] = useState(true);
@@ -599,7 +620,11 @@ export default function RainOutSheet({ service, onClose, onDone, allowRouteScope
         const answer = readOptionsAnswer(res, data);
         if (!cancelled) {
           setOptions(answer.options);
-          if (!optionsLoaded.current) setSelectedKey(answer.selectedKey);
+          if (!optionsLoaded.current) {
+            const initial = initialReasonAndSlot(answer, reason);
+            if (initial.reason !== reason) setReason(initial.reason);
+            setSelectedKey(initial.selectedKey);
+          }
           optionsLoaded.current = true;
           setOptionsRain(rainReason);
           // A rain list can drop every remaining stop (all rain-OK): the scope

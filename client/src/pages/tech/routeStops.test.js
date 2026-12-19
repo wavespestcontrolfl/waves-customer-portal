@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentStopOf, findSelectedStop, groupServicesIntoStops, nextStopOf, quickMoveReasonForStop, resolveTrackingStop, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopSummaryLabel, stopWindow, stopPropertyAlerts, stopHasCustomerSentPhotos } from './routeStops';
+import { currentStopOf, findSelectedStop, groupServicesIntoStops, nextStopOf, quickMoveReasonForStop, resolveAlertVisitTarget, resolveTrackingStop, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopSummaryLabel, stopWindow, stopPropertyAlerts, stopHasCustomerSentPhotos } from './routeStops';
 
 const visit = { id: 'v1', serviceCount: 2 };
 
@@ -315,5 +315,15 @@ describe('findSelectedStop & resolveTrackingStop (late-arrival deep link & card 
     expect(quickMoveReasonForStop({ service: shortSvc, todayET: '2026-12-18', now: new Date('2026-12-18T15:00:00Z') })).toBeUndefined();
     expect(quickMoveReasonForStop({ service: shortSvc, todayET: '2026-12-18', now: new Date('2026-12-18T16:05:00Z') })).toBe('running_late');
     expect(quickMoveReasonForStop({ service: shortSvc, notice: trackingNotice('short-1'), todayET: '2026-12-18', now: new Date('2026-12-18T15:00:00Z') })).toBe('running_late');
+  });
+
+  it('blocks cached alerts when feedLive is false (pending refresh or read failure)', () => {
+    const stops = groupServicesIntoStops([row('s1')]);
+    const notices = [trackingNotice('s1')];
+    const failed = resolveAlertVisitTarget('s1', { stops, notices, todayET: '2026-12-18', routeLive: true, feedLive: false, feedError: true });
+    expect(failed.status).toBe('stale');
+    expect(failed.reasonLabel).toMatch(/Could not verify live arrival alerts/i);
+    const pending = resolveAlertVisitTarget('s1', { stops, notices, todayET: '2026-12-18', routeLive: true, feedLive: false, feedError: false });
+    expect(pending.status).toBe('stale');
   });
 });

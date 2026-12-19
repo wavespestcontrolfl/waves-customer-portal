@@ -335,6 +335,11 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     await screen.findByTestId('arrival-alert-sheet-header');
     fireEvent.click(screen.getByRole('button', { name: 'Quick Move Appointment' }));
     await screen.findByText(/Today, 1:00 PM-3:00 PM/);
+    // Nested Quick Move from an arrival alert defaults to running_late (no ?reasonCode=weather_rain) and skips the 09:00 same-start slot.
+    const adminOptionsCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('/admin/dispatch/svc-1/rain-out-options'));
+    expect(adminOptionsCalls).toHaveLength(1);
+    expect(String(adminOptionsCalls[0][0])).not.toContain('reasonCode=weather_rain');
+    expect(screen.queryByText(/Today, 9:00 AM-11:00 AM/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Move appointment' }));
     await waitFor(() => expect(screen.queryByTestId('arrival-alert-sheet-header')).not.toBeInTheDocument());
   });

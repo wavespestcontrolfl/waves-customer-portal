@@ -1,5 +1,5 @@
 // Pop-over read-only stale/missing recovery sheet + state/UI helpers for Actionable Arrival Alerts (owner 2026-12-19).
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { buildScheduleMessageTarget } from '../../components/schedule/customerMessageHref';
 import { findStopMember, findTrackingNoticeForVisit, resolveAlertVisitTarget, serviceWindowLabel } from './routeStops';
@@ -44,7 +44,7 @@ function readOnlySummary(target) {
 
 function readOnlyCopy({ loading, feedError, target }) {
   if (loading) return { title: 'Loading arrival alert…', body: 'Checking today’s live schedule before showing any actions.', testId: 'arrival-alert-missing-sheet' };
-  if (feedError && !target?.notice && target?.status === 'stale') {
+  if (feedError && target?.status === 'stale') {
     return { title: 'Could not verify arrival alert', body: target.reasonLabel, testId: 'arrival-alert-error' };
   }
   if (target?.status === 'stale') return { title: 'Arrival alert no longer actionable', body: target.reasonLabel, testId: 'arrival-alert-stale' };
@@ -55,13 +55,13 @@ function ReadOnlySheetActions({ loading, feedError, isAdminRole, notice, onClose
   return (
     <div className="flex flex-wrap gap-2">
       <button type="button" onClick={onClose} className="flex-1 rounded-sm border-0 bg-[#065A8C] hover:bg-[#054A73] text-white font-bold u-focus-ring" style={{ minHeight: 44, padding: '10px 14px', fontSize: 15 }}>Back to Today</button>
-      {!loading && feedError && !notice && onRetry && (
+      {!loading && feedError && onRetry && (
         <button type="button" onClick={onRetry} className="flex-1 rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-medium u-focus-ring" style={{ minHeight: 44, padding: '10px 14px', fontSize: 15 }}>Try again</button>
       )}
       {!loading && isAdminRole && onOpenDispatch && (
         <button type="button" onClick={() => { onClose(); onOpenDispatch(); }} className="flex-1 rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-medium u-focus-ring" style={{ minHeight: 44, padding: '10px 14px', fontSize: 15 }}>Open Dispatch</button>
       )}
-      {!loading && notice && onDismissNotice && (
+      {!loading && !feedError && notice && onDismissNotice && (
         <button type="button" onClick={() => { onDismissNotice(notice.id); onClose(); }} className="w-full rounded-sm bg-zinc-50 text-zinc-900 border border-hairline border-solid border-zinc-200 font-medium u-focus-ring" style={{ minHeight: 44, padding: '10px 14px', fontSize: 14 }}>Got it</button>
       )}
     </div>
@@ -86,9 +86,12 @@ export function ReadOnlyAlertVisitSheet({ target, isAdminRole, loading, feedErro
   );
 }
 
-export function useTrackingFeedState(alertVisitId) {
+export function useTrackingFeedState(alertVisitId, detailService) {
   const [trackingFeed, setTrackingFeed] = useState({ notices: [], dismiss: null, loaded: false, error: false, refresh: null });
   const [alertFeedPending, setAlertFeedPending] = useState(false);
+  const [pinnedAlertService, setPinnedAlertService] = useState(null);
+  const detailRef = useRef(detailService);
+  detailRef.current = detailService;
   const refreshRef = useRef(null);
   refreshRef.current = trackingFeed.refresh;
   useEffect(() => {
@@ -98,19 +101,23 @@ export function useTrackingFeedState(alertVisitId) {
     Promise.resolve(refreshRef.current()).finally(() => { if (active) setAlertFeedPending(false); });
     return () => { active = false; };
   }, [alertVisitId]);
-  return { trackingFeed, setTrackingFeed, alertFeedPending };
+  const handleActiveFlowChange = useCallback((open, svc) => {
+    setPinnedAlertService((cur) => (open && !detailRef.current ? (cur || svc) : null));
+  }, []);
+  const clearPinnedAlert = useCallback(() => setPinnedAlertService(null), []);
+  return { trackingFeed, setTrackingFeed, alertFeedPending, pinnedAlertService, handleActiveFlowChange, clearPinnedAlert };
 }
 
-export function resolveActiveAlertSheet({ detailService, pinnedRainOutService, alertTarget, stops, notices, todayET, routeLive, routePending }) {
+export function resolveActiveAlertSheet({ detailService, pinnedAlertService, alertTarget, stops, notices, todayET, routeLive, feedLive = true, routePending }) {
   const readyAlertFor = (visitId) => {
-    const res = visitId ? resolveAlertVisitTarget(visitId, { stops, notices, todayET, routeLive, pending: routePending }) : null;
+    const res = visitId ? resolveAlertVisitTarget(visitId, { stops, notices, todayET, routeLive, feedLive, pending: routePending }) : null;
     return res?.status === 'ready' ? res : null;
   };
-  const activeSheetService = detailService || (alertTarget?.status === 'ready' ? alertTarget.service : pinnedRainOutService);
+  const activeSheetService = detailService || (alertTarget?.status === 'ready' ? alertTarget.service : pinnedAlertService);
   const activeSheetStop = activeSheetService ? findStopMember(stops, activeSheetService.id)?.stop : null;
   const activeSheetAlertTarget = detailService
     ? (findTrackingNoticeForVisit(notices, detailService.id)
-      ? resolveAlertVisitTarget(detailService.id, { stops, notices, todayET, routeLive, pending: routePending })
+      ? resolveAlertVisitTarget(detailService.id, { stops, notices, todayET, routeLive, feedLive, pending: routePending })
       : null)
     : alertTarget;
   return { readyAlertFor, activeSheetService, activeSheetStop, activeSheetAlertTarget };

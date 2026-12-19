@@ -498,8 +498,8 @@ function openStopMessagesSheet(openMessages, svc, isAdminRole) {
   });
 }
 
-function useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, pending, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit }) {
-  const routeLive = !loading && !scheduleError && !routeNotice;
+function useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, feedLive = true, pending, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit }) {
+  const routeLive = !loading && !scheduleError && !routeNotice && feedLive;
   const isAdminRole = (staffProfile?.role || techRole) === 'admin';
   const ctxRef = useRef(null);
   ctxRef.current = { stops, todayET, routeLive, pending, isAdminRole };
@@ -512,7 +512,7 @@ function useTrackingCardActions({ stops, todayET, loading, scheduleError, routeN
       onQuickMove: () => { const live = fresh(); if (live) openQuickMove(live.service, 'running_late'); },
       onMessage: canMessage ? () => { const live = fresh(); if (live) openStopMessagesSheet(openMessages, live.service, ctxRef.current.isAdminRole); } : null,
       onEnRoute: match.canEnRoute ? () => { const live = fresh(); if (live?.canEnRoute) drivewayBridge.handleEnRoute(live.service.id); } : null,
-      onOpenStop: () => { const live = fresh(); if (live) openFieldVisit(live.stop); },
+      onOpenStop: () => { const live = fresh(); if (live) openFieldVisit(live.stop, live.service); },
     };
   }, [stops, todayET, routeLive, pending, isAdminRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit]);
 }
@@ -630,9 +630,6 @@ export default function TechHomePage({ section = 'today' }) {
   // edit) a Fast Complete sheet's Details pill opens (owner 2026-10-09):
   // the same sheet Dispatch opens, over the same /admin/schedule row.
   const [detailService, setDetailService] = useState(null);
-  // Pin the alert sheet service only while nested Quick Move is open so background refreshes
-  // cannot unmount RainOutSheet before or after a move warning renders.
-  const [pinnedRainOutService, setPinnedRainOutService] = useState(null);
   // A sheet's Details pill, for the row the sheet opened on. None on an
   // off-route saved attempt's row (useSavedFastCompletions): it holds only the
   // visit id and summary, so the editor would show a blank note, and a note
@@ -1064,16 +1061,17 @@ export default function TechHomePage({ section = 'today' }) {
   // A Reply sending from a Today text card (TechNoticeFeed) holds navigation the same way.
   const [noticeReplySending, setNoticeReplySending] = useState(false);
   const [callBridgeBusy, setCallBridgeBusy] = useState(false);
-  const { trackingFeed, setTrackingFeed, alertFeedPending } = useTrackingFeedState(alertVisitId);
+  const { trackingFeed, setTrackingFeed, alertFeedPending, pinnedAlertService, handleActiveFlowChange, clearPinnedAlert } = useTrackingFeedState(alertVisitId, detailService);
   const callBridge = useWavesBridgeCall({ techLine, request: techRequest, onBusyChange: setCallBridgeBusy });
   const todayET = etDateString();
   const routeLive = !loading && !scheduleError && !routeNotice;
+  const feedLive = trackingFeed.loaded && !trackingFeed.error;
   const routePending = Boolean(busyStopId || enRouteState.pendingId || onSiteState.pendingId || noticeReplySending);
   const alertTarget = alertVisitId
-    ? resolveAlertVisitTarget(alertVisitId, { stops, notices: trackingFeed.notices, todayET, routeLive, pending: routePending, feedError: trackingFeed.error })
+    ? resolveAlertVisitTarget(alertVisitId, { stops, notices: trackingFeed.notices, todayET, routeLive, feedLive: feedLive && !alertFeedPending, pending: routePending, feedError: trackingFeed.error })
     : null;
   const navigationBusy = Boolean(
-    routePending || callBridgeBusy || Boolean(detailService) || Boolean(pinnedRainOutService) || alertTarget?.status === 'ready'
+    routePending || callBridgeBusy || Boolean(detailService) || Boolean(pinnedAlertService) || alertTarget?.status === 'ready'
       || fastSheets.some(Boolean) || createProjectHasPendingPhotos || projectEditorDirty
   );
   useLayoutEffect(() => {
@@ -1277,12 +1275,12 @@ export default function TechHomePage({ section = 'today' }) {
     ...(socialPostEnabled ? [{ label: 'Social Post', description: 'Prepare field photos for a post', icon: 'social', onClick: () => navigate(`${base}/social-post${visitSearch}`) }] : []),
   ];
   const isAdminRole = (staffProfile?.role || techRole || staff?.role) === 'admin';
-  const resolveTrackingActions = useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, pending: routePending, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit });
+  const resolveTrackingActions = useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, feedLive, pending: routePending, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit });
   const { readyAlertFor, activeSheetService, activeSheetStop, activeSheetAlertTarget } = resolveActiveAlertSheet({
-    detailService, pinnedRainOutService, alertTarget, stops, notices: trackingFeed.notices, todayET, routeLive, routePending,
+    detailService, pinnedAlertService, alertTarget, stops, notices: trackingFeed.notices, todayET, routeLive, feedLive, routePending,
   });
   const closeActiveDetailSheet = () => {
-    setPinnedRainOutService(null);
+    clearPinnedAlert();
     if (detailService && alertVisitId && String(detailService.id) === String(alertVisitId)) closeAlertVisit();
     if (detailService) setDetailService(null);
     else if (alertVisitId) closeAlertVisit();
@@ -1690,7 +1688,7 @@ export default function TechHomePage({ section = 'today' }) {
         />
       )}
 
-      {!detailService && !pinnedRainOutService && alertVisitId && alertTarget && alertTarget.status !== 'ready' && (
+      {!detailService && !pinnedAlertService && alertVisitId && alertTarget && alertTarget.status !== 'ready' && (
         <ReadOnlyAlertVisitSheet
           target={alertTarget}
           isAdminRole={isAdminRole}
@@ -1714,7 +1712,7 @@ export default function TechHomePage({ section = 'today' }) {
           visitHold={visitHold}
           isStoredVisitGroup={isStoredVisitGroupService(activeSheetStop, activeSheetService)}
           notesEditable={Object.prototype.hasOwnProperty.call(activeSheetService, 'notes') && activeSheetService.notes !== undefined}
-          onRainOutOpenChange={(open, svc) => setPinnedRainOutService(open && !detailService ? svc : null)}
+          onActiveFlowChange={handleActiveFlowChange}
           arrivalAlert={activeArrivalAlert}
           callAction={callBridge.forService(activeSheetService)}
           onHoldChanged={() => { closeFastSheetsBehindDetails(); closeActiveDetailSheet(); fetchSchedule(); }}
@@ -1838,7 +1836,8 @@ export default function TechHomePage({ section = 'today' }) {
         <RainOutSheet service={rainOutModal.service} initialReason={rainOutModal.initialReason} onClose={closeQuickMove}
           stopName={(id) => customerNameOf(schedule.find((r) => String(r.id) === String(id)))}
           onDone={(result) => {
-            // Some stops moved: refresh the route either way.
+            // Some stops moved: refresh the route either way, and close any suspended Fast Complete sheet.
+            if (result?.movedCount > 0 || result?.handoff) closeFastSheetsBehindDetails();
             fetchSchedule();
             // A result that needs attention (a failed stop, a customer not
             // texted, a stop moved onto an occupied slot) stays on screen in

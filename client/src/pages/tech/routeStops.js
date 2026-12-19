@@ -396,10 +396,11 @@ export function findTrackingNoticeForVisit(notices, visitId) {
   return matches.sort((a, b) => (noticeRank(b) - noticeRank(a)) || (new Date(b.created_at || 0) - new Date(a.created_at || 0)))[0];
 }
 
-function staleReasonLabel(stop, service, { routeLive, pending, hasNotice, feedError }) {
+function staleReasonLabel(stop, service, { routeLive, pending, hasNotice, feedLive = true, feedError = false }) {
   if (!routeLive) return 'Refresh the route to confirm live visit status before acting.';
   if (pending) return 'An update is already in progress on this route.';
-  if (!hasNotice && feedError) return 'Could not verify live arrival alerts right now. Try again before taking action.';
+  if (!feedLive && feedError) return 'Could not verify live arrival alerts right now. Try again before taking action.';
+  if (!feedLive) return 'Checking live arrival alerts before showing actions.';
   if (!hasNotice) return 'This arrival alert has already cleared or been dismissed.';
   if (TERMINAL_STATUSES.has(service.status)) return `This visit is already ${(service.status || '').replace(/_/g, ' ')}.`;
   if (service.status === 'on_site') return 'You are already on site for this visit.';
@@ -410,13 +411,13 @@ function staleReasonLabel(stop, service, { routeLive, pending, hasNotice, feedEr
   return 'This arrival alert no longer matches the current schedule slot.';
 }
 
-export function resolveAlertVisitTarget(visitId, { stops, notices = [], todayET, routeLive = true, pending = false, feedError = false } = {}) {
+export function resolveAlertVisitTarget(visitId, { stops, notices = [], todayET, routeLive = true, pending = false, feedLive = true, feedError = false } = {}) {
   const found = findStopMember(stops, visitId);
   const notice = findTrackingNoticeForVisit(notices, visitId);
   if (!found) return { status: 'missing', visitId: String(visitId || ''), notice };
   const isStoredVisitGroup = isStoredVisitGroupService(found.stop, found.service);
-  // Require a live matching tracking notice validated against the promised window (never bypass stale checks when notice cleared).
-  const live = notice ? resolveTrackingStop(notice, { stops, todayET, routeLive, pending }) : null;
+  // Require a verified live tracking notice validated against the promised window (never act on stale/cached notices).
+  const live = feedLive && notice ? resolveTrackingStop(notice, { stops, todayET, routeLive, pending }) : null;
   if (!live) {
     return {
       status: 'stale',
@@ -424,7 +425,7 @@ export function resolveAlertVisitTarget(visitId, { stops, notices = [], todayET,
       service: found.service,
       notice,
       isStoredVisitGroup,
-      reasonLabel: staleReasonLabel(found.stop, found.service, { routeLive, pending, hasNotice: Boolean(notice), feedError }),
+      reasonLabel: staleReasonLabel(found.stop, found.service, { routeLive, pending, hasNotice: Boolean(notice), feedLive, feedError }),
     };
   }
   return {

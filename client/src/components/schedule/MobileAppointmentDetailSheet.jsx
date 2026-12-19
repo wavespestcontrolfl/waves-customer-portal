@@ -19,7 +19,7 @@
 //                      pre-filled (defaultCustomer prop).
 // Note save          → PATCH /admin/dispatch/:id/note (new endpoint).
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -229,7 +229,7 @@ export default function MobileAppointmentDetailSheet({
   callAction = null,
   isStoredVisitGroup = false,
   notesEditable = true,
-  onRainOutOpenChange = null,
+  onActiveFlowChange = null,
 }) {
   const [note, setNote] = useState(service?.notes || '');
   const [showOutcome, setShowOutcome] = useState(false);
@@ -566,6 +566,11 @@ export default function MobileAppointmentDetailSheet({
     : 'Complete project';
 
   const noteDirty = notesEditable && (service?.notes || '') !== note;
+  const activeFlowOpen = nestedOverlayOpen || confirmingCancel || Boolean(actionBusy) || savingNote || noteDirty;
+  useLayoutEffect(() => {
+    onActiveFlowChange?.(activeFlowOpen, service);
+  }, [activeFlowOpen, service, onActiveFlowChange]);
+  useLayoutEffect(() => () => { onActiveFlowChange?.(false, service); }, [onActiveFlowChange]);
   const isLawn = /lawn|turf/.test(String(service?.serviceType || '').toLowerCase());
   const canCompleteService = ['en_route', 'on_site', 'pending', 'confirmed', 'rescheduled'].includes(
     String(service?.status || '').toLowerCase(),
@@ -665,10 +670,6 @@ export default function MobileAppointmentDetailSheet({
   // Only attach notes when the server actually loaded them; otherwise preserve the caller's object
   // so reopening Details from Fast Complete never unlocks a blank editor that overwrites stored notes.
   const serviceWithNote = () => (notesEditable ? { ...service, notes: note } : service);
-  const setRainOutOpen = (open) => {
-    setShowRainOut(open);
-    onRainOutOpenChange?.(open, service);
-  };
 
   const completeService = () => {
     withSavedNote(() => onCompleteService?.(serviceWithNote()));
@@ -1267,7 +1268,7 @@ export default function MobileAppointmentDetailSheet({
           {canRainOut && (
             <button
               type="button"
-              onClick={() => withSavedNote(() => setRainOutOpen(true))}
+              onClick={() => withSavedNote(() => setShowRainOut(true))}
               disabled={!!actionBusy || savingNote}
               className="w-full rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-bold u-focus-ring disabled:opacity-50"
               style={{ padding: '14px 20px', fontSize: 16 }}
@@ -1320,9 +1321,10 @@ export default function MobileAppointmentDetailSheet({
       {showRainOut && service.id && (
         <RainOutSheet
           service={service}
+          initialReason={arrivalAlert ? 'running_late' : undefined}
           allowRouteScope={adminActions}
           onClose={() => {
-            setRainOutOpen(false);
+            setShowRainOut(false);
             if (rainOutCommitted.current) onClose?.();
           }}
           onDone={(result) => {
@@ -1334,7 +1336,7 @@ export default function MobileAppointmentDetailSheet({
             const keepOpen = Boolean(result?.failedCount || result?.notTexted || result?.overlapCount);
             onRescheduled?.(service, { keepOpen });
             if (!keepOpen) {
-              setRainOutOpen(false);
+              setShowRainOut(false);
               onClose?.();
             }
           }}
