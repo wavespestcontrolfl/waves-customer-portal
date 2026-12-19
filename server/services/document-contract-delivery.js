@@ -132,6 +132,7 @@ function applyRequestSearch(query, search) {
   return query.where((builder) => {
     builder.whereILike('cc.title', needle)
       .orWhereILike('cc.document_template_key', needle)
+      .orWhereILike('cc.recipient_name', needle)
       .orWhereILike('cc.recipient_email', needle)
       .orWhereILike('cc.recipient_phone', needle)
       .orWhereILike('c.first_name', needle)
@@ -439,7 +440,14 @@ async function validatePreparedChannel(prepared, channel) {
   return recipient;
 }
 
-async function prepareDelivery(contractId, req, { channel, action }) {
+function isExpiredContractRow(row = {}, now = new Date()) {
+  if (String(row.status || '').toLowerCase() === 'expired') return true;
+  if (!row.share_token_expires_at) return false;
+  const exp = new Date(row.share_token_expires_at);
+  return !Number.isNaN(exp.getTime()) && exp < now;
+}
+
+async function prepareDelivery(contractId, req, { channel, action, disallowExpired = false }) {
   const token = mintContractToken();
   const signingUrl = publicContractUrl(token);
   const row = await requestSelect(requestBaseQuery().where('cc.id', contractId)).first();
@@ -448,6 +456,9 @@ async function prepareDelivery(contractId, req, { channel, action }) {
   if (row.contract_type !== 'document_template') throw deliveryError('Only template-backed document requests can be delivered this way.', 409, 'NOT_DOCUMENT_TEMPLATE');
   if (TERMINAL_STATUSES.has(String(row.status || '').toLowerCase())) {
     throw deliveryError(`Cannot deliver a ${row.status} document request.`, 409, 'DOCUMENT_REQUEST_TERMINAL');
+  }
+  if (disallowExpired && isExpiredContractRow(row)) {
+    throw deliveryError('This expired document request cannot be sent. Create a new request instead.', 409, 'DOCUMENT_REQUEST_EXPIRED');
   }
   const expiresAt = documentContractExpiresAt(new Date(), row.template_expire_after_days || 14, row);
 
@@ -477,7 +488,7 @@ async function lockActiveTargetCustomer(trx, { requireLiveUnexpired, expectedCus
 }
 
 async function activatePreparedDelivery(prepared, req, options, trx) {
-  const { channel, action, expectedCustomerId, expectedRecipientEmail, requireLiveUnexpired } = options;
+  const { channel, action, expectedCustomerId, expectedRecipientEmail, requireLiveUnexpired, disallowExpired } = options;
   await lockActiveTargetCustomer(trx, options);
   const locked = await trx('customer_contracts')
     .where({ id: prepared.contract.id })
@@ -488,6 +499,9 @@ async function activatePreparedDelivery(prepared, req, options, trx) {
     throw deliveryError(`Cannot deliver a ${locked.status} document request.`, 409, 'DOCUMENT_REQUEST_TERMINAL');
   }
   const sharedAt = new Date();
+  if (disallowExpired && isExpiredContractRow(locked, sharedAt)) {
+    throw deliveryError('This expired document request cannot be sent. Create a new request instead.', 409, 'DOCUMENT_REQUEST_EXPIRED');
+  }
   assertExpectedDeliveryTarget({
     customerId: locked.customer_id, recipientEmail: locked.recipient_email, expectedCustomerId, expectedRecipientEmail,
     requireLiveUnexpired, status: locked.status, shareTokenExpiresAt: locked.share_token_expires_at, now: sharedAt,
@@ -929,6 +943,7 @@ function assertConfirmedRecipient(expectedRecipientKeys, channel, recipient) {
 async function deliverDocumentRequestChannels(contractId, req = {}, {
   channels = ['email'],
   action = 'send',
+  disallowExpired,
   smsPurpose,
   smsConsentBasis,
   smsEntryPoint,
@@ -938,7 +953,7 @@ async function deliverDocumentRequestChannels(contractId, req = {}, {
   const safeChannels = [...new Set(channels)].filter(channel => ['email', 'sms'].includes(channel));
   if (!safeChannels.length) throw deliveryError('channels must include email or sms', 400, 'INVALID_CHANNEL');
   if (!['send', 'reminder'].includes(action)) throw deliveryError('action must be send or reminder', 400, 'INVALID_ACTION');
-  const prepared = await prepareDelivery(contractId, req, { channel: safeChannels[0], action });
+  const prepared = await prepareDelivery(contractId, req, { channel: safeChannels[0], action, disallowExpired });
   const deliveries = [];
   for (const channel of safeChannels) {
     try {
@@ -969,7 +984,7 @@ async function deliverDocumentRequestChannels(contractId, req = {}, {
     };
   }
 
-  const activated = await activateCommittedDelivery(prepared, req, { channel: validDeliveries[0].channel, action });
+  const activated = await activateCommittedDelivery(prepared, req, { channel: validDeliveries[0].channel, action, disallowExpired });
   for (const delivery of validDeliveries) {
     try {
       const result = await sendPreparedChannel(activated, req, {

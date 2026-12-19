@@ -194,8 +194,8 @@ it("keeps the current page after a row action reloads the list", async () => {
   await screen.findByText("Showing 1–100 of 101");
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   await screen.findByText("Showing 101–101 of 101");
-  fireEvent.click(screen.getByRole("button", { name: "Link", exact: true }));
-  await screen.findByText("Fresh link ready");
+  fireEvent.click(screen.getByRole("button", { name: "New link", exact: true }));
+  await screen.findByText("Replacement link ready");
   await waitFor(() => expect(listPaths()).toHaveLength(3));
   expect(lastParams().get("page")).toBe("2");
   expect(screen.getByText("Showing 101–101 of 101")).toBeInTheDocument();
@@ -213,7 +213,7 @@ it("a row action that finishes after the user changed page reloads the current p
   await screen.findByText("Showing 1–100 of 101");
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   await screen.findByText("Showing 101–101 of 101");
-  fireEvent.click(screen.getByRole("button", { name: "Link", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "New link", exact: true }));
   fireEvent.click(screen.getByRole("button", { name: "Previous" }));
   await screen.findByText("Showing 1–100 of 101");
 
@@ -221,7 +221,7 @@ it("a row action that finishes after the user changed page reloads the current p
     link.resolve(response({ signingUrl: "https://example.test/sign/abc" }));
     await link.promise;
   });
-  await screen.findByText("Fresh link ready");
+  await screen.findByText("Replacement link ready");
   await waitFor(() => expect(listPaths()).toHaveLength(4));
   // The action's reload asked for page 1, the page on screen; page 2 never comes back.
   expect(lastParams().get("page")).toBe("1");
@@ -240,8 +240,8 @@ async function freshLink() {
   });
   mount();
   await screen.findByText("Agreement 1");
-  fireEvent.click(screen.getByRole("button", { name: "Link", exact: true }));
-  await screen.findByText("Fresh link ready");
+  fireEvent.click(screen.getByRole("button", { name: "New link", exact: true }));
+  await screen.findByText("Replacement link ready");
   await screen.findByText("https://example.test/sign/abc");
 }
 
