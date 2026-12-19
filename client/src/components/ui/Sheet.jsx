@@ -29,7 +29,7 @@ export function Sheet({ open, onClose, children, width = 'md', className, ariaLa
       // C360 estimates panel (110). At the old z-[100] the overlay TIED the
       // sidebar and only won by portal DOM order. Palette/notification
       // popovers (9998/9999) still deliberately beat modals.
-      className="fixed inset-0"
+      className="ui-dialog fixed inset-0"
       style={{ zIndex: layer }}
       hidden={!open}
       role="dialog"

@@ -88,13 +88,13 @@ function toLeadShape(item) {
 
 function SectionHeader({ icon: Icon, title, count, subtitle }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-zinc-200/70">
-      <div className="flex items-center gap-2">
-        <Icon size={16} className="text-sky-700 shrink-0" aria-hidden />
-        <h3 className="text-[15px] font-semibold text-zinc-900 m-0">{title}</h3>
-        <Badge tone={count > 0 ? "strong" : "neutral"}>{count}</Badge>
+    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-default)]">
+      <div className="flex items-center gap-2 min-w-0">
+        <Icon size={16} className="text-[var(--waves-ocean)] shrink-0" aria-hidden />
+        <h3 className="text-[15px] font-semibold text-[var(--text-primary)] m-0 break-words">{title}</h3>
+        <Badge tone={count > 0 ? "accent" : "neutral"}>{count}</Badge>
       </div>
-      {subtitle && <span className="text-[13px] text-zinc-500">{subtitle}</span>}
+      {subtitle && <span className="text-14 text-[var(--text-secondary)] break-words">{subtitle}</span>}
     </div>
   );
 }
@@ -102,9 +102,9 @@ function SectionHeader({ icon: Icon, title, count, subtitle }) {
 function LeadMetaBadges({ item, extraBadges = [] }) {
   return (
     <div className="flex flex-wrap items-center gap-1.5 mt-1">
-      {item.tech2Priority && <Badge tone="strong">Tech #2 Pest</Badge>}
+      {item.tech2Priority && <Badge tone="accent">Tech #2 Pest</Badge>}
       {item.serviceLabel && <Badge tone="neutral">{item.serviceLabel}</Badge>}
-      {item.city && <span className="text-[13px] text-zinc-500">{item.city}</span>}
+      {item.city && <span className="text-14 text-[var(--text-secondary)] break-words">{item.city}</span>}
       {extraBadges}
     </div>
   );
@@ -121,17 +121,17 @@ function HotClicksSection({ items, onMessageLead, onOpenLead, onDismiss, busyId 
           subtitle="Clicked quote or assessment link 2+ hours ago without finishing"
         />
         {items.length === 0 ? (
-          <p className="text-[14px] text-zinc-500 m-0">No unanswered hot clicks right now.</p>
+          <p className="text-14 text-[var(--text-secondary)] m-0">No unanswered hot clicks right now.</p>
         ) : (
           <div className="space-y-2.5">
             {items.map((item) => (
               <div
                 key={item.hotClickId || item.leadId}
                 data-testid={`hot-click-row-${item.leadId}`}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200/80 p-3 bg-white/80"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-default)] p-3 bg-[var(--surface-primary)]"
               >
                 <div className="min-w-0">
-                  <div className="font-semibold text-zinc-900 text-[14px]">{item.name}</div>
+                  <div className="font-semibold text-[var(--text-primary)] text-14 [overflow-wrap:anywhere]">{item.name}</div>
                   <LeadMetaBadges
                     item={item}
                     extraBadges={[
@@ -141,12 +141,12 @@ function HotClicksSection({ items, onMessageLead, onOpenLead, onDismiss, busyId 
                     ]}
                   />
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5 [&>button]:px-2 [&>button]:min-w-11">
                   {item.phone && (
                     <Button
                       type="button"
                       size="sm"
-                      variant="primary"
+                      variant="secondary"
                       onClick={() => callViaBridge(item.phone, item.name, undefined, item.customerId)}
                     >
                       <Phone size={14} className="mr-1" aria-hidden />
@@ -170,9 +170,8 @@ function HotClicksSection({ items, onMessageLead, onOpenLead, onDismiss, busyId 
                     </Button>
                   )}
                   <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
+                    type="button" size="sm" variant="secondary"
+                    aria-label={`Dismiss ${item.name}`}
                     disabled={busyId === `hot_click:${item.leadId}`}
                     onClick={() => onDismiss(item.leadId, "hot_click")}
                   >
@@ -199,32 +198,32 @@ function StaleDraftsSection({ items, openEstimateSend, navigate, onRefresh, onDi
           subtitle="Draft quotes sitting unsent — drip stays active until sent"
         />
         {items.length === 0 ? (
-          <p className="text-[14px] text-zinc-500 m-0">No stale unsent drafts over 24 hours old.</p>
+          <p className="text-14 text-[var(--text-secondary)] m-0">No stale unsent drafts over 24 hours old.</p>
         ) : (
           <div className="space-y-2.5">
             {items.map((item) => (
               <div
                 key={`${item.leadId}-${item.estimateId}`}
                 data-testid={`stale-draft-row-${item.leadId}`}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200/80 p-3 bg-white/80"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-default)] p-3 bg-[var(--surface-primary)]"
               >
                 <div className="min-w-0">
-                  <div className="font-semibold text-zinc-900 text-[14px]">{item.name}</div>
+                  <div className="font-semibold text-[var(--text-primary)] text-14 [overflow-wrap:anywhere]">{item.name}</div>
                   <LeadMetaBadges
                     item={item}
                     extraBadges={[
-                      <Badge key="price" tone={item.priced ? "strong" : "neutral"}>
+                      <Badge key="price" tone={item.priced ? "accent" : "neutral"}>
                         {item.priced ? `$${item.quotedAmount.toLocaleString("en-US")}` : "Needs pricing"} · {formatShortDate(item.draftCreatedAt)}
                       </Badge>,
                     ]}
                   />
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5 [&>button]:px-2 [&>button]:min-w-11">
                   {item.priced && openEstimateSend ? (
                     <Button
                       type="button"
                       size="sm"
-                      variant="primary"
+                      variant="secondary"
                       onClick={async () => {
                         const res = await openEstimateSend(item.estimateId);
                         if (res && onRefresh) onRefresh();
@@ -237,7 +236,7 @@ function StaleDraftsSection({ items, openEstimateSend, navigate, onRefresh, onDi
                     <Button
                       type="button"
                       size="sm"
-                      variant="primary"
+                      variant="secondary"
                       onClick={() => navigate(`/admin/pipeline?tab=new&editEstimateId=${encodeURIComponent(item.estimateId)}`)}
                     >
                       Open Draft
@@ -255,9 +254,8 @@ function StaleDraftsSection({ items, openEstimateSend, navigate, onRefresh, onDi
                     </Button>
                   )}
                   <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
+                    type="button" size="sm" variant="secondary"
+                    aria-label={`Dismiss ${item.name}`}
                     disabled={busyId === `stale_draft:${item.leadId}`}
                     onClick={() => onDismiss(item.leadId, "stale_draft")}
                   >
@@ -284,32 +282,32 @@ function QuietCallersSection({ items, onMessageLead, onDismiss, busyId }) {
           subtitle="Approve-First 1-tap Call or plain Waves inquiry text (zero auto-texts)"
         />
         {items.length === 0 ? (
-          <p className="text-[14px] text-zinc-500 m-0">No quiet unquoted callers in the last 2–14 days.</p>
+          <p className="text-14 text-[var(--text-secondary)] m-0">No quiet unquoted callers in the last 2–14 days.</p>
         ) : (
           <div className="space-y-2.5">
             {items.map((item) => (
               <div
                 key={item.leadId}
                 data-testid={`quiet-caller-row-${item.leadId}`}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200/80 p-3 bg-white/80"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-default)] p-3 bg-[var(--surface-primary)]"
               >
                 <div className="min-w-0">
-                  <div className="font-semibold text-zinc-900 text-[14px]">{item.name}</div>
+                  <div className="font-semibold text-[var(--text-primary)] text-14 [overflow-wrap:anywhere]">{item.name}</div>
                   <LeadMetaBadges
                     item={item}
                     extraBadges={[
                       item.phoneOnly ? <Badge key="po" tone="neutral">Phone-only</Badge> : null,
-                      <span key="dt" className="text-[13px] text-zinc-500">
+                      <span key="dt" className="text-14 text-[var(--text-secondary)]">
                         {formatShortDate(item.createdAt)}
                       </span>,
                     ].filter(Boolean)}
                   />
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5 [&>button]:px-2 [&>button]:min-w-11">
                   <Button
                     type="button"
                     size="sm"
-                    variant="primary"
+                    variant="secondary"
                     onClick={() => callViaBridge(item.phone, item.name, undefined, item.customerId)}
                   >
                     <Phone size={14} className="mr-1" aria-hidden />
@@ -327,9 +325,8 @@ function QuietCallersSection({ items, onMessageLead, onDismiss, busyId }) {
                     </Button>
                   )}
                   <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
+                    type="button" size="sm" variant="secondary"
+                    aria-label={`Dismiss ${item.name}`}
                     disabled={busyId === `quiet_caller:${item.leadId}`}
                     onClick={() => onDismiss(item.leadId, "quiet_caller")}
                   >
@@ -373,23 +370,23 @@ function WinbackSection({
         />
 
         {!gateLive && (
-          <div className="flex items-center gap-2 rounded-lg border border-amber-300/80 bg-amber-50/90 px-3 py-2 text-[13px] text-amber-900">
-            <AlertTriangle size={15} className="shrink-0 text-amber-700" aria-hidden />
-            <span>Preview mode — Win-Back sending switch is OFF. Zero emails can send until enabled.</span>
+          <div role="status" className="flex items-start gap-2 rounded-lg border waves-tint-warn px-3 py-2 text-14">
+            <AlertTriangle size={16} className="shrink-0 mt-0.5" aria-hidden />
+            <span className="break-words">Preview mode — Win-Back sending switch is OFF. Zero emails can send until enabled.</span>
           </div>
         )}
 
         {lastResult && (
-          <div className="flex items-center gap-2 rounded-lg border border-emerald-300/80 bg-emerald-50/90 px-3 py-2 text-[13px] text-emerald-900">
-            <CheckCircle2 size={15} className="shrink-0 text-emerald-700" aria-hidden />
-            <span>
+          <div role="status" className="flex items-start gap-2 rounded-lg border waves-tint-success px-3 py-2 text-14">
+            <CheckCircle2 size={16} className="shrink-0 mt-0.5" aria-hidden />
+            <span className="break-words">
               Win-Back batch complete — Sent: {lastResult.sent || 0} · Skipped: {lastResult.skipped || 0} · Failed: {lastResult.failed || 0}
             </span>
           </div>
         )}
 
         {sendError && (
-          <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-[13px] text-rose-800">
+          <div role="alert" className="rounded-lg border border-alert-fg bg-alert-bg px-3 py-2 text-14 text-alert-fg break-words">
             {sendError}
           </div>
         )}
@@ -412,7 +409,7 @@ function WinbackSection({
               </Button>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[13px] font-medium text-zinc-800">
+                <span className="text-14 font-medium text-[var(--text-primary)]">
                   Send check-in email to {selected.size} lead{selected.size === 1 ? "" : "s"}?
                 </span>
                 <Button type="button" size="sm" variant="primary" disabled={sending} onClick={onApproveSend}>
@@ -427,30 +424,30 @@ function WinbackSection({
         )}
 
         {items.length === 0 ? (
-          <p className="text-[14px] text-zinc-500 m-0">No eligible 14–90 day quiet leads waiting for win-back.</p>
+          <p className="text-14 text-[var(--text-secondary)] m-0">No eligible 14–90 day quiet leads waiting for win-back.</p>
         ) : (
           <div className="space-y-2">
             {items.map((item) => (
               <div
                 key={item.leadId}
                 data-testid={`winback-row-${item.leadId}`}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200/80 p-3 bg-white/80"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-default)] p-3 bg-[var(--surface-primary)]"
               >
-                <label className="flex items-start gap-2.5 min-w-0 cursor-pointer">
+                <label className="flex items-start gap-2.5 min-w-0 flex-1 cursor-pointer">
                   <input
                     type="checkbox"
-                    className="mt-1 h-4 w-4 accent-sky-700"
+                    className="mt-1 h-4 w-4 accent-[var(--waves-ocean)] shrink-0"
                     checked={selected.has(item.leadId)}
                     onChange={() => onToggle(item.leadId)}
                     aria-label={`Select ${item.name}`}
                   />
                   <div className="min-w-0">
-                    <div className="font-semibold text-zinc-900 text-[14px]">{item.name}</div>
-                    <div className="text-[13px] text-zinc-500 truncate">{item.email}</div>
+                    <div className="font-semibold text-[var(--text-primary)] text-14 [overflow-wrap:anywhere]">{item.name}</div>
+                    <div className="text-14 text-[var(--text-secondary)] [overflow-wrap:anywhere]">{item.email}</div>
                     <LeadMetaBadges
                       item={item}
                       extraBadges={[
-                        <span key="age" className="text-[13px] text-zinc-500">
+                        <span key="age" className="text-14 text-[var(--text-secondary)]">
                           Lead {formatShortDate(item.createdAt)}
                         </span>,
                       ]}
@@ -458,9 +455,8 @@ function WinbackSection({
                   </div>
                 </label>
                 <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
+                  type="button" size="sm" variant="secondary"
+                  aria-label={`Dismiss ${item.name}`}
                   disabled={busyId === `winback:${item.leadId}`}
                   onClick={() => onDismiss(item.leadId, "winback")}
                 >
@@ -562,13 +558,13 @@ export default function LeadFollowUpPanel({
   return (
     <div className="space-y-4" data-testid="lead-followup-panel">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-[17px] font-semibold text-zinc-900 m-0">Daily Lead Follow-Up</h2>
-          <p className="text-[13px] text-zinc-500 m-0">
+        <div className="min-w-0">
+          <h2 className="text-[17px] font-semibold text-[var(--waves-navy)] m-0">Daily Lead Follow-Up</h2>
+          <p className="text-14 text-[var(--text-secondary)] m-0 break-words">
             Ranked top-to-bottom · Pest leads prioritized first for Tech #2
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 [&>button]:px-2">
           <Button
             type="button"
             size="sm"
@@ -586,7 +582,7 @@ export default function LeadFollowUpPanel({
       </div>
 
       {error && (
-        <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-[14px] text-rose-800">
+        <div role="alert" className="rounded-lg border border-alert-fg bg-alert-bg px-3 py-2 text-14 text-alert-fg break-words">
           {error}
         </div>
       )}
@@ -594,7 +590,7 @@ export default function LeadFollowUpPanel({
       {loading && !data ? (
         <Card>
           <CardBody>
-            <p className="text-[14px] text-zinc-500 m-0">Loading Follow-Up queue…</p>
+            <p className="text-14 text-[var(--text-secondary)] m-0">Loading Follow-Up queue…</p>
           </CardBody>
         </Card>
       ) : (

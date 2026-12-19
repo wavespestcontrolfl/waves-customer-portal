@@ -776,7 +776,7 @@ function AllServicesView({ onBack }) {
         ].map(([key, label]) => (
           <Button
             key={key}
-            variant={status === key ? "primary" : "secondary"}
+            variant="secondary" aria-pressed={status === key}
             onClick={() => {
               setStatus(key);
               setExpandedId(null);

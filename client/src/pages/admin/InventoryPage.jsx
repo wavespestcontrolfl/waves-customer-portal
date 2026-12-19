@@ -393,7 +393,7 @@ export default function InventoryPage() {
                 key={key}
                 type="button"
                 onClick={() => setTab(key)}
-                variant={active ? "primary" : "secondary"}
+                variant="secondary" aria-pressed={active}
               >
                 <LeafIcon size={14} strokeWidth={1.9} />
                 {leafLabel(key)}
@@ -2721,7 +2721,7 @@ export function ProductsTab({
               onFilterChange?.(f.key);
               setPage(1);
             }}
-            variant={filter === f.key ? "primary" : "secondary"}
+            variant="secondary" aria-pressed={filter === f.key}
           >
             {f.label}
           </Button>
@@ -5797,7 +5797,7 @@ function ProtocolsTab({
                 setServiceFilter(filter.key);
                 setCostHighlightLine(null);
               }}
-              variant={active ? "primary" : "secondary"}
+              variant="secondary" aria-pressed={active}
             >
               {filter.label}
             </Button>

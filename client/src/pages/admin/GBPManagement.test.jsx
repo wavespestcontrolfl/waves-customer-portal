@@ -104,7 +104,7 @@ describe("Google profile workspace", () => {
       expect(screen.getByLabelText("Business Name")).toHaveValue("Fixture Bradenton Saved"),
     );
     expect(calls.find((c) => c.method === "PUT").path).toBe("/admin/gbp/locations/bradenton");
-    expect(screen.getByRole("button", { name: /Fixture Bradenton Saved/ })).toHaveClass("bg-zinc-900");
+    expect(screen.getByRole("button", { name: /Fixture Bradenton Saved/, pressed: true })).toHaveClass("ui-btn-secondary");
   }, 15000);
 
   it("offers no push to Google; Overview and Profile say where to edit the live listing", async () => {

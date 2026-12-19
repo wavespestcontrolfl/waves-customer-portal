@@ -434,12 +434,8 @@ export function SmsTemplatesTabV2() {
           <button
             type="button"
             onClick={() => setFilter("all")}
-            className={cn(
-              "min-h-[44px] md:min-h-0 md:h-7 px-3 py-2 md:py-0 inline-flex items-center rounded-xs text-14 md:text-11 normal-case md:uppercase tracking-normal md:tracking-label border-hairline transition-colors",
-              filter === "all"
-                ? "bg-zinc-900 text-white border-zinc-900"
-                : "bg-white text-ink-secondary border-zinc-300 hover:bg-zinc-50",
-            )}
+            aria-pressed={filter === "all"}
+            className="ui-btn-secondary min-h-[44px] md:min-h-0 md:h-7 px-3 py-2 md:py-0 inline-flex items-center rounded-xs text-14 normal-case tracking-normal border-hairline transition-colors"
           >
             All
           </button>
@@ -448,12 +444,8 @@ export function SmsTemplatesTabV2() {
               key={c}
               type="button"
               onClick={() => setFilter(c)}
-              className={cn(
-                "min-h-[44px] md:min-h-0 md:h-7 px-3 py-2 md:py-0 inline-flex items-center rounded-xs text-14 md:text-11 normal-case md:uppercase tracking-normal md:tracking-label border-hairline transition-colors capitalize",
-                filter === c
-                  ? "bg-zinc-900 text-white border-zinc-900"
-                  : "bg-white text-ink-secondary border-zinc-300 hover:bg-zinc-50",
-              )}
+              aria-pressed={filter === c}
+              className="ui-btn-secondary min-h-[44px] md:min-h-0 md:h-7 px-3 py-2 md:py-0 inline-flex items-center rounded-xs text-14 normal-case tracking-normal border-hairline transition-colors capitalize"
             >
               {c}
             </button>
