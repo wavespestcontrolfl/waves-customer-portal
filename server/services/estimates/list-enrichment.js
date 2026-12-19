@@ -22,7 +22,7 @@ const { OUTLINE_PROGRAMS, outlineProgram } = require('../service-outline-program
 
 function timestampMs(value) {
   if (!value) return -Infinity;
-  const parsed = Date.parse(value);
+  const parsed = value instanceof Date ? value.getTime() : Date.parse(value);
   return Number.isFinite(parsed) ? parsed : -Infinity;
 }
 

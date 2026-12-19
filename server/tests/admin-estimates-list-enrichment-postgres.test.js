@@ -53,8 +53,8 @@ postgres('estimates list outline summaries DISTINCT ON + no content_json blob (P
       estimate_data: JSON.stringify({}),
     });
 
-    const olderLawnId = randomUUID();
-    const newerNonProgramId = randomUUID();
+    const olderLawnId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const newerNonProgramId = '00000000-0000-4000-8000-000000000001';
     const olderTsId = randomUUID();
     const newerTsId = randomUUID();
 
@@ -67,7 +67,8 @@ postgres('estimates list outline summaries DISTINCT ON + no content_json blob (P
         title: 'Older Lawn Outline',
         summary_json: JSON.stringify({}),
         content_json: JSON.stringify({ productCards: [{ name: 'Old' }], hugeBlob: 'x'.repeat(2000) }),
-        created_at: '2026-10-01T12:00:00Z',
+        // Same second (.100Z vs .900Z) with a higher UUID forces millisecond precision to decide.
+        created_at: '2026-10-05T12:00:00.100Z',
       },
       {
         id: newerNonProgramId,
@@ -78,7 +79,7 @@ postgres('estimates list outline summaries DISTINCT ON + no content_json blob (P
         // Empty summary_json forces fallback to SQL jsonb_array_length(content_json->'productCards').
         summary_json: JSON.stringify({}),
         content_json: JSON.stringify({ productCards: [{ name: 'A' }, { name: 'B' }, { name: 'C' }] }),
-        created_at: '2026-10-05T12:00:00Z',
+        created_at: '2026-10-05T12:00:00.900Z',
       },
       {
         id: olderTsId,
