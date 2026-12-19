@@ -344,3 +344,30 @@ it("keeps Archived rows accessible when the active analytics fetch fails and hid
   expect(await screen.findByText("Synthetic Archived")).toBeInTheDocument();
   expect(screen.queryByText("Failed to load estimates")).not.toBeInTheDocument();
 });
+
+it.each([1440, 390])(
+  "omits the retired accepted-unscheduled banner, Needs visit filter, and Second-Look UI at %ipx",
+  async (width) => {
+    const acceptedUnscheduled = {
+      ...active,
+      id: "qa-accepted-unscheduled",
+      customerName: "Synthetic Accepted Row",
+      status: "accepted",
+      needsScheduling: true,
+      annualTotal: 800,
+    };
+    loadActive.mockResolvedValueOnce(response({ estimates: [acceptedUnscheduled] }));
+    window.innerWidth = width;
+    render(
+      <MemoryRouter initialEntries={["/admin/pipeline?tab=estimates&secondLook=1&filter=needs_scheduling"]}>
+        <EstimatesPageV2 />
+      </MemoryRouter>,
+    );
+    await screen.findByText("Synthetic Accepted Row");
+    expect(screen.queryByTestId("accepted-unscheduled-banner")).not.toBeInTheDocument();
+    expect(screen.queryByText(/accepted estimate.*need.*visit/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Needs visit/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Second-Look/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("estimate-second-look-panel")).not.toBeInTheDocument();
+  },
+);

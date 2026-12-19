@@ -1142,6 +1142,7 @@ export default function AdminInvoicesPage() {
   // Bumped when something outside InvoiceList settles an invoice (the Zelle
   // notice card or paper check modal) so the list refetches instead of showing it still open.
   const [listRefreshKey, setListRefreshKey] = useState(0);
+  const [noticesRefreshKey, setNoticesRefreshKey] = useState(0);
   const [checkModalOpen, setCheckModalOpen] = useState(false);
   const loadStats = useCallback(async () => {
     const request = ++statsRequestRef.current;
@@ -1154,6 +1155,9 @@ export default function AdminInvoicesPage() {
     setStatsError(!s);
     setStatsLoading(false);
   }, []);
+  const handleInvoiceRefresh = useCallback(() => { loadStats(); setNoticesRefreshKey((k) => k + 1); }, [loadStats]);
+  const handleZelleRefresh = useCallback(() => { loadStats(); setListRefreshKey((k) => k + 1); }, [loadStats]);
+  const handleDepositRefresh = useCallback(() => { loadStats(); setListRefreshKey((k) => k + 1); setNoticesRefreshKey((k) => k + 1); }, [loadStats]);
   useEffect(() => {
     loadStats();
   }, [loadStats]);
@@ -1251,14 +1255,7 @@ export default function AdminInvoicesPage() {
         </ActionFeedback>
       )}
       {tab === "list" && (
-        <ZelleNoticesCard
-          showToast={showToast}
-          onRefresh={() => {
-            loadStats();
-            setListRefreshKey((k) => k + 1);
-          }}
-          isMobile={isMobile}
-        />
+        <ZelleNoticesCard showToast={showToast} refreshKey={noticesRefreshKey} onRefresh={handleZelleRefresh} isMobile={isMobile} />
       )}
       {tab === "list" && (
         <CheckDepositsSection
@@ -1268,14 +1265,14 @@ export default function AdminInvoicesPage() {
           refreshKey={listRefreshKey}
           modalOpen={checkModalOpen}
           onCloseModal={() => setCheckModalOpen(false)}
-          onRefresh={() => { loadStats(); setListRefreshKey((k) => k + 1); }}
+          onRefresh={handleDepositRefresh}
           isMobile={isMobile}
         />
       )}
       {tab === "list" && (
         <InvoiceList
           showToast={showToast}
-          onRefresh={loadStats}
+          onRefresh={handleInvoiceRefresh}
           refreshKey={listRefreshKey}
           onEdit={(inv) => {
             setEditInvoice(inv);
@@ -1437,8 +1434,84 @@ export function noticeEmailTag(n = {}) {
   if (n.source === "plaid_zelle" || !n.email_id) return "";
   return ` · email …${String(n.email_id).slice(-6)}`;
 }
-function noticeReasonLabel(n) {
-  return NOTICE_REASON_LABELS[n.park_reason] || n.park_reason || "Needs review";
+const STALE_EMPTY_REASON_OVERRIDES = new Set(["name_mismatch", "multiple_matches"]);
+const formatUsdCents = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
+
+export function noticeEffectiveReasonLabel(n = {}, liveCandidates = []) {
+  const reason = n.park_reason;
+  const fallback = NOTICE_REASON_LABELS[reason] || reason || "Needs review";
+  const exact = Array.isArray(liveCandidates) ? liveCandidates.filter((c) => c && c.exact_amount) : [];
+  if (!exact.length) return STALE_EMPTY_REASON_OVERRIDES.has(reason) ? "Saved matches no longer qualify" : fallback;
+  if (reason === "no_match") return "Review matching invoice";
+  if (reason === "multiple_matches" && exact.length === 1) return "Review matching invoice";
+  if (reason === "name_mismatch" && exact.some((c) => c.name_match || c.last_name_match)) return "Review matching invoice";
+  return fallback;
+}
+
+export function pruneNoticeChoices(prevChoice = {}, nextNotices = []) {
+  const next = {};
+  for (const n of Array.isArray(nextNotices) ? nextNotices : []) {
+    const picked = prevChoice?.[n.id];
+    if (picked && Array.isArray(n.candidates) && n.candidates.some((c) => c.invoice_id === picked)) next[n.id] = picked;
+  }
+  return next;
+}
+export function noticeEmptyCandidatesText(n = {}) {
+  if (n?.live_match_truncated) return "Too many open invoices at this amount to finish live matching — check invoices before ignoring.";
+  return Number(n?.stale_candidates_filtered) > 0
+    ? "Saved candidate invoices no longer qualify for Apply — check outstanding balances before ignoring."
+    : "No candidate invoices — record it from the invoice if it exists, or ignore.";
+}
+function noticeOpenBalanceClause(hint) {
+  if (hint.open_balance_complete !== true || hint.open_balance_cents == null) return { text: "Open balance: unavailable — check account before ignoring.", alert: true };
+  if (hint.open_balance_cents > 0) return { text: `Open balance: ${formatUsdCents(hint.open_balance_cents)} — check open invoices before ignoring.`, alert: true };
+  return { text: "Open balance: $0.00.", alert: false };
+}
+function formatRecentPaidSummary(hint) {
+  const list = Array.isArray(hint.invoices) ? hint.invoices : [];
+  const total = formatUsdCents(hint.total_paid_cents || 0);
+  if (list.length === 1) {
+    const [inv] = list;
+    const when = shortCandidateDate(inv.paid_date);
+    return `${inv.invoice_number || "an invoice"} (${formatUsdCents(inv.paid_cents)} via Zelle${when ? `, ${when}` : ""}) with no transfer linked.`;
+  }
+  const nums = list.map((i) => i.invoice_number).filter(Boolean).slice(0, 3).join(", ");
+  return `${list.length} unlinked Zelle invoices (${total} total${nums ? `: ${nums}${list.length > 3 ? ` +${list.length - 3} more` : ""}` : ""}).`;
+}
+function formatRecentPaidDiffClause(hint) {
+  if (hint.overage_cents == null) return { text: "Paid total exceeds this transfer — review before ignoring.", alert: true };
+  return hint.overage_cents === 0 ? { text: "Same amount.", alert: false } : { text: `Transfer is ${formatUsdCents(hint.overage_cents)} more.`, alert: false };
+}
+
+export function noticeRecentPaidHint(n = {}) {
+  const hint = n?.recent_paid_zelle;
+  if (!hint || typeof hint !== "object") return null;
+  if (hint.ambiguous) {
+    const label = hint.match_kind === "last_name" ? "matching this last name" : `named ${n.payer_name || "this payer"}`;
+    return { tone: "alert", text: `Multiple customers ${label} have recent unlinked Zelle invoices — check accounts before ignoring.` };
+  }
+  const customer = hint.customer_name || "This customer";
+  if (hint.multiple_parked_notices) {
+    return { tone: "alert", text: `Warning: ${hint.competing_parked_count || 2} parked Zelle transfers match ${customer} — check all of them before ignoring.` };
+  }
+  const paidSummary = formatRecentPaidSummary(hint);
+  const balance = noticeOpenBalanceClause(hint);
+  if (hint.match_kind === "last_name") {
+    return { tone: balance.alert ? "alert" : "neutral", text: `Different first name, same last name (${customer}): marked paid ${paidSummary} ${balance.text}` };
+  }
+  const diff = formatRecentPaidDiffClause(hint);
+  return { tone: balance.alert || diff.alert ? "alert" : "neutral", text: `${customer} marked paid ${paidSummary} ${diff.text} ${balance.text}` };
+}
+
+function ZelleNoticePaidHint({ notice }) {
+  const hint = noticeRecentPaidHint(notice);
+  if (!hint) return null;
+  const cls = hint.tone === "alert" ? "text-alert-fg font-medium" : "text-ink-secondary";
+  return (
+    <div data-testid={`zelle-notice-paid-hint-${notice.id}`} style={{ marginTop: 6, overflowWrap: "anywhere" }} className={`text-ui-body ${cls}`}>
+      {hint.text}
+    </div>
+  );
 }
 function noticeMetaLine(n) {
   const when = n.received_at
@@ -1456,8 +1529,9 @@ function noticeAmount(n) {
     ? "—"
     : `$${(n.amount_cents / 100).toFixed(2)}`;
 }
-function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
+function ZelleNoticesCard({ showToast, onRefresh, isMobile, refreshKey = 0 }) {
   const busyRef = useRef(false);
+  const loadRequestRef = useRef(0);
   const [notices, setNotices] = useState([]);
   const [choice, setChoice] = useState({});
   // id of the notice whose Apply/Ignore is in flight; every row's controls
@@ -1467,22 +1541,26 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
   const pending = busy !== null;
   const [error, setError] = useState("");
   const load = useCallback(async () => {
+    const request = ++loadRequestRef.current;
     try {
       const data = await adminFetch(
         "/admin/invoices/payment-notices?status=parked&limit=100",
       );
-      setNotices(Array.isArray(data?.notices) ? data.notices : []);
+      if (request !== loadRequestRef.current) return;
+      const next = Array.isArray(data?.notices) ? data.notices : [];
+      setNotices(next);
+      setChoice((prev) => pruneNoticeChoices(prev, next));
       setError("");
     } catch (err) {
+      if (request !== loadRequestRef.current) return;
       // 404 = the lane's routes are not deployed yet; stay hidden quietly.
-      if (err?.status !== 404)
-        setError(err.message || "Could not load Zelle notices");
+      if (err?.status !== 404) setError(err.message || "Could not load Zelle notices");
       setNotices([]);
     }
   }, []);
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, refreshKey]);
   if (!notices.length && !error) return null;
   const apply = async (n) => {
     if (busyRef.current) return;
@@ -1636,23 +1714,12 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
                   marginTop: 6,
                 }}
               >
-                <Badge
-                  className="max-w-full whitespace-normal"
-                  tone={alert ? "alert" : "neutral"}
-                >
-                  {noticeReasonLabel(n)}
+                <Badge className="max-w-full whitespace-normal" tone={alert ? "alert" : "neutral"}>
+                  {noticeEffectiveReasonLabel(n, ordered)}
                 </Badge>
-                {n.apply_error && (
-                  <span
-                    style={{
-                      marginLeft: 8,
-                    }}
-                    className="text-ui-body text-alert-fg"
-                  >
-                    {n.apply_error}
-                  </span>
-                )}
+                {n.apply_error && <span style={{ marginLeft: 8 }} className="text-ui-body text-alert-fg">{n.apply_error}</span>}
               </div>
+              <ZelleNoticePaidHint notice={n} />
             </div>
             <div
               style={{
@@ -1684,10 +1751,7 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
                   </Select>
                 </Field>
               ) : (
-                <div className="text-ui-body text-ink-secondary">
-                  No candidate invoices — record it from the invoice if it
-                  exists, or ignore.
-                </div>
+                <div className="text-ui-body text-ink-secondary">{noticeEmptyCandidatesText(n)}</div>
               )}
               {selectionHint && <div style={{ marginTop: 4 }} className="text-ui-body text-ink-secondary">{selectionHint}</div>}
             </div>

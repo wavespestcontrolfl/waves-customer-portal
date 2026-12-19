@@ -99,7 +99,7 @@ afterEach(() => {
 });
 
 describe("LeadFollowUpPanel", () => {
-  it("renders all 4 ranked buckets, preview banner when win-back gate is off, and Second-Look jump", async () => {
+  it("renders all 4 ranked buckets, preview banner when win-back gate is off, and hides retired Second-Look jump", async () => {
     mockFetchSequence([{ body: SAMPLE_QUEUE }]);
     const navigate = vi.fn();
     const onMessageLead = vi.fn();
@@ -119,10 +119,7 @@ describe("LeadFollowUpPanel", () => {
     expect(screen.getByTestId(`winback-row-${ID_WINBACK}`)).toBeInTheDocument();
     expect(screen.getByText(/Preview mode — Win-Back sending switch is OFF/i)).toBeInTheDocument();
     expect(screen.getByText("Phone-only")).toBeInTheDocument();
-
-    // Jump to Expired Quotes Second-Look
-    fireEvent.click(screen.getByRole("button", { name: /Expired Quotes \(Second-Look\)/i }));
-    expect(navigate).toHaveBeenCalledWith("/admin/pipeline?tab=estimates&secondLook=1");
+    expect(screen.queryByRole("button", { name: /Second-Look/i })).not.toBeInTheDocument();
 
     // 1-Tap Text passes pre-filled unsigned Waves inquiry SMS to composer
     fireEvent.click(screen.getByRole("button", { name: /1-Tap Text/i }));
