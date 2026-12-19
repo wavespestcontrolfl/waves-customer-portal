@@ -61,6 +61,7 @@
  * READ-ONLY. No writes, no Stripe, no notifications, no customer comms.
  */
 const db = require('../models/db');
+const { runBoundedPool } = require('../utils/bounded-pool');
 const logger = require('./logger');
 const { resolveCloseoutRequirementsForJobs, frozenCloseoutRequirements } = require('./service-closeout-requirements');
 const { hasDirectReportLink, extractPortalShortCodes, evaluateSmsReportFallback } = require('./closeout-sms-report-fallback');
@@ -345,7 +346,9 @@ function visitSummaryDeliveryFact(effects) {
   return fact('pending', 'visit_summary_delivery_pending');
 }
 
-async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), _restarts = 0 } = {}) {
+const runProbes = (limit, thunks) => (limit ? runBoundedPool(limit, thunks) : Promise.all(thunks.map((fn) => fn())));
+
+async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), probeConcurrency, _restarts = 0 } = {}) {
   const unavailable = [];
   const inputs = { serviceId, now, unavailable };
 
@@ -357,27 +360,27 @@ async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), _res
   const customerId = visit.customer_id || null;
   const [
     customerProbe, recordProbe, attemptProbe, formsProbe, packetProbe, membersProbe,
-  ] = await Promise.all([
-    probe('customers', unavailable, () => (customerId
+  ] = await runProbes(probeConcurrency, [
+    () => probe('customers', unavailable, () => (customerId
       ? knex('customers').where({ id: customerId }).first(
         'id', 'billing_mode', 'waveguard_tier', 'monthly_rate', 'per_application_fee',
         'autopay_enabled', 'autopay_paused_until', 'autopay_payment_method_id', 'ach_status', 'payer_id',
       )
       : null)),
-    probe('service_records', unavailable, () => knex('service_records')
+    () => probe('service_records', unavailable, () => knex('service_records')
       .where({ scheduled_service_id: serviceId })
       .orderBy('created_at', 'desc')
       .select()),
-    probe('service_completion_attempts', unavailable, () => completionStatusForService({ serviceId }, knex)),
-    probe('job_form_submissions', unavailable, () => knex('job_form_submissions')
+    () => probe('service_completion_attempts', unavailable, () => completionStatusForService({ serviceId }, knex)),
+    () => probe('job_form_submissions', unavailable, () => knex('job_form_submissions')
       .where({ scheduled_service_id: serviceId })
       .whereNotNull('completed_at')
       .count('* as n')
       .first()),
-    probe('visit_completion_packets', unavailable, () => (visit.visit_id
+    () => probe('visit_completion_packets', unavailable, () => (visit.visit_id
       ? knex('visit_completion_packets').where({ visit_id: visit.visit_id }).select('id', 'status', 'created_at')
       : [])),
-    probe('service_visits members', unavailable, () => (visit.visit_id
+    () => probe('service_visits members', unavailable, () => (visit.visit_id
       ? knex('scheduled_services').where({ visit_id: visit.visit_id }).select('id')
       : [])),
   ]);
@@ -490,14 +493,14 @@ async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), _res
   const [
     activeAppsProbe, retractedAppsProbe, photosProbe, deliveryProbe, liveInvoiceProbe, terminalInvoiceProbe,
     autopayProbe, followupProbe, childProbe, dispositionProbe,
-  ] = await Promise.all([
-    probe('property_application_history (active)', unavailable, () => (recordIds.length
+  ] = await runProbes(probeConcurrency, [
+    () => probe('property_application_history (active)', unavailable, () => (recordIds.length
       ? knex('property_application_history').whereIn('service_record_id', recordIds).whereNull('retracted_at').count('* as n').first()
       : { n: 0 })),
-    probe('property_application_history (retracted)', unavailable, () => (recordIds.length
+    () => probe('property_application_history (retracted)', unavailable, () => (recordIds.length
       ? knex('property_application_history').whereIn('service_record_id', recordIds).whereNotNull('retracted_at').count('* as n').first()
       : { n: 0 })),
-    probe(projectId ? 'project_photos' : 'service_photos', unavailable, () => {
+    () => probe(projectId ? 'project_photos' : 'service_photos', unavailable, () => {
       // Project completions store their evidence on the project, not the
       // service record (routes/admin-projects.js counts project_photos).
       // Follow-up uploads never satisfy the SOURCE visit's evidence.
@@ -506,33 +509,33 @@ async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), _res
         ? knex('service_photos').whereIn('service_record_id', recordIds).count('* as n').first()
         : { n: 0 };
     }),
-    probe('service_report_deliveries', unavailable, async () => {
+    () => probe('service_report_deliveries', unavailable, async () => {
       if (!recordIds.length) return [];
       const rows = await knex('service_report_deliveries').whereIn('service_record_id', recordIds).orderBy('created_at', 'desc').select();
       return Array.isArray(rows) ? rows : [];
     }),
-    probe('invoices (live)', unavailable, () => completionNewestLiveInvoiceLookup(knex, {
+    () => probe('invoices (live)', unavailable, () => completionNewestLiveInvoiceLookup(knex, {
       serviceRecordId: recordId, scheduledServiceId: serviceId, invoiceId: packetInvoiceId,
     })),
-    probe('invoices (refunded)', unavailable, () => completionTerminalInvoiceLookup(knex, {
+    () => probe('invoices (refunded)', unavailable, () => completionTerminalInvoiceLookup(knex, {
       serviceRecordId: recordId, scheduledServiceId: serviceId, invoiceId: packetInvoiceId,
     })),
     // failClosed makes a payment_methods lookup failure THROW (default
     // swallows it as "not on autopay") so the probe can record an outage.
-    probe('autopay eligibility', unavailable, () => (inputs.customer
+    () => probe('autopay eligibility', unavailable, () => (inputs.customer
       ? customerOnAutopay(inputs.customer, { db: knex, now, failClosed: true })
       : null)),
-    probe('typed follow-up obligation', unavailable, () => typedFollowupObligationForCompletedSource({
+    () => probe('typed follow-up obligation', unavailable, () => typedFollowupObligationForCompletedSource({
       scheduledService: visit, knex, strict: true, recordId,
     })),
-    probe('scheduled_services (follow-up child)', unavailable, () => knex('scheduled_services')
+    () => probe('scheduled_services (follow-up child)', unavailable, () => knex('scheduled_services')
       .where({ followup_source_service_id: serviceId })
       .whereNotIn('status', FOLLOWUP_CHILD_INACTIVE_STATUSES)
       .orderBy('scheduled_date', 'asc')
       .first('id', 'status', 'scheduled_date')),
     // Human billing ruling from the Billing Recovery workbench — durable,
     // one row per visit ('billed' | 'intentionally_free' | 'billed_elsewhere').
-    probe('visit_billing_dispositions', unavailable, () => knex('visit_billing_dispositions')
+    () => probe('visit_billing_dispositions', unavailable, () => knex('visit_billing_dispositions')
       .where({ scheduled_service_id: serviceId })
       .first('id', 'disposition', 'reason', 'invoice_id', 'created_at')),
   ]);
@@ -604,7 +607,7 @@ async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), _res
   if (reReadProbe.value && String(reReadProbe.value.status || '') !== String(visit.status || '')) {
     const marker = { from: visit.status || null, to: reReadProbe.value.status || null };
     if (_restarts < 2) {
-      const fresh = await loadCloseoutInputs(serviceId, { knex, now, _restarts: _restarts + 1 });
+      const fresh = await loadCloseoutInputs(serviceId, { knex, now, probeConcurrency, _restarts: _restarts + 1 });
       fresh.visitReRead = fresh.visitReRead || marker;
       return fresh;
     }
@@ -1386,9 +1389,9 @@ function summarizeCloseout(facts, contradictions = [], unevaluated = []) {
   };
 }
 
-async function getCloseoutStatus(serviceId, { knex = db, now = new Date() } = {}) {
+async function getCloseoutStatus(serviceId, { knex = db, now = new Date(), probeConcurrency } = {}) {
   if (!serviceId) throw new Error('getCloseoutStatus: serviceId is required');
-  const inputs = await loadCloseoutInputs(serviceId, { knex, now });
+  const inputs = await loadCloseoutInputs(serviceId, { knex, now, probeConcurrency });
   if (!inputs.visit) {
     return {
       serviceId,
