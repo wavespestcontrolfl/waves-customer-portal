@@ -170,6 +170,11 @@ describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owne
       [{ productId: 'bc-1', name: 'Bora-Care', active: false, totalAmount: '6.8', amountUnit: 'gal' }],
     );
     expect(fromInactive.concentrateAppliedGal).toBeUndefined();
+    const fromRemoved = buildBoraCareSubmissionPayload(
+      { ...filled, concentrateGal: '6.8' },
+      [{ productId: 'other-1', name: 'Demand CS', active: true, totalAmount: '1.5', amountUnit: 'fl_oz' }],
+    );
+    expect(fromRemoved.concentrateAppliedGal).toBeUndefined();
   });
 
   it('hides the 1-tap concentrate chip when estimate is unaccepted and shows live mixed-solution readout', () => {

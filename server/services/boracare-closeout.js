@@ -149,7 +149,26 @@ function findBoraCareLineItem(data) {
   return null;
 }
 
+function hasRawWoodSourceLabel(line) {
+  const src = String(line?.atticSqFtSource || line?.measurements?.atticSqFt?.source || '').trim().toLowerCase();
+  return src === 'property_alias' || /raw[_-]?wood|wood[_-]?treatment|wood[_-]?surface/.test(src);
+}
+
+function hasOnlyRawWoodInput(inp = {}) {
+  const hasFloor = positiveNum(inp.atticSqFt) != null || positiveNum(inp.atticAreaSqFt) != null;
+  const hasRawWood = positiveNum(inp.rawWoodSqFt) != null || positiveNum(inp.woodTreatmentSqFt) != null;
+  return !hasFloor && hasRawWood;
+}
+
+function isDirectRawWoodEstimate(line, inp) {
+  if (hasRawWoodSourceLabel(line) || hasOnlyRawWoodInput(inp)) return true;
+  const attic = positiveNum(line?.atticSqFt);
+  const wood = positiveNum(line?.woodSurfaceSqFt);
+  return attic != null && wood != null && Math.round(wood) === Math.round(attic);
+}
+
 function resolveEstimateAtticSqFt(line, inp) {
+  if (isDirectRawWoodEstimate(line, inp)) return null;
   const raw = positiveNum(line?.atticSqFt)
     ?? positiveNum(line?.measurements?.atticSqFt?.value)
     ?? positiveNum(inp?.atticSqFt)
@@ -298,8 +317,16 @@ function sumVerifiedBoraCareGallons(products, catalogById, canonicalProductId) {
   return matchedCount > 0 ? roundTo(totalFlOz / 128, 4) : null;
 }
 
-function reconcileConcentrateWithProducts(boraCare, parts, verifiedProductGal) {
-  if (verifiedProductGal == null) return boraCare;
+function reconcileConcentrateWithProducts(boraCare, parts, verifiedProductGal, hasCatalog) {
+  if (verifiedProductGal == null) {
+    if (hasCatalog && boraCare.concentrateAppliedGal != null) {
+      throw operationalError(
+        'Bora-Care concentrate cannot be recorded without a Bora-Care product application.',
+        'BORACARE_CONCENTRATE_MISMATCH',
+      );
+    }
+    return boraCare;
+  }
   if (boraCare.concentrateAppliedGal != null) {
     if (Math.abs(boraCare.concentrateAppliedGal - verifiedProductGal) > CONCENTRATE_TOLERANCE_GAL) {
       throw operationalError(
@@ -346,8 +373,9 @@ function sanitizeBoraCareSubmission(raw, { products = [], catalogById = null, ca
   if (!input) return null;
   const built = buildCleanBoraCareObject(input);
   if (!built) return null;
+  const hasCatalog = catalogById instanceof Map;
   const verifiedGal = sumVerifiedBoraCareGallons(products, catalogById, canonicalProductId);
-  const boraCare = reconcileConcentrateWithProducts(built.boraCare, built.parts, verifiedGal);
+  const boraCare = reconcileConcentrateWithProducts(built.boraCare, built.parts, verifiedGal, hasCatalog);
   return {
     boraCare,
     atticFloorSqFt: boraCare.atticFloorSqFt ?? null,

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Input } from '../ui';
 import { Chip } from './FastCompleteParts';
 
@@ -137,10 +137,8 @@ export function applyBoraCareHintsAutofill(state, boraCareHints) {
 export const applyBoraCareAtticAutofill = applyBoraCareHintsAutofill;
 
 function resolveConcentrateValue(state, rows) {
-  const list = Array.isArray(rows) ? rows : [];
-  const bcRows = list.filter((r) => isBoraCareProductRow(r));
-  if (bcRows.length > 0) {
-    const activeBc = bcRows.filter((r) => r.active !== false);
+  if (Array.isArray(rows)) {
+    const activeBc = rows.filter((r) => isBoraCareProductRow(r) && r.active !== false);
     if (activeBc.length === 0) return null;
     const total = activeBc.reduce((sum, r) => sum + (rowQuantityInGallons(r) || 0), 0);
     return total > 0 ? total : null;
@@ -149,7 +147,7 @@ function resolveConcentrateValue(state, rows) {
   return Number.isFinite(fromState) && fromState > 0 ? fromState : null;
 }
 
-export function buildBoraCareSubmissionPayload(state, rows = []) {
+export function buildBoraCareSubmissionPayload(state, rows) {
   if (!state) return null;
   const conc = resolveConcentrateValue(state, rows);
   const attic = Number(state.atticFloorSqFt);
@@ -316,8 +314,7 @@ function buildFallbackBoraCareRow(catalogBc, rawVal, makeRow) {
 }
 
 function syncConcentrateDisplayFromRow(prev, bcRow) {
-  if (!bcRow) return prev;
-  if (bcRow.active === false) {
+  if (!bcRow || bcRow.active === false) {
     return prev.concentrateGal === '' ? prev : { ...prev, concentrateGal: '' };
   }
   const unit = String(bcRow.amountUnit || 'gal').trim().toLowerCase();
@@ -354,9 +351,17 @@ export function useBoraCareSheetState(service, ctx, products, makeRow = null) {
     if (enabled && hints) setState((prev) => applyBoraCareHintsAutofill(prev, hints));
   }, [enabled, hints]);
 
+  const hadBcRowRef = useRef(false);
   useEffect(() => {
-    if (enabled && bcRow) setState((prev) => syncConcentrateDisplayFromRow(prev, bcRow));
-  }, [enabled, bcRow?.active, bcRow?.totalAmount, bcRow?.amountUnit]);
+    if (!enabled || !products?.rows) return;
+    if (bcRow) {
+      hadBcRowRef.current = true;
+      setState((prev) => syncConcentrateDisplayFromRow(prev, bcRow));
+    } else if (hadBcRowRef.current) {
+      hadBcRowRef.current = false;
+      setState((prev) => (prev.concentrateGal === '' ? prev : { ...prev, concentrateGal: '' }));
+    }
+  }, [enabled, products?.rows, bcRow]);
 
   const onConcentrateChange = useCallback((rawVal) => {
     setState((prev) => ({ ...prev, concentrateGal: rawVal }));

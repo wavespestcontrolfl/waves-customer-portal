@@ -149,6 +149,12 @@ describe('boracare-closeout pure hints & completion guards (owner 2026-12-19)', 
       { products: [{ productId: 'bc-1', totalAmount: 4, amountUnit: 'gal' }], catalogById },
     )).toThrow(/does not match applied product quantity/);
 
+    // Concentrate without ANY verified Bora-Care product application fails closed (400)
+    expect(() => sanitizeBoraCareSubmission(
+      { atticFloorSqFt: 1554, concentrateAppliedGal: 6.8, dilutionLabel: '1:1 mix' },
+      { products: [{ productId: 'other-1', totalAmount: 1.5, amountUnit: 'fl_oz' }], catalogById },
+    )).toThrow(/without a Bora-Care product application/);
+
     // Omitted concentrateAppliedGal derives from verified catalog product quantity
     const derived = sanitizeBoraCareSubmission(
       { atticFloorSqFt: 1554, dilutionLabel: '5:1 mix' },
@@ -156,6 +162,42 @@ describe('boracare-closeout pure hints & completion guards (owner 2026-12-19)', 
     );
     expect(derived.boraCare.concentrateAppliedGal).toBe(2);
     expect(derived.boraCare.finishedSolutionGal).toBe(12);
+  });
+
+  test('never adopts direct raw-wood estimate sq ft as attic floor area while keeping the concentrate hint', () => {
+    const hints = buildBoraCareDosageHints({
+      profile: { serviceKey: 'bora_care' },
+      svc: { service_type: 'Bora-Care Wood Treatment Service', source_estimate_id: 'est-raw' },
+      scopedEstimateRows: [
+        {
+          id: 'est-raw',
+          status: 'accepted',
+          estimate_data: {
+            engineInputs: { rawWoodSqFt: 3200 },
+            engineResult: {
+              lineItems: [
+                {
+                  service: 'bora_care',
+                  atticSqFt: 3200,
+                  atticSqFtSource: 'property_alias',
+                  woodSurfaceSqFt: 3200,
+                  finishedGallons: 8,
+                  gallons: 4,
+                  treatmentType: 'curative',
+                },
+              ],
+            },
+          },
+        },
+      ],
+      lookupDims: { estimatedAtticSqFt: 1400 },
+    });
+
+    // Falls back to property lookup for attic floor instead of adopting 3,200 raw-wood sq ft
+    expect(hints.atticFloorSqFt).toBe(1400);
+    expect(hints.atticSource).toBe('property_lookup');
+    // Still preserves the accepted estimate's calculated concentrate hint (8 / 2 = 4 gal)
+    expect(hints.estimatedConcentrateGal).toBe(4);
   });
 
   test('screens free-text treatment fields through customer-copy and access-code guards while allowing clean text and chips', () => {
