@@ -103,7 +103,7 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@babel/parser": "^7.29.8",
-    "acorn": "^8.19.0",
+    "acorn": "^8.19.2",
     "acorn-walk": "^8.3.5",
     "concurrently": "^10.1.0",
     "eslint": "^9.39.5",
@@ -111,12 +111,12 @@
     "globals": "^17.15.0",
     "lint-staged": "^15.5.2",
     "pngjs": "^5.0.0",
-    "postcss": "^8.5.34"
+    "postcss": "^8.5.35"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.91.1",
     "@google-analytics/data": "^5.2.1",
-    "@sentry/node": "^10.47.0",
+    "@sentry/node": "^10.78.0",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "archiver": "^8.0.0",
@@ -126,9 +126,9 @@
     "googleapis": "^171.4.0",
     "imapflow": "^1.7.8",
     "js-yaml": "^4.1.1",
-    "libheif-js": "1.23.5",
-    "nodemailer": "^10.6.1",
-    "playwright": "^1.65.1",
+    "libheif-js": "1.23.7",
+    "nodemailer": "^10.6.6",
+    "playwright": "^1.66.0",
     "psl": "^1.15.0",
     "sharp": "^0.35.6",
     "stripe": "^22.0.0",
