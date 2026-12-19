@@ -261,5 +261,12 @@ describe('PR 1B Post-Exit Commission Cutoff & Employment Periods Guard Suite', (
       parsedEndedOn: parseEmploymentEndedOnInput('2026-10-15'),
     });
     expect(offboardHireTrx.periods[0]).toMatchObject({ started_on: '2026-10-01', ended_on: '2026-10-15' });
+
+    // Round 5 P0 #4: legacy inactive tech without period history cannot launder gap via inactive -> prospective
+    const launderTrx = createPeriodTrx([]);
+    await expect(syncEmploymentPeriods(launderTrx, {
+      technicianId: TECH_ID, previousStatus: 'inactive', nextStatus: 'prospective',
+      hireDate: '2025-01-15',
+    })).rejects.toThrow(EmploymentPeriodError);
   });
 });

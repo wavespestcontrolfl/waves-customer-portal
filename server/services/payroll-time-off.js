@@ -507,7 +507,6 @@ async function findFinalizedCheckOnOrAfter(trx, techId, week, includeUnpaidTimeO
 async function syncInactiveLastDayPeriod(trx, tech, lastDay) {
   const techStatus = tech.employment_status || (tech.active ? 'active' : 'inactive');
   if (!lastDay || lastDay === tech.last_day || techStatus !== 'inactive') return;
-  await lockTechnicianMutations(trx);
   try {
     await syncEmploymentPeriods(trx, {
       technicianId: tech.id,
@@ -536,9 +535,9 @@ async function setWeekMinimum(technicianId, input, actor, conn = db) {
   const shownLastDay = v.shown ? (v.shown.lastDay || null) : null;
   const effectiveWeek = v.fromWeek || staffWeekStartForWorkDate(etDateString());
   const row = await conn.transaction(async (trx) => {
-    // The lock finalizeRun takes: the setting never changes under a finalize. A draft read before the save is stale
-    // after it (the check and its token change).
+    // Canonical lock order (job-offers.js / admin-timetracking.js): payroll lock -> staff lock -> FOR UPDATE.
     await lockPayrollMutations(trx);
+    await lockTechnicianMutations(trx);
     const tech = await trx('technicians').where({ id: technicianId }).forUpdate()
       .first('id', 'employment_type', 'employment_status', 'active', 'created_at', 'paid_week_minimum_hours',
         trx.raw("to_char(paid_week_minimum_last_day, 'YYYY-MM-DD') AS last_day"),

@@ -72,12 +72,13 @@ async function applyDepositRestore(trx, row, giveCents) {
 }
 
 async function restoreRecordedAllocations(trx, invoiceId, estimateId, requestedCents) {
-  if (!invoiceId) return null;
+  if (!invoiceId) return { recordedTotal: 0, restoredCents: 0 };
   const allocs = await trx('estimate_deposit_allocations')
     .where({ invoice_id: invoiceId, estimate_id: estimateId })
     .orderBy('created_at', 'desc')
     .select('id', 'deposit_id', 'allocated_cents');
-  if (!allocs.length) return null;
+  if (!allocs.length) return { recordedTotal: 0, restoredCents: 0 };
+  const recordedTotal = allocs.reduce((sum, a) => sum + (Number(a.allocated_cents) || 0), 0);
   let restoredCents = 0;
   let remainingCents = requestedCents;
   for (const alloc of allocs) {
@@ -101,7 +102,7 @@ async function restoreRecordedAllocations(trx, invoiceId, estimateId, requestedC
     restoredCents += done;
     remainingCents -= done;
   }
-  return restoredCents;
+  return { recordedTotal, restoredCents };
 }
 
 function timestampMs(value) {

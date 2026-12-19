@@ -540,7 +540,7 @@ function applicationPayment(estimateId, invoice, cents, ledger, sale, techState 
   if (!backed || safeCents === 0n) {
     return {
       id: estimateId, status: 'paid', refund_amount: dollarsOf(safeCents), refunded_surcharge_cents: 0,
-      base_cents: safeCents.toString(), payment_on: payDate, deposit_eligible: false,
+      base_cents: safeCents.toString(), payment_on: payDate, deposit_eligible: false, deposit_unbacked: true,
     };
   }
   const { eligibleBase, eligibleRefund, allocatedTotal } = sumEligibleDepositSlices(slicesForInvoice(ledger, invoice.id, safeCents), made, techState);
@@ -788,26 +788,48 @@ async function moneyOf(trx, sale, entries, techState = null) {
  * and employment-period eligibility move them. A payment that is gone, has an uncounted status, or falls outside the
  * technician's employment periods counts 0 with the refund it deducted left as it was.
  */
+function snapOf(entry) {
+  return {
+    preTax: BigInt(entry.pre_tax_cents), tax: BigInt(entry.tax_cents),
+    own: BigInt(entry.share_own_cents), all: BigInt(entry.share_all_cents),
+    part: bigOrNull(entry.statement_part_cents), of: bigOrNull(entry.statement_total_cents),
+  };
+}
+
+function evaluateDepositEntry(entry, payment, sale, today) {
+  const previous = BigInt(entry.refund_counted_cents);
+  if (!payment || (!payment.deposit_unbacked && BigInt(payment.base_cents) === 0n)) {
+    return { entry, counted: 0n, commission: 0n, refund: previous, paymentOn: entry.payment_on };
+  }
+  // Voided or unbacked deposit application: within 12 months it zeroes out; after 12 months preserve
+  // the previously earned eligible base unchanged (never expanding base to include post-exit slices).
+  if (payment.deposit_unbacked) {
+    if (today > sale.window_end) {
+      return { entry, counted: BigInt(entry.counted_cents), commission: BigInt(entry.commission_cents), refund: previous, paymentOn: entry.payment_on };
+    }
+    return { entry, counted: 0n, commission: 0n, refund: BigInt(payment.base_cents), paymentOn: entry.payment_on };
+  }
+  const refund = countedRefund(payment, previous, sale, today);
+  return { entry, refund, paymentOn: entry.payment_on, ...commissionOf(payment, refund, snapOf(entry), sale.rate_bps) };
+}
+
+function evaluatePaymentEntry(entry, payment, sale, today, techState) {
+  const previous = BigInt(entry.refund_counted_cents);
+  const liveDate = payment?.payment_on || entry.payment_on;
+  const ineligible = Boolean(techState && !isEmployedOnDate(techState, liveDate));
+  if (ineligible || !payment || !COUNTED_STATUSES.includes(payment.status) || !settledStatementRow(payment)) {
+    return { entry, counted: 0n, commission: 0n, refund: previous, paymentOn: liveDate };
+  }
+  const refund = countedRefund(payment, previous, sale, today);
+  return { entry, refund, paymentOn: liveDate, ...commissionOf(payment, refund, snapOf(entry), sale.rate_bps) };
+}
+
 async function entryFigures(trx, sale, entries, weekEnd, today, techState = null) {
   const due = entries.filter((entry) => entry.payment_on <= weekEnd);
   const money = due.length ? await moneyOf(trx, sale, due, techState) : new Map();
-  return due.map((entry) => {
-    const previous = BigInt(entry.refund_counted_cents);
-    if (techState && entry.payment_source === 'payment' && !isEmployedOnDate(techState, entry.payment_on)) {
-      return { entry, counted: 0n, commission: 0n, refund: previous };
-    }
-    const payment = money.get(moneyKey(entry));
-    if (!payment || !COUNTED_STATUSES.includes(payment.status) || !settledStatementRow(payment)
-      || (entry.payment_source === 'estimate_deposit' && BigInt(payment.base_cents) === 0n)) {
-      return { entry, counted: 0n, commission: 0n, refund: previous };
-    }
-    const snap = {
-      preTax: BigInt(entry.pre_tax_cents), tax: BigInt(entry.tax_cents), own: BigInt(entry.share_own_cents), all: BigInt(entry.share_all_cents),
-      part: bigOrNull(entry.statement_part_cents), of: bigOrNull(entry.statement_total_cents),
-    };
-    const refund = countedRefund(payment, previous, sale, today);
-    return { entry, refund, ...commissionOf(payment, refund, snap, sale.rate_bps) };
-  });
+  return due.map((entry) => (entry.payment_source === 'estimate_deposit'
+    ? evaluateDepositEntry(entry, money.get(moneyKey(entry)), sale, today)
+    : evaluatePaymentEntry(entry, money.get(moneyKey(entry)), sale, today, techState)));
 }
 
 // ---- 4. Entries
@@ -841,11 +863,13 @@ async function syncEntries(trx, sale, weekEnd, today, techState = null) {
   const inserts = figures.map((figure) => entryRow(sale, figure));
   if (inserts.length) await trx('commission_entries').insert(inserts);
   let updated = 0;
-  for (const { entry, counted, commission, refund } of await entryFigures(trx, sale, existing, weekEnd, today, techState)) {
+  for (const { entry, counted, commission, refund, paymentOn } of await entryFigures(trx, sale, existing, weekEnd, today, techState)) {
+    const nextDate = paymentOn || entry.payment_on;
     if (BigInt(entry.counted_cents) === counted && BigInt(entry.commission_cents) === commission
-      && BigInt(entry.refund_counted_cents) === refund) continue;
+      && BigInt(entry.refund_counted_cents) === refund && entry.payment_on === nextDate) continue;
     await trx('commission_entries').where({ id: entry.id }).update({
-      counted_cents: counted.toString(), commission_cents: commission.toString(), refund_counted_cents: refund.toString(), updated_at: trx.fn.now(),
+      counted_cents: counted.toString(), commission_cents: commission.toString(), refund_counted_cents: refund.toString(),
+      payment_on: nextDate, updated_at: trx.fn.now(),
     });
     updated += 1;
   }

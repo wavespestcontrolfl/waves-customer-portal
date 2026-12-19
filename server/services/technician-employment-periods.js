@@ -212,15 +212,33 @@ function normalizeSyncOptions(opts) {
   };
 }
 
+async function syncNonActivePeriodUpdate(trx, opts, explicitEnd) {
+  const { technicianId, previousStatus, nextStatus, hireDate, hireDateChanged, createdAt, currentEmploymentEndedOn, today } = opts;
+  if (explicitEnd) {
+    if (hireDateChanged) await syncSingleClosedHireDate(trx, technicianId, hireDate, explicitEnd);
+    const res = await updateClosedEndDate(trx, { technicianId, hireDate, createdAt, endedOn: explicitEnd, today });
+    if (res.error) failPeriod(res.error);
+    await mirrorEmploymentEndedOn(trx, technicianId, res.employmentEndedOn, currentEmploymentEndedOn);
+    return res;
+  }
+  // Prevent laundering an unknown historical separation gap by moving legacy inactive -> prospective -> active.
+  if (previousStatus === 'inactive' && nextStatus === 'prospective' && !(await latestPeriodOf(trx, technicianId))) {
+    failPeriod('Record a verified employmentEndedOn date before moving an inactive technician to prospective');
+  }
+  if (nextStatus === 'inactive' && hireDateChanged) await syncSingleClosedHireDate(trx, technicianId, hireDate);
+  return { ok: true, employmentEndedOn: undefined };
+}
+
 /**
  * Synchronizes technician_employment_periods and returns { ok, employmentEndedOn } or { error }.
  * Call after updating technicians status (or mirror employmentEndedOn onto technicians).
  */
 async function syncEmploymentPeriods(trx, rawOpts) {
+  const opts = normalizeSyncOptions(rawOpts);
   const {
     technicianId, previousStatus, nextStatus, hireDate, hireDateChanged, createdAt,
     paidWeekMinimumLastDay, currentEmploymentEndedOn, parsedEndedOn, today,
-  } = normalizeSyncOptions(rawOpts);
+  } = opts;
   if (parsedEndedOn.error) failPeriod(parsedEndedOn.error);
   const bad = validateEndedOnConsistency(nextStatus, parsedEndedOn);
   if (bad) failPeriod(bad);
@@ -247,19 +265,7 @@ async function syncEmploymentPeriods(trx, rawOpts) {
     return res;
   }
 
-  if (explicitEnd) {
-    if (hireDateChanged) await syncSingleClosedHireDate(trx, technicianId, hireDate, explicitEnd);
-    const res = await updateClosedEndDate(trx, { technicianId, hireDate, createdAt, endedOn: explicitEnd, today });
-    if (res.error) failPeriod(res.error);
-    await mirrorEmploymentEndedOn(trx, technicianId, res.employmentEndedOn, currentEmploymentEndedOn);
-    return res;
-  }
-
-  if (nextStatus === 'inactive' && hireDateChanged) {
-    await syncSingleClosedHireDate(trx, technicianId, hireDate);
-  }
-
-  return { ok: true, employmentEndedOn: undefined };
+  return syncNonActivePeriodUpdate(trx, opts, explicitEnd);
 }
 
 /**

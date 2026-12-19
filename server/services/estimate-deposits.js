@@ -2054,10 +2054,11 @@ async function restoreDepositCreditForVoidedInvoice({ invoice, trx = db }) {
   }
   for (const [estimateId, requestedCents] of requestedByEstimate) {
     await acquireEstimateDepositLedgerLock(trx, estimateId);
-    const recorded = await restoreRecordedAllocations(trx, invoice?.id, estimateId, requestedCents);
-    const restoredRecorded = recorded || 0;
-    const remaining = requestedCents - restoredRecorded;
-    const restoredLegacy = remaining > 0 ? await restoreLegacyDeposits(trx, invoice, estimateId, remaining) : 0;
+    const { recordedTotal, restoredCents: restoredRecorded } = await restoreRecordedAllocations(trx, invoice?.id, estimateId, requestedCents);
+    // Limit legacy restoration strictly to originally unrecorded credit so a failed recorded restore
+    // (e.g. deposit already refunded) never falls back to steal another invoice's deposit backing.
+    const legacyNeed = Math.max(0, requestedCents - recordedTotal);
+    const restoredLegacy = legacyNeed > 0 ? await restoreLegacyDeposits(trx, invoice, estimateId, legacyNeed) : 0;
     totalRestoredCents += restoredRecorded + restoredLegacy;
   }
   if (totalRestoredCents < totalRequestedCents) {
