@@ -7,11 +7,13 @@
  * so a rejected loader never triggers unhandledRejection or aborts siblings.
  */
 const { runBoundedPool } = require('../../utils/bounded-pool');
+const { addDateOnlyDays, dateOnlyString, dateOnlyWeekday } = require('../../utils/date-only');
 const { loadBatchStripePaymentMethods, customerOnAutopayFromMethods } = require('../autopay-eligibility');
 const { openInvoiceFacts, zeroOpenInvoiceFacts, loadOpenSelfPayCandidateCustomerIds } = require('../visit-context/balance');
 const { loadBatchPrepaidApplied } = require('./day-view-batches');
 
 const WEEK_POOL_CONCURRENCY = 4;
+const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const UNAVAILABLE_OPEN_INVOICES = Object.freeze({ balance: null, count: null, overdue: false, complete: false, unavailable: true });
 
 function effectivePoolConcurrency(conn, cap = WEEK_POOL_CONCURRENCY) {
@@ -25,11 +27,10 @@ async function settledCall(fn) {
 const settledOr = (res, fallback) => (res.ok ? res.value : fallback);
 
 function buildWeekCalendarDays(startDate) {
-  const start = new Date(`${startDate}T12:00:00`);
   return Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(start);
-    d.setDate(start.getDate() + i);
-    return { dateStr: d.toISOString().split('T')[0], dayOfWeek: d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'America/New_York' }), dayNum: d.getDate() };
+    const dateStr = addDateOnlyDays(startDate, i);
+    const dayNum = parseInt(String(dateStr).split('-')[2], 10);
+    return { dateStr, dayOfWeek: WEEKDAY_SHORT[dateOnlyWeekday(dateStr)], dayNum };
   });
 }
 
@@ -38,7 +39,7 @@ function bucketWeekServicesByDate(allRows, calendarDays) {
   const allServices = [];
   for (const raw of allRows || []) {
     const { scheduled_date_ymd: ymd, ...row } = raw;
-    const bucket = byDate.get(String(ymd || '').slice(0, 10));
+    const bucket = byDate.get(dateOnlyString(ymd));
     if (bucket) { bucket.push(row); allServices.push(row); }
   }
   return { byDate, allServices };
