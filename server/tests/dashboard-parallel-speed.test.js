@@ -105,4 +105,97 @@ describe('computeDashboardAlertsUncached bounded concurrency & deterministic ord
       expect(peak).toBeLessThanOrEqual(4);
     });
   });
+
+  test('enforces <= 4 concurrent DB queries even with unmocked closeout probes and specialty-quote fan-out', async () => {
+    let active = 0;
+    let peak = 0;
+    let closeoutProbeCount = 0;
+    let specialtyQueryCount = 0;
+    const delayResult = (ms, value) => new Promise((resolve) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      setTimeout(() => {
+        active -= 1;
+        resolve(value);
+      }, ms);
+    });
+
+    await jest.isolateModulesAsync(async () => {
+      jest.dontMock('../services/closeout-alerts');
+      jest.dontMock('../services/closeout-status');
+      jest.dontMock('../services/specialty-quote-alerts');
+      jest.doMock('../services/logger', () => ({ error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() }));
+      jest.doMock('../services/mrr-breakdown', () => ({
+        ...jest.requireActual('../services/mrr-breakdown'),
+        listAtRiskMrrAccounts: jest.fn(() => delayResult(10, [])),
+      }));
+      jest.doMock('../services/annual-prepay-renewals', () => ({
+        getCardExpiryExemptions: jest.fn(() => delayResult(10, { customerIds: new Set(), chargeMethodIdsByCustomer: new Map() })),
+      }));
+      jest.doMock('../services/customer-dedupe', () => ({
+        findDuplicateGroups: jest.fn(() => delayResult(10, [])),
+      }));
+      jest.doMock('../models/db', () => {
+        const makeChain = (table) => {
+          const calls = [];
+          const chain = new Proxy({}, {
+            get(_target, prop) {
+              if (prop === 'first') {
+                return () => {
+                  if (table === 'scheduled_services') {
+                    const idArg = calls.find((c) => c.m === 'where' && c.a[0]?.id)?.a[0]?.id;
+                    if (idArg) {
+                      closeoutProbeCount += 1;
+                      return delayResult(15, {
+                        id: idArg, status: 'completed', scheduled_date: '2026-12-18',
+                        customer_id: `cust-${idArg}`, service_type: 'General Pest Control',
+                      });
+                    }
+                  }
+                  if (['customers', 'projects', 'technicians', 'visit_billing_dispositions', 'service_photos', 'property_application_history', 'job_form_submissions'].includes(table)) {
+                    closeoutProbeCount += 1;
+                    return delayResult(20, table.includes('photos') || table.includes('history') || table.includes('forms') ? { n: '0' } : null);
+                  }
+                  return delayResult(10, null);
+                };
+              }
+              if (prop === 'then') {
+                return (resolve, reject) => {
+                  if (table === 'scheduled_services' && calls.some((c) => c.m === 'limit')) {
+                    return delayResult(10, [{ id: 'svc-1' }, { id: 'svc-2' }, { id: 'svc-3' }]).then(resolve, reject);
+                  }
+                  if (table === 'service_records') {
+                    closeoutProbeCount += 1;
+                    return delayResult(15, [{ id: 'rec-1', scheduled_service_id: 'svc-1', structured_notes: '{}' }]).then(resolve, reject);
+                  }
+                  if (table === 'estimates as e' || table === 'estimates') {
+                    specialtyQueryCount += 1;
+                    return delayResult(20, []).then(resolve, reject);
+                  }
+                  return delayResult(10, []).then(resolve, reject);
+                };
+              }
+              return (...args) => {
+                calls.push({ m: prop, a: args });
+                if (typeof args[0] === 'function') args[0].call(chain, chain);
+                return chain;
+              };
+            },
+          });
+          return chain;
+        };
+        const mockDb = jest.fn((table) => makeChain(String(table)));
+        mockDb.raw = jest.fn((sql) => ({ sql, rows: [] }));
+        mockDb.schema = { hasTable: jest.fn(async () => false) };
+        return mockDb;
+      });
+
+      const { computeDashboardAlertsUncached } = require('../services/dashboard-alerts');
+      await computeDashboardAlertsUncached({ fresh: true });
+      expect(closeoutProbeCount).toBeGreaterThanOrEqual(6);
+      expect(specialtyQueryCount).toBeGreaterThanOrEqual(2);
+      expect(peak).toBeGreaterThan(1);
+      expect(peak).toBeLessThanOrEqual(4);
+    });
+  });
 });

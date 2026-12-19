@@ -1058,34 +1058,45 @@ async function collectDuplicateCustomersAlert(alerts, failures) {
 async function computeDashboardAlertsUncached({ fresh = false } = {}) {
   const today = etDateString();
   const ctx = { today, fresh };
-  const generators = [
-    (a, f) => collectOverdue60Alert(a, f),
-    (a, f) => collectFailedPaymentsAlert(a, f, ctx),
-    (a, f) => collectUnmappedCallsAlert(a, f),
-    (a, f) => collectCardsExpiringAlert(a, f),
-    (a, f) => collectUnitReviewAlert(a, f),
-    (a, f) => collectChurnRiskAlert(a, f),
-    (a, f) => collectStaleDraftInvoicesAlert(a, f),
-    (a, f) => collectCloseoutGapsAlert(a, f, ctx),
-    (a, f) => collectPersistedAdminAlerts(a, f),
-    (a, f) => collectLeadsAwaitingContactAlert(a, f),
-    (a, f) => collectEstimatesExpiringAlert(a, f),
-    (a, f) => collectEstimateDraftsUnsentAlert(a, f),
-    (a, f) => collectAtRiskMrrAlert(a, f),
-    (a, f) => collectAutopayCoverageLowAlert(a, f),
-    (a, f) => collectLeadsUnattributedAlert(a, f),
-    (a, f) => collectBuilderWarrantyExpiringAlert(a, f),
-    (a, f) => collectDuplicateCustomersAlert(a, f),
-    (a, f) => require('./specialty-quote-alerts').appendSpecialtyQuoteAlerts(a, f, { conn: db, queueMembers }),
-    (a, f) => collectPortalEscalationsAlert(a, f),
-    (a, f) => collectServiceRequestsAlert(a, f),
+  // Single-query generators run in a 4-slot bounded pool. Generators whose
+  // dependencies issue internal Promise.all fan-out (card-expiry exemptions,
+  // closeout status probes bounded to 2x2=4, specialty quotes 2-way) run
+  // sequentially in their own phase so total concurrent DB queries never
+  // exceed ALERTS_QUERY_CONCURRENCY (4), while preserving exact output order.
+  const specs = [
+    { run: (a, f) => collectOverdue60Alert(a, f) },
+    { run: (a, f) => collectFailedPaymentsAlert(a, f, ctx) },
+    { run: (a, f) => collectUnmappedCallsAlert(a, f) },
+    { run: (a, f) => collectCardsExpiringAlert(a, f), fanOut: true },
+    { run: (a, f) => collectUnitReviewAlert(a, f) },
+    { run: (a, f) => collectChurnRiskAlert(a, f) },
+    { run: (a, f) => collectStaleDraftInvoicesAlert(a, f) },
+    { run: (a, f) => collectCloseoutGapsAlert(a, f, ctx), fanOut: true },
+    { run: (a, f) => collectPersistedAdminAlerts(a, f) },
+    { run: (a, f) => collectLeadsAwaitingContactAlert(a, f) },
+    { run: (a, f) => collectEstimatesExpiringAlert(a, f) },
+    { run: (a, f) => collectEstimateDraftsUnsentAlert(a, f) },
+    { run: (a, f) => collectAtRiskMrrAlert(a, f) },
+    { run: (a, f) => collectAutopayCoverageLowAlert(a, f) },
+    { run: (a, f) => collectLeadsUnattributedAlert(a, f) },
+    { run: (a, f) => collectBuilderWarrantyExpiringAlert(a, f) },
+    { run: (a, f) => collectDuplicateCustomersAlert(a, f) },
+    { run: (a, f) => require('./specialty-quote-alerts').appendSpecialtyQuoteAlerts(a, f, { conn: db, queueMembers }), fanOut: true },
+    { run: (a, f) => collectPortalEscalationsAlert(a, f) },
+    { run: (a, f) => collectServiceRequestsAlert(a, f) },
   ];
-  const slots = await runBoundedPool(ALERTS_QUERY_CONCURRENCY, generators.map((run) => async () => {
+  const slots = new Array(specs.length);
+  const runSlot = (idx, run) => async () => {
     const slotAlerts = [];
     const slotFailures = [];
     await run(slotAlerts, slotFailures);
-    return { alerts: slotAlerts, failures: slotFailures };
-  }));
+    slots[idx] = { alerts: slotAlerts, failures: slotFailures };
+  };
+  const pooled = specs.map((spec, idx) => (!spec.fanOut ? runSlot(idx, spec.run) : null)).filter(Boolean);
+  await runBoundedPool(ALERTS_QUERY_CONCURRENCY, pooled);
+  for (let idx = 0; idx < specs.length; idx += 1) {
+    if (specs[idx].fanOut) await runSlot(idx, specs[idx].run)();
+  }
   const alerts = [];
   const failures = [];
   for (const slot of slots) {

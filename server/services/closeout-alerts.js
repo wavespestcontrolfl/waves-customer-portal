@@ -23,6 +23,9 @@ const { AREA_ADDONS } = require('./pricing-engine/constants');
 // a full sweep's worst case at ~20 in-flight queries so a dashboard poll
 // can't saturate the shared knex pool (pre-push r14 P1).
 const CLOSEOUT_CONCURRENCY = 2;
+// Cap probes per visit so CLOSEOUT_CONCURRENCY * CLOSEOUT_PROBE_CONCURRENCY
+// stays <= 4 DB queries in flight even on uncached multi-visit sweeps.
+const CLOSEOUT_PROBE_CONCURRENCY = 2;
 const CLOSEOUT_MEMO_TTL_MS = 90 * 1000;
 // Partial/failed reads memo too, briefly — a partial outage must not re-pay
 // the full probe fan-out on every poll tick, but must recover fast.
@@ -145,7 +148,7 @@ function factsFullyKnown(status) {
 async function memoisedCloseoutStatus(serviceId, now, fresh = false) {
   const hit = fresh ? null : memo.get(serviceId);
   if (hit && now - hit.at < (hit.fullyRead ? CLOSEOUT_MEMO_TTL_MS : CLOSEOUT_MEMO_ERROR_TTL_MS)) return hit.value;
-  const value = await getCloseoutStatus(serviceId).catch(() => null);
+  const value = await getCloseoutStatus(serviceId, { probeConcurrency: CLOSEOUT_PROBE_CONCURRENCY }).catch(() => null);
   const fullyRead = factsFullyKnown(value);
   if (memo.size >= CLOSEOUT_MEMO_MAX) memo.delete(memo.keys().next().value);
   memo.set(serviceId, { at: now, value, fullyRead });
