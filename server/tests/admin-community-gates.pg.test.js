@@ -154,6 +154,18 @@ postgres('admin-community-gates routes and dispatchGateCoverage', () => {
     const comm = fullList.body.communities.find((c) => c.id === rootNb);
     expect(comm.gates).toHaveLength(3);
 
+    // open_exit defaults to entryOk=false, exitOk=true (never routes arrivals through an exit)
+    const openExitRes = await call('POST', `/neighborhoods/${rootNb}/gates`, {
+      label: 'South Exit', lat: 27.454, lng: -82.414, accessKind: 'open_exit',
+    });
+    expect(openExitRes.status).toBe(201);
+    expect(openExitRes.body.gate).toMatchObject({ entryOk: false, exitOk: true, status: 'verified' });
+
+    // Combined q + status filters exclude communities with no matching gates
+    const filteredEmpty = await call('GET', `/?q=${encodeURIComponent('Synthetic Lakes')}&status=disputed`);
+    expect(filteredEmpty.status).toBe(200);
+    expect(filteredEmpty.body.communities).toEqual([]);
+
     // Delete works
     const del = await call('DELETE', `/gates/${okRes.body.gate.id}`);
     expect(del.status).toBe(200);
@@ -174,9 +186,10 @@ postgres('admin-community-gates routes and dispatchGateCoverage', () => {
     expect((await call('GET', '/')).status).toBe(403);
     expect((await call('GET', '/coverage')).status).toBe(403);
 
-    // Tech 1 rejects partial single-NULL coordinates
+    // Tech 1 rejects partial single-NULL coordinates and non-string array gateId
     mockStaff = tech1;
     expect((await call('POST', `/visits/${v1.visitId}/report`, { outcome: 'wrong_turn', lat: 27.46, lng: null })).status).toBe(400);
+    expect((await call('POST', `/visits/${v1.visitId}/report`, { outcome: 'wrong_turn', gateId: [gate.id] })).status).toBe(400);
 
     // Tech 1 disputes verified gate -> status drops to disputed, and response omits free-text label/laneNote
     await trx('community_gates').where({ id: gate.id }).update({ lane_note: 'Gate code #9876' });
@@ -226,13 +239,31 @@ postgres('admin-community-gates routes and dispatchGateCoverage', () => {
     expect(row1.address_key).toBe(v1.addressKey);
     expect(row1.track_source).toBe('office');
 
-    // Tech cannot use resident_only gate as entryGateId
+    // Tech cannot use resident_only or exit-only gate as entryGateId, nor resident_only as exitGateId
+    const [exitOnlyGate] = await trx('community_gates').insert({
+      neighborhood_id: nb, label: 'Exit Only', entry_ok: false, exit_ok: true, status: 'verified',
+      access_kind: 'open_exit', lat: 27.476, lng: -82.436, source: 'office', verified_at: trx.fn.now(),
+    }).returning('*');
     mockStaff = tech1;
-    const badGate = await call('POST', `/visits/${v1.visitId}/track`, {
-      entryGateId: rfidGate.id,
-      points: [[27.475, -82.435], [27.472, -82.432]],
-    });
-    expect(badGate.status).toBe(400);
+    expect((await call('POST', `/visits/${v1.visitId}/track`, {
+      entryGateId: rfidGate.id, points: [[27.475, -82.435], [27.472, -82.432]],
+    })).status).toBe(400);
+    expect((await call('POST', `/visits/${v1.visitId}/track`, {
+      entryGateId: exitOnlyGate.id, points: [[27.476, -82.436], [27.472, -82.432]],
+    })).status).toBe(400);
+    expect((await call('POST', `/visits/${v1.visitId}/track`, {
+      entryGateId: visitorGate.id, exitGateId: rfidGate.id, points: [[27.47, -82.43], [27.472, -82.432]],
+    })).status).toBe(400);
+
+    // Moving a gate > 50m invalidates entry_gate_id on dependent tracks
+    mockStaff = admin;
+    const movedGate = await call('PATCH', `/gates/${visitorGate.id}`, { lat: 27.475, lng: -82.435 });
+    expect(movedGate.status).toBe(200);
+    const invalidatedTrack = await trx('property_gate_tracks').where({ property_id: v1.propertyId }).first('*');
+    expect(invalidatedTrack.entry_gate_id).toBeNull();
+    // Restore gate entry link on track for remaining assertions
+    await trx('property_gate_tracks').where({ property_id: v1.propertyId }).update({ entry_gate_id: visitorGate.id });
+    mockStaff = tech1;
 
     // Tech cannot overwrite office track while property is at the same address_key
     const kept = await call('POST', `/visits/${v1.visitId}/track`, {

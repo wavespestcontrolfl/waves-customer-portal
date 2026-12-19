@@ -12,7 +12,7 @@ const { effectiveServiceAddress } = require('../services/stamped-address');
 const { emitDispatchJobUpdate } = require('../services/dispatch-assignment');
 const {
   GATE_STATUSES, ACCESS_KINDS, REPORT_OUTCOMES, REPORT_DIRECTIONS, DISPUTING_OUTCOMES,
-  parseStrictInt, validCoordPair, validateHoursRule, simplifyTrack, serializeGate,
+  parseStrictInt, validCoordPair, haversineMeters, validateHoursRule, simplifyTrack, serializeGate,
   resolveVisitHomes, loadCanonicalFamilies, groupGatesByRoot, dispatchGateCoverage,
 } = require('../services/community-gates');
 
@@ -31,7 +31,8 @@ const VISIT_COLS = [
   'scheduled_services.service_address_zip',
 ];
 
-const actorUuid = (req) => (UUID_RE.test(String(req.technicianId || '')) ? req.technicianId : null);
+const isUuid = (v) => typeof v === 'string' && UUID_RE.test(v);
+const actorUuid = (req) => (isUuid(req.technicianId) ? req.technicianId : null);
 const logFailure = (what, err) => logger.error(`[admin-community-gates] ${what} failed (${(err && (err.code || err.name)) || 'error'})`);
 const plainObj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 
@@ -116,10 +117,11 @@ function assignEnumField(input, key, col, allowed, fallback, isPatch, out) {
 
 function parseGateEnums(input, isPatch, out) {
   const res = !isPatch && input.accessKind === 'resident_only';
+  const exitOnly = !isPatch && input.accessKind === 'open_exit';
   return assignEnumField(input, 'accessKind', 'access_kind', ACCESS_KINDS, 'guardhouse', isPatch, out)
     || assignEnumField(input, 'status', 'status', GATE_STATUSES, res ? 'restricted' : 'verified', isPatch, out)
-    || assignBoolField(input, 'entryOk', 'entry_ok', !res, isPatch, out)
-    || assignBoolField(input, 'exitOk', 'exit_ok', false, isPatch, out)
+    || assignBoolField(input, 'entryOk', 'entry_ok', !res && !exitOnly, isPatch, out)
+    || assignBoolField(input, 'exitOk', 'exit_ok', exitOnly, isPatch, out)
     || (isPatch ? null : checkResidentConsistency(out));
 }
 
@@ -171,7 +173,7 @@ function validateReportBody(body) {
   if (!REPORT_OUTCOMES.includes(input.outcome)) return { error: 'Invalid report outcome' };
   const direction = input.direction === undefined ? 'report' : input.direction;
   if (!REPORT_DIRECTIONS.includes(direction)) return { error: 'Invalid direction' };
-  if (input.gateId !== undefined && input.gateId !== null && !UUID_RE.test(String(input.gateId))) return { error: 'gateId must be a valid id' };
+  if (input.gateId !== undefined && input.gateId !== null && !isUuid(input.gateId)) return { error: 'gateId must be a valid id' };
   const coordRes = parseOptionalCoords(input);
   if (coordRes.error) return coordRes;
   if (input.outcome === 'verified_here' && !coordRes.coords && !input.gateId) return { error: 'verified_here requires lat/lng or gateId' };
@@ -214,12 +216,13 @@ async function applyReportGateMutation(trx, opts) {
 
 async function validateTrackGates(trx, scope, entryGateId, exitGateId) {
   if (!entryGateId) return { status: 400, body: { error: 'entryGateId is required for an inside track' } };
-  const entry = await trx('community_gates').where({ id: entryGateId }).whereIn('neighborhood_id', scope.familyMemberIds).first('id', 'access_kind');
+  const entry = await trx('community_gates').where({ id: entryGateId }).whereIn('neighborhood_id', scope.familyMemberIds).first('id', 'access_kind', 'entry_ok');
   if (!entry) return { status: 404, body: { error: 'Entry gate not found for this neighborhood' } };
-  if (entry.access_kind === 'resident_only') return { status: 400, body: { error: 'Entry gate cannot be resident_only' } };
+  if (entry.access_kind === 'resident_only' || !entry.entry_ok) return { status: 400, body: { error: 'Entry gate must allow entry and not be resident_only' } };
   if (exitGateId) {
-    const exit = await trx('community_gates').where({ id: exitGateId }).whereIn('neighborhood_id', scope.familyMemberIds).first('id');
+    const exit = await trx('community_gates').where({ id: exitGateId }).whereIn('neighborhood_id', scope.familyMemberIds).first('id', 'access_kind', 'exit_ok');
     if (!exit) return { status: 404, body: { error: 'Exit gate not found for this neighborhood' } };
+    if (exit.access_kind === 'resident_only' || !exit.exit_ok) return { status: 400, body: { error: 'Exit gate must allow exit and not be resident_only' } };
   }
   return null;
 }
@@ -286,7 +289,7 @@ router.post('/visits/:visitId/track', requireTechOrAdmin, async (req, res) => {
   const simplified = simplifyTrack(input.points, 40);
   if (simplified.length < 2) return res.status(400).json({ error: 'At least 2 valid GPS points are required' });
   for (const key of ['entryGateId', 'exitGateId']) {
-    if (input[key] !== undefined && input[key] !== null && !UUID_RE.test(String(input[key]))) return res.status(400).json({ error: `${key} must be a valid id` });
+    if (input[key] !== undefined && input[key] !== null && !isUuid(input[key])) return res.status(400).json({ error: `${key} must be a valid id` });
   }
   try {
     const result = await gateWrite(async (trx) => {
@@ -345,8 +348,8 @@ router.get('/', async (req, res) => {
     const rootIdsWithGates = [...gatesByRoot.keys()];
     const hoodQ = db('neighborhoods').where({ active: true }).whereNull('merged_into_id');
     if (q) hoodQ.whereILike('name', `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
-    else if (statusFilter) hoodQ.whereIn('id', rootIdsWithGates.length ? rootIdsWithGates : ['00000000-0000-0000-0000-000000000000']);
-    else {
+    if (statusFilter) hoodQ.whereIn('id', rootIdsWithGates.length ? rootIdsWithGates : ['00000000-0000-0000-0000-000000000000']);
+    if (!q && !statusFilter) {
       hoodQ.where((w) => {
         if (rootIdsWithGates.length) w.whereIn('id', rootIdsWithGates);
         w.orWhereExists(function hasCode() {
@@ -409,6 +412,13 @@ router.patch('/gates/:gateId', async (req, res) => {
       if (patch.status === 'verified') { patch.verified_at = trx.fn.now(); patch.verified_by = actorId; }
       else if (patch.status && patch.status !== 'verified') { patch.verified_at = null; patch.verified_by = null; }
       const [row] = await trx('community_gates').where({ id: gateId }).update(patch).returning('*');
+      if (patch.lat !== undefined || patch.lng !== undefined) {
+        const moved = haversineMeters(Number(existing.lat), Number(existing.lng), Number(row.lat), Number(row.lng));
+        if (moved > 50) {
+          await trx('property_gate_tracks').where({ entry_gate_id: gateId }).update({ entry_gate_id: null, updated_at: trx.fn.now() });
+          await trx('property_gate_tracks').where({ exit_gate_id: gateId }).update({ exit_gate_id: null, updated_at: trx.fn.now() });
+        }
+      }
       return { status: 200, body: { gate: serializeGate(row) } };
     });
     return res.status(result.status).json(result.body);
