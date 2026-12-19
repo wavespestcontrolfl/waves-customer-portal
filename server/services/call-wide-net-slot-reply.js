@@ -353,7 +353,7 @@ async function handleWideNetSlotReply({ db = defaultDb, env = process.env, deps 
     return outcome.ambiguousWithReschedule ? { matched: false, ambiguousWithReschedule: true } : { matched: false };
   }
 
-  await sendGuardedReplyNotice(db, {
+  const noticeSent = await sendGuardedReplyNotice(db, {
     offer: outcome.offer,
     phoneNorm,
     kind: outcome.booked ? 'slot_booked' : 'slot_taken',
@@ -364,7 +364,7 @@ async function handleWideNetSlotReply({ db = defaultDb, env = process.env, deps 
     now,
     deps,
   });
-  return { matched: true, booked: outcome.booked, serviceId: orNull(outcome.serviceId) };
+  return { matched: true, booked: outcome.booked, noticeSent, serviceId: orNull(outcome.serviceId) };
 }
 
 module.exports = {

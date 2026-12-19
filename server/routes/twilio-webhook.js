@@ -2159,7 +2159,9 @@ async function tryHandleWideNetSlotReply({ isAiNumber, staffSender, inboundMedia
       fromPhone: From, toPhone: To, body: Body, messageSid: MessageSid, smsLogId: smsLogEntry.id, repliedAt: smsLogEntry.created_at,
     });
     if (!handled?.matched) return handled?.ambiguousWithReschedule ? 'ambiguous' : 'none';
-    await retypeConsumedInbound(smsLogEntry.id, 'call_wide_net_slot_reply', 'call-wide-net-slot');
+    if (handled.booked || handled.noticeSent) {
+      await retypeConsumedInbound(smsLogEntry.id, 'call_wide_net_slot_reply', 'call-wide-net-slot');
+    }
     res.type('text/xml').send('<Response></Response>');
     return 'handled';
   } catch (e) {

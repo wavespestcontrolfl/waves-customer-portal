@@ -48,6 +48,7 @@ const INTERACTIVE_COMPETING_SMS_TYPES = [
   'reschedule_link',
   'review_checkin',
   'review_request',
+  'appointment_reminder',
   'appointment_reminder_24h',
   'call_booking_link_text',
   'voicemail_quote_link',

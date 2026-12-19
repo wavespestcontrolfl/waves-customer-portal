@@ -481,7 +481,7 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
         sendCustomerMessage: async (msg) => { sentNotices.push(msg); return { deliveryOutcome: 'accepted', providerMessageId: 'SM123' }; },
       },
     });
-    expect(bookedRes).toEqual({ matched: true, booked: true, serviceId: 'svc-booked-1' });
+    expect(bookedRes).toEqual({ matched: true, booked: true, noticeSent: true, serviceId: 'svc-booked-1' });
     expect(replySlotCalls[0]).toMatchObject({ slotStepMinutes: 60, everyStepStart: true, customerFacing: true });
     expect(pkgFollowUpCalls).toHaveLength(1);
     expect(pkgFollowUpCalls[0].primary).toEqual({ id: 'svc-booked-1' });
@@ -514,7 +514,7 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
         sendCustomerMessage: async (msg) => { sentNotices.push(msg); return { deliveryOutcome: 'accepted', providerMessageId: 'SM124' }; },
       },
     });
-    expect(takenRes).toEqual({ matched: true, booked: false, serviceId: null });
+    expect(takenRes).toEqual({ matched: true, booked: false, noticeSent: true, serviceId: null });
     expect(sentNotices[1].body).toContain('That opening was just filled');
     expect(updates[1].patch.status).toBe('slot_taken');
   });

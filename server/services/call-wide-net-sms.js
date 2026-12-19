@@ -42,6 +42,7 @@ const {
   isReServiceCatalogRow,
   resolveCallBookingCatalogService,
   resolveCallBookingPrice,
+  resolveTwoVisitSplitInstallment,
   callBookingInvoiceOnComplete,
 } = require('./call-booking-catalog');
 const { autoTextHoldReason } = require('./messaging/auto-text-holds');
@@ -397,8 +398,9 @@ function buildWideNetPreSendCheck({ db, call, extraction, offerKind, phoneNorm, 
     const block = await checkSharedSendGuards(db, { call, extraction, offerKind, phoneNorm, now, excludeOfferId: offerId });
     if (block) return { ok: false, code: `WIDE_NET_${block.toUpperCase()}`, reason: block };
     if (offerKind === 'price_link') {
+      const freshCustomer = await loadCandidateCustomer(db, call.customer_id);
       const freshEst = await loadVerifiedPublishedEstimate(db, {
-        call, extraction, phoneNorm, customer, now: new Date(), expectedEstimateId: estimateId,
+        call, extraction, phoneNorm, customer: freshCustomer, now: new Date(), expectedEstimateId: estimateId,
       });
       if (!freshEst) return { ok: false, code: 'WIDE_NET_ESTIMATE_UNVERIFIED', reason: 'estimate_ownership_changed' };
     }
@@ -579,6 +581,11 @@ function resolveOfferBillingForCatalog(catalog, call, extraction) {
   });
   const isOneTimeNonAssessment = catalog.billing_type === 'one_time' && catalog.service_key !== ASSESSMENT_SERVICE_KEY;
   if (isOneTimeNonAssessment && priced.price == null) return null;
+  const split = resolveTwoVisitSplitInstallment({
+    totalPrice: priced.price, priceSource: priced.source, catalogRow: catalog,
+    v2Extraction: extraction || null, hasFollowUpPlan: true,
+  });
+  if (split) return null;
   return {
     isCallback: false,
     estimatedPrice: priced.price,
@@ -717,7 +724,10 @@ async function runCallWideNetSmsSweep({ db = defaultDb, now = new Date(), env = 
     const since = new Date(now.getTime() - SCAN_LOOKBACK_MINUTES * 60 * 1000);
     const calls = await whereNotSandboxCall(db('call_log as cl'), 'cl.source')
       .where('cl.created_at', '>=', since)
+      .whereNull('cl.processing_token')
       .whereRaw("cl.direction LIKE 'inbound%'")
+      .whereRaw("COALESCE(cl.answered_by, '') <> 'ai_agent'")
+      .whereRaw("COALESCE(cl.source, '') NOT ILIKE '%conversation_relay%' AND COALESCE(cl.source, '') NOT ILIKE '%voice_ai%'")
       .orderBy('cl.created_at', 'asc')
       .select(
         'cl.id', 'cl.twilio_call_sid', 'cl.customer_id', 'cl.direction', 'cl.status', 'cl.source',
