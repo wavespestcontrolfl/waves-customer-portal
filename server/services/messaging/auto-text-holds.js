@@ -218,8 +218,8 @@ async function autoTextHoldReason(phone, {
 
   // Partner-referred leads without direct homeowner opt-in must never receive
   // automated missed-call or voicemail text-backs (immediate or deferred replay).
-  const { hasHeldPartnerReferralLead } = require('../partner-referral-comms-hold');
-  if (await hasHeldPartnerReferralLead(dbi, { phone })) return 'partner_referral_comms_hold';
+  // Propagate transient lookup errors so deferred replay retries instead of suppressing permanently.
+  if (await require('../partner-referral-comms-hold').partnerHoldReasonForAutoText(dbi, phone)) return 'partner_referral_comms_hold';
 
   // Both DNC shapes: the V2 consent object, and the legacy extraction's flat
   // field (a call processed with V2 off, unavailable or schema-failed). Read

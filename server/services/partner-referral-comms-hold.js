@@ -292,6 +292,23 @@ async function throwIfAllAutoSendChannelsPartnerHeld({
   });
 }
 
+const { AUTOMATED_ESTIMATE_DELIVERY_CATEGORY } = require('../constants/email-replay-exclusions');
+
+function estimateDeliveryCategories(autoSend) {
+  return autoSend ? ['estimate_delivery', AUTOMATED_ESTIMATE_DELIVERY_CATEGORY] : ['estimate_delivery'];
+}
+
+async function partnerHoldReasonForAutoText(database, phone) {
+  const verdict = await checkPartnerReferralCommsHold(database, { phone });
+  if (verdict.unavailable) {
+    throw Object.assign(new Error('Partner referral consent check unavailable'), {
+      code: 'PARTNER_REFERRAL_LOOKUP_UNAVAILABLE',
+      retryable: true,
+    });
+  }
+  return verdict.held ? 'partner_referral_comms_hold' : null;
+}
+
 async function hasHeldPartnerReferralForEnrollment(conn, { templateKey, leadId, estimateId, customer, normalizedEmail }) {
   if (templateKey !== 'new_lead' && templateKey !== 'estimate_sent') return false;
   return hasHeldPartnerReferralLead(conn, {
@@ -317,6 +334,8 @@ module.exports = {
   wrapEstimateEmailPartnerFence,
   wrapAutoSendSmsPartnerOverrides,
   throwIfAllAutoSendChannelsPartnerHeld,
+  estimateDeliveryCategories,
+  partnerHoldReasonForAutoText,
   checkPartnerReferralCommsHold,
   hasHeldPartnerReferralLead,
   estimateHoldIdentifiers,

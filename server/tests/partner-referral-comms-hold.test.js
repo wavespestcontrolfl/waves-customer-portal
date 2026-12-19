@@ -405,4 +405,57 @@ describe('PR 3: Partner referral hard automated-comms hold (TCPA & consent guard
     });
     expect(res).toMatchObject({ sent: false });
   });
+
+  test('automated estimate emails carry NO_STORED_COPY_REPLAY category while manual sends keep replayable category', () => {
+    const {
+      AUTOMATED_ESTIMATE_DELIVERY_CATEGORY,
+      NO_STORED_COPY_REPLAY,
+      staleStoredCopyReason,
+    } = require('../constants/email-replay-exclusions');
+    const { estimateDeliveryCategories } = require('../services/partner-referral-comms-hold');
+    expect(typeof estimateDeliveryCategories).toBe('function');
+    expect(AUTOMATED_ESTIMATE_DELIVERY_CATEGORY).toBe('estimate_delivery_automated');
+    expect(NO_STORED_COPY_REPLAY.has(AUTOMATED_ESTIMATE_DELIVERY_CATEGORY)).toBe(true);
+
+    const autoCats = estimateDeliveryCategories(true);
+    expect(autoCats).toEqual(['estimate_delivery', AUTOMATED_ESTIMATE_DELIVERY_CATEGORY]);
+    expect(staleStoredCopyReason(autoCats)).toMatch(/automated estimate delivery/i);
+
+    const manualCats = estimateDeliveryCategories(false);
+    expect(manualCats).toEqual(['estimate_delivery']);
+    expect(staleStoredCopyReason(manualCats)).toBeNull();
+  });
+
+  test('autoTextHoldReason propagates transient partner lookup errors so deferred voicemail replay stays retryable', async () => {
+    const { autoTextHoldReason } = require('../services/messaging/auto-text-holds');
+    let callIdx = 0;
+    const failingPartnerDbi = jest.fn((table) => {
+      callIdx += 1;
+      if (callIdx === 4 && table === 'leads') {
+        const broken = makeChain(null);
+        broken.first = jest.fn(async () => { throw new Error('transient_pg_timeout'); });
+        return broken;
+      }
+      return makeChain(null);
+    });
+    await expect(autoTextHoldReason('(941) 555-0188', { dbi: failingPartnerDbi }))
+      .rejects.toMatchObject({ code: 'PARTNER_REFERRAL_LOOKUP_UNAVAILABLE', retryable: true });
+
+    const { _registry: REGISTRY } = require('../services/messaging/deferred-replay-registry');
+    let replayCall = 0;
+    const replayConn = jest.fn((table) => {
+      replayCall += 1;
+      if (replayCall === 4 && table === 'leads') {
+        const broken = makeChain(null);
+        broken.first = jest.fn(async () => { throw new Error('transient_pg_timeout'); });
+        return broken;
+      }
+      return makeChain(null);
+    });
+    const verdict = await REGISTRY.voicemail_lead_sms_deferred.recheck(
+      { voicemail_phone: '(941) 555-0188', caller_only: true },
+      { conn: replayConn },
+    );
+    expect(verdict).toMatchObject({ eligible: false, retryable: true });
+  });
 });

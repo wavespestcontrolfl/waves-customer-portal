@@ -1712,7 +1712,7 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
         recipientId: estimate.customer_id || null,
         triggerEventId: `estimate_delivery:${estimate.id}`,
         idempotencyKey: estimateEmailIdempotencyKey(estimate, idempotencyKey),
-        categories: ['estimate_delivery'],
+        categories: require('../services/partner-referral-comms-hold').estimateDeliveryCategories(autoSend),
         attachments: Array.isArray(attachments) ? attachments : [],
         // The delivery fence runs at the provider boundary (with the file or without it).
         ...templateFenceOptions,

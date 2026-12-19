@@ -36,11 +36,15 @@ function makeQuery(table) {
   const filters = [];
   const q = {
     where(...args) {
-      if (typeof args[0] === 'function') { args[0].call(q); return q; }
+      if (typeof args[0] === 'function') { args[0].call(q, q); return q; }
       filters.push(args);
       return q;
     },
-    orWhere(fn) { if (typeof fn === 'function') fn.call(q); return q; },
+    orWhere(...args) {
+      if (typeof args[0] === 'function') args[0].call(q, q);
+      else filters.push(args);
+      return q;
+    },
     whereIn(...args) { filters.push(args); return q; },
     whereNotIn(...args) { filters.push(args); return q; },
     whereNull(...args) { filters.push(args); return q; },
