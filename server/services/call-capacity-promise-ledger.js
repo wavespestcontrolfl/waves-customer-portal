@@ -423,8 +423,9 @@ function buildResponseIndexes(visits, estimates, outboundSms) {
     map.get(k).push(val);
   };
   for (const v of visits) {
-    if (v.source_call_log_id) push(visitsByCall, v.source_call_log_id, v.created_at);
-    else push(unlinkedVisitsByCustomer, v.customer_id, v.created_at);
+    const bookedAt = v.booked_at || v.created_at;
+    if (v.source_call_log_id) push(visitsByCall, v.source_call_log_id, bookedAt);
+    else push(unlinkedVisitsByCustomer, v.customer_id, bookedAt);
   }
   for (const e of estimates) {
     const deliveredAt = e.delivered_at || e.sent_at;
@@ -517,7 +518,7 @@ async function loadAreaCapacityInputs(db, now, days) {
         SELECT 1 FROM scheduled_services ss
         WHERE ss.customer_id = l.customer_id AND l.customer_id IS NOT NULL
           AND ss.status IN ('pending', 'confirmed', 'en_route', 'on_site')
-          AND (ss.reservation_expires_at IS NULL OR ss.reservation_expires_at > NOW())
+          AND (ss.customer_id IS NOT NULL OR ss.reservation_expires_at IS NULL OR ss.reservation_expires_at > NOW())
           ${heldSqlGuard('ss')}
       )`)
       .select(
@@ -545,17 +546,28 @@ function isQualifiedLeadRow(lead) {
 }
 
 function filterQualifiedLeadCalls(calls, leads) {
-  const qualified = (leads || []).filter(isQualifiedLeadRow);
-  const byId = new Set(qualified.map((l) => String(l.id)));
-  const bySid = new Set(qualified.map((l) => l.twilio_call_sid).filter(Boolean));
+  const allById = new Map();
+  const allBySid = new Map();
+  const qualified = [];
+  for (const lead of (leads || [])) {
+    if (lead && lead.id) allById.set(String(lead.id), lead);
+    if (lead && lead.twilio_call_sid) allBySid.set(String(lead.twilio_call_sid), lead);
+    if (isQualifiedLeadRow(lead)) qualified.push(lead);
+  }
   const byCust = new Set(qualified.map((l) => l.customer_id && String(l.customer_id)).filter(Boolean));
   const byPhone = new Set(qualified.map((l) => l.phone_key).filter(Boolean));
-  return calls.filter((c) => (
-    (c.stamped_lead_id && byId.has(String(c.stamped_lead_id)))
-    || (c.twilio_call_sid && bySid.has(c.twilio_call_sid))
-    || (c.customer_id && byCust.has(String(c.customer_id)))
-    || (!c.caller_id_disclaimed && c.phone_key && byPhone.has(String(c.phone_key)))
-  ));
+  return calls.filter((c) => {
+    if (c.stamped_lead_id && allById.has(String(c.stamped_lead_id))) {
+      return isQualifiedLeadRow(allById.get(String(c.stamped_lead_id)));
+    }
+    if (c.twilio_call_sid && allBySid.has(String(c.twilio_call_sid))) {
+      return isQualifiedLeadRow(allBySid.get(String(c.twilio_call_sid)));
+    }
+    return Boolean(
+      (c.customer_id && byCust.has(String(c.customer_id)))
+      || (!c.caller_id_disclaimed && c.phone_key && byPhone.has(String(c.phone_key))),
+    );
+  });
 }
 
 async function loadQualifiedLeadCandidates(db, candidateCalls) {
@@ -568,7 +580,6 @@ async function loadQualifiedLeadCandidates(db, candidateCalls) {
 
   const leads = await db('leads')
     .whereNull('deleted_at')
-    .where('is_qualified', true)
     .where((q) => {
       if (leadIds.length) q.orWhereIn('id', leadIds);
       if (callSids.length) q.orWhereIn('twilio_call_sid', callSids);
@@ -621,20 +632,23 @@ async function loadPromiseLedgerInputs(db, now, days) {
   const windowEnd = new Date(to.getTime() + PROMISE_WINDOW_MS);
 
   const quoteDeliveredSql = firstDeliveryEvidenceSql('e');
+  const bookedAtSql = 'CASE WHEN ss.source_estimate_id IS NOT NULL AND se.accepted_at IS NOT NULL THEN se.accepted_at ELSE ss.created_at END';
   const smsCallIdSql = "COALESCE(metadata->>'call_log_id', metadata->>'callLogId')";
   const callIdTexts = callIds.map(String);
 
   const [visits, estimates, outboundSms] = await Promise.all([
-    db('scheduled_services')
-      .where('created_at', '>=', new Date(from.getTime() - IN_CALL_BOOK_SLACK_MS))
-      .where('created_at', '<=', windowEnd)
+    excludeHeld(db('scheduled_services as ss'), 'ss')
+      .leftJoin('estimates as se', 'se.id', 'ss.source_estimate_id')
+      .whereNotNull('ss.customer_id')
+      .whereNull('ss.reservation_expires_at')
+      .whereNotIn('ss.status', ['cancelled', 'no_show', 'rescheduled'])
+      .whereRaw(`${bookedAtSql} >= ? AND ${bookedAtSql} <= ?`, [new Date(from.getTime() - IN_CALL_BOOK_SLACK_MS), windowEnd])
       .where((q) => {
-        q.whereIn('source_call_log_id', callIds);
-        if (custIds.length) q.orWhere((u) => u.whereNull('source_call_log_id').whereIn('customer_id', custIds));
+        q.whereIn('ss.source_call_log_id', callIds);
+        if (custIds.length) q.orWhere((u) => u.whereNull('ss.source_call_log_id').whereIn('ss.customer_id', custIds));
       })
-      .select('source_call_log_id', 'customer_id', 'created_at'),
+      .select('ss.source_call_log_id', 'ss.customer_id', 'ss.created_at', db.raw(`${bookedAtSql} AS booked_at`)),
     db('estimates as e')
-      .whereNull('e.archived_at')
       .whereRaw(`${quoteDeliveredSql} >= ? AND ${quoteDeliveredSql} <= ?`, [from, windowEnd])
       .where((q) => {
         if (custIds.length) q.whereIn('e.customer_id', custIds);
