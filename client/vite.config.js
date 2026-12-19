@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { fieldViewAssetsPlugin, adminCoreBuildAssetsPlugin } from './src/lib/fieldViewAssets.js';
 import { customerBuildAssetsPlugin } from './src/lib/customerBuildAssets.js';
 import { stylesheetRetryPlugin } from './src/lib/stylesheetRetry.js';
+import { matchVendorChunk } from './src/lib/vendorChunks.js';
 import { createRequire } from 'node:module';
 const devContext = createRequire(import.meta.url)('../scripts/dev/context.js');
 const coverageFloorFiles = createRequire(import.meta.url)('./coverage-floor-files.json');
@@ -171,6 +172,11 @@ export default defineConfig({
     // publicly fetchable at the chunk URL + '.map' and embedded original source.
     sourcemap: false,
     chunkSizeWarningLimit: 2000,
+    rollupOptions: {
+      output: {
+        manualChunks: matchVendorChunk,
+      },
+    },
     // Ensure @rollup/plugin-commonjs also processes the linked CJS package
     // during production builds, complementing the optimizeDeps.include above.
     commonjsOptions: {
