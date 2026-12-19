@@ -24,6 +24,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/weather-forecast', () => ({
   ...jest.requireActual('../services/weather-forecast'),
   getDailyRainOutlookBounded: jest.fn(async () => null),
+  getHourlyRainOutlook: jest.fn(async () => null),
 }));
 
 const SKIP = !process.env.DATABASE_URL;
