@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const { etDateString, addETDays, etParts } = require('../utils/datetime-et');
 const { toDateStr } = require('./auto-dispatch/dates');
 const { resolveGeo } = require('./auto-dispatch/geo');
-const { ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX } = require('./no-cost-visit-types');
+const { ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX, CONSULTATION_SERVICE_TYPE_SQL_REGEX } = require('./no-cost-visit-types');
 const { loadOwnerExceptionBrief } = require('./owner-exception-brief');
 const { findRecentSpendWriteBreaches } = require('./spend-write-guard');
 
@@ -86,10 +86,11 @@ async function checkUpcomingPrices(conn, nowDate, brief) {
       AND COALESCE(LOWER(c.billing_mode), '') NOT IN ('monthly', 'monthly_membership')
       AND COALESCE(ss.estimated_price, 0) <= 0
       AND NOT (COALESCE(ss.service_type, '') ~* ?)
+      AND NOT (COALESCE(ss.service_type, '') ~* ?)
       AND NOT EXISTS (SELECT 1 FROM visit_billing_dispositions vbd WHERE vbd.scheduled_service_id = ss.id)
       AND c.active = true AND c.deleted_at IS NULL AND c.churned_at IS NULL
     ORDER BY ss.scheduled_date ASC LIMIT 10
-  `, [today, d7, ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX]);
+  `, [today, d7, ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX, CONSULTATION_SERVICE_TYPE_SQL_REGEX]);
   for (const r of zeroRes?.rows || []) {
     const dt = ymd(r.scheduled_date);
     items.push({
@@ -134,12 +135,14 @@ async function checkUpcomingIntervals(conn, nowDate) {
   const items = [];
   const dupRes = await conn.raw(`
     SELECT ss.customer_id, ss.scheduled_date, LOWER(COALESCE(ss.service_type, '')) AS st,
+           COALESCE(ss.property_id::text, LOWER(COALESCE(ss.service_address_line1, ''))) AS prop_key,
            COUNT(*)::int AS cnt, MIN(c.first_name) AS first_name, MIN(c.last_name) AS last_name
     FROM scheduled_services ss
     JOIN customers c ON c.id = ss.customer_id
     WHERE ss.scheduled_date BETWEEN ? AND ?
       AND COALESCE(ss.status, 'pending') NOT IN ('cancelled', 'canceled', 'skipped', 'rescheduled')
-    GROUP BY ss.customer_id, ss.scheduled_date, LOWER(COALESCE(ss.service_type, ''))
+    GROUP BY ss.customer_id, ss.scheduled_date, LOWER(COALESCE(ss.service_type, '')),
+             COALESCE(ss.property_id::text, LOWER(COALESCE(ss.service_address_line1, '')))
     HAVING COUNT(*) > 1
     ORDER BY ss.scheduled_date ASC LIMIT 10
   `, [today, d7]);
@@ -216,8 +219,10 @@ async function checkChurnAndPins(conn, nowDate) {
     });
   }
   const pinRes = await conn.raw(`
-    SELECT ss.id, ss.scheduled_date, ss.lat, ss.lng, ss.service_address,
-           c.address AS customer_address, c.first_name, c.last_name,
+    SELECT ss.id, ss.scheduled_date, ss.lat, ss.lng,
+           ss.service_address_line1, ss.service_address_city, ss.service_address_zip,
+           c.address_line1 AS customer_address_line1, c.city AS customer_city, c.zip AS customer_zip,
+           c.first_name, c.last_name,
            COALESCE(cp.latitude, c.latitude) AS customer_latitude,
            COALESCE(cp.longitude, c.longitude) AS customer_longitude
     FROM scheduled_services ss
@@ -253,7 +258,7 @@ async function checkYesterdayCloseout(conn, nowDate) {
     WHERE ss.scheduled_date = ?
       AND COALESCE(ss.status, 'pending') IN ('pending', 'confirmed', 'en_route', 'on_site', 'rescheduled')
       AND ss.held_at IS NULL
-    ORDER BY ss.id ASC LIMIT 15
+    ORDER BY ss.id ASC
   `, [yesterday]);
   if ((openRes?.rows || []).length > 0) {
     const rows = openRes.rows;
@@ -462,11 +467,11 @@ async function checkAdsAndLeads(conn, nowDate) {
   const gFail = await conn('google_ads_conversion_uploads')
     .whereIn('status', ['failed', 'partial_success'])
     .where('validate_only', false)
-    .where('created_at', '>=', since48h)
+    .where('updated_at', '>=', since48h)
     .count({ cnt: 'id' }).first();
   const mFail = await conn('meta_conversion_uploads')
     .where({ status: 'failed', test_mode: false })
-    .where('created_at', '>=', since48h)
+    .where('updated_at', '>=', since48h)
     .count({ cnt: 'id' }).first();
   const convFails = num(gFail?.cnt) + num(mFail?.cnt);
   if (convFails > 0) {
