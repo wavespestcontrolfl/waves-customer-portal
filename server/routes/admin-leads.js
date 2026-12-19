@@ -70,10 +70,17 @@ async function validateLeadPutRelations(updates, existingLead) {
   return applyReferralPartnerUpdates(updates);
 }
 
-function leadPutLockRefusal(updates, current, reqBody) {
-  const statusRefusal = handledStatusRefusal(updates.status, reqBody.seen_status, current.status, reqBody.seen_updated_at, current.updated_at);
-  if (statusRefusal) return statusRefusal;
-  return require('../services/partner-referral-comms-hold').guardPartnerOptInLeadUpdate(updates, current, reqBody);
+function applyLeadPutLockTimestamps(updates, current) {
+  const currentEmailKey = String(current.email || '').trim().toLowerCase() || null;
+  if (updates.email !== undefined && updates.email !== currentEmailKey) {
+    updates.email_confirmed_at = new Date();
+  }
+  const statusChanged = Boolean(updates.status && updates.status !== current.status);
+  if (updates.status === 'won') {
+    updates.converted_at = current.converted_at || new Date();
+    updates.is_qualified = true;
+  }
+  return statusChanged;
 }
 
 const PARTNER_LEAD_COLS = ['referral_partners.business_name as referral_partner_name', 'referral_partners.trade as referral_partner_trade'];
@@ -1488,30 +1495,12 @@ router.put('/:id', async (req, res, next) => {
       // `seen_status`: the status the client SHOWED when staff acted (its page may be
       // hours old). No fallback (codex #5477 r14): a caller that does not say it saw
       // 'handled' (an older Leads tab, any other client) never moves a lead off it.
-      const refusal = leadPutLockRefusal(updates, current, req.body);
+      const refusal = handledStatusRefusal(updates.status, req.body.seen_status, current.status, req.body.seen_updated_at, current.updated_at);
       if (refusal) return { refusal };
+      const partnerRefusal = require('../services/partner-referral-comms-hold').guardPartnerOptInLeadUpdate(updates, current, req.body);
+      if (partnerRefusal) return { refusal: partnerRefusal };
       previousStatus = current.status;
-      // Email-specific correction provenance (Codex round-4 P1 on the
-      // V1/V2 email-disagreement hold, PR #4802): stamped ONLY when the
-      // email field itself actually changes, never on an unrelated field
-      // edit (status/notes/assignment/...) that also happens to touch this
-      // row's plain updated_at. admin-triage.js's emailDisagreementConfirmed
-      // reads this for customer-less voicemail leads (no first_touch_holds
-      // row to retarget) as the only available correction signal.
-      // Compared normalized (pre-push audit P1): updates.email is already
-      // trimmed + lowercased, so a legacy mixed-case stored value re-saved
-      // unchanged must not read as a correction and falsely confirm a card.
-      const currentEmailKey = String(current.email || '').trim().toLowerCase() || null;
-      if (updates.email !== undefined && updates.email !== currentEmailKey) {
-        updates.email_confirmed_at = new Date();
-      }
-      const statusChanged = updates.status && updates.status !== current.status;
-      // Match booking/conversion semantics: first win owns the timestamp.
-      // Reopening and retrying a manual win never re-dates earned revenue.
-      if (updates.status === 'won') {
-        updates.converted_at = current.converted_at || new Date();
-        updates.is_qualified = true;
-      }
+      const statusChanged = applyLeadPutLockTimestamps(updates, current);
       const [lead] = await trx('leads').where('id', req.params.id).whereNull('deleted_at').update(updates).returning('*');
       if (statusChanged && FIRST_RESPONSE_STATUSES.has(updates.status)) {
         await leadAttribution.logFirstResponse(req.params.id, { database: trx });
