@@ -110,7 +110,7 @@ export default function LaneCard({ lane, basis, runsHref }) {
             {lane.describe ? <p className="m-0 mt-0.5 text-13 text-ink-secondary">{lane.describe}</p> : null}
           </div>
           {runsHref ? (
-            <Link to={runsHref} className="inline-flex shrink-0 items-center gap-1 text-13 text-ink-secondary hover:text-zinc-900 u-focus-ring rounded-sm">
+            <Link to={runsHref} className="inline-flex shrink-0 items-center gap-1 text-13 text-ink-secondary no-underline hover:text-zinc-900 u-focus-ring rounded-sm">
               Runs <ArrowRight size={13} strokeWidth={2} aria-hidden />
             </Link>
           ) : null}

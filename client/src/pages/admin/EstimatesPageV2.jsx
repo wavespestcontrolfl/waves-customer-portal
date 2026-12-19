@@ -5562,7 +5562,7 @@ export default function EstimatesPageV2() {
     <EstimateSendProvider>
       {selectedQuote ? (
         <UiSurface density="comfortable" className="mx-auto max-w-[680px] text-ui-body text-ink-primary">
-          <Link className="inline-flex min-h-11 items-center text-sky-700 font-medium" to="/admin/pipeline?tab=estimates">All quotes</Link>
+          <Link className="inline-flex min-h-11 items-center text-sky-700 font-medium no-underline hover:underline" to="/admin/pipeline?tab=estimates">All quotes</Link>
           <h1 className="my-3 text-20 font-medium">Selected quote</h1>
           <EstimatesMobileListView key={selectedQuote} selectedQuote={selectedQuote} />
         </UiSurface>
