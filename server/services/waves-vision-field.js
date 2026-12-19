@@ -3,6 +3,7 @@
  */
 const { redactAccessCodes } = require('./context-aggregator');
 const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-report/visit-property-scope');
+const { addETDays, etDateString } = require('../utils/datetime-et');
 
 const CALLBACK_NOTE_RE = /\b(re-?service|callback|return visit|complaint|still seeing|issue)\b/i;
 const RESERVICE_KEY_RE = /re_?service|callback/i;
@@ -50,12 +51,8 @@ async function filterVisitsToStopProperty(conn, stop, visits) {
   const caches = { propertyById: new Map(), estimateById: new Map() };
   const stopScope = await resolveVisitPropertyScope(stop, conn, caches);
   if (stopScope.hasEvidence && !stopScope.key) return [];
-  const kept = [];
-  for (const visit of visits) {
-    const vScope = await resolveVisitPropertyScope(visit, conn, caches);
-    if (stopScope.key ? (vScope.key && sameResolvedProperty(stopScope.key, vScope.key)) : !vScope.hasEvidence) kept.push(visit);
-  }
-  return kept;
+  const scopes = await Promise.all(visits.map((v) => resolveVisitPropertyScope(v, conn, caches)));
+  return visits.filter((_, i) => (stopScope.key ? (scopes[i].key && sameResolvedProperty(stopScope.key, scopes[i].key)) : !scopes[i].hasEvidence));
 }
 
 function formatCallbackAnchorResponse(callbackVisit, anchorPhotos, hasAfterProof) {
@@ -171,7 +168,7 @@ function deterministicScore(id, seed) {
 async function pickRandomAuditStops(conn, { technicianId, count = 3, days = 7, seed = null } = {}) {
   if (!technicianId) return [];
   const safeCount = Math.min(10, Math.max(1, Number(count) || 3));
-  const since = new Date(Date.now() - (Math.max(1, Number(days) || 7) * 86400000)).toISOString().slice(0, 10);
+  const since = etDateString(addETDays(new Date(), -Math.max(1, Number(days) || 7)));
   const rows = (await conn('scheduled_services')
     .leftJoin('service_records', 'service_records.scheduled_service_id', 'scheduled_services.id')
     .where('scheduled_services.technician_id', technicianId)
@@ -181,7 +178,7 @@ async function pickRandomAuditStops(conn, { technicianId, count = 3, days = 7, s
     .limit(40)
     .select('scheduled_services.id', 'scheduled_services.scheduled_date', 'scheduled_services.service_type', 'service_records.id as service_record_id', 'service_records.technician_notes')) || [];
 
-  const salt = seed != null ? String(seed) : new Date().toISOString().slice(0, 10);
+  const salt = seed != null ? String(seed) : etDateString(new Date());
   const picked = [...rows].sort((a, b) => deterministicScore(a.id, salt) - deterministicScore(b.id, salt)).slice(0, safeCount);
   const recIds = picked.map((p) => p.service_record_id).filter(Boolean);
   const photoRows = recIds.length
