@@ -13,7 +13,7 @@ const { convertInventoryQuantity } = require('../inventory-units');
 
 const BORA_CARE_EPA_REG = '64405-1';
 const BORA_CARE_NAME_RE = /\bbora[\s_-]*care\b/i;
-const EXCLUDED_SERVICE_RE = /\b(?:wdo\s+inspection|pre\s+treatment|pre\s+slab|slab\s+pre\s+treat|bait\s+station|termite\s+monitoring|termite\s+bait|cartridge)\b/i;
+const EXCLUDED_SERVICE_RE = /\b(?:wdo\s+inspection|pre\s+treatment|pretreatment|pre\s+slab|slab\s+pre\s+treat|slab\s+pretreat|pretreat|bait\s+station|termite\s+monitoring|termite\s+bait|cartridge)\b/i;
 const GENERIC_AREA_RE = /^(?:treated area recorded|n\/?a|none)$/i;
 
 const METHOD_LABELS = Object.freeze({
@@ -200,6 +200,7 @@ function classifyVisitTreatmentState(data, bcData, boraCareApps) {
   if (data?.treatmentPerformed === false) return 'inspection';
   const hasBoraCareEvidence = boraCareApps.length > 0 || positiveNum(bcData?.concentrateAppliedGal) != null;
   if (hasBoraCareEvidence) return 'treated';
+  if (data?.treatmentPerformed === true) return 'unknown';
   const hasAnyApp = Array.isArray(data?.applications) && data.applications.length > 0;
   return hasAnyApp ? 'unknown' : 'inspection';
 }
@@ -214,16 +215,15 @@ function resolveConfirmedAtticSqFt(bcData, service, data) {
 }
 
 function aggregateBoraCareApplicationGallons(apps = []) {
+  if (!Array.isArray(apps) || apps.length === 0) return null;
   let total = 0;
-  let count = 0;
   for (const app of apps) {
-    if (positiveNum(app?.totalAmount) == null) continue;
+    if (positiveNum(app?.totalAmount) == null) return null;
     const gal = quantityToGallons(app.totalAmount, app.amountUnit);
     if (gal == null) return null;
     total += gal;
-    count += 1;
   }
-  return count > 0 ? roundTo(total, 2) : null;
+  return roundTo(total, 2);
 }
 
 function resolveConcentrateGallons(bcData, boraCareApps) {
@@ -288,13 +288,20 @@ function buildBoraCareSummary({ data = {}, service = null } = {}) {
   return {
     ...copy,
     inspectionOnly: state === 'inspection',
+    treatmentState: state,
     confirmedAtticSqFt: resolveConfirmedAtticSqFt(bcData, service, data),
     ...resolveTreatmentDetails(bcData, boraCareApps, state),
     targetOrganism: resolveTargetOrganism(bcData, boraCareApps[0] || null),
-    treatedAreas: resolveTreatedAreas(bcData, data, boraCareApps),
+    treatedAreas: state === 'unknown' ? [] : resolveTreatedAreas(bcData, data, boraCareApps),
     exclusions: cleanList(bcData.exclusions || bcData.excludedAreas, 6),
     scopeNote: 'Painted, sealed, or inaccessible wood cannot absorb borate and is outside the treated scope.',
   };
+}
+
+function isPersistedBoraCareRow(row = {}) {
+  const persistedEpa = String(row.sp_epa_reg_number || row.epa_reg_number || '').trim();
+  if (persistedEpa) return persistedEpa === BORA_CARE_EPA_REG;
+  return isBoraCareProduct({ name: row.product_name || row.name });
 }
 
 async function serviceRecordHasBoraCareProduct(serviceId, knex) {
@@ -302,8 +309,13 @@ async function serviceRecordHasBoraCareProduct(serviceId, knex) {
     const rows = await knex('service_products')
       .leftJoin('products_catalog', 'service_products.product_id', 'products_catalog.id')
       .where('service_products.service_record_id', serviceId)
-      .select('service_products.product_name', 'products_catalog.name', 'products_catalog.epa_reg_number');
-    return Array.isArray(rows) && rows.some((row) => isBoraCareProduct(row));
+      .select(
+        'service_products.product_name',
+        'service_products.epa_reg_number as sp_epa_reg_number',
+        'products_catalog.name',
+        'products_catalog.epa_reg_number',
+      );
+    return Array.isArray(rows) && rows.some(isPersistedBoraCareRow);
   } catch {
     return false;
   }

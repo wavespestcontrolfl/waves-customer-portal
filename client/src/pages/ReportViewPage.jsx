@@ -91,7 +91,7 @@ import {
   tracedVariantFallback,
 } from '../components/report/panels/serviceCoverageModel';
 import { PestLeadBody, PestLeadHeaderCard, PestLeadSwitch, pestLeadOrderActive, techNoteCoversPrimaryMove } from '../components/report/pestV2/PestLeadLayout';
-import BoraCareReportCard, { resolveBoraCareAreaLabel } from '../components/report/boracare/BoraCareReportCard';
+import BoraCareReportCard, { isBoraCareApplication, resolveBoraCareAreaLabel } from '../components/report/boracare/BoraCareReportCard';
 
 export {
   formatDate,
@@ -1588,8 +1588,7 @@ const STATIC_APPLICATION_PURPOSE_COPY = Object.freeze({
 });
 
 function termiteOrRodentPurpose(app = {}, product = '', method = '') {
-  const epa = String(app.product?.epa_reg || app.epaReg || '').trim();
-  if (epa === '64405-1' || /\bbora[\s_-]*care\b/i.test(product)) return 'Wood borate treatment';
+  if (isBoraCareApplication({ ...app, productName: product })) return 'Wood borate treatment';
   if (method.includes('station')) return 'Station service';
   if (method.includes('bait')) return 'Bait placement';
   return null;
@@ -3465,7 +3464,7 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
             const epa = applicationEpaReg(app);
             const purpose = applicationPurpose(app, data.serviceLine);
             const why = applicationPurposeCopy(app, data.serviceLine, { diagnosis: data.reportV2?.diagnosis });
-            const usedIn = hideAreas ? null : resolveBoraCareAreaLabel(applicationZoneText(app, zoneById, data.serviceLine), data.boraCareSummary, { fallbackToTreatedAreas: true });
+            const usedIn = hideAreas ? null : resolveBoraCareAreaLabel(applicationZoneText(app, zoneById, data.serviceLine), data.boraCareSummary, { fallbackToTreatedAreas: true, app });
             const productSummary = applicationProductSummary(app);
             const precautionSummary = applicationPrecautionSummary(app);
             const reentrySummary = applicationReentrySummary(app);

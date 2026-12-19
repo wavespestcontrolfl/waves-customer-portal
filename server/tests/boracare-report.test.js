@@ -59,6 +59,7 @@ describe('boracare-report shared summary builder', () => {
       eyebrow: 'Borate Wood Treatment',
       title: 'Bora-Care Wood Treatment',
       inspectionOnly: false,
+      treatmentState: 'treated',
       subtitle: 'Applied Bora-Care (EPA 64405-1, 40% borate) to accessible bare wood framing so borate can penetrate raw wood.',
       confirmedAtticSqFt: 1554,
       concentrateGal: 6.8,
@@ -220,6 +221,8 @@ describe('boracare-report shared summary builder', () => {
     // Underscore canonical keys & frozen bait snapshot are excluded
     expect(isBoraCareReportVisit({ service: { service_key: 'termite_bait_station', service_type: 'Bora-Care' } })).toBe(false);
     expect(isBoraCareReportVisit({ service: { service_key: 'wdo_inspection', service_type: 'WDO Inspection' } })).toBe(false);
+    expect(isBoraCareReportVisit({ service: { service_key: 'termite_slab_pretreat', service_type: 'Termite Slab Pretreat' } })).toBe(false);
+    expect(isBoraCareReportVisit({ service: { service_key: 'termite_pretreatment', service_type: 'Termite Pretreatment' } })).toBe(false);
     expect(isBoraCareReportVisit({
       service: { service_type: 'Termite Treatment', service_data: { typedReportSnapshot: { type: 'termite_bait_station' } } },
     })).toBe(false);
@@ -257,6 +260,29 @@ describe('boracare-report shared summary builder', () => {
       },
     });
     expect(unresolvedSummary.concentrateGal).toBeNull();
+
+    // Missing amount on one Bora-Care row withholds total rather than understating
+    const missingAmountSummary = buildBoraCareSummary({
+      service: { service_type: 'Bora-Care Wood Treatment Service' },
+      data: {
+        serviceLine: 'termite',
+        treatmentPerformed: true,
+        applications: [
+          { product: { name: 'Bora-Care', epa_reg: '64405-1' }, totalAmount: '4', amountUnit: 'gal' },
+          { product: { name: 'Bora-Care', epa_reg: '64405-1' }, totalAmount: '', amountUnit: 'gal' },
+        ],
+      },
+    });
+    expect(missingAmountSummary.concentrateGal).toBeNull();
+
+    // treatmentPerformed=true with empty applications preserves unknown state (never false inspection-only)
+    const emptyTreatedSummary = buildBoraCareSummary({
+      service: { service_type: 'Bora-Care Wood Treatment Service' },
+      data: { serviceLine: 'termite', treatmentPerformed: true, applications: [], serviceAreas: ['Attic'] },
+    });
+    expect(emptyTreatedSummary.inspectionOnly).toBe(false);
+    expect(emptyTreatedSummary.treatmentState).toBe('unknown');
+    expect(emptyTreatedSummary.treatedAreas).toEqual([]);
 
     // Unknown treatmentPerformed (e.g. productsLoadFailed) preserves neutral copy without claiming treatment or inspection-only
     const unknownSummary = buildBoraCareSummary({

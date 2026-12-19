@@ -44,10 +44,19 @@ export function buildBoraCareFacts(summary) {
   return facts;
 }
 
-export function resolveBoraCareAreaLabel(rawLabel, boraCareSummary, { fallbackToTreatedAreas = false, hideAreas = false } = {}) {
+export function isBoraCareApplication(app) {
+  if (!app || typeof app !== 'object') return false;
+  const prod = app.product || {};
+  const epa = String(prod.epa_reg || prod.epa_reg_number || app.epaReg || '').trim();
+  if (epa) return epa === '64405-1';
+  const name = String(prod.name || app.productName || app.product_name || '').trim();
+  return /\bbora[\s_-]*care\b/i.test(name);
+}
+
+export function resolveBoraCareAreaLabel(rawLabel, boraCareSummary, { fallbackToTreatedAreas = false, hideAreas = false, app = null } = {}) {
   if (hideAreas) return null;
   if (!boraCareSummary || rawLabel !== 'Treated area recorded') return rawLabel;
-  if (fallbackToTreatedAreas && Array.isArray(boraCareSummary.treatedAreas) && boraCareSummary.treatedAreas.length > 0) {
+  if (fallbackToTreatedAreas && (!app || isBoraCareApplication(app)) && Array.isArray(boraCareSummary.treatedAreas) && boraCareSummary.treatedAreas.length > 0) {
     return boraCareSummary.treatedAreas.join(', ');
   }
   return null;
