@@ -40,7 +40,7 @@ const { runWithoutPaidCalls } = require('./late-draft-egress-guard');
 
 // Inbound types a live flow already handled (opt keywords, reactions, a consumed reschedule reply, lead intake):
 // drafting those would sample flows the live path owns.
-const PREHANDLED_INBOUND_TYPES = ['opt_out', 'opt_in', 'sms_reaction', 'reschedule_reply', 'lead_intake'];
+const PREHANDLED_INBOUND_TYPES = ['opt_out', 'opt_in', 'sms_reaction', 'reschedule_reply', 'lead_intake', 'call_wide_net_slot_reply'];
 
 // What draftShadowReply is told about where the draft came from.
 const SOURCE = 'mac_late';

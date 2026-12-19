@@ -30,6 +30,7 @@ const { CITY_TO_LOCATION } = require('../config/locations');
 const { isExcludedLocality, isExcludedZip, sharedZipNeedsCity, normalizeLocality } = require('./excluded-localities');
 const { toE164, isValidNanpNumber, phoneIdentityKey } = require('../utils/phone');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
+const { getAppointmentContacts, SERVICE_CONTACT_COLUMNS } = require('./customer-contact');
 
 const DIRECT_CALLER_PHONE_COLS = ['phone', 'secondary_phone'];
 const SLOT_CALLER_PHONE_COLS = ['service_contact_phone', 'service_contact2_phone', 'service_contact3_phone'];
@@ -122,18 +123,21 @@ function sameCanonicalPhone(storedPhone, targetIdentityKey) {
   return phoneIdentityKey(String(storedPhone)) === targetIdentityKey;
 }
 
-function isConfirmedSlotPhone(customer, identityKey) {
-  const prefs = parseJsonObj(customer && customer.service_preferences) || {};
-  const autoLinked = Array.isArray(prefs.auto_linked_sms_slot_phones) ? prefs.auto_linked_sms_slot_phones : [];
-  const isAuto = autoLinked.some((e) => sameCanonicalPhone(e && e.phone_key, identityKey));
-  if (!isAuto) return true;
-  const confirmed = Array.isArray(prefs.office_confirmed_slot_phones) ? prefs.office_confirmed_slot_phones : [];
-  return confirmed.some((e) => sameCanonicalPhone(e && e.phone_key, identityKey) && Boolean(e && e.by) && Boolean(e && e.at));
-}
-
 function isDirectAccountHolderPhone(customer, identityKey) {
   if (!customer || customer.active === false || !identityKey) return false;
   return DIRECT_CALLER_PHONE_COLS.some((col) => sameCanonicalPhone(customer[col], identityKey));
+}
+
+function isUnconfirmedAutoLinkedSlot(customer, identityKey) {
+  const prefs = parseJsonObj(customer && customer.service_preferences) || {};
+  const autoEntries = [
+    ...(Array.isArray(prefs.auto_linked_sms_slot_phones) ? prefs.auto_linked_sms_slot_phones : []),
+    ...(Array.isArray(prefs.auto_linked_sms_contacts) ? prefs.auto_linked_sms_contacts : []),
+  ];
+  const isAuto = autoEntries.some((e) => sameCanonicalPhone(e && (e.phone_key || e.phone), identityKey));
+  if (!isAuto) return false;
+  const confirmed = Array.isArray(prefs.office_confirmed_slot_phones) ? prefs.office_confirmed_slot_phones : [];
+  return !confirmed.some((e) => sameCanonicalPhone(e && (e.phone_key || e.phone), identityKey) && Boolean(e && e.by) && Boolean(e && e.at));
 }
 
 function isAuthorizedAccountCaller(customer, identityKey, extraction = null) {
@@ -143,8 +147,8 @@ function isAuthorizedAccountCaller(customer, identityKey, extraction = null) {
   const rel = String(caller.relationship_to_property || '').trim().toLowerCase();
   if (rel && UNAUTHORIZED_CALLER_RELATIONSHIPS.has(rel)) return false;
   if (isDirectAccountHolderPhone(customer, identityKey)) return true;
-  const slotMatch = SLOT_CALLER_PHONE_COLS.some((col) => sameCanonicalPhone(customer[col], identityKey));
-  return slotMatch && isConfirmedSlotPhone(customer, identityKey);
+  if (isUnconfirmedAutoLinkedSlot(customer, identityKey)) return false;
+  return getAppointmentContacts(customer).some((c) => c.role !== 'primary' && sameCanonicalPhone(c.phone, identityKey));
 }
 
 function isEligibleCustomerFacingSmsLine(phoneNumber) {
@@ -169,8 +173,18 @@ function resolveEligibleOutboundWavesLine(call, customer, offerKind) {
   return isEligibleCustomerFacingSmsLine(fallback);
 }
 
+const STREET_TOKEN_CANON = Object.freeze({
+  street: 'st', avenue: 'ave', road: 'rd', drive: 'dr', lane: 'ln', court: 'ct',
+  boulevard: 'blvd', place: 'pl', circle: 'cir', parkway: 'pkwy', terrace: 'ter',
+  trail: 'trl', highway: 'hwy', north: 'n', south: 's', east: 'e', west: 'w',
+  northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw',
+  apartment: 'apt', suite: 'ste', building: 'bldg',
+});
+
 function normStreetKey(raw) {
-  return String(raw || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const clean = String(raw || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  return clean.split(' ').map((tok) => STREET_TOKEN_CANON[tok] || tok).join(' ');
 }
 
 function statedStreetOf(sa) {
@@ -185,10 +199,7 @@ function statedUnitOf(sa) {
 
 function streetMatchesCustomer(statedStreet, custStreet) {
   if (!statedStreet) return true;
-  const statedNum = statedStreet.split(' ')[0];
-  const custNum = custStreet.split(' ')[0];
-  if (!statedNum || statedNum !== custNum) return false;
-  return custStreet.includes(statedStreet) || statedStreet.includes(custStreet);
+  return statedStreet === custStreet;
 }
 
 function optionalFieldMatches(stated, onFile) {
@@ -355,7 +366,7 @@ async function checkSmsVetoes(db, phone, { extraction = null } = {}) {
 
 function rowHasActionableRescheduleOptions(row) {
   const notes = parseJsonObj(row && row.notes);
-  return Boolean(notes && Array.isArray(notes.options) && notes.options.length > 0);
+  return Boolean(notes && (notes.option1 || notes.option2));
 }
 
 async function hasPendingRescheduleOffer(db, customerId, now = new Date()) {
@@ -366,7 +377,6 @@ async function hasPendingRescheduleOffer(db, customerId, now = new Date()) {
     .whereNull('customer_response')
     .where('created_at', '>', since)
     .orderBy('created_at', 'desc')
-    .limit(5)
     .select('id', 'notes');
   return (rows || []).some(rowHasActionableRescheduleOptions);
 }
@@ -475,7 +485,9 @@ module.exports = {
   INTERACTIVE_COMPETING_SMS_TYPES,
   DIRECT_CALLER_PHONE_COLS,
   SLOT_CALLER_PHONE_COLS,
+  SERVICE_CONTACT_COLUMNS,
   UNAUTHORIZED_CALLER_RELATIONSHIPS,
+  normStreetKey,
   phoneLast10,
   normalizeUsSmsPhone,
   sameCanonicalPhone,

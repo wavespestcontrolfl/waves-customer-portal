@@ -31,6 +31,7 @@ const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 const { dateOnlyString } = require('../utils/date-only');
 const {
   MAX_TOUCHES_24H,
+  SERVICE_CONTACT_COLUMNS,
   phoneLast10,
   normalizeUsSmsPhone,
   isAuthorizedAccountCaller,
@@ -128,9 +129,11 @@ function buildBookedVisitInsertData(offer, chosen, customer) {
   return {
     customer_id: offer.customer_id,
     technician_id: chosen.technicianId,
-    service_id: orNull(chosen.serviceId),
+    service_id: chosen.serviceId,
     service_type: chosen.serviceType || 'Waves Assessment',
     estimated_duration_minutes: Number(chosen.durationMinutes) || 60,
+    estimated_price: chosen.estimatedPrice != null ? chosen.estimatedPrice : null,
+    create_invoice_on_complete: Boolean(chosen.createInvoiceOnComplete),
     scheduled_date: chosen.dateET,
     window_start: chosen.windowStart,
     window_end: orNull(chosen.windowEnd),
@@ -246,10 +249,11 @@ async function isSlotClearUnderLock(trx, { chosen, customer, deps }) {
 
 async function loadLockedAuthorizedCustomer(trx, customerId, phoneLast10Val, chosen) {
   const cols = [...new Set([
-    'id', 'first_name', 'active', 'service_preferences',
+    'id', 'first_name', 'active', 'service_preferences', 'service_contacts_consent_at',
     'address_line1', 'address_line2', 'city', 'zip',
     'latitude as lat', 'longitude as lng',
     ...KNOWN_CALLER_PHONE_COLS,
+    ...SERVICE_CONTACT_COLUMNS,
   ])];
   const customer = await trx('customers').where({ id: customerId }).whereNull('deleted_at').first(...cols);
   if (!isAuthorizedAccountCaller(customer, phoneLast10Val)) return null;
@@ -302,7 +306,7 @@ async function verifyOfferAndBookUnderLocks(trx, { offerId, chosen, choice, phon
 
 function findChosenOption(candidate, choice) {
   const chosen = (parseJson(candidate && candidate.slot_options) || []).find((s) => Number(s.choice) === choice);
-  return chosen && chosen.dateET && chosen.windowStart && chosen.technicianId ? chosen : null;
+  return chosen && chosen.dateET && chosen.windowStart && chosen.technicianId && chosen.serviceId ? chosen : null;
 }
 
 async function handleWideNetSlotReply({ db = defaultDb, env = process.env, deps = {}, body, fromPhone, toPhone, repliedAt, smsLogId, messageSid } = {}) {

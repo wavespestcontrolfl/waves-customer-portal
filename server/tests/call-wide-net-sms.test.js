@@ -281,11 +281,25 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
     expect(isEligibleCustomerFacingSmsLine('+19412975749')).toBe('+19412975749');
     expect(isEligibleCustomerFacingSmsLine('+18005550199')).toBeNull();
 
-    // Property match reads canonical V2 street_line_1 / street_line_2 (never drops stated unit when on-file unit is blank)
+    // Property match reads canonical V2 street_line_1 / street_line_2 with exact canonical equality (rejects directionals & inline units)
     expect(propertiesMatchForBooking({ street_line_1: '200 Pine Ave', city: 'Bradenton', postal_code: '34210' }, { address_line1: '100 Oak St', city: 'Bradenton', zip: '34210' })).toBe(false);
+    expect(propertiesMatchForBooking({ street_line_1: '100 Oak St N', city: 'Bradenton', postal_code: '34210' }, { address_line1: '100 Oak St S', city: 'Bradenton', zip: '34210' })).toBe(false);
     expect(propertiesMatchForBooking({ street_line_1: '100 Oak St', street_line_2: 'Unit C', city: 'Bradenton', postal_code: '34210' }, { address_line1: '100 Oak St', address_line2: 'Unit B', city: 'Bradenton', zip: '34210' })).toBe(false);
     expect(propertiesMatchForBooking({ street_line_1: '100 Oak St', street_line_2: 'Apt 4', city: 'Bradenton', postal_code: '34210' }, { address_line1: '100 Oak St', address_line2: '', city: 'Bradenton', zip: '34210' })).toBe(false);
-    expect(propertiesMatchForBooking({ street_line_1: '100 Oak St', street_line_2: 'Unit B', city: 'Bradenton', postal_code: '34210' }, { address_line1: '100 Oak St', address_line2: 'Unit B', city: 'Bradenton', zip: '34210' })).toBe(true);
+    expect(propertiesMatchForBooking({ street_line_1: '100 Oak Street', street_line_2: 'Unit B', city: 'Bradenton', postal_code: '34210' }, { address_line1: '100 Oak St', address_line2: 'Unit B', city: 'Bradenton', zip: '34210' })).toBe(true);
+
+    // Service-contact authorization requires row consent artifact & rejects excluded appointment roles
+    expect(isAuthorizedAccountCaller({
+      id: 'c-1', active: true, phone: '+19415550999', service_contact_phone: '+19415550101', service_contacts_consent_at: null,
+    }, '9415550101')).toBe(false);
+    expect(isAuthorizedAccountCaller({
+      id: 'c-1', active: true, phone: '+19415550999', service_contact_phone: '+19415550101',
+      service_contacts_consent_at: '2026-07-23T00:00:00Z', service_contact_role: 'home_seller',
+    }, '9415550101')).toBe(false);
+    expect(isAuthorizedAccountCaller({
+      id: 'c-1', active: true, phone: '+19415550999', service_contact_phone: '+19415550101',
+      service_contacts_consent_at: '2026-07-23T00:00:00Z', service_contact_role: 'spouse_partner',
+    }, '9415550101')).toBe(true);
 
     // Fail-closed address validation for route_slot_offer (rejects missing, api_unavailable, confirm_needed, missing_unit_number)
     expect(hasAcceptedInAreaValidation(null, null, null)).toBe(false);
@@ -366,8 +380,8 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
       sent_at: new Date('2026-12-18T16:40:00Z'),
       expires_at: new Date('2026-12-19T04:00:00Z'),
       slot_options: [
-        { choice: 1, dateET: '2026-12-20', windowStart: '09:00', windowEnd: '11:00', technicianId: 't-1', label: 'Sun Dec 20 (9-11 AM)', serviceType: 'Quarterly Pest Control', serviceId: 'svc-1', durationMinutes: 60, address: { address_line1: '100 Oak St', address_line2: 'Unit B', city: 'Bradenton', zip: '34210', lat: 27.49, lng: -82.57 } },
-        { choice: 2, dateET: '2026-12-21', windowStart: '13:00', windowEnd: '15:00', technicianId: 't-2', label: 'Mon Dec 21 (1-3 PM)', serviceType: 'Quarterly Pest Control', serviceId: 'svc-1', durationMinutes: 60, address: { address_line1: '100 Oak St', address_line2: 'Unit B', city: 'Bradenton', zip: '34210', lat: 27.49, lng: -82.57 } },
+        { choice: 1, dateET: '2026-12-20', windowStart: '09:00', windowEnd: '11:00', technicianId: 't-1', label: 'Sun Dec 20 (9-11 AM)', serviceType: 'One-Time Pest Control', serviceId: 'svc-1', billingType: 'one_time', estimatedPrice: 175, createInvoiceOnComplete: true, durationMinutes: 60, address: { address_line1: '100 Oak St', address_line2: 'Unit B', city: 'Bradenton', zip: '34210', lat: 27.49, lng: -82.57 } },
+        { choice: 2, dateET: '2026-12-21', windowStart: '13:00', windowEnd: '15:00', technicianId: 't-2', label: 'Mon Dec 21 (1-3 PM)', serviceType: 'One-Time Pest Control', serviceId: 'svc-1', billingType: 'one_time', estimatedPrice: 175, createInvoiceOnComplete: true, durationMinutes: 60, address: { address_line1: '100 Oak St', address_line2: 'Unit B', city: 'Bradenton', zip: '34210', lat: 27.49, lng: -82.57 } },
       ],
     };
     const customerRow = { id: 'cust-99', first_name: 'Sam', active: true, phone: '+19415550101', address_line1: '100 Oak St', address_line2: 'Unit B', city: 'Bradenton', zip: '34210', lat: 27.49, lng: -82.57 };
@@ -454,6 +468,8 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
     expect(createdCalls[0].source).toEqual({ sourceAction: 'call_wide_net_slot_reply', bookingSource: 'sms_slot_offer' });
     expect(createdCalls[0].cols).toBeTruthy();
     expect(createdCalls[0].insertData.service_address_line2).toBe('Unit B');
+    expect(createdCalls[0].insertData.estimated_price).toBe(175);
+    expect(createdCalls[0].insertData.create_invoice_on_complete).toBe(true);
     expect(sentNotices[0].body).toContain('Hi Sam, this is Waves. You are booked for Sun Dec 20 (9-11 AM).');
     expect(updates[0].patch.status).toBe('replied_booked');
 

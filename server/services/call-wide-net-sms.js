@@ -35,12 +35,19 @@ const { runExclusive } = require('../utils/cron-lock');
 const { ASSESSMENT_SERVICE_KEY } = require('./assessment-booking');
 const { isCommercialEstimateData } = require('./estimate-delivery-options');
 const { etWallClockOfConfirmedStart } = require('./call-triage-flags');
-const { loadBookableCallServices, resolveCallBookingCatalogService } = require('./call-booking-catalog');
+const {
+  loadBookableCallServices,
+  resolveCallBookingCatalogService,
+  resolveCallBookingPrice,
+  callBookingInvoiceOnComplete,
+} = require('./call-booking-catalog');
 const { autoTextHoldReason } = require('./messaging/auto-text-holds');
 const { phoneIdentityKey } = require('../utils/phone');
 const {
   MAX_TOUCHES_24H,
+  SERVICE_CONTACT_COLUMNS,
   UNAUTHORIZED_CALLER_RELATIONSHIPS,
+  normStreetKey,
   normalizeUsSmsPhone,
   isDirectAccountHolderPhone,
   isAuthorizedAccountCaller,
@@ -222,6 +229,9 @@ function normalizeCandidateSlot(s, meta, choice) {
     serviceType: meta.serviceType || 'Waves Assessment',
     serviceId: orNull(meta.serviceId),
     serviceKey: orNull(meta.serviceKey),
+    billingType: orNull(meta.billingType),
+    estimatedPrice: meta.estimatedPrice != null ? meta.estimatedPrice : null,
+    createInvoiceOnComplete: Boolean(meta.createInvoiceOnComplete),
     durationMinutes: Number(meta.durationMinutes) || 60,
     address: orNull(meta.address),
   };
@@ -243,7 +253,7 @@ function pickDistinctTwoSlots(rawSlots, meta) {
 }
 
 async function findTwoNearbyRouteSlots(args) {
-  const { lat, lng, serviceKey, serviceType, serviceId, durationMinutes, address } = args;
+  const { lat, lng, serviceKey, serviceType, serviceId, billingType, estimatedPrice, createInvoiceOnComplete, durationMinutes, address } = args;
   const now = args.now || new Date();
   const findSlotsFn = args.findSlotsFn || findAvailableSlots;
   if (lat == null || lng == null) return [];
@@ -258,7 +268,9 @@ async function findTwoNearbyRouteSlots(args) {
     serviceKey: serviceKey || null,
     topN: 12,
   });
-  return pickDistinctTwoSlots(res && res.slots, { serviceType, serviceId, serviceKey, durationMinutes, address });
+  return pickDistinctTwoSlots(res && res.slots, {
+    serviceType, serviceId, serviceKey, billingType, estimatedPrice, createInvoiceOnComplete, durationMinutes, address,
+  });
 }
 
 async function checkMissedInstantGuards(db, { call, phoneNorm, now, skipAutoTextHold = false }) {
@@ -442,24 +454,41 @@ async function reserveAndSendWideNetOffer(args) {
   return { status: settled.status, offerId: claim.reserved.id };
 }
 
-function estimateBelongsToVerifiedRecipient(est, { call, phoneNorm, customer, expectedEstimateId }) {
+function estimatePropertyMatchesCall(est, customer, extraction) {
+  const estStreet = normStreetKey(String(est.address || '').split(',')[0]);
+  const statedStreet = normStreetKey(statedStreetOf(serviceAddressOf(extraction)));
+  const custStreet = normStreetKey(customer && customer.address_line1);
+  const expected = statedStreet || custStreet;
+  if (!expected) return false;
+  return Boolean(estStreet && estStreet === expected);
+}
+
+function canonicalPhoneKeyOf(phoneNorm) {
+  return phoneNorm.identityKey || phoneIdentityKey(phoneNorm.e164 || phoneNorm.last10);
+}
+
+function estimateBelongsToVerifiedRecipient(est, { call, extraction, phoneNorm, customer, expectedEstimateId }) {
   if (expectedEstimateId && String(est.id) !== String(expectedEstimateId)) return false;
   const estData = parseJson(est.estimate_data);
   if (isCommercialEstimateData(estData)) return false;
-  const linkedCall = estData && estData.estimatorEngine && estData.estimatorEngine.callLogId;
+  const linkedCall = estData?.estimatorEngine?.callLogId;
   if (linkedCall && String(linkedCall) !== String(call.id)) return false;
-  const targetKey = phoneNorm.identityKey || phoneIdentityKey(phoneNorm.e164 || phoneNorm.last10);
+  const targetKey = canonicalPhoneKeyOf(phoneNorm);
   const estPhoneKey = phoneIdentityKey(String(est.customer_phone || ''));
-  if (estPhoneKey) return estPhoneKey === targetKey;
-  return Boolean(call.customer_id && String(est.customer_id) === String(call.customer_id) && isDirectAccountHolderPhone(customer, targetKey));
+  const sameCustomer = String(est.customer_id) === String(call.customer_id);
+  const recipientOk = estPhoneKey
+    ? estPhoneKey === targetKey
+    : Boolean(call.customer_id && sameCustomer && isDirectAccountHolderPhone(customer, targetKey));
+  if (!recipientOk) return false;
+  return linkedCall ? true : estimatePropertyMatchesCall(est, customer, extraction);
 }
 
 // Strict published-only residential estimate lookup (NEVER auto-sends drafts or another recipient's quote).
 async function loadVerifiedPublishedEstimate(db, { call, extraction = null, phoneNorm, customer, now, expectedEstimateId = null }) {
   if (!call || !phoneNorm) return null;
-  const rel = String((extraction && extraction.caller && extraction.caller.relationship_to_property) || '').trim().toLowerCase();
+  const rel = String(extraction?.caller?.relationship_to_property || '').trim().toLowerCase();
   if (rel && UNAUTHORIZED_CALLER_RELATIONSHIPS.has(rel)) return null;
-  const targetKey = phoneNorm.identityKey || phoneIdentityKey(phoneNorm.e164 || phoneNorm.last10);
+  const targetKey = canonicalPhoneKeyOf(phoneNorm);
   const canQueryByCustomer = Boolean(call.customer_id && isDirectAccountHolderPhone(customer, targetKey));
   const rows = await db('estimates')
     .whereNull('archived_at')
@@ -472,31 +501,56 @@ async function loadVerifiedPublishedEstimate(db, { call, extraction = null, phon
     })
     .orderBy('created_at', 'desc')
     .limit(5)
-    .select('id', 'token', 'customer_id', 'customer_phone', 'estimate_data');
+    .select('id', 'token', 'customer_id', 'customer_phone', 'address', 'estimate_data');
 
   return (rows || []).find((est) => estimateBelongsToVerifiedRecipient(est, {
-    call, phoneNorm, customer, expectedEstimateId,
+    call, extraction, phoneNorm, customer, expectedEstimateId,
   })) || null;
 }
 
+async function loadStrictBookableServices(db) {
+  try {
+    const services = await loadBookableCallServices(db, { strict: true });
+    return Array.isArray(services) ? services : [];
+  } catch (err) {
+    logger.warn(`[call-wide-net-sms] catalog lookup failed (${err?.code || 'error'})`);
+    return [];
+  }
+}
+
 async function resolveCatalogServiceForOffer(db, call, extraction) {
-  const services = await loadBookableCallServices(db);
-  const sr = (extraction && extraction.service_request) || {};
-  const transcription = (call && call.transcription) || '';
+  const services = await loadStrictBookableServices(db);
+  if (!services.length) return null;
+  const sr = extraction?.service_request || {};
+  const transcription = call?.transcription || '';
   const { applyRecurringIntentDefault } = require('./call-recording-processor');
   const rawView = {
-    specific_service_name: sr.specific_service_name || null,
-    matched_service: sr.matched_service || null,
-    requested_service: sr.requested_service || sr.primary_service_category || null,
+    specific_service_name: orNull(sr.specific_service_name),
+    matched_service: orNull(sr.matched_service),
+    requested_service: orNull(sr.requested_service || sr.primary_service_category),
   };
-  const serviceNames = services.map((s) => s.name).filter(Boolean);
-  const extracted = applyRecurringIntentDefault(rawView, transcription, serviceNames);
-  const resolved = services.length
-    ? resolveCallBookingCatalogService({ extracted, transcription, services, v2Extraction: extraction || null })
-    : null;
-  if (resolved) return resolved;
-  const fallback = services.find((s) => s.service_key === ASSESSMENT_SERVICE_KEY);
-  return fallback || { id: null, name: 'Waves Assessment', service_key: ASSESSMENT_SERVICE_KEY, default_duration_minutes: 60 };
+  const extracted = applyRecurringIntentDefault(rawView, transcription, services.map((s) => s.name).filter(Boolean));
+  const resolved = resolveCallBookingCatalogService({ extracted, transcription, services, v2Extraction: orNull(extraction) });
+  const chosen = resolved || services.find((s) => s.service_key === ASSESSMENT_SERVICE_KEY);
+  return chosen?.id ? chosen : null;
+}
+
+function resolveOfferBillingForCatalog(catalog, call, extraction) {
+  if (!catalog || !catalog.id) return null;
+  const pricing = (extraction && extraction.pricing) || {};
+  const quotedPrice = pricing.quoted_total != null ? pricing.quoted_total : pricing.quoted_price;
+  const priced = resolveCallBookingPrice({
+    quotedPrice,
+    catalogRow: catalog,
+    v2Extraction: extraction || null,
+    transcript: (call && call.transcription) || '',
+  });
+  const isOneTimeNonAssessment = catalog.billing_type === 'one_time' && catalog.service_key !== ASSESSMENT_SERVICE_KEY;
+  if (isOneTimeNonAssessment && priced.price == null) return null;
+  return {
+    estimatedPrice: priced.price,
+    createInvoiceOnComplete: callBookingInvoiceOnComplete({ price: priced.price, catalogRow: catalog }),
+  };
 }
 
 const ACCEPTED_ADDRESS_VALIDATION_STATUSES = new Set(['validated_accept', 'corrected']);
@@ -513,17 +567,22 @@ function hasAcceptedInAreaValidation(av, routingResult, extraction) {
   return !flags.includes('missing_unit_number');
 }
 
-async function prepareRouteSlotPayload(db, { call, extraction, phoneNorm, customer, routingResult, addressValidation, knownCallerPropertyCount, firstName, now, deps }) {
-  const targetKey = phoneNorm.identityKey || phoneIdentityKey(phoneNorm.e164 || phoneNorm.last10);
-  if (!isAuthorizedAccountCaller(customer, targetKey, extraction)) return null;
-  if (customer.lat == null || customer.lng == null || !isPositivelyServedTerritory(customer.city, customer.zip)) return null;
-  if (!hasAcceptedInAreaValidation(addressValidation, routingResult, extraction)) return null;
+function isPropertyEligibleForRouteSlot({ customer, phoneNorm, extraction, routingResult, addressValidation, knownCallerPropertyCount }) {
+  if (!isAuthorizedAccountCaller(customer, canonicalPhoneKeyOf(phoneNorm), extraction)) return false;
+  if (customer.lat == null || customer.lng == null || !isPositivelyServedTerritory(customer.city, customer.zip)) return false;
+  if (!hasAcceptedInAreaValidation(addressValidation, routingResult, extraction)) return false;
   const statedAddr = serviceAddressOf(extraction);
-  const statedStreet = statedStreetOf(statedAddr);
-  if (knownCallerPropertyCount > 1 && !statedStreet) return null;
-  if (!propertiesMatchForBooking(statedAddr, customer)) return null;
+  if (knownCallerPropertyCount > 1 && !statedStreetOf(statedAddr)) return false;
+  return propertiesMatchForBooking(statedAddr, customer);
+}
 
+async function prepareRouteSlotPayload(db, { call, extraction, phoneNorm, customer, routingResult, addressValidation, knownCallerPropertyCount, firstName, now, deps }) {
+  if (!isPropertyEligibleForRouteSlot({ customer, phoneNorm, extraction, routingResult, addressValidation, knownCallerPropertyCount })) {
+    return null;
+  }
   const catalog = await resolveCatalogServiceForOffer(db, call, extraction);
+  const billing = resolveOfferBillingForCatalog(catalog, call, extraction);
+  if (!catalog || !billing) return null;
   const address = {
     address_line1: customer.address_line1,
     address_line2: orNull(customer.address_line2),
@@ -538,6 +597,9 @@ async function prepareRouteSlotPayload(db, { call, extraction, phoneNorm, custom
     serviceKey: catalog.service_key,
     serviceType: catalog.name,
     serviceId: catalog.id,
+    billingType: orNull(catalog.billing_type),
+    estimatedPrice: billing.estimatedPrice,
+    createInvoiceOnComplete: billing.createInvoiceOnComplete,
     durationMinutes: Number(catalog.default_duration_minutes) || 60,
     address,
     now,
@@ -575,11 +637,12 @@ async function prepareOfferPayload(db, { call, extraction, offerKind, phoneNorm,
 async function loadCandidateCustomer(db, customerId) {
   if (!customerId) return null;
   const cols = [...new Set([
-    'id', 'first_name', 'active', 'service_preferences',
+    'id', 'first_name', 'active', 'service_preferences', 'service_contacts_consent_at',
     'home_line_location_id', 'nearest_location_id',
     'address_line1', 'address_line2', 'city', 'zip',
     'latitude as lat', 'longitude as lng',
     ...KNOWN_CALLER_PHONE_COLS,
+    ...SERVICE_CONTACT_COLUMNS,
   ])];
   return db('customers').where({ id: customerId }).whereNull('deleted_at').first(...cols);
 }
