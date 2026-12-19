@@ -15,7 +15,6 @@
  *    presigning outside the DB limiter, and annualPrepayEstimateSuggestion).
  */
 
-const ANNUAL_PREPAY_TABLE = 'annual_prepay_terms';
 const DB_CONCURRENCY_LIMIT = 6;
 const confirmedAnnualPrepayTableDbs = new WeakSet();
 
@@ -48,7 +47,7 @@ function getHasAnnualPrepayTerms(db, limitDb) {
   if (canCache && confirmedAnnualPrepayTableDbs.has(db)) {
     return Promise.resolve(true);
   }
-  return limitDb(() => Promise.resolve(db.schema.hasTable(ANNUAL_PREPAY_TABLE))).then((exists) => {
+  return limitDb(() => Promise.resolve(db.schema.hasTable('annual_prepay_terms'))).then((exists) => {
     if (exists && canCache) confirmedAnnualPrepayTableDbs.add(db);
     return Boolean(exists);
   });
