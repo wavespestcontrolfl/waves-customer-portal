@@ -77,7 +77,7 @@ const { customerOnAutopay } = require('../services/autopay-eligibility');
 const { refuseBillingLaneDriftInTrx, membershipDuesCoverVisit, completionInvoiceAmount, completionInvoiceIsMembershipDues, isMembershipTier, monthlyDuesCollected, resolveBillingLane, completionLaneFlags, combinedInvoiceVoidedWithoutLiveReplacement, isSiblingCoverageEligibleVisit, hasAuthoritativeZeroPrice } = require('../services/billing-lane');
 const { resolveAppointmentCardLane, resolveExtendedLane, resolvePerApplicationCharge, resolveCompletionChargeCap } = require('../services/completion-charge-verdict');
 const {
-  readCardChargeSkippedAtCloseout,
+  resolveCommittedCloseoutSkip,
   refuseCloseoutSkipBeforeClaim,
   validateCloseoutSkipInput,
   buildCloseoutSkipRecordContext,
@@ -14791,7 +14791,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     const completionChargeSource = perApplicationBilling
       ? 'per_application_completion'
       : (apptCardOneTimeCharge ? 'appointment_card_completion' : 'autopay_completion');
-    const committedCardChargeSkip = readCardChargeSkippedAtCloseout(record?.structured_notes);
+    const committedCardChargeSkip = await resolveCommittedCloseoutSkip(db, record, invoice);
     const cardChargeSkippedAtCloseout = committedCardChargeSkip.skipped;
     await handlePostCompletionCloseoutSkip(db, {
       svc, invoice, source: completionChargeSource, committedCardChargeSkip, isBackfillCompletion,

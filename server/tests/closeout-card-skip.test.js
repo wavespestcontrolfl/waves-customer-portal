@@ -372,8 +372,8 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
   test('Guard #1 & #6 (source wiring): complete-scheduled-service honors committed record and skips all 3 lanes + balance sweep', () => {
     const fs = require('fs');
     const src = fs.readFileSync(require.resolve('../services/complete-scheduled-service'), 'utf8');
-    // Reads skip decision from committed record.structured_notes (not req.body)
-    expect(src).toContain('const committedCardChargeSkip = readCardChargeSkippedAtCloseout(record?.structured_notes);');
+    // Reads skip decision from committed record.structured_notes and resolves pending checkout skips live
+    expect(src).toContain('const committedCardChargeSkip = await resolveCommittedCloseoutSkip(db, record, invoice);');
     // Gates all 3 completion charge lanes
     expect(src).toContain('&& !cardChargeSkippedAtCloseout\n      && !annualPrepayOfficeReview\n      && customerAutopayActive');
     // Refuses skip (explicit, invoiceAlreadySent, or persisted checkout send) when live card hold exists under stop lock
@@ -730,6 +730,24 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
     // Active if the competing send succeeds with durable sent_at
     expect(await mod.isInvoiceCardChargeSkippedAtCloseout(officeRaceDb, { ...officeRaceInv, status: 'sent', send_claim_token: null, sent_at: new Date() }))
       .toEqual({ skipped: true, reason: 'invoice_already_sent' });
+
+    // GitHub Codex r4 P2 (PRRT_kwDOR3YQi87GeJYn): resolveCommittedCloseoutSkip resolves frozen
+    // invoice_pending_send against the fresh DB invoice/audit state so failed checkout sends
+    // never suppress completion charges, while delivered/in-flight sends stay skipped.
+    const pendingRecord = { id: 'rec-pend-1', scheduled_service_id: 'svc-done-1', structured_notes: pendingFrag };
+    expect(await mod.resolveCommittedCloseoutSkip(failedPendingRecordDb, pendingRecord, { id: 'inv-done-1' }))
+      .toEqual({ skipped: false, reason: null });
+    const deliveredPendingDb = makeMockDb({
+      invoices: [{ id: 'inv-done-1', scheduled_service_id: 'svc-done-1', service_record_id: 'rec-pend-1', status: 'sent', sent_at: new Date() }],
+      service_records: [pendingRecord],
+      audit_log: auditRows,
+    });
+    expect(await mod.resolveCommittedCloseoutSkip(deliveredPendingDb, pendingRecord, { id: 'inv-done-1', status: 'draft', sent_at: null }))
+      .toEqual({ skipped: true, reason: 'invoice_already_sent' });
+    const nonPendingDb = makeMockDb({});
+    expect(await mod.resolveCommittedCloseoutSkip(nonPendingDb, { structured_notes: { cardChargeSkippedAtCloseout: { reason: 'check' } } }, { id: 'inv-done-1' }))
+      .toEqual({ skipped: true, reason: 'check' });
+    expect(nonPendingDb.queries).toHaveLength(0);
 
     // P0 #1: once invoice has durable sent_at, release refuses and skip remains active
     const sentDb = makeMockDb({

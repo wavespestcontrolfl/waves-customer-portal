@@ -959,6 +959,13 @@ async function buildCloseoutSkipRecordContext(trx, {
   };
 }
 
+async function resolveCommittedCloseoutSkip(database, record, invoice) {
+  const committed = readCardChargeSkippedAtCloseout(record?.structured_notes);
+  if (!committed.skipped || committed.reason !== 'invoice_pending_send') return committed;
+  if (!database || !invoice?.id) return { skipped: false, reason: null };
+  return isInvoiceCardChargeSkippedAtCloseout(database, invoice.id, { failClosed: true });
+}
+
 async function handlePostCompletionCloseoutSkip(database, {
   svc, invoice, source, committedCardChargeSkip, isBackfillCompletion, visitPerformed,
   alreadyPaid, customerAutopayActive, hasChargeLane, logger,
@@ -1031,6 +1038,7 @@ module.exports = {
   isCloseoutSkipChargeError,
   handleVisitCompletionCloseoutSkip,
   buildCloseoutSkipRecordContext,
+  resolveCommittedCloseoutSkip,
   handlePostCompletionCloseoutSkip,
   resolveEffectiveIncludePayLink,
   resolveSkipCompletionLinkFlags,
