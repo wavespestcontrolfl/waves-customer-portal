@@ -972,3 +972,41 @@ it('puts Map and En route first in a single slider row on non-compact mobile sto
   expect(children[1]).toHaveAttribute('aria-label', 'Tech En Route');
   expect(children[children.length - 1]).toHaveAttribute('aria-label', 'More actions for Pat Sample');
 });
+
+it('clamps the portaled reminder technician menu inside a 390px phone viewport', () => {
+  const origWidth = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+  try {
+    const reminder = {
+      id: 'rem-1',
+      status: 'active',
+      reminderDate: '2026-07-15',
+      reminderTime: '09:00',
+      title: 'Drop off signs',
+      address: '100 Main St',
+      assignedToId: 'tech-1',
+      assignedToName: 'Adam',
+    };
+    render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-07-15"
+        services={[]}
+        reminders={[reminder]}
+        technicians={[{ id: 'tech-1', name: 'Adam' }, { id: 'tech-2', name: 'Matt Second Tech' }]}
+        canAssign
+        onReminderStatusChange={vi.fn()}
+        onReassignReminder={vi.fn()}
+      />,
+    );
+    const techBtn = screen.getByRole('button', { name: 'Technician: Adam' });
+    techBtn.parentElement.getBoundingClientRect = () => ({ left: 260, right: 344, top: 200, bottom: 256, width: 84, height: 56 });
+    fireEvent.click(techBtn);
+    const menu = screen.getByRole('menu');
+    expect(menu.style.position).toBe('fixed');
+    expect(menu.style.right).toBe('46px');
+    expect(parseFloat(menu.style.maxWidth)).toBeLessThanOrEqual(336);
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+  }
+});
