@@ -385,8 +385,8 @@ function lawnAmountPatch(row, p, techsRow, checks, key) {
   }
   const want = { amount: p.amount, unit: p.unit };
   if (hasAmount(row) && sameAmount(rowAmount(row), want)) return {};
-  // An amount on a row the tech turned on and typed is the tech's own.
-  if (techsRow && hasAmount(row) && !row.fromLast) {
+  // An amount on a row the tech turned on and typed is the tech's own (planned/last-visit defaults can be updated by voice).
+  if (techsRow && hasAmount(row) && !row.fromLast && !row.fromPlan) {
     checks.push({ text: `You entered ${textOf(rowAmount(row))}; heard ${textOf(want)} for ${row.name}.`, watch: key });
     return {};
   }
@@ -429,13 +429,13 @@ export function planLawnVoiceFill({ fill, rows, catalog, methods, makeRow }) {
       continue;
     }
     const row = existing || makeRow(product);
-    // A row already on is the tech's: what it holds is kept.
-    const techsRow = !!existing && existing.active;
+    // A row already on is the tech's: what it holds is kept (Regular Lawn rows omit `active` and are always on).
+    const techsRow = !!existing && existing.active !== false;
     plan.heard[key] = p.heard;
     const patch = {
       ...lawnAmountPatch(row, p, techsRow, plan.checks, key),
       ...lawnWayPatch(row, p, techsRow, methods, plan.checks, key),
-      ...(row.active ? {} : { active: true }),
+      ...(row.active === false ? { active: true } : {}),
     };
     // A row already on that the read leaves as it is needs nothing. A product
     // not yet on the sheet is added even with nothing said for it: the sheet

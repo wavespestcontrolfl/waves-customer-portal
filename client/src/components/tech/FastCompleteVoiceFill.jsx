@@ -402,55 +402,52 @@ export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx })
     return () => { mounted.current = false; };
   }, []);
 
-  const fill = useCallback(async (note) => {
+  const read = useCallback(async (note) => {
     setStatus((prev) => ({ ...prev, filling: true, error: '' }));
     let answer = null;
     let gone = false;
     try {
       answer = await request(`/admin/dispatch/${encodeURIComponent(serviceId)}/fast-complete/voice-fill/products`, { method: 'POST', body: JSON.stringify({ note }) });
-    } catch (err) {
-      gone = err?.status === 404;
-    }
-    if (!mounted.current) return;
+    } catch (err) { gone = err?.status === 404; }
+    if (!mounted.current) return null;
     if (answer?.status !== 'read') {
       setStatus({ filling: false, error: gone ? '' : LAWN_FILL_ERROR, unavailable: gone });
-      return;
+      return gone ? { status: 'unavailable' } : null;
     }
+    setStatus({ filling: false, error: '', unavailable: false });
+    return answer;
+  }, [request, serviceId]);
+
+  const settle = useCallback((answer, _method, note) => {
+    if (answer?.status !== 'read') return;
     const { products: sheetProducts, ctx: sheetCtx } = latest.current;
     const rows = sheetProducts.rows;
     const plan = planLawnVoiceFill({
       fill: { ...answer, products: (answer.products || []).filter(notDeclined(declined.current, note)) },
-      rows,
-      catalog: sheetCtx.products,
-      methods: sheetCtx.methods.map((choice) => choice.value),
-      makeRow: sheetProducts.makeRow,
+      rows, catalog: sheetCtx.products || sheetCtx.catalog || [], methods: (sheetCtx.methods || []).map((c) => c.value), makeRow: sheetProducts.makeRow,
     });
     sheetProducts.applyVoiceFill(plan.added, plan.patches);
-    const filled = new Map([
-      ...rows.map((row) => [String(row.productId), plan.patches[String(row.productId)] ? { ...row, ...plan.patches[String(row.productId)] } : row]),
-      ...plan.added.map((row) => [String(row.productId), row]),
-    ]);
+    const filled = new Map([...rows.map((r) => [String(r.productId), plan.patches[String(r.productId)] ? { ...r, ...plan.patches[String(r.productId)] } : r]), ...plan.added.map((r) => [String(r.productId), r])]);
     const held = (item) => (item.watch ? { ...item, baseline: lawnRowWatch(filled.get(item.watch)) } : item);
     for (const item of plan.confirms) setByFill.current.set(item.watch, noteKey(note));
-    setConfirms((prev) => [
-      ...prev.filter((old) => !plan.confirms.some((next) => next.watch === old.watch)),
-      ...plan.confirms.map((item) => ({ ...held(item), id: ++nextId.current })),
-    ]);
+    setConfirms((prev) => [...prev.filter((o) => !plan.confirms.some((n) => n.watch === o.watch)), ...plan.confirms.map((i) => ({ ...held(i), id: ++nextId.current }))]);
     setHeard((prev) => ({ ...prev, products: { ...prev.products, ...plan.heard } }));
     setChecks((prev) => {
-      const open = new Set(prev.map((check) => check.text));
-      const fresh = plan.checks.filter((check) => !open.has(check.text) && !answered.current.has(check.text));
-      return fresh.length ? [...prev, ...fresh.map((check) => ({ ...held(check), id: ++nextId.current }))] : prev;
+      const open = new Set(prev.map((c) => c.text));
+      const fresh = plan.checks.filter((c) => !open.has(c.text) && !answered.current.has(c.text));
+      return fresh.length ? [...prev, ...fresh.map((c) => ({ ...held(c), id: ++nextId.current }))] : prev;
     });
-    setStatus({ filling: false, error: '', unavailable: false });
-  }, [request, serviceId]);
+  }, []);
+
+  const fill = useCallback(async (note) => { const answer = await read(note); if (answer?.status === 'read') settle(answer, '', note); }, [read, settle]);
 
   // Changing the row a confirm or a Check points at answers it.
   const { rows } = products;
   useEffect(() => {
     const byKey = new Map(rows.map((row) => [String(row.productId), row]));
     for (const [id, readFrom] of setByFill.current) {
-      if (byKey.get(id)?.active) continue;
+      const row = byKey.get(id);
+      if (row && row.active !== false) continue;
       setByFill.current.delete(id);
       declined.current.set(id, readFrom);
     }
@@ -485,6 +482,8 @@ export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx })
     filling: status.filling,
     error: status.error,
     fill,
+    read,
+    settle,
     checks,
     confirms,
     confirm,

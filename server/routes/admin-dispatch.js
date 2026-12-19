@@ -5384,6 +5384,7 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
       ...safeHandoff,
       ...treatmentAddons,
       ...undoSend,
+      ...(require('../config/feature-gates').oneBreathCloseoutAllowedForRole?.(req.techRole) ? { oneBreathCloseout: true } : {}),
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
     });
   } catch (err) { next(err); }
