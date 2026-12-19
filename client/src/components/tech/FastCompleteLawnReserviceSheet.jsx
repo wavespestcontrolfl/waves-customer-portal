@@ -582,7 +582,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   // note's mic goes to our own transcriber, and one tap reads the products out of
   // the note onto the rows, each to confirm. Off, the sheet is as it was.
   const setNoteValue = useCallback((value) => setField('note', value), [setField]);
-  const noteClip = useNoteClip({ enabled: voiceFillEnabled, request, serviceId: service?.id, onText: appendNote, note: form.note, setNote: setNoteValue });
+  const noteClip = useNoteClip({ enabled: voiceFillEnabled, request, serviceId: service?.id, onText: appendNote, note: form.note, setNote: setNoteValue, onPendingChange: onDictationPending });
   // The one-tap report (GATE_ONE_TAP_REPORT, owner 2026-10-17): no AI read of the note for products, so no fill tap
   // and nothing to confirm; the note's mic stays.
   const voice = useLawnVoiceFill({ enabled: voiceFillEnabled && !ctx.oneTap, request, serviceId: service?.id, products, ctx });

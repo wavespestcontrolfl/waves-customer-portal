@@ -2743,7 +2743,7 @@ function VisitStep({
   // Voice fill: the note's mic records and our own transcriber answers the words
   // (heard with the sheet's product names). Off, the mic is as it was.
   const setNoteValue = useCallback((value) => setForm((prev) => ({ ...prev, note: value })), [setForm]);
-  const noteClip = useNoteClip({ enabled: noteClipEnabled, request, serviceId: service?.id, onText: appendNote, note: form.note, setNote: setNoteValue });
+  const noteClip = useNoteClip({ enabled: noteClipEnabled, request, serviceId: service?.id, onText: appendNote, note: form.note, setNote: setNoteValue, onPendingChange: dictating.note });
   // The tip's own line is heard by the same transcriber as the note.
   const ownTipRef = useRef(form.customTip);
   ownTipRef.current = form.customTip;

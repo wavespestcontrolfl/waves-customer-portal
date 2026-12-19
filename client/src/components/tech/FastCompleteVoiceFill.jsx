@@ -142,14 +142,18 @@ function buildNoteUndo(prevNote, setNote, text, rawText) {
 // The note's mic on our own transcriber (owner ruling 2026-10-03), heard with the
 // sheet's product names: `onClip` for VisitNote (undefined with voice fill off), plus
 // in-memory manual resend on dropped clips, guarded Undo/Raw, money warnings, and chips.
-export function useNoteClip({ enabled, request, serviceId, onText, note, setNote }) {
+export function useNoteClip({ enabled, request, serviceId, onText, note, setNote, onPendingChange }) {
   const [state, setState] = useState({ error: '', unavailable: false, retrying: false });
   const [pendingClip, setPendingClip] = useState(null);
   const [assist, setAssist] = useState({ undo: null, money: null, suggestions: [] });
-  const refs = useRef({ note, setNote, mounted: true });
-  refs.current.note = note;
-  refs.current.setNote = setNote;
-  useEffect(() => { refs.current.mounted = true; return () => { refs.current.mounted = false; }; }, []);
+  const refs = useRef({ note, setNote, onPendingChange, mounted: true, manualRetry: false });
+  Object.assign(refs.current, { note, setNote, onPendingChange });
+  const finishRetry = useCallback(() => {
+    if (!refs.current.manualRetry) return;
+    refs.current.manualRetry = false;
+    refs.current.onPendingChange?.(false);
+  }, []);
+  useEffect(() => { refs.current.mounted = true; return () => { refs.current.mounted = false; finishRetry(); }; }, [finishRetry]);
   useEffect(() => {
     setPendingClip(null);
     setAssist({ undo: null, money: null, suggestions: [] });
@@ -198,16 +202,16 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
   };
   return {
     onClip: enabled && !state.unavailable ? onClip : undefined,
-    error: state.error,
-    retrying: state.retrying,
-    hasPendingRetry: Boolean(pendingClip),
-    retryPending: () => { if (pendingClip) void onClip(pendingClip.blob, pendingClip.durationSeconds); },
+    error: state.error, retrying: state.retrying, hasPendingRetry: Boolean(pendingClip),
+    retryPending: () => {
+      if (!pendingClip || state.retrying) return;
+      refs.current.manualRetry = true;
+      refs.current.onPendingChange?.(true);
+      void onClip(pendingClip.blob, pendingClip.durationSeconds).finally(finishRetry);
+    },
     discardPending: () => { setPendingClip(null); setState((p) => ({ ...p, error: '', retrying: false })); },
-    undo: assist.undo,
-    useRaw: () => restore(assist.undo?.rawNote),
-    undoLast: () => restore(assist.undo?.prevNote),
-    money: assist.money,
-    dismissMoney: () => setAssist((p) => ({ ...p, money: null })),
+    undo: assist.undo, useRaw: () => restore(assist.undo?.rawNote), undoLast: () => restore(assist.undo?.prevNote),
+    money: assist.money, dismissMoney: () => setAssist((p) => ({ ...p, money: null })),
     applyMoneyChange: (item) => {
       if (typeof refs.current.setNote === 'function') refs.current.setNote(String(refs.current.note || '').replace(item.from, item.to));
       setAssist((p) => ({ ...p, money: dropMoneyChange(p.money, item) }));
