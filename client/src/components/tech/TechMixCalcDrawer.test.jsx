@@ -30,6 +30,7 @@ describe('TechMixCalcDrawer All-Inventory Mix & real bag-weight spreader', () =>
           json: async () => ({
             date: '2026-12-19',
             stopCount: 3,
+            stopServiceLines: { 'row:svc-mosq': 'mosquito' },
             totalLawnSqft: 25000,
             estimatedRigLoads: { tank_110_1: { gallons: 50 }, tank_110_2: { treeShrubStops: 0 }, flowzone_4_gal: { gallons: 0, fills: 0 }, bg_1_gal: { gallons: 0 } },
             walesOrder: [],
@@ -123,5 +124,12 @@ describe('TechMixCalcDrawer All-Inventory Mix & real bag-weight spreader', () =>
     fireEvent.change(screen.getByLabelText(/Search chemical/i), { target: { value: 'does-not-exist-xyz' } });
     expect(screen.queryByText(/Add 32 fl oz/i)).toBeNull();
     expect(screen.getByText(/No matching products/i)).toBeTruthy();
+  });
+
+  it('derives active visit serviceLine from serviceId and plan.stopServiceLines', async () => {
+    render(<TechMixCalcDrawer open onClose={() => {}} serviceId="row:svc-mosq" />);
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/tech/mix-plan'), expect.anything()));
+    fireEvent.click(screen.getByRole('tab', { name: 'Product Mix' }));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/tech/knowledge/reference?section=products&serviceLine=mosquito'), expect.anything()));
   });
 });

@@ -368,6 +368,7 @@ export default function TechMixCalcDrawer({ open, onClose, serviceId = null, rep
   }, [open, reporterId]);
 
   if (!open) return null;
+  const activeServiceLine = serviceLine || (serviceId && plan?.stopServiceLines?.[serviceId]) || null;
 
   return (
     <div className="tf-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Mix and Calculators">
@@ -398,7 +399,7 @@ export default function TechMixCalcDrawer({ open, onClose, serviceId = null, rep
             ))}
           </div>
           {tab === 'route' && <RouteTab plan={plan} loading={loading} />}
-          {tab === 'product' && <TechProductMixTab serviceLine={serviceLine} />}
+          {tab === 'product' && <TechProductMixTab serviceLine={activeServiceLine} />}
           {tab === 'topoff' && <TopOffTab />}
           {tab === 'spreader' && <SpreaderAndTsTab plan={plan} />}
           {tab === 'flag' && <FlagTipTab serviceId={serviceId} />}
