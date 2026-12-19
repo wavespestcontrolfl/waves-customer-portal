@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
+import { bagWeightForProductName, calcBagBreakdown } from '../../lib/product-use-rates';
+import TechProductMixTab from './TechProductMixTab';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -197,6 +199,11 @@ function formatSpreaderSummary({ matchedRow, picked, rateLb }) {
   return 'LESCO #12 is field-tested for 10-0-22 at 4.5 lb/1,000; weigh-test other settings.';
 }
 
+function optionBagWeight(picked, selectedProduct) {
+  const fromCatalog = picked?.rows?.[0]?.bagWeightLb ?? picked?.weighTestOnly?.bagWeightLb ?? picked?.noNumber?.bagWeightLb ?? null;
+  return bagWeightForProductName(selectedProduct, fromCatalog);
+}
+
 function SpreaderAndTsTab({ plan }) {
   const catalog = plan?.calculators?.spreaderCatalog || FALLBACK_SPREADER_CATALOG;
   const options = buildSpreaderOptions(catalog);
@@ -208,12 +215,13 @@ function SpreaderAndTsTab({ plan }) {
 
   const picked = options.find((o) => o.key === selectedProduct) || null;
   const matchedRow = picked ? matchSpreaderRowForRate(picked.rows, rateLb) : null;
-  const totalLb = Math.round(((Number(lawnSqft) || 0) / 1000) * (Number(rateLb) || 0) * 100) / 100;
-  const bags = Math.ceil(totalLb / 50) || 0;
+  const bagWeightLb = optionBagWeight(picked, selectedProduct);
+  const { totalLb, wholeBags: bags, leftoverLb } = calcBagBreakdown(((Number(lawnSqft) || 0) / 1000) * (Number(rateLb) || 0), bagWeightLb);
   const palmLb = Number(canopyFt) > 0 ? floorTenth((Number(canopyFt) * Number(canopyFt)) / 105) : 0;
   const bed13013 = Math.round(((Number(bedSqft) || 0) / 100) * 0.75 * 100) / 100;
   const bed8012 = Math.round(((Number(bedSqft) || 0) / 100) * 1.25 * 100) / 100;
   const dialSummary = formatSpreaderSummary({ matchedRow, picked, rateLb });
+  const leftoverText = leftoverLb > 0 ? ` (${leftoverLb} lb leftover)` : '';
 
   function handleProductChange(nextKey) {
     setSelectedProduct(nextKey);
@@ -226,7 +234,7 @@ function SpreaderAndTsTab({ plan }) {
   return (
     <div className="tf-stack">
       <div className="tf-card tf-card-main">
-        <h3>Lawn Spreader (50-lb Bags)</h3>
+        <h3>Lawn Spreader ({bagWeightLb}-lb Bags)</h3>
         <div className="tf-calc-grid">
           <label>
             Granular product
@@ -246,7 +254,10 @@ function SpreaderAndTsTab({ plan }) {
           <label>Rate (lb / 1,000)<input type="number" step="0.1" className="tf-input" value={rateLb} onChange={(e) => setRateLb(e.target.value)} /></label>
         </div>
         <p className="tf-alert">
-          <strong>{totalLb} lb total → {bags} whole 50-lb bag(s).</strong> {dialSummary}
+          <strong>
+            {totalLb} lb total → {bags} whole {bagWeightLb}-lb bag(s){leftoverText}.
+          </strong>{' '}
+          {dialSummary}
         </p>
         {catalog.firstUseRule && <p className="tf-muted">{catalog.firstUseRule}</p>}
         {catalog.handheldRule && <p className="tf-muted">{catalog.handheldRule}</p>}
@@ -326,7 +337,7 @@ function FlagTipTab({ serviceId }) {
   );
 }
 
-export default function TechMixCalcDrawer({ open, onClose, serviceId = null, reporterId = null }) {
+export default function TechMixCalcDrawer({ open, onClose, serviceId = null, reporterId = null, serviceLine = null }) {
   const [tab, setTab] = useState('route');
   const [plan, setPlan] = useState(() => readCachedPlan(reporterId));
   const [loading, setLoading] = useState(false);
@@ -369,6 +380,7 @@ export default function TechMixCalcDrawer({ open, onClose, serviceId = null, rep
           <div className="tf-pill-grid" role="tablist" aria-label="Mix tools">
             {[
               ['route', 'Morning Mix'],
+              ['product', 'Product Mix'],
               ['topoff', 'Top-Off'],
               ['spreader', 'Spreader & T&S'],
               ['flag', 'Flag Rate / Tip'],
@@ -386,6 +398,7 @@ export default function TechMixCalcDrawer({ open, onClose, serviceId = null, rep
             ))}
           </div>
           {tab === 'route' && <RouteTab plan={plan} loading={loading} />}
+          {tab === 'product' && <TechProductMixTab serviceLine={serviceLine} />}
           {tab === 'topoff' && <TopOffTab />}
           {tab === 'spreader' && <SpreaderAndTsTab plan={plan} />}
           {tab === 'flag' && <FlagTipTab serviceId={serviceId} />}
