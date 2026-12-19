@@ -36,7 +36,14 @@ failure this lane exists to prevent.
 5. **GitHub Environment secrets** (Settings → Environments → **`db-backup`** →
    Environment secrets). Restrict the `db-backup` environment's deployment
    branches to **`main` only** (`custom_branch_policies`, branch `main`), so
-   unmerged PR branches in this public repo cannot read backup secrets:
+   unmerged PR branches in this public repo cannot read backup secrets.
+   **Never keep duplicate repository-level copies** under Settings → Secrets
+   and variables → Actions: repo-level copies stay accessible outside the
+   `main`-only environment, and GitHub Actions falls back to a repo secret if
+   an environment secret is missing. When migrating existing keys, create all 7
+   environment secrets first, confirm a green `main` run, delete all old
+   repository-level copies, and run one more green `main` drill to prove no
+   fallback remains:
 
    | Secret | Value |
    |---|---|
@@ -48,12 +55,15 @@ failure this lane exists to prevent.
    | `R2_BACKUP_BUCKET` | bucket name from step 1 |
    | `SENDGRID_API_KEY` | the portal's existing SendGrid key (Railway var of the same name) — sends the failure email from contact@ |
 
-6. Actions → **db-backup-drill** → *Run workflow*. The run summary shows a
-   source/restored table with a verdict per sentinel table. Green here is the
-   first proof the business has ever had that its database restores.
-7. Prove the alert channel once: temporarily remove `R2_BACKUP_BUCKET`, run
-   the workflow, confirm the "DB backup drill FAILED" email lands in
-   contact@, then restore the secret. Also turn on GitHub → Settings →
+6. Actions → **db-backup-drill** → *Run workflow* (Branch: **`main`**). The run
+   summary shows a source/restored table with a verdict per sentinel table.
+   Green here (with zero repository-level backup copies left) proves the
+   `db-backup` environment alone runs the backup and restore end to end.
+7. Prove the alert channel once (including after migrating secrets into
+   `db-backup`): temporarily remove `R2_BACKUP_BUCKET` from the `db-backup`
+   environment (confirming no repo-level fallback exists), run the workflow on
+   `main`, confirm the "DB backup drill FAILED" email lands in contact@, then
+   restore the secret in `db-backup`. Also turn on GitHub → Settings →
    Notifications → Actions → *Failed workflows only* as the second channel.
 
 ## What a run does
