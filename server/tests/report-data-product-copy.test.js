@@ -227,6 +227,51 @@ describe('report_copy on applications[].product (GATE_REPORT_PRODUCT_COPY)', () 
     expect(taurus.product).not.toHaveProperty('report_copy');
   });
 
+  test('gate ON: Bora-Care receives its approved wood-treatment report_copy on termite visits while non-Bora-Care termite products stay excluded', async () => {
+    process.env.GATE_REPORT_PRODUCT_COPY = 'true';
+    const boraService = { ...SERVICE, id: 'svc-product-copy-boracare', service_line: 'termite', service_type: 'Bora-Care Wood Treatment' };
+    const boraFixtures = {
+      ...FIXTURES,
+      service_products: [
+        {
+          id: 'sp-boracare',
+          service_record_id: boraService.id,
+          product_id: 'cat-boracare',
+          product_name: 'Bora-Care',
+          created_at: '2026-07-16T00:00:00Z',
+        },
+        {
+          id: 'sp-taurus-termite',
+          service_record_id: boraService.id,
+          product_id: 'cat-taurus',
+          product_name: 'Taurus SC',
+          created_at: '2026-07-16T00:00:01Z',
+        },
+      ],
+      products_catalog: [
+        ...FIXTURES.products_catalog,
+        {
+          id: 'cat-boracare',
+          name: 'Bora-Care',
+          category: 'termite',
+          product_type: 'pesticide',
+          epa_reg_number: '64405-1',
+          approved_for_service_report: true,
+          active_ingredient: 'Disodium Octaborate Tetrahydrate',
+        },
+      ],
+    };
+    const data = await buildReportV1Data(boraService, 'token-product-copy-boracare', makeKnex(boraFixtures));
+    const bora = data.applications.find((a) => a.product.name === 'Bora-Care');
+    const taurus = data.applications.find((a) => a.product.name === 'Taurus SC');
+    expect(bora.product.report_copy).toEqual({
+      how_it_works: expect.stringMatching(/borate solution applied to bare structural wood/i),
+      pets_kids: expect.stringMatching(/dried/i),
+    });
+    expect(bora.product.report_copy).not.toHaveProperty('also_labeled_for');
+    expect(taurus.product).not.toHaveProperty('report_copy');
+  });
+
   test('gate ON: the same product on a general pest service still gets report_copy (control)', async () => {
     process.env.GATE_REPORT_PRODUCT_COPY = 'true';
     const data = await buildReportV1Data(SERVICE, 'token-product-copy-pest-control', makeKnex(FIXTURES));
