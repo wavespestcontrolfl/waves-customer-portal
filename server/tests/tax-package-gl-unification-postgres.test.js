@@ -267,6 +267,92 @@ postgres('tax-package-gl real PostgreSQL invariants', () => {
     expect(bundle.salesTax.ending_payable_cents).toBe(bundle.salesTax.opening_payable_cents);
   });
 
+  test('strips sales tax on reinstated taxable invoices and keeps reinstated payroll disbursements in cash P&L', async () => {
+    const invRef = '00000000-0000-4000-8000-000000002035';
+    const { entry: inv } = await postJournalEntry({
+      entryDate: '2035-03-01',
+      entryType: 'operational',
+      basisScope: 'accrual_only',
+      sourceType: 'invoice',
+      sourceId: invRef,
+      memo: 'Synthetic taxable invoice ($100 + $7 FL tax)',
+      lines: [
+        { accountCode: '1100', debitCents: 10700, creditCents: 0, invoiceRef: invRef },
+        { accountCode: '4000', debitCents: 0, creditCents: 10000, invoiceRef: invRef },
+        { accountCode: '2100', debitCents: 0, creditCents: 700, invoiceRef: invRef },
+      ],
+    }, { conn: trx });
+    const { reversal: invRev1 } = await reverseJournalEntry(inv.id, {
+      reversalDate: '2035-03-02',
+      reason: 'Synthetic invoice reversal',
+      conn: trx,
+    });
+    await reverseJournalEntry(invRev1.id, {
+      reversalDate: '2035-03-03',
+      reason: 'Synthetic invoice reinstatement',
+      conn: trx,
+    });
+    await postJournalEntry({
+      entryDate: '2035-03-05',
+      entryType: 'operational',
+      basisScope: 'both',
+      sourceType: 'payment',
+      memo: 'Synthetic payment of reinstated taxable invoice',
+      lines: [
+        { accountCode: '1010', debitCents: 10700, creditCents: 0 },
+        { accountCode: '1100', debitCents: 0, creditCents: 10700, invoiceRef: invRef },
+      ],
+    }, { conn: trx });
+
+    // Reinstated payroll remittance ($100 net pay) must still count as $100 cash expense.
+    await postJournalEntry({
+      entryDate: '2035-03-10',
+      entryType: 'operational',
+      basisScope: 'accrual_only',
+      sourceType: 'payroll_run',
+      memo: 'Synthetic payroll run',
+      lines: [
+        { accountCode: '5100', debitCents: 10000, creditCents: 0 },
+        { accountCode: '2290', debitCents: 0, creditCents: 10000 },
+      ],
+    }, { conn: trx });
+    const { entry: settle } = await postJournalEntry({
+      entryDate: '2035-03-12',
+      entryType: 'operational',
+      basisScope: 'both',
+      sourceType: 'payroll_remittance',
+      memo: 'Synthetic payroll disbursement',
+      lines: [
+        { accountCode: '2290', debitCents: 10000, creditCents: 0 },
+        { accountCode: '1010', debitCents: 0, creditCents: 10000 },
+      ],
+    }, { conn: trx });
+    const { reversal: settleRev1 } = await reverseJournalEntry(settle.id, {
+      reversalDate: '2035-03-13',
+      reason: 'Synthetic payroll settlement reversal',
+      conn: trx,
+    });
+    await reverseJournalEntry(settleRev1.id, {
+      reversalDate: '2035-03-14',
+      reason: 'Synthetic payroll settlement reinstatement',
+      conn: trx,
+    });
+
+    const bundle = await loadTaxPackageGlBundle({
+      conn: trx,
+      from: '2035-01-01',
+      to: '2035-12-31',
+      legacyPnlData: { revenue: { total: 100 }, deductions: { total: 0 } },
+      now: new Date('2035-12-31T17:00:00Z'),
+    });
+
+    // Without recursive invoice/payroll root resolution, revenue would be $107 (tax miscounted)
+    // and cash-basis COGS/payroll expense would be $0 instead of $100.
+    expect(bundle.pnlCash.totals.revenue_cents).toBe(10000);
+    expect(bundle.pnlCash.totals.cogs_cents + bundle.pnlCash.totals.operating_expenses_cents).toBe(10000);
+    expect(bundle.pnlCash.totals.net_income_cents).toBe(0);
+  });
+
   test('executes repeatable-read read-only transaction cleanly against a pool connection', async () => {
     const out = await loadTaxPackageGlBundle({
       conn: database,

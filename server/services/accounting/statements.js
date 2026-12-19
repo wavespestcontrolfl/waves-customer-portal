@@ -674,13 +674,13 @@ function computeCashFlowStatement(accounts, periodSums, openingSums, { from, to,
 
 const ROOT_ORIG_LATERAL_SQL = 'LEFT JOIN LATERAL ('
   + 'WITH RECURSIVE rev_root AS ('
-  + 'SELECT p.id, p.reverses_entry_id, p.source_type, p.idempotency_key, 1 AS depth '
+  + 'SELECT p.id, p.reverses_entry_id, p.source_type, p.source_id, p.idempotency_key, 1 AS depth '
   + 'FROM gl_journal_entries p WHERE p.id = e.reverses_entry_id '
   + 'UNION ALL '
-  + 'SELECT parent.id, parent.reverses_entry_id, parent.source_type, parent.idempotency_key, r.depth + 1 '
+  + 'SELECT parent.id, parent.reverses_entry_id, parent.source_type, parent.source_id, parent.idempotency_key, r.depth + 1 '
   + 'FROM rev_root r JOIN gl_journal_entries parent ON parent.id = r.reverses_entry_id '
   + 'WHERE r.reverses_entry_id IS NOT NULL AND r.depth < 16'
-  + ') SELECT source_type, idempotency_key FROM rev_root ORDER BY depth DESC LIMIT 1'
+  + ') SELECT source_type, source_id, idempotency_key FROM rev_root ORDER BY depth DESC LIMIT 1'
   + ') AS orig ON TRUE';
 
 function nonClosingRootSql(alias = 'e') {
@@ -896,7 +896,7 @@ async function loadInvoiceHistoryForCashBasis(conn, invoiceRefs, revIdByCode, ma
 
   let q = conn('gl_journal_lines as l')
     .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
-    .leftJoin('gl_journal_entries as orig', 'orig.id', 'e.reverses_entry_id')
+    .joinRaw(ROOT_ORIG_LATERAL_SQL)
     .join('gl_accounts as a', 'a.id', 'l.account_id')
     .where('e.status', 'posted')
     .where((sub) => {
@@ -1088,7 +1088,7 @@ function cashBasisPayrollSettlementWhere(q) {
 async function applyCashBasisPayrollDisbursements(conn, { from, to }, baseSums) {
   const rows = await conn('gl_journal_lines as l')
     .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
-    .leftJoin('gl_journal_entries as orig', 'orig.id', 'e.reverses_entry_id')
+    .joinRaw(ROOT_ORIG_LATERAL_SQL)
     .join('gl_accounts as a', 'a.id', 'l.account_id')
     .where('e.status', 'posted')
     .where('e.entry_date', '>=', from)
@@ -1111,7 +1111,7 @@ async function applyCashBasisPayrollDisbursements(conn, { from, to }, baseSums) 
     conn('gl_accounts').whereIn('account_type', ['cogs', 'expense']).select('id', 'code'),
     conn('gl_journal_lines as l')
       .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
-      .leftJoin('gl_journal_entries as orig', 'orig.id', 'e.reverses_entry_id')
+      .joinRaw(ROOT_ORIG_LATERAL_SQL)
       .join('gl_accounts as a', 'a.id', 'l.account_id')
       .where('e.status', 'posted')
       .where('e.entry_date', '<=', to)
@@ -1122,7 +1122,7 @@ async function applyCashBasisPayrollDisbursements(conn, { from, to }, baseSums) 
       .select(conn.raw('e.entry_date::text as entry_date'), 'a.code', 'l.debit_cents', 'l.credit_cents'),
     conn('gl_journal_lines as l')
       .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
-      .leftJoin('gl_journal_entries as orig', 'orig.id', 'e.reverses_entry_id')
+      .joinRaw(ROOT_ORIG_LATERAL_SQL)
       .join('gl_accounts as a', 'a.id', 'l.account_id')
       .where('e.status', 'posted')
       .where('e.entry_date', '<', from)
