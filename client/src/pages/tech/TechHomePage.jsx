@@ -55,7 +55,7 @@ import CalendarRemindersStrip, { EditReminderModal } from '../../components/sche
 import { computeTechInlineReminders } from '../../components/schedule/inlineReminders';
 import TechFieldVisit from './TechFieldVisit';
 import TechIntelligenceBar from '../../components/tech/TechIntelligenceBar';
-import { WAVES_VOICE_EVENT } from '../../components/tech/wavesVoiceCommands';
+import { useCloseStopVoiceCommand } from '../../components/tech/wavesVoiceCommands';
 import TechNoticeFeed from '../../components/tech/TechNoticeFeed';
 import { useTechBasePath } from '../../components/tech/techBasePath';
 import CreateProjectModal, { wdoFeeSeedFromVisit } from '../../components/tech/CreateProjectModal';
@@ -1226,20 +1226,10 @@ export default function TechHomePage({ section = 'today' }) {
     rescanIfUnread();
     // With nothing to open, a tap after a failed read only scans again.
     if (projectServices.length === 0) return;
-    if (projectServices.length === 1) {
-      openServiceReport(projectServices[0]);
-      return;
-    }
+    if (projectServices.length === 1) { openServiceReport(projectServices[0]); return; }
     setShowProjectPicker(true);
   }, [projectServices, openServiceReport, rescanIfUnread]);
-
-  useEffect(() => {
-    const onVoice = (ev) => {
-      if (ev?.detail?.command === 'close_stop') handleProjectQuickAction();
-    };
-    window.addEventListener(WAVES_VOICE_EVENT, onVoice);
-    return () => window.removeEventListener(WAVES_VOICE_EVENT, onVoice);
-  }, [handleProjectQuickAction]);
+  useCloseStopVoiceCommand(handleProjectQuickAction);
 
   const openFieldVisit = (stop) => {
     if (navigationBusy) return;

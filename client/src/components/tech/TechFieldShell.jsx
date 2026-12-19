@@ -23,28 +23,9 @@ async function fetchVoiceAnswer(kind) {
   return res.json();
 }
 
-// Mounted only after the admin shell verifies the staff profile. Child routes
-// consume the outlet context. The workspace sits inside Waves Admin: the admin
-// top bar and tab bar are the chrome, and a page-level tab row (Today, Tools,
-// More) switches between the workspace's own sections (owner 2026-10-05) alongside
-// persistent 1-tap Mix and Emergency SOS field pills (owner 2026-11-28).
-export default function TechFieldShell({ staffProfile = null, techRole, documentsAvailable }) {
-  const base = useTechBasePath();
-  const navigate = useNavigate();
-  const { pathname, search } = useLocation();
-  const [mixOpen, setMixOpen] = useState(false);
-  const [sosOpen, setSosOpen] = useState(false);
-  const [qrOpen, setQrOpen] = useState(false);
+function useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, setSosOpen }) {
   const [voiceCard, setVoiceCard] = useState(null);
-  // The page scrolls in the admin main area (.admin-main), which stays mounted
-  // across child routes. AdminLayoutV2 snaps it to the top when the path
-  // changes; opening or closing a visit changes only ?visit=, so reset then
-  // too (Codex #5573 r15).
-  const rootRef = useRef(null);
-  const visitKey = new URLSearchParams(search).get('visit');
-  useEffect(() => { rootRef.current?.closest('.admin-main')?.scrollTo?.({ top: 0, behavior: 'instant' }); }, [pathname, visitKey]);
-  const { navigationBusy, setNavigationBusy } = useTechNavigationLock();
-  const handleShellVoiceCommand = useCallback((rawCommand, source = 'siriIntent') => {
+  const handleCommand = useCallback((rawCommand, source = 'siriIntent') => {
     const cmd = normalizeVoiceCommand(rawCommand);
     if (!cmd) return;
     if (cmd === 'need_office_help') { setSosOpen(true); return; }
@@ -62,17 +43,52 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
       }
       if (source !== 'windowEvent') dispatchVoiceCommand('close_stop', source);
     }
-  }, [base, navigate, navigationBusy, pathname, visitKey]);
-  useGlassesVoiceCommands(handleShellVoiceCommand);
+  }, [base, navigate, navigationBusy, pathname, setSosOpen, visitKey]);
+  useGlassesVoiceCommands(handleCommand);
   useEffect(() => {
     const onVoiceCommand = (ev) => {
-      if (ev?.detail?.command && ev?.detail?.source !== 'shell') {
-        handleShellVoiceCommand(ev.detail.command, 'windowEvent');
-      }
+      if (ev?.detail?.command && ev?.detail?.source !== 'shell') handleCommand(ev.detail.command, 'windowEvent');
     };
     window.addEventListener(WAVES_VOICE_EVENT, onVoiceCommand);
     return () => window.removeEventListener(WAVES_VOICE_EVENT, onVoiceCommand);
-  }, [handleShellVoiceCommand]);
+  }, [handleCommand]);
+  return [voiceCard, setVoiceCard];
+}
+
+function VoiceAnswerBanner({ card, onClose }) {
+  if (!card) return null;
+  return (
+    <div role="status" aria-live="polite" className="tf-card" style={{ marginBottom: 10 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <strong>{card.title}</strong>
+        <button type="button" className="tf-button" onClick={onClose}>Close</button>
+      </div>
+      {card.lines.map((line, i) => <p key={i} style={{ margin: '4px 0 0' }}>{line}</p>)}
+    </div>
+  );
+}
+
+// Mounted only after the admin shell verifies the staff profile. Child routes
+// consume the outlet context. The workspace sits inside Waves Admin: the admin
+// top bar and tab bar are the chrome, and a page-level tab row (Today, Tools,
+// More) switches between the workspace's own sections (owner 2026-10-05) alongside
+// persistent 1-tap Mix and Emergency SOS field pills (owner 2026-11-28).
+export default function TechFieldShell({ staffProfile = null, techRole, documentsAvailable }) {
+  const base = useTechBasePath();
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const [mixOpen, setMixOpen] = useState(false);
+  const [sosOpen, setSosOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  // The page scrolls in the admin main area (.admin-main), which stays mounted
+  // across child routes. AdminLayoutV2 snaps it to the top when the path
+  // changes; opening or closing a visit changes only ?visit=, so reset then
+  // too (Codex #5573 r15).
+  const rootRef = useRef(null);
+  const visitKey = new URLSearchParams(search).get('visit');
+  useEffect(() => { rootRef.current?.closest('.admin-main')?.scrollTo?.({ top: 0, behavior: 'instant' }); }, [pathname, visitKey]);
+  const { navigationBusy, setNavigationBusy } = useTechNavigationLock();
+  const [voiceCard, setVoiceCard] = useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, setSosOpen });
   const documentsRoute = Boolean(matchPath(`${base}/documents`, pathname));
   const todayRoute = Boolean(matchPath(base, pathname));
   const moreRoute = Boolean(matchPath(`${base}/more`, pathname));
@@ -103,15 +119,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
       </div>
       <div className="tf-main">
         <AddToHomeScreenHint />
-        {voiceCard && (
-          <div role="status" aria-live="polite" className="tf-card" style={{ marginBottom: 10 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <strong>{voiceCard.title}</strong>
-              <button type="button" className="tf-button" onClick={() => setVoiceCard(null)}>Close</button>
-            </div>
-            {voiceCard.lines.map((line, i) => <p key={i} style={{ margin: '4px 0 0' }}>{line}</p>)}
-          </div>
-        )}
+        <VoiceAnswerBanner card={voiceCard} onClose={() => setVoiceCard(null)} />
         {visit && !todayRoute && <Link className="tf-button" to={`${base}${visitSearch}`} onClick={(event) => { if (navigationBusy) event.preventDefault(); }}>Return to visit</Link>}
         <div className={legacyTool ? 'tf-existing' : undefined}>
           {documentsRoute && !documentsAvailable

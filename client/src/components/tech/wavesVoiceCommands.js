@@ -69,3 +69,11 @@ export function useGlassesVoiceCommands(onCommand) {
     });
   }, [onCommand]);
 }
+
+export function useCloseStopVoiceCommand(onCloseStop) {
+  useEffect(() => {
+    const onVoice = (ev) => { if (ev?.detail?.command === 'close_stop') onCloseStop(); };
+    window.addEventListener(WAVES_VOICE_EVENT, onVoice);
+    return () => window.removeEventListener(WAVES_VOICE_EVENT, onVoice);
+  }, [onCloseStop]);
+}
