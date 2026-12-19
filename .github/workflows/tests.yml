@@ -502,6 +502,7 @@ jobs:
             tests/lawn-bermuda-removal-pricing.test.js \
             tests/lawn-bermuda-removal.db.test.js \
             tests/lawn-completion-defaults.db.test.js \
+            tests/catalog-use-site-rates-migration.db.test.js \
             tests/lawn-headway-strobe-pro-generic.db.test.js \
             tests/lawn-reclaimed-half-n.db.test.js \
             tests/lawn-trouble-areas.db.test.js \
