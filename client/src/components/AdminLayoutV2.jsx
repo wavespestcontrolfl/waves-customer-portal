@@ -55,6 +55,7 @@ import useAdminNavigation, { AdminNavigationProvider } from "../hooks/useAdminNa
 import AdminWorkspaceNavigation from "./admin/AdminWorkspaceNavigation";
 import { confirmLeaveIfGuarded } from "../lib/navigation-guard";
 import { useTechNavigationLock } from "./tech/TechNavigationLock";
+import { AdminPortalShellContext } from "./tech/fieldPortal";
 import useStaffSession from "../hooks/useStaffSession";
 import { CustomerSmsProvider } from "./admin/customer360/CustomerSmsPanel";
 
@@ -501,7 +502,7 @@ export default function AdminLayoutV2() {
   const routeKey = `${location.pathname}${location.search}${location.hash}`;
 
   return (
-    <IntelligenceBarPageDataProvider open={openPalette}>
+    <AdminPortalShellContext.Provider value="admin-shell-v2"><IntelligenceBarPageDataProvider open={openPalette}>
     <AdminNavigationProvider key={user?.id || 'unverified'} user={user} enabled={sessionReady} agentEstimateEnabled={agentEstimateEnabled}>
     <CustomerSmsProvider
       isAdmin={smsSession.isAdmin}
@@ -673,6 +674,6 @@ export default function AdminLayoutV2() {
     </div>
     </CustomerSmsProvider>
     </AdminNavigationProvider>
-    </IntelligenceBarPageDataProvider>
+    </IntelligenceBarPageDataProvider></AdminPortalShellContext.Provider>
   );
 }

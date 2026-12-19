@@ -421,8 +421,66 @@ const formatHighWasteLines = (dayReplan) => (dayReplan?.highWasteDays || []).map
   `${fmtShortDate(d.date)}: ${d.stops} stops, ~${d.driveMin} est. drive min (~${d.perStop} min/stop).`
 ));
 
+function groupMultiStopDays(scheduledStops, todayEt) {
+  const byTechDate = new Map();
+  for (const s of scheduledStops) {
+    const dateStr = fmtDate(s?.scheduled_date);
+    if (dateStr === '?' || (todayEt && dateStr < todayEt) || s.technician_id == null || !s.window_start) continue;
+    const key = `${dateStr}|${s.technician_id}`;
+    if (!byTechDate.has(key)) byTechDate.set(key, { date: dateStr, techId: s.technician_id, tech: s.tech || 'Tech', role: s.tech_role || null, stops: [] });
+    byTechDate.get(key).stops.push(s);
+  }
+  return [...byTechDate.values()].filter((d) => d.stops.length >= 2);
+}
+
+async function computeProjectedLateDays(conn, scheduledStops = [], todayEt = null) {
+  if (!Array.isArray(scheduledStops) || scheduledStops.length < 2) return [];
+  const multiStopDays = groupMultiStopDays(scheduledStops, todayEt);
+  if (!multiStopDays.length) return [];
+  const { findProjectedLateStops } = require('../scheduling/shared-arrival-windows');
+  const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
+  const { dayDepartureMinutes } = require('../scheduling/departure-time');
+  const { loadDayBlocks, blocksForTechDate, toSimBlock } = require('../scheduling/day-blocks');
+  try {
+    const [techHomes, departureMin, blocks] = await Promise.all([
+      loadTechStartPoints(conn, [...new Set(multiStopDays.map((d) => d.techId))]).catch(() => new Map()),
+      dayDepartureMinutes(conn).catch(() => 8 * 60),
+      loadDayBlocks(conn, { dates: [...new Set(multiStopDays.map((d) => d.date))] }).catch(() => []),
+    ]);
+    const out = [];
+    for (const day of multiStopDays) {
+      const origin = homeFromMap(techHomes, day.techId);
+      const blockedIntervals = blocksForTechDate(blocks, day.techId, day.date).map(toSimBlock);
+      const late = findProjectedLateStops(day.stops, { origin, departureMin, blockedIntervals, role: day.role });
+      if (!late.length) continue;
+      out.push({
+        date: day.date,
+        techId: day.techId,
+        tech: day.tech,
+        lateCount: late.length,
+        maxLateMin: Math.max(...late.map((x) => x.lateMinutes)),
+      });
+    }
+    return out.sort((a, b) => a.date.localeCompare(b.date) || String(a.tech).localeCompare(String(b.tech)));
+  } catch (err) {
+    logger.warn(`[auto-dispatch-audit] projected late days skipped (${err.code || err.name || 'error'})`);
+    return [];
+  }
+}
+
+function formatProjectedLateLine(projectedLateDays = []) {
+  if (!Array.isArray(projectedLateDays) || !projectedLateDays.length) return null;
+  const shown = projectedLateDays.slice(0, 5).map((d) => {
+    const stopWord = d.lateCount === 1 ? 'stop' : 'stops';
+    return `${fmtShortDate(d.date)} (${d.tech}: ${d.lateCount} ${stopWord} late, up to ${d.maxLateMin}m)`;
+  });
+  const extra = projectedLateDays.length > 5 ? ` · +${projectedLateDays.length - 5} more` : '';
+  return `Projected late days (${projectedLateDays.length}): ${shown.join(' · ')}${extra}.`;
+}
+
 module.exports = {
   formatPackGainTag, extractUnplannablePlans, extractHighWasteDays,
   buildUnplannableDayIssues, buildDoubleMoveIssues, buildUnsureHoldIssues,
   summarizePhysicalGpsRows, loadYesterdayGpsSummary, formatGpsRealityLine, formatHighWasteLines,
+  computeProjectedLateDays, formatProjectedLateLine,
 };

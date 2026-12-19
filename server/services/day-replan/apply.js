@@ -433,14 +433,25 @@ function effectiveSharedReturnByMin(fresh) {
   });
 }
 
+function touchedSharedHoursExceedCap(written, sharedHours) {
+  if (!Array.isArray(sharedHours) || !sharedHours.length) return false;
+  const { exceedsConsecutiveSharedHours, MAX_CONSECUTIVE_SHARED_HOURS } = require('../scheduling/shared-arrival-windows');
+  const touched = new Set((written || []).map((w) => Math.floor(toMinutes(w.start) / 60)));
+  return [...touched].some((h) => sharedHours.includes(h) && exceedsConsecutiveSharedHours(sharedHours, MAX_CONSECUTIVE_SHARED_HOURS, h));
+}
+
 /** Verify the post-write tech-day rows in `route.order` satisfy every shared-window invariant inside `trx`. */
-async function verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env }) {
-  const { routeFitsSharedHour } = require('../scheduling/shared-arrival-windows');
-  const rows = await deps.loadDayRows(trx, dateStr);
-  const orderIdx = new Map((route.order || []).map((id, idx) => [String(id), idx + 1]));
-  const techRows = (rows || [])
-    .filter((r) => r.technician_id != null && String(r.technician_id) === String(techId))
-    .map((r) => ({ ...r, route_order: orderIdx.get(String(r.id)) ?? r.route_order }));
+async function verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env, written }) {
+  const { routeFitsSharedHour, annotateStopsForTechRole } = require('../scheduling/shared-arrival-windows');
+  const rows = (await deps.loadDayRows(trx, dateStr)) || [];
+  const orderIdx = new Map(route.order.map((id, idx) => [String(id), idx + 1]));
+  const techKey = String(techId);
+  const techRows = annotateStopsForTechRole(
+    rows
+      .filter((r) => String(r.technician_id ?? '') === techKey)
+      .map((r) => ({ ...r, route_order: orderIdx.get(String(r.id)) ?? r.route_order })),
+    env?.techRoles?.get(techKey) ?? null,
+  );
   if (techRows.length !== orderIdx.size || techRows.some((r) => !orderIdx.has(String(r.id)))) return false;
   const check = routeFitsSharedHour({
     stops: techRows,
@@ -450,7 +461,7 @@ async function verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, f
     returnByMin: effectiveSharedReturnByMin(fresh),
     allowEqualHourPermutations: false,
   });
-  return check.fits === true;
+  return check.fits && !touchedSharedHoursExceedCap(written, check.sharedHours);
 }
 
 /** The final state, in this transaction, must pass the app's occupancy predicate for every moved visit (the others at their new hours too). */
@@ -475,7 +486,7 @@ async function assertNoClash(trx, deps, { dateStr, techId, written, route = null
     }
     sharedClashSeen = true;
   }
-  if (sharedClashSeen && !(await verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env }))) {
+  if (sharedClashSeen && !(await verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env, written }))) {
     throw coded('SLOT_TAKEN', 'shared arrival window failed route verification');
   }
 }

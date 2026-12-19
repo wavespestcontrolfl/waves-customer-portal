@@ -1,12 +1,8 @@
 /**
- * Shared display formatter for customer 2-hour arrival windows alongside
- * planned route arrival times (Phase 1 Shared Arrival Windows).
+ * Shared display formatter for customer 2-hour arrival windows.
  *
  * Customer-facing arrival promises are always 2 hours from `window_start`
- * (e.g. `09:00` -> `9:00–11:00 AM`). When the route model supplies
- * `planned_arrival_min` (minutes from midnight ET), drawers show both so staff
- * see the expected arrival time and the customer's 2-hour arrival window side
- * by side without confusing two visits sharing a 9:00 AM arrival window.
+ * (e.g. `09:00` -> `9:00–11:00 AM`).
  */
 const ARRIVAL_WINDOW_MIN = 120;
 
@@ -45,18 +41,4 @@ export function formatArrivalWindow2h(windowStart, windowEnd = null) {
     return `${startLabel.replace(/ (AM|PM)$/, '')}–${endLabel}`;
   }
   return `${startLabel}–${endLabel}`;
-}
-
-export function formatWindowWithPlanned({ windowStart, windowEnd = null, plannedArrivalMin = null, compact = false }) {
-  const arrivalWindow = formatArrivalWindow2h(windowStart, windowEnd);
-  const hasPlanned = plannedArrivalMin != null && Number.isFinite(Number(plannedArrivalMin));
-  const plannedLabel = hasPlanned ? formatMinutes12h(Number(plannedArrivalMin)) : null;
-  if (plannedLabel && arrivalWindow) {
-    return compact
-      ? `~${plannedLabel} · ${arrivalWindow}`
-      : `Planned ~${plannedLabel} · ${arrivalWindow} window`;
-  }
-  if (plannedLabel) return compact ? `~${plannedLabel}` : `Planned ~${plannedLabel}`;
-  if (arrivalWindow) return compact ? arrivalWindow : `${arrivalWindow} arrival window`;
-  return null;
 }

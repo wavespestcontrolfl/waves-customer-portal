@@ -125,10 +125,31 @@ completed through an emailed reset link.
    emails a reset link to their registered address. They set their own
    password from that link and log in again. This is the deliberate
    forced-reset flow — do not hand-edit it.
-3. Have them open `/admin/today` (the field home inside the admin app; the
-   old `/tech` address redirects there) and add it to their home screen from
-   that page (the install hint shows on first visit). Push notifications are
-   opt-in from the app once logged in.
+3. Install the **Waves Admin** iPhone app on their company/work iPhone
+   (see **Phone app setup** below) and have them sign in to `/admin/today`.
+   Push notifications and location are enabled during first launch.
+
+### Phone app setup (Day-1 onboarding)
+
+Phone installation is a Day-1 onboarding step handled here — `/admin/today`
+does not show an in-app Safari "Add to Home Screen" banner (owner
+2026-12-19), so new hires are not steered into a browser shortcut instead
+of the native app.
+
+1. **Primary (company/work iPhone — required for Tap to Pay, alerts, and
+   GPS):** Install the native **Waves Admin** iOS app (`ios/WavesPay/README.md`):
+   - Register the iPhone UDID under Apple Developer team `BMNXJ4Q89M` (or
+     invite the hire through TestFlight once distribution is live).
+   - Install **Waves Admin** onto the iPhone (Xcode or TestFlight), open it,
+     and allow **Location** and **Notifications** on first launch.
+   - Sign in with their company Google account (or email + password + two-step
+     code); technicians land directly on `/admin/today`.
+2. **Temporary Safari fallback (only before the native app is installed):**
+   - Open `https://portal.wavespestcontrol.com/admin/today` in iOS Safari.
+   - Tap the **Share** button (square with up arrow), choose **Add to Home
+     Screen**, and open the saved icon to sign in once.
+   - Switch to the native **Waves Admin** iPhone app before solo routes so
+     Tap to Pay on iPhone and native push/location alerts work.
 
 ## Tech line (their own Twilio number)
 

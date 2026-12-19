@@ -49,9 +49,25 @@ const EMERGENCY_CONTACTS = Object.freeze({
   emergency911: '911',
   poisonControl: '1-800-222-1222',
   flStateWatch: '1-800-320-0519',
+  nationalResponseCenter: '1-800-424-8802',
+  wavesOffice: '(941) 297-5749',
+  wavesOfficeTel: 'tel:+19412975749',
   fdacsLicense: 'JB351547',
   eyeFlushSource: 'Truck eyewash bottles + fresh-water tank/wash supply (never a chemical mix tank)',
 });
+
+function resolveFieldLeadContact() {
+  const raw = process.env.ADAM_PHONE || process.env.OWNER_PHONE || '';
+  const digits = String(raw).replace(/\D/g, '').slice(-10);
+  if (digits.length !== 10) {
+    return { fieldLeadName: 'Adam', fieldLeadPhone: null, fieldLeadTel: null };
+  }
+  return {
+    fieldLeadName: 'Adam',
+    fieldLeadPhone: `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`,
+    fieldLeadTel: `tel:+1${digits}`,
+  };
+}
 
 const BED_GRANULAR_PRODUCTS = Object.freeze({
   '13-0-13': { name: 'LESCO 13-0-13', ratePer100Sqft: 0.75, capPer100Sqft: 0.75, unit: 'lb', note: '0.75 lb per 100 sq ft of bed area.' },
@@ -535,7 +551,10 @@ async function buildSdsIndex(conn) {
     generatedAt: new Date().toISOString(),
     count: products.length,
     missingSdsCount: products.filter((p) => !p.sdsUrl).length,
-    emergency: EMERGENCY_CONTACTS,
+    emergency: {
+      ...EMERGENCY_CONTACTS,
+      ...resolveFieldLeadContact(),
+    },
     products,
   };
 }

@@ -46,7 +46,8 @@ import { useCustomerCards } from '../../hooks/useCustomerCards';
 import { attachedVisitInvoice, visitInvoiceStatusNote } from './visitInvoice';
 import { describeCardRequestState, describeCardRequestResult, canSendCardRequest } from './cardLinkStatus';
 import { siblingCoverageCopy } from '../../lib/siblingInvoiceCoverage';
-import { directionsHref } from '../../lib/directionsHref';
+import { stopDirectionsHref } from '../../lib/directionsHref';
+import GateNavigationPanel from '../tech/GateNavigationPanel';
 import { customerMessageHref } from './customerMessageHref';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { ScheduleAccessSection } from './ScheduleAccess';
@@ -1094,7 +1095,7 @@ export default function MobileAppointmentDetailSheet({
                 </div>
               </div>
               <a
-                href={directionsHref(service.address, service.gateWaypoint)}
+                href={stopDirectionsHref(service)}
                 target="_blank"
                 rel="noreferrer"
                 aria-label="Open in Maps"
@@ -1103,7 +1104,7 @@ export default function MobileAppointmentDetailSheet({
               >
                 Map
               </a>
-            </div>
+            </div><GateNavigationPanel service={service} />
           </section>
         )}
 

@@ -4,7 +4,6 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { BrowserRouter, Link, MemoryRouter, Route, Routes, useOutletContext } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
-vi.mock('./AddToHomeScreenHint', () => ({ default: () => <p>Install hint</p> }));
 import TechFieldShell from './TechFieldShell';
 import TechNavigationLock from './TechNavigationLock';
 const unmounted = vi.fn();
@@ -61,6 +60,9 @@ it('shows a Today, Tools, More tab row and no header or bottom bar of its own (o
   expect(screen.queryByRole('banner')).not.toBeInTheDocument();
   // The admin shell owns the one <main>.
   expect(screen.queryByRole('main')).not.toBeInTheDocument();
+  // Phone setup lives in the technician onboarding runbook, never as an inline banner on Today (owner 2026-12-19).
+  expect(screen.queryByText(/Install Field Tools/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Add to Home Screen/i)).not.toBeInTheDocument();
 });
 it('holds the tab links while a visit action is in flight and frees them after', () => {
   render(<TechNavigationLock><MemoryRouter initialEntries={['/admin/today/tools']}><Routes>

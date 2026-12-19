@@ -70,6 +70,7 @@ const OPEN_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site'];
 // never started), but marked so the tech knows it needs closing, not finishing.
 const NOT_STARTED = new Set(['pending', 'confirmed']);
 const NOTIFICATION_TYPE = 'tech_open_visit_nudge';
+const FREE_DEDUPE_PREFIX = 'tech_open_visit_free_nudge';
 const MAX_LISTED = 5;
 
 function enabled() {
@@ -340,8 +341,8 @@ function nudgePayload(visits, carryovers) {
   return payload;
 }
 
-function dedupeKeyFor(technicianId, etDate) {
-  return `${NOTIFICATION_TYPE}:${technicianId}:${etDate}`;
+function dedupeKeyFor(technicianId, etDate, prefix = NOTIFICATION_TYPE) {
+  return `${prefix}:${technicianId}:${etDate}`;
 }
 
 // The SMS target, for the owner only. sendSMS writes sms_log + a
@@ -370,13 +371,13 @@ function errTag(err) {
 // column. The row is born read + dismissed: it is the send marker, not a
 // card — GET /api/tech/notifications skips dismissed rows, so the tech home
 // never renders the SMS body (raw link included) as a second notice.
-async function claimToday(technicianId, etDate, message, payload) {
+async function claimToday(technicianId, etDate, message, payload, dedupePrefix = NOTIFICATION_TYPE) {
   const now = new Date();
   const inserted = await db('tech_notifications')
     .insert({
       technician_id: technicianId,
       type: NOTIFICATION_TYPE,
-      dedupe_key: dedupeKeyFor(technicianId, etDate),
+      dedupe_key: dedupeKeyFor(technicianId, etDate, dedupePrefix),
       message,
       payload: JSON.stringify(payload),
       read: true,
@@ -390,13 +391,26 @@ async function claimToday(technicianId, etDate, message, payload) {
 
 // Undo a claim whose send was definitely refused. Best-effort: a failed
 // delete only means no retry today, never a duplicate text.
-async function releaseClaim(technicianId, etDate) {
+async function releaseClaim(technicianId, etDate, dedupePrefix = NOTIFICATION_TYPE) {
   try {
     await db('tech_notifications')
-      .where({ dedupe_key: dedupeKeyFor(technicianId, etDate), type: NOTIFICATION_TYPE })
+      .where({ dedupe_key: dedupeKeyFor(technicianId, etDate, dedupePrefix), type: NOTIFICATION_TYPE })
       .del();
   } catch (err) {
     logger.warn(`[tech-open-visit-nudge] claim release failed for ${technicianId}: ${errTag(err)}`);
+  }
+}
+
+// True when the 6:05 PM free sweep already delivered a banner/card today.
+// Fails closed (true) on DB error so a transient query failure never triggers new paid SMS spend.
+async function hasFreeNudgeToday(technicianId, etDate) {
+  try {
+    const rows = await db('tech_notifications as tn')
+      .where({ 'tn.dedupe_key': dedupeKeyFor(technicianId, etDate, FREE_DEDUPE_PREFIX), 'tn.type': NOTIFICATION_TYPE })
+      .select('tn.id');
+    return Array.isArray(rows) && rows.length > 0;
+  } catch {
+    return true;
   }
 }
 
@@ -459,7 +473,7 @@ async function smsNudge(tech, cell, message, etDate) {
 // becomes a tech-home card, kept until "Got it", then one best-effort push.
 // The card is the durable copy, so a push that reaches no device still
 // leaves the reminder on the tech home.
-async function cardNudge(tech, visits, etDate, carryovers = null) {
+async function cardNudge(tech, visits, etDate, carryovers = null, dedupePrefix = NOTIFICATION_TYPE) {
   const carry = carryovers || [];
   const count = visits.length;
   const carryNoun = allReserviceCarryovers(carry) ? 're-service' : 'visit';
@@ -468,7 +482,7 @@ async function cardNudge(tech, visits, etDate, carryovers = null) {
     : `${carry.length} ${carryNoun}${carry.length === 1 ? '' : 's'} from earlier days still open`;
   try {
     const updated = await db('tech_notifications')
-      .where({ dedupe_key: dedupeKeyFor(tech.id, etDate), type: NOTIFICATION_TYPE })
+      .where({ dedupe_key: dedupeKeyFor(tech.id, etDate, dedupePrefix), type: NOTIFICATION_TYPE })
       .update({
         message: [`${headline}.`, ...bodyLines(visits, carry)].join('\n'),
         payload: JSON.stringify({ headline, ...nudgePayload(visits, carryovers) }),
@@ -479,8 +493,18 @@ async function cardNudge(tech, visits, etDate, carryovers = null) {
     if (!updated) return false;
   } catch (err) {
     logger.error(`[tech-open-visit-nudge] card write failed for ${tech.id}: ${errTag(err)}`);
-    await releaseClaim(tech.id, etDate);
+    await releaseClaim(tech.id, etDate, dedupePrefix);
     return false;
+  }
+  if (dedupePrefix === NOTIFICATION_TYPE) {
+    try {
+      await db('tech_notifications as tn')
+        .where({ 'tn.dedupe_key': dedupeKeyFor(tech.id, etDate, FREE_DEDUPE_PREFIX), 'tn.type': NOTIFICATION_TYPE })
+        .whereNull('tn.dismissed_at')
+        .update({ read: true, dismissed_at: new Date(), updated_at: new Date() });
+    } catch {
+      /* best-effort cleanup of earlier 6:05 PM free card so /tech shows one live card */
+    }
   }
   try {
     const PushService = require('./push-notifications');
@@ -512,7 +536,7 @@ async function readLiveStops(techId, now) {
 // assigned for redistribution) after the sweep read must not be listed or
 // sent. Nothing to nudge gives the slot back. Both today's stops and the
 // carry-over stops are re-read.
-async function deliverNudge(techId, etDate, now, { allowSms = true } = {}) {
+async function deliverNudge(techId, etDate, now, { allowSms = true, dedupePrefix = NOTIFICATION_TYPE } = {}) {
   let live;
   let absent;
   try {
@@ -524,28 +548,30 @@ async function deliverNudge(techId, etDate, now, { allowSms = true } = {}) {
     // One tech's failed re-read must not end the run for the rest, nor keep
     // a claim for a nudge that never went out.
     logger.error(`[tech-open-visit-nudge] send-time re-read failed for ${techId}: ${errTag(err)}`);
-    await releaseClaim(techId, etDate);
+    await releaseClaim(techId, etDate, dedupePrefix);
     return false;
   }
   if (!live || !isAssignable(live.tech) || absent.size > 0) {
     logger.info(`[tech-open-visit-nudge] skip ${techId}: nothing to nudge at send time`);
-    await releaseClaim(techId, etDate);
+    await releaseClaim(techId, etDate, dedupePrefix);
     return false;
   }
   const cell = ownerCell(live.tech);
-  if (!cell) return cardNudge(live.tech, live.visits, etDate, live.carryovers);
+  if (!cell) return cardNudge(live.tech, live.visits, etDate, live.carryovers, dedupePrefix);
   // The banner first; the text only when no device took it. Never both.
-  if (await bannerNudge(live.tech, live.visits, live.carryovers || [], etDate)) return true;
-  if (!allowSms) {
-    await releaseClaim(techId, etDate);
+  if (await bannerNudge(live.tech, live.visits, live.carryovers, etDate)) return true;
+  // $0 spend guard: if allowSms is false OR the 6:05 PM free banner already
+  // delivered today, never fall back to a paid SMS at 7:00 PM.
+  if (!allowSms || await hasFreeNudgeToday(techId, etDate)) {
+    await releaseClaim(techId, etDate, dedupePrefix);
     return false;
   }
   // Paid SMS fallback stays strictly scoped to today's open visits + re-service
   // carryovers ($0 new SMS spend); ordinary stuck carryover visits are surfaced
   // via the free push banner and Action Queue only.
-  const smsCarryovers = (live.carryovers || []).filter((v) => v.isReservice !== false);
+  const smsCarryovers = live.carryovers.filter((v) => v.isReservice !== false);
   if (!live.visits.length && !smsCarryovers.length) {
-    await releaseClaim(techId, etDate);
+    await releaseClaim(techId, etDate, dedupePrefix);
     return false;
   }
   return smsNudge(live.tech, cell, buildMessage(live.visits, smsCarryovers), etDate);
@@ -563,7 +589,7 @@ function mergeGroups(todayGroups, carryGroups) {
   return [...byId.values()];
 }
 
-async function runNudgeSweep({ now = new Date(), allowSms = true, technicianIds = null } = {}) {
+async function runNudgeSweep({ now = new Date(), allowSms = true, technicianIds = null, dedupePrefix = NOTIFICATION_TYPE } = {}) {
   const etDate = etDateString(now);
   const rows = await findOpenVisitsToday(now);
   const carryRows = await findCarryoverVisits(now);
@@ -583,7 +609,7 @@ async function runNudgeSweep({ now = new Date(), allowSms = true, technicianIds 
     const message = buildMessage(visits, carryovers);
     let claimed;
     try {
-      claimed = await claimToday(tech.id, etDate, message, nudgePayload(visits, carryovers));
+      claimed = await claimToday(tech.id, etDate, message, nudgePayload(visits, carryovers), dedupePrefix);
     } catch (err) {
       logger.error(`[tech-open-visit-nudge] claim failed for ${tech.id}: ${errTag(err)}`);
       skipped += 1;
@@ -595,7 +621,7 @@ async function runNudgeSweep({ now = new Date(), allowSms = true, technicianIds 
       continue;
     }
 
-    if (await deliverNudge(tech.id, etDate, now, { allowSms })) sent += 1;
+    if (await deliverNudge(tech.id, etDate, now, { allowSms, dedupePrefix })) sent += 1;
     else skipped += 1;
   }
 
@@ -622,12 +648,13 @@ async function runTechOpenVisitNudge({ now = new Date() } = {}) {
  * is not accepted so the gated 7 PM fallback can still run.
  */
 async function runFreeOpenVisitNudge({ now = new Date(), technicianIds = null } = {}) {
-  return runNudgeSweep({ now, allowSms: false, technicianIds });
+  return runNudgeSweep({ now, allowSms: false, technicianIds, dedupePrefix: FREE_DEDUPE_PREFIX });
 }
 
 module.exports = {
   GATE,
   NOTIFICATION_TYPE,
+  FREE_DEDUPE_PREFIX,
   dedupeKeyFor,
   runTechOpenVisitNudge,
   runFreeOpenVisitNudge,

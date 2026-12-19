@@ -520,6 +520,7 @@ jobs:
             tests/lawn-v13-field-rules-followup.db.test.js \
             tests/lawn-v13-field-rules-round7.db.test.js \
             tests/lawn-v13-field-rules-round9.db.test.js \
+            tests/catalog-use-site-rates-migration.db.test.js \
             tests/lawn-v13-field-rules.db.test.js \
             tests/lawn-v13-final-pass-blindside-catalog.db.test.js \
             tests/lawn-v13-final-pass-limits.db.test.js \

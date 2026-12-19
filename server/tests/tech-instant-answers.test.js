@@ -208,13 +208,15 @@ describe('pickStop', () => {
 });
 
 describe('answer', () => {
-  test('exports the four kinds with labels', () => {
+  test('exports the instant answer kinds with labels', () => {
     expect(INSTANT_ANSWER_KINDS).toEqual({
       next_stop: 'Next stop',
       access_notes: 'Access notes',
       last_treatment: 'Last treatment',
       departure_check: 'Departure check',
       callback_anchor: 'Callback photo check',
+      promises: 'Customer promises',
+      pre_roll: 'Pre-roll check',
     });
   });
 

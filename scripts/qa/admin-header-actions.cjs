@@ -67,7 +67,7 @@ async function main() {
       for (const row of metrics) {
         assert.ok(row.headingWidth > 24 && row.headingHeight > 0, `${width}: ${row.title} title stays visible and is not sized as an icon`);
         assert.ok(Math.abs(row.groupRight - row.primaryRight) < 2, `${width}: ${row.title} primary must align right`);
-        assert.ok(row.styles.every(style => style.height >= 44 && style.font === '14px' && style.transform === 'uppercase' && style.radius === '4px'), JSON.stringify(row));
+        assert.ok(row.styles.every(style => style.height >= 44 && style.font === '14px' && style.transform === 'none' && style.radius === '4px'), JSON.stringify(row));
         if (width < 1024) {
           assert.ok(Math.abs((row.primaryTop + row.primaryBottom) - (row.headingTop + row.headingBottom)) < 2, `${row.title} primary must align with the title center`);
           assert.ok(row.headingRight <= row.primaryLeft, `${row.title} title stays left`);

@@ -55,7 +55,8 @@ import {
   resolveDispatchStaff,
   useDispatchOnlineReplay,
 } from "./dispatchOfflineSupport";
-import { Droplets, Plus, Thermometer, Wind } from "lucide-react";
+import { Plus } from "lucide-react";
+import { ScheduleStatusBar } from "../../components/schedule/ScheduleStatusTicker";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withVisitProducts } from "../../components/schedule/VisitProductCatalog";
@@ -426,9 +427,6 @@ function stripBookingLinkParams(searchParams) {
   return next;
 }
 
-// Board header Spray word colors and sentence-case labels: a rain Hold reads as an alert, a wind check as a caution.
-const SPRAY_STATUS_TONE = { HOLD: "text-alert-fg", "CHECK WIND": "text-amber-700" };
-const SPRAY_STATUS_LABEL = { GO: "Go", HOLD: "Hold", "CHECK WIND": "Check wind", UNKNOWN: "Unknown" };
 const holdRowToReschedule = (row) => ({
   id: row.id, customerId: row.customerId, customerName: row.customerName, serviceType: row.serviceType,
   scheduledDate: row.scheduledDate, windowStart: row.windowStart, windowEnd: row.windowEnd,
@@ -452,39 +450,6 @@ function phoneStopActions({ compactDay, services, date, stopMenuService, technic
   const visit = services.find((row) => row.id === stopMenuService.id && row.customerId === stopMenuService.customerId);
   if (!compactDayStop(visit, date)) return null;
   return { visit, technicians, onProtocol, onEnRoute: isToday(date) ? null : onEnRoute, onRefresh };
-}
-
-function DayWeather({ inlineToday, weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }) {
-  const separator = <span className="text-zinc-300" aria-hidden="true">·</span>;
-  return (
-    <div data-today-weather={inlineToday} className="-mx-4 md:-mx-6 mb-3 md:mb-4 bg-white border-y border-hairline border-zinc-200 px-4 md:px-6 py-2 flex items-center justify-center gap-2 text-14 font-medium text-zinc-700 overflow-x-auto whitespace-nowrap">
-      <span className="u-nums font-medium text-zinc-900">
-        {inlineToday && <Thermometer size={16} aria-hidden />}
-        {weatherTemp == null ? "Weather unavailable" : `${weatherTemp}°F`}
-      </span>
-      {windSpeed != null && <>
-        {separator}
-        <span className="u-nums">{inlineToday && <Wind size={16} aria-hidden />}{windSpeed} mph</span>
-      </>}
-      {rainProbability != null && <>
-        {separator}
-        <span className="u-nums">{inlineToday && <Droplets size={16} aria-hidden />}{rainProbability}% rain</span>
-      </>}
-      {separator}
-      <span className={cn("font-medium", SPRAY_STATUS_TONE[sprayStatus] || "text-zinc-900")}>
-        Spray: {SPRAY_STATUS_LABEL[sprayStatus] || sprayStatus}
-      </span>
-      {zoneRainAlerts.map(([zone, chance]) => (
-        <span key={zone} className="inline-flex items-center gap-2">
-          {separator}
-          <span className={cn("u-nums font-medium", chance >= 50 ? "text-alert-fg" : "text-amber-700")}
-            title={`${zoneLabels?.[zone] || zone}: ${chance}% chance of rain`}>
-            {zoneLabels?.[zone] || zone} {chance}%
-          </span>
-        </span>
-      ))}
-    </div>
-  );
 }
 
 function DispatchDateControls({ phoneDay, inlineToday, date, dateHeader, setDate, activeTab, setActiveTab, viewMode,
@@ -2205,8 +2170,7 @@ export default function DispatchPageV2({
       {/* Board tab content */}
       {onDayBoard && (
         <div className="flex flex-col">
-          <DayWeather inlineToday={inlineToday} weatherTemp={weatherTemp} windSpeed={windSpeed} rainProbability={rainProbability}
-            sprayStatus={sprayStatus} zoneRainAlerts={zoneRainAlerts} zoneLabels={zoneLabels} />
+          <ScheduleStatusBar hidden={isMobile} weather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }} />
           {/* GATE_VISIT_HOLD: held visits drop below route stops on mobile so they do not push today's next stop down. */}
           <div className="order-last mt-3 md:order-none md:mt-0">
             <OnHoldStrip enabled={verifiedRole === "admin" && safeData.visitHold === true} refreshKey={scheduleRefreshKey}
@@ -2267,6 +2231,7 @@ export default function DispatchPageV2({
           <div>
             <MobileDispatchList
               mode="day" date={date} compactDay={compactDay} inlineVisit={routeLayout.inlineVisit} bookingHours={safeData.bookingHours || null}
+              dayWeather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }}
               outlet={outlet} place={place} dayReady={dayReady} offlineSnapshotAt={offlineSnapshotAt}
               onReschedule={setRescheduleService}
               canAssign={verifiedRole === "admin"}
