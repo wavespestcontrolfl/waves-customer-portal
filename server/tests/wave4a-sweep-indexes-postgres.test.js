@@ -17,10 +17,10 @@
 const { randomUUID } = require('crypto');
 const knexLib = require('knex');
 
-const DB_URL = process.env.DATABASE_URL;
+const SKIP = !process.env.DATABASE_URL;
 const RUN = `wave4a-${randomUUID().slice(0, 8)}`;
 
-const describePg = DB_URL ? describe : describe.skip;
+const describePg = SKIP ? describe.skip : describe;
 
 describePg('Wave 4A Postgres sweep indexes & query rewrites', () => {
   let pg;
@@ -28,9 +28,6 @@ describePg('Wave 4A Postgres sweep indexes & query rewrites', () => {
   let episodes;
   let siteOne;
 
-  const createdCustomerIds = [];
-  const createdCallIds = [];
-  const createdRescueIds = [];
   const createdEmailIds = [];
 
   async function indexInfo(name) {
@@ -67,7 +64,13 @@ describePg('Wave 4A Postgres sweep indexes & query rewrites', () => {
   }
 
   beforeAll(async () => {
-    pg = knexLib({ client: 'pg', connection: DB_URL, pool: { min: 1, max: 4 } });
+    const connection = process.env.DATABASE_URL;
+    const url = new URL(connection);
+    const localCI = ['localhost', '127.0.0.1'].includes(url.hostname);
+    const ownedQA = process.env.WAVES_LOCAL_DEV === '1'
+      && url.pathname === `/waves_qa_${String(process.env.WAVES_WORKTREE_ID || '').replaceAll('-', '')}`;
+    if (!localCI && !ownedQA) throw new Error("Use disposable CI or this worktree's private QA database");
+    pg = knexLib({ client: 'pg', connection, pool: { min: 1, max: 4 } });
     migration = require('../models/migrations/20261219060000_wave4a_notif_prefix_and_siteone_email_indexes');
     episodes = require('../services/admin-alert-episodes');
     siteOne = require('../services/purchase-receipts/siteone-invoices');
@@ -78,9 +81,6 @@ describePg('Wave 4A Postgres sweep indexes & query rewrites', () => {
     if (!pg) return;
     await pg('notifications').whereRaw("starts_with(metadata->>'dedupeKey', ?)", [RUN]).del().catch(() => {});
     if (createdEmailIds.length) await pg('emails').whereIn('id', createdEmailIds).del().catch(() => {});
-    if (createdRescueIds.length) await pg('email_bounce_rescues').whereIn('id', createdRescueIds).del().catch(() => {});
-    if (createdCallIds.length) await pg('call_log').whereIn('id', createdCallIds).del().catch(() => {});
-    if (createdCustomerIds.length) await pg('customers').whereIn('id', createdCustomerIds).del().catch(() => {});
     await pg.destroy();
   });
 
@@ -236,59 +236,72 @@ describePg('Wave 4A Postgres sweep indexes & query rewrites', () => {
     const baseUpdatedAt = new Date('2026-12-15T12:00:00Z');
     const laterAt = new Date('2026-12-16T12:00:00Z');
     const olderAt = new Date('2026-12-14T12:00:00Z');
+    const ROLLBACK_DONE = Symbol('rollback_done');
 
-    async function seedCase({ tag, custPhone, callFrom, callTo, processedAt = laterAt, transcript = 'My email is fixed@example.com', source = 'twilio' }) {
-      const custId = randomUUID();
-      const email = `${RUN}-${tag}@example.com`;
-      createdCustomerIds.push(custId);
-      await pg('customers').insert({
-        id: custId, first_name: 'Wave4A', last_name: tag, email, phone: custPhone,
-      });
-      const [rescueRow] = await pg('email_bounce_rescues').insert({
-        bounced_email: email, customer_id: custId, status: 'no_candidate',
-        evidence: JSON.stringify({}), updated_at: baseUpdatedAt,
-      }).returning(['id', 'bounced_email']);
-      createdRescueIds.push(rescueRow.id);
-      if (callFrom !== undefined || callTo !== undefined) {
-        const callId = randomUUID();
-        createdCallIds.push(callId);
-        await pg('call_log').insert({
-          id: callId, customer_id: custId, direction: 'inbound',
-          from_phone: callFrom ?? '+19415550000', to_phone: callTo ?? '+19412975749',
-          transcription: transcript, processed_at: processedAt, source,
-        });
-      }
-      return { email, rescueId: rescueRow.id };
-    }
-
-    const fromMatch = await seedCase({ tag: 'from', custPhone: '+19415551101', callFrom: '+19415551101', callTo: '+19412975749' });
-    const toMatch = await seedCase({ tag: 'to', custPhone: '+19415551102', callFrom: '+19412975749', callTo: '+19415551102' });
-    // Same 10 digits, different formatting -> MUST NOT match (exact equality preserved).
-    await seedCase({ tag: 'fmt', custPhone: '+19415551103', callFrom: '(941) 555-1103', callTo: '+19412975749' });
-    // Empty phone -> ignored when call does not mention email or does not match.
-    await seedCase({ tag: 'emptyp', custPhone: '', callFrom: '', callTo: '+19412975749', transcript: 'No mention here' });
-    // Older call -> ignored.
-    await seedCase({ tag: 'old', custPhone: '+19415551105', callFrom: '+19415551105', callTo: '+19412975749', processedAt: olderAt });
-    // Sandbox call -> ignored.
-    await seedCase({ tag: 'sandbox', custPhone: '+19415551106', callFrom: '+19415551106', callTo: '+19412975749', source: 'voice_relay_sandbox' });
-
-    // Run real production relookAfterNewCalls against live Postgres, capturing
-    // its emitted SELECT SQL so EXPLAIN tests the real query (never a copy).
     const prevSelfFix = process.env.GATE_CALL_BOUNCE_SELF_FIX;
     const prevRescue = process.env.EMAIL_BOUNCE_TRANSCRIPT_RESCUE;
     process.env.GATE_CALL_BOUNCE_SELF_FIX = 'true';
     delete process.env.EMAIL_BOUNCE_TRANSCRIPT_RESCUE;
+
     const captured = [];
     const onQuery = (q) => {
       if (q.sql && q.sql.includes('email_bounce_rescues') && q.sql.includes('call_log')) captured.push(q);
     };
-    pg.on('query', onQuery);
     const rescueFn = jest.fn(async () => ({ status: 'no_candidate' }));
+    let fromMatch;
+    let toMatch;
+    let plan = '';
+
+    // Run seed + real production relookAfterNewCalls + EXPLAIN inside a single
+    // rolled-back transaction so zero writes ever commit or touch unrelated rows.
+    pg.on('query', onQuery);
     try {
-      await jest.isolateModulesAsync(async () => {
-        jest.doMock('../models/db', () => pg);
-        const rescue = require('../services/email-bounce-rescue');
-        await rescue.relookAfterNewCalls({ limit: 50, rescueFn });
+      await pg.transaction(async (trx) => {
+        async function seedCase({ tag, custPhone, callFrom, callTo, processedAt = laterAt, transcript = 'My email is fixed@example.com', source = 'twilio' }) {
+          const custId = randomUUID();
+          const email = `${RUN}-${tag}@example.com`;
+          await trx('customers').insert({
+            id: custId, first_name: 'Wave4A', last_name: tag, email, phone: custPhone,
+          });
+          const [rescueRow] = await trx('email_bounce_rescues').insert({
+            bounced_email: email, customer_id: custId, status: 'no_candidate',
+            evidence: JSON.stringify({}), updated_at: baseUpdatedAt,
+          }).returning(['id', 'bounced_email']);
+          if (callFrom !== undefined || callTo !== undefined) {
+            await trx('call_log').insert({
+              id: randomUUID(), customer_id: custId, direction: 'inbound',
+              from_phone: callFrom ?? '+19415550000', to_phone: callTo ?? '+19412975749',
+              transcription: transcript, processed_at: processedAt, source,
+            });
+          }
+          return { email, rescueId: rescueRow.id };
+        }
+
+        // Remove any pre-existing fixtures inside this rolled-back transaction
+        // so the sweep only examines our seeded cases.
+        await trx('email_bounce_rescues').del();
+
+        fromMatch = await seedCase({ tag: 'from', custPhone: '+19415551101', callFrom: '+19415551101', callTo: '+19412975749' });
+        toMatch = await seedCase({ tag: 'to', custPhone: '+19415551102', callFrom: '+19412975749', callTo: '+19415551102' });
+        // Same 10 digits, different formatting -> MUST NOT match (exact equality preserved).
+        await seedCase({ tag: 'fmt', custPhone: '+19415551103', callFrom: '(941) 555-1103', callTo: '+19412975749' });
+        // Empty phone -> ignored when call does not mention email or does not match.
+        await seedCase({ tag: 'emptyp', custPhone: '', callFrom: '', callTo: '+19412975749', transcript: 'No mention here' });
+        // Older call -> ignored.
+        await seedCase({ tag: 'old', custPhone: '+19415551105', callFrom: '+19415551105', callTo: '+19412975749', processedAt: olderAt });
+        // Sandbox call -> ignored.
+        await seedCase({ tag: 'sandbox', custPhone: '+19415551106', callFrom: '+19415551106', callTo: '+19412975749', source: 'voice_relay_sandbox' });
+
+        await jest.isolateModulesAsync(async () => {
+          jest.doMock('../models/db', () => trx);
+          const rescue = require('../services/email-bounce-rescue');
+          await rescue.relookAfterNewCalls({ limit: 50, rescueFn });
+        });
+
+        expect(captured.length).toBeGreaterThanOrEqual(1);
+        throw ROLLBACK_DONE;
+      }).catch((err) => {
+        if (err !== ROLLBACK_DONE) throw err;
       });
     } finally {
       pg.off('query', onQuery);
@@ -298,15 +311,11 @@ describePg('Wave 4A Postgres sweep indexes & query rewrites', () => {
       else process.env.EMAIL_BOUNCE_TRANSCRIPT_RESCUE = prevRescue;
     }
 
-    const matchedThisRun = rescueFn.mock.calls
-      .map(([email]) => email)
-      .filter((email) => String(email).startsWith(`${RUN}-`));
+    const matchedThisRun = rescueFn.mock.calls.map(([email]) => email);
     expect(matchedThisRun.sort()).toEqual([fromMatch.email, toMatch.email].sort());
-
-    expect(captured.length).toBeGreaterThanOrEqual(1);
     let idx = 0;
     const nativeSql = captured[0].sql.replace(/\?/g, () => `$${++idx}`);
-    const plan = await explainNative(nativeSql, captured[0].bindings);
+    plan = await explainNative(nativeSql, captured[0].bindings);
     expect(plan).toContain('call_log_from_phone_last10_index');
     expect(plan).toContain('call_log_to_phone_last10_index');
   });
