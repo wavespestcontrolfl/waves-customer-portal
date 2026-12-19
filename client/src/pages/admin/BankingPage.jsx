@@ -1,3 +1,4 @@
+import { CompactStatSummary, CompactStatItem } from "../../components/admin/CompactStatSummary";
 import {
   Button,
   buttonStyles,
@@ -782,34 +783,26 @@ function CashFlowTab() {
         </div>
       )}
       {!loading && !loadError && (
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(4, 1fr)",
-            gap: 10,
-          }}
-        >
-          <SummaryCard
+        <CompactStatSummary columns={4}>
+          <CompactStatItem
             label="Revenue In"
             value={data ? fmtM(totalIn) : "—"}
-            color={"#18181B"}
           />{" "}
-          <SummaryCard
+          <CompactStatItem
             label="Expenses + Fees"
             value={data ? fmtM(totalOut) : "—"}
-            color={"#18181B"}
           />{" "}
-          <SummaryCard
+          <CompactStatItem
             label="Operating Net"
             value={data ? fmtM(net) : "—"}
-            color={net >= 0 ? "#18181B" : "#C8312F"}
+            tone={net >= 0 ? "neutral" : "alert"}
           />{" "}
-          <SummaryCard
+          <CompactStatItem
             label="Stripe Fees"
             value={data ? fmtM(summary.stripe_fees) : "—"}
-            color={"#52525B"}
+            tone="muted"
           />{" "}
-        </div>
+        </CompactStatSummary>
       )}
     </div>
   );
@@ -841,35 +834,6 @@ function CashFlowTooltip({ active, payload, label }) {
           {fmtM(p.value)} {p.name}
         </div>
       ))}
-    </Card>
-  );
-}
-function SummaryCard({ label, value, color }) {
-  const isMobile = useIsMobile(640);
-  return (
-    <Card
-      style={{
-        padding: isMobile ? "12px 10px" : "16px 20px",
-      }}
-    >
-      <div
-        style={{
-          color: "#71717A",
-          fontSize: 14,
-          marginBottom: 6,
-        }}
-      >
-        {label}
-      </div>{" "}
-      <div className="u-nums"
-        style={{
-          fontSize: 22,
-          fontWeight: 500,
-          color: color || "#09090B",
-        }}
-      >
-        {value}
-      </div>{" "}
     </Card>
   );
 }
@@ -2231,122 +2195,20 @@ export default function BankingPage() {
       </div>
       <CashTodayCard balance={balance} balanceError={balanceError} refreshKey={cashRefresh} />
       {/* Secondary metrics */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(3, 1fr)",
-          gap: 10,
-          marginBottom: 28,
-        }}
-      >
-        <Card
-          style={{
-            padding: isMobile ? "14px 12px" : "16px 20px",
-          }}
-        >
-          <div
-            style={{
-              color: "var(--text-tertiary, #71717A)",
-              fontSize: 14,
-              marginBottom: 6,
-            }}
-          >
-            Pending
-          </div>{" "}
-          <div className="u-nums"
-            style={{
-              fontSize: 22,
-              fontWeight: 500,
-              color: "var(--text-secondary, #52525B)",
-            }}
-          >
-            {!balance || balanceError ? "—" : fmtM(pending)}
-          </div>{" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-tertiary, #71717A)",
-              marginTop: 4,
-            }}
-          >
-            Processing
-          </div>{" "}
-        </Card>{" "}
-        <Card
-          style={{
-            padding: isMobile ? "14px 12px" : "16px 20px",
-          }}
-        >
-          <div
-            style={{
-              color: "var(--text-tertiary, #71717A)",
-              fontSize: 14,
-              marginBottom: 6,
-            }}
-          >
-            Next Payout
-          </div>{" "}
-          <div className="u-nums"
-            style={{
-              fontSize: 22,
-              fontWeight: 500,
-              color: cashInk,
-            }}
-          >
-            {!balance || balanceError
-              ? "—"
-              : fmtM(balance?.next_payout?.amount)}
-          </div>{" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-tertiary, #71717A)",
-              marginTop: 4,
-            }}
-          >
-            {balanceError
-              ? "Unavailable"
-              : balance?.next_payout?.arrival_date
-                ? fmtDay(balance.next_payout.arrival_date)
-                : "No payout scheduled"}
-          </div>{" "}
-        </Card>{" "}
-        <Card
-          style={{
-            padding: isMobile ? "14px 12px" : "16px 20px",
-          }}
-        >
-          <div
-            style={{
-              color: "var(--text-tertiary, #71717A)",
-              fontSize: 14,
-              marginBottom: 6,
-            }}
-          >
-            MTD Deposited
-          </div>{" "}
-          <div className="u-nums"
-            style={{
-              fontSize: 22,
-              fontWeight: 500,
-              color: cashInk,
-            }}
-          >
-            {!stats || statsError ? "—" : fmtM(stats?.mtd_deposited)}
-          </div>{" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-tertiary, #71717A)",
-              marginTop: 4,
-            }}
-          >
-            {statsError
-              ? "Unavailable"
-              : `${stats?.payout_count ?? 0} payout${(stats?.payout_count ?? 0) !== 1 ? "s" : ""} this month`}
-          </div>{" "}
-        </Card>{" "}
-      </div>
+      <CompactStatSummary columns={3} className="mb-7" items={[
+        { label: "Pending", value: !balance || balanceError ? "—" : fmtM(pending), sub: "Processing", tone: "muted" },
+        {
+          label: "Next Payout",
+          value: !balance || balanceError ? "—" : fmtM(balance?.next_payout?.amount),
+          sub: balanceError ? "Unavailable" : balance?.next_payout?.arrival_date
+            ? fmtDay(balance.next_payout.arrival_date) : "No payout scheduled",
+        },
+        {
+          label: "MTD Deposited",
+          value: !stats || statsError ? "—" : fmtM(stats?.mtd_deposited),
+          sub: statsError ? "Unavailable" : `${stats?.payout_count ?? 0} payout${(stats?.payout_count ?? 0) !== 1 ? "s" : ""} this month`,
+        },
+      ]} />
       {statsError && (
         <ActionFeedback error onRetry={loadStats} className="mb-4">
           Could not load deposit totals.

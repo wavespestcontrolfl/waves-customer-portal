@@ -366,7 +366,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                       setRelink(null);
                     })}
                   >
-                    {[cust.first_name, cust.last_name].filter(Boolean).join(" ") || cust.id}
+                    {[cust.firstName || cust.first_name, cust.lastName || cust.last_name].filter(Boolean).join(" ") || cust.id}
                   </Button>
                 ), { style: { flexBasis: "100%" } })}
                 {view.links.customer_id && (

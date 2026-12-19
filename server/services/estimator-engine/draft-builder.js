@@ -37,6 +37,41 @@ const { LOOKUP_PALM_REVIEW_REASON } = require('./lookup-palm-review');
 const { FALLBACK_SQFT_SOURCES, SQFT_SOURCES, _private: { pricingSafePropertyType } } = require('./source-arbitration');
 const { validateEstimateDeliveryOptions } = require('../estimate-delivery-options');
 const { callAutoSendShadowVerdict } = require('./call-auto-send-shadow');
+const { isNanpTollFreeNumber } = require('../../utils/phone');
+const { AI_CALLER_REVIEW_WARNING, cleanRelayedPhone } = require('../call-ai-caller');
+const AI_CALLER_DRAFT_FALLBACK_NAME = 'AI assistant call (see transcript)';
+
+function pushContactPhoneLaneReason(reasons, intent, context) {
+  if (context?.aiCallerRelay?.detected) {
+    reasons.push(AI_CALLER_REVIEW_WARNING);
+    return;
+  }
+  const composerLast10 = phoneLookupValues(intent.customer_phone).last10;
+  const verifiedLast10 = phoneLookupValues(context?.phone).last10;
+  if (composerLast10 && verifiedLast10 && composerLast10 !== verifiedLast10) {
+    reasons.push(`composer proposed a different contact number (${intent.customer_phone}) than the verified caller ID — the draft keeps the caller ID; edit the phone before send if the customer asked for the other number`);
+  }
+}
+
+function resolveDraftCustomerName(intent, context) {
+  if (context?.aiCallerRelay?.detected) {
+    const leadName = context.leadIsForThisCall
+      ? [context?.lead?.first_name, context?.lead?.last_name].filter(Boolean).join(' ').trim()
+      : '';
+    return context.aiCallerRelay.homeowner?.full_name || leadName || AI_CALLER_DRAFT_FALLBACK_NAME;
+  }
+  return intent.customer_name || 'Unknown caller';
+}
+
+function resolveDraftCustomerEmail(context) {
+  return (context?.leadIsForThisCall && context?.lead?.email)
+    || (!context?.aiCallerRelay?.detected && !context?.customerPhoneAmbiguous && context?.customer?.email)
+    || null;
+}
+
+function resolveDraftCustomerId(context) {
+  return context?.aiCallerRelay?.detected ? null : (trustedLinkedCustomer(context)?.id || null);
+}
 const { PRICING_BASIS: UNIT_BAND_PRICING_BASIS } = require('../pricing-engine/unit-band-pricing');
 const { sameStreetAddress } = require('./address-compare');
 const { scopeUnresolvedVerdict, businessReviewReasons } = require('./business-scope-engine');
@@ -1016,11 +1051,7 @@ function classifyLane({ intent, propertyFacts, engineResult, engineInput = null,
   // the caller may have asked for another contact — but model-extracted text
   // must never silently become the send target for a bearer link, so the
   // divergence parks the draft for a deliberate operator edit instead.
-  const composerLast10 = phoneLookupValues(intent.customer_phone).last10;
-  const verifiedLast10 = phoneLookupValues(context?.phone).last10;
-  if (composerLast10 && verifiedLast10 && composerLast10 !== verifiedLast10) {
-    reasons.push(`composer proposed a different contact number (${intent.customer_phone}) than the verified caller ID — the draft keeps the caller ID; edit the phone before send if the customer asked for the other number`);
-  }
+  pushContactPhoneLaneReason(reasons, intent, context);
   if (intent.confidence !== 'high') reasons.push(`composer confidence ${intent.confidence}`);
   if ((intent.uncertainties || []).length) reasons.push(`open questions: ${intent.uncertainties.join(' | ')}`);
   if ((intent.evidence || []).length < Object.keys(intent.services || {}).length) {
@@ -1178,7 +1209,12 @@ function showsOneTimeChoice({ context, totals, engineInputs, engineResult }) {
 }
 
 function resolveDraftCustomerPhone(intent, context) {
-  const validPhone = (v) => String(v || '').replace(/\D/g, '').length >= 10;
+  const validPhone = (v) => String(v || '').replace(/\D/g, '').length >= 10 && !isNanpTollFreeNumber(v);
+  if (context?.aiCallerRelay?.detected) {
+    return cleanRelayedPhone(context.aiCallerRelay.homeowner?.phone)
+      || (context.leadIsForThisCall ? cleanRelayedPhone(context.lead?.phone) : null)
+      || null;
+  }
   return (validPhone(context?.phone) ? context.phone : null)
     || (validPhone(intent?.customer_phone) ? intent.customer_phone : null)
     || null;
@@ -1677,7 +1713,7 @@ async function createDraftEstimate({ intent, engineInput, engineResult, totals, 
         },
       }),
       address: intent.address,
-      customer_name: intent.customer_name || 'Unknown caller',
+      customer_name: resolveDraftCustomerName(intent, context),
       customer_phone: customerPhone,
       // NEVER the composer's verbatim email: the call processor QUARANTINES
       // ambiguous dictated addresses (demotes them from extracted.email
@@ -1685,13 +1721,11 @@ async function createDraftEstimate({ intent, engineInput, engineResult, totals, 
       // audit copy in ai_extraction_enriched — persisting it verbatim would
       // put a misheard address on a sendable draft. Only post-quarantine
       // sources are trusted: this call's lead, then the unambiguous profile.
-      customer_email: (context?.leadIsForThisCall && context?.lead?.email)
-        || (!context?.customerPhoneAmbiguous && context?.customer?.email)
-        || null,
+      customer_email: resolveDraftCustomerEmail(context),
       // A confident profile match rides the draft — snapshot revalidation
       // (reconcileFrozenMembershipSnapshot) returns early without it, and
-      // downstream accept/convert links need it. Ambiguous matches stay null.
-      customer_id: trustedLinkedCustomer(context)?.id || null,
+      // downstream accept/convert links need it. Ambiguous and AI-relay calls stay null.
+      customer_id: resolveDraftCustomerId(context),
       monthly_total: totals.monthly,
       annual_total: totals.annual,
       onetime_total: totals.oneTime,
@@ -1773,5 +1807,5 @@ module.exports = {
   isCommercialRelationshipRed,
   conflictingOpenEstimate,
   resolveDraftCustomerPhone,
-  _private: { buildDraftNotes, lineRequiresReview, verifyEvidenceQuotes, conflictingOpenEstimate, compsSearchTerm, SERVICE_COMPS_ALIASES, lookupFeatureModifiers, resolveDraftCustomerPhone, dedupePhonesForContext },
+  _private: { buildDraftNotes, lineRequiresReview, verifyEvidenceQuotes, conflictingOpenEstimate, compsSearchTerm, SERVICE_COMPS_ALIASES, lookupFeatureModifiers, resolveDraftCustomerPhone, resolveDraftCustomerName, resolveDraftCustomerEmail, resolveDraftCustomerId, dedupePhonesForContext },
 };

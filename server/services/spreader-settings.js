@@ -48,11 +48,23 @@ function numberText(row) {
   return `Spreader: ${brand} #${settingText(row.setting)}, ${basisLabel(row.basis).toLowerCase()}. Weigh test at first use.`;
 }
 
+function bagWeightForProduct(productName, fallbackLb = 50) {
+  const key = norm(productName);
+  if (key && config.bagWeightsLb) {
+    for (const [match, lb] of Object.entries(config.bagWeightsLb)) {
+      if (key.includes(norm(match)) && Number(lb) > 0) return Number(lb);
+    }
+  }
+  if (fallbackLb === null) return null;
+  return Number(fallbackLb) > 0 ? Number(fallbackLb) : 50;
+}
+
 const formatCatalogRow = (row) => ({
   productMatch: row.productMatch, lbPer1000: row.lbPer1000, setting: row.setting, settingLabel: `#${settingText(row.setting)}`,
   basis: row.basis, basisLabel: basisLabel(row.basis), bagSetting: row.bagSetting ?? null, source: row.source || null,
   note: row.note || null, spreaderModel: row.spreaderModel || config.spreaderModel || null,
   swathFt: row.swathFt ?? config.swathFt ?? null, testedBy: row.testedBy || null,
+  bagWeightLb: bagWeightForProduct(row.productMatch),
 });
 
 function spreaderCatalog() {
@@ -60,8 +72,8 @@ function spreaderCatalog() {
     spreader: config.spreader, spreaderModel: config.spreaderModel || null, swathFt: config.swathFt ?? null,
     firstUseRule: config.firstUseRule || DEFAULT_FIRST_USE_RULE, handheldRule: config.handheldRule || null,
     rows: (config.rows || []).map(formatCatalogRow),
-    weighTestOnly: (config.weighTestOnly || []).map(({ productMatch, reason }) => ({ productMatch, reason })),
-    noNumber: (config.noNumber || []).map(({ productMatch, reason }) => ({ productMatch, reason })),
+    weighTestOnly: (config.weighTestOnly || []).map(({ productMatch, reason }) => ({ productMatch, reason, bagWeightLb: bagWeightForProduct(productMatch) })),
+    noNumber: (config.noNumber || []).map(({ productMatch, reason }) => ({ productMatch, reason, bagWeightLb: bagWeightForProduct(productMatch) })),
   };
 }
 
@@ -140,6 +152,7 @@ module.exports = {
   spreaderForMixRow,
   spreaderInfoForProduct,
   spreaderCatalog,
+  bagWeightForProduct,
   basisLabel,
   lineLbRate,
   lineLbPer1000,

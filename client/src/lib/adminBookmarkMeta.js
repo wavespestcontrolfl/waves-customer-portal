@@ -9,7 +9,7 @@
  * customer document).
  *
  * Off /admin/* this module must stay hands-off: /tech installs its own
- * manifest + "Field Tools" title, and customer token pages (reports,
+ * manifest + "Waves Admin" title, and customer token pages (reports,
  * outlines) set their own document.title. Leaving /admin therefore
  * RESTORES the snapshot taken when admin meta was applied — never a
  * hardcoded rewrite of whatever the destination route owns.
@@ -33,14 +33,13 @@ export const ADMIN_BOOKMARK_META = {
   themeColor: "#18181B",
 };
 
-// The technician field workspace inside the admin shell keeps the FIELD PWA
-// identity (its own manifest, name and colors): an "Install Field Tools"
-// from /admin/today must install the field app, not the admin app.
+// The technician field workspace inside the admin shell keeps the field
+// manifest identity while using the unified "Waves Admin" name (owner 2026-12-19).
 export const FIELD_BOOKMARK_META = {
   manifest: "/manifest.tech.json",
-  appTitle: "Field Tools",
-  description: "Waves field technician tools — route, estimates, and protocols.",
-  documentTitle: "Waves Tech",
+  appTitle: "Waves Admin",
+  description: "Waves Pest Control admin and field workspace — route, estimates, and protocols.",
+  documentTitle: "Waves Admin",
   themeColor: "#18181B",
 };
 

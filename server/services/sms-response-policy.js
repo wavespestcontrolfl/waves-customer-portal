@@ -13,6 +13,24 @@ const HUMAN_REPLY_TYPES = Object.freeze([
 ]);
 const DRAFT_REPLY_TYPES = Object.freeze(['ai_approved', 'ai_revised']);
 
+// Owner ruling 2026-12-19: portal confirmation texts sent when staff reschedules,
+// cancels, places a recurring visit, or sends an estimate clear an unanswered
+// inbound text (within 72h). Timer/route texts (reminders, en-route, receipts,
+// review asks, rain-out moves) never clear an unanswered customer question.
+const STAFF_ACTION_CONFIRMATION_SMS_TYPES = Object.freeze([
+  'appointment_rescheduled',
+  'reschedule_series_confirmation',
+  'appointment_recurring_placement_confirmed',
+  'service_cancellation_confirmation',
+  'service_cancellation_scoped_confirmation',
+  'service_cancellation_end_of_term_confirmation',
+  'estimate_sent',
+  'estimate_updated',
+  'estimate_sent_move',
+  'estimate_sent_yard_finding',
+  'estimate_sent_yard_finding_photo',
+]);
+
 const NON_ACTIONABLE_INBOUND_TYPES = Object.freeze([
   'opt_out',
   'opt_in',
@@ -304,23 +322,40 @@ function inboundNeedsResponse(message) {
   return flags.hasMedia || (!flags.courtesyOnly && !flags.spamEnforced);
 }
 
+function hasStaffActionConfirmation(metadata, legacyMetadata, auditMetadata) {
+  for (const raw of [metadata, legacyMetadata, auditMetadata]) {
+    const obj = jsonObject(raw);
+    if (obj.staff_action_confirmation === true || obj.staff_action_confirmation === 'true') return true;
+  }
+  return false;
+}
+
 function outboundIsAnswer({
   direction,
   messageType,
   status,
   isClickFollowup = false,
   replyToMessageId = null,
+  allowStaffConfirmations = false,
+  metadata = null,
+  legacyMetadata = null,
+  auditMetadata = null,
 } = {}) {
-  return direction === 'outbound'
-    && HUMAN_REPLY_TYPES.includes(messageType)
-    && ['queued', 'sent', 'delivered'].includes(status)
-    && !isClickFollowup
-    && (!DRAFT_REPLY_TYPES.includes(messageType) || Boolean(replyToMessageId));
+  if (direction !== 'outbound') return false;
+  if (!['queued', 'sent', 'delivered'].includes(status)) return false;
+  if (HUMAN_REPLY_TYPES.includes(messageType)) {
+    return !isClickFollowup && (!DRAFT_REPLY_TYPES.includes(messageType) || Boolean(replyToMessageId));
+  }
+  if (allowStaffConfirmations && STAFF_ACTION_CONFIRMATION_SMS_TYPES.includes(messageType)) {
+    return hasStaffActionConfirmation(metadata, legacyMetadata, auditMetadata);
+  }
+  return false;
 }
 
 module.exports = {
   HUMAN_REPLY_TYPES,
   DRAFT_REPLY_TYPES,
+  STAFF_ACTION_CONFIRMATION_SMS_TYPES,
   NON_ACTIONABLE_INBOUND_TYPES,
   phoneIdentitySql,
   canonicalSmsFallbackAddressSql,

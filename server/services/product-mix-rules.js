@@ -123,14 +123,15 @@ function catalogNotes(product) {
 }
 
 // Dry granules for a spreader (formulation granular / G / GR, granular bait, or a granular broadcast). Water-soluble
-// and water-dispersible granules (WSG, WDG, WG, SG, DF, "soluble granule") go in a spray tank and are not in the group.
+// and water-dispersible granules (WSG, WDG, WG, SG, DF, "soluble granule") go in a spray tank unless explicitly marked
+// application_method = 'granular_broadcast' (e.g. LESCO 0-0-62 MOP, The Andersons Humic DG dry spread).
 const SPRAY_GRANULE = /\b(wsg|wdg|wg|sg|df|soluble|dispersible|dry flowable)\b/;
 function isSpreaderGranule(p) {
+  if (lower(p.application_method) === 'granular_broadcast') return true;
   const formulation = lower(p.formulation).trim();
   if (SPRAY_GRANULE.test(formulation)) return false;
   // The catalog's descriptive formulations: "Granular", "Granule", "Spreadable granule", "G", "GR", "granular bait".
   if (/\bgranul/.test(formulation) || /^(g|gr)( bait)?$/.test(formulation)) return true;
-  if (lower(p.application_method) === 'granular_broadcast') return true;
   return !formulation && /\bgranul/.test(lower(p.name)) && !SPRAY_GRANULE.test(lower(p.name));
 }
 

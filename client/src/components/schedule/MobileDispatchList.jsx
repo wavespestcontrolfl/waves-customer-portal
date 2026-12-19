@@ -500,6 +500,41 @@ function StopActionSlider(props) {
   );
 }
 
+function prepaidBadgeTitle(service, open) {
+  if (service.prepaidSeriesContext?.totalCoveredVisits > 1) {
+    return `Visit ${service.prepaidSeriesContext.visitNumber || '?'} of ${service.prepaidSeriesContext.totalVisitsInSeries} on a prepaid plan`;
+  }
+  return open ? 'Prepaid — visit still open' : 'Prepaid';
+}
+
+function AppointmentRowBadges({ service, done, owesCompletion }) {
+  const prepaidVal = service.prepaidAmount ?? service.checkoutPrepaidCredit;
+  const hasPrepaid = prepaidVal != null && Number(prepaidVal) > 0;
+  return (
+    <>
+      {done && <Badge tone="neutral" density="comfortable">Done</Badge>}
+      {!done && service.status === 'on_site' && <Badge tone="strong">On site</Badge>}
+      {!done && service.status === 'en_route' && <Badge tone="neutral">En route</Badge>}
+      {service.tier && <Badge tone="neutral">{service.tier}</Badge>}
+      {owesCompletion?.(service) && <Badge tone="alert">Closeout owed</Badge>}
+      {paidReportNotSent(service) && <Badge tone="warn">Paid, report not sent</Badge>}
+      {hasPrepaid && (
+        done ? (
+          <span
+            className="inline-flex items-center rounded-xs font-bold"
+            style={{ minHeight: 24, padding: '2px 8px', background: '#DCFCE7', color: '#166534', fontSize: 14 }}
+            title={prepaidBadgeTitle(service, false)}
+          >
+            Paid
+          </span>
+        ) : (
+          <Badge tone="neutral" title={prepaidBadgeTitle(service, true)}>Prepaid</Badge>
+        )
+      )}
+    </>
+  );
+}
+
 function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians = [], canAssign = true, onOpenStopMenu, onRefresh }) {
   const name = String(service.customerName || '').trim();
   const customerMissing = !name;
@@ -574,36 +609,7 @@ function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, o
           style={{ WebkitTouchCallout: 'none' }}
         >
           <VisitHeading service={service} displayName={displayName} done={done} compact={compact} inlineVisit={inlineVisit}>
-            {done && <Badge tone="neutral" density="comfortable">Done</Badge>}
-            {service.tier && <Badge tone="neutral">{service.tier}</Badge>}
-            {owesCompletion?.(service) && (
-              // Completed but the closeout (invoice / report / text) is still
-              // owed — tapping the row reopens the completion panel to resume.
-              <Badge tone="alert">Closeout owed</Badge>
-            )}
-            {paidReportNotSent(service) && (
-              // Arrived and paid, report still owed: a same-day payment no
-              // longer closes the visit (GATE_REPORT_AFTER_PAY). Tapping the
-              // row opens the completion, as for any open visit.
-              <Badge tone="warn">Paid, report not sent</Badge>
-            )}
-            {(service.prepaidAmount ?? service.checkoutPrepaidCredit) != null && Number(service.prepaidAmount ?? service.checkoutPrepaidCredit) > 0 && (
-              <span
-                className="inline-flex items-center rounded-xs font-bold"
-                style={{
-                  minHeight: 24,
-                  padding: '2px 8px',
-                  background: '#DCFCE7',
-                  color: '#166534',
-                  fontSize: 14,
-                }}
-                title={service.prepaidSeriesContext?.totalCoveredVisits > 1
-                  ? `Visit ${service.prepaidSeriesContext.visitNumber || '?'} of ${service.prepaidSeriesContext.totalVisitsInSeries} on a prepaid plan`
-                  : 'Prepaid'}
-              >
-                Paid
-              </span>
-            )}
+            <AppointmentRowBadges service={service} done={done} owesCompletion={owesCompletion} />
           </VisitHeading>
           <VisitDetails service={service} compact={compact} inlineVisit={inlineVisit} />
         </button>

@@ -17,6 +17,11 @@ import {
   buttonStyles,
   cn,
 } from "../../components/ui";
+import ChemicalReviewHoldBanner, {
+  chemicalReviewTimelineEvent,
+  isBatchSendSelectableInvoice,
+  isInvoiceChemicalReviewHold,
+} from "../../components/admin/ChemicalReviewHoldBanner";
 // client/src/pages/admin/AdminInvoicesPage.jsx
 //
 // Admin Invoices page — list, search, create, edit, void, refund.
@@ -219,19 +224,35 @@ async function adminUpload(path, formData) {
 // accepts: payer invoices refuse card, credit, plan and Tap to Pay; an
 // invoice on a payer statement refuses manual payment (it is paid on the
 // statement); a "withdrawn to payer" invoice refuses every collection path.
-function invoicePayerActions(inv = {}, canCollect = false) {
-  const withdrawnToPayer = /^payer_billed:/.test(
-    String(inv.scheduled_send_error || ""),
-  );
-  const payerBilled = !!inv.payer_id || withdrawnToPayer;
-  const onPayerStatement = !!inv.payer_statement_id;
+const INITIAL_SEND_STATUSES = new Set(["draft", "scheduled"]);
+const RESEND_STATUSES = new Set(["sent", "viewed", "overdue"]);
+
+function isPayerBilledInvoice(row) {
+  return Boolean(row.payer_id) || /^payer_billed:/.test(String(row.scheduled_send_error || ""));
+}
+
+function invoicePayerActions(inv, canCollect, isAdminUser, cardOnFile) {
+  const row = inv || {};
+  const withdrawnToPayer = /^payer_billed:/.test(String(row.scheduled_send_error || ""));
+  const chemicalReviewHold = isInvoiceChemicalReviewHold(row);
+  const payerBilled = isPayerBilledInvoice(row);
+  const collectAllowed = Boolean(canCollect) && !chemicalReviewHold;
+  const directCollect = collectAllowed && !payerBilled;
+  const sendAllowed = !chemicalReviewHold;
   return {
     payerBilled,
-    tapToPay: canCollect && !payerBilled,
-    applyCredit: canCollect && !payerBilled,
-    paymentPlan: canCollect && !payerBilled,
-    addPayment: canCollect && !onPayerStatement && !withdrawnToPayer,
-    statementLink: canCollect && onPayerStatement && !!inv.payer_id,
+    chemicalReviewHold,
+    sendAllowed,
+    canSendInitial: sendAllowed && INITIAL_SEND_STATUSES.has(row.status),
+    canResend: sendAllowed && RESEND_STATUSES.has(row.status),
+    copyPayLink: collectAllowed,
+    chargeCard: directCollect,
+    chargeSavedCard: Boolean(isAdminUser && cardOnFile && directCollect),
+    tapToPay: directCollect,
+    applyCredit: directCollect,
+    paymentPlan: directCollect,
+    addPayment: collectAllowed && !row.payer_statement_id && !withdrawnToPayer,
+    statementLink: collectAllowed && Boolean(row.payer_statement_id && row.payer_id),
   };
 }
 
@@ -2269,7 +2290,7 @@ function InvoiceList({
   ]);
   const sendableInvoices = receiptMode
     ? invoices.filter((i) => i.status === "paid" && !i.receipt_sent_at)
-    : invoices.filter((i) => invoiceSendableStatuses.has(i.status));
+    : invoices.filter((i) => isBatchSendSelectableInvoice(i, invoiceSendableStatuses));
   const selectAllSendable = () => {
     if (replacementLoadingRef.current) return;
     setSelected(
@@ -2360,42 +2381,30 @@ function InvoiceList({
 
   // Derive display status: overdue when unpaid + past due
   const getDisplayStatus = (inv) => {
-    if (inv.status === "paid")
+    const terminalLabels = {
+      paid: "Paid",
+      prepaid: "Prepaid",
+      void: "Void",
+      processing: "Processing",
+      refunded: "Refunded",
+      canceled: "Canceled",
+      cancelled: "Canceled",
+    };
+    const terminalLabel = terminalLabels[inv.status];
+    if (terminalLabel) {
       return {
-        key: "paid",
-        label: "Paid",
+        key: inv.status === "cancelled" ? "canceled" : inv.status,
+        label: terminalLabel,
         color: "#52525B",
       };
-    if (inv.status === "prepaid")
+    }
+    if (isInvoiceChemicalReviewHold(inv)) {
       return {
-        key: "prepaid",
-        label: "Prepaid",
-        color: "#52525B",
+        key: "chemical_review_hold",
+        label: "Review hold",
+        color: "#C8312F",
       };
-    if (inv.status === "void")
-      return {
-        key: "void",
-        label: "Void",
-        color: "#52525B",
-      };
-    if (inv.status === "processing")
-      return {
-        key: "processing",
-        label: "Processing",
-        color: "#52525B",
-      };
-    if (inv.status === "refunded")
-      return {
-        key: "refunded",
-        label: "Refunded",
-        color: "#52525B",
-      };
-    if (inv.status === "canceled" || inv.status === "cancelled")
-      return {
-        key: "canceled",
-        label: "Canceled",
-        color: "#52525B",
-      };
+    }
     if (inv.status === "scheduled") {
       // A recovered crashed-send claim is parked here with NO send date
       // (delivery unverified — the cron must not retry it). Without its own
@@ -2774,7 +2783,7 @@ function InvoiceList({
                 const anyRowSelectable = g.items.some((row) =>
                   receiptMode
                     ? row.status === "paid" && !row.receipt_sent_at
-                    : invoiceSendableStatuses.has(row.status),
+                    : isBatchSendSelectableInvoice(row, invoiceSendableStatuses),
                 );
                 const lineItems =
                   typeof inv.line_items === "string"
@@ -2782,7 +2791,7 @@ function InvoiceList({
                     : inv.line_items || [];
                 const canSelect = receiptMode
                   ? inv.status === "paid" && !inv.receipt_sent_at
-                  : invoiceSendableStatuses.has(inv.status);
+                  : isBatchSendSelectableInvoice(inv, invoiceSendableStatuses);
                 const isSelected = selected.has(inv.id);
                 const display = getDisplayStatus(inv);
                 const isOpen = expanded === inv.id;
@@ -2794,7 +2803,7 @@ function InvoiceList({
                   inv.status,
                 );
                 const depositApplied = invoiceDepositCreditTotal(lineItems);
-                const payerActions = invoicePayerActions(inv, canCollect);
+                const payerActions = invoicePayerActions(inv, canCollect, isAdminUser, cardOnFile);
                 return (
                   <div
                     key={inv.id}
@@ -2987,7 +2996,7 @@ function InvoiceList({
                             </Badge>
                           )}
                         </div>{" "}
-                        <InvoiceTimeline invoice={inv} />{" "}
+                        <InvoiceTimeline invoice={inv} canCollect={canCollect} isAdmin={isAdminUser} onReleased={load} showToast={showToast} />{" "}
                         {/* Mounted only for the expanded row so attachment fetches stay lazy. */}
                         <InvoiceAttachmentsPanel
                           invoiceId={inv.id}
@@ -3001,8 +3010,7 @@ function InvoiceList({
                             flexWrap: "wrap",
                           }}
                         >
-                          {(inv.status === "draft" ||
-                            inv.status === "scheduled") && (
+                          {payerActions.canSendInitial && (
                             <Button
                               onClick={() => handleSend(inv)}
                               title="Send invoice via SMS + email"
@@ -3044,9 +3052,7 @@ function InvoiceList({
                                 Edit
                               </Button>
                             )}
-                          {(inv.status === "sent" ||
-                            inv.status === "viewed" ||
-                            inv.status === "overdue") && (
+                          {payerActions.canResend && (
                             <Button
                               onClick={() => handleSend(inv)}
                               title="Resend invoice via SMS + email"
@@ -3061,7 +3067,7 @@ function InvoiceList({
                               Resend
                             </Button>
                           )}
-                          {canCollect && (
+                          {payerActions.copyPayLink && (
                             <Button
                               onClick={() => {
                                 navigator.clipboard.writeText(
@@ -3100,10 +3106,7 @@ function InvoiceList({
                           {/* Payer-billed invoices collect from the payer's AP
                               inbox — the saved card belongs to the homeowner,
                               so the charge endpoint rejects them. */}
-                          {isAdminUser &&
-                            canCollect &&
-                            cardOnFile &&
-                            !payerActions.payerBilled && (
+                          {payerActions.chargeSavedCard && (
                               <Button
                                 onClick={() => setCardOnFileInvoice(inv)}
                                 title="Charge the customer's saved card or bank on file — collects now, no send needed"
@@ -3702,7 +3705,10 @@ function InvoiceList({
 // Newest event on top so the current state is the first thing you read.
 function buildInvoiceTimeline(inv) {
   const events = [];
-  if (
+  const chemHoldEvent = chemicalReviewTimelineEvent(inv);
+  if (chemHoldEvent) {
+    events.push(chemHoldEvent);
+  } else if (
     inv.status === "scheduled" &&
     !inv.scheduled_send_at &&
     inv.scheduled_send_error
@@ -3718,8 +3724,7 @@ function buildInvoiceTimeline(inv) {
       color: "#C8312F",
       emphasis: true,
     });
-  }
-  if (inv.status === "scheduled" && inv.scheduled_send_at) {
+  } else if (inv.status === "scheduled" && inv.scheduled_send_at) {
     const attempts = Number(inv.scheduled_send_attempts) || 0;
     const exhausted = attempts >= 5 && inv.scheduled_send_error;
     events.push({
@@ -3777,28 +3782,14 @@ function buildInvoiceTimeline(inv) {
       paypal: "PayPal",
       other: "Other",
     };
-    let method;
+    let method = null;
     if (inv.card_brand) {
-      method = [
-        inv.card_brand,
-        inv.card_last_four ? `•${inv.card_last_four}` : null,
-      ]
-        .filter(Boolean)
-        .join(" ");
-    } else if (inv.payment_method && MANUAL_LABELS[inv.payment_method]) {
-      method = [
-        MANUAL_LABELS[inv.payment_method],
-        inv.payment_reference ? `· ${inv.payment_reference}` : null,
-        inv.payment_recorded_by
-          ? `· logged by ${inv.payment_recorded_by}`
-          : null,
-      ]
-        .filter(Boolean)
-        .join(" ");
+      method = [inv.card_brand, inv.card_last_four ? `•${inv.card_last_four}` : null].filter(Boolean).join(" ");
     } else if (inv.payment_method) {
-      method = inv.payment_method;
-    } else {
-      method = null;
+      const label = MANUAL_LABELS[inv.payment_method];
+      method = label
+        ? [label, inv.payment_reference ? `· ${inv.payment_reference}` : null, inv.payment_recorded_by ? `· logged by ${inv.payment_recorded_by}` : null].filter(Boolean).join(" ")
+        : inv.payment_method;
     }
     events.push({
       kind: "paid",
@@ -3860,11 +3851,13 @@ export function formatTimelineWhen(iso, now = new Date()) {
         year: "numeric",
       });
 }
-function InvoiceTimeline({ invoice }) {
+function InvoiceTimeline({ invoice, canCollect, isAdmin, onReleased, showToast }) {
   const events = buildInvoiceTimeline(invoice);
-  if (events.length === 0) return null;
   return (
-    <div style={{ margin: "4px 0 16px", paddingTop: 12 }} className="border-0 border-t border-solid border-zinc-200">
+    <>
+      <ChemicalReviewHoldBanner invoice={invoice} canCollect={canCollect} isAdmin={isAdmin} onReleased={onReleased} showToast={showToast} />
+      {events.length > 0 && (
+        <div style={{ margin: "4px 0 16px", paddingTop: 12 }} className="border-0 border-t border-solid border-zinc-200">
       <div style={{ marginBottom: 12 }} className="text-ui-body font-medium text-ink-secondary">
         Activity
       </div>
@@ -3912,6 +3905,8 @@ function InvoiceTimeline({ invoice }) {
         ))}
       </div>{" "}
     </div>
+      )}
+    </>
   );
 }
 function InvoiceAttachmentsPanel({ invoiceId, showToast, isMobile }) {

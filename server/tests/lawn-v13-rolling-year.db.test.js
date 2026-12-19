@@ -116,7 +116,7 @@ describeDb('rolling 365-day yearly caps through PostgreSQL', () => {
         const { f } = await lawn(name, ['2025-12-05', '2025-12-20']);
         const result = await check(f, name, '2026-01-12');
         // Certainty also has a 28-day gap (label; v13 final pass): 20 December to 12 January is 23 days.
-        expect(types(result)).toEqual(name === CERTAINTY ? ['annual_max_apps', 'min_interval_days'] : ['annual_max_apps']);
+        expect(types(result)).toEqual(name === CERTAINTY ? ['annual_max_apps', 'min_interval_days', 'annual_max_rate'] : ['annual_max_apps']);
         expect(result.blocks[0]).toMatchObject({ current: 2, max: 2 });
         expect(result.blocks[0].message).toBe(`${name}: 2/2 applications in the last 365 days — LIMIT REACHED.`);
       }
