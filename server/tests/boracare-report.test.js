@@ -154,6 +154,22 @@ describe('boracare-report shared summary builder', () => {
     expect(summary.dilutionLabel).toBe('1:1 mix');
     expect(summary.finishedSolutionGal).toBe(14);
     expect(summary.treatedAreas).toEqual(['Main attic', 'Garage attic']);
+
+    // Mixed dilution rates across Bora-Care rows withhold derived shared dilution & mixed volume
+    const mixedRates = buildBoraCareSummary({
+      service: { service_type: 'Bora-Care Wood Treatment Service' },
+      data: {
+        serviceLine: 'termite',
+        treatmentPerformed: true,
+        applications: [
+          { product: { name: 'Bora-Care', epa_reg: '64405-1' }, rate: '1', rateUnit: 'gal/gal', totalAmount: '4', amountUnit: 'gal' },
+          { product: { name: 'Bora-Care', epa_reg: '64405-1' }, rate: '0.5', rateUnit: 'gal/gal', totalAmount: '3', amountUnit: 'gal' },
+        ],
+      },
+    });
+    expect(mixedRates.concentrateGal).toBe(7);
+    expect(mixedRates.dilutionLabel).toBeNull();
+    expect(mixedRates.finishedSolutionGal).toBeNull();
   });
 
   test('omits treatment volume and notice on inspection-only Bora-Care visits', () => {

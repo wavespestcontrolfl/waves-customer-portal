@@ -138,18 +138,20 @@ function cleanList(items, limit = 8) {
   return out;
 }
 
-function resolveDilutionLabel(bcData, boraCareApp) {
+function isOneToOneAppRate(app) {
+  const rate = positiveNum(app?.rate);
+  const rateUnit = String(app?.rateUnit || '').trim().toLowerCase();
+  return rate === 1 && (rateUnit === 'gal/gal' || rateUnit === 'gal per gal');
+}
+
+function resolveDilutionLabel(bcData, boraCareApps = []) {
   const explicit = sanitizeText(bcData?.dilutionLabel || bcData?.dilution);
   if (explicit) return explicit;
   const water = positiveNum(bcData?.waterParts);
   const conc = positiveNum(bcData?.concentrateParts);
   if (water != null && conc != null) return `${water}:${conc} mix`;
-  const rate = positiveNum(boraCareApp?.rate);
-  const rateUnit = String(boraCareApp?.rateUnit || '').trim().toLowerCase();
-  if (rate === 1 && (rateUnit === 'gal/gal' || rateUnit === 'gal per gal')) {
-    return '1:1 mix';
-  }
-  return null;
+  const apps = Array.isArray(boraCareApps) ? boraCareApps : (boraCareApps ? [boraCareApps] : []);
+  return apps.length > 0 && apps.every(isOneToOneAppRate) ? '1:1 mix' : null;
 }
 
 function resolveFinishedGallons(bcData, concentrateGal, dilutionLabel) {
@@ -246,7 +248,7 @@ function resolveTreatmentDetails(bcData, boraCareApps, state) {
   }
   const primaryApp = boraCareApps[0] || null;
   const concentrateGal = resolveConcentrateGallons(bcData, boraCareApps);
-  const dilutionLabel = resolveDilutionLabel(bcData, primaryApp);
+  const dilutionLabel = resolveDilutionLabel(bcData, boraCareApps);
   return {
     concentrateGal,
     dilutionLabel,
