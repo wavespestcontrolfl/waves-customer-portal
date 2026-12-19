@@ -517,7 +517,7 @@ describe('the confirmed roof style prices only the V2 model; legacy pricers read
           if (style !== 'barrel_tile') { expect(line).toEqual(base); continue; }
           // A barrel pick with no eave footage prices the same line but is held for review (2026-11-26).
           expect(line.requiresCustomQuote).toBe(true);
-          const holdKeys = ['quoteRequired', 'requiresCustomQuote', 'customQuoteReason', 'requiresManualReview', 'manualReviewReasons', 'warrantyEligible', 'priceOverridable'];
+          const holdKeys = ['quoteRequired', 'requiresCustomQuote', 'customQuoteReason', 'requiresManualReview', 'manualReviewReasons', 'warrantyEligible', 'priceOverridable', 'priceRaisable', 'priceRaiseUnit'];
           const withoutHold = (row) => Object.fromEntries(Object.entries(row).filter(([key]) => !holdKeys.includes(key)));
           expect(withoutHold(line)).toEqual(withoutHold(base));
         }

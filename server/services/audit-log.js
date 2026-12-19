@@ -919,6 +919,35 @@ async function auditServiceDetailsPdfOpened({
   });
 }
 
+async function auditEstimatePriceRaised({
+  actorId = null, actorType = 'admin', estimateId, mode = 'create', raises = [], trx = null,
+}) {
+  const safeUuid = (v) => (AUDIT_UUID_RE.test(String(v || '')) ? String(v) : null);
+  const safeEstimateId = safeUuid(estimateId);
+  if (!safeEstimateId || !Array.isArray(raises) || raises.length === 0) return null;
+  return recordAuditEvent({
+    actor_type: actorType,
+    actor_id: safeUuid(actorId),
+    action: 'estimate.price_raised',
+    resource_type: 'estimate',
+    resource_id: safeEstimateId,
+    metadata: {
+      mode,
+      raise_count: raises.length,
+      raises: raises.map((r) => ({
+        service: String(r.service || ''),
+        unit: String(r.unit || ''),
+        engine_price: Number(r.enginePrice),
+        raised_price: Number(r.raisedPrice),
+        raise_amount: Number(r.raiseAmount),
+        reason: String(r.reason || '').slice(0, 300),
+      })),
+    },
+    trx,
+    critical: false,
+  });
+}
+
 module.exports = {
   recordAuditEvent,
   auditPestFrequencyChange,
@@ -930,6 +959,7 @@ module.exports = {
   auditHistoryOrderPolicyChange,
   auditTerminalHandoffMint,
   auditServiceDetailsPdfOpened,
+  auditEstimatePriceRaised,
   auditTerminalHandoffRateLimited,
   auditTerminalHandoffValidate,
   auditPaymentReconcile,
