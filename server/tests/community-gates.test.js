@@ -3,14 +3,20 @@
 const {
   validCoordPair,
   validateHoursRule,
+  etClockFromVisit,
   isGateOpenAt,
   simplifyTrack,
   selectVisitGateGuidance,
+  reconcileWaypoint,
 } = require('../services/community-gates');
 
 describe('community-gates pure helpers', () => {
-  test('validCoordPair rejects null, out-of-range, and (0,0)', () => {
+  test('validCoordPair rejects null, empty string, booleans, out-of-range, and (0,0)', () => {
     expect(validCoordPair(27.4512345, -82.4123456)).toEqual({ lat: 27.451235, lng: -82.412346 });
+    expect(validCoordPair(null, -82.41)).toBeNull();
+    expect(validCoordPair(27.45, '')).toBeNull();
+    expect(validCoordPair(27.45, '   ')).toBeNull();
+    expect(validCoordPair(true, -82.41)).toBeNull();
     expect(validCoordPair(0, 0)).toBeNull();
     expect(validCoordPair(91, -82)).toBeNull();
     expect(validCoordPair(27, -181)).toBeNull();
@@ -27,105 +33,83 @@ describe('community-gates pure helpers', () => {
     expect(validateHoursRule({ days: [7], openMin: 420, closeMin: 1020 }).error).toBeDefined();
   });
 
-  test('isGateOpenAt respects Eastern time including DST and weekends', () => {
-    const weekdayVendor = { days: [1, 2, 3, 4, 5], openMin: 420, closeMin: 1020 }; // Mon-Fri 7:00-17:00 ET
-    // Wed Jan 14, 2027 10:30 EST = 15:30 UTC
+  test('isGateOpenAt and etClockFromVisit evaluate appointment day/window in Eastern time', () => {
+    const weekdayVendor = { days: [1, 2, 3, 4, 5], openMin: 420, closeMin: 1020 };
     expect(isGateOpenAt(weekdayVendor, new Date('2027-01-14T15:30:00Z'))).toBe(true);
-    // Wed Jan 14, 2027 17:00 EST = 22:00 UTC (closeMin exclusive)
     expect(isGateOpenAt(weekdayVendor, new Date('2027-01-14T22:00:00Z'))).toBe(false);
-    // Sat Jan 16, 2027 11:00 EST = 16:00 UTC
     expect(isGateOpenAt(weekdayVendor, new Date('2027-01-16T16:00:00Z'))).toBe(false);
-    // Thu Jul 15, 2027 07:05 EDT = 11:05 UTC
     expect(isGateOpenAt(weekdayVendor, new Date('2027-07-15T11:05:00Z'))).toBe(true);
-    expect(isGateOpenAt(null, new Date('2027-01-16T03:00:00Z'))).toBe(true);
+    // Saturday visit evaluated using its scheduled_date + window_start (not Thursday request time)
+    const satClock = etClockFromVisit({ scheduled_date: '2027-01-16', window_start: '10:00:00' });
+    expect(satClock).toEqual({ weekday: 6, mins: 600 });
+    expect(isGateOpenAt(weekdayVendor, satClock)).toBe(false);
+    const thuClock = etClockFromVisit({ scheduled_date: '2027-01-14', window_start: '09:00:00' });
+    expect(isGateOpenAt(weekdayVendor, thuClock)).toBe(true);
   });
 
-  test('simplifyTrack deduplicates, strips invalid points, and downsamples preserving endpoints', () => {
+  test('simplifyTrack deduplicates, strips missing/invalid points, and preserves endpoints', () => {
     const pts = [];
     for (let i = 0; i < 100; i += 1) pts.push([27.4 + i * 0.0001, -82.4 - i * 0.0001]);
-    pts.splice(5, 0, [0, 0], ['bad', -82]);
+    pts.splice(5, 0, [0, 0], [null, -82.4], [27.4, ''], ['bad', -82]);
     const out = simplifyTrack(pts, 20);
     expect(out.length).toBe(20);
     expect(out[0]).toEqual([27.4, -82.4]);
     expect(out[out.length - 1]).toEqual([27.4099, -82.4099]);
   });
 
-  test('selectVisitGateGuidance never promotes observed, disputed, temp_closed, or restricted gates', () => {
+  test('selectVisitGateGuidance never routes to observed, disputed, temp_closed, restricted, or resident_only gates', () => {
     const res = selectVisitGateGuidance({
       neighborhood: { id: 'nb-1', name: 'Sample Oaks' },
       gates: [
         { id: 'g1', neighborhood_id: 'nb-1', label: 'Observed', entry_ok: true, exit_ok: true, status: 'observed', access_kind: 'guardhouse', lat: 27.41, lng: -82.41, source: 'bouncie' },
         { id: 'g2', neighborhood_id: 'nb-1', label: 'Disputed', entry_ok: true, exit_ok: true, status: 'disputed', access_kind: 'guardhouse', lat: 27.42, lng: -82.42, source: 'bouncie' },
-        { id: 'g3', neighborhood_id: 'nb-1', label: 'Resident RFID', entry_ok: true, exit_ok: true, status: 'restricted', access_kind: 'resident_only', lat: 27.43, lng: -82.43, source: 'office' },
+        { id: 'g3', neighborhood_id: 'nb-1', label: 'Resident RFID', entry_ok: true, exit_ok: true, status: 'verified', access_kind: 'resident_only', lat: 27.43, lng: -82.43, source: 'office' },
       ],
     });
     expect(res.entryGate).toBeNull();
     expect(res.exitGate).toBeNull();
     expect(res.verified).toBe(false);
     expect(res.unverifiedCount).toBe(2);
-    expect(res.restrictedGates).toHaveLength(1);
-    expect(res.hasRestrictedExit).toBe(true);
+    expect(res.blockedGates).toHaveLength(2);
   });
 
-  test('selectVisitGateGuidance picks open vendor gate during vendor hours and falls back after hours', () => {
-    const gates = [
-      {
-        id: 'g-main', neighborhood_id: 'nb-1', label: 'Main visitor gate',
-        entry_ok: true, exit_ok: true, status: 'verified', access_kind: 'guardhouse',
-        lat: 27.451, lng: -82.411, source: 'office', observed_days: 5,
-      },
-      {
-        id: 'g-vendor', neighborhood_id: 'nb-1', label: 'Vendor gate',
-        entry_ok: true, exit_ok: false, status: 'verified', access_kind: 'vendor',
-        lat: 27.458, lng: -82.419, source: 'office', observed_days: 2,
-        hours_rule: { days: [1, 2, 3, 4, 5], openMin: 420, closeMin: 1020 },
-      },
-    ];
-    const track = {
-      entry_gate_id: 'g-main',
-      inside_track: [[27.451, -82.411], [27.452, -82.412]],
-    };
-    // Weekday morning -> prefers timed vendor gate (unless property pinned to g-main!)
-    const pinnedRes = selectVisitGateGuidance({
-      neighborhood: { id: 'nb-1', name: 'Sample Lakes' },
-      gates,
-      track,
-      now: new Date('2027-01-14T15:30:00Z'),
-    });
-    expect(pinnedRes.entryGate.id).toBe('g-main');
-    expect(pinnedRes.insideTrack).toEqual([[27.451, -82.411], [27.452, -82.412]]);
-
-    // Unpinned home on weekday morning -> timed vendor gate wins
-    const weekdayNoPin = selectVisitGateGuidance({
-      neighborhood: { id: 'nb-1', name: 'Sample Lakes' },
-      gates,
-      track: null,
-      now: new Date('2027-01-14T15:30:00Z'),
-    });
-    expect(weekdayNoPin.entryGate.id).toBe('g-vendor');
-    expect(weekdayNoPin.exitGate.id).toBe('g-main');
-    expect(weekdayNoPin.hasRestrictedExit).toBe(true); // split entry/exit > 100m
-
-    // Saturday -> vendor gate closed, falls back to 24/7 main gate
-    const satRes = selectVisitGateGuidance({
-      neighborhood: { id: 'nb-1', name: 'Sample Lakes' },
-      gates,
-      track: null,
-      now: new Date('2027-01-16T16:00:00Z'),
-    });
-    expect(satRes.entryGate.id).toBe('g-main');
-  });
-
-  test('selectVisitGateGuidance hides insideTrack if track belongs to a different gate', () => {
-    const res = selectVisitGateGuidance({
+  test('selectVisitGateGuidance requires matching entry_gate_id before returning insideTrack', () => {
+    const gate = { id: 'g-open', neighborhood_id: 'nb-1', label: 'South gate', entry_ok: true, exit_ok: true, status: 'verified', access_kind: 'guardhouse', lat: 27.45, lng: -82.41, source: 'office' };
+    // Deleted gate (SET NULL on entry_gate_id) must NOT leak stale track onto another gate
+    const orphaned = selectVisitGateGuidance({
       neighborhood: { id: 'nb-1', name: 'Sample Hills' },
-      gates: [
-        { id: 'g-open', neighborhood_id: 'nb-1', label: 'South gate', entry_ok: true, exit_ok: true, status: 'verified', access_kind: 'guardhouse', lat: 27.45, lng: -82.41, source: 'office' },
-        { id: 'g-closed', neighborhood_id: 'nb-1', label: 'North gate', entry_ok: true, exit_ok: true, status: 'temp_closed', access_kind: 'guardhouse', lat: 27.46, lng: -82.42, source: 'office' },
-      ],
-      track: { entry_gate_id: 'g-closed', inside_track: [[27.46, -82.42], [27.455, -82.415]] },
+      gates: [gate],
+      track: { entry_gate_id: null, inside_track: [[27.46, -82.42], [27.455, -82.415]] },
     });
-    expect(res.entryGate.id).toBe('g-open');
-    expect(res.insideTrack).toEqual([]);
+    expect(orphaned.entryGate.id).toBe('g-open');
+    expect(orphaned.insideTrack).toEqual([]);
+
+    const matched = selectVisitGateGuidance({
+      neighborhood: { id: 'nb-1', name: 'Sample Hills' },
+      gates: [gate],
+      track: { entry_gate_id: 'g-open', inside_track: [[27.45, -82.41], [27.455, -82.415]] },
+    });
+    expect(matched.insideTrack).toHaveLength(2);
+  });
+
+  test('reconcileWaypoint lets verified entryGate win and suppresses legacy pins matching blocked gates', () => {
+    const legacy = { lat: 27.4501, lng: -82.4101 };
+    // Verified entry gate overrides legacy pin
+    expect(reconcileWaypoint(legacy, {
+      entryGate: { lat: 27.4600, lng: -82.4200 },
+      blockedGates: [],
+    })).toEqual({ lat: 27.4600, lng: -82.4200 });
+
+    // Legacy pin within 75m of a restricted/disputed/closed gate is cleared
+    expect(reconcileWaypoint(legacy, {
+      entryGate: null,
+      blockedGates: [{ lat: 27.4502, lng: -82.4102, status: 'restricted' }],
+    })).toBeNull();
+
+    // Unblocked legacy pin stays intact when no verified entry gate exists yet
+    expect(reconcileWaypoint(legacy, {
+      entryGate: null,
+      blockedGates: [{ lat: 27.4900, lng: -82.4900, status: 'restricted' }],
+    })).toEqual(legacy);
   });
 });

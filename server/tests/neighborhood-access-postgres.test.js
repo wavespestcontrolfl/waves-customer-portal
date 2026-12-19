@@ -222,6 +222,8 @@ postgres('neighborhood access directory', () => {
     // …so the original's down() (which drops that index by name) still works
     // (the later merge dismissals, merge history and filings ledger reference neighborhoods:
     // they go first, as a real rollback would take them).
+    await require('../models/migrations/20261219061500_community_gates_constraints_v2').down(trx);
+    await require('../models/migrations/20261219060000_community_gates_and_tracks').down(trx);
     await require('../models/migrations/20261025233000_neighborhood_merge_dismissals').down(trx);
     await require('../models/migrations/20261025230000_neighborhood_merges').down(trx);
     await require('../models/migrations/20261002100000_neighborhood_access_filings').down(trx);
@@ -232,6 +234,8 @@ postgres('neighborhood access directory', () => {
   test('migration up is idempotent and down removes everything it added', async () => {
     await migration.up(trx);
     // The later merge dismissals, merge history and filings ledger reference neighborhoods; a real rollback takes them first.
+    await require('../models/migrations/20261219061500_community_gates_constraints_v2').down(trx);
+    await require('../models/migrations/20261219060000_community_gates_and_tracks').down(trx);
     await require('../models/migrations/20261025233000_neighborhood_merge_dismissals').down(trx);
     await require('../models/migrations/20261025230000_neighborhood_merges').down(trx);
     await require('../models/migrations/20261002100000_neighborhood_access_filings').down(trx);
