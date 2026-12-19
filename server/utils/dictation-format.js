@@ -40,8 +40,8 @@ const TRAILING_SEND_NOW_RE = /(?:^|[\s,.;:!?-]+)send\s+now[.!?]*\s*$/i;
 const PARA_BREAK_PHRASE_RE = /\s*[,.;:!?-]*\s*\b(?:new\s+paragraph|paragraph\s+break|next\s+paragraph|space\s+or\s+break|space\s+break)\b\s*(?:[,;:!?-]|\.(?!\d))*\s*/gi;
 // Bare "break" ONLY in command position: preceded by punctuation and followed by punctuation or end.
 const BARE_BREAK_CMD_RE = /([,.;:!?])\s*\bbreak\b\s*(?:(?:[,;:!?-]|\.(?!\d))+\s*|$)/gi;
-// Line break commands (preserve sentence-ending punctuation on either side before \n; never eat a leading decimal dot like ".25").
-const LINE_BREAK_PHRASE_RE = /\s*([.;!?])?[,:-]*\s*\b(?:new\s+line|line\s+break)\b\s*(?:([;!?]|\.(?!\d))(?:[,:-]|\.(?!\d))*|[,:-]+)?\s*/gi;
+const NEW_LINE_BLOCKERS_RE = /\b(?:a|an|the|this|that|another|my|our|their|your|irrigation|sprinkler|water|main|drip|lateral|supply|pipe|hose|drain|sewer|fuel|gas|power|phone|fence|property|lot)\s*$/i;
+const LINE_BREAK_PHRASE_RE = /\s*([.;!?])?[,:-]*\s*\b(new\s+line|line\s+break)\b\s*(?:([;!?]|\.(?!\d))(?:[,:-]|\.(?!\d))*|([,:-]+))?\s*/gi;
 
 function extractVoiceCommands(rawText) {
   let text = String(rawText || '').trim();
@@ -74,8 +74,14 @@ function extractVoiceCommands(rawText) {
     return rest ? `${endPunct}\n\n` : endPunct;
   });
 
-  // 3. Spoken line breaks -> \n (preserving sentence-ending punctuation on either side, never eating leading decimals like ".25").
-  text = text.replace(LINE_BREAK_PHRASE_RE, (_, beforeStop, afterStop) => {
+  // 3. Spoken line breaks -> \n (preserving stops, keeping ".25" intact, ignoring field nouns like "a line break" / "a new line").
+  text = text.replace(LINE_BREAK_PHRASE_RE, (match, beforeStop, phrase, afterStop, afterPause, offset, full) => {
+    const before = full.slice(0, offset).trimEnd();
+    if (NEW_LINE_BLOCKERS_RE.test(before)) return match;
+    const isLineBreak = /^line\s+break$/i.test(phrase);
+    const hasLeading = Boolean(beforeStop || /[.,;:!?]$/.test(before));
+    const hasTrailing = Boolean(afterStop || afterPause || !full.slice(offset + match.length).trim());
+    if (isLineBreak && (!hasLeading || !hasTrailing)) return match;
     commands.breaks += 1;
     return `${beforeStop || afterStop || ''}\n`;
   });
@@ -248,7 +254,11 @@ const NEGATION_RE = /\b(?:not|never|no|none|don't|doesn't|didn't|won't|can't|cou
 
 const SELF_CORRECTION_NO_RE = /\bno,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)\b/gi;
 const PROTECTED_TOKEN_WITH_UNIT = `${PROTECTED_NUM_ATOM}(?:\\s*(?:${PROTECTED_UNIT_PAT})\\b)?`;
-const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(${PROTECTED_TOKEN_WITH_UNIT})\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually(?:,?\\s+(?:make\\s+that|let'?s\\s+do))?|scratch\\s+that)\\b(?=\\s*(?:,\\s*)?(${PROTECTED_TOKEN_WITH_UNIT}))`, 'gi');
+const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(${PROTECTED_TOKEN_WITH_UNIT})(?!\\s*(?:per\\b|/))\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually(?:,?\\s+(?:make\\s+that|let'?s\\s+do))?|scratch\\s+that)\\b(?=\\s*(?:,\\s*)?(${PROTECTED_TOKEN_WITH_UNIT})(?!\\s*(?:per\\b|/)))`, 'gi');
+const UNCONVERTED_SPOKEN_QTY_RE = new RegExp(
+  `\\b(?:(?:one|${NUM_WORD_PAT})[\\s-]+)?(?:hundred|thousand)(?:[\\s,-]+(?:and[\\s,-]+)?(?:one|${NUM_WORD_PAT}))*(?:[\\s-]+and[\\s-]+a[\\s-]+half)?\\b|\\b(?:(?:zero|one|${NUM_WORD_PAT})[\\s-]+)?point[\\s-]+${DECIMAL_DIGIT_TOKEN}(?:[\\s-]+${DECIMAL_DIGIT_TOKEN})*\\b`,
+  'gi',
+);
 
 const CANONICAL_PROTECTED_UNITS = {
   minute: 'min', minutes: 'min', min: 'min', mins: 'min',
@@ -325,20 +335,17 @@ function numbersMatchProtected(beforeNums, afterNums) {
   return afterNums.length === beforeNums.length && beforeNums.every((tok, i) => tok === afterNums[i]);
 }
 
-/**
- * Rejects an LLM cleanup output if it silently dropped, altered, reordered, or
- * fabricated any numeric token (dollar amounts, gate codes, times, fractions,
- * percentages, or measurement units) or dropped a negation ("did not treat" -> "did treat").
- */
+function extractSpokenCompoundNums(text) {
+  return (String(text || '').match(UNCONVERTED_SPOKEN_QTY_RE) || [])
+    .map((m) => m.toLowerCase().replace(/[\s,-]+/g, ' ').trim());
+}
+
 function validateProtectedFacts(before, after) {
   const b = String(before || '');
   const a = String(after || '');
   if (!a.trim()) return false;
-
-  const beforeNums = extractProtectedNums(stripDiscardedCorrectedNums(b));
-  const afterNums = extractProtectedNums(a);
-  if (!numbersMatchProtected(beforeNums, afterNums)) return false;
-
+  if (!numbersMatchProtected(extractProtectedNums(stripDiscardedCorrectedNums(b)), extractProtectedNums(a))) return false;
+  if (!numbersMatchProtected(extractSpokenCompoundNums(b), extractSpokenCompoundNums(a))) return false;
   return countFactualNegations(a) >= countFactualNegations(b);
 }
 

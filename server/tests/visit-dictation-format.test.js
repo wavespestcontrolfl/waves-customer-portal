@@ -131,6 +131,10 @@ describe('visit-dictation-format', () => {
     const decimalHours = formatVisitNoteTranscript('We will return after one point five hours.');
     expect(decimalHours.payload.text).toBe('We will return after 1.5 hours.');
     expect(decimalHours.payload.suggestions).toBeUndefined();
+
+    const irrigationBreak = formatVisitNoteTranscript('Found a line break in the irrigation system near zone 2.');
+    expect(irrigationBreak.payload.text).toBe('Found a line break in the irrigation system near zone 2.');
+    expect(irrigationBreak.cleaned).toBe(false);
   });
 
   test('loadVisitRecordName applies technicianCurrentVisitFilter for technician requests', async () => {

@@ -24,6 +24,10 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(extractVoiceCommands('Applied Bifen new line .25 ounces').text).toBe('Applied Bifen\n.25 ounces');
     expect(extractVoiceCommands('Applied Bifen new line. 2 ounces').text).toBe('Applied Bifen.\n2 ounces');
     expect(extractVoiceCommands('Applied Bifen. New line. .25 ounces').text).toBe('Applied Bifen.\n.25 ounces');
+    expect(extractVoiceCommands('Treated perimeter. Line break. Applied gel bait').text).toBe('Treated perimeter.\nApplied gel bait');
+    expect(extractVoiceCommands('Found a line break in the irrigation system.').text).toBe('Found a line break in the irrigation system.');
+    expect(extractVoiceCommands('Line break in zone 2 near the valve.').text).toBe('Line break in zone 2 near the valve.');
+    expect(extractVoiceCommands('Installed a new line for the drip zone.').text).toBe('Installed a new line for the drip zone.');
     // Ordinary speech must NOT insert a paragraph break
     expect(extractVoiceCommands("There's a break in the fence near the pool.").text)
       .toBe("There's a break in the fence near the pool.");
@@ -101,6 +105,10 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('Applied 2 gallons, actually 300 sq ft around the patio.', 'Applied 300 sq ft around the patio.')).toBe(false);
     expect(validateProtectedFacts('Arrive at 2 PM, actually 3 hours later than planned.', 'Arrive 3 hours later than planned.')).toBe(false);
     expect(validateProtectedFacts('Arrive at 2 PM, actually 3 hours later than planned.', 'Arrive at 2 PM, 3 hours later than planned.')).toBe(true);
+    expect(validateProtectedFacts('Applied 2 gallons, actually 3 ounces per gallon along the fence.', 'Applied 3 ounces per gallon along the fence.')).toBe(false);
+    expect(validateProtectedFacts('Applied 2 gallons, actually 3 ounces per gallon along the fence.', 'Applied 2 gallons, 3 ounces per gallon along the fence.')).toBe(true);
+    expect(validateProtectedFacts('Applied one hundred and five ounces of Taurus SC.', 'Applied five ounces of Taurus SC.')).toBe(false);
+    expect(validateProtectedFacts('Applied one hundred and five ounces of Taurus SC.', 'Applied one hundred and five ounces of Taurus SC.')).toBe(true);
     expect(validateProtectedFacts('I will arrive at 2pm, actually 3pm tomorrow.', 'I will arrive at 3 PM tomorrow.')).toBe(true);
     expect(validateProtectedFacts('I will arrive at 2 PM, actually 3 PM tomorrow.', 'I will arrive at 3 PM tomorrow.')).toBe(true);
     expect(validateProtectedFacts('Used 2 gallons, no waiting required outside.', 'Used product, no waiting required outside.')).toBe(false);
