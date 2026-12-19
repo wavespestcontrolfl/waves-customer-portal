@@ -153,21 +153,21 @@ function buildInboundCtesSql({ bounds, inbox, legacyInbox, blockedPeer, canonica
              m.metadata->>'sms_our_endpoint_id' AS meta_our_endpoint_id,
              c.customer_id, c.contact_phone AS thread_contact_phone, c.our_endpoint_id AS thread_our_endpoint_id,
              ${canonicalFallback.contactPhoneSql} AS contact_phone,
-             ${canonicalFallback.endpointSql} AS our_endpoint_id
+             ${canonicalFallback.endpointSql} AS our_endpoint_id,
+             (COALESCE(c.our_endpoint_id, '') = ANY(CAST(:excludePhones AS text[]))
+               OR COALESCE(c.contact_phone, '') = ANY(CAST(:excludePhones AS text[]))
+               OR COALESCE(cu.phone, '') = ANY(CAST(:excludePhones AS text[]))) AS is_excluded
       FROM messages m
       JOIN conversations c ON c.id = m.conversation_id
       LEFT JOIN customers cu ON cu.id = c.customer_id
       WHERE m.channel = 'sms' AND m.direction = 'inbound'
         ${bounds.inboundCreatedBounds('m.created_at')}
         ${bounds.customerBound('c.customer_id')}
-        AND NOT (COALESCE(c.our_endpoint_id, '') = ANY(CAST(:excludePhones AS text[]))
-          OR COALESCE(c.contact_phone, '') = ANY(CAST(:excludePhones AS text[]))
-          OR COALESCE(cu.phone, '') = ANY(CAST(:excludePhones AS text[])))
     ), inbound_legacy_by_sid AS MATERIALIZED (
       SELECT DISTINCT ON (sl.twilio_sid) sl.twilio_sid, ${INBOUND_LEGACY_COLUMNS}
       FROM sms_log sl
       WHERE sl.direction = 'inbound' AND sl.twilio_sid IS NOT NULL
-        AND sl.twilio_sid IN (SELECT twilio_sid FROM canonical_inbound_raw WHERE twilio_sid IS NOT NULL)
+        AND sl.twilio_sid IN (SELECT twilio_sid FROM canonical_inbound_raw WHERE NOT is_excluded AND twilio_sid IS NOT NULL)
       ORDER BY sl.twilio_sid, sl.created_at DESC, sl.id DESC
     ), inbound_legacy_null_sid AS MATERIALIZED (
       SELECT matched.canonical_id, matched.id, matched.from_phone, matched.to_phone, matched.message_type
@@ -186,7 +186,8 @@ function buildInboundCtesSql({ bounds, inbox, legacyInbox, blockedPeer, canonica
              ${phoneIdentitySql(inboundContactPhone)} AS peer,
              ${phoneIdentitySql(inboundEndpoint)} AS endpoint${inbox.projected},
              CASE WHEN optout_receipt.message_sid IS NOT NULL THEN 'opt_out'
-               ELSE COALESCE(legacy_sid.message_type, legacy_null.message_type, s.canonical_message_type, '') END AS message_type
+               ELSE COALESCE(legacy_sid.message_type, legacy_null.message_type, s.canonical_message_type, '') END AS message_type,
+             s.is_excluded
       FROM canonical_inbound_raw s
       LEFT JOIN inbound_legacy_by_sid legacy_sid ON legacy_sid.twilio_sid = s.twilio_sid
       LEFT JOIN inbound_legacy_null_sid legacy_null ON legacy_null.canonical_id = s.id
@@ -195,7 +196,8 @@ function buildInboundCtesSql({ bounds, inbox, legacyInbox, blockedPeer, canonica
       SELECT false AS is_canonical, sl.id, sl.id AS legacy_id, sl.created_at, sl.twilio_sid, sl.customer_id,
              ${phoneIdentitySql('sl.from_phone')} AS peer,
              ${phoneIdentitySql('sl.to_phone')} AS endpoint${legacyInbox.projected},
-             CASE WHEN optout_receipt.message_sid IS NOT NULL THEN 'opt_out' ELSE COALESCE(sl.message_type, '') END AS message_type
+             CASE WHEN optout_receipt.message_sid IS NOT NULL THEN 'opt_out' ELSE COALESCE(sl.message_type, '') END AS message_type,
+             false AS is_excluded
       FROM sms_log sl
       LEFT JOIN customers cu ON cu.id = sl.customer_id
       LEFT JOIN inbound_sms_optout_receipts optout_receipt ON optout_receipt.message_sid = sl.twilio_sid
@@ -209,7 +211,7 @@ function buildInboundCtesSql({ bounds, inbox, legacyInbox, blockedPeer, canonica
           OR COALESCE(sl.from_phone, '') = ANY(CAST(:excludePhones AS text[]))
           OR COALESCE(cu.phone, '') = ANY(CAST(:excludePhones AS text[])))
     ), inbound_events AS (
-      SELECT * FROM canonical_inbound_linked UNION ALL SELECT * FROM legacy_only_inbound
+      SELECT * FROM canonical_inbound_linked WHERE NOT is_excluded UNION ALL SELECT * FROM legacy_only_inbound
     ), latest_inbound AS MATERIALIZED (
       SELECT DISTINCT ON (s.peer, s.endpoint)
         s.id, s.is_canonical, s.legacy_id, s.peer, s.endpoint, s.customer_id,
@@ -233,7 +235,10 @@ function buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPho
              m.metadata->>'sms_our_endpoint_id' AS meta_our_endpoint_id,
              c.customer_id, c.contact_phone AS thread_contact_phone, c.our_endpoint_id AS thread_our_endpoint_id,
              ${canonicalFallback.contactPhoneSql} AS contact_phone,
-             ${canonicalFallback.endpointSql} AS our_endpoint_id
+             ${canonicalFallback.endpointSql} AS our_endpoint_id,
+             (COALESCE(c.our_endpoint_id, '') = ANY(CAST(:excludePhones AS text[]))
+               OR COALESCE(c.contact_phone, '') = ANY(CAST(:excludePhones AS text[]))
+               OR COALESCE(cu.phone, '') = ANY(CAST(:excludePhones AS text[]))) AS is_excluded
       FROM messages m
       JOIN conversations c ON c.id = m.conversation_id
       LEFT JOIN customers cu ON cu.id = c.customer_id
@@ -241,14 +246,11 @@ function buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPho
       WHERE m.channel = 'sms' AND m.direction = 'outbound'
         AND ob.min_at IS NOT NULL AND m.created_at > ob.min_at
         ${bounds.outboundSinceBound('m.created_at')}
-        AND NOT (COALESCE(c.our_endpoint_id, '') = ANY(CAST(:excludePhones AS text[]))
-          OR COALESCE(c.contact_phone, '') = ANY(CAST(:excludePhones AS text[]))
-          OR COALESCE(cu.phone, '') = ANY(CAST(:excludePhones AS text[])))
     ), outbound_legacy_by_sid AS MATERIALIZED (
       SELECT DISTINCT ON (sl.twilio_sid) sl.twilio_sid, ${OUTBOUND_LEGACY_COLUMNS}
       FROM sms_log sl
       WHERE sl.direction = 'outbound' AND sl.twilio_sid IS NOT NULL
-        AND sl.twilio_sid IN (SELECT twilio_sid FROM canonical_outbound_raw WHERE twilio_sid IS NOT NULL)
+        AND sl.twilio_sid IN (SELECT twilio_sid FROM canonical_outbound_raw WHERE NOT is_excluded AND twilio_sid IS NOT NULL)
       ORDER BY sl.twilio_sid, sl.created_at DESC, sl.id DESC
     ), outbound_legacy_null_sid AS MATERIALIZED (
       SELECT matched.canonical_id, matched.id, matched.from_phone, matched.to_phone,
@@ -270,7 +272,8 @@ function buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPho
              COALESCE(legacy_sid.message_type, legacy_null.message_type, s.canonical_message_type, '') AS message_type,
              COALESCE(legacy_sid.status, legacy_null.status, s.canonical_delivery_status, '') AS delivery_status,
              COALESCE(legacy_sid.legacy_draft_id, legacy_null.legacy_draft_id, s.canonical_draft_id) AS metadata_draft_id,
-             COALESCE(legacy_sid.created_at, legacy_null.created_at, s.created_at) AS response_created_at
+             COALESCE(legacy_sid.created_at, legacy_null.created_at, s.created_at) AS response_created_at,
+             s.is_excluded
       FROM canonical_outbound_raw s
       LEFT JOIN outbound_legacy_by_sid legacy_sid ON legacy_sid.twilio_sid = s.twilio_sid
       LEFT JOIN outbound_legacy_null_sid legacy_null ON legacy_null.canonical_id = s.id
@@ -298,6 +301,7 @@ function buildResolutionCtesSql({ draftId, draftReplyToMessageId, callPeer, call
       SELECT is_canonical, id, created_at, twilio_sid, peer, endpoint,
              message_type, delivery_status, metadata_draft_id, response_created_at
       FROM canonical_outbound_linked
+      WHERE NOT is_excluded
       UNION ALL
       SELECT false AS is_canonical, sl.id, sl.created_at, sl.twilio_sid,
              ${phoneIdentitySql('sl.to_phone')} AS peer,
@@ -418,7 +422,8 @@ function buildStopCtesSql({ bounds, stopNullSidMatch, stopPeer, legacyStopPeer, 
       LEFT JOIN customers stop_log_customer ON stop_log_customer.id = stop_log.customer_id
       LEFT JOIN inbound_sms_optout_receipts stop_receipt ON stop_receipt.message_sid = stop_log.twilio_sid
       WHERE stop_log.direction = 'inbound'
-        AND (stop_log.message_type = 'opt_out' OR stop_log.twilio_sid IN (SELECT sid FROM stop_candidate_sids))
+        AND (stop_log.message_type = 'opt_out'
+          OR stop_log.twilio_sid IN (SELECT message_sid FROM inbound_sms_optout_receipts WHERE message_sid IS NOT NULL))
         AND NOT EXISTS (SELECT 1 FROM messages stop_twin WHERE stop_twin.channel = 'sms' AND stop_twin.direction = 'inbound' AND stop_twin.twilio_sid = stop_log.twilio_sid)
         AND NOT (COALESCE(stop_log.to_phone, '') = ANY(CAST(:excludePhones AS text[]))
           OR COALESCE(stop_log.from_phone, '') = ANY(CAST(:excludePhones AS text[]))

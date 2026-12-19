@@ -704,4 +704,67 @@ postgres('pending SMS conversation query (PostgreSQL)', () => {
       expect(rows[0].key).toBe(phoneIdentityKey(input) || '');
     }
   });
+
+  test('an excluded canonical null-SID twin still suppresses its legacy sms_log twin', async () => {
+    const excludedPhone = '+19415550199';
+    const customerId = randomUUID();
+    await mockTrx('customers').insert({ id: customerId, phone: excludedPhone });
+    const convId = randomUUID();
+    const createdAt = tick;
+    tick = new Date(tick.getTime() + 1000);
+    await mockTrx('conversations').insert({
+      id: convId, customer_id: customerId, channel: 'sms',
+      contact_phone: '+19415550140', our_endpoint_id: '+19415550190',
+    });
+    await mockTrx('messages').insert({
+      id: randomUUID(), conversation_id: convId, channel: 'sms', direction: 'inbound',
+      body: 'Internal null-SID test?', media: '[]', metadata: '{}',
+      message_type: 'inbound', delivery_status: 'received', twilio_sid: null,
+      is_read: false, created_at: createdAt,
+    });
+    await mockTrx('sms_log').insert({
+      id: randomUUID(), customer_id: customerId, direction: 'inbound',
+      from_phone: '+19415550140', to_phone: '+19415550190',
+      message_body: 'Internal null-SID test?', metadata: '{}',
+      message_type: 'inbound', status: 'received', twilio_sid: null,
+      created_at: createdAt,
+    });
+    // Even if the customer's phone later changes on sms_log lookup or excludePhones matches
+    // the canonical conversation's excluded phone, the linked legacy null-SID twin must NOT leak.
+    const rows = await loadPendingSmsConversations({
+      includeLegacyOnly: true,
+      excludePhones: [excludedPhone],
+    });
+    expect(rows).toEqual([]);
+  });
+
+  test('an untyped duplicate sms_log row sharing an opt_out SID without a receipt does not forge a later STOP', async () => {
+    const phone = '+19415550155';
+    const ours = '+19415550190';
+    const dupSid = `SM${randomUUID().replaceAll('-', '')}`;
+    const tStop = tick;
+    const tAsk = new Date(tStop.getTime() + 5000);
+    const tDupRetry = new Date(tStop.getTime() + 10000);
+    tick = new Date(tStop.getTime() + 15000);
+
+    // 1. Original legacy-only STOP at tStop (no optout receipt row).
+    await mockTrx('sms_log').insert({
+      id: randomUUID(), direction: 'inbound', from_phone: phone, to_phone: ours,
+      message_body: 'STOP', metadata: '{}', message_type: 'opt_out',
+      status: 'received', twilio_sid: dupSid, created_at: tStop,
+    });
+    // 2. Customer reopens with a real question at tAsk > tStop.
+    const reopened = await seed({ phone, ours, body: 'Wait, can you still come Friday?' });
+    await mockTrx('messages').where({ id: reopened.messageId }).update({ created_at: tAsk });
+    await mockTrx('sms_log').where({ id: reopened.smsLogId }).update({ created_at: tAsk });
+    // 3. A later non-opt-out duplicate sms_log row with the old opt_out SID arrives at tDupRetry > tAsk.
+    await mockTrx('sms_log').insert({
+      id: randomUUID(), direction: 'inbound', from_phone: phone, to_phone: ours,
+      message_body: 'Liked', metadata: '{}', message_type: 'sms_reaction',
+      status: 'received', twilio_sid: dupSid, created_at: tDupRetry,
+    });
+
+    const rows = await loadPendingSmsConversations();
+    expect(rows.map((r) => r.id)).toEqual([reopened.messageId]);
+  });
 });

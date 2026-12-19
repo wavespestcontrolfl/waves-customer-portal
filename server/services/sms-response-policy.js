@@ -25,7 +25,8 @@ const NON_ACTIONABLE_INBOUND_TYPES = Object.freeze([
 ]);
 
 function phoneIdentitySql(column) {
-  const expr = `(${column})`;
+  const trimmed = String(column || '').trim();
+  const expr = /^[a-z_][a-z0-9_.]*$/i.test(trimmed) ? trimmed : `(${column})`;
   const digits = `REGEXP_REPLACE(COALESCE(${expr}, ''), '[^0-9]', '', 'g')`;
   return `(CASE WHEN LENGTH(${expr}) = 12 AND LEFT(${expr}, 2) = '+1' AND TRANSLATE(SUBSTRING(${expr}, 3), '0123456789', '') = '' THEN SUBSTRING(${expr}, 3)
     WHEN LENGTH(${expr}) = 10 AND TRANSLATE(${expr}, '0123456789', '') = '' THEN ${expr}
