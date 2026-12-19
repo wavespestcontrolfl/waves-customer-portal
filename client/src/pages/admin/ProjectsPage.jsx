@@ -2727,11 +2727,11 @@ export function ProjectDetail({
           <div
             style={{
               padding: "10px 12px",
-              background: "#FAFAFA",
-              border: `1px solid #E4E4E7`,
+              background: "var(--surface-hover)",
+              border: "1px solid var(--border-default)",
               borderRadius: 6,
               fontSize: 12,
-              color: "#09090B",
+              color: "var(--text-primary)",
             }}
           >
             {" "}
@@ -2746,7 +2746,7 @@ export function ProjectDetail({
                 href={sentLink}
                 target="_blank"
                 rel="noreferrer"
-                style={{ color: "#18181B" }}
+                style={{ color: "var(--text-primary)" }}
               >
                 {sentLink}
               </a>{" "}
@@ -2769,8 +2769,8 @@ export function ProjectDetail({
           <div
             style={{
               padding: "10px 12px",
-              background: "#F4F4F5",
-              border: `1px solid #E4E4E7`,
+              background: "var(--surface-hover)",
+              border: "1px solid var(--border-default)",
               borderRadius: 8,
               display: "flex",
               justifyContent: "space-between",
@@ -2780,10 +2780,10 @@ export function ProjectDetail({
           >
             {" "}
             <div>
-              <div style={{ fontSize: 12, fontWeight: 500, color: "#09090B" }}>
+              <div style={{ fontSize: 12, fontWeight: 500, color: "var(--text-primary)" }}>
                 FDACS-13645 WDO form
               </div>
-              <div style={{ fontSize: 11, color: "#71717A", marginTop: 2 }}>
+              <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
                 Preview the filled report exactly as it will be filed.
               </div>
               <a
@@ -2792,7 +2792,7 @@ export function ProjectDetail({
                 rel="noreferrer"
                 style={{
                   fontSize: 11,
-                  color: "#71717A",
+                  color: "var(--text-secondary)",
                   textDecoration: "underline",
                   marginTop: 4,
                   display: "inline-block",
@@ -2813,10 +2813,10 @@ export function ProjectDetail({
                 borderRadius: 6,
                 fontSize: 11,
                 fontWeight: 500,
-                color: "#09090B",
+                color: "var(--text-primary)",
                 cursor: "pointer",
-                background: "#FFFFFF",
-                border: `1px solid #D4D4D8`,
+                background: "var(--surface-primary)",
+                border: "1px solid var(--border-strong)",
               }}
             >
               View filled form
@@ -3095,9 +3095,9 @@ export function ProjectDetail({
                   padding: "5px 8px",
                   minHeight: 44,
                   borderRadius: 6,
-                  border: `1px solid #D4D4D8`,
-                  background: "#FFFFFF",
-                  color: "#09090B",
+                  border: "1px solid var(--border-strong)",
+                  background: "var(--surface-primary)",
+                  color: "var(--text-primary)",
                   fontSize: 11,
                   fontWeight: 500,
                   cursor: "pointer",
@@ -3626,9 +3626,9 @@ export function PhotoThumb({ photo, projectId, onDelete, onCaptionSaved, onDirty
     <div
       style={{
         position: "relative",
-        background: "#F4F4F5",
+        background: "var(--surface-hover)",
         borderRadius: 8,
-        border: `1px solid #E4E4E7`,
+        border: "1px solid var(--border-default)",
         overflow: "hidden",
         aspectRatio: "1/1",
       }}
@@ -4042,8 +4042,8 @@ function DeliveryPanel({ channels, status }) {
     <div
       style={{
         padding: "10px 12px",
-        background: "#F4F4F5",
-        border: `1px solid #E4E4E7`,
+        background: "var(--surface-hover)",
+        border: "1px solid var(--border-default)",
         borderRadius: 8,
       }}
     >
@@ -4052,7 +4052,7 @@ function DeliveryPanel({ channels, status }) {
         style={{
           fontSize: 12,
           fontWeight: 500,
-          color: "#09090B",
+          color: "var(--text-primary)",
           marginBottom: 8,
         }}
       >
@@ -4072,7 +4072,7 @@ function DeliveryPanel({ channels, status }) {
             {" "}
             <span
               style={{
-                color: "#27272A",
+                color: "var(--text-primary)",
                 fontWeight: 500,
                 textTransform: "uppercase",
               }}
@@ -4080,8 +4080,8 @@ function DeliveryPanel({ channels, status }) {
               {channel}
             </span>{" "}
             <span
+              className={result?.ok ? "text-green-700" : "text-red-800"}
               style={{
-                color: result?.ok ? "#15803D" : "#991B1B",
                 textAlign: "right",
               }}
             >
