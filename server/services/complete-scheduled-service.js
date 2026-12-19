@@ -1830,7 +1830,7 @@ const BORA_CARE_LIMIT_NAME_RE = /\bbora[\s_-]*care\b/i;
 function isBoraCareLimitProduct(product) {
   if (!product || typeof product !== 'object') return false;
   const epa = String(product.epa_reg_number || product.epa_registration_number || product.epaReg || '').trim();
-  if (epa === BORA_CARE_LIMIT_EPA_REG) return true;
+  if (epa) return epa === BORA_CARE_LIMIT_EPA_REG;
   return BORA_CARE_LIMIT_NAME_RE.test(String(product.name || product.product_name || '').trim());
 }
 

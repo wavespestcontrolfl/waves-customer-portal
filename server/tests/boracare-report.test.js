@@ -199,4 +199,55 @@ describe('boracare-report shared summary builder', () => {
       makeFakeKnex([{ product_name: 'Termidor SC', epa_reg_number: '7969-210' }]),
     )).toBe('');
   });
+
+  test('enforces authoritative EPA reg, underscore exclusions, mixed-unit withholding, application-area precedence, and unknown-outcome handling', () => {
+    // Underscore canonical keys & frozen bait snapshot are excluded
+    expect(isBoraCareReportVisit({ service: { service_key: 'termite_bait_station', service_type: 'Bora-Care' } })).toBe(false);
+    expect(isBoraCareReportVisit({ service: { service_key: 'wdo_inspection', service_type: 'WDO Inspection' } })).toBe(false);
+    expect(isBoraCareReportVisit({
+      service: { service_type: 'Termite Treatment', service_data: { typedReportSnapshot: { type: 'termite_bait_station' } } },
+    })).toBe(false);
+
+    // Populated unrelated EPA reg never falls through to name matching
+    expect(isBoraCareReportVisit({
+      service: { service_type: 'Termite Treatment', service_line: 'termite' },
+      data: { serviceLine: 'termite', applications: [{ product: { name: 'Bora-Care', epa_reg: '99999-1' } }] },
+    })).toBe(false);
+
+    // Milliliters convert cleanly; unresolved units withhold the total rather than understating
+    const mlSummary = buildBoraCareSummary({
+      service: { service_type: 'Bora-Care Wood Treatment Service' },
+      data: {
+        serviceLine: 'termite',
+        treatmentPerformed: true,
+        applications: [
+          { product: { name: 'Bora-Care', epa_reg: '64405-1' }, rate: '1', rateUnit: 'gal/gal', totalAmount: '3785.41', amountUnit: 'ml', applicationArea: 'Attic trusses' },
+        ],
+        serviceAreas: ['Exterior perimeter'],
+      },
+    });
+    expect(mlSummary.concentrateGal).toBe(1);
+    expect(mlSummary.treatedAreas).toEqual(['Attic trusses']);
+
+    const unresolvedSummary = buildBoraCareSummary({
+      service: { service_type: 'Bora-Care Wood Treatment Service' },
+      data: {
+        serviceLine: 'termite',
+        treatmentPerformed: true,
+        applications: [
+          { product: { name: 'Bora-Care', epa_reg: '64405-1' }, totalAmount: '4', amountUnit: 'gal' },
+          { product: { name: 'Bora-Care', epa_reg: '64405-1' }, totalAmount: '2', amountUnit: 'buckets' },
+        ],
+      },
+    });
+    expect(unresolvedSummary.concentrateGal).toBeNull();
+
+    // Unknown treatmentPerformed (e.g. productsLoadFailed) preserves neutral copy without claiming treatment or inspection-only
+    const unknownSummary = buildBoraCareSummary({
+      service: { service_type: 'Bora-Care Wood Treatment Service' },
+      data: { serviceLine: 'termite', treatmentPerformed: null, applications: [] },
+    });
+    expect(unknownSummary.inspectionOnly).toBe(false);
+    expect(unknownSummary.subtitle).not.toMatch(/Applied Bora-Care|without borate/i);
+  });
 });

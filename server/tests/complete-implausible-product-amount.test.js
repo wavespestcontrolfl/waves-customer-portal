@@ -382,6 +382,8 @@ describe('Bora-Care 15-gallon single-visit concentrate ceiling (owner 2026-12-19
     expect(exceedsVisitLimit({ amount: 7, amountUnit: 'gal', product: boraCareRow })).toBe(false);
     expect(exceedsVisitLimit({ amount: 15.1, amountUnit: 'gal', product: boraCareRow })).toBe(true);
     expect(exceedsVisitLimit({ amount: 7, amountUnit: 'gal', product: taurusRow })).toBe(true);
+    // Conflicting populated EPA reg must NOT inherit Bora-Care's 15-gal ceiling even if named Bora-Care
+    expect(exceedsVisitLimit({ amount: 7, amountUnit: 'gal', product: { name: 'Bora-Care', epa_reg_number: '99999-1' } })).toBe(true);
   });
 });
 // The end-to-end proofs (the completion succeeds for a technician and an admin with the line flagged, stock untouched; 400 for
