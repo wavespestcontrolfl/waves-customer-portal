@@ -155,7 +155,7 @@ async function pendingAction(page, state, button, key, release) {
 
 async function recoveryWorkflow(page, server, state, report, name) {
   await page.goto(`${server.baseUrl}/admin/billing-recovery?source=qa`);
-  await page.getByRole('button', { name: 'Bill', exact: true }).first().waitFor();
+  await page.getByRole('button', { name: 'Create draft', exact: true }).first().waitFor();
   await waitForFonts(page);
   assert.equal(await page.getByRole('link', { name: 'Open completion' }).getAttribute('href'), '/admin/dispatch?tab=schedule&date=2026-09-08&completeService=status-only-example');
   assert.equal(await page.getByRole('link', { name: 'Casey Example' }).getAttribute('href'), '/admin/customers?customerId=customer-example');
@@ -182,11 +182,11 @@ async function recoveryWorkflow(page, server, state, report, name) {
   assert.equal(await page.getByText('$0.00', { exact: true }).count(), 0);
   state.failures.delete('GET /api/admin/billing-recovery/leaks');
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
-  await page.getByRole('button', { name: 'Bill', exact: true }).first().waitFor();
+  await page.getByRole('button', { name: 'Create draft', exact: true }).first().waitFor();
   state.failures.add('GET /api/admin/billing-recovery/at-risk-mrr');
   await page.getByLabel('Visit window').selectOption('60');
   await page.getByText("At-risk accounts couldn't be loaded — refresh to retry.").waitFor();
-  assert.ok(await page.getByRole('button', { name: 'Bill', exact: true }).count());
+  assert.ok(await page.getByRole('button', { name: 'Create draft', exact: true }).count());
   state.failures.delete('GET /api/admin/billing-recovery/at-risk-mrr');
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await page.getByRole('link', { name: 'Casey Example' }).waitFor();
@@ -272,7 +272,7 @@ async function payerWorkflow(page, server, state, report, name) {
   await opener.waitFor();
   assert.ok(page.url().endsWith('/admin/payers?source=qa'));
   await page.goBack();
-  await page.getByRole('heading', { name: 'Billing recovery', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Recovery', exact: true }).waitFor();
   await page.goForward();
   await page.getByRole('heading', { name: 'Payers', exact: true }).waitFor();
 }
@@ -282,7 +282,7 @@ async function matrix(page, server, state) {
   for (const [width, height] of [[390, 844], [700, 1000], [820, 1180], [1024, 1000], [1440, 1000], [844, 390], [390, 420]]) {
     await page.setViewportSize({ width, height });
     await page.goto(`${server.baseUrl}/admin/billing-recovery`);
-    await page.getByRole('button', { name: 'Bill', exact: true }).first().waitFor();
+    await page.getByRole('button', { name: 'Create draft', exact: true }).first().waitFor();
     await geometry(page, state, 'Billing recovery');
     await page.getByRole('button', { name: 'Mark free', exact: true }).first().click();
     await geometry(page, state, 'Free-visit dialog');
