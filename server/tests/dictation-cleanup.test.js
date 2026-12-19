@@ -139,9 +139,11 @@ describe('dictation-cleanup', () => {
     expect(shouldSkipShortCleanup('Hi thomas, see you tomorrow.', { customerNames: ['Toma Popescu'] })).toBe(false);
     expect(shouldSkipShortCleanup('Hi, thomas, see you tomorrow.', { customerNames: ['Toma Popescu'] })).toBe(false);
     expect(shouldSkipShortCleanup('Hi Jo, thanks.', { customerNames: ['Joe Sample'] })).toBe(false);
+    expect(shouldSkipShortCleanup('Hi Bo, thanks.', { customerNames: ['Beau Sample'] })).toBe(false);
+    expect(shouldSkipShortCleanup('Hi An, thanks.', { customerNames: ['Ann Sample'] })).toBe(false);
     expect(shouldSkipShortCleanup('Good morning Jo.', { customerNames: ['Joe Sample'] })).toBe(false);
     expect(shouldSkipShortCleanup('Hey, Mr. Jo.', { customerNames: ['Joe Sample'] })).toBe(false);
-    expect(shouldSkipShortCleanup('Hi Joe, thanks.', { customerNames: ['Joe Sample'] })).toBe(true);
+    expect(shouldSkipShortCleanup('See you soon Bo.', { customerNames: ['Beau Sample'] })).toBe(false);
     expect(shouldSkipShortCleanup('Thomas, see you soon', { customerNames: ['Toma Popescu'] })).toBe(false);
     expect(shouldSkipShortCleanup('Toma, see you soon', { customerNames: ['Toma Popescu'] })).toBe(true);
     expect(shouldSkipShortCleanup('Gate locked, all set', { customerNames: ['Toma Popescu'] })).toBe(true);

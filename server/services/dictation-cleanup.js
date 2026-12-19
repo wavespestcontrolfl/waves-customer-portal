@@ -132,14 +132,17 @@ function looksLikeMisheardKnownName(word, known) {
   return false;
 }
 
+const GREETING_CUE_RE = /\b(?:hi|hey|hello|dear|good\s+(?:morning|afternoon|evening)|mr\.?|mrs\.?|ms\.?)\b/i;
+
 function hasPotentialMisheardName(raw, context) {
   const names = [
     ...(Array.isArray(context?.customerNames) ? context.customerNames : []),
     ...(Array.isArray(context?.staffNames) ? context.staffNames : []),
   ];
   if (!names.length) return false;
+  if (GREETING_CUE_RE.test(raw)) return true;
   const known = new Set(names.flatMap((n) => String(n || '').toLowerCase().match(/[a-z]{2,}/g) || []));
-  for (const match of raw.matchAll(/\b([A-Z][a-z]{2,})\b/g)) {
+  for (const match of raw.matchAll(/\b([A-Z][a-z]+)\b/g)) {
     const lower = match[1].toLowerCase();
     if (match.index > 0 && !known.has(lower)) return true;
   }
