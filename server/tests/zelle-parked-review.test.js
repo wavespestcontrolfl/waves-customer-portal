@@ -429,21 +429,29 @@ describe('enrichParkedNotices & listParkedZelleReviewSummary', () => {
       customer_id: 'cust-pat', customer_first_name: 'Pat', customer_last_name: 'Doe',
       total: '250.00', credit_applied: '0', amount_paid: '0', created_at: '2026-12-02T00:00:00.000Z',
     };
+    OpenBalance.openSelfPayInvoicesByIds.mockResolvedValueOnce([
+      { id: UUID_2, invoice_number: 'WPC-2026-0098', status: 'sent', customer_id: 'cust-other', customer_first_name: 'Near', customer_last_name: 'Lead', total: '249.00', credit_applied: '0', amount_paid: '0' },
+    ]);
     OpenBalance.openSelfPayInvoicesByAmountDue
       .mockResolvedValueOnce(unrelatedPage)
       .mockResolvedValueOnce([patInv]);
     OpenBalance.rowIsSelfPayDue.mockResolvedValueOnce(true);
 
     const [getOut, personalOut] = await filterLiveNoticeCandidates([
-      parkedNotice({ id: 'n-prepaid-later-inv', park_reason: 'no_match', payer_name: 'Pat Doe', amount_cents: 25000, candidates: [] }),
+      parkedNotice({ id: 'n-prepaid-later-inv', park_reason: 'no_match', payer_name: 'Pat Doe', amount_cents: 25000, candidates: [{ invoice_id: UUID_2, exact_amount: false }] }),
       parkedNotice({ id: 'n-unrelated-amt', park_reason: 'no_match', payer_name: 'Family Friend', amount_cents: 25000, candidates: [] }),
     ], { database: makeDbMock() });
-    expect(getOut.candidates).toHaveLength(1);
-    expect(getOut.candidates[0]).toMatchObject({ invoice_id: UUID_1, invoice_number: 'WPC-2026-0099', exact_amount: true, name_match: true });
+    expect(getOut.candidates).toHaveLength(2);
+    expect(getOut.candidates[1]).toMatchObject({ invoice_id: UUID_1, invoice_number: 'WPC-2026-0099', exact_amount: true, name_match: true });
     expect(personalOut.candidates).toEqual([]);
 
-    // 2. Summary shares the same path and reports scanTruncated when the open-invoice page bound (4 pages) is hit
-    // without exposing unrelated personal transfers as actionable.
+    // 2. Truncation propagates both per-notice (GET) and on summary without exposing personal transfers.
+    for (let p = 0; p < 4; p += 1) OpenBalance.openSelfPayInvoicesByAmountDue.mockResolvedValueOnce(unrelatedPage);
+    const [cappedGet] = await filterLiveNoticeCandidates([
+      parkedNotice({ id: 'n-personal-capped-get', park_reason: 'no_match', payer_name: 'Family Friend', amount_cents: 25000, candidates: [] }),
+    ], { database: makeDbMock() });
+    expect(cappedGet.live_match_truncated).toBe(true);
+
     selectsByTable.inbound_payment_notices = [[
       parkedNotice({ id: 'n-personal-capped', park_reason: 'no_match', payer_name: 'Family Friend', amount_cents: 25000, candidates: [] }),
     ]];

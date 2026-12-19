@@ -90,7 +90,7 @@ async function loadExactOpenByAmountPaginated(cents, database) {
 async function findLivePayerExactCandidates(notice, openByAmount, database, onOpenMatchTruncated) {
   const cents = toNoticeCents(notice.amount_cents);
   const payer = String(notice.payer_name || '').trim();
-  if (!cents || !payer) return [];
+  if (!cents || !payer) return { matched: [], truncated: false };
   if (!openByAmount.has(cents)) openByAmount.set(cents, await loadExactOpenByAmountPaginated(cents, database));
   const { rows, truncated } = openByAmount.get(cents);
   if (truncated && typeof onOpenMatchTruncated === 'function') onOpenMatchTruncated(cents);
@@ -102,7 +102,7 @@ async function findLivePayerExactCandidates(notice, openByAmount, database, onOp
     const dueCents = Math.round(invoiceAmountDue(inv) * 100);
     if (dueCents === cents) matched.push(buildLiveCandidate({}, inv, notice, dueCents, cents));
   }
-  return matched;
+  return { matched, truncated };
 }
 
 // Fail-closed: DB or payer-lookup errors propagate so GET never serves unverified candidates.
@@ -119,8 +119,11 @@ async function filterLiveNoticeCandidates(notices, { database = db, toleranceCen
     const notice = list[idx];
     if (notice?.status !== 'parked') { out.push({ ...notice, candidates: parsedByIndex[idx] }); continue; }
     const next = filterNoticeCandidatesFromMap(notice, parsedByIndex[idx], liveById, toleranceCents);
-    if (!next.candidates.length && next.park_reason === 'no_match') {
-      next.candidates = await findLivePayerExactCandidates(next, openByAmount, database, onOpenMatchTruncated);
+    if (next.park_reason === 'no_match' && !next.candidates.some((c) => c.exact_amount)) {
+      const { matched, truncated } = await findLivePayerExactCandidates(next, openByAmount, database, onOpenMatchTruncated);
+      const seen = new Set(next.candidates.map((c) => String(c.invoice_id)));
+      next.candidates = [...next.candidates, ...matched.filter((c) => !seen.has(String(c.invoice_id)))];
+      if (truncated) next.live_match_truncated = true;
     }
     out.push(next);
   }

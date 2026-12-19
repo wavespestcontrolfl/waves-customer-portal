@@ -1431,29 +1431,21 @@ export function pruneNoticeChoices(prevChoice = {}, nextNotices = []) {
   const next = {};
   for (const n of Array.isArray(nextNotices) ? nextNotices : []) {
     const picked = prevChoice?.[n.id];
-    if (picked && Array.isArray(n.candidates) && n.candidates.some((c) => c.invoice_id === picked)) {
-      next[n.id] = picked;
-    }
+    if (picked && Array.isArray(n.candidates) && n.candidates.some((c) => c.invoice_id === picked)) next[n.id] = picked;
   }
   return next;
 }
-
 export function noticeEmptyCandidatesText(n = {}) {
+  if (n?.live_match_truncated) return "Too many open invoices at this amount to finish live matching — check invoices before ignoring.";
   return Number(n?.stale_candidates_filtered) > 0
     ? "Saved candidate invoices no longer qualify for Apply — check outstanding balances before ignoring."
     : "No candidate invoices — record it from the invoice if it exists, or ignore.";
 }
-
 function noticeOpenBalanceClause(hint) {
-  if (hint.open_balance_complete !== true || hint.open_balance_cents == null) {
-    return { text: "Open balance: unavailable — check account before ignoring.", alert: true };
-  }
-  if (hint.open_balance_cents > 0) {
-    return { text: `Open balance: ${formatUsdCents(hint.open_balance_cents)} — check open invoices before ignoring.`, alert: true };
-  }
+  if (hint.open_balance_complete !== true || hint.open_balance_cents == null) return { text: "Open balance: unavailable — check account before ignoring.", alert: true };
+  if (hint.open_balance_cents > 0) return { text: `Open balance: ${formatUsdCents(hint.open_balance_cents)} — check open invoices before ignoring.`, alert: true };
   return { text: "Open balance: $0.00.", alert: false };
 }
-
 function formatRecentPaidSummary(hint) {
   const list = Array.isArray(hint.invoices) ? hint.invoices : [];
   const total = formatUsdCents(hint.total_paid_cents || 0);
@@ -1463,14 +1455,11 @@ function formatRecentPaidSummary(hint) {
     return `${inv.invoice_number || "an invoice"} (${formatUsdCents(inv.paid_cents)} via Zelle${when ? `, ${when}` : ""}) with no transfer linked.`;
   }
   const nums = list.map((i) => i.invoice_number).filter(Boolean).slice(0, 3).join(", ");
-  const extra = list.length > 3 ? ` +${list.length - 3} more` : "";
-  return `${list.length} unlinked Zelle invoices (${total} total${nums ? `: ${nums}${extra}` : ""}).`;
+  return `${list.length} unlinked Zelle invoices (${total} total${nums ? `: ${nums}${list.length > 3 ? ` +${list.length - 3} more` : ""}` : ""}).`;
 }
-
 function formatRecentPaidDiffClause(hint) {
   if (hint.overage_cents == null) return { text: "Paid total exceeds this transfer — review before ignoring.", alert: true };
-  if (hint.overage_cents === 0) return { text: "Same amount.", alert: false };
-  return { text: `Transfer is ${formatUsdCents(hint.overage_cents)} more.`, alert: false };
+  return hint.overage_cents === 0 ? { text: "Same amount.", alert: false } : { text: `Transfer is ${formatUsdCents(hint.overage_cents)} more.`, alert: false };
 }
 
 export function noticeRecentPaidHint(n = {}) {

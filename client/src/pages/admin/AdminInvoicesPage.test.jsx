@@ -100,6 +100,7 @@ describe("AdminInvoicesPage Zelle notice candidates", () => {
     expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 0 }, [best])).toBe("Review matching invoice");
     expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 0 }, [exactLast])).toBe("Review matching invoice");
     expect(noticeEffectiveReasonLabel({ park_reason: "stale_notice", stale_candidates_filtered: 2 }, [])).toBe("Too old to record on its own");
+    expect(noticeEmptyCandidatesText({ live_match_truncated: true })).toContain("Too many open invoices");
     expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 2 })).toContain("no longer qualify for Apply");
     expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 0 })).toContain("No candidate invoices");
     expect(pruneNoticeChoices({ n1: "inv-gone", n2: "inv-ok" }, [
