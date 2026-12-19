@@ -3250,10 +3250,6 @@ function dateOnlyISO(v) {
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   return String(v).slice(0, 10);
 }
-const OPEN_PROSPECT_ONFILE_EXCLUDED_ROLES = new Set([
-  'realtor', 'real_estate_agent', 'listing_agent', 'property_manager', 'landlord',
-]);
-
 const lowerTrim = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
 
 // Shared eligibility for server-validated addressOnly trust across live AND
@@ -3261,7 +3257,12 @@ const lowerTrim = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
 // existing contract; other open prospect stages (contacted, quoted, follow_up,
 // etc.) qualify only when single-property residential (excluding realtors,
 // landlords, property managers, commercial/HOA, and multi-property phones).
-const OPEN_PROSPECT_ONFILE_EXCLUDED_PROP_TYPES = new Set(['commercial', 'hoa_common_area', 'hoa']);
+const OPEN_PROSPECT_ONFILE_ALLOWED_ROLES = new Set([
+  'owner', 'homeowner', 'resident', 'spouse', 'tenant', 'family_member', 'self', 'customer',
+]);
+const OPEN_PROSPECT_ONFILE_ALLOWED_PROP_TYPES = new Set([
+  'single_family', 'townhouse', 'condo', 'duplex', 'mobile_home', 'manufactured_home', 'residential',
+]);
 
 function isOpenProspectForOnFileAddressTrust(knownCaller, extraction = null) {
   if (!knownCaller || knownCaller.addressTrusted || knownCaller.sharedPhoneAmbiguous) return false;
@@ -3274,8 +3275,8 @@ function isOpenProspectForOnFileAddressTrust(knownCaller, extraction = null) {
   const sched = ex.scheduling || {};
   return sched.status === 'confirmed'
     && Number(knownCaller.propertyCount) === 1
-    && !OPEN_PROSPECT_ONFILE_EXCLUDED_ROLES.has(lowerTrim(caller.relationship_to_property))
-    && !OPEN_PROSPECT_ONFILE_EXCLUDED_PROP_TYPES.has(lowerTrim(prop.property_type))
+    && OPEN_PROSPECT_ONFILE_ALLOWED_ROLES.has(lowerTrim(caller.relationship_to_property))
+    && OPEN_PROSPECT_ONFILE_ALLOWED_PROP_TYPES.has(lowerTrim(prop.property_type))
     && prop.hoa_common_area_service !== true;
 }
 
@@ -3484,6 +3485,17 @@ function applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict
   applyOnFileAddressVerdict(knownCaller, verdict, extraction);
 }
 
+function auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }) {
+  const readGate = (name) => (typeof gates?.isEnabled === 'function' ? gates.isEnabled(name) : isEnabled(name));
+  if (!failOpenEnabled || isOutboundCall(call) || !readGate('callAgentCommitBooking')) return {};
+  return {
+    agentCommitFailOpen: true,
+    transcriptLabelsTrusted: readGate('callAgentCommitTrustedLabels'),
+    transcript: transcript !== undefined ? transcript : (call?.transcription || ''),
+    callStartedAt: callStartedAt(call) || call?.created_at || null,
+  };
+}
+
 function buildFailOpenRoutingContext({
   call = {}, customer = null, contactPhone = null, failOpenEnabled = false, onFileAddressVerdict = undefined,
   propertyCount = undefined,
@@ -3516,6 +3528,7 @@ function buildFailOpenRoutingContext({
       failOpen: !!failOpenEnabled,
       callerAni: contactPhone,
       knownCustomer: failOpenKnownCustomer(knownCaller),
+      ...auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }),
       // GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT, effective only with fail-open on
       // (the live pass's own two-gate predicate). Absent when off, so the
       // options shape the audits compare is unchanged gate-off.

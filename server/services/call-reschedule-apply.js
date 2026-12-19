@@ -84,8 +84,14 @@ const { callStartedAt } = require('../utils/call-timeline');
 const { lockTriageCall } = require('../utils/triage-locks');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { DISPATCH_OWNED_PENDING_SOURCE_ACTIONS, OFFICE_REVIEW_PENDING_SOURCE_ACTIONS } = require('./call-booking-source-actions');
-const { confirmedStartOnTheHour, etWallClockOfConfirmedStart, statesNewAddress } = require('./call-triage-flags');
+const { confirmedStartOnTheHour, etWallClockOfConfirmedStart } = require('./call-triage-flags');
 const { groundRescheduleAgreement } = require('./call-reschedule-agreement');
+const {
+  newerMoveForVisit,
+  selectUnnamedMovedDateCandidates,
+  otherCustomerSharesCallPhone,
+  resolveReschedulePropertyKey,
+} = require('./call-reschedule-guards');
 const { lineOfV2Category, lineOfServiceName, linesOfServiceName } = require('./call-estimate-service-match');
 const { addressKey } = require('./customer-properties');
 const { phoneMatchDigits } = require('../utils/phone');
@@ -201,67 +207,6 @@ async function pendingSmsOffer(conn, customerId, serviceId, now) {
   return (rows || []).find(offerOptions) || null;
 }
 
-const NON_SPECIFIC_V2_CATEGORIES = new Set(['', 'other', 'unknown', 'none']);
-const ONE_TO_ONE_RECURRING_CATEGORIES = new Set(['pest_general', 'mosquito', 'lawn_care']);
-
-function newerMoveForVisit(conn, plan, settled) {
-  const q = conn('reschedule_log').where('created_at', '>', settled.created_at);
-  if (plan.seriesMove && settled.customer_id) {
-    return q.where({ customer_id: settled.customer_id }).first('id');
-  }
-  const visitId = plan.visitId;
-  const originalDate = plan.movedDate || (plan.from && plan.from.date) || null;
-  if (settled.customer_id && originalDate) {
-    q.where((qb) => qb.where({ scheduled_service_id: visitId }).orWhere({ customer_id: settled.customer_id, original_date: originalDate }));
-  } else {
-    q.where({ scheduled_service_id: visitId });
-  }
-  return q.first('id');
-}
-
-function unnamedCategoryAllowsVisit(row, primaryCategory) {
-  const raw = String(primaryCategory || '').trim().toLowerCase();
-  if (NON_SPECIFIC_V2_CATEGORIES.has(raw)) return true;
-  if (!ONE_TO_ONE_RECURRING_CATEGORIES.has(raw)) return false;
-  const askedLine = lineOfV2Category(raw);
-  return Boolean(askedLine) && lineOfServiceName(authoritativeServiceName(row)) === askedLine;
-}
-
-function selectUnnamedMovedDateCandidates(futureAtProperty, movedDate, primaryCategory) {
-  const onDay = futureAtProperty.filter((row) => dateOnly(row.scheduled_date) === movedDate);
-  if (onDay.length === 1 && !unnamedCategoryAllowsVisit(onDay[0], primaryCategory)) return [];
-  return onDay;
-}
-
-function callSharedPhoneAmbiguous(call) {
-  const raw = call && call.ai_validation;
-  if (!raw) return false;
-  if (typeof raw === 'string') {
-    try { return JSON.parse(raw)?.known_caller_shared_phone === true; } catch { return false; }
-  }
-  return raw.known_caller_shared_phone === true;
-}
-
-function resolveReschedulePropertyKey(v2, customer, knownKeys, call = null) {
-  const single = knownKeys.size === 1;
-  const knownCustomerForAddress = single
-    ? {
-      hasAddress: Boolean(customer.address_line1),
-      addressLine1: customer.address_line1 ?? null,
-      addressLine2: customer.address_line2 ?? null,
-      addressCity: customer.city ?? null,
-      addressZip: customer.zip ?? null,
-      propertyCount: 1,
-      sharedPhoneAmbiguous: callSharedPhoneAmbiguous(call),
-    }
-    : null;
-  if (!statesNewAddress(v2, knownCustomerForAddress)) return single ? [...knownKeys][0] : null;
-  const stated = (v2.property && v2.property.service_address) || {};
-  return stated.street_line_1
-    ? addressKey({ address_line1: stated.street_line_1, address_line2: stated.street_line_2, city: stated.city, zip: stated.postal_code })
-    : null;
-}
-
 function openPortalRequest(conn, customerId, serviceId) {
   return conn('service_requests')
     .where({ customer_id: customerId, category: 'schedule_change' })
@@ -301,7 +246,7 @@ function authoritativeServiceName(row) {
  * rows (already filtered to LIVE_STATUSES by the loader); `now` is the
  * clock the future-instant check uses.
  */
-function planRescheduleFromCall({ v2, call, customer, properties = [], candidates = [], appointmentCreated = false, now = new Date(), transcriptLabelsTrusted = false, humanOverride = null, acceptedSlot = false } = {}) {
+function planRescheduleFromCall({ v2, call, customer, properties = [], candidates = [], appointmentCreated = false, now = new Date(), transcriptLabelsTrusted = false, humanOverride = null, acceptedSlot = false, sharedPhoneAmbiguous = false } = {}) {
   if (!v2 || typeof v2 !== 'object') return skip('no_v2_extraction');
   if (appointmentCreated) return skip('pipeline_created_appointment');
   if (v2.meta?.is_spam === true) return skip('spam');
@@ -363,7 +308,7 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
     const saved = properties.filter((p) => p.active !== false);
     const primaryKey = customer.address_line1 ? addressKey(customer) : null;
     const knownKeys = new Set([primaryKey, ...saved.map((p) => addressKey(p))].filter(Boolean));
-    targetKey = resolveReschedulePropertyKey(v2, customer, knownKeys, call);
+    targetKey = resolveReschedulePropertyKey(v2, customer, knownKeys, call, sharedPhoneAmbiguous);
     if (!targetKey || !knownKeys.has(targetKey)) return skip('property_needs_review');
     const atProperty = candidates.filter((row) => {
       if (row.property_id) return saved.some((p) => String(p.id) === String(row.property_id) && addressKey(p) === targetKey);
@@ -392,7 +337,7 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
     if (namedServices.size === 0 && !movedDate) return skip('service_needs_review');
     const upcoming = namedServices.size > 0
       ? futureAtProperty.filter((row) => serviceNameCandidates(authoritativeServiceName(row)).some((name) => namedServices.has(stripServiceSuffixes(name).toLowerCase())))
-      : selectUnnamedMovedDateCandidates(futureAtProperty, movedDate, serviceRequest.primary_service_category);
+      : selectUnnamedMovedDateCandidates(futureAtProperty, movedDate, serviceRequest.primary_service_category, dateOnly, authoritativeServiceName);
     if (!upcoming.length) return skip('service_needs_review');
     // Which visit the call moves: the one on the date the extraction grounded
     // as the appointment being moved (scheduling.moved_appointment_date).
@@ -827,7 +772,7 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
   const customer = await conn('customers').where({ id: settled.customer_id }).first();
   const properties = await conn('customer_properties').where({ customer_id: settled.customer_id, active: true }).select('*');
   const candidates = await loadCandidates(conn, settled.customer_id, now);
-  const plan = planRescheduleFromCall({ v2, call: settled, customer, properties, candidates, appointmentCreated, now, transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'), acceptedSlot: true });
+  const plan = planRescheduleFromCall({ v2, call: settled, customer, properties, candidates, appointmentCreated, now, transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'), acceptedSlot: true, sharedPhoneAmbiguous: await otherCustomerSharesCallPhone(conn, settled, counterpartPhone) });
   if (plan.action === 'skip') {
     if (plan.reason !== 'not_a_reschedule' && plan.reason !== 'no_v2_extraction') await stampSkipOnCards(conn, call.id, plan);
     return { outcome: 'skipped', reason: plan.reason, visitId: plan.visitId || null };
@@ -880,7 +825,7 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
     const latestProperties = await trx('customer_properties').where({ customer_id: settled.customer_id, active: true }).forShare().select('*');
     const latestCandidates = await loadCandidates(trx, settled.customer_id, now);
     const checked = planRescheduleFromCall({ v2, call: current, customer: latestCustomer, properties: latestProperties,
-      candidates: latestCandidates.map((row) => row.id === visit.id ? { ...row, ...service } : row), appointmentCreated, now, transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'), acceptedSlot: true });
+      candidates: latestCandidates.map((row) => row.id === visit.id ? { ...row, ...service } : row), appointmentCreated, now, transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'), acceptedSlot: true, sharedPhoneAmbiguous: await otherCustomerSharesCallPhone(trx, current, counterpartPhone) });
     const unchanged = service && dateOnly(service.scheduled_date) === dateOnly(visit.scheduled_date)
       && ['customer_id', 'property_id', 'service_id', 'service_type', 'status', 'source_action', 'visit_id', 'is_recurring', 'window_start', 'window_end', 'estimated_duration_minutes']
         .every((key) => (service[key] ?? null) === (visit[key] ?? null));

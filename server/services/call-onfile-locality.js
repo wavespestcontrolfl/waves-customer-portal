@@ -1,11 +1,6 @@
 'use strict';
 
-// Single-property on-file locality & landmark restatement guards (Phase 0,
-// owner 2026-12-18 "go all"). Keeps third-party roles, shared phones,
-// multi-property accounts, negations, conflicting cities, and street/unit
-// evidence strictly fail-closed while allowing agreeing landmark commentary
-// (e.g. "34210, right next to the golf course") for a single-property home.
-
+// Single-property on-file locality & landmark restatement guards (Phase 0).
 const { sharedAddressResolverLive } = require('../config/feature-gates');
 const { swflCitiesCorroborate } = require('./address-validation/shared-resolver');
 
@@ -92,18 +87,36 @@ function landmarkPrefixIsPureAgreeingLocality(prefix, savedCity, savedZip, allow
   return localityCitiesAgree(cityKey(withoutZip), savedCity, savedZip, allowAlias);
 }
 
-const TRAILING_CLAUSE_RE = /[,;]|\b(?:live\s+on|address\s+is|street\s+is)\b/i;
+const LANDMARK_TAIL_BLOCK_RE = /[,;]|\b(?:on|at|off|past|corner\s+of|intersection\s+of|live\s+on|address\s+is|street\s+is)\b/i;
+const LANDMARK_NOUN_RE = /\b(?:golf\s+course|country\s+club|club|lake|park|bridge|bay|beach|island|school|hospital|mall|plaza|airport|marina|river|trail|preserve|academy|campus|side\s+of\s+town|end\s+of\s+town|area)\b/i;
+const MAX_LANDMARK_LEAD_WORDS = 6;
+
+function isSupportedLandmarkTail(tail, matchedPrep, savedCity, savedZip, allowAlias) {
+  const after = String(tail || '').trim();
+  if (LANDMARK_TAIL_BLOCK_RE.test(after)) return false;
+  if (after && landmarkPrefixIsPureAgreeingLocality(after, savedCity, savedZip, allowAlias)) return true;
+  if (LANDMARK_NOUN_RE.test(String(matchedPrep || ''))) {
+    return !after;
+  }
+  const nounMatch = LANDMARK_NOUN_RE.exec(after);
+  if (!nounMatch) return false;
+  const leadWords = after.slice(0, nounMatch.index).trim().split(/\s+/).filter(Boolean);
+  if (leadWords.length > MAX_LANDMARK_LEAD_WORDS) return false;
+  const remainder = after.slice(nounMatch.index + nounMatch[0].length).trim();
+  return !remainder || landmarkPrefixIsPureAgreeingLocality(remainder, savedCity, savedZip, allowAlias);
+}
 
 function rawIsSinglePropertyLandmarkLocality({ raw, sa, savedCity, savedZip, allowAlias, structured, units, hasPositiveLocality }) {
   const landmarkMatch = allowAlias && raw && hasPositiveLocality ? LANDMARK_PREPOSITION_RE.exec(raw) : null;
   if (!landmarkMatch) return false;
+  const tail = raw.slice(landmarkMatch.index + landmarkMatch[0].length);
   const disqualifiers = [
     structured.length > 0,
     units.length > 0,
     Boolean(String(sa.subdivision_or_community || '').trim()),
     ADDRESS_NEGATION_RE.test(raw),
     !landmarkPrefixIsPureAgreeingLocality(raw.slice(0, landmarkMatch.index), savedCity, savedZip, allowAlias),
-    TRAILING_CLAUSE_RE.test(raw.slice(landmarkMatch.index)),
+    !isSupportedLandmarkTail(tail, landmarkMatch[0], savedCity, savedZip, allowAlias),
     RAW_STREET_SUFFIX_RE.test(raw),
     RAW_UNIT_TOKEN_RE.test(raw),
     (String(raw).match(/\d+(?:-\d{4})?/g) || []).some((tok) => !savedZip || tok.replace(/-\d{4}$/, '') !== savedZip),

@@ -490,25 +490,26 @@ function localitySnapshotHasStreetOrSubdivision(snap, callEx) {
   ].some(nonBlankText);
 }
 
-function addressSnapshotRestatesOnFileLocality(item, snap) {
+function isProvenSinglePropertyLocality(callAiVal, callEx, singleProperty) {
+  const aiVal = callAiVal || {};
+  const propCount = aiVal.known_caller_property_count;
+  const flags = Array.isArray(callEx.triage_flags) ? callEx.triage_flags : [];
+  return aiVal.known_caller_shared_phone !== true
+    && (singleProperty === true || propCount === 1)
+    && !(Number.isFinite(propCount) && propCount > 1)
+    && !flags.some((f) => LOCALITY_RESOLVE_BLOCK_FLAGS.has(f));
+}
+
+function addressSnapshotRestatesOnFileLocality(item, snap, { singleProperty = false } = {}) {
   const onFile = onFileAddress(item);
   const callEx = parseMaybeJson(item.call_extraction);
-  const callAiVal = parseMaybeJson(item.call_ai_validation) || {};
-  const flags = Array.isArray(callEx && callEx.triage_flags) ? callEx.triage_flags : [];
-  const valid = [
-    Boolean(onFile && onFile.address_line1),
-    Boolean(snap && typeof snap === 'object'),
-    Boolean(callEx && typeof callEx === 'object'),
-    callAiVal.known_caller_shared_phone !== true,
-    !(Number.isFinite(callAiVal.known_caller_property_count) && callAiVal.known_caller_property_count > 1),
-    Boolean(snap && [snap.city, snap.postal_code, snap.raw_text].some(nonBlankText)),
-    !flags.some((f) => LOCALITY_RESOLVE_BLOCK_FLAGS.has(f)),
-  ].every(Boolean);
-  if (!valid || localitySnapshotHasStreetOrSubdivision(snap, callEx)) return false;
+  if (!onFile?.address_line1 || !snap || typeof snap !== 'object' || !callEx || typeof callEx !== 'object') return false;
+  const hasLocalityText = [snap.city, snap.postal_code, snap.raw_text].some(nonBlankText);
+  if (!hasLocalityText || localitySnapshotHasStreetOrSubdivision(snap, callEx)) return false;
+  if (!isProvenSinglePropertyLocality(parseMaybeJson(item.call_ai_validation), callEx, singleProperty)) return false;
   const exProp = callEx.property || {};
-  const exState = exProp.service_address ? exProp.service_address.state : null;
   const { statesNewAddress } = require('./call-triage-flags');
-  return !statesNewAddress({ ...callEx, property: { ...exProp, service_address: { ...snap, state: snap.state || exState } } }, {
+  return !statesNewAddress({ ...callEx, property: { ...exProp, service_address: { ...snap, state: snap.state || exProp.service_address?.state } } }, {
     hasAddress: true,
     addressLine1: onFile.address_line1,
     addressLine2: onFile.address_line2,
@@ -518,10 +519,10 @@ function addressSnapshotRestatesOnFileLocality(item, snap) {
   });
 }
 
-function heardLocalityRestatesOnFile(item) {
+function heardLocalityRestatesOnFile(item, opts = {}) {
   const payload = parseMaybeJson(item.payload) || {};
   if (payload.address_as_heard) return false;
-  return addressSnapshotRestatesOnFileLocality(item, payload.heard_address);
+  return addressSnapshotRestatesOnFileLocality(item, payload.heard_address, opts);
 }
 
 // The card's filing-time ask: scheduling_window on the scheduling-shaped
@@ -542,12 +543,12 @@ const addressReadings = (a) => [
 // (requested_address — never the call's rolling extraction) named, or null
 // when it cannot be read (no snapshot, or a unit / city / ZIP fragment with
 // no street). An empty list = the ask named no address, i.e. the on-file one.
-function requestedAddressReadings(item) {
+function requestedAddressReadings(item, opts = {}) {
   const ask = requestAsk(item)?.requested_address;
   if (!ask || typeof ask !== 'object') return null;
   const readings = addressReadings(ask);
   if (!readings.length && [ask.street_line_2, ask.city, ask.postal_code].some((v) => String(v || '').trim())) {
-    return !nonBlankText(ask.street_line_2) && addressSnapshotRestatesOnFileLocality(item, ask) ? [] : null;
+    return !nonBlankText(ask.street_line_2) && addressSnapshotRestatesOnFileLocality(item, ask, opts) ? [] : null;
   }
   return readings;
 }
@@ -569,8 +570,8 @@ function additionalAddressReadings(item) {
 // readings, or null when any of them cannot be read. Coverage is judged
 // address by address: a two-property ask is answered only when every
 // property is served.
-function requestedPlaces(item) {
-  const primary = requestedAddressReadings(item);
+function requestedPlaces(item, opts = {}) {
+  const primary = requestedAddressReadings(item, opts);
   const extra = additionalAddressReadings(item);
   return primary && extra ? [primary, ...extra] : null;
 }
@@ -578,11 +579,11 @@ function requestedPlaces(item) {
 // Did the ask name no address at all, or exactly the on-file one — and
 // nothing else? A second property, a different street, or an unreadable
 // snapshot is not an ask the on-file address alone answers.
-function requestedAddressIsOnFile(item) {
-  const readings = requestedAddressReadings(item);
+function requestedAddressIsOnFile(item, opts = {}) {
+  const readings = requestedAddressReadings(item, opts);
   if (!readings || additionalAddressReadings(item)?.length !== 0) return false;
   return readings.every((r) => readingMatchesOnFile(item, r))
-    || addressSnapshotRestatesOnFileLocality(item, requestAsk(item)?.requested_address);
+    || addressSnapshotRestatesOnFileLocality(item, requestAsk(item)?.requested_address, opts);
 }
 
 // The address a booking is POSITIVELY at: its stamped service_address_*
@@ -1301,7 +1302,7 @@ const CLASSIFY_RULES = [
     when: (item, ev) => ADDRESS_MOOT_CODES.has(item.reason_code) && ev?.staff_booked_at_account_address === true
       && !item.customer_deleted_at && !cardConfirmedUnbooked(item, ev)
       && (heardAddressMatchesOnFile(item)
-        || heardLocalityRestatesOnFile(item)
+        || heardLocalityRestatesOnFile(item, { singleProperty: true })
         || (!hasNewAddressEvidence(item.payload) && !callSuppliedAddress(item.call_extraction, item.call_extraction_v1))) },
   // The house-number disagreement answers itself when the record's street
   // now carries the number the caller stated (an operator or the correction
@@ -2208,7 +2209,7 @@ function bookingCoversRequest(item, mine, { singleProperty, places, handMade = f
   const parents = mine.filter((v) => !v.parent_service_id && !v.recurring_parent_id && strictlyAfter(v.created_at, item.created_at));
   const window = requestedWindow(item);
   const inAsk = (v) => cadenceMatches(item, v) && withinRequestedTiming(item, v);
-  const asked = requestedPlaces(item);
+  const asked = requestedPlaces(item, { singleProperty });
   if (!asked) return false;
   // handMade (the staff-work rule): a booking carrying NO call id answers the
   // ask too — the service, cadence, window, hour and address binding below
@@ -2220,7 +2221,7 @@ function bookingCoversRequest(item, mine, { singleProperty, places, handMade = f
   // longer vouch, but the corrected record does (pre-push audit P1 on
   // #4666). Service, cadence, window and hour checks still apply.
   const adoptedAddress = item.reason_code === 'on_file_house_number_conflict' && recordCarriesStatedStreet(item);
-  const association = singleProperty && (requestedAddressIsOnFile(item) || adoptedAddress) && window
+  const association = singleProperty && (requestedAddressIsOnFile(item, { singleProperty }) || adoptedAddress) && window
     ? parents.filter((v) => inAsk(v) && (adoptedAddress ? visitAtStatedAddress(item, v, places) : visitAtOnFileAddress(item, v, places)))
     : [];
   // A house-number dispute the processor durably CLEARED (the stated

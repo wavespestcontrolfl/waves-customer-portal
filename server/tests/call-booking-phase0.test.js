@@ -17,6 +17,7 @@ const {
   trustValidatedNewLeadAddress,
   applyOnFileAddressVerdict,
   isOpenProspectForOnFileAddressTrust,
+  buildFailOpenRoutingContext,
 } = require('../services/call-recording-processor')._test;
 const { planRescheduleFromCall, applyCallReschedule } = require('../services/call-reschedule-apply');
 const { classifyTriageItem, requestedAddressIsOnFile, bookingCoversRequest } = require('../services/triage-auto-resolve');
@@ -151,6 +152,12 @@ describe('Phase 0: single-property landmark locality restatement', () => {
     ['trailing conflicting city after landmark (34210 by the park, Fort Myers)', savedSingleHome, {
       property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '34210 by the park, Fort Myers' } },
     }],
+    ['conflicting street after landmark (34210 near the golf course on Maple Path)', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '34210 near the golf course on Maple Path' } },
+    }],
+    ['unexplained trailing street words after landmark (34210 near the golf course Maple Path)', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '34210 near the golf course Maple Path' } },
+    }],
     ['shared-phone ambiguous account', { ...savedSingleHome, sharedPhoneAmbiguous: true }, {}],
   ])('blocks on-file trust on %s', (_label, known, override) => {
     const ex = makeConfirmedExtraction(override);
@@ -208,6 +215,8 @@ describe('Phase 0: open-prospect on-file address trust across both live and repl
     ['lost terminal stage', { pipelineStage: 'lost', propertyCount: 1 }, {}],
     ['churned terminal stage', { pipelineStage: 'churned', propertyCount: 1 }, {}],
     ['realtor caller on open prospect', { pipelineStage: 'contacted', propertyCount: 1 }, { caller: { relationship_to_property: 'realtor' } }],
+    ['lender caller on open prospect', { pipelineStage: 'estimate_sent', propertyCount: 1 }, { caller: { relationship_to_property: 'lender' } }],
+    ['unknown property_type on open prospect', { pipelineStage: 'estimate_sent', propertyCount: 1 }, { property: { property_type: 'unknown', service_address: {} } }],
     ['commercial property on open prospect', { pipelineStage: 'contacted', propertyCount: 1 }, { property: { property_type: 'commercial', service_address: {} } }],
     ['hoa_common_area property on open prospect', { pipelineStage: 'contacted', propertyCount: 1 }, { property: { property_type: 'hoa_common_area', hoa_common_area_service: false, service_address: {} } }],
     ['shared-phone open prospect', { pipelineStage: 'contacted', propertyCount: 1, sharedPhoneAmbiguous: true }, {}],
@@ -350,6 +359,17 @@ describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
     expect(r.allowed).toBe(true);
     expect(r.failedOpenFlags).toContain('after_hours_emergency');
     expect(r.gateDemotedFlags).toContain('after_hours_emergency');
+
+    const auditCtx = buildFailOpenRoutingContext({
+      call: { direction: 'inbound', transcription: COMMIT_TRANSCRIPT, created_at: CALL_AT },
+      customer: null,
+      contactPhone: ANI,
+      failOpenEnabled: true,
+      gates: { isEnabled: (g) => g === 'callAgentCommitBooking' || g === 'callAgentCommitTrustedLabels' },
+    });
+    const auditDecision = canAutoRoute(ex, { ...auditCtx.options, addressValidation: AV_CLEAN });
+    expect(auditDecision.allowed).toBe(true);
+    expect(auditDecision.gateDemotedFlags).toContain('after_hours_emergency');
   });
 
   test('still blocks after_hours_emergency on voicemails, off-hour starts, outbound/disabled commit gate, untrusted labels, ungrounded claims, or failOpen off', () => {
@@ -382,6 +402,7 @@ describe('Phase 0: call-reschedule-apply sole-visit & per-visit newerMove fixes'
     status: 'confirmed',
     source_action: null,
     visit_id: null,
+    is_recurring: true,
     ...overrides,
   });
   const baseCustomer = () => ({
@@ -467,6 +488,14 @@ describe('Phase 0: call-reschedule-apply sole-visit & per-visit newerMove fixes'
     });
     expect(specialtyCat).toMatchObject({ action: 'skip', reason: 'service_needs_review' });
 
+    const generalVsBedBug = planRescheduleFromCall({
+      v2: baseV2({ service_request: { specific_service_name: null, primary_service_category: 'pest_general', secondary_categories: [] } }),
+      call, customer: baseCustomer(), properties: [],
+      candidates: [baseVisit({ service_id: 'svc-bb', service_type: 'Bed Bug Treatment Service', catalog_service_name: 'Bed Bug Treatment Service', is_recurring: false })],
+      appointmentCreated: false, now: NOW, transcriptLabelsTrusted: true, acceptedSlot: true,
+    });
+    expect(generalVsBedBug).toMatchObject({ action: 'skip', reason: 'service_needs_review' });
+
     const sharedPhoneCall = { ...call, ai_validation: { known_caller_shared_phone: true } };
     const sharedBlocked = planRescheduleFromCall({
       v2: baseV2(), call: sharedPhoneCall, customer: baseCustomer(), properties: [], candidates: [baseVisit()],
@@ -548,6 +577,26 @@ describe('Phase 0: call-reschedule-apply sole-visit & per-visit newerMove fixes'
     const res = await applyCallReschedule({ conn, call: callRow, procGeneration: 1, now: NOW, rebooker });
     expect(res.outcome).toBe('applied');
     expect(seenReschedWhere.some((w) => w[0]?.scheduled_service_id === 'v-1')).toBe(true);
+
+    // When another live customer shares the caller's phone (even with ai_validation absent),
+    // applyCallReschedule must fail closed on locality-only reschedule.
+    const sharedConn = (table) => {
+      const q = conn(table);
+      if (table !== 'customers') return q;
+      const origFirst = q.first.bind(q);
+      const seenWhere = [];
+      const origWhere = q.where.bind(q);
+      q.where = (...a) => { seenWhere.push(a); return origWhere(...a); };
+      q.first = (...a) => {
+        if (seenWhere.some((w) => w[0] === 'id' && w[1] === '!=')) return Promise.resolve({ id: 'c-other' });
+        return origFirst(...a);
+      };
+      return q;
+    };
+    sharedConn.raw = conn.raw;
+    sharedConn.transaction = async (fn) => fn(sharedConn);
+    const blockedShared = await applyCallReschedule({ conn: sharedConn, call: { ...callRow, ai_validation: null }, procGeneration: 1, now: NOW, rebooker });
+    expect(blockedShared).toMatchObject({ outcome: 'skipped', reason: 'property_needs_review' });
   });
 });
 
@@ -650,7 +699,8 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
         },
       },
     };
-    expect(requestedAddressIsOnFile(item)).toBe(true);
+    expect(requestedAddressIsOnFile(item, { singleProperty: true })).toBe(true);
+    expect(requestedAddressIsOnFile(item, { singleProperty: false })).toBe(false);
     const bookedVisit = {
       id: 'v-99',
       customer_id: 'cust-1',
@@ -666,5 +716,6 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
       service_address_zip: '34210',
     };
     expect(bookingCoversRequest(item, [bookedVisit], { singleProperty: true, places: new Map(), handMade: true })).toBe(true);
+    expect(bookingCoversRequest(item, [bookedVisit], { singleProperty: false, places: new Map(), handMade: true })).toBe(false);
   });
 });
