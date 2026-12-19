@@ -53,7 +53,7 @@ Named promotions in [the active admin UI consistency contract](admin-ui-consiste
 ## 1. Design Principles
 
 1. **Information density over whitespace.** Employees are doing a job, not browsing. A screen that shows 20 rows of data is better than one that shows 5 prettier rows.
-2. **One primary action per view.** Ever. Never two. Secondary actions are outlined. Tertiary actions are ghost buttons or menu items.
+2. **One primary action per view.** Ever. Never two. Secondary actions are outlined. Tertiary actions are ghost buttons or menu items. (Superseded for `/admin/*` on 2026-12-19: see the phone-first standard in `admin-ui-consistency-contract.md`.)
 3. **Color is a scarce resource.** The interface is essentially monochrome. Red is the only accent and is reserved exclusively for items the team needs to notice and act on: overdue invoices, unassigned jobs, system failures, errors. If everything is colored, nothing is.
 4. **State is encoded by shape and weight, not hue.** Filled dark dot = active now. Hollow/outlined dot = dormant or done. Filled red dot = needs attention. Text weight and opacity differentiate completed vs active vs queued work.
 5. **Optimistic UI with undo.** No confirmation modals for reversible actions. Toast + undo is the pattern.
@@ -213,7 +213,7 @@ All text variants use `text-button` styling: 11px, weight 500, UPPERCASE, `lette
 | danger | transparent | `0.5px border-hairline` | `alert-text` | `alert-bg` |
 | icon | transparent | none | `text-secondary` | `bg-subtle` |
 
-Sizes: sm (24px) / md (28–30px, default) / lg (32px). Admin cap 32px. **One primary per view.**
+Sizes: sm (24px) / md (28–30px, default) / lg (32px). Admin cap 32px. **One primary per view.** (Superseded for `/admin/*` on 2026-12-19: see the phone-first standard in `admin-ui-consistency-contract.md`.)
 
 ### 3.2 Input / Select / Textarea
 

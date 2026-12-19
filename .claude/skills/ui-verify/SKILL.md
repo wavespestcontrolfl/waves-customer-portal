@@ -47,8 +47,10 @@ on exercising real customer records or payment flows with live credentials.
    - Admin pages: Waves Admin V2 rules (`DECISIONS.md` 2026-12-19) in BOTH light
      and dark mode (`data-admin-theme="dark"`) — `components/ui` primitives +
      `UiSurface` densities, Waves blues (`--waves-navy`/`--waves-ocean`/
-     `--waves-ice`) for chrome & selection, yellow/navy strictly for one primary
-     CTA per screen, `14px` rounded cards, `>=14px` readable text, red
+     `--waves-ice`) for chrome & selection, yellow/navy for every action
+     button (ways out are `ghost`; no white-box or red buttons; pairs split
+     the row 50/50; three or more actions sit in one slider), no description
+     text under a header, blank search inputs, `14px` rounded cards, `>=14px` readable text, red
      (`alert-fg`) ONLY for genuine alerts/warnings, zero hardcoded light hexes
      or dark-invisible SVG fills, high-contrast `.tech-field` outdoor readability
      for field surfaces, and no customer Liquid Glass styling inside `/admin/*`.
