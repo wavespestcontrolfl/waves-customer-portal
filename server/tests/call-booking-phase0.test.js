@@ -403,8 +403,7 @@ describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
     });
     expect(canAutoRoute(ex, { ...aiAuditCtx.options, addressValidation: AV_CLEAN }).allowed).toBe(false);
 
-    // Independent gate evaluation: agentCommitFailOpen populates even when failOpenEnabled is false,
-    // while after_hours_emergency still requires failOpenEnabled === true.
+    // Gate-off audit shape stays byte-identical (no agentCommitFailOpen keys when failOpenEnabled is false)
     const commitOnlyCtx = buildFailOpenRoutingContext({
       call: { direction: 'inbound', answered_by: 'human', transcription: COMMIT_TRANSCRIPT, created_at: CALL_AT },
       customer: null,
@@ -412,7 +411,7 @@ describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
       failOpenEnabled: false,
       gates: { isEnabled: (g) => g === 'callAgentCommitBooking' || g === 'callAgentCommitTrustedLabels' },
     });
-    expect(commitOnlyCtx.options.agentCommitFailOpen).toBe(true);
+    expect(commitOnlyCtx.options.agentCommitFailOpen).toBeUndefined();
     expect(canAutoRoute(ex, { ...commitOnlyCtx.options, addressValidation: AV_CLEAN }).allowed).toBe(false);
   });
 
