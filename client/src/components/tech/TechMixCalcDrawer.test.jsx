@@ -132,4 +132,75 @@ describe('TechMixCalcDrawer All-Inventory Mix & real bag-weight spreader', () =>
     fireEvent.click(screen.getByRole('tab', { name: 'Product Mix' }));
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/tech/knowledge/reference?section=products&serviceLine=mosquito'), expect.anything()));
   });
+
+  it('keeps 1-line mixing, rinsate, Atrazine, handheld, and drench safety cues visible while collapsing full essays behind 1-tap toggles', async () => {
+    fetchSpy.mockImplementation(async (url) => {
+      if (String(url).includes('/tech/mix-plan')) {
+        return {
+          ok: true,
+          json: async () => ({
+            date: '2026-12-19',
+            stopCount: 4,
+            totalLawnSqft: 20000,
+            estimatedRigLoads: { tank_110_1: { gallons: 40 }, tank_110_2: { treeShrubStops: 1 }, flowzone_4_gal: { gallons: 2, fills: 1 }, bg_1_gal: { gallons: 0.5 } },
+            walesOrder: [
+              { step: 1, code: 'PREFILL', label: 'Pre-fill tank 25–50% with clean water and start agitation.' },
+              { step: 2, code: 'W', label: 'Water conditioner / defoamer first.' },
+              { step: 3, code: 'A', label: 'Dry powders & granules.' },
+              { step: 4, code: 'L', label: 'Liquid flowables.' },
+              { step: 5, code: 'S', label: 'Solutions (SL) and soluble fertilizers / micros.' },
+              { step: 6, code: 'E', label: 'Emulsifiable concentrates & spray oils.' },
+              { step: 7, code: 'ADJ', label: 'Surfactants last.' },
+            ],
+            rinsateRules: [
+              'Spray remaining compatible mix on labeled border areas first.',
+              'Never dump mix or rinsate on driveways, curbs, swales, or storm drains.',
+            ],
+            routeWarnings: [],
+            calculators: {
+              spreaderCatalog: {
+                spreader: 'LESCO rotary',
+                firstUseRule: 'First-use weigh test: weigh product in and out over 4,000+ sq ft; adjust by (target - measured) / 0.6 notches. Never re-treat a lean Atrazine lawn.',
+                handheldRule: 'LESCO 5 lb handheld (model 1235445) uses a 1-5 dial. Weigh dose and spread in two crossing passes.',
+                rows: [{ productMatch: 'LESCO 10-0-22', lbPer1000: 4.5, setting: 12, settingLabel: '#12', basis: 'tested', basisLabel: 'Field tested', bagWeightLb: 50 }],
+                weighTestOnly: [],
+                noNumber: [],
+              },
+            },
+          }),
+        };
+      }
+      return { ok: false, json: async () => ({}) };
+    });
+
+    render(<TechMixCalcDrawer open onClose={() => {}} />);
+
+    // Morning Mix: truthful Solubles-Before-Oils heading + 1-line visible cues; full lists collapsed by default
+    expect(await screen.findByRole('heading', { name: 'Tank Mixing Order (Solubles Before Oils)' })).toBeTruthy();
+    expect(screen.getByText(/Pre-fill → W → A → L → S \(Solubles\) → E \(EC\/Oils\) → Surfactant/)).toBeTruthy();
+    expect(screen.queryByText(/Water conditioner \/ defoamer first/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show steps' }));
+    expect(screen.getByText(/Water conditioner \/ defoamer first/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide steps' }));
+    expect(screen.queryByText(/Water conditioner \/ defoamer first/i)).toBeNull();
+
+    expect(screen.getByText(/Reuse rinsate in next compatible batch/i)).toBeTruthy();
+    expect(screen.queryByText(/Spray remaining compatible mix on labeled border/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show rules' }));
+    expect(screen.getByText(/Spray remaining compatible mix on labeled border/i)).toBeTruthy();
+
+    // Spreader & T&S: 1-line Atrazine, LESCO handheld, and soil-drench cues visible; full text behind 1-tap toggles
+    fireEvent.click(screen.getByRole('tab', { name: 'Spreader & T&S' }));
+    expect(screen.getByText(/Never re-treat a lean Atrazine lawn/i)).toBeTruthy();
+    expect(screen.getByText(/LESCO 5 lb handheld \(1–5 dial\) never maps to 0–24 push scale/i)).toBeTruthy();
+    expect(screen.queryByText(/adjust by \(target - measured\)/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Calibration steps' }));
+    expect(screen.getByText(/adjust by \(target - measured\)/i)).toBeTruthy();
+    expect(screen.getByText(/model 1235445/i)).toBeTruthy();
+
+    expect(screen.getByText(/verify DBH vs height label rules/i)).toBeTruthy();
+    expect(screen.queryByText(/Merit 2F 0\.1–0\.2 fl oz/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Soil drench rates' }));
+    expect(screen.getByText(/Merit 2F 0\.1–0\.2 fl oz/i)).toBeTruthy();
+  });
 });
