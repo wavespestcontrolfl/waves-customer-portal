@@ -331,7 +331,7 @@ describe('enrichBillingLaneWithWalletGap wiring (source guards)', () => {
       expect(sel).toContain("'title'");
       expect(sel).toContain("'notes'");
     }
-    expect(src).toContain('startDayViewBatches(db, services, loadBatchCheckoutInvoices)');
+    expect(src).toMatch(/startDayViewBatches\(db,\s*services,\s*loadBatchCheckoutInvoices\b/);
     expect(src).toMatch(/loadWeekViewBatches\(\{[\s\S]*?loadBatchCheckoutInvoices/);
   });
 });
@@ -359,7 +359,7 @@ describe('predictionFromAttachedInvoice — dead attachments never short-circuit
     // the former 2 duplicate per-stop week queries). The Charge-now
     // mint-or-reuse loads (svc.id) are a different contract and untouched.
     expect((src.match(/\.whereNotIn\('status', DEAD_ATTACHED_INVOICE_STATUSES\)/g) || []).length).toBe(1);
-    expect(src).toContain('startDayViewBatches(db, services, loadBatchCheckoutInvoices)');
+    expect(src).toMatch(/startDayViewBatches\(db,\s*services,\s*loadBatchCheckoutInvoices\b/);
     expect(src).toMatch(/loadWeekViewBatches\(\{[\s\S]*?loadBatchCheckoutInvoices/);
     expect(src).not.toMatch(/scheduled_service_id: s\.id \}\)\s*\n\s*\.whereNot\('status', 'void'\)/);
   });

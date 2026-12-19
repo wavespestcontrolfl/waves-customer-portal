@@ -1087,6 +1087,178 @@ async function acquireMembershipDuesMonthLockBounded(trx, customerId, month, {
 // a dues invoice a completion already minted for the month
 // (MEMBERSHIP_DUES_LINE_KEY, keyed on the VISIT's month like the payment
 // stamp) covers every other visit that month while it is live — paid,
+const PAID_DUES_PAYMENT_STATUSES = ['paid', 'processing'];
+const PAID_DUES_INVOICE_STATUSES = ['paid', 'prepaid', 'processing'];
+
+function safeParseJson(raw) {
+  if (!raw || typeof raw !== 'string') return raw;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+function applyCollectedDuesPaymentFilter(query, monthKeys, { statuses = PAID_DUES_PAYMENT_STATUSES } = {}) {
+  const keys = Array.isArray(monthKeys) ? monthKeys : [monthKeys];
+  const single = keys.length === 1;
+  const placeholders = keys.map(() => '?').join(', ');
+  return query
+    .whereIn('status', statuses)
+    .where(function billedTargetMonths() {
+      if (single) {
+        this.whereRaw("metadata->>'billed_month' = ?", [keys[0]])
+          .orWhere(function legacyMarkerMatch() {
+            this.whereRaw("(metadata IS NULL OR metadata->>'billed_month' IS NULL)")
+              .andWhereRaw("to_char(payment_date, 'YYYY-MM') = ?", [keys[0]])
+              .andWhere('description', 'like', '%WaveGuard Monthly%');
+          });
+      } else {
+        this.whereRaw(`metadata->>'billed_month' IN (${placeholders})`, keys)
+          .orWhere(function legacyMarkerMatch() {
+            this.whereRaw("(metadata IS NULL OR metadata->>'billed_month' IS NULL)")
+              .andWhereRaw(`to_char(payment_date, 'YYYY-MM') IN (${placeholders})`, keys)
+              .andWhere('description', 'like', '%WaveGuard Monthly%');
+          });
+      }
+    });
+}
+
+function applyStampedDuesInvoiceFilter(query, monthKeys, {
+  excludeScheduledServiceId = null,
+  excludeInvoiceId = null,
+  openInvoiceCovers = true,
+  processingOnly = false,
+  settledOnly = false,
+} = {}) {
+  const { CANCELLED_SERVICE_RESOLVED_STATUSES } = require('./invoice');
+  const keys = Array.isArray(monthKeys) ? monthKeys : [monthKeys];
+  if (keys.length === 1) {
+    query.whereRaw('line_items::jsonb @> ?::jsonb', [JSON.stringify([{ [MEMBERSHIP_DUES_LINE_KEY]: keys[0] }])]);
+  } else {
+    query.where(function stampedAnyMonth() {
+      keys.forEach((mk, idx) => {
+        const payload = JSON.stringify([{ [MEMBERSHIP_DUES_LINE_KEY]: mk }]);
+        if (idx === 0) this.whereRaw('line_items::jsonb @> ?::jsonb', [payload]);
+        else this.orWhereRaw('line_items::jsonb @> ?::jsonb', [payload]);
+      });
+    });
+  }
+  const placeholders = (list) => list.map(() => '?').join(', ');
+  if (openInvoiceCovers) {
+    query.whereRaw(`status NOT IN (${placeholders(CANCELLED_SERVICE_RESOLVED_STATUSES)})`, CANCELLED_SERVICE_RESOLVED_STATUSES);
+  } else {
+    const paid = processingOnly
+      ? ['processing']
+      : (settledOnly ? ['paid', 'prepaid'] : PAID_DUES_INVOICE_STATUSES);
+    query.whereRaw(`status IN (${placeholders(paid)})`, paid);
+  }
+  // A PAYER-billed invoice is a third party's obligation, never the customer's
+  // own monthly dues (the mint drops the stamp on one; this also ignores a row
+  // already stamped that way). Raw, like the status predicate, for thin test doubles.
+  query.whereRaw('payer_id IS NULL');
+  if (excludeScheduledServiceId) {
+    query.where(function otherVisits() {
+      this.whereNull('scheduled_service_id').orWhereNot('scheduled_service_id', excludeScheduledServiceId);
+    });
+  }
+  if (excludeInvoiceId) query.whereNot({ id: excludeInvoiceId });
+  return query;
+}
+
+function paymentMatchesDuesMonth(row, monthKey, { statuses = PAID_DUES_PAYMENT_STATUSES } = {}) {
+  if (!row || !statuses.includes(row.status)) return false;
+  const meta = safeParseJson(row.metadata);
+  if (meta && typeof meta === 'object' && meta.billed_month != null) {
+    return String(meta.billed_month) === monthKey;
+  }
+  const ym = row.payment_month_ym != null ? String(row.payment_month_ym) : '';
+  return ym === monthKey && String(row.description || '').includes('WaveGuard Monthly');
+}
+
+function invoiceCoversDuesMonth(row, monthKey, {
+  excludeScheduledServiceId = null,
+  openInvoiceCovers = true,
+} = {}) {
+  if (!row || row.payer_id != null || row.status == null) return false;
+  const { CANCELLED_SERVICE_RESOLVED_STATUSES } = require('./invoice');
+  if (openInvoiceCovers) {
+    if (CANCELLED_SERVICE_RESOLVED_STATUSES.includes(row.status)) return false;
+  } else if (!PAID_DUES_INVOICE_STATUSES.includes(row.status)) {
+    return false;
+  }
+  if (excludeScheduledServiceId != null
+    && row.scheduled_service_id != null
+    && String(row.scheduled_service_id) === String(excludeScheduledServiceId)) {
+    return false;
+  }
+  const items = safeParseJson(row.line_items);
+  return Array.isArray(items)
+    && items.some((li) => li && typeof li === 'object' && li[MEMBERSHIP_DUES_LINE_KEY] === monthKey);
+}
+
+function resolveMonthlyDuesCollectedFromEvidence(evidence, monthKey, {
+  excludeScheduledServiceId = null,
+  openInvoiceCovers = true,
+} = {}) {
+  const payments = evidence?.payments || [];
+  if (payments.some((row) => paymentMatchesDuesMonth(row, monthKey))) return true;
+  const invoices = evidence?.invoices || [];
+  return invoices.some((row) => invoiceCoversDuesMonth(row, monthKey, { excludeScheduledServiceId, openInvoiceCovers }));
+}
+
+async function loadBatchMonthlyDuesEvidence(dbConn, customerIds, monthKeys) {
+  const { etDateString } = require('../utils/datetime-et');
+  const { runBoundedPool } = require('../utils/bounded-pool');
+  const { effectivePoolConcurrency } = require('./scheduling/dispatch-day-batches');
+  const uniqueCustomerIds = [...new Set((customerIds || []).filter(Boolean))];
+  const uniqueMonthKeys = [...new Set((monthKeys || []).map((k) => String(k || '').trim()).filter((k) => /^\d{4}-\d{2}$/.test(k)))];
+  const loadedCustomerSet = new Set(uniqueCustomerIds.map(String));
+  const loadedMonthSet = new Set(uniqueMonthKeys);
+  const byCustomer = new Map();
+
+  if (uniqueCustomerIds.length && uniqueMonthKeys.length) {
+    const [paymentRows, invoiceRows] = await runBoundedPool(effectivePoolConcurrency(dbConn, 2), [
+      () => applyCollectedDuesPaymentFilter(
+        dbConn('payments').whereIn('customer_id', uniqueCustomerIds),
+        uniqueMonthKeys,
+      ).select(
+        'id', 'customer_id', 'status', 'metadata', 'description',
+        dbConn.raw("to_char(payment_date, 'YYYY-MM') as payment_month_ym"),
+      ),
+      () => applyStampedDuesInvoiceFilter(
+        dbConn('invoices').whereIn('customer_id', uniqueCustomerIds),
+        uniqueMonthKeys,
+        { openInvoiceCovers: true },
+      ).select('id', 'customer_id', 'status', 'scheduled_service_id', 'payer_id', 'line_items'),
+    ]);
+    for (const row of paymentRows || []) {
+      const key = String(row.customer_id);
+      if (!byCustomer.has(key)) byCustomer.set(key, { payments: [], invoices: [] });
+      byCustomer.get(key).payments.push(row);
+    }
+    for (const row of invoiceRows || []) {
+      const key = String(row.customer_id);
+      if (!byCustomer.has(key)) byCustomer.set(key, { payments: [], invoices: [] });
+      byCustomer.get(key).invoices.push(row);
+    }
+  }
+
+  return {
+    resolve(customerId, now = new Date(), { excludeScheduledServiceId = null, openInvoiceCovers = true } = {}) {
+      const monthKey = etDateString(now).slice(0, 7);
+      if (!loadedMonthSet.has(monthKey)) {
+        throw new Error(`Monthly dues batch did not load month ${monthKey}`);
+      }
+      if (!customerId) return false;
+      if (!loadedCustomerSet.has(String(customerId))) {
+        throw new Error(`Monthly dues batch did not load customer ${customerId}`);
+      }
+      return resolveMonthlyDuesCollectedFromEvidence(
+        byCustomer.get(String(customerId)),
+        monthKey,
+        { excludeScheduledServiceId, openInvoiceCovers },
+      );
+    },
+  };
+}
+
 // processing, or still open (an unpaid one is the month's bill; dunning
 // collects it). A void / refunded / canceled one covers nothing. Pass
 // `openInvoiceCovers: false` for a "was it actually paid" indicator.
@@ -1107,19 +1279,12 @@ async function monthlyDuesCollected(dbConn, customerId, now = new Date(), {
 // the canonical "WaveGuard Monthly" description as the legacy fallback.
 // Pass `{ statuses: ['paid'] }` when only settled cash counts (e.g., retiring
 // payment_failed alerts — an in-flight ACH can still bounce).
-async function findCollectedDuesPayment(dbConn, customerId, monthKey, { statuses = ['paid', 'processing'] } = {}) {
-  return (await dbConn('payments')
-    .where({ customer_id: customerId })
-    .whereIn('status', statuses)
-    .where(function billedThisMonth() {
-      this.whereRaw("metadata->>'billed_month' = ?", [monthKey])
-        .orWhere(function legacyMarkerMatch() {
-          this.whereRaw("(metadata IS NULL OR metadata->>'billed_month' IS NULL)")
-            .andWhereRaw("to_char(payment_date, 'YYYY-MM') = ?", [monthKey])
-            .andWhere('description', 'like', '%WaveGuard Monthly%');
-        });
-    })
-    .first('id')) || null;
+async function findCollectedDuesPayment(dbConn, customerId, monthKey, { statuses = PAID_DUES_PAYMENT_STATUSES } = {}) {
+  return (await applyCollectedDuesPaymentFilter(
+    dbConn('payments').where({ customer_id: customerId }),
+    [monthKey],
+    { statuses },
+  ).first('id')) || null;
 }
 
 // The live completion-minted dues invoice for a customer + ET month, or null
@@ -1129,39 +1294,12 @@ async function findCollectedDuesPayment(dbConn, customerId, monthKey, { statuses
 // `openInvoiceCovers: false` keeps only invoices that are paid / prepaid /
 // processing; `processingOnly` narrows that to processing (an ACH debit not yet settled);
 // `settledOnly` narrows it to paid / prepaid (excluding processing ACH).
-async function findLiveStampedDuesInvoice(dbConn, customerId, monthKey, {
-  excludeScheduledServiceId = null,
-  excludeInvoiceId = null,
-  openInvoiceCovers = true,
-  processingOnly = false,
-  settledOnly = false,
-} = {}) {
-  // Lazy, like the status vocabulary below: invoice.js requires this module.
-  const { CANCELLED_SERVICE_RESOLVED_STATUSES } = require('./invoice');
-  const invoiceQuery = dbConn('invoices')
-    .where({ customer_id: customerId })
-    .whereRaw('line_items::jsonb @> ?::jsonb', [JSON.stringify([{ [MEMBERSHIP_DUES_LINE_KEY]: monthKey }])]);
-  // Raw status predicate (not whereNotIn/whereIn): the collectors' unit-test
-  // doubles model a thinner builder, and the vocabulary is a fixed literal.
-  const placeholders = (list) => list.map(() => '?').join(', ');
-  if (openInvoiceCovers) {
-    invoiceQuery.whereRaw(`status NOT IN (${placeholders(CANCELLED_SERVICE_RESOLVED_STATUSES)})`, CANCELLED_SERVICE_RESOLVED_STATUSES);
-  } else {
-    const paid = processingOnly
-      ? ['processing']
-      : (settledOnly ? ['paid', 'prepaid'] : ['paid', 'prepaid', 'processing']);
-    invoiceQuery.whereRaw(`status IN (${placeholders(paid)})`, paid);
-  }
-  // A PAYER-billed invoice is a third party's obligation, never the customer's
-  // own monthly dues (the mint drops the stamp on one; this also ignores a row
-  // already stamped that way). Raw, like the status predicate, for thin test doubles.
-  invoiceQuery.whereRaw('payer_id IS NULL');
-  if (excludeScheduledServiceId) {
-    invoiceQuery.where(function otherVisits() {
-      this.whereNull('scheduled_service_id').orWhereNot('scheduled_service_id', excludeScheduledServiceId);
-    });
-  }
-  if (excludeInvoiceId) invoiceQuery.whereNot({ id: excludeInvoiceId });
+async function findLiveStampedDuesInvoice(dbConn, customerId, monthKey, opts = {}) {
+  const invoiceQuery = applyStampedDuesInvoiceFilter(
+    dbConn('invoices').where({ customer_id: customerId }),
+    [monthKey],
+    opts,
+  );
   return (await invoiceQuery.first('id', 'status', 'scheduled_service_id', 'invoice_number')) || null;
 }
 
@@ -1948,6 +2086,10 @@ module.exports = {
   duesMonthOfLineItems,
   predictCompletionBilling,
   monthlyDuesCollected,
+  loadBatchMonthlyDuesEvidence,
+  resolveMonthlyDuesCollectedFromEvidence,
+  paymentMatchesDuesMonth,
+  invoiceCoversDuesMonth,
   findLiveStampedDuesInvoice,
   openStampedDuesInvoices,
   findCollectedDuesPayment,

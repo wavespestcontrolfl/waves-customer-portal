@@ -58,6 +58,7 @@ const {
   startDayViewBatches,
   resolveBatchStopAutopay,
   resolveBatchStopOpenInvoices,
+  resolveBatchStopMonthlyDues,
 } = require('../services/scheduling/day-view-batches');
 const { runBoundedPool } = require('../utils/bounded-pool');
 const {
@@ -146,7 +147,7 @@ const {
 } = require('../utils/datetime-et');
 const { calculateBoundedTrackingEta } = require('../services/customer-tracking-eta');
 const { customerOnAutopay, isBankMethodType, isExpiredCardMethod } = require('../services/autopay-eligibility');
-const { resolveBillingLane, isMembershipDuesShapedVisit, membershipDuesCoverVisit, predictCompletionBilling, completionInvoiceAmount, hasAuthoritativeZeroPrice, monthlyDuesCollected, attachedInvoiceAutoChargeLikely, unbilledCompletionGap, UNBILLED_MONEY_GAP_REASONS, siblingCoverageForSchedule, siblingInvoiceCoverageVerdict, isSiblingCoverageEligibleVisit, sameTripFirstApplicationBreakdown, collectionStateForCoveredInvoice } = require('../services/billing-lane');
+const { resolveBillingLane, isMembershipDuesShapedVisit, membershipDuesCoverVisit, predictCompletionBilling, completionInvoiceAmount, hasAuthoritativeZeroPrice, attachedInvoiceAutoChargeLikely, unbilledCompletionGap, UNBILLED_MONEY_GAP_REASONS, siblingCoverageForSchedule, siblingInvoiceCoverageVerdict, isSiblingCoverageEligibleVisit, sameTripFirstApplicationBreakdown, collectionStateForCoveredInvoice } = require('../services/billing-lane');
 const { billByInvoiceDemotedPrediction } = require('../services/completion-charge-verdict');
 const { billByInvoiceProposalAwaitingWin } = require('../services/bill-by-invoice');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('../services/no-cost-visit-types');
@@ -7675,10 +7676,12 @@ router.get('/', async (req, res, next) => {
     const techRecheckCandidates = [];
     await require('../services/property-sizing-sync').attachPropertySizing(db, services);
     const PropertyPrefsStore = require('../services/property-preferences-store');
+    const dayNow = new Date();
     const {
       lastServicesBatchPromise, completedVisitsBatchPromise, checkoutInvoicesBatchPromise,
       prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
-    } = startDayViewBatches(db, services, loadBatchCheckoutInvoices);
+      monthlyDuesBatchPromise,
+    } = startDayViewBatches(db, services, loadBatchCheckoutInvoices, { now: dayNow, dateStr: date });
 
     const enriched = await Promise.all(services.map(async (s) => {
       let prefs = null;
@@ -7801,21 +7804,14 @@ router.get('/', async (req, res, next) => {
       // failed read renders the card without these lines rather than
       // failing the whole schedule payload.
       const openInvoices = await resolveBatchStopOpenInvoices(s.customer_id, openInvoiceCandidatesPromise);
-      let duesPaidThisMonth = null;
       // Visit-month dues for the coverage prediction — keyed on the VISIT's
       // date like completion is (a week spanning month-end must not read
       // this month's dues as covering next month's visit); the current-month
       // flag above stays the card's "dues paid" indicator. Lookup errors
       // predict as not-collected (never widen coverage).
-      let visitMonthDuesCollected = false;
-      if (lane.mode === 'monthly_membership') {
-        try { duesPaidThisMonth = await monthlyDuesCollected(db, s.customer_id, new Date(), { openInvoiceCovers: false }); } catch { duesPaidThisMonth = null; }
-        if (!autopayActive) {
-          try {
-            visitMonthDuesCollected = await monthlyDuesCollected(db, s.customer_id, new Date(`${date}T12:00:00Z`), { excludeScheduledServiceId: s.id });
-          } catch { visitMonthDuesCollected = false; }
-        }
-      }
+      const { duesPaidThisMonth, visitMonthDuesCollected } = await resolveBatchStopMonthlyDues(s, {
+        laneMode: lane.mode, autopayActive, now: dayNow, visitDateStr: date, duesBatchPromise: monthlyDuesBatchPromise,
+      });
       const billingLane = {
         mode: lane.mode,
         source: lane.source,
@@ -8399,6 +8395,7 @@ router.get('/week', async (req, res, next) => {
     const weekTraceGateOn = () => weekTraceGateOnRaw() || weekPhotoMarksGateOn();
     const traceGateOn = weekTraceGateOn();
 
+    const weekNow = new Date();
     const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
     const {
       addonsByServiceId,
@@ -8412,6 +8409,7 @@ router.get('/week', async (req, res, next) => {
       weekPointerByKey,
       weekPointerLookupFailed,
       absentTechs,
+      monthlyDuesPromise,
       paymentMethodsLoaderForGap,
     } = await loadWeekViewBatches({
       db,
@@ -8420,6 +8418,8 @@ router.get('/week', async (req, res, next) => {
       traceGateOn,
       dateFrom: weekDates[0],
       dateTo: weekDates[weekDates.length - 1],
+      weekDates,
+      now: weekNow,
       loadAddonsByServiceId,
       loadProjectCompletionContextByServiceId,
       loadBatchCheckoutInvoices,
@@ -8427,7 +8427,6 @@ router.get('/week', async (req, res, next) => {
       absentTechDays,
     });
 
-    const weekNow = new Date();
     for (const { dateStr, dayOfWeek, dayNum } of calendarDays) {
       const services = servicesByDate.get(dateStr) || [];
       const zones = {};
@@ -8472,17 +8471,10 @@ router.get('/week', async (req, res, next) => {
         // whether this month's dues actually collected. Prefilter failure
         // yields unavailable (null balance/count), never a false $0 owed.
         const openInvoices = await resolveOpenInvoices(s.customer_id);
-        let duesPaidThisMonth = null;
         // Visit-month dues for the prediction (see day view).
-        let visitMonthDuesCollected = false;
-        if (lane.mode === 'monthly_membership') {
-          try { duesPaidThisMonth = await monthlyDuesCollected(db, s.customer_id, weekNow, { openInvoiceCovers: false }); } catch { duesPaidThisMonth = null; }
-          if (!autopayActive) {
-            try {
-              visitMonthDuesCollected = await monthlyDuesCollected(db, s.customer_id, new Date(`${dateStr}T12:00:00Z`), { excludeScheduledServiceId: s.id });
-            } catch { visitMonthDuesCollected = false; }
-          }
-        }
+        const { duesPaidThisMonth, visitMonthDuesCollected } = await resolveBatchStopMonthlyDues(s, {
+          laneMode: lane.mode, autopayActive, now: weekNow, visitDateStr: dateStr, duesBatchPromise: monthlyDuesPromise,
+        });
         // Same attached-invoice precedence as the day payload — reuses the
         // week-batched checkoutInvoice (identical filter, order, and superset columns).
         const attachedInvoice = checkoutInvoice;

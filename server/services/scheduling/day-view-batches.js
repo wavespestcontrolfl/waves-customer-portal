@@ -4,8 +4,10 @@
  * existing try/catch so a DB error triggers each field's own fail-safe default
  * without masquerading as empty/$0.
  */
+const { etDateString } = require('../../utils/datetime-et');
 const { loadBatchLastServices } = require('../../utils/last-line-service');
 const { loadBatchHasCompletedVisit } = require('../../utils/service-normalizer');
+const { resolveBillingLane, loadBatchMonthlyDuesEvidence } = require('../billing-lane');
 const {
   customerOnAutopayFromMethods,
   loadBatchStripePaymentMethods,
@@ -58,7 +60,46 @@ async function loadBatchPrepaidApplied(db, services, checkoutInvoicesPromise) {
   return applied;
 }
 
-function startDayViewBatches(db, services, loadCheckoutInvoices) {
+function monthlyMembershipCustomerIds(services) {
+  return [...new Set(
+    (services || [])
+      .filter((s) => s?.customer_id && resolveBillingLane({
+        billing_mode: s.billing_mode,
+        waveguard_tier: s.waveguard_tier,
+        monthly_rate: s.monthly_rate,
+      }).mode === 'monthly_membership')
+      .map((s) => s.customer_id),
+  )];
+}
+
+function duesMonthKeysForDates(now, dateStrings) {
+  const keys = [etDateString(now).slice(0, 7)];
+  for (const dateStr of dateStrings || []) {
+    if (dateStr) keys.push(etDateString(new Date(`${dateStr}T12:00:00Z`)).slice(0, 7));
+  }
+  return [...new Set(keys)];
+}
+
+async function resolveBatchStopMonthlyDues(s, { laneMode, autopayActive, now, visitDateStr, duesBatchPromise }) {
+  if (laneMode !== 'monthly_membership') {
+    return { duesPaidThisMonth: null, visitMonthDuesCollected: false };
+  }
+  let duesPaidThisMonth = null;
+  let visitMonthDuesCollected = false;
+  try {
+    const batch = await duesBatchPromise;
+    duesPaidThisMonth = batch.resolve(s.customer_id, now, { openInvoiceCovers: false });
+  } catch { duesPaidThisMonth = null; }
+  if (!autopayActive) {
+    try {
+      const batch = await duesBatchPromise;
+      visitMonthDuesCollected = batch.resolve(s.customer_id, new Date(`${visitDateStr}T12:00:00Z`), { excludeScheduledServiceId: s.id });
+    } catch { visitMonthDuesCollected = false; }
+  }
+  return { duesPaidThisMonth, visitMonthDuesCollected };
+}
+
+function startDayViewBatches(db, services, loadCheckoutInvoices, { now = new Date(), dateStr = null } = {}) {
   const uniqueCustomerIds = [...new Set(services.map((s) => s.customer_id).filter(Boolean))];
   const lastServicesBatchPromise = loadBatchLastServices(db, services);
   const completedVisitsBatchPromise = lastServicesBatchPromise.then((batch) => {
@@ -69,15 +110,20 @@ function startDayViewBatches(db, services, loadCheckoutInvoices) {
   const prepaidAppliedBatchPromise = loadBatchPrepaidApplied(db, services, checkoutInvoicesBatchPromise);
   const paymentMethodsBatchPromise = loadBatchStripePaymentMethods(db, uniqueCustomerIds);
   const openInvoiceCandidatesPromise = loadOpenSelfPayCandidateCustomerIds(uniqueCustomerIds, { db });
+  const monthlyIds = monthlyMembershipCustomerIds(services);
+  const duesMonthKeys = duesMonthKeysForDates(now, dateStr ? [dateStr] : []);
+  const monthlyDuesBatchPromise = loadBatchMonthlyDuesEvidence(db, monthlyIds, duesMonthKeys);
   for (const p of [
     lastServicesBatchPromise, completedVisitsBatchPromise, checkoutInvoicesBatchPromise,
     prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
+    monthlyDuesBatchPromise,
   ]) {
     p.catch(() => {});
   }
   return {
     lastServicesBatchPromise, completedVisitsBatchPromise, checkoutInvoicesBatchPromise,
     prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
+    monthlyDuesBatchPromise,
   };
 }
 
@@ -108,6 +154,9 @@ async function resolveBatchStopOpenInvoices(customerId, openInvoiceCandidatesPro
 module.exports = {
   loadWalletMethodsForGap,
   loadBatchPrepaidApplied,
+  monthlyMembershipCustomerIds,
+  duesMonthKeysForDates,
+  resolveBatchStopMonthlyDues,
   startDayViewBatches,
   resolveBatchStopAutopay,
   resolveBatchStopOpenInvoices,
