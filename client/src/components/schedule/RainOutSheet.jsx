@@ -550,15 +550,17 @@ function effectiveInitialReason(opts, requestedReason) {
   return EXTRA_REASON_CODES.has(requestedReason) && !opts?.extraReasonsEnabled ? 'weather_rain' : requestedReason;
 }
 
+const safeArray = (v) => (Array.isArray(v) ? v : []);
+
 function initialReasonAndSlot(answer, requestedReason) {
-  const opts = answer?.options;
+  const opts = answer.options;
   const reason = effectiveInitialReason(opts, requestedReason);
   if (!opts || answer.selectedKey === PICK_KEY || opts.customerPickOnly) {
-    return { reason, selectedKey: answer?.selectedKey ?? null };
+    return { reason, selectedKey: answer.selectedKey };
   }
   const pickShown = Boolean(usablePick(opts, reason));
   const currentStartMin = hhmmToMin(opts.service?.window?.start);
-  const pool = pickShown ? (opts.sameDay || []) : [...(opts.sameDay || []), ...(opts.days || [])];
+  const pool = pickShown ? safeArray(opts.sameDay) : [...safeArray(opts.sameDay), ...safeArray(opts.days)];
   const visible = pool.filter((opt) => isSlotVisibleForReason(opt, reason, currentStartMin));
   const keyOf = (opt) => `${opt.kind}:${opt.date}:${opt.window.start}`;
   const match = visible.find((opt) => keyOf(opt) === answer.selectedKey) || visible[0];
