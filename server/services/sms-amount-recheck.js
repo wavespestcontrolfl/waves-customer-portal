@@ -497,6 +497,12 @@ async function ownedAmountsStale({ customerId, text, dbh }) {
   }
 }
 
+function stripPolicyForNonStrict(text, inboundMessage, humanEditedBody) {
+  return humanEditedBody === true
+    ? text
+    : require('./payment-status-contract').withoutCompanyPolicyCopies(text, inboundMessage);
+}
+
 /**
  * Is an outgoing body still authorized by the customer's CURRENT billing? { stale: false, zelle } or { stale: true, reason }.
  *   - unedited real-answers (v12) body: the money-sentence contract (paymentStatusVerdict) - nothing else;
@@ -524,12 +530,13 @@ async function outgoingAmountsStale({
   }
   // Codex round-77 P1: an UNEDITED pre-v12 AI draft that says anything about Zelle without a contact ("Yes, Zelle is available", "We don't
   // take Zelle") cannot be re-checked against today's configuration or invoice (v11 never had Zelle facts) - held, never sent. Only a
-  // staff member's own wording carries the staff exemption.
+  // staff member's own wording carries the staff exemption — or a verbatim general live payment policy copy (Card #3, verified live).
   // (an AI draft = a prompt version on the decision; a hand-typed body with none is the staff member's own wording)
-  if (promptVersion && humanEditedBody !== true && ZELLE_WORD_RE.test(text) && !zelleBodyContacts(text).length) return { stale: true, reason: 'zelle_claim_unverifiable' };
-  const retained = await retainedStaffFactStale({ customerId, text, snapshot: paymentStatusSnapshot, dbh });
+  const textForNonStrict = stripPolicyForNonStrict(text, inboundMessage, humanEditedBody);
+  if (promptVersion && humanEditedBody !== true && ZELLE_WORD_RE.test(textForNonStrict) && !zelleBodyContacts(textForNonStrict).length) return { stale: true, reason: 'zelle_claim_unverifiable' };
+  const retained = await retainedStaffFactStale({ customerId, text: textForNonStrict, snapshot: paymentStatusSnapshot, dbh });
   if (retained.stale) return retained;
-  const zelle = await staffZelleStale({ customerId, text, zelleInvoiceId, inboundMessage, dbh });
+  const zelle = await staffZelleStale({ customerId, text: textForNonStrict, zelleInvoiceId, inboundMessage, dbh });
   if (zelle.stale) return { stale: true, reason: zelle.reason };
   const amounts = trustOwedAmounts ? { stale: false } : await ownedAmountsStale({ customerId, text: retained.rest, dbh });
   return amounts.stale ? amounts : { stale: false, ...(zelle.zelle ? { zelle: zelle.zelle } : {}) };

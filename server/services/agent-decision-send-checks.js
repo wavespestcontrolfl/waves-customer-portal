@@ -108,6 +108,12 @@ async function followupBlock({ decision, outgoingBody }) {
 // seam now matches it. A body with an affirmative Zelle offer but no
 // customer_id on the decision can never be checked against a real invoice —
 // fail CLOSED (refuse) rather than let an unverifiable Zelle offer out.
+function stripUneditedPolicyCopies(body, inboundMessage, staffEdited) {
+  return staffEdited
+    ? body
+    : require('./payment-status-contract').withoutCompanyPolicyCopies(body, inboundMessage);
+}
+
 async function amountsBlock({ decision, outgoingBody }) {
   const realAnswers = isRealAnswersDecision(decision);
   const { outgoingAmountsStale, bodyNeedsPaymentRecheck } = require('./sms-amount-recheck');
@@ -124,11 +130,8 @@ async function amountsBlock({ decision, outgoingBody }) {
     // General live payment policy (Card #3: card fees / saved-card Zelle policy) needs no customer record: verify verbatim
     // against today's livePaymentPolicyLines() before falling back to amount_recheck_no_customer.
     const inbound = resolveInboundMessage(decision);
-    const afterPolicy = !staffEdited
-      ? require('./payment-status-contract').withoutCompanyPolicyCopies(outgoingBody, inbound)
-      : outgoingBody;
-    const remainingZelle = /\bzelle\b/i.test(String(afterPolicy || ''));
-    return (remainingZelle || bodyNeedsPaymentRecheck(afterPolicy, { inboundMessage: inbound, promptVersion: decision.prompt_version, statusVocabulary: !staffEdited }))
+    const afterPolicy = stripUneditedPolicyCopies(outgoingBody, inbound, staffEdited);
+    return bodyNeedsPaymentRecheck(afterPolicy, { inboundMessage: inbound, promptVersion: decision.prompt_version, statusVocabulary: !staffEdited })
       ? 'amount no longer authorized (amount_recheck_no_customer)'
       : null;
   }
@@ -347,8 +350,12 @@ function etaProviderPreSendCheck({ decisionId, getBody }) {
 const billingBoundaryJudged = (decision, body) => {
   const realAnswers = typeof decision?.prompt_version === 'string' && decision.prompt_version.startsWith('house_voice_v12');
   const staffEdited = realAnswers && bodyIsStaffEdited(decision?.suggested_message, body);
-  return require('./sms-amount-recheck').bodyNeedsBillingBoundaryCheck(body, {
-    inboundMessage: resolveInboundMessage(decision), promptVersion: decision?.prompt_version, statusVocabulary: !staffEdited,
+  const inboundMessage = resolveInboundMessage(decision);
+  // Verified verbatim live general payment policy (Card #3) needs no customer billing fingerprint;
+  // stripping it here matches amountsBlock so lead-only (customer_id: null) policy replies can send.
+  const effectiveBody = stripUneditedPolicyCopies(body, inboundMessage, staffEdited);
+  return require('./sms-amount-recheck').bodyNeedsBillingBoundaryCheck(effectiveBody, {
+    inboundMessage, promptVersion: decision?.prompt_version, statusVocabulary: !staffEdited,
   });
 };
 async function billingFingerprintForSend({ decision, outgoingBody }) {

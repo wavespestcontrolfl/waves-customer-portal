@@ -27,7 +27,11 @@ const {
 } = require('../services/sms-company-facts');
 const { buildFactsBlock, buildSystemPromptWithProfile, hasBannedCustomerCopy } = require('../services/sms-shadow-drafter');
 const { validateRichSmsDraft } = require('../services/sms-rich-drafter');
-const { agentDecisionSendBlockReason } = require('../services/agent-decision-send-checks');
+const {
+  agentDecisionSendBlockReason,
+  billingFingerprintForSend,
+  amountsProviderPreSendCheck,
+} = require('../services/agent-decision-send-checks');
 const { requiredFactMarkers, forbiddenFactMarkers, itemCompatibleWith } = require('../services/sms-sealed-eval');
 const paymentStatus = require('../services/payment-status-contract');
 const { paymentStatusVerdict, outgoingAmountsStale, bodyNeedsPaymentRecheck } = require('../services/sms-amount-recheck');
@@ -296,9 +300,12 @@ describe('strict SMS send-time verification (payment-status-contract + sms-amoun
       expect(statusInbound).toEqual({ stale: true, reason: 'payment_status_unauthorized' });
     }
 
-    // Lead-only Agent Review decision (customer_id: null) can send exact live policy
-    // while ZELLE_RECIPIENT is live, and blocks once ZELLE_RECIPIENT is unset
+    // Lead-only Agent Review decision (customer_id: null) can send exact live policy end-to-end:
+    // amountsBlock approves, billingFingerprintForSend + amountsProviderPreSendCheck skip customer
+    // fingerprinting (no BILLING_CHANGED_AT_BOUNDARY rejection), and scheduled rich-lead
+    // outgoingAmountsStale approves while ZELLE_RECIPIENT is live (and fails closed once unset).
     const leadDecisionZelle = {
+      id: 'dec-lead-zelle',
       customer_id: null,
       prompt_version: 'sms_rich_lead_draft_v1',
       suggested_message: zelleBody,
@@ -306,7 +313,18 @@ describe('strict SMS send-time verification (payment-status-contract + sms-amoun
       input_snapshot: { sms: { body: 'Can I pay by Zelle instead of my card on file?' } },
     };
     expect(await agentDecisionSendBlockReason({ decision: leadDecisionZelle, outgoingBody: zelleBody })).toBeNull();
+    expect(await billingFingerprintForSend({ decision: leadDecisionZelle, outgoingBody: zelleBody })).toBeUndefined();
+    expect(amountsProviderPreSendCheck({ decision: leadDecisionZelle, getBody: () => zelleBody })).toBeUndefined();
+    expect(await outgoingAmountsStale({
+      customerId: null,
+      body: zelleBody,
+      promptVersion: 'sms_rich_lead_draft_v1',
+      inboundMessage: 'Can I pay by Zelle instead of my card on file?',
+      humanEditedBody: false,
+    })).toEqual({ stale: false });
+
     const leadDecisionCardFee = {
+      id: 'dec-lead-fee',
       customer_id: null,
       prompt_version: 'sms_rich_lead_draft_v1',
       suggested_message: cardFeeWithZelleBody,
@@ -314,10 +332,69 @@ describe('strict SMS send-time verification (payment-status-contract + sms-amoun
       input_snapshot: { sms: { body: 'Do you charge a credit card fee?' } },
     };
     expect(await agentDecisionSendBlockReason({ decision: leadDecisionCardFee, outgoingBody: cardFeeWithZelleBody })).toBeNull();
+    expect(await billingFingerprintForSend({ decision: leadDecisionCardFee, outgoingBody: cardFeeWithZelleBody })).toBeUndefined();
+    expect(amountsProviderPreSendCheck({ decision: leadDecisionCardFee, getBody: () => cardFeeWithZelleBody })).toBeUndefined();
+
     delete process.env.ZELLE_RECIPIENT;
     expect(await agentDecisionSendBlockReason({ decision: leadDecisionZelle, outgoingBody: zelleBody }))
       .toContain('amount_recheck_no_customer');
+    expect(await outgoingAmountsStale({
+      customerId: null,
+      body: zelleBody,
+      promptVersion: 'sms_rich_lead_draft_v1',
+      inboundMessage: 'Can I pay by Zelle instead of my card on file?',
+      humanEditedBody: false,
+    })).toEqual({ stale: true, reason: 'zelle_claim_unverifiable' });
     process.env.ZELLE_RECIPIENT = 'pay@wavespestcontrol.com';
+
+    // Written-out percentage claims and "charge extra for credit cards?" inbound phrasing
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: cardFeeWithZelleBody,
+      sentences: [],
+      inboundText: 'Do you charge extra for credit cards?',
+    }).ok).toBe(true);
+    for (const spelledBad of [
+      'We add three percent for credit cards.',
+      'We charge two point nine percent for credit cards.',
+      'There is a two and a half percent fee.',
+    ]) {
+      expect(paymentStatus.checkPaymentStatusReply({
+        reply: spelledBad,
+        sentences: [],
+        inboundText: 'Do you charge extra for credit cards?',
+      }).ok).toBe(false);
+    }
+
+    // Fee-free methods sentence mentioning Zelle must NOT bypass invoice-specific Zelle eligibility
+    const feeFreeSentence = cardFeeWithZelleBody.split(/(?<=\.)\s+/).find((s) => /have no added fee\.$/.test(s));
+    expect(feeFreeSentence).toContain('Zelle');
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: feeFreeSentence,
+      sentences: [],
+      inboundText: 'How do I pay?',
+    }).ok).toBe(true);
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: feeFreeSentence,
+      sentences: [],
+      inboundText: 'How do I pay invoice WPC-2026-0123?',
+    }).ok).toBe(false);
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: cardFeeWithZelleBody,
+      sentences: [],
+      inboundText: 'How do I pay invoice WPC-2026-0123?',
+    }).ok).toBe(false);
+
+    // Generic service-fee questions ("Is there an additional fee for ants?") must NOT trigger card-fee rules
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: cardFeeWithZelleBody,
+      sentences: [],
+      inboundText: 'Is there an additional fee for ants?',
+    }).ok).toBe(false);
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: 'Let me check with the office and get right back to you.',
+      sentences: [],
+      inboundText: 'Is there an additional fee for ants?',
+    }).ok).toBe(true);
 
     // Rich SMS validation (validateRichSmsDraft) accepts exact live fee & Zelle policy copies
     // and rejects paraphrases / stale Zelle env
