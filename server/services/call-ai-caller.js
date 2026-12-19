@@ -303,18 +303,29 @@ function buildFinalCallMetadataExpr(db, timings, aiCallerRelayStamp) {
   return db.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb) - 'ai_caller_relay', '{processing_timings}', ?::jsonb, true)", [JSON.stringify(timings)]);
 }
 
-async function prepareCallAiCallerState(db, { call, procToken, phone, transcription, extracted, v2CanonicalExtraction, callSecondaryContacts, withoutAnsweringStaffName, callSid, maskSid, logger }) {
+function isWorkableAiRelayLead(aiCallerRelay, extracted, concreteServiceText) {
+  return Boolean(aiCallerRelay?.detected && (concreteServiceText(extracted?.matched_service) || concreteServiceText(extracted?.requested_service)));
+}
+
+function resolveProjectedCallContact(aiCallerRelay, buyerContact, extracted) {
+  return aiCallerRelay?.detected ? projectAiCallerLeadContact(aiCallerRelay, extracted) : buyerContact;
+}
+
+async function prepareCallAiCallerState(db, { call, procToken, phone, transcription, extracted, v2CanonicalExtraction, callSecondaryContacts, withoutAnsweringStaffName, customerLinkOverride, callSid, maskSid, logger }) {
   const aiCallerRelay = detectAiCallerRelay({ call, transcript: transcription, extracted, v2Extraction: v2CanonicalExtraction, secondaryContacts: callSecondaryContacts, withoutAnsweringStaffName });
   const skipCustomerForAiOrTollFree = aiCallerRelay.detected || isNanpTollFreeNumber(phone) || isCallCallerPhoneTollFree(call);
   const aiCallerRelayStamp = buildAiCallerRelayMetadataStamp(aiCallerRelay);
   await persistAiCallerRelayStamp(db, { call, procToken, stamp: aiCallerRelayStamp, callSid, maskSid, logger });
-  return { aiCallerRelay, skipCustomerForAiOrTollFree, aiCallerRelayStamp, botRelayAni: botRelayAniForHold(call, aiCallerRelay) };
+  const clearAutoCustomerLink = Boolean(skipCustomerForAiOrTollFree && !customerLinkOverride);
+  if (clearAutoCustomerLink) call.customer_id = null;
+  return { aiCallerRelay, skipCustomerForAiOrTollFree, aiCallerRelayStamp, clearAutoCustomerLink, botRelayAni: botRelayAniForHold(call, aiCallerRelay) };
 }
 
 module.exports = {
   AI_CALLER_DETECTOR_VERSION, AI_CALLER_REVIEW_WARNING, TOLL_FREE_SMS_BLOCK,
   isOutboundDirection, cleanRelayedPhone, checkTollFreeSms, botRelayAniForHold,
   persistAiCallerRelayStamp, prepareCallAiCallerState, buildFinalCallMetadataExpr,
+  resolveProjectedCallContact, isWorkableAiRelayLead,
   aiCallerOrThirdPartyAutoSendBlock, detectAiCallerRelay, extractRelayedHomeowner,
   projectAiCallerLeadContact, hasDistinctSecondaryContactPhone,
   readPersistedAiCallerRelay, buildAiCallerRelayMetadataStamp, isCallAiCallerRelay, isCallCallerPhoneTollFree,
