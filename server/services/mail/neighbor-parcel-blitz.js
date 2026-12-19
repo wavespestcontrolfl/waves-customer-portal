@@ -30,7 +30,7 @@ const {
 const { lookupNearbyCountyParcels } = require('../property-lookup/county-parcel-nearby');
 const { streetKey, normalizeZip } = require('../customer-properties');
 const { parseRawAddress } = require('../../utils/address-normalizer');
-const { etDateString, addETDays } = require('../../utils/datetime-et');
+const { etDateString, addETDays, dateOnlyString } = require('../../utils/datetime-et');
 const { toPrice } = require('../prospects/mail-list');
 const { snapshotOf, printedPriceOf, perApplicationLabel, labelPrice } = require('./mailed-record');
 const { priceHome } = require('./home-quote');
@@ -304,10 +304,7 @@ function prospectFieldsFor(item, routeDate, now) {
   };
 }
 
-async function lockAndCheckParcelEligibleInTx(trx, item, pin, now) {
-  if (typeof trx.raw === 'function') {
-    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['neighbor-blitz-parcel', pin]);
-  }
+async function checkParcelEligibleInTx(trx, item, pin, now) {
   const cooldownFloor = addETDays(now, -RECENT_DROP_COOLDOWN_DAYS);
   const cooldownDateStr = etDateString(cooldownFloor);
   const recent = await trx('mail_prospects')
@@ -324,11 +321,12 @@ async function lockAndCheckParcelEligibleInTx(trx, item, pin, now) {
 
 /**
  * Persists an entire neighbor-blitz drop batch atomically in ONE transaction.
- * Locks each parcel with `pg_advisory_xact_lock`, rechecks 90-day cooldown and
- * customer/lead/estimate suppression inside the transaction, never mutates frozen
- * price or mailed columns (`mail_prospects_freeze_mailed` SQLSTATE 23514), retires
- * expired prior live rows via `status = 'not_eligible'` only, and inserts fresh
- * immutable rows with `mailed_at`, `mail_batch`, and frozen `mailed_price` snapshot.
+ * Deduplicates and locks all parcel pins in deterministic sorted order upfront
+ * to prevent cross-batch deadlocks while preserving original route order,
+ * rechecks 90-day cooldown and customer/lead/estimate suppression in-tx, never
+ * mutates frozen price/mailed columns (`mail_prospects_freeze_mailed` 23514),
+ * retires expired prior live rows via `status = 'not_eligible'` only, and
+ * inserts fresh immutable rows with `mailed_at`, `mail_batch`, and frozen `mailed_price`.
  */
 async function persistNeighborBatch(conn, items, { routeDate, batchName, now = new Date(), skipTxRecheck = false } = {}) {
   const batch = String(batchName || defaultBatchName(routeDate)).slice(0, 40);
@@ -337,11 +335,17 @@ async function persistNeighborBatch(conn, items, { routeDate, batchName, now = n
   return runTx(async (trx) => {
     const persisted = [];
     let skippedAtCommit = 0;
+    if (!skipTxRecheck && typeof trx.raw === 'function') {
+      const sortedPins = [...new Set(items.map((it) => String(it.parcelId).slice(0, 20)))].sort();
+      for (const pin of sortedPins) {
+        await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['neighbor-blitz-parcel', pin]);
+      }
+    }
     for (const item of items) {
       const fields = prospectFieldsFor(item, routeDate, now);
       const snap = snapshotOf(fields);
       if (!snap) throw new Error('neighbor_blitz_snapshot_invalid');
-      if (!skipTxRecheck && !(await lockAndCheckParcelEligibleInTx(trx, item, fields.parcel_pin, now))) {
+      if (!skipTxRecheck && !(await checkParcelEligibleInTx(trx, item, fields.parcel_pin, now))) {
         item.skippedAtCommit = true;
         skippedAtCommit += 1;
         continue;
@@ -398,7 +402,7 @@ async function loadBatchForReprint(conn, batchName) {
   if (retiredCount > 0) {
     return { ok: false, error: 'batch_contains_retired_rows', retiredCount, stops: [], totalNeighbors: 0 };
   }
-  const routeDate = String(rows[0].recorded_date || '').slice(0, 10);
+  const routeDate = dateOnlyString(rows[0].recorded_date) || '';
   const neighbors = rows.map((row) => {
     const printed = printedPriceOf(row) || toPrice(row);
     const annualCents = Math.round(Number(printed.annual) * 100);

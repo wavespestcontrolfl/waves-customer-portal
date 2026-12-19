@@ -17,6 +17,7 @@ const {
   selectNeighborsForAnchor,
   anchorPriceParityWarning,
   priceNeighborParcel,
+  persistNeighborBatch,
   persistNeighborProspect,
   loadBatchForReprint,
   buildNeighborBlitzPlan,
@@ -237,9 +238,39 @@ describe('PR 4: Neighbor-Parcel Pest-Only Blitz Engine & HOA/Suppression/Privacy
     expect(skippedRes).toMatchObject({ skippedAtCommit: true, id: null });
     expect(retired).toHaveLength(1); // still 1 — concurrent run did NOT retire the fresh row!
 
-    // Reprint reads live eligible rows, marks parity as REPRINT_REVIEW_REQUIRED, and refuses retired rows
+    // Locks acquire in deterministic sorted pin order while preserving route item insertion order
+    const orderRaw = [];
+    const orderIns = [];
+    const orderTrx = jest.fn(() => ({
+      where: jest.fn(function () { return this; }),
+      orWhere: jest.fn(function () { return this; }),
+      whereNull: jest.fn(function () { return this; }),
+      whereNotNull: jest.fn(function () { return this; }),
+      whereIn: jest.fn(function () { return this; }),
+      first: jest.fn(async () => null),
+      select: jest.fn(async () => []),
+      update: jest.fn(async () => 0),
+      insert: jest.fn((row) => {
+        orderIns.push(row.parcel_pin);
+        return { returning: jest.fn(async () => [{ id: `mp-o-${orderIns.length}`, page_token: row.page_token }]) };
+      }),
+    }));
+    orderTrx.raw = jest.fn(async (_sql, bindings) => { orderRaw.push(bindings[1]); return { rows: [] }; });
+    const orderConn = Object.assign(jest.fn(), { transaction: jest.fn(async (fn) => fn(orderTrx)) });
+    const baseItem = {
+      addressLine1: '104 PALM BREEZE WAY', city: 'PARRISH', zip: '34219', subdivision: 'SILVERLEAF',
+      facts: { homeSqft: 2200, stories: 1.5, lotSqft: 6800 }, priceAnnual: 512.06, priceSetupFee: 0, priceDigest: 'dig-o',
+    };
+    await persistNeighborBatch(orderConn, [
+      { ...baseItem, parcelId: 'P009' },
+      { ...baseItem, parcelId: 'P001' },
+    ], { routeDate: '2026-12-22', batchName: 'nb-20261222-ord', now });
+    expect(orderRaw).toEqual(['P001', 'P009']);
+    expect(orderIns).toEqual(['P009', 'P001']);
+
+    // Reprint reads live eligible rows, normalizes pg Date objects (local midnight) to YYYY-MM-DD, marks parity as REPRINT_REVIEW_REQUIRED, and refuses retired rows
     const liveReprintRow = {
-      id: 'mp-1', status: 'eligible', parcel_pin: 'P001', recorded_date: '2026-12-22',
+      id: 'mp-1', status: 'eligible', parcel_pin: 'P001', recorded_date: new Date(2026, 11, 22, 0, 0, 0),
       address_line1: '104 PALM BREEZE WAY', city: 'PARRISH', zip: '34219', subdivision: 'SILVERLEAF',
       home_sqft: 2200, home_stories: 1.5, lot_sqft: 6800, page_token: inserted[0].page_token,
       price_status: 'priced', price_annual: 512.06, price_setup_fee: 0, priced_at: now,
@@ -252,6 +283,7 @@ describe('PR 4: Neighbor-Parcel Pest-Only Blitz Engine & HOA/Suppression/Privacy
     }));
     const reprinted = await loadBatchForReprint(reprintConn, 'nb-20261222-test');
     expect(reprinted.ok).toBe(true);
+    expect(reprinted.routeDate).toBe('2026-12-22');
     expect(reprinted.totalNeighbors).toBe(1);
     expect(buildOfficeReviewCsv(reprinted)).toContain('REPRINT_REVIEW_REQUIRED');
     const reprintAvery = buildAvery22805ManifestCsv(reprinted, 'https://portal.wavespestcontrol.com');
