@@ -2877,6 +2877,70 @@ async function appendApproximateCustomers({ page, search, totalCount, exactRows,
   return { rows: approximate.length ? [...mappedRows, ...approximate] : mappedRows, extra: { approximateCount: approximate.length } };
 }
 
+async function loadCustomerDirectoryFacets(loadFacets) {
+  if (!loadFacets) {
+    return { pipelineCounts: {}, filters: { tags: [], sources: [], areas: [] } };
+  }
+  const [pipelineCounts, allTags, allSources, allAreas] = await Promise.all([
+    db('customers').whereNull('deleted_at').select('pipeline_stage').count('* as count').groupBy('pipeline_stage'),
+    db('customer_tags').select('tag').groupBy('tag').orderBy('tag'),
+    db('customers').whereNull('deleted_at').select('lead_source').whereNotNull('lead_source').groupBy('lead_source'),
+    db('customers').whereNull('deleted_at').select('city').whereNotNull('city').where('city', '!=', '').groupBy('city').orderBy('city'),
+  ]);
+  const pipelineMap = {};
+  pipelineCounts.forEach((p) => { pipelineMap[p.pipeline_stage || 'unknown'] = parseInt(p.count); });
+  return {
+    pipelineCounts: pipelineMap,
+    filters: {
+      tags: allTags.map((t) => t.tag),
+      sources: allSources.map((s) => s.lead_source).filter(Boolean),
+      areas: allAreas.map((a) => a.city).filter(Boolean),
+    },
+  };
+}
+
+function buildCustomerListColumnSelector({ compactEligible, touchSql, healthColumns }) {
+  if (compactEligible) {
+    return (base) => base.select(
+      'customers.*',
+      // ACTIVE saved properties (customer_properties) — required by autocomplete
+      // dropdowns to show the "N properties" chip before booking.
+      db.raw("(SELECT COUNT(*) FROM customer_properties WHERE customer_properties.customer_id = customers.id AND customer_properties.active = TRUE) as property_count"),
+    );
+  }
+  return (base) => base.select(
+    'customers.*',
+    db.raw(`${touchSql} as last_touch_at`),
+    // Completed visits (days) only, like the customer-detail visitStats: an
+    // incomplete record is not a visit and not the customer's last visit.
+    db.raw("(SELECT COUNT(DISTINCT service_date) FROM service_records WHERE service_records.customer_id = customers.id AND COALESCE(service_records.status, 'completed') = 'completed') as services_count"),
+    db.raw("(SELECT MAX(service_date) FROM service_records WHERE service_records.customer_id = customers.id AND COALESCE(service_records.status, 'completed') = 'completed') as last_service_date"),
+    db.raw("(SELECT MIN(scheduled_date) FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND scheduled_date >= ? AND status NOT IN ('cancelled','canceled','completed','rescheduled','skipped','no_show')) as next_service_date", [etDateString()]),
+    db.raw("(SELECT string_agg(tag, ',') FROM customer_tags WHERE customer_tags.customer_id = customers.id) as tags_str"),
+    db.raw("(SELECT string_agg(DISTINCT service_type, ',') FROM service_records WHERE service_records.customer_id = customers.id) as service_types"),
+    db.raw("(SELECT COUNT(DISTINCT service_type) FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND status NOT IN ('cancelled')) as service_type_count"),
+    // rating column may not exist — use satisfaction_rating from treatment_outcomes or skip
+    db.raw("(SELECT NULL) as last_rating"),
+    db.raw(`(SELECT COALESCE(SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)), 0) FROM invoices WHERE invoices.customer_id = customers.id AND ${require('../services/open-balance').OPEN_SELF_PAY_SQL}) as balance_owed`),
+    // Open self-pay overdue invoices only (excludes third-party payer/statement bills).
+    db.raw(`(SELECT COUNT(*) FROM invoices WHERE invoices.customer_id = customers.id AND ${require('../services/open-balance').OPEN_SELF_PAY_SQL} AND GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0) > 0 AND ?) as overdue_invoice_count`, [invoiceOverdueSql(db)]),
+    db.raw('? as health_score', [latestHealthValueRaw(healthColumns, 'score')]),
+    db.raw('? as health_grade', [latestHealthValueRaw(healthColumns, 'grade')]),
+    db.raw("(SELECT COUNT(*) FROM payment_methods WHERE payment_methods.customer_id = customers.id) as cards_on_file"),
+    // ACTIVE saved properties (customer_properties) — the same rows the New
+    // Appointment service-address picker offers. The search dropdowns
+    // render a "N properties" chip from it so the office sees a
+    // multi-property customer BEFORE picking them, instead of discovering
+    // the second house only after the primary was booked (owner report
+    // 2026-09-08). Retired rows (active=false) are not counted.
+    db.raw("(SELECT COUNT(*) FROM customer_properties WHERE customer_properties.customer_id = customers.id AND customer_properties.active = TRUE) as property_count"),
+    // Lifetime revenue (customer-lifetime-revenue.js: paid payments net of
+    // refunds + estimate deposits), the same figure the customer-detail
+    // endpoint shows. customers.lifetime_revenue has NO production writer.
+    db.raw(`${LIFETIME_REVENUE_SQL} as lifetime_revenue_net`),
+  );
+}
+
 // GET /api/admin/customers — directory + pipeline
 router.get('/', async (req, res, next) => {
   try {
@@ -2924,41 +2988,11 @@ router.get('/', async (req, res, next) => {
     const filters = isTechRequest ? techSafeListFilters(allFilters) : allFilters;
     const effectiveSort = isTechRequest ? techSafeSort(sort) : sort;
     const healthColumns = await getHealthScoreColumns();
+    const isCompactView = req.query.view === 'compact';
+    const compactEligible = isCompactView && !['revenue', 'last_contact'].includes(effectiveSort);
 
-    // The directory columns, shared by the exact rows and the approximate (sound-alike) rows below.
-    // The directory serves (and sorts by) the newest person touch.
     const touchSql = lastTouchSql();
-    const withListColumns = (base) => base.select(
-      'customers.*',
-      db.raw(`${touchSql} as last_touch_at`),
-      // Completed visits (days) only, like the customer-detail visitStats: an
-      // incomplete record is not a visit and not the customer's last visit.
-      db.raw("(SELECT COUNT(DISTINCT service_date) FROM service_records WHERE service_records.customer_id = customers.id AND COALESCE(service_records.status, 'completed') = 'completed') as services_count"),
-      db.raw("(SELECT MAX(service_date) FROM service_records WHERE service_records.customer_id = customers.id AND COALESCE(service_records.status, 'completed') = 'completed') as last_service_date"),
-      db.raw("(SELECT MIN(scheduled_date) FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND scheduled_date >= ? AND status NOT IN ('cancelled','canceled','completed','rescheduled','skipped','no_show')) as next_service_date", [etDateString()]),
-      db.raw("(SELECT string_agg(tag, ',') FROM customer_tags WHERE customer_tags.customer_id = customers.id) as tags_str"),
-      db.raw("(SELECT string_agg(DISTINCT service_type, ',') FROM service_records WHERE service_records.customer_id = customers.id) as service_types"),
-      db.raw("(SELECT COUNT(DISTINCT service_type) FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND status NOT IN ('cancelled')) as service_type_count"),
-      // rating column may not exist — use satisfaction_rating from treatment_outcomes or skip
-      db.raw("(SELECT NULL) as last_rating"),
-      db.raw(`(SELECT COALESCE(SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)), 0) FROM invoices WHERE invoices.customer_id = customers.id AND ${require('../services/open-balance').OPEN_SELF_PAY_SQL}) as balance_owed`),
-      // Open self-pay overdue invoices only (excludes third-party payer/statement bills).
-      db.raw(`(SELECT COUNT(*) FROM invoices WHERE invoices.customer_id = customers.id AND ${require('../services/open-balance').OPEN_SELF_PAY_SQL} AND GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0) > 0 AND ?) as overdue_invoice_count`, [invoiceOverdueSql(db)]),
-      db.raw('? as health_score', [latestHealthValueRaw(healthColumns, 'score')]),
-      db.raw('? as health_grade', [latestHealthValueRaw(healthColumns, 'grade')]),
-      db.raw("(SELECT COUNT(*) FROM payment_methods WHERE payment_methods.customer_id = customers.id) as cards_on_file"),
-      // ACTIVE saved properties (customer_properties) — the same rows the New
-      // Appointment service-address picker offers. The search dropdowns
-      // render a "N properties" chip from it so the office sees a
-      // multi-property customer BEFORE picking them, instead of discovering
-      // the second house only after the primary was booked (owner report
-      // 2026-09-08). Retired rows (active=false) are not counted.
-      db.raw("(SELECT COUNT(*) FROM customer_properties WHERE customer_properties.customer_id = customers.id AND customer_properties.active = TRUE) as property_count"),
-      // Lifetime revenue (customer-lifetime-revenue.js: paid payments net of
-      // refunds + estimate deposits), the same figure the customer-detail
-      // endpoint shows. customers.lifetime_revenue has NO production writer.
-      db.raw(`${LIFETIME_REVENUE_SQL} as lifetime_revenue_net`),
-    );
+    const withListColumns = buildCustomerListColumnSelector({ compactEligible, touchSql, healthColumns });
     let query = withListColumns(scopeTechAssigned(applyCustomerListFilters(db('customers').whereNull('customers.deleted_at'), filters, healthColumns)));
 
     // Keep first-name browsing and explicit metric sorts; when searching by
@@ -2974,26 +3008,21 @@ router.get('/', async (req, res, next) => {
       ? applyStableCustomerOrder(query.orderByRaw(sortSql))
       : applyCustomerNameOrder(query, filters.search, dir, { secondaryContacts: filters.searchContacts === true });
 
-    const total = await scopeTechAssigned(applyCustomerListFilters(
-      db('customers').whereNull('customers.deleted_at'),
-      filters, healthColumns
-    )).count('* as count').first();
-    const totalCount = parseInt(total?.count || 0);
     const offset = (page - 1) * limit;
     // A customer found through a second home shows that home (the access-code
     // link picker names the address the text gave).
     query = query.select(matchedHomeAddressSql(db, filters.search, { homes: filters.searchHomes }));
-    const customers = await query.limit(limit).offset(offset);
 
-    // Pipeline counts
-    const pipelineCounts = await db('customers').whereNull('deleted_at').select('pipeline_stage').count('* as count').groupBy('pipeline_stage');
-    const pipelineMap = {};
-    pipelineCounts.forEach(p => { pipelineMap[p.pipeline_stage || 'unknown'] = parseInt(p.count); });
-
-    // Available filters
-    const allTags = await db('customer_tags').select('tag').groupBy('tag').orderBy('tag');
-    const allSources = await db('customers').whereNull('deleted_at').select('lead_source').whereNotNull('lead_source').groupBy('lead_source');
-    const allAreas = await db('customers').whereNull('deleted_at').select('city').whereNotNull('city').where('city', '!=', '').groupBy('city').orderBy('city');
+    const loadFacets = !isTechRequest && !compactEligible;
+    const [total, customers, facets] = await Promise.all([
+      scopeTechAssigned(applyCustomerListFilters(
+        db('customers').whereNull('customers.deleted_at'),
+        filters, healthColumns,
+      )).count('* as count').first(),
+      query.limit(limit).offset(offset),
+      loadCustomerDirectoryFacets(loadFacets),
+    ]);
+    const totalCount = parseInt(total?.count || 0);
 
     // Technician tokens get trimmed rows (no financial/CRM fields) and no
     // pipeline/marketing aggregates — same response shape so the shared
@@ -3024,14 +3053,8 @@ router.get('/', async (req, res, next) => {
       ...fuzzy.extra,
       total: totalCount, page, limit,
       totalPages: Math.max(1, Math.ceil(totalCount / limit)),
-      pipelineCounts: isTechRequest ? {} : pipelineMap,
-      filters: isTechRequest
-        ? { tags: [], sources: [], areas: [] }
-        : {
-          tags: allTags.map(t => t.tag),
-          sources: allSources.map(s => s.lead_source).filter(Boolean),
-          areas: allAreas.map(a => a.city).filter(Boolean),
-        },
+      pipelineCounts: facets.pipelineCounts,
+      filters: facets.filters,
     });
   } catch (err) { next(err); }
 });

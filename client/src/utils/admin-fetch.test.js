@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { _resetRefreshSessionState } from "../lib/adminAuth";
-import { adminFetch } from "./admin-fetch";
+import { _clearInFlightAdminGets, adminFetch } from "./admin-fetch";
 
 afterEach(() => {
+  _clearInFlightAdminGets();
   vi.unstubAllGlobals();
   localStorage.clear();
   _resetRefreshSessionState();
@@ -118,5 +119,72 @@ describe("silent refresh on 401 TOKEN_EXPIRED", () => {
       .rejects.toMatchObject({ status: 503, transient: true });
     expect(localStorage.getItem("waves_admin_token")).toBe("expired-token");
     expect(location.href).toBe("");
+  });
+});
+
+describe("concurrent in-flight GET dedup", () => {
+  it("coalesces concurrent identical GETs into one fetch and returns independent clones", async () => {
+    localStorage.setItem("waves_admin_token", "tok-1");
+    let resolveFetch;
+    const fetchMock = vi.fn(() => new Promise((resolve) => {
+      resolveFetch = () => resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ items: [{ id: 1, label: "orig" }] }),
+      });
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const p1 = adminFetch("/admin/schedule?date=2026-12-18");
+    const p2 = adminFetch("/admin/schedule?date=2026-12-18");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    resolveFetch();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    r1.items[0].label = "mutated";
+    expect(r2.items[0].label).toBe("orig");
+
+    // Settled responses are never cached — next call issues a fresh fetch.
+    const p3 = adminFetch("/admin/schedule?date=2026-12-18");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    resolveFetch();
+    await p3;
+  });
+
+  it("clears in-flight GETs immediately when a non-GET mutation starts", async () => {
+    localStorage.setItem("waves_admin_token", "tok-1");
+    const resolvers = [];
+    const fetchMock = vi.fn(() => new Promise((resolve) => {
+      resolvers.push(resolve);
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const getBefore = adminFetch("/admin/messages/unread-count");
+    const postMutation = adminFetch("/admin/messages/mark-read", { method: "POST", body: JSON.stringify({ id: "m1" }) });
+    const getAfter = adminFetch("/admin/messages/unread-count");
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    resolvers[0]({ ok: true, status: 200, json: async () => ({ count: 3 }) });
+    resolvers[1]({ ok: true, status: 200, json: async () => ({ ok: true }) });
+    resolvers[2]({ ok: true, status: 200, json: async () => ({ count: 2 }) });
+
+    await expect(getBefore).resolves.toEqual({ count: 3 });
+    await expect(postMutation).resolves.toEqual({ ok: true });
+    await expect(getAfter).resolves.toEqual({ count: 2 });
+  });
+
+  it("isolates by token, redirectOn401, signal, headers, and dedup:false", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    localStorage.setItem("waves_admin_token", "tok-a");
+    const pA = adminFetch("/admin/ping");
+    localStorage.setItem("waves_admin_token", "tok-b");
+    const pB = adminFetch("/admin/ping");
+    const pNoRedirect = adminFetch("/admin/ping", { redirectOn401: false });
+    const pSignal = adminFetch("/admin/ping", { signal: new AbortController().signal });
+    const pNoDedup = adminFetch("/admin/ping", { dedup: false });
+    await Promise.all([pA, pB, pNoRedirect, pSignal, pNoDedup]);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 });

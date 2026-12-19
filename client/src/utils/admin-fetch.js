@@ -103,10 +103,51 @@ async function buildFailedResponseError(r) {
   return err;
 }
 
-// redirectOn401: false hands a 401 back to the caller without navigating
-// (a caller that must first check the answer still belongs to the stored
-// token, e.g. the field workspace's staff check).
-export async function adminFetch(path, { redirectOn401 = true, ...options } = {}) {
+// Strictly concurrent in-flight GET dedup (never caches settled responses).
+// Cleared on any non-GET mutation so concurrent reads never return pre-mutation
+// snapshots, and cloned per caller so one consumer mutating its copy cannot
+// corrupt another.
+const inFlightGets = new Map();
+
+function clonePayload(value) {
+  if (value === null || typeof value !== 'object') return value;
+  if (typeof structuredClone === 'function') return structuredClone(value);
+  return JSON.parse(JSON.stringify(value));
+}
+
+function isGetMethod(options) {
+  return !options.method || String(options.method).toUpperCase() === 'GET';
+}
+
+function isDedupableGet(options, dedup) {
+  return dedup !== false
+    && isGetMethod(options)
+    && !options.signal
+    && options.body == null
+    && !options.headers;
+}
+
+export function _clearInFlightAdminGets() {
+  inFlightGets.clear();
+}
+
+async function handleUnauthorizedResponse(r, sentToken, { refreshedOnce, redirectOn401, signal }) {
+  const priorTransient = getTransientRefreshError(r);
+  if (priorTransient) throw priorTransient;
+  const serverCode = await readUnauthorizedCode(r);
+  if (serverCode === 'TOKEN_EXPIRED' && !refreshedOnce) {
+    const outcome = await tryRefreshForRetry(sentToken, signal);
+    if (outcome.status === 'refreshed') return 'retry';
+    if (outcome.status === 'transient') throw outcome.error;
+  }
+  if (redirectOn401) handleAdminUnauthorized(sentToken);
+  const err = new Error('Session expired');
+  err.status = 401;
+  err.code = serverCode;
+  throw err;
+}
+
+async function executeAdminFetch(path, { redirectOn401 = true, ...options } = {}) {
   let attempt = 0;
   let refreshedOnce = false;
 
@@ -123,33 +164,27 @@ export async function adminFetch(path, { redirectOn401 = true, ...options } = {}
     });
 
     if (r.status === 401) {
-      const priorTransient = getTransientRefreshError(r);
-      if (priorTransient) throw priorTransient;
-      const serverCode = await readUnauthorizedCode(r);
-      if (serverCode === 'TOKEN_EXPIRED' && !refreshedOnce) {
+      const action = await handleUnauthorizedResponse(r, sentToken, {
+        refreshedOnce, redirectOn401, signal: options.signal,
+      });
+      if (action === 'retry') {
         refreshedOnce = true;
-        const outcome = await tryRefreshForRetry(sentToken, options.signal);
-        if (outcome.status === 'refreshed') continue;
-        if (outcome.status === 'transient') throw outcome.error;
+        continue;
       }
-      if (redirectOn401) handleAdminUnauthorized(sentToken);
-      const err = new Error('Session expired');
-      err.status = 401;
-      err.code = serverCode;
-      throw err;
+    }
+
+    if (r.status === 429 && attempt < MAX_RETRIES) {
+      const wait = parseRetryAfter(r.headers.get('Retry-After'));
+      // 0–250ms jitter so 11 dashboard fetches don't synchronously
+      // re-fire on the exact same tick after the wait. The wait counts as
+      // the request still on its way, so an out-of-date tab's reload waits
+      // for the retry (lib/portalVersion.js).
+      await countRequestWait(delay(wait + Math.floor(Math.random() * 250)), `${API_BASE}${path}`, options);
+      attempt += 1;
+      continue;
     }
 
     if (r.status === 429) {
-      if (attempt < MAX_RETRIES) {
-        const wait = parseRetryAfter(r.headers.get('Retry-After'));
-        // 0–250ms jitter so 11 dashboard fetches don't synchronously
-        // re-fire on the exact same tick after the wait. The wait counts as
-        // the request still on its way, so an out-of-date tab's reload waits
-        // for the retry (lib/portalVersion.js).
-        await countRequestWait(delay(wait + Math.floor(Math.random() * 250)), `${API_BASE}${path}`, options);
-        attempt += 1;
-        continue;
-      }
       const err = new Error('Rate limited — please slow down for a moment.');
       err.status = 429;
       err.code = 'RATE_LIMITED';
@@ -163,6 +198,29 @@ export async function adminFetch(path, { redirectOn401 = true, ...options } = {}
     if (r.status === 204) return null;
     return r.json();
   }
+}
+
+// redirectOn401: false hands a 401 back to the caller without navigating
+// (a caller that must first check the answer still belongs to the stored
+// token, e.g. the field workspace's staff check).
+export async function adminFetch(path, { redirectOn401 = true, dedup = true, ...options } = {}) {
+  if (!isGetMethod(options)) {
+    inFlightGets.clear();
+    return executeAdminFetch(path, { redirectOn401, ...options });
+  }
+  if (!isDedupableGet(options, dedup)) {
+    return executeAdminFetch(path, { redirectOn401, ...options });
+  }
+  const token = localStorage.getItem('waves_admin_token') || '';
+  const key = `${token}\0${redirectOn401 ? '1' : '0'}\0${path}`;
+  let pending = inFlightGets.get(key);
+  if (!pending) {
+    pending = executeAdminFetch(path, { redirectOn401, ...options }).finally(() => {
+      if (inFlightGets.get(key) === pending) inFlightGets.delete(key);
+    });
+    inFlightGets.set(key, pending);
+  }
+  return clonePayload(await pending);
 }
 
 export function isRateLimitError(err) {

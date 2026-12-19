@@ -85,7 +85,7 @@ export default function PrepGuideForm({ active, guide, initialSearch = "", initi
     setSearchError(null);
     const timer = setTimeout(async () => {
       try {
-        const response = await adminFetch(`/admin/customers?search=${encodeURIComponent(search.trim())}&limit=8&suggest=1`);
+        const response = await adminFetch(`/admin/customers?search=${encodeURIComponent(search.trim())}&limit=8&suggest=1&view=compact`);
         if (!response.ok) throw new Error("Couldn't search customers. Try again.");
         const data = await response.json();
         if (!cancelled) setResults(data.customers || []);
