@@ -104,6 +104,14 @@ describe('detectAiCallerRelay', () => {
       { detected: true, assistant: 'meta_muse', homeownerName: 'Morgan', homeownerPhone: '+12605550114', homeownerEmail: null },
     ],
     [
+      'Gemini intro followed by handoff phrase still detects relay',
+      {
+        call: { direction: 'inbound', from_phone: '+18555550111' },
+        transcript: 'Caller: This is Gemini, an automated system by Google calling on a recorded line. Can I get him on the line or take a quote?',
+      },
+      { detected: true, assistant: 'google_gemini', homeownerName: null, homeownerPhone: null, homeownerEmail: null },
+    ],
+    [
       'Diarization speaker swap on Google Gemini self-ID',
       {
         call: { direction: 'inbound', from_phone: '+18555550115' },
@@ -211,6 +219,22 @@ describe('detectAiCallerRelay', () => {
       ambiguous: false,
     });
 
+    // Singleton carrying a phone while array has name-only must not lose the phone.
+    const splitSingletonPhone = extractRelayedHomeowner({
+      v2Extraction: {
+        secondary_contacts: [{ first_name: 'Alex', last_name: 'Rivera' }],
+        secondary_contact: { first_name: 'Alex', last_name: 'Rivera', phone_e164: '+19415550166' },
+      },
+    });
+    expect(splitSingletonPhone).toEqual({
+      homeowner: { first_name: 'Alex', last_name: 'Rivera', full_name: 'Alex Rivera', phone: '+19415550166', email: null },
+      ambiguous: false,
+    });
+    expect(hasDistinctSecondaryContactPhone([{
+      secondary_contacts: [{ first_name: 'Alex', last_name: 'Rivera' }],
+      secondary_contact: { first_name: 'Alex', last_name: 'Rivera', phone_e164: '+19415550166' },
+    }], { direction: 'inbound', from_phone: '+13195550194' })).toBe(true);
+
     // Exclude non-homeowner roles (realtor/lender/staff) and preserve answering-staff filter.
     const realtorOnly = extractRelayedHomeowner({
       v2Extraction: { secondary_contacts: [{ first_name: 'Pat', last_name: 'Agent', role: 'real_estate_agent', phone_e164: '+19415550164' }] },
@@ -283,9 +307,28 @@ describe('Outbound SMS & auto-text safety guards', () => {
     expect(logged[0]).not.toContain('19415550162');
   });
 
-  test('autoTextHoldReason holds toll-free numbers immediately without hitting DB', async () => {
+  test('autoTextHoldReason holds toll-free numbers immediately and checks relay metadata only on originCallId', async () => {
     const reason = await autoTextHoldReason('+18555550186', { dbi: () => { throw new Error('should not query'); } });
     expect(reason).toBe('toll_free_number');
+
+    const queriedTables = [];
+    const fakeDbi = (table) => {
+      queriedTables.push(String(table));
+      const chain = {
+        join() { return chain; },
+        where() { return chain; },
+        whereNull() { return chain; },
+        whereNotNull() { return chain; },
+        whereRaw() { return chain; },
+        orWhere() { return chain; },
+        orWhereRaw() { return chain; },
+        modify() { return chain; },
+        async first() { return String(table) === 'call_log' ? { id: 'origin-1' } : null; },
+      };
+      return chain;
+    };
+    expect(await autoTextHoldReason('+12605550184', { originCallId: 'origin-1', dbi: fakeDbi })).toBe('ai_caller_relay');
+    expect(queriedTables[0]).toBe('call_log');
   });
 
   test('call-booking-link-text stagingIneligibleReason rejects ai_caller_relay and toll_free_caller', () => {

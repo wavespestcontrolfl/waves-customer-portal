@@ -1,22 +1,13 @@
-/**
- * Consumer AI calling-assistant relay detection, homeowner projection, and SMS guards.
- * Pure detection (no DB/network I/O); call processor persists `call_log.metadata.ai_caller_relay`
- * once and downstream services read it with pure fallback for unprocessed rows.
- */
 'use strict';
-
+// Consumer AI calling-assistant relay detection, homeowner projection, and SMS guards.
 const { toE164, isValidNanpNumber, isNanpTollFreeNumber, phoneIdentityKey } = require('../utils/phone');
 const { EMAIL_RE } = require('../utils/workable-lead-signal');
 
 const AI_CALLER_DETECTOR_VERSION = 1;
 const AI_CALLER_REVIEW_WARNING = 'Relayed by AI assistant — call first to confirm contact before sending';
 const TOLL_FREE_SMS_BLOCK = Object.freeze({ ok: false, code: 'TOLL_FREE_SMS_BLOCKED', reason: 'Toll-free numbers cannot receive customer SMS' });
-const AI_CALLER_RELAY_SMS_BLOCK = Object.freeze({ ok: false, code: 'AI_CALLER_RELAY_BLOCKED', reason: 'Call was placed by an AI assistant relay — automated SMS blocked pending human confirmation' });
-
-// Match only Waves' own self-introductions / quality-recording prompts, never a
-// caller opening with "Is this Waves Pest Control? This is Gemini...".
 const WAVES_SELF_LINE_RE = /\b(?:(?:automated|ai)\s+assistant\s+for\s+waves|assistant\s+for\s+waves\s+pest\s+control|thank\s+you\s+for\s+calling\s+waves\s+pest\s+control|waves\s+pest\s+control,?\s+(?:this\s+is|how\s+(?:can|may)\s+i\s+help)\b|recording\s+this\s+call\s+for\s+quality|quality\s+and\s+training|monitoring\s+and\s+training)\b/i;
-const HOLD_OR_SCREEN_RE = /\b(?:hold\s+for\s+me|wait(?:ing)?\s+on\s+hold\s+for|get\s+(?:the\s+caller|them|him|her)\s+on\s+the\s+line|screen(?:ing)?\s+this\s+call|state\s+your\s+name\s+and\s+reason)\b/i;
+const HOLD_OR_SCREEN_RE = /\b(?:hold\s+for\s+me|wait(?:ing)?\s+on\s+hold\s+for|google\s+assistant\s+is\s+screening|screen(?:ing)?\s+this\s+call|state\s+your\s+name\s+and\s+reason)\b/i;
 const GOOGLE_GEMINI_RE = /\b(?:this\s+is|i'?m|i\s+am|hi,?\s*i'?m)\s+gemini\b[^.\n]{0,90}\b(?:automated|ai|google|assistant|recorded\s+line|calling\s+(?:with|for|on\s+behalf))\b/i;
 const GOOGLE_AUTOMATED_RE = /\b(?:this\s+is\s+)?an?\s+automated\s+(?:service|system|assistant)\s+(?:from|by)\s+google\b/i;
 const GOOGLE_DUPLEX_RE = /\bgoogle(?:'s)?\s+(?:automated\s+(?:service|system|assistant)|ai\s+assistant|duplex)\b[^.\n]{0,120}\b(?:calling|on\s+behalf|for\s+a\s+(?:client|customer|user)|checking|looking\s+for|inquir)/i;
@@ -98,28 +89,32 @@ function normalizeCandidate(c) {
   return Object.values(out).some(Boolean) ? out : null;
 }
 
-// V2 schema requires secondary_contact to mirror secondary_contacts[0]. Prefer
-// secondary_contacts alone when non-empty so a contact never duplicates its own mirror.
 function listSecondaryEntries(obj) {
   if (!obj || typeof obj !== 'object') return [];
-  if (Array.isArray(obj.secondary_contacts) && obj.secondary_contacts.length) return obj.secondary_contacts;
-  return obj.secondary_contact ? [obj.secondary_contact] : [];
+  const arr = Array.isArray(obj.secondary_contacts) ? obj.secondary_contacts : [];
+  return obj.secondary_contact ? [...arr, obj.secondary_contact] : arr;
 }
 
-// Inspect unmerged raw extraction entries first (V2 when present, else V1, else
-// caller-supplied secondaryContacts) so a pre-merged V1+V2 composite can never
-// bypass sharesIdentityAnchor.
+function dedupeExactCandidates(list) {
+  const seen = new Set();
+  return list.filter((c) => {
+    const key = [normName(c.first_name), normName(c.last_name), phoneIdentityKey(c.phone) || '', c.email || ''].join('|');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function collectSecondaryCandidates(opts = {}) {
   const filterStaff = typeof opts.withoutAnsweringStaffName === 'function'
-    ? (list) => opts.withoutAnsweringStaffName(list, opts.call || {})
-    : (list) => list;
+    ? (list) => opts.withoutAnsweringStaffName(list, opts.call || {}) : (list) => list;
   const sources = [
     listSecondaryEntries(opts.v2Extraction),
     listSecondaryEntries(opts.extracted),
     Array.isArray(opts.secondaryContacts) ? opts.secondaryContacts : [],
   ];
   for (const list of sources) {
-    const mapped = filterStaff(list.map(normalizeCandidate).filter(Boolean));
+    const mapped = dedupeExactCandidates(filterStaff(list.map(normalizeCandidate).filter(Boolean)));
     if (mapped.length) return mapped;
   }
   return [];
@@ -165,51 +160,32 @@ function readPersistedAiCallerRelay(call) {
   return stamp && typeof stamp === 'object' ? stamp : null;
 }
 
-function hydratePersistedDetection(persisted) {
-  const hasHw = Boolean(persisted.homeowner_name || persisted.homeowner_phone || persisted.homeowner_email);
+function hydratePersistedDetection(p) {
+  const hasHw = Boolean(p.homeowner_name || p.homeowner_phone || p.homeowner_email);
   const fallbackHw = hasHw ? {
-    first_name: persisted.homeowner_first_name || null,
-    last_name: persisted.homeowner_last_name || null,
-    full_name: persisted.homeowner_name || null,
-    phone: persisted.homeowner_phone || null,
-    email: persisted.homeowner_email || null,
+    first_name: p.homeowner_first_name || null, last_name: p.homeowner_last_name || null,
+    full_name: p.homeowner_name || null, phone: p.homeowner_phone || null, email: p.homeowner_email || null,
   } : null;
   return {
-    detected: persisted.detected,
-    version: persisted.version || AI_CALLER_DETECTOR_VERSION,
-    assistant: persisted.assistant || null,
-    reason: persisted.reason || null,
-    homeowner: persisted.homeowner || fallbackHw,
-    ambiguousHomeowner: persisted.ambiguous_homeowner === true,
+    detected: p.detected, version: p.version || AI_CALLER_DETECTOR_VERSION, assistant: p.assistant || null,
+    reason: p.reason || null, homeowner: p.homeowner || fallbackHw, ambiguousHomeowner: p.ambiguous_homeowner === true,
   };
 }
 
 function matchAiAssistantRule(callerText, allNonWavesText, opts) {
-  if (GOOGLE_GEMINI_RE.test(callerText) || GOOGLE_GEMINI_RE.test(allNonWavesText)) {
-    return { assistant: 'google_gemini', reason: 'self_identified_google_gemini' };
-  }
-  if (GOOGLE_AUTOMATED_RE.test(callerText) || GOOGLE_AUTOMATED_RE.test(allNonWavesText)) {
-    return { assistant: 'google_automated', reason: 'self_identified_google_automated' };
-  }
-  if (GOOGLE_DUPLEX_RE.test(callerText) || GOOGLE_DUPLEX_RE.test(allNonWavesText)) {
-    return { assistant: 'google_automated', reason: 'self_identified_google_duplex' };
-  }
-  if (VIRTUAL_OR_AI_ASSISTANT_RE.test(callerText)) {
-    return { assistant: MUSE_NOTES_DISCLOSURE_RE.test(callerText) ? 'meta_muse' : 'virtual_assistant', reason: 'self_identified_virtual_assistant' };
-  }
-  if (GENERIC_AUTOMATED_CALLER_RE.test(callerText)) {
-    return { assistant: 'automated_assistant', reason: 'self_identified_automated_caller' };
-  }
-  if (MUSE_NOTES_DISCLOSURE_RE.test(callerText)
-    && (RELAY_THIRD_PARTY_CUE_RE.test(callerText) || collectSecondaryCandidates(opts).length > 0)) {
+  if (GOOGLE_GEMINI_RE.test(callerText) || GOOGLE_GEMINI_RE.test(allNonWavesText)) return { assistant: 'google_gemini', reason: 'self_identified_google_gemini' };
+  if (GOOGLE_AUTOMATED_RE.test(callerText) || GOOGLE_AUTOMATED_RE.test(allNonWavesText)) return { assistant: 'google_automated', reason: 'self_identified_google_automated' };
+  if (GOOGLE_DUPLEX_RE.test(callerText) || GOOGLE_DUPLEX_RE.test(allNonWavesText)) return { assistant: 'google_automated', reason: 'self_identified_google_duplex' };
+  if (VIRTUAL_OR_AI_ASSISTANT_RE.test(callerText)) return { assistant: MUSE_NOTES_DISCLOSURE_RE.test(callerText) ? 'meta_muse' : 'virtual_assistant', reason: 'self_identified_virtual_assistant' };
+  if (GENERIC_AUTOMATED_CALLER_RE.test(callerText)) return { assistant: 'automated_assistant', reason: 'self_identified_automated_caller' };
+  if (MUSE_NOTES_DISCLOSURE_RE.test(callerText) && (RELAY_THIRD_PARTY_CUE_RE.test(callerText) || collectSecondaryCandidates(opts).length > 0)) {
     return { assistant: 'meta_muse', reason: 'notes_disclosure_with_third_party_relay' };
   }
   return null;
 }
 
 function resolveTranscriptText(opts) {
-  const raw = opts.transcript != null ? opts.transcript : opts.call?.transcription;
-  return String(raw || '').trim();
+  return String((opts.transcript != null ? opts.transcript : opts.call?.transcription) || '').trim();
 }
 
 function detectAiCallerRelay(opts = {}) {
@@ -232,16 +208,11 @@ function buildAiCallerRelayMetadataStamp(detection) {
   if (!detection?.detected) return null;
   const hw = detection.homeowner || {};
   return {
-    detected: true,
-    version: detection.version || AI_CALLER_DETECTOR_VERSION,
-    assistant: trimOrNull(detection.assistant),
-    reason: trimOrNull(detection.reason),
-    homeowner_first_name: trimOrNull(hw.first_name),
-    homeowner_last_name: trimOrNull(hw.last_name),
-    homeowner_name: trimOrNull(hw.full_name),
-    homeowner_phone: trimOrNull(hw.phone),
-    homeowner_email: trimOrNull(hw.email),
-    ambiguous_homeowner: detection.ambiguousHomeowner === true,
+    detected: true, version: detection.version || AI_CALLER_DETECTOR_VERSION,
+    assistant: trimOrNull(detection.assistant), reason: trimOrNull(detection.reason),
+    homeowner_first_name: trimOrNull(hw.first_name), homeowner_last_name: trimOrNull(hw.last_name),
+    homeowner_name: trimOrNull(hw.full_name), homeowner_phone: trimOrNull(hw.phone),
+    homeowner_email: trimOrNull(hw.email), ambiguous_homeowner: detection.ambiguousHomeowner === true,
   };
 }
 
@@ -252,32 +223,20 @@ function isCallAiCallerRelay(call, opts = {}) {
 }
 
 function isCallCallerPhoneTollFree(call) {
-  if (!call) return false;
-  return isNanpTollFreeNumber(isOutboundDirection(call) ? call.to_phone : call.from_phone);
+  return Boolean(call && isNanpTollFreeNumber(isOutboundDirection(call) ? call.to_phone : call.from_phone));
 }
 
-// Keep unknown names null (never fake placeholder text) so leadContactCompleteness
-// and Google Ads conversion reporting never treat an incomplete relay lead as qualified.
 function projectAiCallerLeadContact(detection, extracted = {}) {
   if (!detection?.detected) return { contactExtracted: extracted, contactPhone: null, projected: false };
   const hw = detection.homeowner;
   if (!hw || !Object.values(hw).some(Boolean)) {
-    return {
-      projected: true,
-      contactPhone: null,
-      contactExtracted: { ...extracted, first_name: null, last_name: null, email: null },
-    };
+    return { projected: true, contactPhone: null, contactExtracted: { ...extracted, first_name: null, last_name: null, email: null } };
   }
   const emailQuarantined = Array.isArray(extracted?.email_candidates) && extracted.email_candidates.length >= 2;
   return {
     projected: true,
     contactPhone: trimOrNull(hw.phone),
-    contactExtracted: {
-      ...extracted,
-      first_name: trimOrNull(hw.first_name),
-      last_name: trimOrNull(hw.last_name),
-      email: emailQuarantined ? null : trimOrNull(hw.email),
-    },
+    contactExtracted: { ...extracted, first_name: trimOrNull(hw.first_name), last_name: trimOrNull(hw.last_name), email: emailQuarantined ? null : trimOrNull(hw.email) },
   };
 }
 
@@ -304,13 +263,9 @@ function aiCallerOrThirdPartyAutoSendBlock(callRow, v1, v2, isExplicitlyNonOwner
   const unauthorized = (Array.isArray(v2.triage_flags) && v2.triage_flags.includes('caller_not_authorized'))
     || (v2.caller?.on_site_authorization === false && isExplicitlyNonOwner(v2.caller?.relationship_to_property));
   if (unauthorized) return 'caller_not_authorized_manual_review';
-  if (hasDistinctSecondaryContactPhone([v1, v2], callRow)) return 'secondary_contact_phone_differs';
-  return null;
+  return hasDistinctSecondaryContactPhone([v1, v2], callRow) ? 'secondary_contact_phone_differs' : null;
 }
 
-// Pure, 0-DB validator for sendCustomerMessageCore: blocks every customer/lead SMS
-// to NANP toll-free numbers. Non-toll-free bot relay ANIs are held via the existing
-// token-fenced armCallbackNumberHoldAtDecision (disclaimed_number_holds + release card).
 function checkTollFreeSms(input) {
   if (!input || input.channel !== 'sms' || ['internal', 'admin', 'tech'].includes(input.audience)) return { ok: true };
   return isNanpTollFreeNumber(input.to) ? TOLL_FREE_SMS_BLOCK : { ok: true };
@@ -321,8 +276,7 @@ function botRelayAniForHold(call, aiCallerRelay) {
   const ani = trimOrNull(call?.from_phone);
   if (!ani || isNanpTollFreeNumber(ani)) return null;
   const aniKey = phoneIdentityKey(ani);
-  const hwKey = phoneIdentityKey(aiCallerRelay.homeowner?.phone);
-  return aniKey && aniKey !== hwKey ? ani : null;
+  return aniKey && aniKey !== phoneIdentityKey(aiCallerRelay.homeowner?.phone) ? ani : null;
 }
 
 async function persistAiCallerRelayStamp(db, { call, procToken, stamp, callSid, maskSid, logger }) {
@@ -344,10 +298,7 @@ function buildFinalCallMetadataExpr(db, timings, aiCallerRelayStamp) {
       [JSON.stringify(timings), JSON.stringify(aiCallerRelayStamp)],
     );
   }
-  return db.raw(
-    "jsonb_set(COALESCE(metadata, '{}'::jsonb) - 'ai_caller_relay', '{processing_timings}', ?::jsonb, true)",
-    [JSON.stringify(timings)],
-  );
+  return db.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb) - 'ai_caller_relay', '{processing_timings}', ?::jsonb, true)", [JSON.stringify(timings)]);
 }
 
 async function prepareCallAiCallerState(db, { call, procToken, phone, transcription, extracted, v2CanonicalExtraction, callSecondaryContacts, withoutAnsweringStaffName, callSid, maskSid, logger }) {
@@ -359,7 +310,7 @@ async function prepareCallAiCallerState(db, { call, procToken, phone, transcript
 }
 
 module.exports = {
-  AI_CALLER_DETECTOR_VERSION, AI_CALLER_REVIEW_WARNING, AI_CALLER_RELAY_SMS_BLOCK, TOLL_FREE_SMS_BLOCK,
+  AI_CALLER_DETECTOR_VERSION, AI_CALLER_REVIEW_WARNING, TOLL_FREE_SMS_BLOCK,
   isOutboundDirection, cleanRelayedPhone, checkTollFreeSms, botRelayAniForHold,
   persistAiCallerRelayStamp, prepareCallAiCallerState, buildFinalCallMetadataExpr,
   aiCallerOrThirdPartyAutoSendBlock, detectAiCallerRelay, extractRelayedHomeowner,

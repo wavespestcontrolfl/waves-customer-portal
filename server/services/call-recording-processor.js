@@ -18637,7 +18637,7 @@ const CallRecordingProcessor = {
         const sameCallEligibility = {
           customerId,
           workableUnnamedLead,
-          unclaimedOnly: !!(sharedPhoneAmbiguity.candidates || spokenNumberSuggested || familyCardHold || skipCustomerForAiOrTollFree),
+          unclaimedOnly: !!(sharedPhoneAmbiguity.candidates || spokenNumberSuggested || familyCardHold || (skipCustomerForAiOrTollFree && !customerId)),
         };
         const { lead: existingLead, matchedVia: existingLeadVia, phoneNameConflictLeadId } = await findReusableCallLead(db, {
           phone: customerPhone,
@@ -25728,6 +25728,8 @@ const CallRecordingProcessor = {
       beehiivResult = { skipped: 'marin_post_process_no_comms' };
     } else if (buyerPromotedAsCustomer) {
       beehiivResult = { skipped: 'promoted_buyer_no_marketing' };
+    } else if (skipCustomerForAiOrTollFree) {
+      beehiivResult = { skipped: 'ai_caller_or_toll_free_no_marketing' };
     } else if (pendingCrmLink.pending) { beehiivResult = { skipped: 'crm_address_link_no_marketing' };
     } else if (customerId && customerExtracted.email && v2EmailBlocked) {
       logger.info(`[call-proc] Skipping new_lead automation enroll for ${callSid}: v2 TCPA gate blocked all outbound (do_not_contact)`);

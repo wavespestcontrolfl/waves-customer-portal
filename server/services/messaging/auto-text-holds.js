@@ -193,9 +193,12 @@ async function callVetoesForNumber(phone, { dbi = db } = {}) {
  * @param {string[]} [opts.excludeMessageTypes] the lane's own sms_log types (its one-shot, not a conversation)
  * @returns {Promise<string|null>} a hold reason, or null when the text may go
  */
-async function aiCallerOrTollFreeHold(dbi, phone, digits, originCallId) {
+async function aiCallerOrTollFreeHold(dbi, phone, originCallId) {
   if (isNanpTollFreeNumber(phone)) return 'toll_free_number';
-  const aiRelayCall = await callsWith(dbi, digits, originCallId)
+  if (!originCallId) return null;
+  const aiRelayCall = await dbi('call_log')
+    .where({ id: originCallId })
+    .modify((q) => whereNotSandboxCall(q))
     .whereRaw("metadata->'ai_caller_relay'->>'detected' = 'true'")
     .first('id');
   return aiRelayCall ? 'ai_caller_relay' : null;
@@ -206,7 +209,7 @@ async function autoTextHoldReason(phone, {
 } = {}) {
   const digits = phoneDigits(phone);
   if (!digits) return null;
-  const aiHold = await aiCallerOrTollFreeHold(dbi, phone, digits, originCallId);
+  const aiHold = await aiCallerOrTollFreeHold(dbi, phone, originCallId);
   if (aiHold) return aiHold;
 
   const quoteLead = await dbi('leads as l').join('estimates as e', 'e.id', 'l.estimate_id')
