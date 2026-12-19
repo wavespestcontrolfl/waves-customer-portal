@@ -63,13 +63,38 @@ function callStartedAtSql(alias = 'call_log') {
     ELSE ${alias}.created_at END)`;
 }
 
+// Join only the final canonical candidates. The badge and the phone list
+// see the same read/Done snapshot without loading whole conversation metadata.
+function inboxStateSql(enabled, contact, endpoint) {
+  if (!enabled) return { projected: '', latest: '', fields: '', joins: '' };
+  return {
+    // Mirror the log's exact resolved-address exclusions for this list only.
+    projected: `, (${contact} = ANY(CAST(:excludePhones AS text[]))
+               OR ${endpoint} = ANY(CAST(:excludePhones AS text[]))) AS inbox_internal`,
+    latest: ', s.inbox_internal',
+    fields: `, li.inbox_internal, im.is_read, ic.inbox_handled_at,
+           ic.metadata->'inbox_peer_triage'->li.peer AS peer_triage`,
+    joins: `JOIN messages im ON im.id = li.id
+    JOIN conversations ic ON ic.id = im.conversation_id`,
+  };
+}
+
+function isAfterDone(inboundAt, handledAt, peerState) {
+  const boundary = peerState ? peerState.handledAt : handledAt;
+  return !boundary || Boolean(inboundAt && new Date(inboundAt) > new Date(boundary));
+}
+
+function openInboxRows(rows) {
+  return rows.filter((row) => !row.inbox_internal && isAfterDone(row.created_at, row.inbox_handled_at, row.peer_triage));
+}
+
 // Shared source for the Messages needs-response badge, filtered inbox, and
 // unanswered-text watcher. The watcher opts into legacy-only rows so a failed
 // canonical write cannot erase historical work; badge IDs remain canonical.
 async function loadPendingSmsConversations({
   excludePhones = [],
   customerId = null,
-  includeLegacyOnly = false,
+  includeLegacyOnly = false, includeInboxState,
   cutoff = null,
   since = null,
   includeExpired = true,
@@ -86,8 +111,7 @@ async function loadPendingSmsConversations({
       THEN COALESCE(NULLIF(legacy.to_phone, ''), s.our_endpoint_id)
       ELSE COALESCE(NULLIF(legacy.from_phone, ''), s.our_endpoint_id) END
     ELSE s.our_endpoint_id END)`;
-  const eventPeer = phoneIdentitySql(projectedContactPhone);
-  const eventEndpoint = phoneIdentitySql(projectedEndpoint);
+  const inbox = inboxStateSql(includeInboxState, projectedContactPhone, projectedEndpoint);
   const blockedPeer = phoneIdentitySql('b.number');
   const callPeer = phoneIdentitySql("(CASE WHEN spoken.direction = 'outbound' THEN spoken.to_phone ELSE spoken.from_phone END)");
   const callEndedAt = callEndedAtSql('spoken');
@@ -177,7 +201,7 @@ async function loadPendingSmsConversations({
       UNION ALL
       SELECT * FROM legacy_only_sms
     ), projected_events AS MATERIALIZED (
-      SELECT s.*, ${eventPeer} AS peer, ${eventEndpoint} AS endpoint,
+      SELECT s.*, ${phoneIdentitySql(projectedContactPhone)} AS peer, ${phoneIdentitySql(projectedEndpoint)} AS endpoint${inbox.projected},
              CASE WHEN s.source = 'legacy' THEN s.id ELSE legacy.id END AS legacy_id,
              CASE WHEN optout_receipt.message_sid IS NOT NULL THEN 'opt_out'
                ELSE COALESCE(legacy.message_type, s.canonical_message_type, '') END AS message_type,
@@ -207,7 +231,7 @@ async function loadPendingSmsConversations({
     ), latest_inbound AS MATERIALIZED (
       SELECT DISTINCT ON (s.peer, s.endpoint)
         s.id, s.source, s.legacy_id, s.peer, s.endpoint, s.customer_id,
-        s.message_body, s.message_type, s.metadata, s.media, s.created_at, s.twilio_sid
+        s.message_body, s.message_type, s.metadata, s.media, s.created_at, s.twilio_sid${inbox.latest}
       FROM inbound_events s
       WHERE s.peer <> '' AND s.endpoint <> ''
         AND s.message_type <> ALL(CAST(:ignoredInboundTypes AS text[]))
@@ -359,8 +383,9 @@ async function loadPendingSmsConversations({
            prior_context.message_body AS prior_outbound_body,
            customer_match.id AS customer_id,
            NULLIF(TRIM(COALESCE(customer_match.first_name, '') || ' '
-             || COALESCE(customer_match.last_name, '')), '') AS customer_name
+             || COALESCE(customer_match.last_name, '')), '') AS customer_name${inbox.fields}
     FROM enriched_inbound li
+    ${inbox.joins}
     LEFT JOIN prior_context ON prior_context.id = li.id
     LEFT JOIN answered_inbound answered ON answered.inbound_id = li.id
     LEFT JOIN latest_stop stop ON stop.peer = li.peer
@@ -405,14 +430,29 @@ async function withoutReadRows(rows) {
   return rows.filter((row) => !read.has(row.id));
 }
 
+function countPeers(rows) {
+  return new Set(rows.map((row) => row.peer)).size;
+}
+
+function countOfficeReplies(pending) {
+  const open = openInboxRows(pending);
+  return {
+    needsReplyConversations: countPeers(open),
+    unreadNeedsReplyConversations: countPeers(open.filter((row) => !row.is_read)),
+  };
+}
+
 async function countPendingSmsConversations({
-  excludePhones = [], customerId = null, includePending = false, since = null, unreadOnly = false,
+  excludePhones = [], customerId = null, includePending = false, since = null, unreadOnly = false, role = null,
 } = {}) {
-  const pending = await loadPendingSmsConversations({ excludePhones, customerId, since });
-  const actionable = unreadOnly ? await withoutReadRows(pending) : pending;
+  const office = unreadOnly && role === 'admin' && !customerId;
+  const pending = await loadPendingSmsConversations({ excludePhones, customerId, since, includeInboxState: office });
+  let actionable = pending;
+  if (unreadOnly) actionable = office ? pending.filter((row) => !row.is_read) : await withoutReadRows(pending);
   const result = {
-    conversations: new Set(actionable.map((row) => row.peer)).size,
+    conversations: countPeers(actionable),
     messages: actionable.length,
+    ...(office ? countOfficeReplies(pending) : {}),
   };
   if (includePending) {
     result.pendingMessageIds = actionable
@@ -422,4 +462,4 @@ async function countPendingSmsConversations({
   return result;
 }
 
-module.exports = { loadPendingSmsConversations, countPendingSmsConversations, callEndedAtSql, callStartedAtSql, NEEDS_REPLY_SINCE };
+module.exports = { isAfterDone, openInboxRows, loadPendingSmsConversations, countPendingSmsConversations, callEndedAtSql, callStartedAtSql, NEEDS_REPLY_SINCE };

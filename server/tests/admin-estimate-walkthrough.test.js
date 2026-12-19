@@ -32,10 +32,11 @@ jest.mock('../middleware/admin-auth', () => ({
 
 const PhotoService = require('../services/photos');
 const { convertHeicToJpeg } = require('../services/heic-to-jpeg');
+const walkthroughService = require('../services/estimate-walkthrough-photos');
 const {
   detectImageType,
   normalizeUploadedPhoto,
-} = require('../services/estimate-walkthrough-photos');
+} = walkthroughService;
 
 describe('estimate walkthrough image normalization and EXIF stripping', () => {
   beforeEach(() => {
@@ -143,12 +144,33 @@ describe('admin estimate walkthrough HTTP router guards', () => {
     expect(r2.status).toBe(403);
   });
 
-  test('requires a photo file on multipart upload when gate is on', async () => {
+  test('captures upload origin before reading multipart body and requires a photo file', async () => {
     process.env.GATE_ESTIMATE_PHOTO_WALKTHROUGH = 'true';
+    const originSpy = jest.spyOn(walkthroughService, 'captureUploadOrigin').mockResolvedValueOnce({
+      estimate: { id: EST_ID, address: '200 Synthetic Grove Rd, Bradenton, FL 34212', customer_id: null, customer_changes: 0 },
+      origin: { customerId: null, customerChanges: 0, address: '200 Synthetic Grove Rd, Bradenton, FL 34212' },
+    });
     const form = new FormData();
     form.append('title', 'No file attached');
     const res = await fetch(`${baseUrl}/api/admin/estimates/${EST_ID}/walkthrough-photos`, { method: 'POST', body: form });
+    expect(originSpy).toHaveBeenCalledWith(EST_ID);
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: /Select a photo/i });
+    originSpy.mockRestore();
+  });
+
+  test('returns 503 when explicit publish snapshot storage is skipped', async () => {
+    process.env.GATE_ESTIMATE_PHOTO_WALKTHROUGH = 'true';
+    const pubSpy = jest.spyOn(walkthroughService, 'publishWalkthroughPhotos').mockResolvedValueOnce({
+      status: 'skipped',
+      publishedCount: 0,
+      skippedCount: 0,
+      skippedReasons: ['storage_error'],
+      publishedAt: new Date().toISOString(),
+    });
+    const res = await fetch(`${baseUrl}/api/admin/estimates/${EST_ID}/walkthrough-photos/publish`, { method: 'POST' });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ error: /Could not publish/i });
+    pubSpy.mockRestore();
   });
 });

@@ -201,5 +201,54 @@ postgres('admin estimate walkthrough CRUD against migrated PostgreSQL', () => {
       estimateId: est.id, buffer: sampleJpeg, serviceKey: 'general', title: 'Raced upload',
     }, { knex: trx })).rejects.toMatchObject({ statusCode: 409 });
     expect(PhotoService.deletePhoto).toHaveBeenCalledTimes(1);
+
+    // Expected origin mismatch rejects with 409 before inserting under FOR UPDATE.
+    await expect(uploadWalkthroughPhoto({
+      estimateId: est.id,
+      buffer: sampleJpeg,
+      serviceKey: 'general',
+      title: 'Stale editor view',
+      expectedOrigin: { customerId: custB },
+    }, { knex: trx })).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  test('keeps AI drafts unreviewed on unchanged-text updates, rejects non-boolean visibility, and zeros publishedCount on regulated surfaces', async () => {
+    const est = await seedEstimate({
+      status: 'sent',
+      estimate_data: { result: { recurring: { services: [{ service: 'pest_control' }] } } },
+    });
+    const uploaded = await uploadWalkthroughPhoto({
+      estimateId: est.id, buffer: sampleJpeg, serviceKey: 'pest_control', title: 'Side foundation gap', finding: 'Mulch piled against stucco.',
+    }, { knex: trx });
+    // Simulate unreviewed AI draft.
+    await trx('estimate_walkthrough_photos').where({ id: uploaded.id }).update({ ai_generated: true, reviewed_at: null });
+
+    // Non-boolean visibleToCustomer must reject with HTTP 400 instead of silently keeping photo visible.
+    await expect(updateWalkthroughPhoto({
+      estimateId: est.id, photoId: uploaded.id, patch: { visibleToCustomer: 'false' },
+    }, { knex: trx })).rejects.toMatchObject({ statusCode: 400 });
+
+    // Changing only serviceKey while echoing unchanged caption strings must NOT mark reviewed.
+    const moved = await updateWalkthroughPhoto({
+      estimateId: est.id,
+      photoId: uploaded.id,
+      patch: { serviceKey: 'general', title: 'Side foundation gap', finding: 'Mulch piled against stucco.', protocolNote: '' },
+    }, { knex: trx });
+    expect(moved.reviewedAt).toBeNull();
+    expect(moved.serviceKey).toBe('general');
+
+    // Explicit markReviewed stamps reviewedAt; publishing reflects live publishedCount, suppressed on WDO surface.
+    const reviewed = await updateWalkthroughPhoto({
+      estimateId: est.id, photoId: uploaded.id, patch: { markReviewed: true },
+    }, { knex: trx });
+    expect(reviewed.reviewedAt).toBeTruthy();
+
+    await publishWalkthroughPhotos(est.id, { knex: trx });
+    expect((await listWalkthroughPhotos(est.id, { knex: trx })).publishedCount).toBe(1);
+
+    await trx('estimates').where({ id: est.id }).update({
+      estimate_data: JSON.stringify({ result: { recurring: { services: [{ service: 'wdo_inspection' }] } } }),
+    });
+    expect((await listWalkthroughPhotos(est.id, { knex: trx })).publishedCount).toBe(0);
   });
 });

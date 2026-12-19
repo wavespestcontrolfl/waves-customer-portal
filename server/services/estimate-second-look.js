@@ -137,6 +137,7 @@ const ESTIMATE_COLUMNS = [
   'pricing_version',
   'pricing_authority',
   'estimate_group_id',
+  'source',
 ];
 
 function clampInt(value, fallback, min, max) {
@@ -440,6 +441,7 @@ function checkDispositionEligibility(est) {
 
 function checkStatusEligibility(est, allowRetryLive) {
   if (!est) return { ok: false, reason: 'not_expired' };
+  if (require('./field-finding-publication').isYardFindingEstimate(est)) return { ok: false, reason: 'field_spot_flag_excluded' };
   if (est.status === 'expired') return { ok: true };
   if (allowRetryLive && RETRYABLE_LIVE_STATUSES.has(est.status)) return { ok: true };
   return { ok: false, reason: 'not_expired' };

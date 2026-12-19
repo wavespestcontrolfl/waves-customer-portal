@@ -6,7 +6,7 @@ const { validateReview } = require('./lawn-visit-review-input');
 const { buildReview } = require('./lawn-visit-review-evidence');
 const { reviewedObservations } = require('./lawn-visit-customer-copy');
 
-const CONTEXT_KEYS = ['season', 'month', 'region', 'grassType', 'turfHeightIn', 'irrigation', 'priorSummary'];
+const CONTEXT_KEYS = ['season', 'month', 'region', 'grassType', 'turfHeightIn', 'irrigation', 'priorSummary', 'priorPhotoCount', 'priorPhotoDate', 'priorPhotosLightMatched'];
 const parseObject = (value) => {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value;
   if (typeof value !== 'string') return null;
@@ -139,6 +139,7 @@ function staffPhotoQuality(value) {
 function responseForRun(run) {
   if (!run) return null;
   const array = (value) => Array.isArray(value) ? value : [];
+  const vc = parseObject(run.vision_context);
   return {
     runId: run.id, status: run.status, unavailableReason: run.unavailable_reason || null,
     provider: run.provider, model: run.requested_model, fallbackUsed: !!run.fallback_used,
@@ -147,6 +148,7 @@ function responseForRun(run) {
     reviewedFindings: run.reviewed_findings == null ? null : array(run.reviewed_findings),
     addedDetails: run.added_details == null ? null : array(run.added_details),
     reconciliation: parseObject(run.reconciliation), reviewedAt: run.reviewed_at || null,
+    ...(vc?.priorPhotoDate ? { comparedToPriorDate: vc.priorPhotoDate, priorPhotosLightMatched: Boolean(vc.priorPhotosLightMatched) } : {}),
     // The run's immutable AI read. The technician may change a score before
     // confirming (owner ruling 2026-10-04); a client shows THIS beside a
     // changed score, never the mutable assessment row, which a partial save

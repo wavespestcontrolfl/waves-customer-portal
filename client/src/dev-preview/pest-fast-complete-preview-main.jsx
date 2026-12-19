@@ -67,6 +67,9 @@ const EXACT_PREVIEW_ROUTES = {
     cadenceTickMinutesOfHour: [4, 9, 14, 19, 24, 29, 34, 39, 44, 49, 54, 59],
     visitFollowupComposerEnabled: true,
     reviewComposerEnabled: true,
+    aiRewriteEnabled: true,
+    composerHasEmail: true,
+    composerServiceName: 'Quarterly Pest Control Service',
     composerFirstName: 'Ronni',
     composerTechName: 'Adam',
     composerClosing: 'Share how it went:',
@@ -75,6 +78,18 @@ const EXACT_PREVIEW_ROUTES = {
     composerPestChips: [
       { key: 'mud_daubers', label: 'Mud daubers', middle: 'Glad we handled those mud daubers for you.' },
       { key: 'wasps', label: 'Wasps', middle: 'Glad we handled those wasps for you.' },
+    ],
+  },
+  '/admin/reviews/compose-ai-options': {
+    enabled: true,
+    skipReason: null,
+    dailyRemaining: 49,
+    options: [
+      'Glad we handled those mud daubers around your home.',
+      'Appreciate you having us out for those mud daubers.',
+      'Good getting those mud dauber spots taken care of.',
+      'Thanks for trusting us with those mud daubers.',
+      'Happy we got those mud daubers taken care of.',
     ],
   },
 };

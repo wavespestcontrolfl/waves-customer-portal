@@ -4187,7 +4187,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     });
     const [topchoice, handoff, treatmentAddons, undoSend] = await Promise.all([
       require('../services/topchoice-yearly-count').autofillContextFields(ctx),
-      require('../services/closeout-handoff').handoffContextField(db, ctx, null, { includeRecentComms: true }),
+      require('../services/closeout-handoff').handoffContextField(db, ctx, null, { includeRecentComms: true, techRole: req.techRole }),
       require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
       require('../services/staged-service-completion').undoSendContextField(db, ctx, req, 'pest'),
     ]);
@@ -5246,7 +5246,7 @@ router.get('/:serviceId/tree-shrub/fast-context', async (req, res, next) => {
       enabled: true,
       ...body,
       ...require('../services/closeout-handoff').phase1ContextField(),
-      ...await require('../services/closeout-handoff').handoffContextField(db, body, 'tree_shrub'),
+      ...await require('../services/closeout-handoff').handoffContextField(db, body, 'tree_shrub', { techRole: req.techRole }),
       ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
       ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'tree_shrub'),
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
@@ -5272,7 +5272,7 @@ router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => 
       return res.status(status).json({ error: ctx.reason, code: ctx.reason });
     }
     const { ok, ...body } = ctx;
-    const handoff = await require('../services/closeout-handoff').handoffContextField(db, body, 'lawn');
+    const handoff = await require('../services/closeout-handoff').handoffContextField(db, body, 'lawn', { techRole: req.techRole });
     res.json({
       enabled: true,
       ...body,
@@ -5389,7 +5389,7 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
     // /complete takes a lawn visit's stock below zero instead of refusing (the same rule), so the sheet lets a
     // 0-in-stock product through. The key exists only on a lawn or tree & shrub visit.
     const [handoff, treatmentAddons, undoSend] = await Promise.all([
-      require('../services/closeout-handoff').handoffContextField(db, body, 'lawn', { includeRecentComms: true }),
+      require('../services/closeout-handoff').handoffContextField(db, body, 'lawn', { includeRecentComms: true, techRole: req.techRole }),
       require('../services/closeout-handoff').treatmentAddonsContextField(db, serviceId),
       require('../services/staged-service-completion').undoSendContextField(db, body, req, 'lawn'),
     ]);
@@ -5647,11 +5647,16 @@ const fieldFindingPhotoParse = (req, res, next) => {
     return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Photo must be 10 MB or smaller' : 'Upload one image in the photo field' });
   });
 };
+const fieldFindingUploadGateError = (req) => {
+  const gates = require('../config/feature-gates');
+  if (gates.fastCompletePhase1Live?.() !== true) return { status: 404, body: { enabled: false } };
+  if (gates.fieldFindingBarAllowedForRole?.(req.techRole) !== true) return { status: 403, body: { error: 'Yard-finding photo upload is currently in admin pilot mode.' } };
+  return null;
+};
 router.post('/:serviceId/field-finding-photo', fieldFindingPhotoLimiter, voiceFillClipOwner, fieldFindingPhotoParse, async (req, res) => {
   try {
-    if (require('../config/feature-gates').fastCompletePhase1Live?.() !== true) {
-      return res.status(404).json({ enabled: false });
-    }
+    const blocked = fieldFindingUploadGateError(req);
+    if (blocked) return res.status(blocked.status).json(blocked.body);
     if (!req.file?.buffer?.length) return res.status(400).json({ error: 'Photo file is required' });
     const svc = await db('scheduled_services').where({ id: req.params.serviceId }).first('id', 'status');
     if (!svc) return res.status(404).json({ error: 'Service not found' });

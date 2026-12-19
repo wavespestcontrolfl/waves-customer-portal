@@ -120,6 +120,7 @@ function setDbQueues(queues, { revivalRead = true } = {}) {
       // runPending's read of which PaymentIntent rows' customers are on a combined
       // reminder schedule (customer-dunning): none here.
       if (table === 'customer_dunning_schedules') return chain({ result: [] });
+      if (table === 'stripe_invoice_charge_attempts') return chain({ first: undefined });
       throw new Error(`Unexpected db table ${table}`);
     }
     return queue.shift();
@@ -215,6 +216,8 @@ const FU_EXPECTED_SEND = {
   // provider preparation — the short-link round-trip and the ledger writes
   // are awaited after this rail's own re-read.
   preDispatchCheck: expect.any(Function),
+  preSendCheck: expect.any(Function),
+  providerPreSendCheck: expect.any(Function),
 };
 
 const FU_LIVE_SEQ = {

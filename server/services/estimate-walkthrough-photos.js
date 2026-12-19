@@ -32,6 +32,28 @@ const sameEstimateOrigin = (origin, locked) => (
   && sameHome(locked.address, origin.address)
 );
 
+function matchesExpectedOrigin(locked, expected) {
+  if (!expected) return true;
+  if (expected.customerId !== undefined) {
+    const expId = ['null', ''].includes(String(expected.customerId ?? '')) ? null : lowerId(expected.customerId);
+    if (lowerId(locked.customer_id) !== expId) return false;
+  }
+  const hasChanges = expected.customerChanges !== undefined && String(expected.customerChanges ?? '') !== '';
+  if (hasChanges && Number(locked.customer_changes) !== Number(expected.customerChanges)) return false;
+  const expectedAddr = cleanText(expected.address);
+  return !expectedAddr || sameHome(locked.address, expectedAddr);
+}
+
+function isRegulatedEstimate(estimate) {
+  const estData = parseJson(estimate.estimate_data, {}) || {};
+  const { hasRegulatedCertificateServiceMix, normalizeOneTimeBreakdown } = require('../routes/estimate-public');
+  const recurring = estData.result?.recurring?.services || estData.services || [];
+  const oneTime = normalizeOneTimeBreakdown(estData)?.items || [];
+  const categoryText = String(estData.serviceCategory || '').replace(/[_-]+/g, ' ');
+  return hasRegulatedCertificateServiceMix(recurring, oneTime)
+    || /\bwdo\b|wood destroying|pre slab|slab pre ?treat/i.test(categoryText);
+}
+
 function detectImageType(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'jpeg';
@@ -118,6 +140,7 @@ function livePublishedInfo(snapshot, ownedRows, estimate) {
   if (!snapshot || !snapshotIsFresh(snapshot, estimate) || !holderMatches(snapshot, estimate) || !sameHome(snapshot.address, estimate.address)) {
     return { publishedCount: 0, publishedAt: null };
   }
+  if (isRegulatedEstimate(estimate)) return { publishedCount: 0, publishedAt: null };
   const parsed = parseJson(snapshot.snapshot, []);
   if (!Array.isArray(parsed)) return { publishedCount: 0, publishedAt: null };
   const estimateScope = deriveEstimateGuaranteeScope(estimate);
@@ -146,6 +169,26 @@ async function listWalkthroughPhotos(estimateId, { knex = db } = {}) {
     publishedCount,
     publishedAt,
     canPublish: ['sent', 'viewed'].includes(String(estimate.status || '').toLowerCase()),
+    estimateOrigin: {
+      customerId: lowerId(estimate.customer_id),
+      customerChanges: estimate.customer_changes,
+      address: cleanText(estimate.address),
+    },
+  };
+}
+
+async function captureUploadOrigin(estimateId, { knex = db } = {}) {
+  const estimate = await loadEstimateOrThrow(estimateId, knex);
+  const originAddress = cleanText(estimate.address);
+  if (!originAddress) throw operationalError('Estimate needs a property address before adding photos.', 400);
+  await assertPhotoSlotAvailable(estimate, knex);
+  return {
+    estimate,
+    origin: {
+      customerId: lowerId(estimate.customer_id),
+      customerChanges: estimate.customer_changes,
+      address: originAddress,
+    },
   };
 }
 
@@ -164,12 +207,12 @@ async function cleanupOrphanS3(s3Key) {
   });
 }
 
-async function insertUploadedPhotoRow(trx, { estimateId, origin, photoId, s3Key, rawFields, actorId }) {
+async function insertUploadedPhotoRow(trx, { estimateId, origin, expectedOrigin, photoId, s3Key, rawFields, actorId }) {
   await trx.raw("SET LOCAL lock_timeout = '5s'");
   const locked = await loadEstimateOrThrow(estimateId, trx, { forUpdate: true });
   const lockedAddress = cleanText(locked.address);
   if (!lockedAddress) throw operationalError('Estimate needs a property address before adding photos.', 400);
-  if (!sameEstimateOrigin(origin, locked)) {
+  if (!sameEstimateOrigin(origin, locked) || !matchesExpectedOrigin(locked, expectedOrigin)) {
     throw operationalError('Estimate customer or address changed during upload. Please reload and try again.', 409);
   }
   await assertPhotoSlotAvailable(locked, trx);
@@ -187,16 +230,12 @@ async function insertUploadedPhotoRow(trx, { estimateId, origin, photoId, s3Key,
   return row;
 }
 
-async function uploadWalkthroughPhoto({ estimateId, buffer, serviceKey, title, finding, protocolNote, actorId }, { knex = db } = {}) {
-  const estimate = await loadEstimateOrThrow(estimateId, knex);
-  const originAddress = cleanText(estimate.address);
-  if (!originAddress) throw operationalError('Estimate needs a property address before adding photos.', 400);
-  const origin = {
-    customerId: lowerId(estimate.customer_id),
-    customerChanges: estimate.customer_changes,
-    address: originAddress,
-  };
-  await assertPhotoSlotAvailable(estimate, knex);
+async function uploadWalkthroughPhoto({ estimateId, buffer, serviceKey, title, finding, protocolNote, actorId, preCapturedOrigin, expectedOrigin }, { knex = db } = {}) {
+  const captured = preCapturedOrigin || await captureUploadOrigin(estimateId, { knex });
+  const { estimate, origin } = captured;
+  if (!matchesExpectedOrigin(estimate, expectedOrigin)) {
+    throw operationalError('Estimate customer or address changed during upload. Please reload and try again.', 409);
+  }
 
   const rawFields = { serviceKey: serviceKey || 'general', title: title || '', finding: finding || '', protocolNote: protocolNote || '' };
   validateWalkthroughFields(rawFields, { estimateScope: deriveEstimateGuaranteeScope(estimate) });
@@ -208,7 +247,7 @@ async function uploadWalkthroughPhoto({ estimateId, buffer, serviceKey, title, f
 
   try {
     const inserted = await knex.transaction((trx) => insertUploadedPhotoRow(trx, {
-      estimateId: estimate.id, origin, photoId, s3Key, rawFields, actorId,
+      estimateId: estimate.id, origin, expectedOrigin, photoId, s3Key, rawFields, actorId,
     }));
     return shapeAdminPhoto(inserted);
   } catch (err) {
@@ -218,8 +257,12 @@ async function uploadWalkthroughPhoto({ estimateId, buffer, serviceKey, title, f
 }
 
 const CONTENT_PATCH_KEYS = ['serviceKey', 'title', 'finding', 'protocolNote', 'markReviewed'];
+const TEXT_FIELD_PAIRS = [['title', 'title'], ['finding', 'finding'], ['protocolNote', 'protocol_note']];
 
 function buildPhotoUpdates(existing, patch, estimateScope, knex) {
+  if (patch.visibleToCustomer !== undefined && typeof patch.visibleToCustomer !== 'boolean') {
+    throw operationalError('visibleToCustomer must be a boolean.', 400);
+  }
   const pureHide = patch.visibleToCustomer === false && CONTENT_PATCH_KEYS.every((k) => patch[k] === undefined);
   if (pureHide) return { visible_to_customer: false, updated_at: knex.fn.now() };
   const nextFields = validateWalkthroughFields({
@@ -237,7 +280,7 @@ function buildPhotoUpdates(existing, patch, estimateScope, knex) {
   };
   if (typeof patch.visibleToCustomer === 'boolean') updates.visible_to_customer = patch.visibleToCustomer;
   if (Number.isInteger(patch.sortOrder) && patch.sortOrder >= 0) updates.sort_order = patch.sortOrder;
-  const textEdited = ['title', 'finding', 'protocolNote'].some((k) => patch[k] !== undefined);
+  const textEdited = TEXT_FIELD_PAIRS.some(([key, col]) => nextFields[key] !== cleanText(existing[col]));
   if (textEdited || patch.markReviewed === true) updates.reviewed_at = knex.fn.now();
   return updates;
 }
@@ -294,6 +337,6 @@ async function deleteWalkthroughPhoto({ estimateId, photoId }, { knex = db } = {
 
 module.exports = {
   MAX_PHOTOS_PER_ESTIMATE, MAX_UPLOAD_BYTES, walkthroughPhotosEnabled, walkthroughAiEnabled,
-  detectImageType, normalizeUploadedPhoto, listWalkthroughPhotos, uploadWalkthroughPhoto,
+  detectImageType, normalizeUploadedPhoto, captureUploadOrigin, listWalkthroughPhotos, uploadWalkthroughPhoto,
   updateWalkthroughPhoto, reorderWalkthroughPhotos, deleteWalkthroughPhoto, publishWalkthroughPhotos,
 };

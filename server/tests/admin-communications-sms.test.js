@@ -2787,6 +2787,34 @@ describe('admin communications SMS route', () => {
     });
   });
 
+  test.each([['', ['9415550100', '9415550101']], ['&excludeHandled=true', ['9415550101']]])(
+    'only the office phone filter drops Done before paging (%s)', async (flag, peers) => {
+      const builder = makeQueryBuilder([smsMessageRow({ id: 'b' }), smsMessageRow({ id: 'older' })]);
+      db.mockReturnValue(builder);
+      const question = { source: 'canonical', message_body: 'Please call me?', created_at: new Date('2026-12-17T15:00:00Z') };
+      db.raw.mockImplementation(async (sql) => (
+        typeof sql === 'string' && sql.includes('WITH canonical_sms AS MATERIALIZED')
+          ? { rows: [
+            { ...question, id: 'a', peer: '9415550100', inbox_handled_at: question.created_at },
+            { ...question, id: 'b', peer: '9415550101' },
+          ] } : { rows: [] }
+      ));
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/communications/log?needsResponse=true&limit=1${flag}`, {
+          headers: { Authorization: 'Bearer admin' },
+        });
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        if (flag) expect(body).toMatchObject({ replyVersion: expect.any(String), replyNextId: 'older' });
+        else {
+          expect(body).not.toHaveProperty('replyVersion');
+          expect(body).not.toHaveProperty('replyNextId');
+        }
+        expect(builder.whereRaw).toHaveBeenCalledWith(expect.stringContaining('= ANY (?::text[])'), [peers]);
+      });
+    },
+  );
+
   test('searches pending conversations while retaining the pending row and scoped history', async () => {
     const builder = makeQueryBuilder([
       smsMessageRow({ id: 'pending-message', body: 'Can you confirm the visit?' }),

@@ -278,6 +278,36 @@ const TEMPLATES = [
     sentiment: "happy",
     body: "Hey {first}, it's Waves - great seeing you today. Here's that link to share your take:\n\n{review_url}",
   },
+  {
+    id: "checkin_bee_wasp",
+    name: "Results Check-In: Bee / Wasp",
+    sentiment: "neutral",
+    body: "Hi {first}, checking in from Waves after your nest removal. All quiet now, or still seeing any activity? Just reply here and let us know.",
+  },
+  {
+    id: "checkin_onetime_pest",
+    name: "Results Check-In: One-Time Pest",
+    sentiment: "neutral",
+    body: "Hi {first}, checking in from Waves after your pest treatment. Are things looking clear, or still seeing any bugs? Just reply here.",
+  },
+  {
+    id: "checkin_rodent_final",
+    name: "Results Check-In: Rodent Final",
+    sentiment: "neutral",
+    body: "Hi {first}, checking in from Waves since we wrapped up trapping. Has everything stayed quiet, or any new signs? Just reply here.",
+  },
+  {
+    id: "checkin_onetime_general",
+    name: "Results Check-In: General Treatment",
+    sentiment: "neutral",
+    body: "Hi {first}, checking in from Waves after your treatment. Are things looking clear, or still seeing any activity? Just reply here.",
+  },
+  {
+    id: "checkin_recurring_pest_v1",
+    name: "Results Check-In: Recurring Pest Visit 1",
+    sentiment: "neutral",
+    body: "Hi {first}, checking in from Waves after your first pest visit. Are things looking clear, or still seeing any activity? Reply anytime.",
+  },
   // first_treatment_ask is deliberately NOT offered here (cadence-internal
   // plan template, cap-exempt and tied to a multi-treatment series).
 ];
