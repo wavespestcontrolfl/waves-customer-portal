@@ -1,0 +1,209 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
+import InventoryPage from './InventoryPage';
+import { IntelligenceBarPageDataProvider } from '../../hooks/useIntelligenceBarPageData';
+
+vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
+
+const reply = (data) => ({ ok: true, json: async () => data });
+const STATS = {
+  products: { total: 12, priced: 9, needsPrice: 3, lowStock: 2 },
+  vendors: { total: 4 },
+  approvals: { pending: 2 },
+  restockRequests: { open: 1 },
+  scrapeJobs: { completed: 5 },
+};
+const PRODUCTS = [
+  {
+    id: 'p-1',
+    name: 'Synthetic barrier concentrate',
+    category: 'General pest',
+    containerSize: '1 gal',
+    activeIngredient: 'Synthetic active',
+    moaGroup: '3A',
+    inventoryOnHand: null,
+    inventoryUnit: 'oz',
+    lowStock: false,
+    bestPrice: 42.5,
+    costPerUnit: 0.332,
+    costUnit: 'oz',
+    bestVendor: 'Fixture Supply',
+    needsPricing: true,
+    vendorPricing: [],
+  },
+  {
+    id: 'p-2',
+    name: 'Zero stock bait',
+    category: 'Rodent',
+    containerSize: '4 lb',
+    activeIngredient: 'Synthetic bait',
+    moaGroup: '',
+    inventoryOnHand: 0,
+    inventoryUnit: 'lb',
+    lowStock: true,
+    bestPrice: 18,
+    costPerUnit: 4.5,
+    costUnit: 'lb',
+    bestVendor: 'Fixture Supply',
+    needsPricing: false,
+    vendorPricing: [],
+  },
+];
+
+function Host({ role = 'admin' }) {
+  return (
+    <IntelligenceBarPageDataProvider>
+      <Outlet context={{ user: { role } }} />
+    </IntelligenceBarPageDataProvider>
+  );
+}
+
+function mount(query = 'tab=products', role = 'admin') {
+  return render(
+    <MemoryRouter initialEntries={[`/admin/inventory?${query}`]}>
+      <Routes>
+        <Route element={<Host role={role} />}>
+          <Route path="/admin/inventory" element={<InventoryPage />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  vi.stubGlobal('localStorage', { getItem: () => 'synthetic-test' });
+  vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+    const path = String(url);
+    if (opts.method === 'DELETE') return Promise.resolve(reply({ ok: true }));
+    if (path.includes('/inventory/stats')) return Promise.resolve(reply(STATS));
+    if (path.includes('/inventory/vendors')) return Promise.resolve(reply({ vendors: [{ id: 'v1', name: 'Fixture Supply', active: true }] }));
+    if (path.includes('/inventory/approvals')) return Promise.resolve(reply({ approvals: [], total: 0 }));
+    if (path.includes('/restock-requests')) return Promise.resolve(reply({ requests: [] }));
+    if (path.includes('/movements')) return Promise.resolve(reply({ movements: [] }));
+    if (path.includes('/inventory?')) {
+      return Promise.resolve(reply({
+        products: PRODUCTS,
+        categories: [{ name: 'General pest', count: 1 }],
+        total: 1,
+      }));
+    }
+    return Promise.resolve(reply({}));
+  }));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe('Inventory compact layout and products controls', () => {
+  it('shows open Pending Approvals and Restock inline, puts extra counts in one disclosure, and reaches all counts on other tabs', async () => {
+    mount('tab=products', 'admin');
+    await screen.findByText('Synthetic barrier concentrate');
+
+    // Old 8 large stat buttons and second filter bar are gone; counts appear once.
+    expect(screen.getAllByRole('button', { name: /All 12/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /Low Stock 2/ })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: /2 Pending Approvals/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /1 Restock/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /4 Vendors/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'More counts' }));
+    expect(screen.getByRole('button', { name: /4 Vendors/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /5 Scrape Jobs/ })).toBeInTheDocument();
+
+    // Navigating to Vendors tab makes all product counts reachable via Counts disclosure.
+    fireEvent.click(screen.getByRole('button', { name: /4 Vendors/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Counts' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Counts' }));
+    expect(screen.getByRole('button', { name: /12 Products/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /9 Priced/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /3 Needs Price/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /2 Low Stock/ })).toBeInTheDocument();
+  });
+
+  it('provides sticky search with clear, Filters disclosure, active markers, and Reset', async () => {
+    mount('tab=products', 'admin');
+    await screen.findByText('Synthetic barrier concentrate');
+
+    const search = screen.getByRole('textbox', { name: 'Search products' });
+    expect(search).toHaveAttribute('placeholder', 'Search product or ingredient');
+    fireEvent.change(search, { target: { value: 'barrier' } });
+    await waitFor(() =>
+      expect(fetch.mock.calls.some(([u]) => String(u).includes('search=barrier'))).toBe(true),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(search).toHaveValue('');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    fireEvent.change(screen.getByLabelText('Product category'), { target: { value: 'General pest' } });
+    fireEvent.click(screen.getByRole('button', { name: /Needs Price 3/ }));
+    await waitFor(() =>
+      expect(fetch.mock.calls.some(([u]) => String(u).includes('needsPricing=true') && String(u).includes('category=General%20pest'))).toBe(true),
+    );
+
+    // Close Filters and verify active filter indicator + Reset.
+    fireEvent.click(screen.getByRole('button', { name: 'Filters (2)' }));
+    expect(screen.getByText('Category: General pest')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    await waitFor(() => expect(screen.queryByText('Category: General pest')).not.toBeInTheDocument());
+  });
+
+  it('renders null stock as unknown dash, expands and closes row details in place, and preserves delete confirmation', async () => {
+    mount('tab=products', 'admin');
+    const toggle = await screen.findByRole('button', { name: 'Synthetic barrier concentrate' });
+    const row = toggle.closest('tr');
+    const stockCell = row.querySelector('.inv-cell-stock');
+    expect(stockCell).toHaveTextContent('—');
+    expect(stockCell).not.toHaveTextContent('0');
+
+    // Zero stock stays 0 (never unknown dash) and shows plain "Low stock" text.
+    const zeroRow = screen.getByRole('button', { name: 'Zero stock bait' }).closest('tr');
+    const zeroStock = zeroRow.querySelector('.inv-cell-stock');
+    expect(zeroStock).toHaveTextContent('0 lb');
+    expect(zeroStock).toHaveTextContent('Low stock');
+
+    // Open row details via keyboard-operable toggle button, verify ExpandedProduct, then Close.
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(await screen.findByText('Manual Adjustment')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Manual Adjustment')).not.toBeInTheDocument();
+
+    // Delete confirmation works through the single row DOM.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    await waitFor(() =>
+      expect(fetch.mock.calls.some(([u, o]) => String(u).includes('/admin/inventory/p-1') && o?.method === 'DELETE')).toBe(true),
+    );
+  });
+
+  it('uses compact Inventory disclosure on phone Products, folds More counts into it, and respects technician role', async () => {
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+    try {
+      mount('tab=products', 'admin');
+      await screen.findByText('Synthetic barrier concentrate');
+      expect(screen.getByRole('button', { name: 'Add Product' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'More counts' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByText('Inventory'));
+      expect(screen.getAllByRole('button', { name: /Vendors/ })).toHaveLength(1);
+      expect(screen.getByRole('button', { name: /4 Vendors/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /5 Scrape Jobs/ })).toBeInTheDocument();
+
+      cleanup();
+      mount('tab=products', 'technician');
+      await screen.findByText('Synthetic barrier concentrate');
+      expect(screen.queryByRole('button', { name: 'Add Product' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByText('Inventory'));
+      expect(screen.queryByRole('button', { name: /4 Vendors/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /1 Restock/ })).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: origWidth });
+    }
+  });
+});

@@ -6,7 +6,7 @@
 // priced / needs-price filters, and no "undefined" beside a visit date.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import InventoryPage from './InventoryPage';
 import { IntelligenceBarPageDataProvider } from '../../hooks/useIntelligenceBarPageData';
@@ -75,13 +75,17 @@ describe('Inventory Products tab', () => {
     for (const heading of ['Best Price', 'Unit Cost', 'Vendor', 'Status']) {
       expect(screen.queryByRole('columnheader', { name: heading })).not.toBeInTheDocument();
     }
-    expect(screen.queryByRole('button', { name: 'Priced' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Needs Price' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Priced/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Needs Price/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Needs Price')).not.toBeInTheDocument();
     expect(screen.queryByText('Priced')).not.toBeInTheDocument();
+    // Opening Filters still shows no owner-only price controls to a technician.
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    expect(screen.queryByRole('button', { name: /^Priced/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Needs Price/ })).not.toBeInTheDocument();
     // The stock columns stay.
     expect(screen.getByRole('columnheader', { name: 'Stock' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Low Stock' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Low Stock/ })).toBeInTheDocument();
   });
 
   it('still shows an admin the price columns and the priced filters', async () => {
@@ -91,8 +95,9 @@ describe('Inventory Products tab', () => {
     for (const heading of ['Best Price', 'Unit Cost', 'Vendor', 'Status']) {
       expect(screen.getByRole('columnheader', { name: heading })).toBeInTheDocument();
     }
-    expect(screen.getByRole('button', { name: 'Priced' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Needs Price' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    expect(screen.getByRole('button', { name: /^Priced/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Needs Price/ })).toBeInTheDocument();
   });
 });
 
