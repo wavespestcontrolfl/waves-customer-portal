@@ -22,15 +22,6 @@ const DISPLAY_MAX_EDGE = 1400;
 const JPEG_QUALITY = 82;
 const ADMIN_VIEW_TTL_SECONDS = 15 * 60;
 const ESTIMATE_COLS = ['id', 'customer_id', 'address', 'status', 'estimate_data', 'customer_changes'];
-const CUSTOMER_SERVICE_KEY_MAP = Object.freeze({
-  pest_control: 'pest_control', commercial_pest: 'pest_control', general_pest: 'pest_control', ant_control: 'pest_control',
-  lawn_care: 'lawn_care', turf_care: 'lawn_care',
-  tree_shrub: 'tree_shrub', ornamental: 'tree_shrub', palm_care: 'tree_shrub', palm_injection: 'tree_shrub',
-  rodent_bait: 'rodent_bait', rodent_bait_quarterly: 'rodent_bait', rodent_bait_setup: 'rodent_bait',
-  rodent_exclusion: 'rodent_exclusion', rodent_trapping: 'rodent_exclusion',
-  mosquito: 'mosquito', mosquito_misting: 'mosquito',
-  termite: 'termite', termite_bait: 'termite', termite_monitoring: 'termite',
-});
 
 const errCode = (err) => err?.code || 'error';
 const lowerId = (v) => (v ? String(v).toLowerCase() : null);
@@ -53,27 +44,14 @@ function matchesExpectedOrigin(locked, expected) {
   return !expectedAddr || sameHome(locked.address, expectedAddr);
 }
 
-function addMappedServiceKey(activeKeys, raw) {
-  const mapped = CUSTOMER_SERVICE_KEY_MAP[String(raw || '').trim().toLowerCase()];
-  if (mapped) activeKeys.add(mapped);
-}
-
-function estimateVisibilityState(estimate) {
+function isRegulatedEstimate(estimate) {
   const estData = parseJson(estimate.estimate_data, {}) || {};
   const { hasRegulatedCertificateServiceMix, normalizeOneTimeBreakdown } = require('../routes/estimate-public');
   const recurring = estData.result?.recurring?.services || estData.services || [];
   const oneTime = normalizeOneTimeBreakdown(estData)?.items || [];
   const categoryText = String(estData.serviceCategory || '').replace(/[_-]+/g, ' ');
-  const regulated = hasRegulatedCertificateServiceMix(recurring, oneTime)
+  return hasRegulatedCertificateServiceMix(recurring, oneTime)
     || /\bwdo\b|wood destroying|pre slab|slab pre ?treat/i.test(categoryText);
-  const activeKeys = new Set();
-  for (const row of [...recurring, ...oneTime]) {
-    if (!row || row.optedOut === true) continue;
-    const keys = [row.key, row.service, row.name, ...(Array.isArray(row.memberKeys) ? row.memberKeys : [])];
-    keys.forEach((k) => addMappedServiceKey(activeKeys, k));
-  }
-  if (!activeKeys.size) addMappedServiceKey(activeKeys, estData.serviceCategory);
-  return { regulated, activeKeys };
 }
 
 function detectImageType(buffer) {
@@ -162,17 +140,14 @@ function livePublishedInfo(snapshot, ownedRows, estimate) {
   if (!snapshot || !snapshotIsFresh(snapshot, estimate) || !holderMatches(snapshot, estimate) || !sameHome(snapshot.address, estimate.address)) {
     return { publishedCount: 0, publishedAt: null };
   }
-  const { regulated, activeKeys } = estimateVisibilityState(estimate);
-  if (regulated) return { publishedCount: 0, publishedAt: null };
+  if (isRegulatedEstimate(estimate)) return { publishedCount: 0, publishedAt: null };
   const parsed = parseJson(snapshot.snapshot, []);
   if (!Array.isArray(parsed)) return { publishedCount: 0, publishedAt: null };
   const estimateScope = deriveEstimateGuaranteeScope(estimate);
   const visibleKeys = new Map(ownedRows.filter((r) => r.visible_to_customer !== false).map((r) => [r.id, r.s3_key]));
-  const publishedCount = parsed.filter((item) => {
-    const key = String(item?.serviceKey || '').trim().toLowerCase();
-    const sectionActive = key === 'general' || activeKeys.has(key);
-    return sectionActive && item?.id && item?.s3Key && visibleKeys.get(item.id) === item.s3Key && isWalkthroughItemSafe(item, { estimateScope });
-  }).length;
+  const publishedCount = parsed.filter((item) => (
+    item?.id && item?.s3Key && visibleKeys.get(item.id) === item.s3Key && isWalkthroughItemSafe(item, { estimateScope })
+  )).length;
   return { publishedCount, publishedAt: publishedCount > 0 ? (snapshot.frozen_at || snapshot.delivered_at || null) : null };
 }
 
@@ -282,8 +257,12 @@ async function uploadWalkthroughPhoto({ estimateId, buffer, serviceKey, title, f
 }
 
 const CONTENT_PATCH_KEYS = ['serviceKey', 'title', 'finding', 'protocolNote', 'markReviewed'];
+const TEXT_FIELD_PAIRS = [['title', 'title'], ['finding', 'finding'], ['protocolNote', 'protocol_note']];
 
 function buildPhotoUpdates(existing, patch, estimateScope, knex) {
+  if (patch.visibleToCustomer !== undefined && typeof patch.visibleToCustomer !== 'boolean') {
+    throw operationalError('visibleToCustomer must be a boolean.', 400);
+  }
   const pureHide = patch.visibleToCustomer === false && CONTENT_PATCH_KEYS.every((k) => patch[k] === undefined);
   if (pureHide) return { visible_to_customer: false, updated_at: knex.fn.now() };
   const nextFields = validateWalkthroughFields({
@@ -301,9 +280,7 @@ function buildPhotoUpdates(existing, patch, estimateScope, knex) {
   };
   if (typeof patch.visibleToCustomer === 'boolean') updates.visible_to_customer = patch.visibleToCustomer;
   if (Number.isInteger(patch.sortOrder) && patch.sortOrder >= 0) updates.sort_order = patch.sortOrder;
-  const textEdited = nextFields.title !== cleanText(existing.title)
-    || nextFields.finding !== cleanText(existing.finding)
-    || nextFields.protocolNote !== cleanText(existing.protocol_note);
+  const textEdited = TEXT_FIELD_PAIRS.some(([key, col]) => nextFields[key] !== cleanText(existing[col]));
   if (textEdited || patch.markReviewed === true) updates.reviewed_at = knex.fn.now();
   return updates;
 }
