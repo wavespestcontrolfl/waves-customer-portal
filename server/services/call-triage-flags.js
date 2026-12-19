@@ -3536,90 +3536,15 @@ const NEW_ADDRESS_FIELDS = [
  * A restatement must AGREE with the file on every component it names; any
  * conflicting street, city or ZIP is a new address and holds for review.
  */
-const OTHER_HOME_CUE_RE = /\b(?:(?:new|other|another|second|different|investment|vacation)\s+(?:house|home|place|property|condo|unit|building|address)|moved|moving|rental|renting|my\s+(?:mom|mother|dad|father|daughter|son|brother|sister|grandmother|grandfather)'?s)\b/i;
-const THIRD_PARTY_ONFILE_BLOCK_ROLES = new Set([
-  'realtor', 'real_estate_agent', 'listing_agent', 'property_manager', 'landlord',
-]);
-const LANDMARK_PREPOSITION_RE = /\b(?:near|next\s+to|close\s+to|right\s+by|by\s+the|around\s+the|behind|across\s+from|off\s+of|off\s+the|out\s+in|side\s+of\s+town|golf\s+course|country\s+club)\b/i;
-const RAW_STREET_SUFFIX_RE = /\b(?:st|street|rd|road|ave|avenue|dr|drive|ln|lane|ct|court|blvd|boulevard|cir|circle|way|pl|place|trl|trail|ter|terrace|pkwy|parkway|cv|cove|loop|pass|run|hwy|highway|sr|cr)\b/i;
-const RAW_UNIT_TOKEN_RE = /\b(?:apt|apartment|unit|ste|suite|bldg|building|lot|spc|space|trlr|rm|room)\b|#/i;
-
-function blocksOnFileTrust(extraction, sa, knownCustomer) {
-  if (!sharedAddressResolverLive()) return false;
-  const known = knownCustomer || {};
-  const ex = extraction || {};
-  const role = String((ex.caller && ex.caller.relationship_to_property) || '').trim().toLowerCase();
-  const extraProps = ex.property && ex.property.additional_properties;
-  return [
-    known.sharedPhoneAmbiguous === true,
-    Number(known.propertyCount) > 1,
-    THIRD_PARTY_ONFILE_BLOCK_ROLES.has(role),
-    Array.isArray(extraProps) && extraProps.length > 0,
-    isMultiHouseAddress(sa.street_line_1),
-    isMultiHouseAddress(sa.raw_text),
-    Boolean(sa.raw_text && OTHER_HOME_CUE_RE.test(String(sa.raw_text))),
-  ].some(Boolean);
-}
-
-const SWFL_CITY_NAMES = [
-  'bradenton', 'bradenton beach', 'lakewood ranch', 'parrish', 'palmetto', 'ellenton',
-  'cortez', 'sarasota', 'venice', 'south venice', 'venice gardens', 'nokomis', 'osprey',
-  'laurel', 'englewood', 'north port', 'port charlotte', 'punta gorda', 'anna maria',
-  'holmes beach', 'longboat key', 'siesta key', 'lido key', 'bird key', 'casey key',
-  'myakka city', 'myakka', 'duette', 'oneco', 'samoset', 'tallevast', 'bayshore gardens',
-  'whitfield', 'terra ceia', 'rubonia', 'palmer ranch', 'university park', 'fruitville',
-  'bee ridge', 'gulf gate', 'kensington park', 'desoto lakes', 'rotunda', 'rotonda west',
-  'babcock ranch', 'lake suzy', 'arcadia', 'warm mineral springs', 'ruskin', 'apollo beach',
-  'sun city center', 'wimauma', 'riverview', 'gibsonton', 'brandon', 'valrico', 'lithia',
-  'tampa', 'st pete', 'st petersburg', 'clearwater',
-];
-
-function rawContainsConflictingSwflCity(raw, savedCity, savedZip, allowAlias) {
-  const padded = ` ${cityKey(raw)} `;
-  if (padded === '  ') return false;
-  for (const name of SWFL_CITY_NAMES) {
-    if (!padded.includes(` ${name} `)) continue;
-    const agrees = name === savedCity || (allowAlias && swflCitiesCorroborate(name, savedCity, savedZip));
-    if (!agrees) return true;
-  }
-  return false;
-}
-
-const ADDRESS_NEGATION_RE = /\b(?:not|isn'?t|aren'?t|wasn'?t|weren'?t|wrong|different|no\s+longer)\b/i;
-const IN_PLACE_PHRASE_RE = /\bin\s+([a-z][a-z\s'-]{1,28}?)(?=\s*(?:,|\.|;|\b(?:fl|florida|near|next|close|right|by|around|behind|across|off|out|\d{5})\b|$))/gi;
-const GENERIC_IN_PLACE_WORDS = new Set([
-  'town', 'the', 'my', 'our', 'a', 'an', 'back', 'front', 'area', 'neighborhood',
-  'community', 'florida', 'fl', 'manatee', 'sarasota', 'charlotte', 'county',
-]);
-
-function rawContainsConflictingInPlace(raw, savedCity, savedZip, allowAlias) {
-  const text = String(raw || '').toLowerCase();
-  IN_PLACE_PHRASE_RE.lastIndex = 0;
-  let match;
-  while ((match = IN_PLACE_PHRASE_RE.exec(text)) !== null) {
-    const place = cityKey(match[1]);
-    if (!place || GENERIC_IN_PLACE_WORDS.has(place)) continue;
-    const firstWord = place.split(' ')[0];
-    if (firstWord === 'the' || firstWord === 'my' || firstWord === 'our' || firstWord === 'a' || firstWord === 'an') continue;
-    if (!localityCitiesAgree(place, savedCity, savedZip, allowAlias)) return true;
-  }
-  return false;
-}
-
-function rawIsSinglePropertyLandmarkLocality({ raw, sa, savedCity, savedZip, allowAlias, structured, units, hasPositiveLocality }) {
-  if (!allowAlias || !raw || !hasPositiveLocality) return false;
-  if (structured.length || units.length || String(sa.subdivision_or_community || '').trim()) return false;
-  if (ADDRESS_NEGATION_RE.test(raw) || !LANDMARK_PREPOSITION_RE.test(raw)) return false;
-  if (RAW_STREET_SUFFIX_RE.test(raw) || RAW_UNIT_TOKEN_RE.test(raw)) return false;
-  const digitTokens = String(raw).match(/\d+(?:-\d{4})?/g) || [];
-  if (digitTokens.some((tok) => !savedZip || tok.replace(/-\d{4}$/, '') !== savedZip)) return false;
-  return !rawContainsConflictingSwflCity(raw, savedCity, savedZip, allowAlias)
-    && !rawContainsConflictingInPlace(raw, savedCity, savedZip, allowAlias);
-}
+const {
+  localityCitiesAgree,
+  blocksOnFileTrust: onFileTrustBlocked,
+  rawIsSinglePropertyLandmarkLocality,
+} = require('./call-onfile-locality');
 
 function statesNewAddress(extraction, knownCustomer = null) {
   const sa = extraction?.property?.service_address || {};
-  if (blocksOnFileTrust(extraction, sa, knownCustomer)) return true;
+  if (onFileTrustBlocked(extraction, sa, knownCustomer, isMultiHouseAddress)) return true;
   const state = normalizeState(sa.state);
   const stated = (state && state !== 'FL') || NEW_ADDRESS_FIELDS.some((k) => String(sa[k] || '').trim());
   if (!stated) return false;
@@ -3769,10 +3694,6 @@ function restatesStreetEvidence({ sa, structured, parsed, raw, rawIsLocality, ac
 
 function canTrustSinglePropertyAlias(saved) {
   return sharedAddressResolverLive() && Number(saved?.propertyCount) === 1;
-}
-
-function localityCitiesAgree(spoken, savedCity, savedZip, allowAlias) {
-  return Boolean(spoken && savedCity) && (spoken === savedCity || (allowAlias && swflCitiesCorroborate(spoken, savedCity, savedZip)));
 }
 
 function restatesOnFileAddress(sa, knownCustomer) {
