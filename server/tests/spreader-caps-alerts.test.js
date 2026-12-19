@@ -27,11 +27,12 @@ describe('spreader bag weights, isSpreaderGranule, shared v13 caps, and stock-ar
 
   test('shared v13 caps link Atticus Sertay -> Certainty (0.0573) and Quali-Pro Dithiopyr 2EW -> Dimension 2EW (2.2)', () => {
     const sertayCap = v13CountCapFor('Atticus Sertay');
-    expect(sertayCap.name).toBe('Atticus Sertay');
+    expect(sertayCap.name).toBe('Certainty Turf Herbicide');
     expect(sertayCap.minIntervalDays).toBe(28);
     expect(sertayCap.annualAmount.cap).toBe(0.0573);
     expect(sertayCap.annualAmount.yearWindow).toBe('rolling365');
     expect(sertayCap.annualAmount.sharedEpaRegNumbers).toEqual(['59639-226', '91234-120']);
+    expect(v13CountCapFor('Certainty Turf Herbicide')).toBe(sertayCap);
 
     const dithCap = v13CountCapFor('Quali-Pro Dithiopyr 2EW');
     expect(dithCap.name).toBe('Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide');
@@ -121,6 +122,11 @@ describe('spreader bag weights, isSpreaderGranule, shared v13 caps, and stock-ar
           dedupeKey: 'unverified-stock-arrival:p-init',
         }),
       );
+      spy.mockClear();
+      await inventoryOps.clearStockShortfallAlert(trx, 'p-init', 64, 'fl_oz', { stockBefore: 12, product: inserted });
+      expect(spy).not.toHaveBeenCalled();
+      await inventoryOps.clearStockShortfallAlert(trx, 'p-init', 64, 'fl_oz', { stockBefore: 0, product: inserted });
+      expect(spy).toHaveBeenCalledTimes(1);
     } finally {
       spy.mockRestore();
     }

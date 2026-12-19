@@ -69,7 +69,7 @@ describe('the limit entries (config/lawn-v13-count-caps.js)', () => {
   test('V13_COUNT_CAPS keeps exactly the four names that pushed migrations 20261007175000 and 20261007177000 read when they run', () => {
     expect(caps.V13_COUNT_CAPS.map((e) => e.name)).toEqual(['Celsius WG', 'Arena 50 WDG', 'Certainty Turf Herbicide', 'Blindside Herbicide']);
     expect(caps.V13_COUNT_CAPS.every((e) => e.cap === 2)).toBe(true);
-    expect(caps.V13_LIMITS.map((e) => e.name)).toEqual([...caps.V13_COUNT_CAPS.map((e) => e.name), 'Velista', 'Artavia 2 SC (Azoxy)', 'Tetrino Insecticide', 'Advion Insect Granule', 'Suprado Insecticide', 'Dismiss 64 oz', 'Headway Fungicide', 'Atticus Sertay', 'Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide']);
+    expect(caps.V13_LIMITS.map((e) => e.name)).toEqual([...caps.V13_COUNT_CAPS.map((e) => e.name), 'Velista', 'Artavia 2 SC (Azoxy)', 'Tetrino Insecticide', 'Advion Insect Granule', 'Suprado Insecticide', 'Dismiss 64 oz', 'Headway Fungicide', 'Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide']);
     expect(Object.isFrozen(caps.V13_COUNT_CAPS) && Object.isFrozen(caps.V13_MORE_LIMITS) && Object.isFrozen(caps.V13_LIMITS)).toBe(true);
   });
 
@@ -138,7 +138,7 @@ describe('the limit entries (config/lawn-v13-count-caps.js)', () => {
   test.each([
     ['Celsius WG', ['annual_max_apps']],
     ['Arena 50 WDG', ['annual_max_apps', 'min_interval_days', 'annual_max_rate']],
-    ['Certainty Turf Herbicide', ['annual_max_apps', 'min_interval_days']],
+    ['Certainty Turf Herbicide', ['annual_max_apps', 'min_interval_days', 'annual_max_rate']],
     ['Blindside Herbicide', ['annual_max_apps', 'annual_max_rate']],
     ['Velista', ['annual_max_rate']],
     ['Artavia 2 SC (Azoxy)', ['annual_max_rate']],
@@ -158,7 +158,7 @@ describe('the limit entries (config/lawn-v13-count-caps.js)', () => {
     ]);
     // A counted entry still lowers a stored row and makes it hard.
     expect(caps.withEntryCaps(entry('Celsius WG'), [stored], 'p1')).toEqual([{ ...stored, limit_value: 2, severity: 'hard_block' }]);
-    expect(caps.withEntryCaps(entry('Certainty Turf Herbicide'), [{ ...stored, limit_value: 3 }], 'p1').map((r) => [r.limit_type, Number(r.limit_value)])).toEqual([['annual_max_apps', 2], ['min_interval_days', 28]]);
+    expect(caps.withEntryCaps(entry('Certainty Turf Herbicide'), [{ ...stored, limit_value: 3 }], 'p1').map((r) => [r.limit_type, Number(r.limit_value)])).toEqual([['annual_max_apps', 2], ['min_interval_days', 28], ['annual_max_rate', 0.0573]]);
     expect(caps.withEntryCaps(null, [stored])).toEqual([stored]);
   });
 
