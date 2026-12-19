@@ -23,6 +23,7 @@ import {
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
 import OnSiteContactFields, { changedOnSitePatch, normalizeOnSiteDraft, onSiteContactPayload, savedServiceContactsOf } from "../../components/schedule/OnSiteContactFields";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
+import { useAdminPortalShellClass, useFieldPortalClass } from "../../components/tech/fieldPortal";
 import { Visit1TrappingExclusionPrompt } from "../../components/tech/FastCompleteWrapUp";
 import { CompletionReviewTimingSlot, useVisitFollowUpComposerState } from "../../components/tech/VisitFollowUpComposer";
 import {
@@ -9624,11 +9625,32 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
 // render, every keystroke creates new component identities and React
 // unmounts/remounts the textarea, dropping focus after each word.
 const CP_M = {
-  card: "#FFFFFF",
-  hairline: "#E5E5E5",
-  ink: "#111111",
-  ink4: "#A3A3A3",
-  actionFg: "#FFFFFF",
+  page: "var(--cp-page, #FAFAFA)",
+  card: "var(--cp-card, #FFFFFF)",
+  pressed: "var(--cp-subtle, #F5F5F5)",
+  muted: "var(--cp-subtle, #F5F5F5)",
+  hairline: "var(--cp-border, #E5E5E5)",
+  subtle: "var(--cp-border-subtle, #EEEEEE)",
+  ink: "var(--cp-text, #111111)",
+  ink2: "var(--cp-text-secondary, #333333)",
+  ink3: "var(--cp-muted, #737373)",
+  ink4: "var(--cp-faint, #A3A3A3)",
+  success: "var(--cp-success, #16A34A)",
+  warn: "var(--cp-warn, #EA580C)",
+  warnBg: "var(--cp-warn-bg, rgba(234, 88, 12, 0.08))",
+  err: "var(--cp-error, #C2410C)",
+  errBg: "var(--cp-error-bg, rgba(194, 65, 12, 0.06))",
+  info: "var(--cp-accent, #2563EB)",
+  selectedBg: "var(--cp-selected-bg, #111111)",
+  selectedBorder: "var(--cp-selected-border, #111111)",
+  selectedFg: "var(--cp-selected-fg, #FFFFFF)",
+  actionBg: "var(--cp-cta-bg, #111111)",
+  actionBgActive: "var(--cp-cta-bg-hover, #000000)",
+  actionBorder: "var(--cp-cta-border, transparent)",
+  actionFg: "var(--cp-cta-fg, #FFFFFF)",
+  onDanger: "#FFFFFF",
+  overlayBg: "var(--cp-overlay-bg, rgba(250, 250, 250, 0.96))",
+  destructive: "var(--cp-error, #C2410C)",
 };
 const CP_FONT = "'Roboto', Arial, sans-serif";
 const CP_EYEBROW = {
@@ -9642,33 +9664,35 @@ const CP_EYEBROW = {
   marginBottom: 8,
 };
 
-// Desktop closeout mirrors the mobile sheet (owner directive 2026-08-27):
-// the same monochrome tokens and Roboto chrome, expressed on the D-palette
-// KEYS the desktop render already reads so the 2,000-line desktop copy
-// needs no per-site edits. Shadowed inside CompletionPanel's desktop block
-// — the same "shadow D locally" pattern ProtocolPanel uses. Success/error
-// semantics keep the mobile status colors; every accent (teal/blue/purple)
-// resolves to ink like the mobile action buttons.
+// Desktop closeout mirrors the mobile sheet via CSS custom properties so
+// Waves Admin V2 (.admin-shell-v2.waves-complete-panel) themes both light and
+// dark modes while field/standalone mounts retain exact legacy fallbacks.
 const CP_DESKTOP = {
-  bg: "#FAFAFA",
-  card: "#FFFFFF",
-  input: "#FFFFFF",
-  border: "#E5E5E5",
-  text: "#111111",
-  heading: "#111111",
-  muted: "#737373",
-  teal: "#111111",
-  blue: "#111111",
-  purple: "#111111",
-  // No colors on the closeout (owner 2026-08-27): success/warn accents
-  // resolve to ink/muted; red stays ONLY for genuine error states per the
-  // admin design rule.
-  green: "#111111",
-  amber: "#737373",
-  red: "#C2410C",
-  white: "#FFFFFF",
-  gray: "#A3A3A3",
-  inputBorder: "#E5E5E5",
+  bg: "var(--cp-page, #FAFAFA)",
+  card: "var(--cp-card, #FFFFFF)",
+  input: "var(--cp-input-bg, #FFFFFF)",
+  border: "var(--cp-border, #E5E5E5)",
+  text: "var(--cp-text, #111111)",
+  heading: "var(--cp-title, #111111)",
+  muted: "var(--cp-muted, #737373)",
+  teal: "var(--cp-accent, #111111)",
+  blue: "var(--cp-accent, #111111)",
+  purple: "var(--cp-accent, #111111)",
+  green: "var(--cp-accent, #111111)",
+  amber: "var(--cp-warn, #737373)",
+  red: "var(--cp-error, #C2410C)",
+  white: "var(--cp-card, #FFFFFF)",
+  gray: "var(--cp-faint, #A3A3A3)",
+  inputBorder: "var(--cp-border-strong, #E5E5E5)",
+  overlayBg: "var(--cp-overlay-bg, rgba(250, 250, 250, 0.93))",
+  warnBg: "var(--cp-warn-bg, rgba(115, 115, 115, 0.08))",
+  errBg: "var(--cp-error-bg, rgba(194, 65, 12, 0.07))",
+  accentBg: "var(--cp-accent-bg, rgba(17, 17, 17, 0.1))",
+  accentBorder: "var(--cp-accent-border, rgba(17, 17, 17, 0.27))",
+  selectedFg: "var(--cp-selected-fg, #FFFFFF)",
+  ctaBg: "var(--cp-cta-bg, #111111)",
+  ctaBorder: "var(--cp-cta-border, transparent)",
+  ctaFg: "var(--cp-cta-fg, #FFFFFF)",
 };
 const CP_DESKTOP_LABEL = { ...CP_EYEBROW };
 const CP_DESKTOP_INPUT = {
@@ -9702,10 +9726,10 @@ function CPChip({ selected, onClick, children, dot }) {
       style={{
         height: 44,
         padding: "0 14px",
-        borderRadius: 999,
-        background: selected ? CP_M.ink : CP_M.card,
-        color: selected ? CP_M.actionFg : CP_M.ink,
-        border: `1px solid ${selected ? CP_M.ink : CP_M.hairline}`,
+        borderRadius: "var(--cp-chip-radius, 999px)",
+        background: selected ? CP_M.selectedBg : CP_M.card,
+        color: selected ? CP_M.selectedFg : CP_M.ink,
+        border: `1px solid ${selected ? CP_M.selectedBorder : CP_M.hairline}`,
         fontFamily: CP_FONT,
         fontSize: 13,
         fontWeight: 500,
@@ -9969,9 +9993,9 @@ export function TypedFindingsSection({
   const mutedColor = mobile ? CP_M.ink4 : D.muted;
   const cardBg = mobile ? CP_M.card : D.card;
   const hairline = mobile ? CP_M.hairline : D.border;
-  const accent = mobile ? CP_M.ink : D.teal;
-  const accentFg = mobile ? CP_M.actionFg : D.teal;
-  const requiredColor = mobile ? "#C2410C" : D.red;
+  const accent = mobile ? CP_M.selectedBg : D.teal;
+  const accentFg = mobile ? CP_M.selectedFg : D.teal;
+  const requiredColor = mobile ? CP_M.err : D.red;
   const complianceScope = pesticideComplianceScope || {
     pesticideProductPresent,
     insectProductPresent: pesticideProductPresent,
@@ -10275,22 +10299,22 @@ function LawnVisitPlanSummary({ defaults, protocol, areaValue, onAreaChange, onR
   const delta = history.progress.baselineDelta;
   const latest = history?.current || history?.previous;
   return (
-    <section aria-label="Lawn visit plan" style={{ margin: "16px 0", padding: 16, background: D.white, border: `1px solid ${D.border}`, borderRadius: 12, color: D.heading }}>
+    <section aria-label="Lawn visit plan" style={{ margin: "16px 0", padding: 16, background: CP_DESKTOP.card, border: `1px solid ${CP_DESKTOP.border}`, borderRadius: "var(--cp-card-radius, 12px)", color: CP_DESKTOP.heading }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
         <div style={{ fontSize: 16, fontWeight: 500 }}>{protocol?.window?.title || "Lawn plan"}</div>
-        <button type="button" onClick={onReload} disabled={disabled || loading} style={{ padding: "8px 12px", border: `1px solid ${D.border}`, borderRadius: 8, background: D.white, color: D.heading, fontSize: 14 }}>Refresh plan</button>
+        <button type="button" onClick={onReload} disabled={disabled || loading} style={{ padding: "8px 12px", border: `1px solid ${CP_DESKTOP.border}`, borderRadius: "var(--cp-btn-radius, 8px)", background: CP_DESKTOP.card, color: CP_DESKTOP.heading, fontSize: 14 }}>Refresh plan</button>
       </div>
       {!hideArea && <><label style={{ display: "block", marginTop: 16, fontSize: 14 }}>
         Area for this visit (sq ft)
         <input type="number" min="1" max="10000000" step="1" value={areaValue} disabled={disabled}
           onChange={event => onAreaChange(event.target.value)} placeholder="Enter treated area"
-          style={{ display: "block", marginTop: 6, width: "100%", boxSizing: "border-box", padding: 12, fontSize: 16, border: `1px solid ${D.border}`, borderRadius: 8, color: D.heading, background: D.white }} />
+          style={{ display: "block", marginTop: 6, width: "100%", boxSizing: "border-box", padding: 12, fontSize: 16, border: `1px solid ${CP_DESKTOP.inputBorder}`, borderRadius: "var(--cp-control-radius, 8px)", color: CP_DESKTOP.text, background: CP_DESKTOP.input }} />
       </label>
-      <p style={{ fontSize: 14, color: D.muted, lineHeight: 1.5 }}>Starts with saved turf area. For partial coverage, enter the area treated. Edited product amounts stay as entered.</p></>}
+      <p style={{ fontSize: 14, color: CP_DESKTOP.muted, lineHeight: 1.5 }}>Starts with saved turf area. For partial coverage, enter the area treated. Edited product amounts stay as entered.</p></>}
       {loading && <p role="status" style={{ fontSize: 14 }}>Updating plan suggestions…</p>}
       {error && <p role="status" style={{ fontSize: 14 }}>Plan could not be refreshed. Enter actual amounts or retry.</p>}
       {defaults.message && <p style={{ fontSize: 14 }}>{defaults.message}</p>}
-      <div style={{ borderTop: `1px solid ${D.border}`, paddingTop: 14, marginTop: 14 }}>
+      <div style={{ borderTop: `1px solid ${CP_DESKTOP.border}`, paddingTop: 14, marginTop: 14 }}>
         <div style={{ fontSize: 16, fontWeight: 500 }}>Property progress</div>
         {!history?.available ? <p style={{ fontSize: 14 }}>The service property could not be resolved. Earlier scores are unavailable.</p>
           : !latest ? <p style={{ fontSize: 14 }}>No installed assessment in the current baseline period.</p>
@@ -10305,7 +10329,7 @@ function LawnVisitPlanSummary({ defaults, protocol, areaValue, onAreaChange, onR
                 <ol style={{ margin: "8px 0 0", paddingLeft: 20 }}>
                   {history.rows.map(row => <li key={row.id} style={{ padding: "6px 0" }}>{formatETDateOnly(row.date)} · {score(row)}</li>)}
                 </ol>
-                <p style={{ color: D.muted, lineHeight: 1.5 }}>Scores reflect the photos and conditions recorded at each visit. Seasons and assessment models can affect comparisons.</p>
+                <p style={{ color: CP_DESKTOP.muted, lineHeight: 1.5 }}>Scores reflect the photos and conditions recorded at each visit. Seasons and assessment models can affect comparisons.</p>
               </details>
             </>}
       </div>
@@ -12470,6 +12494,7 @@ export function CompletionPanel({
   // flag cache a member lawn visit would otherwise fetch the plan without
   // completion defaults, seed ungoverned rows when the flag flips, and keep
   // them as "manual" once the governed defaults arrive (Codex r13 P1).
+  const panelPortalClass = [useAdminPortalShellClass(), useFieldPortalClass(), "waves-complete-panel"].filter(Boolean).join(" ");
   const { enabled: completionImprovements, ready: completionFlagReady } = useFeatureFlagReady("lawn-completion-improvements");
   const [notes, setNotes] = useState("");
   const [completionPricing, setCompletionPricing] = useState(null);
@@ -19993,26 +20018,7 @@ export function CompletionPanel({
     service,
   });
   if (isMobile) {
-    const M = {
-      page: "#FAFAFA",
-      card: "#FFFFFF",
-      pressed: "#F5F5F5",
-      muted: "#F5F5F5",
-      hairline: "#E5E5E5",
-      subtle: "#EEEEEE",
-      ink: "#111111",
-      ink2: "#333333",
-      ink3: "#737373",
-      ink4: "#A3A3A3",
-      success: "#16A34A",
-      warn: "#EA580C",
-      err: "#C2410C",
-      info: "#2563EB",
-      actionBg: "#111111",
-      actionBgActive: "#000000",
-      actionFg: "#FFFFFF",
-      destructive: "#C2410C",
-    };
+    const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";
     const mono = "'JetBrains Mono', ui-monospace, Menlo, monospace";
 
@@ -20031,10 +20037,10 @@ export function CompletionPanel({
       boxSizing: "border-box",
       height: 48,
       padding: "0 16px",
-      background: M.card,
+      background: "var(--cp-input-bg, #FFFFFF)",
       color: M.ink,
       border: `1px solid ${M.hairline}`,
-      borderRadius: 12,
+      borderRadius: "var(--cp-control-radius, 12px)",
       fontFamily: font,
       fontSize: 16,
       fontWeight: 400,
@@ -20057,15 +20063,15 @@ export function CompletionPanel({
     const primaryPill = {
       width: "100%",
       height: 48,
-      border: "none",
-      borderRadius: 999,
+      border: `1px solid ${M.actionBorder}`,
+      borderRadius: "var(--cp-btn-radius, 999px)",
       background: M.actionBg,
       color: M.actionFg,
       fontFamily: font,
       fontSize: 14,
-      fontWeight: 500,
-      textTransform: "uppercase",
-      letterSpacing: "0.3px",
+      fontWeight: "var(--cp-btn-weight, 500)",
+      textTransform: "var(--cp-btn-transform, uppercase)",
+      letterSpacing: "var(--cp-btn-tracking, 0.3px)",
       cursor: "pointer",
       display: "inline-flex",
       alignItems: "center",
@@ -20074,13 +20080,14 @@ export function CompletionPanel({
     };
     const secondaryPill = {
       ...primaryPill,
-      background: "transparent",
+      background: "var(--cp-secondary-bg, transparent)",
       color: M.ink,
-      border: `1px solid ${M.ink}`,
+      border: "1px solid var(--cp-secondary-border, #111111)",
     };
     const tertiaryPill = {
       ...primaryPill,
       background: "transparent",
+      border: "1px solid transparent",
       color: M.ink,
       height: 44,
     };
@@ -20105,6 +20112,7 @@ export function CompletionPanel({
         />{" "}
         <div
           role="dialog"
+        className={panelPortalClass}
         ref={panelRef}
         tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
@@ -20140,7 +20148,7 @@ export function CompletionPanel({
                 // the top of the scrolled content, off-screen (owner 07-29).
                 position: "fixed",
                 inset: 0,
-                background: "rgba(250,250,250,0.96)",
+                background: M.overlayBg,
                 display: "flex",
                 flexDirection: "column",
                 // Scrollable, with margin-auto centering on the inner wrapper
@@ -20222,7 +20230,7 @@ export function CompletionPanel({
                       fontFamily: font,
                       fontSize: 14,
                       color: M.warn,
-                      background: M.warn + "14",
+                      background: M.warnBg,
                       border: `1px solid ${M.warn}`,
                       borderRadius: 10,
                       padding: "10px 12px",
@@ -20649,7 +20657,7 @@ export function CompletionPanel({
                     ink: M.ink,
                     muted: M.ink3,
                     err: M.err,
-                    errBg: M.err + "10",
+                    errBg: M.errBg,
                     font,
                   }}
                 />
@@ -20785,7 +20793,7 @@ export function CompletionPanel({
                     photos={servicePhotos}
                     max={maxCompletionPhotos}
                     disabled={generating}
-                    palette={{ text: M.ink, muted: M.ink3, border: M.hairline, card: M.card, danger: M.err, onDanger: M.actionFg }}
+                    palette={{ text: M.ink, muted: M.ink3, border: M.hairline, card: M.card, danger: M.err, onDanger: M.onDanger }}
                     dictationServiceId={service.id}
                     onAdd={() => photoInputRef.current?.click()}
                     onRemove={removePhoto}
@@ -21080,7 +21088,7 @@ export function CompletionPanel({
                 marks={promiseMarks}
                 onChange={setPromiseMarks}
                 disabled={generating || submitting}
-                tokens={{ ink: M.ink, muted: M.ink3, border: M.hairline, card: M.card, onInk: M.actionFg, font }}
+                tokens={{ ink: M.ink, muted: M.ink3, border: M.hairline, card: M.card, onInk: M.selectedFg, selectedBg: M.selectedBg, selectedFg: M.selectedFg, selectedBorder: M.selectedBorder, font }}
               />
             )}
             {/* AI report — drafts customer-facing visit copy into the notes box
@@ -21267,8 +21275,8 @@ export function CompletionPanel({
                             width: 22,
                             height: 22,
                             borderRadius: "50%",
-                            background: M.ink,
-                            color: M.actionFg,
+                            background: M.selectedBg,
+                            color: M.selectedFg,
                             border: "none",
                             fontSize: 14,
                             lineHeight: 1,
@@ -21982,10 +21990,10 @@ export function CompletionPanel({
                           minWidth: 44,
                           height: 44,
                           borderRadius: 12,
-                          background: selected ? M.ink : M.card,
-                          color: selected ? M.actionFg : M.ink,
+                          background: selected ? M.selectedBg : M.card,
+                          color: selected ? M.selectedFg : M.ink,
                           border: `1px solid ${
-                            selected ? M.ink : M.hairline
+                            selected ? M.selectedBorder : M.hairline
                           }`,
                           fontFamily: font,
                           fontSize: 16,
@@ -22640,6 +22648,7 @@ export function CompletionPanel({
       />{" "}
       <div
         role="dialog"
+          className={panelPortalClass}
           ref={panelRef}
           tabIndex={-1}
           onClick={(event) => event.stopPropagation()}
@@ -22682,7 +22691,7 @@ export function CompletionPanel({
               minWidth: 360,
               maxWidth: 640,
               boxSizing: "border-box",
-              background: D.bg + "ee",
+              background: D.overlayBg,
               display: "flex",
               flexDirection: "column",
               // Scrollable, with margin-auto centering on the inner wrapper —
@@ -22747,7 +22756,7 @@ export function CompletionPanel({
                   style={{
                     fontSize: 14,
                     color: D.amber,
-                    background: D.amber + "14",
+                    background: D.warnBg,
                     border: `1px solid ${D.amber}`,
                     borderRadius: 8,
                     padding: "10px 12px",
@@ -22799,7 +22808,7 @@ export function CompletionPanel({
                       ...btnBase,
                       width: "100%",
                       background: D.teal,
-                      color: "#fff",
+                      color: D.selectedFg,
                       fontSize: 14,
                     }}
                   >
@@ -22893,8 +22902,8 @@ export function CompletionPanel({
                 marginTop: 10,
                 padding: "10px 16px",
                 borderRadius: 10,
-                background: D.teal + "18",
-                border: `1px solid ${D.teal}44`,
+                background: D.accentBg,
+                border: `1px solid ${D.accentBorder}`,
                 display: "flex",
                 alignItems: "center",
                 gap: 10,
@@ -22935,8 +22944,8 @@ export function CompletionPanel({
           <div
             style={{
               padding: "10px 24px",
-              background: D.green + "18",
-              borderBottom: `1px solid ${D.green}44`,
+              background: D.accentBg,
+              borderBottom: `1px solid ${D.accentBorder}`,
               fontSize: 13,
               color: D.green,
               fontWeight: 500,
@@ -22989,7 +22998,7 @@ export function CompletionPanel({
                     height: 36,
                     padding: "0 14px",
                     background: D.teal,
-                    color: "#fff",
+                    color: D.selectedFg,
                   }}
                 >
                   Restore
@@ -23128,7 +23137,7 @@ export function CompletionPanel({
                     ink: D.heading,
                     muted: D.muted,
                     err: D.red,
-                    errBg: D.red + "12",
+                    errBg: D.errBg,
                   }}
                 />
               </div>
@@ -23140,7 +23149,7 @@ export function CompletionPanel({
                       <div
                         key={sub.id || `${sub.originalProductId}-${sub.substituteProductId}`}
                         style={{
-                          background: D.green + "12",
+                          background: D.accentBg,
                           border: `1px solid ${D.green}`,
                           borderRadius: 10,
                           padding: 10,
@@ -23167,7 +23176,7 @@ export function CompletionPanel({
                             padding: "0 10px",
                             borderRadius: 8,
                             border: `1px solid ${selected ? D.green : D.border}`,
-                            background: selected ? D.green + "18" : D.card,
+                            background: selected ? D.accentBg : D.card,
                             color: selected ? D.green : D.text,
                             fontSize: 12,
                             fontWeight: 500,
@@ -23610,7 +23619,7 @@ export function CompletionPanel({
               onChange={setPromiseMarks}
               disabled={generating || submitting}
               compact
-              tokens={{ ink: D.text, muted: D.muted, border: D.border, card: D.card, onInk: D.white }}
+              tokens={{ ink: D.text, muted: D.muted, border: D.border, card: D.card, onInk: D.selectedFg, selectedBg: D.teal, selectedFg: D.selectedFg, selectedBorder: D.teal }}
             />
           )}
           {/* AI Service Report — drafts customer-facing visit copy into the
@@ -23706,7 +23715,7 @@ export function CompletionPanel({
                   ...btnBase,
                   background: "transparent",
                   color: D.teal,
-                  border: `1px solid ${D.teal}44`,
+                  border: `1px solid ${D.accentBorder}`,
                   height: 40,
                   fontSize: 13,
                   opacity: servicePhotos.length >= maxCompletionPhotos || generating ? 0.5 : 1,
@@ -24012,7 +24021,7 @@ export function CompletionPanel({
                       fontSize: 12,
                       fontWeight: 500,
                       cursor: "pointer",
-                      background: isSelected ? D.teal + "22" : D.card,
+                      background: isSelected ? D.accentBg : D.card,
                       color: isSelected ? D.teal : D.text,
                       border: `1px solid ${isSelected ? D.teal : D.border}`,
                     }}
@@ -24232,7 +24241,7 @@ export function CompletionPanel({
                                 fontSize: 12,
                                 fontWeight: 500,
                                 cursor: "pointer",
-                                background: selected ? D.teal + "22" : D.card,
+                                background: selected ? D.accentBg : D.card,
                                 color: selected ? D.teal : D.muted,
                                 border: `1px solid ${selected ? D.teal : D.border}`,
                                 transition: "all 0.15s",
@@ -24454,7 +24463,7 @@ export function CompletionPanel({
                         minWidth: 44,
                         height: 40,
                         borderRadius: 10,
-                        background: selected ? D.teal + "18" : D.card,
+                        background: selected ? D.accentBg : D.card,
                         color: selected ? D.teal : D.text,
                         border: `1px solid ${selected ? D.teal : D.border}`,
                         fontSize: 14,
@@ -24887,9 +24896,13 @@ export function CompletionPanel({
               width: "100%",
               // Ink action pill like the mobile COMPLETE button (owner
               // 2026-08-27); green stays for the saved-state overlay.
-              background: D.teal,
-              color: "#fff",
-              borderRadius: 999,
+              background: D.ctaBg,
+              color: D.ctaFg,
+              border: `1px solid ${D.ctaBorder}`,
+              borderRadius: "var(--cp-btn-radius, 999px)",
+              fontWeight: "var(--cp-btn-weight, 500)",
+              textTransform: "var(--cp-btn-transform, uppercase)",
+              letterSpacing: "var(--cp-btn-tracking, 0.3px)",
               fontSize: 14,
               height: 52,
               opacity:
