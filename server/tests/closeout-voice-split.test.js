@@ -300,6 +300,10 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
     expect(trailingTreatment.primary).toBeNull();
     expect(extractSpokenEstimateIntent('Customer wants a quote for pest control and we treated the lawn.', { ownedServiceKeys: ['pest_control'] }).primary).toBeNull();
     expect(extractSpokenEstimateIntent('Customer no longer wants a quote for mosquito control.').primary).toBeNull();
+    expect(extractSpokenEstimateIntent('Customer wants a mosquito quote. Customer changed their mind, do not send the quote.').primary).toBeNull();
+    const partialWithdraw = extractSpokenEstimateIntent('Customer wants a quote for mosquito control and lawn care. Actually, skip the mosquito quote.');
+    expect(partialWithdraw.primary?.serviceKey).toBe('lawn_care');
+    expect(partialWithdraw.extras).toEqual([]);
     expect(extractSpokenEstimateIntent('Customer wants a quote for termite bait stations.', { ownedServiceKeys: ['termite_bait'] }).primary).toBeNull();
 
     const handoff = require('../services/closeout-handoff');

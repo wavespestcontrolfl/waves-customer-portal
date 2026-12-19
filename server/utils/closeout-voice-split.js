@@ -29,7 +29,7 @@ const SENTENCE_SPLIT_RE = /(?<=[.!?])\s+|\n+/;
 
 const ESTIMATE_INTENT_RE = /\b(?:wants?\s+(?:an?\s+|to\s+get\s+an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|would\s+like\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|send\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote)|needs?\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote)|asked\s+(?:us\s+to\s+send\s+|for|about)\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|requested\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|(?:prepare|create|stage|give|get)\s+(?:them\s+|her\s+|him\s+|the\s+customer\s+)?(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote)|looking\s+for\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|interested\s+in\s+(?:getting\s+|adding\s+)?(?:an?\s+)?(?:[a-z&]+\s+){0,2}(?:estimate|quote|service|treatment|plan|control|care))\b/i;
 
-const ESTIMATE_NEGATION_RE = /\b(?:does(?:n't|\s+not)\s+(?:want|need)|did(?:n't|\s+not)\s+(?:want|need|ask)|do(?:n't|\s+not)\s+(?:want|need|send|quote|estimate|add|create|stage)|no\s+longer\s+(?:wants?|needs?|interested|looking)|asked\s+(?:us\s+|me\s+)?not\s+to|told\s+(?:us\s+|me\s+)?not\s+to|said\s+(?:not\s+to|no\b)|prefer(?:s|red)?\s+not\s+to|\bnot\s+to\s+(?:send|quote|estimate|add|create|stage)|no\s+(?:estimate|quote|pricing)|not\s+(?:interested|looking)|never\s+(?:send|quote|estimate)|declined|refused|skip\s+(?:the\s+)?(?:estimate|quote)|already\s+(?:has|have|had|got|received|sent|quoted|estimated|signed|approved)|previous(?:ly)?\s+(?:quoted|estimated|received|sent)|received\s+(?:an?|the)\s+(?:[a-z&]+\s+){0,2}(?:quote|estimate)|last\s+(?:visit|time|week|month|year)\s+(?:we\s+)?(?:quoted|sent|gave))\b/i;
+const ESTIMATE_NEGATION_RE = /\b(?:does(?:n't|\s+not)\s+(?:want|need)|did(?:n't|\s+not)\s+(?:want|need|ask)|do(?:n't|\s+not)\s+(?:want|need|send|quote|estimate|add|create|stage)|no\s+longer\s+(?:wants?|needs?|interested|looking)|changed\s+(?:their|his|her|its|the)?\s*mind|cancel\s+(?:the\s+|that\s+)?(?:estimate|quote)|never\s*mind|asked\s+(?:us\s+|me\s+)?not\s+to|told\s+(?:us\s+|me\s+)?not\s+to|said\s+(?:not\s+to|no\b)|prefer(?:s|red)?\s+not\s+to|\bnot\s+to\s+(?:send|quote|estimate|add|create|stage)|no\s+(?:estimate|quote|pricing)|not\s+(?:interested|looking)|never\s+(?:send|quote|estimate)|declined|refused|skip\s+(?:the\s+)?(?:[a-z&]+\s+){0,2}(?:estimate|quote)|already\s+(?:has|have|had|got|received|sent|quoted|estimated|signed|approved)|previous(?:ly)?\s+(?:quoted|estimated|received|sent)|received\s+(?:an?|the)\s+(?:[a-z&]+\s+){0,2}(?:quote|estimate)|last\s+(?:visit|time|week|month|year)\s+(?:we\s+)?(?:quoted|sent|gave))\b/i;
 const LOCAL_SERVICE_NEGATION_RE = /\b(?:not|no|without|except|never|don't\s+need|do\s+not\s+need|already\s+have|skip)\s+(?:a\s+|an\s+|the\s+|any\s+|for\s+)?$/i;
 const NEGATED_CLAUSE_SPLIT_RE = /(?:,\s*|\s+(?:and|but|then)\s+)(?=(?:not|no|except|without|but\s+(?:not|no)|(?:also\s+|then\s+|i\s+|we\s+)?(?:treated|sprayed|applied|placed|baited|swept|checked|observed|saw|found|finished|completed|cleaned|dusted|fogged|broadcast|spot[- ]treated))\b)/i;
 
@@ -177,6 +177,22 @@ function matchSentenceServices(sentence, intentIndex, owned, seenKeys) {
   });
 }
 
+function applyEstimateWithdrawal(sentence, matched, seenKeys) {
+  if (!matched.length) return;
+  const named = new Set(SERVICE_MATCHERS.filter((svc) => svc.re.test(sentence)).map((svc) => svc.key));
+  if (!named.size) {
+    matched.length = 0;
+    seenKeys.clear();
+    return;
+  }
+  for (let i = matched.length - 1; i >= 0; i -= 1) {
+    if (named.has(matched[i].serviceKey)) {
+      seenKeys.delete(matched[i].serviceKey);
+      matched.splice(i, 1);
+    }
+  }
+}
+
 /**
  * Detects explicit spoken estimate/quote requests against the closed
  * SPOT_FLAG_CHOICES set, enforcing re-service exclusion, owned-service
@@ -192,7 +208,11 @@ function extractSpokenEstimateIntent(rawNote, { ownedServiceKeys = [], isReservi
 
   for (const rawSentence of text.split(SENTENCE_SPLIT_RE)) {
     const sentence = rawSentence.trim();
-    if (!sentence || ESTIMATE_NEGATION_RE.test(sentence)) continue;
+    if (!sentence) continue;
+    if (ESTIMATE_NEGATION_RE.test(sentence)) {
+      applyEstimateWithdrawal(sentence, matched, seenKeys);
+      continue;
+    }
     const intentMatch = ESTIMATE_INTENT_RE.exec(sentence);
     if (!intentMatch) continue;
     matched.push(...matchSentenceServices(sentence, intentMatch.index, owned, seenKeys));
