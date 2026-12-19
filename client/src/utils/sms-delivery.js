@@ -19,7 +19,9 @@ const STAFF_ACTION_CONFIRMATION_SMS_TYPES = new Set([
   "appointment_recurring_placement_confirmed",
   "service_cancellation_confirmation",
   "service_cancellation_scoped_confirmation",
+  "service_cancellation_end_of_term_confirmation",
   "estimate_sent",
+  "estimate_updated",
 ]);
 const STAFF_ACTION_CONFIRMATION_WINDOW_MS = 72 * 60 * 60 * 1000;
 

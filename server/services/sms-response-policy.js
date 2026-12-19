@@ -23,7 +23,9 @@ const STAFF_ACTION_CONFIRMATION_SMS_TYPES = Object.freeze([
   'appointment_recurring_placement_confirmed',
   'service_cancellation_confirmation',
   'service_cancellation_scoped_confirmation',
+  'service_cancellation_end_of_term_confirmation',
   'estimate_sent',
+  'estimate_updated',
 ]);
 
 const NON_ACTIONABLE_INBOUND_TYPES = Object.freeze([

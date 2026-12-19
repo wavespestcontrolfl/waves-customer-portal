@@ -6725,7 +6725,7 @@ async function applySeriesMoveEffects({ result, serviceId, newDate, newWindow, n
             });
           }, notice.messageType, 'appointment',
           require('../services/day-only-move-notice').withDayMeta(
-            { scheduled_service_id: serviceId, series_move_id: seriesMoveId, reasonText, staff_action_confirmation: STAFF_SERIES_SURFACES.has(markers.source_surface), ...notice.slotMeta }, dayState, notice.slotMeta.rendered_slot_ms,
+            { scheduled_service_id: serviceId, series_move_id: seriesMoveId, reasonText, staff_action_confirmation: STAFF_REPLY_CLEARING_SERIES_SURFACES.has(markers.source_surface), ...notice.slotMeta }, dayState, notice.slotMeta.rendered_slot_ms,
           ), {
             // Authenticated staff explicitly asked to notify the customer of
             // the series move — exempt from the 8AM-8PM send window like the
@@ -6826,6 +6826,7 @@ const RECONCILE_SURFACES = ['dispatch_board', 'edit_modal', 'sms_reply', 'custom
 // Surfaces whose series text is an authenticated staff action (quiet-hours
 // exempt); every customer-driven surface stays inside the send window.
 const STAFF_SERIES_SURFACES = new Set(['dispatch_board', 'edit_modal', 'quick_move', 'rain_out_batch']);
+const STAFF_REPLY_CLEARING_SERIES_SURFACES = new Set(['dispatch_board', 'edit_modal']);
 // Which series_moves rows a reconcile pass selects by surface and age. Default
 // (gate off): every reconcile surface older than `olderThanMs`, exactly as
 // before. `heldTexts` (GATE_SERIES_MOVE_TEXT_COALESCE) adds staff moves whose

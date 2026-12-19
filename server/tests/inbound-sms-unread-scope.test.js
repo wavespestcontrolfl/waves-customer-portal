@@ -59,7 +59,9 @@ test('customer counts bind account/internal scope and preserve response policy t
       'appointment_recurring_placement_confirmed',
       'service_cancellation_confirmation',
       'service_cancellation_scoped_confirmation',
+      'service_cancellation_end_of_term_confirmation',
       'estimate_sent',
+      'estimate_updated',
     ],
     ignoredInboundTypes: ['opt_out', 'opt_in', 'sms_reaction', 'help_request', 'reschedule_reply', 'mail_home_text_to_book', 'call_wide_net_slot_reply'],
   });
