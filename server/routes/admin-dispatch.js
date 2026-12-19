@@ -6688,8 +6688,7 @@ async function applySeriesMoveEffects({ result, serviceId, newDate, newWindow, n
         // count as a scheduling notice) never picks this series notice up,
         // and keeps enforcing the pre-move window after a customer-notified
         // series move (codex P1).
-        const notice = seriesNoticeIdentity({ result, newDate, startForText });
-        notice.slotMeta.staff_action_confirmation = STAFF_REPLY_CLEARING_SERIES_SURFACES.has(markers.source_surface);
+        const notice = seriesNoticeIdentity({ result, newDate, startForText }); notice.slotMeta.staff_action_confirmation = STAFF_REPLY_CLEARING_SERIES_SURFACES.has(markers.source_surface);
         // sendOutcome: the sender reports a DEFERRED send (send window,
         // provider hold) separately from a definitive non-send, and
         // providerAccepted once ANY recipient's handoff succeeded — read in
