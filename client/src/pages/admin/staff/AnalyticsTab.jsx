@@ -3,7 +3,7 @@ import useIsMobile from "../../../hooks/useIsMobile";
 import { etDateString } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import {
-  D, MONO, resolveLaborRate,
+  D, MONO, resolveLaborRate, tint,
   adminFetch, sCard, sBadge, sInput, fmt, errMessage, ymdOnly, thStyle, tdStyle, LoadFailedNotice,
 } from "./staffShared";
 
@@ -538,7 +538,7 @@ export function AnalyticsTab() {
                       {fmt(vsTarget)}
                     </td>{" "}
                     <td style={tdStyle}>
-                      <span style={sBadge(color + "22", color)}>
+                      <span style={sBadge(tint(color), color)}>
                         {vsTarget >= 0 ? "ABOVE BENCHMARK" : "BELOW BENCHMARK"}
                       </span>
                     </td>{" "}
@@ -740,9 +740,9 @@ function OvertimeTable({ data }) {
                   </td>{" "}
                   <td style={tdStyle}>
                     {otHrs > 5 ? (
-                      <span style={sBadge(D.red + "22", D.red)}>HIGH OT</span>
+                      <span style={sBadge(tint(D.red), D.red)}>HIGH OT</span>
                     ) : (
-                      <span style={sBadge(D.amber + "22", D.amber)}>OT</span>
+                      <span style={sBadge(tint(D.amber), D.amber)}>OT</span>
                     )}
                   </td>{" "}
                 </tr>

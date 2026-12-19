@@ -22,6 +22,8 @@ const NON_ACTIONABLE_INBOUND_TYPES = Object.freeze([
   // A new-home postcard text the portal answered itself with the home's link (routes/twilio-webhook.js, services/mail/
   // home-text-to-book.js): the automated reply is not a human answer, so the text must not sit in the needs-reply queue.
   'mail_home_text_to_book',
+  // Exact 1/2 reply consumed by Phase 2a wide-net slot booking (services/call-wide-net-slot-reply.js).
+  'call_wide_net_slot_reply',
 ]);
 
 function phoneIdentitySql(column) {

@@ -9,7 +9,7 @@ import { TECH_LINE_NUMBERS } from "../../../constants/techLines";
 import { etDateString, formatETDate } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import {
-  API_BASE, D, MONO,
+  API_BASE, D, MONO, tint,
   adminFetch, sCard, sBtn, sBadge, sInput, fmt, errMessage, ymdOnly,
   readStaffProfile, LoadFailedNotice,
 } from "./staffShared";
@@ -1611,7 +1611,7 @@ function OnboardingReadinessStrip({ tech, status, payrollAvailable, onOpenPayrol
             fontSize: 12,
             padding: "2px 6px",
             borderRadius: 4,
-            background: item.done ? `${D.green}18` : `${D.amber}18`,
+            background: item.done ? tint(D.green, 10) : tint(D.amber, 10),
             color: item.done ? D.green : D.amber,
             fontWeight: 500,
           }}
@@ -1760,7 +1760,7 @@ function TechStatusCell({ tech: t, status }) {
   const showCapabilities = Boolean(t.capability_summary && (t.field_dispatchable || t.employment_status === "prospective"));
   return (
     <td style={ROW_CELL_STYLE}>
-      <span style={sBadge(statusTone + "22", statusTone)}>{statusLabel}</span>
+      <span style={sBadge(tint(statusTone), statusTone)}>{statusLabel}</span>
       {t.employment_status === "active" && (
         <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
           {t.field_dispatchable ? "Field dispatchable" : "Office only"}
@@ -2629,11 +2629,11 @@ function EarningsModal({ tech, onClose, showToast }) {
             style={{
               marginTop: 12,
               padding: "8px 12px",
-              background: "#FEF3C7",
+              background: D.amberBg,
               border: `1px solid ${D.amber}`,
               borderRadius: 6,
               fontSize: 14,
-              color: "#78350F",
+              color: D.amberInk,
             }}
           >
             No pay rate configured — using fallback $

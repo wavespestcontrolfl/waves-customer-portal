@@ -171,6 +171,7 @@ maybeDescribe('monday review bell (live Postgres)', () => {
       drafts: async () => ({ count: 0, total: 0 }),
       visits: async () => ({ count: 1, priced: 80, oldestDate: '2026-10-01' }),
       parked: async () => ({ count: 0, entries: [] }),
+      humanHolds: async () => ({ count: 0, oldest: null }),
     };
     const empty = {
       alerts: async () => ({ kind: 'fell-off', count: 0, entries: [] }),
@@ -178,6 +179,7 @@ maybeDescribe('monday review bell (live Postgres)', () => {
       promises: async () => ({ count: 0 }),
       drafts: async () => ({ count: 0, total: 0 }), visits: async () => ({ count: 0, priced: 0 }),
       parked: async () => ({ count: 0, entries: [] }),
+      humanHolds: async () => ({ count: 0, oldest: null }),
     };
     const rowsFor = (key) => db('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [key]);
     const run = (loaders, now) => Review.runMondayReview({ now, loaders });

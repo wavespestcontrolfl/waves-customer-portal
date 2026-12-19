@@ -299,7 +299,7 @@ export default function TimeTrackingPage() {
       {tab === "payroll" && <PayrollSettings />}
       {tab === "pay-stubs" && <TechPayStubs stubs={payStubs} />}
       {tab === "scoreboard" && <Scoreboard />}
-      {tab === null && <p role="status" style={{ color: "#71717A" }}>{AVAILABILITY_WORDS[rawTab] || "Checking availability…"}</p>}
+      {tab === null && <p role="status" style={{ color: D.muted }}>{AVAILABILITY_WORDS[rawTab] || "Checking availability…"}</p>}
       <StaffToast toast={toast} />
     </div>
   );

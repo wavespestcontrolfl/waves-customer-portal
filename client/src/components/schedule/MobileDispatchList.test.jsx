@@ -887,3 +887,44 @@ it.each([
   expect(move).toHaveBeenCalledExactlyOnceWith(SERVICE);
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it('renders consistent icons across compact Next Visit buttons and uniform weight in route totals', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-07-15T14:00:00Z'));
+  try {
+    const svc = {
+      ...SERVICE,
+      scheduledDate: '2026-07-15',
+      technicianId: 'tech-1',
+      technicianName: 'Alex',
+      customerId: 'cust-1',
+      customerPhone: '941-555-0101',
+      status: 'confirmed',
+    };
+    const { container } = render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-07-15"
+        compactDay
+        inlineVisit={{ stop: svc, notes: [] }}
+        services={[svc]}
+        canAssign
+        onEdit={vi.fn()}
+        onReschedule={vi.fn()}
+        onEnRoute={vi.fn()}
+        onMessage={vi.fn()}
+        onOpenStopMenu={vi.fn()}
+      />,
+    );
+    const header = container.querySelector('header[data-route-totals="true"]');
+    expect(header).not.toBeNull();
+    expect(header.querySelector('strong')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' }).querySelector('svg')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Message Pat Sample' }).querySelector('svg')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Reschedule Pat Sample' }).querySelector('svg')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Review visit' }).querySelector('svg')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Tech En Route' }).querySelector('svg')).not.toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});

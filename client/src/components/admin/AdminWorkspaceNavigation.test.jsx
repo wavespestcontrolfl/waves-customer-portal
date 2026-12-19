@@ -8,9 +8,11 @@ import AdminWorkspaceNavigation from './AdminWorkspaceNavigation';
 import { AdminNavigationProvider } from '../../hooks/useAdminNavigation';
 import useRenderedTabBeacon from '../../hooks/useRenderedTabBeacon';
 import { markUsageSource } from '../../lib/adminUsage';
+import { preloadAdminRouteOnIntent } from '../../lib/adminRoutePreload';
 
 vi.mock('../NotificationBell', () => ({ default: () => null }));
 vi.mock('../../lib/adminUsage', () => ({ markUsageSource: vi.fn(), trackAdminPageView: vi.fn() }));
+vi.mock('../../lib/adminRoutePreload', () => ({ preloadAdminRouteOnIntent: vi.fn() }));
 
 function RenderedPage() {
   const location = useLocation();
@@ -167,5 +169,15 @@ describe('workspace navigation (5 flat groups)', () => {
     expect(growthBtn).toHaveAttribute('aria-expanded', 'false');
     expect(growthHeader).not.toHaveClass('admin-nav-group-open');
     expect(growthHeader).toHaveClass('admin-nav-group-active');
+  });
+
+  it('prefetches route chunks on pointer enter and keyboard focus', () => {
+    render(<Fixture />);
+    const customers = screen.getByRole('link', { name: 'Customers' });
+    fireEvent.pointerEnter(customers);
+    expect(preloadAdminRouteOnIntent).toHaveBeenCalledWith('/admin/customers');
+    const quotes = screen.getByRole('link', { name: 'Quotes' });
+    fireEvent.focus(quotes);
+    expect(preloadAdminRouteOnIntent).toHaveBeenCalledWith('/admin/pipeline?tab=leads');
   });
 });

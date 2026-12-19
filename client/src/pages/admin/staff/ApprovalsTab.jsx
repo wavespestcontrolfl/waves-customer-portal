@@ -339,7 +339,7 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
         <div
           style={{
             ...sCard,
-            background: "#FEF3C7",
+            background: D.amberBg,
             border: `1px solid ${D.amber}`,
             display: "flex",
             alignItems: "center",
@@ -348,7 +348,7 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
         >
           {" "}
           <span style={{ fontSize: 18 }}>{"\u26A0\uFE0F"}</span>{" "}
-          <div style={{ fontSize: 14, color: "#78350F" }}>
+          <div style={{ fontSize: 14, color: D.amberInk }}>
             {" "}
             <strong>{totalOT.toFixed(1)}h overtime</strong>across the team this
             week. Review before approving.
@@ -464,7 +464,7 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
                   {" "}
                   <span
                     style={sBadge(
-                      approved ? "#DCFCE7" : "#FEF3C7",
+                      approved ? D.greenBg : D.amberBg,
                       approved ? D.green : D.amber,
                     )}
                   >
@@ -476,7 +476,7 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
                   {!approved &&
                     (t.tech_signed_at ? (
                       <span
-                        style={sBadge("#DCFCE7", D.green)}
+                        style={sBadge(D.greenBg, D.green)}
                         title={
                           t.tech_signature
                             ? `Signed by ${t.tech_signature}`
@@ -491,7 +491,7 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
                       </span>
                     ))}
                   {t.auto_close_pending > 0 && (
-                    <span style={sBadge("#FEF3C7", D.amber)}>
+                    <span style={sBadge(D.amberBg, D.amber)}>
                       {t.auto_close_pending} automatic clock-out
                       {t.auto_close_pending === 1 ? "" : "s"} to review
                     </span>
@@ -588,7 +588,7 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
                         <thead>
                           {" "}
                           <tr
-                            style={{ background: "#F1F5F9", textAlign: "left" }}
+                            style={{ background: D.subtle, textAlign: "left" }}
                           >
                             {" "}
                             <th style={{ padding: 8 }}>Date</th>{" "}
@@ -625,7 +625,7 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
                                   {d.no_lunch && (
                                     <span
                                       style={{
-                                        ...sBadge("#F1F5F9", D.text),
+                                        ...sBadge(D.subtle, D.text),
                                         marginLeft: unpaidMinutesOf(d) > 0 ? 6 : 0,
                                       }}
                                     >
@@ -651,7 +651,7 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
                               </td>{" "}
                               <td style={{ padding: 8 }}>
                                 {" "}
-                                <span style={sBadge("#F1F5F9", D.text)}>
+                                <span style={sBadge(D.subtle, D.text)}>
                                   {d.status || "pending"}
                                 </span>{" "}
                               </td>{" "}
@@ -696,7 +696,7 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
                                 style={{
                                   fontSize: 14,
                                   padding: 8,
-                                  background: "#FEF3C7",
+                                  background: D.amberBg,
                                   borderRadius: 6,
                                   marginBottom: 4,
                                   display: "flex",
@@ -748,7 +748,7 @@ export function ApprovalsTab({ showToast, weekStartParam = null }) {
                                 style={{
                                   fontSize: 14,
                                   padding: 8,
-                                  background: "#FEF2F2",
+                                  background: D.redBg,
                                   borderRadius: 6,
                                   marginBottom: 4,
                                 }}
@@ -825,7 +825,7 @@ function Stat({ label, value, warn }) {
       <div
         style={{
           fontSize: 14,
-          color: "#64748B",
+          color: D.muted,
           textTransform: "uppercase",
           letterSpacing: 0.5,
         }}
@@ -837,7 +837,7 @@ function Stat({ label, value, warn }) {
           fontSize: 14,
           fontWeight: 700,
           fontFamily: "'JetBrains Mono', monospace",
-          color: warn ? "#F0A500" : "#0F172A",
+          color: warn ? D.amber : D.heading,
         }}
       >
         {value}

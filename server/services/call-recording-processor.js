@@ -28028,6 +28028,7 @@ CallRecordingProcessor.transcribeWithOpenAI = transcribeWithOpenAI;
 CallRecordingProcessor.transcriptionKeywords = transcriptionKeywords;
 CallRecordingProcessor.mergeTranscriptionKeywords = mergeTranscriptionKeywords;
 CallRecordingProcessor.isImplausibleTranscript = isImplausibleTranscript;
+CallRecordingProcessor.applyRecurringIntentDefault = applyRecurringIntentDefault;
 CallRecordingProcessor.quarantineCardRecording = quarantineCardRecording;
 CallRecordingProcessor.scrubStructuredTranscript = scrubStructuredTranscript;
 CallRecordingProcessor.transcriptionMetadataWrite = transcriptionMetadataWrite;
