@@ -327,7 +327,8 @@ html.admin-app pre *,
    once --keyboard-inset reaches a keyboard-sized value), slide the fixed
    mobile tab bar off-screen. Left in place it rides up on --keyboard-inset
    and sits on top of the keyboard, covering the field being typed in. */
-html[data-keyboard-open] .admin-mobile-tabbar {
+html[data-keyboard-open] .admin-mobile-tabbar,
+html[data-keyboard-open] .admin-sticky-action-bar {
   transform: translateY(150%);
   visibility: hidden; /* also drops it from the tab order and the AT tree */
   pointer-events: none;

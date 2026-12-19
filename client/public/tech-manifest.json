@@ -1,8 +1,8 @@
 {
-  "name": "Waves Tech",
-  "short_name": "Waves Tech",
+  "name": "Waves Admin",
+  "short_name": "Waves Admin",
   "id": "/tech/",
-  "description": "Waves Pest Control field portal \u2014 route, protocols, on-site estimating.",
+  "description": "Waves Pest Control admin and field workspace \u2014 route, protocols, on-site estimating.",
   "start_url": "/admin/today",
   "scope": "/",
   "display": "standalone",

@@ -38,10 +38,10 @@ import {
   UiSurface,
   ActionFeedback,
 } from "../../components/ui";
+import { CompactStatSummary, CompactStatItem } from "../../components/admin/CompactStatSummary";
 import {
   Users,
   Zap,
-  Calendar,
   FileText,
   TrendingUp,
   Upload,
@@ -142,27 +142,6 @@ const NEWSLETTER_TAB_GROUPS = [
     tabs: ["subscribers"],
   },
 ];
-function StatTile({ icon: Icon, label, value, sub }) {
-  return (
-    <Card>
-      {" "}
-      <CardBody>
-        {" "}
-        <div className="flex items-center gap-2 mb-2 text-ink-secondary">
-          {" "}
-          <Icon size={14} strokeWidth={1.75} aria-hidden />{" "}
-          <span className="u-label">{label}</span>{" "}
-        </div>{" "}
-        <div className="u-nums font-medium text-ink-primary text-[24px]">
-          {value}
-        </div>
-        {sub && (
-          <div className="text-ui-body text-ink-tertiary mt-1">{sub}</div>
-        )}
-      </CardBody>{" "}
-    </Card>
-  );
-}
 function SectionHeader({ title, hint, action }) {
   return (
     <div className="flex items-start justify-between gap-3 mb-3">
@@ -500,18 +479,16 @@ function DashboardView({
   return (
     <div>
       {/* Stats strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+      <CompactStatSummary columns={3} className="mb-6">
         {" "}
-        <StatTile
-          icon={Users}
+        <CompactStatItem
           label="Subscribers"
           value={
             stats.subscribers != null ? stats.subscribers.toLocaleString() : "—"
           }
           sub="active list"
         />{" "}
-        <StatTile
-          icon={TrendingUp}
+        <CompactStatItem
           label="Last open rate"
           value={
             stats.lastOpenRate != null
@@ -520,13 +497,12 @@ function DashboardView({
           }
           sub="most recent send"
         />{" "}
-        <StatTile
-          icon={Calendar}
+        <CompactStatItem
           label="Scheduled"
           value={stats.scheduledCount != null ? stats.scheduledCount : "—"}
           sub="queued sends"
         />{" "}
-      </div>
+      </CompactStatSummary>
       {/* Quick actions */}
       <div className="mb-6">
         {" "}

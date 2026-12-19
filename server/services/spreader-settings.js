@@ -55,6 +55,7 @@ function bagWeightForProduct(productName, fallbackLb = 50) {
       if (key.includes(norm(match)) && Number(lb) > 0) return Number(lb);
     }
   }
+  if (fallbackLb === null) return null;
   return Number(fallbackLb) > 0 ? Number(fallbackLb) : 50;
 }
 

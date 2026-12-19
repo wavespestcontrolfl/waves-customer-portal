@@ -100,6 +100,36 @@ const EMPTY_TURF_PROFILE = {
   active: true,
 };
 
+// Non-blocking framing helper rendered directly on the photo capture step.
+// Keeps the 1-line angle/distance cue visible without gating the screen behind
+// a first-run modal (owner 2026-12-19).
+function CapturePhotoTips({ open, onToggle }) {
+  return (
+    <div className="mb-3 rounded-md border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-ui-body text-ink-secondary">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>45° angle, 6–8 ft of turf, avoid shadows and feet.</span>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          aria-expanded={open}
+          onClick={onToggle}
+          className="min-h-11 shrink-0"
+        >
+          {open ? "Hide tips" : "Photo tips"}
+        </Button>
+      </div>
+      {open && (
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-ui-body text-ink-secondary">
+          <li>Stand upright, point camera at the turf at roughly 45°, capture a 6–8 ft area of lawn.</li>
+          <li>Avoid shadows and feet in frame.</li>
+          <li>Take 1–3 photos per visit: front yard, side yard, trouble spots.</li>
+        </ul>
+      )}
+    </div>
+  );
+}
+
 // `embedded` — rendered as the "Field Assessment" tab inside
 // AssessmentsHubPage: the hub owns the AdminCommandHeader, so skip ours and
 // render the Back action as an inline button instead.
@@ -145,9 +175,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
   const [confirming, setConfirming] = useState(false);
   const [assessmentConfirmed, setAssessmentConfirmed] = useState(false);
   const [history, setHistory] = useState([]);
-  const [showGuide, setShowGuide] = useState(
-    () => !localStorage.getItem("lawn_guide_seen"),
-  );
+  const [showPhotoTips, setShowPhotoTips] = useState(false);
   const fileRef = useRef(null);
   // Every step change takes a new view number. A history, profile or analysis
   // response for an earlier view (another customer, or a view the operator
@@ -493,44 +521,8 @@ export default function LawnAssessmentPanel({ embedded = false }) {
     setPhotos([]);
     setResult(null);
     setAssessmentConfirmed(false);
+    setShowPhotoTips(false);
   };
-
-  // First-use guide
-  if (showGuide) {
-    return (
-      <UiSurface
-        density="comfortable"
-        className="mx-auto max-w-[1200px] text-ui-body"
-      >
-        {!embedded && (
-          <AdminCommandHeader title="Lawn assessment" icon={Leaf} />
-        )}
-        <Card className="mx-auto max-w-[420px] p-6 text-center">
-          <h2 className="mb-2 text-18 font-medium text-zinc-900">
-            Lawn Assessment Guide
-          </h2>
-          <div className="mb-5 space-y-2 text-ui-body text-ink-secondary">
-            <p>
-              Stand upright, point camera at the turf at roughly 45°, capture a
-              6–8 ft area of lawn.
-            </p>
-            <p>Avoid shadows and feet in frame.</p>
-            <p>
-              Take 1-3 photos per visit: front yard, side yard, trouble spots.
-            </p>
-          </div>
-          <Button
-            onClick={() => {
-              setShowGuide(false);
-              localStorage.setItem("lawn_guide_seen", "1");
-            }}
-          >
-            Got It — Let&apos;s Go
-          </Button>
-        </Card>
-      </UiSurface>
-    );
-  }
 
   return (
     <UiSurface
@@ -670,6 +662,10 @@ export default function LawnAssessmentPanel({ embedded = false }) {
               {selectedCustomer.address}
             </div>{" "}
           </Card>
+          <CapturePhotoTips
+            open={showPhotoTips}
+            onToggle={() => setShowPhotoTips((v) => !v)}
+          />
           {/* Photo grid */}
           <div className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {photos.map((p, i) => (

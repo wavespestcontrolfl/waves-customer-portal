@@ -27,6 +27,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Banknote } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { CompactStatSummary, CompactStatItem } from "../../components/admin/CompactStatSummary";
 import {
   Button, Badge, Card, CardHeader, CardTitle, CardBody,
   Table, THead, TBody, TR, TH, TD, Select, Textarea,
@@ -104,15 +105,7 @@ async function adminFetch(path, options = {}) {
 }
 
 function StatCard({ label, value, sub, alert }) {
-  return (
-    <Card>
-      <CardBody>
-        <div className="text-ui-label font-medium text-ink-secondary">{label}</div>
-        <div className={cn("text-22 sm:text-28 font-medium mt-1 u-nums break-words", alert ? "text-alert-fg" : "text-zinc-900")}>{value == null ? "—" : formatMoney(value)}</div>
-        {sub != null && <div className="text-ui-caption text-ink-secondary mt-1">{sub}</div>}
-      </CardBody>
-    </Card>
-  );
+  return <CompactStatItem label={label} value={value == null ? "—" : formatMoney(value)} sub={sub} alert={alert} />;
 }
 
 // Status-only completions (no service_records row) can't be billed here —
@@ -372,12 +365,12 @@ function AgingSection({ feedbackEnabled, loading, error, onRetry, aging }) {
   );
   else body = (
     <>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+      <CompactStatSummary columns={4} className="mb-5">
         <StatCard label="Current" value={buckets.current} />
         <StatCard label="1–30 days" value={buckets.days_30} />
         <StatCard label="31–60 days" value={buckets.days_60} />
         <StatCard label="61–90+ days" value={buckets.days_90_plus} alert={buckets.days_90_plus > 0} />
-      </div>
+      </CompactStatSummary>
       {aging?.top_balances?.length ? (
         <Table layout="records">
           <THead><TR><TH>Customer</TH><TH>Status</TH><TH>Due</TH><TH align="right">Amount</TH></TR></THead>
@@ -709,12 +702,12 @@ export default function BillingRecoveryPage() {
       {actionError && <ActionFeedback error className="mb-5">{actionError}</ActionFeedback>}
       {feedbackEnabled && actionNotice && <ActionFeedback className="mb-5">{actionNotice}</ActionFeedback>}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+      <CompactStatSummary columns={4} className="mb-6">
         <StatCard label="Uninvoiced (leak)" value={summary?.leak_dollars} sub={`${summary?.leak_visits ?? "—"} visits · ${summary?.leak_customers ?? "—"} customers`} />
         <StatCard label="Needs review" value={summary?.review_dollars} sub={`${summary?.review_visits ?? "—"} recurring visits`} />
         <StatCard label="AR outstanding" value={visibleAging?.total_outstanding} sub={`${visibleAging?.invoice_count ?? "—"} invoices`} />
         <StatCard label="AR overdue" value={visibleAging?.total_overdue} alert={visibleAging?.total_overdue > 0} />
-      </div>
+      </CompactStatSummary>
 
       {!feedbackEnabled && loading ? (
         <div role="status" className="text-ui-body text-ink-secondary min-h-[240px] py-10 text-center">Loading…</div>

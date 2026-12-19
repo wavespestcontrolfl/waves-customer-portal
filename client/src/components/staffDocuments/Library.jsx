@@ -7,6 +7,51 @@ import PolicyValuesEditor from './PolicyValuesEditor';
 import { box, row, D, inputStyle, buttonStyle, primaryStyle, Field, request, reviewLabel } from './common';
 
 const emptyDraft = () => ({ key: '', kind: 'procedure', access: 'staff', source: { title: '', body: '## Purpose {#purpose}\nWrite the procedure here.', metadata: { owner_role: null, review_on: null, citations: [], fields: [] } } });
+const compactBox = { ...box, padding: '14px 16px' };
+const compactFieldStyle = { display: 'grid', gap: 4, fontSize: 14, minWidth: 0 };
+
+function DocumentFilters({ search, onSearch, kind, onKind, at, onAt, canManage }) {
+  const [showHistory, setShowHistory] = useState(false);
+  return (
+    <div style={{ ...compactBox, display: 'grid', gap: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: 10 }}>
+        <label style={compactFieldStyle}>
+          <span style={{ fontWeight: 600, color: D.accent }}>Search documents</span>
+          <input type="search" style={inputStyle} value={search} onChange={e => onSearch(e.target.value)} placeholder="PTO, vehicle release, complaints…" />
+        </label>
+        <label style={compactFieldStyle}>
+          <span style={{ fontWeight: 600, color: D.accent }}>Document type</span>
+          <select style={inputStyle} value={kind} onChange={e => onKind(e.target.value)}>
+            <option value="all">All types</option>
+            <option value="policy">Policies</option>
+            <option value="procedure">Procedures / SOPs</option>
+            <option value="form">Forms / records</option>
+          </select>
+        </label>
+      </div>
+      {canManage && (
+        <div style={{ display: 'grid', gap: 8 }}>
+          <div style={{ ...row, justifyContent: 'space-between' }}>
+            <button type="button" style={{ ...buttonStyle, padding: '6px 12px', minHeight: 40, fontSize: 14 }} aria-expanded={showHistory} onClick={() => setShowHistory(v => !v)}>
+              {showHistory ? 'Hide history filter' : at ? 'History filter (active)' : 'History filter'}
+            </button>
+            {at && (
+              <button type="button" style={{ ...buttonStyle, padding: '6px 12px', minHeight: 40, fontSize: 14 }} onClick={() => onAt('')}>
+                Clear date
+              </button>
+            )}
+          </div>
+          {showHistory && (
+            <label style={compactFieldStyle}>
+              <span style={{ fontWeight: 600, color: D.accent }}>In force at (Eastern, optional)</span>
+              <input type="datetime-local" style={inputStyle} value={at} onChange={e => onAt(e.target.value)} />
+            </label>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function StaffDocumentLibrary({ manage = false }) {
   const [params, setParams] = useSearchParams();
@@ -72,25 +117,19 @@ export default function StaffDocumentLibrary({ manage = false }) {
     setEditing({ id: detail.document.id, base_version_id: latest.id, kind: detail.document.staff_kind,
       source: { title: detail.version.title, body: detail.version.body, metadata: detail.version.staff_metadata } });
   }
-  return <div style={{ color: D.text, fontSize: 14, fontFamily: 'Inter, sans-serif', lineHeight: 1.6, display: 'grid', gap: 18, minWidth: 0 }} data-testid="staff-document-library">
-    <section style={{ ...box, borderLeft: `4px solid ${D.blue}` }}>
-      <div style={{ ...row, justifyContent: 'space-between' }}><div><h2 style={{ fontSize: 24, margin: 0, color: D.accent }}>Controlled documents</h2><p style={{ marginBottom: 0, color: D.muted }}>Waves Pest Control policies, working procedures and signed agreements.</p></div>{canManage && <div style={row}><button style={buttonStyle} onClick={() => { setPolicyEditor(true); setEditing(null); setMessage(''); }}>Shared policy values</button><button style={primaryStyle} onClick={() => { setEditing(emptyDraft()); setPolicyEditor(false); setMessage(''); }}>New document</button></div>}</div>
+  return <div style={{ color: D.text, fontSize: 14, fontFamily: 'Inter, sans-serif', lineHeight: 1.6, display: 'grid', gap: 12, minWidth: 0 }} data-testid="staff-document-library">
+    <section style={{ ...compactBox, borderLeft: `4px solid ${D.blue}` }}>
+      <div style={{ ...row, justifyContent: 'space-between' }}><h2 style={{ fontSize: 20, margin: 0, color: D.accent }}>Staff documents</h2>{canManage && <div style={row}><button style={buttonStyle} onClick={() => { setPolicyEditor(true); setEditing(null); setMessage(''); }}>Shared policy values</button><button style={primaryStyle} onClick={() => { setEditing(emptyDraft()); setPolicyEditor(false); setMessage(''); }}>New document</button></div>}</div>
       {message && <p role="status" style={{ padding: '10px 12px', background: D.successBg, border: `1px solid ${D.successBorder}`, color: D.successText, borderRadius: 6 }}>{message}</p>}{Object.entries(errors).filter(([, errText]) => errText).map(([scope, errText]) => <div key={scope} style={{ ...row, marginTop: 8, padding: '10px 12px', background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', borderRadius: 6 }}><p role="alert" style={{ margin: 0, flex: 1 }}>{errText}</p><button type="button" style={buttonStyle} onClick={() => { setRequestError(scope, ''); if (scope === 'profile') setProfileReload(v => v + 1); else if (scope === 'starters') setStartersReload(v => v + 1); else setReload(v => v + 1); }}>Retry</button></div>)}
       {canManage && <Field label="Start from a reviewed draft"><select style={{ ...inputStyle, marginTop: 8 }} value="" onChange={e => { const starter = starters.find(item => item.key === e.target.value); if (starter) { setEditing(structuredClone(starter)); setPolicyEditor(false); setMessage(''); } }}><option value="">Choose a draft…</option>{starters.map(starter => <option key={starter.key} value={starter.key}>{starter.source.title}</option>)}</select></Field>}
     </section>
     {editing ? <DocumentEditor key={`${editing.id || editing.key}-${editing.base_version_id || 'new'}`} initial={editing} onClose={() => setEditing(null)} onSaved={(id, version) => { select(id, version); saved('Draft revision saved.'); }} /> : policyEditor ? <PolicyValuesEditor onClose={() => setPolicyEditor(false)} onSaved={text => { setPolicyEditor(false); saved(text); }} /> : <>
       {selected ? <>
-        <div style={{ width: 'min(100%, 816px)', margin: '0 auto' }}>
-          <button style={{ ...buttonStyle, justifySelf: 'start' }} onClick={() => select(null)}>← All controlled documents</button>
-        </div>
+        <div style={{ width: 'min(100%, 816px)', margin: '0 auto' }}><button style={{ ...buttonStyle, justifySelf: 'start' }} onClick={() => select(null)}>← All staff documents</button></div>
         {errors.detail || errors.profile ? null : !detail || !profile ? <p>Loading document…</p> : <DocumentReader key={detail.version.id} detail={detail} people={profile.people} selfId={profile.self_id} manage={canManage} onVersion={id => select(selected, id)} onEdit={editCurrent} onSaved={saved} />}
       </> : <>
         <OnboardingStatus enabled={canManage} key={reload} />
-        <div style={{ ...box, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 230px), 1fr))', gap: 16 }}>
-          <Field label="Search document wording"><input type="search" style={inputStyle} value={search} onChange={e => setSearch(e.target.value)} placeholder="PTO, vehicle release, complaints…" /></Field>
-          <Field label="Document type"><select style={inputStyle} value={kind} onChange={e => setKind(e.target.value)}><option value="all">All types</option><option value="policy">Policies</option><option value="procedure">Procedures / SOPs</option><option value="form">Forms / records</option></select></Field>
-          <Field label="In force at (Eastern, optional)"><input type="datetime-local" style={inputStyle} value={at} onChange={e => setAt(e.target.value)} /></Field>
-        </div>
+        <DocumentFilters search={search} onSearch={setSearch} kind={kind} onKind={setKind} at={at} onAt={setAt} canManage={canManage} />
         {errors.list ? null : !items ? <p>Loading documents…</p> : <div style={{ display: 'grid', gap: 12 }}>
           {!items.filter(item => kind === 'all' || item.staff_kind === kind).length && <p style={box}>{canManage ? 'No matching documents. Start a reviewed draft or create a document above.' : 'No issued documents are available for this view.'}</p>}
           {items.filter(item => kind === 'all' || item.staff_kind === kind).map(item => <button key={item.id} style={{ ...box, borderLeft: `4px solid ${item.issued ? D.accent : D.gold}`, cursor: 'pointer', textAlign: 'left', width: '100%', color: D.text, fontSize: 14 }} onClick={() => select(item.id, item.version_id)}><div style={{ ...row, justifyContent: 'space-between' }}><strong style={{ fontSize: 18, color: D.accent }}>{item.title}</strong><span style={{ textTransform: 'capitalize', fontWeight: 600, color: item.issued ? D.accent : '#92400E', background: item.issued ? D.bg : D.warm, padding: '3px 10px', borderRadius: 999, border: `1px solid ${item.issued ? D.border : D.gold}` }}>{item.staff_kind} · v{item.version_number} · {item.issued ? 'Issued' : 'Draft'}{item.staff_access === 'admin' ? ' · Admin only' : ''}{item.onboarding_required ? ' · Required at onboarding' : ''}</span></div><div style={{ marginTop: 8, color: D.muted }}>Owner role: {item.owner_role || 'Unassigned'} · Review: {reviewLabel(item.review_on)}</div></button>)}
