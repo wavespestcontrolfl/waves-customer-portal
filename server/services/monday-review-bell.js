@@ -424,7 +424,16 @@ async function loadHumanHolds({ database = db, now = new Date() } = {}) {
   ].filter(Boolean).sort((a, b) => a.ts - b.ts);
   const oldest = candidates.length ? (({ ts: _ts, link: _link, ...rest }) => rest)(candidates[0]) : null;
   const link = candidates[0]?.link || '/admin/communications#tab=triage';
-  return { count: triageHolds.length + unpinnedVisits.length, oldest, link, unread };
+  return { count: triageHolds.length + unpinnedVisits.length, oldest, link, unread, hasTriageHolds: triageHolds.length > 0 };
+}
+
+function humanHoldsPagesText(humanHolds, link) {
+  const triagePath = '/admin/communications#tab=triage';
+  const hasTriage = Boolean(humanHolds.hasTriageHolds) || (humanHolds.oldest && humanHolds.oldest.kind !== 'unpinned_booked_visit');
+  if (hasTriage && link !== triagePath) {
+    return `Pages: ${link} (oldest) and ${triagePath} (resolve triage)`;
+  }
+  return `Page: ${link}`;
 }
 
 function humanHoldsList(humanHolds) {
@@ -438,11 +447,12 @@ function humanHoldsList(humanHolds) {
   const oldestText = o ? ` ${oldestHeading}: ${o.label}${meta ? ` (${meta})` : ''}.` : '';
   const partialNote = partial ? ' (partial read — one hold source could not be checked)' : '';
   const link = humanHolds.link || '/admin/communications#tab=triage';
+  const pagesText = humanHoldsPagesText(humanHolds, link);
   return [{
     key: 'humanHolds',
     count: humanHolds.count,
     phrase,
-    detail: `Permanent human holds waiting (complaints, cancellations, commercial quotes, unpinned 72h stops): ${countLabel}${partialNote}.${oldestText} Page: ${link}`,
+    detail: `Permanent human holds waiting (complaints, cancellations, commercial quotes, unpinned 72h stops): ${countLabel}${partialNote}.${oldestText} ${pagesText}`,
     link,
   }];
 }

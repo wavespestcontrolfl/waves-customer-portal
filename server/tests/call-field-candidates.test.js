@@ -517,7 +517,7 @@ describe('expireStaleCandidates (owner 2026-12-19)', () => {
         source: 'gemini_v2',
         status: 'pending',
         evidence_quote: 'same quote',
-        confidence: null,
+        confidence: '0.9',
         created_at: oldTs,
         updated_at: oldTs,
       }],
@@ -533,7 +533,7 @@ describe('expireStaleCandidates (owner 2026-12-19)', () => {
           caller: { name_full: null, first_name: null, email: null, phone_e164: null },
           property: { service_address: null },
           service_request: { primary_service_category: null },
-          confidence: {},
+          confidence: { caller_identity: 0.9 },
           evidence: [{ field_path: '/caller/last_name', quote: 'same quote', speaker: 'caller' }],
         }),
       });

@@ -165,6 +165,7 @@ describe('one alert for a busy week', () => {
         oldest: { kind: 'prior_complaint_unresolved', label: 'Complaint or safety hold', who: 'Jordan L.', date: 'Oct 31' },
         link: '/admin/communications#tab=calls&call=call-cmp-1',
         unread: false,
+        hasTriageHolds: true,
       });
 
       const out = await review.runMondayReview({
@@ -175,6 +176,7 @@ describe('one alert for a busy week', () => {
       const [, , body, opts] = notifyAdmin.mock.calls[0];
       expect(body).toBe('Waiting for you: 3 human holds.');
       expect(opts.detail).toContain('Oldest unhandled hold: Complaint or safety hold (Oct 31, Jordan L.).');
+      expect(opts.detail).toContain('Pages: /admin/communications#tab=calls&call=call-cmp-1 (oldest) and /admin/communications#tab=triage (resolve triage)');
       expect(opts.detail).not.toContain('#4829');
       expect(opts.link).toBe('/admin/communications#tab=calls&call=call-cmp-1');
 
