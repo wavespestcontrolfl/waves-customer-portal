@@ -302,7 +302,12 @@ function splitStrandedSeriesGroup(group, todayEt, plan) {
     if (idx === winnerIdx) {
       plan.toSendIds.push(item.id);
     } else {
-      siblings.push(item.id);
+      siblings.push({
+        id: item.id,
+        remId: item.rem_id || null,
+        appointmentTime: item.rem_appointment_time || null,
+        updatedAt: item.rem_updated_at || null,
+      });
       plan.toStampOnlyIds.push(item.id);
     }
   });
@@ -341,6 +346,7 @@ async function dedupeStrandedSeriesConfirmations(conn, strandedIds, now = new Da
     .whereIn('ss.id', uniqueIds)
     .select(
       'ss.id', 'ss.recurring_parent_id', 'ss.is_recurring', 'ss.scheduled_date', 'ss.status',
+      'ar.id as rem_id', 'ar.appointment_time as rem_appointment_time',
       'ar.move_hold_until', 'ar.created_at as rem_created_at', 'ar.updated_at as rem_updated_at',
     );
   const byId = new Map(rows.map((r) => [String(r.id), r]));
@@ -363,13 +369,20 @@ async function dedupeStrandedSeriesConfirmations(conn, strandedIds, now = new Da
   return plan;
 }
 
-async function stampSuppressedSiblings(conn, ids, now, logger) {
-  if (!ids.length) return;
-  await conn('appointment_reminders')
-    .whereIn('scheduled_service_id', ids)
-    .where({ cancelled: false, confirmation_sent: false })
-    .update({ confirmation_sent: true, confirmation_sent_at: now, updated_at: now });
-  logger.info(`[appt-remind] Suppressed ${ids.length} sibling recurring confirmation(s) during recovery`);
+async function stampSuppressedSiblings(conn, siblings, now, logger) {
+  if (!siblings.length) return;
+  let suppressed = 0;
+  for (const sib of siblings) {
+    let q = conn('appointment_reminders')
+      .where({ scheduled_service_id: sib.id, cancelled: false, confirmation_sent: false })
+      .whereNull('move_hold_until');
+    if (sib.remId) q = q.where({ id: sib.remId });
+    if (sib.appointmentTime) q = q.where({ appointment_time: sib.appointmentTime });
+    if (sib.updatedAt) q = q.where({ updated_at: sib.updatedAt });
+    const count = await q.update({ confirmation_sent: true, confirmation_sent_at: now, updated_at: now });
+    suppressed += Number(count || 0);
+  }
+  if (suppressed > 0) logger.info(`[appt-remind] Suppressed ${suppressed} sibling recurring confirmation(s) during recovery`);
 }
 
 async function recoverStrandedConfirmations(conn, strandedIds, now, sendConfirmationFn, logger) {

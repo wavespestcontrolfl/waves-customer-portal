@@ -76,17 +76,18 @@ function makeSeriesConn(scheduledRows, { stampedBatches = [], visitMembers = [],
       return chain;
     }
     if (clean === 'appointment_reminders') {
-      return {
-        where: () => ({ first: async () => (reminderServiceType ? { service_type: reminderServiceType } : null) }),
-        whereIn: (_col, ids) => ({
-          where: () => ({
-            update: async (patch) => {
-              stampedBatches.push({ ids, patch });
-              return ids.length;
-            },
-          }),
-        }),
+      const filters = {};
+      let moveHoldNull = false;
+      const chain = {
+        where: (cond) => { Object.assign(filters, cond); return chain; },
+        whereNull: (col) => { if (col === 'move_hold_until') moveHoldNull = true; return chain; },
+        first: async () => (reminderServiceType ? { service_type: reminderServiceType } : null),
+        update: async (patch) => {
+          stampedBatches.push({ filters: { ...filters }, moveHoldNull, patch });
+          return 1;
+        },
       };
+      return chain;
     }
     return { where: () => ({ first: async () => null }) };
   };
@@ -208,9 +209,9 @@ describe('save-sms-preview & GATE_SAVE_TIME_PROMISE_GUARD', () => {
   test('dedupeStrandedSeriesConfirmations suppresses sibling bursts ONLY after winner actually delivers (never suppresses single stranded parent)', async () => {
     process.env.GATE_SAVE_TIME_PROMISE_GUARD = 'true';
     const rows = [
-      { id: 'svc-dec', is_recurring: true, recurring_parent_id: null, scheduled_date: '2026-12-08' },
-      { id: 'svc-mar', is_recurring: true, recurring_parent_id: 'svc-dec', scheduled_date: '2027-03-09' },
-      { id: 'svc-jun', is_recurring: true, recurring_parent_id: 'svc-dec', scheduled_date: '2027-06-08' },
+      { id: 'svc-dec', is_recurring: true, recurring_parent_id: null, scheduled_date: '2026-12-08', rem_id: 'rem-dec', rem_appointment_time: '2026-12-08T14:00:00Z', rem_updated_at: '2026-12-01T20:00:00Z' },
+      { id: 'svc-mar', is_recurring: true, recurring_parent_id: 'svc-dec', scheduled_date: '2027-03-09', rem_id: 'rem-mar', rem_appointment_time: '2027-03-09T14:00:00Z', rem_updated_at: '2026-12-01T20:00:00Z' },
+      { id: 'svc-jun', is_recurring: true, recurring_parent_id: 'svc-dec', scheduled_date: '2027-06-08', rem_id: 'rem-jun', rem_appointment_time: '2027-06-08T14:00:00Z', rem_updated_at: '2026-12-01T20:00:00Z' },
       { id: 'svc-one', is_recurring: false, recurring_parent_id: null, scheduled_date: '2026-12-12' },
     ];
     const now = new Date('2026-12-01T21:45:00Z');
@@ -228,13 +229,16 @@ describe('save-sms-preview & GATE_SAVE_TIME_PROMISE_GUARD', () => {
     expect(quietSend).toHaveBeenCalledTimes(2);
     expect(quietStamps).toEqual([]);
 
-    // 3. Daytime delivery succeeds (sendConfirmationFn returns true) -> batch siblings ARE suppressed
+    // 3. Daytime delivery succeeds (sendConfirmationFn returns true) -> batch siblings ARE suppressed with version fences
     const sentStamps = [];
     const realSend = jest.fn(async () => true);
     await recoverStrandedConfirmations(makeSeriesConn(rows, { stampedBatches: sentStamps }), ['svc-mar', 'svc-dec', 'svc-jun', 'svc-one'], now, realSend, logger);
     expect(realSend).toHaveBeenCalledTimes(2);
-    expect(sentStamps).toHaveLength(1);
-    expect(sentStamps[0].ids).toEqual(['svc-mar', 'svc-jun']);
+    expect(sentStamps).toHaveLength(2);
+    expect(sentStamps.map((s) => s.filters.scheduled_service_id)).toEqual(['svc-mar', 'svc-jun']);
+    expect(sentStamps[0].moveHoldNull).toBe(true);
+    expect(sentStamps[0].filters.id).toBe('rem-mar');
+    expect(sentStamps[0].filters.updated_at).toBe('2026-12-01T20:00:00Z');
 
     // 3b. Independently re-armed reschedule notices (move_hold_until or updated_at > created_at + 5s) are NEVER suppressed
     const reschedRows = [
