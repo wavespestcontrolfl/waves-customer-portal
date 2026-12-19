@@ -77,22 +77,12 @@ const V13_COUNT_CAPS = Object.freeze([
   },
   {
     name: 'Certainty Turf Herbicide',
-    aliases: Object.freeze(['Atticus Sertay']),
     cap: 2,
     yearWindow: 'rolling365', // label says per year; counted over 365 days by Waves rule
-    description: `Certainty Turf Herbicide / Atticus Sertay: max 2 applications per lawn per year under the v13 lawn program (${LABEL}).`,
-    // Certainty (EPA 59639-226) and Atticus Sertay (EPA 91234-120) share sulfosulfuron 75% WDG: max 1.25 oz/ac per pass (0.0286 oz/1k floored),
-    // max 2.5 oz/ac/yr (0.0573 oz/1k/yr floored), and 28+ days (4 weeks) between applications.
+    description: `Certainty Turf Herbicide: max 2 applications per lawn per year under the v13 lawn program (${LABEL}).`,
+    // Certainty label: "A sequential application of 1.25 ounces per acre may be made 4 or more weeks after the initial treatment."
     minIntervalDays: 28,
-    intervalDescription: `Certainty Turf Herbicide / Atticus Sertay: at least 28 days (4 or more weeks) between applications on a lawn under the v13 lawn program (EPA 59639-226 / 91234-120; ${FINAL_PASS}).`,
-    annualAmount: {
-      cap: 0.0573,
-      unit: 'oz/1000sf/year',
-      fallbackRate: 0.0286,
-      yearWindow: 'rolling365',
-      sharedEpaRegNumbers: Object.freeze(['59639-226', '91234-120']),
-      description: 'Certainty Turf Herbicide / Atticus Sertay: no more than 0.0573 oz per 1,000 sq ft (2.5 oz per acre) per rolling 365 days across all sulfosulfuron applications (EPA 59639-226 / 91234-120). An earlier application with no readable rate counts as 0.0286 oz.',
-    },
+    intervalDescription: `Certainty Turf Herbicide: at least 28 days (4 weeks) between applications on a lawn under the v13 lawn program (label: "A sequential application ... may be made 4 or more weeks after the initial treatment"; ${FINAL_PASS}).`,
   },
   {
     name: 'Blindside Herbicide',
@@ -211,6 +201,21 @@ const V13_MORE_LIMITS = Object.freeze([
       fallbackRate: 3.0,
       sharedEpaRegNumbers: AZOXY_PROP_LIQUID_EPAS,
       description: 'Headway Fungicide / Quali-Pro Strobe Pro SC: no more than 23.75 fl oz per 1,000 sq ft (8.1 gal per acre) a year across all liquid azoxystrobin + propiconazole applications (EPA 100-1216 / 53883-418 / 89442-41). An earlier application with no readable rate counts as 3.0 fl oz.',
+    },
+  },
+  {
+    name: 'Atticus Sertay',
+    // Atticus Sertay (EPA 91234-120) and Certainty Turf Herbicide (EPA 59639-226) share sulfosulfuron 75% WDG:
+    // max 1.25 oz/ac per pass (0.0286 oz/1k floored), max 2.5 oz/ac/yr (0.0573 oz/1k/yr floored), and 28+ days between applications.
+    minIntervalDays: 28,
+    intervalDescription: `Atticus Sertay / Certainty: at least 28 days (4 or more weeks) between applications on a lawn under the v13 lawn program (EPA 91234-120 / 59639-226; ${FINAL_PASS}).`,
+    annualAmount: {
+      cap: 0.0573,
+      unit: 'oz/1000sf/year',
+      fallbackRate: 0.0286,
+      yearWindow: 'rolling365',
+      sharedEpaRegNumbers: Object.freeze(['59639-226', '91234-120']),
+      description: 'Atticus Sertay / Certainty Turf Herbicide: no more than 0.0573 oz per 1,000 sq ft (2.5 oz per acre) per rolling 365 days across all sulfosulfuron applications (EPA 59639-226 / 91234-120). An earlier application with no readable rate counts as 0.0286 oz.',
     },
   },
   {

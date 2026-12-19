@@ -27,8 +27,10 @@ describe('spreader bag weights, isSpreaderGranule, shared v13 caps, and stock-ar
 
   test('shared v13 caps link Atticus Sertay -> Certainty (0.0573) and Quali-Pro Dithiopyr 2EW -> Dimension 2EW (2.2)', () => {
     const sertayCap = v13CountCapFor('Atticus Sertay');
-    expect(sertayCap.name).toBe('Certainty Turf Herbicide');
+    expect(sertayCap.name).toBe('Atticus Sertay');
+    expect(sertayCap.minIntervalDays).toBe(28);
     expect(sertayCap.annualAmount.cap).toBe(0.0573);
+    expect(sertayCap.annualAmount.yearWindow).toBe('rolling365');
     expect(sertayCap.annualAmount.sharedEpaRegNumbers).toEqual(['59639-226', '91234-120']);
 
     const dithCap = v13CountCapFor('Quali-Pro Dithiopyr 2EW');
