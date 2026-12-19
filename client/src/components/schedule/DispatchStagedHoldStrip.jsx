@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { BackgroundHoldStrip } from "../tech/SameDrivewayParts";
 import { useBackgroundStagedHolds } from "../../pages/tech/sameDrivewayFlow";
 
@@ -90,33 +90,38 @@ function openResolvedCompleteService(svc, asComplete, handleComplete, completedV
   handleComplete(svc, { fullForm: !asComplete });
 }
 
+function isCompleteDeepLinkDataReady(parsed, loading, data) {
+  if (loading || !data) return false;
+  if (!parsed.targetDate || !data.date) return true;
+  return String(data.date).split("T")[0] === parsed.targetDate;
+}
+
 export function useCompleteServiceDeepLink({
   searchParams, setSearchParams, date, viewMode, setViewMode, setDate, data, loading, handleComplete, completedVisitOwesCompletion,
 }) {
-  const pendingRef = useRef(null);
+  const cbRef = useRef({ setViewMode, setDate, handleComplete, completedVisitOwesCompletion });
+  cbRef.current = { setViewMode, setDate, handleComplete, completedVisitOwesCompletion };
   useEffect(() => {
     const parsed = parseCompleteServiceDeepLink(searchParams);
     if (!parsed) return;
     if (parsed.targetDate && (date !== parsed.targetDate || viewMode !== "day")) {
-      setViewMode("day");
-      setDate(parsed.targetDate);
+      cbRef.current.setViewMode("day");
+      cbRef.current.setDate(parsed.targetDate);
       return;
     }
-    pendingRef.current = parsed;
+    if (!isCompleteDeepLinkDataReady(parsed, loading, data)) return;
     const next = new URLSearchParams(searchParams);
     next.delete("completeService");
     next.delete("completeSheet");
     setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams, date, viewMode, setViewMode, setDate]);
+    const svc = (data.services || []).find((s) => String(s.id) === String(parsed.id));
+    openResolvedCompleteService(svc, parsed.asComplete, cbRef.current.handleComplete, cbRef.current.completedVisitOwesCompletion);
+  }, [searchParams, setSearchParams, date, viewMode, data, loading]);
+}
 
-  useEffect(() => {
-    const pending = pendingRef.current;
-    if (!pending || loading || !data) return;
-    if (pending.targetDate && data.date && data.date !== pending.targetDate) return;
-    pendingRef.current = null;
-    const svc = (data.services || []).find((s) => String(s.id) === String(pending.id));
-    openResolvedCompleteService(svc, pending.asComplete, handleComplete, completedVisitOwesCompletion);
-  }, [data, loading, handleComplete, completedVisitOwesCompletion]);
+function wrapServicesAsStops(services) {
+  if (!Array.isArray(services) || !services.length) return [];
+  return services.some((s) => Array.isArray(s?.services)) ? services : [{ services }];
 }
 
 export default function DispatchStagedHoldStrip({
@@ -126,10 +131,11 @@ export default function DispatchStagedHoldStrip({
   onOpenService,
   onCommitted,
 }) {
+  const stops = useMemo(() => wrapServicesAsStops(services), [services]);
   const { holds } = useBackgroundStagedHolds({
     request,
     onCommitted,
-    stops: services,
+    stops,
     operatorId,
   });
   if (!holds?.length) return null;

@@ -2,12 +2,13 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
+import DispatchStagedHoldStrip, {
   confirmEnRouteWithOpenOnSiteStop,
   parseCompleteServiceDeepLink,
   shouldMarkCompletionStatusDone,
+  useCompleteServiceDeepLink,
 } from "./DispatchStagedHoldStrip";
 import ForgottenMoneyStrip from "../../pages/admin/ForgottenMoneyStrip";
 import RouteFocus from "./RouteFocus";
@@ -160,4 +161,80 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
     );
   });
 
+  it("opens consecutive same-date ?completeService deep links immediately without waiting for a schedule reload", async () => {
+    const handleComplete = vi.fn();
+    const setViewMode = vi.fn();
+    const setDate = vi.fn();
+    const completedVisitOwesCompletion = () => false;
+    const staticData = {
+      date: "2026-12-19",
+      services: [
+        { id: "svc-same-1", status: "on_site", customerName: "Visit One" },
+        { id: "svc-same-2", status: "on_site", customerName: "Visit Two" },
+      ],
+    };
+
+    function DeepLinkHarness() {
+      const [searchParams, setSearchParams] = useSearchParams();
+      useCompleteServiceDeepLink({
+        searchParams,
+        setSearchParams,
+        date: "2026-12-19",
+        viewMode: "day",
+        setViewMode,
+        setDate,
+        data: staticData,
+        loading: false,
+        handleComplete,
+        completedVisitOwesCompletion,
+      });
+      return (
+        <div>
+          <Link to="/admin/dispatch?tab=schedule&date=2026-12-19&completeService=svc-same-1">Open First</Link>
+          <Link to="/admin/dispatch?tab=schedule&date=2026-12-19&completeService=svc-same-2&completeSheet=1">Open Second</Link>
+          <output data-testid="qs">{searchParams.toString()}</output>
+        </div>
+      );
+    }
+
+    render(
+      <MemoryRouter initialEntries={["/admin/dispatch?tab=schedule&date=2026-12-19"]}>
+        <DeepLinkHarness />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("link", { name: "Open First" }));
+    await waitFor(() => expect(handleComplete).toHaveBeenCalledTimes(1));
+    expect(handleComplete).toHaveBeenNthCalledWith(1, staticData.services[0], { fullForm: true });
+    expect(screen.getByTestId("qs")).not.toHaveTextContent("completeService");
+
+    fireEvent.click(screen.getByRole("link", { name: "Open Second" }));
+    await waitFor(() => expect(handleComplete).toHaveBeenCalledTimes(2));
+    expect(handleComplete).toHaveBeenNthCalledWith(2, staticData.services[1], { fullForm: false });
+  });
+
+  it("hydrates flat Schedule service rows with activeStagedHold into the background Held closeouts strip", async () => {
+    const request = vi.fn(async () => ({}));
+    const sendAfter = new Date(Date.now() + 45_000).toISOString();
+    render(
+      <DispatchStagedHoldStrip
+        services={[
+          {
+            id: "svc-held-1",
+            status: "on_site",
+            customerName: "Elena Held",
+            serviceType: "Pest Control",
+            activeStagedHold: { id: "stage-99", status: "pending", sendAfter },
+          },
+        ]}
+        operatorId="op-schedule-1"
+        request={request}
+        onOpenService={vi.fn()}
+        onCommitted={vi.fn()}
+      />,
+    );
+
+    const strip = await screen.findByRole("region", { name: "Held closeouts" });
+    expect(strip).toHaveTextContent(/Pest Control/i);
+  });
 });

@@ -139,4 +139,69 @@ describe("MobilePaymentSheet Safari Tap-to-Pay return polling", () => {
     expect(tapBtn).toHaveTextContent("Tap to Pay on iPhone");
     expect(screen.getByText(/No Tap to Pay payment recorded yet/i)).toBeInTheDocument();
   });
+
+  it("continues active Safari return polling uninterrupted when parent rerenders pass new callback references", async () => {
+    mockLaunchTapToPay.mockResolvedValue({ inApp: false });
+    let pollCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        pollCount += 1;
+        const body =
+          pollCount === 1
+            ? { id: "inv-safari-rerender", status: "sent" }
+            : { id: "inv-safari-rerender", status: "paid", stripe_payment_intent_id: "pi_rerender_ok" };
+        return { ok: true, json: async () => body };
+      }),
+    );
+
+    const firstSuccess = vi.fn();
+    const secondSuccess = vi.fn();
+    const secondClose = vi.fn();
+
+    const { rerender } = render(
+      <MobilePaymentSheet
+        service={{ id: "svc-3", customerName: "Rerender Customer" }}
+        invoiceId="inv-safari-rerender"
+        invoiceToken="tok-3"
+        amount={125}
+        desktopVisible
+        onChargeSuccess={(arg) => firstSuccess(arg)}
+        onClose={() => {}}
+      />,
+    );
+
+    const tapBtn = screen.getByRole("button", { name: "Tap to Pay on iPhone" });
+    await act(async () => {
+      fireEvent.click(tapBtn);
+    });
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(tapBtn).toHaveTextContent("Checking payment…");
+
+    // Parent rerenders with brand-new inline callbacks while poll timer is mid-flight.
+    rerender(
+      <MobilePaymentSheet
+        service={{ id: "svc-3", customerName: "Rerender Customer" }}
+        invoiceId="inv-safari-rerender"
+        invoiceToken="tok-3"
+        amount={125}
+        desktopVisible
+        onChargeSuccess={(arg) => secondSuccess(arg)}
+        onClose={() => secondClose()}
+      />,
+    );
+    expect(tapBtn).toBeDisabled();
+    expect(tapBtn).toHaveTextContent("Checking payment…");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+
+    expect(firstSuccess).not.toHaveBeenCalled();
+    expect(secondSuccess).toHaveBeenCalledTimes(1);
+    expect(secondSuccess).toHaveBeenCalledWith({ paymentIntentId: "pi_rerender_ok" });
+    expect(secondClose).toHaveBeenCalledTimes(1);
+  });
 });

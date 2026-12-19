@@ -108,6 +108,8 @@ function useSafariTapToPayReturnPoll({
   const [checkingSafariPayment, setCheckingSafariPayment] = useState(false);
   const checkingSafariRef = useRef(false);
   const settledInvoiceRef = useRef(null);
+  const latestRef = useRef({ API_BASE, chargingRef, setAwaitingSafariReturn, setCharging, setError, onChargeSuccess, onClose });
+  latestRef.current = { API_BASE, chargingRef, setAwaitingSafariReturn, setCharging, setError, onChargeSuccess, onClose };
 
   useEffect(() => {
     if (!awaitingSafariReturn || !invoiceId) return undefined;
@@ -115,21 +117,23 @@ function useSafariTapToPayReturnPoll({
     let activeTimer = null;
     const targetKey = String(invoiceId);
     const clearLocks = () => {
+      const cur = latestRef.current;
       checkingSafariRef.current = false;
-      chargingRef.current = false;
+      cur.chargingRef.current = false;
       setCheckingSafariPayment(false);
-      setCharging(false);
-      setAwaitingSafariReturn(false);
+      cur.setCharging(false);
+      cur.setAwaitingSafariReturn(false);
     };
     const settlePaid = (inv) => {
       clearLocks();
       if (settledInvoiceRef.current === targetKey) return;
       settledInvoiceRef.current = targetKey;
-      onChargeSuccess?.({ paymentIntentId: inv?.stripe_payment_intent_id || null });
-      onClose?.();
+      const cur = latestRef.current;
+      cur.onChargeSuccess?.({ paymentIntentId: inv?.stripe_payment_intent_id || null });
+      cur.onClose?.();
     };
     const step = async (idx) => {
-      const inv = await fetchSafariReturnInvoice(API_BASE, invoiceId);
+      const inv = await fetchSafariReturnInvoice(latestRef.current.API_BASE, invoiceId);
       if (cancelled) return;
       if (isInvoicePaidStatus(inv)) { settlePaid(inv); return; }
       const nextIdx = idx + 1;
@@ -138,7 +142,7 @@ function useSafariTapToPayReturnPoll({
         return;
       }
       clearLocks();
-      setError('No Tap to Pay payment recorded yet. Confirm before tapping again, or pick another payment method.');
+      latestRef.current.setError('No Tap to Pay payment recorded yet. Confirm before tapping again, or pick another payment method.');
     };
     const pollSafariReturn = () => {
       if (document.visibilityState && document.visibilityState !== 'visible') return;
@@ -158,7 +162,7 @@ function useSafariTapToPayReturnPoll({
       window.removeEventListener('pageshow', pollSafariReturn);
       window.removeEventListener('focus', pollSafariReturn);
     };
-  }, [API_BASE, awaitingSafariReturn, chargingRef, invoiceId, onChargeSuccess, onClose, setAwaitingSafariReturn, setCharging, setError]);
+  }, [awaitingSafariReturn, invoiceId]);
 
   return { checkingSafariPayment, checkingSafariRef };
 }
