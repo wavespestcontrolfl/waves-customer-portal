@@ -73,6 +73,7 @@ async function pickStop(conn, technicianId, now = new Date()) {
       'scheduled_services.window_end',
       'scheduled_services.arrived_at',
       'scheduled_services.notes',
+      'scheduled_services.property_id', 'scheduled_services.source_estimate_id', 'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2', 'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
       'customers.first_name',
       'customers.last_name',
       conn.raw('COALESCE(scheduled_services.service_address_line1, customers.address_line1) as address_line1'),
@@ -239,7 +240,7 @@ async function stopAnswer(conn, kind, stop) {
   }
   if (kind === 'callback_anchor') {
     const anchor = await buildCallbackPhotoAnchor(conn, stop);
-    return { title: INSTANT_ANSWER_KINDS.callback_anchor, lines: anchor.lines };
+    return { title: INSTANT_ANSWER_KINDS.callback_anchor, lines: anchor.lines, photos: anchor.priorPhotos };
   }
   const facts = await deterministicVisitFacts(stop, conn);
   return {
@@ -257,7 +258,7 @@ async function answer(conn, kind, { technicianId, now = new Date() } = {}) {
     return { kind, title: 'No stop', lines: ['No more stops on your route today.'], visitId: null };
   }
   const body = await stopAnswer(conn, kind, stop);
-  return { kind, title: body.title, lines: body.lines, visitId: stop.id };
+  return { kind, title: body.title, lines: body.lines, ...(body.photos ? { photos: body.photos } : {}), visitId: stop.id };
 }
 
 module.exports = { INSTANT_ANSWER_KINDS, pickStop, answer, _test: { DAY_PLAN_ORDER } };

@@ -2,6 +2,7 @@
  * Waves Vision Phase 1 Field Shield & Training Helpers ($0/mo, read-only queries).
  */
 const { redactAccessCodes } = require('./context-aggregator');
+const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-report/visit-property-scope');
 
 const CALLBACK_NOTE_RE = /\b(re-?service|callback|return visit|complaint|still seeing|issue)\b/i;
 const RESERVICE_KEY_RE = /re_?service|callback/i;
@@ -41,9 +42,20 @@ async function fetchPriorIssuePhotos(conn, priorVisits) {
     .whereIn('service_record_id', recordIds)
     .whereIn('photo_type', ['issue', 'before'])
     .orderBy('captured_at', 'desc')
-    .limit(4)
     .select('id', 'service_record_id', 'photo_type', 'caption', 'captured_at');
   return rows || [];
+}
+
+async function filterVisitsToStopProperty(conn, stop, visits) {
+  const caches = { propertyById: new Map(), estimateById: new Map() };
+  const stopScope = await resolveVisitPropertyScope(stop, conn, caches);
+  if (stopScope.hasEvidence && !stopScope.key) return [];
+  const kept = [];
+  for (const visit of visits) {
+    const vScope = await resolveVisitPropertyScope(visit, conn, caches);
+    if (stopScope.key ? (vScope.key && sameResolvedProperty(stopScope.key, vScope.key)) : !vScope.hasEvidence) kept.push(visit);
+  }
+  return kept;
 }
 
 function formatCallbackAnchorResponse(callbackVisit, anchorPhotos, hasAfterProof) {
@@ -52,9 +64,12 @@ function formatCallbackAnchorResponse(callbackVisit, anchorPhotos, hasAfterProof
     || (anchorPhotos[0] && anchorPhotos[0].caption)
     || 'Prior issue noted';
   const summary = redactForVoice(rawSummary, 140);
-  const photoLine = anchorPhotos.length
-    ? `${anchorPhotos.length} prior photo(s) anchored — match that exact spot today.`
-    : 'No prior photo attached; take a clear after-photo of the treated spot.';
+  const priorPhotos = anchorPhotos.slice(0, 4).map((p) => ({
+    id: p.id, photoType: p.photo_type, caption: redactForVoice(p.caption, 140), capturedAt: p.captured_at || null,
+  }));
+  const photoLines = priorPhotos.length
+    ? priorPhotos.map((p) => `Photo anchor (${p.photoType}): ${p.caption || 'Review photo on visit card'}.`)
+    : ['No prior photo attached; take a clear after-photo of the treated spot.'];
   const afterLine = hasAfterProof
     ? 'Callback after-proof photo is staged for this stop.'
     : 'Reminder: capture a matching after-proof photo before leaving.';
@@ -62,11 +77,9 @@ function formatCallbackAnchorResponse(callbackVisit, anchorPhotos, hasAfterProof
     hasPriorCallback: true,
     historyUnavailable: false,
     priorVisitDate: anchorDate,
-    priorPhotos: anchorPhotos.map((p) => ({
-      id: p.id, photoType: p.photo_type, caption: redactForVoice(p.caption, 140), capturedAt: p.captured_at || null,
-    })),
+    priorPhotos,
     requiresAfterPhotoWarning: !hasAfterProof,
-    lines: [`Prior callback/issue${anchorDate ? ` (${anchorDate})` : ''}: ${summary}.`, photoLine, afterLine],
+    lines: [`Prior callback/issue${anchorDate ? ` (${anchorDate})` : ''}: ${summary}.`, ...photoLines, afterLine],
   };
 }
 
@@ -88,14 +101,16 @@ async function buildCallbackPhotoAnchor(conn, stop) {
         'scheduled_services.service_type',
         'scheduled_services.notes',
         'scheduled_services.is_callback as visit_is_callback',
+        'scheduled_services.property_id', 'scheduled_services.source_estimate_id', 'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2', 'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
         'service_records.id as service_record_id',
         'service_records.is_callback as record_is_callback',
         'service_records.service_data',
         'service_records.technician_notes',
       )) || [];
 
-    const allPhotos = await fetchPriorIssuePhotos(conn, priorVisits);
-    const callbackVisit = priorVisits.find((v) => isCallbackVisit(v, allPhotos));
+    const scopedVisits = await filterVisitsToStopProperty(conn, stop, priorVisits);
+    const allPhotos = await fetchPriorIssuePhotos(conn, scopedVisits);
+    const callbackVisit = scopedVisits.find((v) => isCallbackVisit(v, allPhotos));
     const issueOnlyPhotos = allPhotos.filter((p) => p.photo_type === 'issue');
     if (!callbackVisit && !issueOnlyPhotos.length) {
       return { hasPriorCallback: false, historyUnavailable: false, priorPhotos: [], requiresAfterPhotoWarning: false, lines: ['No prior callback or issue photos on file for this property.'] };

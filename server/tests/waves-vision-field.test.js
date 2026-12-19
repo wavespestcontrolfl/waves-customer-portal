@@ -133,6 +133,42 @@ describe('waves-vision-field Phase 1 helpers', () => {
     expect(joined).not.toContain('4829');
     expect(joined).not.toContain('7741');
     expect(joined).not.toContain('941-555-0199');
+    expect(sensitive.lines.join(' ')).toContain('Photo anchor (issue):');
+  });
+
+  test('buildCallbackPhotoAnchor isolates multi-property visits and keeps issue evidence even after 4+ routine before photos', async () => {
+    const multiHomeConn = makeFakeKnex({
+      scheduled_services: [
+        {
+          id: 'visit-home-a', customer_id: 'cust-mp', status: 'completed', scheduled_date: '2026-12-05',
+          visit_is_callback: true, service_record_id: 'rec-a', notes: 'Callback at Home A',
+          service_address_line1: '100 Main St', service_address_city: 'Sarasota', service_address_zip: '34236',
+        },
+      ],
+      service_photos: [{ id: 'p-a', service_record_id: 'rec-a', photo_type: 'issue', caption: 'Home A ants' }],
+      scheduled_service_photo_staging: [],
+    });
+    const homeB = await buildCallbackPhotoAnchor(multiHomeConn, {
+      id: 'visit-home-b', customer_id: 'cust-mp',
+      service_address_line1: '200 Gulf Dr', service_address_city: 'Bradenton', service_address_zip: '34217',
+    });
+    expect(homeB.hasPriorCallback).toBe(false);
+
+    const crowdedConn = makeFakeKnex({
+      scheduled_services: [
+        { id: 'v-new', customer_id: 'cust-c', status: 'completed', scheduled_date: '2026-12-10', service_record_id: 'rec-new', notes: 'Routine' },
+        { id: 'v-old', customer_id: 'cust-c', status: 'completed', scheduled_date: '2026-11-10', service_record_id: 'rec-old', notes: 'Initial check' },
+      ],
+      service_photos: [
+        ...['b1', 'b2', 'b3', 'b4', 'b5'].map((id) => ({ id, service_record_id: 'rec-new', photo_type: 'before', caption: `Routine ${id}` })),
+        { id: 'iss-1', service_record_id: 'rec-old', photo_type: 'issue', caption: 'Carpenter ants at soffit' },
+      ],
+      scheduled_service_photo_staging: [],
+    });
+    const uncrowded = await buildCallbackPhotoAnchor(crowdedConn, { id: 'v-now', customer_id: 'cust-c' });
+    expect(uncrowded.hasPriorCallback).toBe(true);
+    expect(uncrowded.priorPhotos.map((p) => p.id)).toEqual(['iss-1']);
+    expect(uncrowded.lines.join(' ')).toContain('Carpenter ants at soffit');
   });
 
   test('listPovTrainingStandards returns only admin-tagged POV training entries', async () => {
