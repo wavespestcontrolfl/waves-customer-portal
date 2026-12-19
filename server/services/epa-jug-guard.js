@@ -35,9 +35,9 @@ const DETERMINISTIC_LABEL_WARNINGS = Object.freeze([
   },
   {
     match: SPEEDZONE_RE,
-    when: ({ grassType }) => String(grassType || '').toLowerCase().includes('augustine'),
+    when: ({ serviceType, grassType }) => String(serviceType || '').toLowerCase().includes('lawn') || String(grassType || '').toLowerCase().includes('augustine'),
     severity: 'caution',
-    warning: 'St. Augustine label check: SpeedZone Southern is restricted to 50-85 F and prohibited during spring green-up or fall transition. Use Celsius WG in heat.',
+    warning: 'Lawn label check: SpeedZone Southern is restricted to 50-85 F (and prohibited on St. Augustine during spring green-up or fall transition). Use Celsius WG in heat where labeled.',
   },
   {
     match: /2,4-d|trimec|weed\s*b\s*gon|quicksilver|msma/i,
@@ -59,7 +59,7 @@ function extractEpaRegNumber(text) {
   return match ? match[1] : null;
 }
 
-const normalizeName = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const normalizeName = (value) => String(value || '').toLowerCase().replace(/([a-z0-9])-(?=[a-z0-9])/g, '$1_').replace(/[^a-z0-9_]+/g, ' ').trim();
 const firstTwoWords = (value) => normalizeName(value).split(' ').slice(0, 2).join(' ');
 
 function primaryProductToken(value) {
@@ -117,7 +117,10 @@ function findProtocolContext(protocols, { serviceType = '', grassType = '' }) {
   const entry = resolved?.entry;
   if (!entry) return { positiveLines: [], restrictions: [] };
   const visitCtx = (entry.visits || []).map((v) => collectVisitContext(v));
-  const positiveLines = visitCtx.flatMap((c) => c.positive);
+  const entryNoteSentences = (Array.isArray(entry.notes) ? entry.notes : [])
+    .flatMap((line) => String(line || '').split(/(?<=[.!?])\s+|\n+|;\s*/));
+  const approvedNoteLines = entryNoteSentences.filter((s) => /\bis\s+approved\b/i.test(s) && !LINE_NEGATIVE_RE.test(s));
+  const positiveLines = [...visitCtx.flatMap((c) => c.positive), ...approvedNoteLines];
   const rawNeg = [
     ...visitCtx.flatMap((c) => c.negativeSources),
     ...(Array.isArray(entry.notes) ? entry.notes : []),

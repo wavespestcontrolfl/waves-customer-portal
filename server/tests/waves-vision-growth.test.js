@@ -58,6 +58,38 @@ describe('epa-jug-guard deterministic protocol & turf checks', () => {
     expect(szEw.status).toBe('caution');
     expect(szEw.warnings.join(' ')).toMatch(/50-85 F/i);
     expect(szEw.warnings.join(' ')).not.toMatch(/turf injury alert/i);
+
+    const szBahia = evaluateEpaJugMatch({
+      productName: 'SpeedZone Southern EW',
+      extractedText: 'EPA Reg. No. 2217-1031',
+      serviceType: 'lawn',
+      grassType: 'bahia',
+      protocols,
+    });
+    expect(szBahia.status).toBe('caution');
+    expect(szBahia.warnings.join(' ')).toMatch(/50-85 F/i);
+  });
+
+  test('matches approved generics in protocol notes and preserves fertilizer formulation numbers', () => {
+    const tnex = evaluateEpaJugMatch({
+      productName: 'Quali-Pro T-Nex',
+      extractedText: 'EPA Reg. No. 53883-353',
+      serviceType: 'lawn',
+      grassType: 'st_augustine',
+      protocols,
+    });
+    expect(tnex.protocolMatched).toBe(true);
+    expect(tnex.status).toBe('matched');
+
+    const wrongFert = evaluateEpaJugMatch({
+      productName: 'LESCO 24-2-11',
+      extractedText: 'Fertilizer 24-2-11',
+      serviceType: 'lawn',
+      grassType: 'bahia',
+      protocols,
+    });
+    expect(wrongFert.protocolMatched).toBe(false);
+    expect(wrongFert.status).toBe('unverified');
   });
 
   test('matches conditional tree_shrub treatments with caution instead of unverified', () => {
