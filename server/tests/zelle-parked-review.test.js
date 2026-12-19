@@ -414,21 +414,47 @@ describe('enrichParkedNotices & listParkedZelleReviewSummary', () => {
     expect(trunc.complete).toBe(false);
   });
 
-  test('keeps a candidate-less no_match Plaid notice actionable once a matching exact-amount self-pay invoice opens', async () => {
-    selectsByTable.inbound_payment_notices = [[
-      parkedNotice({ id: 'n-prepaid-later-inv', park_reason: 'no_match', payer_name: 'Pat Doe', amount_cents: 25000, candidates: [] }),
-      parkedNotice({ id: 'n-unrelated-amt', park_reason: 'no_match', payer_name: 'Family Friend', amount_cents: 25000, candidates: [] }),
-    ]];
-    OpenBalance.openSelfPayInvoicesByAmountDue.mockResolvedValueOnce([
-      { id: UUID_1, customer_id: 'cust-pat', customer_first_name: 'Pat', customer_last_name: 'Doe', total: '250.00' },
-    ]);
+  test('attaches newly opened exact-amount payer-matching invoices to no_match notices for both GET and summary, paginating full pages without exposing personal transfers', async () => {
+    // 1. Paginated full first page (25 unrelated invoices) -> second page has Pat Doe's newly opened invoice.
+    const unrelatedPage = Array.from({ length: 25 }, (_, i) => ({
+      id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+      customer_id: `cust-other-${i}`,
+      customer_first_name: 'Other',
+      customer_last_name: `Person${i}`,
+      total: '250.00',
+      created_at: `2026-12-01T00:00:${String(i).padStart(2, '0')}.000Z`,
+    }));
+    const patInv = {
+      id: UUID_1, invoice_number: 'WPC-2026-0099', status: 'sent',
+      customer_id: 'cust-pat', customer_first_name: 'Pat', customer_last_name: 'Doe',
+      total: '250.00', credit_applied: '0', amount_paid: '0', created_at: '2026-12-02T00:00:00.000Z',
+    };
+    OpenBalance.openSelfPayInvoicesByAmountDue
+      .mockResolvedValueOnce(unrelatedPage)
+      .mockResolvedValueOnce([patInv]);
     OpenBalance.rowIsSelfPayDue.mockResolvedValueOnce(true);
 
-    const summary = await listParkedZelleReviewSummary({ database: makeDbMock() });
-    expect(summary.actionable.map((a) => a.id)).toEqual(['n-prepaid-later-inv']);
-    expect(summary.silentUnlinkedCount).toBe(1);
+    const [getOut, personalOut] = await filterLiveNoticeCandidates([
+      parkedNotice({ id: 'n-prepaid-later-inv', park_reason: 'no_match', payer_name: 'Pat Doe', amount_cents: 25000, candidates: [] }),
+      parkedNotice({ id: 'n-unrelated-amt', park_reason: 'no_match', payer_name: 'Family Friend', amount_cents: 25000, candidates: [] }),
+    ], { database: makeDbMock() });
+    expect(getOut.candidates).toHaveLength(1);
+    expect(getOut.candidates[0]).toMatchObject({ invoice_id: UUID_1, invoice_number: 'WPC-2026-0099', exact_amount: true, name_match: true });
+    expect(personalOut.candidates).toEqual([]);
 
-    // Fails closed if openSelfPayInvoicesByAmountDue throws (never hides as personal on DB error)
+    // 2. Summary shares the same path and reports scanTruncated when the open-invoice page bound (4 pages) is hit
+    // without exposing unrelated personal transfers as actionable.
+    selectsByTable.inbound_payment_notices = [[
+      parkedNotice({ id: 'n-personal-capped', park_reason: 'no_match', payer_name: 'Family Friend', amount_cents: 25000, candidates: [] }),
+    ]];
+    for (let p = 0; p < 4; p += 1) OpenBalance.openSelfPayInvoicesByAmountDue.mockResolvedValueOnce(unrelatedPage);
+    const capped = await listParkedZelleReviewSummary({ database: makeDbMock() });
+    expect(capped.actionable).toEqual([]);
+    expect(capped.silentUnlinkedCount).toBe(1);
+    expect(capped.scanTruncated).toBe(true);
+    expect(capped.complete).toBe(false);
+
+    // 3. Fails closed if openSelfPayInvoicesByAmountDue throws.
     selectsByTable.inbound_payment_notices = [[
       parkedNotice({ id: 'n-err', park_reason: 'no_match', payer_name: 'Pat Doe', amount_cents: 25000, candidates: [] }),
     ]];

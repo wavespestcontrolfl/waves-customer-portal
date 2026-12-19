@@ -1238,9 +1238,14 @@ export default function AdminInvoicesPage() {
       )}
       {tab === "list" && (
         <CheckDepositsSection
-          adminFetch={adminFetch} adminUpload={adminUpload} showToast={showToast}
-          refreshKey={listRefreshKey} modalOpen={checkModalOpen}
-          onCloseModal={() => setCheckModalOpen(false)} onRefresh={handleDepositRefresh} isMobile={isMobile}
+          adminFetch={adminFetch}
+          adminUpload={adminUpload}
+          showToast={showToast}
+          refreshKey={listRefreshKey}
+          modalOpen={checkModalOpen}
+          onCloseModal={() => setCheckModalOpen(false)}
+          onRefresh={handleDepositRefresh}
+          isMobile={isMobile}
         />
       )}
       {tab === "list" && (

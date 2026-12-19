@@ -14,6 +14,7 @@ const NEAR_AMOUNT_TOLERANCE_CENTS = 500;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PARKED_SCAN_PAGE_SIZE = 500;
 const MAX_PARKED_SCAN_PAGES = 20;
+const MAX_OPEN_AMOUNT_PAGES = 4;
 const SILENT_PERSONAL_REASONS = new Set(['no_match', 'parse_failed']);
 
 function parseStoredCandidates(raw) {
@@ -72,17 +73,58 @@ function filterNoticeCandidatesFromMap(notice, stored, liveById, toleranceCents)
   return { ...notice, candidates: liveCandidates, stale_candidates_filtered: Math.max(0, stored.length - liveCandidates.length) };
 }
 
+async function loadExactOpenByAmountPaginated(cents, database) {
+  const rows = [];
+  let after = null;
+  for (let page = 0; page < MAX_OPEN_AMOUNT_PAGES; page += 1) {
+    const batch = await openSelfPayInvoicesByAmountDue(cents, { toleranceCents: 0, limit: MAX_AMOUNT_CANDIDATES, after, database });
+    rows.push(...batch);
+    if (batch.length < MAX_AMOUNT_CANDIDATES) return { rows, truncated: false };
+    const last = batch[batch.length - 1];
+    if (!last?.id || !(last.cursor_created_at || last.created_at)) return { rows, truncated: true };
+    after = { created_at: last.cursor_created_at || last.created_at, id: last.id };
+  }
+  return { rows, truncated: true };
+}
+
+async function findLivePayerExactCandidates(notice, openByAmount, database, onOpenMatchTruncated) {
+  const cents = toNoticeCents(notice.amount_cents);
+  const payer = String(notice.payer_name || '').trim();
+  if (!cents || !payer) return [];
+  if (!openByAmount.has(cents)) openByAmount.set(cents, await loadExactOpenByAmountPaginated(cents, database));
+  const { rows, truncated } = openByAmount.get(cents);
+  if (truncated && typeof onOpenMatchTruncated === 'function') onOpenMatchTruncated(cents);
+  const matched = [];
+  for (const inv of rows) {
+    const cust = { first_name: inv.customer_first_name, last_name: inv.customer_last_name };
+    if (!payerNameCorroborates(payer, cust) && !payerLastNameMatches(payer, cust)) continue;
+    if (!(await rowIsSelfPayDue(inv.customer_id, inv, { database, onResolveFailure: (err) => { throw err; } }))) continue;
+    const dueCents = Math.round(invoiceAmountDue(inv) * 100);
+    if (dueCents === cents) matched.push(buildLiveCandidate({}, inv, notice, dueCents, cents));
+  }
+  return matched;
+}
+
 // Fail-closed: DB or payer-lookup errors propagate so GET never serves unverified candidates.
-async function filterLiveNoticeCandidates(notices, { database = db, toleranceCents = NEAR_AMOUNT_TOLERANCE_CENTS } = {}) {
+async function filterLiveNoticeCandidates(notices, { database = db, toleranceCents = NEAR_AMOUNT_TOLERANCE_CENTS, onOpenMatchTruncated = null } = {}) {
   const list = Array.isArray(notices) ? notices : [];
   const parsedByIndex = list.map((n) => parseStoredCandidates(n?.candidates));
   const parkedIds = [];
   list.forEach((n, idx) => { if (n?.status === 'parked') parsedByIndex[idx].forEach((c) => parkedIds.push(String(c.invoice_id))); });
   const liveRows = parkedIds.length ? await openSelfPayInvoicesByIds(parkedIds, { database }) : [];
   const liveById = new Map(liveRows.map((row) => [String(row.id), row]));
-  return list.map((notice, idx) => (notice?.status === 'parked'
-    ? filterNoticeCandidatesFromMap(notice, parsedByIndex[idx], liveById, toleranceCents)
-    : { ...notice, candidates: parsedByIndex[idx] }));
+  const openByAmount = new Map();
+  const out = [];
+  for (let idx = 0; idx < list.length; idx += 1) {
+    const notice = list[idx];
+    if (notice?.status !== 'parked') { out.push({ ...notice, candidates: parsedByIndex[idx] }); continue; }
+    const next = filterNoticeCandidatesFromMap(notice, parsedByIndex[idx], liveById, toleranceCents);
+    if (!next.candidates.length && next.park_reason === 'no_match') {
+      next.candidates = await findLivePayerExactCandidates(next, openByAmount, database, onOpenMatchTruncated);
+    }
+    out.push(next);
+  }
+  return out;
 }
 
 // Batched read of whole-Zelle paid invoices in [minEtDay, maxEtDay] unlinked to notices or partial/mixed payments.
@@ -130,36 +172,23 @@ function groupByCustomer(rows) {
   }
   return map;
 }
-
-// Strict customer uniqueness for both full-name and last-name-only matches inside ±windowDays ET.
 function matchRecentPaidCustomer(notice, paidRows, windowDays) {
   const payerName = String(notice?.payer_name || '').trim();
   const noticeCents = toNoticeCents(notice?.amount_cents);
   const noticeDay = parseEtCalendarDay(notice?.received_at);
   if (!payerName || !noticeCents || !noticeDay) return null;
-
-  const inWindow = paidRows.filter((row) => (
-    Math.abs(etCalendarDayDiff(row.paid_et_day, noticeDay)) <= windowDays
-    && row.paid_cents > 0 && row.paid_cents <= noticeCents
-  ));
+  const inWindow = paidRows.filter((r) => Math.abs(etCalendarDayDiff(r.paid_et_day, noticeDay)) <= windowDays && r.paid_cents > 0 && r.paid_cents <= noticeCents);
   if (!inWindow.length) return null;
-
-  const fullMatches = inWindow.filter((r) => payerNameCorroborates(payerName, {
-    first_name: r.customer_first_name, last_name: r.customer_last_name,
-  }));
+  const fullMatches = inWindow.filter((r) => payerNameCorroborates(payerName, { first_name: r.customer_first_name, last_name: r.customer_last_name }));
   const fullByCust = groupByCustomer(fullMatches);
   if (fullByCust.size === 1) return { matchKind: 'full_name', ambiguous: false, ...[...fullByCust.values()][0] };
   if (fullByCust.size > 1) return { matchKind: 'full_name', ambiguous: true, customerCount: fullByCust.size, invoices: fullMatches };
-
-  const lastMatches = inWindow.filter((r) => payerLastNameMatches(payerName, {
-    first_name: r.customer_first_name, last_name: r.customer_last_name,
-  }));
+  const lastMatches = inWindow.filter((r) => payerLastNameMatches(payerName, { first_name: r.customer_first_name, last_name: r.customer_last_name }));
   const lastByCust = groupByCustomer(lastMatches);
   if (lastByCust.size === 1) return { matchKind: 'last_name', ambiguous: false, ...[...lastByCust.values()][0] };
   if (lastByCust.size > 1) return { matchKind: 'last_name', ambiguous: true, customerCount: lastByCust.size, invoices: lastMatches };
   return null;
 }
-
 async function fetchOpenBalanceSafe(customerId, database) {
   try {
     const summary = await openBalanceSummary(customerId, { database, displayLimit: 1 });
@@ -170,19 +199,14 @@ async function fetchOpenBalanceSafe(customerId, database) {
     return { complete: false, totalCents: null, count: null };
   }
 }
-
 function buildHintPayload(notice, matched, competingCount, openBalance) {
   if (!matched) return null;
   if (matched.ambiguous) {
-    return {
-      ambiguous: true, match_kind: matched.matchKind, customer_count: matched.customerCount,
-      competing_parked_count: competingCount, multiple_parked_notices: competingCount > 1,
-    };
+    return { ambiguous: true, match_kind: matched.matchKind, customer_count: matched.customerCount, competing_parked_count: competingCount, multiple_parked_notices: competingCount > 1 };
   }
   const noticeCents = toNoticeCents(notice.amount_cents);
   const totalPaidCents = matched.invoices.reduce((sum, r) => sum + r.paid_cents, 0);
-  const overageCents = matched.matchKind === 'full_name' && noticeCents != null && totalPaidCents <= noticeCents
-    ? noticeCents - totalPaidCents : null;
+  const overageCents = matched.matchKind === 'full_name' && noticeCents != null && totalPaidCents <= noticeCents ? noticeCents - totalPaidCents : null;
   return {
     ambiguous: false, match_kind: matched.matchKind, customer_id: matched.customerId, customer_name: matched.customerName,
     invoice_count: matched.invoices.length,
@@ -193,7 +217,6 @@ function buildHintPayload(notice, matched, competingCount, openBalance) {
     open_invoice_count: openBalance.complete ? openBalance.count : null, open_balance_complete: openBalance.complete,
   };
 }
-
 function collectNoticeEtDays(list) {
   const days = [];
   for (const n of list) {
@@ -203,7 +226,6 @@ function collectNoticeEtDays(list) {
   }
   return days.sort();
 }
-
 function buildCompetingByInvoice(pageNotices, pageMatches, extraParked, paidRows, windowDays) {
   const seenNotices = new Set();
   const noticesByInvoice = new Map();
@@ -225,7 +247,6 @@ function buildCompetingByInvoice(pageNotices, pageMatches, extraParked, paidRows
   }
   return noticesByInvoice;
 }
-
 function competingCountForMatch(matched, noticesByInvoice) {
   if (!matched || !Array.isArray(matched.invoices)) return 1;
   const overlapping = new Set();
@@ -235,26 +256,17 @@ function competingCountForMatch(matched, noticesByInvoice) {
   }
   return Math.max(1, overlapping.size);
 }
-
 async function attachRecentPaidZelleHints(notices, { database = db, windowDays = RECENT_PAID_ZELLE_WINDOW_DAYS, allParkedNotices = null } = {}) {
   const list = Array.isArray(notices) ? notices : [];
   const days = collectNoticeEtDays(list);
   if (!days.length) return list.map((n) => (n?.status === 'parked' ? { ...n, recent_paid_zelle: null } : n));
-
   const extraParked = Array.isArray(allParkedNotices)
     ? allParkedNotices
     : await loadCompetingParkedWindow(shiftCalendarDay(days[0], -2 * windowDays), shiftCalendarDay(days[days.length - 1], 2 * windowDays), { database });
-  // Load paid invoices across the union of displayed AND off-page competing notices'
-  // windows so every off-page notice resolves against its own full ±windowDays set.
   const allDays = [...days, ...collectNoticeEtDays(extraParked)].sort();
-  const paidRows = await loadUnlinkedPaidZelleInvoices(
-    shiftCalendarDay(allDays[0], -windowDays),
-    shiftCalendarDay(allDays[allDays.length - 1], windowDays),
-    { database },
-  );
+  const paidRows = await loadUnlinkedPaidZelleInvoices(shiftCalendarDay(allDays[0], -windowDays), shiftCalendarDay(allDays[allDays.length - 1], windowDays), { database });
   const matchedPerIndex = list.map((n) => (n?.status === 'parked' ? matchRecentPaidCustomer(n, paidRows, windowDays) : null));
   const noticesByInvoice = buildCompetingByInvoice(list, matchedPerIndex, extraParked, paidRows, windowDays);
-
   const openBalanceByCustomer = new Map();
   for (const m of matchedPerIndex) {
     if (m && !m.ambiguous && m.customerId && !openBalanceByCustomer.has(m.customerId)) {
@@ -323,37 +335,21 @@ async function loadAllParkedNotices(database, { pageSize = PARKED_SCAN_PAGE_SIZE
   return { rows: all, truncated };
 }
 
-async function hasLiveExactPayerOpenInvoice(row, openByAmount, database) {
-  const cents = toNoticeCents(row.amount_cents);
-  const payer = String(row.payer_name || '').trim();
-  if (!cents || !payer) return false;
-  if (!openByAmount.has(cents)) {
-    openByAmount.set(cents, await openSelfPayInvoicesByAmountDue(cents, { toleranceCents: 0, limit: MAX_AMOUNT_CANDIDATES, database }));
-  }
-  const openRows = openByAmount.get(cents);
-  if (openRows.length >= MAX_AMOUNT_CANDIDATES) return true;
-  for (const inv of openRows) {
-    const cust = { first_name: inv.customer_first_name, last_name: inv.customer_last_name };
-    if (!payerNameCorroborates(payer, cust) && !payerLastNameMatches(payer, cust)) continue;
-    if (await rowIsSelfPayDue(inv.customer_id, inv, { database, onResolveFailure: (err) => { throw err; } })) return true;
-  }
-  return false;
-}
-
 // Canonical fail-closed summary for the 5:30 AM Morning Ops & Money Audit email.
 async function listParkedZelleReviewSummary({ now = Date.now(), database = db, limit = 100, pageSize = PARKED_SCAN_PAGE_SIZE, maxPages = MAX_PARKED_SCAN_PAGES } = {}) {
   const safeLimit = Math.min(Math.max(1, Number(limit) || 100), 250);
-  const { rows: allParked, truncated: scanTruncated } = await loadAllParkedNotices(database, { pageSize, maxPages });
-  const filtered = await filterLiveNoticeCandidates(allParked, { database });
+  const { rows: allParked, truncated: parkedTruncated } = await loadAllParkedNotices(database, { pageSize, maxPages });
+  let openMatchTruncated = false;
+  const filtered = await filterLiveNoticeCandidates(allParked, { database, onOpenMatchTruncated: () => { openMatchTruncated = true; } });
   const enriched = await attachRecentPaidZelleHints(filtered, { database, allParkedNotices: filtered });
   const nowMs = Number.isFinite(Number(now)) ? Number(now) : Date.now();
-  const openByAmount = new Map();
   const actionable = [];
   let silentUnlinkedCount = 0;
   for (const row of enriched) {
-    if (isSilentPersonalParkedNotice(row) && !(await hasLiveExactPayerOpenInvoice(row, openByAmount, database))) silentUnlinkedCount += 1;
+    if (isSilentPersonalParkedNotice(row)) silentUnlinkedCount += 1;
     else actionable.push(formatActionableReviewRow(row, nowMs));
   }
+  const scanTruncated = parkedTruncated || openMatchTruncated;
   return {
     totalParked: enriched.length, actionableTotal: actionable.length, actionableTruncated: actionable.length > safeLimit,
     actionable: actionable.slice(0, safeLimit), silentUnlinkedCount, scanTruncated, complete: !scanTruncated,
