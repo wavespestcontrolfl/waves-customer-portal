@@ -749,6 +749,21 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
       .toEqual({ skipped: true, reason: 'check' });
     expect(nonPendingDb.queries).toHaveLength(0);
 
+    // GitHub Codex r5 P2 (PRRT_kwDOR3YQi87GeNk5): provisional client invoiceAlreadySent:true
+    // without DB delivery evidence stores invoice_pending_send (never permanent invoice_already_sent),
+    // so if the competing send fails unsent, completion charges are NOT suppressed.
+    const provisionalCtx = await mod.buildCloseoutSkipRecordContext(failedPendingRecordDb, {
+      svcId: 'svc-done-1', gateOn: true, visitOutcome: 'completed',
+      isBackfillCompletion: false, systemQuietCloseout: false, issuedInvoiceCloseout: null,
+      skipCardChargeReason: null, invoiceAlreadySent: true, includePayLink: true, recordedByRole: 'technician',
+    });
+    expect(provisionalCtx.cardChargeSkippedAtCloseout).toMatchObject({ reason: 'invoice_pending_send' });
+    expect(await mod.resolveCommittedCloseoutSkip(
+      failedPendingRecordDb,
+      { id: 'rec-prov', scheduled_service_id: 'svc-done-1', structured_notes: { cardChargeSkippedAtCloseout: provisionalCtx.cardChargeSkippedAtCloseout } },
+      { id: 'inv-done-1' },
+    )).toEqual({ skipped: false, reason: null });
+
     // P0 #1: once invoice has durable sent_at, release refuses and skip remains active
     const sentDb = makeMockDb({
       invoices: [{ id: 'inv-sent-1', scheduled_service_id: 'svc-sent-1', status: 'sent', payer_id: null, sent_at: new Date() }],
@@ -763,6 +778,12 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
       .toEqual({ released: false, reason: 'already_delivered' });
     expect(await mod.isInvoiceCardChargeSkippedAtCloseout(sentDb, { id: 'inv-sent-1', scheduled_service_id: 'svc-sent-1', status: 'sent', sent_at: new Date() }))
       .toEqual({ skipped: true, reason: 'invoice_already_sent' });
+    const deliveredCtx = await mod.buildCloseoutSkipRecordContext(sentDb, {
+      svcId: 'svc-sent-1', gateOn: true, visitOutcome: 'completed',
+      isBackfillCompletion: false, systemQuietCloseout: false, issuedInvoiceCloseout: null,
+      skipCardChargeReason: null, invoiceAlreadySent: true, includePayLink: true, recordedByRole: 'technician',
+    });
+    expect(deliveredCtx.cardChargeSkippedAtCloseout).toMatchObject({ reason: 'invoice_already_sent' });
 
     // P1 #1 (r4): completion loads real customer row and passes it into autopayHoldsInvoice before releasing
     const custRow = { id: 'cust-1', autopay_enabled: true };

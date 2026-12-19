@@ -807,10 +807,10 @@ function resolveSkipNoteReason({
   persistedCheckoutSendSkip, persistedCheckoutSendDelivered,
 }) {
   if (gateOn && skipCardChargeReason) return skipCardChargeReason;
-  if (gateOn && invoiceAlreadySent === true) return 'invoice_already_sent';
   if (persistedCheckoutSendSkip === true) {
     return persistedCheckoutSendDelivered ? 'invoice_already_sent' : 'invoice_pending_send';
   }
+  if (gateOn && invoiceAlreadySent === true) return 'invoice_pending_send';
   return null;
 }
 
@@ -942,9 +942,10 @@ async function buildCloseoutSkipRecordContext(trx, {
   svcId, gateOn, visitOutcome, isBackfillCompletion, systemQuietCloseout, issuedInvoiceCloseout,
   skipCardChargeReason, invoiceAlreadySent, includePayLink, recordedByRole,
 }) {
-  const quiet = [invoiceAlreadySent, isBackfillCompletion, systemQuietCloseout, issuedInvoiceCloseout].some(Boolean);
-  const persisted = quiet ? { skipped: false, delivered: false } : await getPersistedCheckoutSendStateForVisit(trx, svcId);
-  const payLinkOmitted = includePayLink === false && isChargeableCloseoutOutcome(visitOutcome) && !quiet && !persisted.delivered;
+  const systemOrBackfill = [isBackfillCompletion, systemQuietCloseout, issuedInvoiceCloseout].some(Boolean);
+  const persisted = systemOrBackfill ? { skipped: false, delivered: false } : await getPersistedCheckoutSendStateForVisit(trx, svcId);
+  const payLinkOmitted = includePayLink === false && isChargeableCloseoutOutcome(visitOutcome)
+    && !systemOrBackfill && !invoiceAlreadySent && !persisted.delivered;
   const skipFragment = closeoutSkipNoteFragment({
     gateOn, visitOutcome, isBackfillCompletion, systemQuietCloseout, issuedInvoiceCloseout,
     skipCardChargeReason, invoiceAlreadySent,
