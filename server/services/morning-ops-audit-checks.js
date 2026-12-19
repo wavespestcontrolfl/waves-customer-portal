@@ -154,7 +154,7 @@ async function checkUpcomingIntervals(conn, nowDate) {
   }
   const cutoff = new Date(nowDate.getTime() - 48 * 3600 * 1000);
   const estRes = await conn.raw(`
-    SELECT e.id, COALESCE(e.onetime_total, e.annual_total, e.monthly_total, 0)::numeric AS est_total,
+    SELECT e.id, COALESCE(NULLIF(e.onetime_total, 0), NULLIF(e.annual_total, 0), NULLIF(e.monthly_total, 0), 0)::numeric AS est_total,
            c.first_name, c.last_name
     FROM estimates e
     JOIN customers c ON c.id = e.customer_id
@@ -318,7 +318,7 @@ async function checkPaymentsAndQuotes(conn, nowDate) {
   const items = [];
   const draftRes = await conn.raw(`
     SELECT COUNT(*)::int AS cnt,
-           COALESCE(SUM(COALESCE(onetime_total, annual_total, monthly_total, 0)), 0)::numeric AS total
+           COALESCE(SUM(COALESCE(NULLIF(onetime_total, 0), NULLIF(annual_total, 0), NULLIF(monthly_total, 0), 0)), 0)::numeric AS total
     FROM estimates
     WHERE status = 'draft'
       AND archived_at IS NULL
@@ -342,6 +342,7 @@ async function checkPaymentsAndQuotes(conn, nowDate) {
     FROM notifications
     WHERE recipient_type = 'admin'
       AND done_at IS NULL
+      AND COALESCE(metadata->>'feed', '') <> 'activity'
       AND (LOWER(COALESCE(category, '')) LIKE '%zelle%' OR LOWER(COALESCE(metadata->>'dedupeKey', '')) LIKE '%zelle%')
   `);
   const zc = num(zelleRes?.rows?.[0]?.cnt);
@@ -350,10 +351,10 @@ async function checkPaymentsAndQuotes(conn, nowDate) {
       key: `unlinked-zelle:${zc}`,
       bucket: 'office',
       title: `${zc} unread Zelle payment alert${zc === 1 ? '' : 's'}`,
-      detail: 'Match Zelle payment to customer invoice',
+      detail: 'Review Zelle payment notice in Bell',
       dollarImpact: 0,
       urgent48h: true,
-      link: '/admin/notifications',
+      link: '/admin/dashboard?bell=open',
     });
   }
   return { items };
@@ -528,11 +529,14 @@ async function checkUnreadCriticalBells(conn, nowDate) {
     FROM notifications
     WHERE recipient_type = 'admin'
       AND done_at IS NULL
+      AND COALESCE(metadata->>'feed', '') <> 'activity'
       AND created_at <= ?
       AND (
-        category IN ('missed_call', 'payment', 'regulatory_email_alert')
+        category IN ('missed_call', 'regulatory_email_alert')
+        OR (category = 'payment' AND COALESCE(metadata->'card'->>'severity', '') = 'needs-you')
         OR COALESCE(metadata->>'dedupeKey', '') LIKE 'email-regulatory:%'
         OR COALESCE(metadata->>'dedupeKey', '') LIKE 'api-alert-email-%'
+        OR COALESCE(metadata->>'dedupeKey', '') LIKE 'content-approval-unauth%'
         OR COALESCE(metadata->>'dedupeKey', '') LIKE 'accepted-schedule:%'
       )
   `, [cutoff3d]);
@@ -544,7 +548,7 @@ async function checkUnreadCriticalBells(conn, nowDate) {
     detail: 'Regulatory, security, payment, missed call, or accepted plan review',
     dollarImpact: 0,
     urgent48h: true,
-    link: '/admin/notifications',
+    link: '/admin/dashboard?bell=open',
   }] : [];
   return { items };
 }
@@ -681,7 +685,10 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
     await runCheck('churn_and_pins', 'Churned live state & 72h map pins', () => checkChurnAndPins(conn, nowDate)),
     await runCheck('yesterday_closeout', 'Yesterday closeout & billing', () => checkYesterdayCloseout(conn, nowDate)),
     await runCheck('payments_and_quotes', 'Payments & unsent quote drafts', () => checkPaymentsAndQuotes(conn, nowDate)),
-    await runCheck('holds_promises_comms', 'Holds, promises & text safety', () => checkHoldsPromisesComms(conn, nowDate, brief)),
+    await runCheck('holds_promises_comms', 'Holds, promises & text safety', () => {
+      if (briefErr) throw Object.assign(new Error('brief_failed'), { code: briefErr });
+      return checkHoldsPromisesComms(conn, nowDate, brief);
+    }),
     await runCheck('ads_and_leads', 'Ad Filler & lead silence', () => checkAdsAndLeads(conn, nowDate)),
     await runCheck('spend_and_crons', 'AI spend & cron health', () => checkSpendAndCrons(conn, nowDate)),
     await runCheck('unread_critical_bells', 'Unread critical bells (>3d)', () => checkUnreadCriticalBells(conn, nowDate)),

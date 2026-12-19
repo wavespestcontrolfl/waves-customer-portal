@@ -202,10 +202,19 @@ function composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatc
   const body = isQuiet
     ? renderQuietBody(subject, backlogLine, footerLine)
     : renderFullBody({ subject, adamAll, officeAll, oldestHoldLine, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine });
+  const shownKeys = [
+    ...adamAll.slice(0, MAX_PER_BUCKET).map((i) => i.key),
+    ...officeAll.slice(0, MAX_PER_BUCKET).map((i) => i.key),
+  ];
+  const priorSeen = Array.isArray(priorState?.seenKeys) ? priorState.seenKeys : [];
+  const activeKeySet = new Set(allItems.map((i) => i.key));
+  const nextSeenKeys = isDay1
+    ? allItems.map((i) => i.key)
+    : [...new Set([...priorSeen.filter((k) => activeKeySet.has(k)), ...shownKeys])];
   return {
     subject, ...body, isQuiet,
     brokenCount: brokenChecks.length, surfacedCount: surfaced.length,
-    allKeys: allItems.map((i) => i.key), oldBacklogCount,
+    allKeys: nextSeenKeys, oldBacklogCount,
   };
 }
 
