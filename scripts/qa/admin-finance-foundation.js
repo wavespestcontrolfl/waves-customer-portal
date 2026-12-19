@@ -105,20 +105,17 @@ const bankRow = {
 };
 function fixtures(state) {
   return new Map([
-    [
-      "GET /api/admin/auth/me",
-      () => ({
-        id: "fixture-admin",
-        name: "Fixture operator",
-        role: state.role || "admin",
-      }),
-    ],
+    ["GET /api/admin/auth/me", () => ({ id: "fixture-admin", name: "Fixture operator", role: state.role || "admin" })],
+    ["GET /api/admin/tax/shared-bills", () => ({ bills: [] })],
+    [`GET /api/admin/tax/home-office/${new Date().getFullYear()}`, () => ({ row: null })],
+    ["GET /api/admin/tax/bank-import/plaid/status", () => ({ configured: false, items: [], existingLabels: [] })],
     ["GET /api/admin/feature-flags", () => ({ flags: {} })],
     ["GET /api/admin/notifications/unread-count", () => ({ count: 0 })],
     [
       "GET /api/admin/communications/unread-count",
       () => ({ count: 0, conversations: 0 }),
     ],
+    ["GET /api/tech/dictation/availability", () => ({ available: false })],
     ["POST /api/admin/usage/track", () => ({ ok: true })],
     ["POST /api/client-errors", () => ({ ok: true })],
     [
@@ -559,7 +556,7 @@ async function geometry(page, state, surface) {
     if (!root) throw Error("Surface missing");
     const visible = (n) =>
       n.getClientRects().length > 0 && !n.closest("[hidden],[inert]");
-    const inScrollable = (n) => !!n.closest(".ui-table,.ui-workspace-nav");
+    const inScrollable = (n) => !!n.closest(".ui-table,.ui-workspace-nav,.money-nav,.money-subnav");
     const controls = [
       ...root.querySelectorAll(
         'button,input:not([type="checkbox"]):not([type="file"]),select,textarea,a',
@@ -615,7 +612,7 @@ async function geometry(page, state, surface) {
     assert.ok(numeric.numerals.includes("tabular-nums"), `${surface}: numeric alignment ${numeric.numerals}`);
   }
   assert.deepEqual(data.smallText, [], `${surface}: small text`);
-  assert.equal(data.title, 22, `${surface}: title`);
+  assert.equal(data.title, page.viewportSize().width < 768 ? 18 : 22, `${surface}: title`);
   for (const c of data.controls) {
     assert.ok(c.height >= 43.5, `${surface}: height ${JSON.stringify(c)}`);
     assert.ok(c.font >= 14, `${surface}: font ${JSON.stringify(c)}`);
@@ -651,6 +648,11 @@ async function widths(page, state, surface) {
   await page.setViewportSize(original);
 }
 async function bankSection(page, name) {
+  assert.equal(
+    await page.getByRole("combobox", { name: /section/i }).count(),
+    0,
+    "No section combobox on Banking",
+  );
   await page
     .getByRole("navigation", { name: "Banking section", exact: true })
     .getByRole("button", { name, exact: true })
@@ -716,25 +718,20 @@ async function views(page, server, state, report, device) {
   await page.getByText("Synthetic invoice payment", { exact: true }).waitFor();
   await widths(page, state, "Payout transactions");
   await shot(page, report, `${device}-banking-transactions`);
-  for (const [method, openerIndex, surface] of [
-    ["Standard", 0, "Header standard"],
-    ["Standard", 1, "Standard"],
-    ["Instant", 0, "Instant"],
-  ]) {
-    const open = page
-      .getByRole("button", { name: `${method} Payout`, exact: true })
-      .nth(openerIndex);
+  for (const method of ["Standard", "Instant"]) {
+    const open = page.getByRole("button", { name: method + " Payout", exact: true });
+    assert.equal(await open.count(), 1, method + " payout opener");
     await open.click();
     const dialog = page.getByRole("dialog", {
       name: "Transfer Stripe Balance",
       exact: true,
     });
     await dialog.waitFor();
-    await widths(page, state, `${surface} payout`);
+    await widths(page, state, `${method} payout`);
     await shot(
       page,
       report,
-      `${device}-payout-${surface.toLowerCase().replaceAll(" ", "-")}`,
+      `${device}-payout-${method.toLowerCase()}`,
     );
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });

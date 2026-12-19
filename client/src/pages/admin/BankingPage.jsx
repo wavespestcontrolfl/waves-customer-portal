@@ -1,7 +1,6 @@
 import { CompactStatSummary, CompactStatItem } from "../../components/admin/CompactStatSummary";
 import {
   Button,
-  buttonStyles,
   Field,
   Input,
   Badge,
@@ -22,6 +21,7 @@ import {
 } from "../../components/ui";
 import { Fragment, useState, useEffect, useCallback, useRef } from "react";
 import {
+  ArrowUpRight,
   CalendarRange,
   CheckCircle2,
   ChevronDown,
@@ -49,7 +49,12 @@ import {
   formatETDateOnly,
   formatETDateTime,
 } from "../../lib/timezone";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import {
+  MoneyHeader,
+  MoneySectionCard,
+  MoneySectionNav,
+  MoneySummaryGrid,
+} from "../../components/admin/MoneyLayout";
 import CashForecastTab, { useCashForecastAvailable } from "../../components/admin/CashForecastTab";
 import useIsMobile from "../../hooks/useIsMobile";
 import { reportError } from "../../lib/reportError";
@@ -244,22 +249,7 @@ function PayoutsTab() {
         </ActionFeedback>
       )}
       {!loading && loadError && (
-        <div
-          style={{
-            background: "#C8312F11",
-            border: "1px solid #C8312F",
-            borderRadius: 8,
-            padding: "14px 16px",
-            marginBottom: 12,
-            color: "#C8312F",
-            fontSize: 14,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 12,
-            flexWrap: "wrap",
-          }}
-        >
+        <div className="money-inline-error text-alert-fg flex-wrap" role="alert">
           <span>Couldn't load payouts ({loadError}).</span>
           <Button
             onClick={() => load(page)}
@@ -271,10 +261,11 @@ function PayoutsTab() {
           </Button>
         </div>
       )}
+      <MoneySectionCard title="Recent payouts">
       <Table
         layout="records"
         aria-label="Stripe payouts"
-        containerClassName="banking-payouts-records"
+        containerClassName="banking-payouts-records border-t border-hairline"
         className="min-[1101px]:min-w-[860px]"
       >
         <THead>
@@ -293,20 +284,8 @@ function PayoutsTab() {
             <Fragment key={p.id}>
               <TR
                 className="banking-payout-row"
+                data-expanded={expanded === p.id}
                 onClick={() => toggleExpand(p.id)}
-                style={{
-                  cursor: "pointer",
-                  background: expanded === p.id ? "var(--surface-hover, #F4F4F5)" : "transparent",
-                  transition: "background 0.15s",
-                }}
-                onMouseEnter={(e) => {
-                  if (expanded !== p.id)
-                    e.currentTarget.style.background = "var(--surface-hover, #FFFFFF88)";
-                }}
-                onMouseLeave={(e) => {
-                  if (expanded !== p.id)
-                    e.currentTarget.style.background = "transparent";
-                }}
               >
                 <TD
                   data-label="Date"
@@ -346,12 +325,12 @@ function PayoutsTab() {
                 <TD data-label="Status" className="banking-payout-status">
                   <Badge
                     tone={
-                      (STATUS_COLORS[p.status] || "#71717A") === "#C8312F"
+                      STATUS_COLORS[p.status] === "#C8312F"
                         ? "alert"
                         : "neutral"
                     }
                   >
-                    {p.status}
+                    {p.status?.replaceAll("_", " ")}
                   </Badge>
                 </TD>
                 <TD
@@ -366,13 +345,9 @@ function PayoutsTab() {
                   data-label="Fees"
                   align="right"
                   nums
-                  className="banking-payout-fees whitespace-nowrap text-zinc-500"
+                  className="banking-payout-fees whitespace-nowrap text-ink-secondary"
                 >
-                  {p.fee_total != null
-                    ? fmtM(p.fee_total)
-                    : p.fees != null
-                      ? fmtM(p.fees)
-                      : "--"}
+                  {(p.fee_total ?? p.fees) == null ? "--" : fmtM(p.fee_total ?? p.fees)}
                 </TD>
                 <TD
                   data-label="Arrival"
@@ -396,13 +371,7 @@ function PayoutsTab() {
                       &#10003;
                     </span>
                   ) : (
-                    <span
-                      style={{
-                        color: "#71717A",
-                      }}
-                    >
-                      --
-                    </span>
+                    <span className="text-ink-secondary">--</span>
                   )}
                 </TD>
               </TR>
@@ -423,21 +392,11 @@ function PayoutsTab() {
                           Could not load payout transactions: {txnErrors[p.id]}
                         </ActionFeedback>
                       ) : !txns[p.id] ? (
-                        <div
-                          style={{
-                            color: "#71717A",
-                            fontSize: 14,
-                          }}
-                        >
+                        <div className="text-ink-secondary">
                           Loading transactions...
                         </div>
                       ) : txns[p.id].length === 0 ? (
-                        <div
-                          style={{
-                            color: "#71717A",
-                            fontSize: 14,
-                          }}
-                        >
+                        <div className="text-ink-secondary">
                           No transaction details available
                         </div>
                       ) : (
@@ -460,25 +419,16 @@ function PayoutsTab() {
                               const isFee =
                                 t.type === "stripe_fee" || t.type === "fee";
                               return (
-                                <TR
-                                  key={i}
-                                  style={{
-                                    opacity: isFee ? 0.5 : 1,
-                                  }}
-                                >
+                                <TR key={i} className={isFee ? "text-ink-secondary" : undefined}>
                                   <TD
                                     data-label="Customer / Type"
-                                    className={
-                                      isFee
-                                        ? "break-words text-zinc-500"
-                                        : "break-words text-zinc-800"
-                                    }
+                                    className="break-words"
                                   >
                                     {t.customer_name || t.type || "--"}
                                   </TD>
                                   <TD
                                     data-label="Description"
-                                    className="break-words text-zinc-500"
+                                    className="break-words text-ink-secondary"
                                   >
                                     {t.description || "--"}
                                   </TD>
@@ -494,7 +444,7 @@ function PayoutsTab() {
                                     data-label="Fee"
                                     align="right"
                                     nums
-                                    className="whitespace-nowrap text-zinc-500"
+                                    className="whitespace-nowrap text-ink-secondary"
                                   >
                                     {t.fee != null ? fmtM(t.fee) : "--"}
                                   </TD>
@@ -520,26 +470,8 @@ function PayoutsTab() {
           ))}
         </TBody>
       </Table>
-      {loading && (
-        <div
-          style={{
-            textAlign: "center",
-            color: "#71717A",
-            fontSize: 14,
-            padding: 16,
-          }}
-        >
-          Loading...
-        </div>
-      )}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "center",
-          gap: 8,
-          marginTop: 16,
-        }}
-      >
+      </MoneySectionCard>
+      <div className="flex justify-center gap-2">
         <Button
           disabled={page <= 1}
           onClick={() => setPage((p) => p - 1)}
@@ -549,13 +481,7 @@ function PayoutsTab() {
         >
           Previous
         </Button>{" "}
-        <span className="u-nums"
-          style={{
-            color: "#71717A",
-            fontSize: 14,
-            alignSelf: "center",
-          }}
-        >
+        <span className="u-nums self-center text-ink-secondary">
           Page {page}
         </span>{" "}
         <Button
@@ -1844,15 +1770,6 @@ const fmtAsOf = (iso) =>
     : "as of the last bank update";
 const cashOf = (a) => (a.available != null ? a.available : a.current);
 const isUsdEntry = (e) => String(e.currency || "USD").toUpperCase() === "USD";
-const cashInk = "var(--text-primary, #09090B)";
-const cashMuted = { color: "var(--text-tertiary, #71717A)", fontSize: 14, marginTop: 4 };
-const cashRow = {
-  display: "flex",
-  justifyContent: "space-between",
-  alignItems: "baseline",
-  gap: 12,
-  padding: "6px 0",
-};
 
 // The Stripe part comes from the page's own balance read; if that failed the
 // total says so instead of passing off a partial number as the whole.
@@ -1914,74 +1831,64 @@ function CashTodayCard({ balance, balanceError, refreshKey }) {
     isUsdEntry(e) ? fmtM(value) : `${fmtM(value)} ${e.currency}`;
 
   return (
-    <Card style={{ padding: "16px 20px", marginBottom: 16 }}>
-      <div style={{ fontSize: 16, fontWeight: 500, color: cashInk, marginBottom: 6 }}>
-        Cash today
-      </div>
+    <MoneySectionCard title="Cash today">
       {data.accounts.map((a) => (
-        <div key={`${a.account_label}-${a.mask}`} style={cashRow}>
-          <div>
-            <div style={{ color: cashInk }}>
+        <div key={`${a.account_label}-${a.mask}`} className="money-row">
+          <div className="money-row-main">
+            <div className="money-row-label">
               {a.name || a.account_label}
               {a.mask ? ` ••${a.mask}` : ""}
             </div>
-            <div style={{ ...cashMuted, marginTop: 0 }}>{fmtAsOf(a.balance_as_of)}</div>
+            <div className="money-subline">{fmtAsOf(a.balance_as_of)}</div>
           </div>
-          <div className="u-nums" style={{ color: cashInk }}>
+          <strong className="money-row-value">
             {cashOf(a) == null ? "—" : money(a, cashOf(a))}
-          </div>
+          </strong>
         </div>
       ))}
       {stripeOk && (
-        <div style={cashRow}>
-          <div style={{ color: cashInk }}>Stripe: available and pending</div>
-          <div className="u-nums" style={{ color: cashInk }}>
-            {fmtM(stripePart)}
-          </div>
+        <div className="money-row">
+          <span className="money-row-main">Stripe: available and pending</span>
+          <strong className="money-row-value">{fmtM(stripePart)}</strong>
         </div>
       )}
-      <div style={cashRow}>
-        <div>
-          <div style={{ color: cashInk }}>Stripe payouts on the way</div>
+      <div className="money-row">
+        <div className="money-row-main">
+          <div>Stripe payouts on the way</div>
           {nextArrival && (
-            <div style={{ ...cashMuted, marginTop: 0 }}>
-              next arrives {fmtDay(nextArrival)}
-            </div>
+            <div className="money-subline">next arrives {fmtDay(nextArrival)}</div>
           )}
         </div>
-        <div className="u-nums" style={{ color: cashInk }}>
+        <strong className="money-row-value">
           {transitFailed ? "—" : fmtM(transitTotal)}
-        </div>
+        </strong>
       </div>
-      <div
-        style={{
-          ...cashRow,
-          borderTop: "1px solid var(--border-default, #E4E4E7)",
-          marginTop: 6,
-          paddingTop: 10,
-        }}
-      >
-        <div style={{ color: cashInk, fontWeight: 500 }}>{totalLabel}</div>
-        <div className="u-nums" style={{ color: cashInk, fontWeight: 500 }}>
-          {fmtM(total)}
-        </div>
+      <div className="money-row money-row-total">
+        <span className="money-row-label">{totalLabel}</span>
+        <strong className="money-row-value">{fmtM(total)}</strong>
       </div>
-      {transitFailed && (
-        <div style={cashMuted}>Stripe payouts on the way are unavailable right now.</div>
+      {(transitFailed || data.cards.length > 0 || data.unavailable.length > 0) && (
+        <div className="money-card-section-pad space-y-1">
+          {transitFailed && (
+            <div className="money-subline">
+              Stripe payouts on the way are unavailable right now.
+            </div>
+          )}
+          {data.cards.map((c) => (
+            <div key={`${c.account_label}-${c.mask}`} className="money-subline">
+              {c.current == null
+                ? `Owed on card ••${c.mask}: balance unavailable (not counted)`
+                : `Owed on card ••${c.mask}: ${money(c, c.current)} (not counted)`}
+            </div>
+          ))}
+          {data.unavailable.map((u, i) => (
+            <div key={`${u.institution_name}-${i}`} className="money-subline">
+              {cashUnavailableText(u)}
+            </div>
+          ))}
+        </div>
       )}
-      {data.cards.map((c) => (
-        <div key={`${c.account_label}-${c.mask}`} style={cashMuted}>
-          {c.current == null
-            ? `Owed on card ••${c.mask}: balance unavailable (not counted)`
-            : `Owed on card ••${c.mask}: ${money(c, c.current)} (not counted)`}
-        </div>
-      ))}
-      {data.unavailable.map((u, i) => (
-        <div key={`${u.institution_name}-${i}`} style={cashMuted}>
-          {cashUnavailableText(u)}
-        </div>
-      ))}
-    </Card>
+    </MoneySectionCard>
   );
 }
 
@@ -1994,7 +1901,6 @@ export default function BankingPage() {
       : "payouts",
   );
   const nav = BANKING_NAV[useCashForecastAvailable() ? "forecast" : "plain"];
-  const isMobile = useIsMobile(640);
   const [balance, setBalance] = useState(null);
   const [stats, setStats] = useState(null);
   const [balanceError, setBalanceError] = useState(false);
@@ -2041,6 +1947,7 @@ export default function BankingPage() {
   // Server-side cron syncs Stripe at 8 AM and 8 PM ET (see scheduler.js).
   // Webhooks handle real-time payout updates. No manual sync button needed.
 
+  const balanceUnavailable = !balance || balanceError;
   const available = balance?.total_available ?? 0;
   const pending = balance?.total_pending ?? 0;
   const instantAvailable = balance?.total_instant_available ?? null;
@@ -2057,119 +1964,102 @@ export default function BankingPage() {
     setTab(nextTab);
     document.getElementById("admin-main")?.scrollTo({ top: 0, behavior: "instant" });
   };
-  const standardPayout = {
-    label: "Standard Payout",
-    icon: Clock3,
-    onClick: (event) => {
-      event.currentTarget.focus({ preventScroll: true });
-      setPayoutModalMethod("standard");
-    },
-    disabled: balanceError || !available || available <= 0,
-  };
   return (
     <UiSurface
       density="comfortable"
-      className="ui-workspace mx-auto max-w-[1300px] text-ui-body text-zinc-900"
+      className="money-page ui-workspace mx-auto max-w-[1300px] text-ui-body"
     >
-      <AdminCommandHeader hideSectionPicker
+      <MoneyHeader
         title="Banking"
         icon={Landmark}
+        right={
+          tab === "payouts" && <a
+            href="https://dashboard.stripe.com/payouts"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="money-link-action u-focus-ring"
+          >
+            Stripe payouts
+            <ArrowUpRight size={16} strokeWidth={1.9} aria-hidden="true" />
+          </a>
+        }
+      />
+      <MoneySectionNav
+        label="Banking section"
         sections={nav.sections}
         activeKey={tab}
-        onSectionChange={handleSectionChange}
-        action={tab === "payouts" && standardPayout}
-        navGridClassName={nav.grid}
-        variant="workspace"
+        onChange={handleSectionChange}
       />
-      {/* Keep Cash today mounted so tab switches do not request fresh bank balances. */}
+      {/* Keep Cash today mounted across tab changes to avoid repeating bank reads. */}
       <div hidden={tab !== "payouts"}>
-        <div style={{ marginBottom: 32 }}>
-        <a
-          className={buttonStyles({ density: "comfortable", variant: "ghost" })}
-          href="https://dashboard.stripe.com/payouts"
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 4,
-            fontSize: 14,
-            color: "#71717A",
-            textDecoration: "none",
-            marginBottom: 12,
-          }}
-        >
-          Stripe payouts{" "}
-          <span
-            aria-hidden
-            style={{
-              fontSize: 14,
-              lineHeight: 1,
-            }}
-          >
-            ›
-          </span>{" "}
-        </a>{" "}
-        <div
-          style={{
-            fontSize: 32,
-            fontWeight: 500,
-            color: cashInk,
-            lineHeight: 1.1,
-          }}
-        >
-          {!balance || balanceError ? "—" : fmtM(available)}
-        </div>{" "}
-        {balanceError ? (
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--status-red, #C8312F)",
-              marginTop: 6,
-            }}
-          >
-            Couldn&apos;t load balance.{" "}
+        <MoneySummaryGrid
+          items={[
+            {
+              key: "available",
+              label: "Available",
+              value: balanceUnavailable ? "—" : fmtM(available),
+              sub: balanceError ? "Unavailable" : "Stripe",
+            },
+            {
+              key: "pending",
+              label: "Pending",
+              value: balanceUnavailable ? "—" : fmtM(pending),
+              sub: "Processing",
+            },
+            {
+              key: "next",
+              label: "Next payout",
+              value:
+                balanceUnavailable
+                  ? "—"
+                  : fmtM(balance?.next_payout?.amount),
+              sub: balanceError
+                ? "Unavailable"
+                : balance?.next_payout?.arrival_date
+                  ? fmtDay(balance.next_payout.arrival_date)
+                  : "No payout scheduled",
+            },
+            {
+              key: "mtd",
+              label: "Deposited",
+              value: !stats || statsError ? "—" : fmtM(stats?.mtd_deposited),
+              sub: statsError
+                ? "Unavailable"
+                : `${stats?.payout_count ?? 0} payout${(stats?.payout_count ?? 0) !== 1 ? "s" : ""} this month`,
+            },
+          ]}
+        />
+        {balanceError && (
+          <div className="money-inline-error text-alert-fg" role="alert">
+            <span>Couldn&apos;t load balance.</span>
             <Button
               type="button"
               onClick={loadBalance}
-              style={{
-                textDecoration: "underline",
-                font: "inherit",
-              }}
               variant="secondary"
               className="min-w-11"
             >
               Retry
             </Button>
           </div>
-        ) : (
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-tertiary, #71717A)",
-              marginTop: 6,
-            }}
-          >
-            Available balance · Waves Pest Control
-          </div>
-        )}{" "}
-        <div
-          style={{
-            display: "flex",
-            gap: 10,
-            marginTop: 20,
-            flexWrap: "wrap",
-          }}
-        >
+        )}
+        {statsError && (
+          <ActionFeedback error onRetry={loadStats} className="mb-4">
+            Could not load deposit totals.
+          </ActionFeedback>
+        )}
+        <div className="money-payout-actions">
           <Button
-            onClick={standardPayout.onClick}
-            disabled={standardPayout.disabled}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              setPayoutModalMethod("standard");
+            }}
+            disabled={balanceError || !available || available <= 0}
             type="button"
             variant="primary"
             className="min-w-11"
           >
-            {standardPayout.label}
-          </Button>{" "}
+            Standard Payout
+          </Button>
           <Button
             onClick={(event) => {
               event.currentTarget.focus({ preventScroll: true });
@@ -2186,30 +2076,9 @@ export default function BankingPage() {
             className="min-w-11"
           >
             Instant Payout
-          </Button>{" "}
-        </div>{" "}
-      </div>
-      <CashTodayCard balance={balance} balanceError={balanceError} refreshKey={cashRefresh} />
-      {/* Secondary metrics */}
-      <CompactStatSummary columns={3} className="mb-7" items={[
-        { label: "Pending", value: !balance || balanceError ? "—" : fmtM(pending), sub: "Processing", tone: "muted" },
-        {
-          label: "Next Payout",
-          value: !balance || balanceError ? "—" : fmtM(balance?.next_payout?.amount),
-          sub: balanceError ? "Unavailable" : balance?.next_payout?.arrival_date
-            ? fmtDay(balance.next_payout.arrival_date) : "No payout scheduled",
-        },
-        {
-          label: "MTD Deposited",
-          value: !stats || statsError ? "—" : fmtM(stats?.mtd_deposited),
-          sub: statsError ? "Unavailable" : `${stats?.payout_count ?? 0} payout${(stats?.payout_count ?? 0) !== 1 ? "s" : ""} this month`,
-        },
-      ]} />
-      {statsError && (
-        <ActionFeedback error onRetry={loadStats} className="mb-4">
-          Could not load deposit totals.
-        </ActionFeedback>
-      )}
+          </Button>
+        </div>
+        <CashTodayCard balance={balance} balanceError={balanceError} refreshKey={cashRefresh} />
       </div>
       {tab === "payouts" && <PayoutsTab />}
       {tab === "cashflow" && <CashFlowTab />}
