@@ -33,7 +33,10 @@ failure this lane exists to prevent.
    never shows a secret again after it is saved.
 4. **Database URL.** The Postgres service's `DATABASE_PUBLIC_URL` on Railway
    (the public proxy — GitHub runners cannot reach `postgres.railway.internal`).
-5. **GitHub repository secrets** (Settings → Secrets and variables → Actions):
+5. **GitHub Environment secrets** (Settings → Environments → **`db-backup`** →
+   Environment secrets). Restrict the `db-backup` environment's deployment
+   branches to **`main` only** (`custom_branch_policies`, branch `main`), so
+   unmerged PR branches in this public repo cannot read backup secrets:
 
    | Secret | Value |
    |---|---|
