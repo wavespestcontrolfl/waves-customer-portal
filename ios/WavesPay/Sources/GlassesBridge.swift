@@ -158,7 +158,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private var voiceInvocations: VoiceInvocationsStream?
     private var cameraTokens: [any AnyListenerToken] = []
     private var voiceTokens: [any AnyListenerToken] = []
-    private var devicesTask, inputsTask, photoTimeoutTask: Task<Void, Never>?
+    private var devicesTask, sessionStartTask, inputsTask, photoTimeoutTask: Task<Void, Never>?
     private var pendingPhotoContinuation: CheckedContinuation<Data, Error>?
     private var recorder: AVAudioRecorder?
     private var voiceStartAt: Date?
@@ -333,7 +333,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
         let gen = generation
         startSpeedTracking()
-        try attachCameraSession()
+        try await ensureCameraPermission()
+        try await attachCameraSession()
         defer { stopCameraSession() }
         guard let camera = activeCamera else {
             throw NSError(domain: "WavesAdminGlasses", code: 14, userInfo: [NSLocalizedDescriptionKey: "Glasses camera is unavailable."])
@@ -352,7 +353,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         return data
     }
 
-    func startSilentClip(maxSeconds: TimeInterval? = nil, onAutoFinish: ((Result<(data: Data, durationMs: Int), Error>) -> Void)? = nil) throws {
+    func startSilentClip(maxSeconds: TimeInterval? = nil, onAutoFinish: ((Result<(data: Data, durationMs: Int), Error>) -> Void)? = nil) async throws {
         guard !HandoffLock.shared.isActive else {
             throw NSError(domain: "WavesAdminGlasses", code: 11, userInfo: [NSLocalizedDescriptionKey: "Glasses are paused during customer hand-off."])
         }
@@ -362,9 +363,14 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         guard !isRecordingClip, pendingPhotoContinuation == nil else {
             throw NSError(domain: "WavesAdminGlasses", code: 13, userInfo: [NSLocalizedDescriptionKey: "Another capture is already running."])
         }
+        let gen = generation
         let limit = GlassesGuardrails.clampedClipSeconds(maxSeconds)
         startSpeedTracking()
-        try attachCameraSession()
+        try await ensureCameraPermission()
+        guard gen == generation, !HandoffLock.shared.isActive, !isVisualLocked else {
+            throw NSError(domain: "WavesAdminGlasses", code: 15, userInfo: [NSLocalizedDescriptionKey: "Capture cancelled before camera start."])
+        }
+        try await attachCameraSession()
         let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("waves-clip-\(UUID().uuidString).mp4")
         do {
             clipWriterBox.set(try SilentVideoClipWriter(outputURL: outURL, maxSeconds: limit))
@@ -452,6 +458,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         generation += 1
         pauseForHandoff()
         tearDownPassiveListeners()
+        activeSession?.stop()
         activeSession = nil
     }
 
@@ -467,7 +474,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
                     isConnected = false; deviceName = "No glasses paired"; deviceModel = "none"
                     batteryPercent = nil; selectedDeviceId = nil
                     if hadDevice {
-                        stopCameraSession(); tearDownPassiveListeners(); stopSpeedTracking(); activeSession = nil
+                        stopCameraSession(); tearDownPassiveListeners(); stopSpeedTracking(); activeSession?.stop(); activeSession = nil
                     }
                     continue
                 }
@@ -479,7 +486,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
                 isConnected = chosen.linkState == .connected
                 batteryPercent = chosen.batteryLevel.flatMap { $0 > 0 ? $0 : nil }
                 thermalStatus = String(describing: chosen.thermalLevel)
-                if hadPrevious && changed { stopCameraSession(); tearDownPassiveListeners(); activeSession = nil }
+                if hadPrevious && changed { stopCameraSession(); tearDownPassiveListeners(); activeSession?.stop(); activeSession = nil }
                 if isConnected {
                     startSpeedTracking()
                     attachPassiveTriggers(deviceId: chosen.identifier)
@@ -490,22 +497,50 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
     }
 
-    private func prepareSession() throws -> (DeviceSession, Bool) {
-        if let existing = activeSession { return (existing, false) }
-        guard isSDKConfigured, let id = selectedDeviceId ?? Wearables.shared.devices.first else {
-            throw NSError(domain: "WavesAdminGlasses", code: 10, userInfo: [NSLocalizedDescriptionKey: "Pair Meta glasses first."])
+    private func ensureCameraPermission() async throws {
+        let status = try await Wearables.shared.checkPermissionStatus(.camera)
+        if status == .granted { return }
+        let requested = try await Wearables.shared.requestPermission(.camera)
+        guard requested == .granted else {
+            throw NSError(domain: "WavesAdminGlasses", code: 20, userInfo: [NSLocalizedDescriptionKey: "Camera permission for Meta glasses was denied. Enable it in Meta AI."])
         }
-        return (try Wearables.shared.createSession(deviceSelector: SpecificDeviceSelector(device: id)), true)
+    }
+
+    private func ensureStartedSession() async throws -> DeviceSession {
+        let session: DeviceSession
+        if let existing = activeSession, existing.state != .stopped {
+            session = existing
+        } else {
+            guard isSDKConfigured, let id = selectedDeviceId ?? Wearables.shared.devices.first else {
+                throw NSError(domain: "WavesAdminGlasses", code: 10, userInfo: [NSLocalizedDescriptionKey: "Pair Meta glasses first."])
+            }
+            let created = try Wearables.shared.createSession(deviceSelector: SpecificDeviceSelector(device: id))
+            activeSession = created
+            session = created
+        }
+        if session.state == .started { return session }
+        if session.state == .idle || session.state == .paused {
+            try session.start()
+        }
+        if session.state == .started { return session }
+        for await state in session.stateStream() {
+            if state == .started { return session }
+            if state == .stopped { break }
+        }
+        throw NSError(domain: "WavesAdminGlasses", code: 21, userInfo: [NSLocalizedDescriptionKey: "Meta glasses session did not start."])
     }
 
     private func attachPassiveTriggers(deviceId: DeviceIdentifier) {
-        if activeInputs == nil, let (session, isNew) = try? prepareSession() {
-            let cfg = InputsConfiguration(sources: [.actionButton, .captureButton, .captouch, .neuralBand], consumeBack: false)
-            if let inputs = try? session.addInputs(configuration: cfg) {
-                if isNew { try? session.start() }
-                activeSession = session
-                activeInputs = inputs
-                inputsTask = Task { [weak self] in
+        if activeInputs == nil && sessionStartTask == nil {
+            let gen = generation
+            sessionStartTask = Task { @MainActor [weak self] in
+                defer { self?.sessionStartTask = nil }
+                guard let self, let session = try? await self.ensureStartedSession(),
+                      gen == self.generation, self.activeInputs == nil else { return }
+                let cfg = InputsConfiguration(sources: [.actionButton, .captureButton, .captouch, .neuralBand], consumeBack: false)
+                guard let inputs = try? session.addInputs(configuration: cfg) else { return }
+                self.activeInputs = inputs
+                self.inputsTask = Task { [weak self] in
                     for await ev in inputs.events {
                         await MainActor.run { self?.forwardInputEvent(ev) }
                     }
@@ -532,10 +567,13 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     private func tearDownPassiveListeners() {
+        sessionStartTask?.cancel(); sessionStartTask = nil
         inputsTask?.cancel(); inputsTask = nil
         activeInputs = nil
         let tokensToCancel = voiceTokens; voiceTokens = []
-        Task { for t in tokensToCancel { await t.cancel() } }
+        if !tokensToCancel.isEmpty {
+            Task { for t in tokensToCancel { await t.cancel() } }
+        }
         voiceInvocations?.stop(); voiceInvocations = nil
     }
 
@@ -551,14 +589,16 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
     }
 
-    private func attachCameraSession() throws {
+    // Decoded raw frames are required so AVAssetWriter can encode H.264 silent clips directly.
+    static let clipStreamCodec: VideoCodec = .raw
+
+    private func attachCameraSession() async throws {
         if activeCamera != nil { isCameraActive = true; return }
-        let (session, isNew) = try prepareSession()
-        let cfg = StreamConfiguration(videoCodec: .hvc1, audioCodec: nil, resolution: .medium, frameRate: 24)
+        let session = try await ensureStartedSession()
+        let cfg = StreamConfiguration(videoCodec: Self.clipStreamCodec, audioCodec: nil, resolution: .medium, frameRate: 24)
         guard let camera = try session.addCamera(config: cfg) else {
             throw NSError(domain: "WavesAdminGlasses", code: 14, userInfo: [NSLocalizedDescriptionKey: "Camera unavailable on paired glasses."])
         }
-        if isNew { try session.start() }
         let writerBox = clipWriterBox
         cameraTokens.append(camera.stream.videoFramePublisher.listen { writerBox.append($0.sampleBuffer) })
         cameraTokens.append(camera.photo.photoDataPublisher.listen { [weak self] p in
@@ -567,7 +607,6 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         cameraTokens.append(camera.photo.errorPublisher.listen { [weak self] err in
             Task { @MainActor in self?.completePendingPhoto(.failure(NSError(domain: "WavesAdminGlasses", code: 19, userInfo: [NSLocalizedDescriptionKey: "\(err)"]))) }
         })
-        activeSession = session
         activeCamera = camera
         isCameraActive = true
         camera.stream.start()

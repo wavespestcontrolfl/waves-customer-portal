@@ -105,21 +105,23 @@ final class NativeBridge {
                 } catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
             }
         case "glassesStartClip":
-            do {
-                let maxSec = (body["maxSeconds"] as? NSNumber)?.doubleValue
-                try glasses.startSilentClip(maxSeconds: maxSec) { [weak page] res in
-                    switch res {
-                    case .success(let clip):
-                        Self.dispatch(Self.glassesEvent, [
-                            "event": "clipFinished", "status": "ok", "contentType": "video/mp4",
-                            "durationMs": clip.durationMs, "dataBase64": clip.data.base64EncodedString(),
-                        ], requestId: nil, to: page)
-                    case .failure(let err):
-                        Self.dispatch(Self.glassesEvent, ["event": "clipFinished", "status": "failed", "message": err.localizedDescription], requestId: nil, to: page)
+            let maxSec = (body["maxSeconds"] as? NSNumber)?.doubleValue
+            Task {
+                do {
+                    try await glasses.startSilentClip(maxSeconds: maxSec) { [weak page] res in
+                        switch res {
+                        case .success(let clip):
+                            Self.dispatch(Self.glassesEvent, [
+                                "event": "clipFinished", "status": "ok", "contentType": "video/mp4",
+                                "durationMs": clip.durationMs, "dataBase64": clip.data.base64EncodedString(),
+                            ], requestId: nil, to: page)
+                        case .failure(let err):
+                            Self.dispatch(Self.glassesEvent, ["event": "clipFinished", "status": "failed", "message": err.localizedDescription], requestId: nil, to: page)
+                        }
                     }
-                }
-                reply(["status": "ok", "action": type])
-            } catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
+                    reply(["status": "ok", "action": type])
+                } catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
+            }
         case "glassesStopClip":
             Task {
                 do {

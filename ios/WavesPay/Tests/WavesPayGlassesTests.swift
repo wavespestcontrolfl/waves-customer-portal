@@ -45,6 +45,7 @@ final class WavesPayGlassesTests: XCTestCase {
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
         XCTAssertTrue(audioTracks.isEmpty, "Exterior glasses clip must contain ZERO audio tracks.")
         XCTAssertEqual(videoTracks.count, 1)
+        XCTAssertEqual(GlassesBridge.clipStreamCodec, .raw, "Decoded .raw frames must feed AVAssetWriter H.264 encoder.")
     }
 
     func testStopSilentClipAlwaysStopsCameraSessionForBatterySafety() async throws {
