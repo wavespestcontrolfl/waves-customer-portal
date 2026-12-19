@@ -17,7 +17,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const sendgrid = require('../sendgrid-mail');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
-const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
+const { etDateString, addETDays, parseETDateTime, formatETTime } = require('../../utils/datetime-et');
 const { toDateStr, shiftDateStr } = require('./dates');
 const { heldSqlGuard } = require('../visit-hold');
 const { stampedDivergesSql } = require('../stamped-address');
@@ -548,6 +548,22 @@ async function loadProofreaderBypassAudit(conn, nowDate) {
   return { holdBypasses: audit.holdBypasses || [], unsureMoves: audit.unsureMoves || [] };
 }
 
+async function loadMorningOpsCrossCheck(conn, nowDate) {
+  try {
+    const yesterdayEt = etDateString(addETDays(nowDate, -1));
+    const row = await conn('ops_email_send_state')
+      .where({ email_key: 'morning-ops-audit-email' })
+      .first('last_sent_at');
+    if (!row?.last_sent_at) return 'Morning Ops email yesterday: not sent yet';
+    const dt = new Date(row.last_sent_at);
+    return etDateString(dt) >= yesterdayEt
+      ? `Morning Ops email yesterday: sent ${formatETTime(dt)} ET`
+      : 'Morning Ops email yesterday: MISSING';
+  } catch {
+    return null;
+  }
+}
+
 async function loadNightAuditData(conn, nowDate) {
   const todayEt = etDateString(nowDate);
   const tomorrowEt = etDateString(addETDays(nowDate, 1));
@@ -572,6 +588,7 @@ async function loadNightAuditData(conn, nowDate) {
   const dayReplan = await loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt);
   const { holdBypasses: proofreaderHoldBypasses, unsureMoves: proofreaderUnsureMoves } = await loadProofreaderBypassAudit(conn, nowDate);
   const yesterdayGps = await loadYesterdayGpsSummary(conn, nowDate);
+  const morningOpsNote = await loadMorningOpsCrossCheck(conn, nowDate);
 
   const rawOverlaps = overlapsRes.rows || [];
   const hourStopCounts = buildHourStopCounts(rawOverlaps);
@@ -594,6 +611,7 @@ async function loadNightAuditData(conn, nowDate) {
     splitVisits: splitVisitsRes.rows || [],
     dayReplan,
     yesterdayGps,
+    morningOpsNote,
   };
 }
 
@@ -909,7 +927,7 @@ function dayReplanEmptyText(dayReplan, dayReplanStatusLine) {
 function renderAuditText({
   summaryLine, dayReplanStatusLine, gpsRealityLine, dayReplan, issues, issueCount, manualOverlaps,
   unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines,
-  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines,
+  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote,
 }) {
   const custWord = dayReplanCustomerCount === 1 ? 'customer' : 'customers';
   return [
@@ -931,6 +949,7 @@ function renderAuditText({
       ...(dayReplanLines.length ? dayReplanLines.map((l) => `- ${l}`) : [`- ${dayReplanEmptyText(dayReplan, dayReplanStatusLine)}`]),
     ] : []),
     ...(highWasteLines.length ? ['', `High-Drive Upcoming Days (${highWasteLines.length}):`, ...highWasteLines.map((l) => `- ${l}`)] : []),
+    ...(morningOpsNote ? ['', morningOpsNote] : []),
     '',
     `Dispatch board: ${adminPortalUrl()}/admin/dispatch`,
   ].join('\n');
@@ -939,7 +958,7 @@ function renderAuditText({
 function renderAuditHtml({
   summaryLine, dayReplanStatusLine, gpsRealityLine, dayReplan, issues, issueCount, manualOverlaps,
   unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines,
-  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines,
+  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote,
 }) {
   const issueList = issues.length
     ? `<ul>${issues.map((i) => `<li style="${i.severity === 'high' ? 'color:#b91c1c;font-weight:600;' : ''}">[${esc(i.severity.toUpperCase())}] ${esc(i.text)}</li>`).join('')}</ul>`
@@ -980,6 +999,7 @@ function renderAuditHtml({
     moveList,
     ...replanSection,
     ...highWasteSection,
+    ...(morningOpsNote ? [`<p style="font-size:13px;color:#475569;">${esc(morningOpsNote)}</p>`] : []),
     `<p><a href="${esc(adminPortalUrl())}/admin/dispatch">Open Dispatch Board</a></p>`,
   ].join('\n');
 }
@@ -1012,6 +1032,7 @@ function composeNightlyAuditEmail(data) {
     summaryLine, dayReplanStatusLine, gpsRealityLine, dayReplan, issues, issueCount, manualOverlaps,
     unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines,
     showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines,
+    morningOpsNote: data.morningOpsNote,
   };
   return {
     subject, text: renderAuditText(sections), html: renderAuditHtml(sections),

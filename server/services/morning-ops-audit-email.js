@@ -1,0 +1,295 @@
+'use strict';
+
+/**
+ * 5:30 AM ET Morning Ops & Money Audit Email (owner 2026-12-19).
+ *
+ * One internal email to contact@wavespestcontrol.com covering money, billing,
+ * schedule hygiene, holds, ads/leads, crons/spend, and (on Fridays) supplies
+ * auto-order + weekly bell/ads hygiene. Zero customer comms, $0 API spend,
+ * Day-1 baseline + NEW-only delta persisted in system_settings, idempotent per
+ * ET day via ops_email_send_state ('morning-ops-audit-email').
+ *
+ * Kill switch: MORNING_OPS_AUDIT_EMAIL_DISABLED=1.
+ */
+const db = require('../models/db');
+const logger = require('./logger');
+const sendgrid = require('./sendgrid-mail');
+const { isInternalEmailRecipient } = require('../utils/internal-email-recipients');
+const { etDateString, formatETDayDate, formatETTime } = require('../utils/datetime-et');
+const { runMorningOpsChecks } = require('./morning-ops-audit-checks');
+
+const SEND_MARKER_KEY = 'morning-ops-audit-email';
+const AUTO_DISPATCH_MARKER_KEY = 'auto-dispatch-audit-email';
+const STATE_KEY = 'morning_ops_audit.state';
+const MAX_PER_BUCKET = 5;
+const DAY1_TOP_STANDING = 3;
+
+const isDisabled = () => ['1', 'true', 'on']
+  .includes(String(process.env.MORNING_OPS_AUDIT_EMAIL_DISABLED || '').toLowerCase());
+const recipientEmail = () => process.env.MORNING_OPS_AUDIT_EMAIL || 'contact@wavespestcontrol.com';
+const fromEmail = () => process.env.SENDGRID_FROM_EMAIL || 'contact@wavespestcontrol.com';
+const FROM_NAME = process.env.SENDGRID_FROM_NAME || 'Waves Pest Control';
+const portalUrl = () => (process.env.ADMIN_PORTAL_URL || 'https://portal.wavespestcontrol.com').replace(/\/+$/, '');
+
+const esc = (s) => String(s == null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const fmtDollars = (n) => `$${Math.round(Number(n || 0)).toLocaleString('en-US')}`;
+
+async function alreadySentToday(conn, todayEt) {
+  try {
+    const row = await conn('ops_email_send_state').where({ email_key: SEND_MARKER_KEY }).first('last_sent_at');
+    return Boolean(row?.last_sent_at && etDateString(new Date(row.last_sent_at)) === todayEt);
+  } catch (err) {
+    logger.warn(`[morning-ops-audit] marker read failed (${err.code || err.name || 'error'})`);
+    return false;
+  }
+}
+
+async function stampSentToday(conn, nowDate) {
+  try {
+    await conn('ops_email_send_state')
+      .insert({ email_key: SEND_MARKER_KEY, last_sent_at: nowDate, updated_at: nowDate })
+      .onConflict('email_key')
+      .merge({ last_sent_at: nowDate, updated_at: nowDate });
+  } catch (err) {
+    logger.warn(`[morning-ops-audit] marker write failed (${err.code || err.name || 'error'})`);
+  }
+}
+
+async function loadAutoDispatchCrossCheck(conn, todayEt) {
+  try {
+    const row = await conn('ops_email_send_state').where({ email_key: AUTO_DISPATCH_MARKER_KEY }).first('last_sent_at');
+    if (!row?.last_sent_at) return 'Auto-Dispatch email: MISSING';
+    const dt = new Date(row.last_sent_at);
+    return etDateString(dt) === todayEt
+      ? `Auto-Dispatch email sent ${formatETTime(dt)} ET`
+      : 'Auto-Dispatch email: MISSING today';
+  } catch {
+    return 'Auto-Dispatch email: status unavailable';
+  }
+}
+
+async function loadBaselineState(conn) {
+  try {
+    const row = await conn('system_settings').where({ key: STATE_KEY }).first('value');
+    if (!row?.value) return null;
+    const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function saveBaselineState(conn, state) {
+  try {
+    await conn('system_settings')
+      .insert({
+        key: STATE_KEY,
+        value: JSON.stringify(state),
+        category: 'ops',
+        description: 'Morning Ops & Money Audit Day-1 baseline and seen item keys',
+      })
+      .onConflict('key')
+      .merge({ value: JSON.stringify(state) });
+  } catch (err) {
+    logger.warn(`[morning-ops-audit] state save failed (${err.code || err.name || 'error'})`);
+  }
+}
+
+function selectSurfacedItems(allItems, priorState) {
+  const sortPriority = (a, b) => (Number(b.urgent48h) - Number(a.urgent48h)) || ((b.dollarImpact || 0) - (a.dollarImpact || 0));
+  if (!priorState || !Array.isArray(priorState.seenKeys)) {
+    const urgent = allItems.filter((i) => i.urgent48h).sort(sortPriority);
+    const standing = allItems.filter((i) => !i.urgent48h).sort(sortPriority);
+    const surfaced = [...urgent, ...standing.slice(0, DAY1_TOP_STANDING)];
+    return { isDay1: true, surfaced, oldBacklogCount: Math.max(0, standing.length - DAY1_TOP_STANDING) };
+  }
+  const seen = new Set(priorState.seenKeys);
+  const surfaced = allItems.filter((i) => !seen.has(i.key) || i.urgent48h).sort(sortPriority);
+  const oldBacklogCount = allItems.length - surfaced.length;
+  return { isDay1: false, surfaced, oldBacklogCount };
+}
+
+function buildSubject({ brokenCount, surfacedCount, totalDollars, nowDate }) {
+  const dayLabel = formatETDayDate(nowDate).replace(',', '');
+  let raw;
+  if (brokenCount > 0) raw = `CHECK BROKE · ${brokenCount} failed · ${dayLabel}`;
+  else if (surfacedCount > 0 && totalDollars > 0) raw = `FIX ${surfacedCount} · ${fmtDollars(totalDollars)} open · ${dayLabel}`;
+  else if (surfacedCount > 0) raw = `FIX ${surfacedCount} · ${dayLabel}`;
+  else raw = `OK · 0 new issues · ${dayLabel}`;
+  return raw.length <= 45 ? raw : raw.slice(0, 45);
+}
+
+function formatHoldLine(oldestHold, nowDate) {
+  if (!oldestHold?.created_at) return null;
+  const hrs = Math.max(1, Math.round((nowDate.getTime() - new Date(oldestHold.created_at).getTime()) / 3600000));
+  const age = hrs >= 48 ? `${Math.round(hrs / 24)}d` : `${hrs}h`;
+  return `OLDEST UNHANDLED HOLD: ${oldestHold.category || 'hold'} open ${age}`;
+}
+
+function renderItemLineHtml(item, base) {
+  const href = item.link ? `${base}${item.link}` : `${base}/admin/dispatch`;
+  return `<p style="margin:0 0 10px;font-size:16px;line-height:1.45;"><strong>${esc(item.title)}</strong><br><span style="color:#475569;">${esc(item.detail || '')}</span> · <a href="${esc(href)}" style="color:#0f4c81;">Open</a></p>`;
+}
+
+function renderSection(heading, list, total, base) {
+  if (list.length === 0) return { text: [], html: [] };
+  const extra = total > list.length ? `+${total - list.length} more in portal` : null;
+  return {
+    text: ['', `${heading} (${total}):`, ...list.map((i) => `- ${i.title}: ${i.detail || ''}`), ...(extra ? [`  (${extra})`] : [])],
+    html: [
+      `<h3 style="margin:18px 0 8px;font-size:15px;letter-spacing:0.04em;color:#0f172a;">${esc(heading)} (${total})</h3>`,
+      ...list.map((i) => renderItemLineHtml(i, base)),
+      ...(extra ? [`<p style="margin:0 0 10px;font-size:14px;color:#64748b;">${esc(extra)}</p>`] : []),
+    ],
+  };
+}
+
+function renderLinesBlock(title, lines, color = '#0f172a') {
+  if (!lines.length) return { text: [], html: [] };
+  return {
+    text: ['', `${title}:`, ...lines.map((l) => `- ${l}`)],
+    html: [
+      `<h3 style="margin:18px 0 8px;font-size:15px;color:${color};">${esc(title)}</h3>`,
+      ...lines.map((l) => `<p style="margin:0 0 6px;color:${color};">${esc(l)}</p>`),
+    ],
+  };
+}
+
+function renderQuietBody(subject, backlogLine, footerLine) {
+  const text = [subject, ...(backlogLine ? [backlogLine] : []), footerLine].join('\n');
+  const html = `<div style="max-width:600px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:16px;line-height:1.5;color:#0f172a;"><p><strong>${esc(subject)}</strong></p>${backlogLine ? `<p style="color:#475569;">${esc(backlogLine)}</p>` : ''}<p style="font-size:14px;color:#64748b;">${esc(footerLine)}</p></div>`;
+  return { text, html };
+}
+
+function renderFullBody({ subject, adamAll, officeAll, oldestHoldLine, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine }) {
+  const base = portalUrl();
+  const blocks = [
+    renderSection('ADAM DECIDES', adamAll.slice(0, MAX_PER_BUCKET), adamAll.length, base),
+    renderSection('OFFICE (VIRGINIA) DOES', officeAll.slice(0, MAX_PER_BUCKET), officeAll.length, base),
+    renderLinesBlock('FRIDAY SUPPLIES AUTO-ORDER AUDIT', fridaySupplies),
+    renderLinesBlock('WEEKLY BELL & ADS HYGIENE', fridayHygiene),
+    renderLinesBlock('CHECK BROKE', brokenChecks.map((c) => `${c.label} (${c.error})`), '#b91c1c'),
+  ];
+  const textParts = [
+    subject, ...blocks[0].text, ...blocks[1].text,
+    ...(oldestHoldLine ? ['', oldestHoldLine] : []),
+    ...blocks[2].text, ...blocks[3].text, ...blocks[4].text,
+    ...(backlogLine ? ['', backlogLine] : []), '', footerLine,
+  ];
+  const htmlParts = [
+    '<div style="max-width:600px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:16px;line-height:1.5;color:#0f172a;">',
+    `<p style="margin:0 0 12px;font-size:18px;"><strong>${esc(subject)}</strong></p>`,
+    ...blocks[0].html, ...blocks[1].html,
+    ...(oldestHoldLine ? [`<p style="margin:14px 0;padding:10px 12px;background:#fef3c7;border-left:4px solid #d97706;"><strong>${esc(oldestHoldLine)}</strong></p>`] : []),
+    ...blocks[2].html, ...blocks[3].html, ...blocks[4].html,
+    ...(backlogLine ? [`<p style="margin:16px 0 4px;font-size:14px;color:#475569;">${esc(backlogLine)}</p>`] : []),
+    `<p style="margin:6px 0 0;font-size:14px;color:#64748b;">${esc(footerLine)}</p></div>`,
+  ];
+  return { text: textParts.join('\n'), html: htmlParts.join('\n') };
+}
+
+function extractMetaLines(checks, isFriday, nowDate) {
+  const oldestHoldLine = formatHoldLine(checks.find((c) => c.key === 'holds_promises_comms')?.meta?.oldestHold, nowDate);
+  const fridaySupplies = isFriday ? (checks.find((c) => c.key === 'friday_supplies_audit')?.meta?.lines || []) : [];
+  const fridayHygiene = isFriday ? (checks.find((c) => c.key === 'friday_bell_ads_hygiene')?.meta?.lines || []) : [];
+  return { oldestHoldLine, fridaySupplies, fridayHygiene };
+}
+
+function composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatchNote, nowDate = new Date() }) {
+  const allItems = checks.flatMap((c) => c.items || []);
+  const brokenChecks = checks.filter((c) => !c.ok);
+  const { isDay1, surfaced, oldBacklogCount } = selectSurfacedItems(allItems, priorState);
+  const adamAll = surfaced.filter((i) => i.bucket === 'adam');
+  const officeAll = surfaced.filter((i) => i.bucket !== 'adam');
+  const totalDollars = surfaced.reduce((s, i) => s + Number(i.dollarImpact || 0), 0);
+  const subject = buildSubject({ brokenCount: brokenChecks.length, surfacedCount: surfaced.length, totalDollars, nowDate });
+  const { oldestHoldLine, fridaySupplies, fridayHygiene } = extractMetaLines(checks, isFriday, nowDate);
+  const footerLine = `Checks run: ${checks.length - brokenChecks.length} of ${checks.length} · ${autoDispatchNote}`;
+  const backlogLine = oldBacklogCount > 0 ? `Old backlog: ${oldBacklogCount} standing (${isDay1 ? 'Day-1 baseline saved' : 'unchanged'})` : null;
+  const isQuiet = !brokenChecks.length && !surfaced.length && !oldestHoldLine && !fridaySupplies.length && !fridayHygiene.length;
+  const body = isQuiet
+    ? renderQuietBody(subject, backlogLine, footerLine)
+    : renderFullBody({ subject, adamAll, officeAll, oldestHoldLine, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine });
+  return {
+    subject, ...body, isQuiet,
+    brokenCount: brokenChecks.length, surfacedCount: surfaced.length,
+    allKeys: allItems.map((i) => i.key), oldBacklogCount,
+  };
+}
+
+async function deliverMorningOpsEmail({ composed, to, mailer }) {
+  if (typeof mailer.isConfigured === 'function' && !mailer.isConfigured()) {
+    logger.warn('[morning-ops-audit] mailer not configured — skipping send');
+    return { skipped: 'unconfigured', ...composed };
+  }
+  if (!isInternalEmailRecipient(to)) {
+    logger.warn('[morning-ops-audit] recipient is not an internal address — skipping send');
+    return { skipped: 'recipient', ...composed };
+  }
+  try {
+    await mailer.sendOne({
+      to, fromEmail: fromEmail(), fromName: FROM_NAME,
+      subject: composed.subject, html: composed.html, text: composed.text,
+      categories: ['ops', 'morning-ops-audit'], suppressErrorLog: true,
+    });
+    return { sent: true, ...composed };
+  } catch (err) {
+    logger.error(`[morning-ops-audit] send failed (${err?.code || err?.name || 'send_error'})`);
+    return { sent: false, error: true, ...composed };
+  }
+}
+
+const DEFAULT_DEPS = {
+  alreadySentToday,
+  runChecks: runMorningOpsChecks,
+  loadState: loadBaselineState,
+  loadCrossCheck: loadAutoDispatchCrossCheck,
+  stampSentToday,
+  saveState: saveBaselineState,
+};
+
+async function runMorningOpsAuditEmail(opts = {}) {
+  const deps = { ...DEFAULT_DEPS, ...opts };
+  const conn = deps.db || db;
+  const nowDate = deps.nowDate || new Date();
+  const todayEt = etDateString(nowDate);
+  if (!deps.force && await deps.alreadySentToday(conn, todayEt)) return { skipped: 'already_sent', todayEt };
+  const [{ checks, isFriday }, priorState, autoDispatchNote] = await Promise.all([
+    deps.runChecks(conn, nowDate, { includeFriday: deps.includeFriday }),
+    deps.loadState(conn),
+    deps.loadCrossCheck(conn, todayEt),
+  ]);
+  const composed = composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatchNote, nowDate });
+  if (isDisabled()) {
+    logger.info(`[morning-ops-audit] disabled — would send "${composed.subject}"`);
+    return { skipped: 'disabled', ...composed };
+  }
+  const delivery = await deliverMorningOpsEmail({
+    composed, to: deps.to || recipientEmail(), mailer: deps.sendgrid || sendgrid,
+  });
+  if (!delivery.sent) return delivery;
+  await deps.stampSentToday(conn, nowDate);
+  await deps.saveState(conn, {
+    baselineDate: priorState?.baselineDate || todayEt,
+    lastRunAt: nowDate.toISOString(),
+    seenKeys: composed.allKeys,
+    prevStandingCount: composed.oldBacklogCount,
+  });
+  logger.info(`[morning-ops-audit] sent: ${composed.subject}`);
+  return delivery;
+}
+
+module.exports = {
+  SEND_MARKER_KEY,
+  STATE_KEY,
+  runMorningOpsAuditEmail,
+  composeMorningOpsAuditEmail,
+  _private: {
+    selectSurfacedItems,
+    buildSubject,
+    loadAutoDispatchCrossCheck,
+    alreadySentToday,
+    stampSentToday,
+  },
+};
