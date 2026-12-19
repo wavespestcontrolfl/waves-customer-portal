@@ -52,13 +52,28 @@ final class WavesVisionTests: XCTestCase {
         let spoken = SafetyGuardrails.spokenBrief(
             customerName: "Sample Home",
             serviceType: "Quarterly Pest",
-            accessLines: ["Dog in backyard", "Gate code: #4829", "Garage pin 1234"],
-            lastTreatmentLines: ["Last visit: Taurus SC exterior"]
+            accessLines: [
+                "Dog in backyard",
+                "Back gate is locked",
+                "Gate code: #4829",
+                "Gate code: 12 34",
+                "Garage pin 1234",
+                "Garage code: OPEN",
+                "Lockbox 98 76",
+                "Visitor pass: https://gate.test/secret99",
+            ],
+            lastTreatmentLines: [
+                "Used gate code 55 66, treated Taurus SC exterior",
+                "Garage code: SESAME. Knocked down eaves.",
+            ]
         )
-        XCTAssertFalse(spoken.contains("4829"), "Gate code leaked into spoken brief: \(spoken)")
-        XCTAssertFalse(spoken.contains("1234"), "Garage PIN leaked into spoken brief: \(spoken)")
+        for secret in ["4829", "12", "34", "1234", "OPEN", "98", "76", "secret99", "55", "66", "SESAME"] {
+            XCTAssertFalse(spoken.contains(secret), "Credential '\(secret)' leaked into spoken brief: \(spoken)")
+        }
         XCTAssertTrue(spoken.contains("Dog in backyard"))
+        XCTAssertTrue(spoken.contains("Back gate is locked"))
         XCTAssertTrue(spoken.contains("Taurus SC"))
+        XCTAssertTrue(spoken.contains("Knocked down eaves"))
     }
 
     func testSoloVoiceDurationHardCappedAt45Seconds() {

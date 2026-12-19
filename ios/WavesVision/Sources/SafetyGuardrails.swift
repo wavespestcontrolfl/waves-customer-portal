@@ -27,16 +27,27 @@ enum SafetyGuardrails {
         return age >= 0 && age <= ownerFaceIDWindowSeconds
     }
 
+    // Fail-closed redaction so numeric, spaced, alphabetic, or pass-URL credentials never reach TTS.
+    static func redactAccessCredentials(_ text: String) -> String {
+        let labeled = #"(?i)\b(?:(?:gate|garage|door|lockbox|keypad|entry|alarm|side|back|front)\s+)*(?:passcode|password|combination|combo|pin|code|visitor\s+pass|gate\s+pass)\b(?:\s*(?:is|are|=|:|#|-)\s*|\s+)(?:https?://\S+|[^\n,;.]|\.(?!\s|$))+"#
+        let unlabeled = #"(?i)\b(?:gate|garage|door|lockbox|keypad)\b(?:\s*(?:is|=|:|#|-)\s*|\s+)(?:[*#]*\d[\d*#\- ]*\d[\dA-Za-z*#\- ]*|#[\w*#\-]{2,})"#
+        return text
+            .replacingOccurrences(of: labeled, with: "code on screen", options: .regularExpression)
+            .replacingOccurrences(of: unlabeled, with: "code on screen", options: .regularExpression)
+    }
+
     // Builds the spoken Driveway Brief; gate/garage/lockbox codes are NEVER spoken aloud
     // over open-ear glasses speakers and display visually only on explicit request.
     static func spokenBrief(customerName: String, serviceType: String, accessLines: [String], lastTreatmentLines: [String]) -> String {
-        let codePattern = #"(?i)\b(?:gate|garage|door|lockbox|keypad|pass(?:code)?|pin)(?:\s+(?:code|pin|pass|number|is|#))*\s*[:#\-]?\s*[*#0-9A-Za-z-]*\d[*#0-9A-Za-z-]*"#
         let cleanAccess = accessLines
-            .map { $0.replacingOccurrences(of: codePattern, with: "code on screen", options: .regularExpression) }
+            .map(redactAccessCredentials)
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let cleanLast = lastTreatmentLines
+            .map(redactAccessCredentials)
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         var parts = ["Stop for \(customerName). Service: \(serviceType)."]
         if !cleanAccess.isEmpty { parts.append(cleanAccess.joined(separator: ". ")) }
-        if !lastTreatmentLines.isEmpty { parts.append(lastTreatmentLines.joined(separator: ". ")) }
+        if !cleanLast.isEmpty { parts.append(cleanLast.joined(separator: ". ")) }
         return parts.joined(separator: " ")
     }
 }
