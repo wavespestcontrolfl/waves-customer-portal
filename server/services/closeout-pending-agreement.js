@@ -125,7 +125,8 @@ function parseEventMeta(ev) {
 function isCooldownDeliveryEvent(ev, actorType) {
   if (!ev) return false;
   if (ev.event_type === 'email_sent' || ev.event_type === CLOSEOUT_SENT_EVENT) return true;
-  if (actorType === 'system' && ['sms_sent', 'share_link_created', 'viewed', 'reminder_sent'].includes(ev.event_type)) return true;
+  if (actorType === 'system' && ev.event_type === 'share_link_created') return !parseEventMeta(ev)?.deliveryGenerated;
+  if (actorType === 'system' && ['sms_sent', 'viewed', 'reminder_sent'].includes(ev.event_type)) return true;
   return ev.event_type === 'reminder_sent' && clean(parseEventMeta(ev)?.channel).toLowerCase() === 'email';
 }
 async function hasActiveSendOrCooldown(trx, contractId, cooldownMs, now, actorType) {

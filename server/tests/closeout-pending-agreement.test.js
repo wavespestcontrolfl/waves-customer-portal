@@ -262,10 +262,13 @@ describe('closeout-pending-agreement', () => {
     expect(skipped).toEqual({ attempted: 1, sent: 0, skippedCooldown: 1 });
     expect(deliver).not.toHaveBeenCalled();
 
-    // Outside the 12h window, automatic closeout emails once with actorType=system and enforces cooldown
+    // Outside the 12h window, or when only a rolled-back deliveryGenerated link exists, automatic closeout sends once
     const quietDb = createMockDb({
       contracts,
-      events: [{ id: 'ev-old', contract_id: 'ctr-1', event_type: 'email_sent', created_at: '2026-12-16T08:00:00Z' }],
+      events: [
+        { id: 'ev-old', contract_id: 'ctr-1', event_type: 'email_sent', created_at: '2026-12-16T08:00:00Z' },
+        { id: 'ev-rolled-back', contract_id: 'ctr-1', event_type: 'share_link_created', metadata: { deliveryGenerated: true }, created_at: '2026-12-18T11:58:00Z' },
+      ],
     });
     const sent = await triggerCloseoutPendingAgreementReminder({
       customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: quietDb, deliver, now: NOW,
