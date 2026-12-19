@@ -20,10 +20,13 @@
 const defaultDb = require('../models/db');
 const logger = require('./logger');
 const featureGates = require('../config/feature-gates');
-const { sendCustomerMessage } = require('./messaging/send-customer-message');
+const { sendCustomerMessage, classifyDeliveryCertainty } = require('./messaging/send-customer-message');
 const { findAvailableSlots } = require('./scheduling/find-time');
 const { acquireOccupancyLock, findConflictingVisits } = require('./scheduling/occupancy');
 const { createScheduledService } = require('./booking/create-scheduled-service');
+const { assertCapabilitiesActive } = require('./technician-capabilities');
+const { reServiceLaneForRow } = require('./call-booking-catalog');
+const { RESERVICE_LANES, openCallbackExistsForLane } = require('./reservice-scheduler');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { phoneIdentitySql } = require('./sms-response-policy');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
@@ -200,7 +203,7 @@ async function sendGuardedReplyNotice(db, { offer, phoneNorm, kind, firstName, w
     const sendMsg = deps.sendCustomerMessage || sendCustomerMessage;
     const body = buildWideNetSmsCopy(kind, { firstName, whenLabel });
     const promise = buildBookedPromiseFields(kind, serviceId, chosen);
-    await sendMsg({
+    const outcome = await sendMsg({
       channel: 'sms',
       audience: 'customer',
       purpose: 'appointment',
@@ -218,7 +221,7 @@ async function sendGuardedReplyNotice(db, { offer, phoneNorm, kind, firstName, w
         ...promise.meta,
       },
     });
-    return true;
+    return classifyDeliveryCertainty(outcome) === 'sent';
   } catch (err) {
     logger.warn(`[call-wide-net-sms] reply notice failed (${err?.code || err?.name || 'error'})`);
     return false;
@@ -256,9 +259,26 @@ function deriveConflictWindowEnd(windowStart, durationMinutes, explicitEnd) {
   return `${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
 }
 
+async function techHasActiveCapabilityUnderLock(trx, chosen, deps) {
+  const checkCap = deps.assertCapabilitiesActive || assertCapabilitiesActive;
+  try {
+    await checkCap(
+      trx,
+      chosen.technicianId,
+      [{ id: null, service_id: chosen.serviceId, service_key: chosen.serviceKey, service_type: chosen.serviceType }],
+      (_rowId, why) => Object.assign(new Error(why), { code: 'TECH_CAPABILITY_INACTIVE' }),
+    );
+    return true;
+  } catch (err) {
+    if (err && err.code === 'TECH_CAPABILITY_INACTIVE') return false;
+    throw err;
+  }
+}
+
 async function isSlotClearUnderLock(trx, { chosen, customer, deps }) {
   const windowEnd = deriveConflictWindowEnd(chosen.windowStart, chosen.durationMinutes || 60, chosen.windowEnd);
   if (!windowEnd) return false;
+  if (!await techHasActiveCapabilityUnderLock(trx, chosen, deps)) return false;
   const findConflicts = deps.findConflictingVisits || findConflictingVisits;
   const conflicts = await findConflicts({
     db: trx,
@@ -302,11 +322,26 @@ async function checkOfferReplyConflicts(trx, { offer, phoneNorm, toLineLast10, s
   return competing ? { matched: false } : null;
 }
 
+async function lockAndCheckCallbackLane(trx, { customerId, chosen, deps }) {
+  if (chosen.isCallback !== true) return { ok: true };
+  const lane = reServiceLaneForRow({ service_key: chosen.serviceKey });
+  const laneMeta = lane ? RESERVICE_LANES[lane] : null;
+  if (!lane || !laneMeta) return { ok: false };
+  const lockLane = deps.acquireReserviceLaneLock
+    || ((conn, cid, key) => conn.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['reservice-lane', `${cid}:${key}`]));
+  await lockLane(trx, customerId, laneMeta.serviceKey);
+  const checkOpen = deps.openCallbackExistsForLane || openCallbackExistsForLane;
+  const exists = await checkOpen(trx, customerId, lane);
+  return { ok: !exists };
+}
+
 async function verifyOfferAndBookUnderLocks(trx, { offerId, chosen, choice, phoneNorm, toLineLast10, smsLogId, messageSid, now, deps }) {
   await (deps.acquireOccupancyLock || acquireOccupancyLock)(trx, chosen.dateET);
   const peek = await trx(OFFERS_TABLE).where({ id: offerId }).first('customer_id');
   if (!peek || !peek.customer_id) return { matched: false };
   await (deps.lockCustomerComms || lockCustomerComms)(trx, peek.customer_id);
+  const laneCheck = await lockAndCheckCallbackLane(trx, { customerId: peek.customer_id, chosen, deps });
+  if (!laneCheck.ok) return { matched: false };
 
   const offer = await trx(OFFERS_TABLE).where({ id: offerId, status: 'sent' }).where('expires_at', '>', now).forUpdate().first();
   if (!offer) return { matched: false };

@@ -40,11 +40,13 @@ const {
   loadCallReServiceRows,
   hasCallReServiceIntent,
   isReServiceCatalogRow,
+  reServiceLaneForRow,
   resolveCallBookingCatalogService,
   resolveCallBookingPrice,
   resolveTwoVisitSplitInstallment,
   callBookingInvoiceOnComplete,
 } = require('./call-booking-catalog');
+const { inactiveCapabilitiesForServices } = require('./technician-capabilities');
 const { autoTextHoldReason } = require('./messaging/auto-text-holds');
 const { phoneIdentityKey } = require('../utils/phone');
 const {
@@ -257,8 +259,19 @@ function pickDistinctTwoSlots(rawSlots, meta) {
   return chosen;
 }
 
+async function filterCapableSlots(rawSlots, { db, serviceId, serviceKey, serviceType, inactiveCapabilitiesFn }) {
+  const slots = Array.isArray(rawSlots) ? rawSlots : [];
+  const techIds = [...new Set(slots.map(extractSlotTechId).filter(Boolean))];
+  if (!techIds.length || (!db && !inactiveCapabilitiesFn)) return slots;
+  const loadInactive = inactiveCapabilitiesFn || inactiveCapabilitiesForServices;
+  const inactiveRows = await loadInactive(db, techIds, [{ service_id: serviceId, service_key: serviceKey, service_type: serviceType }]);
+  const blockedTechs = new Set((inactiveRows || []).map((r) => String(r.technician_id)));
+  if (!blockedTechs.size) return slots;
+  return slots.filter((s) => !blockedTechs.has(String(extractSlotTechId(s))));
+}
+
 async function findTwoNearbyRouteSlots(args) {
-  const { lat, lng, serviceKey, serviceType, serviceId, billingType, isCallback, estimatedPrice, createInvoiceOnComplete, durationMinutes, address } = args;
+  const { db, lat, lng, serviceKey, serviceType, serviceId, billingType, isCallback, estimatedPrice, createInvoiceOnComplete, durationMinutes, address } = args;
   const now = args.now || new Date();
   const findSlotsFn = args.findSlotsFn || findAvailableSlots;
   if (lat == null || lng == null) return [];
@@ -275,7 +288,10 @@ async function findTwoNearbyRouteSlots(args) {
     serviceKey: serviceKey || null,
     topN: 12,
   });
-  return pickDistinctTwoSlots(res && res.slots, {
+  const capableSlots = await filterCapableSlots(res && res.slots, {
+    db, serviceId, serviceKey, serviceType, inactiveCapabilitiesFn: args.inactiveCapabilitiesFn,
+  });
+  return pickDistinctTwoSlots(capableSlots, {
     serviceType, serviceId, serviceKey, billingType, isCallback, estimatedPrice, createInvoiceOnComplete, durationMinutes, address,
   });
 }
@@ -544,6 +560,14 @@ async function loadReServiceContext(db, customer, extracted, extraction) {
   }
 }
 
+async function reServiceCallbackAlreadyOpen(db, chosen, customer) {
+  if (!isReServiceCatalogRow(chosen)) return false;
+  const lane = reServiceLaneForRow(chosen);
+  if (!lane || !customer?.id) return true;
+  const { openCallbackExistsForLane } = require('./reservice-scheduler');
+  return Boolean(await openCallbackExistsForLane(db, customer.id, lane));
+}
+
 async function resolveCatalogServiceForOffer(db, call, extraction, customer) {
   const services = await loadStrictBookableServices(db);
   if (!services.length) return null;
@@ -563,7 +587,8 @@ async function resolveCatalogServiceForOffer(db, call, extraction, customer) {
     reServices: reCtx.reServices, reServiceLanes: reCtx.reServiceLanes, v2Extraction: orNull(extraction),
   });
   const chosen = resolved || services.find((s) => s.service_key === ASSESSMENT_SERVICE_KEY);
-  return chosen?.id ? chosen : null;
+  if (!chosen?.id || await reServiceCallbackAlreadyOpen(db, chosen, customer)) return null;
+  return chosen;
 }
 
 function resolveOfferBillingForCatalog(catalog, call, extraction) {
@@ -632,6 +657,7 @@ async function prepareRouteSlotPayload(db, { call, extraction, phoneNorm, custom
     lng: customer.lng,
   };
   const slots = await findTwoNearbyRouteSlots({
+    db,
     lat: customer.lat,
     lng: customer.lng,
     serviceKey: catalog.service_key,
@@ -645,6 +671,7 @@ async function prepareRouteSlotPayload(db, { call, extraction, phoneNorm, custom
     address,
     now,
     findSlotsFn: deps.findAvailableSlots || findAvailableSlots,
+    inactiveCapabilitiesFn: deps.inactiveCapabilitiesForServices,
   });
   if (slots.length < 2) return null;
   return { body: buildWideNetSmsCopy('route_slot_offer', { firstName, serviceLabel: catalog.name, slots }), slotOptions: slots, estimateId: null };

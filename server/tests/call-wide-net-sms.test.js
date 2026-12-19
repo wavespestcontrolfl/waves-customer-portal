@@ -352,14 +352,25 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
     expect(twoSlots).toHaveLength(2);
     expect(twoSlots.map((s) => s.technicianId)).toEqual(['t-1', 't-2']);
 
-    // Hour-grid search passes slotStepMinutes: 60 & everyStepStart: true; covered re-service stays free callback
+    // Hour-grid search passes slotStepMinutes: 60 & everyStepStart: true, filters deactivated techs, and keeps covered re-service free
     const slotCalls = [];
-    await findTwoNearbyRouteSlots({
+    const filteredSlots = await findTwoNearbyRouteSlots({
       lat: 27.49, lng: -82.57, serviceKey: 'lawn_re_service', serviceType: 'Lawn Re-Service', serviceId: 'svc-rs',
       isCallback: true, estimatedPrice: null, createInvoiceOnComplete: false, durationMinutes: 45, now,
-      findSlotsFn: async (opts) => { slotCalls.push(opts); return { slots: [] }; },
+      findSlotsFn: async (opts) => {
+        slotCalls.push(opts);
+        return {
+          slots: [
+            { date: '2026-12-20', window_start: '09:00', window_end: '11:00', technician: { id: 't-off' } },
+            { date: '2026-12-20', window_start: '11:00', window_end: '13:00', technician: { id: 't-ok' } },
+            { date: '2026-12-21', window_start: '09:00', window_end: '11:00', technician: { id: 't-ok' } },
+          ],
+        };
+      },
+      inactiveCapabilitiesFn: async () => [{ technician_id: 't-off', service_category: 'lawn', active: false }],
     });
     expect(slotCalls[0]).toMatchObject({ slotStepMinutes: 60, everyStepStart: true, customerFacing: true, includeWeekends: true });
+    expect(filteredSlots.map((s) => s.technicianId)).toEqual(['t-ok', 't-ok']);
     expect(resolveOfferBillingForCatalog({ id: 'svc-rs', service_key: 'lawn_re_service', billing_type: 'one_time', base_price: 120 }, call, { pricing: { quoted_price: 120 } }))
       .toEqual({ isCallback: true, estimatedPrice: null, createInvoiceOnComplete: false });
 
@@ -437,6 +448,7 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
     const baseDeps = {
       acquireOccupancyLock: async (_trx, date) => { lockOrder.push(`occ:${date}`); },
       lockCustomerComms: async (_trx, cid) => { lockOrder.push(`cust:${cid}`); },
+      assertCapabilitiesActive: async () => {},
       findConflictingVisits: async (args) => { conflictArgs.push(args); return []; },
       ensurePackageFollowUpVisit: async (args) => { pkgFollowUpCalls.push(args); return null; },
       skipCompetingConversationCheck: true,
@@ -517,5 +529,72 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
     expect(takenRes).toEqual({ matched: true, booked: false, noticeSent: true, serviceId: null });
     expect(sentNotices[1].body).toContain('That opening was just filled');
     expect(updates[1].patch.status).toBe('slot_taken');
+
+    // 4. Deactivated technician capability -> refuses booking and reports noticeSent:false when sendCustomerMessage returns not_sent
+    const capBlocked = await handleWideNetSlotReply({
+      fromPhone: '+19415550101',
+      toPhone: '+19412975749',
+      body: '1',
+      repliedAt: now,
+      db: makeTrxDb(),
+      env,
+      deps: {
+        ...baseDeps,
+        assertCapabilitiesActive: async (_trx, _tid, _rows, refuse) => { throw refuse(null, 'deactivated for lawn'); },
+        createScheduledService: jest.fn(() => { throw new Error('must not book incapable tech'); }),
+        sendCustomerMessage: async () => ({ sent: false, deliveryOutcome: 'not_sent', code: 'SUPPRESSED' }),
+      },
+    });
+    expect(capBlocked).toEqual({ matched: true, booked: false, noticeSent: false, serviceId: null });
+
+    // 5. Existing open callback in the same re-service lane -> refuses duplicate free callback under lane lock
+    const cbOffer = {
+      ...offerRow,
+      slot_options: [{
+        ...offerRow.slot_options[0],
+        serviceKey: 'lawn_re_service',
+        serviceType: 'Lawn Re-Service',
+        isCallback: true,
+        estimatedPrice: null,
+        createInvoiceOnComplete: false,
+      }],
+    };
+    const cbLockOrder = [];
+    const makeCbTrxDb = () => {
+      const trx = (table) => {
+        const q = {
+          where() { return q; }, whereNotIn() { return q; }, whereNotNull() { return q; }, whereNull() { return q; },
+          orderBy() { return q; }, forUpdate() { return q; }, join() { return q; }, whereRaw() { return q; },
+          limit() { return q; }, select() { return Promise.resolve([]); },
+          first(col) {
+            if (table === 'call_wide_net_sms_offers' && col === 'id') return Promise.resolve(null);
+            if (table === 'call_wide_net_sms_offers') return Promise.resolve(cbOffer);
+            if (table === 'customers') return Promise.resolve(customerRow);
+            return Promise.resolve(null);
+          },
+        };
+        return q;
+      };
+      trx.transaction = async (fn) => fn(trx);
+      return trx;
+    };
+    const dupCb = await handleWideNetSlotReply({
+      fromPhone: '+19415550101',
+      toPhone: '+19412975749',
+      body: '1',
+      repliedAt: now,
+      db: makeCbTrxDb(),
+      env,
+      deps: {
+        ...baseDeps,
+        acquireOccupancyLock: async (_trx, d) => { cbLockOrder.push(`occ:${d}`); },
+        lockCustomerComms: async (_trx, cid) => { cbLockOrder.push(`cust:${cid}`); },
+        acquireReserviceLaneLock: async (_trx, cid, key) => { cbLockOrder.push(`lane:${cid}:${key}`); },
+        openCallbackExistsForLane: async () => true,
+        createScheduledService: jest.fn(() => { throw new Error('must not book duplicate callback'); }),
+      },
+    });
+    expect(dupCb).toEqual({ matched: false });
+    expect(cbLockOrder).toEqual(['occ:2026-12-20', 'cust:cust-99', 'lane:cust-99:lawn_re_service']);
   });
 });
