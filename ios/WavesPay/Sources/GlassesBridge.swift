@@ -167,6 +167,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private var isSessionAuthorized = false
 
     let healthMonitor: GlassesHealthMonitor
+    let offlineQueue: GlassesOfflineQueue
 
     private(set) var isSDKConfigured = false
     private(set) var isConnected = false
@@ -217,8 +218,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private var pendingClipCompletion: ((Result<(data: Data, durationMs: Int), Error>) -> Void)?
     private var generation = 0
 
-    init(healthMonitor: GlassesHealthMonitor? = nil) {
+    init(healthMonitor: GlassesHealthMonitor? = nil, offlineQueue: GlassesOfflineQueue? = nil) {
         self.healthMonitor = healthMonitor ?? GlassesHealthMonitor()
+        self.offlineQueue = offlineQueue ?? GlassesOfflineQueue()
         super.init()
         configureSDK()
         locationManager.delegate = self
@@ -268,6 +270,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             "cameraActive": isCameraActive,
             "recordingClip": isRecordingClip,
             "recordingVoice": isRecordingVoice,
+            "offlineQueuePending": offlineQueue.pendingCount,
         ]
         if let b = batteryPercent { out["batteryPercent"] = b }
         for (k, v) in healthMonitor.statusPayload() { out[k] = v }
@@ -675,6 +678,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         if event.shouldNotify { healthMonitor.deliverLocalNotification(event) }
         onHardwareEvent?(event.toPayload())
     }
+    func notifyQueueChanged() { emitDeviceStatePayload() }
+
     private func flushActiveClipForSafety() {
         guard isRecordingClip else { if isCameraActive { stopCameraSession() }; return }
         let cb = pendingClipCompletion; pendingClipCompletion = nil
@@ -682,6 +687,14 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             guard let self else { return }
             do {
                 let clip = try await self.stopSilentClip()
+                if cb == nil {
+                    _ = try? self.offlineQueue.enqueue(
+                        data: clip.data, kind: "safety_flush_clip", contentType: "video/mp4",
+                        durationMs: clip.durationMs, stopId: self.activeStopId,
+                        note: "Auto-saved on thermal or low-battery pause"
+                    )
+                    self.emitDeviceStatePayload()
+                }
                 cb?(.success(clip))
             } catch { self.stopCameraSession(); cb?(.failure(error)) }
         }
