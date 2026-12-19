@@ -167,4 +167,23 @@ describe('feed age rules', () => {
     expect(chain.whereNot).toHaveBeenCalledWith({ type: 'weather_safety_advisory' });
     expect(chain.orWhereRaw).toHaveBeenCalledWith("created_at >= now() - interval '6 hours'");
   });
+
+  test('hides past-day arrival checks and day-scoped notices at read time without touching tech_line_sms or series_handover', async () => {
+    await run();
+    const chain = db.mock.results[db.mock.results.length - 1].value;
+    const pastDayCall = chain.whereRaw.mock.calls.find(([sql]) => String(sql).includes("follow_through_tracking"));
+    expect(pastDayCall).toBeTruthy();
+    const [sql, bindings] = pastDayCall;
+    // Evaluates follow_through_tracking by promised_window start_at in ET and linked visit date
+    expect(sql).toMatch(/promised_window'->>'start_at'/);
+    expect(sql).toMatch(/America\/New_York/);
+    expect(sql).toMatch(/hv\.scheduled_date < \?::date/);
+    expect(sql).toMatch(/customer_visit_photos/);
+    expect(sql).toMatch(/tech_open_visit_nudge/);
+    // Never hides direct tech-line texts or route handovers by clock
+    expect(sql).not.toMatch(/tech_line_sms/);
+    expect(sql).not.toMatch(/series_handover/);
+    expect(bindings).toHaveLength(4);
+    expect(bindings[0]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
 });
