@@ -1522,7 +1522,9 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile, refreshKey = 0 }) {
   const load = useCallback(async () => {
     const request = ++loadRequestRef.current;
     try {
-      const data = await adminFetch("/admin/invoices/payment-notices?status=parked&limit=100");
+      const data = await adminFetch(
+        "/admin/invoices/payment-notices?status=parked&limit=100",
+      );
       if (request !== loadRequestRef.current) return;
       const next = Array.isArray(data?.notices) ? data.notices : [];
       setNotices(next);
