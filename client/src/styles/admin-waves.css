@@ -246,6 +246,21 @@
     --waves-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3);
   }
   html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-workspace-nav { background: #14171a; }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-workspace-nav-action[aria-current="page"] {
+    background-color: var(--waves-ice);
+    border-color: var(--waves-ice-border);
+    color: var(--waves-ocean);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-section-tab[aria-selected="true"] {
+    border-bottom-color: var(--waves-ocean);
+    color: var(--waves-ocean);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-command-icon,
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-command-icon.bg-zinc-900.text-white {
+    background-color: var(--waves-ice);
+    border: 1px solid var(--waves-ice-border);
+    color: var(--waves-ocean);
+  }
   html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
     background-color: var(--waves-gold);
     border-color: var(--waves-gold-border);
@@ -257,6 +272,7 @@
 }
 
 .admin-shell-v2 .ui-command-icon { background: var(--waves-ocean); color: var(--surface-primary); border-radius: 10px; }
+.admin-shell-v2 [role="toolbar"] .ui-btn-primary { border-radius: 0; border-width: 0; }
 .admin-shell-v2 .ui-control:is(button, a):not(.ui-btn-primary, .tech-field *) { border-radius: 9px; }
 
 /* The fixed bar already names the five phone workspaces. Keep their headings

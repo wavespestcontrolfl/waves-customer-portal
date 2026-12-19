@@ -77,12 +77,12 @@ function ActionColumn({ action }) {
     danger,
   } = action;
   const cls = cn(
-    "flex-1 flex flex-col items-center justify-center gap-1 transition-colors",
-    "border-r border-hairline border-zinc-200 last:border-r-0",
-    primary && !disabled && "bg-zinc-900 text-white",
-    !primary && !danger && !disabled && "text-zinc-900 active:bg-zinc-50",
-    danger && !disabled && "text-alert-fg active:bg-alert-bg",
-    disabled && "text-zinc-300",
+    "flex-1 flex flex-col items-center justify-center gap-1 transition-colors no-underline appearance-none border-0",
+    "border-0 border-r border-solid border-zinc-200 last:border-r-0",
+    primary && !disabled && "ui-btn-primary bg-zinc-900 text-white",
+    !primary && !danger && !disabled && "bg-transparent text-zinc-900 active:bg-zinc-50",
+    danger && !disabled && "bg-transparent text-alert-fg active:bg-alert-bg",
+    disabled && "bg-transparent text-zinc-300",
   );
 
   const content = (
