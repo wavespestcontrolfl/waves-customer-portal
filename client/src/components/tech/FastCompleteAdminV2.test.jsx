@@ -122,6 +122,8 @@ describe('Complete Service Waves Admin V2 scoping and guardrails', () => {
     for (const line of followupLines) {
       expect(line).not.toMatch(/#[0-9a-fA-F]{3,6}\b/);
     }
+    expect(techCss).toMatch(/\.tech-wrapup\s*\{[\s\S]*--tech-selected-bg:/);
+    expect(techCss).toMatch(/\.tech-wrapup\s*\{[\s\S]*--tech-selected-fg:/);
 
     const wavesCss = readFileSync(resolve(process.cwd(), 'src/styles/admin-waves.css'), 'utf8');
     expect(wavesCss).toContain('.admin-shell-v2.tech-visit-surface:not(.tech-visit-surface--dark)');

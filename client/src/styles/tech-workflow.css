@@ -254,6 +254,12 @@
   --tech-muted: #737373;
   --tech-faint: #a3a3a3;
   --tech-section-color: #a3a3a3;
+  --tech-card-radius: 6px;
+  --tech-card-shadow: none;
+  --tech-selected-bg: #111111;
+  --tech-selected-border: #111111;
+  --tech-selected-fg: #ffffff;
+  --tech-warn-text: #52525b;
   --tech-error-text: #c2410c;
   --tech-wrapup-control-radius: 12px;
   --tech-wrapup-btn-radius: 999px;
@@ -671,6 +677,7 @@
     --tech-selected-bg: #f4f5f6;
     --tech-selected-border: #f4f5f6;
     --tech-selected-fg: #111315;
+    --tech-warn-text: #fcd34d;
   }
 
   html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet:not(.admin-shell-v2 *) {
@@ -738,6 +745,7 @@
     --tech-selected-bg: #f4f5f6;
     --tech-selected-border: #f4f5f6;
     --tech-selected-fg: #111315;
+    --tech-warn-text: #fcd34d;
     --tech-selected-subfg: #3f3f46;
     --tech-inline-primary-bg: #f4f5f6;
     --tech-inline-primary-border: #f4f5f6;
