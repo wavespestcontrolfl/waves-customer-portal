@@ -250,4 +250,92 @@ describe('adminTimingMiddleware', () => {
       await srv.close();
     }
   });
+
+  test('scrubs parameterized router mount IDs from baseUrl in summaries and slow logs', async () => {
+    const knex = fakeKnex();
+    installKnexTiming(knex);
+
+    const srv = await startApp((app) => {
+      const areasRouter = express.Router({ mergeParams: true });
+      areasRouter.get('/', (req, res) => {
+        req.technicianId = 'admin-1';
+        for (let i = 0; i < _internal.SLOW_QUERY_COUNT; i += 1) {
+          const uid = `mount-${i}`;
+          knex.emit('query', { __knexQueryUid: uid });
+          knex.emit('query-response', [], { __knexQueryUid: uid });
+        }
+        res.json({ ok: true });
+      });
+      app.use('/api/admin/customers/:customerId/properties/:propertyId/areas', areasRouter);
+    });
+
+    try {
+      const custId = '11111111-1111-4111-8111-111111111111';
+      const propId = '22222222-2222-4222-8222-222222222222';
+      const res = await fetch(`${srv.baseUrl}/api/admin/customers/${custId}/properties/${propId}/areas`);
+      expect(res.status).toBe(200);
+
+      const summary = getTimingSummary();
+      expect(summary.routes).toHaveLength(1);
+      expect(summary.routes[0].route).toBe('/api/admin/customers/:customerId/properties/:propertyId/areas');
+      expect(JSON.stringify(summary)).not.toContain(custId);
+      expect(JSON.stringify(summary)).not.toContain(propId);
+      expect(JSON.stringify(logger.info.mock.calls)).not.toContain(custId);
+      expect(JSON.stringify(logger.info.mock.calls)).not.toContain(propId);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test('excludes mixed-case auth paths, forwarded auth errors, authenticated 404s, and wildcard catch-alls', async () => {
+    const knex = fakeKnex();
+    installKnexTiming(knex);
+
+    const srv = await startApp((app) => {
+      const authRouter = express.Router();
+      authRouter.get('/me', (req, res) => {
+        req.technicianId = 'admin-1';
+        res.json({ ok: true });
+      });
+      authRouter.get('/boom', (req, _res, next) => {
+        req.technicianId = 'admin-1';
+        next(new Error('auth-boom'));
+      });
+      app.use('/api/admin/auth', authRouter);
+
+      app.get('/api/admin/items/:id', (req, res) => {
+        req.technicianId = 'admin-1';
+        res.status(404).json({ error: 'Not found' });
+      });
+      app.get('/api/admin/*', (req, res) => {
+        req.technicianId = 'admin-1';
+        res.status(200).json({ fallback: true });
+      });
+      app.use((err, _req, res, _next) => {
+        res.status(500).json({ error: err.message });
+      });
+    });
+
+    try {
+      const rMixedAuth = await fetch(`${srv.baseUrl}/api/admin/AUTH/me`);
+      expect(rMixedAuth.status).toBe(200);
+      expect(rMixedAuth.headers.get('server-timing')).toBeNull();
+
+      const rAuthErr = await fetch(`${srv.baseUrl}/api/admin/auth/boom`);
+      expect(rAuthErr.status).toBe(500);
+      expect(rAuthErr.headers.get('server-timing')).toBeNull();
+
+      const rAuth404 = await fetch(`${srv.baseUrl}/api/admin/items/12345`);
+      expect(rAuth404.status).toBe(404);
+      expect(rAuth404.headers.get('server-timing')).toBeNull();
+
+      const rWildcard = await fetch(`${srv.baseUrl}/api/admin/unmatched/secret-slug`);
+      expect(rWildcard.status).toBe(200);
+      expect(rWildcard.headers.get('server-timing')).toBeNull();
+
+      expect(getTimingSummary().sampleCount).toBe(0);
+    } finally {
+      await srv.close();
+    }
+  });
 });

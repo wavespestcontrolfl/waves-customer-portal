@@ -6,12 +6,13 @@
  * across concurrent traffic and pooled pg callbacks.
  *
  * Privacy & security contract:
+ *   - Auth routes (/api/admin/auth/*, case-insensitive) bypass this middleware
+ *     at entry before wrapping responses, even on forwarded errors.
  *   - Only authenticated requests (req.technicianId set by adminAuthenticate)
- *     that matched a real Express route (req.route) are recorded or receive a
- *     Server-Timing header.
- *   - Auth routes (/api/admin/auth/*) are excluded to avoid timing side-channels.
- *   - Route keys use Express templates (baseUrl + route.path), never raw URLs,
- *     query strings, customer IDs, phone numbers, or SQL text.
+ *     that matched a real non-wildcard Express route and did not answer 404 are
+ *     recorded or receive a Server-Timing header.
+ *   - Route keys use normalized Express templates (scrubbing resolved mount
+ *     parameters in req.baseUrl), never raw URLs, query strings, IDs, or PII.
  *   - Bounded in-memory ring buffer (MAX_SAMPLES) and in-flight UID cap
  *     prevent unbounded memory growth.
  */
@@ -22,7 +23,12 @@ const MAX_SAMPLES = 2000;
 const MAX_INFLIGHT_QUERIES = 4096;
 const SLOW_REQUEST_MS = 300;
 const SLOW_QUERY_COUNT = 25;
-const AUTH_ROUTE_RE = /^\/(?:api\/)?admin\/auth(?:\/|$)/;
+const AUTH_ROUTE_RE = /^\/(?:api\/)?admin\/auth(?:\/|$)/i;
+const AUTH_SUBPATH_RE = /^\/auth(?:\/|$)/i;
+const UUID_SEGMENT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NUMERIC_SEGMENT_RE = /^\d+$/;
+const OPAQUE_SEGMENT_RE = /^(?=[A-Za-z0-9_-]*[A-Z0-9_])[A-Za-z0-9_-]{20,}$/;
+const SAFE_SLUG_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const INSTALLED_SYM = Symbol('wavesAdminTimingKnexInstalled');
 
 const timingStorage = new AsyncLocalStorage();
@@ -32,6 +38,45 @@ let startedAt = new Date().toISOString();
 
 function round1(value) {
   return Math.round(value * 10) / 10;
+}
+
+function isAuthEntryRequest(req) {
+  const rawOriginal = String(req?.originalUrl || '').split('?')[0].replace(/\/+/g, '/');
+  const rawPath = String(req?.path || '').replace(/\/+/g, '/');
+  const rawBase = String(req?.baseUrl || '').replace(/\/+/g, '/');
+  return AUTH_ROUTE_RE.test(rawOriginal)
+    || AUTH_ROUTE_RE.test(`${rawBase}${rawPath}`)
+    || AUTH_SUBPATH_RE.test(rawPath);
+}
+
+function scrubBaseUrl(baseUrl, params, routePath = '') {
+  if (!baseUrl) return '';
+  const routeParamNames = new Set(
+    String(routePath || '').match(/:([A-Za-z0-9_]+)/g)?.map((m) => m.slice(1)) || [],
+  );
+  const paramByValue = new Map();
+  if (params && typeof params === 'object') {
+    for (const [key, val] of Object.entries(params)) {
+      if (!routeParamNames.has(key) && typeof val === 'string' && val.length > 0 && !paramByValue.has(val)) {
+        paramByValue.set(val, `:${key}`);
+      }
+    }
+  }
+  return baseUrl
+    .split('/')
+    .map((segment, idx) => {
+      if (!segment) return '';
+      if (idx <= 2 && (segment.toLowerCase() === 'api' || segment.toLowerCase() === 'admin')) {
+        return segment.toLowerCase();
+      }
+      if (paramByValue.has(segment)) return paramByValue.get(segment);
+      if (UUID_SEGMENT_RE.test(segment) || NUMERIC_SEGMENT_RE.test(segment) || OPAQUE_SEGMENT_RE.test(segment)) {
+        return ':id';
+      }
+      const lower = segment.toLowerCase();
+      return SAFE_SLUG_RE.test(lower) ? lower : ':id';
+    })
+    .join('/');
 }
 
 function normalizeRoute(req) {
@@ -44,12 +89,15 @@ function normalizeRoute(req) {
   } else {
     return null;
   }
-  const combined = `${req.baseUrl || ''}${suffix}`.replace(/\/+/g, '/');
+  if (suffix.includes('*')) return null;
+  const cleanBase = scrubBaseUrl(req.baseUrl || '', req.params, suffix);
+  const combined = `${cleanBase}${suffix}`.replace(/\/+/g, '/');
   return combined.length > 1 ? combined.replace(/\/+$/, '') : combined || '/';
 }
 
-function shouldExposeTiming(req) {
+function shouldExposeTiming(req, statusCode) {
   if (!req || !req.technicianId) return false;
+  if (statusCode === 404) return false;
   const route = normalizeRoute(req);
   if (!route || AUTH_ROUTE_RE.test(route)) return false;
   return true;
@@ -126,6 +174,10 @@ function pushSample(sample) {
 }
 
 function adminTimingMiddleware(req, res, next) {
+  // Exclude auth routes at entry (case-insensitive) so neither mixed-case URLs
+  // nor forwarded next(err) handlers can emit Server-Timing or timing logs.
+  if (isAuthEntryRequest(req)) return next();
+
   const store = {
     startNs: process.hrtime.bigint(),
     queryCount: 0,
@@ -137,11 +189,12 @@ function adminTimingMiddleware(req, res, next) {
   const origWriteHead = res.writeHead;
   res.writeHead = function wrappedWriteHead(...args) {
     try {
+      const statusCode = Number(args[0]) || res.statusCode;
       const explicitHeaders = args.length >= 2 && typeof args[args.length - 1] === 'object'
         ? args[args.length - 1]
         : null;
       if (
-        shouldExposeTiming(req)
+        shouldExposeTiming(req, statusCode)
         && !res.headersSent
         && !res.getHeader('Server-Timing')
         && !headersObjectHasServerTiming(explicitHeaders)
@@ -159,13 +212,13 @@ function adminTimingMiddleware(req, res, next) {
     if (store.finalized) return;
     store.finalized = true;
     releaseInflightUids(store);
-    if (!completed || !shouldExposeTiming(req)) return;
+    const status = res.statusCode;
+    if (!completed || !shouldExposeTiming(req, status)) return;
     const totalMs = round1(Number(process.hrtime.bigint() - store.startNs) / 1e6);
     const dbMs = round1(store.dbMs);
     const queries = store.queryCount;
     const route = normalizeRoute(req);
     const method = String(req.method || 'GET').toUpperCase();
-    const status = res.statusCode;
     pushSample({ method, route, status, totalMs, dbMs, queries, at: Date.now() });
     if (totalMs >= SLOW_REQUEST_MS || queries >= SLOW_QUERY_COUNT) {
       logger.info('[admin-timing] slow request', {
@@ -280,6 +333,7 @@ module.exports = {
     SLOW_REQUEST_MS,
     SLOW_QUERY_COUNT,
     normalizeRoute,
+    scrubBaseUrl,
     formatServerTiming,
     uidToStore,
   },
