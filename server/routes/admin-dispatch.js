@@ -7368,6 +7368,62 @@ async function runPlannedVisitMove({ plan, serviceId, newDate, reasonCode, reaso
   return applyVisitMoveEffects({ result, plan, serviceId, newDate, notifyCustomer, reasonText, actor });
 }
 
+function parseRawWindowBounds(newWindow) {
+  if (typeof newWindow === 'string') {
+    const [start, end] = newWindow.split('-');
+    return { windowStart: start ? start.trim() : null, windowEnd: end ? end.trim() : null };
+  }
+  return { windowStart: newWindow?.start || null, windowEnd: newWindow?.end || null };
+}
+
+async function recordBadPairOverrideIfNeeded({ req, serviceId, newDate, newWindow, technicianId }) {
+  try {
+    const { sharedArrivalWindowsLive } = require('../services/scheduling/shared-arrival-windows');
+    const { windowStart, windowEnd } = parseRawWindowBounds(newWindow);
+    if (!sharedArrivalWindowsLive() || !newDate || !windowStart) return;
+    const { checkBadPairWarning } = require('../services/scheduling/bad-pair-warning');
+    const warning = await checkBadPairWarning(db, {
+      date: newDate, windowStart, windowEnd, serviceId, technicianId, excludeServiceIds: [serviceId],
+    });
+    if (!warning) return;
+    const { auditScheduleBadPairOverride, ipFromReq, uaFromReq } = require('../services/audit-log');
+    await auditScheduleBadPairOverride({
+      actor_id: req?.technicianId || null,
+      service_id: serviceId,
+      date: newDate,
+      window_start: windowStart,
+      reason: warning.reason,
+      stop_count: warning.stopCount ?? null,
+      distance_miles: warning.distanceMiles ?? null,
+      surface: 'dispatch_board',
+      ip_address: ipFromReq(req),
+      user_agent: uaFromReq(req),
+    });
+  } catch (err) {
+    logger.warn(`[dispatch] bad-pair override audit skipped: ${err.message}`);
+  }
+}
+
+async function applySeriesMoveEffectsWithAudit(args) {
+  const effects = await applySeriesMoveEffects(args);
+  await recordBadPairOverrideIfNeeded({
+    req: args.req,
+    serviceId: args.serviceId,
+    newDate: args.newDate,
+    newWindow: args.newWindow,
+    technicianId: args.result?.technicianId,
+  });
+  return effects;
+}
+
+async function moveVisitForStaffWithAudit({ req, serviceId, newDate, newWindow, reasonCode, reasonText, notifyCustomer, operationKey, body, actor }) {
+  const moved = await moveVisitForStaff({ serviceId, newDate, newWindow, reasonCode, reasonText, notifyCustomer, operationKey, body, actor });
+  if (moved.status === 200) {
+    await recordBadPairOverrideIfNeeded({ req, serviceId, newDate, newWindow, technicianId: body?.technicianId });
+  }
+  return moved;
+}
+
 router.post('/:serviceId/reschedule', async (req, res, next) => {
   try {
     const { newWindow, reasonCode, reasonText, notifyCustomer, scope } = req.body;
@@ -7411,9 +7467,7 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
       : null;
 
     const pastDateError = pastRescheduleDateError(req.body.newDate);
-    if (pastDateError) {
-      return res.status(400).json({ error: pastDateError });
-    }
+    if (pastDateError) return res.status(400).json({ error: pastDateError });
     // The validator's normalized YYYY-MM-DD — downstream (rebooker, reminder
     // sync) must never see a raw suffix ('2026-08-14Tgarbage' passes the
     // guard's date-part check but would still hit the PG DATE cast, codex P1).
@@ -7466,7 +7520,7 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
           : {}),
         qualityDates,
       });
-      const effects = await applySeriesMoveEffects({
+      const effects = await applySeriesMoveEffectsWithAudit({ req,
         result,
         serviceId: req.params.serviceId,
         newDate,
@@ -7492,7 +7546,8 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
       });
     }
 
-    const moved = await moveVisitForStaff({
+    const moved = await moveVisitForStaffWithAudit({
+      req,
       serviceId: req.params.serviceId,
       newDate,
       newWindow,

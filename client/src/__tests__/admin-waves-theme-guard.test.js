@@ -1,0 +1,97 @@
+// Waves Admin V2 theme & dark-mode drift guard (owner ruling 2026-12-19,
+// DECISIONS.md "Waves Admin V2 design system across all new and refreshed
+// admin screens"). Protects migrated surfaces from regressing back to
+// hardcoded light hexes, dark-invisible SVG fills/strokes, dead Tailwind
+// `dark:` utilities, or sub-14px typography.
+//
+// Phase 1 (before Jan 25): enforces zero violations on every migrated file
+// listed below so in-flight PRs on untouched legacy files stay green.
+// Phase 2 (after Jan 25): expand coverage to default-on for new admin files.
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SRC_ROOT = resolve(HERE, '..');
+
+const MIGRATED_ADMIN_FILES = [
+  'components/dispatch/AreaCapacityLedgerPanel.jsx',
+  'components/dispatch/RevenuePanelV2.jsx',
+  'components/dispatch/DayScorecardPanel.jsx',
+  'components/techRewards/Scoreboard.jsx',
+  'components/techRewards/TechLeanScoreboardCards.jsx',
+];
+
+const readSrc = (rel) => readFileSync(resolve(SRC_ROOT, rel), 'utf8');
+const DARK_CSS = readSrc('styles/admin-dark.css');
+const WAVES_CSS = readSrc('styles/admin-waves.css');
+
+function codeLines(src) {
+  return src
+    .split('\n')
+    .map((line, idx) => ({ num: idx + 1, text: line }))
+    .filter(({ text }) => !/^\s*(\/\/|\*|\/\*)/.test(text));
+}
+
+function collectPatternHits(src, patterns) {
+  const hits = [];
+  for (const { num, text } of codeLines(src)) {
+    for (const { label, re } of patterns) {
+      if (re.test(text)) hits.push(`L${num} [${label}]: ${text.trim()}`);
+    }
+  }
+  return hits;
+}
+
+const PROHIBITED_PATTERNS = [
+  { label: 'arbitrary-hex-class', re: /\b(?:bg|text|border|fill|stroke|ring)-\[#[0-9a-fA-F]{3,8}\]/ },
+  { label: 'inline-hex-style', re: /\b(?:color|background|backgroundColor|borderColor)\s*:\s*['"]#[0-9a-fA-F]{3,8}['"]/ },
+  { label: 'svg-hex-stroke-or-fill', re: /\b(?:stroke|fill)=['"]#[0-9a-fA-F]{3,8}['"]/ },
+  { label: 'dark-unsafe-svg-fill', re: /\bfill-(?:zinc|slate|gray|neutral|stone)-\d{2,3}\b/ },
+  { label: 'dead-tailwind-dark-prefix', re: /\bdark:[a-z0-9-[\]/#]+/ },
+  { label: 'sub-14px-text-class', re: /\b(?:text-xs|text-(?:8|9|1[0-3])|text-\[(?:[89]|1[0-3])px\]|u-label)\b/ },
+  { label: 'legacy-monochrome-selected', re: /\bbg-zinc-900\b/ },
+  { label: 'opacity-alert-bg-breaks-dark', re: /\bbg-alert-bg\/\d+/ },
+];
+
+// Any neutral Tailwind color utility still used in a migrated file must have
+// an explicit override selector in admin-dark.css so dark mode never drifts.
+const ZINC_COLOR_CLASS_RE = /\b((?:bg|text|border)-(?:zinc|slate|gray|stone)-\d{2,3}(?:\/\d{1,3})?)\b/g;
+
+function escapeCssClass(cls) {
+  return cls.replace(/\//g, '\\/');
+}
+
+describe('Waves Admin V2 theme & dark-mode guard (2026-12-19)', () => {
+  for (const rel of MIGRATED_ADMIN_FILES) {
+    it(`${rel} has zero hardcoded hexes, dark-unsafe SVGs, dead dark: prefixes, or sub-14px text`, () => {
+      const src = readSrc(rel);
+      expect(collectPatternHits(src, PROHIBITED_PATTERNS)).toEqual([]);
+    });
+
+    it(`${rel} uses only dark-mode-covered neutral Tailwind utilities`, () => {
+      const src = readSrc(rel);
+      const missing = [];
+      for (const { num, text } of codeLines(src)) {
+        for (const match of text.matchAll(ZINC_COLOR_CLASS_RE)) {
+          const cls = match[1];
+          if (!DARK_CSS.includes(`.${escapeCssClass(cls)}`)) {
+            missing.push(`L${num}: .${cls} has no dark-mode override in admin-dark.css`);
+          }
+        }
+      }
+      expect(missing).toEqual([]);
+    });
+  }
+
+  it('keeps Waves Admin V2 ring, progress, tile, and tint helpers scoped cleanly with light/dark parity and print isolation', () => {
+    expect(WAVES_CSS).toContain('.admin-shell-v2 .waves-surface-tile');
+    expect(WAVES_CSS).toContain('.admin-shell-v2 .waves-pill-selected');
+    expect(WAVES_CSS).toContain('.admin-shell-v2 .waves-progress-fill');
+    expect(WAVES_CSS).toContain('.admin-shell-v2 .waves-ring-track');
+    expect(WAVES_CSS).toContain('.admin-shell-v2 .tech-field .waves-ring-ink');
+    expect(WAVES_CSS).toMatch(/@media not print\s*\{[\s\S]*data-admin-theme="dark"/);
+    expect(WAVES_CSS).toContain(':not(.tech-field, .tech-field *');
+  });
+});

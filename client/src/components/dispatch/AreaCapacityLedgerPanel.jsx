@@ -1,30 +1,31 @@
 // client/src/components/dispatch/AreaCapacityLedgerPanel.jsx
 // Admin-only read-only Dispatch panel: Matt's Area-Capacity View + 15-Min Promise Ledger.
-// Monochrome V2 zinc styling, >=14px readable text, >=44px mobile touch targets, safe bottom clearance.
+// Waves Admin V2 styling (DECISIONS.md 2026-12-19): >=14px readable text, >=44px mobile touch targets, light & dark safe.
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { Button, Card, UiSurface } from '../ui';
 import { adminFetch } from '../../lib/adminFetch';
 
 const PRIORITY_BADGE = {
   fill_paid_first: {
     label: 'Fill paid first',
-    className: 'bg-zinc-900 text-white border border-zinc-900',
+    className: 'waves-pill-selected',
   },
   open_for_assessments: {
     label: 'Open for assessments',
-    className: 'bg-zinc-100 text-zinc-800 border border-zinc-300',
+    className: 'waves-surface-tile text-ink-primary',
   },
   route_covered: {
     label: 'Route covered',
-    className: 'bg-white text-zinc-600 border border-zinc-200',
+    className: 'bg-white text-ink-secondary border border-zinc-200',
   },
 };
 
-function MetricTile({ label, value, testId }) {
+function MetricTile({ label, value, alert = false, testId }) {
   return (
-    <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3.5" data-testid={testId}>
-      <div className="text-12 font-medium text-zinc-600">{label}</div>
-      <div className="mt-1 text-20 font-semibold text-zinc-900 tabular-nums">{value}</div>
+    <div className="waves-surface-tile p-3.5" data-testid={testId}>
+      <div className="text-14 font-medium text-ink-secondary">{label}</div>
+      <div className={`mt-1 text-20 font-semibold tabular-nums ${alert ? 'text-alert-fg' : 'text-ink-primary'}`}>{value}</div>
     </div>
   );
 }
@@ -32,7 +33,7 @@ function MetricTile({ label, value, testId }) {
 function PriorityTag({ priority }) {
   const cfg = PRIORITY_BADGE[priority] || PRIORITY_BADGE.route_covered;
   return (
-    <span className={`inline-flex items-center rounded px-2 py-0.5 text-12 font-medium ${cfg.className}`}>
+    <span className={`inline-flex items-center rounded-md px-2.5 py-0.5 text-14 font-medium ${cfg.className}`}>
       {cfg.label}
     </span>
   );
@@ -51,20 +52,20 @@ function PromiseLedgerSection({ ledger }) {
     summary = `${pending} lead${pending === 1 ? '' : 's'} still inside 15-min window`;
   }
   return (
-    <section className="rounded-lg border border-zinc-200 bg-white p-4 space-y-3" data-testid="promise-ledger-card">
+    <Card className="p-4 space-y-3" data-testid="promise-ledger-card">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-16 font-semibold text-zinc-900">
+        <h3 className="m-0 text-16 font-semibold waves-heading">
           {`15-Minute Promise Ledger (${ledger.fromDate} to ${ledger.toDate})`}
         </h3>
-        <span className="text-14 font-medium text-zinc-700" data-testid="promise-ledger-rate">{summary}</span>
+        <span className="text-14 font-medium text-ink-secondary" data-testid="promise-ledger-rate">{summary}</span>
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <MetricTile label="Booked ≤15m" value={ledger.bookedWithin15m} testId="ledger-booked-15m" />
         <MetricTile label="Quote sent ≤15m" value={ledger.quoteSentWithin15m} testId="ledger-quote-15m" />
         <MetricTile label="Offer SMS ≤15m" value={ledger.offerSmsWithin15m} testId="ledger-sms-15m" />
-        <MetricTile label="Missed >15m" value={ledger.missedPromise} testId="ledger-missed-15m" />
+        <MetricTile label="Missed >15m" value={ledger.missedPromise} alert={Number(ledger.missedPromise) > 0} testId="ledger-missed-15m" />
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -81,7 +82,7 @@ function AreaRows({ areas }) {
       <div className="hidden sm:block overflow-x-auto">
         <table className="w-full text-left border-collapse text-14">
           <thead>
-            <tr className="border-b border-zinc-200 text-12 uppercase tracking-wide text-zinc-600">
+            <tr className="border-b border-zinc-200 text-14 text-ink-secondary">
               <th className="py-2 pr-3 font-medium">Town / Area</th>
               <th className="py-2 px-3 font-medium text-right">Unbooked Paid</th>
               <th className="py-2 px-3 font-medium text-right">Unbooked Assess.</th>
@@ -106,15 +107,15 @@ function AreaRows({ areas }) {
       </div>
       <div className="sm:hidden space-y-2.5" data-testid="area-capacity-mobile-list">
         {areas.map((a) => (
-          <div key={a.town} className="rounded-md border border-zinc-200 p-3 space-y-1.5">
+          <div key={a.town} className="waves-surface-tile p-3 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-zinc-900">{a.town}</span>
+              <span className="font-semibold text-ink-primary">{a.town}</span>
               <PriorityTag priority={a.priority} />
             </div>
-            <div className="text-14 text-zinc-700 tabular-nums">
+            <div className="text-14 text-ink-primary tabular-nums">
               {`Unbooked: ${a.paidLeads} paid · ${a.assessmentLeads} assessment`}
             </div>
-            <div className="text-12 text-zinc-600 tabular-nums">
+            <div className="text-14 text-ink-secondary tabular-nums">
               {`On calendar: ${a.bookedPaid} paid · ${a.bookedAssessments} assessment`}
             </div>
           </div>
@@ -129,24 +130,24 @@ function AreaCapacitySection({ capacity, days }) {
   const techs = Array.isArray(capacity.technicians) ? capacity.technicians : [];
   const areas = Array.isArray(capacity.areas) ? capacity.areas : [];
   return (
-    <section className="rounded-lg border border-zinc-200 bg-white p-4 space-y-4" data-testid="area-capacity-card">
+    <Card className="p-4 space-y-4" data-testid="area-capacity-card">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-16 font-semibold text-zinc-900">
+        <h3 className="m-0 text-16 font-semibold waves-heading">
           {`Route Capacity vs Unbooked Leads (Next ${days} Days)`}
         </h3>
-        <span className="text-14 text-zinc-700 tabular-nums" data-testid="capacity-summary-totals">
+        <span className="text-14 text-ink-secondary tabular-nums" data-testid="capacity-summary-totals">
           {`${capacity.totalOpenStops} open stops · ${capacity.totalPaidStops} paid booked · ${capacity.totalAssessmentStops} assessments`}
         </span>
       </div>
       {techs.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3" data-testid="tech-capacity-grid">
           {techs.map((t) => (
-            <div key={t.id} className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
+            <div key={t.id} className="waves-surface-tile p-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-zinc-900">{t.name}</span>
-                <span className="text-12 font-medium text-zinc-700 tabular-nums">{`${t.openStops} open / ${t.plannedStops} cap`}</span>
+                <span className="font-semibold text-ink-primary">{t.name}</span>
+                <span className="text-14 font-medium text-ink-secondary tabular-nums">{`${t.openStops} open / ${t.plannedStops} cap`}</span>
               </div>
-              <div className="mt-1 text-12 text-zinc-600 tabular-nums">
+              <div className="mt-1 text-14 text-ink-secondary tabular-nums">
                 {`${t.bookedPaidStops} paid · ${t.bookedAssessmentStops} assessment${t.rampExtraMinutes > 0 ? ` · +${t.rampExtraMinutes}m ramp` : ''}`}
               </div>
             </div>
@@ -154,7 +155,7 @@ function AreaCapacitySection({ capacity, days }) {
         </div>
       )}
       <AreaRows areas={areas} />
-    </section>
+    </Card>
   );
 }
 
@@ -194,11 +195,11 @@ export default function AreaCapacityLedgerPanel() {
   const displayedDays = data?.days || days;
 
   return (
-    <div className="space-y-5 pb-36 sm:pb-8 text-14 text-zinc-900" data-testid="area-capacity-ledger-panel">
+    <UiSurface density="comfortable" className="space-y-5 pb-36 sm:pb-8 text-14 text-ink-primary" data-testid="area-capacity-ledger-panel">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-18 font-semibold text-zinc-900">Area Capacity &amp; 15-Min Promise Ledger</h2>
-          <p className="text-14 text-zinc-600">Prioritize paid visits over free assessments as technician capacity opens.</p>
+          <h2 className="m-0 text-18 font-semibold waves-heading">Area Capacity &amp; 15-Min Promise Ledger</h2>
+          <p className="m-0 text-14 text-ink-secondary">Prioritize paid visits over free assessments as technician capacity opens.</p>
         </div>
         <div className="flex items-center gap-2">
           {[7, 14].map((opt) => (
@@ -207,39 +208,39 @@ export default function AreaCapacityLedgerPanel() {
               type="button"
               onClick={() => setDays(opt)}
               aria-pressed={days === opt}
-              className={`min-h-[44px] px-3.5 rounded-md border text-14 font-medium transition-colors ${
-                days === opt ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-800 border-zinc-300 hover:bg-zinc-50'
+              className={`min-h-[44px] px-3.5 rounded-md text-14 transition-colors cursor-pointer ${
+                days === opt ? 'waves-pill-selected' : 'waves-seg-btn font-medium'
               }`}
             >
               {`${opt} days`}
             </button>
           ))}
-          <button
-            type="button"
+          <Button
+            variant="secondary"
             onClick={() => load(days)}
             disabled={loading}
             aria-label="Refresh capacity ledger"
-            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-md border border-zinc-300 bg-white px-3 text-14 font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+            className="min-h-[44px] min-w-[44px] px-3"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
+          </Button>
         </div>
       </div>
 
       {error && (
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3.5 text-14 text-red-900">{error}</div>
+        <div role="alert" className="waves-tint-alert p-3.5 text-14 text-alert-fg">{error}</div>
       )}
 
       {loading && !data ? (
-        <div role="status" className="rounded-lg border border-zinc-200 bg-white p-8 text-center text-14 text-zinc-600">
+        <Card role="status" className="p-8 text-center text-14 text-ink-secondary">
           Loading capacity and promise ledger…
-        </div>
+        </Card>
       ) : (
         <>
           <PromiseLedgerSection ledger={data?.promiseLedger} />
           <AreaCapacitySection capacity={data?.areaCapacity} days={displayedDays} />
         </>
       )}
-    </div>
+    </UiSurface>
   );
 }

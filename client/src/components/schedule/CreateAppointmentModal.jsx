@@ -1995,6 +1995,13 @@ function AppointmentStartTime({ timeChosen, windowStart, onChange, disabled }) {
   );
 }
 
+function slotCustomerContext(selectedCustomer, selectedBookingProperty) {
+  return {
+    customerId: selectedCustomer?.id || undefined,
+    propertyId: selectedBookingProperty?.id || undefined,
+  };
+}
+
 export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
   const [modalMode, setModalMode] = useState('appointment');
   const [reminderSubmitting, setReminderSubmitting] = useState(false);
@@ -4728,7 +4735,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // The chosen technician scopes the overlap warning to that route (server
     // side, only with GATE_MULTI_TECH_CONFIRM); auto mode stays tech-blind.
     technicianId: techMode === 'choose' && techId ? techId : undefined,
-    windowStart,
+    windowStart, ...slotCustomerContext(selectedCustomer, selectedBookingProperty),
     windowEnd: windowStart && slotCheckDuration > 0
       ? computeWindowEnd(windowStart, slotCheckDuration)
       : null,

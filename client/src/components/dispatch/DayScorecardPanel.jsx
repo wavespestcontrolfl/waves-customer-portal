@@ -5,7 +5,8 @@
 // same alert-fg-for-genuine-alerts rule as InsightsPanelV2 — this panel
 // raises no alerts of its own, it just reports numbers.
 import { useState, useEffect } from 'react';
-import { Button, Card, CardBody, Table, THead, TBody, TR, TH, TD, cn } from '../ui';
+import { Button, Card, CardBody, Table, THead, TBody, TR, TH, TD, UiSurface, cn } from '../ui';
+import useIsMobile from '../../hooks/useIsMobile';
 import { adminFetch } from '../../lib/adminFetch';
 import { etDateString, addETDays } from '../../lib/timezone';
 
@@ -165,27 +166,73 @@ function withoutSimulation(planned) {
   return { ...planned, ...Object.fromEntries(SIMULATED_KEYS.map((key) => [key, null])) };
 }
 
+const NOWRAP_KEYS = new Set(['driveMinutes', 'waitMinutes', 'returnMinute', 'driveShare', 'stopsPerHour', 'lateVisits']);
+
 function TechDayRows({ date, closed, row, isPast, showTechName }) {
   const span = isPast ? 2 : 1;
   const planned = closed ? withoutSimulation(row.planned) : row.planned;
   return (
     <>
       <TR>
-        <TD className="font-medium text-ink-primary" rowSpan={span}>
+        <TD className="font-medium text-ink-primary whitespace-nowrap" rowSpan={span}>
           {date}
           {closed && <div className="text-14 text-ink-secondary">Closed</div>}
         </TD>
-        {showTechName && <TD className="text-ink-secondary" rowSpan={span}>{row.technician || row.technicianId}</TD>}
-        <TD className="text-14 text-ink-tertiary">{basisLabel(row, isPast)}</TD>
-        {METRICS.map((metric) => <TD key={metric.key} nums align="right">{metric.format(planned)}</TD>)}
+        {showTechName && <TD className="text-ink-secondary whitespace-nowrap" rowSpan={span}>{row.technician || row.technicianId}</TD>}
+        <TD className="text-14 text-ink-secondary">{basisLabel(row, isPast)}</TD>
+        {METRICS.map((metric) => <TD key={metric.key} nums align="right" className={NOWRAP_KEYS.has(metric.key) ? 'whitespace-nowrap' : undefined}>{metric.format(planned)}</TD>)}
       </TR>
       {isPast && (
         <TR>
-          <TD className="text-14 text-ink-tertiary">Actual</TD>
-          {METRICS.map((metric) => <TD key={metric.key} nums align="right">{metric.format(row.actual)}</TD>)}
+          <TD className="text-14 text-ink-secondary">Actual</TD>
+          {METRICS.map((metric) => <TD key={metric.key} nums align="right" className={NOWRAP_KEYS.has(metric.key) ? 'whitespace-nowrap' : undefined}>{metric.format(row.actual)}</TD>)}
         </TR>
       )}
     </>
+  );
+}
+
+function MetricBlock({ title, data }) {
+  return (
+    <div className="waves-surface-tile p-3 space-y-2">
+      <div className="text-14 font-semibold waves-heading">{title}</div>
+      <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-14">
+        {METRICS.map((m) => (
+          <div key={m.key} className="min-w-0">
+            <div className="text-ink-secondary">{m.label}</div>
+            <div className="font-medium text-ink-primary u-nums">{m.format(data)}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ScorecardMobileList({ rows, showTechName }) {
+  if (!rows.length) {
+    return <Card><CardBody className="text-14 text-ink-secondary py-6 text-center">No scheduled days in range</CardBody></Card>;
+  }
+  return (
+    <div className="space-y-3" data-testid="scorecard-mobile-list">
+      {rows.map(({ date, closed, row }) => {
+        const isPast = row.actual != null;
+        return (
+          <Card key={`${date}|${row.technicianId}`}>
+            <CardBody className="space-y-3 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-16 font-semibold waves-heading">{date}</div>
+                  {showTechName && <div className="text-14 text-ink-secondary">{row.technician || row.technicianId}</div>}
+                </div>
+                {closed && <span className="waves-surface-tile px-2.5 py-0.5 text-14 font-medium text-ink-secondary">Closed</span>}
+              </div>
+              <MetricBlock title={basisLabel(row, isPast)} data={closed ? withoutSimulation(row.planned) : row.planned} />
+              {isPast && <MetricBlock title="Actual" data={row.actual} />}
+            </CardBody>
+          </Card>
+        );
+      })}
+    </div>
   );
 }
 
@@ -226,7 +273,47 @@ function EngineSummary({ engine }) {
   );
 }
 
+function ScorecardContent({ isMobile, rows, showTechName }) {
+  if (isMobile) return <ScorecardMobileList rows={rows} showTechName={showTechName} />;
+  return (
+    <Card>
+      <CardBody className="p-0">
+        <Table>
+          <THead>
+            <TR>
+              <TH>Date</TH>
+              {showTechName && <TH>Technician</TH>}
+              <TH>Basis</TH>
+              {METRICS.map((metric) => <TH key={metric.key} align="right">{metric.label}</TH>)}
+            </TR>
+          </THead>
+          <TBody>
+            {rows.map(({ date, closed, row }) => (
+              <TechDayRows
+                key={`${date}|${row.technicianId}`}
+                date={date}
+                closed={closed}
+                row={row}
+                isPast={row.actual != null}
+                showTechName={showTechName}
+              />
+            ))}
+            {!rows.length && (
+              // A day can exist with an empty byTech array (e.g. a closed
+              // day) and render zero rows — days.length alone would miss
+              // that and leave a blank table with no empty-state message
+              // (Codex P2).
+              <TR><TD colSpan={2 + METRICS.length + (showTechName ? 1 : 0)} className="text-14 text-ink-tertiary py-6 text-center">No scheduled days in range</TD></TR>
+            )}
+          </TBody>
+        </Table>
+      </CardBody>
+    </Card>
+  );
+}
+
 export default function DayScorecardPanel() {
+  const isMobile = useIsMobile();
   const [range] = useState({ from: DEFAULT_FROM(), to: DEFAULT_TO() });
   const [request, setRequest] = useState({ loading: true, data: null, error: false });
   const [reload, setReload] = useState(0);
@@ -273,59 +360,27 @@ export default function DayScorecardPanel() {
     ? request.data?.assumptions?.plannedOnSiteMinutes : null;
 
   return (
-    <div>
-      <div className="text-14 text-ink-tertiary mb-3">
+    <UiSurface density="comfortable" className="pb-36 sm:pb-8">
+      <div className="text-14 text-ink-secondary mb-3">
         {range.from} – {range.to}. Future/today rows are planned only; today shows its saved plan when one
         exists, else the remaining route. Past rows compare the saved
         pre-service plan with recorded work — a null shows as "unknown", never 0.
       </div>
       <EngineSummary engine={request.data?.engine} />
-      <Card>
-        <CardBody className="p-0">
-          <Table>
-            <THead>
-              <TR>
-                <TH>Date</TH>
-                {showTechName && <TH>Technician</TH>}
-                <TH>Basis</TH>
-                {METRICS.map((metric) => <TH key={metric.key} align="right">{metric.label}</TH>)}
-              </TR>
-            </THead>
-            <TBody>
-              {rows.map(({ date, closed, row }) => (
-                <TechDayRows
-                  key={`${date}|${row.technicianId}`}
-                  date={date}
-                  closed={closed}
-                  row={row}
-                  isPast={row.actual != null}
-                  showTechName={showTechName}
-                />
-              ))}
-              {!rows.length && (
-                // A day can exist with an empty byTech array (e.g. a closed
-                // day) and render zero rows — days.length alone would miss
-                // that and leave a blank table with no empty-state message
-                // (Codex P2).
-                <TR><TD colSpan={2 + METRICS.length + (showTechName ? 1 : 0)} className="text-14 text-ink-tertiary py-6 text-center">No scheduled days in range</TD></TR>
-              )}
-            </TBody>
-          </Table>
-        </CardBody>
-      </Card>
+      <ScorecardContent isMobile={isMobile} rows={rows} showTechName={showTechName} />
       {days.some((day) => day.unallocated?.visits > 0) && (
-        <div className="text-14 text-ink-tertiary mt-3">
+        <div className="text-14 text-ink-secondary mt-3">
           Not shown per technician (unassigned, or assigned to an ineligible/offboarding technician): {days
             .filter((day) => day.unallocated?.visits > 0)
             .map((day) => `${day.date} (${day.unallocated.visits} stop${day.unallocated.visits === 1 ? '' : 's'}, ${fmtMinutes(day.unallocated.serviceMinutes)})`)
             .join('; ')}.
         </div>
       )}
-      <div className={cn('text-14 text-ink-tertiary mt-3')}>
+      <div className={cn('text-14 text-ink-secondary mt-3')}>
         Future/today drive model: {DRIVE_MODEL_NOTE[request.data?.driveModel] || DRIVE_MODEL_NOTE.legacy}.
         {' '}Past rows label their own saved model instead. Actual drive minutes exclude personal and commute trips; unclassified trips are counted as day driving.
       </div>
-      {plannedOnSiteNote && <div className="text-14 text-ink-tertiary mt-3">{plannedOnSiteNote}</div>}
-    </div>
+      {plannedOnSiteNote && <div className="text-14 text-ink-secondary mt-3">{plannedOnSiteNote}</div>}
+    </UiSurface>
   );
 }

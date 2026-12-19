@@ -44,10 +44,14 @@ on exercising real customer records or payment flows with live credentials.
    save equivalent artifacts at both widths.
 3. Read the screenshots with vision and check, explicitly:
    - Does the rendered result match what the task asked for?
-   - Admin pages: monochrome V2 rules — `components/ui` primitives, zinc
-     ramp, `border-hairline`; red (`alert-fg`) ONLY for genuine alerts;
-     14px minimum readable text; no customer-brand styling inside
-     `/admin/*`.
+   - Admin pages: Waves Admin V2 rules (`DECISIONS.md` 2026-12-19) in BOTH light
+     and dark mode (`data-admin-theme="dark"`) — `components/ui` primitives +
+     `UiSurface` densities, Waves blues (`--waves-navy`/`--waves-ocean`/
+     `--waves-ice`) for chrome & selection, yellow/navy strictly for one primary
+     CTA per screen, `14px` rounded cards, `>=14px` readable text, red
+     (`alert-fg`) ONLY for genuine alerts/warnings, zero hardcoded light hexes
+     or dark-invisible SVG fills, high-contrast `.tech-field` outdoor readability
+     for field surfaces, and no customer Liquid Glass styling inside `/admin/*`.
    - Customer surfaces: warm tone per
      `docs/design/waves-customer-facing-design-brief.md` — do NOT apply the
      admin spec.
