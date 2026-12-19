@@ -1,22 +1,16 @@
-// Mobile-only Service Library views. Rendered from ServiceLibraryPage when
-// viewport < 768px. The menu exposes three drill-in views plus the parent
-// Services hub's Treatment Plans workspace:
+// Mobile-only Service Library views. Rendered inside ServiceLibraryPage's
+// shared workspace header when viewport < 768px:
+//   - All Services     — default searchable active catalog (+ Add Service & Categories)
 //   - Categories       — services grouped by `category`, item counts + subcategory counts
 //   - Discounts        — list from GET /admin/discounts with % / $ suffix
-//   - All Services     — flat list from GET /admin/services (+ Create Service CTA)
-//
-// Treatment Plans delegates to ServiceLibraryPage so desktop and mobile
-// use the same URL-addressable workflow.
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   ChevronLeft,
   ChevronRight,
-  Library,
   Percent,
   Plus,
 } from "lucide-react";
-import AdminCommandHeader from "./AdminCommandHeader";
 import {
   ActionFeedback,
   Button,
@@ -71,9 +65,9 @@ async function fetchAllServices(params = new URLSearchParams()) {
 
 // Shared row styling for the drill-in lists.
 const rowChrome =
-  "flex min-h-[64px] items-center gap-3 bg-white border-hairline border-zinc-200 rounded-sm px-3 no-underline";
+  "ui-card flex min-h-[64px] items-center gap-3 bg-white border-hairline border-zinc-200 rounded-[14px] px-3 no-underline";
 const editPanelChrome =
-  "bg-zinc-50 border-hairline border-zinc-200 rounded-md p-4 flex flex-col gap-4 text-ui-body";
+  "ui-card bg-zinc-50 border-hairline border-zinc-200 rounded-[14px] p-4 flex flex-col gap-4 text-ui-body";
 
 function saveButtonLabel(saving, isNew) {
   if (saving) return "Saving…";
@@ -94,101 +88,35 @@ function SearchBar({ value, onChange, placeholder }) {
   );
 }
 
-function Header({ title, onBack, onAdd, centerTitle = false }) {
+function Header({ title, onBack, onAdd, addVariant = "primary", centerTitle = false }) {
   return (
-    <div className="mb-3 flex min-h-11 items-center justify-between">
+    <div className="mb-3 flex min-h-12 items-center justify-between">
       {" "}
       <Button
-        type="button"
         onClick={onBack}
         aria-label="Back"
         variant="ghost"
-        className="w-11 px-0"
+        className="min-w-12 px-0"
       >
         <ChevronLeft size={20} aria-hidden />
       </Button>
       {centerTitle && (
-        <div className="flex-1 text-center text-18 font-medium text-zinc-900">
+        <h2 className="m-0 flex-1 text-center text-18 font-medium text-zinc-900">
           {title}
-        </div>
+        </h2>
       )}
       {onAdd ? (
         <Button
-          type="button"
+          variant={addVariant}
           onClick={onAdd}
           aria-label="Add"
-          className="w-11 px-0"
+          className="min-w-12 px-0"
         >
           <Plus size={20} aria-hidden />
         </Button>
       ) : (
-        <div className="h-11 w-11" />
+        <div className="h-12 w-12" />
       )}
-    </div>
-  );
-}
-
-function LargeTitle({ children }) {
-  return (
-    <h1 className="m-0 mb-4 text-22 font-medium tracking-normal text-zinc-900">
-      {children}
-    </h1>
-  );
-}
-
-// ── Menu (top of stack) ─────────────────────────────────────────────────
-function MenuView({ onNav, onOpenProtocols }) {
-  const items = [
-    { key: "categories", label: "Categories", hint: "Group services by type" },
-    {
-      key: "discounts",
-      label: "Discounts",
-      hint: "Percentage & dollar discounts",
-    },
-    {
-      key: "services",
-      label: "Services",
-      hint: "Every service in the library",
-    },
-    {
-      key: "protocols",
-      label: "Treatments",
-      hint: "Seasonal treatment products and instructions",
-    },
-  ];
-  return (
-    <div className="mx-auto max-w-[640px] pb-10 pt-0">
-      {" "}
-      <AdminCommandHeader title="Services" icon={Library} />
-      <div className="flex flex-col gap-2">
-        {items.map((it) => (
-          <button
-            key={it.key}
-            type="button"
-            onClick={() => {
-              if (it.key === "protocols") onOpenProtocols?.();
-              else onNav(it.key);
-            }}
-            className={`${rowChrome} justify-between cursor-pointer hover:bg-zinc-50 text-left`}
-          >
-            {" "}
-            <div className="flex-1 min-w-0">
-              {" "}
-              <div className="text-16 font-medium text-ink-primary">
-                {it.label}
-              </div>{" "}
-              <div className="mt-1 truncate text-ui-caption text-ink-tertiary">
-                {it.hint}
-              </div>{" "}
-            </div>{" "}
-            <ChevronRight
-              size={20}
-              aria-hidden
-              className="text-ink-secondary"
-            />
-          </button>
-        ))}
-      </div>{" "}
     </div>
   );
 }
@@ -260,10 +188,9 @@ function CategoriesView({ onBack }) {
   }, [services, query]);
 
   return (
-    <div className="mx-auto max-w-[640px] px-4 pb-10 pt-4">
+    <div className="mx-auto max-w-[640px] pb-10">
       {" "}
-      <Header title="Categories" onBack={onBack} />{" "}
-      <LargeTitle>Categories</LargeTitle>{" "}
+      <Header title="Categories" centerTitle onBack={onBack} />{" "}
       <SearchBar
         value={query}
         onChange={setQuery}
@@ -357,7 +284,7 @@ function CategoryDetail({ group }) {
         {" "}
         <div className="text-ui-caption text-ink-tertiary">
           Categories are set per service. Edit a service from{" "}
-          <span className="font-medium text-zinc-900">All Services</span>{" "}to move it.
+          <span className="font-medium text-zinc-900">Catalog</span>{" "}to move it.
         </div>
         {bySub.map(([sub, svcs]) => (
           <div key={sub || "__none__"} className="flex flex-col gap-1">
@@ -444,12 +371,12 @@ function DiscountsView({ onBack }) {
   );
 
   return (
-    <div className="mx-auto max-w-[640px] px-4 pb-10 pt-4">
-      {" "}
+    <div className="mx-auto max-w-[640px] pb-10">
       <Header
         title="Discounts"
         centerTitle
         onBack={onBack}
+        addVariant={creating || expandedId !== null ? "secondary" : "primary"}
         onAdd={() => {
           setCreating(true);
           setExpandedId(null);
@@ -462,7 +389,6 @@ function DiscountsView({ onBack }) {
       />
       {creating && (
         <div className="mb-3">
-          {" "}
           <DiscountEditPanel
             discount={null}
             onCancel={() => setCreating(false)}
@@ -479,7 +405,7 @@ function DiscountsView({ onBack }) {
           className="p-6 text-center text-ui-body text-alert-fg"
         >
           <div>{loadError}</div>
-          <Button onClick={load} className="mt-3">
+          <Button variant="secondary" onClick={load} className="mt-3">
             Retry
           </Button>
         </div>
@@ -497,23 +423,19 @@ function DiscountsView({ onBack }) {
             const isOpen = expandedId === d.id;
             return (
               <div key={d.id} className="flex flex-col gap-2">
-                {" "}
                 <button
                   type="button"
                   onClick={() => setExpandedId(isOpen ? null : d.id)}
                   aria-expanded={isOpen}
                   className={`${rowChrome} justify-between text-left u-focus-ring`}
                 >
-                  {" "}
                   <Thumb icon={<Percent size={18} aria-hidden />} />{" "}
                   <div className="flex-1 min-w-0">
-                    {" "}
                     <div className="truncate text-16 font-medium text-ink-primary">
                       {d.name}
                     </div>{" "}
                   </div>{" "}
                   <div className="flex items-center gap-1 text-ui-body text-ink-primary">
-                    {" "}
                     <span className="u-nums font-medium">
                       {formatAmount(d)}
                     </span>{" "}
@@ -678,7 +600,28 @@ function DiscountEditPanel({ discount, onCancel, onSaved }) {
 }
 
 // ── All Services view ───────────────────────────────────────────────────
-function AllServicesView({ onBack }) {
+function ServiceCatalogActions({ onAdd, onOpenCategories, creating, expandedId }) {
+  return (
+    <div className="mb-3 flex gap-2">
+      <Button
+        variant={creating || expandedId !== null ? "secondary" : "primary"}
+        onClick={onAdd}
+        className="flex-1"
+      >
+        Add Service
+      </Button>
+      <Button
+        variant="secondary"
+        onClick={onOpenCategories}
+        className="shrink-0"
+      >
+        Categories
+      </Button>
+    </div>
+  );
+}
+
+function AllServicesView({ onOpenCategories }) {
   const [services, setServices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
@@ -731,23 +674,18 @@ function AllServicesView({ onBack }) {
     : [...services].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
 
   return (
-    <div className="mx-auto max-w-[640px] px-4 pb-10 pt-4">
-      {" "}
-      <Header title="All services" centerTitle onBack={onBack} />{" "}
-      <Button
-        type="button"
-        onClick={() => {
+    <div className="mx-auto max-w-[640px] pb-10">
+      <ServiceCatalogActions
+        creating={creating}
+        expandedId={expandedId}
+        onAdd={() => {
           setCreating(true);
           setExpandedId(null);
         }}
-        variant="secondary"
-        className="mt-2 w-full"
-      >
-        Create Service
-      </Button>
+        onOpenCategories={onOpenCategories}
+      />
       {creating && (
-        <div className="mt-3">
-          {" "}
+        <div className="mb-3">
           <ServiceEditPanel
             service={null}
             onCancel={() => setCreating(false)}
@@ -759,15 +697,12 @@ function AllServicesView({ onBack }) {
           />{" "}
         </div>
       )}
-      <div className="mt-3">
-        {" "}
-        <SearchBar
-          value={query}
-          onChange={setQuery}
-          placeholder="Search All Services"
-        />{" "}
-      </div>{" "}
-      <div className="mb-3 grid grid-cols-4 gap-2">
+      <SearchBar
+        value={query}
+        onChange={setQuery}
+        placeholder="Search All Services"
+      />
+      <div className="mb-3 grid grid-cols-4 gap-2" role="group" aria-label="Service status">
         {[
           ["active", "Active"],
           ["inactive", "Inactive"],
@@ -776,12 +711,17 @@ function AllServicesView({ onBack }) {
         ].map(([key, label]) => (
           <Button
             key={key}
-            variant={status === key ? "primary" : "secondary"}
+            variant="secondary"
+            aria-pressed={status === key}
             onClick={() => {
               setStatus(key);
               setExpandedId(null);
             }}
-            className="w-full px-1"
+            className={
+              status === key
+                ? "w-full px-1 waves-pill-selected underline underline-offset-4"
+                : "w-full px-1"
+            }
           >
             {label}
           </Button>
@@ -793,7 +733,7 @@ function AllServicesView({ onBack }) {
           className="p-6 text-center text-ui-body text-alert-fg"
         >
           <div>{loadError}</div>
-          <Button type="button" onClick={load} className="mt-3">
+          <Button variant="secondary" onClick={load} className="mt-3">
             Retry
           </Button>
         </div>
@@ -813,17 +753,14 @@ function AllServicesView({ onBack }) {
             const isOpen = expandedId === s.id;
             return (
               <div key={s.id} className="flex flex-col gap-2">
-                {" "}
                 <button
                   type="button"
                   onClick={() => setExpandedId(isOpen ? null : s.id)}
                   aria-expanded={isOpen}
                   className={`${rowChrome} justify-between py-2 text-left u-focus-ring`}
                 >
-                  {" "}
                   <Thumb />{" "}
                   <div className="flex-1 min-w-0">
-                    {" "}
                     <div className="truncate text-16 font-medium text-ink-primary">
                       {s.name}
                     </div>
@@ -836,7 +773,6 @@ function AllServicesView({ onBack }) {
                     )}
                   </div>{" "}
                   <div className="flex items-center gap-2">
-                    {" "}
                     <span className="u-nums text-ui-body font-medium text-ink-primary">
                       {price}
                     </span>{" "}
@@ -1129,24 +1065,32 @@ function ServiceEditPanel({ service, onCancel, onSaved }) {
 }
 
 // ── Root mobile component ───────────────────────────────────────────────
+function resolveMobileView(value) {
+  return value === "categories" || value === "discounts" ? value : "services";
+}
+
 export default function MobileServiceLibrary({
-  initialView = "menu",
-  onOpenProtocols,
+  initialView = "services",
+  resetToken = 0,
+  onBackToCatalog,
 }) {
-  const [view, setView] = useState(initialView); // 'menu' | 'categories' | 'discounts' | 'services'
-  const onBack = () => setView("menu");
+  const [view, setView] = useState(() => resolveMobileView(initialView));
 
   useEffect(() => {
-    setView(initialView || "menu");
-  }, [initialView]);
+    setView(resolveMobileView(initialView));
+  }, [initialView, resetToken]);
 
-  let content = <MenuView onNav={setView} onOpenProtocols={onOpenProtocols} />;
-  if (view === "categories") content = <CategoriesView onBack={onBack} />;
-  if (view === "discounts") content = <DiscountsView onBack={onBack} />;
-  if (view === "services") content = <AllServicesView onBack={onBack} />;
+  const backToCatalog = () => {
+    if (view === "discounts" && onBackToCatalog) onBackToCatalog();
+    else setView("services");
+  };
+
+  let content = <AllServicesView onOpenCategories={() => setView("categories")} />;
+  if (view === "categories") content = <CategoriesView onBack={() => setView("services")} />;
+  if (view === "discounts") content = <DiscountsView onBack={backToCatalog} />;
   return (
     <UiSurface
-      density="comfortable"
+      density="touch"
       className="min-w-0 text-ui-body text-zinc-900"
     >
       {content}

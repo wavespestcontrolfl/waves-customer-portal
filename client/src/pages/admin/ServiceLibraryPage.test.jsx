@@ -5,8 +5,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+let mockIsMobile = false;
+
 vi.mock("../../hooks/useIsMobile", () => ({
-  default: () => false,
+  default: () => mockIsMobile,
 }));
 
 vi.mock("../../components/admin/AdminCommandHeader", () => ({
@@ -27,7 +29,16 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
 }));
 
 vi.mock("../../components/admin/MobileServiceLibrary", () => ({
-  default: () => <div>Mobile services workspace</div>,
+  default: ({ initialView, onBackToCatalog }) => (
+    <div data-testid="mobile-service-library" data-initial-view={initialView}>
+      Mobile services workspace ({initialView})
+      {onBackToCatalog && (
+        <button type="button" onClick={onBackToCatalog}>
+          Back to catalog
+        </button>
+      )}
+    </div>
+  ),
 }));
 
 vi.mock("./LawnProtocolCommandCenterPage", () => ({
@@ -63,6 +74,7 @@ function renderServices(entry = "/admin/service-library") {
 
 describe("ServiceLibraryPage hub", () => {
   beforeEach(() => {
+    mockIsMobile = false;
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       value: 1024,
@@ -230,5 +242,34 @@ describe("ServiceLibraryPage hub", () => {
       await screen.findByRole("button", { name: "Saving..." }),
     ).toBeDisabled();
     expect(screen.getByRole("button", { name: "● Active" })).toBeInTheDocument();
+  });
+
+  it("shares Catalog, Treatments, and Discounts header on mobile without fetching the desktop catalog", async () => {
+    mockIsMobile = true;
+    renderServices("/admin/service-library?source=settings");
+
+    expect(screen.getByRole("button", { name: "Catalog" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Treatments" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Discounts" })).toBeInTheDocument();
+    expect(screen.getByTestId("mobile-service-library")).toHaveAttribute("data-initial-view", "services");
+    expect(fetch).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Discounts" }));
+    expect(screen.getByTestId("mobile-service-library")).toHaveAttribute("data-initial-view", "discounts");
+    await waitFor(() => {
+      expect(screen.getByTestId("location-search")).toHaveTextContent("?source=settings&tab=discounts");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to catalog" }));
+    expect(screen.getByTestId("mobile-service-library")).toHaveAttribute("data-initial-view", "services");
+    await waitFor(() => {
+      expect(screen.getByTestId("location-search")).toHaveTextContent("?source=settings");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Treatments" }));
+    expect(await screen.findByText("Embedded protocol workspace")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Catalog" }));
+    expect(screen.getByTestId("mobile-service-library")).toHaveAttribute("data-initial-view", "services");
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
