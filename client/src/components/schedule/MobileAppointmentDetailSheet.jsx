@@ -248,6 +248,7 @@ export default function MobileAppointmentDetailSheet({
   const cancelPanelRef = useRef(null);
   const [showCustomer, setShowCustomer] = useState(false);
   const [showRainOut, setShowRainOut] = useState(false);
+  const [holdFlowActive, setHoldFlowActive] = useState(false);
   // A Quick Move that committed but stayed open on a warning: this sheet's row is
   // now stale, so dismissing that warning closes Details too (no second move or
   // text from the old row).
@@ -567,7 +568,7 @@ export default function MobileAppointmentDetailSheet({
     : 'Complete project';
 
   const noteDirty = notesEditable && syncedNoteDirty;
-  const activeFlowOpen = nestedOverlayOpen || Boolean(actionBusy) || savingNote || noteDirty;
+  const activeFlowOpen = nestedOverlayOpen || holdFlowActive || Boolean(actionBusy) || savingNote || noteDirty;
   useLayoutEffect(() => {
     onActiveFlowChange?.(activeFlowOpen, service);
   }, [activeFlowOpen, service, onActiveFlowChange]);
@@ -1262,6 +1263,7 @@ export default function MobileAppointmentDetailSheet({
             enabled={visitHold}
             adminActions={adminActions}
             isStoredVisitGroup={isStoredVisitGroup}
+            onActiveChange={setHoldFlowActive}
             onChanged={async (svc) => {
               if (noteDirty) await saveNote();
               onHoldChanged?.(svc);

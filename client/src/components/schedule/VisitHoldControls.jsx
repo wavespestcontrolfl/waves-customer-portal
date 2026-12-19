@@ -1,7 +1,7 @@
 // "Customer will call - put on hold" (GATE_VISIT_HOLD, owner 2026-11-27). Shown on the visit sheet in both apps (the
 // office's Dispatch and the technician's Today). A held visit leaves the route and gets no reminders until the office
 // releases it. Hidden while the server's day feed says visitHold is off. Sends nothing to a customer.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const HOLDABLE = ['pending', 'confirmed'];
@@ -34,11 +34,14 @@ export function OnHoldChip({ service }) {
   );
 }
 
-export default function VisitHoldControls({ service, enabled = false, adminActions = false, isStoredVisitGroup = false, onChanged }) {
+export default function VisitHoldControls({ service, enabled = false, adminActions = false, isStoredVisitGroup = false, onChanged, onActiveChange = null }) {
   const [confirming, setConfirming] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const holdActive = confirming || busy || Boolean(error);
+  useEffect(() => { onActiveChange?.(holdActive); }, [holdActive, onActiveChange]);
+  useEffect(() => () => { onActiveChange?.(false); }, [onActiveChange]);
   if (!enabled || !service?.id) return null;
   const held = !!service.heldAt;
   const holdable = !isStoredVisitGroup && HOLDABLE.includes(String(service.status || '').toLowerCase());
