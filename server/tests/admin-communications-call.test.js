@@ -145,6 +145,33 @@ describe('admin communications voice route', () => {
     });
   });
 
+  test('bridges regular click-to-call to the logged-in active staff member usable cell instead of ADAM_PHONE', async () => {
+    mockCallCreate.mockResolvedValueOnce({ sid: 'CA_staff_cell' });
+    db.mockImplementation((table) => {
+      if (table === 'technicians') return query({ result: [{ id: 'admin-1', phone: '+19415550177' }] });
+      if (table === 'customers') return query({ result: [] });
+      if (table === 'call_log') return query({ returning: [{ id: 'call-log-staff' }] });
+      throw new Error(`Unexpected table ${table}`);
+    });
+
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/communications/call`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer admin',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ to: '+15551234567' }),
+      });
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(body).toMatchObject({ success: true, callSid: 'CA_staff_cell' });
+      expect(mockCallCreate).toHaveBeenCalledWith(expect.objectContaining({
+        to: '+19415550177',
+      }));
+    });
+  });
+
   test('rejects callback attempts that target the admin bridge phone', async () => {
     await withServer(async (baseUrl) => {
       const res = await fetch(`${baseUrl}/admin/communications/call`, {

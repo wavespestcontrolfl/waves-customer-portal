@@ -159,8 +159,14 @@ function mergeEstimateRows(...lists) {
   }
   return Array.from(byId.values());
 }
+function isPipelineVisibleQuote(e) {
+  if (!e) return false;
+  if (e.status !== "expired") return true;
+  return Boolean(e.sentAt || e.viewedAt);
+}
+
 function estimatePipelineFetchPaths(filter, selectedQuote) {
-  if (selectedQuote) return [`/admin/estimates?selectedQuote=${encodeURIComponent(selectedQuote)}&limit=1&pricingRisk=1`];
+  if (selectedQuote) return [`/admin/estimates?selectedQuote=${encodeURIComponent(selectedQuote)}&archived=all&limit=1&pricingRisk=1`];
   // limit=all → server-side ESTIMATE_LIST_LIMIT cap. PipelineAnalytics
   // computes all-time KPIs from this list, so a numeric page-size here would
   // silently truncate the funnel once the table outgrows it.
@@ -171,15 +177,22 @@ function estimatePipelineFetchPaths(filter, selectedQuote) {
   return [
     `/admin/estimates?sentOnly=1&${base}`,
     `/admin/estimates?status=draft&${base}`,
+    `/admin/estimates?status=viewed&${base}`,
+    `/admin/estimates?status=expired&${base}`,
   ];
 }
 async function fetchEstimatePipelineRows(filter, selectedQuote) {
   const responses = await Promise.all(
     estimatePipelineFetchPaths(filter, selectedQuote).map((path) => adminFetch(path)),
   );
-  const rows = mergeEstimateRows(...responses.map((d) => d.estimates || []));
+  const merged = mergeEstimateRows(...responses.map((d) => d.estimates || []));
+  const rows = selectedQuote
+    ? merged.filter((e) => String(e.id) === selectedQuote)
+    : filter === "archived"
+      ? merged
+      : merged.filter(isPipelineVisibleQuote);
   return {
-    rows: selectedQuote ? rows.filter((e) => String(e.id) === selectedQuote) : rows,
+    rows,
     // Any capped page means the pipeline list (and its KPIs) is incomplete.
     truncated: responses.some((d) => d?.truncated),
   };
@@ -2126,8 +2139,9 @@ export function EngineReviewModal({ estimate, onClose }) {
 // one-shotted by the page) so clicking the same notification again re-arms the
 // cue. `rows` is the rendered list — passed only so the effect re-checks as the
 // list loads. Returns the id to highlight while active.
-function useEstimateDeepLinkHighlight({ targetId, token, rows }) {
+function useEstimateDeepLinkHighlight({ targetId, token, rows, allRows, loading, filter, setFilter }) {
   const [activeId, setActiveId] = useState(null);
+  useArchivedDeepLinkReveal({ targetId, token, loading, rows: allRows, filter, setFilter });
   // The nav token we've already highlighted — guards against re-scrolling on
   // every later render, while a new token (repeat click) re-arms.
   const doneTokenRef = useRef(null);
@@ -2151,6 +2165,25 @@ function useEstimateDeepLinkHighlight({ targetId, token, rows }) {
     return () => clearTimeout(t);
   }, [activeId]);
   return activeId;
+}
+
+function useArchivedDeepLinkReveal({ targetId, token, loading, rows, filter, setFilter }) {
+  const probedTokenRef = useRef(null);
+  useEffect(() => {
+    if (!targetId || loading || filter === "archived" || probedTokenRef.current === token) return;
+    if ((rows || []).some((e) => String(e?.id) === String(targetId))) {
+      probedTokenRef.current = token;
+      return;
+    }
+    probedTokenRef.current = token;
+    let active = true;
+    fetchEstimatePipelineRows("all", String(targetId))
+      .then((res) => {
+        if (active && res?.rows?.[0]?.archivedAt) setFilter("archived");
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [targetId, token, loading, rows, filter, setFilter]);
 }
 
 const ESTIMATE_TABLE_PAGE_SIZES = [25, 50, 100, 500];
@@ -2698,9 +2731,7 @@ function EstimatePipelineViewV2({
     setPage: paging.setPage,
   });
   const highlightId = useEstimateDeepLinkHighlight({
-    targetId: deepLinkEstimateId,
-    token: deepLinkToken,
-    rows: paging.displayedRows,
+    targetId: deepLinkEstimateId, token: deepLinkToken, rows: paging.displayedRows, allRows: estimates, loading, filter, setFilter,
   });
   if (loading) {
     return (
@@ -4986,9 +5017,7 @@ function EstimatesMobileListView({
     setPage: paging.setPage,
   });
   const highlightId = useEstimateDeepLinkHighlight({
-    targetId: deepLinkEstimateId,
-    token: deepLinkToken,
-    rows: paging.displayedRows,
+    targetId: deepLinkEstimateId, token: deepLinkToken, rows: paging.displayedRows, allRows: estimates, loading, filter, setFilter,
   });
   return (
     // Mirrors CustomersPageV2: page padding comes from AdminLayout, no
@@ -5292,6 +5321,15 @@ function useActionLocks() {
   return useMemo(() => ({ enter, leave, isBusy }), [enter, leave, isBusy]);
 }
 
+function useReturnPipelineTab(activeTab, initialTab, editEstimateId) {
+  const ref = useRef(editEstimateId ? "estimates" : (initialTab === "estimates" ? "estimates" : "leads"));
+  useEffect(() => {
+    if (activeTab === "leads" || activeTab === "estimates") ref.current = activeTab;
+    else if (editEstimateId) ref.current = "estimates";
+  }, [activeTab, editEstimateId]);
+  return ref;
+}
+
 function EstimatesWorkspace() {
   const isMobile = useIsMobile(768);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -5361,12 +5399,9 @@ function EstimatesWorkspace() {
   // very first effects pass — the builder then opens blank. The URL-watcher
   // effect resolves incoming prefill to the "new" tab anyway; starting there
   // keeps the initial state consistent with it.
-  const [activeTab, setActiveTab] = useState(
-    hasPrefill ? "new" : initialTab || "leads",
-  );
-  const [showSecondLook, setShowSecondLook] = useState(
-    () => searchParams.get("secondLook") === "1",
-  );
+  const [activeTab, setActiveTab] = useState(hasPrefill ? "new" : initialTab || "leads");
+  const returnTabRef = useReturnPipelineTab(activeTab, initialTab, incoming.editEstimateId);
+  const [showSecondLook, setShowSecondLook] = useState(() => searchParams.get("secondLook") === "1");
 
   // Usage beacon for the tab that actually RENDERS. The URL only SEEDS
   // this state (prefill/estimateId deep links resolve to a tab and the
@@ -5535,7 +5570,7 @@ function EstimatesWorkspace() {
             initialServiceInterest={prefill.serviceInterest}
             editEstimateId={prefill.editEstimateId}
             moveId={prefill.moveId}
-            onBack={() => selectTab("leads")}
+            onBack={() => selectTab(returnTabRef.current || "leads")}
             onStartNew={() => {
               setPrefill(readLeadPrefill(new URLSearchParams()));
               selectTab("new");

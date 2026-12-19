@@ -2207,6 +2207,21 @@ async function matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relat
 
 // POST /api/admin/communications/call — initiate an outbound call via Twilio.
 // Named so the bell's Call button runs this same handler (placeCallFromAlert below).
+async function resolveCallBridgePhone({ relatedCommitmentId, technicianId, adminPhone }) {
+  if (relatedCommitmentId) {
+    const staff = await db('technicians').where({ id: technicianId, employment_status: 'active' }).first('id', 'phone');
+    const cell = require('../services/tech-line').usableCell(staff);
+    if (!cell) return { errorStatus: 409, error: 'Your staff profile needs a cell number before calls can bridge to you' };
+    return { bridgePhone: cell };
+  }
+  if (!technicianId) return { bridgePhone: adminPhone };
+  const staff = await db('technicians')
+    .where({ id: technicianId, employment_status: 'active' })
+    .first('id', 'phone')
+    .catch(() => null);
+  return { bridgePhone: (staff && require('../services/tech-line').usableCell(staff)) || adminPhone };
+}
+
 async function callHandler(req, res, next) {
   let attemptedFrom = req.body?.fromNumber || null;
   let attemptedTo = req.body?.to || null;
@@ -2264,15 +2279,9 @@ async function callHandler(req, res, next) {
     if (toLast10 && adminPhoneKeys.has(toLast10)) {
       return res.status(400).json({ error: 'to must be a customer phone, not the admin bridge phone' });
     }
-    let bridgePhone = adminPhone;
-    if (relatedCommitmentId) {
-      // A callback card rings the staff member who took it, whatever their
-      // role: the commitment is assigned and audited under that account, so
-      // the same person must be the one who can press 1.
-      const staff = await db('technicians').where({ id: req.technicianId, employment_status: 'active' }).first('id', 'phone');
-      bridgePhone = require('../services/tech-line').usableCell(staff);
-      if (!bridgePhone) return res.status(409).json({ error: 'Your staff profile needs a cell number before calls can bridge to you' });
-    }
+    const bridgeResolved = await resolveCallBridgePhone({ relatedCommitmentId, technicianId: req.technicianId, adminPhone });
+    if (bridgeResolved.errorStatus) return res.status(bridgeResolved.errorStatus).json({ error: bridgeResolved.error });
+    const bridgePhone = bridgeResolved.bridgePhone;
     if (normalizePhone(to) === normalizePhone(bridgePhone)) {
       return res.status(400).json({ error: 'to must be a customer phone, not your bridge phone' });
     }

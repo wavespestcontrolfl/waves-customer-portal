@@ -127,6 +127,8 @@ function patchMessageForTriage(m, action, res, readBeforeMs) {
   return { ...m, inboxPinnedAt: null };
 }
 
+const UNREAD_TRIAGE_ACTIONS = new Set(["done", "pin", "unpin"]);
+
 export function useSmsInboxTriage({ adminFetch, smsThreadKey, newestCreatedAt, setMessages, setListReadError, notifyUnreadChanged }) {
   const [triageBusyKey, setTriageBusyKey] = useState(null);
 
@@ -155,7 +157,7 @@ export function useSmsInboxTriage({ adminFetch, smsThreadKey, newestCreatedAt, s
         const peerPhone = m.direction === "outbound" ? m.to : m.from;
         return smsThreadKey(peerPhone) === key ? patchMessageForTriage(m, action, res, readBeforeMs) : m;
       }));
-      if (action === "done") notifyUnreadChanged();
+      if (UNREAD_TRIAGE_ACTIONS.has(action)) notifyUnreadChanged();
     } catch (err) {
       setListReadError(err?.message || "Could not update conversation.");
     } finally {
