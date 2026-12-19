@@ -7,7 +7,8 @@ const logger = require('./logger');
 const { invoiceAmountDue } = require('./invoice-helpers');
 const { openSelfPayInvoicesByIds, openBalanceSummary, openSelfPayInvoicesByAmountDue, rowIsSelfPayDue, MAX_AMOUNT_CANDIDATES } = require('./open-balance');
 const { payerNameCorroborates, payerLastNameMatches } = require('../utils/name-match');
-const { etDateString, addETDays } = require('../utils/datetime-et');
+const { etDateString } = require('../utils/datetime-et');
+const { validDateOnly, addDateOnlyDays, diffDateOnlyDays } = require('../utils/date-only');
 
 const RECENT_PAID_ZELLE_WINDOW_DAYS = 7;
 const NEAR_AMOUNT_TOLERANCE_CENTS = 500;
@@ -29,18 +30,16 @@ function toNoticeCents(value) {
 }
 function parseEtCalendarDay(value) {
   if (!value) return null;
-  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim();
+  if (typeof value === 'string' && validDateOnly(value.trim())) return value.trim();
   const d = value instanceof Date ? value : new Date(value);
   return Number.isNaN(d.getTime()) ? null : etDateString(d);
 }
 function etCalendarDayDiff(dayA, dayB) {
-  const parseUtc = (day) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || '')); return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : NaN; };
-  const a = parseUtc(dayA); const b = parseUtc(dayB);
-  return Number.isFinite(a) && Number.isFinite(b) ? Math.round((a - b) / DAY_MS) : Infinity;
+  const diff = diffDateOnlyDays(dayB, dayA);
+  return diff == null ? Infinity : diff;
 }
 function shiftCalendarDay(day, deltaDays) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''));
-  return m ? etDateString(addETDays(new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12)), deltaDays)) : null;
+  return addDateOnlyDays(day, deltaDays);
 }
 function formatCustomerName(row) {
   return [row.customer_first_name, row.customer_last_name].filter(Boolean).join(' ') || 'Customer';
