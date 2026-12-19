@@ -125,6 +125,12 @@ html.admin-app .route-focus-btn--more:hover { background: #022138; }
   font-size: 15px; font-weight: 600; text-decoration: none; text-align: left;
 }
 .route-shortcuts :is(button, a) { background: transparent; border: 0; }
+.route-shortcuts a svg { flex-shrink: 0; }
+.route-shortcuts a strong {
+  flex-shrink: 0; padding: 4px 7px; border-radius: 7px;
+  background: var(--waves-ice); color: var(--waves-ocean);
+  font-size: 14px; font-weight: 600; line-height: 1.2; white-space: nowrap;
+}
 .route-shortcuts :is(button, a) + * { border-top: 1px solid var(--border-subtle, #e6eff6); }
 .route-shortcuts span, .route-calendar span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .route-shortcuts small, .route-calendar small { display: block; font-size: 14px; font-weight: 400; color: var(--text-secondary, #475569); }

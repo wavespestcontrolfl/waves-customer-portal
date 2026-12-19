@@ -192,7 +192,16 @@ function makeMock(initial = {}, opts = {}) {
   return conn;
 }
 
+// Pin Date to a weekday morning in ET (Tue 11:00 AM ET) at file load and before
+// every test so the 5 PM ET delayed-SMS cutoff (REVIEW_DELAYED_CUTOFF_END_HOUR_ET = 17)
+// never makes this suite wall-clock dependent when CI runs after 5 PM ET.
+// Applying it at module load keeps describe/test.each fixture timestamps aligned.
+const DEFAULT_DAYTIME_ET_NOW = new Date('2026-10-20T15:00:00Z');
+const DO_NOT_FAKE_TIMERS = ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'];
+jest.useFakeTimers({ now: DEFAULT_DAYTIME_ET_NOW, doNotFake: DO_NOT_FAKE_TIMERS });
+
 beforeEach(() => {
+  jest.useFakeTimers({ now: DEFAULT_DAYTIME_ET_NOW, doNotFake: DO_NOT_FAKE_TIMERS });
   mockSendCustomerMessage.mockReset().mockResolvedValue({ sent: true, deliveryOutcome: 'accepted', auditLogId: 'audit-1' });
   mockEmailSendTemplate.mockClear();
   mockRenderSmsTemplate.mockReset().mockImplementation((...args) => jest.requireActual('../services/sms-template-renderer').renderSmsTemplate(...args));
@@ -208,6 +217,14 @@ beforeEach(() => {
   mockPaymentHold = jest.spyOn(Holds, 'paymentHold').mockResolvedValue(null);
   delete mockGates.reviewAskTechVoice;
   delete mockGates.reviewAskDay0Comms;
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+afterAll(() => {
+  jest.useRealTimers();
 });
 
 describe('review sequences — cadence engine', () => {
