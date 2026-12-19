@@ -325,11 +325,24 @@ describe("ProtocolGlancePanel", () => {
     render(<ProtocolGlancePanel />);
     await screen.findByRole("heading", { name: "General pest visit" });
 
-    // Switch to FlowZone 4 gal on Visit 1.
+    // Switch to FlowZone 4 gal + 2 gal part tank on Visit 1.
     fireEvent.click(screen.getByRole("button", { name: "FlowZone 4 gal" }));
+    fireEvent.click(screen.getByRole("button", { name: "2 gal" }));
     expect(screen.getByRole("button", { name: "FlowZone 4 gal" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "2 gal" })).toHaveAttribute("aria-pressed", "true");
 
-    // Switch to Ant service (Visit 3) -> sprayer resets to B&G 1 gal, never persisted.
+    // Switch to Ant service (Visit 3) without touching tank controls -> sprayer resets to B&G 1 gal.
+    fireEvent.click(screen.getByRole("button", { name: "Ant service" }));
+    expect(await screen.findByRole("heading", { name: "Ant service" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "B&G 1 gal" })).toHaveAttribute("aria-pressed", "true");
+
+    // Return to Visit 1 -> previous FlowZone + 2 gal selection must NOT reappear.
+    fireEvent.click(screen.getByRole("button", { name: "General pest visit" }));
+    expect(await screen.findByRole("heading", { name: "General pest visit" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "B&G 1 gal" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getAllByTestId("glance-mix-amount")[0]).toHaveTextContent("0.625 fl oz (18.5 mL)");
+
+    // Switch back to Ant service to check direct placement row.
     fireEvent.click(screen.getByRole("button", { name: "Ant service" }));
     expect(await screen.findByRole("heading", { name: "Ant service" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "B&G 1 gal" })).toHaveAttribute("aria-pressed", "true");

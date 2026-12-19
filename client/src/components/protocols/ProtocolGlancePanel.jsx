@@ -173,15 +173,14 @@ function LawnSection({ selectedKey, selectedMonth, safetyRules, onPlanChange }) 
   );
 }
 
-function ServiceGlanceBody({ cardId, visit, safetyRules, primaryLines }) {
+function ServiceGlanceBody({ visit, safetyRules, primaryLines }) {
   const [mixPick, setMixPick] = useState(null);
   const cardSprayers = useMemo(() => sprayersForMixRates(visit?.mixRates), [visit]);
-  const picked = mixPick && mixPick.cardId === cardId ? mixPick : null;
-  const activeSprayer = (picked && cardSprayers.find((s) => s.key === picked.sprayerKey)) || cardSprayers[0] || null;
+  const activeSprayer = (mixPick && cardSprayers.find((s) => s.key === mixPick.sprayerKey)) || cardSprayers[0] || null;
   const gallonOptions = partTankOptions(activeSprayer);
-  const selectedGallons = picked ? picked.gallons : (activeSprayer?.gallons || 1);
-  const pickSprayer = (s) => setMixPick({ cardId, sprayerKey: s.key, gallons: s.gallons });
-  const pickGallons = (gal) => activeSprayer && setMixPick({ cardId, sprayerKey: activeSprayer.key, gallons: gal });
+  const selectedGallons = mixPick ? mixPick.gallons : (activeSprayer?.gallons || 1);
+  const pickSprayer = (s) => setMixPick({ sprayerKey: s.key, gallons: s.gallons });
+  const pickGallons = (gal) => activeSprayer && setMixPick({ sprayerKey: activeSprayer.key, gallons: gal });
   return (
     <>
       {safetyRules.length > 0 && (
@@ -378,7 +377,7 @@ function CardContent({ selectedKey, trackData, isLawnTrack, selectedMonth, curre
     return <div className="rounded-[4px] bg-white p-3 sm:p-4">{currentVisit?.fieldGuide ? <TreeShrubFieldGuide key={currentVisit.month} guide={currentVisit.fieldGuide} safetyRules={safetyRules} /> : <div className="text-[#52525B]">No visit mapped to {MONTH_NAMES[selectedMonth - 1]}.</div>}</div>;
   }
   if (!currentVisit) return <div className="rounded-[4px] bg-white p-4 text-[#52525B]">No visit available for this protocol.</div>;
-  return <ServiceGlanceBody cardId={cardId} visit={currentVisit} safetyRules={safetyRules} primaryLines={primaryLines} />;
+  return <ServiceGlanceBody key={cardId} visit={currentVisit} safetyRules={safetyRules} primaryLines={primaryLines} />;
 }
 
 const safetyRulesFor = (trackData, isLawnTrack, selectedKey) => (trackData.safety_rules?.length ? trackData.safety_rules : (isLawnTrack && selectedKey === "st_augustine" ? ST_AUG_FALLBACK_RULES : []));
