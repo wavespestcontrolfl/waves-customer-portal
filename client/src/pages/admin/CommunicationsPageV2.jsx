@@ -4742,10 +4742,10 @@ export function SmsTab({
             type="button"
             onClick={returnToThreads}
             className={cn(
-              "px-3.5 py-2.5 md:py-1 min-h-[44px] md:min-h-0 text-14 md:text-12 normal-case md:uppercase tracking-normal md:tracking-label rounded-xs u-focus-ring transition-colors",
+              "border-0 appearance-none px-3.5 py-2.5 md:py-1 min-h-[44px] md:min-h-0 text-14 md:text-12 normal-case md:uppercase tracking-normal md:tracking-label rounded-xs u-focus-ring transition-colors",
               smsView === "threads" || smsView === "conversation"
                 ? "bg-zinc-900 text-white"
-                : "text-ink-secondary hover:bg-zinc-50",
+                : "bg-transparent text-ink-secondary hover:bg-zinc-50",
             )}
           >
             Conversations
@@ -4762,10 +4762,10 @@ export function SmsTab({
               }
             }}
             className={cn(
-              "px-3.5 py-2.5 md:py-1 min-h-[44px] md:min-h-0 text-14 md:text-12 normal-case md:uppercase tracking-normal md:tracking-label rounded-xs u-focus-ring transition-colors",
+              "border-0 appearance-none px-3.5 py-2.5 md:py-1 min-h-[44px] md:min-h-0 text-14 md:text-12 normal-case md:uppercase tracking-normal md:tracking-label rounded-xs u-focus-ring transition-colors",
               smsView === "log"
                 ? "bg-zinc-900 text-white"
-                : "text-ink-secondary hover:bg-zinc-50",
+                : "bg-transparent text-ink-secondary hover:bg-zinc-50",
             )}
           >
             Log View

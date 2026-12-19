@@ -117,6 +117,24 @@ input[type="week"] {
   border-style: solid;
 }
 
+/* Directional hairline dividers: when border-hairline is paired with a
+   directional border utility, zero only the edges that do NOT carry an
+   explicit directional width utility (border-{edge}, border-{edge}-2/4/8/[*],
+   or border-{x,y} / border-{x,y}-2/4/8/[*]). Leaves requested edges untouched
+   so first:/last:border-*-0 and border-l-2 overrides always win. */
+.border-hairline:where(.border-b, .border-l, .border-r, .border-x, .border-b-2, .border-l-2, .border-r-2, .border-x-2):not(.border-t):not(.border-t-2):not(.border-t-4):not(.border-t-8):not(.border-y):not(.border-y-2):not(.border-y-4):not(.border-y-8):not([class*="border-t-["]):not([class*="border-y-["]) {
+  border-top-width: 0;
+}
+.border-hairline:where(.border-t, .border-l, .border-r, .border-x, .border-t-2, .border-l-2, .border-r-2, .border-x-2):not(.border-b):not(.border-b-2):not(.border-b-4):not(.border-b-8):not(.border-y):not(.border-y-2):not(.border-y-4):not(.border-y-8):not([class*="border-b-["]):not([class*="border-y-["]) {
+  border-bottom-width: 0;
+}
+.border-hairline:where(.border-t, .border-b, .border-r, .border-y, .border-t-2, .border-b-2, .border-r-2, .border-y-2):not(.border-l):not(.border-l-2):not(.border-l-4):not(.border-l-8):not(.border-x):not(.border-x-2):not(.border-x-4):not(.border-x-8):not([class*="border-l-["]):not([class*="border-x-["]) {
+  border-left-width: 0;
+}
+.border-hairline:where(.border-t, .border-b, .border-l, .border-y, .border-t-2, .border-b-2, .border-l-2, .border-y-2):not(.border-r):not(.border-r-2):not(.border-r-4):not(.border-r-8):not(.border-x):not(.border-x-2):not(.border-x-4):not(.border-x-8):not([class*="border-r-["]):not([class*="border-x-["]) {
+  border-right-width: 0;
+}
+
 /* Hide scrollbar on HorizontalScroll component */
 .horizontal-scroll::-webkit-scrollbar {
   display: none;
