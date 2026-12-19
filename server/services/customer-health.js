@@ -941,10 +941,10 @@ async function scoreCustomer(customerId) {
       } catch { /* ignore */ }
     }
 
-    // Generate alerts
+    // Auto-resolve recovered alerts without creating new unread background alert piles (owner 2026-12-19)
     try {
       const alertService = require('./health-alerts');
-      await alertService.generateAlerts(customerId, {
+      await alertService.autoResolveRecoveredAlerts(customerId, {
         ...scoreData,
         grade,
         churnRisk,
@@ -954,7 +954,7 @@ async function scoreCustomer(customerId) {
         customer,
       });
     } catch (err) {
-      logger.error(`[health] Alert generation failed for ${customerId}: ${err.message}`);
+      logger.error(`[health] Alert recovery check failed for ${customerId}: ${err.message}`);
     }
 
     return {

@@ -32,7 +32,7 @@ function mockAlertDb() {
 
 jest.mock('../models/db', () => mockAlertDb());
 
-const { generateAlerts } = require('../services/health-alerts');
+const { generateAlerts, autoResolveRecoveredAlerts } = require('../services/health-alerts');
 
 beforeEach(() => {
   mockUpdates.length = 0;
@@ -132,5 +132,53 @@ describe('Track 5A: generateAlerts auto-resolves recovered status=new alerts', (
 
     await generateAlerts('cust-errored', degradedScore);
     expect(mockUpdateFilters).toEqual([]);
+  });
+
+  test('autoResolveRecoveredAlerts resolves recovered alerts while creating zero new customer_health_alerts', async () => {
+    const recoveredScore = {
+      overall: 95,
+      grade: 'A',
+      payment: 100,
+      engagement: 90,
+      satisfaction: 95,
+      scoreChange30d: 3,
+      churnRisk: 'low',
+      churnProbability: 4,
+      churnSignals: [],
+      signalsVerified: true,
+      serviceDetails: { daysSinceLastService: 10, verified: true },
+      paymentDetails: { source: 'invoices', failedCount: 0, verified: true },
+      engagementDetails: { daysSinceLastContact: 2, verified: true },
+      satisfactionDetails: { complaintCount: 0, verified: true },
+      loyaltyDetails: { tenureMonths: 14, verified: true },
+      growthDetails: { verified: true },
+    };
+
+    const created = await autoResolveRecoveredAlerts('cust-healthy', recoveredScore);
+    expect(created).toEqual([]);
+    expect(mockUpdateFilters).toHaveLength(7);
+
+    // Even a critical-risk score creates 0 new alerts under autoResolveRecoveredAlerts.
+    mockUpdateFilters.length = 0;
+    const criticalScore = {
+      overall: 32,
+      grade: 'F',
+      payment: 40,
+      engagement: 20,
+      satisfaction: 40,
+      scoreChange30d: -22,
+      churnRisk: 'critical',
+      churnProbability: 88,
+      churnSignals: [{ signal: 'missed_payment' }],
+      signalsVerified: true,
+      serviceDetails: { daysSinceLastService: 120, verified: true },
+      paymentDetails: { source: 'invoices', failedCount: 2, verified: true },
+      engagementDetails: { daysSinceLastContact: 75, verified: true },
+      satisfactionDetails: { complaintCount: 2, verified: true },
+      loyaltyDetails: { tenureMonths: 2, verified: true },
+      growthDetails: { verified: true },
+    };
+    const createdCritical = await autoResolveRecoveredAlerts('cust-risk', criticalScore);
+    expect(createdCritical).toEqual([]);
   });
 });

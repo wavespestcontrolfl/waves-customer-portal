@@ -23,10 +23,10 @@ const CANDIDATE_FIELDS = Object.keys(FIELD_PATHS);
 
 let tableCache = new Map();
 
-async function tableExists(name) {
-  if (tableCache.has(name)) return tableCache.get(name);
-  const exists = await db.schema.hasTable(name).catch(() => false);
-  tableCache.set(name, exists);
+async function tableExists(name, conn = db) {
+  if (conn === db && tableCache.has(name)) return tableCache.get(name);
+  const exists = await conn.schema.hasTable(name).catch(() => false);
+  if (conn === db) tableCache.set(name, exists);
   return exists;
 }
 
@@ -193,12 +193,29 @@ async function stageCustomerFieldCandidates(args = {}) {
   return { staged, skipped: rows.length - staged, stagedIds };
 }
 
+const DEFAULT_CANDIDATE_EXPIRY_DAYS = 14;
+
+// Owner 2026-12-19: expire unapplied spoken call-field candidates after 14 days
+// so pending rows never accumulate indefinitely. Never auto-applies spoken fields
+// onto customer records (standing Nov 28 ruling).
+async function expireStaleCandidates({ conn = db, maxAgeDays = DEFAULT_CANDIDATE_EXPIRY_DAYS, now = new Date() } = {}) {
+  if (!(await tableExists('customer_field_candidates', conn))) return { expired: 0 };
+  const cutoff = new Date(now.getTime() - maxAgeDays * 24 * 60 * 60 * 1000);
+  const expired = await conn('customer_field_candidates')
+    .where({ status: 'pending' })
+    .where('created_at', '<', cutoff)
+    .update({ status: 'expired', updated_at: now });
+  return { expired: Number(expired || 0) };
+}
+
 function __resetForTests() {
   tableCache = new Map();
 }
 
 module.exports = {
+  DEFAULT_CANDIDATE_EXPIRY_DAYS,
   buildCustomerFieldCandidates,
   stageCustomerFieldCandidates,
+  expireStaleCandidates,
   __resetForTests,
 };

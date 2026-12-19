@@ -209,7 +209,9 @@ describe('3. Owner exception brief — dedupe, money split, and read-only safety
     const now = new Date('2026-12-04T10:25:00Z');
     const res = await ownerBrief.loadOwnerExceptionBrief(mockDb, now);
     expect(res.pendingPromptFixes).toBe(2);
-    expect(queries).toHaveLength(4);
+    expect(queries).toHaveLength(5);
+    // 5. Dedicated oldest-hold query orders purely chronologically (never truncated behind commercial quotes)
+    expect(queries[4].sql).toMatch(/ORDER BY t\.created_at ASC, t\.id ASC\s+LIMIT 1/);
     // 1. Price query deduplicates per visit (DISTINCT ON) + joins customers + matches Phase 3 guards
     expect(queries[0].sql).toMatch(/SELECT DISTINCT ON \(p\.resource_id\)/);
     expect(queries[0].sql).toMatch(/JOIN customers c ON c\.id = ss\.customer_id/);
@@ -251,5 +253,80 @@ describe('3. Owner exception brief — dedupe, money split, and read-only safety
     const out = nightlyAuditEmail._private.composeNightlyAuditEmail(base);
     expect(out.text).not.toContain('Needs Adam');
     expect(out.html).not.toContain('Needs Adam');
+  });
+
+  test('pickOldestUnhandledHold chooses the oldest permanent human hold and ignores non-hold triage codes', () => {
+    const now = new Date('2026-12-19T12:00:00Z');
+    const picked = ownerBrief.pickOldestUnhandledHold({
+      triageRows: [
+        { reason_code: 'quote_promised', created_at: '2026-12-10T12:00:00Z', first_name: 'Ignored', last_name: 'Quote' },
+        { reason_code: 'cancellation_request', created_at: '2026-12-15T12:00:00Z', first_name: 'Jordan', last_name: 'Lee' },
+        { reason_code: 'commercial_requires_quote', created_at: '2026-12-17T12:00:00Z', first_name: 'Morgan', last_name: 'Ray' },
+      ],
+      unpinnedVisits: [
+        { visitId: 'v1', name: 'Casey B.', scheduledDate: '2026-12-20', createdAt: '2026-12-18T12:00:00Z' },
+      ],
+      nowDate: now,
+    });
+    expect(picked).toEqual({
+      kind: 'cancellation_request',
+      label: 'Cancellation request',
+      customer: 'Jordan L.',
+      createdAt: '2026-12-15T12:00:00Z',
+      ageLabel: '4d old',
+    });
+
+    const rendered = ownerBrief.renderOwnerExceptionSection({
+      priceSummary: { totalCount: 0, underbilledCount: 0, underbilledTotal: 0, overbilledCount: 0, overbilledTotal: 0, missingPriceCount: 0, missingPriceTotal: 0 },
+      urgentCalls: [],
+      overduePromises: [],
+      pendingPromptFixes: 0,
+      oldestHold: picked,
+    });
+    expect(rendered).not.toBeNull();
+    expect(rendered.text).toContain('Oldest unhandled hold: Cancellation request (4d old, Jordan L.).');
+    expect(rendered.html).toContain('Oldest unhandled hold:');
+  });
+
+  test('loadOwnerExceptionBrief loads live unpinned 72h booked visits into oldestHold when GATE_GEOCODE_REVIEW is enabled', async () => {
+    const prevGate = process.env.GATE_GEOCODE_REVIEW;
+    process.env.GATE_GEOCODE_REVIEW = 'true';
+    try {
+      const queries = [];
+      const mockDb = {
+        raw: jest.fn((sql) => {
+          queries.push(sql);
+          if (queries.length === 4) return Promise.resolve({ rows: [{ cnt: 0 }] });
+          if (queries.length === 6) {
+            return Promise.resolve({
+              rows: [{
+                visit_id: 'v-unpinned',
+                customer_id: 'c-unpinned',
+                scheduled_date: '2026-12-20',
+                window_start: '10:00:00',
+                service_type: 'Quarterly Pest Control',
+                created_at: '2026-12-16T12:00:00Z',
+                first_name: 'Casey',
+                last_name: 'Brown',
+              }],
+            });
+          }
+          return Promise.resolve({ rows: [] });
+        }),
+      };
+
+      const res = await ownerBrief.loadOwnerExceptionBrief(mockDb, new Date('2026-12-19T14:00:00Z'));
+      expect(queries).toHaveLength(6);
+      expect(res.oldestHold).toEqual({
+        kind: 'unpinned_booked_visit',
+        label: 'Booked visit missing map pin (next 72h)',
+        customer: 'Casey B.',
+        createdAt: '2026-12-16T12:00:00Z',
+        ageLabel: 'for 2026-12-20',
+      });
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_GEOCODE_REVIEW;
+      else process.env.GATE_GEOCODE_REVIEW = prevGate;
+    }
   });
 });
