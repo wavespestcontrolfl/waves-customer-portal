@@ -2763,7 +2763,9 @@ function isLiveHumanBookedAfterHours(extraction, startOnTheHour, opts) {
     s.agent_committed_booking === true,
     s.caller_accepted_slot === true,
   ].every(Boolean);
-  return ok && hasAgentCommittedEvidence(extraction, o.transcript, o.callStartedAt);
+  if (!ok || !hasAgentCommittedEvidence(extraction, o.transcript, o.callStartedAt)) return false;
+  const { groundNewBookingAgreement } = require('./call-reschedule-agreement');
+  return groundNewBookingAgreement({ v2: extraction, transcript: o.transcript, callStartedAt: o.callStartedAt, acceptedSlot: true }).ok;
 }
 
 function canAutoRouteDecision(extraction, opts = {}, out = {}) {

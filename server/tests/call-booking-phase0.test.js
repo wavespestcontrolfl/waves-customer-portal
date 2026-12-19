@@ -145,6 +145,12 @@ describe('Phase 0: single-property landmark locality restatement', () => {
     ['contradictory street prefix before landmark (I live on Maple near ...)', savedSingleHome, {
       property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: 'I live on Maple near the golf course' } },
     }],
+    ['trailing conflicting clause after landmark (34210 near ..., I live on Maple)', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '34210 near the golf course, I live on Maple' } },
+    }],
+    ['trailing conflicting city after landmark (34210 by the park, Fort Myers)', savedSingleHome, {
+      property: { service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '34210 by the park, Fort Myers' } },
+    }],
     ['shared-phone ambiguous account', { ...savedSingleHome, sharedPhoneAmbiguous: true }, {}],
   ])('blocks on-file trust on %s', (_label, known, override) => {
     const ex = makeConfirmedExtraction(override);
@@ -317,9 +323,13 @@ describe('Phase 0: collapsed-whitespace County Parcel GIS match & recovery fallb
 
 describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
   const COMMIT_QUOTE = 'We will see you Sunday, December 20 at 5 PM.';
-  const COMMIT_TRANSCRIPT = `Agent: ${COMMIT_QUOTE}\nCaller: Thank you.`;
+  const ACCEPT_QUOTE = 'Yes, that works.';
+  const COMMIT_TRANSCRIPT = `Caller: ${ACCEPT_QUOTE}\nAgent: ${COMMIT_QUOTE}\nCaller: Thank you.`;
   const CALL_AT = '2026-12-18T11:43:00Z';
-  const groundedEvidence = [{ field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: COMMIT_QUOTE }];
+  const groundedEvidence = [
+    { field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: COMMIT_QUOTE },
+    { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: ACCEPT_QUOTE },
+  ];
   const trustedOpts = {
     failOpen: true, agentCommitFailOpen: true, callerAni: ANI, addressValidation: AV_CLEAN,
     transcriptLabelsTrusted: true, transcript: COMMIT_TRANSCRIPT, callStartedAt: CALL_AT,
@@ -328,6 +338,11 @@ describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
   test('demotes after_hours_emergency on grounded confirmed on-the-hour live calls into failedOpenFlags and gateDemotedFlags', () => {
     const ex = makeConfirmedExtraction({
       triage_flags: ['after_hours_emergency'],
+      scheduling: {
+        status: 'confirmed', confirmed_start_at: '2026-12-20T17:00:00-05:00',
+        agent_committed_booking: true, caller_accepted_slot: true,
+        definite_commitment: true, relative_date_used: false,
+      },
       evidence: groundedEvidence,
       property: { service_address: { street_line_1: '100 Sample Oak Ave', city: 'Bradenton', state: 'FL', postal_code: '34210' } },
     });

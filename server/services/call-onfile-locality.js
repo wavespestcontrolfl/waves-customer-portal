@@ -45,15 +45,15 @@ function localityCitiesAgree(spoken, savedCity, savedZip, allowAlias) {
 
 function blocksOnFileTrust(extraction, sa, knownCustomer, isMultiHouseAddress) {
   const known = knownCustomer || {};
-  if (known.sharedPhoneAmbiguous === true) return true;
-  if (!sharedAddressResolverLive()) return false;
   const ex = extraction || {};
   const role = String((ex.caller && ex.caller.relationship_to_property) || '').trim().toLowerCase();
   const extraProps = ex.property && ex.property.additional_properties;
+  if (known.sharedPhoneAmbiguous === true || THIRD_PARTY_ONFILE_BLOCK_ROLES.has(role) || (Array.isArray(extraProps) && extraProps.length > 0)) {
+    return true;
+  }
+  if (!sharedAddressResolverLive()) return false;
   return [
     Number(known.propertyCount) > 1,
-    THIRD_PARTY_ONFILE_BLOCK_ROLES.has(role),
-    Array.isArray(extraProps) && extraProps.length > 0,
     isMultiHouseAddress(sa.street_line_1),
     isMultiHouseAddress(sa.raw_text),
     Boolean(sa.raw_text && OTHER_HOME_CUE_RE.test(String(sa.raw_text))),
@@ -92,6 +92,8 @@ function landmarkPrefixIsPureAgreeingLocality(prefix, savedCity, savedZip, allow
   return localityCitiesAgree(cityKey(withoutZip), savedCity, savedZip, allowAlias);
 }
 
+const TRAILING_CLAUSE_RE = /[,;]|\b(?:live\s+on|address\s+is|street\s+is)\b/i;
+
 function rawIsSinglePropertyLandmarkLocality({ raw, sa, savedCity, savedZip, allowAlias, structured, units, hasPositiveLocality }) {
   const landmarkMatch = allowAlias && raw && hasPositiveLocality ? LANDMARK_PREPOSITION_RE.exec(raw) : null;
   if (!landmarkMatch) return false;
@@ -101,6 +103,7 @@ function rawIsSinglePropertyLandmarkLocality({ raw, sa, savedCity, savedZip, all
     Boolean(String(sa.subdivision_or_community || '').trim()),
     ADDRESS_NEGATION_RE.test(raw),
     !landmarkPrefixIsPureAgreeingLocality(raw.slice(0, landmarkMatch.index), savedCity, savedZip, allowAlias),
+    TRAILING_CLAUSE_RE.test(raw.slice(landmarkMatch.index)),
     RAW_STREET_SUFFIX_RE.test(raw),
     RAW_UNIT_TOKEN_RE.test(raw),
     (String(raw).match(/\d+(?:-\d{4})?/g) || []).some((tok) => !savedZip || tok.replace(/-\d{4}$/, '') !== savedZip),

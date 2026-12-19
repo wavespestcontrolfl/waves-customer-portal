@@ -449,7 +449,7 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
 
   if (currentDate === newDate && currentStart === newStart) {
     if (!MOVABLE_STATUSES.includes(visit.status)) return skip('visit_parked_for_rebook', { visitId: visit.id });
-    return { action: 'already_at_requested_time', propertyKey: targetKey, visitId: visit.id, newDate, newWindow: { start: newStart, end: newEnd }, interiorNote };
+    return { action: 'already_at_requested_time', propertyKey: targetKey, visitId: visit.id, movedDate, from: { date: currentDate, start: currentStart, end: hhmm(visit.window_end) }, newDate, newWindow: { start: newStart, end: newEnd }, interiorNote };
   }
   return {
     action: 'apply',

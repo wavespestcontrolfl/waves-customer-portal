@@ -494,24 +494,26 @@ function addressSnapshotRestatesOnFileLocality(item, snap) {
   const onFile = onFileAddress(item);
   const callEx = parseMaybeJson(item.call_extraction);
   const callAiVal = parseMaybeJson(item.call_ai_validation) || {};
-  const ready = [
+  const flags = Array.isArray(callEx && callEx.triage_flags) ? callEx.triage_flags : [];
+  const valid = [
     Boolean(onFile && onFile.address_line1),
     Boolean(snap && typeof snap === 'object'),
     Boolean(callEx && typeof callEx === 'object'),
     callAiVal.known_caller_shared_phone !== true,
     !(Number.isFinite(callAiVal.known_caller_property_count) && callAiVal.known_caller_property_count > 1),
+    Boolean(snap && [snap.city, snap.postal_code, snap.raw_text].some(nonBlankText)),
+    !flags.some((f) => LOCALITY_RESOLVE_BLOCK_FLAGS.has(f)),
   ].every(Boolean);
-  if (!ready || localitySnapshotHasStreetOrSubdivision(snap, callEx)) return false;
-  const flags = Array.isArray(callEx.triage_flags) ? callEx.triage_flags : [];
-  if (flags.some((f) => LOCALITY_RESOLVE_BLOCK_FLAGS.has(f))) return false;
-  if (![snap.city, snap.postal_code, snap.raw_text].some(nonBlankText)) return false;
+  if (!valid || localitySnapshotHasStreetOrSubdivision(snap, callEx)) return false;
+  const exProp = callEx.property || {};
+  const exState = exProp.service_address ? exProp.service_address.state : null;
   const { statesNewAddress } = require('./call-triage-flags');
-  return !statesNewAddress({ ...callEx, property: { ...(callEx.property || {}), service_address: snap } }, {
+  return !statesNewAddress({ ...callEx, property: { ...exProp, service_address: { ...snap, state: snap.state || exState } } }, {
     hasAddress: true,
     addressLine1: onFile.address_line1,
-    addressLine2: onFile.address_line2 ?? null,
-    addressCity: onFile.city ?? null,
-    addressZip: onFile.zip ?? null,
+    addressLine2: onFile.address_line2,
+    addressCity: onFile.city,
+    addressZip: onFile.zip,
     propertyCount: 1,
   });
 }
@@ -544,7 +546,9 @@ function requestedAddressReadings(item) {
   const ask = requestAsk(item)?.requested_address;
   if (!ask || typeof ask !== 'object') return null;
   const readings = addressReadings(ask);
-  if (!readings.length && [ask.street_line_2, ask.city, ask.postal_code].some((v) => String(v || '').trim())) return null;
+  if (!readings.length && [ask.street_line_2, ask.city, ask.postal_code].some((v) => String(v || '').trim())) {
+    return !nonBlankText(ask.street_line_2) && addressSnapshotRestatesOnFileLocality(item, ask) ? [] : null;
+  }
   return readings;
 }
 
