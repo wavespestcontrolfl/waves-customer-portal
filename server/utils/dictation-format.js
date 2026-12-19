@@ -41,7 +41,7 @@ const PARA_BREAK_PHRASE_RE = /\s*[,.;:!?-]*\s*\b(?:new\s+paragraph|paragraph\s+b
 // Bare "break" ONLY in command position: preceded by punctuation and followed by punctuation or end.
 const BARE_BREAK_CMD_RE = /([,.;:!?])\s*\bbreak\b\s*(?:(?:[,;:!?-]|\.(?!\d))+\s*|$)/gi;
 const NEW_LINE_BLOCKERS_RE = /\b(?:a|an|the|this|that|another|my|our|their|your|irrigation|sprinkler|water|main|drip|lateral|supply|pipe|hose|drain|sewer|fuel|gas|power|phone|fence|property|lot)\s*$/i;
-const LINE_BREAK_PHRASE_RE = /\s*([.;!?])?[,:-]*\s*\b(new\s+line|line\s+break)\b\s*(?:([;!?]|\.(?!\d))(?:[,:-]|\.(?!\d))*|([,:-]+))?\s*/gi;
+const LINE_BREAK_PHRASE_RE = /\s*([.;!?])?([,:-]*)\s*\b(new\s+line|line\s+break)\b\s*(?:([;!?]|\.(?!\d))(?:[,:-]|\.(?!\d))*|([,:-]+))?\s*/gi;
 
 function extractVoiceCommands(rawText) {
   let text = String(rawText || '').trim();
@@ -75,11 +75,11 @@ function extractVoiceCommands(rawText) {
   });
 
   // 3. Spoken line breaks -> \n (preserving stops, keeping ".25" intact, ignoring field nouns like "a line break" / "a new line").
-  text = text.replace(LINE_BREAK_PHRASE_RE, (match, beforeStop, phrase, afterStop, afterPause, offset, full) => {
+  text = text.replace(LINE_BREAK_PHRASE_RE, (match, beforeStop, beforePause, phrase, afterStop, afterPause, offset, full) => {
     const before = full.slice(0, offset).trimEnd();
-    if (NEW_LINE_BLOCKERS_RE.test(before)) return match;
+    const hasLeading = Boolean(beforeStop || beforePause || /[.,;:!?-]$/.test(before));
+    if (!hasLeading && NEW_LINE_BLOCKERS_RE.test(before)) return match;
     const isLineBreak = /^line\s+break$/i.test(phrase);
-    const hasLeading = Boolean(beforeStop || /[.,;:!?]$/.test(before));
     const hasTrailing = Boolean(afterStop || afterPause || !full.slice(offset + match.length).trim());
     if (isLineBreak && (!hasLeading || !hasTrailing)) return match;
     commands.breaks += 1;
@@ -248,17 +248,16 @@ function normalizeSmsPunctuation(text) {
 }
 
 const PROTECTED_UNIT_PAT = `fl\\.?\\s*oz|fluid\\s+ounces?|sq\\.?\\s*ft|square\\s+feet|tablespoons?|tbsp|teaspoons?|tsp|kilograms?|kg|milligrams?|mg|grams?|g|liters?|litres?|quarts?|qt|pints?|pt|ml|am|pm|${UNIT_NOUNS}`;
-const PROTECTED_NUM_ATOM = '(?:\\$\\d[\\d,]*(?:\\.\\d+)?|(?<!\\d)\\.\\d+%?|\\b\\d+(?:[.:/]\\d+)*%?#?\\*?)';
+const UNCONVERTED_SPOKEN_QTY_ATOM = `(?:\\b(?:(?:one|${NUM_WORD_PAT})[\\s-]+)?(?:hundred|thousand)(?:[\\s,-]+(?:and[\\s,-]+)?(?:one|${NUM_WORD_PAT}))*(?:[\\s-]+and[\\s-]+a[\\s-]+half)?\\b|\\b(?:(?:zero|one|${NUM_WORD_PAT})[\\s-]+)?point[\\s-]+${DECIMAL_DIGIT_TOKEN}(?:[\\s-]+${DECIMAL_DIGIT_TOKEN})*\\b)`;
+const PROTECTED_NUM_ATOM = `(?:\\$\\d[\\d,]*(?:\\.\\d+)?|(?<!\\d)\\.\\d+%?|\\b\\d+(?:[.:/]\\d+)*%?#?\\*?|${UNCONVERTED_SPOKEN_QTY_ATOM})`;
 const PROTECTED_NUM_RE = new RegExp(`${PROTECTED_NUM_ATOM}(?:\\s*(?:${PROTECTED_UNIT_PAT})\\b)?`, 'gi');
+const PROTECTED_NORM_RE = new RegExp(`^(${PROTECTED_NUM_ATOM})(?:\\s*(.+))?$`, 'i');
 const NEGATION_RE = /\b(?:not|never|no|none|don't|doesn't|didn't|won't|can't|couldn't|shouldn't|isn't|aren't|wasn't|weren't)\b/gi;
 
 const SELF_CORRECTION_NO_RE = /\bno,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)\b/gi;
 const PROTECTED_TOKEN_WITH_UNIT = `${PROTECTED_NUM_ATOM}(?:\\s*(?:${PROTECTED_UNIT_PAT})\\b)?`;
-const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(${PROTECTED_TOKEN_WITH_UNIT})(?!\\s*(?:per\\b|/))\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually(?:,?\\s+(?:make\\s+that|let'?s\\s+do))?|scratch\\s+that)\\b(?=\\s*(?:,\\s*)?(${PROTECTED_TOKEN_WITH_UNIT})(?!\\s*(?:per\\b|/)))`, 'gi');
-const UNCONVERTED_SPOKEN_QTY_RE = new RegExp(
-  `\\b(?:(?:one|${NUM_WORD_PAT})[\\s-]+)?(?:hundred|thousand)(?:[\\s,-]+(?:and[\\s,-]+)?(?:one|${NUM_WORD_PAT}))*(?:[\\s-]+and[\\s-]+a[\\s-]+half)?\\b|\\b(?:(?:zero|one|${NUM_WORD_PAT})[\\s-]+)?point[\\s-]+${DECIMAL_DIGIT_TOKEN}(?:[\\s-]+${DECIMAL_DIGIT_TOKEN})*\\b`,
-  'gi',
-);
+const RATE_DENOM_LOOKAHEAD = `(?!\\s*(?:per\\b|/|an?\\s+(?:${PROTECTED_UNIT_PAT}|1,?000|thousand)\\b|each\\s+(?:${PROTECTED_UNIT_PAT})\\b))`;
+const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(${PROTECTED_TOKEN_WITH_UNIT})${RATE_DENOM_LOOKAHEAD}\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually(?:,?\\s+(?:make\\s+that|let'?s\\s+do))?|scratch\\s+that)\\b(?=\\s*(?:,\\s*)?(${PROTECTED_TOKEN_WITH_UNIT})${RATE_DENOM_LOOKAHEAD})`, 'gi');
 
 const CANONICAL_PROTECTED_UNITS = {
   minute: 'min', minutes: 'min', min: 'min', mins: 'min',
@@ -285,12 +284,18 @@ const CANONICAL_PROTECTED_UNITS = {
   am: 'am', pm: 'pm',
 };
 
-function normalizeProtectedToken(tok) {
-  const m = /^(\$\d[\d,]*(?:\.\d+)?|\.\d+%?|\d+(?:[.:/]\d+)*%?#?\*?)(?:\s*(.+))?$/i.exec(String(tok || '').trim());
-  if (!m) return String(tok || '').toLowerCase();
-  const num = m[1].startsWith('.') ? `0${m[1]}` : m[1];
+function parseProtectedToken(tok) {
+  const m = PROTECTED_NORM_RE.exec(String(tok || '').trim());
+  if (!m) return { num: String(tok || '').toLowerCase(), unit: '' };
+  let num = m[1].toLowerCase().replace(/[\s,-]+/g, ' ').trim();
+  if (num.startsWith('.')) num = `0${num}`;
   const unitKey = m[2] ? m[2].toLowerCase().replace(/\s+/g, ' ').trim() : '';
   const unit = unitKey ? (CANONICAL_PROTECTED_UNITS[unitKey] || unitKey) : '';
+  return { num, unit };
+}
+
+function normalizeProtectedToken(tok) {
+  const { num, unit } = parseProtectedToken(tok);
   return unit ? `${num} ${unit}` : num;
 }
 
@@ -301,13 +306,11 @@ const DISTANCE_PROTECTED_UNITS = new Set(['ft', 'in']);
 const AREA_PROTECTED_UNITS = new Set(['sq_ft']);
 
 function protectedTokenFamily(rawTok) {
-  const norm = normalizeProtectedToken(rawTok);
-  if (norm.startsWith('$')) return 'money';
-  if (norm.endsWith('%')) return 'percent';
-  if (/[#*]/.test(norm)) return 'code';
-  if (/^\d+:\d+/.test(norm)) return 'clock';
-  const spaceIdx = norm.indexOf(' ');
-  const unit = spaceIdx >= 0 ? norm.slice(spaceIdx + 1) : '';
+  const { num, unit } = parseProtectedToken(rawTok);
+  if (num.startsWith('$')) return 'money';
+  if (num.endsWith('%')) return 'percent';
+  if (/[#*]/.test(num)) return 'code';
+  if (/^\d+:\d+/.test(num)) return 'clock';
   if (!unit) return 'bare';
   if (CLOCK_PROTECTED_UNITS.has(unit)) return 'clock';
   if (DURATION_PROTECTED_UNITS.has(unit)) return 'duration';
@@ -335,17 +338,11 @@ function numbersMatchProtected(beforeNums, afterNums) {
   return afterNums.length === beforeNums.length && beforeNums.every((tok, i) => tok === afterNums[i]);
 }
 
-function extractSpokenCompoundNums(text) {
-  return (String(text || '').match(UNCONVERTED_SPOKEN_QTY_RE) || [])
-    .map((m) => m.toLowerCase().replace(/[\s,-]+/g, ' ').trim());
-}
-
 function validateProtectedFacts(before, after) {
   const b = String(before || '');
   const a = String(after || '');
   if (!a.trim()) return false;
   if (!numbersMatchProtected(extractProtectedNums(stripDiscardedCorrectedNums(b)), extractProtectedNums(a))) return false;
-  if (!numbersMatchProtected(extractSpokenCompoundNums(b), extractSpokenCompoundNums(a))) return false;
   return countFactualNegations(a) >= countFactualNegations(b);
 }
 

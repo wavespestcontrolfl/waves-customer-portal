@@ -135,6 +135,13 @@ describe('visit-dictation-format', () => {
     const irrigationBreak = formatVisitNoteTranscript('Found a line break in the irrigation system near zone 2.');
     expect(irrigationBreak.payload.text).toBe('Found a line break in the irrigation system near zone 2.');
     expect(irrigationBreak.cleaned).toBe(false);
+
+    const bottleAcrossNewline = formatVisitNoteTranscript('The bottle still has two ounces new line Taurus SC was applied outside.');
+    expect(bottleAcrossNewline.payload.text).toBe('The bottle still has 2 ounces\nTaurus SC was applied outside.');
+    expect(validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 2, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'Taurus SC was applied outside' }],
+      unclear: [],
+    }, ctx, bottleAcrossNewline.payload.text).products[0].amount).toBeNull();
   });
 
   test('loadVisitRecordName applies technicianCurrentVisitFilter for technician requests', async () => {

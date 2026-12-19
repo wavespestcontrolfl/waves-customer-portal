@@ -554,9 +554,9 @@ function tokenize(text) {
   let prevEnd = 0;
   for (const m of src.matchAll(TOKEN_RE)) {
     const gap = src.slice(prevEnd, m.index);
-    breaks.push(/[.,;:!?]/.test(gap) || m[0] === 'but' || m[0] === 'then');
+    breaks.push(/[.,;:!?\n]/.test(gap) || m[0] === 'but' || m[0] === 'then');
     // A sentence or clause stop (never a comma: "Taurus, four ounces" is one breath).
-    stops.push(/[.;!?]/.test(gap));
+    stops.push(/[.;!?\n]/.test(gap));
     tokens.push(m[0]);
     prevEnd = m.index + m[0].length;
   }
