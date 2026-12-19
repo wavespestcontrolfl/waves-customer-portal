@@ -10,6 +10,7 @@ const knexLib = require('knex');
 const cancel = require('../models/migrations/20261124030000_residential_pest_agreement_cancellation_terms');
 const rodent = require('../models/migrations/20261124030100_rodent_guarantee_catalog_description');
 const bonds = require('../models/migrations/20261124030200_termite_bond_agreements_term_billing');
+const serviceDoc = require('../models/migrations/20261219024000_service_agreements_service_documentation_line');
 
 const RATE_REVIEW = 'Rates are reviewed once a year after your first 12 months, with at least 30 days’ written notice before any change.';
 const RECAP = 'Visit recap: your technician may record short video clips of the work for your visit recap.';
@@ -125,7 +126,9 @@ describeDb('agreement terms migrations (PostgreSQL, rolled back)', () => {
   }
 
   test('pest agreement: new active version with the terms once; older version kept; second run adds nothing', async () => {
-    await asBefore('service_agreement.residential_pest', (b) => b.replace(cancel.CANCELLATION_TERMS, cancel.PLACEHOLDER));
+    await asBefore('service_agreement.residential_pest', (b) => b
+      .replace(serviceDoc.SERVICE_DOCUMENTATION_LINE, RECAP)
+      .replace(cancel.CANCELLATION_TERMS, cancel.PLACEHOLDER));
     const before = await activeOf('service_agreement.residential_pest');
     expect(before.active.body).toContain(cancel.PLACEHOLDER);
 
