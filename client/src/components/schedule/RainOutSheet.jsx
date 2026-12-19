@@ -540,25 +540,33 @@ function RainOutInitialErrorActions({ visible, onCancel, onRetry }) {
   );
 }
 
+function isSlotVisibleForReason(opt, reasonCode, currentStartMin) {
+  if (reasonCode !== 'running_late' || opt.kind !== 'same_day' || currentStartMin == null) return true;
+  const startMin = hhmmToMin(opt.window && opt.window.start);
+  return startMin != null && startMin > currentStartMin;
+}
+
 function initialReasonAndSlot(answer, requestedReason) {
-  const opts = answer?.options;
-  const effectiveReason = EXTRA_REASON_CODES.has(requestedReason) && !opts?.extraReasonsEnabled
+  const opts = answer && answer.options;
+  const effectiveReason = EXTRA_REASON_CODES.has(requestedReason) && !(opts && opts.extraReasonsEnabled)
     ? 'weather_rain'
     : requestedReason;
   if (!opts || answer.selectedKey === PICK_KEY || opts.customerPickOnly) {
     return { reason: effectiveReason, selectedKey: answer ? answer.selectedKey : null };
   }
   const pickShown = Boolean(usablePick(opts, effectiveReason));
-  const currentStartMin = hhmmToMin(opts.service?.window?.start);
+  const currentStartMin = hhmmToMin(opts.service && opts.service.window && opts.service.window.start);
   const pool = pickShown ? (opts.sameDay || []) : [...(opts.sameDay || []), ...(opts.days || [])];
-  const visible = pool.filter((opt) => (
-    effectiveReason !== 'running_late' || opt.kind !== 'same_day' || currentStartMin == null
-      ? true
-      : (hhmmToMin(opt.window?.start) ?? -1) > currentStartMin
-  ));
+  const visible = pool.filter((opt) => isSlotVisibleForReason(opt, effectiveReason, currentStartMin));
   const keyOf = (opt) => `${opt.kind}:${opt.date}:${opt.window.start}`;
   const match = visible.find((opt) => keyOf(opt) === answer.selectedKey) || visible[0];
   return { reason: effectiveReason, selectedKey: match ? keyOf(match) : (pickShown ? PICK_KEY : null) };
+}
+
+function applyInitialSlot(answer, reason, setReason, setSelectedKey) {
+  const initial = initialReasonAndSlot(answer, reason);
+  if (initial.reason !== reason) setReason(initial.reason);
+  setSelectedKey(initial.selectedKey);
 }
 
 // `allowRouteScope` false (a non-admin login, which POST /rain-out refuses
@@ -620,11 +628,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
         const answer = readOptionsAnswer(res, data);
         if (!cancelled) {
           setOptions(answer.options);
-          if (!optionsLoaded.current) {
-            const initial = initialReasonAndSlot(answer, reason);
-            if (initial.reason !== reason) setReason(initial.reason);
-            setSelectedKey(initial.selectedKey);
-          }
+          if (!optionsLoaded.current) applyInitialSlot(answer, reason, setReason, setSelectedKey);
           optionsLoaded.current = true;
           setOptionsRain(rainReason);
           // A rain list can drop every remaining stop (all rain-OK): the scope
