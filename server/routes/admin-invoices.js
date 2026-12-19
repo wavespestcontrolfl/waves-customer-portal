@@ -1880,7 +1880,6 @@ function buildInvoiceSendOptions({
     firstDeliveryOnly,
     overridesReviewHold,
     operatorInitiated: true,
-    holdExempt: 'operator',
     actorTechnicianId: req.technicianId || null,
     ...(req.ibApprovedSend ? {
       expectedTotal: req.ibApprovedSend.expectedTotal,
@@ -1889,8 +1888,7 @@ function buildInvoiceSendOptions({
       skipAccountCreditAutoApply: true,
       holdExempt: null,
       refusalOnly: true,
-      channels: req.ibApprovedSend.channel === 'email' ? ['email'] : ['sms'],
-      adoptsQueuedInvoiceSend: false,
+      channels: req.ibApprovedSend.channel === 'email' ? ['email'] : ['sms'], adoptsQueuedInvoiceSend: false,
       emailCc: req.ibApprovedSend.channel === 'email' ? (req.ibApprovedSend.cc || null) : null,
     } : {}),
   };
@@ -1965,7 +1963,7 @@ async function invoiceSendHandler(req, res, next) {
     try {
       const guarded = await require('../services/closeout-card-skip').sendInvoiceWithCheckoutSkip(db, {
         isCheckoutSendInvoice, invoiceId: id, actorId: req.technicianId || null, recordedByRole: req.techRole || null,
-        firstDeliveryOnly, logger, send: () => InvoiceService.sendViaSMSAndEmail(id, sendOpts),
+        firstDeliveryOnly, logger, send: () => InvoiceService.sendViaSMSAndEmail(id, { holdExempt: 'operator', ...sendOpts }),
       });
       if (guarded.conflict) return res.status(guarded.conflict.status).json(guarded.conflict.body);
       result = guarded.result;
