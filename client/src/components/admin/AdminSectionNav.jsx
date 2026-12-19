@@ -13,7 +13,7 @@ function revealActiveButton(nav) {
   else if (item.right > bounds.right) nav.scrollLeft += item.right - bounds.right;
 }
 
-export default function AdminSectionNav({ active, items, onChange, label, className, children, workspace }) {
+export default function AdminSectionNav({ active, items, onChange, label, className, children, workspace, hideSectionPicker }) {
   const navRef = useRef(null);
   const [showPicker, setShowPicker] = useState(false);
   const keys = JSON.stringify(items.map(item => item.key));
@@ -59,7 +59,7 @@ export default function AdminSectionNav({ active, items, onChange, label, classN
   return (
     <div className="waves-section-row">
       {nav}
-      {showPicker && (
+      {!hideSectionPicker && showPicker && (
         <label className="waves-section-picker">
           <List size={18} strokeWidth={1.8} aria-hidden="true" />
           <select

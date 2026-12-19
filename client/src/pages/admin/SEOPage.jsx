@@ -9564,7 +9564,7 @@ export default function SEOPage() {
       className="seo-page mx-auto w-full max-w-[1400px] [&_a[href]]:inline-flex [&_a[href]]:min-h-11 [&_a[href]]:items-center"
     >
       {" "}
-      <AdminCommandHeader
+      <AdminCommandHeader hideSectionPicker
         title="SEO"
         icon={Search}
         sections={SEO_WORKSPACES}
