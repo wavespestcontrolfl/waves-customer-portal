@@ -2948,7 +2948,7 @@ export default function DispatchPageV2({
             setScheduleRefreshKey((k) => k + 1);
             setProjectReloadKey((k) => k + 1);
           }}
-          onChargeSuccess={async () => {
+          onChargeSuccess={async (result) => {
             // Card paths reopen completion like the invoice/cash/check
             // paths do — otherwise a billing-409 detour that pays by card
             // drops the tech back to the schedule with the visit still
@@ -2956,7 +2956,9 @@ export default function DispatchPageV2({
             const svc = {
               ...paymentData.service,
               checkoutInvoiceId: paymentData.invoiceId,
-              checkoutInvoiceStatus: "paid",
+              // Saved tenders return the invoice state. Manual and Tap to Pay
+              // report a successful intent without a status.
+              checkoutInvoiceStatus: result?.status ?? "paid",
             };
             // No release here: MobilePaymentSheet always invokes onClose right
             // after this callback, and releasing twice would shift TWO queue
