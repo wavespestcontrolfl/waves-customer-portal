@@ -18,8 +18,11 @@ import {
   isAllowedAttachmentFile,
   noticeApplyConfirmMessage,
   noticeCandidateLabel,
+  noticeEffectiveReasonLabel,
+  noticeEmptyCandidatesText,
   noticeMemoLine,
   noticeEmailTag,
+  noticeRecentPaidHint,
   noticeSelectionHint,
   orderNoticeCandidates,
   persistedSendDisposition,
@@ -84,6 +87,125 @@ describe("AdminInvoicesPage Zelle notice candidates", () => {
     expect(noticeEmailTag({ source: "capitalone_zelle", email_id: "11111111-2222-4333-8444-555555abcdef" })).toBe(" · email …abcdef");
     expect(noticeEmailTag({ source: "plaid_zelle", email_id: null })).toBe("");
     expect(noticeMemoLine({ source: "capitalone_zelle", memo: null, email_subject: "Someone sent you money with Zelle" })).toBe("Email: Someone sent you money with Zelle");
+  });
+
+  it("replaces stale open-match badges and empty copy once live filtering removes all closed/voided candidates", () => {
+    expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 2 }, 0)).toBe("No open invoice matches now");
+    expect(noticeEffectiveReasonLabel({ park_reason: "multiple_matches", stale_candidates_filtered: 1 }, 0)).toBe("No open invoice matches now");
+    expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 1 }, 1)).toBe("Amount matches, name does not");
+    expect(noticeEffectiveReasonLabel({ park_reason: "stale_notice", stale_candidates_filtered: 2 }, 0)).toBe("Too old to record on its own");
+    expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 2 })).toContain("No open invoice matches now");
+    expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 0 })).toContain("No candidate invoices");
+  });
+
+  it("formats factual recent-paid-Zelle hints without guessing tip and escalates open balances, competing transfers, and ambiguity", () => {
+    expect(noticeRecentPaidHint({ recent_paid_zelle: null })).toBeNull();
+
+    const overageZeroOpen = noticeRecentPaidHint({
+      payer_name: "Pat Doe",
+      amount_cents: 35000,
+      recent_paid_zelle: {
+        ambiguous: false,
+        match_kind: "full_name",
+        customer_name: "Pat Doe",
+        invoice_count: 1,
+        invoices: [{ invoice_number: "WPC-2026-0042", paid_cents: 25000, paid_date: "2026-11-21" }],
+        total_paid_cents: 25000,
+        overage_cents: 10000,
+        competing_parked_count: 1,
+        multiple_parked_notices: false,
+        open_balance_cents: 0,
+        open_balance_complete: true,
+      },
+    });
+    expect(overageZeroOpen.tone).toBe("neutral");
+    expect(overageZeroOpen.text).toBe("Pat Doe marked paid WPC-2026-0042 ($250.00 via Zelle, Nov 21) with no transfer linked. Transfer is $100.00 more. Open balance: $0.00.");
+    expect(overageZeroOpen.text.toLowerCase()).not.toContain("tip");
+
+    const openOwed = noticeRecentPaidHint({
+      payer_name: "Pat Doe",
+      amount_cents: 35000,
+      recent_paid_zelle: {
+        ambiguous: false,
+        match_kind: "full_name",
+        customer_name: "Pat Doe",
+        invoice_count: 1,
+        invoices: [{ invoice_number: "WPC-2026-0042", paid_cents: 25000, paid_date: "2026-11-21" }],
+        total_paid_cents: 25000,
+        overage_cents: 10000,
+        competing_parked_count: 1,
+        multiple_parked_notices: false,
+        open_balance_cents: 12000,
+        open_balance_complete: true,
+      },
+    });
+    expect(openOwed.tone).toBe("alert");
+    expect(openOwed.text).toContain("Open balance: $120.00 — check open invoices before ignoring.");
+
+    const competing = noticeRecentPaidHint({
+      payer_name: "Pat Doe",
+      recent_paid_zelle: {
+        ambiguous: false,
+        match_kind: "full_name",
+        customer_name: "Pat Doe",
+        competing_parked_count: 2,
+        multiple_parked_notices: true,
+      },
+    });
+    expect(competing.tone).toBe("alert");
+    expect(competing.text).toContain("Warning: 2 parked Zelle transfers match Pat Doe");
+
+    const household = noticeRecentPaidHint({
+      payer_name: "Pat Vance",
+      amount_cents: 35000,
+      recent_paid_zelle: {
+        ambiguous: false,
+        match_kind: "last_name",
+        customer_name: "Sam Vance",
+        invoice_count: 1,
+        invoices: [{ invoice_number: "WPC-2026-0092", paid_cents: 25000, paid_date: "2026-11-21" }],
+        total_paid_cents: 25000,
+        overage_cents: null,
+        competing_parked_count: 1,
+        multiple_parked_notices: false,
+        open_balance_cents: 0,
+        open_balance_complete: true,
+      },
+    });
+    expect(household.tone).toBe("neutral");
+    expect(household.text).toContain("Different first name, same last name (Sam Vance)");
+    expect(household.text).not.toContain("more");
+
+    const ambiguous = noticeRecentPaidHint({
+      payer_name: "Pat Smith",
+      recent_paid_zelle: { ambiguous: true, customer_count: 2 },
+    });
+    expect(ambiguous.tone).toBe("alert");
+    expect(ambiguous.text).toContain("Multiple customers named Pat Smith");
+
+    const unavailableBalance = noticeRecentPaidHint({
+      payer_name: "Pat Doe",
+      amount_cents: 25000,
+      recent_paid_zelle: {
+        ambiguous: false,
+        match_kind: "full_name",
+        customer_name: "Pat Doe",
+        invoice_count: 2,
+        invoices: [
+          { invoice_number: "WPC-2026-0041", paid_cents: 15000, paid_date: "2026-11-21" },
+          { invoice_number: "WPC-2026-0042", paid_cents: 10000, paid_date: "2026-11-21" },
+        ],
+        total_paid_cents: 25000,
+        overage_cents: 0,
+        competing_parked_count: 1,
+        multiple_parked_notices: false,
+        open_balance_cents: null,
+        open_balance_complete: false,
+      },
+    });
+    expect(unavailableBalance.tone).toBe("alert");
+    expect(unavailableBalance.text).toContain("2 unlinked Zelle invoices ($250.00 total: WPC-2026-0041, WPC-2026-0042)");
+    expect(unavailableBalance.text).toContain("Open balance: unavailable");
   });
 });
 

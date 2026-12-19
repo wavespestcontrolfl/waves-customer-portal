@@ -1416,8 +1416,79 @@ export function noticeEmailTag(n = {}) {
   if (n.source === "plaid_zelle" || !n.email_id) return "";
   return ` · email …${String(n.email_id).slice(-6)}`;
 }
-function noticeReasonLabel(n) {
+const STALE_EMPTY_REASON_OVERRIDES = new Set(["name_mismatch", "multiple_matches"]);
+const formatUsdCents = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
+
+export function noticeEffectiveReasonLabel(n = {}, liveCandidateCount = 0) {
+  if (liveCandidateCount === 0 && Number(n?.stale_candidates_filtered) > 0 && STALE_EMPTY_REASON_OVERRIDES.has(n?.park_reason)) {
+    return "No open invoice matches now";
+  }
   return NOTICE_REASON_LABELS[n.park_reason] || n.park_reason || "Needs review";
+}
+
+export function noticeEmptyCandidatesText(n = {}) {
+  return Number(n?.stale_candidates_filtered) > 0
+    ? "No open invoice matches now — record it from the invoice if it exists, or ignore."
+    : "No candidate invoices — record it from the invoice if it exists, or ignore.";
+}
+
+function noticeOpenBalanceClause(hint) {
+  if (hint.open_balance_complete !== true || hint.open_balance_cents == null) {
+    return { text: "Open balance: unavailable — check account before ignoring.", alert: true };
+  }
+  if (hint.open_balance_cents > 0) {
+    return { text: `Open balance: ${formatUsdCents(hint.open_balance_cents)} — check open invoices before ignoring.`, alert: true };
+  }
+  return { text: "Open balance: $0.00.", alert: false };
+}
+
+function formatRecentPaidSummary(hint) {
+  const list = Array.isArray(hint.invoices) ? hint.invoices : [];
+  const total = formatUsdCents(hint.total_paid_cents || 0);
+  if (list.length === 1) {
+    const [inv] = list;
+    const when = shortCandidateDate(inv.paid_date);
+    return `${inv.invoice_number || "an invoice"} (${formatUsdCents(inv.paid_cents)} via Zelle${when ? `, ${when}` : ""}) with no transfer linked.`;
+  }
+  const nums = list.map((i) => i.invoice_number).filter(Boolean).slice(0, 3).join(", ");
+  const extra = list.length > 3 ? ` +${list.length - 3} more` : "";
+  return `${list.length} unlinked Zelle invoices (${total} total${nums ? `: ${nums}${extra}` : ""}).`;
+}
+
+function formatRecentPaidDiffClause(hint) {
+  if (hint.overage_cents == null) return { text: "Paid total exceeds this transfer — review before ignoring.", alert: true };
+  if (hint.overage_cents === 0) return { text: "Same amount.", alert: false };
+  return { text: `Transfer is ${formatUsdCents(hint.overage_cents)} more.`, alert: false };
+}
+
+export function noticeRecentPaidHint(n = {}) {
+  const hint = n?.recent_paid_zelle;
+  if (!hint || typeof hint !== "object") return null;
+  if (hint.ambiguous) {
+    return { tone: "alert", text: `Multiple customers named ${n.payer_name || "this payer"} have recent unlinked Zelle invoices — check accounts before ignoring.` };
+  }
+  const customer = hint.customer_name || "This customer";
+  if (hint.multiple_parked_notices) {
+    return { tone: "alert", text: `Warning: ${hint.competing_parked_count || 2} parked Zelle transfers match ${customer} — check all of them before ignoring.` };
+  }
+  const paidSummary = formatRecentPaidSummary(hint);
+  const balance = noticeOpenBalanceClause(hint);
+  if (hint.match_kind === "last_name") {
+    return { tone: balance.alert ? "alert" : "neutral", text: `Different first name, same last name (${customer}): marked paid ${paidSummary} ${balance.text}` };
+  }
+  const diff = formatRecentPaidDiffClause(hint);
+  return { tone: balance.alert || diff.alert ? "alert" : "neutral", text: `${customer} marked paid ${paidSummary} ${diff.text} ${balance.text}` };
+}
+
+function ZelleNoticePaidHint({ notice }) {
+  const hint = noticeRecentPaidHint(notice);
+  if (!hint) return null;
+  const cls = hint.tone === "alert" ? "text-alert-fg font-medium" : "text-ink-secondary";
+  return (
+    <div data-testid={`zelle-notice-paid-hint-${notice.id}`} style={{ marginTop: 6, overflowWrap: "anywhere" }} className={`text-ui-body ${cls}`}>
+      {hint.text}
+    </div>
+  );
 }
 function noticeMetaLine(n) {
   const when = n.received_at
@@ -1615,23 +1686,12 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
                   marginTop: 6,
                 }}
               >
-                <Badge
-                  className="max-w-full whitespace-normal"
-                  tone={alert ? "alert" : "neutral"}
-                >
-                  {noticeReasonLabel(n)}
+                <Badge className="max-w-full whitespace-normal" tone={alert ? "alert" : "neutral"}>
+                  {noticeEffectiveReasonLabel(n, ordered.length)}
                 </Badge>
-                {n.apply_error && (
-                  <span
-                    style={{
-                      marginLeft: 8,
-                    }}
-                    className="text-ui-body text-alert-fg"
-                  >
-                    {n.apply_error}
-                  </span>
-                )}
+                {n.apply_error && <span style={{ marginLeft: 8 }} className="text-ui-body text-alert-fg">{n.apply_error}</span>}
               </div>
+              <ZelleNoticePaidHint notice={n} />
             </div>
             <div
               style={{
@@ -1663,10 +1723,7 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
                   </Select>
                 </Field>
               ) : (
-                <div className="text-ui-body text-ink-secondary">
-                  No candidate invoices — record it from the invoice if it
-                  exists, or ignore.
-                </div>
+                <div className="text-ui-body text-ink-secondary">{noticeEmptyCandidatesText(n)}</div>
               )}
               {selectionHint && <div style={{ marginTop: 4 }} className="text-ui-body text-ink-secondary">{selectionHint}</div>}
             </div>

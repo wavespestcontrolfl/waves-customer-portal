@@ -1,0 +1,285 @@
+/**
+ * Unit tests for server/services/zelle-parked-review.js — live candidate
+ * filtering, recent unlinked Zelle-paid invoice hints (with strict uniqueness,
+ * competing-notice warnings, open-balance checks, and ±7d ET day window), and
+ * the Morning Ops audit summary export.
+ */
+jest.mock('../models/db', () => {
+  const fn = jest.fn();
+  fn.raw = jest.fn((sql) => sql);
+  return fn;
+});
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/open-balance', () => ({
+  openSelfPayInvoicesByIds: jest.fn(async () => []),
+  openBalanceSummary: jest.fn(async () => ({ total: 0, count: 0, complete: true })),
+  openSelfPayInvoicesByAmountDue: jest.fn(async () => []),
+  rowIsSelfPayDue: jest.fn(async () => true),
+  MAX_AMOUNT_CANDIDATES: 25,
+}));
+
+const db = require('../models/db');
+const logger = require('../services/logger');
+const OpenBalance = require('../services/open-balance');
+const ZelleReconciler = require('../services/zelle-notice-reconciler');
+const {
+  RECENT_PAID_ZELLE_WINDOW_DAYS,
+  NEAR_AMOUNT_TOLERANCE_CENTS,
+  parseStoredCandidates,
+  filterLiveNoticeCandidates,
+  attachRecentPaidZelleHints,
+  enrichParkedNotices,
+  listParkedZelleReviewSummary,
+} = require('../services/zelle-parked-review');
+
+const UUID_1 = '11111111-1111-4111-8111-111111111111';
+const UUID_2 = '22222222-2222-4222-8222-222222222222';
+const UUID_3 = '33333333-3333-4333-8333-333333333333';
+
+let selectsByTable;
+function makeDbMock() {
+  const fn = jest.fn((table) => {
+    const queue = selectsByTable[table] || [];
+    const chain = {};
+    ['join', 'where', 'whereIn', 'whereRaw', 'whereNotNull', 'whereNotExists', 'orderBy', 'limit'].forEach((m) => {
+      chain[m] = jest.fn(() => chain);
+    });
+    chain.select = jest.fn(async () => (queue.length ? queue.shift() : []));
+    return chain;
+  });
+  fn.raw = jest.fn((sql) => sql);
+  return fn;
+}
+
+const parkedNotice = (over = {}) => ({
+  id: 'notice-1',
+  source: 'plaid_zelle',
+  status: 'parked',
+  park_reason: 'stale_notice',
+  payer_name: 'Pat Doe',
+  amount_cents: 35000,
+  received_at: '2026-11-21T05:00:00.000Z',
+  created_at: '2026-12-02T05:33:00.000Z',
+  candidates: [],
+  ...over,
+});
+
+const paidInvoiceRow = (over = {}) => ({
+  id: UUID_1,
+  invoice_number: 'WPC-2026-0042',
+  customer_id: 'cust-pat',
+  total: '250.00',
+  credit_applied: '0.00',
+  amount_paid: '0.00',
+  paid_at: '2026-11-21T23:02:00.000Z',
+  paid_et_day: '2026-11-21',
+  customer_first_name: 'Pat',
+  customer_last_name: 'Doe',
+  ...over,
+});
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  selectsByTable = {};
+  OpenBalance.openSelfPayInvoicesByIds.mockResolvedValue([]);
+  OpenBalance.openBalanceSummary.mockResolvedValue({ total: 0, count: 0, complete: true });
+});
+
+describe('zelle-parked-review constants & candidate parsing', () => {
+  test('aligns near-amount tolerance with zelle-notice-reconciler and handles malformed stored candidates', () => {
+    expect(NEAR_AMOUNT_TOLERANCE_CENTS).toBe(ZelleReconciler.NEAR_AMOUNT_TOLERANCE_CENTS);
+    expect(RECENT_PAID_ZELLE_WINDOW_DAYS).toBe(7);
+    expect(parseStoredCandidates(null)).toEqual([]);
+    expect(parseStoredCandidates('{bad json')).toEqual([]);
+    expect(parseStoredCandidates(JSON.stringify([{ invoice_id: UUID_1 }, { missing: true }]))).toEqual([{ invoice_id: UUID_1 }]);
+  });
+});
+
+describe('filterLiveNoticeCandidates (fail-closed)', () => {
+  test('drops closed/voided/out-of-tolerance candidates, refreshes exact_amount from integer cents, and preserves non-parked audit snapshots', async () => {
+    OpenBalance.openSelfPayInvoicesByIds.mockResolvedValueOnce([
+      { id: UUID_1, invoice_number: 'WPC-2026-0001', status: 'viewed', total: '350.00', credit_applied: '0.00', amount_paid: '0.00' },
+      { id: UUID_3, invoice_number: 'WPC-2026-0003', status: 'sent', total: '360.00', credit_applied: '0.00', amount_paid: '0.00' },
+    ]);
+    const rows = [
+      parkedNotice({
+        candidates: [
+          { invoice_id: UUID_1, invoice_number: 'WPC-2026-0001', customer_name: 'Alex Mercer', amount_due_cents: 35000, exact_amount: false },
+          { invoice_id: UUID_2, invoice_number: 'WPC-2026-0002', customer_name: 'Sam Roe', amount_due_cents: 35000, exact_amount: true },
+          { invoice_id: UUID_3, invoice_number: 'WPC-2026-0003', customer_name: 'Jordan Lee', amount_due_cents: 35000, exact_amount: true },
+        ],
+      }),
+      parkedNotice({
+        id: 'notice-applied',
+        status: 'applied',
+        candidates: [{ invoice_id: UUID_2, invoice_number: 'WPC-2026-0002', exact_amount: true }],
+      }),
+    ];
+
+    const out = await filterLiveNoticeCandidates(rows, { database: db });
+    expect(OpenBalance.openSelfPayInvoicesByIds).toHaveBeenCalledWith([UUID_1, UUID_2, UUID_3], { database: db });
+    expect(out[0].candidates).toEqual([
+      expect.objectContaining({ invoice_id: UUID_1, amount_due_cents: 35000, exact_amount: true, status: 'viewed' }),
+    ]);
+    expect(out[0].stale_candidates_filtered).toBe(2);
+    // Applied historical notice is untouched.
+    expect(out[1].candidates).toHaveLength(1);
+  });
+
+  test('propagates errors fail-closed instead of returning unverified stored candidates', async () => {
+    OpenBalance.openSelfPayInvoicesByIds.mockRejectedValueOnce(new Error('db down'));
+    await expect(filterLiveNoticeCandidates([
+      parkedNotice({ candidates: [{ invoice_id: UUID_1, exact_amount: true }] }),
+    ], { database: db })).rejects.toThrow('db down');
+  });
+});
+
+describe('attachRecentPaidZelleHints', () => {
+  test('surfaces factual single-invoice match with overage and live $0 open balance', async () => {
+    selectsByTable['invoices as i'] = [[paidInvoiceRow()]];
+    const [out] = await attachRecentPaidZelleHints([parkedNotice()], { database: makeDbMock() });
+    expect(out.recent_paid_zelle).toEqual({
+      ambiguous: false,
+      match_kind: 'full_name',
+      customer_id: 'cust-pat',
+      customer_name: 'Pat Doe',
+      invoice_count: 1,
+      invoices: [{ invoice_id: UUID_1, invoice_number: 'WPC-2026-0042', paid_cents: 25000, paid_date: '2026-11-21' }],
+      total_paid_cents: 25000,
+      overage_cents: 10000,
+      competing_parked_count: 1,
+      multiple_parked_notices: false,
+      open_balance_cents: 0,
+      open_invoice_count: 0,
+      open_balance_complete: true,
+    });
+  });
+
+  test('tallies multiple unlinked paid invoices for one customer (e.g. $150 + $200 = $350) and nulls overage when paid total exceeds transfer', async () => {
+    selectsByTable['invoices as i'] = [[
+      paidInvoiceRow({ id: UUID_1, invoice_number: 'WPC-2026-0041', total: '150.00' }),
+      paidInvoiceRow({ id: UUID_2, invoice_number: 'WPC-2026-0042', total: '200.00' }),
+    ]];
+    const [exactSum] = await attachRecentPaidZelleHints([parkedNotice({ amount_cents: 35000 })], { database: makeDbMock() });
+    expect(exactSum.recent_paid_zelle).toMatchObject({
+      invoice_count: 2,
+      total_paid_cents: 35000,
+      overage_cents: 0,
+    });
+
+    selectsByTable['invoices as i'] = [[
+      paidInvoiceRow({ id: UUID_1, invoice_number: 'WPC-2026-0041', total: '200.00' }),
+      paidInvoiceRow({ id: UUID_2, invoice_number: 'WPC-2026-0042', total: '200.00' }),
+    ]];
+    const [exceeds] = await attachRecentPaidZelleHints([parkedNotice({ amount_cents: 35000 })], { database: makeDbMock() });
+    expect(exceeds.recent_paid_zelle).toMatchObject({
+      invoice_count: 2,
+      total_paid_cents: 40000,
+      overage_cents: null,
+    });
+  });
+
+  test('enforces ±7 ET calendar days window and excludes underpayments', async () => {
+    selectsByTable['invoices as i'] = [[
+      paidInvoiceRow({ id: UUID_1, paid_et_day: '2026-11-14', total: '250.00' }), // 7 days before Nov 21 -> included
+    ]];
+    const [edgeIn] = await attachRecentPaidZelleHints([parkedNotice()], { database: makeDbMock() });
+    expect(edgeIn.recent_paid_zelle?.invoice_count).toBe(1);
+
+    selectsByTable['invoices as i'] = [[
+      paidInvoiceRow({ id: UUID_1, paid_et_day: '2026-11-13', total: '250.00' }), // 8 days before Nov 21 -> excluded
+      paidInvoiceRow({ id: UUID_2, paid_et_day: '2026-11-21', total: '400.00' }), // paid > notice (underpayment) -> excluded
+    ]];
+    const [edgeOut] = await attachRecentPaidZelleHints([parkedNotice()], { database: makeDbMock() });
+    expect(edgeOut.recent_paid_zelle).toBeNull();
+  });
+
+  test('flags competing parked transfers for the same customer instead of reassuring both', async () => {
+    selectsByTable['invoices as i'] = [[paidInvoiceRow()]];
+    const out = await attachRecentPaidZelleHints([
+      parkedNotice({ id: 'notice-1' }),
+      parkedNotice({ id: 'notice-2', received_at: '2026-11-22T05:00:00.000Z' }),
+    ], { database: makeDbMock() });
+    expect(out[0].recent_paid_zelle).toMatchObject({ multiple_parked_notices: true, competing_parked_count: 2 });
+    expect(out[1].recent_paid_zelle).toMatchObject({ multiple_parked_notices: true, competing_parked_count: 2 });
+  });
+
+  test('guards uniqueness for both full-name and last-name-only matches and omits overage on last-name matches', async () => {
+    // Two distinct customers matching full name -> ambiguous warning
+    selectsByTable['invoices as i'] = [[
+      paidInvoiceRow({ id: UUID_1, customer_id: 'cust-1' }),
+      paidInvoiceRow({ id: UUID_2, customer_id: 'cust-2' }),
+    ]];
+    const [ambig] = await attachRecentPaidZelleHints([parkedNotice()], { database: makeDbMock() });
+    expect(ambig.recent_paid_zelle).toMatchObject({ ambiguous: true, customer_count: 2 });
+
+    // Unique household surname -> last_name match with overage_cents = null
+    selectsByTable['invoices as i'] = [[
+      paidInvoiceRow({ id: UUID_1, customer_id: 'cust-sam', customer_first_name: 'Sam', customer_last_name: 'Vance' }),
+    ]];
+    const [household] = await attachRecentPaidZelleHints([parkedNotice({ payer_name: 'Pat Vance' })], { database: makeDbMock() });
+    expect(household.recent_paid_zelle).toMatchObject({
+      ambiguous: false,
+      match_kind: 'last_name',
+      customer_name: 'Sam Vance',
+      overage_cents: null,
+    });
+
+    // Two distinct customers with the same surname -> null (never guess)
+    selectsByTable['invoices as i'] = [[
+      paidInvoiceRow({ id: UUID_1, customer_id: 'cust-s1', customer_first_name: 'Sam', customer_last_name: 'Vance' }),
+      paidInvoiceRow({ id: UUID_2, customer_id: 'cust-s2', customer_first_name: 'Kim', customer_last_name: 'Vance' }),
+    ]];
+    const [twoSurnames] = await attachRecentPaidZelleHints([parkedNotice({ payer_name: 'Pat Vance' })], { database: makeDbMock() });
+    expect(twoSurnames.recent_paid_zelle).toBeNull();
+  });
+
+  test('reports live open balance > 0 and degrades to open_balance_complete=false if balance check is incomplete or throws', async () => {
+    selectsByTable['invoices as i'] = [[paidInvoiceRow()]];
+    OpenBalance.openBalanceSummary.mockResolvedValueOnce({ total: 120, count: 1, complete: true });
+    const [owed] = await attachRecentPaidZelleHints([parkedNotice()], { database: makeDbMock() });
+    expect(owed.recent_paid_zelle).toMatchObject({ open_balance_cents: 12000, open_invoice_count: 1, open_balance_complete: true });
+
+    selectsByTable['invoices as i'] = [[paidInvoiceRow()]];
+    OpenBalance.openBalanceSummary.mockResolvedValueOnce({ total: 0, count: 0, complete: false });
+    const [incomplete] = await attachRecentPaidZelleHints([parkedNotice()], { database: makeDbMock() });
+    expect(incomplete.recent_paid_zelle).toMatchObject({ open_balance_cents: null, open_balance_complete: false });
+
+    selectsByTable['invoices as i'] = [[paidInvoiceRow()]];
+    OpenBalance.openBalanceSummary.mockRejectedValueOnce(new Error('payer lookup error'));
+    const [errored] = await attachRecentPaidZelleHints([parkedNotice()], { database: makeDbMock() });
+    expect(errored.recent_paid_zelle).toMatchObject({ open_balance_cents: null, open_balance_complete: false });
+  });
+});
+
+describe('enrichParkedNotices & listParkedZelleReviewSummary', () => {
+  test('enrichParkedNotices degrades hint lookup errors cleanly while still filtering candidates fail-closed', async () => {
+    const failingDb = makeDbMock();
+    failingDb.mockImplementation((table) => {
+      if (table === 'invoices as i') throw new Error('hint query error');
+      return makeDbMock()(table);
+    });
+    const out = await enrichParkedNotices([parkedNotice()], { database: failingDb });
+    expect(out[0].recent_paid_zelle).toBeNull();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('recent paid Zelle hint lookup failed'));
+  });
+
+  test('listParkedZelleReviewSummary separates actionable rows oldest-first from anonymous personal no_match transfers', async () => {
+    const now = new Date('2026-12-19T10:00:00.000Z').getTime();
+    const mockDb = makeDbMock();
+    selectsByTable.inbound_payment_notices = [[
+      parkedNotice({ id: 'n-personal', park_reason: 'no_match', payer_name: 'Family Member', amount_cents: 5000, candidates: [], created_at: '2026-12-01T10:00:00.000Z' }),
+      parkedNotice({ id: 'n-stale', park_reason: 'stale_notice', payer_name: 'Pat Doe', amount_cents: 35000, candidates: [], created_at: '2026-12-02T10:00:00.000Z' }),
+      parkedNotice({ id: 'n-tip-nomatch', park_reason: 'no_match', payer_name: 'Pat Doe', amount_cents: 35000, candidates: [], created_at: '2026-12-15T10:00:00.000Z' }),
+    ]];
+    selectsByTable['invoices as i'] = [[paidInvoiceRow()]];
+
+    const summary = await listParkedZelleReviewSummary({ now, database: mockDb });
+    expect(summary.totalParked).toBe(3);
+    expect(summary.silentUnlinkedCount).toBe(1);
+    expect(summary.actionable.map((a) => ({ id: a.id, daysParked: a.daysParked, hasHint: Boolean(a.recentPaidZelle) }))).toEqual([
+      { id: 'n-stale', daysParked: 17, hasHint: true },
+      { id: 'n-tip-nomatch', daysParked: 4, hasHint: true },
+    ]);
+  });
+});
