@@ -194,4 +194,34 @@ describe("AuthenticatedCallAudio one-tap listening (playOnLoad)", () => {
     expect(play).not.toHaveBeenCalled();
     play.mockRestore();
   });
+
+  it("pauses playback and cancels pending playOnLoad autoplay when active becomes false", async () => {
+    localStorage.setItem("waves_admin_token", "staff-jwt");
+    const blob = new Blob(["audio-bytes"], { type: "audio/mpeg" });
+    let resolveFetch;
+    fetch.mockImplementation(() => new Promise((resolve) => {
+      resolveFetch = () => resolve({ ok: true, status: 200, blob: vi.fn().mockResolvedValue(blob) });
+    }));
+    const play = vi.spyOn(window.HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const pause = vi.spyOn(window.HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+    const { container, rerender } = render(
+      <AuthenticatedCallAudio active={true} recordingId="RE123" loadLabel="Listen" playOnLoad />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Listen" }));
+    expect(play).toHaveBeenCalledTimes(1);
+
+    rerender(<AuthenticatedCallAudio active={false} recordingId="RE123" loadLabel="Listen" playOnLoad />);
+    expect(pause).toHaveBeenCalledTimes(1);
+
+    resolveFetch();
+    await waitFor(() => expect(container.querySelector("audio")?.getAttribute("src")).toBe("blob:call-recording"));
+    expect(play).toHaveBeenCalledTimes(1);
+
+    rerender(<AuthenticatedCallAudio active={true} recordingId="RE123" loadLabel="Listen" playOnLoad />);
+    expect(play).toHaveBeenCalledTimes(1);
+
+    play.mockRestore();
+    pause.mockRestore();
+  });
 });

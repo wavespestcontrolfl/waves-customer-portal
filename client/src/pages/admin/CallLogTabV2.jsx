@@ -593,6 +593,17 @@ export function SandyTransferCard({ handoff }) {
   );
 }
 
+function useRetainedCallsRefresh(active, search, loadCalls) {
+  const wasActiveRef = useRef(active !== false);
+  const latestRef = useRef({ search, loadCalls });
+  latestRef.current = { search, loadCalls };
+  useEffect(() => {
+    const isActive = active !== false;
+    if (!wasActiveRef.current && isActive) latestRef.current.loadCalls(String(latestRef.current.search || "").trim());
+    wasActiveRef.current = isActive;
+  }, [active]);
+}
+
 export default function CallLogTabV2({ active }) {
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
@@ -799,6 +810,7 @@ export default function CallLogTabV2({ active }) {
       callToAbortRef.current?.abort();
     };
   }, []);
+  useRetainedCallsRefresh(active, callLogSearch, loadCalls);
   // A call whose summary is still being written (awaitingSummary): reload until it lands. A hidden tab skips the
   // reload but keeps checking, and a failed reload still schedules the next one.
   const [summaryTick, setSummaryTick] = useState(0);
@@ -1184,7 +1196,7 @@ export default function CallLogTabV2({ active }) {
                             ? ` (${Math.floor(c.recording_duration_seconds / 60)}:${String(c.recording_duration_seconds % 60).padStart(2, "0")})`
                             : ""}
                         </div>
-                        <AuthenticatedCallAudio recordingId={c.recording_sid || c.id} playOnLoad className="w-full h-8" />
+                        <AuthenticatedCallAudio active={active} recordingId={c.recording_sid || c.id} playOnLoad className="w-full h-8" />
                       </div>
                     )}
                     {transcriptPreview ? (
@@ -1840,6 +1852,7 @@ export default function CallLogTabV2({ active }) {
                         </div>{" "}
                         <AuthenticatedCallAudio
                           ref={playerRefFor(c.id)}
+                          active={active}
                           recordingId={c.recording_sid || c.id}
                           playOnLoad
                           className="w-full h-8"
