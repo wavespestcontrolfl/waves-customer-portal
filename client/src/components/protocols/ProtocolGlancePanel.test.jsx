@@ -479,6 +479,8 @@ describe("ProtocolGlancePanel", () => {
     expect(cssSrc).toContain('html.admin-app[data-admin-theme="dark"] .protocol-glance-root');
     expect(cssSrc).toContain('html.admin-app[data-admin-theme="dark"] .protocol-sop-sheet');
     expect(cssSrc).toContain('.tech-field .protocol-glance-root');
+    expect(cssSrc).toContain('.protocol-sop-sheet .tf-primary');
+    expect(cssSrc).toContain('--tfx-on-accent: #111315;');
 
     // Body-portaled Full SOP sheet carries explicit theme root and field-portal class inside .tech-field.
     const { unmount } = render(

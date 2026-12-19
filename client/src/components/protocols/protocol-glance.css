@@ -102,8 +102,8 @@
     --tfx-bg: #111315;
     --tfx-card: #1d222a;
     --tfx-border: #3f4a5a;
-    --tfx-accent: #0a7ec2;
-    --tfx-on-accent: #ffffff;
+    --tfx-accent: #f4f5f6;
+    --tfx-on-accent: #111315;
     --tfx-text: #f4f5f6;
     --tfx-muted: #b4bac4;
     --tfx-ok: #6ee7b7;
@@ -244,6 +244,13 @@
 
 .pg-checkbox {
   accent-color: var(--pg-selected-bg);
+}
+
+.protocol-sop-sheet .tf-primary,
+.protocol-sop-sheet .tf-primary:hover:not(:disabled) {
+  background: var(--pg-selected-bg);
+  border-color: var(--pg-selected-bg);
+  color: var(--pg-selected-fg);
 }
 
 .protocol-glance-root :is(button, a, input, select):focus-visible,
