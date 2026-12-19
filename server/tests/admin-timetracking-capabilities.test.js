@@ -227,6 +227,11 @@ describe('PUT /technicians/:id/capabilities — optimistic baseline', () => {
     const conn = fakeConn();
     const inner = conn.getMockImplementation();
     conn.mockImplementation((table) => {
+      if (table === 'technician_employment_periods') {
+        const c = makeChain({ first: null });
+        for (const m of ['whereNull', 'whereNotNull', 'whereNot', 'orderBy', 'insert', 'update', 'del']) c[m] = jest.fn(() => c);
+        return c;
+      }
       if (table === 'technician_capabilities') {
         const chain = inner(table);
         chain.first = jest.fn(async () => (currentUpdatedAt === undefined ? undefined : { updated_at: currentUpdatedAt }));
@@ -264,6 +269,11 @@ describe('PUT /technicians/:id/capabilities — optimistic baseline', () => {
     let capReads = 0;
     conn.mockImplementation((table) => {
       const chain = inner(table);
+      if (table === 'technician_employment_periods') {
+        const c = makeChain({ first: null });
+        for (const m of ['whereNull', 'whereNotNull', 'whereNot', 'orderBy', 'insert', 'update', 'del']) c[m] = jest.fn(() => c);
+        return c;
+      }
       if (table === 'technician_capabilities') {
         // first entry (general) matches its baseline; second (lawn) does not
         chain.first = jest.fn(async () => (capReads++ === 0
@@ -324,6 +334,11 @@ describe('roster summary + new-hire seed', () => {
     ];
     const conn = jest.fn((table) => {
       if (table === 'technicians') return makeChain({ rows: techs });
+      if (table === 'technician_employment_periods') {
+        const c = makeChain({ first: null });
+        for (const m of ['whereNull', 'whereNotNull', 'whereNot', 'orderBy', 'insert', 'update', 'del']) c[m] = jest.fn(() => c);
+        return c;
+      }
       if (table === 'technician_capabilities') {
         return makeChain({
           rows: [
@@ -427,6 +442,11 @@ describe('roster summary + new-hire seed', () => {
     const techQueue = [probe, insert];
     conn.mockImplementation((table) => {
       if (table === 'technicians') return techQueue.shift();
+      if (table === 'technician_employment_periods') {
+        const c = makeChain({ first: null });
+        for (const m of ['whereNull', 'whereNotNull', 'whereNot', 'orderBy', 'insert', 'update', 'del']) c[m] = jest.fn(() => c);
+        return c;
+      }
       if (table === 'technician_capabilities') {
         const chain = makeChain();
         chain.insert = jest.fn((rows) => { conn.writes.push(rows); return chain; });
