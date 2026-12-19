@@ -3461,9 +3461,9 @@ function applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict
   applyOnFileAddressVerdict(knownCaller, verdict, effectiveExtraction);
 }
 
-function auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }) {
+function auditAgentCommitOptions({ call, gates, transcript }) {
   const readGate = (name) => (typeof gates?.isEnabled === 'function' ? gates.isEnabled(name) : isEnabled(name));
-  if (!failOpenEnabled || isOutboundCall(call) || !readGate('callAgentCommitBooking')) return {};
+  if (isOutboundCall(call) || !readGate('callAgentCommitBooking')) return {};
   return {
     agentCommitFailOpen: true,
     answeredByHuman: call?.answered_by === 'human',
@@ -3527,7 +3527,7 @@ function buildFailOpenRoutingContext({
       failOpen: !!failOpenEnabled,
       callerAni: contactPhone,
       knownCustomer: failOpenKnownCustomer(knownCaller),
-      ...auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }),
+      ...auditAgentCommitOptions({ call, gates, transcript }),
       // GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT, effective only with fail-open on
       // (the live pass's own two-gate predicate). Absent when off, so the
       // options shape the audits compare is unchanged gate-off.

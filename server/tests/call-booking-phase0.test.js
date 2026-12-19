@@ -402,6 +402,18 @@ describe('Phase 0: live human after_hours_emergency fail-open guard', () => {
       gates: { isEnabled: (g) => g === 'callAgentCommitBooking' || g === 'callAgentCommitTrustedLabels' },
     });
     expect(canAutoRoute(ex, { ...aiAuditCtx.options, addressValidation: AV_CLEAN }).allowed).toBe(false);
+
+    // Independent gate evaluation: agentCommitFailOpen populates even when failOpenEnabled is false,
+    // while after_hours_emergency still requires failOpenEnabled === true.
+    const commitOnlyCtx = buildFailOpenRoutingContext({
+      call: { direction: 'inbound', answered_by: 'human', transcription: COMMIT_TRANSCRIPT, created_at: CALL_AT },
+      customer: null,
+      contactPhone: ANI,
+      failOpenEnabled: false,
+      gates: { isEnabled: (g) => g === 'callAgentCommitBooking' || g === 'callAgentCommitTrustedLabels' },
+    });
+    expect(commitOnlyCtx.options.agentCommitFailOpen).toBe(true);
+    expect(canAutoRoute(ex, { ...commitOnlyCtx.options, addressValidation: AV_CLEAN }).allowed).toBe(false);
   });
 
   test('still blocks after_hours_emergency on voicemails, off-hour starts, outbound/disabled commit gate, untrusted labels, ungrounded claims, or failOpen off', () => {
@@ -877,10 +889,25 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
       caller: { relationship_to_property: 'owner' },
       property: { property_type: 'single_family', service_address_is_primary_residence: false },
     });
+    const seasonalEx = makeConfirmedExtraction({
+      caller: { relationship_to_property: 'owner' },
+      property: { property_type: 'single_family', service_address_occupancy: 'seasonal' },
+    });
+    const vacantEx = makeConfirmedExtraction({
+      caller: { relationship_to_property: 'owner' },
+      property: { property_type: 'single_family', service_address_occupancy: 'vacant' },
+    });
+    const disclaimedEx = makeConfirmedExtraction({
+      caller: { relationship_to_property: 'owner', caller_id_disclaimed: true },
+      property: { property_type: 'single_family', service_address: { city: 'Bradenton', postal_code: '34210', raw_text: 'in Bradenton' } },
+    });
     expect(isOpenProspectForOnFileAddressTrust(prospect, rentalEx)).toBe(false);
     expect(isOpenProspectForOnFileAddressTrust(prospect, nonPrimaryEx)).toBe(false);
+    expect(isOpenProspectForOnFileAddressTrust(prospect, seasonalEx)).toBe(false);
+    expect(isOpenProspectForOnFileAddressTrust(prospect, vacantEx)).toBe(false);
+    expect(isOpenProspectForOnFileAddressTrust(prospect, disclaimedEx)).toBe(false);
 
-    // 2. Explicit multi_property_call flag blocks on-file trust even when additional_properties is empty
+    // 2. Explicit multi_property_call flag or disclaimed caller ID blocks on-file trust
     const multiFlagEx = makeConfirmedExtraction({
       triage_flags: ['multi_property_call'],
       property: {
@@ -892,8 +919,22 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
       hasAddress: true, addressLine1: '100 Sample Oak Ave', addressCity: 'Bradenton', addressZip: '34210', propertyCount: 1,
     };
     expect(statesNewAddress(multiFlagEx, singleSaved)).toBe(true);
+    expect(statesNewAddress(disclaimedEx, singleSaved)).toBe(true);
 
-    // 3. Uncorroborated city word before landmark noun ("34210 near Miami Beach") is rejected
+    // 3. Unnamed reschedule on a specialty recurring program (Palm Injection) is refused
+    const { unnamedCategoryAllowsVisit } = require('../services/call-reschedule-guards');
+    expect(unnamedCategoryAllowsVisit(
+      { is_recurring: true, service_type: 'Palm Injection' },
+      { primary_service_category: 'other', service_intent: 'follow_up_existing_service' },
+      (r) => r.service_type,
+    )).toBe(false);
+    expect(unnamedCategoryAllowsVisit(
+      { is_recurring: true, service_type: 'Quarterly Pest Control Service' },
+      { primary_service_category: 'other', service_intent: 'follow_up_existing_service' },
+      (r) => r.service_type,
+    )).toBe(true);
+
+    // 4. Uncorroborated city word before landmark noun ("34210 near Miami Beach") is rejected
     const miamiEx = makeConfirmedExtraction({
       property: {
         service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '34210 near Miami Beach' },

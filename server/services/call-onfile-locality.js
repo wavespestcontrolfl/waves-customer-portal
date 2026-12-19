@@ -19,7 +19,7 @@ const OPEN_PROSPECT_ONFILE_ALLOWED_PROP_TYPES = new Set([
   'single_family', 'townhouse', 'condo', 'duplex', 'mobile_home', 'manufactured_home', 'residential',
 ]);
 const NON_PRIMARY_OCCUPANCIES = new Set([
-  'rental_investment', 'rental', 'vacation', 'investment', 'secondary', 'commercial', 'hoa_common_area', 'vacant_investment',
+  'rental_investment', 'rental', 'vacation', 'seasonal', 'vacant', 'investment', 'secondary', 'commercial', 'hoa_common_area', 'vacant_investment',
 ]);
 const ONFILE_BLOCKING_EXTRACTION_FLAGS = new Set([
   'multi_property_call', 'on_file_house_number_conflict',
@@ -40,6 +40,7 @@ function isOpenProspectForOnFileAddressTrust(knownCaller, extraction = null) {
   const prop = ex.property || {};
   const eligible = [
     ex.scheduling?.status === 'confirmed',
+    ex.caller?.caller_id_disclaimed !== true,
     Number(knownCaller.propertyCount) === 1,
     OPEN_PROSPECT_ONFILE_ALLOWED_ROLES.has(lowerTrim(ex.caller?.relationship_to_property)),
     OPEN_PROSPECT_ONFILE_ALLOWED_PROP_TYPES.has(lowerTrim(prop.property_type)),
@@ -89,18 +90,20 @@ function localityCitiesAgree(spoken, savedCity, savedZip, allowAlias) {
 function blocksOnFileTrust(extraction, sa, knownCustomer, isMultiHouseAddress) {
   const known = knownCustomer || {};
   const ex = extraction || {};
-  const role = String((ex.caller && ex.caller.relationship_to_property) || '').trim().toLowerCase();
-  const extraProps = ex.property && ex.property.additional_properties;
+  const caller = ex.caller || {};
+  const prop = ex.property || {};
+  const role = lowerTrim(caller.relationship_to_property);
+  const extraProps = Array.isArray(prop.additional_properties) ? prop.additional_properties : [];
   const exFlags = Array.isArray(ex.triage_flags) ? ex.triage_flags : [];
-  if (
-    known.sharedPhoneAmbiguous === true
-    || THIRD_PARTY_ONFILE_BLOCK_ROLES.has(role)
-    || (Array.isArray(extraProps) && extraProps.length > 0)
-    || hasNonPrimaryPropertyEvidence(ex.property)
-    || exFlags.some((f) => ONFILE_BLOCKING_EXTRACTION_FLAGS.has(f))
-  ) {
-    return true;
-  }
+  const hardBlocks = [
+    known.sharedPhoneAmbiguous === true,
+    caller.caller_id_disclaimed === true,
+    THIRD_PARTY_ONFILE_BLOCK_ROLES.has(role),
+    extraProps.length > 0,
+    hasNonPrimaryPropertyEvidence(prop),
+    exFlags.some((f) => ONFILE_BLOCKING_EXTRACTION_FLAGS.has(f)),
+  ];
+  if (hardBlocks.some(Boolean)) return true;
   if (!sharedAddressResolverLive()) return false;
   return [
     Number(known.propertyCount) > 1,
@@ -212,6 +215,7 @@ function buildLocalityContextFromExtraction(callEx, sharedPhoneAmbiguous = null)
   const caller = ex.caller || {};
   return {
     caller_role: orNull(caller.relationship_to_property),
+    caller_id_disclaimed: orNull(caller.caller_id_disclaimed),
     state: orNull(sa.state),
     subdivision_or_community: orNull(sa.subdivision_or_community),
     service_address_occupancy: orNull(prop.service_address_occupancy),
@@ -238,7 +242,7 @@ function callReprocessedAfterCard(aiVal, item) {
 
 function buildSyntheticLocalityExtraction(snap, ctx) {
   return {
-    caller: { relationship_to_property: ctx.caller_role },
+    caller: { relationship_to_property: ctx.caller_role, caller_id_disclaimed: ctx.caller_id_disclaimed },
     triage_flags: ctx.triage_flags,
     property: {
       service_address: {
@@ -263,6 +267,7 @@ function isProvenSinglePropertyLocality(aiVal, ctx, singleProperty, fromSnapshot
   return [
     sharedPhoneSafe,
     aiVal.known_caller_shared_phone === false,
+    ctx.caller_id_disclaimed !== true,
     singleProperty === true,
     !(Number.isFinite(propCount) && propCount > 1),
     Number(ctx.additional_properties_count || 0) === 0,

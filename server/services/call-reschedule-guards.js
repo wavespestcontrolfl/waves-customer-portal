@@ -9,6 +9,7 @@ const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 
 const NON_SPECIFIC_V2_CATEGORIES = new Set(['', 'other', 'unknown', 'none']);
 const ONE_TO_ONE_RECURRING_CATEGORIES = new Set(['pest_general', 'mosquito', 'lawn_care']);
+const CORE_RECURRING_LINES = new Set(['pest', 'lawn', 'mosquito']);
 const RESCHEDULE_COMPATIBLE_INTENTS = new Set(['', 'follow_up_existing_service']);
 const SPECIALTY_OR_ONETIME_SERVICE_RE = /\b(?:bed\s*bug|flea|tick|stinging|wasp|hornet|bee|yellow\s*jacket|german\s*roach|roach\s+cleanout|fire\s*ant|termite|wdo|rodent|rat|mice|mouse|wildlife|exclusion|bat|mole|vole|carpet\s*beetle|silverfish|moth|drain\s*fl(?:y|ies)|gnat|bird|inspection|assessment|one[\s-]*time)\b/i;
 
@@ -34,11 +35,13 @@ function unnamedCategoryAllowsVisit(row, serviceRequest, authoritativeServiceNam
   if (row.is_recurring !== true) return false;
   const serviceName = authoritativeServiceName(row);
   if (!serviceName || SPECIALTY_OR_ONETIME_SERVICE_RE.test(serviceName)) return false;
+  const visitLine = lineOfServiceName(serviceName);
+  if (!visitLine || !CORE_RECURRING_LINES.has(visitLine)) return false;
   const raw = String(sr.primary_service_category || '').trim().toLowerCase();
   if (NON_SPECIFIC_V2_CATEGORIES.has(raw)) return true;
   if (!ONE_TO_ONE_RECURRING_CATEGORIES.has(raw)) return false;
   const askedLine = lineOfV2Category(raw);
-  return Boolean(askedLine) && lineOfServiceName(serviceName) === askedLine;
+  return Boolean(askedLine) && visitLine === askedLine;
 }
 
 function selectUnnamedMovedDateCandidates(futureAtProperty, movedDate, serviceRequest, dateOnly, authoritativeServiceName) {
