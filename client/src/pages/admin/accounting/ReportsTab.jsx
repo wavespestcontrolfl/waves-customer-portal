@@ -17,7 +17,7 @@ import {
   TD,
 } from "../../../components/ui";
 import { etDateString } from "../../../lib/timezone";
-import { getJson, formatCents } from "./api";
+import { getJson, downloadCsv, formatCents } from "./api";
 
 const REPORT_TYPES = [
   { value: "pnl", label: "Profit & Loss" },
@@ -375,6 +375,68 @@ function ReportBody({ reportType, activeData, loading }) {
   return View ? <View data={activeData} /> : null;
 }
 
+function ReportControlsCard(props) {
+  const {
+    reportType, onReportTypeChange, basis, onBasisChange, month, onMonthChange,
+    from, onFromChange, to, onToChange, isPointInTime, isPacket,
+    loading, exporting, onExportCsv, onRefresh,
+  } = props;
+  return (
+    <Card>
+      <CardBody className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end gap-3">
+        <div className="min-w-0 sm:col-span-2 lg:min-w-[220px] lg:flex-1">
+          <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-type">Report</label>
+          <Select id="gl-report-type" value={reportType} onChange={(e) => onReportTypeChange(e.target.value)}>
+            {REPORT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+          </Select>
+        </div>
+        {reportType === "pnl" ? (
+          <div className="min-w-0 lg:min-w-[160px]">
+            <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-basis">Basis</label>
+            <Select id="gl-report-basis" value={basis} onChange={(e) => onBasisChange(e.target.value)}>
+              <option value="accrual">Accrual Basis</option>
+              <option value="cash">Cash Basis</option>
+            </Select>
+          </div>
+        ) : null}
+        {isPacket ? (
+          <div>
+            <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-month">Month</label>
+            <Input id="gl-report-month" type="month" value={month} onChange={(e) => onMonthChange(e.target.value)} />
+          </div>
+        ) : null}
+        {!isPointInTime && !isPacket ? (
+          <div>
+            <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-from">From</label>
+            <Input id="gl-report-from" type="date" value={from} onChange={(e) => onFromChange(e.target.value)} />
+          </div>
+        ) : null}
+        {!isPacket ? (
+          <div>
+            <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-to">
+              {isPointInTime ? "As of" : "To"}
+            </label>
+            <Input id="gl-report-to" type="date" value={to} onChange={(e) => onToChange(e.target.value)} />
+          </div>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-1 lg:ml-auto">
+          {!isPacket ? (
+            <>
+              <Button variant="secondary" onClick={() => onExportCsv(reportType)} loading={exporting === reportType} disabled={loading || Boolean(exporting)} className="flex-1 sm:flex-none">
+                Export CSV
+              </Button>
+              <Button variant="secondary" onClick={() => onExportCsv("journal-entries")} loading={exporting === "journal-entries"} disabled={loading || Boolean(exporting)} className="flex-1 sm:flex-none">
+                GL Detail CSV
+              </Button>
+            </>
+          ) : null}
+          <Button variant="primary" onClick={onRefresh} loading={loading} className="w-full sm:w-auto">Refresh</Button>
+        </div>
+      </CardBody>
+    </Card>
+  );
+}
+
 export default function ReportsTab({ initialReportType = "pnl", initialMonth = null } = {}) {
   const today = etDateString(new Date());
   const [reportType, setReportType] = useState(initialReportType || "pnl");
@@ -384,10 +446,28 @@ export default function ReportsTab({ initialReportType = "pnl", initialMonth = n
   const [to, setTo] = useState(today);
   const [result, setResult] = useState({ key: null, reportType: null, data: null });
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState("");
   const [error, setError] = useState("");
   const requestSeqRef = useRef(0);
 
-  const requestKey = reportType === "monthly-packet" ? `${reportType}|${month}` : `${reportType}|${from}|${to}|${basis}`;
+  const isPointInTime = reportType === "balance-sheet" || reportType === "trial-balance";
+  const isPacket = reportType === "monthly-packet";
+  const requestKey = isPacket ? `${reportType}|${month}` : `${reportType}|${from}|${to}|${basis}`;
+
+  const handleExportCsv = useCallback(async (targetType = reportType) => {
+    setExporting(targetType);
+    setError("");
+    try {
+      const qs = targetType === "journal-entries"
+        ? (isPointInTime ? `?to=${encodeURIComponent(to)}` : `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)
+        : reportQueryString(targetType, { from, to, basis, month });
+      await downloadCsv(`/reports/${targetType}/export.csv${qs}`, `waves-gl-${targetType}-${to}.csv`);
+    } catch (err) {
+      setError(err.message || "Could not export CSV.");
+    } finally {
+      setExporting("");
+    }
+  }, [reportType, isPointInTime, from, to, basis, month]);
 
   const loadReport = useCallback(async () => {
     const seq = requestSeqRef.current + 1;
@@ -411,52 +491,28 @@ export default function ReportsTab({ initialReportType = "pnl", initialMonth = n
     loadReport();
   }, [loadReport]);
 
-  const isPointInTime = reportType === "balance-sheet" || reportType === "trial-balance";
-  const isPacket = reportType === "monthly-packet";
   const activeData = result.reportType === reportType && result.key === requestKey ? result.data : null;
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardBody className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end gap-3">
-          <div className="min-w-0 sm:col-span-2 lg:min-w-[220px] lg:flex-1">
-            <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-type">Report</label>
-            <Select id="gl-report-type" value={reportType} onChange={(e) => setReportType(e.target.value)}>
-              {REPORT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-            </Select>
-          </div>
-          {reportType === "pnl" ? (
-            <div className="min-w-0 lg:min-w-[160px]">
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-basis">Basis</label>
-              <Select id="gl-report-basis" value={basis} onChange={(e) => setBasis(e.target.value)}>
-                <option value="accrual">Accrual Basis</option>
-                <option value="cash">Cash Basis</option>
-              </Select>
-            </div>
-          ) : null}
-          {isPacket ? (
-            <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-month">Month</label>
-              <Input id="gl-report-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
-            </div>
-          ) : null}
-          {!isPointInTime && !isPacket ? (
-            <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-from">From</label>
-              <Input id="gl-report-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-            </div>
-          ) : null}
-          {!isPacket ? (
-            <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-to">
-                {isPointInTime ? "As of" : "To"}
-              </label>
-              <Input id="gl-report-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-            </div>
-          ) : null}
-          <Button variant="primary" onClick={loadReport} loading={loading} className="w-full sm:w-auto lg:ml-auto">Refresh</Button>
-        </CardBody>
-      </Card>
+      <ReportControlsCard
+        reportType={reportType}
+        onReportTypeChange={setReportType}
+        basis={basis}
+        onBasisChange={setBasis}
+        month={month}
+        onMonthChange={setMonth}
+        from={from}
+        onFromChange={setFrom}
+        to={to}
+        onToChange={setTo}
+        isPointInTime={isPointInTime}
+        isPacket={isPacket}
+        loading={loading}
+        exporting={exporting}
+        onExportCsv={handleExportCsv}
+        onRefresh={loadReport}
+      />
 
       {error ? <ActionFeedback error>{error}</ActionFeedback> : null}
       <ReportBody reportType={reportType} activeData={activeData} loading={loading} />

@@ -21,6 +21,7 @@ const { accountingGlLive } = require('../config/feature-gates');
 const ledger = require('../services/accounting/ledger');
 const rules = require('../services/accounting/posting-rules');
 const statements = require('../services/accounting/statements');
+const csvExport = require('../services/accounting/csv-export');
 const reconciliation = require('../services/accounting/reconciliation');
 const periods = require('../services/accounting/periods');
 const vendors = require('../services/accounting/vendors');
@@ -324,6 +325,21 @@ router.get('/reports/1099', async (req, res) => {
     res.json(await statements.get1099VendorSummary({ year: req.query.year || null }));
   } catch (err) {
     fail(res, '1099Summary', err);
+  }
+});
+
+router.get('/reports/:reportType/export.csv', async (req, res) => {
+  try {
+    const { filename, csv } = await csvExport.exportAccountingReportCsv({
+      reportType: req.params.reportType,
+      query: req.query || {},
+    });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(csv);
+  } catch (err) {
+    fail(res, 'exportReportCsv', err);
   }
 });
 
