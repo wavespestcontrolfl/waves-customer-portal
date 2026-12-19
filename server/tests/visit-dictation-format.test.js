@@ -17,12 +17,14 @@ describe('visit-dictation-format', () => {
     expect(out.payload.rawText).toBe(raw);
   });
 
-  test('respells customer first name from verified record and emits name suggestions & money warnings without risky time chips', () => {
-    const raw = 'Hi Sarah, met Thomas and quoted sixty-one thirty-three dollars for follow-up at 7:30.';
-    const out = formatVisitNoteTranscript(raw, { recordName: { firstName: 'Sara', lastName: 'Toma' } });
-    expect(out.payload.text).toContain('Hi Sara,');
-    expect(out.payload.money?.changes?.length || out.payload.money?.ambiguous?.length).toBeGreaterThan(0);
-    expect(out.payload.suggestions).toEqual([{ kind: 'name', found: 'Thomas', options: ['Toma'] }]);
+  test('never emits SMS money or word-replacement suggestions that could alter pesticide doses or mixing rates', () => {
+    const hallDose = formatVisitNoteTranscript('Half an ounce of Taurus SC around the entry.', {
+      recordName: { firstName: 'Sam', lastName: 'Hall' },
+    });
+    expect(hallDose.payload).toEqual({ text: 'Half an ounce of Taurus SC around the entry.' });
+
+    const mixRate = formatVisitNoteTranscript('Mix rate one hundred to one with Taurus SC.');
+    expect(mixRate.payload).toEqual({ text: 'Mix rate one hundred to one with Taurus SC.' });
   });
 
   test('keeps spoken pesticide doses, mixing rates, and field prose untouched so validateProductFill stays exact', () => {
