@@ -564,10 +564,17 @@ function missedTimeDedupeKey(technicianId, { workDate, minutes, note, submission
   return `missed-time:${technicianId}:${workDate}:${digest}`;
 }
 
+function existingMissedTimeMatches(meta, { workDate, minutes, note }) {
+  const parsed = typeof meta === 'string' ? JSON.parse(meta) : (meta || {});
+  return parsed.work_date === workDate
+    && (parsed.minutes ?? null) === (minutes ?? null)
+    && parsed.note === note;
+}
+
 // ---------------------------------------------------------------------------
 // POST /report-missed-time — logged in-app request when a technician worked
 // past an automatic clock-out (fueling, supplies, notes). Deduplicates retries
-// and writes the audit row + admin bell atomically in one transaction (never SMS).
+// (409 on conflicting payload reuse) and writes audit + admin bell atomically.
 // ---------------------------------------------------------------------------
 router.post('/report-missed-time', async (req, res, next) => {
   try {
@@ -580,15 +587,18 @@ router.post('/report-missed-time', async (req, res, next) => {
     const shortDate = formatShortWorkDate(workDate);
     const dedupeKey = missedTimeDedupeKey(req.technicianId, parsed);
     const why = buildMissedTimeAlertWhy({ minutes, note, shortDate });
+    const detail = `${first} (${shortDate}${minutes ? `, +${minutes} min` : ''}): ${note}`;
     const recordedAt = new Date();
 
-    const deduped = await db.transaction(async (trx) => {
+    const outcome = await db.transaction(async (trx) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [dedupeKey]);
       const existing = await trx('audit_log')
         .where({ action: 'payroll.missed_time_reported', resource_type: 'technicians', resource_id: req.technicianId })
         .whereRaw("metadata->>'dedupe_key' = ?", [dedupeKey])
-        .first('id');
-      if (existing) return true;
+        .first('id', 'metadata');
+      if (existing) {
+        return existingMissedTimeMatches(existing.metadata, parsed) ? 'deduped' : 'conflict';
+      }
 
       await recordAuditEvent({
         trx,
@@ -609,15 +619,19 @@ router.post('/report-missed-time', async (req, res, next) => {
         subject: { type: 'check', id: dedupeKey },
         doneWhen: 'missed_time_reviewed',
         who: 'person',
-      }, { trx, dedupeKey, bellDefault: true, metadata: { technicianId: req.technicianId, workDate, minutes, note } });
+      }, { trx, dedupeKey, bellDefault: true, detail, metadata: { technicianId: req.technicianId, workDate, minutes, note } });
       if (!alert || !alert.id) {
         const failErr = new Error('Office alert could not be recorded.');
         failErr.statusCode = 503;
         throw failErr;
       }
-      return false;
+      return 'created';
     });
 
+    if (outcome === 'conflict') {
+      return res.status(409).json({ error: 'That submission was already recorded with different details. Please resend as a new report.' });
+    }
+    const deduped = outcome === 'deduped';
     return res.status(deduped ? 200 : 201).json({ ok: true, deduped, workDate, minutes, recordedAt: recordedAt.toISOString() });
   } catch (err) {
     if (err.statusCode === 503) {

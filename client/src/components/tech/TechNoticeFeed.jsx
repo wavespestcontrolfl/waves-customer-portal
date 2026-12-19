@@ -704,6 +704,8 @@ function TextCardActions({ n, onDismiss, techLine, request, onReplyState }) {
 // Inline missed-time form for auto clock-out cards (GATE_TRUCK_CLOCK_OUT):
 // posts to POST /api/tech/timetracking/report-missed-time so post-stop work
 // (fueling, supplies, notes) creates a logged audit row + admin review bell.
+const makeMissedSubmissionId = () => `mt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
 function MissedTimeReportControl({ workDate }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
@@ -711,7 +713,7 @@ function MissedTimeReportControl({ workDate }) {
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [errMsg, setErrMsg] = useState('');
-  const submissionIdRef = useRef(`mt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  const submissionIdRef = useRef(makeMissedSubmissionId());
 
   if (sent) {
     return (
@@ -722,11 +724,7 @@ function MissedTimeReportControl({ workDate }) {
   }
   if (!open) {
     return (
-      <button
-        type="button"
-        onClick={() => { setOpen(true); setErrMsg(''); }}
-        style={{ ...btnPrimary, width: '100%', marginBottom: 8 }}
-      >
+      <button type="button" onClick={() => { setOpen(true); setErrMsg(''); }} style={{ ...btnPrimary, width: '100%', marginBottom: 8 }}>
         Report missed time
       </button>
     );
@@ -764,7 +762,7 @@ function MissedTimeReportControl({ workDate }) {
         inputMode="numeric"
         placeholder="Extra minutes (optional)"
         value={minutes}
-        onChange={(e) => setMinutes(e.target.value)}
+        onChange={(e) => { setMinutes(e.target.value); submissionIdRef.current = makeMissedSubmissionId(); }}
         style={{ padding: '8px 10px', borderRadius: 4, border: `1px solid ${COLORS.borderStrong}`, fontSize: 14 }}
       />
       <textarea
@@ -772,7 +770,7 @@ function MissedTimeReportControl({ workDate }) {
         maxLength={300}
         placeholder="What did you work on after your last stop? (e.g., fueled truck, supply run)"
         value={note}
-        onChange={(e) => setNote(e.target.value)}
+        onChange={(e) => { setNote(e.target.value); submissionIdRef.current = makeMissedSubmissionId(); }}
         style={{ padding: '8px 10px', borderRadius: 4, border: `1px solid ${COLORS.borderStrong}`, fontSize: 14, resize: 'vertical' }}
       />
       {errMsg && <div style={{ fontSize: 13, color: COLORS.red }}>{errMsg}</div>}
@@ -780,9 +778,7 @@ function MissedTimeReportControl({ workDate }) {
         <button type="submit" disabled={sending} style={{ ...btnPrimary, opacity: sending ? 0.6 : 1 }}>
           {sending ? 'Sending…' : 'Send to office'}
         </button>
-        <button type="button" disabled={sending} onClick={() => setOpen(false)} style={btnSecondary}>
-          Cancel
-        </button>
+        <button type="button" disabled={sending} onClick={() => setOpen(false)} style={btnSecondary}>Cancel</button>
       </div>
     </form>
   );

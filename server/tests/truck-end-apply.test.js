@@ -40,7 +40,6 @@ const {
   cutoffAt,
   isBeforeCutoff,
   isVerificationEnforced,
-  isNoonBackfillStamp,
   latestRealActivityAt,
   resolveVisitDestination,
   dayBeforeMapping,
@@ -132,13 +131,9 @@ describe('safety guards: cutoff, verification, noon backfill, IMEI mapping, dest
     expect(OPEN_VISIT_STATUSES).toEqual(expect.arrayContaining(['pending', 'confirmed', 'rescheduled', 'en_route', 'on_site']));
   });
 
-  test('ignores exact 12:00:00 ET noon backfill stamps while preserving real completions', () => {
-    expect(isNoonBackfillStamp('2026-12-16T17:00:00.000Z')).toBe(true);
-    expect(isNoonBackfillStamp('2026-12-16T17:00:01.000Z')).toBe(false);
-
+  test('collects latest in-shift completed visit or finished entry activity', () => {
     const activity = latestRealActivityAt({
       completedVisits: [
-        { completed_at: '2026-12-16T17:00:00.000Z' },
         { completed_at: '2026-12-16T21:40:00.000Z' },
         { completed_at: '2026-12-16T21:45:00.000Z' },
       ],
@@ -246,6 +241,54 @@ describe('final-stop GPS departure & clock-out decisions (Round 1 & Round 2 Code
       completedStops: [stop], workDate: WORK_DATE, shiftClockInMs: SHIFT_START.getTime(), nowMs: NOW.getTime(),
     });
     expect(dep).toMatchObject({ status: 'no_departure', reason: 'trip_in_progress' });
+  });
+
+  test('P0 regression: standalone trip-end return to final stop blocks closing on earlier departure', () => {
+    const stop = { ...STOP_B, arrived_at: '2026-12-16T20:00:00.000Z', completed_at: '2026-12-16T21:00:00.000Z' };
+    const t1 = trip({ tripId: 't-1', startMs: new Date('2026-12-16T22:05:00.000Z').getTime(), endMs: new Date('2026-12-16T22:20:00.000Z').getTime() });
+    const dep = findDepartureFromCompletedStops({
+      trips: [t1],
+      endedTripsMeta: endedMeta([
+        ['t-1', t1.endMs],
+        ['t-return', new Date('2026-12-16T22:39:00.000Z').getTime(), { lat: STOP_B.lat, lng: STOP_B.lng }],
+      ]),
+      completedStops: [stop], workDate: WORK_DATE, shiftClockInMs: SHIFT_START.getTime(), nowMs: NOW.getTime(),
+    });
+    expect(dep).toMatchObject({ status: 'no_departure', reason: 'no_final_stop_departure' });
+  });
+
+  test('P0 regression: unmatched/undated trip-end at HQ skips and unresolved unmatched trip-end waits', () => {
+    const stop = { ...STOP_B, arrived_at: '2026-12-16T20:00:00.000Z', completed_at: '2026-12-16T22:00:00.000Z' };
+    const t1 = trip({ tripId: 't-1', startMs: NOW.getTime() - 45 * MIN, endMs: NOW.getTime() - 30 * MIN });
+    expect(findDepartureFromCompletedStops({
+      trips: [t1], endedTripsMeta: endedMeta([['t-1', t1.endMs]]),
+      unmatchedTripEnds: [{ endMs: NOW.getTime() - 5 * MIN, dated: true, point: { lat: RouteOptimizer.HQ.lat, lng: RouteOptimizer.HQ.lng } }],
+      completedStops: [stop], workDate: WORK_DATE, shiftClockInMs: SHIFT_START.getTime(), nowMs: NOW.getTime(),
+    }).status).toBe('headed_to_office');
+
+    expect(findDepartureFromCompletedStops({
+      trips: [t1], endedTripsMeta: endedMeta([['t-1', t1.endMs]]),
+      unmatchedTripEnds: [{ endMs: NaN, dated: false, point: null }],
+      completedStops: [stop], workDate: WORK_DATE, shiftClockInMs: SHIFT_START.getTime(), nowMs: NOW.getTime(),
+    })).toMatchObject({ status: 'no_departure', reason: 'unresolved_later_trip_end' });
+  });
+
+  test('P0 regression: contradictory verified trip-start predating shift or undated completion blocks closure', () => {
+    const stop = { ...STOP_B, arrived_at: '2026-12-16T20:00:00.000Z', completed_at: '2026-12-16T22:00:00.000Z' };
+    const tPreShift = trip({ tripId: 't-pre', startMs: SHIFT_START.getTime() + 10 * MIN, endMs: SHIFT_START.getTime() + 30 * MIN });
+    expect(findDepartureFromCompletedStops({
+      trips: [tPreShift],
+      endedTripsMeta: endedMeta([['t-pre', tPreShift.endMs]]),
+      startedTrips: new Map([['t-pre', SHIFT_START.getTime() - 10 * MIN]]),
+      completedStops: [stop], workDate: WORK_DATE, shiftClockInMs: SHIFT_START.getTime(), nowMs: NOW.getTime(),
+    }).status).toBe('no_departure');
+
+    const undatedStop = { ...STOP_B, arrived_at: null, completed_at: null };
+    const tNormal = trip({ tripId: 't-norm', startMs: NOW.getTime() - 30 * MIN, endMs: NOW.getTime() - 15 * MIN });
+    expect(findDepartureFromCompletedStops({
+      trips: [tNormal], endedTripsMeta: endedMeta([['t-norm', tNormal.endMs]]),
+      completedStops: [undatedStop], workDate: WORK_DATE, shiftClockInMs: SHIFT_START.getTime(), nowMs: NOW.getTime(),
+    })).toMatchObject({ status: 'no_departure', reason: 'no_completed_stop_in_shift' });
   });
 
   test('P1 regression: all truck-end admin alerts satisfy real composeAdminAlert rules', () => {
@@ -393,17 +436,21 @@ describe('POST /api/tech/timetracking/report-missed-time', () => {
     expect(recordAuditEvent).not.toHaveBeenCalled();
   });
 
-  test('writes critical audit row + valid composed admin bell atomically and deduplicates retries', async () => {
+  test('writes critical audit row + valid composed admin bell with full detail, deduplicates identical retries, and rejects conflicting reuse (409)', async () => {
     const res = await postReport({ workDate: WORK_DATE, minutes: 12, note: 'Fueled truck! Also 2026-12-16.', submissionId: 'sub-12345678' });
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ ok: true, deduped: false, workDate: WORK_DATE, minutes: 12 });
-    const [, alertSpec] = raiseAdminAlert.mock.calls[0];
+    const [, alertSpec, alertOpts] = raiseAdminAlert.mock.calls[0];
     expect(() => composeAdminAlert(alertSpec)).not.toThrow();
+    expect(alertOpts.detail).toContain('Fueled truck! Also 2026-12-16.');
 
-    existingAudit = { id: 'audit-existing' };
+    existingAudit = { id: 'audit-existing', metadata: { work_date: WORK_DATE, minutes: 12, note: 'Fueled truck! Also 2026-12-16.' } };
     const retry = await postReport({ workDate: WORK_DATE, minutes: 12, note: 'Fueled truck! Also 2026-12-16.', submissionId: 'sub-12345678' });
     expect(retry.status).toBe(200);
     expect(retry.body.deduped).toBe(true);
+
+    const conflict = await postReport({ workDate: WORK_DATE, minutes: 25, note: 'Edited different note', submissionId: 'sub-12345678' });
+    expect(conflict.status).toBe(409);
     expect(recordAuditEvent).toHaveBeenCalledTimes(1);
     expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
   });

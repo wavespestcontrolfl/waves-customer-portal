@@ -45,9 +45,6 @@ const SKIP_AUDIT_ACTION = 'payroll.truck_clock_out_skip';
 const LIVE_AUDIT_ACTION = 'payroll.truck_clock_out';
 const OPEN_VISIT_STATUSES = Object.freeze(['pending', 'confirmed', 'rescheduled', 'en_route', 'on_site']);
 const NON_SHIFT_ENTRY_TYPES = Object.freeze(['job', 'drive', 'break', 'admin_time']);
-const ET_TIME_FMT = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/New_York', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit',
-});
 
 const errTag = (err) => (err && (err.code || err.name)) || 'error';
 const cutoffAt = (workDate) => parseETDateTime(`${workDate}T22:45`);
@@ -62,32 +59,26 @@ function isVerificationEnforced(env = process.env) {
   return verificationMode(env) === 'enforce' && Boolean(String(env.BOUNCIE_WEBHOOK_SECRET || '').trim());
 }
 
-function isNoonBackfillStamp(value) {
-  const dt = value instanceof Date ? value : new Date(value);
-  return !Number.isNaN(dt.getTime()) && ET_TIME_FMT.format(dt) === '12:00:00';
-}
-
-function parseSameDayMs(raw, workDate, shiftClockInMs, nowMs, ignoreNoon) {
+function parseSameDayMs(raw, workDate, minMs, nowMs) {
   if (!raw) return null;
   const ms = new Date(raw).getTime();
-  if (!Number.isFinite(ms) || ms < shiftClockInMs || (nowMs != null && ms > nowMs)) return null;
+  if (!Number.isFinite(ms) || ms < minMs || (nowMs != null && ms > nowMs)) return null;
   if (staffWorkDate(new Date(ms)) !== workDate) return null;
-  if (ignoreNoon && isNoonBackfillStamp(ms)) return null;
   return ms;
 }
 
 function latestRealActivityAt({ completedVisits = [], entries = [], workDate, shiftClockInMs, nowMs }) {
   let bestMs = null;
-  const consider = (raw, ignoreNoon) => {
-    const ms = parseSameDayMs(raw, workDate, shiftClockInMs + 1, nowMs, ignoreNoon);
+  const consider = (raw) => {
+    const ms = parseSameDayMs(raw, workDate, shiftClockInMs + 1, nowMs);
     if (ms != null && (bestMs === null || ms > bestMs)) bestMs = ms;
   };
-  for (const visit of completedVisits) consider(visit.completed_at, true);
+  for (const visit of completedVisits) consider(visit.completed_at);
   for (const entry of entries) {
     if (!NON_SHIFT_ENTRY_TYPES.includes(entry.entry_type)) continue;
     if (!['completed', 'edited'].includes(entry.status)) continue;
     if (new Date(entry.clock_in).getTime() < shiftClockInMs) continue;
-    consider(entry.clock_out, false);
+    consider(entry.clock_out);
   }
   return bestMs === null ? null : new Date(bestMs);
 }
@@ -116,6 +107,11 @@ function pointNearHQ(pt) {
   return dist != null && dist <= HQ_RADIUS_M;
 }
 
+function effectiveTripStartMs(trip, startedTrips) {
+  const startedMs = startedTrips?.get(trip.tripId);
+  return Number.isFinite(startedMs) ? Math.min(trip.startMs, startedMs) : trip.startMs;
+}
+
 function resolveVisitDestination(row) {
   if (row.property_id != null && row.primary_property_id != null
     && String(row.property_id) !== String(row.primary_property_id)) {
@@ -134,51 +130,47 @@ function resolveVisitDestination(row) {
   return usablePin(row.service_lat, row.service_lng) || usablePin(effective.latitude, effective.longitude);
 }
 
-/**
- * Chronological, bounded authoritative end location for an ended trip.
- * Requires trip-end timestamp >= departure, >= shift start, and <= now for BOTH explicit
- * trip-end GPS coordinates and fresh (<= 10 min) trip-data fallback coordinates.
- */
-function resolveAuthoritativeEnd(trip, endedTripsMeta, shiftClockInMs, nowMs) {
+function resolveAuthoritativeEnd(trip, endedTripsMeta, startedTrips, shiftClockInMs, nowMs) {
   const meta = endedTripsMeta?.get(trip.tripId);
   if (!meta || !Number.isFinite(meta.endMs)) return null;
-  if (meta.endMs < trip.startMs || meta.endMs < shiftClockInMs || meta.endMs > nowMs) return null;
-  if (trip.endMs < trip.startMs || trip.endMs > nowMs) return null;
+  const effStartMs = effectiveTripStartMs(trip, startedTrips);
+  if (meta.endMs < effStartMs || meta.endMs < shiftClockInMs || meta.endMs > nowMs) return null;
+  if (trip.endMs < effStartMs || trip.endMs > nowMs) return null;
   if (meta.point && usablePin(meta.point.lat, meta.point.lng)) return meta.point;
   const gapMs = meta.endMs - trip.endMs;
   if (gapMs < 0 || gapMs > ENGINE_OFF_LAST_LOCATION_MAX_MS) return null;
   return usablePin(trip.endLat, trip.endLng);
 }
 
-function latestTripArrivalMs(stop, endedTrips, endedTripsMeta, shiftClockInMs, nowMs) {
+function isArrivalPointNearStop(point, stop) {
+  const dist = point ? distanceMeters(point.lat, point.lng, stop.lat, stop.lng) : null;
+  return dist != null && dist <= STOP_DEPART_START_RADIUS_M;
+}
+
+function latestTripArrivalMs(stop, endedTrips, endedTripsMeta, startedTrips, shiftClockInMs, nowMs) {
   if (!hasValidCoords(stop)) return 0;
   let maxMs = 0;
   for (const trip of endedTrips) {
-    const end = resolveAuthoritativeEnd(trip, endedTripsMeta, shiftClockInMs, nowMs);
-    const dist = end ? distanceMeters(end.lat, end.lng, stop.lat, stop.lng) : null;
-    if (dist != null && dist <= STOP_DEPART_START_RADIUS_M && trip.endMs > maxMs) maxMs = trip.endMs;
+    const end = resolveAuthoritativeEnd(trip, endedTripsMeta, startedTrips, shiftClockInMs, nowMs);
+    if (isArrivalPointNearStop(end, stop) && trip.endMs > maxMs) maxMs = trip.endMs;
+  }
+  for (const meta of (endedTripsMeta || new Map()).values()) {
+    const inRange = meta.point && Number.isFinite(meta.endMs) && meta.endMs >= shiftClockInMs && meta.endMs <= nowMs;
+    if (inRange && isArrivalPointNearStop(meta.point, stop) && meta.endMs > maxMs) maxMs = meta.endMs;
   }
   return maxMs;
 }
 
-function completedBeforeShift(stop, shiftClockInMs) {
-  if (!stop.completed_at || isNoonBackfillStamp(stop.completed_at)) return false;
-  const ms = new Date(stop.completed_at).getTime();
-  return Number.isFinite(ms) && ms < shiftClockInMs;
-}
-
-function scoreCompletedStop(stop, endedTrips, endedTripsMeta, workDate, shiftClockInMs, nowMs) {
-  if (completedBeforeShift(stop, shiftClockInMs)) {
-    return { stop, arrivalMs: 0, completedMs: 0 };
-  }
-  const arrivedMs = parseSameDayMs(stop.arrived_at, workDate, shiftClockInMs, nowMs, false) || 0;
-  const completedMs = parseSameDayMs(stop.completed_at, workDate, shiftClockInMs, nowMs, true) || 0;
-  const tripArriveMs = latestTripArrivalMs(stop, endedTrips, endedTripsMeta, shiftClockInMs, nowMs);
+function scoreCompletedStop(stop, endedTrips, endedTripsMeta, startedTrips, workDate, shiftClockInMs, nowMs) {
+  const completedMs = parseSameDayMs(stop.completed_at, workDate, shiftClockInMs + 1, nowMs) || 0;
+  if (!completedMs) return { stop, arrivalMs: 0, completedMs: 0 };
+  const arrivedMs = parseSameDayMs(stop.arrived_at, workDate, shiftClockInMs, nowMs) || 0;
+  const tripArriveMs = latestTripArrivalMs(stop, endedTrips, endedTripsMeta, startedTrips, shiftClockInMs, nowMs);
   return { stop, arrivalMs: Math.max(arrivedMs, tripArriveMs), completedMs };
 }
 
 function pickFinalStop(scored) {
-  const inShift = scored.filter((s) => s.arrivalMs > 0 || s.completedMs > 0);
+  const inShift = scored.filter((s) => s.completedMs > 0);
   if (!inShift.length) return { error: 'no_completed_stop_in_shift' };
   const withArrival = inShift.filter((s) => s.arrivalMs > 0);
   if (withArrival.length) {
@@ -195,32 +187,43 @@ function pickFinalStop(scored) {
   return { target: inShift[0] };
 }
 
-function matchesFinalDeparture(trip, finalStop, endedTripsMeta, minStartMs, shiftClockInMs, nowMs) {
-  if (trip.startMs < minStartMs) return false;
+function matchesFinalDeparture(trip, finalStop, endedTripsMeta, startedTrips, minStartMs, shiftClockInMs, nowMs) {
+  const effStartMs = effectiveTripStartMs(trip, startedTrips);
+  if (effStartMs <= shiftClockInMs || effStartMs < minStartMs) return false;
   const startDist = distanceMeters(trip.startLat, trip.startLng, finalStop.lat, finalStop.lng);
   if (startDist == null || startDist > STOP_DEPART_START_RADIUS_M) return false;
-  const end = resolveAuthoritativeEnd(trip, endedTripsMeta, shiftClockInMs, nowMs);
+  const end = resolveAuthoritativeEnd(trip, endedTripsMeta, startedTrips, shiftClockInMs, nowMs);
   const endDist = end ? distanceMeters(end.lat, end.lng, finalStop.lat, finalStop.lng) : null;
   return endDist != null && endDist > STOP_DEPART_LEAVE_RADIUS_M;
 }
 
-function hasUnendedTripFrom(afterStart, startedTrips, unnamedStartMs, endedTripsMeta, depTrip) {
-  const depEndMs = endedTripsMeta.get(depTrip.tripId)?.endMs ?? depTrip.endMs;
-  if (afterStart.some((t) => t.startMs >= depTrip.startMs && !endedTripsMeta.has(t.tripId))) return true;
+function hasUnendedTripFrom(afterStart, startedTrips, unnamedStartMs, endedTripsMeta, depStartMs, depEndMs) {
+  if (afterStart.some((t) => effectiveTripStartMs(t, startedTrips) >= depStartMs && !endedTripsMeta.has(t.tripId))) return true;
   for (const [tid, startMs] of (startedTrips || new Map()).entries()) {
-    if (startMs >= depTrip.startMs && !endedTripsMeta.has(tid)) return true;
+    if (startMs >= depStartMs && !endedTripsMeta.has(tid)) return true;
   }
   const latestEndMs = [...endedTripsMeta.values()].reduce((m, v) => (v.endMs > m ? v.endMs : m), 0);
   return (unnamedStartMs || []).some((startMs) => startMs > depEndMs && startMs >= latestEndMs);
 }
 
-function inspectLaterEndedTrips({ depTrip, endedTripsMeta, tripsById, shiftClockInMs, nowMs }) {
+function inspectUnmatchedTripEnds(unmatchedTripEnds, depStartMs) {
+  for (const item of unmatchedTripEnds || []) {
+    if (item.dated && item.endMs < depStartMs) continue;
+    if (pointNearHQ(item.point)) return 'headed_to_office';
+    return 'unresolved_later_trip_end';
+  }
+  return 'ok';
+}
+
+function inspectLaterEndedTrips({ depStartMs, endedTripsMeta, unmatchedTripEnds, tripsById, startedTrips, shiftClockInMs, nowMs }) {
+  const unmatchedStatus = inspectUnmatchedTripEnds(unmatchedTripEnds, depStartMs);
+  if (unmatchedStatus !== 'ok') return unmatchedStatus;
   for (const [tid, meta] of endedTripsMeta.entries()) {
-    if (meta.endMs < depTrip.startMs) continue;
+    if (meta.endMs < depStartMs) continue;
     if (meta.endMs > nowMs) return 'invalid_later_trip_end';
     const trip = tripsById.get(tid);
     const resolved = trip
-      ? resolveAuthoritativeEnd(trip, endedTripsMeta, shiftClockInMs, nowMs)
+      ? resolveAuthoritativeEnd(trip, endedTripsMeta, startedTrips, shiftClockInMs, nowMs)
       : (meta.point && usablePin(meta.point.lat, meta.point.lng) ? meta.point : null);
     if (!resolved) return 'unresolved_later_trip_end';
     if (pointNearHQ(resolved) || (trip && pointNearHQ(usablePin(trip.endLat, trip.endLng)))) {
@@ -230,36 +233,46 @@ function inspectLaterEndedTrips({ depTrip, endedTripsMeta, tripsById, shiftClock
   return 'ok';
 }
 
-function findLatestFinalDeparture(endedTrips, target, endedTripsMeta, shiftClockInMs, nowMs) {
+function findLatestFinalDeparture(endedTrips, target, endedTripsMeta, startedTrips, shiftClockInMs, nowMs) {
   let depTrip = null;
+  let depStartMs = 0;
   for (const trip of endedTrips) {
-    if (matchesFinalDeparture(trip, target.stop, endedTripsMeta, target.arrivalMs, shiftClockInMs, nowMs)
-      && (!depTrip || trip.startMs >= depTrip.startMs)) {
+    if (!matchesFinalDeparture(trip, target.stop, endedTripsMeta, startedTrips, target.arrivalMs, shiftClockInMs, nowMs)) continue;
+    const effStart = effectiveTripStartMs(trip, startedTrips);
+    if (!depTrip || effStart >= depStartMs) {
       depTrip = trip;
+      depStartMs = effStart;
     }
   }
-  return depTrip;
+  return depTrip ? { depTrip: { ...depTrip, startMs: depStartMs }, depStartMs } : null;
+}
+
+function resolveTargetFinalStop({ completedStops, endedTrips, endedTripsMeta, startedTrips, workDate, shiftClockInMs, nowMs }) {
+  if (!completedStops || !completedStops.length) return { error: 'no_completed_stops' };
+  const scored = completedStops.map((s) => scoreCompletedStop(s, endedTrips, endedTripsMeta, startedTrips, workDate, shiftClockInMs, nowMs));
+  const picked = pickFinalStop(scored);
+  if (picked.error) return picked;
+  return hasValidCoords(picked.target.stop) ? picked : { error: 'final_stop_missing_coordinates' };
 }
 
 function findDepartureFromCompletedStops({
-  trips, endedTripsMeta = new Map(), startedTrips = new Map(), unnamedStartMs = [],
+  trips, endedTripsMeta = new Map(), startedTrips = new Map(), unnamedStartMs = [], unmatchedTripEnds = [],
   completedStops, workDate, shiftClockInMs, nowMs,
 }) {
-  if (!completedStops || !completedStops.length) return { status: 'no_departure', reason: 'no_completed_stops' };
-  const afterStart = (trips || []).filter((t) => t.startMs > shiftClockInMs);
+  const afterStart = (trips || []).filter((t) => effectiveTripStartMs(t, startedTrips) > shiftClockInMs);
   const tripsById = new Map(afterStart.map((t) => [t.tripId, t]));
   const endedTrips = afterStart.filter((t) => endedTripsMeta.has(t.tripId));
-  const scored = completedStops.map((s) => scoreCompletedStop(s, endedTrips, endedTripsMeta, workDate, shiftClockInMs, nowMs));
-  const { target, error } = pickFinalStop(scored);
+  const { target, error } = resolveTargetFinalStop({ completedStops, endedTrips, endedTripsMeta, startedTrips, workDate, shiftClockInMs, nowMs });
   if (error) return { status: 'no_departure', reason: error };
-  if (!hasValidCoords(target.stop)) return { status: 'no_departure', reason: 'final_stop_missing_coordinates' };
 
-  const depTrip = findLatestFinalDeparture(endedTrips, target, endedTripsMeta, shiftClockInMs, nowMs);
-  if (!depTrip) return { status: 'no_departure', reason: 'no_final_stop_departure' };
-  if (hasUnendedTripFrom(afterStart, startedTrips, unnamedStartMs, endedTripsMeta, depTrip)) {
+  const found = findLatestFinalDeparture(endedTrips, target, endedTripsMeta, startedTrips, shiftClockInMs, nowMs);
+  if (!found) return { status: 'no_departure', reason: 'no_final_stop_departure' };
+  const { depTrip, depStartMs } = found;
+  const depEndMs = endedTripsMeta.get(depTrip.tripId)?.endMs ?? depTrip.endMs;
+  if (hasUnendedTripFrom(afterStart, startedTrips, unnamedStartMs, endedTripsMeta, depStartMs, depEndMs)) {
     return { status: 'no_departure', reason: 'trip_in_progress' };
   }
-  const tailStatus = inspectLaterEndedTrips({ depTrip, endedTripsMeta, tripsById, shiftClockInMs, nowMs });
+  const tailStatus = inspectLaterEndedTrips({ depStartMs, endedTripsMeta, unmatchedTripEnds, tripsById, startedTrips, shiftClockInMs, nowMs });
   if (tailStatus === 'headed_to_office') return { status: 'headed_to_office', depTrip, matchedStop: target.stop };
   if (tailStatus !== 'ok') return { status: 'no_departure', reason: tailStatus };
   return { status: 'departed', depTrip, matchedStop: target.stop };
@@ -307,15 +320,22 @@ function decideTruckClockOut({ shift, depResult, realActivityAt, now, reviewGate
   };
 }
 
-function recordTripEndRow(parsed, endedTripsMeta) {
+function recordTripEndRow(parsed, receivedAt, endedTripsMeta, unmatchedTripEnds) {
   const tid = tripIdentity(parsed);
-  if (!tid) return;
   const endRaw = tripEndTime(parsed);
   const endMs = endRaw != null ? Date.parse(String(endRaw)) : NaN;
-  if (!Number.isFinite(endMs)) return;
   const pt = pointFromPayload(parsed, 'trip-end');
   const validPt = pt ? usablePin(pt.lat, pt.lng) : null;
-  endedTripsMeta.set(tid, { endMs, point: validPt });
+  if (tid && Number.isFinite(endMs)) {
+    endedTripsMeta.set(tid, { endMs, point: validPt });
+    return;
+  }
+  const recvMs = Date.parse(String(receivedAt || ''));
+  unmatchedTripEnds.push({
+    endMs: Number.isFinite(endMs) ? endMs : recvMs,
+    dated: Number.isFinite(endMs) || Number.isFinite(recvMs),
+    point: validPt,
+  });
 }
 
 function recordTripStartRow(parsed, receivedAt, startedTrips, unnamedStartMs) {
@@ -327,9 +347,9 @@ function recordTripStartRow(parsed, receivedAt, startedTrips, unnamedStartMs) {
   else unnamedStartMs.push(startMs);
 }
 
-function collectTripLogRow(row, trips, endedTripsMeta, startedTrips, unnamedStartMs) {
+function collectTripLogRow(row, trips, endedTripsMeta, startedTrips, unnamedStartMs, unmatchedTripEnds) {
   if (row.event_type === 'trip-end') {
-    recordTripEndRow(parsePayload(row.payload), endedTripsMeta);
+    recordTripEndRow(parsePayload(row.payload), row.received_at, endedTripsMeta, unmatchedTripEnds);
     return;
   }
   if (row.event_type === 'trip-start') {
@@ -345,6 +365,7 @@ async function loadDayTripsAndEnds(conn, imei, fromDate, untilDate) {
   const endedTripsMeta = new Map();
   const startedTrips = new Map();
   const unnamedStartMs = [];
+  const unmatchedTripEnds = [];
   for (let afterId = 0; ;) {
     const rows = await conn('bouncie_webhook_log')
       .where('vehicle_imei', String(imei))
@@ -356,11 +377,11 @@ async function loadDayTripsAndEnds(conn, imei, fromDate, untilDate) {
       .orderBy('id')
       .limit(PAGE_SIZE)
       .select('id', 'event_type', 'payload', 'received_at');
-    for (const row of rows) collectTripLogRow(row, trips, endedTripsMeta, startedTrips, unnamedStartMs);
+    for (const row of rows) collectTripLogRow(row, trips, endedTripsMeta, startedTrips, unnamedStartMs, unmatchedTripEnds);
     if (rows.length < PAGE_SIZE) break;
     afterId = rows[rows.length - 1].id;
   }
-  return { trips: tripList(trips), endedTripsMeta, startedTrips, unnamedStartMs };
+  return { trips: tripList(trips), endedTripsMeta, startedTrips, unnamedStartMs, unmatchedTripEnds };
 }
 
 async function loadDayVisitState(conn, technicianId, workDate) {
@@ -541,6 +562,7 @@ async function applyShiftTransaction({ candidate, mode, workDate, clock }) {
       endedTripsMeta: tripData.endedTripsMeta,
       startedTrips: tripData.startedTrips,
       unnamedStartMs: tripData.unnamedStartMs,
+      unmatchedTripEnds: tripData.unmatchedTripEnds,
       completedStops: visitState.completedVisits,
       workDate,
       shiftClockInMs: shiftStartMs,
@@ -746,7 +768,6 @@ module.exports = {
   buildClockOutAlertSpec,
   cutoffAt,
   isBeforeCutoff,
-  isNoonBackfillStamp,
   isVerificationEnforced,
   sendTechCardOnlyNotice,
   OPEN_VISIT_STATUSES,
