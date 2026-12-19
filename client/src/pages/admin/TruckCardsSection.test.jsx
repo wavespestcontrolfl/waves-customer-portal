@@ -1,0 +1,65 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import TruckCardsSection from "./TruckCardsSection";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const SAMPLE_PAYLOAD = {
+  asOfDate: "2026-12-19",
+  counts: { activeCatalog: 253, inStock: 120, granular: 42 },
+  spreaderMeta: { spreader: "LESCO 80 lb Rotary", firstUseRule: "Weigh test first use." },
+  lawnCalendar: [
+    { visit: 1, month: "Jan", kind: "hose", primary: "Nutra-TECH 6 fl oz/1k", secondaryLines: ["Celsius WG — weeds"] },
+    { visit: 5, month: "May", kind: "spreader", primary: "LESCO 44-0-0 — 2.27 lb/1k", secondaryLines: [] },
+  ],
+  programMixes: {
+    pest: [{ program: "Pest", product: "Taurus SC", perGal: "0.4 fl oz (2.4 tsp)", gal4: "1.6 fl oz", gal100: "40 fl oz", where: "Foundation band", limit: "Max 4/yr" }],
+    mosquito: [],
+    termite: [],
+  },
+  treeShrub: {
+    palmChart: [{ widthFt: 6, lbPerPalm: 0.3 }, { widthFt: 12, lbPerPalm: 1.3 }],
+    products: [{ name: "Mainspring GNL", kind: "Insecticide", summary: "4–8 fl oz / 100 gal", targets: "Whiteflies", limits: "Not while flowering" }],
+  },
+  granulars: [
+    { id: 1, name: "LESCO 10-0-22", rateText: "4.5 lb/1k", bagWeightLb: 50, settingSummary: "#12 (4.5 lb/1k · Field tested)", calibrated: true, sourceNote: "Tested", stock: { status: "ok", label: "8 bags" } },
+    { id: 2, name: "Zero Stock Granular", rateText: "3 lb/1k", bagWeightLb: 40, settingSummary: "Weigh test only", calibrated: false, sourceNote: "Weigh test", stock: { status: "out", label: "0 in stock" } },
+  ],
+  inventoryMixes: [
+    { id: 3, name: "Quali-Pro Strobe Pro SC", epa: "53883-418", primarySiteLabel: "Lawn spot", sites: [], tank: { gal1: "0.6 fl oz", gal4: "2.4 fl oz", gal100: "60 fl oz" }, mixingOrder: "liquid_flowable_sc", stock: { status: "ok", label: "2 qt" } },
+  ],
+  mixSafetyRules: [
+    { id: 10, verdict: "caution", productA: "Celsius WG", productB: "Atticus Sertay", reason: "No Sertay in Feb or Jun-Sep" },
+  ],
+  warnings: {
+    permanentQuarantines: [{ name: "AzProp Select", epa: "89442-41", reason: "QUARANTINED" }],
+    officeOnly: [{ id: 9, name: "Kontos Insecticide/Miticide", epa: "101563-130", reason: "Non-residential only" }],
+    siteAndBurnWarnings: [],
+  },
+};
+
+describe("TruckCardsSection", () => {
+  it("renders all live sheets, mounts print portal, filters in-stock items, and triggers print", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => SAMPLE_PAYLOAD,
+    });
+    const printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
+
+    render(<TruckCardsSection />);
+    await waitFor(() => expect(screen.getAllByText(/LESCO 10-0-22/i).length).toBeGreaterThan(0));
+    expect(document.querySelector(".truck-cards-print-sheet")).toBeTruthy();
+    expect(screen.getAllByText(/AzProp Select/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Kontos Insecticide\/Miticide/i).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByLabelText(/In stock only/i));
+    expect(screen.queryByText(/Zero Stock Granular/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Print \/ Save PDF/i }));
+    expect(printSpy).toHaveBeenCalledTimes(1);
+  });
+});
