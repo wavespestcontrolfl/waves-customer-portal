@@ -1293,6 +1293,19 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       expect(flaggedIds.has('b3')).toBe(true);
     });
 
+    it('rejects a 10:00 shared pair whose work runs into an 11:00–12:00 schedule block', () => {
+      process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+      const { findScheduledOverlaps } = require('../services/auto-dispatch/nightly-audit-overlaps');
+      const { isApprovedSharedOverlap } = require('../services/auto-dispatch/nightly-audit-email');
+      const stops = [
+        makeStop('p1', '10:00', { lat: 27.4989, lng: -82.5748, est: 60, routeOrder: 1 }),
+        makeStop('p2', '10:00', { lat: 27.5000, lng: -82.5740, est: 60, routeOrder: 2 }),
+      ].map((s) => ({ ...s, scheduled_date: '2026-12-20', customer_name: `Cust ${s.id}`, city: 'Bradenton' }));
+      const dayMetaByKey = new Map([['2026-12-20|tech-1', { origin: HQ, blockedIntervals: [{ startMin: 11 * 60, endMin: 12 * 60 }] }]]);
+      const flagged = findScheduledOverlaps(stops, { dayMetaByKey }).filter((r) => !isApprovedSharedOverlap(r));
+      expect(flagged).toHaveLength(1);
+    });
+
     it('renders Projected Late Days as an informational line in nightly-audit-email without inflating highCount', () => {
       const { _private } = require('../services/auto-dispatch/nightly-audit-email');
       const email = _private.composeNightlyAuditEmail({

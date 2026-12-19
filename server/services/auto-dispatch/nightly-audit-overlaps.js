@@ -211,7 +211,7 @@ function normalizeForRouteSim(splitBase, ordered) {
     visitSplitStops: ordered.map((r) => { const m = meta.get(r); return !m || r.visit_id == null ? r : { ...r, visit_id: m.solo ? null : `${r.visit_id}::g${m.gIdx}` }; }),
   };
 }
-const blockedIntervalHitsHour = (blockedIntervals, hour) => (blockedIntervals || []).some((b) => b && Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.startMin < (hour + 1) * 60 && b.endMin > hour * 60);
+const blockedIntervalHitsHour = (blockedIntervals, hour) => (blockedIntervals || []).some((b) => b && Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.startMin < (hour + 2) * 60 && b.endMin > hour * 60);
 function hourFitsBlockedIntervals(splitBase, hour, { origin = null, blockedIntervals = [] } = {}) {
   if (!blockedIntervalHitsHour(blockedIntervals, hour)) return true;
   const hourRows = splitBase.filter((ps) => ps.hours.includes(hour)).flatMap((ps) => ps.rows);
