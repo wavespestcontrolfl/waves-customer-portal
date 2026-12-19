@@ -280,6 +280,9 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
     expect(tellPeriod.officeNote).toBe('Customer disputed the bill.');
     expect(tellPeriod.customerNote).not.toMatch(/disputed|tell the office/i);
     expect(splitExplicitOfficeNote('Saw ants\u2014Office note: two dogs loose.').officeNote).toBe('two dogs loose.');
+    const parens = splitExplicitOfficeNote('Observed ants. (Office note: customer disputed the bill.)');
+    expect(parens.customerNote).toBe('Observed ants.');
+    expect(parens.officeNote).toBe('customer disputed the bill.');
     const fourSection = splitExplicitOfficeNote('WHAT WE FOUND\nObserved ants.\nOffice note: call billing.\nWHAT WE DID AND WHY\nTreated perimeter.');
     expect(fourSection.officeNote).toBe('call billing.');
     expect(fourSection.customerNote).toContain('WHAT WE DID AND WHY\nTreated perimeter.');
@@ -295,6 +298,9 @@ describe('closeout-voice-split (deterministic One-Breath Stop Closeout guard)', 
 
     const trailingTreatment = extractSpokenEstimateIntent('Customer wants a quote for pest control, treated the lawn.', { ownedServiceKeys: ['pest_control'] });
     expect(trailingTreatment.primary).toBeNull();
+    expect(extractSpokenEstimateIntent('Customer wants a quote for pest control and we treated the lawn.', { ownedServiceKeys: ['pest_control'] }).primary).toBeNull();
+    expect(extractSpokenEstimateIntent('Customer no longer wants a quote for mosquito control.').primary).toBeNull();
+    expect(extractSpokenEstimateIntent('Customer wants a quote for termite bait stations.', { ownedServiceKeys: ['termite_bait'] }).primary).toBeNull();
 
     const handoff = require('../services/closeout-handoff');
     const prev = process.env.GATE_ONE_BREATH_CLOSEOUT;

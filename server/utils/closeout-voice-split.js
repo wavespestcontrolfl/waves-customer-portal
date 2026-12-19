@@ -20,7 +20,7 @@
 
 const { COMPLETION_ACCESS_CODE_RE } = require('./../services/completion-access-code');
 
-const EXPLICIT_OFFICE_MARKER_RE = /(?:^|(?<=[\s.!?,;:\-–—]))(?:(?:office|internal|dispatch)\s*(?:notes?\s*[:\-–—]|:\s*)\s*|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch)\s*[:\-–—]\s*|tell\s+(?:the\s+)?(?:office|dispatch)(?:\s+that\b|\s*[:.,\-–—]\s*|\s+|$)|(?:(?:office|internal|dispatch)\s+note|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch))(?:\s*[.,]\s*|\s+|$))/gi;
+const EXPLICIT_OFFICE_MARKER_RE = /(?:^|(?<=[\s.!?,;:\-–—(\[]))(?:(?:office|internal|dispatch)\s*(?:notes?\s*[:\-–—]|:\s*)\s*|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch)\s*[:\-–—]\s*|tell\s+(?:the\s+)?(?:office|dispatch)(?:\s+that\b|\s*[:.,\-–—]\s*|\s+|$)|(?:(?:office|internal|dispatch)\s+note|note\s+(?:to|for)(?:\s+the)?\s+(?:office|dispatch))(?:\s*[.,]\s*|\s+|$))/gi;
 const PROSE_BEFORE_OFFICE_RE = /\b(?:the|a|an|my|our|your|their|this|that|per|from|in|on|of|see|saw|read|check|checked|left|leave|leaving|previous|prior|last|old)\s*$/i;
 
 const UNMARKED_INTERNAL_RE = /\b(?:invoices?|invoiced|billing|card\s+on\s+file|balance|refunds?|disput\w*|didn'?t\s+pay|did\s+not\s+pay|refused\s+to\s+pay|gate\s+(?:was|is)\s+(?:locked|closed|shut)|locked\s+gate|lockbox|codebox|(?:loose|aggressive|barking|mean|unfriendly)\s+dogs?|dogs?\s+(?:was|were|is|got)\s+(?:loose|out|aggressive|barking)|could(?:n'?t|\s+not)\s+get\s+in)\b/i;
@@ -29,14 +29,14 @@ const SENTENCE_SPLIT_RE = /(?<=[.!?])\s+|\n+/;
 
 const ESTIMATE_INTENT_RE = /\b(?:wants?\s+(?:an?\s+|to\s+get\s+an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|would\s+like\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|send\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote)|needs?\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote)|asked\s+(?:us\s+to\s+send\s+|for|about)\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|requested\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|(?:prepare|create|stage|give|get)\s+(?:them\s+|her\s+|him\s+|the\s+customer\s+)?(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote)|looking\s+for\s+(?:an?\s+)?(?:[a-z&]+\s+){0,3}(?:estimate|quote|pricing)|interested\s+in\s+(?:getting\s+|adding\s+)?(?:an?\s+)?(?:[a-z&]+\s+){0,2}(?:estimate|quote|service|treatment|plan|control|care))\b/i;
 
-const ESTIMATE_NEGATION_RE = /\b(?:does(?:n't|\s+not)\s+(?:want|need)|did(?:n't|\s+not)\s+(?:want|need|ask)|do(?:n't|\s+not)\s+(?:want|need|send|quote|estimate|add|create|stage)|asked\s+(?:us\s+|me\s+)?not\s+to|told\s+(?:us\s+|me\s+)?not\s+to|said\s+(?:not\s+to|no\b)|prefer(?:s|red)?\s+not\s+to|\bnot\s+to\s+(?:send|quote|estimate|add|create|stage)|no\s+(?:estimate|quote|pricing)|not\s+(?:interested|looking)|never\s+(?:send|quote|estimate)|declined|refused|skip\s+(?:the\s+)?(?:estimate|quote)|already\s+(?:has|have|had|got|received|sent|quoted|estimated|signed|approved)|previous(?:ly)?\s+(?:quoted|estimated|received|sent)|received\s+(?:an?|the)\s+(?:[a-z&]+\s+){0,2}(?:quote|estimate)|last\s+(?:visit|time|week|month|year)\s+(?:we\s+)?(?:quoted|sent|gave))\b/i;
+const ESTIMATE_NEGATION_RE = /\b(?:does(?:n't|\s+not)\s+(?:want|need)|did(?:n't|\s+not)\s+(?:want|need|ask)|do(?:n't|\s+not)\s+(?:want|need|send|quote|estimate|add|create|stage)|no\s+longer\s+(?:wants?|needs?|interested|looking)|asked\s+(?:us\s+|me\s+)?not\s+to|told\s+(?:us\s+|me\s+)?not\s+to|said\s+(?:not\s+to|no\b)|prefer(?:s|red)?\s+not\s+to|\bnot\s+to\s+(?:send|quote|estimate|add|create|stage)|no\s+(?:estimate|quote|pricing)|not\s+(?:interested|looking)|never\s+(?:send|quote|estimate)|declined|refused|skip\s+(?:the\s+)?(?:estimate|quote)|already\s+(?:has|have|had|got|received|sent|quoted|estimated|signed|approved)|previous(?:ly)?\s+(?:quoted|estimated|received|sent)|received\s+(?:an?|the)\s+(?:[a-z&]+\s+){0,2}(?:quote|estimate)|last\s+(?:visit|time|week|month|year)\s+(?:we\s+)?(?:quoted|sent|gave))\b/i;
 const LOCAL_SERVICE_NEGATION_RE = /\b(?:not|no|without|except|never|don't\s+need|do\s+not\s+need|already\s+have|skip)\s+(?:a\s+|an\s+|the\s+|any\s+|for\s+)?$/i;
-const NEGATED_CLAUSE_SPLIT_RE = /,\s*(?=(?:not|no|except|without|but\s+(?:not|no)|(?:also\s+|then\s+|i\s+|we\s+)?(?:treated|sprayed|applied|placed|baited|swept|checked|observed|saw|found|finished|completed|cleaned|dusted|fogged|broadcast|spot[- ]treated))\b)/i;
+const NEGATED_CLAUSE_SPLIT_RE = /(?:,\s*|\s+(?:and|but|then)\s+)(?=(?:not|no|except|without|but\s+(?:not|no)|(?:also\s+|then\s+|i\s+|we\s+)?(?:treated|sprayed|applied|placed|baited|swept|checked|observed|saw|found|finished|completed|cleaned|dusted|fogged|broadcast|spot[- ]treated))\b)/i;
 
 const SERVICE_MATCHERS = Object.freeze([
   { key: 'mosquito', ownedKeys: ['mosquito', 'mosquito_misting'], label: 'Mosquito Control', re: /\b(?:mosquito(?:es)?|misting|fogging)\b/i },
   { key: 'lawn_care', ownedKeys: ['lawn_care', 'lawn'], label: 'Lawn Care', re: /\b(?:lawn\s*(?:care|service|treatment|fertiliz\w*|weeds?)?|turf|st\.?\s*augustine|zoysia|crabgrass|chinch\s*bugs?)\b/i },
-  { key: 'rodent', ownedKeys: ['rodent', 'rodent_bait'], label: 'Rodent Control', re: /\b(?:rodents?|rats?|mice|mouse|bait\s*stations?|exclusion)\b/i },
+  { key: 'rodent', ownedKeys: ['rodent', 'rodent_bait'], label: 'Rodent Control', re: /\b(?:rodents?|rats?|mice|mouse|(?<!termite\s)bait\s*stations?|exclusion)\b/i },
   { key: 'termite', ownedKeys: ['termite', 'termite_bait', 'termite_foam'], label: 'Termite Control', re: /\b(?:termites?|wdo|swarmers?|mud\s*tubes?|sentricon|termidor)\b/i },
   { key: 'tree_shrub', ownedKeys: ['tree_shrub'], label: 'Tree & Shrub', re: /\b(?:trees?\s*(?:&|and)\s*shrubs?|ornamentals?|palms?|shrubs?|hedges?|ficus)\b/i },
   { key: 'pest_control', ownedKeys: ['pest_control', 'pest'], label: 'Pest Control', re: /\b(?:general\s+pest|pest\s+control|interior\s+pest|quarterly\s+pest)\b/i },
@@ -71,8 +71,8 @@ function splitSegmentByMarker(segment) {
   if (!rest) return { customer: '', office: '', matched: false };
   const match = findExplicitOfficeMarker(rest);
   if (!match) return { customer: rest, office: '', matched: false };
-  const customer = rest.slice(0, match.index).replace(/[\s,;:-]+$/, '').trim();
-  const office = trimClause(rest.slice(match.index + match[0].length));
+  const customer = rest.slice(0, match.index).replace(/[\s,;:\-–—(\[]+$/, '').trim();
+  const office = trimClause(rest.slice(match.index + match[0].length)).replace(/[)\]]+$/, '').trim();
   return { customer, office, matched: true };
 }
 
