@@ -18389,7 +18389,7 @@ const CallRecordingProcessor = {
     // never a creation failure to file a card for on every reprocess.
     // …and a spoken-number suggestion is the same: the pass
     // deliberately created nobody and the family-account card names the account.
-    const customerExpected = !!(!skipCustomerForAiOrTollFree && (extracted.first_name || firstNameAdvisoryCreate) && phone && !extracted.is_voicemail && !extracted.is_spam && !v2NonCustomerCallNature && !explicitUnlink && !spokenNumberSuggested && !familyCardHold);
+    const customerExpected = !!((extracted.first_name || firstNameAdvisoryCreate) && phone && !skipCustomerForAiOrTollFree && !extracted.is_voicemail && !extracted.is_spam && !v2NonCustomerCallNature && !explicitUnlink && !spokenNumberSuggested && !familyCardHold);
     const customerLanded = !!customerId;
     // Downgraded below if a customer-less recovery lead was expected but its
     // insert failed — that lead is the only durable record for this call, and
