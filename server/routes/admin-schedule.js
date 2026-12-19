@@ -546,7 +546,7 @@ async function applyTechScheduleFeedRecheck(conn, req, candidates, { enriched, b
       }),
       ...preservedBilling,
     ];
-    if (!keepNeighborhood) delete c.row.neighborhoodGateActions;
+    if (!keepNeighborhood) { delete c.row.neighborhoodGateActions; delete c.row.gateGuidance; }
     if (lostWindow) {
       c.row.lastServiceNotes = redactFreeTextAccessCodes(c.row.lastServiceNotes, knownCodes);
       c.row.lastLineServiceNotes = redactFreeTextAccessCodes(c.row.lastLineServiceNotes, knownCodes);
@@ -7529,26 +7529,10 @@ router.get('/', async (req, res, next) => {
 
     const addonsByServiceId = await loadAddonsByServiceId(services.map((s) => s.id), { forTech: isTechnicianRequest(req) });
     const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
-    // Neighborhood gate-code directory:
-    // the shared entry for a visit whose customer has no gate code. A failed
-    // read just shows no fallback.
-    let neighborhoodGateByVisit = new Map();
-    // The neighborhood's pinned gate per visit (owner 2026-10-24): the
-    // Directions link routes through it before the house. Only visits with
-    // a pin have a key, so every other row is byte-identical to before.
-    let gateWaypointByVisit = new Map();
-    // Visits whose stop is in an active neighborhood, when a visit's assigned
-    // technician may add a gate code or mark one wrong;
-    // an empty set = the field screen offers neither.
-    let gateActionVisits = new Set();
-    try {
-      const neighborhoodAccess = require('../services/neighborhood-access');
-      neighborhoodGateByVisit = await neighborhoodAccess.neighborhoodGateEntriesForVisits(db, services);
-      gateWaypointByVisit = await neighborhoodAccess.neighborhoodGateWaypointsForVisits(db, services);
-      gateActionVisits = await neighborhoodAccess.gateActionVisitIds(db, services);
-    } catch (err) {
-      logger.warn(`[admin-schedule] neighborhood gate lookup failed (${err.code || err.name || 'error'})`);
-    }
+    // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
+    const {
+      neighborhoodGateByVisit, gateWaypointByVisit, gateGuidanceByVisit, gateActionVisits,
+    } = await require('../services/community-gates').loadDayGateContext(db, services, logger);
 
     // Trace-eligibility flag for the tech portal's per-row "🛰️ Zone"
     // button (GATE_TRACE_ELIGIBILITY, dark): resolved from the catalog key
@@ -8110,6 +8094,7 @@ router.get('/', async (req, res, next) => {
       return row;
     }));
     require('../services/visit-groups').visitSummariesForRows(enriched);
+    require('../services/community-gates').stampGateGuidance(enriched, gateGuidanceByVisit, { req, rawVisits: services, allowPrimaryIds: techPrimaryAllowedIds });
     const visitIds = [...new Set(enriched.map((service) => service.visitId).filter(Boolean))];
     const closeouts = visitIds.length
       ? await db('visit_completion_packets').whereIn('visit_id', visitIds).select('id', 'visit_id', 'status')
@@ -8362,6 +8347,8 @@ router.get('/week', async (req, res, next) => {
           // another address than the customer's property gets that property's
           // gate on neither feed. Read only there, never put on the row.
           'scheduled_services.service_address_line1 as stamped_address_line1',
+          'scheduled_services.service_address_line2 as stamped_address_line2',
+          'scheduled_services.service_address_city as stamped_address_city',
           'scheduled_services.service_address_zip as stamped_address_zip',
           'customers.phone as customer_phone',
           'scheduled_services.zone', 'scheduled_services.route_order',
@@ -8391,8 +8378,11 @@ router.get('/week', async (req, res, next) => {
         .orderByRaw('COALESCE(route_order, 999)');
       for (const s of services) {
         weekGateVisits.push({
-          id: s.id, property_id: s.property_id, customer_id: s.customer_id,
-          service_address_line1: s.stamped_address_line1, service_address_zip: s.stamped_address_zip,
+          id: s.id, property_id: s.property_id, customer_id: s.customer_id, technician_id: s.technician_id, status: s.status,
+          source_estimate_id: s.source_estimate_id, scheduled_date: dateStr, window_start: s.window_start,
+          address_line1: s.address_line1, address_line2: s.address_line2, city: s.city, zip: s.zip,
+          service_address_line1: s.stamped_address_line1, service_address_line2: s.stamped_address_line2,
+          service_address_city: s.stamped_address_city, service_address_zip: s.stamped_address_zip,
         });
       }
 
@@ -8776,19 +8766,14 @@ router.get('/week', async (req, res, next) => {
     // sheet route Directions through it before the house. One lookup for the
     // week; only a visit with a pin gets the key, so every other row is
     // byte-identical. A failed read routes plainly.
-    try {
-      const pins = await require('../services/neighborhood-access').neighborhoodGateWaypointsForVisits(db, weekGateVisits);
-      days.flatMap((day) => day.services).filter((row) => pins.has(row.id))
-        .forEach((row) => { row.gateWaypoint = pins.get(row.id); });
-    } catch (err) {
-      logger.warn(`[admin-schedule] week gate waypoint lookup failed (${err.code || err.name || 'error'})`);
-    }
+    await require('../services/community-gates').attachWeekGateContext(db, weekGateVisits, days, logger, req);
 
     await attachScheduleFeedExtras(req, days.flatMap((day) => day.services));
     stripTechOwnerOnlyMoney(req, days.flatMap((day) => day.services));
     // Coworker absences are the office's view; the caller's own stays.
     if (isTechnicianRequest(req)) for (const day of days) if (day.outTechIds) day.outTechIds = day.outTechIds.filter((id) => id === req.technicianId);
     await require('../services/scheduling/schedule-feed-reminders').attachWeekRemindersAndBlocks({ conn: db, days, req });
+    await require('../services/community-gates').recheckTechWeekGateGuidance(db, req, weekGateVisits, days);
     res.json({ startDate, days, visitCloseout: visitCloseoutEnabled, bookingHours: require('../services/scheduling/policy').schedulingPolicyForDisplay() });
   } catch (err) { next(err); }
 });
