@@ -24,6 +24,7 @@ final class NativeBridge {
         "glassesStatus", "glassesPair", "glassesSpeak", "glassesStopSpeaking",
         "glassesCapturePhoto", "glassesStartClip", "glassesStopClip",
         "glassesStartVoice", "glassesStopVoice", "glassesMockPair",
+        "glassesSetInCase", "glassesSetActiveStop", "glassesClearLastSeen",
     ]
     static let capabilities = ["handoffOpen"]
 
@@ -111,9 +112,11 @@ final class NativeBridge {
             }
         case "glassesStartClip":
             let maxSec = (body["maxSeconds"] as? NSNumber)?.doubleValue
+            let resolution = body["resolution"] as? String
+            let backgroundSafe = (body["backgroundSafeHEVC"] as? Bool) ?? false
             Task {
                 do {
-                    try await glasses.startSilentClip(maxSeconds: maxSec) { [weak page] res in
+                    try await glasses.startSilentClip(maxSeconds: maxSec, resolution: resolution, backgroundSafeHEVC: backgroundSafe) { [weak page] res in
                         switch res {
                         case .success(let clip):
                             Self.dispatch(Self.glassesEvent, [
@@ -165,6 +168,15 @@ final class NativeBridge {
             #else
             reply(["status": "failed", "action": type, "message": "Mock pairing is debug-only."])
             #endif
+        case "glassesSetInCase":
+            glasses.setInTruckCase((body["inCase"] as? Bool) ?? true)
+            var d = glasses.statusPayload(); d["status"] = "ok"; d["action"] = type; reply(d)
+        case "glassesSetActiveStop":
+            glasses.setActiveStop(id: body["stopId"] as? String, label: body["stopLabel"] as? String)
+            reply(["status": "ok", "action": type])
+        case "glassesClearLastSeen":
+            glasses.clearLastSeenPin()
+            var d = glasses.statusPayload(); d["status"] = "ok"; d["action"] = type; reply(d)
         default:
             break
         }
