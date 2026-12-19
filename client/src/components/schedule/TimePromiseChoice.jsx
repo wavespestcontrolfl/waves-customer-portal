@@ -351,13 +351,19 @@ export function RescheduleNotificationSection({
   );
 }
 
+function formatCreateServiceLabel(services) {
+  const names = [...new Set((Array.isArray(services) ? services : []).map((s) => String(s?.name || "").trim()).filter(Boolean))];
+  if (names.length <= 1) return names[0] || "";
+  if (names.length === 2) return `${names[0]} & ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")} & ${names[names.length - 1]}`;
+}
+
 function createPreviewContext(customer, services) {
   const c = customer || {};
-  const firstSvc = Array.isArray(services) ? services[0] : null;
   return {
     customerId: c.id || null,
     firstName: c.first_name || firstWord(c.name),
-    serviceType: firstSvc ? firstSvc.name || "" : "",
+    serviceType: formatCreateServiceLabel(services),
   };
 }
 

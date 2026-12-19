@@ -122,7 +122,7 @@ describe("TimePromiseChoice", () => {
     });
   });
 
-  it("exposes independent time lock when Don't text is selected, requires explicit choice when unpicked, and suppresses preview when sendSms is false", () => {
+  it("exposes independent time lock when Don't text is selected, requires explicit choice when unpicked, and suppresses preview when sendSms is false", async () => {
     const onLockChange = vi.fn();
     render(
       <TimePromiseChoice
@@ -156,5 +156,24 @@ describe("TimePromiseChoice", () => {
     expect(screen.getByTestId("new-appt-time-promise-sms-off").textContent).toContain("Confirmation SMS is off");
     expect(screen.queryByTestId("new-appt-time-promise-preview")).toBeNull();
     expect(adminFetch).not.toHaveBeenCalled();
+
+    cleanup();
+    adminFetch.mockResolvedValue({ enabled: true, body: "Booked Pest Control & Mosquito" });
+    render(
+      <CreateTimePromiseSection
+        checked={false}
+        onChange={vi.fn()}
+        sendSms
+        picked
+        slot={{ date: "2026-12-22", start: "09:00", reminder24hOn: true }}
+        customer={{ first_name: "Alex" }}
+        services={[{ name: "Pest Control" }, { name: "Mosquito" }]}
+      />
+    );
+    await waitFor(() => {
+      const call = adminFetch.mock.calls.find(([url]) => url === "/admin/schedule/sms-preview");
+      expect(call).toBeTruthy();
+      expect(JSON.parse(call[1].body).serviceType).toBe("Pest Control & Mosquito");
+    });
   });
 });
