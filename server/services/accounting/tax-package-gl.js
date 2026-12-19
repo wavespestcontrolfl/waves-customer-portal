@@ -205,6 +205,17 @@ async function loadTaxPackageGlBundle({ conn, from, to, legacyPnlData = null, no
   };
 }
 
+async function loadTaxPackagePnlAndGl({ conn, from, to, buildPnlReport, now = new Date() } = {}) {
+  if (!accountingGlLive()) {
+    return { pnlData: await buildPnlReport(conn, from, to), glBundle: null };
+  }
+  return withReadOnlySnapshot(conn, async (readConn) => {
+    const pnlData = await buildPnlReport(readConn, from, to);
+    const glBundle = await loadTaxPackageGlBundle({ conn: readConn, from, to, legacyPnlData: pnlData, now });
+    return { pnlData, glBundle };
+  });
+}
+
 function appendGlTaxPackageFiles(archive, glBundle) {
   archive.append(glPnlToCsv(glBundle.pnlCash), { name: 'gl/pnl-cash.csv' });
   archive.append(glBalanceSheetToCsv(glBundle.balanceSheet), { name: 'gl/balance-sheet.csv' });
@@ -275,6 +286,7 @@ function appendTaxPackageStatements(archive, { year, pnlData, glBundle, csv, w2L
 module.exports = {
   GL_REVENUE_BRIDGE_SQL,
   loadTaxPackageGlBundle,
+  loadTaxPackagePnlAndGl,
   appendGlTaxPackageFiles,
   appendTaxPackageStatements,
   buildGlUnifiedReadme,

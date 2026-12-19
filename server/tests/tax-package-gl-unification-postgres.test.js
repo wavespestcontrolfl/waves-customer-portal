@@ -193,6 +193,80 @@ postgres('tax-package-gl real PostgreSQL invariants', () => {
     expect(bundle.salesTax.ending_payable_cents).toBe(bs2100After);
   });
 
+  test('preserves reinstated payment revenue and DR-15 remittance classification across depth-2 reversals', async () => {
+    // 1. Reinstated payment (payment -> reversal -> reversal-of-reversal) must keep $100 cash revenue.
+    const { entry: pay } = await postJournalEntry({
+      entryDate: '2034-04-10',
+      entryType: 'operational',
+      basisScope: 'both',
+      sourceType: 'payment',
+      memo: 'Synthetic customer check payment',
+      lines: [
+        { accountCode: '1010', debitCents: 10000, creditCents: 0 },
+        { accountCode: '1100', debitCents: 0, creditCents: 10000 },
+      ],
+    }, { conn: trx });
+    const { reversal: payRev1 } = await reverseJournalEntry(pay.id, {
+      reversalDate: '2034-04-11',
+      reason: 'Synthetic payment reversal',
+      conn: trx,
+    });
+    await reverseJournalEntry(payRev1.id, {
+      reversalDate: '2034-04-12',
+      reason: 'Synthetic payment reinstatement',
+      conn: trx,
+    });
+
+    // 2. Accrued $100 sales tax + $100 DR-15 remittance reversed twice must report $100 accrued & $100 remitted.
+    await postJournalEntry({
+      entryDate: '2034-05-01',
+      entryType: 'operational',
+      basisScope: 'accrual_only',
+      sourceType: 'invoice',
+      memo: 'Synthetic taxable commercial invoice',
+      lines: [
+        { accountCode: '1100', debitCents: 110000, creditCents: 0 },
+        { accountCode: '4000', debitCents: 0, creditCents: 100000 },
+        { accountCode: '2100', debitCents: 0, creditCents: 10000 },
+      ],
+    }, { conn: trx });
+    const { entry: remit } = await postJournalEntry({
+      entryDate: '2034-05-20',
+      entryType: 'operational',
+      basisScope: 'both',
+      sourceType: 'sales_tax_remittance',
+      idempotencyKey: 'tax-remit:synthetic-2034-05',
+      memo: 'Synthetic FL DR-15 remittance',
+      lines: [
+        { accountCode: '2100', debitCents: 10000, creditCents: 0 },
+        { accountCode: '1010', debitCents: 0, creditCents: 10000 },
+      ],
+    }, { conn: trx });
+    const { reversal: remitRev1 } = await reverseJournalEntry(remit.id, {
+      reversalDate: '2034-05-21',
+      reason: 'Synthetic remittance reversal',
+      conn: trx,
+    });
+    await reverseJournalEntry(remitRev1.id, {
+      reversalDate: '2034-05-22',
+      reason: 'Synthetic remittance reinstatement',
+      conn: trx,
+    });
+
+    const bundle = await loadTaxPackageGlBundle({
+      conn: trx,
+      from: '2034-01-01',
+      to: '2034-12-31',
+      legacyPnlData: { revenue: { total: 100 }, deductions: { total: 0 } },
+      now: new Date('2034-12-31T17:00:00Z'),
+    });
+
+    expect(bundle.pnlCash.totals.revenue_cents).toBe(10000);
+    expect(bundle.salesTax.tax_accrued_cents).toBe(10000);
+    expect(bundle.salesTax.tax_remitted_cents).toBe(10000);
+    expect(bundle.salesTax.ending_payable_cents).toBe(bundle.salesTax.opening_payable_cents);
+  });
+
   test('executes repeatable-read read-only transaction cleanly against a pool connection', async () => {
     const out = await loadTaxPackageGlBundle({
       conn: database,

@@ -672,6 +672,17 @@ function computeCashFlowStatement(accounts, periodSums, openingSums, { from, to,
 
 // ── Database Query Helpers ───────────────────────────────────────────────────
 
+const ROOT_ORIG_LATERAL_SQL = 'LEFT JOIN LATERAL ('
+  + 'WITH RECURSIVE rev_root AS ('
+  + 'SELECT p.id, p.reverses_entry_id, p.source_type, p.idempotency_key, 1 AS depth '
+  + 'FROM gl_journal_entries p WHERE p.id = e.reverses_entry_id '
+  + 'UNION ALL '
+  + 'SELECT parent.id, parent.reverses_entry_id, parent.source_type, parent.idempotency_key, r.depth + 1 '
+  + 'FROM rev_root r JOIN gl_journal_entries parent ON parent.id = r.reverses_entry_id '
+  + 'WHERE r.reverses_entry_id IS NOT NULL AND r.depth < 16'
+  + ') SELECT source_type, idempotency_key FROM rev_root ORDER BY depth DESC LIMIT 1'
+  + ') AS orig ON TRUE';
+
 function nonClosingRootSql(alias = 'e') {
   return `(${alias}.entry_type <> 'closing' AND NOT EXISTS (`
     + 'WITH RECURSIVE closing_chain AS ('
@@ -1155,7 +1166,7 @@ async function queryCashBasisSums(conn, { from, to }) {
 
   const activityRows = await conn('gl_journal_lines as l')
     .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
-    .leftJoin('gl_journal_entries as orig', 'orig.id', 'e.reverses_entry_id')
+    .joinRaw(ROOT_ORIG_LATERAL_SQL)
     .join('gl_accounts as a', 'a.id', 'l.account_id')
     .where('e.status', 'posted')
     .where('e.entry_date', '>=', from)
@@ -1196,7 +1207,7 @@ async function queryCashBasisSums(conn, { from, to }) {
       invoiceRefs.length
         ? conn('gl_journal_lines as l')
           .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
-          .leftJoin('gl_journal_entries as orig', 'orig.id', 'e.reverses_entry_id')
+          .joinRaw(ROOT_ORIG_LATERAL_SQL)
           .join('gl_accounts as a', 'a.id', 'l.account_id')
           .where('e.status', 'posted')
           .where('e.entry_date', '<', from)
@@ -1433,7 +1444,7 @@ async function getSalesTaxLiabilitySummary({ from = null, to = null, conn = db }
       ),
     conn('gl_journal_lines as l')
       .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
-      .leftJoin('gl_journal_entries as orig', 'orig.id', 'e.reverses_entry_id')
+      .joinRaw(ROOT_ORIG_LATERAL_SQL)
       .where('l.account_id', taxAccount.id)
       .where('e.status', 'posted')
       .whereIn('e.basis_scope', ['both', 'accrual_only'])
