@@ -12,6 +12,7 @@ const logger = require('./logger');
 const { scrubPansDetailed } = require('../utils/pan-scrub');
 const modelsConfig = require('../config/models');
 const { normalizeSmsPunctuation, validateProtectedFacts } = require('../utils/dictation-format');
+const { editDistance } = require('../utils/dictation-suggestions');
 const { recordDictationFailure, recordDictationSuccess } = require('./dictation-health');
 
 const OPENAI_RESPONSES_API = 'https://api.openai.com/v1/responses';
@@ -115,23 +116,13 @@ function acceptCleanupCandidate(data, raw, channel) {
   return { text: scrubbed, cleaned: scrubbed !== raw };
 }
 
-function editDistanceWithin2(a, b) {
-  if (Math.abs(a.length - b.length) > 2) return false;
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i += 1) {
-    const cur = [i];
-    for (let j = 1; j <= b.length; j += 1) {
-      cur[j] = Math.min(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    }
-    prev = cur;
-  }
-  return prev[b.length] <= 2;
-}
+const GREETING_NAME_RE = /\b(?:hi|hey|hello|dear|thanks|thank\s+you|mr\.?|mrs\.?|ms\.?)\s+([A-Za-z]{3,})\b/gi;
 
 function looksLikeMisheardKnownName(word, known) {
   if (known.has(word)) return false;
   for (const name of known) {
-    if (name.length >= 3 && (editDistanceWithin2(word, name) || word.slice(0, 3) === name.slice(0, 3))) return true;
+    const close = Math.abs(word.length - name.length) <= 2 && editDistance(word, name) <= 2;
+    if (name.length >= 3 && (close || word.slice(0, 3) === name.slice(0, 3))) return true;
   }
   return false;
 }
@@ -147,6 +138,9 @@ function hasPotentialMisheardName(raw, context) {
     const lower = match[1].toLowerCase();
     if (match.index > 0 && !known.has(lower)) return true;
     if (match.index === 0 && looksLikeMisheardKnownName(lower, known)) return true;
+  }
+  for (const match of raw.matchAll(GREETING_NAME_RE)) {
+    if (looksLikeMisheardKnownName(match[1].toLowerCase(), known)) return true;
   }
   return false;
 }

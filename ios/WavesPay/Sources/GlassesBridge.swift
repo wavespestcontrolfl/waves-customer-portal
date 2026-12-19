@@ -186,6 +186,10 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private(set) var isTrackingSpeed = false
     private(set) var cameraStopCount = 0
     private(set) var audioSessionDeactivateCount = 0
+    private(set) var audioSessionDeactivateFailureCount = 0
+    var deactivateAudioSessionHandler: () throws -> Void = {
+        try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
     private(set) var lastSpokenText = ""
     var isVisualLocked: Bool { GlassesGuardrails.isVisualLocked(speedMps: speedMps) }
 
@@ -636,9 +640,13 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     private func deactivateVoiceAudioSession() {
         guard ownsVoiceAudioSession else { return }
-        ownsVoiceAudioSession = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        audioSessionDeactivateCount += 1
+        do {
+            try deactivateAudioSessionHandler()
+            ownsVoiceAudioSession = false
+            audioSessionDeactivateCount += 1
+        } catch {
+            audioSessionDeactivateFailureCount += 1
+        }
     }
 
     func setRecordingVoiceForTesting(_ active: Bool, ownsSession: Bool? = nil) {

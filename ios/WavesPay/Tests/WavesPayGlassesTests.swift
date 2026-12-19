@@ -136,6 +136,21 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertFalse(bridge.speak("Blocked while preparing voice"))
         bridge.pauseForHandoff()
         XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Handoff before audio activation must not deactivate another audio session.")
+
+        // Failed AVAudioSession deactivation must keep ownership so a subsequent teardown can recover.
+        var shouldFail = true
+        bridge.deactivateAudioSessionHandler = {
+            if shouldFail {
+                throw NSError(domain: "WavesAdminGlassesTest", code: 500)
+            }
+        }
+        bridge.setRecordingVoiceForTesting(true)
+        bridge.pauseForHandoff()
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Failed deactivation must not increment success count.")
+        XCTAssertEqual(bridge.audioSessionDeactivateFailureCount, 1, "Failed deactivation must be counted.")
+        shouldFail = false
+        bridge.pauseForHandoff()
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 2, "Retained ownership must allow retry teardown to succeed.")
     }
 
     func testHealthMonitorPreservesZeroBatteryAndHonestAlerts() {

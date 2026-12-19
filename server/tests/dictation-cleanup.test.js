@@ -135,6 +135,7 @@ describe('dictation-cleanup', () => {
     expect(shouldSkipShortCleanup('Tomorrow, make that today')).toBe(false);
     expect(shouldSkipShortCleanup('Outside, make that inside')).toBe(false);
     expect(shouldSkipShortCleanup('Hi Thomas, see you soon', { customerNames: ['Toma Popescu'] })).toBe(false);
+    expect(shouldSkipShortCleanup('Hi thomas, see you tomorrow.', { customerNames: ['Toma Popescu'] })).toBe(false);
     expect(shouldSkipShortCleanup('Thomas, see you soon', { customerNames: ['Toma Popescu'] })).toBe(false);
     expect(shouldSkipShortCleanup('Toma, see you soon', { customerNames: ['Toma Popescu'] })).toBe(true);
     expect(shouldSkipShortCleanup('Gate locked, all set', { customerNames: ['Toma Popescu'] })).toBe(true);
