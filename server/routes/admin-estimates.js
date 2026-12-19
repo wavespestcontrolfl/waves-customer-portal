@@ -4096,7 +4096,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
             } : {}),
             ...fieldFindingPub.yardFindingSmsSendOverrides(db, estimate, options.liveYardFindingGuard),
             metadata: {
-              original_message_type: smsTemplateKey, staff_action_confirmation: !options.movingAutoSend && !options.autoSend,
+              original_message_type: smsTemplateKey, staff_action_confirmation: !options.movingAutoSend && !options.autoSend && !options.callerPreClaimed,
             },
           });
           if (!result.sent) {
