@@ -10,6 +10,7 @@
  */
 const db = require('../../models/db');
 const { etDateString } = require('../../utils/datetime-et');
+const { dateOnlyString, diffDateOnlyDays } = require('../../utils/date-only');
 const { loadServiceRecordFacts, SERVICE_RECORD_COLUMNS } = require('./service-record-facts');
 const applicationLimits = require('../application-limits');
 const PropertyPrefsStore = require('../property-preferences-store');
@@ -32,7 +33,7 @@ const TURF_RISK_FLAGS = [
 ];
 
 const orNull = (v) => (v === undefined ? null : v);
-const toDateOnly = (v) => (v instanceof Date && !Number.isNaN(v.getTime()) ? v.toISOString().slice(0, 10) : String(v || '').slice(0, 10));
+const toDateOnly = (v) => dateOnlyString(v);
 
 function parseJsonArray(val) {
   if (Array.isArray(val)) return val;
@@ -56,12 +57,10 @@ function fertilizerBlackoutAdvisory(turf, addr, todayDate) {
   return { active: null, jurisdiction: 'Unknown jurisdiction', window: 'Unknown — verify property city or ZIP before applying nitrogen or phosphorus fertilizer.' };
 }
 
-function daysBetweenDates(earlierDate, todayStr) {
-  const d1 = toDateOnly(earlierDate);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(d1) || !/^\d{4}-\d{2}-\d{2}$/.test(todayStr)) return null;
-  const ms = new Date(`${todayStr}T12:00:00Z`).getTime() - new Date(`${d1}T12:00:00Z`).getTime();
-  return Number.isFinite(ms) ? Math.max(0, Math.round(ms / 86400000)) : null;
-}
+const daysBetweenDates = (earlierDate, todayStr) => {
+  const days = diffDateOnlyDays(earlierDate, todayStr);
+  return days == null ? null : Math.max(0, days);
+};
 
 function applyMoveConfirmation(p, t) {
   if (!p.irrigation_home_changed_at) return { p, t, moved: false };
