@@ -115,14 +115,33 @@ describe('PR 1A: estimate-expiration unsent-draft notification guard', () => {
     expect(triggerNotification).not.toHaveBeenCalled();
   });
 
-  test('hadCustomerDeliveryOrView distinguishes real delivery/view from pure unsent draft and suppressed deliveryState', () => {
+  test('hadCustomerDeliveryOrView distinguishes real delivery/view from pure unsent draft, self-serve, and suppressed deliveryState', () => {
     expect(hadCustomerDeliveryOrView({ status: 'draft', sent_at: null, viewed_at: null, view_count: 0 })).toBe(false);
-    expect(hadCustomerDeliveryOrView({ status: 'draft', sent_at: '2026-12-10T00:00:00Z' })).toBe(true);
+    // Legacy pre-deliveryState row (created before FIRST_DELIVERY_STAMP_SINCE_MS) with sent_at counts
+    expect(hadCustomerDeliveryOrView({ status: 'sent', created_at: '2026-01-10T00:00:00Z', sent_at: '2026-01-10T00:05:00Z' })).toBe(true);
     expect(hadCustomerDeliveryOrView({ status: 'draft', viewed_at: '2026-12-10T00:00:00Z' })).toBe(true);
-    expect(hadCustomerDeliveryOrView({ status: 'sent', sent_at: null })).toBe(true);
+    // Undelivered self-serve estimate (plan_start) with bare sent_at and no deliveryState does NOT fire walk-away
+    expect(hadCustomerDeliveryOrView({
+      status: 'sent',
+      source: 'plan_start',
+      created_at: '2026-12-10T00:00:00Z',
+      sent_at: '2026-12-10T00:00:00Z',
+      viewed_at: null,
+      view_count: 0,
+      estimate_data: {},
+    })).toBe(false);
+    // Website quote with websiteLinkText.at counts as real delivery
+    expect(hadCustomerDeliveryOrView({
+      status: 'sent',
+      source: 'quote_wizard',
+      created_at: '2026-12-10T00:00:00Z',
+      sent_at: '2026-12-10T00:00:00Z',
+      estimate_data: { websiteLinkText: { at: '2026-12-10T00:01:00Z' } },
+    })).toBe(true);
     // Delivery attempted by send path, but every channel was suppressed/failed and customer never viewed
     expect(hadCustomerDeliveryOrView({
       status: 'sent',
+      created_at: '2026-12-10T00:00:00Z',
       sent_at: '2026-12-10T00:00:00Z',
       viewed_at: null,
       view_count: 0,
@@ -131,6 +150,7 @@ describe('PR 1A: estimate-expiration unsent-draft notification guard', () => {
     // Real deliveryState handoff counts as reached
     expect(hadCustomerDeliveryOrView({
       status: 'sent',
+      created_at: '2026-12-10T00:00:00Z',
       sent_at: '2026-12-10T00:00:00Z',
       viewed_at: null,
       view_count: 0,
@@ -155,6 +175,9 @@ describe('PR 1A: runUnsentDraftAgingAlert morning digest', () => {
       { id: '9', customer_id: 'c6', customer_name: 'Already Booked', customer_phone: '9415556666', address: '300 Pine St, Bradenton, FL 34211', service_interest: 'Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-16T08:00:00Z' },
       { id: '10', customer_id: 'c7', customer_name: 'Commercial Proposal', customer_phone: '9415557777', address: '400 Plaza Way, Sarasota, FL 34243', service_interest: 'Commercial Pest', annual_total: 0, monthly_total: 0, onetime_total: 0, estimate_data: { proposal: { buildings: [{ lineItems: [{ amount: 250 }] }] } }, created_at: '2026-12-16T09:00:00Z' },
       { id: '11', customer_id: 'c8', customer_name: 'Unpublished Self Serve', customer_phone: '9415558888', address: '600 Palm Dr, Bradenton, FL 34211', service_interest: 'Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-16T07:00:00Z' },
+      { id: '12', customer_id: 'c9', customer_name: 'Assessment Predraft', customer_phone: '9415559001', address: '700 River Rd, Parrish, FL 34219', service_interest: 'Pest', annual_total: 420, onetime_total: 0, estimate_data: { assessment_exception: { call_log_id: 'call-1', scheduled_service_id: 'ss-1' } }, created_at: '2026-12-16T07:00:00Z' },
+      { id: '13', customer_id: 'c10', customer_name: 'Website Texted Later', customer_phone: '9415559002', address: '800 Gulf Ave, Sarasota, FL 34231', service_interest: 'Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-16T07:00:00Z' },
+      { id: '14', customer_id: 'c11', customer_name: 'Viewed Copy Later', customer_phone: '9415559003', address: '900 Bayshore Rd, Bradenton, FL 34205', service_interest: 'Pest', annual_total: 420, onetime_total: 0, created_at: '2026-12-16T07:00:00Z' },
     ];
     const delivered = [
       // Newer verified handoff on same property supersedes c3's older draft ('4')
@@ -164,7 +187,11 @@ describe('PR 1A: runUnsentDraftAgingAlert morning digest', () => {
       // Newer quote for a DIFFERENT property MUST NOT suppress c5's draft ('8')
       { id: 'other-prop-c5', customer_id: 'c5', customer_phone: '9415555555', address: '999 Beach Blvd, Sarasota, FL 34231', created_at: '2026-12-16T12:00:00Z', sent_at: '2026-12-16T12:05:00Z', handed_off_at: '2026-12-16T12:05:00Z', status: 'sent' },
       // Unpublished self-serve quote_wizard row stamps bare sent_at with NO verified handoff — MUST NOT suppress c8's draft ('11')
-      { id: 'wizard-c8', customer_id: 'c8', customer_phone: '9415558888', address: '600 Palm Dr, Bradenton, FL 34211', created_at: '2026-12-16T11:00:00Z', sent_at: '2026-12-16T11:00:00Z', status: 'sent', source: 'quote_wizard' },
+      { id: 'wizard-c8', customer_id: 'c8', customer_phone: '9415558888', address: '600 Palm Dr, Bradenton, FL 34211', created_at: '2026-12-16T11:00:00Z', sent_at: '2026-12-16T11:00:00Z', status: 'sent', source: 'plan_start', estimate_data: {} },
+      // Newer website quote delivered via websiteLinkText.at DOES supersede c10's draft ('13')
+      { id: 'webtext-c10', customer_id: 'c10', customer_phone: '9415559002', address: '800 Gulf Ave, Sarasota, FL 34231', created_at: '2026-12-16T11:00:00Z', status: 'sent', source: 'quote_wizard', estimate_data: { websiteLinkText: { at: '2026-12-16T11:05:00Z' } } },
+      // Newer quote opened via standalone customer view DOES supersede c11's draft ('14')
+      { id: 'viewed-c11', customer_id: 'c11', customer_phone: '9415559003', address: '900 Bayshore Rd, Bradenton, FL 34205', created_at: '2026-12-16T11:00:00Z', viewed_at: '2026-12-16T11:10:00Z', status: 'viewed', source: 'manual', estimate_data: {} },
     ];
     const bookedByCustomer = new Map([
       ['c6', [{ customer_id: 'c6', service_address_line1: '300 Pine St', service_address_city: 'Bradenton', service_address_zip: '34211', created_at: '2026-12-17T09:00:00Z' }]],
@@ -176,6 +203,9 @@ describe('PR 1A: runUnsentDraftAgingAlert morning digest', () => {
     expect(out.find((i) => i.id === '10')).toMatchObject({ needsPrice: false });
     expect(out.find((i) => i.id === '9')).toBeUndefined();
     expect(out.find((i) => i.id === '1')).toBeUndefined();
+    expect(out.find((i) => i.id === '12')).toBeUndefined();
+    expect(out.find((i) => i.id === '13')).toBeUndefined();
+    expect(out.find((i) => i.id === '14')).toBeUndefined();
   });
 
   test('raises one deduped daily bell validated through real composeAdminAlert and raiseAdminAlert', async () => {
@@ -303,8 +333,55 @@ describe('PR 1B: GATE_GENERAL_PEST_FIRST_VISIT_TREATS consultation suppression',
     ['Inspection / come look request', { lead: { service_interest: 'Recurring Pest Control', notes: 'wants someone to come look first' } }],
     ['Missing / blank service_interest', { lead: { service_interest: '' } }],
     ['Multi-service estimate lineItems', { lead: { service_interest: 'Quarterly Pest Control Service' }, estimateData: { engineResult: { lineItems: [{ service: 'pest_control' }, { service: 'lawn_care' }] } } }],
+    ['SERVER repriced lawn result with stale pest engineResult', {
+      lead: { service_interest: 'Quarterly Pest Control Service' },
+      estimate: { pricing_authority: 'SERVER' },
+      estimateData: {
+        engineResult: { lineItems: [{ service: 'pest_control', annualTotal: 420 }] },
+        result: { recurring: { items: [{ service: 'lawn_care', annualTotal: 660 }] } },
+      },
+    }],
   ])('gate ON keeps free Waves Assessment for %s', (_label, args) => {
     process.env.GATE_GENERAL_PEST_FIRST_VISIT_TREATS = 'true';
     expect(shouldSuppressGeneralPestConsultation(args)).toBe(false);
+  });
+
+  test('gate ON suppresses Waves Assessment wording and links in extended tracked new-lead step and hot-click nudge', async () => {
+    const prevInsp = process.env.GATE_LEAD_INSPECTION_LINK;
+    process.env.GATE_LEAD_INSPECTION_LINK = 'true';
+    process.env.GATE_GENERAL_PEST_FIRST_VISIT_TREATS = 'true';
+    try {
+      const { renderTrackedNewLeadStep } = require('../services/new-lead-drip-tracks');
+      const lead = {
+        id: '11111111-1111-4111-8111-111111111111',
+        email: 'homeowner@example.com',
+        service_interest: 'Recurring Pest Control',
+        status: 'new',
+      };
+      const step3 = await renderTrackedNewLeadStep({
+        step: { step_order: 3 },
+        lead,
+        recipientEmail: lead.email,
+        trackClicks: true,
+      });
+      expect(step3.links.assessmentUrl).toBeNull();
+      expect(step3.htmlBody).not.toContain('Waves Assessment');
+      expect(step3.textBody).not.toContain('Waves Assessment');
+
+      const nudge = await renderTrackedNewLeadStep({
+        step: { step_order: 2 },
+        lead,
+        recipientEmail: lead.email,
+        isHotClickNudge: true,
+        hotClickCtaKind: 'assessment',
+        trackClicks: true,
+      });
+      expect(nudge.links.assessmentUrl).toBeNull();
+      expect(nudge.subject).not.toContain('Waves Assessment');
+      expect(nudge.htmlBody).not.toContain('Waves Assessment');
+    } finally {
+      if (prevInsp === undefined) delete process.env.GATE_LEAD_INSPECTION_LINK;
+      else process.env.GATE_LEAD_INSPECTION_LINK = prevInsp;
+    }
   });
 });

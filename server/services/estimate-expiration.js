@@ -17,6 +17,7 @@ const { ESTIMATE_SEND_EXPIRY_DAYS } = require('./admin-estimate-persistence');
 const { EXPIRED_DISPOSITION_SQL } = require('./estimate-disposition');
 const { FIXED_BID_VALIDITY_ABSENT_SQL } = require('./proposal-bid');
 const { evaluateReplyExpiryPause, replyExtensionDeadline, shouldPauseEstimateExpiry } = require('./estimate-expiry-reply-guard');
+const { firstDeliveryEvidenceMs, isUndeliveredSelfServe } = require('./self-serve-estimates');
 
 const REPLY_CHECK_COLUMNS = [
   'id', 'status', 'source', 'customer_id', 'customer_email', 'customer_phone',
@@ -49,14 +50,13 @@ function rowShowsCustomerView(row) {
 
 function rowShowsDeliveryOrView(row) {
   if (!row) return false;
-  if (rowShowsCustomerView(row)) return true;
   const data = parseEstimateDataObj(row.estimate_data);
+  if (isUndeliveredSelfServe(row.source, data)) return false;
+  if (rowShowsCustomerView(row)) return true;
   if (data && data.deliveryState && typeof data.deliveryState === 'object') {
     return deliveryStateShowsHandoff(data.deliveryState);
   }
-  // Explicit legacy fallback for rows written before deliveryState existed.
-  const st = String(row.status || '').trim().toLowerCase();
-  return st === 'sent' || st === 'viewed' || Boolean(row.sent_at);
+  return firstDeliveryEvidenceMs(row) != null;
 }
 
 // True ONLY when the estimate had real customer delivery or view evidence before expiry

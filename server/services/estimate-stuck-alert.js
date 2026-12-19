@@ -516,9 +516,10 @@ const {
   isSupersededBySamePropertySend,
   isCustomerBookedAfterDraft,
   isDuplicateDraftForSameOwnerAndProperty,
-  loadLaterSentEstimates,
   loadBookedVisitsForDrafts,
 } = require('./lead-quote-sla-alarms');
+const { firstDeliveryEvidenceMs, firstDeliveryEvidenceSql } = require('./self-serve-estimates');
+const { HANDOFF_COLS, handedOffWithin } = require('./call-commitments');
 
 function parseEstData(raw) {
   if (!raw) return null;
@@ -569,11 +570,25 @@ function toActionableDraft(row, nowMs) {
   };
 }
 
+function isPendingAssessmentPredraft(row) {
+  const data = parseEstData(row?.estimate_data);
+  return Boolean(data && (data.scheduled_service_id || data.assessment_exception));
+}
+
+function enrichSupersededDeliveryRows(rows) {
+  return (rows || []).map((row) => {
+    if (!row || row.handed_off_at || row.first_handed_off_at || row.accept_witness_at) return row;
+    const ms = firstDeliveryEvidenceMs(row);
+    return ms != null ? { ...row, handed_off_at: new Date(ms).toISOString() } : row;
+  });
+}
+
 function isActionableDraftCandidate(row, sentByKey, kept, bookedByCustomer) {
   const phone = String(row?.customer_phone || '').trim();
   const email = String(row?.customer_email || '').trim();
   if (!phone && !email) return false;
   if (isInternalTestContact({ customerId: row?.customer_id, firstName: row?.customer_name, phone, email })) return false;
+  if (isPendingAssessmentPredraft(row)) return false;
   const createdMs = Date.parse(row.created_at);
   if (!Number.isFinite(createdMs)) return false;
   if (isCustomerBookedAfterDraft(row, createdMs, bookedByCustomer)) return false;
@@ -583,7 +598,7 @@ function isActionableDraftCandidate(row, sentByKey, kept, bookedByCustomer) {
 
 function filterActionableUnsentDrafts(rawDrafts, deliveredRows, now, bookedByCustomer = null) {
   const nowMs = now.getTime();
-  const sentByKey = buildSentByOwnerMap(deliveredRows);
+  const sentByKey = buildSentByOwnerMap(enrichSupersededDeliveryRows(deliveredRows));
   const sorted = [...(rawDrafts || [])].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   const kept = [];
   for (const row of sorted) {
@@ -641,12 +656,30 @@ async function closePriorUnsentDraftKeys(conn, now, keepKey, status, resolution)
   return Number(await episodes.closeAdminAlertKeys(conn, keys, status, { now, resolution })) || 0;
 }
 
+async function loadSupersededDeliveredEstimates(conn, since) {
+  const deliverySql = firstDeliveryEvidenceSql('estimates');
+  return conn('estimates')
+    .whereNull('archived_at')
+    .whereIn('status', ['sent', 'viewed', 'accepted'])
+    .where('created_at', '>=', since)
+    .where((qb) => {
+      handedOffWithin(qb, since);
+      qb.orWhereRaw(`${deliverySql} > ?`, [since]);
+    })
+    .select(
+      'estimates.customer_id', 'estimates.customer_phone', 'estimates.customer_email',
+      'estimates.property_id', 'estimates.address', 'estimates.archived_at',
+      'estimates.created_at', 'estimates.viewed_at', 'estimates.source', 'estimates.estimate_data',
+      ...HANDOFF_COLS(conn),
+    );
+}
+
 /**
  * Daily morning admin digest of genuinely actionable unsent estimate drafts
  * aged >=24h (flagging >=72h as overdue and $0 drafts as "needs price").
- * Skips synthetic/placeholder drafts, contactless rows, test customers,
- * duplicates per prospect+property, booked visits, and drafts superseded
- * by a newer verified quote handoff (shared helpers from lead-quote-sla-alarms.js).
+ * Skips synthetic/placeholder drafts, pending call-booked assessment predrafts,
+ * contactless rows, test customers, duplicates per prospect+property, booked visits,
+ * and drafts superseded by a newer verified quote handoff, websiteLinkText, or view.
  * Zero customer comms; closes prior day bells automatically when cleared.
  */
 async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = raiseAdminAlert } = {}) {
@@ -666,6 +699,7 @@ async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = r
     .where('created_at', '>=', lookback)
     .where(function () { this.whereNull('expires_at').orWhere('expires_at', '>', now); })
     .where(function () { this.whereNull('source').orWhereNotIn('source', UNSENT_DRAFT_EXCLUDED_SOURCES); })
+    .whereRaw("(estimate_data -> 'scheduled_service_id') IS NULL AND (estimate_data -> 'assessment_exception') IS NULL")
     .select(
       'id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email',
       'property_id', 'address', 'estimate_data',
@@ -678,7 +712,7 @@ async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = r
   }
 
   const [deliveredRows, bookedByCustomer] = await Promise.all([
-    loadLaterSentEstimates(conn, lookback, { requireCreatedAfter: false }),
+    loadSupersededDeliveredEstimates(conn, lookback),
     loadBookedVisitsForDrafts(conn, rawDrafts),
   ]);
   const items = filterActionableUnsentDrafts(rawDrafts, Array.isArray(deliveredRows) ? deliveredRows : [], now, bookedByCustomer);

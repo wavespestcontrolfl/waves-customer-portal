@@ -23,6 +23,7 @@
 const { RECURRING_PEST_PROGRAMS, normalizeServiceKey } = require('../config/recurring-pest-programs');
 const { generalPestFirstVisitTreatsLive } = require('../config/feature-gates');
 const { isCommercialEstimateData } = require('./estimate-delivery-options');
+const { storedEstimateContainer } = require('./estimate-result-container');
 
 function leadWantsRecurringPlan(lead) {
   const raw = lead?.service_interest;
@@ -63,7 +64,7 @@ function parseEstimateDataObject(raw) {
 }
 
 function isStandardPestLineItem(item) {
-  const svc = String(item.service || '').trim().toLowerCase();
+  const svc = String(item.service || item.serviceKey || item.key || '').trim().toLowerCase();
   if (svc !== 'pest_control' && svc !== 'pest') return false;
   const roach = String(item.roachType || item.roach_type || '').trim().toLowerCase();
   if (roach && roach !== 'none') return false;
@@ -76,9 +77,22 @@ function isStandardPestServiceEntry([key, val]) {
   return !roach || roach === 'none';
 }
 
-function lineItemsOf(data) {
-  const engine = data.engineResult || data.result;
-  return (engine && engine.lineItems) || data.lineItems || null;
+function authoritativeItemsOf(data, pricingAuthority) {
+  const container = storedEstimateContainer(data, { pricingAuthority }) || data;
+  if (!container || typeof container !== 'object') return [];
+  const nestedRec = container.results && container.results.recurring;
+  const nestedOne = container.results && container.results.oneTime;
+  return [
+    container.lineItems,
+    container.recurring && container.recurring.items,
+    nestedRec && nestedRec.items,
+    container.oneTime && container.oneTime.items,
+    container.oneTime && container.oneTime.specItems,
+    nestedOne && nestedOne.items,
+    nestedOne && nestedOne.specItems,
+    container.specItems,
+    container.quoteRequiredItems,
+  ].filter(Array.isArray).flat().filter((item) => item && typeof item === 'object');
 }
 
 function servicesMapOf(data) {
@@ -86,12 +100,11 @@ function servicesMapOf(data) {
   return (inputs && inputs.services) || null;
 }
 
-function structuredServicesGeneralPestOnly(estimateData) {
+function structuredServicesGeneralPestOnly(estimateData, { pricingAuthority = null } = {}) {
   if (!estimateData) return null;
-  const lineItems = lineItemsOf(estimateData);
-  if (Array.isArray(lineItems) && lineItems.length > 0) {
-    const active = lineItems.filter((item) => Boolean(item && item.service));
-    return active.length > 0 && active.every(isStandardPestLineItem);
+  const items = authoritativeItemsOf(estimateData, pricingAuthority);
+  if (items.length > 0) {
+    return items.every(isStandardPestLineItem);
   }
   const servicesObj = servicesMapOf(estimateData);
   if (servicesObj && typeof servicesObj === 'object') {
@@ -169,7 +182,9 @@ function shouldSuppressGeneralPestConsultation({ lead = null, estimate = null, e
   const rawData = estimateData || (estimate ? estimate.estimate_data : null);
   const data = parseEstimateDataObject(rawData);
   if (hasCommercialOrProposalFlag(lead, estimate, data) || hasKeepCue(lead, estimate)) return false;
-  const structuredVerdict = structuredServicesGeneralPestOnly(data);
+  const structuredVerdict = structuredServicesGeneralPestOnly(data, {
+    pricingAuthority: estimate ? estimate.pricing_authority : null,
+  });
   if (structuredVerdict !== null) return structuredVerdict && !hasCompoundInterest(lead, estimate);
   return textInterestsMatchGeneralPest(lead, estimate);
 }

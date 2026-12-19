@@ -28,6 +28,7 @@ const { TTL_SECONDS: CONSULT_TTL_SECONDS } = require('../utils/lead-consultation
 const { leadInspectionLinkLive } = require('../config/feature-gates');
 const { leadLinkRefusal, consultationUrlForLead } = require('./lead-consultation-link');
 const { recipientIsLead } = require('./lead-consultation-email-block');
+const { shouldSuppressGeneralPestConsultation } = require('./lead-recurring-intent');
 const { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } = require('../constants/business');
 const logger = require('./logger');
 
@@ -184,7 +185,8 @@ async function mintQuoteUrl({ lead, enrollment, sendId, recipientEmail, trackCli
   return wrapped || (token ? publicFallback : targetUrl);
 }
 
-async function mintAssessmentUrl({ lead, enrollment, sendId, recipientEmail, trackClicks }) {
+async function mintAssessmentUrl({ lead, enrollment, sendId, recipientEmail, trackClicks, suppressAssessment = false }) {
+  if (suppressAssessment) return null;
   if (!trackClicks || !leadInspectionLinkLive() || !lead || !lead.id) return null;
   if (!recipientIsLead(recipientEmail, lead)) return null;
   try {
@@ -354,7 +356,7 @@ Reply with one word and we will tell you what usually causes it and what fixes i
   };
 }
 
-function step3Copy(track) {
+function step3Copy(track, suppressAssessment = false) {
   if (track === 'lawn_ts') {
     return {
       subject: 'Still looking for lawn care help?',
@@ -389,40 +391,52 @@ We are a local family-owned Southwest Florida team with offices in Lakewood Ranc
 Use the links below to book a free Waves Assessment or get your exact price.`,
     };
   }
+  const ctaHtml = suppressAssessment
+    ? '<p>Tap below for your exact price.</p>'
+    : '<p>Tap below for your exact price or to book a free Waves Assessment.</p>';
+  const ctaText = suppressAssessment
+    ? 'Use the link below for your exact price.'
+    : 'Use the links below for your exact price or to book a free Waves Assessment.';
   return {
     subject: 'Still seeing pests around the house?',
     previewText: 'Local family-owned team across Manatee, Sarasota, and Charlotte counties — no long contract.',
     bodyHtml: `<p>Hi {{first_name}},</p>
 <p>Checking in once more in case pests are still popping up around your home.</p>
 <p>With Waves Pest Control, every quarterly pest visit covers the outside, plus an inside spray on your first visit and whenever you ask — with free return visits between stops and no long contract.</p>
-<p>Tap below for your exact price or to book a free Waves Assessment.</p>`,
+${ctaHtml}`,
     bodyText: `Hi {{first_name}},
 
 Checking in once more in case pests are still popping up around your home.
 
 With Waves Pest Control, every quarterly pest visit covers the outside, plus an inside spray on your first visit and whenever you ask — with free return visits between stops and no long contract.
 
-Use the links below for your exact price or to book a free Waves Assessment.`,
+${ctaText}`,
   };
 }
 
-function step4Copy() {
+function step4Copy(suppressAssessment = false) {
+  const offerHtml = suppressAssessment
+    ? 'If you still want a quote for your home or yard, tap below or reply with your address. Otherwise you can close your file in one tap below.'
+    : 'If you still want a quote or free Waves Assessment for your home or yard, tap below or reply with your address. Otherwise you can close your file in one tap below.';
+  const offerText = suppressAssessment
+    ? 'If you still want a quote for your home or yard, use the link below or reply with your address. Otherwise you can close your file below.'
+    : 'If you still want a quote or free Waves Assessment for your home or yard, use the links below or reply with your address. Otherwise you can close your file below.';
   return {
     subject: 'Should we close your Waves file?',
     previewText: 'Quick check so we do not clutter your inbox.',
     bodyHtml: `<p>Hi {{first_name}},</p>
 <p>We have not heard back, so we do not want to keep filling up your inbox.</p>
-<p>If you still want a quote or free Waves Assessment for your home or yard, tap below or reply with your address. Otherwise you can close your file in one tap below.</p>`,
+<p>${offerHtml}</p>`,
     bodyText: `Hi {{first_name}},
 
 We have not heard back, so we do not want to keep filling up your inbox.
 
-If you still want a quote or free Waves Assessment for your home or yard, use the links below or reply with your address. Otherwise you can close your file below.`,
+${offerText}`,
   };
 }
 
-function hotClickNudgeCopy(track, ctaKind) {
-  const checkedAssessment = ctaKind === 'assessment';
+function hotClickNudgeCopy(track, ctaKind, suppressAssessment = false) {
+  const checkedAssessment = !suppressAssessment && ctaKind === 'assessment';
   const subject = checkedAssessment
     ? 'Want us to hold a Waves Assessment time for you?'
     : 'Need a hand finishing your Waves quote?';
@@ -445,8 +459,8 @@ You can also pick right back up below.`,
   };
 }
 
-function selectStepCopy({ stepOrder, track, isHotClickNudge, hotClickCtaKind, pestRange }) {
-  if (isHotClickNudge) return hotClickNudgeCopy(track, hotClickCtaKind);
+function selectStepCopy({ stepOrder, track, isHotClickNudge, hotClickCtaKind, pestRange, suppressAssessment = false }) {
+  if (isHotClickNudge) return hotClickNudgeCopy(track, hotClickCtaKind, suppressAssessment);
   const order = Number(stepOrder);
   if (order === 1) {
     if (track === 'lawn_ts') return lawnStep1Copy();
@@ -454,8 +468,8 @@ function selectStepCopy({ stepOrder, track, isHotClickNudge, hotClickCtaKind, pe
     return pestStep1Copy(pestRange);
   }
   if (order === 2) return step2Copy(track);
-  if (order === 3) return step3Copy(track);
-  return step4Copy();
+  if (order === 3) return step3Copy(track, suppressAssessment);
+  return step4Copy(suppressAssessment);
 }
 
 async function renderTrackedNewLeadStep({
@@ -469,6 +483,7 @@ async function renderTrackedNewLeadStep({
   trackClicks = true,
 } = {}) {
   const track = classifyLeadDripTrack(lead);
+  const suppressAssessment = shouldSuppressGeneralPestConsultation({ lead });
   const pestRange = track === 'pest' && Number(step?.step_order) === 1 && !isHotClickNudge
     ? getLiveQuarterlyPestRange()
     : null;
@@ -478,11 +493,12 @@ async function renderTrackedNewLeadStep({
     isHotClickNudge,
     hotClickCtaKind,
     pestRange,
+    suppressAssessment,
   });
 
   const [quoteUrl, assessmentUrl, closeUrl] = await Promise.all([
     mintQuoteUrl({ lead, enrollment, sendId, recipientEmail, track, trackClicks }),
-    mintAssessmentUrl({ lead, enrollment, sendId, recipientEmail, trackClicks }),
+    mintAssessmentUrl({ lead, enrollment, sendId, recipientEmail, trackClicks, suppressAssessment }),
     mintCloseFileUrl({ lead, enrollment, sendId, recipientEmail, stepOrder: isHotClickNudge ? 2 : step?.step_order, trackClicks }),
   ]);
 
