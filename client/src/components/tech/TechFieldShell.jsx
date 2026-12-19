@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, matchPath, Outlet, useLocation } from 'react-router-dom';
+import { Link, matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import AddToHomeScreenHint from './AddToHomeScreenHint';
 import { useTechNavigationLock } from './TechNavigationLock';
 import { useTechBasePath } from './techBasePath';
 import TechEmergencySosDrawer from './TechEmergencySosDrawer';
 import TechMixCalcDrawer from './TechMixCalcDrawer';
 import TechWalkupQrDrawer from './TechWalkupQrDrawer';
+import { WAVES_VOICE_EVENT } from './wavesVoiceCommands';
 import './tech-field.css';
 
 // Mounted only after the admin shell verifies the staff profile. Child routes
@@ -15,6 +16,7 @@ import './tech-field.css';
 // persistent 1-tap Mix and Emergency SOS field pills (owner 2026-11-28).
 export default function TechFieldShell({ staffProfile = null, techRole, documentsAvailable }) {
   const base = useTechBasePath();
+  const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const [mixOpen, setMixOpen] = useState(false);
   const [sosOpen, setSosOpen] = useState(false);
@@ -27,6 +29,19 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
   const visitKey = new URLSearchParams(search).get('visit');
   useEffect(() => { rootRef.current?.closest('.admin-main')?.scrollTo?.({ top: 0, behavior: 'instant' }); }, [pathname, visitKey]);
   const { navigationBusy, setNavigationBusy } = useTechNavigationLock();
+  useEffect(() => {
+    const onVoiceCommand = (ev) => {
+      const cmd = ev?.detail?.command;
+      if (cmd === 'need_office_help') {
+        setSosOpen(true);
+      } else if ((cmd === 'close_stop' || cmd === 'what_did_we_promise') && !navigationBusy) {
+        const suffix = visitKey ? `?visit=${encodeURIComponent(visitKey)}` : '';
+        navigate(`${base}${suffix}`);
+      }
+    };
+    window.addEventListener(WAVES_VOICE_EVENT, onVoiceCommand);
+    return () => window.removeEventListener(WAVES_VOICE_EVENT, onVoiceCommand);
+  }, [base, navigate, navigationBusy, visitKey]);
   const documentsRoute = Boolean(matchPath(`${base}/documents`, pathname));
   const todayRoute = Boolean(matchPath(base, pathname));
   const moreRoute = Boolean(matchPath(`${base}/more`, pathname));

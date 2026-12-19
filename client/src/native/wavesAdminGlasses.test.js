@@ -7,6 +7,9 @@ import {
   startGlassesClip,
   setGlassesInCase,
   subscribeGlassesEvents,
+  speakOnGlasses,
+  consumePendingGlassesVoiceCommand,
+  startNativeGlassesRecorder,
 } from './wavesAdminGlasses';
 
 describe('wavesAdminGlasses native bridge', () => {
@@ -26,7 +29,29 @@ describe('wavesAdminGlasses native bridge', () => {
                 }));
               } else if (msg.type === 'glassesStatus') {
                 window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
-                  detail: { requestId: msg.requestId, status: 'ok', connected: true, batteryPercent: 0 },
+                  detail: {
+                    requestId: msg.requestId, status: 'ok', connected: true, batteryPercent: 0,
+                    glassesMicReady: true, privateAudioSafe: true, movingAudioSilenced: false,
+                  },
+                }));
+              } else if (msg.type === 'glassesSpeak') {
+                window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
+                  detail: { requestId: msg.requestId, status: 'ok', action: 'glassesSpeak' },
+                }));
+              } else if (msg.type === 'glassesStartVoice') {
+                window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
+                  detail: { requestId: msg.requestId, status: 'ok', action: 'glassesStartVoice' },
+                }));
+              } else if (msg.type === 'glassesStopVoice') {
+                window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
+                  detail: {
+                    requestId: msg.requestId, status: 'ok', action: 'glassesStopVoice',
+                    contentType: 'audio/mp4', durationSeconds: 4, dataBase64: 'SGVsbG8=',
+                  },
+                }));
+              } else if (msg.type === 'glassesConsumeVoiceCommand') {
+                window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
+                  detail: { requestId: msg.requestId, status: 'ok', command: 'what_remains' },
                 }));
               } else if (msg.type === 'glassesSetInCase') {
                 window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
@@ -78,5 +103,42 @@ describe('wavesAdminGlasses native bridge', () => {
     unsub();
     expect(events).toHaveLength(1);
     expect(events[0].kind).toBe('thermalHot');
+  });
+
+  test('routes speech with privateOnly flag, consumes pending command, and records via glasses HFP mic', async () => {
+    const spoke = await speakOnGlasses('Next stop ready');
+    expect(spoke.status).toBe('ok');
+    expect(posted.find((m) => m.type === 'glassesSpeak')?.privateOnly).toBe(true);
+
+    const pending = await consumePendingGlassesVoiceCommand();
+    expect(pending.command).toBe('what_remains');
+
+    let finishedBlob = null;
+    let finishedSecs = 0;
+    const rec = await startNativeGlassesRecorder({
+      onComplete: (blob, secs) => { finishedBlob = blob; finishedSecs = secs; },
+      onError: () => { throw new Error('Unexpected error'); },
+    });
+    expect(rec?.isNativeGlasses).toBe(true);
+    expect(rec?.state).toBe('recording');
+    rec.stop();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(finishedBlob).toBeInstanceOf(Blob);
+    expect(finishedBlob.type).toBe('audio/mp4');
+    expect(finishedSecs).toBe(4);
+  });
+
+  test('aborts native glasses recording cleanly on route-change failure push event', async () => {
+    let errMsg = '';
+    const rec = await startNativeGlassesRecorder({
+      onComplete: () => { throw new Error('Should not complete on route change'); },
+      onError: (msg) => { errMsg = msg; },
+    });
+    expect(rec?.state).toBe('recording');
+    window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
+      detail: { event: 'voiceFinished', status: 'failed', message: 'Audio route changed while recording' },
+    }));
+    expect(rec.state).toBe('inactive');
+    expect(errMsg).toContain('Audio route changed');
   });
 });

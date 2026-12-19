@@ -49,12 +49,124 @@ export async function checkGlassesCapability() {
 
 export const getGlassesStatus = () => requestNative(GLASSES_EVENT, { type: 'glassesStatus' }, 6000);
 export const pairGlasses = () => requestNative(GLASSES_EVENT, { type: 'glassesPair' }, 30000);
-export const speakOnGlasses = (text) => requestNative(GLASSES_EVENT, { type: 'glassesSpeak', text: String(text || '') }, 6000);
+export const speakOnGlasses = (text, { privateOnly = true } = {}) => requestNative(GLASSES_EVENT, {
+  type: 'glassesSpeak',
+  text: String(text || ''),
+  privateOnly: Boolean(privateOnly),
+}, 6000);
 export const stopGlassesSpeech = () => requestNative(GLASSES_EVENT, { type: 'glassesStopSpeaking' }, 4000);
+export const startGlassesVoice = () => requestNative(GLASSES_EVENT, { type: 'glassesStartVoice' }, 10000);
+export const stopGlassesVoice = () => requestNative(GLASSES_EVENT, { type: 'glassesStopVoice' }, 15000);
+export const consumePendingGlassesVoiceCommand = () => requestNative(GLASSES_EVENT, { type: 'glassesConsumeVoiceCommand' }, 4000);
 export const stopGlassesClip = () => requestNative(GLASSES_EVENT, { type: 'glassesStopClip' }, 25000);
 export const setGlassesInCase = (inCase) => requestNative(GLASSES_EVENT, { type: 'glassesSetInCase', inCase: Boolean(inCase) }, 5000);
 export const setGlassesActiveStop = ({ stopId = null, stopLabel = null } = {}) => requestNative(GLASSES_EVENT, { type: 'glassesSetActiveStop', stopId, stopLabel }, 5000);
 export const clearGlassesLastSeen = () => requestNative(GLASSES_EVENT, { type: 'glassesClearLastSeen' }, 5000);
+
+export function base64ToBlob(base64, contentType = 'audio/mp4') {
+  if (!base64 || typeof base64 !== 'string') return null;
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: contentType });
+}
+
+export async function isGlassesMicAvailable() {
+  if (!isGlassesBridgeAvailable()) return false;
+  const st = await getGlassesStatus();
+  return Boolean(st?.status === 'ok' && st.connected && st.glassesMicReady);
+}
+
+/**
+ * Starts native Bluetooth HFP voice recording through the paired Meta glasses mic
+ * when connected. Returns a MediaRecorder-compatible handle ({ state, stop, abandon })
+ * or null when glasses mic is unavailable so callers fall back to browser getUserMedia.
+ */
+export async function startNativeGlassesRecorder({ onComplete, onError }) {
+  if (!(await isGlassesMicAvailable())) return null;
+  const started = await startGlassesVoice();
+  if (started?.status !== 'ok') return null;
+
+  let settled = false;
+  let state = 'recording';
+  const unsub = subscribeGlassesEvents((ev) => {
+    if (ev?.event !== 'voiceFinished' || settled) return;
+    settled = true;
+    state = 'inactive';
+    unsub();
+    if (ev.status === 'ok' && ev.dataBase64) {
+      const blob = base64ToBlob(ev.dataBase64, ev.contentType || 'audio/mp4');
+      onComplete?.(blob, Number(ev.durationSeconds) || 1);
+    } else {
+      onError?.(ev.message || 'Glasses voice recording stopped early.');
+    }
+  });
+
+  const handle = {
+    isNativeGlasses: true,
+    get state() { return state; },
+    stop() {
+      if (settled) return;
+      settled = true;
+      state = 'inactive';
+      unsub();
+      stopGlassesVoice()
+        .then((res) => {
+          if (res?.status === 'ok' && res.dataBase64) {
+            const blob = base64ToBlob(res.dataBase64, res.contentType || 'audio/mp4');
+            handle.onstop?.(blob, Number(res.durationSeconds) || 1);
+          } else {
+            handle.onerror?.(res?.message || 'Could not save glasses voice clip.');
+          }
+        })
+        .catch((err) => handle.onerror?.(err?.message || 'Could not save glasses voice clip.'));
+    },
+    abandon() {
+      if (settled) return;
+      settled = true;
+      state = 'inactive';
+      unsub();
+      handle.onstop = null;
+      handle.onerror = null;
+      stopGlassesVoice().catch(() => {});
+    },
+    onstop: onComplete,
+    onerror: onError,
+  };
+  return handle;
+}
+
+export async function startGlassesDictationSession({
+  clip, slot, clipMaxMs, mountedRef, recorderRef, unguardRef,
+  setNativeRecording, setListening, uploadClip, doneStarting, readToken, guardRecording, stopOnLoginChange, stopQuietly,
+}) {
+  if (!isGlassesBridgeAvailable()) return false;
+  const finishNative = () => {
+    unguardRef.current?.();
+    recorderRef.current = null;
+    if (mountedRef.current) { setNativeRecording(false); setListening(false); }
+  };
+  let nativeRec = null;
+  try {
+    nativeRec = await startNativeGlassesRecorder({
+      onComplete: (blob, secs) => { finishNative(); uploadClip(blob, secs, clip); },
+      onError: (msg) => { finishNative(); if (mountedRef.current) alert(`Dictation error: ${msg}`); },
+    });
+  } catch { return false; }
+  if (!nativeRec) return false;
+  const stopNative = () => stopQuietly(nativeRec);
+  const unguard = (!mountedRef.current || slot.cancelled() || readToken() !== clip.token)
+    ? null
+    : guardRecording(stopNative, Math.min(clipMaxMs, 45000));
+  if (!unguard) { nativeRec.abandon(); slot.release(); doneStarting(); return true; }
+  const unwatchLogin = stopOnLoginChange(stopNative, () => readToken() === clip.token);
+  unguardRef.current = () => { unguard(); unwatchLogin(); slot.release(); unguardRef.current = null; };
+  recorderRef.current = nativeRec;
+  doneStarting();
+  setNativeRecording(true);
+  setListening(true);
+  return true;
+}
 
 export function captureGlassesPhoto() {
   return requestNative(GLASSES_EVENT, { type: 'glassesCapturePhoto' }, 65000);

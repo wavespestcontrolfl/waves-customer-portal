@@ -6,11 +6,24 @@
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  isGlassesBridgeAvailable,
+  speakOnGlasses,
+  stopGlassesSpeech,
+} from '../../native/wavesAdminGlasses';
+import { dispatchVoiceCommand, normalizeVoiceCommand, useGlassesVoiceCommands, WAVES_VOICE_COMMANDS } from './wavesVoiceCommands';
 
 const D = { bg: '#fafaf9', border: '#d6d3d1', teal: '#1c1917', text: '#1c1917', muted: '#57534e', white: '#ffffff' };
 const FONT = "'Roboto', system-ui, sans-serif";
 
 function speechSupported() {
+  if (isGlassesBridgeAvailable()) return true;
+  return typeof window !== 'undefined'
+    && typeof window.speechSynthesis?.speak === 'function'
+    && typeof window.SpeechSynthesisUtterance === 'function';
+}
+
+function browserSpeechSupported() {
   return typeof window !== 'undefined'
     && typeof window.speechSynthesis?.speak === 'function'
     && typeof window.SpeechSynthesisUtterance === 'function';
@@ -59,6 +72,57 @@ function InstantAnswerCard({ card, canReadAloud, speaking, onToggleReadAloud, on
   );
 }
 
+function InstantAnswerChips({ kinds, busy, onOpen, onVoiceCommand }) {
+  return (
+    <div style={{ padding: '0 12px 10px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+        {kinds.map(k => (
+          <button key={k.kind} type="button" onClick={() => onOpen(k.kind)} disabled={busy} style={{
+            display: 'flex', alignItems: 'center', gap: 6, padding: '10px 10px',
+            background: D.bg, border: `1px solid ${D.border}`, borderRadius: 4,
+            color: D.muted, fontSize: 14, fontWeight: 500, cursor: busy ? 'not-allowed' : 'pointer',
+            opacity: busy ? 0.6 : 1, fontFamily: FONT, textAlign: 'left',
+          }}>
+            <span>{k.label}</span>
+          </button>
+        ))}
+      </div>
+      <div aria-label="Waves Voice quick commands" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+        {WAVES_VOICE_COMMANDS.filter((c) => !c.answerKind).map((cmd) => (
+          <button
+            key={cmd.id}
+            type="button"
+            disabled={busy}
+            onClick={() => onVoiceCommand(cmd.id, 'chip')}
+            style={{
+              padding: '8px 10px', background: D.white, border: `1px solid ${D.border}`,
+              borderRadius: 4, color: D.text, fontSize: 13, fontWeight: 500,
+              cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1, fontFamily: FONT,
+            }}
+          >
+            {cmd.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function speakNativeAnswer({ text, token, speechTokenRef, speakingRef, setSpeaking, setCard }) {
+  speakingRef.current = true;
+  setSpeaking(true);
+  speakOnGlasses(text, { privateOnly: true })
+    .then((res) => {
+      if (speechTokenRef.current !== token || res?.status === 'ok') return;
+      speakingRef.current = false;
+      setSpeaking(false);
+      if (res?.message) setCard((prev) => (prev ? { ...prev, lines: [...prev.lines, res.message] } : prev));
+    })
+    .catch(() => {
+      if (speechTokenRef.current === token) { speakingRef.current = false; setSpeaking(false); }
+    });
+}
+
 // techFetch is the bar's own fetch helper (bearer token, throws on non-2xx).
 export default function TechInstantAnswers({ techFetch, expanded, response, loading }) {
   const [kinds, setKinds] = useState([]);
@@ -73,20 +137,13 @@ export default function TechInstantAnswers({ techFetch, expanded, response, load
     speechTokenRef.current += 1;
     if (!speakingRef.current) return;
     speakingRef.current = false;
-    if (typeof window !== 'undefined' && typeof window.speechSynthesis?.cancel === 'function') {
-      try { window.speechSynthesis.cancel(); } catch { /* ignore speech synthesis cancel errors */ }
-    }
+    if (isGlassesBridgeAvailable()) stopGlassesSpeech().catch(() => {});
+    try { window.speechSynthesis?.cancel?.(); } catch { /* ignore */ }
   }, []);
 
-  const stopSpeaking = useCallback(() => {
-    cancelOwnedSpeech();
-    setSpeaking(false);
-  }, [cancelOwnedSpeech]);
+  const stopSpeaking = useCallback(() => { cancelOwnedSpeech(); setSpeaking(false); }, [cancelOwnedSpeech]);
 
-  useEffect(() => () => {
-    openReqRef.current += 1;
-    cancelOwnedSpeech();
-  }, [cancelOwnedSpeech]);
+  useEffect(() => () => { openReqRef.current += 1; cancelOwnedSpeech(); }, [cancelOwnedSpeech]);
 
   useEffect(() => {
     let alive = true;
@@ -105,7 +162,7 @@ export default function TechInstantAnswers({ techFetch, expanded, response, load
     setCard(null);
   }, [loading, stopSpeaking]);
 
-  const open = async (kind) => {
+  const open = useCallback(async (kind) => {
     const reqId = openReqRef.current + 1;
     openReqRef.current = reqId;
     stopSpeaking();
@@ -119,7 +176,17 @@ export default function TechInstantAnswers({ techFetch, expanded, response, load
       setCard({ title: 'Not available', lines: ['This answer could not be loaded. Try again.'], error: true });
     }
     if (openReqRef.current === reqId) setBusy(false);
-  };
+  }, [stopSpeaking, techFetch]);
+
+  const runVoiceCommand = useCallback((rawCommand, source = 'ui') => {
+    const cmd = normalizeVoiceCommand(rawCommand);
+    if (!cmd) return;
+    const spec = WAVES_VOICE_COMMANDS.find((c) => c.id === cmd);
+    if (spec?.answerKind) open(spec.answerKind);
+    else dispatchVoiceCommand(cmd, source);
+  }, [open]);
+
+  useGlassesVoiceCommands(runVoiceCommand);
 
   const closeCard = () => {
     openReqRef.current += 1;
@@ -129,6 +196,7 @@ export default function TechInstantAnswers({ techFetch, expanded, response, load
 
   // Must invoke cancel() and speak() synchronously inside the tap handler
   // so iOS Safari / WKWebView transient user activation never drops speech.
+  // Inside Waves Admin iOS, route through native glasses audio (silenced while driving or on CarPlay).
   const toggleReadAloud = () => {
     if (speakingRef.current) {
       stopSpeaking();
@@ -140,6 +208,11 @@ export default function TechInstantAnswers({ techFetch, expanded, response, load
 
     const token = speechTokenRef.current + 1;
     speechTokenRef.current = token;
+    if (isGlassesBridgeAvailable()) {
+      speakNativeAnswer({ text, token, speechTokenRef, speakingRef, setSpeaking, setCard });
+      return;
+    }
+    if (!browserSpeechSupported()) return;
     const utterance = new window.SpeechSynthesisUtterance(text);
     const finish = () => {
       if (speechTokenRef.current !== token) return;
@@ -182,18 +255,5 @@ export default function TechInstantAnswers({ techFetch, expanded, response, load
   // Chips sit where the quick actions sit: open bar, no AI answer, not loading.
   if (!expanded || response || loading) return null;
 
-  return (
-    <div style={{ padding: '0 12px 10px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-      {kinds.map(k => (
-        <button key={k.kind} type="button" onClick={() => open(k.kind)} disabled={busy} style={{
-          display: 'flex', alignItems: 'center', gap: 6, padding: '10px 10px',
-          background: D.bg, border: `1px solid ${D.border}`, borderRadius: 4,
-          color: D.muted, fontSize: 14, fontWeight: 500, cursor: busy ? 'not-allowed' : 'pointer',
-          opacity: busy ? 0.6 : 1, fontFamily: FONT, textAlign: 'left',
-        }}>
-          <span>{k.label}</span>
-        </button>
-      ))}
-    </div>
-  );
+  return <InstantAnswerChips kinds={kinds} busy={busy} onOpen={open} onVoiceCommand={runVoiceCommand} />;
 }
