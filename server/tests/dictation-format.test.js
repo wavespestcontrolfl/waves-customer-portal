@@ -47,8 +47,11 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(formatDictationNumbers('Point zero six percent')).toBe('0.06%');
     expect(formatDictationNumbers('Use one point zero six percent solution.')).toBe('Use 1.06% solution.');
     expect(formatDictationNumbers('Applied point two five ounces of Taurus.')).toBe('Applied 0.25 ounces of Taurus.');
+    expect(formatDictationNumbers('Applied twelve point five ounces of Taurus.')).toBe('Applied 12.5 ounces of Taurus.');
+    expect(formatDictationNumbers('Applied one hundred twelve point five ounces of Taurus.')).toBe('Applied one hundred twelve point five ounces of Taurus.');
     expect(formatDictationNumbers('Used one point five gallons of Bifen.')).toBe('Used 1.5 gallons of Bifen.');
     expect(formatDictationNumbers('Used one hundred five ounces of mix.')).toBe('Used one hundred five ounces of mix.');
+    expect(formatDictationNumbers('Used one hundred and five ounces of mix.')).toBe('Used one hundred and five ounces of mix.');
     expect(formatDictationNumbers('See you tomorrow morning at seven thirty AM.')).toBe('See you tomorrow morning at seven thirty AM.');
     expect(formatDictationNumbers('See you tomorrow morning at seven thirty-five.')).toBe('See you tomorrow morning at seven thirty-five.');
     expect(formatDictationNumbers('Used one and a half gallons in fifteen minutes')).toBe('Used 1.5 gallons in 15 minutes');
@@ -73,6 +76,8 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('Gate 4829, garage 1903, Tuesday no wait Wednesday.', 'Gate 1903, garage 4829, Wednesday.')).toBe(false);
     expect(validateProtectedFacts('Gate 4829, garage 1903, Tuesday no wait Wednesday.', 'Gate 4829, garage 1903, Wednesday.')).toBe(true);
     expect(validateProtectedFacts('Used 2 gallons, no wait 1.5 gallons.', 'Used 1.5 gallons.')).toBe(true);
+    expect(validateProtectedFacts('Used 2 gallons, no waiting required outside.', 'Used product, no waiting required outside.')).toBe(false);
+    expect(validateProtectedFacts('Used 2 gallons, actually finished early.', 'Used product, actually finished early.')).toBe(false);
     expect(validateProtectedFacts('I did not treat the backyard.', 'I did treat the backyard.')).toBe(false);
   });
 });

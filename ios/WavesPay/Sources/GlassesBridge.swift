@@ -536,11 +536,12 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     func stopSoloVoice() throws -> (data: Data, durationSeconds: Int) {
         voiceTimer?.invalidate(); voiceTimer = nil
+        let hadVoice = recorder != nil || isRecordingVoice
         let url = recorder?.url
         recorder?.stop(); recorder = nil; isRecordingVoice = false
         let elapsed = Int(GlassesGuardrails.clampedVoiceSeconds(Date().timeIntervalSince(voiceStartAt ?? Date())))
         voiceStartAt = nil
-        deactivateVoiceAudioSession()
+        if hadVoice { deactivateVoiceAudioSession() }
         guard let url else {
             throw NSError(domain: "WavesAdminGlasses", code: 18, userInfo: [NSLocalizedDescriptionKey: "No active voice recording."])
         }

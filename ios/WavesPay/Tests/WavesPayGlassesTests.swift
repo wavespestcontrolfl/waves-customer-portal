@@ -127,6 +127,9 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertFalse(bridge.isRecordingVoice)
         XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Handoff must deactivate AVAudioSession so Bluetooth/WKWebView mic is released.")
         XCTAssertTrue(bridge.speak("Gate code 4829"), "TTS should resume after recording stops.")
+        // Duplicate/idle stopSoloVoice() must NOT deactivate the shared audio session again.
+        XCTAssertThrowsError(try bridge.stopSoloVoice())
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Idle stopSoloVoice must not interrupt other audio sessions.")
     }
 
     private func makeDummyVideoBuffer(ptsSeconds: Double, width: Int, height: Int) throws -> CMSampleBuffer {

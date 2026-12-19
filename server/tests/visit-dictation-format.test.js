@@ -48,6 +48,27 @@ describe('visit-dictation-format', () => {
       unclear: [],
     }, ctx, out.payload.text);
     expect(overdoseFill.products[0].amount).toBeNull();
+
+    const twelveHalf = formatVisitNoteTranscript('Applied twelve point five ounces of Taurus SC.');
+    expect(twelveHalf.payload.text).toBe('Applied 12.5 ounces of Taurus SC.');
+    const twelveFill = validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 12.5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: '12.5 ounces of Taurus SC' }],
+      unclear: [],
+    }, ctx, twelveHalf.payload.text);
+    expect(twelveFill.products).toEqual([expect.objectContaining({ productId: 'p-taurus', amount: 12.5, unit: 'fl_oz' })]);
+
+    const hundredAndFive = formatVisitNoteTranscript('Applied one hundred and five ounces of Taurus SC.');
+    expect(hundredAndFive.payload.text).toBe('Applied one hundred and five ounces of Taurus SC.');
+    const hundredFill = validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 105, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'one hundred and five ounces of Taurus SC' }],
+      unclear: [],
+    }, ctx, hundredAndFive.payload.text);
+    expect(hundredFill.products).toEqual([expect.objectContaining({ productId: 'p-taurus', amount: 105, unit: 'fl_oz' })]);
+    const wrongFive = validateProductFill({
+      products: [{ productId: 'p-taurus', amount: 5, unit: 'fl_oz', method: 'not_said', sameAsLast: false, heard: 'one hundred and five ounces of Taurus SC' }],
+      unclear: [],
+    }, ctx, hundredAndFive.payload.text);
+    expect(wrongFive.products[0].amount).toBeNull();
   });
 
   test('handles empty input cleanly', () => {

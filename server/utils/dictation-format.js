@@ -110,10 +110,20 @@ const FRACTION_RULES = [
 ];
 
 const DECIMAL_DIGIT_TOKEN = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)';
-const COMPOUND_NUM_PREFIX_RE = /(?:\bpoint(?:\s+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine))*|\b(?:hundred|thousand|zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))\s*$/i;
+const NUM_WORD_PAT = '(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\\s](?:one|two|three|four|five|six|seven|eight|nine))?|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|two|three|four|five|six|seven|eight|nine)';
+const COMPOUND_NUM_PREFIX_RE = /(?:\bpoint(?:\s+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine))*|\b(?:hundred|thousand)(?:\s+and)?|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))\s*$/i;
 
 function formatDecimalSpoken(intWord, seq) {
-  const intPart = !intWord ? '0' : /^\d+$/.test(intWord) ? intWord : String(SMALL_NUM_WORDS[intWord.toLowerCase()] ?? 0);
+  let intPart = '0';
+  if (intWord) {
+    if (/^\d+$/.test(intWord)) intPart = intWord;
+    else if (intWord.toLowerCase() === 'zero') intPart = '0';
+    else {
+      const parsed = parseSmallNumber(intWord);
+      if (parsed == null) return '';
+      intPart = String(parsed);
+    }
+  }
   const digits = seq.toLowerCase().split(/\s+/).map((w) => DIGIT_WORDS[w] ?? '').join('');
   return digits ? `${intPart}.${digits}` : '';
 }
@@ -134,10 +144,12 @@ function formatDictationNumbers(rawText) {
   // 2. Common fractions: "Two thirds" -> "2/3"
   for (const [re, out] of FRACTION_RULES) text = text.replace(re, out);
 
-  // 3. Decimal percentages and explicit-unit quantities ("point zero six percent" -> "0.06%", "point two five ounces" -> "0.25 ounces")
+  // 3. Decimal percentages and explicit-unit quantities ("point zero six percent" -> "0.06%", "twelve point five ounces" -> "12.5 ounces")
   text = text.replace(
-    new RegExp(`\\b(?:(zero|one|two|three|four|five|six|seven|eight|nine|ten|\\d+)\\s+)?point\\s+(${DECIMAL_DIGIT_TOKEN}(?:\\s+${DECIMAL_DIGIT_TOKEN}){0,3})\\s+(percent|${UNIT_NOUNS})\\b`, 'gi'),
-    (match, intWord, seq, unit) => {
+    new RegExp(`\\b(?:(zero|one|${NUM_WORD_PAT}|\\d+)\\s+)?point\\s+(${DECIMAL_DIGIT_TOKEN}(?:\\s+${DECIMAL_DIGIT_TOKEN}){0,3})\\s+(percent|${UNIT_NOUNS})\\b`, 'gi'),
+    (match, intWord, seq, unit, offset, full) => {
+      const before = full.slice(Math.max(0, offset - 32), offset);
+      if (COMPOUND_NUM_PREFIX_RE.test(before)) return match;
       const num = formatDecimalSpoken(intWord, seq);
       if (!num) return match;
       return unit.toLowerCase() === 'percent' ? `${num}%` : `${num} ${unit}`;
@@ -201,9 +213,8 @@ function formatDictationNumbers(rawText) {
   );
 
   // 6. Quantities with explicit units: "fifteen minutes" -> "15 minutes" (never split compound spoken decimals/hundreds)
-  const numWordPat = '(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\\s](?:one|two|three|four|five|six|seven|eight|nine))?|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|two|three|four|five|six|seven|eight|nine)';
   text = text.replace(
-    new RegExp(`\\b(${numWordPat})\\s+(${UNIT_NOUNS})\\b`, 'gi'),
+    new RegExp(`\\b(${NUM_WORD_PAT})\\s+(${UNIT_NOUNS})\\b`, 'gi'),
     (match, numStr, unit, offset, full) => {
       const before = full.slice(Math.max(0, offset - 32), offset);
       if (COMPOUND_NUM_PREFIX_RE.test(before)) return match;
@@ -229,7 +240,7 @@ const PROTECTED_NUM_RE = /(?:\$\d[\d,]*(?:\.\d+)?|\b\d+(?:[.:/]\d+)*%?#?\*?)/g;
 const NEGATION_RE = /\b(?:not|never|no|none|don't|doesn't|didn't|won't|can't|couldn't|shouldn't|isn't|aren't|wasn't|weren't)\b/gi;
 
 const SELF_CORRECTION_NO_RE = /\bno,?\s+(?:wait|actually|sorry|make\s+that|scratch\s+that)\b/gi;
-const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(?:\\$\\d[\\d,]*(?:\\.\\d+)?|\\b\\d+(?:[.:/]\\d+)*%?#?\\*?)(?:\\s*(?:am|pm|${UNIT_NOUNS}))?\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually,?\\s+(?:make\\s+that|let'?s\\s+do)?|scratch\\s+that)`, 'gi');
+const DISCARDED_NUM_BEFORE_CORRECTION_RE = new RegExp(`(?:\\$\\d[\\d,]*(?:\\.\\d+)?|\\b\\d+(?:[.:/]\\d+)*%?#?\\*?)(?:\\s*(?:am|pm|${UNIT_NOUNS}))?\\s*,?\\s*(?:no,?\\s+(?:wait|actually|sorry|make\\s+that|scratch\\s+that)|actually,?\\s+(?:make\\s+that|let'?s\\s+do)|scratch\\s+that)\\b(?=\\s*(?:,\\s*)?(?:\\$\\d|\\d))`, 'gi');
 
 function countFactualNegations(text) {
   return (String(text || '').replace(SELF_CORRECTION_NO_RE, '').match(NEGATION_RE) || []).length;
