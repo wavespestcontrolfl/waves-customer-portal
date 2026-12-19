@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreLocation
 import CoreMedia
 import CoreVideo
 import XCTest
@@ -116,6 +117,72 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertEqual(plist["com.apple.developer.networking.HotspotConfiguration"] as? Bool, true)
         XCTAssertEqual(plist["com.apple.developer.networking.wifi-info"] as? Bool, true)
         XCTAssertEqual(plist["com.apple.developer.wifi-aware"] as? [String], ["Subscribe"])
+    }
+
+    func testHealthMonitorPreservesZeroBatteryAndHonestAlerts() {
+        let suite = "waves.test.health.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let mon = GlassesHealthMonitor(defaults: defaults)
+
+        XCTAssertEqual(GlassesHealthSnapshot.normalizedBattery(0), 0, "0% battery must not be discarded as nil.")
+        XCTAssertNil(GlassesHealthSnapshot.normalizedBattery(-1))
+        XCTAssertNil(GlassesHealthSnapshot.normalizedBattery(101))
+
+        let morning = Date(timeIntervalSince1970: 1_798_030_800) // morning ET
+        let ev1 = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 65, chargingState: "notCharging", donState: "donned", thermalLevel: "none", phoneThermalLevel: "nominal", compatibility: "deviceUpdateRequired"), now: morning)
+        XCTAssertTrue(ev1.contains { $0.kind == "morningBatteryLow" })
+        XCTAssertTrue(ev1.contains { $0.kind == "firmwareUpdateRequired" })
+
+        // Low 20% then Critical 10% (flushes & stops camera).
+        let ev20 = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 20, chargingState: "notCharging", thermalLevel: "none"), now: morning.addingTimeInterval(600))
+        XCTAssertTrue(ev20.contains { $0.kind == "batteryLow20" && !$0.shouldFlushAndStopCamera })
+        let ev10 = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 10, chargingState: "notCharging", thermalLevel: "none"), now: morning.addingTimeInterval(900))
+        XCTAssertTrue(ev10.contains { $0.kind == "batteryCritical10" && $0.shouldFlushAndStopCamera })
+
+        // Charging >=95% while connected fires batteryFull once.
+        let evFull = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 96, chargingState: "charging", thermalLevel: "none"), now: morning.addingTimeInterval(1800))
+        XCTAssertTrue(evFull.contains { $0.kind == "batteryFull" })
+        let evFullRepeat = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 99, chargingState: "charging", thermalLevel: "none"), now: morning.addingTimeInterval(1900))
+        XCTAssertFalse(evFullRepeat.contains { $0.kind == "batteryFull" })
+    }
+
+    func testHealthMonitorThermalCooldownAndLastSeenPinAndInCaseSuppress() {
+        let suite = "waves.test.thermal.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let mon = GlassesHealthMonitor(defaults: defaults)
+        let t0 = Date(timeIntervalSince1970: 1_798_040_000)
+        let stopLoc = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 27.4989, longitude: -82.5748), altitude: 0, horizontalAccuracy: 8, verticalAccuracy: 8, timestamp: t0)
+
+        _ = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 85, chargingState: "notCharging", donState: "donned", thermalLevel: "none"), now: t0, location: stopLoc, stopLabel: "412 Oak St")
+        let hotEv = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 84, chargingState: "notCharging", donState: "donned", thermalLevel: "severe"), now: t0.addingTimeInterval(30), location: stopLoc)
+        XCTAssertTrue(hotEv.contains { $0.kind == "thermalHot" && $0.shouldFlushAndStopCamera })
+        XCTAssertTrue(mon.thermalCooldownRequired)
+        XCTAssertEqual(mon.recommendedClipMaxSeconds, 0)
+
+        // Still warm -> stays locked until cool.
+        _ = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 84, chargingState: "notCharging", thermalLevel: "moderate"), now: t0.addingTimeInterval(60))
+        XCTAssertTrue(mon.thermalCooldownRequired)
+        _ = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 84, chargingState: "notCharging", thermalLevel: "light", phoneThermalLevel: "fair"), now: t0.addingTimeInterval(120))
+        XCTAssertFalse(mon.thermalCooldownRequired)
+
+        // Unexpected disconnect saves last-seen GPS pin + logs displacement after 90s & >120m.
+        _ = mon.evaluate(GlassesHealthSnapshot(connected: false, deviceName: "No glasses paired"), now: t0.addingTimeInterval(180), location: stopLoc, stopLabel: "412 Oak St")
+        XCTAssertEqual(mon.lastSeenPin?.stopLabel, "412 Oak St")
+        XCTAssertEqual(mon.lastSeenPin?.batteryPercent, 84)
+        let awayLoc = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 27.5015, longitude: -82.5748), altitude: 0, horizontalAccuracy: 10, verticalAccuracy: 10, timestamp: t0.addingTimeInterval(300))
+        XCTAssertNil(mon.evaluateLocationWhileDisconnected(awayLoc, now: t0.addingTimeInterval(300)), "Step 1 stays silent while logging displacement counts.")
+        XCTAssertTrue(mon.disconnectLog.contains { $0.kind == "displacement" })
+
+        // In Truck Case suppresses pin overwrite and auto-resets when worn again.
+        mon.clearLastSeenPin()
+        _ = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 82, donState: "donned"), now: t0.addingTimeInterval(400), location: stopLoc)
+        mon.setInTruckCase(true, now: t0.addingTimeInterval(410), stopLabel: "412 Oak St")
+        _ = mon.evaluate(GlassesHealthSnapshot(connected: false, deviceName: "No glasses paired"), now: t0.addingTimeInterval(420), location: stopLoc)
+        XCTAssertNil(mon.lastSeenPin)
+        _ = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 80, donState: "donned"), now: t0.addingTimeInterval(500))
+        XCTAssertFalse(mon.inTruckCase)
     }
 
     private func makeDummyVideoBuffer(ptsSeconds: Double, width: Int, height: Int) throws -> CMSampleBuffer {
