@@ -58,9 +58,6 @@ final class NativeBridge {
     func attachPortalPage(_ page: WKWebView) {
         portalPage = page
         glasses.resumePassiveListenersIfConnected()
-        if !lock.isActive, let cmd = glasses.consumePendingVoiceCommand() {
-            Self.dispatch(Self.glassesEvent, ["event": "voiceCommand", "command": cmd, "source": "siriIntent"], requestId: nil, to: page)
-        }
     }
 
     func signOut() {

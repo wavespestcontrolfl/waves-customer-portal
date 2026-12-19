@@ -249,7 +249,7 @@ private final class ClipWriterBox: @unchecked Sendable {
 // Isolated Meta AI glasses controller inside Waves Admin (never touches Stripe Terminal).
 // Always stops the glasses camera stream immediately after every photo or clip to save battery.
 @MainActor
-final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate {
+final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate, AVSpeechSynthesizerDelegate {
     static let shared = GlassesBridge()
     static let callbackHost = "meta-dat"
 
@@ -287,6 +287,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private(set) var isRecordingVoice = false
     private var isPreparingVoice = false
     private var ownsVoiceAudioSession = false
+    private var ownsSpeechAudioSession = false
     private(set) var isTrackingSpeed = false
     private(set) var cameraStopCount = 0
     private(set) var audioSessionDeactivateCount = 0
@@ -357,6 +358,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         super.init()
         configureSDK()
         locationManager.delegate = self
+        speaker.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBest
         observePhoneThermalState()
     }
@@ -541,7 +543,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
         let av = AVAudioSession.sharedInstance()
         try? av.setCategory(.playAndRecord, mode: .spokenAudio, options: [.allowBluetoothA2DP, .allowBluetoothHFP])
-        try? av.setActive(true)
+        if (try? av.setActive(true)) != nil {
+            ownsSpeechAudioSession = true
+        }
         let routeCheck = GlassesAudioRouteGuard.evaluatePrivateSpeechRoute(
             outputPorts: av.currentRoute.outputs.map(\.portType),
             glassesConnected: isConnected,
@@ -550,6 +554,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         guard routeCheck.allowed else {
             lastSpeechBlockReason = routeCheck.reason
             speaker.stopSpeaking(at: .immediate)
+            deactivateSpeechAudioSession()
             return false
         }
         lastSpeechBlockReason = nil
@@ -567,6 +572,29 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     func stopSpeaking() {
         speaker.stopSpeaking(at: .immediate)
         if !isRecordingVoice { removeAudioRouteObserver() }
+        deactivateSpeechAudioSession()
+    }
+
+    private func deactivateSpeechAudioSession() {
+        guard ownsSpeechAudioSession else { return }
+        ownsSpeechAudioSession = false
+        guard !ownsVoiceAudioSession && !isRecordingVoice else { return }
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func handleSpeechEnded() {
+        guard !speaker.isSpeaking else { return }
+        if !isRecordingVoice { removeAudioRouteObserver() }
+        deactivateSpeechAudioSession()
+        onHardwareEvent?(["event": "speechFinished"])
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in self?.handleSpeechEnded() }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in self?.handleSpeechEnded() }
     }
 
     // Stops camera streaming immediately so glasses never idle in high-power Wi-Fi mode.
@@ -609,6 +637,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         pendingVoiceCommand = nil
         activeVoiceInputUID = nil
         recorder = nil; isRecordingVoice = false; isPreparingVoice = false; voiceStartAt = nil
+        deactivateSpeechAudioSession()
         deactivateVoiceAudioSession()
         capturePhase = .idle; pendingClipCompletion = nil; clipWriterBox.take()?.cancelAndCleanup()
         disconnectWatchTask?.cancel(); disconnectWatchTask = nil
