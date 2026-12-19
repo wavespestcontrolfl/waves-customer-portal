@@ -55,7 +55,7 @@ function sameDrivewayMatch(a, b) {
   const addrA = String(a.address_line1 || a.service_address_line1 || '').trim().toLowerCase();
   const addrB = String(b.address_line1 || b.service_address_line1 || '').trim().toLowerCase();
   if (addrA && addrB) return addrA === addrB;
-  return true;
+  return false;
 }
 
 async function evaluateCompanionServices(conn, stop, now = new Date()) {
