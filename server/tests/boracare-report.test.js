@@ -108,10 +108,95 @@ describe('boracare-report shared summary builder', () => {
     expect(summary.noticeLocation).toBeNull();
   });
 
-  test('returns a stable PDF cache signature only for Bora-Care visits', () => {
-    expect(boraCareSummaryPdfSignature({ service_type: 'Bora-Care Wood Treatment Service' })).toBe('-bc1');
-    expect(boraCareSummaryPdfSignature({ service_type: 'Termite Treatment', service_data: { completedServiceKey: 'bora_care' } })).toBe('-bc1');
-    expect(boraCareSummaryPdfSignature({ service_type: 'Quarterly Pest Control Service' })).toBe('');
-    expect(boraCareSummaryPdfSignature({ service_type: 'Slab Pre-Treat Termite Service' })).toBe('');
+  test('withholds free-text Bora-Care facts that trigger customerCopyViolations (P1 egress guard)', () => {
+    const summary = buildBoraCareSummary({
+      service: {
+        service_type: 'Bora-Care Wood Treatment Service',
+        service_data: {
+          boraCare: {
+            atticFloorSqFt: 1500,
+            concentrateAppliedGal: 6,
+            dilutionLabel: '1:1 mix',
+            targetOrganism: 'Product is pet-safe',
+            treatedAreas: ['Attic trusses', 'Gate code 1234'],
+            exclusions: ['Product is pet-safe', 'Painted/sealed wood excluded'],
+            noticeLocation: 'Gate code 1234',
+          },
+        },
+      },
+      data: {
+        serviceLine: 'termite',
+        treatmentPerformed: true,
+        applications: [{ product: { name: 'Bora-Care', epa_reg: '64405-1' }, totalAmount: '6', amountUnit: 'gal' }],
+      },
+    });
+
+    expect(summary.targetOrganism).toBeNull();
+    expect(summary.treatedAreas).toEqual(['Attic trusses']);
+    expect(summary.exclusions).toEqual(['Painted/sealed wood excluded']);
+    expect(summary.noticeLocation).toBeNull();
+  });
+
+  test('aggregates multiple Bora-Care application rows when computing visit totals', () => {
+    const summary = buildBoraCareSummary({
+      service: { service_type: 'Bora-Care Wood Treatment Service' },
+      data: {
+        serviceLine: 'termite',
+        treatmentPerformed: true,
+        applications: [
+          { product: { name: 'Bora-Care', epa_reg: '64405-1' }, rate: '1', rateUnit: 'gal/gal', totalAmount: '4', amountUnit: 'gal', applicationArea: 'Main attic' },
+          { product: { name: 'Bora-Care', epa_reg: '64405-1' }, rate: '1', rateUnit: 'gal/gal', totalAmount: '384', amountUnit: 'fl_oz', applicationArea: 'Garage attic' },
+        ],
+      },
+    });
+
+    expect(summary.concentrateGal).toBe(7);
+    expect(summary.dilutionLabel).toBe('1:1 mix');
+    expect(summary.finishedSolutionGal).toBe(14);
+    expect(summary.treatedAreas).toEqual(['Main attic', 'Garage attic']);
+  });
+
+  test('omits treatment volume and notice on inspection-only Bora-Care visits', () => {
+    const summary = buildBoraCareSummary({
+      service: {
+        service_type: 'Bora-Care Wood Treatment Service',
+        service_data: { boraCare: { atticFloorSqFt: 1500, concentrateAppliedGal: 6, noticeLocation: 'Attic hatch' } },
+      },
+      data: {
+        serviceLine: 'termite',
+        treatmentPerformed: false,
+        applications: [],
+        serviceAreas: ['Attic'],
+      },
+    });
+
+    expect(summary.inspectionOnly).toBe(true);
+    expect(summary.concentrateGal).toBeNull();
+    expect(summary.finishedSolutionGal).toBeNull();
+    expect(summary.noticeLocation).toBeNull();
+    expect(summary.treatedAreas).toEqual(['Attic']);
+  });
+
+  test('returns a stable PDF cache signature for Bora-Care visits including product-identified termite records', async () => {
+    expect(await boraCareSummaryPdfSignature({ service_type: 'Bora-Care Wood Treatment Service' })).toBe('-bc1');
+    expect(await boraCareSummaryPdfSignature({ service_type: 'Termite Treatment', service_data: { completedServiceKey: 'bora_care' } })).toBe('-bc1');
+    expect(await boraCareSummaryPdfSignature({ service_type: 'Quarterly Pest Control Service' })).toBe('');
+    expect(await boraCareSummaryPdfSignature({ service_type: 'Slab Pre-Treat Termite Service' })).toBe('');
+
+    const makeFakeKnex = (rows) => () => ({
+      leftJoin: () => ({
+        where: () => ({
+          select: () => Promise.resolve(rows),
+        }),
+      }),
+    });
+    expect(await boraCareSummaryPdfSignature(
+      { id: 'rec-1', service_type: 'Termite Treatment', service_line: 'termite' },
+      makeFakeKnex([{ product_name: 'Bora-Care', epa_reg_number: '64405-1' }]),
+    )).toBe('-bc1');
+    expect(await boraCareSummaryPdfSignature(
+      { id: 'rec-2', service_type: 'Termite Treatment', service_line: 'termite' },
+      makeFakeKnex([{ product_name: 'Termidor SC', epa_reg_number: '7969-210' }]),
+    )).toBe('');
   });
 });

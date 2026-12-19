@@ -7,6 +7,9 @@
  * and static renders stay consistent and never state an estimate as completed work.
  */
 
+const { customerCopyViolations } = require('./technician-report-copy');
+const { detectServiceLine } = require('./service-line-configs');
+
 const BORA_CARE_EPA_REG = '64405-1';
 const BORA_CARE_NAME_RE = /\bbora[\s_-]*care\b/i;
 const EXCLUDED_SERVICE_RE = /\b(?:wdo[\s_-]*inspection|pre[\s_-]*treatment|pre[\s_-]*slab|slab[\s_-]*pre[\s_-]*treat|bait[\s_-]*station|termite[\s_-]*monitoring|termite[\s_-]*bait|cartridge)\b/i;
@@ -42,9 +45,13 @@ function isBoraCareProduct(product = {}) {
   return BORA_CARE_NAME_RE.test(name);
 }
 
+function findBoraCareApplications(applications = []) {
+  if (!Array.isArray(applications)) return [];
+  return applications.filter((app) => isBoraCareProduct(app?.product || app));
+}
+
 function findBoraCareApplication(applications = []) {
-  if (!Array.isArray(applications)) return null;
-  return applications.find((app) => isBoraCareProduct(app?.product || app)) || null;
+  return findBoraCareApplications(applications)[0] || null;
 }
 
 function readServiceData(data, service) {
@@ -105,7 +112,9 @@ function quantityToGallons(amount, unit) {
 
 function sanitizeText(val, fallback = '') {
   const text = String(val == null ? '' : val).replace(/\s+/g, ' ').trim();
-  return text || fallback;
+  if (!text) return fallback;
+  if (customerCopyViolations(text).length > 0) return fallback;
+  return text;
 }
 
 function cleanList(items, limit = 8) {
@@ -168,13 +177,15 @@ function resolveTargetOrganism(bcData, boraCareApp) {
   return targets.length === 1 ? targets[0] : null;
 }
 
-function resolveTreatedAreas(bcData, data, boraCareApp) {
+function resolveTreatedAreas(bcData, data, boraCareApps = []) {
   const fromBc = cleanList(bcData?.treatedAreas, 8);
   if (fromBc.length) return fromBc;
   const fromVisit = cleanList(data?.areasServiced || data?.serviceAreas, 8);
   if (fromVisit.length) return fromVisit;
-  const fromApp = cleanList(boraCareApp?.applicationArea ? [boraCareApp.applicationArea] : [], 4);
-  return fromApp;
+  const appAreas = Array.isArray(boraCareApps)
+    ? boraCareApps.map((app) => app?.applicationArea).filter(Boolean)
+    : (boraCareApps?.applicationArea ? [boraCareApps.applicationArea] : []);
+  return cleanList(appAreas, 4);
 }
 
 function isInspectionOnlyVisit(data) {
@@ -191,14 +202,49 @@ function resolveConfirmedAtticSqFt(bcData, service, data) {
   return rawAttic != null ? Math.round(rawAttic) : null;
 }
 
-function resolveConcentrateGallons(bcData, boraCareApp) {
+function aggregateBoraCareApplicationGallons(apps = []) {
+  let total = 0;
+  let count = 0;
+  for (const app of apps) {
+    const gal = quantityToGallons(app?.totalAmount, app?.amountUnit);
+    if (gal != null) {
+      total += gal;
+      count += 1;
+    }
+  }
+  return count > 0 ? roundTo(total, 2) : null;
+}
+
+function resolveConcentrateGallons(bcData, boraCareApps) {
   const fromBc = positiveNum(bcData?.concentrateAppliedGal);
-  if (fromBc != null) return fromBc;
-  return boraCareApp ? quantityToGallons(boraCareApp.totalAmount, boraCareApp.amountUnit) : null;
+  if (fromBc != null) return roundTo(fromBc, 2);
+  return aggregateBoraCareApplicationGallons(boraCareApps);
 }
 
 function resolveBoraCareBlock(serviceData, data) {
   return parseJsonObject(serviceData.boraCare) || parseJsonObject(data.boraCare) || {};
+}
+
+function resolveTreatmentDetails(bcData, boraCareApps, inspectionOnly) {
+  if (inspectionOnly) {
+    return {
+      concentrateGal: null,
+      dilutionLabel: null,
+      finishedSolutionGal: null,
+      applicationMethodLabel: null,
+      noticeLocation: null,
+    };
+  }
+  const primaryApp = boraCareApps[0] || null;
+  const concentrateGal = resolveConcentrateGallons(bcData, boraCareApps);
+  const dilutionLabel = resolveDilutionLabel(bcData, primaryApp);
+  return {
+    concentrateGal,
+    dilutionLabel,
+    finishedSolutionGal: resolveFinishedGallons(bcData, concentrateGal, dilutionLabel),
+    applicationMethodLabel: resolveMethodLabel(bcData, primaryApp),
+    noticeLocation: sanitizeText(bcData.noticeLocation) || null,
+  };
 }
 
 function buildBoraCareSummary({ data = {}, service = null } = {}) {
@@ -206,13 +252,9 @@ function buildBoraCareSummary({ data = {}, service = null } = {}) {
 
   const serviceData = readServiceData(data, service);
   const bcData = resolveBoraCareBlock(serviceData, data);
-  const boraCareApp = findBoraCareApplication(data.applications);
+  const boraCareApps = findBoraCareApplications(data.applications);
   const inspectionOnly = isInspectionOnlyVisit(data);
-
-  const concentrateGal = resolveConcentrateGallons(bcData, boraCareApp);
-  const dilutionLabel = inspectionOnly ? null : resolveDilutionLabel(bcData, boraCareApp);
-  const finishedSolutionGal = inspectionOnly ? null : resolveFinishedGallons(bcData, concentrateGal, dilutionLabel);
-  const applicationMethodLabel = inspectionOnly ? null : resolveMethodLabel(bcData, boraCareApp);
+  const treatment = resolveTreatmentDetails(bcData, boraCareApps, inspectionOnly);
 
   return {
     eyebrow: inspectionOnly ? 'Wood Treatment Assessment' : 'Borate Wood Treatment',
@@ -222,20 +264,34 @@ function buildBoraCareSummary({ data = {}, service = null } = {}) {
       ? 'Visual review of accessible framing documented without borate application on this visit.'
       : 'Applied Bora-Care (EPA 64405-1, 40% borate) to accessible bare wood framing so borate can penetrate raw wood.',
     confirmedAtticSqFt: resolveConfirmedAtticSqFt(bcData, service, data),
-    concentrateGal,
-    dilutionLabel,
-    finishedSolutionGal,
-    applicationMethodLabel,
-    targetOrganism: resolveTargetOrganism(bcData, boraCareApp),
-    treatedAreas: resolveTreatedAreas(bcData, data, boraCareApp),
+    ...treatment,
+    targetOrganism: resolveTargetOrganism(bcData, boraCareApps[0] || null),
+    treatedAreas: resolveTreatedAreas(bcData, data, boraCareApps),
     exclusions: cleanList(bcData.exclusions || bcData.excludedAreas, 6),
-    noticeLocation: sanitizeText(bcData.noticeLocation) || null,
     scopeNote: 'Painted, sealed, or inaccessible wood cannot absorb borate and is outside the treated scope.',
   };
 }
 
-function boraCareSummaryPdfSignature(service) {
-  return isBoraCareReportVisit({ service }) ? '-bc1' : '';
+async function serviceRecordHasBoraCareProduct(serviceId, knex) {
+  try {
+    const rows = await knex('service_products')
+      .leftJoin('products_catalog', 'service_products.product_id', 'products_catalog.id')
+      .where('service_products.service_record_id', serviceId)
+      .select('service_products.product_name', 'products_catalog.name', 'products_catalog.epa_reg_number');
+    return Array.isArray(rows) && rows.some((row) => isBoraCareProduct(row));
+  } catch {
+    return false;
+  }
+}
+
+async function boraCareSummaryPdfSignature(service, knex = null) {
+  if (isBoraCareReportVisit({ service })) return '-bc1';
+  if (!service?.id || !knex) return '';
+  const { serviceKey, serviceType, projectType, serviceLine } = readVisitIdentifiers({}, service, readServiceData({}, service));
+  if (EXCLUDED_SERVICE_RE.test(`${serviceKey} ${serviceType} ${projectType}`)) return '';
+  const effectiveLine = serviceLine || detectServiceLine(serviceType);
+  if (effectiveLine !== 'termite') return '';
+  return (await serviceRecordHasBoraCareProduct(service.id, knex)) ? '-bc1' : '';
 }
 
 module.exports = {

@@ -21,21 +21,24 @@ export function formatBoraCareVolumeLine(summary) {
 }
 
 export function buildBoraCareFacts(summary) {
-  const volumeLine = formatBoraCareVolumeLine(summary);
+  const inspectionOnly = summary.inspectionOnly === true;
+  const volumeLine = inspectionOnly ? '' : formatBoraCareVolumeLine(summary);
   const facts = [];
   if (summary.confirmedAtticSqFt) {
     facts.push({ label: 'Confirmed attic floor', value: `${Number(summary.confirmedAtticSqFt).toLocaleString('en-US')} sq ft` });
   }
   if (volumeLine) facts.push({ label: 'Product & mix applied', value: volumeLine });
-  if (summary.applicationMethodLabel) facts.push({ label: 'Application method', value: summary.applicationMethodLabel });
+  if (!inspectionOnly && summary.applicationMethodLabel) {
+    facts.push({ label: 'Application method', value: summary.applicationMethodLabel });
+  }
   if (summary.targetOrganism) facts.push({ label: 'Target organism', value: summary.targetOrganism });
   if (Array.isArray(summary.treatedAreas) && summary.treatedAreas.length > 0) {
-    facts.push({ label: 'Areas treated', value: summary.treatedAreas.join(', ') });
+    facts.push({ label: inspectionOnly ? 'Areas inspected' : 'Areas treated', value: summary.treatedAreas.join(', ') });
   }
   if (Array.isArray(summary.exclusions) && summary.exclusions.length > 0) {
     facts.push({ label: 'Access limitations', value: summary.exclusions.join(', ') });
   }
-  if (summary.noticeLocation) {
+  if (!inspectionOnly && summary.noticeLocation) {
     facts.push({ label: 'Florida treatment notice', value: `Posted at ${summary.noticeLocation}` });
   }
   return facts;

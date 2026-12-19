@@ -124,4 +124,31 @@ describe('BoraCareReportCard', () => {
     expect(container.textContent).not.toContain('Treated area recorded');
     expect(container.textContent).not.toMatch(/soil\s+barrier|foam\s+void/i);
   });
+
+  it('labels areas as Areas inspected and omits treatment-only facts for inspection-only assessments', () => {
+    render(
+      <BoraCareReportCard
+        summary={{
+          eyebrow: 'Wood Treatment Assessment',
+          title: 'Bora-Care Wood Assessment',
+          inspectionOnly: true,
+          subtitle: 'Visual review of accessible framing documented without borate application on this visit.',
+          confirmedAtticSqFt: 1500,
+          concentrateGal: 6,
+          dilutionLabel: '1:1 mix',
+          finishedSolutionGal: 12,
+          applicationMethodLabel: 'Wood spray',
+          treatedAreas: ['Attic'],
+          noticeLocation: 'Attic hatch',
+        }}
+      />,
+    );
+
+    expect(screen.getByText('Areas inspected')).toBeInTheDocument();
+    expect(screen.getByText('Attic')).toBeInTheDocument();
+    expect(screen.queryByText('Areas treated')).not.toBeInTheDocument();
+    expect(screen.queryByText('Product & mix applied')).not.toBeInTheDocument();
+    expect(screen.queryByText('Application method')).not.toBeInTheDocument();
+    expect(screen.queryByText('Florida treatment notice')).not.toBeInTheDocument();
+  });
 });
