@@ -463,12 +463,14 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
 
     process.env.GATE_CLOSEOUT_SKIP_CARD_CHARGE = 'true';
     const sendDb = makeMockDb({
-      invoices: [{ id: 'inv-co-1', scheduled_service_id: 'svc-co-1', status: 'sent', payer_id: null }],
+      invoices: [{ id: 'inv-co-1', scheduled_service_id: 'svc-co-1', status: 'sent', payer_id: null, sent_at: new Date() }],
       scheduled_services: [{ id: 'svc-co-1', status: 'in_progress' }],
+      estimate_card_holds: [],
       audit_log: [],
     });
     const rec = await recordSkip(sendDb, { invoiceId: 'inv-co-1', actorId: 'tech-1', recordedByRole: 'technician' });
-    expect(rec).toEqual({ recorded: true, alreadyRecorded: false });
+    expect(rec).toMatchObject({ recorded: true, alreadyRecorded: false });
+    expect(rec.attemptId).toBeTruthy();
     expect(insertedAudits).toHaveLength(1);
     expect(insertedAudits[0]).toMatchObject({
       action: ACTION,
@@ -479,16 +481,16 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
     // Gate now OFF, visit reopened later without client invoiceAlreadySent flag
     delete process.env.GATE_CLOSEOUT_SKIP_CARD_CHARGE;
     const reopenDb = makeMockDb({
-      invoices: [{ id: 'inv-co-1', scheduled_service_id: 'svc-co-1', status: 'sent', payer_id: null }],
+      invoices: [{ id: 'inv-co-1', scheduled_service_id: 'svc-co-1', status: 'sent', payer_id: null, sent_at: new Date() }],
       service_records: [],
       audit_log: [{ id: 'audit-1', resource_type: 'invoice', resource_id: 'inv-co-1', action: ACTION }],
     });
     expect(await hasVisitSkip(reopenDb, 'svc-co-1')).toBe(true);
-    expect(await isInvSkipped(reopenDb, { id: 'inv-co-1', scheduled_service_id: 'svc-co-1' })).toEqual({
+    expect(await isInvSkipped(reopenDb, { id: 'inv-co-1', scheduled_service_id: 'svc-co-1', status: 'sent', sent_at: new Date() })).toEqual({
       skipped: true,
       reason: 'invoice_already_sent',
     });
-    const sweepMap = await loadBatch(reopenDb, [{ id: 'inv-co-1', scheduled_service_id: 'svc-co-1' }]);
+    const sweepMap = await loadBatch(reopenDb, [{ id: 'inv-co-1', scheduled_service_id: 'svc-co-1', status: 'sent', sent_at: new Date() }]);
     expect(sweepMap.get('inv-co-1')).toBe('invoice_already_sent');
     const note = buildNote({
       gateOn: false, visitOutcome: 'completed', isBackfillCompletion: false,
@@ -609,36 +611,49 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
     jest.doMock('../services/invoice-followups', () => ({
       releaseFromAutopayHold: releaseHoldMock,
     }));
+    const holdMock = jest.fn(async () => false);
     jest.doMock('../services/autopay-invoice-hold', () => ({
-      autopayHoldsInvoice: jest.fn(async () => false),
+      autopayHoldsInvoice: holdMock,
     }));
 
     const mod = require('../services/closeout-card-skip');
     process.env.GATE_CLOSEOUT_SKIP_CARD_CHARGE = 'true';
 
-    // P0 #2: completed visit with collectible invoice records checkout skip; cancelled visit refuses
+    // P0 #2: completed visit with collectible invoice records checkout skip; cancelled visit refuses; active card hold refuses 409
     const completedDb = makeMockDb({
       invoices: [
         { id: 'inv-done-1', scheduled_service_id: 'svc-done-1', status: 'draft', payer_id: null, sent_at: null },
         { id: 'inv-canc-1', scheduled_service_id: 'svc-canc-1', status: 'draft', payer_id: null, sent_at: null },
+        { id: 'inv-hold-co', scheduled_service_id: 'svc-hold-co', status: 'draft', payer_id: null, sent_at: null },
+        { id: 'inv-sched-1', scheduled_service_id: 'svc-sched-1', status: 'scheduled', payer_id: null, sent_at: null },
       ],
       scheduled_services: [
         { id: 'svc-done-1', status: 'completed' },
         { id: 'svc-canc-1', status: 'cancelled' },
+        { id: 'svc-hold-co', status: 'in_progress' },
+        { id: 'svc-sched-1', status: 'in_progress' },
+      ],
+      estimate_card_holds: [
+        { id: 'hold-co-1', scheduled_service_id: 'svc-hold-co', status: 'held' },
       ],
       audit_log: auditRows,
       service_records: [],
     });
-    expect(await mod.recordCheckoutSendInvoiceSkipIfEligible(completedDb, { invoiceId: 'inv-done-1' }))
-      .toEqual({ recorded: true, alreadyRecorded: false });
+    const firstAttempt = await mod.recordCheckoutSendInvoiceSkipIfEligible(completedDb, { invoiceId: 'inv-done-1' });
+    expect(firstAttempt).toMatchObject({ recorded: true, alreadyRecorded: false });
     expect(await mod.recordCheckoutSendInvoiceSkipIfEligible(completedDb, { invoiceId: 'inv-canc-1' }))
       .toEqual({ recorded: false, reason: 'visit_cancelled' });
-    expect(await mod.isInvoiceCardChargeSkippedAtCloseout(completedDb, { id: 'inv-done-1', scheduled_service_id: 'svc-done-1' }))
-      .toEqual({ skipped: true, reason: 'invoice_already_sent' });
+    // P1 #3: Checkout Send Invoice refuses active card hold BEFORE sending or writing skip
+    expect(await mod.recordCheckoutSendInvoiceSkipIfEligible(completedDb, { invoiceId: 'inv-hold-co' }))
+      .toMatchObject({ recorded: false, reason: 'active_card_hold', conflict: { status: 409, body: { code: 'active_card_hold_office_must_release' } } });
+    expect(await mod.isInvoiceCardChargeSkippedAtCloseout(completedDb, { id: 'inv-done-1', scheduled_service_id: 'svc-done-1', status: 'draft' }))
+      .toEqual({ skipped: true, reason: 'invoice_pending_send' });
 
-    // P1 #2: active skip on draft (no delivery stamp) separates charge skip from invoice_already_sent pay-link suppression
+    // P1 #2: active skip on draft or scheduled (never yet delivered) separates charge skip from delivered invoice_already_sent
     const draftState = await mod.getPersistedCheckoutSendStateForVisit(completedDb, 'svc-done-1');
     expect(draftState).toEqual({ skipped: true, delivered: false });
+    await mod.recordCheckoutSendInvoiceSkipIfEligible(completedDb, { invoiceId: 'inv-sched-1' });
+    expect(await mod.getPersistedCheckoutSendStateForVisit(completedDb, 'svc-sched-1')).toEqual({ skipped: true, delivered: false });
     const pendingFrag = mod.closeoutSkipNoteFragment({
       gateOn: true, visitOutcome: 'completed', isBackfillCompletion: false,
       systemQuietCloseout: false, issuedInvoiceCloseout: null,
@@ -650,35 +665,62 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
     expect(pendingFrag.cardChargeSkippedAtCloseout).toMatchObject({ reason: 'invoice_pending_send' });
     expect(mod.includePayLinkForSkipReason('invoice_pending_send', true)).toBe(true);
 
-    // P0 #1: failed send on still-unsent draft releases the pre-persisted skip
-    expect(await mod.releaseCheckoutSendInvoiceSkipIfUnsent(completedDb, { invoiceId: 'inv-done-1', reason: 'send_failed' }))
+    // P0 #1 (r4): a second concurrent checkout send takes ownership; first attempt failing CANNOT release it
+    const secondAttempt = await mod.recordCheckoutSendInvoiceSkipIfEligible(completedDb, { invoiceId: 'inv-done-1' });
+    expect(secondAttempt.attemptId).not.toBe(firstAttempt.attemptId);
+    expect(await mod.releaseCheckoutSendInvoiceSkipIfUnsent(completedDb, { invoiceId: 'inv-done-1', attemptId: firstAttempt.attemptId, reason: 'send_failed' }))
+      .toEqual({ released: false, reason: 'superseded_by_newer_send' });
+    // Release also refuses while another delivery owns the invoice send claim (status === 'sending')
+    const sendingDb = makeMockDb({
+      invoices: [{ id: 'inv-done-1', scheduled_service_id: 'svc-done-1', status: 'sending', send_claim_token: 'tok-live' }],
+      audit_log: auditRows,
+    });
+    expect(await mod.releaseCheckoutSendInvoiceSkipIfUnsent(sendingDb, { invoiceId: 'inv-done-1', attemptId: secondAttempt.attemptId, reason: 'send_failed' }))
+      .toEqual({ released: false, reason: 'delivery_in_progress' });
+
+    // P0 #1 & P0 #2 (r4): once second attempt fails on unsent draft, release succeeds AND
+    // a service_record carrying invoice_pending_send resolves to NOT skipped (no permanent suppression)
+    expect(await mod.releaseCheckoutSendInvoiceSkipIfUnsent(completedDb, { invoiceId: 'inv-done-1', attemptId: secondAttempt.attemptId, reason: 'send_failed' }))
       .toEqual({ released: true });
-    expect(await mod.isInvoiceCardChargeSkippedAtCloseout(completedDb, { id: 'inv-done-1', scheduled_service_id: 'svc-done-1' }))
-      .toEqual({ skipped: false, reason: null });
+    const failedPendingRecordDb = makeMockDb({
+      invoices: [{ id: 'inv-done-1', scheduled_service_id: 'svc-done-1', service_record_id: 'rec-pend-1', status: 'draft', sent_at: null }],
+      service_records: [{ id: 'rec-pend-1', scheduled_service_id: 'svc-done-1', structured_notes: pendingFrag }],
+      audit_log: auditRows,
+    });
+    expect(await mod.isInvoiceCardChargeSkippedAtCloseout(failedPendingRecordDb, {
+      id: 'inv-done-1', scheduled_service_id: 'svc-done-1', service_record_id: 'rec-pend-1', status: 'draft', sent_at: null,
+    })).toEqual({ skipped: false, reason: null });
+    expect((await mod.loadSkippedInvoiceReasonMap(failedPendingRecordDb, [{
+      id: 'inv-done-1', scheduled_service_id: 'svc-done-1', service_record_id: 'rec-pend-1', status: 'draft', sent_at: null,
+    }])).size).toBe(0);
 
     // P0 #1: once invoice has durable sent_at, release refuses and skip remains active
     const sentDb = makeMockDb({
       invoices: [{ id: 'inv-sent-1', scheduled_service_id: 'svc-sent-1', status: 'sent', payer_id: null, sent_at: new Date() }],
       scheduled_services: [{ id: 'svc-sent-1', status: 'in_progress' }],
+      estimate_card_holds: [],
       audit_log: auditRows,
       service_records: [],
     });
-    expect(await mod.recordCheckoutSendInvoiceSkipIfEligible(sentDb, { invoiceId: 'inv-sent-1' }))
-      .toEqual({ recorded: true, alreadyRecorded: false });
-    expect(await mod.releaseCheckoutSendInvoiceSkipIfUnsent(sentDb, { invoiceId: 'inv-sent-1', reason: 'send_failed' }))
+    const sentAttempt = await mod.recordCheckoutSendInvoiceSkipIfEligible(sentDb, { invoiceId: 'inv-sent-1' });
+    expect(sentAttempt).toMatchObject({ recorded: true, alreadyRecorded: false });
+    expect(await mod.releaseCheckoutSendInvoiceSkipIfUnsent(sentDb, { invoiceId: 'inv-sent-1', attemptId: sentAttempt.attemptId, reason: 'send_failed' }))
       .toEqual({ released: false, reason: 'already_delivered' });
-    expect(await mod.isInvoiceCardChargeSkippedAtCloseout(sentDb, { id: 'inv-sent-1', scheduled_service_id: 'svc-sent-1' }))
+    expect(await mod.isInvoiceCardChargeSkippedAtCloseout(sentDb, { id: 'inv-sent-1', scheduled_service_id: 'svc-sent-1', status: 'sent', sent_at: new Date() }))
       .toEqual({ skipped: true, reason: 'invoice_already_sent' });
 
-    // P1 #1: completion reconciles autopay_hold sequence for skipped invoice_already_sent / zelle, NOT check/cash
+    // P1 #1 (r4): completion loads real customer row and passes it into autopayHoldsInvoice before releasing
+    const custRow = { id: 'cust-1', autopay_enabled: true };
     const seqDb = makeMockDb({
       invoice_followup_sequences: [{ id: 'seq-1', invoice_id: 'inv-sent-1', status: 'autopay_hold' }],
+      customers: [custRow],
     });
-    expect(await mod.reconcileAutopayHoldForSkippedInvoice(seqDb, { id: 'inv-sent-1' }, { skipReason: 'check' }))
+    expect(await mod.reconcileAutopayHoldForSkippedInvoice(seqDb, { id: 'inv-sent-1', customer_id: 'cust-1' }, { skipReason: 'check' }))
       .toEqual({ released: false });
     expect(releaseHoldMock).not.toHaveBeenCalled();
-    expect(await mod.reconcileAutopayHoldForSkippedInvoice(seqDb, { id: 'inv-sent-1' }, { skipReason: 'invoice_already_sent' }))
+    expect(await mod.reconcileAutopayHoldForSkippedInvoice(seqDb, { id: 'inv-sent-1', customer_id: 'cust-1' }, { skipReason: 'invoice_already_sent' }))
       .toEqual({ released: true });
+    expect(holdMock).toHaveBeenCalledWith(seqDb, { id: 'inv-sent-1', customer_id: 'cust-1' }, custRow, { failClosed: true });
     expect(releaseHoldMock).toHaveBeenCalledWith('inv-sent-1');
   });
 });

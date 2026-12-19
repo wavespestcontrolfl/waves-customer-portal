@@ -1932,22 +1932,30 @@ async function invoiceSendHandler(req, res, next) {
     }
 
     // Persist Checkout -> Send Invoice card-skip intent BEFORE delivery under the invoice
-    // lock (fail-closed) so a concurrent completion cannot charge during delivery; release
-    // automatically if this request fails without durable delivery evidence.
-    let checkoutSkipRecordedHere = false;
+    // lock (fail-closed, refusing visits with an active card hold) so a concurrent completion
+    // cannot charge during delivery; release only this attempt if delivery fails without
+    // durable delivery evidence and no competing delivery owns the send claim.
+    let checkoutSkipAttemptId = null;
     if (isCheckoutSendInvoice) {
       const prePersist = await require('../services/closeout-card-skip').recordCheckoutSendInvoiceSkipIfEligible(db, {
         invoiceId: id,
         actorId: req.technicianId || null,
         recordedByRole: req.techRole || null,
       });
-      checkoutSkipRecordedHere = Boolean(prePersist?.recorded && !prePersist.alreadyRecorded);
+      if (prePersist?.conflict) {
+        return res.status(prePersist.conflict.status).json(prePersist.conflict.body);
+      }
+      if (prePersist?.recorded && prePersist.attemptId) {
+        checkoutSkipAttemptId = prePersist.attemptId;
+      }
     }
     const releasePrePersistedSkip = async (reason) => {
-      if (!checkoutSkipRecordedHere) return;
-      checkoutSkipRecordedHere = false;
+      if (!checkoutSkipAttemptId) return;
+      const attemptId = checkoutSkipAttemptId;
+      checkoutSkipAttemptId = null;
       await require('../services/closeout-card-skip').releaseCheckoutSendInvoiceSkipIfUnsent(db, {
         invoiceId: id,
+        attemptId,
         actorId: req.technicianId || null,
         reason,
       }).catch((releaseErr) => {
