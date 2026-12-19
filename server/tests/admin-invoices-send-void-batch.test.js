@@ -826,4 +826,32 @@ describe('POST /batch/send held vs. failed classification', () => {
       expect(body.failed[0]).toMatchObject({ invoiceId: 'inv-1', error: 'sms: no phone on file | email: bounced' });
     });
   });
+
+  test('an invoice voided because its visit never ran is settled, never counted as sent', async () => {
+    db.mockImplementation(() => ({
+      where: function where() { return this; },
+      first: async () => ({ status: 'draft', sent_at: null, sms_sent_at: null, email_sent_at: null }),
+    }));
+    InvoiceService.sendViaSMSAndEmail.mockRejectedValue(
+      Object.assign(new Error('Linked visit is terminal; delivery not attempted'), { code: 'INVOICE_VISIT_TERMINAL' }),
+    );
+
+    await withServer(async (baseUrl) => {
+      const response = await post(baseUrl, '/batch/send', { invoiceIds: ['inv-1'] });
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body).toMatchObject({ sent_count: 0, settled_count: 1, failed_count: 0, held_count: 0 });
+      expect(body.settled).toEqual([{ invoiceId: 'inv-1', code: 'INVOICE_VISIT_TERMINAL' }]);
+    });
+  });
+
+  test.each([['/batch/send', 'invoices'], ['/batch/send-receipts', 'receipts']])('%s refuses more than 25 before anything is read or sent', async (path, noun) => {
+    await withServer(async (baseUrl) => {
+      const response = await post(baseUrl, path, { invoiceIds: Array.from({ length: 26 }, (_, i) => `inv-${i}`) });
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({ error: `Send at most 25 ${noun} at a time` });
+    });
+    expect(db).not.toHaveBeenCalled();
+    expect(InvoiceService.sendViaSMSAndEmail).not.toHaveBeenCalled();
+  });
 });

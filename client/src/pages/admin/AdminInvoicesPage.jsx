@@ -934,14 +934,22 @@ export function repriceAllFreshDiscounts({
 // Batch /batch/send toast copy. sent_count + failed_count alone reads as
 // an unexplained shortfall when a row was held for review or settled
 // zero-due instead of sent (fourth audit gap #4131, round-3 P2) — those
-// two counts only exist on /batch/send, not /batch/send-receipts. Exported
-// for tests.
+// two counts only exist on /batch/send, skipped_count only on
+// /batch/send-receipts. Exported for tests.
 export function batchSendToast(result, noun) {
+  const voided = (result.settled || []).filter(
+    (row) => row.code === "INVOICE_VISIT_TERMINAL",
+  ).length;
+  const rest = [
+    [(result.settled_count || 0) - voided, "settled — nothing due"],
+    [voided, "voided — the visit never happened"],
+    [result.held_count, "held for review"],
+    [result.skipped_count, "skipped — already sent, sending now or not paid"],
+    [result.failed_count, "failed"],
+  ].filter(([count]) => count > 0);
   return (
     `Sent ${result.sent_count} of ${result.total} ${noun}${result.total === 1 ? "" : "s"}` +
-    `${result.settled_count ? ` (${result.settled_count} settled — nothing due)` : ""}` +
-    `${result.held_count ? ` (${result.held_count} held for review)` : ""}` +
-    `${result.failed_count ? ` (${result.failed_count} failed)` : ""}`
+    rest.map(([count, what]) => ` (${count} ${what})`).join("")
   );
 }
 
@@ -962,7 +970,7 @@ export function sendOutcomeMessage(res) {
   // ever due to send), never a failed send. Distinct from
   // INVOICE_VISIT_TERMINAL_UNVOIDED, which the server still reports as a
   // 409 conflict and never reaches this classifier at all.
-  if (res?.voided) return "the linked visit is terminal — voided instead of sent, nothing due";
+  if (res?.voided) return "voided instead of sent — the visit never happened, so nothing is due";
   return null;
 }
 
@@ -1825,7 +1833,10 @@ function InvoiceFilter({ label, value, options, onChange, disabled }) {
   );
 }
 
-function SelectSendableButton({ count, receiptMode, max, disabled, onClick }) {
+// The server refuses a bigger batch, of invoices or of receipts.
+const BATCH_SEND_MAX = 25;
+
+function SelectSendableButton({ count, receiptMode, disabled, onClick }) {
   if (count === 0) return null;
   return (
     <Button
@@ -1838,8 +1849,8 @@ function SelectSendableButton({ count, receiptMode, max, disabled, onClick }) {
       className="min-w-11"
     >
       {receiptMode
-        ? `Select ${Math.min(count, max)} to receipt`
-        : `Select sendable (${count})`}
+        ? `Select ${Math.min(count, BATCH_SEND_MAX)} to receipt`
+        : `Select sendable (${Math.min(count, BATCH_SEND_MAX)})`}
     </Button>
   );
 }
@@ -1953,7 +1964,10 @@ function InvoiceList({
   const requestPageSize = tableControlsEnabled
     ? pageSize
     : DEFAULT_INVOICE_PAGE_SIZE;
-  const listControlsDisabled = batchSending || listLoading;
+  // While a typed search has not loaded yet, the rows on screen are the old
+  // ones: nothing may be picked or sent from them.
+  const listControlsDisabled =
+    batchSending || listLoading || query !== debouncedQuery;
   const resetListPage = () => {
     listReqIdRef.current += 1;
     setPage(1);
@@ -2164,6 +2178,7 @@ function InvoiceList({
       onPromptResendHandled?.();
       showToast(
         "Couldn't open the resend dialog — use Resend on the invoice so the customer gets the updated version",
+        "error",
       );
     })();
     return () => {
@@ -2335,7 +2350,6 @@ function InvoiceList({
   // Under the Needs-receipt filter the selection target flips from
   // "invoices we can send" to "paid invoices that still owe a receipt".
   const receiptMode = filter === "needs_receipt";
-  const BATCH_RECEIPT_MAX = 25;
   const invoiceSendableStatuses = new Set([
     "draft",
     "scheduled",
@@ -2358,11 +2372,7 @@ function InvoiceList({
   const selectAllSendable = () => {
     if (replacementLoadingRef.current) return;
     setSelected(
-      new Set(
-        sendableInvoices
-          .slice(0, receiptMode ? BATCH_RECEIPT_MAX : sendableInvoices.length)
-          .map((i) => i.id),
-      ),
+      new Set(sendableInvoices.slice(0, BATCH_SEND_MAX).map((i) => i.id)),
     );
   };
   const clearSelection = () => setSelected(new Set());
@@ -2370,20 +2380,18 @@ function InvoiceList({
     if (batchSendingRef.current || replacementLoadingRef.current) return;
     const ids = Array.from(selected);
     if (ids.length === 0) return;
-    if (receiptMode) {
-      if (ids.length > BATCH_RECEIPT_MAX) {
-        showToast(`Pick at most ${BATCH_RECEIPT_MAX} receipts per batch`);
-        return;
-      }
-      if (
-        !confirm(
-          `Send ${ids.length} receipt${ids.length === 1 ? "" : "s"} via SMS + email?`,
-        )
-      )
-        return;
-    } else if (
+    const noun = receiptMode ? "receipt" : "invoice";
+    if (ids.length > BATCH_SEND_MAX) {
+      showToast(`Pick at most ${BATCH_SEND_MAX} ${noun}s per batch`, "error");
+      return;
+    }
+    const again = invoices.filter(
+      (i) => selected.has(i.id) && RESEND_STATUSES.has(i.status),
+    ).length;
+    if (
       !confirm(
-        `Send ${ids.length} invoice${ids.length === 1 ? "" : "s"} via SMS + email?`,
+        `Send ${ids.length} ${noun}${ids.length === 1 ? "" : "s"} via SMS + email?` +
+          (again ? `\n\n${again} already went out and will be sent again.` : ""),
       )
     )
       return;
@@ -2399,8 +2407,10 @@ function InvoiceList({
           invoiceIds: ids,
         }),
       });
-      const noun = receiptMode ? "receipt" : "invoice";
-      showToast(batchSendToast(result, noun));
+      showToast(
+        batchSendToast(result, noun),
+        result.failed_count || result.held_count ? "error" : "ok",
+      );
       clearSelection();
       load();
       onRefresh();
@@ -2411,7 +2421,16 @@ function InvoiceList({
       setBatchSending(false);
     }
   };
-  const domain = typeof window !== "undefined" ? window.location.origin : "";
+  const handleCopyPayLink = async (inv) => {
+    try {
+      await navigator.clipboard.writeText(
+        `${window.location.origin}/pay/${inv.token}`,
+      );
+      showToast("Pay link copied");
+    } catch {
+      showToast("Could not copy the pay link", "error");
+    }
+  };
   const handleTapToPay = async (inv) => {
     if (tapToPayInFlightRef.current) return;
     tapToPayInFlightRef.current = true;
@@ -2624,7 +2643,6 @@ function InvoiceList({
             <SelectSendableButton
               count={sendableInvoices.length}
               receiptMode={receiptMode}
-              max={BATCH_RECEIPT_MAX}
               disabled={listControlsDisabled}
               onClick={selectAllSendable}
             />
@@ -2740,8 +2758,7 @@ function InvoiceList({
         <SelectSendableButton
           count={sendableInvoices.length}
           receiptMode={receiptMode}
-          max={BATCH_RECEIPT_MAX}
-          disabled={batchSending}
+          disabled={listControlsDisabled}
           onClick={selectAllSendable}
         />
         <InvoiceSummaryStats stats={stats} isMobile={isMobile} />
@@ -3133,12 +3150,7 @@ function InvoiceList({
                           )}
                           {payerActions.copyPayLink && (
                             <Button
-                              onClick={() => {
-                                navigator.clipboard.writeText(
-                                  `${domain}/pay/${inv.token}`,
-                                );
-                                showToast("Pay link copied");
-                              }}
+                              onClick={() => handleCopyPayLink(inv)}
                               variant={"secondary"}
                               onClickCapture={(event) =>
                                 event.currentTarget.focus({
@@ -3592,28 +3604,11 @@ function InvoiceList({
           invoice={sendModalInvoice}
           isMobile={isMobile}
           onClose={() => setSendModalInvoice(null)}
-          onSent={(res) => {
+          onSent={(res, requested) => {
             setSendModalInvoice(null);
             const outcome = sendOutcomeMessage(res);
-            if (outcome) {
-              showToast(`Invoice ${outcome}`);
-            } else {
-              const channels = [
-                res?.sms?.ok && "SMS",
-                res?.email?.ok &&
-                  (res.email.recipient?.email
-                    ? `email to ${res.email.recipient.email}`
-                    : "email") +
-                    (res.email.cc?.length
-                      ? `, CC ${res.email.cc.join(", ")}`
-                      : ""),
-              ].filter(Boolean);
-              showToast(
-                channels.length
-                  ? `Invoice sent (${channels.join(" + ")})`
-                  : "Invoice send failed",
-              );
-            }
+            if (outcome) showToast(`Invoice ${outcome}`);
+            else showToast(...invoiceSentToast(res, requested));
             load();
             onRefresh();
           }}
@@ -3628,6 +3623,7 @@ function InvoiceList({
           onSaved={() => {
             setAddressModalInvoice(null);
             showToast("Invoice address updated");
+            load();
           }}
         />
       )}
@@ -3657,9 +3653,9 @@ function InvoiceList({
           partialPaymentsEnabled={partialPaymentsEnabled}
           isMobile={isMobile}
           onClose={() => setPaymentModalInvoice(null)}
-          onRecorded={(msg) => {
+          onRecorded={(msg, tone) => {
             setPaymentModalInvoice(null);
-            showToast(msg);
+            showToast(msg, tone);
             load();
             onRefresh();
           }}
@@ -3685,9 +3681,9 @@ function InvoiceList({
           invoice={paymentPlanModalInvoice}
           isMobile={isMobile}
           onClose={() => setPaymentPlanModalInvoice(null)}
-          onCreated={() => {
+          onCreated={(email) => {
             setPaymentPlanModalInvoice(null);
-            showToast("Payment plan created");
+            showToast(...paymentPlanCreatedToast(email));
             load();
             onRefresh();
           }}
@@ -4006,7 +4002,7 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast, isMobile }) {
     if (!files.length || uploading) return;
     const validation = validateAttachmentFiles(attachments, files);
     if (validation) {
-      showToast(validation);
+      showToast(validation, "error");
       return;
     }
     uploadingRef.current = true;
@@ -4025,12 +4021,17 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast, isMobile }) {
     }
   };
   const openAttachment = async (attachment) => {
+    // Safari blocks a tab opened after a wait, so it opens during the tap.
+    const tab = window.open("", "_blank");
+    if (tab) tab.opener = null;
     try {
-      const data = await adminFetch(
+      const { url } = await adminFetch(
         `/admin/invoices/${invoiceId}/attachments/${attachment.id}/url`,
       );
-      if (data.url) window.open(data.url, "_blank", "noopener,noreferrer");
+      if (tab) tab.location.assign(url);
+      else window.open(url, "_blank", "noopener,noreferrer");
     } catch (err) {
+      tab?.close();
       showToast(`Attachment open failed: ${err.message}`, "error");
     }
   };
@@ -4187,19 +4188,13 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast, isMobile }) {
               <Button
                 type="button"
                 onClick={() => openAttachment(attachment)}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  textAlign: "left",
-                }}
                 variant={"secondary"}
                 onClickCapture={(event) =>
                   event.currentTarget.focus({
                     preventScroll: true,
                   })
                 }
-                className="min-w-11"
+                className="flex min-w-11 items-center gap-2 text-left"
               >
                 <FileText size={15} strokeWidth={2.1} />
                 <span
@@ -4289,6 +4284,7 @@ function contactRoleLabel(role) {
   if (role === "billing_contact") return "Billing recipient";
   if (role === "invoice_override") return "One-time invoice recipient";
   if (role === "service_contact") return "Service contact";
+  if (role === "payer") return "Bill-to payer";
   return "Primary customer";
 }
 function isEmailLike(value) {
@@ -4445,7 +4441,11 @@ function SendInvoiceModal({
         method: "POST",
         body: JSON.stringify(body),
       });
-      onSent(res);
+      // Who would get it is unknown after a failed lookup: report both legs.
+      onSent(res, {
+        email: emailChannel || !!loadError,
+        sms: !!smsPhone || !!loadError,
+      });
     } catch (err) {
       onError(resendConflictMessage(err) || `Invoice send failed: ${err.message}`);
     } finally {
@@ -4505,14 +4505,13 @@ function SendInvoiceModal({
                 borderTop: "1px solid #E4E4E7",
               }}
             >
-              <DeliveryRow
-                label="SMS pay link"
-                value={smsPhone || "No phone on primary customer"}
-                detail={
-                  smsPhone ? "Primary customer phone" : "SMS will be skipped"
-                }
-                missing={!smsPhone}
-              />
+              {!recipients?.payerBilled && (
+                <DeliveryRow
+                  label="SMS pay link"
+                  value={smsPhone || "No phone on file, so no text goes out"}
+                  missing={!smsPhone}
+                />
+              )}
               <DeliveryRow
                 label="Invoice email"
                 value={
@@ -4649,10 +4648,7 @@ function SendInvoiceModal({
                     onChange={(e) => setCcInput(e.target.value)}
                     placeholder="manager@example.com"
                     style={{
-                      borderColor:
-                        ccEmail && !isEmailLike(ccEmail)
-                          ? "#C8312F"
-                          : "#E4E4E7",
+                      borderColor: ccValid ? "#E4E4E7" : "#C8312F",
                     }}
                     disabled={sending}
                   />
@@ -4719,7 +4715,7 @@ const RECEIPT_CHANNEL_LABELS = { email: "Email", sms: "SMS" };
 export function receiptDeliveryOutcome(res, requested) {
   const body = res || {};
   const byKind = { sent: [], uncertain: [], failed: [] };
-  const notes = [];
+  const said = { sent: [], uncertain: [], failed: [] };
   const keys = ["email", "sms"].filter((key) => requested && requested[key]);
   for (const key of keys) {
     // A response with no per-leg results falls back to its overall flag.
@@ -4730,7 +4726,7 @@ export function receiptDeliveryOutcome(res, requested) {
       (body.delivery || {})[key] === "unknown";
     const kind = leg.ok ? "sent" : unknown ? "uncertain" : "failed";
     byKind[kind].push(key);
-    notes.push(
+    said[kind].push(
       {
         sent: `${label} sent.`,
         uncertain: `${label} may have been delivered (${leg.error || "outcome unknown"}). Check before sending it again.`,
@@ -4738,6 +4734,7 @@ export function receiptDeliveryOutcome(res, requested) {
       }[kind],
     );
   }
+  const problems = [...said.uncertain, ...said.failed].join(" ");
   const settled = [...byKind.sent, ...byKind.uncertain];
   const complete = keys.length > 0 && byKind.sent.length === keys.length;
   const retry = byKind.failed.length
@@ -4749,11 +4746,40 @@ export function receiptDeliveryOutcome(res, requested) {
     .join(" · ");
   let message = "";
   if (!complete && settled.length) {
-    message = `Receipt not fully sent. ${notes.join(" ")}${retry}`;
+    message = `Receipt not fully sent. ${[...said.sent, problems].join(" ")}${retry}`;
   } else if (!complete) {
     message = `Receipt send failed: ${errors || "Send failed"}`;
   }
-  return { ...byKind, settled, complete, message };
+  return { ...byKind, settled, complete, message, problems };
+}
+
+// The two results below share that per-leg reading: a leg that was asked for
+// and did not go out is always named, never hidden behind the leg that did.
+// Both return [message, tone] for showToast. Exported for tests.
+export function invoiceSentToast(res, requested) {
+  const { recipient, cc } = res.email || {};
+  const to = recipient?.email ? ` to ${recipient.email}` : "";
+  const copies = cc?.length ? `, CC ${cc.join(", ")}` : "";
+  const went = [res.sms?.ok && "SMS", res.email?.ok && `email${to}${copies}`]
+    .filter(Boolean)
+    .join(" + ");
+  const { problems } = receiptDeliveryOutcome(res, requested);
+  return [
+    `Invoice sent (${went})${problems && `. ${problems}`}`,
+    problems ? "error" : "ok",
+  ];
+}
+
+export function paymentRecordedToast(receipt, requested) {
+  if (!receipt) return ["Payment recorded", "ok"];
+  if (receipt.queued) return ["Payment recorded · receipt on its way", "ok"];
+  const { sent, problems } = receiptDeliveryOutcome(receipt, requested);
+  const headline = sent.length
+    ? `Payment recorded · receipt sent (${sent.join(" + ")})`
+    : "Payment recorded";
+  return problems
+    ? [`${headline}. Receipt: ${problems}`, "error"]
+    : [headline, "ok"];
 }
 // ── Send Receipt Modal ──
 // Per-invoice action for paid invoices. Memo is ephemeral (stored on the
@@ -4902,8 +4928,8 @@ function SendReceiptModal({
             }}
             className="bg-zinc-100 rounded-md text-ui-body text-zinc-900"
           >
-            Recipient lookup failed. Receipt delivery will use the invoice
-            contact shown below.
+            Could not check who gets the receipt. It goes to the saved billing
+            contact, which may not be the one shown below.
           </div>
         )}
         <div
@@ -5468,15 +5494,9 @@ function RecordPaymentModal({
         );
         return;
       }
-      const channels = [
-        res.receipt?.email?.ok && "email",
-        res.receipt?.sms?.ok && "sms",
-      ].filter(Boolean);
-      const msg =
-        sendReceipt && hasContact && channels.length
-          ? `Payment recorded · receipt sent (${channels.join(" + ")})`
-          : "Payment recorded";
-      onRecorded(msg);
+      onRecorded(
+        ...paymentRecordedToast(res.receipt, { email: hasEmail, sms: hasPhone }),
+      );
     } catch (err) {
       onError(`Record payment failed: ${err.message}`);
     } finally {
@@ -5516,13 +5536,12 @@ function RecordPaymentModal({
           }}
           className="text-ui-body text-ink-secondary"
         >
-          Invoice #{invoice.invoice_number} · $
-          {parseFloat(invoice.total).toFixed(2)} · {invoice.first_name}{" "}
-          {invoice.last_name}
+          Invoice #{invoice.invoice_number} · ${owed.toFixed(2)} owed ·{" "}
+          {invoice.first_name} {invoice.last_name}
           {paidSoFar > 0 && (
             <div>
-              Paid so far ${paidSoFar.toFixed(2)} · ${owed.toFixed(2)} still
-              owed
+              Paid so far ${paidSoFar.toFixed(2)} of $
+              {parseFloat(invoice.total).toFixed(2)}
             </div>
           )}
         </div>
@@ -5608,8 +5627,8 @@ function RecordPaymentModal({
             }}
             className="bg-zinc-100 rounded-md text-ui-body text-zinc-900"
           >
-            Recipient lookup failed. Receipt delivery will use the invoice
-            contact shown below.
+            Could not check who gets the receipt. It goes to the saved billing
+            contact, which may not be the one shown below.
           </div>
         )}
         {!isPart && (
@@ -5729,22 +5748,22 @@ function RecordPaymentModal({
   );
 }
 
-// Undo payment is offered on a paid invoice whose tender was typed in by the office (not a card) and was recorded in the last day and a
-// half. That is only a display filter so old paid rows carry no button; whether the payment CAN be undone is the server's answer,
-// asked when the confirm opens (GET /admin/invoices/:id/undo-payment) and again when it is submitted.
+// Undo payment is offered on a paid invoice whose tender was typed in by the office (not a card), on the day it was recorded and before
+// a receipt goes out: after either, the server always refuses. That is only a display filter; whether the payment CAN be undone is the
+// server's answer, asked when the confirm opens (GET /admin/invoices/:id/undo-payment) and again when it is submitted.
 const UNDO_PAYMENT_TENDERS = ["cash", "check", "zelle", "venmo", "paypal", "other"];
-const UNDO_PAYMENT_WINDOW_MS = 36 * 60 * 60 * 1000;
 function offersUndoPayment(inv) {
-  const recordedAt = inv.payment_recorded_at
-    ? new Date(inv.payment_recorded_at).getTime()
-    : NaN;
-  const recent = Date.now() - recordedAt < UNDO_PAYMENT_WINDOW_MS;
+  if (
+    !inv.payment_recorded_at ||
+    inv.receipt_sent_at ||
+    inv.receipt_sms_sent_at ||
+    etDateString(new Date(inv.payment_recorded_at)) !== etDateString()
+  )
+    return false;
   // A part payment leaves the invoice open with money received on it; the tender is the server's to check.
-  if (invoicePaidSoFar(inv) > 0) return recent;
+  if (invoicePaidSoFar(inv) > 0) return true;
   return (
-    inv.status === "paid" &&
-    UNDO_PAYMENT_TENDERS.includes(inv.payment_method) &&
-    recent
+    inv.status === "paid" && UNDO_PAYMENT_TENDERS.includes(inv.payment_method)
   );
 }
 
@@ -6387,6 +6406,18 @@ function laterDate(a, b) {
   return b && b > a ? b : a;
 }
 
+const PLAN_EMAIL_REASONS = {
+  missing_email: "no email on file",
+  billing_email_not_selected: "billing emails are off for this customer",
+};
+// Creating a plan emails it to the customer. Exported for tests.
+export function paymentPlanCreatedToast(email) {
+  if (email?.ok) return ["Payment plan created and emailed", "ok"];
+  const why =
+    PLAN_EMAIL_REASONS[email?.reason] || email?.error || "the email did not send";
+  return [`Payment plan created, but not emailed to the customer: ${why}`, "error"];
+}
+
 function PaymentPlanModal({
   invoice,
   isMobile,
@@ -6432,7 +6463,7 @@ function PaymentPlanModal({
     setActionError("");
     setSaving(true);
     try {
-      await adminFetch(`/admin/invoices/${invoice.id}/payment-plan`, {
+      const res = await adminFetch(`/admin/invoices/${invoice.id}/payment-plan`, {
         method: "POST",
         body: JSON.stringify({
           totalBalance: owed,
@@ -6443,7 +6474,7 @@ function PaymentPlanModal({
           notes: notes.trim() || undefined,
         }),
       });
-      onCreated();
+      onCreated(res.email);
     } catch (err) {
       onError(`Payment plan failed: ${err.message}`);
     } finally {
@@ -7767,7 +7798,7 @@ function CreateInvoice({
     const serviceType =
       selectedService?.service_type || editInvoice?.service_type || title || "";
     if (!customerName && !serviceType && !emailMessage.trim()) {
-      showToast("Select a customer first");
+      showToast("Select a customer first", "error");
       return;
     }
     aiMessageLoadingRef.current = true;
@@ -7799,7 +7830,7 @@ function CreateInvoice({
     if (!files.length) return;
     const validation = validateAttachmentFiles(queuedAttachments, files);
     if (validation) {
-      showToast(validation);
+      showToast(validation, "error");
       return;
     }
     setQueuedAttachments((prev) => [...prev, ...files]);
@@ -7814,7 +7845,7 @@ function CreateInvoice({
       return;
     }
     if (!selectedCustomer) {
-      showToast("Select a customer");
+      showToast("Select a customer", "error");
       return;
     }
     if (
@@ -7826,22 +7857,22 @@ function CreateInvoice({
       return;
     }
     if (!serviceDate) {
-      showToast("Choose a service date");
+      showToast("Choose a service date", "error");
       return;
     }
     const dueDate = invoiceDueDate();
     if (!dueDate) {
-      showToast("Choose a due date");
+      showToast("Choose a due date", "error");
       return;
     }
     const scheduledFor = invoiceScheduledFor();
     if (sendTiming === "custom" && !scheduledFor) {
-      showToast("Choose an invoice send time");
+      showToast("Choose an invoice send time", "error");
       return;
     }
     const reviewDelay = reviewDelayMinutes();
     if (sendTiming !== "draft" && requestReview && reviewDelay === null) {
-      showToast("Choose a review request time");
+      showToast("Choose a review request time", "error");
       return;
     }
     // Disable the form SYNCHRONOUSLY on click (the existing double-submit
@@ -8048,7 +8079,7 @@ function CreateInvoice({
     }
     const dueDate = invoiceDueDate();
     if (!dueDate) {
-      showToast("Choose a due date");
+      showToast("Choose a due date", "error");
       return;
     }
     // Disable the form SYNCHRONOUSLY on click (same contract as
@@ -10139,7 +10170,7 @@ function FollowupPanel({ invoiceId, showToast, isMobile }) {
       showToast("Done");
       await load();
     } catch (err) {
-      showToast(followupActionErrorMessage(err));
+      showToast(followupActionErrorMessage(err), "error");
       // A refusal means what the panel shows is out of date: show the current state.
       if (err?.status === 409) await load();
     } finally {
@@ -10168,7 +10199,7 @@ function FollowupPanel({ invoiceId, showToast, isMobile }) {
       );
       await load();
     } catch (err) {
-      showToast(followupActionErrorMessage(err));
+      showToast(followupActionErrorMessage(err), "error");
       // A refusal (409), or a combined schedule that closed since the panel
       // loaded (404), means the panel is out of date: show the current state.
       if (err?.status === 409 || err?.status === 404) await load();

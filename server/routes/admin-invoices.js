@@ -592,6 +592,8 @@ router.get('/', async (req, res, next) => {
       from,
       to,
       sort,
+      // Rows that tie on date or amount keep one order, so "Load more" never skips or repeats one.
+      stableOrder: true,
     });
     // The Invoices page shows "Undo payment" only while GATE_UNDO_MANUAL_PAYMENT is on, and lets the amount be typed (a part payment) only
     // while GATE_PARTIAL_PAYMENTS is on.
@@ -1534,13 +1536,19 @@ router.post('/batch', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// One tap never messages more customers than this, for invoices or receipts.
+const BATCH_SEND_MAX = 25;
+
 // POST /batch/send — send multiple existing invoices via SMS + email
-// Body: { invoiceIds: string[] }
+// Body: { invoiceIds: string[] }, at most BATCH_SEND_MAX
 router.post('/batch/send', requireAdmin, async (req, res, next) => {
   try {
     const { invoiceIds } = req.body || {};
     if (!Array.isArray(invoiceIds) || invoiceIds.length === 0) {
       return res.status(400).json({ error: 'invoiceIds[] required' });
+    }
+    if (invoiceIds.length > BATCH_SEND_MAX) {
+      return res.status(400).json({ error: `Send at most ${BATCH_SEND_MAX} invoices at a time` });
     }
 
     const sent = [];
@@ -1621,9 +1629,8 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
         // hitting the same code is a real conflict — falls through to
         // failed below, matching /:id/send's non-first-delivery path.
         if (outcome?.type === 'noop') {
-          if (outcome.settled_zero_due || outcome.covered_by_credit) {
-            settled.push({ invoiceId, code: outcome.settled_zero_due ? 'settled_zero_due' : 'covered_by_credit' });
-          } else {
+          if (outcome.voided) settled.push({ invoiceId, code: outcome.code }); // its visit never ran: nothing went out
+          else {
             sent.push({
               invoiceId,
               channels: { sms: false, email: false },
@@ -1655,18 +1662,17 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
 
 // POST /batch/send-receipts — resend receipts for multiple paid invoices.
 // Same shape as /batch/send but gated to status='paid' (skipped otherwise)
-// and capped at BATCH_RECEIPT_MAX to prevent accidental mass-sends from
+// and capped at BATCH_SEND_MAX to prevent accidental mass-sends from
 // the Needs-receipt filter. Each invoice goes through the same email +
 // SMS pipeline as /:id/send-receipt so behavior matches single-send.
-const BATCH_RECEIPT_MAX = 25;
 router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
   try {
     const { invoiceIds } = req.body || {};
     if (!Array.isArray(invoiceIds) || invoiceIds.length === 0) {
       return res.status(400).json({ error: 'invoiceIds[] required' });
     }
-    if (invoiceIds.length > BATCH_RECEIPT_MAX) {
-      return res.status(400).json({ error: `Batch receipt send limited to ${BATCH_RECEIPT_MAX} invoices at a time` });
+    if (invoiceIds.length > BATCH_SEND_MAX) {
+      return res.status(400).json({ error: `Send at most ${BATCH_SEND_MAX} receipts at a time` });
     }
 
     const { sendReceiptEmail } = require('../services/invoice-email');

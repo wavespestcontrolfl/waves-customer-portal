@@ -1045,6 +1045,82 @@ describe("Invoice foundation workflow preservation", () => {
   });
 });
 
+describe("Invoice sends and results tell the truth", () => {
+  const drafts = (count, over = {}) => Array.from({ length: count }, (_, i) => ({ ...invoice, status: "draft", id: `invoice-${i}`, invoice_number: i ? `WPC-QA-1${i}` : "WPC-QA-001", ...over }));
+  const batchKey = "POST /api/admin/invoices/batch/send";
+
+  it("picks and sends at most 25 invoices at a time", async () => {
+    rows = drafts(30); overrides.set(batchKey, () => response({ total: 25, sent_count: 25, settled_count: 0, failed_count: 0, held_count: 0, settled: [] }));
+    await openPage();
+    fireEvent.click(screen.getByRole("button", { name: "Select sendable (25)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Send 25" }));
+    expect(window.confirm).toHaveBeenCalledWith("Send 25 invoices via SMS + email?");
+    await screen.findByText("Sent 25 of 25 invoices");
+    expect(requests.find(request => request.key === batchKey).body.invoiceIds).toHaveLength(25);
+  });
+
+  it("says how many picked invoices already went out before it sends them again", async () => {
+    rows = [...drafts(1), { ...invoice, id: "invoice-sent", invoice_number: "WPC-QA-002", status: "sent" }];
+    window.confirm.mockReturnValue(false);
+    await openPage();
+    fireEvent.click(screen.getByRole("button", { name: "Select sendable (2)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Send 2" }));
+    expect(window.confirm).toHaveBeenCalledWith("Send 2 invoices via SMS + email?\n\n1 already went out and will be sent again.");
+    expect(requests.some(request => request.key === batchKey)).toBe(false);
+  });
+
+  it("lets nothing be picked from the old rows while a typed search has not loaded", async () => {
+    rows = drafts(1);
+    await openPage();
+    const select = screen.getByRole("button", { name: "Select sendable (1)" });
+    expect(select).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Search invoices"), { target: { value: "Avery" } });
+    expect(select).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-001" })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Select sendable (1)" })).toBeEnabled());
+    expect(requests.filter(request => request.key === "GET /api/admin/invoices").at(-1).url.searchParams.get("search")).toBe("Avery");
+  });
+
+  it("shows a payer-billed invoice as going to the payer, with no text to the homeowner", async () => {
+    rows = [{ ...invoice, payer_id: "payer-example" }];
+    overrides.set(`GET /api/admin/invoices/${invoice.id}/recipients`, () => response({ customerName: "Avery Example", payerBilled: true, smsRecipient: null, emailRecipient: { name: "Example Builders", email: "ap@example.invalid", role: "payer" } }));
+    await openPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ }));
+    await screen.findByRole("button", { name: "Resend", exact: true });
+    const dialog = await dialogFrom("Resend", "Resend invoice");
+    expect(await dialog.findByText("Bill-to payer")).toBeInTheDocument();
+    expect(dialog.queryByText("SMS pay link")).not.toBeInTheDocument();
+    expect(dialog.queryByText("Primary customer")).not.toBeInTheDocument();
+  });
+
+  it("opens an attachment in a tab made during the tap, and closes it again when the link fails", async () => {
+    const tab = { opener: "page", close: vi.fn(), location: { assign: vi.fn() } };
+    vi.stubGlobal("open", vi.fn(() => tab));
+    overrides.set(`GET /api/admin/invoices/${invoice.id}/attachments`, () => response({ attachments: [{ id: "file-1", file_name: "before.jpg", file_size_bytes: 2048 }] }));
+    const release = pending(`GET /api/admin/invoices/${invoice.id}/attachments/file-1/url`);
+    await openPage(); await expand();
+    fireEvent.click(await screen.findByRole("button", { name: "Open before.jpg" }));
+    expect(window.open).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    await act(async () => release(response({ url: "https://files.example.invalid/before.jpg" })));
+    expect(tab.location.assign).toHaveBeenCalledWith("https://files.example.invalid/before.jpg");
+    overrides.set(`GET /api/admin/invoices/${invoice.id}/attachments/file-1/url`, () => response({ error: "File missing" }, 404));
+    fireEvent.click(screen.getByRole("button", { name: "Open before.jpg" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Attachment open failed: File missing");
+    expect(tab.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not claim a pay link was copied when the phone refused", async () => {
+    const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValueOnce();
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    await openPage(); await expand();
+    fireEvent.click(screen.getByRole("button", { name: "Copy link", exact: true }));
+    expect(await screen.findByText("Could not copy the pay link")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Copy link", exact: true }));
+    expect(await screen.findByText("Pay link copied")).toBeInTheDocument();
+  });
+});
+
 describe("Undo payment (GATE_UNDO_MANUAL_PAYMENT)", () => {
   const paidToday = (over = {}) => ({ ...invoice, status: "paid", payment_method: "check", payment_recorded_at: new Date().toISOString(), ...over });
   const undoKey = `/api/admin/invoices/${invoice.id}/undo-payment`;
@@ -1052,15 +1128,16 @@ describe("Undo payment (GATE_UNDO_MANUAL_PAYMENT)", () => {
   async function expandPaid() {
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ }));
     await waitFor(() => expect(screen.getByRole("button", { name: /Avery Example.*WPC-QA-001/ })).toHaveAttribute("aria-expanded", "true"));
-    await screen.findByRole("button", { name: "Send receipt", exact: true });
+    await screen.findByRole("button", { name: /^(Send|Resend) receipt$/ });
   }
 
-  it("shows the button only while the gate is on, and only for a recent off-card payment", async () => {
+  it("shows the button only while the gate is on, for an off-card payment recorded today with no receipt out", async () => {
     rows = [paidToday()]; listWith(false);
     await openPage(); await expandPaid();
     expect(screen.queryByRole("button", { name: "Undo payment", exact: true })).not.toBeInTheDocument();
     cleanup(); listWith(true);
-    for (const over of [{ payment_method: "card" }, { payment_recorded_at: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString() }]) {
+    const yesterday = new Date(Date.now() - 26 * 3600 * 1000).toISOString();
+    for (const over of [{ payment_method: "card" }, { payment_recorded_at: yesterday }, { receipt_sent_at: new Date().toISOString() }]) {
       rows = [paidToday(over)];
       await openPage(); await expandPaid();
       expect(screen.queryByRole("button", { name: "Undo payment", exact: true })).not.toBeInTheDocument();
@@ -1165,7 +1242,8 @@ describe("Part payments (GATE_PARTIAL_PAYMENTS)", () => {
     expect(screen.getByText("Paid so far $45.50 · $74.50 owed")).toBeInTheDocument();
     await expand();
     const dialog = await dialogFrom("Add payment", "Add payment");
-    expect(dialog.getByText(/Paid so far \$45\.50 · \$74\.50 still owed/)).toBeInTheDocument();
+    expect(dialog.getByText(/\$74\.50 owed/)).toBeInTheDocument();
+    expect(dialog.getByText("Paid so far $45.50 of $120.00")).toBeInTheDocument();
     expect(dialog.getByLabelText("Amount received")).toHaveValue("74.50");
   });
 

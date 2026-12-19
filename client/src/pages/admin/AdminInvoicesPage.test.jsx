@@ -15,6 +15,7 @@ import {
   invoiceCreatedSendToast,
   invoiceDepositCreditTotal,
   invoiceListRowDate,
+  invoiceSentToast,
   isAllowedAttachmentFile,
   noticeApplyConfirmMessage,
   noticeCandidateLabel,
@@ -25,6 +26,8 @@ import {
   noticeRecentPaidHint,
   noticeSelectionHint,
   orderNoticeCandidates,
+  paymentPlanCreatedToast,
+  paymentRecordedToast,
   persistedSendDisposition,
   pruneNoticeChoices,
   selectedNoticeInvoiceId,
@@ -485,7 +488,7 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
     // void — POST /:id/send now resolves this with ok:true, voided:true —
     // is a genuine no-op success, never a failed-send toast.
     expect(sendOutcomeMessage({ ok: true, voided: true })).toBe(
-      "the linked visit is terminal — voided instead of sent, nothing due",
+      "voided instead of sent — the visit never happened, so nothing is due",
     );
     expect(sendOutcomeMessage({ ok: true, sms: { ok: true } })).toBeNull();
     expect(sendOutcomeMessage(null)).toBeNull();
@@ -525,6 +528,49 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
     ).toBe(
       "Sent 1 of 4 invoices (1 settled — nothing due) (1 held for review) (1 failed)",
     );
+  });
+
+  it("batchSendToast names voided invoices and skipped receipts instead of a silent shortfall", () => {
+    expect(
+      batchSendToast(
+        { sent_count: 1, total: 3, settled_count: 2, settled: [{ code: "settled_zero_due" }, { code: "INVOICE_VISIT_TERMINAL" }] },
+        "invoice",
+      ),
+    ).toBe("Sent 1 of 3 invoices (1 settled — nothing due) (1 voided — the visit never happened)");
+    expect(
+      batchSendToast({ sent_count: 0, total: 2, failed_count: 0, skipped_count: 2 }, "receipt"),
+    ).toBe("Sent 0 of 2 receipts (2 skipped — already sent, sending now or not paid)");
+  });
+
+  it("invoiceSentToast names a leg that did not go out, and only a leg that was meant to", () => {
+    const both = { email: true, sms: true };
+    expect(invoiceSentToast({ ok: true, sms: { ok: true }, email: { ok: true, recipient: { email: "ap@example.invalid" }, cc: ["cc@example.invalid"] } }, both))
+      .toEqual(["Invoice sent (SMS + email to ap@example.invalid, CC cc@example.invalid)", "ok"]);
+    expect(invoiceSentToast({ ok: true, sms: { ok: true }, email: { ok: false, error: "mailbox full" } }, both))
+      .toEqual(["Invoice sent (SMS). Email failed: mailbox full.", "error"]);
+    expect(invoiceSentToast({ ok: true, sms: { ok: false, error: "Customer has no phone number" }, email: { ok: true } }, { email: true, sms: false }))
+      .toEqual(["Invoice sent (email)", "ok"]);
+    expect(invoiceSentToast({ ok: true, sms: { ok: false, error: "timed out", deliveryOutcome: "uncertain" }, email: { ok: true } }, both))
+      .toEqual(["Invoice sent (email). SMS may have been delivered (timed out). Check before sending it again.", "error"]);
+  });
+
+  it("paymentRecordedToast says what happened to the receipt", () => {
+    const both = { email: true, sms: true };
+    expect(paymentRecordedToast(null, both)).toEqual(["Payment recorded", "ok"]);
+    expect(paymentRecordedToast({ queued: true }, both)).toEqual(["Payment recorded · receipt on its way", "ok"]);
+    expect(paymentRecordedToast({ email: { ok: true }, sms: { ok: true } }, both)).toEqual(["Payment recorded · receipt sent (email + sms)", "ok"]);
+    expect(paymentRecordedToast({ email: { ok: true }, sms: { ok: false, error: "opted out" } }, both))
+      .toEqual(["Payment recorded · receipt sent (email). Receipt: SMS failed: opted out.", "error"]);
+    expect(paymentRecordedToast({ email: { ok: false, error: "mailbox full" }, sms: null }, { email: true, sms: false }))
+      .toEqual(["Payment recorded. Receipt: Email failed: mailbox full.", "error"]);
+  });
+
+  it("paymentPlanCreatedToast says when the customer was not emailed the plan", () => {
+    expect(paymentPlanCreatedToast({ ok: true })).toEqual(["Payment plan created and emailed", "ok"]);
+    expect(paymentPlanCreatedToast({ ok: false, skipped: true, reason: "missing_email" }))
+      .toEqual(["Payment plan created, but not emailed to the customer: no email on file", "error"]);
+    expect(paymentPlanCreatedToast(undefined))
+      .toEqual(["Payment plan created, but not emailed to the customer: the email did not send", "error"]);
   });
 });
 

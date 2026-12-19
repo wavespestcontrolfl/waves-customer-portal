@@ -3424,6 +3424,7 @@ async function calculateUpdateFinancials({
 const {
   INVOICE_UPDATE_ALLOWED_FIELDS,
   INVOICE_UNCOLLECTIBLE_STATUSES,
+  OWN_COLLECTIBLE_INVOICE_STATUSES,
   assertInvoiceVoidable,
   invoiceAmountDue,
   formatCardLine,
@@ -11272,7 +11273,10 @@ const InvoiceService = {
       if (customerId) q.where("invoices.customer_id", customerId);
 
       if (normalizedStatus === "overdue") {
-        q.whereNotIn("invoices.status", INVOICE_UNCOLLECTIBLE_STATUSES).andWhere(function () {
+        // Only a delivered invoice can be overdue: nobody has been asked to
+        // pay a draft, scheduled or mid-send one yet (open-balance.js,
+        // owner ruling 2026-08-08).
+        q.whereIn("invoices.status", OWN_COLLECTIBLE_INVOICE_STATUSES).andWhere(function () {
           this.where("invoices.status", "overdue").orWhere(
             "invoices.due_date",
             "<",
@@ -14376,16 +14380,17 @@ const InvoiceService = {
     const notAwaitingFirstVisit = (await annualPrepayInvoiceTableExists())
       ? ` AND invoices.id NOT IN (${require("./paf-prepay-release").AWAITING_FIRST_VISIT_INVOICE_IDS_SQL})`
       : "";
+    // Owed = delivered and unpaid, the same statuses the list's overdue filter,
+    // the dashboard and Billing Recovery use. An unsent draft is not owed yet.
+    const delivered = `status IN (${OWN_COLLECTIBLE_INVOICE_STATUSES.map(() => "?").join(", ")})`;
     const [totals] = await db("invoices")
       .select(
         db.raw("COUNT(*) as total"),
         db.raw("COUNT(*) FILTER (WHERE status = 'paid') as paid"),
+        db.raw(`COUNT(*) FILTER (WHERE ${delivered}) as outstanding`, [...OWN_COLLECTIBLE_INVOICE_STATUSES]),
         db.raw(
-          "COUNT(*) FILTER (WHERE status NOT IN ('paid', 'prepaid', 'processing', 'void', 'refunded', 'canceled', 'cancelled')) as outstanding",
-        ),
-        db.raw(
-          `COUNT(*) FILTER (WHERE status NOT IN ('paid', 'prepaid', 'processing', 'void', 'refunded', 'canceled', 'cancelled') AND (status = 'overdue' OR due_date < ?)${notAwaitingFirstVisit}) as overdue`,
-          [today],
+          `COUNT(*) FILTER (WHERE ${delivered} AND (status = 'overdue' OR due_date < ?)${notAwaitingFirstVisit}) as overdue`,
+          [...OWN_COLLECTIBLE_INVOICE_STATUSES, today],
         ),
         db.raw(
           // Cash collected, not invoiced value: a partial-credit paid invoice keeps
@@ -14394,7 +14399,8 @@ const InvoiceService = {
           "COALESCE(SUM(GREATEST(total - COALESCE(credit_applied, 0), 0)) FILTER (WHERE status = 'paid'), 0) as total_collected",
         ),
         db.raw(
-          "COALESCE(SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)) FILTER (WHERE status NOT IN ('paid', 'prepaid', 'processing', 'void', 'refunded', 'canceled', 'cancelled')), 0) as total_outstanding",
+          `COALESCE(SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)) FILTER (WHERE ${delivered}), 0) as total_outstanding`,
+          [...OWN_COLLECTIBLE_INVOICE_STATUSES],
         ),
       )
       .whereNull("archived_at");
