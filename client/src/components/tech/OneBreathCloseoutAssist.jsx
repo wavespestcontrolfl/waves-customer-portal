@@ -13,6 +13,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useSpeechDictation from '../../hooks/useSpeechDictation';
 import { Button } from '../ui';
+import { isEditableOneTapUndoDraft } from './fastCompleteOneTap';
 import { OfficeNote, OFFICE_NOTE_MAX_CHARS } from './FastCompleteVoiceFill';
 import {
   buildCloseoutGapPrompts,
@@ -22,16 +23,28 @@ import {
 } from '../../lib/closeout-gap-prompts';
 
 function appendOfficeLine(prev, nextLine) {
-  const a = String(prev || '').trim();
-  const b = String(nextLine || '').trim();
-  if (!b) return a;
-  if (!a) return b.slice(0, OFFICE_NOTE_MAX_CHARS);
-  if (a.toLowerCase().includes(b.toLowerCase())) return a;
-  return `${a}\n${b}`.slice(0, OFFICE_NOTE_MAX_CHARS);
+  const existingLines = String(prev || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const incomingLines = String(nextLine || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!incomingLines.length) return existingLines.join('\n');
+  const seen = new Set(existingLines.map((l) => l.toLowerCase()));
+  for (const line of incomingLines) {
+    const key = line.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      existingLines.push(line);
+    }
+  }
+  return existingLines.join('\n');
 }
 
-function computeCloseoutHold({ enabled, note, officeNote, internalChecks, pendingEstimate, productVoice }) {
+function restoredOfficeNoteOf(draft) {
+  if (!isEditableOneTapUndoDraft(draft) || typeof draft?.officeNote !== 'string') return '';
+  return draft.officeNote.trim();
+}
+
+function computeCloseoutHold({ enabled, extracting, note, officeNote, internalChecks, pendingEstimate, productVoice }) {
   if (!enabled) return '';
+  if (extracting) return 'Reading closeout details from your note…';
   if (hasLeftoverOfficeMarker(note)) return 'Move the office note out of the customer note first.';
   if (officeNote.length > OFFICE_NOTE_MAX_CHARS) return 'Shorten the office note.';
   if (internalChecks.length > 0) return 'Check the flagged internal note item first.';
@@ -118,15 +131,16 @@ function applyGapAnswerToSheet(prompt, heard, { onUpdateRow, latestRef, setGapNo
 }
 
 export function useOneBreathCloseout(opts) {
-  const { serviceId, note = '', setNote, setForm, productVoice, activeRows = [], needsProduct = false, hasAmountFn, onUpdateRow, wrapUp, dictationPending = false, defaultMethod = 'perimeter_spray' } = opts;
+  const { serviceId, note = '', setNote, setForm, productVoice, activeRows = [], needsProduct = false, hasAmountFn, onUpdateRow, wrapUp, dictationPending = false, defaultMethod = 'perimeter_spray', restoredFromUndo } = opts;
   const enabled = resolveEnabled(opts);
+  const initialOffice = restoredOfficeNoteOf(restoredFromUndo);
   const updateNote = useCallback((v) => {
     if (typeof setNote === 'function') setNote(v);
     else if (typeof setForm === 'function') setForm((prev) => ({ ...prev, note: v }));
   }, [setNote, setForm]);
   const [extracting, setExtracting] = useState(false);
   const [extractedHash, setExtractedHash] = useState('');
-  const [officeNote, setOfficeNote] = useState('');
+  const [officeNote, setOfficeNote] = useState(() => initialOffice);
   const [internalChecks, setInternalChecks] = useState([]);
   const [pendingEstimate, setPendingEstimate] = useState(null);
   const [gapNote, setGapNote] = useState('');
@@ -136,8 +150,8 @@ export function useOneBreathCloseout(opts) {
   latestRef.current = { note, setNote: updateNote, productVoice, wrapUp, defaultMethod };
 
   useEffect(() => {
-    setExtractedHash(''); setOfficeNote(''); setInternalChecks([]); setPendingEstimate(null); setGapNote('');
-  }, [serviceId]);
+    setExtractedHash(''); setOfficeNote(initialOffice); setInternalChecks([]); setPendingEstimate(null); setGapNote('');
+  }, [serviceId, initialOffice]);
 
   const runExtract = useCallback(async (explicitNote) => {
     const { note: curNote, setNote: setCurNote, productVoice: pv, wrapUp: w, defaultMethod: method } = latestRef.current;
@@ -175,12 +189,17 @@ export function useOneBreathCloseout(opts) {
 
   const answerGap = useCallback((prompt, heard) => applyGapAnswerToSheet(prompt, heard, { onUpdateRow, latestRef, setGapNote, runExtract }), [onUpdateRow, runExtract]);
   const gapPrompts = useMemo(() => (enabled && extractedHash ? buildCloseoutGapPrompts({ activeRows, needsProduct, hasAmountFn }) : []), [enabled, extractedHash, activeRows, needsProduct, hasAmountFn]);
-  const ownHold = computeCloseoutHold({ enabled, note, officeNote, internalChecks, pendingEstimate, productVoice });
+  const ownHold = computeCloseoutHold({ enabled, extracting, note, officeNote, internalChecks, pendingEstimate, productVoice });
   const curHash = hashCloseoutNote(note);
   return {
     enabled, serviceId, extracting, officeNote, setOfficeNote, officeNoteTooLong: officeNote.length > OFFICE_NOTE_MAX_CHARS,
     leftoverMarker: hasLeftoverOfficeMarker(note), stale: Boolean(enabled && curHash && curHash !== extractedHash),
-    officeNoteField: officeNote.trim() ? { officeNote: officeNote.trim() } : {}, ...buildReadGuards(enabled, extractedHash, productVoice),
+    officeNoteField: officeNote.trim() ? { officeNote: officeNote.trim() } : {},
+    completionOfficeField: (draft) => {
+      const merged = appendOfficeLine(draft?.extractedOfficeNote, officeNote);
+      return merged ? { officeNote: merged } : {};
+    },
+    ...buildReadGuards(enabled, extractedHash, productVoice),
     holdReason: (baseReason) => ownHold || baseReason, runExtract: () => void runExtract(),
     internalChecks, dismissInternalCheck: (idx) => setInternalChecks((p) => p.filter((_, i) => i !== idx)),
     pendingEstimate, confirmEstimate, dismissEstimate: () => setPendingEstimate(null), gapPrompts, gapNote, answerGap,

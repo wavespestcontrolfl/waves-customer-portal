@@ -18,13 +18,13 @@ afterEach(() => {
   capturedMicCallback = null;
 });
 
-function Harness({ enabled = true, initialNote = '', readImpl, wrapUp, activeRows = [], needsProduct = true, onUpdateRow = vi.fn(), dictationPending = false }) {
+function Harness({ enabled = true, initialNote = '', readImpl, wrapUp, activeRows = [], needsProduct = true, onUpdateRow = vi.fn(), dictationPending = false, restoredFromUndo = null }) {
   const [note, setNote] = useState(initialNote);
   const productVoice = { read: readImpl, settle: vi.fn(), confirms: [], checks: [] };
   const closeout = useOneBreathCloseout({
     enabled, serviceId: 'svc-1', note, setNote, productVoice,
     activeRows, needsProduct, hasAmountFn: (r) => Number(r.totalAmount) > 0,
-    onUpdateRow, wrapUp, dictationPending,
+    onUpdateRow, wrapUp, dictationPending, restoredFromUndo,
   });
   return (
     <div>
@@ -235,5 +235,38 @@ describe('OneBreathCloseoutAssist (Phase 2 Regular Pest)', () => {
     expect(clear.footer.reason).toBe('');
     await clear.footer.onAction();
     expect(submitted[0]).toEqual(expect.objectContaining({ officeNote: 'dogs loose' }));
+  });
+
+  test('holds completion while extraction is in flight, restores officeNote from undo draft, and preserves >800 char overflow until shortened', async () => {
+    let resolveRead;
+    const readImpl = vi.fn(() => new Promise((r) => { resolveRead = r; }));
+    const undoDraft = {
+      autoGenerateReport: true,
+      technicianNotes: 'Treated exterior.',
+      officeNote: 'A'.repeat(790),
+      autoReportContext: { rawNote: 'Treated exterior.' },
+    };
+    render(<Harness initialNote="Treated exterior." readImpl={readImpl} restoredFromUndo={undoDraft} />);
+    expect(screen.getByTestId('office-field').textContent).toHaveLength(790);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fill closeout' }));
+    // Held while extraction is pending.
+    expect(screen.getByTestId('hold-reason')).toHaveTextContent('Reading closeout details from your note');
+
+    await act(async () => {
+      resolveRead({
+        status: 'read',
+        products: [],
+        unclear: [],
+        customerNote: 'Treated exterior.',
+        officeNote: 'New dog warning beyond 800 chars',
+        internalChecks: [],
+        estimateIntent: { barAvailable: false, primary: null, extras: [] },
+      });
+    });
+
+    // Overflowing office text is preserved intact (never silently truncated) and activates the shorten hold.
+    expect(screen.getByTestId('office-field').textContent).toContain('New dog warning beyond 800 chars');
+    expect(screen.getByTestId('hold-reason')).toHaveTextContent('Shorten the office note.');
   });
 });
