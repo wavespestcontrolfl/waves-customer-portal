@@ -4,7 +4,6 @@ import {
   Button,
   Card,
   CardBody,
-  Checkbox,
   Dialog,
   DialogBody,
   DialogFooter,
@@ -20,30 +19,14 @@ import { formatETDateOnly } from "../../lib/timezone";
 import AvailabilityStrip, { stripCoversRouteWarning } from "./AvailabilityStrip";
 import SlotConflictNotice from "./SlotConflictNotice";
 import { seriesMoveSummary } from "./seriesMove";
-import { ASKED_TIME_LABEL, askedTimeHint, toldBadgeText } from "./dayOnlyPromise";
+import { askedTimeHint, toldBadgeText } from "./dayOnlyPromise";
+import { RescheduleNotificationSection } from "./TimePromiseChoice";
 
 // What the customer was told (feed field `told`), shown beside the visit's name.
 function ToldBadge({ service }) {
   const text = toldBadgeText(service.told, service.scheduledDate);
   if (!text) return null;
   return <Badge className="ml-2 align-middle" data-testid="told-badge">{text}</Badge>;
-}
-
-// The "Customer asked for this time" box. The phone-script line is NOT here: each suggested option and
-// the custom picker judge their own slot (OptionHint), because "Move here" moves the visit at once and a single window-level line
-// could contradict the option staff really pick.
-function AskedTimeField({ checked, onChange, disabled }) {
-  return (
-    <div>
-      <Checkbox
-        id="reschedule-asked-time"
-        label={ASKED_TIME_LABEL}
-        checked={checked === true}
-        onChange={(event) => onChange?.(event.target.checked)}
-        disabled={disabled}
-      />
-    </div>
-  );
 }
 
 // The phone-script line for ONE slot, from the same rule as the Edit window (askedTimeHint: box off, a
@@ -123,13 +106,11 @@ export default function RescheduleDialogView({
           <Field label="Notes (optional)">
             <Input value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Additional context..." />
           </Field>
-          <Field label="Client booking notifications" help="This controls the immediate reschedule text. Automated reminders will follow the new appointment time.">
-            <Select value={notificationType} onChange={(event) => setNotificationType(event.target.value)} disabled={sending}>
-              <option value="none">Don&rsquo;t send a notification</option>
-              <option value="sms">Text message</option>
-            </Select>
-          </Field>
-          <AskedTimeField checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={sending} />
+          <RescheduleNotificationSection
+            service={service} notificationType={notificationType} setNotificationType={setNotificationType}
+            customerAskedTime={customerAskedTime} setCustomerAskedTime={setCustomerAskedTime}
+            sending={sending} showManual={showManual} manualDate={manualDate} manualTime={manualTime} options={options}
+          />
           {seriesConfirm && (
             <Card data-testid="series-move-confirm"><CardBody>
               <h3 className="text-ui-body font-medium mb-2">Move to {seriesConfirmDate || seriesConfirm.body.newDate}?</h3>

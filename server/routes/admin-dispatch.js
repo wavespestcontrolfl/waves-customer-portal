@@ -6248,7 +6248,16 @@ async function seriesNoticeDayOnly({ result, serviceId, customerId, newDate, sta
 }
 
 // The day-only series row's body, or null (then today's row renders). Resets `state` to the window copy when the row fails.
-async function renderSeriesDayBody({ state, templateKey, vars, serviceId }) {
+async function renderSeriesDayBody({ state, templateKey, vars, serviceId, windowText = '' }) {
+  const { renderSeriesMoveCopy } = require('../services/save-sms-preview');
+  const guarded = renderSeriesMoveCopy({
+    firstName: vars.first_name,
+    displayDate: vars.start_date,
+    windowText,
+    dayOnly: state.dayOnly,
+    isPlacement: templateKey === 'appointment_recurring_placement_confirmed',
+  });
+  if (guarded) return guarded;
   const dayMove = require('../services/day-only-move-notice');
   const key = state.dayOnly ? dayMove.seriesDayKey(templateKey) : null;
   const body = key ? await dayMove.renderDayRow(key, vars, { workflow: 'dispatch_series_reschedule', entity_type: 'scheduled_service', entity_id: serviceId }) : null;
@@ -6710,7 +6719,7 @@ async function applySeriesMoveEffects({ result, serviceId, newDate, newWindow, n
           notificationSent = await AppointmentReminders.safeSendAppointment(customer, prefs || {}, async (contact) => {
             const firstName = String(contact?.name || '').trim().split(/\s+/)[0] || customer.first_name || 'there';
             const dayBody = await renderSeriesDayBody({
-              state: dayState, templateKey: notice.templateKey, serviceId, vars: { first_name: firstName, start_date: displayDate, ...nameVars },
+              state: dayState, templateKey: notice.templateKey, serviceId, windowText, vars: { first_name: firstName, start_date: displayDate, ...nameVars },
             });
             if (dayBody) return dayBody;
             return renderRequiredTemplate(notice.templateKey, {

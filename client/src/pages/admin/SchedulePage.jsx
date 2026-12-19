@@ -220,7 +220,8 @@ import AREA_SCOPES from "../../../../shared/treatment-area-scopes.json";
 import legacyCompletionAreas from "../../../../shared/legacy-completion-areas.json";
 import completionMarkerGrammar from "../../../../shared/completion-marker-grammar.json";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
-import { AskedTimeBoxLegacy, ToldBadgeLegacy } from "../../components/schedule/DayOnlyPromiseLegacy";
+import { ToldBadgeLegacy } from "../../components/schedule/DayOnlyPromiseLegacy";
+import { EditMoveNotificationSection } from "../../components/schedule/TimePromiseChoice";
 import { usePropertyReminderAnswer } from "../../components/schedule/useHydratedOfficeService";
 import { askedTimeMoveFields } from "../../components/schedule/dayOnlyPromise";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
@@ -6379,27 +6380,20 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 </div>
               )}{" "}
               {moveNotifyOffered && (
-                <AskedTimeBoxLegacy id="edit-appt-asked-time" checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={saving} colors={D} style={{ marginBottom: 14 }} slot={{ date: form.scheduledDate, start: form.windowStart, reminder24hOn, originalDate: service.scheduledDate }} />
-              )}{" "}
-              {moveNotifyOffered && (
-                <div style={{ marginBottom: 14 }}>
-                  {" "}
-                  <label style={labelStyle}>Client booking notifications</label>{" "}
-                  <select
-                    value={notificationType}
-                    onChange={(e) => setNotificationType(e.target.value)}
-                    className="font-medium"
-                    style={inputStyle}
-                  >
-                    <option value="none">Don&rsquo;t send a notification</option>
-                    <option value="sms">Text message</option>
-                  </select>{" "}
-                  <div style={{ fontSize: 12, color: D.muted, marginTop: 6 }}>
-                    This save moves the appointment. This controls the
-                    immediate reschedule text; automated reminders will follow
-                    the new appointment time.
-                  </div>{" "}
-                </div>
+                <EditMoveNotificationSection
+                  service={service}
+                  form={form}
+                  seriesPreview={seriesPreview}
+                  reminder24hOn={reminder24hOn}
+                  notificationType={notificationType}
+                  setNotificationType={setNotificationType}
+                  customerAskedTime={customerAskedTime}
+                  setCustomerAskedTime={setCustomerAskedTime}
+                  saving={saving}
+                  colors={D}
+                  labelStyle={labelStyle}
+                  inputStyle={inputStyle}
+                />
               )}{" "}
               <AutoDispatchLockBox
                 service={service}

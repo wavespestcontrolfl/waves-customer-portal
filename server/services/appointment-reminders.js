@@ -5203,16 +5203,9 @@ const AppointmentReminders = {
             .whereNotNull('customers.deleted_at');
         })
         .select('scheduled_service_id');
-      for (const r of stranded) {
-        try {
-          await AppointmentReminders.sendConfirmation(r.scheduled_service_id);
-        } catch (e) {
-          logger.error(`[appt-remind] Deferred confirmation recovery failed for ${r.scheduled_service_id}: ${e.message}`);
-        }
-      }
-      if (stranded.length) {
-        logger.info(`[appt-remind] Recovered ${stranded.length} stranded confirmation(s)`);
-      }
+      await require('./save-sms-preview').recoverStrandedConfirmations(
+        db, stranded.map((r) => r.scheduled_service_id), now, AppointmentReminders.sendConfirmation, logger,
+      );
     } catch (e) {
       logger.error(`[appt-remind] Deferred confirmation recovery sweep failed: ${e.message}`);
     }

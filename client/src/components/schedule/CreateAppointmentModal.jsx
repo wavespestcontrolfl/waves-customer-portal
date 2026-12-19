@@ -58,7 +58,7 @@ import { rankDiscounts } from '../../lib/catalog-search';
 import ServiceSearchResults from './ServiceSearchResults';
 import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
-import { AskedTimeBoxLegacy } from './DayOnlyPromiseLegacy';
+import { CreateTimePromiseSection } from './TimePromiseChoice';
 import { askedTimeCreateFields, reminderAnswerFor } from './dayOnlyPromise';
 import { openEstimateLinkNotice, recentOpenEstimates } from './openEstimateLink';
 import { ReminderModalPanel } from './CalendarRemindersStrip';
@@ -6406,7 +6406,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             <AppointmentStartTime timeChosen={timeChosen} windowStart={windowStart} onChange={setWindowStart} disabled={partialCommitLocked} />
           </div>
           {!newCallerBookMode && timeChosen && (
-            <AskedTimeBoxLegacy id="new-appt-asked-time" checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={partialCommitLocked} colors={D} slot={{ date: apptDate, start: windowStart, timeChosen, reminder24hOn: reminderAnswerFor(bookingReminder24h, selectedCustomer, selectedPropertyId) }} />
+            <CreateTimePromiseSection checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={partialCommitLocked} colors={D} slot={{ date: apptDate, start: windowStart, timeChosen, reminder24hOn: reminderAnswerFor(bookingReminder24h, selectedCustomer, selectedPropertyId) }} customer={selectedCustomer} services={services} />
           )}
           {duplicateConflict && (
             <section ref={duplicateConflictRef} aria-label="Existing recurring programs" style={{ padding: 16, marginBottom: 16, border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 14, lineHeight: 1.5 }}>
