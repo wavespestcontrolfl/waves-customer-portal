@@ -76,7 +76,6 @@ import { onSiteTimeOf } from '../../lib/on-site-time';
 import { completionBillingFacts, wrapUpSheetFields } from '../../lib/completion-billing-facts';
 import { accessSheetFields } from '../../lib/schedule-access';
 import ConsultationOutcomeSheet from '../../components/ConsultationOutcomeSheet';
-import MobileAppointmentDetailSheet from '../../components/schedule/MobileAppointmentDetailSheet';
 import MobilePaymentSheet from '../../components/schedule/MobilePaymentSheet';
 import RouteShiftNotice from '../../components/schedule/RouteShiftNotice';
 import TechRecapCapture from './TechRecapCapture';
@@ -469,7 +468,16 @@ function serviceTechnicianId(service) {
   return service?.technicianId || service?.technician_id || service?.tech_id || '';
 }
 
-import { serviceWindowLabel, groupServicesIntoStops, currentStopOf, findSelectedStop, resolveTrackingStop, TERMINAL_STATUSES as TERMINAL_STATUSES_VISIT } from './routeStops';
+import {
+  serviceWindowLabel, groupServicesIntoStops, currentStopOf, findSelectedStop, resolveTrackingStop,
+  resolveSelectedService, quickMoveReasonForStop, visitActionService,
+  TERMINAL_STATUSES as TERMINAL_STATUSES_VISIT,
+} from './routeStops';
+import useWavesBridgeCall from './useWavesBridgeCall';
+import {
+  ArrivalAlertSheets, buildArrivalAlertProps, buildCloseActiveDetailSheet, computeArrivalAlertView,
+  isEnRouteShownInVisit, RainOutResultBanner, TodayEnRouteFeedbackToast, useTrackingFeedState, VisitArrivalBanner,
+} from './ArrivalAlertOverlay';
 
 // The Tools tile for the truck check: present once the kit has been read.
 // Kept out of the page component's decision count.
@@ -489,8 +497,8 @@ function openStopMessagesSheet(openMessages, svc, isAdminRole) {
   });
 }
 
-function useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, pending, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit }) {
-  const routeLive = !loading && !scheduleError && !routeNotice;
+function useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, feedLive = true, pending, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit }) {
+  const routeLive = !loading && !scheduleError && !routeNotice && feedLive;
   const isAdminRole = (staffProfile?.role || techRole) === 'admin';
   const ctxRef = useRef(null);
   ctxRef.current = { stops, todayET, routeLive, pending, isAdminRole };
@@ -503,7 +511,7 @@ function useTrackingCardActions({ stops, todayET, loading, scheduleError, routeN
       onQuickMove: () => { const live = fresh(); if (live) openQuickMove(live.service, 'running_late'); },
       onMessage: canMessage ? () => { const live = fresh(); if (live) openStopMessagesSheet(openMessages, live.service, ctxRef.current.isAdminRole); } : null,
       onEnRoute: match.canEnRoute ? () => { const live = fresh(); if (live?.canEnRoute) drivewayBridge.handleEnRoute(live.service.id); } : null,
-      onOpenStop: () => { const live = fresh(); if (live) openFieldVisit(live.stop); },
+      onOpenStop: () => { const live = fresh(); if (live) openFieldVisit(live.stop, live.service); },
     };
   }, [stops, todayET, routeLive, pending, isAdminRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit]);
 }
@@ -522,6 +530,10 @@ export default function TechHomePage({ section = 'today' }) {
   staffRef.current = staff;
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedVisitKey = searchParams.get('visit');
+  const alertVisitId = section === 'today' ? searchParams.get('alertVisit') : null;
+  const closeAlertVisit = useCallback(() => {
+    setSearchParams((params) => { params.delete('alertVisit'); return params; }, { replace: true });
+  }, [setSearchParams]);
   // The inline schedule-change feed has loaded (TechScheduleChanges onReady).
   const [scheduleFeedReady, setScheduleFeedReady] = useState(false);
   const visitSearch = selectedVisitKey ? `?visit=${encodeURIComponent(selectedVisitKey)}` : '';
@@ -977,6 +989,7 @@ export default function TechHomePage({ section = 'today' }) {
   // siblings). Ungrouped rows are their own stop, exactly as before.
   const stops = groupServicesIntoStops(myServices);
   const selectedVisit = findSelectedStop(stops, selectedVisitKey);
+  const selectedTargetService = resolveSelectedService(selectedVisit, selectedVisitKey);
   // The stop the tech is at: of the stops on site, the one arrived at last.
   const fieldNextStop = currentStopOf(stops);
   // Reconcile FORWARD to the most advanced live member (codex r4): a sibling
@@ -1046,10 +1059,13 @@ export default function TechHomePage({ section = 'today' }) {
   const [busyStopId, setBusyStopId] = useState(null);
   // A Reply sending from a Today text card (TechNoticeFeed) holds navigation the same way.
   const [noticeReplySending, setNoticeReplySending] = useState(false);
-  const navigationBusy = Boolean(
-    busyStopId || enRouteState.pendingId || onSiteState.pendingId
-      || createProjectHasPendingPhotos || projectEditorDirty || noticeReplySending
-  );
+  const [callBridgeBusy, setCallBridgeBusy] = useState(false);
+  const { trackingFeed, setTrackingFeed, alertFeedPending, pinnedAlertService, handleActiveFlowChange, clearPinnedAlert } = useTrackingFeedState(alertVisitId, detailService, fetchSchedule);
+  const callBridge = useWavesBridgeCall({ techLine, request: techRequest, onBusyChange: setCallBridgeBusy });
+  const todayET = etDateString();
+  const routePending = Boolean(busyStopId || enRouteState.pendingId || onSiteState.pendingId || noticeReplySending);
+  const { feedLive, alertTarget, readyAlertFor, activeSheetService, activeSheetStop, activeSheetAlertTarget } = computeArrivalAlertView({ alertVisitId, detailService, pinnedAlertService, stops, trackingFeed, alertFeedPending, todayET, loading, scheduleError, routeNotice, routePending });
+  const navigationBusy = [routePending, callBridgeBusy, detailService, pinnedAlertService, alertTarget?.status === 'ready', ...fastSheets, createProjectHasPendingPhotos, projectEditorDirty].some(Boolean);
   useLayoutEffect(() => {
     setNavigationBusy?.(navigationBusy);
     return () => setNavigationBusy?.(false);
@@ -1231,9 +1247,10 @@ export default function TechHomePage({ section = 'today' }) {
   }, [projectServices, openServiceReport, rescanIfUnread]);
   useCloseStopVoiceCommand(handleProjectQuickAction);
 
-  const openFieldVisit = (stop) => {
-    if (navigationBusy) return;
-    navigate(`${base}?visit=${encodeURIComponent(stop.key)}`);
+  const openFieldVisit = (stop, exactService = null, { force = false } = {}) => {
+    if (!force && navigationBusy) return;
+    const key = exactService?.id ? `row:${exactService.id}` : stop.key;
+    navigate(`${base}?visit=${encodeURIComponent(key)}`);
   };
   const closeFieldVisit = () => {
     if (navigationBusy) return;
@@ -1249,8 +1266,14 @@ export default function TechHomePage({ section = 'today' }) {
     ...(currentRole === 'admin' ? [{ label: 'Field Estimator', description: 'Create an estimate in the office pipeline', icon: 'estimate', onClick: () => navigate(`${base}/estimate`) }] : []),
     ...(socialPostEnabled ? [{ label: 'Social Post', description: 'Prepare field photos for a post', icon: 'social', onClick: () => navigate(`${base}/social-post${visitSearch}`) }] : []),
   ];
-  const todayET = etDateString();
-  const resolveTrackingActions = useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, pending: navigationBusy, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit });
+  const isAdminRole = [staffProfile?.role, techRole, staff?.role].find(Boolean) === 'admin';
+  const resolveTrackingActions = useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, feedLive, pending: routePending, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit });
+  const closeActiveDetailSheet = buildCloseActiveDetailSheet({ detailService, alertVisitId, clearPinnedAlert, setDetailService, closeAlertVisit });
+  const activeArrivalAlert = buildArrivalAlertProps({
+    target: activeSheetAlertTarget, isAdminRole, callBridge, onClose: closeActiveDetailSheet, onQuickMove: openQuickMove,
+    onMessage: (svc) => openStopMessagesSheet(openMessages, svc, isAdminRole), onEnRoute: (id) => drivewayBridge.handleEnRoute(id),
+    onOpenFullStop: (stop, svc) => openFieldVisit(stop, svc, { force: true }), onDismissNotice: trackingFeed.dismiss,
+  });
   const techInlineReminders = computeTechInlineReminders({ active: remindersState.active, date: todayET, stops, staff, loading, error: scheduleError });
   return (
     <div style={{ margin: '0 auto' }}>
@@ -1269,6 +1292,7 @@ export default function TechHomePage({ section = 'today' }) {
         request={techRequest}
         onReplySending={setNoticeReplySending}
         resolveTrackingActions={resolveTrackingActions}
+        onTrackingNoticesChange={setTrackingFeed}
         onStormReview={(payload) => {
           const svc = myServices.find((s) => String(s.id) === String(payload.job_id));
           openQuickMove(svc || { id: payload.job_id, customer_name: payload.city ? `${payload.city} stop` : 'Upcoming stop', service_type: payload.service_type || null }, 'weather_rain');
@@ -1294,11 +1318,14 @@ export default function TechHomePage({ section = 'today' }) {
           </>}
           visit={selectedVisitKey && section === 'today' ? (
             <TechFieldVisit
-              stop={selectedVisit} loading={loading} error={scheduleError}
+              stop={selectedVisit} targetService={selectedTargetService} loading={loading} error={scheduleError}
               onBack={closeFieldVisit} onRetry={refreshRoute} busy={navigationBusy}
               enRouteState={enRouteState} onSiteState={onSiteState}
               onEnRoute={drivewayBridge.handleEnRoute} onSite={handleOnSite} onSync={handleSyncStop}
-              onMove={(svc) => openQuickMove(svc, 'weather_rain')} onJobCard={setJobCardService} backgroundHolds={backgroundHoldsStrip}
+              onMove={(svc) => openQuickMove(svc, quickMoveReasonForStop({ service: svc, notice: readyAlertFor(svc?.id)?.notice || null, todayET }))}
+              onManage={(svc) => setDetailService(svc)}
+              arrivalBanner={<VisitArrivalBanner alert={readyAlertFor(selectedTargetService?.id)} onOpenActions={setDetailService} onDismiss={trackingFeed.dismiss} />}
+              onJobCard={setJobCardService} backgroundHolds={backgroundHoldsStrip}
             >
               {selectedVisit && <div className="tf-existing"><VisitBriefPanel
                 stop={selectedVisit} detail={stopDetail[selectedVisit.primary.id]}
@@ -1639,51 +1666,17 @@ export default function TechHomePage({ section = 'today' }) {
         />
       )}
 
-      {detailService && (
-        <MobileAppointmentDetailSheet
-          service={detailService}
-          onClose={() => setDetailService(null)}
-          // Office-only controls stay hidden for a technician login: the
-          // server refuses series cancels, whole-route moves and card sends.
-          adminActions={staff?.role === 'admin'}
-          visitHold={visitHold}
-          onHoldChanged={() => { closeFastSheetsBehindDetails(); fetchSchedule(); }}
-          // A move, cancel or billing change here lands on the route at once.
-          // A move only refreshes: the sheet closes itself after a clean move
-          // and keeps Quick Move open on a partial, not-texted or overlap
-          // result so its warning stays readable (as Dispatch does).
-          // A move, cancel or billing change also closes the fast sheet behind
-          // Details: that visit changed, so its entries must not complete it.
-          onCancelled={() => { closeFastSheetsBehindDetails(); setDetailService(null); fetchSchedule(); }}
-          onRescheduled={() => { closeFastSheetsBehindDetails(); fetchSchedule(); }}
-          onBillingChanged={() => { closeFastSheetsBehindDetails(); setDetailService(null); fetchSchedule(); }}
-          // After Wrong code or Add gate code in
-          // Details → Access, reload the route and hand the section this
-          // visit's fresh row (null when the reload did not bring it back).
-          onAccessChanged={async () => {
-            const visitId = detailService?.id;
-            const rows = await fetchSchedule();
-            return (rows || []).find((r) => String(r.id) === String(visitId)) || null;
-          }}
-          // Complete from the details sheet: back to the fast sheet behind it,
-          // entries intact, or into this visit's own sheet when none is open.
-          onCompleteService={(svc) => {
-            setDetailService(null);
-            if (!fastSheetBehindDetails) openServiceReport(svc);
-          }}
-          // Edit, checkout, treatment plan and book-next live on Dispatch;
-          // the sheet reopens there (?appointment=, DispatchPageV2) with
-          // those destinations, as the typed-completion deep link does.
-          onEdit={openDispatchDetails}
-          onMessage={(svc) => {
-            closeFastSheetsBehindDetails();
-            openStopMessagesSheet(openMessages, svc, (staffProfile?.role || techRole) === 'admin');
-          }}
-          onReviewCheckout={openDispatchDetails}
-          onTreatmentPlan={openDispatchDetails}
-          onBookNext={openDispatchDetails}
-        />
-      )}
+      <ArrivalAlertSheets
+        detailService={detailService} pinnedAlertService={pinnedAlertService} alertVisitId={alertVisitId} alertTarget={alertTarget}
+        activeSheetService={activeSheetService} activeSheetStop={activeSheetStop} activeArrivalAlert={activeArrivalAlert}
+        callBridge={callBridge} isAdminRole={isAdminRole} visitHold={visitHold} loading={loading} alertFeedPending={alertFeedPending}
+        trackingFeed={trackingFeed} scheduleError={scheduleError} fastSheetBehindDetails={fastSheetBehindDetails}
+        onCloseAlert={closeAlertVisit} onCloseDetail={closeActiveDetailSheet} onActiveFlowChange={handleActiveFlowChange}
+        onRetry={() => { fetchSchedule(); trackingFeed.refresh?.(); }} onCloseFastSheets={closeFastSheetsBehindDetails}
+        onOpenDispatch={() => navigate(`/admin/dispatch?tab=schedule&date=${encodeURIComponent(todayET)}`)}
+        onFetchSchedule={fetchSchedule} onCompleteService={openServiceReport} onOpenDispatchDetails={openDispatchDetails}
+        onMessage={(svc) => openStopMessagesSheet(openMessages, svc, isAdminRole)}
+      />
 
       {photoTarget && (
         <TechServicePhotosModal
@@ -1773,7 +1766,8 @@ export default function TechHomePage({ section = 'today' }) {
         <RainOutSheet service={rainOutModal.service} initialReason={rainOutModal.initialReason} onClose={closeQuickMove}
           stopName={(id) => customerNameOf(schedule.find((r) => String(r.id) === String(id)))}
           onDone={(result) => {
-            // Some stops moved: refresh the route either way.
+            // Some stops moved: refresh the route either way, and close any suspended Fast Complete sheet.
+            if (result?.movedCount > 0 || result?.handoff) closeFastSheetsBehindDetails();
             fetchSchedule();
             // A result that needs attention (a failed stop, a customer not
             // texted, a stop moved onto an occupied slot) stays on screen in
@@ -1789,15 +1783,13 @@ export default function TechHomePage({ section = 'today' }) {
         />
       )}
 
-      {rainOutResult && (
-        <div style={{
-          position: 'fixed', bottom: 16, left: 16, right: 16, zIndex: 1100,
-          padding: '10px 14px', borderRadius: 6, fontSize: 14, fontWeight: 500,
-          background: '#f5f5f4', border: '1px solid #1c1917', color: '#1c1917',
-        }}>
-          {rainOutResult}
-        </div>
-      )}
+      <RainOutResultBanner message={rainOutResult} />
+      <TodayEnRouteFeedbackToast
+        enRouteState={enRouteState} stacked={Boolean(rainOutResult)}
+        customerName={customerNameOf(schedule.find((r) => String(r.id) === String(enRouteState.serviceId)))}
+        hidden={isEnRouteShownInVisit({ selectedVisit, section, loading, scheduleError, selectedTargetService, enRouteState, visitActionService })}
+        onDismiss={() => setEnRouteState({ pendingId: null, message: '', isError: false })}
+      />
     </div>
   );
 }
