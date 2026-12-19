@@ -1278,6 +1278,7 @@ app.use('/api/admin/pricing-proposals', require('./routes/admin-pricing-proposal
 app.use('/api/admin/pricing-reality-check', require('./routes/admin-pricing-reality-check'));
 app.use('/api/admin/rate-review', require('./routes/admin-rate-review'));
 app.use('/api/admin/route-scorecard', require('./routes/admin-route-scorecard'));
+app.use('/api/admin/call-capacity-ledger', require('./routes/admin-call-capacity-ledger'));
 app.use('/api/tech/field-lead', require('./routes/tech-field-lead'));
 // Technician estimate tool (GATE_TECH_ESTIMATES, dark): every path answers 404 {enabled:false} while the gate or the technician's switch is off.
 app.use('/api/tech/estimates', require('./routes/tech-estimates'));
