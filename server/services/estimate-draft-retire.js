@@ -73,9 +73,17 @@ const NO_LIVE_DEPENDENTS_SQL = `(
   NOT EXISTS (SELECT 1 FROM booking_intents b WHERE b.pricing_estimate_id = estimates.id)
   AND NOT EXISTS (
     SELECT 1 FROM leads l
-     WHERE (l.estimate_id = estimates.id
-            OR (l.estimate_id IS NULL AND l.id::text = estimates.estimate_data->>'lead_id'))
+     WHERE l.estimate_id = estimates.id
        AND l.deleted_at IS NULL
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM leads l
+     WHERE l.estimate_id IS NULL
+       AND l.deleted_at IS NULL
+       AND l.id = CASE
+             WHEN estimates.estimate_data->>'lead_id'
+                  ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+             THEN (estimates.estimate_data->>'lead_id')::uuid END
   )
   AND NOT EXISTS (
     SELECT 1 FROM message_drafts m

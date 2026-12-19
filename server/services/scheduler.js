@@ -1070,6 +1070,21 @@ async function runMondayLeadAndRiskyClaimTick() {
   }
 }
 
+async function runDaytimeHourlyAlertsTick() {
+  try {
+    await runExclusive('report-only-payment-alert', async () => {
+      const result = await require('./report-only-payment-alert').runReportOnlyPaymentCheck();
+      if (result.checked || result.closed) logger.info(`[report-only-payment-alert] ${result.checked} open bill(s), ${result.closed} alert(s) closed`);
+    });
+  } catch (err) {
+    logger.error(`[report-only-payment-alert] tick failed: ${err.message}`);
+  }
+  const gates = require('../config/feature-gates');
+  if (gates.techRewardsScoreboardLive()) {
+    try { await runExclusive('scoreboard-v3-weekly-recap', () => require('./tech-scoreboard-v3-notifications').dispatchWeeklyRecapsIfDue()); } catch (err) { logger.error(`[scoreboard-v3-push] weekly recap failed: ${err.message}`); }
+  }
+}
+
 function initScheduledJobs() {
   const { isEnabled, logGateStatus } = require('../config/feature-gates');
   logGateStatus();
@@ -1408,20 +1423,8 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // HOURLY 8 AM-8 PM ET at :41 — the office check after a "report only, no
-  // pay link" completion (owner 2026-10-30): a bill still open the next ET day
-  // raises one needs-you Billing alert; a settled bill closes it. Office-side
-  // only: no customer message.
-  cron.schedule('41 8-20 * * *', async () => {
-    try {
-      await runExclusive('report-only-payment-alert', async () => {
-        const result = await require('./report-only-payment-alert').runReportOnlyPaymentCheck();
-        if (result.checked || result.closed) logger.info(`[report-only-payment-alert] ${result.checked} open bill(s), ${result.closed} alert(s) closed`);
-      });
-    } catch (err) {
-      logger.error(`[report-only-payment-alert] tick failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // HOURLY 8 AM-8 PM ET at :41 — report-only payment alert + dark-gated Scoreboard v3 Thu/Fri parked recaps.
+  cron.schedule('41 8-20 * * *', runDaytimeHourlyAlertsTick, { timezone: 'America/New_York' });
 
   // EVERY 15 MIN at :11 — the Mercury paycheck status poller (owner plan A, 2026-10-30). READ-ONLY toward Mercury:
   // it moves each open payroll payment on from Mercury's answers and rings the payroll bells; it never makes or

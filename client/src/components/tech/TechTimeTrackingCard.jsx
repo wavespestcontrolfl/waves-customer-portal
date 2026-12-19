@@ -115,7 +115,7 @@ export default function TechTimeTrackingCard({ nextStop }) {
       const body = location ? await currentPosition() : {};
       await request(path, { method: 'POST', body: JSON.stringify(body) });
       setFeedback({ text: `${key} recorded`, isError: false });
-      await load();
+      await load(); window.dispatchEvent(new CustomEvent('waves:time-clock-changed'));
     } catch (error) {
       setFeedback({ text: error.message, isError: true });
     } finally {

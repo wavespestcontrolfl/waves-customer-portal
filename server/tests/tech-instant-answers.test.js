@@ -5,8 +5,10 @@
  * no phone number and no access code may ever reach a line.
  */
 jest.mock('../services/previsit-brief', () => ({ deterministicVisitFacts: jest.fn() }));
+jest.mock('../services/home-note', () => ({ readHomeNote: jest.fn() }));
 
 const { deterministicVisitFacts } = require('../services/previsit-brief');
+const { readHomeNote } = require('../services/home-note');
 const { etDateString } = require('../utils/datetime-et');
 const { INSTANT_ANSWER_KINDS, pickStop, answer, _test } = require('../services/tech-instant-answers');
 
@@ -37,10 +39,25 @@ function orGroup(fn) {
   fn(q);
   return (r) => preds.some((p) => p(r));
 }
-function fakeConn(table) {
+function fakeConn(table, extras = {}) {
   const calls = { where: [], whereNotNull: [], whereNotIn: [], groups: 0, orderByRaw: [] };
   const conn = (name) => {
-    expect(name).toBe('scheduled_services');
+    if (name !== 'scheduled_services') {
+      const extraRows = Array.isArray(extras[name]) ? extras[name].slice() : [];
+      let filtered = extraRows;
+      const q = {
+        where: (cond) => {
+          if (cond && typeof cond === 'object') {
+            filtered = filtered.filter((r) => Object.entries(cond).every(([k, v]) => String(r[k]) === String(v)));
+          }
+          return q;
+        },
+        orderBy: () => q,
+        count: () => ({ first: async () => ({ count: filtered.length }) }),
+        first: async () => filtered[0] || null,
+      };
+      return q;
+    }
     let rows = table.slice();
     const chain = {
       leftJoin: () => chain,
@@ -191,11 +208,12 @@ describe('pickStop', () => {
 });
 
 describe('answer', () => {
-  test('exports the three kinds with labels', () => {
+  test('exports the four kinds with labels', () => {
     expect(INSTANT_ANSWER_KINDS).toEqual({
       next_stop: 'Next stop',
       access_notes: 'Access notes',
       last_treatment: 'Last treatment',
+      departure_check: 'Departure check',
     });
   });
 
@@ -294,6 +312,54 @@ describe('answer', () => {
       expect(out).toEqual({ kind, title: 'No stop', lines: ['No more stops on your route today.'], visitId: null });
     }
     expect(deterministicVisitFacts).not.toHaveBeenCalled();
+  });
+
+  test('departure_check: redacts access codes and phone numbers from home note and reports staged photos without claiming unsubmitted products', async () => {
+    readHomeNote.mockResolvedValueOnce({
+      status: 200,
+      note: { body: 'Bait station 3 behind pool pump. Gate code 9911. Call (941) 555-0199.' },
+    });
+    const conn = fakeConn(
+      [visit({ id: 'v-dep', status: 'on_site', notes: 'Office scheduling note only' })],
+      { service_media: [{ id: 'vid-1', scheduled_service_id: 'v-dep', status: 'ready', media_type: 'video' }] },
+    );
+    const out = await answer(conn, 'departure_check', { technicianId: 'tech-1', now: NOW });
+    expect(out.title).toBe('Departure check');
+    expect(out.visitId).toBe('v-dep');
+    expect(out.lines[0]).toContain('Bait station 3 behind pool pump');
+    expect(out.lines[0]).not.toContain('9911');
+    expect(out.lines[0]).not.toContain('555-0199');
+    expect(out.lines).toContain('No service photos staged yet for this stop.');
+    expect(out.lines).toContain('Visit not submitted yet: log closeout note and products on Visit Complete before leaving.');
+  });
+
+  test('departure_check: reports staged photos and verified closeout items when present, and preserves unknown state on read failure', async () => {
+    readHomeNote.mockResolvedValueOnce({ status: 200, note: null });
+    const conn = fakeConn(
+      [visit({ id: 'v-ready', status: 'on_site', notes: '' })],
+      {
+        service_records: [{ id: 'sr-1', scheduled_service_id: 'v-ready', technician_notes: 'Done' }],
+        scheduled_service_photo_staging: [{ id: 'p-1', scheduled_service_id: 'v-ready' }],
+        service_products: [{ id: 'prod-1', service_record_id: 'sr-1' }],
+      },
+    );
+    const out = await answer(conn, 'departure_check', { technicianId: 'tech-1', now: NOW });
+    expect(out.lines).toEqual([
+      'Service photos staged: 1.',
+      'Closeout note and product usage are logged.',
+    ]);
+
+    // DB failure on service_records must never report products logged.
+    readHomeNote.mockResolvedValueOnce({ status: 200, note: null });
+    const baseConn = fakeConn(
+      [visit({ id: 'v-err', status: 'on_site', notes: 'Office note' })],
+      { scheduled_service_photo_staging: [{ id: 'p-1', scheduled_service_id: 'v-err' }] },
+    );
+    const failConn = (tbl) => (tbl === 'service_records' ? { where: () => { throw new Error('db down'); } } : baseConn(tbl));
+    failConn.raw = baseConn.raw;
+    failConn.fn = baseConn.fn;
+    const errOut = await answer(failConn, 'departure_check', { technicianId: 'tech-1', now: NOW });
+    expect(errOut.lines).toContain('Closeout note and products could not be verified. Check Visit Complete before leaving.');
   });
 
   test('an unknown kind throws', async () => {

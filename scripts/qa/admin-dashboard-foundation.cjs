@@ -38,6 +38,7 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/dashboard/aging') return { aging: { current: 300, days_30: 150 }, invoice_count: 2, total_outstanding: 450, total_overdue: 150 };
   if (api === '/admin/dashboard/mrr-trend') return { trend: [], avg_growth_pct: 2 };
   if (api === '/admin/dashboard/service-mix') return { mix: [], total_services: 4 };
+  if (api === '/admin/dashboard/service-lines') return { lines: [], total: 497 };
   if (api === '/admin/dashboard/revenue-by-city') return { cities: [], total: 497 };
   if (api === '/admin/dashboard/review-trend') return { trend: [], total: 180, avgRating: 5 };
   if (api === '/admin/dashboard/retention-cohort') return { cohorts: [], maxOffset: 0 };
@@ -99,6 +100,7 @@ async function main() {
       let body = dashboardFixture(api, request.method());
       if (api === '/admin/auth/me') body = { id: 'fixture-user', role: 'admin', name: 'Fixture operator' };
       else if (api === '/admin/feature-flags') body = { flags: { 'dashboard-ai-charts': true } };
+      else if (api === '/tech/dictation/availability') body = { available: false };
       else if (api === '/admin/notifications/unread-count') body = { count: 0 };
       else if (api === '/admin/communications/unread-count') body = { conversations: 0, messages: 0 };
       else if (api === '/admin/usage/track') body = { ok: true };
@@ -152,7 +154,8 @@ async function main() {
     assert.deepEqual(result.smallText, [], `${name}: readable text below 14px`);
     assert.deepEqual(result.shortControls, [], `${name}: controls below 44px`);
     assert.equal(result.overflow, false, `${name}: page overflow`);
-    assert.equal(result.titleSize, 22, `${name}: page title size`);
+    const expectedTitleSize = page.viewportSize().width < 768 ? 18 : 22;
+    assert.equal(result.titleSize, expectedTitleSize, `${name}: page title size`);
     const file = path.join(output, `${name}.png`);
     await page.screenshot({ path: file, fullPage: true });
     report.screenshots.push(path.relative(root, file));
@@ -184,8 +187,9 @@ async function main() {
     ]);
     assert.equal(await desktop.getByRole('button', { name: 'Refresh', exact: true }).count(), 0);
     assert.equal(await desktop.getByText(/^Updated /).count(), 0);
-    await desktop.getByRole('button', { name: 'Growth', exact: true }).click();
-    assert.equal(await desktop.getByRole('button', { name: 'Growth', exact: true }).getAttribute('aria-current'), 'page');
+    const dashboardNav = desktop.getByRole('navigation', { name: 'Dashboard sections' });
+    await dashboardNav.getByRole('button', { name: 'Growth', exact: true }).click();
+    assert.equal(await dashboardNav.getByRole('button', { name: 'Growth', exact: true }).getAttribute('aria-current'), 'page');
 
     const mobile = await openPage(390);
     await mobile.goto(`${server.baseUrl}/admin/dashboard`);
