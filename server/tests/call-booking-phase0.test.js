@@ -769,5 +769,80 @@ describe('Phase 0: triage-auto-resolve closes stale landmark address_unverified 
     const contested = computeContestedNotConfirmedIds([nc1, nc2], new Map([['cust-1', [bookedVisit]]]), new Map(), solePropMap);
     expect(contested.has('nc-1')).toBe(true);
     expect(contested.has('nc-2')).toBe(true);
+
+    // Bare not_confirmed card with landmark-only requested_address uses the same singleProperty option in bookingCoversRequest
+    const bareItem = {
+      ...item,
+      id: 'nc-bare',
+      reason_code: 'not_confirmed',
+      payload: {
+        ...item.payload,
+        scheduling_window: {
+          status: 'requested',
+          confirmed_start_at: null,
+          requested_address: item.payload.scheduling_window.requested_address,
+        },
+      },
+    };
+    expect(bookingCoversRequest(bareItem, [bookedVisit], { singleProperty: true, places: new Map(), handMade: true })).toBe(true);
+    expect(bookingCoversRequest(bareItem, [bookedVisit], { singleProperty: false, places: new Map(), handMade: true })).toBe(false);
+
+    // Reprocessed call with no filing-time locality_context must fail closed (cannot erase filing-time PM role/subdivision)
+    const reprocessedItem = {
+      ...item,
+      call_ai_validation: { ...item.call_ai_validation, generated_at: '2026-12-18T17:00:00Z' },
+    };
+    expect(requestedAddressIsOnFile(reprocessedItem, { singleProperty: true })).toBe(false);
+
+    // Filing-time locality_context snapshot preserves immutability even if call_extraction is later reprocessed
+    const snapshottedPmItem = {
+      ...item,
+      payload: {
+        ...item.payload,
+        locality_context: { caller_role: 'property_manager', subdivision_or_community: null, additional_properties_count: 0, triage_flags: [] },
+      },
+    };
+    expect(requestedAddressIsOnFile(snapshottedPmItem, { singleProperty: true })).toBe(false);
+  });
+
+  test('blocks rental/secondary occupancy, explicit multi_property_call flag, and arbitrary city words before landmark nouns ("near Miami Beach")', () => {
+    // 1. Open-prospect trust rejects rental_investment and service_address_is_primary_residence=false
+    const prospect = {
+      pipelineStage: 'contacted',
+      propertyCount: 1,
+      addressTrusted: false,
+      sharedPhoneAmbiguous: false,
+    };
+    const rentalEx = makeConfirmedExtraction({
+      caller: { relationship_to_property: 'owner' },
+      property: { property_type: 'single_family', service_address_occupancy: 'rental_investment' },
+    });
+    const nonPrimaryEx = makeConfirmedExtraction({
+      caller: { relationship_to_property: 'owner' },
+      property: { property_type: 'single_family', service_address_is_primary_residence: false },
+    });
+    expect(isOpenProspectForOnFileAddressTrust(prospect, rentalEx)).toBe(false);
+    expect(isOpenProspectForOnFileAddressTrust(prospect, nonPrimaryEx)).toBe(false);
+
+    // 2. Explicit multi_property_call flag blocks on-file trust even when additional_properties is empty
+    const multiFlagEx = makeConfirmedExtraction({
+      triage_flags: ['multi_property_call'],
+      property: {
+        additional_properties: [],
+        service_address: { city: 'Bradenton', postal_code: '34210', raw_text: 'in Bradenton' },
+      },
+    });
+    const singleSaved = {
+      hasAddress: true, addressLine1: '100 Sample Oak Ave', addressCity: 'Bradenton', addressZip: '34210', propertyCount: 1,
+    };
+    expect(statesNewAddress(multiFlagEx, singleSaved)).toBe(true);
+
+    // 3. Uncorroborated city word before landmark noun ("34210 near Miami Beach") is rejected
+    const miamiEx = makeConfirmedExtraction({
+      property: {
+        service_address: { city: 'Bradenton', postal_code: '34210', raw_text: '34210 near Miami Beach' },
+      },
+    });
+    expect(statesNewAddress(miamiEx, singleSaved)).toBe(true);
   });
 });

@@ -481,42 +481,10 @@ function readingMatchesOnFile(item, reading) {
 }
 
 const nonBlankText = (v) => typeof v === 'string' && v.trim().length > 0;
-const LOCALITY_RESOLVE_BLOCK_FLAGS = new Set(['multi_property_call', 'caller_not_authorized', 'second_service_address']);
+const { addressSnapshotRestatesOnFileLocality: checkOnFileLocalitySnapshot } = require('./call-onfile-locality');
 
-function localitySnapshotHasStreetOrSubdivision(snap, callEx) {
-  return [
-    snap.street_line_1, snap.street_line_2, snap.subdivision_or_community,
-    callEx.property?.service_address?.subdivision_or_community,
-  ].some(nonBlankText);
-}
-
-function isProvenSinglePropertyLocality(callAiVal, callEx, singleProperty) {
-  const aiVal = callAiVal || {};
-  const propCount = aiVal.known_caller_property_count;
-  const flags = Array.isArray(callEx.triage_flags) ? callEx.triage_flags : [];
-  return aiVal.known_caller_shared_phone === false
-    && singleProperty === true
-    && !(Number.isFinite(propCount) && propCount > 1)
-    && !flags.some((f) => LOCALITY_RESOLVE_BLOCK_FLAGS.has(f));
-}
-
-function addressSnapshotRestatesOnFileLocality(item, snap, { singleProperty = false } = {}) {
-  const onFile = onFileAddress(item);
-  const callEx = parseMaybeJson(item.call_extraction);
-  if (!onFile?.address_line1 || !snap || typeof snap !== 'object' || !callEx || typeof callEx !== 'object') return false;
-  const hasLocalityText = [snap.city, snap.postal_code, snap.raw_text].some(nonBlankText);
-  if (!hasLocalityText || localitySnapshotHasStreetOrSubdivision(snap, callEx)) return false;
-  if (!isProvenSinglePropertyLocality(parseMaybeJson(item.call_ai_validation), callEx, singleProperty)) return false;
-  const exProp = callEx.property || {};
-  const { statesNewAddress } = require('./call-triage-flags');
-  return !statesNewAddress({ ...callEx, property: { ...exProp, service_address: { ...snap, state: snap.state || exProp.service_address?.state } } }, {
-    hasAddress: true,
-    addressLine1: onFile.address_line1,
-    addressLine2: onFile.address_line2,
-    addressCity: onFile.city,
-    addressZip: onFile.zip,
-    propertyCount: 1,
-  });
+function addressSnapshotRestatesOnFileLocality(item, snap, opts = {}) {
+  return checkOnFileLocalitySnapshot(item, snap, onFileAddress(item), opts);
 }
 
 function heardLocalityRestatesOnFile(item, opts = {}) {
@@ -2109,10 +2077,10 @@ function notConfirmedClaimedBookings(item, mine, places, opts = {}) {
 // ALSO claim the SAME booking is not this function's question — see
 // loadVisitEvidence's contest check (computeContestedNotConfirmedIds),
 // which gates the flag this feeds, not this predicate.
-function bareNotConfirmedBookingCoversCall(item, mine, places) {
-  const asked = requestedPlaces(item);
+function bareNotConfirmedBookingCoversCall(item, mine, places, opts = {}) {
+  const asked = requestedPlaces(item, opts);
   if (!asked) return false;
-  const claimed = notConfirmedClaimedBookings(item, mine, places);
+  const claimed = notConfirmedClaimedBookings(item, mine, places, opts);
   return asked.every((readings) => claimed.some((v) => bookingAtReadings(item, v, places, readings)));
 }
 
@@ -2204,7 +2172,7 @@ function bookingCoversRequest(item, mine, { singleProperty, places, handMade = f
     // legacy cards with no scheduling ask at all and the schema's other,
     // differently-shaped statuses.
     if (!isBareNotConfirmedAsk(item)) return false;
-    return bareNotConfirmedBookingCoversCall(item, mine, places);
+    return bareNotConfirmedBookingCoversCall(item, mine, places, { singleProperty });
   }
   // Parent rows only: neither a follow-up child (parent_service_id) nor a
   // recurring series occurrence (recurring_parent_id) is a booking the

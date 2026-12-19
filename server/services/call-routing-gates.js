@@ -868,6 +868,29 @@ function heardAddressSnapshot(extraction) {
   return { street_line_1: sa.street_line_1 ?? null, street_line_2: sa.street_line_2 ?? null, city: sa.city ?? null, postal_code: sa.postal_code ?? null, raw_text: sa.raw_text ?? null };
 }
 
+function localityContextSnapshot(extraction, onFileAddress) {
+  const prop = extraction?.property || {};
+  const caller = extraction?.caller || {};
+  const sa = prop.service_address || {};
+  const extra = Array.isArray(prop.additional_properties) ? prop.additional_properties : [];
+  const flags = Array.isArray(extraction?.triage_flags) ? extraction.triage_flags : [];
+  return {
+    caller_role: caller.relationship_to_property ?? null,
+    subdivision_or_community: sa.subdivision_or_community ?? null,
+    service_address_occupancy: prop.service_address_occupancy ?? null,
+    service_address_is_primary_residence: prop.service_address_is_primary_residence ?? null,
+    additional_properties_count: extra.length,
+    triage_flags: flags,
+    shared_phone_ambiguous: onFileAddress?.shared_phone_ambiguous ?? null,
+  };
+}
+
+const LOCALITY_CONTEXT_FLAGS = new Set([
+  ...ADDRESS_SNAPSHOT_FLAGS,
+  ...SCHEDULING_PAYLOAD_FLAGS,
+  'quote_promised',
+]);
+
 // "Ask which unit" is useless without saying which building — and the
 // enforce lane files this card through the generic deterministic-flags
 // loop, which passes no extraPayload. Same argument as the secondary
@@ -916,6 +939,7 @@ const FLAG_PAYLOAD_STAMPS = [
   { flags: new Set(['missing_last_name', 'missing_first_name']),
     stamp: ({ extraction }) => ({ heard_name: { first_name: extraction?.caller?.first_name ?? null, last_name: extraction?.caller?.last_name ?? null } }) },
   { flags: ADDRESS_SNAPSHOT_FLAGS, stamp: ({ extraction }) => ({ heard_address: heardAddressSnapshot(extraction) }) },
+  { flags: LOCALITY_CONTEXT_FLAGS, stamp: ({ extraction, onFileAddress }) => ({ locality_context: localityContextSnapshot(extraction, onFileAddress) }) },
   { flags: new Set(['missing_unit_number']), stamp: ({ extraction, addressValidation }) => ({ unit_ask_building: unitAskBuilding(extraction, addressValidation) }) },
   // A hold armed because the VALID extraction said the line cannot get texts (ani_cannot_text) is marked on
   // both of its cards, so closing callback_number_needed can tell it must not release that hold.

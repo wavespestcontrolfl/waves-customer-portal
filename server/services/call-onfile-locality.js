@@ -18,6 +18,18 @@ const OPEN_PROSPECT_ONFILE_ALLOWED_ROLES = new Set([
 const OPEN_PROSPECT_ONFILE_ALLOWED_PROP_TYPES = new Set([
   'single_family', 'townhouse', 'condo', 'duplex', 'mobile_home', 'manufactured_home', 'residential',
 ]);
+const NON_PRIMARY_OCCUPANCIES = new Set([
+  'rental_investment', 'rental', 'vacation', 'investment', 'secondary', 'commercial', 'hoa_common_area', 'vacant_investment',
+]);
+const ONFILE_BLOCKING_EXTRACTION_FLAGS = new Set([
+  'multi_property_call', 'on_file_house_number_conflict',
+]);
+
+function hasNonPrimaryPropertyEvidence(prop) {
+  if (!prop || typeof prop !== 'object') return false;
+  return prop.service_address_is_primary_residence === false
+    || NON_PRIMARY_OCCUPANCIES.has(lowerTrim(prop.service_address_occupancy));
+}
 
 function isOpenProspectForOnFileAddressTrust(knownCaller, extraction = null) {
   if (!knownCaller || knownCaller.addressTrusted || knownCaller.sharedPhoneAmbiguous) return false;
@@ -25,14 +37,16 @@ function isOpenProspectForOnFileAddressTrust(knownCaller, extraction = null) {
   if (!LEAD_PIPELINE_STAGES.has(stage)) return false;
   if (stage === 'new_lead') return true;
   const ex = extraction || {};
-  const caller = ex.caller || {};
   const prop = ex.property || {};
-  const sched = ex.scheduling || {};
-  return sched.status === 'confirmed'
-    && Number(knownCaller.propertyCount) === 1
-    && OPEN_PROSPECT_ONFILE_ALLOWED_ROLES.has(lowerTrim(caller.relationship_to_property))
-    && OPEN_PROSPECT_ONFILE_ALLOWED_PROP_TYPES.has(lowerTrim(prop.property_type))
-    && prop.hoa_common_area_service !== true;
+  const eligible = [
+    ex.scheduling?.status === 'confirmed',
+    Number(knownCaller.propertyCount) === 1,
+    OPEN_PROSPECT_ONFILE_ALLOWED_ROLES.has(lowerTrim(ex.caller?.relationship_to_property)),
+    OPEN_PROSPECT_ONFILE_ALLOWED_PROP_TYPES.has(lowerTrim(prop.property_type)),
+    prop.hoa_common_area_service !== true,
+    !hasNonPrimaryPropertyEvidence(prop),
+  ];
+  return eligible.every(Boolean);
 }
 
 const OTHER_HOME_CUE_RE = /\b(?:(?:new|other|another|second|different|investment|vacation)\s+(?:house|home|place|property|condo|unit|building|address)|moved|moving|rental|renting|my\s+(?:mom|mother|dad|father|daughter|son|brother|sister|grandmother|grandfather)'?s)\b/i;
@@ -60,7 +74,10 @@ const SWFL_CITY_NAMES = [
   'bee ridge', 'gulf gate', 'kensington park', 'desoto lakes', 'rotunda', 'rotonda west',
   'babcock ranch', 'lake suzy', 'arcadia', 'warm mineral springs', 'ruskin', 'apollo beach',
   'sun city center', 'wimauma', 'riverview', 'gibsonton', 'brandon', 'valrico', 'lithia',
-  'tampa', 'st pete', 'st petersburg', 'clearwater',
+  'tampa', 'st pete', 'st petersburg', 'clearwater', 'miami', 'miami beach', 'orlando',
+  'jacksonville', 'fort lauderdale', 'west palm beach', 'palm beach', 'naples', 'fort myers',
+  'cape coral', 'tallahassee', 'gainesville', 'ocala', 'lakeland', 'daytona', 'daytona beach',
+  'pensacola', 'boca raton', 'key west', 'st augustine', 'melbourne', 'kissimmee',
 ];
 
 const cityKey = (v) => String(v || '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -74,7 +91,14 @@ function blocksOnFileTrust(extraction, sa, knownCustomer, isMultiHouseAddress) {
   const ex = extraction || {};
   const role = String((ex.caller && ex.caller.relationship_to_property) || '').trim().toLowerCase();
   const extraProps = ex.property && ex.property.additional_properties;
-  if (known.sharedPhoneAmbiguous === true || THIRD_PARTY_ONFILE_BLOCK_ROLES.has(role) || (Array.isArray(extraProps) && extraProps.length > 0)) {
+  const exFlags = Array.isArray(ex.triage_flags) ? ex.triage_flags : [];
+  if (
+    known.sharedPhoneAmbiguous === true
+    || THIRD_PARTY_ONFILE_BLOCK_ROLES.has(role)
+    || (Array.isArray(extraProps) && extraProps.length > 0)
+    || hasNonPrimaryPropertyEvidence(ex.property)
+    || exFlags.some((f) => ONFILE_BLOCKING_EXTRACTION_FLAGS.has(f))
+  ) {
     return true;
   }
   if (!sharedAddressResolverLive()) return false;
@@ -120,7 +144,17 @@ function landmarkPrefixIsPureAgreeingLocality(prefix, savedCity, savedZip, allow
 
 const LANDMARK_TAIL_BLOCK_RE = /[,;]|\b(?:on|at|off|past|corner\s+of|intersection\s+of|live\s+on|address\s+is|street\s+is)\b/i;
 const LANDMARK_NOUN_RE = /\b(?:golf\s+course|country\s+club|club|lake|park|bridge|bay|beach|island|school|hospital|mall|plaza|airport|marina|river|trail|preserve|academy|campus|side\s+of\s+town|end\s+of\s+town|area)\b/i;
+const ARTICLE_OR_FILLER_LEAD_RE = /^(?:like\s+)?(?:the|a|an|my|our|this|that)\b/i;
 const MAX_LANDMARK_LEAD_WORDS = 6;
+
+function landmarkLeadWordsAllowed(leadPhrase, savedCity, savedZip, allowAlias) {
+  const trimmed = String(leadPhrase || '').trim();
+  if (!trimmed) return true;
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length > MAX_LANDMARK_LEAD_WORDS) return false;
+  if (ARTICLE_OR_FILLER_LEAD_RE.test(trimmed)) return true;
+  return localityCitiesAgree(cityKey(trimmed), savedCity, savedZip, allowAlias);
+}
 
 function isSupportedLandmarkTail(tail, matchedPrep, savedCity, savedZip, allowAlias) {
   const after = String(tail || '').trim();
@@ -131,8 +165,11 @@ function isSupportedLandmarkTail(tail, matchedPrep, savedCity, savedZip, allowAl
   }
   const nounMatch = LANDMARK_NOUN_RE.exec(after);
   if (!nounMatch) return false;
-  const leadWords = after.slice(0, nounMatch.index).trim().split(/\s+/).filter(Boolean);
-  if (leadWords.length > MAX_LANDMARK_LEAD_WORDS) return false;
+  const leadPhrase = after.slice(0, nounMatch.index).trim();
+  const fullPhrase = after.slice(0, nounMatch.index + nounMatch[0].length).trim();
+  const leadOk = landmarkLeadWordsAllowed(leadPhrase, savedCity, savedZip, allowAlias)
+    || localityCitiesAgree(cityKey(fullPhrase), savedCity, savedZip, allowAlias);
+  if (!leadOk) return false;
   const remainder = after.slice(nounMatch.index + nounMatch[0].length).trim();
   return !remainder || landmarkPrefixIsPureAgreeingLocality(remainder, savedCity, savedZip, allowAlias);
 }
@@ -157,9 +194,94 @@ function rawIsSinglePropertyLandmarkLocality({ raw, sa, savedCity, savedZip, all
   return !disqualifiers.some(Boolean);
 }
 
+const nonBlankText = (v) => typeof v === 'string' && v.trim().length > 0;
+const LOCALITY_RESOLVE_BLOCK_FLAGS = new Set(['multi_property_call', 'caller_not_authorized', 'second_service_address']);
+
+function parseMaybeJson(v) {
+  if (!v) return null;
+  if (typeof v === 'object') return v;
+  try { return JSON.parse(v); } catch { return null; }
+}
+
+function filingLocalityContext(item, callEx) {
+  const payload = parseMaybeJson(item.payload) || {};
+  if (payload.locality_context && typeof payload.locality_context === 'object') {
+    return { ctx: payload.locality_context, fromSnapshot: true };
+  }
+  const ex = callEx || {};
+  const prop = ex.property || {};
+  const extra = Array.isArray(prop.additional_properties) ? prop.additional_properties : [];
+  return {
+    fromSnapshot: false,
+    ctx: {
+      caller_role: ex.caller?.relationship_to_property ?? null,
+      subdivision_or_community: prop.service_address?.subdivision_or_community ?? null,
+      service_address_occupancy: prop.service_address_occupancy ?? null,
+      service_address_is_primary_residence: prop.service_address_is_primary_residence ?? null,
+      additional_properties_count: extra.length,
+      triage_flags: Array.isArray(ex.triage_flags) ? ex.triage_flags : [],
+      shared_phone_ambiguous: null,
+    },
+  };
+}
+
+function callReprocessedAfterCard(aiVal, item) {
+  const genAt = Date.parse(aiVal?.generated_at || '');
+  const filedAt = Date.parse(item?.created_at || '');
+  return Number.isFinite(genAt) && Number.isFinite(filedAt) && genAt > filedAt + 60 * 1000;
+}
+
+function buildSyntheticLocalityExtraction(snap, ctx) {
+  return {
+    caller: { relationship_to_property: ctx.caller_role },
+    triage_flags: ctx.triage_flags,
+    property: {
+      service_address: { ...snap, subdivision_or_community: ctx.subdivision_or_community },
+      service_address_occupancy: ctx.service_address_occupancy,
+      service_address_is_primary_residence: ctx.service_address_is_primary_residence,
+      additional_properties: ctx.additional_properties_count > 0 ? [{}] : [],
+    },
+  };
+}
+
+function isProvenSinglePropertyLocality(aiVal, ctx, singleProperty) {
+  if (!aiVal || typeof aiVal !== 'object') return false;
+  const propCount = aiVal.known_caller_property_count;
+  const flags = Array.isArray(ctx.triage_flags) ? ctx.triage_flags : [];
+  return [
+    ctx.shared_phone_ambiguous !== true,
+    aiVal.known_caller_shared_phone === false,
+    singleProperty === true,
+    !(Number.isFinite(propCount) && propCount > 1),
+    Number(ctx.additional_properties_count || 0) === 0,
+    !flags.some((f) => LOCALITY_RESOLVE_BLOCK_FLAGS.has(f)),
+  ].every(Boolean);
+}
+
+function addressSnapshotRestatesOnFileLocality(item, snap, onFile, { singleProperty = false } = {}) {
+  const callEx = parseMaybeJson(item.call_extraction);
+  const aiVal = parseMaybeJson(item.call_ai_validation);
+  if (!onFile?.address_line1 || !snap || typeof snap !== 'object') return false;
+  const { ctx, fromSnapshot } = filingLocalityContext(item, callEx);
+  if (!fromSnapshot && (!callEx || typeof callEx !== 'object' || callReprocessedAfterCard(aiVal, item))) return false;
+  const hasLocalityText = [snap.city, snap.postal_code, snap.raw_text].some(nonBlankText);
+  const hasStreetOrSub = [snap.street_line_1, snap.street_line_2, ctx.subdivision_or_community].some(nonBlankText);
+  if (!hasLocalityText || hasStreetOrSub || !isProvenSinglePropertyLocality(aiVal, ctx, singleProperty)) return false;
+  const { statesNewAddress } = require('./call-triage-flags');
+  return !statesNewAddress(buildSyntheticLocalityExtraction(snap, ctx), {
+    hasAddress: true,
+    addressLine1: onFile.address_line1,
+    addressLine2: onFile.address_line2,
+    addressCity: onFile.city,
+    addressZip: onFile.zip,
+    propertyCount: 1,
+  });
+}
+
 module.exports = {
   localityCitiesAgree,
   blocksOnFileTrust,
   rawIsSinglePropertyLandmarkLocality,
   isOpenProspectForOnFileAddressTrust,
+  addressSnapshotRestatesOnFileLocality,
 };
