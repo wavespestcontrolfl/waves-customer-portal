@@ -318,7 +318,7 @@ function StopTechButton({ service, technicians, onRefresh, primaryBtnClass, btnS
       </button>
       {open && (
         <InlineTechPicker serviceId={service.id} currentTechId={service.technicianId} technicians={technicians}
-          onAssigned={() => onRefresh?.()} onClose={() => setOpen(false)} anchorRect={anchor.current?.getBoundingClientRect()} />
+          onAssigned={() => onRefresh?.()} onClose={() => setOpen(false)} anchorRect={anchor.current?.getBoundingClientRect()} triggerRef={anchor} />
       )}
     </div>
   );

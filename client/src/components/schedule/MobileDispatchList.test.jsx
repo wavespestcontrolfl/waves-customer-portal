@@ -1010,6 +1010,20 @@ it('clamps and flips the portaled reminder technician menu inside a 390x600 phon
     expect(menu.style.bottom).toBe('84px');
     expect(parseFloat(menu.style.maxWidth)).toBeLessThanOrEqual(336);
     expect(parseFloat(menu.style.maxHeight)).toBeLessThanOrEqual(240);
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Adam' }));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(techBtn);
+
+    fireEvent.click(techBtn);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    // Tapping the trigger again must toggle closed (not close on pointerdown and immediately reopen on click).
+    fireEvent.pointerDown(techBtn);
+    fireEvent.click(techBtn);
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    fireEvent.click(techBtn);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
     fireEvent.scroll(window);
     expect(screen.queryByRole('menu')).toBeNull();
   } finally {

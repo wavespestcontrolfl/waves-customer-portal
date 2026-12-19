@@ -54,18 +54,22 @@ export function anchoredMenuStyle(rect, { minWidth = 160, maxHeight = 240 } = {}
   };
 }
 
-export function useDismissFloatingMenu(ref, onClose, enabled = true) {
+export function useDismissFloatingMenu(ref, onClose, enabled = true, triggerRef = null) {
   useEffect(() => {
     if (!enabled) return undefined;
     const onPointerDown = (e) => {
-      if (ref.current && (!(e.target instanceof Node) || !ref.current.contains(e.target))) onClose();
+      if (!(e.target instanceof Node)) { onClose(); return; }
+      if (ref.current?.contains(e.target) || triggerRef?.current?.contains(e.target)) return;
+      onClose();
     };
     const onScroll = (e) => {
       if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return;
       onClose();
     };
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      onClose();
+      triggerRef?.current?.querySelector?.('button')?.focus?.({ preventScroll: true });
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('scroll', onScroll, true);
@@ -75,15 +79,15 @@ export function useDismissFloatingMenu(ref, onClose, enabled = true) {
       window.removeEventListener('scroll', onScroll, true);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [ref, onClose, enabled]);
+  }, [ref, onClose, enabled, triggerRef]);
 }
 
-export default function InlineTechPicker({ serviceId, currentTechId, technicians = [], onAssigned, onClose, anchorRect, embedded = false }) {
+export default function InlineTechPicker({ serviceId, currentTechId, technicians = [], onAssigned, onClose, anchorRect, triggerRef = null, embedded = false }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const ref = useRef(null);
 
-  useDismissFloatingMenu(ref, onClose, !embedded);
+  useDismissFloatingMenu(ref, onClose, !embedded, triggerRef);
 
   const assign = async (techId) => {
     setBusy(true);
