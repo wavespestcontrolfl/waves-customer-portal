@@ -6,6 +6,25 @@
 
 **Migration rule:** Apply this contract one page or shared component at a time. Do not run repository-wide style rewrites.
 
+## Phone-first standard (owner 2026-12-19)
+
+The owner runs the admin app from a phone. Every new, refreshed or audited `/admin/*` screen follows these rules. Where an older line in this contract, the redesign spec or an earlier `DECISIONS.md` entry conflicts, this section governs.
+
+1. **Phone first.** Design and verify at 390px in light and dark before desktop. Controls are at least 44px tall. Nothing a thumb needs sits in the lowest 140px of the screen.
+2. **One yellow button look.** Every action is `Button variant="primary"` (yellow with navy text). A screen may show several. A way out (Cancel, Close, Back) is `variant="ghost"`. A destructive action is `ghost` plus a confirm step whose yellow button names the action. `secondary` and `danger` are retired on admin screens. Red is for alert text and status only, never a button fill.
+3. **Pairs fill the row.** Two actions side by side each take half the width (`grid grid-cols-2 gap-2`, each `w-full`).
+4. **Three or more actions scroll.** Use one horizontal slider (`u-mobile-slider` or `u-scroll-strip`), not wrapped rows and not a "Tools" dropdown. Payment-method, safety and answer grids stay fully visible.
+5. **No description text under a header.** Delete sentences that only say what the screen is. Keep text that changes what the reader does: amounts, deadlines, warnings, errors and empty states.
+6. **Search inputs say nothing.** `type="search"`, no placeholder, no visible label, `aria-label="Search"`.
+7. **Search before filters.** Make search match what a filter selected (status words, dates, amounts) and remove the filter. A filter that is a real work queue becomes a section in a swipe row.
+8. **One type scale and spacing.** Use the Typography and spacing sections below. No page-specific sizes.
+9. **One row of sections.** A page shows its sections directly in one swipe row. Old deep links keep working.
+10. **Remove what is unused, with proof.** Grep for importers and callers first. Never delete data.
+11. **Everything works.** Trace each control from the screen through the route and service to the database and back, on synthetic data.
+12. **Fewer taps.** Prefer defaults, pre-filled values and direct actions over extra screens.
+
+Unchanged by this section: customer-facing pages, `.tech-field` field surfaces, Customers status colors, Autopilot green, role rules and zero prices for technicians.
+
 This contract records the admin UI that is actually shipped and supported. Where the older `waves-portal-ui-redesign-spec.md` conflicts with this document, this document governs new admin work. In particular, the shipped admin font is Roboto rather than Inter.
 
 The September 8, 2026 foundation revision promotes the accepted Customer workspace presentation for new and deliberately migrated work. Start those surfaces with `<UiSurface density="comfortable">`. The existing catalog at `/admin/_design-system` demonstrates the controls, behavior, and implementation source. This revision does not globally restyle existing pages. See [the acceptance record](admin-foundation-acceptance-2026-09-08.md) for the original local implementation evidence and its verification limits.
@@ -22,7 +41,7 @@ These promotions cover presentation and component structure only. Existing data,
 
 ## Safety rules
 
-1. Keep information-architecture, visual, content, and endpoint changes in separate pull requests.
+1. Keep information-architecture, visual, content, and endpoint changes in separate pull requests. One exception: a phone-first standard pass on one section (rules 2 to 9 above) is a single visual change and ships as one pull request. Endpoint, data and behavior changes still ship separately.
 2. A visual migration must preserve data, requests, actions, permissions, URL state, and responsive behavior.
 3. Do not mix the Tier-1 component system with a page-local `D` palette in the same file.
 4. Do not replace legacy inline styles globally. Move a page only when that page is the declared scope.
@@ -77,7 +96,7 @@ Avoid negative margins and page-specific viewport-width calculations unless the 
 - Shadows are not decorative. Use borders for separation and focus rings for focus.
 - Red is reserved for errors, destructive actions, overdue states, and genuine attention-required alerts.
 - The named Customers exception retains health-score green/amber/red, metal-colored tier badges, and the existing stage colors. Other admin surfaces use zinc and alert red for genuine alerts.
-- One primary action per view; other actions use secondary or ghost treatment.
+- Action buttons are yellow `primary`, and a view may show several. Ways out use `ghost`. `secondary` and `danger` are retired (phone-first standard, rule 2).
 
 ## Shared component contract
 
@@ -87,12 +106,12 @@ Use the existing Tier-1 primitives instead of restyling local copies:
 - Admin command headers default to the workspace presentation across all admin sections. Primary and secondary section rows are centered on separate full-width strips; overflowing rows remain scrollable from their first tab. This shared header scope includes pages whose body content retains its previous migration scope. The framed variant requires an explicit selection.
 - Surface density: `UiSurface`. Context carries the density through React portals; `Dialog` and `Sheet` also carry its CSS tokens on their portal roots. A custom portal must carry `data-ui-density={useUiDensity()}` on its root.
 - Buttons: `Button`; navigation links with the same treatment use `buttonStyles` and keep their native `href` behavior. `ui-record-actions` wraps and spaces header/footer actions; `ui-action-menu` and `ui-menu-action` present existing disclosures without changing their interaction ownership.
-- Inputs, selects, and textareas: existing form controls inside `Field` for a visible label and help/error associations. An existing native-input owner such as address autocomplete may use `inputStyles`; it keeps its existing ref, events, and provider behavior.
+- Inputs, selects, and textareas: existing form controls inside `Field` for a visible label and help/error associations. Search inputs are the exception: no visible label and no placeholder (phone-first standard, rule 6). An existing native-input owner such as address autocomplete may use `inputStyles`; it keeps its existing ref, events, and provider behavior.
 - Cards: `Card`, `CardHeader`, `CardBody`, and `CardFooter`.
 - Tables: `Table`, `THead`, `TBody`, `TR`, `TH`, and `TD`. `Table layout="records"` presents the same semantic rows with visible `TD data-label` captions at widths of 1100px and below. Use the default scrolling layout when columns must remain aligned; sorting, data, permissions, and row actions stay with the caller.
 - Keep money, short dates, counts, and short status labels intact. Scrolling tables must retain readable column widths; do not use `overflow-wrap: anywhere` to force every column into the viewport. Long descriptions may wrap at word boundaries. Each nested table chooses its own scrolling or record layout.
 - An overflowing table exposes a named, focusable scroll region with horizontal arrow-key access. Tables that fit their container do not add a scroll-region tab stop.
-- List controls use `TableToolbar`, `TablePagination`, and `TableColumnPicker`. Keep search, filter, and sort values in the existing page controller; changing the query or page size returns to page 1. Filters and sort controls use visible `Field` labels. Pagination shows the result range, total, current page, and Previous/Next actions, with unavailable actions disabled.
+- List controls use `TableToolbar`, `TablePagination`, and `TableColumnPicker`. Keep search, filter, and sort values in the existing page controller; changing the query or page size returns to page 1. Filters and sort controls that remain after rule 7 of the phone-first standard use visible `Field` labels. Pagination shows the result range, total, current page, and Previous/Next actions, with unavailable actions disabled.
 - Customer workspace Directory and Bid Desk use these controls by default. `?tableControls=0` restores their legacy controls; existing `?tableControls=1` links still work. Customer Map and explicit overlay mode retain their existing controls and 500-row requests.
 - Column selection always retains record identity and row actions. Hidden columns must disappear from both headings and cells, including mobile records; expanded rows span the visible columns. Column choices apply within the current page session until a separate persistence workflow is adopted.
 - A server-paged list uses server totals and sorting. A capped local list describes its results as loaded records and calls out the cap when reached; it must not imply that search or sorting covers records the API did not return.
@@ -116,7 +135,7 @@ Component classes own presentation. Customer styles may position record sections
 Apply these rules to every new or refreshed `/admin/*` screen and component. Existing untouched screens keep their current layout until scoped.
 
 - **Type and weight:** Roboto only (`400` regular and `700` bold). Scale: `14px`, `16px`, `20px`, `28px`. Never ship Inter, Instrument Serif, Geist, monospace UI fonts, serif/sans mixing, or micro-text under `14px`.
-- **Palette:** `#065A8C` (Waves Blue Dark) for primary actions, `#C8312F` (Alert Red) for errors and destructive actions, plus three neutrals (`#FFFFFF`, `#F4F4F5`, `#111827` / `#52525B`). Never use purple gradients or CSS color tokens named `"ink"`, `"paper"`, or `"ember"` in new code.
+- **Palette:** Waves yellow `#FFD700` with navy `#04395E` text for action buttons (2026-12-15 and 2026-12-19 decisions), `#065A8C` (Waves Blue Dark) for navigation and selection, `#C8312F` (Alert Red) for errors and alert text, plus three neutrals (`#FFFFFF`, `#F4F4F5`, `#111827` / `#52525B`). Never use purple gradients or CSS color tokens named `"ink"`, `"paper"`, or `"ember"` in new code.
 - **Shape and chrome:** Use `4px` radius (`rounded-xs` / `rounded-sm`). No `rounded-full` pill buttons or status pills, no decorative card borders or shadows where whitespace separates rows, no section dividers/separators, no decorative line art, no animations/spinners, no pulse icons, and no glowing text.
 - **Copy and chrome discipline:** No eyebrow text, no decorative section naming, no emojis, no decorative Lucide icons on new or refreshed controls, no em-dashes (`—`) in new UI copy, no walls of text, no three-feature-card grids, no fake hero dashboards, and never use `"Sarah Chen"` or `"Marcus Chen"` as sample data.
 - **Five approved field exceptions:**

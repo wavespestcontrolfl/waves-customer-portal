@@ -9,6 +9,9 @@ Authoritative specs (this skill is the map, those are the law):
 - `docs/design/DECISIONS.md` — architectural decisions log + full PR history;
   append new entries at bottom, never edit old ones (see **2026-12-15** and
   **2026-12-19 Waves Admin V2 unification** entries)
+- `docs/design/admin-ui-consistency-contract.md` — the admin contract; its
+  **Phone-first standard (owner 2026-12-19)** section governs every new,
+  refreshed or audited `/admin/*` screen
 - `client/src/styles/admin-waves.css` + `client/src/styles/admin-dark.css` +
   `client/src/styles/ui-workspace.css` — canonical Waves Admin V2 light & dark tokens
 - `docs/design/waves-portal-ui-redesign-spec.md` — historical layout/density
@@ -81,11 +84,14 @@ resurrect it, and do not delete these files as "dead code".
 ## Rules for Tier 1 V2 work (updated 2026-12-19)
 
 - Visual-refresh PRs are **strict 1:1** on data, endpoints, metrics, and
-  behavior. Content changes and visual changes never share a PR.
+  behavior. Content changes and visual changes never share a PR. One
+  exception: a phone-first standard pass on one section (contract rules 2
+  to 9: buttons, sliders, header text, search, sections) is a single visual
+  change and ships as one PR.
 - **Waves Admin V2 palette across all new and refreshed `/admin/*` screens:**
   - Use `components/ui` primitives inside `<UiSurface density="comfortable">` (or `touch` for field-heavy panels) and semantic tokens from `admin-waves.css` (`--waves-navy`, `--waves-ocean`, `--waves-ice`, `--surface-*`, `--text-*`, `--border-*`).
   - Use **Waves blues** for navigation, active selections, progress fills, and section emphasis; `14px` rounded cards (`Card` / `ui-card`).
-  - Reserve **Waves yellow (`#FFD700`) with dark-blue (`#04395E`) text** strictly for ONE primary action button (`ui-btn-primary`) per screen — never promote secondary or destructive/risky controls to yellow.
+  - **Waves yellow (`#FFD700`) with dark-blue (`#04395E`) text** is the one look for every action button (`Button variant="primary"`); a screen may show several. Ways out use `variant="ghost"`. A destructive action is `ghost` plus a confirm step whose yellow button names the action. `secondary` and `danger` are retired on admin screens (phone-first standard, owner 2026-12-19).
   - **No hardcoded light hexes** (`bg-[#F4F4F5]`, `text-[#111827]`, inline `color: '#...'`) and **no dark-unsafe SVG fills/strokes** (`fill-zinc-900`, `stroke="#e4e4e7"`) — use `currentColor` and CSS variables so light & dark mode both pass AA contrast (`admin-waves-theme-guard.test.js`).
   - Keep Dec 1 restraints: clean hierarchy, no pill clutter, no decorative icons/emojis, `alert-fg` (red) reserved strictly for genuine alerts/warnings.
   - **Shared `.tech-field` surfaces** (Today, Field Protocols, Win Card): preserve high-contrast outdoor legibility (`--tf-*` / `--tfx-*`, near-black safety/mix ink in light mode, crisp white in dark mode), 48px touch targets, and zero customer prices for technicians.
