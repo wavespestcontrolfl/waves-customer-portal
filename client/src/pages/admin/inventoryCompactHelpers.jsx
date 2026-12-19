@@ -80,7 +80,10 @@ export function CompactPhoneInventoryHeader({ visibleGroups, tab, leafLabel, onS
           event.currentTarget.querySelector("summary").focus();
         }
       }}>
-        <summary className="inv-phone-menu-trigger u-focus-ring">Inventory <ChevronDown size={16} aria-hidden="true" /></summary>
+        <summary className="inv-phone-menu-trigger u-focus-ring">
+          <span className="sr-only">Inventory </span>
+          {leafLabel(tab)} <ChevronDown size={16} aria-hidden="true" />
+        </summary>
         <div className="inv-phone-menu-panel">
           <div role="navigation" aria-label="Inventory section">
             {tabs.map((key) => (

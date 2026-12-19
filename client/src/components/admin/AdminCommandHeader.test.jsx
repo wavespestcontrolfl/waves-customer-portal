@@ -24,6 +24,52 @@ describe("AdminCommandHeader heading hierarchy", () => {
     }
   });
 
+  it.each([
+    ["Services", "Services"],
+    ["Recovery", "Billing recovery"],
+    ["Social", "Social media"],
+    ["Gate codes", "Neighborhood gate codes"],
+    ["Matching", "Price match"],
+  ])("keeps %s accessible without an empty header row", (phoneTitle, title) => {
+    const { container } = render(
+      <AdminMobileTitleContext.Provider value={phoneTitle}>
+        <AdminCommandHeader title={title} />
+      </AdminMobileTitleContext.Provider>,
+    );
+    expect(screen.getByRole("heading", { level: 1, name: title })).toHaveClass("sr-only");
+    expect(container.querySelector(".ui-workspace-command")).toBeNull();
+  });
+
+  it("keeps the Reports action when the phone bar supplies the title", () => {
+    const onCreate = vi.fn();
+    render(
+      <AdminMobileTitleContext.Provider value="Reports">
+        <AdminCommandHeader title="Reports" action={{ label: "New report", onClick: onCreate }} />
+      </AdminMobileTitleContext.Provider>,
+    );
+    expect(screen.getByRole("heading", { name: "Reports" }).closest(".waves-repeat-heading")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "New report" }));
+    expect(onCreate).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["overflowSections", "More"],
+    ["secondarySections", "Open"],
+  ])("retains %s even without primary tabs", (prop, label) => {
+    const tabs = { [prop]: [{ key: "open", label: "Open" }] };
+    render(
+      <AdminMobileTitleContext.Provider value="Recovery">
+        <AdminCommandHeader title="Billing recovery" {...tabs} />
+      </AdminMobileTitleContext.Provider>,
+    );
+    expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+  });
+
+  it("shows the desktop title when there are no controls", () => {
+    render(<AdminCommandHeader title="Reports" />);
+    expect(screen.getByRole("heading", { name: "Reports" })).not.toHaveClass("sr-only");
+  });
+
   it("lists permitted sections and reveals a deep link without scrolling the page", () => {
     const onChange = vi.fn();
     const onSecondary = vi.fn();

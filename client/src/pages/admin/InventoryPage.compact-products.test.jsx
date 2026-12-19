@@ -209,7 +209,10 @@ describe('Inventory compact layout and products controls', () => {
       await screen.findByText('Synthetic barrier concentrate');
       expect(screen.getByRole('button', { name: 'Add Product' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'More counts' })).not.toBeInTheDocument();
-      fireEvent.click(screen.getByText('Inventory'));
+      const summary = screen.getByText('Products', { selector: 'summary' });
+      expect(screen.getByText('Inventory')).toHaveClass('sr-only');
+      expect(summary).toHaveTextContent('Inventory Products');
+      fireEvent.click(summary);
       expect(screen.getAllByRole('button', { name: /Vendors/ })).toHaveLength(1);
       expect(screen.getByRole('button', { name: /4 Vendors/ })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /5 Scrape Jobs/ })).toBeInTheDocument();
@@ -218,7 +221,7 @@ describe('Inventory compact layout and products controls', () => {
       mount('tab=products', 'technician');
       await screen.findByText('Synthetic barrier concentrate');
       expect(screen.queryByRole('button', { name: 'Add Product' })).not.toBeInTheDocument();
-      fireEvent.click(screen.getByText('Inventory'));
+      fireEvent.click(screen.getByText('Products', { selector: 'summary' }));
       expect(screen.queryByRole('button', { name: /4 Vendors/ })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: /1 Restock/ })).toBeInTheDocument();
     } finally {
