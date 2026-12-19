@@ -146,7 +146,9 @@ function checkVisitAndRecordEligibility(row) {
   if (!row.service_record_id || row.record_status !== 'completed') return 'service_record_not_completed';
   if (row.prepaid_method || Number(row.prepaid_amount || 0) > 0) return 'prepaid_visit';
   const notes = parseJsonObject(row.record_notes);
-  if (notes.backfill || notes.invoiceAlreadySent || notes.oneTimeRecapOnly || notes.payLinkOmitted) {
+  const cardSkip = require('./closeout-card-skip').readCardChargeSkippedAtCloseout(notes);
+  const skipBlocksAutoSend = cardSkip.skipped && ['check', 'cash', 'invoice_already_sent'].includes(cardSkip.reason);
+  if ([notes.backfill, notes.invoiceAlreadySent, notes.oneTimeRecapOnly, notes.payLinkOmitted, skipBlocksAutoSend].some(Boolean)) {
     return 'special_completion_billing';
   }
   if (NON_CHARGEABLE_CLOSEOUT_OUTCOMES.includes(notes.visitOutcome)) return 'non_billable_visit_outcome';

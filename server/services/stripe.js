@@ -6,6 +6,7 @@ const logger = require('./logger');
 const { insertHealthAlert } = require('./health-alert-insert');
 const { lockCustomerPaymentMethods } = require('../utils/payment-method-lock');
 const { assertNoCollectionHold, recordHoldOverride, excludeHoldDeferralPlaceholders } = require('./collections/collection-hold');
+const { isInvoiceCardChargeSkippedAtCloseout, cardChargeSkippedError } = require('./closeout-card-skip');
 const PaymentLifecycleEmail = require('./payment-lifecycle-email');
 const { v4: uuidv4 } = require('uuid');
 const { etDateString, etCalendarDayOf } = require('../utils/datetime-et');
@@ -2632,6 +2633,14 @@ const StripeService = {
     if (invoice.payer_id) {
       throw payerBilledGuardError('Invoice is billed to a third-party payer — collect from the payer, not a saved card on the service account');
     }
+    // Closeout "Don't charge saved card" skip guard (owner ruling 2026-12-19,
+    // Fable 5.2 advised): refuse all automated saved-card charges BEFORE taking
+    // a Stripe claim; explicit admin manual charges (operatorOverride) and
+    // customer-initiated charges remain allowed as the office undo path.
+    if (!customerInitiated && !operatorOverride) {
+      const preSkip = await isInvoiceCardChargeSkippedAtCloseout(db, invoice, { failClosed: true });
+      if (preSkip.skipped) throw cardChargeSkippedError(preSkip.reason);
+    }
 
     const card = await db('payment_methods').where({ id: paymentMethodId }).first();
     if (!card) throw new Error('Payment method not found');
@@ -2802,6 +2811,10 @@ const StripeService = {
         // closed). Both refusals are pre-Stripe and retryable.
         if (!customerInitiated && !operatorOverride) {
           await assertNoCollectionHold(lockedInvoice.customer_id, trx);
+          // Re-check closeout card-charge skip under the invoice row lock so a
+          // racing completion/sweep cannot charge a skipped invoice.
+          const lockedSkip = await isInvoiceCardChargeSkippedAtCloseout(trx, lockedInvoice, { failClosed: true });
+          if (lockedSkip.skipped) throw cardChargeSkippedError(lockedSkip.reason);
         } else if (operatorOverride && !customerInitiated) {
           // Override recorded at the boundary: read inside this transaction
           // (the same read the default guard would have refused on), so a hold

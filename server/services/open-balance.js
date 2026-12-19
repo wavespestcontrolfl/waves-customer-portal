@@ -89,7 +89,7 @@ function openInvoiceQuery(customerId, { excludeInvoiceId = null, database = db }
     .select(
       'id', 'invoice_number', 'status', 'service_type', 'service_date',
       'due_date', 'created_at', 'subtotal', 'discount_amount', 'total',
-      'credit_applied', 'amount_paid', 'scheduled_service_id', 'stripe_payment_intent_id',
+      'credit_applied', 'amount_paid', 'scheduled_service_id', 'service_record_id', 'visit_completion_packet_id', 'stripe_payment_intent_id',
       'notes',
       database.raw("? AS is_overdue", [invoiceOverdueSql(database)]),
     );
@@ -326,7 +326,7 @@ function queryPortalPayableCandidates(customerId, eligibleDraftIds, { invoiceIds
 
   return query.select(
     'id', 'status', 'token', 'invoice_number', 'due_date',
-    'total', 'credit_applied', 'amount_paid', 'scheduled_service_id', 'service_record_id',
+    'total', 'credit_applied', 'amount_paid', 'scheduled_service_id', 'service_record_id', 'visit_completion_packet_id',
     'scheduled_send_error',
   );
 }

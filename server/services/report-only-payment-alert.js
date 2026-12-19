@@ -16,6 +16,7 @@ const logger = require('./logger');
 const { etDateString } = require('../utils/datetime-et');
 const { invoiceAmountDue, isInvoiceCollectibleStatus, invoiceWithdrawnFromCustomer } = require('./invoice-helpers');
 const { completionNewestLiveInvoiceLookup } = require('./completion-invoice-candidate');
+const { readCardChargeSkippedAtCloseout, formatSkipReasonLabel } = require('./closeout-card-skip');
 
 const KEY_PREFIX = 'report-only-payment:';
 // A report-only visit older than this stops raising new alerts; an alert that
@@ -41,10 +42,13 @@ async function reportOnlyRecords(now) {
   return db('service_records as sr')
     .leftJoin('customers as c', 'c.id', 'sr.customer_id')
     .leftJoin('technicians as t', 't.id', 'sr.technician_id')
-    .whereRaw("sr.structured_notes->>'payLinkOmitted' = 'true'")
+    .where(function payLinkOrSkippedCard() {
+      this.whereRaw("sr.structured_notes->>'payLinkOmitted' = 'true'")
+        .orWhereRaw("sr.structured_notes->'cardChargeSkippedAtCloseout' IS NOT NULL");
+    })
     .whereRaw("(sr.created_at AT TIME ZONE 'America/New_York')::date < ?::date", [etDateString(now)])
     .where('sr.created_at', '>=', new Date(now.getTime() - LOOKBACK_DAYS * 24 * 60 * 60 * 1000))
-    .select('sr.id', 'sr.scheduled_service_id', 'sr.created_at',
+    .select('sr.id', 'sr.scheduled_service_id', 'sr.created_at', 'sr.structured_notes',
       'c.first_name', 'c.last_name', 't.name as technician_name');
 }
 
@@ -54,6 +58,13 @@ function alertSpec(invoice, record) {
   const customer = names.fullName(record) || 'a customer';
   const tech = names.tidyName(record.technician_name);
   const day = names.shortDateET(record.created_at);
+  const cardSkip = readCardChargeSkippedAtCloseout(record.structured_notes);
+  let why = `${tech || 'The visit'} closed ${day} with no pay link, and the ${amount} bill is still open.`;
+  if (cardSkip.skipped) {
+    const label = formatSkipReasonLabel(cardSkip.reason);
+    const via = cardSkip.reason === 'zelle' ? `for ${label}` : `with ${label}`;
+    why = `${tech || 'The visit'} closed ${via} (saved card skipped) ${day}, and the ${amount} bill is still open.`;
+  }
   return {
     area: 'Billing',
     severity: 'needs-you',
@@ -62,11 +73,34 @@ function alertSpec(invoice, record) {
       (n) => `record ${n}'s ${amount} payment`,
       (n) => `record ${n}'s payment`,
     ]),
-    why: `${tech || 'The visit'} closed ${day} with no pay link, and the ${amount} bill is still open.`,
+    why,
     link: `/admin/invoices?invoice=${invoice.id}`,
     subject: { type: 'invoice', id: String(invoice.id) },
     doneWhen: 'invoice_paid',
   };
+}
+
+async function resolveAlertInvoiceForRecord(record) {
+  const direct = await completionNewestLiveInvoiceLookup(db, {
+    serviceRecordId: record.id, scheduledServiceId: record.scheduled_service_id,
+  });
+  if (direct) return direct;
+  if (!record.id && !record.scheduled_service_id) return null;
+  const packetItem = await db('visit_completion_packet_items')
+    .where(function matchPacketMember() {
+      if (record.id && record.scheduled_service_id) {
+        this.where({ service_record_id: record.id }).orWhere({ scheduled_service_id: record.scheduled_service_id });
+      } else if (record.id) {
+        this.where({ service_record_id: record.id });
+      } else {
+        this.where({ scheduled_service_id: record.scheduled_service_id });
+      }
+    })
+    .whereNotNull('invoice_id')
+    .orderBy('created_at', 'desc')
+    .first('invoice_id');
+  if (!packetItem?.invoice_id) return null;
+  return db('invoices').where({ id: packetItem.invoice_id }).first();
 }
 
 async function runReportOnlyPaymentCheck({ now = new Date() } = {}) {
@@ -75,9 +109,7 @@ async function runReportOnlyPaymentCheck({ now = new Date() } = {}) {
 
   const owed = new Map();
   for (const record of await reportOnlyRecords(now)) {
-    const invoice = await completionNewestLiveInvoiceLookup(db, {
-      serviceRecordId: record.id, scheduledServiceId: record.scheduled_service_id,
-    });
+    const invoice = await resolveAlertInvoiceForRecord(record);
     if (stillOwed(invoice) && !owed.has(alertKey(invoice.id))) owed.set(alertKey(invoice.id), { invoice, record });
   }
 

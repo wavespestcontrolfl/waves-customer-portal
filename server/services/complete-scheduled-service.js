@@ -76,6 +76,17 @@ const { shortenOrPassthrough, invoiceShortCodePrefix } = require('../services/sh
 const { customerOnAutopay } = require('../services/autopay-eligibility');
 const { refuseBillingLaneDriftInTrx, membershipDuesCoverVisit, completionInvoiceAmount, completionInvoiceIsMembershipDues, isMembershipTier, monthlyDuesCollected, resolveBillingLane, completionLaneFlags, combinedInvoiceVoidedWithoutLiveReplacement, isSiblingCoverageEligibleVisit, hasAuthoritativeZeroPrice } = require('../services/billing-lane');
 const { resolveAppointmentCardLane, resolveExtendedLane, resolvePerApplicationCharge, resolveCompletionChargeCap } = require('../services/completion-charge-verdict');
+const {
+  isChargeableCloseoutOutcome,
+  includePayLinkForSkipReason,
+  readCardChargeSkippedAtCloseout,
+  getPersistedCheckoutSendStateForVisit,
+  reconcileAutopayHoldForSkippedInvoice,
+  refuseCloseoutSkipBeforeClaim,
+  validateCloseoutSkipInput,
+  closeoutSkipNoteFragment,
+  logCloseoutCardChargeSkipped,
+} = require('../services/closeout-card-skip');
 const lawnProhibited = require('./lawn-prohibited-products');
 const { detectServiceLine, getServiceLineConfig, getAdvisoryDefaults, isSprayApplicationMethod, isNonBaitPesticideProduct, isTermiteNoReentryServiceType } = require('../services/service-report/service-line-configs');
 const { runAndSwallowErrors: runPestPressureForServiceRecord } = require('../services/pest-pressure/orchestrate');
@@ -3767,6 +3778,8 @@ async function finalizePacketEffectsAttemptClaim({ lockTrx, packetEffects, attem
 async function refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, completionInput) {
   const holdConflict = await refuseIfActiveStagedHold(lockTrx, svc.id, completionInput);
   if (holdConflict) return holdConflict;
+  const cardHoldConflict = await refuseCloseoutSkipBeforeClaim(lockTrx, svc, completionInput);
+  if (cardHoldConflict) return cardHoldConflict;
   return revalidatePricingSnapshotUnderStopLock({ lockTrx, svc, idempotencyKey });
 }
 
@@ -3864,7 +3877,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
       formResponses,
       formStartedAt,
       invoiceAlreadySent = false,
-      includePayLink = true,
+      includePayLink: includePayLinkPosted = true,
+      skipCardCharge: skipCardChargeRequested = null,
       backfill = false,             // backdated quiet completion of a stale past-dated visit — see backfillCompletionPlan
 
       lawnAssessmentId = null,
@@ -3939,6 +3953,14 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // Re-checked under the visit row lock against the registry's active stations.
       stationRosterSeen,
     } = completionInput.body;
+    const skipPlan = validateCloseoutSkipInput({
+      rawSkipCardCharge: skipCardChargeRequested,
+      isAdmin: completionInput.actor?.techRole === 'admin',
+      visitOutcome,
+      includePayLinkPosted,
+    });
+    if (!skipPlan.ok) return skipPlan.response;
+    const { gateOn: closeoutSkipGateOn, reason: skipCardChargeReason, includePayLink } = skipPlan;
     // First review ask (owner 2026-10-26): a never-asked customer's ask turned off
     // WITHOUT an off reason ("Complaint on site"; "Already left a review" under GATE_REVIEW_ALREADY_REVIEWED) stays on. Only a tech's explicit requestReview:false on a real,
     // completed, loud, non-re-service visit is looked at; system closeouts, backdated, incomplete, concern and
@@ -8064,6 +8086,10 @@ async function completeScheduledService(completionInput, packetContext = null) {
           // Strict: only an explicit true counts (a server-forced first ask sets it true above); anything else is no ask.
           lateCloseReviewKept = lateCloseChoiceKept({ lateCloseEligible, requestReview, reviewAskAllowed, reviewSuppression });
           if (isBackfillCompletion && !lateCloseEligible) reviewFirstAskLock = null;
+          const persistedCheckoutSendState = !invoiceAlreadySent && !isBackfillCompletion
+            && !systemQuietCloseout && !issuedInvoiceCloseout
+            ? await getPersistedCheckoutSendStateForVisit(trx, svc.id)
+            : { skipped: false, delivered: false };
           const structuredNotes = {
             ...(propertyAreaSnapshot ? { propertyServiceArea: propertyAreaSnapshot } : {}),
             // Frozen with the record itself, so no reader (recap-delivery's
@@ -8086,9 +8112,21 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // completion. A tech cannot record cash or a check, so the next-day
             // office check (report-only-payment-alert.js) reads this marker to
             // find a bill that stayed open.
-            ...(includePayLink === false && visitOutcome === 'completed' && !isBackfillCompletion
-              && !systemQuietCloseout && !issuedInvoiceCloseout && !invoiceAlreadySent
+            ...(includePayLink === false && isChargeableCloseoutOutcome(visitOutcome) && !isBackfillCompletion
+              && !systemQuietCloseout && !issuedInvoiceCloseout && !invoiceAlreadySent && !persistedCheckoutSendState.delivered
               ? { payLinkOmitted: true } : {}),
+            ...closeoutSkipNoteFragment({
+              gateOn: closeoutSkipGateOn,
+              visitOutcome,
+              isBackfillCompletion,
+              systemQuietCloseout,
+              issuedInvoiceCloseout,
+              skipCardChargeReason,
+              invoiceAlreadySent,
+              persistedCheckoutSendSkip: persistedCheckoutSendState.skipped,
+              persistedCheckoutSendDelivered: persistedCheckoutSendState.delivered,
+              recordedByRole: completionInput.actor?.techRole,
+            }),
             // Internal-only consultations never request a customer review —
             // freeze the opt-out so the Stripe paid-invoice webhook
             // (stripe-webhook.js) also suppresses it for a billed assessment.
@@ -8133,7 +8171,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
               },
             } : {}),
             customerInteraction: normalizedCustomerInteraction,
-            invoiceAlreadySent: !!invoiceAlreadySent,
+            invoiceAlreadySent: Boolean(invoiceAlreadySent || persistedCheckoutSendState.delivered),
             // Backfill frozen on the record: a crash-resumed retry may lack
             // the body flag, and the quiet/backdate posture must survive it.
             ...(isBackfillCompletion ? { backfill: true } : {}),
@@ -14730,10 +14768,20 @@ async function completeScheduledService(completionInput, packetContext = null) {
     const completionChargeSource = perApplicationBilling
       ? 'per_application_completion'
       : (apptCardOneTimeCharge ? 'appointment_card_completion' : 'autopay_completion');
+    const committedCardChargeSkip = readCardChargeSkippedAtCloseout(record?.structured_notes);
+    const cardChargeSkippedAtCloseout = committedCardChargeSkip.skipped;
+    if (cardChargeSkippedAtCloseout && !isBackfillCompletion && visitPerformed && invoice?.id && !alreadyPaid) {
+      if (customerAutopayActive && [perApplicationCharge, apptCardOneTimeCharge, extendedChargeCandidate].some(Boolean)) {
+        await logCloseoutCardChargeSkipped({ svc, invoice, source: completionChargeSource, reason: committedCardChargeSkip.reason, logger });
+      }
+      await reconcileAutopayHoldForSkippedInvoice(db, invoice, { skipReason: committedCardChargeSkip.reason })
+        .catch((holdErr) => logger.warn(`[dispatch] autopay-hold reconcile failed for skipped invoice ${invoice.id}: ${holdErr.message}`));
+    }
     if (!isBackfillCompletion
       && (perApplicationCharge || apptCardOneTimeCharge || extendedChargeCandidate) && visitPerformed && invoice?.id && !alreadyPaid && !invoice.payer_id
       && !['paid', 'prepaid', 'void', 'processing'].includes(String(invoice.status || '').toLowerCase())
       && !annualPrepayOfficeReview
+      && !cardChargeSkippedAtCloseout
       && customerAutopayActive) {
       // Above-quote guardrail (card-on-file spec §3.6, owner default = HARD
       // CAP) — the accepted per-visit amount, the setup-fee allowance and the
@@ -15034,6 +15082,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
             .update({ status: 'charge_review', updated_at: db.fn.now() })
             .catch((e) => logger.error(`[admin-dispatch] failed to park card hold for payment reconciliation: ${e.message}`));
         }
+      } else if (cardChargeSkippedAtCloseout) {
+        logger.info(`[dispatch] closeout skip (${committedCardChargeSkip.reason || 'unspecified'}): card-hold charge skipped for visit ${svc.id}`);
       } else if (isBackfillCompletion) {
         // Backfill closeouts never move money automatically: skip the hold
         // charge entirely, leaving any live hold 'held' — un-charged and
@@ -15116,7 +15166,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // collection path when no SMS actually goes out (no phone / already handled).
     // includePayLink is an SMS-only concern and is applied to
     // allowCompletionInvoiceLink below instead.
-    const suppressCompletionInvoiceLink = !!invoiceAlreadySent;
+    const suppressCompletionInvoiceLink = !!invoiceAlreadySent
+      || committedCardChargeSkip.reason === 'invoice_already_sent';
     const recordStructuredNotes = parseJsonObject(record.structured_notes);
     const completionSmsAttemptedAt = recordStructuredNotes.completionSmsAttemptedAt
       ? new Date(recordStructuredNotes.completionSmsAttemptedAt).getTime()
@@ -15440,8 +15491,11 @@ async function completeScheduledService(completionInput, packetContext = null) {
       }
       return duesCoverageSettledMemo;
     };
+    const effectiveIncludePayLink = cardChargeSkippedAtCloseout
+      ? includePayLinkForSkipReason(committedCardChargeSkip.reason, includePayLinkPosted)
+      : (resumingCommittedCompletion ? includePayLinkPosted : includePayLink);
     const completionPayLinkAllowedSansHold = () => !suppressCompletionInvoiceLink
-      && includePayLink !== false
+      && effectiveIncludePayLink !== false
       // ADMIN-BUG-R13: the covered base needs no link, the add-ons bill does.
       && coveredVisitCollectible
       && !alreadyPaid

@@ -253,6 +253,8 @@ import {
 import { shouldResetCompletionIdempotencyKey } from "../../lib/completion-idempotency";
 import { completionInvoiceFields } from "../../lib/completion-invoice-fields";
 import { NEXT_VISIT_NOTE_MAX, nextVisitNoteFields } from "../../lib/completion-next-visit-note";
+import { ACTIVE_CARD_HOLD_NOTICE, isChargeableSkipOutcome, normalizeSkipCardCharge, skipCardChargeFields } from "../../lib/fast-complete-wrap-up";
+import { SkipCardChargeBlock } from "../../components/tech/FastCompleteWrapUp";
 import { rankTechTips, techTipSubtext, techTipSentLabel, pickableTipIds, rotatedTipGroups, techTipYardLine, techTipSourceLabels } from "../../lib/tech-tips";
 import { LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productControlsTargets, productTargetsNutrition } from "../../lib/lawn-targets";
 import { directionsHref } from "../../lib/directionsHref";
@@ -1202,6 +1204,7 @@ export function pestRatingScaleCaptionText(labels) {
 export function completionPreferencesNeedDraft({
   sendSms = true,
   includePayLink = true,
+  skipCardCharge = null,
   requestReview = true,
   clientPestRating = null,
   // First visits start the picker at 5 (owner ruling 2026-09-24): the
@@ -1217,6 +1220,7 @@ export function completionPreferencesNeedDraft({
 } = {}) {
   return sendSms !== true
     || includePayLink !== true
+    || Boolean(skipCardCharge)
     || requestReview !== true
     || (clientPestRating ?? null) !== (clientPestRatingDefault ?? null)
     // The inspection-credit opt-out is default-ON: a cleared box that does
@@ -12685,6 +12689,7 @@ export function CompletionPanel({
   const [productSearch, setProductSearch] = useState("");
   const [sendSms, setSendSms] = useState(true);
   const [includePayLink, setIncludePayLink] = useState(true);
+  const [skipCardCharge, setSkipCardCharge] = useState(null);
   // Re-entry countdown steppers (owner rule 2026-08-11): tech-adjustable at
   // completion. Seeds come from the tech-accessible /reentry-defaults
   // endpoint (what a hands-off completion would persist for this service
@@ -14545,7 +14550,13 @@ export function CompletionPanel({
   // toggle is hidden and the preview drops the marker. Keyed on the
   // CONFIRMED-active payer (payerBanner), matching server resolution — an
   // inactive/stale link resolves self-pay and keeps the normal pay-link UI.
-  const willSendPayLink = willInvoice && includePayLink && !payerBanner;
+  const activeCardHold = service?.billingLane?.activeCardHold === true;
+  const canSkipCardCharge = service?.billingLane?.canSkipCardCharge === true && !activeCardHold && !payerBanner && !backfillQuietCloseout && !oneTimeRecapOnly && isChargeableSkipOutcome(visitOutcome);
+  const activeSkipCardCharge = canSkipCardCharge ? normalizeSkipCardCharge(skipCardCharge, { isAdmin: panelIsAdmin }) : null;
+  const effectiveIncludePayLinkForSkip = activeSkipCardCharge === "check" || activeSkipCardCharge === "cash"
+    ? false
+    : (activeSkipCardCharge === "zelle" ? true : includePayLink);
+  const willSendPayLink = willInvoice && effectiveIncludePayLinkForSkip && !payerBanner;
   const completionSmsTemplateName = willSendPayLink
     ? "Service Complete + Invoice"
     : "Service Complete";
@@ -15697,6 +15708,7 @@ export function CompletionPanel({
       completionPreferencesNeedDraft({
         sendSms,
         includePayLink,
+        skipCardCharge,
         requestReview,
         clientPestRating,
         clientPestRatingDefault,
@@ -15761,6 +15773,7 @@ export function CompletionPanel({
         lawnDefaultsSeedSuppressed,
         sendSms,
         includePayLink,
+        skipCardCharge,
         requestReview,
         // The confirmed "Complaint on site" reason: without it a restored
         // draft's box re-arms on.
@@ -15913,6 +15926,7 @@ export function CompletionPanel({
     selectedProducts,
     sendSms,
     includePayLink,
+    skipCardCharge,
     requestReview,
     reviewOptOutReason,
     clientPestRating,
@@ -16083,6 +16097,7 @@ export function CompletionPanel({
     ));
     setSendSms(savedDraft.sendSms !== false);
     setIncludePayLink(savedDraft.includePayLink !== false);
+    setSkipCardCharge(normalizeSkipCardCharge(savedDraft.skipCardCharge, { isAdmin: panelIsAdmin }));
     setRequestReview(savedDraft.requestReview !== false);
     setReviewOptOutReason(FIRST_ASK_OPT_OUT_REASONS.includes(savedDraft.reviewOptOutReason) ? savedDraft.reviewOptOutReason : null);
     // An untouched picker (legacy drafts stored null for it) keeps whatever
@@ -18969,7 +18984,10 @@ export function CompletionPanel({
         // Only meaningful when an invoice/pay link would be texted; mirror the
         // sub-toggle's visibility (invoice + SMS being sent) so a stale false
         // never posts when the completion SMS is off. false = report-only SMS.
-        includePayLink: willInvoice && effectiveSendSms ? includePayLink : true,
+        includePayLink: activeSkipCardCharge
+          ? effectiveIncludePayLinkForSkip
+          : (willInvoice && effectiveSendSms ? includePayLink : true),
+        ...skipCardChargeFields({ canSkipCardCharge, skipCardCharge, isAdmin: panelIsAdmin }),
         // Only meaningful on an inspection closeout; mirror the toggle's
         // visibility so a stale cleared box can't suppress the credit on a
         // non-inspection visit (where the server ignores it anyway).
@@ -22422,7 +22440,17 @@ export function CompletionPanel({
                       : "Send completion SMS to customer"}
                 </span>{" "}
               </label>{" "}
-              {willInvoice && effectiveSendSms && !oneTimeRecapOnly && !payerBanner && (
+              {activeCardHold && !payerBanner && !oneTimeRecapOnly && visitOutcome === "completed" && (
+                <div role="status" style={{ fontFamily: font, fontSize: 14, color: M.ink3, margin: "0 0 8px 4px" }}>
+                  {ACTIVE_CARD_HOLD_NOTICE}
+                </div>
+              )}
+              {canSkipCardCharge && (
+                <div style={{ margin: "0 0 8px" }}>
+                  <SkipCardChargeBlock value={skipCardCharge} isAdmin={panelIsAdmin} onChange={setSkipCardCharge} />
+                </div>
+              )}
+              {willInvoice && effectiveSendSms && !oneTimeRecapOnly && !payerBanner && !activeSkipCardCharge && (
                 <label
                   style={{
                     display: "flex",
@@ -24757,7 +24785,17 @@ export function CompletionPanel({
                   : "Send completion SMS to customer"}
             </span>{" "}
           </label>{" "}
-          {willInvoice && effectiveSendSms && !oneTimeRecapOnly && !payerBanner && (
+          {activeCardHold && !payerBanner && !oneTimeRecapOnly && visitOutcome === "completed" && (
+            <div role="status" style={{ fontSize: 14, color: D.muted, margin: "4px 0 8px" }}>
+              {ACTIVE_CARD_HOLD_NOTICE}
+            </div>
+          )}
+          {canSkipCardCharge && (
+            <div style={{ margin: "8px 0" }}>
+              <SkipCardChargeBlock value={skipCardCharge} isAdmin={panelIsAdmin} onChange={setSkipCardCharge} />
+            </div>
+          )}
+          {willInvoice && effectiveSendSms && !oneTimeRecapOnly && !payerBanner && !activeSkipCardCharge && (
             <label style={{ ...checkboxRow, marginLeft: 24 }}>
               {" "}
               <input

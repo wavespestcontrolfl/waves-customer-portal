@@ -333,7 +333,14 @@ async function collectVisitCompletionInvoice(packetId, database = db) {
       // (owner 2026-10-30, bill-by-invoice.js): Auto Pay never collects it, so
       // it lands like a customer with no method. A failed read throws into the
       // catch below: a retry, nothing charged.
-      if (method && await customerOnAutopay(customer, { db: database, failClosed: true })
+      const closeoutSkip = await require('./closeout-card-skip')
+        .isInvoiceCardChargeSkippedAtCloseout(database, invoice, { failClosed: true });
+      if (closeoutSkip.skipped) {
+        if (closeoutSkip.reason === 'check' || closeoutSkip.reason === 'cash') {
+          reason = 'office_required';
+          await database('service_visits').where({ id: visit.id }).update({ billing_hold: true, updated_at: database.fn.now() });
+        }
+      } else if (method && await customerOnAutopay(customer, { db: database, failClosed: true })
         && !await require('./bill-by-invoice').billByInvoiceInvoice(database, invoice)) {
         await require('./stripe').chargeInvoiceWithSavedCard(invoice.id, method.id, {
           requireAutopayForCustomerId: customer.id, requireVisitCompletionPacketId: packet.id,
@@ -387,6 +394,12 @@ function classifyVisitPaymentError(err) {
     // Retryable and non-durable: no billing_hold, no office_required; the
     // next attempt after the office releases the hold charges normally.
     return { outcome: 'retry', reason: 'payment_pending', billingHold: false };
+  }
+  if (err?.code === 'CARD_CHARGE_SKIPPED_AT_CLOSEOUT') {
+    if (err.skipReason === 'check' || err.skipReason === 'cash') {
+      return { outcome: undefined, reason: 'office_required', billingHold: true };
+    }
+    return { outcome: undefined, reason: 'payment_needed', billingHold: false };
   }
   if (['VISIT_PAYMENT_REVIEW_REQUIRED', 'INVOICE_COLLECTION_STOPPED'].includes(err.code)) {
     return { outcome: undefined, reason: 'office_required', billingHold: true };

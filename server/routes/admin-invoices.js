@@ -1879,6 +1879,7 @@ async function invoiceSendHandler(req, res, next) {
       saveBillingRecipient,
       invoiceCcEmail,
       firstDelivery,
+      checkoutSendInvoice,
       resend,
     } = req.body || {};
     const reviewDelayMinutes = parseReviewDelayMinutes(req.body || {});
@@ -1896,6 +1897,7 @@ async function invoiceSendHandler(req, res, next) {
     // unrelated meaning (the quiet-hours send-window bypass, etc.) and
     // stays unconditionally true on every admin route, same as main.
     const firstDeliveryOnly = firstDelivery === true;
+    const isCheckoutSendInvoice = firstDeliveryOnly && checkoutSendInvoice === true;
     const overridesReviewHold = resend === true;
     // Fourth audit gap #4131: the two flags express opposite intents (never
     // delivered vs. deliberately reclaiming a parked row) — a request
@@ -1928,6 +1930,30 @@ async function invoiceSendHandler(req, res, next) {
         name: overrideName || undefined,
       };
     }
+
+    // Persist Checkout -> Send Invoice card-skip intent BEFORE delivery under the invoice
+    // lock (fail-closed) so a concurrent completion cannot charge during delivery; release
+    // automatically if this request fails without durable delivery evidence.
+    let checkoutSkipRecordedHere = false;
+    if (isCheckoutSendInvoice) {
+      const prePersist = await require('../services/closeout-card-skip').recordCheckoutSendInvoiceSkipIfEligible(db, {
+        invoiceId: id,
+        actorId: req.technicianId || null,
+        recordedByRole: req.techRole || null,
+      });
+      checkoutSkipRecordedHere = Boolean(prePersist?.recorded && !prePersist.alreadyRecorded);
+    }
+    const releasePrePersistedSkip = async (reason) => {
+      if (!checkoutSkipRecordedHere) return;
+      checkoutSkipRecordedHere = false;
+      await require('../services/closeout-card-skip').releaseCheckoutSendInvoiceSkipIfUnsent(db, {
+        invoiceId: id,
+        actorId: req.technicianId || null,
+        reason,
+      }).catch((releaseErr) => {
+        logger.error(`[admin-invoices:send] failed to release checkout skip marker for invoice ${id}: ${releaseErr.message}`);
+      });
+    };
 
     let result;
     try {
@@ -1973,6 +1999,7 @@ async function invoiceSendHandler(req, res, next) {
       // operator who made the request.
       const outcome = firstDeliveryOutcome(err, firstDeliveryOnly);
       if (outcome?.type === 'noop') {
+        if (outcome.settled_zero_due) await releasePrePersistedSkip('settled_zero_due');
         logger.info(`[admin-invoices] first delivery of invoice ${id} skipped (${outcome.code}): ${err.message}`);
         return res.json({
           ok: true,
@@ -1989,15 +2016,18 @@ async function invoiceSendHandler(req, res, next) {
       // below already returns for this code — an operator must see one
       // consistent retryable conflict regardless of which check caught it.
       if (outcome?.code === 'deposit_settlement_pending') {
+        await releasePrePersistedSkip('deposit_settlement_pending');
         return res.status(409).json({
           ok: false, code: outcome.code, error: outcome.reason,
           sms: { ok: false, code: outcome.code }, email: { ok: false, code: outcome.code },
         });
       }
+      await releasePrePersistedSkip(err?.code || 'send_error');
       throw err;
     }
     if (result.code === 'deposit_settlement_pending' || result.code === 'INVOICE_VISIT_TERMINAL_UNVOIDED'
       || result.code === 'balance_changed_retry') {
+      await releasePrePersistedSkip(result.code);
       // Nothing due (deposit-covered) but not settleable right now; a
       // terminal-visit invoice the void sweep safety-refused to touch; or
       // an exhausted zero-due retry (the balance changed again while
@@ -2012,12 +2042,14 @@ async function invoiceSendHandler(req, res, next) {
     // 409 above, which is only the safety-refused/un-voided case), never
     // the generic 400 below.
     if (result.code === 'INVOICE_VISIT_TERMINAL') {
+      await releasePrePersistedSkip('invoice_visit_terminal');
       return res.json({
         ok: true, code: result.code, voided: true,
         sms: { ok: false, code: result.code }, email: { ok: false, code: result.code },
       });
     }
     if (!result.ok) {
+      await releasePrePersistedSkip('send_failed');
       // Both channels failed. adminFetch toasts `body.error` — without a
       // top-level error the operator sees a bare "HTTP 400" instead of the
       // per-channel reason (no phone on file, bounced email, ...).

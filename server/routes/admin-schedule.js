@@ -6873,6 +6873,26 @@ async function enrichBillingLaneWithWalletGap({
     if (unbilledAlert) alerts.push(unbilledAlert);
   }
   billingLane.unbilledGap = gap;
+  // Closeout "Don't charge saved card" eligibility (GATE_CLOSEOUT_SKIP_CARD_CHARGE,
+  // owner 2026-12-19, Fable 5.2 advised): server-computed so the closeout UI never
+  // drifts from completion charge lanes and hides the switch when a live card hold
+  // exists on this visit. Gate off: keys stay absent and zero extra queries run.
+  if (require('../config/feature-gates').closeoutSkipCardChargeLive()
+    && svc?.id
+    && ['auto_charge', 'invoice'].includes(billingLane?.prediction?.kind)
+    && Number(billingLane?.prediction?.amount) > 0) {
+    try {
+      const liveHold = await db('estimate_card_holds')
+        .where({ scheduled_service_id: svc.id })
+        .whereNotIn('status', ['released', 'cancelled', 'failed'])
+        .first('id');
+      billingLane.activeCardHold = Boolean(liveHold);
+      billingLane.canSkipCardCharge = !liveHold && billingLane.prediction.kind === 'auto_charge';
+    } catch {
+      billingLane.activeCardHold = false;
+      billingLane.canSkipCardCharge = false;
+    }
+  }
   return billingLane;
 }
 

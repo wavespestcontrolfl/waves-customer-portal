@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_CLOSEOUT_SKIP_CARD_CHARGE=true (owner 2026-12-19 "ok do your picks", Fable 5.2 advised, <$1/mo occasional unpaid-invoice reminder SMS, dark by default: enables the per-visit "Don't charge saved card" 3-way closeout choice [Check / Cash (admin-only) / Zelle later] in Fast Complete & SchedulePage and records structured_notes.cardChargeSkippedAtCloseout so completion rails, completion-balance-sweep, and stripe.js chargeInvoiceWithSavedCard never auto-charge that visit's saved card while preserving admin operatorOverride undo; active estimate_card_holds hide the option and refuse 409; Checkout -> Send Invoice also marks invoice_already_sent so follow-up saves/sweeps never surprise-charge. Readers always honor already-stored skip facts even if the gate is flipped off. Read at call time via closeoutSkipCardChargeLive(), strict 'true'. Off = UI hidden, API refuses skipCardCharge 400, zero extra schedule queries. Owner-flip only. Kill = unset.)
  *   GATE_DYNAMIC_SALES_LADDER=true (owner 2026-12-18 "ok do your picks", $0/mo vendor spend, dark by default: enables the first-dollar rolling 90-day dynamic sales commission ladder [10% Starter 0-4, 13% Builder 5-11, 16% Closer 12-23, 20% Top Producer 24+ on Pest/Mosquito; Lawn capped at 13%; Commercial/one-time flat 10%; 80+ monthly quality score gate with 10% floor; Visit #2 early-cancel guard; 50/50 annual prepay split; zero-pay route-cancel audit log] through the April 30, 2027 pilot. Read at call time via dynamicSalesLadderLive(), strict 'true'. Off = flat 10% legacy commission rules byte-identically and zero route-cancel audit writes. Money/commission gate — owner-flip only. Kill = unset.)
  *   GATE_ESTIMATE_PHOTO_WALKTHROUGH=true (owner 2026-12-18 "build now", $0/mo, dark by default: enables admin upload/edit/reorder/delete/publish of 1-6 EXIF-stripped site walkthrough photos per estimate [estimate_walkthrough_photos + frozen estimate_walkthrough_snapshots] and customer-facing display inside Estimate Glass service cards and EstimateProposalDocument PDF with instant live hide/delete pull and strict copy/no-annual-total validation. Read at call time via estimatePhotoWalkthroughLive(), strict 'true'. Off = admin routes answer 404 {enabled:false}, freeze skips, and public /data omits walkthroughPhotos byte-identically. Kill = unset.)
  *   GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI=true (owner 2026-12-18 "build now", paid Gemini vision spend ~$0.08-$0.45/mo at 20-100 photo quotes/mo, dark by default: enables admin "Draft captions" Gemini vision pass grounded in Waves live county protocols with DB-backed per-estimate [3] and daily [40] caps and mandatory staff review [reviewed_at] before publish. Separate from GATE_ESTIMATE_PHOTO_WALKTHROUGH so killing AI never pulls already-sent customer photos. Read at call time via estimatePhotoWalkthroughAiLive(), strict 'true'. Off = /analyze answers 404 {enabled:false} and zero model calls run. Kill = unset.)
@@ -10019,3 +10020,14 @@ function dynamicSalesLadderLive(env = process.env) {
 }
 // GATE_DYNAMIC_SALES_LADDER reader, on its own line so gate PRs never conflict.
 module.exports.dynamicSalesLadderLive = dynamicSalesLadderLive;
+
+// GATE_CLOSEOUT_SKIP_CARD_CHARGE read at CALL time (owner 2026-12-19 "ok do your picks", Fable 5.2 advised, DARK by default).
+// Strict 'true'. Gates ONLY the writer/UI for the per-visit "Don't charge saved card" closeout choice (check / cash [admin-only] / Zelle later)
+// and Checkout->Invoice auto-skip; readers (completion rails, stripe.js, balance sweep, autopay-invoice-hold, report-only-payment-alert) ALWAYS
+// honor any already-stored cardChargeSkippedAtCloseout fact even if flipped back off. Charge-lane gate + skipped Zelle invoices receive normal
+// unpaid reminders (<$1/mo SMS) — owner-flip only. Kill = unset.
+function closeoutSkipCardChargeLive(env = process.env) {
+  return env.GATE_CLOSEOUT_SKIP_CARD_CHARGE === 'true';
+}
+// GATE_CLOSEOUT_SKIP_CARD_CHARGE reader, on its own line so gate PRs never conflict.
+module.exports.closeoutSkipCardChargeLive = closeoutSkipCardChargeLive;

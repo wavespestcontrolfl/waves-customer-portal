@@ -27,11 +27,15 @@ import {
   reviewBoxLabel,
 } from '../../lib/completion-review-timing';
 import {
+  ACTIVE_CARD_HOLD_NOTICE,
   REENTRY_MAX,
   customTimeProblem,
   exclusionQuoteHref,
+  normalizeSkipCardCharge,
   sameDayExclusionPromptCopy,
   previewRecheckWanted,
+  skipCardChargeChoicesForRole,
+  skipCardChargeHelperText,
   wrapUpBilling,
   wrapUpEarlyProblem,
   wrapUpFields,
@@ -48,7 +52,7 @@ import '../../styles/tech-workflow.css';
 // The steppers' step, the full form's.
 const REENTRY_STEPS = { exterior: 5, interior: 15 };
 const NEXT_VISIT_DATE = { weekday: 'short', month: 'short', day: 'numeric' };
-const INITIAL_CHOICE = { sendSms: true, includePayLink: true, requestReview: true, reviewOptOutReason: null, reviewTiming: REVIEW_TIMING_DEFAULT, reviewCustomAt: '', adjusted: '', nextVisitNote: '', spotFlag: null };
+const INITIAL_CHOICE = { sendSms: true, includePayLink: true, skipCardCharge: null, requestReview: true, reviewOptOutReason: null, reviewTiming: REVIEW_TIMING_DEFAULT, reviewCustomAt: '', adjusted: '', nextVisitNote: '', spotFlag: null };
 
 function restoredSpotFlagFrom(draft) {
   const raw = draft?.fieldSpotFlag;
@@ -81,19 +85,20 @@ function initialSpotFlagFrom(service) {
 function initialWrapUpChoice(service) {
   const draft = service?.restoredFromUndo;
   const spotFlag = initialSpotFlagFrom(service);
-  if (!draft || typeof draft !== 'object') return spotFlag ? { ...INITIAL_CHOICE, spotFlag } : INITIAL_CHOICE;
-  if (draft.autoGenerateReport !== true) return spotFlag ? { ...INITIAL_CHOICE, spotFlag } : INITIAL_CHOICE;
+  const base = spotFlag ? { ...INITIAL_CHOICE, spotFlag } : INITIAL_CHOICE;
+  if (!draft || typeof draft !== 'object' || draft.autoGenerateReport !== true) return base;
+  const note = typeof draft.nextVisitAdjustmentNote === 'string'
+    ? draft.nextVisitAdjustmentNote
+    : (typeof draft.nextVisitNote === 'string' ? draft.nextVisitNote : null);
   return {
-    ...INITIAL_CHOICE,
+    ...base,
     ...(typeof draft.sendCompletionSms === 'boolean' ? { sendSms: draft.sendCompletionSms } : {}),
     ...(typeof draft.includePayLink === 'boolean' ? { includePayLink: draft.includePayLink } : {}),
+    ...(typeof draft.skipCardCharge === 'string' ? { skipCardCharge: draft.skipCardCharge } : {}),
     ...(typeof draft.requestReview === 'boolean' ? { requestReview: draft.requestReview } : {}),
     ...(draft.reviewOptOutReason ? { reviewOptOutReason: draft.reviewOptOutReason } : {}),
     ...(draft.reviewTiming ? { reviewTiming: draft.reviewTiming } : {}),
-    ...(typeof draft.nextVisitAdjustmentNote === 'string'
-      ? { nextVisitNote: draft.nextVisitAdjustmentNote }
-      : (typeof draft.nextVisitNote === 'string' ? { nextVisitNote: draft.nextVisitNote } : {})),
-    ...(spotFlag ? { spotFlag } : {}),
+    ...(note !== null ? { nextVisitNote: note } : {}),
   };
 }
 
@@ -197,7 +202,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   };
   const hint = completionReviewHint({ willReview, effectiveSendSms: choice.sendSms, reviewTiming: choice.reviewTiming, reviewCustomAt: choice.reviewCustomAt, preview: review.preview, previewStatus: review.previewStatus, reviewAwaitsPayment: billing.reviewAwaitsPayment, customerPhone: service?.customerPhone }).text;
 
-  const state = { ...choice, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta: review.composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, reviewChannel: composer.reviewChannel, reviewFollowupCount: composer.reviewFollowupCount, aiSkipReason: composer.aiSkipReason, aiBusy: composer.aiBusy, followups: composer.followups };
+  const state = { ...choice, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, canSkipCardCharge: billing.canSkipCardCharge, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta: review.composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, reviewChannel: composer.reviewChannel, reviewFollowupCount: composer.reviewFollowupCount, aiSkipReason: composer.aiSkipReason, aiBusy: composer.aiBusy, followups: composer.followups };
   const latest = useRef(state);
   latest.current = state;
   useEffect(() => { setNotice(''); }, [choice.reviewTiming, choice.reviewCustomAt, choice.adjusted, choice.requestReview, composer.reviewCustomNote, composer.reviewDelayDays, composer.aiSkipReason, composer.aiBusy, composer.followups]);
@@ -257,6 +262,8 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       notice,
       // No pay-link row where the text carries no pay link.
       willInvoice: billing.willInvoice && !noPayLink,
+      canSkipCardCharge: billing.canSkipCardCharge,
+      activeCardHold: billing.activeCardHold,
       ...spotFlagView,
       composerMeta: review.composerMeta, composer, previewStatus: review.previewStatus, onRetryPreview: review.retryPreview, request: (...a) => requestRef.current(...a),
       payerBanner: billing.payerBanner,
@@ -323,6 +330,44 @@ function PayLinkRow({ checked, onChange }) {
         {checked ? 'Texts the service report and the pay link.' : 'Report only — no pay link. Card: tap Take payment now after you complete. Cash or check: the office records it.'}
       </span>
     </Toggle>
+  );
+}
+
+export function SkipCardChargeBlock({ value, isAdmin, onChange }) {
+  const activeReason = normalizeSkipCardCharge(value, { isAdmin });
+  const checked = Boolean(activeReason);
+  const choices = skipCardChargeChoicesForRole(isAdmin);
+  return (
+    <div className="tech-wrapup-block" role="region" aria-label="Skip saved card charge">
+      <Toggle
+        checked={checked}
+        onChange={(nextChecked) => onChange(nextChecked ? (activeReason || 'check') : null)}
+      >
+        Don&apos;t charge saved card
+        <span className="tech-visit-muted tech-wrapup-hint">
+          {checked
+            ? skipCardChargeHelperText(activeReason)
+            : (isAdmin
+              ? 'Use if the customer is paying by check, cash, or Zelle instead.'
+              : 'Use if the customer is paying by check or Zelle instead.')}
+        </span>
+      </Toggle>
+      {checked && (
+        <div className="tech-wrapup-indent tech-followup-chips" style={{ marginTop: 8 }}>
+          {choices.map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              className="tech-followup-chip"
+              aria-pressed={activeReason === option.key}
+              onClick={() => onChange(option.key)}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -398,18 +443,23 @@ export function Visit1TrappingExclusionPrompt({ service }) {
 
 export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
   if (!wrapUp?.enabled) return null;
-  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request } = wrapUp.view;
+  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, canSkipCardCharge, activeCardHold, payerBanner, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request } = wrapUp.view;
+  const activeSkipReason = canSkipCardCharge ? normalizeSkipCardCharge(choice.skipCardCharge, { isAdmin: wrapUp.isAdmin }) : null;
   return (
     <section className="tech-visit-choice-section tech-wrapup" aria-label="Wrap-up">
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Wrap-up</h3>
       </div>
       {payerBanner && <p className="tech-visit-status--warn" role="status">{payerBanner}</p>}
+      {activeCardHold && !payerBanner && <p className="tech-visit-muted" role="status">{ACTIVE_CARD_HOLD_NOTICE}</p>}
       <Visit1TrappingPrompt prompt={visit1TrappingPrompt} />
       {wrapUp.isAdmin && <AdjustTimeRow value={choice.adjusted} onChange={set('adjusted')} />}
       <ReentryBlock stepper={stepper} />
+      {canSkipCardCharge && !payerBanner && (
+        <SkipCardChargeBlock value={choice.skipCardCharge} isAdmin={wrapUp.isAdmin} onChange={set('skipCardCharge')} />
+      )}
       <Toggle checked={choice.sendSms} onChange={set('sendSms')}>Send completion text</Toggle>
-      {willInvoice && choice.sendSms && !payerBanner && <PayLinkRow checked={choice.includePayLink} onChange={set('includePayLink')} />}
+      {willInvoice && choice.sendSms && !payerBanner && !activeSkipReason && <PayLinkRow checked={choice.includePayLink} onChange={set('includePayLink')} />}
       <Toggle checked={willReview} disabled={!!suppression} onChange={setReview}>
         {reviewLabel}
       </Toggle>

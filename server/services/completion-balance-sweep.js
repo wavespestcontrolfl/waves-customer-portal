@@ -82,6 +82,7 @@ const { acceptedEstimateIdFromNotes } = require('./setup-fee-alert-reconcile');
 const { billByInvoiceEstimateIds } = require('./bill-by-invoice');
 
 const { collectionHoldInvoiceIds, isCollectionHoldRefusal } = require('./collections/collection-hold');
+const { loadSkippedInvoiceReasonMap } = require('./closeout-card-skip');
 
 const SWEEP_SOURCE = 'completion_balance_sweep';
 
@@ -188,6 +189,19 @@ async function runCompletionBalanceSweep({ customerId, excludeInvoiceId, payment
     plan = await performedWorkPlan(candidates.map((inv) => String(inv.id)));
     summary.skipped += candidates.filter((inv) => !plan.has(String(inv.id))).length;
     candidates = candidates.filter((inv) => plan.has(String(inv.id)));
+    if (candidates.length) {
+      const skipTargets = candidates.map((inv) => ({
+        id: inv.id,
+        service_record_id: inv.service_record_id || null,
+        scheduled_service_id: inv.scheduled_service_id || plan.get(String(inv.id))?.visitId || null,
+        visit_completion_packet_id: inv.visit_completion_packet_id || null,
+      }));
+      const closeoutSkipped = await loadSkippedInvoiceReasonMap(db, skipTargets);
+      if (closeoutSkipped.size) {
+        summary.skipped += candidates.filter((inv) => closeoutSkipped.has(String(inv.id))).length;
+        candidates = candidates.filter((inv) => !closeoutSkipped.has(String(inv.id)));
+      }
+    }
   } catch (err) {
     logger.error(`[balance-sweep] candidate lookup failed for customer ${customerId}: ${err.message}`);
     return summary;
@@ -251,6 +265,13 @@ async function runCompletionBalanceSweep({ customerId, excludeInvoiceId, payment
         break;
       }
     } catch (err) {
+      if (err?.code === 'CARD_CHARGE_SKIPPED_AT_CLOSEOUT') {
+        // Closeout card-charge skip landed after the preflight: skip this
+        // invoice without stopping the sweep for other eligible invoices.
+        summary.skipped += 1;
+        logger.info(`[balance-sweep] invoice ${inv.invoice_number} skipped (card charge skipped at closeout) for customer ${customerId}`);
+        continue;
+      }
       if (isCollectionHoldRefusal(err)) {
         // A collections dispute hold landed after the preflight (or its
         // lookup failed): a SKIP, not a failed charge. Stop the sweep quietly
