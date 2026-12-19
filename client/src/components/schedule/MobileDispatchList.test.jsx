@@ -1066,3 +1066,37 @@ it('clamps the stop technician picker horizontally when opened near the right ed
     Object.defineProperty(window, 'innerHeight', { value: origHeight, configurable: true });
   }
 });
+
+it('keeps keyboard focus on the selected technician option across parent rerenders while the picker is open', () => {
+  const assigned = { ...SERVICE, technicianId: 'tech-1', technicianName: 'Alex Tech' };
+  const technicians = [{ id: 'tech-1', name: 'Alex Tech' }, { id: 'tech-2', name: 'Bailey Tech' }];
+  const { rerender } = render(
+    <MobileDispatchList
+      mode="day"
+      date="2026-07-15"
+      services={[assigned]}
+      technicians={technicians}
+      canAssign
+    />,
+  );
+  const techBtn = screen.getByRole('button', { name: 'Technician: Alex Tech' });
+  fireEvent.click(techBtn);
+  const unassign = screen.getByRole('button', { name: 'Unassign' });
+  const bailey = screen.getByRole('button', { name: 'Bailey Tech' });
+  expect(document.activeElement).toBe(unassign);
+
+  bailey.focus();
+  expect(document.activeElement).toBe(bailey);
+
+  // Parent rerender with a new services reference must not reset focus back to Unassign.
+  rerender(
+    <MobileDispatchList
+      mode="day"
+      date="2026-07-15"
+      services={[{ ...assigned, notes: 'Readiness refreshed' }]}
+      technicians={technicians}
+      canAssign
+    />,
+  );
+  expect(document.activeElement).toBe(bailey);
+});

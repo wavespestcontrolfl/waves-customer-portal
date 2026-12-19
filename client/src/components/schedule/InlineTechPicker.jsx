@@ -55,21 +55,30 @@ export function anchoredMenuStyle(rect, { minWidth = 160, maxHeight = 240 } = {}
 }
 
 export function useDismissFloatingMenu(ref, onClose, enabled = true, triggerRef = null) {
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    ref.current?.querySelector?.('button:not([disabled])')?.focus?.({ preventScroll: true });
+  }, [ref, enabled]);
+
   useEffect(() => {
     if (!enabled) return undefined;
-    ref.current?.querySelector?.('button:not([disabled])')?.focus?.({ preventScroll: true });
     const onPointerDown = (e) => {
-      if (!(e.target instanceof Node)) { onClose(); return; }
+      if (!(e.target instanceof Node)) { onCloseRef.current?.(); return; }
       if (ref.current?.contains(e.target) || triggerRef?.current?.contains(e.target)) return;
-      onClose();
+      onCloseRef.current?.();
     };
     const onScroll = (e) => {
       if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return;
-      onClose();
+      onCloseRef.current?.();
     };
     const onKeyDown = (e) => {
       if (e.key !== 'Escape') return;
-      onClose();
+      onCloseRef.current?.();
       triggerRef?.current?.querySelector?.('button')?.focus?.({ preventScroll: true });
     };
     document.addEventListener('pointerdown', onPointerDown, true);
@@ -80,7 +89,7 @@ export function useDismissFloatingMenu(ref, onClose, enabled = true, triggerRef 
       window.removeEventListener('scroll', onScroll, true);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [ref, onClose, enabled, triggerRef]);
+  }, [ref, enabled, triggerRef]);
 }
 
 export default function InlineTechPicker({ serviceId, currentTechId, technicians = [], onAssigned, onClose, anchorRect, triggerRef = null, embedded = false }) {

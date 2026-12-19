@@ -41,9 +41,26 @@ async function readable(locator) {
       }).map((node) => node.textContent.trim()),
       small: text.filter((node) => parseFloat(getComputedStyle(node).fontSize) < 14).map((node) => node.textContent.trim().slice(0, 90)),
       clipped: text.filter((node) => {
+        const nodeBox = node.getBoundingClientRect();
         const slider = node.closest('.u-mobile-slider, .phone-stop-actions');
-        const box = (slider || node).getBoundingClientRect();
-        return box.left < -1 || box.right > innerWidth + 1;
+        if (slider) {
+          const sliderStyle = getComputedStyle(slider);
+          if (['auto', 'scroll'].includes(sliderStyle.overflowX)) {
+            const sliderBox = slider.getBoundingClientRect();
+            const borderLeft = parseFloat(sliderStyle.borderLeftWidth) || 0;
+            const origin = sliderBox.left + borderLeft - slider.scrollLeft;
+            const relLeft = nodeBox.left - origin;
+            const relRight = nodeBox.right - origin;
+            return (
+              sliderBox.left < -1
+              || sliderBox.right > innerWidth + 1
+              || relLeft < -1
+              || relRight > slider.scrollWidth + 1
+              || nodeBox.width > slider.clientWidth + 1
+            );
+          }
+        }
+        return nodeBox.left < -1 || nodeBox.right > innerWidth + 1;
       }).map((node) => node.textContent.trim().slice(0, 90)),
     };
   });
