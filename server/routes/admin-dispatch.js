@@ -7414,7 +7414,7 @@ async function applySeriesMoveEffectsWithAudit(args) {
     serviceId: args.serviceId,
     newDate: args.newDate,
     newWindow: args.newWindow,
-    technicianId: args.result?.technicianId || null,
+    technicianId: args.result?.technicianId,
   });
   return effects;
 }
@@ -7422,7 +7422,7 @@ async function applySeriesMoveEffectsWithAudit(args) {
 async function moveVisitForStaffWithAudit({ req, serviceId, newDate, newWindow, reasonCode, reasonText, notifyCustomer, operationKey, body, actor }) {
   const moved = await moveVisitForStaff({ serviceId, newDate, newWindow, reasonCode, reasonText, notifyCustomer, operationKey, body, actor });
   if (moved.status === 200) {
-    await recordBadPairOverrideIfNeeded({ req, serviceId, newDate, newWindow, technicianId: body?.technicianId || null });
+    await recordBadPairOverrideIfNeeded({ req, serviceId, newDate, newWindow, technicianId: body?.technicianId });
   }
   return moved;
 }

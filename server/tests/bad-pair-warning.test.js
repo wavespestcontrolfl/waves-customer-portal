@@ -245,4 +245,39 @@ describe('office Bad Pair advisory warning (owner 2026-12-19, PR 2)', () => {
     });
     expect(warnUnassign).toMatchObject({ reason: 'exclusive_stop_overlap', hour: 10 });
   });
+
+  test('expands grouped visit candidate span across sibling hours when checking Bad Pair overlaps', async () => {
+    const { checkBadPairWarning } = require('../services/scheduling/bad-pair-warning');
+    const makeDayQuery = (rows) => {
+      const q = {
+        leftJoin: jest.fn(() => q),
+        whereRaw: jest.fn(() => q),
+        where: jest.fn(() => q),
+        whereNotIn: jest.fn(() => q),
+        select: jest.fn((arg) => (arg === 'id' ? Promise.resolve([
+          { id: 'grp-1', estimated_duration_minutes: 60 },
+          { id: 'grp-2', estimated_duration_minutes: 60 },
+        ]) : q)),
+        first: async () => ({
+          technician_id: 'tech-1', customer_id: 'cust-a', property_id: 'prop-a', visit_id: 'visit-99',
+          service_type: 'Pest Control', estimated_duration_minutes: 60,
+          lat: 27.390, lng: -82.450, service_address_line1: '100 Main St', service_address_line2: null,
+        }),
+        then: (resolve) => resolve(rows),
+      };
+      return q;
+    };
+    const conn = jest.fn((table) => {
+      if (table === 'technicians') return { whereIn: () => ({ select: async () => [] }) };
+      return makeDayQuery([
+        stop('other-11', '11:00', { technician_id: 'tech-1', lat: 27.395, lng: -82.455 }),
+      ]);
+    });
+    conn.raw = jest.fn(async () => ({ rows: [] }));
+    const warn = await checkBadPairWarning(conn, {
+      date: '2026-12-22', windowStart: '10:00', windowEnd: '11:00',
+      serviceId: 'grp-1', technicianId: 'tech-1', durationMinutes: 60,
+    });
+    expect(warn).toMatchObject({ reason: 'exclusive_stop_overlap', hour: 11 });
+  });
 });

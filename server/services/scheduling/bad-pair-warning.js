@@ -197,15 +197,33 @@ async function loadRampMapForStops(conn, candidate, stops) {
   return ids.length ? loadTechRampMap(conn, ids).catch(() => new Map()) : new Map();
 }
 
+async function expandGroupedVisitCandidate(conn, candidate, excluded) {
+  if (!candidate?.visit_id) return candidate;
+  const siblings = await conn('scheduled_services')
+    .where({ visit_id: candidate.visit_id })
+    .whereNotIn('status', ADMIN_OCCUPANCY_EXCLUDE_STATUSES)
+    .select('id', 'estimated_duration_minutes')
+    .catch(() => []);
+  if (!siblings || siblings.length <= 1) return candidate;
+  let totalMin = 0;
+  for (const s of siblings) {
+    excluded.add(String(s.id));
+    totalMin += Number(s.estimated_duration_minutes) > 0 ? Number(s.estimated_duration_minutes) : 60;
+  }
+  const startMin = parseHHMM(candidate.window_start);
+  const fullEnd = startMin != null && totalMin > 0 ? minToHHMM(startMin + totalMin) : candidate.window_end;
+  return { ...candidate, estimated_duration_minutes: Math.max(Number(candidate.estimated_duration_minutes) || 0, totalMin), window_end: fullEnd };
+}
+
 async function checkBadPairWarning(conn, target) {
   if (!conn || !target?.date || !target?.windowStart) return null;
   const startMin = parseHHMM(target.windowStart);
   if (startMin == null) return null;
   try {
-    const rawCandidate = await loadCandidateForBadPair(conn, target);
-    const techId = hasExplicitTechnicianId(target) ? target.technicianId : (rawCandidate.technician_id ?? null);
     const excluded = new Set((target.excludeServiceIds || []).map(String));
     if (target.serviceId) excluded.add(String(target.serviceId));
+    const rawCandidate = await expandGroupedVisitCandidate(conn, await loadCandidateForBadPair(conn, target), excluded);
+    const techId = hasExplicitTechnicianId(target) ? target.technicianId : (rawCandidate.technician_id ?? null);
     const [stops, interviews] = await Promise.all([
       dayStopsQuery(conn, {
         dateStr: target.date,
