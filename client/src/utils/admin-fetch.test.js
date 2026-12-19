@@ -173,6 +173,83 @@ describe("concurrent in-flight GET dedup", () => {
     await expect(getAfter).resolves.toEqual({ count: 2 });
   });
 
+  it("never lets a post-mutation refresh join a GET that started mid-mutation", async () => {
+    localStorage.setItem("waves_admin_token", "tok-1");
+    const resolvers = [];
+    const fetchMock = vi.fn(() => new Promise((resolve) => {
+      resolvers.push(resolve);
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const postMutation = adminFetch("/admin/messages/mark-read", { method: "POST", body: JSON.stringify({ id: "m1" }) });
+    const midWriteGet = adminFetch("/admin/communications/unread-count");
+    resolvers[0]({ ok: true, status: 200, json: async () => ({ ok: true }) });
+    await postMutation;
+
+    // Even while midWriteGet is still pending, a refresh after POST must fire a fresh request.
+    const postWriteRefresh = adminFetch("/admin/communications/unread-count");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    resolvers[1]({ ok: true, status: 200, json: async () => ({ conversations: 3 }) });
+    resolvers[2]({ ok: true, status: 200, json: async () => ({ conversations: 0 }) });
+    await expect(midWriteGet).resolves.toEqual({ conversations: 3 });
+    await expect(postWriteRefresh).resolves.toEqual({ conversations: 0 });
+  });
+
+  it("invalidates pending adminFetch GETs when an alternative wrapper writes through portalVersion-watched fetch", async () => {
+    const { installPortalVersionWatch } = await import("../lib/portalVersion");
+    localStorage.setItem("waves_admin_token", "tok-1");
+    const resolvers = [];
+    const baseFetch = vi.fn(() => new Promise((resolve) => {
+      resolvers.push(resolve);
+    }));
+    vi.stubGlobal("fetch", baseFetch);
+    const uninstall = installPortalVersionWatch({ target: globalThis });
+
+    try {
+      const preWritePoll = adminFetch("/admin/communications/unread-count");
+      // Simulates CommunicationsPageV2 calling global fetch directly to mark read.
+      const rawWrite = fetch("/api/admin/communications/messages/read", { method: "POST" });
+      const midWritePoll = adminFetch("/admin/communications/unread-count");
+
+      resolvers[1]({ ok: true, status: 200, headers: new Headers(), json: async () => ({ ok: true }) });
+      await rawWrite;
+
+      const postWriteRefresh = adminFetch("/admin/communications/unread-count");
+      expect(baseFetch).toHaveBeenCalledTimes(4);
+
+      resolvers[0]({ ok: true, status: 200, headers: new Headers(), json: async () => ({ conversations: 4 }) });
+      resolvers[2]({ ok: true, status: 200, headers: new Headers(), json: async () => ({ conversations: 4 }) });
+      resolvers[3]({ ok: true, status: 200, headers: new Headers(), json: async () => ({ conversations: 1 }) });
+
+      await expect(preWritePoll).resolves.toEqual({ conversations: 4 });
+      await expect(midWritePoll).resolves.toEqual({ conversations: 4 });
+      await expect(postWriteRefresh).resolves.toEqual({ conversations: 1 });
+    } finally {
+      uninstall();
+    }
+  });
+
+  it("clears pending GETs when notifyUnreadChanged fires from another fetch wrapper", async () => {
+    const { notifyUnreadChanged } = await import("../hooks/useUnreadConversations");
+    localStorage.setItem("waves_admin_token", "tok-1");
+    const resolvers = [];
+    const fetchMock = vi.fn(() => new Promise((resolve) => {
+      resolvers.push(resolve);
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pendingPoll = adminFetch("/admin/communications/unread-count");
+    notifyUnreadChanged();
+    const freshAfterNotify = adminFetch("/admin/communications/unread-count");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    resolvers[0]({ ok: true, status: 200, json: async () => ({ conversations: 2 }) });
+    resolvers[1]({ ok: true, status: 200, json: async () => ({ conversations: 0 }) });
+    await expect(pendingPoll).resolves.toEqual({ conversations: 2 });
+    await expect(freshAfterNotify).resolves.toEqual({ conversations: 0 });
+  });
+
   it("isolates by token, redirectOn401, signal, headers, and dedup:false", async () => {
     const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }));
     vi.stubGlobal("fetch", fetchMock);

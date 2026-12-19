@@ -131,6 +131,14 @@ postgres('GET /api/admin/customers compact autocomplete & technician facet skip 
     expect(row.firstName).toBe('Jordan');
     expect(row.lastName).toBe(UNIQUE_TOKEN);
     expect(row.propertyCount).toBe(2);
+    // Uncomputed aggregate fields must be omitted in compact mode rather than fabricated as 0/null/[].
+    for (const key of [
+      'balanceOwed', 'overdueInvoiceCount', 'cardsOnFile', 'totalServices',
+      'lastServiceDate', 'nextServiceDate', 'serviceTypes', 'serviceCount',
+      'lastRating', 'tags', 'healthScore', 'healthGrade', 'lifetimeRevenue',
+    ]) {
+      expect(row).not.toHaveProperty(key);
+    }
     expect(payload.pipelineCounts).toEqual({});
     expect(payload.filters).toEqual({ tags: [], sources: [], areas: [] });
 
@@ -140,6 +148,13 @@ postgres('GET /api/admin/customers compact autocomplete & technician facet skip 
     expect(joined).not.toContain('cards_on_file');
     expect(joined).not.toContain('group by "pipeline_stage"');
     expect(joined).not.toContain('from "customer_tags"');
+
+    // Combining view=compact with hasBalance=true filters accurately without emitting balanceOwed: 0.
+    const balanceFiltered = await invokeList({
+      query: { search: UNIQUE_TOKEN, limit: '8', view: 'compact', hasBalance: 'true' },
+    });
+    expect(balanceFiltered.customers).toHaveLength(1);
+    expect(balanceFiltered.customers[0]).not.toHaveProperty('balanceOwed');
   });
 
   test('full view keeps balances and facets for admins, while technicians skip facet queries and redact fields', async () => {

@@ -18,7 +18,7 @@
 // DispatchPageV2. The dozens of other inline copies still work — they just
 // don't get the 429 grace path. Migrate as touched.
 
-import { countRequestWait } from '../lib/portalVersion';
+import { countRequestWait, subscribeApiWrites, writesInFlight } from '../lib/portalVersion';
 import { getTransientRefreshError, handleAdminUnauthorized, refreshAdminSession } from '../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -104,10 +104,25 @@ async function buildFailedResponseError(r) {
 }
 
 // Strictly concurrent in-flight GET dedup (never caches settled responses).
-// Cleared on any non-GET mutation so concurrent reads never return pre-mutation
-// snapshots, and cloned per caller so one consumer mutating its copy cannot
-// corrupt another.
+// Cleared on any non-GET mutation (both adminFetch and raw /api/* writes
+// watched by portalVersion) when a write starts AND when it settles, and
+// disabled while any write is in flight so post-mutation refreshes never join
+// pre-write or mid-write reads. Cloned per caller so one consumer mutating its
+// copy cannot corrupt another.
 const inFlightGets = new Map();
+let activeMutations = 0;
+
+if (typeof subscribeApiWrites === 'function') {
+  subscribeApiWrites(() => { inFlightGets.clear(); });
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  // Capture phase runs before component/hook bubble listeners (e.g.
+  // useUnreadConversations, NotificationBell) so an event-triggered refresh
+  // after a mutation through an alternative fetch wrapper never joins a stale
+  // pre-write poll.
+  window.addEventListener('waves:sms-unread-changed', () => { inFlightGets.clear(); }, true);
+}
 
 function clonePayload(value) {
   if (value === null || typeof value !== 'object') return value;
@@ -119,17 +134,24 @@ function isGetMethod(options) {
   return !options.method || String(options.method).toUpperCase() === 'GET';
 }
 
+function hasActiveWrite() {
+  return activeMutations > 0 || (typeof writesInFlight === 'function' && writesInFlight() > 0);
+}
+
 function isDedupableGet(options, dedup) {
   return dedup !== false
     && isGetMethod(options)
+    && !hasActiveWrite()
     && !options.signal
     && options.body == null
     && !options.headers;
 }
 
-export function _clearInFlightAdminGets() {
+export function clearInFlightAdminGets() {
   inFlightGets.clear();
 }
+
+export const _clearInFlightAdminGets = clearInFlightAdminGets;
 
 async function handleUnauthorizedResponse(r, sentToken, { refreshedOnce, redirectOn401, signal }) {
   const priorTransient = getTransientRefreshError(r);
@@ -205,8 +227,14 @@ async function executeAdminFetch(path, { redirectOn401 = true, ...options } = {}
 // token, e.g. the field workspace's staff check).
 export async function adminFetch(path, { redirectOn401 = true, dedup = true, ...options } = {}) {
   if (!isGetMethod(options)) {
+    activeMutations += 1;
     inFlightGets.clear();
-    return executeAdminFetch(path, { redirectOn401, ...options });
+    try {
+      return await executeAdminFetch(path, { redirectOn401, ...options });
+    } finally {
+      activeMutations = Math.max(0, activeMutations - 1);
+      inFlightGets.clear();
+    }
   }
   if (!isDedupableGet(options, dedup)) {
     return executeAdminFetch(path, { redirectOn401, ...options });

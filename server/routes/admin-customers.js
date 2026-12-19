@@ -1445,6 +1445,28 @@ async function servedLastContactDate(c) {
   }
 }
 
+const COMPACT_OMITTED_AGGREGATE_FIELDS = [
+  'lifetimeRevenue',
+  'totalServices',
+  'lastServiceDate',
+  'nextServiceDate',
+  'serviceTypes',
+  'serviceCount',
+  'lastRating',
+  'tags',
+  'balanceOwed',
+  'overdueInvoiceCount',
+  'healthScore',
+  'healthGrade',
+  'cardsOnFile',
+];
+
+function stripCompactAggregateFields(row) {
+  const out = { ...row };
+  for (const field of COMPACT_OMITTED_AGGREGATE_FIELDS) delete out[field];
+  return out;
+}
+
 function mapCustomerListRow(c) {
   return {
     id: c.id, firstName: c.first_name, lastName: c.last_name,
@@ -2856,7 +2878,7 @@ router.post('/quick-add', requireAdmin, async (req, res, next) => {
 // read back through the same limits. Without `suggest=1` or a search, the rows come back untouched and `extra` is empty.
 // Opt-in per caller (`suggest=1`): only a screen that marks the rows as suggestions asks for them;
 // every other consumer (bulk actions, plain pickers) gets today's exact rows (Codex pre-push).
-async function appendApproximateCustomers({ page, search, totalCount, exactRows, mappedRows, unsearched, withListColumns, suggest = false }) {
+async function appendApproximateCustomers({ page, search, totalCount, exactRows, mappedRows, unsearched, withListColumns, suggest = false, compact = false }) {
   if (!search || !suggest) return { rows: mappedRows, extra: {} };
   let approximate = [];
   // Every exact match must be on this page, so none can come back as a suggestion here and
@@ -2871,7 +2893,7 @@ async function appendApproximateCustomers({ page, search, totalCount, exactRows,
         .whereIn('customers.id', ranked.map((entry) => entry.id));
       approximate = found
         .sort((a, b) => rank.get(a.id) - rank.get(b.id))
-        .map((row) => ({ ...mapCustomerListRow(row), approximate: true, matchReasons: ranked[rank.get(row.id)].reasons || [] }));
+        .map((row) => ({ ...(compact ? stripCompactAggregateFields(mapCustomerListRow(row)) : mapCustomerListRow(row)), approximate: true, matchReasons: ranked[rank.get(row.id)].reasons || [] }));
     }
   }
   return { rows: approximate.length ? [...mappedRows, ...approximate] : mappedRows, extra: { approximateCount: approximate.length } };
@@ -3028,7 +3050,7 @@ router.get('/', async (req, res, next) => {
     // pipeline/marketing aggregates — same response shape so the shared
     // search UIs keep working.
     const mappedRows = customers.map((row) => {
-      const mapped = mapCustomerListRow(row);
+      const mapped = compactEligible ? stripCompactAggregateFields(mapCustomerListRow(row)) : mapCustomerListRow(row);
       if (!isTechRequest && filters.search) {
         const matchedContact = resolveMatchedContact(row, filters.search);
         if (matchedContact) mapped.matchedContact = matchedContact;
@@ -3046,6 +3068,7 @@ router.get('/', async (req, res, next) => {
       )),
       withListColumns,
       suggest: req.query.suggest === '1',
+      compact: compactEligible,
     });
     const listRows = fuzzy.rows;
     res.json({
