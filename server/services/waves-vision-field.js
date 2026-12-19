@@ -2,6 +2,7 @@
  * Waves Vision Phase 1 Field Shield & Training Helpers ($0/mo, read-only queries).
  */
 const CALLBACK_NOTE_RE = /\b(re-?service|callback|return visit|complaint|still seeing|issue)\b/i;
+const RESERVICE_KEY_RE = /re_?service|callback/i;
 
 const cleanText = (raw, maxLen = 180) => String(raw || '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
 
@@ -11,9 +12,19 @@ function dateLabel(val) {
   return null;
 }
 
+function parseJsonObj(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  if (typeof raw !== 'string') return {};
+  try { return JSON.parse(raw) || {}; } catch { return {}; }
+}
+
 function isCallbackVisit(visit, issuePhotos) {
+  const svcData = parseJsonObj(visit.service_data);
+  const completedKey = String(svcData.completedServiceKey || '');
   return Boolean(
-    visit.is_reservice
+    visit.visit_is_callback
+    || visit.record_is_callback
+    || RESERVICE_KEY_RE.test(completedKey)
     || CALLBACK_NOTE_RE.test(`${visit.notes || ''} ${visit.technician_notes || ''}`)
     || issuePhotos.some((p) => p.service_record_id === visit.service_record_id && p.photo_type === 'issue'),
   );
@@ -27,8 +38,7 @@ async function fetchPriorIssuePhotos(conn, priorVisits) {
     .whereIn('photo_type', ['issue', 'before'])
     .orderBy('captured_at', 'desc')
     .limit(4)
-    .select('id', 'service_record_id', 'photo_type', 'caption', 'captured_at')
-    .catch(() => []);
+    .select('id', 'service_record_id', 'photo_type', 'caption', 'captured_at');
   return rows || [];
 }
 
@@ -46,6 +56,7 @@ function formatCallbackAnchorResponse(callbackVisit, issuePhotos, hasAfterProof)
     : 'Reminder: capture a matching after-proof photo before leaving.';
   return {
     hasPriorCallback: true,
+    historyUnavailable: false,
     priorVisitDate: anchorDate,
     priorPhotos: issuePhotos.map((p) => ({
       id: p.id, photoType: p.photo_type, caption: cleanText(p.caption, 140), capturedAt: p.captured_at || null,
@@ -57,35 +68,47 @@ function formatCallbackAnchorResponse(callbackVisit, issuePhotos, hasAfterProof)
 
 async function buildCallbackPhotoAnchor(conn, stop) {
   if (!conn || !stop || !stop.customer_id) {
-    return { hasPriorCallback: false, priorPhotos: [], requiresAfterPhotoWarning: false, lines: ['No prior callback photos on file for this stop.'] };
+    return { hasPriorCallback: false, historyUnavailable: false, priorPhotos: [], requiresAfterPhotoWarning: false, lines: ['No prior callback photos on file for this stop.'] };
   }
-  const priorVisits = (await conn('scheduled_services')
-    .leftJoin('service_records', 'service_records.scheduled_service_id', 'scheduled_services.id')
-    .where('scheduled_services.customer_id', stop.customer_id)
-    .whereNot('scheduled_services.id', stop.id)
-    .where('scheduled_services.status', 'completed')
-    .orderBy('scheduled_services.scheduled_date', 'desc')
-    .limit(6)
-    .select('scheduled_services.id as visit_id', 'scheduled_services.scheduled_date', 'scheduled_services.service_type', 'scheduled_services.notes', 'scheduled_services.is_reservice', 'service_records.id as service_record_id', 'service_records.technician_notes')
-    .catch(() => [])) || [];
+  try {
+    const priorVisits = (await conn('scheduled_services')
+      .leftJoin('service_records', 'service_records.scheduled_service_id', 'scheduled_services.id')
+      .where('scheduled_services.customer_id', stop.customer_id)
+      .whereNot('scheduled_services.id', stop.id)
+      .where('scheduled_services.status', 'completed')
+      .orderBy('scheduled_services.scheduled_date', 'desc')
+      .limit(6)
+      .select(
+        'scheduled_services.id as visit_id',
+        'scheduled_services.scheduled_date',
+        'scheduled_services.service_type',
+        'scheduled_services.notes',
+        'scheduled_services.is_callback as visit_is_callback',
+        'service_records.id as service_record_id',
+        'service_records.is_callback as record_is_callback',
+        'service_records.service_data',
+        'service_records.technician_notes',
+      )) || [];
 
-  const issuePhotos = await fetchPriorIssuePhotos(conn, priorVisits);
-  const callbackVisit = priorVisits.find((v) => isCallbackVisit(v, issuePhotos));
-  if (!callbackVisit && !issuePhotos.length) {
-    return { hasPriorCallback: false, priorPhotos: [], requiresAfterPhotoWarning: false, lines: ['No prior callback or issue photos on file for this property.'] };
+    const issuePhotos = await fetchPriorIssuePhotos(conn, priorVisits);
+    const callbackVisit = priorVisits.find((v) => isCallbackVisit(v, issuePhotos));
+    if (!callbackVisit && !issuePhotos.length) {
+      return { hasPriorCallback: false, historyUnavailable: false, priorPhotos: [], requiresAfterPhotoWarning: false, lines: ['No prior callback or issue photos on file for this property.'] };
+    }
+    const afterStaged = await conn('scheduled_service_photo_staging')
+      .where({ scheduled_service_id: stop.id, photo_type: 'after' })
+      .count('* as count')
+      .first();
+    return formatCallbackAnchorResponse(callbackVisit, issuePhotos, Number(afterStaged && afterStaged.count) > 0);
+  } catch {
+    return {
+      hasPriorCallback: false,
+      historyUnavailable: true,
+      priorPhotos: [],
+      requiresAfterPhotoWarning: false,
+      lines: ['Callback history could not be read. Check the visit brief before leaving.'],
+    };
   }
-  const afterStaged = await conn('scheduled_service_photo_staging')
-    .where({ scheduled_service_id: stop.id, photo_type: 'after' })
-    .count('* as count')
-    .first()
-    .catch(() => ({ count: 0 }));
-  return formatCallbackAnchorResponse(callbackVisit, issuePhotos, Number(afterStaged && afterStaged.count) > 0);
-}
-
-function parseAuditMeta(raw) {
-  if (raw && typeof raw === 'object') return raw;
-  if (typeof raw !== 'string') return {};
-  try { return JSON.parse(raw) || {}; } catch { return {}; }
 }
 
 async function listPovTrainingStandards(conn, { serviceType = null, limit = 20 } = {}) {
@@ -95,11 +118,10 @@ async function listPovTrainingStandards(conn, { serviceType = null, limit = 20 }
     .where('action', 'tech_field_tip_flagged')
     .orderBy('created_at', 'desc')
     .limit(120)
-    .select('id', 'resource_id', 'metadata', 'created_at')
-    .catch(() => [])) || [];
+    .select('id', 'resource_id', 'metadata', 'created_at')) || [];
 
   return rows
-    .map((r) => ({ row: r, meta: parseAuditMeta(r.metadata) }))
+    .map((r) => ({ row: r, meta: parseJsonObj(r.metadata) }))
     .filter(({ meta }) => meta.kind === 'pov_training')
     .map(({ row, meta }) => ({
       id: row.resource_id || row.id,
@@ -134,14 +156,13 @@ async function pickRandomAuditStops(conn, { technicianId, count = 3, days = 7, s
     .where('scheduled_services.scheduled_date', '>=', since)
     .orderBy('scheduled_services.scheduled_date', 'desc')
     .limit(40)
-    .select('scheduled_services.id', 'scheduled_services.scheduled_date', 'scheduled_services.service_type', 'service_records.id as service_record_id', 'service_records.technician_notes')
-    .catch(() => [])) || [];
+    .select('scheduled_services.id', 'scheduled_services.scheduled_date', 'scheduled_services.service_type', 'service_records.id as service_record_id', 'service_records.technician_notes')) || [];
 
   const salt = seed != null ? String(seed) : new Date().toISOString().slice(0, 10);
   const picked = [...rows].sort((a, b) => deterministicScore(a.id, salt) - deterministicScore(b.id, salt)).slice(0, safeCount);
   const recIds = picked.map((p) => p.service_record_id).filter(Boolean);
   const photoRows = recIds.length
-    ? ((await conn('service_photos').whereIn('service_record_id', recIds).select('id', 'service_record_id', 'photo_type', 'caption').catch(() => [])) || [])
+    ? ((await conn('service_photos').whereIn('service_record_id', recIds).select('id', 'service_record_id', 'photo_type', 'caption')) || [])
     : [];
 
   return picked.map((stop) => {

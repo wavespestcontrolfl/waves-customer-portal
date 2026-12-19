@@ -42,12 +42,12 @@ function makeFakeKnex(tables) {
 }
 
 describe('waves-vision-field Phase 1 helpers', () => {
-  test('buildCallbackPhotoAnchor surfaces prior complaint photo and warns until after-photo is staged', async () => {
+  test('buildCallbackPhotoAnchor surfaces prior callback photo via real is_callback column and warns until after-photo is staged', async () => {
     const conn = makeFakeKnex({
       scheduled_services: [
         {
           id: 'visit-prev', customer_id: 'cust-1', status: 'completed',
-          scheduled_date: '2026-12-05', is_reservice: true,
+          scheduled_date: '2026-12-05', visit_is_callback: true, record_is_callback: true,
           notes: 'Callback: ghost ants under kitchen sink',
           service_record_id: 'rec-prev', technician_notes: 'Baited kitchen window',
         },
@@ -60,15 +60,20 @@ describe('waves-vision-field Phase 1 helpers', () => {
 
     const res = await buildCallbackPhotoAnchor(conn, { id: 'visit-now', customer_id: 'cust-1' });
     expect(res.hasPriorCallback).toBe(true);
+    expect(res.historyUnavailable).toBe(false);
     expect(res.priorPhotos).toHaveLength(1);
     expect(res.requiresAfterPhotoWarning).toBe(true);
     expect(res.lines.join(' ')).toContain('Reminder: capture a matching after-proof photo');
   });
 
-  test('buildCallbackPhotoAnchor clears warning when after-proof photo is staged', async () => {
+  test('buildCallbackPhotoAnchor detects completedServiceKey re-service and clears warning when after-proof photo is staged', async () => {
     const conn = makeFakeKnex({
       scheduled_services: [
-        { id: 'visit-prev', customer_id: 'cust-1', status: 'completed', scheduled_date: '2026-12-05', is_reservice: true, service_record_id: 'rec-prev' },
+        {
+          id: 'visit-prev', customer_id: 'cust-1', status: 'completed',
+          scheduled_date: '2026-12-05', service_record_id: 'rec-prev',
+          service_data: { completedServiceKey: 'pest_re_service' },
+        },
       ],
       service_photos: [],
       scheduled_service_photo_staging: [{ scheduled_service_id: 'visit-now', photo_type: 'after' }],
@@ -76,6 +81,21 @@ describe('waves-vision-field Phase 1 helpers', () => {
     const res = await buildCallbackPhotoAnchor(conn, { id: 'visit-now', customer_id: 'cust-1' });
     expect(res.hasPriorCallback).toBe(true);
     expect(res.requiresAfterPhotoWarning).toBe(false);
+  });
+
+  test('buildCallbackPhotoAnchor reports historyUnavailable on query failure instead of claiming no prior callback', async () => {
+    const failingConn = () => ({
+      leftJoin() { return this; },
+      where() { return this; },
+      whereNot() { return this; },
+      orderBy() { return this; },
+      limit() { return this; },
+      select() { return Promise.reject(new Error('db read error')); },
+    });
+    const res = await buildCallbackPhotoAnchor(failingConn, { id: 'visit-now', customer_id: 'cust-1' });
+    expect(res.hasPriorCallback).toBe(false);
+    expect(res.historyUnavailable).toBe(true);
+    expect(res.lines.join(' ')).toMatch(/could not be read/i);
   });
 
   test('listPovTrainingStandards returns only admin-tagged POV training entries', async () => {

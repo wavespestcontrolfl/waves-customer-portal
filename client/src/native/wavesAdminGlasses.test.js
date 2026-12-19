@@ -4,9 +4,9 @@ import {
   checkGlassesCapability,
   getGlassesStatus,
   captureGlassesPhoto,
+  startGlassesClip,
   setGlassesInCase,
   subscribeGlassesEvents,
-  flushGlassesOfflineQueue,
 } from './wavesAdminGlasses';
 
 describe('wavesAdminGlasses native bridge', () => {
@@ -36,17 +36,9 @@ describe('wavesAdminGlasses native bridge', () => {
                 window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
                   detail: { requestId: msg.requestId, status: 'ok', contentType: 'image/jpeg', dataBase64: 'AAAA' },
                 }));
-              } else if (msg.type === 'glassesQueueList') {
+              } else if (msg.type === 'glassesStartClip') {
                 window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
-                  detail: { requestId: msg.requestId, status: 'ok', items: [{ id: 'q1', status: 'saved_local', kind: 'damage_shield' }] },
-                }));
-              } else if (msg.type === 'glassesQueueRead') {
-                window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
-                  detail: { requestId: msg.requestId, status: 'ok', item: { id: 'q1', kind: 'damage_shield' }, contentType: 'image/jpeg', dataBase64: 'BBBB' },
-                }));
-              } else if (msg.type === 'glassesQueueMarkStatus') {
-                window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
-                  detail: { requestId: msg.requestId, status: 'ok', item: { id: msg.id, status: msg.status } },
+                  detail: { requestId: msg.requestId, status: 'ok', action: 'clipStarted' },
                 }));
               }
             }, 0);
@@ -67,18 +59,17 @@ describe('wavesAdminGlasses native bridge', () => {
     expect(st.batteryPercent).toBe(0);
   });
 
-  test('sends queueKind on capture and toggles inTruckCase', async () => {
-    const cap = await captureGlassesPhoto({ queueKind: 'damage_shield', stopId: 'svc-1', note: 'Torn screen' });
+  test('captures photos, starts 720p clips, and toggles inTruckCase', async () => {
+    const cap = await captureGlassesPhoto();
     expect(cap.status).toBe('ok');
-    expect(posted.find((m) => m.type === 'glassesCapturePhoto')).toMatchObject({
-      queueKind: 'damage_shield',
-      stopId: 'svc-1',
-    });
+    expect(cap.dataBase64).toBe('AAAA');
+    const started = await startGlassesClip({ maxSeconds: 20, resolution: 'high' });
+    expect(started).toMatchObject({ status: 'ok', action: 'clipStarted' });
     const inCase = await setGlassesInCase(true);
     expect(inCase.inTruckCase).toBe(true);
   });
 
-  test('delivers push events without requestId and flushes offline queue', async () => {
+  test('delivers push events without requestId', () => {
     const events = [];
     const unsub = subscribeGlassesEvents((ev) => events.push(ev));
     window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
@@ -87,11 +78,5 @@ describe('wavesAdminGlasses native bridge', () => {
     unsub();
     expect(events).toHaveLength(1);
     expect(events[0].kind).toBe('thermalHot');
-
-    const uploaded = [];
-    const res = await flushGlassesOfflineQueue(async (payload) => { uploaded.push(payload); });
-    expect(res).toEqual({ uploaded: 1, failed: 0 });
-    expect(uploaded[0].dataBase64).toBe('BBBB');
-    expect(posted.some((m) => m.type === 'glassesQueueMarkStatus' && m.status === 'verified')).toBe(true);
   });
 });
