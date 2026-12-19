@@ -1067,6 +1067,12 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       expect(sharedPairWithinDistance(base, at408)).toBe(false);
       expect(sharedPairWithinDistance(base, at1029)).toBe(false);
       expect(sharedPairWithinDistance(base, { lat: null, lng: null })).toBe(false);
+      // Missing coordinates report missing_coordinates (never downgraded to distance-only exemption)
+      const noPinOcc = sharedWindows.checkSharedHourOccupancy(sharedWindows.collapsePhysicalStops([
+        makeStop('np1', '09:00', { lat: 27.4989, lng: -82.5748, est: 35, routeOrder: 1 }),
+        makeStop('np2', '09:00', { lat: null, lng: null, est: 35, routeOrder: 2 }),
+      ]));
+      expect(noPinOcc).toMatchObject({ ok: false, reason: 'missing_coordinates', hour: 9 });
     });
 
     it('isolates Sun Dec 20 shape per hour in filterVerifiedDoubleBookedPairs: clean 10 AM (2.92 mi) and 5 PM (3.54 mi) clear while 1 PM 3-stop overbook stays flagged', () => {

@@ -358,7 +358,7 @@ async function assertSourceConflictHolds(trx, service, sourceConflict, refuse, c
   for (let round = 0; round < 2; round += 1) {
     await fenceSourceConflict(trx, fenced, service);
     const still = await readCurrentConflict(service, { db: trx, conflictMoves: true });
-    if (!still) break;
+    if (!still || still.alertOnly === true) break;
     if (coveredBy(still, fenced)) { check.heldBy = trx; return; }
     fenced = still;
   }
@@ -1352,7 +1352,6 @@ function applyPlaceInRouteOptions(options, service, best, config) {
     options.allowCoVisitSameHour = true;
     return;
   }
-  if (best && best.shared_hour_move === true) return;
   if (!Array.isArray(best && best.route_order_ids) || !best.route_order_ids.length) return;
   options.placeInRoute = true;
   options.placeInRouteOpts = placeInRouteOptsFor(service, best, config);
@@ -1589,7 +1588,8 @@ async function attemptsAfterSlotTaken(config, attempts, triedCount, serviceId, a
 function attemptConfig(config, evaluation) {
   if (!evaluation) return config;
   const current = evaluation.current || {};
-  return { ...config, sourceConflict: current.conflict || null, sourceDayTechnicianId: current.day_technician_id || null };
+  const activeConflict = current.conflict && current.conflict.alertOnly !== true ? current.conflict : null;
+  return { ...config, sourceConflict: activeConflict, sourceDayTechnicianId: current.day_technician_id || null };
 }
 
 /**

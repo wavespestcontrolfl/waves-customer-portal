@@ -354,6 +354,7 @@ function hourViolationReason(list, maxPerHour, maxPairMiles = MAX_SHARED_PAIR_ST
   if (list.some((ps) => !ps.shareable)) return 'exclusive_stop_overlap';
   const firstStart = list[0].startMin;
   if (list.some((ps) => ps.startMin !== firstStart)) return 'non_aligned_overlap';
+  if (maxPairMiles != null && list.some((ps) => !hasUsableCoords(ps.lead))) return 'missing_coordinates';
   if (!allStopsWithinPairDistance(list, maxPairMiles)) return 'shared_pair_too_far';
   return null;
 }
