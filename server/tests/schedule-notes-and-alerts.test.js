@@ -260,5 +260,105 @@ describe('schedule-notes-and-alerts', () => {
       expect(techRow.notes).toContain('[redacted]');
       expect(techRow.notesRedacted).toBe(true);
     });
+
+    test('fails closed on technician Week feed when property_preferences or property_preference_overrides query fails', async () => {
+      const rawVisit = {
+        id: 'svc-w-fail',
+        customer_id: 'cust-1',
+        property_id: null,
+        technician_id: 'tech-1',
+        scheduled_date: '2099-06-15',
+        window_start: '09:00:00',
+        status: 'confirmed',
+        service_type: 'Quarterly Pest Control Service',
+        notes: '7391 at side fence',
+        service_preferences: null,
+      };
+      const weekGateVisits = [{ ...rawVisit, address_line1: '100 Main St', city: 'Bradenton', zip: '34211' }];
+
+      for (const failingTable of ['property_preferences', 'property_preference_overrides']) {
+        const baseConn = buildWeekMockConn({
+          prefsRows: [{ customer_id: 'cust-1', property_gate_code: '7391' }],
+        });
+        const failingConn = (table) => {
+          if (table === failingTable) {
+            const c = {
+              whereIn: () => c,
+              where: () => c,
+              select: async () => { throw new Error(`${failingTable} read failed`); },
+            };
+            return c;
+          }
+          return baseConn(table);
+        };
+        const techRow = { id: 'svc-w-fail', zone: 'bradenton' };
+        const techDays = [{ date: '2099-06-15', services: [techRow], count: 1, zones: { bradenton: 1 } }];
+        await expect(
+          attachWeekNotesAndPropertyAlerts({
+            conn: failingConn,
+            req: techReq,
+            allServices: [rawVisit],
+            weekGateVisits,
+            days: techDays,
+            normalizeServiceType: (s) => s,
+            logger: { warn: jest.fn() },
+          }),
+        ).rejects.toThrow(`${failingTable} read failed`);
+        expect(techRow.notes).toBeUndefined();
+      }
+    });
+
+    test('includes primary-address evidence so stamped visits matching primary home keep gate alerts for in-window technician with zero customer_properties', async () => {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+      const rawVisit = {
+        id: 'svc-w-stamped',
+        customer_id: 'cust-1',
+        property_id: null,
+        technician_id: 'tech-1',
+        scheduled_date: today,
+        window_start: '09:00:00',
+        status: 'on_site',
+        service_type: 'Quarterly Pest Control Service',
+        notes: '',
+        service_preferences: null,
+        customer_address_line1: '100 Main St',
+        customer_address_line2: null,
+        customer_city: 'Bradenton',
+        customer_zip: '34211',
+      };
+      // weekGateVisits carries the stamped service address without customer_address_* aliases until hydrated
+      const weekGateVisits = [{
+        id: 'svc-w-stamped',
+        customer_id: 'cust-1',
+        property_id: null,
+        technician_id: 'tech-1',
+        scheduled_date: today,
+        window_start: '09:00:00',
+        status: 'on_site',
+        address_line1: '100 Main St',
+        city: 'Bradenton',
+        zip: '34211',
+        service_address_line1: '100 Main St',
+        service_address_city: 'Bradenton',
+        service_address_zip: '34211',
+      }];
+      const techRow = { id: 'svc-w-stamped', zone: 'bradenton' };
+      const techDays = [{ date: today, services: [techRow], count: 1, zones: { bradenton: 1 } }];
+      const conn = buildWeekMockConn({
+        prefsRows: [{ customer_id: 'cust-1', property_gate_code: '6412' }],
+      });
+
+      await attachWeekNotesAndPropertyAlerts({
+        conn,
+        req: techReq,
+        allServices: [rawVisit],
+        weekGateVisits,
+        days: techDays,
+        normalizeServiceType: (s) => s,
+        logger: { warn: jest.fn() },
+      });
+
+      expect(JSON.stringify(techRow.propertyAlerts)).toContain('6412');
+    });
   });
 });

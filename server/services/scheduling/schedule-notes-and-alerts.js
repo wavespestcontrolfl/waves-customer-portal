@@ -129,6 +129,13 @@ function indexHomeRows(homeRows) {
   return homesByCustomer;
 }
 
+function failClosedForTech(isTech) {
+  return (err) => {
+    if (isTech) throw err;
+    return [];
+  };
+}
+
 async function loadBatchedWeekPrefInputs(conn, allServices, isTech) {
   const customerIds = [...new Set(allServices.map((s) => s.customer_id).filter(Boolean))];
   const hasProps = allServices.some((s) => Boolean(s.property_id));
@@ -138,13 +145,14 @@ async function loadBatchedWeekPrefInputs(conn, allServices, isTech) {
       allOverridesByCustomer: new Map(), completedCustomers: new Set(),
     };
   }
+  const onSourceError = failClosedForTech(isTech);
   const [primaryRows, homeRows, overrideRows, lastBatch] = await Promise.all([
-    conn('property_preferences').whereIn('customer_id', customerIds).select('*').catch(() => []),
+    conn('property_preferences').whereIn('customer_id', customerIds).select('*').catch(onSourceError),
     hasProps
-      ? conn('customer_properties').whereIn('customer_id', customerIds).where({ active: true }).select('id', 'customer_id', 'is_primary').catch(() => [])
+      ? conn('customer_properties').whereIn('customer_id', customerIds).where({ active: true }).select('id', 'customer_id', 'is_primary').catch(onSourceError)
       : Promise.resolve([]),
     (hasProps || isTech)
-      ? conn('property_preference_overrides').whereIn('customer_id', customerIds).select('customer_id', 'property_id', 'overrides', 'updated_at').catch(() => [])
+      ? conn('property_preference_overrides').whereIn('customer_id', customerIds).select('customer_id', 'property_id', 'overrides', 'updated_at').catch(onSourceError)
       : Promise.resolve([]),
     loadBatchLastServices(conn, allServices).catch(() => ({ customersWithCompletedRecord: new Set() })),
   ]);
@@ -219,21 +227,33 @@ function enrichSingleWeekRow(row, s, ctx) {
   };
 }
 
+function withCustomerPrimaryAddress(visit, raw) {
+  if (!visit || !raw) return visit;
+  return {
+    ...visit,
+    customer_address_line1: visit.customer_address_line1 ?? raw.customer_address_line1 ?? null,
+    customer_address_line2: visit.customer_address_line2 ?? raw.customer_address_line2 ?? null,
+    customer_city: visit.customer_city ?? raw.customer_city ?? null,
+    customer_zip: visit.customer_zip ?? raw.customer_zip ?? null,
+  };
+}
+
 async function attachWeekNotesAndPropertyAlerts({ conn, req, allServices, weekGateVisits, days, normalizeServiceType, logger }) {
   const list = Array.isArray(allServices) ? allServices : [];
   if (!list.length) return [];
   const isTech = isTechnicianRequest(req);
+  const rawById = new Map(list.map((s) => [s.id, s]));
+  const visitsWithPrimaryAddr = (weekGateVisits || []).map((v) => withCustomerPrimaryAddress(v, rawById.get(v.id)));
   const [inputs, gateCtx, activeHomes] = await Promise.all([
     loadBatchedWeekPrefInputs(conn, list, isTech),
-    require('../community-gates').loadDayGateContext(conn, weekGateVisits, logger),
+    require('../community-gates').loadDayGateContext(conn, visitsWithPrimaryAddr, logger),
     loadTechHomesByCustomerIds(conn, req, list.map((s) => s.customer_id)),
   ]);
   const ctx = {
     req, isTech, inputs, gateCtx, normalizeServiceType,
-    gateVisitById: new Map((weekGateVisits || []).map((v) => [v.id, v])),
-    techPrimaryAllowedIds: await loadTechPrimaryAccessIds(conn, req, weekGateVisits, activeHomes),
+    gateVisitById: new Map(visitsWithPrimaryAddr.map((v) => [v.id, v])),
+    techPrimaryAllowedIds: await loadTechPrimaryAccessIds(conn, req, visitsWithPrimaryAddr, activeHomes),
   };
-  const rawById = new Map(list.map((s) => [s.id, s]));
   const techCandidates = [];
   for (const row of days.flatMap((d) => d.services)) {
     const s = rawById.get(row.id);
