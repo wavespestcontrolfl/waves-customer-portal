@@ -81,15 +81,76 @@ export function PartnerReferralFields({ formData, setFormData }) {
   );
 }
 
-export function PartnerReferralBadge({ lead }) {
+export function PartnerReferralBadge({ lead, onOptInRecorded }) {
+  const [saving, setSaving] = useState(false);
+  const [recorded, setRecorded] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [err, setErr] = useState("");
+
   if (!lead?.referral_partner_id && lead?.partner_comms_hold !== true) return null;
-  const optIn = lead.partner_referral_meta?.direct_homeowner_opt_in === true;
+  const optIn = recorded || lead.partner_referral_meta?.direct_homeowner_opt_in === true;
   const label = lead.referral_partner_name
     ? `Partner: ${lead.referral_partner_name}`
     : "Partner referral";
+
+  const handleRecordOptIn = async () => {
+    setSaving(true);
+    setErr("");
+    try {
+      const nextMeta = {
+        ...(lead.partner_referral_meta && typeof lead.partner_referral_meta === "object" ? lead.partner_referral_meta : {}),
+        direct_homeowner_opt_in: true,
+      };
+      const res = await adminFetch(`/admin/leads/${lead.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ partner_referral_meta: nextMeta }),
+      });
+      setRecorded(true);
+      setConfirming(false);
+      if (typeof onOptInRecorded === "function") onOptInRecorded(res?.lead || null);
+    } catch {
+      setErr("Could not save opt-in. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
-    <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-amber-100 text-amber-900 border border-amber-300">
-      {optIn ? label : `${label} · manual call only`}
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-amber-100 text-amber-900 border border-amber-300">
+        {optIn ? `${label} · direct opt-in recorded` : `${label} · manual call only`}
+      </span>
+      {!optIn && lead.id && !confirming && (
+        <button
+          type="button"
+          onClick={() => setConfirming(true)}
+          className="text-xs font-medium text-sky-700 underline hover:text-sky-900"
+        >
+          Record homeowner opt-in
+        </button>
+      )}
+      {!optIn && confirming && (
+        <span className="inline-flex items-center gap-1.5 text-xs">
+          <span className="text-zinc-700">Homeowner directly opted in to automated texts/emails?</span>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleRecordOptIn}
+            className="rounded bg-emerald-700 px-2 py-0.5 text-white hover:bg-emerald-800 disabled:opacity-50"
+          >
+            {saving ? "Saving..." : "Confirm opt-in"}
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => setConfirming(false)}
+            className="rounded border border-zinc-300 px-2 py-0.5 text-zinc-700 hover:bg-zinc-100"
+          >
+            Cancel
+          </button>
+        </span>
+      )}
+      {err && <span className="text-xs text-red-700">{err}</span>}
     </span>
   );
 }

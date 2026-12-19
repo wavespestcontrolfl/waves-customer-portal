@@ -53,8 +53,41 @@ describe("PartnerReferralFields & PartnerReferralBadge", () => {
     expect(screen.getByText("Partner referral · manual call only")).toBeTruthy();
 
     rerender(
-      <PartnerReferralBadge lead={{ referral_partner_id: 3, referral_partner_name: "Suncoast Mowing", partner_referral_meta: { direct_homeowner_opt_in: true } }} />,
+      <PartnerReferralBadge lead={{ id: "lead-1", referral_partner_id: 3, referral_partner_name: "Suncoast Mowing", partner_referral_meta: { direct_homeowner_opt_in: true } }} />,
     );
-    expect(screen.getByText("Partner: Suncoast Mowing")).toBeTruthy();
+    expect(screen.getByText("Partner: Suncoast Mowing · direct opt-in recorded")).toBeTruthy();
+  });
+
+  it("lets staff record direct homeowner opt-in after intake via explicit confirm and PUT /admin/leads/:id", async () => {
+    adminFetch.mockResolvedValue({
+      lead: { id: "lead-99", partner_referral_meta: { homeowner_permission_confirmed: true, direct_homeowner_opt_in: true } },
+    });
+    const onOptInRecorded = vi.fn();
+    render(
+      <PartnerReferralBadge
+        lead={{
+          id: "lead-99",
+          referral_partner_id: 3,
+          referral_partner_name: "Suncoast Mowing",
+          partner_comms_hold: true,
+          partner_referral_meta: { homeowner_permission_confirmed: true },
+        }}
+        onOptInRecorded={onOptInRecorded}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Record homeowner opt-in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm opt-in" }));
+
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(
+      "/admin/leads/lead-99",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({
+          partner_referral_meta: { homeowner_permission_confirmed: true, direct_homeowner_opt_in: true },
+        }),
+      }),
+    ));
+    expect(onOptInRecorded).toHaveBeenCalled();
+    expect(screen.getByText("Partner: Suncoast Mowing · direct opt-in recorded")).toBeTruthy();
   });
 });

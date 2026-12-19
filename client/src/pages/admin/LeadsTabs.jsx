@@ -2517,8 +2517,19 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                             : "--"}
                                         </span>
                                       </div>
+                                      {(lead.referral_partner_id ||
+                                        lead.partner_comms_hold === true) && (
+                                        <div>
+                                          <PartnerReferralBadge
+                                            lead={lead}
+                                            onOptInRecorded={() => {
+                                              loadLeads();
+                                            }}
+                                          />
+                                        </div>
+                                      )}
                                       <div>
-                                        Builder Warranty:{" "}<PartnerReferralBadge lead={lead} />{" "}
+                                        Builder Warranty:{" "}
                                         <span className="text-zinc-900">
                                           {lead.builder_warranty_provider ||
                                           lead.builder_warranty_expires_on
