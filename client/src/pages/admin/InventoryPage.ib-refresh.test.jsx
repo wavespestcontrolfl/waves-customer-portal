@@ -105,7 +105,7 @@ test('inventory group and leaf changes are URL-backed and preserve unrelated URL
   mount('source=audit', { hash: '#evidence' });
   await screen.findByText('Products');
 
-  fireEvent.click(screen.getByRole('button', { name: 'Sourcing' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Prices' }));
   expect(screen.getByTestId('location')).toHaveTextContent('?source=audit&tab=price-sync#evidence');
   fireEvent.click(screen.getByRole('button', { name: 'Vendors', exact: true }));
   expect(screen.getByTestId('location')).toHaveTextContent('?source=audit&tab=vendors#evidence');
@@ -121,6 +121,6 @@ test('inventory rejects owner-only and unknown deep links for technicians', asyn
   await screen.findByText('No products found');
   expect(screen.queryByRole('button', { name: 'Vendors' })).toBeNull();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Planning' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Forecast' }));
   expect(screen.getByTestId('location')).toHaveTextContent('?tab=forecast&source=audit');
 });
