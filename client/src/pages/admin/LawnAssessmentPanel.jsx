@@ -529,7 +529,6 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       density="comfortable"
       className="mx-auto max-w-[1200px] text-ui-body text-ink-primary"
     >
-      {" "}
       {embedded ? (
         step !== "select" && (
           <Button
@@ -559,72 +558,72 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       {/* STEP 1: Select Customer */}
       {step === "select" && (
         <div>
-          {" "}
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search today's lawn customers..."
             aria-label="Search today's lawn customers"
           />{" "}
-          <div className="mt-3 grid gap-2">
+          <div className="mt-3 grid grid-cols-1 gap-2">
             {filteredCustomers.slice(0, 20).map((c) => (
               // key uses serviceId when present so a customer with two
               // scheduled visits on the same day renders as two distinct
               // rows. Falls back to customer id on the no-services path.
               <Card
                 key={c.serviceId || c.id}
-                className="flex cursor-pointer flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center"
-                onClick={() => {
-                  startView();
-                  setSelectedCustomer(c);
-                  setStep("capture");
-                }}
+                className="min-w-0 [overflow-wrap:anywhere] flex flex-col justify-between gap-3 rounded-[14px] p-4 sm:flex-row sm:items-center"
               >
-                {" "}
-                <div>
-                  {" "}
-                  <div className="text-ui-body font-medium text-zinc-900">
+                <button
+                  type="button"
+                  onClick={() => {
+                    startView();
+                    setSelectedCustomer(c);
+                    setStep("capture");
+                  }}
+                  className="min-h-[48px] w-full sm:w-auto flex-1 min-w-0 whitespace-normal [overflow-wrap:anywhere] cursor-pointer rounded-[10px] border-0 bg-transparent p-0 text-left u-focus-ring"
+                >
+                  <div className="min-w-0 [overflow-wrap:anywhere] text-ui-body font-medium text-ink-primary">
                     {c.windowStart && (
                       <span className="mr-2">{c.windowStart}</span>
                     )}
                     {c.firstName} {c.lastName}
-                  </div>{" "}
-                  <div className="text-ui-caption text-ink-secondary">
+                  </div>
+                  <div className="min-w-0 [overflow-wrap:anywhere] text-14 text-ink-secondary">
                     {c.address} · {c.phone}
                   </div>
                   {c.serviceType && (
-                    <div className="mt-1 text-ui-caption text-ink-secondary">
+                    <div className="mt-1 min-w-0 [overflow-wrap:anywhere] text-14 text-ink-secondary">
                       {c.serviceType}
                     </div>
                   )}
-                </div>{" "}
+                </button>
                 <div className="flex flex-wrap items-center gap-2">
                   {c.lastAssessment && (
-                    <span className="text-ui-caption text-ink-secondary">
+                    <span className="text-14 text-ink-secondary">
                       Last: {new Date(c.lastAssessment).toLocaleDateString()}
                     </span>
                   )}
                   <Button
                     variant="secondary"
-                    onClick={(e) => {
-                      e.stopPropagation();
+                    density="touch"
+                    onClick={() => {
                       setSelectedCustomer(c);
                       loadTurfProfile(c.id);
                     }}
                   >
                     Profile
-                  </Button>{" "}
+                  </Button>
                   <Button
                     variant="secondary"
-                    onClick={(e) => {
-                      e.stopPropagation();
+                    density="touch"
+                    onClick={() => {
                       loadHistory(c.id);
                       setSelectedCustomer(c);
                     }}
                   >
                     History
-                  </Button>{" "}
-                </div>{" "}
+                  </Button>
+                </div>
               </Card>
             ))}
             {customersState === "failed" && (

@@ -27,8 +27,8 @@ import {
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const PRICING_SECTIONS = [
   { key: "margins", label: "Margins", Icon: Percent },
-  { key: "calibration", label: "Calibration", Icon: Gauge },
-  { key: "specs", label: "Services", Icon: ClipboardList },
+  { key: "calibration", label: "Job timing", Icon: Gauge },
+  { key: "specs", label: "Pricing examples", Icon: ClipboardList },
   { key: "logic", label: "Rules", Icon: SlidersHorizontal },
 ];
 

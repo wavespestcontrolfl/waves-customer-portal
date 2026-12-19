@@ -1482,20 +1482,19 @@ export default function ProjectsPage() {
 
   return (
     <div className="max-w-[1300px] mx-auto text-ink-primary">
-      {" "}
       <AdminCommandHeader
         title="Reports"
         icon={ClipboardList}
         action={{
-          label: "New Reports",
+          label: "New report",
           icon: Plus,
           className: "!text-14",
           onClick: () => setCreateMode("general"),
         }}
       />
       {/* Filters */}
-      <div className="flex flex-wrap gap-2 mb-3 bg-white px-3 py-2.5 rounded-sm border-hairline border-zinc-200">
-        <FilterSelect
+      <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mb-3 bg-white px-3 py-2.5 rounded-[14px] border-hairline border-zinc-200">
+        <FilterSelect ariaLabel="Filter by status"
           value={filterStatus}
           onChange={(e) => setFilterStatus(e.target.value)}
         >
@@ -1506,7 +1505,7 @@ export default function ProjectsPage() {
             </option>
           ))}
         </FilterSelect>
-        <FilterSelect
+        <FilterSelect ariaLabel="Filter by type"
           value={filterType}
           onChange={(e) => setFilterType(e.target.value)}
         >
@@ -1531,7 +1530,7 @@ export default function ProjectsPage() {
         }}
       >
         {/* List — hidden on mobile while a detail is open */}
-        <div
+        <div className="min-w-0"
           style={{
             display: isMobile && selectedId ? "none" : "flex",
             flexDirection: "column",
@@ -1618,7 +1617,7 @@ function WdoReportsSection({ projects, selectedId, onSelect }) {
   }).length;
 
   return (
-    <section className="mt-4 pt-4 border-t border-hairline border-zinc-200 flex flex-col gap-2">
+    <section className="mt-4 pt-4 border-t border-hairline border-zinc-200 flex flex-col gap-2 min-w-0">
       {" "}
       <div className="flex items-start justify-between gap-2.5">
         {" "}
@@ -1660,76 +1659,81 @@ function WdoReportsSection({ projects, selectedId, onSelect }) {
   );
 }
 
-function FilterSelect({ value, onChange, children }) {
-  // Shared Select primitive (its own caret) — width hugs the content like
-  // the old inline select instead of the primitive's block default.
+function FilterSelect({ value, onChange, ariaLabel, children }) {
+  // Shared Select primitive (its own caret) — fills its 2-col cell on phones
+  // and hugs content from sm+.
   return (
     <Select
-      size="sm"
+      density="touch"
+      aria-label={ariaLabel}
       value={value}
       onChange={onChange}
-      className={`sm:!w-auto cursor-pointer md:!text-14 ${value ? "text-ink-primary" : "text-zinc-500"}`}
+      className={`min-w-0 w-full sm:!w-auto cursor-pointer !text-14 ${value ? "text-ink-primary" : "text-ink-secondary"}`}
     >
       {children}
     </Select>
   );
 }
 
-function ProjectRow({ project, active, onSelect, compactType }) {
+function getProjectRowDisplay(project, compactType) {
   const status = STATUS_STYLES[project.status] || STATUS_STYLES.draft;
   const isComplete = project.status === "sent" || project.status === "closed";
+  const typeLabel = compactType || TYPE_LABELS[project.project_type] || project.project_type || "Report";
+  const rawTitle = String(project.title || "").trim();
+  const title = rawTitle && rawTitle.toLowerCase() !== String(typeLabel).trim().toLowerCase() ? rawTitle : "";
+  const photoLabel = project.photo_count > 0
+    ? `${project.photo_count} ${project.photo_count === 1 ? "photo" : "photos"}`
+    : "";
+  return { status, isComplete, typeLabel, title, photoLabel };
+}
+
+function ProjectRow({ project, active, onSelect, compactType }) {
+  const { status, isComplete, typeLabel, title, photoLabel } = getProjectRowDisplay(project, compactType);
   return (
     <button
       type="button"
       onClick={onSelect}
-      className={`text-left w-full cursor-pointer bg-white rounded-sm p-3 flex gap-3 items-start border ${
+      className={`text-left w-full min-w-0 whitespace-normal [overflow-wrap:anywhere] min-h-[48px] cursor-pointer bg-white rounded-[14px] p-3.5 flex flex-col gap-1.5 border u-focus-ring ${
         active ? "border-zinc-900 ring-1 ring-zinc-900" : "border-hairline border-zinc-200 hover:border-zinc-400"
       }`}
     >
-      {" "}
-      <div className="flex-shrink-0 w-12 h-12 rounded-sm bg-zinc-100 flex items-center justify-center font-mono text-14 font-medium text-ink-primary">
-        {compactType || TYPE_LABELS[project.project_type] || "Proj"}
-      </div>{" "}
-      <div className="flex-1 min-w-0">
-        {" "}
-        <div className="flex items-center justify-between gap-2">
-          {" "}
-          <div className="text-14 font-medium text-ink-primary whitespace-nowrap overflow-hidden text-ellipsis">
-            {project.customer_name || "Customer"}
-          </div>{" "}
+      <div className="flex items-start justify-between gap-2 w-full min-w-0">
+        <div className="min-w-0 flex-1 text-14 font-medium text-ink-primary [overflow-wrap:anywhere]">
+          {project.customer_name || "Customer"}
+        </div>
+        <span
+          className={`shrink-0 inline-flex items-center gap-1.5 whitespace-nowrap text-14 font-medium uppercase tracking-label ${
+            isComplete ? "text-zinc-500" : "text-zinc-700"
+          }`}
+        >
           <span
-            className={`inline-flex items-center gap-1.5 whitespace-nowrap text-14 font-medium uppercase tracking-label ${
-              isComplete ? "text-zinc-500" : "text-zinc-700"
+            aria-hidden="true"
+            className={`project-status-dot h-[5px] w-[5px] rounded-full box-border ${
+              isComplete ? "border-[1px] border-solid border-zinc-500" : "border-[1px] border-solid border-zinc-700"
             }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`project-status-dot h-[5px] w-[5px] rounded-full box-border ${
-                isComplete ? "border-[1px] border-solid border-zinc-500" : "border-[1px] border-solid border-zinc-700"
-              }`}
-            />
-            {status.label}
-          </span>{" "}
-        </div>{" "}
-        <div className="text-14 text-zinc-500 mt-0.5">
-          {project.title ||
-            TYPE_LABELS[project.project_type] ||
-            project.project_type}
-        </div>{" "}
-        <div className="flex gap-2.5 mt-1.5 text-14 text-zinc-500">
-          {" "}
-          <span>
-            {fmtDate(project.project_date || project.created_at)}
-          </span>{" "}
-          <span>·</span> <span>{project.tech_name || "Tech"}</span>
-          {project.photo_count > 0 && (
-            <>
-              <span>·</span>
-              <span>{project.photo_count} </span>
-            </>
-          )}
-        </div>{" "}
-      </div>{" "}
+          />
+          {status.label}
+        </span>
+      </div>
+      <div className="w-full min-w-0 text-14 font-medium text-ink-secondary [overflow-wrap:anywhere]">
+        {typeLabel}
+      </div>
+      {title && (
+        <div className="w-full min-w-0 text-14 text-ink-secondary [overflow-wrap:anywhere]">
+          {title}
+        </div>
+      )}
+      <div className="w-full min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-14 text-ink-secondary">
+        <span>{fmtDate(project.project_date || project.created_at)}</span>
+        <span>·</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{project.tech_name || "Tech"}</span>
+        {photoLabel && (
+          <>
+            <span>·</span>
+            <span>{photoLabel}</span>
+          </>
+        )}
+      </div>
     </button>
   );
 }

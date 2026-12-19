@@ -1,4 +1,4 @@
-import { Button, Field, Input, Select, Textarea, Badge, Card, UiSurface, ActionFeedback, Tabs, TabList, Tab, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
+import { Button, Field, Input, Select, Textarea, Badge, Card, UiSurface, ActionFeedback, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
 import { useState, useEffect, useCallback, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useOutletContext, useSearchParams } from "react-router-dom";
@@ -103,14 +103,17 @@ const EQUIPMENT_SECTIONS = [{
 }, {
   key: "analytics",
   label: "Analytics",
+  heading: "Analytics",
   Icon: BarChart3
 }, {
   key: "tank-mixes",
   label: "Mixes",
+  heading: "Tank Mixes",
   Icon: Beaker
 }, {
   key: "job-costs",
   label: "Jobs",
+  heading: "Job Costs",
   Icon: Calculator
 }, {
   key: "calibrations",
@@ -125,31 +128,8 @@ const EQUIPMENT_TAB_ALIASES = {
 };
 const EQUIPMENT_TAB_KEYS = new Set(EQUIPMENT_SECTIONS.map(s => s.key));
 const EQUIPMENT_LEAF_BY_KEY = Object.fromEntries(EQUIPMENT_SECTIONS.map(s => [s.key, s]));
-
-// The flat tab bar is grouped into ~4 parent sections, each revealing its leaf
-// tabs in a sub-row. `tab` still holds the LEAF key, so every
-// {tab === "..."} render block below is unchanged.
-const EQUIPMENT_TAB_GROUPS = [{
-  key: "assets",
-  label: "Assets",
-  Icon: Wrench,
-  tabs: ["assets"]
-}, {
-  key: "maintenance",
-  label: "Maintenance",
-  Icon: Wrench,
-  tabs: ["maintenance", "calibrations"]
-}, {
-  key: "tank-mixes",
-  label: "Mixes",
-  Icon: Beaker,
-  tabs: ["tank-mixes"]
-}, {
-  key: "costs",
-  label: "Costs",
-  Icon: Calculator,
-  tabs: ["job-costs", "analytics"]
-}];
+const VISIBLE_EQUIPMENT_TABS = ["assets", "maintenance", "calibrations"];
+const VISIBLE_EQUIPMENT_SECTIONS = VISIBLE_EQUIPMENT_TABS.map(key => EQUIPMENT_LEAF_BY_KEY[key]);
 function normalizeEquipmentTab(value) {
   const key = EQUIPMENT_TAB_ALIASES[value] || value;
   return EQUIPMENT_TAB_KEYS.has(key) ? key : "assets";
@@ -157,11 +137,9 @@ function normalizeEquipmentTab(value) {
 
 // Job Costing + Analytics carry financial data (labor cost, margins) —
 // owner-only under the 2026-08-25 role lockdown. Techs keep assets,
-// maintenance, calibrations, and tank mixes.
+// maintenance, calibrations, and tank mixes. Direct ?tab= bookmarks
+// still open hidden Mixes, Jobs, and Analytics for authorized logins.
 const OWNER_ONLY_EQUIPMENT_TABS = new Set(["job-costs", "analytics"]);
-// Hidden from the visible tab strip (owner 2026-12-01); direct ?tab= bookmarks
-// still open Mixes, Jobs, and Analytics for authorized logins.
-const HIDDEN_EQUIPMENT_GROUPS = new Set(["tank-mixes", "costs"]);
 export default function EquipmentPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   // Server-verified role from the shell's Outlet context (never localStorage).
@@ -171,9 +149,6 @@ export default function EquipmentPage() {
     const normalized = normalizeEquipmentTab(value);
     return !isAdminRole && OWNER_ONLY_EQUIPMENT_TABS.has(normalized) ? "assets" : normalized;
   };
-  const visibleGroups = EQUIPMENT_TAB_GROUPS.filter(
-    g => !HIDDEN_EQUIPMENT_GROUPS.has(g.key) && (isAdminRole || !g.tabs.every(t => OWNER_ONLY_EQUIPMENT_TABS.has(t))),
-  );
   const [tab, setTab] = useState(() => normalizeForRole(searchParams.get("tab")));
   const [toast, setToast] = useState("");
   const [editing, setEditing] = useState(null);
@@ -181,7 +156,7 @@ export default function EquipmentPage() {
     setToast(m);
     setTimeout(() => setToast(""), 3500);
   };
-  const activeGroup = visibleGroups.find(g => g.tabs.includes(tab)) || visibleGroups[0];
+  const hiddenHeading = EQUIPMENT_LEAF_BY_KEY[tab].heading;
   const selectLeaf = nextTab => {
     const normalized = normalizeForRole(nextTab);
     const params = new URLSearchParams(searchParams);
@@ -190,10 +165,6 @@ export default function EquipmentPage() {
     setSearchParams(params, {
       replace: true
     });
-  };
-  const handleSectionChange = key => {
-    const g = visibleGroups.find(x => x.key === key);
-    if (g) selectLeaf(g.tabs[0]);
   };
   useEffect(() => {
     const nextTab = normalizeForRole(searchParams.get("tab"));
@@ -207,11 +178,7 @@ export default function EquipmentPage() {
   useRenderedTabBeacon("/admin/equipment", tab, [searchParams]);
   return <UiSurface density="comfortable" className="ui-workspace text-ui-body text-zinc-900">
       {" "}
-      <AdminCommandHeader title="Equipment" icon={Wrench} sections={visibleGroups.map(g => ({
-      key: g.key,
-      label: g.label,
-      Icon: g.Icon
-    }))} activeKey={activeGroup.key} onSectionChange={handleSectionChange} ariaLabel="Equipment section" navGridClassName="grid-cols-2 lg:grid-cols-4" action={tab === "assets" && isAdminRole ? {
+      <AdminCommandHeader title="Equipment" icon={Wrench} sections={VISIBLE_EQUIPMENT_SECTIONS} activeKey={tab} onSectionChange={selectLeaf} ariaLabel="Equipment section" navGridClassName="grid-cols-3" action={tab === "assets" && isAdminRole ? {
       label: "Add Equipment",
       icon: Plus,
       onClick: event => {
@@ -223,18 +190,7 @@ export default function EquipmentPage() {
         });
       }
     } : null} variant="workspace" />
-      {activeGroup.tabs.length > 1 && <Tabs value={tab} onValueChange={selectLeaf} className="mb-4" variant="section">
-          <TabList aria-label={`${activeGroup.label} views`} scrollable>
-            {activeGroup.tabs.map(key => {
-          const leaf = EQUIPMENT_LEAF_BY_KEY[key];
-          const LeafIcon = leaf.Icon;
-          return <Tab key={key} value={key} className="inline-flex items-center gap-2">
-                  <LeafIcon size={14} strokeWidth={1.9} aria-hidden />
-                  {leaf.label}
-                </Tab>;
-        })}
-          </TabList>
-        </Tabs>}
+      {hiddenHeading && <h2 className="m-0 mb-4 text-18 font-medium text-ink-primary">{hiddenHeading}</h2>}
       {/* Equipment is READ-ONLY for a technician (staff allow-list, 2026-10-02):
           create/edit, maintenance logging, mileage, alert resolution and mix
           recalculation are owner-only writes, and so are calibration entry

@@ -1,4 +1,6 @@
+import { useContext } from 'react';
 import { ArrowRight, BookMarked, BookOpen, Camera, ChevronRight, ClipboardList, CloudRain, FileText, Leaf, MapPin, Navigation, RefreshCw, Truck, Wrench } from 'lucide-react';
+import { AdminMobileTitleContext } from '../../components/admin/AdminMobileTitleContext';
 import { onSiteStopsOf, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopPropertyAlerts, stopStatusLabel, stopSummaryLabel, stopWindow, stopHasCustomerSentPhotos } from './routeStops';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import GateNavigationPanel from '../../components/tech/GateNavigationPanel';
@@ -90,10 +92,12 @@ function StopCard({ stop, onOpen, disabled, featured = false, index, gaps, sameC
 // Today's three regions, each its own component so the page's decision
 // structure stays readable (and under the complexity limit).
 function TodayHeading({ loading, refreshing, error, completed, stops, serviceCount, openCount, onRetry }) {
+  const phoneTitle = useContext(AdminMobileTitleContext);
+  const repeatPhoneTitle = phoneTitle === 'Today';
   return (
     <div className="tf-page-heading">
       <div>
-        <h1>Today</h1>
+        <h1 className={repeatPhoneTitle ? 'sr-only' : undefined}>Today</h1>
         <p className="tf-muted">
           {new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'long', month: 'long', day: 'numeric' })}
           {!loading && !error && ` · ${completed} of ${stops.length} stops complete${openCount > 0 ? ` · ${openCount} still open` : ''} · ${serviceCount} services`}

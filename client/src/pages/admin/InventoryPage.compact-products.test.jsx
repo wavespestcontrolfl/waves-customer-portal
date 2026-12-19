@@ -209,7 +209,10 @@ describe('Inventory compact layout and products controls', () => {
       await screen.findByText('Synthetic barrier concentrate');
       expect(screen.getByRole('button', { name: 'Add Product' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'More counts' })).not.toBeInTheDocument();
-      fireEvent.click(screen.getByText('Inventory'));
+      const summary = screen.getByText('Products', { selector: 'summary' });
+      expect(screen.getByText('Inventory')).toHaveClass('sr-only');
+      expect(summary).toHaveTextContent('Inventory Products');
+      fireEvent.click(summary);
       expect(screen.getAllByRole('button', { name: /Vendors/ })).toHaveLength(1);
       expect(screen.getByRole('button', { name: /4 Vendors/ })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /5 Scrape Jobs/ })).toBeInTheDocument();
@@ -218,11 +221,36 @@ describe('Inventory compact layout and products controls', () => {
       mount('tab=products', 'technician');
       await screen.findByText('Synthetic barrier concentrate');
       expect(screen.queryByRole('button', { name: 'Add Product' })).not.toBeInTheDocument();
-      fireEvent.click(screen.getByText('Inventory'));
+      fireEvent.click(screen.getByText('Products', { selector: 'summary' }));
       expect(screen.queryByRole('button', { name: /4 Vendors/ })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: /1 Restock/ })).toBeInTheDocument();
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: origWidth });
     }
+  });
+
+  it('labels Protocols as Product usage on desktop and phone and shows actual heading for hidden bookmarks without highlighting Products', async () => {
+    mount('tab=products', 'admin');
+    await screen.findByText('Synthetic barrier concentrate');
+    expect(screen.getByRole('button', { name: 'Product usage' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Protocols' })).not.toBeInTheDocument();
+
+    cleanup();
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+    try {
+      mount('tab=products', 'admin');
+      await screen.findByText('Synthetic barrier concentrate');
+      fireEvent.click(screen.getByText('Inventory'));
+      expect(screen.getByRole('button', { name: 'Product usage' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Protocols' })).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: origWidth });
+    }
+
+    cleanup();
+    mount('tab=margins', 'admin');
+    expect(await screen.findByRole('heading', { name: 'Service Margins', level: 2 })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Products' })).not.toHaveAttribute('aria-current', 'page');
   });
 });

@@ -218,7 +218,7 @@ export default function AdminDispatchPage() {
       {" "}
       <div className="shrink-0">
         {" "}
-        <AdminCommandHeader
+        <AdminCommandHeader hideSectionPicker
           title="Schedule"
           icon={CalendarDays}
           sections={tabList}
