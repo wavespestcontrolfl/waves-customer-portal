@@ -64,11 +64,10 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
 .phone-visit-time { margin-left: auto; color: var(--waves-ocean); font-size: 14px; font-weight: 600; }
 .phone-stop-actions { display: flex; align-items: stretch; flex-wrap: wrap; gap: 6px; }
 .phone-stop-actions > span { display: contents; }
-.phone-stop-actions :is(a, button) { border-radius: 10px; padding: 0 6px; }
+.phone-stop-actions :is(a, button) { border-radius: 10px; padding: 0 6px; flex-direction: row; column-gap: 4px; }
+.phone-stop-actions :is(a, button) svg { flex-shrink: 0; }
 .phone-stop-actions a {
   order: -1;
-  flex-direction: row;
-  column-gap: 4px;
   text-decoration: none;
   background: var(--waves-gold);
   color: var(--waves-gold-ink);
@@ -84,6 +83,7 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   .phone-day-tools button { padding-inline: 0; }
   .phone-stop-actions { gap: 4px; }
   .phone-stop-actions :is(a, button) { padding-inline: 3px; }
+  .phone-stop-actions :is(a, button:not([aria-haspopup="dialog"])) svg { display: none; }
 }
 
 /* Today uses one live card in the same time slot as its booking controls. */
@@ -103,7 +103,7 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
 [data-today-weather="true"] > .u-nums { display: inline-flex; align-items: center; gap: 3px; }
 [data-today-weather="true"] > .u-nums svg { display: inline; color: var(--waves-ocean); }
 [data-compact-day="true"] section > header[data-route-totals="true"] {
-  font-weight: 400; gap: 4px 8px;
+  font-weight: 500; gap: 4px 8px;
   background: var(--surface-page); border: 0; border-top: 1px solid var(--border-default); border-radius: 0;
   padding: 7px 2px 0; font-size: 14px;
 }
