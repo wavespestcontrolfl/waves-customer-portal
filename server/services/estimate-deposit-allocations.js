@@ -35,17 +35,8 @@ function reconstructLegacyDepositAllocations(depositRows, invoiceNeeds, recorded
     if (!byInvoice.has(invoiceId)) byInvoice.set(invoiceId, []);
     byInvoice.get(invoiceId).push({ depositId, sliceCents: take });
   };
-  // Pass 1: honor unambiguous 1-to-1 credited_invoice_id stamps (unsplit deposit matching invoice credit).
-  for (const inv of remInv) {
-    if (inv.rem <= 0n) continue;
-    const exact = remDep.find((d) => d.creditedInvoiceId === inv.invoiceId && d.rem === inv.rem && d.appliedCents === inv.cents);
-    if (!exact) continue;
-    const take = exact.rem;
-    exact.rem = 0n;
-    inv.rem = 0n;
-    addSlice(inv.invoiceId, exact.id, take);
-  }
-  // Pass 2: oldest-first FIFO matching consumeDepositCredit (created_at ASC, id ASC).
+  // Pure oldest-first FIFO matching consumeDepositCredit (created_at ASC, id ASC) — never shortcut on
+  // credited_invoice_id since split consumption stamps only the final consuming invoice.
   for (const inv of remInv) {
     for (const d of remDep) {
       if (inv.rem <= 0n) break;
@@ -129,14 +120,14 @@ function parseInvoiceLineItems(raw) {
 }
 
 async function resolveLegacyRestoreSlices(trx, invoice, estimateId, depositRows, reservedRows) {
-  if (!invoice?.id) return null;
+  if (!invoice?.id) return { reconstructed: false, slices: [] };
   const estRow = await trx('estimates').where({ id: estimateId }).first('customer_id');
   const customerIds = [...new Set([
     invoice.customer_id,
     estRow?.customer_id,
     ...depositRows.map((r) => r.customer_id),
   ].filter(Boolean))];
-  if (!customerIds.length) return null;
+  if (!customerIds.length) return { reconstructed: false, slices: [] };
   const invRows = await trx('invoices')
     .where(function matchLegacy() {
       this.whereIn('customer_id', customerIds).whereNotIn('status', ['void', 'cancelled']);
@@ -152,7 +143,7 @@ async function resolveLegacyRestoreSlices(trx, invoice, estimateId, depositRows,
       cents: depositApplications({ ...inv, line_items: parseInvoiceLineItems(inv.line_items) }).get(estKey) || 0n,
     }))
     .filter((n) => n.cents > 0n);
-  if (!invoiceNeeds.some((n) => n.invoiceId === invoice.id)) return null;
+  if (!invoiceNeeds.some((n) => n.invoiceId === invoice.id)) return { reconstructed: false, slices: [] };
   const recordedByInvoice = new Map();
   for (const r of reservedRows || []) {
     const list = recordedByInvoice.get(r.invoice_id) || [];
@@ -165,7 +156,7 @@ async function resolveLegacyRestoreSlices(trx, invoice, estimateId, depositRows,
     creditedInvoiceId: r.credited_invoice_id || null,
   }));
   const map = reconstructLegacyDepositAllocations(fifoDeps, invoiceNeeds, recordedByInvoice);
-  return map.get(invoice.id) || null;
+  return { reconstructed: true, slices: map.get(invoice.id) || [] };
 }
 
 async function restoreLegacyDeposits(trx, invoice, estimateId, requestedCents) {
@@ -182,10 +173,12 @@ async function restoreLegacyDeposits(trx, invoice, estimateId, requestedCents) {
     .whereIn('status', COLLECTED_DEPOSITS)
     .orderBy('updated_at', 'desc')
     .select('id', 'customer_id', 'status', 'credited_amount', 'credited_invoice_id', 'created_at');
-  const targeted = await resolveLegacyRestoreSlices(trx, invoice, estimateId, rows, reservedRows);
+  const { reconstructed, slices } = await resolveLegacyRestoreSlices(trx, invoice, estimateId, rows, reservedRows);
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const plan = targeted
-    ? targeted
+  // When reconstruction ran, strictly restore ONLY slices belonging to this invoice (an empty match
+  // restores $0 and trips the void shortfall guard rather than releasing another invoice's deposit).
+  const plan = reconstructed
+    ? slices
       .map((s) => ({ row: byId.get(s.depositId), capCents: Number(s.sliceCents) }))
       .filter((x) => x.row && RESTORABLE_STATUSES.includes(x.row.status))
     : rows.filter((row) => RESTORABLE_STATUSES.includes(row.status)).map((row) => ({ row, capCents: remainingCents }));

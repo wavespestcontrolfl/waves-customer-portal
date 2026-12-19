@@ -516,23 +516,27 @@ function slicesForInvoice(ledger, invoiceId, cents) {
  * customer refunds, so the 12-month refund cutoff never preserves post-exit deposits). Dated on the day
  * the invoice applied the deposit, never before the sale.
  */
-function sumEligibleDepositSlices(slices, made, techState) {
+function sumEligibleDepositSlices(slices, made, techState, sale) {
   let eligibleBase = 0n;
   let eligibleRefund = 0n;
   let allocatedTotal = 0n;
+  let latestReceivedOn = null;
   for (const { deposit, sliceCents } of slices) {
     allocatedTotal += sliceCents;
-    if (techState && !isEmployedOnDate(techState, deposit.receivedOn || made)) continue;
+    const receivedOn = deposit.receivedOn || made;
+    if (sale?.window_end && receivedOn > sale.window_end) continue;
+    if (techState && !isEmployedOnDate(techState, receivedOn)) continue;
     const sliceRefund = deposit.applied > 0n ? roundDiv(sliceCents * deposit.reversed, deposit.applied) : sliceCents;
     eligibleBase += sliceCents;
     eligibleRefund += sliceRefund;
+    if (!latestReceivedOn || receivedOn > latestReceivedOn) latestReceivedOn = receivedOn;
   }
-  return { eligibleBase, eligibleRefund, allocatedTotal };
+  return { eligibleBase, eligibleRefund, allocatedTotal, latestReceivedOn };
 }
 
 function applicationPayment(estimateId, invoice, cents, ledger, sale, techState = null) {
   const made = etDateOf(invoice.created_at);
-  const payDate = made > sale.accepted_on ? made : sale.accepted_on;
+  const basePayDate = made > sale.accepted_on ? made : sale.accepted_on;
   const safeCents = cents > 0n ? cents : 0n;
   const backed = Boolean(ledger && ledger.applied > 0n && !VOIDED_INVOICE.includes(invoice.status));
   // Voided invoice or lost deposit backing stays a refund on full cents so the 12-month countedRefund cutoff
@@ -540,10 +544,13 @@ function applicationPayment(estimateId, invoice, cents, ledger, sale, techState 
   if (!backed || safeCents === 0n) {
     return {
       id: estimateId, status: 'paid', refund_amount: dollarsOf(safeCents), refunded_surcharge_cents: 0,
-      base_cents: safeCents.toString(), payment_on: payDate, deposit_eligible: false, deposit_unbacked: true,
+      base_cents: safeCents.toString(), payment_on: basePayDate, deposit_eligible: false, deposit_unbacked: true,
     };
   }
-  const { eligibleBase, eligibleRefund, allocatedTotal } = sumEligibleDepositSlices(slicesForInvoice(ledger, invoice.id, safeCents), made, techState);
+  const { eligibleBase, eligibleRefund, allocatedTotal, latestReceivedOn } = sumEligibleDepositSlices(
+    slicesForInvoice(ledger, invoice.id, safeCents), made, techState, sale,
+  );
+  const payDate = latestReceivedOn && latestReceivedOn > basePayDate ? latestReceivedOn : basePayDate;
   const unbacked = safeCents > allocatedTotal ? safeCents - allocatedTotal : 0n;
   const baseCents = eligibleBase + unbacked;
   const refundCents = eligibleRefund + unbacked;
@@ -816,8 +823,9 @@ function evaluateDepositEntry(entry, payment, sale, today) {
 function evaluatePaymentEntry(entry, payment, sale, today, techState) {
   const previous = BigInt(entry.refund_counted_cents);
   const liveDate = payment?.payment_on || entry.payment_on;
+  const outOfWindow = Boolean(liveDate < sale.accepted_on || liveDate > sale.window_end);
   const ineligible = Boolean(techState && !isEmployedOnDate(techState, liveDate));
-  if (ineligible || !payment || !COUNTED_STATUSES.includes(payment.status) || !settledStatementRow(payment)) {
+  if (ineligible || outOfWindow || !payment || !COUNTED_STATUSES.includes(payment.status) || !settledStatementRow(payment)) {
     return { entry, counted: 0n, commission: 0n, refund: previous, paymentOn: liveDate };
   }
   const refund = countedRefund(payment, previous, sale, today);
