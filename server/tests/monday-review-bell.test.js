@@ -118,15 +118,16 @@ describe('one alert for a busy week', () => {
     expect(composeAdminAlert(spec).link).toBe('/admin/reviews');
   });
 
-  test('humanHolds surfaces oldest permanent hold (complaints, cancellations, commercial quotes, unpinned 72h stops) without leaking free text', async () => {
+  test('humanHolds keeps advisory complaints/cancellations, excludes demoted advisory commercial/emergency holds, deep-links to call, and never leaks free text', async () => {
     const prevGate = process.env.GATE_GEOCODE_REVIEW;
     process.env.GATE_GEOCODE_REVIEW = 'true';
     try {
       const triageRows = [
-        { id: 't-adv', reason_code: 'commercial_requires_quote', severity: 'advisory', created_at: '2026-10-01T12:00:00Z', call_first_name: 'Skip', call_last_name: 'Advisory' },
-        { id: 't-emg-adv', reason_code: 'after_hours_emergency', severity: 'advisory', created_at: '2026-10-02T12:00:00Z', call_first_name: 'Booked', call_last_name: 'Emergency' },
-        // Ordinary call card: related_customer_id is null, customer comes from call_log join.
-        { id: 't-can', reason_code: 'cancellation_request', severity: 'blocking', created_at: '2026-10-28T15:00:00Z', call_first_name: 'Jordan', call_last_name: 'Lee', rel_first_name: null, rel_last_name: null, summary: 'Gate code #4829 secret' },
+        { id: 't-adv', call_log_id: 'call-adv', reason_code: 'commercial_requires_quote', severity: 'advisory', created_at: '2026-10-01T12:00:00Z', call_first_name: 'Skip', call_last_name: 'Advisory' },
+        { id: 't-emg-adv', call_log_id: 'call-emg', reason_code: 'after_hours_emergency', severity: 'advisory', created_at: '2026-10-02T12:00:00Z', call_first_name: 'Booked', call_last_name: 'Emergency' },
+        // Advisory prior_complaint_unresolved & advisory cancellation_request MUST remain visible!
+        { id: 't-cmp', call_log_id: 'call-cmp-1', reason_code: 'prior_complaint_unresolved', severity: 'advisory', created_at: '2026-10-27T15:00:00Z', call_first_name: 'Jordan', call_last_name: 'Lee', rel_first_name: null, rel_last_name: null, summary: 'Gate code #4829 secret' },
+        { id: 't-can', call_log_id: 'call-can-1', reason_code: 'cancellation_request', severity: 'advisory', created_at: '2026-10-28T15:00:00Z', call_first_name: 'Morgan', call_last_name: 'Ray' },
       ];
       const fakeDb = jest.fn(() => {
         const ch = {
@@ -153,21 +154,21 @@ describe('one alert for a busy week', () => {
 
       const holds = await review._private.loadHumanHolds({ database: fakeDb, now: MONDAY });
       expect(holds).toEqual({
-        count: 2,
-        oldest: { kind: 'cancellation_request', label: 'Cancellation request', who: 'Jordan L.', date: 'Oct 28' },
-        link: '/admin/communications#tab=triage',
+        count: 3,
+        oldest: { kind: 'prior_complaint_unresolved', label: 'Complaint or safety hold', who: 'Jordan L.', date: 'Oct 27' },
+        link: '/admin/communications#tab=calls&call=call-cmp-1',
       });
 
       const out = await review.runMondayReview({
         now: MONDAY,
         loaders: { ...ZERO, humanHolds: async () => holds },
       });
-      expect(out).toMatchObject({ count: 1, outcome: 'raised', counts: { humanHolds: 2 } });
+      expect(out).toMatchObject({ count: 1, outcome: 'raised', counts: { humanHolds: 3 } });
       const [, , body, opts] = notifyAdmin.mock.calls[0];
-      expect(body).toBe('Waiting for you: 2 human holds.');
-      expect(opts.detail).toContain('Oldest unhandled hold: Cancellation request (Oct 28, Jordan L.).');
+      expect(body).toBe('Waiting for you: 3 human holds.');
+      expect(opts.detail).toContain('Oldest unhandled hold: Complaint or safety hold (Oct 27, Jordan L.).');
       expect(opts.detail).not.toContain('#4829');
-      expect(opts.link).toBe('/admin/communications#tab=triage');
+      expect(opts.link).toBe('/admin/communications#tab=calls&call=call-cmp-1');
     } finally {
       if (prevGate === undefined) delete process.env.GATE_GEOCODE_REVIEW;
       else process.env.GATE_GEOCODE_REVIEW = prevGate;

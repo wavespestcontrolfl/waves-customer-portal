@@ -47,6 +47,10 @@ const HUMAN_HOLD_REASONS = Object.freeze([
   'cancellation_request',
   'commercial_requires_quote',
 ]);
+const ADVISORY_EXCLUDED_HOLD_REASONS = new Set([
+  'commercial_requires_quote',
+  'after_hours_emergency',
+]);
 const HUMAN_HOLD_LABELS = Object.freeze({
   prior_complaint_unresolved: 'Complaint or safety hold',
   after_hours_emergency: 'After-hours emergency hold',
@@ -341,10 +345,17 @@ function shortHoldName(first, last) {
   return l ? `${f} ${l[0].toUpperCase()}.` : f;
 }
 
-function holdCandidate(kind, who, anchor, dateLabel) {
+function holdCandidate(kind, who, anchor, dateLabel, link) {
   const ts = anchor ? new Date(anchor).getTime() : NaN;
   if (!Number.isFinite(ts)) return null;
-  return { kind, label: HUMAN_HOLD_LABELS[kind] || 'Human hold', who: who || null, date: dateLabel || shortDate(anchor), ts };
+  return { kind, label: HUMAN_HOLD_LABELS[kind] || 'Human hold', who: who || null, date: dateLabel || shortDate(anchor), link, ts };
+}
+
+function triageHoldLink(r) {
+  if (r.call_log_id) return `/admin/communications#tab=calls&call=${encodeURIComponent(r.call_log_id)}`;
+  const cid = r.call_customer_id || r.sms_customer_id || r.related_customer_id;
+  if (cid) return `/admin/customers?customerId=${encodeURIComponent(cid)}&tab=comms`;
+  return '/admin/communications#tab=triage';
 }
 
 // Permanent human-only holds (owner 2026-12-19): complaints/safety, emergencies,
@@ -362,26 +373,27 @@ async function loadHumanHolds({ database = db, now = new Date() } = {}) {
     .orderBy('t.created_at', 'asc')
     .orderBy('t.id', 'asc')
     .select(
-      't.id', 't.reason_code', 't.severity', 't.created_at',
+      't.id', 't.call_log_id', 't.related_customer_id', 't.reason_code', 't.severity', 't.created_at',
+      'cl.customer_id as call_customer_id', 'sl.customer_id as sms_customer_id',
       'c_call.first_name as call_first_name', 'c_call.last_name as call_last_name',
       'c_sms.first_name as sms_first_name', 'c_sms.last_name as sms_last_name',
       'c_rel.first_name as rel_first_name', 'c_rel.last_name as rel_last_name',
     );
-  const triageHolds = (rows || []).filter((r) => r.severity !== 'advisory');
+  const triageHolds = (rows || []).filter((r) => !(r.severity === 'advisory' && ADVISORY_EXCLUDED_HOLD_REASONS.has(r.reason_code)));
   const unpinnedVisits = await loadUnpinnedUpcomingBookedVisits(database, now);
   const holdWho = (r) => shortHoldName(r.call_first_name, r.call_last_name)
     || shortHoldName(r.sms_first_name, r.sms_last_name)
     || shortHoldName(r.rel_first_name, r.rel_last_name);
   const candidates = [
-    ...triageHolds.map((r) => holdCandidate(r.reason_code, holdWho(r), r.created_at, shortDate(r.created_at))),
+    ...triageHolds.map((r) => holdCandidate(r.reason_code, holdWho(r), r.created_at, shortDate(r.created_at), triageHoldLink(r))),
     ...unpinnedVisits.map((v) => {
       const ymd = dateOnlyString(v.scheduledDate);
       const anchor = v.createdAt || (ymd ? `${ymd}T12:00:00Z` : null);
-      return holdCandidate('unpinned_booked_visit', v.name, anchor, ymd ? `for ${shortDate(ymd)}` : shortDate(anchor));
+      return holdCandidate('unpinned_booked_visit', v.name, anchor, ymd ? `for ${shortDate(ymd)}` : shortDate(anchor), '/admin/dispatch?tab=schedule');
     }),
   ].filter(Boolean).sort((a, b) => a.ts - b.ts);
-  const oldest = candidates.length ? (({ ts: _ts, ...rest }) => rest)(candidates[0]) : null;
-  const link = oldest?.kind === 'unpinned_booked_visit' ? '/admin/dispatch?tab=schedule' : '/admin/communications#tab=triage';
+  const oldest = candidates.length ? (({ ts: _ts, link: _link, ...rest }) => rest)(candidates[0]) : null;
+  const link = candidates[0]?.link || '/admin/communications#tab=triage';
   return { count: triageHolds.length + unpinnedVisits.length, oldest, link };
 }
 
