@@ -23,6 +23,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
+import useOptionalNavigate from '../../hooks/useOptionalNavigate';
 import { TIMEZONE, etDateString } from '../../lib/timezone';
 import { confirmCardHoldFeeChoice } from '../../lib/cardHoldCancel';
 import CancelFeeNotice from './CancelFeeNotice';
@@ -275,7 +276,7 @@ function DetailRainOutOverlay({ show, service, arrivalAlert, adminActions, commi
 export default function MobileAppointmentDetailSheet({
   service,
   onClose,
-  onEdit, onReschedule, onMessage, onMessageOnSite, onTreatmentPlan, onOpenVisit,
+  onEdit, onReschedule, onMessage, onMessageOnSite, onTreatmentPlan,
   onReviewCheckout,
   onCompleteService,
   onBookNext,
@@ -312,6 +313,7 @@ export default function MobileAppointmentDetailSheet({
   onActiveFlowChange = null,
 }) {
   const { note, setNote, noteSavedAt, setNoteSavedAt, noteDirty: syncedNoteDirty } = useSyncedAppointmentNote(service);
+  const navigate = useOptionalNavigate();
   const [showOutcome, setShowOutcome] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
   const [actionBusy, setActionBusy] = useState('');
@@ -908,8 +910,12 @@ export default function MobileAppointmentDetailSheet({
             </div>
             <button
               type="button"
-              onClick={() => setShowCustomer(true)}
-              className="w-full flex items-start justify-between gap-3 py-3 border-b border-hairline border-solid border-zinc-200 text-left bg-transparent hover:bg-zinc-50 -mx-1 px-1 rounded-sm"
+              onClick={() => {
+                if (!adminActions) return setShowCustomer(true);
+                withSavedNote(() => navigate?.(`/admin/customers?customerId=${encodeURIComponent(service.customerId)}`));
+              }}
+              disabled={savingNote}
+              className="w-full flex items-start justify-between gap-3 py-3 border-b border-hairline border-solid border-zinc-200 text-left bg-transparent hover:bg-zinc-50 -mx-1 px-1 rounded-sm disabled:opacity-50"
             >
               <div className="flex-1 min-w-0">
                 <div className="text-zinc-900 font-bold truncate" style={{ fontSize: 16 }}>
@@ -1342,16 +1348,10 @@ export default function MobileAppointmentDetailSheet({
         </section>
       </div>
 
-      {/* Customer detail sheet — opens over this sheet when the operator
-          taps the Customer row, instead of navigating to /admin/customers
-          and losing the schedule context. */}
+      {/* Technician-only read-only customer details; office users jump straight to Customer 360. */}
       {showCustomer && service.customerId && (
-        <MobileCustomerDetailSheet
-          customerId={service.customerId}
-          focusServiceId={service.id} adminActions={adminActions}
-          onOpenVisit={onOpenVisit} withSavedNote={withSavedNote}
-          onClose={() => setShowCustomer(false)}
-        />
+        <MobileCustomerDetailSheet customerId={service.customerId} focusServiceId={service.id}
+          onClose={() => setShowCustomer(false)} />
       )}
 
       {showOutcome && service.id && (
