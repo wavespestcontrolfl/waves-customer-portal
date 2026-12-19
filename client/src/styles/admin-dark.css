@@ -35,6 +35,9 @@
     html.admin-app[data-admin-theme="dark"] .md\:bg-white {
       background-color: #181b1f;
     }
+    html.admin-app[data-admin-theme="dark"] .md\:bg-surface-page {
+      background-color: #111315;
+    }
     html.admin-app[data-admin-theme="dark"] .md\:bg-surface-page\/95 {
       background-color: rgba(17, 19, 21, 0.95);
     }

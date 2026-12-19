@@ -164,7 +164,7 @@ export default function DashboardJumpNav({
   };
 
   return (
-    <div ref={navRef} data-qa="dashboard-jump-nav" className="z-20 mb-5 md:sticky md:top-0 md:bg-surface-page/95 md:pb-3">
+    <div ref={navRef} data-qa="dashboard-jump-nav" className="z-20 mb-4 md:sticky md:top-0 md:bg-surface-page md:pb-2">
       <AdminCommandHeader
         title={title}
         subtitle={dateLabel}
@@ -176,11 +176,11 @@ export default function DashboardJumpNav({
         navGridClassName="grid-cols-5"
         variant="workspace"
         sticky={false}
-        className="mb-3 md:mb-3 md:bg-transparent md:pb-0"
+        className="mb-2 md:mb-2 md:bg-transparent md:pb-0"
       />
 
       <Card>
-        <CardBody className="flex flex-col gap-3 py-3 xl:flex-row xl:items-center xl:justify-between">
+        <CardBody className="flex flex-col gap-2 py-2 xl:flex-row xl:items-center xl:justify-between">
           {/* The period controls keep the dashboard's current state and fetch
               semantics; shared controls provide the comfortable target size. */}
           <div className="relative flex min-w-0 items-center gap-2">

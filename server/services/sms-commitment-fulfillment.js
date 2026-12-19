@@ -568,8 +568,8 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
     // row; their delivery emails are reached through the estimate they name.
     email_delivery: () => conn('email_messages').where(function addressee() {
       this.where({ recipient_type: 'customer', recipient_id: customerId })
-        .orWhereIn('trigger_event_id', conn('estimates').modify((q) => whereEstimateCustomerOwnership(q, customerId))
-          .select(conn.raw("'estimate_delivery:' || id")));
+        .orWhereRaw('trigger_event_id = ANY(ARRAY(?))', [conn('estimates').modify((q) => whereEstimateCustomerOwnership(q, customerId))
+          .select(conn.raw("'estimate_delivery:' || id"))]);
     })
       .where(function deliveryWindow() {
         this.where((q) => q.where('sent_at', '>', after).where('sent_at', '<=', now))
