@@ -7,12 +7,14 @@
 // - Live policy sentence table computed on every call from sms-company-facts.livePaymentPolicyLines()
 
 const ZELLE_WORD_RE = /\bzelle\b/i;
+const CONTACT_RESIDUAL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]?\d{3}[-.\s]?\d{4}/i;
+const EXISTING_INVOICE_REF_RE = /\b(?:my|our|the|this|that|current|open|last|latest|recent|today'?s|unpaid|outstanding)\s+(?:open\s+|unpaid\s+|current\s+|last\s+|recent\s+)?(?:invoice|bill|balance|charge|statement)\b/i;
 
 const PERCENT_NUMBER_WORD_SRC = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|half|quarter)(?:\\s+(?:point\\s+(?:zero|one|two|three|four|five|six|seven|eight|nine)|and\\s+a\\s+half))?';
 const PERCENT_AMOUNT_SRC = `(?:\\d+(?:\\.\\d+)?\\s*(?:%|percent\\b)|${PERCENT_NUMBER_WORD_SRC}\\s+percent\\b)`;
 const BARE_PERCENT_RE = new RegExp(`\\b${PERCENT_AMOUNT_SRC}`, 'i');
 const CARD_FEE_CLAIM_RE = new RegExp(
-  `\\bsurcharg\\w*|\\b${PERCENT_AMOUNT_SRC}[^.?!]{0,45}\\b(?:fee|fees|card|cards|credit|debit|charge|charges|processing|convenience|transaction|add|added|extra)\\b|\\b(?:card|cards|credit|debit|processing|convenience|transaction)\\b[^.?!]{0,45}\\b${PERCENT_AMOUNT_SRC}`,
+  `\\bsurcharg\\w*|\\b${PERCENT_AMOUNT_SRC}[^.?!]{0,45}\\b(?:fee|fees|card|cards|credit|debit|charge|charges|processing|convenience|transaction|add|added|extra)\\b|\\b(?:card|cards|credit|debit|processing|convenience|transaction)\\b[^.?!]{0,45}\\b${PERCENT_AMOUNT_SRC}|\\b(?:credit|debit|prepaid)\\s+cards?\\b[^.?!]{0,30}\\b(?:are\\s+free|is\\s+free|no\\s+(?:extra\\s+|added\\s+)?fees?|fee[-\\s]?free|cost(?:s)?\\s+(?:extra|more)|(?:extra|added|additional)\\s+(?:fee|fees|charge|charges)|charge(?:s|d)?\\s+extra)\\b|\\b(?:no\\s+(?:extra\\s+|added\\s+)?fees?|fee[-\\s]?free|(?:extra|added|additional)\\s+(?:fee|fees|charge|charges))\\b[^.?!]{0,30}\\b(?:credit|debit|prepaid)\\s+cards?\\b`,
   'i',
 );
 
@@ -26,6 +28,10 @@ const ZELLE_STATUS_QUESTION_RE = /\b(?:did\s+(?:you\s+(?:get|receive)|my\s+zelle
 const ZELLE_POLICY_INTENT_RE = /\b(?:(?:can|could|may|do|how\s+(?:do|can|would))\s+(?:i|we|you)\b[^.?!]{0,35}\b(?:pay|paying|use|using|send|switch|take|accept|offer)\b[^.?!]{0,30}\bzelle\b|(?:want|prefer|rather|like|switch|change|hoping|looking)\b[^.?!]{0,30}\b(?:pay|paying|use|using|switch|change|send)?\b[^.?!]{0,20}\bzelle\b|\bzelle\b[^.?!]{0,35}\b(?:instead|rather\s+than|card\s+on\s+file|saved\s+card|autopay|auto-pay|auto\s+pay|automatic|avoid\s+(?:the\s+)?(?:card\s+)?fee|skip\s+(?:the\s+)?(?:card\s+)?fee)|(?:turn\s+off|pause|stop|hold|skip)\b[^.?!]{0,35}\b(?:autopay|auto-pay|auto\s+pay|automatic\s+card|saved\s+card|card\s+on\s+file)\b[^.?!]{0,35}\bzelle\b)/i;
 
 const hasPercentFigure = (text) => BARE_PERCENT_RE.test(String(text ?? ''));
+const hasResidualContactInfo = (text) => CONTACT_RESIDUAL_RE.test(String(text ?? ''));
+const referencesExistingInvoice = (inbound) => (
+  require('./zelle-target-invoice').explicitInvoiceReference(inbound) || EXISTING_INVOICE_REF_RE.test(String(inbound ?? ''))
+);
 
 function wrapLivePolicyQuestion(baseQuestion, text) {
   if (!ZELLE_WORD_RE.test(text)) return baseQuestion;
@@ -33,7 +39,7 @@ function wrapLivePolicyQuestion(baseQuestion, text) {
   // ZELLE_RECIPIENT is set) must never bypass invoice-specific Zelle eligibility checks.
   return (inbound) => {
     const ok = typeof baseQuestion === 'function' ? baseQuestion(inbound) : baseQuestion.test(inbound);
-    return ok && !require('./zelle-target-invoice').explicitInvoiceReference(inbound);
+    return ok && !referencesExistingInvoice(inbound);
   };
 }
 
@@ -42,7 +48,7 @@ function buildMatchesZellePolicyQuestion(inboundAsksPaymentStatus) {
     const text = String(inbound ?? '');
     if (!text) return false;
     if (ZELLE_STATUS_QUESTION_RE.test(text) || inboundAsksPaymentStatus(text)) return false;
-    if (require('./zelle-target-invoice').explicitInvoiceReference(text)) return false;
+    if (referencesExistingInvoice(text)) return false;
     return ZELLE_POLICY_INTENT_RE.test(text);
   };
 }
@@ -85,6 +91,7 @@ module.exports = {
   ZELLE_STATUS_QUESTION_RE,
   ZELLE_POLICY_INTENT_RE,
   hasPercentFigure,
+  hasResidualContactInfo,
   buildFeeFreeMethodsQuestionRe,
   buildLivePaymentPolicySentences,
 };

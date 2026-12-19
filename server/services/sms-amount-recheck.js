@@ -503,6 +503,13 @@ function stripPolicyForNonStrict(text, inboundMessage, humanEditedBody) {
     : require('./payment-status-contract').withoutCompanyPolicyCopies(text, inboundMessage);
 }
 
+function unverifiableNonStrictPolicyReason(text, { promptVersion, humanEditedBody, inboundMessage }) {
+  if (!promptVersion || humanEditedBody === true) return null;
+  if (ZELLE_WORD_RE.test(text) && !zelleBodyContacts(text).length) return 'zelle_claim_unverifiable';
+  if (paymentStatus.claimsCardFee(text, inboundMessage)) return 'card_fee_claim_unverifiable';
+  return null;
+}
+
 /**
  * Is an outgoing body still authorized by the customer's CURRENT billing? { stale: false, zelle } or { stale: true, reason }.
  *   - unedited real-answers (v12) body: the money-sentence contract (paymentStatusVerdict) - nothing else;
@@ -533,7 +540,8 @@ async function outgoingAmountsStale({
   // staff member's own wording carries the staff exemption — or a verbatim general live payment policy copy (Card #3, verified live).
   // (an AI draft = a prompt version on the decision; a hand-typed body with none is the staff member's own wording)
   const textForNonStrict = stripPolicyForNonStrict(text, inboundMessage, humanEditedBody);
-  if (promptVersion && humanEditedBody !== true && ZELLE_WORD_RE.test(textForNonStrict) && !zelleBodyContacts(textForNonStrict).length) return { stale: true, reason: 'zelle_claim_unverifiable' };
+  const policyUnverifiable = unverifiableNonStrictPolicyReason(textForNonStrict, { promptVersion, humanEditedBody, inboundMessage });
+  if (policyUnverifiable) return { stale: true, reason: policyUnverifiable };
   const retained = await retainedStaffFactStale({ customerId, text: textForNonStrict, snapshot: paymentStatusSnapshot, dbh });
   if (retained.stale) return retained;
   const zelle = await staffZelleStale({ customerId, text: textForNonStrict, zelleInvoiceId, inboundMessage, dbh });

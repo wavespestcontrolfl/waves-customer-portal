@@ -396,6 +396,67 @@ describe('strict SMS send-time verification (payment-status-contract + sms-amoun
       inboundText: 'Is there an additional fee for ants?',
     }).ok).toBe(true);
 
+    // P0: Exact Zelle policy followed by an unrelated phone/email MUST fail Agent Review & keep provider boundary armed
+    const poisonedZelleBody = `${zelleBody} Send it to 941-555-0199.`;
+    const poisonedLeadDecision = {
+      id: 'dec-lead-poisoned',
+      customer_id: null,
+      prompt_version: 'sms_rich_lead_draft_v1',
+      suggested_message: poisonedZelleBody,
+      inbound_message: 'Can I pay by Zelle instead of my card on file?',
+      input_snapshot: { sms: { body: 'Can I pay by Zelle instead of my card on file?' } },
+    };
+    expect(await agentDecisionSendBlockReason({ decision: poisonedLeadDecision, outgoingBody: poisonedZelleBody }))
+      .toContain('amount_recheck_no_customer');
+    expect(amountsProviderPreSendCheck({ decision: poisonedLeadDecision, getBody: () => poisonedZelleBody })).toBeDefined();
+
+    // P1: Non-v12 (rich-lead) drafts claiming bogus card fees fail on BOTH immediate and scheduled send paths
+    const badRichFee = 'Credit cards have a 5% fee.';
+    const badRichDecision = {
+      id: 'dec-lead-bad-fee',
+      customer_id: 'cust-1',
+      prompt_version: 'sms_rich_lead_draft_v1',
+      suggested_message: badRichFee,
+      inbound_message: 'How do I pay?',
+      input_snapshot: { sms: { body: 'How do I pay?' } },
+    };
+    expect(await outgoingAmountsStale({
+      customerId: 'cust-1',
+      body: badRichFee,
+      promptVersion: 'sms_rich_lead_draft_v1',
+      inboundMessage: 'How do I pay?',
+      humanEditedBody: false,
+    })).toEqual({ stale: true, reason: 'card_fee_claim_unverifiable' });
+    expect(await agentDecisionSendBlockReason({ decision: badRichDecision, outgoingBody: badRichFee }))
+      .toContain('card_fee_claim_unverifiable');
+
+    // P1: Existing-invoice Zelle questions without invoice numbers MUST NOT accept general Zelle policy
+    for (const existingBillQ of [
+      'Can I pay my open invoice by Zelle instead of my card?',
+      'Can I use Zelle for my current bill?',
+      'How do I pay my unpaid invoice?',
+    ]) {
+      expect(paymentStatus.checkPaymentStatusReply({
+        reply: zelleBody,
+        sentences: [],
+        inboundText: existingBillQ,
+      }).ok).toBe(false);
+      expect(paymentStatus.checkPaymentStatusReply({
+        reply: feeFreeSentence,
+        sentences: [],
+        inboundText: existingBillQ,
+      }).ok).toBe(false);
+    }
+
+    // P1: Percentage-free bogus card-fee assertions ("Credit cards are free.", "Debit cards cost extra.") fail closed
+    for (const noPctBad of ['Credit cards are free.', 'Debit cards cost extra.', 'No fee for credit cards.']) {
+      expect(paymentStatus.checkPaymentStatusReply({
+        reply: noPctBad,
+        sentences: [],
+        inboundText: 'How do I pay?',
+      }).ok).toBe(false);
+    }
+
     // Rich SMS validation (validateRichSmsDraft) accepts exact live fee & Zelle policy copies
     // and rejects paraphrases / stale Zelle env
     const richBaseCtx = {

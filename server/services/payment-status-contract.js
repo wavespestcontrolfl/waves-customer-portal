@@ -1006,6 +1006,7 @@ const {
   ZELLE_STATUS_QUESTION_RE,
   ZELLE_POLICY_INTENT_RE,
   hasPercentFigure,
+  hasResidualContactInfo,
   buildFeeFreeMethodsQuestionRe,
   buildLivePaymentPolicySentences,
 } = require('./payment-policy-matchers');
@@ -1102,6 +1103,9 @@ function withoutCompanyPolicyCopies(remainder, inboundText = null, { allowPriorP
   const answering = matched.map(([text]) => text);
   const stripped = withoutCopies(remainder, answering);
   if (stripped === canonText(remainder)) return remainder;
+  // Never strip policy copies when residual text carries an email or phone number
+  // (e.g. a Zelle policy sentence followed by an unverified payment recipient contact).
+  if (hasResidualContactInfo(stripped)) return remainder;
   if (remainderIsInert(stripped)) return stripped;
   const copiedEntries = matched.filter(([text]) => copiesSentence(remainder, text));
   const payingOnly = copiedEntries.length > 0 && copiedEntries.every(([, meta]) => meta.isPaying);

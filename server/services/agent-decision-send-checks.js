@@ -114,14 +114,17 @@ function stripUneditedPolicyCopies(body, inboundMessage, staffEdited) {
     : require('./payment-status-contract').withoutCompanyPolicyCopies(body, inboundMessage);
 }
 
+function hasZelleOrCardFeeClaim(outgoingBody, decision) {
+  return /\bzelle\b/i.test(String(outgoingBody || ''))
+    || require('./payment-status-contract').claimsCardFee(outgoingBody, resolveInboundMessage(decision));
+}
+
 async function amountsBlock({ decision, outgoingBody }) {
   const realAnswers = isRealAnswersDecision(decision);
   const { outgoingAmountsStale, bodyNeedsPaymentRecheck } = require('./sms-amount-recheck');
   // Codex round-23 P2: a Zelle OFFER or DENIAL is rechecked for every decision (an edited pre-v12 body too); v12 decisions always
-  // run the whole recheck.
-  // (any mention of Zelle - the money-sentence contract has no offer / denial grammar)
-  const zelleClaim = /\bzelle\b/i.test(String(outgoingBody || ''));
-  if (!realAnswers && !zelleClaim) return null;
+  // run the whole recheck. Card #3: unverified card-fee claims on non-v12 (rich-lead) drafts are rechecked too.
+  if (!realAnswers && !hasZelleOrCardFeeClaim(outgoingBody, decision)) return null;
   // A staff edit's free-text status is theirs: it neither needs the contract's reads nor can the contract fail it. Zelle and amount rules stay.
   const staffEdited = realAnswers && bodyIsStaffEdited(decision.suggested_message, outgoingBody);
   if (!decision.customer_id) {
