@@ -21,6 +21,7 @@ const logger = require('./logger');
 const { parseFragment } = require('parse5');
 const { wrapServiceEmail, ensureLegalTextFooter, blockPalette } = require('./email-template');
 const { newLeadDripStop, isNewLeadDripStep, NEW_LEAD_DRIP_STEP_IDS, NEW_LEAD_EXTENDED_STEP_IDS } = require('./new-lead-drip-stops');
+const { hasHeldPartnerReferralForEnrollment, checkPartnerReferralCommsHold } = require('./partner-referral-comms-hold');
 
 const ASM_UNSUBSCRIBE_URL = '<%asm_group_unsubscribe_raw_url%>';
 const GLOBAL_SUPPRESSION_TYPES = new Set(['bounce', 'spam_complaint', 'do_not_email']);
@@ -313,6 +314,24 @@ async function automationDeliveryBlock({ enrollment, template, recipient, sendId
     return blockSendAndCancelEnrollment({ enrollment, sendId,
       reason: 'No termite bond on file', cancelReason: 'not_termite_bond' });
   }
+  if (template.key === 'new_lead' || template.key === 'estimate_sent') {
+    const partnerHold = await checkPartnerReferralForDelivery(enrollment, recipient);
+    if (partnerHold.unavailable) {
+      return deferPaymentFailedForHold({
+        enrollment,
+        sendId,
+        reason: 'Partner referral consent check unavailable; email deferred',
+      });
+    }
+    if (partnerHold.held) {
+      return blockSendAndCancelEnrollment({
+        enrollment,
+        sendId,
+        reason: 'Partner-referred lead requires direct homeowner opt-in before automated email',
+        cancelReason: `${template.key}_partner_referral_hold`,
+      });
+    }
+  }
   if (template.key === 'estimate_sent') {
     const stop = await estimateSentStop(enrollment, step);
     if (stop) return blockSendAndCancelEnrollment({ enrollment, sendId, ...stop });
@@ -320,6 +339,21 @@ async function automationDeliveryBlock({ enrollment, template, recipient, sendId
   if (isNewLeadDripStep(template.key, step)) return newLeadDripBlock({ enrollment, sendId, recipient });
   if (template.key === 'referral_nudge') return referralNudgeBlock({ enrollment, sendId, nudge });
   return null;
+}
+
+async function checkPartnerReferralForDelivery(enrollment, recipient) {
+  const raw = enrollment && enrollment.metadata;
+  let meta = {};
+  if (raw && typeof raw === 'object') meta = raw;
+  else if (typeof raw === 'string') {
+    try { meta = JSON.parse(raw) || {}; } catch { meta = {}; }
+  }
+  return checkPartnerReferralCommsHold(db, {
+    leadId: meta.lead_id || null,
+    estimateId: meta.estimate_id || null,
+    customerId: enrollment ? enrollment.customer_id : null,
+    email: recipient || (enrollment ? enrollment.email : null),
+  });
 }
 
 // The new_lead drip's later steps (GATE_NEW_LEAD_DRIP_STEPS + GATE_NEW_LEAD_DRIP_EXTENDED), read at delivery:
@@ -595,6 +629,9 @@ async function enrollCustomer({ templateKey, customer, dbh = db, commsLockMode =
   if (!steps.length) return { enrolled: false, reason: 'no steps' };
 
   const leadId = await enrollmentLeadIdFor({ templateKey, customer, normalizedEmail, context });
+  if (await hasHeldPartnerReferralForEnrollment(dbh, { templateKey, leadId, customer, normalizedEmail })) {
+    return { enrolled: false, reason: 'partner_referral_comms_hold' };
+  }
   // Whose address this enrollment mails, when the enqueue resolved it to an
   // on-location contact (project-email.js resolveProjectEmailRecipientForSend
   // role): the step's dispatch-time contact recheck reads it back (codex
@@ -1636,4 +1673,5 @@ module.exports = {
   memberlessNudgeDecision,
   nudgeBody,
   nudgePreviewLine,
+  _private: { automationDeliveryBlock },
 };

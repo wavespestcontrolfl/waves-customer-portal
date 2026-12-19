@@ -26,6 +26,38 @@ const { projectRelatedVisits } = require('../services/related-visit-links');
 const { leadServiceDisplayLive } = require('../config/feature-gates');
 
 const { leadRelatedVisitQuery, RELATED_VISITS_LIMIT } = require('../services/lead-related-visits');
+const { sanitizePartnerReferralMeta } = require('../services/partner-referral-comms-hold');
+
+async function resolveReferralPartnerInput(rawId, database = db) {
+  if (rawId === undefined) return { provided: false };
+  if (rawId === null || rawId === '') return { provided: true, id: null };
+  const parsed = Number(rawId);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    return { provided: true, error: 'Invalid referral partner id', status: 400 };
+  }
+  const partner = await database('referral_partners').where({ id: parsed }).first('id');
+  if (!partner) return { provided: true, error: 'Referral partner not found', status: 404 };
+  return { provided: true, id: partner.id };
+}
+
+async function applyReferralPartnerUpdates(updates, database = db) {
+  const partnerUpdate = await resolveReferralPartnerInput(updates.referral_partner_id, database);
+  if (partnerUpdate.error) return partnerUpdate;
+  if (partnerUpdate.provided) {
+    updates.referral_partner_id = partnerUpdate.id;
+    // Durable hold: once a lead is attributed to a partner, keep partner_comms_hold = true
+    // even if the partner row is later deleted (ON DELETE SET NULL). Only direct_homeowner_opt_in lifts it.
+    if (partnerUpdate.id) updates.partner_comms_hold = true;
+  }
+  if (updates.partner_referral_meta !== undefined) {
+    const cleanMeta = sanitizePartnerReferralMeta(updates.partner_referral_meta);
+    updates.partner_referral_meta = cleanMeta ? JSON.stringify(cleanMeta) : null;
+  }
+  return null;
+}
+
+const withPartnerJoin = (q) => q.leftJoin('referral_partners', 'leads.referral_partner_id', 'referral_partners.id');
+const PARTNER_LEAD_COLS = ['referral_partners.business_name as referral_partner_name', 'referral_partners.trade as referral_partner_trade'];
 
 async function loadLeadRelatedVisits(conn, lead) {
   const rows = await leadRelatedVisitQuery(conn, lead);
@@ -131,6 +163,8 @@ const createLeadSchema = Joi.object({
     if (!isRealCalendarDate(value)) return helpers.error('any.invalid');
     return value;
   }).allow('', null),
+  referral_partner_id: Joi.alternatives(Joi.number().integer().positive(), Joi.string().trim().max(20)).allow('', null),
+  partner_referral_meta: Joi.object().unknown(true).allow(null),
 }).unknown(true);
 
 // The signed-in staff member's name for lead history. technicians has one `name`
@@ -927,8 +961,7 @@ router.get('/', async (req, res, next) => {
     } = req.query;
     if (id && Joi.string().uuid().validate(id).error) return res.status(400).json({ error: 'Invalid lead id' });
 
-    let query = db('leads')
-      .leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id')
+    let query = withPartnerJoin(db('leads').leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id'))
       .leftJoin('technicians', 'leads.assigned_to', 'technicians.id')
       // The initiating call's dialed number, for the website-only-line rule in
       // lead-source-evidence.js. twilio_call_sid is unique in call_log.
@@ -938,7 +971,7 @@ router.get('/', async (req, res, next) => {
         'leads.*',
         'lead_sources.name as source_name',
         'lead_sources.source_type',
-        'lead_sources.channel as source_channel',
+        'lead_sources.channel as source_channel', ...PARTNER_LEAD_COLS,
         'lead_call.to_phone as call_dialed_phone',
         'estimates.status as estimate_status',
         'estimates.source as _est_source',
@@ -1109,16 +1142,23 @@ router.post('/', async (req, res, next) => {
       lead_source_id, lead_type, service_interest, urgency,
       is_residential, is_commercial, notes,
       builder_warranty_provider, builder_warranty_expires_on,
+      referral_partner_id, partner_referral_meta,
     } = validated;
 
     const createPhoneProblem = nanpPhoneProblem(phone);
     if (createPhoneProblem) return res.status(400).json({ error: createPhoneProblem, code: 'INVALID_PHONE' });
+    const partnerCheck = await resolveReferralPartnerInput(referral_partner_id);
+    if (partnerCheck.error) return res.status(partnerCheck.status).json({ error: partnerCheck.error });
+    const cleanPartnerMeta = partnerCheck.id ? sanitizePartnerReferralMeta(partner_referral_meta) : null;
 
     const [lead] = await db('leads').insert({
       first_name, last_name,
       phone: leadAttribution.normalizePhone(phone),
       email, address, city, zip,
       lead_source_id: lead_source_id || null,
+      referral_partner_id: partnerCheck.id || null,
+      partner_comms_hold: Boolean(partnerCheck.id),
+      partner_referral_meta: cleanPartnerMeta ? JSON.stringify(cleanPartnerMeta) : null,
       lead_type: lead_type || 'walk_in',
       service_interest, urgency: urgency || 'normal',
       is_residential: is_residential !== false,
@@ -1145,8 +1185,7 @@ router.post('/', async (req, res, next) => {
 // GET /api/admin/leads/:id — single lead with activities
 router.get('/:id', async (req, res, next) => {
   try {
-    const lead = await db('leads')
-      .leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id')
+    const lead = await withPartnerJoin(db('leads').leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id'))
       .leftJoin('technicians', 'leads.assigned_to', 'technicians.id')
       // The initiating call's dialed number, for the website-only-line rule in
       // lead-source-evidence.js. twilio_call_sid is unique in call_log.
@@ -1155,7 +1194,7 @@ router.get('/:id', async (req, res, next) => {
         'leads.*',
         'lead_sources.name as source_name',
         'lead_sources.source_type',
-        'lead_sources.channel as source_channel',
+        'lead_sources.channel as source_channel', ...PARTNER_LEAD_COLS,
         'lead_call.to_phone as call_dialed_phone',
         db.raw("technicians.name as assigned_name"),
       )
@@ -1365,6 +1404,7 @@ router.put('/:id', async (req, res, next) => {
       'monthly_value', 'initial_service_value', 'waveguard_tier',
       'next_follow_up_at', 'notes',
       'builder_warranty_provider', 'builder_warranty_expires_on',
+      'referral_partner_id', 'partner_referral_meta',
     ];
     const existingLead = await db('leads').where('id', req.params.id).whereNull('deleted_at').first();
     if (!existingLead) return res.status(404).json({ error: 'Lead not found' });
@@ -1427,6 +1467,8 @@ router.put('/:id', async (req, res, next) => {
       const assignee = await assertAssignableTechnician(updates.assigned_to || null);
       updates.assigned_to = assignee ? assignee.id : null;
     }
+    const partnerErr = await applyReferralPartnerUpdates(updates);
+    if (partnerErr) return res.status(partnerErr.status).json({ error: partnerErr.error });
     updates.updated_at = new Date();
 
     const performedBy = staffName(req);

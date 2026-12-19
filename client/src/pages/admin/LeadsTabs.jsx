@@ -13,6 +13,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronDown, Clock, FilePlu
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
+import { PartnerReferralFields, PartnerReferralBadge } from "../../components/admin/PartnerReferralFields";
 import { LeadVisitDisclosure } from "../../components/admin/SourceVisitLinks";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useFeatureFlag } from "../../hooks/useFeatureFlag";
@@ -2517,7 +2518,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                         </span>
                                       </div>
                                       <div>
-                                        Builder Warranty:{" "}
+                                        Builder Warranty:{" "}<PartnerReferralBadge lead={lead} />{" "}
                                         <span className="text-zinc-900">
                                           {lead.builder_warranty_provider ||
                                           lead.builder_warranty_expires_on
@@ -4718,7 +4719,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               value: s.id,
               label: s.name,
             }))}
-          />{" "}
+          /> <PartnerReferralFields formData={formData} setFormData={setFormData} />{" "}
           <LeadField
             label="Notes"
             value={formData.notes}

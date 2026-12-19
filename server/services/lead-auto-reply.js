@@ -25,6 +25,7 @@ const { deliveredTexts } = require('./messaging/auto-text-holds');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { isValidNanpNumber } = require('../utils/phone');
 const { etParts } = require('../utils/datetime-et');
+const { hasHeldPartnerReferralLead } = require('./partner-referral-comms-hold');
 
 /**
  * The lead auto-reply (lead_auto_reply_biz) is sent AT MOST ONCE per
@@ -355,6 +356,10 @@ async function sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, loca
     logger.info(`[lead-auto-reply] Auto-reply skipped for customer ${customer.id}: non-US or invalid NANP phone`);
     return;
   }
+  if (await hasHeldPartnerReferralLead(db, { customerId: customer.id, phone: phoneFormatted })) {
+    logger.info(`[lead-auto-reply] Auto-reply held for customer ${customer.id}: partner-referred lead requires direct opt-in`);
+    return;
+  }
   if (await hasPriorLeadAutoReply(phoneFormatted)) {
     logger.info(`[lead-auto-reply] Auto-reply skipped for customer ${customer.id}: already sent once to this phone`);
     return;
@@ -392,9 +397,15 @@ async function sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, loca
     customerId: customer.id,
     identityTrustLevel: 'phone_matches_customer',
     entryPoint: 'lead_webhook_auto_reply',
-    providerPreSendCheck: async ({ dbi } = {}) => ((await hasRecentVoicemailText(phoneFormatted, dbi || db))
-      ? { ok: false, code: 'RECENT_VOICEMAIL_TEXT', reason: 'Voicemail text-back already sent or claimed within 24h' }
-      : { ok: true }),
+    providerPreSendCheck: async ({ dbi } = {}) => {
+      const conn = dbi || db;
+      if (await hasHeldPartnerReferralLead(conn, { customerId: customer.id, phone: phoneFormatted })) {
+        return { ok: false, code: 'PARTNER_REFERRAL_COMMS_HOLD', reason: 'Partner-referred lead requires direct homeowner opt-in' };
+      }
+      return (await hasRecentVoicemailText(phoneFormatted, conn))
+        ? { ok: false, code: 'RECENT_VOICEMAIL_TEXT', reason: 'Voicemail text-back already sent or claimed within 24h' }
+        : { ok: true };
+    },
     // The delayed fallback (after the Lead Response agent) goes out up to a
     // minute after the form. Like the agent's own send, it dispatches inside
     // the customer's comms lock with the customer row locked, after
@@ -403,6 +414,9 @@ async function sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, loca
     // which releases the claim below) or waits until Twilio has the request.
     ...(revalidateRecipient ? {
       withSmsHandoff: dispatch => withSmsConsentLock(db, { phone: phoneFormatted, customerId: customer.id }, async (trx) => {
+        if (await hasHeldPartnerReferralLead(trx, { customerId: customer.id, phone: phoneFormatted })) {
+          return { ok: false, code: 'PARTNER_REFERRAL_COMMS_HOLD', reason: 'Partner-referred lead requires direct homeowner opt-in' };
+        }
         if (await hasRecentVoicemailText(phoneFormatted, trx)) {
           return { ok: false, code: 'RECENT_VOICEMAIL_TEXT', reason: 'Voicemail text-back already sent or claimed within 24h' };
         }
@@ -544,6 +558,9 @@ async function claimLeadFirstTouch(phone, customerId, dbc = db) {
   const phoneFormatted = normalizeRecipient(phone) || '';
   const phoneDigits = phoneFormatted.slice(-10);
   try {
+    if (await hasHeldPartnerReferralLead(dbc, { customerId, phone: phoneFormatted })) {
+      return { claimed: false, phoneDigits, reason: 'partner_referral_comms_hold' };
+    }
     if (await hasPriorLeadAutoReply(phoneFormatted, dbc)) {
       return { claimed: false, phoneDigits };
     }

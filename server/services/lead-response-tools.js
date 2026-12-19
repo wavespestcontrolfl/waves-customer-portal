@@ -47,6 +47,14 @@ async function verifyLeadSmsHandoff({ input, context, customer, preflightPriceCh
   if (await hasRecentVoicemailText(customer.phone, trx)) {
     return { ok: false, code: 'RECENT_VOICEMAIL_TEXT', reason: 'Voicemail text-back already sent or claimed within 24h' };
   }
+  const { hasHeldPartnerReferralLead } = require('./partner-referral-comms-hold');
+  if (await hasHeldPartnerReferralLead(trx, {
+    leadId: context.leadId,
+    customerId: customer.id,
+    phones: [customer.phone, current.lead?.phone],
+  })) {
+    return { ok: false, code: 'PARTNER_REFERRAL_COMMS_HOLD', reason: 'Partner-referred lead requires direct homeowner opt-in' };
+  }
   if (preflightPriceCheck.hasPrice) {
     const livePriceCheck = await verifyLeadSmsQuotedPrices(message, trx, current, {
       estimateDeliverableUnderGate,

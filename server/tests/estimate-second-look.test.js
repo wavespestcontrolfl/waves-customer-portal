@@ -45,6 +45,10 @@ jest.mock('../services/short-url', () => ({
 jest.mock('../services/estimate-lead-linkage', () => ({
   leadIdForEstimate: jest.fn(async () => null),
 }));
+jest.mock('../services/partner-referral-comms-hold', () => ({
+  hasHeldPartnerReferralLead: jest.fn(async () => false),
+  hasHeldPartnerReferralForEstimate: jest.fn(async () => false),
+}));
 
 const express = require('express');
 const db = require('../models/db');

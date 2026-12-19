@@ -3855,6 +3855,9 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       // the very reconcile meant to stop this send.
       const staleLinkage = await estimateLinkageBlockReason(trx, data, { estimateStatus: verdictRow.status });
       if (staleLinkage) return staleLinkage;
+      if (options.autoSend === true && await require('../services/partner-referral-comms-hold').hasHeldPartnerReferralForEstimate(trx, verdictRow)) {
+        return 'partner_referral_comms_hold';
+      }
       await require('../services/member-free-wasp-usage').assertMemberFreeWaspRowsInTrx(trx, [verdictRow, ...claimedGroupSiblings]);
       // Unparseable estimate_data: verdict passes (matches the prior
       // read-only behavior) but no claim is stamped — a blind rewrite
@@ -3912,6 +3915,13 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       if (invalidatedNow === 'saved_offer_changed') {
         await releaseGroupSiblingClaims(claimedGroupSiblings);
         throw Object.assign(new Error(REVIEW_STALE_MESSAGE), { statusCode: 409, code: 'ESTIMATE_REVIEW_STALE' });
+      }
+      if (invalidatedNow === 'partner_referral_comms_hold') {
+        await releaseGroupSiblingClaims(claimedGroupSiblings);
+        throw Object.assign(
+          new Error('Partner-referred lead requires direct homeowner opt-in before automated estimate delivery. Nothing was sent.'),
+          { statusCode: 409, code: 'PARTNER_REFERRAL_COMMS_HOLD', definiteNotSent: true },
+        );
       }
       await db('estimates')
         .where({ id: estimate.id, status: 'sending' })

@@ -47,6 +47,7 @@ const {
   SERVICE_LINE_LABELS,
 } = require('./estimate-service-lines');
 const { checkStaffDnc, REASONS: EMAIL_ELIGIBILITY_REASONS } = require('./email-division/eligibility');
+const { hasHeldPartnerReferralForEstimate } = require('./partner-referral-comms-hold');
 const { toE164 } = require('../utils/phone');
 const { followupEmailVars } = require('./estimate-followup-copy');
 const EmailTemplateLibrary = require('./email-template-library');
@@ -751,6 +752,9 @@ async function evaluateAsyncEligibility(est, syncResult, ctx, { conn = db, forUp
   if (await isMailboxOptedOut(est, email, forUpdate ? null : ctx.prefCache, conn)) {
     return { ok: false, reason: 'email_opted_out' };
   }
+  if (await hasHeldPartnerReferralForEstimate(conn, est, { extraPhone: recipientCheck.customerPhone, email })) {
+    return { ok: false, reason: 'partner_referral_comms_hold' };
+  }
 
   const extGuard = await checkExtensionGuards(est, conn);
   if (!extGuard.ok) return extGuard;
@@ -1185,6 +1189,12 @@ async function checkBoundaryContactsInSnapshot(trx, liveEst, expectedEmail) {
   if (await isMailboxOptedOut(liveEst, expectedEmail, null, trx, { throwOnError: true })) {
     return { ok: false, reason: 'email_opted_out' };
   }
+  if (await hasHeldPartnerReferralForEstimate(trx, liveEst, {
+    extraPhone: recipientCheck.customerPhone,
+    email: expectedEmail,
+  })) {
+    return { ok: false, reason: 'partner_referral_comms_hold' };
+  }
   return { ok: true };
 }
 
@@ -1613,6 +1623,7 @@ module.exports = {
     hasUsableExistingExtension,
     secondLookMayStillSend,
     secondLookProviderHandoff,
+    checkBoundaryContactsInSnapshot,
     SECOND_LOOK_TEMPLATE_KEY,
     EXTENSION_DAYS,
     REUSE_EXTENSION_MIN_DAYS,

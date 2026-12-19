@@ -10,7 +10,7 @@
 jest.mock('../models/db', () => {
   const mockDb = jest.fn(() => {
     const q = {};
-    ['where', 'join', 'andWhere', 'orWhere', 'whereIn', 'whereNull', 'whereNotNull', 'orderBy', 'limit', 'first', 'select'].forEach((m) => {
+    ['where', 'join', 'andWhere', 'orWhere', 'whereIn', 'whereNull', 'whereNotNull', 'whereRaw', 'orWhereRaw', 'orderBy', 'limit', 'first', 'select'].forEach((m) => {
       q[m] = jest.fn(() => q);
     });
     q.then = (resolve, reject) => Promise.resolve(null).then(resolve, reject);

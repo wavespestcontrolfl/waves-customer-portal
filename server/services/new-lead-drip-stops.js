@@ -36,6 +36,7 @@ const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-re
 const { personSentFilter, extractEmailAddresses } = require('./email/email-customer-link');
 const { personCallBackSql } = require('./staff-contact');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+const { isPartnerReferralCommsHeld } = require('./partner-referral-comms-hold');
 
 const NEW_LEAD_DRIP_STEP_IDS = Object.freeze(['c215d7f2-8052-47ac-94ac-e5c049ed2ca2', '04ca91c9-8bcf-49f2-95a3-5b6c3a359602']);
 const NEW_LEAD_EXTENDED_STEP_IDS = Object.freeze(['6f4b2c10-9e3a-4b18-8c2d-7a1e5f903401', '8d9c4e21-3f5b-4a29-9d3e-1b2c6a804502']);
@@ -312,6 +313,7 @@ const BASE_STOPS = [
   { cancelReason: 'new_lead_booked', reason: 'The lead has a booked visit', hit: (c) => visitBooked(c.who.customer_id) },
   { cancelReason: 'new_lead_customer', reason: 'The lead is a customer', hit: (c) => isPayingCustomer(c.who.customer_id, c.lead) },
   { cancelReason: 'new_lead_commercial', reason: 'The lead is a commercial inquiry', hit: ({ lead }) => lead?.is_commercial === true },
+  { cancelReason: 'new_lead_partner_referral_hold', reason: 'Partner-referred leads stay on manual outreach until direct homeowner opt-in', hit: ({ lead }) => isPartnerReferralCommsHeld(lead) },
   { cancelReason: 'new_lead_termite_wdo', reason: 'Termite/WDO inquiries stay manual after the intro email', hit: (c) => c.extendedOn && isTermiteWdoLead(c) },
   { cancelReason: 'new_lead_closed_file', reason: 'The lead closed their file', hit: (c) => c.extendedOn && fileClosed(c) },
   { cancelReason: 'new_lead_lead_closed', reason: 'The enrolling lead is closed or removed', hit: leadGone },
@@ -322,6 +324,7 @@ const BASE_STOPS = [
 const LEAD_STOP_COLUMNS = Object.freeze([
   'phone', 'converted_at', 'estimate_id', 'customer_id', 'status', 'deleted_at',
   'is_commercial', 'service_interest', 'service_key', 'extracted_data', 'lost_reason',
+  'referral_partner_id', 'partner_comms_hold', 'partner_referral_meta',
 ]);
 
 async function buildStopContext(enrollment, recipient, leadId, extendedOn) {

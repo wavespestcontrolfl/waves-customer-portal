@@ -1,5 +1,6 @@
 const db = require('../models/db');
 const logger = require('./logger');
+const { hasHeldPartnerReferralForEstimate, NOT_HELD_PARTNER_LEAD_ESTIMATE_SQL } = require('./partner-referral-comms-hold');
 
 const DEFAULT_DELAY_MINUTES = 5;
 const DEFAULT_LIMIT = 10;
@@ -347,6 +348,7 @@ async function candidateLeadEstimateAutoSends({
         AND estimate_data->'automation'->'autoSend'->>'blocked_at' IS NULL
       )
     )`)
+    .whereRaw(NOT_HELD_PARTNER_LEAD_ESTIMATE_SQL)
     .orderBy('created_at', 'asc')
     .limit(limit)
     .select('*');
@@ -733,6 +735,16 @@ async function revertClaimedConflict(database, claimed, now, reason) {
     .whereRaw("estimate_data->'automation'->'autoSend'->>'claimedAt' = ?", [claimedAt]));
 }
 
+async function releaseClaimedPartnerHold(database, claimed, now) {
+  const claimedAt = now.toISOString();
+  return updateAutoSendMetadata(database, claimed, {
+    claimedAt: null,
+    claimed_at: null,
+    sendMethod: null,
+  }, 'draft', { send_method: null }, (q) => q.where({ status: 'sending' })
+    .whereRaw("estimate_data->'automation'->'autoSend'->>'claimedAt' = ?", [claimedAt]));
+}
+
 async function claimOrBlockConflict(database, estimate, { now, sendMethod }) {
   const preConflict = await findAutoSendCustomerConflict(database, estimate);
   if (preConflict) {
@@ -740,6 +752,12 @@ async function claimOrBlockConflict(database, estimate, { now, sendMethod }) {
   }
   const claimed = await claimLeadEstimateAutoSend(database, estimate, { now, sendMethod });
   if (!claimed) return { outcome: 'skipped', claimed: null };
+  // Recheck partner consent hold after claiming so a partner attribution committed
+  // in the check-to-claim window releases the claim cleanly without permanently blocking.
+  if (await hasHeldPartnerReferralForEstimate(database, claimed)) {
+    await releaseClaimedPartnerHold(database, claimed, now);
+    return { outcome: 'skipped', claimed: null };
+  }
   // Recheck after claiming so a booking or competing quote committed in the
   // check-to-claim race window reverts the claim instead of sending stale work.
   const postConflict = await findAutoSendCustomerConflict(database, claimed);
@@ -751,6 +769,15 @@ async function claimOrBlockConflict(database, estimate, { now, sendMethod }) {
 }
 // Log the missing/bad cutoff once per change, not every 5-minute tick.
 let lastLoggedCutoffProblem = null;
+
+async function resolveAutoSendEligibility(database, estimate, config, now) {
+  const base = leadEstimateAutoSendEligibility(estimate, { ...config, now });
+  if (!base.eligible) return base;
+  if (await hasHeldPartnerReferralForEstimate(database, estimate)) {
+    return { eligible: false, reason: 'partner_referral_comms_hold' };
+  }
+  return base;
+}
 
 async function processLeadEstimateAutoSendBatch({
   database = db,
@@ -796,10 +823,10 @@ async function processLeadEstimateAutoSendBatch({
 
   const claimedGroupIdsThisScan = new Set();
   for (const estimate of candidates) {
-    const eligibility = leadEstimateAutoSendEligibility(estimate, { ...config, now });
+    const eligibility = await resolveAutoSendEligibility(database, estimate, config, now);
     if (!eligibility.eligible) {
       if (CUTOFF_SKIP_REASONS.includes(eligibility.reason)
-        || ['delay_not_elapsed', 'already_attempted', 'already_blocked', 'already_claimed'].includes(eligibility.reason)) {
+        || ['delay_not_elapsed', 'already_attempted', 'already_blocked', 'already_claimed', 'partner_referral_comms_hold'].includes(eligibility.reason)) {
         results.skipped += 1;
         continue;
       }
@@ -886,6 +913,11 @@ async function processLeadEstimateAutoSendBatch({
         results.failed += 1;
       }
     } catch (error) {
+      if (error?.code === 'PARTNER_REFERRAL_COMMS_HOLD' && error.definiteNotSent === true) {
+        await releaseClaimedPartnerHold(database, claimed, now);
+        results.skipped += 1;
+        continue;
+      }
       await updateAutoSendMetadata(database, claimed, {
         attemptedAt: now.toISOString(),
         result: 'failed',
