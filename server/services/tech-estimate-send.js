@@ -187,9 +187,11 @@ async function ownerLine(req, claimed) {
     const Bell = require('./tech-estimate-office-bell');
     const who = await Bell.whoFor(claimed);
     const tech = Bell.techFirstName(req.technician);
+    const raises = require('./tech-estimate-price-raises').appliedRaisesFromEstimate(claimed);
+    const raiseNote = raises.length > 0 ? ` (raised price on ${raises.length} line${raises.length === 1 ? '' : 's'})` : '';
     await require('./owner-alerts').recordOwnerAlert('tech-estimate-sent', {
       action: fitAction('Estimates', who, [(name) => `look over ${tech}'s estimate to ${name}`, (name) => `look over the estimate to ${name}`]),
-      why: `${tech} texted this estimate from the route.`,
+      why: `${tech} texted this estimate from the route${raiseNote}.`,
       link: `/admin/estimates?estimateId=${encodeURIComponent(claimed.id)}`,
       subject: { type: 'estimate', id: String(claimed.id) },
       dedupeKey: `owner-alert:tech-estimate-sent:${claimed.id}`,

@@ -473,8 +473,8 @@ function applyLineEntryOverride(item, entry, ctx) {
   overrideLinePrice(item, roundMoney(entry.rawPrice), entry.reason);
 }
 
-function isAdminForPriceRaise({ waiveSetupFeeAllowed, moveAllowed, technician } = {}) {
-  return waiveSetupFeeAllowed === true || moveAllowed === true || String(technician?.role || '').toLowerCase() === 'admin';
+function isAdminForPriceRaise({ waiveSetupFeeAllowed, moveAllowed, technician, priceRaiseAllowed } = {}) {
+  return priceRaiseAllowed === true || waiveSetupFeeAllowed === true || moveAllowed === true || String(technician?.role || '').toLowerCase() === 'admin';
 }
 
 function attachAdminPriceRaiseFlag(mapped, techRole) {

@@ -25,6 +25,7 @@ const crypto = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const Price = require('./tech-estimate-price');
+const Raises = require('./tech-estimate-price-raises');
 const { roundMoney } = require('./billing-cadence');
 
 const { PriceRefusal } = Price;
@@ -58,6 +59,8 @@ function requestFingerprint(body, digest) {
     Price.FACT_NAMES.map((name) => text(facts[name])),
     digest,
   ];
+  const priceRaises = Raises.canonicalPriceRaisesForFingerprint(body.priceRaises);
+  if (priceRaises) canonical.push(priceRaises);
   return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
 
@@ -83,6 +86,8 @@ async function storedAnswer(req, clientDraftId, fingerprint) {
 
 // The save's refusals as the tool answers them. A message from the save is never echoed, except a bad typed phone.
 function saveRefusal(err) {
+  const raiseRefusal = Raises.priceRaiseRefusalFromError(err, PriceRefusal);
+  if (raiseRefusal) return raiseRefusal;
   const status = Number(err && (err.statusCode || err.status));
   if (err && err.code === 'INVALID_PHONE') return new PriceRefusal(400, err.message);
   if (status === 409 && PRICE_CHANGED_RE.test(String(err.message))) {
@@ -135,6 +140,7 @@ async function saveDraft(req, { prep, clientDraftId, digest, detailed, fingerpri
         technician: req.technician,
         requireLivePricing: true,
         expectedEngineResultDigest: digest,
+        ...(prep.priceRaises ? { priceRaiseAllowed: true } : {}),
       });
       return recordToolEstimate(trx, req, saved, { detailed, fingerprint });
     });
@@ -174,6 +180,7 @@ async function createQuote(req, body) {
     throw err;
   }
   await ringIfHeld(req, saved);
+  await Raises.recordQuietRaiseActivity(db, req, saved);
   return savedAnswer(saved.estimate, saved.detailed);
 }
 
