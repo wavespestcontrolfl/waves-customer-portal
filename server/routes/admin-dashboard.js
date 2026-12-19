@@ -638,6 +638,211 @@ async function queryCoreDepositKpis(start, endDate) {
   }
 }
 
+// Collection rate — of invoices actually ISSUED in the window, paid vs issued.
+// "Issued" = presented to the customer as a bill: sent (sent_at stamped) OR
+// paid (paid_at — covers in-person card_present/cash/check that are never
+// electronically "sent"; ~22% of paid invoices). This excludes drafts and
+// scheduled-but-unsent invoices (sent_at + paid_at both null) from the
+// denominator, and void/cancelled (never owed). The window is anchored on the
+// real issue date — sent_at, else paid_at — ET-anchored so it can't drift at
+// the UTC-midnight boundary; created_at (creation, not issuance) is only a
+// last-resort fallback the issued-filter never actually reaches.
+// Statuses kept out of BOTH numerator and denominator:
+//  - never-collected cash: draft (never issued), void + canceled/cancelled
+//    spellings (never owed), refunded (collected then given back → net not collected);
+//  - settled by non-cash account credit: prepaid. The credit close-out stamps
+//    paid_at (so AR/annual-prepay paths see it closed) but keeps status='prepaid'
+//    precisely so collected-revenue stats don't count the non-cash credit
+//    (admin-invoices.js / customer-credit.js). Annual prepays paid in CASH stay
+//    status='paid' and remain counted as collected — this only drops credit closures.
+async function queryCoreCollectionRate(start, endDate) {
+  const issueDateET = "(COALESCE(sent_at, paid_at, created_at) AT TIME ZONE 'America/New_York')::date";
+  const EXCLUDED_STATUSES = ['void', 'cancelled', 'canceled', 'refunded', 'draft', 'prepaid'];
+  try {
+    const cAgg = await db('invoices')
+      .whereNotIn('status', EXCLUDED_STATUSES)
+      // Issued = sent OR has paid_at OR status='paid'.
+      .where(function issued() {
+        this.whereNotNull('sent_at').orWhereNotNull('paid_at').orWhere('status', 'paid');
+      })
+      // Exclude any invoice whose linked payment (by charge, else PI) is fully refunded
+      // (both status='refunded' and refund_status='full' signals).
+      .whereRaw(`NOT EXISTS (
+        SELECT 1 FROM payments p
+        WHERE (p.status = 'refunded' OR p.refund_status = 'full')
+          AND (
+            (invoices.stripe_charge_id IS NOT NULL AND p.stripe_charge_id = invoices.stripe_charge_id)
+            OR (invoices.stripe_payment_intent_id IS NOT NULL AND p.stripe_payment_intent_id = invoices.stripe_payment_intent_id)
+          )
+      )`)
+      .whereRaw(`${issueDateET} >= ?`, [start])
+      .whereRaw(`${issueDateET} <= ?`, [endDate])
+      // Collected keys on status='paid' (cash), netting applied credit and partial refunds.
+      .select(
+        db.raw("COUNT(*) as issued"),
+        db.raw("COUNT(*) FILTER (WHERE status = 'paid') as paid"),
+        db.raw("SUM(GREATEST(total - COALESCE(credit_applied, 0), 0)) as billed"),
+        db.raw("SUM(GREATEST(total - COALESCE(credit_applied, 0), 0)) FILTER (WHERE status = 'paid') as collected_gross"),
+        db.raw(`COALESCE(SUM(
+          (SELECT COALESCE(SUM(p.refund_amount), 0) FROM payments p
+             WHERE COALESCE(p.refund_amount, 0) > 0
+               AND p.status <> 'refunded'
+               AND COALESCE(p.refund_status, '') <> 'full'
+               AND (
+                 (invoices.stripe_charge_id IS NOT NULL AND p.stripe_charge_id = invoices.stripe_charge_id)
+                 OR (invoices.stripe_payment_intent_id IS NOT NULL AND p.stripe_payment_intent_id = invoices.stripe_payment_intent_id)
+               )
+          )) FILTER (WHERE status = 'paid'), 0) as partial_refunds`)
+      ).first();
+    const issuedCount = parseInt(cAgg?.issued || 0);
+    const collectedCount = parseInt(cAgg?.paid || 0);
+    const billedTotal = parseFloat(cAgg?.billed || 0);
+    const collectedTotal = Math.max(0, parseFloat(cAgg?.collected_gross || 0) - parseFloat(cAgg?.partial_refunds || 0));
+    const collectionRate = billedTotal > 0 ? Math.round((collectedTotal / billedTotal) * 1000) / 10 : null;
+    return { collectionRate, collectedCount, issuedCount, collectedTotal, billedTotal, collectionFailed: false };
+  } catch (err) {
+    logger.error(`[admin-dashboard] collection rate failed: ${err.message}`);
+    return { collectionRate: null, collectedCount: 0, issuedCount: 0, collectedTotal: 0, billedTotal: 0, collectionFailed: true };
+  }
+}
+
+// Autopay coverage — share of LIVE recurring-plan members actually on CHARGEABLE autopay.
+async function queryCoreAutopayCoverage() {
+  try {
+    const recurringBase = (qb) => whereRecurringPlanCustomer(qb, db, 'c');
+    const baseRow = await recurringBase(db('customers as c')).count({ c: '*' }).first();
+    const customerBase = parseInt(baseRow?.c || 0);
+    const { sql: autopaySql, binding: autopayBinding } = autopayActivePredicate();
+    const coveredRow = await recurringBase(db('customers as c'))
+      .whereRaw(autopaySql, [autopayBinding])
+      .count({ c: '*' }).first();
+    const autopayCount = parseInt(coveredRow?.c || 0);
+    const autopayPct = customerBase > 0 ? Math.round((autopayCount / customerBase) * 1000) / 10 : null;
+    return { autopayPct, autopayCount, customerBase };
+  } catch (err) {
+    logger.error(`[admin-dashboard] autopay coverage failed: ${err.message}`);
+    return { autopayPct: null, autopayCount: 0, customerBase: 0 };
+  }
+}
+
+// Retention — of customers LIVE at the START of the window, how many are STILL live now.
+// Cohort = converted before start, not deleted before start, and still active or churned/dormant on/after start.
+async function queryCoreRetention(start) {
+  try {
+    const departedInWindow = `pipeline_stage_changed_at >= ${ET_MIDNIGHT_TS}`;
+    const cohort = () => db('customers')
+      .whereRaw(`${CONVERSION_DATE_SQL} < ?`, [start])
+      .where(function notDeletedBeforeStart() {
+        this.whereNull('deleted_at').orWhereRaw(`deleted_at >= ${ET_MIDNIGHT_TS}`, [etDayStart(start)]);
+      })
+      .where(function wasLiveAtStart() {
+        this.where(function stillAnActiveCustomer() {
+          this.where('active', true).whereIn('pipeline_stage', CUSTOMER_STAGES);
+        })
+          .orWhere(function leftDuringWindow() {
+            this.whereIn('pipeline_stage', ['churned', 'dormant']).whereRaw(departedInWindow, [etDayStart(start)]);
+          });
+      });
+
+    const baseRow = await cohort().select(db.raw('COUNT(*) as c'), db.raw('COALESCE(SUM(monthly_rate), 0) as mrr')).first();
+    const base = parseInt(baseRow?.c || 0);
+    const baseMRR = parseFloat(baseRow?.mrr || 0);
+    const retainedRow = await cohort()
+      .where('active', true).whereNull('deleted_at').whereIn('pipeline_stage', CUSTOMER_STAGES)
+      .select(db.raw('COUNT(*) as c'), db.raw('COALESCE(SUM(monthly_rate), 0) as mrr')).first();
+    const retained = parseInt(retainedRow?.c || 0);
+    const lost = Math.max(0, base - retained);
+    const lostMRR = Math.max(0, baseMRR - parseFloat(retainedRow?.mrr || 0));
+    const retentionPct = base > 0 ? Math.max(0, Math.round((retained / base) * 1000) / 10) : null;
+    return { retentionPct, lost, lostMRR, retentionOk: true };
+  } catch (err) {
+    logger.error(`[admin-dashboard] retention failed: ${err.message}`);
+    return { retentionPct: null, lost: 0, lostMRR: 0, retentionOk: false };
+  }
+}
+
+// Net momentum — gated on retentionOk so a thrown retention query never paints $0 churned.
+async function queryCoreMomentum(start, endDate, lost, lostMRR) {
+  try {
+    const newRow = await db('customers')
+      .where({ active: true }).whereNull('deleted_at').modify(whereRealCustomer)
+      .whereRaw(`${CONVERSION_DATE_SQL} >= ?`, [start]).whereRaw(`${CONVERSION_DATE_SQL} <= ?`, [endDate])
+      .select(db.raw('COUNT(*) as c'), db.raw('COALESCE(SUM(monthly_rate), 0) as mrr')).first();
+    const newCount = parseInt(newRow?.c || 0);
+    const newMRR = parseFloat(newRow?.mrr || 0);
+    return {
+      customers: { new: newCount, lost, net: newCount - lost },
+      mrr: { new: newMRR, churned: lostMRR, net: Math.round((newMRR - lostMRR) * 100) / 100 },
+    };
+  } catch (err) {
+    logger.error(`[admin-dashboard] net momentum failed: ${err.message}`);
+    return null;
+  }
+}
+
+// GATE_CALLBACK_SOURCE_TECH (census M9): credit callbacks to the technician whose visit was corrected.
+async function applyCallbackSourceTechCredit(leaderboard, start, endDate) {
+  const { callbackCreditByTechnician } = require('../services/callback-credit');
+  const credit = await callbackCreditByTechnician(db, { start, endDate });
+  const ids = [...credit.keys()].filter((id) => id != null);
+  const names = new Map((ids.length ? await db('technicians').whereIn('id', ids).select('id', 'name') : [])
+    .map((t) => [String(t.id), t.name]));
+  const byRow = new Map();
+  for (const [id, count] of credit) {
+    const rowKey = id != null && names.has(id) ? id : null;
+    byRow.set(rowKey, (byRow.get(rowKey) || 0) + count);
+  }
+  const rowKeyOf = (r) => (r.techId == null ? null : String(r.techId));
+  const out = [...leaderboard];
+  for (const rowKey of byRow.keys()) {
+    if (out.some((r) => rowKeyOf(r) === rowKey)) continue;
+    const name = rowKey == null ? null : names.get(rowKey);
+    out.push({
+      techId: rowKey, name: name || 'Unassigned', unassigned: !name,
+      jobs: 0, revenue: 0, rpmh: 0, margin: 0, callbacks: 0, callbackRate: 0,
+    });
+  }
+  return out.map((r) => {
+    const callbacks = byRow.get(rowKeyOf(r)) || 0;
+    return { ...r, callbacks, callbackRate: r.jobs > 0 ? Math.round((callbacks / r.jobs) * 1000) / 10 : 0 };
+  });
+}
+
+// Tech leaderboard — revenue + jobs + RPMH per tech in window (keeps Unassigned bucket).
+async function queryCoreLeaderboard(start, endDate) {
+  try {
+    const rows = await db('service_records')
+      .where('service_date', '>=', start).where('service_date', '<=', endDate)
+      .leftJoin('technicians', 'service_records.technician_id', 'technicians.id')
+      .groupBy('technicians.id', 'technicians.name')
+      .select(
+        'technicians.id as tech_id',
+        'technicians.name as tech_name',
+        db.raw("COUNT(*) as jobs"),
+        db.raw("SUM(revenue) as revenue"),
+        db.raw("AVG(revenue_per_man_hour) as rpmh"),
+        db.raw("AVG(gross_margin_pct) as margin"),
+        db.raw("COUNT(*) FILTER (WHERE is_callback = true) as callbacks")
+      )
+      .orderByRaw('SUM(revenue) DESC NULLS LAST');
+    const leaderboard = rows.map((r) => ({
+      techId: r.tech_id,
+      name: r.tech_name || 'Unassigned',
+      unassigned: !r.tech_name,
+      jobs: parseInt(r.jobs),
+      revenue: parseFloat(r.revenue || 0),
+      rpmh: r.rpmh ? Math.round(parseFloat(r.rpmh)) : 0,
+      margin: r.margin ? Math.round(parseFloat(r.margin)) : 0,
+      callbacks: parseInt(r.callbacks || 0),
+      callbackRate: r.jobs > 0 ? Math.round((parseInt(r.callbacks || 0) / parseInt(r.jobs)) * 1000) / 10 : 0,
+    }));
+    return callbackSourceTechLive() ? applyCallbackSourceTechCredit(leaderboard, start, endDate) : leaderboard;
+  } catch (err) {
+    logger.error(`[admin-dashboard] leaderboard failed: ${err.message}`);
+    return [];
+  }
+}
+
 async function computeCoreKpis(period = 'mtd', range = null) {
     const now = new Date();
     const todayStr = etDateString(now);
@@ -800,292 +1005,20 @@ async function computeCoreKpis(period = 'mtd', range = null) {
     const stopsPerHour = laborHoursTotal > 0 ? Math.round((jobsDone / laborHoursTotal) * 10) / 10 : null;
     const { arDays, arOpen, arOverdue } = arState;
 
-    // Collection rate — of invoices actually ISSUED in the window, paid vs issued.
-    // "Issued" = presented to the customer as a bill: sent (sent_at stamped) OR
-    // paid (paid_at — covers in-person card_present/cash/check that are never
-    // electronically "sent"; ~22% of paid invoices). This excludes drafts and
-    // scheduled-but-unsent invoices (sent_at + paid_at both null) from the
-    // denominator, and void/cancelled (never owed). The window is anchored on the
-    // real issue date — sent_at, else paid_at — ET-anchored so it can't drift at
-    // the UTC-midnight boundary; created_at (creation, not issuance) is only a
-    // last-resort fallback the issued-filter never actually reaches.
-    const issueDateET = "(COALESCE(sent_at, paid_at, created_at) AT TIME ZONE 'America/New_York')::date";
-    // Statuses kept out of BOTH numerator and denominator, for two reasons:
-    //  - never-collected cash: draft (never issued), void + canceled/cancelled
-    //    spellings (never owed), refunded (collected then given back → net not collected);
-    //  - settled by non-cash account credit: prepaid. The credit close-out stamps
-    //    paid_at (so AR/annual-prepay paths see it closed) but keeps status='prepaid'
-    //    precisely so collected-revenue stats don't count the non-cash credit
-    //    (admin-invoices.js / customer-credit.js). Annual prepays paid in CASH stay
-    //    status='paid' and remain counted as collected — this only drops credit closures.
-    const EXCLUDED_STATUSES = ['void', 'cancelled', 'canceled', 'refunded', 'draft', 'prepaid'];
-    let collectionRate = null, collectedCount = 0, issuedCount = 0, collectedTotal = 0, billedTotal = 0;
-    // Set when the query below throws: issuedCount then stays at its 0 default,
-    // which a reader must not mistake for "no invoices issued" (the BI
-    // briefing's small-sample rule, bi-agent-tools.js buildOperationsKpis).
-    let collectionFailed = false;
-    try {
-      const cAgg = await db('invoices')
-        .whereNotIn('status', EXCLUDED_STATUSES)
-        // Issued = sent OR has paid_at OR status='paid'. The status='paid' arm
-        // keeps a paid invoice with a null paid_at (a valid active/paid state per
-        // annual-prepay-renewals.invoiceTermStatus) in the denominator even if it
-        // was never e-sent — otherwise it'd be dropped from billed entirely.
-        .where(function issued() {
-          this.whereNotNull('sent_at').orWhereNotNull('paid_at').orWhere('status', 'paid');
-        })
-        // A Stripe refund leaves the invoice status='paid'/paid_at set, so a
-        // fully-refunded invoice would still read as collected. Exclude any
-        // invoice whose linked payment (by charge, else PI) is fully refunded.
-        // BOTH full-refund signals count, because the two refund paths stamp the
-        // payment differently: the app path (services/stripe.js) sets
-        // status='refunded' immediately but refund_status to Stripe's value
-        // (e.g. 'succeeded'), while the charge.refunded webhook later sets
-        // refund_status='full'. Checking only one would miss the window between
-        // them — or permanently if the webhook never arrives.
-        .whereRaw(`NOT EXISTS (
-          SELECT 1 FROM payments p
-          WHERE (p.status = 'refunded' OR p.refund_status = 'full')
-            AND (
-              (invoices.stripe_charge_id IS NOT NULL AND p.stripe_charge_id = invoices.stripe_charge_id)
-              OR (invoices.stripe_payment_intent_id IS NOT NULL AND p.stripe_payment_intent_id = invoices.stripe_payment_intent_id)
-            )
-        )`)
-        .whereRaw(`${issueDateET} >= ?`, [start])
-        .whereRaw(`${issueDateET} <= ?`, [endDate])
-        // Collected keys on status='paid' (cash), NOT paid_at IS NOT NULL:
-        // prepaid credit closures stamp paid_at but stay status='prepaid'
-        // (already excluded above), and a status='paid' invoice with null paid_at
-        // is still collected. A PARTIAL refund keeps status='paid' + paid_at and
-        // records payments.refund_amount (dollars, same units as total), so the
-        // full-refund NOT EXISTS above doesn't catch it — net those out so a
-        // $100 invoice refunded $90 contributes $10, not $100. Detect partials by
-        // a POSITIVE refund_amount (excluding any full-refund row), NOT by
-        // refund_status='partial': the app path (services/stripe.js) stamps
-        // refund_amount immediately but leaves refund_status as Stripe's value
-        // (e.g. 'succeeded') until the charge.refunded webhook normalizes it to
-        // 'partial' — same dual-signal reason as the full-refund exclusion above.
-        .select(
-          db.raw("COUNT(*) as issued"),
-          db.raw("COUNT(*) FILTER (WHERE status = 'paid') as paid"),
-          // Net applied account credit out of BOTH billed and collected: the charge
-          // seams bill amount due (total − credit_applied), so a $100 invoice with
-          // $25 credit is a $75 cash bill collected as $75 — summing gross total
-          // would overstate both the cash billed and the cash collected (and the
-          // rate). Credit is a discount, not a collection success/failure.
-          db.raw("SUM(GREATEST(total - COALESCE(credit_applied, 0), 0)) as billed"),
-          db.raw("SUM(GREATEST(total - COALESCE(credit_applied, 0), 0)) FILTER (WHERE status = 'paid') as collected_gross"),
-          db.raw(`COALESCE(SUM(
-            (SELECT COALESCE(SUM(p.refund_amount), 0) FROM payments p
-               WHERE COALESCE(p.refund_amount, 0) > 0
-                 AND p.status <> 'refunded'
-                 AND COALESCE(p.refund_status, '') <> 'full'
-                 AND (
-                   (invoices.stripe_charge_id IS NOT NULL AND p.stripe_charge_id = invoices.stripe_charge_id)
-                   OR (invoices.stripe_payment_intent_id IS NOT NULL AND p.stripe_payment_intent_id = invoices.stripe_payment_intent_id)
-                 )
-            )) FILTER (WHERE status = 'paid'), 0) as partial_refunds`)
-        ).first();
-      issuedCount = parseInt(cAgg?.issued || 0);
-      collectedCount = parseInt(cAgg?.paid || 0);
-      billedTotal = parseFloat(cAgg?.billed || 0);
-      collectedTotal = Math.max(0, parseFloat(cAgg?.collected_gross || 0) - parseFloat(cAgg?.partial_refunds || 0));
-      // Dollar-based ($ collected / $ billed), NOT a count ratio — cash collection
-      // is what matters, and a count ratio would let one small paid invoice mask a
-      // large unpaid one. The paid/issued counts are kept for the tile sub only.
-      collectionRate = billedTotal > 0 ? Math.round((collectedTotal / billedTotal) * 1000) / 10 : null;
-    } catch (err) {
-      collectionFailed = true;
-      logger.error(`[admin-dashboard] collection rate failed: ${err.message}`);
-    }
-
-    // Autopay coverage — share of LIVE recurring-plan members (active,
-    // not-deleted, real WaveGuard tier + monthly_rate > 0, test accounts
-    // excluded) actually on CHARGEABLE autopay. Uses the exact same
-    // whereRecurringPlanCustomer definition as computeRecurringPlans and
-    // Action Inbox's autopay_coverage_low alert so all three agree on the base.
-    let autopayPct = null, autopayCount = 0, customerBase = 0;
-    try {
-      const recurringBase = (qb) => whereRecurringPlanCustomer(qb, db, 'c');
-      const baseRow = await recurringBase(db('customers as c')).count({ c: '*' }).first();
-      customerBase = parseInt(baseRow?.c || 0);
-
-      const { sql: autopaySql, binding: autopayBinding } = autopayActivePredicate();
-      const coveredRow = await recurringBase(db('customers as c'))
-        .whereRaw(autopaySql, [autopayBinding])
-        .count({ c: '*' }).first();
-      autopayCount = parseInt(coveredRow?.c || 0);
-      autopayPct = customerBase > 0 ? Math.round((autopayCount / customerBase) * 1000) / 10 : null;
-    } catch (err) {
-      logger.error(`[admin-dashboard] autopay coverage failed: ${err.message}`);
-    }
-
-    // Retention — of the customers who were LIVE at the START of the window, how
-    // many are STILL live now. "Retained" is read from current state (active +
-    // not-deleted + a customer stage), so churn (stage→churned), going dormant,
-    // and soft-delete are all counted as losses; reactivation is handled because
-    // the live state is the source of truth, not the sticky churned_at.
-    let retentionPct = null, lost = 0, lostMRR = 0, retentionOk = false;
-    try {
-      const departedInWindow = `pipeline_stage_changed_at >= ${ET_MIDNIGHT_TS}`;
-      // Cohort = "was a live customer at the window start": became a customer
-      // before the window (member_since — the reliable conversion date, #1925),
-      // wasn't deleted before it, and hadn't already left — either still in a
-      // customer stage, OR churned/dormant only ON/AFTER the window start (so it
-      // was still a customer at the start). member_since is stable across
-      // customer→customer stage moves, so an active_customer→at_risk move
-      // mid-window no longer drops the row from the base (the old stage-change
-      // proxy did). Two bounded gaps remain, both needing point-in-time stage
-      // history to close (≤single-digit rows today, and 0 effect on the % while
-      // there are no losses):
-      //   - a former customer who REACTIVATES (churned/dormant→active) mid-window
-      //     keeps their original member_since, so they're counted as live-at-start
-      //     — indistinguishable from a legit active↔at_risk move without history;
-      //   - a deactivation (active=false, no timestamp) is excluded entirely
-      //     rather than placed in a window (pending a deactivated_at).
-      const cohort = () => db('customers')
-        .whereRaw(`${CONVERSION_DATE_SQL} < ?`, [start])
-        .where(function notDeletedBeforeStart() {
-          this.whereNull('deleted_at').orWhereRaw(`deleted_at >= ${ET_MIDNIGHT_TS}`, [etDayStart(start)]);
-        })
-        .where(function wasLiveAtStart() {
-          this.where(function stillAnActiveCustomer() {
-            this.where('active', true).whereIn('pipeline_stage', CUSTOMER_STAGES);
-          })
-            .orWhere(function leftDuringWindow() {
-              // Churned or went dormant on/after the window start. 'lost' is
-              // excluded — it's predominantly a lead stage, so a now-'lost' row
-              // can't be assumed to have been a customer.
-              this.whereIn('pipeline_stage', ['churned', 'dormant']).whereRaw(departedInWindow, [etDayStart(start)]);
-            });
-        });
-
-      const baseRow = await cohort()
-        .select(db.raw('COUNT(*) as c'), db.raw('COALESCE(SUM(monthly_rate), 0) as mrr')).first();
-      const base = parseInt(baseRow?.c || 0);
-      const baseMRR = parseFloat(baseRow?.mrr || 0);
-
-      // Retained = cohort members still live now (active, not deleted, still a
-      // customer stage). Everyone else who was a customer at the start — churned,
-      // gone dormant, or deleted since — is a LOSS for the period (not all
-      // "churn", so the field is reported as `lost`).
-      const retainedRow = await cohort()
-        .where('active', true).whereNull('deleted_at').whereIn('pipeline_stage', CUSTOMER_STAGES)
-        .select(db.raw('COUNT(*) as c'), db.raw('COALESCE(SUM(monthly_rate), 0) as mrr')).first();
-      const retained = parseInt(retainedRow?.c || 0);
-      lost = Math.max(0, base - retained);
-      // MRR lost this period = recurring revenue of cohort members who are no
-      // longer live — the SAME single "lost" definition as the count above, so
-      // the two can never drift. Churned rows keep their last monthly_rate.
-      lostMRR = Math.max(0, baseMRR - parseFloat(retainedRow?.mrr || 0));
-
-      retentionPct = base > 0 ? Math.max(0, Math.round((retained / base) * 1000) / 10) : null;
-      // Mark the lost side as trustworthy only after it fully computed. A
-      // null retentionPct (empty cohort) still counts as success — lost=0 is
-      // correct there. What we must NOT do is publish momentum off a thrown
-      // retention query, where lost/lostMRR are still their 0 initializers.
-      retentionOk = true;
-    } catch (err) {
-      logger.error(`[admin-dashboard] retention failed: ${err.message}`);
-    }
-
-    // Net momentum — the period's growth story: customers and recurring revenue
-    // gained vs. lost. The NEW side reuses the canonical conversion-date
-    // new-customer source of truth (member_since in window, the same definition
-    // the headline "new this month" tile uses); the LOST side reuses the
-    // retention cohort loss computed just above. Net = new − lost (acquisition
-    // vs. churn) — no upgrade/expansion movement is inferred, so this is an
-    // honest new-vs-lost figure, not a fabricated expansion number.
-    //
-    // Gated on `retentionOk`: if the retention query above threw, lost/lostMRR
-    // are still their 0 initializers — publishing momentum then would paint
-    // every new customer/dollar as pure net growth with $0 churned. When the
-    // lost side is unavailable we leave momentum null so the UI hides the
-    // section rather than showing a falsely rosy number.
-    let momentum = null;
-    if (retentionOk) try {
-      const newRow = await db('customers')
-        .where({ active: true }).whereNull('deleted_at').modify(whereRealCustomer)
-        .whereRaw(`${CONVERSION_DATE_SQL} >= ?`, [start]).whereRaw(`${CONVERSION_DATE_SQL} <= ?`, [endDate])
-        .select(db.raw('COUNT(*) as c'), db.raw('COALESCE(SUM(monthly_rate), 0) as mrr')).first();
-      const newCount = parseInt(newRow?.c || 0);
-      const newMRR = parseFloat(newRow?.mrr || 0);
-      momentum = {
-        customers: { new: newCount, lost, net: newCount - lost },
-        mrr: { new: newMRR, churned: lostMRR, net: Math.round((newMRR - lostMRR) * 100) / 100 },
-      };
-    } catch (err) {
-      logger.error(`[admin-dashboard] net momentum failed: ${err.message}`);
-    }
-
-    // Tech leaderboard — revenue + jobs + RPMH per tech in window
-    let leaderboard = [];
-    try {
-      leaderboard = await db('service_records')
-        .where('service_date', '>=', start).where('service_date', '<=', endDate)
-        .leftJoin('technicians', 'service_records.technician_id', 'technicians.id')
-        .groupBy('technicians.id', 'technicians.name')
-        .select(
-          'technicians.id as tech_id',
-          'technicians.name as tech_name',
-          db.raw("COUNT(*) as jobs"),
-          db.raw("SUM(revenue) as revenue"),
-          db.raw("AVG(revenue_per_man_hour) as rpmh"),
-          db.raw("AVG(gross_margin_pct) as margin"),
-          db.raw("COUNT(*) FILTER (WHERE is_callback = true) as callbacks")
-        )
-        .orderByRaw('SUM(revenue) DESC NULLS LAST');
-      // Keep service_records with no technician_id assigned in their own
-      // "Unassigned" bucket instead of dropping them. Silently filtering
-      // these out (the previous behavior) made it impossible to see how
-      // much work was being attributed to nobody — and inflated per-tech
-      // share-of-total since unassigned jobs disappeared from the
-      // denominator.
-      leaderboard = leaderboard.map(r => ({
-        techId: r.tech_id,
-        name: r.tech_name || 'Unassigned',
-        unassigned: !r.tech_name,
-        jobs: parseInt(r.jobs),
-        revenue: parseFloat(r.revenue || 0),
-        rpmh: r.rpmh ? Math.round(parseFloat(r.rpmh)) : 0,
-        margin: r.margin ? Math.round(parseFloat(r.margin)) : 0,
-        callbacks: parseInt(r.callbacks || 0),
-        callbackRate: r.jobs > 0 ? Math.round((parseInt(r.callbacks || 0) / parseInt(r.jobs)) * 1000) / 10 : 0,
-      }));
-      // GATE_CALLBACK_SOURCE_TECH (census M9): a callback counts against the
-      // technician whose visit it corrects (services/callback-credit.js), not
-      // the one who did it. Jobs, revenue and margins stay where they are. A
-      // technician credited with a callback but no job in the window gets a
-      // row; a credited id with no technicians row joins "Unassigned", as its
-      // jobs do above.
-      if (callbackSourceTechLive()) {
-        const { callbackCreditByTechnician } = require('../services/callback-credit');
-        const credit = await callbackCreditByTechnician(db, { start, endDate });
-        const ids = [...credit.keys()].filter((id) => id != null);
-        const names = new Map((ids.length ? await db('technicians').whereIn('id', ids).select('id', 'name') : [])
-          .map((t) => [String(t.id), t.name]));
-        const byRow = new Map();
-        for (const [id, count] of credit) {
-          const rowKey = id != null && names.has(id) ? id : null;
-          byRow.set(rowKey, (byRow.get(rowKey) || 0) + count);
-        }
-        const rowKeyOf = (r) => (r.techId == null ? null : String(r.techId));
-        for (const rowKey of byRow.keys()) {
-          if (leaderboard.some((r) => rowKeyOf(r) === rowKey)) continue;
-          const name = rowKey == null ? null : names.get(rowKey);
-          leaderboard.push({
-            techId: rowKey, name: name || 'Unassigned', unassigned: !name,
-            jobs: 0, revenue: 0, rpmh: 0, margin: 0, callbacks: 0, callbackRate: 0,
-          });
-        }
-        leaderboard = leaderboard.map((r) => {
-          const callbacks = byRow.get(rowKeyOf(r)) || 0;
-          return { ...r, callbacks, callbackRate: r.jobs > 0 ? Math.round((callbacks / r.jobs) * 1000) / 10 : 0 };
-        });
-      }
-    } catch (err) {
-      logger.error(`[admin-dashboard] leaderboard failed: ${err.message}`);
-    }
+    // Run the 4 independent heavy middle KPI groups concurrently under the shared 4-slot pool.
+    const [collectionState, autopayState, retentionMomentumState, leaderboard] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
+      () => queryCoreCollectionRate(start, endDate),
+      () => queryCoreAutopayCoverage(),
+      async () => {
+        const ret = await queryCoreRetention(start);
+        const momentum = ret.retentionOk ? await queryCoreMomentum(start, endDate, ret.lost, ret.lostMRR) : null;
+        return { ...ret, momentum };
+      },
+      () => queryCoreLeaderboard(start, endDate),
+    ]);
+    const { collectionRate, collectedCount, issuedCount, collectedTotal, billedTotal, collectionFailed } = collectionState;
+    const { autopayPct, autopayCount, customerBase } = autopayState;
+    const { retentionPct, lost, momentum } = retentionMomentumState;
 
     // Run the 4 independent tail KPI queries concurrently under the shared 4-slot pool.
     const [membershipsSold, callBookingState, deposits, staleDrafts] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
