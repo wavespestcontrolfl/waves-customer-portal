@@ -55,7 +55,7 @@ describe('community-gates pure helpers', () => {
     expect(g.blockedGates).toHaveLength(1);
   });
 
-  test('sanitizeGateGuidanceForTech redacts codes on labels and laneNotes outside tech visit window', () => {
+  test('sanitizeGateGuidanceForTech omits free-text guidance outside tech visit window and keeps it for admins', () => {
     const raw = {
       neighborhoodId: 'nb-1', neighborhoodName: 'Sample',
       entryGate: { id: 'g1', label: 'South gate #4582', laneNote: 'Use code 9911 at box' },
@@ -65,15 +65,9 @@ describe('community-gates pure helpers', () => {
     };
     const techReq = { techRole: 'technician', technicianId: 'tech-1' };
     const completedVisit = { technician_id: 'tech-1', status: 'completed', scheduled_date: '2027-01-14' };
-    const scrubbed = sanitizeGateGuidanceForTech(raw, techReq, completedVisit, ['7777']);
-    expect(scrubbed.entryGate.label).not.toContain('4582');
-    expect(scrubbed.entryGate.laneNote).not.toContain('9911');
-    expect(scrubbed.exitGate.laneNote).not.toContain('2468');
-    expect(scrubbed.restrictedGates[0].label).not.toContain('7777');
-    expect(scrubbed.blockedGates[0].label).not.toContain('7777');
-    // Admin request keeps text intact
-    const adminRes = sanitizeGateGuidanceForTech(raw, { techRole: 'admin' }, completedVisit);
-    expect(adminRes).toBe(raw);
+    expect(sanitizeGateGuidanceForTech(raw, techReq, completedVisit)).toBeNull();
+    // Admin request keeps full guidance intact
+    expect(sanitizeGateGuidanceForTech(raw, { techRole: 'admin' }, completedVisit)).toBe(raw);
     expect(sanitizeGateGuidanceForTech(raw, null, completedVisit)).toBe(raw);
   });
 

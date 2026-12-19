@@ -4,7 +4,7 @@
 const { addressKey } = require('./customer-property-address-keys');
 const linkage = require('./estimate-property-linkage');
 const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-report/visit-property-scope');
-const { isTechnicianRequest, technicianMayReadVisitAccessCodes, redactFreeTextAccessCodes } = require('./technician-visit-scope');
+const { isTechnicianRequest, technicianMayReadVisitAccessCodes, recheckTechFeedAccessRows } = require('./technician-visit-scope');
 
 const GATE_STATUSES = ['observed', 'verified', 'disputed', 'temp_closed', 'restricted'];
 const ACCESS_KINDS = ['guardhouse', 'keypad', 'qr_pass', 'open_exit', 'resident_only', 'vendor', 'unknown'];
@@ -83,7 +83,6 @@ function isGateOpenAt(hoursRule, nowOrClock = new Date()) {
   if (!clock || clock.weekday == null || clock.mins == null) return false;
   return checked.value.days.includes(clock.weekday) && clock.mins >= checked.value.openMin && clock.mins < checked.value.closeMin;
 }
-
 function simplifyTrack(points, maxPoints = 40) {
   if (!Array.isArray(points)) return [];
   const clean = [];
@@ -93,19 +92,15 @@ function simplifyTrack(points, maxPoints = 40) {
     if (pair && (!prev || prev[0] !== pair.lat || prev[1] !== pair.lng)) clean.push([pair.lat, pair.lng]);
   }
   if (clean.length <= maxPoints) return clean;
-  const out = [clean[0]];
-  const step = (clean.length - 1) / (maxPoints - 1);
+  const out = [clean[0]]; const step = (clean.length - 1) / (maxPoints - 1);
   for (let i = 1; i < maxPoints - 1; i += 1) out.push(clean[Math.round(i * step)]);
   out.push(clean[clean.length - 1]);
   return out;
 }
-
 function serializeGate(row) {
   return {
-    id: row.id, neighborhoodId: row.neighborhood_id, label: row.label,
-    entryOk: row.entry_ok === true, exitOk: row.exit_ok === true,
-    status: row.status, accessKind: row.access_kind,
-    lat: Number(row.lat), lng: Number(row.lng),
+    id: row.id, neighborhoodId: row.neighborhood_id, label: row.label, entryOk: row.entry_ok === true, exitOk: row.exit_ok === true,
+    status: row.status, accessKind: row.access_kind, lat: Number(row.lat), lng: Number(row.lng),
     approachBearing: row.approach_bearing != null ? Number(row.approach_bearing) : null,
     laneNote: row.lane_note || null, hoursRule: row.hours_rule === undefined ? null : row.hours_rule,
     source: row.source, observedDays: Number(row.observed_days || 0),
@@ -114,11 +109,9 @@ function serializeGate(row) {
     verifiedAt: row.verified_at ? new Date(row.verified_at).toISOString() : null,
   };
 }
-
 function gateRank(gate, preferredId) {
   return [preferredId && gate.id === preferredId ? 0 : 1, gate.accessKind === 'vendor' && gate.hoursRule ? 0 : 1, -(gate.observedDays || 0), gate.verifiedAt ? -Date.parse(gate.verifiedAt) : 0, gate.id];
 }
-
 function pickBestGate(candidates, preferredId) {
   if (!candidates.length) return null;
   return [...candidates].sort((a, b) => {
@@ -127,49 +120,39 @@ function pickBestGate(candidates, preferredId) {
     return diff === -1 ? 0 : (ra[diff] < rb[diff] ? -1 : 1);
   })[0];
 }
-
 function resolveInsideTrack(track, entryGate, homeAddressKey) {
   if (!entryGate || !track || !track.entry_gate_id || track.entry_gate_id !== entryGate.id) return [];
   if (!track.address_key || !homeAddressKey || track.address_key !== homeAddressKey) return [];
   const pts = simplifyTrack(track.inside_track);
   return pts.length >= 2 ? pts : [];
 }
-
 function hasSplitOrRestrictedExit(entryGate, exitGate, restrictedGates) {
   if (restrictedGates.length > 0 || exitGate?.laneNote) return true;
   return Boolean(entryGate && exitGate && haversineMeters(entryGate.lat, entryGate.lng, exitGate.lat, exitGate.lng) > 100);
 }
-
 function isIneligibleEntry(g, evalTime) {
   if (BLOCKED_STATUSES.has(g.status) || g.accessKind === 'resident_only') return true;
-  if (g.status !== 'verified') return false;
-  return !g.entryOk || !isGateOpenAt(g.hoursRule, evalTime);
+  return g.status === 'verified' && (!g.entryOk || !isGateOpenAt(g.hoursRule, evalTime));
 }
-
 function activeGatesOf(all, evalTime) {
   const usable = all.filter((g) => g.status === 'verified' && g.accessKind !== 'resident_only');
-  const blockedGates = all.filter((g) => isIneligibleEntry(g, evalTime))
-    .map(({ id, label, lat, lng, status }) => ({ id, label, lat, lng, status }));
+  const blockedGates = all.filter((g) => isIneligibleEntry(g, evalTime)).map(({ id, label, lat, lng, status }) => ({ id, label, lat, lng, status }));
   return {
     openEntry: usable.filter((g) => g.entryOk && isGateOpenAt(g.hoursRule, evalTime)),
     openExit: usable.filter((g) => g.exitOk && isGateOpenAt(g.hoursRule, evalTime)),
-    restrictedGates: blockedGates.filter((g) => g.status === 'restricted'),
-    blockedGates,
+    restrictedGates: blockedGates.filter((g) => g.status === 'restricted'), blockedGates,
     unverifiedCount: all.filter((g) => g.status === 'observed' || g.status === 'disputed').length,
   };
 }
-
 function preferredTrackGates(track, homeAddressKey) {
   if (!track || !track.address_key || !homeAddressKey || track.address_key !== homeAddressKey) return { entryId: null, exitId: null };
   return { entryId: track.entry_gate_id || null, exitId: track.exit_gate_id || null };
 }
-
 function selectVisitGateGuidance(opts = {}) {
   const all = (opts.gates || []).map((g) => (g.neighborhoodId ? g : serializeGate(g)));
   const { openEntry, openExit, restrictedGates, blockedGates, unverifiedCount } = activeGatesOf(all, opts.now || new Date());
   const pref = preferredTrackGates(opts.track, opts.homeAddressKey);
-  const entryGate = pickBestGate(openEntry, pref.entryId);
-  const exitGate = pickBestGate(openExit, pref.exitId);
+  const entryGate = pickBestGate(openEntry, pref.entryId); const exitGate = pickBestGate(openExit, pref.exitId);
   const nb = opts.neighborhood || null;
   if (!nb && !entryGate && !exitGate && !blockedGates.length && !unverifiedCount) return null;
   return {
@@ -179,16 +162,13 @@ function selectVisitGateGuidance(opts = {}) {
     unverifiedCount, verified: Boolean(entryGate || exitGate),
   };
 }
-
 function propScopeKey(prop) {
   if (!prop) return null;
   const key = linkage.normalizedStampedStreet(prop.address_line1, prop.address_line2, prop.city, prop.zip);
   return key && !linkage.scopeKeyLacksLocality(key) ? key : null;
 }
-
 function matchPropertyByScope(scopeKey, directProp, custProps, customerId) {
-  if (directProp && (!customerId || directProp.customer_id === customerId)
-    && propScopeKey(directProp) && sameResolvedProperty(scopeKey, propScopeKey(directProp))) return directProp;
+  if (directProp && (!customerId || directProp.customer_id === customerId) && propScopeKey(directProp) && sameResolvedProperty(scopeKey, propScopeKey(directProp))) return directProp;
   const matches = (custProps || []).filter((p) => propScopeKey(p) && sameResolvedProperty(scopeKey, propScopeKey(p)));
   return matches.length === 1 ? matches[0] : null;
 }
@@ -198,11 +178,9 @@ async function preloadScopeCaches(conn, visits) {
   const estIds = [...new Set(visits.map((v) => v.source_estimate_id).filter(Boolean))];
   const custIds = [...new Set(visits.map((v) => v.customer_id).filter(Boolean))];
   const propCols = ['id', 'customer_id', 'address_line1', 'address_line2', 'city', 'zip', 'address_key', conn.raw(CONFIRMED_NB_SQL)];
-  const [directRows, custRows, estRows] = await Promise.all([
-    propIds.length ? conn('customer_properties').whereIn('id', propIds).select(propCols) : [],
-    custIds.length ? conn('customer_properties').whereIn('customer_id', custIds).where({ active: true }).select(propCols) : [],
-    estIds.length ? conn('estimates').whereIn('id', estIds).select('id', 'address') : [],
-  ]);
+  const directRows = propIds.length ? await conn('customer_properties').whereIn('id', propIds).select(propCols) : [];
+  const custRows = custIds.length ? await conn('customer_properties').whereIn('customer_id', custIds).where({ active: true }).select(propCols) : [];
+  const estRows = estIds.length ? await conn('estimates').whereIn('id', estIds).select('id', 'address') : [];
   const propertyById = new Map(propIds.map((id) => [id, null]));
   for (const r of directRows) propertyById.set(r.id, r);
   const estimateById = new Map(estIds.map((id) => [id, null]));
@@ -214,31 +192,39 @@ async function preloadScopeCaches(conn, visits) {
 
 function matchesEffectiveDest(v, prop) {
   if (!Object.prototype.hasOwnProperty.call(v, 'address_line1')) return true;
-  const destKey = linkage.normalizedStampedStreet(v.address_line1, v.address_line2, v.city, v.zip);
-  return Boolean(destKey && !linkage.scopeKeyLacksLocality(destKey) && propScopeKey(prop) && sameResolvedProperty(destKey, propScopeKey(prop)));
+  const bothHaveUnit = Boolean(String(v.address_line2 || '').trim() && String(prop.address_line2 || '').trim());
+  const destKey = linkage.normalizedStampedStreet(v.address_line1, bothHaveUnit ? v.address_line2 : null, v.city, v.zip);
+  const pKey = linkage.normalizedStampedStreet(prop.address_line1, bothHaveUnit ? prop.address_line2 : null, prop.city, prop.zip);
+  return Boolean(destKey && pKey && !linkage.scopeKeyLacksLocality(destKey) && !linkage.scopeKeyLacksLocality(pKey) && sameResolvedProperty(destKey, pKey));
 }
 
 const toHomeEntry = (p) => ({ propertyId: p.id, addressKey: p.address_key || addressKey(p) || null, neighborhoodId: p.neighborhood_id || null });
 
+function pickVisitProp(v, scope, propertyById, custProps) {
+  let prop = null;
+  if (scope.hasEvidence) {
+    if (scope.key) prop = matchPropertyByScope(scope.key, propertyById.get(v.property_id), custProps, v.customer_id);
+  } else if (custProps.length === 1) {
+    prop = custProps[0];
+  }
+  return prop && matchesEffectiveDest(v, prop) ? prop : null;
+}
+
 async function resolveVisitHomesWithStatus(conn, visits) {
-  const homes = new Map();
-  const rejectedIds = new Set();
-  if (!visits?.length) return { homes, rejectedIds };
+  const homes = new Map(); const rejectedIds = new Set(); const retargetedIds = new Set();
+  if (!visits?.length) return { homes, rejectedIds, retargetedIds };
   const { propertyById, estimateById, activeByCust } = await preloadScopeCaches(conn, visits);
   for (const v of visits) {
     const scope = await resolveVisitPropertyScope(v, conn, { propertyById, estimateById });
-    const custProps = activeByCust.get(v.customer_id) || [];
-    let prop = null;
-    if (scope.hasEvidence) {
-      if (scope.key) prop = matchPropertyByScope(scope.key, propertyById.get(v.property_id), custProps, v.customer_id);
-    } else if (custProps.length === 1) {
-      prop = custProps[0];
+    const prop = pickVisitProp(v, scope, propertyById, activeByCust.get(v.customer_id) || []);
+    if (prop) {
+      homes.set(v.id, toHomeEntry(prop));
+      if (v.property_id && prop.id !== v.property_id) retargetedIds.add(v.id);
+    } else if (scope.hasEvidence || Object.prototype.hasOwnProperty.call(v, 'address_line1')) {
+      rejectedIds.add(v.id);
     }
-    if (prop && !matchesEffectiveDest(v, prop)) prop = null;
-    if (prop) homes.set(v.id, toHomeEntry(prop));
-    else if (scope.hasEvidence || Object.prototype.hasOwnProperty.call(v, 'address_line1')) rejectedIds.add(v.id);
   }
-  return { homes, rejectedIds };
+  return { homes, rejectedIds, retargetedIds };
 }
 
 const resolveVisitHomes = async (conn, visits) => (await resolveVisitHomesWithStatus(conn, visits)).homes;
@@ -252,8 +238,7 @@ async function loadCanonicalFamilies(conn, nbIds) {
       SELECT anc.start_id, n.id, n.merged_into_id, n.active, n.name, anc.depth + 1
       FROM anc JOIN neighborhoods n ON n.id = anc.merged_into_id WHERE anc.depth < 10
     ) SELECT start_id, id AS root_id, name, active FROM anc WHERE merged_into_id IS NULL`, [nbIds]);
-  const rootByNb = new Map();
-  const hoodByRoot = new Map();
+  const rootByNb = new Map(); const hoodByRoot = new Map();
   for (const r of up.rows) {
     if (!r.active) continue;
     rootByNb.set(r.start_id, r.root_id);
@@ -282,15 +267,13 @@ function groupGatesByRoot(gateRows, rootByMember) {
 
 async function gateGuidanceBatch(conn, visits, { now = new Date() } = {}) {
   const guidanceByVisit = new Map();
-  const { homes, rejectedIds } = await resolveVisitHomesWithStatus(conn, visits);
+  const { homes, rejectedIds, retargetedIds } = await resolveVisitHomesWithStatus(conn, visits);
   const nbIds = [...new Set([...homes.values()].map((h) => h.neighborhoodId).filter(Boolean))];
   const { rootByNb, hoodByRoot, memberIds, rootByMember } = await loadCanonicalFamilies(conn, nbIds);
-  if (!hoodByRoot.size) return { guidanceByVisit, rejectedIds };
+  if (!hoodByRoot.size) return { guidanceByVisit, homes, rejectedIds, retargetedIds };
   const propIds = [...new Set([...homes.values()].map((h) => h.propertyId).filter(Boolean))];
-  const [gateRows, trackRows] = await Promise.all([
-    conn('community_gates').whereIn('neighborhood_id', memberIds).select('*'),
-    propIds.length ? conn('property_gate_tracks').whereIn('property_id', propIds).select('*') : [],
-  ]);
+  const gateRows = await conn('community_gates').whereIn('neighborhood_id', memberIds).select('*');
+  const trackRows = propIds.length ? await conn('property_gate_tracks').whereIn('property_id', propIds).select('*') : [];
   const gatesByRoot = groupGatesByRoot(gateRows, rootByMember);
   const trackByProp = new Map(trackRows.map((t) => [t.property_id, t]));
   const visitById = new Map((visits || []).map((v) => [v.id, v]));
@@ -304,32 +287,15 @@ async function gateGuidanceBatch(conn, visits, { now = new Date() } = {}) {
     });
     if (g) guidanceByVisit.set(visitId, g);
   }
-  return { guidanceByVisit, rejectedIds };
+  return { guidanceByVisit, homes, rejectedIds, retargetedIds };
 }
 
 const gateGuidanceForVisits = async (conn, visits, opts) => (await gateGuidanceBatch(conn, visits, opts)).guidanceByVisit;
 
-function redactGateObj(g, knownCodes) {
-  if (!g) return g;
-  const copy = { ...g, label: g.label ? redactFreeTextAccessCodes(g.label, knownCodes) : g.label };
-  if ('laneNote' in copy) copy.laneNote = copy.laneNote ? redactFreeTextAccessCodes(copy.laneNote, knownCodes) : copy.laneNote;
-  return copy;
-}
-
-function redactGateGuidanceText(guidance, knownCodes = null) {
-  if (!guidance) return guidance;
-  return {
-    ...guidance,
-    entryGate: redactGateObj(guidance.entryGate, knownCodes),
-    exitGate: redactGateObj(guidance.exitGate, knownCodes),
-    restrictedGates: (guidance.restrictedGates || []).map((g) => redactGateObj(g, knownCodes)),
-    blockedGates: (guidance.blockedGates || []).map((g) => redactGateObj(g, knownCodes)),
-  };
-}
-
-function sanitizeGateGuidanceForTech(guidance, req, visit, knownCodes = null) {
-  if (!guidance || !req || !isTechnicianRequest(req) || technicianMayReadVisitAccessCodes(req, visit)) return guidance;
-  return redactGateGuidanceText(guidance, knownCodes);
+function sanitizeGateGuidanceForTech(guidance, req, visit) {
+  if (!guidance || !req || !isTechnicianRequest(req)) return guidance;
+  // Omit free-text gate guidance outside the active visit access window so stored codes never leak.
+  return technicianMayReadVisitAccessCodes(req, visit) ? guidance : null;
 }
 
 function reconcileWaypoint(legacyPin, guidance) {
@@ -339,25 +305,45 @@ function reconcileWaypoint(legacyPin, guidance) {
   return (guidance.blockedGates || []).some((b) => haversineMeters(legacyPin.lat, legacyPin.lng, b.lat, b.lng) <= 75) ? null : legacyPin;
 }
 
+async function applyRetargetedLegacyPins(conn, pins, homes, retargetedIds) {
+  if (!retargetedIds.size) return;
+  const nbIds = [];
+  for (const id of retargetedIds) {
+    pins.delete(id);
+    const nb = homes.get(id)?.neighborhoodId;
+    if (nb) nbIds.push(nb);
+  }
+  if (!nbIds.length) return;
+  const rows = await conn('neighborhood_access')
+    .whereIn('neighborhood_id', [...new Set(nbIds)])
+    .whereIn('neighborhood_id', conn('neighborhoods').where({ active: true }).select('id'))
+    .whereNot('status', 'retired').whereNotNull('gate_lat').whereNotNull('gate_lng')
+    .select('neighborhood_id', 'gate_lat', 'gate_lng');
+  const byNb = new Map(rows.map((r) => [r.neighborhood_id, { lat: Number(r.gate_lat), lng: Number(r.gate_lng) }]));
+  for (const id of retargetedIds) {
+    const pin = byNb.get(homes.get(id)?.neighborhoodId);
+    if (pin) pins.set(id, pin);
+  }
+}
+
 async function safeGuidanceBatch(conn, visits, logger) {
   try { return await gateGuidanceBatch(conn, visits); } catch (err) {
     logger?.warn?.(`[admin-schedule] community gate guidance lookup failed (${err.code || err.name || 'error'})`);
-    return { guidanceByVisit: new Map(), rejectedIds: new Set() };
+    return { guidanceByVisit: new Map(), homes: new Map(), rejectedIds: new Set(), retargetedIds: new Set() };
   }
 }
 
 async function loadDayGateContext(conn, visits, logger) {
   const neighborhoodAccess = require('./neighborhood-access');
-  let neighborhoodGateByVisit = new Map();
-  let gateWaypointByVisit = new Map();
-  let gateActionVisits = new Set();
+  let neighborhoodGateByVisit = new Map(); let gateWaypointByVisit = new Map(); let gateActionVisits = new Set();
   try {
     neighborhoodGateByVisit = await neighborhoodAccess.neighborhoodGateEntriesForVisits(conn, visits);
     gateWaypointByVisit = await neighborhoodAccess.neighborhoodGateWaypointsForVisits(conn, visits);
     gateActionVisits = await neighborhoodAccess.gateActionVisitIds(conn, visits);
   } catch (err) { logger?.warn?.(`[admin-schedule] neighborhood gate lookup failed (${err.code || err.name || 'error'})`); }
-  const { guidanceByVisit: gateGuidanceByVisit, rejectedIds } = await safeGuidanceBatch(conn, visits, logger);
+  const { guidanceByVisit: gateGuidanceByVisit, homes, rejectedIds, retargetedIds } = await safeGuidanceBatch(conn, visits, logger);
   for (const id of rejectedIds) gateWaypointByVisit.delete(id);
+  await applyRetargetedLegacyPins(conn, gateWaypointByVisit, homes, retargetedIds);
   for (const [visitId, g] of gateGuidanceByVisit) {
     const nextPin = reconcileWaypoint(gateWaypointByVisit.get(visitId), g);
     if (nextPin) gateWaypointByVisit.set(visitId, nextPin);
@@ -371,29 +357,47 @@ async function attachWeekGateContext(conn, weekGateVisits, days, logger, req = n
   try { pins = await require('./neighborhood-access').neighborhoodGateWaypointsForVisits(conn, weekGateVisits); } catch (err) {
     logger?.warn?.(`[admin-schedule] week gate waypoint lookup failed (${err.code || err.name || 'error'})`);
   }
-  const { guidanceByVisit: guidance, rejectedIds } = await safeGuidanceBatch(conn, weekGateVisits, logger);
+  const { guidanceByVisit: guidance, homes, rejectedIds, retargetedIds } = await safeGuidanceBatch(conn, weekGateVisits, logger);
   for (const id of rejectedIds) pins.delete(id);
+  await applyRetargetedLegacyPins(conn, pins, homes, retargetedIds);
   const rawById = new Map((weekGateVisits || []).map((v) => [v.id, v]));
   for (const row of days.flatMap((d) => d.services)) {
     const g = guidance.get(row.id) || null;
-    if (g) row.gateGuidance = sanitizeGateGuidanceForTech(g, req, rawById.get(row.id));
+    const safeG = sanitizeGateGuidanceForTech(g, req, rawById.get(row.id));
+    if (safeG) row.gateGuidance = safeG;
     const pin = reconcileWaypoint(pins.get(row.id), g);
     if (pin) row.gateWaypoint = pin;
   }
 }
 
-function stampGateGuidance(rows, gateGuidanceByVisit, { req = null, rawVisits = [], knownCodesById = null } = {}) {
+async function recheckTechWeekGateGuidance(conn, req, weekGateVisits, days) {
+  if (!req || !isTechnicianRequest(req)) return;
+  const rawById = new Map((weekGateVisits || []).map((v) => [v.id, v]));
+  const candidates = [];
+  for (const row of days.flatMap((d) => d.services)) {
+    if (!row.gateGuidance) continue;
+    const visit = rawById.get(row.id);
+    if (visit) candidates.push({ visit, row, hadWindow: true, hadPrimary: false });
+    else delete row.gateGuidance;
+  }
+  if (!candidates.length) return;
+  await recheckTechFeedAccessRows(conn, req, candidates, (c, { lostWindow, lostAssignment }) => {
+    if (lostWindow || lostAssignment) delete c.row.gateGuidance;
+  });
+}
+
+function stampGateGuidance(rows, gateGuidanceByVisit, { req = null, rawVisits = [] } = {}) {
   const rawById = new Map(rawVisits.map((v) => [v.id, v]));
   for (const row of rows) {
-    const g = gateGuidanceByVisit.get(row.id);
-    if (g) row.gateGuidance = sanitizeGateGuidanceForTech(g, req, rawById.get(row.id), knownCodesById?.get(row.id) || null);
+    const safeG = sanitizeGateGuidanceForTech(gateGuidanceByVisit.get(row.id), req, rawById.get(row.id));
+    if (safeG) row.gateGuidance = safeG;
   }
 }
 
 module.exports = {
   GATE_STATUSES, ACCESS_KINDS, REPORT_OUTCOMES, REPORT_DIRECTIONS, DISPUTING_OUTCOMES,
   validCoordPair, haversineMeters, validateHoursRule, etClockFromVisit, isGateOpenAt, simplifyTrack,
-  serializeGate, selectVisitGateGuidance, redactGateGuidanceText, sanitizeGateGuidanceForTech,
-  reconcileWaypoint, resolveVisitHomes, loadCanonicalFamilies, groupGatesByRoot,
-  gateGuidanceForVisits, loadDayGateContext, attachWeekGateContext, stampGateGuidance,
+  serializeGate, selectVisitGateGuidance, sanitizeGateGuidanceForTech, reconcileWaypoint,
+  resolveVisitHomes, loadCanonicalFamilies, groupGatesByRoot, gateGuidanceForVisits,
+  loadDayGateContext, attachWeekGateContext, recheckTechWeekGateGuidance, stampGateGuidance,
 };

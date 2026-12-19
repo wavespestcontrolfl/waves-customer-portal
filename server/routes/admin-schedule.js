@@ -550,7 +550,7 @@ async function applyTechScheduleFeedRecheck(conn, req, candidates, { enriched, b
     if (lostWindow) {
       c.row.lastServiceNotes = redactFreeTextAccessCodes(c.row.lastServiceNotes, knownCodes);
       c.row.lastLineServiceNotes = redactFreeTextAccessCodes(c.row.lastLineServiceNotes, knownCodes);
-      if (c.row.gateGuidance) c.row.gateGuidance = require('../services/community-gates').redactGateGuidanceText(c.row.gateGuidance, knownCodes);
+      delete c.row.gateGuidance;
     }
   });
   if (droppedIds.size) {
@@ -8095,8 +8095,7 @@ router.get('/', async (req, res, next) => {
       return row;
     }));
     require('../services/visit-groups').visitSummariesForRows(enriched);
-    const knownCodesById = new Map(techRecheckCandidates.map((c) => [c.visit.id, c.knownCodes]));
-    require('../services/community-gates').stampGateGuidance(enriched, gateGuidanceByVisit, { req, rawVisits: services, knownCodesById });
+    require('../services/community-gates').stampGateGuidance(enriched, gateGuidanceByVisit, { req, rawVisits: services });
     const visitIds = [...new Set(enriched.map((service) => service.visitId).filter(Boolean))];
     const closeouts = visitIds.length
       ? await db('visit_completion_packets').whereIn('visit_id', visitIds).select('id', 'visit_id', 'status')
@@ -8775,6 +8774,7 @@ router.get('/week', async (req, res, next) => {
     // Coworker absences are the office's view; the caller's own stays.
     if (isTechnicianRequest(req)) for (const day of days) if (day.outTechIds) day.outTechIds = day.outTechIds.filter((id) => id === req.technicianId);
     await require('../services/scheduling/schedule-feed-reminders').attachWeekRemindersAndBlocks({ conn: db, days, req });
+    await require('../services/community-gates').recheckTechWeekGateGuidance(db, req, weekGateVisits, days);
     res.json({ startDate, days, visitCloseout: visitCloseoutEnabled, bookingHours: require('../services/scheduling/policy').schedulingPolicyForDisplay() });
   } catch (err) { next(err); }
 });

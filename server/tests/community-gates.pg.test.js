@@ -8,7 +8,7 @@ const postgres = SKIP ? describe.skip : describe;
 
 const { randomUUID } = require('node:crypto');
 const knex = require('knex');
-const { gateGuidanceForVisits, loadDayGateContext } = require('../services/community-gates');
+const { gateGuidanceForVisits, loadDayGateContext, recheckTechWeekGateGuidance } = require('../services/community-gates');
 
 jest.setTimeout(30000);
 
@@ -209,5 +209,44 @@ postgres('community gates postgres schema, guidance, and coverage', () => {
     const ctx2 = await loadDayGateContext(trx, [destMismatchRow]);
     expect(ctx2.gateWaypointByVisit.has(visitId)).toBe(false);
     expect(ctx2.gateGuidanceByVisit.has(visitId)).toBe(false);
+
+    // Stamp retargets visit from property A (with legacy pin) to property B (outside any neighborhood) -> A's legacy pin cleared
+    const homeBId = randomUUID();
+    await trx('customer_properties').insert({
+      id: homeBId, customer_id: customerId, label: 'Second Home', occupancy_type: 'owner_occupied', is_primary: false,
+      address_line1: '500 Open Street', city: 'Bradenton', zip: '34211', active: true, address_key: randomUUID(),
+      neighborhood_id: null, neighborhood_source: null,
+    });
+    const retargetedRow = {
+      id: visitId, customer_id: customerId, property_id: propertyId, status: 'confirmed',
+      service_address_line1: '500 Open Street', service_address_city: 'Bradenton', service_address_zip: '34211',
+      address_line1: '500 Open Street', city: 'Bradenton', zip: '34211',
+    };
+    const ctx3 = await loadDayGateContext(trx, [retargetedRow]);
+    expect(ctx3.gateWaypointByVisit.has(visitId)).toBe(false);
+
+    // Conflicting unit on destination still rejects while omitted unit on customer mirror stays compatible
+    await trx('customer_properties').where({ id: propertyId }).update({ address_line2: 'Unit 4' });
+    const sameBuildingNoUnit = {
+      id: visitId, customer_id: customerId, property_id: propertyId, status: 'confirmed',
+      address_line1: '200 Synthetic Blvd', address_line2: null, city: 'Bradenton', zip: '34211',
+    };
+    const ctx4 = await loadDayGateContext(trx, [sameBuildingNoUnit]);
+    expect(ctx4.gateWaypointByVisit.get(visitId)).toEqual({ lat: 27.451, lng: -82.411 });
+    const conflictingUnit = { ...sameBuildingNoUnit, address_line2: 'Unit 9' };
+    const ctx5 = await loadDayGateContext(trx, [conflictingUnit]);
+    expect(ctx5.gateWaypointByVisit.has(visitId)).toBe(false);
+  });
+
+  test('recheckTechWeekGateGuidance strips gateGuidance when visit is completed or reassigned before response', async () => {
+    const nbId = await seedCommunity('Synthetic Week Recheck');
+    const { customerId, propertyId, visitId } = await seedVisit({ neighborhoodId: nbId, scheduledDate: new Date().toISOString().slice(0, 10), status: 'confirmed' });
+    const row = { id: visitId, gateGuidance: { neighborhoodId: nbId, entryGate: { label: 'Main gate' } } };
+    const weekVisit = { id: visitId, customer_id: customerId, property_id: propertyId, technician_id: techId, status: 'confirmed', scheduled_date: new Date().toISOString().slice(0, 10) };
+    const techReq = { techRole: 'technician', technicianId: techId };
+    // Mark visit completed in DB right before response
+    await trx('scheduled_services').where({ id: visitId }).update({ status: 'completed' });
+    await recheckTechWeekGateGuidance(trx, techReq, [weekVisit], [{ services: [row] }]);
+    expect(row.gateGuidance).toBeUndefined();
   });
 });
