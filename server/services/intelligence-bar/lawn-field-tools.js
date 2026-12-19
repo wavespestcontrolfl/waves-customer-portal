@@ -13,11 +13,13 @@ const { etDateString } = require('../../utils/datetime-et');
 const { loadServiceRecordFacts, SERVICE_RECORD_COLUMNS } = require('./service-record-facts');
 const applicationLimits = require('../application-limits');
 const PropertyPrefsStore = require('../property-preferences-store');
+const { parseConfirmedFields, rainSensorConfirmedAfterMove, waterSourceConfirmedAfterMove } = require('../irrigation-schedule-confirmation');
 const { isVisitLiveForTechAccess, collectStoredAccessCodes, redactFreeTextAccessCodes } = require('../technician-visit-scope');
 const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('../service-report/visit-property-scope');
 const linkage = require('../estimate-property-linkage');
 
 const DEAD_STATUSES = ['cancelled', 'canceled', 'rescheduled', 'skipped', 'no_show'];
+const RECOGNIZED_COUNTY_ZONES = new Set(['sarasota', 'manatee', 'charlotte']);
 const HISTORY_LIMIT = 25;
 const HISTORY_PAGE_SIZE = 100;
 const HISTORY_MAX_SCAN = 2000;
@@ -44,7 +46,7 @@ function fertilizerBlackoutAdvisory(turf, addr, todayDate) {
   const location = { city: t.municipality || loc.city || null, zip: loc.zip || null };
   const jurisdictions = applicationLimits.getJurisdictions(location);
   const northPort = t.ordinance_zone === 'north_port' || jurisdictions.includes('north_port');
-  const countyKey = jurisdictions.find((j) => j !== 'north_port') || (t.ordinance_zone && t.ordinance_zone !== 'unknown' ? `${t.ordinance_zone}_county` : null);
+  const countyKey = jurisdictions.find((j) => j !== 'north_port') || (RECOGNIZED_COUNTY_ZONES.has(t.ordinance_zone) ? `${t.ordinance_zone}_county` : null);
   if (northPort) {
     return { active: applicationLimits.isInBlackout(todayDate, 'north_port', location), jurisdiction: 'City of North Port', window: 'April 1–September 30 (N+P turf blackout)' };
   }
@@ -61,15 +63,33 @@ function daysBetweenDates(earlierDate, todayStr) {
   return Number.isFinite(ms) ? Math.max(0, Math.round(ms / 86400000)) : null;
 }
 
+function applyMoveConfirmation(p, t) {
+  if (!p.irrigation_home_changed_at) return { p, t, moved: false };
+  const ok = new Set(parseConfirmedFields(p.irrigation_confirmed_fields));
+  return {
+    moved: true,
+    t: {},
+    p: {
+      irrigation_system: p.irrigation_system,
+      irrigation_run_minutes: ok.has('irrigation_run_minutes') ? p.irrigation_run_minutes : null,
+      watering_days: ok.has('watering_days') ? p.watering_days : [],
+      irrigation_system_type: ok.has('irrigation_system_type') ? p.irrigation_system_type : [],
+      irrigation_inches_per_week: ok.has('irrigation_inches_per_week') ? p.irrigation_inches_per_week : null,
+      rain_sensor: rainSensorConfirmedAfterMove(p) ? p.rain_sensor : null,
+      irrigation_water_source: waterSourceConfirmedAfterMove(p) ? p.irrigation_water_source : null,
+    },
+  };
+}
+
 function shapeIrrigationSnapshot(prefs, turf, { redactFreeText = false, knownCodes = null } = {}) {
   if (!prefs && !turf) return { has_irrigation_numbers: false, irrigation: null };
-  const p = prefs || {};
-  const t = turf || {};
+  const { p, t, moved } = applyMoveConfirmation(prefs || {}, turf || {});
   const safeText = (v) => (v && redactFreeText ? redactFreeTextAccessCodes(v, knownCodes) : orNull(v));
   const inches = p.irrigation_inches_per_week != null ? p.irrigation_inches_per_week : orNull(t.irrigation_inches_per_week);
   const noteHasDigits = typeof p.irrigation_schedule_notes === 'string' && /\d/.test(p.irrigation_schedule_notes);
   return {
     has_irrigation_numbers: Boolean(p.irrigation_run_minutes != null || inches != null || noteHasDigits),
+    ...(moved ? { irrigation_unconfirmed_after_move: true } : {}),
     irrigation: {
       system_on_file: orNull(p.irrigation_system),
       zones: orNull(p.irrigation_zones),
@@ -245,7 +265,7 @@ async function getLawnStopContext(input, { techId = null, technician = false, fo
   ]);
   const premisesUnverified = !premise.visitIsPrimary && !premise.targetScope.key;
   const facts = await loadServiceRecordFacts(records, { hideUnit: forTech ? isMlUnit : null });
-  const { has_irrigation_numbers, irrigation } = shapeIrrigationSnapshot(prefs, turf, { redactFreeText: Boolean(technician), knownCodes });
+  const irrigationSnap = shapeIrrigationSnapshot(prefs, turf, { redactFreeText: Boolean(technician), knownCodes });
   const productMatch = premisesUnverified && input.product_query
     ? { query: input.product_query, found: false, note: 'Multiple properties or unverified premises on this account. Pass service_id before checking chemical history.' }
     : findLastProductMatch(records, facts, input.product_query, todayStr);
@@ -256,8 +276,7 @@ async function getLawnStopContext(input, { techId = null, technician = false, fo
     customer_id: customer.id,
     ...(propertyId ? { property_id: propertyId } : {}),
     ...(premisesUnverified ? { property_scope_required: true, property_scope_note: 'Multiple properties or unverified premises on this account. Pass service_id to scope lawn, irrigation, and chemical history to a specific visit.' } : {}),
-    has_irrigation_numbers,
-    irrigation,
+    ...irrigationSnap,
     turf_profile: premise.visitIsPrimary ? shapeTurfSnapshot(turf, customer) : null,
     ...(premise.visitIsPrimary ? {} : { turf_profile_note: 'Primary-home turf profile withheld for secondary or unverified premises.' }),
     fertilizer_blackout: fertilizerBlackoutAdvisory(turf, blackoutLocation, todayDate),

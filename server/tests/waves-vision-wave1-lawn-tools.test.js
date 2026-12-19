@@ -183,6 +183,74 @@ describe('get_lawn_stop_context', () => {
     );
     expect(_test.fertilizerBlackoutAdvisory({}, { city: 'City of North Port' }, aprilDate).active).toBe(true);
     expect(_test.fertilizerBlackoutAdvisory({}, { city: 'Sarasota', zip: '34231' }, aprilDate).active).toBe(false);
+    // Unsupported ordinance_zone ("other") must remain in unknown state instead of fabricating other_county.
+    expect(_test.fertilizerBlackoutAdvisory({ ordinance_zone: 'other' }, {}, aprilDate)).toEqual(
+      expect.objectContaining({ active: null, jurisdiction: 'Unknown jurisdiction' }),
+    );
+  });
+
+  test('withholds unconfirmed former-home irrigation settings and turf fallback after a primary address move', async () => {
+    mockState.customer_turf_profiles[0].irrigation_inches_per_week = 1.25;
+    mockReadEffectivePreferences.mockResolvedValueOnce({
+      prefs: {
+        irrigation_system: true,
+        irrigation_home_changed_at: '2026-12-01T12:00:00.000Z',
+        irrigation_confirmed_fields: JSON.stringify(['irrigation_run_minutes']),
+        irrigation_zones: 6,
+        irrigation_run_minutes: 18,
+        watering_days: JSON.stringify(['Mon', 'Thu']),
+        irrigation_system_type: JSON.stringify(['spray']),
+        irrigation_inches_per_week: 1.0,
+        irrigation_schedule_notes: 'Zone 1: 15 min',
+        irrigation_water_source: 'well',
+        rain_sensor: true,
+      },
+      isSecondary: false,
+      inherited: false,
+      propertyId: PROP_A,
+    });
+    const partial = await getLawnStopContext(
+      { customer_id: CUST_ID },
+      {
+        techId: 't-1', technician: true, forTech: true,
+        resolveAuthorizedCustomer: async () => ({ id: CUST_ID, first_name: 'Pat', last_name: 'Sample', address_line1: '100 Oak St', city: 'Bradenton', zip: '34202' }),
+        isMlUnit: () => false,
+      },
+    );
+    expect(partial.irrigation_unconfirmed_after_move).toBe(true);
+    expect(partial.has_irrigation_numbers).toBe(true);
+    expect(partial.irrigation.run_minutes_per_zone).toBe(18);
+    expect(partial.irrigation.watering_days).toEqual([]);
+    expect(partial.irrigation.head_types).toEqual([]);
+    expect(partial.irrigation.inches_per_week).toBeNull();
+    expect(partial.irrigation.water_source).toBeNull();
+    expect(partial.irrigation.rain_sensor).toBeNull();
+    expect(partial.irrigation.schedule_notes).toBeNull();
+
+    // With zero confirmed fields after move, has_irrigation_numbers is false even when turf fallback exists.
+    mockReadEffectivePreferences.mockResolvedValueOnce({
+      prefs: {
+        irrigation_system: true,
+        irrigation_home_changed_at: '2026-12-01T12:00:00.000Z',
+        irrigation_confirmed_fields: JSON.stringify([]),
+        irrigation_run_minutes: 20,
+        irrigation_schedule_notes: 'Zone 1: 20 min',
+      },
+      isSecondary: false,
+      inherited: false,
+      propertyId: PROP_A,
+    });
+    const noneConfirmed = await getLawnStopContext(
+      { customer_id: CUST_ID },
+      {
+        techId: 't-1', technician: true, forTech: true,
+        resolveAuthorizedCustomer: async () => ({ id: CUST_ID, first_name: 'Pat', last_name: 'Sample', address_line1: '100 Oak St', city: 'Bradenton', zip: '34202' }),
+        isMlUnit: () => false,
+      },
+    );
+    expect(noneConfirmed.has_irrigation_numbers).toBe(false);
+    expect(noneConfirmed.irrigation.run_minutes_per_zone).toBeNull();
+    expect(noneConfirmed.irrigation.inches_per_week).toBeNull();
   });
 
   test('refuses revoked visit access for technicians', async () => {
