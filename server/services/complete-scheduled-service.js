@@ -3818,7 +3818,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       noPesticideApplied = false,
       reviewSuppression = null,
       incompleteReason = null,
-      products,
+      products: rawProducts, boraCare,
       equipmentSystemId,
       calibrationId,
       soilTemp,
@@ -3938,7 +3938,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // OPTIONAL. Undefined (the full form, every other caller) skips the check.
       // Re-checked under the visit row lock against the registry's active stations.
       stationRosterSeen,
-    } = completionInput.body;
+    } = completionInput.body; const products = require('./boracare-closeout').normalizeBoraCareSubmittedProducts(rawProducts, boraCare);
     // First review ask (owner 2026-10-26): a never-asked customer's ask turned off
     // WITHOUT an off reason ("Complaint on site"; "Already left a review" under GATE_REVIEW_ALREADY_REVIEWED) stays on. Only a tech's explicit requestReview:false on a real,
     // completed, loud, non-re-service visit is looked at; system closeouts, backdated, incomplete, concern and
@@ -8869,7 +8869,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           if (isBackfillCompletion) applyBackfillRecordTimingPolicy(recordTimingFields, effectiveTimeOnSite, svc);
           Object.assign(recordInsert, recordTimingFields);
           if (serviceRecordCols.conditions && conditionsAtApplication) recordInsert.conditions = serializeJsonb(conditionsAtApplication);
-          if (serviceRecordCols.service_data) recordInsert.service_data = serializeJsonb(serviceData);
+          if (serviceRecordCols.service_data) { require('./boracare-closeout').applyBoraCareCompletionFields({ serviceData, recordInsert, serviceRecordCols, rawBoraCare: boraCare, products, profile: completionProfile, serviceType: svc.service_type }); recordInsert.service_data = serializeJsonb(serviceData); }
           if (serviceRecordCols.advisory && useServiceReportV1) {
             // Pass the completed-action scopes so an interior treatment keeps
             // its re-entry window even when only exterior areas were chipped.

@@ -98,7 +98,7 @@ function lawnFastCompleteOffered(completionProfile) {
 const LIGHT_COMPLETION_FLOWS_OFF = Object.freeze({
   ...Object.fromEntries([
     'reserviceFastCompleteEnabled', 'treeShrubFastCompleteEnabled', 'lawnReserviceFastCompleteEnabled', 'lawnFastCompleteEnabled',
-    'fastCompleteRecapEnabled', 'fastCompleteReportEnabled', 'typedReportFlowEnabled', 'assessmentFastCompleteEnabled',
+    'fastCompleteRecapEnabled', 'fastCompleteReportEnabled', 'typedReportFlowEnabled', 'assessmentFastCompleteEnabled', 'boraCareFastCompleteEnabled',
   ].map((flag) => [flag, false])),
   areaAddOnRowsAttached: true,
 });
@@ -6490,6 +6490,7 @@ async function loadProjectCompletionContextByServiceId(services) {
       // service with its own typed findings (cockroach, German roach
       // knockdowns): /complete requires them and the report flow has none.
       fastCompleteReportEnabled: fastCompleteReportOffered(completionProfile),
+      boraCareFastCompleteEnabled: require('../services/boracare-closeout').isBoraCareFastCompleteProfile(completionProfile, service.service_type),
       // GATE_REPORT_AFTER_PAY (owner 2026-11-19, *report after pay*): a payment holds this visit open for its technician's report.
       // Dispatch's "Paid, report not sent" badge reads this flag alone. Not the row's newest bill: a bill the office adds after the
       // payment must not hide the report still owed (pre-push audit round 6). Not the visit's profile: the hold is recorded only
@@ -7995,7 +7996,7 @@ router.get('/', async (req, res, next) => {
         noteBoxPhotosEnabled: projectCompletionContext.noteBoxPhotosEnabled === true,
         laneVoiceFillEnabled: projectCompletionContext.laneVoiceFillEnabled === true,
         typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
-        typedReportFlowEnabled: projectCompletionContext.typedReportFlowEnabled === true,
+        typedReportFlowEnabled: projectCompletionContext.typedReportFlowEnabled === true, boraCareFastCompleteEnabled: projectCompletionContext.boraCareFastCompleteEnabled === true,
         // GATE_STATION_FAST_COMPLETE — see loadProjectCompletionContextByServiceId.
         stationFastCompleteEnabled: projectCompletionContext.stationFastCompleteEnabled === true,
         // A resolver OUTAGE must reach the client's omit-the-field guard
@@ -8659,7 +8660,7 @@ router.get('/week', async (req, res, next) => {
           noteBoxPhotosEnabled: projectCompletionContext.noteBoxPhotosEnabled === true,
           laneVoiceFillEnabled: projectCompletionContext.laneVoiceFillEnabled === true,
           typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
-          typedReportFlowEnabled: projectCompletionContext.typedReportFlowEnabled === true,
+          typedReportFlowEnabled: projectCompletionContext.typedReportFlowEnabled === true, boraCareFastCompleteEnabled: projectCompletionContext.boraCareFastCompleteEnabled === true,
           stationFastCompleteEnabled: projectCompletionContext.stationFastCompleteEnabled === true,
           // Resolver-outage marker — same contract as the day view (r34 P2).
           completionProfileLookupFailed: projectCompletionContext.completionProfileLookupFailed === true,

@@ -5,6 +5,7 @@ const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryP
 const { resolveCatalogProductForName } = require('./completion-product-defaults');
 const { fetchStarterFootprint } = require('./exclusion-starter-footprint');
 const { cropBounds, buildMetricFrame } = require('./roof-imagery-geometry');
+const { buildBoraCareDosageHints } = require('./boracare-closeout');
 
 const FOOTPRINT_LOOKUP_TIMEOUT_MS = 2500;
 const SARASOTA_CITIES_RE = /\b(sarasota|venice|osprey|nokomis|north\s*port|siesta\s*key|englewood|longboat\s*key)\b/i;
@@ -108,15 +109,18 @@ async function loadScopedEstimateDims(db, svc, scope) {
   }
   const sorted = list.sort((a, b) => (a.status === 'accepted' ? 0 : 1) - (b.status === 'accepted' ? 0 : 1));
   const merged = {};
+  const scopedRows = [];
   for (const row of sorted) {
     const matchesLinked = svc.source_estimate_id && String(row.id) === String(svc.source_estimate_id) && (!scope || !row.address || strictSameScope(scope, row.address));
     if (!matchesLinked && !strictSameScope(scope, row.address)) continue;
+    scopedRows.push(row);
     const dims = dimsFromEstimateData(row.estimate_data);
     if (!dims) continue;
     for (const k of ['homeSqFt', 'linearFtPerimeter', 'lotSqFt', 'footprintSqFt', 'lawnSqFt', 'mosquitoSqFt', 'propertyType']) {
       if (merged[k] == null && dims[k] != null) merged[k] = dims[k];
     }
   }
+  merged._scopedEstimateRows = scopedRows;
   return merged;
 }
 
@@ -140,8 +144,9 @@ function dimsFromCachedRow(cached) {
   const homeSqFt = firstPos(overrides.squareFootage?.value, safe.homeSqFt, safe.livingAreaSqFt);
   const lotSqFt = firstPos(overrides.lotSize?.value, safe.lotSqFt, safe.lotSizeSqFt);
   const footprintSqFt = firstPos(safe.footprintSqFt, safe.footprint);
-  if (homeSqFt || lotSqFt || footprintSqFt) {
-    return { homeSqFt, lotSqFt, footprintSqFt, unsafeAggregate };
+  const estimatedAtticSqFt = firstPos(safe.estimatedAtticSqFt, safe.atticSqFt);
+  if (homeSqFt || lotSqFt || footprintSqFt || estimatedAtticSqFt) {
+    return { homeSqFt, lotSqFt, footprintSqFt, estimatedAtticSqFt, unsafeAggregate };
   }
   return unsafeAggregate ? { unsafeAggregate: true } : null;
 }
@@ -155,7 +160,12 @@ async function loadLookupDims(address, deps) {
     if (!autofillLive) {
       const snap = parseJson(cached?.enriched_snapshot);
       if (!snap || snap.unassessedVacantParcel) return {};
-      return { homeSqFt: firstPos(snap.homeSqFt, snap.livingAreaSqFt), lotSqFt: firstPos(snap.lotSqFt, snap.lotSizeSqFt), footprintSqFt: firstPos(snap.footprintSqFt, snap.footprint) };
+      return {
+        homeSqFt: firstPos(snap.homeSqFt, snap.livingAreaSqFt),
+        lotSqFt: firstPos(snap.lotSqFt, snap.lotSizeSqFt),
+        footprintSqFt: firstPos(snap.footprintSqFt, snap.footprint),
+        estimatedAtticSqFt: firstPos(snap.estimatedAtticSqFt, snap.atticSqFt),
+      };
     }
     const fromCache = dimsFromCachedRow(cached);
     if (fromCache) return fromCache;
@@ -296,7 +306,12 @@ function resolveHomeSqftSource(estimateDims, lookupDims, footprintDims) {
   return footprintDims?.footprintSqft ? 'footprint' : null;
 }
 
-function buildDosageHints({ areas, estimateDims, lookupDims, footprintDims = {}, turf, property, customer, isPrimary, profile, catalog }) {
+function boraCareDosageSpread(args) {
+  const boraCare = buildBoraCareDosageHints(args);
+  return boraCare ? { boraCare } : {};
+}
+
+function buildDosageHints({ areas, estimateDims, lookupDims, footprintDims = {}, turf, property, customer, isPrimary, profile, catalog, svc = null }) {
   const homeSqft = firstPos(estimateDims.homeSqFt, lookupDims.homeSqFt, footprintDims.footprintSqft);
   const { mosquitoAreaSqft, mosquitoAreaEstimated } = resolveMosquitoArea({
     areas, estimateDims, lookupDims, property, customer, isPrimary,
@@ -315,6 +330,7 @@ function buildDosageHints({ areas, estimateDims, lookupDims, footprintDims = {},
     lawnSqftEstimated: !exactLawn && Boolean(estimateDims.lawnSqFt),
     propertyType,
     stationBait: resolveStationBait({ profile, propertyType, catalog }),
+    ...boraCareDosageSpread({ profile, svc, scopedEstimateRows: estimateDims._scopedEstimateRows, lookupDims }),
   };
 }
 
@@ -337,7 +353,7 @@ async function loadCloseoutDosageHints(db, svc, { profile = null, catalog = [], 
       isPrimary ? db('customer_turf_profiles').where({ customer_id: customer.id, active: true }).first('lawn_sqft').catch(() => null) : Promise.resolve(null),
     ]);
     const footprintDims = await loadFootprintDims({ svc, property, customer, isPrimary, estimateDims, lookupDims, deps });
-    return buildDosageHints({ areas, estimateDims, lookupDims, footprintDims, turf, property, customer, isPrimary, profile, catalog });
+    return buildDosageHints({ areas, estimateDims, lookupDims, footprintDims, turf, property, customer, isPrimary, profile, catalog, svc });
   } catch { return null; }
 }
 
