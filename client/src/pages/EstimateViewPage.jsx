@@ -86,6 +86,7 @@ import { estimateCard, estimateInnerBox } from '../components/estimate/cardStyle
 import MistingLayoutCard from '../components/estimate/MistingLayoutCard';
 import RoofPointsCard, { hasRoofPoints } from '../components/estimate/RoofPointsCard';
 import ExclusionWorkDiagram, { hasExclusionStudio } from '../components/estimate/ExclusionWorkDiagram';
+import WalkthroughPhotosStrip, { walkthroughPageState } from '../components/estimate/WalkthroughPhotosStrip';
 import FieldFindingPhotoCard, { hasFieldFindingPhoto } from '../components/estimate/FieldFindingPhotoCard';
 import TerminalStateCard from '../components/estimate/TerminalStateCard';
 import ProposalDetailCard from '../components/estimate/ProposalDetailCard';
@@ -6015,7 +6016,7 @@ export function ServiceSection({
   // Lawn program calendar under the lawn price card — the payload's
   // lawnCalendar block ({ programs: { [frequencyKey]: { visitsPerYear } } },
   // gate on) when the plan is recurring, else null.
-  lawnCalendar = null,
+  lawnCalendar = null, walkthroughPhotos,
 }) {
   // The estimate's scope governs lines that cover the whole estimate, such
   // as the approve CTA below (its approval covers every service, one-time
@@ -6334,7 +6335,7 @@ export function ServiceSection({
             box — multi-service plans no longer detach it into a separate card
             (owner 2026-07-10). Termite renders its install ABOVE the price
             (lead variant above); everything else trails the price block. */}
-        {sectionSlug === 'termite_bait' ? null : <SectionOneTimeBlock contribution={oneTimeEmbed} guaranteeScope={sectionGuaranteeScope} />}
+        {sectionSlug === 'termite_bait' ? null : <SectionOneTimeBlock contribution={oneTimeEmbed} guaranteeScope={sectionGuaranteeScope} />}<WalkthroughPhotosStrip items={walkthroughPhotos} variant="card" />
 
         {serviceDetailsRequest ? (
           <ServiceDetailsRequestRow
@@ -10278,6 +10279,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const whatYouPay = invoiceOnlyAccept || serviceMode !== 'recurring' || paymentPreference === 'prepay_annual' || firstBillCreditApplies
     ? null
     : whatYouPayForSelection(data?.whatYouPay, { frequency: selectedFrequency, serviceCadences });
+  const walkthroughState = walkthroughPageState(data, services, serviceMode, intelligenceDisplay);
 
   // Service/price cards — shared by the live configurator (below) and the
   // read-only recap on an accepted estimate, so reopening an accepted link
@@ -10377,7 +10379,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 bondBusy={bondBusy}
                 onToggleInteriorService={onToggleInteriorService}
                 interiorBusy={interiorBusy}
-                lawnCalendar={serviceMode === 'recurring' ? data?.lawnCalendar || null : null}
+                lawnCalendar={serviceMode === 'recurring' ? data?.lawnCalendar || null : null} walkthroughPhotos={walkthroughState.bySectionKey[section.key]}
                 onMeasurementChallenge={data?.measurementReviewEnabled && !readOnlyPreview
                   ? (basis) => setMeasurementReviewBasis(basis || {})
                   : null}
@@ -11005,7 +11007,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
         <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
-        {renderQuoteDetailCards(true)}
+        {renderQuoteDetailCards(true)}<WalkthroughPhotosStrip items={walkthroughState.generalItems} variant="standalone" />
         {aiPanelBlock}
         <ReviewBeforeBookingCard reason={cta?.reviewReason} />
         <AppShowcaseCard />
@@ -11398,7 +11400,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   );
   const treatTodayView = treatToday.viewFlags(canShowFirstVisitSlotPicker, selectedSlotId);
   const bookingContent = (
-    <div id={BOOKING_SECTION_ID} style={{ scrollMarginTop: 76 }}>
+    <div id={BOOKING_SECTION_ID} style={{ scrollMarginTop: 76 }}><WalkthroughPhotosStrip items={walkthroughState.generalItems} variant="standalone" />
             <ConsumerNoticeSign token={token} consumerNotice={cta?.consumerNotice} onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)} />
             {canShowSlotPicker && pickTimePrompt > 0 && !treatTodayView.hasPick ? <SlotIssueBanner key={pickTimePrompt} kind="pick_time" /> : null}
             <OnsiteTreatTodayCard offer={treatTodayView.cardOffer} selected={Boolean(treatToday.selectedId)} disabled={ctaPhase === 'submitting'} onSelectToday={treatToday.selectToday} onPickOtherDay={treatToday.pickOtherDay} />
@@ -11736,8 +11738,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               aiPanelBlock spot above and the shared tail below. */}
           {glassContent ? (
             <>
-              <WaveGuardIntelligenceCard
-                intelligence={intelligenceDisplay}
+              <WaveGuardIntelligenceCard intelligence={walkthroughState.effectiveIntelligence}
                 address={estimate.address}
                 copy={copy}
                 showYourWork={data.showYourWork || null}

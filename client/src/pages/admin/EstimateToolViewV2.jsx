@@ -82,6 +82,7 @@ import { MISTING_FORM_DEFAULTS, NO_MISTING, defaultMistingLabel, mistingOption, 
 import MistingLayoutDesigner from "../../components/admin/MistingLayoutDesigner";
 import RoofReadPanel, { roofSpotFrom, roofAddressDoubtful } from "../../components/admin/RoofReadPanel";
 import ExclusionStudioLauncher, { applyStudioPricingToForm, isStudioSaveCurrent, markStudioDraftsSynced, normalizeStudioState, studioSaveField } from "../../components/admin/exclusion-studio/ExclusionStudioLauncher";
+import EstimateWalkthroughPhotosPanel from "../../components/admin/EstimateWalkthroughPhotosPanel";
 import FieldFindingPreviewCard, { useFieldFindingPreview } from "../../components/admin/FieldFindingPreviewCard";
 
 // The estimate a roof read belongs to: a draft saved this session, or a reopened estimate only while the form
@@ -10069,7 +10070,7 @@ export default function EstimateToolViewV2({
                 . The saved/billed price is the server value.
               </div>
             )}
-            </section>
+            <EstimateWalkthroughPhotosPanel savedId={savedId} editMode={editMode} savedViewUrl={savedViewUrl} /></section>
           </div>
           {/* Saved/working price summary and optional internal diagnostics. */}
           <aside className="min-w-0 lg:sticky lg:top-6 self-start">
