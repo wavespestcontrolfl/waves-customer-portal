@@ -7,14 +7,18 @@
 // - Live policy sentence table computed on every call from sms-company-facts.livePaymentPolicyLines()
 
 const ZELLE_WORD_RE = /\bzelle\b/i;
-const CONTACT_RESIDUAL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]?\d{3}[-.\s]?\d{4}/i;
-const EXISTING_INVOICE_REF_RE = /\b(?:my|our|the|this|that|current|open|last|latest|recent|today'?s|unpaid|outstanding)\s+(?:open\s+|unpaid\s+|current\s+|last\s+|recent\s+)?(?:invoice|bill|balance|charge|statement)\b/i;
+// Any residual digit or email symbol disqualifies policy stripping (catches spaced/obfuscated
+// phone numbers like "941. 555. 0199", account numbers, dollar figures, and email contacts).
+const CONTACT_RESIDUAL_RE = /\d|@/;
+const EXISTING_INVOICE_REF_RE = /\b(?:invoices?|bills?|balances?|statements?)\b/i;
 
 const PERCENT_NUMBER_WORD_SRC = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|half|quarter)(?:\\s+(?:point\\s+(?:zero|one|two|three|four|five|six|seven|eight|nine)|and\\s+a\\s+half))?';
 const PERCENT_AMOUNT_SRC = `(?:\\d+(?:\\.\\d+)?\\s*(?:%|percent\\b)|${PERCENT_NUMBER_WORD_SRC}\\s+percent\\b)`;
 const BARE_PERCENT_RE = new RegExp(`\\b${PERCENT_AMOUNT_SRC}`, 'i');
+const CARD_TYPE_SRC = '(?:credit|debit|prepaid)\\s+cards?';
+const CARD_FEE_MODIFIER_SRC = '(?:fees?|charges?|surcharg\\w*|cost(?:s|ing)?|free|extra|added|additional|fee[-\\s]?free)';
 const CARD_FEE_CLAIM_RE = new RegExp(
-  `\\bsurcharg\\w*|\\b${PERCENT_AMOUNT_SRC}[^.?!]{0,45}\\b(?:fee|fees|card|cards|credit|debit|charge|charges|processing|convenience|transaction|add|added|extra)\\b|\\b(?:card|cards|credit|debit|processing|convenience|transaction)\\b[^.?!]{0,45}\\b${PERCENT_AMOUNT_SRC}|\\b(?:credit|debit|prepaid)\\s+cards?\\b[^.?!]{0,30}\\b(?:are\\s+free|is\\s+free|no\\s+(?:extra\\s+|added\\s+)?fees?|fee[-\\s]?free|cost(?:s)?\\s+(?:extra|more)|(?:extra|added|additional)\\s+(?:fee|fees|charge|charges)|charge(?:s|d)?\\s+extra)\\b|\\b(?:no\\s+(?:extra\\s+|added\\s+)?fees?|fee[-\\s]?free|(?:extra|added|additional)\\s+(?:fee|fees|charge|charges))\\b[^.?!]{0,30}\\b(?:credit|debit|prepaid)\\s+cards?\\b`,
+  `\\bsurcharg\\w*|\\b${PERCENT_AMOUNT_SRC}[^.?!]{0,45}\\b(?:fee|fees|card|cards|credit|debit|charge|charges|processing|convenience|transaction|add|added|extra)\\b|\\b(?:card|cards|credit|debit|processing|convenience|transaction)\\b[^.?!]{0,45}\\b${PERCENT_AMOUNT_SRC}|\\b${CARD_TYPE_SRC}\\b[^.?!]{0,45}\\b${CARD_FEE_MODIFIER_SRC}\\b|\\b${CARD_FEE_MODIFIER_SRC}\\b[^.?!]{0,45}\\b${CARD_TYPE_SRC}\\b`,
   'i',
 );
 

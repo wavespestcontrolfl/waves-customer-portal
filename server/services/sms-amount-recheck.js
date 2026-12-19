@@ -497,8 +497,8 @@ async function ownedAmountsStale({ customerId, text, dbh }) {
   }
 }
 
-function stripPolicyForNonStrict(text, inboundMessage, humanEditedBody) {
-  return humanEditedBody === true
+function stripPolicyForNonStrict(text, inboundMessage, humanEditedBody, autoSend = false) {
+  return (humanEditedBody === true || autoSend === true)
     ? text
     : require('./payment-status-contract').withoutCompanyPolicyCopies(text, inboundMessage);
 }
@@ -525,6 +525,8 @@ async function outgoingAmountsStale({
   paymentStatusSnapshot = null,
   // Owner ruling 2026-10-01: the body is a STAFF EDIT of the AI draft (callers compare it with the stored draft; auto-send never sets this).
   humanEditedBody = false,
+  // Autonomous sends never inherit the human-reviewed general-policy stripping exemption.
+  autoSend = false,
   // The inbound sms_log row the decision answers (agent_decisions.sms_log_id): a copied PHOTO CHECK sentence is bound to its reading.
   inboundSmsLogId,
 } = {}) {
@@ -532,14 +534,14 @@ async function outgoingAmountsStale({
   if (verified.stale) return verified;
   const text = verified.rest;
   if (strictForVersion(promptVersion) && humanEditedBody !== true) {
-    const verdict = await paymentStatusVerdict({ customerId, body: text, snapshot: paymentStatusSnapshot, inboundMessage, dbh });
+    const verdict = await paymentStatusVerdict({ customerId, body: text, snapshot: paymentStatusSnapshot, inboundMessage, dbh, autoSend });
     return verdict.reason ? { stale: true, reason: verdict.reason } : { stale: false, ...(verdict.zelle ? { zelle: verdict.zelle } : {}) };
   }
   // Codex round-77 P1: an UNEDITED pre-v12 AI draft that says anything about Zelle without a contact ("Yes, Zelle is available", "We don't
   // take Zelle") cannot be re-checked against today's configuration or invoice (v11 never had Zelle facts) - held, never sent. Only a
-  // staff member's own wording carries the staff exemption — or a verbatim general live payment policy copy (Card #3, verified live).
+  // staff member's own wording carries the staff exemption — or a verbatim general live payment policy copy (Card #3, human-reviewed only).
   // (an AI draft = a prompt version on the decision; a hand-typed body with none is the staff member's own wording)
-  const textForNonStrict = stripPolicyForNonStrict(text, inboundMessage, humanEditedBody);
+  const textForNonStrict = stripPolicyForNonStrict(text, inboundMessage, humanEditedBody, autoSend);
   const policyUnverifiable = unverifiableNonStrictPolicyReason(textForNonStrict, { promptVersion, humanEditedBody, inboundMessage });
   if (policyUnverifiable) return { stale: true, reason: policyUnverifiable };
   const retained = await retainedStaffFactStale({ customerId, text: textForNonStrict, snapshot: paymentStatusSnapshot, dbh });

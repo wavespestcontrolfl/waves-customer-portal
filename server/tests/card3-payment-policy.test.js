@@ -396,19 +396,34 @@ describe('strict SMS send-time verification (payment-status-contract + sms-amoun
       inboundText: 'Is there an additional fee for ants?',
     }).ok).toBe(true);
 
-    // P0: Exact Zelle policy followed by an unrelated phone/email MUST fail Agent Review & keep provider boundary armed
-    const poisonedZelleBody = `${zelleBody} Send it to 941-555-0199.`;
-    const poisonedLeadDecision = {
-      id: 'dec-lead-poisoned',
-      customer_id: null,
-      prompt_version: 'sms_rich_lead_draft_v1',
-      suggested_message: poisonedZelleBody,
-      inbound_message: 'Can I pay by Zelle instead of my card on file?',
-      input_snapshot: { sms: { body: 'Can I pay by Zelle instead of my card on file?' } },
-    };
-    expect(await agentDecisionSendBlockReason({ decision: poisonedLeadDecision, outgoingBody: poisonedZelleBody }))
-      .toContain('amount_recheck_no_customer');
-    expect(amountsProviderPreSendCheck({ decision: poisonedLeadDecision, getBody: () => poisonedZelleBody })).toBeDefined();
+    // P0: Exact Zelle policy followed by ANY residual digits/phone/email (even spaced "941. 555. 0199")
+    // MUST fail Agent Review & keep provider boundary armed
+    for (const poisonedZelleBody of [
+      `${zelleBody} Send it to 941-555-0199.`,
+      `${zelleBody} 941. 555. 0199`,
+    ]) {
+      const poisonedLeadDecision = {
+        id: 'dec-lead-poisoned',
+        customer_id: null,
+        prompt_version: 'sms_rich_lead_draft_v1',
+        suggested_message: poisonedZelleBody,
+        inbound_message: 'Can I pay by Zelle instead of my card on file?',
+        input_snapshot: { sms: { body: 'Can I pay by Zelle instead of my card on file?' } },
+      };
+      expect(await agentDecisionSendBlockReason({ decision: poisonedLeadDecision, outgoingBody: poisonedZelleBody }))
+        .toContain('amount_recheck_no_customer');
+      expect(amountsProviderPreSendCheck({ decision: poisonedLeadDecision, getBody: () => poisonedZelleBody })).toBeDefined();
+    }
+
+    // P1: Pre-v12 autonomous send (autoSend: true) must NOT inherit the human-reviewed policy exemption
+    expect(await outgoingAmountsStale({
+      customerId: 'cust-1',
+      body: zelleBody,
+      promptVersion: 'house_voice_v11_legacy',
+      inboundMessage: 'Can I pay by Zelle instead of my card on file?',
+      humanEditedBody: false,
+      autoSend: true,
+    })).toEqual({ stale: true, reason: 'zelle_claim_unverifiable' });
 
     // P1: Non-v12 (rich-lead) drafts claiming bogus card fees fail on BOTH immediate and scheduled send paths
     const badRichFee = 'Credit cards have a 5% fee.';
@@ -430,11 +445,13 @@ describe('strict SMS send-time verification (payment-status-contract + sms-amoun
     expect(await agentDecisionSendBlockReason({ decision: badRichDecision, outgoingBody: badRichFee }))
       .toContain('card_fee_claim_unverifiable');
 
-    // P1: Existing-invoice Zelle questions without invoice numbers MUST NOT accept general Zelle policy
+    // P1: Existing-invoice Zelle questions (singular, plural, or indirect like "I just got an invoice.")
+    // MUST NOT accept general Zelle policy
     for (const existingBillQ of [
       'Can I pay my open invoice by Zelle instead of my card?',
       'Can I use Zelle for my current bill?',
-      'How do I pay my unpaid invoice?',
+      'How do I pay my unpaid invoices?',
+      'I just got an invoice. Can I pay by Zelle?',
     ]) {
       expect(paymentStatus.checkPaymentStatusReply({
         reply: zelleBody,
@@ -448,8 +465,14 @@ describe('strict SMS send-time verification (payment-status-contract + sms-amoun
       }).ok).toBe(false);
     }
 
-    // P1: Percentage-free bogus card-fee assertions ("Credit cards are free.", "Debit cards cost extra.") fail closed
-    for (const noPctBad of ['Credit cards are free.', 'Debit cards cost extra.', 'No fee for credit cards.']) {
+    // P1: Percentage-free bogus card-fee assertions fail closed regardless of inbound wording
+    for (const noPctBad of [
+      'Credit cards are free.',
+      'Debit cards cost extra.',
+      'No fee for credit cards.',
+      'We do not add a fee for credit cards.',
+      'Debit cards have a fee.',
+    ]) {
       expect(paymentStatus.checkPaymentStatusReply({
         reply: noPctBad,
         sentences: [],
