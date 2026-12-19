@@ -28,6 +28,7 @@ import { confirmCardHoldFeeChoice } from '../../lib/cardHoldCancel';
 import CancelFeeNotice from './CancelFeeNotice';
 import SkipVisitOption from './SkipVisitOption';
 import VisitHoldControls, { OnHoldChip } from './VisitHoldControls';
+import { ScheduleAppointmentNoteField, useSyncedAppointmentNote } from './ScheduleAppointmentNoteField';
 import { OnSiteContactSection } from './OnSiteContactRow';
 import MobileCustomerDetailSheet from './MobileCustomerDetailSheet';
 import RainOutSheet from './RainOutSheet';
@@ -225,10 +226,9 @@ export default function MobileAppointmentDetailSheet({
   // The phone stop menu's Cancel row (owner 2026-12-03): open on this visit's cancel panel; a person still confirms.
   openCancelPanel,
 }) {
-  const [note, setNote] = useState(service?.notes || '');
+  const { note, setNote, noteSavedAt, setNoteSavedAt, noteDirty } = useSyncedAppointmentNote(service);
   const [showOutcome, setShowOutcome] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
-  const [noteSavedAt, setNoteSavedAt] = useState(null);
   const [actionBusy, setActionBusy] = useState('');
   // Cancel confirm panel — replaces the old window.confirm so the operator
   // always chooses whether the customer gets the cancellation text.
@@ -559,7 +559,6 @@ export default function MobileAppointmentDetailSheet({
     ? 'Continue project'
     : 'Complete project';
 
-  const noteDirty = (service?.notes || '') !== note;
   const isLawn = /lawn|turf/.test(String(service?.serviceType || '').toLowerCase());
   const canCompleteService = ['en_route', 'on_site', 'pending', 'confirmed', 'rescheduled'].includes(
     String(service?.status || '').toLowerCase(),
@@ -1098,13 +1097,15 @@ export default function MobileAppointmentDetailSheet({
           <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
             Appointment note
           </div>
-          <textarea
+          <ScheduleAppointmentNoteField
             aria-label="Appointment note"
             value={note}
-            onChange={(e) => setNote(e.target.value)}
+            service={service}
+            onChange={setNote}
             rows={4}
-            className="w-full bg-white border-hairline border-zinc-300 rounded-sm px-3 py-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900"
+            className="w-full bg-white border-hairline border-zinc-300 rounded-sm px-3 py-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900 disabled:opacity-60"
             style={{ fontSize: 16, resize: 'vertical', minHeight: 96, fontFamily: 'inherit' }}
+            hintStyle={{ fontSize: 13 }}
           />
           <div className="flex items-center justify-between mt-2">
             <span className="text-ink-tertiary" style={{ fontSize: 14 }}>

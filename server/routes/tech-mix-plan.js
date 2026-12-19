@@ -12,6 +12,7 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const mixPlan = require('../services/tech-mix-plan');
+const { calculateProductMix } = require('../services/product-use-rates');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
@@ -57,25 +58,50 @@ router.get('/sds-index', async (_req, res, next) => {
   }
 });
 
+const PURE_CALCULATORS = {
+  top_off: mixPlan.calculatePartialTopOff,
+  spreader: mixPlan.calculateLawnSpreader,
+  palm_canopy: mixPlan.calculatePalmCanopy,
+  bed_granular: mixPlan.calculateBedGranular,
+  soil_drench: mixPlan.calculateSoilDrench,
+  sprayer_check: (p) => mixPlan.checkSprayerCompatibility(p.rigId, p.products),
+};
+
+async function resolveCatalogProduct(params, req) {
+  if (!params.productId && !params.productName) return null;
+  const q = db('products_catalog').where({ active: true });
+  const row = await (params.productId
+    ? q.where({ id: params.productId }).first()
+    : q.whereRaw('LOWER(name) = LOWER(?)', [String(params.productName).trim()]).first());
+  const isAdmin = String(req?.techRole || '').toLowerCase() === 'admin';
+  if (row?.tech_selectable === false && !isAdmin) return null;
+  return row;
+}
+
 // POST /api/tech/mix-plan/calculate
-router.post('/calculate', (req, res) => {
-  const { kind, ...params } = req.body || {};
-  const handlers = {
-    top_off: mixPlan.calculatePartialTopOff,
-    spreader: mixPlan.calculateLawnSpreader,
-    palm_canopy: mixPlan.calculatePalmCanopy,
-    bed_granular: mixPlan.calculateBedGranular,
-    soil_drench: mixPlan.calculateSoilDrench,
-    sprayer_check: (p) => mixPlan.checkSprayerCompatibility(p.rigId, p.products),
-  };
-  const key = typeof kind === 'string' ? kind.trim() : '';
-  const fn = Object.hasOwn(handlers, key) ? handlers[key] : null;
-  if (!fn) {
-    return res.status(400).json({ error: 'Unknown calculator kind' });
+router.post('/calculate', async (req, res, next) => {
+  try {
+    const { kind, ...params } = req.body || {};
+    const key = typeof kind === 'string' ? kind.trim() : '';
+    if (key === 'product_mix') {
+      if (!params.productId && !params.productName) {
+        return res.status(400).json({ error: 'Provide productId or productName' });
+      }
+      const product = await resolveCatalogProduct(params, req);
+      if (!product) {
+        return res.status(404).json({ error: 'Product not found in active catalog' });
+      }
+      const { product: _ignored, ...calcParams } = params;
+      const result = calculateProductMix({ ...calcParams, product });
+      return result.error ? res.status(400).json(result) : res.json({ kind: key, result });
+    }
+    const fn = Object.hasOwn(PURE_CALCULATORS, key) ? PURE_CALCULATORS[key] : null;
+    if (!fn) return res.status(400).json({ error: 'Unknown calculator kind' });
+    const result = fn(params);
+    return result.error ? res.status(400).json(result) : res.json({ kind: key, result });
+  } catch (err) {
+    return sendSanitizedError(res, next, err, 'calculate');
   }
-  const result = fn(params);
-  if (result.error) return res.status(400).json(result);
-  return res.json({ kind: key, result });
 });
 
 module.exports = router;

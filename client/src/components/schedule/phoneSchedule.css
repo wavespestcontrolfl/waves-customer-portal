@@ -53,6 +53,26 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.phone-drive-line {
+  padding: 6px 14px;
+  line-height: 1.35;
+  border-bottom: 1px solid var(--border-subtle, #e4e4e7);
+}
+.phone-drive-line:not([data-drive-late="true"]) {
+  background: var(--surface-page, #fafafa);
+}
+[data-compact-day="true"] .phone-drive-line {
+  border-bottom: 0;
+}
+[data-compact-day="true"] .phone-drive-line:not([data-drive-late="true"]) {
+  background: transparent;
+  padding: 2px 12px;
+}
+[data-compact-day="true"] .phone-drive-line[data-drive-late="true"] {
+  border-radius: 10px;
+  padding: 6px 12px;
+  margin-block: 4px;
+}
 [data-compact-day="true"] { background: transparent; }
 [data-compact-day="true"] .open-hour-book { color: var(--waves-ocean); }
 [data-compact-day="true"] section > header {
@@ -97,6 +117,7 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   color: var(--waves-gold-ink);
   border-color: var(--waves-gold-border);
 }
+:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > a:hover { background: var(--waves-gold-hover); }
 :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > a:active { background: var(--waves-gold-active); }
 :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button {
   background: var(--surface-primary);

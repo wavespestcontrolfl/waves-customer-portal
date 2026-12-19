@@ -480,6 +480,9 @@ describe('MobileDispatchList drive legs', () => {
     expect(screen.getByText('14 min drive from Sample One')).toBeInTheDocument();
     expect(screen.getByText('61 min drive from Sample Two')).toBeInTheDocument();
     expect(screen.getAllByText(/min drive from/)).toHaveLength(2);
+    const firstDriveLine = screen.getByText('14 min drive from Sample One').parentElement;
+    expect(firstDriveLine).toHaveClass('justify-center', 'text-center', 'font-medium', 'text-14', 'text-ink-secondary');
+    expect(firstDriveLine).not.toHaveClass('font-bold');
     expect(screen.queryByText(/to next|from last stop|First stop|Last stop/)).toBeNull();
     expect(screen.queryByText(/(^|\D)0 min/)).toBeNull();
     const tickerPrimary = container.querySelector('[data-ticker-primary="true"]');
@@ -545,6 +548,31 @@ describe('MobileDispatchList drive legs', () => {
     );
     const line = screen.getByText('23 min drive from Sample One · 2h 36m past the 4:00–6:00 PM window');
     expect(line.parentElement.className).toContain('text-alert-fg');
+    expect(line.parentElement).toHaveClass('justify-center', 'text-center', 'font-medium');
+  });
+
+  it('uses a transparent centered divider on compact phone cards and rounded alert styling when late', () => {
+    render(
+      <MobileDispatchList
+        mode="day"
+        compactDay
+        date="2026-07-15"
+        services={[
+          { ...SERVICE, customerName: 'Sample One', firstStop: true },
+          { ...SERVICE, id: 'svc-2', customerName: 'Sample Two', windowStart: '10:00', windowEnd: '11:00', driveInShown: true, drivePrevName: 'Sample One', driveFromPrevMin: 15 },
+          { ...SERVICE, id: 'svc-3', customerName: 'Sample Three', windowStart: '11:00', windowEnd: '12:00', driveInShown: true, drivePrevName: 'Sample Two', driveFromPrevMin: 23, driveLateMin: 15, driveLateWindowStart: '11:00', driveLateWindowEnd: '13:00' },
+        ]}
+        technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
+      />,
+    );
+    const normalLine = screen.getByText('15 min drive from Sample One').parentElement;
+    expect(normalLine).toHaveClass('phone-drive-line', 'justify-center', 'text-center', 'font-medium', 'text-14', 'text-ink-secondary');
+    expect(normalLine).toHaveAttribute('data-drive-line', 'true');
+    expect(normalLine).not.toHaveAttribute('data-drive-late');
+    expect(normalLine).not.toHaveClass('bg-zinc-50');
+    const lateLine = screen.getByText('23 min drive from Sample Two · 15 min past the 11:00 AM–1:00 PM window').parentElement;
+    expect(lateLine).toHaveClass('phone-drive-line', 'justify-center', 'text-center', 'font-medium', 'text-14', 'bg-alert-bg', 'text-alert-fg');
+    expect(lateLine).toHaveAttribute('data-drive-late', 'true');
   });
 
   it("names the window the server measured, not the card's own, and never guesses one", () => {

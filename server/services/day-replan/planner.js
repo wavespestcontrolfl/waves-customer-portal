@@ -58,6 +58,11 @@
  */
 
 const { hasBlockCoords, LOCATED_BLOCK_ARRIVAL_GRACE_MIN } = require('../scheduling/day-blocks');
+const {
+  MAX_SHARED_PAIR_STRAIGHT_MILES,
+  MAX_CONSECUTIVE_SHARED_HOURS,
+  sharedPairWithinDistance,
+} = require('../scheduling/shared-arrival-windows');
 
 const OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN = 15;
 const OVERLAP_CLEAR_MAX_EXTRA_END_MIN = 30;
@@ -79,6 +84,9 @@ const DEFAULT_OPTIONS = Object.freeze({
   // GATE_SHARED_ARRIVAL_WINDOWS (owner 2026-11-29): max standard <=60-min stops allowed to start in the same clock
   // hour (1 = legacy exclusive hours; 2 = shared 2-hour arrival windows).
   maxPerHour: 1,
+  // Owner 2026-12-19: single 4.0-mile cap + max 2 consecutive automatic shared hours.
+  maxPairMiles: MAX_SHARED_PAIR_STRAIGHT_MILES,
+  maxConsecutiveSharedHours: MAX_CONSECUTIVE_SHARED_HOURS,
   // `home 6` cutoff (owner 2026-11-29): when set, the simulated return to origin (last service end + return drive)
   // must be <= returnByMin. Null = no return-to-origin cap (legacy / admin flexible).
   returnByMin: null,
@@ -135,11 +143,27 @@ function isShareableAtSlot(stop, startMin) {
   return Math.floor(startMin / 60) === Math.ceil((startMin + (Number(stop.slotWidthMin) || 60)) / 60) - 1;
 }
 
-/** Advance (used1, used2) bitmasks when placing a stop covering `mask`. */
-function markHourOccupancy(used1, used2, mask, shareable, maxPerHour) {
-  if (maxPerHour <= 1 || !shareable) return { used1: used1 | mask, used2: used2 | mask };
-  if ((used1 & mask) !== 0) return { used1, used2: used2 | mask };
-  return { used1: used1 | mask, used2 };
+/** Advance (used1, used2, sharedMask) bitmasks when placing a stop covering `mask`. */
+function markHourOccupancy(used1, used2, mask, shareable, maxPerHour, sharedMask = 0) {
+  if (maxPerHour <= 1 || !shareable) return { used1: used1 | mask, used2: used2 | mask, sharedMask };
+  if ((used1 & mask) !== 0) return { used1, used2: used2 | mask, sharedMask: sharedMask | mask };
+  return { used1: used1 | mask, used2, sharedMask };
+}
+
+function createsConsecutiveSharedRun(sharedMask, hour, maxConsecutive) {
+  if (!(maxConsecutive > 0)) return false;
+  const next = sharedMask | hourBit(hour);
+  let run = 1;
+  for (let h = hour - 1; h >= 0 && (next & hourBit(h)) !== 0; h -= 1) run += 1;
+  for (let h = hour + 1; h < 24 && (next & hourBit(h)) !== 0; h += 1) run += 1;
+  return run > maxConsecutive;
+}
+
+function setHourFirst(hourFirst, hour, stopIdx) {
+  if (hour < 0 || hour >= 24 || hourFirst[hour] !== -1) return hourFirst;
+  const copy = hourFirst.slice();
+  copy[hour] = stopIdx;
+  return copy;
 }
 
 /** The hours a FIXED stop's booked window covers: floor(start/60) through ceil((start+width)/60) - 1, at least 1. */
@@ -154,21 +178,34 @@ function recordStopHours(byHour, stop, startMin) {
   const last = Math.max(first, Math.ceil((startMin + (Number(stop.slotWidthMin) || 60)) / 60) - 1);
   const shareable = isShareableAtSlot(stop, startMin);
   for (let h = first; h <= last; h += 1) {
-    const b = byHour.get(h) || { total: 0, exclusive: 0 };
+    const b = byHour.get(h) || { total: 0, exclusive: 0, stops: [] };
     b.total += 1;
     if (!shareable) b.exclusive += 1;
+    b.stops.push(stop);
     byHour.set(h, b);
   }
 }
 
-function hourOverlapExcess(bucket, isBlocked, cap) {
+function hasValidSharedPair(stops, maxPairMiles) {
+  if (maxPairMiles == null) return stops.length >= 2;
+  for (let i = 0; i < stops.length; i += 1) {
+    for (let j = i + 1; j < stops.length; j += 1) {
+      if (sharedPairWithinDistance(stops[i], stops[j], maxPairMiles)) return true;
+    }
+  }
+  return false;
+}
+
+function hourOverlapExcess(bucket, isBlocked, cap, maxPairMiles = MAX_SHARED_PAIR_STRAIGHT_MILES) {
   if (isBlocked) return bucket.total;
   if (bucket.total <= 1) return 0;
-  return cap <= 1 || bucket.exclusive > 0 ? bucket.total - 1 : Math.max(0, bucket.total - cap);
+  if (cap <= 1 || bucket.exclusive > 0) return bucket.total - 1;
+  const maxValid = hasValidSharedPair(bucket.stops, maxPairMiles) ? Math.min(cap, 2) : 1;
+  return Math.max(0, bucket.total - maxValid);
 }
 
 /** Order-independent count of illegal same-tech hour overlaps matching occupancy and shared-window rules. */
-function countIllegalOverlaps(stops, slotsByIdOrArr, maxPerHour = 1, blockedHours = []) {
+function countIllegalOverlaps(stops, slotsByIdOrArr, maxPerHour = 1, blockedHours = [], maxPairMiles = MAX_SHARED_PAIR_STRAIGHT_MILES) {
   const cap = Math.max(1, Math.min(2, Math.floor(maxPerHour || 1)));
   const blocked = new Set((blockedHours || []).filter((h) => Number.isInteger(h) && h >= 0 && h < 24));
   const byHour = new Map();
@@ -180,7 +217,7 @@ function countIllegalOverlaps(stops, slotsByIdOrArr, maxPerHour = 1, blockedHour
     if (Number.isFinite(startMin)) recordStopHours(byHour, s, startMin);
   }
   let overlaps = 0;
-  for (const [hour, bucket] of byHour.entries()) overlaps += hourOverlapExcess(bucket, blocked.has(hour), cap);
+  for (const [hour, bucket] of byHour.entries()) overlaps += hourOverlapExcess(bucket, blocked.has(hour), cap, maxPairMiles);
   return overlaps;
 }
 
@@ -254,6 +291,8 @@ function buildContext(stops, origin, departureMin, legMin, options) {
   });
   let fixedUsed1 = 0;
   let fixedUsed2 = 0;
+  let fixedSharedMask = 0;
+  const fixedHourFirst = new Array(24).fill(-1);
   const blockedHours = [];
   // Hours held by rows that are NOT this day's route stops (unassigned visits, other technicians' visits):
   // always exclusive — no movable stop may take or share them, and they add no drive.
@@ -265,12 +304,17 @@ function buildContext(stops, origin, departureMin, legMin, options) {
       if (hour < 24) blockedHours.push(hour);
     }
   }
-  for (const s of stops) {
-    if (s.movable) continue;
-    const next = markHourOccupancy(fixedUsed1, fixedUsed2, fixedHoursMask(s), isShareableAtSlot(s, s.slotStartMin), opts.maxPerHour);
+  stops.forEach((s, i) => {
+    if (s.movable) return;
+    const mask = fixedHoursMask(s);
+    const next = markHourOccupancy(fixedUsed1, fixedUsed2, mask, isShareableAtSlot(s, s.slotStartMin), opts.maxPerHour, fixedSharedMask);
     fixedUsed1 = next.used1;
     fixedUsed2 = next.used2;
-  }
+    fixedSharedMask = next.sharedMask;
+    const fh = Math.floor(s.slotStartMin / 60);
+    if (fh >= 0 && fh < 24 && fixedHourFirst[fh] === -1) fixedHourFirst[fh] = i;
+  });
+  const pairNear = stops.map((a, i) => stops.map((b, j) => (i === j ? true : sharedPairWithinDistance(a, b, opts.maxPairMiles))));
   const hhMap = new Map();
   const stopHouseholdIdx = stops.map((s) => {
     const key = householdKeyOf(s);
@@ -284,32 +328,15 @@ function buildContext(stops, origin, departureMin, legMin, options) {
     if (s.dryMorningClass === 'long') longIndices.push(i);
     else if (s.dryMorningClass === 'short') shortIndices.push(i);
   });
-  const locatedBlocks = blocks.filter((b) => hasBlockCoords(b) && b.endMin > departureMin).map((b, i) => ({
-    ...b,
-    lat: Number(b.lat),
-    lng: Number(b.lng),
-    legIdx: stops.length + 1 + i,
-  }));
+  const locatedBlocks = blocks.filter((b) => hasBlockCoords(b) && b.endMin > departureMin)
+    .map((b, i) => ({ ...b, lat: Number(b.lat), lng: Number(b.lng), legIdx: stops.length + 1 + i }));
   const unlocatedBlocks = blocks.filter((b) => !hasBlockCoords(b));
   return {
-    stops,
-    n: stops.length,
-    locatedBlocks,
-    unlocatedBlocks,
-    leg: buildLegs(stops, origin, locatedBlocks, legMin),
-    departureMin,
-    opts,
-    bound: opts.promiseMin - opts.marginMin,
-    fixedMask: fixedUsed2,
-    fixedUsed1,
-    fixedUsed2,
-    blocks,
-    grandfathered,
-    bookedOverlaps,
-    dayEndMin: Infinity,
-    longIndices,
-    shortIndices,
-    hasMixedMorning: longIndices.length > 0 && shortIndices.length > 0,
+    stops, n: stops.length, locatedBlocks, unlocatedBlocks, leg: buildLegs(stops, origin, locatedBlocks, legMin),
+    departureMin, opts, bound: opts.promiseMin - opts.marginMin,
+    fixedMask: fixedUsed2, fixedUsed1, fixedUsed2, fixedSharedMask, fixedHourFirst, pairNear,
+    blocks, grandfathered, bookedOverlaps, dayEndMin: Infinity,
+    longIndices, shortIndices, hasMixedMorning: longIndices.length > 0 && shortIndices.length > 0,
     blockedHours, stopHouseholdIdx, householdCount: hhMap.size,
     maxReturnAtMin: opts.returnByMin, iterations: 0, maxIterations: opts.maxSearchIterations, iterationLimitExceeded: false,
   };
@@ -330,13 +357,21 @@ function lastStartHour(ctx, stop) {
   return Math.floor((ctx.opts.closeMin - block) / 60);
 }
 
-function hourUsable(ctx, stop, hour, used1, used2) {
+function hourUsable(ctx, stop, stopIdx, hour, used1, used2, sharedMask, hourFirst) {
   if (hour < ctx.opts.firstHour || hour > lastStartHour(ctx, stop)) return false;
   if (!prefAllows(stop.pref, hour)) return false;
   const mask = hoursMask(hour, widthHours(stop));
-  // Standard <=60-min stop under maxPerHour=2 may share an hour with at most one other shareable stop (used2 bit clear);
-  // longer or unshareable stops (and legacy maxPerHour=1) require every covered hour to be completely empty (used1 clear).
-  if (ctx.opts.maxPerHour > 1 && isShareableStop(stop)) return (used2 & mask) === 0;
+  // Standard <=60-min stop under maxPerHour=2 may share an hour with at most one other nearby shareable stop
+  // (<= maxPairMiles) and without creating > maxConsecutiveSharedHours back-to-back shared hours.
+  if (ctx.opts.maxPerHour > 1 && isShareableStop(stop)) {
+    if ((used2 & mask) !== 0) return false;
+    if ((used1 & mask) !== 0) {
+      const partnerIdx = hourFirst && hour >= 0 && hour < 24 ? hourFirst[hour] : -1;
+      if (partnerIdx >= 0 && ctx.pairNear && !ctx.pairNear[stopIdx][partnerIdx]) return false;
+      if (createsConsecutiveSharedRun(sharedMask, hour, ctx.opts.maxConsecutiveSharedHours)) return false;
+    }
+    return true;
+  }
   return (used1 & mask) === 0;
 }
 
@@ -344,23 +379,25 @@ function hourUsable(ctx, stop, hour, used1, used2) {
  * The arrival hour (minutes) a movable stop takes when the van gets there at t, or null. `minSlot` is the hour of
  * the stop before it in the order: the stop takes no earlier hour (the route reads in hour order, see the header).
  */
-function ownHourIfUsable(ctx, stop, t, used1, used2, minSlot, clear) {
+function ownHourIfUsable(ctx, stop, stopIdx, t, used1, used2, sharedMask, hourFirst, minSlot, clear) {
   if (ctx.preferOwnHour !== true || stop.slotStartMin % 60 !== 0) return null;
   const own = Math.floor(stop.slotStartMin / 60);
-  return own * 60 >= minSlot && hourUsable(ctx, stop, own, used1, used2) && t <= own * 60 + ctx.bound && clear(own) ? own * 60 : null;
+  return own * 60 >= minSlot && hourUsable(ctx, stop, stopIdx, own, used1, used2, sharedMask, hourFirst)
+    && t <= own * 60 + ctx.bound && clear(own) ? own * 60 : null;
 }
 
-function pickHour(ctx, stop, t, used1, used2, minSlot) {
+function pickHour(ctx, stop, stopIdx, t, used1, used2, sharedMask, hourFirst, minSlot) {
   const h0 = Math.floor(t / 60);
   // The service itself ([start, start + work)) may not run through a block.
   const clear = (hour) => !hitsBlock(ctx.blocks, Math.max(t, hour * 60), stop.workMin);
-  const kept = ownHourIfUsable(ctx, stop, t, used1, used2, minSlot, clear);
+  const kept = ownHourIfUsable(ctx, stop, stopIdx, t, used1, used2, sharedMask, hourFirst, minSlot, clear);
   if (kept != null) return kept;
   for (const hour of [h0 - 1, h0]) {
-    if (hour * 60 >= minSlot && hourUsable(ctx, stop, hour, used1, used2) && t >= hour * 60 && t - hour * 60 <= ctx.bound && clear(hour)) return hour * 60;
+    if (hour * 60 >= minSlot && hourUsable(ctx, stop, stopIdx, hour, used1, used2, sharedMask, hourFirst)
+      && t >= hour * 60 && t - hour * 60 <= ctx.bound && clear(hour)) return hour * 60;
   }
   for (let hour = Math.max(ctx.opts.firstHour, h0 + 1, Math.ceil(minSlot / 60)); hour <= lastStartHour(ctx, stop); hour += 1) {
-    if (hourUsable(ctx, stop, hour, used1, used2) && clear(hour)) return hour * 60;
+    if (hourUsable(ctx, stop, stopIdx, hour, used1, used2, sharedMask, hourFirst) && clear(hour)) return hour * 60;
   }
   return null;
 }
@@ -407,7 +444,7 @@ function advanceBeforeStop(ctx, state, idx, stop) {
     const dStop = ctx.leg[cur.prev][idx];
     const arriveStop = (ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, dStop) : cur.t) + dStop;
     const startAt = stop.movable
-      ? pickHour(ctx, stop, arriveStop, cur.used1, cur.used2, cur.lastSlot)
+      ? pickHour(ctx, stop, idx, arriveStop, cur.used1, cur.used2, cur.sharedMask, cur.hourFirst, cur.lastSlot)
       : (stop.slotStartMin < b.startMin ? stop.slotStartMin : null);
     if (startAt != null) {
       const finishStop = Math.max(arriveStop, startAt) + stop.workMin;
@@ -425,20 +462,20 @@ function stepAtState(ctx, cur, idx) {
   const d = ctx.leg[cur.prev][idx];
   const depart = ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, d) : cur.t;
   let t = depart + d;
-  let { used1, used2 } = cur;
+  let { used1, used2, sharedMask, hourFirst } = cur;
   let slot;
   if (stop.movable) {
-    slot = pickHour(ctx, stop, t, used1, used2, cur.lastSlot);
+    slot = pickHour(ctx, stop, idx, t, used1, used2, sharedMask, hourFirst, cur.lastSlot);
     if (slot == null) return null;
-    const nextUsed = markHourOccupancy(used1, used2, hoursMask(slot / 60, widthHours(stop)), isShareableStop(stop), ctx.opts.maxPerHour);
-    used1 = nextUsed.used1;
-    used2 = nextUsed.used2;
+    const h = slot / 60;
+    const shareable = isShareableStop(stop);
+    const nextUsed = markHourOccupancy(used1, used2, hoursMask(h, widthHours(stop)), shareable, ctx.opts.maxPerHour, sharedMask);
+    ({ used1, used2, sharedMask } = nextUsed);
+    if (shareable) hourFirst = setHourFirst(hourFirst, h, idx);
   } else {
     slot = stop.slotStartMin;
     // The route reads in hour order: a fixed stop may not follow a stop with a later hour.
-    if (slot < cur.lastSlot) return null;
-    if (t > slot + ctx.bound) return null;
-    if (!fixedBlockOk(ctx, idx, Math.max(t, slot), stop.workMin)) return null;
+    if (slot < cur.lastSlot || t > slot + ctx.bound || !fixedBlockOk(ctx, idx, Math.max(t, slot), stop.workMin)) return null;
   }
   if (t < slot) t = slot;
   t += stop.workMin;
@@ -448,7 +485,7 @@ function stepAtState(ctx, cur, idx) {
   // A shift closes the day (closeByWork): a movable stop's simulated work ends by the close, however late in its hour
   // the van arrives. A fixed stop keeps its hour, and the current route is measured as it is (simulateCurrent).
   if (ctx.opts.closeByWork === true && stop.movable && t > ctx.opts.closeMin) return null;
-  return { t, prev: idx, drive: cur.drive + d, used1, used2, slot, lastSlot: slot, locIdx: cur.locIdx };
+  return { t, prev: idx, drive: cur.drive + d, used1, used2, sharedMask, hourFirst, slot, lastSlot: slot, locIdx: cur.locIdx };
 }
 
 /** One stop appended to a partial plan; null when that makes the plan infeasible. */
@@ -480,7 +517,18 @@ function stepChoices(ctx, state, idx) {
 }
 
 function startState(ctx) {
-  return { t: ctx.departureMin, prev: ctx.n, drive: 0, used1: ctx.fixedUsed1, used2: ctx.fixedUsed2, slot: null, lastSlot: -Infinity, locIdx: 0 };
+  return {
+    t: ctx.departureMin,
+    prev: ctx.n,
+    drive: 0,
+    used1: ctx.fixedUsed1,
+    used2: ctx.fixedUsed2,
+    sharedMask: ctx.fixedSharedMask,
+    hourFirst: ctx.fixedHourFirst,
+    slot: null,
+    lastSlot: -Infinity,
+    locIdx: 0,
+  };
 }
 
 function mergeFrontierChoice(nextByKey, item, idx, next) {
@@ -572,7 +620,7 @@ function finish(ctx, state, order, slots) {
     slots: slots.slice(),
   };
   if (ctx.overlapLimit != null) {
-    plan.overlaps = countIllegalOverlaps(ctx.stops, plan.slots, ctx.opts.maxPerHour, ctx.blockedHours);
+    plan.overlaps = countIllegalOverlaps(ctx.stops, plan.slots, ctx.opts.maxPerHour, ctx.blockedHours, ctx.opts.maxPairMiles);
     plan.movedHouseholds = countMovedHouseholds(ctx.stops, plan.slots);
     plan.verdict = evaluateVerdict(verdictInputForCtx(ctx, plan, plan.overlaps, plan.movedHouseholds));
   }
