@@ -134,6 +134,42 @@ function likePattern(q) {
   return `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 
+// Single search for neighborhoods, places, gate labels, people, and addresses.
+// Picker mode (?picker=1) stays on neighborhood names/aliases; directory mode
+// also matches linked confirmed properties (never exposing private codes).
+function directorySearchClause(like, picker) {
+  const parts = [
+    "n.name ILIKE ? ESCAPE '\\'",
+    "CAST(n.subdivision_names AS text) ILIKE ? ESCAPE '\\'",
+    `n.id IN (WITH RECURSIVE chain AS (
+      SELECT m.merged_into_id AS at_id FROM neighborhoods m WHERE m.merged_into_id IS NOT NULL
+        AND (m.name ILIKE ? ESCAPE '\\' OR CAST(m.subdivision_names AS text) ILIKE ? ESCAPE '\\')
+      UNION
+      SELECT x.merged_into_id FROM chain c JOIN neighborhoods x ON x.id = c.at_id WHERE x.merged_into_id IS NOT NULL
+    ) SELECT at_id FROM chain)`,
+  ];
+  const bindings = [like, like, like, like];
+  if (!picker) {
+    parts.push(
+      "COALESCE(n.county, '') ILIKE ? ESCAPE '\\'",
+      `EXISTS (SELECT 1 FROM neighborhood_access na
+        WHERE na.neighborhood_id = n.id AND na.status <> 'retired' AND na.gate_label ILIKE ? ESCAPE '\\')`,
+      `EXISTS (SELECT 1 FROM customer_properties cp JOIN customers c ON c.id = cp.customer_id
+        WHERE cp.neighborhood_id = n.id AND cp.active AND c.deleted_at IS NULL
+          AND cp.neighborhood_source IS DISTINCT FROM 'caller'
+          AND (CONCAT_WS(' ', c.first_name, c.last_name) ILIKE ? ESCAPE '\\'
+            OR COALESCE(c.company_name, '') ILIKE ? ESCAPE '\\'
+            OR COALESCE(cp.address_line1, '') ILIKE ? ESCAPE '\\'
+            OR COALESCE(cp.city, '') ILIKE ? ESCAPE '\\'
+            OR COALESCE(cp.zip, '') ILIKE ? ESCAPE '\\'
+            OR COALESCE(cp.label, '') ILIKE ? ESCAPE '\\'
+            OR COALESCE(cp.county_subdivision, '') ILIKE ? ESCAPE '\\'))`,
+    );
+    bindings.push(like, like, like, like, like, like, like, like, like);
+  }
+  return { sql: ` AND (${parts.join(' OR ')})`, bindings };
+}
+
 // Overlay the supplied text fields on the current entry; null on a bad type.
 function mergeFields(input, current) {
   const merged = { ...current };
@@ -476,17 +512,9 @@ router.get('/', async (req, res) => {
     }
     if (needsConfirmOnly) where += ' AND (f.needs_confirm OR f.conflict OR f.stale)';
     if (q) {
-      const like = likePattern(q);
-      // A merged-away entry's names still find the entry it went into, down
-      // the whole chain (A into B, then B into C: A finds C).
-      where += ` AND (n.name ILIKE ? ESCAPE '\\' OR CAST(n.subdivision_names AS text) ILIKE ? ESCAPE '\\'
-        OR n.id IN (WITH RECURSIVE chain AS (
-          SELECT m.merged_into_id AS at_id FROM neighborhoods m WHERE m.merged_into_id IS NOT NULL
-            AND (m.name ILIKE ? ESCAPE '\\' OR CAST(m.subdivision_names AS text) ILIKE ? ESCAPE '\\')
-          UNION
-          SELECT x.merged_into_id FROM chain c JOIN neighborhoods x ON x.id = c.at_id WHERE x.merged_into_id IS NOT NULL
-        ) SELECT at_id FROM chain))`;
-      bindings.push(like, like, like, like);
+      const search = directorySearchClause(likePattern(q), picker);
+      where += search.sql;
+      bindings.push(...search.bindings);
     }
     const matched = `WITH matched AS (
       SELECT n.id, n.name, n.county, COALESCE(p.cnt, 0)::int AS property_count

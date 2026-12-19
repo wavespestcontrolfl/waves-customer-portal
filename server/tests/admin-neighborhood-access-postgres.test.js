@@ -160,6 +160,24 @@ postgres('admin neighborhood gate-code routes', () => {
     expect((await list('?q=nothing-here')).body).toMatchObject({ neighborhoods: [], total: 0 });
   });
 
+  test('list: ?q= finds neighborhoods by person, address, place, or gate label, excluding caller-only links', async () => {
+    const confirmed = await neighborhood('Magnolia Cove');
+    await entry(confirmed, { code: '5511', gate_label: 'South vendor gate' });
+    const { customerId, propertyId } = await property(confirmed, { source: 'office' });
+    await trx('customers').where({ id: customerId }).update({ first_name: 'Morgan', last_name: 'Vance', company_name: 'Vance Studio' });
+    await trx('customer_properties').where({ id: propertyId }).update({ address_line1: '7740 Palm Vista Dr', city: 'Bradenton', label: 'Pool House' });
+
+    const callerOnly = await neighborhood('Nectarine Ridge');
+    const { customerId: c2 } = await property(callerOnly, { source: 'caller' });
+    await trx('customers').where({ id: c2 }).update({ first_name: 'Quinn', last_name: 'Unconfirmed' });
+
+    expect((await list('?q=Morgan+Vance')).body.neighborhoods.map((n) => n.name)).toEqual(['Magnolia Cove']);
+    expect((await list('?q=7740+Palm')).body.neighborhoods.map((n) => n.name)).toEqual(['Magnolia Cove']);
+    expect((await list('?q=Pool+House')).body.neighborhoods.map((n) => n.name)).toEqual(['Magnolia Cove']);
+    expect((await list('?q=South+vendor')).body.neighborhoods.map((n) => n.name)).toEqual(['Magnolia Cove']);
+    expect((await list('?q=Quinn+Unconfirmed')).body.neighborhoods).toEqual([]);
+  });
+
   test('list: needs_confirm filter = needs_confirm entry, a code conflict (2+ live, one unconfirmed), or a stale active entry', async () => {
     const clean = await neighborhood('Ivy Clean');
     await entry(clean, { code: '1010' });
