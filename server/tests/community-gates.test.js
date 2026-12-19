@@ -47,8 +47,11 @@ describe('community-gates pure helpers', () => {
     const satClock = etClockFromVisit({ scheduled_date: '2027-01-16', window_start: '10:00:00' });
     expect(satClock).toEqual({ weekday: 6, mins: 600 });
     expect(isGateOpenAt(weekdayVendor, satClock)).toBe(false);
-    const thuClock = etClockFromVisit({ scheduled_date: '2027-01-14', window_start: '09:00:00' });
-    expect(isGateOpenAt(weekdayVendor, thuClock)).toBe(true);
+    // Missing window_start -> unknown arrival time: only unrestricted 24/7 gates qualify
+    const unknownTimeClock = etClockFromVisit({ scheduled_date: '2027-01-14', window_start: null });
+    expect(unknownTimeClock).toEqual({ weekday: 4, mins: null });
+    expect(isGateOpenAt(weekdayVendor, unknownTimeClock)).toBe(false);
+    expect(isGateOpenAt(null, unknownTimeClock)).toBe(true);
   });
 
   test('simplifyTrack deduplicates, strips missing/invalid points, and preserves endpoints', () => {
@@ -77,21 +80,32 @@ describe('community-gates pure helpers', () => {
     expect(res.blockedGates).toHaveLength(2);
   });
 
-  test('selectVisitGateGuidance requires matching entry_gate_id before returning insideTrack', () => {
+  test('selectVisitGateGuidance requires matching entry_gate_id and address_key before returning insideTrack', () => {
     const gate = { id: 'g-open', neighborhood_id: 'nb-1', label: 'South gate', entry_ok: true, exit_ok: true, status: 'verified', access_kind: 'guardhouse', lat: 27.45, lng: -82.41, source: 'office' };
     // Deleted gate (SET NULL on entry_gate_id) must NOT leak stale track onto another gate
     const orphaned = selectVisitGateGuidance({
       neighborhood: { id: 'nb-1', name: 'Sample Hills' },
       gates: [gate],
-      track: { entry_gate_id: null, inside_track: [[27.46, -82.42], [27.455, -82.415]] },
+      homeAddressKey: 'addr-1',
+      track: { entry_gate_id: null, address_key: 'addr-1', inside_track: [[27.46, -82.42], [27.455, -82.415]] },
     });
     expect(orphaned.entryGate.id).toBe('g-open');
     expect(orphaned.insideTrack).toEqual([]);
 
+    // Customer moved in-place (address_key changed) -> old driveway track invalidated
+    const moved = selectVisitGateGuidance({
+      neighborhood: { id: 'nb-1', name: 'Sample Hills' },
+      gates: [gate],
+      homeAddressKey: 'addr-new',
+      track: { entry_gate_id: 'g-open', address_key: 'addr-old', inside_track: [[27.45, -82.41], [27.455, -82.415]] },
+    });
+    expect(moved.insideTrack).toEqual([]);
+
     const matched = selectVisitGateGuidance({
       neighborhood: { id: 'nb-1', name: 'Sample Hills' },
       gates: [gate],
-      track: { entry_gate_id: 'g-open', inside_track: [[27.45, -82.41], [27.455, -82.415]] },
+      homeAddressKey: 'addr-1',
+      track: { entry_gate_id: 'g-open', address_key: 'addr-1', inside_track: [[27.45, -82.41], [27.455, -82.415]] },
     });
     expect(matched.insideTrack).toHaveLength(2);
   });

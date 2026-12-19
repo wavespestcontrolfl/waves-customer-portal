@@ -8,7 +8,7 @@ const postgres = SKIP ? describe.skip : describe;
 
 const { randomUUID } = require('node:crypto');
 const knex = require('knex');
-const { gateGuidanceForVisits, dispatchGateCoverage } = require('../services/community-gates');
+const { gateGuidanceForVisits } = require('../services/community-gates');
 
 jest.setTimeout(30000);
 
@@ -139,51 +139,48 @@ postgres('community gates postgres schema, guidance, and coverage', () => {
     expect(guidance.get(visitId).neighborhoodId).toBe(targetNb);
   });
 
-  test('dispatchGateCoverage evaluates gate hours per visit and uses exclusive end date and active statuses', async () => {
-    const nbVendorOnly = await seedCommunity('Synthetic Coverage');
-    await trx('community_gates').insert({
-      neighborhood_id: nbVendorOnly, label: 'Weekday vendor gate', entry_ok: true, exit_ok: false,
-      status: 'verified', access_kind: 'vendor', lat: 27.46, lng: -82.42, source: 'office', verified_at: trx.fn.now(),
-      hours_rule: JSON.stringify({ days: [1, 2, 3, 4, 5], openMin: 420, closeMin: 1020 }),
-    });
-
-    // Inside 14-day window (2027-02-01..2027-02-14):
-    // Thu Feb 4 09:00 -> covered; Sat Feb 6 10:00 -> vendor gate closed -> UNVERIFIED!
-    await seedVisit({ neighborhoodId: nbVendorOnly, scheduledDate: '2027-02-04', windowStart: '09:00:00', status: 'confirmed' });
-    await seedVisit({ neighborhoodId: nbVendorOnly, scheduledDate: '2027-02-06', windowStart: '10:00:00', status: 'confirmed' });
-    // Completed and rescheduled visits ignored
-    await seedVisit({ neighborhoodId: nbVendorOnly, scheduledDate: '2027-02-06', windowStart: '11:00:00', status: 'completed' });
-    await seedVisit({ neighborhoodId: nbVendorOnly, scheduledDate: '2027-02-06', windowStart: '12:00:00', status: 'rescheduled' });
-    // Day 15 (2027-02-15) excluded by exclusive upper bound
-    await seedVisit({ neighborhoodId: nbVendorOnly, scheduledDate: '2027-02-15', windowStart: '10:00:00', status: 'confirmed' });
-
-    const cov = await dispatchGateCoverage(trx, { fromDate: '2027-02-01', days: 14 });
-    const row = cov.unverifiedCommunities.find((c) => c.id === nbVendorOnly);
-    expect(row).toBeDefined();
-    expect(row.visitCount).toBe(1);
-    expect(cov.verifiedVisits).toBeGreaterThanOrEqual(1);
-  });
-
-  test('stamped visit on same street with different house number gets neighborhood gate but never the other home track', async () => {
+  test('contradicted stamped address fails closed and in-place property move invalidates stale insideTrack', async () => {
     const nbId = await seedCommunity('Synthetic Same Street');
     const [gate] = await trx('community_gates').insert({
       neighborhood_id: nbId, label: 'Main visitor gate', entry_ok: true, exit_ok: true,
       status: 'verified', access_kind: 'guardhouse', lat: 27.451, lng: -82.411, source: 'office', verified_at: trx.fn.now(),
     }).returning('*');
 
-    const { customerId, propertyId } = await seedVisit({ neighborhoodId: nbId });
+    const { customerId, propertyId, visitId } = await seedVisit({ neighborhoodId: nbId });
+    const propRow = await trx('customer_properties').where({ id: propertyId }).first('address_key');
     await trx('property_gate_tracks').insert({
-      property_id: propertyId, entry_gate_id: gate.id,
+      property_id: propertyId, entry_gate_id: gate.id, address_key: propRow.address_key,
       inside_track: JSON.stringify([[27.451, -82.411], [27.452, -82.412]]), track_source: 'bouncie',
     });
 
-    // Unlinked visit stamped at 999 Synthetic Blvd (same street + ZIP, different house from 200 Synthetic Blvd)
+    // Matching visit receives insideTrack
+    const okGuidance = await gateGuidanceForVisits(trx, [{ id: visitId, customer_id: customerId, property_id: propertyId }]);
+    expect(okGuidance.get(visitId).insideTrack).toHaveLength(2);
+
+    // Contradictory stamped address (different house on same street) even with property_id fails closed
     const otherHouseVisitId = randomUUID();
-    const guidance = await gateGuidanceForVisits(trx, [{
-      id: otherHouseVisitId, customer_id: customerId, property_id: null,
-      service_address_line1: '999 Synthetic Blvd', service_address_zip: '34211',
+    const contradicted = await gateGuidanceForVisits(trx, [{
+      id: otherHouseVisitId, customer_id: customerId, property_id: propertyId,
+      service_address_line1: '999 Synthetic Blvd', service_address_city: 'Bradenton', service_address_zip: '34211',
     }]);
-    expect(guidance.get(otherHouseVisitId).entryGate.id).toBe(gate.id);
-    expect(guidance.get(otherHouseVisitId).insideTrack).toEqual([]);
+    expect(contradicted.has(otherHouseVisitId)).toBe(false);
+
+    // Customer moves in place (address_key changes) -> old insideTrack suppressed while community gate stays
+    await trx('customer_properties').where({ id: propertyId }).update({ address_key: randomUUID() });
+    const moved = await gateGuidanceForVisits(trx, [{ id: visitId, customer_id: customerId, property_id: propertyId }]);
+    expect(moved.get(visitId).entryGate.id).toBe(gate.id);
+    expect(moved.get(visitId).insideTrack).toEqual([]);
+  });
+
+  test('deferred visit with null window_start refuses time-restricted gate', async () => {
+    const nbId = await seedCommunity('Synthetic Deferred');
+    await trx('community_gates').insert({
+      neighborhood_id: nbId, label: 'Weekday vendor gate', entry_ok: true, exit_ok: false,
+      status: 'verified', access_kind: 'vendor', lat: 27.458, lng: -82.418, source: 'office', verified_at: trx.fn.now(),
+      hours_rule: JSON.stringify({ days: [1, 2, 3, 4, 5], openMin: 420, closeMin: 1020 }),
+    });
+    const { visitId, customerId, propertyId } = await seedVisit({ neighborhoodId: nbId, scheduledDate: '2027-03-04', windowStart: null });
+    const g = await gateGuidanceForVisits(trx, [{ id: visitId, customer_id: customerId, property_id: propertyId, scheduled_date: '2027-03-04', window_start: null }]);
+    expect(g.get(visitId).entryGate).toBeNull();
   });
 });

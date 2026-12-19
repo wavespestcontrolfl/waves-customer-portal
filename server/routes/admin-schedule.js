@@ -8347,6 +8347,8 @@ router.get('/week', async (req, res, next) => {
           // another address than the customer's property gets that property's
           // gate on neither feed. Read only there, never put on the row.
           'scheduled_services.service_address_line1 as stamped_address_line1',
+          'scheduled_services.service_address_line2 as stamped_address_line2',
+          'scheduled_services.service_address_city as stamped_address_city',
           'scheduled_services.service_address_zip as stamped_address_zip',
           'customers.phone as customer_phone',
           'scheduled_services.zone', 'scheduled_services.route_order',
@@ -8377,8 +8379,9 @@ router.get('/week', async (req, res, next) => {
       for (const s of services) {
         weekGateVisits.push({
           id: s.id, property_id: s.property_id, customer_id: s.customer_id,
-          scheduled_date: dateStr, window_start: s.window_start,
-          service_address_line1: s.stamped_address_line1, service_address_zip: s.stamped_address_zip,
+          source_estimate_id: s.source_estimate_id, scheduled_date: dateStr, window_start: s.window_start,
+          service_address_line1: s.stamped_address_line1, service_address_line2: s.stamped_address_line2,
+          service_address_city: s.stamped_address_city, service_address_zip: s.stamped_address_zip,
         });
       }
 

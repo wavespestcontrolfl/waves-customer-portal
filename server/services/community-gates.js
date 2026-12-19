@@ -5,8 +5,9 @@
  * Only status = 'verified' non-resident-only gates route traffic; keypad codes
  * stay exclusively in neighborhood_access.
  */
-const { sameStreetLine, sameHouse } = require('./neighborhood-access');
-const { etDateString } = require('../utils/datetime-et');
+const { addressKey } = require('./customer-property-address-keys');
+const linkage = require('./estimate-property-linkage');
+const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-report/visit-property-scope');
 
 const GATE_STATUSES = ['observed', 'verified', 'disputed', 'temp_closed', 'restricted'];
 const ACCESS_KINDS = ['guardhouse', 'keypad', 'qr_pass', 'open_exit', 'resident_only', 'vendor', 'unknown'];
@@ -14,7 +15,6 @@ const REPORT_OUTCOMES = ['resident_only', 'closed', 'guard_denied', 'wrong_turn'
 const REPORT_DIRECTIONS = ['entry', 'exit', 'report'];
 const DISPUTING_OUTCOMES = new Set(['resident_only', 'closed', 'guard_denied']);
 const BLOCKED_STATUSES = new Set(['restricted', 'temp_closed', 'disputed']);
-const ACTIVE_COVERAGE_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site'];
 const CONFIRMED_NB_SQL = "CASE WHEN neighborhood_source = 'caller' THEN NULL ELSE neighborhood_id END AS neighborhood_id";
 const WEEKDAY_INDEX = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 const ET_CLOCK_FMT = new Intl.DateTimeFormat('en-US', {
@@ -71,13 +71,19 @@ function etClockFromDate(date) {
   return { weekday: WEEKDAY_INDEX[parts.weekday], mins: (Number(parts.hour) % 24) * 60 + Number(parts.minute) };
 }
 
+function parseWindowMinutes(raw) {
+  const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(String(raw || '').trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  return h >= 0 && h <= 23 && min >= 0 && min <= 59 ? h * 60 + min : null;
+}
+
 function etClockFromVisit(visit) {
   const rawDate = visit?.scheduled_date instanceof Date ? visit.scheduled_date.toISOString().slice(0, 10) : String(visit?.scheduled_date || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return null;
   const weekday = new Date(`${rawDate}T12:00:00Z`).getUTCDay();
-  const timeMatch = /^(\d{1,2}):(\d{2})/.exec(String(visit?.window_start || '').trim());
-  const mins = timeMatch ? Number(timeMatch[1]) * 60 + Number(timeMatch[2]) : 12 * 60;
-  return { weekday, mins: Math.max(0, Math.min(1439, mins)) };
+  return { weekday, mins: parseWindowMinutes(visit?.window_start) };
 }
 
 function isGateOpenAt(hoursRule, nowOrClock = new Date()) {
@@ -85,7 +91,8 @@ function isGateOpenAt(hoursRule, nowOrClock = new Date()) {
   const checked = validateHoursRule(hoursRule);
   if (checked.error || !checked.value) return false;
   const clock = nowOrClock instanceof Date ? etClockFromDate(nowOrClock) : nowOrClock;
-  if (!clock || clock.weekday == null) return false;
+  // Missing arrival time (e.g. deferred visit with null window_start) allows unrestricted 24/7 gates only.
+  if (!clock || clock.weekday == null || clock.mins == null) return false;
   return checked.value.days.includes(clock.weekday) && clock.mins >= checked.value.openMin && clock.mins < checked.value.closeMin;
 }
 
@@ -140,8 +147,9 @@ function pickBestGate(candidates, preferredId) {
   })[0];
 }
 
-function resolveInsideTrack(track, entryGate) {
+function resolveInsideTrack(track, entryGate, homeAddressKey) {
   if (!entryGate || !track || !track.entry_gate_id || track.entry_gate_id !== entryGate.id) return [];
+  if (!track.address_key || !homeAddressKey || track.address_key !== homeAddressKey) return [];
   const pts = simplifyTrack(track.inside_track);
   return pts.length >= 2 ? pts : [];
 }
@@ -170,76 +178,79 @@ function activeGatesOf(all, evalTime) {
   };
 }
 
-function selectVisitGateGuidance({ gates = [], track = null, neighborhood = null, now = new Date() }) {
-  const all = gates.map((g) => (g.neighborhoodId ? g : serializeGate(g)));
-  const { openEntry, openExit, restrictedGates, blockedGates, unverifiedCount } = activeGatesOf(all, now);
-  const entryGate = pickBestGate(openEntry, track ? track.entry_gate_id : null);
-  const exitGate = pickBestGate(openExit, track ? track.exit_gate_id : null);
-  if (!neighborhood && !entryGate && !exitGate && !blockedGates.length && !unverifiedCount) return null;
-  const nb = neighborhood || { id: null, name: null };
+function preferredTrackGates(track, homeAddressKey) {
+  if (!track || !track.address_key || !homeAddressKey || track.address_key !== homeAddressKey) {
+    return { entryId: null, exitId: null };
+  }
+  return { entryId: track.entry_gate_id || null, exitId: track.exit_gate_id || null };
+}
+
+function selectVisitGateGuidance(opts = {}) {
+  const all = (opts.gates || []).map((g) => (g.neighborhoodId ? g : serializeGate(g)));
+  const { openEntry, openExit, restrictedGates, blockedGates, unverifiedCount } = activeGatesOf(all, opts.now || new Date());
+  const pref = preferredTrackGates(opts.track, opts.homeAddressKey);
+  const entryGate = pickBestGate(openEntry, pref.entryId);
+  const exitGate = pickBestGate(openExit, pref.exitId);
+  const nb = opts.neighborhood || null;
+  if (!nb && !entryGate && !exitGate && !blockedGates.length && !unverifiedCount) return null;
   return {
-    neighborhoodId: nb.id, neighborhoodName: nb.name, entryGate, exitGate,
+    neighborhoodId: nb ? nb.id : null, neighborhoodName: nb ? nb.name : null, entryGate, exitGate,
     hasRestrictedExit: hasSplitOrRestrictedExit(entryGate, exitGate, restrictedGates),
-    restrictedGates, blockedGates, insideTrack: resolveInsideTrack(track, entryGate),
+    restrictedGates, blockedGates, insideTrack: resolveInsideTrack(opts.track, entryGate, opts.homeAddressKey),
     unverifiedCount, verified: Boolean(entryGate || exitGate),
   };
 }
 
-function zip5(value) {
-  const m = /^(\d{5})(?:-?\d{4})?$/.exec(String(value || '').trim());
-  return m ? m[1] : null;
-}
-
-function resolveSoleMatch(visit, prop) {
+function propScopeKey(prop) {
   if (!prop) return null;
-  const stamped = String(visit.service_address_line1 || '').trim();
-  if (!stamped) return { propertyId: prop.id, neighborhoodId: prop.neighborhood_id || null };
-  const vz = zip5(visit.service_address_zip);
-  if (vz === null || vz !== zip5(prop.zip)) return null;
-  if (sameHouse(stamped, prop.address_line1)) return { propertyId: prop.id, neighborhoodId: prop.neighborhood_id || null };
-  // Same street + ZIP without matching house number still shares neighborhood gates, never the other home's track.
-  if (sameStreetLine(stamped, prop.address_line1)) return { propertyId: null, neighborhoodId: prop.neighborhood_id || null };
-  return null;
+  const key = linkage.normalizedStampedStreet(prop.address_line1, prop.address_line2, prop.city, prop.zip);
+  return key && !linkage.scopeKeyLacksLocality(key) ? key : null;
 }
 
-async function loadSoleProperties(conn, customerIds) {
-  const out = new Map();
-  if (!customerIds.length) return out;
-  const rows = await conn('customer_properties').whereIn('customer_id', customerIds).where({ active: true })
-    .select('id', 'customer_id', conn.raw(CONFIRMED_NB_SQL), 'address_line1', 'zip');
-  const grouped = new Map();
-  for (const r of rows) grouped.set(r.customer_id, [...(grouped.get(r.customer_id) || []), r]);
-  for (const [custId, list] of grouped) if (list.length === 1) out.set(custId, list[0]);
-  return out;
+function matchPropertyByScope(scopeKey, directProp, custProps, customerId) {
+  if (directProp && (!customerId || directProp.customer_id === customerId)
+    && propScopeKey(directProp) && sameResolvedProperty(scopeKey, propScopeKey(directProp))) return directProp;
+  const matches = (custProps || []).filter((p) => propScopeKey(p) && sameResolvedProperty(scopeKey, propScopeKey(p)));
+  return matches.length === 1 ? matches[0] : null;
+}
+
+async function preloadScopeCaches(conn, visits) {
+  const propIds = [...new Set(visits.map((v) => v.property_id).filter(Boolean))];
+  const estIds = [...new Set(visits.map((v) => v.source_estimate_id).filter(Boolean))];
+  const custIds = [...new Set(visits.map((v) => v.customer_id).filter(Boolean))];
+  const propCols = ['id', 'customer_id', 'address_line1', 'address_line2', 'city', 'zip', 'address_key', conn.raw(CONFIRMED_NB_SQL)];
+  const [directRows, custRows, estRows] = await Promise.all([
+    propIds.length ? conn('customer_properties').whereIn('id', propIds).select(propCols) : [],
+    custIds.length ? conn('customer_properties').whereIn('customer_id', custIds).where({ active: true }).select(propCols) : [],
+    estIds.length ? conn('estimates').whereIn('id', estIds).select('id', 'address') : [],
+  ]);
+  const propertyById = new Map(propIds.map((id) => [id, null]));
+  for (const r of directRows) propertyById.set(r.id, r);
+  const estimateById = new Map(estIds.map((id) => [id, null]));
+  for (const r of estRows) estimateById.set(r.id, r);
+  const activeByCust = new Map();
+  for (const r of custRows) activeByCust.set(r.customer_id, [...(activeByCust.get(r.customer_id) || []), r]);
+  return { propertyById, estimateById, activeByCust };
 }
 
 async function resolveVisitHomes(conn, visits) {
   const out = new Map();
   if (!visits?.length) return out;
-  const propIds = [...new Set(visits.map((v) => v.property_id).filter(Boolean))];
-  const noPropCustIds = [...new Set(visits.filter((v) => !v.property_id && v.customer_id).map((v) => v.customer_id))];
-  const [directRows, soleByCust] = await Promise.all([
-    propIds.length ? conn('customer_properties').whereIn('id', propIds).select('id', conn.raw(CONFIRMED_NB_SQL)) : [],
-    loadSoleProperties(conn, noPropCustIds),
-  ]);
-  const byProp = new Map(directRows.map((r) => [r.id, r]));
+  const { propertyById, estimateById, activeByCust } = await preloadScopeCaches(conn, visits);
   for (const v of visits) {
-    if (v.property_id) {
-      const p = byProp.get(v.property_id);
-      if (p) out.set(v.id, { propertyId: p.id, neighborhoodId: p.neighborhood_id || null });
-    } else {
-      const matched = resolveSoleMatch(v, soleByCust.get(v.customer_id));
-      if (matched) out.set(v.id, matched);
+    const scope = await resolveVisitPropertyScope(v, conn, { propertyById, estimateById });
+    const custProps = activeByCust.get(v.customer_id) || [];
+    let prop = null;
+    if (scope.hasEvidence) {
+      if (scope.key) prop = matchPropertyByScope(scope.key, propertyById.get(v.property_id), custProps, v.customer_id);
+    } else if (custProps.length === 1) {
+      prop = custProps[0];
     }
+    if (prop) out.set(v.id, { propertyId: prop.id, addressKey: prop.address_key || addressKey(prop) || null, neighborhoodId: prop.neighborhood_id || null });
   }
   return out;
 }
 
-/**
- * Resolves each neighborhood id up through any merged_into_id chain to its active
- * canonical root, and returns every member id merged into those roots so gates
- * on merged sources stay visible (and automatically separate on merge undo).
- */
 async function loadCanonicalFamilies(conn, nbIds) {
   if (!nbIds.length) return { rootByNb: new Map(), hoodByRoot: new Map(), memberIds: [], rootByMember: new Map() };
   const up = await conn.raw(`
@@ -300,54 +311,13 @@ async function gateGuidanceForVisits(conn, visits, { now = new Date() } = {}) {
     const neighborhood = rootId ? hoodByRoot.get(rootId) : null;
     if (!neighborhood) continue;
     const evalTime = etClockFromVisit(visitById.get(visitId)) || now;
-    const g = selectVisitGateGuidance({ gates: gatesByRoot.get(rootId) || [], track: trackByProp.get(home.propertyId) || null, neighborhood, now: evalTime });
+    const g = selectVisitGateGuidance({
+      gates: gatesByRoot.get(rootId) || [], track: trackByProp.get(home.propertyId) || null,
+      homeAddressKey: home.addressKey, neighborhood, now: evalTime,
+    });
     if (g) out.set(visitId, g);
   }
   return out;
-}
-
-function addDays(isoDate, days) {
-  const d = new Date(`${isoDate}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
-function hasOpenVerifiedEntry(gates, visit) {
-  const clock = etClockFromVisit(visit) || new Date();
-  return gates.some((g) => g.status === 'verified' && g.entry_ok && g.access_kind !== 'resident_only' && isGateOpenAt(g.hours_rule, clock));
-}
-
-async function dispatchGateCoverage(conn, { fromDate = etDateString(), days = 14 } = {}) {
-  const toDate = addDays(fromDate, Math.max(1, Math.min(60, days)));
-  const visits = await conn('scheduled_services')
-    .where('scheduled_date', '>=', fromDate).where('scheduled_date', '<', toDate)
-    .whereIn('status', ACTIVE_COVERAGE_STATUSES)
-    .select('id', 'customer_id', 'property_id', 'scheduled_date', 'window_start', 'service_address_line1', 'service_address_zip');
-  const homes = await resolveVisitHomes(conn, visits);
-  const nbIds = [...new Set([...homes.values()].map((h) => h.neighborhoodId).filter(Boolean))];
-  const { rootByNb, hoodByRoot, memberIds, rootByMember } = await loadCanonicalFamilies(conn, nbIds);
-  if (!hoodByRoot.size) return { fromDate, toDate, totalVisits: visits.length, gatedVisits: 0, verifiedVisits: 0, unverifiedCommunities: [] };
-  const [accessNbs, gateRows] = await Promise.all([
-    conn('neighborhood_access').whereIn('neighborhood_id', memberIds).whereNot('status', 'retired').distinct('neighborhood_id').pluck('neighborhood_id'),
-    conn('community_gates').whereIn('neighborhood_id', memberIds).select('neighborhood_id', 'status', 'entry_ok', 'access_kind', 'hours_rule'),
-  ]);
-  const gatedRoots = new Set([...accessNbs, ...gateRows.map((g) => g.neighborhood_id)].map((id) => rootByMember.get(id)).filter(Boolean));
-  const gatesByRoot = groupGatesByRoot(gateRows, rootByMember);
-  let gatedVisits = 0;
-  let verifiedVisits = 0;
-  const unverifiedCounts = new Map();
-  for (const visit of visits) {
-    const home = homes.get(visit.id);
-    const rootId = home ? rootByNb.get(home.neighborhoodId) : null;
-    if (!rootId || !gatedRoots.has(rootId)) continue;
-    gatedVisits += 1;
-    if (hasOpenVerifiedEntry(gatesByRoot.get(rootId) || [], visit)) verifiedVisits += 1;
-    else unverifiedCounts.set(rootId, (unverifiedCounts.get(rootId) || 0) + 1);
-  }
-  const unverifiedCommunities = [...unverifiedCounts.entries()]
-    .map(([id, visitCount]) => ({ id, name: hoodByRoot.get(id).name, visitCount }))
-    .sort((a, b) => b.visitCount - a.visitCount).slice(0, 20);
-  return { fromDate, toDate, totalVisits: visits.length, gatedVisits, verifiedVisits, unverifiedCommunities };
 }
 
 function reconcileWaypoint(legacyPin, guidance) {
@@ -412,6 +382,6 @@ function stampGateGuidance(rows, gateGuidanceByVisit) {
 module.exports = {
   GATE_STATUSES, ACCESS_KINDS, REPORT_OUTCOMES, REPORT_DIRECTIONS, DISPUTING_OUTCOMES,
   validCoordPair, haversineMeters, validateHoursRule, etClockFromVisit, isGateOpenAt, simplifyTrack,
-  serializeGate, selectVisitGateGuidance, reconcileWaypoint, resolveVisitHomes,
-  gateGuidanceForVisits, dispatchGateCoverage, loadDayGateContext, attachWeekGateContext, stampGateGuidance,
+  serializeGate, selectVisitGateGuidance, reconcileWaypoint, resolveVisitHomes, loadCanonicalFamilies,
+  groupGatesByRoot, gateGuidanceForVisits, loadDayGateContext, attachWeekGateContext, stampGateGuidance,
 };
