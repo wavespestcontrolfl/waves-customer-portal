@@ -107,7 +107,6 @@ async function assessmentEligibility(estimate, data, conn = db) {
   // A customer's own plan quote that staff changed: its accept refuses it and its page books nothing, so no visit is
   // booked from it here either (codex pre-push P1). Judged on the row this read has: the booking re-check's is locked.
   if (require('../services/cancellation-resolution/restart').staffChangedQuoteRefusal(estimate)) return { state: 'gone' };
-  if (await suppressedByFirstVisitTreats(estimate, data, conn)) return { state: 'gone' };
   const customer = await conn('customers').where({ id: estimate.customer_id }).whereNull('deleted_at').first(...CUSTOMER_COLUMNS);
   if (!customer?.address_line1) return { state: 'gone' };
   const { sameProperty } = require('../services/estimate-consultation-offer');
@@ -124,6 +123,7 @@ async function assessmentEligibility(estimate, data, conn = db) {
   // own check, inspection-public.js).
   const visit = await inspection().findOpenVisit(conn, customer.id, { assessmentOnly: true });
   if (visit) return { state: 'already_booked', customer, visit };
+  if (await suppressedByFirstVisitTreats(estimate, data, conn)) return { state: 'gone' };
   if (await hadCompletedAssessmentLook(conn, estimate)) return { state: 'gone' };
   return { state: 'ok', customer };
 }

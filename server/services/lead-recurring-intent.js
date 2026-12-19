@@ -145,7 +145,33 @@ function extractedLeadTextSnippets(lead) {
   return EXTRACTED_DATA_TEXT_KEYS.flatMap((k) => flattenExtractedValues(data[k]));
 }
 
+const GENERAL_PEST_SERVICE_KEYS = new Set([
+  'pest',
+  'pest_control',
+  'general_pest',
+  'general_pest_control',
+  'quarterly_pest',
+  'pest_quarterly',
+  'recurring_pest',
+  'recurring_pest_control',
+  'one_time_pest',
+  'onetime_pest',
+  'onetimepest',
+]);
+
+function hasNonGeneralPestServiceKey(lead) {
+  if (!lead) return false;
+  const extracted = parseEstimateDataObject(lead.extracted_data) || {};
+  const keys = [lead.service_key, extracted.service_key, extracted.service];
+  return keys.some((raw) => {
+    if (typeof raw !== 'string') return false;
+    const norm = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
+    return Boolean(norm) && !GENERAL_PEST_SERVICE_KEYS.has(norm);
+  });
+}
+
 function hasKeepCue(lead, estimate) {
+  if (hasNonGeneralPestServiceKey(lead)) return true;
   const l = lead || {};
   const e = estimate || {};
   const texts = [

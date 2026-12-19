@@ -581,8 +581,11 @@ function assessmentPredraftVisitId(row) {
 function isPendingAssessmentPredraft(row) {
   const visitId = assessmentPredraftVisitId(row);
   if (!visitId) return false;
-  const status = row?.assessment_visit_status;
-  if (status) return !TERMINAL_ASSESSMENT_VISIT_STATUSES.has(String(status).trim().toLowerCase());
+  if (Object.prototype.hasOwnProperty.call(row, 'assessment_visit_status')) {
+    const status = row.assessment_visit_status;
+    if (!status) return false;
+    return !TERMINAL_ASSESSMENT_VISIT_STATUSES.has(String(status).trim().toLowerCase());
+  }
   return true;
 }
 
@@ -721,6 +724,7 @@ async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = r
       'id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email',
       'property_id', 'address', 'estimate_data',
       'service_interest', 'monthly_total', 'annual_total', 'onetime_total', 'created_at', 'expires_at', 'source',
+      conn.raw("(SELECT ss.status FROM scheduled_services ss WHERE ss.id::text = COALESCE(estimates.estimate_data ->> 'scheduled_service_id', estimates.estimate_data -> 'assessment_exception' ->> 'scheduled_service_id') LIMIT 1) AS assessment_visit_status"),
     );
 
   if (!Array.isArray(rawDrafts) || rawDrafts.length === 0) {
@@ -742,7 +746,7 @@ async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = r
   const created = await raise(STUCK_CATEGORY, spec, {
     dedupeKey,
     detail,
-    bell: true,
+    bellDefault: true,
     metadata: meta,
   });
   if (!created || (created.id == null && !created.suppressed)) {

@@ -277,7 +277,7 @@ describe('PR 1A: runUnsentDraftAgingAlert morning digest', () => {
       expect.objectContaining({
         dedupeKey: 'unsent-estimate-drafts:2026-12-18',
         link: '/admin/estimates?filter=drafts',
-        bell: true,
+        bellDefault: true,
         metadata: expect.objectContaining({
           area: 'Estimates',
           severity: 'needs-you',
@@ -385,6 +385,9 @@ describe('PR 1B: GATE_GENERAL_PEST_FIRST_VISIT_TREATS consultation suppression',
     ['Quiz commercial property business', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { quiz: { kind: 'pest', seeing: 'ants', property: 'business' } } } }],
     ['Quiz lawn kind', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { quiz: { kind: 'lawn', seeing: 'bugs', property: 'house' } } } }],
     ['Specialty service_key (termites)', { lead: { service_interest: 'Recurring Pest Control', service_key: 'termites' } }],
+    ['Specialty service_key (bora_care)', { lead: { service_interest: 'Recurring Pest Control', service_key: 'bora_care' } }],
+    ['Specialty service_key (mud_dauber_removal)', { lead: { service_interest: 'Recurring Pest Control', service_key: 'mud_dauber_removal' } }],
+    ['Specialty service_key (cockroach_control)', { lead: { service_interest: 'Recurring Pest Control', service_key: 'cockroach_control' } }],
     ['Underscore specialty service_key (rodent_trapping_exclusion)', { lead: { service_interest: 'Recurring Pest Control', service_key: 'rodent_trapping_exclusion' } }],
     ['Specialty extracted_data.service_key (rodents)', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { service_key: 'rodents' } } }],
     ['Specialty extracted_data.service (termite_control)', { lead: { service_interest: 'Recurring Pest Control', extracted_data: { service: 'termite_control' } } }],
