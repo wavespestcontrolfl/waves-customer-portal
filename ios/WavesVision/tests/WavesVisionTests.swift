@@ -205,4 +205,36 @@ final class WavesVisionTests: XCTestCase {
             XCTFail("Expected Wearables.configure() to succeed, got: \(error)")
         }
     }
+
+    @MainActor
+    func testGlassesEngineMockPairsAllThreeMetaModels() {
+        let engine = GlassesEngine()
+        XCTAssertTrue(engine.isSDKConfigured, "Expected SDK configured: \(engine.statusLine)")
+        engine.startMockPair(model: .oakleyMetaHSTN)
+        XCTAssertTrue(engine.isConnected); XCTAssertFalse(engine.hasDisplay)
+        engine.startMockPair(model: .oakleyMetaVanguard)
+        XCTAssertTrue(engine.isConnected); XCTAssertFalse(engine.hasDisplay)
+        engine.startMockPair(model: .metaRayBanDisplay)
+        XCTAssertTrue(engine.isConnected); XCTAssertTrue(engine.hasDisplay)
+    }
+
+    @MainActor
+    func testDrivingLockClearsVisualGateCodesAndSignOutWipesSession() {
+        let engine = GlassesEngine()
+        engine.visualGateCodes = ["Gate: #4829"]
+        engine.applySpeed(5.0) // ~11 mph
+        XCTAssertTrue(engine.isVisualLocked)
+        XCTAssertTrue(engine.visualGateCodes.isEmpty, "Visual gate codes must vanish once driving speed is reached")
+
+        engine.user = VisionUser(id: "u1", name: "Admin", role: "admin")
+        engine.lastFaceIDAt = Date()
+        engine.draftNote = "Draft note"
+        engine.ibReply = "IB reply"
+        engine.signOut()
+        XCTAssertNil(engine.user)
+        XCTAssertNil(engine.lastFaceIDAt)
+        XCTAssertFalse(engine.ownerIBUnlocked)
+        XCTAssertTrue(engine.draftNote.isEmpty)
+        XCTAssertTrue(engine.ibReply.isEmpty)
+    }
 }
