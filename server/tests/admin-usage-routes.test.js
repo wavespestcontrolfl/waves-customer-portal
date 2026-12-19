@@ -678,3 +678,25 @@ describe('admin usage: GET /timings', () => {
     }
   });
 });
+
+describe('admin usage: field Protocols /admin/today/reference', () => {
+  test('records /admin/today/reference verbatim for a technician login', async () => {
+    const chain = makeChain();
+    db.mockReset();
+    db.mockImplementation(() => chain);
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/usage/track`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pageKey: 'today', path: '/admin/today/reference', source: 'in-app' }),
+      });
+      expect(res.status).toBe(204);
+      expect(chain.calls.insert).toMatchObject({
+        technician_id: 'b0000000-0000-4000-8000-000000000002',
+        page_key: 'today',
+        path: '/admin/today/reference',
+        source: 'in-app',
+      });
+    });
+  });
+});

@@ -74,6 +74,32 @@ function SopSheet({ procedure, onClose, D }) {
   </div>, document.body);
 }
 
+const GLANCE_PROGRAMS = new Set([
+  'st_augustine', 'tree_shrub', 'pest', 'rodent', 'mosquito', 'palm_injection',
+  'cockroach', 'flea', 'bed_bug', 'bee_wasp', 'termite', 'mosquito_misting',
+]);
+
+export function protocolCardHref(
+  procedure,
+  pathname = typeof window !== 'undefined' ? window.location.pathname : '',
+  search = typeof window !== 'undefined' ? window.location.search : '',
+) {
+  const key = procedure?.programKey;
+  if (!key || !GLANCE_PROGRAMS.has(key)) return null;
+  const params = new URLSearchParams();
+  const inToday = /^\/admin\/today(?:\/|$)/.test(String(pathname || ''));
+  if (inToday) {
+    const selectedVisit = new URLSearchParams(search || '').get('visit');
+    if (selectedVisit) params.set('visit', selectedVisit);
+  } else {
+    params.set('tab', 'protocols');
+  }
+  params.set('program', key);
+  if (procedure.visitMonth) params.set('month', String(procedure.visitMonth));
+  else if (procedure.visitNumber != null) params.set('card', String(procedure.visitNumber));
+  return `${inToday ? '/admin/today/reference' : '/admin/dispatch'}?${params.toString()}`;
+}
+
 export default function VisitProtocol({ card, D, onJobCard }) {
   const [sheet, setSheet] = useState(null);
   const lines = [{ name: card.strip?.program || 'Booked service', procedure: card.protocol.procedure, note: card.lineNote }, ...card.protocol.addons];
@@ -86,15 +112,25 @@ export default function VisitProtocol({ card, D, onJobCard }) {
       <p>Check these warnings before application.</p>
       {card.planBlocks.map((block, i) => <p key={i}>{block.message}</p>)}
     </div>}
-    {lines.map((line, i) => <section key={i} style={{ borderBottom: `1px solid ${D.border}`, padding: '20px 0' }}>
-      <p style={{ color: D.muted }}>{line.name}</p>
-      {line.procedure ? <>
-        {line.procedure.fieldGuide
-          ? <TreeShrubFieldGuide guide={line.procedure.fieldGuide} mode="tech" safetyRules={line.procedure.safetyRules} products={Array.isArray(card.products) ? card.products : []} />
-          : <ProcedureText procedure={line.procedure} D={D} products={Array.isArray(card.products) ? card.products : []} />}
-        <button type="button" onClick={() => setSheet(line.procedure)} style={{ minHeight: 44, padding: '8px 16px', background: D.heading, color: D.white, border: `1px solid ${D.heading}` }}>Read SOP</button>
-      </> : <p>{line.note || 'No published procedure is available for this booked service.'}</p>}
-    </section>)}
+    {lines.map((line, i) => {
+      const cardHref = protocolCardHref(line.procedure);
+      return <section key={i} style={{ borderBottom: `1px solid ${D.border}`, padding: '20px 0' }}>
+        <p style={{ color: D.muted }}>{line.name}</p>
+        {line.procedure ? <>
+          {line.procedure.fieldGuide
+            ? <TreeShrubFieldGuide guide={line.procedure.fieldGuide} mode="tech" safetyRules={line.procedure.safetyRules} products={Array.isArray(card.products) ? card.products : []} />
+            : <ProcedureText procedure={line.procedure} D={D} products={Array.isArray(card.products) ? card.products : []} />}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+            {cardHref && (
+              <a href={cardHref} style={{ display: 'inline-flex', alignItems: 'center', minHeight: 48, padding: '8px 16px', borderRadius: 4, background: '#065A8C', color: '#FFFFFF', fontWeight: 700, textDecoration: 'none' }}>
+                Open protocol card
+              </a>
+            )}
+            <button type="button" onClick={() => setSheet(line.procedure)} style={{ minHeight: 48, padding: '8px 16px', borderRadius: 4, background: D.heading, color: D.white, border: `1px solid ${D.heading}` }}>Read SOP</button>
+          </div>
+        </> : <p>{line.note || 'No published procedure is available for this booked service.'}</p>}
+      </section>;
+    })}
     {sheet && <SopSheet procedure={sheet} D={D} onClose={() => setSheet(null)} />}
   </div>;
 }
