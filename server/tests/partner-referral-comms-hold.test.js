@@ -479,6 +479,13 @@ describe('PR 3: Partner referral hard automated-comms hold (TCPA & consent guard
     });
     expect(staleRefusal).toMatchObject({ code: 409 });
 
+    const emptyRefusal = guardPartnerOptInLeadUpdate(
+      { partner_referral_meta: JSON.stringify({ homeowner_permission_confirmed: true, direct_homeowner_opt_in: true }) },
+      current,
+      { partner_referral_meta: { homeowner_permission_confirmed: true, direct_homeowner_opt_in: true }, seen_contact: {} },
+    );
+    expect(emptyRefusal).toMatchObject({ code: 409 });
+
     const freshUpdates = { partner_referral_meta: JSON.stringify({ homeowner_permission_confirmed: true, direct_homeowner_opt_in: true }) };
     const freshRefusal = guardPartnerOptInLeadUpdate(freshUpdates, current, {
       partner_referral_meta: { homeowner_permission_confirmed: true, direct_homeowner_opt_in: true },

@@ -1721,7 +1721,7 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
         estimateId: estimate.id,
         ...(estimateIds ? { estimateIds } : {}),
       });
-      if (result.blocked) {
+      if (result.blocked || partnerEmailHeld) {
         return require('../services/partner-referral-comms-hold').buildEstimateEmailBlockedResult(result, templateKey, partnerEmailHeld);
       }
       return { ok: !!result.sent, providerAttempted: result.providerAttempted === true, providerAccepted: result.providerAccepted === true, messageId: result.message?.provider_message_id || null, template: templateKey, ...ccField, ...pdfPieces.resultExtras(result) };

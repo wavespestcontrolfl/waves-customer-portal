@@ -236,12 +236,18 @@ function sameUpdatedAt(seen, current) {
   return new Date(seen).getTime() === new Date(current).getTime();
 }
 
+function seenContactMatchesCurrent(seenContact, current) {
+  return last10Digits(seenContact.phone) === last10Digits(current.phone)
+    && normalizeEmailKey(seenContact.email) === normalizeEmailKey(current.email)
+    && String(seenContact.customer_id || '') === String(current.customer_id || '');
+}
+
 function staleOptInRefusal(updates, current, reqBody) {
   const seenContact = reqBody?.seen_contact && typeof reqBody.seen_contact === 'object' ? reqBody.seen_contact : null;
   if (seenContact) {
-    return didLeadContactChange(seenContact, current)
-      ? { code: 409, error: 'Lead contact details changed since this view loaded. Refresh before recording homeowner opt-in.' }
-      : null;
+    return seenContactMatchesCurrent(seenContact, current)
+      ? null
+      : { code: 409, error: 'Lead contact details changed since this view loaded. Refresh before recording homeowner opt-in.' };
   }
   const hasContactUpdate = ['phone', 'email', 'customer_id'].some((k) => updates[k] !== undefined);
   if (hasContactUpdate || sameUpdatedAt(reqBody?.seen_updated_at, current.updated_at)) return null;

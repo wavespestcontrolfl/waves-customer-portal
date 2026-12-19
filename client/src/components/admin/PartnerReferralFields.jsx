@@ -84,7 +84,7 @@ export function PartnerReferralFields({ formData, setFormData }) {
 export function PartnerReferralBadge({ lead, onOptInRecorded, className = "" }) {
   const [saving, setSaving] = useState(false);
   const [recorded, setRecorded] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState(null);
   const [err, setErr] = useState("");
 
   if (!lead?.referral_partner_id && lead?.partner_comms_hold !== true) return null;
@@ -100,11 +100,11 @@ export function PartnerReferralBadge({ lead, onOptInRecorded, className = "" }) 
         method: "PUT",
         body: JSON.stringify({
           partner_referral_meta: nextMeta,
-          seen_contact: { phone: lead.phone, email: lead.email, customer_id: lead.customer_id },
+          seen_contact: confirming,
         }),
       });
       setRecorded(true);
-      setConfirming(false);
+      setConfirming(null);
       onOptInRecorded?.(res?.lead);
     } catch {
       setErr("Could not save opt-in. Try again.");
@@ -132,7 +132,7 @@ export function PartnerReferralBadge({ lead, onOptInRecorded, className = "" }) 
           <button
             type="button"
             disabled={saving}
-            onClick={() => setConfirming(false)}
+            onClick={() => setConfirming(null)}
             className="rounded border border-zinc-300 px-2 py-0.5 text-zinc-700 hover:bg-zinc-100"
           >
             Cancel
@@ -141,7 +141,7 @@ export function PartnerReferralBadge({ lead, onOptInRecorded, className = "" }) 
       ) : (
         <button
           type="button"
-          onClick={() => setConfirming(true)}
+          onClick={() => setConfirming({ phone: lead.phone, email: lead.email, customer_id: lead.customer_id })}
           className="text-xs font-medium text-sky-700 underline hover:text-sky-900"
         >
           Record homeowner opt-in
