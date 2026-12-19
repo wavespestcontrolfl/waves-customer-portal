@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_GENERAL_PEST_FIRST_VISIT_TREATS=true (owner 2026-12-18 "ok do tehse", Fable 5.2 + Astra 6.3 advised, $0/mo, dark by default: suppresses the free-consultation / Waves Assessment offer on estimate pages, gone-quiet estimate emails, and new-lead emails ONLY when positive structured/service evidence identifies standard residential general pest with zero lawn, tree & shrub, termite/WDO/swarmer/wood, rodent/exclusion, mosquito, German roach/bed bug/flea/bee/wasp, commercial, or inspection-request cues — keeping free Waves Assessments intact for every complex/non-general-pest inquiry. Read at call time via generalPestFirstVisitTreatsLive(), strict 'true'. Off = byte-identical consultation offers. Owner-flip only. Kill = unset.)
  *   GATE_ESTIMATE_PHOTO_WALKTHROUGH=true (owner 2026-12-18 "build now", $0/mo, dark by default: enables admin upload/edit/reorder/delete/publish of 1-6 EXIF-stripped site walkthrough photos per estimate [estimate_walkthrough_photos + frozen estimate_walkthrough_snapshots] and customer-facing display inside Estimate Glass service cards and EstimateProposalDocument PDF with instant live hide/delete pull and strict copy/no-annual-total validation. Read at call time via estimatePhotoWalkthroughLive(), strict 'true'. Off = admin routes answer 404 {enabled:false}, freeze skips, and public /data omits walkthroughPhotos byte-identically. Kill = unset.)
  *   GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI=true (owner 2026-12-18 "build now", paid Gemini vision spend ~$0.08-$0.45/mo at 20-100 photo quotes/mo, dark by default: enables admin "Draft captions" Gemini vision pass grounded in Waves live county protocols with DB-backed per-estimate [3] and daily [40] caps and mandatory staff review [reviewed_at] before publish. Separate from GATE_ESTIMATE_PHOTO_WALKTHROUGH so killing AI never pulls already-sent customer photos. Read at call time via estimatePhotoWalkthroughAiLive(), strict 'true'. Off = /analyze answers 404 {enabled:false} and zero model calls run. Kill = unset.)
  *   GATE_ZELLE_LAST_NAME_MATCH=true (owner 2026-12-18 "fix + build", Fable 5.2 advised, $0/mo, dark by default: when GATE_ZELLE_BANK_RECONCILE is also live, allows a Zelle credit whose payer differs in first name [e.g. spouse/sibling] to auto-settle ONLY when exact cents, 0-30 day invoice age, simple single-word surname >=3 chars, unique customer surname across the entire DB, non-denied owner surname [default benetti], and zero prior ignored/no_match personal credits from that payer. Off = household last-name matches park ranked at top with a blank manual Apply picker. Read at call time via zelleLastNameMatchLive(), strict 'true'. Owner-flip only. Kill = unset, leaving GATE_ZELLE_BANK_RECONCILE intact.)
@@ -9995,3 +9996,14 @@ function fieldFindingBarAllowedForRole(techRole, env = process.env) {
 module.exports.fieldFindingEstimatePhotosMode = fieldFindingEstimatePhotosMode;
 module.exports.fieldFindingEstimatePhotosLive = fieldFindingEstimatePhotosLive;
 module.exports.fieldFindingBarAllowedForRole = fieldFindingBarAllowedForRole;
+
+// GATE_GENERAL_PEST_FIRST_VISIT_TREATS read at CALL time (owner 2026-12-18 "ok do tehse", Fable 5.2 + Astra 6.3 advised, DARK by default).
+// Strict 'true'. Suppresses free-consultation offers on estimate pages, gone-quiet follow-up emails, and new-lead emails
+// ONLY for positively identified standard residential general pest leads/estimates with zero complex/specialty/inspection cues,
+// guiding them directly to paid Visit 1 ("First Visit Treats") while keeping free Waves Assessments for lawn, T&S, termite,
+// rodent/exclusion, mosquito, commercial, and ambiguous asks. Off = byte-identical consultation offers. Owner-flip only. Kill = unset.
+function generalPestFirstVisitTreatsLive(env = process.env) {
+  return env.GATE_GENERAL_PEST_FIRST_VISIT_TREATS === 'true';
+}
+// GATE_GENERAL_PEST_FIRST_VISIT_TREATS reader, on its own line so gate PRs never conflict.
+module.exports.generalPestFirstVisitTreatsLive = generalPestFirstVisitTreatsLive;

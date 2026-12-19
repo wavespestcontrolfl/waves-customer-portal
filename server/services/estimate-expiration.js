@@ -20,9 +20,23 @@ const { evaluateReplyExpiryPause, replyExtensionDeadline, shouldPauseEstimateExp
 
 const REPLY_CHECK_COLUMNS = [
   'id', 'status', 'source', 'customer_id', 'customer_email', 'customer_phone',
-  'estimate_slug', 'estimate_group_id', 'sent_at', 'viewed_at', 'accepted_at', 'expires_at',
+  'estimate_slug', 'estimate_group_id', 'sent_at', 'viewed_at', 'last_viewed_at', 'view_count', 'accepted_at', 'expires_at',
   'archived_at', 'created_at', 'estimate_data', 'disposition', 'disposition_source', 'disposition_at',
 ];
+
+function rowShowsDeliveryOrView(row) {
+  if (!row) return false;
+  const st = String(row.status || '').trim().toLowerCase();
+  if (st === 'sent' || st === 'viewed') return true;
+  return Boolean(row.sent_at || row.viewed_at || row.last_viewed_at || Number(row.view_count) > 0);
+}
+
+// True ONLY when the estimate had real customer delivery or view evidence before expiry
+// (Fable 5.2 + Astra 6.3, 2026-12-18): never-sent, never-viewed internal drafts still age
+// out cleanly for DB hygiene, but must not fire misleading "Customer walked away" office bells.
+function hadCustomerDeliveryOrView(preRow, postRow = null) {
+  return rowShowsDeliveryOrView(preRow) || rowShowsDeliveryOrView(postRow);
+}
 
 // Every expiry flip also stamps WHY (estimator audit 2026-08-29 P0): the
 // 130-of-161 losses that expire silently were the whole learning gap. The
@@ -153,7 +167,9 @@ async function flipOneCandidate(buildQuery, candidateId, columns, now, explicitE
   });
   if (!committed.row) return { row: null, repliedSkipped: committed.repliedSkipped };
   const surviving = await reconcileMidTransitionReply(committed.locked, committed.row, now, explicitExpiry);
-  return surviving ? { row: surviving, repliedSkipped: 0 } : { row: null, repliedSkipped: 1 };
+  if (!surviving) return { row: null, repliedSkipped: 1 };
+  const customerReached = hadCustomerDeliveryOrView(committed.locked, surviving);
+  return { row: { ...surviving, _customerReached: customerReached }, repliedSkipped: 0 };
 }
 
 // Flips one batch of estimates to expired and returns the flipped rows,
@@ -180,11 +196,36 @@ async function flipExpiredBatch(buildQuery, columns, now, { explicitExpiry = fal
   return { rows, repliedSkipped };
 }
 
+async function notifyExpiredEstimates(expiredRows) {
+  const notifiableRows = expiredRows.filter((r) => (typeof r._customerReached === 'boolean' ? r._customerReached : hadCustomerDeliveryOrView(r)));
+  const unsentSuppressed = expiredRows.length - notifiableRows.length;
+  if (unsentSuppressed > 0) {
+    logger.info(`[estimate-expiration] suppressed walk-away notification for ${unsentSuppressed} unsent/unviewed draft(s)`);
+  }
+  const total = notifiableRows.length;
+  if (total === 0) return;
+  try {
+    const { triggerNotification } = require('./notification-triggers');
+    const single = total === 1 ? notifiableRows[0] : null;
+    await triggerNotification('estimate_expired', {
+      count: total,
+      customerName: single?.customer_name || null,
+      monthlyTotal: single?.monthly_total || null,
+      annualTotal: single?.annual_total || null,
+      onetimeTotal: single?.onetime_total || null,
+      estimateId: single?.id || null,
+      names: notifiableRows.map((r) => r.customer_name).filter(Boolean).slice(0, 5),
+    });
+  } catch (e) {
+    logger.warn(`[estimate-expiration] notification trigger failed: ${e.message}`);
+  }
+}
+
 async function runEstimateExpiration() {
   const thresholdDays = getThresholdDays();
   const ageCutoff = new Date(Date.now() - thresholdDays * 24 * 60 * 60 * 1000);
   const now = new Date();
-  const flippedColumns = ['id', 'customer_name', 'monthly_total', 'annual_total', 'onetime_total', 'disposition'];
+  const flippedColumns = ['id', 'customer_name', 'monthly_total', 'annual_total', 'onetime_total', 'disposition', 'sent_at', 'viewed_at', 'last_viewed_at', 'view_count'];
 
   // Rule 1: aged-out — sent/viewed with sent_at older than the cutoff and
   // no accept/decline yet. Only flips live rows. Archived rows are parked
@@ -266,30 +307,12 @@ async function runEstimateExpiration() {
     logger.error(`[estimate-expiration] terminal-estimate deposit sweep failed: ${e.message}`);
   }
 
-  // Fire a single batched notification when anything flipped — one ping per
-  // cron run, not per estimate, so Virginia doesn't get 5 bells at 6am. The
-  // payload names who walked away so the bell/banner is actionable.
-  const expiredRows = [...agedRows, ...dateRows];
-  const total = expiredRows.length;
-  if (total > 0) {
-    try {
-      const { triggerNotification } = require('./notification-triggers');
-      const single = total === 1 ? expiredRows[0] : null;
-      await triggerNotification('estimate_expired', {
-        count: total,
-        customerName: single?.customer_name || null,
-        monthlyTotal: single?.monthly_total || null,
-        annualTotal: single?.annual_total || null,
-        onetimeTotal: single?.onetime_total || null,
-        estimateId: single?.id || null,
-        names: expiredRows.map((r) => r.customer_name).filter(Boolean).slice(0, 5),
-      });
-    } catch (e) {
-      logger.warn(`[estimate-expiration] notification trigger failed: ${e.message}`);
-    }
-  }
+  // Fire a single batched notification ONLY for estimates that actually reached
+  // or were viewed by a customer — unsent/unviewed internal drafts are covered
+  // proactively by the morning unsent-draft digest before expiry.
+  await notifyExpiredEstimates([...agedRows, ...dateRows]);
 
   return { aged: agedRows.length, dateExpired: dateRows.length };
 }
 
-module.exports = { runEstimateExpiration };
+module.exports = { runEstimateExpiration, _private: { hadCustomerDeliveryOrView } };

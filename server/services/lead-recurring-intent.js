@@ -21,6 +21,7 @@
 // resolve to false, the safe default ("never promise an owner visit we
 // didn't mean to").
 const { RECURRING_PEST_PROGRAMS, normalizeServiceKey } = require('../config/recurring-pest-programs');
+const { generalPestFirstVisitTreatsLive } = require('../config/feature-gates');
 
 function leadWantsRecurringPlan(lead) {
   const raw = lead?.service_interest;
@@ -36,4 +37,130 @@ function leadWantsRecurringPlan(lead) {
   return RECURRING_PEST_PROGRAMS.has(normalizeServiceKey(primary));
 }
 
-module.exports = { leadWantsRecurringPlan };
+const GENERAL_PEST_POSITIVE_LABELS = new Set([
+  ...RECURRING_PEST_PROGRAMS,
+  'recurring pest control',
+  'recurring general pest control',
+  'general pest control',
+  'pest control',
+]);
+
+// Complex, specialty, multi-trade, or inspection-request cues that MUST keep
+// the free Waves Assessment consultation offer available (Fable 5.2 + Astra 6.3).
+const CONSULTATION_KEEP_CUE_RE = /\b(lawn|turf|grass|weed|chinch|fungus|sod|tree|shrub|ornamental|palm|termite|termites|wdo|wood[\s-]?destroying|swarm(?:er|s|ing)?|wings?|flying\s+ants?|wood|mud\s+tube|tenting|fumigat\w*|rodent|rat|rats|mice|mouse|attic|exclus\w*|squirrel|wildlife|mosquito|mist(?:ing)?|german\s+(?:cock)?roach\w*|bed\s*bug\w*|flea\w*|tick\w*|fire\s+ant\w*|bee\w*|wasp\w*|hornet\w*|yellow\s*jacket\w*|commercial|restaurant|warehouse|office|hoa|condo\s+association|multi[\s-]?family|inspect(?:ion|or)?|assess(?:ment)?|come\s+look|not\s+sure|uncertain|unknown|infestat\w*)\b/i;
+
+function parseEstimateDataObject(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function isStandardPestLineItem(item) {
+  const svc = String(item.service || '').trim().toLowerCase();
+  if (svc !== 'pest_control' && svc !== 'pest') return false;
+  const roach = String(item.roachType || item.roach_type || '').trim().toLowerCase();
+  if (roach && roach !== 'none') return false;
+  return !CONSULTATION_KEEP_CUE_RE.test(String(item.name || item.label || ''));
+}
+
+function isStandardPestServiceEntry([key, val]) {
+  if (key !== 'pest' && key !== 'pest_control') return false;
+  const roach = String(val?.roachType || val?.roach_type || '').trim().toLowerCase();
+  return !roach || roach === 'none';
+}
+
+function lineItemsOf(data) {
+  const engine = data.engineResult || data.result;
+  return (engine && engine.lineItems) || data.lineItems || null;
+}
+
+function servicesMapOf(data) {
+  const inputs = data.engineInputs || data.inputs;
+  return (inputs && inputs.services) || null;
+}
+
+function structuredServicesGeneralPestOnly(estimateData) {
+  if (!estimateData) return null;
+  const lineItems = lineItemsOf(estimateData);
+  if (Array.isArray(lineItems) && lineItems.length > 0) {
+    const active = lineItems.filter((item) => Boolean(item && item.service));
+    return active.length > 0 && active.every(isStandardPestLineItem);
+  }
+  const servicesObj = servicesMapOf(estimateData);
+  if (servicesObj && typeof servicesObj === 'object') {
+    const enabled = Object.entries(servicesObj).filter(([, val]) => Boolean(val));
+    return enabled.length > 0 && enabled.every(isStandardPestServiceEntry);
+  }
+  return null;
+}
+
+function textIndicatesStandardGeneralPestOnly(raw) {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || /[+,&]/.test(trimmed) || CONSULTATION_KEEP_CUE_RE.test(trimmed)) return false;
+  return GENERAL_PEST_POSITIVE_LABELS.has(normalizeServiceKey(trimmed));
+}
+
+function hasCommercialOrProposalFlag(estimate, data) {
+  const category = String(estimate && estimate.category ? estimate.category : '').trim().toUpperCase();
+  if (category && category !== 'RESIDENTIAL') return true;
+  if (!data) return false;
+  const inputs = data.engineInputs || data.inputs;
+  return Boolean((inputs && inputs.isCommercial === true) || (data.proposal && typeof data.proposal === 'object'));
+}
+
+function hasKeepCue(lead, estimate) {
+  const l = lead || {};
+  const e = estimate || {};
+  return [l.service_interest, e.service_interest, e.notes, l.notes]
+    .some((v) => typeof v === 'string' && CONSULTATION_KEEP_CUE_RE.test(v));
+}
+
+function hasCompoundInterest(lead, estimate) {
+  const l = lead || {};
+  const e = estimate || {};
+  return [l.service_interest, e.service_interest].some((v) => typeof v === 'string' && v.includes('+'));
+}
+
+function textInterestsMatchGeneralPest(lead, estimate) {
+  const leadSvc = lead ? lead.service_interest : null;
+  const estSvc = estimate ? estimate.service_interest : null;
+  const primary = estSvc || leadSvc || '';
+  if (!textIndicatesStandardGeneralPestOnly(primary)) return false;
+  return !leadSvc || !estSvc || textIndicatesStandardGeneralPestOnly(leadSvc);
+}
+
+/**
+ * Single-sourced "First Visit Treats" consultation suppression predicate
+ * (owner 2026-12-18 "ok do tehse", dark behind GATE_GENERAL_PEST_FIRST_VISIT_TREATS).
+ *
+ * Returns true ONLY when positive evidence confirms standard residential
+ * general pest with zero specialty, commercial, or complex/inspection cues.
+ * Missing, compound, or ambiguous inputs fail safe to false (keep free Waves Assessment).
+ */
+function shouldSuppressGeneralPestConsultation({ lead = null, estimate = null, estimateData = null } = {}) {
+  if (!generalPestFirstVisitTreatsLive()) return false;
+  const rawData = estimateData || (estimate ? estimate.estimate_data : null);
+  const data = parseEstimateDataObject(rawData);
+  if (hasCommercialOrProposalFlag(estimate, data) || hasKeepCue(lead, estimate)) return false;
+  const structuredVerdict = structuredServicesGeneralPestOnly(data);
+  if (structuredVerdict !== null) return structuredVerdict && !hasCompoundInterest(lead, estimate);
+  return textInterestsMatchGeneralPest(lead, estimate);
+}
+
+function leadEligibleForConsultation(lead, { estimate = null, estimateData = null } = {}) {
+  return leadWantsRecurringPlan(lead) && !shouldSuppressGeneralPestConsultation({ lead, estimate, estimateData });
+}
+
+module.exports = {
+  leadWantsRecurringPlan,
+  shouldSuppressGeneralPestConsultation,
+  leadEligibleForConsultation,
+  CONSULTATION_KEEP_CUE_RE,
+};

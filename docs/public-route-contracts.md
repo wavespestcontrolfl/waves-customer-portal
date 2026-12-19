@@ -7500,7 +7500,11 @@ money-back, or no-contract terms merely because the page permits a
 category-specific satisfaction statement.
 `/data`'s optional `consultationOffer: { url }` (consultation-first lane,
 owner ruling 2026-09-23; dark behind BOTH `GATE_ESTIMATE_CONSULTATION_OFFER`
-and `GATE_LEAD_INSPECTION_LINK` — `server/services/estimate-consultation-offer.js`)
+and `GATE_LEAD_INSPECTION_LINK` — `server/services/estimate-consultation-offer.js`;
+additionally narrowed by dark `GATE_GENERAL_PEST_FIRST_VISIT_TREATS`, owner ruling
+2026-12-18: when `true`, suppresses `consultationOffer` for positively identified
+standard residential general-pest-only estimates/leads with zero specialty,
+commercial, or inspection cues while leaving all other consultation offers unchanged)
 is the "Want us to come look first?" section's link to the SAME
 `/inspection/:token` self-booking page the recurring-lead new_lead email
 offers (`lead-consultation-email-block.js`). This entry covers the page

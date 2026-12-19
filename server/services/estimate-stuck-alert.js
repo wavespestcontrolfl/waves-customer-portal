@@ -34,10 +34,16 @@ const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { composeAdminAlert, raiseAdminAlert, firstSentence, cutAtWord, breaksAlertRules, MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { fitAction, shortDateET } = require('./admin-alert-names');
+const { isInternalTestContact } = require('./internal-test-customers');
 const episodes = require('./admin-alert-episodes');
 
 const STUCK_CATEGORY = 'estimate_stuck';
 const KEY_PREFIX = `${STUCK_CATEGORY}:`;
+const UNSENT_DRAFT_KEY_PREFIX = 'unsent-estimate-drafts:';
+const UNSENT_DRAFT_MIN_AGE_MS = 24 * 60 * 60 * 1000;
+const UNSENT_DRAFT_OVERDUE_AGE_MS = 72 * 60 * 60 * 1000;
+const UNSENT_DRAFT_LOOKBACK_DAYS = 14;
+const UNSENT_DRAFT_EXCLUDED_SOURCES = ['one_tap_purchase', 'booking_assessment'];
 // The page's look-ahead window (client slotLookahead.js LOOKAHEAD_DAYS, the 90-day booking horizon).
 const LOOKAHEAD_DAYS = 90;
 const EMPTY_SEARCHES = 5;
@@ -505,6 +511,188 @@ async function closeSettledStuckAlerts({ now = new Date(), conn = db } = {}) {
   }
 }
 
+function normalizePhoneDigits10(raw) {
+  const d = String(raw || '').replace(/\D/g, '');
+  return d.length >= 10 ? d.slice(-10) : '';
+}
+
+function normalizeEmailLower(raw) {
+  return String(raw || '').trim().toLowerCase();
+}
+
+function draftIdentityKey(row) {
+  if (row?.customer_id) return `c:${String(row.customer_id).toLowerCase()}`;
+  const phone10 = normalizePhoneDigits10(row?.customer_phone);
+  if (phone10) return `p:${phone10}`;
+  const email = normalizeEmailLower(row?.customer_email);
+  if (email) return `e:${email}`;
+  return `id:${row?.id}`;
+}
+
+function draftHasPrice(row) {
+  return Number(row?.annual_total || 0) > 0 || Number(row?.onetime_total || 0) > 0 || Number(row?.monthly_total || 0) > 0;
+}
+
+function isSupersededDraft(draft, deliveredRows) {
+  const createdMs = new Date(draft.created_at).getTime();
+  if (!Number.isFinite(createdMs)) return false;
+  const windowStart = createdMs - 7 * 24 * 60 * 60 * 1000;
+  const custId = draft.customer_id ? String(draft.customer_id).toLowerCase() : null;
+  const phone10 = normalizePhoneDigits10(draft.customer_phone);
+  const email = normalizeEmailLower(draft.customer_email);
+  return deliveredRows.some((other) => {
+    if (!other || String(other.id) === String(draft.id)) return false;
+    const otherMs = new Date(other.created_at).getTime();
+    if (!Number.isFinite(otherMs) || otherMs < windowStart) return false;
+    if (custId && other.customer_id && String(other.customer_id).toLowerCase() === custId) return true;
+    if (phone10 && normalizePhoneDigits10(other.customer_phone) === phone10) return true;
+    if (email && normalizeEmailLower(other.customer_email) === email) return true;
+    return false;
+  });
+}
+
+function toActionableDraft(row, nowMs) {
+  const ageMs = nowMs - new Date(row.created_at).getTime();
+  return {
+    id: row.id,
+    customerName: String(row.customer_name || 'Prospect').trim() || 'Prospect',
+    serviceInterest: String(row.service_interest || 'Estimate').trim(),
+    ageHours: Math.max(24, Math.floor(ageMs / (60 * 60 * 1000))),
+    overdue: ageMs >= UNSENT_DRAFT_OVERDUE_AGE_MS,
+    needsPrice: !draftHasPrice(row),
+    annualTotal: Number(row.annual_total || 0),
+    oneTimeTotal: Number(row.onetime_total || 0),
+  };
+}
+
+function isActionableDraftCandidate(row, deliveredRows, seen) {
+  const phone = String(row?.customer_phone || '').trim();
+  const email = String(row?.customer_email || '').trim();
+  if (!phone && !email) return false;
+  if (isInternalTestContact({ customerId: row?.customer_id, firstName: row?.customer_name, phone, email })) return false;
+  if (isSupersededDraft(row, deliveredRows)) return false;
+  const key = draftIdentityKey(row);
+  if (seen.has(key)) return false;
+  seen.add(key);
+  return true;
+}
+
+function filterActionableUnsentDrafts(rawDrafts, deliveredRows, now) {
+  const nowMs = now.getTime();
+  const seen = new Set();
+  const sorted = [...(rawDrafts || [])].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  return sorted
+    .filter((row) => isActionableDraftCandidate(row, deliveredRows, seen))
+    .map((row) => toActionableDraft(row, nowMs));
+}
+
+function buildUnsentDraftDigestSpec(items, dateEt) {
+  const overdueCount = items.filter((i) => i.overdue).length;
+  const needsPriceCount = items.filter((i) => i.needsPrice).length;
+  const count = items.length;
+  const headline = `${count} unsent estimate draft${count === 1 ? '' : 's'} waiting to send`;
+  const parts = [];
+  if (overdueCount > 0) parts.push(`${overdueCount} past 72h`);
+  if (needsPriceCount > 0) parts.push(`${needsPriceCount} need${needsPriceCount === 1 ? 's' : ''} price`);
+  const topNames = items.slice(0, 4).map((i) => `${i.customerName}${i.needsPrice ? ' (needs price)' : ''}`).join(', ');
+  const suffix = parts.length ? ` (${parts.join(', ')})` : '';
+  const why = cutAtWord(`Drafts older than 24h${suffix}: ${topNames}.`, MAX_WHY_CHARS);
+  const detailLines = items.slice(0, 10).map((i) => {
+    const tags = [i.overdue ? 'OVERDUE 72h+' : `${i.ageHours}h`, i.needsPrice ? 'needs price' : null].filter(Boolean).join(', ');
+    return `- ${i.customerName} (${i.serviceInterest}) — ${tags}`;
+  });
+  return {
+    spec: {
+      headline,
+      why,
+      area: 'Pipeline',
+      actionLabel: 'Review drafts',
+      link: '/admin/estimates?status=draft',
+      subject: { type: 'check', id: 'unsent-estimate-drafts' },
+      doneWhen: 'reviewed',
+      who: 'person',
+    },
+    detail: detailLines.join('\n'),
+    meta: { as_of_date_et: dateEt, count, overdueCount, needsPriceCount },
+  };
+}
+
+async function closePriorUnsentDraftKeys(conn, now, keepKey, status, resolution) {
+  const keys = (await episodes.openAdminAlertKeys(conn, UNSENT_DRAFT_KEY_PREFIX))
+    .filter((k) => !keepKey || k < keepKey);
+  if (!keys.length) return 0;
+  return Number(await episodes.closeAdminAlertKeys(conn, keys, status, { now, resolution })) || 0;
+}
+
+/**
+ * Daily morning admin digest of genuinely actionable unsent estimate drafts
+ * aged >=24h (flagging >=72h as overdue and $0 drafts as "needs price").
+ * Skips synthetic/placeholder drafts, contactless rows, test customers,
+ * duplicates per prospect, and drafts superseded by a newer sent/accepted quote.
+ * Zero customer comms; closes prior day bells automatically when cleared.
+ */
+async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = raiseAdminAlert } = {}) {
+  const dateEt = etDateString(now);
+  const dedupeKey = `${UNSENT_DRAFT_KEY_PREFIX}${dateEt}`;
+  const cutoff24h = new Date(now.getTime() - UNSENT_DRAFT_MIN_AGE_MS);
+  const lookback = new Date(now.getTime() - UNSENT_DRAFT_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
+
+  const rawDrafts = await conn('estimates')
+    .where({ status: 'draft' })
+    .whereNull('sent_at')
+    .whereNull('viewed_at')
+    .whereNull('archived_at')
+    .whereNull('accepted_at')
+    .whereNull('declined_at')
+    .where('created_at', '<=', cutoff24h)
+    .where('created_at', '>=', lookback)
+    .where(function () { this.whereNull('expires_at').orWhere('expires_at', '>', now); })
+    .where(function () { this.whereNull('source').orWhereNotIn('source', UNSENT_DRAFT_EXCLUDED_SOURCES); })
+    .select(
+      'id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email',
+      'service_interest', 'monthly_total', 'annual_total', 'onetime_total', 'created_at', 'expires_at', 'source',
+    );
+
+  if (!Array.isArray(rawDrafts) || rawDrafts.length === 0) {
+    const closed = await closePriorUnsentDraftKeys(conn, now, null, 'cleared', 'Cleared — no aged unsent estimate drafts');
+    return { dateEt, count: 0, overdueCount: 0, needsPriceCount: 0, outcome: 'clean', closed };
+  }
+
+  const deliveredSince = new Date(lookback.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const deliveredRows = await conn('estimates')
+    .whereNull('archived_at')
+    .where('created_at', '>=', deliveredSince)
+    .where(function () {
+      this.whereNotNull('sent_at')
+        .orWhereNotNull('viewed_at')
+        .orWhereIn('status', ['sent', 'viewed', 'accepted']);
+    })
+    .select('id', 'customer_id', 'customer_phone', 'customer_email', 'created_at', 'status');
+
+  const items = filterActionableUnsentDrafts(rawDrafts, Array.isArray(deliveredRows) ? deliveredRows : [], now);
+  if (items.length === 0) {
+    const closed = await closePriorUnsentDraftKeys(conn, now, null, 'cleared', 'Cleared — no aged unsent estimate drafts');
+    return { dateEt, count: 0, overdueCount: 0, needsPriceCount: 0, outcome: 'clean', closed };
+  }
+
+  const { spec, detail, meta } = buildUnsentDraftDigestSpec(items, dateEt);
+  const created = await raise(STUCK_CATEGORY, spec, {
+    dedupeKey,
+    detail,
+    bell: true,
+    metadata: meta,
+  });
+  if (!created || (created.id == null && !created.suppressed)) {
+    throw new Error(`[unsent-draft-aging] notification insert failed for ${dedupeKey}`);
+  }
+  const closed = created.suppressed
+    ? 0
+    : await closePriorUnsentDraftKeys(conn, now, dedupeKey, 'replaced', "Replaced by today's unsent-draft digest");
+  const outcome = created.deduped ? 'deduped' : (created.suppressed ? 'silenced' : 'raised');
+  logger.info(`[unsent-draft-aging] ${dateEt}: ${items.length} draft(s) (${outcome})`);
+  return { dateEt, count: items.length, overdueCount: meta.overdueCount, needsPriceCount: meta.needsPriceCount, outcome, closed };
+}
+
 module.exports = {
   STUCK_CATEGORY,
   noteSlotAnswer,
@@ -516,6 +704,7 @@ module.exports = {
   noteExpiredReturn,
   noteStillDeciding,
   closeSettledStuckAlerts,
+  runUnsentDraftAgingAlert,
   categorySilenced,
-  _private: { holdLabel, refusalWhy, expiredWhy, settledReason, ROUTINE_ACCEPT_CODES },
+  _private: { holdLabel, refusalWhy, expiredWhy, settledReason, ROUTINE_ACCEPT_CODES, filterActionableUnsentDrafts, buildUnsentDraftDigestSpec, UNSENT_DRAFT_KEY_PREFIX },
 };
