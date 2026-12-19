@@ -7,6 +7,7 @@ const mockSyncSubledgers = jest.fn();
 const mockGetProfitAndLoss = jest.fn();
 const mockGetSalesTax = jest.fn();
 const mockGetTrialBalance = jest.fn();
+const mockGetArIntegrity = jest.fn().mockResolvedValue({ negative_customer_ar: [], overpaid_invoices: [] });
 const mockRaiseAdminAlert = jest.fn();
 const mockGetPlaidSnapshots = jest.fn().mockResolvedValue({ as_of: '2026-12-01', accounts: [], unavailable: [] });
 const mockHasTable = jest.fn().mockResolvedValue(true);
@@ -35,6 +36,7 @@ jest.mock('../services/accounting/statements', () => ({
   getProfitAndLoss: (...args) => mockGetProfitAndLoss(...args),
   getSalesTaxLiabilitySummary: (...args) => mockGetSalesTax(...args),
   getTrialBalance: (...args) => mockGetTrialBalance(...args),
+  getArIntegritySummary: (...args) => mockGetArIntegrity(...args),
 }));
 jest.mock('../services/accounting/plaid-reconcile', () => ({
   getPlaidReconciliationSnapshots: (...args) => mockGetPlaidSnapshots(...args),
@@ -80,6 +82,7 @@ beforeEach(() => {
   mockGetTrialBalance.mockResolvedValue({
     rows: [{ code: '1050', debit_balance_cents: 1500, credit_balance_cents: 0 }],
   });
+  mockGetArIntegrity.mockResolvedValue({ negative_customer_ar: [], overpaid_invoices: [] });
   mockRaiseAdminAlert.mockResolvedValue({ id: 'alert-1' });
 });
 

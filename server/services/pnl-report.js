@@ -77,6 +77,7 @@
 const { etParts, etDateString } = require('../utils/datetime-et');
 const { pnlPayRunWagesLive } = require('../config/feature-gates');
 const { payRunTotals, leaveOutPayRunCategory, bankLinesLeftOut } = require('./pay-run-books');
+const { applyGenuineStripeGapFilter, gapRemainingDueSql } = require('./accounting/stripe-gap-guard');
 
 // GATE_PNL_PAY_RUN_WAGES, read at call time. Guarded so a suite that mocks
 // feature-gates without this reader keeps today's behavior.
@@ -693,22 +694,14 @@ async function paidRevenueForWindow(db, startDate, endDate) {
       .first()
       .catch(missingTableOnly({ total: '0' })),
     // Paid-Stripe-invoice gap rows (no payments row for the PI) — same shape
-    // and credit netting as the dashboard's paidRevenueTotal. The not-exists
-    // guard ignores refund markers so a PARTIALLY refunded gap invoice keeps
-    // its receipt here (the ledger below subtracts the partial refund).
+    // and credit netting as the dashboard's paidRevenueTotal. Uses the shared
+    // stripe-gap-guard so off-Stripe check/Zelle settlements with abandoned
+    // PaymentIntent ids can never double-count revenue.
     etWindow(
-      db('invoices as i')
-        .where({ 'i.status': 'paid', 'i.processor': 'stripe' })
-        .whereNotNull('i.stripe_payment_intent_id')
-        .whereNotExists(function gapGuard() {
-          this.select(db.raw('1'))
-            .from('payments as p')
-            .whereRaw('p.stripe_payment_intent_id = i.stripe_payment_intent_id')
-            .whereRaw("COALESCE(p.metadata->>'source', '') <> 'invoice_refund'");
-        }),
+      applyGenuineStripeGapFilter(db('invoices as i'), db, { alias: 'i', hasPayments: true }),
       'i.paid_at',
     )
-      .select(db.raw('COALESCE(SUM(GREATEST(i.total - COALESCE(i.credit_applied, 0), 0))::text, \'0\') as total'))
+      .select(db.raw(`COALESCE(SUM(${gapRemainingDueSql('i', { hasPayments: true })}), 0)::text as total`))
       .first()
       .catch(missingTableOnly({ total: '0' })),
     // FULLY refunded gap invoices: the invoice flips to 'refunded' (and its
