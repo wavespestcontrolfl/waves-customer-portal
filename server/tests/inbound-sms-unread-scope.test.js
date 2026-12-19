@@ -53,8 +53,37 @@ test('customer counts bind account/internal scope and preserve response policy t
     customerId,
     excludePhones: [internalPhone],
     humanReplyTypes: ['manual', 'ai_approved', 'ai_revised', 'ai_assistant', 'ai_assistant_reply'],
+    staffActionConfirmationTypes: [
+      'appointment_rescheduled',
+      'reschedule_series_confirmation',
+      'appointment_recurring_placement_confirmed',
+      'service_cancellation_confirmation',
+      'service_cancellation_scoped_confirmation',
+      'estimate_sent',
+    ],
     ignoredInboundTypes: ['opt_out', 'opt_in', 'sms_reaction', 'help_request', 'reschedule_reply', 'mail_home_text_to_book', 'call_wide_net_slot_reply'],
   });
+});
+
+test('office Needs reply drops read threads older than 14 days while keeping old unread and recent read threads in parity', async () => {
+  const { openInboxRows, NEEDS_REPLY_SINCE, OFFICE_NEEDS_REPLY_READ_MAX_DAYS } = require('../services/sms-pending-conversations');
+  const now = new Date('2026-12-19T12:00:00Z');
+  mockCountRows = [
+    { id: 'old-read', peer: '9415550100', is_read: true, created_at: '2026-12-04T11:59:00Z', message_body: 'Can you move my stop?' },
+    { id: 'old-unread', peer: '9415550101', is_read: false, created_at: '2026-11-10T10:00:00Z', message_body: 'Still waiting on callback' },
+    { id: 'recent-read', peer: '9415550102', is_read: true, created_at: '2026-12-15T10:00:00Z', message_body: 'Gate code changed to 4321' },
+  ];
+  const counts = await countUnreadInboundSms({ role: 'admin', unreadOnly: true, since: NEEDS_REPLY_SINCE, now });
+  expect(counts).toEqual({
+    conversations: 1,
+    messages: 1,
+    needsReplyConversations: 2,
+    unreadNeedsReplyConversations: 1,
+  });
+  const inboxPeers = openInboxRows(mockCountRows, { now, maxReadAgeDays: OFFICE_NEEDS_REPLY_READ_MAX_DAYS }).map((r) => r.peer);
+  expect(inboxPeers).toEqual(['9415550101', '9415550102']);
+  expect(mockQueries[0].sql).toContain("os.message_type = ANY(CAST(:staffActionConfirmationTypes AS text[]))");
+  expect(mockQueries[0].sql).toContain("os.response_created_at <= os.inbound_created_at + INTERVAL '72 hours'");
 });
 
 

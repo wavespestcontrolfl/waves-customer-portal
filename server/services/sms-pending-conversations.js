@@ -2,6 +2,7 @@ const db = require('../models/db');
 const {
   HUMAN_REPLY_TYPES,
   DRAFT_REPLY_TYPES,
+  STAFF_ACTION_CONFIRMATION_SMS_TYPES,
   NON_ACTIONABLE_INBOUND_TYPES,
   inboundNeedsResponse,
   phoneIdentitySql,
@@ -89,8 +90,26 @@ function isAfterDone(inboundAt, handledAt, peerState) {
   return !boundary || Boolean(inboundAt && new Date(inboundAt) > new Date(boundary));
 }
 
-function openInboxRows(rows) {
-  return rows.filter((row) => !row.inbox_internal && isAfterDone(row.created_at, row.inbox_handled_at, row.peer_triage));
+// Owner rulings 2026-12-07 & 2026-12-19: read threads older than 14 days drop
+// off the office Schedule reply banner and Messages Needs-reply list, while
+// unread threads always stay visible regardless of age.
+const OFFICE_NEEDS_REPLY_READ_MAX_DAYS = 14;
+const OFFICE_REPLY_DAY_MS = 24 * 60 * 60 * 1000;
+
+function isWithinOfficeReplyWindow(row, now, maxReadAgeDays) {
+  if (!row.is_read || maxReadAgeDays == null) return true;
+  if (!row.created_at) return false;
+  const createdMs = new Date(row.created_at).getTime();
+  if (!Number.isFinite(createdMs)) return false;
+  return createdMs >= now.getTime() - (maxReadAgeDays * OFFICE_REPLY_DAY_MS);
+}
+
+function openInboxRows(rows, { now = new Date(), maxReadAgeDays = null } = {}) {
+  return rows.filter((row) => (
+    !row.inbox_internal
+    && isAfterDone(row.created_at, row.inbox_handled_at, row.peer_triage)
+    && isWithinOfficeReplyWindow(row, now, maxReadAgeDays)
+  ));
 }
 
 function buildWindowPredicates({ since, cutoff, includeExpired, customerId }) {
@@ -336,7 +355,13 @@ function buildResolutionCtesSql({ draftId, draftReplyToMessageId, callPeer, call
         ORDER BY mal.created_at DESC, mal.id DESC LIMIT 1
       ) audit ON os.twilio_sid IS NOT NULL
       LEFT JOIN message_drafts response_draft ON response_draft.id = ${draftId}
-      WHERE os.message_type = ANY(CAST(:humanReplyTypes AS text[]))
+      WHERE (
+          os.message_type = ANY(CAST(:humanReplyTypes AS text[]))
+          OR (
+            os.message_type = ANY(CAST(:staffActionConfirmationTypes AS text[]))
+            AND os.response_created_at <= os.inbound_created_at + INTERVAL '72 hours'
+          )
+        )
         AND os.delivery_status IN ('queued', 'sent', 'delivered')
         AND os.response_created_at > os.inbound_created_at
         AND (CASE WHEN os.message_type = ANY(CAST(:draftReplyTypes AS text[]))
@@ -550,6 +575,7 @@ async function loadPendingSmsConversations(options = {}) {
     ignoredInboundTypes: NON_ACTIONABLE_INBOUND_TYPES,
     humanReplyTypes: HUMAN_REPLY_TYPES,
     draftReplyTypes: DRAFT_REPLY_TYPES,
+    staffActionConfirmationTypes: STAFF_ACTION_CONFIRMATION_SMS_TYPES,
   });
 
   const actionable = rows.filter((row) => inboundNeedsResponse({
@@ -579,17 +605,21 @@ function countPeers(rows) {
   return new Set(rows.map((row) => row.peer)).size;
 }
 
-function countOfficeReplies(pending) {
-  const open = openInboxRows(pending);
+function countOfficeReplies(pending, options = {}) {
+  const maxReadAgeDays = options.maxReadAgeDays !== undefined
+    ? options.maxReadAgeDays
+    : (options.since ? OFFICE_NEEDS_REPLY_READ_MAX_DAYS : null);
+  const open = openInboxRows(pending, { now: options.now, maxReadAgeDays });
   return {
     needsReplyConversations: countPeers(open),
     unreadNeedsReplyConversations: countPeers(open.filter((row) => !row.is_read)),
   };
 }
 
-async function countPendingSmsConversations({
-  excludePhones = [], customerId = null, includePending = false, since = null, unreadOnly = false, role = null,
-} = {}) {
+async function countPendingSmsConversations(options = {}) {
+  const {
+    excludePhones = [], customerId = null, includePending = false, since = null, unreadOnly = false, role = null,
+  } = options;
   const office = unreadOnly && role === 'admin' && !customerId;
   const pending = await loadPendingSmsConversations({
     excludePhones, customerId, since, includeInboxState: office, includeCustomer: false,
@@ -599,7 +629,7 @@ async function countPendingSmsConversations({
   const result = {
     conversations: countPeers(actionable),
     messages: actionable.length,
-    ...(office ? countOfficeReplies(pending) : {}),
+    ...(office ? countOfficeReplies(pending, options) : {}),
   };
   if (includePending) {
     result.pendingMessageIds = actionable
@@ -617,4 +647,5 @@ module.exports = {
   callEndedAtSql,
   callStartedAtSql,
   NEEDS_REPLY_SINCE,
+  OFFICE_NEEDS_REPLY_READ_MAX_DAYS,
 };

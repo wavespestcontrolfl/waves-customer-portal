@@ -13,6 +13,19 @@ const HUMAN_REPLY_TYPES = Object.freeze([
 ]);
 const DRAFT_REPLY_TYPES = Object.freeze(['ai_approved', 'ai_revised']);
 
+// Owner ruling 2026-12-19: portal confirmation texts sent when staff reschedules,
+// cancels, places a recurring visit, or sends an estimate clear an unanswered
+// inbound text (within 72h). Timer/route texts (reminders, en-route, receipts,
+// review asks, rain-out moves) never clear an unanswered customer question.
+const STAFF_ACTION_CONFIRMATION_SMS_TYPES = Object.freeze([
+  'appointment_rescheduled',
+  'reschedule_series_confirmation',
+  'appointment_recurring_placement_confirmed',
+  'service_cancellation_confirmation',
+  'service_cancellation_scoped_confirmation',
+  'estimate_sent',
+]);
+
 const NON_ACTIONABLE_INBOUND_TYPES = Object.freeze([
   'opt_out',
   'opt_in',
@@ -321,6 +334,7 @@ function outboundIsAnswer({
 module.exports = {
   HUMAN_REPLY_TYPES,
   DRAFT_REPLY_TYPES,
+  STAFF_ACTION_CONFIRMATION_SMS_TYPES,
   NON_ACTIONABLE_INBOUND_TYPES,
   phoneIdentitySql,
   canonicalSmsFallbackAddressSql,
