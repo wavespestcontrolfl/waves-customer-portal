@@ -18417,7 +18417,7 @@ const CallRecordingProcessor = {
       customer_id: db.raw(
         "CASE WHEN jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'customer_link_override')"
         + " THEN NULLIF(metadata -> 'customer_link_override' ->> 'customer_id', '')::uuid ELSE ?::uuid END",
-        [customerId || (skipCustomerForAiOrTollFree ? null : call.customer_id) || null],
+        [customerId || (clearAutoCustomerLink ? null : call.customer_id) || null],
       ),
       // Call-creation provenance rides the SAME durable write that links
       // the customer (Codex #3084 r24): customer_id persisted ⇒ marker

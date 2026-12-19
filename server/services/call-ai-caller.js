@@ -107,7 +107,7 @@ function dedupeExactCandidates(list) {
   });
 }
 
-function collectSecondaryCandidates(opts = {}) {
+function collectSourceCandidateGroups(opts = {}) {
   const filterStaff = typeof opts.withoutAnsweringStaffName === 'function'
     ? (list) => opts.withoutAnsweringStaffName(list, opts.call || {}) : (list) => list;
   const sources = [
@@ -115,11 +115,14 @@ function collectSecondaryCandidates(opts = {}) {
     listSecondaryEntries(opts.extracted),
     Array.isArray(opts.secondaryContacts) ? opts.secondaryContacts : [],
   ];
-  for (const list of sources) {
-    const mapped = dedupeExactCandidates(filterStaff(list.map(normalizeCandidate).filter(Boolean)));
-    if (mapped.length) return mapped;
-  }
-  return [];
+  return sources
+    .map((list) => dedupeExactCandidates(filterStaff(list.map(normalizeCandidate).filter(Boolean))))
+    .filter((group) => group.length > 0);
+}
+
+function collectSecondaryCandidates(opts = {}) {
+  const groups = collectSourceCandidateGroups(opts);
+  return groups.length ? groups[0] : [];
 }
 
 function contactsConflict(a, b) {
@@ -138,13 +141,11 @@ function sharesIdentityAnchor(a, b) {
   return Boolean(af && al && af === bf && al === bl);
 }
 
-function extractRelayedHomeowner(opts = {}) {
-  const candidates = collectSecondaryCandidates(opts);
-  if (!candidates.length) return { homeowner: null, ambiguous: false };
+function mergeAnchoredGroup(candidates) {
   let merged = { ...candidates[0] };
   for (let i = 1; i < candidates.length; i += 1) {
     if (contactsConflict(merged, candidates[i]) || !sharesIdentityAnchor(merged, candidates[i])) {
-      return { homeowner: null, ambiguous: true };
+      return null;
     }
     merged = {
       first_name: merged.first_name || candidates[i].first_name || null,
@@ -152,6 +153,20 @@ function extractRelayedHomeowner(opts = {}) {
       phone: merged.phone || candidates[i].phone || null,
       email: merged.email || candidates[i].email || null,
     };
+  }
+  return merged;
+}
+
+function extractRelayedHomeowner(opts = {}) {
+  const groups = collectSourceCandidateGroups(opts);
+  if (!groups.length) return { homeowner: null, ambiguous: false };
+  const merged = mergeAnchoredGroup(groups[0]);
+  if (!merged) return { homeowner: null, ambiguous: true };
+  // Cross-check other extractors: quarantine if any candidate conflicts with the primary identity.
+  for (let g = 1; g < groups.length; g += 1) {
+    for (const alt of groups[g]) {
+      if (contactsConflict(merged, alt)) return { homeowner: null, ambiguous: true };
+    }
   }
   const fullName = [merged.first_name, merged.last_name].filter(Boolean).join(' ').trim() || null;
   return { homeowner: { ...merged, full_name: fullName }, ambiguous: false };
@@ -316,7 +331,7 @@ async function prepareCallAiCallerState(db, { call, procToken, phone, transcript
   const skipCustomerForAiOrTollFree = aiCallerRelay.detected || isNanpTollFreeNumber(phone) || isCallCallerPhoneTollFree(call);
   const aiCallerRelayStamp = buildAiCallerRelayMetadataStamp(aiCallerRelay);
   await persistAiCallerRelayStamp(db, { call, procToken, stamp: aiCallerRelayStamp, callSid, maskSid, logger });
-  const clearAutoCustomerLink = Boolean(skipCustomerForAiOrTollFree && !customerLinkOverride);
+  const clearAutoCustomerLink = Boolean((aiCallerRelay.detected || isCallCallerPhoneTollFree(call)) && !customerLinkOverride);
   if (clearAutoCustomerLink) call.customer_id = null;
   return { aiCallerRelay, skipCustomerForAiOrTollFree, aiCallerRelayStamp, clearAutoCustomerLink, botRelayAni: botRelayAniForHold(call, aiCallerRelay) };
 }

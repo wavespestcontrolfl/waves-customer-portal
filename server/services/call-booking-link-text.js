@@ -678,10 +678,13 @@ function finalTriageFlagsFor(call, extraction) {
   const { resolveCallContactPhone } = require('./call-recording-processor');
   const addressValidation = call.ai_address_validation;
   const modelFlags = suppressAddressFlagsForAV(
-    suppressUnsupportedModelFlags(extraction.triage_flags, extraction), addressValidation,
+    suppressUnsupportedModelFlags(extraction.triage_flags, extraction, {
+      transcript: call.transcription, callDirection: call.direction,
+    }),
+    addressValidation,
   );
   const deterministicFlags = computeDeterministicTriageFlags(extraction, {
-    addressValidation, contactPhone: resolveCallContactPhone(call, null), transcript: call.transcription,
+    addressValidation, contactPhone: resolveCallContactPhone(call, null), transcript: call.transcription, callDirection: call.direction,
   });
   return mergeTriageFlags(modelFlags, deterministicFlags);
 }

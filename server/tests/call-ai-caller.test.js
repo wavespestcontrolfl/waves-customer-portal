@@ -432,4 +432,69 @@ describe('Triage flags and estimate auto-send guards', () => {
     });
     expect(elig).toEqual({ eligible: false, reason: 'toll_free_recipient' });
   });
+
+  test('cross-extractor conflicting homeowners are quarantined as ambiguous', () => {
+    const out = extractRelayedHomeowner({
+      v2Extraction: { secondary_contacts: [{ first_name: 'Alice', last_name: 'One', phone_e164: '+19415550111' }] },
+      extracted: { secondary_contact: { first_name: 'Bob', last_name: 'Two', phone: '+19415550222' } },
+    });
+    expect(out).toEqual({ homeowner: null, ambiguous: true });
+
+    const matching = extractRelayedHomeowner({
+      v2Extraction: { secondary_contacts: [{ first_name: 'Alice', last_name: 'One', phone_e164: '+19415550111' }] },
+      extracted: { secondary_contact: { first_name: 'Alice', phone: '+19415550111' } },
+    });
+    expect(matching.ambiguous).toBe(false);
+    expect(matching.homeowner).toMatchObject({ full_name: 'Alice One', phone: '+19415550111' });
+  });
+
+  test('prepareCallAiCallerState preserves prelinked customer on non-toll-free outbound call with spoken 800 number', async () => {
+    const { prepareCallAiCallerState } = require('../services/call-ai-caller');
+    const call = {
+      id: 'call-out-1',
+      direction: 'outbound-api',
+      from_phone: '+19412975749',
+      to_phone: '+19415550199',
+      customer_id: 'cust-existing-1',
+      metadata: {},
+    };
+    const fakeDb = jest.fn();
+    const res = await prepareCallAiCallerState(fakeDb, {
+      call,
+      procToken: 'tok',
+      phone: '+18005550199',
+      transcription: 'Staff: Hi calling about your HOA gate code.\nCaller: Call 800-555-0199 for the HOA.',
+      extracted: {},
+      v2CanonicalExtraction: {},
+      callSecondaryContacts: [],
+      customerLinkOverride: null,
+      callSid: 'CA1',
+      maskSid: (s) => s,
+      logger: { warn: jest.fn() },
+    });
+    expect(res.skipCustomerForAiOrTollFree).toBe(true);
+    expect(res.clearAutoCustomerLink).toBe(false);
+    expect(call.customer_id).toBe('cust-existing-1');
+  });
+
+  test('phone-only marketing SMS drip excludes AI-caller relay leads', () => {
+    const { pickDueStep } = require('../services/new-lead-phone-sms-drip');
+    const now = new Date('2026-12-20T15:00:00Z');
+    const baseLead = {
+      id: 'lead-1',
+      first_name: 'Alex',
+      phone: '+19415550142',
+      email: null,
+      status: 'new',
+      is_commercial: false,
+      is_residential: true,
+      deleted_at: null,
+      converted_at: null,
+      estimate_id: null,
+      created_at: new Date(now.getTime() - 60 * 3600 * 1000).toISOString(),
+    };
+    expect(pickDueStep(baseLead, [], now)).toBe(1);
+    expect(pickDueStep({ ...baseLead, extracted_data: { ai_caller_relay: true } }, [], now)).toBeNull();
+    expect(pickDueStep({ ...baseLead, extracted_data: JSON.stringify({ ai_caller_relay: true }) }, [], now)).toBeNull();
+  });
 });
