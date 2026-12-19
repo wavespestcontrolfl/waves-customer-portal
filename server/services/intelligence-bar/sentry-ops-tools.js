@@ -239,7 +239,7 @@ async function listIssues({ query, sort, hours, limit }) {
 async function getSentryTopIssues(input) {
   const hours = clampHours(input.hours);
   const limit = clampLimit(input.limit);
-  const issues = await listIssues({ query: 'is:unresolved', sort: 'freq', hours, limit });
+  const issues = await listIssues({ query: 'is:unresolved !level:info', sort: 'freq', hours, limit });
   return { window_hours: hours, issues, total: issues.length };
 }
 
@@ -247,7 +247,7 @@ async function getSentryNewIssues(input) {
   const hours = clampHours(input.hours);
   const limit = clampLimit(input.limit);
   const issues = await listIssues({
-    query: `is:unresolved age:-${hours}h`,
+    query: `is:unresolved !level:info age:-${hours}h`,
     sort: 'new',
     hours,
     limit,

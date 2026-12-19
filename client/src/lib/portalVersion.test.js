@@ -13,6 +13,7 @@ import {
   noteServerAnswer,
   requestsInFlight,
   resetPortalVersionForTests,
+  subscribeApiWrites,
   subscribePortalVersion,
   writesInFlight,
 } from './portalVersion';
@@ -201,5 +202,25 @@ describe('installPortalVersionWatch', () => {
     uninstall();
     expect(target.fetch).toBe(later);
     target.fetch = original;
+  });
+
+  test('telemetry-only POST beacons (/api/admin/usage/track and /api/client-errors) do not count as writes or invalidate read caches', async () => {
+    const writeListener = vi.fn();
+    const unsubWrites = subscribeApiWrites(writeListener);
+    try {
+      target = { fetch: vi.fn(async () => ({ ok: true, headers: answer('bbb222bbb222', 2000) })) };
+      uninstall = installPortalVersionWatch({ target });
+
+      await target.fetch('/api/admin/usage/track', { method: 'POST', body: '{}' });
+      await target.fetch('/api/client-errors', { method: 'POST', body: '{}' });
+      expect(writeListener).not.toHaveBeenCalled();
+      expect(writesInFlight()).toBe(0);
+      expect(newerBuild()).toBe('bbb222bbb222');
+
+      await target.fetch('/api/admin/estimates', { method: 'POST', body: '{}' });
+      expect(writeListener).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubWrites();
+    }
   });
 });

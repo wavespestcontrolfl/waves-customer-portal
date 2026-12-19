@@ -132,6 +132,11 @@ describe("DictationButton with server dictation on", () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     await act(async () => { fireEvent.click(mic); });
     expect(await screen.findByTestId("dictation-recording-status")).toHaveTextContent("0:00");
+    const statusPill = screen.getByTestId("dictation-recording-status");
+    const stopBtn = screen.getByRole("button", { name: "Stop dictation" });
+    // Status/Cancel pill renders BEFORE the Stop button by default so right-anchored
+    // mics keep Stop anchored under the user's thumb instead of sliding Cancel there.
+    expect(statusPill.compareDocumentPosition(stopBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel dictation" })); });
     expect(posts).toBe(0);
     expect(onAppend).not.toHaveBeenCalled();
