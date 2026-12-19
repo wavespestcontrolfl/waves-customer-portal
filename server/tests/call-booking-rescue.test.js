@@ -34,7 +34,7 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
     const fallbackSpec = buildHeldRescueSpec(call, slot, {
       commercial: false, holdReason: 'the address is not confirmed', spokenSlot, heldVisitStripEnabled: false,
     });
-    expect(fallbackSpec.link).toBe('/admin/communications?tab=calls&callId=call-1');
+    expect(fallbackSpec.link).toBe('/admin/communications#tab=calls&call=call-1');
     expect(fallbackSpec.detail).not.toContain('dismiss if not booking');
 
     const commSpec = buildHeldRescueSpec(call, slot, {
@@ -160,6 +160,7 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
         loadNamesakeAccounts: async () => ({ namesakes: new Map() }),
         loadBookingRows: async () => [{ id: 'v-unrelated', customer_id: 'cust-1', scheduled_date: '2026-12-20', window_start: '08:00:00' }],
         classifyOpenBookingMiss: () => ({ verdict: 'still_missed', closes: [] }),
+        officeClosedCall: () => false,
       };
       expect(await closeResolvedCallBookingRescues({ db: makeDb([openRow], [callRow]), now: NOW, wd: wdUnmatched })).toBe(0);
       expect(updates).toHaveLength(0);
@@ -275,21 +276,30 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
         service_type: 'Waves Assessment',
         created_at: '2026-12-18T15:05:00Z',
       }];
-      const makeCloseDb = (replacementRows) => {
+      const makeCloseDb = (replacementRows, triageRows = [], estimateById = {}) => {
         let notifSelectCount = 0;
         const d = (table) => {
+          let currentId = null;
           const q = {
-            where() { return q; },
+            where(arg) {
+              if (arg && typeof arg === 'object' && arg.id) currentId = arg.id;
+              return q;
+            },
             whereIn() { return q; },
             whereNull() { return q; },
             whereRaw() { return q; },
             orWhereRaw() { return q; },
+            first() {
+              if (table === 'estimates') return Promise.resolve(estimateById[currentId] || null);
+              return Promise.resolve(null);
+            },
             select() {
               if (table === 'notifications') {
                 notifSelectCount += 1;
                 return Promise.resolve(notifSelectCount === 1 ? [openRow] : replacementRows);
               }
               if (table === 'call_log') return Promise.resolve([callRow]);
+              if (table === 'triage_items') return Promise.resolve(triageRows);
               return Promise.resolve([]);
             },
             update(payload) { updates.push(payload); return Promise.resolve(1); },
@@ -305,12 +315,72 @@ describe('Phase 1a: 3-minute office rescue alerts (call-booking-rescue)', () => 
         loadBookingRows: async () => wrongDayVisit,
       };
 
-      expect(await closeResolvedCallBookingRescues({ db: makeCloseDb([]), now: NOW, wd: realWd })).toBe(0);
+      // Ordinary booking-miss bell (no matching mismatch metadata) does NOT close booked_other_day
+      expect(await closeResolvedCallBookingRescues({
+        db: makeCloseDb([{ call_log_id: 'call-wrong-day', dedupe_key: 'call-booking-miss:call-wrong-day', mismatch_visit_id: null }]),
+        now: NOW,
+        wd: realWd,
+      })).toBe(0);
       expect(updates).toHaveLength(0);
 
-      expect(await closeResolvedCallBookingRescues({ db: makeCloseDb([{ call_log_id: 'call-wrong-day' }]), now: NOW, wd: realWd })).toBe(1);
+      // Exact open date-check replacement matching visit_id/date/time closes booked_other_day
+      expect(await closeResolvedCallBookingRescues({
+        db: makeCloseDb([{
+          call_log_id: 'call-wrong-day',
+          dedupe_key: 'call-booking-miss-date:call-wrong-day:1',
+          mismatch_visit_id: 'visit-wrong-day',
+          mismatch_date: '2026-12-22',
+          mismatch_time: '17:00',
+        }]),
+        now: NOW,
+        wd: realWd,
+      })).toBe(1);
       expect(updates).toHaveLength(1);
       expect(updates[0].resolution).toBe('Replaced by a date check');
+
+      // 10-minute escalation bell retires still_missed 3m rescue so staff never see two active alerts
+      const stillMissedWd = { ...realWd, loadBookingRows: async () => [] };
+      expect(await closeResolvedCallBookingRescues({
+        db: makeCloseDb([{ call_log_id: 'call-wrong-day', dedupe_key: 'call-booking-miss:call-wrong-day', mismatch_visit_id: null }]),
+        now: NOW,
+        wd: stillMissedWd,
+      })).toBe(1);
+      expect(updates[1].resolution).toBe('Replaced by the 10-minute booking-miss alert');
+
+      // Human-closed triage closes the rescue, while quiet_aged dismissal alone does NOT
+      expect(await closeResolvedCallBookingRescues({
+        db: makeCloseDb([], [{ id: 't-1', call_log_id: 'call-wrong-day', reason_code: 'address_unverified', created_at: '2026-12-18T15:01:00Z', status: 'dismissed', resolution_source: 'system', resolution_rule: 'quiet_aged' }]),
+        now: NOW,
+        wd: stillMissedWd,
+      })).toBe(0);
+      expect(await closeResolvedCallBookingRescues({
+        db: makeCloseDb([], [{ id: 't-1', call_log_id: 'call-wrong-day', reason_code: 'address_unverified', created_at: '2026-12-18T15:01:00Z', status: 'resolved', resolution_source: 'human', resolution_rule: null }]),
+        now: NOW,
+        wd: stillMissedWd,
+      })).toBe(1);
+      expect(updates[2].resolution).toBe('Call triage cards resolved by staff');
+
+      // Draft rescue stays open on sending/send_failed and closes on sent
+      const draftOpen = { id: 'n-draft', dedupe_key: `${RESCUE_DRAFT_PREFIX}call-d:est-d`, call_log_id: 'call-d', estimate_id: 'est-d' };
+      const makeDraftDb = (est) => {
+        const d = (table) => {
+          const q = {
+            where() { return q; },
+            whereNull() { return q; },
+            whereRaw() { return q; },
+            orWhereRaw() { return q; },
+            select() { return Promise.resolve(table === 'notifications' ? [draftOpen] : []); },
+            first() { return Promise.resolve(est); },
+            update(payload) { updates.push(payload); return Promise.resolve(1); },
+          };
+          return q;
+        };
+        d.raw = (s) => s;
+        return d;
+      };
+      expect(await closeResolvedCallBookingRescues({ db: makeDraftDb({ status: 'send_failed', archived_at: null }), now: NOW, wd: stillMissedWd })).toBe(0);
+      expect(await closeResolvedCallBookingRescues({ db: makeDraftDb({ status: 'sending', archived_at: null }), now: NOW, wd: stillMissedWd })).toBe(0);
+      expect(await closeResolvedCallBookingRescues({ db: makeDraftDb({ status: 'sent', archived_at: null }), now: NOW, wd: stillMissedWd })).toBe(1);
     } finally {
       openToCloserSpy.mockRestore();
       doneColsSpy.mockRestore();

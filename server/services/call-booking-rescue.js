@@ -33,7 +33,7 @@ const RESCUE_BOOKING_PREFIX = 'call-booking-rescue:';
 const RESCUE_DRAFT_PREFIX = 'call-third-party-draft-rescue:';
 const CLOSER_TAG = 'call-booking-rescue';
 const MAX_RESCUES_PER_RUN = 6;
-const OPEN_DRAFT_STATUSES = ['draft'];
+const OPEN_DRAFT_STATUSES = ['draft', 'sending', 'scheduled', 'send_failed', 'pending_send'];
 const COMMERCIAL_PROP_TYPES = new Set(['commercial', 'hoa_common_area', 'hoa']);
 const COMMERCIAL_FLAGS = new Set(['commercial_requires_quote', 'hoa_common_area_requires_approval']);
 
@@ -101,7 +101,7 @@ function buildHeldRescueSpec(
     + nextStep;
   const link = heldVisitStripEnabled
     ? `/admin/dispatch?tab=schedule&date=${encodeURIComponent(slot.dateET)}`
-    : `/admin/communications?tab=calls&callId=${encodeURIComponent(call.id)}`;
+    : `/admin/communications#tab=calls&call=${encodeURIComponent(call.id)}`;
   return {
     area: 'Schedule',
     action,
@@ -153,9 +153,56 @@ function slotFromNotificationRow(row, callRow, wd) {
   return { dateET: row.confirmed_date_et, minutes: Number.isFinite(minutes) ? minutes : null, name: null, service: null };
 }
 
+function sameMismatchKey(a, b) {
+  if (!a || !b) return false;
+  return String(a.visit_id || '') === String(b.visit_id || '')
+    && String(a.date || '') === String(b.date || '')
+    && String(a.time ?? '') === String(b.time ?? '');
+}
+
+async function loadOpenWatchdogBells(db, callIds) {
+  const rows = await db('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereNull('done_at')
+    .whereIn(db.raw("metadata->>'call_log_id'"), callIds.map(String))
+    .where((qb) => qb
+      .whereRaw("metadata->>'dedupeKey' LIKE 'call-booking-miss:%'")
+      .orWhereRaw("metadata->>'dedupeKey' LIKE 'call-booking-miss-date:%'")
+      .orWhereRaw("metadata->>'dedupeKey' LIKE ?", [`${AGREED_ONE_TIME_JOB_ALERT_PREFIX}%`]))
+    .select(
+      db.raw("metadata->>'call_log_id' AS call_log_id"),
+      db.raw("metadata->>'dedupeKey' AS dedupe_key"),
+      db.raw("metadata->'mismatch'->>'visit_id' AS mismatch_visit_id"),
+      db.raw("metadata->'mismatch'->>'date' AS mismatch_date"),
+      db.raw("metadata->'mismatch'->>'time' AS mismatch_time"),
+    );
+  const byCall = new Map();
+  for (const r of (rows || [])) {
+    const k = String(r.call_log_id);
+    if (!byCall.has(k)) byCall.set(k, []);
+    byCall.get(k).push(r);
+  }
+  return byCall;
+}
+
+async function loadTriageByCall(db, callIds) {
+  const rows = await db('triage_items')
+    .whereIn('call_log_id', callIds)
+    .select('id', 'call_log_id', 'reason_code', 'created_at', 'status', 'resolution_source', 'resolution_rule');
+  const byCall = new Map();
+  for (const r of (rows || [])) {
+    const k = String(r.call_log_id);
+    if (!byCall.has(k)) byCall.set(k, []);
+    byCall.get(k).push(r);
+  }
+  return byCall;
+}
+
 async function loadBookingCloseEvidence(db, bookingRows, wd) {
   const callIds = [...new Set(bookingRows.map((r) => r.call_log_id).filter(Boolean))];
-  if (!callIds.length) return { callMap: new Map(), bookedRows: [], namesakes: new Map(), replacedCallIds: new Set() };
+  if (!callIds.length) {
+    return { callMap: new Map(), bookedRows: [], namesakes: new Map(), openBellsByCall: new Map(), triageByCall: new Map() };
+  }
   const calls = await db('call_log').whereIn('id', callIds).select(
     'id', 'twilio_call_sid', 'recording_sid', 'customer_id', 'direction', 'created_at',
     'from_phone', 'to_phone', 'ai_extraction_enriched', 'metadata',
@@ -170,36 +217,52 @@ async function loadBookingCloseEvidence(db, bookingRows, wd) {
   }
   const { namesakes } = items.length ? await wd.loadNamesakeAccounts(items) : { namesakes: new Map() };
   const bookedRows = items.length ? await wd.loadBookingRows(items, namesakes) : [];
-  const replacementRows = await db('notifications')
-    .where({ recipient_type: 'admin' })
-    .whereIn(db.raw("metadata->>'call_log_id'"), callIds.map(String))
-    .where((qb) => qb
-      .whereRaw("metadata->>'dedupeKey' LIKE 'call-booking-miss:%'")
-      .orWhereRaw("metadata->>'dedupeKey' LIKE 'call-booking-miss-date:%'"))
-    .select(db.raw("metadata->>'call_log_id' AS call_log_id"));
-  const replacedCallIds = new Set((replacementRows || []).map((r) => String(r.call_log_id)));
-  return { callMap, bookedRows, namesakes: namesakes || new Map(), replacedCallIds };
+  const [openBellsByCall, triageByCall] = await Promise.all([
+    loadOpenWatchdogBells(db, callIds),
+    loadTriageByCall(db, callIds),
+  ]);
+  return { callMap, bookedRows, namesakes: namesakes || new Map(), openBellsByCall, triageByCall };
 }
 
-function verdictResolution(cls, callLogId, replacedCallIds) {
-  if (cls.verdict === 'still_missed') return null;
+function matchingDateCheckOpen(openBells, mismatch) {
+  return Boolean(mismatch && (openBells || []).some((b) => sameMismatchKey(
+    { visit_id: b.mismatch_visit_id, date: b.mismatch_date, time: b.mismatch_time },
+    mismatch,
+  )));
+}
+
+function escalationSupersedesRescue(openBells) {
+  return (openBells || []).some((b) => {
+    const key = String(b.dedupe_key || '');
+    return (key.startsWith('call-booking-miss:') && !b.mismatch_visit_id)
+      || key.startsWith(AGREED_ONE_TIME_JOB_ALERT_PREFIX);
+  });
+}
+
+function verdictResolution(cls, openBells) {
+  if (cls.verdict === 'still_missed') {
+    return escalationSupersedesRescue(openBells) ? 'Replaced by the 10-minute booking-miss alert' : null;
+  }
   const text = cls.closes?.[0]?.resolution;
   if (cls.verdict === 'booked_other_day') {
-    return replacedCallIds?.has(String(callLogId)) ? (text || 'Replaced by a date check') : null;
+    return matchingDateCheckOpen(openBells, cls.mismatch) ? (text || 'Replaced by a date check') : null;
   }
   return text || 'Appointment booked or closed';
 }
 
-function resolveBookingRow(row, { callMap, bookedRows, namesakes, replacedCallIds }, now, wd) {
-  const call = callMap.get(String(row.call_log_id));
-  if (parseJson(call?.metadata)?.held_visit_dismissed) return 'Dismissed on Dispatch: not booking';
+function resolveBookingRow(row, evidence, now, wd) {
+  const callId = String(row.call_log_id);
+  const call = evidence.callMap.get(callId);
+  if (call && parseJson(call.metadata)?.held_visit_dismissed) return 'Dismissed on Dispatch: not booking';
+  const triage = evidence.triageByCall.get(callId);
+  if (triage && wd.officeClosedCall(triage)) return 'Call triage cards resolved by staff';
   const slot = call ? slotFromNotificationRow(row, call, wd) : null;
   if (slot) {
-    const cls = wd.classifyOpenBookingMiss(call, slot, bookedRows, [{ id: row.id, created_at: row.created_at || now }], {
+    const cls = wd.classifyOpenBookingMiss(call, slot, evidence.bookedRows, [{ id: row.id, created_at: row.created_at || now }], {
       now,
-      namesakes: namesakes || new Map(),
+      namesakes: evidence.namesakes,
     });
-    const res = verdictResolution(cls, row.call_log_id, replacedCallIds);
+    const res = verdictResolution(cls, evidence.openBellsByCall.get(callId));
     if (res) return res;
   }
   return row.confirmed_date_et && row.confirmed_date_et < etDateString(now) ? 'Agreed day has passed' : null;
