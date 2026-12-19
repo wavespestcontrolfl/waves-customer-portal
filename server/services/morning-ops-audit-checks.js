@@ -281,7 +281,7 @@ async function checkYesterdayCloseout(conn, nowDate) {
       AND COALESCE(ss.estimated_price, 0) > 0 AND COALESCE(ss.is_callback, false) = false
       AND COALESCE(ss.followup_included, false) = false AND ss.prepaid_at IS NULL
       AND ss.annual_prepay_term_id IS NULL AND COALESCE(ss.prepaid_amount, 0) <= 0
-      AND COALESCE(LOWER(c.billing_mode), '') NOT IN ('monthly', 'monthly_membership')
+      AND NOT (COALESCE(LOWER(c.billing_mode), '') IN ('monthly', 'monthly_membership') AND COALESCE(c.monthly_rate, 0) > 0 AND (ss.recurring_parent_id IS NOT NULL OR COALESCE(ss.is_recurring, false) = true))
       AND NOT (COALESCE(ss.service_type, '') ~* ?)
       AND NOT EXISTS (SELECT 1 FROM visit_billing_dispositions vbd
         WHERE vbd.scheduled_service_id = ss.id
