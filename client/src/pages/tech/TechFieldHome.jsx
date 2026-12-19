@@ -158,6 +158,8 @@ function RouteColumn({ loading, error, stops, inlineReminders = [], onReminderSt
           ? <StopCard stop={nextStop} featured onOpen={onOpen} disabled={busy} gaps={toolGaps} sameCommunity={isSameCommunityAsPrevious(stops, nextStop)} />
           : <div className="tf-card tf-card-main"><MapPin aria-hidden="true" /><h2>{emptyTitle}</h2><p className="tf-muted">Refresh to check for schedule updates.</p></div>)}
         <StillOpen stops={stillOpen} onOpen={onOpen} disabled={busy} />
+        <TechFieldWinCardSlot refreshKey={`${completed}:${stops.length}`}
+          compact={nextStop?.services.some(row => ['on_site', 'en_route'].includes(row.status)) || stillOpen.length > 0} />
       </div>
       {!loading && !error && routeEntries.length > 0 && (
         <section className="tf-area-route">
@@ -299,7 +301,6 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, in
       <UnfinishedPriorVisitsStrip visits={unfinishedPriorVisits} />
       {backgroundHolds}
       {heldVisits}
-      <TechFieldWinCardSlot refreshKey={`${completed}:${stops.length}`} />
       {!loading && !error && stops.length > 0 && <div className="tf-progress" aria-hidden="true">{stops.map((stop) => <span key={stop.key} className={stop.services.every((s) => s.status === 'completed') ? 'done' : stop.key === nextStop?.key ? 'current' : stop.services.some((s) => s.status === 'on_site') ? 'open' : ''} />)}</div>}
       <div className="tf-today-grid">
         <RouteColumn loading={loading} error={error} stops={stops} inlineReminders={inlineReminders} onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} reminderBusyId={reminderBusyId} nextStop={nextStop} completed={completed} onOpen={onOpen} busy={busy} toolGaps={toolGaps} />

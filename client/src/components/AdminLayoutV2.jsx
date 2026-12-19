@@ -24,9 +24,11 @@ import { prepareInAppReader } from "../lib/tapToPay";
 import { onInAppAlertTap, registerInAppPush } from "../native/wavesAdminPush";
 import { registerSaveCardRelay } from "../native/wavesAdminSaveCard";
 import { Button } from "./ui";
+import useTechScoreboardAvailability from "../hooks/useTechScoreboardAvailability";
 import { AdminMobileTitleContext } from "./admin/AdminMobileTitleContext";
 import {
   Bell,
+  Trophy,
   Search,
   Sparkles,
 } from "lucide-react";
@@ -241,6 +243,16 @@ function useWorkspaceViewport(location) {
     ? ADMIN_NAV_ITEMS.more.label
     : ADMIN_NAV_ITEMS[getAdminWorkspaceSelection(location).itemId]?.label || "";
   return { isMobile, phoneTitle };
+}
+
+function TechnicianScoreLink() {
+  const { status } = useTechScoreboardAvailability();
+  if (status !== 'ready') return null;
+  return <Link aria-label="My scoreboard" title="My scoreboard" to="/admin/timetracking?tab=scoreboard"
+    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg"
+    style={{ background: "var(--waves-ice)", color: "var(--waves-ocean)" }}>
+    <Trophy size={20} aria-hidden />
+  </Link>;
 }
 
 function MobilePageTitle({ title }) {
@@ -553,6 +565,12 @@ export default function AdminLayoutV2() {
               (owner 2026-10-29), so the top bar keeps search, Ask and the bell. */}
           <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 38, width: "auto", marginLeft: 4, flexShrink: 0 }} />
           <MobilePageTitle title={phoneTitle} />
+          {sessionReady && user?.role === "technician" && !fieldBusy && (
+            location.pathname === "/admin/today" && !new URLSearchParams(location.search).has("visit")
+              ? <span id="tech-today-score" className="empty:hidden" />
+              : ["/admin/today/tools", "/admin/today/more", "/admin/more", "/admin/dispatch", "/admin/inventory", "/admin/equipment"].includes(location.pathname)
+                && <TechnicianScoreLink key={user.id} />
+          )}
           <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><Search size={20} aria-hidden /></Button>
           <button
             type="button"

@@ -441,22 +441,24 @@ export default function SettingsPage() {
             </CardBody>
           </Card>
           <AccountProfileCard user={user} />
-          <Card>
-            <CardHeader><CardTitle>WaveGuard tiers</CardTitle></CardHeader>
-            <CardBody className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {[
-                { tier: "Bronze", discount: "0%" },
-                { tier: "Silver", discount: "10%" },
-                { tier: "Gold", discount: "15%" },
-                { tier: "Platinum", discount: "20%" },
-              ].map((t) => (
-                <div key={t.tier} className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-3 text-center">
-                  <div className="font-medium text-zinc-900">{t.tier}</div>
-                  <div className="mt-1 text-ui-caption text-ink-secondary">{t.discount} discount</div>
-                </div>
-              ))}
-            </CardBody>
-          </Card>
+          {isAdminRole && (
+            <Card>
+              <CardHeader><CardTitle>WaveGuard tiers</CardTitle></CardHeader>
+              <CardBody className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                {[
+                  { tier: "Bronze", discount: "0%" },
+                  { tier: "Silver", discount: "10%" },
+                  { tier: "Gold", discount: "15%" },
+                  { tier: "Platinum", discount: "20%" },
+                ].map((t) => (
+                  <div key={t.tier} className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-3 text-center">
+                    <div className="font-medium text-zinc-900">{t.tier}</div>
+                    <div className="mt-1 text-ui-caption text-ink-secondary">{t.discount} discount</div>
+                  </div>
+                ))}
+              </CardBody>
+            </Card>
+          )}
           {user?.role === "admin" && (
             <Card>
               <CardBody>
