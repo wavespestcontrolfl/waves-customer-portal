@@ -31,7 +31,7 @@ const REPLY_LOOKBACK = "INTERVAL '24 hours'";
 // message_body/metadata/ai columns through intermediate CTEs, keeping every
 // hash/sort inside work_mem with zero disk spills.
 const INBOUND_LEGACY_COLUMNS = 'sl.id, sl.from_phone, sl.to_phone, sl.message_type, sl.created_at';
-const OUTBOUND_LEGACY_COLUMNS = "sl.id, sl.from_phone, sl.to_phone, sl.message_type, sl.status, sl.metadata->>'draft_id' AS legacy_draft_id, sl.created_at";
+const OUTBOUND_LEGACY_COLUMNS = "sl.id, sl.from_phone, sl.to_phone, sl.message_type, sl.status, sl.metadata->>'draft_id' AS legacy_draft_id, (COALESCE(sl.metadata->>'customer_initiated', '') = 'true' OR COALESCE(sl.metadata->>'entry_point', '') = 'customer_service_request') AS legacy_customer_initiated, sl.created_at";
 
 // When a call ended, as SQL over a call_log alias: the stamp /call-status
 // writes from Twilio's own event time. Nothing else is trusted as an end: a
@@ -251,6 +251,8 @@ function buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPho
       SELECT m.id, m.conversation_id, m.direction, m.created_at, m.twilio_sid,
              m.message_type AS canonical_message_type, m.delivery_status AS canonical_delivery_status,
              m.metadata->>'draft_id' AS canonical_draft_id,
+             (COALESCE(m.metadata->>'customer_initiated', '') = 'true'
+               OR COALESCE(m.metadata->>'entry_point', '') = 'customer_service_request') AS canonical_customer_initiated,
              m.metadata->>'sms_our_endpoint_id' AS meta_our_endpoint_id,
              c.customer_id, c.contact_phone AS thread_contact_phone, c.our_endpoint_id AS thread_our_endpoint_id,
              ${canonicalFallback.contactPhoneSql} AS contact_phone,
@@ -273,7 +275,8 @@ function buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPho
       ORDER BY sl.twilio_sid, sl.created_at DESC, sl.id DESC
     ), outbound_legacy_null_sid AS MATERIALIZED (
       SELECT matched.canonical_id, matched.id, matched.from_phone, matched.to_phone,
-             matched.message_type, matched.status, matched.legacy_draft_id, matched.created_at
+             matched.message_type, matched.status, matched.legacy_draft_id,
+             matched.legacy_customer_initiated, matched.created_at
       FROM (
         SELECT s.id AS canonical_id, ${OUTBOUND_LEGACY_COLUMNS},
                count(*) OVER (PARTITION BY s.id) AS match_count
@@ -291,6 +294,8 @@ function buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPho
              COALESCE(legacy_sid.message_type, legacy_null.message_type, s.canonical_message_type, '') AS message_type,
              COALESCE(legacy_sid.status, legacy_null.status, s.canonical_delivery_status, '') AS delivery_status,
              COALESCE(legacy_sid.legacy_draft_id, legacy_null.legacy_draft_id, s.canonical_draft_id) AS metadata_draft_id,
+             (s.canonical_customer_initiated OR COALESCE(legacy_sid.legacy_customer_initiated, false)
+               OR COALESCE(legacy_null.legacy_customer_initiated, false)) AS is_customer_initiated,
              COALESCE(legacy_sid.created_at, legacy_null.created_at, s.created_at) AS response_created_at,
              s.is_excluded
       FROM canonical_outbound_raw s
@@ -300,7 +305,9 @@ function buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPho
       SELECT sl.id, sl.created_at, sl.twilio_sid, sl.to_phone, sl.from_phone,
              COALESCE(sl.message_type, '') AS message_type,
              COALESCE(sl.status, '') AS delivery_status,
-             sl.metadata->>'draft_id' AS metadata_draft_id
+             sl.metadata->>'draft_id' AS metadata_draft_id,
+             (COALESCE(sl.metadata->>'customer_initiated', '') = 'true'
+               OR COALESCE(sl.metadata->>'entry_point', '') = 'customer_service_request') AS is_customer_initiated
       FROM sms_log sl
       LEFT JOIN customers cu ON cu.id = sl.customer_id
       CROSS JOIN outbound_bounds ob
@@ -318,19 +325,19 @@ function buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPho
 function buildResolutionCtesSql({ draftId, draftReplyToMessageId, callPeer, callEndedAt }) {
   return `all_outbound AS (
       SELECT is_canonical, id, created_at, twilio_sid, peer, endpoint,
-             message_type, delivery_status, metadata_draft_id, response_created_at
+             message_type, delivery_status, metadata_draft_id, is_customer_initiated, response_created_at
       FROM canonical_outbound_linked
       WHERE NOT is_excluded
       UNION ALL
       SELECT false AS is_canonical, sl.id, sl.created_at, sl.twilio_sid,
              ${phoneIdentitySql('sl.to_phone')} AS peer,
              ${phoneIdentitySql('sl.from_phone')} AS endpoint,
-             sl.message_type, sl.delivery_status, sl.metadata_draft_id,
+             sl.message_type, sl.delivery_status, sl.metadata_draft_id, sl.is_customer_initiated,
              sl.created_at AS response_created_at
       FROM legacy_only_outbound_candidates sl
     ), outbound_events AS MATERIALIZED (
       SELECT s.is_canonical AS outbound_is_canonical, s.id, s.message_type, s.delivery_status,
-             s.response_created_at, s.twilio_sid, s.metadata_draft_id,
+             s.response_created_at, s.twilio_sid, s.metadata_draft_id, s.is_customer_initiated,
              li.id AS inbound_id, li.is_canonical AS inbound_is_canonical,
              li.legacy_id AS inbound_legacy_id, li.twilio_sid AS inbound_twilio_sid,
              li.created_at AS inbound_created_at
@@ -359,6 +366,9 @@ function buildResolutionCtesSql({ draftId, draftReplyToMessageId, callPeer, call
           os.message_type = ANY(CAST(:humanReplyTypes AS text[]))
           OR (
             os.message_type = ANY(CAST(:staffActionConfirmationTypes AS text[]))
+            AND NOT os.is_customer_initiated
+            AND COALESCE(audit.metadata->>'customer_initiated', '') <> 'true'
+            AND COALESCE(audit.metadata->>'entry_point', '') <> 'customer_service_request'
             AND os.response_created_at <= os.inbound_created_at + INTERVAL '72 hours'
           )
         )

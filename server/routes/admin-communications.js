@@ -2655,7 +2655,7 @@ router.get('/log', async (req, res, next) => {
       const responseIsAnswer = require('../services/sms-response-policy').outboundIsAnswer({
         direction: m.direction, messageType: responseMessageType, status: responseStatus,
         isClickFollowup: m.response_is_click_followup === true,
-        replyToMessageId: m.response_reply_to_message_id,
+        replyToMessageId: m.response_reply_to_message_id, metadata: m.metadata, legacyMetadata: m.response_metadata, auditMetadata: m.response_audit_metadata,
       });
       return {
         id: m.id, conversationId: m.conversation_id, twilioSid: m.twilio_sid || null, direction: m.direction, from, to,

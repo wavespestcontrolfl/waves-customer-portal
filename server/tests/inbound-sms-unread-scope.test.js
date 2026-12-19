@@ -83,7 +83,20 @@ test('office Needs reply drops read threads older than 14 days while keeping old
   const inboxPeers = openInboxRows(mockCountRows, { now, maxReadAgeDays: OFFICE_NEEDS_REPLY_READ_MAX_DAYS }).map((r) => r.peer);
   expect(inboxPeers).toEqual(['9415550101', '9415550102']);
   expect(mockQueries[0].sql).toContain("os.message_type = ANY(CAST(:staffActionConfirmationTypes AS text[]))");
+  expect(mockQueries[0].sql).toContain("AND NOT os.is_customer_initiated");
   expect(mockQueries[0].sql).toContain("os.response_created_at <= os.inbound_created_at + INTERVAL '72 hours'");
+
+  const { outboundIsAnswer } = require('../services/sms-response-policy');
+  expect(outboundIsAnswer({ direction: 'outbound', messageType: 'appointment_rescheduled', status: 'delivered' })).toBe(true);
+  expect(outboundIsAnswer({
+    direction: 'outbound', messageType: 'appointment_rescheduled', status: 'delivered',
+    metadata: { customer_initiated: true },
+  })).toBe(false);
+  expect(outboundIsAnswer({
+    direction: 'outbound', messageType: 'service_cancellation_confirmation', status: 'delivered',
+    metadata: { entry_point: 'customer_service_request' },
+  })).toBe(false);
+  expect(outboundIsAnswer({ direction: 'outbound', messageType: 'appointment_reminder', status: 'delivered' })).toBe(false);
 });
 
 

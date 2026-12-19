@@ -6337,7 +6337,7 @@ const AppointmentReminders = {
             move_notice_at: now.toISOString(),
             // The slot this text quotes, kept for its email version when safeSend leaves out the
             // promised slot (window_unknown): a bounce must not quote a later move's time.
-            move_notice_slot_ms: newApptTime.getTime(),
+            move_notice_slot_ms: newApptTime.getTime(), customer_initiated: Boolean(options.customerInitiated),
           }, dayState, newApptTime.getTime()), {
             sendOutcome: rescheduleNoticeOutcome,
             customerInitiated: options.customerInitiated === true,

@@ -298,11 +298,11 @@ postgres('public SMS needs-response count (PostgreSQL)', () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
-  test('staff-action confirmation SMS clears within 72h, timer reminders never clear, >72h never clears, and new inbound re-pends', async () => {
-    const insertMsg = async ({ convId, direction, messageType, deliveryStatus, createdAt, body = 'Can you reschedule?' }) => {
+  test('staff-action confirmation SMS clears within 72h, customer self-service and timer reminders never clear, >72h never clears, and new inbound re-pends', async () => {
+    const insertMsg = async ({ convId, direction, messageType, deliveryStatus, createdAt, body = 'Can you reschedule?', metadata = {} }) => {
       await mockPg('messages').insert({
         id: randomUUID(), conversation_id: convId, channel: 'sms', direction, is_read: false,
-        body, message_type: messageType, delivery_status: deliveryStatus, created_at: new Date(createdAt),
+        body, message_type: messageType, delivery_status: deliveryStatus, metadata, created_at: new Date(createdAt),
       });
     };
     const makeConv = async (phone) => {
@@ -344,8 +344,18 @@ postgres('public SMS needs-response count (PostgreSQL)', () => {
     await insertMsg({ convId: cReopen, direction: 'outbound', messageType: 'service_cancellation_confirmation', deliveryStatus: 'delivered', createdAt: base + hour, body: 'Cancelled.' });
     await insertMsg({ convId: cReopen, direction: 'inbound', messageType: 'inbound', deliveryStatus: 'received', createdAt: base + 3 * hour, body: 'Wait, do I owe a balance?' });
 
+    // 7. NOT cleared by customer self-service reschedule (customer_initiated: true)
+    const cSelfResched = await makeConv('+19415550207');
+    await insertMsg({ convId: cSelfResched, direction: 'inbound', messageType: 'inbound', deliveryStatus: 'received', createdAt: base });
+    await insertMsg({ convId: cSelfResched, direction: 'outbound', messageType: 'appointment_rescheduled', deliveryStatus: 'delivered', createdAt: base + hour, body: 'Moved via link.', metadata: { customer_initiated: true } });
+
+    // 8. NOT cleared by customer portal self-cancel (entry_point: customer_service_request)
+    const cSelfCancel = await makeConv('+19415550208');
+    await insertMsg({ convId: cSelfCancel, direction: 'inbound', messageType: 'inbound', deliveryStatus: 'received', createdAt: base });
+    await insertMsg({ convId: cSelfCancel, direction: 'outbound', messageType: 'service_cancellation_confirmation', deliveryStatus: 'delivered', createdAt: base + hour, body: 'Cancelled via portal.', metadata: { entry_point: 'customer_service_request' } });
+
     const { loadPendingSmsConversations } = require('../services/sms-pending-conversations');
     const pendingPeers = (await loadPendingSmsConversations()).map((r) => r.peer).sort();
-    expect(pendingPeers).toEqual(['9415550203', '9415550204', '9415550205', '9415550206']);
+    expect(pendingPeers).toEqual(['9415550203', '9415550204', '9415550205', '9415550206', '9415550207', '9415550208']);
   });
 });

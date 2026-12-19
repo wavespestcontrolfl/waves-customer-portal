@@ -13,6 +13,15 @@ const HUMAN_REPLY_TYPES = new Set([
   "ai_assistant_reply",
 ]);
 const DRAFT_REPLY_TYPES = new Set(["ai_approved", "ai_revised"]);
+const STAFF_ACTION_CONFIRMATION_SMS_TYPES = new Set([
+  "appointment_rescheduled",
+  "reschedule_series_confirmation",
+  "appointment_recurring_placement_confirmed",
+  "service_cancellation_confirmation",
+  "service_cancellation_scoped_confirmation",
+  "estimate_sent",
+]);
+const STAFF_ACTION_CONFIRMATION_WINDOW_MS = 72 * 60 * 60 * 1000;
 
 // Keep this aligned with loadUnansweredThreads. `queued` means the provider
 // accepted an immediate send; delayed inbox sends use the distinct `scheduled`
@@ -54,6 +63,24 @@ function isActionableInbound(message) {
   if (message?.direction !== "inbound") return false;
   const messageType = message.responseMessageType || message.messageType || "";
   return !NON_ACTIONABLE_INBOUND_TYPES.has(messageType) && !messageType.startsWith("job_");
+}
+
+function draftReplyMatches(message, messageType, inbound) {
+  if (!DRAFT_REPLY_TYPES.has(messageType)) return true;
+  return Boolean(inbound.id && message.responseReplyToMessageId && String(message.responseReplyToMessageId) === String(inbound.id));
+}
+
+function isOutboundAnswer(message, line, inbound, latestInboundAt) {
+  if (message?.direction !== "outbound" || businessLineKey(message) !== line) return false;
+  if (message.responseIsAnswer === false) return false;
+  const messageType = message.responseMessageType || message.messageType;
+  const isStaffConfirmation = STAFF_ACTION_CONFIRMATION_SMS_TYPES.has(messageType);
+  if (!HUMAN_REPLY_TYPES.has(messageType) && !isStaffConfirmation) return false;
+  if (!draftReplyMatches(message, messageType, inbound)) return false;
+  if (!ANSWERED_STATUSES.has(message.responseStatus || message.status)) return false;
+  const createdAt = responseTime(message);
+  if (Number.isNaN(createdAt) || !(createdAt > latestInboundAt)) return false;
+  return !isStaffConfirmation || createdAt - latestInboundAt <= STAFF_ACTION_CONFIRMATION_WINDOW_MS;
 }
 
 export function unansweredSmsReply(messages) {
@@ -108,23 +135,7 @@ export function unansweredSmsReply(messages) {
     // same policy used by the badge. Apply AFTER latest-inbound selection:
     // a closer retires the older question instead of exposing it again.
     if (!inbound.media?.length && (inbound.courtesyOnly === true || inbound.spamEnforced === true)) return;
-    const answered = messages.some((message) => {
-      if (message?.direction !== "outbound") return false;
-      if (businessLineKey(message) !== line) return false;
-      // Proactive draft nudges can carry a human-approved message type.
-      // Only the server can resolve their exact draft intent.
-      if (message.responseIsAnswer === false) return false;
-      const messageType = message.responseMessageType || message.messageType;
-      if (!HUMAN_REPLY_TYPES.has(messageType)) return false;
-      if (DRAFT_REPLY_TYPES.has(messageType) && (
-        !inbound.id
-        || !message.responseReplyToMessageId
-        || String(message.responseReplyToMessageId) !== String(inbound.id)
-      )) return false;
-      if (!ANSWERED_STATUSES.has(message.responseStatus || message.status)) return false;
-      const createdAt = responseTime(message);
-      return !Number.isNaN(createdAt) && createdAt > latestInboundAt;
-    });
+    const answered = messages.some((message) => isOutboundAnswer(message, line, inbound, latestInboundAt));
     if (!answered && latestInboundAt > (latestUnanswered?.createdAt ?? -Infinity)) {
       latestUnanswered = {
         createdAt: latestInboundAt,
